@@ -156,6 +156,50 @@ export function yangGammaRates(K: Integer, alpha: Real): Real[] {
     return rates.map(r => r / meanRate);
 }
 
+/**
+ * Yang 1994 **mean-method** discretized-Γ rate categories (the quantile-MEANS,
+ * NOT the median-method {@link yangGammaRates}).  Returns K positive rates with
+ * mean exactly 1; `K = 1 ⇒ [1.0]` EXACTLY (the degenerate single-rate case, so
+ * every dynfield Γ+I rate axis reduces bit-identically at K=1).
+ *
+ * Method (Yang 1995 §"mean of each category"): split Γ(α, β=1/α) (mean 1) into K
+ * equal-mass bins, and take the bin *conditional mean* `E[X | bin_k]` as the
+ * representative rate — not the bin *median* (the `(k+0.5)/K` quantile) that
+ * {@link yangGammaRates} uses.  The mean method removes the median method's tail
+ * under-representation, so the two axes B/C see the correct rate spread.
+ *
+ * Closed form: with X ~ Γ(α, r=α), `∫_a^b x·f(x) dx = (α/r)·[P(α+1, r·b) − P(α+1,
+ * r·a)]`; at r=α the `α/r` factor is 1, so
+ *   `E[X | bin_k] = K·[P(α+1, x_k) − P(α+1, x_{k−1})]`,
+ * where `x_k = Γ⁻¹_std(α, k/K)` are the equal-mass cut-points (α·c_k on the X-scale).
+ * The K bin-means already average to 1 (`Σ_k E[X|bin_k]·(1/K) = E[X] = 1`); a final
+ * mean-1 rescale is a machine-precision no-op guard.
+ */
+export function yangGammaBinMeans(K: Integer, alpha: Real): Real[] {
+    if (!(K >= 1) || !Number.isInteger(K)) {
+        throw new Error(`yangGammaBinMeans: K must be an integer ≥ 1, got ${K}`);
+    }
+    if (!(alpha > 0) || !Number.isFinite(alpha)) {
+        throw new Error(`yangGammaBinMeans: alpha must be positive finite, got ${alpha}`);
+    }
+    if (K === 1) return [1.0];
+    // Equal-mass cut-points on the std-Γ(α,1) scale: x_k = Γ⁻¹_std(α, k/K) = α·c_k.
+    // x_0 = 0, x_K = +∞ (P(α+1, +∞) = 1); represent the tail bin analytically.
+    const cut: Real[] = new Array(K + 1);
+    cut[0] = 0;
+    for (let k = 1; k < K; k++) cut[k] = inverseRegularizedLowerIncompleteGamma(alpha, k / K);
+    // P(α+1, x_k) at each finite cut-point; the K-th (∞) is exactly 1.
+    const Pcum: Real[] = new Array(K + 1);
+    Pcum[0] = 0;
+    for (let k = 1; k < K; k++) Pcum[k] = regularizedLowerIncompleteGamma(alpha + 1, cut[k]);
+    Pcum[K] = 1;
+    const rates: Real[] = new Array(K);
+    for (let k = 0; k < K; k++) rates[k] = K * (Pcum[k + 1] - Pcum[k]);
+    // Mean-1 rescale (analytic mean is 1; this only sweeps up incomplete-Γ round-off).
+    const meanRate = rates.reduce((s, r) => s + r, 0) / K;
+    return rates.map((r) => r / meanRate);
+}
+
 // ============================================================================
 // `gammaIidRateMixture` LogTargetTerm
 // ============================================================================

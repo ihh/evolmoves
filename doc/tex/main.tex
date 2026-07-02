@@ -7610,6 +7610,99 @@ field analogue is $\fieldrate \to 0$ (or all $\pifield{\siteclass}{\fieldsym}$
 equal across $\fieldsym$), at which $\fieldjoint$ factorises and every
 $\Delta_{\coupterm}$ vanishes.
 
+\providecommand{\piarch}[1]{\eqm^{[#1]}}
+\providecommand{\narch}{K_a}
+\providecommand{\archmap}{\phi}
+\providecommand{\archconc}{\rho_{\mathrm{arch}}}
+\providecommand{\ratemult}{m}
+
+\paragraph{Archetype sharing of the stationary tensor.}
+The $(\nclasses, \nfield)$ free stationaries $\{\pifield{\siteclass}{\fieldsym}\}$
+above are, in the corpus regime, over-parameterised: many
+$(\siteclass, \fieldsym)$ cells share a stationary.  The implementation
+therefore draws them from a shared \emph{archetype vocabulary}
+$\{\piarch{1}, \ldots, \piarch{\narch}\}$ --- a second Dirichlet process,
+nested inside the field DP --- via a deterministic lookup
+$\pifield{\siteclass}{\fieldsym} = \piarch{\archmap(\siteclass, \fieldsym)}$,
+where the assignment $\archmap:\,(\siteclass,\fieldsym)\to\{1,\ldots,\narch\}$
+carries a $\mathrm{CRP}(\archconc)$ prior and each archetype
+$\piarch{a} \sim \mathrm{Dirichlet}(\alpha_{\mathrm{arch}}\mathbf{1}_k)$.
+The per-rate block emission of the Hierarchical Felsenstein recursion is
+\emph{unchanged} --- only the prior over the $(\siteclass,\fieldsym)\to$
+stationary map, and which parameters the samplers touch, change.  At
+$\narch = \nclasses\!\cdot\!\nfield$ with $\archmap$ the identity this
+recovers the free tensor above \emph{bit-identically}, so the archetype
+model is a strict generalisation (a coarser, data-adaptive tying).  The
+archetype base is a \emph{sparse} Dirichlet, $\piarch{a} \sim
+\mathrm{Dirichlet}(\alpha_{\mathrm{arch}}\mathbf{1}_k)$ with
+$\alpha_{\mathrm{arch}} = 0.5$: the sparsity is deliberate --- it drives
+each archetype toward a distinct, peaked stationary, so the shared
+vocabulary stays identifiable; a flat/Laplace base ($\alpha \geq 1$)
+lets the archetypes blur into one another and the vocabulary collapses.
+The one hazard of $\alpha < 1$ --- the block sampler forms fractional
+augmented residue counts $n$, and $\mathrm{Dirichlet}(\alpha + n)$
+diverges as a concentration parameter $\alpha + n \downarrow 0$ --- is
+handled by \emph{clamping} each effective concentration
+$\alpha + n \mapsto \max(\alpha + n,\ \varepsilon)$ (with $\varepsilon$ a
+tiny floor, $\sim 10^{-300}$), NOT by inflating $\alpha$.  Each archetype
+takes a tempered conjugate block update $\piarch{a}\mid\cdot\sim
+\mathrm{Dirichlet}(\kappa\bar{\piarch{a}} + N^{(a)})$ (a fixed
+data-size-independent concentration $\kappa$, so per-move acceptance does
+not decay with corpus size), Metropolised against the exact block
+marginal --- the reverse-E-step firewall makes the tempered proposal
+detailed-balanced, whereas an untempered Gibbs draw is biased off the
+F81 target.
+
+The archetype assignment $\archmap$ is sampled by per-cell Gibbs
+reassignment (moving one $(\siteclass,\fieldsym)$ cell to an existing or
+fresh archetype under the CRP full conditional $\times$ the block-marginal
+likelihood).  Because the sparse base makes single-cell moves unable to
+split a \emph{collapsed} archetype --- once two well-supported clusters
+have merged, no single-cell reassignment lowers the target --- a
+co-ordinated \emph{restricted-Gibbs split--merge} Metropolis--Hastings
+move \cite{JainNeal2004} (a merge fusing two archetypes' cells, a split
+partitioning one archetype's cells via a restricted-Gibbs launch scan) is
+a named increment, to be matched to the TKF-DP corpus trainer's
+split--merge kernel \cite{LargeHolmes2026tkfdp}.
+
+\paragraph{Rate heterogeneity: field-jump and per-site substitution-rate mixtures.}
+Two independent rate axes lift the single global field rate $\fieldrate$
+and the unit residue-CTMC rate to \emph{discretised $\Gamma + I$
+mixtures} (the mean-one $K$-bin quantile-MEAN discretisation --- so the
+mixture mean is exactly the base rate --- plus an optional invariable
+atom at rate $0$), marginalised over the (finite) mixture so the block
+likelihood stays a closed sum:
+\begin{itemize}
+\item \emph{Field-jump rate (per cluster).}  Each coevolving block draws a
+  field-rate multiplier $\ratemult^{F} \in \{0, \ratemult^{F}_1, \ldots,
+  \ratemult^{F}_{K_r}\}$ ($\ratemult^{F}_r$ the mean-one $\Gamma(\alpha_F)$
+  quantile means; the $0$ atom, probability $p^{F}_{\mathrm{inv}}$, is a
+  frozen field), scaling the selector CTMC $\fieldgen \mapsto
+  \ratemult^{F}\fieldgen$.  The block emission is marginalised over the
+  block's multiplier, $\log\!\sum_{r} W^{F}_r\, P(\mathrm{block}\mid
+  \ratemult^{F}_r\fieldrate)$ --- an OUTER sum over the $K_r{+}1$ bins.
+\item \emph{Substitution rate (per site).}  Each column independently
+  draws a substitution-rate multiplier $\ratemult^{S}$ from an analogous
+  $\Gamma(\alpha_S) + I$ grid (invariable probability
+  $p^{S}_{\mathrm{inv}}$, the $+I$ class), scaling that column's residue
+  generator $\Qfield{\siteclass}{\fieldsym} \mapsto
+  \ratemult^{S}\Qfield{\siteclass}{\fieldsym}$; the per-column
+  marginalisation threads INSIDE the block recursion.  This is ordinary
+  across-site $+\Gamma+I$ rate variation (\secref{subparam}) carried on
+  the dynamic-field residue CTMC.
+\end{itemize}
+Both axes reduce to the base dynamic field \emph{bit-identically} at
+$K_r = 1,\ p_{\mathrm{inv}} = 0$ (a single unit-rate bin, no invariable
+atom).  The shape hyperparameters $\alpha_F, \alpha_S$ (with
+$\mathrm{Gamma}$ priors) and the invariable fractions $p^{F}_{\mathrm{inv}},
+p^{S}_{\mathrm{inv}}$ (with $\mathrm{Beta}$ priors) are sampled by
+Metropolis--Hastings random walks against the marginalised block
+likelihood; the discrete per-cluster and per-site multipliers are summed
+out, never stored.  The field-jump-rate axis is the covarion analogue at
+the level of the \emph{mediator} (how fast the coupling itself
+re-equilibrates varies across blocks), distinct from the per-site rate
+axis (how fast residues evolve varies across columns).
+
 
 \section{The MixDom generalised Phylo-HMM}
 \seclabel{mixdom}

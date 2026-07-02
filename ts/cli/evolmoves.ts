@@ -1636,6 +1636,13 @@ async function executeMcmcRun(opts: any): Promise<void> {
             const rhoDyn = new Array<number>(LDyn).fill(1 / LDyn);
             const piClassDyn = new Array<number>(KcDyn).fill(1 / KcDyn);
             const dynParams = { rho: rhoDyn, piField: piFieldDyn, S: SDyn, piClass: piClassDyn, eta: 1, rhoChain: rhoChainDyn };
+            // Increments B/C: the discretised-Γ+I field-flip-rate and per-site substitution-rate
+            // axes.  Bins default 1 (a single unit-rate bin) and the hyperparameter-move weights
+            // default 0, so the axes are OFF by default and the scorer is bit-identical to the base
+            // (Increment-A) dynfield (proven Object.is in dynfield-rate-axes.test.ts).  One weight per
+            // axis drives BOTH that axis's α-Γ-shape and p_inv slides.
+            const fieldRateWeight = parseFloat(opts.weightDynfieldFieldRate);
+            const siteRateWeight = parseFloat(opts.weightDynfieldSiteRate);
             const dynOpts = {
                 alphaZ: parseFloat(opts.dynfieldAlphaz),
                 reassignWeight: parseFloat(opts.weightDynfieldReassign),
@@ -1646,9 +1653,25 @@ async function executeMcmcRun(opts: any): Promise<void> {
                 piFieldWeight: parseFloat(opts.weightDynfieldPifield),
                 rhoWeight: parseFloat(opts.weightDynfieldRho),
                 rhoChainWeight: parseFloat(opts.weightDynfieldRhochain),
+                // Increment B (per-cluster field-flip-rate Γ+I):
+                fieldRateBinsK: parseInt(opts.dynfieldFieldRateBins, 10),
+                fieldRateAlpha: parseFloat(opts.dynfieldFieldRateAlpha),
+                fieldRatePinv: parseFloat(opts.dynfieldFieldRatePinv),
+                fieldRateAlphaWeight: fieldRateWeight,
+                fieldRatePinvWeight: fieldRateWeight,
+                // Increment C (per-site substitution-rate Γ+I):
+                siteRateBinsK: parseInt(opts.dynfieldSiteRateBins, 10),
+                siteRateAlpha: parseFloat(opts.dynfieldSiteRateAlpha),
+                siteRatePinv: parseFloat(opts.dynfieldSiteRatePinv),
+                siteRateAlphaWeight: siteRateWeight,
+                siteRatePinvWeight: siteRateWeight,
             };
+            const frK = dynOpts.fieldRateBinsK, srK = dynOpts.siteRateBinsK;
+            const rateAxes = (frK > 1 || dynOpts.fieldRatePinv > 0 || srK > 1 || dynOpts.siteRatePinv > 0)
+                ? `; field-rate Γ+I bins ${frK}/p_inv ${dynOpts.fieldRatePinv} (α ${dynOpts.fieldRateAlpha}${fieldRateWeight > 0 ? ' SAMPLED' : ''}), site-rate Γ+I bins ${srK}/p_inv ${dynOpts.siteRatePinv} (α ${dynOpts.siteRateAlpha}${siteRateWeight > 0 ? ' SAMPLED' : ''})`
+                : '; rate axes OFF (bit-identical base dynfield)';
             pushTerm({ type: 'columnDynfield', params: dynParams, opts: dynOpts });
-            if (!quiet) process.stderr.write(`Registered cap>2 dynfield latent-field coevolution (\\secref{tkfdp-dynfield}; K_c=${KcDyn} site classes, L=${LDyn} fields, A=${A}, piField seeded from -m equilibrium, ρ_chain ${rhoChainDyn}, α_z ${opts.dynfieldAlphaz}; reassign weight ${dynOpts.reassignWeight} subsample ${dynOpts.reassignSubsample}, site-class weight ${dynOpts.siteClassWeight}; field-param moves piClass/piArch/ρ/ρ_chain weights ${dynOpts.piClassWeight}/${dynOpts.piFieldWeight}/${dynOpts.rhoWeight}/${dynOpts.rhoChainWeight}; FIXED ALIGNMENT).\n`);
+            if (!quiet) process.stderr.write(`Registered cap>2 dynfield latent-field coevolution (\\secref{tkfdp-dynfield}; K_c=${KcDyn} site classes, L=${LDyn} fields, A=${A}, piField seeded from -m equilibrium, ρ_chain ${rhoChainDyn}, α_z ${opts.dynfieldAlphaz}; reassign weight ${dynOpts.reassignWeight} subsample ${dynOpts.reassignSubsample}, site-class weight ${dynOpts.siteClassWeight}; field-param moves piClass/piArch/ρ/ρ_chain weights ${dynOpts.piClassWeight}/${dynOpts.piFieldWeight}/${dynOpts.rhoWeight}/${dynOpts.rhoChainWeight}${rateAxes}; FIXED ALIGNMENT).\n`);
         }
         if (opts.sampleCat) {
             // CAT-Poisson DP site-profile mixture (\secref{cat}): the term owns the

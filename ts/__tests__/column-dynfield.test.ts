@@ -58,7 +58,8 @@ describe('columnDynfieldPrior — composition + operators run end-to-end', () =>
     expect(term.stateSchema!.map((s) => s.slotName).sort()).toEqual(
       ['cluster.alphaZ', 'column.partition', 'column.siteClass',
        'dynfield.S', 'dynfield.alphaArch', 'dynfield.archAssign', 'dynfield.eta', 'dynfield.piArch',
-       'dynfield.piClass', 'dynfield.rhoArch', 'dynfield.rhoBetas', 'dynfield.rhoChain'].sort());
+       'dynfield.piClass', 'dynfield.rhoArch', 'dynfield.rhoBetas', 'dynfield.rhoChain',
+       'dynfield.fieldRate', 'dynfield.siteRate'].sort());
     expect(term.likelihoodFactorOverrides!.has('substitution-felsenstein')).toBe(true);
     expect(term.operators!.map((o) => o.name)).toContain('dynfield.siteClassGibbs');
     expect(term.operators!.map((o) => o.name)).toContain('cluster.reassignColumns');

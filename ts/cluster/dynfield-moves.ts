@@ -21,6 +21,8 @@ import { ChainState, StateSlot, Operator, EffectClass } from '../priors';
 import { ClusterContext, buildClusterContext, blockMembersOf } from './cluster-likelihood';
 import { dynfieldHistoryBlockLogLikMMWired as dynfieldHistoryBlockLogLikMM } from './dynfield-kernel';
 import { ArchetypeState, identityArchState, materialisePiField } from './dynfield-archetype';
+import { RateBins, fieldRateBins } from './dynfield-field-rate';
+import { siteRateBins } from './dynfield-site-rate';
 
 /** The per-column site-class assignment: a `StringMap` slot (coord-key → class index
  *  as a decimal string).  A column absent from the slot defaults to class 0. */
@@ -75,12 +77,36 @@ export interface DynfieldParams {
   /** Archetype indirection state.  Absent on a hand-built `DynfieldParams` ⇒ the IDENTITY
    *  archetype state is synthesised from `piField` when slotting ({@link writeDynfieldParamSlots}). */
   arch?: ArchetypeState;
+  /** Increment B — per-CLUSTER field-flip-rate Γ+I mixture hyperparameters (marginalised, NOT
+   *  sampled per-block).  `fieldRateK` bins (default 1 ⇒ off), Γ shape `α_γ` (`fieldRateAlpha`),
+   *  invariant-atom mass `p_inv` (`fieldRatePinv`, default 0).  K=1, p_inv=0 ⇒ Increment A. */
+  fieldRateK?: number;
+  fieldRateAlpha?: Real;
+  fieldRatePinv?: Real;
+  /** Increment C — per-SITE substitution-rate Γ+I mixture hyperparameters (marginalised inside the
+   *  per-column branchP).  `siteRateK` bins, Γ shape `α_γ^site` (`siteRateAlpha`), witness-site
+   *  invariant-atom mass `p_inv^site` (`siteRatePinv`).  K=1, p_inv=0 ⇒ Increment A. */
+  siteRateK?: number;
+  siteRateAlpha?: Real;
+  siteRatePinv?: Real;
 }
 
 /** The field params the latent-field LIKELIHOOD reads (the `piClass`-free subset — the per-column
- *  site-class is conditioned on, not part of the ELBO).  Mirrors `LatentFieldParams`. */
-export function latentFieldParamsOf(p: DynfieldParams): { rho: Real[]; piField: Real[][][]; S: Real[][]; eta?: Real; rhoChain?: Real } {
-  return { rho: p.rho, piField: p.piField, S: p.S, eta: p.eta, rhoChain: p.rhoChain };
+ *  site-class is conditioned on, not part of the ELBO).  Mirrors `LatentFieldParams`.  Carries the
+ *  Increment B/C rate-bin MIXTURES (marginalised in the block likelihood): the field-rate bins (B,
+ *  an OUTER logSumExp over the block scorer) and the site-rate bins (C, an INNER per-column branchP
+ *  mixture).  Both default to the single `[m=1,w=1]` bin ⇒ Increment A. */
+export function latentFieldParamsOf(p: DynfieldParams): { rho: Real[]; piField: Real[][][]; S: Real[][]; eta?: Real; rhoChain?: Real; fieldRateBins: RateBins; siteRateBins: RateBins } {
+  return { rho: p.rho, piField: p.piField, S: p.S, eta: p.eta, rhoChain: p.rhoChain, ...dynfieldRateBinsOf(p) };
+}
+
+/** Build the Increment B (field-rate) + C (site-rate) discretised-Γ+I bin mixtures from the params'
+ *  hyperparameters.  Both default to the single-bin `[m=1,w=1]` (K=1, p_inv=0 ⇒ Increment A). */
+export function dynfieldRateBinsOf(p: DynfieldParams): { fieldRateBins: RateBins; siteRateBins: RateBins } {
+  return {
+    fieldRateBins: fieldRateBins(p.fieldRateK ?? 1, p.fieldRateAlpha ?? 1, p.fieldRatePinv ?? 0),
+    siteRateBins: siteRateBins(p.siteRateK ?? 1, p.siteRateAlpha ?? 1, p.siteRatePinv ?? 0),
+  };
 }
 
 // ── Field-parameter state slots (owned by `columnDynfieldPrior`; threaded to the scorer so the
@@ -98,6 +124,11 @@ export const DYNFIELD_RHOBETAS_SLOT = 'dynfield.rhoBetas';   // (L−1,) stick-b
 export const DYNFIELD_RHOCHAIN_SLOT = 'dynfield.rhoChain';   // [ρ_chain]
 export const DYNFIELD_S_SLOT = 'dynfield.S';                 // (A·A,) flattened exchangeabilities
 export const DYNFIELD_ETA_SLOT = 'dynfield.eta';             // [η]
+// Increment B/C: the per-cluster field-flip-rate + per-site substitution-rate Γ+I hyperparameters.
+// `dynfield.fieldRate`/`dynfield.siteRate` each carry `[K, α_γ, p_inv]` (K fixed; α_γ / p_inv sampled
+// by the α/p_inv RW moves).  Absent ⇒ K=1, α_γ=1, p_inv=0 ⇒ Increment A (bit-identical).
+export const DYNFIELD_FIELDRATE_SLOT = 'dynfield.fieldRate'; // [K_r, α_γ, p_inv]
+export const DYNFIELD_SITERATE_SLOT = 'dynfield.siteRate';   // [K_r_site, α_γ^site, p_inv^site]
 
 /** Invert {@link stickBreakingToRho}: ρ (length L, Σ=1) → the L−1 sticks β.  `β_i = ρ_i / remaining`,
  *  `remaining −= ρ_i`.  Clamps each β into (0,1) to stay in the open simplex interior. */
@@ -131,6 +162,9 @@ export function writeDynfieldParamSlots(p: DynfieldParams): Map<string, StateSlo
   m.set(DYNFIELD_RHOCHAIN_SLOT, { kind: 'RealArray', value: [p.rhoChain ?? 1] });
   m.set(DYNFIELD_S_SLOT, { kind: 'RealArray', value: Sflat });
   m.set(DYNFIELD_ETA_SLOT, { kind: 'RealArray', value: [p.eta ?? 1] });
+  // Increment B/C rate-mixture hyperparameters (K fixed; α_γ / p_inv sampled).
+  m.set(DYNFIELD_FIELDRATE_SLOT, { kind: 'RealArray', value: [p.fieldRateK ?? 1, p.fieldRateAlpha ?? 1, p.fieldRatePinv ?? 0] });
+  m.set(DYNFIELD_SITERATE_SLOT, { kind: 'RealArray', value: [p.siteRateK ?? 1, p.siteRateAlpha ?? 1, p.siteRatePinv ?? 0] });
   return m;
 }
 
@@ -163,7 +197,43 @@ export function readDynfieldParams(extra: Map<string, StateSlot>): DynfieldParam
   const piField = materialisePiField(arch, Kc, L, A);
   const rhoChain = (extra.get(DYNFIELD_RHOCHAIN_SLOT)!.value as number[])[0];
   const eta = (extra.get(DYNFIELD_ETA_SLOT)!.value as number[])[0];
-  return { rho, piField, S, piClass, eta, rhoChain, arch };
+  // Increment B/C rate-mixture hyperparameters (absent ⇒ K=1, α_γ=1, p_inv=0 ⇒ Increment A).
+  const fr = extra.get(DYNFIELD_FIELDRATE_SLOT)?.value as number[] | undefined;
+  const sr = extra.get(DYNFIELD_SITERATE_SLOT)?.value as number[] | undefined;
+  return {
+    rho, piField, S, piClass, eta, rhoChain, arch,
+    fieldRateK: fr ? Math.round(fr[0]) : 1, fieldRateAlpha: fr ? fr[1] : 1, fieldRatePinv: fr ? fr[2] : 0,
+    siteRateK: sr ? Math.round(sr[0]) : 1, siteRateAlpha: sr ? sr[1] : 1, siteRatePinv: sr ? sr[2] : 0,
+  };
+}
+
+/**
+ * Increment B — the field-rate MARGINALISED block log-likelihood.  Wraps the wired MM scorer with
+ * the OUTER field-rate log-sum `logSumExp_b [ logW_b + blockLogLikAtRate(ρ_chain·m_b) ]` (each block
+ * independently mixes over the field-flip-rate bins; the K_r+1 scorer calls share nothing but are
+ * cheap for the small blocks this model uses).  Increment C is TRANSPARENT here — the site-rate bins
+ * are threaded into the scorer's per-column `branchP` under the same scalar-eta signature (a LINEAR
+ * matrix mixture inside, NOT an outer log-sum — B and C must never swap).
+ *
+ * The single-bin field-rate default (K_r=1, p_inv=0) collapses the outer log-sum to the ONE
+ * Increment-A term at `ρ_chain·1` — bit-identical.
+ */
+export function dynfieldBlockLogLikMarginalised(
+  history: History, root: Node, cols: MSAColumn[], classes: number[],
+  rho: Real[], piField: Real[][][], S: Real[][], eta: Real, rhoChain: Real,
+  fieldRate: RateBins, siteRate: RateBins,
+): Real {
+  // Increment A / single-bin fast path: exactly one field-rate bin at m=1 ⇒ the plain scorer.
+  if (fieldRate.rates.length === 1 && fieldRate.rates[0] === 1 && fieldRate.logW[0] === 0) {
+    return dynfieldHistoryBlockLogLikMM(history, root, cols, classes, rho, piField, S, eta, rhoChain, siteRate);
+  }
+  const terms: Real[] = [];
+  for (let b = 0; b < fieldRate.rates.length; b++) {
+    // m=0 ⇒ ρ_chain·m=0 (field frozen): the MM scorer is EXACT there (β=1, pfRow=identity, jump=0),
+    // the per-class-GTR-singleton limit.  Site-rate mixing (C) stays inside branchP.
+    terms.push(fieldRate.logW[b] + dynfieldHistoryBlockLogLikMM(history, root, cols, classes, rho, piField, S, eta, rhoChain * fieldRate.rates[b], siteRate));
+  }
+  return logSumExp(terms);
 }
 
 /**
@@ -174,13 +244,15 @@ export function readDynfieldParams(extra: Map<string, StateSlot>): DynfieldParam
  * unnormalised log-weights `log π_class(c) + blockLogLik(block | c_i=c)` are
  * normalised + drawn (a single-coordinate Gibbs update, hence π-invariant). */
 /** The unnormalised log full-conditional `log π_class(c) + blockLogLik(block_i | c_i=c)`
- *  over the candidate classes of `colI` (others held fixed) — the exact Gibbs weights. */
+ *  over the candidate classes of `colI` (others held fixed) — the exact Gibbs weights.  Scores under
+ *  the Increment-B field-rate marginaliser + Increment-C site-rate mixture (both from `params`). */
 export function siteClassLogWeights(
   siteClass: Map<string, number>, colI: MSAColumn, blockHashes: string[],
   history: History, root: Node, hashToCol: Map<string, MSAColumn>, colHash: Map<MSAColumn, string>,
   params: DynfieldParams,
 ): Real[] {
   const { rho, piField, S, piClass, eta = 1, rhoChain = 1 } = params;
+  const { fieldRateBins: fr, siteRateBins: sr } = dynfieldRateBinsOf(params);
   const Kc = piClass.length;
   const hI = colHash.get(colI)!;
   const blockCols = blockHashes.map((h) => hashToCol.get(h)!);
@@ -188,7 +260,7 @@ export function siteClassLogWeights(
   const logW: Real[] = [];
   for (let c = 0; c < Kc; c++) {
     const classes = blockHashes.map((h, k) => (k === iIdx ? c : (siteClass.get(h) ?? 0)));
-    logW.push(Math.log(piClass[c]) + dynfieldHistoryBlockLogLikMM(history, root, blockCols, classes, rho, piField, S, eta, rhoChain));
+    logW.push(Math.log(piClass[c]) + dynfieldBlockLogLikMarginalised(history, root, blockCols, classes, rho, piField, S, eta, rhoChain, fr, sr));
   }
   return logW;
 }

@@ -1,8 +1,20 @@
 # Sub-1 Dirichlet / concentration prior audit (2026-07-02)
 
+> **UPDATE (2026-07-02, later same day) — the dynfield archetype fix is REVERSED.** Ian confirmed the
+> archetype-stationary base MUST stay SPARSE (pseudocount **0.5**, NOT the Laplace 2.0 recommended
+> below): the sparsity is load-bearing — it keeps the archetype stationaries distinct, and a flat/Laplace
+> base (α≥1) blurs them so the shared vocabulary COLLAPSES. The α<1 fractional-count singularity is
+> instead handled by CLAMPING: `block-gibbs.ts:subSimplexBlockAlpha` now floors the effective
+> concentration `α+count` at 1e-300 (was a throw) and `logDirichletDensity` floors the density argument x
+> at 1e-12 for α<1 — both symmetric ⇒ DB-safe. The clamp, not the inflated pseudocount, is the fix. The
+> repo-wide sweep below still stands (no OTHER live sub-1 hazard); only the dynfield-archetype recommendation
+> changed. Split-merge MH (Jain-Neal 2004) is the companion move that lets the sparse base escape a
+> collapsed-archetype mode (pending, to match the ~/tkf-dp trainer).
+
 Triggered by the dynfield archetype-stationary prior blowing up at pseudocount 0.5 with fractional
-data counts (fixed → 2.0, Laplace +1). A read-only sweep of all of `ts/` for sparsity-inducing
-(<1) Dirichlet/Beta/Gamma-shape priors that can hit a singularity when counts are low.
+data counts (originally fixed → 2.0 Laplace +1; see the UPDATE above — now 0.5 + clamp). A read-only
+sweep of all of `ts/` for sparsity-inducing (<1) Dirichlet/Beta/Gamma-shape priors that can hit a
+singularity when counts are low.
 
 ## Bottom line — NO shipped production default is sub-1
 

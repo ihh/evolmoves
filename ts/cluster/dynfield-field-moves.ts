@@ -38,6 +38,7 @@ import {
   readSiteClass, readDynfieldParams, readArchState, DynfieldParams,
   DYNFIELD_PICLASS_SLOT, DYNFIELD_PIARCH_SLOT, DYNFIELD_ARCHASSIGN_SLOT, DYNFIELD_RHOARCH_SLOT,
   DYNFIELD_ALPHAARCH_SLOT, DYNFIELD_RHOBETAS_SLOT, DYNFIELD_RHOCHAIN_SLOT,
+  DYNFIELD_FIELDRATE_SLOT, DYNFIELD_SITERATE_SLOT,
 } from './dynfield-moves';
 import { archStickBreakingToRho, archRow } from './dynfield-archetype';
 import { collectBlockCherries, blockClusterCherry } from './dynfield-hr-accum';
@@ -71,6 +72,18 @@ export interface DynfieldFieldPriors {
   /** `Gamma(shape,rate)` on `rhoChain` (default 2,1). */
   rhoChainShape?: Real;
   rhoChainRate?: Real;
+  /** Increment B — `Gamma(shape,rate)` on the field-flip-rate Γ shape `α_γ` (default 2,1) and
+   *  `Beta(a,b)` on the invariant-atom mass `p_inv` (default 1,1 = uniform). */
+  fieldRateAlphaShape?: Real;
+  fieldRateAlphaRate?: Real;
+  fieldRatePinvA?: Real;
+  fieldRatePinvB?: Real;
+  /** Increment C — `Gamma(shape,rate)` on the site-rate Γ shape `α_γ^site` (default 2,1) and
+   *  `Beta(a,b)` on the witness-site invariant-atom mass `p_inv^site` (default 1,1 = uniform). */
+  siteRateAlphaShape?: Real;
+  siteRateAlphaRate?: Real;
+  siteRatePinvA?: Real;
+  siteRatePinvB?: Real;
 }
 
 const filled = (n: number, v: number): Real[] => new Array<Real>(n).fill(v);
@@ -84,7 +97,7 @@ export function dynfieldFieldParamLogPrior(extra: Map<string, StateSlot>, priors
   const A = p.S.length;
   const Ka = Math.round(arch.piArchFlat.length / A);
   const aPc = priors.piClassConc ?? 1;
-  const aPa = priors.piArchConc ?? priors.piFieldConc ?? 2;   // archetype-stationary Dirichlet base: Laplace +1 (NOT tkf-dp's sparsity 0.5 — NaN at fractional counts <1)
+  const aPa = priors.piArchConc ?? priors.piFieldConc ?? 0.5;   // archetype-stationary Dirichlet base: SPARSE 0.5 (deliberate — keeps archetypes distinct; a flat/Laplace base blurs+collapses them). The α<1 fractional-count NaN hazard is handled by clamping α+count (subSimplexBlockAlpha + logDirichletDensity x-clamp), NOT by inflating α.
   const aB = priors.rhoBetaA ?? 1, bB = priors.rhoBetaB ?? 1;
   const shR = priors.rhoChainShape ?? 2, rtR = priors.rhoChainRate ?? 1;
   let lp = logDirichletDensity(p.piClass, filled(p.piClass.length, aPc));
@@ -100,6 +113,21 @@ export function dynfieldFieldParamLogPrior(extra: Map<string, StateSlot>, priors
   const betas = extra.get(DYNFIELD_RHOBETAS_SLOT)!.value as number[];
   for (const b of betas) lp += logBetaPdf(b, aB, bB);
   lp += logGammaPdf((p.rhoChain ?? 1), shR, rtR);
+  // Increment B/C — the field-rate + site-rate Γ+I hyperparameter priors (α_γ Gamma + p_inv Beta).
+  // Only scored when the AXIS IS ACTIVE (K>1 or p_inv>0): at the off default (K=1, p_inv=0) the
+  // hyperparameters are fixed constants, so omitting their (constant) prior densities keeps the term's
+  // logProb BIT-IDENTICAL to Increment A (the master reduction).  Once an axis is on, α_γ / p_inv are
+  // sampled by their RW moves and their Δprior must be seen here.
+  const fr = extra.get(DYNFIELD_FIELDRATE_SLOT)?.value as number[] | undefined;
+  if (fr && (Math.round(fr[0]) > 1 || fr[2] > 0)) {
+    lp += logGammaPdf(fr[1], priors.fieldRateAlphaShape ?? 2, priors.fieldRateAlphaRate ?? 1);
+    if (fr[2] > 0 && fr[2] < 1) lp += logBetaPdf(fr[2], priors.fieldRatePinvA ?? 1, priors.fieldRatePinvB ?? 1);
+  }
+  const sr = extra.get(DYNFIELD_SITERATE_SLOT)?.value as number[] | undefined;
+  if (sr && (Math.round(sr[0]) > 1 || sr[2] > 0)) {
+    lp += logGammaPdf(sr[1], priors.siteRateAlphaShape ?? 2, priors.siteRateAlphaRate ?? 1);
+    if (sr[2] > 0 && sr[2] < 1) lp += logBetaPdf(sr[2], priors.siteRatePinvA ?? 1, priors.siteRatePinvB ?? 1);
+  }
   return lp;
 }
 
@@ -438,6 +466,85 @@ export class RhoBetaSlideOperator implements Operator {
     return { proposed: { history: state.history, extra }, logHR };
   }
   adapt(a: { acceptanceRate: number }): void { this.sigma = clampStep(this.sigma * Math.exp(a.acceptanceRate - 0.44)); }
+}
+
+// ── Increment B/C rate-mixture hyperparameter RW-MH moves (α_γ multiplicative, p_inv logit) ──────
+//
+// The field-rate (B) + site-rate (C) Γ+I mixtures are MARGINALISED in the block likelihood (a
+// discrete sum), so the ONLY sampled degrees of freedom are the scalar hyperparameters α_γ (the Γ
+// shape) and p_inv (the invariant-atom mass) — one pair per axis.  These are ordinary reversible
+// scalar-RW MH moves (mirroring RhoChainSlide's multiplicative log-RW and RhoBetaSlide's logit-RW):
+// the Δprior sits in the term's logProb ({@link dynfieldFieldParamLogPrior}) and ΔLL in the
+// marginalised scorer, so DB is the standard scalar-RW-MH argument — NO augmentation (the RASER-ν
+// analog).  All `kind:'mh'`, 1-D scalars; no tempering (only the simplex block move is tempered).
+//
+// A move is INERT (self-reject, logHR 0) when its axis' slot is absent — additive/off-by-default.
+
+/** Multiplicative log-scale random walk on the Γ shape `α_γ` in a `dynfield.{field,site}Rate` slot
+ *  (`[K, α_γ, p_inv]`).  `log α' = log α + σ·z` ⇒ Jacobian `log(α'/α) = z`. */
+function rateAlphaSlide(name: string, slot: string, sigma0: Real, weight: Real): Operator {
+  let sigma = sigma0;
+  return {
+    name,
+    constraints: { preserves: [] },
+    effectClass: ['param'] as EffectClass[],
+    kind: 'mh',
+    weight,
+    propose: (state: ChainState, rng: RandomNumberGenerator): { proposed: ChainState; logHR: Real } => {
+      const cur = state.extra.get(slot)?.value as number[] | undefined;
+      if (!cur) return { proposed: state, logHR: 0 };            // axis off ⇒ inert
+      const z = sigma * sampleNormal(rng);
+      const next = [cur[0], cur[1] * Math.exp(z), cur[2]];
+      const extra = new Map(state.extra);
+      extra.set(slot, { kind: 'RealArray', value: next });
+      return { proposed: { history: state.history, extra }, logHR: z };   // log(α'/α)
+    },
+    adapt: (a: { acceptanceRate: number }): void => { sigma = clampStep(sigma * Math.exp(a.acceptanceRate - 0.44)); },
+  };
+}
+
+/** Logit random walk on the invariant-atom mass `p_inv ∈ (0,1)` in a `dynfield.{field,site}Rate`
+ *  slot.  `logit p' = logit p + σ·z` ⇒ Jacobian `log[p'(1−p')/(p(1−p))]`. */
+function ratePinvSlide(name: string, slot: string, sigma0: Real, weight: Real): Operator {
+  let sigma = sigma0;
+  return {
+    name,
+    constraints: { preserves: [] },
+    effectClass: ['param'] as EffectClass[],
+    kind: 'mh',
+    weight,
+    propose: (state: ChainState, rng: RandomNumberGenerator): { proposed: ChainState; logHR: Real } => {
+      const cur = state.extra.get(slot)?.value as number[] | undefined;
+      if (!cur) return { proposed: state, logHR: 0 };            // axis off ⇒ inert
+      const p = cur[2];
+      // A p_inv fixed at exactly 0 (axis running with NO invariant atom) has no logit — inert.
+      if (!(p > 0 && p < 1)) return { proposed: state, logHR: 0 };
+      const pNew = sigmoid(logit(p) + sigma * sampleNormal(rng));
+      const next = [cur[0], cur[1], pNew];
+      const extra = new Map(state.extra);
+      extra.set(slot, { kind: 'RealArray', value: next });
+      const logHR = (Math.log(pNew) + Math.log(1 - pNew)) - (Math.log(p) + Math.log(1 - p));
+      return { proposed: { history: state.history, extra }, logHR };
+    },
+    adapt: (a: { acceptanceRate: number }): void => { sigma = clampStep(sigma * Math.exp(a.acceptanceRate - 0.44)); },
+  };
+}
+
+/** `dynfield.fieldRateAlphaSlide` (Increment B): multiplicative log-RW on the field-flip-rate Γ shape. */
+export function fieldRateAlphaSlideOperator(sigma = 0.3, weight = 0): Operator {
+  return rateAlphaSlide('dynfield.fieldRateAlphaSlide', DYNFIELD_FIELDRATE_SLOT, sigma, weight);
+}
+/** `dynfield.fieldRatePinvSlide` (Increment B): logit-RW on the field-frozen invariant-atom mass. */
+export function fieldRatePinvSlideOperator(sigma = 0.3, weight = 0): Operator {
+  return ratePinvSlide('dynfield.fieldRatePinvSlide', DYNFIELD_FIELDRATE_SLOT, sigma, weight);
+}
+/** `dynfield.siteRateAlphaSlide` (Increment C): multiplicative log-RW on the site-rate Γ shape. */
+export function siteRateAlphaSlideOperator(sigma = 0.3, weight = 0): Operator {
+  return rateAlphaSlide('dynfield.siteRateAlphaSlide', DYNFIELD_SITERATE_SLOT, sigma, weight);
+}
+/** `dynfield.siteRatePinvSlide` (Increment C): logit-RW on the witness-site invariant-atom mass. */
+export function siteRatePinvSlideOperator(sigma = 0.3, weight = 0): Operator {
+  return ratePinvSlide('dynfield.siteRatePinvSlide', DYNFIELD_SITERATE_SLOT, sigma, weight);
 }
 
 // ── shared helpers ──────────────────────────────────────────────────────────────────────────────
