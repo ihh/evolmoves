@@ -655,6 +655,13 @@ async function executeMcmcRun(opts: any): Promise<void> {
                 if (!opts.quiet) process.stderr.write('--birth-death implies --time-tree (Mode-2): the birth-death prior scores node times.\n');
             }
         }
+        // F3.3 node-age calibration + monophyly constraint (\secref{nodecalibration}); both are
+        // Mode-2 (a calibration scores node ages; monophyly is DB-validated via the Mode-2
+        // reattach support restriction).
+        if ((opts.calibrate || opts.constraint) && !opts.timeTree) {
+            opts.timeTree = true;
+            if (!opts.quiet) process.stderr.write('--calibrate / --constraint imply --time-tree (Mode-2).\n');
+        }
         const inputPath = cfg.input;
         const modelPath = cfg.model;
         const outputPath = cfg.output;
@@ -1624,6 +1631,52 @@ async function executeMcmcRun(opts: any): Promise<void> {
                 timeTreeMovesTerm({ logScaleBound: 0.5 }),
                 timeTreeRateMovesTerm({ logScaleBound: 0.5 }),
             );
+            // F3.3 monophyly constraints + node-age calibrations (\secref{nodecalibration}).
+            if (opts.constraint || opts.calibrate) {
+                const { monophylyConstraintTerm, firstNonConformingClade } = await import('../timetree/monophyly');
+                const { nodeAgeCalibrationTerm } = await import('../timetree/calibration');
+                type Fam = import('../timetree/calibration').CalibrationFamily;
+                const conformClades: { name?: string; taxa: string[] }[] = [];
+                // --constraint "A,B,C|D,E" : monophyly clade(s).
+                if (opts.constraint) {
+                    for (const grp of String(opts.constraint).split('|').map((s: string) => s.trim()).filter(Boolean)) {
+                        const taxa = grp.split(',').map((s: string) => s.trim()).filter(Boolean);
+                        if (taxa.length < 2) { process.stderr.write(`Error: --constraint clade '${grp}' needs ≥2 taxa\n`); process.exit(1); }
+                        priorTerms.push(monophylyConstraintTerm({ clades: [{ name: grp, taxa }] }));
+                        conformClades.push({ name: grp, taxa });
+                    }
+                }
+                // --calibrate "A,B:lognormal:0.5,0.3:0.1|C,D:exponential:1" — taxa:family:params[:offset].
+                if (opts.calibrate) {
+                    for (const spec of String(opts.calibrate).split('|').map((s: string) => s.trim()).filter(Boolean)) {
+                        const f = spec.split(':').map((s: string) => s.trim());
+                        const taxa = (f[0] ?? '').split(',').map((s: string) => s.trim()).filter(Boolean);
+                        const famName = (f[1] ?? '').toLowerCase();
+                        const p = (f[2] ?? '').split(',').map(Number);
+                        const offset = f[3] !== undefined && f[3] !== '' ? Number(f[3]) : 0;
+                        let family: Fam;
+                        switch (famName) {
+                            case 'lognormal': family = { kind: 'lognormal', logMean: p[0], logSd: p[1] }; break;
+                            case 'exponential': family = { kind: 'exponential', mean: p[0] }; break;
+                            case 'gamma': family = { kind: 'gamma', shape: p[0], rate: p[1] }; break;
+                            case 'uniform': family = { kind: 'uniform', width: p[0] }; break;
+                            case 'normal': family = { kind: 'normal', mean: p[0], sd: p[1] }; break;
+                            default: process.stderr.write(`Error: --calibrate '${spec}': unknown family '${famName}' (lognormal|exponential|gamma|uniform|normal)\n`); process.exit(1); return;
+                        }
+                        const needed = famName === 'exponential' || famName === 'uniform' ? 1 : 2;
+                        if (p.length < needed || p.slice(0, needed).some((x) => !Number.isFinite(x)) || !Number.isFinite(offset)) {
+                            process.stderr.write(`Error: --calibrate '${spec}': family '${famName}' needs ${needed} finite parameter(s) (and a finite offset)\n`); process.exit(1);
+                        }
+                        priorTerms.push(nodeAgeCalibrationTerm({ taxa, offset, family }));
+                        conformClades.push({ name: spec, taxa });   // a calibration implies monophyly of its taxa
+                    }
+                }
+                const bad = firstNonConformingClade(conformClades, initialHistory, root);
+                if (bad !== null) {
+                    process.stderr.write(`Error: the initial tree does not make constrained/calibrated clade '${bad}' monophyletic; supply a conforming starting tree.\n`); process.exit(1);
+                }
+                if (!quiet) process.stderr.write(`Mode-2 (time-tree): ${conformClades.length} monophyly/calibration clade(s) registered (\\secref{nodecalibration}; initial tree conforms).\n`);
+            }
             if (!quiet) process.stderr.write(opts.masco
                 ? `Mode-2 (time-tree): rooted at node ${root}, MASCO structured coalescent (K=${mascoDemes.length} demes [${mascoDemes.join(',')}]) × UCLN(logMean=${M.toFixed(3)}, logSd=${sigma.toFixed(3)}) + time/rate moves registered.\n`
                 : opts.yule
