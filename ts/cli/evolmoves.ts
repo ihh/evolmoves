@@ -667,6 +667,19 @@ async function executeMcmcRun(opts: any): Promise<void> {
                 if (!opts.quiet) process.stderr.write('--fbd implies --time-tree (Mode-2): the fossilised birth-death prior scores node times (serial tip ages via --dates).\n');
             }
         }
+        // P0 birth-death skyline (\secref{bdsky}) — the piecewise-constant R_e(t) FBD; owns
+        // the genealogy prior (single owner).
+        if (opts.bdsky) {
+            if (opts.yule) { process.stderr.write('Error: --bdsky and --yule both own the tree prior; choose one.\n'); process.exit(1); }
+            if (opts.birthDeath) { process.stderr.write('Error: --bdsky and --birth-death both own the tree prior; choose one.\n'); process.exit(1); }
+            if (opts.fbd) { process.stderr.write('Error: --bdsky and --fbd both own the tree prior; choose one.\n'); process.exit(1); }
+            if (opts.masco) { process.stderr.write('Error: --bdsky and --masco both own the tree prior; choose one.\n'); process.exit(1); }
+            if (opts.families) { process.stderr.write('Error: --bdsky is not compatible with --families (Mode-2 × multi-family is a later increment).\n'); process.exit(1); }
+            if (!opts.timeTree) {
+                opts.timeTree = true;
+                if (!opts.quiet) process.stderr.write('--bdsky implies --time-tree (Mode-2): the birth-death skyline scores node times (serial tip ages via --dates).\n');
+            }
+        }
         // F3.3 node-age calibration + monophyly constraint (\secref{nodecalibration}); both are
         // Mode-2 (a calibration scores node ages; monophyly is DB-validated via the Mode-2
         // reattach support restriction).
@@ -1662,6 +1675,19 @@ async function executeMcmcRun(opts: any): Promise<void> {
                     diversificationWeight: parseFloat(opts.weightFbdDiversification),
                     turnoverWeight: parseFloat(opts.weightFbdTurnover),
                     serialRateWeight: parseFloat(opts.weightFbdSerialRate),
+                });
+            } else if (opts.bdsky) {
+                const { bdskyTerm } = await import('../timetree/bdsky');
+                genealogyPrior = bdskyTerm({
+                    intervals: parseInt(opts.bdskyIntervals, 10),
+                    changeTimes: opts.bdskyChangeTimes ? String(opts.bdskyChangeTimes).split(',').map((x: string) => parseFloat(x.trim())) : undefined,
+                    samplingFraction: parseFloat(opts.bdskyRho),
+                    rePriorLogSd: parseFloat(opts.bdskyReSd),
+                    deltaPriorRate: parseFloat(opts.bdskyDeltaPrior),
+                    rootAgePriorRate: parseFloat(opts.bdskyRootPrior),
+                    reWeight: parseFloat(opts.weightBdskyRe),
+                    deltaWeight: parseFloat(opts.weightBdskyDelta),
+                    sWeight: parseFloat(opts.weightBdskySamplingProportion),
                 });
             } else {
                 genealogyPrior = constantCoalescentTermFixedNe(Ne);

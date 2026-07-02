@@ -52,9 +52,11 @@ the multiple alignment under the TKF92 indel model, and additionally supports:
 - **Tree & clock priors** — uniform (Mode 1) and dated time-tree (Mode 2, `--time-tree`)
   with constant-N_e coalescent (with serial/heterochronous tips) + UCLN relaxed clock;
   diversification priors — Yule pure-birth (`--yule`), constant-rate birth-death
-  (`--birth-death`, with net diversification + turnover inferred), and the serially-sampled
+  (`--birth-death`, with net diversification + turnover inferred), the serially-sampled
   fossilised birth-death (`--fbd`, sampling through time at rate ψ for fossils / dated
-  pathogen genomes); node-age fossil calibrations (`--calibrate`) and monophyly constraints
+  pathogen genomes), and the birth-death skyline (`--bdsky`, the genomic-epidemiology
+  estimator of the effective reproduction number R_e(t) through time); node-age fossil
+  calibrations (`--calibrate`) and monophyly constraints
   (`--constraint`, enforced at proposal construction); structured coalescent (MASCO, with
   serial tips) and discrete-trait phylogeography (Lemey CTMC) terms.
 - **Indel / alignment plugins** — MixFrag fragment-mixture indels (`--mixfrag`), MixDom

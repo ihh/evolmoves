@@ -32,7 +32,7 @@ as it completes (don't let them pile up) and fix its in-repo path references whe
 
 ## Current state (last updated 2026-07-01)
 
-The MCMC kernel is validated and the fast suite is green (1683 tests / 193 suites, ~4 min).
+The MCMC kernel is validated and the fast suite is green (1699 tests / 194 suites, ~4 min).
 Recent landmarks (do **not** re-open these as if open — they are done):
 
 ### MCMC kernel
@@ -170,10 +170,39 @@ See `doc/plugin-author-guide.md` for the one-page reference.  Briefly:
   crBD/Yule reduction bit-check, density assembly, term logProb, slide HRs) + `_stat_fbd_db.test.ts`
   (the (d,ε,ψ) slides DB-validated on a DATED tree to marginal TV < 0.05 vs an INDEPENDENT
   importance-sampling reference).
-- **NEXT (queued):** the whole phylodynamics roadmap — P0 BDSKY (R_e(t) skyline; FBD ψ-density
-  piecewise-constant), P1a BDSIR, P1b growth-coalescent, P2 BDMM, P3a PhyDyn, P3b EpiInf
-  (`doc/findings/phylodynamics-roadmap-2026-07-01.md`). Deferred (named, NOT dropped): FBD
-  **sampled ancestors** (r<1, degree-2 nodes + SA moves; `\cite{Gavryushkina2014}`).
+- Deferred (named, NOT dropped): FBD **sampled ancestors** (r<1, degree-2 nodes + SA moves;
+  `\cite{Gavryushkina2014}`).
+
+### F3/P0 birth-death skyline (BDSKY, R_e(t)) — SHIPPED (2026-07-01, spec-first)
+- **The piecewise-constant FBD — the genomic-epidemiology R_e(t) estimator** (the roadmap's
+  highest-value epi feature). LaTeX `\secref{bdsky}` in the phylodynamics appendix; density
+  `\eqref{eq:bdskydensity}` = the FBD telescoped form with per-interval rates, via a
+  boundary-matched E-recursion `\eqref{eq:bdskyrecursion}` (`c2_i` fixed by CONTINUITY of E
+  across interval boundaries, not the closed form) + accumulated `logQ`. At L=1 bit-reduces
+  to FBD. `\cite{Stadler2013,Gavryushkina2014,MacPhersonEtAl2022,LoucaPennell2020}`.
+- **Design + math independently verified by a workflow** (4 agents): the E-recursion +
+  reduction confirmed against an independent Gavryushkina/Stadler backward recursion (max
+  err 2.7e-15 over a 2000-trial sweep incl. the subcritical R_e<1 regime).
+- `ts/timetree/bdsky.ts` `bdskyTerm` (ownsTreePrior): epi reparam **R_e=λ/δ** (per-interval
+  skyline, LogNormal prior), δ=μ+ψ (shared, Exp), s=ψ/δ (shared, Uniform) — removes FBD's
+  λ>μ restriction (R_e<1 = declining epidemic). ρ default **0** (serial epidemic: the most
+  recent tip is a ψ-sample, ρ-DEPENDENT extant/serial split). Equidistant intervals tied to
+  root (dynamic, recomputed every logProb — no stale grid) OR explicit `changeTimes`.
+  Operators: `bdsky.ReSlide` (per-interval, random-interval), `bdsky.deltaSlide`,
+  `bdsky.sSlide`. `bdskyTermFixed` for tests; exports `bdskyLogDensity`/`bdskyTreeStats`/
+  `intervalOf`/`equidistantChangeTimes`/`lambdaMuPsiFromReDeltaS`.
+- CLI `--bdsky` (implies `--time-tree`; mutually exclusive with `--fbd`/`--birth-death`/
+  `--yule`/`--masco`); `--bdsky-intervals` / `--bdsky-change-times` / `--bdsky-rho` /
+  `--bdsky-re-sd` / `--bdsky-delta-prior` / `--bdsky-root-prior` / `--weight-bdsky-*`.
+- Tests `bdsky.test.ts` — the correctness backbone is an INDEPENDENT numerical-ODE
+  cross-check (integrating E'/logQ' interval-by-interval, sharing no code with the closed
+  form) on a ≥3-interval tree + the L=1→FBD reduction + adversarial guards (intervalOf
+  low-closed/rootAge→L−1, ρ=0 extant-tip −∞, subcritical D>0 guard, empty-interval inertness)
+  — plus `_stat_bdsky_db.test.ts` ((R_e,δ,s) slides DB-validated on a 2-interval dated tree,
+  TV<0.05 vs independent IS).
+- **Louca-Pennell:** rates are piecewise-constant only (smooth is unidentifiable); keep the
+  interval count modest. **NEXT (queued):** P1a BDSIR, P1b growth-coalescent, P2 BDMM, P3a
+  PhyDyn, P3b EpiInf.
 
 ### F3 Yule + crBD generative SBC — SHIPPED (2026-07-01)
 - **Both diversification priors now have a generative simulation-based-calibration test**

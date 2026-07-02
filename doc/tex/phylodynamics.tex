@@ -88,4 +88,56 @@ sampled-ancestor} generalisation \cite{Gavryushkina2014} --- a nonzero probabili
 sample is a direct ancestor (a degree-2 node), requiring a removal probability $r<1$ and
 sampled-ancestor add/remove moves --- is a later increment.  The {\em birth-death
 skyline} \cite{Stadler2013} makes $(\yulerate,\deathrate,\serialrate)$ piecewise-constant
-on time intervals, reusing \eqref{eq:fbdfunctions} per interval (a later increment).
+on time intervals, reusing \eqref{eq:fbdfunctions} per interval (\secref{bdsky}).
+
+\subsection{Birth-death skyline (piecewise-constant $R_e(t)$)}
+\seclabel{bdsky}
+
+The birth-death skyline (BDSKY) \cite{Stadler2013} makes the FBD rates piecewise-constant
+on $L$ time intervals so that the effective reproduction number can change through time ---
+the standard genomic-epidemiology estimator of $R_e(t)$.  Partition backward time into
+intervals $[\alpha_i,\alpha_{i+1}]$, $i=0,\dots,L-1$, with $\alpha_0=0$ (the present $=$ the
+most recent sample) and $\alpha_L$ the origin ($=$ root age); the rates
+$(\yulerate_i,\deathrate_i,\serialrate_i)$ are constant on interval $i$.  The
+epidemiological reparameterisation \cite{Stadler2013} samples the effective reproduction
+number $R_{e,i}=\yulerate_i/\delta_i$, the becoming-uninfectious rate
+$\delta_i=\deathrate_i+\serialrate_i$, and the sampling proportion
+$s_i=\serialrate_i/\delta_i$, inverted by $\yulerate_i=R_{e,i}\delta_i$,
+$\deathrate_i=\delta_i(1-s_i)$, $\serialrate_i=s_i\delta_i$ --- which removes the FBD
+$\yulerate>\deathrate$ restriction ($R_e<1$ is a declining epidemic).
+
+Within interval $i$ the process functions solve \eqref{eq:fbdfunctions} with
+$c_{1,i}=\sqrt{(\yulerate_i-\deathrate_i-\serialrate_i)^2+4\yulerate_i\serialrate_i}$, but
+the constant $c_{2,i}$ is fixed by {\em continuity} of $E$ across the interval boundary
+rather than by the closed form: with $E$ flowing in from the younger interval and
+$E(\alpha_0)=1-\samplefrac$,
+\begin{equation}
+c_{2,i}=\frac{(\yulerate_i+\deathrate_i+\serialrate_i)-2\yulerate_i\,E(\alpha_i)}{c_{1,i}},
+\qquad E_i(\alpha_i)=E(\alpha_i),\quad E(\alpha_{i+1})=E_i(\alpha_{i+1}),
+\eqnlabel{bdskyrecursion}
+\end{equation}
+so $E$ has no boundary jump (absent boundary-$\samplefrac$ sampling \cite{Gavryushkina2014})
+and $E(\alpha_{i+1})$ initialises interval $i{+}1$.  The propagator flow accumulates across
+intervals: for $t$ in interval $i$,
+$\log Q(t)=\sum_{j<i}\log q_j(\alpha_{j+1})+\log q_i(t)$ with
+$\log q_i(\tau)=\log 4-c_{1,i}(\tau-\alpha_i)-2\log D_i(\tau)$,
+$D_i(\tau)=e^{-c_{1,i}(\tau-\alpha_i)}(1-c_{2,i})+(1+c_{2,i})$.  The reconstructed-tree
+density is \eqref{eq:fbddensity} with per-interval rates:
+\begin{equation}
+\log\prob{\cdot}=\nseqs_0\log\samplefrac
+  +\sum_{\text{branchings }x}\log\yulerate_{\iota(x)}
+  +\sum_{\text{serial }y}\log\serialrate_{\iota(y)}
+  +\log Q(\alpha_L)+\sum_{\text{internal }t}\log Q(t)
+  -\sum_{\text{serial }y}\log Q(y),
+\eqnlabel{bdskydensity}
+\end{equation}
+$\iota(t)$ the interval containing age $t$; conditioning on sampling subtracts
+$\log(1-E(\alpha_L))$.  At $L=1$ this is bit-identical to the FBD \eqref{eq:fbddensity}.
+
+Standard practice \cite{Stadler2013}: $R_e$ is the per-interval skyline quantity
+(LogNormal prior, median $1$ the growth-neutral null), while $\delta$ and $s$ are shared
+(or $\delta$ fixed from the clinical infectious period); $\samplefrac=0$ for a
+serially-sampled ongoing epidemic (the most recent tip is then a $\serialrate$-sample, not a
+$\samplefrac$-sample).  Rates must be piecewise-constant: smoothly time-varying
+birth-death rates are unidentifiable \cite{LoucaPennell2020} (congruence classes), whereas
+piecewise-constant rates are identifiable given enough tips.
