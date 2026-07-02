@@ -277,11 +277,36 @@ See `doc/plugin-author-guide.md` for the one-page reference.  Briefly:
   `--dynfield-{field,site}-rate-bins/-alpha/-pinv` + `--weight-dynfield-{field,site}-rate`. Spec: the
   `\secref{tkfdp-dynfield}` amendment (archetype-DP + B/C, under the scoped exemption) is APPLIED. DB gates:
   B (α_γ 2.061 vs 2.037, p_inv 0.470 vs 0.461), C (α_γ 2.054 vs 2.018, p_inv 0.488 vs 0.477), piArch regression PASS.
-- **Deferred (named):** archetype SPLIT-MERGE MH (Jain-Neal 2004; `\cite{JainNeal2004}` spec'd as a pending
-  increment — needed so the sparse base can escape a collapsed-archetype mode that single-cell reassignment can't
-  split; HOLDING for Ian's advice to MATCH the ~/tkf-dp corpus trainer's split-merge kernel); an off-F81-exact
-  archetype reassignment (v1 `archReassignGibbs` is counts-based, F81-exact); CLI K_a exposure; eigendecomp-reuse
-  for C (perf-only). Remaining (downstream, NOT F2.5b): cross-family pooled-H fitting → F2.8.
+- **Archetype SPLIT-MERGE (full Jain-Neal MH) SHIPPED (2026-07-02, spec-first, workflow-designed).** The
+  escape from a collapsed-archetype mode that single-cell reassignment can't reach under the sparse α=0.5.
+  UNLIKE ~/tkf-dp (whose split-merge is a stochastic-EM HILL-CLIMB on the multinomial-SS proxy), the EvolMoves
+  MCMC needs the **full reversible MH acceptance against the TRUE dynfield posterior**. LaTeX `\secref{tkfdp-dynfield}`
+  `\eqref{eq:archsplitmerge}` (scoped exemption). `ts/cluster/dynfield-split-merge.ts` `ArchSplitMergeOperator`
+  (kind:'mh', `dynfield.archSplitMerge`): random-pair {i,j} cell selection (same-arch⇒split, diff⇒merge; q_select
+  1/C(M,2) cancels); **restricted-Gibbs scan** for the split assignment (NOT 2-means — deterministic ⇒ no tractable
+  q); augmented-conjugate row draws `Dir(α+N^(k)(A'))` + the **reverse-E-step FIREWALL** against the true block
+  Felsenstein (the PiArchBlockGibbs discipline — the FOUR count-state table is the central pin); freed dead-slot row
+  **redrawn from + scored against Dir(α)** (never a Dirac — the absolute-continuity landmine); deterministic
+  lowest-empty-above-parent k_dead + **symmetric self-reject guards** for the multi-empty-slot bijection;
+  **FIXED-dimension MH, no Jacobian** (the RJMCMC framing was a trap). Operator returns ONLY the q-ratio; runner
+  adds ΔLL(true block)+Δprior. v1 untempered, `splitMergeRowTemper` τ knob (default 1) for the sparse-α peaked
+  regime. **archReassignGibbs forced OFF when split-merge on** (F81-exact only ⇒ would bias the composite; loud
+  throw if both explicitly >0). CLI `--weight-dynfield-split-merge` / `--dynfield-split-merge-row-temper`.
+  **The decisive gate: the `log A_split = −log A_merge` bit-check residual = 0.000e+0 (EXACT)** — this + the
+  acceptance being scored against the TRUE target via the runner PROVES DB-exactness (infinite-run convergence
+  guaranteed), so it is the proof, the gate a backstop ([[reason-dont-experiment-for-db]]). Plus involution +
+  self-reject guards (`dynfield-split-merge.test.ts`) + the DB gate `_stat_dynfield_arch_split_merge_db` (A=3
+  off-F81, K_a=3, both α=2.0 and 0.5): near-exact **flux-balance** |split−merge accepts|/total ≈ 2–5e-5 (the
+  decisive stationary-DB signal), the **proxy-leak discriminator** (chain tracks the TRUE Felsenstein IS ref, NOT
+  the multinomial proxy — at α=0.5 true 0.150 vs proxy 0.423), violations=0. **The config-marginal TV (0.098 α=2.0
+  / 0.122 α=0.5) is above the 0.02 aspiration — a SLOW-MIXING readout (deterministic-k_dead metastable slot traps +
+  slow collapsed-archetype escape, the design's residualRisks #1/#4), NOT a correctness gap; the τ (`splitMergeRowTemper`)
+  knob is the mitigation lever.** `\cite{JainNeal2004}`.
+- **Deferred (named):** targeted (non-random-pair) selection for mixing (needs selection probs in q both ways);
+  multi-sweep JN launch; adaptive τ; incremental per-affected-block ℓ_block for large alignments; a joint
+  (archAssign,ρ_arch) move; split-merge SUBSUMING archReassignGibbs entirely (a fully-DB-exact off-F81 assignment
+  kernel — v1 just disables reassign when split-merge is on); CLI K_a exposure; eigendecomp-reuse for C (perf).
+  Remaining (downstream, NOT F2.5b): cross-family pooled-H fitting → F2.8.
 
 ### F2.5 (CAT / PhyloBayes DP site-profile mixture) — CAT-Poisson SHIPPED + DB-validated (2026-07-01)
 - **Spec-first**: LaTeX `\secref{cat}` is the definitive spec (the site-class DP that

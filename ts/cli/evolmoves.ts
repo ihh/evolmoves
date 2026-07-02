@@ -1665,13 +1665,21 @@ async function executeMcmcRun(opts: any): Promise<void> {
                 siteRatePinv: parseFloat(opts.dynfieldSiteRatePinv),
                 siteRateAlphaWeight: siteRateWeight,
                 siteRatePinvWeight: siteRateWeight,
+                // Archetype split-merge (full Jain-Neal MH; default 0 = off). When > 0 the term forces
+                // the F81-only single-cell archetype reassignment off (archReassignWeight → 0).
+                splitMergeWeight: parseFloat(opts.weightDynfieldSplitMerge),
+                archReassignWeight: parseFloat(opts.weightDynfieldSplitMerge) > 0 ? 0 : undefined,
+                splitMergeRowTemper: parseFloat(opts.dynfieldSplitMergeRowTemper),
             };
             const frK = dynOpts.fieldRateBinsK, srK = dynOpts.siteRateBinsK;
             const rateAxes = (frK > 1 || dynOpts.fieldRatePinv > 0 || srK > 1 || dynOpts.siteRatePinv > 0)
                 ? `; field-rate Γ+I bins ${frK}/p_inv ${dynOpts.fieldRatePinv} (α ${dynOpts.fieldRateAlpha}${fieldRateWeight > 0 ? ' SAMPLED' : ''}), site-rate Γ+I bins ${srK}/p_inv ${dynOpts.siteRatePinv} (α ${dynOpts.siteRateAlpha}${siteRateWeight > 0 ? ' SAMPLED' : ''})`
                 : '; rate axes OFF (bit-identical base dynfield)';
+            const smNote = dynOpts.splitMergeWeight > 0
+                ? `; archetype SPLIT-MERGE ON (full Jain-Neal MH, weight ${dynOpts.splitMergeWeight}, row-temper ${dynOpts.splitMergeRowTemper}; single-cell reassignment forced OFF)`
+                : '';
             pushTerm({ type: 'columnDynfield', params: dynParams, opts: dynOpts });
-            if (!quiet) process.stderr.write(`Registered cap>2 dynfield latent-field coevolution (\\secref{tkfdp-dynfield}; K_c=${KcDyn} site classes, L=${LDyn} fields, A=${A}, piField seeded from -m equilibrium, ρ_chain ${rhoChainDyn}, α_z ${opts.dynfieldAlphaz}; reassign weight ${dynOpts.reassignWeight} subsample ${dynOpts.reassignSubsample}, site-class weight ${dynOpts.siteClassWeight}; field-param moves piClass/piArch/ρ/ρ_chain weights ${dynOpts.piClassWeight}/${dynOpts.piFieldWeight}/${dynOpts.rhoWeight}/${dynOpts.rhoChainWeight}${rateAxes}; FIXED ALIGNMENT).\n`);
+            if (!quiet) process.stderr.write(`Registered cap>2 dynfield latent-field coevolution (\\secref{tkfdp-dynfield}; K_c=${KcDyn} site classes, L=${LDyn} fields, A=${A}, piField seeded from -m equilibrium, ρ_chain ${rhoChainDyn}, α_z ${opts.dynfieldAlphaz}; reassign weight ${dynOpts.reassignWeight} subsample ${dynOpts.reassignSubsample}, site-class weight ${dynOpts.siteClassWeight}; field-param moves piClass/piArch/ρ/ρ_chain weights ${dynOpts.piClassWeight}/${dynOpts.piFieldWeight}/${dynOpts.rhoWeight}/${dynOpts.rhoChainWeight}${rateAxes}${smNote}; FIXED ALIGNMENT).\n`);
         }
         if (opts.sampleCat) {
             // CAT-Poisson DP site-profile mixture (\secref{cat}): the term owns the
