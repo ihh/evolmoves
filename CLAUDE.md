@@ -32,7 +32,7 @@ as it completes (don't let them pile up) and fix its in-repo path references whe
 
 ## Current state (last updated 2026-07-01)
 
-The MCMC kernel is validated and the fast suite is green (1657 tests / 190 suites, ~4 min).
+The MCMC kernel is validated and the fast suite is green (1663 tests / 191 suites, ~4 min).
 Recent landmarks (do **not** re-open these as if open — they are done):
 
 ### MCMC kernel
@@ -193,6 +193,32 @@ See `doc/plugin-author-guide.md` for the one-page reference.  Briefly:
 - CLI `--constraint "A,B|C,D"` (monophyly) + `--calibrate "A,B:family:params:offset"` (both imply
   `--time-tree`; start-of-run conformity check). Mode-2 single-chain ⇒ no term-codec needed.
 - Remaining: a calibration-density recovery/SBC test; the Heled-Drummond correction (v2).
+
+### F3.5 tip-dating — serial (heterochronous) coalescent SHIPPED (2026-07-01, spec-first)
+- LaTeX `\secref{coalescent}` (approved amendment): the interval backbone is the merged
+  sampling+coalescence timeline — `k_i` rises by one at each dated tip (going back), falls at
+  each coalescence (Rodrigo-Felsenstein 1999 / Drummond et al 2002). Density
+  `\eqref{eq:coalescentdensity}`, `(N-1)logNe` prefactor, and Ne-conjugacy UNCHANGED (only the
+  backbone differs); contemporaneous = the Kingman special case. `\secref{bdpriors}` FBD note
+  now cites Stadler2010/Heath2014 (dated tips under birth-death = sampling-through-time/FBD, a
+  SEPARATE deferred increment — NOT the reconstructed crBD).
+- `ts/timetree/coalescent.ts`: `coalescentIntervals` now builds the merged-timeline `S` (reads
+  leaf ages, +1/−1 events); `coalescentLogDensityFromS(S,N,Ne)` is the shared density;
+  `coalescentLogDensity(internalAges,N,Ne)` kept as the contemporaneous-Kingman reference.
+  Bit-identical for contemporaneous (all leaf ages 0).
+- CLI: `--dates <tsv>` (already loaded the `sampling.date` annotation; F3.5 WIRES it) → the
+  Mode-2 seeder seeds nonzero leaf ages (most-recent tip = age 0, older positive), which
+  auto-satisfies the calibration mandate via source (1). No new flag.
+- Moves reused; `timesScaling`/`upDown` (scale internal ages about origin 0) gained a
+  `timeOrderValid` out-of-support guard — a clean `−∞` self-reject when scaling would push an
+  internal below a fixed dated leaf, instead of a negative-branch likelihood throw
+  (bit-neutral for contemporaneous data).
+- Tests: `coalescent-heterochronous.test.ts` (merged-S vs hand values, Kingman reduction,
+  translation invariance, dated-tip-above-a-coalescence k=1) + `_stat_db_serial_coalescent`
+  (node-time moves sample the serial-coalescent internal-age law, MH-vs-grid mean+TV).
+- Deferred (named): **FBD** / birth-death-sampling (Stadler 2010 / Heath 2014 — needs
+  sampled-ancestor moves); sampled tip-date UNCERTAINTY (a leaf-age prior + bounded move);
+  serially-sampled MASCO; calendar-date string parsing (numeric decimal-year only).
 
 ### F1.6 (per-leaf annotation data) — foundational subset shipped (2026-06-11)
 - `History.leafAnnotations?: Map<string, Map<Node, unknown>>` field.

@@ -1556,16 +1556,34 @@ async function executeMcmcRun(opts: any): Promise<void> {
             let root = nodes.find(n => degree(n, tree) === 2);
             if (root === undefined) root = nodes.filter(n => degree(n, tree) >= 3).sort((a, b) => a - b)[0];
             if (root === undefined) { process.stderr.write('Error: --time-tree needs an internal node (tree too small)\n'); process.exit(1); }
+            // F3.5 tip-dating: seed nonzero leaf ages from --dates (the 'sampling.date' leaf
+            // annotation, \secref{coalescent} serial coalescent).  Ages are time-before-present:
+            // the most-recent sample (largest decimal-year date) is age 0, older samples positive.
+            const sampleDates = initialHistory.leafAnnotations?.get('sampling.date') as Map<number, number> | undefined;
+            const tipDated = sampleDates !== undefined && sampleDates.size > 0;
+            let dateOrigin = 0;
+            if (tipDated) {
+                for (const n of nodes) {
+                    if (degree(n, tree) <= 1 && !sampleDates!.has(n)) {
+                        const nm = initialHistory.nodeName?.nodeToName.get(n) ?? String(n);
+                        process.stderr.write(`Error: --dates supplied but leaf '${nm}' has no sampling date.\n`); process.exit(1);
+                    }
+                }
+                dateOrigin = Math.max(...[...sampleDates!.values()]);   // most-recent sample = present (age 0)
+            }
+            const leafAge = (n: number): number => tipDated ? dateOrigin - (sampleDates!.get(n) as number) : 0;
             // Node times by depth-from-leaves: t_n = max_c (t_c + B(n,c)) ⇒ t_parent > t_child everywhere.
+            // (leaf ages are the tip dates above — internal ages float above their dated children.)
             const nodeTimes = new Map<number, number>();
             const visit = (n: number): number => {
                 const kids = Children(n, tree, root!);
-                if (kids.length === 0) { nodeTimes.set(n, 0); return 0; }
+                if (kids.length === 0) { const a = leafAge(n); nodeTimes.set(n, a); return a; }
                 let t = 0;
                 for (const c of kids) t = Math.max(t, visit(c) + initialHistory.branchLength.get(makeBranchKey(n, c))!);
                 nodeTimes.set(n, t); return t;
             };
             visit(root);
+            if (tipDated && !quiet) process.stderr.write(`Mode-2 (time-tree): tip-dated — ${sampleDates!.size} leaves seeded from sampling dates (serial coalescent, \\secref{coalescent}); most-recent tip at age 0, oldest at ${Math.max(...nodes.filter(n => degree(n, tree) <= 1).map(leafAge)).toFixed(4)}.\n`);
             // Per-branch clock rate ρ = B / duration (exact: deriveBranchLengths(extra) reproduces B).
             const clockRates = new Map<BranchKey, number>();
             const logr: number[] = [];
