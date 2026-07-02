@@ -1,0 +1,391 @@
+/**
+ * RASER per-site ν (`\secref{raserpersite}`) — increment 2 of the covarion / RASER model
+ * (`\secref{raser}`), the full Rate Shift EstimatoR of Penn et al. (2008).  v1 (`raser.ts`)
+ * samples one GLOBAL switching rate ν; this makes ν PER-COLUMN over a FIXED grid, exactly the
+ * FUBAR construction of the codon site-ω mixture (`ts/substmodels/codon-site-omega.ts`) but with
+ * the grid axis being the switching rate ν instead of the selection ratio ω, and adds the
+ * SHIFT-BRANCH report (which branches carry a rate switch for a given site).
+ *
+ * Part 1 — the per-site mixture.  A per-column latent z_c allocates column c to one of G fixed
+ * ν-grid cells, each a compound (rate-class × residue) generator Q^{(g)}=buildRaserCompoundQ(ν_g)
+ * (`\eqref{eq:rasercompound}`).  The substitution factor is the per-column mixture
+ * Σ_c log Σ_g w_g P(c|Q^{(g)}); per-site reassignment is the exact finite-mixture Gibbs
+ * p(z_c=g)∝w_g P(c|Q^{(g)}) and the grid weights are the CONJUGATE draw w|z~Dir(δ+n) — the same
+ * two exact-Gibbs kernels as codon site-ω.  Cell ν_1=0 is the static-rate (homotachous) cell,
+ * inheriting the ν=0⇒+Γ reduction of `\eqref{eq:raserreductions}`, so its occupancy is the
+ * fraction of sites with no rate shift.
+ *
+ * Part 2 — the shift-branch report.  For a recorded sample, each column is decoded by
+ * `sampleAncestralColumn` (Nielsen-2002 stochastic mapping) under its ASSIGNED cell Q^{(z_c)}: the
+ * compound generator is a DENSE matrix (the switch couples classes ⇒ one connected component), so
+ * the downward traceback samples each child over ALL m·A compound states and a parent→child
+ * rate-class CHANGE is drawn wherever the data support it.  The per-branch ENDPOINT class-change
+ * probability P(class(s_u)≠class(s_v)) is the shift indicator; averaging over the MCMC trace
+ * integrates z_c out (the tower property).  The expected switch COUNT (a strict superset via full
+ * Nielsen-2002 stochastic mapping) is a named follow-on.
+ *
+ * THE DECODE LANDMINE (adversarial-verified): decode the class with `augSymToClass(s, A)` where
+ * A = baseQ.getSize() (the BASE alphabet size), NOT `params.blockSize` — for the dense compound
+ * matrix `blockSize = m·A` (one connected component), but the compound layout is s = k·A + x, so
+ * the class is floor(s/A).  Using blockSize (=m·A) would decode every symbol to class 0 ⇒ P(shift)≡0
+ * silently.  This is the leaf-broadcast landmine of `raser.ts` inverted.
+ *
+ * FIXED-ALIGNMENT (like codon site-ω, UNLIKE the global-ν v1): the per-column z_c is column-keyed,
+ * so alignment/topology moves are disabled (the CLI zeroes them); branch-length scaling stays.
+ */
+import { ChainState, StateSlot, LogTargetTerm, Operator, EffectClass, LikelihoodFactorOverride } from '../priors';
+import { precomputeFelsensteinParams, ColumnLogProb, PrecomputedFelsensteinParams } from '../felsenstein';
+import { ColumnResidues, ColumnNodes } from '../msa';
+import { buildClusterContext, ClusterContext } from '../cluster/cluster-likelihood';
+import { DenseRateMatrix } from '../submat';
+import { TKF92Params } from '../tkf';
+import { buildRaserCompoundQ } from './raser';
+import { yangGammaRates } from './gamma';
+import { sampleDirichlet, logDirichletDensity } from './gtr';
+import { sampleAncestralColumn, augSymToClass } from '../ancestral';
+import { makeBranchKey, Node } from '../tree';
+import { Real, RandomNumberGenerator, logSumExp } from '../mathutil';
+
+/** coord-key → ν-grid-index (decimal string); a column absent ⇒ grid cell 0. */
+export const SITE_NU_CLASS_SLOT = 'site.nuClass';
+/** Length-G `[w_0…w_{G-1}]` — the Dirichlet grid weights over the ν-grid. */
+export const SITE_NU_WEIGHT_SLOT = 'siteNu.weights';
+
+/** Read the per-column ν-grid assignment (coord-key → grid index); missing ⇒ cell 0. */
+export function readNuClass(extra: Map<string, StateSlot>): Map<string, number> {
+    const m = extra.get(SITE_NU_CLASS_SLOT)?.value as Map<string, string> | undefined;
+    const out = new Map<string, number>();
+    if (m) for (const [k, v] of m) out.set(k, parseInt(v, 10));
+    return out;
+}
+
+/** Read the grid weights (length G); missing ⇒ uniform. */
+function readWeights(extra: Map<string, StateSlot>, G: number): Real[] {
+    const w = extra.get(SITE_NU_WEIGHT_SLOT)?.value as number[] | undefined;
+    return (w && w.length === G) ? w : new Array(G).fill(1 / G);
+}
+
+/** FULL-length-G occupancy counts (INCLUDING zero-count cells — required for the conjugate
+ *  Dirichlet posterior + `log w_g`). */
+export function nuBlockSizes(nuClass: Map<string, number>, ctx: ClusterContext, G: number): number[] {
+    const n = new Array<number>(G).fill(0);
+    for (const col of ctx.msa) {
+        const g = nuClass.get(ctx.colHash.get(col)!) ?? 0;
+        if (g >= 0 && g < G) n[g] += 1;
+    }
+    return n;
+}
+
+/** Default ν-grid of `G` cells: cell 0 is ν=0 (the static-rate / homotachous cell), then `G-1`
+ *  geometric switching rates (doubling from 0.5).  Explicit grids override this. */
+export function defaultNuGrid(G: number): Real[] {
+    if (G <= 1) return [0];
+    const grid: Real[] = [0];
+    for (let i = 0; i < G - 1; i++) grid.push(0.5 * Math.pow(2, i));   // 0.5, 1, 2, 4, …
+    return grid;
+}
+
+/** A cheap fingerprint of the branch lengths (+ implicitly the topology): the column
+ *  log-likelihoods only need rebuilding when this changes (a treeScale move). */
+function branchLengthSignature(branchLength: Map<number, number>): string {
+    return [...branchLength.entries()].sort((a, b) => a[0] - b[0]).map(([k, v]) => `${k}:${v}`).join(',');
+}
+
+/**
+ * Caches the per-(column, grid-cell) column log-likelihood `f_c(g)=ColumnLogProb(c | Q^{(g)})`.
+ * CONSTANT given the branch lengths (grid ν's fixed, fixed-alignment/topology), so the compound
+ * Felsenstein (an m·A × m·A eigendecomposition per branch) runs ONCE per branch-length epoch and
+ * the reassignment sweep + override then just READ the table.
+ */
+class ColumnLLCache {
+    private sig: string | null = null;
+    private table = new Map<string, number[]>();
+    constructor(private readonly gridQ: DenseRateMatrix[]) {}
+    get(history: ChainState['history'], ctx: ClusterContext): Map<string, number[]> {
+        const s = branchLengthSignature(history.branchLength);
+        if (s !== this.sig) {
+            const prefels = this.gridQ.map(Q => precomputeFelsensteinParams(Q, history.branchLength, history.tree, ctx.root));
+            this.table = new Map();
+            for (const col of ctx.msa) {
+                const res = ColumnResidues(col, history.seqs);
+                this.table.set(ctx.colHash.get(col)!, prefels.map(pf => ColumnLogProb(res, col, history.tree, pf, ctx.root)));
+            }
+            this.sig = s;
+        }
+        return this.table;
+    }
+}
+
+export interface RaserPerSiteOpts {
+    /** Number of Γ rate classes m (compound state = m·A; default 4). */
+    gammaK?: number;
+    /** Γ shape α (default 1). */
+    gammaAlpha?: Real;
+    /** Explicit fixed ν-grid; overrides `gridSize`.  Cell 0 = ν=0 is conventional (static-rate). */
+    nuGrid?: Real[];
+    /** Number of grid cells if `nuGrid` is not given (default 4). */
+    gridSize?: number;
+    /** Symmetric Dirichlet concentration δ on the grid weights (default 1). */
+    dirichletConc?: Real;
+    /** Move weights. */
+    reassignWeight?: Real; weightUpdateWeight?: Real;
+    /** Fraction of columns swept per reassignment call (default 1 = full systematic scan). */
+    reassignSubsample?: Real;
+}
+
+/**
+ * The shared per-site RASER configuration — the ν-grid, the m·A compound generators (one per cell),
+ * and the base-alphabet size A used to decode the hidden rate class.  Built once (the grid is
+ * static: ν's, α, m, and the base generator are all fixed).  Consumed by BOTH the term and the
+ * shift-branch report accumulator.
+ */
+export interface RaserPerSiteConfig {
+    /** m·A compound generator per ν-grid cell. */
+    gridQ: DenseRateMatrix[];
+    nuGrid: Real[];
+    /** Number of grid cells G. */
+    G: number;
+    /** Γ rate classes m. */
+    m: number;
+    /** BASE alphabet size A — decode the class with `augSymToClass(s, A)` (NOT blockSize=m·A). */
+    A: number;
+    /** Symmetric Dirichlet concentration δ. */
+    delta: Real;
+}
+
+/** Build the shared per-site config (grid of compound generators + A). */
+export function buildRaserPerSiteConfig(base: TKF92Params, opts: RaserPerSiteOpts = {}): RaserPerSiteConfig {
+    const m = opts.gammaK ?? 4;
+    const alpha = opts.gammaAlpha ?? 1;
+    const delta = opts.dirichletConc ?? 1;
+    if (!(m >= 1)) throw new Error(`buildRaserPerSiteConfig: gammaK must be >= 1, got ${m}`);
+    if (!(alpha > 0)) throw new Error(`buildRaserPerSiteConfig: gammaAlpha must be positive, got ${alpha}`);
+    if (!(delta > 0)) throw new Error(`buildRaserPerSiteConfig: dirichletConc must be positive, got ${delta}`);
+    const nuGrid = opts.nuGrid ?? defaultNuGrid(opts.gridSize ?? 4);
+    const G = nuGrid.length;
+    if (!(G >= 1)) throw new Error('buildRaserPerSiteConfig: ν-grid must be non-empty');
+    for (const v of nuGrid) if (!(v >= 0) || !Number.isFinite(v)) throw new Error(`buildRaserPerSiteConfig: ν-grid values must be finite ≥ 0, got ${v}`);
+    const baseQ = base.sub.getRepresentativeDense();   // SINGLE-class base expected (the m Γ classes come from RASER)
+    const A = baseQ.getSize();
+    const rates = yangGammaRates(m, alpha);
+    const switchWeights = new Array<Real>(m).fill(1 / m);
+    const gridQ = nuGrid.map(nu => buildRaserCompoundQ(baseQ, rates, nu, switchWeights));
+    return { gridQ, nuGrid, G, m, A, delta };
+}
+
+/** The per-site RASER (covarion) mixture term (`\secref{raserpersite}`).  Needs the base
+ *  substitution model params (any alphabet — DNA / protein / codon). */
+export function raserPerSitePrior(base: TKF92Params, opts: RaserPerSiteOpts = {}): LogTargetTerm {
+    const cfg = buildRaserPerSiteConfig(base, opts);
+    const { gridQ, G, delta } = cfg;
+    const dirichletPrior = new Array<Real>(G).fill(delta);
+
+    // 'substitution-felsenstein' override: Σ_columns ColumnLogProb(col | Q^{(z_c)}), the assigned
+    // compound generator per column.  Per-(column,cell) LLs cached (constant given branch lengths).
+    const ovCache = new ColumnLLCache(gridQ);
+    const subOverride: LikelihoodFactorOverride = async (history, _params, extra) => {
+        const ctx = buildClusterContext(history);
+        const table = ovCache.get(history, ctx);
+        const nuClass = readNuClass(extra);
+        let sum = 0;
+        for (const col of ctx.msa) sum += table.get(ctx.colHash.get(col)!)![nuClass.get(ctx.colHash.get(col)!) ?? 0];
+        return sum;
+    };
+
+    const logProb = (state: ChainState): Real => {
+        const ctx = buildClusterContext(state.history);
+        const n = nuBlockSizes(readNuClass(state.extra), ctx, G);
+        const w = readWeights(state.extra, G);
+        let lp = logDirichletDensity(w, dirichletPrior);
+        for (let g = 0; g < G; g++) if (n[g] > 0) lp += n[g] * Math.log(w[g]);
+        return lp;
+    };
+
+    return {
+        name: 'raserPerSite',
+        stateSchema: [
+            { slotName: SITE_NU_CLASS_SLOT, kind: 'StringMap' },
+            { slotName: SITE_NU_WEIGHT_SLOT, kind: 'RealArray' },
+        ],
+        requiredConstraints: {},
+        logProb,
+        operators: [
+            siteNuReassignGibbsOperator(gridQ, G, opts.reassignWeight ?? 1, opts.reassignSubsample ?? 1),
+            siteNuWeightGibbsOperator(dirichletPrior, G, opts.weightUpdateWeight ?? 1),
+        ],
+        likelihoodFactorOverrides: new Map([['substitution-felsenstein', subOverride]]),
+        sampleInitial: (): Map<string, StateSlot> => new Map<string, StateSlot>([
+            [SITE_NU_CLASS_SLOT, { kind: 'StringMap', value: new Map<string, string>() }],   // all cell 0
+            [SITE_NU_WEIGHT_SLOT, { kind: 'RealArray', value: new Array(G).fill(1 / G) }],
+        ]),
+    };
+}
+
+/** Per-site finite-mixture Gibbs reassignment: `p(z_c=g) ∝ w_g · f_c(g)`.  `kind:'gibbs'`. */
+export function siteNuReassignGibbsOperator(gridQ: DenseRateMatrix[], G: number, weight: Real, subsample: Real): Operator {
+    const cache = new ColumnLLCache(gridQ);
+    return {
+        name: 'siteNu.reassignGibbs',
+        constraints: { preserves: [] },
+        effectClass: ['partition'] as EffectClass[],
+        kind: 'gibbs',
+        weight,
+        propose: (state: ChainState, rng: RandomNumberGenerator): { proposed: ChainState; logHR: Real } => {
+            const ctx = buildClusterContext(state.history);
+            const table = cache.get(state.history, ctx);
+            const logW0 = readWeights(state.extra, G).map(x => Math.log(x));
+            const assign = readNuClass(state.extra);
+            const sweep = ctx.msa.filter(() => subsample >= 1 || rng() < subsample);
+            for (const col of sweep) {
+                const key = ctx.colHash.get(col)!;
+                const f = table.get(key)!;
+                const logW: Real[] = new Array(G);
+                for (let g = 0; g < G; g++) logW[g] = logW0[g] + f[g];
+                assign.set(key, drawCategoricalLog(logW, rng));
+            }
+            const strMap = new Map<string, string>();
+            for (const [k, v] of assign) strMap.set(k, String(v));
+            const patched = new Map(state.extra);
+            patched.set(SITE_NU_CLASS_SLOT, { kind: 'StringMap', value: strMap });
+            return { proposed: { history: state.history, extra: patched }, logHR: 0 };
+        },
+    };
+}
+
+/** Conjugate Gibbs draw of the grid weights `w | z ~ Dirichlet(δ + n)`.  `kind:'gibbs'`. */
+export function siteNuWeightGibbsOperator(dirichletPrior: Real[], G: number, weight: Real): Operator {
+    return {
+        name: 'siteNu.weightGibbs',
+        constraints: { preserves: [] },
+        effectClass: ['param'] as EffectClass[],
+        kind: 'gibbs',
+        weight,
+        propose: (state: ChainState, rng: RandomNumberGenerator): { proposed: ChainState; logHR: Real } => {
+            const ctx = buildClusterContext(state.history);
+            const n = nuBlockSizes(readNuClass(state.extra), ctx, G);
+            const post = dirichletPrior.map((a, g) => a + n[g]);
+            const wNew = sampleDirichlet(post, rng);
+            const patched = new Map(state.extra);
+            patched.set(SITE_NU_WEIGHT_SLOT, { kind: 'RealArray', value: wNew });
+            return { proposed: { history: state.history, extra: patched }, logHR: 0 };
+        },
+    };
+}
+
+function drawCategoricalLog(logW: Real[], rng: RandomNumberGenerator): number {
+    const Z = logSumExp(logW);
+    let u = rng();
+    for (let i = 0; i < logW.length; i++) { u -= Math.exp(logW[i] - Z); if (u <= 0) return i; }
+    return logW.length - 1;
+}
+
+// ---------------------------------------------------------------------------------------------
+//  Part 2 — the per-site EMPIRICAL-BAYES ν posterior + the shift-branch report.
+// ---------------------------------------------------------------------------------------------
+
+/**
+ * Per-site posterior-mean switching rate `ν̄_c = Σ_g ν_g · p(z_c=g | data)` under the shared-weight
+ * mixture `p(z_c=g | data) ∝ w_g · f_c(g)` — the EMPIRICAL-BAYES site posterior (weight-dominated,
+ * calibrated in aggregate; the codon-site-ω `ω̄` analog).  Also returns the per-site posterior
+ * `P(ν>0 | data)` (the total weight on the non-static cells).  A cheap accessor (reads the cached
+ * per-(column,cell) LL table + the current weights) — NOT the shift-branch report (Part 2b).
+ */
+export function raserPerSiteNuPosterior(
+    cfg: RaserPerSiteConfig, history: ChainState['history'], extra: Map<string, StateSlot>,
+): { nuMean: Map<string, number>; pShifting: Map<string, number> } {
+    const ctx = buildClusterContext(history);
+    const table = new ColumnLLCache(cfg.gridQ).get(history, ctx);
+    const w = readWeights(extra, cfg.G);
+    const logW0 = w.map(x => Math.log(Math.max(x, 1e-300)));
+    const nuMean = new Map<string, number>(), pShifting = new Map<string, number>();
+    for (const col of ctx.msa) {
+        const key = ctx.colHash.get(col)!;
+        const f = table.get(key)!;
+        const lp = f.map((fc, g) => logW0[g] + fc);
+        const Z = logSumExp(lp);
+        const p = lp.map(l => Math.exp(l - Z));
+        let mean = 0, ps = 0;
+        for (let g = 0; g < cfg.G; g++) { mean += cfg.nuGrid[g] * p[g]; if (cfg.nuGrid[g] > 0) ps += p[g]; }
+        nuMean.set(key, mean); pShifting.set(key, ps);
+    }
+    return { nuMean, pShifting };
+}
+
+/**
+ * One shift-branch report sample: for each column, decode the hidden rate class at every node
+ * under the column's ASSIGNED cell Q^{(z_c)} (via `sampleAncestralColumn`, K inner draws), and tally
+ * the per-branch ENDPOINT class-change indicator P(class(u)≠class(v)).  Returns, per coord-key: the
+ * per-branch switch fraction (branchKey → fraction of the K draws with a class change) — the
+ * denominator is K.  The class is decoded with `augSymToClass(s, cfg.A)` (the BASE alphabet size,
+ * NOT blockSize=m·A — see the module header).  Averaging these samples over the MCMC trace (with z_c
+ * resampled each sweep) integrates z_c out.  Runs OUT of the hot loop (recorded samples only).
+ */
+export function raserShiftReportSample(
+    cfg: RaserPerSiteConfig, history: ChainState['history'], extra: Map<string, StateSlot>,
+    rng: RandomNumberGenerator, K: number = 8,
+): Map<string, Map<number, number>> {
+    const ctx = buildClusterContext(history);
+    const nuClass = readNuClass(extra);
+    // prefels per (cell, branch-length epoch) — but branch lengths are fixed within a call.
+    const prefelsByCell = new Map<number, PrecomputedFelsensteinParams>();
+    const prefelsFor = (g: number): PrecomputedFelsensteinParams => {
+        let pf = prefelsByCell.get(g);
+        if (!pf) { pf = precomputeFelsensteinParams(cfg.gridQ[g], history.branchLength, history.tree, ctx.root); prefelsByCell.set(g, pf); }
+        return pf;
+    };
+    const out = new Map<string, Map<number, number>>();
+    for (const col of ctx.msa) {
+        const key = ctx.colHash.get(col)!;
+        const g = nuClass.get(key) ?? 0;
+        const pf = prefelsFor(g);
+        const res = ColumnResidues(col, history.seqs);
+        const present = ColumnNodes(col);
+        const branchSwitch = new Map<number, number>();
+        for (let k = 0; k < K; k++) {
+            const sampled = sampleAncestralColumn(pf, col, res, history.tree, ctx.root, rng);
+            const classOf = new Map<Node, number>();
+            for (const [node, augSym] of sampled) classOf.set(node, augSymToClass(augSym, cfg.A));
+            for (const [parent, children] of pf.parentToChildrenMap) {
+                if (!present.has(parent) || !classOf.has(parent)) continue;
+                for (const child of children) {
+                    if (!present.has(child) || !classOf.has(child)) continue;
+                    const bk = makeBranchKey(parent, child);
+                    const switched = classOf.get(parent) !== classOf.get(child) ? 1 : 0;
+                    branchSwitch.set(bk, (branchSwitch.get(bk) ?? 0) + switched / K);
+                }
+            }
+        }
+        out.set(key, branchSwitch);
+    }
+    return out;
+}
+
+/**
+ * Accumulate the shift-branch report over an array of recorded MCMC samples (each a
+ * `{history, extra}`).  Returns, per coord-key, the per-branch posterior shift probability
+ * (averaged over samples × inner draws) and the aggregate per-site P(any shift).  This is the
+ * `node-label` (shift branches) + `site-quantity` (per-site shift probability) report.
+ */
+export function accumulateRaserShiftReport(
+    cfg: RaserPerSiteConfig, samples: { history: ChainState['history']; extra: Map<string, StateSlot> }[],
+    rng: RandomNumberGenerator, K: number = 8,
+): { perBranch: Map<string, Map<number, number>>; perSiteAnyShift: Map<string, number> } {
+    const perBranch = new Map<string, Map<number, number>>();
+    if (samples.length === 0) return { perBranch, perSiteAnyShift: new Map() };
+    for (const s of samples) {
+        const one = raserShiftReportSample(cfg, s.history, s.extra, rng, K);
+        for (const [key, bs] of one) {
+            let acc = perBranch.get(key);
+            if (!acc) { acc = new Map(); perBranch.set(key, acc); }
+            for (const [bk, p] of bs) acc.set(bk, (acc.get(bk) ?? 0) + p / samples.length);
+        }
+    }
+    const perSiteAnyShift = new Map<string, number>();
+    for (const [key, bs] of perBranch) {
+        // P(any shift on the site) ≈ 1 − Π_branch (1 − p_branch)  (independence approximation across branches).
+        let noneProb = 1;
+        for (const p of bs.values()) noneProb *= (1 - Math.min(1, Math.max(0, p)));
+        perSiteAnyShift.set(key, 1 - noneProb);
+    }
+    return { perBranch, perSiteAnyShift };
+}
