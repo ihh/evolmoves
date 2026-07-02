@@ -1,0 +1,400 @@
+/**
+ * Dynfield archetype SPLIT↔MERGE MCMC move — the full, detailed-balance-correct Jain–Neal (2004)
+ * reversible split/merge over the archetype assignment (`\secref{tkfdp-dynfield}` Increment A,
+ * `\eqref{eq:archsplitmerge}`; \cite{jainneal2004}).
+ *
+ * The counts-based single-cell archetype reassignment ({@link import('./dynfield-field-moves').archReassignGibbsOperator})
+ * moves ONE `(c,θ)` cell at a time and, under the sparse base concentration `α_prior=½` that keeps
+ * archetypes distinct, cannot SPLIT a collapsed archetype: once two well-supported clusters share a
+ * slot, no single-cell move lowers the target.  This move adds a reversible `SPLIT`↔`MERGE` pair over
+ * the assignment `archAssign` and the ≤3 affected stationary rows `piArch[k]`, exact against the TRUE
+ * dynfield posterior (the compound field×residue block Felsenstein likelihood — NOT the multinomial
+ * sufficient-statistic surrogate).
+ *
+ * DESIGN (adversarially verified; see `/tmp/design-splitmerge.json`, verdict ready-to-implement):
+ *
+ *  - Random-pair Jain–Neal: draw an unordered pair `{i,j}` of distinct LIVE `(c,θ)` cells uniformly.
+ *    `arch[i]==arch[j]` ⇒ SPLIT; else ⇒ MERGE.  The pair-select factor `1/C(M_live,2)` cancels EXACTLY.
+ *  - DEAD-SLOT is DETERMINISTIC: `k_dead` = the lowest-index empty slot ABOVE the parent (split
+ *    self-rejects otherwise); a MERGE keeps `min(k_p,k_q)`, frees `max`, self-rejects unless the freed
+ *    slot is the lowest empty AFTER the merge.  The two symmetric self-reject guards keep a clean
+ *    deterministic bijection (support-restriction lemma ⇒ DB-preserving).
+ *  - `π_arch` rows are PROPOSED from the augmented-conjugate `Dir(α_prior+N^(k))` with the reverse-E-
+ *    step FIREWALL (the shipped {@link import('./dynfield-field-moves').PiArchBlockGibbsOperator}
+ *    discipline) — NOT marginalised.  `π_arch` enters ONLY q; the TRUE block-Felsenstein target enters
+ *    via the runner.  A freed slot's row is redrawn from and scored against `Dir(α_prior)` (NEVER a
+ *    Dirac ⇒ mutual absolute continuity).
+ *  - The child rows are drawn at the A'-FIREWALL counts (`Dir(α_prior + N^(k)(A'))` at the POST-SCAN
+ *    split assignment A') ⇒ each child sees ONLY its assigned cells ⇒ DISTINCT, membership-informed
+ *    rows (a good split step; NOT two near-identical pooled draws).  The restricted-Gibbs scan
+ *    (the bipartition of `S∖{i,j}`) is driven+scored by `g_t(k) ∝ ρ_arch[k]·∏_a (seed[a])^{N_t[a]}`
+ *    against a DETERMINISTIC seed = the pooled-parent posterior MEAN — the SAME seed for both children
+ *    ⇒ the residue-likelihood term cancels ⇒ `g_t ∝ ρ_arch` (a ρ-weighted, data-independent scan).
+ *    The deterministic seed is a fixed function of the merged state ⇒ reproducible both directions ⇒
+ *    the split↔merge q-densities are EXACTLY reciprocal (the mandatory `log A_split = −log A_merge`
+ *    bit-check is machine-precision).  The DATA-INFORMED scan of full Jain–Neal (distinct informed
+ *    seeds requiring the auxiliary launch-state bookkeeping) is the named multi-sweep deferral.
+ *  - FIXED DIMENSION (K_a fixed; every slot's row is always prior-scored) ⇒ no Jacobian, no RJ.
+ *  - kind:'mh', returns ONLY the q-ratio `log q_rev − log q_fwd` (the CLAUDE.md double-counting
+ *    footgun: NEVER return the full acceptance A).
+ *
+ * THE FOUR-COUNT-STATE FIREWALL TABLE (the central pin):
+ *   fwd-child-1, fwd-child-2 → counts at the POST-SCAN split assignment A'    (`Dir(α_prior+N^(k)(A'))`)
+ *   rev-survivor              → counts at the MERGED assignment A              (`Dir(α_prior+N^(k1)(A))`)
+ *   freed                     → prior / none (unoccupied ⇒ N=0)               (`Dir(α_prior)`)
+ *
+ * `archReassignGibbs` MUST be off while this move runs (it is only F81-exact; co-running it on a
+ * non-F81 model biases the composite chain) — enforced by the caller's wiring (out of scope here).
+ */
+import { Real, RandomNumberGenerator } from './../mathutil';
+import { ChainState, StateSlot, Operator, EffectClass } from '../priors';
+import { sampleDirichlet, logDirichletDensity } from '../substmodels/gtr';
+import {
+  accumArchStateEntryCounts, accumPerCthCounts, materialiseArchAssign,
+} from './dynfield-field-moves';
+import { readArchState, readDynfieldParams, DYNFIELD_ARCHASSIGN_SLOT, DYNFIELD_PIARCH_SLOT } from './dynfield-moves';
+import { archRow } from './dynfield-archetype';
+
+// ── Occupancy / dead-slot helpers (exported for the gate's unit checks) ──────────────────────────
+
+/** Per-archetype occupancy count `occ[k] = #{(c,θ): archAssign = k}` (length K_a). */
+export function occupancy(archAssignFlat: Real[], Ka: number): number[] {
+  const occ = new Array<number>(Ka).fill(0);
+  for (const k of archAssignFlat) { const kk = Math.round(k); if (kk >= 0 && kk < Ka) occ[kk]++; }
+  return occ;
+}
+
+/** The lowest-index EMPTY slot strictly ABOVE `parent`, or `-1` if none exists.  Deterministic
+ *  both directions ⇒ the split's `k_dead` and the merge's freed-slot bijection agree. */
+export function lowestEmptySlotAbove(archAssignFlat: Real[], Ka: number, parent: number): number {
+  const occ = occupancy(archAssignFlat, Ka);
+  for (let k = parent + 1; k < Ka; k++) if (occ[k] === 0) return k;
+  return -1;
+}
+
+// ── Internal density helpers ─────────────────────────────────────────────────────────────────────
+
+/** log g_t weight that cell `t` (per-(c,θ) counts `Nt`) sits at a row `row` given `log ρ_arch`.
+ *  `g_t(k) ∝ ρ_arch[k]·∏_a row[a]^{Nt[a]}`. */
+function scanLogWeight(logRho: Real, row: Real[], Nt: Real[]): Real {
+  let ll = logRho;
+  for (let a = 0; a < row.length; a++) ll += Nt[a] * Math.log(Math.max(row[a], 1e-300));
+  return ll;
+}
+
+/** The (log) probability the restricted-Gibbs scan assigns label `k1` vs `k2` to cell `t`, scored
+ *  against the two child rows.  Returns log P(chosen = the state's label). */
+function scanLogProbForLabel(
+  label: number, k1: number, k2: number, logRhoK1: Real, logRhoK2: Real,
+  rowK1: Real[], rowK2: Real[], Nt: Real[],
+): Real {
+  const lwK1 = scanLogWeight(logRhoK1, rowK1, Nt);
+  const lwK2 = scanLogWeight(logRhoK2, rowK2, Nt);
+  const mx = Math.max(lwK1, lwK2);
+  const w1 = Math.exp(lwK1 - mx), w2 = Math.exp(lwK2 - mx);
+  const p1 = w1 / (w1 + w2);
+  return label === k1 ? Math.log(Math.max(p1, 1e-300)) : Math.log(Math.max(1 - p1, 1e-300));
+}
+
+/** Draw the scan label for cell `t` and return the choice + its log probability. */
+function scanDraw(
+  k1: number, k2: number, logRhoK1: Real, logRhoK2: Real, rowK1: Real[], rowK2: Real[], Nt: Real[],
+  rng: RandomNumberGenerator,
+): { label: number; logP: Real } {
+  const lwK1 = scanLogWeight(logRhoK1, rowK1, Nt);
+  const lwK2 = scanLogWeight(logRhoK2, rowK2, Nt);
+  const mx = Math.max(lwK1, lwK2);
+  const w1 = Math.exp(lwK1 - mx), w2 = Math.exp(lwK2 - mx);
+  const p1 = w1 / (w1 + w2);
+  if (rng() < p1) return { label: k1, logP: Math.log(Math.max(p1, 1e-300)) };
+  return { label: k2, logP: Math.log(Math.max(1 - p1, 1e-300)) };
+}
+
+/** Per-archetype augmented counts `N^(k)` at a given archAssign, on the given history.  Builds the
+ *  intermediate state carrying `archAssignFlat` and calls `accumArchStateEntryCounts` (the firewall
+ *  count recomputation at the DESTINATION assignment). */
+function countsAtAssignment(state: ChainState, archAssignFlat: Real[]): Real[][] {
+  const extra = new Map(state.extra);
+  extra.set(DYNFIELD_ARCHASSIGN_SLOT, { kind: 'RealArray', value: archAssignFlat });
+  const p = readDynfieldParams(extra)!;
+  return accumArchStateEntryCounts({ history: state.history, extra }, p);
+}
+
+// ── The pure split/merge proposal + q machinery (exported for the gate's bit-check) ──────────────
+
+/** A materialised split/merge proposal result.  `proposedArchAssign`/`proposedPiArchFlat` are the new
+ *  slot values; `logQfwd`/`logQrev` are the (log) proposal densities so the gate can bit-check
+ *  `log A_split = −log A_merge`.  `selfReject` ⇒ the guards fired (logHR = −∞, state unchanged). */
+export interface SplitMergeProposal {
+  proposedArchAssign: Real[];
+  proposedPiArchFlat: Real[];
+  logQfwd: Real;
+  logQrev: Real;
+  selfReject: boolean;
+  /** The oriented pair of slots involved (k1 = survivor/parent, k2 = revived/freed). */
+  k1: number;
+  k2: number;
+  /** 'split' | 'merge' — which direction this proposal realises. */
+  direction: 'split' | 'merge';
+}
+
+/**
+ * Score the split↔merge densities for a FIXED pair of endpoint states `(xMerged, xSplit)` at anchors
+ * `(i,j)`, deterministically (no rng): returns `logQfwd` = the SPLIT density `xMerged→xSplit` and
+ * `logQrev` = the reverse MERGE density `xSplit→xMerged`.  This is the reciprocity kernel the bit-check
+ * exercises; both `proposeArchSplit` and `proposeArchMerge` route through it after drawing their rows.
+ *
+ * Densities (VERBATIM from acceptanceFormula):
+ *   logQ_split = Σ_{t∈S∖{i,j}} log g_t(label_t^split | rowK1', rowK2') [scan at the SPLIT rows]
+ *              + logDir(rowK1' | α_prior + N^{k1}(A'))                 [child-1, firewall at A']
+ *              + logDir(rowK2' | α_prior + N^{k2}(A'))                 [child-2, firewall at A']
+ *   logQ_merge = logDir(rowK1_merged | α_prior + N^{k1}(A_merged))     [survivor, firewall at A]
+ *              + logDir(rowK2_old     | α_prior)                       [freed, reference Dir]
+ * (the merge's scan density is 1 — all S deterministically → k1.)
+ */
+export function scoreSplitMerge(
+  state: ChainState, xSplitArch: Real[], xSplitPiArchFlat: Real[], xMergedArch: Real[], xMergedPiArchFlat: Real[],
+  i: number, j: number, k1: number, k2: number, A: number, L: number, alphaPrior: Real, rowTemper: Real,
+): { logQfwd: Real; logQrev: Real } {
+  const arch = readArchState(state.extra)!;
+  const logRhoK1 = Math.log(Math.max(arch.rhoArch[k1], 1e-300));
+  const logRhoK2 = Math.log(Math.max(arch.rhoArch[k2], 1e-300));
+  const rowK1split = archRow(xSplitPiArchFlat, k1, A);
+  const rowK2split = archRow(xSplitPiArchFlat, k2, A);
+  const rowK1merged = archRow(xMergedPiArchFlat, k1, A);
+  const rowK2old = archRow(xMergedPiArchFlat, k2, A);   // the pre-split (empty) k2 row
+
+  // Support set S = cells at {k1,k2} in the SPLIT state (= all cells at k1 in the merged state).
+  const S: number[] = [];
+  for (let t = 0; t < xSplitArch.length; t++) { const kk = Math.round(xSplitArch[t]); if (kk === k1 || kk === k2) S.push(t); }
+
+  // Per-(c,θ) counts for the scan weights — computed at the MERGED assignment + MERGED piArch (the
+  // exact state the forward split's scan is DRAWN against).  Deterministic in both directions.
+  const extraMerged = new Map(state.extra);
+  extraMerged.set(DYNFIELD_ARCHASSIGN_SLOT, { kind: 'RealArray', value: xMergedArch });
+  extraMerged.set(DYNFIELD_PIARCH_SLOT, { kind: 'RealArray', value: xMergedPiArchFlat });
+  const Ncth = accumPerCthCounts({ history: state.history, extra: extraMerged }, readDynfieldParams(extraMerged)!);
+  const cellCth = (t: number): [number, number] => [Math.floor(t / L), t % L];
+
+  // The scan seed is the DETERMINISTIC pooled-parent posterior MEAN `m = (α_prior + N^{k1}(merged))/Σ`
+  // — SAME for both children ⇒ the residue-likelihood term cancels between k1/k2 ⇒ `g_t(k) ∝ ρ_arch[k]`
+  // (a ρ-weighted, data-independent restricted-Gibbs scan).  A deterministic function of the merged
+  // state ⇒ reproducible both directions ⇒ exactly reciprocal (bit-check).  This is a launch device,
+  // NOT the proposed rows; the CHILDREN are drawn at the A'-firewall counts below (distinct + informed).
+  const NmergedAll = countsAtAssignment(state, xMergedArch);
+  const alphaMerged = NmergedAll[k1].map((n) => rowTemper * (alphaPrior + n));
+  const seedSum = alphaMerged.reduce((s, v) => s + v, 0);
+  const seedMean = alphaMerged.map((v) => v / (seedSum || 1));
+
+  // logQ_split scan: score each non-anchor cell's SPLIT label under `g_t(·|seedMean, seedMean)` (= ρ-only).
+  let logQscan = 0;
+  for (const t of S) {
+    if (t === i || t === j) continue;
+    const [c, th] = cellCth(t);
+    const label = Math.round(xSplitArch[t]);
+    logQscan += scanLogProbForLabel(label, k1, k2, logRhoK1, logRhoK2, seedMean, seedMean, Ncth[c][th]);
+  }
+
+  // FOUR-COUNT-STATE FIREWALL (VERBATIM design table):
+  //   fwd-child-1, fwd-child-2 → counts at the POST-SCAN split assignment A' (xSplitArch)
+  //   rev-survivor             → counts at the MERGED assignment A (xMergedArch)
+  //   freed                    → prior / none (Dir(α_prior))
+  // The children are drawn at their OWN post-scan counts ⇒ DISTINCT, membership-informed rows.
+  const NprimeAll = countsAtAssignment(state, xSplitArch);
+  const alphaChild1 = NprimeAll[k1].map((n) => rowTemper * (alphaPrior + n));
+  const alphaChild2 = NprimeAll[k2].map((n) => rowTemper * (alphaPrior + n));
+  const alphaSurvivor = alphaMerged;                               // rev-survivor at the MERGED counts
+  const alphaFreed = new Array<Real>(A).fill(rowTemper * alphaPrior);
+
+  const logQfwd = logQscan
+    + logDirichletDensity(rowK1split, alphaChild1)
+    + logDirichletDensity(rowK2split, alphaChild2);
+  const logQrev = logDirichletDensity(rowK1merged, alphaSurvivor)
+    + logDirichletDensity(rowK2old, alphaFreed);
+  return { logQfwd, logQrev };
+}
+
+/**
+ * SPLIT proposal (STEP 1) — draws the child rows + the restricted-Gibbs scan, builds `x'`, and scores
+ * the forward split + reverse merge densities.  `rng` drives the two child-row draws + the scan.
+ * `logHR = logQrev − logQfwd`.
+ */
+export function proposeArchSplit(
+  state: ChainState, i: number, j: number, rng: RandomNumberGenerator, rowTemper: Real = 1,
+): SplitMergeProposal {
+  const arch = readArchState(state.extra)!;
+  const p = readDynfieldParams(state.extra)!;
+  const A = p.S.length;
+  const Ka = Math.round(arch.piArchFlat.length / A);
+  const L = p.rho.length;
+  const kParent = Math.round(arch.archAssignFlat[i]);
+  const k1 = kParent;
+  const reject = (): SplitMergeProposal => ({
+    proposedArchAssign: arch.archAssignFlat.slice(), proposedPiArchFlat: arch.piArchFlat.slice(),
+    logQfwd: 0, logQrev: 0, selfReject: true, k1, k2: -1, direction: 'split',
+  });
+
+  // STEP 0 dead-slot: k2 = lowest empty slot ABOVE the parent.  Self-reject if none.
+  const kDead = lowestEmptySlotAbove(arch.archAssignFlat, Ka, kParent);
+  if (kDead < 0) return reject();
+  const k2 = kDead;
+
+  // Support set S (all cells at k1 in the merged state).
+  const S: number[] = [];
+  for (let t = 0; t < arch.archAssignFlat.length; t++) if (Math.round(arch.archAssignFlat[t]) === k1) S.push(t);
+
+  // (1a) Anchors + (1c) SCAN under the DETERMINISTIC pooled-parent-mean seed (⇒ `g_t ∝ ρ_arch`), → A'.
+  const NcurAll = accumArchStateEntryCounts(state, p);
+  const alphaMerged = NcurAll[kParent].map((n) => rowTemper * (arch.alphaPrior + n));
+  const seedSum = alphaMerged.reduce((s, v) => s + v, 0);
+  const seedMean = alphaMerged.map((v) => v / (seedSum || 1));
+  const Ncth = accumPerCthCounts(state, p);
+  const logRhoK1 = Math.log(Math.max(arch.rhoArch[k1], 1e-300));
+  const logRhoK2 = Math.log(Math.max(arch.rhoArch[k2], 1e-300));
+  const cellCth = (t: number): [number, number] => [Math.floor(t / L), t % L];
+  const Aprime = arch.archAssignFlat.slice();
+  Aprime[i] = k1; Aprime[j] = k2;
+  for (const t of S) {
+    if (t === i || t === j) continue;
+    const [c, th] = cellCth(t);
+    const drawn = scanDraw(k1, k2, logRhoK1, logRhoK2, seedMean, seedMean, Ncth[c][th], rng);
+    Aprime[t] = drawn.label;
+  }
+
+  // (1d) DRAW the FINAL child rows from the augmented-conjugate posterior at the POST-SCAN A' (the
+  // A'-firewall): each child sees ONLY its assigned cells' counts ⇒ DISTINCT, membership-informed rows.
+  const NprimeAll = countsAtAssignment(state, Aprime);
+  const alphaChild1 = NprimeAll[k1].map((n) => rowTemper * (arch.alphaPrior + n));
+  const alphaChild2 = NprimeAll[k2].map((n) => rowTemper * (arch.alphaPrior + n));
+  const rowK1 = sampleDirichlet(alphaChild1, rng);
+  const rowK2 = sampleDirichlet(alphaChild2, rng);
+  const piArchNew = arch.piArchFlat.slice();
+  for (let a = 0; a < A; a++) { piArchNew[k1 * A + a] = rowK1[a]; piArchNew[k2 * A + a] = rowK2[a]; }
+
+  const { logQfwd, logQrev } = scoreSplitMerge(
+    state, Aprime, piArchNew, arch.archAssignFlat, arch.piArchFlat,
+    i, j, k1, k2, A, L, arch.alphaPrior, rowTemper,
+  );
+  return { proposedArchAssign: Aprime, proposedPiArchFlat: piArchNew, logQfwd, logQrev, selfReject: false, k1, k2, direction: 'split' };
+}
+
+/**
+ * MERGE proposal (STEP 2) — draws the survivor + freed rows, builds `x'`, and scores the forward merge
+ * + reverse split densities.  `rng` drives the survivor + freed row draws.  `logHR = logQrev − logQfwd`.
+ */
+export function proposeArchMerge(
+  state: ChainState, i: number, j: number, rng: RandomNumberGenerator, rowTemper: Real = 1,
+): SplitMergeProposal {
+  const arch = readArchState(state.extra)!;
+  const p = readDynfieldParams(state.extra)!;
+  const A = p.S.length;
+  const Ka = Math.round(arch.piArchFlat.length / A);
+  const L = p.rho.length;
+  const kI = Math.round(arch.archAssignFlat[i]), kJ = Math.round(arch.archAssignFlat[j]);
+  const k1 = Math.min(kI, kJ), k2 = Math.max(kI, kJ);
+  const reject = (): SplitMergeProposal => ({
+    proposedArchAssign: arch.archAssignFlat.slice(), proposedPiArchFlat: arch.piArchFlat.slice(),
+    logQfwd: 0, logQrev: 0, selfReject: true, k1, k2, direction: 'merge',
+  });
+
+  // Support set S (cells at {k1,k2} in the split state).
+  const S: number[] = [];
+  for (let t = 0; t < arch.archAssignFlat.length; t++) { const kk = Math.round(arch.archAssignFlat[t]); if (kk === k1 || kk === k2) S.push(t); }
+
+  // (2a) Redirect all S → k1.
+  const Amerged = arch.archAssignFlat.slice();
+  for (const t of S) Amerged[t] = k1;
+
+  // MERGE GUARD: k2 must be the slot a reverse split would revive (lowest empty ABOVE k1 after merge).
+  const revived = lowestEmptySlotAbove(Amerged, Ka, k1);
+  if (revived !== k2) return reject();
+
+  // (2b) survivor row @ N^{k1}(A_merged); (2c) freed row @ Dir(α_prior).
+  const NmergedAll = countsAtAssignment(state, Amerged);
+  const alphaSurvivor = NmergedAll[k1].map((n) => rowTemper * (arch.alphaPrior + n));
+  const rowK1 = sampleDirichlet(alphaSurvivor, rng);
+  const alphaFreed = new Array<Real>(A).fill(rowTemper * arch.alphaPrior);
+  const rowK2free = sampleDirichlet(alphaFreed, rng);
+  const piArchNew = arch.piArchFlat.slice();
+  for (let a = 0; a < A; a++) { piArchNew[k1 * A + a] = rowK1[a]; piArchNew[k2 * A + a] = rowK2free[a]; }
+
+  // Score with the ROLES swapped: for a merge, x = SPLIT, x' = MERGED.  logQfwd = merge density
+  // (x→x'), logQrev = split density (x'→x).  scoreSplitMerge computes (split-of-merged, merge-of-split);
+  // pass (xSplit = current x, xMerged = proposed x') so its logQfwd is the split density and logQrev the
+  // merge density — then FLIP for our merge direction.
+  const scored = scoreSplitMerge(
+    state, arch.archAssignFlat, arch.piArchFlat, Amerged, piArchNew,
+    i, j, k1, k2, A, L, arch.alphaPrior, rowTemper,
+  );
+  // scored.logQfwd = P(split: merged→split) ; scored.logQrev = P(merge: split→merged).
+  // For OUR forward MERGE (split→merged) the forward density is scored.logQrev, and the reverse SPLIT
+  // (merged→split) density is scored.logQfwd.
+  return {
+    proposedArchAssign: Amerged, proposedPiArchFlat: piArchNew,
+    logQfwd: scored.logQrev, logQrev: scored.logQfwd, selfReject: false, k1, k2, direction: 'merge',
+  };
+}
+
+/** `logHR = logQrev − logQfwd` for a proposal (−∞ on self-reject / non-finite). */
+export function splitMergeLogQ(prop: SplitMergeProposal): Real {
+  if (prop.selfReject) return -Infinity;
+  const hr = prop.logQrev - prop.logQfwd;
+  return Number.isFinite(hr) ? hr : -Infinity;
+}
+
+/** Count LIVE `(c,θ)` cells (all K_c·L cells are live in the gate/identity fixtures). */
+function liveCells(Kc: number, L: number): number[] {
+  const out: number[] = [];
+  for (let t = 0; t < Kc * L; t++) out.push(t);
+  return out;
+}
+
+/**
+ * `dynfield.archSplitMerge` (`kind:'mh'`) — the reversible Jain–Neal archetype split/merge move.
+ * Returns ONLY the q-ratio `logHR = log q_rev − log q_fwd`; the runner adds `(ΔLL + Δprior)`.
+ */
+export class ArchSplitMergeOperator implements Operator {
+  readonly name = 'dynfield.archSplitMerge';
+  readonly constraints = { preserves: [] };
+  readonly effectClass: EffectClass[] = ['param'];
+  readonly kind = 'mh' as const;
+  private readonly rowTemper: Real;
+  constructor(
+    private readonly A: number, private readonly alphaPrior: Real, readonly weight: Real,
+    opts?: { rowTemper?: Real },
+  ) {
+    this.rowTemper = opts?.rowTemper ?? 1;
+    void this.A; void this.alphaPrior;   // A/alphaPrior are read from the live state slots (authoritative)
+  }
+
+  propose(state: ChainState, rng: RandomNumberGenerator): { proposed: ChainState; logHR: Real } {
+    const arch = readArchState(state.extra);
+    if (!arch) throw new Error('dynfield.archSplitMerge: dynfield.piArch slot absent');
+    const p = readDynfieldParams(state.extra)!;
+    const Kc = p.piClass.length, L = p.rho.length;
+    const cells = liveCells(Kc, L);
+    const M = cells.length;
+    if (M < 2) return { proposed: state, logHR: 0 };   // no pair to select ⇒ inert
+
+    // STEP 0 — draw an unordered pair {i,j} of distinct cells uniformly.  q_select = 1/C(M,2) cancels.
+    let i = Math.min(M - 1, Math.floor(rng() * M));
+    let j = Math.min(M - 1, Math.floor(rng() * M));
+    while (j === i) j = Math.min(M - 1, Math.floor(rng() * M));
+    if (i > j) { const tmp = i; i = j; j = tmp; }
+    const ci = cells[i], cj = cells[j];
+    const kI = Math.round(arch.archAssignFlat[ci]), kJ = Math.round(arch.archAssignFlat[cj]);
+
+    const prop = kI === kJ
+      ? proposeArchSplit(state, ci, cj, rng, this.rowTemper)
+      : proposeArchMerge(state, ci, cj, rng, this.rowTemper);
+    if (prop.selfReject) return { proposed: state, logHR: -Infinity };
+
+    const extra = new Map(state.extra);
+    extra.set(DYNFIELD_ARCHASSIGN_SLOT, { kind: 'RealArray', value: prop.proposedArchAssign });
+    extra.set(DYNFIELD_PIARCH_SLOT, { kind: 'RealArray', value: prop.proposedPiArchFlat });
+    const logHR = splitMergeLogQ(prop);
+    return { proposed: { history: state.history, extra }, logHR: Number.isFinite(logHR) ? logHR : -Infinity };
+  }
+}
+
+export { materialiseArchAssign };

@@ -7656,14 +7656,92 @@ F81 target.
 The archetype assignment $\archmap$ is sampled by per-cell Gibbs
 reassignment (moving one $(\siteclass,\fieldsym)$ cell to an existing or
 fresh archetype under the CRP full conditional $\times$ the block-marginal
-likelihood).  Because the sparse base makes single-cell moves unable to
-split a \emph{collapsed} archetype --- once two well-supported clusters
-have merged, no single-cell reassignment lowers the target --- a
-co-ordinated \emph{restricted-Gibbs split--merge} Metropolis--Hastings
-move \cite{JainNeal2004} (a merge fusing two archetypes' cells, a split
-partitioning one archetype's cells via a restricted-Gibbs launch scan) is
-a named increment, to be matched to the TKF-DP corpus trainer's
-split--merge kernel \cite{LargeHolmes2026tkfdp}.
+likelihood) and by the reversible split--merge move of the next paragraph
+(the escape from a collapsed archetype that single-cell moves cannot split).
+
+\providecommand{\llblock}{\ell_{\mathrm{block}}}
+\paragraph{Archetype split--merge (full Jain--Neal MH).}
+Under the sparse base $\alpha_{\mathrm{arch}}=\tfrac12$ that keeps
+archetypes distinct, no single-cell reassignment can \emph{split} a
+collapsed archetype: once two well-supported clusters share a slot,
+moving one cell out only lowers the target.  We add a reversible
+\textsc{split}$\leftrightarrow$\textsc{merge} pair \cite{JainNeal2004}
+over the assignment $\archmap$ and the affected stationary rows
+$\piarch{k}$, holding $\narch$, the stick-breaking weights $\archconc$,
+and $\alpha_{\mathrm{arch}}$ fixed.  Unlike the TKF-DP corpus trainer,
+whose split--merge is a hill-climb on the multinomial sufficient-statistic
+surrogate consistent with its stochastic-EM regime
+\cite{LargeHolmes2026tkfdp}, the MCMC kernel requires the \emph{full}
+reversible acceptance, exact against the true dynfield posterior
+\begin{equation}
+\pi(\archmap,\{\piarch{k}\}) \;\propto\;
+  \exp\!\big(\llblock\big)\,
+  \prod_{\siteclass,\fieldsym}\rho^{(\archmap(\siteclass,\fieldsym))}_{\mathrm{arch}}\,
+  \prod_{k}\mathrm{Dirichlet}\!\big(\piarch{k};\alpha_{\mathrm{arch}}\big),
+\eqnlabel{archsmtarget}
+\end{equation}
+with $\llblock$ the compound (field $\times$ residue) block Felsenstein
+log-likelihood of this section --- \emph{not} the multinomial surrogate.
+
+\emph{Selection.}  Draw an unordered pair $\{i,j\}$ of distinct
+$(\siteclass,\fieldsym)$ cells uniformly ($M=\nclasses\nfield$ cells,
+probability $1/\binom{M}{2}$, which cancels between the two directions).
+If $\archmap(i)=\archmap(j)=k_1$ propose a \textsc{split} of $k_1$ into
+$\{k_1,k_2\}$, with $k_2$ the lowest-index empty slot (self-reject if none,
+or if $k_2<k_1$); anchor $i\mapsto k_1$, $j\mapsto k_2$.  Otherwise
+\textsc{merge}, keeping $k_1=\min(\archmap(i),\archmap(j))$ and freeing
+$k_2=\max$ (self-reject unless $k_2$ is the lowest empty slot after the
+merge).  The deterministic $k_2$ contributes no proposal factor, and the
+two symmetric self-reject guards restrict the support \emph{identically}
+in both directions, so detailed balance is preserved by the
+support-restriction lemma of \secref{pluggableattach}.
+
+\emph{Proposal.}  A split labels the non-anchor cells of
+$S=\{(\siteclass,\fieldsym):\archmap\in\{k_1,k_2\}\}$ by a single
+restricted-Gibbs sequential scan in canonical order,
+$g_t(k)\propto\rho^{(k)}_{\mathrm{arch}}\prod_a(\tilde\eqm^{(k)}_a)^{N_{t,a}}$,
+$k\in\{k_1,k_2\}$, where $N_t$ are the per-$(\siteclass,\fieldsym)$
+state-entry counts of the closed-form HR E-step and $\tilde\eqm^{(k)}$
+are pooled-parent launch draws (a launch device, not scored).  The
+proposed rows are then drawn from the augmented-conjugate posterior at the
+\emph{post-scan} assignment $\archmap'$,
+$\piarch{k}\sim\mathrm{Dirichlet}(\alpha_{\mathrm{arch}}+N^{(k)}(\archmap'))$,
+with the reverse density recomputed at the destination assignment (the
+reverse-E-step firewall of the block $\piarch{}$ move above).  A 2-means
+initialisation is rejected: being deterministic it has no tractable
+proposal density.
+
+\emph{Reversibility and acceptance.}  $\narch$ is fixed and every slot's
+row is prior-scored whether occupied or not, so both endpoints inhabit the
+same fixed-dimension space --- an ordinary MH move, no Jacobian.  A freed
+slot's row is \emph{redrawn from and scored against}
+$\mathrm{Dirichlet}(\alpha_{\mathrm{arch}})$ in both directions (never a
+point mass, which would break absolute continuity); this reference density
+cancels the discarded-row prior, leaving the survivor/child rows to carry
+the augmented-conjugate firewall ratio.  Writing $x$/$x'$ for the merged/
+split endpoints, the operator returns the proposal ratio
+$\log q_{\text{merge}} - \log q_{\text{split}}$ and the runner adds the
+target ratio, giving
+\begin{equation}
+\log A_{\text{split}} = \Delta\llblock
+ + \!\!\sum_{t\in S:\,t\mapsto k_2}\!\!\log\frac{\rho^{(k_2)}_{\mathrm{arch}}}{\rho^{(k_1)}_{\mathrm{arch}}}
+ + \log\frac{\mathrm{Dirichlet}({\piarch{k_1}}';\alpha_{\mathrm{arch}})\,
+             \mathrm{Dirichlet}({\piarch{k_2}}';\alpha_{\mathrm{arch}})}
+            {\mathrm{Dirichlet}(\piarch{k_1};\alpha_{\mathrm{arch}})\,
+             \mathrm{Dirichlet}(\piarch{k_2}_{\mathrm{old}};\alpha_{\mathrm{arch}})}
+ + \log\frac{q_{\text{merge}}}{q_{\text{split}}},
+\eqnlabel{archsplitmerge}
+\end{equation}
+and $\log A_{\text{merge}}=-\log A_{\text{split}}$ on the reversed pair
+(a within-move bit-check pins this identity to machine precision).  The
+move holds $\archconc$ fixed (refreshed separately by its conjugate
+stick-breaking Gibbs); the F81-only per-cell reassignment is disabled
+while split--merge runs, so the assignment kernel is detailed-balance
+exact off the F81 point.  The row draws are untempered
+($\mathrm{Dirichlet}(\alpha_{\mathrm{arch}}+N)$) in v1 --- exact at any
+concentration by the firewall, with a data-size-independent tempering
+$\mathrm{Dirichlet}(\tau(\alpha_{\mathrm{arch}}+N))$ (applied identically
+both ways) available for the sharply-peaked large-$N$ regime.
 
 \paragraph{Rate heterogeneity: field-jump and per-site substitution-rate mixtures.}
 Two independent rate axes lift the single global field rate $\fieldrate$

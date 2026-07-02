@@ -42,6 +42,7 @@ import { piClassGibbsOperator, RhoChainSlideOperator, RhoBetaSlideOperator, PiAr
          dynfieldFieldParamLogPrior, DynfieldFieldPriors,
          fieldRateAlphaSlideOperator, fieldRatePinvSlideOperator,
          siteRateAlphaSlideOperator, siteRatePinvSlideOperator } from './dynfield-field-moves';
+import { ArchSplitMergeOperator } from './dynfield-split-merge';
 
 /** Options for {@link columnDynfieldPrior}. */
 export interface ColumnDynfieldOpts {
@@ -74,6 +75,12 @@ export interface ColumnDynfieldOpts {
   rhoChainSlideWeight?: Real;  // the blind log-scale RW slide (default 0; opt-in)
   /** Archetype-DP moves (Increment A): the arch-assignment reassign sweep + ρ_arch TSB Gibbs. */
   archReassignWeight?: Real;  // default 1
+  /** Archetype split-merge (full Jain-Neal MH, `\secref{tkfdp-dynfield}`): default 0 (off). When > 0
+   *  it forces archReassignWeight to 0 (the single-cell reassignment is F81-exact only; the DB-exact
+   *  split-merge subsumes it) — throws if BOTH are explicitly > 0. */
+  splitMergeWeight?: Real;
+  /** Split-merge child-row proposal tempering τ (default 1 = exact Dir(α+N); any τ is DB-exact). */
+  splitMergeRowTemper?: Real;
   rhoArchWeight?: Real;       // default 1
   /** Archetype-DP hyperparameters (used when the archetype state is synthesised at construction). */
   numArchetypes?: Real;       // K_a default ≈ 8 (only when a fresh archetype state is built)
@@ -192,6 +199,15 @@ export function columnDynfieldPrior(base: TKF92Params, params0: DynfieldParams, 
   const logProbAll = (state: ChainState): Real =>
     crpDensity(state) + siteClassPrior(state) + dynfieldFieldParamLogPrior(state.extra, fieldPriors);
 
+  // Archetype-assignment kernel selection. The DB-exact split-merge (kind:'mh') subsumes the
+  // single-cell reassignment (F81-exact only); running both biases the composite off-F81, so
+  // split-merge forces reassignment off. Throw loudly if the caller explicitly set BOTH > 0.
+  const splitMergeWeight = opts.splitMergeWeight ?? 0;
+  if (splitMergeWeight > 0 && opts.archReassignWeight !== undefined && opts.archReassignWeight > 0) {
+    throw new Error('columnDynfieldPrior: splitMergeWeight and archReassignWeight are both > 0 — the F81-only single-cell archetype reassignment must be OFF when the DB-exact split-merge runs. Set archReassignWeight to 0 (the CLI does this automatically with --weight-dynfield-split-merge).');
+  }
+  const effArchReassignWeight = splitMergeWeight > 0 ? 0 : (opts.archReassignWeight ?? 1);
+
   return {
     name: 'columnDynfieldPrior',
     stateSchema: [
@@ -227,9 +243,14 @@ export function columnDynfieldPrior(base: TKF92Params, params0: DynfieldParams, 
       rhoChainGibbsOperator({ weight: opts.rhoChainGibbsWeight ?? opts.rhoChainWeight ?? 1,
         priorShape: fieldPriors?.rhoChainShape, priorRate: fieldPriors?.rhoChainRate }),
       new RhoChainSlideOperator(opts.rhoChainSigma ?? 0.3, opts.rhoChainSlideWeight ?? 0),
-      // Archetype-DP moves.
-      archReassignGibbsOperator({ weight: opts.archReassignWeight ?? 1 }),
+      // Archetype-DP moves. The single-cell reassignment is F81-EXACT ONLY; when the DB-exact
+      // split-merge runs it MUST be off (it subsumes single-cell moves as a degenerate scan) — else
+      // the composite archAssign kernel is biased off-F81. Loud throw if the caller set both > 0.
+      archReassignGibbsOperator({ weight: effArchReassignWeight }),
       rhoArchTsbGibbsOperator({ weight: opts.rhoArchWeight ?? 1 }),
+      // Archetype split-merge (full Jain-Neal MH; default OFF). Reads A/α_prior from the live slots.
+      new ArchSplitMergeOperator(k, opts.alphaPrior ?? (fieldPriors?.piArchConc ?? fieldPriors?.piFieldConc ?? 0.5),
+        splitMergeWeight, { rowTemper: opts.splitMergeRowTemper ?? 1 }),
       // Increment B/C rate-mixture hyperparameter RW-MH moves (α_γ, p_inv per axis; default OFF).
       fieldRateAlphaSlideOperator(opts.fieldRateAlphaSigma ?? 0.3, opts.fieldRateAlphaWeight ?? 0),
       fieldRatePinvSlideOperator(opts.fieldRatePinvSigma ?? 0.3, opts.fieldRatePinvWeight ?? 0),
