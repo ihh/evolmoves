@@ -280,15 +280,12 @@ export function Descendants(n: Node, T: Tree, root: Node): Set<Node> {
  * @param n The root node of the subtree
  * @param T The tree
  * @param root The root of the entire tree
- * @returns Set of all leaf nodes in the subtree rooted at n
- *
- * ⚠ NOTE: this re-roots the traversal at `n` (`Descendants(n, T, n)`), so it returns
- * EVERY leaf of the (connected) tree regardless of `n` — the `root` argument is unused.
- * For the ROOT-ORIENTED subtree leaves below `n`, use
- * `Descendants(n, T, root)` filtered by `degree(d,T)===1` (see `isMonophyletic`).
+ * @returns Set of all leaf nodes in the subtree rooted at n (in the `root` orientation)
  */
 export function Leaves(n: Node, T: Tree, root: Node): Set<Node> {
-  const descendants = Descendants(n, T, n);
+  // The subtree below `n` is `Descendants(n, T, root)` — the `root` orientation.  (Passing
+  // `n` as the root would re-root the traversal AT `n` and return EVERY leaf of the tree.)
+  const descendants = Descendants(n, T, root);
   const result = new Set<Node>();
   for (const m of descendants) {
     if (degree(m, T) === 1) result.add(m);
@@ -337,17 +334,10 @@ export function mrca(S: Set<Node>, T: Tree, root: Node): Node {
  */
 export function isMonophyletic(S: Set<Node>, T: Tree, root: Node): boolean {
   if (S.size === 0) return true;                       // vacuously a clade
-  const m = mrca(S, T, root);
-  // Leaf descendants of `m` in the ROOT orientation (NOT `Leaves`, which re-roots at its
-  // argument and so returns every leaf of the tree — see its `Descendants(n,T,n)`).
-  let nLeafDesc = 0;
-  for (const d of Descendants(m, T, root)) {
-    if (degree(d, T) === 1) {
-      nLeafDesc += 1;
-      if (!S.has(d)) return false;                     // a leaf under the MRCA is outside S ⇒ not a clade
-    }
-  }
-  return nLeafDesc === S.size;                          // and S has no non-leaf / missing member
+  const lm = Leaves(mrca(S, T, root), T, root);        // root-oriented leaf descendants of the MRCA
+  if (lm.size !== S.size) return false;                // MRCA subtends extra leaves ⇒ not a clade
+  for (const s of S) if (!lm.has(s)) return false;     // (defensive; lm ⊇ S already holds)
+  return true;
 }
 
 /**

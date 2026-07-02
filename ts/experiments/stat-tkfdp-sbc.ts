@@ -189,7 +189,7 @@ function main(): void {
   const tree = template.tree;
   const nodes = Array.from(GetTreeNodes(tree)); const root = nodes[nodes.length - 1];
   const nameOf = template.nodeName.nodeToName;
-  const leafNodes = Array.from(Leaves(root, tree)).sort((a, b) => a - b);
+  const leafNodes = Array.from(Leaves(root, tree, root)).sort((a, b) => a - b);
   const bl = template.branchLength;
 
   // simulator self-check: leaf-A marginal under a class-0 singleton ≈ Q0 stationary.
