@@ -22,7 +22,7 @@ import {
     DeleteBranch, MergeBranches, SplitBranch, AddBranch,
 } from './history';
 import { GetPair } from './msa';
-import { GetTreeNodes, Node, parseBranch, makeBranchKey, BranchKey, Tree, degree, Parent, Children } from './tree';
+import { GetTreeNodes, Node, parseBranch, makeBranchKey, BranchKey, Tree, degree, Parent, Children, Descendants } from './tree';
 import { sliceSample, sliceSampleMulti, SliceSheet } from './slice';
 import { ComposeSmideStatePaths } from './smide';
 import { MSA } from './msa';
@@ -598,7 +598,7 @@ import {
     validateCanonicalSlotOwnership, checkAllTermsValidHistory,
     collectLikelihoodFactorOverrides, validateLikelihoodOverrideOwnership, validateTreePriorOwnership,
     collectMoveWeightOverrides, validateMoveWeightOverrideOwnership,
-    validateTermOpModeCompatibility,
+    validateTermOpModeCompatibility, AttachFilterCtx,
 } from './priors';
 import { NoTracebackPathError } from './smide';
 import { getForwardMemoryBudget, setForwardMemoryBudget } from './wasm/smide-wasm';
@@ -2058,6 +2058,14 @@ export async function reattachMTM(
             ? likelihoodWeightedAttachmentProposal(params, (opts.attach as LikelihoodWeightConfig).beta)
         : distanceWeightedAttachmentProposal(opts.attach as DistanceWeightConfig);
 
+    // F5.5 Extension I (\secref{pluggableattach}): term-supplied regraft candidate FILTERS.
+    // Applied IDENTICALLY to the forward and reverse candidate sets below ⇒ detailed balance
+    // is preserved by the support-restriction lemma (the monophyly constraint's seam).  Empty
+    // on every term ⇒ the sets are unchanged (bit-identical).  Currently wired for the Mode-2
+    // (dated) path; Mode-1 restriction is a later increment.
+    const candidateFilters: ((ctx: AttachFilterCtx) => boolean)[] =
+        (terms ?? []).flatMap(t => t.attachmentPolicy?.candidateFilter ? [t.attachmentPolicy.candidateFilter] : []);
+
     // Select (i,j,x,k,l,n) + the forward target.  Mode-1: the attachment policy.
     // Mode-2 (dated): prune an internal non-root degree-3 node and pick ONE time-valid
     // target edge (single-target, exclude-self), mirroring `tryTimeValidSlideMove`.
@@ -2067,6 +2075,8 @@ export async function reattachMTM(
         M: Real; S: Real; fwdSet: TimeValidEdge[];
         // Mode-2 likelihood-guided selection state (undefined ⇒ uniform count-ratio path).
         likBeta?: number; fwdScores?: Real[]; fwdChosenIdx?: number;
+        // Extension I: pruned-subtree leaves for the reverse candidate filter (null ⇒ no filter).
+        xLeaves?: Set<Node> | null;
     } | null = null;
     let att: AttachmentPoint | null = null;   // Mode-1 attachment point (null for dated)
     if (opts.dated) {
@@ -2095,8 +2105,20 @@ export async function reattachMTM(
         const depthsF = Number.isFinite(reach) ? bfsNodeDepths(history.tree, j) : null;
         const nearDepth = (e: TimeValidEdge, d: Map<Node, number>): number =>
             Math.min(d.get(e.parent) ?? Infinity, d.get(e.child) ?? Infinity);
+        // Extension I: pruned-subtree leaves (x's side when (j,x) is cut), for the candidate
+        // filter; null when no term supplies one (⇒ the filter conjunct is skipped).
+        const xLeaves: Set<Node> | null = candidateFilters.length === 0 ? null : (() => {
+            const s = new Set<Node>();
+            for (const d of Descendants(x, history.tree, j)) if (degree(d, history.tree) === 1) s.add(d);
+            return s;
+        })();
+        const graftOK = (contracted: Tree, e: TimeValidEdge): boolean =>
+            xLeaves === null || candidateFilters.every(f => f({
+                contracted, root, x, xLeaves, edge: { parent: e.parent, child: e.child }, history,
+            }));
         const fwdSet = timeValidEdges(Tprime.tree, nodeTimes, root, tX)
-            .filter(e => e.edge !== ikKey && (depthsF === null || nearDepth(e, depthsF) <= reach));
+            .filter(e => e.edge !== ikKey && (depthsF === null || nearDepth(e, depthsF) <= reach)
+                && graftOK(Tprime.tree, e));
         if (fwdSet.length === 0) return { h_prime: history, accepted: false };
         // Target-edge selection: uniform (one rng draw) OR ∝ exp(beta·carried logSub)
         // over the time-valid set (also one rng draw, via pickProportionalLog) — same
@@ -2112,7 +2134,7 @@ export async function reattachMTM(
             eSel = fwdSet[Math.floor(rng() * fwdSet.length)];
         }
         l = eSel.parent; n = eSel.child;
-        datedCtx = { nodeTimes, clockRates, root, M: opts.dated.ucln.logMean, S: opts.dated.ucln.logSd, fwdSet, likBeta, fwdScores, fwdChosenIdx };
+        datedCtx = { nodeTimes, clockRates, root, M: opts.dated.ucln.logMean, S: opts.dated.ucln.logSd, fwdSet, likBeta, fwdScores, fwdChosenIdx, xLeaves };
     } else {
         att = await attachmentProposal.sample(rng, history, nniOnly);
         if (att === null) return { h_prime: history, accepted: false };
@@ -2304,8 +2326,18 @@ export async function reattachMTM(
         const depthsR = Number.isFinite(reach) ? bfsNodeDepths(hPrime.tree, j) : null;
         const nearDepthR = (e: TimeValidEdge, d: Map<Node, number>): number =>
             Math.min(d.get(e.parent) ?? Infinity, d.get(e.child) ?? Infinity);
+        // Extension I: the SAME candidate filter, applied to the reverse contracted tree with
+        // the SAME pruned leaves (x's subtree is unchanged by the forward graft) ⇒ symmetric
+        // support restriction (DB-preserving).  hPrime carries the same name→node map.
+        const xLeavesR = datedCtx!.xLeaves ?? null;
+        const graftOKrev = (e: TimeValidEdge): boolean =>
+            xLeavesR === null || candidateFilters.every(f => f({
+                contracted: Tdprime.tree, root: datedCtx!.root, x, xLeaves: xLeavesR,
+                edge: { parent: e.parent, child: e.child }, history: hPrime,
+            }));
         const revSet = timeValidEdges(Tdprime.tree, newTimes, datedCtx!.root, tX)
-            .filter(e => e.edge !== lnKey && (depthsR === null || nearDepthR(e, depthsR) <= reach));
+            .filter(e => e.edge !== lnKey && (depthsR === null || nearDepthR(e, depthsR) <= reach)
+                && graftOKrev(e));
         if (!revSet.some(e => e.edge === ikKey)) return { h_prime: history, accepted: false, proposed: hPrime };
         reverseWrapper = makeDatedWrapper(newTimes, newRates, star.extra!);
         if (datedCtx!.likBeta !== undefined && datedCtx!.fwdScores !== undefined) {
