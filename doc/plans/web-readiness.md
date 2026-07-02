@@ -1,9 +1,22 @@
 # Web-readiness audit & refactor plan (single-page web app deployment)
 
-**Status:** audit / plan (no code changed). Prepared 2026-06-24.
+**Status:** audit / plan. Prepared 2026-06-24. **PARTIALLY SUPERSEDED 2026-07-02.**
 **Goal:** run the EvolMoves sampler in a browser single-page app (SPA) — load
 sequences, configure a model, run MCMC, watch progress, download results — with
 WASM (CPU) and optional WebGPU acceleration, all client-side.
+
+> **⚠ Read this first (2026-07-02).** The current AUTHORITATIVE web plan is the
+> EvolPlans pair: **`evolplans-execution-plan.md`** (the *how* + order — Phase 0
+> infra tracks 0A–0D feeding product tiers v1–v4) and **`evolplans-dashboard.md`**
+> (the *design*: EvolMoves.org, React, react-msaview, the thin-cloud v4). This
+> document remains the **detailed file:line blocker analysis + the adapter
+> architecture (§3) + the risks (§6)** those plans build on — but several §2/§8
+> recommendations have SHIPPED or been folded into the execution plan and are
+> marked **[ECLIPSED → …]** in place below. What is still live and load-bearing:
+> **§2-C (Web-Worker harness / main-thread yielding)** — folded into execution-plan
+> Phase 2; **§2-D (CheckpointStore adapter)** — Phase 3; **§3 (adapter-injection
+> principle)** and **§6 (risks)** — referenced by both. Where the two disagree,
+> the execution plan wins on *sequencing/scope*; this doc wins on *code-level detail*.
 
 ---
 
@@ -49,6 +62,13 @@ parallel replicas): **~4–6 person-weeks.** Parallel replicas in the browser ad
 
 ### A. Build system & module format — **~3–5 days**
 
+> **[PARTIALLY ECLIPSED → execution-plan 0A/0B]** The `--target web` WASM build
+> (`build:wasm:web` → `rust/pkg-web`) and the browser kernel entry shipped 0B
+> (2026-07-02). The `newick-meta.ts` `require('../tree')` sites are gone; one
+> `require('../felsenstein')` remains at `felsenstein-wasm.ts:373` (a lazy
+> circular-import avoidance) and `mathjs`-slim is still open — both are named 0B
+> deferrals. The Vite bundler config + tree-shaking confirmation are execution-plan 0A/0B.
+
 - `tsconfig.json` emits `module: commonjs`, `target: es2016`
   (`tsconfig.json:14,28`), while `package.json` is `type: module`. The project
   runs via `tsx`, not a browser bundler. A SPA needs **ESM output + a bundler**
@@ -65,6 +85,14 @@ parallel replicas): **~4–6 person-weeks.** Parallel replicas in the browser ad
 drops `cli/` and `experiments/`.
 
 ### B. WASM browser target + dual loader — **~1 week**
+
+> **[ECLIPSED → SHIPPED 0B, 2026-07-02]** Done. `ts/wasm/wasm-loader.ts` provides
+> `isBrowser()` + `getWasmModuleSync()` (Node lazy `createRequire`) +
+> `initBrowserWasm()` (async `instantiateStreaming` of `rust/pkg-web`); all 7
+> `ts/wasm/*-wasm.ts` shims migrated to it; `package.json` has `build:wasm:node` +
+> `build:wasm:web` and a browser/node `exports` map. Node byte-identical (wasm-parity
+> + `mcmc.test.ts` green). The "pre-`init()` once, keep sync accessors" pattern this
+> section recommended is exactly what shipped.
 
 - Build is `wasm-pack build --target nodejs` (`package.json:13`). The loader
   `tryLoadWasm()` (`wasm/smide-wasm.ts`) does
@@ -87,6 +115,13 @@ one-time async init in the app/worker startup so the four `*-wasm.ts` modules
 keep their sync `wasmAvailable()` afterwards.
 
 ### C. Concurrency & main-thread blocking — **~1–1.5 weeks**
+
+> **[STILL LIVE → execution-plan Phase 2]** Not yet addressed (still `worker_threads`;
+> no main-thread yield in `mcmc-runner.ts`). This is the load-bearing architecture for
+> the v2 in-browser launcher: the chain MUST run in a Web Worker or it freezes the UI.
+> Folded into execution-plan Phase 2 (which otherwise says only "run the chain
+> client-side" — this section is the *how*, incl. the per-sample `postMessage` payload
+> thinning of §6.4).
 
 - **The MCMC loop does not yield to the event loop.** No `setImmediate`,
   `await new Promise(setTimeout)`, `requestIdleCallback`, or `process.nextTick`
@@ -114,6 +149,11 @@ first (`workerThreads = 1` runs rungs in-thread).
 
 ### D. Embedded file I/O in core — **~3–4 days** (the user's "loggers" concern)
 
+> **[STILL LIVE → execution-plan Phase 3]** The `CheckpointStore` adapter (Node `fs`
+> / browser IndexedDB) is the enabler for the v3 checkpoint-edit-resume tier and pairs
+> with F4.6 (task #26). The residual `leaf-annotations.ts`/`stepping-stone.ts` I/O
+> sites below are small cleanups still open.
+
 Mostly already abstracted (§0). Residual embedded I/O:
 
 - **Checkpoint snapshots** (the real one): `mcmc-runner.ts:2560`
@@ -132,6 +172,13 @@ Mostly already abstracted (§0). Residual embedded I/O:
   `log`/progress callback instead of stderr.
 
 ### E. Browser entry point & dependency weight — **~2–3 days**
+
+> **[ECLIPSED (entry) → SHIPPED 0B]** The curated barrel this section calls for
+> shipped as **`ts/browser.ts`** (2026-07-02) — a node-builtin-free kernel entry whose
+> import closure excludes `cli/`, `experiments/`, `io/`, `replica-*`, AWS-SDK, and
+> `worker_threads`; `package.json` `exports` map wires it as the browser condition.
+> **`mathjs`-slim (the ~2 MB bundle lever) remains open** (a named 0B deferral,
+> execution-plan 0B step 4).
 
 - **No library entry point.** `package.json main: index.js` but no `index.ts`/
   `index.js` exists; CLI and tests import deep paths (`./mcmc-runner`,
@@ -228,6 +275,12 @@ the form from becoming a 153-control hand-wiring liability.
 
 ## 6. Risks / open questions
 
+> **[STILL LIVE]** These six risks are still open and are the source for the "Risks"
+> note now added to `evolplans-execution-plan.md`; #1 (WASM memory), #3 (perf ≈1.5–2×
+> native), #4 (worker serialization cost) and #2 (bundle size / `mathjs`) are the ones
+> to measure in the execution-plan 0B Playwright smoke + P0 micro-benchmark.
+
+
 1. **WASM memory in long browser runs.** The loaders note wasm-bindgen only
    reclaims linear memory on JS GC (`smide-wasm.ts:151-157`); hot loops already
    call `free?.()`. Verify this holds under a browser's GC and `memory.grow`
@@ -258,6 +311,18 @@ the form from becoming a 153-control hand-wiring liability.
 ---
 
 ## 8. Options as a single source of truth (CLI + manifest + form)
+
+> **[LARGELY ECLIPSED → SHIPPED]** §8.2's `OptionSpec` registry is BUILT:
+> `ts/options-spec.ts` (`OPTION_SPECS`, one typed descriptor per option with
+> `cliFlag`/`kind`/`default`/`group`/`help`) now DRIVES the CLI — `cli/evolmoves.ts`
+> imports `optionSpecsFor`/`parseOptions` and registers commander from the specs
+> (only ~4 residual hand `.option()` calls remain, was 153), and the manifest +
+> `cli-manifest-drift.test.ts` validate against the same registry (§8.1's drift-risk
+> is closed by construction). What's STILL OPEN and now tracked in the execution plan:
+> the **web-form projection** (a generic `<OptionControl spec>` renderer — execution-plan
+> 0C/Phase-1 v1), the per-plugin `owningPlugin`/`optionKeys` binding (execution-plan 0C
+> step 2), and the shared `validateConfig` cross-option layer (§8.3, still to build).
+> §8.4's "do it regardless of the web app" call was correct and is done.
 
 **The form must not be a third hand-wired copy of the option set.** This is the
 single most important design decision for the web UI, and the current code is
