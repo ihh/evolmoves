@@ -66,36 +66,51 @@ declare what UI controls the plugin needs, what the parameters
 mean, what defaults are reasonable, what input data (e.g., leaf
 annotations) the plugin requires.
 
-```typescript
-// Sketch — exact schema TBD during EvolPlans v1.
-export interface PluginDescriptor {
-    name: string;                          // 'gtr-substitution', 'masco-tree-prior', ...
-    displayName: string;                   // shown in EvolPlans UI
-    category: 'substitution' | 'tree-prior' | 'clock' | 'phylogeography' | ...
-    description: string;                   // user-facing one-liner
+**STATUS (2026-07-01): the `PluginDescriptor` is IMPLEMENTED** — it now drives the
+CLI (plugin selection + mutual-exclusion + `--time-tree` implication) and is ready for
+EvolPlans to consume for its UI.  The authoritative schema lives in
+**`ts/plugin-registry.ts`** (`PluginDescriptor`, `ParameterDescriptor`, `OutputType`),
+with the two exclusive-group registries in `ts/timetree/tree-prior-registry.ts`
+(`treePriorRegistry` + `selectTreePrior`) and `ts/factor-registry.ts`
+(`factorPluginRegistry` + `checkFactorExclusivity`).  The one-page reference is the new
+"Plugin registry" section of `doc/plugin-author-guide.md`; the design/migration plan is
+`doc/plans/plugin-registry.md`.
 
-    // Parameter UI definitions.
-    parameters: {
-        name: string;                      // canonical slot name
-        kind: 'real' | 'positive-real' | 'integer' | 'simplex' | 'matrix' | ...
-        displayName: string;
-        description: string;
-        defaultValue?: unknown;
-        validation?: { min?, max?, sumToOne?, symmetric?, ... };
-    }[];
+The shipped schema (see `ts/plugin-registry.ts` for the exact source):
+- `name` / `displayName` / `category` (`tree-prior`|`substitution`|`indel`|`clock`|
+  `phylogeography`|`site-rate`) / `description`.
+- **CLI-integration fields** (required): `flagKey`, `cliFlag`, `exclusiveGroup`
+  (`tree-prior`|`substitution-factor`|`indel-factor` — ≤1 active per group), `impliesTimeTree`.
+- **EvolPlans/export fields** (optional, filled lazily per plugin): `parameters`
+  (each a `ParameterDescriptor` with a STATISTICAL `semanticType`:
+  `real`/`positive-real`/`rate`/`probability`/`simplex`/`matrix`/`count` — drives the
+  trace + priors/posteriors panel); `outputs` (a CLOSED `OutputType` enum — drives
+  visualisation + export, below); `operators` (name + default weight, for the
+  operator-weight panel); `requiresLeafAnnotations` (e.g. `['phylogeography.deme']`).
 
-    // What annotation kinds this plugin REQUIRES from leafAnnotations.
-    requiresLeafAnnotations?: string[];
+**The `OutputType` enum is the key to "a few visualisations cover everything".**  A
+plugin declares output *types* (not visualisations); each type maps to ONE canonical file
+format and ONE default renderer in the core — a plugin picks from the menu, it never names
+a widget or invents a type.  The systematic `{site,node} × {label,quantity}` grid plus
+structural + other-axis specials:
 
-    // What operators this plugin contributes (so EvolPlans shows them
-    // in the operator-weight panel).
-    operators: { name: string; defaultWeight: number; }[];
-}
-```
+| OutputType | value shape | file format → renderer | example plugins |
+|---|---|---|---|
+| `timed-tree` | tree + node dates | Nexus → tree viewer | all tree priors |
+| `alignment` | MSA | Stockholm → MSA viewer | (core) |
+| `site-label` | per-site discrete class | column TSV → alignment track | CAT, MixDom |
+| `site-quantity` | per-site real | column TSV → alignment track | Rate4Site, codon site-ω (P(ω>1)) |
+| `node-label` | per-node/branch discrete | annotated tree → tree colouring | MASCO deme, ancestral state, RASER shift-branch |
+| `node-quantity` | per-node/branch real | annotated tree → tree colouring | per-branch rate/ω, LBI |
+| `trajectory` | per-time real(s) | (time,value,hpd) TSV → skyline plot | BDSKY R_e(t), BDSIR prevalence, skyline N_e(t) |
+| `coupling-matrix` | per-pair real | matrix TSV → heatmap | TKF-DP, dynfield |
+| `scalar-posterior` | a global scalar/vector | trace → histogram | ω, indel rates, grid weights |
 
-EvolPlans reads descriptor metadata and assembles the manifest fields
-automatically — no per-plugin EvolPlans code.  Third-party plugins
-appear as soon as they expose a descriptor.
+So EvolPlans reads a plugin's `outputs` and knows which panels/exporters to offer with no
+per-plugin code; the type↔format↔renderer table is a fixed, few-hundred-line core artifact.
+EvolPlans assembles the manifest + UI from descriptor metadata; third-party plugins appear
+as soon as they expose a descriptor (compiled-in for v1; user-loaded-from-URL is a post-v1
+concern, §"Tiered roadmap").
 
 ## UI panels (BEAUti-equivalent)
 
