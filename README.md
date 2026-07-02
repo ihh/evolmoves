@@ -53,7 +53,10 @@ the multiple alignment under the TKF92 indel model, and additionally supports:
   heterotachy model in which a hidden rate class switches along branches at a sampled rate ν
   (`--sample-raser`, reducing to +Γ at ν=0), with a *per-site* variant that detects which sites
   shift their rate and on which branches (`--sample-raser-persite`, reporting per-site P(ν>0) and
-  a shift-branch report) — each SBC- or detailed-balance-gated.
+  a shift-branch report), and *lineage-specific* selection — a branch-site dN/dS test that places a
+  foreground clade under its own ω versus a background ω (`--branch-omega "A,B"`, the PAML two-ratio
+  branch model; ω_foreground>1 flags positive selection on that lineage) — each SBC- or
+  detailed-balance-gated.
 - **Tree & clock priors** — uniform (Mode 1) and dated time-tree (Mode 2, `--time-tree`)
   with constant-N_e coalescent (with serial/heterochronous tips) + UCLN relaxed clock;
   diversification priors — Yule pure-birth (`--yule`), constant-rate birth-death

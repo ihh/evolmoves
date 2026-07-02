@@ -807,6 +807,21 @@ async function executeMcmcRun(opts: any): Promise<void> {
             }
         }
 
+        if (opts.branchOmega) {
+            // Branch-site ω (\secref{branchmodel}) is FIXED-TOPOLOGY (the foreground clade's branch
+            // set — the κ branch→class map — is derived from the topology + node ids): disable
+            // TOPOLOGY moves only.  UNLIKE the per-column mixtures, alignment moves are FINE (κ is
+            // branch-keyed, not column-keyed), as are branch-length moves.
+            const branchOmegaDisabled: (keyof MCMCMoveWeights)[] = [
+                ...MODE1_TOPOLOGY_MOVES, ...MODE2_NATIVE_TOPOLOGY_MOVES,
+            ];
+            const requested = branchOmegaDisabled.filter((k) => (moveWeights[k] ?? 0) > 0);
+            for (const k of branchOmegaDisabled) moveWeights[k] = 0;
+            if (requested.length > 0 && !quiet) {
+                process.stderr.write(`--branch-omega (fixed-topology): DISABLED topology move(s) [${requested.join(', ')}] — the foreground clade's branch set is topology-keyed. Alignment + branch-length moves stay.\n`);
+            }
+        }
+
         if (opts.mixdom || opts.sampleMixdom) {
             // MixDom v1 is FIXED-TOPOLOGY.  The within-gap ordering ψ ('indel.ordering')
             // is keyed by BRANCH, so a topology move that creates a new branch leaves ψ
@@ -1412,6 +1427,29 @@ async function executeMcmcRun(opts: any): Promise<void> {
             } });
             const G = nuGrid ? nuGrid.length : parseInt(opts.raserPersiteGrid, 10);
             if (!quiet) process.stderr.write(`Registered RASER per-site rate shifts (\\secref{raserpersite}; ${G}-cell ν-grid${nuGrid ? ` [${nuGrid.join(',')}]` : ' [0 + geometric]'}, m=${opts.raserClasses} rate classes, Dirichlet(${opts.raserPersiteConc}) weights via conjugate Gibbs + per-site reassignment Gibbs; per-site P(ν>0) + shift-branch report; FIXED alignment).\n`);
+        }
+        if (opts.branchOmega) {
+            // Branch-site ω (\secref{branchmodel}, F2.12 worked example): the PAML two-ratio branch
+            // model — a foreground clade under its own dN/dS ω vs a background ω.  Per-BRANCH GY94
+            // generator dispatch (Route-A prefels splice), NOT a per-column mixture.  Owns the
+            // substitution factor (single-ownership enforced centrally, ts/factor-registry.ts).
+            const codonFreqs = params.sub.getEqmProbs();
+            if (codonFreqs.length !== 61) {
+                process.stderr.write(`Error: --branch-omega requires a 61-codon substitution model (e.g. -m ecm-rest.json); the loaded model has ${codonFreqs.length} states.\n`);
+                process.exit(1);
+            }
+            const foregroundTaxa = String(opts.branchOmega).split(',').map((x: string) => x.trim()).filter((x: string) => x.length > 0);
+            if (foregroundTaxa.length === 0) { process.stderr.write('Error: --branch-omega needs at least one foreground taxon name.\n'); process.exit(1); }
+            const mode = (String(opts.branchOmegaMode) === 'clade') ? 'clade' : 'stem';
+            pushTerm({ type: 'branchOmega', opts: {
+                codonFreqs,
+                foregroundTaxa,
+                mode,
+                kappa: parseFloat(opts.branchOmegaKappa),
+                initialOmegas: [0.4, 1.0],
+                omegaWeight: parseFloat(opts.weightBranchOmega),
+            } });
+            if (!quiet) process.stderr.write(`Registered branch-site ω (\\secref{branchmodel}; foreground [${foregroundTaxa.join(',')}] (${mode}) under ω_fg vs background ω_bg, GY94 per-branch dispatch, κ=${opts.branchOmegaKappa}; multiplicative RW slides; positive selection on the lineage if ω_fg>1; FIXED topology).\n`);
         }
         if (opts.mixdom || opts.sampleMixdom) {
             // MixDom generalised Phylo-HMM (\secref{mixdom}): the term owns BOTH

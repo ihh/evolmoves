@@ -163,3 +163,35 @@ integrates $z_c$ out.  The report emits the per-site $\bar\nu_c$/$P(\nu>0)$ (a
 expected switch {\em count} (a strict superset via full Nielsen-2002 stochastic mapping) is
 a named follow-on.  This per-site model is {\em fixed-alignment} (the $z_c$ are
 column-keyed), unlike the global-$\nu$ covarion above.
+
+\subsection{Branch-specific selection: the two-ratio branch model}
+\seclabel{branchmodel}
+
+Positive selection on a SPECIFIC LINEAGE (a variant-of-concern stem, a host-shift branch) is
+detected by letting the codon $dN/dS$ ratio $\omega$ vary by BRANCH rather than by site.  The tree
+branches are partitioned into $C$ classes by a fixed assignment $\kappa:\;\text{branch}\to\{1,\dots,C\}$
+(the PAML two-ratio model: $C=2$, a FOREGROUND clade or edge vs the BACKGROUND remainder), each class
+a GY94 generator $\qsingleclass{c}=\mathbf{Q}(\omega_c)$ (\eqref{eq:gy94omega} at $\omega_c$, sharing
+$\kappa$ and the codon equilibrium $\eqm$).  Unlike the per-column mixtures of \secref{codonsiteomega},
+this is a per-BRANCH assignment: the substitution factor is the ORDINARY Felsenstein pruning
+($\columnprob$, \secref{felsenstein}) in which branch $b$ contributes its class's transition matrix
+$\exp(\qsingleclass{\kappa(b)}\,t_b)$:
+\begin{equation}
+\log L_{\mathrm{sub}} = \sum_{c}\log\columnprob\big(c \mid \{\exp(\qsingleclass{\kappa(b)} t_b)\}_b,\,\eqm\big).
+\eqnlabel{branchmodellik}
+\end{equation}
+Because every class generator $\qsingleclass{c}=\mathbf{Q}(\omega_c)$ is reversible with respect to the
+SAME equilibrium $\eqm$ ($\mathbf{Q}_{ij}=\eqm_j s_{ij}$ with $s$ symmetric, and unit-rate
+normalisation rescales all rates uniformly, preserving reversibility), the pulley principle holds
+branch-by-branch, so \eqref{eq:branchmodellik} is ROOT-INDEPENDENT even though its per-branch
+generators differ.  Each $\omega_c$ carries a $\mathrm{Gamma}$ prior and a multiplicative log-space
+random-walk Metropolis slide.  A foreground posterior $\omega_{\mathrm{fg}}>1$ is evidence of positive
+selection on that lineage.
+
+At $C=1$ (all branches one class) \eqref{eq:branchmodellik} reduces EXACTLY to the single-$\omega$
+Goldman-Yang M0 substitution factor of \secref{codonsiteomega} --- a bit-checked reduction; the
+degenerate two-class case $\omega_0=\omega_1$ likewise collapses to M0 (the load-bearing check on the
+per-branch class dispatch).  The full BRANCH-SITE model \cite{ZhangNielsenYang2005} --- in which
+foreground branches additionally let a FRACTION of sites carry $\omega>1$ (a site$\times$branch
+mixture composing this per-branch assignment with the per-site allocation of \secref{codonsiteomega})
+--- is a named later increment.  \cite{YangNielsen1998,KosakovskyPondEtAl2011}
