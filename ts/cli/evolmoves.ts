@@ -54,6 +54,7 @@ import {
     renderPosteriorPredictiveHTML,
 } from '../postproc/posterior-predictive';
 import { mersenneTwisterRNG, seededRNG } from '../rng';
+import { buildRaserPerSiteConfig, raserPerSiteNuPosterior, accumulateRaserShiftReport, SITE_NU_CLASS_SLOT } from '../substmodels/raser-persite';
 import { CommandName, optionSpecsFor, parseOptions } from '../options-spec';
 
 // ============================================================
@@ -791,6 +792,21 @@ async function executeMcmcRun(opts: any): Promise<void> {
             }
         }
 
+        if (opts.sampleRaserPersite) {
+            // Per-site RASER (\secref{raserpersite}) is FIXED-ALIGNMENT (the per-column ν-class
+            // partition site.nuClass is keyed by column) — UNLIKE the global-ν v1 (--sample-raser),
+            // which has no column latent and co-samples the alignment freely.  Same canonical
+            // disabled set + kept branch-length-scaling as --sample-site-omega / --sample-cat.
+            const raserPersiteDisabled: (keyof MCMCMoveWeights)[] = [
+                ...ALIGNMENT_MOVES, ...MODE1_TOPOLOGY_MOVES, ...MODE2_NATIVE_TOPOLOGY_MOVES, 'sliceBranch',
+            ];
+            const requested = raserPersiteDisabled.filter((k) => (moveWeights[k] ?? 0) > 0);
+            for (const k of raserPersiteDisabled) moveWeights[k] = 0;
+            if (requested.length > 0 && !quiet) {
+                process.stderr.write(`--sample-raser-persite (fixed-alignment): DISABLED alignment/topology move(s) [${requested.join(', ')}] — the per-site ν-class mixture is column-keyed. Branch-length scaling stays.\n`);
+            }
+        }
+
         if (opts.mixdom || opts.sampleMixdom) {
             // MixDom v1 is FIXED-TOPOLOGY.  The within-gap ordering ψ ('indel.ordering')
             // is keyed by BRANCH, so a topology move that creates a new branch leaves ψ
@@ -1378,6 +1394,24 @@ async function executeMcmcRun(opts: any): Promise<void> {
                 alphaWeight: parseFloat(opts.weightRaserAlpha),
             } });
             if (!quiet) process.stderr.write(`Registered RASER covarion / SSRV (\\secref{raser}; global switching rate ν sampled${opts.sampleRaserAlpha ? ' + Γ shape α' : `, Γ shape α fixed at ${opts.raserAlpha}`}, m=${opts.raserClasses} rate classes; compound m·A Felsenstein; ν=0 ⇒ +Γ, m=1 ⇒ base; heterotachy across lineages).\n`);
+        }
+        if (opts.sampleRaserPersite) {
+            // Per-site RASER (\secref{raserpersite}, increment 2): a PER-COLUMN switching-rate ν over
+            // a FIXED grid of compound generators (the FUBAR pattern of \secref{codonsiteomega}, but
+            // the grid axis is ν not ω) + the shift-branch report.  Owns the substitution factor
+            // (single-ownership enforced centrally, ts/factor-registry.ts).  FIXED-ALIGNMENT.
+            const nuGrid = opts.raserPersiteNuGrid ? String(opts.raserPersiteNuGrid).split(',').map((x: string) => parseFloat(x.trim())) : undefined;
+            pushTerm({ type: 'raserPerSite', opts: {
+                gammaK: parseInt(opts.raserClasses, 10),
+                gammaAlpha: parseFloat(opts.raserAlpha),
+                nuGrid,
+                gridSize: parseInt(opts.raserPersiteGrid, 10),
+                dirichletConc: parseFloat(opts.raserPersiteConc),
+                reassignWeight: parseFloat(opts.weightRaserPersiteReassign),
+                weightUpdateWeight: parseFloat(opts.weightRaserPersiteWeights),
+            } });
+            const G = nuGrid ? nuGrid.length : parseInt(opts.raserPersiteGrid, 10);
+            if (!quiet) process.stderr.write(`Registered RASER per-site rate shifts (\\secref{raserpersite}; ${G}-cell ν-grid${nuGrid ? ` [${nuGrid.join(',')}]` : ' [0 + geometric]'}, m=${opts.raserClasses} rate classes, Dirichlet(${opts.raserPersiteConc}) weights via conjugate Gibbs + per-site reassignment Gibbs; per-site P(ν>0) + shift-branch report; FIXED alignment).\n`);
         }
         if (opts.mixdom || opts.sampleMixdom) {
             // MixDom generalised Phylo-HMM (\secref{mixdom}): the term owns BOTH
@@ -2055,6 +2089,33 @@ async function executeMcmcRun(opts: any): Promise<void> {
             }
             fs.writeFileSync(samplesPath, recs.join(''));
             if (!quiet) process.stderr.write(`Wrote ${recs.length} thinned samples to ${samplesPath}\n`);
+        }
+
+        // Per-site RASER report (\secref{raserpersite}): the per-site ν̄ / P(ν>0) empirical-Bayes
+        // site posterior (weight-based, deterministic) + the shift-branch report, from the FINAL
+        // state.  Trace-averaged rendering through the shared OutputType→renderer plumbing is the
+        // EvolPlans follow-on (codon-site-ω is in the same state — neither yet writes from the trace).
+        if (opts.sampleRaserPersite && result.finalExtra.has(SITE_NU_CLASS_SLOT)) {
+            const rpNuGrid = opts.raserPersiteNuGrid ? String(opts.raserPersiteNuGrid).split(',').map((x: string) => parseFloat(x.trim())) : undefined;
+            const rpCfg = buildRaserPerSiteConfig(params, {
+                gammaK: parseInt(opts.raserClasses, 10), gammaAlpha: parseFloat(opts.raserAlpha),
+                nuGrid: rpNuGrid, gridSize: parseInt(opts.raserPersiteGrid, 10), dirichletConc: parseFloat(opts.raserPersiteConc),
+            });
+            const rpPost = raserPerSiteNuPosterior(rpCfg, result.finalHistory, result.finalExtra);
+            const rpShift = accumulateRaserShiftReport(rpCfg, [{ history: result.finalHistory, extra: result.finalExtra }], mersenneTwisterRNG(parseInt(opts.seed, 10) + 777), 16);
+            const rpKeys = [...rpPost.nuMean.keys()];
+            let rpShifting = 0; for (const p of rpPost.pShifting.values()) if (p > 0.5) rpShifting += 1;
+            if (!quiet) process.stderr.write(`RASER per-site (\\secref{raserpersite}): ${rpShifting}/${rpKeys.length} site(s) with P(ν>0) > 0.5 (candidate rate-shifting); per-site ν̄ + shift-branch report from the final state.\n`);
+            const rpOut = opts.output as string | undefined;
+            if (rpOut) {
+                const rpLines = ['site\tnu_mean\tp_shifting\tmax_branch_shift'];
+                rpKeys.forEach((k, i) => {
+                    const bs = rpShift.perBranch.get(k); let mx = 0; if (bs) for (const p of bs.values()) mx = Math.max(mx, p);
+                    rpLines.push(`${i}\t${(rpPost.nuMean.get(k) ?? 0).toFixed(4)}\t${(rpPost.pShifting.get(k) ?? 0).toFixed(4)}\t${mx.toFixed(4)}`);
+                });
+                fs.writeFileSync(`${rpOut}.raser-persite.tsv`, rpLines.join('\n') + '\n');
+                if (!quiet) process.stderr.write(`Wrote per-site RASER report to ${rpOut}.raser-persite.tsv\n`);
+            }
         }
 
         const outputHistory = result.finalHistory;

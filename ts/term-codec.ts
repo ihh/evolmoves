@@ -26,6 +26,7 @@ import { cMixtureBlockGibbsPrior, CMixtureBlockGibbsOpts } from './substmodels/c
 import { goldmanYangKaKsPrior, GoldmanYangOpts } from './substmodels/goldman-yang';
 import { codonSiteOmegaPrior, CodonSiteOmegaOpts } from './substmodels/codon-site-omega';
 import { raserPrior, RaserOpts } from './substmodels/raser';
+import { raserPerSitePrior, RaserPerSiteOpts } from './substmodels/raser-persite';
 import { catPoissonPrior, CatPoissonOpts } from './cluster/cat';
 import { indelRatesPrior, IndelRatesPriorOpts } from './substmodels/indel-rates';
 import { gammaIidRateMixture, GammaIidRateMixtureOpts } from './substmodels/gamma';
@@ -63,6 +64,7 @@ export type LogTargetTermSpec =
   | { type: 'goldmanYangKaKs'; opts: GoldmanYangOpts }
   | { type: 'codonSiteOmega'; opts: CodonSiteOmegaOpts }
   | { type: 'raser'; opts: RaserOpts }
+  | { type: 'raserPerSite'; opts: RaserPerSiteOpts }
   | { type: 'catPoisson'; opts: CatPoissonOpts }
   | { type: 'indelRates'; opts: IndelRatesPriorOpts }
   | { type: 'mixfrag'; opts: MixfragIndelOpts }
@@ -129,6 +131,11 @@ const TERM_BUILDERS = {
   raser: (spec, ctx) => {
     if (!ctx.base) throw new Error('buildTerm: the raser term requires ctx.base (the base substitution model params)');
     return raserPrior(ctx.base, spec.opts);
+  },
+  // RASER per-site ν (increment 2): needs ctx.base for the base generator the compound ν-grid is built from.
+  raserPerSite: (spec, ctx) => {
+    if (!ctx.base) throw new Error('buildTerm: the raserPerSite term requires ctx.base (the base substitution model params)');
+    return raserPerSitePrior(ctx.base, spec.opts);
   },
   // CAT-Poisson DP site-profile mixture: needs ctx.base for the alphabet + the
   // single-class-start base equilibrium.

@@ -121,12 +121,45 @@ At $\nu=0$ the compound generator is block-diagonal and the model is exactly the
 across-site $+\Gamma$ rate mixture (\secref{subparam}); at $m=1$ it {\em is} the base
 generator.  Finite $\nu$ interpolates: genuine heterotachy.
 
-{\em v1} samples one {\em global} switching rate $\nu$ (shared by all sites) under a
-$\mathrm{Gamma}$ prior, by a multiplicative log-space random-walk Metropolis slide (the
+The {\em global-$\nu$} model samples one switching rate $\nu$ (shared by all sites) under
+a $\mathrm{Gamma}$ prior, by a multiplicative log-space random-walk Metropolis slide (the
 $\Gamma$ shape $\alpha$ optionally alongside); this is the covarion / SSRV
-(site-specific-rate-variation) model \cite{Galtier2001}.  The full RASER per-site
-$\nu_c$ with its shift-branch report --- a per-column latent reusing the codon-site-$\omega$
-allocation machinery of \secref{codonsiteomega} --- is a named later increment.  Unlike
-the per-column mixtures, the global-$\nu$ covarion carries {\em no} column-keyed latent
-state, so it composes freely with alignment and topology co-sampling (the compound
+(site-specific-rate-variation) model \cite{Galtier2001}.  It carries {\em no} column-keyed
+latent state, so it composes freely with alignment and topology co-sampling (the compound
 transition matrices are cached and re-keyed on the branch lengths).
+
+\subsubsection{Per-site rate shifts: the FUBAR-style $\nu$ mixture and the shift-branch report}
+\seclabel{raserpersite}
+
+The full RASER \cite{PennEtAl2008} makes the switching rate {\em per site}, exactly the
+fixed-grid mixture of \secref{codonsiteomega} but with the grid axis being the switching
+rate $\nu$ rather than the selection ratio $\omega$.  A per-column latent $z_c$ allocates
+column $c$ to one of $G$ fixed grid cells $\{\nu_1,\dots,\nu_G\}$ (conventionally $\nu_1=0$,
+the {\em static-rate} cell inheriting the $\nu=0\Rightarrow{+}\Gamma$ reduction of
+\eqref{eq:raserreductions}), each cell a compound generator $\mathbf{Q}^{(g)}$
+(\eqref{eq:rasercompound} at $\nu_g$, sharing the rate classes $r_k$, weights $w_k$, and
+base $\submat$).  The substitution factor is the per-column mixture
+\begin{equation}
+\log L_{\mathrm{sub}} = \sum_c \log \sum_{g=1}^{G} w^{\nu}_g\,\prob{c\mid\mathbf{Q}^{(g)}},
+\eqnlabel{raserpersitemix}
+\end{equation}
+with grid weights $\mathbf{w}^{\nu}\sim\mathrm{Dir}(\delta\mathbf{1}_G)$.  As in
+\secref{codonsiteomega} the two conditionals are exact Gibbs --- the per-site reassignment
+$p(z_c=g\mid\cdot)\propto w^{\nu}_g\,\prob{c\mid\mathbf{Q}^{(g)}}$ and the {\em conjugate}
+weight draw $\mathbf{w}^{\nu}\mid\mathbf{z}\sim\mathrm{Dir}(\delta\mathbf{1}_G+\mathbf{n})$
+(\eqref{eq:siteomegagibbs} with the $\nu$-grid) --- and the per-site posterior-mean
+$\bar\nu_c=\sum_g\nu_g\,p(z_c=g\mid x_c)$ and $P(\nu>0\mid x_c)$ are the empirical-Bayes site
+readouts.
+
+The {\em shift-branch report} identifies, for a site, the branches on which its rate
+shifts.  Under the column's assigned cell $\mathbf{Q}^{(z_c)}$, the hidden rate class at
+every node is drawn from its exact joint posterior by the Nielsen-2002 stochastic map
+(\secref{felsenstein} peeling + downward traceback --- the compound generator is dense, so
+a parent$\to$child rate-class {\em change} is drawn wherever the data support it), and the
+per-branch {\em endpoint} class-change probability $P(\text{class}(s_u)\neq\text{class}(s_v))$
+is the shift indicator; averaging over the MCMC trace (with $z_c$ resampled each sweep)
+integrates $z_c$ out.  The report emits the per-site $\bar\nu_c$/$P(\nu>0)$ (a
+{\em site-quantity}) and the per-branch shift probabilities (a {\em node-label}).  The
+expected switch {\em count} (a strict superset via full Nielsen-2002 stochastic mapping) is
+a named follow-on.  This per-site model is {\em fixed-alignment} (the $z_c$ are
+column-keyed), unlike the global-$\nu$ covarion above.

@@ -130,9 +130,37 @@ See `doc/plugin-author-guide.md` for the one-page reference.  Briefly:
 - Tests `raser.test.ts` (leaf-broadcast=m·A, compound-Q REVERSIBILITY π_iQ_ij=π_jQ_ji, m=1→base,
   ν=0→+Γ logSumExp, ν>0≠ν=0, term wiring) + `_stat_raser_nu_db.test.ts` (the ν-slide reproduces
   the fine-grid 1-D ν posterior, grid-vs-MCMC mean/quantiles — the goldman-yang ω-DB analog).
-- **Deferred (named, NOT dropped):** PER-SITE ν (the full RASER rate-shift detection + the
-  shift-branch report ⇒ `site-quantity`+`node-label` outputs), reusing the S0 codon-site-ω
-  per-column latent + reassignment pattern — increment 2.
+
+### S1 RASER per-site ν (increment 2 — the full rate-shift detector) — SHIPPED (2026-07-02, spec-first)
+- **The FUBAR pattern applied to the switching rate ν** (per-site heterotachy detection). LaTeX
+  `\secref{raserpersite}` in `doc/tex/substitution.tex`. A per-column latent `z_c` allocates each
+  column to one of a FIXED ν-grid (`\eqref{eq:raserpersitemix}`; cell 0 = ν=0 = static-rate,
+  inheriting `\eqref{eq:raserreductions}`), each cell a `buildRaserCompoundQ` generator. Literally
+  the codon-site-ω mixture (`\secref{codonsiteomega}`) with the grid axis being ν not ω — the SAME
+  two exact-Gibbs kernels (per-site reassignment + CONJUGATE `w|z~Dir(δ+n)`).
+- **The shift-branch report** (`node-label` output): under the column's assigned cell `Q^{(z_c)}`,
+  `ancestral.ts:sampleAncestralColumn` (Nielsen-2002 stochastic map) decodes the hidden rate class
+  at every node; the per-branch ENDPOINT class-change probability is the shift indicator. **The
+  decode landmine** (adversarial-verified): `augSymToClass(s, A)` with **A=baseQ.getSize()** (base
+  alphabet size), NOT `params.blockSize` (=m·A: the dense compound matrix is one connected
+  component) — the v1 leaf-broadcast landmine inverted; using m·A ⇒ every symbol decodes to class 0
+  ⇒ P(shift)≡0 silently. Pinned by the ν=0⇒no-shifts + ν>0⇒shifts-appear contrast test.
+- `ts/substmodels/raser-persite.ts` `raserPerSitePrior(base, opts)` (owns `site.nuClass` StringMap +
+  `siteNu.weights`; `siteNu.reassignGibbs`+`siteNu.weightGibbs`, both kind:gibbs; reuses a private
+  `ColumnLLCache` like codon-site-ω) + `raserPerSiteNuPosterior` (per-site ν̄ / P(ν>0), the
+  `site-quantity` empirical-Bayes readout) + `accumulateRaserShiftReport` / `raserShiftReportSample`
+  (the node-label report). `FactorPluginDescriptor` (outputs `['site-quantity','node-label','scalar-posterior']`);
+  CLI `--sample-raser-persite` (any single-class alphabet; FIXED-ALIGNMENT — column-keyed z_c,
+  UNLIKE v1; emits a `<output>.raser-persite.tsv` + stderr summary from the final state); term-codec
+  `raserPerSite` (needs ctx.base).
+- Tests `raser-persite.test.ts` (G=1 ν₀>0 bit-check vs v1 override, all-pinned=single-generator,
+  `nuBlockSizes` full-length-G, decoder pin ν=0→no-shifts + ν>0→shifts-appear, term wiring) +
+  `_stat_raser_persite_db.test.ts` (the (z,w) Gibbs reproduces the CLOSED-FORM 9-cell class-pair
+  posterior — the codon-site-ω proof-grade reference with the compound grid, TV<0.02).
+- **Deferred (named, NOT dropped):** the expected switch COUNT via full Nielsen-2002 stochastic
+  mapping (the endpoint indicator is shipped); TRACE-averaged report rendering through the shared
+  OutputType→renderer plumbing (the final-state report + TSV is shipped; codon-site-ω is in the same
+  state — neither yet writes a per-site file FROM the trace).
 
 ### F2.5b (TKF-DP column clustering) — SHIPPED (cap-2 Potts + cap>2 dynfield)
 - LaTeX Appendix B (`\secref{tkfdp}`) is the definitive cap-2 spec (marginalised over
@@ -634,6 +662,7 @@ The LaTeX document (`doc/tex/main.tex`) is the algorithmic specification. Sectio
 | **MixFrag indel model** (Appendix C, `\secref{mixfrag}`/`mixfragmatrix`/`mixfrageqmlen`) | `\tau^{(F)}` (3F+2 pair HMM), phase-type length | `substmodels/mixfrag.ts`: `mixfragPairTransLog`, `mixfragMarginalLengthLogProb`, `mixfragIndelTarget` (`'indel-pairhmm'` override; `--mixfrag` CLI) |
 | **Codon site-ω selection mixture** (Appendix K, `\secref{codonsiteomega}`, `\eqref{eq:gy94omega}`/`siteomegamix`/`siteomegagibbs`) | per-column ω-class over fixed GY94 grid (FUBAR) | `substmodels/codon-site-omega.ts`: `codonSiteOmegaPrior` (`'substitution-felsenstein'` override; `--sample-site-omega`) |
 | **RASER covarion / SSRV** (Appendix K, `\secref{raser}`, `\eqref{eq:rasercompound}`/`raserreductions`) | compound `Q=ν(F−I)⊗I + I⊗diag(r_kQ)`, heterotachy | `substmodels/raser.ts`: `buildRaserCompoundQ`, `raserPrior` (`'substitution-felsenstein'` override; `--sample-raser`) |
+| **RASER per-site ν** (Appendix K, `\secref{raserpersite}`, `\eqref{eq:raserpersitemix}`) | per-column ν-grid mixture (FUBAR) + shift-branch report | `substmodels/raser-persite.ts`: `raserPerSitePrior`, `raserPerSiteNuPosterior`, `accumulateRaserShiftReport` (`--sample-raser-persite`) |
 | TKF91 joint pair HMM matrix (sec "The TKF91 joint pair HMM transition matrix") | `\tkfonejointpairmatrix` | `tkf.ts`: `buildTKF91JointMatrix(probs)` |
 | TKF91 conditional WFST matrix (sec "The TKF91 conditional WFST transition matrix") | `\tkfonecondpairmatrix` | `tkf.ts`: `buildTKF91CondMatrix(probs)` |
 | TKF91 triad HMM (sec "The TKF91 triad HMM") | `\tkfonetriadhmm` | `tkf.ts`: built internally by `TriadHMM` constructor at r=0 |
