@@ -1670,13 +1670,15 @@ async function executeMcmcRun(opts: any): Promise<void> {
                 splitMergeWeight: parseFloat(opts.weightDynfieldSplitMerge),
                 archReassignWeight: parseFloat(opts.weightDynfieldSplitMerge) > 0 ? 0 : undefined,
                 splitMergeRowTemper: parseFloat(opts.dynfieldSplitMergeRowTemper),
+                splitMergeSelectEps: opts.dynfieldSplitMergeTarget ? 0.1 : 1,
+                splitMergeSelectBeta: parseFloat(opts.dynfieldSplitMergeSelectBeta),
             };
             const frK = dynOpts.fieldRateBinsK, srK = dynOpts.siteRateBinsK;
             const rateAxes = (frK > 1 || dynOpts.fieldRatePinv > 0 || srK > 1 || dynOpts.siteRatePinv > 0)
                 ? `; field-rate Γ+I bins ${frK}/p_inv ${dynOpts.fieldRatePinv} (α ${dynOpts.fieldRateAlpha}${fieldRateWeight > 0 ? ' SAMPLED' : ''}), site-rate Γ+I bins ${srK}/p_inv ${dynOpts.siteRatePinv} (α ${dynOpts.siteRateAlpha}${siteRateWeight > 0 ? ' SAMPLED' : ''})`
                 : '; rate axes OFF (bit-identical base dynfield)';
             const smNote = dynOpts.splitMergeWeight > 0
-                ? `; archetype SPLIT-MERGE ON (full Jain-Neal MH, weight ${dynOpts.splitMergeWeight}, row-temper ${dynOpts.splitMergeRowTemper}; single-cell reassignment forced OFF)`
+                ? `; archetype SPLIT-MERGE ON (full Jain-Neal MH, weight ${dynOpts.splitMergeWeight}, row-temper ${dynOpts.splitMergeRowTemper}${dynOpts.splitMergeSelectEps < 1 ? `, TARGETED selection ε=${dynOpts.splitMergeSelectEps} β=${dynOpts.splitMergeSelectBeta}` : ''}; single-cell reassignment forced OFF)`
                 : '';
             pushTerm({ type: 'columnDynfield', params: dynParams, opts: dynOpts });
             if (!quiet) process.stderr.write(`Registered cap>2 dynfield latent-field coevolution (\\secref{tkfdp-dynfield}; K_c=${KcDyn} site classes, L=${LDyn} fields, A=${A}, piField seeded from -m equilibrium, ρ_chain ${rhoChainDyn}, α_z ${opts.dynfieldAlphaz}; reassign weight ${dynOpts.reassignWeight} subsample ${dynOpts.reassignSubsample}, site-class weight ${dynOpts.siteClassWeight}; field-param moves piClass/piArch/ρ/ρ_chain weights ${dynOpts.piClassWeight}/${dynOpts.piFieldWeight}/${dynOpts.rhoWeight}/${dynOpts.rhoChainWeight}${rateAxes}${smNote}; FIXED ALIGNMENT).\n`);

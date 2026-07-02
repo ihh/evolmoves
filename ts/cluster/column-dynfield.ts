@@ -81,6 +81,12 @@ export interface ColumnDynfieldOpts {
   splitMergeWeight?: Real;
   /** Split-merge child-row proposal tempering τ (default 1 = exact Dir(α+N); any τ is DB-exact). */
   splitMergeRowTemper?: Real;
+  /** Split-merge targeted pair-selection ε-floor (default 1 = uniform selection, bit-identical; set
+   *  < 1, e.g. 0.1, to bias toward overloaded-split / similar-merge pairs — a protein-scale mixing
+   *  lever, DB-exact at any ε > 0). */
+  splitMergeSelectEps?: Real;
+  /** Split-merge targeting sharpness β (default 1); only active when splitMergeSelectEps < 1. */
+  splitMergeSelectBeta?: Real;
   rhoArchWeight?: Real;       // default 1
   /** Archetype-DP hyperparameters (used when the archetype state is synthesised at construction). */
   numArchetypes?: Real;       // K_a default ≈ 8 (only when a fresh archetype state is built)
@@ -250,7 +256,8 @@ export function columnDynfieldPrior(base: TKF92Params, params0: DynfieldParams, 
       rhoArchTsbGibbsOperator({ weight: opts.rhoArchWeight ?? 1 }),
       // Archetype split-merge (full Jain-Neal MH; default OFF). Reads A/α_prior from the live slots.
       new ArchSplitMergeOperator(k, opts.alphaPrior ?? (fieldPriors?.piArchConc ?? fieldPriors?.piFieldConc ?? 0.5),
-        splitMergeWeight, { rowTemper: opts.splitMergeRowTemper ?? 1 }),
+        splitMergeWeight, { rowTemper: opts.splitMergeRowTemper ?? 1,
+          selectEps: opts.splitMergeSelectEps ?? 1, selectBeta: opts.splitMergeSelectBeta ?? 1 }),
       // Increment B/C rate-mixture hyperparameter RW-MH moves (α_γ, p_inv per axis; default OFF).
       fieldRateAlphaSlideOperator(opts.fieldRateAlphaSigma ?? 0.3, opts.fieldRateAlphaWeight ?? 0),
       fieldRatePinvSlideOperator(opts.fieldRatePinvSigma ?? 0.3, opts.fieldRatePinvWeight ?? 0),
