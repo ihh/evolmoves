@@ -1,0 +1,176 @@
+# EvolPlans / EvolMoves.org — detailed execution plan
+
+**Companion to** `doc/plans/evolplans-dashboard.md` (the design). This is the *how* + *in what order*.
+Scoped 2026-07-02 from three prep-scoping passes (build/release/bundling; plugin discovery/versioning;
+neural-kernel groundwork) whose full reports are summarised below.
+
+**Product framing (decided 2026-07-02).** One product, **EvolMoves**, at **EvolMoves.org**. "EvolPlans"
+is the internal name for the config-builder/dashboard workstream only. **Frontend: React** (settles the
+"React/Solid/Svelte" open question — the target viz ecosystem, react-msaview/JBrowse, is React-native).
+**Guiding principle (Ian):** the free path always ships before any paid service; every cloud feature has
+a fully-offline equivalent; the paid managed-AWS tier is deliberately LAST.
+
+The plan is FOUR foundational infrastructure tracks (Phase 0, parallelisable, mostly "safe to build now")
+feeding the FOUR product tiers (v1→v4) already specified in the design doc.
+
+---
+
+## Phase 0 — foundational infrastructure (parallel tracks, start now)
+
+### 0A. Packaging + versioned releases  *(build-agent report; ~2–3 days; some steps blocked on decisions)*
+
+Current state: `package.json` is a scaffold — `version 1.0.0`, `main: index.js` (nonexistent), CLI `bin`
+points at a `.ts` file with a `#!/usr/bin/env npx tsx` shebang → **the package cannot be `npm install`-ed
+and run by a consumer**. `evolmovesVersion`/`gitSha` are real at dev-time but read the source
+`package.json` + shell `git` — neither works from a published/bundled artifact.
+
+Steps (SAFE NOW, no decision): `tsconfig.build.json` (declaration + outDir, emits); a `tsup` (esbuild)
+`build` script emitting ESM+CJS+`.d.ts` to `dist/`; a **build-time `ts/version.ts` generator**
+(`EVOLMOVES_VERSION`/`GIT_SHA` constants, injected at build) and rewire `writeManifest` to import them
+(keeps the manifest's version real in published builds); change the CLI `bin` shebang to
+`#!/usr/bin/env node` pointing at `dist/cli/evolmoves.js`; split `build:wasm` into
+`--target nodejs → rust/pkg-node` and `--target web → rust/pkg-web`; a `.github/workflows/ci.yml`
+(typecheck + fast suite + browser-bundle build + size-limit on push/PR).
+Steps (need a decision — see §Decisions): `package.json` `exports`/`files`/metadata; Changesets +
+`.github/workflows/release.yml` (tag `v*` → build wasm{node,web} → build → test → publish → `gh release`
+with the WASM + browser bundle + shaders as assets).
+
+### 0B. Browser WASM path + bundling  *(build-agent report; ~3–5 days; THE hard blocker for in-browser MCMC)*
+
+**Biggest gap:** there is currently **no browser WASM path at all** — all 7 `ts/wasm/*-wasm.ts` shims are
+node-only (`createRequire`, `fs.existsSync`, `require` the `--target nodejs` package with synchronous
+`fs.readFileSync`). Nothing runs in the browser without this.
+
+Steps (SAFE NOW, all additive, no fork): (1) `ts/browser.ts` kernel entry re-exporting the SAME kernel
+modules the Node/CLI path uses (never importing CLI/IO/replica-worker/AWS-SDK). (2) `wasm-pack --target
+web → rust/pkg-web` + a browser branch in the wasm shims (`isBrowser()` ⇒ dynamic `import()` +
+`WebAssembly.instantiateStreaming(fetch(new URL('evolmoves_bg.wasm', import.meta.url)))`); keep the Node
+path unchanged; the kernel already degrades to TS when WASM is absent, so first paint works pre-instantiate.
+(3) Guard `ts/felsenstein.ts:45` `createRequire(import.meta.url)` behind `isBrowser()` (bundler-hostile).
+(4) **Slim `mathjs`** — an 18 MB dep imported as a namespace by 12 files but using ~10 symbols; per-function
+imports or replace the hot-path `expm`/`eigs`/`multiply` with the small dense helpers the Rust tier already
+has (the ~2 MB-vs-5 MB+ bundle lever). (5) Keep `@aws-sdk/*` + `worker_threads` (replica exchange) OUT of the
+browser entry. (6) `sideEffects: false` (audit the registries first — if any register by import side-effect,
+list them). (7) WGSL shaders (already git-tracked in `webgpu/kernels/wgsl/`, and `host.ts:loadShaderAsync`
+already `fetch()`es them in-browser) copied to the app's asset dir.
+Bundler: **Vite** for the React app (Rollup+esbuild, first-class WASM + `?url`/`?raw` asset imports + React
+dev-server); `tsup`/esbuild for the reusable `evolmoves/browser` library the app imports. Add `size-limit`
+(gzip budget: JS ≤ ~1.5 MB, WASM ~200–400 KB async, rare plugins lazy-loaded) as a CI gate + a Playwright
+in-page WASM smoke test.
+
+### 0C. Plugin discovery export + versioning  *(plugin-agent report; ~7–8 days, mostly the descriptor-completion backlog)*
+
+Current state: the `PluginDescriptor` schema + the two exclusive-group registries are shipped and drive the
+CLI, but for EvolPlans there is **no `allPlugins()` aggregator, no `emit-registry` script, no `registry.json`**,
+**zero descriptors have `parameters` or `operators` populated** (the Priors + Operators panels have no data),
+**~8 shipped plugins have no descriptor at all** (default coalescent, both clocks, trait-CTMC, +Γ, +I,
+indel-rates, calibration, monophyly), and **no descriptor↔codec `specType` link** (EvolPlans can render a
+panel but can't emit a runnable manifest term).
+
+Steps:
+1. `ts/plugin-registry-index.ts` `allPlugins()` = tree-prior + factor + a new `compositionalDescriptors`
+   array (the non-exclusive plugins) + the default coalescent; add a `compositional?: boolean` flag so
+   EvolPlans renders them as checkboxes not radios.
+2. Add to `PluginDescriptor`: `specType?` (the `LogTargetTermSpec['type']` this serialises to — the
+   descriptor↔codec bridge, optional since calibration/monophyly have no codec) + `version: string` (per-plugin
+   semver) + a registry `schemaVersion` constant. Add `optionKeys?: string[]` (or an `owningPlugin?` tag on
+   `OPTION_SPECS` rows) so per-plugin sub-options bind to the dashboard form.
+3. `scripts/emit-registry.ts` (`npm run emit-registry`) → `registry.json` `{schemaVersion, evolmovesVersion,
+   gitSha, outputTypeTable, plugins:[…]}` + a snapshot test. This is the machine-readable file EvolPlans reads.
+4. **Descriptor-completion backlog** (the bulk, parallelisable per-plugin): write descriptors for the ~8
+   missing plugins; fill `parameters` (ParameterDescriptor + semanticType) on ALL descriptors — drives the
+   Priors panel; fill `operators` (name + default weight) on all — drives the Operators panel; fill `outputs`
+   on the 5 factor descriptors missing it. This is F5.6 / task #36 territory (options-in-descriptor).
+5. Versioning: manifest `pluginVersions` map (active plugin → version) + `registrySchemaVersion`, bump
+   `manifestVersion` 1→2 (accept both; missing `pluginVersions` ⇒ `{}` back-compat), + a load-time compat
+   check (refuse newer registry-schema, warn older, per-plugin version warn/error). Third-party contract
+   (post-v1): a plugin ships a standalone descriptor JSON with `minRegistrySchemaVersion`/`minEvolmovesVersion`
+   and must map to an existing `specType` (a community plugin is a new UI/config of an existing term, not new
+   inference code).
+
+### 0D. Neural-proposal-kernel groundwork  *(nn-agent report; ~2–2.5 person-weeks; ALL always-off / correctness-neutral)*
+
+The `reattachMTM` seam is exactly where the design says; `attachmentPolicy` already reserves the
+`candidateScorer` spot (`ts/priors.ts:527`, doc-comment) next to the shipped `candidateFilter`. Front-load the
+three longest-lead items so a future net "wires to an existing seam + log format":
+1. **Trajectory logger** (~3–4 d): an optional `reattachTrace` on `MoveOutcome` (populated only under a new
+   `logTrajectory` flag; the `fwd` candidate array already exists), a `ts/experiments/nn-trajectory-logger.ts`
+   reading the existing `onProposal` hook, a `--nn-log-trajectories <file.jsonl>` flag, and a second-pass
+   backward-windowed MSD reward (reuse `windowedStructureESS`'s signature builder + the RF/branch-length/
+   alignment diagnostics distances). Versioned JSONL row. Bit-identical when off.
+2. **`candidateScorer` interface** (~2–3 d): add the pluggable real-valued per-candidate residual to
+   `attachmentPolicy`, applied identically fwd+rev in `likelihoodWeightedAttachmentProposal.scoreAll` (and the
+   Mode-2 dated path) — DB-safe by the same firewall lemma as `candidateFilter`; **zero-init ⇒ bit-identical**
+   (pin with a `candidate-scorer-bit-identical.test.ts`). NB `opts.attach==='nn'` already means NNI — the
+   residual rides INSIDE the `uniform`/`likelihood` policies, not a new `attach` tag.
+3. **Shared featurizer** (~2–3 d): `ts/nn-features.ts` `extractCandidateFeatures(...)` (cheap per-candidate
+   scalars: carried-CLV `sSubst`, branch lengths, subtree size, graph distance) + a versioned schema + a
+   `nn-features-invariance.test.ts` (features identical under child-permutation + leaf-relabel — the one
+   correctness-adjacent item, so fwd/rev featurization agrees). Marginals/∂ℓ∂t/residue-Fitch DEFER to training.
+4. Cheap-now (~2–3 d): a feature-schema doc, a `ts/nn-reward.ts` (EMA-standardised composite), a
+   `ts/experiments/nn-replay.ts` replay-harness stub (round-trips the JSONL, re-derives `selectionLogQ` from
+   logged logits to prove the logs reconstruct ∇log π_θ), a simulator-curriculum tap.
+Decision (spec-first): `candidateScorer` is a one-paragraph `\secref{pluggableattach}` amendment (the residual
+generalises the filter's {0,−∞} mask to a real additive logit; DB by the same lemma) — propose before landing.
+
+---
+
+## Phase 1 — EvolPlans v1 (BEAUti-faithful static config builder)
+
+Prereqs: 0C (descriptor completion + `registry.json` export) is the load-bearing dependency; 0A (a real npm
+package) helps but v1 can run from a Vite app importing the workspace source.
+
+Build: a Vite + React SPA that (1) fetches `registry.json`, (2) renders the 10 BEAUti-equivalent panels
+(Taxa / Substitution / Clocks / Trees / Annotations / Calibrations / Priors / Operators / MCMC / Run) purely
+from descriptor metadata — the `parameters` semanticTypes drive the Priors panel, `operators` the Operators
+panel, `outputs` the (future) results panels, `exclusiveGroup`/`compositional` the radio-vs-checkbox choice,
+`requiresLeafAnnotations` the Annotations uploads — (3) emits a `manifest.json` (download / copy) that runs
+unchanged via `evolmoves rerun`. Read-only MSA+tree inspector via react-msaview. Headline demo: "build a
+MASCO / BDMM structured-epidemic analysis in 5 panels." Validation: EvolPlans-emitted manifest → `evolmoves
+rerun` → coherent chain; byte-identical manifests for identical choices; the BEAST-tutorial-parity demo.
+
+## Phase 2 — v2 in-browser launcher + live dashboard
+
+Prereqs: 0B (browser WASM path) is load-bearing. Run the chain client-side via the browser WASM kernel
+(0B); stream `onThinnedSample` into live panels — trace/histogram (`scalar-posterior`), skyline/HPD line
+plot (`trajectory`), react-msaview tracks (`site-*`/`node-*`), heatmap (`coupling-matrix`), the tree/MSA
+viewers. Each `OutputType` → a pluggable React renderer (swap per type). Pause/resume the in-browser chain.
+
+## Phase 3 — v3 checkpoint-edit-resume
+
+Client-side pause → edit the safe-delta set (operator weights, adaptation step-sizes; widen only with
+verified-posterior-invariance) → resume, via the WASM engine + the checkpoint/resume machinery (F4.6, task
+#26). `editLog` manifest field (ignored by v1/v2). No server.
+
+## Phase 4 — thin-cloud convenience (v4), then the eventual paid tier (last)
+
+- **v4a save/resume via bookmark URL** + **v4b instant-cluster N-browser fan-out** (design doc §v4): a thin
+  serverless stack — one AWS Lambda (stateless PutItem/GetItem) + one DynamoDB table (`{configName,password}
+  → {manifest,state,traceChunks}`) + an S3 bucket for large trace chunks; incremental trace upload; download
+  with the config password; named configs; optional email nudge (recovery only, NOT accounts). The browsers
+  are the workers; the cloud is just the shared results store (+ an optional MC³ swap relay later).
+- **Managed AWS orchestration (paid, LAST):** run/scale on AWS through the app, Stripe billing, real accounts —
+  a pure-convenience final tier, always behind the free browser-fan-out + BYO-cloud + CLI paths. Not built until
+  the free stack is mature.
+
+---
+
+## Decisions for Ian (consolidated)
+
+**Build/release/bundling (0A/0B):** (1) npm-publish vs GitHub Packages (rec: public npm). (2) Keep WASM
+gitignored + ship as a built release asset (rec) vs commit it. (3) Vite for the app (rec) vs pure-esbuild.
+(4) In-browser replica exchange (Web Worker port) in scope for v2, or defer (rec: defer).
+**Plugin discovery/versioning (0C):** (5) Add `specType` to descriptors (rec: yes — the codec bridge).
+(6) `optionKeys` on descriptors vs `owningPlugin` on OPTION_SPECS rows. (7) `manifestVersion` 1→2 + a
+separate `registrySchemaVersion` (rec: both axes). (8) `compositional?` flag for non-exclusive plugins (rec: yes).
+(9) Third-party = descriptor-only over existing `specType`s (rec: yes).
+**Neural kernel (0D):** (10) RLOO baseline over the candidate set (not the K length-retries). (11) Propose the
+`candidateScorer` LaTeX amendment now (rec: yes). (12) Freeze the v1 feature-schema before logging.
+
+## Sequencing + effort
+
+Phase 0 tracks run in PARALLEL and are mostly "safe now" (additive, no fork, no kernel-logic change):
+0A ≈ 2–3 d, 0B ≈ 3–5 d, 0C ≈ 7–8 d (descriptor backlog is the bulk, per-plugin parallel), 0D ≈ 2–2.5 wk.
+The critical path to a usable EvolPlans v1 is **0C (descriptors + registry.json) + a Vite React shell**; the
+critical path to v2 (live in-browser) is **0B (browser WASM)**. 0D (neural groundwork) is an independent track
+that banks training data + the DB-safe seam early. The paid tier is explicitly last.
