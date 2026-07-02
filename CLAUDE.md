@@ -32,7 +32,7 @@ as it completes (don't let them pile up) and fix its in-repo path references whe
 
 ## Current state (last updated 2026-07-02)
 
-The MCMC kernel is validated and the fast suite is green (1752 tests / 200 suites, ~4 min).
+The MCMC kernel is validated and the fast suite is green (1804 tests / 203 suites, ~4 min).
 Recent landmarks (do **not** re-open these as if open — they are done):
 
 ### MCMC kernel
