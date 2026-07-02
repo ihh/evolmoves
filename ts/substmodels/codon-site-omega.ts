@@ -69,6 +69,38 @@ export function defaultOmegaGrid(G: number): Real[] {
     return grid;
 }
 
+/** A cheap fingerprint of the branch lengths (+ implicitly the topology, since the keys ARE the
+ *  branches): the column log-likelihoods only need rebuilding when this changes (a treeScale move). */
+function branchLengthSignature(branchLength: Map<number, number>): string {
+    return [...branchLength.entries()].sort((a, b) => a[0] - b[0]).map(([k, v]) => `${k}:${v}`).join(',');
+}
+
+/**
+ * Caches the per-(column, grid-cell) column log-likelihood `f_c(g)=ColumnLogProb(c | Q(ω_g))`.
+ * These are CONSTANT given the branch lengths (the grid ω's are fixed, and the plugin is
+ * fixed-alignment/fixed-topology), so the codon Felsenstein (61×61 expm per branch) runs ONCE per
+ * branch-length epoch — the reassignment sweep and the override then just READ the table instead of
+ * re-scoring every column under every cell every sweep (the 61-codon expm otherwise dominates).
+ */
+class ColumnLLCache {
+    private sig: string | null = null;
+    private table = new Map<string, number[]>();   // coord-key → [f_c(g) for g in 0..G-1]
+    constructor(private readonly gridQ: DenseRateMatrix[], private readonly G: number) {}
+    get(history: ChainState['history'], ctx: ClusterContext): Map<string, number[]> {
+        const s = branchLengthSignature(history.branchLength);
+        if (s !== this.sig) {
+            const prefels = this.gridQ.map(Q => precomputeFelsensteinParams(Q, history.branchLength, history.tree, ctx.root));
+            this.table = new Map();
+            for (const col of ctx.msa) {
+                const res = ColumnResidues(col, history.seqs);
+                this.table.set(ctx.colHash.get(col)!, prefels.map(pf => ColumnLogProb(res, col, history.tree, pf, ctx.root)));
+            }
+            this.sig = s;
+        }
+        return this.table;
+    }
+}
+
 export interface CodonSiteOmegaOpts {
     /** 61 codon equilibrium frequencies (from the `-m` model); default uniform. */
     codonFreqs?: Real[];
@@ -105,23 +137,18 @@ export function codonSiteOmegaPrior(opts: CodonSiteOmegaOpts = {}): LogTargetTer
     const gridQ: DenseRateMatrix[] = omegaGrid.map(w => buildGY94RateMatrix(w, kappa, codonFreqs, normalize));
     const dirichletPrior = new Array<Real>(G).fill(delta);
 
-    // 'substitution-felsenstein' override: Σ_columns ColumnLogProb(col | Q(ω_{class(col)})), one
-    // prefels per OCCUPIED grid cell (≤ G eigendecomps per eval; rebuilt per call since branch
-    // lengths may move under treeScale — NOT persistently cached).  UNTEMPERED.
+    // 'substitution-felsenstein' override: Σ_columns ColumnLogProb(col | Q(ω_{class(col)})).
+    // The per-(column, grid-cell) column log-likelihoods are CONSTANT given the branch lengths
+    // (grid ω's fixed, alignment fixed, topology fixed), so they are cached and rebuilt only when
+    // the branch lengths change (a treeScale move) — otherwise every LL eval would redo the codon
+    // Felsenstein (the 61×61 expm) for every column.  UNTEMPERED.
+    const ovCache = new ColumnLLCache(gridQ, G);
     const subOverride: LikelihoodFactorOverride = async (history, _params, extra) => {
         const ctx = buildClusterContext(history);
+        const table = ovCache.get(history, ctx);
         const omegaClass = readOmegaClass(extra);
-        const prefelsByClass = new Map<number, PrecomputedFelsensteinParams>();
         let sum = 0;
-        for (const col of ctx.msa) {
-            const g = omegaClass.get(ctx.colHash.get(col)!) ?? 0;
-            let pf = prefelsByClass.get(g);
-            if (pf === undefined) {
-                pf = precomputeFelsensteinParams(gridQ[g], history.branchLength, history.tree, ctx.root);
-                prefelsByClass.set(g, pf);
-            }
-            sum += ColumnLogProb(ColumnResidues(col, history.seqs), col, history.tree, pf, ctx.root);
-        }
+        for (const col of ctx.msa) sum += table.get(ctx.colHash.get(col)!)![omegaClass.get(ctx.colHash.get(col)!) ?? 0];
         return sum;
     };
 
@@ -156,8 +183,11 @@ export function codonSiteOmegaPrior(opts: CodonSiteOmegaOpts = {}): LogTargetTer
 }
 
 /** Per-site finite-mixture Gibbs reassignment: each column's exact full conditional over the G
- *  grid cells is `p(z_c=g) ∝ w_g · Col(c | Q(ω_g))`.  `kind:'gibbs'` (deterministic accept). */
+ *  grid cells is `p(z_c=g) ∝ w_g · f_c(g)`.  `kind:'gibbs'` (deterministic accept).  The column
+ *  log-likelihoods `f_c(g)` are cached (constant given the branch lengths, `ColumnLLCache`), so a
+ *  sweep is just a categorical draw per column — no Felsenstein. */
 export function siteOmegaReassignGibbsOperator(gridQ: DenseRateMatrix[], G: number, weight: Real, subsample: Real): Operator {
+    const cache = new ColumnLLCache(gridQ, G);
     return {
         name: 'siteOmega.reassignGibbs',
         constraints: { preserves: [] },
@@ -166,19 +196,16 @@ export function siteOmegaReassignGibbsOperator(gridQ: DenseRateMatrix[], G: numb
         weight,
         propose: (state: ChainState, rng: RandomNumberGenerator): { proposed: ChainState; logHR: Real } => {
             const ctx = buildClusterContext(state.history);
-            const { root } = ctx;
-            const w = readWeights(state.extra, G);
-            const logW0 = w.map(x => Math.log(x));
+            const table = cache.get(state.history, ctx);
+            const logW0 = readWeights(state.extra, G).map(x => Math.log(x));
             const assign = readOmegaClass(state.extra);
-            // Precompute all G prefels once (static within this sweep).
-            const prefels: PrecomputedFelsensteinParams[] = gridQ.map(Q =>
-                precomputeFelsensteinParams(Q, state.history.branchLength, state.history.tree, root));
             const sweep = ctx.msa.filter(() => subsample >= 1 || rng() < subsample);
             for (const col of sweep) {
+                const key = ctx.colHash.get(col)!;
+                const f = table.get(key)!;
                 const logW: Real[] = new Array(G);
-                const res = ColumnResidues(col, state.history.seqs);
-                for (let g = 0; g < G; g++) logW[g] = logW0[g] + ColumnLogProb(res, col, state.history.tree, prefels[g], root);
-                assign.set(ctx.colHash.get(col)!, drawCategoricalLog(logW, rng));
+                for (let g = 0; g < G; g++) logW[g] = logW0[g] + f[g];
+                assign.set(key, drawCategoricalLog(logW, rng));
             }
             const strMap = new Map<string, string>();
             for (const [k, v] of assign) strMap.set(k, String(v));
