@@ -55,13 +55,16 @@ interface ParameterDescriptor {
 // from the menu, it never names a widget or invents a type.  Declaring output TYPES (not
 // visualisations) is what lets a handful of renderers cover the whole roadmap.
 type OutputType =
-  | 'timed-tree'        // Newick/Nexus + node dates            → tree viewer   (core already emits)
-  | 'alignment'         // Stockholm/FASTA                       → MSA viewer    (core already emits)
-  | 'trajectory'        // time → scalar(s): R_e(t), N_e(t), I(t) → skyline plot (NEW: a (time,value,hpd) TSV)
-  | 'coupling-matrix'   // site×site / class couplings           → heatmap       (TKF-DP, dynfield)
-  | 'geographic-trait'  // per-node deme / continuous location   → annotated tree / map (MASCO, Lemey)
-  | 'site-partition'    // site → class assignment               → track over the alignment (CAT, MixDom, site-ω)
-  | 'scalar-posterior'; // a sampled scalar/vector               → histogram + trace
+  | 'timed-tree' | 'alignment'    // structural artifacts (core already emits)
+  // the systematic {site, node} × {label, quantity} annotation grid:
+  | 'site-label'         // per-site DISCRETE: CAT/MixDom class, discrete site annotation → alignment track
+  | 'site-quantity'      // per-site QUANTITATIVE: Rate4Site rate, per-site ω, selection posterior → alignment track
+  | 'node-label'         // per-node/branch DISCRETE: ancestral state, deme/geography, RASER shift-branch → annotated tree
+  | 'node-quantity'      // per-node/branch QUANTITATIVE: per-branch rate/ω, LBI → annotated tree (Nexus [&key=…])
+  // other axes:
+  | 'trajectory'         // per-TIME: R_e(t), N_e(t), prevalence I(t) → skyline plot (a (time,value,hpd) TSV)
+  | 'coupling-matrix'    // per-PAIR: site×site / class couplings   → heatmap  (TKF-DP, dynfield)
+  | 'scalar-posterior';  // a GLOBAL sampled scalar/vector          → histogram + trace
 ```
 
 **`parameters` vs `outputs` — two lists, two questions.** `parameters` drives the trace log +

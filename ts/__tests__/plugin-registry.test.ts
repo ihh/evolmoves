@@ -4,6 +4,7 @@
  * coalescent, errors (exit) on two, and that every descriptor builds a real ownsTreePrior term.
  */
 import { treePriorRegistry, selectTreePrior } from '../timetree/tree-prior-registry';
+import { factorPluginRegistry, checkFactorExclusivity } from '../factor-registry';
 
 describe('tree-prior registry (\\secref{bdsky} et al.)', () => {
     it('every descriptor is a well-formed exclusiveGroup:tree-prior PluginDescriptor', () => {
@@ -53,5 +54,48 @@ describe('tree-prior registry (\\secref{bdsky} et al.)', () => {
             expect(term.ownsTreePrior).toBe(true);
             expect(typeof term.logProb).toBe('function');
         }
+    });
+});
+
+describe('factor registry — likelihood-factor exclusivity (\\secref{cat} et al.)', () => {
+    /** Run checkFactorExclusivity capturing whether it would exit. */
+    function exits(opts: any): { exited: boolean; msg: string } {
+        const realExit = process.exit, realWrite = process.stderr.write.bind(process.stderr);
+        let exited = false, msg = '';
+        (process as any).exit = () => { throw new Error('EXIT'); };
+        (process.stderr as any).write = (s: string) => { msg += s; return true; };
+        try { checkFactorExclusivity(opts); } catch { exited = true; }
+        finally { (process as any).exit = realExit; (process.stderr as any).write = realWrite; }
+        return { exited, msg };
+    }
+
+    it('registry lists 9 substitution owners + 2 indel-only owners; mixdom/summed-out own both', () => {
+        const sub = factorPluginRegistry.filter(p => p.ownsSubstitution).map(p => p.flagKey);
+        const indel = factorPluginRegistry.filter(p => p.ownsIndel).map(p => p.flagKey);
+        expect(sub).toEqual(['gtr', 'sampleCmixture', 'sampleGyOmega', 'sampleTkfdp', 'sampleDynfield', 'sampleCat', 'mixdom', 'sampleMixdom', 'summedOutMsa']);
+        expect(indel).toEqual(['mixdom', 'sampleMixdom', 'summedOutMsa', 'mixfrag', 'sampleMixfrag']);
+    });
+
+    it('single owner (or none) is allowed; cross-factor owners compose', () => {
+        expect(exits({}).exited).toBe(false);
+        expect(exits({ gtr: true }).exited).toBe(false);
+        expect(exits({ sampleCat: true }).exited).toBe(false);
+        expect(exits({ gtr: true, mixfrag: true }).exited).toBe(false);          // substitution + indel compose
+        expect(exits({ sampleCat: true, sampleMixfrag: true }).exited).toBe(false);
+        // the spurious cross-factor exclusions the old scattered checks WRONGLY imposed — now allowed
+        // (dynfield/cat own only substitution; mixfrag only indel; verified to run end-to-end):
+        expect(exits({ sampleDynfield: true, mixfrag: true }).exited).toBe(false);
+        expect(exits({ sampleCat: true, mixfrag: true }).exited).toBe(false);
+    });
+
+    it('two owners of the SAME factor are rejected (incl. the old latent gaps)', () => {
+        expect(exits({ gtr: true, sampleCat: true }).exited).toBe(true);          // two substitution owners
+        expect(exits({ sampleGyOmega: true, sampleTkfdp: true }).exited).toBe(true);
+        expect(exits({ mixfrag: true, sampleMixfrag: true }).exited).toBe(true);   // two indel owners
+        expect(exits({ mixdom: true, mixfrag: true }).exited).toBe(true);          // mixdom owns indel too
+        expect(exits({ mixdom: true, summedOutMsa: true }).exited).toBe(true);     // both own both
+        // the gaps the old scattered checks MISSED — now closed:
+        expect(exits({ summedOutMsa: true, sampleCat: true }).exited).toBe(true);
+        expect(exits({ summedOutMsa: true, sampleGyOmega: true }).exited).toBe(true);
     });
 });

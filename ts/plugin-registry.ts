@@ -30,13 +30,19 @@ export interface ParameterDescriptor {
  * testable contract) as the unit rather than a "visualisation modality".
  */
 export type OutputType =
-    | 'timed-tree'        // Newick/Nexus + node dates              → tree viewer   (core already emits)
-    | 'alignment'         // Stockholm/FASTA                        → MSA viewer    (core already emits)
-    | 'trajectory'        // time → scalar(s): R_e(t), N_e(t), I(t) → skyline plot  (a (time,value,hpd) TSV)
-    | 'coupling-matrix'   // site×site / class couplings            → heatmap        (TKF-DP, dynfield)
-    | 'geographic-trait'  // per-node deme / continuous location    → annotated tree / map (MASCO, Lemey)
-    | 'site-partition'    // site → class assignment                → track over the alignment (CAT, MixDom, site-ω)
-    | 'scalar-posterior'; // a sampled scalar/vector                → histogram + trace
+    // structural artifacts (the model's shared state)
+    | 'timed-tree'         // Newick/Nexus + node dates              → tree viewer   (core already emits)
+    | 'alignment'          // Stockholm/FASTA                        → MSA viewer    (core already emits)
+    // the systematic {site, node} × {label, quantity} annotation grid (a value per site / per
+    // node-or-branch, discrete label or quantitative real):
+    | 'site-label'         // per-site DISCRETE: CAT/MixDom mixture class, discrete site annotation → alignment track
+    | 'site-quantity'      // per-site QUANTITATIVE: Rate4Site rate, per-site ω, selection posterior → alignment track
+    | 'node-label'         // per-node/branch DISCRETE: ancestral state, deme/geography, RASER shift-branch → annotated tree
+    | 'node-quantity'      // per-node/branch QUANTITATIVE: per-branch rate/ω, LBI → annotated tree (Nexus [&key=…])
+    // other axes
+    | 'trajectory'         // per-TIME quantity: R_e(t), N_e(t), prevalence I(t) → skyline plot (a (time,value,hpd) TSV)
+    | 'coupling-matrix'    // per-PAIR: site×site / class couplings   → heatmap        (TKF-DP, dynfield)
+    | 'scalar-posterior';  // a GLOBAL sampled scalar/vector          → histogram + trace
 
 /**
  * The plugin descriptor.  The CLI-integration fields are required; the EvolPlans / export fields

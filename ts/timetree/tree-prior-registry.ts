@@ -127,7 +127,7 @@ export const treePriorRegistry: TreePriorDescriptor[] = [
     {
         name: 'masco-tree-prior', displayName: 'MASCO structured coalescent', category: 'phylogeography',
         description: 'Structured (multi-deme) coalescent with migration.', flagKey: 'masco', cliFlag: '--masco',
-        exclusiveGroup: 'tree-prior', impliesTimeTree: true, outputs: ['timed-tree', 'geographic-trait'],
+        exclusiveGroup: 'tree-prior', impliesTimeTree: true, outputs: ['timed-tree', 'node-label'],
         requiresLeafAnnotations: ['phylogeography.deme'],
         impliesTimeTreeMessage: '--masco implies --time-tree (Mode-2): the structured coalescent needs node times.',
         build: async (opts, ctx) => {

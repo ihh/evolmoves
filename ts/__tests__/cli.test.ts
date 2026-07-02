@@ -477,7 +477,8 @@ describe('evolmoves CLI', () => {
             '-n', '4', '-s', '1', '--sample-dynfield', '--gtr',
         ], { timeout: 60000 });
         expect(status).not.toBe(0);
-        expect(stderr).toContain('--sample-dynfield owns the substitution-felsenstein factor');
+        // central factor-exclusivity (ts/factor-registry.ts): both own the substitution-felsenstein factor.
+        expect(stderr).toMatch(/--sample-dynfield[\s\S]*substitution-felsenstein/);
     }, 90000);
 
     it('--summed-out-msa runs the summed-out target end-to-end (default fixed-pairhmm P_seq)', async () => {
@@ -513,8 +514,10 @@ describe('evolmoves CLI', () => {
             '-n', '4', '-s', '1', '--summed-out-msa', '--gtr',
         ], { timeout: 60000 });
         expect(status).not.toBe(0);
+        // central factor-exclusivity (ts/factor-registry.ts): summed-out + gtr both own substitution.
         expect(stderr).toContain('--summed-out-msa');
-        expect(stderr).toContain('mutually exclusive with --gtr');
+        expect(stderr).toContain('--gtr');
+        expect(stderr).toContain('substitution-felsenstein');
     }, 90000);
 
     it('combined --gtr --gamma 4 --invariable runs (no slot conflicts)', async () => {
