@@ -57,7 +57,7 @@ Conversely, EvolMoves's alignment uncertainty is a capability BEAST lacks.
 | `FossilizedBirthDeath` | `--fbd` | ✓ | Serial sampling through time at rate ψ (dated tips). |
 | `SABirthDeathModel` (sampled ancestors) | `--fbd` | ~ | EvolMoves `--fbd` has NO sampled-ancestor moves (each sample is a terminal tip); warns. |
 | `BirthDeathSkylineModel` / `…Serial` (bdsky) | `--bdsky` (+ `--bdsky-intervals`, `--bdsky-rho`) | ~ | R_e(t) skyline. EvolMoves reparam: R_e, δ=becomeUninfectious, s=samplingProportion. Interval count read from `reproductiveNumber` dimension; explicit priors/change-times need manual review. |
-| `BDMM` / `BDMM-Prime` (multi-type BD) | *(pending — no `--bdmm`)* | ✗ | Multi-type structured birth-death is not a shipped EvolMoves tree prior (checked `tree-prior-registry.ts`; no `--bdmm`). Fallback: `--bdsky` (single-type dynamics) or `--masco` (structured phylogeography). Recorded as unsupported. |
+| `BDMM` / `BDMM-Prime` (multi-type BD) | `--bdmm` | ✓ | Multi-type / structured birth-death-migration (per-type R_e + between-type migration). Per-leaf types via `--bdmm-deme-data` (a leaf→type TSV; use the emitted trait TSV if the XML carries a type trait). v1 is density-only (ancestral-type reconstruction + sampled origin-frequency deferred). |
 | `Mascot` / structured coalescent (MultiTypeTree) | `--masco` + `--masco-deme-data` | ✓ | First-order structured coalescent; needs a per-leaf deme trait. Serial tips supported. |
 | `BayesianSkyline` / `SkyGrid` / `ExtendedBayesianSkyline` | *(fallback)* | ✗ | No non-parametric coalescent skyline in EvolMoves. Fallback: parametric growth (`--growth-coalescent-*`) or `--bdsky` (piecewise-constant BD). Recorded as unsupported. |
 
@@ -117,8 +117,8 @@ Conversely, EvolMoves's alignment uncertainty is a capability BEAST lacks.
 
 It NEVER silently drops. Each unmapped construct is pushed onto
 `conversion.unsupported` with a `construct` + a `reason` (the closest EvolMoves
-alternative), and — where a defensible fallback exists (BDMM→`--bdsky`,
-skyline→constant-Ne, UCED→UCLN) — that fallback is emitted with a `warning`.
+alternative), and — where a defensible fallback exists (skyline→constant-Ne,
+UCED→UCLN) — that fallback is emitted with a `warning`.
 The caller (a future `evolmoves import` subcommand, or the test harness) prints
 `warnings` + `unsupported` so nothing is lost.
 

@@ -265,17 +265,13 @@ function mapTreePrior(
         return { impliesTimeTree: true };
     }
 
-    // --- BDMM / BDMM-Prime (multi-type birth-death) — pending EvolMoves flag ---
+    // --- BDMM / BDMM-Prime (multi-type / structured birth-death) → --bdmm ---
     const bdmm = has(l => l.startsWith('bdmm') || l.startsWith('birthdeathmigration'));
     if (bdmm) {
-        unsupported.push({
-            construct: `BDMM / BDMM-Prime (${bdmm.node.attrs.get('spec')})`,
-            reason: 'Multi-type (structured) birth-death is not yet a shipped EvolMoves tree prior. ' +
-                'No --bdmm flag exists (checked tree-prior-registry.ts). Closest: --bdsky (single-type R_e(t)) ' +
-                'for the epidemic dynamics, or --masco (structured coalescent) for the phylogeography.',
-        });
-        warnings.push('BDMM has no EvolMoves equivalent — falling back to --bdsky (single-type). See unsupported list.');
-        flags.push({ flag: '--bdsky', from: 'BDMM fallback (single-type)' });
+        flags.push({ flag: '--bdmm', from: `BDMM (${bdmm.node.attrs.get('spec')})` });
+        warnings.push('BDMM → --bdmm (multi-type birth-death): per-leaf types must be supplied via ' +
+            '--bdmm-deme-data (a leaf→type TSV — use the emitted trait TSV if the BEAST XML carries a type trait). ' +
+            'v1 EvolMoves BDMM is density-only (ancestral-type reconstruction + sampled origin-frequency deferred).');
         return { impliesTimeTree: true };
     }
 

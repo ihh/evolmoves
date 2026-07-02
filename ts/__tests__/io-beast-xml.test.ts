@@ -319,7 +319,7 @@ describe('beastToEvolMoves — example library', () => {
 // ============================================================================
 
 describe('beastToEvolMoves — unsupported constructs', () => {
-    it('flags BDMM / multi-type birth-death as unsupported (no --bdmm flag), falls back to --bdsky', () => {
+    it('maps BDMM / multi-type birth-death to --bdmm (now shipped)', () => {
         const src = `<beast version="2.6">
   <data id="aln" dataType="nucleotide"><sequence taxon="A" value="ACGT"/><sequence taxon="B" value="ACGA"/></data>
   <tree id="Tree"/>
@@ -327,8 +327,9 @@ describe('beastToEvolMoves — unsupported constructs', () => {
        <distribution spec="TreeLikelihood" data="@aln" tree="@Tree"><siteModel spec="SiteModel"><substModel spec="GTR"/></siteModel></distribution></run>
 </beast>`;
         const conv = beastToEvolMoves(parseBeastXML(src));
-        expect(conv.unsupported.some(u => /BDMM/i.test(u.construct))).toBe(true);
-        expect(flagSet(conv).has('--bdsky')).toBe(true);   // single-type fallback
+        expect(flagSet(conv).has('--bdmm')).toBe(true);   // multi-type birth-death, now shipped
+        // and it warns that per-leaf types come from --bdmm-deme-data.
+        expect(conv.warnings.some(w => /--bdmm-deme-data/.test(w))).toBe(true);
     });
 
     it('flags a Bayesian Skyline (non-parametric) population as unsupported', () => {
