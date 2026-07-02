@@ -65,16 +65,33 @@ export function neHyperLogPrior(Ne: Real, rate: Real): Real {
     return Math.log(rate) - rate / Ne - 2 * Math.log(Ne);
 }
 
+/** A single merged-coalescent interval `[a,b]` over which `k` lineages coexist, `w = b − a`.
+ *  The coalescent likelihood weights each by `C(k,2) = k(k−1)/2` (and the growth coalescent
+ *  weights it by `C(k,2)·∫_a^b dt/Ne(t)`); see {@link coalescentIntervalList}. */
+export interface CoalescentInterval {
+    /** number of extant lineages over the interval. */
+    k: number;
+    /** interval start age (younger endpoint). */
+    a: number;
+    /** interval end age (older endpoint). */
+    b: number;
+    /** interval width `w = b − a` (≥ 0). */
+    w: number;
+}
+
 /**
- * Extract `(N, internal ages ascending, S = Σ_i C(k_i,2) w_i)` from the timed tree, with `S`
- * over the HETEROCHRONOUS merged timeline (`\secref{coalescent}`, serial coalescent): the sorted
- * merge of SAMPLING events (leaf ages — `k` rises by one going back in time) and COALESCENCE
- * events (internal ages — `k` falls by one).  Reads leaf ages from `nodeTimes`, so it scores
- * TIP-DATED trees correctly; for contemporaneous data (all leaf ages 0) all samplings collapse
- * at time 0, `k` starts at `N`, and `S` is BIT-IDENTICAL to the old Kingman `k=N, prev=0` walk.
- * Exported for the time-tree move tests + the Ne-Gibbs.
+ * The merged-coalescent interval list over the HETEROCHRONOUS timeline (`\secref{coalescent}`,
+ * serial coalescent): the sorted merge of SAMPLING events (leaf ages — `k` rises by one going
+ * back in time) and COALESCENCE events (internal ages — `k` falls by one), split into
+ * per-interval records `{k, a, b, w}` in EXACT event order.  This is the shared backbone of
+ * BOTH the constant-Ne coalescent (`S = Σ_i C(k_i,2) w_i`) and the growth coalescent
+ * (`Σ_i C(k_i,2)·∫_{a_i}^{b_i} dt/Ne(t)`).  `{@link coalescentIntervals}` delegates here, so the
+ * constant-Ne `S` accumulation and the growth-coalescent `B(g)` accumulation walk the intervals
+ * in the SAME order — keeping the `g → 0` growth-coalescent reduction BIT-IDENTICAL to the
+ * constant-Ne density.  Reads leaf ages from `nodeTimes`, so it scores TIP-DATED trees; for
+ * contemporaneous data (all leaf ages 0) all samplings collapse at time 0 and `k` starts at `N`.
  */
-export function coalescentIntervals(tree: Tree, nodeTimes: Map<Node, Real>): { N: number; internalAgesAsc: number[]; S: number } {
+export function coalescentIntervalList(tree: Tree, nodeTimes: Map<Node, Real>): { N: number; internalAgesAsc: number[]; intervals: CoalescentInterval[] } {
     const internalAges: number[] = [];
     const events: { age: number; delta: number }[] = [];   // +1 sampling, −1 coalescence
     let N = 0;
@@ -88,13 +105,33 @@ export function coalescentIntervals(tree: Tree, nodeTimes: Map<Node, Real>): { N
     // Sort by age; at ties process samplings (+1) before coalescences (−1).  Ties have w=0, so
     // the ordering is immaterial to S (it only keeps k well-defined).
     events.sort((a, b) => (a.age - b.age) || (b.delta - a.delta));
-    let S = 0, k = 0, prev = events.length ? events[0].age : 0;
+    const intervals: CoalescentInterval[] = [];
+    let k = 0, prev = events.length ? events[0].age : 0;
     for (const e of events) {
-        S += (k * (k - 1) / 2) * (e.age - prev);   // k lineages coexist over [prev, e.age]
+        // k lineages coexist over [prev, e.age].  Zero-width tie intervals contribute nothing
+        // (C(k,2)·0 = 0, x+0 === x) — skip them so downstream never processes a w=0 record, but
+        // NEVER reorder (that would break the bit-identical S accumulation).
+        if (e.age > prev) intervals.push({ k, a: prev, b: e.age, w: e.age - prev });
         k += e.delta;
         prev = e.age;
     }
-    return { N, internalAgesAsc: internalAges, S };
+    return { N, internalAgesAsc: internalAges, intervals };
+}
+
+/**
+ * Extract `(N, internal ages ascending, S = Σ_i C(k_i,2) w_i)` from the timed tree, with `S`
+ * over the HETEROCHRONOUS merged timeline (`\secref{coalescent}`, serial coalescent).  Delegates
+ * to {@link coalescentIntervalList} and accumulates `S = Σ_i C(k_i,2) w_i` over the returned
+ * intervals in event order — so `S` and `internalAgesAsc` are Object.is-identical to the previous
+ * single-accumulator walk (MASCO / mascot / serial-coalescent tests depend on this).  For
+ * contemporaneous data `S` is BIT-IDENTICAL to the old Kingman `k=N, prev=0` walk.  Exported for
+ * the time-tree move tests + the Ne-Gibbs.
+ */
+export function coalescentIntervals(tree: Tree, nodeTimes: Map<Node, Real>): { N: number; internalAgesAsc: number[]; S: number } {
+    const { N, internalAgesAsc, intervals } = coalescentIntervalList(tree, nodeTimes);
+    let S = 0;
+    for (const iv of intervals) S += (iv.k * (iv.k - 1) / 2) * iv.w;   // C(k,2) * w
+    return { N, internalAgesAsc, S };
 }
 
 /** Gibbs operator on `Ne`: draws `x = 1/Ne ~ Gamma(N, S+neHyperRate)` (Erlang,

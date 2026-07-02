@@ -32,7 +32,7 @@ as it completes (don't let them pile up) and fix its in-repo path references whe
 
 ## Current state (last updated 2026-07-02)
 
-The MCMC kernel is validated and the fast suite is green (1730 tests / 198 suites, ~4 min).
+The MCMC kernel is validated and the fast suite is green (1752 tests / 200 suites, ~4 min).
 Recent landmarks (do **not** re-open these as if open — they are done):
 
 ### MCMC kernel
@@ -328,7 +328,42 @@ See `doc/plugin-author-guide.md` for the one-page reference.  Briefly:
   `--bdsir-delta-prior`/`--bdsir-rho`/`--bdsir-root-prior`/`--weight-bdsir-*`.
 - Tests `bdsir.test.ts` (young-edge collocation vs independent RK4, exact I0=0 + N→∞ reduction,
   λ-monotonicity/no-inversion, RK4 convergence + blowup guard, N≤tips −∞) + `_stat_bdsir_db.test.ts`
-  ((R_0,δ,s) slides DB, TV<0.05). **NEXT (queued):** P1b growth-coalescent, P2 BDMM.
+  ((R_0,δ,s) slides DB, TV<0.05).
+
+### F3/P1b parametric growth coalescent (exp + logistic Ne(t)) — SHIPPED (2026-07-02, spec-first)
+- **The deterministic-demography sibling of the skyline** — read a growth rate off dated genomes
+  (the classic BEAST "Coalescent Exponential"/"Coalescent Logistic"). LaTeX `\secref{growthcoalescent}`
+  in `doc/tex/phylodynamics.tex` (under the standing exemption): the coalescent
+  `\eqref{eq:coalescentdensity}` with the constant Ne replaced by a PRESENT-ANCHORED (age from the
+  most-recent tip; NO origin term) time-varying `Ne(t)`. `\cite{GriffithsTavare1994,PybusRambautHarvey2000,DrummondEtAl2005,Kingman1982}`.
+- **The anchoring landmine** (adversarial-verified): the logistic must be PRESENT-anchored (τ=age,
+  N0=present size) NOT origin-anchored (τ=origin−age, the BDSIR forward-time idiom) — copying BDSIR's
+  flip is a category error (N0 would mean root-size, inconsistent with the exponential Ne0 + BEAST).
+  Present-anchoring removes the entire never-memoize-origin machinery.
+- **Exponential** (`\eqref{eq:growthcoalexp}`): `Ne(t)=Ne0·e^{−g·t}`, `log P = −(1/Ne0)B(g) −
+  (N−1)logNe0 + g·Σt_j`, `B(g)=Σ_i C(k_i,2)(e^{gb_i}−e^{ga_i})/g`. At g=0, B(0)=S ⇒ BIT-IDENTICAL
+  to the constant-Ne coalescent (the load-bearing regression, Object.is-verified). Ne0 keeps the
+  Gamma conjugacy: `1/Ne0~Exp ⇒ Gamma(N, B(g)+rate)` exact Gibbs. **Logistic**: `Ne(t)=K/(1+q·e^{−g·t})`,
+  q=(K−N0)/N0; `1/Ne` is affine+exponential ⇒ elementary closed form, evaluated in the numerically
+  stable `expm1` form (the naive antiderivative catastrophically cancels as g→0, the regime the
+  mean-0 g prior visits); g→0 ⇒ constant-N0. No conjugacy (3 RW slides). Both signs of K−N0 allowed.
+- `ts/timetree/growth-coalescent.ts` `growthCoalescentExpTerm`/`growthCoalescentLogisticTerm`
+  (ownsTreePrior siblings; owns `growth.Ne0`+`growth.growthRate` / `growth.N0`+`growth.K`+`growth.growthRate`;
+  `growth.Ne0Gibbs` exact-Gibbs + `growth.growthRateSlide` ADDITIVE symmetric RW (g is signed, NOT
+  multiplicative) + logistic `growth.N0Slide`/`growth.KSlide` multiplicative). `...TermFixed` for tests;
+  exports `expGrowthIntervalIntegral`/`logisticIntervalIntegral`(expm1)/`growthCoalescent{Exp,Logistic}LogDensity`.
+  **Refactored `coalescent.ts`**: new exported `coalescentIntervalList` (per-interval {k,a,b,w} in EXACT
+  event order); `coalescentIntervals` DELEGATES so S stays Object.is-identical (MASCO + serial-coalescent
+  DB depend on it — all green). `drawErlang`/`stdNormal` now exported from yule.ts/birth-death.ts.
+- CLI `--growth-coalescent-exp` / `--growth-coalescent-logistic` (imply `--time-tree`, mutually
+  exclusive with the other tree priors — the registry auto-wires via `selectTreePrior`, NO CLI edit
+  needed) + `--growth-{exp,logistic}-*` priors/weights. Two `treePriorRegistry` descriptors (outputs
+  `['timed-tree','trajectory']`). NO term-codec (Mode-2 single-chain, like fbd/bdsky/bdsir).
+- Tests `growth-coalescent.test.ts` (g=0 exp BIT-identity Object.is + independent-quadrature density
+  cross-check exp+logistic + logistic g→0 + `coalescentIntervalList` S-identity + Ne0 conjugacy vs
+  neGibbs + present-anchor + sign/blowup finiteness) + `_stat_growth_coalescent_db.test.ts` (exp
+  (Ne0,g) AND logistic (N0,K,g) slides+Gibbs DB-validated on contemporaneous AND dated trees vs an
+  INDEPENDENT importance-sampling reference, TV 0.007–0.025 < 0.05). **NEXT (queued):** P2 BDMM.
 
 ### F3 Yule + crBD generative SBC — SHIPPED (2026-07-01)
 - **Both diversification priors now have a generative simulation-based-calibration test**

@@ -125,6 +125,40 @@ export const treePriorRegistry: TreePriorDescriptor[] = [
         },
     },
     {
+        name: 'growth-coalescent-exp-tree-prior', displayName: 'Exponential-growth coalescent', category: 'tree-prior',
+        description: 'Parametric coalescent with an exponentially growing/declining population Ne(t)=Ne0·e^{−g·t}.',
+        flagKey: 'growthCoalescentExp', cliFlag: '--growth-coalescent-exp', exclusiveGroup: 'tree-prior', impliesTimeTree: true,
+        outputs: ['timed-tree', 'trajectory'],
+        impliesTimeTreeMessage: '--growth-coalescent-exp implies --time-tree (Mode-2): the growth coalescent scores node times (serial tip ages via --dates).',
+        build: async (opts) => {
+            const { growthCoalescentExpTerm } = await import('./growth-coalescent');
+            return growthCoalescentExpTerm({
+                neHyperRate: num(opts.growthExpNePrior),
+                growthRateSd: num(opts.growthExpRateSd),
+                ne0Weight: num(opts.weightGrowthExpNe),
+                growthRateWeight: num(opts.weightGrowthExpRate),
+            });
+        },
+    },
+    {
+        name: 'growth-coalescent-logistic-tree-prior', displayName: 'Logistic-growth coalescent', category: 'tree-prior',
+        description: 'Parametric coalescent with a logistic population Ne(t) (present size N0, carrying capacity K, growth rate g).',
+        flagKey: 'growthCoalescentLogistic', cliFlag: '--growth-coalescent-logistic', exclusiveGroup: 'tree-prior', impliesTimeTree: true,
+        outputs: ['timed-tree', 'trajectory'],
+        impliesTimeTreeMessage: '--growth-coalescent-logistic implies --time-tree (Mode-2): the logistic-growth coalescent scores node times (serial tip ages via --dates).',
+        build: async (opts) => {
+            const { growthCoalescentLogisticTerm } = await import('./growth-coalescent');
+            return growthCoalescentLogisticTerm({
+                n0HyperRate: num(opts.growthLogisticN0Prior),
+                kHyperRate: num(opts.growthLogisticKPrior),
+                growthRateSd: num(opts.growthLogisticRateSd),
+                n0Weight: num(opts.weightGrowthLogisticN0),
+                kWeight: num(opts.weightGrowthLogisticK),
+                growthRateWeight: num(opts.weightGrowthLogisticRate),
+            });
+        },
+    },
+    {
         name: 'masco-tree-prior', displayName: 'MASCO structured coalescent', category: 'phylogeography',
         description: 'Structured (multi-deme) coalescent with migration.', flagKey: 'masco', cliFlag: '--masco',
         exclusiveGroup: 'tree-prior', impliesTimeTree: true, outputs: ['timed-tree', 'node-label'],

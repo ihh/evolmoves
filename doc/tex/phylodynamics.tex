@@ -183,3 +183,53 @@ unidentifiable congruence class \cite{LoucaPennell2020} down to these four.  $N$
 weakest-identified (as $N\to\infty$ its posterior returns to the prior), so it is fixed by
 default and sampled only with an informative prior; $R_0$ takes a LogNormal prior with
 median $>1$.
+
+\subsection{Parametric growth coalescent (exponential and logistic)}
+\seclabel{growthcoalescent}
+
+The deterministic-demography sibling of the skyline: rather than a piecewise-constant
+birth-death process, the genealogy is scored under the {\em coalescent} with a smoothly
+time-varying effective population size $\popsize(\nodeage)$, the classic way to read a
+growth rate off dated genomes \cite{GriffithsTavare1994,PybusRambautHarvey2000,DrummondEtAl2005}.
+The demographic function is {\em present-anchored} --- $\nodeage$ is age before the most
+recent sample, and $\popsize(0)$ is the {\em present} size --- so no origin parameter is
+needed.  The density is the classical coalescent \eqref{eq:coalescentdensity} with the
+constant $\popsize$ replaced by $\popsize(\nodeage)$ inside both the pairwise-coalescence
+intensity and the per-coalescence factor:
+\begin{equation}
+\log P = -\sum_i \binom{\nlin_i}{2}\int_{a_i}^{b_i}\frac{\mathrm{d}\nodeage}{\popsize(\nodeage)}
+         \;-\;\sum_{j} \log\popsize(\nodeage_j),
+\eqnlabel{growthcoaldensity}
+\end{equation}
+the first sum over the merged serial intervals $i$ (with $\nlin_i$ lineages on $[a_i,b_i]$,
+the \secref{coalescent} sampling$+$coalescence backbone --- dated tips are handled unchanged),
+the second over the $\nseqs-1$ internal coalescence ages $\nodeage_j$.
+
+{\em Exponential growth.}  $\popsize(\nodeage)=N_{\mathrm{e},0}\,e^{-g\nodeage}$ with signed rate
+$g$ ($g>0$ a population that grew forward in time so the present is largest; $g<0$ decline).
+Then $\int_a^b \mathrm{d}\nodeage/\popsize=(e^{gb}-e^{ga})/(gN_{\mathrm{e},0})$ (and $(b-a)/N_{\mathrm{e},0}$
+at $g=0$), and $\sum_j\log\popsize(\nodeage_j)=(\nseqs-1)\log N_{\mathrm{e},0}-g\sum_j\nodeage_j$, so
+\begin{equation}
+\log P = -\frac{1}{N_{\mathrm{e},0}}B(g)-(\nseqs-1)\log N_{\mathrm{e},0} + g\sum_j\nodeage_j,
+\qquad
+B(g)=\sum_i\binom{\nlin_i}{2}\frac{e^{gb_i}-e^{ga_i}}{g}.
+\eqnlabel{growthcoalexp}
+\end{equation}
+At $g=0$, $B(0)=\sum_i\binom{\nlin_i}{2}(b_i-a_i)$ is the constant-$\popsize$ coalescent
+integral of \eqref{eq:coalescentdensity} --- the exponential model reduces to the constant-Ne
+coalescent (a bit-identical reduction).  The conjugacy of \eqref{eq:coalescentdensity}
+survives: with $1/N_{\mathrm{e},0}\sim\mathrm{Exp}(\text{rate})$ the full conditional of
+$1/N_{\mathrm{e},0}$ is $\mathrm{Gamma}(\nseqs,\,B(g)+\text{rate})$ (an exact Gibbs draw); $g$
+takes a $\mathrm{Normal}(0,\sigma_g)$ prior and a symmetric additive random-walk slide.
+
+{\em Logistic growth.}  $\popsize(\nodeage)=K/(1+q\,e^{-g\nodeage})$, $q=(K-N_{\mathrm{e},0})/N_{\mathrm{e},0}$,
+present-anchored ($\popsize(0)=N_{\mathrm{e},0}$), interpolating from the present size $N_{\mathrm{e},0}$
+to the carrying capacity $K$.  Because $1/\popsize=1/K+(q/K)e^{-g\nodeage}$ is
+affine-plus-exponential, the interval integral is again elementary closed form; it is
+evaluated in the numerically stable $\mathrm{expm1}$ form
+$\int_a^b\mathrm{d}\nodeage/\popsize=(1/K)[(b-a)-q\,e^{-ga}\,\mathrm{expm1}(-g(b-a))/g]$
+(with the $g\to 0$ branch $(b-a)/N_{\mathrm{e},0}$) to avoid catastrophic cancellation as $g\to 0$
+--- the regime the mean-zero $g$ prior visits.  At $g\to 0$ it reduces to the constant-$N_{\mathrm{e},0}$
+coalescent.  Both signs of $K-N_{\mathrm{e},0}$ are permitted (no $N_{\mathrm{e},0}<K$ constraint); the
+three parameters $(N_{\mathrm{e},0},K,g)$ have no closed-form conjugacy and use multiplicative
+log-space slides for the two sizes and the additive slide for $g$.
