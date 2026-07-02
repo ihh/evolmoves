@@ -1,5 +1,13 @@
 # EvolPlans — manifest-construction dashboard
 
+> **Branding (2026-07-02).** "EvolPlans" is the INTERNAL name for this dashboard workstream; the
+> shipped product is branded **EvolMoves**, living at **EvolMoves.org**. The dashboard, the CLI, the
+> kernel, and the docs are all one product ("EvolMoves") to the user — EvolPlans is just how we refer
+> to the config-builder/dashboard piece in the repo.
+>
+> **Framework: React** (decided 2026-07-02 — supersedes the "React or SolidJS or Svelte" note below).
+> The visualization ecosystem we want (react-msaview / JBrowse-family) is React-native, which settles it.
+
 **Status.** Draft proposal, 2026-06-11.  Cross-referenced from
 `competitive-platform-roadmap.md` §F6.X.
 
@@ -41,9 +49,12 @@ endorses this framing.  EvolPlans is the manifest construction tool.
 
 ## Tech stack (proposed)
 
-- **Frontend:** TypeScript + React (or SolidJS, lighter; or Svelte for
-  minimum bundle).  Choose based on whoever's building it; the
-  architecture below is framework-agnostic.
+- **Frontend:** TypeScript + **React** (decided 2026-07-02).  The architecture below stays
+  framework-agnostic in principle, but React is the target — chiefly so we can drop in the
+  React-native visualization ecosystem (react-msaview / JBrowse-family, below).
+- **Bundling:** a browser bundle of the EvolMoves TS kernel (the SAME source the Node/CLI path uses,
+  no fork) + the WASM binary, tree-shaken to what an analysis needs.  Bundler + minification scoped
+  as prep infrastructure (see the execution plan `doc/plans/evolplans-execution-plan.md`).
 - **Backend (only if needed):** static site initially — manifest is
   generated client-side and downloaded as a JSON blob.  No server
   required for v1.  Server addition only needed if we want
@@ -111,6 +122,24 @@ per-plugin code; the type↔format↔renderer table is a fixed, few-hundred-line
 EvolPlans assembles the manifest + UI from descriptor metadata; third-party plugins appear
 as soon as they expose a descriptor (compiled-in for v1; user-loaded-from-URL is a post-v1
 concern, §"Tiered roadmap").
+
+**Concrete renderers (decided 2026-07-02 — keep configurable, don't hard-wire).**  Each
+`OutputType` maps to a default React renderer, but the renderer is a pluggable slot so a plugin/user
+can swap it:
+- `alignment` + `timed-tree` + `site-label`/`site-quantity`/`node-label`/`node-quantity`:
+  **react-msaview** (the GMOD/JBrowse MSA+tree component) is the primary renderer — it does MSAs,
+  linked trees, AND annotation tracks (per-site / per-branch), which covers the whole `{site,node}`
+  grid as tracks on one widget.  Keep it behind our own renderer interface so it stays swappable.
+- A **zoomed-out one-pixel-per-residue** overview (a small handwritten canvas) as a second
+  `alignment` renderer for whole-genome / large-MSA scale — complements react-msaview's detailed view.
+- `trajectory` (BDSKY R_e(t), BDSIR prevalence, skyline N_e(t)): a skyline/HPD line plot
+  (a small recharts/vega-lite/D3 component — pick one, keep simple).
+- `coupling-matrix` (TKF-DP, dynfield): a heatmap.
+- `scalar-posterior`: a trace + histogram (the standard MCMC-diagnostics widget).
+Principle: ship SOMETHING simple for each type (or wire an existing third-party tool), keep every
+renderer behind the pluggable slot so we can upgrade per type without touching the core.  For v1,
+react-msaview + a histogram + a line plot cover the demo output types; the rest get a JSON/TSV
+"download + open in your tool" fallback until a native renderer lands.
 
 ## UI panels (BEAUti-equivalent)
 
@@ -312,27 +341,64 @@ EvolPlans always ships with whichever plugins have descriptors.
 Subsequent plugins gain EvolPlans support by adding their descriptor;
 no EvolPlans rebuild needed.
 
+## v4 (stretch) — thin-cloud convenience, still no accounts (2026-07-02)
+
+The v1–v3 tiers above are ENTIRELY client-side (static site + WASM engine, no server).  v4 adds
+OPTIONAL thin-cloud convenience — always as an addition to, never a replacement for, the free
+offline/CLI/BYO-cloud paths.  **Guiding principle (Ian): the infrastructure to do things FREE always
+ships before any paid service; every cloud feature has a fully-offline equivalent.**  Each config
+gets a **name** (for identifiability) and MAY gently nudge for an **email** (for lost-password
+recovery only — NOT an account).
+
+- **v4a — save/resume state+trace via a bookmark URL (no local disk, no accounts).**  From any
+  EvolPlans page, "save to cloud" pushes the current manifest + chain state (+ the trace, uploaded
+  INCREMENTALLY as it grows) to a very thin backend — an **AWS Lambda → DynamoDB** (a single
+  PutItem/GetItem on a `{configName, password} → {manifest, state, traceChunks}` item).  You get a
+  **bookmark URL** (config name + a generated password/token in the fragment) that resumes the run on
+  a DIFFERENT computer's browser — no local state file.  Trace is chunked so a long run streams up
+  rather than re-uploading.  Download-with-password at any time.  (This is the cloud twin of v3's
+  local checkpoint-edit-resume — the SAME manifest+state artifact, just stored remotely.)
+- **v4b — "instant cluster" via N-browser fan-out (no accounts).**  Configure an analysis with **N
+  replicates**; EvolPlans returns **one URL** you point N different computers' browsers at.  Each
+  browser runs one replicate's chain (client-side WASM), streaming its trace to the same thin
+  cloud store under the named config; you download all N results with the config password.  No
+  orchestration server — the browsers are the workers, the Lambda/DynamoDB is just the shared
+  results bucket (+ optionally the MC³ swap relay, a later refinement).  Instant heterogeneous
+  cluster from whatever machines you can open a browser tab on.
+
+Both v4 pieces are a THIN backend (stateless Lambda + a key-value store); no accounts, no
+orchestration, no long-lived servers.  Effort: a small serverless stack (one Lambda + one DynamoDB
+table + an S3 bucket for large trace chunks) + the client upload/resume glue.  Scoped in the
+execution plan.
+
 ## Open design questions
 
-1. **Web app or local-only.**  v1 ships static-site (local-only).
-   v3's checkpoint-edit-resume happens entirely client-side via the
-   WASM engine; no server required.  Remote-run-submission backend
-   (orchestrating chains on AWS / cluster) is a separate post-v3
-   workstream, NOT a tier.
+1. **Web app or local-only, and the eventual PAID orchestration option.**  v1–v3 ship static-site
+   (local-only); v4 (above) adds thin-cloud convenience with NO accounts.  A further, LATE-roadmap
+   option (Ian, 2026-07-02): **managed AWS orchestration** — run/scale chains on AWS entirely through
+   the app, paid via Stripe (needs real user accounts).  This is a PURE CONVENIENCE tier and one of
+   the LAST things on the roadmap: users will ALWAYS be able to run offline, use the CLI, or do their
+   own cloud orchestration for free.  The free path (v4's browser-fan-out "instant cluster" + BYO
+   cloud) precedes and outlives any paid service; the paid service is additive monetisation, not a
+   gate.  (No longer "NOT a tier" — it IS a planned, final tier, just deliberately last and behind
+   all the free equivalents.)
 
 2. **Plugin discovery for third-party terms.**  v1: plugins compiled
    in.  Post-v1: consider supporting user-loaded-from-URL plugin
    descriptors so a community plugin can appear in EvolPlans without
    an EvolMoves release.
 
-3. **Versioning.**  The manifest records `evolmovesVersion` and
-   `gitSha`.  EvolPlans refuses to load a manifest from a newer
-   EvolMoves than it was built against (forwards-compat) and warns on
-   older (might miss new fields).  The `editLog` field added in v3 is
-   ignored by v1 / v2 (back-compat).
+3. **Versioning (design settled — see the execution plan).**  The manifest already records
+   `evolmovesVersion` + `gitSha`.  The prep design adds THREE more axes: a per-plugin `version`
+   field on `PluginDescriptor`; a `registrySchemaVersion` (the descriptor-shape gate, distinct from
+   the file-shape `manifestVersion`); and a `pluginVersions` map in the manifest (active plugin →
+   version) with a load-time compat check (refuse-newer / warn-older, per-plugin).  Third-party
+   plugins carry `minRegistrySchemaVersion` + `minEvolmovesVersion` and must map to an existing
+   codec `specType` (a community plugin is a new UI/config of an existing term, not new inference
+   code).  Full design + effort in `doc/plans/evolplans-execution-plan.md`.
 
-4. **Naming.**  EvolPlans is the working name.  Other candidates:
-   EvolMaker, EvolBuilder, EvolMojo, EvolForge.  User's choice.
+4. **Naming — SETTLED (2026-07-02).**  "EvolPlans" is the internal repo name for the dashboard
+   workstream; the product is branded **EvolMoves** at **EvolMoves.org** (see the header note).
 
 5. **v3 safe-delta enforcement.**  The "what can be edited at pause
    time" boundary is load-bearing for correctness.  Conservative
