@@ -162,6 +162,25 @@ fails loudly.
 `onThinnedSample` into live panels), per execution-plan Phase 2 (0B browser-WASM path is its prereq
 and is already shipped).
 
+## 7. Design language (Ian, 2026-07-02) — keep it light + Apple-clean
+
+The frontend's visual direction is **light, user-friendly, approachable — the clean simplicity of a
+Mac app** (the *spirit* of macOS/Apple design, NOT a literal skin of it). Explicitly **NOT** dark-mode,
+cyberpunk, "Matrix" / terminal-glow aesthetics. Concretely, as realised in `web/src/styles.css`:
+
+- **Light canvas** (`#f5f5f7`), content as **white cards** with soft low shadows + generous rounded
+  corners (14px) and whitespace. No hard borders or neon.
+- **System typography** (`-apple-system`/SF Pro stack); tight heading letter-spacing; **uppercase,
+  muted, small-caps-style panel headers** (the macOS System-Settings look).
+- **One restrained accent** — Apple blue `#0071e3` — used sparingly (focus rings, the pill primary
+  button). Output-type tags are a soft green pill. Near-black text `#1d1d1f`, secondary grays.
+- **No cheesy/literal logo.** The DNA emoji has been removed. Ian will supply a logo he likes; until
+  then the wordmark "EvolPlans" stands alone. Do NOT reintroduce a placeholder emoji/mascot.
+
+Any new panels/renderers (v2 live dashboard, v3 results) MUST inherit this system — reuse the CSS
+variables + card/panel classes, keep it calm and legible. When in doubt: fewer borders, more space,
+one accent.
+
 **Contract with the kernel-side agent:** it keeps `ts/browser.ts`, `options-spec.ts`, the registries, the
 `OutputType` enum, and the manifest/rerun path stable, and updates these planning docs. If you need a
 descriptor-shape change or a new kernel export, that's a coordination point — flag it.
