@@ -625,73 +625,22 @@ async function executeMcmcRun(opts: any): Promise<void> {
         // F3.6(b) MASCO structured coalescent REQUIRES Mode-2 (it reads tree.nodeTimes) and is a
         // single-chain, single-family prior.  Force --time-tree on (and reject the incompatible
         // multi-chain/multi-family modes) before the Mode-2 block reads opts.timeTree.
+        // Tree-prior selection (\secref{yuleprior},\secref{bdpriors},\secref{fbd},\secref{bdsky},
+        // \secref{bdsir}, MASCO): the exclusiveGroup:'tree-prior' terms are single-owner — the
+        // registry (ts/timetree/tree-prior-registry.ts) enforces one-active + the "implies
+        // --time-tree" line (the panmictic coalescent is the default, NOT in the group).  MASCO
+        // adds its own extra restrictions (single-chain, no --trait-ctmc).
+        const { selectTreePrior } = await import('../timetree/tree-prior-registry');
+        const activeTreePrior = selectTreePrior(opts);
         if (opts.masco) {
-            if (opts.families) { process.stderr.write('Error: --masco is not compatible with --families (multi-family structured coalescent is a later increment).\n'); process.exit(1); }
             if (opts.replica) { process.stderr.write('Error: --masco is single-chain only (not --replica).\n'); process.exit(1); }
             if (opts.traitCtmc) { process.stderr.write('Error: --masco is not combinable with --trait-ctmc — the trait-CTMC likelihood factor does not yet compose with Mode-2 (time-tree). Supply demes via --masco-deme-data instead.\n'); process.exit(1); }
-            if (!opts.timeTree) {
-                opts.timeTree = true;
-                if (!opts.quiet) process.stderr.write('--masco implies --time-tree (Mode-2): the structured coalescent needs node times.\n');
-            }
         }
-        // F3 Yule (\secref{yuleprior}) is a Mode-2 tree prior; like --masco it owns the
-        // genealogy prior, so the two are mutually exclusive.
-        if (opts.yule) {
-            if (opts.masco) { process.stderr.write('Error: --yule and --masco both own the tree prior; choose one.\n'); process.exit(1); }
-            if (opts.families) { process.stderr.write('Error: --yule is not compatible with --families (Mode-2 × multi-family is a later increment).\n'); process.exit(1); }
+        if (activeTreePrior) {
+            if (opts.families) { process.stderr.write(`Error: ${activeTreePrior.cliFlag} is not compatible with --families (Mode-2 × multi-family is a later increment).\n`); process.exit(1); }
             if (!opts.timeTree) {
                 opts.timeTree = true;
-                if (!opts.quiet) process.stderr.write('--yule implies --time-tree (Mode-2): the Yule prior scores node times.\n');
-            }
-        }
-        // F3 constant-rate birth-death (\secref{bdpriors}) is the death-augmented sibling
-        // of the Yule; like --yule / --masco it owns the genealogy prior (single owner).
-        if (opts.birthDeath) {
-            if (opts.yule) { process.stderr.write('Error: --birth-death and --yule both own the tree prior; choose one.\n'); process.exit(1); }
-            if (opts.masco) { process.stderr.write('Error: --birth-death and --masco both own the tree prior; choose one.\n'); process.exit(1); }
-            if (opts.families) { process.stderr.write('Error: --birth-death is not compatible with --families (Mode-2 × multi-family is a later increment).\n'); process.exit(1); }
-            if (!opts.timeTree) {
-                opts.timeTree = true;
-                if (!opts.quiet) process.stderr.write('--birth-death implies --time-tree (Mode-2): the birth-death prior scores node times.\n');
-            }
-        }
-        // F3 serially-sampled fossilised birth-death (\secref{fbd}) — the through-time
-        // sampling sibling of the crBD; owns the genealogy prior (single owner).
-        if (opts.fbd) {
-            if (opts.yule) { process.stderr.write('Error: --fbd and --yule both own the tree prior; choose one.\n'); process.exit(1); }
-            if (opts.birthDeath) { process.stderr.write('Error: --fbd and --birth-death both own the tree prior; choose one.\n'); process.exit(1); }
-            if (opts.masco) { process.stderr.write('Error: --fbd and --masco both own the tree prior; choose one.\n'); process.exit(1); }
-            if (opts.families) { process.stderr.write('Error: --fbd is not compatible with --families (Mode-2 × multi-family is a later increment).\n'); process.exit(1); }
-            if (!opts.timeTree) {
-                opts.timeTree = true;
-                if (!opts.quiet) process.stderr.write('--fbd implies --time-tree (Mode-2): the fossilised birth-death prior scores node times (serial tip ages via --dates).\n');
-            }
-        }
-        // P0 birth-death skyline (\secref{bdsky}) — the piecewise-constant R_e(t) FBD; owns
-        // the genealogy prior (single owner).
-        if (opts.bdsky) {
-            if (opts.yule) { process.stderr.write('Error: --bdsky and --yule both own the tree prior; choose one.\n'); process.exit(1); }
-            if (opts.birthDeath) { process.stderr.write('Error: --bdsky and --birth-death both own the tree prior; choose one.\n'); process.exit(1); }
-            if (opts.fbd) { process.stderr.write('Error: --bdsky and --fbd both own the tree prior; choose one.\n'); process.exit(1); }
-            if (opts.masco) { process.stderr.write('Error: --bdsky and --masco both own the tree prior; choose one.\n'); process.exit(1); }
-            if (opts.families) { process.stderr.write('Error: --bdsky is not compatible with --families (Mode-2 × multi-family is a later increment).\n'); process.exit(1); }
-            if (!opts.timeTree) {
-                opts.timeTree = true;
-                if (!opts.quiet) process.stderr.write('--bdsky implies --time-tree (Mode-2): the birth-death skyline scores node times (serial tip ages via --dates).\n');
-            }
-        }
-        // P1a birth-death SIR (\secref{bdsir}) — the mechanistic (SIR-driven R_e(t)) skyline;
-        // owns the genealogy prior (single owner).
-        if (opts.bdsir) {
-            if (opts.yule) { process.stderr.write('Error: --bdsir and --yule both own the tree prior; choose one.\n'); process.exit(1); }
-            if (opts.birthDeath) { process.stderr.write('Error: --bdsir and --birth-death both own the tree prior; choose one.\n'); process.exit(1); }
-            if (opts.fbd) { process.stderr.write('Error: --bdsir and --fbd both own the tree prior; choose one.\n'); process.exit(1); }
-            if (opts.bdsky) { process.stderr.write('Error: --bdsir and --bdsky both own the tree prior; choose one.\n'); process.exit(1); }
-            if (opts.masco) { process.stderr.write('Error: --bdsir and --masco both own the tree prior; choose one.\n'); process.exit(1); }
-            if (opts.families) { process.stderr.write('Error: --bdsir is not compatible with --families (Mode-2 × multi-family is a later increment).\n'); process.exit(1); }
-            if (!opts.timeTree) {
-                opts.timeTree = true;
-                if (!opts.quiet) process.stderr.write('--bdsir implies --time-tree (Mode-2): the birth-death-SIR prior scores node times (serial tip ages via --dates).\n');
+                if (!opts.quiet) process.stderr.write(activeTreePrior.impliesTimeTreeMessage + '\n');
             }
         }
         // F3.3 node-age calibration + monophyly constraint (\secref{nodecalibration}); both are
@@ -1646,82 +1595,11 @@ async function executeMcmcRun(opts: any): Promise<void> {
             const Ne = opts.coalescentNe !== undefined ? parseFloat(opts.coalescentNe) : Math.max(1e-3, S / Math.max(1, N - 1));
             // F3.6(b): MASCO REPLACES the panmictic coalescent as the (single-owner) genealogy
             // prior; both set ownsTreePrior, so validateTreePriorOwnership rejects having both.
-            let genealogyPrior;
-            if (opts.masco) {
-                const { mascotTerm } = await import('../phylogeo/mascot');
-                const K = mascoDemes.length;
-                const parseList = (v: any) => String(v).split(',').map((s: string) => parseFloat(s.trim()));
-                const initNe = opts.mascoNe ? parseList(opts.mascoNe) : undefined;
-                const initMig = opts.mascoMigration ? parseList(opts.mascoMigration) : undefined;
-                if (initNe && initNe.length !== K) { process.stderr.write(`Error: --masco-ne needs ${K} values (one per deme), got ${initNe.length}\n`); process.exit(1); }
-                if (initMig && initMig.length !== K * (K - 1)) { process.stderr.write(`Error: --masco-migration needs ${K * (K - 1)} values (K(K-1) off-diagonal), got ${initMig.length}\n`); process.exit(1); }
-                genealogyPrior = mascotTerm({
-                    demes: mascoDemes, annotationKind: 'phylogeography.deme',
-                    initNe, initMig,
-                    neHyperRate: opts.mascoNePrior !== undefined ? parseFloat(opts.mascoNePrior) : undefined,
-                    migPriorRate: opts.mascoMigPrior !== undefined ? parseFloat(opts.mascoMigPrior) : undefined,
-                    neWeight: parseFloat(opts.weightMascoNe ?? '1'),
-                    migWeight: parseFloat(opts.weightMascoMigration ?? '1'),
-                });
-            } else if (opts.yule) {
-                const { yuleTerm } = await import('../timetree/yule');
-                genealogyPrior = yuleTerm({
-                    lambdaPriorRate: parseFloat(opts.yuleLambdaPrior),
-                    rootAgePriorRate: parseFloat(opts.yuleRootPrior),
-                    lambdaWeight: parseFloat(opts.weightYuleLambda),
-                });
-            } else if (opts.birthDeath) {
-                const { birthDeathTerm } = await import('../timetree/birth-death');
-                genealogyPrior = birthDeathTerm({
-                    diversificationPriorRate: parseFloat(opts.bdDiversificationPrior),
-                    samplingFraction: parseFloat(opts.bdSamplingFraction),
-                    rootAgePriorRate: parseFloat(opts.bdRootPrior),
-                    diversificationWeight: parseFloat(opts.weightBdDiversification),
-                    turnoverWeight: parseFloat(opts.weightBdTurnover),
-                });
-            } else if (opts.fbd) {
-                const { fbdTerm } = await import('../timetree/fbd');
-                genealogyPrior = fbdTerm({
-                    diversificationPriorRate: parseFloat(opts.fbdDiversificationPrior),
-                    serialRatePriorRate: parseFloat(opts.fbdSerialRatePrior),
-                    samplingFraction: parseFloat(opts.fbdSamplingFraction),
-                    rootAgePriorRate: parseFloat(opts.fbdRootPrior),
-                    diversificationWeight: parseFloat(opts.weightFbdDiversification),
-                    turnoverWeight: parseFloat(opts.weightFbdTurnover),
-                    serialRateWeight: parseFloat(opts.weightFbdSerialRate),
-                });
-            } else if (opts.bdsky) {
-                const { bdskyTerm } = await import('../timetree/bdsky');
-                genealogyPrior = bdskyTerm({
-                    intervals: parseInt(opts.bdskyIntervals, 10),
-                    changeTimes: opts.bdskyChangeTimes ? String(opts.bdskyChangeTimes).split(',').map((x: string) => parseFloat(x.trim())) : undefined,
-                    samplingFraction: parseFloat(opts.bdskyRho),
-                    rePriorLogSd: parseFloat(opts.bdskyReSd),
-                    deltaPriorRate: parseFloat(opts.bdskyDeltaPrior),
-                    rootAgePriorRate: parseFloat(opts.bdskyRootPrior),
-                    reWeight: parseFloat(opts.weightBdskyRe),
-                    deltaWeight: parseFloat(opts.weightBdskyDelta),
-                    sWeight: parseFloat(opts.weightBdskySamplingProportion),
-                });
-            } else if (opts.bdsir) {
-                const { bdsirTerm } = await import('../timetree/bdsir');
-                genealogyPrior = bdsirTerm({
-                    intervals: parseInt(opts.bdsirIntervals, 10),
-                    populationSize: parseFloat(opts.bdsirPopulation),
-                    sampleN: !!opts.bdsirSampleN,
-                    samplingFraction: parseFloat(opts.bdsirRho),
-                    r0PriorLogMean: parseFloat(opts.bdsirR0Mean),
-                    r0PriorLogSd: parseFloat(opts.bdsirR0Sd),
-                    deltaPriorRate: parseFloat(opts.bdsirDeltaPrior),
-                    rootAgePriorRate: parseFloat(opts.bdsirRootPrior),
-                    r0Weight: parseFloat(opts.weightBdsirR0),
-                    deltaWeight: parseFloat(opts.weightBdsirDelta),
-                    sWeight: parseFloat(opts.weightBdsirSamplingProportion),
-                    nWeight: parseFloat(opts.weightBdsirN),
-                });
-            } else {
-                genealogyPrior = constantCoalescentTermFixedNe(Ne);
-            }
+            // Genealogy prior: the registry-selected tree prior (activeTreePrior, chosen above),
+            // else the default panmictic coalescent.  MASCO's build reads the loaded demes.
+            const genealogyPrior = activeTreePrior
+                ? await activeTreePrior.build(opts, { mascoDemes })
+                : constantCoalescentTermFixedNe(Ne);
             priorTerms.push(
                 genealogyPrior,
                 uclnClockTerm({ logMean: M, logSd: sigma }),
