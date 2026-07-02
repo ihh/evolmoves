@@ -32,7 +32,7 @@ as it completes (don't let them pile up) and fix its in-repo path references whe
 
 ## Current state (last updated 2026-07-01)
 
-The MCMC kernel is validated and the fast suite is green (1663 tests / 191 suites, ~4 min).
+The MCMC kernel is validated and the fast suite is green (1666 tests / 192 suites, ~4 min).
 Recent landmarks (do **not** re-open these as if open — they are done):
 
 ### MCMC kernel
@@ -218,7 +218,20 @@ See `doc/plugin-author-guide.md` for the one-page reference.  Briefly:
   (node-time moves sample the serial-coalescent internal-age law, MH-vs-grid mean+TV).
 - Deferred (named): **FBD** / birth-death-sampling (Stadler 2010 / Heath 2014 — needs
   sampled-ancestor moves); sampled tip-date UNCERTAINTY (a leaf-age prior + bounded move);
-  serially-sampled MASCO; calendar-date string parsing (numeric decimal-year only).
+  calendar-date string parsing (numeric decimal-year only).
+
+### F3.6(b) serially-sampled MASCO — SHIPPED (2026-07-01, spec-first)
+- `mascot.ts` moved to `ts/phylogeo/` (a phylogeography term, next to the Lemey trait-CTMC).
+- LaTeX `\secref{masco}` (approved amendment): the backward walk consumes the merged
+  sampling+coalescence timeline — a dated leaf enters as a one-hot `p` in its deme at its
+  sampling age (the `\secref{coalescent}` serial timeline, structured per deme); migration /
+  no-coalescence penalty / coalescence contributions UNCHANGED. Skyline `Ne(t)` still deferred.
+- `ts/phylogeo/mascot.ts` `mascotLogDensity`: merged event timeline (samplings add a lineage,
+  coalescences merge; a lone extant lineage just migrates, no penalty). Contemporaneous is
+  BIT-IDENTICAL. `--masco` + `--dates` compose (F3.5 seeder seeds dated leaf ages; the F3.5
+  tip-date move guard protects the scale moves). Tests `mascot-serial.test.ts`: **K=1 reduction
+  to the serial coalescent on DATED fixtures** (load-bearing) + contemporaneous Kingman
+  reduction + a 2-deme dated deme-sensitivity check.
 
 ### F1.6 (per-leaf annotation data) — foundational subset shipped (2026-06-11)
 - `History.leafAnnotations?: Map<string, Map<Node, unknown>>` field.
@@ -620,9 +633,9 @@ moves that call them but no standalone unit test.
   exchangeabilities/frequencies block-Gibbs, +Γ α, +I p_inv (`--weight-gtr-*` etc.,
   `\secref{subparam}`).  Plugin param-training also shipped (MixDom `--sample-mixdom`).
 - ~~Coalescent/clock priors~~ **DONE**: constant-Ne coalescent + UCLN relaxed clock +
-  Mode-2 time-tree (`--time-tree`); MASCO structured-coalescent term built
-  (`ts/phylogeo/mascot.ts`, `\secref{masco}`; CLI wiring in progress).  Uniform tree
-  prior remains the Mode-1 default.
+  Mode-2 time-tree (`--time-tree`); MASCO structured-coalescent SHIPPED
+  (`ts/phylogeo/mascot.ts`, `\secref{masco}`, `--masco`; serially-sampled since F3.6(b)).
+  Uniform tree prior remains the Mode-1 default.
 - ~~Full MCMC kernel loop with mixing diagnostics~~ **DONE**: `runMCMC`/`mcmc-runner.ts`
   with ESS/structure-ESS diagnostics, adaptive move weighting, replica exchange (MC³).
 - Performance optimizations: **largely done** (WASM + WebGPU/WGSL ports of SMIDE Forward,

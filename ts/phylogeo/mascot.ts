@@ -22,7 +22,7 @@
  *
  * Ownership: reads `tree.nodeTimes`; OWNS `mascot.Ne` (length K) + `mascot.migration` (the K(K−1)
  * off-diagonal backward rates).  `ownsTreePrior` ⇒ single-ownership vs the coalescent / Yule / …
- * (`validateTreePriorOwnership`).  v1: contemporaneous tips (all leaves at age 0), constant Ne + M.
+ * (`validateTreePriorOwnership`).  Serially-sampled (dated) OR contemporaneous tips; constant Ne + M (skyline Ne(t) deferred).
  */
 import * as math from 'mathjs';
 import { Tree, Node, degree, GetTreeNodes, Children } from '../tree';
@@ -55,60 +55,75 @@ export function mascotLogDensity(
   const G = migrationGenerator(migOffdiag, K);
   const Gt = math.transpose(math.matrix(G)) as math.Matrix;   // p evolves as dp/dt = Gᵀ p
 
-  // Lineages: leaves at age 0 (one-hot), internal nodes formed at their age by merging children.
+  // Lineages walk the MERGED sampling+coalescence timeline (\secref{masco} serial walk): a leaf
+  // enters as a one-hot p in its deme at its (possibly dated) sampling age; internal nodes merge
+  // their children at their age.  For contemporaneous data every leaf is sampled at 0, so all
+  // enter at time 0 with zero-width intervals and only coalescences remain — BIT-IDENTICAL to
+  // the old all-leaves-extant-at-0 walk.
   const p = new Map<Node, number[]>();       // node → deme-prob vector
   const extant = new Set<Node>();
-  const internal: { node: Node; age: number }[] = [];
+  type Ev = { node: Node; age: number; sample: boolean };
+  const events: Ev[] = [];
+  let root: Node | undefined; let rootAge = -Infinity;
   for (const n of GetTreeNodes(tree)) {
-    if (degree(n, tree) <= 1) {               // leaf
+    const t = nodeTimes.get(n);
+    if (t === undefined) throw new Error(`mascotLogDensity: missing age for node ${n}`);
+    if (degree(n, tree) <= 1) {               // leaf = sampling event
       const d = demeOf.get(n);
       if (d === undefined || d < 0 || d >= K) throw new Error(`mascotLogDensity: leaf ${n} has no valid deme (got ${d}, K=${K})`);
-      const v = new Array<number>(K).fill(0); v[d] = 1;
-      p.set(n, v); extant.add(n);
-    } else {
-      const t = nodeTimes.get(n);
-      if (t === undefined) throw new Error(`mascotLogDensity: missing age for internal node ${n}`);
-      internal.push({ node: n, age: t });
+      events.push({ node: n, age: t, sample: true });
+    } else {                                   // internal = coalescence event
+      events.push({ node: n, age: t, sample: false });
+      if (t > rootAge) { rootAge = t; root = n; }   // root = oldest internal node (for orientation)
     }
   }
-  internal.sort((a, b) => a.age - b.age);
-  if (internal.length === 0) return 0;          // a single leaf (no coalescences)
-  const root = internal[internal.length - 1].node;   // the coalescent root = the oldest (max-age) node
+  if (root === undefined) return 0;             // a single leaf (no coalescences)
+  // Sort by age; at ties a sampling precedes a coalescence (a lineage must exist to coalesce).
+  events.sort((a, b) => (a.age - b.age) || (a.sample === b.sample ? 0 : a.sample ? -1 : 1));
 
-  let logD = 0, prevAge = 0;
-  for (const { node: v, age: tv } of internal) {
-    const w = tv - prevAge;
+  let logD = 0, prevAge = events[0].age;
+  for (const ev of events) {
+    const w = ev.age - prevAge;
     if (w < 0) return -Infinity;              // time-order violation
-    if (w > 0 && extant.size >= 2) {
-      // Sub-stepped migration + left-point no-coalescence penalty over [prevAge, tv].
-      const dt = w / nSub;
-      const Pstep = math.expm(math.multiply(Gt, dt) as math.Matrix) as math.Matrix;   // one expm per interval
+    if (w > 0 && extant.size >= 1) {
+      // Migrate every extant lineage over [prevAge, ev.age]; when ≥2 lineages coexist also accrue
+      // the sub-stepped left-point no-coalescence penalty (a lone lineage just migrates).
+      const substep = extant.size >= 2;
+      const steps = substep ? nSub : 1;
+      const dt = w / steps;
+      const Pstep = math.expm(math.multiply(Gt, dt) as math.Matrix) as math.Matrix;
       const ext = [...extant];
-      for (let s = 0; s < nSub; s++) {
-        // penalty = Σ_{a<b} Σ_k invNe_k p_a,k p_b,k, with the CURRENT p (left point).
-        let rate = 0;
-        for (let i = 0; i < ext.length; i++) for (let j = i + 1; j < ext.length; j++) {
-          const pa = p.get(ext[i])!, pb = p.get(ext[j])!;
-          let r = 0; for (let k = 0; k < K; k++) r += invNe[k] * pa[k] * pb[k];
-          rate += r;
+      for (let s = 0; s < steps; s++) {
+        if (substep) {
+          let rate = 0;   // penalty = Σ_{a<b} Σ_k invNe_k p_a,k p_b,k (current, left-point).
+          for (let i = 0; i < ext.length; i++) for (let j = i + 1; j < ext.length; j++) {
+            const pa = p.get(ext[i])!, pb = p.get(ext[j])!;
+            let r = 0; for (let k = 0; k < K; k++) r += invNe[k] * pa[k] * pb[k];
+            rate += r;
+          }
+          logD -= rate * dt;
         }
-        logD -= rate * dt;
         for (const n of ext) p.set(n, (math.multiply(Pstep, p.get(n)!).valueOf() as number[]));
       }
     }
-    // Coalescence at tv: the two children of v merge.
-    const kids = Children(v, tree, root);
-    if (kids.length !== 2) throw new Error(`mascotLogDensity: internal node ${v} has ${kids.length} children (need a binary node)`);
-    const [c1, c2] = kids;
-    const pa = p.get(c1)!, pb = p.get(c2)!;
-    let lambda = 0; const merged = new Array<number>(K).fill(0);
-    for (let k = 0; k < K; k++) { const m = invNe[k] * pa[k] * pb[k]; merged[k] = m; lambda += m; }
-    if (!(lambda > 0)) return -Infinity;       // the two lineages share no deme support
-    logD += Math.log(lambda);
-    for (let k = 0; k < K; k++) merged[k] /= lambda;
-    extant.delete(c1); extant.delete(c2);
-    p.set(v, merged); extant.add(v);
-    prevAge = tv;
+    if (ev.sample) {                           // a leaf-lineage enters as a one-hot in its deme
+      const d = demeOf.get(ev.node)!;
+      const v = new Array<number>(K).fill(0); v[d] = 1;
+      p.set(ev.node, v); extant.add(ev.node);
+    } else {                                   // coalescence: the two children of ev.node merge
+      const kids = Children(ev.node, tree, root);
+      if (kids.length !== 2) throw new Error(`mascotLogDensity: internal node ${ev.node} has ${kids.length} children (need a binary node)`);
+      const [c1, c2] = kids;
+      const pa = p.get(c1)!, pb = p.get(c2)!;
+      let lambda = 0; const merged = new Array<number>(K).fill(0);
+      for (let k = 0; k < K; k++) { const m = invNe[k] * pa[k] * pb[k]; merged[k] = m; lambda += m; }
+      if (!(lambda > 0)) return -Infinity;     // the two lineages share no deme support
+      logD += Math.log(lambda);
+      for (let k = 0; k < K; k++) merged[k] /= lambda;
+      extant.delete(c1); extant.delete(c2);
+      p.set(ev.node, merged); extant.add(ev.node);
+    }
+    prevAge = ev.age;
   }
   return logD;
 }
