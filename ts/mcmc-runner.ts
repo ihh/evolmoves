@@ -109,6 +109,41 @@ export interface OrientedCandidate {
     n: Node;
 }
 
+/** Trajectory-logging sink (EvolPlans 0D neural-proposal groundwork).  When present
+ *  on a `sample` call, the likelihood-weighted proposal FILLS it from the SAME
+ *  candidate array + logits it already computes (NO extra rng draw — the chosen index
+ *  is the one the single `pickProportionalLog` draw returned, so resume bit-replay is
+ *  untouched).  Absent (every existing dispatch) ⇒ no fill, zero cost.  The uniform /
+ *  distance / nn policies never fill it (they have no per-candidate logits worth logging).
+ *  Consumed by {@link ReattachTrace}. */
+export interface AttachmentSelectionSink {
+    /** The forward candidate array, in enumeration order. */
+    cands: OrientedCandidate[];
+    /** Per-candidate selection logit `β·s + Σ f_θ` (index-aligned with `cands`). */
+    logWs: Real[];
+    /** The index of the sampled candidate in `cands` (the `pickProportionalLog` result). */
+    chosenIdx: number;
+}
+
+/** The per-proposal trajectory record surfaced (only under `logTrajectory`) on
+ *  {@link MoveOutcome.reattachTrace}, and read by the trajectory logger's widened
+ *  `onProposal` callback.  Carries the FORWARD attachment selection: the candidate
+ *  set + logits + chosen index, enough to re-derive `selectionLogQ` offline and
+ *  reconstruct the `∇log π_θ` inputs for the neural proposal's reward join.  Only the
+ *  likelihood-weighted policy populates it (uniform/distance/nn leave it undefined). */
+export interface ReattachTrace {
+    /** The internal node pruned from (`j`). */
+    j: Node;
+    /** The pruned subtree root (`x`). */
+    x: Node;
+    /** Forward candidate branches, in enumeration order. */
+    candBranches: BranchKey[];
+    /** Per-candidate forward selection logit (index-aligned with `candBranches`). */
+    logWs: Real[];
+    /** Index (into `candBranches`) of the candidate that was selected. */
+    chosenIdx: number;
+}
+
 /** `j`'s neighbours in `tree`, in tree-iteration order (the order `x` is drawn
  *  from, so it must be stable for resume bit-replay). */
 export function neighboursOf(j: Node, tree: Tree): Node[] {
@@ -202,8 +237,11 @@ export function proposeAttachmentPoint(
  */
 export interface AttachmentProposal {
     /** Sample an attachment `(j,x,i,k,l,n,targetBranch)` from `history`; `nniOnly`
-     *  restricts the target set to the NNI special case. */
-    sample(rng: RandomNumberGenerator, history: History, nniOnly: boolean):
+     *  restricts the target set to the NNI special case.  `sink` (0D trajectory
+     *  logging): when supplied, the likelihood-weighted policy fills it in-place from
+     *  the candidate array + logits it ALREADY computes (no extra rng draw); other
+     *  policies ignore it.  Omitted ⇒ no fill (bit-identical). */
+    sample(rng: RandomNumberGenerator, history: History, nniOnly: boolean, sink?: AttachmentSelectionSink):
         (AttachmentPoint | null) | Promise<AttachmentPoint | null>;
     /** The attachment-selection Hastings contribution
      *  `log q(reverse | h') − log q(forward | h)` for the move that grafted
@@ -296,8 +334,19 @@ export const nnAttachmentProposal: AttachmentProposal = {
     },
 };
 
-/** Graph distance (edge count) from `source` to every node, by BFS over `tree`. */
-function bfsNodeDepths(tree: Tree, source: Node): Map<Node, number> {
+/** The arbitrary-but-deterministic Mode-1 root: the max node id (matches
+ *  `diagnostics.historySplits`).  Used only to populate the scorer context's `root`
+ *  field; leaf classification is degree-based elsewhere, so this choice is cosmetic. */
+function rootOfHistory(h: History): Node {
+    let r = -Infinity;
+    for (const v of GetTreeNodes(h.tree)) if (v > r) r = v;
+    return r;
+}
+
+/** Graph distance (edge count) from `source` to every node, by BFS over `tree`.
+ *  Exported so the neural-proposal featurizer (`ts/nn-features.ts`) can reuse the
+ *  identical canonical graph-distance the reach-d attachment policy uses. */
+export function bfsNodeDepths(tree: Tree, source: Node): Map<Node, number> {
     const depth = new Map<Node, number>([[source, 0]]);
     const queue: Node[] = [source];
     let head = 0;
@@ -478,6 +527,19 @@ export async function scoreCarriedEdge(
     params: TKF92Params, beta: number, base: History,
     jj: Node, xx: Node, ci: Node, cl: Node, cn: Node, targetBranch: BranchKey,
 ): Promise<Real> {
+    const s = await scoreCarriedEdgeSub(params, base, jj, xx, ci, cl, cn, targetBranch);
+    return Number.isFinite(s) ? beta * s : -Infinity;
+}
+
+/** β-LESS carried-homology substitution score `s(l,n)` — the raw `logSub` that
+ *  {@link scoreCarriedEdge} multiplies by β.  Factored out so the likelihood-weighted
+ *  proposal's fallback path can feed the β-LESS `sSubst` into an additive-residual
+ *  scorer's context (matching the batch path's β-less `scorer.scoreEdge`), keeping the
+ *  residual injection symmetric across the two `scoreAll` code paths. */
+export async function scoreCarriedEdgeSub(
+    params: TKF92Params, base: History,
+    jj: Node, xx: Node, ci: Node, cl: Node, cn: Node, targetBranch: BranchKey,
+): Promise<Real> {
     const lLn = base.branchLength.get(targetBranch);
     const lJx = base.branchLength.get(makeBranchKey(jj, xx));
     if (lLn === undefined || lJx === undefined) return -Infinity;
@@ -485,7 +547,7 @@ export async function scoreCarriedEdge(
     // not contain one): m at the geometric midpoint of (cl,cn), x's matches carried
     // through the nearer endpoint (\secref{attachpolicy}).
     const logSub = await pruneGraftCarriedLogSub(ci, jj, xx, cl, cn, base, 0.5 * lLn, lJx, params);
-    return Number.isFinite(logSub) ? beta * logSub : -Infinity;
+    return Number.isFinite(logSub) ? logSub : -Infinity;
 }
 /** Cumulative ∝exp(logW) pick (consumes exactly one rng draw); −1 if the total weight
  *  is non-finite (no scorable candidate). */
@@ -505,11 +567,41 @@ export function selectionLogQ(logW: Real[], idx: number): Real {
 
 export function likelihoodWeightedAttachmentProposal(
     params: TKF92Params, beta: number,
+    /** Extension I (`\secref{pluggableattach}`): term-supplied additive residuals `f_θ`.
+     *  Each is added to EVERY candidate's selection logit INSIDE `scoreAll`, so it enters
+     *  the forward `sample` normaliser AND the reverse `logHRContribution` normaliser
+     *  identically — a deterministic residual affects mixing, not correctness.  Absent /
+     *  empty ⇒ `withResidual` adds 0 ⇒ the proposal is bit-identical (the residual list is
+     *  collected only from terms declaring `attachmentPolicy.candidateScorer`, i.e. none in
+     *  production today).  The residual rides ONLY here, on the `β·logSub` base; it is inert
+     *  under the default `attach:'uniform'` policy (that policy's Hastings ratio is 0). */
+    candidateScorers: ((ctx: AttachScorerCtx) => Real)[] = [],
 ): AttachmentProposal {
     // Deterministic per-candidate carried-homology score s(l,n) = β · logLHPrime of
     // the \prunegraft (no-realign) regraft of x onto (l,n) in `base`.
     // The bali-phy edge score (carried-homology substitution likelihood): delegated to
     // the shared `scoreCarriedEdge` so the Mode-2 dated slide reuses the identical scorer.
+
+    /** Assemble a candidate's selection logit from its β-LESS substitution score `s`:
+     *  `β·s + Σ_scorers f_θ(ctx)`.  Called IDENTICALLY on the batch and fallback code
+     *  paths (landmine 1: both paths must inject the residual, with β-less `sSubst` in the
+     *  ctx on both) so a non-degree-3 endpoint that flips forward onto the batch path and
+     *  reverse onto the fallback cannot introduce an fwd/rev asymmetry.  Empty scorer list
+     *  ⇒ returns `β·s` exactly ⇒ bit-identical. */
+    const withResidual = (
+        s: Real, base: History, jj: Node, xx: Node, c: OrientedCandidate,
+    ): Real => {
+        const bs = Number.isFinite(s) ? beta * s : -Infinity;
+        if (candidateScorers.length === 0 || !Number.isFinite(bs)) return bs;
+        const ctx: AttachScorerCtx = {
+            contracted: base.tree, root: rootOfHistory(base), j: jj, x: xx,
+            edge: { l: c.l, n: c.n }, sSubst: s, history: base,
+        };
+        let acc = bs;
+        for (const f of candidateScorers) acc += f(ctx);
+        return Number.isFinite(acc) ? acc : -Infinity;
+    };
+
     const scoreAll = async (base: History, jj: Node, xx: Node, cands: OrientedCandidate[]): Promise<Real[]> => {
         // Optimized batch path (#127): build the carried-CLV scorer once and amortise the
         // Felsenstein DP across all candidates (up-down directional CLV over the contracted
@@ -517,17 +609,18 @@ export function likelihoodWeightedAttachmentProposal(
         // to the per-edge scorer if the batch build fails structurally (e.g. j not degree-3).
         try {
             const scorer = makeCarriedCLVScorer(base, jj, xx, params);
-            return cands.map(c => {
-                const s = scorer.scoreEdge(c.l, c.n);
-                return Number.isFinite(s) ? beta * s : -Infinity;
-            });
+            return cands.map(c => withResidual(scorer.scoreEdge(c.l, c.n), base, jj, xx, c));
         } catch {
-            return Promise.all(cands.map(c => scoreCarriedEdge(params, beta, base, jj, xx, c.i, c.l, c.n, c.targetBranch)));
+            // Fallback: `scoreCarriedEdgeSub` returns the β-LESS logSub (same quantity the
+            // batch path's `scorer.scoreEdge` returns), so the residual sees a β-less ctx on
+            // BOTH paths and `withResidual` applies β + residual uniformly.
+            return Promise.all(cands.map(async c =>
+                withResidual(await scoreCarriedEdgeSub(params, base, jj, xx, c.i, c.l, c.n, c.targetBranch), base, jj, xx, c)));
         }
     };
 
     return {
-        async sample(rng, history, nniOnly) {
+        async sample(rng, history, nniOnly, sink) {
             const internalNodes: Node[] = [];
             for (const v of GetTreeNodes(history.tree)) if (degree(v, history.tree) >= 3) internalNodes.push(v);
             if (internalNodes.length < 1) return null;
@@ -542,6 +635,10 @@ export function likelihoodWeightedAttachmentProposal(
             // the uniform/distance policies and resume bit-replay is unchanged).
             const idx = pickProportionalLog(rng, ls);
             if (idx < 0) return null;   // no scorable candidate
+            // 0D trajectory logging: fill the sink from the SAME (cands, ls, idx) — no
+            // extra rng draw, so the fill is bit-neutral to the chain (the draw above is
+            // the only consumer).  Absent sink ⇒ skipped.
+            if (sink !== undefined) { sink.cands = cands; sink.logWs = ls; sink.chosenIdx = idx; }
             const c = cands[idx];
             return { j, x, i: c.i, k: c.k, l: c.l, n: c.n, targetBranch: c.targetBranch };
         },
@@ -598,7 +695,7 @@ import {
     validateCanonicalSlotOwnership, checkAllTermsValidHistory,
     collectLikelihoodFactorOverrides, validateLikelihoodOverrideOwnership, validateTreePriorOwnership,
     collectMoveWeightOverrides, validateMoveWeightOverrideOwnership,
-    validateTermOpModeCompatibility, AttachFilterCtx,
+    validateTermOpModeCompatibility, AttachFilterCtx, AttachScorerCtx,
 } from './priors';
 import { NoTracebackPathError } from './smide';
 import { getForwardMemoryBudget, setForwardMemoryBudget } from './wasm/smide-wasm';
@@ -915,6 +1012,13 @@ export interface MCMCConfig {
      *  (default 1, = bali-phy-like) is the inverse-temperature. */
     reattachAttach?: 'uniform' | 'likelihood';
     reattachAttachBeta?: number;
+    /** EvolPlans 0D (neural-proposal groundwork): when true, reattach moves capture
+     *  their forward attachment-selection trajectory (candidates + logits + chosen
+     *  index) into {@link MoveOutcome.reattachTrace}, surfaced via `onProposal` for the
+     *  trajectory logger.  Only the likelihood-weighted policy populates it; the sink is
+     *  filled from already-computed logits (no extra rng).  Default (undefined/false) ⇒
+     *  no trace, bit-identical.  (The CLI wires this from `--nn-log-trajectories`.) */
+    logTrajectory?: boolean;
     /** #71 — auto-adjusting kernel (move-mix) weights.  When true, the
      *  built-in move weights are periodically re-tuned toward the moves
      *  that produce the largest expected squared jump in log-target
@@ -1109,6 +1213,12 @@ export interface MCMCConfig {
          *  `result.logHRs`, which is COMPACTED (pushed only when defined) and so
          *  misaligns by iteration. */
         logHR?: number,
+        /** EvolPlans 0D: the reattach move's forward attachment-selection trajectory
+         *  (candidates + logits + chosen index), when captured under `config.logTrajectory`.
+         *  `undefined` for non-reattach moves, for the uniform/distance/nn/dated policies,
+         *  and whenever the flag is off (the common case) — so widening this callback is
+         *  bit-neutral for every existing consumer. */
+        reattachTrace?: ReattachTrace,
     ) => void;
     /** Per-iteration callback called BEFORE the move kernel runs (sync-API
      *  parity).  Receives the iter index, the chosen move type, and the current
@@ -1389,6 +1499,13 @@ type MoveOutcome = {
      *  registered term's `onHistoryProposed` hook returned a patch.  The
      *  runner assigns this to `currentExtra` if and only if `accepted=true`. */
     proposedExtra?: Map<string, StateSlot>;
+    /** EvolPlans 0D (neural-proposal groundwork): the forward attachment-selection
+     *  trajectory (candidates + logits + chosen index) of a reattach move.  Populated
+     *  ONLY when `ReattachOpts.logTrajectory` is set AND the likelihood-weighted policy
+     *  ran (uniform/distance/nn/dated leave it undefined).  Surfaced through the widened
+     *  `onProposal` callback; the trajectory logger writes it to JSONL.  Absent ⇒ zero
+     *  cost, bit-identical. */
+    reattachTrace?: ReattachTrace;
 };
 
 /** #145B: build the per-chain {@link TargetConfig} from the prior terms' F5.5
@@ -1980,6 +2097,12 @@ export interface ReattachOpts {
                *  selection-Hastings then uses the importance ratio over the time-valid sets,
                *  which reduces to the uniform |fwdSet|/|revSet| count ratio at beta→0. */
               attachLikelihood?: { beta: number } };
+    /** EvolPlans 0D: when set, capture the FORWARD attachment-selection trajectory
+     *  (candidates + logits + chosen index) into {@link MoveOutcome.reattachTrace} for
+     *  the neural-proposal trajectory logger.  Only the likelihood-weighted (Mode-1)
+     *  policy populates it — via a SINK filled from the already-computed logits, no extra
+     *  rng.  Unset (every existing dispatch) ⇒ no sink, no trace, bit-identical. */
+    logTrajectory?: boolean;
 }
 
 /** `reattachMTM` — the unified single-target × K-try reattachment MTM
@@ -2051,20 +2174,41 @@ export async function reattachMTM(
     // `logHRContribution` below.  (NNI is deferred to the degree-2 suppression
     // refactor, where it becomes the plain symmetric edge-first move.)
     const nniOnly = false;
+    // F5.5 Extension I (\secref{pluggableattach}): term-supplied regraft candidate FILTERS
+    // (predicate) + additive SCORERS (residual f_θ).  Both collected from the terms exactly
+    // like the filters; empty on every production term ⇒ bit-identical.
+    const candidateFilters: ((ctx: AttachFilterCtx) => boolean)[] =
+        (terms ?? []).flatMap(t => t.attachmentPolicy?.candidateFilter ? [t.attachmentPolicy.candidateFilter] : []);
+    const candidateScorers: ((ctx: AttachScorerCtx) => Real)[] =
+        (terms ?? []).flatMap(t => t.attachmentPolicy?.candidateScorer ? [t.attachmentPolicy.candidateScorer] : []);
+
     const attachmentProposal: AttachmentProposal =
         opts.attach === 'uniform' ? uniformAttachmentProposal
         : opts.attach === 'nn' ? nnAttachmentProposal
         : (opts.attach as LikelihoodWeightConfig).kind === 'likelihood'
-            ? likelihoodWeightedAttachmentProposal(params, (opts.attach as LikelihoodWeightConfig).beta)
+            ? likelihoodWeightedAttachmentProposal(params, (opts.attach as LikelihoodWeightConfig).beta, candidateScorers)
         : distanceWeightedAttachmentProposal(opts.attach as DistanceWeightConfig);
 
-    // F5.5 Extension I (\secref{pluggableattach}): term-supplied regraft candidate FILTERS.
-    // Applied IDENTICALLY to the forward and reverse candidate sets below ⇒ detailed balance
-    // is preserved by the support-restriction lemma (the monophyly constraint's seam).  Empty
-    // on every term ⇒ the sets are unchanged (bit-identical).  Currently wired for the Mode-2
-    // (dated) path; Mode-1 restriction is a later increment.
-    const candidateFilters: ((ctx: AttachFilterCtx) => boolean)[] =
-        (terms ?? []).flatMap(t => t.attachmentPolicy?.candidateFilter ? [t.attachmentPolicy.candidateFilter] : []);
+    // Mode-2 (dated) likelihood-guided edge score `β·s + Σ f_θ`, mirroring the Mode-1
+    // `withResidual`: the additive residual is injected IDENTICALLY on the dated forward
+    // (fwdSet scoring) AND reverse (revSet scoring) enumeration, so it enters the
+    // importance-selection ratio's forward and reverse normalisers symmetrically.  Empty
+    // scorer list ⇒ returns exactly `scoreCarriedEdge` (β·s) ⇒ bit-identical.  `sSubst`
+    // in the ctx is β-LESS (matches the Mode-1 ctx), from `scoreCarriedEdgeSub`.
+    const scoreDatedEdge = async (
+        base: History, beta: number, jj: Node, xx: Node, ci: Node, cl: Node, cn: Node, targetBranch: BranchKey,
+    ): Promise<Real> => {
+        const s = await scoreCarriedEdgeSub(params, base, jj, xx, ci, cl, cn, targetBranch);
+        const bs = Number.isFinite(s) ? beta * s : -Infinity;
+        if (candidateScorers.length === 0 || !Number.isFinite(bs)) return bs;
+        const ctx: AttachScorerCtx = {
+            contracted: base.tree, root: rootOfHistory(base), j: jj, x: xx,
+            edge: { l: cl, n: cn }, sSubst: s, history: base,
+        };
+        let acc = bs;
+        for (const f of candidateScorers) acc += f(ctx);
+        return Number.isFinite(acc) ? acc : -Infinity;
+    };
 
     // Select (i,j,x,k,l,n) + the forward target.  Mode-1: the attachment policy.
     // Mode-2 (dated): prune an internal non-root degree-3 node and pick ONE time-valid
@@ -2079,6 +2223,7 @@ export async function reattachMTM(
         xLeaves?: Set<Node> | null;
     } | null = null;
     let att: AttachmentPoint | null = null;   // Mode-1 attachment point (null for dated)
+    let selectionSink: AttachmentSelectionSink | undefined;  // 0D trajectory sink (logTrajectory only)
     if (opts.dated) {
         const nodeTimes = nodeTimesFromState(currentExtra);
         const clockRates = clockRatesFromState(currentExtra);
@@ -2126,7 +2271,7 @@ export async function reattachMTM(
         const likBeta = opts.dated.attachLikelihood?.beta;
         let eSel: TimeValidEdge; let fwdScores: Real[] | undefined; let fwdChosenIdx: number | undefined;
         if (likBeta !== undefined) {
-            fwdScores = await Promise.all(fwdSet.map(e => scoreCarriedEdge(params, likBeta, history, j, x, i, e.parent, e.child, e.edge)));
+            fwdScores = await Promise.all(fwdSet.map(e => scoreDatedEdge(history, likBeta, j, x, i, e.parent, e.child, e.edge)));
             fwdChosenIdx = pickProportionalLog(rng, fwdScores);
             if (fwdChosenIdx < 0) return { h_prime: history, accepted: false };  // no scorable edge
             eSel = fwdSet[fwdChosenIdx];
@@ -2136,7 +2281,12 @@ export async function reattachMTM(
         l = eSel.parent; n = eSel.child;
         datedCtx = { nodeTimes, clockRates, root, M: opts.dated.ucln.logMean, S: opts.dated.ucln.logSd, fwdSet, likBeta, fwdScores, fwdChosenIdx, xLeaves };
     } else {
-        att = await attachmentProposal.sample(rng, history, nniOnly);
+        // 0D trajectory sink: allocated ONLY under logTrajectory (else undefined ⇒ the
+        // proposal skips the fill, bit-identical).  Filled in-place from the proposal's
+        // already-computed logits (no extra rng).
+        selectionSink = opts.logTrajectory
+            ? { cands: [], logWs: [], chosenIdx: -1 } : undefined;
+        att = await attachmentProposal.sample(rng, history, nniOnly, selectionSink);
         if (att === null) return { h_prime: history, accepted: false };
         ({ i, j, x, k, l, n } = att);
     }
@@ -2344,7 +2494,7 @@ export async function reattachMTM(
             // Likelihood-guided: importance-selection ratio over the time-valid sets,
             // log q(rev) − log q(fwd).  Reverse-prune x at m=j in H' onto each revSet edge,
             // scored with the SAME carried-homology scorer; the reverse target is (i,k).
-            const revScores = await Promise.all(revSet.map(e => scoreCarriedEdge(params, datedCtx!.likBeta!, hPrime, j, x, orientedR.i, e.parent, e.child, e.edge)));
+            const revScores = await Promise.all(revSet.map(e => scoreDatedEdge(hPrime, datedCtx!.likBeta!, j, x, orientedR.i, e.parent, e.child, e.edge)));
             const ikRevIdx = revSet.findIndex(e => e.edge === ikKey);
             logAttach = selectionLogQ(revScores, ikRevIdx) - selectionLogQ(datedCtx!.fwdScores!, datedCtx!.fwdChosenIdx!);
         } else {
@@ -2383,15 +2533,23 @@ export async function reattachMTM(
     const hook = applyHistoryProposedHooks(terms, { history, extra: currentExtra }, hPrime, rng);
     const logA = logZF - logZR + logAttach + hook.logHR;
     if (Number.isNaN(logA)) throw new Error('reattachMTM produced NaN acceptance ratio.');
+    // 0D trajectory: assemble the forward selection record from the sink (only the Mode-1
+    // likelihood policy filled it; undefined ⇒ trace stays undefined ⇒ zero cost).
+    const reattachTrace: ReattachTrace | undefined =
+        (selectionSink && selectionSink.chosenIdx >= 0)
+            ? { j, x, candBranches: selectionSink.cands.map(c => c.targetBranch),
+                logWs: selectionSink.logWs, chosenIdx: selectionSink.chosenIdx }
+            : undefined;
     if (Math.log(rng()) < logA) {
         // proposedExtra: Mode-1 the branch-length slot; Mode-2 the selected candidate's
         // re-keyed nodeTimes/clockRates (lengths are derived from them downstream).
         return {
             h_prime: hPrime, accepted: true, proposed: hPrime, logHR: logA,
             proposedExtra: opts.dated ? star.extra! : withBranchLengthSlot(hook.extra, currentExtra, hPrime),
+            reattachTrace,
         };
     }
-    return { h_prime: history, accepted: false, proposed: hPrime, logHR: logA };
+    return { h_prime: history, accepted: false, proposed: hPrime, logHR: logA, reattachTrace };
 }
 
 
@@ -3097,14 +3255,14 @@ export async function runMCMC(
             // single-try (K=1) is its only structural difference from reattachMtm.
             outcome = await reattachMTM(
                 rng, current, iterParams, config.bandWidth, priorLogProb, proposalSeqCap,
-                { realign: true, K: 1, pendant: 'inherited', attach: cfgAttach }, currentExtra, terms,
+                { realign: true, K: 1, pendant: 'inherited', attach: cfgAttach, logTrajectory: config.logTrajectory }, currentExtra, terms,
             );
         } else if (moveType === 'pruneGraft') {
             // Stage 2: \pgmtm (non-realigning) through the unified engine.  Same
             // shared cfgAttach policy as SPRA (\secref{attachpolicy}).
             outcome = await reattachMTM(
                 rng, current, iterParams, config.bandWidth, priorLogProb, proposalSeqCap,
-                { realign: false, K: 1, pendant: 'inherited', attach: cfgAttach }, currentExtra, terms,
+                { realign: false, K: 1, pendant: 'inherited', attach: cfgAttach, logTrajectory: config.logTrajectory }, currentExtra, terms,
             );
         } else if (moveType === 'sliceBranch') {
             // \slicebranch — Gibbs slice-sample one branch length (\secref{slicesample}).
@@ -3139,7 +3297,7 @@ export async function runMCMC(
                 rng, current, iterParams, config.bandWidth, priorLogProb, proposalSeqCap,
                 {
                     realign: config.reattachRealign ?? true, K: pendantTries, pendant: { rate: pendantRate },
-                    attach: cfgAttach,
+                    attach: cfgAttach, logTrajectory: config.logTrajectory,
                 },
                 currentExtra, terms,
             );
@@ -3423,7 +3581,7 @@ export async function runMCMC(
         if (essStop) break;
 
         if (config.onProposal) {
-            config.onProposal(h_pre, outcome.proposed, iter, moveType, outcome.accepted, outcome.breakdown, rngCallCountBefore, outcome.logHR);
+            config.onProposal(h_pre, outcome.proposed, iter, moveType, outcome.accepted, outcome.breakdown, rngCallCountBefore, outcome.logHR, outcome.reattachTrace);
         }
         if (config.onSample) {
             config.onSample(current, iter, moveType, outcome.accepted);

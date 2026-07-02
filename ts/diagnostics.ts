@@ -831,11 +831,15 @@ export function distinctAlignmentCount(samples: History[]): number {
  *  Each ESS is `+Infinity` when its quantity is FROZEN in the window (≤1 distinct
  *  signature — a strong-mode topology OR a static/ungapped alignment), so the
  *  caller's `1/ESS` bottleneck weight is 0 there (don't chase an immovable mode). */
-export function windowedStructureESS(
-    win: History[],
-    opts?: { maxLag?: number; cap?: number },
-): { alignESS: number; topoESS: number } {
-    if (win.length < 8) return { alignESS: Infinity, topoESS: Infinity };
+/** Per-history STRUCTURE signatures for a window: the topology bipartition set (the
+ *  {@link historySplits} split strings) and the alignment aligned-pair set (per-leaf-pair
+ *  `"a,b:posA,posB"` keys, whose Jaccard symmetric difference equals
+ *  {@link alignmentDistance}).  Extracted from {@link windowedStructureESS} so the neural
+ *  reward path ({@link import('./nn-reward')}) reuses the IDENTICAL signature construction;
+ *  the ESS path's outputs are bit-preserved (pinned by a golden windowedStructureESS test).
+ *  Note this covers 2 of the reward's 3 components — the branch-length term is NOT a set
+ *  signature and is computed separately in nn-reward.ts (`branchLengthDistance`). */
+export function buildStructureSignatures(win: History[]): { topoSig: Set<string>[]; alnSig: Set<string>[] } {
     const topoSig: Set<string>[] = win.map(historySplits);
     const alnSig: Set<string>[] = win.map((h) => {
         const msa = BuildMSA(h);
@@ -847,6 +851,15 @@ export function windowedStructureESS(
                     s.add(`${leaves[i]},${leaves[j]}:${p}`);
         return s;
     });
+    return { topoSig, alnSig };
+}
+
+export function windowedStructureESS(
+    win: History[],
+    opts?: { maxLag?: number; cap?: number },
+): { alignESS: number; topoESS: number } {
+    if (win.length < 8) return { alignESS: Infinity, topoESS: Infinity };
+    const { topoSig, alnSig } = buildStructureSignatures(win);
     const distinct = (sigs: Set<string>[]) => {
         const keys = new Set<string>();
         for (const s of sigs) keys.add(Array.from(s).sort().join(';'));

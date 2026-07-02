@@ -484,6 +484,48 @@ export interface AttachFilterCtx {
     history: History;
 }
 
+/**
+ * F5.5 Extension I (`\secref{pluggableattach}`): context for an attachment-candidate
+ * SCORER — a per-candidate *additive residual* `f_θ` the likelihood-weighted regraft
+ * kernel adds to that candidate's selection logit.  Mirrors {@link AttachFilterCtx}
+ * (same prune geometry) but is READ IDENTICALLY by the forward AND reverse candidate
+ * enumeration inside `scoreAll`, so any deterministic residual leaves detailed balance
+ * intact (the "arbitrary weights affect mixing, not correctness" firewall — the residual
+ * enters the Hastings ratio's forward and reverse normalisers symmetrically).
+ *
+ * The residual is INERT under the default `attach:'uniform'` policy (uniform's ratio is
+ * unconditionally 0); it only rides in the `'likelihood'` policy, on top of the bali-phy
+ * `β·logSub` base score.  A neural-proposal residual (the `f_θ` of the NN-MCMC plan) is a
+ * consumer of this seam: `candidateScorer(ctx) = f_θ(features(ctx))`.
+ *
+ * CORRECTNESS OBLIGATION: `candidateScorer` must be a deterministic function of the
+ * CANONICAL history — invariant under child-order permutation and leaf relabelling — so
+ * the forward `q(c|H)` and the reverse `q(c'|H')` featurise the corresponding candidate
+ * identically.  A non-canonical scorer silently breaks the MH ratio (the featurizer
+ * invariance test is the sole correctness gate; flux DB is blind to selection-weight bugs).
+ */
+export interface AttachScorerCtx {
+    /** The CONTRACTED tree (pruned subtree + attachment node removed) = T′. */
+    contracted: Tree;
+    /** The tree root (the DATED root in Mode 2; the kernel supplies the correct one). */
+    root: Node;
+    /** The internal node the subtree is pruned from (`j` in the kernel). */
+    j: Node;
+    /** The pruned subtree root (grafted as a single super-leaf). */
+    x: Node;
+    /** The candidate attachment edge of `contracted`, oriented so `l` is the near,
+     *  `j`-reachable endpoint and `n` the far one. */
+    edge: { l: Node; n: Node };
+    /** The β-LESS carried-homology substitution score `s(l,n)` of this candidate (the
+     *  same quantity the likelihood policy multiplies by β).  `-Infinity` when the
+     *  candidate is unscorable.  Supplied so a residual can condition on the base score
+     *  without recomputing it. */
+    sSubst: Real;
+    /** The base history the candidate is scored against (the pre-move `H` on the forward
+     *  side, the proposed `H'` on the reverse side). */
+    history: History;
+}
+
 export interface LogTargetTerm {
     /** Stable identifier; used in logs, trace columns, error messages. */
     name: string;
@@ -518,14 +560,25 @@ export interface LogTargetTerm {
     logProbDecomposed?(state: ChainState): LogProbDecomposition;
 
     /** F5.5 framework extension I (pluggable attachment-candidate policy,
-     *  `\secref{pluggableattach}`): a term may restrict the regraft kernel's candidate set.
-     *  v1: `candidateFilter`, a per-candidate feasibility predicate the kernel applies
-     *  IDENTICALLY to the forward and reverse sets, so detailed balance is preserved by the
-     *  support-restriction lemma (the monophyly constraint's seam).  Absent on every term ⇒
-     *  the regraft moves are bit-identical.  (A learned candidate scorer — the neural-proposal
-     *  residual `f_θ` of `nn-mcmc-proposal-plan.md` — is a later addition to this hook.) */
+     *  `\secref{pluggableattach}`): a term may shape the regraft kernel's candidate set.
+     *
+     *  - `candidateFilter`: a per-candidate feasibility predicate the kernel applies
+     *    IDENTICALLY to the forward and reverse sets, so detailed balance is preserved by
+     *    the support-restriction lemma (the monophyly constraint's seam).
+     *  - `candidateScorer`: a per-candidate *additive residual* `f_θ` added to that
+     *    candidate's likelihood-weighted selection logit — the neural-proposal residual of
+     *    the NN-MCMC plan.  Added IDENTICALLY inside the single `scoreAll` enumeration used
+     *    for the forward `sample` AND the reverse `logHRContribution`, so any deterministic
+     *    residual affects mixing, not correctness (the "arbitrary weights" firewall).  It is
+     *    INERT under the default `attach:'uniform'` policy (uniform's Hastings ratio is 0);
+     *    it rides only in the `'likelihood'` policy, on top of the `β·logSub` base score.
+     *    Its correctness rests on being a deterministic function of the CANONICAL history
+     *    (invariant under child-order permutation + leaf relabel — see {@link AttachScorerCtx}).
+     *
+     *  Absent on every term ⇒ the regraft moves are bit-identical. */
     attachmentPolicy?: {
         candidateFilter?: (ctx: AttachFilterCtx) => boolean;
+        candidateScorer?: (ctx: AttachScorerCtx) => Real;
     };
 
     /** Operators on this term's slots, or joint with `history`.  Empty

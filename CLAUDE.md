@@ -552,6 +552,17 @@ See `doc/plugin-author-guide.md` for the one-page reference.  Briefly:
   Reconciled with the existing NN-MCMC plan: the neural regraft residual `f_θ` is a later
   `candidateScorer` on this SAME seam (NOT a general async term-Proposal). Wired for Mode-2;
   Mode-1 filter is a later increment.
+- **0D neural-proposal-kernel groundwork — SHIPPED (2026-07-02, always-off).** The candidateScorer
+  seam is now realised: `priors.ts` `AttachScorerCtx` + `attachmentPolicy.candidateScorer?:(ctx)=>Real`;
+  `mcmc-runner.ts` `likelihoodWeightedAttachmentProposal(params,beta,candidateScorers=[])` folds the
+  residual `f_θ` into BOTH scoreAll paths via `withResidual` (zero scorers ⇒ **bit-identical**, pinned by
+  `candidate-scorer-bit-identical.test.ts`), + `scoreCarriedEdgeSub`, `MoveOutcome.reattachTrace?`,
+  `MCMCConfig.logTrajectory?`. Featurizer `nn-features.ts` (FEATURE_SCHEMA_VERSION=1, 6 frozen scalars,
+  invariance-tested — invariance is correctness-adjacent for a learned proposal), windowed-MSD reward
+  `nn-reward.ts`, JSONL trajectory logger + replay harness (`experiments/nn-{trajectory-logger,replay}.ts`).
+  ALWAYS-OFF (no CLI flag, no term supplies a scorer yet); the DB-safety rests on the Extension-I
+  firewall lemma (arbitrary candidate weights affect mixing not invariance). LaTeX amendment for the
+  candidateScorer contract is a named deferral. See [[carried-clv-scorer]] / the NN-MCMC plan.
 - **Monophyly** (`ts/timetree/monophyly.ts`): `tree.ts` `mrca`/`isMonophyletic` (fixed a latent
   `Leaves(n,T,root)` = all-leaves bug); `monophylyConstraintTerm` enforces via the
   `candidateFilter` (primary, "at proposal construction") + a correct-root `logProb` indicator
