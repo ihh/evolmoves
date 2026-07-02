@@ -62,7 +62,9 @@ the multiple alignment under the TKF92 indel model, and additionally supports:
   pathogen genomes), the birth-death skyline (`--bdsky`, the genomic-epidemiology
   estimator of the effective reproduction number R_e(t) through time), and the birth-death
   SIR (`--bdsir`, a mechanistic epidemic giving R₀, susceptible population size and the
-  prevalence trajectory); node-age fossil calibrations (`--calibrate`) and monophyly constraints
+  prevalence trajectory), and the parametric growth coalescent (`--growth-coalescent-exp` /
+  `--growth-coalescent-logistic`, reading an exponential or logistic population growth rate off
+  dated genomes); node-age fossil calibrations (`--calibrate`) and monophyly constraints
   (`--constraint`, enforced at proposal construction); structured coalescent (MASCO, with
   serial tips) and discrete-trait phylogeography (Lemey CTMC) terms.
 - **Indel / alignment plugins** — MixFrag fragment-mixture indels (`--mixfrag`), MixDom

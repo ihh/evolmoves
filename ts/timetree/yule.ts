@@ -67,8 +67,10 @@ function lambdaLogPrior(lambda: Real, rate: Real): Real {
     return Math.log(rate) - rate * lambda;
 }
 
-/** Draw `Gamma(shape=k, rate=b)` for INTEGER k ≥ 1 as an Erlang (sum of k Exp(b)). */
-function drawErlang(k: number, b: Real, rng: RandomNumberGenerator): Real {
+/** Draw `Gamma(shape=k, rate=b)` for INTEGER k ≥ 1 as an Erlang (sum of k Exp(b)).
+ *  Exported so sibling conjugate-Gibbs terms (e.g. the growth coalescent's Ne0-Gibbs)
+ *  reuse the SAME draw stream rather than copy it (avoids RNG-stream drift). */
+export function drawErlang(k: number, b: Real, rng: RandomNumberGenerator): Real {
     let logprod = 0;
     for (let i = 0; i < k; i++) { let u = rng(); while (u <= 0) u = rng(); logprod += Math.log(u); }
     return -logprod / b;

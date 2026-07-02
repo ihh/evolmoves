@@ -160,8 +160,10 @@ function readScalar(state: ChainState, slot: string, fallback: Real): Real {
     return (s.value as Real[])[0];
 }
 
-/** Standard normal from two uniforms (Box–Muller). */
-function stdNormal(rng: RandomNumberGenerator): Real {
+/** Standard normal from two uniforms (Box–Muller).  Exported so sibling parameter-slide
+ *  terms (e.g. the growth coalescent's additive growth-rate slide and multiplicative N0/K
+ *  slides) reuse the SAME normal-draw stream rather than copy it (avoids RNG-stream drift). */
+export function stdNormal(rng: RandomNumberGenerator): Real {
     const u1 = Math.max(rng(), 1e-300), u2 = rng();
     return Math.sqrt(-2 * Math.log(u1)) * Math.cos(2 * Math.PI * u2);
 }

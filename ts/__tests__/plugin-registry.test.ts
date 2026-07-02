@@ -8,7 +8,7 @@ import { factorPluginRegistry, checkFactorExclusivity } from '../factor-registry
 
 describe('tree-prior registry (\\secref{bdsky} et al.)', () => {
     it('every descriptor is a well-formed exclusiveGroup:tree-prior PluginDescriptor', () => {
-        expect(treePriorRegistry.length).toBe(6);   // yule, birth-death, fbd, bdsky, bdsir, masco
+        expect(treePriorRegistry.length).toBe(8);   // yule, birth-death, fbd, bdsky, bdsir, growth-exp, growth-logistic, masco
         for (const d of treePriorRegistry) {
             expect(d.exclusiveGroup).toBe('tree-prior');
             expect(d.impliesTimeTree).toBe(true);
