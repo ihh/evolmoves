@@ -7,7 +7,7 @@
  * collapsed predicate must agree with the full-tree answer for every candidate edge.
  */
 import { makeBranchKey, BranchKey, Node, Tree, isMonophyletic, parseBranch, GetTreeNodes } from '../tree';
-import { graftKeepsClades, monophylyConstraintTerm, resolveClades } from '../timetree/monophyly';
+import { graftKeepsClades, monophylyConstraintTerm, resolveClades, firstNonConformingClade } from '../timetree/monophyly';
 
 // Original tree, rooted at 8:
 //   x-subtree: leaves 0,1 under x=5;  j=6 = parent(x, c=2);  i=7 = parent(j, d=3);
@@ -90,24 +90,28 @@ describe('monophylyConstraintTerm', () => {
     const nodeToName = new Map<number, string>([...nameToNode].map(([k, v]) => [v, k] as [number, string]));
     const history: any = { tree, nodeName: { nameToNode, nodeToName }, branchLength: new Map(), pairwise: undefined, seqs: new Map(), seqLen: new Map() };
 
+    const stateOf = (h: any) => ({ history: h, extra: new Map() });   // Mode-1 (max-id root)
+
     it('resolveClades maps taxon names to leaf nodes', () => {
         const r = resolveClades([{ name: 'ab', taxa: ['a', 'b'] }], history);
         expect(r[0]).toEqual(S(0, 1));
     });
-    it('isValidHistory true when the constrained clade is monophyletic', () => {
+    it('logProb = 0 when the constrained clade is monophyletic', () => {
         const term = monophylyConstraintTerm({ clades: [{ name: 'ab', taxa: ['a', 'b'] }] });
-        const v = term.isValidHistory!(history) as { ok: boolean };
-        expect(v.ok).toBe(true);
+        expect(term.logProb(stateOf(history) as any)).toBe(0);
     });
-    it('isValidHistory false when it is not a clade', () => {
+    it('logProb = −∞ when it is not a clade', () => {
         const term = monophylyConstraintTerm({ clades: [{ name: 'ce', taxa: ['c', 'e'] }] });
-        // {c,e} = {2,4}: in fullRegraft(8,7) leaf 2 and leaf 4 are not a clade (root 8 subtends both + others).
-        const v = term.isValidHistory!(history) as { ok: boolean; reason?: string };
-        expect(v.ok).toBe(false);
-        expect(v.reason).toMatch(/monophyly/);
+        // {c,e} = {2,4}: not a clade under the max-id root (their MRCA subtends more leaves).
+        expect(term.logProb(stateOf(history) as any)).toBe(-Infinity);
+    });
+    it('firstNonConformingClade reports the violated clade / null', () => {
+        const root = 9;  // max-id root of fullRegraft(8,7)
+        expect(firstNonConformingClade([{ name: 'ab', taxa: ['a', 'b'] }], history, root)).toBeNull();
+        expect(firstNonConformingClade([{ name: 'ce', taxa: ['c', 'e'] }], history, root)).toBe('ce');
     });
     it('resolveClades throws on an unknown taxon', () => {
         const term = monophylyConstraintTerm({ clades: [{ taxa: ['a', 'zzz'] }] });
-        expect(() => term.isValidHistory!(history)).toThrow(/not found/);
+        expect(() => term.logProb(stateOf(history) as any)).toThrow(/not found/);
     });
 });

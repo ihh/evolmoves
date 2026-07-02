@@ -20,8 +20,9 @@
  */
 import { Tree, Node, BranchKey, makeBranchKey, degree, GetTreeNodes, Descendants, isMonophyletic } from '../tree';
 import { History } from '../history';
-import { ChainState, StateSlot, LogTargetTerm } from '../priors';
-import { Real, RandomNumberGenerator } from '../mathutil';
+import { ChainState, StateSlot, LogTargetTerm, AttachFilterCtx } from '../priors';
+import { rootFromState } from '../tree-state';
+import { Real } from '../mathutil';
 
 /** A user-specified clade constraint: a set of taxon (leaf) NAMES required monophyletic. */
 export interface CladeConstraint {
@@ -108,12 +109,41 @@ export function prunedLeafSet(x: Node, anc: Node, tree: Tree): Set<Node> {
     return out;
 }
 
+/** The root used for a rooted monophyly test on a `ChainState`: the DATED root (Mode 2, from
+ *  `extra`) when present, else the deterministic max-id root (Mode 1). */
+function stateRoot(state: ChainState): Node {
+    const r = rootFromState(state.extra);
+    if (r !== undefined) return r;
+    let mx = -1; for (const nd of GetTreeNodes(state.history.tree)) if (nd > mx) mx = nd;
+    return mx;
+}
+
+/** Start-of-run conformity: the first constrained clade NOT monophyletic in `history` under
+ *  `root` (its name / index), or `null` if all conform.  A conforming initial tree also makes
+ *  the constraints mutually compatible (they coexist in it).  The CLI calls this with the
+ *  Mode-2 dated root before the chain starts. */
+export function firstNonConformingClade(clades: CladeConstraint[], history: History, root: Node): string | null {
+    const resolved = resolveClades(clades, history);
+    for (let i = 0; i < resolved.length; i++) {
+        if (!isMonophyletic(resolved[i], history.tree, root)) return clades[i].name ?? `#${i}`;
+    }
+    return null;
+}
+
 /**
- * A monophyly-constraint term (F3.3).  Density-free (`logProb → 0`); enforces the clades via
- * the `attachmentPolicy.candidateFilter` support restriction + the `isValidHistory` backstop.
- * Not a genealogy-prior owner.  `providesTimeCalibration` is left false (a bare monophyly
- * constraint does not fix the time scale; a node-age calibration on the same clade — a later
- * F3.3 increment — does).
+ * A monophyly-constraint term (F3.3, Extension I).  Enforces each required clade two ways:
+ *
+ *  - `attachmentPolicy.candidateFilter` — the {@link graftKeepsClades} support restriction
+ *    threaded into `reattachMTM`, dropping any regraft that breaks a clade (the mixing-optimal
+ *    "at proposal construction" enforcement, DB-preserving via the support-restriction lemma).
+ *  - `logProb` — a constraint INDICATOR in the target: 0 if every clade is monophyletic under
+ *    the CURRENT root (the dated root in Mode 2, read from `extra` — NOT the max-id root, which
+ *    can differ), −∞ otherwise.  A correct-root backstop for the initial state and any topology
+ *    path that bypasses the filter; with the filter the chain never leaves the constrained
+ *    space, so it only ever returns 0 during sampling.
+ *
+ * Not a genealogy-prior owner; `providesTimeCalibration` false (a bare constraint does not fix
+ * the time scale — a node-age calibration on the same clade, a later F3.3 increment, does).
  */
 export function monophylyConstraintTerm(opts: { clades: CladeConstraint[] }): LogTargetTerm {
     if (opts.clades.length === 0) throw new Error('monophylyConstraintTerm: no clades given');
@@ -121,38 +151,21 @@ export function monophylyConstraintTerm(opts: { clades: CladeConstraint[] }): Lo
     let resolved: Set<Node>[] | null = null;
     const resolveOn = (history: History): Set<Node>[] => (resolved ??= resolveClades(opts.clades, history));
 
-    const rootOf = (history: History): Node => {
-        // A monophyly predicate is rooted; use the deterministic max-id root (matching the
-        // rest of the kernel's Mode-1 rooting) unless a dated root is available in extra.
-        let mx = -1;
-        for (const nd of GetTreeNodes(history.tree)) if (nd > mx) mx = nd;
-        return mx;
-    };
-
     return {
         name: 'monophyly',
         stateSchema: [],
         requiredConstraints: {},
         operators: [],
-        sampleInitial: (_rng: RandomNumberGenerator): Map<string, StateSlot> => new Map<string, StateSlot>(),
-        logProb: (_state: ChainState): Real => 0,
-        isValidHistory: (history: History): { ok: boolean; reason?: string } => {
-            const clades = resolveOn(history);
-            const root = rootOf(history);
-            for (const c of clades) {
-                if (!isMonophyletic(c, history.tree, root)) {
-                    return { ok: false, reason: 'monophyly constraint violated' };
-                }
-            }
-            return { ok: true };
+        sampleInitial: (): Map<string, StateSlot> => new Map<string, StateSlot>(),
+        logProb: (state: ChainState): Real => {
+            const clades = resolveOn(state.history);
+            const root = stateRoot(state);
+            for (const c of clades) if (!isMonophyletic(c, state.history.tree, root)) return -Infinity;
+            return 0;
         },
-        // Support-restriction hook consumed by reattachMTM (Extension I): drop regraft
-        // candidates that would break a required clade.  See graftKeepsClades.
         attachmentPolicy: {
-            requiredClades: () => resolved ?? opts.clades.map(() => new Set<Node>()),
-            resolveClades: resolveOn,
-            graftKeepsClades,
-            prunedLeafSet,
+            candidateFilter: (ctx: AttachFilterCtx): boolean =>
+                graftKeepsClades(ctx.contracted, ctx.root, ctx.x, ctx.xLeaves, ctx.edge, resolveOn(ctx.history)),
         },
     } as LogTargetTerm;
 }

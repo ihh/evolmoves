@@ -462,6 +462,28 @@ export type LikelihoodFactorOverride = (
     extra: Map<string, StateSlot>,
 ) => Promise<Real>;
 
+/**
+ * F5.5 Extension I (`\secref{pluggableattach}`): context for an attachment-candidate FILTER
+ * — a per-candidate feasibility predicate the regraft kernel (`reattachMTM`) applies
+ * IDENTICALLY to the forward and reverse candidate sets, so the support restriction is
+ * detailed-balance-preserving (the support-restriction lemma).  The monophyly constraint's
+ * seam: drop any regraft edge that would break a required clade.
+ */
+export interface AttachFilterCtx {
+    /** The CONTRACTED tree (pruned subtree + attachment node removed). */
+    contracted: Tree;
+    /** The tree root — the DATED root in Mode 2 (the kernel supplies the correct one). */
+    root: Node;
+    /** The pruned subtree root (tested as a single grafted super-leaf). */
+    x: Node;
+    /** The leaves of the pruned subtree. */
+    xLeaves: Set<Node>;
+    /** The candidate attachment edge of `contracted`. */
+    edge: { parent: Node; child: Node };
+    /** The current history (name→node resolution; leaf ids are stable across the move). */
+    history: History;
+}
+
 export interface LogTargetTerm {
     /** Stable identifier; used in logs, trace columns, error messages. */
     name: string;
@@ -494,6 +516,17 @@ export interface LogTargetTerm {
      *  omit this method and the runner treats their contribution as a
      *  single scalar contribution at no tempering. */
     logProbDecomposed?(state: ChainState): LogProbDecomposition;
+
+    /** F5.5 framework extension I (pluggable attachment-candidate policy,
+     *  `\secref{pluggableattach}`): a term may restrict the regraft kernel's candidate set.
+     *  v1: `candidateFilter`, a per-candidate feasibility predicate the kernel applies
+     *  IDENTICALLY to the forward and reverse sets, so detailed balance is preserved by the
+     *  support-restriction lemma (the monophyly constraint's seam).  Absent on every term ⇒
+     *  the regraft moves are bit-identical.  (A learned candidate scorer — the neural-proposal
+     *  residual `f_θ` of `nn-mcmc-proposal-plan.md` — is a later addition to this hook.) */
+    attachmentPolicy?: {
+        candidateFilter?: (ctx: AttachFilterCtx) => boolean;
+    };
 
     /** Operators on this term's slots, or joint with `history`.  Empty
      *  when the term has no sampled state. */
