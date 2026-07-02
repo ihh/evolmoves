@@ -1,0 +1,11 @@
+# Expected EvolMoves conversion for b-exponential-growth-coalescent.xml
+#
+# Tree prior : Coalescent + ExponentialGrowth   -> --growth-coalescent-exp (implies --time-tree)
+# Substitution: GTR                             -> --gtr
+# Clock      : StrictClockModel                 -> --time-tree (Mode-2 baseline)
+# Dates      : dateTrait TraitSet               -> --dates dates.tsv (seqA=2015 ... seqD=2018)
+#
+# Target CLI:
+#   evolmoves mcmc -i input.sto -m model.json --growth-coalescent-exp --gtr --dates dates.tsv
+#
+# Flags asserted by the test: --growth-coalescent-exp, --gtr, --dates

@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<!-- (g) Heterochronous (serially-sampled) constant-population coalescent:
+     dated tips under the standard constant-Ne coalescent (tip-dating). -->
+<beast version="2.6" namespace="beast.core:beast.evolution.alignment:beast.evolution.tree.coalescent:beast.evolution.substitutionmodel:beast.evolution.sitemodel">
+  <data id="alignment" dataType="nucleotide">
+    <sequence taxon="s2001" value="ACGTACGTACGTACGT"/>
+    <sequence taxon="s2005" value="ACGTACGTACGAACGT"/>
+    <sequence taxon="s2009" value="ACGTACCTACGTACGT"/>
+    <sequence taxon="s2013" value="ACGTACGTACGTACGA"/>
+  </data>
+
+  <tree id="Tree" spec="beast.evolution.tree.Tree">
+    <trait id="dateTrait" spec="beast.evolution.tree.TraitSet" traitname="date-forward"
+           value="s2001=2001.0,s2005=2005.0,s2009=2009.0,s2013=2013.0">
+      <taxa id="TaxonSet" spec="TaxonSet" alignment="@alignment"/>
+    </trait>
+  </tree>
+
+  <run spec="MCMC" chainLength="1000000">
+    <distribution id="posterior" spec="util.CompoundDistribution">
+      <distribution id="CoalescentConstant" spec="Coalescent">
+        <populationModel id="ConstantPopulation" spec="ConstantPopulation">
+          <parameter name="popSize" value="10.0"/>
+        </populationModel>
+        <treeIntervals spec="TreeIntervals" tree="@Tree"/>
+      </distribution>
+
+      <distribution id="treeLikelihood" spec="TreeLikelihood" data="@alignment" tree="@Tree">
+        <siteModel id="SiteModel" spec="SiteModel">
+          <substModel id="hky" spec="HKY">
+            <parameter name="kappa" value="4.0"/>
+            <frequencies spec="Frequencies" data="@alignment"/>
+          </substModel>
+        </siteModel>
+        <branchRateModel id="StrictClock" spec="StrictClockModel">
+          <parameter name="clock.rate" value="0.005"/>
+        </branchRateModel>
+      </distribution>
+    </distribution>
+  </run>
+</beast>

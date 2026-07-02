@@ -1,0 +1,12 @@
+# Expected EvolMoves conversion for e-gtr-gamma-invariant.xml
+#
+# Tree prior : Coalescent + ConstantPopulation  -> --time-tree
+# Substitution: GTR                             -> --gtr
+# Site model : gammaCategoryCount="4"           -> --gamma 4
+#              proportionInvariant="0.1"        -> --invariable
+# Clock      : StrictClockModel                 -> --time-tree
+#
+# Target CLI:
+#   evolmoves mcmc -i input.sto -m model.json --time-tree --gtr --gamma 4 --invariable
+#
+# Flags asserted by the test: --gtr, --gamma (=4), --invariable

@@ -64,6 +64,19 @@ export interface ParsedBeastXML {
     /** Plain-Newick text from `<newick>` elements, in document order. */
     newickTrees: string[];
     models: BeastModelFragment[];
+    /** The parsed XML DOM root.  The converter (`beast-import.ts`) walks this
+     *  to inspect BEAST2 `spec=` attributes (tree priors, clock, site model)
+     *  that don't fit the flat taxa/alignment/model summary above.  Present
+     *  for every parse; `undefined` only if the input was empty. */
+    root?: BeastXmlNode;
+}
+
+/** A parsed XML element (the converter inspects `spec=` attributes on these). */
+export interface BeastXmlNode {
+    tag: string;
+    attrs: Map<string, string>;
+    text: string;
+    children: BeastXmlNode[];
 }
 
 function stripComments(s: string): string {
@@ -181,68 +194,125 @@ function parseModelFragment(node: XmlNode, kind: string): BeastModelFragment {
     return { kind, id: node.attrs.get('id') ?? kind, params };
 }
 
-/** Top-level BEAST XML reader. */
+/** The short attribute of a BEAST2 `spec=` value (its final dotted component,
+ *  lower-cased).  `beast.evolution.substitutionmodel.GTR` → `gtr`.  BEAST2
+ *  attaches the model class on `spec`, not the element tag, so most of the
+ *  converter's discrimination keys off this. */
+export function specLeaf(spec: string | undefined): string {
+    if (!spec) return '';
+    const parts = spec.split('.');
+    return (parts[parts.length - 1] ?? '').toLowerCase();
+}
+
+/** Split a BEAST2 `<trait ... value="A=x,B=y,...">` traitset value into a
+ *  taxon→value map.  Whitespace and a trailing comma are tolerated. */
+export function parseTraitSetValue(value: string): Map<string, string> {
+    const out = new Map<string, string>();
+    for (const raw of value.split(',')) {
+        const eq = raw.indexOf('=');
+        if (eq < 0) continue;
+        const name = raw.slice(0, eq).trim();
+        const v = raw.slice(eq + 1).trim();
+        if (name) out.set(name, v);
+    }
+    return out;
+}
+
+/** Top-level BEAST XML reader.  Handles BOTH the BEAST1 tutorial shape
+ *  (`<taxa>` / `<HKYModel>` / text-content `<sequence>`) AND the BEAST2 shape
+ *  (`<data>` / `<sequence taxon= value=>` / `<trait traitname="date">`).  The
+ *  raw DOM `root` is returned for the converter to inspect `spec=` attributes. */
 export function parseBeastXML(s: string): ParsedBeastXML {
     const cleaned = stripComments(s);
     const root = parseXml(cleaned);
-    // Taxa
+    // ---- Taxa (BEAST1 <taxa><taxon .../> with <date>/<attr> children) ----
     const taxaBlocks = findAll(root, t => t === 'taxa');
     const taxa: BeastTaxon[] = [];
-    const seenTaxa = new Set<string>();
+    const taxaById = new Map<string, BeastTaxon>();
+    const ensureTaxon = (id: string): BeastTaxon => {
+        let t = taxaById.get(id);
+        if (!t) { t = { id, attrs: new Map<string, string>() }; taxaById.set(id, t); taxa.push(t); }
+        return t;
+    };
     for (const b of taxaBlocks) {
         for (const child of b.children) {
             if (child.tag !== 'taxon') continue;
-            const id = child.attrs.get('id');
-            if (!id || seenTaxa.has(id)) continue;
-            seenTaxa.add(id);
-            let date: number | undefined;
-            const attrs = new Map<string, string>();
+            const id = child.attrs.get('id') ?? child.attrs.get('idref');
+            if (!id) continue;
+            const tx = ensureTaxon(id);
             for (const sub of child.children) {
                 if (sub.tag === 'date') {
                     const v = sub.attrs.get('value');
-                    if (v !== undefined) date = parseFloat(v);
+                    if (v !== undefined) tx.date = parseFloat(v);
                 } else if (sub.tag === 'attr') {
-                    // F1.6 — BEAST per-taxon annotation: <attr name="location" value="US"/>
+                    // BEAST1 per-taxon annotation: <attr name="location" value="US"/>
                     // (value may be an attribute or the element's text content).
                     const name = sub.attrs.get('name');
-                    if (name !== undefined) {
-                        const v = sub.attrs.get('value') ?? sub.text.trim();
-                        attrs.set(name, v);
-                    }
+                    if (name !== undefined) tx.attrs.set(name, sub.attrs.get('value') ?? sub.text.trim());
                 }
             }
-            taxa.push({ id, date, attrs });
         }
     }
-    // Alignments
-    const alignmentBlocks = findAll(root, t => t === 'alignment');
+    // ---- Alignments (BEAST1 <alignment> text-content OR BEAST2 <data>/<alignment> value=) ----
+    const alignmentBlocks = findAll(root, t => t === 'alignment' || t === 'data');
     const alignments: BeastAlignment[] = [];
+    const seenAlnIds = new Set<string>();
     for (const b of alignmentBlocks) {
+        // A BEAST2 <data idref="..."/> reference carries no sequences — skip it.
+        const seqs = b.children.filter(c => c.tag === 'sequence');
+        if (seqs.length === 0) continue;
         const id = b.attrs.get('id') ?? '';
+        if (id && seenAlnIds.has(id)) continue;
+        if (id) seenAlnIds.add(id);
         const dataType = b.attrs.get('dataType') ?? '';
         const rows = new Map<string, string>();
-        for (const seq of b.children) {
-            if (seq.tag !== 'sequence') continue;
-            let taxonRef = '';
-            let payload = '';
+        for (const seq of seqs) {
+            // BEAST2: <sequence taxon="A" value="ACGT"/>.  BEAST1: <sequence><taxon idref="A"/>ACGT</sequence>.
+            let taxonRef = seq.attrs.get('taxon') ?? '';
             for (const sub of seq.children) {
-                if (sub.tag === 'taxon') {
-                    taxonRef = sub.attrs.get('idref') ?? sub.attrs.get('id') ?? '';
-                }
+                if (sub.tag === 'taxon') taxonRef = sub.attrs.get('idref') ?? sub.attrs.get('id') ?? taxonRef;
             }
-            payload = seq.text.replace(/\s+/g, '');
-            if (taxonRef && payload) rows.set(taxonRef, payload);
+            const payload = (seq.attrs.get('value') ?? seq.text).replace(/\s+/g, '');
+            if (taxonRef && payload) {
+                rows.set(taxonRef, payload);
+                ensureTaxon(taxonRef);   // BEAST2 declares taxa implicitly via the sequences
+            }
         }
         alignments.push({ id, dataType, rows });
     }
-    // Trees (BEAST uses <newick id="…">…</newick>).
-    const newickEls = findAll(root, t => t === 'newick' || t === 'tree');
+    // ---- BEAST2 trait sets: <trait traitname="date|..." value="A=x,B=y"> ----
+    // `traitname="date"` (or a spec/id containing "date") fills BeastTaxon.date;
+    // any other traitname becomes a per-taxon attr (e.g. deme / location).
+    for (const tr of findAll(root, t => t === 'trait')) {
+        const value = tr.attrs.get('value');
+        if (value === undefined) continue;
+        const traitname = tr.attrs.get('traitname') ?? tr.attrs.get('name') ?? '';
+        const id = tr.attrs.get('id') ?? '';
+        const isDate = /date/i.test(traitname) || /date/i.test(id);
+        const parsed = parseTraitSetValue(value);
+        for (const [name, v] of parsed) {
+            const tx = ensureTaxon(name);
+            if (isDate) { const n = parseFloat(v); if (!Number.isNaN(n)) tx.date = n; }
+            else tx.attrs.set(traitname || 'trait', v);
+        }
+    }
+    // ---- Trees (<newick> text, or <tree> with an inline Newick child) ----
+    const newickEls = findAll(root, t => t === 'newick');
     const newickTrees: string[] = [];
     for (const el of newickEls) {
         const t = el.text.trim();
         if (t.length > 0) newickTrees.push(t);
     }
-    // Model fragments.
+    // BEAST2 <tree spec="..."><trait .../></tree> is a random starting tree with no
+    // Newick text; a fixed starting tree is <tree ...>((A,B),C);</tree> or a
+    // newick attribute.  Only capture actual Newick strings.
+    for (const el of findAll(root, t => t === 'tree' || t === 'stateNode')) {
+        const na = el.attrs.get('newick');
+        if (na && na.trim().length > 0) { newickTrees.push(na.trim()); continue; }
+        const t = el.text.trim();
+        if (/^\(.*\)\s*;?\s*$/.test(t)) newickTrees.push(t);
+    }
+    // ---- Model fragments (BEAST1 <HKYModel> etc.) ----
     const modelKinds = ['HKYModel', 'GTRModel', 'JCModel', 'TN93Model',
         'WAGModel', 'LGModel', 'JTTModel', 'yangCodonModel'];
     const models: BeastModelFragment[] = [];
@@ -251,5 +321,13 @@ export function parseBeastXML(s: string): ParsedBeastXML {
             models.push(parseModelFragment(el, k.replace('Model', '').toLowerCase()));
         }
     }
-    return { taxa, alignments, newickTrees, models };
+    return { taxa, alignments, newickTrees, models, root };
+}
+
+/** Recursively collect every element matching `tagPredicate` (exported for
+ *  the converter, which needs to walk the DOM `root` for `spec=` shapes). */
+export function findAllNodes(node: BeastXmlNode, pred: (n: BeastXmlNode) => boolean, acc: BeastXmlNode[] = []): BeastXmlNode[] {
+    if (pred(node)) acc.push(node);
+    for (const c of node.children) findAllNodes(c, pred, acc);
+    return acc;
 }

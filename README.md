@@ -81,6 +81,12 @@ the multiple alignment under the TKF92 indel model, and additionally supports:
   replica-exchange (MC³), MEA consensus decoding, posterior-predictive checks.
 - **Acceleration** — WASM + WebGPU/WGSL ports of the hot DP kernels (Forward, Felsenstein,
   Viterbi, MixDom), validated bit-for-bit against the TypeScript reference.
+- **BEAST2 interoperability** — a BEAST2 XML → EvolMoves converter (`ts/io/beast-import.ts`
+  `beastToEvolMoves`) mapping BEAST tree priors (coalescent / exponential- & logistic-growth /
+  Yule / birth-death / FBD / BDSKY / Mascot), substitution + site models (GTR/HKY/JC, +Γ, +I, codon
+  GY94, FUBAR, branch-site), clocks and MRCA calibrations to the corresponding CLI flags; a library
+  of worked example configs (`doc/examples/beast/`) and an honest compatibility matrix
+  (`doc/beast-compatibility-matrix.md`).
 
 New models are added as **plugins** (`LogTargetTerm`s); see `doc/plugin-author-guide.md`.
 

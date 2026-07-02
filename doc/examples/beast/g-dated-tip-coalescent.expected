@@ -1,0 +1,11 @@
+# Expected EvolMoves conversion for g-dated-tip-coalescent.xml
+#
+# Tree prior : Coalescent + ConstantPopulation  -> --time-tree (serial/heterochronous coalescent via --dates)
+# Substitution: HKY                             -> --gtr
+# Clock      : StrictClockModel                 -> --time-tree
+# Dates      : dateTrait (traitname date-forward) -> --dates dates.tsv (s2001=2001 ... s2013=2013)
+#
+# Target CLI:
+#   evolmoves mcmc -i input.sto -m model.json --time-tree --gtr --dates dates.tsv
+#
+# Flags asserted by the test: --time-tree, --dates

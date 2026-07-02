@@ -1,0 +1,15 @@
+# Expected EvolMoves conversion for c-bdsky-serial-epi.xml
+#
+# Tree prior : BirthDeathSkylineModel (bdsky)   -> --bdsky (implies --time-tree)
+#              reproductiveNumber dimension 3    -> --bdsky-intervals 3
+#              becomeUninfectiousRate            -> maps to delta (--bdsky-delta-prior scale; note in warnings)
+#              samplingProportion                -> s (EvolMoves reparam)
+#              (no rho / serial)                 -> --bdsky-rho default 0 (ongoing serial epidemic)
+# Substitution: HKY                             -> --gtr
+# Clock      : StrictClockModel                 -> --time-tree
+# Dates      : dateTrait TraitSet               -> --dates dates.tsv
+#
+# Target CLI:
+#   evolmoves mcmc -i input.sto -m model.json --bdsky --bdsky-intervals 3 --gtr --dates dates.tsv
+#
+# Flags asserted by the test: --bdsky, --bdsky-intervals (=3), --dates

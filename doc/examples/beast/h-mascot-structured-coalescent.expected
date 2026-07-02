@@ -1,0 +1,12 @@
+# Expected EvolMoves conversion for h-mascot-structured-coalescent.xml
+#
+# Tree prior : Mascot structured coalescent      -> --masco (implies --time-tree)
+#              location trait (UK / USA)         -> --masco-deme-data trait.tsv
+# Substitution: HKY                              -> --gtr
+# Clock      : StrictClockModel                  -> --time-tree
+# Trait      : location TraitSet                 -> trait.tsv (tipUK1=UK ... tipUSA2=USA)
+#
+# Target CLI:
+#   evolmoves mcmc -i input.sto -m model.json --masco --masco-deme-data trait.tsv --gtr
+#
+# Flags asserted by the test: --masco, --masco-deme-data

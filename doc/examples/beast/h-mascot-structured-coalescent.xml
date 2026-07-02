@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<!-- (h) Mascot structured coalescent (phylogeography): per-deme Ne + migration.
+     Each tip carries a discrete 'location' trait (the deme). -->
+<beast version="2.6" namespace="beast.core:beast.evolution.alignment:beast.evolution.substitutionmodel:beast.evolution.sitemodel:mascot.distribution:mascot.dynamics">
+  <data id="alignment" dataType="nucleotide">
+    <sequence taxon="tipUK1"  value="ACGTACGTACGTACGT"/>
+    <sequence taxon="tipUK2"  value="ACGTACGTACGAACGT"/>
+    <sequence taxon="tipUSA1" value="ACGTACCTACGTACGT"/>
+    <sequence taxon="tipUSA2" value="ACGTACGTACGTACGA"/>
+  </data>
+
+  <tree id="Tree" spec="beast.evolution.tree.Tree">
+    <trait id="typeTrait" spec="beast.evolution.tree.TraitSet" traitname="location"
+           value="tipUK1=UK,tipUK2=UK,tipUSA1=USA,tipUSA2=USA">
+      <taxa id="TaxonSet" spec="TaxonSet" alignment="@alignment"/>
+    </trait>
+  </tree>
+
+  <run spec="MCMC" chainLength="1000000">
+    <distribution id="posterior" spec="util.CompoundDistribution">
+      <distribution id="Mascot" spec="mascot.distribution.Mascot" tree="@Tree">
+        <dynamics id="Constant" spec="mascot.dynamics.Constant" dimension="2">
+          <parameter name="Ne" value="1.0 1.0"/>
+          <parameter name="backwardsMigration" value="0.1 0.1"/>
+        </dynamics>
+        <structuredTreeIntervals spec="mascot.distribution.StructuredTreeIntervals" tree="@Tree"/>
+      </distribution>
+
+      <distribution id="treeLikelihood" spec="TreeLikelihood" data="@alignment" tree="@Tree">
+        <siteModel id="SiteModel" spec="SiteModel">
+          <substModel id="hky" spec="HKY">
+            <parameter name="kappa" value="2.0"/>
+            <frequencies spec="Frequencies" data="@alignment"/>
+          </substModel>
+        </siteModel>
+        <branchRateModel id="StrictClock" spec="StrictClockModel">
+          <parameter name="clock.rate" value="1.0"/>
+        </branchRateModel>
+      </distribution>
+    </distribution>
+  </run>
+</beast>
