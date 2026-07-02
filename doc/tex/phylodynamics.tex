@@ -233,3 +233,60 @@ $\int_a^b\mathrm{d}\nodeage/\popsize=(1/K)[(b-a)-q\,e^{-ga}\,\mathrm{expm1}(-g(b
 coalescent.  Both signs of $K-N_{\mathrm{e},0}$ are permitted (no $N_{\mathrm{e},0}<K$ constraint); the
 three parameters $(N_{\mathrm{e},0},K,g)$ have no closed-form conjugacy and use multiplicative
 log-space slides for the two sizes and the additive slide for $g$.
+
+\subsection{Multi-type / structured birth-death (BDMM)}
+\seclabel{bdmm}
+
+The multi-type generalisation of the skyline (\secref{bdsky}) and the birth-death analog of the
+structured coalescent (\secref{masco}): lineages carry a discrete TYPE $i\in\{1,\dots,K\}$ (deme /
+host species / variant) with per-type birth $\yulerate_i$, death $\deathrate_i$, sampling
+$\serialrate_i$ and present-day sampling fraction $\rho_i$, coupled by FORWARD-time migration rates
+$m_{ij}$ ($i\to j$ forward in time).  It estimates per-type $R_e$, the migration matrix, and (as a
+deferred report) ancestral types --- the phylodynamic workhorse for structured epidemics (spatial
+spread, host jumps, variant competition) \cite{StadlerBonhoeffer2013,KuhnertEtAl2016,ScireEtAl2022,
+MullerEtAl2017masco,MacPhersonEtAl2022}.
+
+Write $\nodeage$ for backward age (from the most recent tip).  The per-type extinction /
+no-sampled-descendant probabilities $E_i(\nodeage)$ solve the COUPLED (by migration) Riccati system
+\begin{equation}
+\frac{\mathrm{d}E_i}{\mathrm{d}\nodeage}
+= -\Big(\yulerate_i+\deathrate_i+\serialrate_i+\textstyle\sum_{j\neq i}m_{ij}\Big)E_i
+  + \yulerate_i E_i^2 + \deathrate_i + \sum_{j\neq i}m_{ij}E_j,
+\qquad E_i(0)=1-\rho_i,
+\eqnlabel{bdmmEsystem}
+\end{equation}
+integrated backward by RK4 (migration couples the types, so there is no scalar closed form; at $K=1$
+this is exactly the FBD/BDSKY $E$ of \eqref{eq:fbdfunctions}).  The per-extant-lineage propagator is
+the $K$-vector $g_i(\nodeage)$ (the density of the subtree above the lineage given it is type $i$ at
+age $\nodeage$), evolving as the backward linear flow
+\begin{equation}
+\frac{\mathrm{d}g_i}{\mathrm{d}\nodeage}
+= \Big[2\yulerate_i E_i(\nodeage)-\big(\yulerate_i+\deathrate_i+\serialrate_i\big)\Big]g_i
+  \;+\;\sum_{j\neq i}m_{ij}\,(g_j-g_i),
+\eqnlabel{bdmmGsystem}
+\end{equation}
+whose migration term is written as $\sum_{j\neq i}m_{ij}(g_j-g_i)$ --- a proper generator inflow
+$+\sum_{j\neq i}m_{ij}g_j$ matched to the diagonal outflow $-\sum_{j\neq i}m_{ij}g_i$ --- so $g$
+stays non-negative (it is a conditional likelihood).  Boundary/merge rules: a leaf of observed type
+$\tau$ sampled at age $y$ enters one-hot $g_i(y)=\serialrate_i\,\delta_{i\tau}$; an internal node
+with children $a,b$ merges same-type, $g^{\mathrm{par}}_i=\yulerate_i\,g^{a}_i\,g^{b}_i$; the root at
+age $\nodeage_\origin$ reads out
+\begin{equation}
+\log P = \log\sum_{i}\pi_i\,g_i(\nodeage_\origin)\;-\;\log\Big(1-\sum_i\pi_i E_i(\nodeage_\origin)\Big),
+\eqnlabel{bdmmdensity}
+\end{equation}
+the second term the survival conditioning on $\ge 1$ sampled lineage, with $\pi$ the origin-type
+prior (uniform $1/K$ in v1; a sampled origin-frequency vector is a later increment).  The $g$-vector
+is an unnormalised density that underflows over long branches, so it is carried with a per-step
+max-rescale whose log offsets accumulate into $\log P$.
+
+Identifiable reparameterisation: per-type $R_{e,i}=\yulerate_i/\delta$, shared $\delta=\deathrate+\serialrate$
+and $s=\serialrate/\delta$ (as \secref{bdsky}), plus the forward migration matrix $m_{ij}$; $\rho$
+default $0$ (serial epidemic).  Migration is FORWARD-time $m_{ij}$ --- distinct from the structured
+coalescent's backward-in-time rates (\secref{masco}) --- and enters \eqref{eq:bdmmEsystem} and
+\eqref{eq:bdmmGsystem} WITHOUT transpose.  Reductions: at $K=1$ (no migration) \eqref{eq:bdmmdensity}
+equals the birth-death skyline \eqref{eq:bdskydensity} (a numerical, RK4-vs-closed-form check); as
+$\yulerate,\serialrate\to 0$ it approaches the structured-coalescent limit of \secref{masco}.  Types
+are supplied per leaf via the \secref{coalescent} leaf-annotation mechanism (v1 requires observed
+leaf types); the density is scored as above, with ancestral-type reconstruction (a {\em node-label}
+output via the forward/outside pass) a named later increment.

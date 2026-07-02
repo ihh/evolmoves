@@ -1182,6 +1182,32 @@ async function executeMcmcRun(opts: any): Promise<void> {
             if (!quiet) process.stderr.write(`MASCO structured coalescent: K=${mascoDemes.length} demes [${mascoDemes.join(',')}] (${byLeaf.size} leaves) from ${opts.mascoDemeData}.\n`);
         }
 
+        let bdmmTypes: string[] = [];
+        if (opts.bdmm) {
+            // BDMM multi-type birth-death: per-leaf TYPE from the same 'phylogeography.deme'
+            // annotation as MASCO (a leaf→type TSV via --bdmm-deme-data).  Mirrors the MASCO block.
+            const kind = 'phylogeography.deme';
+            registerTraitAnnotationKinds();
+            if (!(kind in LEAF_ANNOTATION_SPECS)) {
+                registerLeafAnnotationKind(kind, { valueType: 'string', doc: 'phylogeography deme', requiredPerLeaf: false });
+            }
+            if (!opts.bdmmDemeData) {
+                process.stderr.write("Error: --bdmm requires --bdmm-deme-data <file> (leaf→type TSV)\n");
+                process.exit(1);
+            }
+            const byLeaf = loadLeafAnnotationsTSV(opts.bdmmDemeData, kind, initialHistory.nodeName!.nameToNode) as Map<number, string>;
+            initialHistory = { ...initialHistory, leafAnnotations: mergeLeafAnnotations(initialHistory.leafAnnotations, kind, byLeaf) };
+            const deg = new Map<number, number>();
+            for (const bk of initialHistory.tree) { const [u, v] = parseBranch(bk); deg.set(u, (deg.get(u) ?? 0) + 1); deg.set(v, (deg.get(v) ?? 0) + 1); }
+            const leafNodes = new Set(Array.from(GetTreeNodes(initialHistory.tree)).filter((n) => (deg.get(n) ?? 0) <= 1));
+            validateLeafAnnotations(initialHistory, leafNodes, initialHistory.nodeName!);
+            const observed = [...new Set<string>([...byLeaf.values()])].sort();
+            bdmmTypes = opts.bdmmDemes ? String(opts.bdmmDemes).split(',').map((s: string) => s.trim()).filter((s: string) => s.length > 0) : observed;
+            for (const d of observed) if (!bdmmTypes.includes(d)) { process.stderr.write(`Error: --bdmm-types omits observed type '${d}'\n`); process.exit(1); }
+            if (bdmmTypes.length < 1) { process.stderr.write('Error: --bdmm found no types (empty type data)\n'); process.exit(1); }
+            if (!quiet) process.stderr.write(`BDMM multi-type birth-death: K=${bdmmTypes.length} types [${bdmmTypes.join(',')}] (${byLeaf.size} leaves) from ${opts.bdmmDemeData}.\n`);
+        }
+
         // Input summary (model-independent).  The initial log-likelihood + the
         // "Running …" line are printed AFTER the sampling terms are assembled (#164),
         // so the reported LL is for the FOLDED model the chain actually runs (base
@@ -1715,7 +1741,7 @@ async function executeMcmcRun(opts: any): Promise<void> {
             // Genealogy prior: the registry-selected tree prior (activeTreePrior, chosen above),
             // else the default panmictic coalescent.  MASCO's build reads the loaded demes.
             const genealogyPrior = activeTreePrior
-                ? await activeTreePrior.build(opts, { mascoDemes })
+                ? await activeTreePrior.build(opts, { mascoDemes, bdmmTypes })
                 : constantCoalescentTermFixedNe(Ne);
             priorTerms.push(
                 genealogyPrior,

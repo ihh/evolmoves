@@ -11,9 +11,10 @@
 import { PluginDescriptor } from '../plugin-registry';
 import { LogTargetTerm } from '../priors';
 
-/** Context the `build` functions may need beyond the raw options (only MASCO uses it). */
+/** Context the `build` functions may need beyond the raw options (MASCO demes / BDMM types). */
 export interface TreePriorContext {
     mascoDemes?: string[];
+    bdmmTypes?: string[];
 }
 
 export interface TreePriorDescriptor extends PluginDescriptor {
@@ -155,6 +156,32 @@ export const treePriorRegistry: TreePriorDescriptor[] = [
                 n0Weight: num(opts.weightGrowthLogisticN0),
                 kWeight: num(opts.weightGrowthLogisticK),
                 growthRateWeight: num(opts.weightGrowthLogisticRate),
+            });
+        },
+    },
+    {
+        name: 'bdmm-tree-prior', displayName: 'BDMM (multi-type birth-death)', category: 'phylogeography',
+        description: 'Multi-type / structured birth-death-migration: per-type R_e + between-type migration (structured epidemics).',
+        flagKey: 'bdmm', cliFlag: '--bdmm', exclusiveGroup: 'tree-prior', impliesTimeTree: true,
+        outputs: ['timed-tree', 'trajectory', 'node-label', 'scalar-posterior'],
+        requiresLeafAnnotations: ['phylogeography.deme'],
+        impliesTimeTreeMessage: '--bdmm implies --time-tree (Mode-2): the multi-type birth-death scores node times (serial tip ages via --dates; per-leaf types via --bdmm-deme-data).',
+        build: async (opts, ctx) => {
+            const { bdmmTerm } = await import('./bdmm');
+            const types = ctx.bdmmTypes ?? [];
+            if (types.length < 1) { process.stderr.write('Error: --bdmm found no types (empty --bdmm-deme-data)\n'); process.exit(1); }
+            return bdmmTerm({
+                types,
+                annotationKind: 'phylogeography.deme',
+                samplingFraction: opts.bdmmRho !== undefined && opts.bdmmRho !== '' ? types.map(() => parseFloat(opts.bdmmRho)) : undefined,
+                rePriorLogSd: num(opts.bdmmReSd),
+                deltaPriorRate: num(opts.bdmmDeltaPrior),
+                migPriorRate: num(opts.bdmmMigPrior),
+                rootAgePriorRate: num(opts.bdmmRootPrior),
+                reWeight: num(opts.weightBdmmRe),
+                deltaWeight: num(opts.weightBdmmDelta),
+                sWeight: num(opts.weightBdmmSamplingProportion),
+                migWeight: num(opts.weightBdmmMigration),
             });
         },
     },
