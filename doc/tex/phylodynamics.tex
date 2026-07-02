@@ -290,3 +290,60 @@ $\yulerate,\serialrate\to 0$ it approaches the structured-coalescent limit of \s
 are supplied per leaf via the \secref{coalescent} leaf-annotation mechanism (v1 requires observed
 leaf types); the density is scored as above, with ancestral-type reconstruction (a {\em node-label}
 output via the forward/outside pass) a named later increment.
+
+\subsection{ODE-structured SIR coalescent (PhyDyn)}
+\seclabel{phydyn}
+
+The coalescent analog of BDSIR (\secref{bdsir}) and the mechanistic sibling of the growth coalescent
+(\secref{growthcoalescent}): a deterministic SIR epidemic generates an effective-population-size
+trajectory $\popsize(\nodeage)$, and the timed genealogy is scored under the coalescent
+\eqref{eq:growthcoaldensity} with $\popsize$ {\em pinned} to the SIR solve rather than given a closed
+demographic form \cite{Volz2009,Volz2012,VolzSiveroni2018}.  In a well-mixed population the pairwise
+coalescence rate at forward time $\timefwd$ is $2f(\timefwd)/I(\timefwd)^2$, with incidence
+$f=\beta S I/N$ and prevalence $I$ (two sampled lineages in the infected pool coalesce when one
+transmits to the other, at $f$ transmissions per unit time, each involving that pair with probability
+$2/I^2$).  Equating to the Kingman pairwise rate $1/\popsize$ gives
+\begin{equation}
+\popsize(\timefwd)=\frac{I(\timefwd)^2}{2f(\timefwd)}=\frac{N\,I(\timefwd)}{2\beta\,S(\timefwd)},
+\qquad \beta=R_0\gamma,
+\eqnlabel{phydynne}
+\end{equation}
+substituted into \eqref{eq:growthcoaldensity} over the merged serial intervals of \secref{coalescent}.
+The SIR ODEs are those of BDSIR \eqref{eq:bdsirode} with ONE difference: because PhyDyn is
+coalescent-based, sampling is a tip process that does {\em not} remove a lineage from the infected
+pool, so the removal rate is the {\em pure recovery rate} $\gamma$ --- there is no sampling-removal
+$\serialrate$ and no sampling proportion $s$, one fewer parameter than BDSIR:
+\begin{equation}
+\frac{dS}{dt}=-\beta\frac{S\,I}{N},\quad
+\frac{dI}{dt}=\beta\frac{S\,I}{N}-\gamma\,I,\quad S(0)=N-1,\ I(0)=1.
+\eqnlabel{phydynode}
+\end{equation}
+
+{\em Origin above the root.}  Unlike the present-anchored growth coalescent
+(\secref{growthcoalescent}), PhyDyn carries a sampled origin $\alpha_L$ --- the epidemic start,
+strictly {\em above} the tree root ($\alpha_L>$ the oldest coalescence age).  The SIR is solved
+forward from the origin ($\timefwd=0\Rightarrow I=1,\,S=N-1$) to the present (the most recent tip,
+age $0$), and $\popsize$ is read in age coordinates with the flip $\timefwd=\alpha_L-\nodeage$ (as in
+\eqref{eq:bdsirrates}).  This is the natural home for the pre-MRCA epidemic tail; $\alpha_L$ takes an
+$\mathrm{Exp}$ prior truncated above the root.  The prevalence must support the sampled lineages, so a
+state with $I(\nodeage)<\nlin$ over any interval is assigned zero density (the Volz rate is undefined
+when sampled lineages outnumber infecteds).
+
+{\em Reductions.}  Freezing $S\equiv N$ ($N\to\infty$) gives
+$I(\timefwd)=I_0 e^{(\beta-\gamma)\timefwd}$ and hence, from \eqref{eq:phydynne},
+$\popsize(\nodeage)=N_{\mathrm{e},0}e^{-g\nodeage}$ with
+\begin{equation}
+g=\beta-\gamma=\gamma(R_0-1),\qquad N_{\mathrm{e},0}=\frac{I_0\,e^{(\beta-\gamma)\alpha_L}}{2\beta},
+\eqnlabel{phydynreductions}
+\end{equation}
+the exponential-growth coalescent \eqref{eq:growthcoalexp}; at $R_0=1$ ($g=0$) it further reduces to
+the constant-$\popsize$ serial coalescent \eqref{eq:coalescentdensity}.  Between these limits the
+depleting susceptible pool bends $\popsize(\timefwd)$ away from pure exponential growth --- the
+mechanistic signal (susceptible depletion), which is exactly what distinguishes PhyDyn from the free
+growth coalescent.  The free parameters are $(R_0,\gamma,\alpha_L,N)$ with $I_0=1$ fixed: $R_0$ takes a
+LogNormal prior (median $>1$), $\gamma$ an $\mathrm{Exp}$ prior, and $N$ is fixed by default (weakly
+identified through the $R_0/N$ confound, exactly as in BDSIR) and sampled only opt-in with an
+informative prior; all rate parameters use multiplicative log-space random-walk slides.  Structured
+(multi-deme / SEIR) PhyDyn --- the coalescent analog of \secref{bdmm}, reusing the MASCO lineage
+bookkeeping of \secref{masco} with per-deme ODE-pinned $\popsize$ --- is a named increment.
+\cite{KuhnertEtAl2014}

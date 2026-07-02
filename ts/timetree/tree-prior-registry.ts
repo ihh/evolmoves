@@ -126,6 +126,29 @@ export const treePriorRegistry: TreePriorDescriptor[] = [
         },
     },
     {
+        name: 'phydyn-tree-prior', displayName: 'PhyDyn ODE-structured SIR coalescent', category: 'tree-prior',
+        description: 'Mechanistic SIR-driven coalescent (Volz): R_0, recovery rate γ, prevalence trajectory; the coalescent analog of BDSIR.',
+        flagKey: 'phydyn', cliFlag: '--phydyn', exclusiveGroup: 'tree-prior', impliesTimeTree: true,
+        outputs: ['timed-tree', 'trajectory'],
+        impliesTimeTreeMessage: '--phydyn implies --time-tree (Mode-2): the PhyDyn SIR coalescent scores node times (serial tip ages via --dates).',
+        build: async (opts) => {
+            const { phydynTerm } = await import('./phydyn');
+            return phydynTerm({
+                populationSize: num(opts.phydynPopulation),
+                sampleN: !!opts.phydynSampleN,
+                subSteps: int(opts.phydynSubsteps),
+                r0PriorLogMean: num(opts.phydynR0Mean),
+                r0PriorLogSd: num(opts.phydynR0Sd),
+                gammaPriorRate: num(opts.phydynGammaPrior),
+                originPriorRate: num(opts.phydynOriginPrior),
+                r0Weight: num(opts.weightPhydynR0),
+                gammaWeight: num(opts.weightPhydynGamma),
+                originWeight: num(opts.weightPhydynOrigin),
+                nWeight: num(opts.weightPhydynN),
+            });
+        },
+    },
+    {
         name: 'growth-coalescent-exp-tree-prior', displayName: 'Exponential-growth coalescent', category: 'tree-prior',
         description: 'Parametric coalescent with an exponentially growing/declining population Ne(t)=Ne0·e^{−g·t}.',
         flagKey: 'growthCoalescentExp', cliFlag: '--growth-coalescent-exp', exclusiveGroup: 'tree-prior', impliesTimeTree: true,

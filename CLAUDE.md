@@ -423,6 +423,42 @@ See `doc/plugin-author-guide.md` for the one-page reference.  Briefly:
   λ-monotonicity/no-inversion, RK4 convergence + blowup guard, N≤tips −∞) + `_stat_bdsir_db.test.ts`
   ((R_0,δ,s) slides DB, TV<0.05).
 
+### F3/P3a PhyDyn (ODE-structured SIR COALESCENT, mechanistic R_e(t)) — SHIPPED (2026-07-02, spec-first)
+- **The coalescent analog of BDSIR** (Volz), and the mechanistic sibling of the growth coalescent: a
+  deterministic SIR pins the coalescent effective size `Ne(t)=I(t)²/(2f)=N·I(t)/(2β·S(t))`, delivering
+  R_0, recovery rate γ, prevalence I(t). LaTeX `\secref{phydyn}` in `doc/tex/phylodynamics.tex` (standing
+  exemption): pairwise coalescence rate `2f/I²`, `f=βSI/N`; SIR ODEs of `\eqref{eq:bdsirode}` but with
+  **δ ≡ γ = PURE RECOVERY** — sampling is a coalescent tip process that does NOT remove infecteds
+  (Ian-locked decision; the key difference from BDSIR's δ=μ+ψ). `\cite{Volz2009,Volz2012,VolzSiveroni2018,KuhnertEtAl2014}`.
+- **Two Ian-locked decisions:** (1) a sampled origin `phydyn.origin` strictly ABOVE the root (SIR solved
+  forward from origin, I(0)=1; Ne read in age coords via `t_fwd=origin−age`) — NOT origin=rootAge like
+  BDSIR; (2) δ≡γ pure recovery (no ψ). **Reductions** (`\eqref{eq:phydynreductions}`): frozen S (N→∞) ⇒
+  `Ne=Ne0·e^{−gα}`, g=γ(R_0−1) ⇒ the exp-growth coalescent `\eqref{eq:growthcoalexp}`; R_0=1 ⇒ constant-Ne
+  serial coalescent.
+- `ts/timetree/phydyn.ts` `phydynTerm` (ownsTreePrior): owns `phydyn.R0` (LogNormal) + `phydyn.gamma`
+  (Exp) + `phydyn.origin` (Exp>rootAge) [+ `phydyn.N` if sampleN]; `sirTrajectory` RK4 (pure, never
+  memoised); Route-A hazard accumulator `A=∫2βS/(N·I)` on the SAME RK4 grid + SAME interpolant as (S,I)
+  (route-A vs route-B agree 4e-14); slides `phydyn.{R0,gamma,origin[,N]}Slide` (mult-log RW-MH).
+  `phydynTermFixed` for DB/reduction tests. **Guards:** origin>rootAge else −∞; `I(age)<#lineages` over
+  any interval ⇒ −∞ (tiny-epidemic pathology, not just I>0); subSteps auto-scaled to |g|·origin e-foldings.
+- **The seed-validity landmine (smoke-test-caught, NOT in the DB gate):** `sampleInitial` MUST seed a
+  valid-by-construction origin (above rootAge AND large enough that I(origin)≥#leaves) + R_0>1 (a growing
+  epidemic — R_0<1 with multi-tip data is −∞, a support constraint). The v1 seed drew origin from the
+  PRIOR (mean 1, tree-blind) ⇒ initial logProb −∞ ⇒ every move's ratio NaN at iter 0. Fixed: read
+  rootAge/#leaves from the `partial` ChainState, seed `origin=max(rootAge·1.5, ln(#leaves)/g)+Exp`, bump
+  geometrically until finite. The `phydynTermFixed` DB test set origin by hand and never hit this — the
+  CLI smoke test did (see [[phydyn-seed-validity-landmine]]).
+- CLI `--phydyn` (registry-driven, implies `--time-tree`; mutually exclusive with the other tree priors);
+  `--phydyn-population`/`--phydyn-sample-n`/`--phydyn-r0-{mean,sd}`/`--phydyn-gamma-prior`/
+  `--phydyn-origin-prior`/`--phydyn-substeps`/`--weight-phydyn-{r0,gamma,origin,n}`. No term-codec (Mode-2
+  single-chain, like all tree priors). `TreePriorDescriptor` (outputs `['timed-tree','trajectory']`).
+- Tests `phydyn.test.ts` (independent-RK4, route-A/B cross-check 9dp, frozen-S→exp-growth 1/N residual,
+  R_0=1→serial-coalescent, RK4 convergence, I≥k + origin>root guards, seed-VALIDITY finite-logProb
+  regression, wiring) + `_stat_phydyn_db.test.ts` ((R_0,γ,origin) slides DB, all TV<0.05 vs independent IS).
+- **Deferred (named):** structured/multi-deme SEIR PhyDyn (coalescent analog of BDMM, reusing MASCO
+  bookkeeping); I(t) trajectory RENDERING (computed in `sirTrajectory`, no `trajectory` renderer yet — same
+  state as BDSIR/growth-coalescent). **NEXT (queued):** P3b growth-coalescent EpiInf/BDMM-Prime.
+
 ### F3/P1b parametric growth coalescent (exp + logistic Ne(t)) — SHIPPED (2026-07-02, spec-first)
 - **The deterministic-demography sibling of the skyline** — read a growth rate off dated genomes
   (the classic BEAST "Coalescent Exponential"/"Coalescent Logistic"). LaTeX `\secref{growthcoalescent}`
