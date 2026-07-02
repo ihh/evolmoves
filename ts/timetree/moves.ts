@@ -49,6 +49,21 @@ function withNewNodeTimes(state: ChainState, tree: Tree, newTimes: Map<Node, Rea
     return { history: { ...state.history, branchLength: newBL }, extra: newExtra };
 }
 
+/** The time-order constraint `\eqref{eq:timeorder}`: every non-root node is strictly younger
+ *  than its parent.  Under TIP-DATING the scale-about-origin moves (`timesScaling`, `upDown`)
+ *  can push an internal age below a fixed dated leaf; this lets those moves reject the
+ *  out-of-support proposal cleanly (a `−∞` self-reject) instead of emitting a negative branch
+ *  length that would throw inside the likelihood.  Always true for contemporaneous data (leaves
+ *  at 0 ≤ every internal age). */
+function timeOrderValid(times: Map<Node, Real>, tree: Tree, root: Node): boolean {
+    for (const n of GetTreeNodes(tree)) {
+        const p = Parent(n, tree, root);
+        if (p === null) continue;                        // root
+        if (!((times.get(p) as Real) > (times.get(n) as Real))) return false;
+    }
+    return true;
+}
+
 /**
  * Node-height slide (\secref{nodeheightslide}): pick a non-root internal node
  * `m` uniformly; propose `t_m' ~ Uniform(max_child_age, parent_age)`.  The
@@ -107,7 +122,8 @@ export function timesScalingOp(opts: { logScaleBound?: Real } = {}): Operator {
         propose: (state: ChainState, rng: RandomNumberGenerator) => {
             const tree = state.history.tree;
             const nodeTimes = nodeTimesFromState(state.extra);
-            if (nodeTimes === undefined) throw new Error('timesScaling requires Mode 2 (tree.nodeTimes)');
+            const root = rootFromState(state.extra);
+            if (nodeTimes === undefined || root === undefined) throw new Error('timesScaling requires Mode 2 (tree.nodeTimes, tree.root)');
             const delta = (rng() * 2 - 1) * D; // Uniform(-D, D)
             const s = Math.exp(delta);
             const newTimes = new Map(nodeTimes);
@@ -119,6 +135,9 @@ export function timesScalingOp(opts: { logScaleBound?: Real } = {}): Operator {
                 newTimes.set(n, t * s);
                 kUp += 1;
             }
+            // Tip-dating: scaling internal ages about origin 0 can push one below a fixed dated
+            // leaf ⇒ out of support.  Reject cleanly (−∞) rather than emit a negative branch.
+            if (!timeOrderValid(newTimes, tree, root)) return { proposed: state, logHR: -Infinity };
             // Jacobian s^kUp ⇒ logHR = kUp·δ (proposal symmetric in δ).
             return { proposed: withNewNodeTimes(state, tree, newTimes), logHR: kUp * delta };
         },
@@ -231,7 +250,8 @@ export function upDownOp(opts: { logScaleBound?: Real } = {}): Operator {
             const tree = state.history.tree;
             const nodeTimes = nodeTimesFromState(state.extra);
             const rates = clockRatesFromState(state.extra);
-            if (nodeTimes === undefined || rates === undefined) throw new Error('upDown requires Mode 2 (tree.nodeTimes, tree.clockRates)');
+            const root = rootFromState(state.extra);
+            if (nodeTimes === undefined || rates === undefined || root === undefined) throw new Error('upDown requires Mode 2 (tree.nodeTimes, tree.clockRates, tree.root)');
             const delta = (rng() * 2 - 1) * D;
             const s = Math.exp(delta);
             const newTimes = new Map(nodeTimes);
@@ -243,6 +263,8 @@ export function upDownOp(opts: { logScaleBound?: Real } = {}): Operator {
                 newTimes.set(n, t * s);
                 kUp += 1;
             }
+            // Tip-dating: same out-of-support guard as timesScaling (clean −∞ self-reject).
+            if (!timeOrderValid(newTimes, tree, root)) return { proposed: state, logHR: -Infinity };
             const newRates = new Map<BranchKey, Real>();
             let kDown = 0;
             for (const [bk, r] of rates) { newRates.set(bk, r / s); kDown += 1; }

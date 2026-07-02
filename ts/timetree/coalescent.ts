@@ -23,8 +23,24 @@ import { nodeTimesFromState } from '../tree-state';
 import { Real, RandomNumberGenerator } from '../mathutil';
 
 /**
- * The Kingman coalescent log-density of the interval structure (the data part of
- * \eqref{eq:coalescentdensity}, WITHOUT the Ne hyperprior).
+ * The constant-Ne coalescent log-density from the pre-computed interval sum
+ * `S = Σ_i C(k_i,2) w_i` (the data part of `\eqref{eq:coalescentdensity}`, WITHOUT the Ne
+ * hyperprior): `−(N−1) log Ne − S/Ne`.  `S` comes from the heterochronous-aware
+ * {@link coalescentIntervals}; the `−(N−1)` prefactor is the number of coalescences, which is
+ * `N−1` whether or not the tips are dated (`\secref{coalescent}`, serial coalescent).
+ */
+export function coalescentLogDensityFromS(S: Real, N: number, Ne: Real): Real {
+    if (!(Ne > 0) || !Number.isFinite(Ne)) return -Infinity;
+    if (!(S >= 0) || !Number.isFinite(S)) return -Infinity;
+    return -(N - 1) * Math.log(Ne) - S / Ne;
+}
+
+/**
+ * The Kingman coalescent log-density for CONTEMPORANEOUS leaves (all at age 0), computed from
+ * the internal (coalescence) ages directly (`k` starts at `N` and drops by one at each
+ * coalescence).  This is the Kingman special case of the serial coalescent (`\secref{coalescent}`)
+ * and is used as the reduction reference; for a general (possibly tip-dated) timed tree use
+ * {@link coalescentIntervals} + {@link coalescentLogDensityFromS}.
  *
  * @param internalAgesAsc  the N-1 internal node ages, ASCENDING.
  * @param N                number of leaves (contemporaneous, at age 0).
@@ -32,8 +48,6 @@ import { Real, RandomNumberGenerator } from '../mathutil';
  */
 export function coalescentLogDensity(internalAgesAsc: number[], N: number, Ne: Real): Real {
     if (!(Ne > 0) || !Number.isFinite(Ne)) return -Infinity;
-    // S = sum_i C(k_i,2) w_i over the coalescent intervals; k starts at N just
-    // above the leaves and drops by 1 at each coalescence going back in time.
     let S = 0, prev = 0, k = N;
     for (const age of internalAgesAsc) {
         const w = age - prev;
@@ -41,7 +55,7 @@ export function coalescentLogDensity(internalAgesAsc: number[], N: number, Ne: R
         S += (k * (k - 1) / 2) * w;                 // C(k,2) * w
         prev = age; k -= 1;
     }
-    return -(N - 1) * Math.log(Ne) - S / Ne;
+    return coalescentLogDensityFromS(S, N, Ne);
 }
 
 /** log density of `Ne` under the hyperprior `1/Ne ~ Exp(rate)`
@@ -51,21 +65,35 @@ export function neHyperLogPrior(Ne: Real, rate: Real): Real {
     return Math.log(rate) - rate / Ne - 2 * Math.log(Ne);
 }
 
-/** Extract `(N, internal ages ascending, S = sum C(k,2)w)` from the timed tree.
- *  Exported for the time-tree move tests (so a fixed-Ne coalescent target can
- *  reuse the exact interval extraction). */
+/**
+ * Extract `(N, internal ages ascending, S = Σ_i C(k_i,2) w_i)` from the timed tree, with `S`
+ * over the HETEROCHRONOUS merged timeline (`\secref{coalescent}`, serial coalescent): the sorted
+ * merge of SAMPLING events (leaf ages — `k` rises by one going back in time) and COALESCENCE
+ * events (internal ages — `k` falls by one).  Reads leaf ages from `nodeTimes`, so it scores
+ * TIP-DATED trees correctly; for contemporaneous data (all leaf ages 0) all samplings collapse
+ * at time 0, `k` starts at `N`, and `S` is BIT-IDENTICAL to the old Kingman `k=N, prev=0` walk.
+ * Exported for the time-tree move tests + the Ne-Gibbs.
+ */
 export function coalescentIntervals(tree: Tree, nodeTimes: Map<Node, Real>): { N: number; internalAgesAsc: number[]; S: number } {
     const internalAges: number[] = [];
+    const events: { age: number; delta: number }[] = [];   // +1 sampling, −1 coalescence
     let N = 0;
     for (const n of GetTreeNodes(tree)) {
-        if (degree(n, tree) <= 1) { N += 1; continue; } // leaf
         const t = nodeTimes.get(n);
-        if (t === undefined) throw new Error(`constantCoalescent: missing age for internal node ${n}`);
-        internalAges.push(t);
+        if (t === undefined) throw new Error(`constantCoalescent: missing age for node ${n}`);
+        if (degree(n, tree) <= 1) { N += 1; events.push({ age: t, delta: +1 }); }   // leaf = sampling
+        else { internalAges.push(t); events.push({ age: t, delta: -1 }); }           // internal = coalescence
     }
     internalAges.sort((a, b) => a - b);
-    let S = 0, prev = 0, k = N;
-    for (const age of internalAges) { S += (k * (k - 1) / 2) * (age - prev); prev = age; k -= 1; }
+    // Sort by age; at ties process samplings (+1) before coalescences (−1).  Ties have w=0, so
+    // the ordering is immaterial to S (it only keeps k well-defined).
+    events.sort((a, b) => (a.age - b.age) || (b.delta - a.delta));
+    let S = 0, k = 0, prev = events.length ? events[0].age : 0;
+    for (const e of events) {
+        S += (k * (k - 1) / 2) * (e.age - prev);   // k lineages coexist over [prev, e.age]
+        k += e.delta;
+        prev = e.age;
+    }
     return { N, internalAgesAsc: internalAges, S };
 }
 
@@ -114,8 +142,8 @@ export function constantCoalescentTermFixedNe(Ne: Real): LogTargetTerm {
         logProb: (state: ChainState): Real => {
             const nodeTimes = nodeTimesFromState(state.extra);
             if (nodeTimes === undefined) throw new Error('constantCoalescentFixedNe requires Mode 2 (tree.nodeTimes)');
-            const { N, internalAgesAsc } = coalescentIntervals(state.history.tree, nodeTimes);
-            return coalescentLogDensity(internalAgesAsc, N, Ne);
+            const { N, S } = coalescentIntervals(state.history.tree, nodeTimes);   // heterochronous-aware S
+            return coalescentLogDensityFromS(S, N, Ne);
         },
         operators: [],
         sampleInitial: (_rng: RandomNumberGenerator): Map<string, StateSlot> => new Map<string, StateSlot>(),
@@ -144,8 +172,8 @@ export function constantCoalescentTerm(opts: { neHyperRate?: Real } = {}): LogTa
             const Ne = (neSlot.value as number[])[0];
             const nodeTimes = nodeTimesFromState(state.extra);
             if (nodeTimes === undefined) throw new Error('constantCoalescent requires Mode 2 (tree.nodeTimes)');
-            const { N, internalAgesAsc } = coalescentIntervals(state.history.tree, nodeTimes);
-            return coalescentLogDensity(internalAgesAsc, N, Ne) + neHyperLogPrior(Ne, neHyperRate);
+            const { N, S } = coalescentIntervals(state.history.tree, nodeTimes);   // heterochronous-aware S
+            return coalescentLogDensityFromS(S, N, Ne) + neHyperLogPrior(Ne, neHyperRate);
         },
         operators: [neGibbsOperator(neHyperRate)],
         sampleInitial: (rng: RandomNumberGenerator): Map<string, StateSlot> => {
