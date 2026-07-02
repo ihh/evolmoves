@@ -18,7 +18,6 @@
  * to 1e-3 after log-rescale.
  */
 import { Real } from '../mathutil';
-import * as math from 'mathjs';
 import {
     DynfieldTreeNode, perClassFieldQ,
     dynfieldHistoryToKernelInputs, dynfieldHistoryBlockLogLikMM,
@@ -28,6 +27,7 @@ import { Node } from '../tree';
 import { MSAColumn } from '../msa';
 import { dynfieldMMKernelWasmOrNull } from '../wasm/dynfield-wasm';
 import { recordTier } from '../tier-usage';
+import { RateBins, SINGLE_SITE_RATE_BIN, siteRateBinSig, mixedBranchP, expmScaledFromQ } from './dynfield-site-rate';
 
 /**
  * Flat, host-precomputed inputs for the MM field-pruning kernel.  All multi-dim arrays are
@@ -220,7 +220,7 @@ interface FlatBuild { id: number; isLeaf: boolean; residues: number[]; children:
  */
 export function dynfieldTreePrecompute(
     root: DynfieldTreeNode, classes: number[], rho: Real[], piField: Real[][][], S: Real[][],
-    eta: Real = 1, rhoChain: Real = 1,
+    eta: Real = 1, rhoChain: Real = 1, siteRateBins: RateBins = SINGLE_SITE_RATE_BIN,
 ): DynfieldKernelInputs {
     const L = rho.length, A = piField[0][0].length, m = classes.length, Kc = piField.length;
 
@@ -266,11 +266,14 @@ export function dynfieldTreePrecompute(
     const branchP = new Float64Array(nEdges * m * L * A * A);
     const beta = new Float64Array(nEdges * L);
     const pfRow = new Float64Array(nEdges * L * L);
-    // exp(Q^{(c,θ)}·t·η) cache keyed by (class,field,length) — matches the TS reference's expCache.
+    // Increment C — HOST-PRECOMPUTE: bake the per-column rate-bin mixture Σ_b w_b·exp(Q·t·η·m_b) into
+    // branchP (the pure kernel + Rust/WASM/WGSL stay untouched).  Cache keyed by (class,field,length,
+    // site-rate-bin-sig); the single-bin default gives a byte-identical key + exactly exp(Q·t·η).
+    const srSig = siteRateBinSig(siteRateBins);
     const expCache = new Map<string, number[][]>();
     const branchPExp = (c: number, th: number, t: Real): number[][] => {
-        const key = `${c}|${th}|${t}`; let P = expCache.get(key);
-        if (!P) { const sc = Qcf[c][th].map((r) => r.map((q) => q * t * eta)); P = math.expm(math.matrix(sc)).toArray() as number[][]; expCache.set(key, P); }
+        const key = `${c}|${th}|${t}${srSig}`; let P = expCache.get(key);
+        if (!P) { const Qbase = Qcf[c][th].map((r) => r.map((q) => q * t * eta)); P = mixedBranchP(siteRateBins, expmScaledFromQ(Qbase)); expCache.set(key, P); }
         return P;
     };
     for (let e = 0; e < nEdges; e++) {
@@ -341,8 +344,9 @@ export function dynfieldKernelWasmActive(): boolean {
 export function dynfieldHistoryBlockLogLikMMWired(
     history: History, root: Node, cols: MSAColumn[], classes: number[],
     rho: Real[], piField: Real[][][], S: Real[][], eta: Real = 1, rhoChain: Real = 1,
+    siteRateBins: RateBins = SINGLE_SITE_RATE_BIN,
 ): Real {
-    const inp = dynfieldHistoryToKernelInputs(history, root, cols, classes, rho, piField, S, eta, rhoChain);
+    const inp = dynfieldHistoryToKernelInputs(history, root, cols, classes, rho, piField, S, eta, rhoChain, siteRateBins);
     if (inp === null) return 0;                                // empty block ⇒ log 1 (reference parity)
     let result: Real;
     if (!dynfieldForceTsFallback && !(typeof process !== 'undefined' && process.env.EVOLMOVES_DISABLE_WASM === '1')) {
@@ -354,7 +358,7 @@ export function dynfieldHistoryBlockLogLikMMWired(
     // reference and throw (with the flat tables) on any divergence.  Off by default (zero cost); it
     // caught the single-node zero-edge WASM-guard NaN.  Keep it as the permanent kernel-drift tripwire.
     if (typeof process !== 'undefined' && process.env.EVOLMOVES_DYNFIELD_PARITY_ASSERT === '1') {
-        const ref = dynfieldHistoryBlockLogLikMM(history, root, cols, classes, rho, piField, S, eta, rhoChain);
+        const ref = dynfieldHistoryBlockLogLikMM(history, root, cols, classes, rho, piField, S, eta, rhoChain, siteRateBins);
         const dev = Math.abs(result - ref);
         if (!(dev <= 1e-7) || (Number.isFinite(ref) !== Number.isFinite(result))) {
             // eslint-disable-next-line no-console

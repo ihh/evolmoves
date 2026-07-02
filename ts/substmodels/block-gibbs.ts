@@ -134,15 +134,15 @@ export function uniformizationAlpha(
 /** Block restriction of `full` over indices `B`, renormalised to unit sum and
  *  scaled by concentration `S` (= the `S·α̂_B` of \secref{subparamgibbs}). */
 export function subSimplexBlockAlpha(full: number[], B: number[], S: number): number[] {
-  let z = 0; for (const x of B) z += full[x];
-  return B.map(x => {
-    // Footgun guard (doc/findings/dirichlet-sparsity-audit-2026-07-02.md): a non-positive block
-    // concentration means a sub-1 Dirichlet pseudocount met a low/fractional data count (prior + count
-    // < 0).  Surface it clearly here instead of a cryptic `sampleGamma: shape must be positive`
-    // mid-run.  Dormant for any Laplace prior (pseudocount ≥ 1).
-    if (!(full[x] > 0)) throw new Error(`subSimplexBlockAlpha: non-positive block concentration α̂[${x}]=${full[x]} — a sub-1 Dirichlet pseudocount met a fractional count; use a Laplace prior (pseudocount ≥ 1).`);
-    return S * full[x] / z;
-  });
+  // Clamp each effective concentration (Dirichlet pseudocount + data count) to a tiny positive floor.
+  // A SPARSE prior (pseudocount < 1, e.g. the dynfield archetype base 0.5) is DELIBERATE — it keeps the
+  // archetype stationaries distinct — but a fractional/zero data count can drive `prior + count` to ≈0,
+  // where sampleGamma/Dirichlet diverges.  We floor rather than throw (the earlier Laplace-only guard):
+  // the clamp is applied IDENTICALLY in the forward and reverse proposal densities, so detailed balance
+  // is preserved (both directions see the floored α̂), and the DB regime never actually hits the floor.
+  const EPS = 1e-300;
+  let z = 0; for (const x of B) z += Math.max(full[x], EPS);
+  return B.map(x => (S * Math.max(full[x], EPS)) / z);
 }
 
 /** Propose a sub-simplex frequency block: resample the within-block proportions

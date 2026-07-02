@@ -244,16 +244,27 @@ See `doc/plugin-author-guide.md` for the one-page reference.  Briefly:
   data-size-independent concentration S≈8–80, adaptive) and **kind:'mh'** (the reverse-E-step firewall
   corrects the tempering exactly — the crux: a `kind:'gibbs'` draw was EMPIRICALLY 31% biased off-F81,
   exact once metropolized). `rhoChainGibbs` also metropolized. **α_prior (archetype-stationary Dirichlet
-  base) = 2.0 = Laplace +1**, NOT tkf-dp's sparsity-inducing 0.5 (NaN at fractional counts <1; Ian) —
-  see `doc/findings/dirichlet-sparsity-audit-2026-07-02.md` (a repo-wide sweep found no other live sub-1
-  hazard; two footgun guards added: `subSimplexBlockAlpha` throw + `logDirichletDensity` α<1 clamp).
+  base) = 0.5 = SPARSE** (Ian, 2026-07-02, REVERSING the earlier Laplace 2.0): the sparsity is DELIBERATE
+  — it keeps the archetype stationaries distinct; a flat/Laplace base (α≥1) blurs them and the vocabulary
+  COLLAPSES. The α<1 fractional-count NaN hazard is handled by CLAMPING (not by inflating α): `block-gibbs.ts:
+  subSimplexBlockAlpha` now floors the effective concentration `α+count` at 1e-300 (was a throw — the clamp is
+  symmetric ⇒ DB-safe) + `logDirichletDensity` floors the density argument x at 1e-12 for α<1.
   **Master reduction** (`K_a=K_c·L_max` + identity arch ⇒ bit-identical to the free-tensor model, 12dp
   Object.is) + augmented-Dirichlet π^(k) DB (off-F81 TV=0.0069) + ρ_chain grid-DB (0.08%) + closed-form-HR
-  bit-check + SBC depth-1 (1.78e-15) all green. **Deferred (named):** the two Γ+I rate axes (B = per-cluster
-  field-jump rate, C = per-site substitution rate — both discretised Γ+I, marginalised); an off-F81-exact
-  archetype reassignment (v1 `archReassignGibbs` is counts-based, F81-exact, off in the gates); the CLI K_a
-  exposure + the `\secref{tkfdp-dynfield}` amendment (under the scoped exemption).
-- Remaining (downstream, NOT F2.5b): cross-family pooled-H fitting → F2.8.
+  bit-check + SBC depth-1 (1.78e-15) all green.
+- **Increments B & C (Γ+I rate axes) SHIPPED (2026-07-02).** B = per-CLUSTER field-flip-rate Γ+I (discretised-Γ
+  quantile-MEANS + inv atom, OUTER logSumExp over bins); C = per-SITE substitution-rate Γ+I (per-column, threaded
+  inner). `ts/cluster/dynfield-{field,site}-rate.ts` + `dynfieldBlockLogLikMarginalised`; HOST-PRECOMPUTE bakes C
+  into every `branchP` builder (kernel/WASM/WGSL UNTOUCHED — no rebuild). Both bit-identical to base at K=1,p_inv=0
+  (Object.is). Ops `dynfield.{field,site}Rate{Alpha,Pinv}Slide` (RW-MH, default weight 0 = off). CLI
+  `--dynfield-{field,site}-rate-bins/-alpha/-pinv` + `--weight-dynfield-{field,site}-rate`. Spec: the
+  `\secref{tkfdp-dynfield}` amendment (archetype-DP + B/C, under the scoped exemption) is APPLIED. DB gates:
+  B (α_γ 2.061 vs 2.037, p_inv 0.470 vs 0.461), C (α_γ 2.054 vs 2.018, p_inv 0.488 vs 0.477), piArch regression PASS.
+- **Deferred (named):** archetype SPLIT-MERGE MH (Jain-Neal 2004; `\cite{JainNeal2004}` spec'd as a pending
+  increment — needed so the sparse base can escape a collapsed-archetype mode that single-cell reassignment can't
+  split; HOLDING for Ian's advice to MATCH the ~/tkf-dp corpus trainer's split-merge kernel); an off-F81-exact
+  archetype reassignment (v1 `archReassignGibbs` is counts-based, F81-exact); CLI K_a exposure; eigendecomp-reuse
+  for C (perf-only). Remaining (downstream, NOT F2.5b): cross-family pooled-H fitting → F2.8.
 
 ### F2.5 (CAT / PhyloBayes DP site-profile mixture) — CAT-Poisson SHIPPED + DB-validated (2026-07-01)
 - **Spec-first**: LaTeX `\secref{cat}` is the definitive spec (the site-class DP that

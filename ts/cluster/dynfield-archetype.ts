@@ -61,7 +61,7 @@ export function archStickBreakingToRho(betas: Real[]): Real[] {
  *  the input `piField`.  `ρ_arch` and `α_arch` are irrelevant to the materialised likelihood at the
  *  identity mapping (they only shape the archetype PRIOR / reassign move), so they default to a flat
  *  TSB (uniform-ish) and 1. */
-export function identityArchState(piField: Real[][][], alphaArch = 1, alphaPrior = 2): ArchetypeState {
+export function identityArchState(piField: Real[][][], alphaArch = 1, alphaPrior = 0.5): ArchetypeState {
   const Kc = piField.length, L = piField[0].length, A = piField[0][0].length;
   const Ka = Kc * L;
   const piArchFlat: Real[] = [];

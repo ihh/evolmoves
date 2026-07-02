@@ -39,7 +39,9 @@ import { siteClassGibbsOperator, readSiteClass, SITE_CLASS_SLOT, DynfieldParams,
 import { identityArchState } from './dynfield-archetype';
 import { piClassGibbsOperator, RhoChainSlideOperator, RhoBetaSlideOperator, PiArchBlockGibbsOperator,
          rhoChainGibbsOperator, archReassignGibbsOperator, rhoArchTsbGibbsOperator,
-         dynfieldFieldParamLogPrior, DynfieldFieldPriors } from './dynfield-field-moves';
+         dynfieldFieldParamLogPrior, DynfieldFieldPriors,
+         fieldRateAlphaSlideOperator, fieldRatePinvSlideOperator,
+         siteRateAlphaSlideOperator, siteRatePinvSlideOperator } from './dynfield-field-moves';
 
 /** Options for {@link columnDynfieldPrior}. */
 export interface ColumnDynfieldOpts {
@@ -76,7 +78,7 @@ export interface ColumnDynfieldOpts {
   /** Archetype-DP hyperparameters (used when the archetype state is synthesised at construction). */
   numArchetypes?: Real;       // K_a default ≈ 8 (only when a fresh archetype state is built)
   alphaArch?: Real;           // DP concentration (default 1)
-  alphaPrior?: Real;          // Dirichlet base-measure concentration on each π^(k) (default 2 = Laplace +1)
+  alphaPrior?: Real;          // Dirichlet base-measure concentration on each π^(k) (default 0.5 = SPARSE: keeps archetypes distinct; α+count is clamped, not floored at 1)
   /** Initial MH step sizes for the field-parameter moves. */
   rhoChainSigma?: Real;       // default 0.3
   rhoBetaSigma?: Real;        // default 0.3
@@ -86,6 +88,33 @@ export interface ColumnDynfieldOpts {
   piFieldKappa?: Real;        // legacy (unused; the block move replaces the Dirichlet slide)
   /** Prior hyperparameters for the field parameters (folded into `logProb`). */
   fieldPriors?: DynfieldFieldPriors;
+
+  // ── Increment B (per-cluster field-flip-rate Γ+I) + C (per-site substitution-rate Γ+I). ──────────
+  /** Increment B — number of field-flip-rate Γ bins `K_r` (FIXED; default 1 ⇒ axis off = Increment
+   *  A).  4 is the standard choice; higher multiplies the block-scorer cost by K_r+1. */
+  fieldRateBinsK?: Real;
+  /** Increment B — initial Γ shape `α_γ` (default 1) + initial invariant-atom mass `p_inv` (default
+   *  0 = no field-frozen atom).  Both sampled by their RW moves when their weights > 0. */
+  fieldRateAlpha?: Real;
+  fieldRatePinv?: Real;
+  /** Increment C — number of site-rate Γ bins `K_r_site` (FIXED; default 1 ⇒ axis off).  Multiplies
+   *  the per-column expm cost by K_r_site+1 and grows the expm cache at protein A=20 — keep modest. */
+  siteRateBinsK?: Real;
+  /** Increment C — initial site-rate Γ shape `α_γ^site` (default 1) + initial witness-site
+   *  invariant-atom mass `p_inv^site` (default 0). */
+  siteRateAlpha?: Real;
+  siteRatePinv?: Real;
+  /** RW-MH weights for the four rate-hyperparameter moves (all default 0 ⇒ fixed).  Set > 0 to sample
+   *  α_γ / p_inv on the corresponding axis. */
+  fieldRateAlphaWeight?: Real;
+  fieldRatePinvWeight?: Real;
+  siteRateAlphaWeight?: Real;
+  siteRatePinvWeight?: Real;
+  /** Initial RW step sizes for the four rate-hyperparameter moves (default 0.3). */
+  fieldRateAlphaSigma?: Real;
+  fieldRatePinvSigma?: Real;
+  siteRateAlphaSigma?: Real;
+  siteRatePinvSigma?: Real;
 }
 
 /**
@@ -103,9 +132,21 @@ export function columnDynfieldPrior(base: TKF92Params, params0: DynfieldParams, 
   // Increment A: seed the IDENTITY archetype state (K_a = K_c·L, arch = identity) from the free
   // `piField` when the caller did not supply one — the master-reduction seed (materialised piField
   // is bit-identical).  The configured α_arch / α_prior go into the seed so the prior scores them.
-  const params: DynfieldParams = params0.arch
+  const archParams: DynfieldParams = params0.arch
     ? params0
-    : { ...params0, arch: identityArchState(params0.piField, opts.alphaArch ?? 1, opts.alphaPrior ?? (opts.fieldPriors?.piArchConc ?? opts.fieldPriors?.piFieldConc ?? 2)) };
+    : { ...params0, arch: identityArchState(params0.piField, opts.alphaArch ?? 1, opts.alphaPrior ?? (opts.fieldPriors?.piArchConc ?? opts.fieldPriors?.piFieldConc ?? 0.5)) };
+  // Increment B/C: fold the rate-mixture hyperparameters into `params` (opts override params0; the
+  // defaults K=1 / p_inv=0 keep the axes OFF ⇒ bit-identical to Increment A).  These seed the
+  // `dynfield.fieldRate` / `dynfield.siteRate` slots + drive the marginaliser's bin sets.
+  const params: DynfieldParams = {
+    ...archParams,
+    fieldRateK: Math.round(opts.fieldRateBinsK ?? archParams.fieldRateK ?? 1),
+    fieldRateAlpha: opts.fieldRateAlpha ?? archParams.fieldRateAlpha ?? 1,
+    fieldRatePinv: opts.fieldRatePinv ?? archParams.fieldRatePinv ?? 0,
+    siteRateK: Math.round(opts.siteRateBinsK ?? archParams.siteRateK ?? 1),
+    siteRateAlpha: opts.siteRateAlpha ?? archParams.siteRateAlpha ?? 1,
+    siteRatePinv: opts.siteRatePinv ?? archParams.siteRatePinv ?? 0,
+  };
 
   // The covariation LIKELIHOOD: the moment-matching latent-field model (uncapped).
   const model = makeLatentFieldModel(params);
@@ -166,6 +207,8 @@ export function columnDynfieldPrior(base: TKF92Params, params0: DynfieldParams, 
       { slotName: 'dynfield.rhoChain', kind: 'RealArray' },
       { slotName: 'dynfield.S', kind: 'RealArray' },
       { slotName: 'dynfield.eta', kind: 'RealArray' },
+      { slotName: 'dynfield.fieldRate', kind: 'RealArray' },   // Increment B: [K_r, α_γ, p_inv]
+      { slotName: 'dynfield.siteRate', kind: 'RealArray' },    // Increment C: [K_r_site, α_γ^site, p_inv^site]
     ],
     requiredConstraints: {},
     logProb: logProbAll,
@@ -177,7 +220,7 @@ export function columnDynfieldPrior(base: TKF92Params, params0: DynfieldParams, 
       // Field-parameter moves — ON by default; 0 to hold a parameter fixed.
       piClassGibbsOperator({ weight: opts.piClassWeight ?? 1, priors: fieldPriors }),
       // The DB-exact tempered block HR-Gibbs on the archetype simplices (Increment A).
-      new PiArchBlockGibbsOperator(k, opts.alphaPrior ?? (fieldPriors?.piArchConc ?? fieldPriors?.piFieldConc ?? 2),
+      new PiArchBlockGibbsOperator(k, opts.alphaPrior ?? (fieldPriors?.piArchConc ?? fieldPriors?.piFieldConc ?? 0.5),
         opts.piArchBlockSize ?? 4, opts.piArchConc ?? 80, opts.piArchWeight ?? opts.piFieldWeight ?? 1),
       new RhoBetaSlideOperator(opts.rhoBetaSigma ?? 0.3, opts.rhoWeight ?? 1),
       // ρ_chain: the metropolized Gamma proposal (default on) + the blind slide (opt-in, default 0).
@@ -187,6 +230,11 @@ export function columnDynfieldPrior(base: TKF92Params, params0: DynfieldParams, 
       // Archetype-DP moves.
       archReassignGibbsOperator({ weight: opts.archReassignWeight ?? 1 }),
       rhoArchTsbGibbsOperator({ weight: opts.rhoArchWeight ?? 1 }),
+      // Increment B/C rate-mixture hyperparameter RW-MH moves (α_γ, p_inv per axis; default OFF).
+      fieldRateAlphaSlideOperator(opts.fieldRateAlphaSigma ?? 0.3, opts.fieldRateAlphaWeight ?? 0),
+      fieldRatePinvSlideOperator(opts.fieldRatePinvSigma ?? 0.3, opts.fieldRatePinvWeight ?? 0),
+      siteRateAlphaSlideOperator(opts.siteRateAlphaSigma ?? 0.3, opts.siteRateAlphaWeight ?? 0),
+      siteRatePinvSlideOperator(opts.siteRatePinvSigma ?? 0.3, opts.siteRatePinvWeight ?? 0),
     ],
     // Column-changing (alignment) moves: the born-only repair re-seats created columns (partition +
     // site-class) under the decoupled realign and returns the substitution-restore + repair Hastings

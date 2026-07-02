@@ -29,6 +29,7 @@ import { History } from '../history';
 import { Node, makeBranchKey, Children, Parent, postorderTraversal } from '../tree';
 import { MSAColumn, ColumnResidues } from '../msa';
 import type { DynfieldKernelInputs } from './dynfield-kernel';
+import { RateBins, SINGLE_SITE_RATE_BIN, siteRateBinSig, mixedBranchP, expmScaledFromQ } from './dynfield-site-rate';
 
 /** Per-(class, field) GTR generator `Q^{(c,θ)} = S_off · π^{(c,θ)}[None,:]`,
  *  diagonal set to the negative row sum (reference `per_class_field_Q`).  `S` is
@@ -420,14 +421,17 @@ function mmMassOne(X: MMClv, classes: number[], rho: Real[], piField: Real[][][]
  * moment-matched approximation on deeper trees at intermediate ρ_chain. */
 export function dynfieldTreeBlockLogLikMM(
     root: DynfieldTreeNode, classes: number[], rho: Real[], piField: Real[][][], S: Real[][],
-    eta: Real = 1, rhoChain: Real = 1,
+    eta: Real = 1, rhoChain: Real = 1, siteRateBins: RateBins = SINGLE_SITE_RATE_BIN,
 ): Real {
     const A = piField[0][0].length;
     const Qcf = perClassFieldQ(piField, S);
     const expCache = new Map<string, Real[][]>();
+    const srSig = siteRateBinSig(siteRateBins);   // Increment C: '' at the single-bin default ⇒ same key
     const branchP = (c: number, th: number, t: Real): Real[][] => {
-        const key = `${c}|${th}|${t}`; let P = expCache.get(key);
-        if (!P) { const sc = Qcf[c][th].map((r) => r.map((q) => q * t * eta)); P = math.expm(math.matrix(sc)).toArray() as number[][]; expCache.set(key, P); }
+        const key = `${c}|${th}|${t}${srSig}`; let P = expCache.get(key);
+        // Increment C: the per-column mixture Σ_b w_b·exp(Q·t·η·m_b) (a linear matrix sum).  At the
+        // single-bin default this is exactly exp(Q·t·η) — bit-identical to Increment A.
+        if (!P) { const Qbase = Qcf[c][th].map((r) => r.map((q) => q * t * eta)); P = mixedBranchP(siteRateBins, expmScaledFromQ(Qbase)); expCache.set(key, P); }
         return P;
     };
     const m = classes.length, L = rho.length;
@@ -540,6 +544,7 @@ function mrcaOf(U: Iterable<Node>, root: Node, tree: History['tree']): Node {
 export function dynfieldHistoryBlockLogLik(
     history: History, root: Node, cols: MSAColumn[], classes: number[],
     rho: Real[], piField: Real[][][], S: Real[][], eta: Real = 1, rhoChain: Real = 1,
+    siteRateBins: RateBins = SINGLE_SITE_RATE_BIN,
 ): Real {
     const m = cols.length, L = rho.length, A = piField[0][0].length, Am = A ** m;
     const tree = history.tree;
@@ -566,13 +571,18 @@ export function dynfieldHistoryBlockLogLik(
     // Per-(class,θ) generator (all classes built; only `classes` used) + per-branch
     // log exp(Q^{c,θ}·t·η) cache keyed by (class, field, length).
     const Qcf = perClassFieldQ(piField, S);
+    const srSig = siteRateBinSig(siteRateBins);   // Increment C: '' at the single-bin default ⇒ same key
     const logExpCache = new Map<string, Real[][]>();
     const logBranchP = (c: number, th: number, t: Real): Real[][] => {
-        const key = `${c}|${th}|${t}`;
+        const key = `${c}|${th}|${t}${srSig}`;
         let P = logExpCache.get(key);
         if (P === undefined) {
-            const scaled = Qcf[c][th].map((row) => row.map((q) => q * t * eta));
-            const lin = math.expm(math.matrix(scaled)).toArray() as number[][];
+            // Increment C landmine: assemble the LINEAR mixture Σ_b w_b·exp(Q·t·η·m_b) FIRST, then a
+            // single elementwise Math.log.  The dense w_{b>0}·P_b terms make the summed matrix strictly
+            // positive everywhere even at the m_0=0 witness atom (exp(0)=I has exact-zero off-diagonals),
+            // so log is clean — a per-bin-log-then-logSumExp path would drag −∞ into every off-diagonal.
+            const Qbase = Qcf[c][th].map((row) => row.map((q) => q * t * eta));
+            const lin = mixedBranchP(siteRateBins, expmScaledFromQ(Qbase));
             P = lin.map((row) => row.map((v) => Math.log(v)));
             logExpCache.set(key, P);
         }
@@ -644,6 +654,7 @@ export function dynfieldHistoryBlockLogLik(
 export function dynfieldHistoryBlockLogLikMM(
     history: History, root: Node, cols: MSAColumn[], classes: number[],
     rho: Real[], piField: Real[][][], S: Real[][], eta: Real = 1, rhoChain: Real = 1,
+    siteRateBins: RateBins = SINGLE_SITE_RATE_BIN,
 ): Real {
     const m = cols.length, L = rho.length, A = piField[0][0].length;
     const tree = history.tree;
@@ -656,10 +667,12 @@ export function dynfieldHistoryBlockLogLikMM(
     for (const u of U) { let n = u; D.add(n); while (n !== mrca) { const p = Parent(n, tree, root)!; D.add(p); n = p; } }
 
     const Qcf = perClassFieldQ(piField, S);
+    const srSig = siteRateBinSig(siteRateBins);   // Increment C: '' at the single-bin default
     const expCache = new Map<string, Real[][]>();
     const branchP = (c: number, th: number, t: Real): Real[][] => {
-        const key = `${c}|${th}|${t}`; let P = expCache.get(key);
-        if (!P) { const sc = Qcf[c][th].map((rrow) => rrow.map((q) => q * t * eta)); P = math.expm(math.matrix(sc)).toArray() as number[][]; expCache.set(key, P); }
+        const key = `${c}|${th}|${t}${srSig}`; let P = expCache.get(key);
+        // Increment C: per-column linear mixture Σ_b w_b·exp(Q·t·η·m_b) (single-bin ⇒ exp(Q·t·η)).
+        if (!P) { const Qbase = Qcf[c][th].map((rrow) => rrow.map((q) => q * t * eta)); P = mixedBranchP(siteRateBins, expmScaledFromQ(Qbase)); expCache.set(key, P); }
         return P;
     };
     const blen = (a: Node, b: Node): Real => history.branchLength.get(makeBranchKey(a, b))!;
@@ -740,6 +753,7 @@ export function dynfieldHistoryBlockLogLikMM(
 export function dynfieldHistoryToKernelInputs(
     history: History, root: Node, cols: MSAColumn[], classes: number[],
     rho: Real[], piField: Real[][][], S: Real[][], eta: Real = 1, rhoChain: Real = 1,
+    siteRateBins: RateBins = SINGLE_SITE_RATE_BIN,
 ): DynfieldKernelInputs | null {
     const m = cols.length, L = rho.length, A = piField[0][0].length, Kc = piField.length;
     const tree = history.tree;
@@ -814,10 +828,15 @@ export function dynfieldHistoryToKernelInputs(
     const branchP = new Float64Array(nEdges * m * L * A * A);
     const beta = new Float64Array(nEdges * L);
     const pfRow = new Float64Array(nEdges * L * L);
+    // Increment C — HOST-PRECOMPUTE strategy: bake the per-column rate-bin mixture
+    // Σ_b w_b·exp(Q·t·η·m_b) into the flat `branchP` here, so the pure kernel + Rust/WASM/WGSL see
+    // ONE A×A matrix per (edge,column,field) and stay BYTE-IDENTICAL (no WASM rebuild).  The single-bin
+    // default returns exactly exp(Q·t·η) with a byte-identical cache key (`siteRateBinSig` = '').
+    const srSig = siteRateBinSig(siteRateBins);
     const expCache = new Map<string, number[][]>();
     const branchPExp = (c: number, th: number, t: Real): number[][] => {
-        const key = `${c}|${th}|${t}`; let P = expCache.get(key);
-        if (!P) { const sc = Qcf[c][th].map((r) => r.map((q) => q * t * eta)); P = math.expm(math.matrix(sc)).toArray() as number[][]; expCache.set(key, P); }
+        const key = `${c}|${th}|${t}${srSig}`; let P = expCache.get(key);
+        if (!P) { const Qbase = Qcf[c][th].map((r) => r.map((q) => q * t * eta)); P = mixedBranchP(siteRateBins, expmScaledFromQ(Qbase)); expCache.set(key, P); }
         return P;
     };
     for (let e = 0; e < nEdges; e++) {

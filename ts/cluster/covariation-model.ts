@@ -33,7 +33,8 @@ import { pairColumnLogProbPartial } from '../felsenstein-paired';
 import { pairColumnLogProbWasm, pairWasmAvailable } from '../wasm/felsenstein-paired-wasm';
 import type { ClusterContext } from './cluster-likelihood';
 import { PairLikelihoodCache, pottsHash, pPmarg } from './pair-marginal';
-import { dynfieldHistoryBlockLogLikMMWired as dynfieldHistoryBlockLogLikMM } from './dynfield-kernel';
+import { dynfieldBlockLogLikMarginalised } from './dynfield-moves';
+import { RateBins, SINGLE_RATE_BIN } from './dynfield-field-rate';
 
 /**
  * A history/params-bound scorer the partition sampler queries.  All three methods are over a block
@@ -210,6 +211,12 @@ export interface LatentFieldParams {
   eta?: Real;
   /** F81-on-DP field rate ρ_chain (default 1). */
   rhoChain?: Real;
+  /** Increment B — per-cluster field-flip-rate Γ+I bins (OUTER log-sum marginalisation over the
+   *  block scorer).  Default single `[m=1,w=1]` bin ⇒ Increment A. */
+  fieldRateBins?: RateBins;
+  /** Increment C — per-site substitution-rate Γ+I bins (INNER per-column branchP mixture).  Default
+   *  single `[m=1,w=1]` bin ⇒ Increment A. */
+  siteRateBins?: RateBins;
 }
 
 export function makeLatentFieldModel(params: LatentFieldParams): CovariationModel {
@@ -228,6 +235,11 @@ export function makeLatentFieldModel(params: LatentFieldParams): CovariationMode
       // likelihood; fall back to the construction-time params when the caller did not slot them
       // (the existing fixed-param tests + any non-sampling consumer).
       const { rho, piField, S, eta = 1, rhoChain = 1 } = opts.fieldParams ?? params;
+      // Increment B (field-rate) + C (site-rate) mixtures.  B is the OUTER log-sum over the block
+      // scorer (`dynfieldBlockLogLikMarginalised`); C is the INNER per-column branchP mixture (threaded
+      // to the scorer).  Both default to the single `[m=1,w=1]` bin ⇒ Increment A.
+      const fieldRate = (opts.fieldParams ?? params).fieldRateBins ?? SINGLE_RATE_BIN;
+      const siteRate = (opts.fieldParams ?? params).siteRateBins ?? SINGLE_RATE_BIN;
       // Per-prepare memos (params + the sampled site-classes can change between prepares).
       const singleMemo = new Map<MSAColumn, Real>();
       // Per-column site-class: CONDITION on the sampled assignment (no K_c^m marginalisation — that
@@ -236,7 +248,7 @@ export function makeLatentFieldModel(params: LatentFieldParams): CovariationMode
       const classOf = (col: MSAColumn): number => opts.siteClass?.get(ctx.colHash.get(col)!) ?? 0;
 
       const blockLogLikFixed = (cols: MSAColumn[]): Real =>
-        dynfieldHistoryBlockLogLikMM(history, ctx.root, cols, cols.map(classOf), rho, piField, S, eta, rhoChain);
+        dynfieldBlockLogLikMarginalised(history, ctx.root, cols, cols.map(classOf), rho, piField, S, eta, rhoChain, fieldRate, siteRate);
 
       const singletonLogLik = (col: MSAColumn): Real => {
         let v = singleMemo.get(col);
