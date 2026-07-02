@@ -34,6 +34,7 @@ export const treePriorRegistry: TreePriorDescriptor[] = [
         name: 'yule-tree-prior', displayName: 'Yule (pure-birth)', category: 'tree-prior',
         description: 'Pure-birth diversification prior.', flagKey: 'yule', cliFlag: '--yule',
         exclusiveGroup: 'tree-prior', impliesTimeTree: true, specType: 'yule', outputs: ['timed-tree'],
+        optionKeys: ['yuleLambdaPrior', 'yuleRootPrior', 'weightYuleLambda'],
         impliesTimeTreeMessage: '--yule implies --time-tree (Mode-2): the Yule prior scores node times.',
         parameters: [
             { name: 'yule.lambda', semanticType: 'rate', displayName: 'Birth rate λ', description: 'Pure-birth diversification (speciation) rate; conjugate-Gamma resampled.' },
@@ -53,6 +54,7 @@ export const treePriorRegistry: TreePriorDescriptor[] = [
         description: 'Death-augmented diversification prior (net diversification + turnover).',
         flagKey: 'birthDeath', cliFlag: '--birth-death', exclusiveGroup: 'tree-prior', impliesTimeTree: true,
         specType: 'birthDeath', outputs: ['timed-tree'],
+        optionKeys: ['bdDiversificationPrior', 'bdSamplingFraction', 'bdRootPrior', 'weightBdDiversification', 'weightBdTurnover'],
         impliesTimeTreeMessage: '--birth-death implies --time-tree (Mode-2): the birth-death prior scores node times.',
         parameters: [
             { name: 'bd.diversification', semanticType: 'positive-real', displayName: 'Net diversification d=λ−μ', description: 'Net diversification rate (birth minus death).' },
@@ -75,6 +77,7 @@ export const treePriorRegistry: TreePriorDescriptor[] = [
         description: 'Serially-sampled birth-death: sampling through time at rate ψ (fossils / dated genomes).',
         flagKey: 'fbd', cliFlag: '--fbd', exclusiveGroup: 'tree-prior', impliesTimeTree: true,
         outputs: ['timed-tree'],
+        optionKeys: ['fbdDiversificationPrior', 'fbdSerialRatePrior', 'fbdSamplingFraction', 'fbdRootPrior', 'weightFbdDiversification', 'weightFbdTurnover', 'weightFbdSerialRate'],
         impliesTimeTreeMessage: '--fbd implies --time-tree (Mode-2): the fossilised birth-death prior scores node times (serial tip ages via --dates).',
         parameters: [
             { name: 'bd.diversification', semanticType: 'positive-real', displayName: 'Net diversification d=λ−μ', description: 'Net diversification rate (birth minus death).' },
@@ -100,6 +103,7 @@ export const treePriorRegistry: TreePriorDescriptor[] = [
         description: 'Piecewise-constant birth-death: the genomic-epidemiology R_e(t) estimator.',
         flagKey: 'bdsky', cliFlag: '--bdsky', exclusiveGroup: 'tree-prior', impliesTimeTree: true,
         outputs: ['timed-tree', 'trajectory'],
+        optionKeys: ['bdskyIntervals', 'bdskyChangeTimes', 'bdskyRho', 'bdskyReSd', 'bdskyDeltaPrior', 'bdskyRootPrior', 'weightBdskyRe', 'weightBdskyDelta', 'weightBdskySamplingProportion'],
         impliesTimeTreeMessage: '--bdsky implies --time-tree (Mode-2): the birth-death skyline scores node times (serial tip ages via --dates).',
         parameters: [
             { name: 'bdsky.Re', semanticType: 'positive-real', displayName: 'Effective reproduction number R_e(t)', description: 'Per-interval effective reproduction number (skyline vector).' },
@@ -127,6 +131,7 @@ export const treePriorRegistry: TreePriorDescriptor[] = [
         description: 'Mechanistic SIR-driven birth-death: R_0, population size, prevalence trajectory.',
         flagKey: 'bdsir', cliFlag: '--bdsir', exclusiveGroup: 'tree-prior', impliesTimeTree: true,
         outputs: ['timed-tree', 'trajectory'],
+        optionKeys: ['bdsirIntervals', 'bdsirPopulation', 'bdsirSampleN', 'bdsirR0Mean', 'bdsirR0Sd', 'bdsirDeltaPrior', 'bdsirRho', 'bdsirRootPrior', 'weightBdsirR0', 'weightBdsirDelta', 'weightBdsirSamplingProportion', 'weightBdsirN'],
         impliesTimeTreeMessage: '--bdsir implies --time-tree (Mode-2): the birth-death-SIR prior scores node times (serial tip ages via --dates).',
         parameters: [
             { name: 'bdsir.R0', semanticType: 'positive-real', displayName: 'Basic reproduction number R_0', description: 'SIR basic reproduction number.' },
@@ -158,6 +163,7 @@ export const treePriorRegistry: TreePriorDescriptor[] = [
         description: 'Mechanistic SIR-driven coalescent (Volz): R_0, recovery rate γ, prevalence trajectory; the coalescent analog of BDSIR.',
         flagKey: 'phydyn', cliFlag: '--phydyn', exclusiveGroup: 'tree-prior', impliesTimeTree: true,
         outputs: ['timed-tree', 'trajectory'],
+        optionKeys: ['phydynPopulation', 'phydynSampleN', 'phydynR0Mean', 'phydynR0Sd', 'phydynGammaPrior', 'phydynOriginPrior', 'phydynSubsteps', 'weightPhydynR0', 'weightPhydynGamma', 'weightPhydynOrigin', 'weightPhydynN'],
         impliesTimeTreeMessage: '--phydyn implies --time-tree (Mode-2): the PhyDyn SIR coalescent scores node times (serial tip ages via --dates).',
         parameters: [
             { name: 'phydyn.R0', semanticType: 'positive-real', displayName: 'Basic reproduction number R_0', description: 'SIR basic reproduction number.' },
@@ -188,6 +194,7 @@ export const treePriorRegistry: TreePriorDescriptor[] = [
         description: 'Parametric coalescent with an exponentially growing/declining population Ne(t)=Ne0·e^{−g·t}.',
         flagKey: 'growthCoalescentExp', cliFlag: '--growth-coalescent-exp', exclusiveGroup: 'tree-prior', impliesTimeTree: true,
         outputs: ['timed-tree', 'trajectory'],
+        optionKeys: ['growthExpNePrior', 'growthExpRateSd', 'weightGrowthExpNe', 'weightGrowthExpRate'],
         impliesTimeTreeMessage: '--growth-coalescent-exp implies --time-tree (Mode-2): the growth coalescent scores node times (serial tip ages via --dates).',
         parameters: [
             { name: 'growth.Ne0', semanticType: 'positive-real', displayName: 'Present effective size Ne0', description: 'Effective population size at the present; conjugate-Gibbs resampled.' },
@@ -209,6 +216,7 @@ export const treePriorRegistry: TreePriorDescriptor[] = [
         description: 'Parametric coalescent with a logistic population Ne(t) (present size N0, carrying capacity K, growth rate g).',
         flagKey: 'growthCoalescentLogistic', cliFlag: '--growth-coalescent-logistic', exclusiveGroup: 'tree-prior', impliesTimeTree: true,
         outputs: ['timed-tree', 'trajectory'],
+        optionKeys: ['growthLogisticN0Prior', 'growthLogisticKPrior', 'growthLogisticRateSd', 'weightGrowthLogisticN0', 'weightGrowthLogisticK', 'weightGrowthLogisticRate'],
         impliesTimeTreeMessage: '--growth-coalescent-logistic implies --time-tree (Mode-2): the logistic-growth coalescent scores node times (serial tip ages via --dates).',
         parameters: [
             { name: 'growth.N0', semanticType: 'positive-real', displayName: 'Present size N0', description: 'Effective population size at the present.' },
@@ -234,6 +242,7 @@ export const treePriorRegistry: TreePriorDescriptor[] = [
         flagKey: 'bdmm', cliFlag: '--bdmm', exclusiveGroup: 'tree-prior', impliesTimeTree: true,
         outputs: ['timed-tree', 'trajectory', 'node-label', 'scalar-posterior'],
         requiresLeafAnnotations: ['phylogeography.deme'],
+        optionKeys: ['bdmmDemeData', 'bdmmRho', 'bdmmReSd', 'bdmmDeltaPrior', 'bdmmMigPrior', 'bdmmRootPrior', 'weightBdmmRe', 'weightBdmmDelta', 'weightBdmmSamplingProportion', 'weightBdmmMigration'],
         impliesTimeTreeMessage: '--bdmm implies --time-tree (Mode-2): the multi-type birth-death scores node times (serial tip ages via --dates; per-leaf types via --bdmm-deme-data).',
         parameters: [
             { name: 'bdmm.Re', semanticType: 'positive-real', displayName: 'Per-type R_e', description: 'Per-type effective reproduction number (length-K vector).' },
@@ -266,6 +275,7 @@ export const treePriorRegistry: TreePriorDescriptor[] = [
         description: 'Structured (multi-deme) coalescent with migration.', flagKey: 'masco', cliFlag: '--masco',
         exclusiveGroup: 'tree-prior', impliesTimeTree: true, outputs: ['timed-tree', 'node-label'],
         requiresLeafAnnotations: ['phylogeography.deme'],
+        optionKeys: ['mascoDemeData', 'mascoNe', 'mascoMigration', 'mascoNePrior', 'mascoMigPrior', 'weightMascoNe', 'weightMascoMigration'],
         impliesTimeTreeMessage: '--masco implies --time-tree (Mode-2): the structured coalescent needs node times.',
         parameters: [
             { name: 'mascot.Ne', semanticType: 'positive-real', displayName: 'Per-deme effective size Ne', description: 'Per-deme effective population size (length-K vector).' },

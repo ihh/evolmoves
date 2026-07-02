@@ -102,9 +102,10 @@ runner + Web Worker.
 
 - [x] Branch `evolplans` off `main`.
 - [x] 0C: `allPlugins()` + `scripts/emit-registry.ts` → `registry.json` (+ snapshot test). **SHIPPED** — see §6bis.
-- [ ] Scaffold the React + TypeScript app (Vite recommended; app framework your call) importing `registry.json`.
-- [ ] v1: render the BEAUti-equivalent panels from descriptor metadata; emit `manifest.json`; validate
-      round-trip via `evolmoves rerun`.
+- [x] Scaffold the React + TypeScript app (Vite) importing `registry.json`. **SHIPPED** — `web/` (see §6ter).
+- [x] v1: render the BEAUti-equivalent panels from descriptor metadata; emit `manifest.json`; validate
+      round-trip via `evolmoves rerun`. **SHIPPED** — the round-trip is a jest test (`manifest-builder.test.ts`)
+      that runs a builder-emitted manifest through `evolmoves rerun`; browser-smoke-verified live.
 - [x] Descriptor-completion backlog (parallelizable) to fill the Priors/Operators/Results panels — **DONE**
       for all 36 plugins (parameters + operators + outputs + specType). Remaining named deferral: a full
       per-operator default-weight audit for the advanced covariation plugins (dynfield's 13 ops — the
@@ -134,8 +135,32 @@ The load-bearing registry export is done and green (`ts/__tests__/registry.test.
   and `specType` where a codec exists (tree priors bdsky/bdsir/fbd/phydyn/growth/bdmm/masco have NO codec —
   Mode-2 single-chain, reconstructed from CLI flags — so `specType` is correctly absent there).
 
-**Next (frontend):** scaffold the Vite + React SPA that fetches `registry.json` and renders the panels
-(§4 contract: `registry.json` in → `manifest.json` out, validated via `evolmoves rerun`).
+## 6ter. v1 config-builder — what shipped (2026-07-02, on branch `evolplans`)
+
+The §4 contract realised: `registry.json` in → `manifest.json` out, runnable via `evolmoves rerun`.
+
+- **`ts/evolplans/manifest-builder.ts`** — the browser-safe, kernel-DECOUPLED core: maps plugin
+  selections + option values → a `RunManifest` byte-compatible with `mcmc --manifest`. Takes the plugin
+  list as DATA (the frontend passes `registry.json`'s `plugins`), so its only runtime import is the pure
+  `options-spec` (reuses `parseOptions` ⇒ the form coerces exactly as the CLI). Handles boolean-flag vs
+  VALUE-flag plugins (`--gamma <K>` needs a value) and exclusive-group validation.
+- **`ts/__tests__/manifest-builder.test.ts`** — 7 tests incl. the load-bearing acceptance test: a
+  builder-emitted manifest runs unchanged through `evolmoves rerun` and produces a coherent chain.
+- **`web/`** — Vite + React + TS SPA. Fetches `registry.json`; renders tree-prior/factor RADIOS +
+  compositional CHECKBOXES + per-plugin option sub-forms (from `optionKeys` → `OPTION_SPECS`); live
+  `manifest.json` preview + download. `npm run gen-registry` projects the kernel registries into
+  `web/public/registry.json` (gitignored). Builds clean (254 KB / 75 KB gzip; the `import type`
+  term-codec import keeps the kernel/`fs` out of the bundle). Browser-smoke-verified: selecting BDSKY+GTR
+  emits `{bdsky:true, timeTree:true, gtr:true, bdskyIntervals:5, …}`.
+
+All tree-prior + factor + compositional descriptors now carry `optionKeys`, so every plugin's
+sub-options render in its panel (the full "MASCO/BDMM structured-epidemic in 5 panels" demo). The
+registry snapshot test validates every `flagKey`/`optionKey` against `OPTION_SPECS`, so a stale key
+fails loudly.
+
+**Next:** v2 (in-browser launcher + Web Worker running `runMCMC` off the UI thread, streaming
+`onThinnedSample` into live panels), per execution-plan Phase 2 (0B browser-WASM path is its prereq
+and is already shipped).
 
 **Contract with the kernel-side agent:** it keeps `ts/browser.ts`, `options-spec.ts`, the registries, the
 `OutputType` enum, and the manifest/rerun path stable, and updates these planning docs. If you need a
