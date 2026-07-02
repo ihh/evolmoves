@@ -4,13 +4,24 @@
   "description": "",
   "main": "index.js",
   "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "browser": "./ts/browser.ts",
+      "node": "./ts/mcmc-runner.ts",
+      "default": "./ts/mcmc-runner.ts"
+    },
+    "./browser": "./ts/browser.ts"
+  },
   "bin": {
     "evolmoves": "./ts/cli/evolmoves.ts"
   },
   "scripts": {
     "test": "jest",
     "typecheck": "tsc -p tsconfig.typecheck.json",
-    "build:wasm": "cd rust && wasm-pack build --target nodejs --features wasm",
+    "build:wasm": "npm run build:wasm:node",
+    "build:wasm:node": "cd rust && wasm-pack build --target nodejs --out-dir pkg --features wasm",
+    "build:wasm:web": "cd rust && wasm-pack build --target web --out-dir pkg-web --features wasm",
     "test:stat": "jest --testPathPattern='_stat_' --testPathIgnorePatterns='/node_modules/|/_ultrastat_|/\\.claude/'",
     "test:ultrastat": "jest --testPathPattern='_ultrastat_' --testPathIgnorePatterns='/node_modules/|/\\.claude/'",
     "test:all": "jest --testPathIgnorePatterns='/node_modules/|/\\.claude/'",

@@ -13,15 +13,11 @@
  * CORRECT (it computes the same deterministic likelihood), so it is used for
  * production protein runs while bit-identical golden tests stay on TS.
  */
-import * as fs from 'fs';
-import * as path from 'path';
-import { createRequire } from 'module';
+import { getWasmModuleSync } from './wasm-loader';
 import { History } from '../history';
 import { Node, makeBranchKey, GetTreeNodes, Children, Parent, postorderTraversal, SubtreeRoot } from '../tree';
 import { MSAColumn, ColumnNodes, ColumnResidues } from '../msa';
 import { DenseRateMatrix } from '../submat';
-
-const nodeRequire = createRequire(import.meta.url);
 
 interface PairWasmModule {
   pair_column_log_prob_wasm(
@@ -33,22 +29,14 @@ interface PairWasmModule {
   ): number;
 }
 
-let mod: PairWasmModule | null = null;
-let tried = false;
 let disabled = false;
+/** The shared loader, narrowed to this shim's kernel surface (and gated by the
+ *  test/benchmark `disabled` flag).  Node: lazily requires rust/pkg on first
+ *  call.  Browser: returns the module initialised by initBrowserWasm(). */
 function load(): PairWasmModule | null {
-  if (tried) return disabled ? null : mod;
-  tried = true;
-  try {
-    const here = path.dirname(new URL(import.meta.url).pathname);
-    const pkg = path.resolve(here, '../../rust/pkg/evolmoves.js');
-    if (!fs.existsSync(pkg)) return null;
-    const m = nodeRequire(pkg) as PairWasmModule;
-    mod = typeof m.pair_column_log_prob_wasm === 'function' ? m : null;
-  } catch {
-    mod = null;
-  }
-  return mod;
+  if (disabled) return null;
+  const m = getWasmModuleSync() as unknown as Partial<PairWasmModule> | null;
+  return m && typeof m.pair_column_log_prob_wasm === 'function' ? (m as PairWasmModule) : null;
 }
 
 /** Test/benchmark escape hatch: force the TS fallback even when WASM is present. */

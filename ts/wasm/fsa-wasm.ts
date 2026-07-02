@@ -15,10 +15,7 @@
  * - Sequence / column lists cross as CSR-flat `Uint32Array` + offsets.
  * - Sparse posteriors come back as three parallel arrays.
  */
-import { createRequire } from 'module';
-import * as path from 'path';
-import * as fs from 'fs';
-
+import { getWasmModuleSync } from './wasm-loader';
 import { Real } from '../mathutil';
 import {
     pairPosteriors as tsPairPosteriors,
@@ -41,8 +38,6 @@ import {
     FSAPipelineBackend, FSAPipelineInput, FSAPipelineOutput,
     initialAlignmentPipeline, defaultFsaBackend,
 } from '../fsa/pipeline';
-
-const nodeRequire = createRequire(import.meta.url);
 
 interface FsaPairPosteriorsResultWasm {
     tau_star(): number;
@@ -209,24 +204,15 @@ interface FsaWasmModule {
     ): FsaAmapResultWasm | undefined;
 }
 
-let wasmModule: FsaWasmModule | null = null;
-let wasmTriedLoad = false;
 let forceTsFallback = false;
 
 export function setForceTsFallbackFsa(v: boolean): void { forceTsFallback = v; }
 
+/** The shared loader, narrowed to this shim's kernel surface.  Node: lazily
+ *  requires rust/pkg on first call.  Browser: returns the module initialised by
+ *  initBrowserWasm() (throws if called pre-init — see wasm-loader). */
 function tryLoadWasm(): FsaWasmModule | null {
-    if (wasmTriedLoad) return wasmModule;
-    wasmTriedLoad = true;
-    try {
-        const here = path.dirname(new URL(import.meta.url).pathname);
-        const pkg = path.resolve(here, '../../rust/pkg/evolmoves.js');
-        if (!fs.existsSync(pkg)) return null;
-        wasmModule = nodeRequire(pkg) as FsaWasmModule;
-    } catch {
-        wasmModule = null;
-    }
-    return wasmModule;
+    return getWasmModuleSync() as unknown as FsaWasmModule | null;
 }
 
 export function fsaWasmAvailable(): boolean {

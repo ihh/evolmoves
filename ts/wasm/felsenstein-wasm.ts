@@ -15,11 +15,9 @@
  *
  * f64 throughout.  No precision loss vs. the TS reference.
  */
-import { createRequire } from 'module';
-import * as path from 'path';
-import * as fs from 'fs';
 import * as math from 'mathjs';
 
+import { getWasmModuleSync } from './wasm-loader';
 import { History, BuildMSA } from '../history';
 import {
     PrecomputedFelsensteinParams,
@@ -34,8 +32,6 @@ import { RateMatrix } from '../submat';
 import { MSAColumn, ColumnResidues } from '../msa';
 import { Real } from '../mathutil';
 import { felsensteinGpuEnabled } from '../gpu-policy';
-
-const nodeRequire = createRequire(import.meta.url);
 
 interface WasmModule {
     felsenstein_batch_columns_log_prob(
@@ -78,23 +74,11 @@ interface WasmModule {
     ): Float64Array;
 }
 
-let wasmModule: WasmModule | null = null;
-let wasmTriedLoad = false;
-
+/** The shared loader, narrowed to this shim's kernel surface.  Node: lazily
+ *  requires rust/pkg on first call.  Browser: returns the module initialised by
+ *  initBrowserWasm() (throws if called pre-init — see wasm-loader). */
 function tryLoadWasm(): WasmModule | null {
-    if (wasmTriedLoad) return wasmModule;
-    wasmTriedLoad = true;
-    try {
-        // Resolve relative to THIS file (so it works whether jest sets
-        // cwd to repo root or to a subdir).
-        const here = path.dirname(new URL(import.meta.url).pathname);
-        const pkg = path.resolve(here, '../../rust/pkg/evolmoves.js');
-        if (!fs.existsSync(pkg)) return null;
-        wasmModule = nodeRequire(pkg) as WasmModule;
-    } catch {
-        wasmModule = null;
-    }
-    return wasmModule;
+    return getWasmModuleSync() as unknown as WasmModule | null;
 }
 
 /** Test-only escape hatch: force the TS fallback path even when
