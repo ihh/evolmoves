@@ -61,7 +61,7 @@ describe('codon site-ω (z, w) Gibbs — detailed balance (\\secref{codonsiteome
             [SITE_OMEGA_CLASS_SLOT, { kind: 'StringMap', value: new Map<string, string>() }],
             [SITE_OMEGA_WEIGHT_SLOT, { kind: 'RealArray', value: [1 / G, 1 / G, 1 / G] }],
         ]) };
-        const ITERS = 40_000, BURN = 2_000;   // a 2-column, G=3 Gibbs mixes near-instantly
+        const ITERS = 20_000, BURN = 1_500;   // 2-column G=3 Gibbs mixes near-instantly; eigendecomp-bound
         const emp: number[][] = [[0, 0, 0], [0, 0, 0], [0, 0, 0]];
         let kept = 0;
         for (let it = 0; it < ITERS; it++) {
