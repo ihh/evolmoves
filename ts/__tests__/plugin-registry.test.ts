@@ -8,7 +8,7 @@ import { factorPluginRegistry, checkFactorExclusivity } from '../factor-registry
 
 describe('tree-prior registry (\\secref{bdsky} et al.)', () => {
     it('every descriptor is a well-formed exclusiveGroup:tree-prior PluginDescriptor', () => {
-        expect(treePriorRegistry.length).toBe(9);   // yule, birth-death, fbd, bdsky, bdsir, growth-exp, growth-logistic, bdmm, masco
+        expect(treePriorRegistry.length).toBe(10);   // yule, birth-death, fbd, bdsky, bdsir, phydyn, growth-exp, growth-logistic, bdmm, masco
         for (const d of treePriorRegistry) {
             expect(d.exclusiveGroup).toBe('tree-prior');
             expect(d.impliesTimeTree).toBe(true);
@@ -72,7 +72,7 @@ describe('factor registry — likelihood-factor exclusivity (\\secref{cat} et al
     it('registry lists the substitution owners + 2 indel-only owners; mixdom/summed-out own both', () => {
         const sub = factorPluginRegistry.filter(p => p.ownsSubstitution).map(p => p.flagKey);
         const indel = factorPluginRegistry.filter(p => p.ownsIndel).map(p => p.flagKey);
-        expect(sub).toEqual(['gtr', 'sampleCmixture', 'sampleGyOmega', 'sampleSiteOmega', 'sampleRaser', 'sampleRaserPersite', 'branchOmega', 'sampleTkfdp', 'sampleDynfield', 'sampleCat', 'mixdom', 'sampleMixdom', 'summedOutMsa']);
+        expect(sub).toEqual(['gtr', 'sampleCmixture', 'sampleGyOmega', 'sampleSiteOmega', 'sampleRaser', 'sampleRaserPersite', 'branchOmega', 'branchSiteOmega', 'sampleTkfdp', 'sampleDynfield', 'sampleCat', 'mixdom', 'sampleMixdom', 'summedOutMsa']);
         expect(indel).toEqual(['mixdom', 'sampleMixdom', 'summedOutMsa', 'mixfrag', 'sampleMixfrag']);
     });
 
