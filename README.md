@@ -55,7 +55,10 @@ the multiple alignment under the TKF92 indel model, and additionally supports:
   shift their rate and on which branches (`--sample-raser-persite`, reporting per-site P(ν>0) and
   a shift-branch report), and *lineage-specific* selection — a branch-site dN/dS test that places a
   foreground clade under its own ω versus a background ω (`--branch-omega "A,B"`, the PAML two-ratio
-  branch model; ω_foreground>1 flags positive selection on that lineage) — each SBC- or
+  branch model; ω_foreground>1 flags positive selection on that lineage), plus the full **branch-site**
+  test (`--branch-site-omega "A,B"`, Yang-Nielsen model A) in which a *fraction of sites* on the
+  foreground clade carry positive selection (ω₂≥1) while the background stays purifying/neutral,
+  reporting a per-site posterior of foreground positive selection — each SBC- or
   detailed-balance-gated.
 - **Tree & clock priors** — uniform (Mode 1) and dated time-tree (Mode 2, `--time-tree`)
   with constant-N_e coalescent (with serial/heterochronous tips) + UCLN relaxed clock;
@@ -67,14 +70,18 @@ the multiple alignment under the TKF92 indel model, and additionally supports:
   SIR (`--bdsir`, a mechanistic epidemic giving R₀, susceptible population size and the
   prevalence trajectory), the parametric growth coalescent (`--growth-coalescent-exp` /
   `--growth-coalescent-logistic`, reading an exponential or logistic population growth rate off
-  dated genomes), and the multi-type / structured birth-death (`--bdmm`, per-type R_e + between-type
-  migration for structured epidemics — the birth-death analog of the structured coalescent); node-age
+  dated genomes), the multi-type / structured birth-death (`--bdmm`, per-type R_e + between-type
+  migration for structured epidemics — the birth-death analog of the structured coalescent), and the
+  PhyDyn ODE-structured SIR coalescent (`--phydyn`, a mechanistic epidemic — R₀, recovery rate and
+  prevalence — the coalescent analog of `--bdsir`); node-age
   fossil calibrations (`--calibrate`) and monophyly constraints
   (`--constraint`, enforced at proposal construction); structured coalescent (MASCO, with
   serial tips) and discrete-trait phylogeography (Lemey CTMC) terms.
 - **Indel / alignment plugins** — MixFrag fragment-mixture indels (`--mixfrag`), MixDom
   domain-segmentation models (`--mixdom`), the TKF-DP column-covariation sampler
-  (`--sample-tkfdp`) and its cap>2 dynamic latent field (`--sample-dynfield`).
+  (`--sample-tkfdp`) and its cap>2 dynamic latent field (`--sample-dynfield`, with optional
+  discretised-Γ+I heterotachy on the per-cluster field-flip rate and the per-site substitution rate,
+  `--dynfield-field-rate-bins` / `--dynfield-site-rate-bins`).
 - **Summed-out-MSA / full-sequence targets** (`--summed-out-msa`) — sample
   `π(H,anc) ∝ P_seq(all node seqs)·P(align|seqs)`, the seam for sequence models that score
   full sequences without emitting an alignment (e.g. neural seq2seq evolution models). See
