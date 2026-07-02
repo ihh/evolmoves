@@ -655,6 +655,18 @@ async function executeMcmcRun(opts: any): Promise<void> {
                 if (!opts.quiet) process.stderr.write('--birth-death implies --time-tree (Mode-2): the birth-death prior scores node times.\n');
             }
         }
+        // F3 serially-sampled fossilised birth-death (\secref{fbd}) — the through-time
+        // sampling sibling of the crBD; owns the genealogy prior (single owner).
+        if (opts.fbd) {
+            if (opts.yule) { process.stderr.write('Error: --fbd and --yule both own the tree prior; choose one.\n'); process.exit(1); }
+            if (opts.birthDeath) { process.stderr.write('Error: --fbd and --birth-death both own the tree prior; choose one.\n'); process.exit(1); }
+            if (opts.masco) { process.stderr.write('Error: --fbd and --masco both own the tree prior; choose one.\n'); process.exit(1); }
+            if (opts.families) { process.stderr.write('Error: --fbd is not compatible with --families (Mode-2 × multi-family is a later increment).\n'); process.exit(1); }
+            if (!opts.timeTree) {
+                opts.timeTree = true;
+                if (!opts.quiet) process.stderr.write('--fbd implies --time-tree (Mode-2): the fossilised birth-death prior scores node times (serial tip ages via --dates).\n');
+            }
+        }
         // F3.3 node-age calibration + monophyly constraint (\secref{nodecalibration}); both are
         // Mode-2 (a calibration scores node ages; monophyly is DB-validated via the Mode-2
         // reattach support restriction).
@@ -1639,6 +1651,17 @@ async function executeMcmcRun(opts: any): Promise<void> {
                     rootAgePriorRate: parseFloat(opts.bdRootPrior),
                     diversificationWeight: parseFloat(opts.weightBdDiversification),
                     turnoverWeight: parseFloat(opts.weightBdTurnover),
+                });
+            } else if (opts.fbd) {
+                const { fbdTerm } = await import('../timetree/fbd');
+                genealogyPrior = fbdTerm({
+                    diversificationPriorRate: parseFloat(opts.fbdDiversificationPrior),
+                    serialRatePriorRate: parseFloat(opts.fbdSerialRatePrior),
+                    samplingFraction: parseFloat(opts.fbdSamplingFraction),
+                    rootAgePriorRate: parseFloat(opts.fbdRootPrior),
+                    diversificationWeight: parseFloat(opts.weightFbdDiversification),
+                    turnoverWeight: parseFloat(opts.weightFbdTurnover),
+                    serialRateWeight: parseFloat(opts.weightFbdSerialRate),
                 });
             } else {
                 genealogyPrior = constantCoalescentTermFixedNe(Ne);
