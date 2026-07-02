@@ -1,5 +1,12 @@
 # Substitution-axis models for viral/pathogen analysis — plugin roadmap
 
+> **Status (2026-07-02):** **S0 codon site-ω (FUBAR-style) SHIPPED** (`--sample-site-omega`,
+> `\secref{codonsiteomega}`, DB-gated). **S1 covarion / RASER — global-ν v1 SHIPPED**
+> (`--sample-raser`, `\secref{raser}`, reductions + reversibility + ν-DB-gated); PER-SITE ν (the
+> full RASER shift-branch report) is the named increment 2. Note the numbering below tags BOTH
+> branch-site ω (row 2) and covarion/RASER (row 3) as "S1" — they were parallel second-tier
+> candidates; RASER was built as the S1 realised. Branch-site ω remains a future increment.
+
 **Date:** 2026-07-01. **Source:** a research agent's primary-source survey (HyPhy/Datamonkey,
 PAML, Pupko-lab tools, BEAST X, PHASE). Companion to the demographic/tree-prior survey
 `phylodynamics-roadmap-2026-07-01.md`. These are the **substitution-model / rate-variation /

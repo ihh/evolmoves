@@ -14,8 +14,13 @@
 Phylogenetics-like substitution-model extensions that plug into the per-column
 {\tt substitution-felsenstein} likelihood-factor override (\secref{cat}): detecting
 per-site selection and rate variation, the workhorses of viral molecular epidemiology.
-Each is a per-column latent-class mixture, the same machinery as the CAT site-class
-model (\secref{cat}) with a different per-class generator.
+Two shapes recur.  Most are a {\em per-column latent-class mixture} --- the same
+machinery as the CAT site-class model (\secref{cat}) with a different per-class
+generator (the codon-$\omega$ mixture, \secref{codonsiteomega}).  The covarion
+(\secref{raser}) instead replaces the generator itself with a {\em compound}
+(rate-class $\times$ residue) CTMC whose hidden rate class switches {\em along}
+branches, so the per-column factor is an ordinary Felsenstein pruning on an enlarged
+state space; its zero-switching limit recovers the $+\Gamma$ mixture.
 
 \subsection{Per-site codon selection: an $\omega$ mixture over GY94 matrices}
 \seclabel{codonsiteomega}
@@ -64,3 +69,64 @@ calibrated in aggregate, not as per-site estimates \cite{YangWongNielsen2005}.  
 held fixed (the $G$ generators are cached); sampled $\kappa$ and the M8 Beta+point-mass
 reshaping are later increments.  At $G=1$ \eqref{eq:siteomegamix} reduces to the
 single-$\omega$ Goldman--Yang M0 substitution factor --- a bit-checked reduction.
+
+\subsection{Heterotachy across lineages: the covarion / SSRV compound generator (RASER)}
+\seclabel{raser}
+
+Rate variation {\em across lineages} --- {\em heterotachy}, a site that speeds up and
+slows down over evolutionary time --- is the covarion hypothesis
+\cite{FitchMarkowitz1970}, modelled as a site-specific rate that is itself a hidden
+continuous-time Markov process switching {\em along} branches \cite{TuffleySteel1998,
+Galtier2001}.  Its per-site elaboration --- a per-column switching rate whose posterior
+localises the branches on which a site's rate shifts --- is the RASER model (Rate Shift
+EstimatoR) of \cite{PennEtAl2008}.
+
+Let the base substitution generator be $\submat$ over the $A$-letter alphabet with
+equilibrium $\eqm$, and let $r_1,\dots,r_m$ be $m$ rate multipliers (the mean-one
+$\Gamma$-quantile discretisation of \secref{subparam}, class weights $w_k$).  A hidden
+rate-class index $k\in\{1,\dots,m\}$ evolves along each branch as a Poisson switch with
+generator $Q_{\mathrm{switch}} = \nu\,(F - I)$, $F_{kl}=w_l$ (stationary distribution
+$\mathbf{w}$, switching rate $\nu\ge 0$).  The rate class and the residue evolve jointly
+on the {\em compound} state $(k,x)\in\{1,\dots,m\}\times\alphabet$ under the Kronecker-sum
+generator
+\begin{equation}
+\mathbf{Q} \;=\; Q_{\mathrm{switch}}\otimes I_A \;+\; I_m\otimes \mathrm{diag}\!\big(r_1\submat,\dots,r_m\submat\big),
+\qquad
+\mathbf{Q}_{(k,x),(l,y)} =
+\begin{cases}
+r_k\,\submat_{xy} & k=l,\ x\ne y,\\
+\nu\,w_l & k\ne l,\ x=y,\\
+\end{cases}
+\eqnlabel{rasercompound}
+\end{equation}
+(diagonal by conservation).  $\mathbf{Q}$ is reversible with respect to
+$\boldsymbol{\pi}(k,x)=w_k\,\eqm_x$ --- the switch part inherits reversibility from
+$\mathbf{w}$ and the substitution part from $\eqm$ --- so Felsenstein pruning on the
+compound state is root-independent.  The substitution factor is the {\em ordinary}
+per-column pruning ($\columnprob$, \secref{felsenstein}) run on $\mathbf{Q}$, with each leaf residue $x$
+{\em broadcast} to the $m$ compound copies $\{(k,x):k=1,\dots,m\}$ (the hidden class is
+unobserved at the tips); the root prior is $\boldsymbol{\pi}$.  Because the switch couples
+classes, $\mathbf{Q}$ is dense on the $mA$ states --- it is {\em not} block-diagonal, so
+the $+\Gamma$ per-class fast path does not apply and the cost is the $m^2$ blow-up, the
+price of modelling rate shifts.
+
+Two reductions pin the construction (both machine-precision, verified):
+\begin{equation}
+\nu = 0:\ \ \mathbf{Q}=\mathrm{diag}(r_k\submat)\ \Rightarrow\ \log L_{\mathrm{sub}}=\sum_c\log\sum_{k} w_k\,\prob{c\mid r_k\submat}\ \ (\text{the }+\Gamma\text{ mixture}),
+\qquad
+m = 1:\ \ \mathbf{Q}=\submat.
+\eqnlabel{raserreductions}
+\end{equation}
+At $\nu=0$ the compound generator is block-diagonal and the model is exactly the
+across-site $+\Gamma$ rate mixture (\secref{subparam}); at $m=1$ it {\em is} the base
+generator.  Finite $\nu$ interpolates: genuine heterotachy.
+
+{\em v1} samples one {\em global} switching rate $\nu$ (shared by all sites) under a
+$\mathrm{Gamma}$ prior, by a multiplicative log-space random-walk Metropolis slide (the
+$\Gamma$ shape $\alpha$ optionally alongside); this is the covarion / SSRV
+(site-specific-rate-variation) model \cite{Galtier2001}.  The full RASER per-site
+$\nu_c$ with its shift-branch report --- a per-column latent reusing the codon-site-$\omega$
+allocation machinery of \secref{codonsiteomega} --- is a named later increment.  Unlike
+the per-column mixtures, the global-$\nu$ covarion carries {\em no} column-keyed latent
+state, so it composes freely with alignment and topology co-sampling (the compound
+transition matrices are cached and re-keyed on the branch lengths).
