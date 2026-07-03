@@ -321,15 +321,24 @@ code {
 .evolmoves-logo svg { display: block; width: 100%; height: auto; overflow: visible; }
 .em-branch { animation: em-sway 900ms ease-out var(--em-delay, 0ms) both; }
 @keyframes em-sway { from { transform: rotate(var(--em-sway, 0deg)); } }
-/* Critters ride the sway and flash colour on load — the same saturation pulse as the 404 critters
-   (0.45 → 1 → 0.45), staggered by the limb's --em-delay so it reads with the gust. */
-.em-critter { filter: saturate(0.7); animation: em-pulse 900ms ease-out var(--em-delay, 0ms) both; }
+/* The moon rises a touch on load, behind the branches. */
+.em-moon { animation: em-moon-rise 1400ms ease-out both; }
+@keyframes em-moon-rise { from { transform: translateY(14px); } }
+/* Critters ride the sway and flash colour on load — the same saturation pulse as the 404 critters,
+   staggered by the limb's --em-delay. A soft white glow lifts them off the dark branches. The glow is
+   carried in every keyframe (an animated `filter` overrides a static one), constant while saturation
+   pulses. */
+.em-critter { filter: saturate(0.7) drop-shadow(0 0 2px rgba(255,255,255,0.55)); stroke: #1d1d1f; stroke-width: 1.1px; animation: em-pulse 900ms ease-out var(--em-delay, 0ms) both, em-scale 900ms ease-out var(--em-delay, 0ms) both; }
+/* Thin black border: a non-scaling stroke inherited by the critter's paths (constant screen width). */
+.em-critter * { vector-effect: non-scaling-stroke; }
 @keyframes em-pulse {
-    0%   { filter: saturate(0.7); animation-timing-function: ease-in; }
-    50%  { filter: saturate(1.25); animation-timing-function: ease-out; }
-    100% { filter: saturate(0.7); }
+    0%   { filter: saturate(0.7)  drop-shadow(0 0 2px rgba(255,255,255,0.55)); animation-timing-function: ease-in; }
+    50%  { filter: saturate(1.25) drop-shadow(0 0 2px rgba(255,255,255,0.55)); animation-timing-function: ease-out; }
+    100% { filter: saturate(0.7)  drop-shadow(0 0 2px rgba(255,255,255,0.55)); }
 }
+/* Critters start ~20% larger and settle to size (alongside the sway + colour pulse). */
+@keyframes em-scale { from { transform: scale(1.2); } }
 @media (prefers-reduced-motion: reduce) {
-    .em-branch { animation: none; }
-    .em-critter { animation: none; filter: none; }
+    .em-branch, .em-moon { animation: none; }
+    .em-critter { animation: none; filter: saturate(0.85) drop-shadow(0 0 2px rgba(255,255,255,0.55)); }
 }

@@ -240,10 +240,13 @@ function moonMarkup(color: string, cx = 660, cy = 140, r = 58): string {
     [-4, 18, 4],
     [18, -14, 3],
   ];
+  // The crater offsets/radii were authored for r=58; scale them so the moon looks the SAME at any
+  // radius (s=1 ⇒ byte-identical to the original — e.g. the 404 scene, which always uses r=58).
+  const s = r / 58;
   return (
     `<circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="${color}" stroke-width="3"/>` +
     craters
-      .map(([dx, dy, rr]) => `<circle cx="${cx + dx}" cy="${cy + dy}" r="${rr}" fill="none" stroke="${color}" stroke-width="2"/>`)
+      .map(([dx, dy, rr]) => `<circle cx="${f(cx + dx * s)}" cy="${f(cy + dy * s)}" r="${f(rr * s)}" fill="none" stroke="${color}" stroke-width="2"/>`)
       .join("")
   );
 }
@@ -562,14 +565,16 @@ export function makeSwayingTreeScene(options: SwayingTreeOptions = {}): string {
   const fadeLen = Math.min(0.16 * treeH, Math.max(1, cutY - DEFAULT_TREE.canopyY));  // fade the trunk, not the canopy
   const fadeTop = cutY - fadeLen;
 
-  // Moon behind the tree, upper-right (an outline moon); grow the bbox up-and-right to fit it.
+  // Moon low in the upper-right canopy, BEHIND the branches (partially obscured). Placed to sit WITHIN
+  // the tree bbox so it doesn't grow the logo's height.
   let moonSvg = "";
   if (moon) {
-    const mr = 0.16 * (maxX - minX);
-    const mcx = maxX - 0.25 * mr, mcy = minY + 0.35 * mr;
+    const mr = 0.15 * (maxX - minX);
+    // Centre just past the tree's right edge so only ~1/3 of the moon overlaps the canopy; the rest
+    // sits in open space to the right. Grow the bbox RIGHT only (width) — the height is unchanged.
+    const mcx = maxX + 0.15 * mr, mcy = minY + 1.5 * mr;
     moonSvg = moonMarkup(moonColor, mcx, mcy, mr);
     maxX = Math.max(maxX, mcx + mr);
-    minY = Math.min(minY, mcy - mr);
   }
 
   const pad = 16;
@@ -590,25 +595,34 @@ export function makeSwayingTreeScene(options: SwayingTreeOptions = {}): string {
 
   const baseBranches = segs.filter((_, i) => !animated.has(i)).map((s) => segmentPath(s, treeColor)).join("");
 
-  const swayGroups = swayLimbs.map((root, k) => {
-    const A = segs[root];
-    const ax = A.x1, ay = A.y1;
+  // Each limb's pivot + its (matched) sway angle/delay, so a critter can ride the SAME sway in a
+  // separate TOP layer (in front of every branch) instead of being tucked behind other limbs.
+  const limbInfo = swayLimbs.map((root, k) => ({ root, ax: segs[root].x1, ay: segs[root].y1, sway: f(rng.range(-6, 6)), delay: k * 70 }));
+
+  const branchLayer = limbInfo.map(({ root, ax, ay, sway, delay }) => {
     const limb = subtreeOf(root).map((j) => {
       const s = segs[j];
       return `<path d="M ${f(s.x1 - ax)} ${f(s.y1 - ay)} Q ${f(s.cx - ax)} ${f(s.cy - ay)} ${f(s.x2 - ax)} ${f(s.y2 - ay)}" ` +
         `stroke="${treeColor}" stroke-width="${f(s.w)}" fill="none" stroke-linecap="round"/>`;
     }).join("");
+    return `<g transform="translate(${f(ax)},${f(ay)})"><g class="em-branch" style="--em-sway:${sway}deg;--em-delay:${delay}ms">${limb}</g></g>`;
+  }).join("");
+
+  // Critters on their own layer ABOVE all branches — each in a matching sway wrapper (same pivot,
+  // angle, delay) so it rides its limb exactly while sitting in front of everything.
+  const critterLayer = limbInfo.map(({ root, ax, ay, sway, delay }) => {
     const ci = critterLimbs.indexOf(root);
-    const c = ci >= 0 ? critters[ci] : undefined;
-    const sp = spotOf.get(root);
-    const critter = (c && sp)
-      ? `<g class="em-critter" transform="translate(${f(sp.x - ax)},${f(sp.y - ay)}) scale(1.65)" ` +
-        `fill="${c.color ?? ink}" color="${c.color ?? ink}">${c.svg}</g>`
-      : "";
-    const sway = f(rng.range(-6, 6));      // random independent settle angle
-    const delay = k * 70;                  // staggered gust
+    if (ci < 0) return "";
+    const c = critters[ci], sp = spotOf.get(root);
+    if (!c || !sp) return "";
+    // Nested so each CSS transform lives on its own element: em-branch rotates (sway), em-critter
+    // scales down (settle); the inner SVG transforms position + base-scale the critter.
     return `<g transform="translate(${f(ax)},${f(ay)})">` +
-      `<g class="em-branch" style="--em-sway:${sway}deg;--em-delay:${delay}ms">${limb}${critter}</g></g>`;
+      `<g class="em-branch" style="--em-sway:${sway}deg;--em-delay:${delay}ms">` +
+      `<g transform="translate(${f(sp.x - ax)},${f(sp.y - ay)})">` +
+      `<g class="em-critter" style="--em-delay:${delay}ms">` +
+      `<g transform="scale(1.65)" fill="${c.color ?? ink}" color="${c.color ?? ink}">${c.svg}</g>` +
+      `</g></g></g></g>`;
   }).join("");
 
   const sizeAttrs =
@@ -619,12 +633,13 @@ export function makeSwayingTreeScene(options: SwayingTreeOptions = {}): string {
     `<svg viewBox="${vb}" xmlns="http://www.w3.org/2000/svg"${sizeAttrs}>` +
     fade +
     (hasPaper ? `<rect x="${f(vbX)}" y="${f(vbY)}" width="${f(vbW)}" height="${f(vbH)}" fill="${paper}"/>` : "") +
-    moonSvg +
+    (moonSvg ? `<g class="em-moon">${moonSvg}</g>` : "") +
     `<g mask="url(#em-fade-${uid})">` +
     `<g>${baseBranches}</g>` +
     (ground ? groundMarkup(groundColor) : "") +
-    swayGroups +
+    branchLayer +
     `</g>` +
+    critterLayer +
     `</svg>`
   );
 }
