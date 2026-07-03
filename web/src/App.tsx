@@ -181,6 +181,10 @@ export function App() {
     // The base (default) models still apply unless a plugin claims their factor.
     const substClaimed = activeDescriptors.some((d) => (d as { ownsSubstitution?: boolean }).ownsSubstitution);
     const indelClaimed = activeDescriptors.some((d) => (d as { ownsIndel?: boolean }).ownsIndel);
+    // The alignment PROPOSAL is always base TKF92.  It COINCIDES with the target unless the indel
+    // target is overridden (MixFrag / MixDom / summed-out) — then the proposal stays TKF92 and MH
+    // corrects acceptance to the true target.
+    const indelOverrideName = activeDescriptors.find((d) => (d as { ownsIndel?: boolean }).ownsIndel)?.displayName;
 
     // A sampled quantity is being inferred iff its move weight (current value, else the spec default)
     // is > 0.  A plugin whose sampled quantities are ALL off is fully FIXED — its inferred outputs
@@ -265,7 +269,7 @@ export function App() {
                             name="subst-factor"
                             options={groups.substFactors}
                             value={substFactor}
-                            noneLabel="(base model from -m / --model)"
+                            noneLabel="Empirical model (from -m)"
                             onChange={setSubstFactor}
                         />
                         <SubOptions descriptors={groups.substFactors} activeName={substFactor} optValues={optValues} setOpt={setOpt} />
@@ -276,7 +280,7 @@ export function App() {
                             name="indel-factor"
                             options={groups.indelFactors}
                             value={indelFactor}
-                            noneLabel="(base TKF92 indels)"
+                            noneLabel="TKF92"
                             onChange={setIndelFactor}
                         />
                         <SubOptions descriptors={groups.indelFactors} activeName={indelFactor} optValues={optValues} setOpt={setOpt} />
@@ -300,6 +304,27 @@ export function App() {
                             </Panel>
                         );
                     })}
+
+                    <Panel title="Sampler — proposals">
+                        <p className="small">
+                            Alignment moves propose from the <strong>base TKF92</strong> pair-HMM
+                            (λ, μ, r from your <code>-m</code> model). This tunes <em>how the chain explores</em>,
+                            not the posterior — Metropolis–Hastings is invariant to it.
+                        </p>
+                        {indelClaimed ? (
+                            <p className="small muted">
+                                Your indel target is <strong>{indelOverrideName}</strong>, so the proposal <strong>diverges</strong> from
+                                the target: proposals stay TKF92 and MH corrects acceptance to the true target.
+                            </p>
+                        ) : (
+                            <p className="small muted">
+                                Your indel target is also TKF92, so the proposal <strong>coincides with the target</strong> — one model in both roles.
+                            </p>
+                        )}
+                        <p className="small muted">
+                            This is where sampler/mixing tuning lives (move weights; learned proposal guidance — coming).
+                        </p>
+                    </Panel>
 
                     <Panel title="MCMC">
                         {['iterations', 'seed', 'thinning', 'burnIn', 'maxSeconds'].map((k) => {
