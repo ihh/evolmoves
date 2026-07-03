@@ -118,6 +118,13 @@ export function App() {
     const [modelPath, setModelPath] = useState('');
     const [outputPath, setOutputPath] = useState('');
 
+    // Alphabet + built-in model, used when no model file is given (emits --alphabet / --subst-model).
+    const [alphabet, setAlphabet] = useState('dna');       // preset | 'custom'
+    const [customAlphabet, setCustomAlphabet] = useState('');
+    const [substModel, setSubstModel] = useState('');      // '' = auto-pick by alphabet
+    const usingModelFile = modelPath.trim().length > 0;
+    const alphabetSpec = alphabet === 'custom' ? customAlphabet.trim() : alphabet;
+
     useEffect(() => {
         loadRegistry().then(setRegistry).catch((e) => setError(String(e.message ?? e)));
         loadLogo().then((m) => {
@@ -160,7 +167,9 @@ export function App() {
                 activePlugins,
                 optionValues: optValues,
                 inputPath: inputPath || 'INPUT.stk',
-                modelPath: modelPath || 'MODEL.json',
+                modelPath: usingModelFile ? modelPath : undefined,
+                alphabet: usingModelFile ? undefined : (alphabetSpec || undefined),
+                substModel: !usingModelFile && substModel ? substModel : undefined,
                 outputPath: outputPath || undefined,
                 evolmovesVersion: registry.evolmovesVersion,
                 gitSha: registry.gitSha,
@@ -170,7 +179,7 @@ export function App() {
         } catch (e) {
             return { manifest: null, err: String((e as Error).message ?? e) };
         }
-    }, [registry, activePlugins, optValues, inputPath, modelPath, outputPath]);
+    }, [registry, activePlugins, optValues, inputPath, modelPath, outputPath, usingModelFile, alphabetSpec, substModel]);
 
     if (error) return <div className="app error-page">⚠ {error}</div>;
     if (!registry || !groups) return <div className="app loading">Loading registry…</div>;
@@ -251,7 +260,38 @@ export function App() {
                 <div className="config">
                     <Panel title="Files">
                         <PathField label="Input alignment (Stockholm, with #=GF NH tree)" value={inputPath} onChange={setInputPath} placeholder="/path/to/alignment.stk" />
-                        <PathField label="Model JSON" value={modelPath} onChange={setModelPath} placeholder="/path/to/model.json" />
+                        <PathField label="Model JSON (optional — leave blank to use a built-in model below)" value={modelPath} onChange={setModelPath} placeholder="/path/to/model.json" />
+                        {!usingModelFile && (
+                            <div className="alphabet-picker">
+                                <label className="ap-field">
+                                    <span className="ap-label">Alphabet</span>
+                                    <select value={alphabet} onChange={(e) => setAlphabet(e.target.value)}>
+                                        <option value="dna">DNA (ACGT)</option>
+                                        <option value="rna">RNA (ACGU)</option>
+                                        <option value="protein">Protein (20 aa)</option>
+                                        <option value="codon">Codons (61)</option>
+                                        <option value="custom">Custom…</option>
+                                    </select>
+                                </label>
+                                {alphabet === 'custom' && (
+                                    <label className="ap-field">
+                                        <span className="ap-label">Custom alphabet</span>
+                                        <input type="text" value={customAlphabet} onChange={(e) => setCustomAlphabet(e.target.value)}
+                                            placeholder="e.g. ACGT  —  or comma-separated tokens (AAA,AAC,…) for codons" />
+                                    </label>
+                                )}
+                                <label className="ap-field">
+                                    <span className="ap-label">Substitution model</span>
+                                    <select value={substModel} onChange={(e) => setSubstModel(e.target.value)}>
+                                        <option value="">Auto (by alphabet)</option>
+                                        <option value="hky85">HKY85 (DNA/RNA)</option>
+                                        <option value="wag">WAG (protein)</option>
+                                        <option value="gy94">Goldman–Yang M0 (codons)</option>
+                                    </select>
+                                </label>
+                                <p className="ap-hint">No model file needed — the alphabet + a built-in substitution model (a fixed proposal) + default indel rates are used.</p>
+                            </div>
+                        )}
                         <PathField label="Output (optional)" value={outputPath} onChange={setOutputPath} placeholder="/path/to/out.stk" />
                     </Panel>
 

@@ -26,7 +26,8 @@ export interface RunManifest {
     options: Record<string, unknown>;
     inputs: {
         inputAbsPath: string;
-        modelAbsPath: string;
+        /** null when the run used --alphabet + a built-in model instead of a -m file. */
+        modelAbsPath: string | null;
         leafAnnotationAbsPaths?: { feature: string; path: string }[];
     };
     outputs: {
@@ -43,8 +44,14 @@ export interface BuilderConfig {
     optionValues?: Record<string, string | boolean | undefined>;
     /** Input alignment (Stockholm) path — becomes `inputs.inputAbsPath` + `options.input`. */
     inputPath: string;
-    /** Model JSON path — becomes `inputs.modelAbsPath` + `options.model`. */
-    modelPath: string;
+    /** Model JSON path — becomes `inputs.modelAbsPath` + `options.model`. Optional: omit and set
+     *  `alphabet` instead to run from a built-in model (no file). */
+    modelPath?: string;
+    /** Alphabet spec (preset dna/rna/protein/codon, or a custom set) used when there is no model file
+     *  — emits `--alphabet`. */
+    alphabet?: string;
+    /** Built-in substitution model to force with `alphabet` (emits `--subst-model`); default auto-picks. */
+    substModel?: string;
     outputPath?: string;
     tracePath?: string;
     /** Per-leaf annotation sidecars (`--leaf-annotations feature=file`). */
@@ -145,7 +152,12 @@ export function buildManifestOptions(config: BuilderConfig, plugins: PluginDescr
 
     // Pin the mandatory inputs (also carried in `inputs.*AbsPath`, which `rerun` prefers).
     raw.input = config.inputPath;
-    raw.model = config.modelPath;
+    if (config.modelPath) {
+        raw.model = config.modelPath;
+    } else if (config.alphabet) {
+        raw.alphabet = config.alphabet;
+        if (config.substModel) raw.substModel = config.substModel;
+    }
     if (config.outputPath !== undefined) raw.output = config.outputPath;
     if (config.tracePath !== undefined) raw.trace = config.tracePath;
     if (config.leafAnnotations && config.leafAnnotations.length > 0) {
@@ -171,7 +183,7 @@ export function buildManifestOptions(config: BuilderConfig, plugins: PluginDescr
  */
 export function buildRunManifest(config: BuilderConfig, plugins: PluginDescriptor[]): RunManifest {
     if (!config.inputPath) throw new Error('manifest-builder: inputPath (the alignment) is required');
-    if (!config.modelPath) throw new Error('manifest-builder: modelPath (the model JSON) is required');
+    if (!config.modelPath && !config.alphabet) throw new Error('manifest-builder: a modelPath (model JSON) or an alphabet is required');
     const options = buildManifestOptions(config, plugins);
     const manifest: RunManifest = {
         manifestVersion: 1,
@@ -182,7 +194,7 @@ export function buildRunManifest(config: BuilderConfig, plugins: PluginDescripto
         options,
         inputs: {
             inputAbsPath: config.inputPath,
-            modelAbsPath: config.modelPath,
+            modelAbsPath: config.modelPath ?? null,
         },
         outputs: {
             outputAbsPath: config.outputPath ?? null,
