@@ -1,9 +1,9 @@
 {
-  "name": "evolplans-web",
+  "name": "evolbrews-web",
   "private": true,
   "version": "0.1.0",
   "type": "module",
-  "description": "EvolPlans — the EvolMoves.org config builder (BEAUti-faithful static v1). Renders panels from registry.json and emits a manifest.json runnable via `evolmoves rerun`.",
+  "description": "EvolBrews — the EvolMoves.org config builder (BEAUti-faithful static v1). Renders panels from registry.json and emits a manifest.json runnable via `evolmoves rerun`.",
   "scripts": {
     "gen-registry": "cd .. && npx tsx scripts/emit-registry.ts web/public/registry.json",
     "sync-phylopic": "node scripts/sync-phylopic.mjs",
