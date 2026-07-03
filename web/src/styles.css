@@ -55,21 +55,41 @@ header h1 {
 
 /* Logo: organisms falling into the potion.  Flush to the app's right edge, spanning the whole
    header height; the pot occupies the bottom half, the three silhouettes tumble in above it. */
-.logo { position: relative; flex: 0 0 auto; width: 158px; align-self: stretch; overflow: hidden; }
-/* The potion sits at the BASE, WIDE and centred under all three critters — only its top ~third
-   (the rim + bubbles) peeks up; the belly is clipped by the logo box's overflow. */
+.logo { position: relative; flex: 0 0 auto; width: 158px; align-self: stretch; }
+/* The potion sits at the BASE, WIDE and centred under all three critters — the rim + bubbles peek
+   up; the belly is NOT hard-cut but fades downward (mask) to ~50% and is then obscured by the
+   output column (z-index:-1 puts it behind the panels below the header).  The green pulses once on
+   load: low saturation → full → low (the black cauldron carries no saturation, so only the green
+   moves). */
 .logo .pot {
-    position: absolute; left: 50%; transform: translateX(-50%);
+    position: absolute; left: 50%; z-index: -1;
+    transform: translateX(-50%);
     width: 150px; height: auto;
-    bottom: -82px;   /* show a bit over the top ~40% of the pot; the belly is clipped below */
+    bottom: -82px;
+    filter: saturate(0.45);
+    -webkit-mask-image: linear-gradient(to bottom, #000 42%, rgba(0, 0, 0, 0.5) 62%);
+            mask-image: linear-gradient(to bottom, #000 42%, rgba(0, 0, 0, 0.5) 62%);
+    animation: green-pulse 800ms ease-out 1;
+}
+@keyframes green-pulse {
+    0%   { filter: saturate(0.45); animation-timing-function: ease-in; }
+    50%  { filter: saturate(1);    animation-timing-function: ease-out; }
+    100% { filter: saturate(0.45); }
 }
 .logo .critters { position: absolute; inset: 0; }
 .logo .critter { position: absolute; width: auto; opacity: .85; }
-/* Fleur-de-lis: three well-separated tips fanning up + outward from the pot at the base.
-   Static tilt (no motion); side tips splay away from centre, the middle tip stands taller. */
-.logo .critter-0 { height: 20%; left: 9%;  top: 16%; transform: rotate(54deg); }                     /* left tip — diving in */
-.logo .critter-1 { height: 23%; left: 50%; top: 1%;  transform: translateX(-50%) rotate(-3deg); }    /* centre tip */
-.logo .critter-2 { height: 20%; right: 9%; top: 16%; transform: rotate(-54deg); }                    /* right tip — diving in */
+/* Fleur-de-lis: three well-separated tips fanning up + outward from the pot at the base, diving in.
+   On load each settles into place once (500ms, ease-out, ~20px): the two side tips FALL in, the
+   centre tip rises up.  `from`-only keyframes let the resting transform (rotation) supply the end. */
+.logo .critter-0 { height: 20%; left: 9%;  top: 16%; transform: rotate(54deg);  animation: fall-0 500ms ease-out; }   /* left tip — falls in */
+.logo .critter-1 { height: 23%; left: 50%; top: 1%;  transform: translateX(-50%) rotate(-3deg); animation: rise-1 500ms ease-out; } /* centre tip — rises */
+.logo .critter-2 { height: 20%; right: 9%; top: 16%; transform: rotate(-54deg); animation: fall-2 500ms ease-out; }   /* right tip — falls in */
+@keyframes fall-0 { from { transform: translateY(-20px) rotate(54deg); } }
+@keyframes rise-1 { from { transform: translateX(-50%) translateY(20px) rotate(-3deg); } }
+@keyframes fall-2 { from { transform: translateY(-20px) rotate(-54deg); } }
+@media (prefers-reduced-motion: reduce) {
+    .logo .critter, .logo .pot { animation: none; }
+}
 header .sub { margin: 0; color: var(--text-2); font-size: 1.02rem; }
 header .meta { display: block; font-size: .8rem; margin-top: .5rem; color: var(--text-3); }
 
