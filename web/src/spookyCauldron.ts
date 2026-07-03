@@ -608,25 +608,45 @@ export function makeSwayingTreeScene(options: SwayingTreeOptions = {}): string {
     `<rect x="${f(mx)}" y="${f(fadeTop)}" width="${f(mw)}" height="${f(fadeLen)}" fill="url(#em-grad-${uid})"/>` +
     `</mask></defs>`;
 
-  // The whole tree fades from 100% black at the trunk toward light twigs — by DEPTH (which changes by 1
-  // per junction), so the grey is CONTINUOUS across joins (no step where a moving limb meets its parent).
-  // Each critter's subtree AND its ancestry down to the trunk ride a DARKER ramp, so a critter's branch
-  // (and its whole lineage) stays prominent and its base matches the branch it grows from. Full opacity
-  // now (no group fade), so the trunk is as black as the moon.
-  const critterTwig = [64, 64, 68];        // dark grey — critter lineage stays prominent
-  const nonCritterTwig = [158, 158, 160];  // light grey — bare branches recede
-  const maxDepth = Math.max(1, ...segs.map((s) => s.depth));
-  const fadeColor = (depth: number, twig: number[]): string => {
-    const k = 1 - Math.min(1, Math.max(0, depth / maxDepth));   // 0 at the trunk (black) → 1 at the twigs
-    return `rgb(${Math.round(twig[0] * k)},${Math.round(twig[1] * k)},${Math.round(twig[2] * k)})`;
-  };
+  // Colour: a fade value ACCUMULATES along each root→tip path (a segment starts at its parent's end
+  // value), and each segment is drawn as a GRADIENT stroke start→end. So the grey is EXACTLY continuous
+  // across every hinge — a limb's base equals the branch it grows from. Non-critter segments add fade
+  // FAST (light twigs); the critter lineage (each critter's subtree + its ancestry to the trunk) adds
+  // fade SLOW (stays dark). The two only diverge AFTER a hinge, never at it. Trunk black; full opacity.
+  const twig = [150, 150, 152];
   const darkSegs = new Set<number>();
   for (const r of critterLimbs) {
     for (const j of subtreeOf(r)) darkSegs.add(j);
     for (let cur = segs[r].parent; cur >= 0; cur = segs[cur].parent) darkSegs.add(cur);
   }
-  const twigOf = (i: number) => (darkSegs.has(i) ? critterTwig : nonCritterTwig);
-  const baseBranches = segs.map((s, i) => (animated.has(i) ? "" : segmentPath(s, fadeColor(s.depth, twigOf(i))))).join("");
+  const CRIT_RATE = 0.035, NONCRIT_RATE = 0.11;
+  const fadeStart: number[] = new Array(segs.length).fill(0);
+  const fadeEnd: number[] = new Array(segs.length).fill(0);
+  for (let i = 0; i < segs.length; i++) {
+    const p = segs[i].parent;                          // segs are DFS-ordered ⇒ parent before child
+    fadeStart[i] = p >= 0 ? fadeEnd[p] : 0;
+    fadeEnd[i] = fadeStart[i] + (darkSegs.has(i) ? CRIT_RATE : NONCRIT_RATE);
+  }
+  const colorOf = (v: number): string => {
+    const k = Math.min(1, Math.max(0, v));
+    // 30% less black: mix 30% white into the black→twig ramp so even the trunk is a dark grey, not pure
+    // black (the whole tree reads lighter).
+    const ch = (c: number) => { const base = c * k; return Math.round(base + (255 - base) * 0.3); };
+    return `rgb(${ch(twig[0])},${ch(twig[1])},${ch(twig[2])})`;
+  };
+  const gradDefs: string[] = [];
+  const gradPath = (i: number, ox: number, oy: number): string => {
+    const s = segs[i];
+    const d = `M ${f(s.x1 - ox)} ${f(s.y1 - oy)} Q ${f(s.cx - ox)} ${f(s.cy - oy)} ${f(s.x2 - ox)} ${f(s.y2 - oy)}`;
+    const withStroke = (stroke: string) => `<path d="${d}" stroke="${stroke}" stroke-width="${f(s.w)}" fill="none" stroke-linecap="round"/>`;
+    if (fadeStart[i] >= 0.999) return withStroke(colorOf(1));   // fully faded ⇒ solid light twig (no gradient needed)
+    const id = `g${uid}_${i}`;                                  // one gradient per still-fading segment
+    gradDefs.push(
+      `<linearGradient id="${id}" gradientUnits="userSpaceOnUse" x1="${f(s.x1 - ox)}" y1="${f(s.y1 - oy)}" x2="${f(s.x2 - ox)}" y2="${f(s.y2 - oy)}">` +
+      `<stop offset="0" stop-color="${colorOf(fadeStart[i])}"/><stop offset="1" stop-color="${colorOf(fadeEnd[i])}"/></linearGradient>`);
+    return withStroke(`url(#${id})`);
+  };
+  const baseBranches = segs.map((_s, i) => (animated.has(i) ? "" : gradPath(i, 0, 0))).join("");
 
   // Four random limbs sway (from the whole sway set, so some critter limbs and some bare branches
   // move); the rest are still. `critterRng` (Math.random in production) ⇒ a fresh random four each load.
@@ -649,12 +669,7 @@ export function makeSwayingTreeScene(options: SwayingTreeOptions = {}): string {
     .sort((a, b) => (critterLimbs.includes(a.root) ? 1 : 0) - (critterLimbs.includes(b.root) ? 1 : 0))
     .map((li) => {
       const { root, ax, ay } = li;
-      const limb = subtreeOf(root).map((j) => {
-        const s = segs[j];
-        const col = fadeColor(s.depth, twigOf(j));
-        return `<path d="M ${f(s.x1 - ax)} ${f(s.y1 - ay)} Q ${f(s.cx - ax)} ${f(s.cy - ay)} ${f(s.x2 - ax)} ${f(s.y2 - ay)}" ` +
-          `stroke="${col}" stroke-width="${f(s.w)}" fill="none" stroke-linecap="round"/>`;
-      }).join("");
+      const limb = subtreeOf(root).map((j) => gradPath(j, ax, ay)).join("");
       return `<g transform="translate(${f(ax)},${f(ay)})"><g ${swayAttrs(li)}>${limb}</g></g>`;
     }).join("");
 
@@ -667,12 +682,15 @@ export function makeSwayingTreeScene(options: SwayingTreeOptions = {}): string {
     const c = critters[ci], sp = spotOf.get(root);
     if (!c || !sp) return "";
     // Nested so each CSS transform lives on its own element: the breeze wrapper rotates, em-critter
-    // scales down on load; the inner SVG transforms position + base-scale the critter.
+    // scales down on load. Two stacked copies: a muted base and a brighter "shine" copy revealed only
+    // through a diagonal gradient mask that sweeps bottom-left → top-right on load (the colour pulse).
+    const col = c.color ?? ink;
     return `<g transform="translate(${f(ax)},${f(ay)})">` +
       `<g ${swayAttrs(li)}>` +
       `<g transform="translate(${f(sp.x - ax)},${f(sp.y - ay)})">` +
       `<g class="em-critter" style="--em-delay:${ci * 90}ms">` +
-      `<g transform="scale(1.65)" fill="${c.color ?? ink}" color="${c.color ?? ink}">${c.svg}</g>` +
+      `<g class="em-crit-base" transform="scale(1.65)" fill="${col}" color="${col}">${c.svg}</g>` +
+      `<g class="em-crit-shine" transform="scale(1.65)" fill="${col}" color="${col}">${c.svg}</g>` +
       `</g></g></g></g>`;
   }).join("");
 
@@ -683,6 +701,7 @@ export function makeSwayingTreeScene(options: SwayingTreeOptions = {}): string {
   return (
     `<svg viewBox="${vb}" xmlns="http://www.w3.org/2000/svg"${sizeAttrs}>` +
     fade +
+    `<defs>${gradDefs.join("")}</defs>` +
     (hasPaper ? `<rect x="${f(vbX)}" y="${f(vbY)}" width="${f(vbW)}" height="${f(vbH)}" fill="${paper}"/>` : "") +
     (moonSvg ? `<g class="em-moon">${moonSvg}</g>` : "") +
     `<g mask="url(#em-fade-${uid})"${treeOpacity !== 1 ? ` opacity="${f(treeOpacity)}"` : ""}>` +
