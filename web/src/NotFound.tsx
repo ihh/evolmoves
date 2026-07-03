@@ -57,14 +57,20 @@ export function NotFound() {
         let cancelled = false;
         loadLogo().then(async (m) => {
             if (!m || m.pool.length === 0) return;
-            const picks = pickRandom(m.pool, 6);
+            const picks = pickRandom(m.pool, 3);
             const texts = await Promise.all(
                 picks.map((p) => fetch(`${BASE}${p.file}`).then((r) => (r.ok ? r.text() : null)).catch(() => null)),
             );
-            const critters: CritterSpec[] = texts
-                .map((t) => (t ? phylopicToMarkup(t) : null))
-                .filter((mk): mk is string => !!mk)
-                .map((mk) => ({ svg: mk, color: brightHue(), scale: 0.85 + Math.random() * 0.4 }));
+            const marks = texts.map((t) => (t ? phylopicToMarkup(t) : null)).filter((mk): mk is string => !!mk);
+            // Three critters clustered over the cauldron (dx pulls the outer two inward), each given a
+            // class so CSS can drive the load move + colour pulse (like the main logo, per index).
+            const dx = [46, 0, -46];
+            const critters: CritterSpec[] = marks.map((mk, i) => ({
+                svg: `<g class="nf-critter nf-critter-${i}">${mk}</g>`,
+                color: brightHue(),
+                scale: 0.9,
+                dx: dx[i] ?? 0,
+            }));
             if (!cancelled && critters.length) {
                 setSvg(makeSpookyCauldronSVG({ seed, critters, palette: PALETTE }));
             }
