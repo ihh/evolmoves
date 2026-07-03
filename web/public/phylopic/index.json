@@ -11,7 +11,9 @@
       "taxon": "Microcebus",
       "contributor": "Elise",
       "license": "https://creativecommons.org/publicdomain/zero/1.0/",
-      "imageUrl": "https://www.phylopic.org/images/2921c76c-e22a-4cde-bb40-0bed906cea5f"
+      "imageUrl": "https://www.phylopic.org/images/2921c76c-e22a-4cde-bb40-0bed906cea5f",
+      "w": 1022,
+      "h": 1536
     },
     {
       "uuid": "7f877a9e-53d7-48d0-a422-d3fa0ff5e2f9",
@@ -19,7 +21,9 @@
       "taxon": "Nycticebus bengalensis",
       "contributor": "Mareike Janiak",
       "license": "https://creativecommons.org/publicdomain/mark/1.0/",
-      "imageUrl": "https://www.phylopic.org/images/7f877a9e-53d7-48d0-a422-d3fa0ff5e2f9"
+      "imageUrl": "https://www.phylopic.org/images/7f877a9e-53d7-48d0-a422-d3fa0ff5e2f9",
+      "w": 1536,
+      "h": 975
     },
     {
       "uuid": "20521c21-a8c9-4d2b-bcbd-86f63c683fe8",
@@ -27,7 +31,9 @@
       "taxon": "Hoplophoneus primaevus",
       "contributor": "Christine Axon",
       "license": "https://creativecommons.org/publicdomain/zero/1.0/",
-      "imageUrl": "https://www.phylopic.org/images/20521c21-a8c9-4d2b-bcbd-86f63c683fe8"
+      "imageUrl": "https://www.phylopic.org/images/20521c21-a8c9-4d2b-bcbd-86f63c683fe8",
+      "w": 1536,
+      "h": 828
     },
     {
       "uuid": "38bfd40c-efb8-46bd-8028-4ba0acf8ba32",
@@ -35,7 +41,9 @@
       "taxon": "Nandinia binotata",
       "contributor": "T. Michael Keesey",
       "license": "https://creativecommons.org/publicdomain/mark/1.0/",
-      "imageUrl": "https://www.phylopic.org/images/38bfd40c-efb8-46bd-8028-4ba0acf8ba32"
+      "imageUrl": "https://www.phylopic.org/images/38bfd40c-efb8-46bd-8028-4ba0acf8ba32",
+      "w": 1536,
+      "h": 490
     },
     {
       "uuid": "f3a306bc-8366-4f3a-bb4e-2fef2d319ee7",
@@ -43,7 +51,9 @@
       "taxon": "Aeorestes cinereus",
       "contributor": "CJ Campbell",
       "license": "https://creativecommons.org/publicdomain/zero/1.0/",
-      "imageUrl": "https://www.phylopic.org/images/f3a306bc-8366-4f3a-bb4e-2fef2d319ee7"
+      "imageUrl": "https://www.phylopic.org/images/f3a306bc-8366-4f3a-bb4e-2fef2d319ee7",
+      "w": 1107,
+      "h": 1536
     },
     {
       "uuid": "477e2496-9df7-4e60-b66d-8d7d3d295b2f",
@@ -51,7 +61,9 @@
       "taxon": "Eliomys quercinus",
       "contributor": "Alexandra van der Geer",
       "license": "https://creativecommons.org/publicdomain/zero/1.0/",
-      "imageUrl": "https://www.phylopic.org/images/477e2496-9df7-4e60-b66d-8d7d3d295b2f"
+      "imageUrl": "https://www.phylopic.org/images/477e2496-9df7-4e60-b66d-8d7d3d295b2f",
+      "w": 1536,
+      "h": 788
     },
     {
       "uuid": "7a7d8226-aa19-4f6f-8afa-f039cc860d7e",
@@ -59,7 +71,9 @@
       "taxon": "Heterocephalus glaber",
       "contributor": "Steven Traver",
       "license": "https://creativecommons.org/publicdomain/zero/1.0/",
-      "imageUrl": "https://www.phylopic.org/images/7a7d8226-aa19-4f6f-8afa-f039cc860d7e"
+      "imageUrl": "https://www.phylopic.org/images/7a7d8226-aa19-4f6f-8afa-f039cc860d7e",
+      "w": 1536,
+      "h": 588
     },
     {
       "uuid": "b4f83396-7f82-44fd-ae45-0ee8aa45f40a",
@@ -67,7 +81,9 @@
       "taxon": "Myzostomatidae",
       "contributor": "T. Michael Keesey",
       "license": "https://creativecommons.org/publicdomain/mark/1.0/",
-      "imageUrl": "https://www.phylopic.org/images/b4f83396-7f82-44fd-ae45-0ee8aa45f40a"
+      "imageUrl": "https://www.phylopic.org/images/b4f83396-7f82-44fd-ae45-0ee8aa45f40a",
+      "w": 1426,
+      "h": 1536
     },
     {
       "uuid": "48151518-3735-4dd7-a94b-f63da99749c2",
@@ -75,7 +91,9 @@
       "taxon": "Trichosurus vulpecula",
       "contributor": "Kawinwit Kittipalawattanapol",
       "license": "https://creativecommons.org/publicdomain/zero/1.0/",
-      "imageUrl": "https://www.phylopic.org/images/48151518-3735-4dd7-a94b-f63da99749c2"
+      "imageUrl": "https://www.phylopic.org/images/48151518-3735-4dd7-a94b-f63da99749c2",
+      "w": 1536,
+      "h": 662
     },
     {
       "uuid": "69ffa9f4-2d91-4a17-8188-bdc082aaf5e5",
@@ -83,7 +101,9 @@
       "taxon": "Ningaui ridei",
       "contributor": "Rachel T Mason",
       "license": "https://creativecommons.org/publicdomain/zero/1.0/",
-      "imageUrl": "https://www.phylopic.org/images/69ffa9f4-2d91-4a17-8188-bdc082aaf5e5"
+      "imageUrl": "https://www.phylopic.org/images/69ffa9f4-2d91-4a17-8188-bdc082aaf5e5",
+      "w": 1536,
+      "h": 428
     },
     {
       "uuid": "5a4c2499-1363-4a6c-b5ab-ce1e215f7bd7",
@@ -91,7 +111,9 @@
       "taxon": "Sifrhippus sandrae",
       "contributor": "T. Michael Keesey",
       "license": "https://creativecommons.org/publicdomain/zero/1.0/",
-      "imageUrl": "https://www.phylopic.org/images/5a4c2499-1363-4a6c-b5ab-ce1e215f7bd7"
+      "imageUrl": "https://www.phylopic.org/images/5a4c2499-1363-4a6c-b5ab-ce1e215f7bd7",
+      "w": 1536,
+      "h": 804
     },
     {
       "uuid": "5e7ff270-f56c-47fb-bc4e-8b08ebdc2749",
@@ -99,7 +121,9 @@
       "taxon": "Pterocles lichtensteinii",
       "contributor": "Zitan Song",
       "license": "https://creativecommons.org/publicdomain/mark/1.0/",
-      "imageUrl": "https://www.phylopic.org/images/5e7ff270-f56c-47fb-bc4e-8b08ebdc2749"
+      "imageUrl": "https://www.phylopic.org/images/5e7ff270-f56c-47fb-bc4e-8b08ebdc2749",
+      "w": 1536,
+      "h": 1067
     },
     {
       "uuid": "6cc90938-3732-489e-8557-a8a2b1e44917",
@@ -107,7 +131,9 @@
       "taxon": "Paleosuchus palpebrosus",
       "contributor": "Guillaume Dera",
       "license": "https://creativecommons.org/publicdomain/zero/1.0/",
-      "imageUrl": "https://www.phylopic.org/images/6cc90938-3732-489e-8557-a8a2b1e44917"
+      "imageUrl": "https://www.phylopic.org/images/6cc90938-3732-489e-8557-a8a2b1e44917",
+      "w": 607,
+      "h": 1536
     },
     {
       "uuid": "a1f2ec36-e2b4-40a3-8fd6-9e350e728f01",
@@ -115,7 +141,9 @@
       "taxon": "Platysternon megacephalum",
       "contributor": "T. Michael Keesey",
       "license": "https://creativecommons.org/publicdomain/mark/1.0/",
-      "imageUrl": "https://www.phylopic.org/images/a1f2ec36-e2b4-40a3-8fd6-9e350e728f01"
+      "imageUrl": "https://www.phylopic.org/images/a1f2ec36-e2b4-40a3-8fd6-9e350e728f01",
+      "w": 731,
+      "h": 1536
     },
     {
       "uuid": "215dda48-68c5-4f1c-893f-6eb00155d5fa",
@@ -123,7 +151,9 @@
       "taxon": "Araripemys arturi",
       "contributor": "Dean Schnabel",
       "license": "https://creativecommons.org/publicdomain/zero/1.0/",
-      "imageUrl": "https://www.phylopic.org/images/215dda48-68c5-4f1c-893f-6eb00155d5fa"
+      "imageUrl": "https://www.phylopic.org/images/215dda48-68c5-4f1c-893f-6eb00155d5fa",
+      "w": 1640,
+      "h": 1080
     },
     {
       "uuid": "a9488378-72dc-4b6f-965a-6f6496ce9459",
@@ -131,7 +161,9 @@
       "taxon": "Lampropeltis californiae",
       "contributor": "Andy Wilson",
       "license": "https://creativecommons.org/publicdomain/zero/1.0/",
-      "imageUrl": "https://www.phylopic.org/images/a9488378-72dc-4b6f-965a-6f6496ce9459"
+      "imageUrl": "https://www.phylopic.org/images/a9488378-72dc-4b6f-965a-6f6496ce9459",
+      "w": 831,
+      "h": 1536
     },
     {
       "uuid": "e5a2ba6f-eed3-4920-b2a6-0321f9038f92",
@@ -139,7 +171,9 @@
       "taxon": "Crenadactylus tuberculatus",
       "contributor": "Jose Carlos Arenas-Monroy",
       "license": "https://creativecommons.org/publicdomain/zero/1.0/",
-      "imageUrl": "https://www.phylopic.org/images/e5a2ba6f-eed3-4920-b2a6-0321f9038f92"
+      "imageUrl": "https://www.phylopic.org/images/e5a2ba6f-eed3-4920-b2a6-0321f9038f92",
+      "w": 4695,
+      "h": 1539
     },
     {
       "uuid": "18af6753-2f5b-49d2-a28d-4cc1b7deaf6f",
@@ -147,7 +181,9 @@
       "taxon": "Lacerta agilis",
       "contributor": "Tomasz Skawiński",
       "license": "https://creativecommons.org/publicdomain/mark/1.0/",
-      "imageUrl": "https://www.phylopic.org/images/18af6753-2f5b-49d2-a28d-4cc1b7deaf6f"
+      "imageUrl": "https://www.phylopic.org/images/18af6753-2f5b-49d2-a28d-4cc1b7deaf6f",
+      "w": 1328,
+      "h": 360
     },
     {
       "uuid": "575eaa51-6c9b-4d36-9881-b8463c68ebbc",
@@ -155,7 +191,9 @@
       "taxon": "Ambystoma mexicanum",
       "contributor": "Jake Warner",
       "license": "https://creativecommons.org/publicdomain/zero/1.0/",
-      "imageUrl": "https://www.phylopic.org/images/575eaa51-6c9b-4d36-9881-b8463c68ebbc"
+      "imageUrl": "https://www.phylopic.org/images/575eaa51-6c9b-4d36-9881-b8463c68ebbc",
+      "w": 1536,
+      "h": 787
     },
     {
       "uuid": "2f4688e9-8fc6-4af0-828d-dc01f36d64c4",
@@ -163,7 +201,9 @@
       "taxon": "Ohmdenia multidentata",
       "contributor": "JaimeLG",
       "license": "https://creativecommons.org/publicdomain/zero/1.0/",
-      "imageUrl": "https://www.phylopic.org/images/2f4688e9-8fc6-4af0-828d-dc01f36d64c4"
+      "imageUrl": "https://www.phylopic.org/images/2f4688e9-8fc6-4af0-828d-dc01f36d64c4",
+      "w": 1536,
+      "h": 420
     },
     {
       "uuid": "c90bfded-c367-4dde-af82-cc285cbcb426",
@@ -171,7 +211,9 @@
       "taxon": "Latimeria chalumnae",
       "contributor": "Guillaume Dera",
       "license": "https://creativecommons.org/publicdomain/zero/1.0/",
-      "imageUrl": "https://www.phylopic.org/images/c90bfded-c367-4dde-af82-cc285cbcb426"
+      "imageUrl": "https://www.phylopic.org/images/c90bfded-c367-4dde-af82-cc285cbcb426",
+      "w": 654,
+      "h": 1536
     },
     {
       "uuid": "4b9a8105-c0a2-405f-a27e-42314dfd3f1f",
@@ -179,7 +221,9 @@
       "taxon": "Axelrodichthys",
       "contributor": "François-Louis PELISSIER",
       "license": "https://creativecommons.org/publicdomain/zero/1.0/",
-      "imageUrl": "https://www.phylopic.org/images/4b9a8105-c0a2-405f-a27e-42314dfd3f1f"
+      "imageUrl": "https://www.phylopic.org/images/4b9a8105-c0a2-405f-a27e-42314dfd3f1f",
+      "w": 2639,
+      "h": 1204
     },
     {
       "uuid": "9c1c33c0-db2f-472f-a94b-56b1553e4a45",
@@ -187,7 +231,9 @@
       "taxon": "Panagaeus cruxmajor",
       "contributor": "Prespa Research Group",
       "license": "https://creativecommons.org/publicdomain/zero/1.0/",
-      "imageUrl": "https://www.phylopic.org/images/9c1c33c0-db2f-472f-a94b-56b1553e4a45"
+      "imageUrl": "https://www.phylopic.org/images/9c1c33c0-db2f-472f-a94b-56b1553e4a45",
+      "w": 880,
+      "h": 1536
     },
     {
       "uuid": "582133a4-320a-45d6-97a2-6bde88df6948",
@@ -195,7 +241,9 @@
       "taxon": "Monotomidae",
       "contributor": "Tommy McElrath",
       "license": "https://creativecommons.org/publicdomain/zero/1.0/",
-      "imageUrl": "https://www.phylopic.org/images/582133a4-320a-45d6-97a2-6bde88df6948"
+      "imageUrl": "https://www.phylopic.org/images/582133a4-320a-45d6-97a2-6bde88df6948",
+      "w": 304,
+      "h": 636
     },
     {
       "uuid": "0d0f9700-3e70-46dc-b115-5158599f94f4",
@@ -203,7 +251,9 @@
       "taxon": "Polites sabuleti",
       "contributor": "Eliza Grames",
       "license": "https://creativecommons.org/publicdomain/zero/1.0/",
-      "imageUrl": "https://www.phylopic.org/images/0d0f9700-3e70-46dc-b115-5158599f94f4"
+      "imageUrl": "https://www.phylopic.org/images/0d0f9700-3e70-46dc-b115-5158599f94f4",
+      "w": 1536,
+      "h": 984
     },
     {
       "uuid": "0416cb50-2c82-42ac-bd17-ef1b6800ef65",
@@ -211,7 +261,9 @@
       "taxon": "Hepialus virescens",
       "contributor": "T. Michael Keesey",
       "license": "https://creativecommons.org/publicdomain/mark/1.0/",
-      "imageUrl": "https://www.phylopic.org/images/0416cb50-2c82-42ac-bd17-ef1b6800ef65"
+      "imageUrl": "https://www.phylopic.org/images/0416cb50-2c82-42ac-bd17-ef1b6800ef65",
+      "w": 1536,
+      "h": 733
     },
     {
       "uuid": "41df058b-96d7-474f-8c93-fc20ebed6abe",
@@ -219,7 +271,9 @@
       "taxon": "Agaonidae",
       "contributor": "Joshua Fowler",
       "license": "https://creativecommons.org/publicdomain/zero/1.0/",
-      "imageUrl": "https://www.phylopic.org/images/41df058b-96d7-474f-8c93-fc20ebed6abe"
+      "imageUrl": "https://www.phylopic.org/images/41df058b-96d7-474f-8c93-fc20ebed6abe",
+      "w": 88,
+      "h": 63
     },
     {
       "uuid": "1bbd9d5c-99bb-44f0-ab91-b04d523d4d34",
@@ -227,7 +281,9 @@
       "taxon": "Lasioglossum calceatum",
       "contributor": "Ferran Sayol",
       "license": "https://creativecommons.org/publicdomain/zero/1.0/",
-      "imageUrl": "https://www.phylopic.org/images/1bbd9d5c-99bb-44f0-ab91-b04d523d4d34"
+      "imageUrl": "https://www.phylopic.org/images/1bbd9d5c-99bb-44f0-ab91-b04d523d4d34",
+      "w": 1536,
+      "h": 948
     },
     {
       "uuid": "e462a93f-e572-4ed8-9420-91335a24c6b4",
@@ -235,7 +291,9 @@
       "taxon": "Simulium damnosum",
       "contributor": "Nathan Jay Baker",
       "license": "https://creativecommons.org/publicdomain/zero/1.0/",
-      "imageUrl": "https://www.phylopic.org/images/e462a93f-e572-4ed8-9420-91335a24c6b4"
+      "imageUrl": "https://www.phylopic.org/images/e462a93f-e572-4ed8-9420-91335a24c6b4",
+      "w": 1350,
+      "h": 1536
     },
     {
       "uuid": "60075264-6a3c-43dd-aaa9-d6a52b88556a",
@@ -243,7 +301,9 @@
       "taxon": "Blepharicera fasciata",
       "contributor": "T. Michael Keesey",
       "license": "https://creativecommons.org/publicdomain/mark/1.0/",
-      "imageUrl": "https://www.phylopic.org/images/60075264-6a3c-43dd-aaa9-d6a52b88556a"
+      "imageUrl": "https://www.phylopic.org/images/60075264-6a3c-43dd-aaa9-d6a52b88556a",
+      "w": 1202,
+      "h": 1536
     },
     {
       "uuid": "2ef6d810-dc60-4dd2-aaba-bc0313c66ff6",
@@ -251,7 +311,9 @@
       "taxon": "Anax imperator",
       "contributor": "Guillaume Dera",
       "license": "https://creativecommons.org/publicdomain/zero/1.0/",
-      "imageUrl": "https://www.phylopic.org/images/2ef6d810-dc60-4dd2-aaba-bc0313c66ff6"
+      "imageUrl": "https://www.phylopic.org/images/2ef6d810-dc60-4dd2-aaba-bc0313c66ff6",
+      "w": 1536,
+      "h": 1239
     },
     {
       "uuid": "c433562b-0fe4-4677-b45e-044e70d08a04",
@@ -259,7 +321,9 @@
       "taxon": "Celithemis eponina",
       "contributor": "Andy Wilson",
       "license": "https://creativecommons.org/publicdomain/zero/1.0/",
-      "imageUrl": "https://www.phylopic.org/images/c433562b-0fe4-4677-b45e-044e70d08a04"
+      "imageUrl": "https://www.phylopic.org/images/c433562b-0fe4-4677-b45e-044e70d08a04",
+      "w": 1536,
+      "h": 811
     },
     {
       "uuid": "7c142ec5-aebb-495d-80fa-1b575090d5db",
@@ -267,7 +331,9 @@
       "taxon": "Acridomorpha",
       "contributor": "Birgit Lang",
       "license": "https://creativecommons.org/publicdomain/zero/1.0/",
-      "imageUrl": "https://www.phylopic.org/images/7c142ec5-aebb-495d-80fa-1b575090d5db"
+      "imageUrl": "https://www.phylopic.org/images/7c142ec5-aebb-495d-80fa-1b575090d5db",
+      "w": 1536,
+      "h": 1084
     },
     {
       "uuid": "202729dd-d600-408c-8049-5f0188a8d71f",
@@ -275,7 +341,9 @@
       "taxon": "Diatrypa tuberculata",
       "contributor": "Lucas Denadai de Campos",
       "license": "https://creativecommons.org/publicdomain/zero/1.0/",
-      "imageUrl": "https://www.phylopic.org/images/202729dd-d600-408c-8049-5f0188a8d71f"
+      "imageUrl": "https://www.phylopic.org/images/202729dd-d600-408c-8049-5f0188a8d71f",
+      "w": 1536,
+      "h": 498
     },
     {
       "uuid": "36072751-75da-4d9b-8170-547aa3efbb96",
@@ -283,7 +351,9 @@
       "taxon": "Scorpio indicus",
       "contributor": "T. Michael Keesey",
       "license": "https://creativecommons.org/publicdomain/zero/1.0/",
-      "imageUrl": "https://www.phylopic.org/images/36072751-75da-4d9b-8170-547aa3efbb96"
+      "imageUrl": "https://www.phylopic.org/images/36072751-75da-4d9b-8170-547aa3efbb96",
+      "w": 834,
+      "h": 1536
     },
     {
       "uuid": "43cc809b-9a17-4954-b2a3-3491bdccf067",
@@ -291,7 +361,9 @@
       "taxon": "Alloptes crassipes",
       "contributor": "T. Michael Keesey",
       "license": "https://creativecommons.org/publicdomain/zero/1.0/",
-      "imageUrl": "https://www.phylopic.org/images/43cc809b-9a17-4954-b2a3-3491bdccf067"
+      "imageUrl": "https://www.phylopic.org/images/43cc809b-9a17-4954-b2a3-3491bdccf067",
+      "w": 1013,
+      "h": 1536
     },
     {
       "uuid": "e10fed5f-426f-4345-a710-1046e00903c4",
@@ -299,7 +371,9 @@
       "taxon": "Scutigerella immaculata",
       "contributor": "Gemma Martínez-Redondo",
       "license": "https://creativecommons.org/publicdomain/zero/1.0/",
-      "imageUrl": "https://www.phylopic.org/images/e10fed5f-426f-4345-a710-1046e00903c4"
+      "imageUrl": "https://www.phylopic.org/images/e10fed5f-426f-4345-a710-1046e00903c4",
+      "w": 1536,
+      "h": 540
     },
     {
       "uuid": "3c497a41-4a2c-4165-a1f2-e1d4d898d77c",
@@ -307,7 +381,9 @@
       "taxon": "Oryctocephalus",
       "contributor": "T. Michael Keesey",
       "license": "https://creativecommons.org/publicdomain/mark/1.0/",
-      "imageUrl": "https://www.phylopic.org/images/3c497a41-4a2c-4165-a1f2-e1d4d898d77c"
+      "imageUrl": "https://www.phylopic.org/images/3c497a41-4a2c-4165-a1f2-e1d4d898d77c",
+      "w": 1034,
+      "h": 1536
     },
     {
       "uuid": "676fd1fd-3605-4047-a7dd-97d6273753dd",
@@ -315,7 +391,9 @@
       "taxon": "Haliotis",
       "contributor": "Tauana Cunha",
       "license": "https://creativecommons.org/publicdomain/zero/1.0/",
-      "imageUrl": "https://www.phylopic.org/images/676fd1fd-3605-4047-a7dd-97d6273753dd"
+      "imageUrl": "https://www.phylopic.org/images/676fd1fd-3605-4047-a7dd-97d6273753dd",
+      "w": 1536,
+      "h": 1020
     },
     {
       "uuid": "f48a734e-9d14-4e12-8671-6d4a38c91437",
@@ -323,7 +401,9 @@
       "taxon": "Spirula spirula",
       "contributor": "Margot Michaud",
       "license": "https://creativecommons.org/publicdomain/zero/1.0/",
-      "imageUrl": "https://www.phylopic.org/images/f48a734e-9d14-4e12-8671-6d4a38c91437"
+      "imageUrl": "https://www.phylopic.org/images/f48a734e-9d14-4e12-8671-6d4a38c91437",
+      "w": 3064,
+      "h": 1384
     },
     {
       "uuid": "c3b6f519-544c-4869-afca-3c5775df73ce",
@@ -331,7 +411,9 @@
       "taxon": "Forcipulatida",
       "contributor": "Fernando Carezzano",
       "license": "https://creativecommons.org/publicdomain/zero/1.0/",
-      "imageUrl": "https://www.phylopic.org/images/c3b6f519-544c-4869-afca-3c5775df73ce"
+      "imageUrl": "https://www.phylopic.org/images/c3b6f519-544c-4869-afca-3c5775df73ce",
+      "w": 982,
+      "h": 984
     },
     {
       "uuid": "0552ec39-a86b-4e23-b92a-7c1c38386e29",
@@ -339,7 +421,9 @@
       "taxon": "Eucidaris tribuloides",
       "contributor": "Jake Warner",
       "license": "https://creativecommons.org/publicdomain/zero/1.0/",
-      "imageUrl": "https://www.phylopic.org/images/0552ec39-a86b-4e23-b92a-7c1c38386e29"
+      "imageUrl": "https://www.phylopic.org/images/0552ec39-a86b-4e23-b92a-7c1c38386e29",
+      "w": 1536,
+      "h": 1073
     },
     {
       "uuid": "5672a6f8-b1a2-4dfd-88c0-6048b4fd0202",
@@ -347,7 +431,9 @@
       "taxon": "Bolinopsis infundibulum",
       "contributor": "Scott Hartman",
       "license": "https://creativecommons.org/publicdomain/zero/1.0/",
-      "imageUrl": "https://www.phylopic.org/images/5672a6f8-b1a2-4dfd-88c0-6048b4fd0202"
+      "imageUrl": "https://www.phylopic.org/images/5672a6f8-b1a2-4dfd-88c0-6048b4fd0202",
+      "w": 655,
+      "h": 730
     },
     {
       "uuid": "a8de1a33-dc71-48ef-82d5-9b654d674a01",
@@ -355,7 +441,9 @@
       "taxon": "Hedyosmum cumbalense",
       "contributor": "T. Michael Keesey",
       "license": "https://creativecommons.org/publicdomain/mark/1.0/",
-      "imageUrl": "https://www.phylopic.org/images/a8de1a33-dc71-48ef-82d5-9b654d674a01"
+      "imageUrl": "https://www.phylopic.org/images/a8de1a33-dc71-48ef-82d5-9b654d674a01",
+      "w": 1371,
+      "h": 1536
     },
     {
       "uuid": "75e642bd-131e-411c-b0ee-89083267c83a",
@@ -363,7 +451,9 @@
       "taxon": "Petrosavia sakuraii",
       "contributor": "Mason McNair",
       "license": "https://creativecommons.org/publicdomain/zero/1.0/",
-      "imageUrl": "https://www.phylopic.org/images/75e642bd-131e-411c-b0ee-89083267c83a"
+      "imageUrl": "https://www.phylopic.org/images/75e642bd-131e-411c-b0ee-89083267c83a",
+      "w": 423,
+      "h": 1536
     },
     {
       "uuid": "59e0a469-d722-4206-982e-50db86e8ed81",
@@ -371,7 +461,9 @@
       "taxon": "Salvinia minima",
       "contributor": "Mason McNair",
       "license": "https://creativecommons.org/publicdomain/zero/1.0/",
-      "imageUrl": "https://www.phylopic.org/images/59e0a469-d722-4206-982e-50db86e8ed81"
+      "imageUrl": "https://www.phylopic.org/images/59e0a469-d722-4206-982e-50db86e8ed81",
+      "w": 1536,
+      "h": 1371
     },
     {
       "uuid": "65414989-e801-4d0e-acc1-4309cd35ab7e",
@@ -379,7 +471,9 @@
       "taxon": "Chara vulgaris",
       "contributor": "Guillaume Dera",
       "license": "https://creativecommons.org/publicdomain/zero/1.0/",
-      "imageUrl": "https://www.phylopic.org/images/65414989-e801-4d0e-acc1-4309cd35ab7e"
+      "imageUrl": "https://www.phylopic.org/images/65414989-e801-4d0e-acc1-4309cd35ab7e",
+      "w": 632,
+      "h": 1536
     },
     {
       "uuid": "e5d32221-7ea9-46ed-8e0a-d9dbddab0b4a",
@@ -387,7 +481,9 @@
       "taxon": "Boletus edulis",
       "contributor": "Carlo De Rito",
       "license": "https://creativecommons.org/publicdomain/zero/1.0/",
-      "imageUrl": "https://www.phylopic.org/images/e5d32221-7ea9-46ed-8e0a-d9dbddab0b4a"
+      "imageUrl": "https://www.phylopic.org/images/e5d32221-7ea9-46ed-8e0a-d9dbddab0b4a",
+      "w": 1536,
+      "h": 1082
     },
     {
       "uuid": "71ef94c1-6c44-4991-b50c-b7da9d8ff76b",
@@ -395,7 +491,9 @@
       "taxon": "Neurospora crassa",
       "contributor": "Arcadia Science",
       "license": "https://creativecommons.org/publicdomain/zero/1.0/",
-      "imageUrl": "https://www.phylopic.org/images/71ef94c1-6c44-4991-b50c-b7da9d8ff76b"
+      "imageUrl": "https://www.phylopic.org/images/71ef94c1-6c44-4991-b50c-b7da9d8ff76b",
+      "w": 1190,
+      "h": 1536
     },
     {
       "uuid": "33c005d1-d607-4c76-9e70-fce49e1ee934",
@@ -403,7 +501,9 @@
       "taxon": "Tetrahymena thermophila",
       "contributor": "Arcadia Science",
       "license": "https://creativecommons.org/publicdomain/zero/1.0/",
-      "imageUrl": "https://www.phylopic.org/images/33c005d1-d607-4c76-9e70-fce49e1ee934"
+      "imageUrl": "https://www.phylopic.org/images/33c005d1-d607-4c76-9e70-fce49e1ee934",
+      "w": 1434,
+      "h": 1536
     },
     {
       "uuid": "a2adc062-798f-47a5-8e97-ffa5c96e7819",
@@ -411,7 +511,9 @@
       "taxon": "Calcarina gaudichaudii",
       "contributor": "D. Langlet",
       "license": "https://creativecommons.org/publicdomain/zero/1.0/",
-      "imageUrl": "https://www.phylopic.org/images/a2adc062-798f-47a5-8e97-ffa5c96e7819"
+      "imageUrl": "https://www.phylopic.org/images/a2adc062-798f-47a5-8e97-ffa5c96e7819",
+      "w": 1423,
+      "h": 1536
     },
     {
       "uuid": "c8cb3cc9-04bd-4c3d-b3b5-34cdc3a42c2e",
@@ -419,7 +521,9 @@
       "taxon": "Hexacontium",
       "contributor": "Guillaume Dera",
       "license": "https://creativecommons.org/publicdomain/zero/1.0/",
-      "imageUrl": "https://www.phylopic.org/images/c8cb3cc9-04bd-4c3d-b3b5-34cdc3a42c2e"
+      "imageUrl": "https://www.phylopic.org/images/c8cb3cc9-04bd-4c3d-b3b5-34cdc3a42c2e",
+      "w": 1410,
+      "h": 1536
     }
   ]
 }
