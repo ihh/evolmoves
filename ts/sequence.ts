@@ -147,7 +147,9 @@ export function validatePrefixCode(alphabet: Alphabet): void {
 export const ALPHABET_PRESETS: Record<string, string> = {
   dna: 'ACGT',
   rna: 'ACGU',
-  protein: 'ACDEFGHIKLMNPQRSTVWY',
+  // PAML amino-acid order — the order the bundled empirical matrices (WAG/JTT/…) use, so a protein
+  // proposal Q lines up with the alphabet.
+  protein: 'ARNDCQEGHILKMFPSTWYV',
 };
 
 /**
