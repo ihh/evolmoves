@@ -160,7 +160,7 @@ export const factorPluginRegistry: FactorPluginDescriptor[] = [
         operators: [{ name: 'cat.reassignGibbs', defaultWeight: 1 }, { name: 'cat.profileSlide', defaultWeight: 1 }, { name: 'cat.alphaZSlice', defaultWeight: 1 }],
     },
     {
-        name: 'mixdom', displayName: 'MixDom', category: 'substitution', description: 'Domain-wise Phylo-HMM (owns substitution + indel).',
+        name: 'mixdom', displayName: 'MixDom (mixture of TKF92 domains)', category: 'substitution', description: 'Domain-wise Phylo-HMM (owns substitution + indel).',
         flagKey: 'mixdom', cliFlag: '--mixdom', exclusiveGroup: 'substitution-factor', ownsSubstitution: true, ownsIndel: true, specType: 'mixdom',
         sampledFlagKey: 'sampleMixdom', sampledParamsLabel: 'the per-domain profiles (equilibria, exchangeabilities)',
         outputs: ['site-label'],
@@ -188,7 +188,7 @@ export const factorPluginRegistry: FactorPluginDescriptor[] = [
         parameters: [], operators: [],
     },
     {
-        name: 'mixfrag', displayName: 'MixFrag', category: 'indel', description: 'Fragment-mixture indel model.',
+        name: 'mixfrag', displayName: 'MixFrag (TKF92 with geometric mixture on fragment lengths)', category: 'indel', description: 'Fragment-mixture indel model.',
         flagKey: 'mixfrag', cliFlag: '--mixfrag', exclusiveGroup: 'indel-factor', ownsIndel: true, specType: 'mixfrag',
         sampledFlagKey: 'sampleMixfrag', sampledParamsLabel: 'the fragtype mixture (extension, weights)',
         parameters: [], operators: [],   // fixed-parameter fragment mixture; the sampled variant is folded in via sampledFlagKey
