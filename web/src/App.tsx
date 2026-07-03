@@ -16,6 +16,8 @@ import {
     BuilderConfig,
 } from '../../ts/evolbrew/manifest-builder';
 import type { OptionSpec } from '../../ts/options-spec';
+import { alphabetKind, autoPickProposalModel, proposalModelRegistry, type AlphabetKind } from '../../ts/proposal-models';
+import { parseAlphabet } from '../../ts/sequence';
 
 const SPEC_BY_KEY = new Map<string, OptionSpec>(MCMC_OPTION_SPECS.map((s) => [s.key, s]));
 
@@ -124,6 +126,19 @@ export function App() {
     const [substModel, setSubstModel] = useState('');      // '' = auto-pick by alphabet
     const usingModelFile = modelPath.trim().length > 0;
     const alphabetSpec = alphabet === 'custom' ? customAlphabet.trim() : alphabet;
+    // The kind of the chosen alphabet (presets ARE their kind names; a custom set is parsed), used to
+    // offer only the substitution models that serve it.
+    const alphaKind: AlphabetKind = useMemo(() => {
+        if (alphabet !== 'custom') return alphabet as AlphabetKind;
+        try { return alphabetKind(parseAlphabet(customAlphabet.trim())); } catch { return 'other'; }
+    }, [alphabet, customAlphabet]);
+    const substModelOptions = useMemo(() => proposalModelRegistry.filter((m) => m.kinds.includes(alphaKind)), [alphaKind]);
+    // Keep the substitution model valid for the alphabet: when it no longer serves the chosen alphabet
+    // (or is unset), snap it to that alphabet's default (the auto-pick), so the SELECTED option is the
+    // default — no ambiguous "Auto" entry.
+    useEffect(() => {
+        if (!substModelOptions.some((m) => m.name === substModel)) setSubstModel(autoPickProposalModel(alphaKind)?.name ?? '');
+    }, [alphaKind, substModelOptions, substModel]);
 
     useEffect(() => {
         loadRegistry().then(setRegistry).catch((e) => setError(String(e.message ?? e)));
@@ -260,38 +275,35 @@ export function App() {
                 <div className="config">
                     <Panel title="Files">
                         <PathField label="Input alignment (Stockholm, with #=GF NH tree)" value={inputPath} onChange={setInputPath} placeholder="/path/to/alignment.stk" />
-                        <PathField label="Model JSON (optional — leave blank to use a built-in model + alphabet instead)" value={modelPath} onChange={setModelPath} placeholder="/path/to/model.json" />
-                        {!usingModelFile && (
-                            <div className="alphabet-picker">
+                        <div className={`alphabet-picker${usingModelFile ? ' ap-disabled' : ''}`}>
+                            <label className="ap-field">
+                                <span className="ap-label">Alphabet</span>
+                                <select value={alphabet} disabled={usingModelFile} onChange={(e) => setAlphabet(e.target.value)}>
+                                    <option value="dna">DNA (ACGT)</option>
+                                    <option value="rna">RNA (ACGU)</option>
+                                    <option value="protein">Protein (20 aa)</option>
+                                    <option value="codon">Codons (61)</option>
+                                    <option value="custom">Custom…</option>
+                                </select>
+                            </label>
+                            {alphabet === 'custom' && (
                                 <label className="ap-field">
-                                    <span className="ap-label">Alphabet</span>
-                                    <select value={alphabet} onChange={(e) => setAlphabet(e.target.value)}>
-                                        <option value="dna">DNA (ACGT)</option>
-                                        <option value="rna">RNA (ACGU)</option>
-                                        <option value="protein">Protein (20 aa)</option>
-                                        <option value="codon">Codons (61)</option>
-                                        <option value="custom">Custom…</option>
-                                    </select>
+                                    <span className="ap-label">Custom alphabet</span>
+                                    <input type="text" value={customAlphabet} disabled={usingModelFile} onChange={(e) => setCustomAlphabet(e.target.value)}
+                                        placeholder="e.g. ACGT  —  or comma-separated tokens (AAA,AAC,…) for codons" />
                                 </label>
-                                {alphabet === 'custom' && (
-                                    <label className="ap-field">
-                                        <span className="ap-label">Custom alphabet</span>
-                                        <input type="text" value={customAlphabet} onChange={(e) => setCustomAlphabet(e.target.value)}
-                                            placeholder="e.g. ACGT  —  or comma-separated tokens (AAA,AAC,…) for codons" />
-                                    </label>
-                                )}
-                                <label className="ap-field">
-                                    <span className="ap-label">Substitution model</span>
-                                    <select value={substModel} onChange={(e) => setSubstModel(e.target.value)}>
-                                        <option value="">Auto (by alphabet)</option>
-                                        <option value="hky85">HKY85 (DNA/RNA)</option>
-                                        <option value="wag">WAG (protein)</option>
-                                        <option value="gy94">Goldman–Yang M0 (codons)</option>
-                                    </select>
-                                </label>
-                                <p className="ap-hint">No model file needed — the alphabet + a built-in substitution model (a fixed proposal) + default indel rates are used.</p>
-                            </div>
-                        )}
+                            )}
+                            <label className="ap-field">
+                                <span className="ap-label">Substitution model</span>
+                                <select value={substModel} disabled={usingModelFile} onChange={(e) => setSubstModel(e.target.value)}>
+                                    {substModelOptions.map((m) => <option key={m.name} value={m.name}>{m.displayName}</option>)}
+                                </select>
+                            </label>
+                            <p className="ap-hint">{usingModelFile
+                                ? 'Overridden by the model file.'
+                                : 'No model file needed — the alphabet + a built-in substitution model (a fixed proposal) + default indel rates are used.'}</p>
+                        </div>
+                        <PathField label="Model JSON (optional — or load your own model file, which overrides the alphabet)" value={modelPath} onChange={setModelPath} placeholder="/path/to/model.json" />
                         <PathField label="Output (optional)" value={outputPath} onChange={setOutputPath} placeholder="/path/to/out.stk" />
                     </Panel>
 
@@ -446,11 +458,11 @@ export function App() {
                         ) : (
                             <>
                                 <div className="actions">
-                                    <button onClick={download} disabled={!inputPath || !modelPath}>Download manifest.json</button>
+                                    <button onClick={download}>Download manifest.json</button>
                                     <span className="run-hint">then <code>evolmoves launch manifest.json</code></span>
                                 </div>
-                                {(!inputPath || !modelPath) && (
-                                    <p className="muted small">Set the input alignment + model paths to enable download.</p>
+                                {!inputPath && (
+                                    <p className="muted small">The input path shown is a placeholder — set the input alignment before running.</p>
                                 )}
                                 <pre className="manifest">{JSON.stringify(built?.manifest, null, 2)}</pre>
                             </>
