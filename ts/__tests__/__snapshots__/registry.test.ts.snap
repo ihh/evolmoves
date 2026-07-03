@@ -558,6 +558,9 @@ exports[`EvolBrew plugin registry matches the snapshot (version-independent body
       "displayName": "BDMM (multi-type birth-death)",
       "doc": "**BDMM** — multi-type birth–death-migration: per-type R_e + between-type migration (structured epidemics). [Kühnert et al. (2016)](https://pubmed.ncbi.nlm.nih.gov/27189573/).",
       "exclusiveGroup": "tree-prior",
+      "exclusiveGroups": [
+        "phylogeography",
+      ],
       "flagKey": "bdmm",
       "impliesTimeTree": true,
       "impliesTimeTreeMessage": "--bdmm implies --time-tree (Mode-2): the multi-type birth-death scores node times (serial tip ages via --dates; per-leaf types via --bdmm-deme-data).",
@@ -643,6 +646,9 @@ exports[`EvolBrew plugin registry matches the snapshot (version-independent body
       "displayName": "MASCO structured coalescent",
       "doc": "**MASCOT** — the structured (multi-deme) coalescent with migration, marginalised over lineage demes. [Müller et al. (2017)](https://pubmed.ncbi.nlm.nih.gov/28666382/).",
       "exclusiveGroup": "tree-prior",
+      "exclusiveGroups": [
+        "phylogeography",
+      ],
       "flagKey": "masco",
       "impliesTimeTree": true,
       "impliesTimeTreeMessage": "--masco implies --time-tree (Mode-2): the structured coalescent needs node times.",
@@ -1298,7 +1304,7 @@ exports[`EvolBrew plugin registry matches the snapshot (version-independent body
       "category": "substitution",
       "cliFlag": "--mixdom",
       "description": "Domain-wise Phylo-HMM (owns substitution + indel).",
-      "displayName": "MixDom",
+      "displayName": "MixDom (mixture of TKF92 domains)",
       "doc": "A domain-wise **phylo-HMM**: the alignment is a mixture over evolutionary domains, each its own substitution+indel regime.",
       "exclusiveGroup": "substitution-factor",
       "flagKey": "mixdom",
@@ -1398,7 +1404,7 @@ exports[`EvolBrew plugin registry matches the snapshot (version-independent body
       "category": "indel",
       "cliFlag": "--mixfrag",
       "description": "Fragment-mixture indel model.",
-      "displayName": "MixFrag",
+      "displayName": "MixFrag (TKF92 with geometric mixture on fragment lengths)",
       "doc": "**MixFrag** — a fragment-mixture (phase-type geometric) indel model generalising TKF92 fragments.",
       "exclusiveGroup": "indel-factor",
       "flagKey": "mixfrag",
@@ -1600,6 +1606,9 @@ exports[`EvolBrew plugin registry matches the snapshot (version-independent body
       "description": "A discrete trait (e.g. sampling location) evolves down the tree under a reversible CTMC; ancestral-state reconstruction with optional BSSVS rate selection.",
       "displayName": "Lemey phylogeography trait CTMC",
       "doc": "**Bayesian phylogeography** — a discrete trait (e.g. location) evolves under a reversible CTMC; ancestral reconstruction + BSSVS. [Lemey et al. (2009)](https://pubmed.ncbi.nlm.nih.gov/19779555/).",
+      "exclusiveGroups": [
+        "phylogeography",
+      ],
       "flagKey": "traitCtmc",
       "name": "trait-ctmc",
       "operators": [
@@ -1662,6 +1671,9 @@ exports[`EvolBrew plugin registry matches the snapshot (version-independent body
       "description": "Uncorrelated-lognormal relaxed clock: per-branch rates i.i.d. lognormal(M, σ). The Mode-2 default clock.",
       "displayName": "UCLN relaxed clock",
       "doc": "**UCLN** uncorrelated-lognormal relaxed clock — per-branch rates i.i.d. lognormal. [Drummond et al. (2006)](https://doi.org/10.1371/journal.pbio.0040088).",
+      "exclusiveGroups": [
+        "clock",
+      ],
       "flagKey": "timeTree",
       "name": "ucln-clock",
       "operators": [],
@@ -1694,6 +1706,9 @@ exports[`EvolBrew plugin registry matches the snapshot (version-independent body
       "description": "A single global substitution rate shared across all branches (the strict molecular clock).",
       "displayName": "Strict clock",
       "doc": "A **strict molecular clock** — one global substitution rate across all branches. [Zuckerkandl & Pauling (1965)](https://doi.org/10.1016/b978-1-4832-2734-4.50017-6).",
+      "exclusiveGroups": [
+        "clock",
+      ],
       "flagKey": "timeTree",
       "name": "strict-clock",
       "operators": [],
