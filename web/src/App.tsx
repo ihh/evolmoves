@@ -67,6 +67,26 @@ function onWeight(q: SampledQuantity): string {
     return parseFloat(q.spec.default ?? '0') > 0 ? (q.spec.default as string) : '1';
 }
 
+/** A single "sample this" checkbox for a model: either the MASTER toggle of a fixed/sampled model
+ *  (flips --mixfrag ↔ --sample-mixfrag) or a per-quantity move-weight toggle.  `on`/`off` are the
+ *  option values written when checked / unchecked. */
+interface SampleControl { key: string; label: string; title?: string; on: string | boolean; off: string | boolean | undefined; }
+function sampleControls(d: PluginDescriptor): SampleControl[] {
+    const controls: SampleControl[] = [];
+    if (d.sampledFlagKey) {
+        controls.push({
+            key: d.sampledFlagKey,
+            label: `Sample ${d.sampledParamsLabel ?? 'its parameters'}`,
+            title: `Co-sample ${d.displayName}'s parameters (otherwise held fixed).`,
+            on: true, off: undefined,
+        });
+    }
+    for (const q of sampledQuantities(d)) {
+        controls.push({ key: q.key, label: q.label, title: q.spec.help, on: onWeight(q), off: '0' });
+    }
+    return controls;
+}
+
 /** The compositional categories, in the order they appear as panels. */
 const COMPOSITIONAL_ORDER: { category: string; title: string }[] = [
     { category: 'site-rate', title: 'Site-rate variation' },
@@ -112,7 +132,9 @@ export function App() {
     const groups = useMemo(() => {
         if (!registry) return null;
         const byPriority = (a: PluginDescriptor, b: PluginDescriptor) => (b.priority ?? 0) - (a.priority ?? 0);
-        const p = [...registry.plugins].sort(byPriority);   // most important first, within each panel
+        // Hide the sampled sibling of a fixed/sampled pair — it's folded into the fixed model's
+        // "sample its parameters" toggle, not a separate model choice.
+        const p = [...registry.plugins].filter((x) => !x.variantOf).sort(byPriority);
         return {
             treePriors: p.filter((x) => x.exclusiveGroup === 'tree-prior'),
             substFactors: p.filter((x) => x.exclusiveGroup === 'substitution-factor'),
@@ -169,13 +191,13 @@ export function App() {
         return typeof raw === 'boolean' ? raw : parseFloat(String(raw)) > 0;
     };
     const pluginFullyFixed = (d: PluginDescriptor): boolean => {
-        const qs = sampledQuantities(d);
-        return qs.length > 0 && qs.every((q) => !isSampled(q.key));
+        const ctrls = sampleControls(d);
+        return ctrls.length > 0 && ctrls.every((c) => !isSampled(c.key));
     };
     // Output types whose existence depends on something being sampled (grey them when fully fixed);
     // structural / reconstruction outputs (tree, alignment, ancestral labels) are always produced.
     const INFERRED_OUTPUTS = new Set(['scalar-posterior', 'site-quantity', 'node-quantity', 'coupling-matrix']);
-    const descriptorsWithQuantities = activeDescriptors.filter((d) => sampledQuantities(d).length > 0);
+    const descriptorsWithControls = activeDescriptors.filter((d) => sampleControls(d).length > 0);
 
     const download = () => {
         if (!built?.manifest) return;
@@ -328,21 +350,21 @@ export function App() {
                     </Panel>
 
                     <Panel title="Parameters — what to sample">
-                        {descriptorsWithQuantities.length === 0 ? (
+                        {descriptorsWithControls.length === 0 ? (
                             <p className="muted">No model parameters to sample — the chain infers the tree + alignment only. Add a model above to expose its parameters.</p>
                         ) : (
                             <div className="param-panel">
-                                {descriptorsWithQuantities.map((d) => (
+                                {descriptorsWithControls.map((d) => (
                                     <div className="param-group" key={d.name}>
                                         <div className="pg-name">{d.displayName}</div>
-                                        {sampledQuantities(d).map((q) => (
-                                            <label className="param-toggle" key={q.key} title={q.spec.help}>
+                                        {sampleControls(d).map((c) => (
+                                            <label className="param-toggle" key={c.key} title={c.title}>
                                                 <input
                                                     type="checkbox"
-                                                    checked={isSampled(q.key)}
-                                                    onChange={(e) => setOpt(q.key, e.target.checked ? onWeight(q) : '0')}
+                                                    checked={isSampled(c.key)}
+                                                    onChange={(e) => setOpt(c.key, e.target.checked ? c.on : c.off)}
                                                 />
-                                                <span>{q.label}</span>
+                                                <span>{c.label}</span>
                                             </label>
                                         ))}
                                     </div>
