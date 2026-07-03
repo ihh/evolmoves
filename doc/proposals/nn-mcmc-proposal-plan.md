@@ -480,3 +480,57 @@ the caller projects to width and stacks. So those two are *our* decisions:
 3. **D1 composite-metric weights** — defines what "mixing" the net is even
    trained to maximize; equal z-scored weights is the honest default but is the
    first thing to revisit against the oracle check.
+
+---
+
+## Postscript (2026-07-03) — first measurement pass: three separate problems + a staging correction
+
+The P3 harness (`ts/experiments/nn-measure.ts`) was built and the first go/no-go measured; empirical detail
++ the adversarial audit are in `doc/findings/nn-residual-measurement-2026-07-03.md`. The conceptual outcome:
+the first NO-GO does **not** say the residual is bad — it exposed that the **v1 trainer is invalid**, and
+separated what had been one blurry "it doesn't work" into three distinct problems (plus a staging correction
+to §5 / Appendix G1). Keep these apart — conflating them is what made the early diagnosis wrong.
+
+**1 — Invalid training (the immediate bug; STUDY it, do not paper over it).** The v1 trainer full-batch
+ascends over a FIXED log collected under the base policy, reusing it every epoch with no importance ratio and
+no fresh sampling. It is therefore a *biased advantage-weighted imitation of the base policy's own logged
+choices*, not a policy gradient — unbiased only at `w=0` (epoch 1). Decisive tell: the deployed residual is
+*worse than base*, which is impossible under any valid optimizer (the residual class contains base at `w=0`).
+The action-level off-policy correction (clipped importance weight) still collapses — it fixes the action
+distribution but not the off-policy STATE distribution. **Fix = honest on-policy training: re-collect
+trajectories under the current policy each round (`train → deploy → re-log under π_w → retrain`).** This is the
+load-bearing next step; until training is valid, no measurement tells us anything about the residual itself.
+
+**2 — Reward-attribution confound.** The reward is a property of the *whole sample trajectory*, but the v1
+residual controls exactly one thing — where a reattach move lands. Its credit is contaminated by every other
+move (other topology moves, alignment moves) and by acceptance; even a topology-*only* reward is confounded by
+other topology moves in the window. Corollary that connects to problem 3: **the more of the proposal the
+learned policy actually controls, the less confounded the credit** — an argument *for* the factored
+architecture. (Reward *design* — windowed vs immediate — is secondary to validity: the windowed reward is
+correct for staged mode-hopping that needs several smaller jumps with equilibration between them; lag-1 /
+immediate ESJD is myopic and mis-credits that. Do not "fix" the reward before the estimator.)
+
+**3 — Architecture ceiling: v1 built only stage 3.** The design's proposal is autoregressively factored —
+`move-type → source-location → reattach-target → continuous-lengths` — with each head firing (and trained)
+only at the positions where that factor is actually chosen, so the reattach head is trained only on
+reattachment positions and never injects reattachment noise/dimensionality into moves that don't reattach.
+v1 deliberately implemented **only the reattach-target head**. Made explicit here: v1 **structurally cannot
+learn the realign⇄topology interplay** — "realign this region, *then* reattach there" — which was the
+genuinely novel capability (no current proposal kernel can couple a realignment with a topology change). This
+is a *ceiling*, distinct from problem 1: even trained perfectly, stage-3-alone cannot reach the prize.
+
+**Staging correction (to §5 / Appendix G1):** the v1 "regraft-target head only" scoping is fine as a first
+pass, but the roadmap should treat the **factored proposal (the move-type + source heads) as the path to the
+actual value**, not a P3 afterthought — both because it is the only route to realign⇄topology coordination
+(problem 3) and because it shrinks the reward-attribution confound (problem 2).
+
+**A CONJECTURED future deployment heuristic (NOT a research target now).** Because the residual class contains
+base at `w=0`, a *valid* optimizer can never do worse than base — so if a deployed net ever underperforms a
+simpler proposal, a "never-worse-than-base" guard (a trust region around `w=0`, or early-stopping on a
+held-out mixing metric) *might* be warranted as a deployment-safety net. This is deliberately deferred:
+adopting it now would MASK the training bug we need to study. First make training valid and learn whether RL
+works at all; safety heuristics come only if and when end-use robustness demands them.
+
+**Scale caveat (unchanged from H2):** at 6 leaves the base likelihood policy already mixes topology well
+(topo-ESS ~206/2000), so even a correctly-trained residual may read INCONCLUSIVE here; a real GO likely needs
+a topology-limited regime (bigger/harder trees) in addition to a valid estimator.

@@ -19,6 +19,14 @@ BASE = likelihood-weighted attachment; TRAINED = BASE + `makeLinearResidualScore
 
 ## Findings
 
+> **Caveat (added later):** §2–§3 below describe the EQUAL-reward runs and an early "reward is
+> alignment-dominated" hypothesis. That hypothesis was **REFUTED** — a topology-ONLY reward (`[1,0,0]`) still
+> collapsed (UPDATE), and the align-ESS rise is a *symptom* of frozen topology, not the reward rewarding
+> alignment. The real root cause is the **biased off-policy trainer** + a **reward-attribution confound** (the
+> residual controls only the reattach target but is credited with whole-trajectory displacement). Read UPDATE
+> / UPDATE 2 for the corrected diagnosis; conceptual framing (3 separate problems + staging) is in the
+> proposal plan's 2026-07-03 postscript.
+
 1. **The collapse is ~constant (−74…−80%) across ‖w‖ ∈ [57, 2842] (a 50× range).** So it is NOT primarily
    over-peaking: shrinking the residual (fewer epochs, or L2) shrinks ‖w‖ 50× but does not lift the verdict.
    The *direction* the residual learns is what hurts, not its scale. (Regularization is still needed —
