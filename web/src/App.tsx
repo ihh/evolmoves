@@ -91,6 +91,13 @@ function sampleControls(d: PluginDescriptor): SampleControl[] {
 }
 
 /** The compositional categories, in the order they appear as panels. */
+/** Which panel a radio exclusive-group is shown in — for the "selected elsewhere" cross-panel note. */
+const RADIO_PANEL_LABEL: Record<string, string> = {
+    'tree-prior': 'Trees',
+    'substitution-factor': 'Substitution model',
+    'indel-factor': 'Indel model',
+};
+
 const COMPOSITIONAL_ORDER: { category: string; title: string }[] = [
     { category: 'site-rate', title: 'Site-rate variation' },
     { category: 'clock', title: 'Molecular clock' },
@@ -394,6 +401,13 @@ export function App() {
                     {COMPOSITIONAL_ORDER.map(({ category, title }) => {
                         const items = groups.compositional.filter((x) => x.category === category);
                         if (items.length === 0) return null;
+                        // A plugin selected as a radio elsewhere that occupies one of this panel's exclusive
+                        // groups (e.g. MASCO — a tree prior — fills the phylogeography slot). Shown read-only.
+                        const panelGroups = new Set(items.flatMap((it) => exclusiveGroupsOf(it)));
+                        const elsewhere = activePlugins
+                            .filter((n) => !items.some((it) => it.name === n) && groupsOfName(n).some((g) => panelGroups.has(g)))
+                            .map((n) => descByName.get(n))
+                            .filter((d): d is PluginDescriptor => !!d);
                         return (
                             <Panel title={title} key={category}>
                                 {items.map((d) => (
@@ -406,6 +420,10 @@ export function App() {
                                         setOpt={setOpt}
                                     />
                                 ))}
+                                {elsewhere.map((d) => {
+                                    const where = groupsOfName(d.name).map((g) => RADIO_PANEL_LABEL[g]).find(Boolean) ?? 'another panel';
+                                    return <p className="muted small" key={d.name}><strong>{d.displayName}</strong> is selected under {where} — it already covers this.</p>;
+                                })}
                             </Panel>
                         );
                     })}
