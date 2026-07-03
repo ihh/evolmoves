@@ -142,11 +142,25 @@ const DEFAULT_TREE: TreeParams = {
   drift: 0,
 };
 
-function treeMarkup(rng: Rng, color: string, params: TreeParams = DEFAULT_TREE): string {
-  const p = params;
-  const segs: Array<[number, number, number, number, number, number, number]> = [];
+/** One grown branch segment: a quadratic bezier (start → control → end) of a given width, plus the
+ *  index of its parent segment (−1 for the trunk root) and the remaining growth depth `d`.  The start
+ *  `(x1,y1)` is the ATTACHMENT POINT to the parent — the natural pivot for a wind-sway rotation. */
+export interface TreeSegment {
+  x1: number; y1: number; cx: number; cy: number; x2: number; y2: number; w: number;
+  parent: number; depth: number;
+}
 
-  const grow = (x: number, y: number, ang: number, length: number, width: number, d: number) => {
+/**
+ * Grow the procedural tree and return its segment geometry (the render-independent part of
+ * {@link treeMarkup}, factored out so the swaying-branch logo can pull individual limbs out as
+ * separately-animated nodes).  The RNG call order is identical to the pre-refactor `treeMarkup`, so a
+ * given seed reproduces the identical tree — the 404 scene is byte-for-byte unchanged.
+ */
+export function buildTreeSegments(rng: Rng, params: TreeParams = DEFAULT_TREE): { base: [number, number]; segs: TreeSegment[] } {
+  const p = params;
+  const segs: TreeSegment[] = [];
+
+  const grow = (x: number, y: number, ang: number, length: number, width: number, d: number, parent: number) => {
     if (d <= 0 || width < 0.6) return;
     const rad = (ang * Math.PI) / 180;
     const rising = y > p.canopyY; // still climbing to the canopy, keep one clean trunk
@@ -157,10 +171,11 @@ function treeMarkup(rng: Rng, color: string, params: TreeParams = DEFAULT_TREE):
     const cy = my + Math.sin(rad + Math.PI / 2) * length * curl;
     const ex = x + Math.cos(rad) * length;
     const ey = y + Math.sin(rad) * length;
-    segs.push([x, y, cx, cy, ex, ey, width]);
+    const idx = segs.length;
+    segs.push({ x1: x, y1: y, cx, cy, x2: ex, y2: ey, w: width, parent, depth: d });
 
     if (rising) {
-      grow(ex, ey, ang + rng.range(-10, 10), length * 0.96, width * 0.9, d - 1);
+      grow(ex, ey, ang + rng.range(-10, 10), length * 0.96, width * 0.9, d - 1, idx);
     } else {
       const n = d > 4 ? rng.pick([2, 3]) : rng.pick([1, 2]);
       for (let i = 0; i < n; i++) {
@@ -172,27 +187,32 @@ function treeMarkup(rng: Rng, color: string, params: TreeParams = DEFAULT_TREE):
           ang + da,
           length * p.decayLen * rng.range(0.8, 1.06),
           width * p.decayW * rng.range(0.78, 1.0),
-          d - 1
+          d - 1,
+          idx
         );
       }
     }
   };
 
-  grow(p.base[0], p.base[1], p.trunkAngle, p.trunkLen, p.trunkW, p.depth);
+  grow(p.base[0], p.base[1], p.trunkAngle, p.trunkLen, p.trunkW, p.depth, -1);
+  return { base: p.base, segs };
+}
 
-  const [bx, by] = p.base;
+/** Render one segment as an SVG quadratic-bezier `<path>` (the shared branch look). */
+export function segmentPath(s: TreeSegment, color: string): string {
+  return `<path d="M ${f(s.x1)} ${f(s.y1)} Q ${f(s.cx)} ${f(s.cy)} ${f(s.x2)} ${f(s.y2)}" ` +
+    `stroke="${color}" stroke-width="${f(s.w)}" fill="none" stroke-linecap="round"/>`;
+}
+
+function treeMarkup(rng: Rng, color: string, params: TreeParams = DEFAULT_TREE): string {
+  const { base, segs } = buildTreeSegments(rng, params);
+  const [bx, by] = base;
   const roots =
     `<path d="M ${bx - 26} ${by + 6} Q ${bx - 8} ${by - 14} ${bx} ${by - 30} ` +
     `Q ${bx + 8} ${by - 14} ${bx + 30} ${by + 8}" stroke="${color}" stroke-width="30" ` +
     `fill="none" stroke-linecap="round"/>`;
 
-  const branches = segs
-    .map(
-      ([x1, y1, cx, cy, x2, y2, w]) =>
-        `<path d="M ${f(x1)} ${f(y1)} Q ${f(cx)} ${f(cy)} ${f(x2)} ${f(y2)}" ` +
-        `stroke="${color}" stroke-width="${f(w)}" fill="none" stroke-linecap="round"/>`
-    )
-    .join("");
+  const branches = segs.map((s) => segmentPath(s, color)).join("");
 
   return `<g>${roots}${branches}</g>`;
 }
