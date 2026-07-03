@@ -125,7 +125,7 @@ export function App() {
                 <div className="titles">
                 <h1>EvolBrews</h1>
                 <p className="sub">
-                    Concoct an EvolMoves analysis, then run it with <code>evolmoves launch manifest.json</code>.
+                    Concoct a phylogenetic analysis, then run it with <code>evolmoves launch manifest.json</code>.
                     <span className="meta"> registry v{registry.schemaVersion} · evolmoves {registry.evolmovesVersion}
                         {registry.gitSha ? ` · ${registry.gitSha.slice(0, 7)}` : ''} · {registry.plugins.length} plugins</span>
                 </p>
