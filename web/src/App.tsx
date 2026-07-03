@@ -260,7 +260,7 @@ export function App() {
                 <div className="config">
                     <Panel title="Files">
                         <PathField label="Input alignment (Stockholm, with #=GF NH tree)" value={inputPath} onChange={setInputPath} placeholder="/path/to/alignment.stk" />
-                        <PathField label="Model JSON (optional — leave blank to use a built-in model below)" value={modelPath} onChange={setModelPath} placeholder="/path/to/model.json" />
+                        <PathField label="Model JSON (optional — leave blank to use a built-in model + alphabet instead)" value={modelPath} onChange={setModelPath} placeholder="/path/to/model.json" />
                         {!usingModelFile && (
                             <div className="alphabet-picker">
                                 <label className="ap-field">
@@ -418,7 +418,7 @@ export function App() {
 
                     <Panel title="Parameters — what to sample">
                         {descriptorsWithControls.length === 0 ? (
-                            <p className="muted">No model parameters to sample — the chain infers the tree + alignment only. Add a model above to expose its parameters.</p>
+                            <p className="muted">No model parameters to sample — the chain infers the tree + alignment only. Choose a substitution or indel model to expose its parameters.</p>
                         ) : (
                             <div className="param-panel">
                                 {descriptorsWithControls.map((d) => (
