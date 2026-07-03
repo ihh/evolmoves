@@ -80,19 +80,24 @@ header h1 {
 /* Fleur-de-lis: three well-separated tips fanning up + outward from the pot at the base, diving in.
    On load each settles into place once (500ms, ease-out, ~20px): the two side tips FALL in, the
    centre tip rises up.  `from`-only keyframes let the resting transform (rotation) supply the end. */
-/* IMPORTANT: each resting transform lists the SAME transform functions, in the same order, as its
-   keyframe `from` (a leading `translate()` even where it's zero).  A mismatch (base `rotate()` vs
-   keyframe `translate() rotate()`) makes the browser unable to interpolate the two, so it holds the
-   `from` for the whole run and SNAPS to the base at the end — the end-of-animation "jump". */
-.logo .critter-0 { height: 20%; left: 9%;  top: 16%; transform: translate(0, 0) rotate(54deg);      animation: fall-0 800ms ease-out; }   /* left tip — falls in */
-.logo .critter-1 { height: 23%; left: 50%; top: 1%;  transform: translate(-50%, 0) rotate(-3deg);   animation: rise-1 800ms ease-out; }   /* centre tip — rises */
-.logo .critter-2 { height: 20%; right: 9%; top: 16%; transform: translate(0, 0) rotate(-54deg);     animation: fall-2 800ms ease-out; }   /* right tip — falls in */
-/* Movement runs ALONG each petal's axis (radial from the base), not straight up/down: the side
-   tips slide in diagonally toward the pot, the centre tip rises vertically.  ~20px total.
-   The `--spin` var (a random ±10° per critter, set inline in App) adds a little angular momentum. */
-@keyframes fall-0 { from { transform: translate(-12px, -16px) rotate(calc(54deg + var(--spin, 0deg))); } }             /* left petal: down-right */
-@keyframes rise-1 { from { transform: translate(-50%, 20px) rotate(calc(-3deg + var(--spin, 0deg))); } }               /* centre petal: up */
-@keyframes fall-2 { from { transform: translate(12px, -16px) rotate(calc(-54deg + var(--spin, 0deg))); } }             /* right petal: down-left */
+/* Two invariants, both to kill the load-time "jump" of the right critter:
+   1. CENTRE-anchor every critter (`left: X%` + `translate(-50%, …)`), NEVER `right:`.  The critters
+      are <img> with `width: auto`, so their width isn't known until the SVG loads; a `right`-anchored
+      box grows LEFTWARD on load, jerking its centre toward the pot.  Centre-anchoring pins the centre
+      regardless of width, so a late-loading image causes no shift.
+   2. Each resting transform lists the SAME transform functions in the same order as its keyframe
+      `from`, so the browser can interpolate them (a mismatch holds the `from` then snaps at the end). */
+/* The transform is TWO translates + a rotate, matched between base and keyframe: the FIRST translate
+   is the constant `-50%` centre-anchor (never changes → no mixed-unit interpolation), the SECOND is
+   the pure-pixel animation offset (interpolates cleanly), then the rotation.  Mixing % and px in one
+   translate argument (`calc(-50% ± 12px)`) is what a browser can't interpolate — it holds the `from`
+   then snaps, so ALL critters jump.  Keeping them separate keeps the motion smooth. */
+.logo .critter-0 { height: 20%; left: 25%; top: 16%; transform: translate(-50%, 0) translate(0, 0) rotate(54deg);   animation: fall-0 800ms ease-out; }   /* left tip — falls in */
+.logo .critter-1 { height: 23%; left: 50%; top: 1%;  transform: translate(-50%, 0) translate(0, 0) rotate(-3deg);   animation: rise-1 800ms ease-out; }   /* centre tip — rises */
+.logo .critter-2 { height: 20%; left: 75%; top: 16%; transform: translate(-50%, 0) translate(0, 0) rotate(-54deg);  animation: fall-2 800ms ease-out; }   /* right tip — falls in */
+@keyframes fall-0 { from { transform: translate(-50%, 0) translate(-12px, -16px) rotate(calc(54deg + var(--spin, 0deg))); } }   /* left petal: down-right */
+@keyframes rise-1 { from { transform: translate(-50%, 0) translate(0, 20px) rotate(calc(-3deg + var(--spin, 0deg))); } }        /* centre petal: up */
+@keyframes fall-2 { from { transform: translate(-50%, 0) translate(12px, -16px) rotate(calc(-54deg + var(--spin, 0deg))); } }   /* right petal: down-left */
 @media (prefers-reduced-motion: reduce) {
     .logo .critter, .logo .pot { animation: none; }
 }
@@ -114,6 +119,10 @@ header .meta { display: block; font-size: .8rem; margin-top: .5rem; color: var(-
 
 /* ---- layout ---- */
 .columns { display: grid; grid-template-columns: 1fr 1fr; gap: 1.5rem; align-items: start; }
+/* Grid/flex items default to `min-width: auto` (= min-content), so a wide child — the manifest JSON,
+   a long panel heading — refuses to shrink and pushes the column past the viewport on narrow screens.
+   `min-width: 0` lets them shrink; the manifest scrolls inside its own `overflow` box instead. */
+.columns > * { min-width: 0; }
 @media (max-width: 940px) { .columns { grid-template-columns: 1fr; } }
 .output { position: sticky; top: 1.5rem; }
 
