@@ -104,9 +104,18 @@ Extension-I firewall lemma). `f_θ ≡ 0` ⇒ **bit-identical** to today.
     (per-batch mean-0/var-1), `trainReinforce` (full-batch ascent + optional L2), + the reward join
     (`examplesFromRows`, `perMoveRewards` = move-iter → first sample-at-or-after's windowed-MSD reward).
     Gates: FD gradient, base-policy-at-w0, LEARNS a planted signal (predictive weight ↑, reward ↑), L2
-    shrinkage. **Still to do (named):** the file-reading harness (real `traj.jsonl` + `--samples` → `weights.json`);
-    the sibling-LOO/RLOO baseline (decision (10) — needs per-candidate outcome eval, over the batch-mean floor);
-    the MLP `f_θ` (drop-in, same score-function via backprop); discounted reward-to-go credit.
+    shrinkage.
+  - **P2 loop-composes (2026-07-02):** `nn-train-integration.test.ts` runs a REAL logged chain → reward-join
+    → train end-to-end (surrogate objective ascends; epochs=0 = base). The OFFLINE HARNESS
+    `ts/experiments/nn-train-run.ts` (`trainFromFiles(traj.jsonl, samples.stk, alphabet, {thinning,burnIn})
+    → weights.json`, `readHistoryTrace` multi-record Stockholm parse + `reconstructSampleIters`) makes it
+    runnable from saved files; `nn-train-run.test.ts` gates the file round-trip. So: log via the CLI's
+    `--nn-log-trajectories`+`--samples`, then `tsx nn-train-run.ts … → weights.json`, deploy via
+    `makeLinearResidualScorer`.
+  - **Still to do (named):** the sibling-LOO/RLOO baseline (decision (10) — needs per-candidate outcome eval,
+    over the batch-mean floor); a nonzero-residual SBC backstop (`_stat_`); the MLP `f_θ` (drop-in, same
+    score-function via backprop — pairs with the richer deferred features, not the 6 v1 scalars); discounted
+    reward-to-go credit; P3 ESS/second + oracle measurement (the go/no-go).
 - **P3 — deploy** (the Rust/WASM net forward-pass as the residual; measure ESS/second + the oracle check:
   high reward must correlate with real mixing gains).
 
