@@ -157,13 +157,15 @@ export const factorPluginRegistry: FactorPluginDescriptor[] = [
         operators: [{ name: 'cat.reassignGibbs', defaultWeight: 1 }, { name: 'cat.profileSlide', defaultWeight: 1 }, { name: 'cat.alphaZSlice', defaultWeight: 1 }],
     },
     {
-        name: 'mixdom', displayName: 'MixDom (domains)', category: 'substitution', description: 'Domain-wise Phylo-HMM (owns substitution + indel).',
+        name: 'mixdom', displayName: 'MixDom', category: 'substitution', description: 'Domain-wise Phylo-HMM (owns substitution + indel).',
         flagKey: 'mixdom', cliFlag: '--mixdom', exclusiveGroup: 'substitution-factor', ownsSubstitution: true, ownsIndel: true, specType: 'mixdom',
+        sampledFlagKey: 'sampleMixdom', sampledParamsLabel: 'the per-domain profiles (equilibria, exchangeabilities)',
         outputs: ['site-label'],
-        parameters: [], operators: [],   // fixed-parameter domain HMM — see mixdom-sampled to co-sample its parameters
+        parameters: [], operators: [],   // fixed-parameter domain HMM; the sampled variant is folded in via sampledFlagKey
     },
     {
         name: 'mixdom-sampled', displayName: 'MixDom (sampled)', category: 'substitution', description: 'MixDom with resampled parameters.',
+        variantOf: 'mixdom',   // the sampled sibling — folded into MixDom's "sample its parameters" toggle (hidden from UI radios)
         flagKey: 'sampleMixdom', cliFlag: '--sample-mixdom', exclusiveGroup: 'substitution-factor', ownsSubstitution: true, ownsIndel: true, specType: 'mixdomTrain',
         outputs: ['site-label'],
         parameters: [
@@ -183,12 +185,14 @@ export const factorPluginRegistry: FactorPluginDescriptor[] = [
         parameters: [], operators: [],
     },
     {
-        name: 'mixfrag', displayName: 'MixFrag indels', category: 'indel', description: 'Fragment-mixture indel model.',
+        name: 'mixfrag', displayName: 'MixFrag', category: 'indel', description: 'Fragment-mixture indel model.',
         flagKey: 'mixfrag', cliFlag: '--mixfrag', exclusiveGroup: 'indel-factor', ownsIndel: true, specType: 'mixfrag',
-        parameters: [], operators: [],   // fixed-parameter fragment mixture — see mixfrag-sampled to co-sample it
+        sampledFlagKey: 'sampleMixfrag', sampledParamsLabel: 'the fragtype mixture (extension, weights)',
+        parameters: [], operators: [],   // fixed-parameter fragment mixture; the sampled variant is folded in via sampledFlagKey
     },
     {
         name: 'mixfrag-sampled', displayName: 'MixFrag (sampled)', category: 'indel', description: 'MixFrag with resampled parameters.',
+        variantOf: 'mixfrag',   // the sampled sibling — folded into MixFrag's "sample its parameters" toggle (hidden from UI radios)
         flagKey: 'sampleMixfrag', cliFlag: '--sample-mixfrag', exclusiveGroup: 'indel-factor', ownsIndel: true, specType: 'mixfragSampling',
         parameters: [
             { name: 'mixfrag.ext', semanticType: 'probability', displayName: 'Fragment extension', description: 'Per-fragtype extension probability.' },

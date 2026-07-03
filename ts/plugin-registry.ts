@@ -114,6 +114,17 @@ export interface PluginDescriptor {
      *  config form (priors, per-plugin weights, grid sizes).  Binds the flat option registry to the
      *  panel without an `owningPlugin` tag on every `OPTION_SPECS` row (execution-plan §0C decision #6). */
     optionKeys?: string[];
+    /** Structure/sampling split: for a model that has BOTH a fixed and a "sample its parameters"
+     *  variant (MixFrag/MixFrag-sampled, MixDom/MixDom-sampled), this fixed descriptor names the
+     *  boolean opts key that switches it into sampled mode.  EvolBrew renders the two as ONE model
+     *  with a "sample its parameters" toggle: the manifest-builder emits `sampledFlagKey` when the
+     *  toggle is on, else the fixed `flagKey`. */
+    sampledFlagKey?: string;
+    /** A short label for that toggle, e.g. "fragtype parameters (extension, weights)". */
+    sampledParamsLabel?: string;
+    /** Marks this descriptor as the SAMPLED sibling of `variantOf` — folded into that model's
+     *  toggle, so EvolBrew hides it from the model radios (it stays in the registry for the CLI). */
+    variantOf?: string;
     /** Display priority (higher = more important = sorts nearer the top of its panel list).  Roughly
      *  the roadmap ordering; set centrally in `plugin-registry-index.ts`.  Unset ⇒ 0 (bottom). */
     priority?: number;
