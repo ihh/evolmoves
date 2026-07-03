@@ -18,6 +18,7 @@ import {
 import type { OptionSpec } from '../../ts/options-spec';
 import { alphabetKind, autoPickProposalModel, proposalModelRegistry, type AlphabetKind } from '../../ts/proposal-models';
 import { parseAlphabet } from '../../ts/sequence';
+import { exclusiveGroupsOf } from '../../ts/plugin-registry';
 
 const SPEC_BY_KEY = new Map<string, OptionSpec>(MCMC_OPTION_SPECS.map((s) => [s.key, s]));
 
@@ -90,10 +91,10 @@ function sampleControls(d: PluginDescriptor): SampleControl[] {
 }
 
 /** The compositional categories, in the order they appear as panels. */
-const COMPOSITIONAL_ORDER: { category: string; title: string; exclusive?: boolean }[] = [
+const COMPOSITIONAL_ORDER: { category: string; title: string }[] = [
     { category: 'site-rate', title: 'Site-rate variation' },
-    { category: 'clock', title: 'Molecular clock', exclusive: true },
-    { category: 'phylogeography', title: 'Phylogeography', exclusive: true },
+    { category: 'clock', title: 'Molecular clock' },
+    { category: 'phylogeography', title: 'Phylogeography' },
     { category: 'indel', title: 'Indel rates' },
     { category: 'constraint', title: 'Constraints & calibrations' },
     { category: 'tree-prior', title: 'Branch-length prior' },
@@ -108,11 +109,10 @@ export function App() {
     // A random ±10° spin per critter, applied over the load "fall".
     const [critterSpins, setCritterSpins] = useState<number[]>([]);
 
-    // Model selections.
-    const [treePrior, setTreePrior] = useState('');       // plugin name, '' = Mode-1 (no tree prior)
-    const [substFactor, setSubstFactor] = useState('');   // '' = base model (-m)
-    const [indelFactor, setIndelFactor] = useState('');
-    const [compositional, setCompositional] = useState<Record<string, boolean>>({});
+    // Model selections — ONE set of active plugin names. Conflicts (radios, cross-panel exclusivity)
+    // are all derived generically from each plugin's exclusive groups (exclusiveGroupsOf), never
+    // hard-coded per category.
+    const [selected, setSelected] = useState<Set<string>>(new Set());
     const [optValues, setOptValues] = useState<OptValues>({});
 
     // File paths (as they appear on the machine that will run `evolmoves launch`).
@@ -169,11 +169,33 @@ export function App() {
         };
     }, [registry]);
 
-    const activePlugins = useMemo(() => {
-        const names = [treePrior, substFactor, indelFactor].filter(Boolean);
-        for (const [name, on] of Object.entries(compositional)) if (on) names.push(name);
-        return names;
-    }, [treePrior, substFactor, indelFactor, compositional]);
+    const descByName = useMemo(() => {
+        const m = new Map<string, PluginDescriptor>();
+        for (const p of registry?.plugins ?? []) m.set(p.name, p);
+        return m;
+    }, [registry]);
+    const groupsOfName = (name: string) => { const d = descByName.get(name); return d ? exclusiveGroupsOf(d) : []; };
+    // Select/deselect a plugin. Selecting clears any already-selected plugin sharing an exclusive group
+    // — the ONE generic rule that makes radios single-select, clocks/phylogeography single-select, and
+    // MixDom↔MixFrag / MASCO↔Lemey mutually exclusive, with no per-category code.
+    const selectPlugin = (name: string, on: boolean) => setSelected((prev) => {
+        const next = new Set(prev);
+        if (!on) { next.delete(name); return next; }
+        const g = new Set(groupsOfName(name));
+        for (const other of prev) if (groupsOfName(other).some((x) => g.has(x))) next.delete(other);
+        next.add(name);
+        return next;
+    });
+    // Clear whichever plugin currently occupies a group (a radio's "none" option).
+    const clearGroup = (group: string) => setSelected((prev) => {
+        const next = new Set(prev);
+        for (const n of prev) if (groupsOfName(n).includes(group)) next.delete(n);
+        return next;
+    });
+    // The plugin currently occupying a group (a radio's selected value), '' if none.
+    const selectedInGroup = (group: string) => { for (const n of selected) if (groupsOfName(n).includes(group)) return n; return ''; };
+
+    const activePlugins = useMemo(() => [...selected], [selected]);
 
     const setOpt = (key: string, value: string | boolean | undefined) =>
         setOptValues((v) => ({ ...v, [key]: value }));
@@ -234,7 +256,7 @@ export function App() {
     // Base models (no plugin owns the factor) still have sampleable parameters — expose them too. The
     // base TKF92 indel model: a master --sample-indel toggle, and, once on, per-parameter move toggles.
     const baseGroups: { name: string; displayName: string; controls: SampleControl[]; warning?: string }[] = [];
-    if (indelFactor === '') {
+    if (selectedInGroup('indel-factor') === '') {
         const q = (key: string, label: string): SampleControl => ({ key, label, title: SPEC_BY_KEY.get(key)?.help, on: '1', off: '0' });
         const indelOn = isSampled('sampleIndel');
         const anySub = ['weightIndelKappa', 'weightIndelRate', 'weightIndelR'].some((k) => isSampled(k));
@@ -340,9 +362,9 @@ export function App() {
                         <RadioGroup
                             name="tree-prior"
                             options={groups.treePriors}
-                            value={treePrior}
+                            value={selectedInGroup('tree-prior')}
                             noneLabel="(none — Mode-1 uniform tree prior)"
-                            onChange={setTreePrior}
+                            onChange={(n) => n ? selectPlugin(n, true) : clearGroup('tree-prior')}
                             renderSub={renderPluginSub}
                         />
                     </Panel>
@@ -351,9 +373,9 @@ export function App() {
                         <RadioGroup
                             name="subst-factor"
                             options={groups.substFactors}
-                            value={substFactor}
+                            value={selectedInGroup('substitution-factor')}
                             noneLabel="Empirical model (from -m)"
-                            onChange={setSubstFactor}
+                            onChange={(n) => n ? selectPlugin(n, true) : clearGroup('substitution-factor')}
                             renderSub={renderPluginSub}
                         />
                     </Panel>
@@ -362,14 +384,14 @@ export function App() {
                         <RadioGroup
                             name="indel-factor"
                             options={groups.indelFactors}
-                            value={indelFactor}
+                            value={selectedInGroup('indel-factor')}
                             noneLabel="TKF92"
-                            onChange={setIndelFactor}
+                            onChange={(n) => n ? selectPlugin(n, true) : clearGroup('indel-factor')}
                             renderSub={renderPluginSub}
                         />
                     </Panel>
 
-                    {COMPOSITIONAL_ORDER.map(({ category, title, exclusive }) => {
+                    {COMPOSITIONAL_ORDER.map(({ category, title }) => {
                         const items = groups.compositional.filter((x) => x.category === category);
                         if (items.length === 0) return null;
                         return (
@@ -378,12 +400,8 @@ export function App() {
                                     <CheckboxPlugin
                                         key={d.name}
                                         descriptor={d}
-                                        checked={!!compositional[d.name]}
-                                        onToggle={(on) => setCompositional((c) => {
-                                            // Single-select categories (clock, phylogeography): turning one on turns its siblings off.
-                                            if (on && exclusive) { const next = { ...c }; for (const it of items) next[it.name] = it.name === d.name; return next; }
-                                            return { ...c, [d.name]: on };
-                                        })}
+                                        checked={selected.has(d.name)}
+                                        onToggle={(on) => selectPlugin(d.name, on)}
                                         optValues={optValues}
                                         setOpt={setOpt}
                                     />

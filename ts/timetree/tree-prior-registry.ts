@@ -237,7 +237,7 @@ export const treePriorRegistry: TreePriorDescriptor[] = [
         },
     },
     {
-        name: 'bdmm-tree-prior', displayName: 'BDMM (multi-type birth-death)', category: 'phylogeography',
+        name: 'bdmm-tree-prior', displayName: 'BDMM (multi-type birth-death)', category: 'phylogeography', exclusiveGroups: ['phylogeography'],
         description: 'Multi-type / structured birth-death-migration: per-type R_e + between-type migration (structured epidemics).',
         flagKey: 'bdmm', cliFlag: '--bdmm', exclusiveGroup: 'tree-prior', impliesTimeTree: true,
         outputs: ['timed-tree', 'trajectory', 'node-label', 'scalar-posterior'],
@@ -271,7 +271,7 @@ export const treePriorRegistry: TreePriorDescriptor[] = [
         },
     },
     {
-        name: 'masco-tree-prior', displayName: 'MASCO structured coalescent', category: 'phylogeography',
+        name: 'masco-tree-prior', displayName: 'MASCO structured coalescent', category: 'phylogeography', exclusiveGroups: ['phylogeography'],
         description: 'Structured (multi-deme) coalescent with migration.', flagKey: 'masco', cliFlag: '--masco',
         exclusiveGroup: 'tree-prior', impliesTimeTree: true, outputs: ['timed-tree', 'node-label'],
         requiresLeafAnnotations: ['phylogeography.deme'],
