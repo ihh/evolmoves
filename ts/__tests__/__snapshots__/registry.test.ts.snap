@@ -749,6 +749,10 @@ exports[`EvolBrew plugin registry matches the snapshot (version-independent body
           "name": "exchBlockGibbs",
         },
       ],
+      "optionKeys": [
+        "weightGtrFreq",
+        "weightGtrExch",
+      ],
       "outputDocs": {
         "scalar-posterior": "Equilibrium frequencies π and exchangeability rates.",
       },
@@ -797,6 +801,11 @@ exports[`EvolBrew plugin registry matches the snapshot (version-independent body
           "name": "mixExchGibbs",
         },
       ],
+      "optionKeys": [
+        "weightCmixtureWeights",
+        "weightCmixtureProfiles",
+        "weightCmixtureExch",
+      ],
       "outputDocs": {
         "scalar-posterior": "Per-class frequencies / exchangeabilities.",
         "site-label": "Per-site substitution-class assignment.",
@@ -842,6 +851,10 @@ exports[`EvolBrew plugin registry matches the snapshot (version-independent body
           "defaultWeight": 1,
           "name": "kappaSlide",
         },
+      ],
+      "optionKeys": [
+        "weightGyOmega",
+        "weightGyKappa",
       ],
       "outputDocs": {
         "scalar-posterior": "Genome-wide dN/dS ratio ω (and κ).",
@@ -926,6 +939,10 @@ exports[`EvolBrew plugin registry matches the snapshot (version-independent body
           "defaultWeight": 1,
           "name": "alphaSlide",
         },
+      ],
+      "optionKeys": [
+        "weightRaserNu",
+        "weightRaserAlpha",
       ],
       "outputDocs": {
         "scalar-posterior": "Switching rate ν (heterotachy strength).",
@@ -1013,6 +1030,9 @@ exports[`EvolBrew plugin registry matches the snapshot (version-independent body
           "name": "omegaSlide1",
         },
       ],
+      "optionKeys": [
+        "weightBranchOmega",
+      ],
       "outputDocs": {
         "node-label": "Foreground vs background branch assignment.",
         "scalar-posterior": "Foreground vs background dN/dS (ω).",
@@ -1060,6 +1080,9 @@ exports[`EvolBrew plugin registry matches the snapshot (version-independent body
           "defaultWeight": 1,
           "name": "omega2Slide",
         },
+      ],
+      "optionKeys": [
+        "weightBranchSiteOmega",
       ],
       "outputDocs": {
         "node-label": "Foreground-clade membership per branch.",
@@ -1193,6 +1216,11 @@ exports[`EvolBrew plugin registry matches the snapshot (version-independent body
           "name": "dynfield.siteRatePinvSlide",
         },
       ],
+      "optionKeys": [
+        "weightDynfieldSplitMerge",
+        "weightDynfieldFieldRate",
+        "weightDynfieldSiteRate",
+      ],
       "outputDocs": {
         "coupling-matrix": "Column×column co-evolution coupling (latent field).",
       },
@@ -1270,7 +1298,7 @@ exports[`EvolBrew plugin registry matches the snapshot (version-independent body
       "category": "substitution",
       "cliFlag": "--mixdom",
       "description": "Domain-wise Phylo-HMM (owns substitution + indel).",
-      "displayName": "MixDom (domains)",
+      "displayName": "MixDom",
       "doc": "A domain-wise **phylo-HMM**: the alignment is a mixture over evolutionary domains, each its own substitution+indel regime.",
       "exclusiveGroup": "substitution-factor",
       "flagKey": "mixdom",
@@ -1286,6 +1314,8 @@ exports[`EvolBrew plugin registry matches the snapshot (version-independent body
       "ownsSubstitution": true,
       "parameters": [],
       "priority": 14,
+      "sampledFlagKey": "sampleMixdom",
+      "sampledParamsLabel": "the per-domain profiles (equilibria, exchangeabilities)",
       "specType": "mixdom",
       "version": "1.0.0",
     },
@@ -1344,6 +1374,7 @@ exports[`EvolBrew plugin registry matches the snapshot (version-independent body
       ],
       "priority": 13,
       "specType": "mixdomTrain",
+      "variantOf": "mixdom",
       "version": "1.0.0",
     },
     {
@@ -1367,7 +1398,7 @@ exports[`EvolBrew plugin registry matches the snapshot (version-independent body
       "category": "indel",
       "cliFlag": "--mixfrag",
       "description": "Fragment-mixture indel model.",
-      "displayName": "MixFrag indels",
+      "displayName": "MixFrag",
       "doc": "**MixFrag** — a fragment-mixture (phase-type geometric) indel model generalising TKF92 fragments.",
       "exclusiveGroup": "indel-factor",
       "flagKey": "mixfrag",
@@ -1377,6 +1408,8 @@ exports[`EvolBrew plugin registry matches the snapshot (version-independent body
       "ownsIndel": true,
       "parameters": [],
       "priority": 11,
+      "sampledFlagKey": "sampleMixfrag",
+      "sampledParamsLabel": "the fragtype mixture (extension, weights)",
       "specType": "mixfrag",
       "version": "1.0.0",
     },
@@ -1423,6 +1456,7 @@ exports[`EvolBrew plugin registry matches the snapshot (version-independent body
       ],
       "priority": 10,
       "specType": "mixfragSampling",
+      "variantOf": "mixfrag",
       "version": "1.0.0",
     },
     {

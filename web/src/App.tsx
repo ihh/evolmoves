@@ -21,6 +21,72 @@ const SPEC_BY_KEY = new Map<string, OptionSpec>(MCMC_OPTION_SPECS.map((s) => [s.
 
 type OptValues = Record<string, string | boolean | undefined>;
 
+/** A model quantity the chain can SAMPLE (one MCMC move), derived from a plugin's `--weight-*` option.
+ *  Sampling it ⇔ its move weight > 0.  These are the ACTUAL sampled coordinates (e.g. TKF92 samples
+ *  κ=λ/μ + overall rate + r, not λ and μ independently), so they are the honest toggle set. */
+interface SampledQuantity { key: string; label: string; spec: OptionSpec; defaultOn: boolean; }
+
+/** A concise label for a sampled quantity, parsed from its (consistently-phrased) weight-flag help,
+ *  e.g. "Selection weight of the indel ratio (κ=λ/μ) resampling move" → "indel ratio (κ=λ/μ)". */
+function quantityLabel(spec: OptionSpec): string {
+    let s = spec.help
+        .replace(/^With\s+(?:--[\w-]+\s*)+:\s*/i, '')                              // "With --bdsir --bdsir-sample-n:"
+        .replace(/^(the\s+)?(selection\s+weight|move\s+weight|weight)\s+(?:of|for)\s+(the\s+|each\s+)?/i, '')
+        .replace(/^(Holmes-Rubin|conjugate|uniformization-Dirichlet|pooled-Gamma|block|per-column)\s+/i, '') // leading move-type qualifier
+        .replace(/\s+(resampling\s+moves?|RW\s+moves?|block\s+moves?|[\w-]*[Ss]lides?|[\w-]*[Gg]ibbs|moves?|draws?|sweeps?|operators?|hyperparameter\s+moves?)\b.*$/i, '')
+        // drop a trailing IMPLEMENTATION parenthetical (Dirichlet/Gamma/Gibbs…) but keep a QUANTITY one (κ=λ/μ, dN/dS)
+        .replace(/\s*\([^)]*(?:Dirichlet|Gamma|occupancy|uniformization|pooled|sub-simplex|class-mass|Metropolis|Gibbs|slice|conjugate)[^)]*\)\s*$/i, '')
+        .replace(/\.?\s*Default\b.*$/i, '')
+        .replace(/\s*\(with[^)]*\)\s*$/i, '')
+        .trim();
+    if (!s) s = spec.cliFlag.replace(/^--weight-/, '').replace(/[-<>]+/g, ' ').trim();
+    const c0 = s.charAt(0);
+    return c0 >= 'a' && c0 <= 'z' ? c0.toUpperCase() + s.slice(1) : s;   // don't upper-case a Greek/symbol initial
+}
+
+/** The sampled quantities a plugin owns — its `--weight-*` option keys (a weight > 0 ⇒ that quantity
+ *  is inferred).  Chain-level move weights (align/topology) are NOT plugin option keys, so excluded. */
+function sampledQuantities(d: PluginDescriptor): SampledQuantity[] {
+    const specs = (d.optionKeys ?? [])
+        .filter((k) => /^weight[A-Z]/.test(k))
+        .map((k) => SPEC_BY_KEY.get(k))
+        .filter((s): s is OptionSpec => !!s);
+    // With exactly one sampled quantity AND one declared parameter, the mapping is unambiguous — use
+    // the parameter's curated displayName (e.g. "Γ shape α") over the help-parsed label.
+    const single = specs.length === 1 && d.parameters?.length === 1 ? d.parameters[0].displayName : null;
+    return specs.map((spec) => ({
+        key: spec.key,
+        label: single ?? quantityLabel(spec),
+        spec,
+        defaultOn: parseFloat(spec.default ?? '0') > 0,
+    }));
+}
+
+/** The move-weight string for a quantity when toggled ON — its own positive default, else 1. */
+function onWeight(q: SampledQuantity): string {
+    return parseFloat(q.spec.default ?? '0') > 0 ? (q.spec.default as string) : '1';
+}
+
+/** A single "sample this" checkbox for a model: either the MASTER toggle of a fixed/sampled model
+ *  (flips --mixfrag ↔ --sample-mixfrag) or a per-quantity move-weight toggle.  `on`/`off` are the
+ *  option values written when checked / unchecked. */
+interface SampleControl { key: string; label: string; title?: string; on: string | boolean; off: string | boolean | undefined; }
+function sampleControls(d: PluginDescriptor): SampleControl[] {
+    const controls: SampleControl[] = [];
+    if (d.sampledFlagKey) {
+        controls.push({
+            key: d.sampledFlagKey,
+            label: `Sample ${d.sampledParamsLabel ?? 'its parameters'}`,
+            title: `Co-sample ${d.displayName}'s parameters (otherwise held fixed).`,
+            on: true, off: undefined,
+        });
+    }
+    for (const q of sampledQuantities(d)) {
+        controls.push({ key: q.key, label: q.label, title: q.spec.help, on: onWeight(q), off: '0' });
+    }
+    return controls;
+}
+
 /** The compositional categories, in the order they appear as panels. */
 const COMPOSITIONAL_ORDER: { category: string; title: string }[] = [
     { category: 'site-rate', title: 'Site-rate variation' },
@@ -66,7 +132,9 @@ export function App() {
     const groups = useMemo(() => {
         if (!registry) return null;
         const byPriority = (a: PluginDescriptor, b: PluginDescriptor) => (b.priority ?? 0) - (a.priority ?? 0);
-        const p = [...registry.plugins].sort(byPriority);   // most important first, within each panel
+        // Hide the sampled sibling of a fixed/sampled pair — it's folded into the fixed model's
+        // "sample its parameters" toggle, not a separate model choice.
+        const p = [...registry.plugins].filter((x) => !x.variantOf).sort(byPriority);
         return {
             treePriors: p.filter((x) => x.exclusiveGroup === 'tree-prior'),
             substFactors: p.filter((x) => x.exclusiveGroup === 'substitution-factor'),
@@ -113,6 +181,27 @@ export function App() {
     // The base (default) models still apply unless a plugin claims their factor.
     const substClaimed = activeDescriptors.some((d) => (d as { ownsSubstitution?: boolean }).ownsSubstitution);
     const indelClaimed = activeDescriptors.some((d) => (d as { ownsIndel?: boolean }).ownsIndel);
+    // The alignment PROPOSAL is always base TKF92.  It COINCIDES with the target unless the indel
+    // target is overridden (MixFrag / MixDom / summed-out) — then the proposal stays TKF92 and MH
+    // corrects acceptance to the true target.
+    const indelOverrideName = activeDescriptors.find((d) => (d as { ownsIndel?: boolean }).ownsIndel)?.displayName;
+
+    // A sampled quantity is being inferred iff its move weight (current value, else the spec default)
+    // is > 0.  A plugin whose sampled quantities are ALL off is fully FIXED — its inferred outputs
+    // (posteriors) are moot, so the Selected-model panel greys them.
+    const isSampled = (key: string): boolean => {
+        const v = optValues[key];
+        const raw = v === undefined ? (SPEC_BY_KEY.get(key)?.default ?? '0') : v;
+        return typeof raw === 'boolean' ? raw : parseFloat(String(raw)) > 0;
+    };
+    const pluginFullyFixed = (d: PluginDescriptor): boolean => {
+        const ctrls = sampleControls(d);
+        return ctrls.length > 0 && ctrls.every((c) => !isSampled(c.key));
+    };
+    // Output types whose existence depends on something being sampled (grey them when fully fixed);
+    // structural / reconstruction outputs (tree, alignment, ancestral labels) are always produced.
+    const INFERRED_OUTPUTS = new Set(['scalar-posterior', 'site-quantity', 'node-quantity', 'coupling-matrix']);
+    const descriptorsWithControls = activeDescriptors.filter((d) => sampleControls(d).length > 0);
 
     const download = () => {
         if (!built?.manifest) return;
@@ -180,7 +269,7 @@ export function App() {
                             name="subst-factor"
                             options={groups.substFactors}
                             value={substFactor}
-                            noneLabel="(base model from -m / --model)"
+                            noneLabel="Empirical model (from -m)"
                             onChange={setSubstFactor}
                         />
                         <SubOptions descriptors={groups.substFactors} activeName={substFactor} optValues={optValues} setOpt={setOpt} />
@@ -191,7 +280,7 @@ export function App() {
                             name="indel-factor"
                             options={groups.indelFactors}
                             value={indelFactor}
-                            noneLabel="(base TKF92 indels)"
+                            noneLabel="TKF92"
                             onChange={setIndelFactor}
                         />
                         <SubOptions descriptors={groups.indelFactors} activeName={indelFactor} optValues={optValues} setOpt={setOpt} />
@@ -215,6 +304,27 @@ export function App() {
                             </Panel>
                         );
                     })}
+
+                    <Panel title="Sampler — proposals">
+                        <p className="small">
+                            Alignment moves propose from the <strong>base TKF92</strong> pair-HMM
+                            (λ, μ, r from your <code>-m</code> model). This tunes <em>how the chain explores</em>,
+                            not the posterior — Metropolis–Hastings is invariant to it.
+                        </p>
+                        {indelClaimed ? (
+                            <p className="small muted">
+                                Your indel target is <strong>{indelOverrideName}</strong>, so the proposal <strong>diverges</strong> from
+                                the target: proposals stay TKF92 and MH corrects acceptance to the true target.
+                            </p>
+                        ) : (
+                            <p className="small muted">
+                                Your indel target is also TKF92, so the proposal <strong>coincides with the target</strong> — one model in both roles.
+                            </p>
+                        )}
+                        <p className="small muted">
+                            This is where sampler/mixing tuning lives (move weights; learned proposal guidance — coming).
+                        </p>
+                    </Panel>
 
                     <Panel title="MCMC">
                         {['iterations', 'seed', 'thinning', 'burnIn', 'maxSeconds'].map((k) => {
@@ -247,8 +357,11 @@ export function App() {
                                             <ul className="ai-outputs">
                                                 {d.outputs.map((o) => {
                                                     const meaning = d.outputDocs?.[o] ?? registry.outputTypeTable[o]?.description;
+                                                    // Grey an inferred output when nothing that determines it is being sampled.
+                                                    const muted = INFERRED_OUTPUTS.has(o) && pluginFullyFixed(d);
                                                     return (
-                                                        <li key={o}>
+                                                        <li key={o} className={muted ? 'output-muted' : undefined}
+                                                            title={muted ? 'Not inferred under the current sampling config (see Parameters).' : undefined}>
                                                             <span className="ai-otype">{o}</span>
                                                             {meaning && <> — {meaning}</>}
                                                         </li>
@@ -259,6 +372,30 @@ export function App() {
                                     </li>
                                 ))}
                             </ul>
+                    </Panel>
+
+                    <Panel title="Parameters — what to sample">
+                        {descriptorsWithControls.length === 0 ? (
+                            <p className="muted">No model parameters to sample — the chain infers the tree + alignment only. Add a model above to expose its parameters.</p>
+                        ) : (
+                            <div className="param-panel">
+                                {descriptorsWithControls.map((d) => (
+                                    <div className="param-group" key={d.name}>
+                                        <div className="pg-name">{d.displayName}</div>
+                                        {sampleControls(d).map((c) => (
+                                            <label className="param-toggle" key={c.key} title={c.title}>
+                                                <input
+                                                    type="checkbox"
+                                                    checked={isSampled(c.key)}
+                                                    onChange={(e) => setOpt(c.key, e.target.checked ? c.on : c.off)}
+                                                />
+                                                <span>{c.label}</span>
+                                            </label>
+                                        ))}
+                                    </div>
+                                ))}
+                            </div>
+                        )}
                     </Panel>
 
                     <Panel title="manifest.json">
@@ -359,7 +496,9 @@ function pluginOptionSpecs(d: PluginDescriptor): OptionSpec[] {
     const keys: string[] = [];
     const flagSpec = SPEC_BY_KEY.get(d.flagKey);
     if (flagSpec && flagSpec.kind !== 'boolean') keys.push(d.flagKey);
-    for (const k of d.optionKeys ?? []) if (!keys.includes(k)) keys.push(k);
+    // `--weight-*` keys are the SAMPLING toggles — they live in the Parameters panel, not here (the
+    // config sub-options are the structural settings: priors, grid sizes, data files).
+    for (const k of d.optionKeys ?? []) if (!/^weight[A-Z]/.test(k) && !keys.includes(k)) keys.push(k);
     return keys.map((k) => SPEC_BY_KEY.get(k)).filter((s): s is OptionSpec => !!s);
 }
 
