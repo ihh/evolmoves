@@ -488,7 +488,9 @@ export function makeSwayingTreeScene(options: SwayingTreeOptions = {}): string {
   const uid = String(seed).replace(/[^a-zA-Z0-9]/g, "") || "s";
 
   const rng = makeRng(seed);
-  const { segs } = buildTreeSegments(rng);
+  // A shallower tree than the 404 (fewer, cleaner branches) — the per-segment gradient strokes are the
+  // expensive part on Safari, so keep the element count down. (Does NOT touch DEFAULT_TREE / the 404.)
+  const { segs } = buildTreeSegments(rng, { ...DEFAULT_TREE, depth: 10 });
   const critterRng = options.critterRng ?? (() => rng.range(0, 1));
 
   const children: number[][] = segs.map(() => []);
@@ -529,7 +531,7 @@ export function makeSwayingTreeScene(options: SwayingTreeOptions = {}): string {
   const xMax = cand.length ? Math.max(...xsAll) : 1;
   const third = (xMax - xMin) / 3 || 1;
   const regionOf = (x: number) => (x < xMin + third ? 0 : x < xMin + 2 * third ? 1 : 2);
-  const minCritterDist = 58;   // critters are ~66u across at scale 1.65 — keep their centres apart
+  const minCritterDist = 100;   // critters are ~130u across at scale 3.3 — keep their centres apart
   const critterLimbs: number[] = [];
   const placedSpots: Array<{ x: number; y: number }> = [];
   const minGap = (sp: { x: number; y: number }) =>
@@ -571,7 +573,7 @@ export function makeSwayingTreeScene(options: SwayingTreeOptions = {}): string {
       maxX = Math.max(maxX, px + hw); maxY = Math.max(maxY, py + hw);
     }
   }
-  for (const sp of spotOf.values()) { const r = 40; minX = Math.min(minX, sp.x - r); minY = Math.min(minY, sp.y - r); maxX = Math.max(maxX, sp.x + r); maxY = Math.max(maxY, sp.y + r); }
+  for (const sp of spotOf.values()) { const r = 72; minX = Math.min(minX, sp.x - r); minY = Math.min(minY, sp.y - r); maxX = Math.max(maxX, sp.x + r); maxY = Math.max(maxY, sp.y + r); }
 
   // Trim the bottom `trimFraction` of the tree and fade the cut out with a gradient (like the cauldron).
   // Computed from the TREE bbox, before the moon grows it.
@@ -682,15 +684,13 @@ export function makeSwayingTreeScene(options: SwayingTreeOptions = {}): string {
     const c = critters[ci], sp = spotOf.get(root);
     if (!c || !sp) return "";
     // Nested so each CSS transform lives on its own element: the breeze wrapper rotates, em-critter
-    // scales down on load. Two stacked copies: a muted base and a brighter "shine" copy revealed only
-    // through a diagonal gradient mask that sweeps bottom-left → top-right on load (the colour pulse).
+    // scales down on load; the inner SVG transforms position + base-scale the critter.
     const col = c.color ?? ink;
     return `<g transform="translate(${f(ax)},${f(ay)})">` +
       `<g ${swayAttrs(li)}>` +
       `<g transform="translate(${f(sp.x - ax)},${f(sp.y - ay)})">` +
       `<g class="em-critter" style="--em-delay:${ci * 90}ms">` +
-      `<g class="em-crit-base" transform="scale(1.65)" fill="${col}" color="${col}">${c.svg}</g>` +
-      `<g class="em-crit-shine" transform="scale(1.65)" fill="${col}" color="${col}">${c.svg}</g>` +
+      `<g transform="scale(3.3)" fill="${col}" color="${col}">${c.svg}</g>` +
       `</g></g></g></g>`;
   }).join("");
 

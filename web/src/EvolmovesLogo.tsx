@@ -1,8 +1,7 @@
 /**
- * The evolmoves.org logo: the fixed-seed spooky tree with several canopy limbs lifted out to sway in
- * the wind on load, three of them carrying a black PhyloPic critter that rides the sway.  The tree is
- * stable (fixed seed); the three critters are picked from the synced pool per load (black for now).
- * Falls back to a bare tree (no critters) until the pool loads.
+ * The evolmoves.org logo: a procedural spooky tree with several canopy limbs that sway in the wind on
+ * load, three of them carrying a PhyloPic critter (three distinct bright hues) that rides the sway.
+ * A fresh random tree + critters per load; falls back to a bare tree until the pool loads.
  */
 import { useEffect, useState } from 'react';
 import { makeSwayingTreeScene } from './spookyCauldron';
@@ -12,12 +11,19 @@ import { phylopicToMarkup } from './phylopic';
 const BASE = import.meta.env.BASE_URL;
 const PALETTE = { ink: '#1d1d1f', paper: null, tree: '#1d1d1f', moon: '#1d1d1f' };
 
-/** A random bright, saturated hue — the same picker the 404 uses (green-dodged) so the critters read
- *  vividly when the pulse flashes them to full saturation. */
-function brightHue(): string {
-    let h = Math.random() * 360;
-    if (h > 70 && h < 165) h = (h + 130) % 360;
-    return `hsl(${h.toFixed(0)}, 88%, 54%)`;
+/** Three fairly DISTINCT bright hues (~120° apart, random rotation + jitter). Hues near yellow read
+ *  almost white on the page, so darken the lightness across the yellow band so every critter stays
+ *  legible. */
+function distinctHues(n: number): string[] {
+    const base = Math.random() * 360;
+    return Array.from({ length: n }, (_, i) => {
+        const h = (base + (i * 360) / n + (Math.random() - 0.5) * 36 + 360) % 360;
+        const dist = Math.min(Math.abs(h - 62), 360 - Math.abs(h - 62));   // 0 at yellow (~62)
+        const dip = Math.max(0, 1 - dist / 55);                            // 1 at yellow → 0 beyond ±55°
+        const L = 55 - 24 * dip;                                           // darken yellows to ~31%
+        const S = 82 + 6 * dip;
+        return `hsl(${Math.round(h)}, ${Math.round(S)}%, ${Math.round(L)}%)`;
+    });
 }
 
 export function EvolmovesLogo({ seed: seedProp }: { seed?: number | string } = {}) {
@@ -35,8 +41,9 @@ export function EvolmovesLogo({ seed: seedProp }: { seed?: number | string } = {
             );
             const marks = texts.map((t) => (t ? phylopicToMarkup(t) : null)).filter((mk): mk is string => !!mk);
             if (cancelled || marks.length === 0) return;
+            const hues = distinctHues(marks.length);
             // Math.random for the critter branch pick → a little per-load variety within each region.
-            setSvg(makeSwayingTreeScene({ seed, moon: true, palette: PALETTE, critters: marks.map((s) => ({ svg: s, color: brightHue() })), critterRng: Math.random }));
+            setSvg(makeSwayingTreeScene({ seed, moon: true, palette: PALETTE, critters: marks.map((s, i) => ({ svg: s, color: hues[i] })), critterRng: Math.random }));
         });
         return () => { cancelled = true; };
     }, [seed]);
