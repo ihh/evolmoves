@@ -15,8 +15,9 @@ import { Command } from 'commander';
 import * as fs from 'fs';
 import * as path from 'path';
 import { execSync } from 'child_process';
-import { Alphabet, indexOfResidue } from '../sequence';
-import { tokenizeCodonRow } from '../substmodels/codon';
+import { Alphabet, indexOfResidue, parseAlphabet, ALPHABET_PRESETS } from '../sequence';
+import { tokenizeCodonRow, codonAlphabet } from '../substmodels/codon';
+import { alphabetKind, autoPickProposalModel, proposalModelByName, proposalModelRegistry } from '../proposal-models';
 import { History, parseStockholm, historyToStockholm, isValidHistory, suppressDegree2Nodes } from '../history';
 import { extendedObservedAlphabet, decodeResidue, InputTolerance, ExtendedAlphabet } from '../iupac';
 import { TKF92Params, TKF92IndelParams, tkf92ParamsFromState } from '../tkf';
@@ -133,6 +134,36 @@ function loadModel(modelPath: string): { params: TKF92Params; alphabet: Alphabet
     }
 
     const indel: TKF92IndelParams = { lambda, mu, r };
+    return { params: { sub, indel }, alphabet };
+}
+
+/** Resolve an `--alphabet` spec to an Alphabet: a preset name (dna/rna/protein/codon) or a custom set
+ *  parsed by the shared {@link parseAlphabet} (plain chars, or comma-separated tokens). */
+function resolveAlphabet(spec: string): Alphabet {
+    const s = spec.trim().toLowerCase();
+    if (s === 'codon' || s === 'codons') return codonAlphabet();
+    if (ALPHABET_PRESETS[s]) return parseAlphabet(ALPHABET_PRESETS[s]);
+    return parseAlphabet(spec);
+}
+
+/** Build model parameters WITHOUT a -m file: the alphabet from `--alphabet`, the substitution matrix
+ *  from a built-in proposal-ready model (auto-picked by alphabet, or `--subst-model`), and default
+ *  TKF92 indel rates.  The substitution matrix is a CONSTANT proposal Q (uniform equilibrium for the
+ *  parametric models); v1 does not yet re-fit equilibrium from the data (see warm-init / Phase 4b+). */
+function buildModellessParams(alphabetSpec: string, substModel?: string): { params: TKF92Params; alphabet: Alphabet } {
+    const alphabet = resolveAlphabet(alphabetSpec);
+    const kind = alphabetKind(alphabet);
+    const known = proposalModelRegistry.map((m) => m.name).join(', ');
+    const model = substModel ? proposalModelByName(substModel) : autoPickProposalModel(kind);
+    if (substModel && !model) {
+        throw new Error(`--subst-model '${substModel}' is not a known built-in model. Available: ${known}.`);
+    }
+    if (!model) {
+        throw new Error(`No built-in substitution model for --alphabet '${alphabetSpec}' (kind '${kind}'). Pass -m <model.json>, or --subst-model <one of: ${known}>.`);
+    }
+    const uniform = new Array(alphabet.length).fill(1 / alphabet.length);
+    const sub = model.buildProposalQ({ alphabet, observedFreqs: uniform });
+    const indel: TKF92IndelParams = { lambda: 0.01, mu: 0.011, r: 0.5 };
     return { params: { sub, indel }, alphabet };
 }
 
@@ -299,7 +330,8 @@ interface RunManifest {
     /** Resolved absolute paths to input files at write time. */
     inputs: {
         inputAbsPath: string;
-        modelAbsPath: string;
+        /** Absolute path to the -m model file, or null when the run used --alphabet + a built-in model. */
+        modelAbsPath: string | null;
         /** F1.6 — resolved absolute paths of the per-leaf annotation
          *  sidecar TSVs (`--leaf-annotations feature=file`, plus a
          *  synthetic `sampling.date` entry for `--dates`), so `launch`
@@ -911,7 +943,11 @@ async function executeMcmcRun(opts: any): Promise<void> {
             process.stderr.write(`Error: Input file not found: ${inputPath}\n`);
             process.exit(1);
         }
-        if (!fs.existsSync(modelPath)) {
+        if (!modelPath && !opts.alphabet) {
+            process.stderr.write(`Error: provide -m <model.json>, or --alphabet <spec> to run from a built-in model.\n`);
+            process.exit(1);
+        }
+        if (modelPath && !fs.existsSync(modelPath)) {
             process.stderr.write(`Error: Model file not found: ${modelPath}\n`);
             process.exit(1);
         }
@@ -928,7 +964,7 @@ async function executeMcmcRun(opts: any): Promise<void> {
         // interrupted run still leaves a re-runnable record.
         if (manifestPath) {
             const inputAbsPath = path.resolve(process.cwd(), inputPath);
-            const modelAbsPath = path.resolve(process.cwd(), modelPath);
+            const modelAbsPath = modelPath ? path.resolve(process.cwd(), modelPath) : null;
             const outputAbsPath = outputPath ? path.resolve(process.cwd(), outputPath) : null;
             const traceAbsPath = tracePath ? path.resolve(process.cwd(), tracePath) : null;
             // F1.6 — resolve per-leaf annotation sidecars to absolute paths so `launch` finds them.
@@ -956,9 +992,18 @@ async function executeMcmcRun(opts: any): Promise<void> {
             if (!quiet) process.stderr.write(`Wrote run manifest to ${manifestPath}\n`);
         }
 
-        // Load model and input
-        if (!quiet) process.stderr.write('Loading model...\n');
-        const { params, alphabet } = loadModel(modelPath);
+        // Load model (from -m), or build a modelless default (alphabet + built-in substitution model +
+        // default indel rates) when only --alphabet is given.
+        if (!quiet) process.stderr.write(modelPath ? 'Loading model...\n' : `Building default model for --alphabet ${opts.alphabet}...\n`);
+        let params: TKF92Params, alphabet: Alphabet;
+        try {
+            ({ params, alphabet } = modelPath
+                ? loadModel(modelPath)
+                : buildModellessParams(opts.alphabet as string, opts.substModel as string | undefined));
+        } catch (e) {
+            process.stderr.write(`Error: ${(e as Error).message}\n`);
+            process.exit(1);
+        }
         if (!quiet && isMultiCharAlphabet(alphabet)) process.stderr.write(
             `Multi-character-token (codon) alphabet detected (${alphabet.length} tokens); ` +
             `parsing input with the per-column codon tokenizer.\n`);
@@ -985,7 +1030,7 @@ async function executeMcmcRun(opts: any): Promise<void> {
             const label = path.basename(opts.finalTarget).replace(/\.json$/i, '');
             finalTarget = makeSubstitutionSwapTarget(ftModel.params.sub, label);
             if (!quiet) process.stderr.write(
-                `Final target: substitution rescored under '${label}'; proposal + indel terms from '${path.basename(modelPath)}'.\n`);
+                `Final target: substitution rescored under '${label}'; proposal + indel terms from '${modelPath ? path.basename(modelPath) : `built-in (${opts.alphabet})`}'.\n`);
         }
 
         if (opts.summedOutMsa) {
