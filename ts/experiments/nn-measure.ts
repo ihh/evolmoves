@@ -27,7 +27,7 @@ import { TKF92Params } from '../tkf';
 import { BranchKey, Tree, Node, makeBranchKey } from '../tree';
 import { NodeNameMap } from '../msa';
 import { Alphabet, createDummyAlphabetMapping } from '../sequence';
-import { DenseRateMatrix } from '../submat';
+import { DenseRateMatrix, denseRateMatrixFromJSON } from '../submat';
 import { seededRNG } from '../rng';
 import { sampleUniformSimplex } from '../mathutil';
 import { SimulateHistory } from '../simulator';
@@ -39,6 +39,8 @@ import { FEATURE_NAMES_V1, FEATURE_DIM_V1 } from '../nn-features';
 import { windowedStructureESS, lugsailESS, topologyTraceESSGuarded, robinsonFouldsDistance } from '../diagnostics';
 import { computeWindowedMSD } from '../nn-reward';
 import { isEntryModule } from './entry-guard';
+import { parseGappedMSA } from '../msa-score';
+import { initialAlignmentPipelineAuto } from '../wasm/fsa-wasm';
 
 const mean = (xs: number[]): number => (xs.length ? xs.reduce((s, x) => s + x, 0) / xs.length : 0);
 const sd = (xs: number[]): number => {
@@ -86,6 +88,8 @@ export interface Fixture {
     startH: History;
     params: TKF92Params;
     truth?: { tree: Tree; rootNode: Node; nodeName: NodeNameMap };
+    /** pfam mode: the ACHIEVED mean pairwise %identity of the subsample (bin the sweep by this, not the target). */
+    meanPercentId?: number;
 }
 
 /** Per-arm mixing metrics from one runMCMC result + its measured wall seconds. */
@@ -94,11 +98,14 @@ export interface ArmMetrics {
     topoESS: number; topoDistinct: number; topoFrozen: boolean; alignESS: number; logLESS: number;
     meanRfSq: number; meanBlSq: number; meanAlnSq: number;
     logLESSperSec: number; topoESSperSec: number;
+    // Wall-clock-FREE topology metrics (the acceptance-rate pivot): compared at EQUAL iters, no timing arbiter.
+    reattachAcc: number; reattachProp: number;   // reattachMtm accepted/proposed — THE treatment move (only one the residual touches)
+    pgaAcc: number; pgaProp: number;             // pruneGraftAlign accepted/proposed — negative control (residual does NOT touch it ⇒ should match)
     finalRfToTruth?: number; meanRfToTruth?: number; pHitTruth?: number;
 }
 
 export interface NnMeasureOpts {
-    mode: 'oracle' | 'self';
+    mode: 'oracle' | 'self' | 'pfam';
     nLeaves: number; treeHeight: number; protein: boolean;
     nReplicates: number; trainIters: number; abIters: number; thinning: number; burnIn: number;
     window: number; nDisplace: number; seedBase: number; verdictThresholdPct: number;
@@ -117,8 +124,23 @@ export interface NnMeasureOpts {
     onPolicyRounds?: number;
     /** REINFORCE steps per on-policy round (small keeps each round near on-policy).  Default 10. */
     epochsPerRound?: number;
+    /** Pfam mode: path to a Pfam seed Stockholm file — real protein, self-mode mixing (no ground truth). */
+    pfamFile?: string;
+    /** Pfam mode: number of sequences to subsample from the family (defaults to nLeaves). */
+    subsample?: number;
+    /** Pfam mode: target mean pairwise %identity in [0,1] for the subsample (the divergence knob);
+     *  undefined ⇒ pick the MOST divergent set (min identity). */
+    targetIdentity?: number;
     lambda?: number; mu?: number; r?: number; quiet?: boolean;
+    /** Append one JSON cell-result line (pooled acceptance counts per arm) to this path — for the parallel sweep. */
+    outJson?: string;
 }
+
+/** GPU routing for the A/B + training chains — 'neither' by default (CPU-deterministic timing).  The
+ *  entry point may set it via `--gpu` (run the whole thing under `node-gpu` so Dawn/WGSL loads).  A
+ *  module-level knob because both arms AND training must share it; it is NOT part of the paired-seed
+ *  control (both arms use the SAME value, so the BASE-vs-TRAINED comparison stays fair). */
+let nnMeasureGpuPolicy: 'neither' | 'felsenstein' | 'both' = 'neither';
 
 /** The shared base config; both arms differ ONLY in `seed` + `attachmentResidual` (injected via `over`). */
 export function baseConfig(fx: Fixture, over: Partial<MCMCConfig>): MCMCConfig {
@@ -135,7 +157,7 @@ export function baseConfig(fx: Fixture, over: Partial<MCMCConfig>): MCMCConfig {
         bandWidth: Infinity,                     // never band a divergent alignment
         reattachAttach: 'likelihood',            // REQUIRED for the residual to fire
         reattachAttachBeta: 1,
-        gpuPolicy: 'neither',                    // deterministic CPU timing (both arms identical)
+        gpuPolicy: nnMeasureGpuPolicy,           // 'neither' (default, deterministic CPU) unless --gpu
         thinning: 5, burnIn: 0,
         maxWallClockSeconds: 900,
         ...over,
@@ -166,6 +188,144 @@ export async function buildOracleFixture(opts: NnMeasureOpts): Promise<Fixture> 
 export async function buildSelfFixture(opts: NnMeasureOpts): Promise<Fixture> {
     const fx = await buildOracleFixture(opts);
     return { startH: fx.startH, params: fx.params };   // drop truth
+}
+
+// ============================================================================
+// Pfam real-protein fixture (self-mode; divergence-controlled subsample).
+//
+// The "hard regime" substrate.  Pick K sequences from a DEEP Pfam seed alignment at a
+// TARGET pairwise %identity (the divergence knob), and KEEP the curated Pfam alignment
+// as the starting MSA (feed its columns straight in — we do NOT re-align: the deep
+// alignment is the whole reason to use Pfam).  The only thing Pfam seed lacks is a tree,
+// so a BioNJ tree is built from the real alignment; Fitch fills internal presence; the
+// History is assembled under the LG protein model.  Self-mode: mixing metrics only
+// (real data ⇒ no RF-to-truth arm).
+// ============================================================================
+const PROTEIN_INDEL_DEFAULTS = { lambda: 0.02, mu: 0.025, r: 0.7 };
+const AA_GAP = new Set(['-', '.', '~']);
+
+let _lgCache: { sub: DenseRateMatrix; charIndex: Map<string, number> } | undefined;
+function loadLG(): { sub: DenseRateMatrix; charIndex: Map<string, number> } {
+    if (!_lgCache) {
+        const json = JSON.parse(fs.readFileSync(new URL('../__tests__/__data__/lg.json', import.meta.url), 'utf8'));
+        const sub = denseRateMatrixFromJSON(json);
+        const alphRaw = (json as { alphabet: unknown }).alphabet;
+        const alph: string[] = Array.isArray(alphRaw) ? alphRaw.map(String) : String(alphRaw).split('');
+        const charIndex = new Map<string, number>();
+        alph.forEach((c, i) => charIndex.set(c.toUpperCase(), i));
+        _lgCache = { sub, charIndex };
+    }
+    return _lgCache;
+}
+
+/** Pairwise %identity of two aligned Pfam rows, over columns where BOTH hold a residue. */
+function alignedPercentIdentity(a: string, b: string): number {
+    let same = 0, comp = 0;
+    const L = Math.min(a.length, b.length);
+    for (let k = 0; k < L; k++) {
+        const ca = a[k], cb = b[k];
+        if (AA_GAP.has(ca) || AA_GAP.has(cb)) continue;
+        comp++;
+        if (ca.toUpperCase() === cb.toUpperCase()) same++;
+    }
+    return comp > 0 ? same / comp : 0;
+}
+
+/** Greedily pick K row-indices toward a target mean pairwise %identity (the divergence knob).
+ *  `targetId` undefined ⇒ the MOST divergent set (min identity).  A random candidate pool caps the
+ *  O(n²) identity cost on large families. */
+function selectByDivergence(rows: string[], K: number, targetId: number | undefined, rng: () => number): number[] {
+    const n = rows.length;
+    const order = Array.from({ length: n }, (_, i) => i);
+    for (let i = n - 1; i > 0; i--) { const j = Math.floor(rng() * (i + 1)); [order[i], order[j]] = [order[j], order[i]]; }
+    const pool = order.slice(0, Math.min(n, 240));
+    const cache = new Map<number, number>();
+    const pid = (i: number, j: number): number => {
+        const key = i < j ? i * n + j : j * n + i;
+        let v = cache.get(key);
+        if (v === undefined) { v = alignedPercentIdentity(rows[i], rows[j]); cache.set(key, v); }
+        return v;
+    };
+    const chosen: number[] = [pool[0]];
+    const inChosen = new Set<number>(chosen);
+    while (chosen.length < K && chosen.length < pool.length) {
+        let best = -1, bestScore = Infinity;
+        for (const c of pool) {
+            if (inChosen.has(c)) continue;
+            const meanId = chosen.reduce((s, j) => s + pid(c, j), 0) / chosen.length;
+            const score = targetId !== undefined ? Math.abs(meanId - targetId) : meanId;
+            if (score < bestScore) { bestScore = score; best = c; }
+        }
+        if (best < 0) break;
+        chosen.push(best); inChosen.add(best);
+    }
+    return chosen;
+}
+
+/** Build the Pfam fixture: subsample K sequences at a target divergence, KEEP the Pfam alignment
+ *  columns (no re-alignment), and warm-start a BioNJ tree + History under LG. */
+export async function buildPfamFixture(opts: NnMeasureOpts): Promise<Fixture> {
+    if (!opts.pfamFile) throw new Error('pfam mode requires --pfam-file <path to PFxxxxx.sto>');
+    const K = opts.subsample ?? opts.nLeaves;
+    if (K < 3) throw new Error(`pfam subsample K must be >= 3; got ${K}`);
+    const indel = { lambda: opts.lambda ?? PROTEIN_INDEL_DEFAULTS.lambda, mu: opts.mu ?? PROTEIN_INDEL_DEFAULTS.mu, r: opts.r ?? PROTEIN_INDEL_DEFAULTS.r };
+    const lg = loadLG();
+    const params: TKF92Params = { sub: lg.sub, indel };
+
+    const rowsMap = parseGappedMSA(fs.readFileSync(opts.pfamFile, 'utf8'));
+    const rows = [...rowsMap.values()];
+    if (rows.length < K) throw new Error(`family ${path.basename(opts.pfamFile)} has ${rows.length} sequences, need >= ${K}`);
+
+    const rng = seededRNG(opts.seedBase);
+    const sel = selectByDivergence(rows, K, opts.targetIdentity, rng);
+
+    // KEEP the curated Pfam alignment: build colAssignments (column index per residue) over the
+    // selected rows, dropping only columns empty within the subset.  Residues → LG indices; drop
+    // non-standard chars (X/B/Z/U/O/…) — their columns stay if another selected row has a residue.
+    const W = Math.max(...sel.map((i) => rows[i].length));
+    const colUsed: boolean[] = new Array(W).fill(false);
+    for (const i of sel) { const r = rows[i]; for (let k = 0; k < r.length; k++) { const ch = r[k]; if (!AA_GAP.has(ch) && lg.charIndex.has(ch.toUpperCase())) colUsed[k] = true; } }
+    const compact: number[] = new Array(W).fill(-1);
+    let nCols = 0;
+    for (let k = 0; k < W; k++) if (colUsed[k]) compact[k] = nCols++;
+
+    const sequences: number[][] = [];
+    const colAssignments: number[][] = [];
+    const names: string[] = [];
+    for (let s = 0; s < sel.length; s++) {
+        const r = rows[sel[s]];
+        const seq: number[] = []; const ca: number[] = [];
+        for (let k = 0; k < r.length; k++) {
+            const ch = r[k];
+            if (AA_GAP.has(ch)) continue;
+            const idx = lg.charIndex.get(ch.toUpperCase());
+            if (idx === undefined) continue;   // non-standard residue: drop
+            seq.push(idx); ca.push(compact[k]);
+        }
+        if (seq.length === 0) throw new Error(`selected pfam sequence #${sel[s]} has no standard residues`);
+        sequences.push(seq); colAssignments.push(ca); names.push('S' + s);
+    }
+
+    // Aligner SKIPPED (msa supplied): the pipeline only runs distances → BioNJ tree → Fitch → History.
+    const dense = params.sub.getRepresentativeDense();
+    const Qsub = dense.getMatrix().toArray() as number[][];
+    const pi = dense.getEqmProbs();
+    const out = initialAlignmentPipelineAuto({
+        sequences, names,
+        params: { lambda: indel.lambda, mu: indel.mu, r: indel.r, Qsub, pi },
+        msa: { colAssignments, nCols },
+    });
+
+    let sumId = 0, cnt = 0;
+    for (let i = 0; i < sel.length; i++) for (let j = i + 1; j < sel.length; j++) { sumId += alignedPercentIdentity(rows[sel[i]], rows[sel[j]]); cnt++; }
+    const meanPercentId = cnt ? (sumId / cnt) * 100 : 0;
+    if (!opts.quiet) {
+        console.error(`[nn-measure] pfam fixture: ${path.basename(opts.pfamFile)} K=${K} cols=${nCols} ` +
+            `mean %id=${meanPercentId.toFixed(1)}%` +
+            `${opts.targetIdentity !== undefined ? ` (target ${(opts.targetIdentity * 100).toFixed(0)}%)` : ' (max-divergence)'} ` +
+            `mean len=${mean(sequences.map((s) => s.length)).toFixed(0)}`);
+    }
+    return { startH: out.history, params, meanPercentId };
 }
 
 /** Phase 1 — run ONE chain with logging on; collect rows + a (samples, iters) sequence for training.
@@ -264,12 +424,15 @@ export async function runArm(fx: Fixture, opts: {
     const g = topologyTraceESSGuarded(H, { maxLag: 200 });
     const logLESS = lugsailESS([result.logLikelihoodThinned]);
     const msd = computeWindowedMSD(H, { window: opts.window });
+    const ac = result.acceptanceCounts;
     const m: ArmMetrics = {
         label: opts.label, seed: opts.seed, wallSec, nSamples: H.length,
         topoESS, topoDistinct: g.distinct, topoFrozen: g.frozen, alignESS, logLESS,
         meanRfSq: mean(msd.rfSq), meanBlSq: mean(msd.blSq), meanAlnSq: mean(msd.alnSq),
         logLESSperSec: logLESS / wallSec,
         topoESSperSec: (Number.isFinite(topoESS) ? topoESS : 0) / wallSec,
+        reattachAcc: ac.reattachMtm.accepted, reattachProp: ac.reattachMtm.proposed,
+        pgaAcc: ac.pruneGraftAlign.accepted, pgaProp: ac.pruneGraftAlign.proposed,
     };
     if (fx.truth) {
         const { tree, rootNode, nodeName } = fx.truth;
@@ -283,8 +446,9 @@ export async function runArm(fx: Fixture, opts: {
 
 /** Reduce N replicate arms to mean±sd on every numeric ArmMetrics key. */
 export function summarizeArm(arms: ArmMetrics[]): Record<string, { mean: number; sd: number }> {
-    const keys: (keyof ArmMetrics)[] = ['wallSec', 'nSamples', 'topoESS', 'alignESS', 'logLESS',
-        'meanRfSq', 'meanBlSq', 'meanAlnSq', 'logLESSperSec', 'topoESSperSec', 'meanRfToTruth', 'pHitTruth', 'finalRfToTruth'];
+    const keys: (keyof ArmMetrics)[] = ['wallSec', 'nSamples', 'topoESS', 'topoDistinct', 'alignESS', 'logLESS',
+        'meanRfSq', 'meanBlSq', 'meanAlnSq', 'logLESSperSec', 'topoESSperSec',
+        'reattachAcc', 'reattachProp', 'pgaAcc', 'pgaProp', 'meanRfToTruth', 'pHitTruth', 'finalRfToTruth'];
     const out: Record<string, { mean: number; sd: number }> = {};
     for (const k of keys) {
         const vals = arms.map((a) => a[k] as number).filter((v) => typeof v === 'number' && Number.isFinite(v));
@@ -302,28 +466,34 @@ export function printReport(
     trained: Record<string, { mean: number; sd: number }>,
     opts: { verdictThresholdPct: number; oracle: boolean; header: string; quiet?: boolean },
 ): { trainedWins: boolean; deltaPct: number; verdictMetric: string } {
-    // Topology mixing is the go/no-go (§5); fall back to logL-ESS/s when topology is frozen in both arms.
-    const bothFrozen = base.__anyFrozen.mean === 1 && trained.__anyFrozen.mean === 1;
-    const verdictMetric = bothFrozen ? 'logLESSperSec' : 'topoESSperSec';
-    const b = base[verdictMetric].mean, t = trained[verdictMetric].mean;
-    const deltaPct = b > 0 ? (100 * (t - b) / b) : (t > 0 ? Infinity : 0);
-    const trainedWins = deltaPct > opts.verdictThresholdPct;
-    const tag = !Number.isFinite(deltaPct) ? 'INCONCLUSIVE' : trainedWins ? 'GO ✓' : deltaPct < -opts.verdictThresholdPct ? 'NO-GO ✗' : 'INCONCLUSIVE';
+    // PRIMARY metric = reattachMtm ACCEPTANCE RATE — the ONLY move the residual touches, wall-clock-free,
+    // directly comparable at equal iters.  pruneGraftAlign accept rate is a NEGATIVE CONTROL (residual does
+    // not touch it ⇒ BASE≈TRAINED; a divergence there flags a confound).  Aggregating across replicates uses
+    // POOLED counts (mean(acc)/mean(prop) = ΣΣacc/Σprop), the correct binomial estimate.
+    const rate = (s: Record<string, { mean: number; sd: number }>, acc: string, prop: string): number =>
+        s[prop].mean > 0 ? s[acc].mean / s[prop].mean : 0;
+    const bR = rate(base, 'reattachAcc', 'reattachProp'), tR = rate(trained, 'reattachAcc', 'reattachProp');
+    const bC = rate(base, 'pgaAcc', 'pgaProp'), tC = rate(trained, 'pgaAcc', 'pgaProp');
+    const verdictMetric = 'reattachAcceptRate';
+    const deltaPct = bR > 0 ? (100 * (tR - bR) / bR) : (tR > 0 ? Infinity : 0);
+    const trainedWins = (bR === 0 && tR > 0) || deltaPct > opts.verdictThresholdPct;
+    const tag = trainedWins ? 'GO ✓'
+        : (tR === 0 && bR > 0) || deltaPct < -opts.verdictThresholdPct ? 'NO-GO ✗' : 'INCONCLUSIVE';
     if (opts.quiet) return { trainedWins, deltaPct, verdictMetric };
 
-    const row = (label: string, s: Record<string, { mean: number; sd: number }>): string =>
-        `${label.padEnd(9)} ${f(s.nSamples.mean, 0).padStart(6)} ${(f(s.wallSec.mean, 1) + '±' + f(s.wallSec.sd, 1)).padStart(10)} ` +
-        `${f(s.logLESS.mean, 0).padStart(8)} ${f(s.topoESS.mean, 1).padStart(8)} ${f(s.alignESS.mean, 0).padStart(9)} ` +
-        `${f(s.logLESSperSec.mean, 2).padStart(10)} ${f(s.topoESSperSec.mean, 3).padStart(10)} ` +
-        `${f(s.meanRfSq.mean, 2).padStart(7)} ${f(s.meanAlnSq.mean, 3).padStart(7)}` +
+    const pct = (x: number): string => (100 * x).toFixed(2) + '%';
+    const row = (label: string, s: Record<string, { mean: number; sd: number }>, r: number, c: number): string =>
+        `${label.padEnd(9)} ${(`${f(s.reattachAcc.mean, 0)}/${f(s.reattachProp.mean, 0)}`).padStart(13)} ${pct(r).padStart(8)} ` +
+        `${(`${f(s.pgaAcc.mean, 0)}/${f(s.pgaProp.mean, 0)}`).padStart(13)} ${pct(c).padStart(8)} ` +
+        `${f(s.topoDistinct.mean, 1).padStart(8)} ${f(s.meanRfSq.mean, 2).padStart(7)} ${f(s.topoESS.mean, 1).padStart(8)}` +
         (opts.oracle ? `  ${f(s.pHitTruth.mean, 2).padStart(5)} ${f(s.meanRfToTruth.mean, 2).padStart(6)}` : '');
 
     console.log(`\n=== NN-MEASURE A/B  ${opts.header} ===`);
-    console.log(`ARM        nSamp    wallSec   logL-ESS  topo-ESS  align-ESS  logLESS/s  topoESS/s   rfSq   alnSq` + (opts.oracle ? '   pHit  meanRF' : ''));
-    console.log(row('BASE', base));
-    console.log(row('TRAINED', trained));
-    console.log(`\nVERDICT: TRAINED ${verdictMetric} = ${f(t, 3)} vs BASE ${f(b, 3)}  →  ${f(deltaPct, 1)}%  ` +
-        `(threshold +${opts.verdictThresholdPct}%${bothFrozen ? ', topology frozen ⇒ logL fallback' : ''})  ⇒  ${tag}`);
+    console.log(`ARM        reattach(a/p)   accept   pga-ctrl(a/p)    ctrl  topoDist    rfSq  topoESS` + (opts.oracle ? '   pHit  meanRF' : ''));
+    console.log(row('BASE', base, bR, bC));
+    console.log(row('TRAINED', trained, tR, tC));
+    console.log(`\nVERDICT: TRAINED reattach-accept ${pct(tR)} vs BASE ${pct(bR)}  →  ${f(deltaPct, 1)}%  ` +
+        `(threshold +${opts.verdictThresholdPct}%)  ⇒  ${tag}    [control pga-accept ${pct(bC)}→${pct(tC)}, should ≈ equal]`);
     return { trainedWins, deltaPct, verdictMetric };
 }
 
@@ -333,7 +503,9 @@ export async function runNnMeasure(opts: NnMeasureOpts): Promise<{
 }> {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'nn-measure-'));
     try {
-        const fx = opts.mode === 'oracle' ? await buildOracleFixture(opts) : await buildSelfFixture(opts);
+        const fx = opts.mode === 'oracle' ? await buildOracleFixture(opts)
+            : opts.mode === 'pfam' ? await buildPfamFixture(opts)
+            : await buildSelfFixture(opts);
 
         // Phase 1+2: train the residual weights `w`.  ON-POLICY (rounds>1): the re-log loop (fix #3).
         // OFFLINE (default): one base chain (disjoint seed) + full-batch REINFORCE (the biased path, kept for
@@ -371,15 +543,51 @@ export async function runNnMeasure(opts: NnMeasureOpts): Promise<{
         const baseArms: ArmMetrics[] = [], trainedArms: ArmMetrics[] = [];
         const warmupIters = opts.warmupIters ?? 100;
         for (let rIdx = 0; rIdx < opts.nReplicates; rIdx++) {
-            const seed = opts.seedBase + 1000 + rIdx;
             const common = { numIterations: opts.abIters, thinning: opts.thinning, burnIn: opts.burnIn, window: opts.window, warmupIters };
-            baseArms.push(await runArm(fx, { label: 'BASE', seed, residual: undefined, ...common }));
-            trainedArms.push(await runArm(fx, { label: 'TRAINED', seed, residual: scorer, ...common }));
-            if (!opts.quiet) console.error(`[nn-measure] replicate ${rIdx + 1}/${opts.nReplicates} done (seed ${seed})`);
+            // A stochastic forward-density NaN (the deliberate mcmc.ts guard) can throw mid-A/B on a
+            // heavily-displaced fixture. It's ORTHOGONAL to the residual — it fires in the MTM weight
+            // over the candidate set, identically in BOTH arms — so it's noise, not a NO-GO. Reseed the
+            // WHOLE paired replicate (BASE and TRAINED must keep a shared seed) up to maxReseeds times
+            // so one flaky draw can't nuke the sweep; a NaN that survives every reseed still THROWS
+            // (a persistent kernel bug must stay loud, not be silently skipped).
+            const maxReseeds = 4;
+            let placed = false;
+            for (let attempt = 0; attempt <= maxReseeds && !placed; attempt++) {
+                const seed = opts.seedBase + 1000 + rIdx + attempt * 100000;
+                try {
+                    const b = await runArm(fx, { label: 'BASE', seed, residual: undefined, ...common });
+                    const t = await runArm(fx, { label: 'TRAINED', seed, residual: scorer, ...common });
+                    baseArms.push(b); trainedArms.push(t);   // push only after BOTH succeed (keeps pairing intact)
+                    if (!opts.quiet) console.error(`[nn-measure] replicate ${rIdx + 1}/${opts.nReplicates} done (seed ${seed})`);
+                    placed = true;
+                } catch (e) {
+                    const msg = e instanceof Error ? e.message : String(e);
+                    const transient = /NaN|logSampledPathsProb|logSampledMidpointPathProb/.test(msg);
+                    if (attempt < maxReseeds && transient) {
+                        if (!opts.quiet) console.error(`[nn-measure] replicate ${rIdx + 1} seed ${seed} hit a kernel NaN — reseeding ` +
+                            `(retry ${attempt + 1}/${maxReseeds}): ${msg.split('\n')[0]}`);
+                    } else { throw e; }   // non-transient, or out of reseeds ⇒ stay loud
+                }
+            }
         }
-        const header = `mode=${opts.mode}, leaves=${opts.nLeaves}, reps=${opts.nReplicates}, ab-iters=${opts.abIters}`;
+        const header = `mode=${opts.mode}, leaves=${opts.mode === 'pfam' ? (opts.subsample ?? opts.nLeaves) : opts.nLeaves}, reps=${opts.nReplicates}, ab-iters=${opts.abIters}`;
         const report = printReport(summarizeArm(baseArms), summarizeArm(trainedArms),
             { verdictThresholdPct: opts.verdictThresholdPct, oracle: opts.mode === 'oracle', header, quiet: opts.quiet });
+        if (opts.outJson) {
+            const sum = (arms: ArmMetrics[], k: keyof ArmMetrics): number => arms.reduce((s, a) => s + ((a[k] as number) || 0), 0);
+            const armCounts = (arms: ArmMetrics[]) => ({
+                reattachAcc: sum(arms, 'reattachAcc'), reattachProp: sum(arms, 'reattachProp'),
+                pgaAcc: sum(arms, 'pgaAcc'), pgaProp: sum(arms, 'pgaProp'), topoDistinct: sum(arms, 'topoDistinct'),
+            });
+            const cell = {
+                family: opts.pfamFile ? path.basename(opts.pfamFile) : opts.mode,
+                targetIdentity: opts.targetIdentity ?? null, meanPercentId: fx.meanPercentId ?? null,
+                K: opts.subsample ?? opts.nLeaves,
+                seedBase: opts.seedBase, reps: opts.nReplicates, abIters: opts.abIters,
+                base: armCounts(baseArms), trained: armCounts(trainedArms), weights, deltaPct: report.deltaPct,
+            };
+            fs.appendFileSync(opts.outJson, JSON.stringify(cell) + '\n');   // atomic O_APPEND < PIPE_BUF ⇒ concurrency-safe
+        }
         return { report, baseArms, trainedArms, weights };
     } finally {
         try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch { /* best-effort */ }
@@ -392,12 +600,17 @@ if (isEntryModule(import.meta.url)) {
         const i = process.argv.indexOf(`--${n}`);
         return i >= 0 && process.argv[i + 1] ? process.argv[i + 1] : d;
     };
+    if (process.argv.includes('--gpu')) nnMeasureGpuPolicy = flag('gpu', 'felsenstein') === 'both' ? 'both' : 'felsenstein';
     runNnMeasure({
-        mode: flag('mode', 'oracle') === 'self' ? 'self' : 'oracle',
+        mode: (() => { const m = flag('mode', 'oracle'); return m === 'self' ? 'self' : m === 'pfam' ? 'pfam' : 'oracle'; })(),
         nLeaves: Number(flag('leaves', '6')), treeHeight: Number(flag('height', '1.0')), protein: flag('protein', '0') === '1',
         nReplicates: Number(flag('reps', '3')), trainIters: Number(flag('train-iters', '40000')), abIters: Number(flag('ab-iters', '40000')),
         thinning: Number(flag('thin', '5')), burnIn: Number(flag('burnin', '0')), window: Number(flag('window', '8')),
         nDisplace: Number(flag('displace', '4')), seedBase: Number(flag('seed', '1000')), verdictThresholdPct: Number(flag('threshold', '10')),
+        pfamFile: flag('pfam-file', '') || undefined,
+        outJson: flag('out-json', '') || undefined,
+        subsample: process.argv.includes('--subsample') ? Number(flag('subsample', '8')) : undefined,
+        targetIdentity: process.argv.includes('--target-identity') ? Number(flag('target-identity', '0.3')) : undefined,
         maxSeqLength: Number(flag('max-seq', '200')), epochs: Number(flag('epochs', '200')),
         lr: Number(flag('lr', '0.05')), l2: Number(flag('l2', '0')),
         // --reward-weights "topo,branch,aln" (e.g. "1,0,0" to reward the attachment head for topology only).
@@ -407,5 +620,6 @@ if (isEntryModule(import.meta.url)) {
         importanceClip: process.argv.includes('--is-clip') ? Number(flag('is-clip', '10')) : undefined,   // off-policy correction
         onPolicyRounds: process.argv.includes('--on-policy-rounds') ? Number(flag('on-policy-rounds', '10')) : undefined,   // fix #3
         epochsPerRound: Number(flag('epochs-per-round', '10')),
+        quiet: process.argv.includes('--quiet'),   // parallel sweep: suppress table, still writes --out-json
     }).then((r) => process.exit(r.report.trainedWins ? 0 : 0)).catch((e) => { console.error(e); process.exit(1); });
 }

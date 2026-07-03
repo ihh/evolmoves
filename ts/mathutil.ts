@@ -77,20 +77,26 @@ export function logAddExp(a: Real, b: Real): Real {
 /**
  * Safe log-space subtraction `a - b` of two log-probabilities (a log-ratio).
  *
- * Plain `a - b` is NaN when BOTH operands underflow to `-Infinity`
- * (IEEE `(-∞) - (-∞) = NaN`).  This arises for log-probability ratios such as
- * `logPathTransProb - logPairAlignGapProb` or `logPathProb - logForwardLikelihood`
- * when the path/joint probability AND its marginal both underflow to 0 — e.g. at
- * very large or very small branch lengths where TKF92 pair-HMM transition entries
- * round to 0.  For that numerically zero-probability event we return `-Infinity`,
- * so the Metropolis-Hastings ratio rejects it rather than propagating NaN.  Every
- * other case is the exact difference, so a GENUINE NaN summand (a real kernel bug)
- * passes through and still trips the caller's NaN guard.  (`finite - (-∞) = +∞` is
- * left as-is: it cannot occur for a true conditional probability, since the
- * marginal dominates the joint.)
+ * All call sites compute a conditional log-probability `log P(path | ...) =
+ * log(joint) - log(marginal)` (e.g. `logPathTransProb - logPairAlignGapProb`,
+ * `logPathProb - logForwardLikelihood`), which is `<= 0` because the marginal
+ * (the second operand `b`) is a sum that CONTAINS the joint (the first operand `a`)
+ * as one term.  At extreme branch lengths the marginal `b` underflows to
+ * `-Infinity` — and it does so BEFORE the joint `a` numerically, because `b`
+ * re-exponentiates the TKF92 pair-HMM entries to real form (which rounds to 0)
+ * while `a` reads their careful log-form (which is still finite).  So the reachable
+ * degenerate cases are `(-∞) - (-∞) = NaN` AND `finite - (-∞) = +∞` — the latter a
+ * spurious `+∞` that, summed with another branch's routine `-∞`, yields NaN and
+ * trips the caller's guard (observed 2026-07-03 in the reattachMtm forward density;
+ * see `doc/findings/reattachmtm-forward-density-nan-2026-07-03.md`).  Both mean the
+ * event is a numerical zero-probability, so whenever the marginal `b` is `-Infinity`
+ * we return `-Infinity` — a clean Metropolis-Hastings reject (the forward-only
+ * reject-guard convention), never `+∞`/NaN.  Every other case is the exact
+ * difference, so a GENUINE NaN summand (a real kernel bug) still passes through and
+ * trips the caller's NaN guard.
  */
 export function safeLogSub(a: Real, b: Real): Real {
-  if (a === -Infinity && b === -Infinity) return -Infinity;
+  if (b === -Infinity) return -Infinity;   // marginal underflowed to 0 ⇒ conditional is a clean reject
   return a - b;
 }
 

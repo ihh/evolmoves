@@ -34,7 +34,7 @@ describe('nn-measure — go/no-go harness plumbing', () => {
         }
         // The verdict is well-formed (a boolean + a real/inf deltaPct) — NOT asserted to be GO.
         expect(typeof report.trainedWins).toBe('boolean');
-        expect(['topoESSperSec', 'logLESSperSec']).toContain(report.verdictMetric);
+        expect(['reattachAcceptRate', 'topoESSperSec', 'logLESSperSec']).toContain(report.verdictMetric);
         expect(Number.isNaN(report.deltaPct)).toBe(false);
     }, 120_000);
 });
