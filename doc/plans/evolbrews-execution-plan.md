@@ -132,7 +132,7 @@ Build: a Vite + React SPA that (1) fetches `registry.json`, (2) renders the 10 B
 from descriptor metadata — the `parameters` semanticTypes drive the Priors panel, `operators` the Operators
 panel, `outputs` the (future) results panels, `exclusiveGroup`/`compositional` the radio-vs-checkbox choice,
 `requiresLeafAnnotations` the Annotations uploads — (3) emits a `manifest.json` (download / copy) that runs
-unchanged via `evolmoves rerun`. Read-only MSA+tree inspector via react-msaview. Headline demo: "build a
+unchanged via `evolmoves launch`. Read-only MSA+tree inspector via react-msaview. Headline demo: "build a
 MASCO / BDMM structured-epidemic analysis in 5 panels." Validation: EvolBrews-emitted manifest → `evolmoves
 rerun` → coherent chain; byte-identical manifests for identical choices; the BEAST-tutorial-parity demo.
 

@@ -3,7 +3,7 @@
  *
  * It maps a set of plugin SELECTIONS + option VALUES (what the dashboard form collects) to a
  * `RunManifest` object byte-compatible with the one `evolmoves mcmc --manifest` writes, so the
- * emitted `manifest.json` runs unchanged via `evolmoves rerun <manifest>` (the §4 UI→kernel
+ * emitted `manifest.json` runs unchanged via `evolmoves launch <manifest>` (the §4 UI→kernel
  * contract; execution-plan Phase 1).  Keeping the logic here (not in a React component) makes it
  * unit-testable and reusable, and keeps the form a thin projection of the registry + options-spec.
  *

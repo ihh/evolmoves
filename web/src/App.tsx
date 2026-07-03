@@ -2,7 +2,7 @@
  * EvolBrews v1 — the BEAUti-faithful static config builder.
  *
  * Renders every panel from `registry.json` + the MCMC option specs (no per-plugin UI code), collects
- * the user's model choices, and emits a `manifest.json` that runs unchanged via `evolmoves rerun`
+ * the user's model choices, and emits a `manifest.json` that runs unchanged via `evolmoves launch`
  * (the §4 UI→kernel contract).  All the model logic lives in the kernel's browser-safe
  * `manifest-builder` (imported directly — same language, no interop shim).
  */
@@ -45,7 +45,7 @@ export function App() {
     const [compositional, setCompositional] = useState<Record<string, boolean>>({});
     const [optValues, setOptValues] = useState<OptValues>({});
 
-    // File paths (as they appear on the machine that will run `evolmoves rerun`).
+    // File paths (as they appear on the machine that will run `evolmoves launch`).
     const [inputPath, setInputPath] = useState('');
     const [modelPath, setModelPath] = useState('');
     const [outputPath, setOutputPath] = useState('');
