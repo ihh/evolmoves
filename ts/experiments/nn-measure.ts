@@ -35,7 +35,7 @@ import { makeTrajectoryLogger } from '../nn-trajectory-logger';
 import { readTrajectory } from './nn-replay';
 import { trainFromData } from './nn-train-run';
 import { makeLinearResidualScorer } from '../nn-train';
-import { FEATURE_NAMES_V1 } from '../nn-features';
+import { FEATURE_NAMES_V1, FEATURE_DIM_V1 } from '../nn-features';
 import { windowedStructureESS, lugsailESS, topologyTraceESSGuarded, robinsonFouldsDistance } from '../diagnostics';
 import { computeWindowedMSD } from '../nn-reward';
 import { isEntryModule } from './entry-guard';
@@ -112,6 +112,11 @@ export interface NnMeasureOpts {
     /** Off-policy correction: clip value for the per-action importance ratio (fix #2 for the biased
      *  offline trainer).  Unset ⇒ the uncorrected (biased-past-epoch-1) form. */
     importanceClip?: number;
+    /** ON-POLICY re-log loop (fix #3): number of {collect-under-current-policy → few steps → accumulate}
+     *  rounds.  Unset / ≤1 ⇒ the single-shot OFFLINE path. */
+    onPolicyRounds?: number;
+    /** REINFORCE steps per on-policy round (small keeps each round near on-policy).  Default 10. */
+    epochsPerRound?: number;
     lambda?: number; mu?: number; r?: number; quiet?: boolean;
 }
 
@@ -163,9 +168,15 @@ export async function buildSelfFixture(opts: NnMeasureOpts): Promise<Fixture> {
     return { startH: fx.startH, params: fx.params };   // drop truth
 }
 
-/** Phase 1 — run ONE base chain with logging on; collect rows + a (samples, iters) sequence for training. */
+/** Phase 1 — run ONE chain with logging on; collect rows + a (samples, iters) sequence for training.
+ *  `residual` (on-policy re-logging): when set, the chain runs UNDER the current learned policy, so the
+ *  logged rows + the windowed-MSD reward reflect the CURRENT policy's own trajectory (not the base's) — the
+ *  logged `logWs` are then `β·sSubst + w·features`, i.e. the deltas the trainer learns are w.r.t. the
+ *  collection policy.  Unset ⇒ collect under the base likelihood policy (the offline path). */
 export async function collectTrainingData(fx: Fixture, opts: {
     seed: number; numIterations: number; thinning: number; burnIn: number; tmpDir: string;
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    residual?: (ctx: any) => number;
 }): Promise<{ rows: ReturnType<typeof readTrajectory>; samples: History[]; sampleIters: number[] }> {
     const trajPath = path.join(opts.tmpDir, `nn-measure-traj-${opts.seed}.jsonl`);
     const logger = makeTrajectoryLogger(trajPath);
@@ -174,7 +185,7 @@ export async function collectTrainingData(fx: Fixture, opts: {
     const stride = Math.max(1, opts.thinning);   // bound memory: capture at the thinning cadence
     await runMCMC(fx.startH, baseConfig(fx, {
         seed: opts.seed, numIterations: opts.numIterations, thinning: opts.thinning, burnIn: opts.burnIn,
-        logTrajectory: true, skipSampledHistoriesStorage: true,
+        logTrajectory: true, skipSampledHistoriesStorage: true, attachmentResidual: opts.residual,
         onProposal: logger.onProposal,
         onSample: (h: History, iter: number) => { if (iter % stride === 0) { samples.push(h); sampleIters.push(iter); } },
     }));
@@ -192,6 +203,44 @@ export function trainResidual(
     if (data.rows.length === 0) return { weights: [], rewardMean: 0, objectiveTrace: [] };
     const res = trainFromData(data.rows, data.samples, data.sampleIters, opts);
     return { weights: res.weights, rewardMean: res.rewardMean, objectiveTrace: res.objectiveTrace };
+}
+
+/** Fix #3 — the ON-POLICY re-log loop.  R rounds of {collect a trajectory UNDER the current policy → take a
+ *  few REINFORCE steps on that fresh data → accumulate the delta into `w`}.  Because each round re-collects
+ *  (and re-measures the windowed-MSD reward) under the CURRENT policy, the gradient is on-policy at the start
+ *  of each round and the reward reflects the policy's OWN mixing — so a policy that begins to collapse sees
+ *  its reward fall and is pushed back, the corrective signal the frozen offline reward lacks.  This removes
+ *  the off-policy STATE-distribution staleness the action-level importance weight could not.  The KEY
+ *  diagnostic is the per-round `rewardMean` trace: does on-policy training RAISE the actual reward (RL works)
+ *  or does it fall (the reward-attribution confound dominates even on-policy)? */
+export async function trainOnPolicy(fx: Fixture, opts: {
+    rounds: number; epochsPerRound: number; trainIters: number; thinning: number; burnIn: number; window: number;
+    lr: number; l2: number; rewardWeights?: [number, number, number]; freezeFeatureIndices?: number[];
+    importanceClip?: number; tmpDir: string; seedBase: number; quiet?: boolean;
+}): Promise<{ weights: number[]; rounds: { deltaInf: number; totalInf: number; rewardMean: number; rows: number }[] }> {
+    const D = FEATURE_DIM_V1;
+    const wTotal = new Float64Array(D);
+    const roundStats: { deltaInf: number; totalInf: number; rewardMean: number; rows: number }[] = [];
+    for (let r = 0; r < opts.rounds; r++) {
+        const scorer = makeLinearResidualScorer(wTotal);   // r=0 ⇒ zeros ⇒ base policy (bit-identical)
+        const data = await collectTrainingData(fx, {
+            seed: opts.seedBase - 1 - r, numIterations: opts.trainIters, thinning: opts.thinning,
+            burnIn: opts.burnIn, tmpDir: opts.tmpDir, residual: scorer,
+        });
+        if (data.rows.length === 0) break;
+        // A FEW steps on the fresh (on-policy) data — small so the delta stays near the collection policy.
+        const res = trainResidual(data, {
+            window: opts.window, lr: opts.lr, epochs: opts.epochsPerRound, l2: opts.l2,
+            rewardWeights: opts.rewardWeights, freezeFeatureIndices: opts.freezeFeatureIndices, importanceClip: opts.importanceClip,
+        });
+        let deltaInf = 0;
+        for (let d = 0; d < D; d++) { wTotal[d] += res.weights[d] ?? 0; deltaInf = Math.max(deltaInf, Math.abs(res.weights[d] ?? 0)); }
+        const totalInf = Math.max(0, ...Array.from(wTotal, Math.abs));
+        roundStats.push({ deltaInf, totalInf, rewardMean: res.rewardMean, rows: data.rows.length });
+        if (!opts.quiet) console.error(`[nn-measure]   on-policy round ${r + 1}/${opts.rounds}: ` +
+            `rows=${data.rows.length} reward=${f(res.rewardMean, 4)} ‖δ‖∞=${f(deltaInf, 3)} ‖w‖∞=${f(totalInf, 3)}`);
+    }
+    return { weights: Array.from(wTotal), rounds: roundStats };
 }
 
 /** Phase 3 — run ONE arm (residual undefined ⇒ BASE) and compute every mixing metric. */
@@ -286,23 +335,37 @@ export async function runNnMeasure(opts: NnMeasureOpts): Promise<{
     try {
         const fx = opts.mode === 'oracle' ? await buildOracleFixture(opts) : await buildSelfFixture(opts);
 
-        // Phase 1+2: collect on a DISJOINT seed (so the A/B is not scored on the trained-on chain) + train.
-        const data = await collectTrainingData(fx, {
-            seed: opts.seedBase - 1, numIterations: opts.trainIters, thinning: opts.thinning, burnIn: opts.burnIn, tmpDir,
-        });
-        const trained = trainResidual(data, { window: opts.window, lr: opts.lr ?? 0.05, epochs: opts.epochs ?? 200, l2: opts.l2 ?? 0,
-            rewardWeights: opts.rewardWeights, freezeFeatureIndices: opts.freezeAnchor ? [0] : undefined, importanceClip: opts.importanceClip });
-        const scorer = makeLinearResidualScorer(trained.weights);
-        if (!opts.quiet) {
-            const rw = opts.rewardWeights ?? [1, 1, 1];
-            const ot = trained.objectiveTrace;
-            console.error(`[nn-measure] collected ${data.rows.length} reattach rows over ${data.samples.length} samples; ` +
-                `reward [topo,branch,aln]=[${rw.join(',')}]${opts.importanceClip !== undefined ? `; IS-clip=${opts.importanceClip}` : ''}; ` +
-                `‖w‖∞=${f(Math.max(0, ...trained.weights.map(Math.abs)), 3)}; ` +
-                `train-objective ${ot.length ? `${f(ot[0], 4)} → ${f(ot[ot.length - 1], 4)}` : 'n/a'}`);
-            // Full trained w by feature name — reveals whether w0 (sSubst) cancels the anchor vs structural bias.
-            console.error(`[nn-measure]   w = { ${FEATURE_NAMES_V1.map((nm, d) => `${nm}: ${f(trained.weights[d] ?? 0, 3)}`).join(', ')} }`);
+        // Phase 1+2: train the residual weights `w`.  ON-POLICY (rounds>1): the re-log loop (fix #3).
+        // OFFLINE (default): one base chain (disjoint seed) + full-batch REINFORCE (the biased path, kept for
+        // comparison / the importance-weight fix #2).
+        const rw = opts.rewardWeights ?? [1, 1, 1];
+        let weights: number[];
+        if (opts.onPolicyRounds && opts.onPolicyRounds > 1) {
+            if (!opts.quiet) console.error(`[nn-measure] ON-POLICY re-log: ${opts.onPolicyRounds} rounds × ` +
+                `${opts.epochsPerRound ?? 10} epochs, reward [topo,branch,aln]=[${rw.join(',')}]${opts.importanceClip !== undefined ? `, IS-clip=${opts.importanceClip}` : ''}`);
+            const op = await trainOnPolicy(fx, {
+                rounds: opts.onPolicyRounds, epochsPerRound: opts.epochsPerRound ?? 10, trainIters: opts.trainIters,
+                thinning: opts.thinning, burnIn: opts.burnIn, window: opts.window, lr: opts.lr ?? 0.05, l2: opts.l2 ?? 0,
+                rewardWeights: opts.rewardWeights, freezeFeatureIndices: opts.freezeAnchor ? [0] : undefined,
+                importanceClip: opts.importanceClip, tmpDir, seedBase: opts.seedBase, quiet: opts.quiet,
+            });
+            weights = op.weights;
+        } else {
+            const data = await collectTrainingData(fx, {
+                seed: opts.seedBase - 1, numIterations: opts.trainIters, thinning: opts.thinning, burnIn: opts.burnIn, tmpDir,
+            });
+            const trained = trainResidual(data, { window: opts.window, lr: opts.lr ?? 0.05, epochs: opts.epochs ?? 200, l2: opts.l2 ?? 0,
+                rewardWeights: opts.rewardWeights, freezeFeatureIndices: opts.freezeAnchor ? [0] : undefined, importanceClip: opts.importanceClip });
+            weights = trained.weights;
+            if (!opts.quiet) {
+                const ot = trained.objectiveTrace;
+                console.error(`[nn-measure] OFFLINE: ${data.rows.length} reattach rows over ${data.samples.length} samples; ` +
+                    `reward [topo,branch,aln]=[${rw.join(',')}]${opts.importanceClip !== undefined ? `; IS-clip=${opts.importanceClip}` : ''}; ` +
+                    `train-objective ${ot.length ? `${f(ot[0], 4)} → ${f(ot[ot.length - 1], 4)}` : 'n/a'}`);
+            }
         }
+        const scorer = makeLinearResidualScorer(weights);
+        if (!opts.quiet) console.error(`[nn-measure]   w = { ${FEATURE_NAMES_V1.map((nm, d) => `${nm}: ${f(weights[d] ?? 0, 3)}`).join(', ')} }`);
 
         // Phase 3: A/B over paired seeds (BASE and TRAINED share the seed; only the residual differs).
         const baseArms: ArmMetrics[] = [], trainedArms: ArmMetrics[] = [];
@@ -317,7 +380,7 @@ export async function runNnMeasure(opts: NnMeasureOpts): Promise<{
         const header = `mode=${opts.mode}, leaves=${opts.nLeaves}, reps=${opts.nReplicates}, ab-iters=${opts.abIters}`;
         const report = printReport(summarizeArm(baseArms), summarizeArm(trainedArms),
             { verdictThresholdPct: opts.verdictThresholdPct, oracle: opts.mode === 'oracle', header, quiet: opts.quiet });
-        return { report, baseArms, trainedArms, weights: trained.weights };
+        return { report, baseArms, trainedArms, weights };
     } finally {
         try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch { /* best-effort */ }
     }
@@ -342,5 +405,7 @@ if (isEntryModule(import.meta.url)) {
             const p = v.split(',').map(Number); return p.length === 3 ? [p[0], p[1], p[2]] as [number, number, number] : undefined; })(),
         freezeAnchor: process.argv.includes('--freeze-anchor'),   // residual can't touch/invert the sSubst anchor
         importanceClip: process.argv.includes('--is-clip') ? Number(flag('is-clip', '10')) : undefined,   // off-policy correction
+        onPolicyRounds: process.argv.includes('--on-policy-rounds') ? Number(flag('on-policy-rounds', '10')) : undefined,   // fix #3
+        epochsPerRound: Number(flag('epochs-per-round', '10')),
     }).then((r) => process.exit(r.report.trainedWins ? 0 : 0)).catch((e) => { console.error(e); process.exit(1); });
 }
