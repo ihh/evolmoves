@@ -32,12 +32,16 @@ function quantityLabel(spec: OptionSpec): string {
     let s = spec.help
         .replace(/^With\s+(?:--[\w-]+\s*)+:\s*/i, '')                              // "With --bdsir --bdsir-sample-n:"
         .replace(/^(the\s+)?(selection\s+weight|move\s+weight|weight)\s+(?:of|for)\s+(the\s+|each\s+)?/i, '')
+        .replace(/^(Holmes-Rubin|conjugate|uniformization-Dirichlet|pooled-Gamma|block|per-column)\s+/i, '') // leading move-type qualifier
         .replace(/\s+(resampling\s+move|RW\s+move|block\s+move|[\w-]*[Ss]lide|[\w-]*[Gg]ibbs|move|draw|sweep|operator)\b.*$/i, '')
+        // drop a trailing IMPLEMENTATION parenthetical (Dirichlet/Gamma/Gibbs…) but keep a QUANTITY one (κ=λ/μ, dN/dS)
+        .replace(/\s*\([^)]*(?:Dirichlet|Gamma|occupancy|uniformization|pooled|sub-simplex|class-mass|Metropolis|Gibbs|slice|conjugate)[^)]*\)\s*$/i, '')
         .replace(/\.?\s*Default\b.*$/i, '')
         .replace(/\s*\(with[^)]*\)\s*$/i, '')
         .trim();
     if (!s) s = spec.cliFlag.replace(/^--weight-/, '').replace(/[-<>]+/g, ' ').trim();
-    return s.charAt(0).toUpperCase() + s.slice(1);
+    const c0 = s.charAt(0);
+    return c0 >= 'a' && c0 <= 'z' ? c0.toUpperCase() + s.slice(1) : s;   // don't upper-case a Greek/symbol initial
 }
 
 /** The sampled quantities a plugin owns — its `--weight-*` option keys (a weight > 0 ⇒ that quantity
@@ -445,7 +449,9 @@ function pluginOptionSpecs(d: PluginDescriptor): OptionSpec[] {
     const keys: string[] = [];
     const flagSpec = SPEC_BY_KEY.get(d.flagKey);
     if (flagSpec && flagSpec.kind !== 'boolean') keys.push(d.flagKey);
-    for (const k of d.optionKeys ?? []) if (!keys.includes(k)) keys.push(k);
+    // `--weight-*` keys are the SAMPLING toggles — they live in the Parameters panel, not here (the
+    // config sub-options are the structural settings: priors, grid sizes, data files).
+    for (const k of d.optionKeys ?? []) if (!/^weight[A-Z]/.test(k) && !keys.includes(k)) keys.push(k);
     return keys.map((k) => SPEC_BY_KEY.get(k)).filter((s): s is OptionSpec => !!s);
 }
 

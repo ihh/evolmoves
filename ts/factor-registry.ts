@@ -22,6 +22,7 @@ export const factorPluginRegistry: FactorPluginDescriptor[] = [
         name: 'gtr', displayName: 'GTR', category: 'substitution', description: 'General time-reversible substitution.',
         flagKey: 'gtr', cliFlag: '--gtr', exclusiveGroup: 'substitution-factor', ownsSubstitution: true, specType: 'gtrBlockGibbs',
         outputs: ['scalar-posterior'],
+        optionKeys: ['weightGtrFreq', 'weightGtrExch'],
         parameters: [
             { name: 'gtr.frequencies', semanticType: 'simplex', displayName: 'Equilibrium frequencies π', description: 'Stationary residue frequencies.' },
             { name: 'gtr.exchangeabilities', semanticType: 'simplex', displayName: 'Exchangeabilities', description: 'Symmetric exchangeability rates (weakly identified for protein — off by default).' },
@@ -33,6 +34,7 @@ export const factorPluginRegistry: FactorPluginDescriptor[] = [
         name: 'c-mixture', displayName: 'Site-class mixture', category: 'substitution', description: 'Data-informed site-class substitution mixture.',
         flagKey: 'sampleCmixture', cliFlag: '--sample-cmixture', exclusiveGroup: 'substitution-factor', ownsSubstitution: true, specType: 'cMixtureBlockGibbs',
         outputs: ['site-label', 'scalar-posterior'],
+        optionKeys: ['weightCmixtureWeights', 'weightCmixtureProfiles', 'weightCmixtureExch'],
         parameters: [
             { name: 'mix.frequencies', semanticType: 'simplex', displayName: 'Per-class frequencies', description: 'Per-class equilibrium frequencies.' },
             { name: 'mix.exchangeabilities', semanticType: 'simplex', displayName: 'Per-class exchangeabilities', description: 'Per-class exchangeability rates.' },
@@ -43,6 +45,7 @@ export const factorPluginRegistry: FactorPluginDescriptor[] = [
         name: 'goldman-yang', displayName: 'Goldman-Yang M0 (Ka/Ks)', category: 'substitution', description: 'Codon dN/dS (ω) substitution.',
         flagKey: 'sampleGyOmega', cliFlag: '--sample-gy-omega', exclusiveGroup: 'substitution-factor', ownsSubstitution: true, specType: 'goldmanYangKaKs',
         outputs: ['scalar-posterior'],
+        optionKeys: ['weightGyOmega', 'weightGyKappa'],
         parameters: [
             { name: 'codon.omega', semanticType: 'positive-real', displayName: 'dN/dS ratio ω', description: 'Nonsynonymous/synonymous substitution-rate ratio.' },
             { name: 'codon.kappa', semanticType: 'positive-real', displayName: 'Transition/transversion κ', description: 'Transition/transversion rate ratio (optional).' },
@@ -66,6 +69,7 @@ export const factorPluginRegistry: FactorPluginDescriptor[] = [
         description: 'Markov-modulated rate-switch substitution (covarion/SSRV) — a hidden rate class switches along branches at rate ν.',
         flagKey: 'sampleRaser', cliFlag: '--sample-raser', exclusiveGroup: 'substitution-factor', ownsSubstitution: true, specType: 'raser',
         outputs: ['scalar-posterior'],
+        optionKeys: ['weightRaserNu', 'weightRaserAlpha'],
         parameters: [
             { name: 'raser.nu', semanticType: 'rate', displayName: 'Switching rate ν', description: 'Rate at which the hidden rate class switches along branches.' },
             { name: 'raser.gammaAlpha', semanticType: 'positive-real', displayName: 'Γ shape α', description: 'Shape of the Γ rate classes tensored with the switch (optional).' },
@@ -91,6 +95,7 @@ export const factorPluginRegistry: FactorPluginDescriptor[] = [
         description: 'Per-branch codon dN/dS (ω): a foreground clade under its own ω vs a background ω — detects positive selection on specific lineages (PAML branch test).',
         flagKey: 'branchOmega', cliFlag: '--branch-omega', exclusiveGroup: 'substitution-factor', ownsSubstitution: true, specType: 'branchOmega',
         outputs: ['scalar-posterior', 'node-label'],
+        optionKeys: ['weightBranchOmega'],
         parameters: [
             { name: 'branchSub.classParams', semanticType: 'positive-real', displayName: 'Per-class ω (bg, fg)', description: 'Per-branch-class dN/dS ratios (length-C vector: background, foreground).' },
         ],
@@ -101,6 +106,7 @@ export const factorPluginRegistry: FactorPluginDescriptor[] = [
         description: 'Branch-site codon dN/dS: a 4-class site×branch mixture where a foreground clade may carry sites under positive selection (ω2>1) while the background stays purifying/neutral — per-site empirical-Bayes P(positive) (PAML branch-site test / model A).',
         flagKey: 'branchSiteOmega', cliFlag: '--branch-site-omega', exclusiveGroup: 'substitution-factor', ownsSubstitution: true, specType: 'branchSiteOmega',
         outputs: ['site-quantity', 'scalar-posterior', 'node-label'],
+        optionKeys: ['weightBranchSiteOmega'],
         parameters: [
             { name: 'branchSite.omegas', semanticType: 'positive-real', displayName: 'ω pair (ω0, ω2)', description: 'Purifying ω0 and positive-selection ω2≥1.' },
             { name: 'branchSite.weights', semanticType: 'simplex', displayName: 'Site-class weights', description: 'Mixture weights over the 4 site-classes (conjugate Dirichlet).' },
