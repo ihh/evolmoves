@@ -520,20 +520,33 @@ export function makeSwayingTreeScene(options: SwayingTreeOptions = {}): string {
   const overlaps = (i: number) => subtreeOf(i).some((j) => used.has(j));
   const reserve = (i: number) => subtreeOf(i).forEach((j) => used.add(j));
 
-  // Three critter limbs spread LEFT / MIDDLE / RIGHT — each a small random pick among the 2–3 sturdiest
-  // limbs in that horizontal third, so placement varies a little per load without leaving its region.
+  // Three critter limbs spread LEFT / MIDDLE / RIGHT — a small random pick among the sturdiest limbs in
+  // each horizontal third. Because the branches are fractally crinkly, region alone doesn't stop two
+  // spots ending up on top of each other, so also REJECT a pick whose spot is within `minCritterDist`
+  // of an already-placed critter and retry among the region's candidates; if the whole region is
+  // crowded, fall back to whichever candidate sits furthest from the others.
   const xsAll = cand.map((c) => c.spot.x);
   const xMin = cand.length ? Math.min(...xsAll) : 0;
   const xMax = cand.length ? Math.max(...xsAll) : 1;
   const third = (xMax - xMin) / 3 || 1;
   const regionOf = (x: number) => (x < xMin + third ? 0 : x < xMin + 2 * third ? 1 : 2);
+  const minCritterDist = 58;   // critters are ~66u across at scale 1.65 — keep their centres apart
   const critterLimbs: number[] = [];
+  const placedSpots: Array<{ x: number; y: number }> = [];
+  const minGap = (sp: { x: number; y: number }) =>
+    placedSpots.length ? Math.min(...placedSpots.map((p) => Math.hypot(sp.x - p.x, sp.y - p.y))) : Infinity;
   for (const region of [0, 1, 2]) {
     if (critterLimbs.length >= critters.length) break;
-    const pool = cand.filter((c) => regionOf(c.spot.x) === region && !overlaps(c.i)).sort((a, b) => b.w - a.w).slice(0, 3);
+    const pool = cand.filter((c) => regionOf(c.spot.x) === region && !overlaps(c.i)).sort((a, b) => b.w - a.w);
     if (!pool.length) continue;
-    const choice = pool[Math.min(pool.length - 1, Math.floor(critterRng() * pool.length))];
+    // Randomise the sturdiest few for variety; take the first that clears the separation guard, else
+    // (crowded region) the best-separated candidate anywhere in the region.
+    const top = pool.slice(0, 5);
+    for (let i = top.length - 1; i > 0; i--) { const j = Math.floor(critterRng() * (i + 1)); [top[i], top[j]] = [top[j], top[i]]; }
+    const choice = top.find((c) => minGap(c.spot) >= minCritterDist)
+      ?? pool.reduce((best, c) => (minGap(c.spot) > minGap(best.spot) ? c : best), pool[0]);
     critterLimbs.push(choice.i);
+    placedSpots.push(choice.spot);
     reserve(choice.i);
   }
 
@@ -598,12 +611,11 @@ export function makeSwayingTreeScene(options: SwayingTreeOptions = {}): string {
 
   const baseBranches = segs.filter((_, i) => !animated.has(i)).map((s) => segmentPath(s, treeColor)).join("");
 
-  // Two random limbs sway gently + CONTINUOUSLY in the breeze (desynced by per-limb amplitude,
-  // duration, phase); the rest are still. Bias the choice to the critter limbs so a couple of critters
-  // bob along.  `critterRng` (Math.random in production) ⇒ a fresh random two each load.
-  const breezePool = [...critterLimbs];
+  // Four random limbs sway (from the whole sway set, so some critter limbs and some bare branches
+  // move); the rest are still. `critterRng` (Math.random in production) ⇒ a fresh random four each load.
+  const breezePool = [...swayLimbs];
   for (let i = breezePool.length - 1; i > 0; i--) { const j = Math.floor(critterRng() * (i + 1)); [breezePool[i], breezePool[j]] = [breezePool[j], breezePool[i]]; }
-  const breezeSet = new Set(breezePool.slice(0, 2));
+  const breezeSet = new Set(breezePool.slice(0, 4));
 
   const limbInfo = swayLimbs.map((root) => ({
     root, ax: segs[root].x1, ay: segs[root].y1,
