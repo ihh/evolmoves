@@ -74,9 +74,17 @@ Extension-I firewall lemma). `f_θ ≡ 0` ⇒ **bit-identical** to today.
   `onProposal` on the single-chain config and closes the stream at teardown; the `nn-trajectory-logger.ts`
   logger was relocated `experiments/` → production `ts/`. Records under `attach:'likelihood'` (the default),
   refused with `--replica`/`--families`/multi-chain-ASDSF. `cli-nn-log-trajectories.test.ts` is the
-  end-to-end gate (flag → replayable JSONL). **Still to do (P2-side):** assemble the scalar windowed-MSD
-  reward from the logged displacement components + emit the per-sibling reward join (the reward code
-  `nn-reward.ts` + the replay `nn-replay.ts` exist; the trajectory rows now feed them).
+  end-to-end gate (flag → replayable JSONL).
+- **P0.1 — SELF-SUFFICIENT training rows (row schema v2). ✅ 2026-07-02.** Each row now carries the
+  per-candidate **feature matrix** (`features: K × FEATURE_DIM_V1`) computed by the SAME
+  `nn-features.extractCandidateFeatures` a deployed `f_θ` would use, so the reward join needs only
+  `(trajectory.jsonl, samples)` — never a history replay. The kernel's `AttachmentSelectionSink`/
+  `ReattachTrace` now carry the oriented endpoints (`candL`/`candN`) + the β-less per-candidate `sSubst`
+  (captured from the same `scoreAll` pass — bit-identical when logging off; `candidate-scorer-bit-identical`
+  green). Pinned: `features[i][0] === fround(logWs[i])` at β=1 (feature-0 = sSubst ↔ logit). **Still to do
+  (P2-side):** the reward join — map each logged move's iter → the backward-windowed MSD reward
+  (`nn-reward.computeWindowedMSD` over the `--samples` sequence) + the per-sibling RLOO baseline; then
+  REINFORCE (`nn-replay.verifyRoundTrip` already reconstructs `∇log π_θ` from the logged logits).
 - **P1 — wire `f_θ` as the residual + the bit-identical gate.** Deploy a net's per-candidate output as the
   `candidateScorer` residual on `scoreEdge`; `reattachMTM` consumes it. With `f_θ ≡ 0` the chain MUST be
   bit-identical (the regression gate). This is where correctness is won or lost — invariants §3 apply.

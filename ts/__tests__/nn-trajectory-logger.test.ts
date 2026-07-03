@@ -80,7 +80,7 @@ describe('nn-trajectory-logger — JSONL round-trip + replay fidelity', () => {
         expect(logger.count()).toBe(rows.length);
 
         for (const row of rows) {
-            expect(row.v).toBe(1);
+            expect(row.v).toBe(2);
             expect(row.featureSchema).toBe(FEATURE_SCHEMA_VERSION);
             // Every row is a well-formed selection: chosen index in range, logits aligned.
             expect(row.candBranches.length).toBe(row.logWs.length);
@@ -88,6 +88,15 @@ describe('nn-trajectory-logger — JSONL round-trip + replay fidelity', () => {
             expect(row.chosenIdx).toBeLessThan(row.candBranches.length);
             // The re-derived selectionLogQ matches the direct call on the logged logits.
             expect(selectionLogQFromRow(row)).toBe(selectionLogQ(row.logWs, row.chosenIdx));
+            // v2 self-sufficient training row: a K×6 feature matrix, index-aligned with the
+            // candidates.  Feature 0 is the β-less sSubst; at β=1 with no scorers the logit is
+            // exactly β·sSubst, so features[i][0] === fround(logWs[i]) (f32 feature vs f64 logit).
+            expect(row.features.length).toBe(row.candBranches.length);
+            for (let i = 0; i < row.features.length; i++) {
+                expect(row.features[i].length).toBe(6);
+                expect(row.features[i][0]).toBe(Math.fround(row.logWs[i]));
+                for (let f = 1; f < 6; f++) expect(Number.isFinite(row.features[i][f])).toBe(true);
+            }
         }
 
         // verifyRoundTrip (structural mode): every chosen index in range ⇒ ok.

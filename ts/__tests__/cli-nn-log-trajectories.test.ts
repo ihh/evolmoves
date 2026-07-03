@@ -62,7 +62,7 @@ describe('evolmoves CLI — --nn-log-trajectories', () => {
             expect(rows.length).toBeGreaterThan(0);            // regraft moves fired + were logged
 
             for (const row of rows) {
-                expect(row.v).toBe(1);
+                expect(row.v).toBe(2);
                 expect(row.featureSchema).toBe(FEATURE_SCHEMA_VERSION);
                 expect(row.candBranches.length).toBe(row.logWs.length);
                 expect(row.candBranches.length).toBeGreaterThan(0);
@@ -70,6 +70,9 @@ describe('evolmoves CLI — --nn-log-trajectories', () => {
                 expect(row.chosenIdx).toBeLessThan(row.candBranches.length);
                 expect(typeof row.j).toBe('number');
                 expect(typeof row.x).toBe('number');
+                // v2: a self-sufficient per-candidate feature matrix (K × 6 canonical scalars).
+                expect(row.features.length).toBe(row.candBranches.length);
+                for (const fv of row.features) expect(fv.length).toBe(6);
             }
 
             // The logs reconstruct the forward selection density for every row.

@@ -23,13 +23,16 @@
 import * as fs from 'fs';
 import { History } from './history';
 import { ReattachTrace, MoveType } from './mcmc-runner';
-import { FEATURE_SCHEMA_VERSION } from './nn-features';
+import { FEATURE_SCHEMA_VERSION, extractCandidateFeatures } from './nn-features';
 
 /** The on-disk row format.  `v` pins the ROW schema; `featureSchema` pins the FEATURE
- *  schema the offline reward join must match. */
+ *  schema the offline reward join must match.  A v2 row is SELF-SUFFICIENT for offline
+ *  training: it carries the per-candidate feature matrix (computed by the SAME
+ *  `nn-features.extractCandidateFeatures` a deployed scorer would use), so the reward join
+ *  needs only the row + the sample sequence, never a history replay. */
 export interface TrajectoryRow {
-    /** Row schema version (this file's format). */
-    v: 1;
+    /** Row schema version (this file's format).  v2 added the `features` matrix. */
+    v: 2;
     /** The frozen feature-schema version the featurizer/replay must agree on. */
     featureSchema: number;
     /** MCMC iteration index. */
@@ -46,6 +49,11 @@ export interface TrajectoryRow {
     x: number;
     /** Forward candidate target branches (canonical BranchKeys), enumeration order. */
     candBranches: number[];
+    /** Per-candidate feature vector (K candidates × `FEATURE_DIM_V1` scalars; index-aligned
+     *  with `candBranches`) — the frozen canonical inputs a learned residual `f_θ` consumes.
+     *  Row `i` = `[sSubst, candidateBranchLen, pendantBranchLen, mergedBranchLen,
+     *  xSubtreeLeafCount, graphDistJToL]` (see `FEATURE_NAMES_V1`). */
+    features: number[][];
     /** Per-candidate forward selection logit (index-aligned with `candBranches`). */
     logWs: number[];
     /** Index (into `candBranches`) of the selected candidate. */
@@ -72,20 +80,30 @@ export function makeTrajectoryLogger(path: string): TrajectoryLogger {
     const stream = fs.createWriteStream(path, { flags: 'w' });
     let written = 0;
     return {
-        onProposal: (_hPre, _hProp, iter, moveType, accepted, _breakdown, _rngBefore, logHR, reattachTrace) => {
+        onProposal: (hPre, _hProp, iter, moveType, accepted, _breakdown, _rngBefore, logHR, reattachTrace) => {
             if (reattachTrace === undefined) return;  // non-reattach / traceless ⇒ nothing to log
+            // Featurise each candidate against the PRE-move history `hPre` (the history the
+            // forward selection scored against) with the frozen canonical featurizer — the
+            // exact inputs a deployed `f_θ` residual would consume, so training == deployment.
+            const t = reattachTrace;
+            const features: number[][] = t.candBranches.map((_bk, i) => Array.from(
+                extractCandidateFeatures({
+                    history: hPre, j: t.j, x: t.x, l: t.candL[i], n: t.candN[i], sSubst: t.sSubst[i],
+                }),
+            ));
             const row: TrajectoryRow = {
-                v: 1,
+                v: 2,
                 featureSchema: FEATURE_SCHEMA_VERSION,
                 iter,
                 moveType,
                 accepted,
                 logHR: logHR === undefined ? null : logHR,
-                j: reattachTrace.j,
-                x: reattachTrace.x,
-                candBranches: reattachTrace.candBranches.slice(),
-                logWs: reattachTrace.logWs.slice(),
-                chosenIdx: reattachTrace.chosenIdx,
+                j: t.j,
+                x: t.x,
+                candBranches: t.candBranches.slice(),
+                features,
+                logWs: t.logWs.slice(),
+                chosenIdx: t.chosenIdx,
             };
             stream.write(JSON.stringify(row) + '\n');
             written++;

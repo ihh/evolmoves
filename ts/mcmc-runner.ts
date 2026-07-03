@@ -121,6 +121,11 @@ export interface AttachmentSelectionSink {
     cands: OrientedCandidate[];
     /** Per-candidate selection logit `β·s + Σ f_θ` (index-aligned with `cands`). */
     logWs: Real[];
+    /** Per-candidate β-LESS carried-homology substitution score `s` (index-aligned with
+     *  `cands`) — the `AttachScorerCtx.sSubst` a deployed scorer would see, and feature 0 of
+     *  the offline featurizer.  Captured from the SAME `scoreAll` pass that produced `logWs`
+     *  (no extra scoring); logit `logWs[i] = β·sSubst[i] + Σ f_θ`. */
+    sSubst: Real[];
     /** The index of the sampled candidate in `cands` (the `pickProportionalLog` result). */
     chosenIdx: number;
 }
@@ -129,8 +134,10 @@ export interface AttachmentSelectionSink {
  *  {@link MoveOutcome.reattachTrace}, and read by the trajectory logger's widened
  *  `onProposal` callback.  Carries the FORWARD attachment selection: the candidate
  *  set + logits + chosen index, enough to re-derive `selectionLogQ` offline and
- *  reconstruct the `∇log π_θ` inputs for the neural proposal's reward join.  Only the
- *  likelihood-weighted policy populates it (uniform/distance/nn leave it undefined). */
+ *  reconstruct the `∇log π_θ` inputs for the neural proposal's reward join.  Carries the
+ *  oriented endpoints + β-less scores too, so the offline logger can featurise each
+ *  candidate (`nn-features.extractCandidateFeatures`) into a self-sufficient training row.
+ *  Only the likelihood-weighted policy populates it (uniform/distance/nn leave it undefined). */
 export interface ReattachTrace {
     /** The internal node pruned from (`j`). */
     j: Node;
@@ -138,6 +145,13 @@ export interface ReattachTrace {
     x: Node;
     /** Forward candidate branches, in enumeration order. */
     candBranches: BranchKey[];
+    /** Per-candidate NEAR (`j`-reachable) target endpoint `l` (index-aligned with `candBranches`) —
+     *  the oriented endpoint the featurizer needs (the canonical `BranchKey` alone drops orientation). */
+    candL: Node[];
+    /** Per-candidate FAR target endpoint `n` (index-aligned with `candBranches`). */
+    candN: Node[];
+    /** Per-candidate β-LESS carried-homology substitution score `s` (index-aligned) — feature 0. */
+    sSubst: Real[];
     /** Per-candidate forward selection logit (index-aligned with `candBranches`). */
     logWs: Real[];
     /** Index (into `candBranches`) of the candidate that was selected. */
@@ -602,20 +616,33 @@ export function likelihoodWeightedAttachmentProposal(
         return Number.isFinite(acc) ? acc : -Infinity;
     };
 
-    const scoreAll = async (base: History, jj: Node, xx: Node, cands: OrientedCandidate[]): Promise<Real[]> => {
+    // `sSubstOut` (0D trajectory logging): when supplied, filled with the per-candidate
+    // β-LESS score `s` (before β + residual) — captured from the SAME scoring pass, so it
+    // adds no work and, being an out-parameter untouched by the returned logits, leaves the
+    // chain bit-identical when omitted (every non-logging call passes nothing).
+    const scoreAll = async (
+        base: History, jj: Node, xx: Node, cands: OrientedCandidate[], sSubstOut?: Real[],
+    ): Promise<Real[]> => {
         // Optimized batch path (#127): build the carried-CLV scorer once and amortise the
         // Felsenstein DP across all candidates (up-down directional CLV over the contracted
         // tree + pre-peeled X), bit-parity with the per-edge `scoreCarriedEdge`.  Falls back
         // to the per-edge scorer if the batch build fails structurally (e.g. j not degree-3).
         try {
             const scorer = makeCarriedCLVScorer(base, jj, xx, params);
-            return cands.map(c => withResidual(scorer.scoreEdge(c.l, c.n), base, jj, xx, c));
+            return cands.map((c, i) => {
+                const s = scorer.scoreEdge(c.l, c.n);
+                if (sSubstOut) sSubstOut[i] = s;
+                return withResidual(s, base, jj, xx, c);
+            });
         } catch {
             // Fallback: `scoreCarriedEdgeSub` returns the β-LESS logSub (same quantity the
             // batch path's `scorer.scoreEdge` returns), so the residual sees a β-less ctx on
             // BOTH paths and `withResidual` applies β + residual uniformly.
-            return Promise.all(cands.map(async c =>
-                withResidual(await scoreCarriedEdgeSub(params, base, jj, xx, c.i, c.l, c.n, c.targetBranch), base, jj, xx, c)));
+            return Promise.all(cands.map(async (c, i) => {
+                const s = await scoreCarriedEdgeSub(params, base, jj, xx, c.i, c.l, c.n, c.targetBranch);
+                if (sSubstOut) sSubstOut[i] = s;
+                return withResidual(s, base, jj, xx, c);
+            }));
         }
     };
 
@@ -630,15 +657,18 @@ export function likelihoodWeightedAttachmentProposal(
             const x = neighbours[Math.floor(rng() * neighbours.length)];
             const cands = enumerateAttachmentCandidates(history.tree, j, x, neighbours, nniOnly);
             if (cands.length === 0) return null;
-            const ls = await scoreAll(history, j, x, cands);
+            // Capture the β-less per-candidate scores only when a sink is present (⇒ off-path
+            // and bit-identical when not logging).
+            const sSubstOut: Real[] | undefined = sink !== undefined ? [] : undefined;
+            const ls = await scoreAll(history, j, x, cands, sSubstOut);
             // ∝-weight pick (one rng draw — third after j,x, so the rng budget matches
             // the uniform/distance policies and resume bit-replay is unchanged).
             const idx = pickProportionalLog(rng, ls);
             if (idx < 0) return null;   // no scorable candidate
-            // 0D trajectory logging: fill the sink from the SAME (cands, ls, idx) — no
+            // 0D trajectory logging: fill the sink from the SAME (cands, ls, sSubst, idx) — no
             // extra rng draw, so the fill is bit-neutral to the chain (the draw above is
             // the only consumer).  Absent sink ⇒ skipped.
-            if (sink !== undefined) { sink.cands = cands; sink.logWs = ls; sink.chosenIdx = idx; }
+            if (sink !== undefined) { sink.cands = cands; sink.logWs = ls; sink.sSubst = sSubstOut!; sink.chosenIdx = idx; }
             const c = cands[idx];
             return { j, x, i: c.i, k: c.k, l: c.l, n: c.n, targetBranch: c.targetBranch };
         },
@@ -2285,7 +2315,7 @@ export async function reattachMTM(
         // proposal skips the fill, bit-identical).  Filled in-place from the proposal's
         // already-computed logits (no extra rng).
         selectionSink = opts.logTrajectory
-            ? { cands: [], logWs: [], chosenIdx: -1 } : undefined;
+            ? { cands: [], logWs: [], sSubst: [], chosenIdx: -1 } : undefined;
         att = await attachmentProposal.sample(rng, history, nniOnly, selectionSink);
         if (att === null) return { h_prime: history, accepted: false };
         ({ i, j, x, k, l, n } = att);
@@ -2538,6 +2568,8 @@ export async function reattachMTM(
     const reattachTrace: ReattachTrace | undefined =
         (selectionSink && selectionSink.chosenIdx >= 0)
             ? { j, x, candBranches: selectionSink.cands.map(c => c.targetBranch),
+                candL: selectionSink.cands.map(c => c.l), candN: selectionSink.cands.map(c => c.n),
+                sSubst: selectionSink.sSubst,
                 logWs: selectionSink.logWs, chosenIdx: selectionSink.chosenIdx }
             : undefined;
     if (Math.log(rng()) < logA) {
