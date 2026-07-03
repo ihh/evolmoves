@@ -23,6 +23,8 @@
  */
 import { Real, logSumExp } from './mathutil';
 import type { TrajectoryRow } from './nn-trajectory-logger';
+import type { AttachScorerCtx } from './priors';
+import { extractCandidateFeatures } from './nn-features';
 
 /** One offline training example = one logged reattach move + its assembled reward. */
 export interface TrainingExample {
@@ -151,6 +153,30 @@ export function trainReinforce(examples: TrainingExample[], opts: TrainOpts = {}
 // ---------------------------------------------------------------------------
 // Reward join — assemble per-move rewards + training examples from logged rows.
 // ---------------------------------------------------------------------------
+
+/**
+ * Build the DEPLOYABLE residual `f_θ(ctx) = w · features(ctx)` from fitted weights — an
+ * `attachmentPolicy.candidateScorer` (`\secref{nnresidual}`) the reattachment kernel adds to each
+ * candidate's selection logit.  It featurises the candidate with the SAME
+ * `nn-features.extractCandidateFeatures` used in training, so training and deployment see identical
+ * inputs (no train/deploy drift).  The featurizer is a deterministic function of the CANONICAL history,
+ * so the residual rides the forward and reverse selection normalisers symmetrically ⇒ detailed balance
+ * is preserved for ANY `w` (the Extension-I firewall; correctness is MH-owned).  At `w = 0` (or all-zero)
+ * it returns `0` for every candidate ⇒ the chain is BIT-IDENTICAL to the base likelihood-weighted policy.
+ * Weights shorter/longer than the feature dim are truncated to the overlap (extra features ⇒ weight 0).
+ */
+export function makeLinearResidualScorer(w: Float64Array | number[]): (ctx: AttachScorerCtx) => Real {
+    const ww = w instanceof Float64Array ? w : Float64Array.from(w);
+    return (ctx: AttachScorerCtx): Real => {
+        const f = extractCandidateFeatures({
+            history: ctx.history, j: ctx.j, x: ctx.x, l: ctx.edge.l, n: ctx.edge.n, sSubst: ctx.sSubst,
+        });
+        const D = Math.min(ww.length, f.length);
+        let r = 0;
+        for (let d = 0; d < D; d++) r += ww[d] * f[d];
+        return r;
+    };
+}
 
 /** Adapt v2 trajectory rows + a per-row reward into {@link TrainingExample}s (index-aligned). */
 export function examplesFromRows(rows: TrajectoryRow[], rowRewards: number[]): TrainingExample[] {

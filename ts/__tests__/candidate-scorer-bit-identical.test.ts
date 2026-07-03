@@ -22,7 +22,8 @@
  *
  * Fast-suite regression (no underscore prefix): runs every commit.
  */
-import { runMCMC, likelihoodWeightedAttachmentProposal, AttachmentPoint } from '../mcmc-runner';
+import { runMCMC, likelihoodWeightedAttachmentProposal, AttachmentPoint,
+    enumerateAttachmentCandidates, neighboursOf } from '../mcmc-runner';
 import { parseTreeAndMSA, History } from '../history';
 import { Alphabet, createDummyAlphabetMapping } from '../sequence';
 import { DenseRateMatrix } from '../submat';
@@ -30,6 +31,8 @@ import { TKF92Params } from '../tkf';
 import { LogTargetTerm, ChainState, AttachScorerCtx } from '../priors';
 import { Real } from '../mathutil';
 import { degree, GetTreeNodes } from '../tree';
+import { makeLinearResidualScorer } from '../nn-train';
+import { extractCandidateFeatures } from '../nn-features';
 
 const dnaAlphabet: Alphabet = ['A', 'C', 'G', 'T'];
 
@@ -79,7 +82,10 @@ function noopTerm(scorer?: (ctx: AttachScorerCtx) => Real): LogTargetTerm {
 /** Run a short likelihood-policy reattach chain and capture a hex-f64 trajectory
  *  (per-iteration logHR + sorted branch-length snapshot).  `logTrajectory` toggles the 0D
  *  trace capture (which must be chain-bit-neutral). */
-async function runTrajectory(terms: LogTargetTerm[], logTrajectory = false): Promise<string[]> {
+async function runTrajectory(
+    terms: LogTargetTerm[], logTrajectory = false,
+    attachmentResidual?: (ctx: AttachScorerCtx) => Real,
+): Promise<string[]> {
     const h0 = makeTestHistory();
     const params = dnaTKFParams();
     const rows: string[] = [];
@@ -93,6 +99,7 @@ async function runTrajectory(terms: LogTargetTerm[], logTrajectory = false): Pro
         reattachAttach: 'likelihood',
         reattachAttachBeta: 1,
         logTrajectory,
+        attachmentResidual,
         moveWeights: {
             alignSubtree: 1,
             pruneGraftAlign: 2,
@@ -146,6 +153,62 @@ describe('candidateScorer — bit-identicality (always-off / when-off contract)'
     // The bit-exact selection-cancellation is therefore asserted at the PICK level (same
     // chosen candidate under the same rng) in the forced-fallback suite below, which is the
     // right granularity for that claim.
+});
+
+// ---------------------------------------------------------------------------- //
+// P1 — the LIVE learned residual wired via `MCMCConfig.attachmentResidual`.
+// ---------------------------------------------------------------------------- //
+
+describe('nn-residual (P1) — makeLinearResidualScorer wired via config.attachmentResidual', () => {
+    test('NO residual == a ZERO-WEIGHT linear residual (hex-f64 chain-identical): the deploy-at-w0 gate', async () => {
+        // Deploying the trained residual with all-zero weights must reproduce the base
+        // likelihood-weighted chain byte-for-byte (the primary P1 regression: wiring the
+        // residual path in did not perturb the DB-exact move).  `w·features = 0` exactly.
+        const baseline = await runTrajectory([noopTerm()]);
+        const zeroW = await runTrajectory([noopTerm()], false, makeLinearResidualScorer(new Float64Array(6)));
+        expect(baseline.length).toBe(60);
+        expect(zeroW).toEqual(baseline);
+    });
+
+    test('a NONZERO learned residual is ACTIVE (chain differs) and stays VALID (finite acceptance)', async () => {
+        // A non-trivial weight vector must actually reshape the selection (⇒ the residual IS
+        // consumed live), while every move still produces a finite M-H acceptance (no NaN/blowup
+        // from the injected term).  Correctness (DB) rests on the canonical featurizer + the
+        // firewall lemma, NOT on this activity check.
+        const baseline = await runTrajectory([noopTerm()]);
+        const w = new Float64Array([0.7, -1.3, 0.9, 0.0, 0.4, -0.6]);
+        const active = await runTrajectory([noopTerm()], false, makeLinearResidualScorer(w));
+        expect(active).not.toEqual(baseline);                      // the residual changed the chain
+        for (const row of active) {
+            const hex = row.split('|')[3];                         // the logHR hex field
+            // -Infinity (structural reject) is allowed; NaN is not (would be an injected blowup).
+            expect(hex).not.toBe(f64hex(NaN));
+        }
+    });
+
+    test('makeLinearResidualScorer reads the ctx edge endpoints and zeroes at w=0', () => {
+        const h = makeTestHistory();
+        // A valid candidate (j internal degree-3, x a neighbour, (l,n) an enumerated target edge).
+        let j = -1;
+        for (const v of GetTreeNodes(h.tree)) if (degree(v, h.tree) === 3) { j = v; break; }
+        const nbrs = neighboursOf(j, h.tree);
+        const x = nbrs[0];
+        const cands = enumerateAttachmentCandidates(h.tree, j, x, nbrs, false);
+        expect(cands.length).toBeGreaterThan(0);
+        const c = cands[0];
+        const ctx: AttachScorerCtx = {
+            contracted: h.tree, root: j, j, x, edge: { l: c.l, n: c.n }, sSubst: -0.25, history: h,
+        };
+        // w = 0 ⇒ exactly 0 (bit-identical firewall).
+        expect(makeLinearResidualScorer(new Float64Array(6))(ctx)).toBe(0);
+        // Nonzero ⇒ w · features(ctx), read from the SAME featurizer — verifies the scorer maps
+        // ctx.edge.{l,n}/sSubst to the featurizer's l/n/sSubst (a mis-wire would diverge).
+        const w = [0.5, -0.3, 0.2, 0.1, -0.4, 0.7];
+        const f = extractCandidateFeatures({ history: h, j, x, l: c.l, n: c.n, sSubst: -0.25 });
+        let expected = 0;
+        for (let d = 0; d < 6; d++) expected += w[d] * f[d];
+        expect(makeLinearResidualScorer(w)(ctx)).toBe(expected);
+    });
 });
 
 // ---------------------------------------------------------------------------- //

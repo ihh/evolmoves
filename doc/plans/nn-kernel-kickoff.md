@@ -85,9 +85,16 @@ Extension-I firewall lemma). `f_θ ≡ 0` ⇒ **bit-identical** to today.
   (P2-side):** the reward join — map each logged move's iter → the backward-windowed MSD reward
   (`nn-reward.computeWindowedMSD` over the `--samples` sequence) + the per-sibling RLOO baseline; then
   REINFORCE (`nn-replay.verifyRoundTrip` already reconstructs `∇log π_θ` from the logged logits).
-- **P1 — wire `f_θ` as the residual + the bit-identical gate.** Deploy a net's per-candidate output as the
-  `candidateScorer` residual on `scoreEdge`; `reattachMTM` consumes it. With `f_θ ≡ 0` the chain MUST be
-  bit-identical (the regression gate). This is where correctness is won or lost — invariants §3 apply.
+- **P1 — wire `f_θ` as the residual + the bit-identical gate. ✅ LIVE 2026-07-02 (`nn-train.makeLinearResidualScorer`
+  + `MCMCConfig.attachmentResidual`).** The fitted linear residual is deployed as a `candidateScorer` reusing
+  the SAME `extractCandidateFeatures` (train==deploy); `reattachMTM` adds it into `candidateScorers`
+  ALONGSIDE any term scorer, injected identically on the Mode-1 `withResidual` AND Mode-2 `scoreDatedEdge`
+  paths. Gates (`candidate-scorer-bit-identical.test.ts`): **deploy-at-w0 hex-f64 chain-identical**
+  (regression), nonzero residual ACTIVE+valid (finite acceptance), scorer reads the ctx edge endpoints;
+  DB-safety rests on the canonical featurizer (invariance test) + the firewall lemma (`\secref{nnresidual}`).
+  **NOT wired to the CLI yet** (UI/CLI owned by the EvolBrew agent — coordinate before adding a flag). **Named
+  backstop (deferred to `_stat_`):** a nonzero-residual SBC — refutes-only per [[reason-dont-experiment-for-db]];
+  the proof (invariance + lemma) + the w0 gate are the operative correctness.
 - **P2 — train offline** (REINFORCE + the sibling-LOO/RLOO baseline) on the logged trajectories. Offline,
   so the reward computation and net training never touch the sampler's hot loop or its correctness.
   - **P2 core landed (2026-07-02, `ts/nn-train.ts`, `nn-train.test.ts`):** the offline REINFORCE trainer for

@@ -1049,6 +1049,12 @@ export interface MCMCConfig {
      *  filled from already-computed logits (no extra rng).  Default (undefined/false) ⇒
      *  no trace, bit-identical.  (The CLI wires this from `--nn-log-trajectories`.) */
     logTrajectory?: boolean;
+    /** EvolBrew 0D / P1: a learned per-candidate additive residual `f_θ` (`\secref{nnresidual}`) that
+     *  the Mode-1/Mode-2 reattach moves add to each attachment candidate's selection logit (via
+     *  {@link ReattachOpts.attachmentResidual}).  DB-safe for ANY residual that is a deterministic
+     *  function of the CANONICAL history (the firewall lemma); a zero-weight residual ⇒ bit-identical.
+     *  Build one with `nn-train.makeLinearResidualScorer(weights)`.  Unset ⇒ no residual, bit-identical. */
+    attachmentResidual?: (ctx: AttachScorerCtx) => Real;
     /** #71 — auto-adjusting kernel (move-mix) weights.  When true, the
      *  built-in move weights are periodically re-tuned toward the moves
      *  that produce the largest expected squared jump in log-target
@@ -2133,6 +2139,14 @@ export interface ReattachOpts {
      *  policy populates it — via a SINK filled from the already-computed logits, no extra
      *  rng.  Unset (every existing dispatch) ⇒ no sink, no trace, bit-identical. */
     logTrajectory?: boolean;
+    /** EvolBrew 0D / P1: a learned per-candidate ADDITIVE residual `f_θ` (`\secref{nnresidual}`)
+     *  injected into the attachment-selection logit ALONGSIDE any term-supplied
+     *  `attachmentPolicy.candidateScorer`.  Added IDENTICALLY on the forward and reverse candidate
+     *  enumeration (Mode-1 `withResidual` + Mode-2 `scoreDatedEdge`), so any deterministic
+     *  canonical-history residual affects mixing, not correctness (the firewall lemma).  Unset (every
+     *  existing dispatch) ⇒ no extra scorer ⇒ bit-identical; a zero-weight residual returns 0 for every
+     *  candidate ⇒ also bit-identical.  Build one with `nn-train.makeLinearResidualScorer(weights)`. */
+    attachmentResidual?: (ctx: AttachScorerCtx) => Real;
 }
 
 /** `reattachMTM` — the unified single-target × K-try reattachment MTM
@@ -2209,8 +2223,10 @@ export async function reattachMTM(
     // like the filters; empty on every production term ⇒ bit-identical.
     const candidateFilters: ((ctx: AttachFilterCtx) => boolean)[] =
         (terms ?? []).flatMap(t => t.attachmentPolicy?.candidateFilter ? [t.attachmentPolicy.candidateFilter] : []);
-    const candidateScorers: ((ctx: AttachScorerCtx) => Real)[] =
-        (terms ?? []).flatMap(t => t.attachmentPolicy?.candidateScorer ? [t.attachmentPolicy.candidateScorer] : []);
+    const candidateScorers: ((ctx: AttachScorerCtx) => Real)[] = [
+        ...(terms ?? []).flatMap(t => t.attachmentPolicy?.candidateScorer ? [t.attachmentPolicy.candidateScorer] : []),
+        ...(opts.attachmentResidual ? [opts.attachmentResidual] : []),
+    ];
 
     const attachmentProposal: AttachmentProposal =
         opts.attach === 'uniform' ? uniformAttachmentProposal
@@ -3287,14 +3303,14 @@ export async function runMCMC(
             // single-try (K=1) is its only structural difference from reattachMtm.
             outcome = await reattachMTM(
                 rng, current, iterParams, config.bandWidth, priorLogProb, proposalSeqCap,
-                { realign: true, K: 1, pendant: 'inherited', attach: cfgAttach, logTrajectory: config.logTrajectory }, currentExtra, terms,
+                { realign: true, K: 1, pendant: 'inherited', attach: cfgAttach, logTrajectory: config.logTrajectory, attachmentResidual: config.attachmentResidual }, currentExtra, terms,
             );
         } else if (moveType === 'pruneGraft') {
             // Stage 2: \pgmtm (non-realigning) through the unified engine.  Same
             // shared cfgAttach policy as SPRA (\secref{attachpolicy}).
             outcome = await reattachMTM(
                 rng, current, iterParams, config.bandWidth, priorLogProb, proposalSeqCap,
-                { realign: false, K: 1, pendant: 'inherited', attach: cfgAttach, logTrajectory: config.logTrajectory }, currentExtra, terms,
+                { realign: false, K: 1, pendant: 'inherited', attach: cfgAttach, logTrajectory: config.logTrajectory, attachmentResidual: config.attachmentResidual }, currentExtra, terms,
             );
         } else if (moveType === 'sliceBranch') {
             // \slicebranch — Gibbs slice-sample one branch length (\secref{slicesample}).
@@ -3330,6 +3346,7 @@ export async function runMCMC(
                 {
                     realign: config.reattachRealign ?? true, K: pendantTries, pendant: { rate: pendantRate },
                     attach: cfgAttach, logTrajectory: config.logTrajectory,
+                    attachmentResidual: config.attachmentResidual,
                 },
                 currentExtra, terms,
             );
