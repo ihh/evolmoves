@@ -319,26 +319,32 @@ code {
    staggers a gust across the tree; the critter rides inside the limb group. */
 .evolmoves-logo { display: block; width: 100%; }
 .evolmoves-logo svg { display: block; width: 100%; height: auto; overflow: visible; }
-.em-branch { animation: em-sway 900ms ease-out var(--em-delay, 0ms) both; }
-@keyframes em-sway { from { transform: rotate(var(--em-sway, 0deg)); } }
+/* Two random limbs sway gently + continuously in the breeze; the rest are still. Desynced per-limb by
+   --em-amp / --em-bdur / --em-bdelay so they never move together. Starts mid-cycle (negative delay),
+   at rest (rotate 0) at the cycle ends so there is no jump. */
+.em-breeze { animation: em-breeze var(--em-bdur, 4200ms) ease-in-out var(--em-bdelay, 0ms) infinite; }
+@keyframes em-breeze {
+    0%   { transform: rotate(0deg); }
+    25%  { transform: rotate(var(--em-amp, 4deg)); }
+    50%  { transform: rotate(0deg); }
+    75%  { transform: rotate(calc(-1 * var(--em-amp, 4deg))); }
+    100% { transform: rotate(0deg); }
+}
 /* The moon rises a touch on load, behind the branches. */
 .em-moon { animation: em-moon-rise 1400ms ease-out both; }
 @keyframes em-moon-rise { from { transform: translateY(14px); } }
-/* Critters ride the sway and flash colour on load — the same saturation pulse as the 404 critters,
-   staggered by the limb's --em-delay. A soft white glow lifts them off the dark branches. The glow is
-   carried in every keyframe (an animated `filter` overrides a static one), constant while saturation
-   pulses. */
-.em-critter { filter: saturate(0.7) drop-shadow(0 0 2px rgba(255,255,255,0.55)); stroke: #1d1d1f; stroke-width: 1.1px; animation: em-pulse 900ms ease-out var(--em-delay, 0ms) both, em-scale 900ms ease-out var(--em-delay, 0ms) both; }
-/* Thin black border: a non-scaling stroke inherited by the critter's paths (constant screen width). */
-.em-critter * { vector-effect: non-scaling-stroke; }
+/* Critters flash colour on load — the 404's saturation pulse — and settle in size; the soft white glow
+   is carried in every keyframe (an animated `filter` overrides a static one) so it stays constant.
+   The thin black border is a non-scaling stroke baked into the critter markup. */
+.em-critter { filter: saturate(0.7) drop-shadow(0 0 2px rgba(255,255,255,0.55)); animation: em-pulse 900ms ease-out var(--em-delay, 0ms) both, em-scale 900ms ease-out var(--em-delay, 0ms) both; }
 @keyframes em-pulse {
     0%   { filter: saturate(0.7)  drop-shadow(0 0 2px rgba(255,255,255,0.55)); animation-timing-function: ease-in; }
     50%  { filter: saturate(1.25) drop-shadow(0 0 2px rgba(255,255,255,0.55)); animation-timing-function: ease-out; }
     100% { filter: saturate(0.7)  drop-shadow(0 0 2px rgba(255,255,255,0.55)); }
 }
-/* Critters start ~20% larger and settle to size (alongside the sway + colour pulse). */
+/* Critters start ~20% larger and settle to size (alongside the colour pulse). */
 @keyframes em-scale { from { transform: scale(1.2); } }
 @media (prefers-reduced-motion: reduce) {
-    .em-branch, .em-moon { animation: none; }
+    .em-breeze, .em-moon { animation: none; }
     .em-critter { animation: none; filter: saturate(0.85) drop-shadow(0 0 2px rgba(255,255,255,0.55)); }
 }
