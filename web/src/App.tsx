@@ -260,6 +260,12 @@ export function App() {
         URL.revokeObjectURL(url);
     };
 
+    // A selected plugin's parameter controls, rendered inline right after its radio (see RadioGroup).
+    const renderPluginSub = (d: PluginDescriptor) => {
+        const specs = pluginOptionSpecs(d);
+        return specs.length ? <PluginOptions specs={specs} optValues={optValues} setOpt={setOpt} /> : null;
+    };
+
     return (
         <div className="app">
             <header className="site-header">
@@ -336,8 +342,8 @@ export function App() {
                             value={treePrior}
                             noneLabel="(none — Mode-1 uniform tree prior)"
                             onChange={setTreePrior}
+                            renderSub={renderPluginSub}
                         />
-                        <SubOptions descriptors={groups.treePriors} activeName={treePrior} optValues={optValues} setOpt={setOpt} />
                     </Panel>
 
                     <Panel title="Substitution model">
@@ -347,8 +353,8 @@ export function App() {
                             value={substFactor}
                             noneLabel="Empirical model (from -m)"
                             onChange={setSubstFactor}
+                            renderSub={renderPluginSub}
                         />
-                        <SubOptions descriptors={groups.substFactors} activeName={substFactor} optValues={optValues} setOpt={setOpt} />
                     </Panel>
 
                     <Panel title="Indel model">
@@ -358,8 +364,8 @@ export function App() {
                             value={indelFactor}
                             noneLabel="TKF92"
                             onChange={setIndelFactor}
+                            renderSub={renderPluginSub}
                         />
-                        <SubOptions descriptors={groups.indelFactors} activeName={indelFactor} optValues={optValues} setOpt={setOpt} />
                     </Panel>
 
                     {COMPOSITIONAL_ORDER.map(({ category, title, exclusive }) => {
@@ -551,8 +557,10 @@ function PathField({ label, value, onChange, placeholder }: { label: string; val
     );
 }
 
-function RadioGroup({ name, options, value, noneLabel, onChange }: {
+function RadioGroup({ name, options, value, noneLabel, onChange, renderSub }: {
     name: string; options: PluginDescriptor[]; value: string; noneLabel: string; onChange: (v: string) => void;
+    /** Rendered inline right after the SELECTED option (its parameters), so they don't dangle at the bottom. */
+    renderSub?: (d: PluginDescriptor) => ReactNode;
 }) {
     return (
         <div className="radio-group">
@@ -561,10 +569,13 @@ function RadioGroup({ name, options, value, noneLabel, onChange }: {
                 <span>{noneLabel}</span>
             </label>
             {options.map((d) => (
-                <label className="radio" key={d.name} title={d.description}>
-                    <input type="radio" name={name} checked={value === d.name} onChange={() => onChange(d.name)} />
-                    <span>{d.displayName}</span>
-                </label>
+                <div className="radio-item" key={d.name}>
+                    <label className="radio" title={d.description}>
+                        <input type="radio" name={name} checked={value === d.name} onChange={() => onChange(d.name)} />
+                        <span>{d.displayName}</span>
+                    </label>
+                    {value === d.name && renderSub?.(d)}
+                </div>
             ))}
         </div>
     );
@@ -584,14 +595,6 @@ function pluginOptionSpecs(d: PluginDescriptor): OptionSpec[] {
 }
 
 /** Render the option sub-form for whichever radio option (if any) is currently active. */
-function SubOptions({ descriptors, activeName, optValues, setOpt }: {
-    descriptors: PluginDescriptor[]; activeName: string; optValues: OptValues; setOpt: (k: string, v: string | boolean | undefined) => void;
-}) {
-    const d = descriptors.find((x) => x.name === activeName);
-    const specs = d ? pluginOptionSpecs(d) : [];
-    return specs.length ? <PluginOptions specs={specs} optValues={optValues} setOpt={setOpt} /> : null;
-}
-
 function CheckboxPlugin({ descriptor, checked, onToggle, optValues, setOpt }: {
     descriptor: PluginDescriptor; checked: boolean; onToggle: (on: boolean) => void;
     optValues: OptValues; setOpt: (k: string, v: string | boolean | undefined) => void;
