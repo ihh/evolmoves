@@ -75,8 +75,6 @@ export interface SpookySceneOptions {
 
 const VIEW_W = 820;
 const VIEW_H = 620;
-const CAULDRON_X = 410;      // opening centre x
-const OPENING_Y = 452;       // opening centre y
 
 // ----------------------------------------------------------------------------
 // Seeded PRNG (mulberry32 + a tiny string hash), so seeds are portable.
