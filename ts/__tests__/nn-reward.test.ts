@@ -1,5 +1,5 @@
 /**
- * EvolPlans 0D — windowed-MSD reward smoke + semantics.
+ * EvolBrews 0D — windowed-MSD reward smoke + semantics.
  *
  * `computeWindowedMSD` is OFFLINE reward design (never touches the MH ratio), so this is a
  * behavioural smoke test, not a correctness gate: it checks the three axes are wired to the

@@ -1,5 +1,5 @@
 /**
- * EvolPlans 0D — canonical candidate featurizer for the neural attachment proposal.
+ * EvolBrews 0D — canonical candidate featurizer for the neural attachment proposal.
  *
  * A regraft candidate `(j, x, edge=(l,n))` on a history `H` is mapped to a FROZEN vector
  * of cheap CANONICAL scalars — the inputs a learned residual `f_θ` (an
