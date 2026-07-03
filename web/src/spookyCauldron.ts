@@ -609,7 +609,18 @@ export function makeSwayingTreeScene(options: SwayingTreeOptions = {}): string {
     `<rect x="${f(mx)}" y="${f(fadeTop)}" width="${f(mw)}" height="${f(fadeLen)}" fill="url(#em-grad-${uid})"/>` +
     `</mask></defs>`;
 
-  const baseBranches = segs.filter((_, i) => !animated.has(i)).map((s) => segmentPath(s, treeColor)).join("");
+  // Non-critter branches fade toward light grey as they thin (branches → limbs → twigs) and sit BEHIND
+  // the critter-bearing limbs, to declutter the canopy and stop a bare swaying branch from being
+  // mistaken for a critter's branch. Solid interpolated colours (overlaps don't compound); critter
+  // limbs stay full ink.
+  const trgb = (treeColor.match(/^#([\da-f]{2})([\da-f]{2})([\da-f]{2})$/i) || []).slice(1).map((h) => parseInt(h, 16));
+  const twigFade = (w: number): string => {
+    if (trgb.length !== 3) return treeColor;
+    const t = Math.min(1, Math.max(0, w / 12));                 // 1 = thick, 0 = twig
+    const lift = (c: number) => Math.round(c + (150 - c) * 0.55 * (1 - t));
+    return `rgb(${lift(trgb[0])},${lift(trgb[1])},${lift(trgb[2])})`;
+  };
+  const baseBranches = segs.filter((_, i) => !animated.has(i)).map((s) => segmentPath(s, twigFade(s.w))).join("");
 
   // Four random limbs sway (from the whole sway set, so some critter limbs and some bare branches
   // move); the rest are still. `critterRng` (Math.random in production) ⇒ a fresh random four each load.
@@ -627,15 +638,20 @@ export function makeSwayingTreeScene(options: SwayingTreeOptions = {}): string {
     ? `class="em-branch em-breeze" style="--em-amp:${f(li.amp)}deg;--em-bdelay:${li.delay}ms"`
     : `class="em-branch"`;
 
-  const branchLayer = limbInfo.map((li) => {
-    const { root, ax, ay } = li;
-    const limb = subtreeOf(root).map((j) => {
-      const s = segs[j];
-      return `<path d="M ${f(s.x1 - ax)} ${f(s.y1 - ay)} Q ${f(s.cx - ax)} ${f(s.cy - ay)} ${f(s.x2 - ax)} ${f(s.y2 - ay)}" ` +
-        `stroke="${treeColor}" stroke-width="${f(s.w)}" fill="none" stroke-linecap="round"/>`;
+  // Non-critter limbs first (lower z, faded), critter-bearing limbs last (on top, full ink).
+  const branchLayer = [...limbInfo]
+    .sort((a, b) => (critterLimbs.includes(a.root) ? 1 : 0) - (critterLimbs.includes(b.root) ? 1 : 0))
+    .map((li) => {
+      const { root, ax, ay } = li;
+      const carries = critterLimbs.includes(root);
+      const limb = subtreeOf(root).map((j) => {
+        const s = segs[j];
+        const col = carries ? treeColor : twigFade(s.w);
+        return `<path d="M ${f(s.x1 - ax)} ${f(s.y1 - ay)} Q ${f(s.cx - ax)} ${f(s.cy - ay)} ${f(s.x2 - ax)} ${f(s.y2 - ay)}" ` +
+          `stroke="${col}" stroke-width="${f(s.w)}" fill="none" stroke-linecap="round"/>`;
+      }).join("");
+      return `<g transform="translate(${f(ax)},${f(ay)})"><g ${swayAttrs(li)}>${limb}</g></g>`;
     }).join("");
-    return `<g transform="translate(${f(ax)},${f(ay)})"><g ${swayAttrs(li)}>${limb}</g></g>`;
-  }).join("");
 
   // Critters on their own layer ABOVE all branches — each in a matching breeze wrapper so it rides its
   // limb exactly while sitting in front of everything.
