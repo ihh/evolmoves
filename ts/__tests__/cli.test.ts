@@ -17,17 +17,32 @@ const MODEL_FILE = path.join(TEST_DATA, 'lg.json');
 const ECM_MODEL_FILE = path.join(TEST_DATA, 'ecm-rest.json');
 
 function runCLI(args: string[], opts: SpawnSyncOptions = {}): { stdout: string; stderr: string; status: number | null } {
-    const result = spawnSync('npx', ['tsx', CLI, ...args], {
-        encoding: 'utf-8',
-        timeout: 60000,
-        cwd: path.resolve(__dirname, '..', '..'),
-        ...opts,
-    });
-    return {
-        stdout: (result.stdout || '').toString(),
-        stderr: (result.stderr || '').toString(),
-        status: result.status,
-    };
+    // Capture stdout/stderr via temp FILES, not pipes: commander's `--help` writes a long help and
+    // then calls process.exit(), which discards the un-flushed PIPE tail — truncating large output
+    // (~8 KB) so the later flags (`--leaf-annotations`, `--dates`, …) never arrive.  A regular file
+    // flushes synchronously on the child's exit, so the full output survives.
+    const outFile = path.join(os.tmpdir(), `evolmoves-cli-${Date.now()}-${Math.random().toString(36).slice(2)}.out`);
+    const errFile = `${outFile}.err`;
+    const outFd = fs.openSync(outFile, 'w');
+    const errFd = fs.openSync(errFile, 'w');
+    try {
+        const result = spawnSync('npx', ['tsx', CLI, ...args], {
+            timeout: 60000,
+            cwd: path.resolve(__dirname, '..', '..'),
+            ...opts,
+            stdio: ['ignore', outFd, errFd],   // file fds, not pipes (see above)
+        });
+        return {
+            stdout: fs.readFileSync(outFile, 'utf-8'),
+            stderr: fs.readFileSync(errFile, 'utf-8'),
+            status: result.status,
+        };
+    } finally {
+        fs.closeSync(outFd);
+        fs.closeSync(errFd);
+        try { fs.unlinkSync(outFile); } catch { /* best-effort cleanup */ }
+        try { fs.unlinkSync(errFile); } catch { /* best-effort cleanup */ }
+    }
 }
 
 function tmpFile(ext: string): string {
