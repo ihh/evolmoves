@@ -90,10 +90,10 @@ function sampleControls(d: PluginDescriptor): SampleControl[] {
 }
 
 /** The compositional categories, in the order they appear as panels. */
-const COMPOSITIONAL_ORDER: { category: string; title: string }[] = [
+const COMPOSITIONAL_ORDER: { category: string; title: string; exclusive?: boolean }[] = [
     { category: 'site-rate', title: 'Site-rate variation' },
-    { category: 'clock', title: 'Molecular clock' },
-    { category: 'phylogeography', title: 'Phylogeography' },
+    { category: 'clock', title: 'Molecular clock', exclusive: true },
+    { category: 'phylogeography', title: 'Phylogeography', exclusive: true },
     { category: 'indel', title: 'Indel rates' },
     { category: 'constraint', title: 'Constraints & calibrations' },
     { category: 'tree-prior', title: 'Branch-length prior' },
@@ -359,7 +359,7 @@ export function App() {
                         <SubOptions descriptors={groups.indelFactors} activeName={indelFactor} optValues={optValues} setOpt={setOpt} />
                     </Panel>
 
-                    {COMPOSITIONAL_ORDER.map(({ category, title }) => {
+                    {COMPOSITIONAL_ORDER.map(({ category, title, exclusive }) => {
                         const items = groups.compositional.filter((x) => x.category === category);
                         if (items.length === 0) return null;
                         return (
@@ -369,7 +369,11 @@ export function App() {
                                         key={d.name}
                                         descriptor={d}
                                         checked={!!compositional[d.name]}
-                                        onToggle={(on) => setCompositional((c) => ({ ...c, [d.name]: on }))}
+                                        onToggle={(on) => setCompositional((c) => {
+                                            // Single-select categories (clock, phylogeography): turning one on turns its siblings off.
+                                            if (on && exclusive) { const next = { ...c }; for (const it of items) next[it.name] = it.name === d.name; return next; }
+                                            return { ...c, [d.name]: on };
+                                        })}
                                         optValues={optValues}
                                         setOpt={setOpt}
                                     />
