@@ -33,7 +33,7 @@ export function EvolmovesLogo({ seed: seedProp }: { seed?: number | string } = {
             const texts = await Promise.all(
                 picks.map((p) => fetch(`${BASE}${p.file}`).then((r) => (r.ok ? r.text() : null)).catch(() => null)),
             );
-            const marks = texts.map((t) => (t ? phylopicToMarkup(t, { stroke: '#1d1d1f', strokeWidth: 2.5 }) : null)).filter((mk): mk is string => !!mk);
+            const marks = texts.map((t) => (t ? phylopicToMarkup(t) : null)).filter((mk): mk is string => !!mk);
             if (cancelled || marks.length === 0) return;
             // Math.random for the critter branch pick → a little per-load variety within each region.
             setSvg(makeSwayingTreeScene({ seed, moon: true, treeOpacity: 0.6, palette: PALETTE, critters: marks.map((s) => ({ svg: s, color: brightHue() })), critterRng: Math.random }));
