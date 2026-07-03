@@ -90,6 +90,16 @@ Extension-I firewall lemma). `f_θ ≡ 0` ⇒ **bit-identical** to today.
   bit-identical (the regression gate). This is where correctness is won or lost — invariants §3 apply.
 - **P2 — train offline** (REINFORCE + the sibling-LOO/RLOO baseline) on the logged trajectories. Offline,
   so the reward computation and net training never touch the sampler's hot loop or its correctness.
+  - **P2 core landed (2026-07-02, `ts/nn-train.ts`, `nn-train.test.ts`):** the offline REINFORCE trainer for
+    the LINEAR residual `f_θ = w·features`. `π_θ = softmax(baseLogits + f_θ)` (baseLogits = the logged
+    `logWs`; `w=0` ⇒ base policy exactly). `policyGradient` = the exact softmax score-function
+    `A·(features_chosen − E_π[features])` (finite-difference-gated to 1e-4), `standardizeAdvantages`
+    (per-batch mean-0/var-1), `trainReinforce` (full-batch ascent + optional L2), + the reward join
+    (`examplesFromRows`, `perMoveRewards` = move-iter → first sample-at-or-after's windowed-MSD reward).
+    Gates: FD gradient, base-policy-at-w0, LEARNS a planted signal (predictive weight ↑, reward ↑), L2
+    shrinkage. **Still to do (named):** the file-reading harness (real `traj.jsonl` + `--samples` → `weights.json`);
+    the sibling-LOO/RLOO baseline (decision (10) — needs per-candidate outcome eval, over the batch-mean floor);
+    the MLP `f_θ` (drop-in, same score-function via backprop); discounted reward-to-go credit.
 - **P3 — deploy** (the Rust/WASM net forward-pass as the residual; measure ESS/second + the oracle check:
   high reward must correlate with real mixing gains).
 
