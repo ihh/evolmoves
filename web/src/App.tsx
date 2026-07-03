@@ -229,19 +229,22 @@ export function App() {
 
     // Base models (no plugin owns the factor) still have sampleable parameters — expose them too. The
     // base TKF92 indel model: a master --sample-indel toggle, and, once on, per-parameter move toggles.
-    const baseGroups: { name: string; displayName: string; controls: SampleControl[] }[] = [];
+    const baseGroups: { name: string; displayName: string; controls: SampleControl[]; warning?: string }[] = [];
     if (indelFactor === '') {
         const q = (key: string, label: string): SampleControl => ({ key, label, title: SPEC_BY_KEY.get(key)?.help, on: '1', off: '0' });
+        const indelOn = isSampled('sampleIndel');
+        const anySub = ['weightIndelKappa', 'weightIndelRate', 'weightIndelR'].some((k) => isSampled(k));
         baseGroups.push({
             name: 'base-indel',
             displayName: 'TKF92 (indel)',
             controls: [
                 { key: 'sampleIndel', label: 'Sample the indel parameters', title: 'Co-sample the TKF92 indel rates (otherwise held fixed).', on: true, off: undefined },
-                ...(isSampled('sampleIndel') ? [q('weightIndelKappa', 'indel ratio κ = λ/μ'), q('weightIndelRate', 'overall indel rate'), q('weightIndelR', 'fragment length r')] : []),
+                ...(indelOn ? [q('weightIndelKappa', 'indel ratio κ = λ/μ'), q('weightIndelRate', 'overall indel rate'), q('weightIndelR', 'fragment length r')] : []),
             ],
+            warning: indelOn && !anySub ? 'No parameters checked — nothing will be sampled (the indel model stays fixed). Check at least one.' : undefined,
         });
     }
-    const paramGroups = [
+    const paramGroups: { name: string; displayName: string; controls: SampleControl[]; warning?: string }[] = [
         ...baseGroups,
         ...descriptorsWithControls.map((d) => ({ name: d.name, displayName: d.displayName, controls: sampleControls(d) })),
     ];
@@ -469,6 +472,7 @@ export function App() {
                                                 <span>{c.label}</span>
                                             </label>
                                         ))}
+                                        {g.warning && <p className="param-warning">⚠ {g.warning}</p>}
                                     </div>
                                 ))}
                             </div>
