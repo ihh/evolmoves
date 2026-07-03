@@ -106,19 +106,25 @@ export function buildManifestOptions(config: BuilderConfig, plugins: PluginDescr
     const specByKey = new Map(optionSpecsFor('mcmc').map((s) => [s.key, s]));
 
     // Turn on each selected plugin's selecting flag + imply Mode-2 where required.  A BOOLEAN
-    // flagKey (`--gtr`, `--time-tree`) is a plain toggle; a VALUE flagKey (`--gamma <K>`,
-    // `--branch-omega <clades>`, `--trait-ctmc <states>`) carries the plugin's primary input, so the
-    // user must supply it via `optionValues` — selecting the plugin without it is a config error.
+    // flagKey (`--gtr`, `--time-tree`) is a plain toggle.  A value flagKey splits by whether its
+    // argument is REQUIRED (`--branch-omega <clades>`, `--trait-ctmc <states>`) — the plugin's
+    // primary input, which the user MUST supply via `optionValues` — or OPTIONAL (`--sample-mixfrag
+    // [file]`, "no argument ⇒ built-in defaults"), which is valid on its own (flag → `true`).
     for (const name of config.activePlugins) {
         const p = pluginByName(plugins, name);
         const spec = specByKey.get(p.flagKey);
+        const optionalArg = !!spec?.cliFlag && spec.cliFlag.includes('[');   // `[file]` vs `<taxa>`
         if (spec && spec.kind === 'boolean') {
             raw[p.flagKey] = true;
         } else if (config.optionValues?.[p.flagKey] === undefined) {
-            throw new Error(
-                `manifest-builder: plugin '${name}' is selected via the value-flag '${spec?.cliFlag ?? p.flagKey}'; ` +
-                `supply a value for option '${p.flagKey}'.`,
-            );
+            if (optionalArg) {
+                raw[p.flagKey] = true;   // an optional-argument flag stands alone (defaults apply)
+            } else {
+                throw new Error(
+                    `manifest-builder: plugin '${name}' is selected via the value-flag '${spec?.cliFlag ?? p.flagKey}'; ` +
+                    `supply a value for option '${p.flagKey}'.`,
+                );
+            }
         }
         if (p.impliesTimeTree) raw.timeTree = true;
     }
