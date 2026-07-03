@@ -319,17 +319,14 @@ code {
    staggers a gust across the tree; the critter rides inside the limb group. */
 .evolmoves-logo { display: block; width: 100%; }
 .evolmoves-logo svg { display: block; width: 100%; height: auto; overflow: visible; }
-/* Two random limbs sway like a branch caught by a gust: a DAMPED harmonic oscillation — released from
-   ±--em-amp, it swings through equilibrium several times with each swing about half the last, settling
-   to rest. Every half-swing uses easeInOutSine (cubic-bezier(0.37,0,0.63,1)) so the velocity is truly
-   sinusoidal — slow at the turning points, fast through the middle — like a real pendulum. Desynced
-   per-limb by amplitude (incl. sign) and the --em-bdelay stagger. */
+/* A branch nudged by a gust: ONE slow ~half-swing — released from ±--em-amp, it swings through
+   equilibrium, overshoots slightly the other way, and settles to rest (roughly half a cycle, no ringing).
+   easeInOutSine (cubic-bezier(0.37,0,0.63,1)) on each half gives a truly sinusoidal velocity — slow at
+   the turning points, fast through the middle. Desynced per-limb by amplitude (incl. sign) + stagger. */
 .em-breeze { animation: em-breeze 1700ms var(--em-bdelay, 0ms) both; }
 @keyframes em-breeze {
-    0%   { transform: rotate(var(--em-amp, 4deg));                 animation-timing-function: cubic-bezier(0.37, 0, 0.63, 1); }
-    25%  { transform: rotate(calc(-0.5  * var(--em-amp, 4deg)));   animation-timing-function: cubic-bezier(0.37, 0, 0.63, 1); }
-    50%  { transform: rotate(calc(0.26  * var(--em-amp, 4deg)));   animation-timing-function: cubic-bezier(0.37, 0, 0.63, 1); }
-    75%  { transform: rotate(calc(-0.13 * var(--em-amp, 4deg)));   animation-timing-function: cubic-bezier(0.37, 0, 0.63, 1); }
+    0%   { transform: rotate(var(--em-amp, 4deg));                animation-timing-function: cubic-bezier(0.37, 0, 0.63, 1); }
+    55%  { transform: rotate(calc(-0.25 * var(--em-amp, 4deg)));  animation-timing-function: cubic-bezier(0.37, 0, 0.63, 1); }
     100% { transform: rotate(0deg); }
 }
 /* The moon rises a touch on load, behind the branches. */
