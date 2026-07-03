@@ -60,9 +60,9 @@ See `doc/plugin-author-guide.md` for the one-page reference.  Briefly:
 - **G** Topology-validity hook (`LogTargetTerm.isValidHistory?`).
 
 ### Plugin registry (PluginDescriptor) — tree-prior increment SHIPPED (2026-07-01)
-- `ts/plugin-registry.ts` `PluginDescriptor` (aligned with `doc/plans/evolbrews-dashboard.md`
-  §"Plugin discovery" — the SAME descriptors will drive the future EvolBrews UI): CLI-integration
-  fields (`flagKey`/`cliFlag`/`exclusiveGroup`/`impliesTimeTree`) + optional EvolBrews/export
+- `ts/plugin-registry.ts` `PluginDescriptor` (aligned with `doc/plans/evolbrew-dashboard.md`
+  §"Plugin discovery" — the SAME descriptors will drive the future EvolBrew UI): CLI-integration
+  fields (`flagKey`/`cliFlag`/`exclusiveGroup`/`impliesTimeTree`) + optional EvolBrew/export
   fields (`parameters` with STATISTICAL types, `outputs` with the CLOSED `OutputType` enum:
   `timed-tree`/`alignment` + the systematic {site,node}×{label,quantity} grid
   `site-label`/`site-quantity`/`node-label`/`node-quantity` + `trajectory`(per-time)/
@@ -83,9 +83,9 @@ See `doc/plugin-author-guide.md` for the one-page reference.  Briefly:
   every sibling. **NEXT:** options-in-descriptor (generate options-spec from the registry) + remove
   the now-redundant per-plugin comment stubs (task #36).
 
-### EvolBrews 0B (browser-WASM path) — SHIPPED (2026-07-02, Node byte-identical)
+### EvolBrew 0B (browser-WASM path) — SHIPPED (2026-07-02, Node byte-identical)
 - **The in-browser entry point + host-agnostic WASM loader** (EvolMoves.org groundwork; plan
-  `doc/plans/evolbrews-execution-plan.md` Phase 0B). `ts/browser.ts` = a curated node-builtin-FREE
+  `doc/plans/evolbrew-execution-plan.md` Phase 0B). `ts/browser.ts` = a curated node-builtin-FREE
   kernel entry (its 100+-file import closure has ZERO eager node builtins — excludes `trait-ctmc.ts`
   (self-registers→fs), mcmc-runner/replica/io/cli/fsa-pipeline). `ts/wasm/wasm-loader.ts`:
   `isBrowser()` (window||importScripts probe), `getWasmModuleSync()` (Node lazy `createRequire`;
@@ -98,7 +98,7 @@ See `doc/plugin-author-guide.md` for the one-page reference.  Briefly:
 - **Node byte-identical** (the migration is transparent on Node): the wasm-parity suite + `mcmc.test.ts`
   (the canonical WASM-drift catcher) + smide all green. **Deferred (named):** mathjs slim + the
   mcmc-runner node-builtin split (for the in-browser RUNNER, not just the kernel); the Vite React app +
-  size-limit (EvolBrews 0A/0C).
+  size-limit (EvolBrew 0A/0C).
 
 ### S0 codon site-ω selection mixture (FUBAR-style) — SHIPPED (2026-07-01, spec-first)
 - **The first substitution-axis fan-out plugin** (per-site positive-selection detection; the

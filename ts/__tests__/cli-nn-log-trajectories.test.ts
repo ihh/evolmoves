@@ -1,5 +1,5 @@
 /**
- * End-to-end CLI wiring for the EvolBrews 0D neural-proposal groundwork:
+ * End-to-end CLI wiring for the EvolBrew 0D neural-proposal groundwork:
  * `--nn-log-trajectories <file.jsonl>`.
  *
  * The LIBRARY-level logging (runMCMC + makeTrajectoryLogger + replay round-trip) is

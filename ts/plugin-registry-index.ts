@@ -1,5 +1,5 @@
 /**
- * Plugin-registry INDEX — the single `allPlugins()` aggregator that EvolBrews reads (via the
+ * Plugin-registry INDEX — the single `allPlugins()` aggregator that EvolBrew reads (via the
  * emitted `registry.json`, see `scripts/emit-registry.ts`).  It unions the three descriptor
  * sources into one flat, panel-ready list:
  *
@@ -9,13 +9,13 @@
  *                                 members (GTR, CAT, MixDom, Goldman-Yang, RASER, MixFrag, …).
  *   3. `compositionalDescriptors` — the NON-exclusive, freely-composable terms (+Γ, +I, indel
  *                                 rates, trait CTMC, clocks, calibration, monophyly, exp-bl):
- *                                 `compositional: true`, so EvolBrews renders them as checkboxes.
+ *                                 `compositional: true`, so EvolBrew renders them as checkboxes.
  *
  * This module is PLATFORM-AGNOSTIC and browser-safe (it imports only the descriptor arrays +
  * the pure `plugin-registry` types — no `fs`, no term factories).  Adding a plugin's UI/export
  * metadata is a descriptor entry here or in one of the two registries, never per-panel UI code.
  *
- * See `doc/plans/evolbrews-execution-plan.md` §0C.
+ * See `doc/plans/evolbrew-execution-plan.md` §0C.
  */
 import { PluginDescriptor, OutputType, REGISTRY_SCHEMA_VERSION } from './plugin-registry';
 import { treePriorRegistry } from './timetree/tree-prior-registry';
@@ -43,7 +43,7 @@ export const defaultCoalescentDescriptor: PluginDescriptor = {
 };
 
 /**
- * The freely-composable (non-exclusive) plugins — each renders as a CHECKBOX in EvolBrews and
+ * The freely-composable (non-exclusive) plugins — each renders as a CHECKBOX in EvolBrew and
  * composes with any factor / tree-prior choice.  These are the plugins execution-plan §0C step 4
  * flagged as "missing a descriptor" (the CLI wired them but no panel metadata existed).
  */
@@ -222,7 +222,7 @@ export const BASE_MODELS = {
     },
     indel: {
         label: 'TKF92 indels',
-        doc: `The **TKF92** long-indel model — insertions/deletions of geometric-length fragments (the GGI approximation EvolBrews samples). Its rates λ, μ, r are *held fixed* by default; add the **indel-rates** option to co-sample them (they then appear as a posterior output). ${cite('Thorne, Kishino & Felsenstein (1992)', '1556741')}.`,
+        doc: `The **TKF92** long-indel model — insertions/deletions of geometric-length fragments (the GGI approximation EvolBrew samples). Its rates λ, μ, r are *held fixed* by default; add the **indel-rates** option to co-sample them (they then appear as a posterior output). ${cite('Thorne, Kishino & Felsenstein (1992)', '1556741')}.`,
     },
 };
 
@@ -266,7 +266,7 @@ const PLUGIN_OUTPUT_DOCS: Record<string, Partial<Record<OutputType, string>>> = 
 };
 
 /**
- * The flat, panel-ready plugin list EvolBrews consumes, each enriched with a display `priority`
+ * The flat, panel-ready plugin list EvolBrew consumes, each enriched with a display `priority`
  * (roadmap-ish importance), a `doc` (self-documenting Markdown + citation), and per-output meanings
  * (`outputDocs`).  Order = tree priors (incl. the default coalescent) → likelihood factors →
  * compositional terms.

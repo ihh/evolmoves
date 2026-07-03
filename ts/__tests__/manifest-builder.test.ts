@@ -1,9 +1,9 @@
 /**
- * manifest-builder.test.ts — the EvolBrews v1 UI→kernel contract.
+ * manifest-builder.test.ts — the EvolBrew v1 UI→kernel contract.
  *
  * Unit guards on the pure builder, PLUS the load-bearing acceptance test: a builder-emitted
  * `manifest.json` runs unchanged via `evolmoves launch` and produces a coherent chain (execution-plan
- * Phase 1: "EvolBrews-emitted manifest → evolmoves launch → coherent chain").
+ * Phase 1: "EvolBrew-emitted manifest → evolmoves launch → coherent chain").
  */
 import * as fs from 'fs';
 import * as os from 'os';
@@ -13,7 +13,7 @@ import {
     buildRunManifest,
     buildManifestOptions,
     validateSelection,
-} from '../evolbrews/manifest-builder';
+} from '../evolbrew/manifest-builder';
 import { allPlugins } from '../plugin-registry-index';
 
 const PLUGINS = allPlugins();
@@ -24,7 +24,7 @@ const MODEL_FILE = path.join(TEST_DATA, 'lg.json');
 const CLI = path.resolve(__dirname, '..', 'cli', 'evolmoves.ts');
 
 function tmpFile(ext: string): string {
-    return path.join(os.tmpdir(), `evolbrews-mb-${Date.now()}-${Math.random().toString(36).slice(2)}${ext}`);
+    return path.join(os.tmpdir(), `evolbrew-mb-${Date.now()}-${Math.random().toString(36).slice(2)}${ext}`);
 }
 
 describe('manifest-builder — pure logic', () => {

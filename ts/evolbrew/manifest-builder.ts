@@ -1,5 +1,5 @@
 /**
- * EvolBrews manifest-builder — the browser-safe, pure core of the v1 config builder.
+ * EvolBrew manifest-builder — the browser-safe, pure core of the v1 config builder.
  *
  * It maps a set of plugin SELECTIONS + option VALUES (what the dashboard form collects) to a
  * `RunManifest` object byte-compatible with the one `evolmoves mcmc --manifest` writes, so the

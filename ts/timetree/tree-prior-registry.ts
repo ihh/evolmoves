@@ -24,7 +24,7 @@ export interface TreePriorDescriptor extends PluginDescriptor {
 }
 
 // Undefined-safe coercion: a missing opt falls through to the TERM's own default (so a
-// descriptor is buildable from partial opts — EvolBrews / tests — not just the CLI where
+// descriptor is buildable from partial opts — EvolBrew / tests — not just the CLI where
 // options-spec always supplies defaults).  With a real value the behaviour is parseFloat/parseInt.
 const num = (v: any): number | undefined => (v === undefined || v === null || v === '') ? undefined : parseFloat(v);
 const int = (v: any): number | undefined => (v === undefined || v === null || v === '') ? undefined : parseInt(v, 10);

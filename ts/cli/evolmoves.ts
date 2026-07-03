@@ -664,7 +664,7 @@ async function executeMcmcRun(opts: any): Promise<void> {
         const outputPath = cfg.output;
         const tracePath = cfg.trace;
         const samplesPath = cfg.samples;
-        // EvolBrews 0D (neural-proposal groundwork): --nn-log-trajectories writes each
+        // EvolBrew 0D (neural-proposal groundwork): --nn-log-trajectories writes each
         // regraft move's forward attachment-selection trajectory to versioned JSONL (the
         // logger fills it from already-computed logits — a pure sink, chain unchanged).
         const nnLogPath = cfg.nnLogTrajectories;
@@ -695,7 +695,7 @@ async function executeMcmcRun(opts: any): Promise<void> {
         const autoBurn = (cfg.autoBurnIn || autoMode) && !useAsdsf;
         const strictInput = cfg.strictInput;
 
-        // EvolBrews 0D: --nn-log-trajectories is single-chain only — the replica /
+        // EvolBrew 0D: --nn-log-trajectories is single-chain only — the replica /
         // multi-family / multi-chain-ASDSF paths build their own configs (or interleave
         // rungs/chains), so a shared `onProposal` sink would either be ignored (silent
         // no-output) or mix trajectories across chains.  Refuse loudly; --target-ess is a
@@ -1961,7 +1961,7 @@ async function executeMcmcRun(opts: any): Promise<void> {
             }
         }
 
-        // EvolBrews 0D: open the trajectory logger (single-chain only — guarded above).
+        // EvolBrew 0D: open the trajectory logger (single-chain only — guarded above).
         // A pure JSONL sink filled from the reattach move's already-computed logits; the
         // config wires its `onProposal` + `logTrajectory` below and closes it at teardown.
         const nnTrajLogger: TrajectoryLogger | undefined =
@@ -1981,7 +1981,7 @@ async function executeMcmcRun(opts: any): Promise<void> {
             pendantRate: cfg.pendantRate,
             reattachAttach: cfg.reattachAttach,
             reattachAttachBeta: cfg.reattachAttachBeta,
-            // EvolBrews 0D: capture the reattach attachment-selection trajectory into
+            // EvolBrew 0D: capture the reattach attachment-selection trajectory into
             // MoveOutcome.reattachTrace and stream it to JSONL via onProposal.  Only the
             // likelihood-weighted policy fills the trace; off ⇒ both undefined ⇒ bit-identical.
             logTrajectory: nnTrajLogger ? true : undefined,
@@ -2270,7 +2270,7 @@ async function executeMcmcRun(opts: any): Promise<void> {
         // Per-site RASER report (\secref{raserpersite}): the per-site ν̄ / P(ν>0) empirical-Bayes
         // site posterior (weight-based, deterministic) + the shift-branch report, from the FINAL
         // state.  Trace-averaged rendering through the shared OutputType→renderer plumbing is the
-        // EvolBrews follow-on (codon-site-ω is in the same state — neither yet writes from the trace).
+        // EvolBrew follow-on (codon-site-ω is in the same state — neither yet writes from the trace).
         if (opts.sampleRaserPersite && result.finalExtra.has(SITE_NU_CLASS_SLOT)) {
             const rpNuGrid = opts.raserPersiteNuGrid ? String(opts.raserPersiteNuGrid).split(',').map((x: string) => parseFloat(x.trim())) : undefined;
             const rpCfg = buildRaserPerSiteConfig(params, {
@@ -2461,7 +2461,7 @@ async function executeMcmcRun(opts: any): Promise<void> {
             }
         }
 
-        // EvolBrews 0D: flush + close the trajectory JSONL (no-op when the flag is off).
+        // EvolBrew 0D: flush + close the trajectory JSONL (no-op when the flag is off).
         if (nnTrajLogger) {
             nnTrajLogger.close();
             if (!quiet) process.stderr.write(`Wrote ${nnTrajLogger.count()} attachment-selection trajectory rows to ${nnLogPath}\n`);

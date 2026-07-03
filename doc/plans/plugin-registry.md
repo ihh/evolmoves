@@ -2,10 +2,10 @@
 
 **Status:** plan, 2026-07-01. **Goal:** make adding a plugin = *one descriptor file, zero
 shared-file edits*, so the parallel substitution-axis fan-out is conflict-free — and land the
-EvolBrews plugin-discovery layer as a side effect.
+EvolBrew plugin-discovery layer as a side effect.
 
-**Alignment:** this IS the `PluginDescriptor` sketched in `doc/plans/evolbrews-dashboard.md`
-(§"Plugin discovery"). The same descriptors that drive the CLI here will drive EvolBrews's
+**Alignment:** this IS the `PluginDescriptor` sketched in `doc/plans/evolbrew-dashboard.md`
+(§"Plugin discovery"). The same descriptors that drive the CLI here will drive EvolBrew's
 BEAUti-style UI with no per-plugin dashboard code. So the registry is not a throwaway CLI
 mechanism — it's the discovery foundation. We add the CLI-integration fields now and leave the
 richer UI-parameter fields optional (filled per plugin over time).
@@ -27,7 +27,7 @@ Two shared files collide when N plugins are added in parallel:
 // ts/plugin-registry.ts
 export interface PluginDescriptor {
   name: string;                 // 'bdsky-tree-prior' — stable id
-  displayName: string;          // 'Birth-death skyline' (EvolBrews)
+  displayName: string;          // 'Birth-death skyline' (EvolBrew)
   category: PluginCategory;     // 'tree-prior' | 'substitution' | 'indel' | 'clock' | 'phylogeography'
   description: string;          // user-facing one-liner
   // --- CLI integration ---
@@ -36,7 +36,7 @@ export interface PluginDescriptor {
   exclusiveGroup?: string;      // 'tree-prior' | 'substitution-factor' — at most one active per group
   impliesTimeTree?: boolean;    // tree priors that need Mode 2
   build: (opts: any) => Promise<BuiltPlugin> | BuiltPlugin;   // lazy: does the dynamic import
-  // --- EvolBrews UI + export (optional; filled lazily per plugin) ---
+  // --- EvolBrew UI + export (optional; filled lazily per plugin) ---
   parameters?: ParameterDescriptor[];   // sampled scalars, with STATISTICAL types (trace/priors panel)
   outputs?: OutputType[];               // inference ARTIFACTS, with FORMAT/modality types (viz + export)
   operators?: { name: string; defaultWeight: number }[];
@@ -72,7 +72,7 @@ priors/posteriors panel (statistical types).  `outputs` drives visualisation + e
 enum of artifact/format types, e.g. BDSKY/BDSIR → `['timed-tree','trajectory']`, TKF-DP →
 `['coupling-matrix','alignment','timed-tree']`, MASCO → `['timed-tree','geographic-trait']`, a
 codon site-ω plugin → `['site-partition','scalar-posterior']`).  Both are OPTIONAL in v1 (the CLI
-ignores them; the trace exporter + EvolBrews consume them).  The `trajectory` output is the
+ignores them; the trace exporter + EvolBrew consume them).  The `trajectory` output is the
 deliverable of the phylodynamics push (R_e(t), N_e(t), prevalence) — worth a real export contract
 regardless of the dashboard.
 
@@ -112,8 +112,8 @@ the CLI currently consumes them (`genealogyPrior = …` vs `pushTerm(...)` + fac
 
 ## Non-goals (v1)
 
-- No dynamic/user-loaded plugins (compiled-in only; EvolBrews post-v1 concern).
-- The rich EvolBrews `parameters` UI fields are optional and filled lazily; only the CLI fields
+- No dynamic/user-loaded plugins (compiled-in only; EvolBrew post-v1 concern).
+- The rich EvolBrew `parameters` UI fields are optional and filled lazily; only the CLI fields
   are required now.
 - Not touching the indel-factor / clock selection beyond registering them for exclusivity.
 

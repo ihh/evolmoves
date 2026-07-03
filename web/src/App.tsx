@@ -1,5 +1,5 @@
 /**
- * EvolBrews v1 — the BEAUti-faithful static config builder.
+ * EvolBrew v1 — the BEAUti-faithful static config builder.
  *
  * Renders every panel from `registry.json` + the MCMC option specs (no per-plugin UI code), collects
  * the user's model choices, and emits a `manifest.json` that runs unchanged via `evolmoves launch`
@@ -14,7 +14,7 @@ import {
     buildRunManifest,
     MCMC_OPTION_SPECS,
     BuilderConfig,
-} from '../../ts/evolbrews/manifest-builder';
+} from '../../ts/evolbrew/manifest-builder';
 import type { OptionSpec } from '../../ts/options-spec';
 
 const SPEC_BY_KEY = new Map<string, OptionSpec>(MCMC_OPTION_SPECS.map((s) => [s.key, s]));
@@ -129,7 +129,7 @@ export function App() {
         <div className="app">
             <header className="site-header">
                 <div className="titles">
-                <h1>EvolBrews</h1>
+                <h1>EvolBrew</h1>
                 <p className="sub">
                     Concoct a phylogenetic analysis, then run it with <code>evolmoves launch manifest.json</code>.
                     <span className="meta"> registry v{registry.schemaVersion} · evolmoves {registry.evolmovesVersion}

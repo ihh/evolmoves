@@ -1,7 +1,7 @@
-# EvolBrews / EvolMoves.org — parallel-agent kickoff handoff
+# EvolBrew / EvolMoves.org — parallel-agent kickoff handoff
 
 **Purpose:** a start-here handoff for an agent (in a separate checkout / branch) picking up the
-**EvolBrews** frontend workstream while the kernel-side agent continues on `main`. Prepared 2026-07-02.
+**EvolBrew** frontend workstream while the kernel-side agent continues on `main`. Prepared 2026-07-02.
 
 ---
 
@@ -10,16 +10,16 @@
 - `origin/main` is clean and green (fast suite ~1861 tests / 211 suites) at the dynfield split-merge
   landing. The **kernel is a stable contract** for you — the kernel-side agent maintains it + the
   planning docs and will not break the seams below out from under you.
-- **Work on a branch** (e.g. `evolbrews`), not `main`. Kernel changes and the frontend rarely touch the
+- **Work on a branch** (e.g. `evolbrew`), not `main`. Kernel changes and the frontend rarely touch the
   same files, but a branch keeps our two lines collision-free on push. Rebase onto `main` periodically.
-- EvolBrews is **file-disjoint** from ongoing kernel work (frontend + a `registry.json` export script vs.
+- EvolBrew is **file-disjoint** from ongoing kernel work (frontend + a `registry.json` export script vs.
   `ts/cluster/…` / MCMC internals).
 
 ## 1. Read these first (authoritative, in order)
 
-1. `doc/plans/evolbrews-execution-plan.md` — the *how* + order: Phase-0 infra tracks (0A–0D) → product
+1. `doc/plans/evolbrew-execution-plan.md` — the *how* + order: Phase-0 infra tracks (0A–0D) → product
    tiers v1–v4. **This is the spine.**
-2. `doc/plans/evolbrews-dashboard.md` — the *design* (EvolMoves.org, panels, viz, the v4 thin-cloud).
+2. `doc/plans/evolbrew-dashboard.md` — the *design* (EvolMoves.org, panels, viz, the v4 thin-cloud).
 3. `doc/plans/web-readiness.md` — the **code-level blocker analysis + the adapter architecture (§3) +
    the risk register (§6)**. Note its `[ECLIPSED → …]` markers: §2-B (WASM web loader), §2-E (browser
    entry), and §8 (the `OptionSpec` registry) have SHIPPED; §2-C (Web-Worker harness) and §2-D
@@ -36,7 +36,7 @@
   per CLI option (`cliFlag`/`kind`/`default`/`choices`/`group`/`help`); it drives the CLI and the manifest
   today. Your config form is a **projection of this**, not a third hand-wired copy (web-readiness §8).
 - **`ts/plugin-registry.ts` `PluginDescriptor` + the two exclusive-group registries** (tree-prior,
-  substitution/indel factor) — partial: they drive the CLI but lack the EvolBrews export (see 0C).
+  substitution/indel factor) — partial: they drive the CLI but lack the EvolBrew export (see 0C).
 
 ## 3. Build 0C FIRST — the load-bearing prereq
 
@@ -100,7 +100,7 @@ runner + Web Worker.
 
 ## 6. First-tasks checklist
 
-- [x] Branch `evolbrews` off `main`.
+- [x] Branch `evolbrew` off `main`.
 - [x] 0C: `allPlugins()` + `scripts/emit-registry.ts` → `registry.json` (+ snapshot test). **SHIPPED** — see §6bis.
 - [x] Scaffold the React + TypeScript app (Vite) importing `registry.json`. **SHIPPED** — `web/` (see §6ter).
 - [x] v1: render the BEAUti-equivalent panels from descriptor metadata; emit `manifest.json`; validate
@@ -114,7 +114,7 @@ runner + Web Worker.
 - [ ] Defer v2 (in-browser launcher + Web Worker), v3 (checkpoint-edit-resume), v4 (thin-cloud) per the
       execution plan.
 
-## 6bis. 0C — what shipped (2026-07-02, on branch `evolbrews`)
+## 6bis. 0C — what shipped (2026-07-02, on branch `evolbrew`)
 
 The load-bearing registry export is done and green (`ts/__tests__/registry.test.ts`, 9 assertions + snapshot):
 
@@ -135,11 +135,11 @@ The load-bearing registry export is done and green (`ts/__tests__/registry.test.
   and `specType` where a codec exists (tree priors bdsky/bdsir/fbd/phydyn/growth/bdmm/masco have NO codec —
   Mode-2 single-chain, reconstructed from CLI flags — so `specType` is correctly absent there).
 
-## 6ter. v1 config-builder — what shipped (2026-07-02, on branch `evolbrews`)
+## 6ter. v1 config-builder — what shipped (2026-07-02, on branch `evolbrew`)
 
 The §4 contract realised: `registry.json` in → `manifest.json` out, runnable via `evolmoves launch`.
 
-- **`ts/evolbrews/manifest-builder.ts`** — the browser-safe, kernel-DECOUPLED core: maps plugin
+- **`ts/evolbrew/manifest-builder.ts`** — the browser-safe, kernel-DECOUPLED core: maps plugin
   selections + option values → a `RunManifest` byte-compatible with `mcmc --manifest`. Takes the plugin
   list as DATA (the frontend passes `registry.json`'s `plugins`), so its only runtime import is the pure
   `options-spec` (reuses `parseOptions` ⇒ the form coerces exactly as the CLI). Handles boolean-flag vs
@@ -175,7 +175,7 @@ cyberpunk, "Matrix" / terminal-glow aesthetics. Concretely, as realised in `web/
 - **One restrained accent** — Apple blue `#0071e3` — used sparingly (focus rings, the pill primary
   button). Output-type tags are a soft green pill. Near-black text `#1d1d1f`, secondary grays.
 - **No cheesy/literal logo.** The DNA emoji has been removed. Ian will supply a logo he likes; until
-  then the wordmark "EvolBrews" stands alone. Do NOT reintroduce a placeholder emoji/mascot.
+  then the wordmark "EvolBrew" stands alone. Do NOT reintroduce a placeholder emoji/mascot.
 
 Any new panels/renderers (v2 live dashboard, v3 results) MUST inherit this system — reuse the CSS
 variables + card/panel classes, keep it calm and legible. When in doubt: fewer borders, more space,
