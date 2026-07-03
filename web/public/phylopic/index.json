@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-07-03T00:22:34.295Z",
+  "generatedAt": "2026-07-03T00:39:05.616Z",
   "phylopicBuild": 542,
   "source": "PhyloPic",
   "sourceUrl": "https://www.phylopic.org/",
@@ -7,109 +7,100 @@
   "note": "Silhouettes filtered to CC0 / Public Domain (no per-image attribution required).",
   "pool": [
     {
-      "uuid": "81212c7b-fa96-49f9-8272-4c963c900717",
-      "file": "phylopic/81212c7b-fa96-49f9-8272-4c963c900717.svg",
-      "taxon": "Danio rerio",
-      "contributor": "ACT",
-      "license": "https://creativecommons.org/publicdomain/zero/1.0/",
-      "imageUrl": "https://www.phylopic.org/images/81212c7b-fa96-49f9-8272-4c963c900717"
-    },
-    {
-      "uuid": "4f64d970-cfe2-4704-adda-255106f74de6",
-      "file": "phylopic/4f64d970-cfe2-4704-adda-255106f74de6.svg",
-      "taxon": "Bolitophila saundersi",
-      "contributor": "Sasha Bliznina",
-      "license": "https://creativecommons.org/publicdomain/zero/1.0/",
-      "imageUrl": "https://www.phylopic.org/images/4f64d970-cfe2-4704-adda-255106f74de6"
-    },
-    {
-      "uuid": "ea0fa24d-fe7e-499b-8f0f-bebc85ca10d0",
-      "file": "phylopic/ea0fa24d-fe7e-499b-8f0f-bebc85ca10d0.svg",
-      "taxon": "Danio rerio",
+      "uuid": "16bf1400-b7a0-4a1c-a64d-0a9eed116080",
+      "file": "phylopic/16bf1400-b7a0-4a1c-a64d-0a9eed116080.svg",
+      "taxon": "Branta canadensis",
       "contributor": "Caleb M. Gordon",
       "license": "https://creativecommons.org/publicdomain/zero/1.0/",
-      "imageUrl": "https://www.phylopic.org/images/ea0fa24d-fe7e-499b-8f0f-bebc85ca10d0"
+      "imageUrl": "https://www.phylopic.org/images/16bf1400-b7a0-4a1c-a64d-0a9eed116080"
     },
     {
-      "uuid": "844a0242-b19d-4680-a532-2d9e4fdb448e",
-      "file": "phylopic/844a0242-b19d-4680-a532-2d9e4fdb448e.svg",
-      "taxon": "Pachydactylus formosus",
+      "uuid": "a986b2d2-edb1-407b-aeaf-d4b34f41582d",
+      "file": "phylopic/a986b2d2-edb1-407b-aeaf-d4b34f41582d.svg",
+      "taxon": "Butorides virescens",
+      "contributor": "Caleb M. Gordon",
+      "license": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "imageUrl": "https://www.phylopic.org/images/a986b2d2-edb1-407b-aeaf-d4b34f41582d"
+    },
+    {
+      "uuid": "3a7d3f1b-6b92-44f5-a2da-d33bf108e28d",
+      "file": "phylopic/3a7d3f1b-6b92-44f5-a2da-d33bf108e28d.svg",
+      "taxon": "Nactus cheverti",
       "contributor": "Jose Carlos Arenas-Monroy",
       "license": "https://creativecommons.org/publicdomain/zero/1.0/",
-      "imageUrl": "https://www.phylopic.org/images/844a0242-b19d-4680-a532-2d9e4fdb448e"
+      "imageUrl": "https://www.phylopic.org/images/3a7d3f1b-6b92-44f5-a2da-d33bf108e28d"
     },
     {
-      "uuid": "4a05e31f-8d57-4bce-a8d6-16e43d339bb2",
-      "file": "phylopic/4a05e31f-8d57-4bce-a8d6-16e43d339bb2.svg",
-      "taxon": "Mahajangasuchus insignis",
+      "uuid": "429d71d8-2940-449b-838b-a5b7f1733eba",
+      "file": "phylopic/429d71d8-2940-449b-838b-a5b7f1733eba.svg",
+      "taxon": "Stegosaurus stenops",
+      "contributor": "Olivia Binfield",
+      "license": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "imageUrl": "https://www.phylopic.org/images/429d71d8-2940-449b-838b-a5b7f1733eba"
+    },
+    {
+      "uuid": "414555e3-0c99-47f7-90b2-73e581c78f5e",
+      "file": "phylopic/414555e3-0c99-47f7-90b2-73e581c78f5e.svg",
+      "taxon": "Calappa calappa",
+      "contributor": "Caleb M. Gordon",
+      "license": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "imageUrl": "https://www.phylopic.org/images/414555e3-0c99-47f7-90b2-73e581c78f5e"
+    },
+    {
+      "uuid": "b00effa3-2fe5-4cd7-a357-2e200374f097",
+      "file": "phylopic/b00effa3-2fe5-4cd7-a357-2e200374f097.svg",
+      "taxon": "Heliconius erato",
+      "contributor": "Caleb M. Gordon",
+      "license": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "imageUrl": "https://www.phylopic.org/images/b00effa3-2fe5-4cd7-a357-2e200374f097"
+    },
+    {
+      "uuid": "ecc2f063-acdb-430d-9d51-1c1b4d143312",
+      "file": "phylopic/ecc2f063-acdb-430d-9d51-1c1b4d143312.svg",
+      "taxon": "Microzemiotes sonselaensis",
+      "contributor": "dingo",
+      "license": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "imageUrl": "https://www.phylopic.org/images/ecc2f063-acdb-430d-9d51-1c1b4d143312"
+    },
+    {
+      "uuid": "b358de1d-ce2a-4438-a07b-cf8be61dca48",
+      "file": "phylopic/b358de1d-ce2a-4438-a07b-cf8be61dca48.svg",
+      "taxon": "Cyprinus",
+      "contributor": "Caleb M. Gordon",
+      "license": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "imageUrl": "https://www.phylopic.org/images/b358de1d-ce2a-4438-a07b-cf8be61dca48"
+    },
+    {
+      "uuid": "f56f45b2-b8c0-4728-b3c4-bb6ba665e024",
+      "file": "phylopic/f56f45b2-b8c0-4728-b3c4-bb6ba665e024.svg",
+      "taxon": "Megalograptus",
+      "contributor": "Caleb M. Gordon",
+      "license": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "imageUrl": "https://www.phylopic.org/images/f56f45b2-b8c0-4728-b3c4-bb6ba665e024"
+    },
+    {
+      "uuid": "2db8d292-ec88-493f-bf74-8b4f07900f5d",
+      "file": "phylopic/2db8d292-ec88-493f-bf74-8b4f07900f5d.svg",
+      "taxon": "Cyprinus",
+      "contributor": "Caleb M. Gordon",
+      "license": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "imageUrl": "https://www.phylopic.org/images/2db8d292-ec88-493f-bf74-8b4f07900f5d"
+    },
+    {
+      "uuid": "bd01b3e2-5490-497c-9d84-5ba1958de950",
+      "file": "phylopic/bd01b3e2-5490-497c-9d84-5ba1958de950.svg",
+      "taxon": "Terrestrisuchus gracilis",
       "contributor": "LiterallyMiguel",
       "license": "https://creativecommons.org/publicdomain/zero/1.0/",
-      "imageUrl": "https://www.phylopic.org/images/4a05e31f-8d57-4bce-a8d6-16e43d339bb2"
+      "imageUrl": "https://www.phylopic.org/images/bd01b3e2-5490-497c-9d84-5ba1958de950"
     },
     {
-      "uuid": "c993da6e-7913-4f8e-bc95-cf9029435aaa",
-      "file": "phylopic/c993da6e-7913-4f8e-bc95-cf9029435aaa.svg",
-      "taxon": "Rhynchogale melleri",
-      "contributor": "T. Michael Keesey",
-      "license": "https://creativecommons.org/publicdomain/mark/1.0/",
-      "imageUrl": "https://www.phylopic.org/images/c993da6e-7913-4f8e-bc95-cf9029435aaa"
-    },
-    {
-      "uuid": "d529a97f-a912-4c74-ace8-d18f6eddf203",
-      "file": "phylopic/d529a97f-a912-4c74-ace8-d18f6eddf203.svg",
-      "taxon": "Tursiops truncatus",
-      "contributor": "Kai Caspar",
+      "uuid": "fb7e9439-dc97-46f8-980a-ded36433ec84",
+      "file": "phylopic/fb7e9439-dc97-46f8-980a-ded36433ec84.svg",
+      "taxon": "Mastigias papua",
+      "contributor": "Caleb M. Gordon",
       "license": "https://creativecommons.org/publicdomain/zero/1.0/",
-      "imageUrl": "https://www.phylopic.org/images/d529a97f-a912-4c74-ace8-d18f6eddf203"
-    },
-    {
-      "uuid": "13c0e1b9-e3b2-461d-ba61-1ff8b9daee39",
-      "file": "phylopic/13c0e1b9-e3b2-461d-ba61-1ff8b9daee39.svg",
-      "taxon": "Phoenicopterus chilensis",
-      "contributor": "Shreyas Arashanapalli",
-      "license": "https://creativecommons.org/publicdomain/zero/1.0/",
-      "imageUrl": "https://www.phylopic.org/images/13c0e1b9-e3b2-461d-ba61-1ff8b9daee39"
-    },
-    {
-      "uuid": "200c4776-6267-4c9d-a4d9-69873271886e",
-      "file": "phylopic/200c4776-6267-4c9d-a4d9-69873271886e.svg",
-      "taxon": "Cerrejonisuchus improcerus",
-      "contributor": "LiterallyMiguel",
-      "license": "https://creativecommons.org/publicdomain/zero/1.0/",
-      "imageUrl": "https://www.phylopic.org/images/200c4776-6267-4c9d-a4d9-69873271886e"
-    },
-    {
-      "uuid": "d2ce2167-b79b-464e-812e-c5c9c2c6acab",
-      "file": "phylopic/d2ce2167-b79b-464e-812e-c5c9c2c6acab.svg",
-      "taxon": "Tringa semipalmata",
-      "contributor": "Richard Rich",
-      "license": "https://creativecommons.org/publicdomain/zero/1.0/",
-      "imageUrl": "https://www.phylopic.org/images/d2ce2167-b79b-464e-812e-c5c9c2c6acab"
-    },
-    {
-      "uuid": "5dfa1dd4-8364-4d01-b94b-a388cb0441ef",
-      "file": "phylopic/5dfa1dd4-8364-4d01-b94b-a388cb0441ef.svg",
-      "taxon": "Erpornis zantholeuca",
-      "contributor": "Jiekun He",
-      "license": "https://creativecommons.org/publicdomain/zero/1.0/",
-      "imageUrl": "https://www.phylopic.org/images/5dfa1dd4-8364-4d01-b94b-a388cb0441ef"
-    },
-    {
-      "uuid": "75455328-8ada-4288-ac08-8593359eaa09",
-      "file": "phylopic/75455328-8ada-4288-ac08-8593359eaa09.svg",
-      "taxon": "Teyujagua paradoxa",
-      "contributor": "Ryan Santos Soledade",
-      "license": "https://creativecommons.org/publicdomain/zero/1.0/",
-      "imageUrl": "https://www.phylopic.org/images/75455328-8ada-4288-ac08-8593359eaa09"
+      "imageUrl": "https://www.phylopic.org/images/fb7e9439-dc97-46f8-980a-ded36433ec84"
     }
-  ],
-  "cauldron": {
-    "file": "phylopic/cauldron.svg",
-    "title": "Marmite (heraldic cauldron)",
-    "svgUrl": "https://upload.wikimedia.org/wikipedia/commons/6/67/Meuble_h%C3%A9raldique_Marmite.svg",
-    "source": "Wikimedia Commons",
-    "sourceUrl": "https://commons.wikimedia.org/wiki/File:Meuble_h%C3%A9raldique_Marmite.svg",
-    "license": "CC BY-SA 4.0",
-    "licenseUrl": "https://creativecommons.org/licenses/by-sa/4.0"
-  }
+  ]
 }

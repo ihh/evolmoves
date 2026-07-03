@@ -1,10 +1,14 @@
 /**
- * Logo assets — the "critters into the cauldron" header motif.  The pool of PhyloPic silhouettes +
- * the cauldron are synced by `npm run sync-phylopic` into `public/phylopic/` with an `index.json`
- * manifest carrying attribution.  The header shows THREE random pool entries per load, then the
- * cauldron.  Loading is best-effort: if the manifest is absent (never synced), the wordmark stands
- * alone.
+ * Logo assets — the "organisms falling into the potion" header motif.  A pool of PhyloPic
+ * silhouettes is synced by `npm run sync-phylopic` into `public/phylopic/` with an `index.json`
+ * manifest carrying attribution.  The header shows THREE random pool entries per load, falling into
+ * the potion pot (`public/pot.svg` — a separate public-domain asset, not synced, no credit needed).
+ * Loading is best-effort: if the manifest is absent (never synced), the wordmark stands alone.
  */
+
+/** The potion pot (public domain, OpenClipart via freesvg.org) — a static asset under public/. */
+export const POT_FILE = 'pot.svg';
+
 export interface PhylopicEntry {
     uuid: string;
     file: string;        // path under public/, e.g. "phylopic/<uuid>.svg"
@@ -14,22 +18,12 @@ export interface PhylopicEntry {
     imageUrl: string;
 }
 
-export interface CauldronCredit {
-    file: string;
-    title: string;
-    source: string;
-    sourceUrl: string;
-    license: string;
-    licenseUrl: string;
-}
-
 export interface LogoManifest {
     source: string;      // "PhyloPic"
     sourceUrl: string;
     creator: string;     // "T. Michael Keesey"
     note: string;
     pool: PhylopicEntry[];
-    cauldron: CauldronCredit;
 }
 
 /** Fetch the synced logo manifest, or null if it hasn't been generated yet. */

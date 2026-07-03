@@ -8,7 +8,7 @@
  */
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { loadRegistry, RegistryFile, PluginDescriptor } from './registry';
-import { loadLogo, pickRandom, LogoManifest, PhylopicEntry } from './logo';
+import { loadLogo, pickRandom, POT_FILE, LogoManifest, PhylopicEntry } from './logo';
 import { OptionField } from './components/OptionField';
 import {
     buildRunManifest,
@@ -116,34 +116,32 @@ export function App() {
 
     return (
         <div className="app">
-            <header>
-                <div className="brand">
-                    <h1>EvolPlans</h1>
-                    {logo && critters.length > 0 && (
-                        <div className="logo-row" aria-label="phylogenetic ingredients going into the cauldron">
-                            {critters.map((c) => (
-                                <img
-                                    key={c.uuid}
-                                    className="critter"
-                                    src={`${import.meta.env.BASE_URL}${c.file}`}
-                                    alt={c.taxon}
-                                    title={`${c.taxon} — silhouette via PhyloPic (${c.contributor}), public domain`}
-                                />
-                            ))}
-                            <img
-                                className="cauldron"
-                                src={`${import.meta.env.BASE_URL}${logo.cauldron.file}`}
-                                alt={logo.cauldron.title}
-                                title={`${logo.cauldron.title} — ${logo.cauldron.source}, ${logo.cauldron.license}`}
-                            />
-                        </div>
-                    )}
-                </div>
+            <header className="site-header">
+                <div className="titles">
+                <h1>EvolPlans</h1>
                 <p className="sub">
                     Build an EvolMoves analysis, then run it with <code>evolmoves rerun manifest.json</code>.
                     <span className="meta"> registry v{registry.schemaVersion} · evolmoves {registry.evolmovesVersion}
                         {registry.gitSha ? ` · ${registry.gitSha.slice(0, 7)}` : ''} · {registry.plugins.length} plugins</span>
                 </p>
+                </div>
+
+                {logo && critters.length > 0 && (
+                    <div className="logo" aria-label="organisms falling into the potion">
+                        <div className="critters">
+                            {critters.map((c, i) => (
+                                <img
+                                    key={c.uuid}
+                                    className={`critter critter-${i}`}
+                                    src={`${import.meta.env.BASE_URL}${c.file}`}
+                                    alt={c.taxon}
+                                    title={`${c.taxon} — silhouette via PhyloPic (${c.contributor}), public domain`}
+                                />
+                            ))}
+                        </div>
+                        <img className="pot" src={`${import.meta.env.BASE_URL}${POT_FILE}`} alt="potion" />
+                    </div>
+                )}
             </header>
 
             <div className="columns">
@@ -254,12 +252,8 @@ export function App() {
             {logo && (
                 <footer className="credits">
                     <span>
-                        Silhouettes from <a href={logo.sourceUrl} target="_blank" rel="noopener noreferrer">{logo.source}</a>,
+                        Organism silhouettes from <a href={logo.sourceUrl} target="_blank" rel="noopener noreferrer">{logo.source}</a>,
                         created by {logo.creator} — public domain (CC0).
-                    </span>
-                    <span>
-                        Cauldron: <a href={logo.cauldron.sourceUrl} target="_blank" rel="noopener noreferrer">“{logo.cauldron.title}”</a>,
-                        {' '}{logo.cauldron.source}, <a href={logo.cauldron.licenseUrl} target="_blank" rel="noopener noreferrer">{logo.cauldron.license}</a>.
                     </span>
                 </footer>
             )}
