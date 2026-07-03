@@ -227,6 +227,25 @@ export function App() {
     const INFERRED_OUTPUTS = new Set(['scalar-posterior', 'site-quantity', 'node-quantity', 'coupling-matrix']);
     const descriptorsWithControls = activeDescriptors.filter((d) => sampleControls(d).length > 0);
 
+    // Base models (no plugin owns the factor) still have sampleable parameters — expose them too. The
+    // base TKF92 indel model: a master --sample-indel toggle, and, once on, per-parameter move toggles.
+    const baseGroups: { name: string; displayName: string; controls: SampleControl[] }[] = [];
+    if (indelFactor === '') {
+        const q = (key: string, label: string): SampleControl => ({ key, label, title: SPEC_BY_KEY.get(key)?.help, on: '1', off: '0' });
+        baseGroups.push({
+            name: 'base-indel',
+            displayName: 'TKF92 (indel)',
+            controls: [
+                { key: 'sampleIndel', label: 'Sample the indel parameters', title: 'Co-sample the TKF92 indel rates (otherwise held fixed).', on: true, off: undefined },
+                ...(isSampled('sampleIndel') ? [q('weightIndelKappa', 'indel ratio κ = λ/μ'), q('weightIndelRate', 'overall indel rate'), q('weightIndelR', 'fragment length r')] : []),
+            ],
+        });
+    }
+    const paramGroups = [
+        ...baseGroups,
+        ...descriptorsWithControls.map((d) => ({ name: d.name, displayName: d.displayName, controls: sampleControls(d) })),
+    ];
+
     const download = () => {
         if (!built?.manifest) return;
         const blob = new Blob([JSON.stringify(built.manifest, null, 2) + '\n'], { type: 'application/json' });
@@ -429,14 +448,14 @@ export function App() {
                     </Panel>
 
                     <Panel title="Parameters — what to sample">
-                        {descriptorsWithControls.length === 0 ? (
+                        {paramGroups.length === 0 ? (
                             <p className="muted">No model parameters to sample — the chain infers the tree + alignment only. Choose a substitution or indel model to expose its parameters.</p>
                         ) : (
                             <div className="param-panel">
-                                {descriptorsWithControls.map((d) => (
-                                    <div className="param-group" key={d.name}>
-                                        <div className="pg-name">{d.displayName}</div>
-                                        {sampleControls(d).map((c) => (
+                                {paramGroups.map((g) => (
+                                    <div className="param-group" key={g.name}>
+                                        <div className="pg-name">{g.displayName}</div>
+                                        {g.controls.map((c) => (
                                             <label className="param-toggle" key={c.key} title={c.title}>
                                                 <input
                                                     type="checkbox"
