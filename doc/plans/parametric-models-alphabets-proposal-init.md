@@ -106,32 +106,28 @@ Build **DNA-first** as the first vertical slice (the most-broken case today).
 
 ## Current status / handoff (2026-07-03)
 
-**Branch `evolbrew-param-sampling`, PR #21** (open, MERGEABLE) holds the whole EvolBrew web-UI reframe
-(Model-vs-Sampler, parameter sampling, structure/sampling collapse, self-documenting citations, the
-logo reflow fixes) **plus** this feature's Phases 1–3. `-m` is still mandatory; nothing here has
-regressed existing runs.
+**Branch `evolbrew-param-sampling`, PR #21** (open) holds the EvolBrew web-UI reframe + logo + **Phases
+1–5 of this feature**. `-m` is now OPTIONAL; the full fast suite is green (1928 tests, no regression).
 
-- ✅ **Phase 1** — `parseAlphabet` + `ALPHABET_PRESETS` in `ts/sequence.ts` (protein preset is PAML
-  order `ARNDCQEGHILKMFPSTWYV`). Tests in `sequence.test.ts`.
-- ✅ **Phase 2** — `ts/substmodels/nucleotide.ts`: `buildNucleotideRateMatrix` + `nucleotideModelPrior`
-  (JC69/K80/HKY85, DNA/RNA), on the goldman-yang pattern. `nucleotide.test.ts`.
-- ✅ **Phase 3** — `ts/proposal-models.ts`: `alphabetKind`, `ProposalModelCtx`/`ProposalReadyModel`,
-  `proposalModelRegistry` (HKY85/GY94/WAG auto-picks), `autoPickProposalModel`. `proposal-models.test.ts`.
-  (WAG is the protein proposal default — LG isn't a code matrix; ECM stays a codon option once bundled.)
+- ✅ **Phase 1** — `parseAlphabet` + `ALPHABET_PRESETS` in `ts/sequence.ts` (protein = PAML order). `sequence.test.ts`.
+- ✅ **Phase 2** — `ts/substmodels/nucleotide.ts` (JC69/K80/HKY85, DNA/RNA), goldman-yang pattern. `nucleotide.test.ts`.
+- ✅ **Phase 3** — `ts/proposal-models.ts`: `alphabetKind`, proposal-ready contract, `proposalModelRegistry`
+  (HKY85/GY94/WAG auto-picks), `autoPickProposalModel`. `proposal-models.test.ts`.
+- ✅ **Phase 4a** — `ts/warm-init.ts`: `observedResidueFrequencies` + `resolveProposalQ` (9 tests). Built by
+  an isolated agent, integrated.
+- ✅ **Phase 4b** — `-m` is OPTIONAL: `--alphabet <preset|custom>` + `--subst-model <name>` (`options-spec.ts`);
+  `buildModellessParams`/`resolveAlphabet` in `cli/evolmoves.ts` build the alphabet + a constant proposal Q
+  (auto-picked built-in, uniform π for now) + default indel rates. Manifest `modelAbsPath` now nullable.
+  Verified end-to-end (protein/WAG, DNA/HKY, custom, forced/invalid `--subst-model`); fast suite green.
+- ✅ **Phase 5** — EvolBrew Alphabet picker (`web/src/App.tsx` Files panel, shown when Model JSON is blank):
+  preset/custom alphabet + substitution-model dropdown → the manifest emits `--alphabet`/`--subst-model`
+  (`ts/evolbrew/manifest-builder.ts`, `modelPath` optional). Verified UI-manifest → `evolmoves launch` runs.
 
-**Where Phase 4 was, mid-step:** building the shared heuristic-init facility. Next concrete piece —
-`observedResidueFrequencies(history, alphabet)` (put it in a new `ts/warm-init.ts`): iterate the
-LEAF sequences and count per-symbol → freqs in alphabet order → feeds `ProposalModelCtx.observedFreqs`.
-Findings for it: `History.seqs: NodeSeqMap` (per-node `SymIndex[]`); leaves are degree-1 nodes; existing
-code reads residues via `ColumnResidues(col, history.seqs)` / iterating `history.seqs`
-(`felsenstein.ts:254`, `history.ts:575`).
-
-**Phase 4 CLI wiring (the invasive part, not started):** in `cli/evolmoves.ts`, after `initialHistory`
-(~line 1051) and before the likelihood/`runMCMC` (~1933): compute freqs, `autoPickProposalModel(
-alphabetKind(alphabet))` (unless the target substitution model is itself proposal-ready), `buildProposalQ`,
-set `config.params.sub`. Then make `-m` **optional** — `options-spec.ts:62` `mandatory: true` on the
-`model` flag — with a new `--alphabet`/`--subst-model` path + indel-rate defaults. Run the **full fast
-suite** to prove no regression (the model-loading path feeds every run).
+**Deferred increments (named, not dropped):** (1) data-fit equilibrium — call `warm-init.resolveProposalQ`
+in the CLI init pass (after `initialHistory`) so the proposal π comes from the alignment, not uniform; the
+reorder is the only reason it's not in 4b v1. (2) Model-section κ/π/ω fix-sample + λ/μ/r fields in the UI
+(the "parameters — what to sample" side of the reframe, over the actual sampled coordinates). (3) ECM/LG
+bundled matrices as extra `--subst-model` options.
 
 **NN-kernel safety (checked):** Phase 4 sets the proposal SUBSTITUTION Q at setup via the existing
 single-`config.params` sync (`tkf92ParamsFromState`) — it does **not** edit `mcmc-runner.ts` / `priors.ts`
