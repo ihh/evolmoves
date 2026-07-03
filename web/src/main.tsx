@@ -16,7 +16,7 @@ const isLogoPreview = /[?&]logo=evolmoves\b/.test(window.location.search);
 createRoot(document.getElementById('root')!).render(
     <React.StrictMode>
         {isLogoPreview
-            ? <div style={{ maxWidth: 520, margin: '32px auto', padding: 16 }}><EvolmovesLogo /></div>
+            ? <div style={{ width: 200, margin: '32px auto', padding: 16 }}><EvolmovesLogo /></div>
             : isHome ? <App /> : <NotFound />}
     </React.StrictMode>,
 );

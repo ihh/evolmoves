@@ -10,7 +10,15 @@ import { loadLogo, pickRandom } from './logo';
 import { phylopicToMarkup } from './phylopic';
 
 const BASE = import.meta.env.BASE_URL;
-const PALETTE = { ink: '#1d1d1f', paper: null, tree: '#1d1d1f', moon: '#c9c9cf', ground: '#1d1d1f' };
+const PALETTE = { ink: '#1d1d1f', paper: null, tree: '#1d1d1f' };
+
+/** A random bright, saturated hue — the same picker the 404 uses (green-dodged) so the critters read
+ *  vividly when the pulse flashes them to full saturation. */
+function brightHue(): string {
+    let h = Math.random() * 360;
+    if (h > 70 && h < 165) h = (h + 130) % 360;
+    return `hsl(${h.toFixed(0)}, 88%, 54%)`;
+}
 
 export function EvolmovesLogo() {
     const [svg, setSvg] = useState(() => makeSwayingTreeScene({ palette: PALETTE, critters: [] }));
@@ -25,7 +33,7 @@ export function EvolmovesLogo() {
             );
             const marks = texts.map((t) => (t ? phylopicToMarkup(t) : null)).filter((mk): mk is string => !!mk);
             if (cancelled || marks.length === 0) return;
-            setSvg(makeSwayingTreeScene({ palette: PALETTE, critters: marks }));
+            setSvg(makeSwayingTreeScene({ palette: PALETTE, critters: marks.map((s) => ({ svg: s, color: brightHue() })) }));
         });
         return () => { cancelled = true; };
     }, []);

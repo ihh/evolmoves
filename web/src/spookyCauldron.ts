@@ -442,12 +442,15 @@ export interface SwayingTreeOptions {
   /** FIXED seed — the evolmoves logo is a stable tree, not a fresh one per load. Default 7. */
   seed?: number | string;
   palette?: ScenePalette;
-  /** Up to `swayBranches` critter markups (authored around the origin, recoloured to ink). The first
-   *  ones "sit" on the sway limbs, in paint order. */
-  critters?: string[];
-  /** How many canopy limbs sway (default 6). The first three carry the critters. */
+  /** Critters that ride the sway limbs (authored around the origin; each recoloured to its `color`,
+   *  default ink).  Placed on the first limbs, in paint order. */
+  critters?: Array<{ svg: string; color?: string }>;
+  /** How many canopy limbs sway (default 6).  The first ones carry the critters. */
   swayBranches?: number;
+  /** Show the moon (default false — the logo is just the tree). */
   moon?: boolean;
+  /** Show the ground line (default false). */
+  ground?: boolean;
   width?: number;
   height?: number;
 }
@@ -455,16 +458,17 @@ export interface SwayingTreeOptions {
 /**
  * The evolmoves.org logo: the same procedural spooky tree at a FIXED seed, but with several canopy
  * limbs lifted out as separate, higher-z `<g>` nodes that rotate a few degrees about their attachment
- * point on load (a wind-sway settle, like the falling critters) — and three of them carry a critter
+ * point on load (a wind-sway settle, like the falling critters) — and the first few carry a critter
  * that rides along.  Shares the tree/critter/palette vocabulary of {@link makeSpookyCauldronSVG}; the
- * cauldron/witch/wizard are omitted (that's the "brew" scene).
+ * cauldron/witch/wizard/moon/ground are omitted by default (that's the "brew" scene), and the viewBox
+ * is cropped to the tree so the mark is compact.
  *
  * The pivot trick: each limb is drawn RELATIVE to its attachment point inside an outer
  * `<g transform="translate(A)">`, so the inner `.em-branch` group's local origin sits at the
  * attachment — CSS `rotate()` on it then swings the limb about that point (the `.nf-critter` idiom).
  */
 export function makeSwayingTreeScene(options: SwayingTreeOptions = {}): string {
-  const { seed = 7, palette = {}, critters = [], swayBranches = 6, moon = true, width, height } = options;
+  const { seed = 7, palette = {}, critters = [], swayBranches = 6, moon = false, ground = false, width, height } = options;
   const ink = palette.ink ?? "#111";
   const paper = palette.paper === undefined ? "#fff" : palette.paper;
   const hasPaper = !!paper && paper !== "transparent" && paper !== "none";
@@ -504,6 +508,35 @@ export function makeSwayingTreeScene(options: SwayingTreeOptions = {}): string {
   const animated = new Set<number>();
   picked.forEach((r) => subtreeOf(r).forEach((j) => animated.add(j)));
 
+  // Critter spot: well out toward the tip of the limb (further than the join), on a real segment end.
+  const critterSpot = (root: number): { x: number; y: number } => {
+    const A = segs[root];
+    const ends = subtreeOf(root)
+      .map((j) => ({ x: segs[j].x2, y: segs[j].y2, d: Math.hypot(segs[j].x2 - A.x1, segs[j].y2 - A.y1) }))
+      .sort((a, b) => a.d - b.d);
+    return ends[Math.min(ends.length - 1, Math.floor(ends.length * 0.7))];
+  };
+  const spots = picked.map((root, k) => (critters[k] ? critterSpot(root) : null));
+
+  // Crop the viewBox to the tree (+ critters), so the logo is a compact mark with no dead space.
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  for (const s of segs) {
+    const hw = s.w / 2;
+    for (const [px, py] of [[s.x1, s.y1], [s.cx, s.cy], [s.x2, s.y2]] as Array<[number, number]>) {
+      minX = Math.min(minX, px - hw); minY = Math.min(minY, py - hw);
+      maxX = Math.max(maxX, px + hw); maxY = Math.max(maxY, py + hw);
+    }
+  }
+  for (const sp of spots) {
+    if (!sp) continue;
+    const r = 30;
+    minX = Math.min(minX, sp.x - r); minY = Math.min(minY, sp.y - r);
+    maxX = Math.max(maxX, sp.x + r); maxY = Math.max(maxY, sp.y + r);
+  }
+  const pad = 16;
+  const vbX = minX - pad, vbY = minY - pad, vbW = maxX - minX + 2 * pad, vbH = maxY - minY + 2 * pad;
+  const vb = `${f(vbX)} ${f(vbY)} ${f(vbW)} ${f(vbH)}`;
+
   const baseBranches = segs.filter((_, i) => !animated.has(i)).map((s) => segmentPath(s, treeColor)).join("");
 
   const swayGroups = picked.map((root, k) => {
@@ -514,8 +547,11 @@ export function makeSwayingTreeScene(options: SwayingTreeOptions = {}): string {
       return `<path d="M ${f(s.x1 - ax)} ${f(s.y1 - ay)} Q ${f(s.cx - ax)} ${f(s.cy - ay)} ${f(s.x2 - ax)} ${f(s.y2 - ay)}" ` +
         `stroke="${treeColor}" stroke-width="${f(s.w)}" fill="none" stroke-linecap="round"/>`;
     }).join("");
-    const critter = (critters[k])
-      ? `<g class="em-critter" transform="translate(${f(A.x2 - ax)},${f(A.y2 - ay)}) scale(1.3)" fill="${ink}" color="${ink}">${critters[k]}</g>`
+    const sp = spots[k];
+    const c = critters[k];
+    const critter = (c && sp)
+      ? `<g class="em-critter" transform="translate(${f(sp.x - ax)},${f(sp.y - ay)}) scale(1.3)" ` +
+        `fill="${c.color ?? ink}" color="${c.color ?? ink}">${c.svg}</g>`
       : "";
     const sway = f(rng.range(-6, 6));      // random independent settle angle
     const delay = k * 70;                  // staggered gust
@@ -528,11 +564,11 @@ export function makeSwayingTreeScene(options: SwayingTreeOptions = {}): string {
     (height !== undefined ? ` height="${height}"` : "");
 
   return (
-    `<svg viewBox="0 0 ${VIEW_W} ${VIEW_H}" xmlns="http://www.w3.org/2000/svg"${sizeAttrs}>` +
-    (hasPaper ? `<rect width="${VIEW_W}" height="${VIEW_H}" fill="${paper}"/>` : "") +
+    `<svg viewBox="${vb}" xmlns="http://www.w3.org/2000/svg"${sizeAttrs}>` +
+    (hasPaper ? `<rect x="${f(vbX)}" y="${f(vbY)}" width="${f(vbW)}" height="${f(vbH)}" fill="${paper}"/>` : "") +
     (moon ? moonMarkup(moonColor) : "") +
     `<g>${baseBranches}</g>` +
-    groundMarkup(groundColor) +
+    (ground ? groundMarkup(groundColor) : "") +
     swayGroups +
     `</svg>`
   );
