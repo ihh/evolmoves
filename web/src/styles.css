@@ -112,9 +112,12 @@ header h1 {
        the columns below (as the stretched desktop logo does) rather than floating mid-header. */
     .logo { align-self: flex-end; width: 84px; height: 168px; }
     .logo .pot { width: 84px; bottom: -34px; }
-    .logo .critter-0 { height: 22%; left: 50%; top: 0%;   transform: translate(-50%, 0) rotate(7deg);  animation: mfall-0 800ms ease-out; }
-    .logo .critter-1 { height: 22%; left: 50%; top: 26%;  transform: translate(-50%, 0) rotate(-5deg); animation: mfall-1 800ms ease-out; }
-    .logo .critter-2 { height: 22%; left: 50%; top: 52%;  transform: translate(-50%, 0) rotate(4deg);  animation: mfall-2 800ms ease-out; }
+    /* Fit the critters to the pot: cap BOTH width and height so a wide-aspect critter scales down
+       (keeping its aspect) instead of overflowing the cauldron.  Landscape/desktop keep them big. */
+    .logo .critter { height: auto; width: auto; max-height: 22%; max-width: 74px; }
+    .logo .critter-0 { left: 50%; top: 0%;   transform: translate(-50%, 0) rotate(7deg);  animation: mfall-0 800ms ease-out; }
+    .logo .critter-1 { left: 50%; top: 26%;  transform: translate(-50%, 0) rotate(-5deg); animation: mfall-1 800ms ease-out; }
+    .logo .critter-2 { left: 50%; top: 52%;  transform: translate(-50%, 0) rotate(4deg);  animation: mfall-2 800ms ease-out; }
 }
 @keyframes mfall-0 { from { transform: translate(-50%, -24px) rotate(calc(7deg  + var(--spin, 0deg))); } }
 @keyframes mfall-1 { from { transform: translate(-50%, -24px) rotate(calc(-5deg + var(--spin, 0deg))); } }
