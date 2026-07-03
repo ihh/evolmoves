@@ -312,3 +312,13 @@ code {
 }
 .credits a { color: var(--text-2); text-decoration: none; border-bottom: 1px solid var(--border-strong); }
 .credits a:hover { color: var(--accent); border-color: var(--accent); }
+
+/* ── evolmoves.org logo: swaying canopy limbs ──────────────────────────────────
+   Each lifted limb rotates a few degrees about its attachment point once on load (a wind-sway
+   settle, mirroring the falling critters). --em-sway is the limb's random start angle; --em-delay
+   staggers a gust across the tree; the critter rides inside the limb group. */
+.evolmoves-logo { display: block; width: 100%; }
+.evolmoves-logo svg { display: block; width: 100%; height: auto; }
+.em-branch { animation: em-sway 900ms ease-out var(--em-delay, 0ms) both; }
+@keyframes em-sway { from { transform: rotate(var(--em-sway, 0deg)); } }
+@media (prefers-reduced-motion: reduce) { .em-branch { animation: none; } }

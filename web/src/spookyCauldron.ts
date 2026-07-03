@@ -434,4 +434,108 @@ export function makeSpookyCauldronSVG(options: SpookySceneOptions = {}): string 
   );
 }
 
+// ----------------------------------------------------------------------------
+// Swaying-tree scene (evolmoves.org logo)
+// ----------------------------------------------------------------------------
+
+export interface SwayingTreeOptions {
+  /** FIXED seed — the evolmoves logo is a stable tree, not a fresh one per load. Default 7. */
+  seed?: number | string;
+  palette?: ScenePalette;
+  /** Up to `swayBranches` critter markups (authored around the origin, recoloured to ink). The first
+   *  ones "sit" on the sway limbs, in paint order. */
+  critters?: string[];
+  /** How many canopy limbs sway (default 6). The first three carry the critters. */
+  swayBranches?: number;
+  moon?: boolean;
+  width?: number;
+  height?: number;
+}
+
+/**
+ * The evolmoves.org logo: the same procedural spooky tree at a FIXED seed, but with several canopy
+ * limbs lifted out as separate, higher-z `<g>` nodes that rotate a few degrees about their attachment
+ * point on load (a wind-sway settle, like the falling critters) — and three of them carry a critter
+ * that rides along.  Shares the tree/critter/palette vocabulary of {@link makeSpookyCauldronSVG}; the
+ * cauldron/witch/wizard are omitted (that's the "brew" scene).
+ *
+ * The pivot trick: each limb is drawn RELATIVE to its attachment point inside an outer
+ * `<g transform="translate(A)">`, so the inner `.em-branch` group's local origin sits at the
+ * attachment — CSS `rotate()` on it then swings the limb about that point (the `.nf-critter` idiom).
+ */
+export function makeSwayingTreeScene(options: SwayingTreeOptions = {}): string {
+  const { seed = 7, palette = {}, critters = [], swayBranches = 6, moon = true, width, height } = options;
+  const ink = palette.ink ?? "#111";
+  const paper = palette.paper === undefined ? "#fff" : palette.paper;
+  const hasPaper = !!paper && paper !== "transparent" && paper !== "none";
+  const treeColor = palette.tree ?? ink;
+  const moonColor = palette.moon ?? ink;
+  const groundColor = palette.ground ?? ink;
+
+  const rng = makeRng(seed);
+  const { segs } = buildTreeSegments(rng);
+
+  const children: number[][] = segs.map(() => []);
+  segs.forEach((s, i) => { if (s.parent >= 0) children[s.parent].push(i); });
+  const subtreeOf = (root: number): number[] => {
+    const out: number[] = [];
+    const stack = [root];
+    while (stack.length) { const i = stack.pop()!; out.push(i); for (const c of children[i]) stack.push(c); }
+    return out;
+  };
+
+  // Candidate sway limbs: attachment up in the canopy, a moderate (not trunk, not twig) width. Sturdier
+  // first, then greedily take non-overlapping subtrees so each limb sways as an independent unit.
+  const candidates = segs
+    .map((s, i) => ({ i, s }))
+    .filter(({ s }) => s.y1 < DEFAULT_TREE.canopyY && s.w >= 3 && s.w <= 14)
+    .sort((a, b) => b.s.w - a.s.w);
+  const picked: number[] = [];
+  const used = new Set<number>();
+  for (const { i } of candidates) {
+    if (used.has(i)) continue;
+    const sub = subtreeOf(i);
+    if (sub.some((j) => used.has(j))) continue;
+    picked.push(i);
+    sub.forEach((j) => used.add(j));
+    if (picked.length >= swayBranches) break;
+  }
+
+  const animated = new Set<number>();
+  picked.forEach((r) => subtreeOf(r).forEach((j) => animated.add(j)));
+
+  const baseBranches = segs.filter((_, i) => !animated.has(i)).map((s) => segmentPath(s, treeColor)).join("");
+
+  const swayGroups = picked.map((root, k) => {
+    const A = segs[root];
+    const ax = A.x1, ay = A.y1;
+    const limb = subtreeOf(root).map((j) => {
+      const s = segs[j];
+      return `<path d="M ${f(s.x1 - ax)} ${f(s.y1 - ay)} Q ${f(s.cx - ax)} ${f(s.cy - ay)} ${f(s.x2 - ax)} ${f(s.y2 - ay)}" ` +
+        `stroke="${treeColor}" stroke-width="${f(s.w)}" fill="none" stroke-linecap="round"/>`;
+    }).join("");
+    const critter = (critters[k])
+      ? `<g class="em-critter" transform="translate(${f(A.x2 - ax)},${f(A.y2 - ay)}) scale(1.3)" fill="${ink}" color="${ink}">${critters[k]}</g>`
+      : "";
+    const sway = f(rng.range(-6, 6));      // random independent settle angle
+    const delay = k * 70;                  // staggered gust
+    return `<g transform="translate(${f(ax)},${f(ay)})">` +
+      `<g class="em-branch" style="--em-sway:${sway}deg;--em-delay:${delay}ms">${limb}${critter}</g></g>`;
+  }).join("");
+
+  const sizeAttrs =
+    (width !== undefined ? ` width="${width}"` : "") +
+    (height !== undefined ? ` height="${height}"` : "");
+
+  return (
+    `<svg viewBox="0 0 ${VIEW_W} ${VIEW_H}" xmlns="http://www.w3.org/2000/svg"${sizeAttrs}>` +
+    (hasPaper ? `<rect width="${VIEW_W}" height="${VIEW_H}" fill="${paper}"/>` : "") +
+    (moon ? moonMarkup(moonColor) : "") +
+    `<g>${baseBranches}</g>` +
+    groundMarkup(groundColor) +
+    swayGroups +
+    `</svg>`
+  );
+}
+
 export default makeSpookyCauldronSVG;

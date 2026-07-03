@@ -48,7 +48,9 @@ function builtinColoured(): CritterSpec[] {
     });
 }
 
-export function NotFound() {
+/** The 404 is shared across evolbrew.org and evolmoves.org; only the exit link differs. Defaults
+ *  reproduce the evolbrew page exactly, so its behaviour is unchanged. */
+export function NotFound({ homeLabel = '← Back to the brew', homeHref = BASE }: { homeLabel?: string; homeHref?: string } = {}) {
     const [seed] = useState(() => Math.floor(Math.random() * 1e9));
     // Start with an EMPTY cauldron (no critters) so there is no flash of the scene's defaults; the
     // three PhyloPic critters then animate in once loaded.
@@ -89,7 +91,7 @@ export function NotFound() {
             <div className="nf-scene" dangerouslySetInnerHTML={{ __html: svg }} />
             <div className="nf-code">404</div>
             <p className="nf-msg">Just a midnight picnic, Officer.</p>
-            <a className="nf-home" href={BASE}>← Back to the brew</a>
+            <a className="nf-home" href={homeHref}>{homeLabel}</a>
         </div>
     );
 }
