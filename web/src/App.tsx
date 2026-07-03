@@ -33,7 +33,7 @@ function quantityLabel(spec: OptionSpec): string {
         .replace(/^With\s+(?:--[\w-]+\s*)+:\s*/i, '')                              // "With --bdsir --bdsir-sample-n:"
         .replace(/^(the\s+)?(selection\s+weight|move\s+weight|weight)\s+(?:of|for)\s+(the\s+|each\s+)?/i, '')
         .replace(/^(Holmes-Rubin|conjugate|uniformization-Dirichlet|pooled-Gamma|block|per-column)\s+/i, '') // leading move-type qualifier
-        .replace(/\s+(resampling\s+move|RW\s+move|block\s+move|[\w-]*[Ss]lide|[\w-]*[Gg]ibbs|move|draw|sweep|operator)\b.*$/i, '')
+        .replace(/\s+(resampling\s+moves?|RW\s+moves?|block\s+moves?|[\w-]*[Ss]lides?|[\w-]*[Gg]ibbs|moves?|draws?|sweeps?|operators?|hyperparameter\s+moves?)\b.*$/i, '')
         // drop a trailing IMPLEMENTATION parenthetical (Dirichlet/Gamma/Gibbs…) but keep a QUANTITY one (κ=λ/μ, dN/dS)
         .replace(/\s*\([^)]*(?:Dirichlet|Gamma|occupancy|uniformization|pooled|sub-simplex|class-mass|Metropolis|Gibbs|slice|conjugate)[^)]*\)\s*$/i, '')
         .replace(/\.?\s*Default\b.*$/i, '')
