@@ -111,7 +111,7 @@ export const factorPluginRegistry: FactorPluginDescriptor[] = [
         ],
     },
     {
-        name: 'tkfdp', displayName: 'TKF-DP covariation', category: 'substitution', description: 'Column-clustering covariation substitution.',
+        name: 'tkfdp', displayName: 'TKF-DP (Potts model)', category: 'substitution', description: 'Column-clustering covariation substitution.',
         flagKey: 'sampleTkfdp', cliFlag: '--sample-tkfdp', exclusiveGroup: 'substitution-factor', ownsSubstitution: true, specType: 'columnCRPCap2',
         outputs: ['coupling-matrix'],
         parameters: [
@@ -123,7 +123,7 @@ export const factorPluginRegistry: FactorPluginDescriptor[] = [
         ],
     },
     {
-        name: 'dynfield', displayName: 'Dynamic latent field', category: 'substitution', description: 'Cap>2 covariation latent field.',
+        name: 'dynfield', displayName: 'TKF-DP (dynamic latent field)', category: 'substitution', description: 'Cap>2 covariation latent field.',
         flagKey: 'sampleDynfield', cliFlag: '--sample-dynfield', exclusiveGroup: 'substitution-factor', ownsSubstitution: true, specType: 'columnDynfield',
         outputs: ['coupling-matrix'],
         parameters: [
