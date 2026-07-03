@@ -141,3 +141,26 @@ per-candidate COUNTERFACTUAL credit (each candidate scored by ITS OWN resulting 
 RLOO sibling baseline + on-policy re-logging — which needs a kernel-side LOGGING change (record the K−1
 un-chosen candidates' rewards at sample time). Scale caveat stands: at 6 leaves BASE already mixes topology
 (topo-ESS 206/2000), so headroom is small even if #4 works.
+
+## UPDATE 3 — ON-POLICY re-logging WORKS: the first GO (+13% topo-ESS/s)
+
+Fix #3 (`trainOnPolicy`): collect under the CURRENT policy each round, **one** gradient step per fresh
+rollout (`--on-policy-rounds 30 --epochs-per-round 1 --lr 0.02`, topology reward). Completely different
+behaviour from the offline/multi-epoch path:
+- `‖w‖∞` stays **gentle (~2.4, vs 63)** — no blow-up. The multi-epoch overfitting (8 steps/batch) really was
+  a second bug: even the on-policy loop with `--epochs-per-round 8` blew up in round 1 (‖δ‖=63) before the
+  feedback could steer; one step per rollout fixes it.
+- Learned residual is **sensible**: `w = { sSubst: +0.38 (AMPLIFIES the likelihood anchor, not inverts),
+  candidateBranchLen: +2.4, graphDist: +1.7 }`.
+- Deploy A/B: TRAINED topo-ESS **233.7 vs BASE 206.3**, topo-ESS/s **+12.9% ⇒ GO ✓**; rfSq 9.26 vs 8.10;
+  pHit-truth 0.07 vs 0.06; meanRF-to-truth 3.43 vs 3.48 (slightly closer to truth).
+
+**This confirms the diagnosis:** the earlier collapses were ALL training-hygiene — (a) reusing a fixed
+base-policy log (off-policy staleness) + (b) many epochs per batch (overfits/blows up) — NOT the residual
+being bad. "The residual doesn't help" was premature; with a valid on-policy estimator it HELPS.
+
+**Caveats (do NOT over-claim):** modest (+12.9%, just over the +10% threshold) on only **2 replicates** (weak
+error bar) and **one fixture** (seed 3000), at 6 leaves where base already mixes topology. Needs replication
+across seeds/fixtures + a topology-limited regime to be a robust GO — but it is the first evidence the
+approach works at all. Reproduce:
+`EVOLMOVES_DISABLE_WGSL=1 npx tsx ts/experiments/nn-measure.ts --mode oracle --leaves 6 --reps 2 --train-iters 1500 --ab-iters 6000 --displace 15 --seed 3000 --reward-weights 1,0,0 --on-policy-rounds 30 --epochs-per-round 1 --lr 0.02`.
