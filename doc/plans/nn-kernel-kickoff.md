@@ -116,8 +116,20 @@ Extension-I firewall lemma). `f_θ ≡ 0` ⇒ **bit-identical** to today.
     over the batch-mean floor); a nonzero-residual SBC backstop (`_stat_`); the MLP `f_θ` (drop-in, same
     score-function via backprop — pairs with the richer deferred features, not the 6 v1 scalars); discounted
     reward-to-go credit; P3 ESS/second + oracle measurement (the go/no-go).
-- **P3 — deploy** (the Rust/WASM net forward-pass as the residual; measure ESS/second + the oracle check:
-  high reward must correlate with real mixing gains).
+- **P3 — deploy + MEASURE (the go/no-go).**
+  - **Measurement harness landed (2026-07-03, `ts/experiments/nn-measure.ts`, `nn-measure.test.ts`):** the
+    A/B experiment that answers "does the trained residual improve mixing?" — train → deploy
+    (`attachmentResidual`) → run BASE vs TRAINED over paired-seed replicates → measure topology/logL ESS,
+    **ESS/second**, windowed-MSD, and (oracle mode, simulated truth) the approach-to-truth RF curve; prints a
+    table + a GO/NO-GO/INCONCLUSIVE verdict (topo-ESS/s, logL-ESS/s fallback when topology is frozen). An
+    EXPERIMENT (always exit 0), not a hard-assert test. Self-contained/jest-safe (inlines the tree/params +
+    displaces via runMCMC — does NOT import the ESM-only `benchmarks/recovery.ts`). Fair: same start, paired
+    seeds, disjoint training seed, `gpuPolicy:'neither'`, JIT warm-up. Run:
+    `EVOLMOVES_DISABLE_WGSL=1 npx tsx ts/experiments/nn-measure.ts --mode oracle --leaves 6 --reps 3`.
+  - **Still to run:** the actual go/no-go measurement at meaningful scale (the harness is built; the *number*
+    is TBD — H2 says small-scale is where the residual may NOT pay off).
+  - **Still to do (named):** the Rust/WASM net forward-pass deploy (v1 is a TS linear residual); the MLP `f_θ`
+    (pairs with the richer deferred features); the sibling-LOO/RLOO baseline; the nonzero-residual SBC backstop.
 
 ## 5. Open decisions (plan §7 + execution-plan 0D)
 
