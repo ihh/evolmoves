@@ -80,19 +80,35 @@ header h1 {
 /* Fleur-de-lis: three well-separated tips fanning up + outward from the pot at the base, diving in.
    On load each settles into place once (500ms, ease-out, ~20px): the two side tips FALL in, the
    centre tip rises up.  `from`-only keyframes let the resting transform (rotation) supply the end. */
-.logo .critter-0 { height: 20%; left: 9%;  top: 16%; transform: rotate(54deg);  animation: fall-0 800ms ease-out; }   /* left tip — falls in */
-.logo .critter-1 { height: 23%; left: 50%; top: 1%;  transform: translateX(-50%) rotate(-3deg); animation: rise-1 800ms ease-out; } /* centre tip — rises */
-.logo .critter-2 { height: 20%; right: 9%; top: 16%; transform: rotate(-54deg); animation: fall-2 800ms ease-out; }   /* right tip — falls in */
+/* IMPORTANT: each resting transform lists the SAME transform functions, in the same order, as its
+   keyframe `from` (a leading `translate()` even where it's zero).  A mismatch (base `rotate()` vs
+   keyframe `translate() rotate()`) makes the browser unable to interpolate the two, so it holds the
+   `from` for the whole run and SNAPS to the base at the end — the end-of-animation "jump". */
+.logo .critter-0 { height: 20%; left: 9%;  top: 16%; transform: translate(0, 0) rotate(54deg);      animation: fall-0 800ms ease-out; }   /* left tip — falls in */
+.logo .critter-1 { height: 23%; left: 50%; top: 1%;  transform: translate(-50%, 0) rotate(-3deg);   animation: rise-1 800ms ease-out; }   /* centre tip — rises */
+.logo .critter-2 { height: 20%; right: 9%; top: 16%; transform: translate(0, 0) rotate(-54deg);     animation: fall-2 800ms ease-out; }   /* right tip — falls in */
 /* Movement runs ALONG each petal's axis (radial from the base), not straight up/down: the side
-   tips slide in diagonally toward the pot, the centre tip rises vertically.  ~20px total. */
-/* The `--spin` var (a random ±10° per critter, set inline in App) makes each critter spin a little
-   through the fall — it starts rotated by --spin and settles to its resting angle. */
+   tips slide in diagonally toward the pot, the centre tip rises vertically.  ~20px total.
+   The `--spin` var (a random ±10° per critter, set inline in App) adds a little angular momentum. */
 @keyframes fall-0 { from { transform: translate(-12px, -16px) rotate(calc(54deg + var(--spin, 0deg))); } }             /* left petal: down-right */
-@keyframes rise-1 { from { transform: translateX(-50%) translateY(20px) rotate(calc(-3deg + var(--spin, 0deg))); } }   /* centre petal: up */
+@keyframes rise-1 { from { transform: translate(-50%, 20px) rotate(calc(-3deg + var(--spin, 0deg))); } }               /* centre petal: up */
 @keyframes fall-2 { from { transform: translate(12px, -16px) rotate(calc(-54deg + var(--spin, 0deg))); } }             /* right petal: down-left */
 @media (prefers-reduced-motion: reduce) {
     .logo .critter, .logo .pot { animation: none; }
 }
+/* Narrow (portrait-phone) views: the header wraps tall, so a stretched logo balloons the critters
+   and the fleur-de-lis spreads too wide.  Instead: a fixed, compact logo with the three critters
+   stacked in a column, tumbling straight DOWN into the pot. */
+@media (max-width: 560px) {
+    .logo { align-self: flex-start; width: 84px; height: 150px; }
+    .logo .pot { width: 84px; bottom: -34px; }
+    .logo .critter-0 { height: 24%; left: 50%; top: 0%;   transform: translate(-50%, 0) rotate(7deg);  animation: mfall-0 800ms ease-out; }
+    .logo .critter-1 { height: 24%; left: 50%; top: 19%;  transform: translate(-50%, 0) rotate(-5deg); animation: mfall-1 800ms ease-out; }
+    .logo .critter-2 { height: 24%; left: 50%; top: 38%;  transform: translate(-50%, 0) rotate(4deg);  animation: mfall-2 800ms ease-out; }
+}
+@keyframes mfall-0 { from { transform: translate(-50%, -24px) rotate(calc(7deg  + var(--spin, 0deg))); } }
+@keyframes mfall-1 { from { transform: translate(-50%, -24px) rotate(calc(-5deg + var(--spin, 0deg))); } }
+@keyframes mfall-2 { from { transform: translate(-50%, -24px) rotate(calc(4deg  + var(--spin, 0deg))); } }
 header .sub { margin: 0; color: var(--text-2); font-size: 1.02rem; }
 header .meta { display: block; font-size: .8rem; margin-top: .5rem; color: var(--text-3); }
 
