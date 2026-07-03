@@ -318,7 +318,18 @@ code {
    settle, mirroring the falling critters). --em-sway is the limb's random start angle; --em-delay
    staggers a gust across the tree; the critter rides inside the limb group. */
 .evolmoves-logo { display: block; width: 100%; }
-.evolmoves-logo svg { display: block; width: 100%; height: auto; }
+.evolmoves-logo svg { display: block; width: 100%; height: auto; overflow: visible; }
 .em-branch { animation: em-sway 900ms ease-out var(--em-delay, 0ms) both; }
 @keyframes em-sway { from { transform: rotate(var(--em-sway, 0deg)); } }
-@media (prefers-reduced-motion: reduce) { .em-branch { animation: none; } }
+/* Critters ride the sway and flash colour on load — the same saturation pulse as the 404 critters
+   (0.45 → 1 → 0.45), staggered by the limb's --em-delay so it reads with the gust. */
+.em-critter { filter: saturate(0.45); animation: em-pulse 900ms ease-out var(--em-delay, 0ms) both; }
+@keyframes em-pulse {
+    0%   { filter: saturate(0.45); animation-timing-function: ease-in; }
+    50%  { filter: saturate(1);    animation-timing-function: ease-out; }
+    100% { filter: saturate(0.45); }
+}
+@media (prefers-reduced-motion: reduce) {
+    .em-branch { animation: none; }
+    .em-critter { animation: none; filter: none; }
+}
