@@ -10,7 +10,7 @@ import { loadLogo, pickRandom } from './logo';
 import { phylopicToMarkup } from './phylopic';
 
 const BASE = import.meta.env.BASE_URL;
-const PALETTE = { ink: '#1d1d1f', paper: null, tree: '#1d1d1f', moon: '#e8cf7a' };
+const PALETTE = { ink: '#1d1d1f', paper: null, tree: '#1d1d1f', moon: '#1d1d1f' };
 
 /** A random bright, saturated hue — the same picker the 404 uses (green-dodged) so the critters read
  *  vividly when the pulse flashes them to full saturation. */
