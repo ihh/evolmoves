@@ -67,12 +67,15 @@ export function NotFound() {
                 // Three critters clustered over the cauldron (dx pulls the outer two inward), each given a
                 // class so CSS can drive the load move + colour pulse (like the main logo, per index).
                 const dx = [46, 0, -46];
-                critters = marks.map((mk, i) => ({
-                    svg: `<g class="nf-critter nf-critter-${i}">${mk}</g>`,
-                    color: brightHue(),
-                    scale: 0.9,
-                    dx: dx[i] ?? 0,
-                }));
+                critters = marks.map((mk, i) => {
+                    const spin = Math.round(Math.random() * 20 - 10); // ±10° of angular momentum over the fall
+                    return {
+                        svg: `<g class="nf-critter nf-critter-${i}" style="--spin: ${spin}deg">${mk}</g>`,
+                        color: brightHue(),
+                        scale: 0.9,
+                        dx: dx[i] ?? 0,
+                    };
+                });
             }
             if (cancelled) return;
             // PhyloPic critters when available; the recoloured built-ins only if the pool failed.

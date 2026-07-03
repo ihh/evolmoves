@@ -6,7 +6,7 @@
  * (the §4 UI→kernel contract).  All the model logic lives in the kernel's browser-safe
  * `manifest-builder` (imported directly — same language, no interop shim).
  */
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type ReactNode, type CSSProperties } from 'react';
 import { loadRegistry, RegistryFile, PluginDescriptor } from './registry';
 import { loadLogo, pickRandom, POT_FILE, LogoManifest, PhylopicEntry } from './logo';
 import { OptionField } from './components/OptionField';
@@ -37,6 +37,8 @@ export function App() {
     const [logo, setLogo] = useState<LogoManifest | null>(null);
     // Three random critters picked ONCE per page load (not on every render).
     const [critters, setCritters] = useState<PhylopicEntry[]>([]);
+    // A random ±10° spin per critter, applied over the load "fall".
+    const [critterSpins, setCritterSpins] = useState<number[]>([]);
 
     // Model selections.
     const [treePrior, setTreePrior] = useState('');       // plugin name, '' = Mode-1 (no tree prior)
@@ -54,7 +56,10 @@ export function App() {
         loadRegistry().then(setRegistry).catch((e) => setError(String(e.message ?? e)));
         loadLogo().then((m) => {
             setLogo(m);
-            if (m) setCritters(pickRandom(m.pool, 3));
+            if (m) {
+                setCritters(pickRandom(m.pool, 3));
+                setCritterSpins([0, 1, 2].map(() => Math.round(Math.random() * 20 - 10)));
+            }
         });
     }, []);
 
@@ -133,6 +138,7 @@ export function App() {
                                 <img
                                     key={c.uuid}
                                     className={`critter critter-${i}`}
+                                    style={{ '--spin': `${critterSpins[i] ?? 0}deg` } as CSSProperties}
                                     src={`${import.meta.env.BASE_URL}${c.file}`}
                                     alt={c.taxon}
                                     title={`${c.taxon} — silhouette via PhyloPic (${c.contributor}), public domain`}
