@@ -635,16 +635,12 @@ export function makeSwayingTreeScene(options: SwayingTreeOptions = {}): string {
     if (!c || !sp) return "";
     // Nested so each CSS transform lives on its own element: the breeze wrapper rotates, em-critter
     // scales down on load; the inner SVG transforms position + base-scale the critter.
-    // A "sticker" black outline: the silhouette drawn once slightly larger in black behind the coloured
-    // copy, so a thin black border peeks out uniformly (reliable — no stroke/vector-effect dependency).
     return `<g transform="translate(${f(ax)},${f(ay)})">` +
       `<g ${swayAttrs(li)}>` +
       `<g transform="translate(${f(sp.x - ax)},${f(sp.y - ay)})">` +
       `<g class="em-critter" style="--em-delay:${ci * 90}ms">` +
-      `<g transform="scale(1.65)">` +
-      `<g transform="scale(1.06)" fill="#1d1d1f" color="#1d1d1f">${c.svg}</g>` +
-      `<g fill="${c.color ?? ink}" color="${c.color ?? ink}">${c.svg}</g>` +
-      `</g></g></g></g></g>`;
+      `<g transform="scale(1.65)" fill="${c.color ?? ink}" color="${c.color ?? ink}">${c.svg}</g>` +
+      `</g></g></g></g>`;
   }).join("");
 
   const sizeAttrs =
