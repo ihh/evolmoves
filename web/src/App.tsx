@@ -120,7 +120,7 @@ export function App() {
                 <div className="titles">
                 <h1>EvolBrews</h1>
                 <p className="sub">
-                    Concoct an EvolMoves analysis, then run it with <code>evolmoves rerun manifest.json</code>.
+                    Concoct an EvolMoves analysis, then run it with <code>evolmoves launch manifest.json</code>.
                     <span className="meta"> registry v{registry.schemaVersion} · evolmoves {registry.evolmovesVersion}
                         {registry.gitSha ? ` · ${registry.gitSha.slice(0, 7)}` : ''} · {registry.plugins.length} plugins</span>
                 </p>
@@ -237,7 +237,7 @@ export function App() {
                             <>
                                 <div className="actions">
                                     <button onClick={download} disabled={!inputPath || !modelPath}>Download manifest.json</button>
-                                    <span className="run-hint">then <code>evolmoves rerun manifest.json</code></span>
+                                    <span className="run-hint">then <code>evolmoves launch manifest.json</code></span>
                                 </div>
                                 {(!inputPath || !modelPath) && (
                                     <p className="muted small">Set the input alignment + model paths to enable download.</p>
