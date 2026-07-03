@@ -1,18 +1,18 @@
 #!/usr/bin/env node
 /**
- * sync-phylopic — download a small pool of random PhyloPic silhouette SVGs (+ the placeholder
- * heraldic cauldron) into web/public/phylopic/, with an index.json carrying attribution.
+ * sync-phylopic — download a pool of random PhyloPic silhouette SVGs into web/public/phylopic/,
+ * with an index.json carrying attribution.
  *
  *   node scripts/sync-phylopic.mjs            # default pool of 12
- *   node scripts/sync-phylopic.mjs 20         # custom pool size
+ *   node scripts/sync-phylopic.mjs 50         # custom pool size
  *
- * The header renders three RANDOM entries from the pool per page load, followed by the cauldron —
- * critters going into the evolutionary pot.  We filter to NO-OBLIGATION licences (CC0 / Public
- * Domain Mark) so the silhouettes carry no per-image attribution/share-alike/NC constraints; the
- * footer still credits PhyloPic + its creator T. Michael Keesey (courtesy), and credits the
- * cauldron's own CC BY-SA 4.0 source (attribution required for that one).
+ * The header renders three RANDOM entries from the pool per page load, falling into the potion pot
+ * (`public/pot.svg`, a separate public-domain asset — NOT synced here).  We filter to
+ * NO-OBLIGATION licences (CC0 / Public Domain Mark) so the silhouettes carry no per-image
+ * attribution/share-alike/NC constraints; the footer credits PhyloPic + its creator T. Michael
+ * Keesey (courtesy).
  *
- * PhyloPic API: https://api.phylopic.org (v2, HAL+JSON).  Cauldron: Wikimedia Commons.
+ * PhyloPic API: https://api.phylopic.org (v2, HAL+JSON).
  */
 import * as fs from 'node:fs';
 import * as path from 'node:path';
@@ -27,15 +27,6 @@ const NO_OBLIGATION = [
     'creativecommons.org/publicdomain/zero',
     'creativecommons.org/publicdomain/mark',
 ];
-
-const CAULDRON = {
-    title: 'Marmite (heraldic cauldron)',
-    svgUrl: 'https://upload.wikimedia.org/wikipedia/commons/6/67/Meuble_h%C3%A9raldique_Marmite.svg',
-    source: 'Wikimedia Commons',
-    sourceUrl: 'https://commons.wikimedia.org/wiki/File:Meuble_h%C3%A9raldique_Marmite.svg',
-    license: 'CC BY-SA 4.0',
-    licenseUrl: 'https://creativecommons.org/licenses/by-sa/4.0',
-};
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -59,6 +50,11 @@ function isNoObligation(licenseHref) {
 
 async function main() {
     fs.mkdirSync(OUT_DIR, { recursive: true });
+    // Clean the previous pool so a re-sync doesn't accumulate stale UUID SVGs (pot.svg lives in
+    // public/, not here, so it is untouched).
+    for (const f of fs.readdirSync(OUT_DIR)) {
+        if (f.endsWith('.svg') || f === 'index.json') fs.rmSync(path.join(OUT_DIR, f));
+    }
 
     const root = await getJSON(`${API}/?build=`);
     const build = root.build;
@@ -99,10 +95,6 @@ async function main() {
         }
     }
 
-    // The placeholder cauldron (CC BY-SA 4.0 — attribution kept in index.json + shown in the footer).
-    console.error('Downloading cauldron…');
-    await download(CAULDRON.svgUrl, path.join(OUT_DIR, 'cauldron.svg'));
-
     const manifest = {
         generatedAt: new Date().toISOString(),
         phylopicBuild: build,
@@ -111,10 +103,9 @@ async function main() {
         creator: 'T. Michael Keesey',
         note: 'Silhouettes filtered to CC0 / Public Domain (no per-image attribution required).',
         pool,
-        cauldron: { file: 'phylopic/cauldron.svg', ...CAULDRON },
     };
     fs.writeFileSync(path.join(OUT_DIR, 'index.json'), JSON.stringify(manifest, null, 2) + '\n');
-    console.error(`Wrote ${pool.length} silhouettes + cauldron + index.json → ${OUT_DIR}`);
+    console.error(`Wrote ${pool.length} silhouettes + index.json → ${OUT_DIR}`);
 }
 
 main().catch((e) => {
