@@ -141,6 +141,57 @@ export function validatePrefixCode(alphabet: Alphabet): void {
 }
 
 /**
+ * The canonical built-in alphabets, as raw {@link parseAlphabet} inputs.  DNA/RNA/protein are plain
+ * character strings; a codon preset is a comma-separated token list (added with the codon models).
+ */
+export const ALPHABET_PRESETS: Record<string, string> = {
+  dna: 'ACGT',
+  rna: 'ACGU',
+  protein: 'ACDEFGHIKLMNPQRSTVWY',
+};
+
+/**
+ * Parse a user-supplied alphabet string into an {@link Alphabet} (token list).  This is the SHARED
+ * parser for the CLI and the EvolBrew UI, so a custom alphabet typed in the browser and one given on
+ * the command line mean the same thing.
+ *
+ * Rule:
+ *   - if the input contains an **unescaped comma**, it is a comma-separated list of **tokens** — a
+ *     `\,` escapes a literal comma inside a token (for prefix-code / codon-style alphabets), and
+ *     whitespace around each token is trimmed;
+ *   - otherwise every **character** is its own single-character token (DNA / RNA / protein / …).
+ *
+ * The result is validated as a prefix code ({@link validatePrefixCode}), so multi-character token
+ * alphabets are unambiguous to decode.
+ *
+ * @throws Error on an empty alphabet or a prefix-code violation.
+ */
+export function parseAlphabet(input: string): Alphabet {
+  let hasUnescapedComma = false;
+  for (let i = 0; i < input.length; i++) {
+    if (input[i] === ',' && (i === 0 || input[i - 1] !== '\\')) { hasUnescapedComma = true; break; }
+  }
+  let tokens: string[];
+  if (hasUnescapedComma) {
+    // Split on UNESCAPED commas (keeping `\,` intact), then unescape `\,` → `,` and trim.
+    const parts: string[] = [];
+    let cur = '';
+    for (let i = 0; i < input.length; i++) {
+      if (input[i] === '\\' && input[i + 1] === ',') { cur += ','; i++; continue; }
+      if (input[i] === ',') { parts.push(cur); cur = ''; continue; }
+      cur += input[i];
+    }
+    parts.push(cur);
+    tokens = parts.map((t) => t.trim()).filter((t) => t.length > 0);
+  } else {
+    tokens = Array.from(input);   // one code point per token (handles surrogate pairs)
+  }
+  if (tokens.length === 0) throw new Error('parseAlphabet: empty alphabet');
+  validatePrefixCode(tokens);
+  return tokens;
+}
+
+/**
  * Greedily parse a character stream into a sequence of alphabet TOKENS,
  * left-to-right.  At each position it consumes the (unique, by the prefix-code
  * property) matching token.  Because the alphabet is a prefix code, the greedy
