@@ -135,7 +135,7 @@ audited current state per a code+memory pass on 2026-06-23, refreshed
   two-level `paramsHash`→length branch-exponential cache (relabel-invariant) +
   `TabulatedRateMatrix` time-grid tabulator — make per-rate / per-class +Γ/+I column
   lookups cheap.  (Full cross-history tree-hash layer still to come.)
-- **CLI ↔ manifest drift guard** + read-validation (#159): every flag reruns
+- **CLI ↔ manifest drift guard** + read-validation (#159): every flag round-trips
   faithfully through one shared `executeMcmcRun` handler.
 
 Test count: now 1481 fast tests (181 suites green).
@@ -153,7 +153,7 @@ Test count: now 1481 fast tests (181 suites green).
 | F1.2 | BAli-Phy MAP alignment + reliability side-car | ✓ | `renderBaliPhyMAP`. |
 | F1.2 | MrBayes `.t` / `.p` | ✓ | `renderMrBayesT`, `renderMrBayesP`. |
 | F1.3 | Silent-failure elimination | ✓ | Forward-density underflow guard (`4ed688f`); `displaceHistory` async no-op fix (`38b9259`); recovery + SBC stale-key fixes (`afcdc26`, `20c79ef`, `db3de6d`); strict-moves + `errorCounts`. |
-| F1.3 | `manifest.json` writer + `evolmoves rerun <manifest>` | ✓ | `ts/cli/evolmoves.ts` — `--manifest <file>` option on `mcmc` writes a `RunManifest` (manifestVersion, evolmovesVersion, gitSha, timestamp, options, resolved input/output absolute paths); new `rerun` subcommand dispatches verbatim and produces bit-identical Stockholm + trace TSV.  5 new fast tests under `cli.test.ts`. |
+| F1.3 | `manifest.json` writer + `evolmoves launch <manifest>` | ✓ | `ts/cli/evolmoves.ts` — `--manifest <file>` option on `mcmc` writes a `RunManifest` (manifestVersion, evolmovesVersion, gitSha, timestamp, options, resolved input/output absolute paths); new `launch` subcommand dispatches verbatim and produces bit-identical Stockholm + trace TSV.  5 new fast tests under `cli.test.ts`. |
 | F1.3 | Seed-swept replicates as first-class CLI mode | ~ | **PARTIAL: multi-seed `--chains` shipped** (K independent-seed chains via `ts/multichain-mcmc.ts`), but only for the hands-free ASDSF convergence stop (chains pooled, one primary result) — no per-seed replicate-OUTPUT/collection mode yet. Full seed-sweep still lives in the experiment harnesses. |
 | F1.4 | ESS, R̂, autocorrelation, ASDSF, alignment-trace ESS | ✓ | `diagnostics.ts` (`effectiveSampleSize`, `rHat`, `autocorrelation`, `averageStdDevSplitFrequencies`, `alignmentTraceESS`). |
 | F1.4 | Multivariate R̂ (Vats-Knudson 2021) | ✓ | `vatsKnudsonRHat`, `lugsailBatchMeansVariance`, `lugsailESS` in `diagnostics.ts`. |
@@ -204,7 +204,7 @@ Test count: now 1481 fast tests (181 suites green).
 | F5.5 | BEAST XML → plugin importer | ~ | **PARTIAL: a read-only BEAST XML parser is shipped** (`parseBeastXML`, `ts/io/beast-xml.ts`, `io-beast-xml.test.ts`) — extracts taxa / alignment / model fragments; NOT yet wired to the plugin framework or a CLI `import` path. |
 | F5.5 | Worked third-party plugin example (Ka/Ks) | ✓ | **SHIPPED 2026-07-01.** The Goldman–Yang (1994) M0 codon Ka/Ks sampler (`ts/substmodels/goldman-yang.ts`, `goldmanYangKaKsPrior`) — the reference "own a factor + resample a scalar" plugin (plugin-author-guide worked exemplar). Owns `codon.omega` (+ optional `codon.kappa`) `RealArray` slots; overrides `'substitution-felsenstein'` (ext C) by rebuilding a 61-codon reversible GY94 `Q = π_j·(ts?κ:1)·(nonsyn?ω:1)` (unit-rate normalised) from ω/κ and scoring the shared `computeLogSub` (factored out of `makeTKFLogLikelihoodComponents`); resamples ω/κ via multiplicative log-space RW Metropolis slides (proposal HR `log(x'/x)`; ARR σ-adaptation via ext F). Priors Gamma(ω), Gamma(κ). Built on the F2.3 codon machinery (prefix-code alphabet + genetic-code table). **Validated:** `goldman-yang.test.ts` (18 tests — Q reversibility / ts-tv / syn-nonsyn / unit-rate, prior density, override == `computeLogSub`, operator logHR) + `_stat_goldman_yang_omega_db.test.ts` (grid-vs-MCMC ω-posterior detailed-balance gate). Site-specific ω (M1a/M2a/branch-site) remain future → F2.12. |
 | F5.5 | Plugin author guide (one-page A–G reference) | ✓ | `doc/plugin-author-guide.md` (2026-06-11). |
-| F1.6 | Per-leaf annotation data plumbing | ✓ | Foundational (`9058462`): `History.leafAnnotations` + `LEAF_ANNOTATION_SPECS` + `validateLeafAnnotations`/`loadLeafAnnotationsTSV`/`mergeLeafAnnotations`. **Consumer helpers SHIPPED 2026-06-30:** `--leaf-annotations feature=file` / `--dates` CLI; Stockholm `#=GS` parser; Newick `[&kind=…]` (via `stripNewickMetadata` in `parseStockholm`, bracket-free trees byte-identical); manifest schema (`leafAnnotationAbsPaths`, rerun-reproducible). Parse-raw-then-coerce-once; sidecar wins over `#=GS`; DB-neutral (no input ⇒ byte-identical, gated by the full-suite golden). Still library-only (→ BEAST importer, F5.5): BEAST `<attr/>`/`<date/>` → `leafAnnotationsFromBeastTaxa`. |
+| F1.6 | Per-leaf annotation data plumbing | ✓ | Foundational (`9058462`): `History.leafAnnotations` + `LEAF_ANNOTATION_SPECS` + `validateLeafAnnotations`/`loadLeafAnnotationsTSV`/`mergeLeafAnnotations`. **Consumer helpers SHIPPED 2026-06-30:** `--leaf-annotations feature=file` / `--dates` CLI; Stockholm `#=GS` parser; Newick `[&kind=…]` (via `stripNewickMetadata` in `parseStockholm`, bracket-free trees byte-identical); manifest schema (`leafAnnotationAbsPaths`, launch-reproducible). Parse-raw-then-coerce-once; sidecar wins over `#=GS`; DB-neutral (no input ⇒ byte-identical, gated by the full-suite golden). Still library-only (→ BEAST importer, F5.5): BEAST `<attr/>`/`<date/>` → `leafAnnotationsFromBeastTaxa`. |
 | F3.2 Phase 1 | Branch-length migration to canonical slot | ✓ | Landed 2026-06-11 (`611ebfd` → `125df75`, 4 commits).  Canonical `'tree.branchLengths'` slot via `branchLengthsFromState` factory; all operators (TS/BS/PG/PGA/NNI/NNIAlign/AS/AB/AN) write via `proposedExtra`; attachment-point logic factored.  Bit-identicality regression test (`branch-length-migration-bit-identical`) pins post-migration trajectory.  See `doc/migration-playbook.md` for the four-stage template (reusable for F2.6 seqLen migration). |
 | F3.2 Phase 2 | Time-tree representation (Mode 2) | ✓ | Shipped via the F3 core (increments 1–6, #104–#111, all DB-validated).  `ts/tree-state.ts`: canonical slots `nodeTimes` / `clockRates` / `root`, `deriveBranchLengths` (`B_n = rate·duration`), `isTimeTreeMode` / `validateTreeStateMode`, calibration mandate (`validateCalibrationMandate`).  Mode-2 operators (node-height, times-scaling, up-down, clock-rate slide/swap, time-valid subtree-slide single + MTM) in `mcmc-runner.ts`.  See `f3-timetree-build`. |
 | F6.1 | EvolBrews web dashboard (v1 → v2 → v3 tiered) | ✗ | Decision resolved 2026-06-11.  Three-tier roadmap: v1 BEAUti-faithful config-builder (~2000 LOC, M-tier); v2 in-browser launcher + live dashboard via WASM (+500 LOC, S-tier); v3 checkpoint-edit-resume (+1000 LOC, M-tier — marquee feature, no competing Bayesian phylo tool offers it).  Proposal: `doc/plans/evolbrews-dashboard.md`.  Depends on F1.6 manifest schema extension + ≥3 plugin descriptors for v1; v2 needs F5.2 WASM engine (already shipped); v3 leverages F1.3 snapshot/resume + F5.5 extension F adaptation hook (both shipped). |
@@ -215,7 +215,7 @@ Test count: now 1481 fast tests (181 suites green).
 | F6a | Graphical UI / config builder | ✗ | No GUI yet — see F6.1 (EvolBrews web dashboard / BEAUti-faithful config builder). |
 | F6b | Documentation, tutorials & validation campaigns | ~ | Docs extensive (`doc/`, `doc/plugin-author-guide.md`, per-plugin references) and validation campaigns documented (`doc/findings/balibase-*`, `2x2-*`). Remaining: end-user tutorials / getting-started guide. |
 
-**Roll-up (refreshed 2026-06-23).**  Shipped since the original audit: all of F1 (NEXUS/BEAST/Newick-meta IO, Tracer/TreeAnnotator/BAli-Phy/MrBayes writers, manifest+`rerun`, the full F1.4 diagnostics + autopilot, F1.5 oracle/SBC, F1.6 leaf-annotation foundation); the **entire F5.5 plugin framework** (Stages 1/2/2B/3a + extensions A–G + author guide); **F2.1 GTR** (DNA+protein, exch/freq sampling, unit-rate-normalized #163), **F2.4 +Γ/+I**, and **indel λ/μ/r sampling** — i.e. λ, μ, r, ρ, π, α, p_inv are all now resampleable; **F3 time-trees + relaxed clock core** (Mode-2, coalescent, strict/UCLN, calibration mandate, time-valid moves); **F4.1 MCC, F4.2 consensus-MSA, F4.3 posterior-predictive, F4.4 stepping-stone, F4.6 checkpoint/resume**; **F5.1/F5.2 GPU+WASM kernels, F5.8 IUPAC, F5.10 caches (core)**, the pluggable-final-target infra (#157), and the CLI↔manifest drift guard (#159).
+**Roll-up (refreshed 2026-06-23).**  Shipped since the original audit: all of F1 (NEXUS/BEAST/Newick-meta IO, Tracer/TreeAnnotator/BAli-Phy/MrBayes writers, manifest+`launch`, the full F1.4 diagnostics + autopilot, F1.5 oracle/SBC, F1.6 leaf-annotation foundation); the **entire F5.5 plugin framework** (Stages 1/2/2B/3a + extensions A–G + author guide); **F2.1 GTR** (DNA+protein, exch/freq sampling, unit-rate-normalized #163), **F2.4 +Γ/+I**, and **indel λ/μ/r sampling** — i.e. λ, μ, r, ρ, π, α, p_inv are all now resampleable; **F3 time-trees + relaxed clock core** (Mode-2, coalescent, strict/UCLN, calibration mandate, time-valid moves); **F4.1 MCC, F4.2 consensus-MSA, F4.3 posterior-predictive, F4.4 stepping-stone, F4.6 checkpoint/resume**; **F5.1/F5.2 GPU+WASM kernels, F5.8 IUPAC, F5.10 caches (core)**, the pluggable-final-target infra (#157), and the CLI↔manifest drift guard (#159).
 
 Genuinely remaining, roughly by leverage-per-PM:
 
@@ -285,7 +285,7 @@ set than what `experiments/oracle/` covers today.
 ### F1.3 Error-handling and reproducibility hardening (S)
 - Eliminate the remaining bare `try/catch` proposal swallowers.
 - Single config-file convention (JSON or YAML) that fully
-  determines a run; `evolmoves rerun config.yaml` produces
+  determines a run; `evolmoves launch config.yaml` produces
   byte-identical traces from the same seed and data.
 - Seed-swept replicates as a first-class CLI mode
   (`--replicates 8 --seed-base 20260603`); outputs go to
@@ -329,7 +329,7 @@ testing; SBC needs the kernel-mixing fix from the experimental plan.
   parameters at the 4-leaf cell.
 - Round-trip: NEXUS-in → run → NEXUS-out → re-read produces an
   identical `History` value.
-- `evolmoves rerun config.yaml` produces bit-identical traces from
+- `evolmoves launch config.yaml` produces bit-identical traces from
   the same seed across two runs.
 
 ### F1.6 Per-leaf annotation data plumbing (S–M)
@@ -343,14 +343,14 @@ config: per-leaf static data carried into the chain at start, never
 sampled, available to LogTargetTerms via a stable read interface.
 
 **Architectural choice — manifest as the canonical artifact.**  The
-existing F1.3 `manifest.json` + `evolmoves rerun <manifest>` work
+existing F1.3 `manifest.json` + `evolmoves launch <manifest>` work
 already establishes the manifest as the per-run canonical artifact
 (records resolved options, input paths, parameters, git SHA,
 EvolMoves version).  We extend it with a `data.leafAnnotations`
 field carrying every per-leaf annotation the chain consumes.  The
 manifest is BEAST XML's role-equivalent — one file, all run state,
-versionable, runnable verbatim via `evolmoves rerun manifest.json`.
-The `rerun` round-trip must preserve every annotation byte-exact.
+versionable, runnable verbatim via `evolmoves launch manifest.json`.
+The `launch` round-trip must preserve every annotation byte-exact.
 
 **History extension.**  One new optional field:
 
@@ -397,7 +397,7 @@ Plugins never see which source was used.
 
 | Source | Format | Used for | Implementation note |
 |---|---|---|---|
-| Manifest `data.leafAnnotations` | JSON | Canonical / `rerun` reads | New manifest schema field; round-trip preserves byte-exact |
+| Manifest `data.leafAnnotations` | JSON | Canonical / `launch` reads | New manifest schema field; round-trip preserves byte-exact |
 | Sidecar TSV via CLI flag | `taxon\tvalue` | Quick CLI use, one TSV per kind | `--annotation phylogeography.deme=demes.tsv` |
 | Stockholm `#=GS` line | `#=GS taxon DE kind=value` | Embed in alignment file | Extend existing Stockholm reader |
 | Newick `[&kind=…]` on leaves | tree metadata | Embed in tree file | `ts/io/newick-meta.ts` already exists |
@@ -407,7 +407,7 @@ Plugins never see which source was used.
 **Source precedence (conflict resolution).**  When multiple sources
 populate the same `(kind, leaf)` cell, precedence is:
 
-1. Manifest `data.leafAnnotations` (authoritative; `rerun` truth).
+1. Manifest `data.leafAnnotations` (authoritative; `launch` truth).
 2. Explicit CLI flags (`--annotation kind=file.tsv`,
    `--parse-dates '…'`).
 3. File-embedded annotations (Stockholm `#=GS`, Newick `[&…]`,
@@ -415,14 +415,14 @@ populate the same `(kind, leaf)` cell, precedence is:
 
 Any conflict is logged loudly at chain start (a warning line per
 disagreement, listing kind / leaf / source-1-value / source-2-value).
-The manifest written for `rerun` always contains the resolved value;
+The manifest written for `launch` always contains the resolved value;
 re-running from a manifest is deterministic.
 
 **Effort.**  ~250 LOC total, mostly in `ts/io/` and `ts/history.ts`:
 
 - `History.leafAnnotations` field + ts-level `Map<…>` machinery: ~30 LOC.
 - `LEAF_ANNOTATION_SPECS` registry + chain-start validator: ~30 LOC.
-- Manifest schema extension + `rerun` round-trip: ~50 LOC.
+- Manifest schema extension + `launch` round-trip: ~50 LOC.
 - Per-input-format readers (Stockholm `#=GS`, Newick `[&…]`,
   BEAST XML `<attr/>`/`<date/>`, sidecar TSV, regex parser): ~80 LOC
   spread across the existing readers.
@@ -443,7 +443,7 @@ plugin's first use.
 
 **Validation criteria.**
 - Round-trip: manifest with `data.leafAnnotations` round-trips
-  byte-exact through `rerun`.
+  byte-exact through `launch`.
 - Stockholm `#=GS` + sidecar TSV + manifest each independently
   produce the same `History.leafAnnotations` map for the same
   underlying data.
@@ -1850,7 +1850,7 @@ into a checkpoint-edit-resume workflow (v3).  Full proposal:
 `doc/plans/evolbrews-dashboard.md`.
 
 **Architectural strategy:** EvolBrews is a panel-based UI that
-produces an `evolmoves rerun`-compatible manifest.json — the BEAST
+produces an `evolmoves launch`-compatible manifest.json — the BEAST
 XML equivalent.  The manifest is the single canonical artifact
 (matches F1.3 framing); no proprietary save format.  Plugin discovery
 is via per-plugin `PluginDescriptor` metadata, so third-party plugins
@@ -1885,7 +1885,7 @@ cluster orchestration) is a separate post-v3 workstream, NOT a tier.
   noise) to the same manifest run via CLI engine.
 - v3: pause-resume-without-edit produces bit-identical trajectory to
   the unpaused chain (F3.2 bit-identicality pattern).  `editLog`
-  replay via `evolmoves rerun` reproduces the edited-chain posterior
+  replay via `evolmoves launch` reproduces the edited-chain posterior
   bit-identically.  Operator-weight edits don't bias the eventual
   posterior (verify on simulated ground-truth fixture).
 
@@ -2149,7 +2149,7 @@ Given finite engineering time, build *in the order that
 maximises adopters per PM invested*. Three rules:
 
 1. **Ship F1 before anything else.** A tool that can't read NEXUS,
-   write `.log` for Tracer, or be `rerun config.yaml` is not
+   write `.log` for Tracer, or be `launch config.yaml` is not
    usable, regardless of how good the kernel is. F1 takes ~ 8 PM
    and is the single most adoption-leveraged spend.
 2. **F2 substitution-model breadth and F4.2 alignment-consensus

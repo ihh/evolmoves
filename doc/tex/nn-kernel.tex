@@ -1,0 +1,138 @@
+% =====================================================================
+%  Neural-guided reattachment proposals  (\input'ed by main.tex near the end)
+% ---------------------------------------------------------------------
+%  A separate file for the learned (neural) MCMC-proposal build-out, batched
+%  here for one end-of-program review under Ian's "Amendment Waiver" (granted
+%  2026-07-02) — the same quarantine pattern as phylodynamics.tex /
+%  substitution.tex.  The waiver covers ONLY this appendix and forbids any edit
+%  to the core dynamic-programming moves in the main body.  Design records:
+%  doc/proposals/nn-mcmc-proposal-{design,plan}.md, doc/plans/nn-kernel-kickoff.md,
+%  and the amendment proposal doc/proposals/nn-candidate-scorer-latex-amendment.md.
+% =====================================================================
+
+\section{Neural-guided reattachment proposals}
+\seclabel{nnkernel}
+
+The reattachment kernel (\algoref{prunegraftalign}) selects its target branch through a pluggable
+attachment sub-proposal $\proposal_{\rm att}$ whose only requirement is a strictly positive weight per
+candidate (\secref{pluggableattach}).  This appendix specifies a {\em learned} such policy: a proposal
+network $\pi_\theta$ tuned by policy-gradient reinforcement learning to select target branches that make
+the chain mix faster, while Metropolis--Hastings against the true target $\targetdistribution$ keeps the
+sampler exact for {\em any} $\theta$.  The learned piece is confined to a per-candidate {\em additive
+residual} on the existing data-informed selection weight, so the correctness surface is a single seam
+(\secref{nnresidual}); the encoder, heads, and training loop (\secref{nnnet}, \secref{nnreward}) sit
+entirely behind it and are efficiency machinery, never correctness machinery.  This is the
+score-function firewall the project already relies on for the hand-designed and constraint policies of
+\secref{pluggableattach}, applied to a network: {\em Metropolis--Hastings owns correctness; the network
+owns only the mixing rate.}
+
+\subsection{The learned additive residual}
+\seclabel{nnresidual}
+
+Write the attachment sub-proposal's weight on candidate branch $c\in\attachcand(\history)$ of the
+contracted tree as the exponential of an additive log-weight,
+\begin{equation}
+\proposal_{\rm att}(c\mid\history)\ \propto\ \exp\!\Big(\underbrace{\beta\log L_{\rm sub}(\history_c)}_{\text{data-informed anchor}}\ +\ \underbrace{f_\theta(c\mid\history)}_{\text{learned residual}}\Big),
+\qquad c\sim\proposal_{\rm att}(\cdot\mid\history),
+\eqnlabel{nnresidualweight}
+\end{equation}
+normalised over the candidate set $\attachcand(\history)$.  The anchor $\beta\log L_{\rm sub}(\history_c)$
+is the carried-homology substitution score already used by the likelihood-weighted policy of
+\secref{pluggableattach} (the bali-phy edge selection); $f_\theta$ is a real-valued residual emitted by
+the network of \secref{nnnet}.  Three properties make \eqnref{nnresidualweight} a correctness-neutral
+extension of the existing seam.
+
+\paragraph{It generalises the support filter.}
+The feasibility filter of \secref{pluggableattach} --- which restricts $\attachcand$ to
+$\attachcand_{\feasible}$ by an indicator $\feasible(\history_c)\in\{0,1\}$ --- is the two-valued special
+case $f_\theta\in\{0,-\infty\}$ of \eqnref{nnresidualweight} (feasible $\mapsto 0$, infeasible
+$\mapsto-\infty$).  A learned network supplies a general real-valued $f_\theta$: the same additive
+log-weight seam at continuous resolution.
+
+\paragraph{Invariance holds for any $\theta$, and $f_\theta\equiv 0$ is the base policy.}
+By the arbitrary-weights argument of \secref{pluggableattach}, $\targetdistribution$ is invariant for any
+strictly positive $\proposal_{\rm att}$, hence for \eqnref{nnresidualweight} at every $\theta$: the policy
+enters the acceptance of \algoref{prunegraftalign} {\em only} through the exactly-computed selection
+ratio $\proposal_{\rm att}(\text{rev})/\proposal_{\rm att}(\text{fwd})$ --- the ratio of the candidate
+normalisers over $\attachcand(\history')$ and $\attachcand(\history)$, the one factor of the acceptance
+$A$ that the sub-proposal contributes (the multiple-try weights $\eqnref{pgamtmweight}$ are unchanged).
+The residual is folded {\em identically} into the forward selection $\proposal_{\rm att}(\cdot\mid\history)$
+and the reverse $\proposal_{\rm att}(\cdot\mid\history')$.  At $f_\theta\equiv 0$ the weight
+\eqnref{nnresidualweight} is exactly the base likelihood-weighted policy, so an untrained or mis-trained
+network at worst recovers, and never corrupts, the hand-designed proposal.
+
+\paragraph{The one obligation: canonical-history invariance.}
+The single correctness requirement the residual owes is that $f_\theta(c\mid\history)$ be a {\em
+deterministic function of the canonical history}: invariant under the arbitrary child ordering at each
+internal node and under a consistent relabelling of the leaves.  Only then do the forward selection
+$\proposal_{\rm att}(c\mid\history)$ and the reverse $\proposal_{\rm att}(c'\mid\history')$ assign the
+{\em same} weight to the corresponding candidate, so the selection ratio in $A$ is the intended one.  A
+non-canonical featurisation would compute the forward and reverse normalisers from different feature
+vectors, silently falsifying the ratio and hence the acceptance.  This invariance cannot be inferred from
+a passing detailed-balance / per-state-flux diagnostic --- such a diagnostic is blind to a miscalibrated
+selection weight, which perturbs the proposal density but not the per-state flux --- so it must be
+established directly (by construction of the featuriser and an explicit invariance test).  It is the
+{\em sole} property the learned piece must prove; everything else about $f_\theta$ is a mixing-efficiency
+choice behind the exact kernel.
+
+\subsection{The proposal network}
+\seclabel{nnnet}
+
+The network maps each candidate to its residual $f_\theta(c\mid\history)$ through a shared per-node
+encoder and a regraft-target head.  Its inputs are a canonical featurisation of the candidate (a fixed
+vector of order-free quantities --- the anchor score $\log L_{\rm sub}$, incident branch lengths, pruned-
+subtree leaf count, graph distances --- augmented, as the design matures, by per-node content: the
+substitution-model posterior marginals (inside $\times$ outside conditional likelihoods), a Fitch
+parsimony / homoplasy load, a saturation flag, and the analytic branch-length gradient
+$\partial\ell/\partial t_e$).  The content features vary over alignment columns, so their per-node
+encoder must be subquadratic in alignment length $L$ (it is paid, uncached, on every neural-guided move,
+whereas the likelihood floor is only the Felsenstein scan): a bidirectional selective state-space (Mamba)
+encoder over columns \cite{GuDao2023} gives an $O(L)$ per-node cost.  The heads factor the proposal
+autoregressively (move type, source, regraft target, continuous lengths); the correctness-bearing v1
+scope is the {\em regraft-target head only} --- the residual $f_\theta$ of \eqnref{nnresidualweight} ---
+with the residual's output layer zero-initialised so that a fresh network reproduces the base policy
+exactly.  All feature computation happens in the (non-differentiated) sampler environment; nothing about
+the sampler enters the network's autodiff graph.
+
+\subsection{Training: REINFORCE on a windowed-displacement reward}
+\seclabel{nnreward}
+
+Treat the chain as a Markov decision process and tune $\theta$ by the policy-gradient estimator
+\cite{Williams1992, SuttonBarto2018}
+\begin{equation}
+\nabla_\theta J \;=\; \mathbb{E}\Big[\textstyle\sum_t \nabla_\theta\log\pi_\theta(a_t\mid s_t)\,\big(G_t-b_t\big)\Big],
+\eqnlabel{nnreinforce}
+\end{equation}
+with the return built from a {\em backward-windowed mean-squared displacement} reward
+$R_t=\frac1{W'}\sum_{w=1}^{W'}\lVert x_t-x_{t-w}\rVert^2$ ($W'=\min(W,t)$), a standardised weighted sum
+of the per-axis squared jumps in topology (Robinson--Foulds), branch length, and alignment.  The reward
+is {\em truth-free} and fully determined the instant $x_t$ is chosen (the window looks backward, so no
+forward rollout is needed to evaluate it); at stationarity it estimates a truncated, trace-weighted
+integrated autocorrelation, so maximising it minimises autocorrelation across all directions of state
+space at once.  The window $W$ is set adaptively by Sokal/Geyer initial-sequence estimation
+\cite{Geyer1992} (a {\em multiple} of the integrated autocorrelation time).  The variance of
+\eqnref{nnreinforce} is reduced by the {\em sibling leave-one-out} (RLOO) baseline native to the
+multiple-try method \cite{LiuLiangWong2000}: the $K$ candidate branches drawn at a step share the backward
+window, so the leave-one-out mean of their windowed rewards is a valid, action-independent baseline
+computed from the trials already taken.  Training is {\em offline}: real chains are run under the base
+likelihood-weighted policy with their attachment-selection trajectories logged (the sampler's
+$\mathtt{--nn\text{-}log\text{-}trajectories}$ trace: candidate branches, selection logits, chosen index);
+$\theta$ is fit to the logs, then {\em frozen} for a clean deployment chain, sidestepping the ergodicity
+hazard of adapting $\theta$ along the chain \cite{AtchadeRobertsRosenthal2011}.  The reward NEVER enters
+the acceptance $A$ --- it shapes $\theta$ offline only --- so its design is unconstrained by correctness.
+
+\subsection{Correctness and validation}
+\seclabel{nnvalidation}
+
+The neural policy inherits the exactness of \algoref{prunegraftalign}: $\theta$ enters the acceptance only
+through the exact selection ratio of \eqnref{nnresidualweight}, so the chain targets $\targetdistribution$
+for every $\theta$.  Three regressions pin this.  First, {\em bit-identicality at $f_\theta\equiv 0$}: with
+a zero residual the chain must reproduce the base likelihood-weighted policy byte-for-byte (the standard
+zero-perturbation regression).  Second, {\em featuriser invariance}: the residual's inputs must be
+identical under child-order permutation and leaf relabelling (\secref{nnresidual}); this is the sole
+selection-correctness gate, since the per-state-flux diagnostics cannot see a non-canonical weight.
+Third, {\em simulation-based calibration}, reused as a $\theta$-agnostic check --- it must pass at any
+$\theta$, trained or not, because correctness is Metropolis--Hastings-owned; a failure signals a
+reverse-density bookkeeping bug, not a model bug.  As an efficiency (not correctness) diagnosis, the
+simulation oracle checks that high reward correlates with approach to the known true tree, exposing a
+proposal that games the reward without mixing.

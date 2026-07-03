@@ -1,0 +1,133 @@
+# Neural-proposal kernel — clean-context kickoff handoff
+
+**Purpose:** a start-here handoff for an agent picking up the **neural-guided MCMC proposal kernel**
+(REINFORCE-trained regraft proposals) with a fresh context. The **0D groundwork is already SHIPPED**
+(always-off, correctness-neutral); this doc says what's there, the non-negotiable correctness invariants,
+and the phased build that remains. Prepared 2026-07-02.
+
+---
+
+## 0. What this is (one paragraph)
+
+Treat MCMC as an MDP and tune a proposal net `π_θ` by **REINFORCE** on a **backward-windowed
+mean-squared-displacement** reward (a truth-free proxy for trace-weighted mixing), with the **sibling
+leave-one-out (RLOO)** baseline native to Multiple-Try Metropolis. The learned piece is a **per-candidate
+additive residual `f_θ`** on the regraft target-edge selection score, consumed by the existing MTM
+reattach kernel. It is DB-safe **by construction**: the residual enters the forward and reverse candidate
+enumerations *identically*, so "arbitrary/learned weights affect mixing, not correctness" (the
+Extension-I firewall lemma). `f_θ ≡ 0` ⇒ **bit-identical** to today.
+
+## 1. Read these first (authoritative, in order)
+
+1. `doc/proposals/nn-mcmc-proposal-plan.md` — the reconciliation + **phased build (§5)** + the
+   **correctness plan (§6, non-negotiable)** + open decisions (§7). **The spine.**
+2. `doc/proposals/nn-mcmc-proposal-design.md` — the underlying design (the MDP framing, the net).
+3. `doc/plans/evolbrews-execution-plan.md` §0D — the groundwork scope + decisions (10)–(12).
+4. `ts/priors.ts` lines ~485–582 — the `candidateScorer` seam doc-comment + `AttachScorerCtx` +
+   **the CORRECTNESS OBLIGATION** (read this verbatim before touching the scorer).
+
+## 2. What's already SHIPPED (0D groundwork — do NOT rebuild; all always-off, bit-identical when unused)
+
+- **The seam.** `ts/priors.ts`: `attachmentPolicy.candidateScorer?: (ctx: AttachScorerCtx) => Real` — a
+  per-candidate additive residual on the likelihood-weighted selection logit. `AttachScorerCtx` gives the
+  contracted tree, root, `j`/`x`, the oriented candidate edge `{l,n}`, the β-less carried-homology
+  `sSubst`, and the base `history`. `ts/mcmc-runner.ts`:
+  `likelihoodWeightedAttachmentProposal(params, beta, candidateScorers = [])` folds the residual into
+  BOTH `scoreAll` paths (forward `sample` + reverse `logHRContribution`); `scoreCarriedEdgeSub`,
+  `bfsNodeDepths`, `MoveOutcome.reattachTrace?`, `MCMCConfig.logTrajectory?`, `ReattachTrace`/
+  `AttachmentSelectionSink` are exported.
+- **The featurizer.** `ts/nn-features.ts`: `extractCandidateFeatures(input): Float32Array`,
+  **`FEATURE_SCHEMA_VERSION = 1`**, and the **FROZEN** `FEATURE_NAMES_V1` (6 scalars: `sSubst`,
+  `candidateBranchLen`, `pendantBranchLen`, `mergedBranchLen`, `xSubtreeLeafCount`, `graphDistJToL`).
+  Invariance-tested (`nn-features-invariance.test.ts`) — features identical under child-permutation +
+  leaf-relabel. **Do not change the v1 schema without bumping the version** (logged trajectories must stay
+  replayable).
+- **The reward.** `ts/nn-reward.ts`: `computeWindowedMSD(...)` (backward-windowed, z-scored, weighted
+  topology/branch/alignment displacement; window 8, equal weights = the v1 frozen choice). **Truth-free.**
+- **The logger + replay.** `ts/nn-trajectory-logger.ts` (`makeTrajectoryLogger`, `TrajectoryRow`,
+  reads the `onProposal` hook under `logTrajectory`; **relocated from `experiments/` to the production tier
+  in P0** so the CLI can import it) + `ts/experiments/nn-replay.ts`
+  (`readTrajectory`, `selectionLogQFromRow`, `verifyRoundTrip` — proves the logs reconstruct `∇log π_θ`).
+- Tests: `candidate-scorer-bit-identical.test.ts`, `nn-features-invariance.test.ts`,
+  `nn-trajectory-logger.test.ts`, `nn-reward.test.ts` (all green).
+
+## 3. Correctness invariants — NON-NEGOTIABLE (from plan §6)
+
+1. **`f_θ ≡ 0` ⇒ bit-identical.** Adding/enabling the residual path with a zero net must reproduce today's
+   chain byte-for-byte. This is the primary regression gate (`candidate-scorer-bit-identical.test.ts`
+   already pins the seam; extend it as the net wires in).
+2. **The scorer MUST be a deterministic function of the CANONICAL history** — invariant under child-order
+   permutation AND leaf relabelling — so the forward `q(c|H)` and reverse `q(c'|H')` featurise the
+   corresponding candidate identically. **The featurizer-invariance test is the SOLE correctness gate for
+   this** (flux DB is BLIND to selection-weight bugs — a non-canonical scorer silently breaks the MH ratio
+   without failing a flux/DB check). Any new feature must pass the invariance test.
+3. **The residual is added IDENTICALLY forward and reverse** (inside the single `scoreAll` enumeration).
+   Do not add it on only one side, or condition it on move direction — that breaks the firewall.
+4. **The reward NEVER enters acceptance.** Windowed-MSD trains θ *offline*; it is never in α. It is
+   truth-free for v1; if truth ever enters the reward it must be quarantined to the offline gradient and
+   NEVER touch the chain.
+
+## 4. The phased build that remains (plan §5)
+
+- **P0 — log trajectories. ✅ SHIPPED 2026-07-02.** The `--nn-log-trajectories <file.jsonl>` CLI flag is
+  wired (`options-spec.ts` + `ts/cli/evolmoves.ts`): it sets `MCMCConfig.logTrajectory` + the logger's
+  `onProposal` on the single-chain config and closes the stream at teardown; the `nn-trajectory-logger.ts`
+  logger was relocated `experiments/` → production `ts/`. Records under `attach:'likelihood'` (the default),
+  refused with `--replica`/`--families`/multi-chain-ASDSF. `cli-nn-log-trajectories.test.ts` is the
+  end-to-end gate (flag → replayable JSONL). **Still to do (P2-side):** assemble the scalar windowed-MSD
+  reward from the logged displacement components + emit the per-sibling reward join (the reward code
+  `nn-reward.ts` + the replay `nn-replay.ts` exist; the trajectory rows now feed them).
+- **P1 — wire `f_θ` as the residual + the bit-identical gate.** Deploy a net's per-candidate output as the
+  `candidateScorer` residual on `scoreEdge`; `reattachMTM` consumes it. With `f_θ ≡ 0` the chain MUST be
+  bit-identical (the regression gate). This is where correctness is won or lost — invariants §3 apply.
+- **P2 — train offline** (REINFORCE + the sibling-LOO/RLOO baseline) on the logged trajectories. Offline,
+  so the reward computation and net training never touch the sampler's hot loop or its correctness.
+- **P3 — deploy** (the Rust/WASM net forward-pass as the residual; measure ESS/second + the oracle check:
+  high reward must correlate with real mixing gains).
+
+## 5. Open decisions (plan §7 + execution-plan 0D)
+
+- **(10) RLOO baseline over the CANDIDATE set** (the MTM siblings), not the K length-retries — decided.
+- **(11) The `candidateScorer` LaTeX amendment** to `\secref{pluggableattach}` (the residual generalises
+  the filter's `{0,−∞}` mask to a real additive logit; DB by the same firewall lemma) — **propose-first**
+  before landing the net (spec-first; a one-paragraph amendment). Named deferral from 0D.
+- **(12) The v1 feature schema is FROZEN** (`FEATURE_SCHEMA_VERSION = 1`) — freeze before logging at scale;
+  bump the version to add features (keeps old logs replayable).
+- **v1 move scope = the regraft TARGET head only** (the residual on `scoreEdge`); move-type / source /
+  continuous-length heads are later.
+- Reward weighting across RF / branch-length / alignment — start equal z-scored weights (the shipped
+  default); it's a cheap reward-design knob *outside* the gradient graph.
+
+## 6. Tiers + logistics
+
+- **TypeScript is the reference tier** (the seam, featurizer, reward, logger all live here). The net's
+  training + deploy forward-pass target **Rust/WASM** (plan §4: same forward pass trains and deploys, no
+  train/deploy drift). v1 can prototype the net in TS.
+- **Work on a branch** (e.g. `nn-kernel`), not `main`; rebase periodically. The NN work is largely additive
+  to `mcmc-runner.ts` / `priors.ts` (the seam) + new `ts/nn-*.ts` / `ts/experiments/nn-*.ts` files.
+- **The seam is a stable contract** the kernel-side agent maintains: `candidateScorer` / `AttachScorerCtx`,
+  the frozen featurizer, the windowed-MSD reward, the trajectory logger/replay. If you need a new feature
+  or a seam change, that's a coordination point — flag it (and bump `FEATURE_SCHEMA_VERSION`).
+
+## 7. First-tasks checklist
+
+- [x] Branch `nn-kernel` off `main`. *(2026-07-02)*
+- [x] Read plan §5–§7 + the `priors.ts` `candidateScorer` correctness obligation.
+- [x] P0: wire `--nn-log-trajectories <file.jsonl>` (options-spec + cli, reusing `logTrajectory` +
+      the logger); capture real chains under `attach:'likelihood'`. *(SHIPPED 2026-07-02 — the logger was
+      relocated to the production tier `ts/nn-trajectory-logger.ts`; single-chain guard + teardown-close;
+      `cli-nn-log-trajectories.test.ts` end-to-end gate.)*
+- [x] Propose the `candidateScorer` LaTeX amendment to `\secref{pluggableattach}` (spec-first).
+      *(PROPOSED — `doc/proposals/nn-candidate-scorer-latex-amendment.md`, awaiting Ian's approval; main-body
+      spec, NOT under the phylodynamics/substitution exemptions.)*
+- [ ] P1: wire the net output as the `candidateScorer` residual; **extend the `f_θ ≡ 0` bit-identical
+      gate** + keep the featurizer-invariance test green (the sole selection-correctness gate). *(Needs a
+      trained net — sequence after P2.)*
+- [ ] P2: offline REINFORCE + RLOO baseline on the logs; verify the replay round-trip reconstructs the
+      gradient (`nn-replay.ts:verifyRoundTrip`). *(NEXT — the P0 logs now feed it.)*
+- [ ] P3: Rust/WASM deploy; ESS/second + oracle check.
+
+**The correctness one-liner to keep in view:** the net changes *which candidate is proposed*, never the
+*acceptance ratio* — the residual rides symmetrically in the MTM Hastings normaliser, `f_θ≡0` is
+bit-identical, and the featurizer-invariance test is the only thing standing between a mixing win and a
+silent DB break. Never trade any of those for a mixing gain.

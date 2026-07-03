@@ -20,7 +20,7 @@ import { parseTreeAndMSA } from '../history';
 import { Alphabet, createDummyAlphabetMapping } from '../sequence';
 import { DenseRateMatrix } from '../submat';
 import { TKF92Params } from '../tkf';
-import { makeTrajectoryLogger } from '../experiments/nn-trajectory-logger';
+import { makeTrajectoryLogger } from '../nn-trajectory-logger';
 import { readTrajectory, verifyRoundTrip, selectionLogQFromRow } from '../experiments/nn-replay';
 import { selectionLogQ } from '../mcmc-runner';
 import { FEATURE_SCHEMA_VERSION } from '../nn-features';

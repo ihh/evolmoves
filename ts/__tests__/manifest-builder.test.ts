@@ -2,8 +2,8 @@
  * manifest-builder.test.ts — the EvolBrews v1 UI→kernel contract.
  *
  * Unit guards on the pure builder, PLUS the load-bearing acceptance test: a builder-emitted
- * `manifest.json` runs unchanged via `evolmoves rerun` and produces a coherent chain (execution-plan
- * Phase 1: "EvolBrews-emitted manifest → evolmoves rerun → coherent chain").
+ * `manifest.json` runs unchanged via `evolmoves launch` and produces a coherent chain (execution-plan
+ * Phase 1: "EvolBrews-emitted manifest → evolmoves launch → coherent chain").
  */
 import * as fs from 'fs';
 import * as os from 'os';
@@ -75,7 +75,7 @@ describe('manifest-builder — pure logic', () => {
         expect(() => validateSelection(['bdsky-tree-prior', 'gtr', 'invariable-sites'], PLUGINS)).not.toThrow();
     });
 
-    it('assembles a rerun-shaped manifest (v1, mcmc, inputs/outputs)', () => {
+    it('assembles a launch-shaped manifest (v1, mcmc, inputs/outputs)', () => {
         const m = buildRunManifest({
             activePlugins: ['gtr'],
             optionValues: { iterations: '5' },
@@ -102,8 +102,8 @@ describe('manifest-builder — pure logic', () => {
     });
 });
 
-describe('manifest-builder — evolmoves rerun round-trip', () => {
-    it('a builder-emitted manifest runs unchanged via `evolmoves rerun`', () => {
+describe('manifest-builder — evolmoves launch round-trip', () => {
+    it('a builder-emitted manifest runs unchanged via `evolmoves launch`', () => {
         const manifestFile = tmpFile('.manifest.json');
         const outputFile = tmpFile('.stk');
         try {
@@ -118,7 +118,7 @@ describe('manifest-builder — evolmoves rerun round-trip', () => {
             }, PLUGINS);
             fs.writeFileSync(manifestFile, JSON.stringify(manifest, null, 2) + '\n');
 
-            const r = spawnSync('npx', ['tsx', CLI, 'rerun', manifestFile], {
+            const r = spawnSync('npx', ['tsx', CLI, 'launch', manifestFile], {
                 encoding: 'utf-8', timeout: 120000,
                 cwd: path.resolve(__dirname, '..', '..'),
             });

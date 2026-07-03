@@ -24,6 +24,7 @@ import { DenseRateMatrix, BlockyRateMatrix, denseRateMatrixFromJSON, blockyRateM
 import { MCMCMoveWeights } from '../mcmc-runner';
 import { runMCMC, MCMCConfig, buildTargetConfig,
     MODE1_TOPOLOGY_MOVES, MODE1_BRANCH_LENGTH_MOVES, MODE2_NATIVE_TOPOLOGY_MOVES, ALIGNMENT_MOVES } from '../mcmc-runner';
+import { makeTrajectoryLogger, TrajectoryLogger } from '../nn-trajectory-logger';
 import { runReplicaMCMC, ReplicaMCMCAsyncConfig } from '../replica-mcmc';
 import { LogTargetTermSpec, buildTerm } from '../term-codec';
 import { runMultiChainMCMC } from '../multichain-mcmc';
@@ -193,7 +194,7 @@ function tolerantInput(baseAlph: Alphabet, strict: boolean): {
 }
 
 /** Lenient tolerant `parseStockholm` for read-only consumers of sample traces
- *  (consensus / posterior-predictive / rerun): a trace written by `mcmc` may
+ *  (consensus / posterior-predictive / launch): a trace written by `mcmc` may
  *  carry IUPAC degenerate residues, so parse against the extended alphabet with
  *  the lenient decoder rather than silently dropping those rows. */
 function parseStockholmLenient(content: string, baseAlph: Alphabet): ReturnType<typeof parseStockholm> {
@@ -268,7 +269,7 @@ function progressBar(current: number, total: number, width: number = 30): string
 // `evolmoves mcmc` invocation bit-identically.  Captures the CLI
 // options, tool version, git SHA (when in a git repo), and
 // resolved absolute input/output paths.  Written when the user
-// passes `--manifest <file>`; consumed by `evolmoves rerun`.
+// passes `--manifest <file>`; consumed by `evolmoves launch`.
 //
 // Schema is deliberately small and self-describing — third-party
 // pipelines (Snakemake, Nextflow) can read it without an evolmoves
@@ -285,13 +286,13 @@ interface RunManifest {
      *  `null` when not in one or git is unavailable. */
     gitSha: string | null;
     /** ISO-8601 timestamp at which the run STARTED.  Informational
-     *  only — `rerun` does not use it. */
+     *  only — `launch` does not use it. */
     timestamp: string;
     /** Name of the subcommand that wrote the manifest. */
     command: 'mcmc';
     /** The parsed CLI option object exactly as commander produced it.
      *  All values are JSON-safe (numbers, strings, booleans).  Loaded
-     *  verbatim into `rerun`'s dispatch — paths re-resolved through
+     *  verbatim into `launch`'s dispatch — paths re-resolved through
      *  `inputs`/`outputs` so the manifest stays relocatable when run
      *  from a different cwd. */
     options: Record<string, unknown>;
@@ -301,7 +302,7 @@ interface RunManifest {
         modelAbsPath: string;
         /** F1.6 — resolved absolute paths of the per-leaf annotation
          *  sidecar TSVs (`--leaf-annotations feature=file`, plus a
-         *  synthetic `sampling.date` entry for `--dates`), so `rerun`
+         *  synthetic `sampling.date` entry for `--dates`), so `launch`
          *  reproduces the annotations from a different cwd.  Omitted when
          *  no annotation sidecar was supplied (older manifests + the
          *  no-annotation common case stay unchanged). */
@@ -362,7 +363,7 @@ export function writeManifest(
  *  come straight from the {@link OPTION_SPECS} registry (web-readiness §8 — the same
  *  source the commander generator uses, so they cannot drift); commander's auto-added
  *  program globals (`--version`) are still read from `program.options`.  Because
- *  `rerun` replays `manifest.options` through the SAME `executeMcmcRun` handler as
+ *  `launch` replays `manifest.options` through the SAME `executeMcmcRun` handler as
  *  `mcmc`, a flag is automatically valid in both the moment it is registered; this
  *  set lets {@link readManifest} REJECT a key the CLI doesn't understand (a
  *  renamed/removed option, or a hand-authored typo) instead of commander silently
@@ -451,6 +452,7 @@ mcmcCommand.action(executeMcmcRun);
 interface McmcOptions {
     input: string; model: string;
     output?: string; trace?: string; samples?: string; manifest?: string; maxSeconds?: number;
+    nnLogTrajectories?: string;
     iterations: number; seed: number; thinning: number; burnIn: number;
     quiet: boolean; auto: boolean; targetEss?: number;
     essMetric: 'logL' | 'alignment' | 'topology' | 'mixed';
@@ -662,6 +664,10 @@ async function executeMcmcRun(opts: any): Promise<void> {
         const outputPath = cfg.output;
         const tracePath = cfg.trace;
         const samplesPath = cfg.samples;
+        // EvolBrews 0D (neural-proposal groundwork): --nn-log-trajectories writes each
+        // regraft move's forward attachment-selection trajectory to versioned JSONL (the
+        // logger fills it from already-computed logits — a pure sink, chain unchanged).
+        const nnLogPath = cfg.nnLogTrajectories;
         const maxSeconds = cfg.maxSeconds;
         const manifestPath = cfg.manifest;
         const iterations = cfg.iterations;
@@ -688,6 +694,27 @@ async function executeMcmcRun(opts: any): Promise<void> {
         // multi-chain trace nonsensically).
         const autoBurn = (cfg.autoBurnIn || autoMode) && !useAsdsf;
         const strictInput = cfg.strictInput;
+
+        // EvolBrews 0D: --nn-log-trajectories is single-chain only — the replica /
+        // multi-family / multi-chain-ASDSF paths build their own configs (or interleave
+        // rungs/chains), so a shared `onProposal` sink would either be ignored (silent
+        // no-output) or mix trajectories across chains.  Refuse loudly; --target-ess is a
+        // single-chain hands-free stop and stays compatible.
+        if (nnLogPath && (cfg.replica || (opts.families && opts.families.length > 0) || useAsdsf)) {
+            process.stderr.write(
+                'Error: --nn-log-trajectories is single-chain only — not compatible with ' +
+                '--replica, --families, or the multi-chain --auto/ASDSF stop. Use --target-ess ' +
+                'for a single-chain hands-free stop.\n');
+            process.exit(1);
+        }
+        // A trajectory file under the uniform attachment policy would stay empty (only the
+        // likelihood-weighted policy records a per-candidate selection); warn rather than
+        // silently produce a zero-row file.
+        if (nnLogPath && cfg.reattachAttach === 'uniform') {
+            process.stderr.write(
+                'Warning: --nn-log-trajectories with --reattach-attach uniform records NO rows ' +
+                '(only the likelihood-weighted attachment policy has per-candidate selection logits to log).\n');
+        }
 
         const moveWeights: MCMCMoveWeights = {
             alignSubtree: cfg.weightAlign,
@@ -904,7 +931,7 @@ async function executeMcmcRun(opts: any): Promise<void> {
             const modelAbsPath = path.resolve(process.cwd(), modelPath);
             const outputAbsPath = outputPath ? path.resolve(process.cwd(), outputPath) : null;
             const traceAbsPath = tracePath ? path.resolve(process.cwd(), tracePath) : null;
-            // F1.6 — resolve per-leaf annotation sidecars to absolute paths so `rerun` finds them.
+            // F1.6 — resolve per-leaf annotation sidecars to absolute paths so `launch` finds them.
             const leafAnnotationAbsPaths: { feature: string; path: string }[] = [];
             const laManifestArg = (opts as Record<string, unknown>).leafAnnotations;
             const laManifestList: string[] = Array.isArray(laManifestArg)
@@ -1670,13 +1697,15 @@ async function executeMcmcRun(opts: any): Promise<void> {
                 splitMergeWeight: parseFloat(opts.weightDynfieldSplitMerge),
                 archReassignWeight: parseFloat(opts.weightDynfieldSplitMerge) > 0 ? 0 : undefined,
                 splitMergeRowTemper: parseFloat(opts.dynfieldSplitMergeRowTemper),
+                splitMergeSelectEps: opts.dynfieldSplitMergeTarget ? 0.1 : 1,
+                splitMergeSelectBeta: parseFloat(opts.dynfieldSplitMergeSelectBeta),
             };
             const frK = dynOpts.fieldRateBinsK, srK = dynOpts.siteRateBinsK;
             const rateAxes = (frK > 1 || dynOpts.fieldRatePinv > 0 || srK > 1 || dynOpts.siteRatePinv > 0)
                 ? `; field-rate Γ+I bins ${frK}/p_inv ${dynOpts.fieldRatePinv} (α ${dynOpts.fieldRateAlpha}${fieldRateWeight > 0 ? ' SAMPLED' : ''}), site-rate Γ+I bins ${srK}/p_inv ${dynOpts.siteRatePinv} (α ${dynOpts.siteRateAlpha}${siteRateWeight > 0 ? ' SAMPLED' : ''})`
                 : '; rate axes OFF (bit-identical base dynfield)';
             const smNote = dynOpts.splitMergeWeight > 0
-                ? `; archetype SPLIT-MERGE ON (full Jain-Neal MH, weight ${dynOpts.splitMergeWeight}, row-temper ${dynOpts.splitMergeRowTemper}; single-cell reassignment forced OFF)`
+                ? `; archetype SPLIT-MERGE ON (full Jain-Neal MH, weight ${dynOpts.splitMergeWeight}, row-temper ${dynOpts.splitMergeRowTemper}${dynOpts.splitMergeSelectEps < 1 ? `, TARGETED selection ε=${dynOpts.splitMergeSelectEps} β=${dynOpts.splitMergeSelectBeta}` : ''}; single-cell reassignment forced OFF)`
                 : '';
             pushTerm({ type: 'columnDynfield', params: dynParams, opts: dynOpts });
             if (!quiet) process.stderr.write(`Registered cap>2 dynfield latent-field coevolution (\\secref{tkfdp-dynfield}; K_c=${KcDyn} site classes, L=${LDyn} fields, A=${A}, piField seeded from -m equilibrium, ρ_chain ${rhoChainDyn}, α_z ${opts.dynfieldAlphaz}; reassign weight ${dynOpts.reassignWeight} subsample ${dynOpts.reassignSubsample}, site-class weight ${dynOpts.siteClassWeight}; field-param moves piClass/piArch/ρ/ρ_chain weights ${dynOpts.piClassWeight}/${dynOpts.piFieldWeight}/${dynOpts.rhoWeight}/${dynOpts.rhoChainWeight}${rateAxes}${smNote}; FIXED ALIGNMENT).\n`);
@@ -1932,6 +1961,12 @@ async function executeMcmcRun(opts: any): Promise<void> {
             }
         }
 
+        // EvolBrews 0D: open the trajectory logger (single-chain only — guarded above).
+        // A pure JSONL sink filled from the reattach move's already-computed logits; the
+        // config wires its `onProposal` + `logTrajectory` below and closes it at teardown.
+        const nnTrajLogger: TrajectoryLogger | undefined =
+            nnLogPath ? makeTrajectoryLogger(nnLogPath) : undefined;
+
         // Build async MCMC config
         const config: MCMCConfig = {
             seed,
@@ -1946,6 +1981,11 @@ async function executeMcmcRun(opts: any): Promise<void> {
             pendantRate: cfg.pendantRate,
             reattachAttach: cfg.reattachAttach,
             reattachAttachBeta: cfg.reattachAttachBeta,
+            // EvolBrews 0D: capture the reattach attachment-selection trajectory into
+            // MoveOutcome.reattachTrace and stream it to JSONL via onProposal.  Only the
+            // likelihood-weighted policy fills the trace; off ⇒ both undefined ⇒ bit-identical.
+            logTrajectory: nnTrajLogger ? true : undefined,
+            onProposal: nnTrajLogger ? nnTrajLogger.onProposal : undefined,
             adaptMoveWeights,
             moveWeightAdaptObjective,
             moveWeightAdaptInterval,
@@ -2421,6 +2461,12 @@ async function executeMcmcRun(opts: any): Promise<void> {
             }
         }
 
+        // EvolBrews 0D: flush + close the trajectory JSONL (no-op when the flag is off).
+        if (nnTrajLogger) {
+            nnTrajLogger.close();
+            if (!quiet) process.stderr.write(`Wrote ${nnTrajLogger.count()} attachment-selection trajectory rows to ${nnLogPath}\n`);
+        }
+
         // Output Stockholm
         const outputStk = historyToStockholm(outputHistory, ext.alphabet);
         if (outputPath) {
@@ -2448,13 +2494,13 @@ async function executeMcmcRun(opts: any): Promise<void> {
 }
 
 // ============================================================
-// Subcommand: rerun — re-execute a manifest.json from a prior
+// Subcommand: launch — re-execute a manifest.json from a prior
 // `evolmoves mcmc --manifest` invocation.  Bit-identical chain
 // output is the contract (deterministic RNG + same seed + same
 // input files at the recorded absolute paths).
 // ============================================================
 
-program.command('rerun')
+program.command('launch')
     .description('Re-run a previous `evolmoves mcmc` invocation from its run-manifest JSON file (bit-identical)')
     .argument('<manifest>', 'Path to the manifest.json written by `evolmoves mcmc --manifest`')
     .action(async (manifestArg: string) => {
@@ -2467,7 +2513,7 @@ program.command('rerun')
             process.exit(1);
         }
         // Re-resolve input/output paths from the manifest's absolute
-        // paths so the cwd at rerun time doesn't matter.  The original
+        // paths so the cwd at launch time doesn't matter.  The original
         // option object had relative paths (whatever the user typed);
         // we substitute the manifest's resolved absolutes.
         const opts: Record<string, unknown> = {
@@ -2487,7 +2533,7 @@ program.command('rerun')
         if (laAbs && laAbs.length > 0) {
             opts.leafAnnotations = laAbs.map(({ feature, path: p }) => `${feature}=${p}`);
         }
-        // Do not re-write a manifest by default on rerun (the original
+        // Do not re-write a manifest by default on launch (the original
         // one is already the source of truth).
         delete opts.manifest;
         await executeMcmcRun(opts);

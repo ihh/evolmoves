@@ -178,7 +178,7 @@ describe('evolmoves CLI', () => {
     });
 
     // ========================================================================
-    // F1.3 — run manifest + `evolmoves rerun`
+    // F1.3 — run manifest + `evolmoves launch`
     // ========================================================================
 
     it('--manifest writes a JSON manifest with required fields', async () => {
@@ -214,7 +214,7 @@ describe('evolmoves CLI', () => {
         }
     });
 
-    it('rerun reproduces the original Stockholm output bit-for-bit', async () => {
+    it('launch reproduces the original Stockholm output bit-for-bit', async () => {
         const manifestFile = tmpFile('.manifest.json');
         const outputFile1 = tmpFile('.stk');
         const outputFile2 = tmpFile('.stk');
@@ -228,16 +228,16 @@ describe('evolmoves CLI', () => {
             expect(r1.status).toBe(0);
             const out1 = fs.readFileSync(outputFile1, 'utf-8');
 
-            // Rerun: dispatch off the manifest, redirect output to a fresh path.
-            // To verify bit-identity we need to capture the rerun's output to a
+            // Launch: dispatch off the manifest, redirect output to a fresh path.
+            // To verify bit-identity we need to capture the launch's output to a
             // different file (the manifest records the original outputAbsPath,
             // which we overwrite by re-running anyway — but we want both files
             // to compare).  Manifest stores outputs.outputAbsPath = outputFile1;
-            // rerun will overwrite outputFile1.  Read THAT back and compare.
-            const r2 = runCLI(['rerun', manifestFile]);
+            // launch will overwrite outputFile1.  Read THAT back and compare.
+            const r2 = runCLI(['launch', manifestFile]);
             expect(r2.status).toBe(0);
             const out2 = fs.readFileSync(outputFile1, 'utf-8');
-            // After rerun, the original output file has been REWRITTEN to the
+            // After launch, the original output file has been REWRITTEN to the
             // exact same content (deterministic chain from same seed + inputs).
             expect(out2).toBe(out1);
             void outputFile2;  // unused on this code path; keep declared for symmetry.
@@ -248,7 +248,7 @@ describe('evolmoves CLI', () => {
         }
     });
 
-    it('rerun reproduces the trace TSV bit-for-bit', async () => {
+    it('launch reproduces the trace TSV bit-for-bit', async () => {
         const manifestFile = tmpFile('.manifest.json');
         const traceFile = tmpFile('.tsv');
         const outputFile = tmpFile('.stk');
@@ -260,8 +260,8 @@ describe('evolmoves CLI', () => {
             ]);
             expect(r1.status).toBe(0);
             const trace1 = fs.readFileSync(traceFile, 'utf-8');
-            // Overwrite via rerun.
-            const r2 = runCLI(['rerun', manifestFile]);
+            // Overwrite via launch.
+            const r2 = runCLI(['launch', manifestFile]);
             expect(r2.status).toBe(0);
             const trace2 = fs.readFileSync(traceFile, 'utf-8');
             expect(trace2).toBe(trace1);
@@ -272,8 +272,8 @@ describe('evolmoves CLI', () => {
         }
     });
 
-    it('rerun errors clearly on a nonexistent manifest', async () => {
-        const { stderr, status } = runCLI(['rerun', '/nonexistent.manifest.json']);
+    it('launch errors clearly on a nonexistent manifest', async () => {
+        const { stderr, status } = runCLI(['launch', '/nonexistent.manifest.json']);
         expect(status).toBe(1);
         expect(stderr).toContain('not found');
     });
@@ -533,7 +533,7 @@ describe('evolmoves CLI', () => {
         expect(registered).toBe(3);
     }, 90000);
 
-    it('rerun preserves --gtr --gamma flags via the manifest', async () => {
+    it('launch preserves --gtr --gamma flags via the manifest', async () => {
         const manifestFile = tmpFile('.manifest.json');
         const out1 = tmpFile('.stk');
         try {
@@ -545,8 +545,8 @@ describe('evolmoves CLI', () => {
             ], { timeout: 60000 });
             expect(r1.status).toBe(0);
             const stk1 = fs.readFileSync(out1, 'utf-8');
-            // Rerun writes back to out1.
-            const r2 = runCLI(['rerun', manifestFile], { timeout: 60000 });
+            // Launch writes back to out1.
+            const r2 = runCLI(['launch', manifestFile], { timeout: 60000 });
             expect(r2.status).toBe(0);
             const stk2 = fs.readFileSync(out1, 'utf-8');
             expect(stk2).toBe(stk1);
@@ -556,7 +556,7 @@ describe('evolmoves CLI', () => {
         }
     }, 90000);
 
-    it('rerun errors when manifestVersion is unsupported', async () => {
+    it('launch errors when manifestVersion is unsupported', async () => {
         const manifestFile = tmpFile('.manifest.json');
         try {
             fs.writeFileSync(manifestFile, JSON.stringify({
@@ -564,7 +564,7 @@ describe('evolmoves CLI', () => {
                 options: {}, inputs: { inputAbsPath: '/x', modelAbsPath: '/y' },
                 outputs: { outputAbsPath: null, traceAbsPath: null },
             }));
-            const { stderr, status } = runCLI(['rerun', manifestFile]);
+            const { stderr, status } = runCLI(['launch', manifestFile]);
             expect(status).toBe(1);
             expect(stderr).toContain('manifestVersion');
         } finally {
@@ -825,7 +825,7 @@ describe('evolmoves CLI — per-leaf annotations (F1.6)', () => {
         }
     });
 
-    it('records annotation sidecars in the manifest and rerun reproduces them', async () => {
+    it('records annotation sidecars in the manifest and launch reproduces them', async () => {
         const tsv = tmpFile('.tsv');
         fs.writeFileSync(tsv, 'a\tAsia\nb\tEurope\nc\tAsia\nd\tAfrica\n');
         const manifestFile = tmpFile('.manifest.json');
@@ -841,8 +841,8 @@ describe('evolmoves CLI — per-leaf annotations (F1.6)', () => {
             expect(entry).toBeDefined();
             expect(path.isAbsolute(entry.path)).toBe(true);
             const out1 = fs.readFileSync(outputFile, 'utf-8');
-            // rerun off the manifest must reproduce the output bit-for-bit.
-            const r2 = runCLI(['rerun', manifestFile]);
+            // launch off the manifest must reproduce the output bit-for-bit.
+            const r2 = runCLI(['launch', manifestFile]);
             expect(r2.status).toBe(0);
             expect(fs.readFileSync(outputFile, 'utf-8')).toBe(out1);
         } finally {
