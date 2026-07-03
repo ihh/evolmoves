@@ -104,6 +104,46 @@ Once this exists, `-m` becomes **optional** (alphabet + proposal Q + indel come 
 
 Build **DNA-first** as the first vertical slice (the most-broken case today).
 
+## Current status / handoff (2026-07-03)
+
+**Branch `evolbrew-param-sampling`, PR #21** (open, MERGEABLE) holds the whole EvolBrew web-UI reframe
+(Model-vs-Sampler, parameter sampling, structure/sampling collapse, self-documenting citations, the
+logo reflow fixes) **plus** this feature's Phases 1–3. `-m` is still mandatory; nothing here has
+regressed existing runs.
+
+- ✅ **Phase 1** — `parseAlphabet` + `ALPHABET_PRESETS` in `ts/sequence.ts` (protein preset is PAML
+  order `ARNDCQEGHILKMFPSTWYV`). Tests in `sequence.test.ts`.
+- ✅ **Phase 2** — `ts/substmodels/nucleotide.ts`: `buildNucleotideRateMatrix` + `nucleotideModelPrior`
+  (JC69/K80/HKY85, DNA/RNA), on the goldman-yang pattern. `nucleotide.test.ts`.
+- ✅ **Phase 3** — `ts/proposal-models.ts`: `alphabetKind`, `ProposalModelCtx`/`ProposalReadyModel`,
+  `proposalModelRegistry` (HKY85/GY94/WAG auto-picks), `autoPickProposalModel`. `proposal-models.test.ts`.
+  (WAG is the protein proposal default — LG isn't a code matrix; ECM stays a codon option once bundled.)
+
+**Where Phase 4 was, mid-step:** building the shared heuristic-init facility. Next concrete piece —
+`observedResidueFrequencies(history, alphabet)` (put it in a new `ts/warm-init.ts`): iterate the
+LEAF sequences and count per-symbol → freqs in alphabet order → feeds `ProposalModelCtx.observedFreqs`.
+Findings for it: `History.seqs: NodeSeqMap` (per-node `SymIndex[]`); leaves are degree-1 nodes; existing
+code reads residues via `ColumnResidues(col, history.seqs)` / iterating `history.seqs`
+(`felsenstein.ts:254`, `history.ts:575`).
+
+**Phase 4 CLI wiring (the invasive part, not started):** in `cli/evolmoves.ts`, after `initialHistory`
+(~line 1051) and before the likelihood/`runMCMC` (~1933): compute freqs, `autoPickProposalModel(
+alphabetKind(alphabet))` (unless the target substitution model is itself proposal-ready), `buildProposalQ`,
+set `config.params.sub`. Then make `-m` **optional** — `options-spec.ts:62` `mandatory: true` on the
+`model` flag — with a new `--alphabet`/`--subst-model` path + indel-rate defaults. Run the **full fast
+suite** to prove no regression (the model-loading path feeds every run).
+
+**NN-kernel safety (checked):** Phase 4 sets the proposal SUBSTITUTION Q at setup via the existing
+single-`config.params` sync (`tkf92ParamsFromState`) — it does **not** edit `mcmc-runner.ts` / `priors.ts`
+/ `nn-*.ts`. Only incidental, different-region touches in `cli/evolmoves.ts` (model-loading ~87/961/1051
+vs NN's nn-log logger ~667–715/1966) and `options-spec.ts` (model flag L62 vs `--nn-log-trajectories`
+L77). Mechanically mergeable; no coordination needed. (Distinct from the dropped proposal-PARAM fork,
+which *would* have edited the mcmc-runner proposal path.)
+
+**Also open / deferred, unrelated:** the CLI reframe (help-group reorg + additive `--subst-model`/
+`--indel-model` selectors) on branch `evolbrew-cli-reframe` (empty, just created). Dev server runs on
+`:5173` (`npm run dev --host`, no-cache) for mobile testing; the logo diagnostic was removed.
+
 ## Non-goals / deferred
 
 - Re-deriving κ under moving alignments for the estimate-from-alignment init (v1 estimators may use
