@@ -531,7 +531,7 @@ export function makeSwayingTreeScene(options: SwayingTreeOptions = {}): string {
   const xMax = cand.length ? Math.max(...xsAll) : 1;
   const third = (xMax - xMin) / 3 || 1;
   const regionOf = (x: number) => (x < xMin + third ? 0 : x < xMin + 2 * third ? 1 : 2);
-  const minCritterDist = 100;   // critters are ~130u across at scale 3.3 — keep their centres apart
+  const minCritterDist = 71;   // critters are ~92u across at scale 2.33 — keep their centres apart
   const critterLimbs: number[] = [];
   const placedSpots: Array<{ x: number; y: number }> = [];
   const minGap = (sp: { x: number; y: number }) =>
@@ -573,7 +573,7 @@ export function makeSwayingTreeScene(options: SwayingTreeOptions = {}): string {
       maxX = Math.max(maxX, px + hw); maxY = Math.max(maxY, py + hw);
     }
   }
-  for (const sp of spotOf.values()) { const r = 72; minX = Math.min(minX, sp.x - r); minY = Math.min(minY, sp.y - r); maxX = Math.max(maxX, sp.x + r); maxY = Math.max(maxY, sp.y + r); }
+  for (const sp of spotOf.values()) { const r = 51; minX = Math.min(minX, sp.x - r); minY = Math.min(minY, sp.y - r); maxX = Math.max(maxX, sp.x + r); maxY = Math.max(maxY, sp.y + r); }
 
   // Trim the bottom `trimFraction` of the tree and fade the cut out with a gradient (like the cauldron).
   // Computed from the TREE bbox, before the moon grows it.
@@ -690,7 +690,7 @@ export function makeSwayingTreeScene(options: SwayingTreeOptions = {}): string {
       `<g ${swayAttrs(li)}>` +
       `<g transform="translate(${f(sp.x - ax)},${f(sp.y - ay)})">` +
       `<g class="em-critter" style="--em-delay:${ci * 90}ms">` +
-      `<g transform="scale(3.3)" fill="${col}" color="${col}">${c.svg}</g>` +
+      `<g transform="scale(2.33)" fill="${col}" color="${col}">${c.svg}</g>` +
       `</g></g></g></g>`;
   }).join("");
 
