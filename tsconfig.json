@@ -107,9 +107,5 @@
     /* Completeness */
     // "skipDefaultLibCheck": true,                      /* Skip type checking .d.ts files that are included with TypeScript. */
     "skipLibCheck": true                                 /* Skip type checking all .d.ts files. */
-  },
-  /* The kernel tsconfig type-checks the TypeScript kernel only.  The Vite web app (web/) is a separate
-     package with its own tsconfig (JSX + DOM lib) and its own build/typecheck — without this exclude the
-     kernel tsc sweeps up web/src/*.tsx and reports spurious "Cannot use JSX" / import.meta errors. */
-  "exclude": ["node_modules", "web", "dist", "rust"]
+  }
 }
