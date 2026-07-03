@@ -8,6 +8,7 @@
  */
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { loadRegistry, RegistryFile, PluginDescriptor } from './registry';
+import { loadLogo, pickRandom, LogoManifest, PhylopicEntry } from './logo';
 import { OptionField } from './components/OptionField';
 import {
     buildRunManifest,
@@ -33,6 +34,9 @@ const COMPOSITIONAL_ORDER: { category: string; title: string }[] = [
 export function App() {
     const [registry, setRegistry] = useState<RegistryFile | null>(null);
     const [error, setError] = useState<string | null>(null);
+    const [logo, setLogo] = useState<LogoManifest | null>(null);
+    // Three random critters picked ONCE per page load (not on every render).
+    const [critters, setCritters] = useState<PhylopicEntry[]>([]);
 
     // Model selections.
     const [treePrior, setTreePrior] = useState('');       // plugin name, '' = Mode-1 (no tree prior)
@@ -48,6 +52,10 @@ export function App() {
 
     useEffect(() => {
         loadRegistry().then(setRegistry).catch((e) => setError(String(e.message ?? e)));
+        loadLogo().then((m) => {
+            setLogo(m);
+            if (m) setCritters(pickRandom(m.pool, 3));
+        });
     }, []);
 
     const groups = useMemo(() => {
@@ -109,7 +117,28 @@ export function App() {
     return (
         <div className="app">
             <header>
-                <h1>EvolPlans</h1>
+                <div className="brand">
+                    <h1>EvolPlans</h1>
+                    {logo && critters.length > 0 && (
+                        <div className="logo-row" aria-label="phylogenetic ingredients going into the cauldron">
+                            {critters.map((c) => (
+                                <img
+                                    key={c.uuid}
+                                    className="critter"
+                                    src={`${import.meta.env.BASE_URL}${c.file}`}
+                                    alt={c.taxon}
+                                    title={`${c.taxon} — silhouette via PhyloPic (${c.contributor}), public domain`}
+                                />
+                            ))}
+                            <img
+                                className="cauldron"
+                                src={`${import.meta.env.BASE_URL}${logo.cauldron.file}`}
+                                alt={logo.cauldron.title}
+                                title={`${logo.cauldron.title} — ${logo.cauldron.source}, ${logo.cauldron.license}`}
+                            />
+                        </div>
+                    )}
+                </div>
                 <p className="sub">
                     Build an EvolMoves analysis, then run it with <code>evolmoves rerun manifest.json</code>.
                     <span className="meta"> registry v{registry.schemaVersion} · evolmoves {registry.evolmovesVersion}
@@ -221,6 +250,19 @@ export function App() {
                     </Panel>
                 </div>
             </div>
+
+            {logo && (
+                <footer className="credits">
+                    <span>
+                        Silhouettes from <a href={logo.sourceUrl} target="_blank" rel="noopener noreferrer">{logo.source}</a>,
+                        created by {logo.creator} — public domain (CC0).
+                    </span>
+                    <span>
+                        Cauldron: <a href={logo.cauldron.sourceUrl} target="_blank" rel="noopener noreferrer">“{logo.cauldron.title}”</a>,
+                        {' '}{logo.cauldron.source}, <a href={logo.cauldron.licenseUrl} target="_blank" rel="noopener noreferrer">{logo.cauldron.license}</a>.
+                    </span>
+                </footer>
+            )}
         </div>
     );
 }
