@@ -146,6 +146,22 @@ function resolveAlphabet(spec: string): Alphabet {
     return parseAlphabet(spec);
 }
 
+/** Guess a single-character alphabet (dna | rna | protein) from a Stockholm alignment's residues, for
+ *  the no-`-m`, no-`--alphabet` case. Any amino-acid-only letter ⇒ protein; U-without-T ⇒ rna; else dna.
+ *  (Codon/token alphabets can't be told from DNA by residue set, so they need an explicit --alphabet.) */
+function detectAlphabet(stkContent: string): string {
+    const letters = new Set<string>();
+    for (const line of stkContent.split(/\r?\n/)) {
+        if (!line || line.startsWith('#') || line.startsWith('//')) continue;
+        const m = line.match(/^\S+\s+(.+)$/);   // "name   SEQ"
+        if (!m) continue;
+        for (const c of m[1].toUpperCase()) if (c >= 'A' && c <= 'Z') letters.add(c);
+    }
+    if ('DEFHIKLMPQRSVWY'.split('').some((c) => letters.has(c))) return 'protein';
+    if (letters.has('U') && !letters.has('T')) return 'rna';
+    return 'dna';
+}
+
 /** Build model parameters WITHOUT a -m file: the alphabet from `--alphabet`, the substitution matrix
  *  from a built-in proposal-ready model (auto-picked by alphabet, or `--subst-model`), and default
  *  TKF92 indel rates.  The substitution matrix is a CONSTANT proposal Q (uniform equilibrium for the
@@ -943,10 +959,6 @@ async function executeMcmcRun(opts: any): Promise<void> {
             process.stderr.write(`Error: Input file not found: ${inputPath}\n`);
             process.exit(1);
         }
-        if (!modelPath && !opts.alphabet) {
-            process.stderr.write(`Error: provide -m <model.json>, or --alphabet <spec> to run from a built-in model.\n`);
-            process.exit(1);
-        }
         if (modelPath && !fs.existsSync(modelPath)) {
             process.stderr.write(`Error: Model file not found: ${modelPath}\n`);
             process.exit(1);
@@ -994,12 +1006,19 @@ async function executeMcmcRun(opts: any): Promise<void> {
 
         // Load model (from -m), or build a modelless default (alphabet + built-in substitution model +
         // default indel rates) when only --alphabet is given.
-        if (!quiet) process.stderr.write(modelPath ? 'Loading model...\n' : `Building default model for --alphabet ${opts.alphabet}...\n`);
+        if (!quiet) process.stderr.write(modelPath ? 'Loading model...\n' : 'Building model from alphabet + built-in substitution model...\n');
         let params: TKF92Params, alphabet: Alphabet;
         try {
-            ({ params, alphabet } = modelPath
-                ? loadModel(modelPath)
-                : buildModellessParams(opts.alphabet as string, opts.substModel as string | undefined));
+            if (modelPath) {
+                ({ params, alphabet } = loadModel(modelPath));
+            } else {
+                let spec = (opts.alphabet as string | undefined) || undefined;
+                if (!spec) {
+                    spec = detectAlphabet(fs.readFileSync(inputPath, 'utf-8'));
+                    if (!quiet) process.stderr.write(`Auto-detected alphabet: ${spec}\n`);
+                }
+                ({ params, alphabet } = buildModellessParams(spec, opts.substModel as string | undefined));
+            }
         } catch (e) {
             process.stderr.write(`Error: ${(e as Error).message}\n`);
             process.exit(1);
