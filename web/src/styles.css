@@ -320,12 +320,14 @@ code {
 .evolmoves-logo { display: block; width: 100%; }
 .evolmoves-logo svg { display: block; width: 100%; height: auto; overflow: visible; }
 /* Two random limbs give a single gentle sway that SETTLES to static in under a second (like the other
-   logos) — start at ±--em-amp, overshoot slightly the other way, settle to rest. Desynced per-limb by
-   the amplitude (incl. its sign) and a small --em-bdelay stagger. */
-.em-breeze { animation: em-breeze 850ms ease-out var(--em-bdelay, 0ms) both; }
+   logos): released from ±--em-amp, swings through and overshoots slightly, then settles to rest.
+   Each half-swing is ease-in-out so the limb is slow at the turning points and fast through the middle
+   — a damped-harmonic feel, not the jerky fast-start of a plain ease-out. Desynced per-limb by the
+   amplitude (incl. its sign) and a small --em-bdelay stagger. */
+.em-breeze { animation: em-breeze 850ms ease-in-out var(--em-bdelay, 0ms) both; }
 @keyframes em-breeze {
-    0%   { transform: rotate(var(--em-amp, 4deg)); }
-    55%  { transform: rotate(calc(-0.35 * var(--em-amp, 4deg))); }
+    0%   { transform: rotate(var(--em-amp, 4deg)); animation-timing-function: ease-in-out; }
+    50%  { transform: rotate(calc(-0.3 * var(--em-amp, 4deg))); animation-timing-function: ease-in-out; }
     100% { transform: rotate(0deg); }
 }
 /* The moon rises a touch on load, behind the branches. */
