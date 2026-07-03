@@ -1,0 +1,115 @@
+{
+  "generatedAt": "2026-07-03T00:22:34.295Z",
+  "phylopicBuild": 542,
+  "source": "PhyloPic",
+  "sourceUrl": "https://www.phylopic.org/",
+  "creator": "T. Michael Keesey",
+  "note": "Silhouettes filtered to CC0 / Public Domain (no per-image attribution required).",
+  "pool": [
+    {
+      "uuid": "81212c7b-fa96-49f9-8272-4c963c900717",
+      "file": "phylopic/81212c7b-fa96-49f9-8272-4c963c900717.svg",
+      "taxon": "Danio rerio",
+      "contributor": "ACT",
+      "license": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "imageUrl": "https://www.phylopic.org/images/81212c7b-fa96-49f9-8272-4c963c900717"
+    },
+    {
+      "uuid": "4f64d970-cfe2-4704-adda-255106f74de6",
+      "file": "phylopic/4f64d970-cfe2-4704-adda-255106f74de6.svg",
+      "taxon": "Bolitophila saundersi",
+      "contributor": "Sasha Bliznina",
+      "license": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "imageUrl": "https://www.phylopic.org/images/4f64d970-cfe2-4704-adda-255106f74de6"
+    },
+    {
+      "uuid": "ea0fa24d-fe7e-499b-8f0f-bebc85ca10d0",
+      "file": "phylopic/ea0fa24d-fe7e-499b-8f0f-bebc85ca10d0.svg",
+      "taxon": "Danio rerio",
+      "contributor": "Caleb M. Gordon",
+      "license": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "imageUrl": "https://www.phylopic.org/images/ea0fa24d-fe7e-499b-8f0f-bebc85ca10d0"
+    },
+    {
+      "uuid": "844a0242-b19d-4680-a532-2d9e4fdb448e",
+      "file": "phylopic/844a0242-b19d-4680-a532-2d9e4fdb448e.svg",
+      "taxon": "Pachydactylus formosus",
+      "contributor": "Jose Carlos Arenas-Monroy",
+      "license": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "imageUrl": "https://www.phylopic.org/images/844a0242-b19d-4680-a532-2d9e4fdb448e"
+    },
+    {
+      "uuid": "4a05e31f-8d57-4bce-a8d6-16e43d339bb2",
+      "file": "phylopic/4a05e31f-8d57-4bce-a8d6-16e43d339bb2.svg",
+      "taxon": "Mahajangasuchus insignis",
+      "contributor": "LiterallyMiguel",
+      "license": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "imageUrl": "https://www.phylopic.org/images/4a05e31f-8d57-4bce-a8d6-16e43d339bb2"
+    },
+    {
+      "uuid": "c993da6e-7913-4f8e-bc95-cf9029435aaa",
+      "file": "phylopic/c993da6e-7913-4f8e-bc95-cf9029435aaa.svg",
+      "taxon": "Rhynchogale melleri",
+      "contributor": "T. Michael Keesey",
+      "license": "https://creativecommons.org/publicdomain/mark/1.0/",
+      "imageUrl": "https://www.phylopic.org/images/c993da6e-7913-4f8e-bc95-cf9029435aaa"
+    },
+    {
+      "uuid": "d529a97f-a912-4c74-ace8-d18f6eddf203",
+      "file": "phylopic/d529a97f-a912-4c74-ace8-d18f6eddf203.svg",
+      "taxon": "Tursiops truncatus",
+      "contributor": "Kai Caspar",
+      "license": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "imageUrl": "https://www.phylopic.org/images/d529a97f-a912-4c74-ace8-d18f6eddf203"
+    },
+    {
+      "uuid": "13c0e1b9-e3b2-461d-ba61-1ff8b9daee39",
+      "file": "phylopic/13c0e1b9-e3b2-461d-ba61-1ff8b9daee39.svg",
+      "taxon": "Phoenicopterus chilensis",
+      "contributor": "Shreyas Arashanapalli",
+      "license": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "imageUrl": "https://www.phylopic.org/images/13c0e1b9-e3b2-461d-ba61-1ff8b9daee39"
+    },
+    {
+      "uuid": "200c4776-6267-4c9d-a4d9-69873271886e",
+      "file": "phylopic/200c4776-6267-4c9d-a4d9-69873271886e.svg",
+      "taxon": "Cerrejonisuchus improcerus",
+      "contributor": "LiterallyMiguel",
+      "license": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "imageUrl": "https://www.phylopic.org/images/200c4776-6267-4c9d-a4d9-69873271886e"
+    },
+    {
+      "uuid": "d2ce2167-b79b-464e-812e-c5c9c2c6acab",
+      "file": "phylopic/d2ce2167-b79b-464e-812e-c5c9c2c6acab.svg",
+      "taxon": "Tringa semipalmata",
+      "contributor": "Richard Rich",
+      "license": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "imageUrl": "https://www.phylopic.org/images/d2ce2167-b79b-464e-812e-c5c9c2c6acab"
+    },
+    {
+      "uuid": "5dfa1dd4-8364-4d01-b94b-a388cb0441ef",
+      "file": "phylopic/5dfa1dd4-8364-4d01-b94b-a388cb0441ef.svg",
+      "taxon": "Erpornis zantholeuca",
+      "contributor": "Jiekun He",
+      "license": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "imageUrl": "https://www.phylopic.org/images/5dfa1dd4-8364-4d01-b94b-a388cb0441ef"
+    },
+    {
+      "uuid": "75455328-8ada-4288-ac08-8593359eaa09",
+      "file": "phylopic/75455328-8ada-4288-ac08-8593359eaa09.svg",
+      "taxon": "Teyujagua paradoxa",
+      "contributor": "Ryan Santos Soledade",
+      "license": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "imageUrl": "https://www.phylopic.org/images/75455328-8ada-4288-ac08-8593359eaa09"
+    }
+  ],
+  "cauldron": {
+    "file": "phylopic/cauldron.svg",
+    "title": "Marmite (heraldic cauldron)",
+    "svgUrl": "https://upload.wikimedia.org/wikipedia/commons/6/67/Meuble_h%C3%A9raldique_Marmite.svg",
+    "source": "Wikimedia Commons",
+    "sourceUrl": "https://commons.wikimedia.org/wiki/File:Meuble_h%C3%A9raldique_Marmite.svg",
+    "license": "CC BY-SA 4.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by-sa/4.0"
+  }
+}

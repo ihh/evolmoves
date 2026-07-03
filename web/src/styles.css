@@ -38,13 +38,19 @@ body {
 
 /* ---- header ---- */
 header { margin-bottom: 1.75rem; }
+.brand { display: flex; align-items: center; gap: 1rem; flex-wrap: wrap; margin-bottom: .35rem; }
 header h1 {
-    margin: 0 0 .35rem;
+    margin: 0;
     font-size: 2rem;
     font-weight: 600;
     letter-spacing: -0.02em;
     color: var(--text);
 }
+/* "Critters into the cauldron": PhyloPic silhouettes at header height, then the pot. */
+.logo-row { display: flex; align-items: center; gap: .55rem; }
+.logo-row img { height: 2rem; width: auto; display: block; }
+.logo-row .critter { opacity: .82; }
+.logo-row .cauldron { height: 2.1rem; margin-left: .25rem; }
 header .sub { margin: 0; color: var(--text-2); font-size: 1.02rem; }
 header .meta { display: block; font-size: .8rem; margin-top: .5rem; color: var(--text-3); }
 
@@ -159,3 +165,14 @@ code {
     color: var(--error); font-family: var(--mono); font-size: .85rem;
     background: var(--error-soft); border: 1px solid #f3c9c4; border-radius: 10px; padding: .75rem .9rem;
 }
+
+/* ---- credits footer ---- */
+.credits {
+    margin-top: 2.5rem;
+    padding-top: 1.25rem;
+    border-top: 1px solid var(--border);
+    display: flex; flex-direction: column; gap: .2rem;
+    font-size: .8rem; color: var(--text-3); text-align: center;
+}
+.credits a { color: var(--text-2); text-decoration: none; border-bottom: 1px solid var(--border-strong); }
+.credits a:hover { color: var(--accent); border-color: var(--accent); }

@@ -6,6 +6,7 @@
   "description": "EvolPlans — the EvolMoves.org config builder (BEAUti-faithful static v1). Renders panels from registry.json and emits a manifest.json runnable via `evolmoves rerun`.",
   "scripts": {
     "gen-registry": "cd .. && npx tsx scripts/emit-registry.ts web/public/registry.json",
+    "sync-phylopic": "node scripts/sync-phylopic.mjs",
     "predev": "npm run gen-registry",
     "dev": "vite",
     "prebuild": "npm run gen-registry",
