@@ -316,6 +316,7 @@ if (isEntryModule(import.meta.url)) {
         nReplicates: Number(flag('reps', '3')), trainIters: Number(flag('train-iters', '40000')), abIters: Number(flag('ab-iters', '40000')),
         thinning: Number(flag('thin', '5')), burnIn: Number(flag('burnin', '0')), window: Number(flag('window', '8')),
         nDisplace: Number(flag('displace', '4')), seedBase: Number(flag('seed', '1000')), verdictThresholdPct: Number(flag('threshold', '10')),
-        maxSeqLength: Number(flag('max-seq', '200')), epochs: Number(flag('epochs', '200')), lr: Number(flag('lr', '0.05')),
+        maxSeqLength: Number(flag('max-seq', '200')), epochs: Number(flag('epochs', '200')),
+        lr: Number(flag('lr', '0.05')), l2: Number(flag('l2', '0')),
     }).then((r) => process.exit(r.report.trainedWins ? 0 : 0)).catch((e) => { console.error(e); process.exit(1); });
 }
