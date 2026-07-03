@@ -332,28 +332,17 @@ code {
 /* The moon rises a touch on load, behind the branches. */
 .em-moon { animation: em-moon-rise 1400ms ease-out both; }
 @keyframes em-moon-rise { from { transform: translateY(14px); } }
-/* Critter: soft white glow + a size settle on load. The colour pulse is a diagonal SHINE — a brighter,
-   more-saturated copy (em-crit-shine) stacked over a muted base (em-crit-base), revealed only through a
-   gradient band that sweeps bottom-left → top-right across the critter once on load. */
-.em-critter { filter: drop-shadow(0 0 2px rgba(255,255,255,0.55)); animation: em-scale 900ms ease-out var(--em-delay, 0ms) both; }
-.em-crit-base { filter: saturate(0.82); }
-.em-crit-shine {
-    filter: saturate(1.7) brightness(1.12);
-    -webkit-mask-image: linear-gradient(60deg, transparent 32%, #000 50%, transparent 68%);
-            mask-image: linear-gradient(60deg, transparent 32%, #000 50%, transparent 68%);
-    -webkit-mask-size: 260% 260%; mask-size: 260% 260%;
-    -webkit-mask-repeat: no-repeat; mask-repeat: no-repeat;
-    animation: em-sweep 1500ms ease-in-out var(--em-delay, 0ms) both;
+/* Critter: soft white glow, a gentle colour pulse (saturation) and a size settle on load. The glow is
+   carried in every pulse keyframe (an animated `filter` overrides a static one) so it stays constant. */
+.em-critter { filter: saturate(0.85) drop-shadow(0 0 3px rgba(255,255,255,0.5)); animation: em-pulse 900ms ease-out var(--em-delay, 0ms) both, em-scale 900ms ease-out var(--em-delay, 0ms) both; }
+@keyframes em-pulse {
+    0%   { filter: saturate(0.85) drop-shadow(0 0 3px rgba(255,255,255,0.5)); animation-timing-function: ease-in; }
+    50%  { filter: saturate(1.3)  drop-shadow(0 0 3px rgba(255,255,255,0.5)); animation-timing-function: ease-out; }
+    100% { filter: saturate(0.85) drop-shadow(0 0 3px rgba(255,255,255,0.5)); }
 }
-@keyframes em-sweep {
-    from { -webkit-mask-position: 0% 100%; mask-position: 0% 100%; }
-    to   { -webkit-mask-position: 100% 0%; mask-position: 100% 0%; }
-}
-/* Critters start ~20% larger and settle to size (alongside the shine). */
+/* Critters start ~20% larger and settle to size (alongside the colour pulse). */
 @keyframes em-scale { from { transform: scale(1.2); } }
 @media (prefers-reduced-motion: reduce) {
     .em-breeze, .em-moon { animation: none; }
-    .em-critter { animation: none; }
-    .em-crit-base { filter: saturate(0.95); }
-    .em-crit-shine { animation: none; opacity: 0; }
+    .em-critter { animation: none; filter: saturate(1) drop-shadow(0 0 3px rgba(255,255,255,0.5)); }
 }
