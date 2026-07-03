@@ -1,5 +1,5 @@
 /**
- * EvolPlans v1 — the BEAUti-faithful static config builder.
+ * EvolBrews v1 — the BEAUti-faithful static config builder.
  *
  * Renders every panel from `registry.json` + the MCMC option specs (no per-plugin UI code), collects
  * the user's model choices, and emits a `manifest.json` that runs unchanged via `evolmoves rerun`
@@ -118,9 +118,9 @@ export function App() {
         <div className="app">
             <header className="site-header">
                 <div className="titles">
-                <h1>EvolPlans</h1>
+                <h1>EvolBrews</h1>
                 <p className="sub">
-                    Build an EvolMoves analysis, then run it with <code>evolmoves rerun manifest.json</code>.
+                    Concoct an EvolMoves analysis, then run it with <code>evolmoves rerun manifest.json</code>.
                     <span className="meta"> registry v{registry.schemaVersion} · evolmoves {registry.evolmovesVersion}
                         {registry.gitSha ? ` · ${registry.gitSha.slice(0, 7)}` : ''} · {registry.plugins.length} plugins</span>
                 </p>
