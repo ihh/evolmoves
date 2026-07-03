@@ -1,29 +1,83 @@
 /**
  * A "fail-whale" 404 page built from the procedural spooky-cauldron scene (`spookyCauldron.ts`):
- * a gnarled tree behind a green-mouthed cauldron flanked by a witch + wizard, critters raining in.
- * A fresh random seed per load, so the tree + arrangement differ each visit.
+ * a gnarled tree behind a green-mouthed cauldron flanked by a witch + wizard, with the actual
+ * PhyloPic silhouettes raining into the pot in random bright (non-green) hues.  Fresh seed + colours
+ * per load.  Falls back to the scene's built-in critters (also recoloured) while the SVGs load.
  */
-import { useState } from 'react';
-import { makeSpookyCauldronSVG } from './spookyCauldron';
+import { useEffect, useState } from 'react';
+import { makeSpookyCauldronSVG, defaultCritters, CritterSpec } from './spookyCauldron';
+import { loadLogo, pickRandom } from './logo';
+
+const BASE = import.meta.env.BASE_URL;
+const PALETTE = { ink: '#1d1d1f', paper: null, opening: '#25c274', detail: '#f5f5f7' };
+
+/** A random bright, saturated hue that avoids the green band (so it reads apart from the potion). */
+function brightHue(): string {
+    let h = Math.random() * 360;
+    if (h > 70 && h < 165) h = (h + 130) % 360; // dodge green
+    return `hsl(${h.toFixed(0)}, 88%, 54%)`;
+}
+
+/** Normalise a PhyloPic vector SVG into critter markup: centred on (0,0), ~±20 units, fill stripped
+ *  so the critter's `color` (currentColor) recolours it.  Returns null on a parse failure. */
+function phylopicToMarkup(svgText: string): string | null {
+    try {
+        const doc = new DOMParser().parseFromString(svgText, 'image/svg+xml');
+        const svg = doc.querySelector('svg');
+        if (!svg || doc.querySelector('parsererror')) return null;
+        let w = 100, h = 100;
+        const vb = svg.getAttribute('viewBox');
+        if (vb) {
+            const p = vb.trim().split(/[\s,]+/).map(Number);
+            if (p.length === 4 && p[2] > 0 && p[3] > 0) { w = p[2]; h = p[3]; }
+        }
+        svg.querySelectorAll('[fill]').forEach((el) => el.removeAttribute('fill'));
+        const s = 40 / Math.max(w, h);
+        return `<g fill="currentColor" transform="scale(${s.toFixed(5)}) translate(${(-w / 2).toFixed(1)},${(-h / 2).toFixed(1)})">${svg.innerHTML}</g>`;
+    } catch {
+        return null;
+    }
+}
+
+/** The scene's own toad/butterfly/worm, recoloured — a graceful fallback before the PhyloPic load. */
+function builtinColoured(): CritterSpec[] {
+    return defaultCritters().map((c) => {
+        const spec: CritterSpec = typeof c === 'string' ? { svg: c } : c;
+        return { ...spec, color: brightHue() };
+    });
+}
 
 export function NotFound() {
-    const [svg] = useState(() =>
-        makeSpookyCauldronSVG({
-            seed: Math.floor(Math.random() * 1e9),
-            palette: {
-                ink: '#1d1d1f',       // near-black silhouettes on the light page
-                paper: null,          // transparent — sit on the app canvas
-                opening: '#25c274',   // the potion-green cauldron mouth
-                detail: '#f5f5f7',    // light cut-outs (eyes, hat stars) inside the dark shapes
-            },
-        }),
+    const [seed] = useState(() => Math.floor(Math.random() * 1e9));
+    const [svg, setSvg] = useState(() =>
+        makeSpookyCauldronSVG({ seed, critters: builtinColoured(), palette: PALETTE }),
     );
+
+    useEffect(() => {
+        let cancelled = false;
+        loadLogo().then(async (m) => {
+            if (!m || m.pool.length === 0) return;
+            const picks = pickRandom(m.pool, 6);
+            const texts = await Promise.all(
+                picks.map((p) => fetch(`${BASE}${p.file}`).then((r) => (r.ok ? r.text() : null)).catch(() => null)),
+            );
+            const critters: CritterSpec[] = texts
+                .map((t) => (t ? phylopicToMarkup(t) : null))
+                .filter((mk): mk is string => !!mk)
+                .map((mk) => ({ svg: mk, color: brightHue(), scale: 0.85 + Math.random() * 0.4 }));
+            if (!cancelled && critters.length) {
+                setSvg(makeSpookyCauldronSVG({ seed, critters, palette: PALETTE }));
+            }
+        });
+        return () => { cancelled = true; };
+    }, [seed]);
+
     return (
         <div className="notfound">
             <div className="nf-scene" dangerouslySetInnerHTML={{ __html: svg }} />
             <div className="nf-code">404</div>
             <p className="nf-msg">This brew went cold — there's nothing bubbling at this address.</p>
-            <a className="nf-home" href={import.meta.env.BASE_URL}>← Back to the cauldron</a>
+            <a className="nf-home" href={BASE}>← Back to the cauldron</a>
         </div>
     );
 }
