@@ -1,7 +1,7 @@
 /**
  * EvolPlans 0D — neural-proposal trajectory replay + log-fidelity gate.
  *
- * Reads the JSONL written by {@link import('./nn-trajectory-logger').makeTrajectoryLogger}
+ * Reads the JSONL written by {@link import('../nn-trajectory-logger').makeTrajectoryLogger}
  * and, for each row, RE-DERIVES the forward selection log-probability
  * `selectionLogQ(logWs, chosenIdx)` from the LOGGED logits, then checks it matches the
  * `logAttach` a live run would have computed from the same logits.  This proves the JSONL
@@ -17,7 +17,7 @@
  */
 import * as fs from 'fs';
 import { selectionLogQ } from '../mcmc-runner';
-import type { TrajectoryRow } from './nn-trajectory-logger';
+import type { TrajectoryRow } from '../nn-trajectory-logger';
 
 /** Parse a JSONL trajectory file into rows (skips blank lines). */
 export function readTrajectory(path: string): TrajectoryRow[] {

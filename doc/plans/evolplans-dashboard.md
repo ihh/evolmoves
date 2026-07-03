@@ -41,7 +41,7 @@ endorses this framing.  EvolPlans is the manifest construction tool.
 
 ```
 [alignment / tree / annotations]  ──┐
-                                    ├─► EvolPlans UI ──► manifest.json ──► evolmoves rerun manifest.json
+                                    ├─► EvolPlans UI ──► manifest.json ──► evolmoves launch manifest.json
 [user config choices]               ──┘                                          │
                                                                                  ▼
                                                                           [run output]
@@ -178,7 +178,7 @@ the natural ramp into the next.
 
 **User flow:** open EvolPlans → upload alignment → walk panels →
 download manifest.json → run separately via CLI
-(`evolmoves rerun manifest.json`).
+(`evolmoves launch manifest.json`).
 
 **Scope:**
 - Panel sequence as above (Taxa / Sites / Clocks / Trees /
@@ -278,7 +278,7 @@ RevBayes has restart-only.
   snapshot to the chain's history; the manifest gets an `editLog`
   field recording every edit (timestamp, what changed, observed
   rates that motivated the edit).  Manifests with `editLog` are
-  reproducible via `evolmoves rerun` — replay applies the same edits
+  reproducible via `evolmoves launch` — replay applies the same edits
   at the same checkpoint iterations.
 
 **F5.5 extension F synergy:** the adaptive-operator-tuning hook from
@@ -304,7 +304,7 @@ already shipped that).
 - A v3 chain that pauses → resumes without editing must produce a
   posterior bit-identical to the unpaused chain.  Bit-identicality
   regression (the F3.2 pattern) pins this.
-- Re-running a manifest with `editLog` via `evolmoves rerun`
+- Re-running a manifest with `editLog` via `evolmoves launch`
   reproduces the same posterior bit-identically.
 - Operator-weight edit that increases a high-rejection operator's
   weight (e.g., raise a 3% operator from weight 0.1 to 0.5) must NOT
@@ -410,7 +410,7 @@ execution plan.
 
 ## Validation criteria
 
-- Round-trip: EvolPlans-emitted manifest, run via `evolmoves rerun`,
+- Round-trip: EvolPlans-emitted manifest, run via `evolmoves launch`,
   produces a coherent chain.
 - BEAST-tutorial-parity demo: replicate the BEAST H5N1 phylogeographic
   tutorial through EvolPlans + EvolMoves, match posterior summaries

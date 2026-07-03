@@ -65,7 +65,7 @@ artifact and the registry is the single source of panel metadata:
 | Contract | Direction | Meaning |
 |---|---|---|
 | `registry.json` | kernel → UI | plugins + parameters + operators + `outputTypeTable`; drives every panel |
-| `manifest.json` | UI → kernel | the emitted run config; `evolmoves rerun <manifest>` runs it unchanged |
+| `manifest.json` | UI → kernel | the emitted run config; `evolmoves launch <manifest>` runs it unchanged |
 | `OutputType` enum | shared | `timed-tree`/`alignment`/`site-*`/`node-*`/`trajectory`/`coupling-matrix`/`scalar-posterior` — each maps to ONE renderer |
 | `onThinnedSample`/`onAsdsf` callbacks | kernel → UI (v2) | the live-progress channel (becomes `postMessage` from the Web Worker) |
 
@@ -95,7 +95,7 @@ The remaining real work is browser-runtime, not language interop:
   from the MSA/tree outputs.
 
 Recommendation: build the **v1 static config-builder first** (`registry.json` in → form →
-`manifest.json` out), validate the round-trip via `evolmoves rerun`, then take on the v2 in-browser
+`manifest.json` out), validate the round-trip via `evolmoves launch`, then take on the v2 in-browser
 runner + Web Worker.
 
 ## 6. First-tasks checklist
@@ -104,11 +104,11 @@ runner + Web Worker.
 - [ ] 0C: `allPlugins()` + `scripts/emit-registry.ts` → `registry.json` (+ snapshot test). **First.**
 - [ ] Scaffold the React + TypeScript app (Vite recommended; app framework your call) importing `registry.json`.
 - [ ] v1: render the BEAUti-equivalent panels from descriptor metadata; emit `manifest.json`; validate
-      round-trip via `evolmoves rerun`.
+      round-trip via `evolmoves launch`.
 - [ ] Descriptor-completion backlog (parallelizable) to fill the Priors/Operators/Results panels.
 - [ ] Defer v2 (in-browser launcher + Web Worker), v3 (checkpoint-edit-resume), v4 (thin-cloud) per the
       execution plan.
 
 **Contract with the kernel-side agent:** it keeps `ts/browser.ts`, `options-spec.ts`, the registries, the
-`OutputType` enum, and the manifest/rerun path stable, and updates these planning docs. If you need a
+`OutputType` enum, and the manifest/launch path stable, and updates these planning docs. If you need a
 descriptor-shape change or a new kernel export, that's a coordination point — flag it.

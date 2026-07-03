@@ -1,7 +1,7 @@
 /**
  * #159: CLI ↔ run-manifest drift guard.
  *
- * `evolmoves rerun` replays `manifest.options` through the SAME `executeMcmcRun`
+ * `evolmoves launch` replays `manifest.options` through the SAME `executeMcmcRun`
  * handler the `mcmc` command uses, and the manifest stores commander's parsed
  * option object verbatim — so by construction every CLI flag is reachable via the
  * manifest.  These tests pin that invariant and the #159 read-validation:
