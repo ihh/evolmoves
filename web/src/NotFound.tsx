@@ -86,7 +86,7 @@ export function NotFound() {
             <div className="nf-scene" dangerouslySetInnerHTML={{ __html: svg }} />
             <div className="nf-code">404</div>
             <p className="nf-msg">Just a midnight picnic, Officer.</p>
-            <a className="nf-home" href={BASE}>← Back to the cauldron</a>
+            <a className="nf-home" href={BASE}>← Back to the brew</a>
         </div>
     );
 }
