@@ -1,6 +1,6 @@
 #!/usr/bin/env npx tsx
 /**
- * emit-registry — write `registry.json`, the machine-readable plugin-discovery file EvolBrews reads.
+ * emit-registry — write `registry.json`, the machine-readable plugin-discovery file EvolBrew reads.
  *
  * The frontend renders every config panel FROM this file (execution-plan §0C): the tree-prior /
  * factor radios, the compositional checkboxes, each plugin's parameters (Priors panel), operators

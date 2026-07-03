@@ -1,6 +1,6 @@
-# EvolBrews / EvolMoves.org — detailed execution plan
+# EvolBrew / EvolMoves.org — detailed execution plan
 
-**Companion to** `doc/plans/evolbrews-dashboard.md` (the design). This is the *how* + *in what order*.
+**Companion to** `doc/plans/evolbrew-dashboard.md` (the design). This is the *how* + *in what order*.
 Scoped 2026-07-02 from three prep-scoping passes (build/release/bundling; plugin discovery/versioning;
 neural-kernel groundwork) whose full reports are summarised below.
 
@@ -11,7 +11,7 @@ neural-kernel groundwork) whose full reports are summarised below.
 its §2-C (Web-Worker harness) and §2-D (CheckpointStore adapter) remain live and are absorbed into
 Phase 2 / Phase 3 below. Consult it for the *how* behind a blocker; consult this doc for *sequence/scope*.
 
-**Product framing (decided 2026-07-02).** One product, **EvolMoves**, at **EvolMoves.org**. "EvolBrews"
+**Product framing (decided 2026-07-02).** One product, **EvolMoves**, at **EvolMoves.org**. "EvolBrew"
 is the internal name for the config-builder/dashboard workstream only. **Frontend: React** (settles the
 "React/Solid/Svelte" open question — the target viz ecosystem, react-msaview/JBrowse, is React-native).
 **Guiding principle (Ian):** the free path always ships before any paid service; every cloud feature has
@@ -68,22 +68,22 @@ in-page WASM smoke test.
 ### 0C. Plugin discovery export + versioning  *(plugin-agent report; ~7–8 days, mostly the descriptor-completion backlog)*
 
 Current state: the `PluginDescriptor` schema + the two exclusive-group registries are shipped and drive the
-CLI, but for EvolBrews there is **no `allPlugins()` aggregator, no `emit-registry` script, no `registry.json`**,
+CLI, but for EvolBrew there is **no `allPlugins()` aggregator, no `emit-registry` script, no `registry.json`**,
 **zero descriptors have `parameters` or `operators` populated** (the Priors + Operators panels have no data),
 **~8 shipped plugins have no descriptor at all** (default coalescent, both clocks, trait-CTMC, +Γ, +I,
-indel-rates, calibration, monophyly), and **no descriptor↔codec `specType` link** (EvolBrews can render a
+indel-rates, calibration, monophyly), and **no descriptor↔codec `specType` link** (EvolBrew can render a
 panel but can't emit a runnable manifest term).
 
 Steps:
 1. `ts/plugin-registry-index.ts` `allPlugins()` = tree-prior + factor + a new `compositionalDescriptors`
    array (the non-exclusive plugins) + the default coalescent; add a `compositional?: boolean` flag so
-   EvolBrews renders them as checkboxes not radios.
+   EvolBrew renders them as checkboxes not radios.
 2. Add to `PluginDescriptor`: `specType?` (the `LogTargetTermSpec['type']` this serialises to — the
    descriptor↔codec bridge, optional since calibration/monophyly have no codec) + `version: string` (per-plugin
    semver) + a registry `schemaVersion` constant. Add `optionKeys?: string[]` (or an `owningPlugin?` tag on
    `OPTION_SPECS` rows) so per-plugin sub-options bind to the dashboard form.
 3. `scripts/emit-registry.ts` (`npm run emit-registry`) → `registry.json` `{schemaVersion, evolmovesVersion,
-   gitSha, outputTypeTable, plugins:[…]}` + a snapshot test. This is the machine-readable file EvolBrews reads.
+   gitSha, outputTypeTable, plugins:[…]}` + a snapshot test. This is the machine-readable file EvolBrew reads.
 4. **Descriptor-completion backlog** (the bulk, parallelisable per-plugin): write descriptors for the ~8
    missing plugins; fill `parameters` (ParameterDescriptor + semanticType) on ALL descriptors — drives the
    Priors panel; fill `operators` (name + default weight) on all — drives the Operators panel; fill `outputs`
@@ -122,7 +122,7 @@ generalises the filter's {0,−∞} mask to a real additive logit; DB by the sam
 
 ---
 
-## Phase 1 — EvolBrews v1 (BEAUti-faithful static config builder)
+## Phase 1 — EvolBrew v1 (BEAUti-faithful static config builder)
 
 Prereqs: 0C (descriptor completion + `registry.json` export) is the load-bearing dependency; 0A (a real npm
 package) helps but v1 can run from a Vite app importing the workspace source.
@@ -133,7 +133,7 @@ from descriptor metadata — the `parameters` semanticTypes drive the Priors pan
 panel, `outputs` the (future) results panels, `exclusiveGroup`/`compositional` the radio-vs-checkbox choice,
 `requiresLeafAnnotations` the Annotations uploads — (3) emits a `manifest.json` (download / copy) that runs
 unchanged via `evolmoves launch`. Read-only MSA+tree inspector via react-msaview. Headline demo: "build a
-MASCO / BDMM structured-epidemic analysis in 5 panels." Validation: EvolBrews-emitted manifest → `evolmoves
+MASCO / BDMM structured-epidemic analysis in 5 panels." Validation: EvolBrew-emitted manifest → `evolmoves
 launch` → coherent chain; byte-identical manifests for identical choices; the BEAST-tutorial-parity demo.
 
 ## Phase 2 — v2 in-browser launcher + live dashboard
@@ -198,7 +198,7 @@ separate `registrySchemaVersion` (rec: both axes). (8) `compositional?` flag for
 
 Phase 0 tracks run in PARALLEL and are mostly "safe now" (additive, no fork, no kernel-logic change):
 0A ≈ 2–3 d, 0B ≈ 3–5 d, 0C ≈ 7–8 d (descriptor backlog is the bulk, per-plugin parallel), 0D ≈ 2–2.5 wk.
-The critical path to a usable EvolBrews v1 is **0C (descriptors + registry.json) + a Vite React shell**; the
+The critical path to a usable EvolBrew v1 is **0C (descriptors + registry.json) + a Vite React shell**; the
 critical path to v2 (live in-browser) is **0B (browser WASM)**. 0D (neural groundwork) is an independent track
 that banks training data + the DB-safe seam early. The paid tier is explicitly last.
 

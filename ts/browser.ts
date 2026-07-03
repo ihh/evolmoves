@@ -6,7 +6,7 @@
  * transitive static-import closure of everything re-exported here is verified
  * free of node builtins (`fs`/`path`/`child_process`/`os`/`worker_threads`/…)
  * and node-only packages (AWS SDK, the `webgpu` npm shim) — 102 modules, all
- * clean (see the audit in the EvolBrews-0B report).  A node-side
+ * clean (see the audit in the EvolBrew-0B report).  A node-side
  * `import('./browser')` therefore resolves without throwing, and a bundler
  * (Vite) can tree-shake it into a browser build.
  *

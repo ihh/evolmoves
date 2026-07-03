@@ -109,7 +109,7 @@ export interface OrientedCandidate {
     n: Node;
 }
 
-/** Trajectory-logging sink (EvolBrews 0D neural-proposal groundwork).  When present
+/** Trajectory-logging sink (EvolBrew 0D neural-proposal groundwork).  When present
  *  on a `sample` call, the likelihood-weighted proposal FILLS it from the SAME
  *  candidate array + logits it already computes (NO extra rng draw — the chosen index
  *  is the one the single `pickProportionalLog` draw returned, so resume bit-replay is
@@ -1012,7 +1012,7 @@ export interface MCMCConfig {
      *  (default 1, = bali-phy-like) is the inverse-temperature. */
     reattachAttach?: 'uniform' | 'likelihood';
     reattachAttachBeta?: number;
-    /** EvolBrews 0D (neural-proposal groundwork): when true, reattach moves capture
+    /** EvolBrew 0D (neural-proposal groundwork): when true, reattach moves capture
      *  their forward attachment-selection trajectory (candidates + logits + chosen
      *  index) into {@link MoveOutcome.reattachTrace}, surfaced via `onProposal` for the
      *  trajectory logger.  Only the likelihood-weighted policy populates it; the sink is
@@ -1213,7 +1213,7 @@ export interface MCMCConfig {
          *  `result.logHRs`, which is COMPACTED (pushed only when defined) and so
          *  misaligns by iteration. */
         logHR?: number,
-        /** EvolBrews 0D: the reattach move's forward attachment-selection trajectory
+        /** EvolBrew 0D: the reattach move's forward attachment-selection trajectory
          *  (candidates + logits + chosen index), when captured under `config.logTrajectory`.
          *  `undefined` for non-reattach moves, for the uniform/distance/nn/dated policies,
          *  and whenever the flag is off (the common case) — so widening this callback is
@@ -1499,7 +1499,7 @@ type MoveOutcome = {
      *  registered term's `onHistoryProposed` hook returned a patch.  The
      *  runner assigns this to `currentExtra` if and only if `accepted=true`. */
     proposedExtra?: Map<string, StateSlot>;
-    /** EvolBrews 0D (neural-proposal groundwork): the forward attachment-selection
+    /** EvolBrew 0D (neural-proposal groundwork): the forward attachment-selection
      *  trajectory (candidates + logits + chosen index) of a reattach move.  Populated
      *  ONLY when `ReattachOpts.logTrajectory` is set AND the likelihood-weighted policy
      *  ran (uniform/distance/nn/dated leave it undefined).  Surfaced through the widened
@@ -2097,7 +2097,7 @@ export interface ReattachOpts {
                *  selection-Hastings then uses the importance ratio over the time-valid sets,
                *  which reduces to the uniform |fwdSet|/|revSet| count ratio at beta→0. */
               attachLikelihood?: { beta: number } };
-    /** EvolBrews 0D: when set, capture the FORWARD attachment-selection trajectory
+    /** EvolBrew 0D: when set, capture the FORWARD attachment-selection trajectory
      *  (candidates + logits + chosen index) into {@link MoveOutcome.reattachTrace} for
      *  the neural-proposal trajectory logger.  Only the likelihood-weighted (Mode-1)
      *  policy populates it — via a SINK filled from the already-computed logits, no extra

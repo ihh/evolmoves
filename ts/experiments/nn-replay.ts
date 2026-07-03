@@ -1,5 +1,5 @@
 /**
- * EvolBrews 0D — neural-proposal trajectory replay + log-fidelity gate.
+ * EvolBrew 0D — neural-proposal trajectory replay + log-fidelity gate.
  *
  * Reads the JSONL written by {@link import('../nn-trajectory-logger').makeTrajectoryLogger}
  * and, for each row, RE-DERIVES the forward selection log-probability

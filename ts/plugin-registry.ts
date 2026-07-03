@@ -1,12 +1,12 @@
 /**
  * Plugin registry — the `PluginDescriptor` that lets a plugin declare its CLI integration AND
- * (optionally) its EvolBrews UI + export metadata in one place, so adding a plugin is one
+ * (optionally) its EvolBrew UI + export metadata in one place, so adding a plugin is one
  * descriptor rather than edits scattered across the CLI, the options spec, and the mutual-
- * exclusion lists.  Aligned with `doc/plans/evolbrews-dashboard.md` §"Plugin discovery": the
- * same descriptors drive the CLI here and the future EvolBrews dashboard (no per-plugin UI code).
+ * exclusion lists.  Aligned with `doc/plans/evolbrew-dashboard.md` §"Plugin discovery": the
+ * same descriptors drive the CLI here and the future EvolBrew dashboard (no per-plugin UI code).
  *
  * See `doc/plans/plugin-registry.md` for the design + migration plan, and
- * `doc/plans/evolbrews-execution-plan.md` §0C for the `registry.json` export this feeds.
+ * `doc/plans/evolbrew-execution-plan.md` §0C for the `registry.json` export this feeds.
  */
 
 // Type-only import: `LogTargetTermSpecType` is a pure string-union alias (erased at compile time),
@@ -22,7 +22,7 @@ import type { LogTargetTermSpecType } from './term-codec';
  */
 export const REGISTRY_SCHEMA_VERSION = 1;
 
-/** A plugin's broad kind (drives which EvolBrews panel and which exclusive group it joins). */
+/** A plugin's broad kind (drives which EvolBrew panel and which exclusive group it joins). */
 export type PluginCategory =
     | 'tree-prior' | 'substitution' | 'indel' | 'clock' | 'phylogeography' | 'site-rate'
     | 'constraint';   // monophyly / node-age calibration — bind the tree, own no likelihood factor
@@ -62,13 +62,13 @@ export type OutputType =
 /** One row of the type↔format↔renderer table — the closed mapping each {@link OutputType} obeys. */
 export interface OutputTypeRow {
     format: string;      // the canonical file format the core emits
-    renderer: string;    // the default EvolBrews renderer for it
+    renderer: string;    // the default EvolBrew renderer for it
     description: string;  // what the artifact means
 }
 
 /**
  * The canonical {@link OutputType} → (format, renderer, meaning) table — the SINGLE source the CLI,
- * the trace exporter and EvolBrews share, emitted into `registry.json` as `outputTypeTable`.  A
+ * the trace exporter and EvolBrew share, emitted into `registry.json` as `outputTypeTable`.  A
  * plugin's `outputs` are keys into this table; a handful of renderers cover the whole roadmap.
  */
 export const OUTPUT_TYPE_TABLE: Record<OutputType, OutputTypeRow> = {
@@ -84,13 +84,13 @@ export const OUTPUT_TYPE_TABLE: Record<OutputType, OutputTypeRow> = {
 };
 
 /**
- * The plugin descriptor.  The CLI-integration fields are required; the EvolBrews / export fields
+ * The plugin descriptor.  The CLI-integration fields are required; the EvolBrew / export fields
  * (`parameters`, `outputs`, `operators`, `requiresLeafAnnotations`) are OPTIONAL and filled lazily
- * per plugin (the CLI ignores them; the trace exporter + EvolBrews consume them).
+ * per plugin (the CLI ignores them; the trace exporter + EvolBrew consume them).
  */
 export interface PluginDescriptor {
     name: string;                    // stable id, e.g. 'bdsky-tree-prior'
-    displayName: string;             // shown in EvolBrews
+    displayName: string;             // shown in EvolBrew
     category: PluginCategory;
     description: string;             // user-facing one-liner
     // --- CLI integration ---
@@ -98,13 +98,13 @@ export interface PluginDescriptor {
     cliFlag?: string;                // the user-facing flag ('--bdsky') — for error messages
     exclusiveGroup?: string;         // 'tree-prior' | 'substitution-factor' — at most one active per group
     impliesTimeTree?: boolean;
-    /** Non-exclusive: EvolBrews renders it as a CHECKBOX (compose freely) rather than a radio.
+    /** Non-exclusive: EvolBrew renders it as a CHECKBOX (compose freely) rather than a radio.
      *  A plugin is exclusive (radio, one-per-group) iff it has an `exclusiveGroup`; `compositional`
      *  is the explicit opposite tag for the freely-composable terms (+Γ, +I, clocks, calibration…). */
     compositional?: boolean;
-    // --- EvolBrews UI + export (optional; fill lazily) ---
+    // --- EvolBrew UI + export (optional; fill lazily) ---
     /** The `LogTargetTermSpec['type']` this plugin serialises to — the descriptor↔codec bridge that
-     *  lets EvolBrews emit a runnable manifest term.  Optional: calibration / monophyly have no codec
+     *  lets EvolBrew emit a runnable manifest term.  Optional: calibration / monophyly have no codec
      *  (Mode-2 single-chain, reconstructed from CLI flags, never crossing a worker boundary). */
     specType?: LogTargetTermSpecType;
     /** Per-plugin semver (its parameter/operator/output semantics).  Recorded in the manifest's

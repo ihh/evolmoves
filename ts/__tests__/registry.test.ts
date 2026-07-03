@@ -1,5 +1,5 @@
 /**
- * registry.test.ts — pins the EvolBrews plugin-discovery registry (execution-plan §0C).
+ * registry.test.ts — pins the EvolBrew plugin-discovery registry (execution-plan §0C).
  *
  * Two kinds of guard:
  *  1. A SNAPSHOT of the version-independent registry body (schema + outputTypeTable + plugins), so
@@ -17,7 +17,7 @@ import { OPTION_SPECS } from '../options-spec';
 
 const registry = buildRegistry('TEST_VERSION', 'TEST_SHA');
 
-describe('EvolBrews plugin registry', () => {
+describe('EvolBrew plugin registry', () => {
     it('matches the snapshot (version-independent body)', () => {
         expect({
             schemaVersion: registry.schemaVersion,
@@ -83,7 +83,7 @@ describe('EvolBrews plugin registry', () => {
     it('every optionKey and flagKey resolves to a real OPTION_SPECS mcmc key', () => {
         const mcmcKeys = new Set(OPTION_SPECS.filter((s) => s.command === 'mcmc').map((s) => s.key));
         for (const p of registry.plugins) {
-            // flagKey MUST be a registered option (the boolean/selecting flag EvolBrews toggles).
+            // flagKey MUST be a registered option (the boolean/selecting flag EvolBrew toggles).
             expect(mcmcKeys.has(p.flagKey)).toBe(true);
             for (const k of p.optionKeys ?? []) {
                 expect(mcmcKeys.has(k)).toBe(true);

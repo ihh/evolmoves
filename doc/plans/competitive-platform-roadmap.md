@@ -207,12 +207,12 @@ Test count: now 1481 fast tests (181 suites green).
 | F1.6 | Per-leaf annotation data plumbing | ✓ | Foundational (`9058462`): `History.leafAnnotations` + `LEAF_ANNOTATION_SPECS` + `validateLeafAnnotations`/`loadLeafAnnotationsTSV`/`mergeLeafAnnotations`. **Consumer helpers SHIPPED 2026-06-30:** `--leaf-annotations feature=file` / `--dates` CLI; Stockholm `#=GS` parser; Newick `[&kind=…]` (via `stripNewickMetadata` in `parseStockholm`, bracket-free trees byte-identical); manifest schema (`leafAnnotationAbsPaths`, launch-reproducible). Parse-raw-then-coerce-once; sidecar wins over `#=GS`; DB-neutral (no input ⇒ byte-identical, gated by the full-suite golden). Still library-only (→ BEAST importer, F5.5): BEAST `<attr/>`/`<date/>` → `leafAnnotationsFromBeastTaxa`. |
 | F3.2 Phase 1 | Branch-length migration to canonical slot | ✓ | Landed 2026-06-11 (`611ebfd` → `125df75`, 4 commits).  Canonical `'tree.branchLengths'` slot via `branchLengthsFromState` factory; all operators (TS/BS/PG/PGA/NNI/NNIAlign/AS/AB/AN) write via `proposedExtra`; attachment-point logic factored.  Bit-identicality regression test (`branch-length-migration-bit-identical`) pins post-migration trajectory.  See `doc/migration-playbook.md` for the four-stage template (reusable for F2.6 seqLen migration). |
 | F3.2 Phase 2 | Time-tree representation (Mode 2) | ✓ | Shipped via the F3 core (increments 1–6, #104–#111, all DB-validated).  `ts/tree-state.ts`: canonical slots `nodeTimes` / `clockRates` / `root`, `deriveBranchLengths` (`B_n = rate·duration`), `isTimeTreeMode` / `validateTreeStateMode`, calibration mandate (`validateCalibrationMandate`).  Mode-2 operators (node-height, times-scaling, up-down, clock-rate slide/swap, time-valid subtree-slide single + MTM) in `mcmc-runner.ts`.  See `f3-timetree-build`. |
-| F6.1 | EvolBrews web dashboard (v1 → v2 → v3 tiered) | ✗ | Decision resolved 2026-06-11.  Three-tier roadmap: v1 BEAUti-faithful config-builder (~2000 LOC, M-tier); v2 in-browser launcher + live dashboard via WASM (+500 LOC, S-tier); v3 checkpoint-edit-resume (+1000 LOC, M-tier — marquee feature, no competing Bayesian phylo tool offers it).  Proposal: `doc/plans/evolbrews-dashboard.md`.  Depends on F1.6 manifest schema extension + ≥3 plugin descriptors for v1; v2 needs F5.2 WASM engine (already shipped); v3 leverages F1.3 snapshot/resume + F5.5 extension F adaptation hook (both shipped). |
+| F6.1 | EvolBrew web dashboard (v1 → v2 → v3 tiered) | ✗ | Decision resolved 2026-06-11.  Three-tier roadmap: v1 BEAUti-faithful config-builder (~2000 LOC, M-tier); v2 in-browser launcher + live dashboard via WASM (+500 LOC, S-tier); v3 checkpoint-edit-resume (+1000 LOC, M-tier — marquee feature, no competing Bayesian phylo tool offers it).  Proposal: `doc/plans/evolbrew-dashboard.md`.  Depends on F1.6 manifest schema extension + ≥3 plugin descriptors for v1; v2 needs F5.2 WASM engine (already shipped); v3 leverages F1.3 snapshot/resume + F5.5 extension F adaptation hook (both shipped). |
 | F5.6 | Adaptive operator scaling (Atchadé-Roberts-Rosenthal) | ⊘ | **WONTFIX (Ian, 2026-06-30): treeScale/branchScale aren't a meaningful bottleneck, so no adaptive versions planned.** (Open check: confirm the adaptive-operator-scaling × other-features intersection is covered in the combination/interaction matrix.) Prior notes: Replica-swap targets 0.234; AND the F5.5 ext-F `Operator.adapt({acceptanceRate,iter,isBurnIn})` hook (called every 100 iters during burn-in) now drives diminishing-adaptation step-size tuning for every parameter-move slide toward target acceptance ~0.44 — GTR exch/freq, indel κ/rate/r, +Γ α, +I p_inv all self-tune. Remaining: the built-in continuous moves (treeScale, branchSlide) don't yet route through the hook. |
 | F5.7 | Auto-tune operator weights | ✓ | M3 PB-12 screen complete (F-std/F-hard/F-big); production config = alignBranchFull workhorse + NNI default-on, band irrelevant, treeScale small-tree-only (`findings/m3-alignbranchfull-screen.md`). |
 | F5.8 | IUPAC ambiguity + missing data | ✓ | **All three tiers** (`ts/iupac.ts`): degenerate codes (R/Y/N, B/Z/X, …) decode to multi-one-hot leaf observations via the shared `buildObservationMap` (felsenstein.ts) — exact marginalisation. The WASM (`rust/src/{felsenstein,wasm_api}.rs` obs→augmented CSR table) and WGSL (host-side leaf-init) Felsenstein kernels consume the same table, so all tiers agree: full suite bit-identical for canonical residues; `felsenstein-degenerate.test.ts` pins TS == marginal, `_diag_wasm_degenerate_parity.test.ts` pins WASM ≡ TS (root PSWM + LL). Tolerant FASTA/Stockholm parse (uppercase, `-/./~` gaps, `--strict-input` to reject vs lenient-wildcard); degenerate residues round-trip on output; fixes the `-∞` initial LL on raw BAliBASE. WGSL ≡ WASM confirmed on GPU (`run-felsenstein-prod-parity.ts` injects degenerate residues; 2× RTX 2080 Ti). See `doc/archive/hands-free-and-tolerant-input.md`. |
 | F5.10 | Content-addressable column + tree cache | ✓ | **Core SHIPPED + validated** (#62/#63): two-level `paramsHash(Q)`→length **branch-exponential cache** + `paramsHash`→canonical-column-descriptor **column-result cache** + the `TabulatedRateMatrix` time-grid tabulator (`--tabulate-time-grid`); these back F2.4 per-rate-category scoring, and the `columnCoordsKey` content-hash question is CLOSED. ⊘ The further cross-history **tree-hash** Felsenstein memo is **wontfix**: its only stated purpose was "porting `~/tkfdp` into a shared cache", but `~/tkfdp` is the public (pruned) mirror of `~/tkf-dp` — TKF-DP *coevolution* (Potts + dynfield), NOT CAT-style DP-clustering — and F2.5b already shipped complete with its own caching. Revisit only if cross-rung/chain column reuse becomes an actual perf need. |
-| F6a | Graphical UI / config builder | ✗ | No GUI yet — see F6.1 (EvolBrews web dashboard / BEAUti-faithful config builder). |
+| F6a | Graphical UI / config builder | ✗ | No GUI yet — see F6.1 (EvolBrew web dashboard / BEAUti-faithful config builder). |
 | F6b | Documentation, tutorials & validation campaigns | ~ | Docs extensive (`doc/`, `doc/plugin-author-guide.md`, per-plugin references) and validation campaigns documented (`doc/findings/balibase-*`, `2x2-*`). Remaining: end-user tutorials / getting-started guide. |
 
 **Roll-up (refreshed 2026-06-23).**  Shipped since the original audit: all of F1 (NEXUS/BEAST/Newick-meta IO, Tracer/TreeAnnotator/BAli-Phy/MrBayes writers, manifest+`launch`, the full F1.4 diagnostics + autopilot, F1.5 oracle/SBC, F1.6 leaf-annotation foundation); the **entire F5.5 plugin framework** (Stages 1/2/2B/3a + extensions A–G + author guide); **F2.1 GTR** (DNA+protein, exch/freq sampling, unit-rate-normalized #163), **F2.4 +Γ/+I**, and **indel λ/μ/r sampling** — i.e. λ, μ, r, ρ, π, α, p_inv are all now resampleable; **F3 time-trees + relaxed clock core** (Mode-2, coalescent, strict/UCLN, calibration mandate, time-valid moves); **F4.1 MCC, F4.2 consensus-MSA, F4.3 posterior-predictive, F4.4 stepping-stone, F4.6 checkpoint/resume**; **F5.1/F5.2 GPU+WASM kernels, F5.8 IUPAC, F5.10 caches (core)**, the pluggable-final-target infra (#157), and the CLI↔manifest drift guard (#159).
@@ -223,8 +223,8 @@ Genuinely remaining, roughly by leverage-per-PM:
 2. **F2.5b (TKF-DP coevolution — Potts + dynfield)** — ✓ SHIPPED (`--sample-tkfdp` / `--sample-dynfield`, own caching, DB+SBC-validated).  This is what `~/tkfdp` (the public mirror of `~/tkf-dp`) does; it is NOT CAT-style column DP-clustering.  **F2.5 CAT** (PhyloBayes-style per-column class DP) remains a SEPARATE open task (#23).
 3. **Complete F3** — Yule + constant-rate birth-death tree priors SHIPPED (2026-07-01); remaining: FBD tree prior, full calibration-node + monophyly constraints (F3.3), tip-dating (F3.5), generative Yule/crBD SBC; then **F3.6 phylogeography** (Lemey trait CTMC fits the F5.5 framework as-is; MASCO needs Mode-2 + a `'tree-prior'` factor override).
 4. **F2.6 partitions** + **F2.7 ModelFinder sweep** — reuse the F3.2 canonical-slot migration playbook for the per-partition seqLen/params split.
-5. **F6.1 EvolBrews dashboard** (v1 config-builder → v2 WASM launcher → v3 checkpoint-edit-resume) and **F4.5 cross-tool benchmark suite** — adoption surface; v2/v3 leverage already-shipped WASM + snapshot/resume.
-6. **F6a GUI** (EvolBrews dashboard) and **F6b docs/tutorials** — the long tail. (Dropped/wontfixed since this list was written: F5.3 JAX, F5.4 BEAGLE, F5.9 codon-frame indels, and the F5.10 cross-history tree-hash layer.)
+5. **F6.1 EvolBrew dashboard** (v1 config-builder → v2 WASM launcher → v3 checkpoint-edit-resume) and **F4.5 cross-tool benchmark suite** — adoption surface; v2/v3 leverage already-shipped WASM + snapshot/resume.
+6. **F6a GUI** (EvolBrew dashboard) and **F6b docs/tutorials** — the long tail. (Dropped/wontfixed since this list was written: F5.3 JAX, F5.4 BEAGLE, F5.9 codon-frame indels, and the F5.10 cross-history tree-hash layer.)
 
 The headline shift since the original audit: the substitution/indel **parameter-sampling** story and the **time-tree/relaxed-clock** story are both now real, so the residual PM is dominated by codon/CAT/partitions, tree-prior breadth, and the adoption surface (dashboard, benchmarks, GUI) rather than by core kernel gaps.
 
@@ -1844,17 +1844,17 @@ upload your FASTA, get an answer".
 
 ### F6.1 GUI strategy (decision point — RESOLVED 2026-06-11)
 
-Decision: **EvolBrews** — a web-based dashboard that grows from a
+Decision: **EvolBrew** — a web-based dashboard that grows from a
 static config-builder (v1) into a live in-browser chain monitor (v2)
 into a checkpoint-edit-resume workflow (v3).  Full proposal:
-`doc/plans/evolbrews-dashboard.md`.
+`doc/plans/evolbrew-dashboard.md`.
 
-**Architectural strategy:** EvolBrews is a panel-based UI that
+**Architectural strategy:** EvolBrew is a panel-based UI that
 produces an `evolmoves launch`-compatible manifest.json — the BEAST
 XML equivalent.  The manifest is the single canonical artifact
 (matches F1.3 framing); no proprietary save format.  Plugin discovery
 is via per-plugin `PluginDescriptor` metadata, so third-party plugins
-appear in EvolBrews without per-plugin dashboard code.  A simple
+appear in EvolBrew without per-plugin dashboard code.  A simple
 read-only MSA + tree view is just one of the plugin panels (not a
 separate tool).
 
@@ -1880,7 +1880,7 @@ cluster orchestration) is a separate post-v3 workstream, NOT a tier.
 
 **Validation criteria:**
 - v1: BEAST-tutorial-parity demo (H5N1 phylogeography through
-  EvolBrews → posterior match within MC noise).
+  EvolBrew → posterior match within MC noise).
 - v2: posterior from a v2-driven chain bit-identical (within MC
   noise) to the same manifest run via CLI engine.
 - v3: pause-resume-without-edit produces bit-identical trajectory to
