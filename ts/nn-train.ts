@@ -77,15 +77,26 @@ export function standardizeAdvantages(rewards: number[]): number[] {
  * `Σ A·log π_θ(chosen)` (the gate in `nn-train.test.ts`).  A move with < 2 candidates contributes
  * nothing (no selection freedom).
  */
-export function policyGradient(examples: TrainingExample[], advantages: number[], w: Float64Array): Float64Array {
+export function policyGradient(
+    examples: TrainingExample[], advantages: number[], w: Float64Array,
+    opts: { importanceClip?: number } = {},
+): Float64Array {
     const D = w.length;
     const grad = new Float64Array(D);
     for (let e = 0; e < examples.length; e++) {
         const ex = examples[e];
         const K = ex.features.length;
         if (K < 2) continue;
-        const p = softmax(residualLogits(ex.features, ex.baseLogits, w));
-        const adv = advantages[e];
+        const p = softmax(residualLogits(ex.features, ex.baseLogits, w));   // π_w
+        let adv = advantages[e];
+        // Off-policy correction: the actions were drawn under π_base (the logged behaviour policy), so
+        // reusing them at w≠0 needs the per-action importance ratio π_w(chosen)/π_base(chosen) — else the
+        // estimator is a biased weighted-imitation of the base policy's own choices.  Clip to bound variance.
+        if (opts.importanceClip !== undefined) {
+            const pBase = softmax(ex.baseLogits);
+            const ratio = pBase[ex.chosenIdx] > 0 ? p[ex.chosenIdx] / pBase[ex.chosenIdx] : 0;
+            adv *= Math.min(ratio, opts.importanceClip);
+        }
         if (adv === 0) continue;
         for (let d = 0; d < D; d++) {
             let ef = 0;
@@ -109,6 +120,13 @@ export interface TrainOpts {
      *  policy — it cannot re-weight or invert the anchor (findings 2026-07-03: an unfrozen sSubst weight
      *  learned to −67, flipping the likelihood signal). */
     freezeFeatureIndices?: number[];
+    /** Off-policy correction (findings 2026-07-03): the data is logged ONCE under the base policy, but the
+     *  score-function estimator is on-policy — so reusing it for many epochs at `w≠0` is BIASED.  When set,
+     *  each logged action's advantage is multiplied by the CLIPPED per-action importance ratio
+     *  `min(π_w(chosen)/π_base(chosen), importanceClip)` — restoring unbiasedness in the ACTION given the
+     *  visited states (it does NOT correct the off-policy STATE distribution; that needs on-policy re-logging).
+     *  At `w=0` the ratio is 1 (on-policy).  A typical clip is ~10.  Unset ⇒ the (biased) uncorrected form. */
+    importanceClip?: number;
 }
 
 /** Result of a training run. */
@@ -141,7 +159,7 @@ export function trainReinforce(examples: TrainingExample[], opts: TrainOpts = {}
     const frozen = new Set(opts.freezeFeatureIndices ?? []);
     const objectiveTrace: number[] = [];
     for (let ep = 0; ep < epochs; ep++) {
-        const g = policyGradient(examples, advantages, w);
+        const g = policyGradient(examples, advantages, w, { importanceClip: opts.importanceClip });
         for (let d = 0; d < D; d++) { if (frozen.has(d)) continue; w[d] += lr * (g[d] - l2 * w[d]); }  // frozen ⇒ stays 0
         // Diagnostic: the advantage-weighted log-prob of the chosen actions under the current policy.
         let obj = 0;

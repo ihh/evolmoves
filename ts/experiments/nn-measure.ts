@@ -109,6 +109,9 @@ export interface NnMeasureOpts {
     /** Freeze the sSubst anchor (feature 0): the residual can only add structural nudges, never re-weight
      *  or invert the fixed `β·sSubst` likelihood policy. */
     freezeAnchor?: boolean;
+    /** Off-policy correction: clip value for the per-action importance ratio (fix #2 for the biased
+     *  offline trainer).  Unset ⇒ the uncorrected (biased-past-epoch-1) form. */
+    importanceClip?: number;
     lambda?: number; mu?: number; r?: number; quiet?: boolean;
 }
 
@@ -184,7 +187,7 @@ export async function collectTrainingData(fx: Fixture, opts: {
 /** Phase 2 — train the linear residual offline (empty rows ⇒ zero residual ⇒ TRAINED == BASE). */
 export function trainResidual(
     data: { rows: ReturnType<typeof readTrajectory>; samples: History[]; sampleIters: number[] },
-    opts: { window: number; lr: number; epochs: number; l2: number; rewardWeights?: [number, number, number]; freezeFeatureIndices?: number[] },
+    opts: { window: number; lr: number; epochs: number; l2: number; rewardWeights?: [number, number, number]; freezeFeatureIndices?: number[]; importanceClip?: number },
 ): { weights: number[]; rewardMean: number; objectiveTrace: number[] } {
     if (data.rows.length === 0) return { weights: [], rewardMean: 0, objectiveTrace: [] };
     const res = trainFromData(data.rows, data.samples, data.sampleIters, opts);
@@ -288,12 +291,15 @@ export async function runNnMeasure(opts: NnMeasureOpts): Promise<{
             seed: opts.seedBase - 1, numIterations: opts.trainIters, thinning: opts.thinning, burnIn: opts.burnIn, tmpDir,
         });
         const trained = trainResidual(data, { window: opts.window, lr: opts.lr ?? 0.05, epochs: opts.epochs ?? 200, l2: opts.l2 ?? 0,
-            rewardWeights: opts.rewardWeights, freezeFeatureIndices: opts.freezeAnchor ? [0] : undefined });
+            rewardWeights: opts.rewardWeights, freezeFeatureIndices: opts.freezeAnchor ? [0] : undefined, importanceClip: opts.importanceClip });
         const scorer = makeLinearResidualScorer(trained.weights);
         if (!opts.quiet) {
             const rw = opts.rewardWeights ?? [1, 1, 1];
+            const ot = trained.objectiveTrace;
             console.error(`[nn-measure] collected ${data.rows.length} reattach rows over ${data.samples.length} samples; ` +
-                `reward weights [topo,branch,aln]=[${rw.join(',')}]; trained residual ‖w‖∞=${f(Math.max(0, ...trained.weights.map(Math.abs)), 3)}`);
+                `reward [topo,branch,aln]=[${rw.join(',')}]${opts.importanceClip !== undefined ? `; IS-clip=${opts.importanceClip}` : ''}; ` +
+                `‖w‖∞=${f(Math.max(0, ...trained.weights.map(Math.abs)), 3)}; ` +
+                `train-objective ${ot.length ? `${f(ot[0], 4)} → ${f(ot[ot.length - 1], 4)}` : 'n/a'}`);
             // Full trained w by feature name — reveals whether w0 (sSubst) cancels the anchor vs structural bias.
             console.error(`[nn-measure]   w = { ${FEATURE_NAMES_V1.map((nm, d) => `${nm}: ${f(trained.weights[d] ?? 0, 3)}`).join(', ')} }`);
         }
@@ -335,5 +341,6 @@ if (isEntryModule(import.meta.url)) {
         rewardWeights: (() => { const v = flag('reward-weights', ''); if (!v) return undefined;
             const p = v.split(',').map(Number); return p.length === 3 ? [p[0], p[1], p[2]] as [number, number, number] : undefined; })(),
         freezeAnchor: process.argv.includes('--freeze-anchor'),   // residual can't touch/invert the sSubst anchor
+        importanceClip: process.argv.includes('--is-clip') ? Number(flag('is-clip', '10')) : undefined,   // off-policy correction
     }).then((r) => process.exit(r.report.trainedWins ? 0 : 0)).catch((e) => { console.error(e); process.exit(1); });
 }

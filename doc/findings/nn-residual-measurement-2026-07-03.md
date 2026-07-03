@@ -104,3 +104,32 @@ The harness did its job: it produced a clear, mechanistic go/no-go AND, when the
 learned inversion + deploy-`rfSq`-DOWN), it drove a correct root-cause diagnosis. The log→train→deploy→measure
 loop is validated; the v1 OFFLINE trainer is the flagged shortcut, now shown invalid. Reproduce:
 `EVOLMOVES_DISABLE_WGSL=1 npx tsx ts/experiments/nn-measure.ts --mode oracle --leaves 6 --reps 2 --train-iters 6000 --ab-iters 6000 --displace 15 --seed 3000 --reward-weights 1,0,0 [--l2 5] [--freeze-anchor] [--epochs N]`.
+
+## UPDATE 2 — fix #2 (clipped importance weight) does NOT fix it; the confound is the reward, not just off-policy
+
+Implemented the action-level off-policy correction (`TrainOpts.importanceClip`; `nn-measure --is-clip`):
+each logged action's advantage is scaled by `min(π_w(chosen)/π_base(chosen), c)`. Same fixture, topology
+reward, `l2=0`, `--is-clip 10`:
+
+```
+w = { sSubst: -3.6, candidateBranchLen: +32.3, graphDist: +13.1 }  ‖w‖∞=32   (anchor no longer inverts!)
+TRAINED topoESS/s 0.276 vs BASE 1.581  →  -82.5% ⇒ still NO-GO
+align-ESS: BASE 123 → TRAINED 848   ← the tell
+```
+
+- **IS did correct the action-level bias** (`w₀` fell from −67 to −3.6 — the anchor stopped inverting), but
+  the trainer relocated the same "prefer bold moves" bias to `candidateBranchLen=+32`, and it **still
+  collapsed**. So off-policy action bias was real but NOT the whole story.
+- **align-ESS exploding 123→848 while topo-ESS craters is the smoking gun.** The trained residual makes
+  reattach proposals bold enough to reject ⇒ topology freezes ⇒ the chain becomes a near alignment-only
+  sampler on ONE tree (alignment then mixes great). The residual optimizes a signal — windowed-MSD — that is
+  a TRAJECTORY-level quantity dominated by ALIGNMENT moves, and attributing it to the ATTACHMENT SELECTION is
+  a category error. **The credit assignment is confounded**, independent of on/off-policy.
+
+**Conclusion:** action-level patches (reward axis, freeze anchor, importance weight) all fail for one reason —
+the reward is not causally attributable to the action. The two uncorrected problems are (a) the off-policy
+STATE distribution and (b) the reward confound (dominant). Both are fixed only by the design's method (#4):
+per-candidate COUNTERFACTUAL credit (each candidate scored by ITS OWN resulting windowed displacement) + the
+RLOO sibling baseline + on-policy re-logging — which needs a kernel-side LOGGING change (record the K−1
+un-chosen candidates' rewards at sample time). Scale caveat stands: at 6 leaves BASE already mixes topology
+(topo-ESS 206/2000), so headroom is small even if #4 works.
