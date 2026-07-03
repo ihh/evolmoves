@@ -10,13 +10,27 @@ import './styles.css';
 const base = import.meta.env.BASE_URL;
 const path = window.location.pathname;
 const isHome = path === base || path === `${base}index.html` || path === '' || path === '/';
-// Temporary preview hook for the in-progress evolmoves.org logo: <base>?logo=evolmoves
-const isLogoPreview = /[?&]logo=evolmoves\b/.test(window.location.search);
+// Temporary preview hooks for the in-progress evolmoves.org logo:
+//   <base>?logo=evolmoves           — one logo at ~header size
+//   <base>?logo=evolmoves-choices   — five candidate trees with their seeds, for picking a favourite
+const search = window.location.search;
+const isLogoChoices = /[?&]logo=evolmoves-choices\b/.test(search);
+const isLogoPreview = /[?&]logo=evolmoves\b/.test(search);
+const CHOICE_SEEDS: Array<number | string> = [2, 7, 14, 23, 41];
 
 createRoot(document.getElementById('root')!).render(
     <React.StrictMode>
-        {isLogoPreview
-            ? <div style={{ width: 200, margin: '32px auto', padding: 16 }}><EvolmovesLogo /></div>
-            : isHome ? <App /> : <NotFound />}
+        {isLogoChoices
+            ? <div style={{ display: 'flex', flexWrap: 'wrap', gap: 28, justifyContent: 'center', padding: 24 }}>
+                {CHOICE_SEEDS.map((s) => (
+                    <figure key={s} style={{ width: 200, margin: 0, textAlign: 'center' }}>
+                        <EvolmovesLogo seed={s} />
+                        <figcaption style={{ fontFamily: 'ui-monospace, monospace', fontSize: 13, marginTop: 10, color: '#555' }}>seed {s}</figcaption>
+                    </figure>
+                ))}
+              </div>
+            : isLogoPreview
+                ? <div style={{ width: 200, margin: '32px auto', padding: 16 }}><EvolmovesLogo /></div>
+                : isHome ? <App /> : <NotFound />}
     </React.StrictMode>,
 );

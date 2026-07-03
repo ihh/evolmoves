@@ -443,14 +443,19 @@ export interface SwayingTreeOptions {
   seed?: number | string;
   palette?: ScenePalette;
   /** Critters that ride the sway limbs (authored around the origin; each recoloured to its `color`,
-   *  default ink).  Placed on the first limbs, in paint order. */
+   *  default ink).  Placed one per LEFT/MIDDLE/RIGHT region. */
   critters?: Array<{ svg: string; color?: string }>;
-  /** How many canopy limbs sway (default 6).  The first ones carry the critters. */
+  /** How many canopy limbs sway (default 6). */
   swayBranches?: number;
   /** Show the moon (default false — the logo is just the tree). */
   moon?: boolean;
   /** Show the ground line (default false). */
   ground?: boolean;
+  /** Fraction of the tree height (from the base up) to trim off + fade out (default 1/3). */
+  trimFraction?: number;
+  /** Random source for the small per-load choice of which branch each critter sits on (2–3 options per
+   *  region).  Defaults to the tree's seeded RNG (deterministic per seed). */
+  critterRng?: () => number;
   width?: number;
   height?: number;
 }
@@ -468,16 +473,18 @@ export interface SwayingTreeOptions {
  * attachment — CSS `rotate()` on it then swings the limb about that point (the `.nf-critter` idiom).
  */
 export function makeSwayingTreeScene(options: SwayingTreeOptions = {}): string {
-  const { seed = 7, palette = {}, critters = [], swayBranches = 6, moon = false, ground = false, width, height } = options;
+  const { seed = 7, palette = {}, critters = [], swayBranches = 6, moon = false, ground = false, trimFraction = 1 / 3, width, height } = options;
   const ink = palette.ink ?? "#111";
   const paper = palette.paper === undefined ? "#fff" : palette.paper;
   const hasPaper = !!paper && paper !== "transparent" && paper !== "none";
   const treeColor = palette.tree ?? ink;
   const moonColor = palette.moon ?? ink;
   const groundColor = palette.ground ?? ink;
+  const uid = String(seed).replace(/[^a-zA-Z0-9]/g, "") || "s";
 
   const rng = makeRng(seed);
   const { segs } = buildTreeSegments(rng);
+  const critterRng = options.critterRng ?? (() => rng.range(0, 1));
 
   const children: number[][] = segs.map(() => []);
   segs.forEach((s, i) => { if (s.parent >= 0) children[s.parent].push(i); });
@@ -488,26 +495,6 @@ export function makeSwayingTreeScene(options: SwayingTreeOptions = {}): string {
     return out;
   };
 
-  // Candidate sway limbs: attachment up in the canopy, a moderate (not trunk, not twig) width. Sturdier
-  // first, then greedily take non-overlapping subtrees so each limb sways as an independent unit.
-  const candidates = segs
-    .map((s, i) => ({ i, s }))
-    .filter(({ s }) => s.y1 < DEFAULT_TREE.canopyY && s.w >= 3 && s.w <= 14)
-    .sort((a, b) => b.s.w - a.s.w);
-  const picked: number[] = [];
-  const used = new Set<number>();
-  for (const { i } of candidates) {
-    if (used.has(i)) continue;
-    const sub = subtreeOf(i);
-    if (sub.some((j) => used.has(j))) continue;
-    picked.push(i);
-    sub.forEach((j) => used.add(j));
-    if (picked.length >= swayBranches) break;
-  }
-
-  const animated = new Set<number>();
-  picked.forEach((r) => subtreeOf(r).forEach((j) => animated.add(j)));
-
   // Critter spot: well out toward the tip of the limb (further than the join), on a real segment end.
   const critterSpot = (root: number): { x: number; y: number } => {
     const A = segs[root];
@@ -516,9 +503,48 @@ export function makeSwayingTreeScene(options: SwayingTreeOptions = {}): string {
       .sort((a, b) => a.d - b.d);
     return ends[Math.min(ends.length - 1, Math.floor(ends.length * 0.7))];
   };
-  const spots = picked.map((root, k) => (critters[k] ? critterSpot(root) : null));
 
-  // Crop the viewBox to the tree (+ critters), so the logo is a compact mark with no dead space.
+  // Candidate limbs: attachment up in the canopy, moderate width; each with its tip-ward critter spot.
+  const cand = segs
+    .map((s, i) => ({ i, s }))
+    .filter(({ s }) => s.y1 < DEFAULT_TREE.canopyY && s.w >= 3 && s.w <= 14)
+    .map(({ i, s }) => ({ i, w: s.w, spot: critterSpot(i) }));
+
+  const used = new Set<number>();
+  const overlaps = (i: number) => subtreeOf(i).some((j) => used.has(j));
+  const reserve = (i: number) => subtreeOf(i).forEach((j) => used.add(j));
+
+  // Three critter limbs spread LEFT / MIDDLE / RIGHT — each a small random pick among the 2–3 sturdiest
+  // limbs in that horizontal third, so placement varies a little per load without leaving its region.
+  const xsAll = cand.map((c) => c.spot.x);
+  const xMin = cand.length ? Math.min(...xsAll) : 0;
+  const xMax = cand.length ? Math.max(...xsAll) : 1;
+  const third = (xMax - xMin) / 3 || 1;
+  const regionOf = (x: number) => (x < xMin + third ? 0 : x < xMin + 2 * third ? 1 : 2);
+  const critterLimbs: number[] = [];
+  for (const region of [0, 1, 2]) {
+    if (critterLimbs.length >= critters.length) break;
+    const pool = cand.filter((c) => regionOf(c.spot.x) === region && !overlaps(c.i)).sort((a, b) => b.w - a.w).slice(0, 3);
+    if (!pool.length) continue;
+    const choice = pool[Math.min(pool.length - 1, Math.floor(critterRng() * pool.length))];
+    critterLimbs.push(choice.i);
+    reserve(choice.i);
+  }
+
+  // Fill the rest of the sway set with sturdy, non-overlapping limbs (they sway but carry no critter).
+  const swayLimbs = [...critterLimbs];
+  for (const c of [...cand].sort((a, b) => b.w - a.w)) {
+    if (swayLimbs.length >= swayBranches) break;
+    if (overlaps(c.i)) continue;
+    swayLimbs.push(c.i);
+    reserve(c.i);
+  }
+
+  const animated = new Set<number>();
+  swayLimbs.forEach((r) => subtreeOf(r).forEach((j) => animated.add(j)));
+  const spotOf = new Map<number, { x: number; y: number }>(critterLimbs.map((i) => [i, critterSpot(i)]));
+
+  // Bounding box of the tree (+ critter spots).
   let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
   for (const s of segs) {
     const hw = s.w / 2;
@@ -527,19 +553,32 @@ export function makeSwayingTreeScene(options: SwayingTreeOptions = {}): string {
       maxX = Math.max(maxX, px + hw); maxY = Math.max(maxY, py + hw);
     }
   }
-  for (const sp of spots) {
-    if (!sp) continue;
-    const r = 30;
-    minX = Math.min(minX, sp.x - r); minY = Math.min(minY, sp.y - r);
-    maxX = Math.max(maxX, sp.x + r); maxY = Math.max(maxY, sp.y + r);
-  }
+  for (const sp of spotOf.values()) { const r = 30; minX = Math.min(minX, sp.x - r); minY = Math.min(minY, sp.y - r); maxX = Math.max(maxX, sp.x + r); maxY = Math.max(maxY, sp.y + r); }
+
+  // Trim the bottom `trimFraction` of the tree and fade the cut out with a gradient (like the cauldron).
+  const treeH = maxY - minY;
+  const cutY = maxY - trimFraction * treeH;                        // new visible bottom
+  const fadeLen = Math.min(0.16 * treeH, Math.max(1, cutY - DEFAULT_TREE.canopyY));  // fade the trunk, not the canopy
+  const fadeTop = cutY - fadeLen;
   const pad = 16;
-  const vbX = minX - pad, vbY = minY - pad, vbW = maxX - minX + 2 * pad, vbH = maxY - minY + 2 * pad;
+  const vbX = minX - pad, vbY = minY - pad, vbW = maxX - minX + 2 * pad, vbH = cutY - vbY;
   const vb = `${f(vbX)} ${f(vbY)} ${f(vbW)} ${f(vbH)}`;
+
+  // A mask: opaque over the canopy (generous margins so the sway never clips), gradient-fading the
+  // lower trunk to nothing at the cut. Unique IDs per seed so several logos can coexist on one page.
+  const mx = minX - 240, mw = maxX - minX + 480, mTop = minY - 240;
+  const fade =
+    `<defs>` +
+    `<linearGradient id="em-grad-${uid}" x1="0" y1="${f(fadeTop)}" x2="0" y2="${f(cutY)}" gradientUnits="userSpaceOnUse">` +
+    `<stop offset="0" stop-color="#fff"/><stop offset="1" stop-color="#000"/></linearGradient>` +
+    `<mask id="em-fade-${uid}" maskUnits="userSpaceOnUse">` +
+    `<rect x="${f(mx)}" y="${f(mTop)}" width="${f(mw)}" height="${f(fadeTop - mTop)}" fill="#fff"/>` +
+    `<rect x="${f(mx)}" y="${f(fadeTop)}" width="${f(mw)}" height="${f(fadeLen)}" fill="url(#em-grad-${uid})"/>` +
+    `</mask></defs>`;
 
   const baseBranches = segs.filter((_, i) => !animated.has(i)).map((s) => segmentPath(s, treeColor)).join("");
 
-  const swayGroups = picked.map((root, k) => {
+  const swayGroups = swayLimbs.map((root, k) => {
     const A = segs[root];
     const ax = A.x1, ay = A.y1;
     const limb = subtreeOf(root).map((j) => {
@@ -547,8 +586,9 @@ export function makeSwayingTreeScene(options: SwayingTreeOptions = {}): string {
       return `<path d="M ${f(s.x1 - ax)} ${f(s.y1 - ay)} Q ${f(s.cx - ax)} ${f(s.cy - ay)} ${f(s.x2 - ax)} ${f(s.y2 - ay)}" ` +
         `stroke="${treeColor}" stroke-width="${f(s.w)}" fill="none" stroke-linecap="round"/>`;
     }).join("");
-    const sp = spots[k];
-    const c = critters[k];
+    const ci = critterLimbs.indexOf(root);
+    const c = ci >= 0 ? critters[ci] : undefined;
+    const sp = spotOf.get(root);
     const critter = (c && sp)
       ? `<g class="em-critter" transform="translate(${f(sp.x - ax)},${f(sp.y - ay)}) scale(1.3)" ` +
         `fill="${c.color ?? ink}" color="${c.color ?? ink}">${c.svg}</g>`
@@ -565,11 +605,14 @@ export function makeSwayingTreeScene(options: SwayingTreeOptions = {}): string {
 
   return (
     `<svg viewBox="${vb}" xmlns="http://www.w3.org/2000/svg"${sizeAttrs}>` +
+    fade +
     (hasPaper ? `<rect x="${f(vbX)}" y="${f(vbY)}" width="${f(vbW)}" height="${f(vbH)}" fill="${paper}"/>` : "") +
+    `<g mask="url(#em-fade-${uid})">` +
     (moon ? moonMarkup(moonColor) : "") +
     `<g>${baseBranches}</g>` +
     (ground ? groundMarkup(groundColor) : "") +
     swayGroups +
+    `</g>` +
     `</svg>`
   );
 }

@@ -20,8 +20,8 @@ function brightHue(): string {
     return `hsl(${h.toFixed(0)}, 88%, 54%)`;
 }
 
-export function EvolmovesLogo() {
-    const [svg, setSvg] = useState(() => makeSwayingTreeScene({ palette: PALETTE, critters: [] }));
+export function EvolmovesLogo({ seed }: { seed?: number | string } = {}) {
+    const [svg, setSvg] = useState(() => makeSwayingTreeScene({ seed, palette: PALETTE, critters: [] }));
 
     useEffect(() => {
         let cancelled = false;
@@ -33,10 +33,11 @@ export function EvolmovesLogo() {
             );
             const marks = texts.map((t) => (t ? phylopicToMarkup(t) : null)).filter((mk): mk is string => !!mk);
             if (cancelled || marks.length === 0) return;
-            setSvg(makeSwayingTreeScene({ palette: PALETTE, critters: marks.map((s) => ({ svg: s, color: brightHue() })) }));
+            // Math.random for the critter branch pick → a little per-load variety within each region.
+            setSvg(makeSwayingTreeScene({ seed, palette: PALETTE, critters: marks.map((s) => ({ svg: s, color: brightHue() })), critterRng: Math.random }));
         });
         return () => { cancelled = true; };
-    }, []);
+    }, [seed]);
 
     return <div className="evolmoves-logo" dangerouslySetInnerHTML={{ __html: svg }} />;
 }
