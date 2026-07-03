@@ -429,6 +429,12 @@ export function App() {
                     })}
 
                     <Panel title="Sampler — proposals">
+                        {autoDetect && (
+                            <p className="small muted">
+                                The substitution proposal model is chosen automatically for the detected alphabet.
+                                To pick it yourself, set an explicit alphabet under Files.
+                            </p>
+                        )}
                         {showProposalModel && (
                             <label className="ap-field" style={{ marginBottom: '0.6rem' }}>
                                 <span className="ap-label">Substitution model (proposals)</span>
