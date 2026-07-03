@@ -88,7 +88,7 @@ export const compositionalDescriptors: PluginDescriptor[] = [
         ],
     },
     {
-        name: 'trait-ctmc', displayName: 'Lemey phylogeography trait CTMC', category: 'phylogeography', compositional: true,
+        name: 'trait-ctmc', displayName: 'Lemey phylogeography trait CTMC', category: 'phylogeography', compositional: true, exclusiveGroups: ['phylogeography'],
         description: 'A discrete trait (e.g. sampling location) evolves down the tree under a reversible CTMC; ancestral-state reconstruction with optional BSSVS rate selection.',
         flagKey: 'traitCtmc', cliFlag: '--trait-ctmc', specType: 'traitCTMC',
         outputs: ['node-label'], requiresLeafAnnotations: ['phylogeography.deme'],
@@ -106,7 +106,7 @@ export const compositionalDescriptors: PluginDescriptor[] = [
         ],
     },
     {
-        name: 'ucln-clock', displayName: 'UCLN relaxed clock', category: 'clock', compositional: true,
+        name: 'ucln-clock', displayName: 'UCLN relaxed clock', category: 'clock', compositional: true, exclusiveGroups: ['clock'],
         description: 'Uncorrelated-lognormal relaxed clock: per-branch rates i.i.d. lognormal(M, σ). The Mode-2 default clock.',
         flagKey: 'timeTree', cliFlag: '--time-tree', specType: 'uclnClock',
         outputs: ['node-quantity'], optionKeys: ['clockMean', 'clockSd'],
@@ -117,7 +117,7 @@ export const compositionalDescriptors: PluginDescriptor[] = [
         operators: [],   // the per-branch rate moves are the system time-tree operators, not clock-term-owned
     },
     {
-        name: 'strict-clock', displayName: 'Strict clock', category: 'clock', compositional: true,
+        name: 'strict-clock', displayName: 'Strict clock', category: 'clock', compositional: true, exclusiveGroups: ['clock'],
         description: 'A single global substitution rate shared across all branches (the strict molecular clock).',
         flagKey: 'timeTree', cliFlag: '--time-tree', specType: 'strictClock',
         outputs: [], optionKeys: [],

@@ -14,7 +14,7 @@
  * modules).  No `fs`, no `commander`, no term factories.  Safe in `ts/browser.ts` / the Vite app.
  */
 import { OPTION_SPECS, optionSpecsFor, parseOptions, ParsedOptions } from '../options-spec';
-import { PluginDescriptor } from '../plugin-registry';
+import { PluginDescriptor, exclusiveGroupsOf } from '../plugin-registry';
 
 /** The run-manifest shape (mirrors `RunManifest` in `cli/evolmoves.ts`; kept here browser-safe). */
 export interface RunManifest {
@@ -78,14 +78,14 @@ export function validateSelection(activePlugins: string[], plugins: PluginDescri
     const seenGroup = new Map<string, string>();
     for (const name of activePlugins) {
         const p = pluginByName(plugins, name);
-        if (p.exclusiveGroup) {
-            const prior = seenGroup.get(p.exclusiveGroup);
-            if (prior) {
+        for (const group of exclusiveGroupsOf(p)) {
+            const prior = seenGroup.get(group);
+            if (prior && prior !== name) {
                 throw new Error(
-                    `manifest-builder: '${name}' and '${prior}' both own the '${p.exclusiveGroup}' group; choose one.`,
+                    `manifest-builder: '${name}' and '${prior}' both occupy the '${group}' group; choose one.`,
                 );
             }
-            seenGroup.set(p.exclusiveGroup, name);
+            seenGroup.set(group, name);
         }
     }
 }

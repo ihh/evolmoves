@@ -97,6 +97,12 @@ export interface PluginDescriptor {
     flagKey: string;                 // the boolean opts key that selects it ('bdsky', 'sampleCat', …)
     cliFlag?: string;                // the user-facing flag ('--bdsky') — for error messages
     exclusiveGroup?: string;         // 'tree-prior' | 'substitution-factor' — at most one active per group
+    /** Additional exclusive groups this plugin belongs to, BEYOND the ones implied by its
+     *  `exclusiveGroup` + factor ownership (`ownsSubstitution`→'substitution-factor', etc.).  A plugin
+     *  may span several (MASCO owns the tree prior AND is a phylogeography model → ['phylogeography'];
+     *  clock models → ['clock']).  Two plugins CONFLICT iff `exclusiveGroupsOf` sets intersect — the
+     *  single generic rule the UI + manifest-builder both enforce (no per-category custom logic). */
+    exclusiveGroups?: string[];
     impliesTimeTree?: boolean;
     /** Non-exclusive: EvolBrew renders it as a CHECKBOX (compose freely) rather than a radio.
      *  A plugin is exclusive (radio, one-per-group) iff it has an `exclusiveGroup`; `compositional`
@@ -140,4 +146,28 @@ export interface PluginDescriptor {
     outputDocs?: Partial<Record<OutputType, string>>;
     operators?: { name: string; defaultWeight: number }[];
     requiresLeafAnnotations?: string[];
+}
+
+/**
+ * The full set of exclusive groups a plugin belongs to — the single source of truth for conflicts.
+ * A plugin's groups are the union of: its `exclusiveGroup`, any extra `exclusiveGroups`, and the
+ * groups IMPLIED by factor ownership (owning the substitution factor ⇒ 'substitution-factor';
+ * owning the indel factor ⇒ 'indel-factor'; so MixDom, which owns both, conflicts with any
+ * substitution OR indel factor — e.g. MixFrag). Two plugins CONFLICT iff their group sets intersect.
+ * This is the ONE rule the UI selection model and the manifest-builder both use — no per-category logic.
+ */
+export function exclusiveGroupsOf(d: PluginDescriptor): string[] {
+    const g = new Set<string>();
+    if (d.exclusiveGroup) g.add(d.exclusiveGroup);
+    for (const x of d.exclusiveGroups ?? []) g.add(x);
+    const owns = d as { ownsSubstitution?: boolean; ownsIndel?: boolean };
+    if (owns.ownsSubstitution) g.add('substitution-factor');
+    if (owns.ownsIndel) g.add('indel-factor');
+    return [...g];
+}
+
+/** Whether two plugins conflict (share any exclusive group). */
+export function pluginsConflict(a: PluginDescriptor, b: PluginDescriptor): boolean {
+    const gb = new Set(exclusiveGroupsOf(b));
+    return exclusiveGroupsOf(a).some((x) => gb.has(x));
 }
