@@ -479,7 +479,7 @@ export interface SwayingTreeOptions {
  * attachment — CSS `rotate()` on it then swings the limb about that point (the `.nf-critter` idiom).
  */
 export function makeSwayingTreeScene(options: SwayingTreeOptions = {}): string {
-  const { seed = 7, palette = {}, critters = [], swayBranches = 6, moon = false, ground = false, trimFraction = 1 / 3, treeOpacity = 1, width, height } = options;
+  const { seed = 7, palette = {}, critters = [], swayBranches = 10, moon = false, ground = false, trimFraction = 1 / 3, treeOpacity = 1, width, height } = options;
   const ink = palette.ink ?? "#111";
   const paper = palette.paper === undefined ? "#fff" : palette.paper;
   const hasPaper = !!paper && paper !== "transparent" && paper !== "none";
@@ -609,24 +609,25 @@ export function makeSwayingTreeScene(options: SwayingTreeOptions = {}): string {
     `<rect x="${f(mx)}" y="${f(fadeTop)}" width="${f(mw)}" height="${f(fadeLen)}" fill="url(#em-grad-${uid})"/>` +
     `</mask></defs>`;
 
-  // Non-critter branches fade toward light grey as they thin (branches → limbs → twigs) and sit BEHIND
-  // the critter-bearing limbs, to declutter the canopy and stop a bare swaying branch from being
-  // mistaken for a critter's branch. Solid interpolated colours (overlaps don't compound); critter
-  // limbs stay full ink.
+  // The WHOLE tree fades from 100% black at the trunk (thickest) toward the twigs (thinnest): critter
+  // branches fade to their ink (#1d1d1f), non-critter branches to a lighter grey — so a critter's
+  // branch stays the darkest thing near it, and the fine twigs recede. Solid interpolated colours (no
+  // overlap compounding); the non-critter limbs also sit BEHIND the critter-bearing ones (z-order below).
   const trgb = (treeColor.match(/^#([\da-f]{2})([\da-f]{2})([\da-f]{2})$/i) || []).slice(1).map((h) => parseInt(h, 16));
-  const twigFade = (w: number): string => {
-    if (trgb.length !== 3) return treeColor;
-    const t = Math.min(1, Math.max(0, w / 12));                 // 1 = thick, 0 = twig
-    const lift = (c: number) => Math.round(c + (150 - c) * 0.55 * (1 - t));
-    return `rgb(${lift(trgb[0])},${lift(trgb[1])},${lift(trgb[2])})`;
+  const critterTwig = trgb.length === 3 ? trgb : [29, 29, 31];                       // = treeColor
+  const nonCritterTwig = critterTwig.map((c) => Math.round(c + (150 - c) * 0.55));   // lighter grey
+  const maxW = Math.max(1, ...segs.map((s) => s.w));
+  const fadeColor = (w: number, twig: number[]): string => {
+    const k = 1 - Math.min(1, Math.max(0, w / maxW));   // 0 at the trunk (black) → 1 at the thinnest twig
+    return `rgb(${Math.round(twig[0] * k)},${Math.round(twig[1] * k)},${Math.round(twig[2] * k)})`;
   };
-  const baseBranches = segs.filter((_, i) => !animated.has(i)).map((s) => segmentPath(s, twigFade(s.w))).join("");
+  const baseBranches = segs.filter((_, i) => !animated.has(i)).map((s) => segmentPath(s, fadeColor(s.w, nonCritterTwig))).join("");
 
   // Four random limbs sway (from the whole sway set, so some critter limbs and some bare branches
   // move); the rest are still. `critterRng` (Math.random in production) ⇒ a fresh random four each load.
   const breezePool = [...swayLimbs];
   for (let i = breezePool.length - 1; i > 0; i--) { const j = Math.floor(critterRng() * (i + 1)); [breezePool[i], breezePool[j]] = [breezePool[j], breezePool[i]]; }
-  const breezeSet = new Set(breezePool.slice(0, 4));
+  const breezeSet = new Set(breezePool.slice(0, 7));
 
   const limbInfo = swayLimbs.map((root) => ({
     root, ax: segs[root].x1, ay: segs[root].y1,
@@ -646,7 +647,7 @@ export function makeSwayingTreeScene(options: SwayingTreeOptions = {}): string {
       const carries = critterLimbs.includes(root);
       const limb = subtreeOf(root).map((j) => {
         const s = segs[j];
-        const col = carries ? treeColor : twigFade(s.w);
+        const col = fadeColor(s.w, carries ? critterTwig : nonCritterTwig);
         return `<path d="M ${f(s.x1 - ax)} ${f(s.y1 - ay)} Q ${f(s.cx - ax)} ${f(s.cy - ay)} ${f(s.x2 - ax)} ${f(s.y2 - ay)}" ` +
           `stroke="${col}" stroke-width="${f(s.w)}" fill="none" stroke-linecap="round"/>`;
       }).join("");
