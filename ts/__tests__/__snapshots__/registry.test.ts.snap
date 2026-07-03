@@ -1216,6 +1216,11 @@ exports[`EvolBrew plugin registry matches the snapshot (version-independent body
           "name": "dynfield.siteRatePinvSlide",
         },
       ],
+      "optionKeys": [
+        "weightDynfieldSplitMerge",
+        "weightDynfieldFieldRate",
+        "weightDynfieldSiteRate",
+      ],
       "outputDocs": {
         "coupling-matrix": "Column×column co-evolution coupling (latent field).",
       },

@@ -131,6 +131,9 @@ export const factorPluginRegistry: FactorPluginDescriptor[] = [
     {
         name: 'dynfield', displayName: 'TKF-DP (dynamic latent field)', category: 'substitution', description: 'Cap>2 covariation latent field.',
         flagKey: 'sampleDynfield', cliFlag: '--sample-dynfield', exclusiveGroup: 'substitution-factor', ownsSubstitution: true, specType: 'columnDynfield',
+        // Only the OPT-IN moves (default weight 0) are user toggles; the always-on Gibbs sweeps that
+        // realise the DP are intrinsic to the model, not a fix/sample choice (so not exposed).
+        optionKeys: ['weightDynfieldSplitMerge', 'weightDynfieldFieldRate', 'weightDynfieldSiteRate'],
         outputs: ['coupling-matrix'],
         parameters: [
             { name: 'dynfield.piArch', semanticType: 'simplex', displayName: 'Archetype stationaries', description: 'Shared vocabulary of archetype equilibrium distributions.' },
