@@ -759,6 +759,17 @@ See `doc/plugin-author-guide.md` for the one-page reference.  Briefly:
   the above kernel fixes — being redone.
 
 ### Methodology rules (still in force)
+- **A THROW IS A BUG SIGNAL — root-cause and purge it; NEVER suppress or work around it. This is the
+  highest priority, above any feature or benchmark work (Ian, 2026-07-03).** An exception / NaN-guard /
+  assertion firing from a move kernel, likelihood, or numeric path is evidence of a real underlying defect,
+  and *that defect* is what to eliminate at all costs. It **corrupts detailed balance and corrupts
+  benchmarks**: the SAME fault that throws on one input can silently produce a wrong-but-finite result on
+  others (e.g. the `safeLogSub` `finite−(−∞)=+∞` bug crashed some MCMC cells while the identical underflow
+  would bias acceptance/energies elsewhere without throwing). So the mandatory order is **diagnose → confirm
+  the root cause → fix the root cause**, and only then continue. Making a throw LOUD/visible is required;
+  treating it as *acceptable* is not — do NOT paper over it with a bare `try/catch`, a retry that could mask a
+  deterministic throw, a `--allow-incomplete`/skip flag, or a "tolerable attrition" framing. A throw that you
+  cannot immediately fix gets escalated and blocks trust in the surrounding results; it does not get demoted.
 - **LaTeX (`doc/tex/main.tex`) is the definitive spec** — propose before editing
   (see the dedicated section below).  `\secref{tkfdp}` Appendix B is the F2.5b spec.
 - Don't churn production code on speculation; investigate via

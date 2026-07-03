@@ -134,6 +134,9 @@ export interface NnMeasureOpts {
     lambda?: number; mu?: number; r?: number; quiet?: boolean;
     /** Append one JSON cell-result line (pooled acceptance counts per arm) to this path — for the parallel sweep. */
     outJson?: string;
+    /** Stable cell identifier (family_rung_seed) stamped into the JSON row — lets the sweep's manifest
+     *  cross-check detect a MISSING cell (silent attrition) rather than under-counting invisibly. */
+    cellId?: string;
 }
 
 /** GPU routing for the A/B + training chains — 'neither' by default (CPU-deterministic timing).  The
@@ -146,7 +149,11 @@ let nnMeasureGpuPolicy: 'neither' | 'felsenstein' | 'both' = 'neither';
 export function baseConfig(fx: Fixture, over: Partial<MCMCConfig>): MCMCConfig {
     const moveWeights: MCMCMoveWeights = {
         alignSubtree: 0, alignBranch: 3, alignNode: 2,
-        pruneGraftAlign: 2, pruneGraft: 0, reattachMtm: 2,
+        // reattachMtm is the SOLE SPR move.  pga/pruneGraft are its single-try siblings sharing the SAME
+        // attachment engine (mcmc-runner cfgAttach) ⇒ the residual affects them too, so they are NOT
+        // independent controls, and running them alongside reattachMtm is redundant.  The clean control is
+        // the SAME variant with the residual off — the BASE arm.  (pga's old weight folded onto reattachMtm.)
+        pruneGraftAlign: 0, pruneGraft: 0, reattachMtm: 4,
         nni: 0, nniAlign: 0, treeScale: 1, branchSlide: 1,
     };
     return {
@@ -575,16 +582,32 @@ export async function runNnMeasure(opts: NnMeasureOpts): Promise<{
             { verdictThresholdPct: opts.verdictThresholdPct, oracle: opts.mode === 'oracle', header, quiet: opts.quiet });
         if (opts.outJson) {
             const sum = (arms: ArmMetrics[], k: keyof ArmMetrics): number => arms.reduce((s, a) => s + ((a[k] as number) || 0), 0);
+            const fin = (x: number): number | null => (Number.isFinite(x) ? x : null);   // Infinity/NaN ⇒ null (JSON-safe)
+            // Acceptance = pooled COUNTS (additive).  ESS is per-CHAIN and NOT additive ⇒ emit per-replicate
+            // ARRAYS with a topoFrozen flag (topoESS returns the artifact N when frozen), so the aggregator
+            // drops frozen cells then takes a distribution / harmonic mean — never a sum.  Wall-clock-FREE:
+            // no per-second fields (compared at equal abIters).
             const armCounts = (arms: ArmMetrics[]) => ({
                 reattachAcc: sum(arms, 'reattachAcc'), reattachProp: sum(arms, 'reattachProp'),
-                pgaAcc: sum(arms, 'pgaAcc'), pgaProp: sum(arms, 'pgaProp'), topoDistinct: sum(arms, 'topoDistinct'),
             });
+            const armMixing = (arms: ArmMetrics[]) => ({
+                topoESS: arms.map((a) => fin(a.topoESS)), topoDistinct: arms.map((a) => a.topoDistinct),
+                topoFrozen: arms.map((a) => a.topoFrozen), alignESS: arms.map((a) => fin(a.alignESS)),
+                logLESS: arms.map((a) => fin(a.logLESS)), meanRfSq: arms.map((a) => a.meanRfSq),
+                nSamples: arms.map((a) => a.nSamples),
+            });
+            // valid = both arms actually proposed reattachments (else the accept RATE is undefined — a degenerate
+            // cell must NOT masquerade as data).  base-accept=0 with proposals>0 is a REAL result, not invalid.
+            const valid = sum(baseArms, 'reattachProp') > 0 && sum(trainedArms, 'reattachProp') > 0;
             const cell = {
+                cellId: opts.cellId ?? null, valid,
                 family: opts.pfamFile ? path.basename(opts.pfamFile) : opts.mode,
                 targetIdentity: opts.targetIdentity ?? null, meanPercentId: fx.meanPercentId ?? null,
                 K: opts.subsample ?? opts.nLeaves,
                 seedBase: opts.seedBase, reps: opts.nReplicates, abIters: opts.abIters,
-                base: armCounts(baseArms), trained: armCounts(trainedArms), weights, deltaPct: report.deltaPct,
+                base: armCounts(baseArms), trained: armCounts(trainedArms),
+                baseMixing: armMixing(baseArms), trainedMixing: armMixing(trainedArms),
+                weights, deltaPct: fin(report.deltaPct),
             };
             fs.appendFileSync(opts.outJson, JSON.stringify(cell) + '\n');   // atomic O_APPEND < PIPE_BUF ⇒ concurrency-safe
         }
@@ -609,6 +632,7 @@ if (isEntryModule(import.meta.url)) {
         nDisplace: Number(flag('displace', '4')), seedBase: Number(flag('seed', '1000')), verdictThresholdPct: Number(flag('threshold', '10')),
         pfamFile: flag('pfam-file', '') || undefined,
         outJson: flag('out-json', '') || undefined,
+        cellId: flag('cell-id', '') || undefined,
         subsample: process.argv.includes('--subsample') ? Number(flag('subsample', '8')) : undefined,
         targetIdentity: process.argv.includes('--target-identity') ? Number(flag('target-identity', '0.3')) : undefined,
         maxSeqLength: Number(flag('max-seq', '200')), epochs: Number(flag('epochs', '200')),
