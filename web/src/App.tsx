@@ -21,6 +21,48 @@ const SPEC_BY_KEY = new Map<string, OptionSpec>(MCMC_OPTION_SPECS.map((s) => [s.
 
 type OptValues = Record<string, string | boolean | undefined>;
 
+/** A model quantity the chain can SAMPLE (one MCMC move), derived from a plugin's `--weight-*` option.
+ *  Sampling it ⇔ its move weight > 0.  These are the ACTUAL sampled coordinates (e.g. TKF92 samples
+ *  κ=λ/μ + overall rate + r, not λ and μ independently), so they are the honest toggle set. */
+interface SampledQuantity { key: string; label: string; spec: OptionSpec; defaultOn: boolean; }
+
+/** A concise label for a sampled quantity, parsed from its (consistently-phrased) weight-flag help,
+ *  e.g. "Selection weight of the indel ratio (κ=λ/μ) resampling move" → "indel ratio (κ=λ/μ)". */
+function quantityLabel(spec: OptionSpec): string {
+    let s = spec.help
+        .replace(/^With\s+(?:--[\w-]+\s*)+:\s*/i, '')                              // "With --bdsir --bdsir-sample-n:"
+        .replace(/^(the\s+)?(selection\s+weight|move\s+weight|weight)\s+(?:of|for)\s+(the\s+|each\s+)?/i, '')
+        .replace(/\s+(resampling\s+move|RW\s+move|block\s+move|[\w-]*[Ss]lide|[\w-]*[Gg]ibbs|move|draw|sweep|operator)\b.*$/i, '')
+        .replace(/\.?\s*Default\b.*$/i, '')
+        .replace(/\s*\(with[^)]*\)\s*$/i, '')
+        .trim();
+    if (!s) s = spec.cliFlag.replace(/^--weight-/, '').replace(/[-<>]+/g, ' ').trim();
+    return s.charAt(0).toUpperCase() + s.slice(1);
+}
+
+/** The sampled quantities a plugin owns — its `--weight-*` option keys (a weight > 0 ⇒ that quantity
+ *  is inferred).  Chain-level move weights (align/topology) are NOT plugin option keys, so excluded. */
+function sampledQuantities(d: PluginDescriptor): SampledQuantity[] {
+    const specs = (d.optionKeys ?? [])
+        .filter((k) => /^weight[A-Z]/.test(k))
+        .map((k) => SPEC_BY_KEY.get(k))
+        .filter((s): s is OptionSpec => !!s);
+    // With exactly one sampled quantity AND one declared parameter, the mapping is unambiguous — use
+    // the parameter's curated displayName (e.g. "Γ shape α") over the help-parsed label.
+    const single = specs.length === 1 && d.parameters?.length === 1 ? d.parameters[0].displayName : null;
+    return specs.map((spec) => ({
+        key: spec.key,
+        label: single ?? quantityLabel(spec),
+        spec,
+        defaultOn: parseFloat(spec.default ?? '0') > 0,
+    }));
+}
+
+/** The move-weight string for a quantity when toggled ON — its own positive default, else 1. */
+function onWeight(q: SampledQuantity): string {
+    return parseFloat(q.spec.default ?? '0') > 0 ? (q.spec.default as string) : '1';
+}
+
 /** The compositional categories, in the order they appear as panels. */
 const COMPOSITIONAL_ORDER: { category: string; title: string }[] = [
     { category: 'site-rate', title: 'Site-rate variation' },
@@ -113,6 +155,23 @@ export function App() {
     // The base (default) models still apply unless a plugin claims their factor.
     const substClaimed = activeDescriptors.some((d) => (d as { ownsSubstitution?: boolean }).ownsSubstitution);
     const indelClaimed = activeDescriptors.some((d) => (d as { ownsIndel?: boolean }).ownsIndel);
+
+    // A sampled quantity is being inferred iff its move weight (current value, else the spec default)
+    // is > 0.  A plugin whose sampled quantities are ALL off is fully FIXED — its inferred outputs
+    // (posteriors) are moot, so the Selected-model panel greys them.
+    const isSampled = (key: string): boolean => {
+        const v = optValues[key];
+        const raw = v === undefined ? (SPEC_BY_KEY.get(key)?.default ?? '0') : v;
+        return typeof raw === 'boolean' ? raw : parseFloat(String(raw)) > 0;
+    };
+    const pluginFullyFixed = (d: PluginDescriptor): boolean => {
+        const qs = sampledQuantities(d);
+        return qs.length > 0 && qs.every((q) => !isSampled(q.key));
+    };
+    // Output types whose existence depends on something being sampled (grey them when fully fixed);
+    // structural / reconstruction outputs (tree, alignment, ancestral labels) are always produced.
+    const INFERRED_OUTPUTS = new Set(['scalar-posterior', 'site-quantity', 'node-quantity', 'coupling-matrix']);
+    const descriptorsWithQuantities = activeDescriptors.filter((d) => sampledQuantities(d).length > 0);
 
     const download = () => {
         if (!built?.manifest) return;
@@ -247,8 +306,11 @@ export function App() {
                                             <ul className="ai-outputs">
                                                 {d.outputs.map((o) => {
                                                     const meaning = d.outputDocs?.[o] ?? registry.outputTypeTable[o]?.description;
+                                                    // Grey an inferred output when nothing that determines it is being sampled.
+                                                    const muted = INFERRED_OUTPUTS.has(o) && pluginFullyFixed(d);
                                                     return (
-                                                        <li key={o}>
+                                                        <li key={o} className={muted ? 'output-muted' : undefined}
+                                                            title={muted ? 'Not inferred under the current sampling config (see Parameters).' : undefined}>
                                                             <span className="ai-otype">{o}</span>
                                                             {meaning && <> — {meaning}</>}
                                                         </li>
@@ -259,6 +321,30 @@ export function App() {
                                     </li>
                                 ))}
                             </ul>
+                    </Panel>
+
+                    <Panel title="Parameters — what to sample">
+                        {descriptorsWithQuantities.length === 0 ? (
+                            <p className="muted">No model parameters to sample — the chain infers the tree + alignment only. Add a model above to expose its parameters.</p>
+                        ) : (
+                            <div className="param-panel">
+                                {descriptorsWithQuantities.map((d) => (
+                                    <div className="param-group" key={d.name}>
+                                        <div className="pg-name">{d.displayName}</div>
+                                        {sampledQuantities(d).map((q) => (
+                                            <label className="param-toggle" key={q.key} title={q.spec.help}>
+                                                <input
+                                                    type="checkbox"
+                                                    checked={isSampled(q.key)}
+                                                    onChange={(e) => setOpt(q.key, e.target.checked ? onWeight(q) : '0')}
+                                                />
+                                                <span>{q.label}</span>
+                                            </label>
+                                        ))}
+                                    </div>
+                                ))}
+                            </div>
+                        )}
                     </Panel>
 
                     <Panel title="manifest.json">
