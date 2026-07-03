@@ -32,7 +32,7 @@ as it completes (don't let them pile up) and fix its in-repo path references whe
 
 ## Current state (last updated 2026-07-02)
 
-The MCMC kernel is validated and the fast suite is green (1855 tests / 210 suites, ~4 min).
+The MCMC kernel is validated and the fast suite is green (1871 tests / 212 suites, ~4 min).
 Recent landmarks (do **not** re-open these as if open — they are done):
 
 ### MCMC kernel
@@ -614,10 +614,24 @@ See `doc/plugin-author-guide.md` for the one-page reference.  Briefly:
   `candidate-scorer-bit-identical.test.ts`), + `scoreCarriedEdgeSub`, `MoveOutcome.reattachTrace?`,
   `MCMCConfig.logTrajectory?`. Featurizer `nn-features.ts` (FEATURE_SCHEMA_VERSION=1, 6 frozen scalars,
   invariance-tested — invariance is correctness-adjacent for a learned proposal), windowed-MSD reward
-  `nn-reward.ts`, JSONL trajectory logger + replay harness (`experiments/nn-{trajectory-logger,replay}.ts`).
-  ALWAYS-OFF (no CLI flag, no term supplies a scorer yet); the DB-safety rests on the Extension-I
-  firewall lemma (arbitrary candidate weights affect mixing not invariance). LaTeX amendment for the
-  candidateScorer contract is a named deferral. See [[carried-clv-scorer]] / the NN-MCMC plan.
+  `nn-reward.ts`, JSONL trajectory logger (`nn-trajectory-logger.ts` — relocated to the production tier
+  2026-07-02, was `experiments/`) + replay harness (`experiments/nn-replay.ts`). The CHAIN stays
+  bit-identical (no term supplies a scorer yet); DB-safety rests on the Extension-I firewall lemma
+  (arbitrary candidate weights affect mixing not invariance). See [[carried-clv-scorer]] / the NN-MCMC plan.
+- **0D → P0 (trajectory logging) SHIPPED (2026-07-02, pure sink, single-chain).** `--nn-log-trajectories
+  <file.jsonl>` (`ts/cli/evolmoves.ts` + `options-spec.ts`) streams each regraft move's forward
+  attachment-selection trajectory (candidate edges + selection logits + chosen index, one versioned JSONL
+  row/move) via `MCMCConfig.logTrajectory` + the logger's `onProposal` — banking the offline training data
+  (P2). Only the likelihood-weighted attachment policy (`--reattach-attach likelihood`, the default)
+  records rows; refused loudly with `--replica`/`--families`/multi-chain-ASDSF (single-chain only,
+  `--target-ess` OK). Off ⇒ both config hooks undefined ⇒ bit-identical (`cli-nn-log-trajectories.test.ts`
+  end-to-end; `nn-trajectory-logger.test.ts` at the library level). The `candidateScorer` **spec is now
+  APPLIED** under the **Amendment Waiver** (`[[amendment-waiver]]`, Ian 2026-07-02 — a per-topic exemption
+  like the phylodynamics/substitution appendices: add spec in a SEPARATE appendix, approval-as-read, NEVER
+  edit the main body / core DP moves): the NEW quarantined appendix `doc/tex/nn-kernel.tex`
+  (`\secref{nnkernel}`/`\secref{nnresidual}`, `\input` by main.tex) formalises the additive-residual seam
+  + the canonical-invariance obligation, REFERENCING (not editing) `\secref{pluggableattach}`. Design
+  record: `doc/proposals/nn-candidate-scorer-latex-amendment.md`. NEXT: P2 offline REINFORCE + RLOO on the logs.
 - **Monophyly** (`ts/timetree/monophyly.ts`): `tree.ts` `mrca`/`isMonophyletic` (fixed a latent
   `Leaves(n,T,root)` = all-leaves bug); `monophylyConstraintTerm` enforces via the
   `candidateFilter` (primary, "at proposal construction") + a correct-root `logProb` indicator
@@ -683,7 +697,7 @@ See `doc/plugin-author-guide.md` for the one-page reference.  Briefly:
 - **Consumer helpers SHIPPED (2026-06-30):** `--leaf-annotations feature=file` /
   `--dates` CLI flags; Stockholm `#=GS` parser; Newick `[&kind=…]` extension (via
   `stripNewickMetadata` in `parseStockholm` — bracket-free trees byte-identical);
-  manifest schema (`leafAnnotationAbsPaths`, rerun-reproducible). Readers in
+  manifest schema (`leafAnnotationAbsPaths`, launch-reproducible). Readers in
   `ts/leaf-annotations.ts`; parse-raw-then-coerce-once (order-independent); merge
   precedence = later source wins (sidecar over `#=GS`); DB-neutral (no annotation
   input ⇒ field undefined ⇒ byte-identical).
@@ -1015,6 +1029,7 @@ The LaTeX document (`doc/tex/main.tex`) is the algorithmic specification. Sectio
 | **Prune-graft / SPR** (sec "Subtree prune and regraft without alignment", Alg prunegraft) | `\prunegraft` | `mcmc.ts`: `PruneGraft()` |
 | **Target likelihood** (sec "The likelihood function") | `\targetdistribution` | `mcmc.ts`: `makeTKFLogLikelihood()` → `TargetLogLikelihood` |
 | **MEA consensus alignment** (Appendix, `\secref{mea}`) | (column-DAG decoder; TCS/SPS objectives) | `consensus.ts`: `decodeMEA(samples, objective)`, `MEAObjective` |
+| **Learned attachment residual** (NN-kernel appendix, `\secref{nnresidual}`/`\secref{nnkernel}`, `\eqref{eq:nnresidualweight}`) | additive `f_θ` on the likelihood-weighted regraft selection (generalises the `\secref{pluggableattach}` filter's `{0,−∞}` mask; DB by the arbitrary-weights firewall) | `priors.ts`: `attachmentPolicy.candidateScorer` / `AttachScorerCtx`; `mcmc-runner.ts`: `likelihoodWeightedAttachmentProposal(...,candidateScorers)`; `nn-features.ts` (canonical featurizer); `nn-trajectory-logger.ts` + `--nn-log-trajectories` (P0 training-data logging) |
 
 ### Key LaTeX Macros (Non-Obvious)
 

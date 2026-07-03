@@ -44,8 +44,9 @@ Extension-I firewall lemma). `f_θ ≡ 0` ⇒ **bit-identical** to today.
   replayable).
 - **The reward.** `ts/nn-reward.ts`: `computeWindowedMSD(...)` (backward-windowed, z-scored, weighted
   topology/branch/alignment displacement; window 8, equal weights = the v1 frozen choice). **Truth-free.**
-- **The logger + replay.** `ts/experiments/nn-trajectory-logger.ts` (`makeTrajectoryLogger`, `TrajectoryRow`,
-  reads the `onProposal` hook under `logTrajectory`) + `ts/experiments/nn-replay.ts`
+- **The logger + replay.** `ts/nn-trajectory-logger.ts` (`makeTrajectoryLogger`, `TrajectoryRow`,
+  reads the `onProposal` hook under `logTrajectory`; **relocated from `experiments/` to the production tier
+  in P0** so the CLI can import it) + `ts/experiments/nn-replay.ts`
   (`readTrajectory`, `selectionLogQFromRow`, `verifyRoundTrip` — proves the logs reconstruct `∇log π_θ`).
 - Tests: `candidate-scorer-bit-identical.test.ts`, `nn-features-invariance.test.ts`,
   `nn-trajectory-logger.test.ts`, `nn-reward.test.ts` (all green).
@@ -68,11 +69,14 @@ Extension-I firewall lemma). `f_θ ≡ 0` ⇒ **bit-identical** to today.
 
 ## 4. The phased build that remains (plan §5)
 
-- **P0 — log trajectories.** Wire a `--nn-log-trajectories <file.jsonl>` CLI flag (the plumbing exists:
-  `MCMCConfig.logTrajectory` + `MoveOutcome.reattachTrace` + the `experiments/nn-trajectory-logger.ts`
-  logger; the CLI flag itself is NOT yet wired — options-spec + cli). Run real chains under the
-  `attach:'likelihood'` policy, emit `(features, action, per-sibling windowed-reward)` rows. Assemble the
-  scalar windowed-MSD reward from the logged displacement components.
+- **P0 — log trajectories. ✅ SHIPPED 2026-07-02.** The `--nn-log-trajectories <file.jsonl>` CLI flag is
+  wired (`options-spec.ts` + `ts/cli/evolmoves.ts`): it sets `MCMCConfig.logTrajectory` + the logger's
+  `onProposal` on the single-chain config and closes the stream at teardown; the `nn-trajectory-logger.ts`
+  logger was relocated `experiments/` → production `ts/`. Records under `attach:'likelihood'` (the default),
+  refused with `--replica`/`--families`/multi-chain-ASDSF. `cli-nn-log-trajectories.test.ts` is the
+  end-to-end gate (flag → replayable JSONL). **Still to do (P2-side):** assemble the scalar windowed-MSD
+  reward from the logged displacement components + emit the per-sibling reward join (the reward code
+  `nn-reward.ts` + the replay `nn-replay.ts` exist; the trajectory rows now feed them).
 - **P1 — wire `f_θ` as the residual + the bit-identical gate.** Deploy a net's per-candidate output as the
   `candidateScorer` residual on `scoreEdge`; `reattachMTM` consumes it. With `f_θ ≡ 0` the chain MUST be
   bit-identical (the regression gate). This is where correctness is won or lost — invariants §3 apply.
@@ -107,15 +111,20 @@ Extension-I firewall lemma). `f_θ ≡ 0` ⇒ **bit-identical** to today.
 
 ## 7. First-tasks checklist
 
-- [ ] Branch `nn-kernel` off `main`.
-- [ ] Read plan §5–§7 + the `priors.ts` `candidateScorer` correctness obligation.
-- [ ] P0: wire `--nn-log-trajectories <file.jsonl>` (options-spec + cli, reusing `logTrajectory` +
-      the logger); capture real chains under `attach:'likelihood'`.
-- [ ] Propose the `candidateScorer` LaTeX amendment to `\secref{pluggableattach}` (spec-first).
+- [x] Branch `nn-kernel` off `main`. *(2026-07-02)*
+- [x] Read plan §5–§7 + the `priors.ts` `candidateScorer` correctness obligation.
+- [x] P0: wire `--nn-log-trajectories <file.jsonl>` (options-spec + cli, reusing `logTrajectory` +
+      the logger); capture real chains under `attach:'likelihood'`. *(SHIPPED 2026-07-02 — the logger was
+      relocated to the production tier `ts/nn-trajectory-logger.ts`; single-chain guard + teardown-close;
+      `cli-nn-log-trajectories.test.ts` end-to-end gate.)*
+- [x] Propose the `candidateScorer` LaTeX amendment to `\secref{pluggableattach}` (spec-first).
+      *(PROPOSED — `doc/proposals/nn-candidate-scorer-latex-amendment.md`, awaiting Ian's approval; main-body
+      spec, NOT under the phylodynamics/substitution exemptions.)*
 - [ ] P1: wire the net output as the `candidateScorer` residual; **extend the `f_θ ≡ 0` bit-identical
-      gate** + keep the featurizer-invariance test green (the sole selection-correctness gate).
+      gate** + keep the featurizer-invariance test green (the sole selection-correctness gate). *(Needs a
+      trained net — sequence after P2.)*
 - [ ] P2: offline REINFORCE + RLOO baseline on the logs; verify the replay round-trip reconstructs the
-      gradient (`nn-replay.ts:verifyRoundTrip`).
+      gradient (`nn-replay.ts:verifyRoundTrip`). *(NEXT — the P0 logs now feed it.)*
 - [ ] P3: Rust/WASM deploy; ESS/second + oracle check.
 
 **The correctness one-liner to keep in view:** the net changes *which candidate is proposed*, never the

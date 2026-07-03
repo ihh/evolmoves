@@ -100,11 +100,13 @@ Steps:
 The `reattachMTM` seam is exactly where the design says; `attachmentPolicy` already reserves the
 `candidateScorer` spot (`ts/priors.ts:527`, doc-comment) next to the shipped `candidateFilter`. Front-load the
 three longest-lead items so a future net "wires to an existing seam + log format":
-1. **Trajectory logger** (~3–4 d): an optional `reattachTrace` on `MoveOutcome` (populated only under a new
-   `logTrajectory` flag; the `fwd` candidate array already exists), a `ts/experiments/nn-trajectory-logger.ts`
-   reading the existing `onProposal` hook, a `--nn-log-trajectories <file.jsonl>` flag, and a second-pass
-   backward-windowed MSD reward (reuse `windowedStructureESS`'s signature builder + the RF/branch-length/
-   alignment diagnostics distances). Versioned JSONL row. Bit-identical when off.
+1. **Trajectory logger** (~3–4 d) — **SHIPPED (P0, 2026-07-02).** `reattachTrace` on `MoveOutcome`
+   (populated only under the `logTrajectory` flag), `ts/nn-trajectory-logger.ts` (relocated from
+   `experiments/` to the production tier so the CLI imports it) reading the `onProposal` hook, and the
+   `--nn-log-trajectories <file.jsonl>` flag (single-chain, likelihood-policy only; `cli-nn-log-trajectories.test.ts`
+   end-to-end). Versioned JSONL row. Bit-identical when off. **Still open (P2-side):** the second-pass
+   backward-windowed MSD reward join (`nn-reward.ts` exists; reuses `windowedStructureESS`'s signature
+   builder + the RF/branch-length/alignment diagnostics distances).
 2. **`candidateScorer` interface** (~2–3 d): add the pluggable real-valued per-candidate residual to
    `attachmentPolicy`, applied identically fwd+rev in `likelihoodWeightedAttachmentProposal.scoreAll` (and the
    Mode-2 dated path) — DB-safe by the same firewall lemma as `candidateFilter`; **zero-init ⇒ bit-identical**
@@ -132,9 +134,9 @@ Build: a Vite + React SPA that (1) fetches `registry.json`, (2) renders the 10 B
 from descriptor metadata — the `parameters` semanticTypes drive the Priors panel, `operators` the Operators
 panel, `outputs` the (future) results panels, `exclusiveGroup`/`compositional` the radio-vs-checkbox choice,
 `requiresLeafAnnotations` the Annotations uploads — (3) emits a `manifest.json` (download / copy) that runs
-unchanged via `evolmoves rerun`. Read-only MSA+tree inspector via react-msaview. Headline demo: "build a
+unchanged via `evolmoves launch`. Read-only MSA+tree inspector via react-msaview. Headline demo: "build a
 MASCO / BDMM structured-epidemic analysis in 5 panels." Validation: EvolPlans-emitted manifest → `evolmoves
-rerun` → coherent chain; byte-identical manifests for identical choices; the BEAST-tutorial-parity demo.
+launch` → coherent chain; byte-identical manifests for identical choices; the BEAST-tutorial-parity demo.
 
 ## Phase 2 — v2 in-browser launcher + live dashboard
 
