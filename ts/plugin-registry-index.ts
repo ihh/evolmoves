@@ -218,11 +218,11 @@ const PLUGIN_DOCS: Record<string, string> = {
 export const BASE_MODELS = {
     substitution: {
         label: 'Base substitution model (from your model file)',
-        doc: `Felsenstein pruning under the fixed substitution matrix in your \`-m\` model file — e.g. **LG08** for proteins. ${cite('Le & Gascuel (2008)', '18367465')}; ${cite('Felsenstein (1981)', '7288891')}.`,
+        doc: `Felsenstein pruning under the fixed substitution matrix in your \`-m\` model file — e.g. **LG08** for proteins. Its rates are *held fixed*; pick a **Substitution model** above to infer them instead. ${cite('Le & Gascuel (2008)', '18367465')}; ${cite('Felsenstein (1981)', '7288891')}.`,
     },
     indel: {
         label: 'TKF92 indels',
-        doc: `The **TKF92** long-indel model — insertions/deletions of geometric-length fragments (the GGI approximation EvolBrews samples). ${cite('Thorne, Kishino & Felsenstein (1992)', '1556741')}.`,
+        doc: `The **TKF92** long-indel model — insertions/deletions of geometric-length fragments (the GGI approximation EvolBrews samples). Its rates λ, μ, r are *held fixed* by default; add the **indel-rates** option to co-sample them (they then appear as a posterior output). ${cite('Thorne, Kishino & Felsenstein (1992)', '1556741')}.`,
     },
 };
 

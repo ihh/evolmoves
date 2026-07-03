@@ -68,6 +68,23 @@ describe('manifest-builder — pure logic', () => {
         expect(ok.gamma).toBe(4);
     });
 
+    it('an OPTIONAL-argument value-flag (--sample-mixfrag [file]) stands alone (no value required)', () => {
+        // `[file]` is optional ("no argument ⇒ built-in defaults"), UNLIKE `<taxa>` — selecting it
+        // without a value must build (flag → true), not throw.
+        const opts = buildManifestOptions({
+            activePlugins: ['mixfrag-sampled'],
+            inputPath: '/in.stk', modelPath: '/m.json',
+        }, PLUGINS);
+        expect(opts.sampleMixfrag).toBe(true);
+        // A supplied init-file value is still honoured.
+        const withFile = buildManifestOptions({
+            activePlugins: ['mixfrag-sampled'],
+            optionValues: { sampleMixfrag: '/init.json' },
+            inputPath: '/in.stk', modelPath: '/m.json',
+        }, PLUGINS);
+        expect(withFile.sampleMixfrag).toBe('/init.json');
+    });
+
     it('rejects two plugins in the same exclusive group', () => {
         expect(() => validateSelection(['yule-tree-prior', 'bdsky-tree-prior'], PLUGINS)).toThrow(/tree-prior/);
         expect(() => validateSelection(['gtr', 'cat'], PLUGINS)).toThrow(/substitution-factor/);
