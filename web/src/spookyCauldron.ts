@@ -553,13 +553,25 @@ export function makeSwayingTreeScene(options: SwayingTreeOptions = {}): string {
       maxX = Math.max(maxX, px + hw); maxY = Math.max(maxY, py + hw);
     }
   }
-  for (const sp of spotOf.values()) { const r = 30; minX = Math.min(minX, sp.x - r); minY = Math.min(minY, sp.y - r); maxX = Math.max(maxX, sp.x + r); maxY = Math.max(maxY, sp.y + r); }
+  for (const sp of spotOf.values()) { const r = 40; minX = Math.min(minX, sp.x - r); minY = Math.min(minY, sp.y - r); maxX = Math.max(maxX, sp.x + r); maxY = Math.max(maxY, sp.y + r); }
 
   // Trim the bottom `trimFraction` of the tree and fade the cut out with a gradient (like the cauldron).
+  // Computed from the TREE bbox, before the moon grows it.
   const treeH = maxY - minY;
   const cutY = maxY - trimFraction * treeH;                        // new visible bottom
   const fadeLen = Math.min(0.16 * treeH, Math.max(1, cutY - DEFAULT_TREE.canopyY));  // fade the trunk, not the canopy
   const fadeTop = cutY - fadeLen;
+
+  // Moon behind the tree, upper-right (an outline moon); grow the bbox up-and-right to fit it.
+  let moonSvg = "";
+  if (moon) {
+    const mr = 0.16 * (maxX - minX);
+    const mcx = maxX - 0.25 * mr, mcy = minY + 0.35 * mr;
+    moonSvg = moonMarkup(moonColor, mcx, mcy, mr);
+    maxX = Math.max(maxX, mcx + mr);
+    minY = Math.min(minY, mcy - mr);
+  }
+
   const pad = 16;
   const vbX = minX - pad, vbY = minY - pad, vbW = maxX - minX + 2 * pad, vbH = cutY - vbY;
   const vb = `${f(vbX)} ${f(vbY)} ${f(vbW)} ${f(vbH)}`;
@@ -590,7 +602,7 @@ export function makeSwayingTreeScene(options: SwayingTreeOptions = {}): string {
     const c = ci >= 0 ? critters[ci] : undefined;
     const sp = spotOf.get(root);
     const critter = (c && sp)
-      ? `<g class="em-critter" transform="translate(${f(sp.x - ax)},${f(sp.y - ay)}) scale(1.3)" ` +
+      ? `<g class="em-critter" transform="translate(${f(sp.x - ax)},${f(sp.y - ay)}) scale(1.65)" ` +
         `fill="${c.color ?? ink}" color="${c.color ?? ink}">${c.svg}</g>`
       : "";
     const sway = f(rng.range(-6, 6));      // random independent settle angle
@@ -607,8 +619,8 @@ export function makeSwayingTreeScene(options: SwayingTreeOptions = {}): string {
     `<svg viewBox="${vb}" xmlns="http://www.w3.org/2000/svg"${sizeAttrs}>` +
     fade +
     (hasPaper ? `<rect x="${f(vbX)}" y="${f(vbY)}" width="${f(vbW)}" height="${f(vbH)}" fill="${paper}"/>` : "") +
+    moonSvg +
     `<g mask="url(#em-fade-${uid})">` +
-    (moon ? moonMarkup(moonColor) : "") +
     `<g>${baseBranches}</g>` +
     (ground ? groundMarkup(groundColor) : "") +
     swayGroups +

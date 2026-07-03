@@ -323,11 +323,11 @@ code {
 @keyframes em-sway { from { transform: rotate(var(--em-sway, 0deg)); } }
 /* Critters ride the sway and flash colour on load — the same saturation pulse as the 404 critters
    (0.45 → 1 → 0.45), staggered by the limb's --em-delay so it reads with the gust. */
-.em-critter { filter: saturate(0.45); animation: em-pulse 900ms ease-out var(--em-delay, 0ms) both; }
+.em-critter { filter: saturate(0.7); animation: em-pulse 900ms ease-out var(--em-delay, 0ms) both; }
 @keyframes em-pulse {
-    0%   { filter: saturate(0.45); animation-timing-function: ease-in; }
-    50%  { filter: saturate(1);    animation-timing-function: ease-out; }
-    100% { filter: saturate(0.45); }
+    0%   { filter: saturate(0.7); animation-timing-function: ease-in; }
+    50%  { filter: saturate(1.25); animation-timing-function: ease-out; }
+    100% { filter: saturate(0.7); }
 }
 @media (prefers-reduced-motion: reduce) {
     .em-branch { animation: none; }

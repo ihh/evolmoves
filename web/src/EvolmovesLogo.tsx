@@ -10,7 +10,7 @@ import { loadLogo, pickRandom } from './logo';
 import { phylopicToMarkup } from './phylopic';
 
 const BASE = import.meta.env.BASE_URL;
-const PALETTE = { ink: '#1d1d1f', paper: null, tree: '#1d1d1f' };
+const PALETTE = { ink: '#1d1d1f', paper: null, tree: '#1d1d1f', moon: '#e8cf7a' };
 
 /** A random bright, saturated hue — the same picker the 404 uses (green-dodged) so the critters read
  *  vividly when the pulse flashes them to full saturation. */
@@ -20,8 +20,10 @@ function brightHue(): string {
     return `hsl(${h.toFixed(0)}, 88%, 54%)`;
 }
 
-export function EvolmovesLogo({ seed }: { seed?: number | string } = {}) {
-    const [svg, setSvg] = useState(() => makeSwayingTreeScene({ seed, palette: PALETTE, critters: [] }));
+export function EvolmovesLogo({ seed: seedProp }: { seed?: number | string } = {}) {
+    // Procedural: a fresh random tree each load, unless a seed is pinned (the chooser passes one).
+    const [seed] = useState<number | string>(() => seedProp ?? Math.floor(Math.random() * 1e9));
+    const [svg, setSvg] = useState(() => makeSwayingTreeScene({ seed, moon: true, palette: PALETTE, critters: [] }));
 
     useEffect(() => {
         let cancelled = false;
@@ -34,7 +36,7 @@ export function EvolmovesLogo({ seed }: { seed?: number | string } = {}) {
             const marks = texts.map((t) => (t ? phylopicToMarkup(t) : null)).filter((mk): mk is string => !!mk);
             if (cancelled || marks.length === 0) return;
             // Math.random for the critter branch pick → a little per-load variety within each region.
-            setSvg(makeSwayingTreeScene({ seed, palette: PALETTE, critters: marks.map((s) => ({ svg: s, color: brightHue() })), critterRng: Math.random }));
+            setSvg(makeSwayingTreeScene({ seed, moon: true, palette: PALETTE, critters: marks.map((s) => ({ svg: s, color: brightHue() })), critterRng: Math.random }));
         });
         return () => { cancelled = true; };
     }, [seed]);
