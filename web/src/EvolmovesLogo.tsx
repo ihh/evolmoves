@@ -23,7 +23,7 @@ function brightHue(): string {
 export function EvolmovesLogo({ seed: seedProp }: { seed?: number | string } = {}) {
     // Procedural: a fresh random tree each load, unless a seed is pinned (the chooser passes one).
     const [seed] = useState<number | string>(() => seedProp ?? Math.floor(Math.random() * 1e9));
-    const [svg, setSvg] = useState(() => makeSwayingTreeScene({ seed, moon: true, treeOpacity: 0.6, palette: PALETTE, critters: [] }));
+    const [svg, setSvg] = useState(() => makeSwayingTreeScene({ seed, moon: true, palette: PALETTE, critters: [] }));
 
     useEffect(() => {
         let cancelled = false;
@@ -36,7 +36,7 @@ export function EvolmovesLogo({ seed: seedProp }: { seed?: number | string } = {
             const marks = texts.map((t) => (t ? phylopicToMarkup(t) : null)).filter((mk): mk is string => !!mk);
             if (cancelled || marks.length === 0) return;
             // Math.random for the critter branch pick → a little per-load variety within each region.
-            setSvg(makeSwayingTreeScene({ seed, moon: true, treeOpacity: 0.6, palette: PALETTE, critters: marks.map((s) => ({ svg: s, color: brightHue() })), critterRng: Math.random }));
+            setSvg(makeSwayingTreeScene({ seed, moon: true, palette: PALETTE, critters: marks.map((s) => ({ svg: s, color: brightHue() })), critterRng: Math.random }));
         });
         return () => { cancelled = true; };
     }, [seed]);

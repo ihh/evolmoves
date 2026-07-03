@@ -483,7 +483,6 @@ export function makeSwayingTreeScene(options: SwayingTreeOptions = {}): string {
   const ink = palette.ink ?? "#111";
   const paper = palette.paper === undefined ? "#fff" : palette.paper;
   const hasPaper = !!paper && paper !== "transparent" && paper !== "none";
-  const treeColor = palette.tree ?? ink;
   const moonColor = palette.moon ?? ink;
   const groundColor = palette.ground ?? ink;
   const uid = String(seed).replace(/[^a-zA-Z0-9]/g, "") || "s";
@@ -609,19 +608,25 @@ export function makeSwayingTreeScene(options: SwayingTreeOptions = {}): string {
     `<rect x="${f(mx)}" y="${f(fadeTop)}" width="${f(mw)}" height="${f(fadeLen)}" fill="url(#em-grad-${uid})"/>` +
     `</mask></defs>`;
 
-  // The WHOLE tree fades from 100% black at the trunk (thickest) toward the twigs (thinnest): critter
-  // branches fade to their ink (#1d1d1f), non-critter branches to a lighter grey — so a critter's
-  // branch stays the darkest thing near it, and the fine twigs recede. Solid interpolated colours (no
-  // overlap compounding); the non-critter limbs also sit BEHIND the critter-bearing ones (z-order below).
-  const trgb = (treeColor.match(/^#([\da-f]{2})([\da-f]{2})([\da-f]{2})$/i) || []).slice(1).map((h) => parseInt(h, 16));
-  const critterTwig = trgb.length === 3 ? trgb : [29, 29, 31];                       // = treeColor
-  const nonCritterTwig = critterTwig.map((c) => Math.round(c + (150 - c) * 0.55));   // lighter grey
-  const maxW = Math.max(1, ...segs.map((s) => s.w));
-  const fadeColor = (w: number, twig: number[]): string => {
-    const k = 1 - Math.min(1, Math.max(0, w / maxW));   // 0 at the trunk (black) → 1 at the thinnest twig
+  // The whole tree fades from 100% black at the trunk toward light twigs — by DEPTH (which changes by 1
+  // per junction), so the grey is CONTINUOUS across joins (no step where a moving limb meets its parent).
+  // Each critter's subtree AND its ancestry down to the trunk ride a DARKER ramp, so a critter's branch
+  // (and its whole lineage) stays prominent and its base matches the branch it grows from. Full opacity
+  // now (no group fade), so the trunk is as black as the moon.
+  const critterTwig = [64, 64, 68];        // dark grey — critter lineage stays prominent
+  const nonCritterTwig = [158, 158, 160];  // light grey — bare branches recede
+  const maxDepth = Math.max(1, ...segs.map((s) => s.depth));
+  const fadeColor = (depth: number, twig: number[]): string => {
+    const k = 1 - Math.min(1, Math.max(0, depth / maxDepth));   // 0 at the trunk (black) → 1 at the twigs
     return `rgb(${Math.round(twig[0] * k)},${Math.round(twig[1] * k)},${Math.round(twig[2] * k)})`;
   };
-  const baseBranches = segs.filter((_, i) => !animated.has(i)).map((s) => segmentPath(s, fadeColor(s.w, nonCritterTwig))).join("");
+  const darkSegs = new Set<number>();
+  for (const r of critterLimbs) {
+    for (const j of subtreeOf(r)) darkSegs.add(j);
+    for (let cur = segs[r].parent; cur >= 0; cur = segs[cur].parent) darkSegs.add(cur);
+  }
+  const twigOf = (i: number) => (darkSegs.has(i) ? critterTwig : nonCritterTwig);
+  const baseBranches = segs.map((s, i) => (animated.has(i) ? "" : segmentPath(s, fadeColor(s.depth, twigOf(i))))).join("");
 
   // Four random limbs sway (from the whole sway set, so some critter limbs and some bare branches
   // move); the rest are still. `critterRng` (Math.random in production) ⇒ a fresh random four each load.
@@ -644,10 +649,9 @@ export function makeSwayingTreeScene(options: SwayingTreeOptions = {}): string {
     .sort((a, b) => (critterLimbs.includes(a.root) ? 1 : 0) - (critterLimbs.includes(b.root) ? 1 : 0))
     .map((li) => {
       const { root, ax, ay } = li;
-      const carries = critterLimbs.includes(root);
       const limb = subtreeOf(root).map((j) => {
         const s = segs[j];
-        const col = fadeColor(s.w, carries ? critterTwig : nonCritterTwig);
+        const col = fadeColor(s.depth, twigOf(j));
         return `<path d="M ${f(s.x1 - ax)} ${f(s.y1 - ay)} Q ${f(s.cx - ax)} ${f(s.cy - ay)} ${f(s.x2 - ax)} ${f(s.y2 - ay)}" ` +
           `stroke="${col}" stroke-width="${f(s.w)}" fill="none" stroke-linecap="round"/>`;
       }).join("");
