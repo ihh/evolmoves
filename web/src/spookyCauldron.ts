@@ -456,6 +456,9 @@ export interface SwayingTreeOptions {
   ground?: boolean;
   /** Fraction of the tree height (from the base up) to trim off + fade out (default 1/3). */
   trimFraction?: number;
+  /** Overall opacity of the tree + moon linework (default 1). Lower it (e.g. 0.6) to let the
+   *  full-opacity critters read against the branches. */
+  treeOpacity?: number;
   /** Random source for the small per-load choice of which branch each critter sits on (2–3 options per
    *  region).  Defaults to the tree's seeded RNG (deterministic per seed). */
   critterRng?: () => number;
@@ -476,7 +479,7 @@ export interface SwayingTreeOptions {
  * attachment — CSS `rotate()` on it then swings the limb about that point (the `.nf-critter` idiom).
  */
 export function makeSwayingTreeScene(options: SwayingTreeOptions = {}): string {
-  const { seed = 7, palette = {}, critters = [], swayBranches = 6, moon = false, ground = false, trimFraction = 1 / 3, width, height } = options;
+  const { seed = 7, palette = {}, critters = [], swayBranches = 6, moon = false, ground = false, trimFraction = 1 / 3, treeOpacity = 1, width, height } = options;
   const ink = palette.ink ?? "#111";
   const paper = palette.paper === undefined ? "#fff" : palette.paper;
   const hasPaper = !!paper && paper !== "transparent" && paper !== "none";
@@ -595,32 +598,51 @@ export function makeSwayingTreeScene(options: SwayingTreeOptions = {}): string {
 
   const baseBranches = segs.filter((_, i) => !animated.has(i)).map((s) => segmentPath(s, treeColor)).join("");
 
-  // Each limb's pivot + its (matched) sway angle/delay, so a critter can ride the SAME sway in a
-  // separate TOP layer (in front of every branch) instead of being tucked behind other limbs.
-  const limbInfo = swayLimbs.map((root, k) => ({ root, ax: segs[root].x1, ay: segs[root].y1, sway: f(rng.range(-6, 6)), delay: k * 70 }));
+  // Two random limbs sway gently + CONTINUOUSLY in the breeze (desynced by per-limb amplitude,
+  // duration, phase); the rest are still. Bias the choice to the critter limbs so a couple of critters
+  // bob along.  `critterRng` (Math.random in production) ⇒ a fresh random two each load.
+  const breezePool = [...critterLimbs];
+  for (let i = breezePool.length - 1; i > 0; i--) { const j = Math.floor(critterRng() * (i + 1)); [breezePool[i], breezePool[j]] = [breezePool[j], breezePool[i]]; }
+  const breezeSet = new Set(breezePool.slice(0, 2));
 
-  const branchLayer = limbInfo.map(({ root, ax, ay, sway, delay }) => {
+  const limbInfo = swayLimbs.map((root) => {
+    const dur = Math.round(3500 + critterRng() * 2000);          // 3.5–5.5 s
+    return {
+      root, ax: segs[root].x1, ay: segs[root].y1,
+      breeze: breezeSet.has(root),
+      amp: 3 + critterRng() * 3,                                 // 3–6°
+      dur,
+      phase: Math.round(critterRng() * dur),                     // random phase (a negative delay)
+    };
+  });
+  const swayAttrs = (li: typeof limbInfo[number]) => li.breeze
+    ? `class="em-branch em-breeze" style="--em-amp:${f(li.amp)}deg;--em-bdur:${li.dur}ms;--em-bdelay:-${li.phase}ms"`
+    : `class="em-branch"`;
+
+  const branchLayer = limbInfo.map((li) => {
+    const { root, ax, ay } = li;
     const limb = subtreeOf(root).map((j) => {
       const s = segs[j];
       return `<path d="M ${f(s.x1 - ax)} ${f(s.y1 - ay)} Q ${f(s.cx - ax)} ${f(s.cy - ay)} ${f(s.x2 - ax)} ${f(s.y2 - ay)}" ` +
         `stroke="${treeColor}" stroke-width="${f(s.w)}" fill="none" stroke-linecap="round"/>`;
     }).join("");
-    return `<g transform="translate(${f(ax)},${f(ay)})"><g class="em-branch" style="--em-sway:${sway}deg;--em-delay:${delay}ms">${limb}</g></g>`;
+    return `<g transform="translate(${f(ax)},${f(ay)})"><g ${swayAttrs(li)}>${limb}</g></g>`;
   }).join("");
 
-  // Critters on their own layer ABOVE all branches — each in a matching sway wrapper (same pivot,
-  // angle, delay) so it rides its limb exactly while sitting in front of everything.
-  const critterLayer = limbInfo.map(({ root, ax, ay, sway, delay }) => {
+  // Critters on their own layer ABOVE all branches — each in a matching breeze wrapper so it rides its
+  // limb exactly while sitting in front of everything.
+  const critterLayer = limbInfo.map((li) => {
+    const { root, ax, ay } = li;
     const ci = critterLimbs.indexOf(root);
     if (ci < 0) return "";
     const c = critters[ci], sp = spotOf.get(root);
     if (!c || !sp) return "";
-    // Nested so each CSS transform lives on its own element: em-branch rotates (sway), em-critter
-    // scales down (settle); the inner SVG transforms position + base-scale the critter.
+    // Nested so each CSS transform lives on its own element: the breeze wrapper rotates, em-critter
+    // scales down on load; the inner SVG transforms position + base-scale the critter.
     return `<g transform="translate(${f(ax)},${f(ay)})">` +
-      `<g class="em-branch" style="--em-sway:${sway}deg;--em-delay:${delay}ms">` +
+      `<g ${swayAttrs(li)}>` +
       `<g transform="translate(${f(sp.x - ax)},${f(sp.y - ay)})">` +
-      `<g class="em-critter" style="--em-delay:${delay}ms">` +
+      `<g class="em-critter" style="--em-delay:${ci * 90}ms">` +
       `<g transform="scale(1.65)" fill="${c.color ?? ink}" color="${c.color ?? ink}">${c.svg}</g>` +
       `</g></g></g></g>`;
   }).join("");
@@ -633,8 +655,8 @@ export function makeSwayingTreeScene(options: SwayingTreeOptions = {}): string {
     `<svg viewBox="${vb}" xmlns="http://www.w3.org/2000/svg"${sizeAttrs}>` +
     fade +
     (hasPaper ? `<rect x="${f(vbX)}" y="${f(vbY)}" width="${f(vbW)}" height="${f(vbH)}" fill="${paper}"/>` : "") +
-    (moonSvg ? `<g class="em-moon">${moonSvg}</g>` : "") +
-    `<g mask="url(#em-fade-${uid})">` +
+    (moonSvg ? `<g class="em-moon"${treeOpacity !== 1 ? ` opacity="${f(treeOpacity)}"` : ""}>${moonSvg}</g>` : "") +
+    `<g mask="url(#em-fade-${uid})"${treeOpacity !== 1 ? ` opacity="${f(treeOpacity)}"` : ""}>` +
     `<g>${baseBranches}</g>` +
     (ground ? groundMarkup(groundColor) : "") +
     branchLayer +
