@@ -32,7 +32,7 @@ as it completes (don't let them pile up) and fix its in-repo path references whe
 
 ## Current state (last updated 2026-07-02)
 
-The MCMC kernel is validated and the fast suite is green (1855 tests / 210 suites, ~4 min).
+The MCMC kernel is validated and the fast suite is green (1871 tests / 212 suites, ~4 min).
 Recent landmarks (do **not** re-open these as if open — they are done):
 
 ### MCMC kernel
@@ -286,24 +286,37 @@ See `doc/plugin-author-guide.md` for the one-page reference.  Briefly:
   1/C(M,2) cancels); **restricted-Gibbs scan** for the split assignment (NOT 2-means — deterministic ⇒ no tractable
   q); augmented-conjugate row draws `Dir(α+N^(k)(A'))` + the **reverse-E-step FIREWALL** against the true block
   Felsenstein (the PiArchBlockGibbs discipline — the FOUR count-state table is the central pin); freed dead-slot row
-  **redrawn from + scored against Dir(α)** (never a Dirac — the absolute-continuity landmine); deterministic
-  lowest-empty-above-parent k_dead + **symmetric self-reject guards** for the multi-empty-slot bijection;
+  **redrawn from + scored against Dir(α)** (never a Dirac — the absolute-continuity landmine); **RANDOMISED
+  k_dead among all free slots + cell-order anchoring** (the mixing fix — see the mixing note below; the ONE
+  net-new acceptance term is `+log F_free` evaluated at the MERGED endpoint in BOTH directions, F at the split
+  state x' breaks the bit-check by exactly log(F/(F−1))≈0.693);
   **FIXED-dimension MH, no Jacobian** (the RJMCMC framing was a trap). Operator returns ONLY the q-ratio; runner
   adds ΔLL(true block)+Δprior. v1 untempered, `splitMergeRowTemper` τ knob (default 1) for the sparse-α peaked
   regime. **archReassignGibbs forced OFF when split-merge on** (F81-exact only ⇒ would bias the composite; loud
   throw if both explicitly >0). CLI `--weight-dynfield-split-merge` / `--dynfield-split-merge-row-temper`.
   **The decisive gate: the `log A_split = −log A_merge` bit-check residual = 0.000e+0 (EXACT)** — this + the
-  acceptance being scored against the TRUE target via the runner PROVES DB-exactness (infinite-run convergence
-  guaranteed), so it is the proof, the gate a backstop ([[reason-dont-experiment-for-db]]). Plus involution +
+  acceptance being scored against the TRUE target via the runner PROVES REVERSIBILITY/DB (⇒ correct convergence
+  ON the reachable component — but NOT ergodicity; the reachability defect below is exactly the gap the bit-check
+  can't see), so it is the proof, the gate a backstop ([[reason-dont-experiment-for-db]]). Plus involution +
   self-reject guards (`dynfield-split-merge.test.ts`) + the DB gate `_stat_dynfield_arch_split_merge_db` (A=3
   off-F81, K_a=3, both α=2.0 and 0.5): near-exact **flux-balance** |split−merge accepts|/total ≈ 2–5e-5 (the
   decisive stationary-DB signal), the **proxy-leak discriminator** (chain tracks the TRUE Felsenstein IS ref, NOT
-  the multinomial proxy — at α=0.5 true 0.150 vs proxy 0.423), violations=0. **The config-marginal TV (0.098 α=2.0
-  / 0.122 α=0.5) is above the 0.02 aspiration — a SLOW-MIXING readout (deterministic-k_dead metastable slot traps +
-  slow collapsed-archetype escape, the design's residualRisks #1/#4), NOT a correctness gap; the τ (`splitMergeRowTemper`)
-  knob is the mitigation lever.** `\cite{JainNeal2004}`.
-- **Deferred (named):** targeted (non-random-pair) selection for mixing (needs selection probs in q both ways);
-  multi-sweep JN launch; adaptive τ; incremental per-affected-block ℓ_block for large alignments; a joint
+  the multinomial proxy — at α=0.5 true 0.150 vs proxy 0.423), violations=0. `\cite{JainNeal2004}`.
+- **Mixing fix (A) randomised-k_dead SHIPPED (2026-07-02, workflow-designed).** The original deterministic
+  lowest-empty-**above-parent** k_dead was a MOVE-GRAPH REACHABILITY DEFECT, not just slow mixing: splits
+  self-rejected entirely on collapsed high-index configs (e.g. `[2,2,2]` — the free slots sit BELOW the parent),
+  so the config marginal was biased (reversible ≠ ergodic — the bit-check + flux-balance can't see a reachability
+  hole). Randomising k_dead uniformly among ALL free slots + cell-order anchoring (i=parent, j=child; drop the
+  min/max + above-parent guards) makes the split↔merge bijection guard-free and the graph connected — DB-exact
+  (bit-check residual 0.000e+0 INCLUDING k_dead BELOW parent, the config v1 forbade; wrong-F firewall PIN fires at
+  log 2). Config-TV **α=2.0 0.098→0.0691** (the reachability fix); α=0.5 0.163 (the now-ergodic chain still mixes
+  slowly at the sparse peaked rows — needs the deferred adaptive-τ, split-accept NOT collapsed at 22.6k). **(B)
+  targeted-selection WIRED default-OFF** (`splitMergeSelectEps` default 1 = uniform, bit-identical; `--dynfield-split-merge-target`
+  sets ε=0.1 — the biased pair-select density enters q symmetrically both ways, DB-exact, a protein-scale lever
+  with no gain at the K_a=3 gate).
+- **Deferred (named):** adaptive τ (the sparse-α=0.5 mixing lever — auto-tune `splitMergeRowTemper`; the design
+  deferred it since split-accept is not collapsed); multi-sweep JN launch (proposal quality at protein |S|);
+  incremental per-affected-block ℓ_block for large alignments; a joint
   (archAssign,ρ_arch) move; split-merge SUBSUMING archReassignGibbs entirely (a fully-DB-exact off-F81 assignment
   kernel — v1 just disables reassign when split-merge is on); CLI K_a exposure; eigendecomp-reuse for C (perf).
   Remaining (downstream, NOT F2.5b): cross-family pooled-H fitting → F2.8.
@@ -601,10 +614,24 @@ See `doc/plugin-author-guide.md` for the one-page reference.  Briefly:
   `candidate-scorer-bit-identical.test.ts`), + `scoreCarriedEdgeSub`, `MoveOutcome.reattachTrace?`,
   `MCMCConfig.logTrajectory?`. Featurizer `nn-features.ts` (FEATURE_SCHEMA_VERSION=1, 6 frozen scalars,
   invariance-tested — invariance is correctness-adjacent for a learned proposal), windowed-MSD reward
-  `nn-reward.ts`, JSONL trajectory logger + replay harness (`experiments/nn-{trajectory-logger,replay}.ts`).
-  ALWAYS-OFF (no CLI flag, no term supplies a scorer yet); the DB-safety rests on the Extension-I
-  firewall lemma (arbitrary candidate weights affect mixing not invariance). LaTeX amendment for the
-  candidateScorer contract is a named deferral. See [[carried-clv-scorer]] / the NN-MCMC plan.
+  `nn-reward.ts`, JSONL trajectory logger (`nn-trajectory-logger.ts` — relocated to the production tier
+  2026-07-02, was `experiments/`) + replay harness (`experiments/nn-replay.ts`). The CHAIN stays
+  bit-identical (no term supplies a scorer yet); DB-safety rests on the Extension-I firewall lemma
+  (arbitrary candidate weights affect mixing not invariance). See [[carried-clv-scorer]] / the NN-MCMC plan.
+- **0D → P0 (trajectory logging) SHIPPED (2026-07-02, pure sink, single-chain).** `--nn-log-trajectories
+  <file.jsonl>` (`ts/cli/evolmoves.ts` + `options-spec.ts`) streams each regraft move's forward
+  attachment-selection trajectory (candidate edges + selection logits + chosen index, one versioned JSONL
+  row/move) via `MCMCConfig.logTrajectory` + the logger's `onProposal` — banking the offline training data
+  (P2). Only the likelihood-weighted attachment policy (`--reattach-attach likelihood`, the default)
+  records rows; refused loudly with `--replica`/`--families`/multi-chain-ASDSF (single-chain only,
+  `--target-ess` OK). Off ⇒ both config hooks undefined ⇒ bit-identical (`cli-nn-log-trajectories.test.ts`
+  end-to-end; `nn-trajectory-logger.test.ts` at the library level). The `candidateScorer` **spec is now
+  APPLIED** under the **Amendment Waiver** (`[[amendment-waiver]]`, Ian 2026-07-02 — a per-topic exemption
+  like the phylodynamics/substitution appendices: add spec in a SEPARATE appendix, approval-as-read, NEVER
+  edit the main body / core DP moves): the NEW quarantined appendix `doc/tex/nn-kernel.tex`
+  (`\secref{nnkernel}`/`\secref{nnresidual}`, `\input` by main.tex) formalises the additive-residual seam
+  + the canonical-invariance obligation, REFERENCING (not editing) `\secref{pluggableattach}`. Design
+  record: `doc/proposals/nn-candidate-scorer-latex-amendment.md`. NEXT: P2 offline REINFORCE + RLOO on the logs.
 - **Monophyly** (`ts/timetree/monophyly.ts`): `tree.ts` `mrca`/`isMonophyletic` (fixed a latent
   `Leaves(n,T,root)` = all-leaves bug); `monophylyConstraintTerm` enforces via the
   `candidateFilter` (primary, "at proposal construction") + a correct-root `logProb` indicator
@@ -670,7 +697,7 @@ See `doc/plugin-author-guide.md` for the one-page reference.  Briefly:
 - **Consumer helpers SHIPPED (2026-06-30):** `--leaf-annotations feature=file` /
   `--dates` CLI flags; Stockholm `#=GS` parser; Newick `[&kind=…]` extension (via
   `stripNewickMetadata` in `parseStockholm` — bracket-free trees byte-identical);
-  manifest schema (`leafAnnotationAbsPaths`, rerun-reproducible). Readers in
+  manifest schema (`leafAnnotationAbsPaths`, launch-reproducible). Readers in
   `ts/leaf-annotations.ts`; parse-raw-then-coerce-once (order-independent); merge
   precedence = later source wins (sidecar over `#=GS`); DB-neutral (no annotation
   input ⇒ field undefined ⇒ byte-identical).
@@ -1002,6 +1029,7 @@ The LaTeX document (`doc/tex/main.tex`) is the algorithmic specification. Sectio
 | **Prune-graft / SPR** (sec "Subtree prune and regraft without alignment", Alg prunegraft) | `\prunegraft` | `mcmc.ts`: `PruneGraft()` |
 | **Target likelihood** (sec "The likelihood function") | `\targetdistribution` | `mcmc.ts`: `makeTKFLogLikelihood()` → `TargetLogLikelihood` |
 | **MEA consensus alignment** (Appendix, `\secref{mea}`) | (column-DAG decoder; TCS/SPS objectives) | `consensus.ts`: `decodeMEA(samples, objective)`, `MEAObjective` |
+| **Learned attachment residual** (NN-kernel appendix, `\secref{nnresidual}`/`\secref{nnkernel}`, `\eqref{eq:nnresidualweight}`) | additive `f_θ` on the likelihood-weighted regraft selection (generalises the `\secref{pluggableattach}` filter's `{0,−∞}` mask; DB by the arbitrary-weights firewall) | `priors.ts`: `attachmentPolicy.candidateScorer` / `AttachScorerCtx`; `mcmc-runner.ts`: `likelihoodWeightedAttachmentProposal(...,candidateScorers)`; `nn-features.ts` (canonical featurizer); `nn-trajectory-logger.ts` + `--nn-log-trajectories` (P0 training-data logging) |
 
 ### Key LaTeX Macros (Non-Obvious)
 

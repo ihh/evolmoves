@@ -134,7 +134,7 @@ panel, `outputs` the (future) results panels, `exclusiveGroup`/`compositional` t
 `requiresLeafAnnotations` the Annotations uploads — (3) emits a `manifest.json` (download / copy) that runs
 unchanged via `evolmoves launch`. Read-only MSA+tree inspector via react-msaview. Headline demo: "build a
 MASCO / BDMM structured-epidemic analysis in 5 panels." Validation: EvolBrews-emitted manifest → `evolmoves
-rerun` → coherent chain; byte-identical manifests for identical choices; the BEAST-tutorial-parity demo.
+launch` → coherent chain; byte-identical manifests for identical choices; the BEAST-tutorial-parity demo.
 
 ## Phase 2 — v2 in-browser launcher + live dashboard
 

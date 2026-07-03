@@ -13,15 +13,17 @@
  * re-scoring), so enabling it never perturbs the chain.  Non-reattach moves and traceless
  * proposals write nothing.
  *
- * Usage (wired from the CLI once the flag lands):
+ * Usage — wired from the CLI's `--nn-log-trajectories <file.jsonl>` flag
+ * (`ts/cli/evolmoves.ts`), which sets `logTrajectory: true` + this `onProposal` on the
+ * single-chain runMCMC config and calls `close()` at run teardown.  Programmatic use:
  *   const { onProposal, close } = makeTrajectoryLogger('traj.jsonl');
  *   await runMCMC(h0, { ...cfg, logTrajectory: true, reattachAttach: 'likelihood', onProposal });
  *   close();
  */
 import * as fs from 'fs';
-import { History } from '../history';
-import { ReattachTrace, MoveType } from '../mcmc-runner';
-import { FEATURE_SCHEMA_VERSION } from '../nn-features';
+import { History } from './history';
+import { ReattachTrace, MoveType } from './mcmc-runner';
+import { FEATURE_SCHEMA_VERSION } from './nn-features';
 
 /** The on-disk row format.  `v` pins the ROW schema; `featureSchema` pins the FEATURE
  *  schema the offline reward join must match. */
