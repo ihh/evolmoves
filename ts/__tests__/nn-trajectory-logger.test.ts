@@ -71,9 +71,8 @@ describe('nn-trajectory-logger — JSONL round-trip + replay fidelity', () => {
             onProposal: logger.onProposal as any,
         } as any);
 
-        // Close the stream and wait for the flush to hit disk before reading.
-        logger.close();
-        await new Promise<void>((r) => setTimeout(r, 100));
+        // Close the stream and wait for the flush to hit disk before reading (deterministic).
+        await logger.close();
 
         const rows = readTrajectory(jsonlPath);
         expect(rows.length).toBeGreaterThan(0);           // reattach moves DID fire + get logged

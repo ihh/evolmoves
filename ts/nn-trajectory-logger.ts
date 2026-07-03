@@ -69,8 +69,10 @@ export interface TrajectoryLogger {
         breakdown?: unknown, rngCallCountBefore?: number,
         logHR?: number, reattachTrace?: ReattachTrace,
     ) => void;
-    /** Flush + close the underlying stream.  Call after the chain finishes. */
-    close: () => void;
+    /** Flush + close the underlying stream.  Resolves when the stream has FINISHED flushing to
+     *  disk — `await` it before reading the file back (a fixed sleep is racy under load).  The CLI's
+     *  un-awaited call is fine (the process drain flushes the buffered writes before exit). */
+    close: () => Promise<void>;
     /** Number of rows written so far (for tests / diagnostics). */
     count: () => number;
 }
@@ -108,7 +110,9 @@ export function makeTrajectoryLogger(path: string): TrajectoryLogger {
             stream.write(JSON.stringify(row) + '\n');
             written++;
         },
-        close: () => stream.end(),
+        // Resolve once the stream has finished flushing to disk (`stream.end(cb)` fires `cb` on
+        // 'finish'), so a caller can deterministically read the file back without a racy sleep.
+        close: () => new Promise<void>((resolve) => stream.end(resolve)),
         count: () => written,
     };
 }

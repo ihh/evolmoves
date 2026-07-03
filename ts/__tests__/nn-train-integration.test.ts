@@ -69,8 +69,7 @@ describe('nn-train — end-to-end training loop on a real chain (log → reward-
             onSample: (h: History, iter: number) => { samples.push(h); sampleIters.push(iter); },
         } as any);
 
-        logger.close();
-        await new Promise<void>((r) => setTimeout(r, 100));   // let the stream flush to disk
+        await logger.close();   // deterministic flush before reading the file back
 
         // --- Read the logged rows + assemble the reward join. ---
         const rows = readTrajectory(jsonlPath);
@@ -108,5 +107,5 @@ describe('nn-train — end-to-end training loop on a real chain (log → reward-
         for (const wd of w0) expect(wd).toBe(0);
 
         fs.rmSync(dir, { recursive: true, force: true });
-    });
+    }, 30000);   // a real chain + windowed-MSD + training is slow under full-suite worker contention
 });

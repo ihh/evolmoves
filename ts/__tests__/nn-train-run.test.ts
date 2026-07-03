@@ -74,8 +74,7 @@ describe('nn-train-run — offline training from saved files', () => {
             // Serialise each sampled state immediately (multi-record Stockholm, // per record).
             onSample: (h: History) => { recs.push(historyToStockholm(h, dnaAlphabet)); },
         } as any);
-        logger.close();
-        await new Promise<void>((r) => setTimeout(r, 100));
+        await logger.close();   // deterministic flush before reading the file back
         fs.writeFileSync(samplesPath, recs.join(''));
 
         const res = trainFromFiles(jsonlPath, samplesPath, dnaAlphabet, { thinning, burnIn, lr: 0.05, epochs: 120 });
@@ -93,5 +92,5 @@ describe('nn-train-run — offline training from saved files', () => {
         expect(loaded.featureSchema).toBe(1);
 
         fs.rmSync(dir, { recursive: true, force: true });
-    });
+    }, 30000);   // a real chain + windowed-MSD + training is slow under full-suite worker contention
 });
