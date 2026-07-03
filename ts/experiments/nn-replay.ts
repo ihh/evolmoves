@@ -18,6 +18,7 @@
 import * as fs from 'fs';
 import { selectionLogQ } from '../mcmc-runner';
 import type { TrajectoryRow } from '../nn-trajectory-logger';
+import { isEntryModule } from './entry-guard';
 
 /** Parse a JSONL trajectory file into rows (skips blank lines). */
 export function readTrajectory(path: string): TrajectoryRow[] {
@@ -77,8 +78,10 @@ export function verifyRoundTrip(rows: TrajectoryRow[], expected?: number[], tol 
     return { n: rows.length, maxAbsErr, ok, logQ };
 }
 
-// CLI entry point.
-if (require.main === module) {
+// CLI entry point.  ESM-safe guard: `require.main === module` is CJS-only and throws under
+// tsx (the project is `type: module`); this compares the entry path instead, and is a no-op
+// when the module is imported (e.g. by ts/experiments/nn-measure.ts or a jest test).
+if (isEntryModule(import.meta.url)) {
     const path = process.argv[2];
     if (!path) { console.error('usage: nn-replay.ts <trajectory.jsonl>'); process.exit(2); }
     const rows = readTrajectory(path);

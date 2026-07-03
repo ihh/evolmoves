@@ -22,6 +22,7 @@ import { computeWindowedMSD } from '../nn-reward';
 import { readTrajectory } from './nn-replay';
 import { examplesFromRows, perMoveRewards, trainReinforce, TrainOpts } from '../nn-train';
 import { FEATURE_SCHEMA_VERSION } from '../nn-features';
+import { isEntryModule } from './entry-guard';
 
 /** Split a multi-record Stockholm trace (one `# STOCKHOLM 1.0` block per sample, `//`-terminated) into
  *  histories — mirrors the CLI consensus reader.  Only the tree + alignment structure is used downstream
@@ -84,7 +85,7 @@ export function trainFromFiles(
 }
 
 // --- CLI-ish entry (tsx script; NOT the evolmoves CLI command surface). ---
-if (require.main === module) {
+if (isEntryModule(import.meta.url)) {
     const args = process.argv.slice(2);
     const positional = args.filter((a) => !a.startsWith('--'));
     const flag = (name: string, def?: string): string | undefined => {

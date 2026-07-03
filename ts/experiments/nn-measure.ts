@@ -37,6 +37,7 @@ import { trainFromData } from './nn-train-run';
 import { makeLinearResidualScorer } from '../nn-train';
 import { windowedStructureESS, lugsailESS, topologyTraceESSGuarded, robinsonFouldsDistance } from '../diagnostics';
 import { computeWindowedMSD } from '../nn-reward';
+import { isEntryModule } from './entry-guard';
 
 const mean = (xs: number[]): number => (xs.length ? xs.reduce((s, x) => s + x, 0) / xs.length : 0);
 const sd = (xs: number[]): number => {
@@ -304,7 +305,7 @@ export async function runNnMeasure(opts: NnMeasureOpts): Promise<{
 }
 
 // --- tsx entry (NOT the evolmoves CLI). ---
-if (require.main === module) {
+if (isEntryModule(import.meta.url)) {
     const flag = (n: string, d: string): string => {
         const i = process.argv.indexOf(`--${n}`);
         return i >= 0 && process.argv[i + 1] ? process.argv[i + 1] : d;
