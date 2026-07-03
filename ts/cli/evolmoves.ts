@@ -2230,7 +2230,7 @@ async function executeMcmcRun(opts: any): Promise<void> {
         // Per-site RASER report (\secref{raserpersite}): the per-site ν̄ / P(ν>0) empirical-Bayes
         // site posterior (weight-based, deterministic) + the shift-branch report, from the FINAL
         // state.  Trace-averaged rendering through the shared OutputType→renderer plumbing is the
-        // EvolPlans follow-on (codon-site-ω is in the same state — neither yet writes from the trace).
+        // EvolBrews follow-on (codon-site-ω is in the same state — neither yet writes from the trace).
         if (opts.sampleRaserPersite && result.finalExtra.has(SITE_NU_CLASS_SLOT)) {
             const rpNuGrid = opts.raserPersiteNuGrid ? String(opts.raserPersiteNuGrid).split(',').map((x: string) => parseFloat(x.trim())) : undefined;
             const rpCfg = buildRaserPerSiteConfig(params, {

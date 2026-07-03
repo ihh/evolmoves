@@ -6,8 +6,8 @@ sequences, configure a model, run MCMC, watch progress, download results — wit
 WASM (CPU) and optional WebGPU acceleration, all client-side.
 
 > **⚠ Read this first (2026-07-02).** The current AUTHORITATIVE web plan is the
-> EvolPlans pair: **`evolplans-execution-plan.md`** (the *how* + order — Phase 0
-> infra tracks 0A–0D feeding product tiers v1–v4) and **`evolplans-dashboard.md`**
+> EvolBrews pair: **`evolbrews-execution-plan.md`** (the *how* + order — Phase 0
+> infra tracks 0A–0D feeding product tiers v1–v4) and **`evolbrews-dashboard.md`**
 > (the *design*: EvolMoves.org, React, react-msaview, the thin-cloud v4). This
 > document remains the **detailed file:line blocker analysis + the adapter
 > architecture (§3) + the risks (§6)** those plans build on — but several §2/§8
@@ -276,7 +276,7 @@ the form from becoming a 153-control hand-wiring liability.
 ## 6. Risks / open questions
 
 > **[STILL LIVE]** These six risks are still open and are the source for the "Risks"
-> note now added to `evolplans-execution-plan.md`; #1 (WASM memory), #3 (perf ≈1.5–2×
+> note now added to `evolbrews-execution-plan.md`; #1 (WASM memory), #3 (perf ≈1.5–2×
 > native), #4 (worker serialization cost) and #2 (bundle size / `mathjs`) are the ones
 > to measure in the execution-plan 0B Playwright smoke + P0 micro-benchmark.
 

@@ -14,7 +14,7 @@ import {
     buildRunManifest,
     MCMC_OPTION_SPECS,
     BuilderConfig,
-} from '../../ts/evolplans/manifest-builder';
+} from '../../ts/evolbrews/manifest-builder';
 import type { OptionSpec } from '../../ts/options-spec';
 
 const SPEC_BY_KEY = new Map<string, OptionSpec>(MCMC_OPTION_SPECS.map((s) => [s.key, s]));

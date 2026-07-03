@@ -1,5 +1,5 @@
 /**
- * Plugin-registry INDEX — the single `allPlugins()` aggregator that EvolPlans reads (via the
+ * Plugin-registry INDEX — the single `allPlugins()` aggregator that EvolBrews reads (via the
  * emitted `registry.json`, see `scripts/emit-registry.ts`).  It unions the three descriptor
  * sources into one flat, panel-ready list:
  *
@@ -9,13 +9,13 @@
  *                                 members (GTR, CAT, MixDom, Goldman-Yang, RASER, MixFrag, …).
  *   3. `compositionalDescriptors` — the NON-exclusive, freely-composable terms (+Γ, +I, indel
  *                                 rates, trait CTMC, clocks, calibration, monophyly, exp-bl):
- *                                 `compositional: true`, so EvolPlans renders them as checkboxes.
+ *                                 `compositional: true`, so EvolBrews renders them as checkboxes.
  *
  * This module is PLATFORM-AGNOSTIC and browser-safe (it imports only the descriptor arrays +
  * the pure `plugin-registry` types — no `fs`, no term factories).  Adding a plugin's UI/export
  * metadata is a descriptor entry here or in one of the two registries, never per-panel UI code.
  *
- * See `doc/plans/evolplans-execution-plan.md` §0C.
+ * See `doc/plans/evolbrews-execution-plan.md` §0C.
  */
 import { PluginDescriptor, REGISTRY_SCHEMA_VERSION } from './plugin-registry';
 import { treePriorRegistry } from './timetree/tree-prior-registry';
@@ -43,7 +43,7 @@ export const defaultCoalescentDescriptor: PluginDescriptor = {
 };
 
 /**
- * The freely-composable (non-exclusive) plugins — each renders as a CHECKBOX in EvolPlans and
+ * The freely-composable (non-exclusive) plugins — each renders as a CHECKBOX in EvolBrews and
  * composes with any factor / tree-prior choice.  These are the plugins execution-plan §0C step 4
  * flagged as "missing a descriptor" (the CLI wired them but no panel metadata existed).
  */
@@ -147,7 +147,7 @@ export const compositionalDescriptors: PluginDescriptor[] = [
 ];
 
 /**
- * The flat, panel-ready plugin list EvolPlans consumes.  Order = tree priors (incl. the default
+ * The flat, panel-ready plugin list EvolBrews consumes.  Order = tree priors (incl. the default
  * coalescent) → likelihood factors → compositional terms, matching the BEAUti panel order
  * (Trees → Substitution/Indel → the compose-on-top modifiers).
  */

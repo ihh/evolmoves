@@ -1,6 +1,6 @@
 // Jest Snapshot v1, https://goo.gl/fbAQLP
 
-exports[`EvolPlans plugin registry matches the snapshot (version-independent body) 1`] = `
+exports[`EvolBrews plugin registry matches the snapshot (version-independent body) 1`] = `
 {
   "outputTypeTable": {
     "alignment": {

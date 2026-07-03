@@ -326,11 +326,11 @@ constraint violation.
 
 ---
 
-## Plugin registry — `PluginDescriptor` (CLI + EvolPlans discovery)
+## Plugin registry — `PluginDescriptor` (CLI + EvolBrews discovery)
 
 **When to use:**  Every user-selectable plugin (a tree prior, a substitution/indel factor,
 a clock) should expose a **`PluginDescriptor`** (`ts/plugin-registry.ts`) so it is discovered
-without editing the CLI's selection/exclusion logic — and so the future **EvolPlans** dashboard
+without editing the CLI's selection/exclusion logic — and so the future **EvolBrews** dashboard
 can render its UI with no per-plugin code.  The *same descriptor* drives both.  This is what
 makes adding a plugin one file + one registry-line rather than edits scattered across
 `options-spec.ts`, the CLI `if/else`, and every sibling's mutual-exclusion list.
@@ -340,7 +340,7 @@ makes adding a plugin one file + one registry-line rather than edits scattered a
 ```typescript
 interface PluginDescriptor {
   name: string;                 // stable id, e.g. 'bdsky-tree-prior'
-  displayName: string;          // shown in EvolPlans
+  displayName: string;          // shown in EvolBrews
   category: 'tree-prior' | 'substitution' | 'indel' | 'clock' | 'phylogeography' | 'site-rate';
   description: string;          // user-facing one-liner
   // --- CLI integration (required) ---
@@ -348,7 +348,7 @@ interface PluginDescriptor {
   cliFlag?: string;             // the user-facing flag ('--bdsky') — for error messages
   exclusiveGroup?: string;      // 'tree-prior' | 'substitution-factor' | 'indel-factor' — ≤1 active/group
   impliesTimeTree?: boolean;
-  // --- EvolPlans UI + export (OPTIONAL; fill lazily per plugin) ---
+  // --- EvolBrews UI + export (OPTIONAL; fill lazily per plugin) ---
   parameters?: ParameterDescriptor[];   // sampled scalars, with STATISTICAL types (trace/priors panel)
   outputs?: OutputType[];               // inference ARTIFACTS, with FORMAT types (viz + export)
   operators?: { name: string; defaultWeight: number }[];
@@ -398,9 +398,9 @@ matching one (its `build`/exclusion is then automatic):
 ```
 
 That one entry gives it exclusivity against every other substitution owner, composition with
-`--mixfrag`, and (once EvolPlans exists) its dashboard panel + export contract — no other edits.
-Design + migration plan: `doc/plans/plugin-registry.md`.  EvolPlans consumption:
-`doc/plans/evolplans-dashboard.md`.
+`--mixfrag`, and (once EvolBrews exists) its dashboard panel + export contract — no other edits.
+Design + migration plan: `doc/plans/plugin-registry.md`.  EvolBrews consumption:
+`doc/plans/evolbrews-dashboard.md`.
 
 ---
 
