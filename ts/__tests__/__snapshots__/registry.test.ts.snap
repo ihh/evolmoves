@@ -749,6 +749,10 @@ exports[`EvolBrew plugin registry matches the snapshot (version-independent body
           "name": "exchBlockGibbs",
         },
       ],
+      "optionKeys": [
+        "weightGtrFreq",
+        "weightGtrExch",
+      ],
       "outputDocs": {
         "scalar-posterior": "Equilibrium frequencies π and exchangeability rates.",
       },
@@ -797,6 +801,11 @@ exports[`EvolBrew plugin registry matches the snapshot (version-independent body
           "name": "mixExchGibbs",
         },
       ],
+      "optionKeys": [
+        "weightCmixtureWeights",
+        "weightCmixtureProfiles",
+        "weightCmixtureExch",
+      ],
       "outputDocs": {
         "scalar-posterior": "Per-class frequencies / exchangeabilities.",
         "site-label": "Per-site substitution-class assignment.",
@@ -842,6 +851,10 @@ exports[`EvolBrew plugin registry matches the snapshot (version-independent body
           "defaultWeight": 1,
           "name": "kappaSlide",
         },
+      ],
+      "optionKeys": [
+        "weightGyOmega",
+        "weightGyKappa",
       ],
       "outputDocs": {
         "scalar-posterior": "Genome-wide dN/dS ratio ω (and κ).",
@@ -926,6 +939,10 @@ exports[`EvolBrew plugin registry matches the snapshot (version-independent body
           "defaultWeight": 1,
           "name": "alphaSlide",
         },
+      ],
+      "optionKeys": [
+        "weightRaserNu",
+        "weightRaserAlpha",
       ],
       "outputDocs": {
         "scalar-posterior": "Switching rate ν (heterotachy strength).",
@@ -1013,6 +1030,9 @@ exports[`EvolBrew plugin registry matches the snapshot (version-independent body
           "name": "omegaSlide1",
         },
       ],
+      "optionKeys": [
+        "weightBranchOmega",
+      ],
       "outputDocs": {
         "node-label": "Foreground vs background branch assignment.",
         "scalar-posterior": "Foreground vs background dN/dS (ω).",
@@ -1060,6 +1080,9 @@ exports[`EvolBrew plugin registry matches the snapshot (version-independent body
           "defaultWeight": 1,
           "name": "omega2Slide",
         },
+      ],
+      "optionKeys": [
+        "weightBranchSiteOmega",
       ],
       "outputDocs": {
         "node-label": "Foreground-clade membership per branch.",
