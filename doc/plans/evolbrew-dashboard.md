@@ -1,8 +1,8 @@
-# EvolPlans — manifest-construction dashboard
+# EvolBrew — manifest-construction dashboard
 
-> **Branding (2026-07-02).** "EvolPlans" is the INTERNAL name for this dashboard workstream; the
+> **Branding (2026-07-02).** "EvolBrew" is the INTERNAL name for this dashboard workstream; the
 > shipped product is branded **EvolMoves**, living at **EvolMoves.org**. The dashboard, the CLI, the
-> kernel, and the docs are all one product ("EvolMoves") to the user — EvolPlans is just how we refer
+> kernel, and the docs are all one product ("EvolMoves") to the user — EvolBrew is just how we refer
 > to the config-builder/dashboard piece in the repo.
 >
 > **Framework: React** (decided 2026-07-02 — supersedes the "React or SolidJS or Svelte" note below).
@@ -11,7 +11,7 @@
 **Status.** Draft proposal, 2026-06-11.  Cross-referenced from
 `competitive-platform-roadmap.md` §F6.X.
 
-EvolPlans is the BEAUti-equivalent for EvolMoves: a web-based dashboard
+EvolBrew is the BEAUti-equivalent for EvolMoves: a web-based dashboard
 that grows from a static config-builder (v1) into a live chain monitor
 (v2) into a checkpoint-edit-resume workflow (v3).  All three tiers
 target the same manifest.json artifact; later tiers add capabilities
@@ -25,23 +25,23 @@ only.  None of the competitors has a modern web dashboard.
 
 EvolMoves's manifest.json infrastructure is already in place (F1.3,
 landed) and runnable verbatim — the only missing piece is the
-configuration UI.  EvolPlans is mostly a frontend build over a thin
+configuration UI.  EvolBrew is mostly a frontend build over a thin
 manifest-schema validator + plugin-introspection layer.
 
 ## Architectural strategy — manifest as canonical artifact
 
-The user's interaction with EvolPlans produces a single artifact:
+The user's interaction with EvolBrew produces a single artifact:
 the manifest.  Nothing else.  No "session state", no "project files",
 no proprietary save format.  The manifest.json IS the project file
 — versionable, diff-able, runnable in CI.
 
 This is the BEAST XML equivalent role in EvolMoves's existing
 architecture; F1.6 §"Manifest as the canonical artifact" already
-endorses this framing.  EvolPlans is the manifest construction tool.
+endorses this framing.  EvolBrew is the manifest construction tool.
 
 ```
 [alignment / tree / annotations]  ──┐
-                                    ├─► EvolPlans UI ──► manifest.json ──► evolmoves launch manifest.json
+                                    ├─► EvolBrew UI ──► manifest.json ──► evolmoves launch manifest.json
 [user config choices]               ──┘                                          │
                                                                                  ▼
                                                                           [run output]
@@ -54,7 +54,7 @@ endorses this framing.  EvolPlans is the manifest construction tool.
   React-native visualization ecosystem (react-msaview / JBrowse-family, below).
 - **Bundling:** a browser bundle of the EvolMoves TS kernel (the SAME source the Node/CLI path uses,
   no fork) + the WASM binary, tree-shaken to what an analysis needs.  Bundler + minification scoped
-  as prep infrastructure (see the execution plan `doc/plans/evolplans-execution-plan.md`).
+  as prep infrastructure (see the execution plan `doc/plans/evolbrew-execution-plan.md`).
 - **Backend (only if needed):** static site initially — manifest is
   generated client-side and downloaded as a JSON blob.  No server
   required for v1.  Server addition only needed if we want
@@ -79,7 +79,7 @@ annotations) the plugin requires.
 
 **STATUS (2026-07-01): the `PluginDescriptor` is IMPLEMENTED** — it now drives the
 CLI (plugin selection + mutual-exclusion + `--time-tree` implication) and is ready for
-EvolPlans to consume for its UI.  The authoritative schema lives in
+EvolBrew to consume for its UI.  The authoritative schema lives in
 **`ts/plugin-registry.ts`** (`PluginDescriptor`, `ParameterDescriptor`, `OutputType`),
 with the two exclusive-group registries in `ts/timetree/tree-prior-registry.ts`
 (`treePriorRegistry` + `selectTreePrior`) and `ts/factor-registry.ts`
@@ -92,7 +92,7 @@ The shipped schema (see `ts/plugin-registry.ts` for the exact source):
   `phylogeography`|`site-rate`) / `description`.
 - **CLI-integration fields** (required): `flagKey`, `cliFlag`, `exclusiveGroup`
   (`tree-prior`|`substitution-factor`|`indel-factor` — ≤1 active per group), `impliesTimeTree`.
-- **EvolPlans/export fields** (optional, filled lazily per plugin): `parameters`
+- **EvolBrew/export fields** (optional, filled lazily per plugin): `parameters`
   (each a `ParameterDescriptor` with a STATISTICAL `semanticType`:
   `real`/`positive-real`/`rate`/`probability`/`simplex`/`matrix`/`count` — drives the
   trace + priors/posteriors panel); `outputs` (a CLOSED `OutputType` enum — drives
@@ -117,9 +117,9 @@ structural + other-axis specials:
 | `coupling-matrix` | per-pair real | matrix TSV → heatmap | TKF-DP, dynfield |
 | `scalar-posterior` | a global scalar/vector | trace → histogram | ω, indel rates, grid weights |
 
-So EvolPlans reads a plugin's `outputs` and knows which panels/exporters to offer with no
+So EvolBrew reads a plugin's `outputs` and knows which panels/exporters to offer with no
 per-plugin code; the type↔format↔renderer table is a fixed, few-hundred-line core artifact.
-EvolPlans assembles the manifest + UI from descriptor metadata; third-party plugins appear
+EvolBrew assembles the manifest + UI from descriptor metadata; third-party plugins appear
 as soon as they expose a descriptor (compiled-in for v1; user-loaded-from-URL is a post-v1
 concern, §"Tiered roadmap").
 
@@ -166,17 +166,17 @@ component).  It's NOT a full editor; it's an inspect-the-data
 sidekick so users can verify they uploaded what they think they
 uploaded, scroll the alignment, see the tree topology, and pick
 clades by click for monophyly / calibration entries.  The MSA + tree
-view is just another EvolPlans panel — same `PluginDescriptor`
+view is just another EvolBrew panel — same `PluginDescriptor`
 machinery as every other plugin's UI; no special infrastructure.
 
 ## Tiered roadmap — v1 → v2 → v3
 
-EvolPlans grows in three tiers.  Each ships independently; each is
+EvolBrew grows in three tiers.  Each ships independently; each is
 the natural ramp into the next.
 
 ### v1 — BEAUti-faithful (static config-builder)
 
-**User flow:** open EvolPlans → upload alignment → walk panels →
+**User flow:** open EvolBrew → upload alignment → walk panels →
 download manifest.json → run separately via CLI
 (`evolmoves launch manifest.json`).
 
@@ -321,15 +321,15 @@ tool where you can tune as you go" — a story no competitor has.
 
 ## Sequencing within F6 and beyond
 
-F6 currently covers Polish, GUI, validation.  EvolPlans is the
+F6 currently covers Polish, GUI, validation.  EvolBrew is the
 headline "GUI" deliverable; v1 lands AFTER:
 
-- F1.6 manifest schema extension (so EvolPlans has the full manifest
+- F1.6 manifest schema extension (so EvolBrew has the full manifest
   surface to target).
 - A couple of concrete plugins shipped with descriptors (GTR, Γ, I —
   already shipped; need to add `descriptor?` field and example values).
 - Enough of F3.x to have a phylogeography-flavour worked example
-  (MASCO is the headline EvolPlans demo — "build a structured-
+  (MASCO is the headline EvolBrew demo — "build a structured-
   coalescent analysis in 5 panels").
 
 v2 lands after v1 has user traction (no point building the live
@@ -337,9 +337,9 @@ dashboard if the config-only flow hasn't been validated).  v3 lands
 after v2 has stabilised — the checkpoint-edit-resume workflow is
 load-bearing on the dashboard already being reliable.
 
-EvolPlans always ships with whichever plugins have descriptors.
-Subsequent plugins gain EvolPlans support by adding their descriptor;
-no EvolPlans rebuild needed.
+EvolBrew always ships with whichever plugins have descriptors.
+Subsequent plugins gain EvolBrew support by adding their descriptor;
+no EvolBrew rebuild needed.
 
 ## v4 (stretch) — thin-cloud convenience, still no accounts (2026-07-02)
 
@@ -351,7 +351,7 @@ gets a **name** (for identifiability) and MAY gently nudge for an **email** (for
 recovery only — NOT an account).
 
 - **v4a — save/resume state+trace via a bookmark URL (no local disk, no accounts).**  From any
-  EvolPlans page, "save to cloud" pushes the current manifest + chain state (+ the trace, uploaded
+  EvolBrew page, "save to cloud" pushes the current manifest + chain state (+ the trace, uploaded
   INCREMENTALLY as it grows) to a very thin backend — an **AWS Lambda → DynamoDB** (a single
   PutItem/GetItem on a `{configName, password} → {manifest, state, traceChunks}` item).  You get a
   **bookmark URL** (config name + a generated password/token in the fragment) that resumes the run on
@@ -359,7 +359,7 @@ recovery only — NOT an account).
   rather than re-uploading.  Download-with-password at any time.  (This is the cloud twin of v3's
   local checkpoint-edit-resume — the SAME manifest+state artifact, just stored remotely.)
 - **v4b — "instant cluster" via N-browser fan-out (no accounts).**  Configure an analysis with **N
-  replicates**; EvolPlans returns **one URL** you point N different computers' browsers at.  Each
+  replicates**; EvolBrew returns **one URL** you point N different computers' browsers at.  Each
   browser runs one replicate's chain (client-side WASM), streaming its trace to the same thin
   cloud store under the named config; you download all N results with the config password.  No
   orchestration server — the browsers are the workers, the Lambda/DynamoDB is just the shared
@@ -385,7 +385,7 @@ execution plan.
 
 2. **Plugin discovery for third-party terms.**  v1: plugins compiled
    in.  Post-v1: consider supporting user-loaded-from-URL plugin
-   descriptors so a community plugin can appear in EvolPlans without
+   descriptors so a community plugin can appear in EvolBrew without
    an EvolMoves release.
 
 3. **Versioning (design settled — see the execution plan).**  The manifest already records
@@ -395,9 +395,9 @@ execution plan.
    version) with a load-time compat check (refuse-newer / warn-older, per-plugin).  Third-party
    plugins carry `minRegistrySchemaVersion` + `minEvolmovesVersion` and must map to an existing
    codec `specType` (a community plugin is a new UI/config of an existing term, not new inference
-   code).  Full design + effort in `doc/plans/evolplans-execution-plan.md`.
+   code).  Full design + effort in `doc/plans/evolbrew-execution-plan.md`.
 
-4. **Naming — SETTLED (2026-07-02).**  "EvolPlans" is the internal repo name for the dashboard
+4. **Naming — SETTLED (2026-07-02).**  "EvolBrew" is the internal repo name for the dashboard
    workstream; the product is branded **EvolMoves** at **EvolMoves.org** (see the header note).
 
 5. **v3 safe-delta enforcement.**  The "what can be edited at pause
@@ -410,12 +410,12 @@ execution plan.
 
 ## Validation criteria
 
-- Round-trip: EvolPlans-emitted manifest, run via `evolmoves launch`,
+- Round-trip: EvolBrew-emitted manifest, run via `evolmoves launch`,
   produces a coherent chain.
 - BEAST-tutorial-parity demo: replicate the BEAST H5N1 phylogeographic
-  tutorial through EvolPlans + EvolMoves, match posterior summaries
+  tutorial through EvolBrew + EvolMoves, match posterior summaries
   within MC noise.
-- Diff-able config: two EvolPlans sessions producing the same
+- Diff-able config: two EvolBrew sessions producing the same
   configuration choices produce byte-identical manifests (modulo
   timestamp / sessionId fields, which should not exist in the
   manifest).

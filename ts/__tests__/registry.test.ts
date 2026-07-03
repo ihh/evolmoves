@@ -1,0 +1,119 @@
+/**
+ * registry.test.ts — pins the EvolBrew plugin-discovery registry (execution-plan §0C).
+ *
+ * Two kinds of guard:
+ *  1. A SNAPSHOT of the version-independent registry body (schema + outputTypeTable + plugins), so
+ *     any descriptor change (a new plugin, a renamed operator, a changed output) surfaces in review.
+ *  2. STRUCTURAL invariants a good registry.json must satisfy — checked with clear messages so a
+ *     malformed descriptor fails loudly, not as an opaque snapshot diff.
+ *
+ * `buildRegistry` is called with fixed version/gitSha so the assertions are fully deterministic
+ * (the real emit script reads package.json + `git rev-parse`, which are not reproducible).
+ */
+import { buildRegistry } from '../../scripts/emit-registry';
+import { OUTPUT_TYPE_TABLE, OutputType, REGISTRY_SCHEMA_VERSION } from '../plugin-registry';
+import { allPlugins } from '../plugin-registry-index';
+import { OPTION_SPECS } from '../options-spec';
+
+const registry = buildRegistry('TEST_VERSION', 'TEST_SHA');
+
+describe('EvolBrew plugin registry', () => {
+    it('matches the snapshot (version-independent body)', () => {
+        expect({
+            schemaVersion: registry.schemaVersion,
+            outputTypeTable: registry.outputTypeTable,
+            plugins: registry.plugins,
+        }).toMatchSnapshot();
+    });
+
+    it('stamps schema + the injected version/gitSha', () => {
+        expect(registry.schemaVersion).toBe(REGISTRY_SCHEMA_VERSION);
+        expect(registry.evolmovesVersion).toBe('TEST_VERSION');
+        expect(registry.gitSha).toBe('TEST_SHA');
+    });
+
+    it('has a unique, non-empty name for every plugin', () => {
+        const names = registry.plugins.map((p) => p.name);
+        expect(names.every((n) => n.length > 0)).toBe(true);
+        expect(new Set(names).size).toBe(names.length);
+    });
+
+    it('gives every plugin a resolved version (default 1.0.0)', () => {
+        for (const p of registry.plugins) {
+            expect(typeof p.version).toBe('string');
+            expect(p.version.length).toBeGreaterThan(0);
+        }
+    });
+
+    it('every declared output is a key of the OutputType table', () => {
+        const validOutputs = new Set(Object.keys(OUTPUT_TYPE_TABLE));
+        for (const p of registry.plugins) {
+            for (const o of p.outputs ?? []) {
+                expect(validOutputs.has(o)).toBe(true);
+            }
+        }
+    });
+
+    it('outputTypeTable covers exactly the OutputType union', () => {
+        const keys = Object.keys(OUTPUT_TYPE_TABLE) as OutputType[];
+        for (const k of keys) {
+            expect(OUTPUT_TYPE_TABLE[k].format).toBeTruthy();
+            expect(OUTPUT_TYPE_TABLE[k].renderer).toBeTruthy();
+            expect(OUTPUT_TYPE_TABLE[k].description).toBeTruthy();
+        }
+    });
+
+    it('is exactly radio-XOR-checkbox: exclusiveGroup and compositional never coincide', () => {
+        for (const p of registry.plugins) {
+            if (p.compositional) {
+                expect(p.exclusiveGroup).toBeUndefined();
+            }
+        }
+    });
+
+    it('binds each optionKey to a real string list (no stray non-arrays)', () => {
+        for (const p of registry.plugins) {
+            if (p.optionKeys !== undefined) {
+                expect(Array.isArray(p.optionKeys)).toBe(true);
+                expect(p.optionKeys.every((k) => typeof k === 'string' && k.length > 0)).toBe(true);
+            }
+        }
+    });
+
+    it('every optionKey and flagKey resolves to a real OPTION_SPECS mcmc key', () => {
+        const mcmcKeys = new Set(OPTION_SPECS.filter((s) => s.command === 'mcmc').map((s) => s.key));
+        for (const p of registry.plugins) {
+            // flagKey MUST be a registered option (the boolean/selecting flag EvolBrew toggles).
+            expect(mcmcKeys.has(p.flagKey)).toBe(true);
+            for (const k of p.optionKeys ?? []) {
+                expect(mcmcKeys.has(k)).toBe(true);
+            }
+        }
+    });
+
+    it('every operator has a non-empty name and a finite non-negative default weight', () => {
+        for (const p of registry.plugins) {
+            for (const op of p.operators ?? []) {
+                expect(typeof op.name).toBe('string');
+                expect(op.name.length).toBeGreaterThan(0);
+                expect(Number.isFinite(op.defaultWeight)).toBe(true);
+                expect(op.defaultWeight).toBeGreaterThanOrEqual(0);
+            }
+        }
+    });
+
+    it('every parameter has a name, a known semanticType, and a displayName', () => {
+        const known = new Set(['real', 'positive-real', 'rate', 'probability', 'simplex', 'matrix', 'count']);
+        for (const p of registry.plugins) {
+            for (const par of p.parameters ?? []) {
+                expect(par.name.length).toBeGreaterThan(0);
+                expect(known.has(par.semanticType)).toBe(true);
+                expect(par.displayName.length).toBeGreaterThan(0);
+            }
+        }
+    });
+
+    it('allPlugins() and the emitted plugin set agree (order + names)', () => {
+        expect(registry.plugins.map((p) => p.name)).toEqual(allPlugins().map((p) => p.name));
+    });
+});

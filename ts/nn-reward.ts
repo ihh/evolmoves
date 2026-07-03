@@ -1,5 +1,5 @@
 /**
- * EvolPlans 0D — offline reward for the neural attachment proposal.
+ * EvolBrew 0D — offline reward for the neural attachment proposal.
  *
  * A backward-windowed mean-squared-displacement (MSD) "how much did the chain move"
  * signal the future net maximises.  For a sample at index `t`, the reward looks BACK over

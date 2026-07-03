@@ -326,11 +326,11 @@ constraint violation.
 
 ---
 
-## Plugin registry — `PluginDescriptor` (CLI + EvolPlans discovery)
+## Plugin registry — `PluginDescriptor` (CLI + EvolBrew discovery)
 
 **When to use:**  Every user-selectable plugin (a tree prior, a substitution/indel factor,
 a clock) should expose a **`PluginDescriptor`** (`ts/plugin-registry.ts`) so it is discovered
-without editing the CLI's selection/exclusion logic — and so the future **EvolPlans** dashboard
+without editing the CLI's selection/exclusion logic — and so the future **EvolBrew** dashboard
 can render its UI with no per-plugin code.  The *same descriptor* drives both.  This is what
 makes adding a plugin one file + one registry-line rather than edits scattered across
 `options-spec.ts`, the CLI `if/else`, and every sibling's mutual-exclusion list.
@@ -340,17 +340,33 @@ makes adding a plugin one file + one registry-line rather than edits scattered a
 ```typescript
 interface PluginDescriptor {
   name: string;                 // stable id, e.g. 'bdsky-tree-prior'
-  displayName: string;          // shown in EvolPlans
-  category: 'tree-prior' | 'substitution' | 'indel' | 'clock' | 'phylogeography' | 'site-rate';
+  displayName: string;          // shown in EvolBrew
+  category: 'tree-prior' | 'substitution' | 'indel' | 'clock' | 'phylogeography' | 'site-rate' | 'constraint';
   description: string;          // user-facing one-liner
   // --- CLI integration (required) ---
-  flagKey: string;              // the boolean opts key that selects it ('bdsky', 'sampleCat', …)
+  flagKey: string;              // the opts key that selects it ('bdsky', 'sampleCat', …).  If its
+                                //   OPTION_SPECS `kind` is NOT boolean (e.g. `--branch-omega <taxa>`),
+                                //   it is a VALUE-flag: the form renders its input automatically so the
+                                //   user supplies the required value.
   cliFlag?: string;             // the user-facing flag ('--bdsky') — for error messages
   exclusiveGroup?: string;      // 'tree-prior' | 'substitution-factor' | 'indel-factor' — ≤1 active/group
   impliesTimeTree?: boolean;
-  // --- EvolPlans UI + export (OPTIONAL; fill lazily per plugin) ---
+  compositional?: boolean;      // non-exclusive → EvolBrew renders a CHECKBOX not a radio
+  // --- EvolBrew UI + export (OPTIONAL; fill lazily per plugin) ---
+  specType?: LogTargetTermSpecType;     // the term-codec tag it serialises to (descriptor↔codec bridge)
+  version?: string;                     // per-plugin semver (defaults to '1.0.0' at emit time)
+  optionKeys?: string[];                // its OPTION_SPECS sub-options (priors, weights, grids) for the form
+  priority?: number;                    // display priority (higher = nearer the top of its panel list);
+                                        //   set centrally in plugin-registry-index.ts (roadmap-ish order)
+  doc?: string;                         // self-documenting Markdown shown in the Selected-model panel when
+                                        //   selected — what it does + a hyperlinked citation, e.g.
+                                        //   `[Yang (1994)](https://…)`.  Supports [text](url) / *em* / **strong**.
   parameters?: ParameterDescriptor[];   // sampled scalars, with STATISTICAL types (trace/priors panel)
   outputs?: OutputType[];               // inference ARTIFACTS, with FORMAT types (viz + export)
+  outputDocs?: Partial<Record<OutputType, string>>;  // what EACH output MEANS for THIS model, shown in
+                                        //   the Selected-model panel (e.g. RASER per-site `node-label` =
+                                        //   "the branches on which a site's rate shifts").  Falls back to
+                                        //   the generic OUTPUT_TYPE_TABLE description when omitted.
   operators?: { name: string; defaultWeight: number }[];
   requiresLeafAnnotations?: string[];   // e.g. ['phylogeography.deme']
 }
@@ -398,9 +414,9 @@ matching one (its `build`/exclusion is then automatic):
 ```
 
 That one entry gives it exclusivity against every other substitution owner, composition with
-`--mixfrag`, and (once EvolPlans exists) its dashboard panel + export contract — no other edits.
-Design + migration plan: `doc/plans/plugin-registry.md`.  EvolPlans consumption:
-`doc/plans/evolplans-dashboard.md`.
+`--mixfrag`, and (once EvolBrew exists) its dashboard panel + export contract — no other edits.
+Design + migration plan: `doc/plans/plugin-registry.md`.  EvolBrew consumption:
+`doc/plans/evolbrew-dashboard.md`.
 
 ---
 

@@ -1,5 +1,5 @@
 /**
- * EvolPlans 0D — neural-proposal trajectory logger.
+ * EvolBrew 0D — neural-proposal trajectory logger.
  *
  * `makeTrajectoryLogger(path)` returns an `onProposal` callback (the widened
  * `MCMCConfig.onProposal` shape) plus a `close()`.  For each reattach move that carried a

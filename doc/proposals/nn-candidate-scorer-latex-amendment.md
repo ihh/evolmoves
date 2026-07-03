@@ -14,7 +14,7 @@ This markdown remains the design record; the appendix is the live spec.
 > as the "It generalises the support filter" + "Invariance…" + "canonical-history invariance" paragraphs
 > of `\secref{nnresidual}`.
 
-**Why now (spec-first).** EvolPlans-execution-plan §0D open decision (11) and `nn-kernel-kickoff.md`
+**Why now (spec-first).** EvolBrew-execution-plan §0D open decision (11) and `nn-kernel-kickoff.md`
 both call for this amendment to be *proposed before landing the neural attachment net*. The 0D
 groundwork is already shipped always-off (the `attachmentPolicy.candidateScorer` seam in
 `ts/priors.ts`, the canonical featurizer `ts/nn-features.ts`, the bit-identical gate

@@ -18,28 +18,178 @@ export interface FactorPluginDescriptor extends PluginDescriptor {
 /** The likelihood-factor owners.  (GTR is the opt-in base substitution; the +Γ / +I modifiers
  *  compose with it and are NOT factor owners — see the CLI's cmixture-vs-gamma/invariable rule.) */
 export const factorPluginRegistry: FactorPluginDescriptor[] = [
-    { name: 'gtr', displayName: 'GTR', category: 'substitution', description: 'General time-reversible substitution.', flagKey: 'gtr', cliFlag: '--gtr', exclusiveGroup: 'substitution-factor', ownsSubstitution: true },
-    { name: 'c-mixture', displayName: 'Site-class mixture', category: 'substitution', description: 'Data-informed site-class substitution mixture.', flagKey: 'sampleCmixture', cliFlag: '--sample-cmixture', exclusiveGroup: 'substitution-factor', ownsSubstitution: true },
-    { name: 'goldman-yang', displayName: 'Goldman-Yang M0 (Ka/Ks)', category: 'substitution', description: 'Codon dN/dS (ω) substitution.', flagKey: 'sampleGyOmega', cliFlag: '--sample-gy-omega', exclusiveGroup: 'substitution-factor', ownsSubstitution: true, outputs: ['scalar-posterior'] },
-    { name: 'codon-site-omega', displayName: 'Codon site-ω selection mixture', category: 'substitution', description: 'Per-site dN/dS (ω) mixture over GY94 matrices — positive-selection detection (FUBAR/M8-style).', flagKey: 'sampleSiteOmega', cliFlag: '--sample-site-omega', exclusiveGroup: 'substitution-factor', ownsSubstitution: true, outputs: ['site-quantity', 'scalar-posterior'] },
+    {
+        name: 'gtr', displayName: 'GTR', category: 'substitution', description: 'General time-reversible substitution.',
+        flagKey: 'gtr', cliFlag: '--gtr', exclusiveGroup: 'substitution-factor', ownsSubstitution: true, specType: 'gtrBlockGibbs',
+        outputs: ['scalar-posterior'],
+        parameters: [
+            { name: 'gtr.frequencies', semanticType: 'simplex', displayName: 'Equilibrium frequencies π', description: 'Stationary residue frequencies.' },
+            { name: 'gtr.exchangeabilities', semanticType: 'simplex', displayName: 'Exchangeabilities', description: 'Symmetric exchangeability rates (weakly identified for protein — off by default).' },
+        ],
+        // freqBlockGibbs default 1, exchBlockGibbs default 0 (exchangeabilities weakly identified for protein).
+        operators: [{ name: 'freqBlockGibbs', defaultWeight: 1 }, { name: 'exchBlockGibbs', defaultWeight: 0 }],
+    },
+    {
+        name: 'c-mixture', displayName: 'Site-class mixture', category: 'substitution', description: 'Data-informed site-class substitution mixture.',
+        flagKey: 'sampleCmixture', cliFlag: '--sample-cmixture', exclusiveGroup: 'substitution-factor', ownsSubstitution: true, specType: 'cMixtureBlockGibbs',
+        outputs: ['site-label', 'scalar-posterior'],
+        parameters: [
+            { name: 'mix.frequencies', semanticType: 'simplex', displayName: 'Per-class frequencies', description: 'Per-class equilibrium frequencies.' },
+            { name: 'mix.exchangeabilities', semanticType: 'simplex', displayName: 'Per-class exchangeabilities', description: 'Per-class exchangeability rates.' },
+        ],
+        operators: [{ name: 'mixWeightGibbs', defaultWeight: 1 }, { name: 'mixProfileGibbs', defaultWeight: 1 }, { name: 'mixExchGibbs', defaultWeight: 0 }],
+    },
+    {
+        name: 'goldman-yang', displayName: 'Goldman-Yang M0 (Ka/Ks)', category: 'substitution', description: 'Codon dN/dS (ω) substitution.',
+        flagKey: 'sampleGyOmega', cliFlag: '--sample-gy-omega', exclusiveGroup: 'substitution-factor', ownsSubstitution: true, specType: 'goldmanYangKaKs',
+        outputs: ['scalar-posterior'],
+        parameters: [
+            { name: 'codon.omega', semanticType: 'positive-real', displayName: 'dN/dS ratio ω', description: 'Nonsynonymous/synonymous substitution-rate ratio.' },
+            { name: 'codon.kappa', semanticType: 'positive-real', displayName: 'Transition/transversion κ', description: 'Transition/transversion rate ratio (optional).' },
+        ],
+        operators: [{ name: 'omegaSlide', defaultWeight: 1 }, { name: 'kappaSlide', defaultWeight: 1 }],
+    },
+    {
+        name: 'codon-site-omega', displayName: 'Codon site-ω selection mixture', category: 'substitution',
+        description: 'Per-site dN/dS (ω) mixture over GY94 matrices — positive-selection detection (FUBAR/M8-style).',
+        flagKey: 'sampleSiteOmega', cliFlag: '--sample-site-omega', exclusiveGroup: 'substitution-factor', ownsSubstitution: true, specType: 'codonSiteOmega',
+        outputs: ['site-quantity', 'scalar-posterior'],
+        parameters: [
+            { name: 'siteOmega.weights', semanticType: 'simplex', displayName: 'ω-grid class weights', description: 'Mixture weights over the fixed ω grid (conjugate Dirichlet).' },
+        ],
+        operators: [{ name: 'siteOmega.reassignGibbs', defaultWeight: 1 }, { name: 'siteOmega.weightGibbs', defaultWeight: 1 }],
+    },
     // v1 is the GLOBAL-ν covarion (one switching rate ν over m Γ rate classes ⇒ heterotachy);
     // per-site ν (the full RASER rate-shift report ⇒ site-quantity + node-label) is a named later increment.
-    { name: 'raser', displayName: 'RASER covarion (heterotachy)', category: 'substitution', description: 'Markov-modulated rate-switch substitution (covarion/SSRV) — a hidden rate class switches along branches at rate ν.', flagKey: 'sampleRaser', cliFlag: '--sample-raser', exclusiveGroup: 'substitution-factor', ownsSubstitution: true, outputs: ['scalar-posterior'] },
+    {
+        name: 'raser', displayName: 'RASER covarion (heterotachy)', category: 'substitution',
+        description: 'Markov-modulated rate-switch substitution (covarion/SSRV) — a hidden rate class switches along branches at rate ν.',
+        flagKey: 'sampleRaser', cliFlag: '--sample-raser', exclusiveGroup: 'substitution-factor', ownsSubstitution: true, specType: 'raser',
+        outputs: ['scalar-posterior'],
+        parameters: [
+            { name: 'raser.nu', semanticType: 'rate', displayName: 'Switching rate ν', description: 'Rate at which the hidden rate class switches along branches.' },
+            { name: 'raser.gammaAlpha', semanticType: 'positive-real', displayName: 'Γ shape α', description: 'Shape of the Γ rate classes tensored with the switch (optional).' },
+        ],
+        operators: [{ name: 'nuSlide', defaultWeight: 1 }, { name: 'alphaSlide', defaultWeight: 1 }],
+    },
     // Per-site RASER (increment 2): a per-column ν-grid mixture (FUBAR-style) + the shift-branch
     // report ⇒ per-site rate-shift detection (site-quantity) + which branches shift (node-label).
-    { name: 'raser-persite', displayName: 'RASER per-site rate shifts', category: 'substitution', description: 'Per-site covarion: a per-column switching-rate (ν) mixture over a fixed grid + a shift-branch report (which branches a site’s rate shifts on).', flagKey: 'sampleRaserPersite', cliFlag: '--sample-raser-persite', exclusiveGroup: 'substitution-factor', ownsSubstitution: true, outputs: ['site-quantity', 'node-label', 'scalar-posterior'] },
+    {
+        name: 'raser-persite', displayName: 'RASER per-site rate shifts', category: 'substitution',
+        description: 'Per-site covarion: a per-column switching-rate (ν) mixture over a fixed grid + a shift-branch report (which branches a site’s rate shifts on).',
+        flagKey: 'sampleRaserPersite', cliFlag: '--sample-raser-persite', exclusiveGroup: 'substitution-factor', ownsSubstitution: true, specType: 'raserPerSite',
+        outputs: ['site-quantity', 'node-label', 'scalar-posterior'],
+        parameters: [
+            { name: 'siteNu.weights', semanticType: 'simplex', displayName: 'ν-grid class weights', description: 'Mixture weights over the fixed ν grid (conjugate Dirichlet).' },
+        ],
+        operators: [{ name: 'siteNu.reassignGibbs', defaultWeight: 1 }, { name: 'siteNu.weightGibbs', defaultWeight: 1 }],
+    },
     // Branch-site ω (F2.12 worked example): the PAML two-ratio branch model — a foreground clade
     // with its own dN/dS ω, a background ω for the rest (positive selection on specific lineages).
-    { name: 'branch-omega', displayName: 'Branch-site ω (lineage selection)', category: 'substitution', description: 'Per-branch codon dN/dS (ω): a foreground clade under its own ω vs a background ω — detects positive selection on specific lineages (PAML branch test).', flagKey: 'branchOmega', cliFlag: '--branch-omega', exclusiveGroup: 'substitution-factor', ownsSubstitution: true, outputs: ['scalar-posterior', 'node-label'] },
-    { name: 'branch-site-omega', displayName: 'Branch-SITE ω (Yang-Nielsen model A)', category: 'substitution', description: 'Branch-site codon dN/dS: a 4-class site×branch mixture where a foreground clade may carry sites under positive selection (ω2>1) while the background stays purifying/neutral — per-site empirical-Bayes P(positive) (PAML branch-site test / model A).', flagKey: 'branchSiteOmega', cliFlag: '--branch-site-omega', exclusiveGroup: 'substitution-factor', ownsSubstitution: true, outputs: ['site-quantity', 'scalar-posterior', 'node-label'] },
-    { name: 'tkfdp', displayName: 'TKF-DP covariation', category: 'substitution', description: 'Column-clustering covariation substitution.', flagKey: 'sampleTkfdp', cliFlag: '--sample-tkfdp', exclusiveGroup: 'substitution-factor', ownsSubstitution: true, outputs: ['coupling-matrix'] },
-    { name: 'dynfield', displayName: 'Dynamic latent field', category: 'substitution', description: 'Cap>2 covariation latent field.', flagKey: 'sampleDynfield', cliFlag: '--sample-dynfield', exclusiveGroup: 'substitution-factor', ownsSubstitution: true, outputs: ['coupling-matrix'] },
-    { name: 'cat', displayName: 'CAT (PhyloBayes DP)', category: 'substitution', description: 'Dirichlet-process site-profile mixture.', flagKey: 'sampleCat', cliFlag: '--sample-cat', exclusiveGroup: 'substitution-factor', ownsSubstitution: true, outputs: ['site-label'] },
-    { name: 'mixdom', displayName: 'MixDom (domains)', category: 'substitution', description: 'Domain-wise Phylo-HMM (owns substitution + indel).', flagKey: 'mixdom', cliFlag: '--mixdom', exclusiveGroup: 'substitution-factor', ownsSubstitution: true, ownsIndel: true, outputs: ['site-label'] },
-    { name: 'mixdom-sampled', displayName: 'MixDom (sampled)', category: 'substitution', description: 'MixDom with resampled parameters.', flagKey: 'sampleMixdom', cliFlag: '--sample-mixdom', exclusiveGroup: 'substitution-factor', ownsSubstitution: true, ownsIndel: true, outputs: ['site-label'] },
-    { name: 'summed-out', displayName: 'Summed-out MSA', category: 'substitution', description: 'Summed-out ancestral-sequence target (owns substitution + indel).', flagKey: 'summedOutMsa', cliFlag: '--summed-out-msa', exclusiveGroup: 'substitution-factor', ownsSubstitution: true, ownsIndel: true },
-    { name: 'mixfrag', displayName: 'MixFrag indels', category: 'indel', description: 'Fragment-mixture indel model.', flagKey: 'mixfrag', cliFlag: '--mixfrag', exclusiveGroup: 'indel-factor', ownsIndel: true },
-    { name: 'mixfrag-sampled', displayName: 'MixFrag (sampled)', category: 'indel', description: 'MixFrag with resampled parameters.', flagKey: 'sampleMixfrag', cliFlag: '--sample-mixfrag', exclusiveGroup: 'indel-factor', ownsIndel: true },
+    {
+        name: 'branch-omega', displayName: 'Branch-site ω (lineage selection)', category: 'substitution',
+        description: 'Per-branch codon dN/dS (ω): a foreground clade under its own ω vs a background ω — detects positive selection on specific lineages (PAML branch test).',
+        flagKey: 'branchOmega', cliFlag: '--branch-omega', exclusiveGroup: 'substitution-factor', ownsSubstitution: true, specType: 'branchOmega',
+        outputs: ['scalar-posterior', 'node-label'],
+        parameters: [
+            { name: 'branchSub.classParams', semanticType: 'positive-real', displayName: 'Per-class ω (bg, fg)', description: 'Per-branch-class dN/dS ratios (length-C vector: background, foreground).' },
+        ],
+        operators: [{ name: 'omegaSlide0', defaultWeight: 1 }, { name: 'omegaSlide1', defaultWeight: 1 }],
+    },
+    {
+        name: 'branch-site-omega', displayName: 'Branch-SITE ω (Yang-Nielsen model A)', category: 'substitution',
+        description: 'Branch-site codon dN/dS: a 4-class site×branch mixture where a foreground clade may carry sites under positive selection (ω2>1) while the background stays purifying/neutral — per-site empirical-Bayes P(positive) (PAML branch-site test / model A).',
+        flagKey: 'branchSiteOmega', cliFlag: '--branch-site-omega', exclusiveGroup: 'substitution-factor', ownsSubstitution: true, specType: 'branchSiteOmega',
+        outputs: ['site-quantity', 'scalar-posterior', 'node-label'],
+        parameters: [
+            { name: 'branchSite.omegas', semanticType: 'positive-real', displayName: 'ω pair (ω0, ω2)', description: 'Purifying ω0 and positive-selection ω2≥1.' },
+            { name: 'branchSite.weights', semanticType: 'simplex', displayName: 'Site-class weights', description: 'Mixture weights over the 4 site-classes (conjugate Dirichlet).' },
+        ],
+        operators: [
+            { name: 'branchSite.reassignGibbs', defaultWeight: 1 }, { name: 'branchSite.weightGibbs', defaultWeight: 1 },
+            { name: 'omega0Slide', defaultWeight: 1 }, { name: 'omega2Slide', defaultWeight: 1 },
+        ],
+    },
+    {
+        name: 'tkfdp', displayName: 'TKF-DP (Potts model)', category: 'substitution', description: 'Column-clustering covariation substitution.',
+        flagKey: 'sampleTkfdp', cliFlag: '--sample-tkfdp', exclusiveGroup: 'substitution-factor', ownsSubstitution: true, specType: 'columnCRPCap2',
+        outputs: ['coupling-matrix'],
+        parameters: [
+            { name: 'potts.coupling', semanticType: 'real', displayName: 'Potts coupling', description: 'Cap-2 column-pair coupling strength.' },
+            { name: 'crp.alphaZ', semanticType: 'positive-real', displayName: 'CRP concentration α', description: 'Dirichlet-process concentration for the column partition.' },
+        ],
+        operators: [
+            { name: 'cluster.reassignColumns', defaultWeight: 1 }, { name: 'cluster.pottsSlide', defaultWeight: 1 }, { name: 'cluster.alphaZSlice', defaultWeight: 1 },
+        ],
+    },
+    {
+        name: 'dynfield', displayName: 'TKF-DP (dynamic latent field)', category: 'substitution', description: 'Cap>2 covariation latent field.',
+        flagKey: 'sampleDynfield', cliFlag: '--sample-dynfield', exclusiveGroup: 'substitution-factor', ownsSubstitution: true, specType: 'columnDynfield',
+        outputs: ['coupling-matrix'],
+        parameters: [
+            { name: 'dynfield.piArch', semanticType: 'simplex', displayName: 'Archetype stationaries', description: 'Shared vocabulary of archetype equilibrium distributions.' },
+            { name: 'dynfield.rhoBetas', semanticType: 'real', displayName: 'Field flip-rate ρ', description: 'Latent-field switching-rate parameters.' },
+        ],
+        // The always-on conjugate Gibbs sweeps (weight 1) + the opt-in tempered/rate/split-merge moves (weight 0).
+        operators: [
+            { name: 'dynfield.archReassignGibbs', defaultWeight: 1 }, { name: 'dynfield.piClassGibbs', defaultWeight: 1 },
+            { name: 'dynfield.rhoChainGibbs', defaultWeight: 1 }, { name: 'dynfield.rhoArchTsbGibbs', defaultWeight: 1 },
+            { name: 'dynfield.siteClassGibbs', defaultWeight: 1 }, { name: 'dynfield.piArchBlockGibbs', defaultWeight: 1 },
+            { name: 'dynfield.archSplitMerge', defaultWeight: 0 },
+            { name: 'dynfield.fieldRateAlphaSlide', defaultWeight: 0 }, { name: 'dynfield.fieldRatePinvSlide', defaultWeight: 0 },
+            { name: 'dynfield.siteRateAlphaSlide', defaultWeight: 0 }, { name: 'dynfield.siteRatePinvSlide', defaultWeight: 0 },
+        ],
+    },
+    {
+        name: 'cat', displayName: 'CAT (PhyloBayes DP)', category: 'substitution', description: 'Dirichlet-process site-profile mixture.',
+        flagKey: 'sampleCat', cliFlag: '--sample-cat', exclusiveGroup: 'substitution-factor', ownsSubstitution: true, specType: 'catPoisson',
+        outputs: ['site-label'],
+        parameters: [
+            { name: 'cat.profiles', semanticType: 'simplex', displayName: 'Per-class profiles', description: 'Per-class F81/Poisson equilibrium profiles.' },
+            { name: 'cat.alphaZ', semanticType: 'positive-real', displayName: 'DP concentration α', description: 'Dirichlet-process concentration for the site-class partition.' },
+        ],
+        operators: [{ name: 'cat.reassignGibbs', defaultWeight: 1 }, { name: 'cat.profileSlide', defaultWeight: 1 }, { name: 'cat.alphaZSlice', defaultWeight: 1 }],
+    },
+    {
+        name: 'mixdom', displayName: 'MixDom (domains)', category: 'substitution', description: 'Domain-wise Phylo-HMM (owns substitution + indel).',
+        flagKey: 'mixdom', cliFlag: '--mixdom', exclusiveGroup: 'substitution-factor', ownsSubstitution: true, ownsIndel: true, specType: 'mixdom',
+        outputs: ['site-label'],
+        parameters: [], operators: [],   // fixed-parameter domain HMM — see mixdom-sampled to co-sample its parameters
+    },
+    {
+        name: 'mixdom-sampled', displayName: 'MixDom (sampled)', category: 'substitution', description: 'MixDom with resampled parameters.',
+        flagKey: 'sampleMixdom', cliFlag: '--sample-mixdom', exclusiveGroup: 'substitution-factor', ownsSubstitution: true, ownsIndel: true, specType: 'mixdomTrain',
+        outputs: ['site-label'],
+        parameters: [
+            { name: 'mixdom.freq', semanticType: 'simplex', displayName: 'Per-domain frequencies', description: 'Per-domain equilibrium frequencies.' },
+            { name: 'mixdom.exch', semanticType: 'simplex', displayName: 'Per-domain exchangeabilities', description: 'Per-domain exchangeability rates.' },
+        ],
+        operators: [
+            { name: 'mixdomFreqGibbs', defaultWeight: 1 }, { name: 'mixdomExchGibbs', defaultWeight: 1 },
+            { name: 'mixdomKappaMainGibbs', defaultWeight: 1 }, { name: 'mixdomNuGibbs', defaultWeight: 1 },
+            { name: 'mixdomIndelKappaSlide', defaultWeight: 1 },
+        ],
+    },
+    {
+        name: 'summed-out', displayName: 'Summed-out MSA', category: 'substitution', description: 'Summed-out ancestral-sequence target (owns substitution + indel).',
+        flagKey: 'summedOutMsa', cliFlag: '--summed-out-msa', exclusiveGroup: 'substitution-factor', ownsSubstitution: true, ownsIndel: true,
+        // No codec (specType): a Mode-1 target, reconstructed from CLI flags.  Ancestral resample is a system move.
+        parameters: [], operators: [],
+    },
+    {
+        name: 'mixfrag', displayName: 'MixFrag indels', category: 'indel', description: 'Fragment-mixture indel model.',
+        flagKey: 'mixfrag', cliFlag: '--mixfrag', exclusiveGroup: 'indel-factor', ownsIndel: true, specType: 'mixfrag',
+        parameters: [], operators: [],   // fixed-parameter fragment mixture — see mixfrag-sampled to co-sample it
+    },
+    {
+        name: 'mixfrag-sampled', displayName: 'MixFrag (sampled)', category: 'indel', description: 'MixFrag with resampled parameters.',
+        flagKey: 'sampleMixfrag', cliFlag: '--sample-mixfrag', exclusiveGroup: 'indel-factor', ownsIndel: true, specType: 'mixfragSampling',
+        parameters: [
+            { name: 'mixfrag.ext', semanticType: 'probability', displayName: 'Fragment extension', description: 'Per-fragtype extension probability.' },
+            { name: 'mixfrag.weights', semanticType: 'simplex', displayName: 'Fragtype weights', description: 'Mixture weights over fragment types.' },
+        ],
+        operators: [{ name: 'mixfragExtSlide', defaultWeight: 1 }, { name: 'mixfragWeightSlide', defaultWeight: 1 }, { name: 'indelRSlide', defaultWeight: 1 }],
+    },
 ];
 
 /** Reject (exit 1) if two owners of the same likelihood factor are active — the single-owner

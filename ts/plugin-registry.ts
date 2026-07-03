@@ -1,16 +1,31 @@
 /**
  * Plugin registry — the `PluginDescriptor` that lets a plugin declare its CLI integration AND
- * (optionally) its EvolPlans UI + export metadata in one place, so adding a plugin is one
+ * (optionally) its EvolBrew UI + export metadata in one place, so adding a plugin is one
  * descriptor rather than edits scattered across the CLI, the options spec, and the mutual-
- * exclusion lists.  Aligned with `doc/plans/evolplans-dashboard.md` §"Plugin discovery": the
- * same descriptors drive the CLI here and the future EvolPlans dashboard (no per-plugin UI code).
+ * exclusion lists.  Aligned with `doc/plans/evolbrew-dashboard.md` §"Plugin discovery": the
+ * same descriptors drive the CLI here and the future EvolBrew dashboard (no per-plugin UI code).
  *
- * See `doc/plans/plugin-registry.md` for the design + migration plan.
+ * See `doc/plans/plugin-registry.md` for the design + migration plan, and
+ * `doc/plans/evolbrew-execution-plan.md` §0C for the `registry.json` export this feeds.
  */
 
-/** A plugin's broad kind (drives which EvolPlans panel and which exclusive group it joins). */
+// Type-only import: `LogTargetTermSpecType` is a pure string-union alias (erased at compile time),
+// so this does NOT pull term-codec's heavy factory closure into a browser bundle.  It gives
+// `PluginDescriptor.specType` a compile-time-checked link to the serialisation tag a plugin emits.
+import type { LogTargetTermSpecType } from './term-codec';
+
+/**
+ * Registry schema version — bumped when the SHAPE of `registry.json` (the emitted descriptor set)
+ * changes in a way a consumer must notice.  The frontend refuses a NEWER registry-schema than it
+ * knows (per execution-plan §0C step 5).  Distinct from `manifestVersion` (the run-config format)
+ * and from each plugin's own `version` (its parameter/operator semantics).
+ */
+export const REGISTRY_SCHEMA_VERSION = 1;
+
+/** A plugin's broad kind (drives which EvolBrew panel and which exclusive group it joins). */
 export type PluginCategory =
-    | 'tree-prior' | 'substitution' | 'indel' | 'clock' | 'phylogeography' | 'site-rate';
+    | 'tree-prior' | 'substitution' | 'indel' | 'clock' | 'phylogeography' | 'site-rate'
+    | 'constraint';   // monophyly / node-age calibration — bind the tree, own no likelihood factor
 
 /** A sampled parameter's STATISTICAL type — richer than the storage `StateSlot` kind; drives the
  *  trace log + the priors/posteriors panel. */
@@ -44,14 +59,38 @@ export type OutputType =
     | 'coupling-matrix'    // per-PAIR: site×site / class couplings   → heatmap        (TKF-DP, dynfield)
     | 'scalar-posterior';  // a GLOBAL sampled scalar/vector          → histogram + trace
 
+/** One row of the type↔format↔renderer table — the closed mapping each {@link OutputType} obeys. */
+export interface OutputTypeRow {
+    format: string;      // the canonical file format the core emits
+    renderer: string;    // the default EvolBrew renderer for it
+    description: string;  // what the artifact means
+}
+
 /**
- * The plugin descriptor.  The CLI-integration fields are required; the EvolPlans / export fields
+ * The canonical {@link OutputType} → (format, renderer, meaning) table — the SINGLE source the CLI,
+ * the trace exporter and EvolBrew share, emitted into `registry.json` as `outputTypeTable`.  A
+ * plugin's `outputs` are keys into this table; a handful of renderers cover the whole roadmap.
+ */
+export const OUTPUT_TYPE_TABLE: Record<OutputType, OutputTypeRow> = {
+    'timed-tree':       { format: 'Newick/Nexus + node dates', renderer: 'tree-viewer',      description: 'The sampled time-tree (topology + node ages).' },
+    'alignment':        { format: 'Stockholm/FASTA',           renderer: 'msa-viewer',       description: 'The sampled multiple sequence alignment.' },
+    'site-label':       { format: 'per-column TSV (discrete)', renderer: 'alignment-track',  description: 'A discrete label per alignment column (mixture class, site annotation).' },
+    'site-quantity':    { format: 'per-column TSV (real)',     renderer: 'alignment-track',  description: 'A quantitative value per alignment column (per-site ω, rate, selection posterior).' },
+    'node-label':       { format: 'Nexus [&key=…] (discrete)', renderer: 'annotated-tree',   description: 'A discrete label per node/branch (ancestral state, deme, shift-branch).' },
+    'node-quantity':    { format: 'Nexus [&key=…] (real)',     renderer: 'annotated-tree',   description: 'A quantitative value per node/branch (per-branch rate/ω, LBI).' },
+    'trajectory':       { format: '(time, value, hpd) TSV',    renderer: 'skyline-plot',     description: 'A quantity through time (R_e(t), N_e(t), prevalence I(t)).' },
+    'coupling-matrix':  { format: 'pairwise matrix TSV',       renderer: 'heatmap',          description: 'A per-pair coupling (site×site / class×class).' },
+    'scalar-posterior': { format: 'trace TSV',                 renderer: 'histogram+trace',  description: 'A global sampled scalar/vector (histogram + trace).' },
+};
+
+/**
+ * The plugin descriptor.  The CLI-integration fields are required; the EvolBrew / export fields
  * (`parameters`, `outputs`, `operators`, `requiresLeafAnnotations`) are OPTIONAL and filled lazily
- * per plugin (the CLI ignores them; the trace exporter + EvolPlans consume them).
+ * per plugin (the CLI ignores them; the trace exporter + EvolBrew consume them).
  */
 export interface PluginDescriptor {
     name: string;                    // stable id, e.g. 'bdsky-tree-prior'
-    displayName: string;             // shown in EvolPlans
+    displayName: string;             // shown in EvolBrew
     category: PluginCategory;
     description: string;             // user-facing one-liner
     // --- CLI integration ---
@@ -59,9 +98,35 @@ export interface PluginDescriptor {
     cliFlag?: string;                // the user-facing flag ('--bdsky') — for error messages
     exclusiveGroup?: string;         // 'tree-prior' | 'substitution-factor' — at most one active per group
     impliesTimeTree?: boolean;
-    // --- EvolPlans UI + export (optional; fill lazily) ---
+    /** Non-exclusive: EvolBrew renders it as a CHECKBOX (compose freely) rather than a radio.
+     *  A plugin is exclusive (radio, one-per-group) iff it has an `exclusiveGroup`; `compositional`
+     *  is the explicit opposite tag for the freely-composable terms (+Γ, +I, clocks, calibration…). */
+    compositional?: boolean;
+    // --- EvolBrew UI + export (optional; fill lazily) ---
+    /** The `LogTargetTermSpec['type']` this plugin serialises to — the descriptor↔codec bridge that
+     *  lets EvolBrew emit a runnable manifest term.  Optional: calibration / monophyly have no codec
+     *  (Mode-2 single-chain, reconstructed from CLI flags, never crossing a worker boundary). */
+    specType?: LogTargetTermSpecType;
+    /** Per-plugin semver (its parameter/operator/output semantics).  Recorded in the manifest's
+     *  `pluginVersions` map so a rerun can warn on a drift.  Defaults to '1.0.0' at emit time. */
+    version?: string;
+    /** The `OPTION_SPECS` keys (camelCase `opts` attributes) this plugin OWNS — its sub-options in the
+     *  config form (priors, per-plugin weights, grid sizes).  Binds the flat option registry to the
+     *  panel without an `owningPlugin` tag on every `OPTION_SPECS` row (execution-plan §0C decision #6). */
+    optionKeys?: string[];
+    /** Display priority (higher = more important = sorts nearer the top of its panel list).  Roughly
+     *  the roadmap ordering; set centrally in `plugin-registry-index.ts`.  Unset ⇒ 0 (bottom). */
+    priority?: number;
+    /** Self-documentation: a short Markdown blurb shown (small print) when the plugin is selected —
+     *  what it does + a hyperlinked citation, e.g. `[Yule (1925)](https://doi.org/…)`.  Supports
+     *  `[text](url)` links + `*em*` / `**strong**`. */
+    doc?: string;
     parameters?: ParameterDescriptor[];
     outputs?: OutputType[];
+    /** Per-plugin description of what EACH of its outputs MEANS for this specific model (e.g. RASER's
+     *  `node-label` = "the branches on which a site's rate shifts").  Shown in the Selected-model panel;
+     *  falls back to the generic {@link OUTPUT_TYPE_TABLE} description when a plugin omits an output. */
+    outputDocs?: Partial<Record<OutputType, string>>;
     operators?: { name: string; defaultWeight: number }[];
     requiresLeafAnnotations?: string[];
 }

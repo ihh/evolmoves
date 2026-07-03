@@ -1,5 +1,5 @@
 /**
- * EvolPlans 0D — trajectory logger + replay round-trip (log-fidelity gate).
+ * EvolBrew 0D — trajectory logger + replay round-trip (log-fidelity gate).
  *
  * Drives a short likelihood-policy reattach chain with `logTrajectory: true`, streams the
  * forward attachment-selection trajectory to JSONL via {@link makeTrajectoryLogger}, then
