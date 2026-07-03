@@ -9,7 +9,7 @@ import { makeSpookyCauldronSVG, defaultCritters, CritterSpec } from './spookyCau
 import { loadLogo, pickRandom } from './logo';
 
 const BASE = import.meta.env.BASE_URL;
-const PALETTE = { ink: '#1d1d1f', paper: null, opening: '#25c274', detail: '#f5f5f7' };
+const PALETTE = { ink: '#1d1d1f', paper: null, opening: '#25c274', detail: '#f5f5f7', tree: '#cccccc' };
 
 /** A random bright, saturated hue that avoids the green band (so it reads apart from the potion). */
 function brightHue(): string {
@@ -39,9 +39,10 @@ function phylopicToMarkup(svgText: string): string | null {
     }
 }
 
-/** The scene's own toad/butterfly/worm, recoloured — a graceful fallback before the PhyloPic load. */
+/** The scene's own toad/butterfly/worm (first three), recoloured — only a fallback if the PhyloPic
+ *  pool fails to load, never the initial paint (which starts with an empty pot to avoid a flash). */
 function builtinColoured(): CritterSpec[] {
-    return defaultCritters().map((c) => {
+    return defaultCritters().slice(0, 3).map((c) => {
         const spec: CritterSpec = typeof c === 'string' ? { svg: c } : c;
         return { ...spec, color: brightHue() };
     });
@@ -49,31 +50,33 @@ function builtinColoured(): CritterSpec[] {
 
 export function NotFound() {
     const [seed] = useState(() => Math.floor(Math.random() * 1e9));
-    const [svg, setSvg] = useState(() =>
-        makeSpookyCauldronSVG({ seed, critters: builtinColoured(), palette: PALETTE }),
-    );
+    // Start with an EMPTY cauldron (no critters) so there is no flash of the scene's defaults; the
+    // three PhyloPic critters then animate in once loaded.
+    const [svg, setSvg] = useState(() => makeSpookyCauldronSVG({ seed, critters: [], palette: PALETTE }));
 
     useEffect(() => {
         let cancelled = false;
         loadLogo().then(async (m) => {
-            if (!m || m.pool.length === 0) return;
-            const picks = pickRandom(m.pool, 3);
-            const texts = await Promise.all(
-                picks.map((p) => fetch(`${BASE}${p.file}`).then((r) => (r.ok ? r.text() : null)).catch(() => null)),
-            );
-            const marks = texts.map((t) => (t ? phylopicToMarkup(t) : null)).filter((mk): mk is string => !!mk);
-            // Three critters clustered over the cauldron (dx pulls the outer two inward), each given a
-            // class so CSS can drive the load move + colour pulse (like the main logo, per index).
-            const dx = [46, 0, -46];
-            const critters: CritterSpec[] = marks.map((mk, i) => ({
-                svg: `<g class="nf-critter nf-critter-${i}">${mk}</g>`,
-                color: brightHue(),
-                scale: 0.9,
-                dx: dx[i] ?? 0,
-            }));
-            if (!cancelled && critters.length) {
-                setSvg(makeSpookyCauldronSVG({ seed, critters, palette: PALETTE }));
+            let critters: CritterSpec[] = [];
+            if (m && m.pool.length > 0) {
+                const picks = pickRandom(m.pool, 3);
+                const texts = await Promise.all(
+                    picks.map((p) => fetch(`${BASE}${p.file}`).then((r) => (r.ok ? r.text() : null)).catch(() => null)),
+                );
+                const marks = texts.map((t) => (t ? phylopicToMarkup(t) : null)).filter((mk): mk is string => !!mk);
+                // Three critters clustered over the cauldron (dx pulls the outer two inward), each given a
+                // class so CSS can drive the load move + colour pulse (like the main logo, per index).
+                const dx = [46, 0, -46];
+                critters = marks.map((mk, i) => ({
+                    svg: `<g class="nf-critter nf-critter-${i}">${mk}</g>`,
+                    color: brightHue(),
+                    scale: 0.9,
+                    dx: dx[i] ?? 0,
+                }));
             }
+            if (cancelled) return;
+            // PhyloPic critters when available; the recoloured built-ins only if the pool failed.
+            setSvg(makeSpookyCauldronSVG({ seed, critters: critters.length ? critters : builtinColoured(), palette: PALETTE }));
         });
         return () => { cancelled = true; };
     }, [seed]);
