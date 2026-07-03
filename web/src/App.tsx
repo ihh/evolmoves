@@ -235,6 +235,8 @@ export function App() {
                                     className={`critter critter-${i}`}
                                     style={{ '--spin': `${critterSpins[i] ?? 0}deg` } as CSSProperties}
                                     src={`${import.meta.env.BASE_URL}${c.file}`}
+                                    width={c.w}
+                                    height={c.h}
                                     alt={c.taxon}
                                     title={`${c.taxon} — silhouette via PhyloPic (${c.contributor}), public domain`}
                                 />

@@ -16,6 +16,10 @@ export interface PhylopicEntry {
     contributor: string;
     license: string;
     imageUrl: string;
+    /** Intrinsic SVG dimensions (from viewBox) — passed as the <img> width/height so the browser
+     *  reserves the aspect box BEFORE the SVG loads (no width-pop / layout shift on load). */
+    w?: number;
+    h?: number;
 }
 
 export interface LogoManifest {

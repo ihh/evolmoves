@@ -63,7 +63,10 @@ header h1 {
 .logo .pot {
     position: absolute; left: 50%;
     transform: translateX(-50%);
-    width: 150px; height: auto;
+    /* Reserve the box from the SVG's aspect (1161×1080) BEFORE it loads.  The pot is bottom-anchored,
+       so with `height: auto` its height jumps 0 → full on load and the whole cauldron pops UPWARD —
+       the "jump" seen mid-fall on slower (mobile) loads.  `aspect-ratio` fixes the height up front. */
+    width: 150px; height: auto; aspect-ratio: 1161 / 1080;
     bottom: -82px;
     filter: saturate(0.45);
     -webkit-mask-image: linear-gradient(to bottom, #000 42%, transparent 55%);
@@ -105,11 +108,13 @@ header h1 {
    and the fleur-de-lis spreads too wide.  Instead: a fixed, compact logo with the three critters
    stacked in a column, tumbling straight DOWN into the pot. */
 @media (max-width: 560px) {
-    .logo { align-self: flex-start; width: 84px; height: 150px; }
+    /* Bottom-align the fixed-height logo so the cauldron sits at the header's base, near-flush with
+       the columns below (as the stretched desktop logo does) rather than floating mid-header. */
+    .logo { align-self: flex-end; width: 84px; height: 168px; }
     .logo .pot { width: 84px; bottom: -34px; }
-    .logo .critter-0 { height: 24%; left: 50%; top: 0%;   transform: translate(-50%, 0) rotate(7deg);  animation: mfall-0 800ms ease-out; }
-    .logo .critter-1 { height: 24%; left: 50%; top: 19%;  transform: translate(-50%, 0) rotate(-5deg); animation: mfall-1 800ms ease-out; }
-    .logo .critter-2 { height: 24%; left: 50%; top: 38%;  transform: translate(-50%, 0) rotate(4deg);  animation: mfall-2 800ms ease-out; }
+    .logo .critter-0 { height: 22%; left: 50%; top: 0%;   transform: translate(-50%, 0) rotate(7deg);  animation: mfall-0 800ms ease-out; }
+    .logo .critter-1 { height: 22%; left: 50%; top: 26%;  transform: translate(-50%, 0) rotate(-5deg); animation: mfall-1 800ms ease-out; }
+    .logo .critter-2 { height: 22%; left: 50%; top: 52%;  transform: translate(-50%, 0) rotate(4deg);  animation: mfall-2 800ms ease-out; }
 }
 @keyframes mfall-0 { from { transform: translate(-50%, -24px) rotate(calc(7deg  + var(--spin, 0deg))); } }
 @keyframes mfall-1 { from { transform: translate(-50%, -24px) rotate(calc(-5deg + var(--spin, 0deg))); } }
