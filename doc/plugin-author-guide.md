@@ -341,16 +341,32 @@ makes adding a plugin one file + one registry-line rather than edits scattered a
 interface PluginDescriptor {
   name: string;                 // stable id, e.g. 'bdsky-tree-prior'
   displayName: string;          // shown in EvolBrews
-  category: 'tree-prior' | 'substitution' | 'indel' | 'clock' | 'phylogeography' | 'site-rate';
+  category: 'tree-prior' | 'substitution' | 'indel' | 'clock' | 'phylogeography' | 'site-rate' | 'constraint';
   description: string;          // user-facing one-liner
   // --- CLI integration (required) ---
-  flagKey: string;              // the boolean opts key that selects it ('bdsky', 'sampleCat', …)
+  flagKey: string;              // the opts key that selects it ('bdsky', 'sampleCat', …).  If its
+                                //   OPTION_SPECS `kind` is NOT boolean (e.g. `--branch-omega <taxa>`),
+                                //   it is a VALUE-flag: the form renders its input automatically so the
+                                //   user supplies the required value.
   cliFlag?: string;             // the user-facing flag ('--bdsky') — for error messages
   exclusiveGroup?: string;      // 'tree-prior' | 'substitution-factor' | 'indel-factor' — ≤1 active/group
   impliesTimeTree?: boolean;
+  compositional?: boolean;      // non-exclusive → EvolBrews renders a CHECKBOX not a radio
   // --- EvolBrews UI + export (OPTIONAL; fill lazily per plugin) ---
+  specType?: LogTargetTermSpecType;     // the term-codec tag it serialises to (descriptor↔codec bridge)
+  version?: string;                     // per-plugin semver (defaults to '1.0.0' at emit time)
+  optionKeys?: string[];                // its OPTION_SPECS sub-options (priors, weights, grids) for the form
+  priority?: number;                    // display priority (higher = nearer the top of its panel list);
+                                        //   set centrally in plugin-registry-index.ts (roadmap-ish order)
+  doc?: string;                         // self-documenting Markdown shown in the Selected-model panel when
+                                        //   selected — what it does + a hyperlinked citation, e.g.
+                                        //   `[Yang (1994)](https://…)`.  Supports [text](url) / *em* / **strong**.
   parameters?: ParameterDescriptor[];   // sampled scalars, with STATISTICAL types (trace/priors panel)
   outputs?: OutputType[];               // inference ARTIFACTS, with FORMAT types (viz + export)
+  outputDocs?: Partial<Record<OutputType, string>>;  // what EACH output MEANS for THIS model, shown in
+                                        //   the Selected-model panel (e.g. RASER per-site `node-label` =
+                                        //   "the branches on which a site's rate shifts").  Falls back to
+                                        //   the generic OUTPUT_TYPE_TABLE description when omitted.
   operators?: { name: string; defaultWeight: number }[];
   requiresLeafAnnotations?: string[];   // e.g. ['phylogeography.deme']
 }

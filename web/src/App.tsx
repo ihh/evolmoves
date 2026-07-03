@@ -65,7 +65,8 @@ export function App() {
 
     const groups = useMemo(() => {
         if (!registry) return null;
-        const p = registry.plugins;
+        const byPriority = (a: PluginDescriptor, b: PluginDescriptor) => (b.priority ?? 0) - (a.priority ?? 0);
+        const p = [...registry.plugins].sort(byPriority);   // most important first, within each panel
         return {
             treePriors: p.filter((x) => x.exclusiveGroup === 'tree-prior'),
             substFactors: p.filter((x) => x.exclusiveGroup === 'substitution-factor'),
@@ -106,7 +107,12 @@ export function App() {
     if (error) return <div className="app error-page">⚠ {error}</div>;
     if (!registry || !groups) return <div className="app loading">Loading registry…</div>;
 
-    const activeDescriptors = registry.plugins.filter((x) => activePlugins.includes(x.name));
+    const activeDescriptors = registry.plugins
+        .filter((x) => activePlugins.includes(x.name))
+        .sort((a, b) => (b.priority ?? 0) - (a.priority ?? 0));
+    // The base (default) models still apply unless a plugin claims their factor.
+    const substClaimed = activeDescriptors.some((d) => (d as { ownsSubstitution?: boolean }).ownsSubstitution);
+    const indelClaimed = activeDescriptors.some((d) => (d as { ownsIndel?: boolean }).ownsIndel);
 
     const download = () => {
         if (!built?.manifest) return;
@@ -220,20 +226,39 @@ export function App() {
 
                 <div className="output">
                     <Panel title="Selected model">
-                        {activeDescriptors.length === 0 ? (
-                            <p className="muted">Base TKF92 chain (no plugins selected).</p>
-                        ) : (
                             <ul className="active-list">
+                                {!substClaimed && (
+                                    <li className="active-item base-model">
+                                        <div className="ai-name">{registry.baseModels.substitution.label}</div>
+                                        <div className="ai-doc"><Markdown text={registry.baseModels.substitution.doc} /></div>
+                                    </li>
+                                )}
+                                {!indelClaimed && (
+                                    <li className="active-item base-model">
+                                        <div className="ai-name">{registry.baseModels.indel.label}</div>
+                                        <div className="ai-doc"><Markdown text={registry.baseModels.indel.doc} /></div>
+                                    </li>
+                                )}
                                 {activeDescriptors.map((d) => (
-                                    <li key={d.name}>
-                                        <strong>{d.displayName}</strong>
+                                    <li key={d.name} className="active-item">
+                                        <div className="ai-name">{d.displayName}</div>
+                                        {d.doc && <div className="ai-doc"><Markdown text={d.doc} /></div>}
                                         {d.outputs && d.outputs.length > 0 && (
-                                            <span className="outputs"> → {d.outputs.join(', ')}</span>
+                                            <ul className="ai-outputs">
+                                                {d.outputs.map((o) => {
+                                                    const meaning = d.outputDocs?.[o] ?? registry.outputTypeTable[o]?.description;
+                                                    return (
+                                                        <li key={o}>
+                                                            <span className="ai-otype">{o}</span>
+                                                            {meaning && <> — {meaning}</>}
+                                                        </li>
+                                                    );
+                                                })}
+                                            </ul>
                                         )}
                                     </li>
                                 ))}
                             </ul>
-                        )}
                     </Panel>
 
                     <Panel title="manifest.json">
@@ -265,6 +290,29 @@ export function App() {
             )}
         </div>
     );
+}
+
+/** Minimal, safe inline Markdown → React: `[text](url)` links (new-tab), `**strong**`, `*em*`.
+ *  Content is authored in the registry (trusted), so no HTML injection — we build React nodes. */
+function Markdown({ text }: { text: string }): ReactNode {
+    const nodes: ReactNode[] = [];
+    const re = /\[([^\]]+)\]\((https?:\/\/[^)]+)\)|\*\*([^*]+)\*\*|\*([^*]+)\*/g;
+    let last = 0;
+    let m: RegExpExecArray | null;
+    let k = 0;
+    while ((m = re.exec(text)) !== null) {
+        if (m.index > last) nodes.push(text.slice(last, m.index));
+        if (m[1] && m[2]) {
+            nodes.push(<a key={k++} href={m[2]} target="_blank" rel="noopener noreferrer">{m[1]}</a>);
+        } else if (m[3]) {
+            nodes.push(<strong key={k++}>{m[3]}</strong>);
+        } else if (m[4]) {
+            nodes.push(<em key={k++}>{m[4]}</em>);
+        }
+        last = m.index + m[0].length;
+    }
+    if (last < text.length) nodes.push(text.slice(last));
+    return <>{nodes}</>;
 }
 
 function Panel({ title, children }: { title: string; children: ReactNode }) {
@@ -304,38 +352,48 @@ function RadioGroup({ name, options, value, noneLabel, onChange }: {
     );
 }
 
+/** The option controls to render for a selected plugin: its VALUE flagKey first (e.g.
+ *  `--branch-site-omega <taxa>` carries the plugin's required input, so it MUST be offered — without
+ *  it the manifest can't be built), then its bound `optionKeys` (deduped). */
+function pluginOptionSpecs(d: PluginDescriptor): OptionSpec[] {
+    const keys: string[] = [];
+    const flagSpec = SPEC_BY_KEY.get(d.flagKey);
+    if (flagSpec && flagSpec.kind !== 'boolean') keys.push(d.flagKey);
+    for (const k of d.optionKeys ?? []) if (!keys.includes(k)) keys.push(k);
+    return keys.map((k) => SPEC_BY_KEY.get(k)).filter((s): s is OptionSpec => !!s);
+}
+
 /** Render the option sub-form for whichever radio option (if any) is currently active. */
 function SubOptions({ descriptors, activeName, optValues, setOpt }: {
     descriptors: PluginDescriptor[]; activeName: string; optValues: OptValues; setOpt: (k: string, v: string | boolean | undefined) => void;
 }) {
     const d = descriptors.find((x) => x.name === activeName);
-    if (!d || !d.optionKeys || d.optionKeys.length === 0) return null;
-    return <PluginOptions descriptor={d} optValues={optValues} setOpt={setOpt} />;
+    const specs = d ? pluginOptionSpecs(d) : [];
+    return specs.length ? <PluginOptions specs={specs} optValues={optValues} setOpt={setOpt} /> : null;
 }
 
 function CheckboxPlugin({ descriptor, checked, onToggle, optValues, setOpt }: {
     descriptor: PluginDescriptor; checked: boolean; onToggle: (on: boolean) => void;
     optValues: OptValues; setOpt: (k: string, v: string | boolean | undefined) => void;
 }) {
+    const specs = pluginOptionSpecs(descriptor);
     return (
         <div className="checkbox-plugin">
             <label className="checkbox" title={descriptor.description}>
                 <input type="checkbox" checked={checked} onChange={(e) => onToggle(e.target.checked)} />
                 <span>{descriptor.displayName}</span>
             </label>
-            {checked && descriptor.optionKeys && descriptor.optionKeys.length > 0 && (
-                <PluginOptions descriptor={descriptor} optValues={optValues} setOpt={setOpt} />
+            {checked && specs.length > 0 && (
+                <PluginOptions specs={specs} optValues={optValues} setOpt={setOpt} />
             )}
         </div>
     );
 }
 
-/** The bound sub-options for a plugin (its `optionKeys` → OptionField controls). */
-function PluginOptions({ descriptor, optValues, setOpt }: {
-    descriptor: PluginDescriptor; optValues: OptValues; setOpt: (k: string, v: string | boolean | undefined) => void;
+/** The bound sub-option controls for a plugin. */
+function PluginOptions({ specs, optValues, setOpt }: {
+    specs: OptionSpec[]; optValues: OptValues; setOpt: (k: string, v: string | boolean | undefined) => void;
 }) {
-    const specs = (descriptor.optionKeys ?? []).map((k) => SPEC_BY_KEY.get(k)).filter((s): s is OptionSpec => !!s);
-    if (specs.length === 0) return null;
     return (
         <div className="sub-options">
             {specs.map((s) => (

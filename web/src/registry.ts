@@ -6,11 +6,15 @@ import type { PluginDescriptor, OutputType, OutputTypeRow } from '../../ts/plugi
 
 export type { PluginDescriptor };
 
+export interface BaseModelDoc { label: string; doc: string; }
+
 export interface RegistryFile {
     schemaVersion: number;
     evolmovesVersion: string;
     gitSha: string | null;
     outputTypeTable: Record<OutputType, OutputTypeRow>;
+    /** The default models documented for when no plugin claims that factor. */
+    baseModels: { substitution: BaseModelDoc; indel: BaseModelDoc };
     plugins: (PluginDescriptor & { version: string })[];
 }
 

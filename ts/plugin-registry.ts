@@ -114,8 +114,19 @@ export interface PluginDescriptor {
      *  config form (priors, per-plugin weights, grid sizes).  Binds the flat option registry to the
      *  panel without an `owningPlugin` tag on every `OPTION_SPECS` row (execution-plan §0C decision #6). */
     optionKeys?: string[];
+    /** Display priority (higher = more important = sorts nearer the top of its panel list).  Roughly
+     *  the roadmap ordering; set centrally in `plugin-registry-index.ts`.  Unset ⇒ 0 (bottom). */
+    priority?: number;
+    /** Self-documentation: a short Markdown blurb shown (small print) when the plugin is selected —
+     *  what it does + a hyperlinked citation, e.g. `[Yule (1925)](https://doi.org/…)`.  Supports
+     *  `[text](url)` links + `*em*` / `**strong**`. */
+    doc?: string;
     parameters?: ParameterDescriptor[];
     outputs?: OutputType[];
+    /** Per-plugin description of what EACH of its outputs MEANS for this specific model (e.g. RASER's
+     *  `node-label` = "the branches on which a site's rate shifts").  Shown in the Selected-model panel;
+     *  falls back to the generic {@link OUTPUT_TYPE_TABLE} description when a plugin omits an output. */
+    outputDocs?: Partial<Record<OutputType, string>>;
     operators?: { name: string; defaultWeight: number }[];
     requiresLeafAnnotations?: string[];
 }

@@ -21,7 +21,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { execSync } from 'child_process';
 import { fileURLToPath, pathToFileURL } from 'url';
-import { allPlugins, REGISTRY_SCHEMA_VERSION } from '../ts/plugin-registry-index';
+import { allPlugins, BASE_MODELS, REGISTRY_SCHEMA_VERSION } from '../ts/plugin-registry-index';
 import { OUTPUT_TYPE_TABLE, PluginDescriptor } from '../ts/plugin-registry';
 
 const scriptDir = path.dirname(fileURLToPath(import.meta.url));
@@ -36,6 +36,8 @@ export interface RegistryFile {
     gitSha: string | null;
     /** The closed OutputType → (format, renderer, meaning) table (each `outputs` key resolves here). */
     outputTypeTable: typeof OUTPUT_TYPE_TABLE;
+    /** The DEFAULT models (substitution / indel) documented for when no plugin claims that factor. */
+    baseModels: typeof BASE_MODELS;
     /** Every discoverable plugin, each with a resolved `version` (defaulting to 1.0.0). */
     plugins: (PluginDescriptor & { version: string })[];
 }
@@ -67,6 +69,7 @@ export function buildRegistry(evolmovesVersion: string, gitSha: string | null): 
         evolmovesVersion,
         gitSha,
         outputTypeTable: OUTPUT_TYPE_TABLE,
+        baseModels: BASE_MODELS,
         plugins,
     };
 }
