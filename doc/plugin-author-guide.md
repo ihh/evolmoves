@@ -355,7 +355,17 @@ interface PluginDescriptor {
   // --- EvolBrew UI + export (OPTIONAL; fill lazily per plugin) ---
   specType?: LogTargetTermSpecType;     // the term-codec tag it serialises to (descriptor↔codec bridge)
   version?: string;                     // per-plugin semver (defaults to '1.0.0' at emit time)
-  optionKeys?: string[];                // its OPTION_SPECS sub-options (priors, weights, grids) for the form
+  optionKeys?: string[];                // its OPTION_SPECS sub-options for the form.  Structural settings
+                                        //   (priors, grids) render in the config panel; `weight*` keys are
+                                        //   the sampling TOGGLES and render in the "Parameters" panel.
+  // --- structure vs sampling (a model with a fixed AND a "sample its params" variant) ---
+  sampledFlagKey?: string;              // on the FIXED descriptor: the opts key that switches it to sampled
+                                        //   mode (e.g. mixfrag → 'sampleMixfrag').  EvolBrew shows ONE model +
+                                        //   a "sample its parameters" toggle; the manifest emits this flag
+                                        //   when on, else the fixed `flagKey`.
+  sampledParamsLabel?: string;          // a short label for that toggle, e.g. "the fragtype mixture (…)"
+  variantOf?: string;                   // on the SAMPLED sibling: names the fixed model it folds into;
+                                        //   EvolBrew hides it from the model radios (it stays for the CLI).
   priority?: number;                    // display priority (higher = nearer the top of its panel list);
                                         //   set centrally in plugin-registry-index.ts (roadmap-ish order)
   doc?: string;                         // self-documenting Markdown shown in the Selected-model panel when

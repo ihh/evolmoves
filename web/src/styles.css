@@ -193,6 +193,19 @@ code {
     color: var(--success); font-weight: 500;
     background: var(--success-soft); padding: .05rem .45rem; border-radius: 980px; margin-right: .1rem;
 }
+/* An output greyed because nothing that determines it is being sampled. */
+.ai-outputs li.output-muted { opacity: .4; }
+.ai-outputs li.output-muted .ai-otype { color: var(--text-3); background: var(--border); }
+
+/* ---- Parameters panel (what to sample) ---- */
+.param-panel { display: flex; flex-direction: column; gap: .9rem; }
+.param-group { display: flex; flex-direction: column; gap: .35rem; }
+.param-group + .param-group { border-top: 1px solid var(--border); padding-top: .9rem; }
+.pg-name { font-weight: 600; font-size: .9rem; }
+.param-toggle { display: flex; align-items: baseline; gap: .5rem; font-size: .85rem; cursor: pointer; color: var(--text-2); }
+.param-toggle input { margin: 0; position: relative; top: 1px; }
+.param-toggle:hover { color: var(--text); }
+
 .muted { color: var(--text-2); } .small { font-size: .84rem; }
 
 /* ---- manifest preview ---- */

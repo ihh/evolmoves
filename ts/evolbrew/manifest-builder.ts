@@ -112,6 +112,15 @@ export function buildManifestOptions(config: BuilderConfig, plugins: PluginDescr
     // [file]`, "no argument ⇒ built-in defaults"), which is valid on its own (flag → `true`).
     for (const name of config.activePlugins) {
         const p = pluginByName(plugins, name);
+        // Structure/sampling collapse: a model with a fixed + a "sample its parameters" variant
+        // (MixFrag/MixDom) is ONE UI entry.  When its sample toggle is on, emit the SAMPLED flag
+        // (--sample-mixfrag) instead of the fixed one (--mixfrag); the two share an exclusive group,
+        // so only one is ever set.
+        if (p.sampledFlagKey && config.optionValues?.[p.sampledFlagKey]) {
+            raw[p.sampledFlagKey] = config.optionValues[p.sampledFlagKey] as string | boolean;
+            if (p.impliesTimeTree) raw.timeTree = true;
+            continue;   // do NOT also set the fixed flagKey
+        }
         const spec = specByKey.get(p.flagKey);
         const optionalArg = !!spec?.cliFlag && spec.cliFlag.includes('[');   // `[file]` vs `<taxa>`
         if (spec && spec.kind === 'boolean') {
