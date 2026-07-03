@@ -319,15 +319,13 @@ code {
    staggers a gust across the tree; the critter rides inside the limb group. */
 .evolmoves-logo { display: block; width: 100%; }
 .evolmoves-logo svg { display: block; width: 100%; height: auto; overflow: visible; }
-/* Two random limbs sway gently + continuously in the breeze; the rest are still. Desynced per-limb by
-   --em-amp / --em-bdur / --em-bdelay so they never move together. Starts mid-cycle (negative delay),
-   at rest (rotate 0) at the cycle ends so there is no jump. */
-.em-breeze { animation: em-breeze var(--em-bdur, 4200ms) ease-in-out var(--em-bdelay, 0ms) infinite; }
+/* Two random limbs give a single gentle sway that SETTLES to static in under a second (like the other
+   logos) — start at ±--em-amp, overshoot slightly the other way, settle to rest. Desynced per-limb by
+   the amplitude (incl. its sign) and a small --em-bdelay stagger. */
+.em-breeze { animation: em-breeze 850ms ease-out var(--em-bdelay, 0ms) both; }
 @keyframes em-breeze {
-    0%   { transform: rotate(0deg); }
-    25%  { transform: rotate(var(--em-amp, 4deg)); }
-    50%  { transform: rotate(0deg); }
-    75%  { transform: rotate(calc(-1 * var(--em-amp, 4deg))); }
+    0%   { transform: rotate(var(--em-amp, 4deg)); }
+    55%  { transform: rotate(calc(-0.35 * var(--em-amp, 4deg))); }
     100% { transform: rotate(0deg); }
 }
 /* The moon rises a touch on load, behind the branches. */

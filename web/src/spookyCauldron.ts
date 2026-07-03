@@ -605,18 +605,14 @@ export function makeSwayingTreeScene(options: SwayingTreeOptions = {}): string {
   for (let i = breezePool.length - 1; i > 0; i--) { const j = Math.floor(critterRng() * (i + 1)); [breezePool[i], breezePool[j]] = [breezePool[j], breezePool[i]]; }
   const breezeSet = new Set(breezePool.slice(0, 2));
 
-  const limbInfo = swayLimbs.map((root) => {
-    const dur = Math.round(3500 + critterRng() * 2000);          // 3.5–5.5 s
-    return {
-      root, ax: segs[root].x1, ay: segs[root].y1,
-      breeze: breezeSet.has(root),
-      amp: 3 + critterRng() * 3,                                 // 3–6°
-      dur,
-      phase: Math.round(critterRng() * dur),                     // random phase (a negative delay)
-    };
-  });
+  const limbInfo = swayLimbs.map((root) => ({
+    root, ax: segs[root].x1, ay: segs[root].y1,
+    breeze: breezeSet.has(root),
+    amp: (3 + critterRng() * 3) * (critterRng() < 0.5 ? -1 : 1),   // 3–6°, random direction
+    delay: Math.round(critterRng() * 140),                         // small stagger (keeps the whole thing < 1 s)
+  }));
   const swayAttrs = (li: typeof limbInfo[number]) => li.breeze
-    ? `class="em-branch em-breeze" style="--em-amp:${f(li.amp)}deg;--em-bdur:${li.dur}ms;--em-bdelay:-${li.phase}ms"`
+    ? `class="em-branch em-breeze" style="--em-amp:${f(li.amp)}deg;--em-bdelay:${li.delay}ms"`
     : `class="em-branch"`;
 
   const branchLayer = limbInfo.map((li) => {
@@ -639,12 +635,16 @@ export function makeSwayingTreeScene(options: SwayingTreeOptions = {}): string {
     if (!c || !sp) return "";
     // Nested so each CSS transform lives on its own element: the breeze wrapper rotates, em-critter
     // scales down on load; the inner SVG transforms position + base-scale the critter.
+    // A "sticker" black outline: the silhouette drawn once slightly larger in black behind the coloured
+    // copy, so a thin black border peeks out uniformly (reliable — no stroke/vector-effect dependency).
     return `<g transform="translate(${f(ax)},${f(ay)})">` +
       `<g ${swayAttrs(li)}>` +
       `<g transform="translate(${f(sp.x - ax)},${f(sp.y - ay)})">` +
       `<g class="em-critter" style="--em-delay:${ci * 90}ms">` +
-      `<g transform="scale(1.65)" fill="${c.color ?? ink}" color="${c.color ?? ink}">${c.svg}</g>` +
-      `</g></g></g></g>`;
+      `<g transform="scale(1.65)">` +
+      `<g transform="scale(1.06)" fill="#1d1d1f" color="#1d1d1f">${c.svg}</g>` +
+      `<g fill="${c.color ?? ink}" color="${c.color ?? ink}">${c.svg}</g>` +
+      `</g></g></g></g></g>`;
   }).join("");
 
   const sizeAttrs =
@@ -655,7 +655,7 @@ export function makeSwayingTreeScene(options: SwayingTreeOptions = {}): string {
     `<svg viewBox="${vb}" xmlns="http://www.w3.org/2000/svg"${sizeAttrs}>` +
     fade +
     (hasPaper ? `<rect x="${f(vbX)}" y="${f(vbY)}" width="${f(vbW)}" height="${f(vbH)}" fill="${paper}"/>` : "") +
-    (moonSvg ? `<g class="em-moon"${treeOpacity !== 1 ? ` opacity="${f(treeOpacity)}"` : ""}>${moonSvg}</g>` : "") +
+    (moonSvg ? `<g class="em-moon">${moonSvg}</g>` : "") +
     `<g mask="url(#em-fade-${uid})"${treeOpacity !== 1 ? ` opacity="${f(treeOpacity)}"` : ""}>` +
     `<g>${baseBranches}</g>` +
     (ground ? groundMarkup(groundColor) : "") +
