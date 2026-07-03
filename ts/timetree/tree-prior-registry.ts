@@ -24,7 +24,7 @@ export interface TreePriorDescriptor extends PluginDescriptor {
 }
 
 // Undefined-safe coercion: a missing opt falls through to the TERM's own default (so a
-// descriptor is buildable from partial opts — EvolPlans / tests — not just the CLI where
+// descriptor is buildable from partial opts — EvolBrew / tests — not just the CLI where
 // options-spec always supplies defaults).  With a real value the behaviour is parseFloat/parseInt.
 const num = (v: any): number | undefined => (v === undefined || v === null || v === '') ? undefined : parseFloat(v);
 const int = (v: any): number | undefined => (v === undefined || v === null || v === '') ? undefined : parseInt(v, 10);
@@ -33,8 +33,13 @@ export const treePriorRegistry: TreePriorDescriptor[] = [
     {
         name: 'yule-tree-prior', displayName: 'Yule (pure-birth)', category: 'tree-prior',
         description: 'Pure-birth diversification prior.', flagKey: 'yule', cliFlag: '--yule',
-        exclusiveGroup: 'tree-prior', impliesTimeTree: true, outputs: ['timed-tree'],
+        exclusiveGroup: 'tree-prior', impliesTimeTree: true, specType: 'yule', outputs: ['timed-tree'],
+        optionKeys: ['yuleLambdaPrior', 'yuleRootPrior', 'weightYuleLambda'],
         impliesTimeTreeMessage: '--yule implies --time-tree (Mode-2): the Yule prior scores node times.',
+        parameters: [
+            { name: 'yule.lambda', semanticType: 'rate', displayName: 'Birth rate λ', description: 'Pure-birth diversification (speciation) rate; conjugate-Gamma resampled.' },
+        ],
+        operators: [{ name: 'yule.lambdaGibbs', defaultWeight: 1 }],
         build: async (opts) => {
             const { yuleTerm } = await import('./yule');
             return yuleTerm({
@@ -48,8 +53,14 @@ export const treePriorRegistry: TreePriorDescriptor[] = [
         name: 'birth-death-tree-prior', displayName: 'Constant-rate birth-death', category: 'tree-prior',
         description: 'Death-augmented diversification prior (net diversification + turnover).',
         flagKey: 'birthDeath', cliFlag: '--birth-death', exclusiveGroup: 'tree-prior', impliesTimeTree: true,
-        outputs: ['timed-tree'],
+        specType: 'birthDeath', outputs: ['timed-tree'],
+        optionKeys: ['bdDiversificationPrior', 'bdSamplingFraction', 'bdRootPrior', 'weightBdDiversification', 'weightBdTurnover'],
         impliesTimeTreeMessage: '--birth-death implies --time-tree (Mode-2): the birth-death prior scores node times.',
+        parameters: [
+            { name: 'bd.diversification', semanticType: 'positive-real', displayName: 'Net diversification d=λ−μ', description: 'Net diversification rate (birth minus death).' },
+            { name: 'bd.turnover', semanticType: 'probability', displayName: 'Turnover ε=μ/λ', description: 'Extinction/speciation ratio ∈ [0,1).' },
+        ],
+        operators: [{ name: 'bd.diversificationSlide', defaultWeight: 1 }, { name: 'bd.turnoverSlide', defaultWeight: 1 }],
         build: async (opts) => {
             const { birthDeathTerm } = await import('./birth-death');
             return birthDeathTerm({
@@ -66,7 +77,14 @@ export const treePriorRegistry: TreePriorDescriptor[] = [
         description: 'Serially-sampled birth-death: sampling through time at rate ψ (fossils / dated genomes).',
         flagKey: 'fbd', cliFlag: '--fbd', exclusiveGroup: 'tree-prior', impliesTimeTree: true,
         outputs: ['timed-tree'],
+        optionKeys: ['fbdDiversificationPrior', 'fbdSerialRatePrior', 'fbdSamplingFraction', 'fbdRootPrior', 'weightFbdDiversification', 'weightFbdTurnover', 'weightFbdSerialRate'],
         impliesTimeTreeMessage: '--fbd implies --time-tree (Mode-2): the fossilised birth-death prior scores node times (serial tip ages via --dates).',
+        parameters: [
+            { name: 'bd.diversification', semanticType: 'positive-real', displayName: 'Net diversification d=λ−μ', description: 'Net diversification rate (birth minus death).' },
+            { name: 'bd.turnover', semanticType: 'probability', displayName: 'Turnover ε=μ/λ', description: 'Extinction/speciation ratio ∈ [0,1).' },
+            { name: 'fbd.serialRate', semanticType: 'rate', displayName: 'Serial sampling rate ψ', description: 'Through-time (fossil / serial genome) sampling rate.' },
+        ],
+        operators: [{ name: 'bd.diversificationSlide', defaultWeight: 1 }, { name: 'bd.turnoverSlide', defaultWeight: 1 }, { name: 'fbd.serialRateSlide', defaultWeight: 1 }],
         build: async (opts) => {
             const { fbdTerm } = await import('./fbd');
             return fbdTerm({
@@ -85,7 +103,14 @@ export const treePriorRegistry: TreePriorDescriptor[] = [
         description: 'Piecewise-constant birth-death: the genomic-epidemiology R_e(t) estimator.',
         flagKey: 'bdsky', cliFlag: '--bdsky', exclusiveGroup: 'tree-prior', impliesTimeTree: true,
         outputs: ['timed-tree', 'trajectory'],
+        optionKeys: ['bdskyIntervals', 'bdskyChangeTimes', 'bdskyRho', 'bdskyReSd', 'bdskyDeltaPrior', 'bdskyRootPrior', 'weightBdskyRe', 'weightBdskyDelta', 'weightBdskySamplingProportion'],
         impliesTimeTreeMessage: '--bdsky implies --time-tree (Mode-2): the birth-death skyline scores node times (serial tip ages via --dates).',
+        parameters: [
+            { name: 'bdsky.Re', semanticType: 'positive-real', displayName: 'Effective reproduction number R_e(t)', description: 'Per-interval effective reproduction number (skyline vector).' },
+            { name: 'bdsky.delta', semanticType: 'rate', displayName: 'Becoming-uninfectious rate δ', description: 'Shared becoming-uninfectious rate δ=μ+ψ.' },
+            { name: 'bdsky.s', semanticType: 'probability', displayName: 'Sampling proportion s', description: 'Shared sampling proportion s=ψ/δ ∈ [0,1].' },
+        ],
+        operators: [{ name: 'bdsky.ReSlide', defaultWeight: 1 }, { name: 'bdsky.deltaSlide', defaultWeight: 1 }, { name: 'bdsky.sSlide', defaultWeight: 1 }],
         build: async (opts) => {
             const { bdskyTerm } = await import('./bdsky');
             return bdskyTerm({
@@ -106,7 +131,15 @@ export const treePriorRegistry: TreePriorDescriptor[] = [
         description: 'Mechanistic SIR-driven birth-death: R_0, population size, prevalence trajectory.',
         flagKey: 'bdsir', cliFlag: '--bdsir', exclusiveGroup: 'tree-prior', impliesTimeTree: true,
         outputs: ['timed-tree', 'trajectory'],
+        optionKeys: ['bdsirIntervals', 'bdsirPopulation', 'bdsirSampleN', 'bdsirR0Mean', 'bdsirR0Sd', 'bdsirDeltaPrior', 'bdsirRho', 'bdsirRootPrior', 'weightBdsirR0', 'weightBdsirDelta', 'weightBdsirSamplingProportion', 'weightBdsirN'],
         impliesTimeTreeMessage: '--bdsir implies --time-tree (Mode-2): the birth-death-SIR prior scores node times (serial tip ages via --dates).',
+        parameters: [
+            { name: 'bdsir.R0', semanticType: 'positive-real', displayName: 'Basic reproduction number R_0', description: 'SIR basic reproduction number.' },
+            { name: 'bdsir.delta', semanticType: 'rate', displayName: 'Becoming-uninfectious rate δ', description: 'Becoming-uninfectious rate δ.' },
+            { name: 'bdsir.s', semanticType: 'probability', displayName: 'Sampling proportion s', description: 'Sampling proportion s=ψ/δ ∈ [0,1].' },
+            { name: 'bdsir.N', semanticType: 'positive-real', displayName: 'Population size N', description: 'Total (S+I) population size — fixed unless --bdsir-sample-n.' },
+        ],
+        operators: [{ name: 'bdsir.R0Slide', defaultWeight: 1 }, { name: 'bdsir.deltaSlide', defaultWeight: 1 }, { name: 'bdsir.sSlide', defaultWeight: 1 }, { name: 'bdsir.NSlide', defaultWeight: 1 }],
         build: async (opts) => {
             const { bdsirTerm } = await import('./bdsir');
             return bdsirTerm({
@@ -130,7 +163,15 @@ export const treePriorRegistry: TreePriorDescriptor[] = [
         description: 'Mechanistic SIR-driven coalescent (Volz): R_0, recovery rate γ, prevalence trajectory; the coalescent analog of BDSIR.',
         flagKey: 'phydyn', cliFlag: '--phydyn', exclusiveGroup: 'tree-prior', impliesTimeTree: true,
         outputs: ['timed-tree', 'trajectory'],
+        optionKeys: ['phydynPopulation', 'phydynSampleN', 'phydynR0Mean', 'phydynR0Sd', 'phydynGammaPrior', 'phydynOriginPrior', 'phydynSubsteps', 'weightPhydynR0', 'weightPhydynGamma', 'weightPhydynOrigin', 'weightPhydynN'],
         impliesTimeTreeMessage: '--phydyn implies --time-tree (Mode-2): the PhyDyn SIR coalescent scores node times (serial tip ages via --dates).',
+        parameters: [
+            { name: 'phydyn.R0', semanticType: 'positive-real', displayName: 'Basic reproduction number R_0', description: 'SIR basic reproduction number.' },
+            { name: 'phydyn.gamma', semanticType: 'rate', displayName: 'Recovery rate γ', description: 'Pure recovery rate γ (no sampling removal in the coalescent).' },
+            { name: 'phydyn.origin', semanticType: 'positive-real', displayName: 'Origin height above root', description: 'Epidemic origin, sampled strictly above the root.' },
+            { name: 'phydyn.N', semanticType: 'positive-real', displayName: 'Population size N', description: 'Total (S+I) population size — fixed unless --phydyn-sample-n.' },
+        ],
+        operators: [{ name: 'phydyn.R0Slide', defaultWeight: 1 }, { name: 'phydyn.gammaSlide', defaultWeight: 1 }, { name: 'phydyn.originSlide', defaultWeight: 1 }, { name: 'phydyn.NSlide', defaultWeight: 1 }],
         build: async (opts) => {
             const { phydynTerm } = await import('./phydyn');
             return phydynTerm({
@@ -153,7 +194,13 @@ export const treePriorRegistry: TreePriorDescriptor[] = [
         description: 'Parametric coalescent with an exponentially growing/declining population Ne(t)=Ne0·e^{−g·t}.',
         flagKey: 'growthCoalescentExp', cliFlag: '--growth-coalescent-exp', exclusiveGroup: 'tree-prior', impliesTimeTree: true,
         outputs: ['timed-tree', 'trajectory'],
+        optionKeys: ['growthExpNePrior', 'growthExpRateSd', 'weightGrowthExpNe', 'weightGrowthExpRate'],
         impliesTimeTreeMessage: '--growth-coalescent-exp implies --time-tree (Mode-2): the growth coalescent scores node times (serial tip ages via --dates).',
+        parameters: [
+            { name: 'growth.Ne0', semanticType: 'positive-real', displayName: 'Present effective size Ne0', description: 'Effective population size at the present; conjugate-Gibbs resampled.' },
+            { name: 'growth.growthRate', semanticType: 'real', displayName: 'Growth rate g', description: 'Signed exponential growth rate (g>0 growing, g<0 declining).' },
+        ],
+        operators: [{ name: 'growth.Ne0Gibbs', defaultWeight: 1 }, { name: 'growth.growthRateSlide', defaultWeight: 1 }],
         build: async (opts) => {
             const { growthCoalescentExpTerm } = await import('./growth-coalescent');
             return growthCoalescentExpTerm({
@@ -169,7 +216,14 @@ export const treePriorRegistry: TreePriorDescriptor[] = [
         description: 'Parametric coalescent with a logistic population Ne(t) (present size N0, carrying capacity K, growth rate g).',
         flagKey: 'growthCoalescentLogistic', cliFlag: '--growth-coalescent-logistic', exclusiveGroup: 'tree-prior', impliesTimeTree: true,
         outputs: ['timed-tree', 'trajectory'],
+        optionKeys: ['growthLogisticN0Prior', 'growthLogisticKPrior', 'growthLogisticRateSd', 'weightGrowthLogisticN0', 'weightGrowthLogisticK', 'weightGrowthLogisticRate'],
         impliesTimeTreeMessage: '--growth-coalescent-logistic implies --time-tree (Mode-2): the logistic-growth coalescent scores node times (serial tip ages via --dates).',
+        parameters: [
+            { name: 'growth.N0', semanticType: 'positive-real', displayName: 'Present size N0', description: 'Effective population size at the present.' },
+            { name: 'growth.K', semanticType: 'positive-real', displayName: 'Carrying capacity K', description: 'Logistic carrying capacity.' },
+            { name: 'growth.growthRate', semanticType: 'real', displayName: 'Growth rate g', description: 'Signed logistic growth rate.' },
+        ],
+        operators: [{ name: 'growth.N0Slide', defaultWeight: 1 }, { name: 'growth.KSlide', defaultWeight: 1 }, { name: 'growth.growthRateSlide', defaultWeight: 1 }],
         build: async (opts) => {
             const { growthCoalescentLogisticTerm } = await import('./growth-coalescent');
             return growthCoalescentLogisticTerm({
@@ -188,7 +242,15 @@ export const treePriorRegistry: TreePriorDescriptor[] = [
         flagKey: 'bdmm', cliFlag: '--bdmm', exclusiveGroup: 'tree-prior', impliesTimeTree: true,
         outputs: ['timed-tree', 'trajectory', 'node-label', 'scalar-posterior'],
         requiresLeafAnnotations: ['phylogeography.deme'],
+        optionKeys: ['bdmmDemeData', 'bdmmRho', 'bdmmReSd', 'bdmmDeltaPrior', 'bdmmMigPrior', 'bdmmRootPrior', 'weightBdmmRe', 'weightBdmmDelta', 'weightBdmmSamplingProportion', 'weightBdmmMigration'],
         impliesTimeTreeMessage: '--bdmm implies --time-tree (Mode-2): the multi-type birth-death scores node times (serial tip ages via --dates; per-leaf types via --bdmm-deme-data).',
+        parameters: [
+            { name: 'bdmm.Re', semanticType: 'positive-real', displayName: 'Per-type R_e', description: 'Per-type effective reproduction number (length-K vector).' },
+            { name: 'bdmm.delta', semanticType: 'rate', displayName: 'Becoming-uninfectious rate δ', description: 'Shared becoming-uninfectious rate.' },
+            { name: 'bdmm.s', semanticType: 'probability', displayName: 'Sampling proportion s', description: 'Shared sampling proportion ∈ [0,1].' },
+            { name: 'bdmm.migration', semanticType: 'rate', displayName: 'Between-type migration', description: 'Forward between-type migration rates (K(K−1) off-diagonal).' },
+        ],
+        operators: [{ name: 'bdmm.ReSlide', defaultWeight: 1 }, { name: 'bdmm.deltaSlide', defaultWeight: 1 }, { name: 'bdmm.sSlide', defaultWeight: 1 }, { name: 'bdmm.migSlide', defaultWeight: 1 }],
         build: async (opts, ctx) => {
             const { bdmmTerm } = await import('./bdmm');
             const types = ctx.bdmmTypes ?? [];
@@ -213,7 +275,13 @@ export const treePriorRegistry: TreePriorDescriptor[] = [
         description: 'Structured (multi-deme) coalescent with migration.', flagKey: 'masco', cliFlag: '--masco',
         exclusiveGroup: 'tree-prior', impliesTimeTree: true, outputs: ['timed-tree', 'node-label'],
         requiresLeafAnnotations: ['phylogeography.deme'],
+        optionKeys: ['mascoDemeData', 'mascoNe', 'mascoMigration', 'mascoNePrior', 'mascoMigPrior', 'weightMascoNe', 'weightMascoMigration'],
         impliesTimeTreeMessage: '--masco implies --time-tree (Mode-2): the structured coalescent needs node times.',
+        parameters: [
+            { name: 'mascot.Ne', semanticType: 'positive-real', displayName: 'Per-deme effective size Ne', description: 'Per-deme effective population size (length-K vector).' },
+            { name: 'mascot.migration', semanticType: 'rate', displayName: 'Between-deme migration', description: 'Backward between-deme migration rates (K(K−1) off-diagonal).' },
+        ],
+        operators: [{ name: 'mascot.NeSlide', defaultWeight: 1 }, { name: 'mascot.migSlide', defaultWeight: 1 }],
         build: async (opts, ctx) => {
             const { mascotTerm } = await import('../phylogeo/mascot');
             const demes = ctx.mascoDemes ?? [];

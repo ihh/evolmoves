@@ -1,5 +1,5 @@
 /**
- * EvolPlans 0D — the SINGLE correctness gate for the neural-proposal groundwork.
+ * EvolBrew 0D — the SINGLE correctness gate for the neural-proposal groundwork.
  *
  * `extractCandidateFeatures` must be a deterministic function of the CANONICAL history,
  * invariant under (a) child-order permutation at every internal node and (b) a consistent

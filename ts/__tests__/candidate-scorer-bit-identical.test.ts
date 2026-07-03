@@ -1,5 +1,5 @@
 /**
- * EvolPlans 0D — candidateScorer bit-identicality + fwd/rev symmetry gate.
+ * EvolBrew 0D — candidateScorer bit-identicality + fwd/rev symmetry gate.
  *
  * The `attachmentPolicy.candidateScorer` residual `f_θ` (`\secref{pluggableattach}`) is
  * added INSIDE the single `scoreAll` enumeration the likelihood-weighted attachment policy

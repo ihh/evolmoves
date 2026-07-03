@@ -1,0 +1,27 @@
+{
+  "name": "evolbrew-web",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "EvolBrew — the EvolMoves.org config builder (BEAUti-faithful static v1). Renders panels from registry.json and emits a manifest.json runnable via `evolmoves launch`.",
+  "scripts": {
+    "gen-registry": "cd .. && npx tsx scripts/emit-registry.ts web/public/registry.json",
+    "sync-phylopic": "node scripts/sync-phylopic.mjs",
+    "predev": "npm run gen-registry",
+    "dev": "vite",
+    "prebuild": "npm run gen-registry",
+    "build": "vite build",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1"
+  },
+  "devDependencies": {
+    "@types/react": "^18.3.12",
+    "@types/react-dom": "^18.3.1",
+    "@vitejs/plugin-react": "^4.3.4",
+    "typescript": "^5.6.3",
+    "vite": "^5.4.11"
+  }
+}
