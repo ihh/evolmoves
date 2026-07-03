@@ -609,7 +609,7 @@ export function makeSwayingTreeScene(options: SwayingTreeOptions = {}): string {
     root, ax: segs[root].x1, ay: segs[root].y1,
     breeze: breezeSet.has(root),
     amp: (3 + critterRng() * 3) * (critterRng() < 0.5 ? -1 : 1),   // 3–6°, random direction
-    delay: Math.round(critterRng() * 140),                         // small stagger (keeps the whole thing < 1 s)
+    delay: Math.round(critterRng() * 300),                         // stagger so the two limbs read out of sync
   }));
   const swayAttrs = (li: typeof limbInfo[number]) => li.breeze
     ? `class="em-branch em-breeze" style="--em-amp:${f(li.amp)}deg;--em-bdelay:${li.delay}ms"`
