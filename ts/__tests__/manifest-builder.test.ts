@@ -85,6 +85,25 @@ describe('manifest-builder — pure logic', () => {
         expect(withFile.sampleMixfrag).toBe('/init.json');
     });
 
+    it('the fixed/sampled collapse: MixFrag emits --mixfrag, or --sample-mixfrag when its toggle is on', () => {
+        // Fixed model, sample toggle OFF → the fixed flag.
+        const fixed = buildManifestOptions({
+            activePlugins: ['mixfrag'],
+            inputPath: '/in.stk', modelPath: '/m.json',
+        }, PLUGINS);
+        expect(fixed.mixfrag).toBe(true);
+        expect(fixed.sampleMixfrag).toBeUndefined();
+        // Same model, "sample its parameters" toggle ON (its sampledFlagKey) → the SAMPLED flag, and
+        // the fixed flag is NOT also set (they share an exclusive group).
+        const sampled = buildManifestOptions({
+            activePlugins: ['mixfrag'],
+            optionValues: { sampleMixfrag: true },
+            inputPath: '/in.stk', modelPath: '/m.json',
+        }, PLUGINS);
+        expect(sampled.sampleMixfrag).toBe(true);
+        expect(sampled.mixfrag).toBeUndefined();   // fixed flag not set (dropped)
+    });
+
     it('rejects two plugins in the same exclusive group', () => {
         expect(() => validateSelection(['yule-tree-prior', 'bdsky-tree-prior'], PLUGINS)).toThrow(/tree-prior/);
         expect(() => validateSelection(['gtr', 'cat'], PLUGINS)).toThrow(/substitution-factor/);
