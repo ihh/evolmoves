@@ -571,7 +571,7 @@ export function makeSwayingTreeScene(options: SwayingTreeOptions = {}): string {
     `<defs>` +
     `<linearGradient id="em-grad-${uid}" x1="0" y1="${f(fadeTop)}" x2="0" y2="${f(cutY)}" gradientUnits="userSpaceOnUse">` +
     `<stop offset="0" stop-color="#fff"/><stop offset="1" stop-color="#000"/></linearGradient>` +
-    `<mask id="em-fade-${uid}" maskUnits="userSpaceOnUse">` +
+    `<mask id="em-fade-${uid}" maskUnits="userSpaceOnUse" x="${f(mx)}" y="${f(mTop)}" width="${f(mw)}" height="${f(cutY - mTop)}">` +
     `<rect x="${f(mx)}" y="${f(mTop)}" width="${f(mw)}" height="${f(fadeTop - mTop)}" fill="#fff"/>` +
     `<rect x="${f(mx)}" y="${f(fadeTop)}" width="${f(mw)}" height="${f(fadeLen)}" fill="url(#em-grad-${uid})"/>` +
     `</mask></defs>`;
