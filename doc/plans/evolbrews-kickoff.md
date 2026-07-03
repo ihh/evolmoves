@@ -65,7 +65,7 @@ artifact and the registry is the single source of panel metadata:
 | Contract | Direction | Meaning |
 |---|---|---|
 | `registry.json` | kernel → UI | plugins + parameters + operators + `outputTypeTable`; drives every panel |
-| `manifest.json` | UI → kernel | the emitted run config; `evolmoves rerun <manifest>` runs it unchanged |
+| `manifest.json` | UI → kernel | the emitted run config; `evolmoves launch <manifest>` runs it unchanged |
 | `OutputType` enum | shared | `timed-tree`/`alignment`/`site-*`/`node-*`/`trajectory`/`coupling-matrix`/`scalar-posterior` — each maps to ONE renderer |
 | `onThinnedSample`/`onAsdsf` callbacks | kernel → UI (v2) | the live-progress channel (becomes `postMessage` from the Web Worker) |
 
@@ -95,7 +95,7 @@ The remaining real work is browser-runtime, not language interop:
   from the MSA/tree outputs.
 
 Recommendation: build the **v1 static config-builder first** (`registry.json` in → form →
-`manifest.json` out), validate the round-trip via `evolmoves rerun`, then take on the v2 in-browser
+`manifest.json` out), validate the round-trip via `evolmoves launch`, then take on the v2 in-browser
 runner + Web Worker.
 
 ## 6. First-tasks checklist
@@ -104,8 +104,8 @@ runner + Web Worker.
 - [x] 0C: `allPlugins()` + `scripts/emit-registry.ts` → `registry.json` (+ snapshot test). **SHIPPED** — see §6bis.
 - [x] Scaffold the React + TypeScript app (Vite) importing `registry.json`. **SHIPPED** — `web/` (see §6ter).
 - [x] v1: render the BEAUti-equivalent panels from descriptor metadata; emit `manifest.json`; validate
-      round-trip via `evolmoves rerun`. **SHIPPED** — the round-trip is a jest test (`manifest-builder.test.ts`)
-      that runs a builder-emitted manifest through `evolmoves rerun`; browser-smoke-verified live.
+      round-trip via `evolmoves launch`. **SHIPPED** — the round-trip is a jest test (`manifest-builder.test.ts`)
+      that runs a builder-emitted manifest through `evolmoves launch`; browser-smoke-verified live.
 - [x] Descriptor-completion backlog (parallelizable) to fill the Priors/Operators/Results panels — **DONE**
       for all 36 plugins (parameters + operators + outputs + specType). Remaining named deferral: a full
       per-operator default-weight audit for the advanced covariation plugins (dynfield's 13 ops — the
@@ -137,7 +137,7 @@ The load-bearing registry export is done and green (`ts/__tests__/registry.test.
 
 ## 6ter. v1 config-builder — what shipped (2026-07-02, on branch `evolbrews`)
 
-The §4 contract realised: `registry.json` in → `manifest.json` out, runnable via `evolmoves rerun`.
+The §4 contract realised: `registry.json` in → `manifest.json` out, runnable via `evolmoves launch`.
 
 - **`ts/evolbrews/manifest-builder.ts`** — the browser-safe, kernel-DECOUPLED core: maps plugin
   selections + option values → a `RunManifest` byte-compatible with `mcmc --manifest`. Takes the plugin
@@ -145,7 +145,7 @@ The §4 contract realised: `registry.json` in → `manifest.json` out, runnable 
   `options-spec` (reuses `parseOptions` ⇒ the form coerces exactly as the CLI). Handles boolean-flag vs
   VALUE-flag plugins (`--gamma <K>` needs a value) and exclusive-group validation.
 - **`ts/__tests__/manifest-builder.test.ts`** — 7 tests incl. the load-bearing acceptance test: a
-  builder-emitted manifest runs unchanged through `evolmoves rerun` and produces a coherent chain.
+  builder-emitted manifest runs unchanged through `evolmoves launch` and produces a coherent chain.
 - **`web/`** — Vite + React + TS SPA. Fetches `registry.json`; renders tree-prior/factor RADIOS +
   compositional CHECKBOXES + per-plugin option sub-forms (from `optionKeys` → `OPTION_SPECS`); live
   `manifest.json` preview + download. `npm run gen-registry` projects the kernel registries into
