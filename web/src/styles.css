@@ -55,23 +55,21 @@ header h1 {
 
 /* Logo: organisms falling into the potion.  Flush to the app's right edge, spanning the whole
    header height; the pot occupies the bottom half, the three silhouettes tumble in above it. */
-.logo { position: relative; flex: 0 0 auto; width: 116px; align-self: stretch; }
+.logo { position: relative; flex: 0 0 auto; width: 158px; align-self: stretch; overflow: hidden; }
+/* The potion sits at the BASE, WIDE and centred under all three critters — only its top ~third
+   (the rim + bubbles) peeks up; the belly is clipped by the logo box's overflow. */
 .logo .pot {
-    position: absolute; bottom: 0; right: 8px;
-    height: 50%; width: auto;
+    position: absolute; left: 50%; transform: translateX(-50%);
+    width: 150px; height: auto;
+    bottom: -82px;   /* show a bit over the top ~40% of the pot; the belly is clipped below */
 }
 .logo .critters { position: absolute; inset: 0; }
-.logo .critter {
-    position: absolute;
-    width: auto;
-    opacity: .85;
-    /* Static tilt (no motion) — the rotation alone reads as "falling" into the pot. */
-    transform: rotate(var(--r, 0deg));
-}
-/* Three staggered drop points arcing into the pot mouth (bottom-right), different sizes + tilts. */
-.logo .critter-0 { height: 26%; right: 46px; top: 4%;  --r: -18deg; }
-.logo .critter-1 { height: 30%; right: 20px; top: 12%; --r: 14deg;  }
-.logo .critter-2 { height: 24%; right: 40px; top: 26%; --r: 30deg;  }
+.logo .critter { position: absolute; width: auto; opacity: .85; }
+/* Fleur-de-lis: three well-separated tips fanning up + outward from the pot at the base.
+   Static tilt (no motion); side tips splay away from centre, the middle tip stands taller. */
+.logo .critter-0 { height: 20%; left: 9%;  top: 16%; transform: rotate(54deg); }                     /* left tip — diving in */
+.logo .critter-1 { height: 23%; left: 50%; top: 1%;  transform: translateX(-50%) rotate(-3deg); }    /* centre tip */
+.logo .critter-2 { height: 20%; right: 9%; top: 16%; transform: rotate(-54deg); }                    /* right tip — diving in */
 header .sub { margin: 0; color: var(--text-2); font-size: 1.02rem; }
 header .meta { display: block; font-size: .8rem; margin-top: .5rem; color: var(--text-3); }
 
