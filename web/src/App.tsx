@@ -121,11 +121,15 @@ export function App() {
     const [outputPath, setOutputPath] = useState('');
 
     // Alphabet + built-in model, used when no model file is given (emits --alphabet / --subst-model).
-    const [alphabet, setAlphabet] = useState('dna');       // preset | 'custom'
+    const [alphabet, setAlphabet] = useState('auto');      // 'auto' (detect from data) | preset | 'custom'
     const [customAlphabet, setCustomAlphabet] = useState('');
     const [substModel, setSubstModel] = useState('');      // '' = auto-pick by alphabet
     const usingModelFile = modelPath.trim().length > 0;
+    const autoDetect = !usingModelFile && alphabet === 'auto';
     const alphabetSpec = alphabet === 'custom' ? customAlphabet.trim() : alphabet;
+    // The proposal substitution-model chooser only applies when an explicit alphabet is set (not
+    // auto-detect, not a model file) — the alphabet's kind decides which models are offered.
+    const showProposalModel = !usingModelFile && !autoDetect;
     // The kind of the chosen alphabet (presets ARE their kind names; a custom set is parsed), used to
     // offer only the substitution models that serve it.
     const alphaKind: AlphabetKind = useMemo(() => {
@@ -183,8 +187,8 @@ export function App() {
                 optionValues: optValues,
                 inputPath: inputPath || 'INPUT.stk',
                 modelPath: usingModelFile ? modelPath : undefined,
-                alphabet: usingModelFile ? undefined : (alphabetSpec || undefined),
-                substModel: !usingModelFile && substModel ? substModel : undefined,
+                alphabet: (usingModelFile || autoDetect) ? undefined : (alphabetSpec || undefined),
+                substModel: showProposalModel && substModel ? substModel : undefined,
                 outputPath: outputPath || undefined,
                 evolmovesVersion: registry.evolmovesVersion,
                 gitSha: registry.gitSha,
@@ -307,6 +311,7 @@ export function App() {
                             <label className="ap-field">
                                 <span className="ap-label">Alphabet</span>
                                 <select value={alphabet} disabled={usingModelFile} onChange={(e) => setAlphabet(e.target.value)}>
+                                    <option value="auto">Auto-detect (from the alignment)</option>
                                     <option value="dna">DNA (ACGT)</option>
                                     <option value="rna">RNA (ACGU)</option>
                                     <option value="protein">Protein (20 aa)</option>
@@ -314,22 +319,18 @@ export function App() {
                                     <option value="custom">Custom…</option>
                                 </select>
                             </label>
-                            {alphabet === 'custom' && (
+                            {alphabet === 'custom' && !usingModelFile && (
                                 <label className="ap-field">
                                     <span className="ap-label">Custom alphabet</span>
                                     <input type="text" value={customAlphabet} disabled={usingModelFile} onChange={(e) => setCustomAlphabet(e.target.value)}
                                         placeholder="e.g. ACGT  —  or comma-separated tokens (AAA,AAC,…) for codons" />
                                 </label>
                             )}
-                            <label className="ap-field">
-                                <span className="ap-label">Substitution model</span>
-                                <select value={substModel} disabled={usingModelFile} onChange={(e) => setSubstModel(e.target.value)}>
-                                    {substModelOptions.map((m) => <option key={m.name} value={m.name}>{m.displayName}</option>)}
-                                </select>
-                            </label>
                             <p className="ap-hint">{usingModelFile
                                 ? 'Overridden by the model file.'
-                                : 'No model file needed — the alphabet + a built-in substitution model (a fixed proposal) + default indel rates are used.'}</p>
+                                : autoDetect
+                                    ? 'The alphabet is detected from the alignment; a built-in substitution model + default indel rates are used — no model file needed.'
+                                    : 'A built-in substitution model (chosen in Sampler — proposals) + default indel rates are used — no model file needed.'}</p>
                         </div>
                         <PathField label="Model JSON (optional — or load your own model file, which overrides the alphabet)" value={modelPath} onChange={setModelPath} placeholder="/path/to/model.json" />
                         <PathField label="Output (optional)" value={outputPath} onChange={setOutputPath} placeholder="/path/to/out.stk" />
@@ -392,6 +393,15 @@ export function App() {
                     })}
 
                     <Panel title="Sampler — proposals">
+                        {showProposalModel && (
+                            <label className="ap-field" style={{ marginBottom: '0.6rem' }}>
+                                <span className="ap-label">Substitution model (proposals)</span>
+                                <select value={substModel} onChange={(e) => setSubstModel(e.target.value)}>
+                                    {substModelOptions.map((m) => <option key={m.name} value={m.name}>{m.displayName}</option>)}
+                                </select>
+                                <span className="small muted">A fixed built-in model over your <strong>{alphabetSpec}</strong> alphabet, used for proposals (its parameters don't vary).</span>
+                            </label>
+                        )}
                         <p className="small">
                             Alignment moves propose from the <strong>base TKF92</strong> pair-HMM
                             (λ, μ, r from your <code>-m</code> model). This tunes <em>how the chain explores</em>,

@@ -183,7 +183,7 @@ export function buildManifestOptions(config: BuilderConfig, plugins: PluginDescr
  */
 export function buildRunManifest(config: BuilderConfig, plugins: PluginDescriptor[]): RunManifest {
     if (!config.inputPath) throw new Error('manifest-builder: inputPath (the alignment) is required');
-    if (!config.modelPath && !config.alphabet) throw new Error('manifest-builder: a modelPath (model JSON) or an alphabet is required');
+    // No modelPath and no alphabet is fine — the run auto-detects the alphabet from the alignment.
     const options = buildManifestOptions(config, plugins);
     const manifest: RunManifest = {
         manifestVersion: 1,
