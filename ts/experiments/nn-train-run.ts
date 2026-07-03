@@ -58,9 +58,12 @@ export function trainFromData(
     rows: ReturnType<typeof readTrajectory>,
     samples: History[],
     sampleIters: number[],
-    opts: { window?: number } & TrainOpts = {},
+    opts: { window?: number; rewardWeights?: [number, number, number] } & TrainOpts = {},
 ): HarnessResult {
-    const { reward } = computeWindowedMSD(samples, { window: opts.window ?? 8 });
+    // `rewardWeights` [topology, branch, alignment] reshapes what the reward credits.  Default equal;
+    // for the ATTACHMENT head (a topology move) use [1,0,0] so it is rewarded for topology displacement,
+    // not the alignment-dominated composite (findings 2026-07-03).
+    const { reward } = computeWindowedMSD(samples, { window: opts.window ?? 8, weights: opts.rewardWeights });
     const rowRewards = perMoveRewards(rows.map((r) => r.iter), reward, sampleIters);
     const examples = examplesFromRows(rows, rowRewards);
     const { w, rewardMean, objectiveTrace } = trainReinforce(examples, opts);

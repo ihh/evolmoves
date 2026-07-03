@@ -35,6 +35,7 @@ import { makeTrajectoryLogger } from '../nn-trajectory-logger';
 import { readTrajectory } from './nn-replay';
 import { trainFromData } from './nn-train-run';
 import { makeLinearResidualScorer } from '../nn-train';
+import { FEATURE_NAMES_V1 } from '../nn-features';
 import { windowedStructureESS, lugsailESS, topologyTraceESSGuarded, robinsonFouldsDistance } from '../diagnostics';
 import { computeWindowedMSD } from '../nn-reward';
 import { isEntryModule } from './entry-guard';
@@ -102,6 +103,12 @@ export interface NnMeasureOpts {
     nReplicates: number; trainIters: number; abIters: number; thinning: number; burnIn: number;
     window: number; nDisplace: number; seedBase: number; verdictThresholdPct: number;
     maxSeqLength?: number; lr?: number; epochs?: number; l2?: number; warmupIters?: number;
+    /** Reward axis weights [topology, branch, alignment] for training (default equal).  [1,0,0] rewards
+     *  the attachment head for TOPOLOGY displacement — the aligned reward for a topology move. */
+    rewardWeights?: [number, number, number];
+    /** Freeze the sSubst anchor (feature 0): the residual can only add structural nudges, never re-weight
+     *  or invert the fixed `β·sSubst` likelihood policy. */
+    freezeAnchor?: boolean;
     lambda?: number; mu?: number; r?: number; quiet?: boolean;
 }
 
@@ -177,7 +184,7 @@ export async function collectTrainingData(fx: Fixture, opts: {
 /** Phase 2 — train the linear residual offline (empty rows ⇒ zero residual ⇒ TRAINED == BASE). */
 export function trainResidual(
     data: { rows: ReturnType<typeof readTrajectory>; samples: History[]; sampleIters: number[] },
-    opts: { window: number; lr: number; epochs: number; l2: number },
+    opts: { window: number; lr: number; epochs: number; l2: number; rewardWeights?: [number, number, number]; freezeFeatureIndices?: number[] },
 ): { weights: number[]; rewardMean: number; objectiveTrace: number[] } {
     if (data.rows.length === 0) return { weights: [], rewardMean: 0, objectiveTrace: [] };
     const res = trainFromData(data.rows, data.samples, data.sampleIters, opts);
@@ -280,10 +287,16 @@ export async function runNnMeasure(opts: NnMeasureOpts): Promise<{
         const data = await collectTrainingData(fx, {
             seed: opts.seedBase - 1, numIterations: opts.trainIters, thinning: opts.thinning, burnIn: opts.burnIn, tmpDir,
         });
-        const trained = trainResidual(data, { window: opts.window, lr: opts.lr ?? 0.05, epochs: opts.epochs ?? 200, l2: opts.l2 ?? 0 });
+        const trained = trainResidual(data, { window: opts.window, lr: opts.lr ?? 0.05, epochs: opts.epochs ?? 200, l2: opts.l2 ?? 0,
+            rewardWeights: opts.rewardWeights, freezeFeatureIndices: opts.freezeAnchor ? [0] : undefined });
         const scorer = makeLinearResidualScorer(trained.weights);
-        if (!opts.quiet) console.error(`[nn-measure] collected ${data.rows.length} reattach rows over ${data.samples.length} samples; ` +
-            `trained residual ‖w‖∞=${f(Math.max(0, ...trained.weights.map(Math.abs)), 3)} (${trained.weights.length} dims)`);
+        if (!opts.quiet) {
+            const rw = opts.rewardWeights ?? [1, 1, 1];
+            console.error(`[nn-measure] collected ${data.rows.length} reattach rows over ${data.samples.length} samples; ` +
+                `reward weights [topo,branch,aln]=[${rw.join(',')}]; trained residual ‖w‖∞=${f(Math.max(0, ...trained.weights.map(Math.abs)), 3)}`);
+            // Full trained w by feature name — reveals whether w0 (sSubst) cancels the anchor vs structural bias.
+            console.error(`[nn-measure]   w = { ${FEATURE_NAMES_V1.map((nm, d) => `${nm}: ${f(trained.weights[d] ?? 0, 3)}`).join(', ')} }`);
+        }
 
         // Phase 3: A/B over paired seeds (BASE and TRAINED share the seed; only the residual differs).
         const baseArms: ArmMetrics[] = [], trainedArms: ArmMetrics[] = [];
@@ -318,5 +331,9 @@ if (isEntryModule(import.meta.url)) {
         nDisplace: Number(flag('displace', '4')), seedBase: Number(flag('seed', '1000')), verdictThresholdPct: Number(flag('threshold', '10')),
         maxSeqLength: Number(flag('max-seq', '200')), epochs: Number(flag('epochs', '200')),
         lr: Number(flag('lr', '0.05')), l2: Number(flag('l2', '0')),
+        // --reward-weights "topo,branch,aln" (e.g. "1,0,0" to reward the attachment head for topology only).
+        rewardWeights: (() => { const v = flag('reward-weights', ''); if (!v) return undefined;
+            const p = v.split(',').map(Number); return p.length === 3 ? [p[0], p[1], p[2]] as [number, number, number] : undefined; })(),
+        freezeAnchor: process.argv.includes('--freeze-anchor'),   // residual can't touch/invert the sSubst anchor
     }).then((r) => process.exit(r.report.trainedWins ? 0 : 0)).catch((e) => { console.error(e); process.exit(1); });
 }

@@ -50,7 +50,57 @@ BASE = likelihood-weighted attachment; TRAINED = BASE + `makeLinearResidualScore
    where topology mixing is genuinely the bottleneck. At 6 leaves the base likelihood policy already mixes
    topology well (BASE topo-ESS 206/2000) — little headroom for a residual to help even if perfectly aimed.
 
+## UPDATE (later 2026-07-03) — the reward-misalignment hypothesis is REFUTED; the ROOT CAUSE is a biased off-policy trainer
+
+The "fix the reward" step (#1 above) was tested and did NOT fix it, which redirected the diagnosis:
+
+| training | ‖w‖∞ | learned `w` (nonzero) | TRAINED topo-ESS | topoESS/s Δ |
+|---|---|---|---|---|
+| topology reward `[1,0,0]`, l2=5 | 67 | **sSubst −67.3**, graphDist +31.5 | 48 | −77.5% |
+| topology reward `[1,0,0]`, l2=5, **freeze `w₀`** | 18 | graphDist **+17.8** | 49 | −77.4% (align-ESS also 123→0) |
+
+With the reward pinned to *exactly the deploy metric* (topology), it still collapses. And the learned `w`
+gives the game away: unfrozen, it **inverts the sSubst likelihood anchor** (`w₀=−67` ⇒ effective coeff
+`β+w₀≈−67`); frozen, it relocates the same "prefer bold moves" bias to `graphDist=+17.8` (distant regrafts).
+Whatever feature can express "bold," the trainer grabs — and bold ⇒ low-acceptance ⇒ reject ⇒ freeze.
+
+**Adversarial audit verdict** (`w7z0wik2x`, 4 agents; source-checked `nn-train.ts`):
+- **The v1 trainer is BIASED-OFF-POLICY** — mechanically correct softmax score function, but it full-batch
+  ascends over a FIXED dataset sampled ONCE under the base policy, for N epochs, with **no importance ratio
+  `π_w/π_base` and no fresh sampling**. Unbiased only at `w=0` (epoch 1); for `w≠0` the bias is unbounded in
+  ‖w‖. Its fixed point maximizes `Σᵢ Aᵢ·log π_w(chosenᵢ) − (l2/2)‖w‖²` — an advantage-weighted logistic
+  **imitation of the base policy's own logged choices**, NOT `E_{π_w}[R]`.
+- **The anchor-inversion / distant-bias are ARTIFACTS**, two independent proofs: (a) *acceptance* — `sSubst`
+  is the local acceptance proxy; inverting it concentrates proposals on rejected configs, and the base-policy
+  log has acceptance baked in and invariant to `w`, so the off-policy surrogate never pays the rejection cost
+  these configs incur at deploy; (b) *empirical* — deploy `rfSq` went 8.10→~3 (DOWN), i.e. the objective the
+  trainer climbs is anti-correlated with the deploy objective it purports to estimate.
+- **"The residual doesn't help mixing" is PREMATURE.** The residual class contains base at `w=0`, so under any
+  VALID optimizer starting at `w=0` it cannot be worse than base. We measured a broken *estimator*, not the
+  residual/feature hypothesis. ("Hurts" is the off-policy artifact; "doesn't help" could survive only as a
+  weaker, honest finding about the feature set — and only after the estimator is fixed.)
+
+## Corrected next steps (ranked cheapest-correct-first)
+
+1. **Confirm (cheap, no new code):** epoch sweep with reward pinned to topology — `--reward-weights 1,0,0
+   --l2 0 --lr 0.02 --epochs {1,5,50,200}`. Hypothesis holds iff `E=1` deploy ≈ BASE and the collapse is
+   monotone in epochs; refuted iff already collapsed at `E=1` (⇒ the residual/features/reward really are bad).
+   Log `objectiveTrace[0]` vs `[-1]` to *see* the training objective climb while deploy falls.
+2. **Cheapest correct estimator (~10 lines, train-only):** a **clipped importance weight** — scale each
+   example's advantage by `min(exp(residualLogit_chosen − baseLogit_chosen), c≈10)` inside `trainReinforce`'s
+   epoch loop (both terms already in scope). Restores unbiasedness in the action given the visited states;
+   collapses to on-policy at `w=0`. If the anchor stops inverting under IS, off-policy staleness is proven
+   causal and removable.
+3. **Honest fix (moderate):** the on-policy re-log loop — `{train K epochs → deploy π_w → re-collect a
+   trajectory UNDER π_w → retrain}` (the only way to also fix the off-policy STATE distribution; IS fixes the
+   action, not the visited states). This is the design's "train → freeze → fresh chain, iterated."
+4. **Best (the design's method) — RLOO + counterfactual credit:** replace the batch z-score baseline with the
+   sibling leave-one-out baseline over `reattachMTM`'s K candidates, and the window-blanketed `perMoveRewards`
+   with each candidate's OWN windowed displacement. **Requires a LOGGING change** (record the K−1 counterfactual
+   per-sibling windowed rewards at sampling time — not reconstructable from the current chosen-only log).
+
 ## Meta
-The harness did its job: a clear, mechanistic go/no-go on the first real run, catching the failure mode the
-design warned about. The whole log→train→deploy→measure loop is validated end-to-end. Reproduce:
-`EVOLMOVES_DISABLE_WGSL=1 npx tsx ts/experiments/nn-measure.ts --mode oracle --leaves 6 --reps 2 --train-iters 6000 --ab-iters 6000 --displace 15 --seed 3000 [--l2 5]`.
+The harness did its job: it produced a clear, mechanistic go/no-go AND, when the numbers didn't add up (the
+learned inversion + deploy-`rfSq`-DOWN), it drove a correct root-cause diagnosis. The log→train→deploy→measure
+loop is validated; the v1 OFFLINE trainer is the flagged shortcut, now shown invalid. Reproduce:
+`EVOLMOVES_DISABLE_WGSL=1 npx tsx ts/experiments/nn-measure.ts --mode oracle --leaves 6 --reps 2 --train-iters 6000 --ab-iters 6000 --displace 15 --seed 3000 --reward-weights 1,0,0 [--l2 5] [--freeze-anchor] [--epochs N]`.

@@ -104,6 +104,11 @@ export interface TrainOpts {
     epochs?: number;
     /** L2 weight decay on the residual weights (keeps `f_θ` a gentle residual). Default 0. */
     l2?: number;
+    /** Feature indices whose weight is FROZEN at 0 (never updated).  Use `[0]` to freeze the sSubst
+     *  anchor so the residual can only ADD structural nudges on top of the fixed `β·sSubst` likelihood
+     *  policy — it cannot re-weight or invert the anchor (findings 2026-07-03: an unfrozen sSubst weight
+     *  learned to −67, flipping the likelihood signal). */
+    freezeFeatureIndices?: number[];
 }
 
 /** Result of a training run. */
@@ -133,10 +138,11 @@ export function trainReinforce(examples: TrainingExample[], opts: TrainOpts = {}
     for (const r of rewards) rewardMean += r;
     rewardMean = rewards.length ? rewardMean / rewards.length : 0;
 
+    const frozen = new Set(opts.freezeFeatureIndices ?? []);
     const objectiveTrace: number[] = [];
     for (let ep = 0; ep < epochs; ep++) {
         const g = policyGradient(examples, advantages, w);
-        for (let d = 0; d < D; d++) w[d] += lr * (g[d] - l2 * w[d]);
+        for (let d = 0; d < D; d++) { if (frozen.has(d)) continue; w[d] += lr * (g[d] - l2 * w[d]); }  // frozen ⇒ stays 0
         // Diagnostic: the advantage-weighted log-prob of the chosen actions under the current policy.
         let obj = 0;
         for (let e = 0; e < examples.length; e++) {
