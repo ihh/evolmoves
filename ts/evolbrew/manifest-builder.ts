@@ -14,7 +14,7 @@
  * modules).  No `fs`, no `commander`, no term factories.  Safe in `ts/browser.ts` / the Vite app.
  */
 import { OPTION_SPECS, optionSpecsFor, parseOptions, ParsedOptions } from '../options-spec';
-import { PluginDescriptor, exclusiveGroupsOf } from '../plugin-registry';
+import { PluginDescriptor, exclusiveGroupsOf, pluginsDeclaredConflict } from '../plugin-registry';
 
 /** The run-manifest shape (mirrors `RunManifest` in `cli/evolmoves.ts`; kept here browser-safe). */
 export interface RunManifest {
@@ -88,6 +88,20 @@ export function validateSelection(activePlugins: string[], plugins: PluginDescri
             seenGroup.set(group, name);
         }
     }
+    // (M2) Declarative `conflictsWith` — cross-category exclusions BEYOND shared groups (e.g. the
+    // site-class mixture vs +Γ / +I).  The SAME source the CLI's opts-level check reads, so a combo the
+    // CLI exits-1 on is rejected here first.  (Group conflicts are already thrown above.)
+    for (let i = 0; i < activePlugins.length; i++) {
+        for (let j = i + 1; j < activePlugins.length; j++) {
+            const a = pluginByName(plugins, activePlugins[i]);
+            const b = pluginByName(plugins, activePlugins[j]);
+            if (pluginsDeclaredConflict(a, b)) {
+                throw new Error(
+                    `manifest-builder: '${a.name}' and '${b.name}' are mutually exclusive (conflictsWith); choose one.`,
+                );
+            }
+        }
+    }
 }
 
 /** The raw (string) default for every mcmc option that declares one — the seed a real commander
@@ -98,6 +112,26 @@ export function defaultOptionSeed(): Record<string, string> {
         if (s.default !== undefined) seed[s.key] = s.default;
     }
     return seed;
+}
+
+/**
+ * (M1) Build the option-OWNERSHIP map: every option key is owned by the plugin(s) whose `flagKey` or
+ * `optionKeys` names it.  A key owned by NO plugin is a global/input option (iterations, seed, input).
+ * A key can have several owners (e.g. `timeTree` is both the constant-coalescent and the UCLN-clock
+ * flag) — it counts as active if ANY owner is active.  Used to drop a deselected plugin's stale value.
+ */
+export function buildOwnershipMap(plugins: PluginDescriptor[]): Map<string, string[]> {
+    const owners = new Map<string, string[]>();
+    const add = (key: string, name: string) => {
+        const cur = owners.get(key);
+        if (cur) { if (!cur.includes(name)) cur.push(name); } else owners.set(key, [name]);
+    };
+    for (const p of plugins) {
+        add(p.flagKey, p.name);
+        for (const k of p.optionKeys ?? []) add(k, p.name);
+        if (p.sampledFlagKey) add(p.sampledFlagKey, p.name);
+    }
+    return owners;
 }
 
 /**
@@ -145,9 +179,17 @@ export function buildManifestOptions(config: BuilderConfig, plugins: PluginDescr
         if (p.impliesTimeTree) raw.timeTree = true;
     }
 
-    // User-supplied per-option values win over defaults (and carry each value-flag plugin's input).
+    // (M1) User-supplied per-option values win over defaults (and carry each value-flag plugin's
+    // input) — EXCEPT a value whose owning plugin is deselected: a deselected model must not silently
+    // re-emit (findings 1,3,5,8,10,11).  Unowned/global keys (iterations, seed, input, …) always pass.
+    // One central rule replaces the per-panel hand-clearing hacks.
+    const owners = buildOwnershipMap(plugins);
+    const activeSet = new Set(config.activePlugins);
     for (const [k, v] of Object.entries(config.optionValues ?? {})) {
-        if (v !== undefined) raw[k] = v;
+        if (v === undefined) continue;
+        const owned = owners.get(k);
+        if (owned && owned.length > 0 && !owned.some((name) => activeSet.has(name))) continue;   // stale — skip
+        raw[k] = v;
     }
 
     // Pin the mandatory inputs (also carried in `inputs.*AbsPath`, which `rerun` prefers).
@@ -172,6 +214,22 @@ export function buildManifestOptions(config: BuilderConfig, plugins: PluginDescr
     }
     // `manifest` is never part of a run-config (it's the write target); never emit it.
     delete parsed.manifest;
+
+    // (M8) Required-option validation: an active plugin may need a SEPARATE option beyond its selecting
+    // flagKey (e.g. BDMM/MASCO need a `--*-deme-data` file) — mirror the value-flag `<taxa>` check with
+    // a clear build-error naming the missing option, so the manifest never builds a run that would fail.
+    for (const name of config.activePlugins) {
+        const p = pluginByName(plugins, name);
+        for (const key of p.requiredOptionKeys ?? []) {
+            const val = parsed[key];
+            if (val === undefined || val === '' || val === false) {
+                const spec = specByKey.get(key);
+                throw new Error(
+                    `manifest-builder: plugin '${name}' requires option '${spec?.cliFlag ?? key}' — supply a value for '${key}'.`,
+                );
+            }
+        }
+    }
     return parsed;
 }
 

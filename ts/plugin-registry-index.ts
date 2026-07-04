@@ -107,6 +107,7 @@ export const compositionalDescriptors: PluginDescriptor[] = [
     },
     {
         name: 'ucln-clock', displayName: 'UCLN relaxed clock', category: 'clock', compositional: true, exclusiveGroups: ['clock'],
+        requiresGroup: 'tree-prior',   // (M5) a molecular clock needs an active dated tree prior.
         description: 'Uncorrelated-lognormal relaxed clock: per-branch rates i.i.d. lognormal(M, σ). The Mode-2 default clock.',
         flagKey: 'timeTree', cliFlag: '--time-tree', specType: 'uclnClock',
         outputs: ['node-quantity'], optionKeys: ['clockMean', 'clockSd'],
@@ -118,6 +119,7 @@ export const compositionalDescriptors: PluginDescriptor[] = [
     },
     {
         name: 'strict-clock', displayName: 'Strict clock', category: 'clock', compositional: true, exclusiveGroups: ['clock'],
+        requiresGroup: 'tree-prior',   // (M5) a molecular clock needs an active dated tree prior.
         description: 'A single global substitution rate shared across all branches (the strict molecular clock).',
         flagKey: 'strictClock', cliFlag: '--strict-clock', impliesTimeTree: true, specType: 'strictClock',
         outputs: [], optionKeys: [],

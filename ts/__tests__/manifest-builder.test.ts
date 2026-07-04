@@ -151,17 +151,25 @@ describe('manifest-builder — pure logic', () => {
         expect(o.sampleGyOmega).toBe(true);
     });
 
-    // The base TKF92 indel is co-sampled via the "TKF92 (base indel)" Parameters group, which drives
-    // the raw sampleIndel / weightIndel* options directly (no plugin selection). The 'indel-rates'
-    // plugin path (below) still exists and produces the SAME options via the CLI/manifest route.
-    it('the base-indel Parameters group drives --sample-indel + move weights via raw optionValues (no plugin)', () => {
+    // (M1 reconcile, doc/plans/evolbrew-review-mechanisms.md) The base-TKF92-indel "Sample the indel
+    // parameters" group now selects the 'indel-rates' plugin (so ownership emits its keys and deselect
+    // drops them) rather than setting the raw sampleIndel option with no plugin. An ORPHAN raw
+    // sampleIndel (owned by indel-rates, plugin NOT selected) is correctly dropped by M1 ownership.
+    it('the base-indel group emits --sample-indel + move weights via the indel-rates plugin (M1 ownership)', () => {
         const o = buildManifestOptions({
-            activePlugins: [],
-            optionValues: { sampleIndel: true, weightIndelKappa: '1' },
+            activePlugins: ['indel-rates'],
+            optionValues: { weightIndelKappa: '1' },
             inputPath: '/a', alphabet: 'dna',
         }, PLUGINS);
         expect(o.sampleIndel).toBe(true);
         expect(o.weightIndelKappa).toBe(1);
+        // M1: an owned value with its plugin deselected no longer leaks into the manifest.
+        const orphan = buildManifestOptions({
+            activePlugins: [],
+            optionValues: { sampleIndel: true, weightIndelKappa: '1' },
+            inputPath: '/a', alphabet: 'dna',
+        }, PLUGINS);
+        expect(orphan.sampleIndel).not.toBe(true);
     });
     it("the 'indel-rates' plugin emits --sample-indel with the κ/rate/r move weights", () => {
         const o = buildManifestOptions({ activePlugins: ['indel-rates'], inputPath: '/a', alphabet: 'dna' }, PLUGINS);
@@ -169,6 +177,60 @@ describe('manifest-builder — pure logic', () => {
         expect(o.weightIndelKappa).toBeGreaterThan(0);
         expect(o.weightIndelRate).toBeGreaterThan(0);
         expect(o.weightIndelR).toBeGreaterThan(0);
+    });
+});
+
+// EvolBrew review-fix mechanisms (doc/plans/evolbrew-review-mechanisms.md): M1 ownership-aware
+// emission, M2 declarative conflictsWith validation, M8 required-option validation.
+describe('manifest-builder — review-fix mechanisms (M1/M2/M8)', () => {
+    it('M1: a stale optValue for a NON-active plugin is dropped; an ACTIVE plugin owns its value', () => {
+        // branchOmega is owned by the (deselected) branch-omega plugin → dropped; cat is the active model.
+        const dropped = buildManifestOptions({
+            activePlugins: ['cat'],
+            optionValues: { branchOmega: 'A,B' },
+            inputPath: '/a', modelPath: '/m.json',
+        }, PLUGINS);
+        expect(dropped.branchOmega).toBeUndefined();
+        // The SAME key, with its owning plugin active, IS emitted.
+        const kept = buildManifestOptions({
+            activePlugins: ['branch-omega'],
+            optionValues: { branchOmega: 'A,B' },
+            inputPath: '/a', modelPath: '/m.json',
+        }, PLUGINS);
+        expect(kept.branchOmega).toBe('A,B');
+    });
+
+    it('M1: unowned/global option values (iterations, seed) always pass regardless of selection', () => {
+        const o = buildManifestOptions({
+            activePlugins: [],
+            optionValues: { iterations: '13', seed: '5' },
+            inputPath: '/a',
+        }, PLUGINS);
+        expect(o.iterations).toBe(13);
+        expect(o.seed).toBe(5);
+    });
+
+    it('M2: validateSelection rejects a declared conflictsWith combo (c-mixture + invariable-sites)', () => {
+        expect(() => validateSelection(['c-mixture', 'invariable-sites'], PLUGINS)).toThrow(/conflictsWith|mutually exclusive/);
+        expect(() => validateSelection(['c-mixture', 'gamma-rate-mixture'], PLUGINS)).toThrow(/conflictsWith|mutually exclusive/);
+        // c-mixture composes fine with a tree prior + a clock (no declared conflict).
+        expect(() => validateSelection(['c-mixture', 'yule-tree-prior'], PLUGINS)).not.toThrow();
+    });
+
+    it('M8: an active plugin missing a required option throws a clear, named error', () => {
+        // MASCO needs --masco-deme-data; without it the build must fail (not silently emit a broken run).
+        expect(() => buildManifestOptions({
+            activePlugins: ['masco-tree-prior'],
+            inputPath: '/a',
+        }, PLUGINS)).toThrow(/masco-deme-data|mascoDemeData/);
+        // With the required file supplied it builds.
+        const ok = buildManifestOptions({
+            activePlugins: ['masco-tree-prior'],
+            optionValues: { mascoDemeData: '/demes.tsv' },
+            inputPath: '/a',
+        }, PLUGINS);
+        expect(ok.mascoDemeData).toBe('/demes.tsv');
+        expect(ok.timeTree).toBe(true);
     });
 });
 
