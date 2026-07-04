@@ -91,6 +91,16 @@ describe('EvolBrew plugin registry', () => {
         }
     });
 
+    it('every proposalMoveKey is a --weight-* key ⊆ its plugin optionKeys (not a Parameters toggle)', () => {
+        for (const p of registry.plugins) {
+            const optKeys = new Set(p.optionKeys ?? []);
+            for (const k of p.proposalMoveKeys ?? []) {
+                expect(/^weight[A-Z]/.test(k)).toBe(true);   // a move weight
+                expect(optKeys.has(k)).toBe(true);           // single-source ownership
+            }
+        }
+    });
+
     it('every operator has a non-empty name and a finite non-negative default weight', () => {
         for (const p of registry.plugins) {
             for (const op of p.operators ?? []) {

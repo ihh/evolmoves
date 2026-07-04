@@ -50,8 +50,9 @@ function quantityLabel(spec: OptionSpec): string {
 /** The sampled quantities a plugin owns — its `--weight-*` option keys (a weight > 0 ⇒ that quantity
  *  is inferred).  Chain-level move weights (align/topology) are NOT plugin option keys, so excluded. */
 function sampledQuantities(d: PluginDescriptor): SampledQuantity[] {
+    const proposalKeys = new Set(d.proposalMoveKeys ?? []);   // these live in the Sampler pane, not here
     const specs = (d.optionKeys ?? [])
-        .filter((k) => /^weight[A-Z]/.test(k))
+        .filter((k) => /^weight[A-Z]/.test(k) && !proposalKeys.has(k))
         .map((k) => SPEC_BY_KEY.get(k))
         .filter((s): s is OptionSpec => !!s);
     // With exactly one sampled quantity AND one declared parameter, the mapping is unambiguous — use
@@ -68,6 +69,18 @@ function sampledQuantities(d: PluginDescriptor): SampledQuantity[] {
 /** The move-weight string for a quantity when toggled ON — its own positive default, else 1. */
 function onWeight(q: SampledQuantity): string {
     return parseFloat(q.spec.default ?? '0') > 0 ? (q.spec.default as string) : '1';
+}
+
+/** A plugin's PROPOSAL / mixing-move toggles (its `proposalMoveKeys`) — a weight > 0 enables the move.
+ *  Rendered in "Sampler — proposals" (they tune HOW the chain explores), not in "Parameters". */
+function proposalControls(d: PluginDescriptor): SampleControl[] {
+    return (d.proposalMoveKeys ?? [])
+        .map((k) => SPEC_BY_KEY.get(k))
+        .filter((s): s is OptionSpec => !!s)
+        .map((spec) => ({
+            key: spec.key, label: quantityLabel(spec), title: spec.help,
+            on: parseFloat(spec.default ?? '0') > 0 ? (spec.default as string) : '1', off: '0',
+        }));
 }
 
 /** A single "sample this" checkbox for a model: either the MASTER toggle of a fixed/sampled model
@@ -471,8 +484,27 @@ export function App() {
                                 Your indel target is also TKF92, so the proposal <strong>coincides with the target</strong> — one model in both roles.
                             </p>
                         )}
+                        {activeDescriptors.some((d) => proposalControls(d).length > 0) && (
+                            <div className="param-panel" style={{ marginTop: '0.6rem' }}>
+                                {activeDescriptors.map((d) => {
+                                    const ctrls = proposalControls(d);
+                                    if (ctrls.length === 0) return null;
+                                    return (
+                                        <div className="param-group" key={d.name}>
+                                            <div className="pg-name">{d.displayName} — mixing moves</div>
+                                            {ctrls.map((c) => (
+                                                <label className="param-toggle" key={c.key} title={c.title}>
+                                                    <input type="checkbox" checked={isSampled(c.key)} onChange={(e) => setOpt(c.key, e.target.checked ? c.on : c.off)} />
+                                                    <span>{c.label}</span>
+                                                </label>
+                                            ))}
+                                        </div>
+                                    );
+                                })}
+                            </div>
+                        )}
                         <p className="small muted">
-                            This is where sampler/mixing tuning lives (move weights; learned proposal guidance — coming).
+                            Mixing moves explore the chain without changing the posterior; learned proposal guidance is coming.
                         </p>
                     </Panel>
 
