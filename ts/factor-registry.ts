@@ -76,7 +76,7 @@ export const factorPluginRegistry: FactorPluginDescriptor[] = [
     // per-site ν (the full RASER rate-shift report ⇒ site-quantity + node-label) is a named later increment.
     {
         name: 'raser', displayName: 'RASER covarion (heterotachy)', category: 'substitution',
-        description: 'Markov-modulated rate-switch substitution (covarion/SSRV) — a hidden rate class switches along branches at rate ν.',
+        description: 'Covarion / heterotachy — a site’s substitution rate switches on and off along branches (across-lineage rate variation).',
         flagKey: 'sampleRaser', cliFlag: '--sample-raser', exclusiveGroup: 'substitution-factor', ownsSubstitution: true, specType: 'raser',
         outputs: ['scalar-posterior'],
         optionKeys: ['weightRaserNu', 'weightRaserAlpha'],
@@ -90,7 +90,7 @@ export const factorPluginRegistry: FactorPluginDescriptor[] = [
     // report ⇒ per-site rate-shift detection (site-quantity) + which branches shift (node-label).
     {
         name: 'raser-persite', displayName: 'RASER per-site rate shifts', category: 'substitution',
-        description: 'Per-site covarion: a per-column switching-rate (ν) mixture over a fixed grid + a shift-branch report (which branches a site’s rate shifts on).',
+        description: 'Per-site covarion — detects which sites change substitution rate across the tree, and which branches the shift occurs on.',
         flagKey: 'sampleRaserPersite', cliFlag: '--sample-raser-persite', exclusiveGroup: 'substitution-factor', ownsSubstitution: true, specType: 'raserPerSite',
         outputs: ['site-quantity', 'node-label', 'scalar-posterior'],
         parameters: [
@@ -129,7 +129,7 @@ export const factorPluginRegistry: FactorPluginDescriptor[] = [
         ],
     },
     {
-        name: 'tkfdp', displayName: 'TKF-DP (Potts model)', category: 'substitution', description: 'Column-clustering covariation substitution.',
+        name: 'tkfdp', displayName: 'TKF-DP (Potts model)', category: 'substitution', description: 'Correlated-substitution model — alignment columns cluster into co-evolving groups, inferred jointly with the tree and alignment (pairwise column coupling).',
         flagKey: 'sampleTkfdp', cliFlag: '--sample-tkfdp', exclusiveGroup: 'substitution-factor', ownsSubstitution: true, specType: 'columnCRPCap2',
         intrinsicSampling: true,   // (M7) the reassign/Potts DP Gibbs sweeps are ALWAYS on — never "nothing sampled".
         // Structural hyperparameters (Potts prior σ_H, CRP α_z, reassign subsample) as sub-options;
@@ -139,7 +139,7 @@ export const factorPluginRegistry: FactorPluginDescriptor[] = [
         proposalMoveKeys: ['weightTkfdpTopology'],
         outputs: ['coupling-matrix'],
         parameters: [
-            { name: 'potts.coupling', semanticType: 'real', displayName: 'Potts coupling', description: 'Cap-2 column-pair coupling strength.' },
+            { name: 'potts.coupling', semanticType: 'real', displayName: 'Potts coupling', description: 'Pairwise column-coupling strength.' },
             { name: 'crp.alphaZ', semanticType: 'positive-real', displayName: 'CRP concentration α', description: 'Dirichlet-process concentration for the column partition.' },
         ],
         operators: [
@@ -147,7 +147,7 @@ export const factorPluginRegistry: FactorPluginDescriptor[] = [
         ],
     },
     {
-        name: 'dynfield', displayName: 'TKF-DP (dynamic latent field)', category: 'substitution', description: 'Cap>2 covariation latent field.',
+        name: 'dynfield', displayName: 'TKF-DP (dynamic latent field)', category: 'substitution', description: 'Correlated-substitution model — co-evolving column groups via a latent field, capturing multi-column (not just pairwise) covariation.',
         flagKey: 'sampleDynfield', cliFlag: '--sample-dynfield', exclusiveGroup: 'substitution-factor', ownsSubstitution: true, specType: 'columnDynfield',
         intrinsicSampling: true,   // (M7) the archetype/π/ρ DP Gibbs sweeps are ALWAYS on — never "nothing sampled".
         // Structural hyperparameters (grid sizes, concentrations, Γ+I rate-axis knobs) render as
@@ -217,7 +217,8 @@ export const factorPluginRegistry: FactorPluginDescriptor[] = [
     },
     {
         name: 'summed-out', displayName: 'Marginalise indels; sample ancestral sequences', category: 'indel',
-        description: 'Summed-out-MSA indel scheme: marginalise indels + sample ancestral sequences (the neural-seq2seq seam).',
+        description: 'Experimental / reference indel scheme — marginalises over the alignment (indels), carrying ancestral sequences as a normalised nuisance. A research target, not a general ancestral-sequence reconstruction method.',
+        experimental: true,   // (M11) a reference / research seam — surfaced behind the Advanced / experimental disclosure.
         flagKey: 'summedOutMsa', cliFlag: '--summed-out-msa', exclusiveGroup: 'indel-factor', ownsIndel: true,
         // No codec (specType): a free-branch-lengths target, reconstructed from CLI flags.  Ancestral resample is a system move.
         // It owns the indel-pairhmm factor (marginalises indels; samples ancestral sequences), so it lives in the

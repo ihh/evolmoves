@@ -192,7 +192,10 @@ export const SUBST_FACTOR_SUBGROUPS: { title: string; names: string[] }[] = [
 export const OPTION_LABELS: Record<string, string> = {
     branchOmega: 'Foreground taxa (comma-separated)',
     branchSiteOmega: 'Foreground taxa (comma-separated)',
-    traitCtmc: 'Number of discrete trait states (or a states file)',
+    traitCtmc: 'Trait states (comma-separated, e.g. us,uk,china)',
+    mascoDemeData: 'Per-leaf types (TSV: leaf<TAB>deme/host/variant)',
+    bdmmDemeData: 'Per-leaf types (TSV: leaf<TAB>deme/host/variant)',
+    blPriorRate: 'Prior rate (Exp)',
     // MixFrag's `[file]` is OPTIONAL (no argument ⇒ the bundled trained mixture).
     mixfrag: 'Custom fragment-mixture JSON (optional)',
     sampleMixfrag: 'Custom fragment-mixture JSON (optional)',
@@ -205,6 +208,9 @@ export const OPTION_LABELS: Record<string, string> = {
 export function humanizeOptionLabel(spec: OptionSpec, flagPrefix?: string): string {
     if (OPTION_LABELS[spec.key]) return OPTION_LABELS[spec.key];
     let f = spec.cliFlag.replace(/,?\s*<.*?>|,?\s*\[.*?\]/g, '').trim();
+    // (M15) a combined short+long flag ("-n, --iterations") — drop the leading "-x, " short-flag token so
+    // the long flag drives the label (generic: any single short alias immediately before a `--long` flag).
+    f = f.replace(/^-[^-\s,]+,\s*(?=--)/, '');
     if (flagPrefix && f.startsWith(flagPrefix + '-')) f = f.slice(flagPrefix.length + 1);
     f = f.replace(/^-+/, '');
     if (!f) return spec.cliFlag;
@@ -224,6 +230,10 @@ export const INDEL_BASE_TOGGLES: { key: string; label: string }[] = [
  *  tree prior not listed here falls into a trailing "Other" bucket (future-proofing).  Members are
  *  rendered in the descriptor's priority order, not this list's order. */
 export const TREE_PRIOR_SUBGROUPS: { title: string; names: string[] }[] = [
-    { title: 'Population genetics', names: ['constant-coalescent', 'yule-tree-prior', 'birth-death-tree-prior', 'growth-coalescent-exp-tree-prior', 'growth-coalescent-logistic-tree-prior'] },
-    { title: 'Phylodynamics', names: ['fbd-tree-prior', 'bdsky-tree-prior', 'bdsir-tree-prior', 'phydyn-tree-prior', 'bdmm-tree-prior', 'masco-tree-prior'] },
+    // Grouped by principle: neutral coalescent demography vs speciation/diversification vs epidemic
+    // phylodynamics vs structured (multi-deme / multi-type) phylogeography.
+    { title: 'Coalescent (population genetics)', names: ['constant-coalescent', 'growth-coalescent-exp-tree-prior', 'growth-coalescent-logistic-tree-prior'] },
+    { title: 'Speciation / diversification', names: ['yule-tree-prior', 'birth-death-tree-prior'] },
+    { title: 'Phylodynamics', names: ['fbd-tree-prior', 'bdsky-tree-prior', 'bdsir-tree-prior', 'phydyn-tree-prior'] },
+    { title: 'Structured (phylogeography)', names: ['masco-tree-prior', 'bdmm-tree-prior'] },
 ];
