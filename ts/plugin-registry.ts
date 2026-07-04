@@ -151,6 +151,36 @@ export interface PluginDescriptor {
     outputDocs?: Partial<Record<OutputType, string>>;
     operators?: { name: string; defaultWeight: number }[];
     requiresLeafAnnotations?: string[];
+
+    // --- EvolBrew review-fix mechanisms (M1-M8; all optional, back-compatible) ---
+    // See `doc/plans/evolbrew-review-mechanisms.md`.  These are consumed NOW by the manifest-builder
+    // (M1 ownership emission, M2 conflict validation, M8 required-option validation) and by the CLI's
+    // conflict check; the UI-only ones (M3/M4/M5/M7) are DATA the Phase-2 dashboard reads.
+    /** (M2) Plugins this one is mutually exclusive with, BEYOND shared exclusive-group / factor
+     *  ownership — e.g. the site-class mixture conflicts with +Γ / +I even though those carry no
+     *  group.  The ONE declarative source `pluginsConflict` (UI + builder) and the CLI's opts-level
+     *  check both read.  Treated SYMMETRICALLY: A↔B conflict if EITHER lists the other. */
+    conflictsWith?: string[];
+    /** (M3) Cross-group wayfinding / active-state notes: for each `group` (a {@link PluginCategory}
+     *  panel), the copy to show — `whenActive` when this plugin is selected elsewhere ("X is selected
+     *  under Y"), `always` as a standing hint ("X lives under Y").  Rendered by the Phase-2 UI. */
+    groupNotes?: { group: string; whenActive?: string; always?: string }[];
+    /** (M4) A sampleable quantity gated by a master boolean: maps a `--weight-*` optionKey to the
+     *  boolean opts key that must ALSO be on for it to take effect (e.g. Goldman-Yang κ:
+     *  `{ weightGyKappa: 'sampleGyKappa' }` — the weight alone does nothing).  The UI toggles both. */
+    optionMasters?: Record<string, string>;
+    /** (M5) This plugin is only valid when some OTHER plugin in the named exclusive group is active
+     *  (e.g. a clock `requiresGroup: 'tree-prior'` — a molecular clock needs an active dated tree
+     *  prior).  The UI drops this plugin when its required group empties. */
+    requiresGroup?: string;
+    /** (M7) The plugin ALWAYS samples something intrinsically (its DP Gibbs sweeps are always-on), so
+     *  the "nothing will be sampled" warning must be suppressed and its inferred outputs never greyed
+     *  even when no explicit `--weight-*` / promote toggle is on (dynfield, tkfdp). */
+    intrinsicSampling?: boolean;
+    /** (M8) Option keys that MUST have a value when this plugin is active — a required SEPARATE option
+     *  beyond the selecting `flagKey` (e.g. BDMM/MASCO need a `--*-deme-data` file).  The builder
+     *  validates them (a clear build-error); the UI error-styles the empty inputs. */
+    requiredOptionKeys?: string[];
 }
 
 /**
@@ -171,8 +201,41 @@ export function exclusiveGroupsOf(d: PluginDescriptor): string[] {
     return [...g];
 }
 
-/** Whether two plugins conflict (share any exclusive group). */
+/**
+ * (M2) Whether two DISTINCT plugins are DECLARED mutually exclusive via `conflictsWith`, treated
+ * symmetrically — A↔B conflict if EITHER lists the other.  This is the cross-category conflict source
+ * (beyond shared exclusive groups) the UI's selection model, the builder's `validateSelection`, and
+ * the CLI's opts-level check all read.  (e.g. the site-class mixture vs +Γ / +I.)
+ */
+export function pluginsDeclaredConflict(a: PluginDescriptor, b: PluginDescriptor): boolean {
+    if (a.name === b.name) return false;
+    return !!(a.conflictsWith?.includes(b.name) || b.conflictsWith?.includes(a.name));
+}
+
+/** Whether two plugins conflict — they share an exclusive group OR are declared `conflictsWith`. */
 export function pluginsConflict(a: PluginDescriptor, b: PluginDescriptor): boolean {
+    if (pluginsDeclaredConflict(a, b)) return true;
     const gb = new Set(exclusiveGroupsOf(b));
     return exclusiveGroupsOf(a).some((x) => gb.has(x));
+}
+
+/**
+ * (M2) For the CLI (opts-level): the first pair of ACTIVE plugins (their `flagKey` truthy in `opts`)
+ * declared mutually exclusive via `conflictsWith`.  Same-exclusive-group conflicts (two substitution
+ * factors, two tree priors) are caught by `checkFactorExclusivity` / `selectTreePrior`; this covers
+ * the cross-category `conflictsWith` cases (e.g. `--sample-cmixture` vs `--gamma` / `--invariable`).
+ * Pure (no exit): the caller decides how to surface it.
+ */
+export function findDeclaredOptsConflict(
+    opts: Record<string, unknown>,
+    plugins: PluginDescriptor[],
+): [PluginDescriptor, PluginDescriptor] | null {
+    const active = plugins.filter((p) => p.conflictsWith && opts[p.flagKey]);
+    for (const a of active) {
+        for (const name of a.conflictsWith ?? []) {
+            const b = plugins.find((p) => p.name === name);
+            if (b && opts[b.flagKey]) return [a, b];
+        }
+    }
+    return null;
 }
