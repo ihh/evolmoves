@@ -7,9 +7,10 @@
 import type { ReactNode } from 'react';
 import type { OptionSpec } from '../../../ts/options-spec';
 import type { PluginDescriptor } from '../registry';
+import type { ModelSelection } from '../useModelSelection';
 import { OptionField } from '../components/OptionField';
 import { Collapse } from '../components/Collapse';
-import { OPTION_LABELS, pluginOptionSpecs, type OptValues, type SetOpt } from './model-helpers';
+import { OPTION_LABELS, pluginOptionSpecs, requiredOptionKeysOf, type OptValues, type SetOpt } from './model-helpers';
 
 export function Panel({ title, children }: { title: string; children: ReactNode }) {
     return (
@@ -52,14 +53,18 @@ export function Markdown({ text }: { text: string }): ReactNode {
     return <>{nodes}</>;
 }
 
-/** The bound sub-option controls for a plugin. */
-export function PluginOptions({ specs, optValues, setOpt }: {
-    specs: OptionSpec[]; optValues: OptValues; setOpt: SetOpt;
+/** The bound sub-option controls for a plugin.  (M8) `requiredKeys` are error-styled when empty. */
+export function PluginOptions({ specs, optValues, setOpt, requiredKeys }: {
+    specs: OptionSpec[]; optValues: OptValues; setOpt: SetOpt; requiredKeys?: Set<string>;
 }) {
+    const isEmpty = (k: string) => optValues[k] === undefined || optValues[k] === '';
     return (
         <div className="sub-options">
             {specs.map((s) => (
-                <OptionField key={s.key} spec={s} value={optValues[s.key]} onChange={setOpt} label={OPTION_LABELS[s.key]} />
+                <OptionField
+                    key={s.key} spec={s} value={optValues[s.key]} onChange={setOpt} label={OPTION_LABELS[s.key]}
+                    error={!!requiredKeys?.has(s.key) && isEmpty(s.key)}
+                />
             ))}
         </div>
     );
@@ -69,7 +74,23 @@ export function PluginOptions({ specs, optValues, setOpt }: {
  *  the plugin has no config sub-options (so a `Collapse` wraps an empty block harmlessly). */
 export function pluginSub(d: PluginDescriptor, optValues: OptValues, setOpt: SetOpt): ReactNode {
     const specs = pluginOptionSpecs(d);
-    return specs.length ? <PluginOptions specs={specs} optValues={optValues} setOpt={setOpt} /> : null;
+    return specs.length ? <PluginOptions specs={specs} optValues={optValues} setOpt={setOpt} requiredKeys={requiredOptionKeysOf(d)} /> : null;
+}
+
+/** (M3) The cross-group wayfinding / active-state notes for a panel: for each plugin declaring a
+ *  `groupNotes` entry whose `group` matches, render `whenActive` when that plugin is selected, else its
+ *  `always` standing hint.  Data-driven — this REPLACES the old ad-hoc "selected elsewhere" logic (a
+ *  MASCO tree-prior surfaces its Phylogeography note; MixDom/summed-out surface an Indel-panel note). */
+export function GroupNotes({ group, sel }: { group: string; sel: ModelSelection }) {
+    const notes: { name: string; text: string }[] = [];
+    for (const d of sel.descByName.values()) {
+        const gn = d.groupNotes?.find((n) => n.group === group);
+        if (!gn) continue;
+        const text = sel.selected.has(d.name) ? (gn.whenActive ?? gn.always) : gn.always;
+        if (text) notes.push({ name: d.name, text });
+    }
+    if (notes.length === 0) return null;
+    return <>{notes.map((n) => <p className="muted small" key={n.name}><Markdown text={n.text} /></p>)}</>;
 }
 
 export function RadioGroup({ name, options, value, noneLabel, onChange, renderSub }: {
@@ -111,7 +132,7 @@ export function CheckboxPlugin({ descriptor, checked, onToggle, optValues, setOp
                 <span>{descriptor.displayName}</span>
             </label>
             {checked && specs.length > 0 && (
-                <PluginOptions specs={specs} optValues={optValues} setOpt={setOpt} />
+                <PluginOptions specs={specs} optValues={optValues} setOpt={setOpt} requiredKeys={requiredOptionKeysOf(descriptor)} />
             )}
         </div>
     );

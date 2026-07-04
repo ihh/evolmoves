@@ -5,7 +5,7 @@
  * produces it is fully fixed (nothing sampled) — its posteriors would be moot.
  */
 import { Panel, Markdown } from './ui';
-import { sampleControls } from './model-helpers';
+import { sampleControls, isControlChecked } from './model-helpers';
 import type { RegistryFile, PluginDescriptor } from '../registry';
 import type { ModelSelection } from '../useModelSelection';
 
@@ -23,8 +23,11 @@ export function SelectedModelPanel({
     sel: ModelSelection;
 }) {
     const pluginFullyFixed = (d: PluginDescriptor): boolean => {
+        // (M7) A plugin that always samples intrinsically (dynfield/tkfdp DP Gibbs) is never "fully
+        // fixed" — its inferred outputs (e.g. coupling-matrix) stay live even with no explicit toggle on.
+        if (d.intrinsicSampling) return false;
         const ctrls = sampleControls(d);
-        return ctrls.length > 0 && ctrls.every((c) => !sel.isSampled(c.key));
+        return ctrls.length > 0 && ctrls.every((c) => !isControlChecked(c, sel.isSampled));
     };
 
     return (

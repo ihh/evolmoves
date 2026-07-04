@@ -9,9 +9,23 @@
  * Always-mounting is safe: the children are only `OptionField`s bound to `optValues`; mounting one
  * never writes to `optValues` (it writes only on user input), and a non-selected plugin is not in
  * `activePlugins`, so nothing about a collapsed block reaches the emitted manifest.
+ *
+ * (M6) When CLOSED the block is `inert` + `aria-hidden`, so its inputs leave the tab order and the
+ * accessibility tree — a keyboard user never tabs into invisible collapsed fields.  (`inert` is not in
+ * React 18's stable prop types, so it is spread via a cast; runtime renders `inert=""` which the
+ * browser honours.)
  */
-import type { ReactNode } from 'react';
+import type { ReactNode, HTMLAttributes } from 'react';
 
 export function Collapse({ open, children }: { open: boolean; children: ReactNode }) {
-    return <div className={'collapse' + (open ? ' open' : ' collapsed')}>{children}</div>;
+    const inertProps = open ? {} : ({ inert: '' } as unknown as HTMLAttributes<HTMLDivElement>);
+    return (
+        <div
+            className={'collapse' + (open ? ' open' : ' collapsed')}
+            aria-hidden={open ? undefined : true}
+            {...inertProps}
+        >
+            {children}
+        </div>
+    );
 }
