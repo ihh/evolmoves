@@ -66,10 +66,15 @@ export function App() {
     const { inputPath, modelPath, outputPath } = sources;
 
     const usingModelFile = modelPath.trim().length > 0;
-    const autoDetect = !usingModelFile && alphabet === 'auto';
+    // A model JSON pasted / uploaded in the browser (no run-machine path) is embedded INLINE in the
+    // manifest as `modelData`.  Like a model file, it fully specifies alphabet + matrices + indel rates,
+    // so it stands in for both an --alphabet preset and a --subst-model choice.
+    const usingModelData = !usingModelFile && sources.model.hasContent;
+    const usingModel = usingModelFile || usingModelData;
+    const autoDetect = !usingModel && alphabet === 'auto';
     // The proposal substitution-model chooser only applies when an explicit alphabet is set (not
-    // auto-detect, not a model file) — the alphabet's kind decides which models are offered.
-    const showProposalModel = !usingModelFile && !autoDetect;
+    // auto-detect, not a model file/paste) — the alphabet's kind decides which models are offered.
+    const showProposalModel = !usingModel && !autoDetect;
     // The kind of the chosen alphabet (presets ARE their kind names; a custom set is parsed), used to
     // offer only the substitution models that serve it.
     const alphaKind: AlphabetKind = useMemo(() => {
@@ -122,14 +127,25 @@ export function App() {
     const built = useMemo(() => {
         if (!registry) return null;
         try {
+            // Input alignment: a typed run-machine PATH wins; otherwise, if the alignment parsed in the
+            // browser, embed the prepared Stockholm INLINE (`inputData`) so the manifest is self-contained;
+            // with neither, a placeholder path keeps the preview shaped (the download stays disabled).
+            const typedInput = inputPath.trim().length > 0;
+            const inlineInput = !typedInput && sources.preparedStk != null;
+            // Tip dates: a typed dates PATH (an option) wins; otherwise embed pasted dates content inline
+            // under the `sampling.date` leaf-annotation feature (launch routes it through --leaf-annotations).
+            const inlineDates = datesPath.trim() === '' && sources.dates.hasContent;
             const cfg: BuilderConfig = {
                 activePlugins: sel.activePlugins,
                 optionValues: sel.optValues,
-                inputPath: inputPath || 'INPUT.stk',
+                inputPath: typedInput ? inputPath : (inlineInput ? '' : 'INPUT.stk'),
+                inputData: inlineInput ? (sources.preparedStk ?? undefined) : undefined,
                 modelPath: usingModelFile ? modelPath : undefined,
-                alphabet: (usingModelFile || autoDetect) ? undefined : (alphabetSpec || undefined),
-                substModel: showProposalModel && substModel ? substModel : undefined,
+                modelData: usingModelData ? sources.model.content : undefined,
+                alphabet: usingModel || autoDetect ? undefined : (alphabetSpec || undefined),
+                substModel: !usingModelData && showProposalModel && substModel ? substModel : undefined,
                 outputPath: outputPath || undefined,
+                leafAnnotationData: inlineDates ? [{ feature: 'sampling.date', content: sources.dates.content }] : undefined,
                 evolmovesVersion: registry.evolmovesVersion,
                 gitSha: registry.gitSha,
                 timestamp: '',   // omitted for byte-stable previews
@@ -139,7 +155,9 @@ export function App() {
             return { manifest: null, err: String((e as Error).message ?? e) };
         }
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [registry, sel.activePlugins, sel.optValues, inputPath, modelPath, outputPath, usingModelFile, alphabetSpec, substModel]);
+    }, [registry, sel.activePlugins, sel.optValues, inputPath, sources.preparedStk, modelPath, usingModelData,
+        sources.model.content, datesPath, sources.dates.content, outputPath, usingModelFile, usingModel, autoDetect,
+        showProposalModel, alphabetSpec, substModel]);
 
     if (error) return <div className="app error-page">⚠ {error}</div>;
     if (!registry || !groups) return <div className="app loading">Loading registry…</div>;
@@ -258,7 +276,11 @@ export function App() {
                         substModel={substModel}
                     />
 
-                    <ManifestPanel built={built} inputPath={inputPath} plugins={registry.plugins} />
+                    <ManifestPanel
+                        built={built}
+                        inputReady={inputPath.trim() !== '' || sources.preparedStk != null}
+                        plugins={registry.plugins}
+                    />
                 </div>
             </div>
 
