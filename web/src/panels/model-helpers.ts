@@ -184,7 +184,7 @@ export const SUBST_FACTOR_SUBGROUPS: { title: string; names: string[] }[] = [
     // 61-codon models (dN/dS selection) — require a codon model (e.g. -m ecm-rest.json).
     { title: 'Codon models', names: ['codon-site-omega', 'branch-omega', 'branch-site-omega'] },
     // Nucleotide / protein / general-alphabet models.
-    { title: 'Any alphabet (nucleotide / protein / general)', names: ['cat', 'c-mixture', 'mixdom', 'raser', 'raser-persite', 'tkfdp', 'dynfield', 'summed-out'] },
+    { title: 'Any alphabet (nucleotide / protein / general)', names: ['cat', 'c-mixture', 'mixdom', 'raser', 'raser-persite', 'tkfdp', 'dynfield'] },
 ];
 
 /** Human-readable label overrides for value-flag plugin inputs whose raw CLI flag is opaque (keyed

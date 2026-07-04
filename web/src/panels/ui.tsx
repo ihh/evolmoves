@@ -80,7 +80,7 @@ export function pluginSub(d: PluginDescriptor, optValues: OptValues, setOpt: Set
 /** (M3) The cross-group wayfinding / active-state notes for a panel: for each plugin declaring a
  *  `groupNotes` entry whose `group` matches, render `whenActive` when that plugin is selected, else its
  *  `always` standing hint.  Data-driven — this REPLACES the old ad-hoc "selected elsewhere" logic (a
- *  MASCO tree-prior surfaces its Phylogeography note; MixDom/summed-out surface an Indel-panel note). */
+ *  MASCO tree-prior surfaces its Phylogeography note; MixDom surfaces an Indel-panel note). */
 export function GroupNotes({ group, sel }: { group: string; sel: ModelSelection }) {
     const notes: { name: string; text: string }[] = [];
     for (const d of sel.descByName.values()) {
