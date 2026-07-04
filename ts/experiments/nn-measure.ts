@@ -137,6 +137,16 @@ export interface NnMeasureOpts {
     /** Stable cell identifier (family_rung_seed) stamped into the JSON row — lets the sweep's manifest
      *  cross-check detect a MISSING cell (silent attrition) rather than under-counting invisibly. */
     cellId?: string;
+    /** Lever 1 — the GAME: on-policy training on a FRESH simulated episode (fresh truth + N-displaced start)
+     *  every round.  `game:true` selects it over the fixed-fixture on-policy / offline paths. */
+    game?: boolean;
+    /** GAME episodes (defaults to `onPolicyRounds ?? 10`). */
+    gameRounds?: number;
+    /** GAME curriculum on N (prune-graft moves the start is displaced off truth): anneal start→end over
+     *  rounds (defaults: both = `nDisplace`, i.e. constant difficulty). */
+    nDisplaceStart?: number; nDisplaceEnd?: number;
+    /** Discount γ for the forward reward-to-go (default in the trainer). */
+    gamma?: number;
 }
 
 /** GPU routing for the A/B + training chains — 'neither' by default (CPU-deterministic timing).  The
@@ -410,6 +420,58 @@ export async function trainOnPolicy(fx: Fixture, opts: {
     return { weights: Array.from(wTotal), rounds: roundStats };
 }
 
+/** Lever 1 — the "GAME": on-policy training on a FRESH simulated episode EVERY round (Ian, 2026-07-04:
+ *  "train ONLY on simulated data each time; regenerate data fresh for EVERY trajectory; start chain N
+ *  prune-graft moves from truth").  Unlike {@link trainOnPolicy} (which re-logs under the current policy but
+ *  on ONE fixed fixture), each round simulates a NEW truth (fresh random topology + branch lengths + data via
+ *  `buildOracleFixture`) displaced `nDisplace` moves off truth, then re-logs UNDER THE CURRENT policy and
+ *  takes a step.  Fresh diverse puzzles + a known truth per episode ⇒ no memorisation and an oracle to
+ *  validate against; `nDisplace` is a difficulty dial with an optional curriculum (anneal start→end).
+ *  Reward is the truth-free windowed/discounted displacement (matches deployment); a truth-referenced
+ *  RF-to-truth reward is a named follow-on knob.  DB-safe for any weights (the firewall — training never
+ *  touches acceptance).  The KEY diagnostic is the per-round `rewardMean`: on-policy fresh-episode training
+ *  should RAISE the policy's own reward if the residual class helps (vs the biased-offline collapse). */
+export async function trainOnPolicyGame(baseOpts: NnMeasureOpts, opts: {
+    rounds: number; epochsPerRound: number; trainIters: number; thinning: number; burnIn: number; window: number;
+    lr: number; l2: number; rewardWeights?: [number, number, number]; freezeFeatureIndices?: number[];
+    importanceClip?: number; gamma?: number; tmpDir: string; seedBase: number; quiet?: boolean;
+    /** Curriculum on the number of prune-graft moves the start is displaced off truth (defaults: both =
+     *  `baseOpts.nDisplace` ⇒ constant difficulty). */
+    nDisplaceStart?: number; nDisplaceEnd?: number;
+}): Promise<{ weights: number[]; rounds: { deltaInf: number; totalInf: number; rewardMean: number; rows: number; nDisplace: number }[] }> {
+    const D = FEATURE_DIM_V1;
+    const wTotal = new Float64Array(D);
+    const roundStats: { deltaInf: number; totalInf: number; rewardMean: number; rows: number; nDisplace: number }[] = [];
+    const nStart = opts.nDisplaceStart ?? baseOpts.nDisplace;
+    const nEnd = opts.nDisplaceEnd ?? baseOpts.nDisplace;
+    for (let r = 0; r < opts.rounds; r++) {
+        const frac = opts.rounds > 1 ? r / (opts.rounds - 1) : 0;
+        const nDisplace = Math.max(0, Math.round(nStart + frac * (nEnd - nStart)));
+        // FRESH episode: a new simulated truth + data + N-displaced start (distinct seedBase per round).
+        const fx = await buildOracleFixture({ ...baseOpts, seedBase: opts.seedBase + r * 100003 + 1, nDisplace });
+        const scorer = makeLinearResidualScorer(wTotal);   // r=0 ⇒ zeros ⇒ base policy (bit-identical)
+        const data = await collectTrainingData(fx, {
+            seed: opts.seedBase - 1 - r, numIterations: opts.trainIters, thinning: opts.thinning,
+            burnIn: opts.burnIn, tmpDir: opts.tmpDir, residual: scorer,
+        });
+        if (data.rows.length === 0) {                       // a fresh episode may yield no regraft moves — skip it, don't abort the game
+            roundStats.push({ deltaInf: 0, totalInf: Math.max(0, ...Array.from(wTotal, Math.abs)), rewardMean: 0, rows: 0, nDisplace });
+            continue;
+        }
+        const res = trainResidual(data, {
+            window: opts.window, lr: opts.lr, epochs: opts.epochsPerRound, l2: opts.l2,
+            rewardWeights: opts.rewardWeights, freezeFeatureIndices: opts.freezeFeatureIndices, importanceClip: opts.importanceClip, gamma: opts.gamma,
+        });
+        let deltaInf = 0;
+        for (let d = 0; d < D; d++) { wTotal[d] += res.weights[d] ?? 0; deltaInf = Math.max(deltaInf, Math.abs(res.weights[d] ?? 0)); }
+        const totalInf = Math.max(0, ...Array.from(wTotal, Math.abs));
+        roundStats.push({ deltaInf, totalInf, rewardMean: res.rewardMean, rows: data.rows.length, nDisplace });
+        if (!opts.quiet) console.error(`[nn-measure]   GAME round ${r + 1}/${opts.rounds} (N=${nDisplace}): ` +
+            `rows=${data.rows.length} reward=${f(res.rewardMean, 4)} ‖δ‖∞=${f(deltaInf, 3)} ‖w‖∞=${f(totalInf, 3)}`);
+    }
+    return { weights: Array.from(wTotal), rounds: roundStats };
+}
+
 /** Phase 3 — run ONE arm (residual undefined ⇒ BASE) and compute every mixing metric. */
 export async function runArm(fx: Fixture, opts: {
     label: string; seed: number; numIterations: number; thinning: number; burnIn: number;
@@ -519,7 +581,26 @@ export async function runNnMeasure(opts: NnMeasureOpts): Promise<{
         // comparison / the importance-weight fix #2).
         const rw = opts.rewardWeights ?? [1, 1, 1];
         let weights: number[];
-        if (opts.onPolicyRounds && opts.onPolicyRounds > 1) {
+        if (opts.game) {
+            const rounds = opts.gameRounds ?? opts.onPolicyRounds ?? 10;
+            if (!opts.quiet) console.error(`[nn-measure] GAME (fresh simulated episode/round): ${rounds} rounds, ` +
+                `N=${opts.nDisplaceStart ?? opts.nDisplace}→${opts.nDisplaceEnd ?? opts.nDisplace} from truth, ` +
+                `reward [topo,branch,aln]=[${rw.join(',')}]; A/B on a held-out fresh oracle fixture (seed ${opts.seedBase}).`);
+            const gp = await trainOnPolicyGame(opts, {
+                rounds, epochsPerRound: opts.epochsPerRound ?? 1, trainIters: opts.trainIters,
+                thinning: opts.thinning, burnIn: opts.burnIn, window: opts.window, lr: opts.lr ?? 0.05, l2: opts.l2 ?? 0,
+                rewardWeights: opts.rewardWeights, freezeFeatureIndices: opts.freezeAnchor ? [0] : undefined,
+                importanceClip: opts.importanceClip, gamma: opts.gamma, tmpDir, seedBase: opts.seedBase, quiet: opts.quiet,
+                nDisplaceStart: opts.nDisplaceStart, nDisplaceEnd: opts.nDisplaceEnd,
+            });
+            weights = gp.weights;
+            if (!opts.quiet) {
+                const rr = gp.rounds.filter(x => x.rows > 0);
+                const first = rr[0]?.rewardMean ?? 0, last = rr[rr.length - 1]?.rewardMean ?? 0;
+                console.error(`[nn-measure]   GAME reward trace: ${f(first, 4)} → ${f(last, 4)} over ${rr.length} scored rounds ` +
+                    `(RL should RAISE it if the residual class helps).`);
+            }
+        } else if (opts.onPolicyRounds && opts.onPolicyRounds > 1) {
             if (!opts.quiet) console.error(`[nn-measure] ON-POLICY re-log: ${opts.onPolicyRounds} rounds × ` +
                 `${opts.epochsPerRound ?? 10} epochs, reward [topo,branch,aln]=[${rw.join(',')}]${opts.importanceClip !== undefined ? `, IS-clip=${opts.importanceClip}` : ''}`);
             const op = await trainOnPolicy(fx, {
@@ -644,6 +725,11 @@ if (isEntryModule(import.meta.url)) {
         importanceClip: process.argv.includes('--is-clip') ? Number(flag('is-clip', '10')) : undefined,   // off-policy correction
         onPolicyRounds: process.argv.includes('--on-policy-rounds') ? Number(flag('on-policy-rounds', '10')) : undefined,   // fix #3
         epochsPerRound: Number(flag('epochs-per-round', '1')),   // on-policy default (audit 2026-07-04)
+        game: process.argv.includes('--game'),   // lever 1: fresh simulated episode per round
+        gameRounds: process.argv.includes('--game-rounds') ? Number(flag('game-rounds', '20')) : undefined,
+        nDisplaceStart: process.argv.includes('--displace-start') ? Number(flag('displace-start', '2')) : undefined,
+        nDisplaceEnd: process.argv.includes('--displace-end') ? Number(flag('displace-end', '8')) : undefined,
+        gamma: process.argv.includes('--gamma') ? Number(flag('gamma', '0.9')) : undefined,
         quiet: process.argv.includes('--quiet'),   // parallel sweep: suppress table, still writes --out-json
     }).then((r) => process.exit(r.report.trainedWins ? 0 : 0)).catch((e) => { console.error(e); process.exit(1); });
 }
