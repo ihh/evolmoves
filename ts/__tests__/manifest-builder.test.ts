@@ -151,8 +151,18 @@ describe('manifest-builder — pure logic', () => {
         expect(o.sampleGyOmega).toBe(true);
     });
 
-    // Indel dedup: the base TKF92 indel is sampled ONLY via the 'indel-rates' plugin (the hardcoded
-    // base-indel Parameters group was removed). Selecting it still emits --sample-indel + its weights.
+    // The base TKF92 indel is co-sampled via the "TKF92 (base indel)" Parameters group, which drives
+    // the raw sampleIndel / weightIndel* options directly (no plugin selection). The 'indel-rates'
+    // plugin path (below) still exists and produces the SAME options via the CLI/manifest route.
+    it('the base-indel Parameters group drives --sample-indel + move weights via raw optionValues (no plugin)', () => {
+        const o = buildManifestOptions({
+            activePlugins: [],
+            optionValues: { sampleIndel: true, weightIndelKappa: '1' },
+            inputPath: '/a', alphabet: 'dna',
+        }, PLUGINS);
+        expect(o.sampleIndel).toBe(true);
+        expect(o.weightIndelKappa).toBe(1);
+    });
     it("the 'indel-rates' plugin emits --sample-indel with the κ/rate/r move weights", () => {
         const o = buildManifestOptions({ activePlugins: ['indel-rates'], inputPath: '/a', alphabet: 'dna' }, PLUGINS);
         expect(o.sampleIndel).toBe(true);

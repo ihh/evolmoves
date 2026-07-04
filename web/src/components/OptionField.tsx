@@ -9,11 +9,13 @@ interface Props {
     spec: OptionSpec;
     value: string | boolean | undefined;
     onChange: (key: string, value: string | boolean | undefined) => void;
+    /** A human-readable label override; when absent, the label is derived from the raw CLI flag. */
+    label?: string;
 }
 
-export function OptionField({ spec, value, onChange }: Props) {
+export function OptionField({ spec, value, onChange, label: labelOverride }: Props) {
     const id = `opt-${spec.key}`;
-    const label = spec.cliFlag.replace(/,?\s*<.*?>|,?\s*\[.*?\]/g, '').trim();
+    const label = labelOverride ?? spec.cliFlag.replace(/,?\s*<.*?>|,?\s*\[.*?\]/g, '').trim();
 
     if (spec.kind === 'boolean') {
         return (
