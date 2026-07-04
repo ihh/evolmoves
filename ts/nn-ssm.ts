@@ -168,11 +168,19 @@ function seqCompare(a: SymIndex[], b: SymIndex[]): number {
  *
  *  Cost note: the per-region residue-string sort is bounded/polynomial; a named optimisation (sort by a
  *  per-move precomputed ordinal, or memoise per-region embeddings) removes the O(L) comparison factor. */
-export function encodeSubtreeSSM(history: History, leafSet: Set<Node>, params: BiSSMParams): number[] {
+export function encodeSubtreeSSM(
+    history: History, leafSet: Set<Node>, params: BiSSMParams,
+    /** Per-MOVE memo `Node → embedding` (a leaf's residue string is move-invariant, so it is encoded ONCE
+     *  across the query subtree AND every candidate key subtree).  Fresh per move; the cached embedding is
+     *  identical to the uncached one, so it never affects the canonical result. */
+    rowCache?: Map<Node, number[]>,
+): number[] {
     const De = params.De;
     const rows = [...leafSet].map(v => {
         const seq = history.seqs.get(v) ?? [];
-        return { seq, emb: encodeRowSSM(seq, params) };
+        let emb = rowCache?.get(v);
+        if (emb === undefined) { emb = encodeRowSSM(seq, params); rowCache?.set(v, emb); }
+        return { seq, emb };
     });
     rows.sort((a, b) => seqCompare(a.seq, b.seq));
     const acc = new Float64Array(De);

@@ -26,6 +26,7 @@ import { Real } from './mathutil';
 import { Node, Tree, BranchKey, makeBranchKey, parseBranch, degree } from './tree';
 import { History } from './history';
 import { bfsNodeDepths } from './mcmc-runner';
+import { BiSSMParams, encodeSubtreeSSM, initSelectiveSSM, SSM_DE } from './nn-ssm';
 
 /** Feature-schema version.  Logged trajectory rows carry it so a replay can reject a mismatched
  *  featurizer.  BUMP (never mutate a shipped layout) to add/reorder features.
@@ -198,4 +199,50 @@ export function extractCandidateFeatures(input: CandidateFeatureInput): Float32A
     out[6] = degree(n, history.tree) === 1 ? 1 : 0;                  // terminal target edge?
     out[7] = rankFrac;                                               // NONLINEAR ordinal read of sSubst
     return out;
+}
+
+// ---------------------------------------------------------------------------
+// Selective-SSM attention inputs (`\secref{nnssm}`) — the geometry featurizers COMPOSED with the SSM
+// subtree embeddings into the attention query `g` and key `f_c`.  The SSM block is a Float64 attention input
+// (NOT part of the logged Float32 geometry vector — it is recomputed from the history's ungapped sequences,
+// which the featuriser reads canonically).  Both blocks are canonical, so the composed residual preserves the
+// MH ratio (the sole obligation of `\secref{nnresidual}`); the full-pipeline invariance is gated by
+// `nn-ssm-invariance.test.ts` (attention-residual case) / `nn-features-invariance.test.ts`.
+// ---------------------------------------------------------------------------
+
+/** Per-MOVE selective-SSM context: the frozen params + a fresh `Node → embedding` cache (each leaf encoded
+ *  ONCE across the query subtree and all candidate key subtrees). */
+export interface SSMContext { params: BiSSMParams; rowCache: Map<Node, number[]>; }
+
+/** Build a fresh per-move SSM context for an alphabet of size `Din` (params memoised by (seed,Din)). */
+export function makeSSMContext(Din: number, opts?: { seed?: number }): SSMContext {
+    return { params: initSelectiveSSM(Din, opts), rowCache: new Map<Node, number[]>() };
+}
+
+/** The attention QUERY dimension when the SSM block is present: geometry context ⊕ SSM (`{@link CONTEXT_DIM}`
+ *  + `{@link SSM_DE}` = 20). */
+export const ATTENTION_CONTEXT_DIM = CONTEXT_DIM + SSM_DE;
+/** The attention KEY dimension when the SSM block is present: geometry candidate ⊕ SSM (`{@link
+ *  FEATURE_DIM_V1}` + `{@link SSM_DE}` = 24). */
+export const ATTENTION_CANDIDATE_DIM = FEATURE_DIM_V1 + SSM_DE;
+
+/** Attention QUERY vector `g`: the geometry context features, optionally followed by the SSM embedding of the
+ *  PRUNED subtree `S(x)` (leaves reachable from `x` without crossing `j`).  `ssm` absent ⇒ geometry only
+ *  (length {@link CONTEXT_DIM}); present ⇒ length {@link ATTENTION_CONTEXT_DIM}.  Float64. */
+export function attentionQueryFeatures(
+    history: History, j: Node, x: Node, nCandidates: number, ssm?: SSMContext,
+): number[] {
+    const g = extractContextFeatures(history, j, x, nCandidates);
+    if (!ssm) return g;
+    return g.concat(encodeSubtreeSSM(history, prunedSubtreeLeafSet(history.tree, j, x), ssm.params, ssm.rowCache));
+}
+
+/** Attention KEY vector `f_c`: the geometry candidate features, optionally followed by the SSM embedding of
+ *  the CANDIDATE REGION `S(c)` (the far side of the candidate edge — leaves reachable from `n` without
+ *  crossing `l`, the mirror of the query's pruned subtree).  `ssm` absent ⇒ geometry only (length {@link
+ *  FEATURE_DIM_V1}); present ⇒ length {@link ATTENTION_CANDIDATE_DIM}.  Float64. */
+export function attentionKeyFeatures(input: CandidateFeatureInput, ssm?: SSMContext): number[] {
+    const f = Array.from(extractCandidateFeatures(input));
+    if (!ssm) return f;
+    return f.concat(encodeSubtreeSSM(input.history, prunedSubtreeLeafSet(input.history.tree, input.l, input.n), ssm.params, ssm.rowCache));
 }
