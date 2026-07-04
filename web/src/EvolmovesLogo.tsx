@@ -31,7 +31,10 @@ function distinctHues(n: number): string[] {
 export function EvolmovesLogo({ seed: seedProp }: { seed?: number | string } = {}) {
     // Procedural: a fresh random tree each load, unless a seed is pinned (the chooser passes one).
     const [seed] = useState<number | string>(() => seedProp ?? Math.floor(Math.random() * 1e9));
-    const [svg, setSvg] = useState(() => makeSwayingTreeScene({ seed, moon: true, palette: PALETTE, critters: [] }));
+    // TEMP (Ian is evaluating the look): a RANDOM moon phase each load.  Remove this `moonPhase` to fall
+    // back to the real phase for today — the scene defaults to moonPhaseFromDate() when moonPhase is omitted.
+    const [moonPhase] = useState(() => Math.random());
+    const [svg, setSvg] = useState(() => makeSwayingTreeScene({ seed, moon: true, moonPhase, palette: PALETTE, critters: [] }));
 
     useEffect(() => {
         let cancelled = false;
@@ -48,7 +51,7 @@ export function EvolmovesLogo({ seed: seedProp }: { seed?: number | string } = {
             const present = marks.filter(() => Math.random() < 0.5);
             const hues = distinctHues(present.length);
             // Math.random for the critter branch pick → a little per-load variety within each region.
-            setSvg(makeSwayingTreeScene({ seed, moon: true, palette: PALETTE, critters: present.map((s, i) => ({ svg: s, color: hues[i] })), critterRng: Math.random }));
+            setSvg(makeSwayingTreeScene({ seed, moon: true, moonPhase, palette: PALETTE, critters: present.map((s, i) => ({ svg: s, color: hues[i] })), critterRng: Math.random }));
         });
         return () => { cancelled = true; };
     }, [seed]);

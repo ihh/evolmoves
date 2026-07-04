@@ -231,7 +231,30 @@ function starPoints(cx: number, cy: number, r: number): string {
 const star = (cx: number, cy: number, r: number, fill: string) =>
   `<polygon points="${starPoints(cx, cy, r)}" fill="${fill}"/>`;
 
-function moonMarkup(color: string, cx = 660, cy = 140, r = 58, filled = false): string {
+/** The current lunar phase as a fraction in [0,1): 0 = new moon, 0.25 = first quarter, 0.5 = full,
+ *  0.75 = last quarter — from a known new-moon epoch (2000-01-06 18:14 UTC) + the mean synodic month.
+ *  Accurate to ~a few hours, which is plenty for a decorative logo. */
+export function moonPhaseFromDate(date: Date = new Date()): number {
+  const KNOWN_NEW_MOON = Date.UTC(2000, 0, 6, 18, 14);
+  const SYNODIC = 29.53058867 * 86400000;   // mean synodic month, ms
+  return ((((date.getTime() - KNOWN_NEW_MOON) % SYNODIC) + SYNODIC) % SYNODIC) / SYNODIC;
+}
+
+/** SVG path for the LIT part of a moon at `phase` (0=new … 0.5=full … →1=new): the lit-limb semicircle
+ *  (right when waxing, left when waning) closed by the terminator semi-ellipse (horizontal radius
+ *  r·|cos 2π·phase|, so a straight line at the quarters and a full circle at new/full). */
+function moonPhasePath(cx: number, cy: number, r: number, phase: number): string {
+  const cos = Math.cos(phase * 2 * Math.PI);
+  const rx = Math.abs(r * cos);
+  const gibbous = cos < 0;         // > half lit
+  const waxing = phase < 0.5;      // lit on the right
+  const limbSweep = waxing ? 1 : 0;
+  const termSweep = gibbous ? (waxing ? 1 : 0) : (waxing ? 0 : 1);
+  return `M${f(cx)},${f(cy - r)} A${f(r)},${f(r)} 0 0 ${limbSweep} ${f(cx)},${f(cy + r)} ` +
+    `A${f(rx)},${f(r)} 0 0 ${termSweep} ${f(cx)},${f(cy - r)} Z`;
+}
+
+function moonMarkup(color: string, cx = 660, cy = 140, r = 58, filled = false, phase?: number): string {
   const craters: Array<[number, number, number]> = [
     [-14, -8, 6],
     [10, 6, 9],
@@ -241,6 +264,22 @@ function moonMarkup(color: string, cx = 660, cy = 140, r = 58, filled = false): 
   // The crater offsets/radii were authored for r=58; scale them so the moon looks the SAME at any
   // radius (s=1 ⇒ byte-identical to the original — e.g. the 404 scene, which always uses r=58).
   const s = r / 58;
+  if (filled && phase !== undefined) {
+    // Phased moon: a faint full disc (the whole moon stays subtly visible) + the illuminated part, with
+    // craters clipped to the lit region.  Everything is `color`, so the em-moon-glow saturation pulse
+    // (a filter on the wrapping .em-moon group) applies unchanged.
+    const lit = moonPhasePath(cx, cy, r, phase);
+    const clipId = `moonclip-${Math.round(cx)}-${Math.round(cy)}`;
+    const litCraters = craters
+      .map(([dx, dy, rr]) => `<circle cx="${f(cx + dx * s)}" cy="${f(cy + dy * s)}" r="${f(rr * s)}" fill="rgba(0,0,0,0.22)"/>`)
+      .join("");
+    return (
+      `<circle cx="${f(cx)}" cy="${f(cy)}" r="${f(r)}" fill="${color}" opacity="0.16"/>` +
+      `<clipPath id="${clipId}"><path d="${lit}"/></clipPath>` +
+      `<path d="${lit}" fill="${color}"/>` +
+      `<g clip-path="url(#${clipId})">${litCraters}</g>`
+    );
+  }
   if (filled) {
     // Solid disc with darker crater spots — the evolmoves logo (its fill takes the em-moon-glow pulse).
     return (
@@ -459,6 +498,8 @@ export interface SwayingTreeOptions {
   swayBranches?: number;
   /** Show the moon (default false — the logo is just the tree). */
   moon?: boolean;
+  /** Moon phase 0..1 (0 = new, 0.5 = full).  Omitted ⇒ the real phase for today ({@link moonPhaseFromDate}). */
+  moonPhase?: number;
   /** Show the ground line (default false). */
   ground?: boolean;
   /** Fraction of the tree height (from the base up) to trim off + fade out (default 1/3). */
@@ -486,7 +527,7 @@ export interface SwayingTreeOptions {
  * attachment — CSS `rotate()` on it then swings the limb about that point (the `.nf-critter` idiom).
  */
 export function makeSwayingTreeScene(options: SwayingTreeOptions = {}): string {
-  const { seed = 7, palette = {}, critters = [], swayBranches = 10, moon = false, ground = false, trimFraction = 1 / 3, treeOpacity = 1, width, height } = options;
+  const { seed = 7, palette = {}, critters = [], swayBranches = 10, moon = false, moonPhase, ground = false, trimFraction = 1 / 3, treeOpacity = 1, width, height } = options;
   const ink = palette.ink ?? "#111";
   const paper = palette.paper === undefined ? "#fff" : palette.paper;
   const hasPaper = !!paper && paper !== "transparent" && paper !== "none";
@@ -597,7 +638,8 @@ export function makeSwayingTreeScene(options: SwayingTreeOptions = {}): string {
     // Centre just past the tree's right edge so only ~1/3 of the moon overlaps the canopy; the rest
     // sits in open space to the right. Grow the bbox RIGHT only (width) — the height is unchanged.
     const mcx = maxX + 0.15 * mr, mcy = minY + 1.5 * mr;
-    moonSvg = moonMarkup(moonColor, mcx, mcy, mr, true);   // filled disc (evolmoves logo)
+    // Phased moon: the caller's `moonPhase`, else today's real phase.  (evolmoves logo)
+    moonSvg = moonMarkup(moonColor, mcx, mcy, mr, true, moonPhase ?? moonPhaseFromDate());
     maxX = Math.max(maxX, mcx + mr);
   }
 
