@@ -100,9 +100,19 @@ describe('resolveProposalQ', () => {
       .toThrow(/not alphabet kind/);
   });
 
-  test('an alphabet with no proposal-ready auto-pick throws', () => {
-    const weird: Alphabet = ['X', 'Y', 'Z']; // kind "other" — no auto-pick default
-    expect(() => resolveProposalQ(dnaHistory(), weird))
-      .toThrow(/no proposal-ready model for alphabet kind/);
+  test('a custom "other" alphabet auto-picks the GTR proposal (every kind now has one)', () => {
+    // Was: threw ("no proposal-ready model for kind 'other'").  Now kind "other" auto-picks GTR
+    // (warm-init π + uniform exchangeabilities, promotes to GTR), so it RESOLVES.  Use a genuinely
+    // 3-symbol history so the empirical-frequency count matches the alphabet size.
+    const CUSTOM: Alphabet = ['X', 'Y', 'Z'];
+    const rows = new Map<string, string>([['A', 'XYZ'], ['B', 'XYY'], ['C', 'XZZ']]);
+    const history = parseTreeAndMSA(NEWICK, rows, CUSTOM).history;
+    const Q = resolveProposalQ(history, CUSTOM);
+    expect(Q.getRepresentativeDense().getSize()).toBe(3);
+  });
+
+  test('resolveProposalQ still throws for an unknown explicit modelName', () => {
+    expect(() => resolveProposalQ(dnaHistory(), DNA, { modelName: 'nope' }))
+      .toThrow(/no proposal-ready model named/);
   });
 });
