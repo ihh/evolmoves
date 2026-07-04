@@ -33,6 +33,7 @@ import { buildMultiFamilyDefault, runMultiFamilyMCMC } from '../multifamily-mcmc
 import { prepareOverrideSharing } from '../multifamily-override-sharing';
 import { buildSharedTreeCollection, runSharedTreeMultiFamilyMCMC, SharedTreeOptions, RATE_MULTIPLIER_SLOT } from '../multifamily-sharedtree';
 import { makeTKFLogLikelihood } from '../mcmc';
+import { runSingleChainAnalysis, buildAnalysisConfig, AnalysisResolvedInputs, AnalysisHooks } from '../run-analysis';
 import { GetTreeNodes, parseBranch, BranchKey } from '../tree';
 import {
     treeHeight, totalTreeLength, totalAlignmentLength,
@@ -789,179 +790,6 @@ async function executeMcmcRun(opts: any): Promise<void> {
                 '(only the likelihood-weighted attachment policy has per-candidate selection logits to log).\n');
         }
 
-        const moveWeights: MCMCMoveWeights = {
-            alignSubtree: cfg.weightAlign,
-            alignBranch: cfg.weightBranch,
-            alignNode: cfg.weightNode,
-            pruneGraftAlign: cfg.weightSpra,
-            pruneGraft: cfg.weightSpr,
-            nniAlign: cfg.weightNnia,
-            nni: cfg.weightNni,
-            treeScale: cfg.weightScale,
-            branchSlide: cfg.weightSlide,
-            sliceBranch: cfg.weightSliceBranch,
-            slideNode: cfg.weightSlideNode,
-            slideNodeAlign: cfg.weightSlideNodeAlign,
-            reattachMtm: cfg.weightSpraPendantMtm,
-            timeValidSlideMtm: cfg.weightTimevalidSlideMtm,
-            timeValidSlide: cfg.weightTimevalidSlide,
-        };
-
-        if (opts.sampleTkfdp) {
-            // TKF-DP is FIXED-ALIGNMENT in this version (column-changing realignment is a
-            // later increment): disable every move that changes the alignment columns OR the
-            // topology (the partition / Potts / α_z resampling are the term's own operators).
-            // The disabled set is DERIVED from the canonical effect-class sets
-            // (ALIGNMENT_MOVES ∪ MODE1_TOPOLOGY_MOVES ∪ MODE2_NATIVE_TOPOLOGY_MOVES) so a new
-            // alignment/topology move is caught automatically — the old hand-list had gone
-            // stale (it omitted alignBranchFull / alignNodeFull).  Branch-length SCALING moves
-            // (treeScale / branchSlide) are KEPT — they change the substitution likelihood, not
-            // the columns, so the partition stays valid.  EXCEPTION (bespoke, preserved):
-            // sliceBranch is ALSO disabled even though it's a branch-length move — its
-            // peeled-likelihood fast-path does NOT route through the 'substitution-felsenstein'
-            // override TKF-DP installs, so it would mis-score the branch.  Do NOT re-enable
-            // without confirming sliceBranch honours the factor override.
-            const tkfdpDisabled: (keyof MCMCMoveWeights)[] = [
-                ...ALIGNMENT_MOVES, ...MODE1_TOPOLOGY_MOVES, ...MODE2_NATIVE_TOPOLOGY_MOVES, 'sliceBranch',
-            ];
-            // --tkfdp-realign keeps alignBranch LIVE (the pinned-pair realign co-samples the
-            // alignment within a partition-preserving span via proposeRealignAnchors).
-            const keepAlignBranch = !!opts.tkfdpRealign;
-            const requested = tkfdpDisabled.filter((k) => !(keepAlignBranch && k === 'alignBranch') && (moveWeights[k] ?? 0) > 0);
-            for (const k of tkfdpDisabled) {
-                if (keepAlignBranch && k === 'alignBranch') continue;
-                moveWeights[k] = 0;
-            }
-            if (requested.length > 0 && !quiet) {
-                process.stderr.write(`--sample-tkfdp (fixed-alignment): DISABLED alignment/topology move(s) [${requested.join(', ')}] — TKF-DP samples the partition + coupling, not the alignment or topology. Branch-length scaling (treeScale/branchSlide) stays; opt into topology with --weight-tkfdp-topology.\n`);
-            }
-            // #230: TKF-DP TOPOLOGY co-sampling — opt-in via --weight-tkfdp-topology (default 0 ⇒
-            // fixed topology).  tkfdpTopology was disabled above (it's in MODE1_TOPOLOGY_MOVES);
-            // re-enable it here if requested.  It is the ONLY topology move compatible with the
-            // born-only column-changing repair (the reattachMTM-routed nni/pruneGraft fold the
-            // prior into w_z and throw on a repair term).
-            const wTkfdpTopo = parseFloat(opts.weightTkfdpTopology);
-            if (wTkfdpTopo > 0) moveWeights.tkfdpTopology = wTkfdpTopo;
-        }
-
-        if (opts.sampleDynfield) {
-            // dynfield (cap>2 latent-dynamic-field) is FIXED-ALIGNMENT in this CLI version
-            // (column-changing realignment routes through the born-only repair — a later
-            // increment): disable every move that changes the alignment columns OR the topology
-            // (the partition / site-class / field-parameter resampling are the term's own
-            // operators).  Same canonical disabled set + branch-length-scaling-kept rationale as
-            // --sample-tkfdp above (sliceBranch is also disabled: its peeled-likelihood fast-path
-            // does NOT route through the 'substitution-felsenstein' override dynfield installs).
-            const dynfieldDisabled: (keyof MCMCMoveWeights)[] = [
-                ...ALIGNMENT_MOVES, ...MODE1_TOPOLOGY_MOVES, ...MODE2_NATIVE_TOPOLOGY_MOVES, 'sliceBranch',
-            ];
-            const requested = dynfieldDisabled.filter((k) => (moveWeights[k] ?? 0) > 0);
-            for (const k of dynfieldDisabled) moveWeights[k] = 0;
-            if (requested.length > 0 && !quiet) {
-                process.stderr.write(`--sample-dynfield (fixed-alignment): DISABLED alignment/topology move(s) [${requested.join(', ')}] — dynfield samples the partition + site-classes + field parameters, not the alignment or topology. Branch-length scaling (treeScale/branchSlide) stays.\n`);
-            }
-        }
-
-        if (opts.sampleCat) {
-            // CAT (CAT-Poisson DP site-profile mixture, \secref{cat}) is FIXED-ALIGNMENT in
-            // this CLI version (the column-changing repair is a later increment): the DP
-            // partition/profiles are keyed by column, so disable every move that changes the
-            // alignment columns or the topology.  Same canonical disabled set + kept
-            // branch-length-scaling rationale as --sample-tkfdp / --sample-dynfield above.
-            const catDisabled: (keyof MCMCMoveWeights)[] = [
-                ...ALIGNMENT_MOVES, ...MODE1_TOPOLOGY_MOVES, ...MODE2_NATIVE_TOPOLOGY_MOVES, 'sliceBranch',
-            ];
-            const requested = catDisabled.filter((k) => (moveWeights[k] ?? 0) > 0);
-            for (const k of catDisabled) moveWeights[k] = 0;
-            if (requested.length > 0 && !quiet) {
-                process.stderr.write(`--sample-cat (fixed-alignment): DISABLED alignment/topology move(s) [${requested.join(', ')}] — CAT samples the per-column class partition + per-class profiles + α, not the alignment or topology. Branch-length scaling (treeScale/branchSlide) stays.\n`);
-            }
-        }
-
-        if (opts.sampleSiteOmega) {
-            // Codon site-ω (\secref{codonsiteomega}) is FIXED-ALIGNMENT (the per-column ω-class
-            // partition is keyed by column): disable alignment/topology moves — same canonical
-            // disabled set + kept branch-length-scaling rationale as --sample-cat above.
-            const siteOmegaDisabled: (keyof MCMCMoveWeights)[] = [
-                ...ALIGNMENT_MOVES, ...MODE1_TOPOLOGY_MOVES, ...MODE2_NATIVE_TOPOLOGY_MOVES, 'sliceBranch',
-            ];
-            const requested = siteOmegaDisabled.filter((k) => (moveWeights[k] ?? 0) > 0);
-            for (const k of siteOmegaDisabled) moveWeights[k] = 0;
-            if (requested.length > 0 && !quiet) {
-                process.stderr.write(`--sample-site-omega (fixed-alignment): DISABLED alignment/topology move(s) [${requested.join(', ')}] — the per-site ω-class mixture is column-keyed. Branch-length scaling stays.\n`);
-            }
-        }
-
-        if (opts.sampleRaserPersite) {
-            // Per-site RASER (\secref{raserpersite}) is FIXED-ALIGNMENT (the per-column ν-class
-            // partition site.nuClass is keyed by column) — UNLIKE the global-ν v1 (--sample-raser),
-            // which has no column latent and co-samples the alignment freely.  Same canonical
-            // disabled set + kept branch-length-scaling as --sample-site-omega / --sample-cat.
-            const raserPersiteDisabled: (keyof MCMCMoveWeights)[] = [
-                ...ALIGNMENT_MOVES, ...MODE1_TOPOLOGY_MOVES, ...MODE2_NATIVE_TOPOLOGY_MOVES, 'sliceBranch',
-            ];
-            const requested = raserPersiteDisabled.filter((k) => (moveWeights[k] ?? 0) > 0);
-            for (const k of raserPersiteDisabled) moveWeights[k] = 0;
-            if (requested.length > 0 && !quiet) {
-                process.stderr.write(`--sample-raser-persite (fixed-alignment): DISABLED alignment/topology move(s) [${requested.join(', ')}] — the per-site ν-class mixture is column-keyed. Branch-length scaling stays.\n`);
-            }
-        }
-
-        if (opts.branchSiteOmega) {
-            // Branch-SITE ω (\secref{branchsite}, Yang-Nielsen model A) is BOTH column-keyed (the
-            // per-site 4-class partition) AND branch-keyed (the foreground clade's branch set): so
-            // it is FIXED-ALIGNMENT (column partition) AND FIXED-TOPOLOGY (foreground branch set) —
-            // the union of the --sample-site-omega and --branch-omega disabled sets.  Branch-length
-            // scaling stays.
-            const branchSiteDisabled: (keyof MCMCMoveWeights)[] = [
-                ...ALIGNMENT_MOVES, ...MODE1_TOPOLOGY_MOVES, ...MODE2_NATIVE_TOPOLOGY_MOVES, 'sliceBranch',
-            ];
-            const requested = branchSiteDisabled.filter((k) => (moveWeights[k] ?? 0) > 0);
-            for (const k of branchSiteDisabled) moveWeights[k] = 0;
-            if (requested.length > 0 && !quiet) {
-                process.stderr.write(`--branch-site-omega (fixed-alignment + fixed-topology): DISABLED alignment/topology move(s) [${requested.join(', ')}] — the per-site ω-class mixture is column-keyed and the foreground clade is topology-keyed. Branch-length scaling stays.\n`);
-            }
-        }
-
-        if (opts.branchOmega) {
-            // Branch-site ω (\secref{branchmodel}) is FIXED-TOPOLOGY (the foreground clade's branch
-            // set — the κ branch→class map — is derived from the topology + node ids): disable
-            // TOPOLOGY moves only.  UNLIKE the per-column mixtures, alignment moves are FINE (κ is
-            // branch-keyed, not column-keyed), as are branch-length moves.
-            const branchOmegaDisabled: (keyof MCMCMoveWeights)[] = [
-                ...MODE1_TOPOLOGY_MOVES, ...MODE2_NATIVE_TOPOLOGY_MOVES,
-            ];
-            const requested = branchOmegaDisabled.filter((k) => (moveWeights[k] ?? 0) > 0);
-            for (const k of branchOmegaDisabled) moveWeights[k] = 0;
-            if (requested.length > 0 && !quiet) {
-                process.stderr.write(`--branch-omega (fixed-topology): DISABLED topology move(s) [${requested.join(', ')}] — the foreground clade's branch set is topology-keyed. Alignment + branch-length moves stay.\n`);
-            }
-        }
-
-        if (opts.mixdom || opts.sampleMixdom) {
-            // MixDom v1 is FIXED-TOPOLOGY.  The within-gap ordering ψ ('indel.ordering')
-            // is keyed by BRANCH, so a topology move that creates a new branch leaves ψ
-            // without a path for it during the move's transient forward eval (the
-            // mixdomColumnOrder composer throws).  The ALIGNMENT is still co-sampled —
-            // alignSubtree/alignBranch/alignNode route through the decoupled-realign +
-            // reconcileOrdering machinery (DB-validated by the joint-(H,ψ) gate) — and so
-            // are branch lengths (treeScale/branchSlide/sliceBranch change lengths, not the
-            // branch SET, so ψ stays valid).  Topology co-sampling under MixDom (reconciling
-            // ψ across new/removed branches, then DB-validating the joint (H,ψ,topology)) is
-            // a clearly-scoped follow-up — mirroring TKF-DP's fixed-alignment→topology path.
-            // Every TOPOLOGY-changing builtin (Mode-1 topology moves incl. tkfdpTopology,
-            // plus the Mode-2-native time-valid slides) — from the canonical classification
-            // in mcmc-runner, so a future topology move is caught here automatically.
-            // Branch-length moves (treeScale/branchSlide/sliceBranch) are KEPT: they change
-            // lengths, not the branch SET, so ψ stays valid.
-            const mixdomTopoMoves = [...MODE1_TOPOLOGY_MOVES, ...MODE2_NATIVE_TOPOLOGY_MOVES];
-            const requested = mixdomTopoMoves.filter((k) => (moveWeights[k] ?? 0) > 0);
-            for (const key of mixdomTopoMoves) moveWeights[key] = 0;
-            if (requested.length > 0 && !quiet) {
-                process.stderr.write(`Note: --mixdom is fixed-topology in v1; disabling topology move(s) ${requested.join(', ')} (set weight 0). The alignment + within-gap ordering ψ are still co-sampled.\n`);
-            }
-        }
-
         const expansionProb = cfg.expansionProb;
         const bandWidth = cfg.bandWidth;
         const scaleBound = cfg.scaleBound;
@@ -1058,12 +886,6 @@ async function executeMcmcRun(opts: any): Promise<void> {
         // mixture (e.g. LG+C10) posterior without paying the mixture Forward in
         // the proposal — the accept rescores only changed columns (column memo).
         let finalTarget: MCMCConfig['finalTarget'];
-        // F2.9: the ancestral-sequence Gibbs term registered by --summed-out-msa, pushed
-        // onto priorTerms once the array exists (it must be built AFTER initialHistory is
-        // parsed + Mode-1-unrooted; the finalTarget is set here so the mutual-exclusivity
-        // guards above still apply).
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any -- LogTargetTerm, kept loose like priorTerms
-        let summedOutAncestralTerm: any;
         if (opts.finalTarget) {
             const ftModel = loadModel(opts.finalTarget);
             if (ftModel.alphabet.join('') !== alphabet.join('')) {
@@ -1075,63 +897,6 @@ async function executeMcmcRun(opts: any): Promise<void> {
             finalTarget = makeSubstitutionSwapTarget(ftModel.params.sub, label);
             if (!quiet) process.stderr.write(
                 `Final target: substitution rescored under '${label}'; proposal + indel terms from '${modelPath ? path.basename(modelPath) : `built-in (${opts.alphabet})`}'.\n`);
-        }
-
-        if (opts.summedOutMsa) {
-            // --summed-out-msa: sample the summed-out-MSA target
-            //     π(H, anc)  ∝  P_seq(all node seqs) · P(align | seqs)
-            // via ts/ancestral-target.ts `withAncestralSeqs` (+ ts/summed-out-examples.ts).  P_seq
-            // is a FULL-sequence model (the MSA is summed OUT of each per-branch marginal); the
-            // explicit MSA the chain still samples is re-weighted to a nuisance by P(align|seqs).
-            // The ancestral residues persist in the 'ancestral.sequences' slot and are resampled
-            // by an MH independence sampler; alignment moves reconcile them (with the rjMCMC
-            // density folded into the H-R).
-            //
-            // GUARDS.  The term OWNS both likelihood factors (substitution + indel) and declares
-            // realignDecoupledFactors, so it is mutually exclusive with --final-target and the
-            // other factor-owning plugins.
-            if (opts.finalTarget) {
-                process.stderr.write('Error: --summed-out-msa installs a factor-owning summed-out target, so it is mutually exclusive with --final-target\n');
-                process.exit(1);
-            }
-            // (substitution + indel factor single-ownership enforced centrally by
-            // checkFactorExclusivity, ts/factor-registry.ts.)
-            const alignAux = String(opts.alignAux ?? 'tkf92');
-            if (alignAux !== 'uniform' && alignAux !== 'tkf92') {
-                process.stderr.write(`Error: --align-aux must be 'uniform' or 'tkf92', got '${alignAux}'\n`);
-                process.exit(1);
-            }
-            const soModel = String(opts.summedOutModel ?? 'fixed-pairhmm');
-            const { fixedPairHMMAncestralTarget, tkf92IdentityAncestralTarget } = await import('../summed-out-examples');
-            if (soModel === 'tkf92-identity') {
-                // P_seq = P(seqs)_tkf92 — provably reproduces the base-TKF92 chain (the identity golden).
-                summedOutAncestralTerm = tkf92IdentityAncestralTarget(params, { alignAux: alignAux as ('uniform' | 'tkf92') });
-            } else if (soModel === 'fixed-pairhmm') {
-                // P_seq = a fixed, time-independent, non-TKF92 pair HMM (the example demonstrator).
-                summedOutAncestralTerm = fixedPairHMMAncestralTarget(params, params.sub.getEqmProbs(), { alignAux: alignAux as ('uniform' | 'tkf92') });
-            } else {
-                process.stderr.write(`Error: --summed-out-model must be 'fixed-pairhmm' or 'tkf92-identity', got '${soModel}'\n`);
-                process.exit(1);
-            }
-            // Move-pool restriction.  The term's realignDecoupledFactors activates the
-            // onHistoryProposed reconcile on the ALIGNMENT moves (which keeps the ancestral slot
-            // length-valid + carries the rjMCMC density) but also trips the runner's reattachMTM
-            // DB guard on the TOPOLOGY moves — so disable MODE1/MODE2 topology moves (a
-            // topology-aware ancestral reconcile through reattachMTM is future work).  KEEP: the
-            // alignment moves (fire the reconcile), treeScale/branchSlide/sliceBranch (change
-            // branch lengths, not columns), and the resampleAncestral MH op.
-            const summedOutDisabled: (keyof MCMCMoveWeights)[] = [
-                ...MODE1_TOPOLOGY_MOVES, ...MODE2_NATIVE_TOPOLOGY_MOVES,
-            ];
-            const soDisabled = summedOutDisabled.filter((k) => (moveWeights[k] ?? 0) > 0);
-            for (const k of summedOutDisabled) moveWeights[k] = 0;
-            if (!quiet) process.stderr.write(
-                `Registered summed-out-MSA target (P_seq='${soModel}', Service-A '${alignAux}' alignment auxiliary). ` +
-                `Samples π(H,anc) ∝ P_seq(seqs)·P(align|seqs); ancestral residues resampled by an MH ` +
-                `independence sampler and reconciled on alignment moves.` +
-                (soDisabled.length > 0 ? ` Disabled topology moves [${soDisabled.join(', ')}] ` +
-                    `(realignDecoupledFactors trips the reattachMTM DB guard; alignment + branch-length + ` +
-                    `ancestral moves remain).` : '') + '\n');
         }
 
         if (!quiet) process.stderr.write('Parsing input alignment...\n');
@@ -1358,782 +1123,30 @@ async function executeMcmcRun(opts: any): Promise<void> {
             writeTraceHeader(traceFd);
         }
 
-        // Sampling-term registration (F2.1 GTR, F2.4 +Γ/+I, F5.10 tabulated,
-        // Exp BL prior).  Each --flag adds a LogTargetTerm to priorTerms;
-        // Stage 2B's term-operator scheduling picks up the corresponding
-        // operators alongside the built-in moves.
-        const priorTerms: any[] = [];
-        // Phase 1 (doc/archive/worker-term-serialization.md): plain-data specs parallel
-        // to `priorTerms`, built from the SAME opts object so the two never drift.
-        // They let the replica ladder run parameter sampling on the CONCURRENT path
-        // (the worker rebuilds the live terms via buildTerm).  Time-tree terms have
-        // no spec — but Mode-2 is single-chain only, so they never need one.
-        const priorTermSpecs: LogTargetTermSpec[] = [];
-        // R4: register a sampling term ONCE.  Build the live term FROM its plain-data
-        // spec (via `buildTerm`) and push both, so the serialized spec and the live
-        // term cannot drift apart — the term IS `buildTerm(spec)`, not a separate
-        // factory call.  `base` is read only by terms whose factory needs the model
-        // params (gtrBlockGibbs); harmless for the rest.  Build first so a throw (e.g.
-        // an invalid MixFrag mixture) leaves neither array half-updated.
-        const pushTerm = (spec: LogTargetTermSpec): void => {
-            const term = buildTerm(spec, { base: params });
-            priorTermSpecs.push(spec);
-            priorTerms.push(term);
-        };
-        // F2.9: register the ancestral-sequence Gibbs term (built above alongside the
-        // summed-out final target).  It owns the 'ancestral.sequences' slot + the
-        // resampleAncestral Gibbs operator + the onHistoryProposed reconcile, and declares
-        // realignDecoupledFactors so alignment/topology moves score against the
-        // Felsenstein-marginal base.  No serializable spec (replica/multi-family are not
-        // supported for --summed-out-msa; the single-chain runner rebuilds it directly).
-        if (summedOutAncestralTerm !== undefined) {
-            priorTerms.push(summedOutAncestralTerm);
-        }
-        if (opts.gtr) {
-            // GTR substitution sampling = the data-informed Holmes-Rubin block-Gibbs
-            // moves (\secref{subparamgibbs}).  SEED exch/freq from the model's
-            // substitution matrix (e.g. LG), so the chain starts at the model and
-            // samples AROUND it.  Frequencies are sampled by default (weight 1);
-            // exchangeabilities default to weight 0 (weakly identified for protein —
-            // see ts/experiments/diag-hr-essbench.ts) — opt in with --weight-gtr-exch.
-            const { gtrParamsFromRateMatrix } = await import('../substmodels/gtr');
-            const exchW = parseFloat(opts.weightGtrExch);
-            const gtrOpts = {
-                init: gtrParamsFromRateMatrix(params.sub),
-                blockSize: parseInt(opts.gtrBlockSize, 10),
-                exchWeight: exchW,
-                freqWeight: parseFloat(opts.weightGtrFreq),
-                normalize: opts.gtrNormalize !== false,
-            };
-            pushTerm({ type: 'gtrBlockGibbs', opts: gtrOpts });
-            if (!quiet) process.stderr.write(`Registered GTR substitution prior (Holmes-Rubin block-Gibbs \\secref{subparamgibbs}; seeded from model, freq weight ${opts.weightGtrFreq}, exch weight ${exchW}${exchW > 0 ? `, block size ${opts.gtrBlockSize}` : ' (exch fixed)'}${opts.gtrNormalize !== false ? ', unit-rate normalized' : ', UN-normalized (--no-gtr-normalize)'}).\n`);
-        }
-        if (opts.gamma) {
-            const K = parseInt(opts.gamma, 10);
-            const gammaOpts = { K, alphaOpWeight: parseFloat(opts.weightGammaAlpha) };
-            pushTerm({ type: 'gammaIidRateMixture', opts: gammaOpts });
-            if (!quiet) process.stderr.write(`Registered +Γ IID rate mixture (K=${K} categories).\n`);
-        }
-        if (opts.invariable) {
-            const invOpts = { pInvOpWeight: parseFloat(opts.weightInvariablePinv) };
-            pushTerm({ type: 'invariableSites', opts: invOpts });
-            if (!quiet) process.stderr.write(`Registered +I invariable-sites class.\n`);
-        }
-        if (opts.sampleIndel) {
-            const priorMean = opts.indelRatePriorMean ? parseFloat(opts.indelRatePriorMean) : params.indel.lambda;
-            if (!(priorMean > 0)) {
-                process.stderr.write(`Error: --indel-rate-prior-mean must be > 0\n`);
-                process.exit(1);
-            }
-            const indelOpts = {
-                lambdaPriorRate: 1 / priorMean,
-                init: { lambda: params.indel.lambda, mu: params.indel.mu, r: params.indel.r },
-                kappaWeight: parseFloat(opts.weightIndelKappa),
-                rateWeight: parseFloat(opts.weightIndelRate),
-                rWeight: parseFloat(opts.weightIndelR),
-            };
-            pushTerm({ type: 'indelRates', opts: indelOpts });
-            if (!quiet) process.stderr.write(`Registered indel-parameter resampling (λ,μ,r); Exp(λ) prior mean ${priorMean.toFixed(4)}.\n`);
-        }
-        if (opts.mixfrag) {
-            const { MIXFRAG_F2_PFAM } = await import('../substmodels/mixfrag');
-            let mixture = MIXFRAG_F2_PFAM;
-            let src = 'bundled trained F=2 Pfam';
-            if (typeof opts.mixfrag === 'string') {
-                const raw = JSON.parse(fs.readFileSync(opts.mixfrag, 'utf-8'));
-                if (!Array.isArray(raw.exts) || !Array.isArray(raw.weights)) {
-                    process.stderr.write(`Error: --mixfrag file ${opts.mixfrag} must contain numeric "exts" and "weights" arrays\n`);
-                    process.exit(1);
-                }
-                mixture = { exts: raw.exts.map(Number), weights: raw.weights.map(Number) };
-                src = opts.mixfrag;
-            }
-            const mixfragOpts = { mixture };
-            try {
-                pushTerm({ type: 'mixfrag', opts: mixfragOpts });
-            } catch (e) {
-                process.stderr.write(`Error: invalid MixFrag mixture: ${(e as Error).message}\n`);
-                process.exit(1);
-            }
-            if (!quiet) process.stderr.write(`Registered MixFrag indel target (F=${mixture.exts.length}, ${src}); λ,μ ${opts.sampleIndel ? 'resampled via --sample-indel (TKF92 priors; r-slide auto-disabled)' : 'HELD FIXED at the model (add --sample-indel to resample them under their TKF92 priors)'}, proposals stay TKF92.\n`);
-        }
-        if (opts.sampleMixfrag) {
-            if (opts.mixfrag) {
-                process.stderr.write('Error: use either --mixfrag (fixed mixture) or --sample-mixfrag (resampled), not both\n');
-                process.exit(1);
-            }
-            const { MIXFRAG_F2_PFAM } = await import('../substmodels/mixfrag');
-            let mixture = MIXFRAG_F2_PFAM;
-            let src = 'bundled trained F=2 Pfam';
-            if (typeof opts.sampleMixfrag === 'string') {
-                const raw = JSON.parse(fs.readFileSync(opts.sampleMixfrag, 'utf-8'));
-                if (!Array.isArray(raw.exts) || !Array.isArray(raw.weights)) {
-                    process.stderr.write(`Error: --sample-mixfrag file ${opts.sampleMixfrag} must contain numeric "exts" and "weights" arrays\n`);
-                    process.exit(1);
-                }
-                mixture = { exts: raw.exts.map(Number), weights: raw.weights.map(Number) };
-                src = opts.sampleMixfrag;
-            }
-            try {
-                pushTerm({ type: 'mixfragSampling', opts: { mixture } });
-            } catch (e) {
-                process.stderr.write(`Error: invalid MixFrag mixture: ${(e as Error).message}\n`);
-                process.exit(1);
-            }
-            if (!quiet) process.stderr.write(`Registered MixFrag mixture SAMPLING (F=${mixture.exts.length}, start ${src}); resampling {r_f,w_f}; λ,μ ${opts.sampleIndel ? 'resampled via --sample-indel (TKF92 priors; r-slide auto-disabled)' : 'HELD FIXED at the model (add --sample-indel to resample them under their TKF92 priors)'}, proposals stay TKF92.\n`);
-        }
-        if (opts.sampleCmixture) {
-            // Site-class substitution mixture sampling = the data-informed
-            // Holmes-Rubin block-Gibbs moves of \secref{subparamgibbsmix}: mixing
-            // weights, per-class profiles, shared exchangeabilities.  Requires a
-            // profile-mixture (BlockyRateMatrix) model; SEED from it (mixtureParamsFromRateMatrix).
-            // (Mutual exclusion with --gtr / --gamma / --invariable is now enforced upfront by
-            // checkFactorExclusivity (gtr) + findDeclaredOptsConflict on the c-mixture descriptor's
-            // conflictsWith (gamma / invariable) — see the exclusivity block above; one source.)
-            if (!(params.sub instanceof BlockyRateMatrix)) {
-                process.stderr.write('Error: --sample-cmixture requires a profile-mixture substitution model (e.g. -m lg-c10.json); the loaded model is not a class mixture\n');
-                process.exit(1);
-            }
-            const { mixtureParamsFromRateMatrix } = await import('../substmodels/cmixture');
-            const exchW = parseFloat(opts.weightCmixtureExch);
-            const cmixOpts = {
-                init: mixtureParamsFromRateMatrix(params.sub),
-                weightWeights: parseFloat(opts.weightCmixtureWeights),
-                weightProfiles: parseFloat(opts.weightCmixtureProfiles),
-                weightExch: exchW,
-                normalize: opts.cmixtureNormalize !== false,
-            };
-            pushTerm({ type: 'cMixtureBlockGibbs', opts: cmixOpts });
-            if (!quiet) process.stderr.write(`Registered C-mixture substitution sampling (Holmes-Rubin block-Gibbs \\secref{subparamgibbsmix}; ${params.sub.getNumClasses()} classes seeded from model, weights weight ${opts.weightCmixtureWeights}, profiles weight ${opts.weightCmixtureProfiles}, exch weight ${exchW}${exchW > 0 ? '' : ' (exch fixed)'}${opts.cmixtureNormalize !== false ? ', unit-rate normalized' : ', UN-normalized (--no-cmixture-normalize)'}).\n`);
-        }
-        if (opts.sampleGyOmega) {
-            // Goldman-Yang M0 codon Ka/Ks (roadmap F5.5 worked example; LaTeX spec
-            // deferred): rebuild a 61-codon reversible GY94 Q from ω (+ optionally κ) and
-            // REPLACE the substitution-felsenstein factor.  The codon equilibrium
-            // frequencies come from the loaded codon model (e.g. ecm-rest.json), so
-            // `-m ecm-rest.json --sample-gy-omega` = the ECM's codon frequencies with a
-            // sampled dN/dS.  Owns the substitution factor ⇒ mutually exclusive with the
-            // other substitution samplers.
-            // (substitution-factor single-ownership enforced centrally, ts/factor-registry.ts.)
-            const codonFreqs = params.sub.getEqmProbs();
-            if (codonFreqs.length !== 61) {   // 61 sense codons of the standard code
-                process.stderr.write(`Error: --sample-gy-omega requires a 61-codon substitution model (e.g. -m ecm-rest.json); the loaded model has ${codonFreqs.length} states.\n`);
-                process.exit(1);
-            }
-            pushTerm({ type: 'goldmanYangKaKs', opts: {
-                codonFreqs,
-                sampleKappa: !!opts.sampleGyKappa,
-                omegaWeight: parseFloat(opts.weightGyOmega),
-                kappaWeight: parseFloat(opts.weightGyKappa),
-            } });
-            if (!quiet) process.stderr.write(`Registered Goldman-Yang M0 codon Ka/Ks sampling (dN/dS ω${opts.sampleGyKappa ? ' + ts/tv κ' : ', κ fixed at 2'}; GY94 Q from the 61-codon model equilibrium, unit-rate normalized; multiplicative RW Metropolis, ω weight ${opts.weightGyOmega}${opts.sampleGyKappa ? `, κ weight ${opts.weightGyKappa}` : ''}).\n`);
-        }
-        if (opts.sampleSiteOmega) {
-            // Codon site-ω selection mixture (\secref{codonsiteomega}): a per-column ω-class over
-            // a FIXED grid of GY94 matrices (the FUBAR/M8 lineage) — positive-selection detection.
-            // Owns the substitution factor (single-ownership enforced centrally, ts/factor-registry.ts).
-            const codonFreqs = params.sub.getEqmProbs();
-            if (codonFreqs.length !== 61) {
-                process.stderr.write(`Error: --sample-site-omega requires a 61-codon substitution model (e.g. -m ecm-rest.json); the loaded model has ${codonFreqs.length} states.\n`);
-                process.exit(1);
-            }
-            const omegaGrid = opts.siteOmegaGrid ? String(opts.siteOmegaGrid).split(',').map((x: string) => parseFloat(x.trim())) : undefined;
-            pushTerm({ type: 'codonSiteOmega', opts: {
-                codonFreqs,
-                gridSize: parseInt(opts.siteOmegaClasses, 10),
-                omegaGrid,
-                dirichletConc: parseFloat(opts.siteOmegaConc),
-                reassignWeight: parseFloat(opts.weightSiteOmegaReassign),
-                weightUpdateWeight: parseFloat(opts.weightSiteOmegaWeights),
-            } });
-            const G = omegaGrid ? omegaGrid.length : parseInt(opts.siteOmegaClasses, 10);
-            if (!quiet) process.stderr.write(`Registered codon site-ω selection mixture (\\secref{codonsiteomega}; ${G}-cell ω-grid${omegaGrid ? ` [${omegaGrid.join(',')}]` : ''}, GY94 Q per cell, Dirichlet(${opts.siteOmegaConc}) weights via conjugate Gibbs + per-site reassignment Gibbs; per-site P(ω>1) reported; FIXED alignment).\n`);
-        }
-        if (opts.sampleRaser) {
-            // RASER covarion / SSRV (\secref{raser}): the substitution factor is REPLACED by the
-            // dense compound (rate-class × residue) generator Q = ν(F−I)⊗I + I⊗diag(r_k·Q_base),
-            // built from the loaded model's substitution matrix (any alphabet).  The compound
-            // Felsenstein is the ordinary per-column pruning on the m·A state.  v1 samples one
-            // GLOBAL switching rate ν (+ optionally the Γ shape α) — heterotachy across lineages.
-            // Owns the substitution factor (single-ownership enforced centrally, ts/factor-registry.ts).
-            // NOT fixed-alignment: ν/α are global scalars (no column-keyed latent), so the alignment
-            // and topology co-sample freely — the compound prefels cache re-keys on branch lengths.
-            pushTerm({ type: 'raser', opts: {
-                gammaK: parseInt(opts.raserClasses, 10),
-                gammaAlpha: parseFloat(opts.raserAlpha),
-                sampleAlpha: !!opts.sampleRaserAlpha,
-                nuWeight: parseFloat(opts.weightRaserNu),
-                alphaWeight: parseFloat(opts.weightRaserAlpha),
-            } });
-            if (!quiet) process.stderr.write(`Registered RASER covarion / SSRV (\\secref{raser}; global switching rate ν sampled${opts.sampleRaserAlpha ? ' + Γ shape α' : `, Γ shape α fixed at ${opts.raserAlpha}`}, m=${opts.raserClasses} rate classes; compound m·A Felsenstein; ν=0 ⇒ +Γ, m=1 ⇒ base; heterotachy across lineages).\n`);
-        }
-        if (opts.sampleRaserPersite) {
-            // Per-site RASER (\secref{raserpersite}, increment 2): a PER-COLUMN switching-rate ν over
-            // a FIXED grid of compound generators (the FUBAR pattern of \secref{codonsiteomega}, but
-            // the grid axis is ν not ω) + the shift-branch report.  Owns the substitution factor
-            // (single-ownership enforced centrally, ts/factor-registry.ts).  FIXED-ALIGNMENT.
-            const nuGrid = opts.raserPersiteNuGrid ? String(opts.raserPersiteNuGrid).split(',').map((x: string) => parseFloat(x.trim())) : undefined;
-            pushTerm({ type: 'raserPerSite', opts: {
-                gammaK: parseInt(opts.raserClasses, 10),
-                gammaAlpha: parseFloat(opts.raserAlpha),
-                nuGrid,
-                gridSize: parseInt(opts.raserPersiteGrid, 10),
-                dirichletConc: parseFloat(opts.raserPersiteConc),
-                reassignWeight: parseFloat(opts.weightRaserPersiteReassign),
-                weightUpdateWeight: parseFloat(opts.weightRaserPersiteWeights),
-            } });
-            const G = nuGrid ? nuGrid.length : parseInt(opts.raserPersiteGrid, 10);
-            if (!quiet) process.stderr.write(`Registered RASER per-site rate shifts (\\secref{raserpersite}; ${G}-cell ν-grid${nuGrid ? ` [${nuGrid.join(',')}]` : ' [0 + geometric]'}, m=${opts.raserClasses} rate classes, Dirichlet(${opts.raserPersiteConc}) weights via conjugate Gibbs + per-site reassignment Gibbs; per-site P(ν>0) + shift-branch report; FIXED alignment).\n`);
-        }
-        if (opts.branchOmega) {
-            // Branch-site ω (\secref{branchmodel}, F2.12 worked example): the PAML two-ratio branch
-            // model — a foreground clade under its own dN/dS ω vs a background ω.  Per-BRANCH GY94
-            // generator dispatch (Route-A prefels splice), NOT a per-column mixture.  Owns the
-            // substitution factor (single-ownership enforced centrally, ts/factor-registry.ts).
-            const codonFreqs = params.sub.getEqmProbs();
-            if (codonFreqs.length !== 61) {
-                process.stderr.write(`Error: --branch-omega requires a 61-codon substitution model (e.g. -m ecm-rest.json); the loaded model has ${codonFreqs.length} states.\n`);
-                process.exit(1);
-            }
-            const foregroundTaxa = String(opts.branchOmega).split(',').map((x: string) => x.trim()).filter((x: string) => x.length > 0);
-            if (foregroundTaxa.length === 0) { process.stderr.write('Error: --branch-omega needs at least one foreground taxon name.\n'); process.exit(1); }
-            const mode = (String(opts.branchOmegaMode) === 'clade') ? 'clade' : 'stem';
-            pushTerm({ type: 'branchOmega', opts: {
-                codonFreqs,
-                foregroundTaxa,
-                mode,
-                kappa: parseFloat(opts.branchOmegaKappa),
-                initialOmegas: [0.4, 1.0],
-                omegaWeight: parseFloat(opts.weightBranchOmega),
-            } });
-            if (!quiet) process.stderr.write(`Registered branch-site ω (\\secref{branchmodel}; foreground [${foregroundTaxa.join(',')}] (${mode}) under ω_fg vs background ω_bg, GY94 per-branch dispatch, κ=${opts.branchOmegaKappa}; multiplicative RW slides; positive selection on the lineage if ω_fg>1; FIXED topology).\n`);
-        }
-        if (opts.branchSiteOmega) {
-            // Branch-SITE ω (\secref{branchsite}, Yang-Nielsen 2002 branch-site model A): a 4-class
-            // site×branch dN/dS mixture — a foreground clade can carry sites under positive selection
-            // (ω2 ≥ 1) while the background stays purifying (ω0) or neutral.  Per-site Gibbs
-            // reassignment + conjugate Dirichlet weights + ω0/ω2 RW slides; per-site empirical-Bayes
-            // P(positive).  Owns the substitution factor (single-ownership enforced centrally).
-            const codonFreqs = params.sub.getEqmProbs();
-            if (codonFreqs.length !== 61) {
-                process.stderr.write(`Error: --branch-site-omega requires a 61-codon substitution model (e.g. -m ecm-rest.json); the loaded model has ${codonFreqs.length} states.\n`);
-                process.exit(1);
-            }
-            const foregroundTaxa = String(opts.branchSiteOmega).split(',').map((x: string) => x.trim()).filter((x: string) => x.length > 0);
-            if (foregroundTaxa.length === 0) { process.stderr.write('Error: --branch-site-omega needs at least one foreground taxon name.\n'); process.exit(1); }
-            const mode = (String(opts.branchSiteOmegaMode) === 'clade') ? 'clade' : 'stem';
-            const omegaWeight = parseFloat(opts.weightBranchSiteOmega);
-            pushTerm({ type: 'branchSiteOmega', opts: {
-                codonFreqs,
-                foregroundTaxa,
-                mode,
-                kappa: parseFloat(opts.branchSiteOmegaKappa),
-                omega0Weight: omegaWeight,
-                omega2Weight: omegaWeight,
-            } });
-            if (!quiet) process.stderr.write(`Registered branch-SITE ω (\\secref{branchsite}, Yang-Nielsen model A; foreground [${foregroundTaxa.join(',')}] (${mode}), 4-class site×branch mixture, κ=${opts.branchSiteOmegaKappa}; per-site reassignment + conjugate weight Gibbs + ω0/ω2 RW slides; per-site P(positive-selection); ω2≥1; FIXED alignment + topology).\n`);
-        }
-        if (opts.mixdom || opts.sampleMixdom) {
-            // MixDom generalised Phylo-HMM (\secref{mixdom}): the term owns BOTH
-            // likelihood factors (substitution-felsenstein AND indel-pairhmm) — the
-            // alignment is partitioned into contiguous DOMAIN segments, each under its
-            // own TKF92 indel + substitution profile, marginalised over per-column
-            // domain assignments by the O(L²) Forward over the columns in chain order
-            // (\secref{mixdom-colorder}).  The within-gap insert/delete ordering ψ (which
-            // fixes the domain membership of inserted columns) is co-sampled via the
-            // indel-ordering plugin's resampleOrdering move.  --sample-mixdom additionally
-            // resamples ALL MixDom parameters under their priors (\secref{mixdomtrain}).
-            // Since it owns both factors it is mutually exclusive with every other
-            // substitution/indel sampler.
-            if (opts.mixdom && opts.sampleMixdom) {
-                process.stderr.write('Error: use either --mixdom (fixed parameters) or --sample-mixdom (resampled), not both\n');
-                process.exit(1);
-            }
-            // (substitution + indel factor single-ownership enforced centrally, ts/factor-registry.ts.)
-            const { MIXDOM_D3F1_ALPHABET } = await import('../io/mixdom-d3f1');
-            // The d3f1 per-domain rate matrices are indexed by the PAML residue ORDER
-            // (ARNDCQEGHILKMFPSTWYV); a History residue's integer index — not its
-            // character — drives the substitution lookup, so the model alphabet only
-            // has to agree in ORDER (case is a parsing concern, e.g. lg.json is
-            // lowercase but the same PAML order).
-            if (alphabet.join('').toUpperCase() !== MIXDOM_D3F1_ALPHABET) {
-                process.stderr.write(`Error: --mixdom requires the 20-amino-acid PAML residue order '${MIXDOM_D3F1_ALPHABET}' (the bundled d3f1 model's index order); the loaded -m model alphabet is '${alphabet.join('')}'.\n`);
-                process.exit(1);
-            }
-            if (opts.sampleMixdom) {
-                pushTerm({ type: 'mixdomTrain', opts: {} });
-                if (!quiet) process.stderr.write(`Registered MixDom parameter training (\\secref{mixdomtrain}; bundled d3f1 model seed, owns substitution+indel factors; resamples per-domain π/exchangeabilities (HR block-Gibbs) + per-domain λ,μ slides + top-level ν Dirichlet + κ_main Beta, with priors; within-gap ordering ψ co-sampled). The -m substitution matrix is OVERRIDDEN by d3f1's per-domain profiles.\n`);
-            } else {
-                pushTerm({ type: 'mixdom', opts: {} });
-                if (!quiet) process.stderr.write(`Registered MixDom generalised Phylo-HMM (\\secref{mixdom}; bundled d3f1 model, owns substitution+indel factors; within-gap ordering ψ co-sampled via resampleOrdering). The -m substitution matrix is OVERRIDDEN by d3f1's per-domain profiles.\n`);
-            }
-        }
-        if (opts.sampleTkfdp) {
-            // Cap-2 TKF-DP coevolution (\secref{tkfdp}): the term owns the
-            // substitution-felsenstein factor (so it conflicts with the other
-            // SUBSTITUTION-model samplers) + its column-partition / Potts / α_z operators.
-            // FIXED ALIGNMENT (the align/topo moves were already zeroed above).
-            // It does NOT conflict with --mixfrag / --sample-mixfrag: those own the
-            // ORTHOGONAL `indel-pairhmm` factor (the indel half), so the two compose —
-            // the combined target is TKF-DP's substitution/coupling half × MixFrag's
-            // indel half (pinned by tkfdp-mixfrag-compose.test.ts).
-            // (substitution-factor single-ownership enforced centrally, ts/factor-registry.ts.)
-            if (!(params.sub instanceof BlockyRateMatrix)) {
-                process.stderr.write('Error: --sample-tkfdp requires a profile-mixture substitution model (e.g. -m lg-c10.json); the loaded model is not a class mixture\n');
-                process.exit(1);
-            }
-            const kDp = params.sub.getRepresentativeDense().getSize();
-            // Seed the shared Potts H (K_H=1) from the bundled trained K_c8 default
-            // when the alphabet is the 20 amino acids (PAML order, matching the asset);
-            // else start at zeros (the factorable-null point).
-            let initH: number[][] | undefined;
-            if (kDp === 20) {
-                const { getDefaultPottsModel } = await import('../io/potts-model');
-                initH = getDefaultPottsModel().H;
-            }
-            const sampleAlphaZ = !!opts.sampleTkfdpAlphaz;
-            const tkfdpOpts = {
-                sigmaH: parseFloat(opts.tkfdpSigmaH),
-                alphaZ: parseFloat(opts.tkfdpAlphaz),
-                reassignWeight: parseFloat(opts.weightTkfdpReassign),
-                reassignSubsample: parseFloat(opts.tkfdpReassignSubsample),
-                pottsSlideWeight: parseFloat(opts.weightTkfdpPotts),
-                alphaZWeight: sampleAlphaZ ? parseFloat(opts.weightTkfdpAlphaz) : 0,
-                pairCacheMaxEntries: parseFloat(opts.tkfdpPairCacheMax),
-                pinnedRealign: !!opts.tkfdpRealign,
-                annealRungs: parseInt(opts.tkfdpAnnealRungs, 10),
-                ...(initH ? { initH } : {}),
-            };
-            // DP-6b annealed repair (n>0) is DB-VALIDATED: the double-count + down-pass bugs are
-            // fixed and the exact-oracle matched gate (8×360k, potts-on) gives TV 0.012 ≈ the n=0
-            // baseline floor 0.0138 with max|z| DROPPING as samples grow (convergence, not a fixed
-            // bias) — doc/plans/dp6b-annealed-repair.md.  EXPERIMENTAL: opt-in, perf-unoptimized
-            // (an extra pair-Felsenstein pass per rung) and the acceptance lift is not yet
-            // demonstrated on a non-degenerate fixture, so it stays off by default (annealRungs=0).
-            if (tkfdpOpts.annealRungs > 0 && !quiet) {
-                process.stderr.write(`Note: --tkfdp-anneal-rungs ${tkfdpOpts.annealRungs} enables the DB-validated DP-6b annealed column-changing repair (EXPERIMENTAL; perf-unoptimized).\n`);
-            }
-            pushTerm({ type: 'columnCRPCap2', opts: tkfdpOpts });
-            if (!quiet) process.stderr.write(`Registered cap-2 TKF-DP coevolution (\\secref{tkfdp}; ${params.sub.getNumClasses()} site classes, k=${kDp}, Potts ${initH ? 'seeded from bundled K_c8 default' : 'zero-init'}, σ_H ${opts.tkfdpSigmaH}, reassign weight ${opts.weightTkfdpReassign} subsample ${opts.tkfdpReassignSubsample}, Potts-slide weight ${opts.weightTkfdpPotts}, α_z ${opts.tkfdpAlphaz}${sampleAlphaZ ? ` SAMPLED (weight ${opts.weightTkfdpAlphaz})` : ' fixed'}; ${opts.tkfdpRealign ? `S-1 PINNED REALIGN on (alignBranch weight ${opts.weightBranch})` : 'FIXED ALIGNMENT'}).\n`);
-        }
-        if (opts.sampleDynfield) {
-            // dynfield (cap>2 latent-dynamic-field coevolution, \secref{tkfdp-dynfield}): the term
-            // owns the substitution-felsenstein factor (the moment-matching ELBO latent-field scorer
-            // REPLACES the per-column Felsenstein), so it conflicts with every other SUBSTITUTION-model
-            // sampler that owns that factor.  FIXED ALIGNMENT (the align/topo moves were zeroed above).
-            // (substitution-factor single-ownership enforced centrally, ts/factor-registry.ts.
-            // dynfield composes with --mixfrag, exactly like its cap-2 sibling --sample-tkfdp:
-            // dynfield owns only the substitution factor, MixFrag only the indel factor.)
-            const KcDyn = parseInt(opts.dynfieldClasses, 10);
-            const LDyn = parseInt(opts.dynfieldFields, 10);
-            if (!(KcDyn >= 1)) { process.stderr.write('Error: --dynfield-classes must be a positive integer\n'); process.exit(1); }
-            if (!(LDyn >= 1)) { process.stderr.write('Error: --dynfield-fields must be a positive integer\n'); process.exit(1); }
-            const rhoChainDyn = parseFloat(opts.dynfieldRhoChain);
-            if (!(rhoChainDyn > 0)) { process.stderr.write('Error: --dynfield-rho-chain must be > 0\n'); process.exit(1); }
-            // Build sensible default field params from the -m model: piField seeded from the model
-            // equilibrium π (every (class,field) starts at π), S from the model exchangeabilities
-            // (Q_ij/π_j, symmetrised; falls back to all-ones), ρ uniform over L, piClass uniform over
-            // K_c, η=1.  Every field parameter is then RESAMPLED by the field-parameter moves (on by
-            // default), so these are just the chain's starting point.
-            const dyn = params.sub.getRepresentativeDense();
-            const A = dyn.getSize();
-            const piEqm = dyn.getEqmProbs();
-            const Qarr = dyn.getMatrix().toArray() as number[][];
-            const SDyn: number[][] = Array.from({ length: A }, () => new Array<number>(A).fill(0));
-            for (let i = 0; i < A; i++) for (let j = 0; j < A; j++) if (i !== j) {
-                const sij = piEqm[j] > 0 ? Qarr[i][j] / piEqm[j] : 0;
-                const sji = piEqm[i] > 0 ? Qarr[j][i] / piEqm[i] : 0;
-                const s = 0.5 * (sij + sji);
-                SDyn[i][j] = s > 0 && Number.isFinite(s) ? s : 1;   // floor degenerate/zero entries at 1
-            }
-            const piFieldDyn: number[][][] = [];
-            for (let c = 0; c < KcDyn; c++) { piFieldDyn.push([]); for (let th = 0; th < LDyn; th++) piFieldDyn[c].push([...piEqm]); }
-            const rhoDyn = new Array<number>(LDyn).fill(1 / LDyn);
-            const piClassDyn = new Array<number>(KcDyn).fill(1 / KcDyn);
-            const dynParams = { rho: rhoDyn, piField: piFieldDyn, S: SDyn, piClass: piClassDyn, eta: 1, rhoChain: rhoChainDyn };
-            // Increments B/C: the discretised-Γ+I field-flip-rate and per-site substitution-rate
-            // axes.  Bins default 1 (a single unit-rate bin) and the hyperparameter-move weights
-            // default 0, so the axes are OFF by default and the scorer is bit-identical to the base
-            // (Increment-A) dynfield (proven Object.is in dynfield-rate-axes.test.ts).  One weight per
-            // axis drives BOTH that axis's α-Γ-shape and p_inv slides.
-            const fieldRateWeight = parseFloat(opts.weightDynfieldFieldRate);
-            const siteRateWeight = parseFloat(opts.weightDynfieldSiteRate);
-            const dynOpts = {
-                alphaZ: parseFloat(opts.dynfieldAlphaz),
-                reassignWeight: parseFloat(opts.weightDynfieldReassign),
-                reassignSubsample: parseFloat(opts.dynfieldReassignSubsample),
-                siteClassWeight: parseFloat(opts.weightDynfieldSiteclass),
-                siteClassSubsample: parseFloat(opts.dynfieldSiteclassSubsample),
-                piClassWeight: parseFloat(opts.weightDynfieldPiclass),
-                piFieldWeight: parseFloat(opts.weightDynfieldPifield),
-                rhoWeight: parseFloat(opts.weightDynfieldRho),
-                rhoChainWeight: parseFloat(opts.weightDynfieldRhochain),
-                // Increment B (per-cluster field-flip-rate Γ+I):
-                fieldRateBinsK: parseInt(opts.dynfieldFieldRateBins, 10),
-                fieldRateAlpha: parseFloat(opts.dynfieldFieldRateAlpha),
-                fieldRatePinv: parseFloat(opts.dynfieldFieldRatePinv),
-                fieldRateAlphaWeight: fieldRateWeight,
-                fieldRatePinvWeight: fieldRateWeight,
-                // Increment C (per-site substitution-rate Γ+I):
-                siteRateBinsK: parseInt(opts.dynfieldSiteRateBins, 10),
-                siteRateAlpha: parseFloat(opts.dynfieldSiteRateAlpha),
-                siteRatePinv: parseFloat(opts.dynfieldSiteRatePinv),
-                siteRateAlphaWeight: siteRateWeight,
-                siteRatePinvWeight: siteRateWeight,
-                // Archetype split-merge (full Jain-Neal MH; default 0 = off). When > 0 the term forces
-                // the F81-only single-cell archetype reassignment off (archReassignWeight → 0).
-                splitMergeWeight: parseFloat(opts.weightDynfieldSplitMerge),
-                archReassignWeight: parseFloat(opts.weightDynfieldSplitMerge) > 0 ? 0 : undefined,
-                splitMergeRowTemper: parseFloat(opts.dynfieldSplitMergeRowTemper),
-                splitMergeSelectEps: opts.dynfieldSplitMergeTarget ? 0.1 : 1,
-                splitMergeSelectBeta: parseFloat(opts.dynfieldSplitMergeSelectBeta),
-            };
-            const frK = dynOpts.fieldRateBinsK, srK = dynOpts.siteRateBinsK;
-            const rateAxes = (frK > 1 || dynOpts.fieldRatePinv > 0 || srK > 1 || dynOpts.siteRatePinv > 0)
-                ? `; field-rate Γ+I bins ${frK}/p_inv ${dynOpts.fieldRatePinv} (α ${dynOpts.fieldRateAlpha}${fieldRateWeight > 0 ? ' SAMPLED' : ''}), site-rate Γ+I bins ${srK}/p_inv ${dynOpts.siteRatePinv} (α ${dynOpts.siteRateAlpha}${siteRateWeight > 0 ? ' SAMPLED' : ''})`
-                : '; rate axes OFF (bit-identical base dynfield)';
-            const smNote = dynOpts.splitMergeWeight > 0
-                ? `; archetype SPLIT-MERGE ON (full Jain-Neal MH, weight ${dynOpts.splitMergeWeight}, row-temper ${dynOpts.splitMergeRowTemper}${dynOpts.splitMergeSelectEps < 1 ? `, TARGETED selection ε=${dynOpts.splitMergeSelectEps} β=${dynOpts.splitMergeSelectBeta}` : ''}; single-cell reassignment forced OFF)`
-                : '';
-            pushTerm({ type: 'columnDynfield', params: dynParams, opts: dynOpts });
-            if (!quiet) process.stderr.write(`Registered cap>2 dynfield latent-field coevolution (\\secref{tkfdp-dynfield}; K_c=${KcDyn} site classes, L=${LDyn} fields, A=${A}, piField seeded from -m equilibrium, ρ_chain ${rhoChainDyn}, α_z ${opts.dynfieldAlphaz}; reassign weight ${dynOpts.reassignWeight} subsample ${dynOpts.reassignSubsample}, site-class weight ${dynOpts.siteClassWeight}; field-param moves piClass/piArch/ρ/ρ_chain weights ${dynOpts.piClassWeight}/${dynOpts.piFieldWeight}/${dynOpts.rhoWeight}/${dynOpts.rhoChainWeight}${rateAxes}${smNote}; FIXED ALIGNMENT).\n`);
-        }
-        if (opts.sampleCat) {
-            // CAT-Poisson DP site-profile mixture (\secref{cat}): the term owns the
-            // substitution-felsenstein factor (each column is scored under its assigned
-            // class's F81 Q), so it conflicts with every other substitution-model sampler.
-            // FIXED ALIGNMENT (the align/topo moves were zeroed above).
-            // (substitution-factor single-ownership enforced centrally, ts/factor-registry.ts;
-            // CAT composes with --mixfrag — it owns only the substitution factor.)
-            const catOpts = {
-                alphaZ: parseFloat(opts.catAlpha),
-                auxClasses: parseInt(opts.catAuxClasses, 10),
-                reassignWeight: parseFloat(opts.weightCatReassign),
-                profileWeight: parseFloat(opts.weightCatProfile),
-                alphaWeight: parseFloat(opts.weightCatAlpha),
-            };
-            pushTerm({ type: 'catPoisson', opts: catOpts });
-            if (!quiet) process.stderr.write(`Registered CAT-Poisson DP site-profile mixture (\\secref{cat}; A=${params.sub.getRepresentativeDense().getSize()}, start = 1 class at the -m equilibrium, α ${catOpts.alphaZ}${catOpts.alphaWeight > 0 ? ' SAMPLED' : ' fixed'}, Neal Alg-8 m=${catOpts.auxClasses}; reassign weight ${catOpts.reassignWeight}, profile weight ${catOpts.profileWeight}; FIXED ALIGNMENT).\n`);
-        }
-        // Announce any plugin-imposed move-weight overrides on already-registered
-        // moves (e.g. MixFrag zeroing the inert indel-r move under --sample-indel).
-        {
-            const { collectMoveWeightOverrides } = await import('../priors');
-            const mwo = collectMoveWeightOverrides(priorTerms);
-            if (mwo && !quiet) {
-                const opNames = new Set(priorTerms.flatMap((t) => (t.operators ?? []).map((o: { name: string }) => o.name)));
-                for (const [opName, w] of mwo) {
-                    if (opNames.has(opName)) {
-                        process.stderr.write(`Plugin override: move '${opName}' weight → ${w} (a target-likelihood plugin made it inert).\n`);
-                    }
-                }
-            }
-        }
-        if (opts.blPriorRate !== undefined) {
-            const rate = parseFloat(opts.blPriorRate);
-            if (!(rate > 0)) {
-                process.stderr.write(`Error: --bl-prior-rate must be > 0\n`);
-                process.exit(1);
-            }
-            pushTerm({ type: 'exponentialBranchLength', rate });
-            if (!quiet) process.stderr.write(`Registered Exp(${rate}) per-branch length prior.\n`);
-        }
-        if (opts.tabulateTimeGrid) {
-            const parts = String(opts.tabulateTimeGrid).split(':');
-            if (parts.length !== 3) {
-                process.stderr.write(`Error: --tabulate-time-grid expects "cMin:ratio:K" (e.g. 1e-4:1.414:30)\n`);
-                process.exit(1);
-            }
-            const cMin = parseFloat(parts[0]);
-            const ratio = parseFloat(parts[1]);
-            const K = parseInt(parts[2], 10);
-            const tabOpts = { cMin, ratio, K, mode: 'piecewise-constant' as const };
-            pushTerm({ type: 'tabulatedLikelihood', opts: tabOpts });
-            if (!quiet) process.stderr.write(`Registered F5.10 tabulated likelihood (cMin=${cMin}, ratio=${ratio}, K=${K} grid points, piecewise-constant).\n`);
-        }
-        if (opts.traitCtmc) {
-            // F3.6(a) — the Lemey trait CTMC factor (annotations already loaded + attached above).
-            const states = String(opts.traitCtmc).split(',').map((s) => s.trim()).filter((s) => s.length > 0);
-            if (states.length < 2) { process.stderr.write(`Error: --trait-ctmc needs ≥2 comma-separated states\n`); process.exit(1); }
-            pushTerm({ type: 'traitCTMC', opts: { states, annotationKind: opts.traitKind ?? 'phylogeography.deme', bssvs: !!opts.traitBssvs } });
-            if (!quiet) process.stderr.write(`Registered Lemey trait CTMC factor (states [${states.join(',')}]${opts.traitBssvs ? ', BSSVS on' : ''}; tempered axis 'trait').\n`);
-        }
-
-        // F3 Mode-2 (time-tree): derive node times × per-branch clock rates from the
-        // warm-start tree (exact, likelihood-preserving — B = ρ·duration), register the
-        // coalescent × UCLN prior + the time/rate move operators, and hand the chain the
-        // Mode-2 extra-state.  This is what lets `--weight-timevalid-slide-mtm` run.
-        let resumeExtra: Map<string, any> | undefined;
-        if (opts.timeTree) {
-            if (opts.replica) { process.stderr.write('Error: --time-tree is single-chain only (not --replica)\n'); process.exit(1); }
-            const { nodeTimesStateSlot, clockRatesStateSlot, rootStateSlot, deriveBranchLengths } = await import('../tree-state');
-            const { constantCoalescentTermFixedNe, coalescentIntervals } = await import('../timetree/coalescent');
-            const { uclnClockTerm, strictClockTerm } = await import('../timetree/clocks');
-            const { timeTreeMovesTerm, timeTreeRateMovesTerm } = await import('../timetree/moves');
-            const { makeBranchKey, Children, degree } = await import('../tree');
-            const tree = initialHistory.tree;
-            const nodes = [...GetTreeNodes(tree)];
-            let root = nodes.find(n => degree(n, tree) === 2);
-            if (root === undefined) root = nodes.filter(n => degree(n, tree) >= 3).sort((a, b) => a - b)[0];
-            if (root === undefined) { process.stderr.write('Error: --time-tree needs an internal node (tree too small)\n'); process.exit(1); }
-            // F3.5 tip-dating: seed nonzero leaf ages from --dates (the 'sampling.date' leaf
-            // annotation, \secref{coalescent} serial coalescent).  Ages are time-before-present:
-            // the most-recent sample (largest decimal-year date) is age 0, older samples positive.
-            const sampleDates = initialHistory.leafAnnotations?.get('sampling.date') as Map<number, number> | undefined;
-            const tipDated = sampleDates !== undefined && sampleDates.size > 0;
-            let dateOrigin = 0;
-            if (tipDated) {
-                for (const n of nodes) {
-                    if (degree(n, tree) <= 1 && !sampleDates!.has(n)) {
-                        const nm = initialHistory.nodeName?.nodeToName.get(n) ?? String(n);
-                        process.stderr.write(`Error: --dates supplied but leaf '${nm}' has no sampling date.\n`); process.exit(1);
-                    }
-                }
-                dateOrigin = Math.max(...[...sampleDates!.values()]);   // most-recent sample = present (age 0)
-            }
-            const leafAge = (n: number): number => tipDated ? dateOrigin - (sampleDates!.get(n) as number) : 0;
-            // Node times by depth-from-leaves: t_n = max_c (t_c + B(n,c)) ⇒ t_parent > t_child everywhere.
-            // (leaf ages are the tip dates above — internal ages float above their dated children.)
-            const nodeTimes = new Map<number, number>();
-            const visit = (n: number): number => {
-                const kids = Children(n, tree, root!);
-                if (kids.length === 0) { const a = leafAge(n); nodeTimes.set(n, a); return a; }
-                let t = 0;
-                for (const c of kids) t = Math.max(t, visit(c) + initialHistory.branchLength.get(makeBranchKey(n, c))!);
-                nodeTimes.set(n, t); return t;
-            };
-            visit(root);
-            if (tipDated && !quiet) process.stderr.write(`Time-tree: tip-dated — ${sampleDates!.size} leaves seeded from sampling dates (serial coalescent, \\secref{coalescent}); most-recent tip at age 0, oldest at ${Math.max(...nodes.filter(n => degree(n, tree) <= 1).map(leafAge)).toFixed(4)}.\n`);
-            // Per-branch clock rate ρ = B / duration (exact: deriveBranchLengths(extra) reproduces B).
-            const clockRates = new Map<BranchKey, number>();
-            const logr: number[] = [];
-            for (const bk of tree) {
-                const [a, b] = parseBranch(bk);
-                const [p, c] = (nodeTimes.get(a)! > nodeTimes.get(b)!) ? [a, b] : [b, a];
-                const dur = nodeTimes.get(p)! - nodeTimes.get(c)!;
-                const rho = dur > 0 ? initialHistory.branchLength.get(bk)! / dur : 1;
-                clockRates.set(bk, rho > 0 ? rho : 1e-6);
-                logr.push(Math.log(clockRates.get(bk)!));
-            }
-            const M = opts.clockMean !== undefined ? parseFloat(opts.clockMean) : logr.reduce((s, x) => s + x, 0) / logr.length;
-            const sigma = opts.clockSd !== undefined ? parseFloat(opts.clockSd)
-                : Math.max(0.25, Math.sqrt(logr.reduce((s, x) => s + (x - M) * (x - M), 0) / logr.length));
-            if (opts.strictClock) {
-                // A STRICT clock shares ONE rate across all branches. Collapse the per-branch warm-start
-                // fit to its geometric mean exp(M) so the initial state satisfies the all-rates-equal
-                // invariant; branch lengths are re-derived below (a strict clock implies an ultrametric
-                // time-tree, which the warm-start is not, so the initial lengths shift and the chain
-                // re-times from here). Only the global upDown rate move runs (timeTreeRateMovesTerm strict).
-                const shared = Math.exp(M);
-                for (const bk of clockRates.keys()) clockRates.set(bk, shared);
-            }
-            resumeExtra = new Map<string, any>([
-                ['tree.nodeTimes', nodeTimesStateSlot(nodeTimes)],
-                ['tree.clockRates', clockRatesStateSlot(clockRates)],
-                ['tree.root', rootStateSlot(root)],
-            ]);
-            if (opts.strictClock) {
-                // Re-derive branch lengths from (node times × the shared rate) so the initial history is
-                // consistent with the collapsed rates (else the first move would jump).
-                initialHistory = { ...initialHistory, branchLength: deriveBranchLengths(resumeExtra, tree) };
-            }
-            const { N, S } = coalescentIntervals(tree, nodeTimes);
-            const Ne = opts.coalescentNe !== undefined ? parseFloat(opts.coalescentNe) : Math.max(1e-3, S / Math.max(1, N - 1));
-            // F3.6(b): MASCO REPLACES the panmictic coalescent as the (single-owner) genealogy
-            // prior; both set ownsTreePrior, so validateTreePriorOwnership rejects having both.
-            // Genealogy prior: the registry-selected tree prior (activeTreePrior, chosen above),
-            // else the default panmictic coalescent.  MASCO's build reads the loaded demes.
-            const genealogyPrior = activeTreePrior
-                ? await activeTreePrior.build(opts, { mascoDemes, bdmmTypes })
-                : constantCoalescentTermFixedNe(Ne);
-            priorTerms.push(
-                genealogyPrior,
-                opts.strictClock ? strictClockTerm({ logMean: M, logSd: sigma }) : uclnClockTerm({ logMean: M, logSd: sigma }),
-                timeTreeMovesTerm({ logScaleBound: 0.5 }),
-                timeTreeRateMovesTerm({ logScaleBound: 0.5, strict: !!opts.strictClock }),
-            );
-            // F3.3 monophyly constraints + node-age calibrations (\secref{nodecalibration}).
-            if (opts.constraint || opts.calibrate) {
-                const { monophylyConstraintTerm, firstNonConformingClade } = await import('../timetree/monophyly');
-                const { nodeAgeCalibrationTerm } = await import('../timetree/calibration');
-                type Fam = import('../timetree/calibration').CalibrationFamily;
-                const conformClades: { name?: string; taxa: string[] }[] = [];
-                // --constraint "A,B,C|D,E" : monophyly clade(s).
-                if (opts.constraint) {
-                    for (const grp of String(opts.constraint).split('|').map((s: string) => s.trim()).filter(Boolean)) {
-                        const taxa = grp.split(',').map((s: string) => s.trim()).filter(Boolean);
-                        if (taxa.length < 2) { process.stderr.write(`Error: --constraint clade '${grp}' needs ≥2 taxa\n`); process.exit(1); }
-                        priorTerms.push(monophylyConstraintTerm({ clades: [{ name: grp, taxa }] }));
-                        conformClades.push({ name: grp, taxa });
-                    }
-                }
-                // --calibrate "A,B:lognormal:0.5,0.3:0.1|C,D:exponential:1" — taxa:family:params[:offset].
-                if (opts.calibrate) {
-                    for (const spec of String(opts.calibrate).split('|').map((s: string) => s.trim()).filter(Boolean)) {
-                        const f = spec.split(':').map((s: string) => s.trim());
-                        const taxa = (f[0] ?? '').split(',').map((s: string) => s.trim()).filter(Boolean);
-                        const famName = (f[1] ?? '').toLowerCase();
-                        const p = (f[2] ?? '').split(',').map(Number);
-                        const offset = f[3] !== undefined && f[3] !== '' ? Number(f[3]) : 0;
-                        let family: Fam;
-                        switch (famName) {
-                            case 'lognormal': family = { kind: 'lognormal', logMean: p[0], logSd: p[1] }; break;
-                            case 'exponential': family = { kind: 'exponential', mean: p[0] }; break;
-                            case 'gamma': family = { kind: 'gamma', shape: p[0], rate: p[1] }; break;
-                            case 'uniform': family = { kind: 'uniform', width: p[0] }; break;
-                            case 'normal': family = { kind: 'normal', mean: p[0], sd: p[1] }; break;
-                            default: process.stderr.write(`Error: --calibrate '${spec}': unknown family '${famName}' (lognormal|exponential|gamma|uniform|normal)\n`); process.exit(1); return;
-                        }
-                        const needed = famName === 'exponential' || famName === 'uniform' ? 1 : 2;
-                        if (p.length < needed || p.slice(0, needed).some((x) => !Number.isFinite(x)) || !Number.isFinite(offset)) {
-                            process.stderr.write(`Error: --calibrate '${spec}': family '${famName}' needs ${needed} finite parameter(s) (and a finite offset)\n`); process.exit(1);
-                        }
-                        priorTerms.push(nodeAgeCalibrationTerm({ taxa, offset, family }));
-                        conformClades.push({ name: spec, taxa });   // a calibration implies monophyly of its taxa
-                    }
-                }
-                const bad = firstNonConformingClade(conformClades, initialHistory, root);
-                if (bad !== null) {
-                    process.stderr.write(`Error: the initial tree does not make constrained/calibrated clade '${bad}' monophyletic; supply a conforming starting tree.\n`); process.exit(1);
-                }
-                if (!quiet) process.stderr.write(`Time-tree: ${conformClades.length} monophyly/calibration clade(s) registered (\\secref{nodecalibration}; initial tree conforms).\n`);
-            }
-            if (!quiet) process.stderr.write(opts.masco
-                ? `Time-tree: rooted at node ${root}, MASCO structured coalescent (K=${mascoDemes.length} demes [${mascoDemes.join(',')}]) × UCLN(logMean=${M.toFixed(3)}, logSd=${sigma.toFixed(3)}) + time/rate moves registered.\n`
-                : opts.yule
-                ? `Time-tree: rooted at node ${root}, Yule pure-birth prior (\\secref{yuleprior}; λ~Exp(${opts.yuleLambdaPrior}) sampled, root age~Exp(${opts.yuleRootPrior})) × UCLN(logMean=${M.toFixed(3)}, logSd=${sigma.toFixed(3)}) + time/rate moves registered.\n`
-                : opts.birthDeath
-                ? `Time-tree: rooted at node ${root}, constant-rate birth-death prior (\\secref{bdpriors}; d=λ−μ~Exp(${opts.bdDiversificationPrior}) + ε=μ/λ~Uniform(0,1) sampled, ρ=${opts.bdSamplingFraction}, root age~Exp(${opts.bdRootPrior})) × UCLN(logMean=${M.toFixed(3)}, logSd=${sigma.toFixed(3)}) + time/rate moves registered.\n`
-                : `Time-tree: rooted at node ${root}, Ne=${Ne.toFixed(4)} (coalescent MLE), UCLN(logMean=${M.toFixed(3)}, logSd=${sigma.toFixed(3)}); coalescent×UCLN prior + time/rate moves registered.\n`);
-            // Mode-2 footgun guard.  Two classes of Mode-1 move are incompatible with the
-            // time-tree state and are disabled here (Mode-2 supplies replacements):
-            //  (a) TOPOLOGY moves re-topologize the tree but do NOT re-key the
-            //      clockRates/nodeTimes slots → clock-state ↔ tree mismatch (a later
-            //      deriveBranchLengths throws).  Replacement: the time-valid slides.
-            //  (b) BRANCH-LENGTH moves write tree.branchLengths directly, but in Mode-2 the
-            //      lengths are DERIVED from node ages × clock rates — the write is at best a
-            //      silently-ignored no-op and at worst an invalid both-modes extra
-            //      (validateTreeStateMode).  Replacement: the time/rate-axis term moves
-            //      (timeTreeMovesTerm / timeTreeRateMovesTerm, registered above).
-            // Lists come from the canonical move classification in mcmc-runner, so a future
-            // builtin topology/branch-length move is caught automatically (the old hand-kept
-            // list silently missed tkfdpTopology and ALL three branch-length moves — the
-            // latter default to nonzero weights, so a default --time-tree run hit them).
-            // See memory mode2-mode1-topology-move-corruption.
-            const mode2Disabled: (keyof MCMCMoveWeights)[] = [
-                ...MODE1_TOPOLOGY_MOVES, ...MODE1_BRANCH_LENGTH_MOVES,
-            ];
-            const disabledTopo = mode2Disabled.filter(mk => (moveWeights[mk] ?? 0) > 0);
-            for (const mk of disabledTopo) moveWeights[mk] = 0;
-            if (disabledTopo.length > 0) {
-                process.stderr.write(`Time-tree: DISABLED the untimed-tree topology/branch-length moves [${disabledTopo.join(', ')}] — they corrupt or are ignored by the time-tree state (topology moves don't re-key clockRates; branch-length moves are overridden by node-age×rate derivation). Use the time-valid slides (--weight-timevalid-slide / --weight-timevalid-slide-mtm) for topology and the time/rate-axis moves for lengths under the time-tree.\n`);
-            }
-        }
-
-        // #164: report the initial log-likelihood of the FOLDED model — base params
-        // with the sampling terms' initial state folded in (GTR/+Γ/+I/indel), not the
-        // raw base model (the old `makeTKFLogLikelihood(params)` printed a likelihood
-        // for a model the chain never runs).  Mirrors the runner's startup exactly:
-        // walk each term's `sampleInitial` in registration order with `seededRNG(seed)`
-        // (sampleInitial is the runner's first RNG consumer, so this reproduces its
-        // initial `extra`), fold via `tkf92ParamsFromState`, and evaluate through the
-        // same finalTarget-aware likelihood the runner uses.  Mode-2 uses the prebuilt
-        // `resumeExtra` (its derived branch lengths are likelihood-preserving).
-        {
-            let initExtra: Map<string, any>;
-            if (resumeExtra !== undefined) {
-                initExtra = resumeExtra;
-            } else {
-                const initRng = seededRNG(seed);
-                initExtra = new Map<string, any>();
-                for (const term of priorTerms) {
-                    if (typeof term.sampleInitial !== 'function') continue;
-                    for (const [k, v] of term.sampleInitial(initRng, { history: initialHistory, extra: initExtra })) initExtra.set(k, v);
-                }
-            }
-            const { targetConfig: initTargetConfig } = buildTargetConfig(priorTerms.length > 0 ? priorTerms : undefined, finalTarget);
-            const foldedParams = tkf92ParamsFromState(initExtra, params);
-            const initialLL = await makeTKFLogLikelihood(foldedParams, { ...initTargetConfig, boundExtra: initExtra })(initialHistory);
-            if (!quiet) {
-                const folded = (priorTerms.length > 0 || finalTarget) ? ' (folded model)' : '';
-                // Under --summed-out-msa the term owns both factors, so this initial
-                // log-likelihood IS the summed-out target log P_seq(seqs)·P(align|seqs).
-                process.stderr.write(`Initial log-likelihood: ${initialLL.toFixed(4)}${folded}\n`);
-                process.stderr.write(`Running ${iterations} MCMC iterations (seed=${seed}, thinning=${thinning})...\n`);
-            }
-        }
-
         // EvolBrew 0D: open the trajectory logger (single-chain only — guarded above).
         // A pure JSONL sink filled from the reattach move's already-computed logits; the
         // config wires its `onProposal` + `logTrajectory` below and closes it at teardown.
         const nnTrajLogger: TrajectoryLogger | undefined =
             nnLogPath ? makeTrajectoryLogger(nnLogPath) : undefined;
 
-        // Build async MCMC config
-        const config: MCMCConfig = {
-            seed,
-            numIterations: iterations,
-            params,
-            moveWeights,
-            slideReach: cfg.slideReach,
-            slideDecay: cfg.slideDecay,
-            sliceWidth: cfg.sliceWidth,
-            sliceSteps: cfg.sliceSteps,
-            pendantTries: cfg.pendantTries,
-            pendantRate: cfg.pendantRate,
-            reattachAttach: cfg.reattachAttach,
-            reattachAttachBeta: cfg.reattachAttachBeta,
-            // EvolBrew 0D: capture the reattach attachment-selection trajectory into
-            // MoveOutcome.reattachTrace and stream it to JSONL via onProposal.  Only the
-            // likelihood-weighted policy fills the trace; off ⇒ both undefined ⇒ bit-identical.
-            logTrajectory: nnTrajLogger ? true : undefined,
-            onProposal: nnTrajLogger ? nnTrajLogger.onProposal : undefined,
-            adaptMoveWeights,
-            moveWeightAdaptObjective,
-            moveWeightAdaptInterval,
-            moveWeightAdaptGain,
-            subtreeExpansionProb: expansionProb,
-            bandWidth,
-            // MixDom v1 is fixed-topology — surface that to the runner's term-op
-            // compatibility gate (rejects a future topology TERM-op; builtin topology
-            // moves are already zeroed above).
-            fixedTopology: (opts.mixdom || opts.sampleMixdom) ? true : undefined,
-            // --local-envelope: windowed subtree realignment (off by default ⇒ both undefined).
-            proposeEnvCoords,
-            logEnvCoordsProposalProb,
-            thinning,
-            burnIn,
-            logScaleBound: scaleBound,
-            forwardMemoryBudget,
-            maxWallClockSeconds: maxSeconds,
-            priorTerms: priorTerms.length > 0 ? priorTerms : undefined,
-            finalTarget,
-            resumeExtra,
-            // Live trace: write + fsync each thinned row as it is sampled, so the
-            // file is tailable while the chain runs.  Single-chain only; the
-            // replica path batch-writes the cold chain's trace at the end (a
-            // per-rung onThinnedSample would mix the ladder).
+        // — EvolBrew Phase 2b-i: the single-chain run core now lives in ts/run-analysis.ts
+        //   (pure + fs-free — a Web Worker can call runSingleChainAnalysis directly). The CLI
+        //   keeps its file reads and threads the fs-resolved inputs + host sinks in.
+        const mixfragContent = typeof opts.mixfrag === 'string' ? fs.readFileSync(opts.mixfrag, 'utf-8') : undefined;
+        const sampleMixfragContent = typeof opts.sampleMixfrag === 'string' ? fs.readFileSync(opts.sampleMixfrag, 'utf-8') : undefined;
+        const resolved: AnalysisResolvedInputs = { finalTarget, mascoDemes, bdmmTypes, mixfragContent, sampleMixfragContent };
+        // Captured via onSetup so the post-run adapted-move-mix report can show initial → final %.
+        let capturedMoveWeights: MCMCMoveWeights | undefined;
+        const hooks: AnalysisHooks = {
+            log: (m) => process.stderr.write(m),
+            fail: (): never => process.exit(1),
+            onSetup: (s) => { capturedMoveWeights = s.moveWeights; },
             onThinnedSample: (traceFd !== null && !opts.replica)
                 ? (h: History, ll: number, _lp: number, it: number) =>
                     writeTraceRow(traceFd!, it + 1, ll, treeHeight(h), totalTreeLength(h), totalAlignmentLength(h), 0, 0, 0)
                 : undefined,
-            // Hands-free: ESS-targeted auto-stop + live mixing diagnostics.
-            targetESS: targetESS,
-            essMetric: autoMode ? essMetric : undefined,
-            essCheckIntervalSamples: autoMode ? diagnosticInterval : undefined,
-            onDiagnostic: autoMode && !quiet ? (s) => {
-                const tgt = s.essMetric === 'alignment' ? s.essAlignment
-                    : s.essMetric === 'topology' ? s.essTopology
-                    : s.essMetric === 'mixed' ? Math.min(s.essAlignment, s.essTopology) : s.essLL;
-                process.stderr.write(
-                    `  [autopilot] iter ${s.iter}  samples ${s.samples} ` +
-                    `(${s.postBurnIn} post-burn-in)  ` +
-                    `ESS(${s.essMetric})=${Number.isFinite(tgt) ? tgt.toFixed(0) : 'n/a'} ` +
-                    `[logL=${s.essLL.toFixed(0)}, aln=${Number.isFinite(s.essAlignment) ? s.essAlignment.toFixed(0) : 'n/a'}, topo=${Number.isFinite(s.essTopology) ? s.essTopology.toFixed(0) : 'n/a'}]  ` +
-                    `R̂=${Number.isFinite(s.rHatLL) ? s.rHatLL.toFixed(3) : 'n/a'}` +
-                    `${targetESS !== undefined ? `  target ${targetESS}` : ''}\n`
-                );
-            } : undefined,
+            onProposal: nnTrajLogger ? nnTrajLogger.onProposal : undefined,
+            logTrajectory: nnTrajLogger ? true : undefined,
         };
 
         // F2.8 Inc 5b: multi-family mode.  Run the primary input PLUS the
@@ -2142,7 +1155,9 @@ async function executeMcmcRun(opts: any): Promise<void> {
         // (\secref{linkage}).  Returns its own per-family output; bypasses the
         // single-history dispatch + reporting below.
         if (opts.families && opts.families.length > 0) {
-            await runFamiliesMode(opts, config, initialHistory, priorTerms, params, ext, decodeChar, quiet, outputPath);
+            const setup = await buildAnalysisConfig(initialHistory, params, alphabet, opts, resolved, hooks);
+            initialHistory = setup.initialHistory;
+            await runFamiliesMode(opts, setup.config, initialHistory, setup.priorTerms, params, ext, decodeChar, quiet, outputPath);
             releaseHost();
             process.exitCode = 0;
             return;
@@ -2154,6 +1169,9 @@ async function executeMcmcRun(opts: any): Promise<void> {
         const startTime = Date.now();
         let result: Awaited<ReturnType<typeof runMCMC>>;
         if (opts.replica) {
+            const setup = await buildAnalysisConfig(initialHistory, params, alphabet, opts, resolved, hooks);
+            initialHistory = setup.initialHistory;
+            const { moveWeights, priorTerms, priorTermSpecs } = setup;
             // Replica exchange: geometric temperature ladder 1 = T_0 < … < T_{K-1} = hotTemp.
             // The cold (T=1) chain's thinned trace is the posterior sample.  Rungs run
             // concurrently (rungConcurrency=K) unless priorTerms (function-valued) are set,
@@ -2265,6 +1283,9 @@ async function executeMcmcRun(opts: any): Promise<void> {
                 }
             }
         } else if (useAsdsf) {
+            const setup = await buildAnalysisConfig(initialHistory, params, alphabet, opts, resolved, hooks);
+            initialHistory = setup.initialHistory;
+            const config = setup.config;
             // DEFAULT hands-free stop: K independent chains, stop on ASDSF
             // (topology) convergence.  See ts/multichain-mcmc.ts.
             if (!quiet) {
@@ -2292,8 +1313,10 @@ async function executeMcmcRun(opts: any): Promise<void> {
             }
         } else {
             // Run.  `runMCMC` may dispatch SMIDE Forward to WGSL on capable hosts
-            // (Node + Dawn, or browser) and falls back to WASM otherwise.
-            result = await runMCMC(initialHistory, config);
+            // (Node + Dawn, or browser) and falls back to WASM otherwise.  The
+            // single-chain path builds the target/config AND runs the chain inside the
+            // extracted, fs-free core (ts/run-analysis.ts) — the Web-Worker entry point.
+            result = await runSingleChainAnalysis(initialHistory, params, alphabet, opts, resolved, hooks);
         }
         const elapsed = Date.now() - startTime;
 
@@ -2491,12 +1514,12 @@ async function executeMcmcRun(opts: any): Promise<void> {
             if (adaptMoveWeights && result.finalMoveWeights && result.finalMoveWeights.size > 0) {
                 const fin = result.finalMoveWeights;
                 const initSum = Array.from(fin.keys())
-                    .reduce((s, k) => s + ((moveWeights as Record<string, number>)[k] ?? 0), 0);
+                    .reduce((s, k) => s + ((capturedMoveWeights! as Record<string, number>)[k] ?? 0), 0);
                 const finSum = Array.from(fin.values()).reduce((s, w) => s + w, 0);
                 process.stderr.write('Adapted move-mix weights (initial% → final%):\n');
                 for (const [key, label] of moveNames) {
                     if (!fin.has(key)) continue;
-                    const w0 = (moveWeights as Record<string, number>)[key] ?? 0;
+                    const w0 = (capturedMoveWeights! as Record<string, number>)[key] ?? 0;
                     const pct0 = initSum > 0 ? (100 * w0 / initSum) : 0;
                     const pct1 = finSum > 0 ? (100 * fin.get(key)! / finSum) : 0;
                     process.stderr.write(
