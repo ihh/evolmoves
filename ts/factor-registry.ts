@@ -33,6 +33,10 @@ export const factorPluginRegistry: FactorPluginDescriptor[] = [
     {
         name: 'c-mixture', displayName: 'Site-class mixture', category: 'substitution', description: 'Data-informed site-class substitution mixture.',
         flagKey: 'sampleCmixture', cliFlag: '--sample-cmixture', exclusiveGroup: 'substitution-factor', ownsSubstitution: true, specType: 'cMixtureBlockGibbs',
+        // (M2) The site-class mixture supplies its OWN per-class among-site rate structure, so it is
+        // mutually exclusive with +Γ / +I (which carry no exclusive group; gtr is already caught by the
+        // shared substitution-factor group).  The CLI's opts-level check + validateSelection derive from this.
+        conflictsWith: ['gamma-rate-mixture', 'invariable-sites'],
         outputs: ['site-label', 'scalar-posterior'],
         optionKeys: ['weightCmixtureWeights', 'weightCmixtureProfiles', 'weightCmixtureExch'],
         parameters: [
@@ -45,7 +49,11 @@ export const factorPluginRegistry: FactorPluginDescriptor[] = [
         name: 'goldman-yang', displayName: 'Goldman-Yang M0 (Ka/Ks)', category: 'substitution', description: 'Codon dN/dS (ω) substitution.',
         flagKey: 'sampleGyOmega', cliFlag: '--sample-gy-omega', exclusiveGroup: 'substitution-factor', ownsSubstitution: true, specType: 'goldmanYangKaKs',
         outputs: ['scalar-posterior'],
-        optionKeys: ['weightGyOmega', 'weightGyKappa'],
+        // `sampleGyKappa` (the boolean master, owned here so M1 clears it on deselect) + the two weights.
+        optionKeys: ['sampleGyKappa', 'weightGyOmega', 'weightGyKappa'],
+        // (M4) κ only samples when the master boolean --sample-gy-kappa is ALSO on; the weight alone
+        // does nothing (kernel gates κ on sampleGyKappa, cli:1513).
+        optionMasters: { weightGyKappa: 'sampleGyKappa' },
         parameters: [
             { name: 'codon.omega', semanticType: 'positive-real', displayName: 'dN/dS ratio ω', description: 'Nonsynonymous/synonymous substitution-rate ratio.' },
             { name: 'codon.kappa', semanticType: 'positive-real', displayName: 'Transition/transversion κ', description: 'Transition/transversion rate ratio (optional).' },
@@ -119,6 +127,7 @@ export const factorPluginRegistry: FactorPluginDescriptor[] = [
     {
         name: 'tkfdp', displayName: 'TKF-DP (Potts model)', category: 'substitution', description: 'Column-clustering covariation substitution.',
         flagKey: 'sampleTkfdp', cliFlag: '--sample-tkfdp', exclusiveGroup: 'substitution-factor', ownsSubstitution: true, specType: 'columnCRPCap2',
+        intrinsicSampling: true,   // (M7) the reassign/Potts DP Gibbs sweeps are ALWAYS on — never "nothing sampled".
         // Structural hyperparameters (Potts prior σ_H, CRP α_z, reassign subsample) as sub-options;
         // topology co-sampling is a PROPOSAL move. K_c comes from the -m profile-mixture model (no flag).
         // The always-on reassign/Potts Gibbs sweeps are intrinsic (not exposed).
@@ -136,6 +145,7 @@ export const factorPluginRegistry: FactorPluginDescriptor[] = [
     {
         name: 'dynfield', displayName: 'TKF-DP (dynamic latent field)', category: 'substitution', description: 'Cap>2 covariation latent field.',
         flagKey: 'sampleDynfield', cliFlag: '--sample-dynfield', exclusiveGroup: 'substitution-factor', ownsSubstitution: true, specType: 'columnDynfield',
+        intrinsicSampling: true,   // (M7) the archetype/π/ρ DP Gibbs sweeps are ALWAYS on — never "nothing sampled".
         // Structural hyperparameters (grid sizes, concentrations, Γ+I rate-axis knobs) render as
         // sub-options under the model; the opt-in --weight-* moves are toggles. The always-on Gibbs
         // sweeps that realise the DP are intrinsic (not exposed). NOTE: K_a (archetypes) has no flag —
@@ -176,6 +186,13 @@ export const factorPluginRegistry: FactorPluginDescriptor[] = [
         name: 'mixdom', displayName: 'MixDom (mixture of TKF92 domains)', category: 'substitution', description: 'Domain-wise Phylo-HMM (owns substitution + indel).',
         flagKey: 'mixdom', cliFlag: '--mixdom', exclusiveGroup: 'substitution-factor', ownsSubstitution: true, ownsIndel: true, specType: 'mixdom',
         sampledFlagKey: 'sampleMixdom', sampledParamsLabel: 'the per-domain profiles (equilibria, exchangeabilities)',
+        // (M3) MixDom owns BOTH the substitution and the indel factor, so the Indel panel must show a
+        // note (not a silent-delete trap) that TKF92-vs-MixDom lives under Substitution.
+        groupNotes: [{
+            group: 'indel',
+            whenActive: 'MixDom owns the indel factor (it is selected under Substitution).',
+            always: 'MixDom supplies its own indel model — pick it under Substitution.',
+        }],
         outputs: ['site-label'],
         parameters: [], operators: [],   // fixed-parameter domain HMM; the sampled variant is folded in via sampledFlagKey
     },
@@ -198,6 +215,12 @@ export const factorPluginRegistry: FactorPluginDescriptor[] = [
         name: 'summed-out', displayName: 'Summed-out MSA', category: 'substitution', description: 'Summed-out ancestral-sequence target (owns substitution + indel).',
         flagKey: 'summedOutMsa', cliFlag: '--summed-out-msa', exclusiveGroup: 'substitution-factor', ownsSubstitution: true, ownsIndel: true,
         // No codec (specType): a Mode-1 target, reconstructed from CLI flags.  Ancestral resample is a system move.
+        // (M3) Owns BOTH factors, like MixDom — the Indel panel shows a wayfinding note, not a silent delete.
+        groupNotes: [{
+            group: 'indel',
+            whenActive: 'The summed-out target owns the indel factor (it is selected under Substitution).',
+            always: 'The summed-out-MSA target supplies its own indel model — pick it under Substitution.',
+        }],
         parameters: [], operators: [],
     },
     {

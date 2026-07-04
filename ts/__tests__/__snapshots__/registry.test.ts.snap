@@ -633,6 +633,9 @@ exports[`EvolBrew plugin registry matches the snapshot (version-independent body
         },
       ],
       "priority": 27,
+      "requiredOptionKeys": [
+        "bdmmDemeData",
+      ],
       "requiresLeafAnnotations": [
         "phylogeography.deme",
       ],
@@ -650,6 +653,13 @@ exports[`EvolBrew plugin registry matches the snapshot (version-independent body
         "phylogeography",
       ],
       "flagKey": "masco",
+      "groupNotes": [
+        {
+          "always": "Structured-coalescent phylogeography is under Trees (MASCO).",
+          "group": "phylogeography",
+          "whenActive": "MASCO (structured coalescent) is selected under Trees.",
+        },
+      ],
       "impliesTimeTree": true,
       "impliesTimeTreeMessage": "--masco implies --time-tree (Mode-2): the structured coalescent needs node times.",
       "name": "masco-tree-prior",
@@ -694,6 +704,9 @@ exports[`EvolBrew plugin registry matches the snapshot (version-independent body
         },
       ],
       "priority": 26,
+      "requiredOptionKeys": [
+        "mascoDemeData",
+      ],
       "requiresLeafAnnotations": [
         "phylogeography.deme",
       ],
@@ -787,6 +800,10 @@ exports[`EvolBrew plugin registry matches the snapshot (version-independent body
     {
       "category": "substitution",
       "cliFlag": "--sample-cmixture",
+      "conflictsWith": [
+        "gamma-rate-mixture",
+        "invariable-sites",
+      ],
       "description": "Data-informed site-class substitution mixture.",
       "displayName": "Site-class mixture",
       "doc": "A data-informed **site-class mixture** of reversible substitution matrices.",
@@ -859,9 +876,13 @@ exports[`EvolBrew plugin registry matches the snapshot (version-independent body
         },
       ],
       "optionKeys": [
+        "sampleGyKappa",
         "weightGyOmega",
         "weightGyKappa",
       ],
+      "optionMasters": {
+        "weightGyKappa": "sampleGyKappa",
+      },
       "outputDocs": {
         "scalar-posterior": "Genome-wide dN/dS ratio ω (and κ).",
       },
@@ -1127,6 +1148,7 @@ exports[`EvolBrew plugin registry matches the snapshot (version-independent body
       "doc": "The EvolMoves **TKF-DP** covariation model (cap-2 Potts): columns cluster into co-evolving groups over the TKF92 indel process. [Thorne, Kishino & Felsenstein (1992)](https://pubmed.ncbi.nlm.nih.gov/1556741/).",
       "exclusiveGroup": "substitution-factor",
       "flagKey": "sampleTkfdp",
+      "intrinsicSampling": true,
       "name": "tkfdp",
       "operators": [
         {
@@ -1184,6 +1206,7 @@ exports[`EvolBrew plugin registry matches the snapshot (version-independent body
       "doc": "The EvolMoves **TKF-DP dynamic latent field** (cap>2): an exact polynomial column-covariation field over the TKF92 process.",
       "exclusiveGroup": "substitution-factor",
       "flagKey": "sampleDynfield",
+      "intrinsicSampling": true,
       "name": "dynfield",
       "operators": [
         {
@@ -1330,6 +1353,13 @@ exports[`EvolBrew plugin registry matches the snapshot (version-independent body
       "doc": "A domain-wise **phylo-HMM**: the alignment is a mixture over evolutionary domains, each its own substitution+indel regime.",
       "exclusiveGroup": "substitution-factor",
       "flagKey": "mixdom",
+      "groupNotes": [
+        {
+          "always": "MixDom supplies its own indel model — pick it under Substitution.",
+          "group": "indel",
+          "whenActive": "MixDom owns the indel factor (it is selected under Substitution).",
+        },
+      ],
       "name": "mixdom",
       "operators": [],
       "outputDocs": {
@@ -1413,6 +1443,13 @@ exports[`EvolBrew plugin registry matches the snapshot (version-independent body
       "doc": "The summed-out-MSA target — a full-sequence model with the alignment carried as a normalised nuisance (the neural-seq2seq seam).",
       "exclusiveGroup": "substitution-factor",
       "flagKey": "summedOutMsa",
+      "groupNotes": [
+        {
+          "always": "The summed-out-MSA target supplies its own indel model — pick it under Substitution.",
+          "group": "indel",
+          "whenActive": "The summed-out target owns the indel factor (it is selected under Substitution).",
+        },
+      ],
       "name": "summed-out",
       "operators": [],
       "outputDocs": undefined,
@@ -1718,6 +1755,7 @@ exports[`EvolBrew plugin registry matches the snapshot (version-independent body
         },
       ],
       "priority": 6,
+      "requiresGroup": "tree-prior",
       "specType": "uclnClock",
       "version": "1.0.0",
     },
@@ -1740,6 +1778,7 @@ exports[`EvolBrew plugin registry matches the snapshot (version-independent body
       "outputs": [],
       "parameters": [],
       "priority": 5,
+      "requiresGroup": "tree-prior",
       "specType": "strictClock",
       "version": "1.0.0",
     },
