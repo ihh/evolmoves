@@ -72,7 +72,7 @@ describe('evolmoves CLI — --nn-log-trajectories', () => {
                 expect(typeof row.x).toBe('number');
                 // v2: a self-sufficient per-candidate feature matrix (K × 6 canonical scalars).
                 expect(row.features.length).toBe(row.candBranches.length);
-                for (const fv of row.features) expect(fv.length).toBe(7);
+                for (const fv of row.features) expect(fv.length).toBe(8);
             }
 
             // The logs reconstruct the forward selection density for every row.

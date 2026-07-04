@@ -521,6 +521,10 @@ export interface AttachScorerCtx {
      *  candidate is unscorable.  Supplied so a residual can condition on the base score
      *  without recomputing it. */
     sSubst: Real;
+    /** The FULL candidate-set β-less sSubst array (this candidate included) — supplied so a residual can
+     *  use SET-RELATIVE features (e.g. this candidate's rank within the set).  Optional: populated on the
+     *  Mode-1 likelihood-weighted path; absent elsewhere (a residual then sees no set ⇒ neutral rank). */
+    setSSubst?: Real[];
     /** The base history the candidate is scored against (the pre-move `H` on the forward
      *  side, the proposed `H'` on the reverse side). */
     history: History;

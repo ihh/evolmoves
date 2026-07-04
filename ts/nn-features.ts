@@ -31,9 +31,13 @@ import { bfsNodeDepths } from './mcmc-runner';
  *  featurizer.  BUMP (never mutate a shipped layout) to add/reorder features.
  *  v2 (2026-07-03): the branch-length + count + distance features are now SCALE-INVARIANT (normalised
  *  by the tree's own mean branch length / leaf count / graph radius), so a weight learned on one Pfam
- *  family's divergence scale TRANSFERS to a family at a different scale — the diagnosed v1 transfer
- *  killer (raw branch lengths). */
-export const FEATURE_SCHEMA_VERSION = 2;
+ *  family's divergence scale TRANSFERS to a family at a different scale — the diagnosed v1 transfer killer.
+ *  v3 (2026-07-03): + `sSubstRankFrac` — the candidate's normalised RANK within the candidate set's sSubst
+ *  ordering.  A NONLINEAR, scale-invariant transform of the base score that a linear-in-sSubst policy
+ *  cannot express (`β·sSubst` is affine); lets the residual encode ordinal preference ("favour the top
+ *  candidates regardless of the likelihood gap").  Needs the candidate-set sSubst (`setSSubst`); absent ⇒
+ *  neutral 0.5.  A constant-per-set feature would cancel in the softmax — rank varies per candidate. */
+export const FEATURE_SCHEMA_VERSION = 3;
 
 /** Ordered, human-readable names of the features (index-aligned with the returned Float32Array).
  *  Symbol kept as `_V1` for import stability across the nn-kernel tooling; it holds the v2 layout
@@ -46,6 +50,7 @@ export const FEATURE_NAMES_V1: readonly string[] = [
     'xLeafFrac',       // pruned-subtree leaves / TOTAL leaves             (size-invariant)
     'graphDistNorm',   // graph distance j→l / MAX graph distance from j   (position, size-invariant)
     'candIsTerminal',  // 1 if the far endpoint n is a leaf (terminal target edge) else 0
+    'sSubstRankFrac',  // normalised rank of this candidate's sSubst in the set (0=worst..1=best); NONLINEAR
 ] as const;
 
 /** The v1 feature vector length. */
@@ -67,6 +72,9 @@ export interface CandidateFeatureInput {
     n: Node;
     /** The β-less carried-homology substitution score `s(l,n)` (`-Infinity` if unscorable). */
     sSubst: Real;
+    /** The FULL candidate-set sSubst array (this candidate's value included), for the rank feature.
+     *  Order-independent (rank is over VALUES) ⇒ invariant.  Absent ⇒ rank defaults to a neutral 0.5. */
+    setSSubst?: Real[];
 }
 
 /** Leaf count of the subtree rooted at `x` when the edge `(j,x)` is cut — i.e. the
@@ -134,6 +142,17 @@ export function extractCandidateFeatures(input: CandidateFeatureInput): Float32A
     let maxDist = 0;
     for (const d of depths.values()) if (d > maxDist) maxDist = d;
 
+    // rank of this candidate's sSubst within the set (0 = lowest score .. 1 = highest); fractional for ties.
+    // A NONLINEAR, scale-invariant read of the base score.  Over VALUES ⇒ node-relabel/order invariant.
+    let rankFrac = 0.5;
+    const set = input.setSSubst;
+    if (set && set.length > 1) {
+        let below = 0, ties = 0;
+        for (const s of set) { if (s < sSubst) below++; else if (s === sSubst) ties++; }
+        rankFrac = (below + (ties > 0 ? (ties - 1) / 2 : 0)) / (set.length - 1);
+        if (!Number.isFinite(rankFrac)) rankFrac = 0.5;
+    }
+
     const out = new Float32Array(FEATURE_DIM_V1);
     out[0] = sSubst;                                                  // anchor (base logit); freeze for transfer
     out[1] = candLen / meanBL;                                       // scale-invariant
@@ -142,5 +161,6 @@ export function extractCandidateFeatures(input: CandidateFeatureInput): Float32A
     out[4] = totalLeaves > 0 ? xLeaves / totalLeaves : 0;            // size-invariant
     out[5] = maxDist > 0 ? graphDistJToL / maxDist : 0;              // position, size-invariant
     out[6] = degree(n, history.tree) === 1 ? 1 : 0;                  // terminal target edge?
+    out[7] = rankFrac;                                               // NONLINEAR ordinal read of sSubst
     return out;
 }

@@ -89,12 +89,12 @@ describe('nn-features — canonical invariance (the sole 0D correctness gate)', 
     const S_SUBST = -3.14159;
 
     test('feature dim + schema version are the frozen v1 shape', () => {
-        expect(FEATURE_SCHEMA_VERSION).toBe(2);
-        expect(FEATURE_DIM_V1).toBe(7);
+        expect(FEATURE_SCHEMA_VERSION).toBe(3);
+        expect(FEATURE_DIM_V1).toBe(8);
         const h = miniHistory(EDGES);
         const f = extractCandidateFeatures(makeInput(h, J, X, L, N, S_SUBST));
         expect(f).toBeInstanceOf(Float32Array);
-        expect(f.length).toBe(7);
+        expect(f.length).toBe(8);
         // sSubst passed through unchanged (as float32).
         expect(f[0]).toBe(Math.fround(S_SUBST));
     });
@@ -154,6 +154,8 @@ describe('nn-features — canonical invariance (the sole 0D correctness gate)', 
         expect(f[5]).toBeCloseTo(1 / 3, 5);
         // [6] far endpoint n=30 is degree-3 (not a leaf) ⇒ 0
         expect(f[6]).toBe(0);
+        // [7] sSubstRankFrac: no setSSubst provided in this unit test ⇒ neutral 0.5
+        expect(f[7]).toBe(0.5);
     });
 
     test('a bigger pruned subtree counts its leaves (not node ids)', () => {

@@ -90,7 +90,7 @@ export function makeTrajectoryLogger(path: string): TrajectoryLogger {
             const t = reattachTrace;
             const features: number[][] = t.candBranches.map((_bk, i) => Array.from(
                 extractCandidateFeatures({
-                    history: hPre, j: t.j, x: t.x, l: t.candL[i], n: t.candN[i], sSubst: t.sSubst[i],
+                    history: hPre, j: t.j, x: t.x, l: t.candL[i], n: t.candN[i], sSubst: t.sSubst[i], setSSubst: t.sSubst,
                 }),
             ));
             const row: TrajectoryRow = {

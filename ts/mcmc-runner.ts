@@ -603,13 +603,13 @@ export function likelihoodWeightedAttachmentProposal(
      *  reverse onto the fallback cannot introduce an fwd/rev asymmetry.  Empty scorer list
      *  ⇒ returns `β·s` exactly ⇒ bit-identical. */
     const withResidual = (
-        s: Real, base: History, jj: Node, xx: Node, c: OrientedCandidate,
+        s: Real, base: History, jj: Node, xx: Node, c: OrientedCandidate, setSSubst: Real[],
     ): Real => {
         const bs = Number.isFinite(s) ? beta * s : -Infinity;
         if (candidateScorers.length === 0 || !Number.isFinite(bs)) return bs;
         const ctx: AttachScorerCtx = {
             contracted: base.tree, root: rootOfHistory(base), j: jj, x: xx,
-            edge: { l: c.l, n: c.n }, sSubst: s, history: base,
+            edge: { l: c.l, n: c.n }, sSubst: s, setSSubst, history: base,
         };
         let acc = bs;
         for (const f of candidateScorers) acc += f(ctx);
@@ -627,22 +627,21 @@ export function likelihoodWeightedAttachmentProposal(
         // Felsenstein DP across all candidates (up-down directional CLV over the contracted
         // tree + pre-peeled X), bit-parity with the per-edge `scoreCarriedEdge`.  Falls back
         // to the per-edge scorer if the batch build fails structurally (e.g. j not degree-3).
+        // TWO-PASS: compute the WHOLE set's β-less scores first, so the residual can read set-relative
+        // features (the rank).  Empty scorer list ⇒ `withResidual` returns `β·s` regardless of the set ⇒
+        // bit-identical (the two-pass produces the same s values as the one-pass; only the ctx gains setSSubst).
         try {
             const scorer = makeCarriedCLVScorer(base, jj, xx, params);
-            return cands.map((c, i) => {
-                const s = scorer.scoreEdge(c.l, c.n);
-                if (sSubstOut) sSubstOut[i] = s;
-                return withResidual(s, base, jj, xx, c);
-            });
+            const sAll = cands.map((c) => scorer.scoreEdge(c.l, c.n));   // pass 1
+            if (sSubstOut) for (let i = 0; i < sAll.length; i++) sSubstOut[i] = sAll[i];
+            return cands.map((c, i) => withResidual(sAll[i], base, jj, xx, c, sAll));   // pass 2 (β + residual)
         } catch {
-            // Fallback: `scoreCarriedEdgeSub` returns the β-LESS logSub (same quantity the
-            // batch path's `scorer.scoreEdge` returns), so the residual sees a β-less ctx on
-            // BOTH paths and `withResidual` applies β + residual uniformly.
-            return Promise.all(cands.map(async (c, i) => {
-                const s = await scoreCarriedEdgeSub(params, base, jj, xx, c.i, c.l, c.n, c.targetBranch);
-                if (sSubstOut) sSubstOut[i] = s;
-                return withResidual(s, base, jj, xx, c);
-            }));
+            // Fallback: `scoreCarriedEdgeSub` returns the β-LESS logSub (same quantity the batch path's
+            // `scorer.scoreEdge` returns), so the residual sees a β-less ctx on BOTH paths.
+            const sAll = await Promise.all(cands.map((c) =>
+                scoreCarriedEdgeSub(params, base, jj, xx, c.i, c.l, c.n, c.targetBranch)));
+            if (sSubstOut) for (let i = 0; i < sAll.length; i++) sSubstOut[i] = sAll[i];
+            return cands.map((c, i) => withResidual(sAll[i], base, jj, xx, c, sAll));
         }
     };
 

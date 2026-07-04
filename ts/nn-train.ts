@@ -193,7 +193,7 @@ export function makeLinearResidualScorer(w: Float64Array | number[]): (ctx: Atta
     const ww = w instanceof Float64Array ? w : Float64Array.from(w);
     return (ctx: AttachScorerCtx): Real => {
         const f = extractCandidateFeatures({
-            history: ctx.history, j: ctx.j, x: ctx.x, l: ctx.edge.l, n: ctx.edge.n, sSubst: ctx.sSubst,
+            history: ctx.history, j: ctx.j, x: ctx.x, l: ctx.edge.l, n: ctx.edge.n, sSubst: ctx.sSubst, setSSubst: ctx.setSSubst,
         });
         const D = Math.min(ww.length, f.length);
         let r = 0;
