@@ -94,6 +94,62 @@ with the residual's output layer zero-initialised so that a fresh network reprod
 exactly.  All feature computation happens in the (non-differentiated) sampler environment; nothing about
 the sampler enters the network's autodiff graph.
 
+\subsection{Selective-SSM sequence features}
+\seclabel{nnssm}
+
+The content features of \secref{nnnet} are made concrete by a {\em bidirectional selective state-space}
+encoder \cite{GuDao2023, GuGoelRe2022, ZhuEtAl2024} of the leaf sequences.  Each leaf $v$ carries a residue
+sequence $y^v=(y^v_1,\dots,y^v_{L_v})$ read through the observed-symbol map $\obsfn$ (so ambiguity codes fold
+into the alphabet), one-hot encoded as $x_t=e_{\obsfn(y^v_t)}\in\{0,1\}^{|\seqalph|}$.  A selective state-space
+layer with width $d$ and state dimension $N$ maps this to a per-position output.  From the input it forms the
+{\em selective} (input-dependent) quantities
+\begin{equation}
+u_t=W_{\rm in}x_t,\qquad
+\Delta_t=\mathrm{softplus}(W_\Delta x_t+b_\Delta),\qquad
+B_t=W_B x_t,\qquad C_t=W_C x_t,
+\eqnlabel{nnssmselect}
+\end{equation}
+with a fixed diagonal state matrix $A\prec 0$ (parameterised $A=-\exp(\log A)$, so $A<0$ by construction).  The
+zero-order-hold discretisation and diagonal recurrence are
+\begin{equation}
+\bar A_{cn,t}=\exp(\Delta_{c,t}A_{cn})\in(0,1],\qquad
+\bar B_{cn,t}=\Delta_{c,t}B_{n,t},\qquad
+h_{cn,t}=\bar A_{cn,t}\,h_{cn,t-1}+\bar B_{cn,t}\,u_{c,t},
+\eqnlabel{nnssmrec}
+\end{equation}
+with $h_{cn,0}=0$ and per-channel output $y_{c,t}=\sum_{n} C_{n,t}h_{cn,t}+D_c u_{c,t}$.  Because $A<0$ and
+$\Delta_t>0$, each $\bar A_{cn,t}\in(0,1]$ is a contraction, so the state stays bounded on sequences of any
+length.  Two independent parameter sets run \eqnref{nnssmrec} {\em forward} ($t=1{:}L$, giving $y^{\mathrm f}$)
+and {\em backward} ($t=L{:}1$, giving $y^{\mathrm b}$); each direction is pooled to a mean-over-positions and a
+sequence-endpoint read, and the four blocks are concatenated into the per-leaf embedding
+\begin{equation}
+e^v=\big(\,\overline{y^{\mathrm f}}\,,\ y^{\mathrm f}_{L_v}\,,\ \overline{y^{\mathrm b}}\,,\ y^{\mathrm b}_{L_v}\,\big).
+\eqnlabel{nnssmrow}
+\end{equation}
+The features of a subtree $S$ (a leaf set) are the {\em order-free mean} of its leaves' embeddings,
+\begin{equation}
+E_S=\frac{1}{|S|}\sum_{v\in S}e^v,
+\eqnlabel{nnssmagg}
+\end{equation}
+computed on the pruned subtree $S(x)$ to augment the attention query and on the candidate region $S(c)$ (the
+far side of the candidate branch $c$) to augment its key, so that the attention residual of
+\eqnref{nnresidualweight} scores the compatibility of the moved subtree's sequence content with the target
+region's.
+
+\paragraph{Canonical invariance.}
+Each $e^v$ of \eqnref{nnssmrow} is a deterministic function of the residue sequence $y^v$ alone --- it reads no
+node identity, no child ordering, and no branch-key ordering --- and the aggregation \eqnref{nnssmagg} is a mean
+over a {\em set}, invariant to the order in which leaves are enumerated.  The subtree $S(x)$ and region $S(c)$
+are the leaf sets reachable across the pruned and candidate edges, which are themselves relabel- and
+order-invariant.  Hence $E_S$, and the residual it feeds, satisfy the sole obligation of \secref{nnresidual}:
+$f_\theta$ is a deterministic function of the canonical history, so the forward and reverse featurisations of a
+candidate agree and the selection ratio in $A$ is exact.  (The encoder reads the unaligned $y^v$, never the
+gap-annotated alignment rows, whose column identity is alignment-state-dependent and would break this
+invariance.)  In v1 the projections $\{W_{\rm in},W_\Delta,b_\Delta,W_B,W_C,\log A,D\}$ are fixed at a
+deterministic seed --- a nonlinear {\em selective} random-feature encoder --- and only the attention read-out
+$(W_Q,W_K)$ is trained; end-to-end training of the projections through \eqnref{nnssmrec} is deferred and does
+not affect correctness (the residual is exact for any parameters).
+
 \subsection{Training: REINFORCE on a windowed-displacement reward}
 \seclabel{nnreward}
 

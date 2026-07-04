@@ -77,11 +77,13 @@ export interface CandidateFeatureInput {
     setSSubst?: Real[];
 }
 
-/** Leaf count of the subtree rooted at `x` when the edge `(j,x)` is cut — i.e. the
- *  number of degree-1 nodes reachable from `x` without traversing `j`.  A pure count
- *  (no node ids leak out), hence leaf-relabel and child-order invariant.  A leaf `x`
- *  itself counts as 1. */
-export function prunedSubtreeLeafCount(tree: Tree, j: Node, x: Node): number {
+/** The leaf SET of the subtree rooted at `x` when the edge `(j,x)` is cut — the degree-1 nodes reachable
+ *  from `x` without traversing `j`.  A root-free undirected BFS (no arbitrary max-id root, unlike
+ *  `Leaves()`/`Descendants()`), returning a Set built by membership (order-free) — so the residue-string-
+ *  sorted SSM aggregation over it is relabel- and child-order-invariant.  A degree-1 `x` (a leaf pruned as a
+ *  single-node subtree) is itself the one leaf.  Shared by the leaf COUNT feature and the SSM subtree encoder
+ *  (`ts/nn-ssm.ts`); the symmetric candidate-KEY region uses `prunedSubtreeLeafSet(tree, l, n)`. */
+export function prunedSubtreeLeafSet(tree: Tree, j: Node, x: Node): Set<Node> {
     const cut = makeBranchKey(j, x);
     const seen = new Set<Node>([x]);
     const stack: Node[] = [x];
@@ -94,10 +96,17 @@ export function prunedSubtreeLeafCount(tree: Tree, j: Node, x: Node): number {
             if (v !== null && v !== j && !seen.has(v)) { seen.add(v); stack.push(v); }
         }
     }
-    let leaves = 0;
-    for (const v of seen) if (degree(v, tree) === 1) leaves++;
+    const leaves = new Set<Node>();
+    for (const v of seen) if (degree(v, tree) === 1) leaves.add(v);
     // A degree-1 `x` grafted-super-leaf case: the single-node subtree is one leaf.
-    return leaves > 0 ? leaves : (seen.size === 1 ? 1 : 0);
+    if (leaves.size === 0 && seen.size === 1) leaves.add(x);
+    return leaves;
+}
+
+/** Leaf count of the subtree rooted at `x` when the edge `(j,x)` is cut.  A pure count (no node ids leak
+ *  out), hence leaf-relabel and child-order invariant. */
+export function prunedSubtreeLeafCount(tree: Tree, j: Node, x: Node): number {
+    return prunedSubtreeLeafSet(tree, j, x).size;
 }
 
 /** Ordered names of the per-PRUNE context features (the attention query input `g`).  Per-prune (same for

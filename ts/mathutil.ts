@@ -101,6 +101,16 @@ export function safeLogSub(a: Real, b: Real): Real {
 }
 
 /**
+ * Softplus `log(1 + e^z)`, overflow-safe.  The naive `Math.log(1 + Math.exp(z))` overflows to `Infinity`
+ * for large `z` (e.g. z≳710); this branch computes `max(z,0) + log1p(exp(-|z|))`, which is exact `z` for
+ * large positive `z`, `0` for large negative `z`, and `log 2` at `z=0`, with no intermediate overflow.
+ * Used as the selective-SSM step-size nonlinearity (`\secref{nnssm}`, ts/nn-ssm.ts).
+ */
+export function softplus(z: Real): Real {
+  return Math.max(z, 0) + Math.log1p(Math.exp(-Math.abs(z)));
+}
+
+/**
  * Computes the hypergeometric function 2F1(a,b;c;z) for non-positive integer a,b.
  * 
  * This function computes the hypergeometric series sum_{k=0}^{min(-a,-b)} ((a)_k (b)_k / (c)_k) * z^k
