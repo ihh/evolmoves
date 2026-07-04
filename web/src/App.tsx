@@ -144,6 +144,13 @@ export function App() {
     // target is overridden (MixFrag / MixDom / summed-out) — then the proposal stays TKF92 and MH
     // corrects acceptance to the true target.
     const indelOverrideName = activeDescriptors.find((d) => (d as { ownsIndel?: boolean }).ownsIndel)?.displayName;
+    // The active substitution FACTOR (empty = base point model).  Any factor overrides the point model
+    // with something a single fixed Q can't represent (a DP/mixture/site-or-branch model), so it CANNOT
+    // serve as its own alignment proposal — then a separate proposal-ready model is needed, and the
+    // "Substitution model (proposals)" dropdown surfaces in the Sampler.  With no factor, the base point
+    // model (chosen in the Substitution panel) IS the proposal, so that dropdown stays hidden.
+    const activeSubstFactor = sel.selectedInGroup('substitution-factor');
+    const needsSeparateProposal = showProposalModel && activeSubstFactor !== '';
 
     return (
         <div className="app">
@@ -197,7 +204,8 @@ export function App() {
                     <SubstitutionPanel
                         substFactors={groups.substFactors} sel={sel}
                         usingModelFile={usingModelFile} autoDetect={autoDetect}
-                        substModel={substModel} modelPath={modelPath} alphaKind={alphaKind}
+                        substModel={substModel} setSubstModel={setSubstModel} substModelOptions={substModelOptions}
+                        modelPath={modelPath} alphaKind={alphaKind}
                     />
 
                     <IndelPanel indelFactors={groups.indelFactors} sel={sel} />
@@ -206,7 +214,7 @@ export function App() {
 
                     <SamplerPanel
                         autoDetect={autoDetect}
-                        showProposalModel={showProposalModel}
+                        showProposalModel={needsSeparateProposal}
                         substModel={substModel} setSubstModel={setSubstModel}
                         substModelOptions={substModelOptions}
                         alphabetSpec={alphabetSpec}

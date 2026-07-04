@@ -36,11 +36,11 @@ export function SamplerPanel({
             </Collapse>
             <Collapse open={showProposalModel}>
                 <label className="ap-field" style={{ marginBottom: '0.6rem' }}>
-                    <span className="ap-label">Substitution model (proposals)</span>
+                    <span className="ap-label">Substitution model (proposal)</span>
                     <select value={substModel} onChange={(e) => setSubstModel(e.target.value)}>
                         {substModelOptions.map((m) => <option key={m.name} value={m.name}>{m.displayName}</option>)}
                     </select>
-                    <span className="small muted">A fixed built-in model over your <strong>{alphabetSpec}</strong> alphabet — the alignment <em>proposal</em> (Metropolis–Hastings is invariant to it, so it stays fixed). To sample substitution parameters, promote it in “Parameters — what to sample”.</span>
+                    <span className="small muted">Your substitution target can't serve as its own fixed proposal, so the alignment moves propose from this fixed built-in model over your <strong>{alphabetSpec}</strong> alphabet (Metropolis–Hastings is invariant to it — it doesn't change the posterior). It's the same “Point substitution model” you can also set under Substitution.</span>
                 </label>
             </Collapse>
             <p className="small">
