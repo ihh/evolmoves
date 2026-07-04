@@ -162,6 +162,42 @@ describe('manifest-builder — pure logic', () => {
     });
 });
 
+// The bespoke EvolBrew "Trees" panel emits, from the SAME activePlugins/optionValues, exactly one of
+// three tree-prior states: free branch lengths (uniform | exponential), or a dated tree prior (which
+// implies --time-tree) with a molecular clock. These pin the manifest contract for each.
+describe('manifest-builder — Trees panel contract (tree-prior / branch-length / clock)', () => {
+    it('free + uniform branch lengths (no tree-prior plugin) stays Mode-1: timeTree not enabled, no blPriorRate', () => {
+        const o = buildManifestOptions({ activePlugins: [], inputPath: '/a' }, PLUGINS);
+        // timeTree is a boolean flag, so the builder carries it as `false` (Mode-1) rather than
+        // omitting it; the contract is only that it is NOT enabled (Mode-2 off).
+        expect(o.timeTree).not.toBe(true);
+        expect(o.blPriorRate).toBeUndefined();
+    });
+
+    it('free + exponential branch lengths emits blPriorRate (coerced) and does NOT enable timeTree', () => {
+        const o = buildManifestOptions({
+            activePlugins: ['exponential-branch-length'],
+            optionValues: { blPriorRate: '0.5' },
+            inputPath: '/a',
+        }, PLUGINS);
+        expect(o.blPriorRate).toBe(0.5);
+        // The Exp branch-length prior is a Mode-1 regulariser — it must NOT imply a time-tree.
+        expect(o.timeTree).not.toBe(true);
+    });
+
+    it('a dated tree prior (Yule) implies timeTree', () => {
+        const o = buildManifestOptions({ activePlugins: ['yule-tree-prior'], inputPath: '/a' }, PLUGINS);
+        expect(o.timeTree).toBe(true);
+    });
+
+    it('dated + strict-clock and dated + ucln-clock both imply timeTree (strict is currently a manifest no-op)', () => {
+        const strict = buildManifestOptions({ activePlugins: ['yule-tree-prior', 'strict-clock'], inputPath: '/a' }, PLUGINS);
+        expect(strict.timeTree).toBe(true);
+        const ucln = buildManifestOptions({ activePlugins: ['yule-tree-prior', 'ucln-clock'], inputPath: '/a' }, PLUGINS);
+        expect(ucln.timeTree).toBe(true);
+    });
+});
+
 describe('manifest-builder — evolmoves launch round-trip', () => {
     it('a builder-emitted manifest runs unchanged via `evolmoves launch`', () => {
         const manifestFile = tmpFile('.manifest.json');

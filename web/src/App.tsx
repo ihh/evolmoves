@@ -117,11 +117,21 @@ const RADIO_PANEL_LABEL: Record<string, string> = {
 
 const COMPOSITIONAL_ORDER: { category: string; title: string }[] = [
     { category: 'site-rate', title: 'Site-rate variation' },
-    { category: 'clock', title: 'Molecular clock' },
     { category: 'phylogeography', title: 'Phylogeography' },
     { category: 'indel', title: 'Indel rates' },
     { category: 'constraint', title: 'Constraints & calibrations' },
-    { category: 'tree-prior', title: 'Branch-length prior' },
+    // NOTE: the 'clock' and 'tree-prior' compositional categories are NOT listed here — they fold
+    // into the bespoke Trees panel (molecular clock + exponential branch-length prior), which owns
+    // the ucln-clock / strict-clock / exponential-branch-length plugins directly.
+];
+
+/** The dated tree priors, grouped under sub-headers in the bespoke Trees panel.  A hardcoded UI
+ *  grouping (NOT a descriptor field): each bucket lists `groups.treePriors` names; any registry
+ *  tree prior not listed here falls into a trailing "Other" bucket (future-proofing).  Members are
+ *  rendered in the descriptor's priority order, not this list's order. */
+const TREE_PRIOR_SUBGROUPS: { title: string; names: string[] }[] = [
+    { title: 'Population genetics', names: ['constant-coalescent', 'yule-tree-prior', 'birth-death-tree-prior', 'growth-coalescent-exp-tree-prior', 'growth-coalescent-logistic-tree-prior'] },
+    { title: 'Phylodynamics', names: ['fbd-tree-prior', 'bdsky-tree-prior', 'bdsir-tree-prior', 'phydyn-tree-prior', 'bdmm-tree-prior', 'masco-tree-prior'] },
 ];
 
 export function App() {
@@ -390,16 +400,18 @@ export function App() {
                         <PathField label="Output (optional)" value={outputPath} onChange={setOutputPath} placeholder="/path/to/out.stk" />
                     </Panel>
 
-                    <Panel title="Trees — genealogy prior">
-                        <RadioGroup
-                            name="tree-prior"
-                            options={groups.treePriors}
-                            value={selectedInGroup('tree-prior')}
-                            noneLabel="(none — Mode-1 uniform tree prior)"
-                            onChange={(n) => n ? selectPlugin(n, true) : clearGroup('tree-prior')}
-                            renderSub={renderPluginSub}
-                        />
-                    </Panel>
+                    <TreesPanel
+                        treePriors={groups.treePriors}
+                        selectedTreePrior={selectedInGroup('tree-prior')}
+                        selectedClock={selectedInGroup('clock')}
+                        expBLActive={selected.has('exponential-branch-length')}
+                        blPriorRate={optValues.blPriorRate}
+                        selectPlugin={selectPlugin}
+                        clearGroup={clearGroup}
+                        setOpt={setOpt}
+                        renderSub={renderPluginSub}
+                        descByName={descByName}
+                    />
 
                     <Panel title="Substitution model">
                         <RadioGroup
@@ -695,6 +707,138 @@ function RadioGroup({ name, options, value, noneLabel, onChange, renderSub }: {
                 </div>
             ))}
         </div>
+    );
+}
+
+/**
+ * The bespoke Trees panel (does NOT reuse the shared `RadioGroup` — its structure is one-of-a-kind):
+ *   - a top-level tree-prior radio ("Free branch lengths" + the 11 dated priors, sub-grouped);
+ *   - under "Free branch lengths", a nested uniform | exponential branch-length sub-radio;
+ *   - a molecular-clock radio (UCLN | Strict) shown ONLY when a dated prior is selected.
+ * All state flows through the same generic `selectPlugin`/`clearGroup`/`setOpt` helpers as every
+ * other panel — the panel just wires the tree-specific state transitions (below).
+ */
+function TreesPanel({
+    treePriors, selectedTreePrior, selectedClock, expBLActive, blPriorRate,
+    selectPlugin, clearGroup, setOpt, renderSub, descByName,
+}: {
+    treePriors: PluginDescriptor[];
+    selectedTreePrior: string;
+    selectedClock: string;
+    expBLActive: boolean;
+    blPriorRate: string | boolean | undefined;
+    selectPlugin: (name: string, on: boolean) => void;
+    clearGroup: (group: string) => void;
+    setOpt: (k: string, v: string | boolean | undefined) => void;
+    renderSub: (d: PluginDescriptor) => ReactNode;
+    descByName: Map<string, PluginDescriptor>;
+}) {
+    // Bucket the dated tree priors by the hardcoded UI grouping, preserving each descriptor's
+    // priority order (treePriors is already priority-sorted). Any tree prior not listed falls into a
+    // trailing "Other" bucket — future-proofing against a newly-registered prior.
+    const buckets = TREE_PRIOR_SUBGROUPS.map((sg) => ({
+        title: sg.title,
+        items: treePriors.filter((d) => sg.names.includes(d.name)),
+    }));
+    const listed = new Set(TREE_PRIOR_SUBGROUPS.flatMap((sg) => sg.names));
+    const other = treePriors.filter((d) => !listed.has(d.name));
+    if (other.length) buckets.push({ title: 'Other', items: other });
+
+    const onFree = selectedTreePrior === '';
+    // Effective-UCLN: the kernel always builds the UCLN clock in Mode-2 and `--strict-clock` is not
+    // yet wired, so UCLN is the default/selected whenever no clock (or ucln-clock) is chosen.
+    const uclnEffective = selectedClock === '' || selectedClock === 'ucln-clock';
+    const uclnDescriptor = descByName.get('ucln-clock');
+    const blPriorSpec = SPEC_BY_KEY.get('blPriorRate');
+
+    // Selecting a dated tree prior: (a) drop the Mode-1 exponential branch-length regulariser + clear
+    // its rate — meaningless with a dated tree, and it would otherwise leak blPriorRate + timeTree
+    // into the manifest together (exponential-branch-length has NO exclusiveGroup, so selectPlugin's
+    // group-clear does not remove it — we must clear it explicitly).
+    const selectDated = (name: string) => {
+        selectPlugin(name, true);
+        selectPlugin('exponential-branch-length', false);
+        setOpt('blPriorRate', undefined);
+    };
+    // Selecting "Free branch lengths": (b) clear any molecular-clock choice — the clock is Mode-2
+    // only, so it must not survive a return to free branch lengths.
+    const selectFree = () => {
+        clearGroup('tree-prior');
+        clearGroup('clock');
+    };
+    // Free-branch sub-radio. uniform ⇔ no exp-bl plugin; exponential ⇔ the plugin active with its
+    // rate SEEDED in the UI. blPriorRate is the plugin's flagKey, so a default in options-spec would
+    // auto-activate the exponential prior on EVERY run — seed it here (optValues) only.
+    const selectUniformBL = () => {
+        selectPlugin('exponential-branch-length', false);
+        setOpt('blPriorRate', undefined);
+    };
+    const selectExponentialBL = () => {
+        selectPlugin('exponential-branch-length', true);
+        if (blPriorRate === undefined || blPriorRate === '') setOpt('blPriorRate', '10');
+    };
+
+    return (
+        <Panel title="Trees">
+            <div className="radio-group">
+                <div className="radio-item">
+                    <label className="radio" title="No dated tree: branch lengths are free parameters.">
+                        <input type="radio" name="tree-prior" checked={onFree} onChange={selectFree} />
+                        <span>Free branch lengths (no dated tree)</span>
+                    </label>
+                    {onFree && (
+                        <div className="sub-options">
+                            <div className="radio-subheader">Branch-length prior</div>
+                            <label className="radio" title="No branch-length prior (flat).">
+                                <input type="radio" name="bl-prior" checked={!expBLActive} onChange={selectUniformBL} />
+                                <span>Uniform</span>
+                            </label>
+                            <label className="radio" title="An i.i.d. Exp(rate) prior on each branch length (a weak regulariser).">
+                                <input type="radio" name="bl-prior" checked={expBLActive} onChange={selectExponentialBL} />
+                                <span>Exponential</span>
+                            </label>
+                            {expBLActive && blPriorSpec && (
+                                <OptionField spec={blPriorSpec} value={blPriorRate} onChange={setOpt} />
+                            )}
+                        </div>
+                    )}
+                </div>
+
+                {buckets.map((b) => b.items.length > 0 && (
+                    <div className="radio-bucket" key={b.title}>
+                        <div className="radio-subheader">{b.title}</div>
+                        {b.items.map((d) => (
+                            <div className="radio-item" key={d.name}>
+                                <label className="radio" title={d.description}>
+                                    <input type="radio" name="tree-prior" checked={selectedTreePrior === d.name} onChange={() => selectDated(d.name)} />
+                                    <span>{d.displayName}</span>
+                                </label>
+                                {selectedTreePrior === d.name && renderSub(d)}
+                            </div>
+                        ))}
+                    </div>
+                ))}
+            </div>
+
+            {!onFree && (
+                <div className="tree-clock">
+                    <div className="radio-subheader">Molecular clock</div>
+                    <div className="radio-group">
+                        <div className="radio-item">
+                            <label className="radio" title="Uncorrelated-lognormal relaxed clock: per-branch rates i.i.d. lognormal.">
+                                <input type="radio" name="clock" checked={uclnEffective} onChange={() => selectPlugin('ucln-clock', true)} />
+                                <span>UCLN relaxed clock</span>
+                            </label>
+                            {uclnEffective && uclnDescriptor && renderSub(uclnDescriptor)}
+                        </div>
+                        <label className="radio radio-disabled" title="A single global rate across all branches. Not yet wired in the kernel — the run always uses the UCLN relaxed clock.">
+                            <input type="radio" name="clock" checked={false} disabled />
+                            <span>Strict clock <span className="muted small">(coming soon)</span></span>
+                        </label>
+                    </div>
+                </div>
+            )}
+        </Panel>
     );
 }
 
