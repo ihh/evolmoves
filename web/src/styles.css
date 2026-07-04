@@ -95,10 +95,16 @@ header h1 {
    the pure-pixel animation offset (interpolates cleanly), then the rotation.  Mixing % and px in one
    translate argument (`calc(-50% ± 12px)`) is what a browser can't interpolate — it holds the `from`
    then snaps, so ALL critters jump.  Keeping them separate keeps the motion smooth. */
-.logo .critter-0 { height: 20%; left: 25%; top: 16%; transform: translate(-50%, 0) translate(0, 0) rotate(54deg);   animation: fall-0 800ms cubic-bezier(0.55, 0.085, 0.68, 0.53); }   /* left tip — falls in under gravity (easeInQuad accel; abrupt stop) */
+.logo .critter-0 { height: 20%; left: 25%; top: 16%; transform: translate(-50%, 0) translate(0, 0) rotate(54deg);   animation: rise-0 800ms; }   /* left tip — rises + gravity fall, apex staggered after the centre */
 .logo .critter-1 { height: 23%; left: 50%; top: 1%;  transform: translate(-50%, 0) translate(0, 0) rotate(-3deg);   animation: rise-1 800ms ease-out; }   /* centre tip — rises */
-.logo .critter-2 { height: 20%; left: 75%; top: 16%; transform: translate(-50%, 0) translate(0, 0) rotate(-54deg);  animation: fall-2 800ms cubic-bezier(0.55, 0.085, 0.68, 0.53); }   /* right tip — falls in under gravity (easeInQuad accel; abrupt stop) */
-@keyframes fall-0 { from { transform: translate(-50%, 0) translate(-12px, -16px) rotate(calc(54deg + var(--spin, 0deg))); } }   /* left petal: down-right */
+.logo .critter-2 { height: 20%; left: 75%; top: 16%; transform: translate(-50%, 0) translate(0, 0) rotate(-54deg);  animation: rise-2 800ms; }   /* right tip — rises + gravity fall, apex staggered latest */
+/* left petal: rises like the centre but with a gentler (slow-start, easeInOut) initial up-velocity, so its
+   apex lands LATER (80%) than the centre's (72%) — the three peaks stagger.  Then the same gravity fall. */
+@keyframes rise-0 {
+    0%   { transform: translate(-50%, 0) translate(0, 22px) rotate(calc(54deg + var(--spin, 0deg))); animation-timing-function: cubic-bezier(0.45, 0, 0.55, 1); }
+    80%  { transform: translate(-50%, 0) translate(0, -3px) rotate(54deg); animation-timing-function: cubic-bezier(0.55, 0.085, 0.68, 0.53); }
+    100% { transform: translate(-50%, 0) translate(0, 0)    rotate(54deg); }
+}
 /* centre petal: a body thrown up under gravity, but a SUBTLE hint of it — just barely overshoots.  0→72%
    rises with quadratic DEceleration (easeOutQuad) to an apex only 3px above rest; 72→100% falls back under
    quadratic ACceleration (easeInQuad = constant downward acceleration), stopping just past the peak at rest.
@@ -108,7 +114,13 @@ header h1 {
     72%  { transform: translate(-50%, 0) translate(0, -3px) rotate(-3deg); animation-timing-function: cubic-bezier(0.55, 0.085, 0.68, 0.53); }
     100% { transform: translate(-50%, 0) translate(0, 0)    rotate(-3deg); }
 }
-@keyframes fall-2 { from { transform: translate(-50%, 0) translate(12px, -16px) rotate(calc(-54deg + var(--spin, 0deg))); } }   /* right petal: down-left */
+/* right petal: the slowest initial up-velocity, apex latest (87%) — completes the staggered cascade
+   (centre 72% → left 80% → right 87%), then the same gravity fall. */
+@keyframes rise-2 {
+    0%   { transform: translate(-50%, 0) translate(0, 22px) rotate(calc(-54deg + var(--spin, 0deg))); animation-timing-function: cubic-bezier(0.5, 0, 0.6, 1); }
+    87%  { transform: translate(-50%, 0) translate(0, -3px) rotate(-54deg); animation-timing-function: cubic-bezier(0.55, 0.085, 0.68, 0.53); }
+    100% { transform: translate(-50%, 0) translate(0, 0)    rotate(-54deg); }
+}
 @media (prefers-reduced-motion: reduce) {
     .logo .critter, .logo .pot { animation: none; }
 }
