@@ -8,6 +8,7 @@ import {
     detectAlphabet,
     resolveAlphabet,
     parseData,
+    splitCombinedFastaNewick,
 } from '../data-input';
 import { historyToStockholm } from '../../../ts/history';
 
@@ -87,10 +88,57 @@ describe('alphabet detection', () => {
     });
 });
 
+// --- splitCombinedFastaNewick ----------------------------------------------
+
+describe('splitCombinedFastaNewick', () => {
+    test('a combined FASTA + embedded Newick line splits into fasta + newick', () => {
+        const combined = [FASTA, NEWICK].join('\n');
+        const { fasta, newick } = splitCombinedFastaNewick(combined);
+        expect(newick).toBe(NEWICK);
+        expect(detectFormat(fasta)).toBe('fasta');
+        expect(fasta).not.toContain('(');            // the tree line is gone from the FASTA half
+        expect(fasta).toContain('>A');               // the sequence blocks remain
+    });
+
+    test('the Newick line may appear before / between the FASTA blocks (order-independent)', () => {
+        const combined = ['>A', 'ACGT', NEWICK, '>B', 'ACGA'].join('\n');
+        const { fasta, newick } = splitCombinedFastaNewick(combined);
+        expect(newick).toBe(NEWICK);
+        expect(fasta.split('\n').filter((l) => l.startsWith('>'))).toEqual(['>A', '>B']);
+    });
+
+    test('a pure FASTA is returned unchanged with newick undefined', () => {
+        const { fasta, newick } = splitCombinedFastaNewick(FASTA);
+        expect(newick).toBeUndefined();
+        expect(fasta).toBe(FASTA);
+    });
+
+    test('Stockholm is left untouched (no ">" header ⇒ not combinable)', () => {
+        const { fasta, newick } = splitCombinedFastaNewick(STOCKHOLM);
+        expect(newick).toBeUndefined();
+        expect(fasta).toBe(STOCKHOLM);
+    });
+
+    test('a bare Newick tree is left untouched (no ">" header)', () => {
+        const { fasta, newick } = splitCombinedFastaNewick(NEWICK);
+        expect(newick).toBeUndefined();
+        expect(fasta).toBe(NEWICK);
+    });
+});
+
 // --- parseData --------------------------------------------------------------
 
 describe('parseData', () => {
     const dna = ['A', 'C', 'G', 'T'];
+
+    test('a single combined FASTA+Newick paste parses without the separate tree box', () => {
+        const combined = [FASTA, NEWICK].join('\n');
+        const r = parseData(combined, undefined, dna);        // NO separate treeText
+        expect(r.error).toBeUndefined();
+        expect(r.needs).toBeUndefined();
+        expect(r.history).toBeDefined();
+        expect(r.summary).toEqual({ nSeqs: 3, nCols: 4, leafNames: ['A', 'B', 'C'] });
+    });
 
     test('Stockholm with an embedded tree → history + summary', () => {
         const r = parseData(STOCKHOLM, undefined, dna);
