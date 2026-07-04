@@ -226,6 +226,10 @@ input[type="radio"], input[type="checkbox"] { accent-color: var(--accent); width
 .opt input[type="text"]:focus, .opt select:focus { outline: none; border-color: var(--accent); box-shadow: var(--focus); }
 .opt-value.path input { width: 100%; }
 .opt-default { font-size: .74rem; color: var(--text-3); }
+/* (M8) a required-and-empty input: same error token as the manifest build error */
+.opt-error .opt-flag { color: var(--error); }
+.opt-error input[type="text"], .opt-error select { border-color: var(--error); background: var(--error-soft); }
+.opt-error input[type="text"]:focus, .opt-error select:focus { border-color: var(--error); box-shadow: 0 0 0 3px var(--error-soft); }
 
 /* ---- actions ---- */
 .actions { display: flex; align-items: center; gap: .85rem; flex-wrap: wrap; margin-bottom: .6rem; }

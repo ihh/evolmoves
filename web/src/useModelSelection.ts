@@ -12,7 +12,7 @@
 import { useMemo, useState } from 'react';
 import { exclusiveGroupsOf } from '../../ts/plugin-registry';
 import type { RegistryFile, PluginDescriptor } from './registry';
-import { SPEC_BY_KEY, type OptValues, type SetOpt } from './panels/model-helpers';
+import { SPEC_BY_KEY, enforceRequirements, type OptValues, type SetOpt } from './panels/model-helpers';
 
 export interface ModelSelection {
     /** The active plugin names (radios + compositional checkboxes). */
@@ -51,20 +51,24 @@ export function useModelSelection(registry: RegistryFile | null): ModelSelection
 
     // Select/deselect a plugin. Selecting clears any already-selected plugin sharing an exclusive group
     // — the ONE generic rule that makes radios single-select, clocks/phylogeography single-select, and
-    // MixDom↔MixFrag / MASCO↔Lemey mutually exclusive, with no per-category code.
+    // MixDom↔MixFrag / MASCO↔Lemey mutually exclusive, with no per-category code.  (M5) After any change,
+    // `enforceRequirements` drops any plugin whose `requiresGroup` is now empty (an orphaned clock).
     const selectPlugin = (name: string, on: boolean) => setSelected((prev) => {
         const next = new Set(prev);
-        if (!on) { next.delete(name); return next; }
-        const g = new Set(groupsOfName(name));
-        for (const other of prev) if (groupsOfName(other).some((x) => g.has(x))) next.delete(other);
-        next.add(name);
-        return next;
+        if (on) {
+            const g = new Set(groupsOfName(name));
+            for (const other of prev) if (groupsOfName(other).some((x) => g.has(x))) next.delete(other);
+            next.add(name);
+        } else {
+            next.delete(name);
+        }
+        return enforceRequirements(next, descByName);
     });
     // Clear whichever plugin currently occupies a group (a radio's "none" option).
     const clearGroup = (group: string) => setSelected((prev) => {
         const next = new Set(prev);
         for (const n of prev) if (groupsOfName(n).includes(group)) next.delete(n);
-        return next;
+        return enforceRequirements(next, descByName);
     });
     // The plugin currently occupying a group (a radio's selected value), '' if none.
     const selectedInGroup = (group: string) => { for (const n of selected) if (groupsOfName(n).includes(group)) return n; return ''; };

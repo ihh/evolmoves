@@ -8,7 +8,8 @@
 import { proposalModelByName } from '../../../ts/proposal-models';
 import { Panel } from './ui';
 import {
-    PROMOTE_TARGETS, INDEL_BASE_TOGGLES, SPEC_BY_KEY, sampleControls, type SampleControl,
+    PROMOTE_TARGETS, INDEL_BASE_TOGGLES, SPEC_BY_KEY, sampleControls,
+    applySampleControlToggle, isControlChecked, type SampleControl,
 } from './model-helpers';
 import type { PluginDescriptor } from '../registry';
 import type { ModelSelection } from '../useModelSelection';
@@ -42,14 +43,22 @@ export function ParametersPanel({
         return pm ? { target: pm.targetPlugin, label: pm.label } : 'none';
     })();
     const substPromoteActive = substPromote !== null && substPromote !== 'none' && activeSubstFactor === substPromote.target;
+    // The promote target's per-parameter toggles + the "nothing checked" warning (round-2: GTR's
+    // π + exchangeabilities can both be off).  Shared "all weight toggles off" test with the groups below.
+    const promoteControls = substPromoteActive ? sampleControls(descByName.get((substPromote as { target: string }).target)!) : [];
+    const allWeightsOff = (controls: SampleControl[]) => {
+        const weightCtrls = controls.filter((c) => c.off === '0');
+        return weightCtrls.length > 0 && !weightCtrls.some((c) => isControlChecked(c, isSampled));
+    };
+    const promoteWarning = allWeightsOff(promoteControls);
 
     // The sampleable-parameter groups: one per active plugin. Each group warns if the user has
-    // activated it but unchecked ALL its per-parameter move toggles (nothing would be sampled).
+    // activated it but unchecked ALL its per-parameter move toggles (nothing would be sampled) —
+    // suppressed (M7) for a plugin that always samples intrinsically (dynfield/tkfdp DP Gibbs).
     const paramGroups: { name: string; displayName: string; controls: SampleControl[]; warning?: string }[] =
         descriptorsWithControls.map((d) => {
             const controls = sampleControls(d);
-            const weightCtrls = controls.filter((c) => c.off === '0');   // the per-parameter move toggles
-            const warning = weightCtrls.length > 0 && !weightCtrls.some((c) => isSampled(c.key))
+            const warning = !d.intrinsicSampling && allWeightsOff(controls)
                 ? 'No parameters checked — nothing will be sampled (the model stays fixed). Check at least one.'
                 : undefined;
             return { name: d.name, displayName: d.displayName, controls, warning };
@@ -72,12 +81,15 @@ export function ParametersPanel({
                                         <input type="checkbox" checked={substPromoteActive} onChange={(e) => selectPlugin(substPromote.target, e.target.checked)} />
                                         <span>{substPromote.label}</span>
                                     </label>
-                                    {substPromoteActive && sampleControls(descByName.get(substPromote.target)!).map((c) => (
+                                    {promoteControls.map((c) => (
                                         <label className="param-toggle promote-sub" key={c.key} title={c.title}>
-                                            <input type="checkbox" checked={isSampled(c.key)} onChange={(e) => setOpt(c.key, e.target.checked ? c.on : c.off)} />
+                                            <input type="checkbox" checked={isControlChecked(c, isSampled)} onChange={(e) => applySampleControlToggle(c, e.target.checked, setOpt)} />
                                             <span>{c.label}</span>
                                         </label>
                                     ))}
+                                    {promoteWarning && (
+                                        <p className="param-warning">⚠ No parameters checked — nothing will be sampled (the model stays fixed). Check at least one.</p>
+                                    )}
                                 </>
                             )}
                         </div>
@@ -88,12 +100,12 @@ export function ParametersPanel({
                             <label className="param-toggle" title="Co-sample the base TKF92 insertion/deletion parameters (otherwise held fixed).">
                                 <input
                                     type="checkbox"
-                                    checked={isSampled('sampleIndel')}
-                                    onChange={(e) => setOpt('sampleIndel', e.target.checked ? true : undefined)}
+                                    checked={sel.selected.has('indel-rates')}
+                                    onChange={(e) => selectPlugin('indel-rates', e.target.checked)}
                                 />
                                 <span>Sample the indel parameters</span>
                             </label>
-                            {isSampled('sampleIndel') && (
+                            {sel.selected.has('indel-rates') && (
                                 <>
                                     {INDEL_BASE_TOGGLES.map((t) => (
                                         <label className="param-toggle promote-sub" key={t.key} title={SPEC_BY_KEY.get(t.key)?.help}>
@@ -119,8 +131,8 @@ export function ParametersPanel({
                                 <label className="param-toggle" key={c.key} title={c.title}>
                                     <input
                                         type="checkbox"
-                                        checked={isSampled(c.key)}
-                                        onChange={(e) => setOpt(c.key, e.target.checked ? c.on : c.off)}
+                                        checked={isControlChecked(c, isSampled)}
+                                        onChange={(e) => applySampleControlToggle(c, e.target.checked, setOpt)}
                                     />
                                     <span>{c.label}</span>
                                 </label>

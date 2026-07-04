@@ -11,15 +11,18 @@ interface Props {
     onChange: (key: string, value: string | boolean | undefined) => void;
     /** A human-readable label override; when absent, the label is derived from the raw CLI flag. */
     label?: string;
+    /** (M8) Mark this input as required-and-empty — error-styled (same colour as the manifest error). */
+    error?: boolean;
 }
 
-export function OptionField({ spec, value, onChange, label: labelOverride }: Props) {
+export function OptionField({ spec, value, onChange, label: labelOverride, error }: Props) {
     const id = `opt-${spec.key}`;
     const label = labelOverride ?? spec.cliFlag.replace(/,?\s*<.*?>|,?\s*\[.*?\]/g, '').trim();
+    const errCls = error ? ' opt-error' : '';
 
     if (spec.kind === 'boolean') {
         return (
-            <label className="opt opt-bool" htmlFor={id} title={spec.help}>
+            <label className={'opt opt-bool' + errCls} htmlFor={id} title={spec.help}>
                 <input
                     id={id}
                     type="checkbox"
@@ -52,7 +55,7 @@ export function OptionField({ spec, value, onChange, label: labelOverride }: Pro
         );
 
     return (
-        <label className="opt opt-value" htmlFor={id} title={spec.help}>
+        <label className={'opt opt-value' + errCls} htmlFor={id} title={spec.help}>
             <span className="opt-flag">{label}</span>
             {control}
             {spec.default !== undefined && <span className="opt-default">default {spec.default}</span>}
