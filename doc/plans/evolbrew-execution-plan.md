@@ -25,9 +25,17 @@ feeding the FOUR product tiers (v1→v4) already specified in the design doc.
 Do these IN THIS ORDER, deferring public deployment:
 
 1. **Finish Phase 1 — EXCEPT deploy.** Complete the config-builder v1 (naive-user QA fixes landed as the
-   M9–M15 generic mechanisms; remaining: the read-only react-msaview + tree **input inspector**, and any
-   descriptor-completion tail). Do NOT do the 0A hosting/deploy step yet — v1 keeps running from the Vite
-   dev/build locally.
+   M9–M15 generic mechanisms; remaining: the read-only **input inspector**, and any descriptor-completion
+   tail). Do NOT do the 0A hosting/deploy step yet — v1 keeps running from the Vite dev/build locally.
+
+   **Viewer decision (Ian, 2026-07-04).** The INPUT inspector is a LEAN custom **1–2 px/residue canvas MSA
+   overview** (`web/src/panels/MsaOverview.tsx`) — the whole alignment at a glance for QC (conserved
+   blocks, gappy/ragged regions), one `ImageData` blit, ZERO new deps. NOT react-msaview: it's built on
+   MUI + MST (~200 KB gz + a UI framework this lean plain-CSS app doesn't otherwise use; the `@jbrowse/*`
+   deps are just `svgcanvas` + a MST fork, NOT the JBrowse browser). **react-msaview is reserved for a
+   SEPARATE, lazy-loaded results page** on the CONSENSUS alignment (Phase 2), where its interactivity —
+   annotation tracks, structure links, sequence search — earns the weight; loading it there keeps it off
+   the core bundle.
 2. **Direct entry of sequences / data via the UI** (was backlog #29). Let the user PASTE or UPLOAD/drag-drop
    the actual sequence data (FASTA / Stockholm / Newick) in the browser, not just type a file PATH for the
    CLI to read. This also resolves the top naive-user QA blocker (input must be Stockholm-with-embedded-tree,
