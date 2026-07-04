@@ -548,7 +548,7 @@ async function runFamiliesMode(
     // --- Guards: this cut is single-chain, parameter-folding only. ---
     const refuse = (msg: string): never => { process.stderr.write(`Error: ${msg}\n`); process.exit(1); };
     if (opts.replica) refuse('--families is single-chain only (not --replica).');
-    if (opts.timeTree) refuse('--families does not support --time-tree (Mode-2 × multi-family coupling is a later increment).');
+    if (opts.timeTree) refuse('--families does not support --time-tree (time-tree × multi-family coupling is a later increment).');
     if (opts.auto || opts.targetEss !== undefined) refuse('--families does not support --auto / --target-ess hands-free convergence yet.');
     // Seam-1 cross-family override sharing is LIVE for the factor-override plugins
     // (MixFrag / MixDom / TKF-DP): their MODEL PARAMETERS are pooled across families
@@ -685,10 +685,10 @@ async function executeMcmcRun(opts: any): Promise<void> {
         const activeTreePrior = selectTreePrior(opts);
         if (opts.masco) {
             if (opts.replica) { process.stderr.write('Error: --masco is single-chain only (not --replica).\n'); process.exit(1); }
-            if (opts.traitCtmc) { process.stderr.write('Error: --masco is not combinable with --trait-ctmc — the trait-CTMC likelihood factor does not yet compose with Mode-2 (time-tree). Supply demes via --masco-deme-data instead.\n'); process.exit(1); }
+            if (opts.traitCtmc) { process.stderr.write('Error: --masco is not combinable with --trait-ctmc — the trait-CTMC likelihood factor does not yet compose with the time-tree. Supply demes via --masco-deme-data instead.\n'); process.exit(1); }
         }
         if (activeTreePrior) {
-            if (opts.families) { process.stderr.write(`Error: ${activeTreePrior.cliFlag} is not compatible with --families (Mode-2 × multi-family is a later increment).\n`); process.exit(1); }
+            if (opts.families) { process.stderr.write(`Error: ${activeTreePrior.cliFlag} is not compatible with --families (time-tree × multi-family is a later increment).\n`); process.exit(1); }
             if (!opts.timeTree) {
                 opts.timeTree = true;
                 if (!opts.quiet) process.stderr.write(activeTreePrior.impliesTimeTreeMessage + '\n');
@@ -717,7 +717,7 @@ async function executeMcmcRun(opts: any): Promise<void> {
         // reattach support restriction).
         if ((opts.calibrate || opts.constraint) && !opts.timeTree) {
             opts.timeTree = true;
-            if (!opts.quiet) process.stderr.write('--calibrate / --constraint imply --time-tree (Mode-2).\n');
+            if (!opts.quiet) process.stderr.write('--calibrate / --constraint imply --time-tree.\n');
         }
         const inputPath = cfg.input;
         const modelPath = cfg.model;
@@ -1138,7 +1138,7 @@ async function executeMcmcRun(opts: any): Promise<void> {
             initialHistory = suppressDegree2Nodes(initialHistory);
             const removed = before - GetTreeNodes(initialHistory.tree).size;
             if (!quiet && removed > 0) {
-                process.stderr.write(`Un-rooted Mode-1 tree: merged out ${removed} degree-2 node(s) → unrooted (degree-3) topology.\n`);
+                process.stderr.write(`Un-rooted (untimed) tree: merged out ${removed} degree-2 node(s) → unrooted (degree-3) topology.\n`);
             }
         }
 
@@ -1891,7 +1891,7 @@ async function executeMcmcRun(opts: any): Promise<void> {
                 nodeTimes.set(n, t); return t;
             };
             visit(root);
-            if (tipDated && !quiet) process.stderr.write(`Mode-2 (time-tree): tip-dated — ${sampleDates!.size} leaves seeded from sampling dates (serial coalescent, \\secref{coalescent}); most-recent tip at age 0, oldest at ${Math.max(...nodes.filter(n => degree(n, tree) <= 1).map(leafAge)).toFixed(4)}.\n`);
+            if (tipDated && !quiet) process.stderr.write(`Time-tree: tip-dated — ${sampleDates!.size} leaves seeded from sampling dates (serial coalescent, \\secref{coalescent}); most-recent tip at age 0, oldest at ${Math.max(...nodes.filter(n => degree(n, tree) <= 1).map(leafAge)).toFixed(4)}.\n`);
             // Per-branch clock rate ρ = B / duration (exact: deriveBranchLengths(extra) reproduces B).
             const clockRates = new Map<BranchKey, number>();
             const logr: number[] = [];
@@ -1984,15 +1984,15 @@ async function executeMcmcRun(opts: any): Promise<void> {
                 if (bad !== null) {
                     process.stderr.write(`Error: the initial tree does not make constrained/calibrated clade '${bad}' monophyletic; supply a conforming starting tree.\n`); process.exit(1);
                 }
-                if (!quiet) process.stderr.write(`Mode-2 (time-tree): ${conformClades.length} monophyly/calibration clade(s) registered (\\secref{nodecalibration}; initial tree conforms).\n`);
+                if (!quiet) process.stderr.write(`Time-tree: ${conformClades.length} monophyly/calibration clade(s) registered (\\secref{nodecalibration}; initial tree conforms).\n`);
             }
             if (!quiet) process.stderr.write(opts.masco
-                ? `Mode-2 (time-tree): rooted at node ${root}, MASCO structured coalescent (K=${mascoDemes.length} demes [${mascoDemes.join(',')}]) × UCLN(logMean=${M.toFixed(3)}, logSd=${sigma.toFixed(3)}) + time/rate moves registered.\n`
+                ? `Time-tree: rooted at node ${root}, MASCO structured coalescent (K=${mascoDemes.length} demes [${mascoDemes.join(',')}]) × UCLN(logMean=${M.toFixed(3)}, logSd=${sigma.toFixed(3)}) + time/rate moves registered.\n`
                 : opts.yule
-                ? `Mode-2 (time-tree): rooted at node ${root}, Yule pure-birth prior (\\secref{yuleprior}; λ~Exp(${opts.yuleLambdaPrior}) sampled, root age~Exp(${opts.yuleRootPrior})) × UCLN(logMean=${M.toFixed(3)}, logSd=${sigma.toFixed(3)}) + time/rate moves registered.\n`
+                ? `Time-tree: rooted at node ${root}, Yule pure-birth prior (\\secref{yuleprior}; λ~Exp(${opts.yuleLambdaPrior}) sampled, root age~Exp(${opts.yuleRootPrior})) × UCLN(logMean=${M.toFixed(3)}, logSd=${sigma.toFixed(3)}) + time/rate moves registered.\n`
                 : opts.birthDeath
-                ? `Mode-2 (time-tree): rooted at node ${root}, constant-rate birth-death prior (\\secref{bdpriors}; d=λ−μ~Exp(${opts.bdDiversificationPrior}) + ε=μ/λ~Uniform(0,1) sampled, ρ=${opts.bdSamplingFraction}, root age~Exp(${opts.bdRootPrior})) × UCLN(logMean=${M.toFixed(3)}, logSd=${sigma.toFixed(3)}) + time/rate moves registered.\n`
-                : `Mode-2 (time-tree): rooted at node ${root}, Ne=${Ne.toFixed(4)} (coalescent MLE), UCLN(logMean=${M.toFixed(3)}, logSd=${sigma.toFixed(3)}); coalescent×UCLN prior + time/rate moves registered.\n`);
+                ? `Time-tree: rooted at node ${root}, constant-rate birth-death prior (\\secref{bdpriors}; d=λ−μ~Exp(${opts.bdDiversificationPrior}) + ε=μ/λ~Uniform(0,1) sampled, ρ=${opts.bdSamplingFraction}, root age~Exp(${opts.bdRootPrior})) × UCLN(logMean=${M.toFixed(3)}, logSd=${sigma.toFixed(3)}) + time/rate moves registered.\n`
+                : `Time-tree: rooted at node ${root}, Ne=${Ne.toFixed(4)} (coalescent MLE), UCLN(logMean=${M.toFixed(3)}, logSd=${sigma.toFixed(3)}); coalescent×UCLN prior + time/rate moves registered.\n`);
             // Mode-2 footgun guard.  Two classes of Mode-1 move are incompatible with the
             // time-tree state and are disabled here (Mode-2 supplies replacements):
             //  (a) TOPOLOGY moves re-topologize the tree but do NOT re-key the
@@ -2014,7 +2014,7 @@ async function executeMcmcRun(opts: any): Promise<void> {
             const disabledTopo = mode2Disabled.filter(mk => (moveWeights[mk] ?? 0) > 0);
             for (const mk of disabledTopo) moveWeights[mk] = 0;
             if (disabledTopo.length > 0) {
-                process.stderr.write(`Mode-2 (time-tree): DISABLED Mode-1 topology/branch-length moves [${disabledTopo.join(', ')}] — they corrupt or are ignored by the time-tree state (topology moves don't re-key clockRates; branch-length moves are overridden by node-age×rate derivation). Use the time-valid slides (--weight-timevalid-slide / --weight-timevalid-slide-mtm) for topology and the time/rate-axis moves for lengths in Mode-2.\n`);
+                process.stderr.write(`Time-tree: DISABLED the untimed-tree topology/branch-length moves [${disabledTopo.join(', ')}] — they corrupt or are ignored by the time-tree state (topology moves don't re-key clockRates; branch-length moves are overridden by node-age×rate derivation). Use the time-valid slides (--weight-timevalid-slide / --weight-timevalid-slide-mtm) for topology and the time/rate-axis moves for lengths under the time-tree.\n`);
             }
         }
 
@@ -2414,8 +2414,8 @@ async function executeMcmcRun(opts: any): Promise<void> {
                 ['slideNode', 'SlideNode (local prune-graft)'],
                 ['slideNodeAlign', 'SlideNodeAlign (local prune-graft+align)'],
                 ['reattachMtm', 'SPRA+pendant resample (MTM)'],
-                ['timeValidSlideMtm', 'Time-valid subtree-slide (Mode-2 MTM)'],
-                ['timeValidSlide', 'Time-valid subtree-slide (Mode-2 single-MH)'],
+                ['timeValidSlideMtm', 'Time-valid subtree-slide (time-tree MTM)'],
+                ['timeValidSlide', 'Time-valid subtree-slide (time-tree single-MH)'],
                 ['nniAlign', 'NNIA (NNI+align)'],
                 ['nni', 'NNI'],
                 ['treeScale', 'Tree scaling'],
