@@ -119,7 +119,10 @@ export function App() {
             // "Sample the substitution model's parameters" control (not the factor radio) — one source of truth.
             substFactors: p.filter((x) => x.exclusiveGroup === 'substitution-factor' && !PROMOTE_TARGETS.includes(x.name)),
             indelFactors: p.filter((x) => x.exclusiveGroup === 'indel-factor'),
-            compositional: p.filter((x) => x.compositional),
+            compositional: p.filter((x) => x.compositional && x.category !== 'site-rate'),
+            // +Γ / +I are compositional but belong WITH the substitution model — folded into SubstitutionPanel
+            // as a sub-section, so they're excluded here and passed to SubstitutionPanel instead.
+            siteRateFactors: p.filter((x) => x.compositional && x.category === 'site-rate'),
         };
     }, [registry]);
 
@@ -229,7 +232,7 @@ export function App() {
                     />
 
                     <SubstitutionPanel
-                        substFactors={groups.substFactors} sel={sel}
+                        substFactors={groups.substFactors} siteRateFactors={groups.siteRateFactors} sel={sel}
                         usingModelFile={usingModelFile} autoDetect={autoDetect}
                         substModel={substModel} setSubstModel={setSubstModel} substModelOptions={substModelOptions}
                         modelPath={modelPath} alphaKind={alphaKind}

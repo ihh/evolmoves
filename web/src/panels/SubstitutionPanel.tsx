@@ -10,7 +10,7 @@
  * the previous factor's sub-params smoothly rather than jumping (Task B).
  */
 import { Collapse } from '../components/Collapse';
-import { Panel, pluginSub } from './ui';
+import { Panel, pluginSub, CheckboxPlugin, GroupNotes } from './ui';
 import { SUBST_FACTOR_SUBGROUPS } from './model-helpers';
 import { type AlphabetKind, type ProposalReadyModel } from '../../../ts/proposal-models';
 import { pluginServesAlphabet } from '../../../ts/plugin-registry';
@@ -18,10 +18,11 @@ import type { PluginDescriptor } from '../registry';
 import type { ModelSelection } from '../useModelSelection';
 
 export function SubstitutionPanel({
-    substFactors, sel, usingModelFile, autoDetect, substModel, setSubstModel, substModelOptions, modelPath, alphaKind,
+    substFactors, siteRateFactors, sel, usingModelFile, autoDetect, substModel, setSubstModel, substModelOptions, modelPath, alphaKind,
     alphabet, setAlphabet, customAlphabet, setCustomAlphabet,
 }: {
     substFactors: PluginDescriptor[];
+    siteRateFactors: PluginDescriptor[];
     sel: ModelSelection;
     usingModelFile: boolean;
     autoDetect: boolean;
@@ -128,6 +129,22 @@ export function SubstitutionPanel({
                     </div>
                 ))}
             </div>
+            {siteRateFactors.length > 0 && (
+                <div className="subst-site-rate">
+                    <div className="radio-subheader">Site-rate variation</div>
+                    {siteRateFactors.map((d) => (
+                        <CheckboxPlugin
+                            key={d.name}
+                            descriptor={d}
+                            checked={sel.selected.has(d.name)}
+                            onToggle={(on) => sel.selectPlugin(d.name, on)}
+                            optValues={sel.optValues}
+                            setOpt={sel.setOpt}
+                        />
+                    ))}
+                    <GroupNotes group="site-rate" sel={sel} />
+                </div>
+            )}
         </Panel>
     );
 }
