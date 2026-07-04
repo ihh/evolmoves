@@ -698,6 +698,14 @@ async function executeMcmcRun(opts: any): Promise<void> {
             opts.timeTree = true;
             if (!opts.quiet) process.stderr.write('--strict-clock implies --time-tree.\n');
         }
+        if (opts.strictClock && (parseFloat(opts.weightTimevalidSlide) > 0 || parseFloat(opts.weightTimevalidSlideMtm) > 0)) {
+            // The time-valid subtree-slide RESAMPLES the reattached branches' clock rates from the
+            // per-branch (UCLN) marginal, which breaks the strict clock's single-shared-rate invariant
+            // (and the runner refuses it without a uclnClockTerm).  A strict clock is fixed-topology in
+            // Mode-2 v1: the shared rate + node ages are sampled by the up-down + node-time moves.
+            process.stderr.write('Error: --strict-clock does not support the time-valid subtree-slide topology moves (--weight-timevalid-slide / --weight-timevalid-slide-mtm): they resample per-branch clock rates, which a single shared rate forbids. Drop those weights (a strict clock is fixed-topology here), or use the per-branch relaxed clock (omit --strict-clock).\n');
+            process.exit(1);
+        }
         // Likelihood-factor single-ownership (substitution-felsenstein / indel-pairhmm): at most
         // one owner of each factor may be active.  The registry (ts/factor-registry.ts) drives
         // this centrally, replacing the ~8 scattered per-plugin "mutually exclusive with X / Y / Z"
