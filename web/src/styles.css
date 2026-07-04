@@ -442,3 +442,7 @@ code {
 /* The point-substitution-model dropdown in the Substitution panel's base option (mirrors the Sampler's
    proposal dropdown; sits just under the "Point substitution model" radio). */
 .subst-base .subst-model-select { display: block; margin: .15rem 0 .35rem 1.95rem; max-width: 22rem; }
+
+/* Error-styled custom-alphabet field (empty but 'Custom' selected) — matches the M8 opt-error look. */
+.ap-error .ap-label { color: var(--error); }
+.ap-error input[type="text"] { border-color: var(--error); background: var(--error-soft); }

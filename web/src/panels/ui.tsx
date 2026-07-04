@@ -21,11 +21,16 @@ export function Panel({ title, children }: { title: string; children: ReactNode 
     );
 }
 
-export function PathField({ label, value, onChange, placeholder }: { label: string; value: string; onChange: (v: string) => void; placeholder: string }) {
+export function PathField({ label, value, onChange, placeholder, error, hint }: {
+    label: string; value: string; onChange: (v: string) => void; placeholder: string;
+    /** Mark required-and-empty — error-styled like M8 option inputs. */ error?: boolean;
+    /** Optional one-line guidance under the field. */ hint?: ReactNode;
+}) {
     return (
-        <label className="opt opt-value path">
+        <label className={`opt opt-value path${error ? ' opt-error' : ''}`}>
             <span className="opt-flag">{label}</span>
             <input type="text" value={value} placeholder={placeholder} onChange={(e) => onChange(e.target.value)} />
+            {hint && <span className="small muted path-hint">{hint}</span>}
         </label>
     );
 }
