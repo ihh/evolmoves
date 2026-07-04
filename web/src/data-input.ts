@@ -35,11 +35,21 @@ export interface DataSummary {
     leafNames: string[];
 }
 
+/** The residue-code matrix for the bird's-eye {@link MsaOverview}: rows = leaf sequences (sorted by
+ *  name), cols = alignment columns, cell = residue code (≥0) or -1 for a gap; `symbols[code]` = char. */
+export interface OverviewMatrix {
+    names: string[];
+    symbols: string[];
+    matrix: number[][];
+}
+
 export interface ParseResult {
     /** The parsed history — present iff parsing succeeded. */
     history?: History;
     /** Inspection summary — present iff parsing succeeded. */
     summary?: DataSummary;
+    /** The residue matrix for the bird's-eye overview — present iff parsing succeeded. */
+    overview?: OverviewMatrix;
     /** A user-facing error string — present iff parsing failed (never thrown). */
     error?: string;
     /** The input is well-formed but is missing a companion the browser can't build: a FASTA alignment
@@ -199,6 +209,30 @@ function summarize(history: History): DataSummary {
     return { nSeqs: history.seqs.size, nCols: BuildMSA(history).length, leafNames };
 }
 
+/** Build the bird's-eye residue matrix (rows = leaves sorted by name; cols = alignment columns; -1 = gap).
+ *  A leaf's residue in a column is `seqs.get(leaf)[position]` where `position = BuildMSA(history)[col].get(leaf)`
+ *  (absent ⇒ gap); `alphabet[code]` is the residue char. */
+function overviewMatrix(history: History, alphabet: Alphabet): OverviewMatrix {
+    const tree = history.tree;
+    const leaves: Node[] = [];
+    for (const n of GetTreeNodes(tree)) if (degree(n, tree) === 1) leaves.push(n);
+    leaves.sort((a, b) =>
+        (history.nodeName.nodeToName.get(a) ?? '').localeCompare(history.nodeName.nodeToName.get(b) ?? ''));
+    const names = leaves.map((n) => history.nodeName.nodeToName.get(n) ?? `Node${n}`);
+    const msa = BuildMSA(history);
+    const nCols = msa.length;
+    const matrix = leaves.map((leaf) => {
+        const seq = history.seqs.get(leaf) ?? [];
+        const row = new Array<number>(nCols);
+        for (let c = 0; c < nCols; c++) {
+            const pos = msa[c].get(leaf);
+            row[c] = pos === undefined ? -1 : (seq[pos] ?? -1);
+        }
+        return row;
+    });
+    return { names, symbols: alphabet.map((s) => String(s)), matrix };
+}
+
 /**
  * Parse pasted data into a {@link History} + inspection summary, dispatching on {@link detectFormat}:
  *   - `stockholm` → parseStockholm (throws, and we surface, "No #=GF NH line found" if it has no tree);
@@ -214,13 +248,13 @@ export function parseData(primary: string, treeText: string | undefined, alphabe
         if (fmt === 'stockholm') {
             const parsed = parseStockholm(primary, alphabet, '-', undefined, tokenizeRow);
             const history = imputeAncestralPresence(parsed.history, parsed.msa);
-            return { history, summary: summarize(history) };
+            return { history, summary: summarize(history), overview: overviewMatrix(history, alphabet) };
         }
         if (fmt === 'fasta') {
             if (!treeText || detectFormat(treeText) !== 'newick') return { needs: 'tree' };
             const parsed = parseNewickAndFasta(treeText, primary, alphabet, '-', undefined, tokenizeRow);
             const history = imputeAncestralPresence(parsed.history, parsed.msa);
-            return { history, summary: summarize(history) };
+            return { history, summary: summarize(history), overview: overviewMatrix(history, alphabet) };
         }
         if (fmt === 'newick') return { needs: 'alignment' };
         return {

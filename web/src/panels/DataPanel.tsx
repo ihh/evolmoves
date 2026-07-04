@@ -14,6 +14,7 @@ import { useEffect, useMemo, useState, type DragEvent } from 'react';
 import type { History } from '../../../ts/history';
 import { historyToStockholm } from '../../../ts/history';
 import { Panel } from './ui';
+import { MsaOverview } from './MsaOverview';
 import { Collapse } from '../components/Collapse';
 import { detectFormat, parseData, resolveAlphabet, type ParseResult } from '../data-input';
 
@@ -135,6 +136,10 @@ export function DataPanel({ alphabetSpec, onParsed }: {
                     {result.summary.nCols} column{result.summary.nCols === 1 ? '' : 's'},{' '}
                     {result.summary.leafNames.length} tree tip{result.summary.leafNames.length === 1 ? '' : 's'}
                 </p>
+            )}
+
+            {result?.overview && (
+                <MsaOverview names={result.overview.names} symbols={result.overview.symbols} matrix={result.overview.matrix} />
             )}
 
             {result?.needs === 'tree' && (
