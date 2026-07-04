@@ -17,10 +17,9 @@ import { Real } from './mathutil';
 import { RateMatrix, denseRateMatrixFromJSON } from './submat';
 import { Alphabet } from './sequence';
 import { buildNucleotideRateMatrix } from './substmodels/nucleotide';
-import { buildGY94RateMatrix } from './substmodels/goldman-yang';
+import { buildGY94RateMatrix, N_SENSE_CODONS } from './substmodels/goldman-yang';
+import { buildF81PoissonQ } from './cluster/cat';
 import { buildBuiltInMatrix, BuiltInProteinMatrix } from './io/protein-matrices';
-
-// TODO(LG08): needs the authentic LG08 exchangeability matrix + π added to ts/io/protein-matrices.ts before it can be offered.
 
 export type AlphabetKind = 'dna' | 'rna' | 'protein' | 'codon' | 'other';
 
@@ -92,6 +91,33 @@ const DEFAULT_OMEGA = 0.4;    // mild purifying selection (a common codon defaul
 
 const EQUAL_DNA_FREQS = [0.25, 0.25, 0.25, 0.25];
 
+/**
+ * Build a base rate matrix over the ctx alphabet whose ONLY use is its alphabet mapping — the
+ * uniform-exchangeability F81/Poisson generator ({@link buildF81PoissonQ}) ignores the base rates
+ * and reads only the alphabet size + symbol mapping.  Dispatching to the canonical per-kind builder
+ * lets JC69/F81 be formed over ANY alphabet (DNA/RNA/protein/codon), not just nucleotides.  The
+ * per-kind carrier uses the standard EvolMoves ordering for that kind (PAML order for protein via an
+ * empirical matrix, {@link STANDARD_CODON_ORDER} for codons), which matches the order the empirical
+ * `ctx.observedFreqs` are supplied in.  A `'custom'`/`'other'` alphabet has no built-in carrier and
+ * throws (deliberately — there is no clean base model to borrow an alphabet mapping from).
+ */
+function baseSubForAlphabet(ctx: ProposalModelCtx): RateMatrix {
+  const kind = alphabetKind(ctx.alphabet);
+  switch (kind) {
+    case 'dna':
+    case 'rna':
+      return buildNucleotideRateMatrix(1, EQUAL_DNA_FREQS, ctx.alphabet);
+    case 'protein':
+      // Any 20-aa reversible matrix serves as the alphabet carrier (LG is PAML-ordered, matching the
+      // standard EvolMoves protein alphabet); only its alphabet mapping is used.
+      return denseRateMatrixFromJSON(buildBuiltInMatrix('lg'));
+    case 'codon':
+      return buildGY94RateMatrix(DEFAULT_OMEGA, DEFAULT_KAPPA, new Array(N_SENSE_CODONS).fill(1 / N_SENSE_CODONS));
+    default:
+      throw new Error(`F81/JC69 proposal: no built-in base substitution model for alphabet kind '${kind}'.`);
+  }
+}
+
 export const proposalModelRegistry: ProposalReadyModel[] = [
   {
     name: 'hky85', displayName: 'HKY85 (empirical π, default ti/tv)', kinds: ['dna', 'rna'], autoPick: true,
@@ -105,26 +131,33 @@ export const proposalModelRegistry: ProposalReadyModel[] = [
     promote: GTR_PROMOTE,
   },
   {
-    // F81: empirical base frequencies, no ti/tv bias (κ=1) — the empirical-π sibling of JC69.
-    name: 'f81', displayName: 'F81 (empirical π)', kinds: ['dna', 'rna'],
-    buildProposalQ: (ctx) => buildNucleotideRateMatrix(1, ctx.observedFreqs, ctx.alphabet),
+    // F81: empirical π + uniform (Poisson) exchangeabilities — the empirical-π sibling of JC69.  Over
+    // DNA/RNA this is Felsenstein-81; over protein/codon it is the empirical-frequency Poisson model
+    // (uniform exchangeabilities, data-fit π).  buildF81PoissonQ(π=observed) serves any alphabet.
+    name: 'f81', displayName: 'F81 (empirical π, uniform exchangeabilities)', kinds: ['dna', 'rna', 'protein', 'codon'],
+    buildProposalQ: (ctx) => buildF81PoissonQ(ctx.observedFreqs, baseSubForAlphabet(ctx)),
     promote: GTR_PROMOTE,
   },
   {
-    // JC69: equal π + no ti/tv bias (κ=1) — the parameter-free minimal model.  No promote: it has no
-    // free parameters to sample (promoting it would just re-derive an unconstrained GTR from scratch).
-    name: 'jc69', displayName: 'JC69 (equal π, no free parameters)', kinds: ['dna', 'rna'],
-    buildProposalQ: (ctx) => buildNucleotideRateMatrix(1, EQUAL_DNA_FREQS, ctx.alphabet),
-    noParamsNote: 'The Jukes-Cantor model has no free parameters that can be sampled.',
+    // JC69: equal π + uniform (Poisson) exchangeabilities — the parameter-free minimal model.  Over
+    // DNA/RNA this is Jukes-Cantor; over protein/codon it is the Poisson (flat-π, equal-rates) model.
+    // No promote: it has no free parameters to sample (promoting it would just re-derive an
+    // unconstrained GTR from scratch).  buildF81PoissonQ(π=1/A) serves any alphabet.
+    name: 'jc69', displayName: 'JC69 (equal π, no free parameters)', kinds: ['dna', 'rna', 'protein', 'codon'],
+    buildProposalQ: (ctx) => buildF81PoissonQ(new Array(ctx.alphabet.length).fill(1 / ctx.alphabet.length), baseSubForAlphabet(ctx)),
+    noParamsNote: 'The Jukes-Cantor (Poisson) model has no free parameters that can be sampled.',
   },
   {
     name: 'gy94', displayName: 'Goldman-Yang M0 (empirical π, default ω/κ)', kinds: ['codon'], autoPick: true,
     buildProposalQ: (ctx) => buildGY94RateMatrix(ctx.overrides?.omega ?? DEFAULT_OMEGA, ctx.overrides?.kappa ?? DEFAULT_KAPPA, ctx.observedFreqs),
     promote: { targetPlugin: 'goldman-yang', label: 'Sample codon dN/dS ratio ω (Ka/Ks)' },
   },
+  // LG08 (Le & Gascuel 2008) — the modern empirical-protein standard; the protein auto-pick default.
+  { ...empiricalProteinModel('lg', 'LG08 (empirical protein)'), autoPick: true },
   {
-    name: 'wag', displayName: 'WAG (empirical protein)', kinds: ['protein'], autoPick: true,
-    // An empirical matrix carries its own π; a proposal doesn't need data-fit frequencies here.
+    // WAG stays a selectable option (no longer the default — LG08 supersedes it).  An empirical matrix
+    // carries its own π; a proposal doesn't need data-fit frequencies here.
+    name: 'wag', displayName: 'WAG (empirical protein)', kinds: ['protein'],
     buildProposalQ: (_ctx) => denseRateMatrixFromJSON(buildBuiltInMatrix('wag')),
     promote: GTR_PROMOTE,
   },
