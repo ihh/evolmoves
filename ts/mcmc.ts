@@ -1,7 +1,7 @@
-import { Integer, Real, RandomNumberGenerator, fisherYatesShuffle, logSumExp, safeLogSub, Util } from "./mathutil";
+import { Integer, Real, RandomNumberGenerator, fisherYatesShuffle, logSumExp, safeLogSub } from "./mathutil";
 import { PairwiseAlignment } from "./pairalign";
 import { Node, Tree, BranchKey, parseBranch, Parent, Children, SubtreeBranches, BranchLength, BranchLengthMap, GetTreeNodes, makeBranchKey, serializeBranchKey, degree  } from "./tree";
-import { AlignTraceback, logPathTransProb, logPairAlignGapProb, StripPath, StatePathToPairAlign, DescendantLength, AncestorLength } from "./hmm";
+import { AlignTraceback, logPathTransProb, logPairAlignGapProb, StripPath, StatePathToPairAlign, DescendantLength } from "./hmm";
 import { MSA, MSAColumn, ColumnResidues, GetPair } from "./msa";
 import {
   columnMemoInner, columnMemoContextHashFor, columnMemoEnabled,
@@ -10,12 +10,12 @@ import {
 import { columnLeafKeyPacked } from "./cache/canonical-hash";
 import { History, BuildMSA, AddBranch, DeleteBranch, SplitBranch, MergeBranches, MakeEnvelope, MakePairGuide, EnvelopeCoordinates, PairwiseEnvelopeCoordinates, GetPairwiseEnvelopeCoordinates } from "./history";
 import { TKF92Params, TKF92JointPairHMM, TriadHMM, TriadElim, TriadForwardMatrix, TriadRestoreNullState, SplitTriadPath, ComposeTriadPath, TriadStateIndex, MidAlphabetSymIndex, tkf92MarginalLengthLogProb, getTempSub, getTempIndel, getTempCoup } from "./tkf";
-import { ComposeSmideStatePaths, SmideForwardMatrix, SmideStatePath, TransposeSmideStatePath, SmideStateIndex } from "./smide";
+import { ComposeSmideStatePaths, SmideStatePath, TransposeSmideStatePath, SmideStateIndex } from "./smide";
 import { BranchExpCache, ColumnLogProb, logHistoryRootPSWM, precomputeFelsensteinParams } from "./felsenstein";
 import type { RateMatrix } from "./submat";
 import { branchExpInner, boundBranchExp, memoParamsHash } from "./cache/felsenstein-cache";
-import { felsensteinMSALogLikelihood, felsensteinMSALogLikelihoodAsync } from "./wasm/felsenstein-wasm";
-import { makeSmideForward, makeSmideForwardAsync } from "./wasm/smide-wasm";
+import { felsensteinMSALogLikelihoodAsync } from "./wasm/felsenstein-wasm";
+import { makeSmideForwardAsync } from "./wasm/smide-wasm";
 import { AlignmentAuxiliaryForwardCache } from "./alignment-auxiliary";
 import type { ChainState, StateSlot, Operator, TreeConstraints } from "./priors";
 
@@ -46,8 +46,6 @@ export function SampleSubtree(
   const branches = Array.from(tree).sort((a, b) => a - b);
   const randomBranch = branches[Math.floor(rng() * branches.length)];
   const [i, j] = parseBranch(randomBranch);
-
-  const nodes = GetTreeNodes(tree);
 
   // Initialize sets
   const sampledNodes = new Set<Node>([i, j]);
@@ -861,7 +859,7 @@ function makeColumnCachedSubOverride(
   t: PluggableFinalTarget,
 ): (h: History, p: unknown, extra: Map<string, any>) => Promise<Real> {
   const columnLogProb = t.columnLogProb!;
-  return async (history: History, p: unknown, extra: Map<string, any>): Promise<Real> => {
+  return async (history: History, p: unknown, _extra: Map<string, any>): Promise<Real> => {
     const params = p as TKF92Params;
     if (!columnMemoEnabled()) {
       // Memo-off fallback: sum `columnLogProb` directly (NOT `substitutionLogL`,
@@ -1759,28 +1757,6 @@ export function AlignSubtreeRecordSplits(
  * branch still present in the rebuilt history.
  */
 /**
- * Per-iter density bundle produced by the std / deg rewind helpers.
- * Returned by the inner kernels and consumed by the outer accumulator.
- */
-interface StdRewindIter {
-  phi_lm: SmideStatePath;
-  phi_mn: SmideStatePath;
-  phi_mx: SmideStatePath;
-  h_mx: History;
-  log_h1: Real; log_h1_mid: Real; log_h1_align: Real;
-  log_h2: Real; log_h2_mid: Real; log_h2_align: Real;
-}
-interface DegRewindIter {
-  phi_mx: SmideStatePath;
-  h_mx: History;
-  guidepair_rev: PairwiseAlignment;
-  log_h1: Real;
-  log_h2: Real;
-}
-
-
-
-/**
  * Performs alignment-free prune-and-regraft move.
  * 
  * This function implements a simpler version of the prune-and-regraft
@@ -1849,7 +1825,7 @@ export async function PruneGraft(
   };
 
   // Extract components of the history
-  const { tree, pairwise } = history;
+  const { tree } = history;
 
   // Find sibling of x
   const k = Children(j, tree, i).find((child) => child !== x);
@@ -1874,7 +1850,7 @@ export async function PruneGraft(
   const [sampledPaths, logProbSampledPaths] = SamplePaths(rng, tempTree, i, history, params);
 
   // Delete the branch (j, x) from the history
-  const [history_j, history_x, l_jx, a_jx] = DeleteBranch(j, x, history);
+  const [history_j, history_x, , a_jx] = DeleteBranch(j, x, history);
 
   // Check if the number of aligned j-l residues is the same as the number of aligned j-x residues
   // If so, we can proceed with an alignment-free prune-and-regraft move

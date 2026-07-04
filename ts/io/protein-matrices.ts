@@ -42,7 +42,7 @@
  *     bundled since the 1990s.  We do not modify them.
  */
 
-import { PAML_ORDER, parsePAML, pamlToJSON, PamlMatrixJSON } from './paml-matrix';
+import { parsePAML, pamlToJSON, PamlMatrixJSON } from './paml-matrix';
 
 // ============================================================================
 // Dayhoff PAM (PAML dat/dayhoff.dat)

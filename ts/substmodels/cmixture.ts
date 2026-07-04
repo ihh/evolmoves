@@ -105,7 +105,7 @@ class MixWeightOperator implements Operator {
   readonly name = 'mixWeightGibbs';
   readonly constraints = { preserves: [] };
   readonly effectClass: EffectClass[] = ['param'];
-  constructor(private readonly base: TKF92Params, private readonly C: number, private readonly alphaW: Real, readonly weight: Real, private readonly eStep: MixEStepCache) {}
+  constructor(private readonly base: TKF92Params, _C: number, private readonly alphaW: Real, readonly weight: Real, private readonly eStep: MixEStepCache) {}
   propose(state: ChainState, rng: () => number): { proposed: ChainState; logHR: Real } {
     const { w, f, e, blocky } = readMixState(state, this.base);
     const stCur = this.eStep(state.history, w, f, e, blocky);
@@ -247,7 +247,6 @@ export function cMixtureBlockGibbsPrior(base: TKF92Params, opts: CMixtureBlockGi
   const A = base.sub.getRepresentativeDense().getSize();
   const alphaW = opts.alphaW ?? 1, aPi = opts.aPi ?? 1, aRho = opts.aRho ?? 1, bRho = opts.bRho ?? 1;
   const normalize = opts.normalize ?? true;
-  const numExch = (A * (A - 1)) / 2;
   const weightsPriorAlpha = new Array(C).fill(alphaW);
   const freqPriorAlpha = new Array(A).fill(aPi);
   const eStep = makeMixEStepCache();   // shared across the three operators

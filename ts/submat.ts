@@ -874,7 +874,9 @@ export function denseRateMatrixFromJSON(json: any): DenseRateMatrix {
 // Construct a BlockyRateMatrix from a JSON object as in prot1-4.json
 export function blockyRateMatrixFromJSON(json: any): BlockyRateMatrix {
   // Alphabet is from the top-level 'alphabet' field (string or token-array).
-  const alphabet: Alphabet = alphabetFromModelJSON(json.alphabet);
+  // Call for its validation side effect (throws on a malformed field); the
+  // parsed value is unused here since each block re-resolves json.alphabet.
+  alphabetFromModelJSON(json.alphabet);
   // Each mixture component is a block, using its 'subrate' field.  Pass the
   // ORIGINAL alphabet field (string OR array) straight through so each block's
   // loader resolves keys identically to the top level.

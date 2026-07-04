@@ -21,7 +21,7 @@
  * v1 (like CAT).
  */
 import { ChainState, StateSlot, LogTargetTerm, Operator, EffectClass, LikelihoodFactorOverride } from '../priors';
-import { precomputeFelsensteinParams, ColumnLogProb, PrecomputedFelsensteinParams } from '../felsenstein';
+import { precomputeFelsensteinParams, ColumnLogProb } from '../felsenstein';
 import { ColumnResidues } from '../msa';
 import { buildClusterContext, ClusterContext } from '../cluster/cluster-likelihood';
 import { buildGY94RateMatrix, N_SENSE_CODONS } from './goldman-yang';
@@ -85,7 +85,7 @@ function branchLengthSignature(branchLength: Map<number, number>): string {
 class ColumnLLCache {
     private sig: string | null = null;
     private table = new Map<string, number[]>();   // coord-key → [f_c(g) for g in 0..G-1]
-    constructor(private readonly gridQ: DenseRateMatrix[], private readonly G: number) {}
+    constructor(private readonly gridQ: DenseRateMatrix[], _G: number) {}
     get(history: ChainState['history'], ctx: ClusterContext): Map<string, number[]> {
         const s = branchLengthSignature(history.branchLength);
         if (s !== this.sig) {
