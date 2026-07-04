@@ -837,8 +837,8 @@ function TreesPanel({
     if (other.length) buckets.push({ title: 'Other', items: other });
 
     const onFree = selectedTreePrior === '';
-    // Effective-UCLN: the kernel always builds the UCLN clock in Mode-2 and `--strict-clock` is not
-    // yet wired, so UCLN is the default/selected whenever no clock (or ucln-clock) is chosen.
+    // Effective-UCLN: UCLN is the default clock, so it is selected whenever no clock (or ucln-clock) is
+    // chosen; Strict is the explicit `--strict-clock` alternative (wired + DB-validated).
     const uclnEffective = selectedClock === '' || selectedClock === 'ucln-clock';
     const uclnDescriptor = descByName.get('ucln-clock');
     const blPriorSpec = SPEC_BY_KEY.get('blPriorRate');
@@ -923,10 +923,12 @@ function TreesPanel({
                             </label>
                             {uclnEffective && uclnDescriptor && renderSub(uclnDescriptor)}
                         </div>
-                        <label className="radio radio-disabled" title="A single global rate across all branches. Not yet wired in the kernel — the run always uses the UCLN relaxed clock.">
-                            <input type="radio" name="clock" checked={false} disabled />
-                            <span>Strict clock <span className="muted small">(coming soon)</span></span>
-                        </label>
+                        <div className="radio-item">
+                            <label className="radio" title="A single substitution rate shared across all branches (strict molecular clock). The absolute rate is identified only via the tree/clock priors or tip dates — not from sequence data alone. Fixed topology in this mode.">
+                                <input type="radio" name="clock" checked={selectedClock === 'strict-clock'} onChange={() => selectPlugin('strict-clock', true)} />
+                                <span>Strict clock</span>
+                            </label>
+                        </div>
                     </div>
                 </div>
             )}
