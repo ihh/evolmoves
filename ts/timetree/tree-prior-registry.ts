@@ -245,6 +245,13 @@ export const treePriorRegistry: TreePriorDescriptor[] = [
         optionKeys: ['bdmmDemeData', 'bdmmRho', 'bdmmReSd', 'bdmmDeltaPrior', 'bdmmMigPrior', 'bdmmRootPrior', 'weightBdmmRe', 'weightBdmmDelta', 'weightBdmmSamplingProportion', 'weightBdmmMigration'],
         // (M8) --bdmm-deme-data (leaf→type TSV) is REQUIRED for the run (CLI refuses without it, cli:1313).
         requiredOptionKeys: ['bdmmDemeData'],
+        // (M3) BDMM is a structured birth-death tree prior chosen under Trees — the Phylogeography panel
+        // shows this wayfinding note (even when inactive) so users know where structured phylogeography lives.
+        groupNotes: [{
+            group: 'phylogeography',
+            whenActive: 'BDMM (multi-type birth-death) is selected under Trees.',
+            always: 'Structured birth-death phylogeography is under Trees (BDMM).',
+        }],
         impliesTimeTreeMessage: '--bdmm implies --time-tree (Mode-2): the multi-type birth-death scores node times (serial tip ages via --dates; per-leaf types via --bdmm-deme-data).',
         parameters: [
             { name: 'bdmm.Re', semanticType: 'positive-real', displayName: 'Per-type R_e', description: 'Per-type effective reproduction number (length-K vector).' },

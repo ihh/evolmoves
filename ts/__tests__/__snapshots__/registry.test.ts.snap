@@ -562,6 +562,13 @@ exports[`EvolBrew plugin registry matches the snapshot (version-independent body
         "phylogeography",
       ],
       "flagKey": "bdmm",
+      "groupNotes": [
+        {
+          "always": "Structured birth-death phylogeography is under Trees (BDMM).",
+          "group": "phylogeography",
+          "whenActive": "BDMM (multi-type birth-death) is selected under Trees.",
+        },
+      ],
       "impliesTimeTree": true,
       "impliesTimeTreeMessage": "--bdmm implies --time-tree (Mode-2): the multi-type birth-death scores node times (serial tip ages via --dates; per-leaf types via --bdmm-deme-data).",
       "name": "bdmm-tree-prior",
