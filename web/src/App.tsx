@@ -209,7 +209,7 @@ export function App() {
                 <div className="titles">
                 <h1>EvolBrew</h1>
                 <p className="sub">
-                    Concoct a phylogenetic analysis, then run it with <code>evolmoves launch manifest.json</code>.
+                    Mix up a phylogenetic analysis, then run it with <code>evolmoves launch manifest.json</code>.
                     <span className="meta"> registry v{registry.schemaVersion} · evolmoves {registry.evolmovesVersion}
                         {registry.gitSha ? ` · ${registry.gitSha.slice(0, 7)}` : ''} · {registry.plugins.length} plugins</span>
                 </p>
@@ -239,7 +239,25 @@ export function App() {
                 )}
             </header>
 
-            <div className="columns">
+            {/* Primary action + live results, up top where they belong — the dashboard appears above the
+                (frozen) config the moment a run starts. */}
+            <div className="run-section">
+                {sampler.status === 'running' ? (
+                    <button className="run-cta running" onClick={sampler.cancel}>■ Cancel run</button>
+                ) : (
+                    <button
+                        className="run-cta"
+                        disabled={!canRun}
+                        title={runTitle}
+                        onClick={() => built?.manifest && sampler.start(built.manifest)}
+                    >
+                        ▶ Run in browser
+                    </button>
+                )}
+                {sampler.status !== 'idle' && <DashboardPanel s={sampler} />}
+            </div>
+
+            <div className={`columns${sampler.status === 'running' ? ' running-frozen' : ''}`}>
                 <div className="config">
                     <InputsPanel
                         sources={sources}
@@ -302,22 +320,6 @@ export function App() {
                         inputReady={inputPath.trim() !== '' || sources.preparedStk != null}
                         plugins={registry.plugins}
                     />
-
-                    <div className="run-bar">
-                        {sampler.status === 'running' ? (
-                            <button onClick={sampler.cancel}>Cancel</button>
-                        ) : (
-                            <button
-                                disabled={!canRun}
-                                title={runTitle}
-                                onClick={() => built?.manifest && sampler.start(built.manifest)}
-                            >
-                                Run in browser
-                            </button>
-                        )}
-                    </div>
-
-                    <DashboardPanel s={sampler} />
                 </div>
             </div>
 
