@@ -356,14 +356,12 @@ code {
 @keyframes em-moon-rise { from { transform: translateY(14px); } }
 /* Critter: soft white glow, a gentle colour pulse (saturation) and a size settle on load. The glow is
    carried in every pulse keyframe (an animated `filter` overrides a static one) so it stays constant. */
-.em-critter { filter: saturate(0.85) drop-shadow(0 0 3px rgba(255,255,255,0.5)); animation: em-pulse 900ms ease-out var(--em-delay, 0ms) both, em-scale 900ms ease-out var(--em-delay, 0ms) both; }
+.em-critter { filter: saturate(0.85) drop-shadow(0 0 3px rgba(255,255,255,0.5)); animation: em-pulse 900ms ease-out var(--em-delay, 0ms) both; }
 @keyframes em-pulse {
     0%   { filter: saturate(0.85) drop-shadow(0 0 3px rgba(255,255,255,0.5)); animation-timing-function: ease-in; }
     50%  { filter: saturate(1.3)  drop-shadow(0 0 3px rgba(255,255,255,0.5)); animation-timing-function: ease-out; }
     100% { filter: saturate(0.85) drop-shadow(0 0 3px rgba(255,255,255,0.5)); }
 }
-/* Critters start ~20% larger and settle to size (alongside the colour pulse). */
-@keyframes em-scale { from { transform: scale(1.2); } }
 @media (prefers-reduced-motion: reduce) {
     .em-breeze, .em-moon { animation: none; }
     .em-critter { animation: none; filter: saturate(1) drop-shadow(0 0 3px rgba(255,255,255,0.5)); }
