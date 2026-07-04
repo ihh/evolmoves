@@ -12,6 +12,12 @@ export default defineConfig({
     // code-splitting build ("UMD and IIFE output formats are not supported for code-splitting
     // builds").  ES-module workers support code splitting; all target browsers support `{type:'module'}`.
     worker: { format: 'es' },
+    // Vite pre-bundles deps by crawling only the HTML entry, so a dep reachable ONLY through the Web
+    // Worker's kernel import graph (e.g. `mersennetwister` via `rng.ts`) is discovered at RUNTIME on the
+    // worker's first run — Vite then optimizes it and force-reloads the page ("optimized dependencies
+    // changed. reloading") MID-RUN, wiping the app state.  Crawl the worker too so its deps are
+    // pre-bundled up front (dev-only; the production build is unaffected).
+    optimizeDeps: { entries: ['index.html', 'src/sampler.worker.ts'] },
     resolve: {
         alias: [
             // The kernel's `ts/webgpu/host.ts` dynamically `import('webgpu')`s the Node-only
