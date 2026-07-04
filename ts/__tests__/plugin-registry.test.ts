@@ -69,10 +69,10 @@ describe('factor registry — likelihood-factor exclusivity (\\secref{cat} et al
         return { exited, msg };
     }
 
-    it('registry lists the substitution owners + 2 indel-only owners; mixdom/summed-out own both', () => {
+    it('registry lists the substitution owners + the indel owners; mixdom owns both, summed-out owns indel', () => {
         const sub = factorPluginRegistry.filter(p => p.ownsSubstitution).map(p => p.flagKey);
         const indel = factorPluginRegistry.filter(p => p.ownsIndel).map(p => p.flagKey);
-        expect(sub).toEqual(['gtr', 'sampleCmixture', 'sampleGyOmega', 'sampleSiteOmega', 'sampleRaser', 'sampleRaserPersite', 'branchOmega', 'branchSiteOmega', 'sampleTkfdp', 'sampleDynfield', 'sampleCat', 'mixdom', 'sampleMixdom', 'summedOutMsa']);
+        expect(sub).toEqual(['gtr', 'sampleCmixture', 'sampleGyOmega', 'sampleSiteOmega', 'sampleRaser', 'sampleRaserPersite', 'branchOmega', 'branchSiteOmega', 'sampleTkfdp', 'sampleDynfield', 'sampleCat', 'mixdom', 'sampleMixdom']);
         expect(indel).toEqual(['mixdom', 'sampleMixdom', 'summedOutMsa', 'mixfrag', 'sampleMixfrag']);
     });
 
@@ -86,6 +86,9 @@ describe('factor registry — likelihood-factor exclusivity (\\secref{cat} et al
         // (dynfield/cat own only substitution; mixfrag only indel; verified to run end-to-end):
         expect(exits({ sampleDynfield: true, mixfrag: true }).exited).toBe(false);
         expect(exits({ sampleCat: true, mixfrag: true }).exited).toBe(false);
+        // summed-out owns ONLY the indel factor now, so it composes with a substitution owner:
+        expect(exits({ summedOutMsa: true, sampleCat: true }).exited).toBe(false);
+        expect(exits({ summedOutMsa: true, gtr: true }).exited).toBe(false);
     });
 
     it('two owners of the SAME factor are rejected (incl. the old latent gaps)', () => {
@@ -93,9 +96,7 @@ describe('factor registry — likelihood-factor exclusivity (\\secref{cat} et al
         expect(exits({ sampleGyOmega: true, sampleTkfdp: true }).exited).toBe(true);
         expect(exits({ mixfrag: true, sampleMixfrag: true }).exited).toBe(true);   // two indel owners
         expect(exits({ mixdom: true, mixfrag: true }).exited).toBe(true);          // mixdom owns indel too
-        expect(exits({ mixdom: true, summedOutMsa: true }).exited).toBe(true);     // both own both
-        // the gaps the old scattered checks MISSED — now closed:
-        expect(exits({ summedOutMsa: true, sampleCat: true }).exited).toBe(true);
-        expect(exits({ summedOutMsa: true, sampleGyOmega: true }).exited).toBe(true);
+        expect(exits({ mixdom: true, summedOutMsa: true }).exited).toBe(true);     // both own the indel factor
+        expect(exits({ summedOutMsa: true, mixfrag: true }).exited).toBe(true);    // summed-out + mixfrag: two indel owners
     });
 });
