@@ -378,6 +378,12 @@ code {
 .param-toggle input { margin: 0; position: relative; top: 1px; }
 .param-toggle:hover { color: var(--text); }
 
+/* ---- MCMC move-weight controls (Sampler panel) ---- */
+.moves-section { margin-top: 1rem; padding-top: 1rem; border-top: 1px solid var(--border); }
+.moves-heading { font-size: .95rem; font-weight: 600; margin: 0 0 .3rem; }
+/* the collapsed Advanced-movers group sits below the two visible groups with the same divider rhythm */
+.move-advanced { margin-top: .2rem; border-top: 1px solid var(--border); padding-top: .9rem; }
+
 .muted { color: var(--text-2); } .small { font-size: .84rem; }
 
 /* ---- manifest preview ---- */
