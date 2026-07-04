@@ -33,9 +33,9 @@ export function AlignmentEntry({
     return (
         <div className="alignment-entry">
             <p className="small muted data-intro">
-                Paste or drop a <strong>Stockholm</strong> file with an embedded tree, or an{' '}
-                <strong>aligned FASTA</strong> — with its <strong>Newick</strong> tree on its own line here, or in the
-                separate box below.
+                Paste or drop a <strong>Stockholm</strong> file (optionally with a tree), or an{' '}
+                <strong>aligned FASTA</strong> — a tree is optional: give a <strong>Newick</strong> tree on its own line
+                here (or in the separate box below), or leave it out and a starting tree is built for you.
             </p>
 
             <div className="dropzone">
@@ -84,10 +84,10 @@ export function AlignmentEntry({
 
             {result?.needs === 'tree' && (
                 <p className="data-status data-needs">
-                    That is an aligned FASTA with no tree. Add its <strong>Newick tree</strong> — paste it on its own
-                    line with the FASTA, or in the separate box above. If your sequences are <em>not</em> aligned, or you
-                    have no tree, build one on the command line first: <code>evolmoves init -i seqs.fasta -m model.json
-                    [--newick tree.nwk] -o prepared.stk</code>.
+                    Those sequences are <em>not</em> aligned (their rows differ in length). An aligned input needs no
+                    tree — one is built for you — but unaligned sequences must be aligned first. Do it on the command
+                    line: <code>evolmoves init -i seqs.fasta [-m model.json] [--newick tree.nwk] -o prepared.stk</code>,
+                    then load <code>prepared.stk</code> here.
                 </p>
             )}
 

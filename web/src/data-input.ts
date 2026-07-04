@@ -1,26 +1,31 @@
 /**
  * data-input.ts — client-side parsing of pasted / uploaded sequence data for EvolBrew's direct
  * data-entry flow (EvolBrew execution-plan Phase-1→2 bridge).  Turns the raw text a phylogeneticist
- * pastes — a Stockholm alignment with an embedded tree, or an aligned FASTA plus a separate Newick —
- * into a kernel {@link History}, a small inspection summary, and (via `historyToStockholm` at the
- * panel) a prepared `.stk` file the CLI can run unchanged.
+ * pastes — a Stockholm alignment (optionally with a tree), or an aligned FASTA (optionally with a
+ * separate Newick) — into a kernel {@link History}, a small inspection summary, and (via
+ * `historyToStockholm` at the panel) a prepared `.stk` file the CLI can run unchanged.
  *
- * Pure + fs-free: it imports only browser-safe kernel modules (the string-in parsers), so it runs in
- * the browser AND unit-tests directly under jest.
+ * Pure + fs-free: it imports only browser-safe kernel modules (the string-in parsers + the warm-init
+ * BioNJ layer), so it runs in the browser AND unit-tests directly under jest.
  *
- * SCOPE (Increment 1) — aligned data that carries or is given a tree, the common tractable case:
+ * SCOPE — aligned data, WITH or WITHOUT a tree (the tree is genuinely optional):
  *   - Stockholm with an embedded `#=GF NH` tree               → parseStockholm.
+ *   - Stockholm with NO `#=GF NH` line                        → BioNJ starting tree (warm-init).
  *   - aligned FASTA + a separate Newick tree                  → parseNewickAndFasta.
- * Unaligned / tree-less input is deliberately NOT parsed here — building a guide tree from unaligned
- * sequences needs the FSA warm-start pipeline (`evolmoves init`), which is not browser-portable.  For
- * those cases {@link parseData} returns a `needs: 'tree' | 'alignment'` hint so the UI can point the
- * user at the CLI instead of failing cryptically.
+ *   - aligned FASTA with NO tree                              → BioNJ starting tree (warm-init).
+ * When an aligned input carries no tree, one is built with the SAME BioNJ + distance code the CLI
+ * warm-start (`evolmoves init`) uses ({@link bionjHistoryFromAlignedMSA}) — NOT re-implemented here.
+ * Only genuinely UNALIGNED sequences (unequal row lengths) still need the browser-unportable FSA
+ * annealing step, so those return a `needs: 'tree'` hint; a bare tree with no alignment returns
+ * `needs: 'alignment'`.  {@link parseData} never throws — failures come back as `error`.
  */
 import { parseStockholm, parseNewickAndFasta, BuildMSA, GetPairwiseAlignmentMap, type History } from '../../ts/history';
 import { Children, degree, GetTreeNodes, type Node } from '../../ts/tree';
 import { MSALengths, type MSA, type MSAColumn } from '../../ts/msa';
-import { parseAlphabet, ALPHABET_PRESETS, type Alphabet } from '../../ts/sequence';
+import { parseAlphabet, ALPHABET_PRESETS, indexOfResidue, type Alphabet } from '../../ts/sequence';
 import { fitchPresence } from '../../ts/fsa/fitch';
+import { bionjHistoryFromAlignedMSA } from '../../ts/fsa/bionj-history';
+import { alphabetKind, autoPickProposalModel } from '../../ts/proposal-models';
 import { codonAlphabet } from '../../ts/substmodels/codon';
 
 export type DataFormat = 'stockholm' | 'fasta' | 'newick' | 'unknown';
@@ -77,7 +82,7 @@ export function detectFormat(text: string): DataFormat {
 const NEWICK_LINE = /^\s*\(.*\)\s*;\s*$/;
 
 /**
- * Split a single combined paste — an aligned FASTA with its guide tree pasted in as one or more Newick
+ * Split a single combined paste — an aligned FASTA with its tree pasted in as one or more Newick
  * lines — into the FASTA body and the tree, so a phylogeneticist can paste both together in ONE box
  * (the common "seqs + tree in one file" case) without reaching for the separate Newick field.
  *
@@ -176,7 +181,8 @@ function tokenizerFor(alphabet: Alphabet): ((row: string) => string[]) | undefin
  * ({@link fitchPresence}), place the internal nodes into the MSA, and rebuild the pairwise alignments —
  * so the History (and the prepared `.stk` it serialises to, whose internal rows become `'*'` wildcards)
  * faithfully preserves the input alignment.  This is pure Fitch on an ALREADY-aligned MSA + a given
- * tree — NOT the unaligned guide-tree building / annealing part of init that is out of scope.
+ * tree — NOT the unaligned sequence-annealing part of init that is out of scope.  (When the input is
+ * aligned but tree-less, {@link bionjHistoryFromAlignedMSA} runs the same Fitch step itself.)
  */
 function imputeAncestralPresence(history: History, leafMsa: MSA): History {
     const { tree } = history;
@@ -258,10 +264,135 @@ function overviewMatrix(history: History, alphabet: Alphabet): OverviewMatrix {
     return { names, symbols: alphabet.map((s) => String(s)), matrix };
 }
 
+/** An aligned input reduced to the warm-init BioNJ inputs: leaf index-sequences (`sequences[i]`), the
+ *  per-residue column index (`colAssignments[i][k]`), the alignment width, and the leaf names — the exact
+ *  shape {@link bionjHistoryFromAlignedMSA} + `distancesFromMSA` consume. */
+export interface AlignedInputMSA {
+    sequences: number[][];
+    colAssignments: number[][];
+    nCols: number;
+    names: string[];
+}
+
+/** The gap tokens the warm-init encoder treats as "no residue" (matching the CLI's pre-aligned encode). */
+const GAP_CHARS = new Set(['-', '.', '~']);
+
+/** True iff every character of a per-column token is a gap character (`'-'`, a `'---'` codon gap, …). */
+function isGapToken(tok: string): boolean {
+    return tok.length > 0 && [...tok].every((ch) => GAP_CHARS.has(ch));
+}
+
+/**
+ * Extract ordered `{ name, row }` alignment rows from an aligned FASTA or a (tree-less) Stockholm body —
+ * the browser-safe counterparts of the CLI's `parseFasta` / the Stockholm row scan in `parseStockholm`.
+ * Rows sharing a name are concatenated (interleaved Stockholm blocks); order follows first appearance.
+ */
+function alignmentRows(text: string, format: DataFormat): { name: string; row: string }[] {
+    const order: string[] = [];
+    const rowByName = new Map<string, string>();
+    const append = (name: string, seq: string) => {
+        if (!rowByName.has(name)) order.push(name);
+        rowByName.set(name, (rowByName.get(name) ?? '') + seq);
+    };
+    if (format === 'fasta') {
+        let cur = '';
+        for (const raw of text.split(/\r?\n/)) {
+            const line = raw.trim();
+            if (line.length === 0) continue;
+            if (line.startsWith('>')) cur = line.slice(1).trim().split(/\s+/)[0];
+            else if (cur) append(cur, line);
+        }
+    } else { // stockholm
+        for (const raw of text.split(/\r?\n/)) {
+            if (/^\s*#/.test(raw) || /^\s*$/.test(raw) || raw.startsWith('//')) continue;
+            const m = raw.match(/^(\S+)\s+(\S+)/);   // "name  residues"
+            if (m) append(m[1], m[2]);
+        }
+    }
+    return order.map((name) => ({ name, row: rowByName.get(name)! }));
+}
+
+/**
+ * Reduce aligned `{ name, row }` rows to {@link AlignedInputMSA} for the warm-init BioNJ path.  Each row is
+ * split into per-column tokens (single-char by default, whole-codon via {@link tokenizerFor}) and encoded
+ * exactly as the CLI's pre-aligned `encodeWithGaps` does: a gap token contributes no residue, a residue
+ * token is looked up (case-insensitively) in the alphabet and records its column in `colAssignments`.
+ *
+ * Returns `undefined` when the input is NOT a usable alignment: fewer than 2 sequences, or unequal row
+ * widths (genuinely unaligned — that needs the browser-unportable FSA annealing step).  Throws (surfaced
+ * as an `error` by the caller) on an out-of-alphabet residue.
+ */
+export function alignedInputToMSA(text: string, format: DataFormat, alphabet: Alphabet): AlignedInputMSA | undefined {
+    const rows = alignmentRows(text, format);
+    if (rows.length < 2) return undefined;
+    const tokenize = tokenizerFor(alphabet) ?? ((row: string) => [...row]);
+    const tokenRows = rows.map((r) => tokenize(r.row));
+    const width = tokenRows[0].length;
+    if (!tokenRows.every((t) => t.length === width) || width === 0) return undefined;   // unaligned / empty
+    const sequences: number[][] = [];
+    const colAssignments: number[][] = [];
+    for (let i = 0; i < tokenRows.length; i++) {
+        const residues: number[] = [];
+        const colMap: number[] = [];
+        for (let col = 0; col < width; col++) {
+            const tok = tokenRows[i][col];
+            if (isGapToken(tok)) continue;
+            const idx = indexOfResidue(alphabet, tok);
+            if (idx < 0) throw new Error(`Symbol '${tok}' (row ${rows[i].name}) is not in the ${alphabet.length}-token alphabet`);
+            residues.push(idx);
+            colMap.push(col);
+        }
+        sequences.push(residues);
+        colAssignments.push(colMap);
+    }
+    return { sequences, colAssignments, nCols: width, names: rows.map((r) => r.name) };
+}
+
+/**
+ * Derive the warm-init model parameters `{ lambda, mu, r, Qsub, pi }` from an alphabet WITHOUT a model
+ * file, mirroring the CLI's no-`-m` pre-aligned path (`buildModellessParams` + the `FSAModelParams`
+ * derivation in `ts/cli/evolmoves.ts`): a built-in proposal model auto-picked by alphabet kind (HKY85 for
+ * DNA/RNA, LG08 for protein, GY94 for codon, GTR for a custom set) with a uniform equilibrium, reduced to
+ * a single representative dense `Q` + `π` via `getRepresentativeDense()`, plus the CLI's default TKF92
+ * indel rates.  The distances step reads all five; the resulting BioNJ tree matches the CLI's.
+ */
+export function warmInitModelParams(alphabet: Alphabet): { lambda: number; mu: number; r: number; Qsub: number[][]; pi: number[] } {
+    const kind = alphabetKind(alphabet);
+    const model = autoPickProposalModel(kind);
+    if (!model) throw new Error(`No built-in substitution model for this alphabet (kind '${kind}'); supply a tree.`);
+    const uniform = new Array(alphabet.length).fill(1 / alphabet.length);
+    const reprQ = model.buildProposalQ({ alphabet, observedFreqs: uniform }).getRepresentativeDense();
+    const A = reprQ.getSize();
+    const qMat = reprQ.getMatrix();
+    const Qsub: number[][] = Array.from({ length: A }, (_, i) =>
+        Array.from({ length: A }, (_, j) => qMat.get([i, j]) as number));
+    const pi = reprQ.getEqmProbs();
+    return { lambda: 0.01, mu: 0.011, r: 0.5, Qsub, pi };   // CLI default indel rates (buildModellessParams)
+}
+
+/**
+ * Build a {@link ParseResult} for an aligned input that has NO tree, by running the warm-init BioNJ path
+ * ({@link alignedInputToMSA} → {@link warmInitModelParams} → {@link bionjHistoryFromAlignedMSA}).  Returns
+ * `needs: 'tree'` when the input is not a usable alignment (unequal row widths ⇒ genuinely unaligned, which
+ * needs the browser-unportable FSA annealing step).
+ */
+function bionjParseResult(text: string, format: DataFormat, alphabet: Alphabet): ParseResult {
+    const enc = alignedInputToMSA(text, format, alphabet);
+    if (!enc) return { needs: 'tree' };
+    const history = bionjHistoryFromAlignedMSA({ ...enc, ...warmInitModelParams(alphabet) });
+    return { history, summary: summarize(history), overview: overviewMatrix(history, alphabet) };
+}
+
+/** True iff a Stockholm body carries an embedded `#=GF NH` Newick tree (the parseStockholm path);
+ *  otherwise the tree is optional and a BioNJ starting tree is built. */
+function stockholmHasTree(text: string): boolean {
+    return text.split(/\r?\n/).some((line) => /^#=GF\s+NH/.test(line));
+}
+
 /**
  * Parse pasted data into a {@link History} + inspection summary, dispatching on {@link detectFormat}:
- *   - `stockholm` → parseStockholm (throws, and we surface, "No #=GF NH line found" if it has no tree);
- *   - `fasta`     → parseNewickAndFasta when `treeText` is a Newick tree, else `needs: 'tree'`;
+ *   - `stockholm` with a `#=GF NH` tree → parseStockholm; with NO tree → BioNJ starting tree (warm-init);
+ *   - `fasta` with a Newick tree → parseNewickAndFasta; aligned with NO tree → BioNJ; unaligned → `needs: 'tree'`;
  *   - `newick`    → `needs: 'alignment'` (a bare tree can't be prepared on its own);
  *   - `unknown`   → a clear `error`.
  * Every parse is wrapped in try/catch — this never throws; failures come back as `error`.
@@ -276,12 +407,16 @@ export function parseData(primary: string, treeText: string | undefined, alphabe
     const tokenizeRow = tokenizerFor(alphabet);
     try {
         if (fmt === 'stockholm') {
+            // Tree optional: with an embedded #=GF NH tree, parseStockholm; without, build a BioNJ tree.
+            if (!stockholmHasTree(primaryText)) return bionjParseResult(primaryText, 'stockholm', alphabet);
             const parsed = parseStockholm(primaryText, alphabet, '-', undefined, tokenizeRow);
             const history = imputeAncestralPresence(parsed.history, parsed.msa);
             return { history, summary: summarize(history), overview: overviewMatrix(history, alphabet) };
         }
         if (fmt === 'fasta') {
-            if (!effectiveTree || detectFormat(effectiveTree) !== 'newick') return { needs: 'tree' };
+            // Tree optional: with a companion Newick, parseNewickAndFasta; else build a BioNJ tree from the
+            // alignment (returns needs:'tree' if the sequences are unaligned — that needs the FSA pipeline).
+            if (!effectiveTree || detectFormat(effectiveTree) !== 'newick') return bionjParseResult(primaryText, 'fasta', alphabet);
             const parsed = parseNewickAndFasta(effectiveTree, primaryText, alphabet, '-', undefined, tokenizeRow);
             const history = imputeAncestralPresence(parsed.history, parsed.msa);
             return { history, summary: summarize(history), overview: overviewMatrix(history, alphabet) };
