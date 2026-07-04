@@ -225,6 +225,7 @@ export function App() {
                         sources={sources}
                         datesPath={datesPath} setDatesPath={setDatesPath}
                         datesRequired={datesRequired}
+                        setAlphabet={setAlphabet}
                     />
 
                     <TreesPanel treePriors={groups.treePriors} sel={sel} />

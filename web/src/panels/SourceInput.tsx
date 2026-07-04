@@ -13,11 +13,11 @@
  * future consumer) reuses it.  `error` error-styles the field (the shared `opt-error` convention) when
  * a required input is empty.
  */
-import { useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { useFileDrop } from '../useFileDrop';
 import { Collapse } from '../components/Collapse';
 
-export function SourceInput({ label, path, onPath, onFile, accept, hint, children, error }: {
+export function SourceInput({ label, path, onPath, onFile, accept, hint, children, error, topSlot, openNonce }: {
     label: string;
     /** The path (on the run machine) the manifest will reference. */
     path: string;
@@ -27,12 +27,19 @@ export function SourceInput({ label, path, onPath, onFile, accept, hint, childre
     accept?: string;
     /** One-line guidance under the control. */
     hint?: ReactNode;
+    /** An always-visible slot rendered at the top of the control (below the hint) — e.g. a
+     *  "Load example" row for the alignment input. */
+    topSlot?: ReactNode;
     /** The per-field manual-entry UI, revealed by the "Enter manually" toggle. */
     children?: ReactNode;
     /** Error-style the control (required-and-empty). */
     error?: boolean;
+    /** Bumping this (a monotonically-increasing nonce) auto-reveals the manual panel — used when an
+     *  example is loaded programmatically, so its parsed overview appears without a second click. */
+    openNonce?: number;
 }) {
     const [manual, setManual] = useState(false);
+    useEffect(() => { if (openNonce) setManual(true); }, [openNonce]);
     // Uploading / dropping a file ALSO reveals the manual panel, so its result (the alignment overview,
     // or a prepared-file download) is visible immediately — the same funnel as typing into it.
     const handleFile = (text: string, filename: string) => { onFile(text, filename); if (children) setManual(true); };
@@ -58,6 +65,7 @@ export function SourceInput({ label, path, onPath, onFile, accept, hint, childre
                 </div>
             </div>
             {hint && <p className="small muted source-hint">{hint}</p>}
+            {topSlot}
             {children && <Collapse open={manual}>{children}</Collapse>}
             <input {...inputProps} accept={accept} />
             {dragging && <div className="source-drop-hint" aria-hidden>Drop file to load</div>}
