@@ -96,6 +96,10 @@ _Last updated 2026-07-03._
   proposal's frequencies come from the alignment, not uniform.
 
 ## Downstream / future deliverables
+- **Auto-generate an MCP server from the plugin registry.** Emit an MCP tool/resource file directly
+  from the `PluginDescriptor` registry (the same source that drives the CLI + EvolBrew UI), so the
+  EvolMoves models/moves are callable as MCP tools without hand-maintaining a separate schema.
+  (Ian, 2026-07-04.)
 - **EvolBrew input UX** — multiple input formats + autodetection; paste-in trees/alignments in the web
   form (not just file paths); baked-in worked examples for every alphabet + several models; drag-and-drop
   upload with highlighting hints. (task #29)

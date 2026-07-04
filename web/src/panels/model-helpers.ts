@@ -198,6 +198,19 @@ export const OPTION_LABELS: Record<string, string> = {
     sampleMixfrag: 'Custom fragment-mixture JSON (optional)',
 };
 
+/** A human label for a plugin option input: an explicit OPTION_LABELS override, else DERIVED from the
+ *  cliFlag — drop the `<arg>`/`[arg]` placeholder, the plugin's own flag prefix (`--masco` from
+ *  `--masco-ne`), and leading dashes, then title-case — so inputs read "Ne", "Mig prior", "Clock mean"
+ *  instead of the raw `--masco-ne` flag.  `flagPrefix` is the owning plugin's cliFlag (its callers know it). */
+export function humanizeOptionLabel(spec: OptionSpec, flagPrefix?: string): string {
+    if (OPTION_LABELS[spec.key]) return OPTION_LABELS[spec.key];
+    let f = spec.cliFlag.replace(/,?\s*<.*?>|,?\s*\[.*?\]/g, '').trim();
+    if (flagPrefix && f.startsWith(flagPrefix + '-')) f = f.slice(flagPrefix.length + 1);
+    f = f.replace(/^-+/, '');
+    if (!f) return spec.cliFlag;
+    return f.split('-').map((w, i) => (i === 0 ? w.charAt(0).toUpperCase() + w.slice(1) : w)).join(' ');
+}
+
 /** The three sampled coordinates of the base TKF92 indel model (driven as raw `--weight-indel-*`
  *  options, NOT via the 'indel-rates' plugin selection).  Titles come from each spec's `help`. */
 export const INDEL_BASE_TOGGLES: { key: string; label: string }[] = [
