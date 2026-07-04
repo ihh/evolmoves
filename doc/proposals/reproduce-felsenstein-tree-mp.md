@@ -38,8 +38,24 @@ g_combine({m_u}, self_v) → v    // Felsenstein: order-free SUM  (see FIX 1)
   attention bias, node-integer-id features. Binary-root stipulation: merge the degree-2 root's two branches
   (exact by root-invariance for reversible Q — which EvolMoves is throughout).
 
-**The ladder:** Rung 0 (Felsenstein-exact) → Rung 1 (learnable edge: `f_edge` gets a ZERO-INIT additive
-log-transition correction `Δ_e = MLP(g_e)`, D=A, still SUM-combine) → Rung 2 (edge-local **additive-residual**
+**The learnable edge transform — two options (Ian, 2026-07-04), both reduce to Felsenstein:**
+- **Option 2 (perturb the existing `exp(Q·t)`) — faster, cheap warm-up rung.** Add a ZERO-INIT learnable
+  perturbation to the precomputed log-transition matrices (`Δ_e = MLP(g_e)`, D=A). No expm in the net.
+  Felsenstein = zero-perturbation. But same state count ⇒ limited beyond-Felsenstein capacity (reweights
+  transitions, can't add latent states). Wire this FIRST (one-liner on the existing log-P; validates the
+  perturbation-trains-and-reduces loop cheaply).
+- **Option 1 (predict a rate residual `ΔQ` on a LARGER state space, net expm's it) — the expressive payoff
+  rung.** Base `Q` embedded in a D×D zero-padded block + predicted `ΔQ_node` (from node features),
+  row-normalized to a valid generator (off-diag ≥ 0, diag = −row-sum), then `P_edge = expm(Q_node·t)`. Reduces
+  to Felsenstein EXACTLY at `ΔQ=0, D=A`. The D−A extra latent states are covarion/hidden-rate states the expm
+  mixes ⇒ the real heterogeneity capacity a fixed Q lacks (⇒ width D ≥ 20, 24-32 on protein). Cost: a
+  DIFFERENTIABLE expm per edge (D³/eigendecomp), amortized over columns (rate matrix is per-node), GPU-batchable
+  over edges. This is where beating Felsenstein on heterogeneous data actually lives.
+- Firewall bonus: it is a PROPOSAL scorer, so neither perturbed-P nor predicted-Q must be a valid likelihood —
+  be loose for mixing, tighten only for interpretability.
+
+**The ladder:** Rung 0 (Felsenstein-exact) → Rung 1 (learnable edge — Option 2 first, then Option 1 for the
+larger state space; zero-init ⇒ Felsenstein) → Rung 2 (edge-local **additive-residual**
 attention combine — see FIX 1) → Rung 3 (widen D, add Mamba per-COLUMN row features as `f_init`, one-hot block
 skipped through so zeroing the SSM block = Rung 1). "Graph conv alone may be fine" — attention/MLP-on-top is
 optional and only after graph-conv matches Felsenstein.
