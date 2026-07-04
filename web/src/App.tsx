@@ -243,7 +243,7 @@ export function App() {
                 (frozen) config the moment a run starts. */}
             <div className="run-section">
                 {sampler.status === 'running' ? (
-                    <button className="run-cta running" onClick={sampler.cancel}>■ Cancel run</button>
+                    <button className="run-cta running" onClick={sampler.stop} title="Stop the run and keep the trace collected so far">■ Stop</button>
                 ) : (
                     <button
                         className="run-cta"
