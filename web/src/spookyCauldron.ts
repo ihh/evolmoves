@@ -231,7 +231,7 @@ function starPoints(cx: number, cy: number, r: number): string {
 const star = (cx: number, cy: number, r: number, fill: string) =>
   `<polygon points="${starPoints(cx, cy, r)}" fill="${fill}"/>`;
 
-function moonMarkup(color: string, cx = 660, cy = 140, r = 58): string {
+function moonMarkup(color: string, cx = 660, cy = 140, r = 58, filled = false): string {
   const craters: Array<[number, number, number]> = [
     [-14, -8, 6],
     [10, 6, 9],
@@ -241,6 +241,15 @@ function moonMarkup(color: string, cx = 660, cy = 140, r = 58): string {
   // The crater offsets/radii were authored for r=58; scale them so the moon looks the SAME at any
   // radius (s=1 ⇒ byte-identical to the original — e.g. the 404 scene, which always uses r=58).
   const s = r / 58;
+  if (filled) {
+    // Solid disc with darker crater spots — the evolmoves logo (its fill takes the em-moon-glow pulse).
+    return (
+      `<circle cx="${cx}" cy="${cy}" r="${r}" fill="${color}"/>` +
+      craters
+        .map(([dx, dy, rr]) => `<circle cx="${f(cx + dx * s)}" cy="${f(cy + dy * s)}" r="${f(rr * s)}" fill="rgba(0,0,0,0.22)"/>`)
+        .join("")
+    );
+  }
   return (
     `<circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="${color}" stroke-width="3"/>` +
     craters
@@ -588,7 +597,7 @@ export function makeSwayingTreeScene(options: SwayingTreeOptions = {}): string {
     // Centre just past the tree's right edge so only ~1/3 of the moon overlaps the canopy; the rest
     // sits in open space to the right. Grow the bbox RIGHT only (width) — the height is unchanged.
     const mcx = maxX + 0.15 * mr, mcy = minY + 1.5 * mr;
-    moonSvg = moonMarkup(moonColor, mcx, mcy, mr);
+    moonSvg = moonMarkup(moonColor, mcx, mcy, mr, true);   // filled disc (evolmoves logo)
     maxX = Math.max(maxX, mcx + mr);
   }
 
