@@ -1,0 +1,135 @@
+/**
+ * ParametersPanel ("Parameters — what to sample") — the per-model checkboxes that turn each
+ * sampleable coordinate on/off (a move weight > 0).  Three sources feed it:
+ *   - the substitution "(base)" PROMOTE control (proposal → parametric target: GTR / Goldman-Yang),
+ *   - the base TKF92 indel "(base)" group (shown only when no indel-factor plugin owns the indel),
+ *   - one group per active plugin that owns sampleable quantities.
+ */
+import { proposalModelByName } from '../../../ts/proposal-models';
+import { Panel } from './ui';
+import {
+    PROMOTE_TARGETS, INDEL_BASE_TOGGLES, SPEC_BY_KEY, sampleControls, type SampleControl,
+} from './model-helpers';
+import type { PluginDescriptor } from '../registry';
+import type { ModelSelection } from '../useModelSelection';
+
+export function ParametersPanel({
+    activeDescriptors, sel, usingModelFile, autoDetect, substModel,
+}: {
+    activeDescriptors: PluginDescriptor[];
+    sel: ModelSelection;
+    usingModelFile: boolean;
+    autoDetect: boolean;
+    substModel: string;
+}) {
+    const { descByName, isSampled, setOpt, selectPlugin } = sel;
+    const descriptorsWithControls = activeDescriptors.filter((d) => sampleControls(d).length > 0 && !PROMOTE_TARGETS.includes(d.name));
+
+    // The base substitution model's PROMOTE control (proposal→parametric target). Shown when the
+    // substitution factor is the base (none) or already a promote target. Under an explicit alphabet it
+    // uses the chosen model's promote metadata; under Auto-detect (dna/rna/protein ⇒ all promote to GTR)
+    // a generic GTR promote; under a -m model file a generic GTR promote; a non-promotable base warns.
+    const activeSubstFactor = sel.selectedInGroup('substitution-factor');
+    // The base TKF92 indel "(base)" group in Parameters — shown only when no indel-factor plugin
+    // (MixFrag) owns the indel likelihood (mirrors the substitution "(base)" promote group).
+    const indelBaseShown = sel.selectedInGroup('indel-factor') === '';
+
+    const substPromote: { target: string; label: string } | 'none' | null = (() => {
+        if (activeSubstFactor !== '' && !PROMOTE_TARGETS.includes(activeSubstFactor)) return null;  // a distinct target is chosen
+        if (usingModelFile) return { target: 'gtr', label: "Sample the substitution model's parameters (promote to GTR)" };
+        if (autoDetect) return { target: 'gtr', label: 'Sample the substitution model assigned by alphabet auto-detection' };
+        const pm = proposalModelByName(substModel)?.promote;
+        return pm ? { target: pm.targetPlugin, label: pm.label } : 'none';
+    })();
+    const substPromoteActive = substPromote !== null && substPromote !== 'none' && activeSubstFactor === substPromote.target;
+
+    // The sampleable-parameter groups: one per active plugin. Each group warns if the user has
+    // activated it but unchecked ALL its per-parameter move toggles (nothing would be sampled).
+    const paramGroups: { name: string; displayName: string; controls: SampleControl[]; warning?: string }[] =
+        descriptorsWithControls.map((d) => {
+            const controls = sampleControls(d);
+            const weightCtrls = controls.filter((c) => c.off === '0');   // the per-parameter move toggles
+            const warning = weightCtrls.length > 0 && !weightCtrls.some((c) => isSampled(c.key))
+                ? 'No parameters checked — nothing will be sampled (the model stays fixed). Check at least one.'
+                : undefined;
+            return { name: d.name, displayName: d.displayName, controls, warning };
+        });
+
+    return (
+        <Panel title="Parameters — what to sample">
+            {(paramGroups.length === 0 && !substPromote && !indelBaseShown) ? (
+                <p className="muted">No model parameters to sample — the chain infers the tree + alignment only.</p>
+            ) : (
+                <div className="param-panel">
+                    {substPromote && (
+                        <div className="param-group">
+                            <div className="pg-name">Substitution model (base)</div>
+                            {substPromote === 'none' ? (
+                                <p className="param-warning">⚠ No MCMC sampling moves are currently implemented for this model.</p>
+                            ) : (
+                                <>
+                                    <label className="param-toggle" title="Promote the fixed proposal model to a sampleable parametric target — the proposal stays fixed, the target is sampled, and Metropolis–Hastings corrects for the difference.">
+                                        <input type="checkbox" checked={substPromoteActive} onChange={(e) => selectPlugin(substPromote.target, e.target.checked)} />
+                                        <span>{substPromote.label}</span>
+                                    </label>
+                                    {substPromoteActive && sampleControls(descByName.get(substPromote.target)!).map((c) => (
+                                        <label className="param-toggle promote-sub" key={c.key} title={c.title}>
+                                            <input type="checkbox" checked={isSampled(c.key)} onChange={(e) => setOpt(c.key, e.target.checked ? c.on : c.off)} />
+                                            <span>{c.label}</span>
+                                        </label>
+                                    ))}
+                                </>
+                            )}
+                        </div>
+                    )}
+                    {indelBaseShown && (
+                        <div className="param-group">
+                            <div className="pg-name">TKF92 (base indel)</div>
+                            <label className="param-toggle" title="Co-sample the base TKF92 insertion/deletion parameters (otherwise held fixed).">
+                                <input
+                                    type="checkbox"
+                                    checked={isSampled('sampleIndel')}
+                                    onChange={(e) => setOpt('sampleIndel', e.target.checked ? true : undefined)}
+                                />
+                                <span>Sample the indel parameters</span>
+                            </label>
+                            {isSampled('sampleIndel') && (
+                                <>
+                                    {INDEL_BASE_TOGGLES.map((t) => (
+                                        <label className="param-toggle promote-sub" key={t.key} title={SPEC_BY_KEY.get(t.key)?.help}>
+                                            <input
+                                                type="checkbox"
+                                                checked={isSampled(t.key)}
+                                                onChange={(e) => setOpt(t.key, e.target.checked ? '1' : '0')}
+                                            />
+                                            <span>{t.label}</span>
+                                        </label>
+                                    ))}
+                                    {INDEL_BASE_TOGGLES.every((t) => !isSampled(t.key)) && (
+                                        <p className="param-warning">⚠ No parameters checked — nothing will be sampled (the indel model stays fixed). Check at least one.</p>
+                                    )}
+                                </>
+                            )}
+                        </div>
+                    )}
+                    {paramGroups.map((g) => (
+                        <div className="param-group" key={g.name}>
+                            <div className="pg-name">{g.displayName}</div>
+                            {g.controls.map((c) => (
+                                <label className="param-toggle" key={c.key} title={c.title}>
+                                    <input
+                                        type="checkbox"
+                                        checked={isSampled(c.key)}
+                                        onChange={(e) => setOpt(c.key, e.target.checked ? c.on : c.off)}
+                                    />
+                                    <span>{c.label}</span>
+                                </label>
+                            ))}
+                            {g.warning && <p className="param-warning">⚠ {g.warning}</p>}
+                        </div>
+                    ))}
+                </div>
+            )}
+        </Panel>
+    );
+}
