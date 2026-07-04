@@ -693,6 +693,30 @@ See `doc/plugin-author-guide.md` for the one-page reference.  Briefly:
   to the serial coalescent on DATED fixtures** (load-bearing) + contemporaneous Kingman
   reduction + a 2-deme dated deme-sensitivity check.
 
+### F3 strict clock (`--strict-clock`) — WIRED + DB-VALIDATED (2026-07-03)
+- LaTeX `\secref{strictclock}`: ONE shared rate `ρ` across all branches (`B_n=ρ·dur_n`);
+  `strictClockTerm` scores it under a lognormal(M,σ), throwing if the per-branch
+  `tree.clockRates` are not all equal. The CLI collapses the warm-start per-branch rate fit to
+  `exp(M)` + re-derives branch lengths (finite/positive-verified) so the initial state satisfies
+  the all-rates-equal invariant; `timeTreeRateMovesTerm({strict})` drops the per-branch
+  clockRateSlide/swap and keeps ONLY the global up-down.
+- **Up-down Jacobian bug FIXED (the one real correctness issue):** the up-down move is the SOLE
+  mover of `ρ` under strict, and it was using the UCLN κ↓=2N−2 rate-DOF count. But a strict clock
+  has ONE rate scalar (the 2N−2 stored copies are a SINGLE degree of freedom), so κ↓=1 — the κ↓=1
+  instance of `\eqref{eq:scalejacobian}`, exponent `s^(N−2)`. The UCLN exponent biased the
+  shared-rate MARGINAL MEAN by ~0.75 nat (variance unaffected). `upDownOp({strict})` now uses
+  κ↓=1; UCLN path (`strict:false`) is unchanged. Validated: `_stat_strict_clock_prior` (prior-only
+  coalescent×strict recovery — meanLogR 0.204 vs M=0.2 fixed, 0.75-biased before; ages + variance
+  recovered; maxRateSpread=0 invariant) + `timetree-strict-clock.test.ts` (Jacobian algebra,
+  mixed-move invariant preservation, finite init).
+- **Mixing / identifiability:** up-down (rate↕height, likelihood-invariant ridge move) mixes `ρ`
+  well (~50–60% accept) alongside the node-time moves; NO dedicated shared-rate move needed (up-down
+  IS it). Without tip dates/calibration the rate×height product is confounded — the coalescent Ne
+  and lognormal-`ρ` priors pin the ridge (mandate source 3/4, `providesTimeCalibration`).
+- **Fixed-topology in Mode-2 v1:** the time-valid subtree-slide resamples per-branch rates (UCLN
+  marginal) ⇒ incompatible with the shared rate; the runner refuses it (no `uclnClockTerm`) and the
+  CLI now refuses `--strict-clock --weight-timevalid-slide[-mtm]` upfront with a clear message.
+
 ### F1.6 (per-leaf annotation data) — foundational subset shipped (2026-06-11)
 - `History.leafAnnotations?: Map<string, Map<Node, unknown>>` field.
 - `LEAF_ANNOTATION_SPECS` registry (empty initially; plugins extend).
