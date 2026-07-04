@@ -21,7 +21,7 @@
 // The concrete `fsCheckpointStore` is obtained via the guarded lazy `require`
 // in `fsCheckpointStoreLazy` below, keeping the module importable from a
 // browser / Web-Worker bundle.
-import type { CheckpointStore } from './checkpoint-store';
+import type { CheckpointStore } from './checkpoint-store-memory';
 import { Integer, Real } from './mathutil';
 import { History } from './history';
 import { TKF92Params, tkf92ParamsFromState } from './tkf';

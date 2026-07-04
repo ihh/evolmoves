@@ -243,7 +243,7 @@ function summarize(history: History): DataSummary {
 /** Build the bird's-eye residue matrix (rows = leaves sorted by name; cols = alignment columns; -1 = gap).
  *  A leaf's residue in a column is `seqs.get(leaf)[position]` where `position = BuildMSA(history)[col].get(leaf)`
  *  (absent ⇒ gap); `alphabet[code]` is the residue char. */
-function overviewMatrix(history: History, alphabet: Alphabet): OverviewMatrix {
+export function overviewMatrix(history: History, alphabet: Alphabet): OverviewMatrix {
     const tree = history.tree;
     const leaves: Node[] = [];
     for (const n of GetTreeNodes(tree)) if (degree(n, tree) === 1) leaves.push(n);

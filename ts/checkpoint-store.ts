@@ -23,13 +23,14 @@
  * needed no async changes anywhere downstream.
  */
 import * as fs from 'fs';
+import type { CheckpointStore } from './checkpoint-store-memory';
 
-export interface CheckpointStore {
-    /** Persist `snapshot` (JSON-serialised), overwriting any prior snapshot. */
-    save(snapshot: unknown): void;
-    /** Return the last-saved snapshot as a JSON string, or `null` if none. */
-    load(): string | null;
-}
+// The `fs`-free half (interface + in-memory adapter) lives in
+// `./checkpoint-store-memory` so a browser/Worker bundle can import it without
+// dragging this module's `import * as fs` into the closure.  Re-export both so
+// every existing Node caller of `./checkpoint-store` keeps one import site.
+export type { CheckpointStore } from './checkpoint-store-memory';
+export { memoryCheckpointStore } from './checkpoint-store-memory';
 
 /**
  * Node filesystem adapter.  `save` writes `JSON.stringify(snapshot)` to `path`;
@@ -48,19 +49,5 @@ export function fsCheckpointStore(path: string): CheckpointStore {
     };
 }
 
-/**
- * In-memory adapter: holds the last saved snapshot as a JSON string.  Useful in
- * tests (no temp files) and as a browser-safe default (no `fs`).  A fresh store
- * `load`s `null` until the first `save`.
- */
-export function memoryCheckpointStore(): CheckpointStore {
-    let saved: string | null = null;
-    return {
-        save(snapshot: unknown): void {
-            saved = JSON.stringify(snapshot);
-        },
-        load(): string | null {
-            return saved;
-        },
-    };
-}
+// memoryCheckpointStore is re-exported at the top of this file from
+// ./checkpoint-store-memory (the fs-free half).
