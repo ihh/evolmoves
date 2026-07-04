@@ -352,14 +352,15 @@ code {
     100% { transform: rotate(0deg); }
 }
 /* The moon rises a touch on load, behind the branches. */
-.em-moon { filter: saturate(0.1); animation: em-moon-rise 1400ms ease-out both, em-moon-glow 900ms ease-out both; }
+/* The moon sits BEHIND the branches in paint order, so its drop-shadow HALO (a soft 10%-saturation yellow
+   blur, constant across the pulse) renders behind the tree too.  Its fill saturation pulses 15→20→10% on
+   load; the halo colour is literal (unaffected by the preceding saturate). */
+.em-moon { filter: saturate(0.1) drop-shadow(0 0 12px hsl(46, 10%, 55%)); animation: em-moon-rise 1400ms ease-out both, em-moon-glow 900ms ease-out both; }
 @keyframes em-moon-rise { from { transform: translateY(14px); } }
-/* Yellow load pulse: the moon's saturation goes 15% → 20% → 10% (its base fill is yellow), over the
-   critter-pulse timeframe — it settles slightly warm rather than fully neutral. */
 @keyframes em-moon-glow {
-    0%   { filter: saturate(0.15); }
-    50%  { filter: saturate(0.2); }
-    100% { filter: saturate(0.1); }
+    0%   { filter: saturate(0.15) drop-shadow(0 0 12px hsl(46, 10%, 55%)); }
+    50%  { filter: saturate(0.2)  drop-shadow(0 0 12px hsl(46, 10%, 55%)); }
+    100% { filter: saturate(0.1)  drop-shadow(0 0 12px hsl(46, 10%, 55%)); }
 }
 /* Critter: soft white glow, DARK throughout with a subtle brightness pulse on load — starts at 0.25,
    pulses to 0.3, settles at 0.2 (≈20%).  The glow is carried in every keyframe (an animated `filter`
