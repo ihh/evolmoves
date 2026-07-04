@@ -44,10 +44,17 @@ declare -A CMD_OF
 for fam in $FAMILIES; do for rung in $RUNGS; do for seed in $SUBSAMPLES; do
   id="${fam}_${rung}_${seed}"
   echo "$id" >> "$MANIFEST"
-  CMD_OF[$id]="EVOLMOVES_DISABLE_WGSL=1 timeout --kill-after=30s ${CELL_TIMEOUT}s $TSX ts/experiments/nn-measure.ts --mode pfam --pfam-file $PFAM/$fam.sto --subsample $K --target-identity $rung --on-policy-rounds $ONPOLICY --epochs-per-round 1 --train-iters $TRAINITERS --ab-iters $ABITERS --reps 1 --thin 5 --lr 0.02 --reward-weights 1,0,0 --seed $seed --cell-id $id --out-json $OUT --quiet"
+  # NOT --quiet: the per-cell .log then captures the on-policy training trace (reward + ‖w‖ per round) so a
+  # collapse is visible EARLY, plus the fixture line (achieved %id) and the A/B table.
+  CMD_OF[$id]="EVOLMOVES_DISABLE_WGSL=1 timeout --kill-after=30s ${CELL_TIMEOUT}s $TSX ts/experiments/nn-measure.ts --mode pfam --pfam-file $PFAM/$fam.sto --subsample $K --target-identity $rung --on-policy-rounds $ONPOLICY --epochs-per-round 1 --train-iters $TRAINITERS --ab-iters $ABITERS --reps 1 --thin 5 --lr 0.02 --reward-weights 1,0,0 --seed $seed --cell-id $id --out-json $OUT"
 done; done; done
 ncells=$(wc -l < "$MANIFEST")
+: > "$STATUSDIR/progress.log"
 echo "[sweep] $ncells cells (K=$K, on-policy $ONPOLICY, ab-iters $ABITERS), CONC=$CONC, per-cell timeout ${CELL_TIMEOUT}s → $OUT"
+echo "[sweep] LIVE monitoring:"
+echo "[sweep]   progress:    tail -f $STATUSDIR/progress.log        (one line per completed cell + running count)"
+echo "[sweep]   per-cell:    tail $STATUSDIR/<cell-id>.log          (on-policy reward + ‖w‖ trace, achieved %id, A/B table)"
+echo "[sweep]   partial tbl: npx tsx ts/experiments/nn-pfam-aggregate.ts $OUT $MANIFEST --allow-incomplete"
 
 # Classify a cell: done (rc==0 + JSONL line) | throw (rc==1 JS exception, OR rc0-but-no-line = a BUG) |
 # env (rc 124 timeout / 137,143 killed / no rc = died|hung = environmental, retryable).
@@ -61,10 +68,11 @@ cell_status () {
   else echo env; fi
 }
 
-run_ids () {   # run the given whitespace-separated cell-ids in parallel; each leaves an rc + log footprint
+run_ids () {   # run the given whitespace-separated cell-ids in parallel; each leaves rc + log + a progress line
   local cmds; cmds=$(mktemp)
   for id in $1; do
-    printf '%s\n' "( ${CMD_OF[$id]} ; echo \$? > $STATUSDIR/$id.rc ) 2>> $STATUSDIR/$id.log"
+    # capture the cell's OWN stdout+stderr into its .log (training trace); write rc; append a live progress line.
+    printf '%s\n' "( ${CMD_OF[$id]} ; rc=\$?; echo \$rc > $STATUSDIR/$id.rc; echo \"\$(date +%T) done $id rc=\$rc [\$(wc -l < $OUT)/$ncells written]\" >> $STATUSDIR/progress.log ) >> $STATUSDIR/$id.log 2>&1"
   done > "$cmds"
   xargs -P "$CONC" -I {} bash -c '{}' < "$cmds"
   rm -f "$cmds"
