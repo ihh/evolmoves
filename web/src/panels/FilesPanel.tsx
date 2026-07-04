@@ -23,10 +23,10 @@ export function FilesPanel({
                     <span className="ap-label">Alphabet</span>
                     <select value={alphabet} disabled={usingModelFile} onChange={(e) => setAlphabet(e.target.value)}>
                         <option value="auto">Auto-detect (from the alignment)</option>
-                        <option value="dna">DNA (ACGT)</option>
-                        <option value="rna">RNA (ACGU)</option>
-                        <option value="protein">Protein (20 aa)</option>
-                        <option value="codon">Codons (61)</option>
+                        <option value="dna">DNA</option>
+                        <option value="rna">RNA</option>
+                        <option value="protein">Protein</option>
+                        <option value="codon">Codons (universal code, no stops)</option>
                         <option value="custom">Custom…</option>
                     </select>
                 </label>
