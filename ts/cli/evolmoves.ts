@@ -14,6 +14,7 @@
 import { Command } from 'commander';
 import * as fs from 'fs';
 import * as path from 'path';
+import * as os from 'os';
 import { execSync } from 'child_process';
 import { Alphabet, indexOfResidue, parseAlphabet, ALPHABET_PRESETS } from '../sequence';
 import { tokenizeCodonRow, codonAlphabet } from '../substmodels/codon';
@@ -346,8 +347,11 @@ interface RunManifest {
     options: Record<string, unknown>;
     /** Resolved absolute paths to input files at write time. */
     inputs: {
+        /** Absolute path to the input alignment.  May be an empty string / placeholder when the
+         *  alignment is carried INLINE in `inputData` (a self-contained manifest built in the browser). */
         inputAbsPath: string;
-        /** Absolute path to the -m model file, or null when the run used --alphabet + a built-in model. */
+        /** Absolute path to the -m model file, or null when the run used --alphabet + a built-in model,
+         *  OR when the model JSON is carried INLINE in `modelData`. */
         modelAbsPath: string | null;
         /** F1.6 — resolved absolute paths of the per-leaf annotation
          *  sidecar TSVs (`--leaf-annotations feature=file`, plus a
@@ -356,6 +360,17 @@ interface RunManifest {
          *  no annotation sidecar was supplied (older manifests + the
          *  no-annotation common case stay unchanged). */
         leafAnnotationAbsPaths?: { feature: string; path: string }[];
+        /** INLINE input alignment (prepared Stockholm content).  When present, `launch` writes it to a
+         *  temp file and runs against that instead of `inputAbsPath` — so a manifest built from data
+         *  entered in the browser is fully self-contained (no external file to ship).  A manifest with
+         *  inline data runs BYTE-IDENTICALLY to one pointing at a file with the same content. */
+        inputData?: string;
+        /** INLINE model JSON content (same self-contained/temp-file semantics as `inputData`). */
+        modelData?: string;
+        /** INLINE per-leaf annotation sidecars (feature + TSV content); `launch` materialises each to a
+         *  temp file routed through `--leaf-annotations feature=file` — the inline analogue of
+         *  `leafAnnotationAbsPaths` (tip dates carried under `sampling.date`). */
+        leafAnnotationData?: { feature: string; content: string }[];
     };
     /** Resolved absolute paths to output files at write time (null
      *  when the flag was not set). */
@@ -1637,31 +1652,61 @@ program.command('launch')
             process.stderr.write(`Error: ${(e as Error).message}\n`);
             process.exit(1);
         }
-        // Re-resolve input/output paths from the manifest's absolute
-        // paths so the cwd at launch time doesn't matter.  The original
-        // option object had relative paths (whatever the user typed);
-        // we substitute the manifest's resolved absolutes.
-        const opts: Record<string, unknown> = {
-            ...manifest.options,
-            input: manifest.inputs.inputAbsPath,
-            model: manifest.inputs.modelAbsPath,
+        // INLINE-data support: a manifest built from data entered in the browser (EvolBrew) carries the
+        // alignment / model / annotation content INLINE (`inputs.inputData` etc.) so it is self-contained.
+        // Materialise each inline blob to a UNIQUE temp file and point the run at it — a manifest with
+        // inline data then runs BYTE-IDENTICALLY to one whose `*AbsPath` points at a file with the same
+        // content (the run reads file CONTENT, never the path).  The temp files are cleaned up in `finally`.
+        const tmpFiles: string[] = [];
+        let tmpSeq = 0;
+        const materialise = (content: string, ext: string): string => {
+            const p = path.join(
+                os.tmpdir(),
+                `evolmoves-launch-${process.pid}-${process.hrtime.bigint()}-${tmpSeq++}${ext}`,
+            );
+            fs.writeFileSync(p, content);
+            tmpFiles.push(p);
+            return p;
         };
-        if (manifest.outputs.outputAbsPath !== null) opts.output = manifest.outputs.outputAbsPath;
-        if (manifest.outputs.traceAbsPath !== null) opts.trace = manifest.outputs.traceAbsPath;
-        // F1.6 — re-resolve per-leaf annotation sidecars to their recorded absolute paths.  Route
-        // EVERY recorded sidecar (including the one that came from `--dates`, recorded under feature
-        // 'sampling.date') through the generic `--leaf-annotations feature=file` list, preserving
-        // order and any duplicate features.  Collapsing 'sampling.date' back onto the single `--dates`
-        // flag would drop a second file for that feature (e.g. a run given BOTH `--dates f1` and
-        // `--leaf-annotations sampling.date=f2`), so a faithful round-trip keeps them all as entries.
-        const laAbs = manifest.inputs.leafAnnotationAbsPaths;
-        if (laAbs && laAbs.length > 0) {
-            opts.leafAnnotations = laAbs.map(({ feature, path: p }) => `${feature}=${p}`);
+        try {
+            // Re-resolve input/output paths from the manifest's absolute
+            // paths so the cwd at launch time doesn't matter.  The original
+            // option object had relative paths (whatever the user typed);
+            // we substitute the manifest's resolved absolutes — or, for inline
+            // data, a freshly materialised temp file.
+            const opts: Record<string, unknown> = {
+                ...manifest.options,
+                input: manifest.inputs.inputData !== undefined
+                    ? materialise(manifest.inputs.inputData, '.stk')
+                    : manifest.inputs.inputAbsPath,
+                model: manifest.inputs.modelData !== undefined
+                    ? materialise(manifest.inputs.modelData, '.json')
+                    : manifest.inputs.modelAbsPath,
+            };
+            if (manifest.outputs.outputAbsPath !== null) opts.output = manifest.outputs.outputAbsPath;
+            if (manifest.outputs.traceAbsPath !== null) opts.trace = manifest.outputs.traceAbsPath;
+            // F1.6 — re-resolve per-leaf annotation sidecars to their recorded absolute paths, PLUS any
+            // inline sidecars materialised to temp files.  Route EVERY sidecar (including the one that
+            // came from `--dates`, recorded under feature 'sampling.date') through the generic
+            // `--leaf-annotations feature=file` list, preserving order and any duplicate features.
+            // Collapsing 'sampling.date' back onto the single `--dates` flag would drop a second file for
+            // that feature (e.g. a run given BOTH `--dates f1` and `--leaf-annotations sampling.date=f2`),
+            // so a faithful round-trip keeps them all as entries.
+            const laEntries: string[] = [];
+            for (const { feature, path: p } of manifest.inputs.leafAnnotationAbsPaths ?? []) {
+                laEntries.push(`${feature}=${p}`);
+            }
+            for (const { feature, content } of manifest.inputs.leafAnnotationData ?? []) {
+                laEntries.push(`${feature}=${materialise(content, '.tsv')}`);
+            }
+            if (laEntries.length > 0) opts.leafAnnotations = laEntries;
+            // Do not re-write a manifest by default on launch (the original
+            // one is already the source of truth).
+            delete opts.manifest;
+            await executeMcmcRun(opts);
+        } finally {
+            for (const p of tmpFiles) { try { fs.unlinkSync(p); } catch { /* best-effort cleanup */ } }
         }
-        // Do not re-write a manifest by default on launch (the original
-        // one is already the source of truth).
-        delete opts.manifest;
-        await executeMcmcRun(opts);
     });
 
 // ============================================================

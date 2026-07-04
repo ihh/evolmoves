@@ -15,8 +15,8 @@ import type { InputSources, PreparedFile } from '../useInputSources';
 /** File extensions the alignment file-picker offers (Stockholm / FASTA / Newick text). */
 const ALIGN_ACCEPT = '.stk,.sto,.stockholm,.fasta,.fa,.fna,.faa,.aln,.afa,.nwk,.tree,.newick,.txt';
 
-/** Manual-entry body for a prepared file (model JSON / tip dates): a content textarea + a download of
- *  the held content, so the emitted manifest can reference a real file at the auto-filled path. */
+/** Manual-entry body for a prepared file (model JSON / tip dates): a content textarea whose content is
+ *  embedded INLINE in the manifest — no file to download, and no path needed on the run machine. */
 function PreparedFileEntry({ file, placeholder }: { file: PreparedFile; placeholder: string }) {
     return (
         <div className="prepared-entry">
@@ -29,10 +29,9 @@ function PreparedFileEntry({ file, placeholder }: { file: PreparedFile; placehol
                     placeholder={placeholder}
                 />
             </div>
-            <div className="actions data-actions">
-                <button onClick={file.download} disabled={!file.hasContent}>Download prepared {file.filename}</button>
-                <span className="run-hint">so a real file exists at the path above</span>
-            </div>
+            {file.hasContent && (
+                <p className="run-hint">Embedded directly in <code>manifest.json</code> — no file to ship.</p>
+            )}
         </div>
     );
 }
@@ -66,8 +65,6 @@ export function InputsPanel({ sources, datesPath, setDatesPath, datesRequired }:
                     treeText={alignment.treeText} setTreeText={alignment.setTreeText}
                     showTree={alignment.showTree}
                     result={alignment.result}
-                    preparedStk={alignment.preparedStk}
-                    onDownload={alignment.downloadStk}
                 />
             </SourceInput>
 
