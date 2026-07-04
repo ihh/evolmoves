@@ -709,7 +709,7 @@ import { Alphabet } from './sequence';
 // The concrete `fsCheckpointStore` is obtained via a guarded lazy `require`
 // (see `fsCheckpointStoreLazy` below), keeping the module importable from a
 // browser / Web-Worker bundle.
-import type { CheckpointStore } from './checkpoint-store';
+import type { CheckpointStore } from './checkpoint-store-memory';
 
 /**
  * Node-only default checkpoint store, obtained via a guarded lazy `require`
