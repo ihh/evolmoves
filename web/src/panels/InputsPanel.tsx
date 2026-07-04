@@ -54,9 +54,12 @@ export function InputsPanel({ sources, datesPath, setDatesPath, datesRequired }:
                 path={inputPath} onPath={setInputPath}
                 onFile={alignment.onFile}
                 accept={ALIGN_ACCEPT}
-                hint={<>Point at a Stockholm alignment (with a guide tree on a <code>#=GF NH</code> line) on the machine
-                    that runs the analysis — or <strong>upload / paste</strong> your data to prepare it in the browser
-                    (aligned FASTA + a Newick tree works too).</>}
+                hint={<>Point at a <a href="https://en.wikipedia.org/wiki/Stockholm_format" target="_blank" rel="noopener">Stockholm</a>{' '}
+                    alignment (optionally with a tree on a <code>#=GF NH</code> line) on the machine that runs the
+                    analysis — or <strong>upload / paste</strong> your data to prepare it in the browser (aligned{' '}
+                    <a href="https://en.wikipedia.org/wiki/FASTA_format" target="_blank" rel="noopener">FASTA</a>, optionally
+                    with a <a href="https://en.wikipedia.org/wiki/Newick_format" target="_blank" rel="noopener">Newick</a>{' '}
+                    tree, works too — a starting tree is built for you if you don't supply one).</>}
             >
                 <AlignmentEntry
                     primary={alignment.primary} setPrimary={alignment.setPrimary}
