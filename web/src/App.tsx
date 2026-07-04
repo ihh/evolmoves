@@ -10,8 +10,9 @@
  * truth); each panel under `panels/` receives the slices it needs and reports changes back through
  * that hook.  The pure labelling/grouping helpers live in `panels/model-helpers`.
  */
-import { useEffect, useMemo, useState, type CSSProperties } from 'react';
+import { useCallback, useEffect, useMemo, useState, type CSSProperties } from 'react';
 import { loadRegistry, RegistryFile } from './registry';
+import type { History } from '../../ts/history';
 import { loadLogo, pickRandom, POT_FILE, LogoManifest, PhylopicEntry } from './logo';
 import {
     buildRunManifest,
@@ -22,6 +23,7 @@ import { parseAlphabet } from '../../ts/sequence';
 import { useModelSelection } from './useModelSelection';
 import { PROMOTE_TARGETS } from './panels/model-helpers';
 import { FilesPanel } from './panels/FilesPanel';
+import { DataPanel } from './panels/DataPanel';
 import { TreesPanel } from './panels/TreesPanel';
 import { SubstitutionPanel } from './panels/SubstitutionPanel';
 import { IndelPanel } from './panels/IndelPanel';
@@ -49,6 +51,23 @@ export function App() {
     const [inputPath, setInputPath] = useState('');
     const [modelPath, setModelPath] = useState('');
     const [outputPath, setOutputPath] = useState('');
+
+    // Direct in-browser data entry: the alignment a user pastes/uploads is parsed CLIENT-SIDE into a
+    // History (+ a prepared Stockholm string they can download as `prepared.stk`).  ADDITIVE to the
+    // file-PATH flow above — nothing here disables typing a path.
+    const [parsedHistory, setParsedHistory] = useState<History | null>(null);
+    const [preparedStk, setPreparedStk] = useState<string | null>(null);
+    // Stable so DataPanel's report effect doesn't re-fire every render.
+    const onDataParsed = useCallback((h: History | null, stk: string | null) => {
+        setParsedHistory(h);
+        setPreparedStk(stk);
+    }, []);
+    // When data parses and the user hasn't typed an input path, default it to the file they'll
+    // download (`prepared.stk`) so the emitted manifest references it — never clobber a typed path.
+    useEffect(() => {
+        if (parsedHistory && preparedStk && inputPath.trim() === '') setInputPath('prepared.stk');
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [parsedHistory, preparedStk]);
 
     // Alphabet + built-in model, used when no model file is given (emits --alphabet / --subst-model).
     const [alphabet, setAlphabet] = useState('auto');      // 'auto' (detect from data) | preset | 'custom'
@@ -203,6 +222,8 @@ export function App() {
                         datesValue={String(sel.optValues['dates'] ?? '')} setDates={(v) => sel.setOpt('dates', v)}
                         datesRequired={datesRequired}
                     />
+
+                    <DataPanel alphabetSpec={alphabetSpec} onParsed={onDataParsed} />
 
                     <TreesPanel treePriors={groups.treePriors} sel={sel} />
 

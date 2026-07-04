@@ -281,6 +281,30 @@ code {
     border: 1px solid var(--border); color: var(--text);
 }
 
+/* ---- Sequence data (direct in-browser entry) ---- */
+.data-intro { margin: 0 0 .85rem; line-height: 1.5; }
+.data-field { margin-bottom: .6rem; }
+.dropzone {
+    position: relative; border: 1.5px dashed var(--border-strong); border-radius: 10px;
+    background: var(--canvas); transition: border-color .12s ease, background .12s ease;
+}
+.dropzone.dragging { border-color: var(--accent); background: var(--accent-soft); }
+.data-textarea {
+    display: block; width: 100%; resize: vertical; min-height: 8.5rem;
+    border: none; background: transparent; border-radius: 10px;
+    padding: .6rem .75rem; font-family: var(--mono); font-size: .8rem; line-height: 1.5; color: var(--text);
+}
+.data-textarea::placeholder { color: var(--text-3); }
+.data-textarea:focus { outline: none; }
+.dropzone:focus-within { border-color: var(--accent); box-shadow: var(--focus); }
+.data-textarea-tree { min-height: 4rem; }
+.data-file { margin-top: .4rem; font-size: .8rem; color: var(--text-2); }
+.data-status { margin: .5rem 0 0; font-size: .86rem; line-height: 1.5; }
+.data-ok { color: var(--success); font-weight: 500; }
+.data-needs { color: var(--text-2); }
+.data-err { color: var(--error); font-family: var(--mono); font-size: .82rem; }
+.data-actions { margin-top: .85rem; }
+
 /* ---- selected-model summary ---- */
 .active-list { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: .9rem; }
 .active-item { display: flex; flex-direction: column; gap: .3rem; }
