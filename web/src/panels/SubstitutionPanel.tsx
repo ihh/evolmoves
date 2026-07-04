@@ -13,11 +13,12 @@ import { Collapse } from '../components/Collapse';
 import { Panel, pluginSub } from './ui';
 import { SUBST_FACTOR_SUBGROUPS } from './model-helpers';
 import { type AlphabetKind, type ProposalReadyModel } from '../../../ts/proposal-models';
+import { pluginServesAlphabet } from '../../../ts/plugin-registry';
 import type { PluginDescriptor } from '../registry';
 import type { ModelSelection } from '../useModelSelection';
 
 export function SubstitutionPanel({
-    substFactors, sel, usingModelFile, autoDetect, substModel, setSubstModel, substModelOptions, modelPath,
+    substFactors, sel, usingModelFile, autoDetect, substModel, setSubstModel, substModelOptions, modelPath, alphaKind,
 }: {
     substFactors: PluginDescriptor[];
     sel: ModelSelection;
@@ -40,15 +41,21 @@ export function SubstitutionPanel({
         ? `Model file (-m): ${modelPath.trim().split(/[/\\]/).pop() || 'your model'}`
         : 'Built-in model (auto-detected from your data)';
 
+    // (M9) Hide factors whose model the current data can't be (e.g. the 61-codon GY94 factors on protein
+    // data — selecting one would build a clean manifest that crashes at launch).  ONE generic rule,
+    // `pluginServesAlphabet` — NO per-factor "if codon" test.  Unknown alphabet (a model file or
+    // auto-detect ⇒ effectiveAlpha undefined) shows everything; the builder validates once it resolves.
+    const effectiveAlpha = explicitAlphabet ? alphaKind : undefined;
+    const served = substFactors.filter((d) => pluginServesAlphabet(d, effectiveAlpha));
     // The substitution-factor radio, bucketed by alphabet (mirrors the Trees panel).  Any factor not
     // named in SUBST_FACTOR_SUBGROUPS lands in a trailing "Other" bucket; each bucket keeps the
     // descriptor priority order (substFactors is already priority-sorted).
     const buckets = SUBST_FACTOR_SUBGROUPS.map((sg) => ({
         title: sg.title,
-        items: substFactors.filter((d) => sg.names.includes(d.name)),
+        items: served.filter((d) => sg.names.includes(d.name)),
     }));
     const listed = new Set(SUBST_FACTOR_SUBGROUPS.flatMap((sg) => sg.names));
-    const other = substFactors.filter((d) => !listed.has(d.name));
+    const other = served.filter((d) => !listed.has(d.name));
     if (other.length) buckets.push({ title: 'Other', items: other });
 
     return (

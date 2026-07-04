@@ -14,7 +14,7 @@
  * modules).  No `fs`, no `commander`, no term factories.  Safe in `ts/browser.ts` / the Vite app.
  */
 import { OPTION_SPECS, optionSpecsFor, parseOptions, ParsedOptions } from '../options-spec';
-import { PluginDescriptor, exclusiveGroupsOf, pluginsDeclaredConflict } from '../plugin-registry';
+import { PluginDescriptor, exclusiveGroupsOf, pluginsDeclaredConflict, pluginServesAlphabet } from '../plugin-registry';
 
 /** The run-manifest shape (mirrors `RunManifest` in `cli/evolmoves.ts`; kept here browser-safe). */
 export interface RunManifest {
@@ -142,6 +142,21 @@ export function buildOwnershipMap(plugins: PluginDescriptor[]): Map<string, stri
  */
 export function buildManifestOptions(config: BuilderConfig, plugins: PluginDescriptor[]): ParsedOptions {
     validateSelection(config.activePlugins, plugins);
+
+    // (M9) Reject a factor whose model the resolved alphabet can't be (e.g. a 61-codon GY94 factor on
+    // protein data) — belt-and-suspenders to the panel hiding.  Fires only for an explicit, unambiguous
+    // preset alphabet; a model file / auto-detect leaves the kind unknown, so the kernel validates it at
+    // run time.  ONE generic rule (`pluginServesAlphabet`) — no per-factor codon test.
+    const presetKind = config.modelPath ? undefined
+        : (['dna', 'rna', 'protein', 'codon'] as const).find((k) => k === config.alphabet);
+    if (presetKind) {
+        for (const name of config.activePlugins) {
+            const d = plugins.find((p) => p.name === name);
+            if (d && !pluginServesAlphabet(d, presetKind)) {
+                throw new Error(`manifest-builder: '${d.name}' is defined only for ${(d.alphabetKinds ?? []).join('/')} data; it cannot run on the '${presetKind}' alphabet.`);
+            }
+        }
+    }
 
     const raw: Record<string, string | boolean | undefined> = { ...defaultOptionSeed() };
     const specByKey = new Map(optionSpecsFor('mcmc').map((s) => [s.key, s]));
