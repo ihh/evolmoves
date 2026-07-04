@@ -34,6 +34,10 @@ _Last updated 2026-07-03._
 5. **`-m` model-file semantics UX** — make clear in the UI that "Model JSON" is the fixed *base/proposal*
    (substitution matrix + TKF92 indel + alphabet), promoted to sample its params, and that plugin
    targets (CAT/TKF-DP/MixFrag/…) are chosen separately and override a factor. (See the FAQ note below.)
+6. **Sub-param collapse transition.** When a radio's sub-params disappear (selecting a sibling), the
+   radios shift and the user loses sight of the option they just clicked. Give the sub-param containers a
+   max-height/opacity collapse transition (contraction delay) so the shift is gradual and the eye can
+   follow — i.e. keep the container mounted and toggle a `.collapsed` class rather than instant-unmount.
 
 ## Refactors (grown-monolith cleanups)
 - **Extract components from `App.tsx`** — the Trees / Parameters / Sampler / Files panels + the promote
