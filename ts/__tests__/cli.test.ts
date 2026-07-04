@@ -525,16 +525,16 @@ describe('evolmoves CLI', () => {
         expect(stdout).toContain('# STOCKHOLM');
     }, 90000);
 
-    it('--summed-out-msa is mutually exclusive with the other factor-owning plugins', async () => {
+    it('--summed-out-msa is mutually exclusive with the other indel-factor-owning plugins', async () => {
         const { stderr, status } = runCLI([
             '-i', STK_FILE, '-m', MODEL_FILE,
-            '-n', '4', '-s', '1', '--summed-out-msa', '--gtr',
+            '-n', '4', '-s', '1', '--summed-out-msa', '--mixfrag',
         ], { timeout: 60000 });
         expect(status).not.toBe(0);
-        // central factor-exclusivity (ts/factor-registry.ts): summed-out + gtr both own substitution.
+        // central factor-exclusivity (ts/factor-registry.ts): summed-out + mixfrag both own the indel factor.
         expect(stderr).toContain('--summed-out-msa');
-        expect(stderr).toContain('--gtr');
-        expect(stderr).toContain('substitution-felsenstein');
+        expect(stderr).toContain('--mixfrag');
+        expect(stderr).toContain('indel-pairhmm');
     }, 90000);
 
     it('combined --gtr --gamma 4 --invariable runs (no slot conflicts)', async () => {

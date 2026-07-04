@@ -157,9 +157,9 @@ const PLUGIN_PRIORITY: string[] = [
     'bdsir-tree-prior', 'phydyn-tree-prior', 'bdmm-tree-prior', 'masco-tree-prior',
     // substitution factors
     'gtr', 'c-mixture', 'cat', 'goldman-yang', 'codon-site-omega', 'branch-omega', 'branch-site-omega',
-    'raser', 'raser-persite', 'tkfdp', 'dynfield', 'mixdom', 'mixdom-sampled', 'summed-out',
+    'raser', 'raser-persite', 'tkfdp', 'dynfield', 'mixdom', 'mixdom-sampled',
     // indel factors
-    'mixfrag', 'mixfrag-sampled',
+    'mixfrag', 'mixfrag-sampled', 'summed-out',
     // compositional
     'gamma-rate-mixture', 'invariable-sites', 'indel-rates', 'ucln-clock', 'strict-clock',
     'node-age-calibration', 'monophyly-constraint', 'trait-ctmc', 'exponential-branch-length',
@@ -198,10 +198,10 @@ const PLUGIN_DOCS: Record<string, string> = {
     'dynfield': `The EvolMoves **TKF-DP dynamic latent field** (cap>2): an exact polynomial column-covariation field over the TKF92 process.`,
     'mixdom': `A domain-wise **phylo-HMM**: the alignment is a mixture over evolutionary domains, each its own substitution+indel regime.`,
     'mixdom-sampled': `Domain-wise phylo-HMM (as *MixDom*) with its per-domain parameters **co-sampled** during MCMC.`,
-    'summed-out': `The summed-out-MSA target — a full-sequence model with the alignment carried as a normalised nuisance (the neural-seq2seq seam).`,
     // --- indel factors ---
     'mixfrag': `**MixFrag** — a fragment-mixture (phase-type geometric) indel model generalising TKF92 fragments.`,
     'mixfrag-sampled': `MixFrag with its fragment parameters (extension, fragtype weights) **co-sampled** during MCMC.`,
+    'summed-out': `The summed-out-MSA indel scheme — marginalise indels and sample ancestral sequences, with the alignment carried as a normalised nuisance (the neural-seq2seq seam).`,
     // --- compositional ---
     'gamma-rate-mixture': `**+Γ** among-site rate variation — a K-category discretised gamma. ${cite('Yang (1994)', '7932792')}.`,
     'invariable-sites': `**+I** — an invariable-sites class (a fraction of columns evolve at rate zero).`,
