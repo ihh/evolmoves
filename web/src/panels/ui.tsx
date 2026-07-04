@@ -10,7 +10,7 @@ import type { PluginDescriptor } from '../registry';
 import type { ModelSelection } from '../useModelSelection';
 import { OptionField } from '../components/OptionField';
 import { Collapse } from '../components/Collapse';
-import { OPTION_LABELS, pluginOptionSpecs, requiredOptionKeysOf, type OptValues, type SetOpt } from './model-helpers';
+import { humanizeOptionLabel, pluginOptionSpecs, requiredOptionKeysOf, type OptValues, type SetOpt } from './model-helpers';
 
 export function Panel({ title, children }: { title: string; children: ReactNode }) {
     return (
@@ -53,16 +53,18 @@ export function Markdown({ text }: { text: string }): ReactNode {
     return <>{nodes}</>;
 }
 
-/** The bound sub-option controls for a plugin.  (M8) `requiredKeys` are error-styled when empty. */
-export function PluginOptions({ specs, optValues, setOpt, requiredKeys }: {
-    specs: OptionSpec[]; optValues: OptValues; setOpt: SetOpt; requiredKeys?: Set<string>;
+/** The bound sub-option controls for a plugin.  (M8) `requiredKeys` are error-styled when empty.
+ *  `flagPrefix` (the owning plugin's cliFlag) lets each input show a humanized label (see humanizeOptionLabel)
+ *  instead of the raw `--plugin-suboption` flag. */
+export function PluginOptions({ specs, optValues, setOpt, requiredKeys, flagPrefix }: {
+    specs: OptionSpec[]; optValues: OptValues; setOpt: SetOpt; requiredKeys?: Set<string>; flagPrefix?: string;
 }) {
     const isEmpty = (k: string) => optValues[k] === undefined || optValues[k] === '';
     return (
         <div className="sub-options">
             {specs.map((s) => (
                 <OptionField
-                    key={s.key} spec={s} value={optValues[s.key]} onChange={setOpt} label={OPTION_LABELS[s.key]}
+                    key={s.key} spec={s} value={optValues[s.key]} onChange={setOpt} label={humanizeOptionLabel(s, flagPrefix)}
                     error={!!requiredKeys?.has(s.key) && isEmpty(s.key)}
                 />
             ))}
@@ -74,7 +76,7 @@ export function PluginOptions({ specs, optValues, setOpt, requiredKeys }: {
  *  the plugin has no config sub-options (so a `Collapse` wraps an empty block harmlessly). */
 export function pluginSub(d: PluginDescriptor, optValues: OptValues, setOpt: SetOpt): ReactNode {
     const specs = pluginOptionSpecs(d);
-    return specs.length ? <PluginOptions specs={specs} optValues={optValues} setOpt={setOpt} requiredKeys={requiredOptionKeysOf(d)} /> : null;
+    return specs.length ? <PluginOptions specs={specs} optValues={optValues} setOpt={setOpt} requiredKeys={requiredOptionKeysOf(d)} flagPrefix={d.cliFlag} /> : null;
 }
 
 /** (M3) The cross-group wayfinding / active-state notes for a panel: for each plugin declaring a
@@ -134,7 +136,7 @@ export function CheckboxPlugin({ descriptor, checked, onToggle, optValues, setOp
             </label>
             {specs.length > 0 && (
                 <Collapse open={checked}>
-                    <PluginOptions specs={specs} optValues={optValues} setOpt={setOpt} requiredKeys={requiredOptionKeysOf(descriptor)} />
+                    <PluginOptions specs={specs} optValues={optValues} setOpt={setOpt} requiredKeys={requiredOptionKeysOf(descriptor)} flagPrefix={descriptor.cliFlag} />
                 </Collapse>
             )}
         </div>
