@@ -27,11 +27,12 @@ TSX=${TSX:-node_modules/.bin/tsx}
 rm -rf "$STATUSDIR"; mkdir -p "$STATUSDIR"
 : > "$OUT"; MANIFEST="$STATUSDIR/manifest.txt"; : > "$MANIFEST"; : > "$STATUSDIR/progress.log"
 
+FAMCSV=$(echo "$FAMILIES" | tr -s ' ' ',')   # comma-separated ⇒ ONE arg, survives the xargs→bash-c nesting (no quoting)
 declare -A CMD_OF
 for ho in $FAMILIES; do
   id="ho_${ho}"
   echo "$id" >> "$MANIFEST"
-  CMD_OF[$id]="EVOLMOVES_DISABLE_WGSL=1 timeout --kill-after=30s ${CELL_TIMEOUT}s $TSX ts/experiments/nn-pfam-transfer.ts --held-out $ho --families \"$FAMILIES\" --target-identity $TARGET --subsample $K --rounds $ROUNDS --train-iters $TRAINITERS --ab-iters $ABITERS --test-subsamples $TESTSUB --reward-weights 1,0,0 --lr 0.02 --seed 1000 --cell-id $id --out-json $OUT"
+  CMD_OF[$id]="EVOLMOVES_DISABLE_WGSL=1 timeout --kill-after=30s ${CELL_TIMEOUT}s $TSX ts/experiments/nn-pfam-transfer.ts --held-out $ho --families $FAMCSV --target-identity $TARGET --subsample $K --rounds $ROUNDS --train-iters $TRAINITERS --ab-iters $ABITERS --test-subsamples $TESTSUB --reward-weights 1,0,0 --lr 0.02 --seed 1000 --cell-id $id --out-json $OUT"
 done
 nfold=$(wc -l < "$MANIFEST")
 echo "[transfer] $nfold folds (held-out families), K=$K target $TARGET, rounds $ROUNDS, ab-iters $ABITERS, test-sub $TESTSUB, CONC=$CONC → $OUT"

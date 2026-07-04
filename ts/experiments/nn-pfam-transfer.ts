@@ -131,7 +131,8 @@ if (isEntryModule(import.meta.url)) {
     runTransferFold({
         pfamDir: flag('pfam-dir', `${os.homedir()}/bio-datasets/data/pfam-seed`),
         heldOut: flag('held-out', ''),
-        families: flag('families', 'PF00013 PF00046 PF00014 PF00076 PF00018 PF13499').split(/\s+/).filter(Boolean),
+        // accept comma- OR whitespace-separated (comma is quoting-proof through the driver's xargs→bash-c nesting).
+        families: flag('families', 'PF00013,PF00046,PF00014,PF00076,PF00018,PF13499').split(/[\s,]+/).filter(Boolean),
         targetId: Number(flag('target-identity', '0.30')), K: Number(flag('subsample', '12')),
         rounds: Number(flag('rounds', '30')), trainIters: Number(flag('train-iters', '100')),
         epochsPerRound: Number(flag('epochs-per-round', '1')), abIters: Number(flag('ab-iters', '2000')),
