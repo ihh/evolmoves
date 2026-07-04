@@ -73,6 +73,11 @@ export interface AnalysisHooks {
     fail?: () => never;
     /** Live per-thinned-sample trace sink (single-chain trace file). */
     onThinnedSample?: MCMCConfig['onThinnedSample'];
+    /** Per-iteration state sink (fired every iteration with the current history +
+     *  `ChainState.extra`).  A browser dashboard caches the latest `extra` here to
+     *  read sampled-term scalars in `onThinnedSample`.  The CLI passes none, so it
+     *  stays `undefined` and the Node result path is byte-identical. */
+    onSampleState?: MCMCConfig['onSampleState'];
     /** nn attachment-trajectory proposal sink (`--nn-log-trajectories`). */
     onProposal?: MCMCConfig['onProposal'];
     /** Whether to capture the reattach attachment-selection trajectory. */
@@ -1145,6 +1150,9 @@ export async function buildAnalysisConfig(
             // replica path batch-writes the cold chain's trace at the end (a
             // per-rung onThinnedSample would mix the ladder).
             onThinnedSample: hooks?.onThinnedSample,
+            // Per-iteration state sink (browser dashboard caches latest extra).
+            // CLI passes none => undefined => Node result path byte-identical.
+            onSampleState: hooks?.onSampleState,
             // Hands-free: ESS-targeted auto-stop + live mixing diagnostics.
             targetESS: targetESS,
             essMetric: autoMode ? essMetric : undefined,

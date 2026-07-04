@@ -32,6 +32,8 @@ import { MCMCPanel } from './panels/MCMCPanel';
 import { SelectedModelPanel } from './panels/SelectedModelPanel';
 import { ParametersPanel } from './panels/ParametersPanel';
 import { ManifestPanel } from './panels/ManifestPanel';
+import { DashboardPanel } from './panels/DashboardPanel';
+import { useSampler } from './useSampler';
 
 export function App() {
     const [registry, setRegistry] = useState<RegistryFile | null>(null);
@@ -64,6 +66,11 @@ export function App() {
     // parse (pasted/uploaded → History + prepared .stk), and the prepared model/dates file content.
     const sources = useInputSources({ alphabetSpec, datesPath, setDatesPath });
     const { inputPath, modelPath, outputPath } = sources;
+
+    // In-browser MCMC sampler (Phase-2): owns a Web Worker that runs one single chain and streams
+    // live trace/MSA back for the DashboardPanel.  Runs only against inline data (browser has no
+    // filesystem), so it needs a prepared alignment AND no run-machine model-file path.
+    const sampler = useSampler();
 
     const usingModelFile = modelPath.trim().length > 0;
     // A model JSON pasted / uploaded in the browser (no run-machine path) is embedded INLINE in the
@@ -186,6 +193,16 @@ export function App() {
     // (e.g. serial/dated tree priors need 'dates') — read the field generically, no tree-prior name list.
     const datesRequired = activeDescriptors.some((d) => (d.requiresInput ?? []).includes('dates'));
 
+    // Run-in-browser is possible only with INLINE data (no run-machine paths the browser can't read):
+    // a prepared alignment, a valid built manifest, and no model FILE path (an inline model paste is OK).
+    const inputInline = inputPath.trim() === '' && sources.preparedStk != null;
+    const canRun = inputInline && built?.manifest != null && !usingModelFile;
+    const runTitle = canRun
+        ? 'Run this analysis in your browser'
+        : usingModelFile
+            ? 'A model FILE path can only be read by the CLI — paste the model JSON to run in-browser'
+            : 'Enter an alignment in the app (paste/upload) to run in-browser';
+
     return (
         <div className="app">
             <header className="site-header">
@@ -285,6 +302,22 @@ export function App() {
                         inputReady={inputPath.trim() !== '' || sources.preparedStk != null}
                         plugins={registry.plugins}
                     />
+
+                    <div className="run-bar">
+                        {sampler.status === 'running' ? (
+                            <button onClick={sampler.cancel}>Cancel</button>
+                        ) : (
+                            <button
+                                disabled={!canRun}
+                                title={runTitle}
+                                onClick={() => built?.manifest && sampler.start(built.manifest)}
+                            >
+                                Run in browser
+                            </button>
+                        )}
+                    </div>
+
+                    <DashboardPanel s={sampler} />
                 </div>
             </div>
 
