@@ -38,7 +38,7 @@ export function SubstitutionPanel({
     // file or auto-detect there is nothing to pick, so we just name it.
     const explicitAlphabet = !usingModelFile && !autoDetect;
     const baseModelLabel = usingModelFile
-        ? `Model file (-m): ${modelPath.trim().split(/[/\\]/).pop() || 'your model'}`
+        ? `Model file: ${modelPath.trim().split(/[/\\]/).pop() || 'your model'}`
         : 'Built-in model (auto-detected from your data)';
 
     // (M9) Hide factors whose model the current data can't be (e.g. the 61-codon GY94 factors on protein
@@ -62,14 +62,17 @@ export function SubstitutionPanel({
         <Panel title="Substitution model">
             <div className="radio-group">
                 <div className="radio-item subst-base">
-                    <label className="radio" title="The point (per-site) substitution model — the target when no override below is chosen, and the fixed alignment PROPOSAL always. Changing it also updates the proposal in the Sampler.">
+                    <label className="radio" title="The substitution model applied at each site. Choose a factor below to replace it with a mixture, codon-selection, or covariation model.">
                         <input type="radio" name="subst-factor" checked={activeSubstFactor === ''} onChange={() => sel.clearGroup('substitution-factor')} />
-                        <span>{explicitAlphabet ? 'Point substitution model' : baseModelLabel}</span>
+                        <span>{explicitAlphabet ? 'Substitution model' : baseModelLabel}</span>
                     </label>
                     {explicitAlphabet && (
                         <select className="subst-model-select" value={substModel} onChange={(e) => setSubstModel(e.target.value)}>
                             {substModelOptions.map((m) => <option key={m.name} value={m.name}>{m.displayName}</option>)}
                         </select>
+                    )}
+                    {explicitAlphabet && (alphaKind === 'dna' || alphaKind === 'rna') && (
+                        <span className="small muted">Running GTR? Pick a base model here, then enable “Sample GTR substitution parameters” under Parameters.</span>
                     )}
                 </div>
                 {buckets.map((b) => b.items.length > 0 && (
