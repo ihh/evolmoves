@@ -18,7 +18,7 @@
  * recursion on {gap, residue} per (column, node).
  */
 
-import { Tree, Node, Children, GetTreeNodes } from '../tree';
+import { Tree, Node, Children } from '../tree';
 
 export interface FitchResult {
   /** presence[col][node] = true iff `node` carries a residue at MSA column `col`. */
