@@ -44,14 +44,23 @@ export function newtonOnLogTau(args: {
   N: Real[][];
   W: Real[][];
   nIters?: Real;
+  /**
+   * Include the pair-HMM transition (indel) term in the objective.  Default
+   * `true` (the full joint TKF92-τ MLE, byte-identical to the historical
+   * behaviour).  When `false`, Newton fits τ as the substitution-only ML
+   * branch length (`Qsub`, `W`), dropping the indel term (λ,μ,r,`N`).  See
+   * `distancesFromMSA`'s `useIndels` flag for the rationale.
+   */
+  useIndels?: boolean;
 }): NewtonResult {
   const { lambda, mu, r, Qsub, N, W } = args;
   const nIters = args.nIters ?? 5;
+  const useIndels = args.useIndels ?? true;
   let u = Math.log(args.tauInit);
   const steps: Real[] = [];
   for (let it = 0; it < nIters; it++) {
     const tau = Math.exp(u);
-    const { gLog, hLog } = tauObjectiveDerivs({ lambda, mu, r, tau, Qsub, N, W });
+    const { gLog, hLog } = tauObjectiveDerivs({ lambda, mu, r, tau, Qsub, N, W, useIndels });
     const safe = Math.abs(hLog) > HESSIAN_FLOOR ? -hLog : 1;
     let step = gLog / safe;
     if (step > STEP_CLIP) step = STEP_CLIP;
