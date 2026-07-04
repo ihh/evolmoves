@@ -5,6 +5,7 @@
  * coincides with or diverges from the target, and each active plugin's mixing-move toggles.
  */
 import type { ProposalReadyModel } from '../../../ts/proposal-models';
+import { Collapse } from '../components/Collapse';
 import { Panel } from './ui';
 import { proposalControls } from './model-helpers';
 import type { PluginDescriptor } from '../registry';
@@ -27,13 +28,13 @@ export function SamplerPanel({
 }) {
     return (
         <Panel title="Sampler — proposals">
-            {autoDetect && (
+            <Collapse open={autoDetect}>
                 <p className="small muted">
                     The substitution proposal model is chosen automatically for the detected alphabet.
                     To pick it yourself, set an explicit alphabet under Files.
                 </p>
-            )}
-            {showProposalModel && (
+            </Collapse>
+            <Collapse open={showProposalModel}>
                 <label className="ap-field" style={{ marginBottom: '0.6rem' }}>
                     <span className="ap-label">Substitution model (proposals)</span>
                     <select value={substModel} onChange={(e) => setSubstModel(e.target.value)}>
@@ -41,7 +42,7 @@ export function SamplerPanel({
                     </select>
                     <span className="small muted">A fixed built-in model over your <strong>{alphabetSpec}</strong> alphabet, used for proposals (its parameters don't vary).</span>
                 </label>
-            )}
+            </Collapse>
             <p className="small">
                 Alignment moves propose from the <strong>base TKF92</strong> pair-HMM
                 (λ, μ, r from your <code>-m</code> model). This tunes <em>how the chain explores</em>,
@@ -57,7 +58,7 @@ export function SamplerPanel({
                     Your indel target is also TKF92, so the proposal <strong>coincides with the target</strong> — one model in both roles.
                 </p>
             )}
-            {activeDescriptors.some((d) => proposalControls(d).length > 0) && (
+            <Collapse open={activeDescriptors.some((d) => proposalControls(d).length > 0)}>
                 <div className="param-panel" style={{ marginTop: '0.6rem' }}>
                     {activeDescriptors.map((d) => {
                         const ctrls = proposalControls(d);
@@ -75,7 +76,7 @@ export function SamplerPanel({
                         );
                     })}
                 </div>
-            )}
+            </Collapse>
             <p className="small muted">
                 Mixing moves explore the chain without changing the posterior; learned proposal guidance is coming.
             </p>
