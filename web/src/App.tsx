@@ -79,7 +79,14 @@ export function App() {
             setLogo(m);
             if (m) {
                 setCritters(pickRandom(m.pool, 3));
-                setCritterSpins([0, 1, 2].map(() => Math.round(Math.random() * 20 - 10)));
+                // Per-critter load spin (degrees the petal rotates as it settles; a +spin rotates
+                // anticlockwise, −spin clockwise — see the rise-* keyframes).  Left: anticlockwise 10–15°;
+                // right: clockwise 10–15°; centre: a random ±10°.
+                setCritterSpins([
+                    10 + Math.round(Math.random() * 5),      // 0 = left  → anticlockwise
+                    Math.round(Math.random() * 20 - 10),     // 1 = centre → random
+                    -(10 + Math.round(Math.random() * 5)),   // 2 = right → clockwise
+                ]);
             }
         });
     }, []);
