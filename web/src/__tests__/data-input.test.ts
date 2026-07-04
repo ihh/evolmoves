@@ -9,8 +9,13 @@ import {
     resolveAlphabet,
     parseData,
     splitCombinedFastaNewick,
+    alignedInputToMSA,
+    warmInitModelParams,
 } from '../data-input';
-import { historyToStockholm } from '../../../ts/history';
+import { historyToStockholm, isValidHistory } from '../../../ts/history';
+import { degree, GetTreeNodes } from '../../../ts/tree';
+import { distancesFromMSA } from '../../../ts/fsa/distance';
+import { bionj } from '../../../ts/fsa/bionj';
 
 // --- fixtures ---------------------------------------------------------------
 
@@ -20,6 +25,23 @@ const FASTA = [
     '>A', 'ACGT',
     '>B', 'ACGA',
     '>C', 'ACTT',
+].join('\n');
+
+// A 4-taxon aligned FASTA (with a gap column) — enough leaves that BioNJ builds a proper unrooted
+// binary tree (2 internal nodes of degree 3), used for the tree-less BioNJ structural + identity gates.
+const FASTA4 = [
+    '>A', 'ACGT-A',
+    '>B', 'ACGA-A',
+    '>C', 'ACTTGA',
+    '>D', 'ACTTGC',
+].join('\n');
+
+// Genuinely UNALIGNED sequences (unequal row lengths) — the browser can't build a tree without the FSA
+// annealing step, so this must still route to `needs: 'tree'`.
+const UNALIGNED_FASTA = [
+    '>A', 'ACGTACGT',
+    '>B', 'ACGA',
+    '>C', 'ACTTAC',
 ].join('\n');
 
 const PROTEIN_FASTA = [
@@ -40,6 +62,16 @@ const STOCKHOLM_NO_TREE = [
     '# STOCKHOLM 1.0',
     'A ACGT',
     'B ACGA',
+    '//',
+].join('\n');
+
+// A 4-taxon tree-less Stockholm (with a gap column) for the tree-less BioNJ structural + identity gates.
+const STOCKHOLM_NO_TREE_4 = [
+    '# STOCKHOLM 1.0',
+    'A ACGT-A',
+    'B ACGA-A',
+    'C ACTTGA',
+    'D ACTTGC',
     '//',
 ].join('\n');
 
@@ -170,16 +202,26 @@ describe('parseData', () => {
         expect(r.summary).toEqual({ nSeqs: 3, nCols: 4, leafNames: ['A', 'B', 'C'] });
     });
 
-    test('FASTA with no tree → needs "tree" (no error, no history)', () => {
+    test('aligned FASTA with no tree → BioNJ history (no needs, no error)', () => {
         const r = parseData(FASTA, undefined, dna);
+        expect(r.error).toBeUndefined();
+        expect(r.needs).toBeUndefined();
+        expect(r.history).toBeDefined();
+        expect(r.summary).toEqual({ nSeqs: 3, nCols: 4, leafNames: ['A', 'B', 'C'] });
+    });
+
+    test('aligned FASTA with a non-Newick companion → still builds a BioNJ history (junk companion ignored)', () => {
+        const r = parseData(FASTA, 'not a tree', dna);
+        expect(r.error).toBeUndefined();
+        expect(r.needs).toBeUndefined();
+        expect(r.history).toBeDefined();
+    });
+
+    test('UNALIGNED FASTA (unequal row lengths) → needs "tree" (needs the FSA annealing step)', () => {
+        const r = parseData(UNALIGNED_FASTA, undefined, dna);
         expect(r.needs).toBe('tree');
         expect(r.history).toBeUndefined();
         expect(r.error).toBeUndefined();
-    });
-
-    test('FASTA with a non-Newick companion → still needs "tree"', () => {
-        const r = parseData(FASTA, 'not a tree', dna);
-        expect(r.needs).toBe('tree');
     });
 
     test('a bare Newick tree → needs "alignment"', () => {
@@ -194,10 +236,12 @@ describe('parseData', () => {
         expect(r.history).toBeUndefined();
     });
 
-    test('Stockholm without a #=GF NH tree → error surfaced, not thrown', () => {
+    test('Stockholm without a #=GF NH tree → BioNJ history (tree is optional, built by warm-init)', () => {
         const r = parseData(STOCKHOLM_NO_TREE, undefined, dna);
-        expect(r.error).toMatch(/NH/);
-        expect(r.history).toBeUndefined();
+        expect(r.error).toBeUndefined();
+        expect(r.needs).toBeUndefined();
+        expect(r.history).toBeDefined();
+        expect(r.summary).toEqual({ nSeqs: 2, nCols: 4, leafNames: ['A', 'B'] });
     });
 
     test('a round-tripped, self-detected DNA alignment parses back consistently', () => {
@@ -217,5 +261,88 @@ describe('parseData', () => {
         const back = parseData(stk, undefined, dna);
         expect(back.summary).toEqual(parsed.summary);
         expect(back.summary?.nCols).toBe(4);
+    });
+});
+
+// --- BioNJ starting tree for tree-less aligned input ------------------------
+
+describe('BioNJ starting tree (tree-less aligned input)', () => {
+    const dna = ['A', 'C', 'G', 'T'];
+
+    /** Leaf (degree-1) and internal (degree≥2) node partition of a History's tree. */
+    const partition = (history: import('../../../ts/history').History) => {
+        const nodes = [...GetTreeNodes(history.tree)];
+        return {
+            leaves: nodes.filter((n) => degree(n, history.tree) === 1),
+            internal: nodes.filter((n) => degree(n, history.tree) >= 2),
+        };
+    };
+
+    test('tree-less aligned FASTA → a valid History with a proper BioNJ tree (4 leaves, 2 internal, finite +ve lengths)', () => {
+        const r = parseData(FASTA4, undefined, dna);
+        expect(r.error).toBeUndefined();
+        expect(r.needs).toBeUndefined();
+        expect(r.history).toBeDefined();
+        const h = r.history!;
+        expect(isValidHistory(h)).toBe(true);
+        const { leaves, internal } = partition(h);
+        expect(leaves).toHaveLength(4);                 // n leaves
+        expect(internal).toHaveLength(2);               // unrooted binary on 4 leaves ⇒ n−2 internal nodes
+        for (const n of internal) expect(degree(n, h.tree)).toBe(3);   // binary (every internal node degree 3)
+        expect(h.tree.size).toBe(5);                    // 2n−3 edges
+        for (const bl of h.branchLength.values()) {
+            expect(Number.isFinite(bl)).toBe(true);
+            expect(bl).toBeGreaterThan(0);
+        }
+        expect(r.summary).toEqual({ nSeqs: 4, nCols: 6, leafNames: ['A', 'B', 'C', 'D'] });
+    });
+
+    test('tree-less Stockholm → a valid History with a proper BioNJ tree', () => {
+        const r = parseData(STOCKHOLM_NO_TREE_4, undefined, dna);
+        expect(r.error).toBeUndefined();
+        expect(r.needs).toBeUndefined();
+        expect(r.history).toBeDefined();
+        const h = r.history!;
+        expect(isValidHistory(h)).toBe(true);
+        const { leaves, internal } = partition(h);
+        expect(leaves).toHaveLength(4);
+        expect(internal).toHaveLength(2);
+        for (const bl of h.branchLength.values()) expect(bl).toBeGreaterThan(0);
+        expect(r.summary).toEqual({ nSeqs: 4, nCols: 6, leafNames: ['A', 'B', 'C', 'D'] });
+    });
+
+    // STRONGEST gate: the browser path must NOT diverge from the warm-init BioNJ code — the distance
+    // matrix + BioNJ tree it produces must be IDENTICAL to calling distancesFromMSA + bionj directly with
+    // the same inputs (the whole point of "reuse the same code + settings").
+    test.each([
+        ['FASTA', FASTA4, 'fasta' as const],
+        ['Stockholm', STOCKHOLM_NO_TREE_4, 'stockholm' as const],
+    ])('tree-less %s: History tree is IDENTICAL to a direct distancesFromMSA + bionj call', (_label, text, format) => {
+        // Reproduce the exact inputs the browser path builds…
+        const enc = alignedInputToMSA(text, format, dna)!;
+        expect(enc).toBeDefined();
+        const params = warmInitModelParams(dna);
+        // …call the warm-init functions directly (no divergence from the browser wrapper allowed).
+        const dist = distancesFromMSA({ ...enc, ...params });
+        const built = bionj({ distances: dist.d, taxonNames: enc.names });
+
+        // Distance matrix is a well-formed symmetric matrix (the input to bionj is deterministic).
+        expect(dist.d).toHaveLength(4);
+        for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) expect(dist.d[i][j]).toBeCloseTo(dist.d[j][i], 12);
+
+        const h = parseData(text, undefined, dna).history!;
+        // Topology is bit-identical (the BioNJ branch-key set), independent of the length floor.
+        expect(new Set(h.tree)).toEqual(new Set(built.tree));
+        // Branch lengths are the SAME bionj output, only floored to the warm-init minimum (1e-3).
+        const MIN = 1e-3;
+        for (const bk of built.tree) {
+            const direct = Number(built.branchLengths.get(bk));
+            const inHistory = Number(h.branchLength.get(bk));
+            expect(inHistory).toBeCloseTo(Math.max(direct, MIN), 12);
+        }
+        // Leaf names carry through identically.
+        for (let i = 0; i < enc.names.length; i++) {
+            expect(built.nodeNames.nodeToName.get(i)).toBe(enc.names[i]);
+        }
     });
 });
