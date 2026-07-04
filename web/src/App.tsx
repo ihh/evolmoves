@@ -251,7 +251,7 @@ export function App() {
                         substModel={substModel}
                     />
 
-                    <ManifestPanel built={built} inputPath={inputPath} />
+                    <ManifestPanel built={built} inputPath={inputPath} plugins={registry.plugins} />
                 </div>
             </div>
 

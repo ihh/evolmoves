@@ -100,27 +100,53 @@ export function GroupNotes({ group, sel }: { group: string; sel: ModelSelection 
     return <>{notes.map((n) => <p className="muted small" key={n.name}><Markdown text={n.text} /></p>)}</>;
 }
 
-export function RadioGroup({ name, options, value, noneLabel, onChange, renderSub }: {
+export function RadioGroup({ name, options, value, noneLabel, onChange, renderSub, ownedBy }: {
     name: string; options: PluginDescriptor[]; value: string; noneLabel: string; onChange: (v: string) => void;
     /** Rendered inline right after each option (its parameters).  Always MOUNTED and wrapped in a
      *  `Collapse` so switching siblings contracts the old sub-params smoothly instead of jumping. */
     renderSub?: (d: PluginDescriptor) => ReactNode;
+    /** (M13) When this group's factor is owned by a plugin chosen in ANOTHER panel (e.g. MixDom owns the
+     *  indel factor from Substitution), its display name — the radios are replaced by ONE read-only row so
+     *  the panel doesn't read as broken (all-unchecked). */
+    ownedBy?: string;
 }) {
+    if (ownedBy) {
+        return (
+            <div className="radio-group">
+                <label className="radio radio-owned" title={`Provided by ${ownedBy}, chosen under Substitution`}>
+                    <input type="radio" checked readOnly disabled />
+                    <span>Provided by <strong>{ownedBy}</strong> (chosen under Substitution)</span>
+                </label>
+            </div>
+        );
+    }
+    // (M11) Experimental options (developer / reference seams) live under ONE collapsed "Advanced"
+    // disclosure with a standing caution — driven by the declarative `experimental` flag, no per-plugin case.
+    const renderItem = (d: PluginDescriptor) => (
+        <div className="radio-item" key={d.name}>
+            <label className="radio" title={d.description}>
+                <input type="radio" name={name} checked={value === d.name} onChange={() => onChange(d.name)} />
+                <span>{d.displayName}</span>
+            </label>
+            {renderSub && <Collapse open={value === d.name}>{renderSub(d)}</Collapse>}
+        </div>
+    );
+    const normal = options.filter((d) => !d.experimental);
+    const experimental = options.filter((d) => d.experimental);
     return (
         <div className="radio-group">
             <label className="radio" title={noneLabel}>
                 <input type="radio" name={name} checked={value === ''} onChange={() => onChange('')} />
                 <span>{noneLabel}</span>
             </label>
-            {options.map((d) => (
-                <div className="radio-item" key={d.name}>
-                    <label className="radio" title={d.description}>
-                        <input type="radio" name={name} checked={value === d.name} onChange={() => onChange(d.name)} />
-                        <span>{d.displayName}</span>
-                    </label>
-                    {renderSub && <Collapse open={value === d.name}>{renderSub(d)}</Collapse>}
-                </div>
-            ))}
+            {normal.map(renderItem)}
+            {experimental.length > 0 && (
+                <details className="radio-advanced" open={experimental.some((d) => value === d.name)}>
+                    <summary>Advanced / experimental</summary>
+                    <p className="small muted">Developer / reference schemes — not general-purpose analyses.</p>
+                    {experimental.map(renderItem)}
+                </details>
+            )}
         </div>
     );
 }

@@ -1,17 +1,36 @@
 /**
  * ManifestPanel — the live `manifest.json` preview + download.  Shows the build error when the config
- * is incomplete (e.g. a value-flag plugin missing its value); otherwise renders the pretty-printed
- * manifest and a download button (the file runs unchanged via `evolmoves launch manifest.json`).
+ * is incomplete; otherwise renders the pretty-printed manifest and a download button (the file runs
+ * unchanged via `evolmoves launch manifest.json`).
  */
 import type { RunManifest } from '../../../ts/evolbrew/manifest-builder';
+import type { PluginDescriptor } from '../registry';
 import { Panel } from './ui';
+import { SPEC_BY_KEY, humanizeOptionLabel } from './model-helpers';
 
-export function ManifestPanel({ built, inputPath }: {
+/**
+ * (M12) Turn a raw builder throw into user-facing text — ONE generic pass, no per-error strings: drop the
+ * internal `manifest-builder:` prefix, replace every internal plugin id with its display name, and replace
+ * `option 'key'` with the humanized field label.  Works for any builder error (M8 required-option, M9
+ * alphabet, M10 required-input, M2 conflict).
+ */
+function humanizeManifestError(raw: string, plugins: PluginDescriptor[]): string {
+    let msg = raw.replace(/^manifest-builder:\s*/, '');
+    for (const p of plugins) msg = msg.split(`'${p.name}'`).join(`“${p.displayName}”`);
+    msg = msg.replace(/option '([^']+)'/g, (_, key) => {
+        const spec = SPEC_BY_KEY.get(key);
+        return `field “${spec ? humanizeOptionLabel(spec) : key}”`;
+    });
+    return msg;
+}
+
+export function ManifestPanel({ built, inputPath, plugins }: {
     built: { manifest: RunManifest | null; err: string | null } | null;
     inputPath: string;
+    plugins: PluginDescriptor[];
 }) {
     const download = () => {
-        if (!built?.manifest) return;
+        if (!built?.manifest || !inputPath) return;
         const blob = new Blob([JSON.stringify(built.manifest, null, 2) + '\n'], { type: 'application/json' });
         const url = URL.createObjectURL(blob);
         const a = document.createElement('a');
@@ -24,15 +43,16 @@ export function ManifestPanel({ built, inputPath }: {
     return (
         <Panel title="manifest.json">
             {built?.err ? (
-                <div className="build-error">⚠ {built.err}</div>
+                <div className="build-error">⚠ {humanizeManifestError(built.err, plugins)}</div>
             ) : (
                 <>
                     <div className="actions">
-                        <button onClick={download}>Download manifest.json</button>
+                        <button onClick={download} disabled={!inputPath}>Download manifest.json</button>
                         <span className="run-hint">then <code>evolmoves launch manifest.json</code></span>
                     </div>
                     {!inputPath && (
-                        <p className="muted small">The input path shown is a placeholder — set the input alignment before running.</p>
+                        <p className="muted small">Set the input alignment above before downloading — the manifest currently
+                            carries a placeholder input path and would fail at launch.</p>
                     )}
                     <pre className="manifest">{JSON.stringify(built?.manifest, null, 2)}</pre>
                 </>

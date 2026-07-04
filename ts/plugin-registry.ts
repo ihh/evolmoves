@@ -61,6 +61,8 @@ export type OutputType =
 
 /** One row of the type↔format↔renderer table — the closed mapping each {@link OutputType} obeys. */
 export interface OutputTypeRow {
+    /** (M14) A human-friendly name for the UI — the raw enum token is jargon to a biologist. */
+    label: string;
     format: string;      // the canonical file format the core emits
     renderer: string;    // the default EvolBrew renderer for it
     description: string;  // what the artifact means
@@ -72,15 +74,15 @@ export interface OutputTypeRow {
  * plugin's `outputs` are keys into this table; a handful of renderers cover the whole roadmap.
  */
 export const OUTPUT_TYPE_TABLE: Record<OutputType, OutputTypeRow> = {
-    'timed-tree':       { format: 'Newick/Nexus + node dates', renderer: 'tree-viewer',      description: 'The sampled time-tree (topology + node ages).' },
-    'alignment':        { format: 'Stockholm/FASTA',           renderer: 'msa-viewer',       description: 'The sampled multiple sequence alignment.' },
-    'site-label':       { format: 'per-column TSV (discrete)', renderer: 'alignment-track',  description: 'A discrete label per alignment column (mixture class, site annotation).' },
-    'site-quantity':    { format: 'per-column TSV (real)',     renderer: 'alignment-track',  description: 'A quantitative value per alignment column (per-site ω, rate, selection posterior).' },
-    'node-label':       { format: 'Nexus [&key=…] (discrete)', renderer: 'annotated-tree',   description: 'A discrete label per node/branch (ancestral state, deme, shift-branch).' },
-    'node-quantity':    { format: 'Nexus [&key=…] (real)',     renderer: 'annotated-tree',   description: 'A quantitative value per node/branch (per-branch rate/ω, LBI).' },
-    'trajectory':       { format: '(time, value, hpd) TSV',    renderer: 'skyline-plot',     description: 'A quantity through time (R_e(t), N_e(t), prevalence I(t)).' },
-    'coupling-matrix':  { format: 'pairwise matrix TSV',       renderer: 'heatmap',          description: 'A per-pair coupling (site×site / class×class).' },
-    'scalar-posterior': { format: 'trace TSV',                 renderer: 'histogram+trace',  description: 'A global sampled scalar/vector (histogram + trace).' },
+    'timed-tree':       { label: 'Dated tree',              format: 'Newick/Nexus + node dates', renderer: 'tree-viewer',      description: 'The sampled time-tree (topology + node ages).' },
+    'alignment':        { label: 'Alignment',              format: 'Stockholm/FASTA',           renderer: 'msa-viewer',       description: 'The sampled multiple sequence alignment.' },
+    'site-label':       { label: 'Per-site label',         format: 'per-column TSV (discrete)', renderer: 'alignment-track',  description: 'A discrete label per alignment column (mixture class, site annotation).' },
+    'site-quantity':    { label: 'Per-site value',         format: 'per-column TSV (real)',     renderer: 'alignment-track',  description: 'A quantitative value per alignment column (per-site ω, rate, selection posterior).' },
+    'node-label':       { label: 'Per-branch label',       format: 'Nexus [&key=…] (discrete)', renderer: 'annotated-tree',   description: 'A discrete label per node/branch (ancestral state, deme, shift-branch).' },
+    'node-quantity':    { label: 'Per-node value',         format: 'Nexus [&key=…] (real)',     renderer: 'annotated-tree',   description: 'A quantitative value per node/branch (per-branch rate/ω, LBI).' },
+    'trajectory':       { label: 'Time trajectory',        format: '(time, value, hpd) TSV',    renderer: 'skyline-plot',     description: 'A quantity through time (R_e(t), N_e(t), prevalence I(t)).' },
+    'coupling-matrix':  { label: 'Column-coupling matrix', format: 'pairwise matrix TSV',       renderer: 'heatmap',          description: 'A per-pair coupling (site×site / class×class).' },
+    'scalar-posterior': { label: 'Posterior estimate',     format: 'trace TSV',                 renderer: 'histogram+trace',  description: 'A global sampled scalar/vector (histogram + trace).' },
 };
 
 /**
