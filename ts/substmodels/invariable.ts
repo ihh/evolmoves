@@ -21,7 +21,7 @@
  * terms own disjoint slots and `tkf92ParamsFromState` composes them
  * into the standard `+I+Γ` mixture.
  */
-import { Integer, Real } from '../mathutil';
+import { Real } from '../mathutil';
 import { LogTargetTerm, ChainState, StateSlot } from '../priors';
 import { logGamma } from './gamma';
 

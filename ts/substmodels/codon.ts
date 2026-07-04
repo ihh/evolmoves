@@ -43,7 +43,7 @@ import { Alphabet, tokenizePrefixCode, validatePrefixCode } from '../sequence';
  * @param gapChar The gap character (default `'-'`).
  * @throws Error if a non-placeholder segment's length is not a multiple of 3.
  */
-export function tokenizeCodonRow(row: string, gapChar: string = '-'): string[] {
+export function tokenizeCodonRow(row: string, _gapChar: string = '-'): string[] {
   const tokens: string[] = [];
   let i = 0;
   while (i < row.length) {

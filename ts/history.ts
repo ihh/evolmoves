@@ -1,7 +1,7 @@
 import { Integer } from "./mathutil";
 import { SeqLen, Alphabet, NodeSeqMap, SeqLenMap, SeqPos } from "./sequence";
 import { PairwiseAlignment, PairwiseAlignmentMap } from "./pairalign";
-import { Anc, Desc, parseNewick, Tree, Node, Parent, Children, degree, BranchKey, GetTreeNodes, postorderTraversal, parseBranch, Descendants, BranchLength, BranchLengthMap, makeBranchKey, treeToNewick  } from "./tree";
+import { Anc, Desc, parseNewick, Tree, Node, Parent, Children, degree, GetTreeNodes, postorderTraversal, parseBranch, Descendants, BranchLength, BranchLengthMap, makeBranchKey, treeToNewick  } from "./tree";
 import { PairHMM } from "./hmm";
 import { MSA, MSALengths, parseMSA, NodeNameMap, GetPair, AlignedPos, MSAColumn, ColumnResidues, isValidNodeNameMap } from "./msa";
 import { FullEnvelope, AlignmentEnvelope, LocalAlignmentEnvelope, AlignmentBandedEnvelope } from "./envelope";
@@ -265,7 +265,7 @@ export function isValidHistory(history: History, opts: { requireBinaryTree?: boo
  * @returns A multiple sequence alignment representing the history
  */
 export function BuildMSA(history: History): MSA {
-  const { tree, seqLen, pairwise } = history;
+  const { tree, seqLen } = history;
 
   if (tree.size === 0)
     return []; // Empty tree, return empty MSA
@@ -543,7 +543,7 @@ export function historyToStockholm (
   alphabet: Alphabet,
   gapChar: string = '-',
   wildChar: string = '*',
-  extraGF: ReadonlyArray<readonly [string, string]> = []
+  _extraGF: ReadonlyArray<readonly [string, string]> = []
 ): string {
   // Convert the history to a Stockholm format string
   const lines: string[] = [];
@@ -881,7 +881,7 @@ export function MakeSubtree(nodeset: Set<Node>, history: History): History {
 
   const nodeName = {
     nameToNode: new Map(
-      Array.from(history.nodeName.nameToNode).filter(([name, node]) => nodeset.has(node))
+      Array.from(history.nodeName.nameToNode).filter(([, node]) => nodeset.has(node))
     ),
     nodeToName: new Map(
       Array.from(history.nodeName.nodeToName).filter(([node]) => nodeset.has(node))
