@@ -70,7 +70,11 @@ export function NotFound({ homeLabel = '← Back to the brew', homeHref = BASE }
                 // class so CSS can drive the load move + colour pulse (like the main logo, per index).
                 const dx = [46, 0, -46];
                 critters = marks.map((mk, i) => {
-                    const spin = Math.round(Math.random() * 20 - 10); // ±10° of angular momentum over the fall
+                    // Directional load spin, matching the header logo: left (0) anticlockwise 10–15°,
+                    // right (2) clockwise 10–15°, centre (1) a random ±10°.
+                    const spin = i === 0 ? 10 + Math.round(Math.random() * 5)
+                        : i === 2 ? -(10 + Math.round(Math.random() * 5))
+                        : Math.round(Math.random() * 20 - 10);
                     return {
                         svg: `<g class="nf-critter nf-critter-${i}" style="--spin: ${spin}deg">${mk}</g>`,
                         color: brightHue(),
