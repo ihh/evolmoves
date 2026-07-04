@@ -118,11 +118,44 @@ const RADIO_PANEL_LABEL: Record<string, string> = {
 const COMPOSITIONAL_ORDER: { category: string; title: string }[] = [
     { category: 'site-rate', title: 'Site-rate variation' },
     { category: 'phylogeography', title: 'Phylogeography' },
-    { category: 'indel', title: 'Indel rates' },
     { category: 'constraint', title: 'Constraints & calibrations' },
     // NOTE: the 'clock' and 'tree-prior' compositional categories are NOT listed here — they fold
     // into the bespoke Trees panel (molecular clock + exponential branch-length prior), which owns
-    // the ucln-clock / strict-clock / exponential-branch-length plugins directly.
+    // the ucln-clock / strict-clock / exponential-branch-length plugins directly.  The 'indel'
+    // category is likewise absent: the base-TKF92 indel is co-sampled via the "TKF92 (base indel)"
+    // group in "Parameters — what to sample" (mirroring the substitution "(base)" group), NOT a
+    // separate compositional panel.  Its sole member — the 'indel-rates' descriptor (--sample-indel)
+    // — still drives the SAME sampleIndel/weightIndel* options via the CLI/manifest path.
+];
+
+/** The substitution-factor plugins, grouped under alphabet sub-headers in the "Substitution model"
+ *  radio (mirrors `TREE_PRIOR_SUBGROUPS`).  A hardcoded UI grouping (NOT a descriptor field): each
+ *  bucket lists `groups.substFactors` names; any factor not listed falls into a trailing "Other"
+ *  bucket (future-proofing).  Members render in the descriptor's priority order, not this list's. */
+const SUBST_FACTOR_SUBGROUPS: { title: string; names: string[] }[] = [
+    // 61-codon models (dN/dS selection) — require a codon model (e.g. -m ecm-rest.json).
+    { title: 'Codon models', names: ['codon-site-omega', 'branch-omega', 'branch-site-omega'] },
+    // Nucleotide / protein / general-alphabet models.
+    { title: 'Any alphabet (nucleotide / protein / general)', names: ['cat', 'c-mixture', 'mixdom', 'raser', 'raser-persite', 'tkfdp', 'dynfield', 'summed-out'] },
+];
+
+/** Human-readable label overrides for value-flag plugin inputs whose raw CLI flag is opaque (keyed
+ *  by OptionSpec key).  Passed to `OptionField`; absent keys fall through to its derived flag-label. */
+const OPTION_LABELS: Record<string, string> = {
+    branchOmega: 'Foreground taxa (comma-separated)',
+    branchSiteOmega: 'Foreground taxa (comma-separated)',
+    traitCtmc: 'Number of discrete trait states (or a states file)',
+    // MixFrag's `[file]` is OPTIONAL (no argument ⇒ the bundled trained mixture).
+    mixfrag: 'Custom fragment-mixture JSON (optional)',
+    sampleMixfrag: 'Custom fragment-mixture JSON (optional)',
+};
+
+/** The three sampled coordinates of the base TKF92 indel model (driven as raw `--weight-indel-*`
+ *  options, NOT via the 'indel-rates' plugin selection).  Titles come from each spec's `help`. */
+const INDEL_BASE_TOGGLES: { key: string; label: string }[] = [
+    { key: 'weightIndelKappa', label: 'indel ratio κ = λ/μ' },
+    { key: 'weightIndelRate', label: 'overall indel rate' },
+    { key: 'weightIndelR', label: 'fragment length r' },
 ];
 
 /** The dated tree priors, grouped under sub-headers in the bespoke Trees panel.  A hardcoded UI
@@ -294,6 +327,20 @@ export function App() {
     // uses the chosen model's promote metadata; under Auto-detect (dna/rna/protein ⇒ all promote to GTR)
     // a generic GTR promote; under a -m model file a generic GTR promote; a non-promotable base warns.
     const activeSubstFactor = selectedInGroup('substitution-factor');
+    // The substitution-factor radio, bucketed by alphabet (mirrors the Trees panel).  Any factor not
+    // named in SUBST_FACTOR_SUBGROUPS lands in a trailing "Other" bucket; each bucket keeps the
+    // descriptor priority order (groups.substFactors is already priority-sorted).
+    const substFactorBuckets = SUBST_FACTOR_SUBGROUPS.map((sg) => ({
+        title: sg.title,
+        items: groups.substFactors.filter((d) => sg.names.includes(d.name)),
+    }));
+    const listedSubstFactors = new Set(SUBST_FACTOR_SUBGROUPS.flatMap((sg) => sg.names));
+    const otherSubstFactors = groups.substFactors.filter((d) => !listedSubstFactors.has(d.name));
+    if (otherSubstFactors.length) substFactorBuckets.push({ title: 'Other', items: otherSubstFactors });
+    // The base TKF92 indel "(base)" group in Parameters — shown only when no indel-factor plugin
+    // (MixFrag) owns the indel likelihood (mirrors the substitution "(base)" promote group).
+    const indelBaseShown = selectedInGroup('indel-factor') === '';
+
     const substPromote: { target: string; label: string } | 'none' | null = (() => {
         if (activeSubstFactor !== '' && !PROMOTE_TARGETS.includes(activeSubstFactor)) return null;  // a distinct target is chosen
         if (usingModelFile) return { target: 'gtr', label: "Sample the substitution model's parameters (promote to GTR)" };
@@ -414,14 +461,29 @@ export function App() {
                     />
 
                     <Panel title="Substitution model">
-                        <RadioGroup
-                            name="subst-factor"
-                            options={groups.substFactors}
-                            value={selectedInGroup('substitution-factor')}
-                            noneLabel="Empirical model (from -m)"
-                            onChange={(n) => n ? selectPlugin(n, true) : clearGroup('substitution-factor')}
-                            renderSub={renderPluginSub}
-                        />
+                        {/* Bespoke bucketed radio (like the Trees panel): the factor plugins are
+                            grouped under alphabet sub-headers, preserving the none-option + each
+                            selected item's inline parameter sub-form. */}
+                        <div className="radio-group">
+                            <label className="radio" title="Empirical model (from -m)">
+                                <input type="radio" name="subst-factor" checked={activeSubstFactor === ''} onChange={() => clearGroup('substitution-factor')} />
+                                <span>Empirical model (from -m)</span>
+                            </label>
+                            {substFactorBuckets.map((b) => b.items.length > 0 && (
+                                <div className="radio-bucket" key={b.title}>
+                                    <div className="radio-subheader">{b.title}</div>
+                                    {b.items.map((d) => (
+                                        <div className="radio-item" key={d.name}>
+                                            <label className="radio" title={d.description}>
+                                                <input type="radio" name="subst-factor" checked={activeSubstFactor === d.name} onChange={() => selectPlugin(d.name, true)} />
+                                                <span>{d.displayName}</span>
+                                            </label>
+                                            {activeSubstFactor === d.name && renderPluginSub(d)}
+                                        </div>
+                                    ))}
+                                </div>
+                            ))}
+                        </div>
                     </Panel>
 
                     <Panel title="Indel model">
@@ -569,7 +631,7 @@ export function App() {
                     </Panel>
 
                     <Panel title="Parameters — what to sample">
-                        {(paramGroups.length === 0 && !substPromote) ? (
+                        {(paramGroups.length === 0 && !substPromote && !indelBaseShown) ? (
                             <p className="muted">No model parameters to sample — the chain infers the tree + alignment only.</p>
                         ) : (
                             <div className="param-panel">
@@ -590,6 +652,36 @@ export function App() {
                                                         <span>{c.label}</span>
                                                     </label>
                                                 ))}
+                                            </>
+                                        )}
+                                    </div>
+                                )}
+                                {indelBaseShown && (
+                                    <div className="param-group">
+                                        <div className="pg-name">TKF92 (base indel)</div>
+                                        <label className="param-toggle" title="Co-sample the base TKF92 insertion/deletion parameters (otherwise held fixed).">
+                                            <input
+                                                type="checkbox"
+                                                checked={isSampled('sampleIndel')}
+                                                onChange={(e) => setOpt('sampleIndel', e.target.checked ? true : undefined)}
+                                            />
+                                            <span>Sample the indel parameters</span>
+                                        </label>
+                                        {isSampled('sampleIndel') && (
+                                            <>
+                                                {INDEL_BASE_TOGGLES.map((t) => (
+                                                    <label className="param-toggle promote-sub" key={t.key} title={SPEC_BY_KEY.get(t.key)?.help}>
+                                                        <input
+                                                            type="checkbox"
+                                                            checked={isSampled(t.key)}
+                                                            onChange={(e) => setOpt(t.key, e.target.checked ? '1' : '0')}
+                                                        />
+                                                        <span>{t.label}</span>
+                                                    </label>
+                                                ))}
+                                                {INDEL_BASE_TOGGLES.every((t) => !isSampled(t.key)) && (
+                                                    <p className="param-warning">⚠ No parameters checked — nothing will be sampled (the indel model stays fixed). Check at least one.</p>
+                                                )}
                                             </>
                                         )}
                                     </div>
@@ -881,7 +973,7 @@ function PluginOptions({ specs, optValues, setOpt }: {
     return (
         <div className="sub-options">
             {specs.map((s) => (
-                <OptionField key={s.key} spec={s} value={optValues[s.key]} onChange={setOpt} />
+                <OptionField key={s.key} spec={s} value={optValues[s.key]} onChange={setOpt} label={OPTION_LABELS[s.key]} />
             ))}
         </div>
     );
