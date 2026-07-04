@@ -12,37 +12,33 @@
 import { Collapse } from '../components/Collapse';
 import { Panel, pluginSub } from './ui';
 import { SUBST_FACTOR_SUBGROUPS } from './model-helpers';
-import { proposalModelByName, autoPickProposalModel, type AlphabetKind } from '../../../ts/proposal-models';
+import { type AlphabetKind, type ProposalReadyModel } from '../../../ts/proposal-models';
 import type { PluginDescriptor } from '../registry';
 import type { ModelSelection } from '../useModelSelection';
 
 export function SubstitutionPanel({
-    substFactors, sel, usingModelFile, autoDetect, substModel, modelPath, alphaKind,
+    substFactors, sel, usingModelFile, autoDetect, substModel, setSubstModel, substModelOptions, modelPath,
 }: {
     substFactors: PluginDescriptor[];
     sel: ModelSelection;
     usingModelFile: boolean;
     autoDetect: boolean;
     substModel: string;
+    setSubstModel: (v: string) => void;
+    substModelOptions: ProposalReadyModel[];
     modelPath: string;
     alphaKind: AlphabetKind;
 }) {
     const activeSubstFactor = sel.selectedInGroup('substitution-factor');
     const renderSub = (d: PluginDescriptor) => pluginSub(d, sel.optValues, sel.setOpt);
 
-    // The base ("none") radio's label = the ACTUAL base substitution model that will run:
-    //  • a `-m` model file  → its basename;
-    //  • auto-detect        → the built-in chosen at run time from the detected alphabet (unknown here);
-    //  • explicit alphabet  → the chosen (or alphabet-default) built-in's displayName.
-    const baseModelLabel = (() => {
-        if (usingModelFile) {
-            const base = modelPath.trim().split(/[/\\]/).pop() ?? '';
-            return `Model file (-m): ${base || 'your model'}`;
-        }
-        if (autoDetect) return 'Built-in model (auto-detected from your data)';
-        const m = (substModel ? proposalModelByName(substModel) : undefined) ?? autoPickProposalModel(alphaKind);
-        return m ? `Built-in ${m.displayName}` : 'Built-in model';
-    })();
+    // The point substitution model = the target (when no override below is chosen) AND the fixed alignment
+    // proposal.  For an explicit alphabet it's a DROPDOWN (the models serving that alphabet); for a `-m`
+    // file or auto-detect there is nothing to pick, so we just name it.
+    const explicitAlphabet = !usingModelFile && !autoDetect;
+    const baseModelLabel = usingModelFile
+        ? `Model file (-m): ${modelPath.trim().split(/[/\\]/).pop() || 'your model'}`
+        : 'Built-in model (auto-detected from your data)';
 
     // The substitution-factor radio, bucketed by alphabet (mirrors the Trees panel).  Any factor not
     // named in SUBST_FACTOR_SUBGROUPS lands in a trailing "Other" bucket; each bucket keeps the
@@ -58,10 +54,17 @@ export function SubstitutionPanel({
     return (
         <Panel title="Substitution model">
             <div className="radio-group">
-                <label className="radio" title={baseModelLabel}>
-                    <input type="radio" name="subst-factor" checked={activeSubstFactor === ''} onChange={() => sel.clearGroup('substitution-factor')} />
-                    <span>{baseModelLabel}</span>
-                </label>
+                <div className="radio-item subst-base">
+                    <label className="radio" title="The point (per-site) substitution model — the target when no override below is chosen, and the fixed alignment PROPOSAL always. Changing it also updates the proposal in the Sampler.">
+                        <input type="radio" name="subst-factor" checked={activeSubstFactor === ''} onChange={() => sel.clearGroup('substitution-factor')} />
+                        <span>{explicitAlphabet ? 'Point substitution model' : baseModelLabel}</span>
+                    </label>
+                    {explicitAlphabet && (
+                        <select className="subst-model-select" value={substModel} onChange={(e) => setSubstModel(e.target.value)}>
+                            {substModelOptions.map((m) => <option key={m.name} value={m.name}>{m.displayName}</option>)}
+                        </select>
+                    )}
+                </div>
                 {buckets.map((b) => b.items.length > 0 && (
                     <div className="radio-bucket" key={b.title}>
                         <div className="radio-subheader">{b.title}</div>

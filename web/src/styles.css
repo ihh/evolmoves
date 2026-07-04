@@ -438,3 +438,7 @@ code {
 /* Selected radio's parameters render inline right beneath it (see RadioGroup renderSub). */
 .radio-item .plugin-options { margin-left: 1.6rem; }
 .param-toggle.promote-sub { margin-left: 1.6rem; }
+
+/* The point-substitution-model dropdown in the Substitution panel's base option (mirrors the Sampler's
+   proposal dropdown; sits just under the "Point substitution model" radio). */
+.subst-base .subst-model-select { display: block; margin: .15rem 0 .35rem 1.95rem; max-width: 22rem; }
