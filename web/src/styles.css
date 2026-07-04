@@ -343,6 +343,14 @@ code {
 }
 .prepared-entry { display: flex; flex-direction: column; }
 
+/* ---- "Load a worked example" row (top of the Input alignment control) ---- */
+.example-loader { display: flex; flex-direction: column; gap: .35rem; margin: .1rem 0 .2rem; }
+.example-loader-label { margin: 0; }
+.example-buttons { display: flex; flex-wrap: wrap; gap: .4rem; }
+.example-citation { margin: 0; line-height: 1.5; }
+.example-citation a { color: var(--accent); text-decoration: none; border-bottom: 1px solid var(--border-strong); }
+.example-citation a:hover { border-color: var(--accent); }
+
 /* ---- selected-model summary ---- */
 .active-list { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: .9rem; }
 .active-item { display: flex; flex-direction: column; gap: .3rem; }
