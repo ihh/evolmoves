@@ -12,7 +12,7 @@ import type { PluginDescriptor } from '../registry';
 import type { ModelSelection } from '../useModelSelection';
 
 export function SamplerPanel({
-    autoDetect, showProposalModel, substModel, setSubstModel, substModelOptions, alphabetSpec,
+    autoDetect, showProposalModel, substModel, setSubstModel, substModelOptions,
     indelClaimed, indelOverrideName, activeDescriptors, sel,
 }: {
     autoDetect: boolean;
@@ -36,26 +36,27 @@ export function SamplerPanel({
             </Collapse>
             <Collapse open={showProposalModel}>
                 <label className="ap-field" style={{ marginBottom: '0.6rem' }}>
-                    <span className="ap-label">Substitution model (proposal)</span>
+                    <span className="ap-label">Alignment-proposal model (doesn't affect results)</span>
                     <select value={substModel} onChange={(e) => setSubstModel(e.target.value)}>
                         {substModelOptions.map((m) => <option key={m.name} value={m.name}>{m.displayName}</option>)}
                     </select>
-                    <span className="small muted">Your substitution target can't serve as its own fixed proposal, so the alignment moves propose from this fixed built-in model over your <strong>{alphabetSpec}</strong> alphabet (Metropolis–Hastings is invariant to it — it doesn't change the posterior). It's the same “Point substitution model” you can also set under Substitution.</span>
+                    <span className="small muted">CAT/RASER and similar models can't quickly suggest alignments, so the alignment sampler borrows this simple fixed model. It only speeds up mixing and does not change your posterior.</span>
                 </label>
             </Collapse>
             <p className="small">
-                Alignment moves propose from the <strong>base TKF92</strong> pair-HMM
-                (λ, μ, r from your <code>-m</code> model). This tunes <em>how the chain explores</em>,
-                not the posterior — Metropolis–Hastings is invariant to it.
+                Alignments are proposed from a built-in <strong>TKF92</strong> indel model
+                (its insertion, deletion, and fragment-length parameters). This only tunes
+                how the chain explores and does not change your results.
             </p>
             {indelClaimed ? (
                 <p className="small muted">
-                    Your indel target is <strong>{indelOverrideName}</strong>, so the proposal <strong>diverges</strong> from
-                    the target: proposals stay TKF92 and MH corrects acceptance to the true target.
+                    Your indel model is <strong>{indelOverrideName}</strong>. Alignments are still
+                    suggested with the built-in TKF92 model above and then corrected, so your
+                    results follow the {indelOverrideName} model you chose.
                 </p>
             ) : (
                 <p className="small muted">
-                    Your indel target is also TKF92, so the proposal <strong>coincides with the target</strong> — one model in both roles.
+                    Your indel model is also TKF92, so the same model both suggests alignments and defines your results.
                 </p>
             )}
             <Collapse open={activeDescriptors.some((d) => proposalControls(d).length > 0)}>
@@ -78,7 +79,7 @@ export function SamplerPanel({
                 </div>
             </Collapse>
             <p className="small muted">
-                Mixing moves explore the chain without changing the posterior; learned proposal guidance is coming.
+                Mixing moves explore the chain without changing the posterior.
             </p>
         </Panel>
     );
