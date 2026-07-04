@@ -89,12 +89,12 @@ describe('nn-features — canonical invariance (the sole 0D correctness gate)', 
     const S_SUBST = -3.14159;
 
     test('feature dim + schema version are the frozen v1 shape', () => {
-        expect(FEATURE_SCHEMA_VERSION).toBe(1);
-        expect(FEATURE_DIM_V1).toBe(6);
+        expect(FEATURE_SCHEMA_VERSION).toBe(2);
+        expect(FEATURE_DIM_V1).toBe(7);
         const h = miniHistory(EDGES);
         const f = extractCandidateFeatures(makeInput(h, J, X, L, N, S_SUBST));
         expect(f).toBeInstanceOf(Float32Array);
-        expect(f.length).toBe(6);
+        expect(f.length).toBe(7);
         // sSubst passed through unchanged (as float32).
         expect(f[0]).toBe(Math.fround(S_SUBST));
     });
@@ -141,23 +141,26 @@ describe('nn-features — canonical invariance (the sole 0D correctness gate)', 
         const f = extractCandidateFeatures(makeInput(h, J, X, L, N, S_SUBST));
         // [0] sSubst
         expect(f[0]).toBe(Math.fround(S_SUBST));
-        // [1] candidate edge (l=20,n=30) length = 0.44
-        expect(f[1]).toBeCloseTo(0.44, 6);
-        // [2] pendant edge (j=10,x=1) length = 0.11
-        expect(f[2]).toBeCloseTo(0.11, 6);
-        // [3] merged = sum of j's non-x incident branches = (b=2,j)0.22 + (j,l=20)0.33 = 0.55
-        expect(f[3]).toBeCloseTo(0.55, 6);
-        // [4] x-subtree leaves: x=1 is a leaf ⇒ 1
-        expect(f[4]).toBe(1);
-        // [5] graph distance j=10 → l=20 is 1 edge
-        expect(f[5]).toBe(1);
+        // v2 is SCALE-INVARIANT: meanBL = 3.08/7 = 0.44, totalLeaves = 5, maxDist from j=10 is 3.
+        // [1] candLen (0.44) / meanBL (0.44) = 1.0
+        expect(f[1]).toBeCloseTo(1.0, 5);
+        // [2] pendLen (0.11) / meanBL = 0.25
+        expect(f[2]).toBeCloseTo(0.25, 5);
+        // [3] merged ((b=2,j)0.22 + (j,l=20)0.33 = 0.55) / meanBL = 1.25
+        expect(f[3]).toBeCloseTo(1.25, 5);
+        // [4] x-subtree leaves (x=1 ⇒ 1) / totalLeaves (5) = 0.2
+        expect(f[4]).toBeCloseTo(0.2, 5);
+        // [5] graph distance j→l (1) / maxDist (3) = 1/3
+        expect(f[5]).toBeCloseTo(1 / 3, 5);
+        // [6] far endpoint n=30 is degree-3 (not a leaf) ⇒ 0
+        expect(f[6]).toBe(0);
     });
 
     test('a bigger pruned subtree counts its leaves (not node ids)', () => {
         // Prune the (j=10, l=20) side instead: x=20's subtree = {20, 3, 30, 4, 5} ⇒ leaves 3,4,5 = 3.
         const h = miniHistory(EDGES);
         const f = extractCandidateFeatures(makeInput(h, J, /*x*/20, /*l*/1, /*n*/1, 0));
-        // Pruned subtree at x=20 (cut edge (10,20)) has leaves {3,4,5} = 3.
-        expect(f[4]).toBe(3);
+        // Pruned subtree at x=20 (cut edge (10,20)) has leaves {3,4,5} = 3; xLeafFrac = 3/5.
+        expect(f[4]).toBeCloseTo(0.6, 5);
     });
 });

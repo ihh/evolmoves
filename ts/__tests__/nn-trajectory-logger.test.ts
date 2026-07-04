@@ -92,7 +92,7 @@ describe('nn-trajectory-logger — JSONL round-trip + replay fidelity', () => {
             // exactly β·sSubst, so features[i][0] === fround(logWs[i]) (f32 feature vs f64 logit).
             expect(row.features.length).toBe(row.candBranches.length);
             for (let i = 0; i < row.features.length; i++) {
-                expect(row.features[i].length).toBe(6);
+                expect(row.features[i].length).toBe(7);
                 expect(row.features[i][0]).toBe(Math.fround(row.logWs[i]));
                 for (let f = 1; f < 6; f++) expect(Number.isFinite(row.features[i][f])).toBe(true);
             }

@@ -27,19 +27,25 @@ import { Node, Tree, BranchKey, makeBranchKey, parseBranch, degree } from './tre
 import { History } from './history';
 import { bfsNodeDepths } from './mcmc-runner';
 
-/** Frozen feature-schema version.  Logged trajectory rows carry it so a replay can reject
- *  a mismatched featurizer.  BUMP (never mutate the v1 layout) to add/reorder features. */
-export const FEATURE_SCHEMA_VERSION = 1;
+/** Feature-schema version.  Logged trajectory rows carry it so a replay can reject a mismatched
+ *  featurizer.  BUMP (never mutate a shipped layout) to add/reorder features.
+ *  v2 (2026-07-03): the branch-length + count + distance features are now SCALE-INVARIANT (normalised
+ *  by the tree's own mean branch length / leaf count / graph radius), so a weight learned on one Pfam
+ *  family's divergence scale TRANSFERS to a family at a different scale — the diagnosed v1 transfer
+ *  killer (raw branch lengths). */
+export const FEATURE_SCHEMA_VERSION = 2;
 
-/** Ordered, human-readable names of the v1 features (index-aligned with the returned
- *  Float32Array).  Exported for the logger's header + the invariance test's diagnostics. */
+/** Ordered, human-readable names of the features (index-aligned with the returned Float32Array).
+ *  Symbol kept as `_V1` for import stability across the nn-kernel tooling; it holds the v2 layout
+ *  (see {@link FEATURE_SCHEMA_VERSION}).  Exported for the logger header + the invariance test. */
 export const FEATURE_NAMES_V1: readonly string[] = [
-    'sSubst',          // β-less carried-homology substitution score of this candidate
-    'candidateBranchLen', // length of the target edge (l,n)
-    'pendantBranchLen',   // length of the pruned edge (j,x)
-    'mergedBranchLen',    // length of the reverse-target merged edge (i,k) [0 if absent]
-    'xSubtreeLeafCount',  // number of leaves in the pruned subtree x
-    'graphDistJToL',      // graph (edge-count) distance from j to the near endpoint l
+    'sSubst',          // β-less carried-homology substitution score (the anchor / base logit; freeze for transfer)
+    'candBLnorm',      // candidate edge length / MEAN tree branch length  (scale-invariant)
+    'pendBLnorm',      // pruned edge length / mean tree branch length     (scale-invariant)
+    'mergedBLnorm',    // reverse-merged edge length / mean tree branch length
+    'xLeafFrac',       // pruned-subtree leaves / TOTAL leaves             (size-invariant)
+    'graphDistNorm',   // graph distance j→l / MAX graph distance from j   (position, size-invariant)
+    'candIsTerminal',  // 1 if the far endpoint n is a leaf (terminal target edge) else 0
 ] as const;
 
 /** The v1 feature vector length. */
@@ -100,12 +106,16 @@ export function prunedSubtreeLeafCount(tree: Tree, j: Node, x: Node): number {
 export function extractCandidateFeatures(input: CandidateFeatureInput): Float32Array {
     const { history, j, x, l, n, sSubst } = input;
     const bl = history.branchLength;
+    // Scale normaliser: MEAN tree branch length (a mean over canonical BranchKeys ⇒ order-free ⇒
+    // invariant).  Dividing the branch-length features by it makes them dimensionless, so a learned
+    // weight transfers across families of different divergence scale.  Guard the degenerate 0.
+    let blSum = 0, blCount = 0;
+    for (const v of bl.values()) { blSum += v; blCount++; }
+    const meanBL = (blCount > 0 && blSum > 0) ? blSum / blCount : 1;
+
     const candLen = bl.get(makeBranchKey(l, n)) ?? 0;
     const pendLen = bl.get(makeBranchKey(j, x)) ?? 0;
-    // The reverse-target merged edge is (i,k) — i is j's OTHER neighbour, but before the
-    // graft it does not exist, so we use the two branches that WOULD merge: the sum of
-    // (i,j) and (j,k) over j's non-x neighbours.  Canonical: sum over the (unordered) set
-    // of j's non-x incident branch lengths, which is order-free.
+    // reverse-target merged edge: sum of j's non-x incident branch lengths (order-free set).
     let mergedLen = 0;
     for (const bk of history.tree) {
         const [a, b] = parseBranch(bk);
@@ -113,15 +123,24 @@ export function extractCandidateFeatures(input: CandidateFeatureInput): Float32A
         if (other !== null && other !== x) mergedLen += (bl.get(bk) ?? 0);
     }
     const xLeaves = prunedSubtreeLeafCount(history.tree, j, x);
+    // total leaves (order-free count of degree-1 nodes) for size-invariant normalisation.
+    const nodes = new Set<Node>();
+    for (const bk of history.tree) { const [a, b] = parseBranch(bk); nodes.add(a); nodes.add(b); }
+    let totalLeaves = 0;
+    for (const v of nodes) if (degree(v, history.tree) === 1) totalLeaves++;
+
     const depths = bfsNodeDepths(history.tree, j);
     const graphDistJToL = depths.get(l) ?? 0;
+    let maxDist = 0;
+    for (const d of depths.values()) if (d > maxDist) maxDist = d;
 
     const out = new Float32Array(FEATURE_DIM_V1);
-    out[0] = sSubst;
-    out[1] = candLen;
-    out[2] = pendLen;
-    out[3] = mergedLen;
-    out[4] = xLeaves;
-    out[5] = graphDistJToL;
+    out[0] = sSubst;                                                  // anchor (base logit); freeze for transfer
+    out[1] = candLen / meanBL;                                       // scale-invariant
+    out[2] = pendLen / meanBL;
+    out[3] = mergedLen / meanBL;
+    out[4] = totalLeaves > 0 ? xLeaves / totalLeaves : 0;            // size-invariant
+    out[5] = maxDist > 0 ? graphDistJToL / maxDist : 0;              // position, size-invariant
+    out[6] = degree(n, history.tree) === 1 ? 1 : 0;                  // terminal target edge?
     return out;
 }
