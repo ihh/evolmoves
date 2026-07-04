@@ -20,6 +20,7 @@
  */
 import {
     extractCandidateFeatures, CandidateFeatureInput, FEATURE_DIM_V1, FEATURE_SCHEMA_VERSION,
+    extractContextFeatures, CONTEXT_DIM,
 } from '../nn-features';
 import { Tree, BranchKey, Node, makeBranchKey } from '../tree';
 import { History } from '../history';
@@ -164,5 +165,56 @@ describe('nn-features — canonical invariance (the sole 0D correctness gate)', 
         const f = extractCandidateFeatures(makeInput(h, J, /*x*/20, /*l*/1, /*n*/1, 0));
         // Pruned subtree at x=20 (cut edge (10,20)) has leaves {3,4,5} = 3; xLeafFrac = 3/5.
         expect(f[4]).toBeCloseTo(0.6, 5);
+    });
+});
+
+describe('nn-features — context (attention query) canonical invariance', () => {
+    // The context vector `g` is the attention QUERY input; it enters the per-candidate selection
+    // logit `(W_Q·g)·(W_K·f_c)`, so it must featurize IDENTICALLY forward/reverse or the same
+    // MH-ratio-breaking bug applies — the invariance gate extends to the query, not just the key.
+    const N_CAND = 5;
+
+    function expectArrayEqual(a: number[], b: number[]) {
+        expect(a.length).toBe(b.length);
+        for (let i = 0; i < a.length; i++) expect(Object.is(a[i], b[i])).toBe(true);
+    }
+
+    test('context dim + expected canonical quantities', () => {
+        const h = miniHistory(EDGES);
+        const g = extractContextFeatures(h, J, X, N_CAND);
+        expect(g.length).toBe(CONTEXT_DIM);
+        // [0] bias = 1
+        expect(g[0]).toBe(1);
+        // [1] xLeafFrac: x=1 ⇒ 1 leaf / 5 total = 0.2
+        expect(g[1]).toBeCloseTo(0.2, 5);
+        // [2] nCandFrac: 5 / (2·5) = 0.5
+        expect(g[2]).toBeCloseTo(0.5, 5);
+        // [3] detachDegFrac: degree(j=10) = 3 (a,b,l) / 5 = 0.6
+        expect(g[3]).toBeCloseTo(0.6, 5);
+    });
+
+    test('child-order permutation ⇒ BIT-IDENTICAL context vector', () => {
+        const gA = extractContextFeatures(miniHistory(EDGES), J, X, N_CAND);
+        const gB = extractContextFeatures(miniHistory(permuteEdgeOrder(EDGES)), J, X, N_CAND);
+        expectArrayEqual(gA, gB);
+    });
+
+    test('consistent relabelling ⇒ BIT-IDENTICAL context vector', () => {
+        const bij = new Map<Node, Node>([
+            [1, 101], [2, 202], [3, 303], [4, 404], [5, 505],
+            [10, 910], [20, 920], [30, 930],
+        ]);
+        const gA = extractContextFeatures(miniHistory(EDGES), J, X, N_CAND);
+        const gB = extractContextFeatures(miniHistory(relabel(EDGES, bij)), bij.get(J)!, bij.get(X)!, N_CAND);
+        expectArrayEqual(gA, gB);
+    });
+
+    test('permutation AND relabelling together ⇒ BIT-IDENTICAL context vector', () => {
+        const bij = new Map<Node, Node>([
+            [1, 7], [2, 8], [3, 9], [4, 11], [5, 12], [10, 13], [20, 14], [30, 15],
+        ]);
+        const gA = extractContextFeatures(miniHistory(EDGES), J, X, N_CAND);
+        const gB = extractContextFeatures(miniHistory(permuteEdgeOrder(relabel(EDGES, bij))), bij.get(J)!, bij.get(X)!, N_CAND);
+        expectArrayEqual(gA, gB);
     });
 });

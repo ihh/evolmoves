@@ -100,6 +100,32 @@ export function prunedSubtreeLeafCount(tree: Tree, j: Node, x: Node): number {
     return leaves > 0 ? leaves : (seen.size === 1 ? 1 : 0);
 }
 
+/** Ordered names of the per-PRUNE context features (the attention query input `g`).  Per-prune (same for
+ *  every candidate of a given (j,x)) ⇒ they condition the query, not the softmax over candidates. */
+export const CONTEXT_FEATURE_NAMES: readonly string[] = [
+    'bias',            // constant 1 (lets the query have an unconditional component)
+    'xLeafFrac',       // pruned-subtree leaves / total leaves (how big a subtree is being moved)
+    'nCandFrac',       // #candidate edges / (2·nLeaves) (how much attachment freedom)
+    'detachDegFrac',   // degree(j) / nLeaves (how connected the detachment point is)
+] as const;
+export const CONTEXT_DIM = CONTEXT_FEATURE_NAMES.length;
+
+/** The per-PRUNE context vector `g` for the attention query — a deterministic, order-free function of the
+ *  history + (j, x) + candidate count.  Same invariance obligation as {@link extractCandidateFeatures}. */
+export function extractContextFeatures(history: History, j: Node, x: Node, nCandidates: number): number[] {
+    const nodes = new Set<Node>();
+    for (const bk of history.tree) { const [a, b] = parseBranch(bk); nodes.add(a); nodes.add(b); }
+    let totalLeaves = 0;
+    for (const v of nodes) if (degree(v, history.tree) === 1) totalLeaves++;
+    const xLeaves = prunedSubtreeLeafCount(history.tree, j, x);
+    return [
+        1,
+        totalLeaves > 0 ? xLeaves / totalLeaves : 0,
+        totalLeaves > 0 ? nCandidates / (2 * totalLeaves) : 0,
+        totalLeaves > 0 ? degree(j, history.tree) / totalLeaves : 0,
+    ];
+}
+
 /**
  * Map a regraft candidate to its FROZEN v1 canonical feature vector.  All fields are
  * order-free branch lengths (keyed by canonical {@link BranchKey}), leaf COUNTS, or the
