@@ -76,4 +76,50 @@ describe('buildProposalQ', () => {
             expect(Math.abs(pi[i] * (M.get([i, j]) as number) - pi[j] * (M.get([j, i]) as number))).toBeLessThan(1e-12);
         }
     });
+
+    test.each(['jtt', 'dayhoff', 'mtrev', 'hivb'])('%s protein proposal: 20-state reversible empirical matrix', (name) => {
+        const model = proposalModelByName(name)!;
+        expect(model.kinds).toContain('protein');
+        expect(model.promote?.targetPlugin).toBe('gtr');   // reversible ⇒ seeds a GTR
+        const Q = model.buildProposalQ({ alphabet: PROT, observedFreqs: [] });
+        expect(Q.getSize()).toBe(20);
+        const pi = Q.getEqmProbs(); const M = Q.getMatrix();
+        for (let i = 0; i < 20; i++) for (let j = i + 1; j < 20; j++) {
+            expect(Math.abs(pi[i] * (M.get([i, j]) as number) - pi[j] * (M.get([j, i]) as number))).toBeLessThan(1e-12);
+        }
+    });
+});
+
+describe('nucleotide JC69 / F81 proposals', () => {
+    test('JC69: equal π regardless of data, κ=1 (no ts/tv bias), NO promote, carries a no-params note', () => {
+        const model = proposalModelByName('jc69')!;
+        expect(model.kinds).toEqual(['dna', 'rna']);
+        expect(model.promote).toBeUndefined();                       // no free parameters ⇒ not promotable
+        expect(model.noParamsNote).toMatch(/no free parameters/i);
+        const Q = model.buildProposalQ({ alphabet: DNA, observedFreqs: [0.4, 0.15, 0.25, 0.2] });
+        expect(Q.getSize()).toBe(4);
+        const pi = Q.getEqmProbs();
+        for (let i = 0; i < 4; i++) expect(pi[i]).toBeCloseTo(0.25, 12);   // ignores the (skewed) data freqs
+        // κ=1 ⇒ transition rate (A→G) equals transversion rate (A→C).
+        const M = Q.getMatrix();
+        expect(M.get([0, 2]) as number).toBeCloseTo(M.get([0, 1]) as number, 12);
+    });
+
+    test('F81: empirical π, κ=1 (no ts/tv bias), promotes to GTR', () => {
+        const model = proposalModelByName('f81')!;
+        expect(model.kinds).toEqual(['dna', 'rna']);
+        expect(model.promote?.targetPlugin).toBe('gtr');
+        expect(model.noParamsNote).toBeUndefined();
+        const Q = model.buildProposalQ({ alphabet: DNA, observedFreqs: [0.4, 0.15, 0.25, 0.2] });
+        expect(Q.getSize()).toBe(4);
+        const pi = Q.getEqmProbs();
+        expect(pi[0]).toBeCloseTo(0.4, 6);    // warm-inits π from the data
+        expect(pi[1]).toBeCloseTo(0.15, 6);
+        // κ=1 ⇒ no ts/tv bias: all exchangeabilities equal, i.e. rate(i→j)/π_j is the same for every
+        // pair (the raw rates still differ because F81 scales by the empirical π_j).
+        const M = Q.getMatrix();
+        const exch = (i: number, j: number) => (M.get([i, j]) as number) / pi[j];
+        expect(exch(0, 2)).toBeCloseTo(exch(0, 1), 12);   // A→G (transition) vs A→C (transversion)
+        expect(exch(0, 1)).toBeCloseTo(exch(1, 3), 12);
+    });
 });
