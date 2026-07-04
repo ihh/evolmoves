@@ -47,6 +47,14 @@ _Last updated 2026-07-03._
 - **Scrub "Mode 1" / "Mode 2" from user-facing messages** (see guideline below) — many `--time-tree`
   stderr lines say "Mode-2 (time-tree): …"; reword to plain language.
 
+## ⚠ Deployment blocker (fix in progress)
+- **`cd web && npm run build` (vite/rollup production build) fails** — `ts/webgpu/host.ts` (reached via
+  the wasm shims' `import('../webgpu/host')`) statically imports the Node-only `webgpu` npm package
+  (`createRequire`/`node:path`), which rollup can't resolve for the browser. The app dev-serves fine
+  (esbuild is lenient) but can't be deployed. The browser never uses the Node `webgpu` package
+  (`navigator.gpu` + guarded host construction), so the fix is a vite alias/stub for the browser build —
+  not a kernel change. (Pre-existing EvolBrew-0B browser-safe-entry hole.)
+
 ## Kernel / CLI
 - **strict-clock DB validation** (in progress) — confirm the shared rate + node times sample the correct
   posterior; add a permanent regression test; decide whether a dedicated shared-rate move is needed
