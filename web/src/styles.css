@@ -221,6 +221,44 @@ input[type="radio"], input[type="checkbox"] { accent-color: var(--accent); width
 .opt input[type="text"]:focus, .opt select:focus { outline: none; border-color: var(--accent); box-shadow: var(--focus); }
 .opt-value.path input { width: 100%; }
 .opt-default { font-size: .74rem; color: var(--text-3); }
+
+/* ---- aligned option grid (shared) ----
+   A vertical list of `.opt` value-rows whose three parts — flag label, input, default hint — line up in
+   columns instead of wrapping raggedly.  The container defines three tracks (auto-sized label / bounded
+   input / auto-sized default) and each `.opt` row spreads across them with `subgrid`, so the label column
+   auto-fits the widest flag and every input starts at the same x.  Drop `.opt-grid` around ANY flat group
+   of OptionField rows (the MCMC panel, and any similar plain option list) to get the same tidy columns. */
+.opt-grid {
+    display: grid;
+    grid-template-columns: auto minmax(6rem, 13rem) auto;
+    column-gap: .7rem;
+    row-gap: .5rem;
+    align-items: center;
+}
+.opt-grid > .opt {
+    display: grid;
+    grid-column: 1 / -1;
+    grid-template-columns: subgrid;
+    align-items: center;
+    gap: 0;                       /* the container's column-gap governs the spacing between columns */
+    padding: .1rem 0;
+}
+.opt-grid > .opt > .opt-flag { min-width: 0; overflow-wrap: anywhere; }
+.opt-grid > .opt > input,
+.opt-grid > .opt > select { width: 100%; min-width: 0; }   /* fill the (consistent-width) input column */
+.opt-grid > .opt > .opt-default { justify-self: start; }
+/* Narrow screens: stop forcing three columns so nothing is squeezed past the panel padding — each row
+   stacks its label above a full-width input, degrading gracefully instead of overflowing. */
+@media (max-width: 560px) {
+    .opt-grid { grid-template-columns: 1fr; }
+    .opt-grid > .opt {
+        grid-template-columns: 1fr;
+        justify-items: start;
+        row-gap: .15rem;
+    }
+    .opt-grid > .opt > input,
+    .opt-grid > .opt > select { width: 100%; }
+}
 /* (M8) a required-and-empty input: same error token as the manifest build error */
 .opt-error .opt-flag { color: var(--error); }
 .opt-error input[type="text"], .opt-error select { border-color: var(--error); background: var(--error-soft); }
