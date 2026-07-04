@@ -25,7 +25,12 @@ export function ParametersPanel({
     substModel: string;
 }) {
     const { descByName, isSampled, setOpt, selectPlugin } = sel;
-    const descriptorsWithControls = activeDescriptors.filter((d) => sampleControls(d).length > 0 && !PROMOTE_TARGETS.includes(d.name));
+    // Exclude plugins that already have a DEDICATED group below: the promote targets (rendered by the
+    // substitution "(base)" promote group) and `indel-rates` (rendered by the "TKF92 (base indel)" group).
+    // Without this, selecting them would ALSO list their toggles as a generic group — the duplicate list.
+    const descriptorsWithControls = activeDescriptors.filter(
+        (d) => sampleControls(d).length > 0 && !PROMOTE_TARGETS.includes(d.name) && d.name !== 'indel-rates',
+    );
 
     // The base substitution model's PROMOTE control (proposal→parametric target). Shown when the
     // substitution factor is the base (none) or already a promote target. Under an explicit alphabet it

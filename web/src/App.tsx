@@ -20,7 +20,6 @@ import {
 import { alphabetKind, autoPickProposalModel, proposalModelRegistry, type AlphabetKind } from '../../ts/proposal-models';
 import { parseAlphabet } from '../../ts/sequence';
 import { useModelSelection } from './useModelSelection';
-import { useScrollAnchor } from './useScrollAnchor';
 import { PROMOTE_TARGETS } from './panels/model-helpers';
 import { FilesPanel } from './panels/FilesPanel';
 import { TreesPanel } from './panels/TreesPanel';
@@ -45,10 +44,6 @@ export function App() {
 
     // The ONE source of truth for the model being built (selected plugins + option values).
     const sel = useModelSelection(registry);
-
-    // Keep a just-clicked control fixed in the viewport when toggling it grows a panel above it (e.g.
-    // "Sample the indel parameters" growing "Selected model" and pushing the control out of view).
-    useScrollAnchor();
 
     // File paths (as they appear on the machine that will run `evolmoves launch`).
     const [inputPath, setInputPath] = useState('');
