@@ -312,25 +312,16 @@ code {
 .nf-home:hover { background: var(--accent-soft); border-color: var(--accent); }
 .nf-home:focus-visible { outline: none; box-shadow: var(--focus); }
 
-/* 404 critters: on load they settle in like the main logo (two fall diagonally, the middle rises,
-   ~20px, 800ms ease-out) and their colour saturation pulses once, exactly like the main cauldron
-   (0.45 → 1 → 0.45, ease-in up / ease-out down).  The 404 cauldron itself stays un-pulsed. */
+/* 404 critters: on load they settle in like the main logo — each RISES with a gravity parabola + a
+   separate constant-rate spin, GENERATED from physics into logo-keyframes.generated.css (the .nf-critter-N
+   rules + nf-fall-y-* / nf-spin-* keyframes; --spin is set inline per critter in NotFound), while their
+   colour saturation pulses once (nf-pulse below, 0.45 → 1 → 0.45), exactly like the main cauldron.  The 404
+   cauldron itself stays un-pulsed; reduced-motion is handled in the generated file (loaded after this one). */
 .nf-critter { filter: saturate(0.45); }
-.nf-critter-0 { animation: nf-fall-0 800ms ease-out, nf-pulse 800ms ease-out; }
-.nf-critter-1 { animation: nf-rise-1 800ms ease-out, nf-pulse 800ms ease-out; }
-.nf-critter-2 { animation: nf-fall-2 800ms ease-out, nf-pulse 800ms ease-out; }
-/* `--spin` (random ±10° per critter, set inline in NotFound) adds a little angular momentum:
-   each critter starts rotated by --spin and unwinds to its resting orientation over the fall. */
-@keyframes nf-fall-0 { from { transform: translate(-22px, -30px) rotate(var(--spin, 0deg)); } }   /* left — falls in down-right */
-@keyframes nf-rise-1 { from { transform: translate(0, 32px) rotate(var(--spin, 0deg)); } }         /* centre — rises */
-@keyframes nf-fall-2 { from { transform: translate(22px, -30px) rotate(var(--spin, 0deg)); } }     /* right — falls in down-left */
 @keyframes nf-pulse {
     0%   { filter: saturate(0.45); animation-timing-function: ease-in; }
     50%  { filter: saturate(1);    animation-timing-function: ease-out; }
     100% { filter: saturate(0.45); }
-}
-@media (prefers-reduced-motion: reduce) {
-    .nf-critter, .nf-critter-0, .nf-critter-1, .nf-critter-2 { animation: none; filter: none; }
 }
 
 /* ---- credits footer ---- */
