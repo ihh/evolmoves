@@ -151,6 +151,9 @@ export function App() {
     // model (chosen in the Substitution panel) IS the proposal, so that dropdown stays hidden.
     const activeSubstFactor = sel.selectedInGroup('substitution-factor');
     const needsSeparateProposal = showProposalModel && activeSubstFactor !== '';
+    // (M10) A shared top-level input is required iff SOME active plugin declares it in `requiresInput`
+    // (e.g. serial/dated tree priors need 'dates') — read the field generically, no tree-prior name list.
+    const datesRequired = activeDescriptors.some((d) => (d.requiresInput ?? []).includes('dates'));
 
     return (
         <div className="app">
@@ -197,6 +200,8 @@ export function App() {
                         alphabet={alphabet} setAlphabet={setAlphabet}
                         customAlphabet={customAlphabet} setCustomAlphabet={setCustomAlphabet}
                         usingModelFile={usingModelFile} autoDetect={autoDetect}
+                        datesValue={String(sel.optValues['dates'] ?? '')} setDates={(v) => sel.setOpt('dates', v)}
+                        datesRequired={datesRequired}
                     />
 
                     <TreesPanel treePriors={groups.treePriors} sel={sel} />
