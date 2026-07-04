@@ -124,9 +124,9 @@ const MOBILE: Critter[] = [
 // up to the 404's larger entrance; they rest upright (no base rotation) and don't drift (the SVG scene
 // already positions them).  A separate colour-saturation pulse (nf-pulse, in styles.css) rides along.
 const NF_CRITTERS: Critter[] = [
-    { key: '0', restAngle: 0, y0: 18, vertical: { kind: 'apexHeight', apexY: -4 } },
-    { key: '1', restAngle: 0, y0: 28, vertical: { kind: 'apexHeight', apexY: -4 } },  // deepest ⇒ peaks last
-    { key: '2', restAngle: 0, y0: 22, vertical: { kind: 'apexHeight', apexY: -4 } },
+    { key: '0', restAngle: 0, y0: 12, vertical: { kind: 'apexHeight', apexY: -3 } },
+    { key: '1', restAngle: 0, y0: 21, vertical: { kind: 'apexHeight', apexY: -3 } },  // deepest ⇒ peaks last
+    { key: '2', restAngle: 0, y0: 16, vertical: { kind: 'apexHeight', apexY: -3 } },
 ];
 
 const DESKTOP_SCENE: Scene = { kf: '', sel: '.logo .critter', anchorX: '-50%', trackSel: '.logo .critter-track' };
