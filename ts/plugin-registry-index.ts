@@ -119,7 +119,7 @@ export const compositionalDescriptors: PluginDescriptor[] = [
     {
         name: 'strict-clock', displayName: 'Strict clock', category: 'clock', compositional: true, exclusiveGroups: ['clock'],
         description: 'A single global substitution rate shared across all branches (the strict molecular clock).',
-        flagKey: 'timeTree', cliFlag: '--time-tree', specType: 'strictClock',
+        flagKey: 'strictClock', cliFlag: '--strict-clock', impliesTimeTree: true, specType: 'strictClock',
         outputs: [], optionKeys: [],
         parameters: [], operators: [],
     },
