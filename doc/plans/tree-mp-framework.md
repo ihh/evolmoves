@@ -92,6 +92,18 @@ Felsenstein reduction. This decouples side-stream internals from the anchor.
 - **Logit-space PSWMs.** Keep every stream's per-node state as unnormalised log-vectors (the log-CLV backbone
   already is) — the natural home for linear/MLP/attention, and it makes positional **entropy** (softmax →
   per-column entropy) a cheap conservation/confidence signal for the realignment/envelope heads.
+- **Auxiliary "neural momentum" (fair comparison to HMC) (Ian, 2026-07-04).** MCMC is Markov, so a learned
+  proposal cannot carry persistence across moves without breaking DB — UNLESS the persistence is an auxiliary
+  variable, which is exactly what HMC's momentum is. To make the HMC baseline (roadmap F5.11) FAIR to the
+  neural kernel, give the neural kernel its OWN auxiliary state `u`: augment the target to `π(x)·p(u)` with a
+  fixed marginal `p(u)`, and let the policy read/write `u` however it likes, with the firewall preserving DB on
+  the joint `(x,u)`. Refresh `u ~ p(u)` periodically (a Gibbs step, always accepted — the HMC momentum-refresh
+  analog) for ergodicity in `u`. Two flavours: **discrete `u` + categorical proposal** (DB = the categorical
+  density ratio, no Jacobian — easiest); **Gaussian `u`** (the direct momentum analog; deterministic transform
+  ⇒ a straightforward Jacobian in the acceptance, stochastic ⇒ the density ratio). It only helps once the reward
+  credits the momentum-like persistence ⇒ a Phase-3/4 experiment (the move-distribution / long-horizon axes),
+  not near-term; but the design is recorded so the HMC comparison is BOTH-get-aux-state (isolating whether the
+  learned policy uses `u` better than leapfrog uses momentum), not neural-handicapped.
 
 ## 5. Canonicality + DB (the sole gate)
 
