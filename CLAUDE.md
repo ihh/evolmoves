@@ -19,6 +19,9 @@ drift (checking them is also the fast repo-tidy checklist):
 - **CLI help** (`ts/options-spec.ts` `help:` strings) — MUST stay USER-FACING: what a flag
   does + valid values. NEVER reference roadmap feature-IDs (`F2.x`), LaTeX `\secref`,
   source-file paths, or issue numbers — those belong in code comments / the roadmap.
+- **No "Mode 1" / "Mode 2" in USER-FACING text** (CLI help, CLI stderr, EvolBrew UI copy) — that is
+  internal jargon for the free-branch-length vs dated-time-tree parameterisations. Say "free branch
+  lengths" / "dated time-tree" (or similar plain language) instead. Fine in code comments. (Ian, 2026-07-03.)
 
 **LaTeX (`doc/tex/main.tex`) is in a class of its own** — the definitive spec, edited ONLY
 by written proposal + explicit approval (see the dedicated section below). If code and
