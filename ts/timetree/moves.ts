@@ -232,16 +232,25 @@ function withNewClockRates(state: ChainState, tree: Tree, newRates: Map<BranchKe
 /**
  * Up-down operator (\secref{timescalingmoves}): the essential Mode-2 mixer.
  * Draw a shared log-scale `δ ~ Uniform(−D, D)`, set `s = e^δ`, scale internal
- * ages UP by `s` (leaves fixed) and every per-branch rate DOWN by `1/s`.  Then
- * `B_n = rate·dur_n` is invariant — the likelihood ratio is exactly 1 — and only
- * the tree-/clock-prior ratios and the Jacobian remain.  The single-shared-`δ`
- * exponent is `κ↑−κ↓` (\eqref{eq:scalejacobian}) with κ↑ = #internal ages and
- * κ↓ = #rates = 2N−2, i.e. `s^(−(N−1))` ⇒ `logHR = (κ↑−κ↓)·δ` (the bare
- * exponent — NOT BEAST's `−2`, which belongs to a linearly-uniform `s`).
+ * ages UP by `s` (leaves fixed) and every stored per-branch rate DOWN by `1/s`.
+ * Then `B_n = rate·dur_n` is invariant — the likelihood ratio is exactly 1 — and
+ * only the tree-/clock-prior ratios and the Jacobian remain.  The single-shared-`δ`
+ * exponent is `κ↑−κ↓` (\eqref{eq:scalejacobian}) with κ↑ = #internal ages and κ↓ =
+ * the number of INDEPENDENT rate coordinates scaled by `1/s`:
+ *   - UCLN (`strict:false`, default): each of the 2N−2 per-branch rates is a free
+ *     coordinate, so κ↓ = 2N−2 and the exponent is `s^(−(N−1))` (\eqref{eq:updownacc}).
+ *   - STRICT clock (`strict:true`): all branches share ONE rate scalar ρ, so the
+ *     2N−2 stored copies (kept equal by dividing them all by the same `s`) are a
+ *     SINGLE degree of freedom ⇒ κ↓ = 1 and the exponent is `s^(N−2)` — the κ↓=1
+ *     instance of the SAME \eqref{eq:scalejacobian}.  Using the UCLN κ↓=2N−2 here
+ *     biases the shared-rate marginal (empirically ~0.75 nat on a 3-leaf fixture).
+ * `logHR = (κ↑−κ↓)·δ` (the bare exponent — NOT BEAST's `−2`, which belongs to a
+ * linearly-uniform `s`).
  */
-export function upDownOp(opts: { logScaleBound?: Real } = {}): Operator {
+export function upDownOp(opts: { logScaleBound?: Real; strict?: boolean } = {}): Operator {
     const D = opts.logScaleBound ?? 0.5;
     if (!(D > 0) || !Number.isFinite(D)) throw new Error(`upDownOp: logScaleBound must be positive finite, got ${D}`);
+    const strict = !!opts.strict;
     return {
         name: 'upDown',
         constraints: { preserves: ['derivedBranchLengths'] },
@@ -266,8 +275,12 @@ export function upDownOp(opts: { logScaleBound?: Real } = {}): Operator {
             // Tip-dating: same out-of-support guard as timesScaling (clean −∞ self-reject).
             if (!timeOrderValid(newTimes, tree, root)) return { proposed: state, logHR: -Infinity };
             const newRates = new Map<BranchKey, Real>();
-            let kDown = 0;
-            for (const [bk, r] of rates) { newRates.set(bk, r / s); kDown += 1; }
+            let nRates = 0;
+            for (const [bk, r] of rates) { newRates.set(bk, r / s); nRates += 1; }
+            // κ↓ = the number of INDEPENDENT rate coordinates: 2N−2 free per-branch
+            // rates under UCLN, but exactly 1 (the shared scalar ρ) under a strict
+            // clock even though 2N−2 equal copies are stored (see the doc-comment).
+            const kDown = strict ? 1 : nRates;
             const newExtra = new Map(state.extra);
             newExtra.set('tree.nodeTimes', nodeTimesStateSlot(newTimes));
             newExtra.set('tree.clockRates', clockRatesStateSlot(newRates));
