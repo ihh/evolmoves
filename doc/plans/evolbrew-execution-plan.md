@@ -42,8 +42,21 @@ Do these IN THIS ORDER, deferring public deployment:
    no FASTA/Newick ingest) — pair it with an in-browser `evolmoves init`-equivalent (FASTA + optional Newick
    → prepared Stockholm). Having the data client-side is ALSO the prerequisite for Phase 2 running the chain
    in-browser, so this bridges v1 → v2.
-3. **Phase 2 — in-browser launcher + live dashboard** (Web-Worker sampler over the 0B WASM path; stream
-   `onThinnedSample` → one React renderer per `OutputType`).
+3. **Phase 2 — in-browser launcher + live dashboard.** Broken into:
+   - **2a ✅ (done, `a5b090a`).** `CheckpointStore` adapter (`ts/checkpoint-store.ts`) — the runners drop their
+     `import 'fs'` (lazy-require pattern), so a Web Worker can import them; Node behavior byte-identical.
+   - **2b-i (the load-bearing refactor).** The CLI `mcmc` action (`ts/cli/evolmoves.ts` ~488–2300) builds the
+     target + registers plugins + dispatches the run ALL inline, reading files via `fs` (`loadModel`, input
+     `parseStockholm`, `detectAlphabet`). Extract a PURE, fs-free `runFromManifest`-style core over the
+     SINGLE-CHAIN path (`runMCMC` ~2296) that takes an in-memory `History` + resolved params/alphabet + the
+     parsed opts + callbacks (`onSample`, `checkpointStore`); the CLI does its file reads then calls it
+     (behavior unchanged — existing `mcmc`/CLI tests are the equivalence gate). Families/replica/multichain
+     stay CLI-only for browser v1.
+   - **2b-ii.** `sampler.worker.ts` wrapping the pure core; `onThinnedSample`/`onAsdsf` → `postMessage`;
+     start/pause/resume; thinned + batched payloads.
+   - **2c.** One React renderer per `OutputType` (trace+histogram `scalar-posterior`, skyline/HPD
+     `trajectory`, MSA-overview + tracks `site-*`/`node-*`, heatmap `coupling-matrix`), fed the in-memory
+     alignment from the direct-data-entry increment — no file round-trip.
 
 Deploy (0A hosting on EvolMoves.org) happens AFTER, when Ian calls for it.
 
