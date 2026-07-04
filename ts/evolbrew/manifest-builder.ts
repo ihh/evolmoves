@@ -158,6 +158,20 @@ export function buildManifestOptions(config: BuilderConfig, plugins: PluginDescr
         }
     }
 
+    // (M10) Required SHARED top-level inputs (e.g. serial/dated tree priors need `dates`, or all tips are
+    // age 0 and the run is degenerate at launch).  ONE generic rule — each active plugin's declared
+    // `requiresInput` — NO tree-prior name list.  (Distinct from M8's `requiredOptionKeys`, which are a
+    // plugin's OWN sub-form options; these are shared inputs owned by the Files panel.)
+    for (const name of config.activePlugins) {
+        const d = plugins.find((p) => p.name === name);
+        for (const key of d?.requiresInput ?? []) {
+            const v = config.optionValues?.[key];
+            if (v === undefined || v === '') {
+                throw new Error(`manifest-builder: '${d!.name}' requires the '${key}' input to be provided.`);
+            }
+        }
+    }
+
     const raw: Record<string, string | boolean | undefined> = { ...defaultOptionSeed() };
     const specByKey = new Map(optionSpecsFor('mcmc').map((s) => [s.key, s]));
 
