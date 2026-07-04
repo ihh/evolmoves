@@ -98,13 +98,13 @@ describe('evolmoves CLI', () => {
         // test.stk tree is ((a,b)x,(c,d)y)z; — root z is degree-2.  Mode-1 suppresses
         // it so topology moves see the unrooted tree (7 nodes → 6, 6 branches → 5).
         const { stderr } = runCLI(['-i', STK_FILE, '-m', MODEL_FILE, '-n', '2', '--seed', '1']);
-        expect(stderr).toContain('Un-rooted Mode-1 tree');
+        expect(stderr).toContain('Un-rooted (untimed) tree');
         expect(stderr).toContain('6 nodes, 5 branches');
     });
 
     it('mcmc --time-tree keeps its dated root (does NOT un-root)', async () => {
         const { stderr } = runCLI(['-i', STK_FILE, '-m', MODEL_FILE, '-n', '2', '--seed', '1', '--time-tree']);
-        expect(stderr).not.toContain('Un-rooted Mode-1 tree');
+        expect(stderr).not.toContain('Un-rooted (untimed) tree');
         expect(stderr).toContain('7 nodes, 6 branches');
     });
 
