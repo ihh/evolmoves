@@ -118,8 +118,9 @@ export function RadioGroup({ name, options, value, noneLabel, onChange, renderSu
     );
 }
 
-/** Render the option sub-form for a compositional checkbox plugin (shown only when checked — the
- *  Collapse transition is deliberately NOT applied to checkboxes, only to radio sub-options). */
+/** Render the option sub-form for a compositional checkbox plugin.  The sub-options are always MOUNTED
+ *  and wrapped in a `Collapse` (like the radio sub-options) so toggling the checkbox reveals/hides them
+ *  with the SAME smooth animation as every other panel, instead of the list jumping. */
 export function CheckboxPlugin({ descriptor, checked, onToggle, optValues, setOpt }: {
     descriptor: PluginDescriptor; checked: boolean; onToggle: (on: boolean) => void;
     optValues: OptValues; setOpt: SetOpt;
@@ -131,8 +132,10 @@ export function CheckboxPlugin({ descriptor, checked, onToggle, optValues, setOp
                 <input type="checkbox" checked={checked} onChange={(e) => onToggle(e.target.checked)} />
                 <span>{descriptor.displayName}</span>
             </label>
-            {checked && specs.length > 0 && (
-                <PluginOptions specs={specs} optValues={optValues} setOpt={setOpt} requiredKeys={requiredOptionKeysOf(descriptor)} />
+            {specs.length > 0 && (
+                <Collapse open={checked}>
+                    <PluginOptions specs={specs} optValues={optValues} setOpt={setOpt} requiredKeys={requiredOptionKeysOf(descriptor)} />
+                </Collapse>
             )}
         </div>
     );

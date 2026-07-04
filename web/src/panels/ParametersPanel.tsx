@@ -6,6 +6,7 @@
  *   - one group per active plugin that owns sampleable quantities.
  */
 import { proposalModelByName } from '../../../ts/proposal-models';
+import { Collapse } from '../components/Collapse';
 import { Panel } from './ui';
 import {
     PROMOTE_TARGETS, INDEL_BASE_TOGGLES, SPEC_BY_KEY, sampleControls,
@@ -45,7 +46,10 @@ export function ParametersPanel({
     const substPromoteActive = substPromote !== null && substPromote !== 'none' && activeSubstFactor === substPromote.target;
     // The promote target's per-parameter toggles + the "nothing checked" warning (round-2: GTR's
     // π + exchangeabilities can both be off).  Shared "all weight toggles off" test with the groups below.
-    const promoteControls = substPromoteActive ? sampleControls(descByName.get((substPromote as { target: string }).target)!) : [];
+    // Computed whenever a promote target EXISTS (not only when active) so the `Collapse`-wrapped
+    // sub-toggles stay MOUNTED through the contract animation when the master toggle is switched off.
+    const promoteTarget = substPromote !== null && substPromote !== 'none' ? substPromote.target : null;
+    const promoteControls = promoteTarget ? sampleControls(descByName.get(promoteTarget)!) : [];
     const allWeightsOff = (controls: SampleControl[]) => {
         const weightCtrls = controls.filter((c) => c.off === '0');
         return weightCtrls.length > 0 && !weightCtrls.some((c) => isControlChecked(c, isSampled));
@@ -81,20 +85,22 @@ export function ParametersPanel({
                                         <input type="checkbox" checked={substPromoteActive} onChange={(e) => selectPlugin(substPromote.target, e.target.checked)} />
                                         <span>{substPromote.label}</span>
                                     </label>
-                                    {promoteControls.map((c) => (
-                                        <label className="param-toggle promote-sub" key={c.key} title={c.title}>
-                                            <input type="checkbox" checked={isControlChecked(c, isSampled)} onChange={(e) => applySampleControlToggle(c, e.target.checked, setOpt)} />
-                                            <span>{c.label}</span>
-                                        </label>
-                                    ))}
-                                    {promoteWarning && (
-                                        <p className="param-warning">⚠ No parameters checked — nothing will be sampled (the model stays fixed). Check at least one.</p>
-                                    )}
+                                    <Collapse open={substPromoteActive}>
+                                        {promoteControls.map((c) => (
+                                            <label className="param-toggle promote-sub" key={c.key} title={c.title}>
+                                                <input type="checkbox" checked={isControlChecked(c, isSampled)} onChange={(e) => applySampleControlToggle(c, e.target.checked, setOpt)} />
+                                                <span>{c.label}</span>
+                                            </label>
+                                        ))}
+                                        <Collapse open={promoteWarning}>
+                                            <p className="param-warning">⚠ No parameters checked — nothing will be sampled (the model stays fixed). Check at least one.</p>
+                                        </Collapse>
+                                    </Collapse>
                                 </>
                             )}
                         </div>
                     )}
-                    {indelBaseShown && (
+                    <Collapse open={indelBaseShown}>
                         <div className="param-group">
                             <div className="pg-name">TKF92 (base indel)</div>
                             <label className="param-toggle" title="Co-sample the base TKF92 insertion/deletion parameters (otherwise held fixed).">
@@ -105,25 +111,23 @@ export function ParametersPanel({
                                 />
                                 <span>Sample the indel parameters</span>
                             </label>
-                            {sel.selected.has('indel-rates') && (
-                                <>
-                                    {INDEL_BASE_TOGGLES.map((t) => (
-                                        <label className="param-toggle promote-sub" key={t.key} title={SPEC_BY_KEY.get(t.key)?.help}>
-                                            <input
-                                                type="checkbox"
-                                                checked={isSampled(t.key)}
-                                                onChange={(e) => setOpt(t.key, e.target.checked ? '1' : '0')}
-                                            />
-                                            <span>{t.label}</span>
-                                        </label>
-                                    ))}
-                                    {INDEL_BASE_TOGGLES.every((t) => !isSampled(t.key)) && (
-                                        <p className="param-warning">⚠ No parameters checked — nothing will be sampled (the indel model stays fixed). Check at least one.</p>
-                                    )}
-                                </>
-                            )}
+                            <Collapse open={sel.selected.has('indel-rates')}>
+                                {INDEL_BASE_TOGGLES.map((t) => (
+                                    <label className="param-toggle promote-sub" key={t.key} title={SPEC_BY_KEY.get(t.key)?.help}>
+                                        <input
+                                            type="checkbox"
+                                            checked={isSampled(t.key)}
+                                            onChange={(e) => setOpt(t.key, e.target.checked ? '1' : '0')}
+                                        />
+                                        <span>{t.label}</span>
+                                    </label>
+                                ))}
+                                <Collapse open={INDEL_BASE_TOGGLES.every((t) => !isSampled(t.key))}>
+                                    <p className="param-warning">⚠ No parameters checked — nothing will be sampled (the indel model stays fixed). Check at least one.</p>
+                                </Collapse>
+                            </Collapse>
                         </div>
-                    )}
+                    </Collapse>
                     {paramGroups.map((g) => (
                         <div className="param-group" key={g.name}>
                             <div className="pg-name">{g.displayName}</div>

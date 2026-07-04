@@ -2,6 +2,7 @@
  * FilesPanel — input alignment, alphabet picker (when no -m model file), optional model JSON + output.
  * These feed the manifest's `inputs`/`--alphabet`/`--subst-model` (see App's `built` config assembly).
  */
+import { Collapse } from '../components/Collapse';
 import { Panel, PathField } from './ui';
 
 export function FilesPanel({
@@ -30,13 +31,13 @@ export function FilesPanel({
                         <option value="custom">Custom…</option>
                     </select>
                 </label>
-                {alphabet === 'custom' && !usingModelFile && (
+                <Collapse open={alphabet === 'custom' && !usingModelFile}>
                     <label className="ap-field">
                         <span className="ap-label">Custom alphabet</span>
                         <input type="text" value={customAlphabet} disabled={usingModelFile} onChange={(e) => setCustomAlphabet(e.target.value)}
                             placeholder="e.g. ACGT  —  or comma-separated tokens (AAA,AAC,…) for codons" />
                     </label>
-                )}
+                </Collapse>
                 <p className="ap-hint">{usingModelFile
                     ? 'Overridden by the model file.'
                     : autoDetect
