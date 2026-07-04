@@ -20,6 +20,25 @@ a fully-offline equivalent; the paid managed-AWS tier is deliberately LAST.
 The plan is FOUR foundational infrastructure tracks (Phase 0, parallelisable, mostly "safe to build now")
 feeding the FOUR product tiers (v1→v4) already specified in the design doc.
 
+## ⇒ Current execution order (Ian, 2026-07-04)
+
+Do these IN THIS ORDER, deferring public deployment:
+
+1. **Finish Phase 1 — EXCEPT deploy.** Complete the config-builder v1 (naive-user QA fixes landed as the
+   M9–M15 generic mechanisms; remaining: the read-only react-msaview + tree **input inspector**, and any
+   descriptor-completion tail). Do NOT do the 0A hosting/deploy step yet — v1 keeps running from the Vite
+   dev/build locally.
+2. **Direct entry of sequences / data via the UI** (was backlog #29). Let the user PASTE or UPLOAD/drag-drop
+   the actual sequence data (FASTA / Stockholm / Newick) in the browser, not just type a file PATH for the
+   CLI to read. This also resolves the top naive-user QA blocker (input must be Stockholm-with-embedded-tree,
+   no FASTA/Newick ingest) — pair it with an in-browser `evolmoves init`-equivalent (FASTA + optional Newick
+   → prepared Stockholm). Having the data client-side is ALSO the prerequisite for Phase 2 running the chain
+   in-browser, so this bridges v1 → v2.
+3. **Phase 2 — in-browser launcher + live dashboard** (Web-Worker sampler over the 0B WASM path; stream
+   `onThinnedSample` → one React renderer per `OutputType`).
+
+Deploy (0A hosting on EvolMoves.org) happens AFTER, when Ian calls for it.
+
 ---
 
 ## Phase 0 — foundational infrastructure (parallel tracks, start now)
