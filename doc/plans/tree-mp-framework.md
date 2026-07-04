@@ -97,13 +97,22 @@ Felsenstein reduction. This decouples side-stream internals from the anchor.
 
 The featurizer-invariance is the SOLE selection-correctness gate (flux/DB is provably blind to a miscalibrated
 selection weight). The dominant hazard, verified:
-- **G-DOMINANT (hard gate): the MSA COLUMN axis is NOT canonical.** `BuildMSA` (`history.ts:275`) roots at
-  `Math.max(...nodes)` and orders columns by a node-id-dependent postorder scan. So **any Mamba across MSA
-  columns at INTERNAL nodes is non-DB-safe as specified.** SAFE DEFAULT: Mamba only at LEAVES over the
-  **ungapped** `history.seqs` sequence (intrinsic 5'→3' order, relabel-invariant — exactly what `nn-ssm.ts`
-  already does, gated by `nn-ssm-invariance.test.ts`). Internal-node/gapped-column Mamba is gated on **FIX A**
-  (a content-derived canonical column order — an own increment + invariance test; possibly not always uniquely
-  definable on a partial order → an open problem, §8).
+- **The MSA COLUMN axis is not *relabel*-invariant** (`BuildMSA`, `history.ts:275`, roots at `Math.max(...nodes)`
+  + a node-id-dependent postorder scan) — but relabel-invariance is a SUFFICIENT, not NECESSARY, condition
+  (Ian, 2026-07-04). The actual requirement is forward/reverse CONSISTENCY of the scorer, and for the reattach
+  surrogate it holds structurally: forward and reverse score the SAME reduced tree T′ (H−X = H′−X, since H,H′
+  differ only in X's attachment), and `DeleteBranch`/`MergeBranches` preserve the surviving node ids ⇒ T′ has
+  the same labeling, same max-id root, same column order computed from H or H′ ⇒ by the "arbitrary weights
+  affect mixing not correctness" firewall, ANY deterministic scorer (even a node-id-dependent column order,
+  hence internal-node Mamba across columns) is DB-exact. So **FIX A is DOWNGRADED**: not a content-canonical
+  column-order increment, but (i) a forward/reverse column-order CONSISTENCY TEST for the reattach (verify, do
+  NOT assume — flux/DB is blind to a renumbering violation; a passing test closes the blind spot; a failing one
+  localizes a bug), plus (ii) a stable root convention. On the SAFE side, leaf-over-ungapped-sequence Mamba is
+  canonical-for-free regardless; and ΔT=0-at-gaps makes a GAPPED-row Mamba equivalent to the ungapped-sequence
+  one (exp(A·0)=1 perfect retention, B·0=0 no input) ⇒ canonical gap-skip for free. FIX A survives ONLY for the
+  intact-tree heads (move-type/source/realignment), where H,H′ genuinely differ and fwd/rev do NOT share a
+  reduced tree — those need a stable-root/canonical-column convention or true relabel-invariance, analyzed
+  per-head.
 - **G-LATENT:** never concat a binary node's two children in `Children()` order (a child-order leak). Use an
   order-free reduce, or the per-EDGE `τ = proj(D_parent, D_child_of_this_edge, t)` form (canonical by
   construction — an edge names one parent + one child).
@@ -173,10 +182,11 @@ eigendecomp dispatch); the reproduce-`sSubst` training gate; the `candidateScore
 
 ## 8. Open questions + deferrals (named)
 
-- **FIX A** (canonical MSA column order): a total order on a *partial* order is a choice; content-derived
-  (residue-multiset over leaves by a leaf-intrinsic key à la `nn-ssm.ts:seqCompare`), ties broken content-only,
-  never node id. May not be uniquely definable for irreducibly-concurrent columns — an open problem; needs its
-  own invariance test before ANY internal-node/gapped Mamba is DB-safe on-policy.
+- **FIX A (downgraded, see §5):** for the REATTACH surrogate, replaced by a forward/reverse column-order
+  consistency test + a stable root convention (internal-node Mamba is likely DB-safe with NO content-canonical
+  order, because fwd/rev share the reduced tree T′). Content-canonical column order is retained only as a
+  fallback if that test fails, and as the real requirement for the intact-tree heads (move-type/source/
+  realignment). ΔT=0-at-gaps gives canonical gap-skip for row Mambas for free.
 - Mamba exact pass-through needs `ssmPassSeq` (per-position output — `encodeRowSSM` pools and DISCARDS it today)
   AND `Dm` settable to `A` (`SSM_DM=4` is a frozen const). If it can't pass through, that IS the finding (a
   skip must be wired).
