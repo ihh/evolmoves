@@ -38,6 +38,9 @@ interface Critter {
     restAngle: number;  // resting rotation (deg); the spin offset decays to 0 here
     y0: number;         // initial vertical offset (px, + = below rest); animates along the parabola to 0
     vertical: VerticalMode;
+    driftX?: number;    // horizontal start offset (px, + = right of rest) → drifts linearly to 0 (constant
+                        // horizontal velocity = the projectile's x).  On `margin-left` (px, NOT rotated by
+                        // the spin, own linear track — folding it into `translate` would make x overshoot).
 }
 
 /** Parabola coefficients a=½g, b=vy0 (c=y0) from y(0)=y0, y(1)=0 and the chosen mode. */
@@ -63,28 +66,33 @@ function verticalEase(c: Critter): string {
     return `cubic-bezier(0.3333, ${r(alpha / 3)}, 0.6667, ${r(alpha / 3 + 1 / 3)})`;
 }
 
-/** One critter → its rest state + two decoupled animations, plus its two keyframes. */
+/** One critter → its rest state + its decoupled animations, plus their keyframes. */
 function critterCSS(prefix: string, c: Critter): { rule: string; keyframes: string } {
     const yName = `${prefix}fall-y-${c.key}`;
     const sName = `${prefix}spin-${c.key}`;
-    const rule =
-        `.logo .critter-${c.key} { translate: -50% 0; rotate: ${c.restAngle}deg; ` +
-        `animation: ${yName} ${DUR} ${verticalEase(c)}, ${sName} ${DUR} linear; }`;
-    const keyframes =
+    const anims = [`${yName} ${DUR} ${verticalEase(c)}`, `${sName} ${DUR} linear`];
+    let keyframes =
         `@keyframes ${yName} { from { translate: -50% ${r(c.y0, 2)}px; } to { translate: -50% 0; } }\n` +
         `@keyframes ${sName} { from { rotate: calc(${c.restAngle}deg + var(--spin, 0deg)); } to { rotate: ${c.restAngle}deg; } }`;
+    if (c.driftX) {
+        const dName = `${prefix}drift-${c.key}`;
+        anims.push(`${dName} ${DUR} linear`);   // constant horizontal velocity (the projectile's x)
+        keyframes += `\n@keyframes ${dName} { from { margin-left: ${c.driftX}px; } to { margin-left: 0; } }`;
+    }
+    const rule = `.logo .critter-${c.key} { translate: -50% 0; rotate: ${c.restAngle}deg; animation: ${anims.join(', ')}; }`;
     return { rule, keyframes };
 }
 
 // --- the six critters -------------------------------------------------------------------------------
 // Desktop fan (left / centre / right): each rises (decelerating) to the SAME subtle 3px overshoot apex,
-// then falls (accelerating) to rest — one parabola.  Equal overshoot; the peak TIMES stagger because the
-// start depths differ (centre shallowest ⇒ earliest peak, right deepest ⇒ latest).  (No horizontal drift
-// in this pass — pure vertical throw + spin.)
+// then falls (accelerating) to rest — one parabola.  Equal overshoot; the peak TIMES stagger via start
+// depth: the CENTRE starts deepest ⇒ most upward launch velocity ⇒ peaks LAST (subtly), the two sides
+// (equal, shallower) peak together a touch earlier.  The sides also drift outward from a slight inward
+// start (±8px on margin-left, a separate constant-velocity track); the centre goes straight up.
 const DESKTOP: Critter[] = [
-    { key: '0', restAngle: 54, y0: 20, vertical: { kind: 'apexHeight', apexY: -3 } },
-    { key: '1', restAngle: -3, y0: 17, vertical: { kind: 'apexHeight', apexY: -3 } },
-    { key: '2', restAngle: -54, y0: 23, vertical: { kind: 'apexHeight', apexY: -3 } },
+    { key: '0', restAngle: 54, y0: 19, vertical: { kind: 'apexHeight', apexY: -3 }, driftX: 8 },
+    { key: '1', restAngle: -3, y0: 25, vertical: { kind: 'apexHeight', apexY: -3 } },
+    { key: '2', restAngle: -54, y0: 19, vertical: { kind: 'apexHeight', apexY: -3 }, driftX: -8 },
 ];
 // Mobile stack (top / middle / bottom): start compressed near the top (each begins higher above its rest
 // row) and fall under gravity to their spread rows, with increasing launch velocity down the stack
@@ -118,7 +126,7 @@ writeFileSync('web/src/logo-keyframes.generated.css', css);
 for (const [label, list] of [['desktop', DESKTOP], ['mobile', MOBILE]] as const) {
     for (const c of list) {
         const { a, b } = parabola(c);
-        const apexT = c.vertical.kind === 'apex' ? c.vertical.apexT : -b / (2 * a);
+        const apexT = -b / (2 * a);   // parabola vertex (apex time); may be <0 for a monotonic mobile fall
         const apexY = a * apexT * apexT + b * apexT + c.y0;
         console.log(
             `${label} critter-${c.key}: g=${r(2 * a, 2)} vy0=${r(b, 2)} apexT=${r(apexT, 3)} ` +

@@ -4,16 +4,18 @@
    (left/top/height) stays in styles.css.  Regenerate after editing the critter parameters here. */
 
 /* desktop fan */
-.logo .critter-0 { translate: -50% 0; rotate: 54deg; animation: fall-y-0 800ms cubic-bezier(0.3333, 1.0436, 0.6667, 1.3769), spin-0 800ms linear; }
-.logo .critter-1 { translate: -50% 0; rotate: -3deg; animation: fall-y-1 800ms cubic-bezier(0.3333, 1.0881, 0.6667, 1.4214), spin-1 800ms linear; }
-.logo .critter-2 { translate: -50% 0; rotate: -54deg; animation: fall-y-2 800ms cubic-bezier(0.3333, 1.0096, 0.6667, 1.3429), spin-2 800ms linear; }
+.logo .critter-0 { translate: -50% 0; rotate: 54deg; animation: fall-y-0 800ms cubic-bezier(0.3333, 1.057, 0.6667, 1.3903), spin-0 800ms linear, drift-0 800ms linear; }
+.logo .critter-1 { translate: -50% 0; rotate: -3deg; animation: fall-y-1 800ms cubic-bezier(0.3333, 0.9911, 0.6667, 1.3244), spin-1 800ms linear; }
+.logo .critter-2 { translate: -50% 0; rotate: -54deg; animation: fall-y-2 800ms cubic-bezier(0.3333, 1.057, 0.6667, 1.3903), spin-2 800ms linear, drift-2 800ms linear; }
 
-@keyframes fall-y-0 { from { translate: -50% 20px; } to { translate: -50% 0; } }
+@keyframes fall-y-0 { from { translate: -50% 19px; } to { translate: -50% 0; } }
 @keyframes spin-0 { from { rotate: calc(54deg + var(--spin, 0deg)); } to { rotate: 54deg; } }
-@keyframes fall-y-1 { from { translate: -50% 17px; } to { translate: -50% 0; } }
+@keyframes drift-0 { from { margin-left: 8px; } to { margin-left: 0; } }
+@keyframes fall-y-1 { from { translate: -50% 25px; } to { translate: -50% 0; } }
 @keyframes spin-1 { from { rotate: calc(-3deg + var(--spin, 0deg)); } to { rotate: -3deg; } }
-@keyframes fall-y-2 { from { translate: -50% 23px; } to { translate: -50% 0; } }
+@keyframes fall-y-2 { from { translate: -50% 19px; } to { translate: -50% 0; } }
 @keyframes spin-2 { from { rotate: calc(-54deg + var(--spin, 0deg)); } to { rotate: -54deg; } }
+@keyframes drift-2 { from { margin-left: -8px; } to { margin-left: 0; } }
 
 @media (max-width: 560px) {
     .logo .critter-0 { translate: -50% 0; rotate: 7deg; animation: mfall-y-0 800ms cubic-bezier(0.3333, 0, 0.6667, 0.3333), mspin-0 800ms linear; }
