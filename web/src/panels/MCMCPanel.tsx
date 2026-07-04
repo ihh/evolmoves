@@ -12,10 +12,13 @@ const MCMC_KEYS = ['iterations', 'seed', 'thinning', 'burnIn', 'maxSeconds'];
 export function MCMCPanel({ sel }: { sel: ModelSelection }) {
     return (
         <Panel title="MCMC">
-            {MCMC_KEYS.map((k) => {
-                const s = SPEC_BY_KEY.get(k);
-                return s ? <OptionField key={k} spec={s} value={sel.optValues[k]} onChange={sel.setOpt} /> : null;
-            })}
+            {/* `.opt-grid` lines the flag labels, inputs and default hints up in columns (shared style). */}
+            <div className="opt-grid">
+                {MCMC_KEYS.map((k) => {
+                    const s = SPEC_BY_KEY.get(k);
+                    return s ? <OptionField key={k} spec={s} value={sel.optValues[k]} onChange={sel.setOpt} /> : null;
+                })}
+            </div>
         </Panel>
     );
 }
