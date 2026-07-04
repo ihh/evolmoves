@@ -243,6 +243,8 @@ export const treePriorRegistry: TreePriorDescriptor[] = [
         outputs: ['timed-tree', 'trajectory', 'node-label', 'scalar-posterior'],
         requiresLeafAnnotations: ['phylogeography.deme'],
         optionKeys: ['bdmmDemeData', 'bdmmRho', 'bdmmReSd', 'bdmmDeltaPrior', 'bdmmMigPrior', 'bdmmRootPrior', 'weightBdmmRe', 'weightBdmmDelta', 'weightBdmmSamplingProportion', 'weightBdmmMigration'],
+        // (M8) --bdmm-deme-data (leaf→type TSV) is REQUIRED for the run (CLI refuses without it, cli:1313).
+        requiredOptionKeys: ['bdmmDemeData'],
         impliesTimeTreeMessage: '--bdmm implies --time-tree (Mode-2): the multi-type birth-death scores node times (serial tip ages via --dates; per-leaf types via --bdmm-deme-data).',
         parameters: [
             { name: 'bdmm.Re', semanticType: 'positive-real', displayName: 'Per-type R_e', description: 'Per-type effective reproduction number (length-K vector).' },
@@ -276,6 +278,15 @@ export const treePriorRegistry: TreePriorDescriptor[] = [
         exclusiveGroup: 'tree-prior', impliesTimeTree: true, outputs: ['timed-tree', 'node-label'],
         requiresLeafAnnotations: ['phylogeography.deme'],
         optionKeys: ['mascoDemeData', 'mascoNe', 'mascoMigration', 'mascoNePrior', 'mascoMigPrior', 'weightMascoNe', 'weightMascoMigration'],
+        // (M8) --masco-deme-data (leaf→deme TSV) is REQUIRED for the run (CLI refuses without it, cli:1287).
+        requiredOptionKeys: ['mascoDemeData'],
+        // (M3) MASCO is a structured-coalescent tree prior chosen under Trees — the Phylogeography panel
+        // shows this wayfinding note (even when inactive) so users know where structured phylogeography lives.
+        groupNotes: [{
+            group: 'phylogeography',
+            whenActive: 'MASCO (structured coalescent) is selected under Trees.',
+            always: 'Structured-coalescent phylogeography is under Trees (MASCO).',
+        }],
         impliesTimeTreeMessage: '--masco implies --time-tree (Mode-2): the structured coalescent needs node times.',
         parameters: [
             { name: 'mascot.Ne', semanticType: 'positive-real', displayName: 'Per-deme effective size Ne', description: 'Per-deme effective population size (length-K vector).' },

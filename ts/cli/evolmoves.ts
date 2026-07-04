@@ -712,6 +712,19 @@ async function executeMcmcRun(opts: any): Promise<void> {
         // lists — so a new substitution plugin is a registry entry, not an edit to every sibling.
         const { checkFactorExclusivity } = await import('../factor-registry');
         checkFactorExclusivity(opts);
+        // Cross-category exclusions DECLARED via `conflictsWith` on the descriptors (the SINGLE source
+        // the EvolBrew builder's validateSelection + the UI also read) — e.g. --sample-cmixture vs
+        // --gamma / --invariable (which carry no exclusive group, so checkFactorExclusivity can't see
+        // them; gtr+cmixture IS caught above, both owning the substitution factor).  Derives the rule
+        // from the c-mixture descriptor's conflictsWith — no hard-coded list here or in the UI.
+        const { allPlugins } = await import('../plugin-registry-index');
+        const { findDeclaredOptsConflict } = await import('../plugin-registry');
+        const declaredConflict = findDeclaredOptsConflict(opts, allPlugins());
+        if (declaredConflict) {
+            const [a, b] = declaredConflict;
+            process.stderr.write(`Error: ${a.cliFlag ?? a.flagKey} and ${b.cliFlag ?? b.flagKey} are mutually exclusive (distinct substitution sub-models); choose one.\n`);
+            process.exit(1);
+        }
         // F3.3 node-age calibration + monophyly constraint (\secref{nodecalibration}); both are
         // Mode-2 (a calibration scores node ages; monophyly is DB-validated via the Mode-2
         // reattach support restriction).
@@ -1474,10 +1487,9 @@ async function executeMcmcRun(opts: any): Promise<void> {
             // Holmes-Rubin block-Gibbs moves of \secref{subparamgibbsmix}: mixing
             // weights, per-class profiles, shared exchangeabilities.  Requires a
             // profile-mixture (BlockyRateMatrix) model; SEED from it (mixtureParamsFromRateMatrix).
-            if (opts.gtr || opts.gamma || opts.invariable) {
-                process.stderr.write('Error: --sample-cmixture (site-class mixture) is mutually exclusive with --gtr / --gamma / --invariable (distinct substitution sub-models)\n');
-                process.exit(1);
-            }
+            // (Mutual exclusion with --gtr / --gamma / --invariable is now enforced upfront by
+            // checkFactorExclusivity (gtr) + findDeclaredOptsConflict on the c-mixture descriptor's
+            // conflictsWith (gamma / invariable) — see the exclusivity block above; one source.)
             if (!(params.sub instanceof BlockyRateMatrix)) {
                 process.stderr.write('Error: --sample-cmixture requires a profile-mixture substitution model (e.g. -m lg-c10.json); the loaded model is not a class mixture\n');
                 process.exit(1);
