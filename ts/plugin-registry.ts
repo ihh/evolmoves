@@ -181,6 +181,40 @@ export interface PluginDescriptor {
      *  beyond the selecting `flagKey` (e.g. BDMM/MASCO need a `--*-deme-data` file).  The builder
      *  validates them (a clear build-error); the UI error-styles the empty inputs. */
     requiredOptionKeys?: string[];
+
+    // --- EvolBrew naive-user-QA mechanisms (M9-M11; declarative field + one generic consumer) ---
+    /** (M9) The alphabet kinds this plugin's model is DEFINED for; unset ⇒ any alphabet.  The single
+     *  generic consumer {@link pluginServesAlphabet} decides visibility (panels hide a plugin whose
+     *  alphabet the data can't be) and validity (the builder rejects a selected plugin that doesn't
+     *  serve the resolved alphabet) — NO per-plugin `if (kind === 'codon')` anywhere.  e.g. the GY94
+     *  codon factors set `['codon']`. */
+    alphabetKinds?: AlphaKind[];
+    /** (M10) SHARED top-level inputs (not this plugin's own sub-form options — those are M8's
+     *  `requiredOptionKeys`) that MUST be provided when this plugin is active, keyed by the builder
+     *  option name, e.g. serial/dated tree priors need `['dates']`.  One generic consumer surfaces +
+     *  error-styles the shared input in Files and the builder validates it — NO tree-prior name list. */
+    requiresInput?: string[];
+    /** (M11) A developer / reference / not-yet-general seam (e.g. the summed-out ancestral target).  The
+     *  generic consumer renders every `experimental` plugin behind ONE "Advanced / experimental"
+     *  disclosure with a standing caution — NO per-plugin special-case. */
+    experimental?: boolean;
+}
+
+/** The alphabet kinds a substitution model can be defined over (M9).  A LOCAL structural union (not
+ *  exported — `proposal-models` owns the public `AlphabetKind`; this avoids a re-export name clash while
+ *  staying assignable from it). */
+type AlphaKind = 'dna' | 'rna' | 'protein' | 'codon' | 'other';
+
+/**
+ * (M9) The ONE generic rule for alphabet-vs-plugin compatibility — used by BOTH the panels (hide an
+ * incompatible factor) and the manifest-builder (reject one).  A plugin with no `alphabetKinds` serves
+ * every alphabet.  When the alphabet is not yet known (`undefined` — a model file or auto-detect, which
+ * could resolve to anything), err toward COMPATIBLE so a valid choice is never hidden; the builder
+ * still catches a genuine mismatch once the alphabet resolves.
+ */
+export function pluginServesAlphabet(d: PluginDescriptor, alphaKind: AlphaKind | undefined): boolean {
+    if (!d.alphabetKinds || alphaKind === undefined) return true;
+    return d.alphabetKinds.includes(alphaKind);
 }
 
 /**

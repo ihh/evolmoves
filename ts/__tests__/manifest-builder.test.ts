@@ -68,6 +68,22 @@ describe('manifest-builder — pure logic', () => {
         expect(ok.gamma).toBe(4);
     });
 
+    it('(M9) rejects an alphabet-restricted factor on the wrong alphabet, allows codon / unknown', () => {
+        // goldman-yang carries alphabetKinds:['codon'] — 61-codon GY94 can't run on protein data.
+        expect(() => buildManifestOptions({
+            activePlugins: ['goldman-yang'], alphabet: 'protein', inputPath: '/in.stk',
+        }, PLUGINS)).toThrow(/codon/);
+        // codon alphabet is fine.
+        expect(() => buildManifestOptions({
+            activePlugins: ['goldman-yang'], alphabet: 'codon', inputPath: '/in.stk',
+        }, PLUGINS)).not.toThrow();
+        // Unknown alphabet (auto-detect: no alphabet, no model file) is allowed — the kernel validates
+        // at run time; the generic rule errs toward showing/allowing a possibly-valid choice.
+        expect(() => buildManifestOptions({
+            activePlugins: ['goldman-yang'], inputPath: '/in.stk',
+        }, PLUGINS)).not.toThrow();
+    });
+
     it('an OPTIONAL-argument value-flag (--sample-mixfrag [file]) stands alone (no value required)', () => {
         // `[file]` is optional ("no argument ⇒ built-in defaults"), UNLIKE `<taxa>` — selecting it
         // without a value must build (flag → true), not throw.

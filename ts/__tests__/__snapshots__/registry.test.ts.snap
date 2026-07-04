@@ -864,6 +864,9 @@ exports[`EvolBrew plugin registry matches the snapshot (version-independent body
       "version": "1.0.0",
     },
     {
+      "alphabetKinds": [
+        "codon",
+      ],
       "category": "substitution",
       "cliFlag": "--sample-gy-omega",
       "description": "Codon dN/dS (ω) substitution.",
@@ -916,6 +919,9 @@ exports[`EvolBrew plugin registry matches the snapshot (version-independent body
       "version": "1.0.0",
     },
     {
+      "alphabetKinds": [
+        "codon",
+      ],
       "category": "substitution",
       "cliFlag": "--sample-site-omega",
       "description": "Per-site dN/dS (ω) mixture over GY94 matrices — positive-selection detection (FUBAR/M8-style).",
@@ -1046,6 +1052,9 @@ exports[`EvolBrew plugin registry matches the snapshot (version-independent body
       "version": "1.0.0",
     },
     {
+      "alphabetKinds": [
+        "codon",
+      ],
       "category": "substitution",
       "cliFlag": "--branch-omega",
       "description": "Per-branch codon dN/dS (ω): a foreground clade under its own ω vs a background ω — detects positive selection on specific lineages (PAML branch test).",
@@ -1089,6 +1098,9 @@ exports[`EvolBrew plugin registry matches the snapshot (version-independent body
       "version": "1.0.0",
     },
     {
+      "alphabetKinds": [
+        "codon",
+      ],
       "category": "substitution",
       "cliFlag": "--branch-site-omega",
       "description": "Branch-site codon dN/dS: a 4-class site×branch mixture where a foreground clade may carry sites under positive selection (ω2>1) while the background stays purifying/neutral — per-site empirical-Bayes P(positive) (PAML branch-site test / model A).",

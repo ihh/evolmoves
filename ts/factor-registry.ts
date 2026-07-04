@@ -48,6 +48,7 @@ export const factorPluginRegistry: FactorPluginDescriptor[] = [
     {
         name: 'goldman-yang', displayName: 'Goldman-Yang M0 (Ka/Ks)', category: 'substitution', description: 'Codon dN/dS (ω) substitution.',
         flagKey: 'sampleGyOmega', cliFlag: '--sample-gy-omega', exclusiveGroup: 'substitution-factor', ownsSubstitution: true, specType: 'goldmanYangKaKs',
+        alphabetKinds: ['codon'],   // (M9) 61-codon GY94 — codon data only
         outputs: ['scalar-posterior'],
         // `sampleGyKappa` (the boolean master, owned here so M1 clears it on deselect) + the two weights.
         optionKeys: ['sampleGyKappa', 'weightGyOmega', 'weightGyKappa'],
@@ -64,6 +65,7 @@ export const factorPluginRegistry: FactorPluginDescriptor[] = [
         name: 'codon-site-omega', displayName: 'Codon site-ω selection mixture', category: 'substitution',
         description: 'Per-site dN/dS (ω) mixture over GY94 matrices — positive-selection detection (FUBAR/M8-style).',
         flagKey: 'sampleSiteOmega', cliFlag: '--sample-site-omega', exclusiveGroup: 'substitution-factor', ownsSubstitution: true, specType: 'codonSiteOmega',
+        alphabetKinds: ['codon'],   // (M9) 61-codon GY94 grid — codon data only
         outputs: ['site-quantity', 'scalar-posterior'],
         parameters: [
             { name: 'siteOmega.weights', semanticType: 'simplex', displayName: 'ω-grid class weights', description: 'Mixture weights over the fixed ω grid (conjugate Dirichlet).' },
@@ -102,6 +104,7 @@ export const factorPluginRegistry: FactorPluginDescriptor[] = [
         name: 'branch-omega', displayName: 'Branch-site ω (lineage selection)', category: 'substitution',
         description: 'Per-branch codon dN/dS (ω): a foreground clade under its own ω vs a background ω — detects positive selection on specific lineages (PAML branch test).',
         flagKey: 'branchOmega', cliFlag: '--branch-omega', exclusiveGroup: 'substitution-factor', ownsSubstitution: true, specType: 'branchOmega',
+        alphabetKinds: ['codon'],   // (M9) 61-codon GY94 — codon data only
         outputs: ['scalar-posterior', 'node-label'],
         optionKeys: ['weightBranchOmega'],
         parameters: [
@@ -113,6 +116,7 @@ export const factorPluginRegistry: FactorPluginDescriptor[] = [
         name: 'branch-site-omega', displayName: 'Branch-site ω (Yang-Nielsen model A)', category: 'substitution',
         description: 'Branch-site codon dN/dS: a 4-class site×branch mixture where a foreground clade may carry sites under positive selection (ω2>1) while the background stays purifying/neutral — per-site empirical-Bayes P(positive) (PAML branch-site test / model A).',
         flagKey: 'branchSiteOmega', cliFlag: '--branch-site-omega', exclusiveGroup: 'substitution-factor', ownsSubstitution: true, specType: 'branchSiteOmega',
+        alphabetKinds: ['codon'],   // (M9) 61-codon GY94 — codon data only
         outputs: ['site-quantity', 'scalar-posterior', 'node-label'],
         optionKeys: ['weightBranchSiteOmega'],
         parameters: [
