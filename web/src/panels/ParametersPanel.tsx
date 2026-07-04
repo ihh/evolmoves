@@ -51,6 +51,9 @@ export function ParametersPanel({
     // For a non-promotable base model whose fixedness is INTRINSIC (JC69 — no free parameters at all),
     // prefer its specific note over the generic "no sampling moves implemented" warning.
     const substNoParamsNote = substPromote === 'none' ? proposalModelByName(substModel)?.noParamsNote : undefined;
+    // Distinguish "no built-in model covers this alphabet" (a custom/'other' alphabet — substModel snapped
+    // to '') from an unpromotable-but-chosen model: the former is a dead-end unless a model file is given.
+    const noModelForAlphabet = substModel === '' && !usingModelFile && !autoDetect;
     const substPromoteActive = substPromote !== null && substPromote !== 'none' && activeSubstFactor === substPromote.target;
     // The promote target's per-parameter toggles + the "nothing checked" warning (round-2: GTR's
     // π + exchangeabilities can both be off).  Shared "all weight toggles off" test with the groups below.
@@ -86,9 +89,11 @@ export function ParametersPanel({
                         <div className="param-group">
                             <div className="pg-name">Substitution model (base)</div>
                             {substPromote === 'none' ? (
-                                substNoParamsNote
-                                    ? <p className="small muted">{substNoParamsNote}</p>
-                                    : <p className="param-warning">⚠ No MCMC sampling moves are currently implemented for this model.</p>
+                                noModelForAlphabet
+                                    ? <p className="small muted">No built-in substitution model covers this alphabet — provide a model file under Files to define one.</p>
+                                    : substNoParamsNote
+                                        ? <p className="small muted">{substNoParamsNote}</p>
+                                        : <p className="param-warning">⚠ No MCMC sampling moves are currently implemented for this model.</p>
                             ) : (
                                 <>
                                     <label className="param-toggle" title="Promote the fixed proposal model to a sampleable parametric target — the proposal stays fixed, the target is sampled, and Metropolis–Hastings corrects for the difference.">

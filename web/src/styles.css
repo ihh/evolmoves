@@ -446,3 +446,10 @@ code {
 /* Error-styled custom-alphabet field (empty but 'Custom' selected) — matches the M8 opt-error look. */
 .ap-error .ap-label { color: var(--error); }
 .ap-error input[type="text"] { border-color: var(--error); background: var(--error-soft); }
+
+/* (M11) "Advanced / experimental" disclosure inside a radio group; (M13) read-only owned-elsewhere row. */
+.radio-advanced { margin: .2rem 0 0 .1rem; }
+.radio-advanced > summary { cursor: pointer; font-size: .82rem; color: var(--text-2); padding: .3rem .4rem; user-select: none; }
+.radio-advanced > summary:hover { color: var(--text); }
+.radio-owned { cursor: default; opacity: .8; }
+.radio-owned input { cursor: default; }

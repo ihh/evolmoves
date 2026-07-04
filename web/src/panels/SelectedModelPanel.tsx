@@ -73,7 +73,7 @@ export function SelectedModelPanel({
                                     return (
                                         <li key={o} className={muted ? 'output-muted' : undefined}
                                             title={muted ? 'Not inferred under the current sampling config (see Parameters).' : undefined}>
-                                            <span className="ai-otype">{o}</span>
+                                            <span className="ai-otype" title={o}>{registry.outputTypeTable[o]?.label ?? o}</span>
                                             {meaning && <> — {meaning}</>}
                                         </li>
                                     );
