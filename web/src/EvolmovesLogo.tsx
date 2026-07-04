@@ -43,9 +43,12 @@ export function EvolmovesLogo({ seed: seedProp }: { seed?: number | string } = {
             );
             const marks = texts.map((t) => (t ? phylopicToMarkup(t) : null)).filter((mk): mk is string => !!mk);
             if (cancelled || marks.length === 0) return;
-            const hues = distinctHues(marks.length);
+            // Each critter is present with an independent 50% probability — the logo shows a random subset
+            // (0–3) of the loaded critters; an empty subset just leaves the bare tree.
+            const present = marks.filter(() => Math.random() < 0.5);
+            const hues = distinctHues(present.length);
             // Math.random for the critter branch pick → a little per-load variety within each region.
-            setSvg(makeSwayingTreeScene({ seed, moon: true, palette: PALETTE, critters: marks.map((s, i) => ({ svg: s, color: hues[i] })), critterRng: Math.random }));
+            setSvg(makeSwayingTreeScene({ seed, moon: true, palette: PALETTE, critters: present.map((s, i) => ({ svg: s, color: hues[i] })), critterRng: Math.random }));
         });
         return () => { cancelled = true; };
     }, [seed]);
