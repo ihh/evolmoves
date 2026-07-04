@@ -16,7 +16,12 @@
  *     (AS/PGA/PG/NNIAlign/NNI/TS/BS).  NNI/NNIA, prior terms, length
  *     caps, snapshot/resume etc. are all forwarded.
  */
-import * as fs from 'fs';
+// Type-only import — erased at compile time, so this runner carries NO static
+// dependency on `fs` (checkpoint-store.ts is the `fs`-touching Node adapter).
+// The concrete `fsCheckpointStore` is obtained via the guarded lazy `require`
+// in `fsCheckpointStoreLazy` below, keeping the module importable from a
+// browser / Web-Worker bundle.
+import type { CheckpointStore } from './checkpoint-store';
 import { Integer, Real } from './mathutil';
 import { History } from './history';
 import { TKF92Params, tkf92ParamsFromState } from './tkf';
@@ -209,6 +214,12 @@ export interface ReplicaMCMCAsyncConfig {
     /** Periodic snapshot path (cigartree-encoded per-chain state). */
     snapshotPath?: string;
     snapshotInterval?: Integer;
+    /** Pluggable checkpoint sink (web-readiness §2-D/§3).  When supplied, the
+     *  periodic snapshot goes through this store instead of the `fs` default;
+     *  when absent and a `snapshotPath` is set, the runner falls back to the
+     *  Node `fsCheckpointStore(snapshotPath)` (byte-identical to before).  See
+     *  `ts/checkpoint-store.ts`. */
+    checkpointStore?: CheckpointStore;
     alphabet?: Alphabet;
     /** Resume offsets (set internally by `resumeReplicaMCMC`). */
     resumeIter?: Integer;
@@ -394,8 +405,21 @@ function resolveTemperatures(t: Real[] | { sub: Real[]; indel: Real[] }): { sub:
     return { sub: [...t.sub], indel: [...t.indel] };
 }
 
+/**
+ * Node-only default checkpoint store, obtained via a guarded lazy `require`
+ * (the same pattern as `ts/wasm/wasm-loader.ts`).  This runner never statically
+ * imports `fs` or `ts/checkpoint-store.ts`, so its import closure stays free of
+ * node builtins.  Reached only on Node, and only when a caller configured a
+ * `snapshotPath` without supplying an explicit `checkpointStore`.
+ */
+function fsCheckpointStoreLazy(path: string): CheckpointStore {
+    // eslint-disable-next-line @typescript-eslint/no-var-requires, @typescript-eslint/no-require-imports
+    const { fsCheckpointStore } = require('./checkpoint-store') as typeof import('./checkpoint-store');
+    return fsCheckpointStore(path);
+}
+
 function writeReplicaSnapshotAsync(
-    snapshotPath: string,
+    store: CheckpointStore,
     iter: number,
     chainHistories: History[],
     chainExtras: (Map<string, StateSlot> | undefined)[],
@@ -424,7 +448,7 @@ function writeReplicaSnapshotAsync(
         alphabet: [...alphabet],
         timestampMs: Date.now(),
     };
-    fs.writeFileSync(snapshotPath, JSON.stringify(snapshot));
+    store.save(snapshot);
 }
 
 /** Build the `MCMCConfig` for rung `c`'s inter-swap block.  The seed is
@@ -563,12 +587,14 @@ export async function runReplicaMCMC(
     // the shared `buildTargetConfig`), so hot and cold rungs target the same
     // distribution.  The PARALLEL path (rungConcurrency > 1) cannot carry a
     // function-valued target across the worker boundary and is rejected below.
-    if (config.snapshotPath !== undefined) {
+    // A snapshot is written when EITHER a `snapshotPath` OR an injected
+    // `checkpointStore` is configured (the store is the browser/Web-Worker seam).
+    if (config.snapshotPath !== undefined || config.checkpointStore !== undefined) {
         if (!config.alphabet) {
-            throw new Error('runReplicaMCMC: snapshotPath requires alphabet');
+            throw new Error('runReplicaMCMC: snapshotPath / checkpointStore requires alphabet');
         }
         if (!config.snapshotInterval || config.snapshotInterval <= 0) {
-            throw new Error('runReplicaMCMC: snapshotPath requires snapshotInterval > 0');
+            throw new Error('runReplicaMCMC: snapshotPath / checkpointStore requires snapshotInterval > 0');
         }
     }
 
@@ -949,14 +975,16 @@ export async function runReplicaMCMC(
             }
         }
 
-        // Periodic snapshot.
-        if (config.snapshotPath && config.snapshotInterval
+        // Periodic snapshot.  Triggered by a `snapshotPath` OR an injected
+        // `checkpointStore` (the browser/Web-Worker seam).
+        if ((config.snapshotPath || config.checkpointStore) && config.snapshotInterval
             && totalIterDone % config.snapshotInterval === 0
             && totalIterDone < config.numIterations) {
             let snapStates = chainHistories, snapExtras = chainExtras;
             if (pool) { const s = await pool.getStates(); snapStates = s.histories; snapExtras = s.extras; }
+            const store = config.checkpointStore ?? fsCheckpointStoreLazy(config.snapshotPath!);
             writeReplicaSnapshotAsync(
-                config.snapshotPath, totalIterDone, snapStates, snapExtras,
+                store, totalIterDone, snapStates, snapExtras,
                 accumulated, swapStats, swapRng.getCallCount(), config.alphabet!,
             );
         }
@@ -1029,7 +1057,13 @@ export async function resumeReplicaMCMC(
     snapshotPath: string,
     config: ReplicaMCMCAsyncConfig,
 ): Promise<ReplicaMCMCAsyncResult> {
-    const raw = fs.readFileSync(snapshotPath, 'utf-8');
+    // Read via the injected store when present (the `snapshotPath` arg is then a
+    // label only); otherwise the Node fs store for `snapshotPath`.
+    const store = config.checkpointStore ?? fsCheckpointStoreLazy(snapshotPath);
+    const raw = store.load();
+    if (raw === null) {
+        throw new Error(`resumeReplicaMCMC: no snapshot found at ${snapshotPath}`);
+    }
     const snap: ReplicaMCMCAsyncSnapshot = JSON.parse(raw);
     const alphabet = config.alphabet ?? snap.alphabet;
     if (!alphabet) {
