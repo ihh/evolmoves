@@ -189,6 +189,16 @@ input[type="radio"], input[type="checkbox"] { accent-color: var(--accent); width
 /* A nested sub-header (inside .sub-options) needs no top margin — the border-left already offsets it. */
 .sub-options .radio-subheader { margin-top: 0; }
 
+/* Mounted-collapse container for radio sub-option blocks (see components/Collapse.tsx). The children
+   stay mounted; when a sibling radio is selected the block contracts smoothly instead of the list
+   jumping. `max-height` is a generous upper bound (no sub-form is taller); it only needs to exceed the
+   real content height for the open state to show fully. */
+.collapse { overflow: hidden; max-height: 60rem; opacity: 1; transition: max-height 220ms ease, opacity 160ms ease; }
+.collapse.collapsed { max-height: 0; opacity: 0; }
+@media (prefers-reduced-motion: reduce) {
+    .collapse { transition: none; }
+}
+
 /* The molecular-clock sub-region, shown only under a dated tree prior. */
 .tree-clock { margin-top: .6rem; padding-top: .5rem; border-top: 1px solid var(--border); }
 

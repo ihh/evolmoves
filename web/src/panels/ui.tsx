@@ -1,0 +1,118 @@
+/**
+ * Shared, reusable UI primitives for the EvolBrew panels: the section frame (`Panel`), a path input
+ * (`PathField`), a tiny safe Markdown renderer, the generic single-select `RadioGroup`, and the
+ * per-plugin option sub-form (`PluginOptions` / `CheckboxPlugin`).  None hold selection state — they
+ * render whatever they are given and report changes back through callbacks.
+ */
+import type { ReactNode } from 'react';
+import type { OptionSpec } from '../../../ts/options-spec';
+import type { PluginDescriptor } from '../registry';
+import { OptionField } from '../components/OptionField';
+import { Collapse } from '../components/Collapse';
+import { OPTION_LABELS, pluginOptionSpecs, type OptValues, type SetOpt } from './model-helpers';
+
+export function Panel({ title, children }: { title: string; children: ReactNode }) {
+    return (
+        <section className="panel">
+            <h2>{title}</h2>
+            <div className="panel-body">{children}</div>
+        </section>
+    );
+}
+
+export function PathField({ label, value, onChange, placeholder }: { label: string; value: string; onChange: (v: string) => void; placeholder: string }) {
+    return (
+        <label className="opt opt-value path">
+            <span className="opt-flag">{label}</span>
+            <input type="text" value={value} placeholder={placeholder} onChange={(e) => onChange(e.target.value)} />
+        </label>
+    );
+}
+
+/** Minimal, safe inline Markdown → React: `[text](url)` links (new-tab), `**strong**`, `*em*`.
+ *  Content is authored in the registry (trusted), so no HTML injection — we build React nodes. */
+export function Markdown({ text }: { text: string }): ReactNode {
+    const nodes: ReactNode[] = [];
+    const re = /\[([^\]]+)\]\((https?:\/\/[^)]+)\)|\*\*([^*]+)\*\*|\*([^*]+)\*/g;
+    let last = 0;
+    let m: RegExpExecArray | null;
+    let k = 0;
+    while ((m = re.exec(text)) !== null) {
+        if (m.index > last) nodes.push(text.slice(last, m.index));
+        if (m[1] && m[2]) {
+            nodes.push(<a key={k++} href={m[2]} target="_blank" rel="noopener noreferrer">{m[1]}</a>);
+        } else if (m[3]) {
+            nodes.push(<strong key={k++}>{m[3]}</strong>);
+        } else if (m[4]) {
+            nodes.push(<em key={k++}>{m[4]}</em>);
+        }
+        last = m.index + m[0].length;
+    }
+    if (last < text.length) nodes.push(text.slice(last));
+    return <>{nodes}</>;
+}
+
+/** The bound sub-option controls for a plugin. */
+export function PluginOptions({ specs, optValues, setOpt }: {
+    specs: OptionSpec[]; optValues: OptValues; setOpt: SetOpt;
+}) {
+    return (
+        <div className="sub-options">
+            {specs.map((s) => (
+                <OptionField key={s.key} spec={s} value={optValues[s.key]} onChange={setOpt} label={OPTION_LABELS[s.key]} />
+            ))}
+        </div>
+    );
+}
+
+/** A selected plugin's parameter controls, rendered inline right after its radio.  Returns null when
+ *  the plugin has no config sub-options (so a `Collapse` wraps an empty block harmlessly). */
+export function pluginSub(d: PluginDescriptor, optValues: OptValues, setOpt: SetOpt): ReactNode {
+    const specs = pluginOptionSpecs(d);
+    return specs.length ? <PluginOptions specs={specs} optValues={optValues} setOpt={setOpt} /> : null;
+}
+
+export function RadioGroup({ name, options, value, noneLabel, onChange, renderSub }: {
+    name: string; options: PluginDescriptor[]; value: string; noneLabel: string; onChange: (v: string) => void;
+    /** Rendered inline right after each option (its parameters).  Always MOUNTED and wrapped in a
+     *  `Collapse` so switching siblings contracts the old sub-params smoothly instead of jumping. */
+    renderSub?: (d: PluginDescriptor) => ReactNode;
+}) {
+    return (
+        <div className="radio-group">
+            <label className="radio" title={noneLabel}>
+                <input type="radio" name={name} checked={value === ''} onChange={() => onChange('')} />
+                <span>{noneLabel}</span>
+            </label>
+            {options.map((d) => (
+                <div className="radio-item" key={d.name}>
+                    <label className="radio" title={d.description}>
+                        <input type="radio" name={name} checked={value === d.name} onChange={() => onChange(d.name)} />
+                        <span>{d.displayName}</span>
+                    </label>
+                    {renderSub && <Collapse open={value === d.name}>{renderSub(d)}</Collapse>}
+                </div>
+            ))}
+        </div>
+    );
+}
+
+/** Render the option sub-form for a compositional checkbox plugin (shown only when checked — the
+ *  Collapse transition is deliberately NOT applied to checkboxes, only to radio sub-options). */
+export function CheckboxPlugin({ descriptor, checked, onToggle, optValues, setOpt }: {
+    descriptor: PluginDescriptor; checked: boolean; onToggle: (on: boolean) => void;
+    optValues: OptValues; setOpt: SetOpt;
+}) {
+    const specs = pluginOptionSpecs(descriptor);
+    return (
+        <div className="checkbox-plugin">
+            <label className="checkbox" title={descriptor.description}>
+                <input type="checkbox" checked={checked} onChange={(e) => onToggle(e.target.checked)} />
+                <span>{descriptor.displayName}</span>
+            </label>
+            {checked && specs.length > 0 && (
+                <PluginOptions specs={specs} optValues={optValues} setOpt={setOpt} />
+            )}
+        </div>
+    );
+}
