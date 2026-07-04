@@ -1,8 +1,9 @@
 /**
  * AlignmentEntry — the manual-entry body for the "Input alignment" {@link SourceInput}: paste (or drop,
  * via the enclosing SourceInput) a Stockholm alignment with an embedded tree, or an aligned FASTA (with
- * its Newick pasted on its own line, or in the separate box), and see a live inspection line, a
- * bird's-eye {@link MsaOverview}, and a prepared `.stk` download the CLI runs unchanged.
+ * its Newick pasted on its own line, or in the separate box), and see a live inspection line and a
+ * bird's-eye {@link MsaOverview}.  The prepared alignment is embedded INLINE in the manifest (as
+ * `inputData`) — no file to download; the Download-manifest button in the manifest panel is the deliverable.
  *
  * This is a CONTROLLED, presentational component: all state (the pasted text, the parse result, the
  * prepared `.stk`) is owned by {@link useInputSources} and passed down.  The parsing itself lives in the
@@ -17,14 +18,12 @@ import { useFileDrop } from '../useFileDrop';
 const TREE_ACCEPT = '.nwk,.tree,.newick,.txt';
 
 export function AlignmentEntry({
-    primary, setPrimary, treeText, setTreeText, showTree, result, preparedStk, onDownload,
+    primary, setPrimary, treeText, setTreeText, showTree, result,
 }: {
     primary: string; setPrimary: (v: string) => void;
     treeText: string; setTreeText: (v: string) => void;
     showTree: boolean;
     result: ParseResult | null;
-    preparedStk: string | null;
-    onDownload: () => void;
 }) {
     // The separate Newick box is a NESTED drop zone; `stopPropagation` keeps a tree dropped here from
     // ALSO hitting the alignment's outer drop target (which would overwrite the FASTA with the tree).
@@ -100,10 +99,12 @@ export function AlignmentEntry({
 
             {result?.error && <p className="data-status opt-error data-err">⚠ {result.error}</p>}
 
-            <div className="actions data-actions">
-                <button onClick={onDownload} disabled={!preparedStk}>Download prepared .stk</button>
-                <span className="run-hint">the input path defaults to <code>prepared.stk</code></span>
-            </div>
+            {result?.summary && (
+                <p className="run-hint data-embedded-note">
+                    Prepared in your browser and embedded directly in <code>manifest.json</code> below — no
+                    separate file to download.
+                </p>
+            )}
         </div>
     );
 }

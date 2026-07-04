@@ -1,62 +1,50 @@
 /**
  * useInputSources — the single home for EvolBrew's INPUT/OUTPUT state: the run-machine paths (input
  * alignment, model JSON, output), the browser-side alignment parse (pasted / uploaded text → a kernel
- * {@link History} + a prepared `.stk`), and the "prepared file" content held for the model JSON and tip
- * dates (typed / uploaded content the user can download so a real file exists at the referenced path).
+ * {@link History} + a prepared `.stk`), and the browser-entered CONTENT held for the model JSON and tip
+ * dates (typed / uploaded text).
+ *
+ * When data is entered in the browser, the content is EMBEDDED INLINE in the emitted `manifest.json`
+ * (via `BuilderConfig.inputData` / `modelData` / `leafAnnotationData`), so the manifest is self-contained
+ * and `evolmoves launch` needs no external file.  The alternative — a typed run-machine PATH — is kept for
+ * data that already lives on the machine that runs the analysis.
  *
  * Extracting this out of `App` keeps App a thin composition and lets the Inputs panel consume ONE object
  * (`sources`) instead of a dozen prop pairs.  All three source kinds share the same funnel — a typed
  * path, an uploaded/dropped file, or manual entry — via {@link SourceInput} + {@link useFileDrop}.
  */
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import type { History } from '../../ts/history';
 import { historyToStockholm } from '../../ts/history';
 import { detectFormat, parseData, resolveAlphabet, splitCombinedFastaNewick, type ParseResult } from './data-input';
 
-/** Trigger a client-side download of `content` as `filename`. */
-function downloadText(content: string, filename: string): void {
-    const blob = new Blob([content], { type: 'text/plain' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = filename;
-    a.click();
-    URL.revokeObjectURL(url);
-}
-
 /** A file the run READS whose content can be typed or uploaded in the browser (model JSON, tip dates):
- *  holds the content + filename, auto-fills the run-machine path on first content, and offers a
- *  prepared-file download so a real file exists at the referenced path. */
+ *  holds the content + a suggested filename.  Non-empty content is embedded INLINE in the manifest, so
+ *  no file needs to exist on the run machine — the typed-path field alongside it stays for data already
+ *  present there. */
 export interface PreparedFile {
     content: string;
     filename: string;
     hasContent: boolean;
-    /** Set content from manual entry (keeps the current filename; auto-fills the path if empty). */
+    /** Set content from manual entry (keeps the current filename). */
     setContent: (text: string) => void;
-    /** Funnel an uploaded / dropped file (content + its name; auto-fills the path if empty). */
+    /** Funnel an uploaded / dropped file (content + its name). */
     onFile: (text: string, filename: string) => void;
-    /** Download the held content as `filename`. */
-    download: () => void;
 }
 
-function usePreparedFile(defaultName: string, path: string, setPath: (v: string) => void): PreparedFile {
+function usePreparedFile(defaultName: string): PreparedFile {
     const [content, setContentState] = useState('');
     const [filename, setFilename] = useState(defaultName);
 
     const apply = useCallback((text: string, name?: string) => {
         setContentState(text);
-        const fn = name || filename || defaultName;
         if (name) setFilename(name);
-        // Auto-fill the run-machine path with the prepared filename when the user hasn't typed one — so
-        // the emitted manifest references a real (downloadable) file.
-        if (text.trim() !== '' && path.trim() === '') setPath(fn);
-    }, [defaultName, filename, path, setPath]);
+    }, []);
 
     return {
         content, filename, hasContent: content.trim() !== '',
         setContent: (text) => apply(text),
         onFile: (text, name) => apply(text, name),
-        download: () => downloadText(content, filename || defaultName),
     };
 }
 
@@ -70,8 +58,9 @@ export interface AlignmentSource {
     /** Whether to show the separate Newick box (FASTA with no embedded tree). */
     showTree: boolean;
     result: ParseResult | null;
+    /** The prepared Stockholm string (from `historyToStockholm`), embedded INLINE in the manifest as
+     *  `inputData` when the alignment parsed in-browser. */
     preparedStk: string | null;
-    downloadStk: () => void;
     /** Upload / drop funnels straight into the paste flow (same as typing). */
     onFile: (text: string) => void;
 }
@@ -83,8 +72,9 @@ export interface InputSources {
     setModelPath: (v: string) => void;
     outputPath: string;
     setOutputPath: (v: string) => void;
-    /** The parsed History (present iff the alignment parsed) — App defaults the input path off it. */
+    /** The parsed History (present iff the alignment parsed). */
     parsedHistory: History | null;
+    /** The prepared Stockholm string embedded inline as `inputData` (present iff the alignment parsed). */
     preparedStk: string | null;
     alignment: AlignmentSource;
     model: PreparedFile;
@@ -94,9 +84,9 @@ export interface InputSources {
 /**
  * @param alphabetSpec  the app's alphabet SPEC ('auto' | preset | custom string) — resolved against the
  *                      pasted alignment text.
- * @param datesPath / setDatesPath  the tip-dates path lives in the model-selection option store (it is
- *                      an option the manifest builder reads), so it is threaded in rather than owned here;
- *                      the dates CONTENT (for download / auto-fill) is owned here.
+ * @param datesPath / setDatesPath  the tip-dates PATH lives in the model-selection option store (it is
+ *                      an option the manifest builder reads for the on-machine-file case), so it is
+ *                      threaded in rather than owned here; the dates CONTENT (embedded inline) is owned here.
  */
 export function useInputSources({ alphabetSpec, datesPath, setDatesPath }: {
     alphabetSpec: string;
@@ -132,24 +122,19 @@ export function useInputSources({ alphabetSpec, datesPath, setDatesPath }: {
 
     const parsedHistory = result?.history ?? null;
 
-    // Default the input path to the file the user will download (`prepared.stk`) so the emitted manifest
-    // references it — never clobber a typed path.
-    useEffect(() => {
-        if (parsedHistory && preparedStk && inputPath.trim() === '') setInputPath('prepared.stk');
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [parsedHistory, preparedStk]);
-
-    const downloadStk = useCallback(() => { if (preparedStk) downloadText(preparedStk, 'prepared.stk'); }, [preparedStk]);
-
-    const model = usePreparedFile('model.json', modelPath, setModelPath);
-    const dates = usePreparedFile('dates.tsv', datesPath, setDatesPath);
+    const model = usePreparedFile('model.json');
+    const dates = usePreparedFile('dates.tsv');
+    // datesPath / setDatesPath are threaded from the option store for the typed-path (on-machine-file)
+    // case; the dates CONTENT is embedded inline via `dates` above.  Keep the references live so the
+    // typed-path field stays wired without re-plumbing.
+    void datesPath; void setDatesPath;
 
     return {
         inputPath, setInputPath, modelPath, setModelPath, outputPath, setOutputPath,
         parsedHistory, preparedStk,
         alignment: {
             primary, setPrimary, treeText, setTreeText, showTree,
-            result, preparedStk, downloadStk,
+            result, preparedStk,
             onFile: (text: string) => setPrimary(text),
         },
         model, dates,

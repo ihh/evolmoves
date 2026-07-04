@@ -25,10 +25,24 @@ export interface RunManifest {
     command: 'mcmc';
     options: Record<string, unknown>;
     inputs: {
+        /** Absolute path to the input alignment on the run machine.  May be an empty string /
+         *  placeholder when `inputData` carries the alignment INLINE (a self-contained manifest that
+         *  needs no external file — the EvolBrew browser-entry path). */
         inputAbsPath: string;
-        /** null when the run used --alphabet + a built-in model instead of a -m file. */
+        /** null when the run used --alphabet + a built-in model instead of a -m file, OR when the model
+         *  JSON is carried INLINE in `modelData`. */
         modelAbsPath: string | null;
         leafAnnotationAbsPaths?: { feature: string; path: string }[];
+        /** INLINE input alignment (prepared Stockholm content).  When present, `launch` writes it to a
+         *  temp file and runs against that — so the manifest is self-contained and needs no `inputAbsPath`
+         *  file to exist.  Set when the data was entered in the browser (EvolBrew), not typed as a path. */
+        inputData?: string;
+        /** INLINE model JSON content (same self-contained semantics as `inputData`). */
+        modelData?: string;
+        /** INLINE per-leaf annotation sidecars (feature + TSV content), materialised by `launch` to temp
+         *  files routed through `--leaf-annotations feature=file` — the inline analogue of
+         *  `leafAnnotationAbsPaths`.  `--dates` content is carried here under feature `sampling.date`. */
+        leafAnnotationData?: { feature: string; content: string }[];
     };
     outputs: {
         outputAbsPath: string | null;
@@ -42,11 +56,22 @@ export interface BuilderConfig {
     activePlugins: string[];
     /** Raw form values keyed by `OPTION_SPECS` key (strings/booleans, as a form yields them). */
     optionValues?: Record<string, string | boolean | undefined>;
-    /** Input alignment (Stockholm) path — becomes `inputs.inputAbsPath` + `options.input`. */
+    /** Input alignment (Stockholm) path — becomes `inputs.inputAbsPath` + `options.input`.  May be empty
+     *  when `inputData` carries the alignment inline (browser-entered data → self-contained manifest). */
     inputPath: string;
+    /** INLINE input alignment (prepared Stockholm content) → `inputs.inputData`.  Preferred over a path
+     *  when the data was entered/prepared in the browser: the emitted manifest is self-contained and
+     *  `launch` materialises it to a temp file.  When set, no `inputAbsPath` file is required. */
+    inputData?: string;
     /** Model JSON path — becomes `inputs.modelAbsPath` + `options.model`. Optional: omit and set
      *  `alphabet` instead to run from a built-in model (no file). */
     modelPath?: string;
+    /** INLINE model JSON content → `inputs.modelData` (self-contained, like `inputData`).  Mutually
+     *  exclusive in practice with `modelPath` / `alphabet` — a pasted model wins over a preset alphabet. */
+    modelData?: string;
+    /** INLINE per-leaf annotation sidecars (feature + content) → `inputs.leafAnnotationData`, materialised
+     *  by `launch` to temp files.  Tip dates entered in the browser are carried here as `sampling.date`. */
+    leafAnnotationData?: { feature: string; content: string }[];
     /** Alphabet spec (preset dna/rna/protein/codon, or a custom set) used when there is no model file
      *  — emits `--alphabet`. */
     alphabet?: string;
@@ -221,10 +246,14 @@ export function buildManifestOptions(config: BuilderConfig, plugins: PluginDescr
         raw[k] = v;
     }
 
-    // Pin the mandatory inputs (also carried in `inputs.*AbsPath`, which `rerun` prefers).
-    raw.input = config.inputPath;
+    // Pin the mandatory inputs (also carried in `inputs.*AbsPath`, which `rerun` prefers).  When the
+    // alignment is carried INLINE (`inputData`), leave `options.input` unset — `launch` materialises the
+    // inline content to a temp file and supplies the path there (the manifest is self-contained).
+    if (config.inputPath) raw.input = config.inputPath;
     if (config.modelPath) {
         raw.model = config.modelPath;
+    } else if (config.modelData) {
+        // Inline model JSON: like inputData, `launch` materialises it; do not emit --model or --alphabet.
     } else if (config.alphabet) {
         raw.alphabet = config.alphabet;
         if (config.substModel) raw.substModel = config.substModel;
@@ -269,8 +298,12 @@ export function buildManifestOptions(config: BuilderConfig, plugins: PluginDescr
  * choices" acceptance criterion.
  */
 export function buildRunManifest(config: BuilderConfig, plugins: PluginDescriptor[]): RunManifest {
-    if (!config.inputPath) throw new Error('manifest-builder: inputPath (the alignment) is required');
-    // No modelPath and no alphabet is fine — the run auto-detects the alphabet from the alignment.
+    // The alignment may come as a run-machine PATH or as INLINE content (browser-entered) — one or the
+    // other is required, so the manifest is always runnable.
+    if (!config.inputPath && !config.inputData) {
+        throw new Error('manifest-builder: an input alignment is required (inputPath or inputData)');
+    }
+    // No modelPath / modelData and no alphabet is fine — the run auto-detects the alphabet from the alignment.
     const options = buildManifestOptions(config, plugins);
     const manifest: RunManifest = {
         manifestVersion: 1,
@@ -280,7 +313,8 @@ export function buildRunManifest(config: BuilderConfig, plugins: PluginDescripto
         command: 'mcmc',
         options,
         inputs: {
-            inputAbsPath: config.inputPath,
+            // Empty string when the alignment is inline: `inputData` is the source of truth, no file needed.
+            inputAbsPath: config.inputPath ?? '',
             modelAbsPath: config.modelPath ?? null,
         },
         outputs: {
@@ -288,8 +322,13 @@ export function buildRunManifest(config: BuilderConfig, plugins: PluginDescripto
             traceAbsPath: config.tracePath ?? null,
         },
     };
+    if (config.inputData !== undefined) manifest.inputs.inputData = config.inputData;
+    if (config.modelData !== undefined) manifest.inputs.modelData = config.modelData;
     if (config.leafAnnotations && config.leafAnnotations.length > 0) {
         manifest.inputs.leafAnnotationAbsPaths = config.leafAnnotations;
+    }
+    if (config.leafAnnotationData && config.leafAnnotationData.length > 0) {
+        manifest.inputs.leafAnnotationData = config.leafAnnotationData;
     }
     return manifest;
 }

@@ -24,13 +24,16 @@ function humanizeManifestError(raw: string, plugins: PluginDescriptor[]): string
     return msg;
 }
 
-export function ManifestPanel({ built, inputPath, plugins }: {
+export function ManifestPanel({ built, inputReady, plugins }: {
     built: { manifest: RunManifest | null; err: string | null } | null;
-    inputPath: string;
+    /** True once an input alignment is available — a typed run-machine path OR data prepared in the
+     *  browser (embedded inline as `inputData`).  Gates the download so a placeholder-only manifest
+     *  can't be shipped. */
+    inputReady: boolean;
     plugins: PluginDescriptor[];
 }) {
     const download = () => {
-        if (!built?.manifest || !inputPath) return;
+        if (!built?.manifest || !inputReady) return;
         const blob = new Blob([JSON.stringify(built.manifest, null, 2) + '\n'], { type: 'application/json' });
         const url = URL.createObjectURL(blob);
         const a = document.createElement('a');
@@ -47,10 +50,10 @@ export function ManifestPanel({ built, inputPath, plugins }: {
             ) : (
                 <>
                     <div className="actions">
-                        <button onClick={download} disabled={!inputPath}>Download manifest.json</button>
+                        <button onClick={download} disabled={!inputReady}>Download manifest.json</button>
                         <span className="run-hint">then <code>evolmoves launch manifest.json</code></span>
                     </div>
-                    {!inputPath && (
+                    {!inputReady && (
                         <p className="muted small">Set the input alignment above before downloading — the manifest currently
                             carries a placeholder input path and would fail at launch.</p>
                     )}
