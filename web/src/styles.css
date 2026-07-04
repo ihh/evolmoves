@@ -79,7 +79,10 @@ header h1 {
     100% { filter: saturate(0.45); }
 }
 .logo .critters { position: absolute; inset: 0; }
-.logo .critter { position: absolute; width: auto; opacity: .85; }
+/* The centre-anchor (-50% of the critter's own width) lives in `transform`; the load motion animates the
+   INDIVIDUAL `translate` + `rotate` properties instead, so translation (a gravity parabola) and rotation
+   (a constant-rate spin) are DECOUPLED — angular momentum independent of the translational trajectory. */
+.logo .critter { position: absolute; width: auto; opacity: .85; transform: translate(-50%, 0); }
 /* Fleur-de-lis: three well-separated tips fanning up + outward from the pot at the base, diving in.
    On load each settles into place once (500ms, ease-out, ~20px): the two side tips FALL in, the
    centre tip rises up.  `from`-only keyframes let the resting transform (rotation) supply the end. */
@@ -95,34 +98,40 @@ header h1 {
    the pure-pixel animation offset (interpolates cleanly), then the rotation.  Mixing % and px in one
    translate argument (`calc(-50% ± 12px)`) is what a browser can't interpolate — it holds the `from`
    then snaps, so ALL critters jump.  Keeping them separate keeps the motion smooth. */
-.logo .critter-0 { height: 20%; left: 25%; top: 16%; transform: translate(-50%, 0) translate(0, 0) rotate(54deg);   animation: rise-0 800ms; }   /* left tip — rises + gravity fall, apex staggered after the centre */
-.logo .critter-1 { height: 23%; left: 50%; top: 1%;  transform: translate(-50%, 0) translate(0, 0) rotate(-3deg);   animation: rise-1 800ms ease-out; }   /* centre tip — rises */
-.logo .critter-2 { height: 20%; left: 75%; top: 16%; transform: translate(-50%, 0) translate(0, 0) rotate(-54deg);  animation: rise-2 800ms; }   /* right tip — rises + gravity fall, apex staggered latest */
+.logo .critter-0 { height: 20%; left: 25%; top: 16%; rotate: 54deg;   animation: rise-0 800ms, spin-0 800ms linear; }   /* left tip  — parabola + constant spin */
+.logo .critter-1 { height: 23%; left: 50%; top: 1%;  rotate: -3deg;   animation: rise-1 800ms, spin-1 800ms linear; }   /* centre tip */
+.logo .critter-2 { height: 20%; left: 75%; top: 16%; rotate: -54deg;  animation: rise-2 800ms, spin-2 800ms linear; }   /* right tip */
 /* left petal: a true parabola.  Starts slightly INWARD (8px toward centre) + below; rises with quadratic
    DEceleration (easeOutQuad) while drifting OUTWARD to its rest x, apex at 60% (earlier than the centre's
    72% — lower launch velocity ⇒ earlier, lower peak), then a straight gravity fall (easeInQuad). */
 @keyframes rise-0 {
-    0%   { transform: translate(-50%, 0) translate(8px, 20px) rotate(calc(54deg + var(--spin, 0deg))); animation-timing-function: cubic-bezier(0.25, 0.46, 0.45, 0.94); }
-    60%  { transform: translate(-50%, 0) translate(0, -3px)   rotate(54deg); animation-timing-function: cubic-bezier(0.55, 0.085, 0.68, 0.53); }
-    100% { transform: translate(-50%, 0) translate(0, 0)      rotate(54deg); }
+    0%   { translate: 8px 20px; animation-timing-function: cubic-bezier(0.25, 0.46, 0.45, 0.94); }
+    60%  { translate: 0 -3px;   animation-timing-function: cubic-bezier(0.55, 0.085, 0.68, 0.53); }
+    100% { translate: 0 0; }
 }
 /* centre petal: a body thrown up under gravity, but a SUBTLE hint of it — just barely overshoots.  0→72%
    rises with quadratic DEceleration (easeOutQuad) to an apex only 3px above rest; 72→100% falls back under
    quadratic ACceleration (easeInQuad = constant downward acceleration), stopping just past the peak at rest.
    The fall gets 28% of the timeline so the little descent reads as gravity, not a snap. */
 @keyframes rise-1 {
-    0%   { transform: translate(-50%, 0) translate(0, 20px) rotate(calc(-3deg + var(--spin, 0deg))); animation-timing-function: cubic-bezier(0.25, 0.46, 0.45, 0.94); }
-    72%  { transform: translate(-50%, 0) translate(0, -3px) rotate(-3deg); animation-timing-function: cubic-bezier(0.55, 0.085, 0.68, 0.53); }
-    100% { transform: translate(-50%, 0) translate(0, 0)    rotate(-3deg); }
+    0%   { translate: 0 20px; animation-timing-function: cubic-bezier(0.25, 0.46, 0.45, 0.94); }
+    72%  { translate: 0 -3px; animation-timing-function: cubic-bezier(0.55, 0.085, 0.68, 0.53); }
+    100% { translate: 0 0; }
 }
 /* right petal: mirror of the left — starts INWARD (8px toward centre) + below, rises with quadratic
    DEceleration while drifting OUTWARD, apex at 66% (between the left's 60% and the centre's 72% — the
    peaks stagger), then a straight gravity fall (easeInQuad).  A proper parabola: decelerate up, accel down. */
 @keyframes rise-2 {
-    0%   { transform: translate(-50%, 0) translate(-8px, 20px) rotate(calc(-54deg + var(--spin, 0deg))); animation-timing-function: cubic-bezier(0.25, 0.46, 0.45, 0.94); }
-    66%  { transform: translate(-50%, 0) translate(0, -3px)    rotate(-54deg); animation-timing-function: cubic-bezier(0.55, 0.085, 0.68, 0.53); }
-    100% { transform: translate(-50%, 0) translate(0, 0)       rotate(-54deg); }
+    0%   { translate: -8px 20px; animation-timing-function: cubic-bezier(0.25, 0.46, 0.45, 0.94); }
+    66%  { translate: 0 -3px;    animation-timing-function: cubic-bezier(0.55, 0.085, 0.68, 0.53); }
+    100% { translate: 0 0; }
 }
+/* Constant-rate load spin — DECOUPLED from the parabola above; runs linearly over the whole 800ms so it
+   does NOT halt at the translational apex (angular momentum is independent of the trajectory).  --spin is
+   the signed total (+ ⇒ anticlockwise, − ⇒ clockwise; set per critter in App.tsx). */
+@keyframes spin-0 { from { rotate: calc(54deg  + var(--spin, 0deg)); } to { rotate: 54deg; } }
+@keyframes spin-1 { from { rotate: calc(-3deg  + var(--spin, 0deg)); } to { rotate: -3deg; } }
+@keyframes spin-2 { from { rotate: calc(-54deg + var(--spin, 0deg)); } to { rotate: -54deg; } }
 @media (prefers-reduced-motion: reduce) {
     .logo .critter, .logo .pot { animation: none; }
 }
