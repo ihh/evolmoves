@@ -1833,6 +1833,35 @@ no dependency and could move earlier if a contributor needs it.
 - ESS-per-second improvement of ≥ 10× on the 8-leaf DNA fixture
   vs the current TS implementation, on a single GPU.
 
+### F5.11 Hamiltonian Monte Carlo for continuous parameters (M–L)
+
+_Added 2026-07-04 (Ian) to the roadmap by the eligibility criteria: (a) plausibly
+useful, (b) a competitor (BEAST) feature, (c) a proven quantity._
+
+Gradient-based sampling with auxiliary **momentum**, targeting the **continuous**
+parameters — node heights / branch lengths, substitution and clock rates,
+tree-prior hyperparameters. BEAST ships HMC for exactly these (large phylogenetic
+models), where it dramatically outperforms random-walk operators by using the
+gradient `∂ℓ/∂θ` (the analytic branch-length gradient the NN-kernel featuriser
+already anticipates) to take long, low-rejection trajectories.
+
+**Why it connects to the NN-kernel program (the reason it surfaced now).** An MCMC
+kernel is Markov (memoryless), so a learned proposal cannot carry persistent
+"momentum"/agility across moves without breaking detailed balance — *unless* the
+persistence is an **auxiliary variable**, which is precisely what HMC's momentum
+is. HMC is the principled, valid way to give the sampler the cross-move persistence
+that would otherwise be an illegal memory. So it is both a standalone efficiency
+feature and the correct baseline against which any "the NN adapts faster / is more
+agile" claim (vs F5.6/F5.7 adaptive operator scaling + weights) must be measured.
+
+**Scope precision (do not overstate).** HMC applies to the CONTINUOUS parameters;
+topology and alignment stay discrete (no standard HMC there). Extending momentum-
+persistence to discrete topology moves is an open research question, NOT what BEAST
+does — BEAST's HMC is the continuous-parameter win. v1 = HMC on branch lengths +
+substitution/clock rates + heights (needs the reverse-mode gradient of the
+Felsenstein + tree-prior log-density; the JAX port F5.3 or a hand-written adjoint
+supplies it). Depends on: a differentiable likelihood path.
+
 ---
 
 ## 7. Phase F6 — Polish, GUI, validation campaigns
