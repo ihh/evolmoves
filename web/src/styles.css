@@ -99,12 +99,13 @@ header h1 {
 .logo .critter-1 { height: 23%; left: 50%; top: 1%;  transform: translate(-50%, 0) translate(0, 0) rotate(-3deg);   animation: rise-1 800ms ease-out; }   /* centre tip — rises */
 .logo .critter-2 { height: 20%; left: 75%; top: 16%; transform: translate(-50%, 0) translate(0, 0) rotate(-54deg);  animation: fall-2 800ms ease-out; }   /* right tip — falls in */
 @keyframes fall-0 { from { transform: translate(-50%, 0) translate(-12px, -16px) rotate(calc(54deg + var(--spin, 0deg))); } }   /* left petal: down-right */
-/* centre petal: rises with quadratic (harmonic) deceleration, overshoots its rest point slightly, then
-   settles just after the peak on the way back down — like a body thrown up under gravity, caught just past
-   apex.  0→85% easeOutQuad up to a small overshoot (4px above rest); 85→100% eases back down to rest. */
+/* centre petal: a body thrown up under gravity, but a SUBTLE hint of it — just barely overshoots.  0→72%
+   rises with quadratic DEceleration (easeOutQuad) to an apex only 3px above rest; 72→100% falls back under
+   quadratic ACceleration (easeInQuad = constant downward acceleration), stopping just past the peak at rest.
+   The fall gets 28% of the timeline so the little descent reads as gravity, not a snap. */
 @keyframes rise-1 {
     0%   { transform: translate(-50%, 0) translate(0, 20px) rotate(calc(-3deg + var(--spin, 0deg))); animation-timing-function: cubic-bezier(0.25, 0.46, 0.45, 0.94); }
-    85%  { transform: translate(-50%, 0) translate(0, -4px) rotate(-3deg); animation-timing-function: ease-out; }
+    72%  { transform: translate(-50%, 0) translate(0, -3px) rotate(-3deg); animation-timing-function: cubic-bezier(0.55, 0.085, 0.68, 0.53); }
     100% { transform: translate(-50%, 0) translate(0, 0)    rotate(-3deg); }
 }
 @keyframes fall-2 { from { transform: translate(-50%, 0) translate(12px, -16px) rotate(calc(-54deg + var(--spin, 0deg))); } }   /* right petal: down-left */
