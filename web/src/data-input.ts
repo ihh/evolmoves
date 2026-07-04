@@ -73,6 +73,31 @@ export function detectFormat(text: string): DataFormat {
     return 'unknown';
 }
 
+/** A line that is (only) a Newick tree — `(...)…;` after trimming, on its own line. */
+const NEWICK_LINE = /^\s*\(.*\)\s*;\s*$/;
+
+/**
+ * Split a single combined paste — an aligned FASTA with its guide tree pasted in as one or more Newick
+ * lines — into the FASTA body and the tree, so a phylogeneticist can paste both together in ONE box
+ * (the common "seqs + tree in one file" case) without reaching for the separate Newick field.
+ *
+ * Only FASTA-shaped input (it has a `>` header line) is treated as combinable; any line that is a bare
+ * Newick tree (`^\s*\(.*\)\s*;\s*$`) is pulled out as `newick`, the rest is the `fasta`.  A pure FASTA
+ * (no such line) returns `{ fasta: text }` with `newick` undefined; Stockholm and a bare Newick tree are
+ * returned untouched (no `>` header ⇒ not combinable) so their existing dispatch is byte-identical.
+ */
+export function splitCombinedFastaNewick(text: string): { fasta: string; newick?: string } {
+    if (!/^\s*>/m.test(text)) return { fasta: text };   // not FASTA-shaped — leave Stockholm / bare Newick alone
+    const treeLines: string[] = [];
+    const fastaLines: string[] = [];
+    for (const line of text.split(/\r?\n/)) {
+        if (NEWICK_LINE.test(line)) treeLines.push(line.trim());
+        else fastaLines.push(line);
+    }
+    if (treeLines.length === 0) return { fasta: text };
+    return { fasta: fastaLines.join('\n'), newick: treeLines.join('\n') };
+}
+
 /** Collect the uppercase residue letters (A–Z) from the sequence rows of `text`, skipping format
  *  markup (FASTA `>` headers; Stockholm `#`/`//` lines and the leading name column) and gaps. */
 function residueLetters(text: string, format: DataFormat): Set<string> {
@@ -242,17 +267,22 @@ function overviewMatrix(history: History, alphabet: Alphabet): OverviewMatrix {
  * Every parse is wrapped in try/catch — this never throws; failures come back as `error`.
  */
 export function parseData(primary: string, treeText: string | undefined, alphabet: Alphabet): ParseResult {
-    const fmt = detectFormat(primary);
+    // A single combined FASTA+Newick paste is split so the embedded tree is used even when the separate
+    // Newick box is empty; a paste in the separate box still works as the fallback.
+    const { fasta, newick } = splitCombinedFastaNewick(primary);
+    const primaryText = newick ? fasta : primary;
+    const effectiveTree = newick ?? treeText;
+    const fmt = detectFormat(primaryText);
     const tokenizeRow = tokenizerFor(alphabet);
     try {
         if (fmt === 'stockholm') {
-            const parsed = parseStockholm(primary, alphabet, '-', undefined, tokenizeRow);
+            const parsed = parseStockholm(primaryText, alphabet, '-', undefined, tokenizeRow);
             const history = imputeAncestralPresence(parsed.history, parsed.msa);
             return { history, summary: summarize(history), overview: overviewMatrix(history, alphabet) };
         }
         if (fmt === 'fasta') {
-            if (!treeText || detectFormat(treeText) !== 'newick') return { needs: 'tree' };
-            const parsed = parseNewickAndFasta(treeText, primary, alphabet, '-', undefined, tokenizeRow);
+            if (!effectiveTree || detectFormat(effectiveTree) !== 'newick') return { needs: 'tree' };
+            const parsed = parseNewickAndFasta(effectiveTree, primaryText, alphabet, '-', undefined, tokenizeRow);
             const history = imputeAncestralPresence(parsed.history, parsed.msa);
             return { history, summary: summarize(history), overview: overviewMatrix(history, alphabet) };
         }

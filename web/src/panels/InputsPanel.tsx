@@ -1,0 +1,97 @@
+/**
+ * InputsPanel — the single "Inputs and Outputs" panel (merges the old Files + Sequence-data panels).
+ * Every file the run READS is a reusable {@link SourceInput} (typed path OR upload OR drop OR manual
+ * entry, all funnelling to one content handler); the OUTPUT is a plain destination path.
+ *
+ * Order (Ian's spec): Input alignment → Tip dates → Model JSON → Output.  The Alphabet picker moved OUT
+ * of here to the top of the Substitution panel.  All the state lives in {@link useInputSources}; this
+ * panel is a thin view over the `sources` object it is handed.
+ */
+import { Panel, PathField } from './ui';
+import { SourceInput } from './SourceInput';
+import { AlignmentEntry } from './DataPanel';
+import type { InputSources, PreparedFile } from '../useInputSources';
+
+/** File extensions the alignment file-picker offers (Stockholm / FASTA / Newick text). */
+const ALIGN_ACCEPT = '.stk,.sto,.stockholm,.fasta,.fa,.fna,.faa,.aln,.afa,.nwk,.tree,.newick,.txt';
+
+/** Manual-entry body for a prepared file (model JSON / tip dates): a content textarea + a download of
+ *  the held content, so the emitted manifest can reference a real file at the auto-filled path. */
+function PreparedFileEntry({ file, placeholder }: { file: PreparedFile; placeholder: string }) {
+    return (
+        <div className="prepared-entry">
+            <div className="dropzone">
+                <textarea
+                    className="data-textarea prepared-textarea"
+                    value={file.content}
+                    spellCheck={false}
+                    onChange={(e) => file.setContent(e.target.value)}
+                    placeholder={placeholder}
+                />
+            </div>
+            <div className="actions data-actions">
+                <button onClick={file.download} disabled={!file.hasContent}>Download prepared {file.filename}</button>
+                <span className="run-hint">so a real file exists at the path above</span>
+            </div>
+        </div>
+    );
+}
+
+export function InputsPanel({ sources, datesPath, setDatesPath, datesRequired }: {
+    sources: InputSources;
+    /** Tip-dates path (lives in the model-selection option store; threaded from App). */
+    datesPath: string;
+    setDatesPath: (v: string) => void;
+    /** (M10) Some active plugin `requiresInput: ['dates']` — error-style the empty dates field. */
+    datesRequired: boolean;
+}) {
+    const { inputPath, setInputPath, modelPath, setModelPath, outputPath, setOutputPath, alignment, model, dates } = sources;
+
+    return (
+        <Panel title="Inputs and Outputs">
+            <SourceInput
+                label="Input alignment"
+                path={inputPath} onPath={setInputPath}
+                onFile={alignment.onFile}
+                accept={ALIGN_ACCEPT}
+                hint={<>Point at a Stockholm alignment (with a guide tree on a <code>#=GF NH</code> line) on the machine
+                    that runs the analysis — or <strong>upload / paste</strong> your data to prepare it in the browser
+                    (aligned FASTA + a Newick tree works too).</>}
+            >
+                <AlignmentEntry
+                    primary={alignment.primary} setPrimary={alignment.setPrimary}
+                    treeText={alignment.treeText} setTreeText={alignment.setTreeText}
+                    showTree={alignment.showTree}
+                    result={alignment.result}
+                    preparedStk={alignment.preparedStk}
+                    onDownload={alignment.downloadStk}
+                />
+            </SourceInput>
+
+            <SourceInput
+                label="Tip dates (optional)"
+                path={datesPath} onPath={setDatesPath}
+                onFile={dates.onFile}
+                accept=".tsv,.txt,.csv"
+                error={datesRequired && datesPath.trim() === ''}
+                hint={datesRequired
+                    ? 'Required by the selected dated/serial tree prior — without it every tip is age 0 and the run is degenerate. TSV: leaf name → decimal-year date.'
+                    : 'TSV: leaf name → decimal-year sampling date. Needed for dated / serially-sampled tree priors.'}
+            >
+                <PreparedFileEntry file={dates} placeholder={'Paste TSV rows — one per line:\nleafA\t2019.5\nleafB\t2020.1'} />
+            </SourceInput>
+
+            <SourceInput
+                label="Model parameters JSON (optional)"
+                path={modelPath} onPath={setModelPath}
+                onFile={model.onFile}
+                accept=".json"
+                hint="You can safely leave this blank if you are using one of the preset models, which is the default if your alphabet is set to auto-detect (see under Substitution Model, below)."
+            >
+                <PreparedFileEntry file={model} placeholder={'Paste model JSON — the alphabet, substitution matrix, and indel rates…'} />
+            </SourceInput>
+
+            <PathField label="Output (optional)" value={outputPath} onChange={setOutputPath} placeholder="/path/to/out.stk" />
+        </Panel>
+    );
+}
