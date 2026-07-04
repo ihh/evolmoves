@@ -7,6 +7,7 @@ import { MSA, MSALengths, parseMSA, NodeNameMap, GetPair, AlignedPos, MSAColumn,
 import { FullEnvelope, AlignmentEnvelope, LocalAlignmentEnvelope, AlignmentBandedEnvelope } from "./envelope";
 import { SmideStateIndex, MostProbableStatePath } from './smide';
 import { stripNewickMetadata } from './io/newick-meta';
+import { StockholmAnnotations, encodeStockholmAnnotationLines } from './io/stockholm-annotations';
 
 /**
  * Represents a complete evolutionary history including tree, alignments, and sequences.
@@ -536,6 +537,18 @@ export function parseStockholm(
  * @param alphabet The sequence alphabet
  * @param gapChar Character to use for gaps (default: '-')
  * @param wildChar Character to use for wildcard positions (default: '*')
+ * @param extraGF Extra per-record `#=GF <key> <value>` lines (e.g. `#=GF logL`
+ *               on each posterior sample).  Kept for backwards compatibility;
+ *               equivalent to supplying `annotations.gf`, and BOTH are emitted
+ *               (extraGF first) when present.
+ * @param annotations Optional per-column / per-node / per-residue Stockholm
+ *               markup ({@link StockholmAnnotations}).  `#=GF`/`#=GS` are
+ *               emitted in the header (after the tree + `extraGF`); `#=GR`/
+ *               `#=GC` after the sequence rows.  Every `#=GC`/`#=GR`
+ *               aligned-string is validated to be exactly one character per
+ *               MSA column (the width of the sequence rows this function
+ *               builds) — a mismatch throws.  Omitted ⇒ byte-identical to the
+ *               pre-annotation output.
  * @returns Stockholm format string representation
  */
 export function historyToStockholm (
@@ -543,7 +556,8 @@ export function historyToStockholm (
   alphabet: Alphabet,
   gapChar: string = '-',
   wildChar: string = '*',
-  extraGF: ReadonlyArray<readonly [string, string]> = []
+  extraGF: ReadonlyArray<readonly [string, string]> = [],
+  annotations?: StockholmAnnotations
 ): string {
   // Convert the history to a Stockholm format string
   const lines: string[] = [];
@@ -558,6 +572,17 @@ export function historyToStockholm (
     }
   }
   lines.push('#=GF NH ' + treeToNewick(history.tree, history.branchLength, nodeNameArray, rootNode));
+  // Extra per-record #=GF annotations (e.g. `#=GF logL <value>` on each posterior
+  // sample).  parseStockholm skips all non-NH `#=GF`/`#` lines on input, so these
+  // are output-only and round-trip-safe.  Empty (the default) ⇒ byte-identical.
+  for (const [key, value] of extraGF) lines.push(`#=GF ${key} ${value}`);
+  // Per-file (#=GF) and per-sequence (#=GS) annotation markup goes in the header,
+  // after the tree + extraGF.  Per-column (#=GC) / per-residue (#=GR) markup is
+  // emitted AFTER the sequence rows (below) so a viewer lines the aligned-strings
+  // up with the alignment columns.
+  if (annotations && (annotations.gf || annotations.gs)) {
+    lines.push(...encodeStockholmAnnotationLines({ gf: annotations.gf, gs: annotations.gs }));
+  }
   // Add the MSA
   const msa = BuildMSA(history);
   // Multi-char-token (F2.3 codon) alphabets write whole-token columns, so a gap
@@ -594,6 +619,12 @@ export function historyToStockholm (
   for (const [node, row] of rows.entries()) {
     const name = history.nodeName.nodeToName.get(node) || nodeNameArray[node] || `Node${node}`;
     lines.push(`${name} ${row}`);
+  }
+  // Per-column (#=GC) / per-residue (#=GR) markup follows the sequence rows so a
+  // viewer aligns each aligned-string char with its alignment column.  Each
+  // string is validated to be exactly `msa.length` characters (one per column).
+  if (annotations && (annotations.gc || annotations.gr)) {
+    lines.push(...encodeStockholmAnnotationLines({ gc: annotations.gc, gr: annotations.gr }, msa.length));
   }
   // Add the footer
   lines.push('//');
