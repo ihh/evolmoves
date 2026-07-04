@@ -161,6 +161,51 @@ describe('manifest-builder — pure logic', () => {
         expect(m.options.gtr).toBe(true);
     });
 
+    // Inline (browser-entered) data → self-contained manifest: content is embedded in inputs.inputData /
+    // modelData / leafAnnotationData rather than referenced by a run-machine path.
+    it('embeds inline alignment content in inputs.inputData with NO path required', () => {
+        const m = buildRunManifest({
+            activePlugins: [],
+            inputData: '# STOCKHOLM 1.0\nA ACGT\nB ACGA\n//\n',
+            evolmovesVersion: '1.0.0', gitSha: null, timestamp: '',
+        }, PLUGINS);
+        expect(m.inputs.inputData).toBe('# STOCKHOLM 1.0\nA ACGT\nB ACGA\n//\n');
+        // No path is required; the absolute path is an empty placeholder.
+        expect(m.inputs.inputAbsPath).toBe('');
+        // options.input is NOT set — launch materialises inputData to a temp file and supplies the path.
+        expect('input' in m.options).toBe(false);
+    });
+
+    it('embeds inline model JSON in inputs.modelData and does NOT emit --model or --alphabet', () => {
+        const m = buildRunManifest({
+            activePlugins: [],
+            inputPath: '/abs/in.stk',
+            modelData: '{"alphabet":"acgt"}',
+            alphabet: 'dna',   // ignored: a pasted model wins over a preset alphabet
+            evolmovesVersion: '1.0.0', gitSha: null, timestamp: '',
+        }, PLUGINS);
+        expect(m.inputs.modelData).toBe('{"alphabet":"acgt"}');
+        expect(m.inputs.modelAbsPath).toBe(null);
+        expect('model' in m.options).toBe(false);
+        expect('alphabet' in m.options).toBe(false);
+    });
+
+    it('carries inline tip-dates as a sampling.date leafAnnotationData entry', () => {
+        const m = buildRunManifest({
+            activePlugins: [],
+            inputData: '# STOCKHOLM 1.0\nA ACGT\n//\n',
+            leafAnnotationData: [{ feature: 'sampling.date', content: 'A\t2019.5\n' }],
+            evolmovesVersion: '1.0.0', gitSha: null, timestamp: '',
+        }, PLUGINS);
+        expect(m.inputs.leafAnnotationData).toEqual([{ feature: 'sampling.date', content: 'A\t2019.5\n' }]);
+    });
+
+    it('requires SOME input alignment (a path or inline data), throwing when neither is given', () => {
+        expect(() => buildRunManifest({
+            activePlugins: [], evolmovesVersion: '1.0.0', gitSha: null, timestamp: '',
+        } as never, PLUGINS)).toThrow(/input alignment is required/);
+    });
+
     it('is deterministic: identical config → byte-identical manifest', () => {
         const cfg = {
             activePlugins: ['gtr', 'invariable-sites'],
@@ -330,4 +375,50 @@ describe('manifest-builder — evolmoves launch round-trip', () => {
             for (const f of [manifestFile, outputFile]) if (fs.existsSync(f)) fs.unlinkSync(f);
         }
     }, 130000);
+
+    // The load-bearing inline-data gate: a manifest carrying the alignment INLINE (inputs.inputData) must
+    // run BYTE-IDENTICALLY to one pointing at a file with the SAME content (launch materialises the inline
+    // blob to a temp file transparently — the run reads content, never the path).
+    it('a manifest with inline inputData runs byte-identically to one pointing at a file with the same content', () => {
+        const inlineManifest = tmpFile('.inline.manifest.json');
+        const pathManifest = tmpFile('.path.manifest.json');
+        const outInline = tmpFile('.inline.stk');
+        const outPath = tmpFile('.path.stk');
+        const files = [inlineManifest, pathManifest, outInline, outPath];
+        try {
+            const stkContent = fs.readFileSync(STK_FILE, 'utf-8');
+            const commonOpts = { iterations: '8', seed: '123', thinning: '2', quiet: true };
+
+            // (1) Inline: the alignment content is embedded in inputs.inputData (no inputPath).
+            const inline = buildRunManifest({
+                activePlugins: [], optionValues: commonOpts,
+                inputData: stkContent, modelPath: MODEL_FILE, outputPath: outInline,
+                evolmovesVersion: '0.0.0', gitSha: null, timestamp: new Date(0).toISOString(),
+            }, PLUGINS);
+            expect(inline.inputs.inputData).toBe(stkContent);
+            expect(inline.inputs.inputAbsPath).toBe('');
+            fs.writeFileSync(inlineManifest, JSON.stringify(inline, null, 2) + '\n');
+
+            // (2) Path: the SAME content referenced by inputAbsPath.
+            const viaPath = buildRunManifest({
+                activePlugins: [], optionValues: commonOpts,
+                inputPath: STK_FILE, modelPath: MODEL_FILE, outputPath: outPath,
+                evolmovesVersion: '0.0.0', gitSha: null, timestamp: new Date(0).toISOString(),
+            }, PLUGINS);
+            expect(viaPath.inputs.inputData).toBeUndefined();
+            fs.writeFileSync(pathManifest, JSON.stringify(viaPath, null, 2) + '\n');
+
+            const cwd = path.resolve(__dirname, '..', '..');
+            const r1 = spawnSync('npx', ['tsx', CLI, 'launch', inlineManifest], { encoding: 'utf-8', timeout: 120000, cwd });
+            const r2 = spawnSync('npx', ['tsx', CLI, 'launch', pathManifest], { encoding: 'utf-8', timeout: 120000, cwd });
+            expect(r1.status).toBe(0);
+            expect(r2.status).toBe(0);
+            expect(fs.existsSync(outInline)).toBe(true);
+            expect(fs.existsSync(outPath)).toBe(true);
+            // Byte-for-byte identical outputs — the materialisation is transparent.
+            expect(fs.readFileSync(outInline, 'utf-8')).toBe(fs.readFileSync(outPath, 'utf-8'));
+        } finally {
+            for (const f of files) if (fs.existsSync(f)) fs.unlinkSync(f);
+        }
+    }, 180000);
 });
