@@ -354,14 +354,14 @@ code {
 /* The moon rises a touch on load, behind the branches. */
 .em-moon { animation: em-moon-rise 1400ms ease-out both; }
 @keyframes em-moon-rise { from { transform: translateY(14px); } }
-/* Critter: soft white glow + a load flash that settles VERY DARK (brightness 0.2 ≈ 20%) — they appear at
-   full colour, pulse once (saturation), then fade down to dark silhouettes.  The glow is carried in every
-   keyframe (an animated `filter` overrides a static one) so it stays constant. */
+/* Critter: soft white glow, DARK throughout with a subtle brightness pulse on load — starts at 0.25,
+   pulses to 0.3, settles at 0.2 (≈20%).  The glow is carried in every keyframe (an animated `filter`
+   overrides a static one) so it stays constant. */
 .em-critter { filter: brightness(0.2) saturate(0.85) drop-shadow(0 0 3px rgba(255,255,255,0.5)); animation: em-pulse 900ms ease-out var(--em-delay, 0ms) both; }
 @keyframes em-pulse {
-    0%   { filter: brightness(1)   saturate(0.85) drop-shadow(0 0 3px rgba(255,255,255,0.5)); animation-timing-function: ease-in; }
-    50%  { filter: brightness(1.1) saturate(1.3)  drop-shadow(0 0 3px rgba(255,255,255,0.5)); animation-timing-function: ease-out; }
-    100% { filter: brightness(0.2) saturate(0.85) drop-shadow(0 0 3px rgba(255,255,255,0.5)); }
+    0%   { filter: brightness(0.25) saturate(0.85) drop-shadow(0 0 3px rgba(255,255,255,0.5)); animation-timing-function: ease-in; }
+    50%  { filter: brightness(0.3)  saturate(1.3)  drop-shadow(0 0 3px rgba(255,255,255,0.5)); animation-timing-function: ease-out; }
+    100% { filter: brightness(0.2)  saturate(0.85) drop-shadow(0 0 3px rgba(255,255,255,0.5)); }
 }
 @media (prefers-reduced-motion: reduce) {
     .em-breeze, .em-moon { animation: none; }
