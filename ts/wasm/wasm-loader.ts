@@ -125,7 +125,12 @@ export async function initBrowserWasm(): Promise<void> {
         const m = (await import('../../rust/pkg-web/evolmoves.js')) as WasmExports & {
             default: (input?: unknown) => Promise<unknown>;
         };
-        await m.default(new URL('evolmoves_bg.wasm', import.meta.url));
+        // Resolve the .wasm via the ACTUAL build-output path relative to THIS module (ts/wasm/), so
+        // Vite's static `new URL(<literal>, import.meta.url)` asset handling finds + emits it and rewrites
+        // the expression to the real (hashed) asset URL — valid in both the main-thread AND the Web Worker
+        // chunk.  (Passing bare `'evolmoves_bg.wasm'` resolved to ts/wasm/, which Vite can't find, so at
+        // runtime the dev server served index.html → "expected magic word … found 3c 21 64 6f" (`<!do`).)
+        await m.default(new URL('../../rust/pkg-web/evolmoves_bg.wasm', import.meta.url));
         return m;
     })();
     browserModule = await browserInitPromise;
