@@ -681,8 +681,8 @@ export function makeSwayingTreeScene(options: SwayingTreeOptions = {}): string {
     if (ci < 0) return "";
     const c = critters[ci], sp = spotOf.get(root);
     if (!c || !sp) return "";
-    // Nested so each CSS transform lives on its own element: the breeze wrapper rotates, em-critter
-    // scales down on load; the inner SVG transforms position + base-scale the critter.
+    // Nested so each CSS transform lives on its own element: the breeze wrapper rotates; the inner SVG
+    // transforms position + base-scale the critter.  (em-critter carries only the colour pulse.)
     const col = c.color ?? ink;
     return `<g transform="translate(${f(ax)},${f(ay)})">` +
       `<g ${swayAttrs(li)}>` +
