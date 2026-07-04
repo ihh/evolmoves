@@ -15,6 +15,7 @@
 import { initBrowserWasm } from '../../ts/wasm/wasm-loader';
 import { runSingleChainAnalysis, type AnalysisSetup } from '../../ts/run-analysis';
 import { BuildMSA, type History } from '../../ts/history';
+import { GetTreeNodes, treeToNewick } from '../../ts/tree';
 import type { StateSlot } from '../../ts/priors';
 import { resolveRunInputs } from './sampler-inputs';
 import { overviewMatrix } from './data-input';
@@ -22,6 +23,15 @@ import type { ToWorker, FromWorker } from './sampler-protocol';
 
 let cancelled = false;
 const post = (m: FromWorker) => (self as unknown as Worker).postMessage(m);
+
+/** The current sampled tree as a Newick string (for the dashboard's live tree glyph) — mirrors the
+ *  `historyToStockholm` #=GF NH construction (root = max node id; Node<i> fallback names). */
+function historyNewick(h: History): string {
+    const rootNode = Math.max(...GetTreeNodes(h.tree));
+    const names = Array.from({ length: rootNode + 1 }, (_, i) => `Node${i}`);
+    for (const [node, name] of h.nodeName.nodeToName.entries()) if (node < names.length) names[node] = name;
+    return treeToNewick(h.tree, h.branchLength, names, rootNode);
+}
 
 // Large / structural slots we never surface as a scalar trace series.
 const SKIP_SLOTS = new Set(['tree.branchLengths']);
@@ -98,7 +108,7 @@ self.onmessage = async (e: MessageEvent<ToWorker>) => {
                 if (cancelled) return;
                 post({ type: 'sample', iter, logL, logPrior, params: scalarsFromExtra(latestExtra, h) });
                 if (iter > lastProgress + PROGRESS_EVERY) { post({ type: 'progress', iter, total }); lastProgress = iter; }
-                if (sampleCount % MSA_EVERY === 0) post({ type: 'msa', iter, msa: overviewMatrix(h, alphabet) });
+                if (sampleCount % MSA_EVERY === 0) post({ type: 'msa', iter, msa: overviewMatrix(h, alphabet), newick: historyNewick(h) });
                 sampleCount++;
             },
         });

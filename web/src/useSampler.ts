@@ -31,6 +31,8 @@ export interface SamplerState {
     series: Record<string, number[]>;
     /** latest MSA snapshot (a single O(1) snapshot, replaced each `msa` message). */
     msa: MsaSnapshot | null;
+    /** latest sampled tree as Newick (for the live tree glyph), replaced each `msa` message. */
+    newick: string | null;
     progress: { iter: number; total: number };
     summary: RunSummary | null;
     error: string | null;
@@ -55,6 +57,7 @@ export function useSampler() {
     const seriesRef = useRef<Record<string, Series>>({});
     const progressRef = useRef<{ iter: number; total: number }>({ iter: 0, total: 0 });
     const msaRef = useRef<MsaSnapshot | null>(null);
+    const newickRef = useRef<string | null>(null);
     // Rare/terminal state is ordinary React state.
     const [meta, setMeta] = useState<{ status: SamplerStatus; summary: RunSummary | null; error: string | null; seedInfo: string | null }>(
         { status: 'idle', summary: null, error: null, seedInfo: null });
@@ -75,15 +78,18 @@ export function useSampler() {
         seriesRef.current = {};
         progressRef.current = { iter: 0, total: 0 };
         msaRef.current = null;
+        newickRef.current = null;
     }, []);
 
-    const cancel = useCallback(() => {
+    // Stop (do NOT discard): a partially-completed run is still a valid, shorter sample.  Halt the worker
+    // but KEEP the accumulated trace + MSA + progress, and mark the run 'done' so the results stay on screen
+    // (and downloadable).  A fresh start() resets everything.
+    const stop = useCallback(() => {
         workerRef.current?.postMessage({ type: 'cancel' });   // cooperative stop (the worker also honours it)…
         teardown();                                           // …then hard-terminate (authoritative + immediate)
-        resetLive();
-        setMeta({ status: 'idle', summary: null, error: null, seedInfo: null });
+        setMeta((m) => (m.status === 'running' ? { ...m, status: 'done' } : m));
         setTick((t) => t + 1);
-    }, [teardown, resetLive]);
+    }, [teardown]);
 
     const start = useCallback((manifest: RunManifest) => {
         teardown();                                           // re-run: kill any prior worker + pending frame first
@@ -117,6 +123,7 @@ export function useSampler() {
                 }
                 case 'msa':
                     msaRef.current = msg.msa;
+                    newickRef.current = msg.newick;
                     scheduleRender();
                     break;
                 case 'done':
@@ -146,7 +153,7 @@ export function useSampler() {
     const series: Record<string, number[]> = {};
     for (const [k, s] of Object.entries(seriesRef.current)) series[k] = s.points;
     return {
-        status: meta.status, series, msa: msaRef.current, progress: progressRef.current,
-        summary: meta.summary, error: meta.error, seedInfo: meta.seedInfo, start, cancel,
+        status: meta.status, series, msa: msaRef.current, newick: newickRef.current, progress: progressRef.current,
+        summary: meta.summary, error: meta.error, seedInfo: meta.seedInfo, start, stop,
     };
 }

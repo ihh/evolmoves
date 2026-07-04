@@ -539,5 +539,15 @@ code {
 
 /* While a run is in flight the frozen config reads as a locked snapshot: dimmed + non-interactive. */
 .columns.running-frozen { opacity: .5; pointer-events: none; filter: saturate(.65); transition: opacity .25s ease; }
+
+/* Live-sampler snapshot row: current tree glyph + alignment overview, above the traces. */
+.sampler-snapshot { display: flex; gap: 1rem; align-items: flex-start; flex-wrap: wrap; margin: .9rem 0 .5rem; }
+.snap-item { display: flex; flex-direction: column; gap: .3rem; }
+.snap-item.snap-msa { flex: 1 1 200px; min-width: 180px; }
+.snap-label { font-size: .68rem; text-transform: uppercase; letter-spacing: .05em; color: var(--text-3); }
+.tree-glyph { border: 1px solid #e8e8ed; border-radius: 8px; background: #fff; }
+.dash-actions { margin: .5rem 0 .2rem; }
+button.secondary { background: var(--accent-soft); color: var(--accent); box-shadow: none; font-weight: 500; padding: .45rem 1.1rem; font-size: .85rem; }
+button.secondary:hover:not(:disabled) { background: #dceaff; }
 .progress { height: 8px; border-radius: 4px; background: #e8e8ed; overflow: hidden; margin: .3rem 0; }
 .progress-fill { height: 100%; background: var(--accent); border-radius: 4px; transition: width .2s ease; }
