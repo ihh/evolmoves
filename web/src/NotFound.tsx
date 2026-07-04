@@ -80,6 +80,7 @@ export function NotFound({ homeLabel = '← Back to the brew', homeHref = BASE }
                         color: brightHue(),
                         scale: 0.9,
                         dx: dx[i] ?? 0,
+                        dy: -10,   // lift the whole cluster 10px higher over the cauldron
                     };
                 });
             }
