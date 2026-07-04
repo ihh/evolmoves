@@ -31,7 +31,7 @@ export { REGISTRY_SCHEMA_VERSION };
  */
 export const defaultCoalescentDescriptor: PluginDescriptor = {
     name: 'constant-coalescent', displayName: 'Constant-size coalescent', category: 'tree-prior',
-    description: 'The Mode-2 default genealogy prior: a constant effective population size Ne (Kingman / serial coalescent).',
+    description: 'The default genealogy prior for a dated (time-calibrated) tree: a constant effective population size Ne (Kingman / serial coalescent).',
     flagKey: 'timeTree', cliFlag: '--time-tree', exclusiveGroup: 'tree-prior', impliesTimeTree: true,
     specType: 'constantCoalescent', outputs: ['timed-tree'],
     optionKeys: ['coalescentNe'],
@@ -93,6 +93,10 @@ export const compositionalDescriptors: PluginDescriptor[] = [
         flagKey: 'traitCtmc', cliFlag: '--trait-ctmc', specType: 'traitCTMC',
         outputs: ['node-label'], requiresLeafAnnotations: ['phylogeography.deme'],
         optionKeys: ['traitCtmc', 'traitData', 'traitKind', 'traitBssvs'],
+        // (M2) both this and MASCOT are single-trait phylogeography models; the CLI hard-rejects the combo.
+        conflictsWith: ['masco-tree-prior'],
+        // (M8) --trait-data (each leaf's trait state) is REQUIRED for the run (CLI refuses without it).
+        requiredOptionKeys: ['traitData'],
         parameters: [
             { name: 'trait.exch', semanticType: 'simplex', displayName: 'Exchangeabilities S', description: 'Symmetric exchangeability rates (Dirichlet).' },
             { name: 'trait.freq', semanticType: 'simplex', displayName: 'State frequencies φ', description: 'Stationary trait-state frequencies (Dirichlet).' },
@@ -108,7 +112,7 @@ export const compositionalDescriptors: PluginDescriptor[] = [
     {
         name: 'ucln-clock', displayName: 'UCLN relaxed clock', category: 'clock', compositional: true, exclusiveGroups: ['clock'],
         requiresGroup: 'tree-prior',   // (M5) a molecular clock needs an active dated tree prior.
-        description: 'Uncorrelated-lognormal relaxed clock: per-branch rates i.i.d. lognormal(M, σ). The Mode-2 default clock.',
+        description: 'Uncorrelated-lognormal relaxed clock: per-branch rates i.i.d. lognormal(M, σ). The default molecular clock for a dated tree.',
         flagKey: 'timeTree', cliFlag: '--time-tree', specType: 'uclnClock',
         outputs: ['node-quantity'], optionKeys: ['clockMean', 'clockSd'],
         parameters: [
@@ -127,7 +131,7 @@ export const compositionalDescriptors: PluginDescriptor[] = [
     },
     {
         name: 'exponential-branch-length', displayName: 'Exponential branch-length prior', category: 'tree-prior', compositional: true,
-        description: 'Mode-1 branch-length prior: i.i.d. Exp(rate) per branch (a fixed-rate regulariser, not sampled).',
+        description: 'Free-branch-length prior: i.i.d. Exp(rate) per branch (a fixed-rate regulariser, not sampled).',
         flagKey: 'blPriorRate', cliFlag: '--bl-prior-rate', specType: 'exponentialBranchLength',
         outputs: [], optionKeys: ['blPriorRate'],
         parameters: [], operators: [],
@@ -194,14 +198,14 @@ const PLUGIN_DOCS: Record<string, string> = {
     'branch-site-omega': `**Branch-site model A** — site×branch positive selection on a foreground clade. ${cite('Zhang, Nielsen & Yang (2005)', '16107592')}.`,
     'raser': `**Covarion / SSRV** heterotachy — a hidden rate class switches along branches at rate ν. ${cite('Tuffley & Steel (1998)', '9401352')}; ${cite('Penn et al. (2008)', '10.1371/journal.pcbi.1000214')}.`,
     'raser-persite': `**RASER per-site** rate-shift detection + a shift-branch report. ${cite('Penn et al. (2008)', '10.1371/journal.pcbi.1000214')}.`,
-    'tkfdp': `The EvolMoves **TKF-DP** covariation model (cap-2 Potts): columns cluster into co-evolving groups over the TKF92 indel process. ${cite('Thorne, Kishino & Felsenstein (1992)', '1556741')}.`,
-    'dynfield': `The EvolMoves **TKF-DP dynamic latent field** (cap>2): an exact polynomial column-covariation field over the TKF92 process.`,
+    'tkfdp': `The EvolMoves **TKF-DP** correlated-substitution model — alignment columns cluster into co-evolving groups (pairwise coupling) over the TKF92 indel process. ${cite('Thorne, Kishino & Felsenstein (1992)', '1556741')}.`,
+    'dynfield': `The EvolMoves **TKF-DP dynamic latent field** — an exact polynomial model of column co-evolution (multi-column groups, beyond pairwise) over the TKF92 process.`,
     'mixdom': `A domain-wise **phylo-HMM**: the alignment is a mixture over evolutionary domains, each its own substitution+indel regime.`,
     'mixdom-sampled': `Domain-wise phylo-HMM (as *MixDom*) with its per-domain parameters **co-sampled** during MCMC.`,
     // --- indel factors ---
     'mixfrag': `**MixFrag** — a fragment-mixture (phase-type geometric) indel model generalising TKF92 fragments.`,
     'mixfrag-sampled': `MixFrag with its fragment parameters (extension, fragtype weights) **co-sampled** during MCMC.`,
-    'summed-out': `The summed-out-MSA indel scheme — marginalise indels and sample ancestral sequences, with the alignment carried as a normalised nuisance (the neural-seq2seq seam).`,
+    'summed-out': `An **experimental / reference** indel scheme — the alignment (indels) is marginalised out, with ancestral sequences carried as a normalised nuisance. A research target, not a general ancestral-sequence reconstruction method.`,
     // --- compositional ---
     'gamma-rate-mixture': `**+Γ** among-site rate variation — a K-category discretised gamma. ${cite('Yang (1994)', '7932792')}.`,
     'invariable-sites': `**+I** — an invariable-sites class (a fraction of columns evolve at rate zero).`,
@@ -211,7 +215,7 @@ const PLUGIN_DOCS: Record<string, string> = {
     'node-age-calibration': `A **node-age calibration** prior on the MRCA of a taxon set (which is held monophyletic). ${cite('Yang & Rannala (2006)', '16177230')}.`,
     'monophyly-constraint': `Force a named taxon set to remain a **clade** throughout the run.`,
     'trait-ctmc': `**Bayesian phylogeography** — a discrete trait (e.g. location) evolves under a reversible CTMC; ancestral reconstruction + BSSVS. ${cite('Lemey et al. (2009)', '19779555')}.`,
-    'exponential-branch-length': `A Mode-1 i.i.d. **Exp(rate)** per-branch-length prior (a regulariser).`,
+    'exponential-branch-length': `A free-branch-length i.i.d. **Exp(rate)** per-branch prior (a regulariser).`,
 };
 
 /** The DEFAULT models that apply when no plugin claims a factor — documented (Markdown + citation)
@@ -224,7 +228,7 @@ export const BASE_MODELS = {
     },
     indel: {
         label: 'TKF92 indels',
-        doc: `The **TKF92** long-indel model — insertions/deletions of geometric-length fragments (the GGI approximation EvolBrew samples). Its rates λ, μ, r are *held fixed* by default; enable the **indel-rates** option (in the *Indel rates* panel) to co-sample them, then pick which of λ/μ, rate, and r to infer in **Parameters — what to sample**. ${cite('Thorne, Kishino & Felsenstein (1992)', '1556741')}.`,
+        doc: `The **TKF92** long-indel model — insertions/deletions of geometric-length fragments (the GGI approximation EvolBrew samples). Its rates λ, μ, r are *held fixed* by default; enable them under **Parameters — what to sample → TKF92 (base indel)** to co-sample, then pick which of λ/μ, rate, and r to infer. ${cite('Thorne, Kishino & Felsenstein (1992)', '1556741')}.`,
     },
 };
 
@@ -253,7 +257,7 @@ const PLUGIN_OUTPUT_DOCS: Record<string, Partial<Record<OutputType, string>>> = 
     'branch-site-omega': { 'site-quantity': 'Per-site P(positive selection) on the foreground clade.', 'scalar-posterior': 'ω₀, ω₂ and site-class weights.', 'node-label': 'Foreground-clade membership per branch.' },
     'raser': { 'scalar-posterior': 'Switching rate ν (heterotachy strength).' },
     'raser-persite': { 'site-quantity': 'Per-site rate-shift propensity (P(ν>0)).', 'node-label': 'The branches on which a site’s rate shifts.', 'scalar-posterior': 'ν-grid class weights.' },
-    'tkfdp': { 'coupling-matrix': 'Column×column co-evolution coupling (cap-2 Potts).' },
+    'tkfdp': { 'coupling-matrix': 'Column×column co-evolution coupling (pairwise).' },
     'dynfield': { 'coupling-matrix': 'Column×column co-evolution coupling (latent field).' },
     'cat-poisson': {},
     'mixdom': { 'site-label': 'Per-column evolutionary-domain assignment.' },

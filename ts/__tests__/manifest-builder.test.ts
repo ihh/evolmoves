@@ -48,10 +48,27 @@ describe('manifest-builder — pure logic', () => {
     it('implies --time-tree when a tree prior requires it', () => {
         const opts = buildManifestOptions({
             activePlugins: ['bdsky-tree-prior'],
+            optionValues: { dates: '/dates.tsv' },   // (M10) bdsky is a serial prior — requires --dates
             inputPath: '/in.stk', modelPath: '/m.json',
         }, PLUGINS);
         expect(opts.bdsky).toBe(true);
         expect(opts.timeTree).toBe(true);
+    });
+
+    it('(M10) a serial tree prior requires the dates input (bdsky throws without --dates, builds with it)', () => {
+        // Without --dates every tip is age 0 ⇒ a degenerate through-time-sampling run; the builder refuses.
+        expect(() => buildManifestOptions({
+            activePlugins: ['bdsky-tree-prior'],
+            inputPath: '/in.stk', modelPath: '/m.json',
+        }, PLUGINS)).toThrow(/requires.*dates|dates.*input/);
+        // With --dates supplied it builds.
+        const ok = buildManifestOptions({
+            activePlugins: ['bdsky-tree-prior'],
+            optionValues: { dates: '/dates.tsv' },
+            inputPath: '/in.stk', modelPath: '/m.json',
+        }, PLUGINS);
+        expect(ok.bdsky).toBe(true);
+        expect(ok.timeTree).toBe(true);
     });
 
     it('requires a value for a value-flag plugin (e.g. +Γ needs K)', () => {
