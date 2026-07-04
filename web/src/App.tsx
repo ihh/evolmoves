@@ -228,8 +228,6 @@ export function App() {
                         setAlphabet={setAlphabet}
                     />
 
-                    <TreesPanel treePriors={groups.treePriors} sel={sel} />
-
                     <SubstitutionPanel
                         substFactors={groups.substFactors} sel={sel}
                         usingModelFile={usingModelFile} autoDetect={autoDetect}
@@ -241,21 +239,9 @@ export function App() {
 
                     <IndelPanel indelFactors={groups.indelFactors} sel={sel} />
 
+                    <TreesPanel treePriors={groups.treePriors} sel={sel} />
+
                     <CompositionalPanels compositional={groups.compositional} sel={sel} />
-
-                    <SamplerPanel
-                        autoDetect={autoDetect}
-                        showProposalModel={needsSeparateProposal}
-                        substModel={substModel} setSubstModel={setSubstModel}
-                        substModelOptions={substModelOptions}
-                        alphabetSpec={alphabetSpec}
-                        indelClaimed={indelClaimed}
-                        indelOverrideName={indelOverrideName}
-                        activeDescriptors={activeDescriptors}
-                        sel={sel}
-                    />
-
-                    <MCMCPanel sel={sel} />
                 </div>
 
                 <div className="output">
@@ -276,6 +262,20 @@ export function App() {
                         autoDetect={autoDetect}
                         substModel={substModel}
                     />
+
+                    <SamplerPanel
+                        autoDetect={autoDetect}
+                        showProposalModel={needsSeparateProposal}
+                        substModel={substModel} setSubstModel={setSubstModel}
+                        substModelOptions={substModelOptions}
+                        alphabetSpec={alphabetSpec}
+                        indelClaimed={indelClaimed}
+                        indelOverrideName={indelOverrideName}
+                        activeDescriptors={activeDescriptors}
+                        sel={sel}
+                    />
+
+                    <MCMCPanel sel={sel} />
 
                     <ManifestPanel
                         built={built}

@@ -47,7 +47,9 @@ export function SubstitutionPanel({
     const explicitAlphabet = !usingModelFile && !autoDetect;
     const baseModelLabel = usingModelFile
         ? `Model file: ${modelPath.trim().split(/[/\\]/).pop() || 'your model'}`
-        : 'Built-in model (auto-detected from your data)';
+        : autoDetect
+            ? 'Auto-detected (HKY85, LG08, Goldman-Yang M0, or GTR)'
+            : 'Built-in model';
 
     // (M9) Hide factors whose model the current data can't be (e.g. the 61-codon GY94 factors on protein
     // data — selecting one would build a clean manifest that crashes at launch).  ONE generic rule,
