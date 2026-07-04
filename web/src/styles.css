@@ -98,12 +98,13 @@ header h1 {
 .logo .critter-0 { height: 20%; left: 25%; top: 16%; transform: translate(-50%, 0) translate(0, 0) rotate(54deg);   animation: rise-0 800ms; }   /* left tip — rises + gravity fall, apex staggered after the centre */
 .logo .critter-1 { height: 23%; left: 50%; top: 1%;  transform: translate(-50%, 0) translate(0, 0) rotate(-3deg);   animation: rise-1 800ms ease-out; }   /* centre tip — rises */
 .logo .critter-2 { height: 20%; left: 75%; top: 16%; transform: translate(-50%, 0) translate(0, 0) rotate(-54deg);  animation: rise-2 800ms; }   /* right tip — rises + gravity fall, apex staggered latest */
-/* left petal: rises like the centre but with a gentler (slow-start, easeInOut) initial up-velocity, so its
-   apex lands LATER (80%) than the centre's (72%) — the three peaks stagger.  Then the same gravity fall. */
+/* left petal: a true parabola.  Starts slightly INWARD (8px toward centre) + below; rises with quadratic
+   DEceleration (easeOutQuad) while drifting OUTWARD to its rest x, apex at 60% (earlier than the centre's
+   72% — lower launch velocity ⇒ earlier, lower peak), then a straight gravity fall (easeInQuad). */
 @keyframes rise-0 {
-    0%   { transform: translate(-50%, 0) translate(0, 22px) rotate(calc(54deg + var(--spin, 0deg))); animation-timing-function: cubic-bezier(0.45, 0, 0.55, 1); }
-    80%  { transform: translate(-50%, 0) translate(0, -3px) rotate(54deg); animation-timing-function: cubic-bezier(0.55, 0.085, 0.68, 0.53); }
-    100% { transform: translate(-50%, 0) translate(0, 0)    rotate(54deg); }
+    0%   { transform: translate(-50%, 0) translate(8px, 20px) rotate(calc(54deg + var(--spin, 0deg))); animation-timing-function: cubic-bezier(0.25, 0.46, 0.45, 0.94); }
+    60%  { transform: translate(-50%, 0) translate(0, -3px)   rotate(54deg); animation-timing-function: cubic-bezier(0.55, 0.085, 0.68, 0.53); }
+    100% { transform: translate(-50%, 0) translate(0, 0)      rotate(54deg); }
 }
 /* centre petal: a body thrown up under gravity, but a SUBTLE hint of it — just barely overshoots.  0→72%
    rises with quadratic DEceleration (easeOutQuad) to an apex only 3px above rest; 72→100% falls back under
@@ -114,12 +115,13 @@ header h1 {
     72%  { transform: translate(-50%, 0) translate(0, -3px) rotate(-3deg); animation-timing-function: cubic-bezier(0.55, 0.085, 0.68, 0.53); }
     100% { transform: translate(-50%, 0) translate(0, 0)    rotate(-3deg); }
 }
-/* right petal: the slowest initial up-velocity, apex latest (87%) — completes the staggered cascade
-   (centre 72% → left 80% → right 87%), then the same gravity fall. */
+/* right petal: mirror of the left — starts INWARD (8px toward centre) + below, rises with quadratic
+   DEceleration while drifting OUTWARD, apex at 66% (between the left's 60% and the centre's 72% — the
+   peaks stagger), then a straight gravity fall (easeInQuad).  A proper parabola: decelerate up, accel down. */
 @keyframes rise-2 {
-    0%   { transform: translate(-50%, 0) translate(0, 22px) rotate(calc(-54deg + var(--spin, 0deg))); animation-timing-function: cubic-bezier(0.5, 0, 0.6, 1); }
-    87%  { transform: translate(-50%, 0) translate(0, -3px) rotate(-54deg); animation-timing-function: cubic-bezier(0.55, 0.085, 0.68, 0.53); }
-    100% { transform: translate(-50%, 0) translate(0, 0)    rotate(-54deg); }
+    0%   { transform: translate(-50%, 0) translate(-8px, 20px) rotate(calc(-54deg + var(--spin, 0deg))); animation-timing-function: cubic-bezier(0.25, 0.46, 0.45, 0.94); }
+    66%  { transform: translate(-50%, 0) translate(0, -3px)    rotate(-54deg); animation-timing-function: cubic-bezier(0.55, 0.085, 0.68, 0.53); }
+    100% { transform: translate(-50%, 0) translate(0, 0)       rotate(-54deg); }
 }
 @media (prefers-reduced-motion: reduce) {
     .logo .critter, .logo .pot { animation: none; }
