@@ -217,12 +217,12 @@ const PLUGIN_DOCS: Record<string, string> = {
  *  substitution factor is active; `indel` when no indel factor is active. */
 export const BASE_MODELS = {
     substitution: {
-        label: 'Base substitution model (from your model file)',
-        doc: `Felsenstein pruning under the fixed substitution matrix in your \`-m\` model file — e.g. **LG08** for proteins. Its rates are *held fixed*; pick a **Substitution model** above to infer them instead. ${cite('Le & Gascuel (2008)', '18367465')}; ${cite('Felsenstein (1981)', '7288891')}.`,
+        label: 'Base substitution model',
+        doc: `Felsenstein pruning under a fixed substitution matrix — your \`-m\` model (e.g. **LG08** for proteins) or a built-in model for the chosen or auto-detected alphabet. Its rates are the fixed *proposal*; **promote** it in **Parameters — what to sample** (GTR for nucleotide/empirical models, Goldman–Yang ω for codons) to infer them as a sampled *target*. ${cite('Le & Gascuel (2008)', '18367465')}; ${cite('Felsenstein (1981)', '7288891')}.`,
     },
     indel: {
         label: 'TKF92 indels',
-        doc: `The **TKF92** long-indel model — insertions/deletions of geometric-length fragments (the GGI approximation EvolBrew samples). Its rates λ, μ, r are *held fixed* by default; add the **indel-rates** option to co-sample them (they then appear as a posterior output). ${cite('Thorne, Kishino & Felsenstein (1992)', '1556741')}.`,
+        doc: `The **TKF92** long-indel model — insertions/deletions of geometric-length fragments (the GGI approximation EvolBrew samples). Its rates λ, μ, r are *held fixed* by default; enable the **indel-rates** option (in the *Indel rates* panel) to co-sample them, then pick which of λ/μ, rate, and r to infer in **Parameters — what to sample**. ${cite('Thorne, Kishino & Felsenstein (1992)', '1556741')}.`,
     },
 };
 

@@ -59,24 +59,46 @@ export interface ProposalReadyModel {
   autoPick?: boolean;
   /** Build the constant proposal rate matrix from the context. */
   buildProposalQ(ctx: ProposalModelCtx): RateMatrix;
+  /** The PROMOTE path: how this fixed proposal-only model becomes a SAMPLEABLE parametric TARGET (the
+   *  well-defined preset→parametric move). ABSENT ⇒ non-promotable ⇒ the UI shows "no MCMC sampling
+   *  moves are currently implemented for this model". `targetPlugin` is the substitution-factor plugin
+   *  the promote activates: 'gtr' seeds its rates from THIS model's matrix (cli/evolmoves.ts's
+   *  `gtrParamsFromRateMatrix` extracts exchangeabilities+π from any reversible Q — so HKY/K80/WAG/LG
+   *  all promote to a GTR seeded exactly from their matrix). `exchOptIn`: GTR samples π by default and
+   *  exposes an opt-in to ALSO sample the exchangeabilities. */
+  promote?: { targetPlugin: 'gtr' | 'goldman-yang'; label: string; exchOptIn?: boolean };
 }
+
+/** The GTR promote descriptor shared by every reversible base model (nucleotide + empirical protein). */
+const GTR_PROMOTE = { targetPlugin: 'gtr', label: 'Sample GTR substitution parameters', exchOptIn: true } as const;
 
 const DEFAULT_KAPPA = 2;      // typical transition/transversion bias
 const DEFAULT_OMEGA = 0.4;    // mild purifying selection (a common codon default)
+
+const EQUAL_DNA_FREQS = [0.25, 0.25, 0.25, 0.25];
 
 export const proposalModelRegistry: ProposalReadyModel[] = [
   {
     name: 'hky85', displayName: 'HKY85 (empirical π, default ti/tv)', kinds: ['dna', 'rna'], autoPick: true,
     buildProposalQ: (ctx) => buildNucleotideRateMatrix(ctx.overrides?.kappa ?? DEFAULT_KAPPA, ctx.observedFreqs, ctx.alphabet),
+    promote: GTR_PROMOTE,
+  },
+  {
+    // K80: equal base frequencies + a ti/tv ratio (Kimura 2-parameter) — the flat-π sibling of HKY85.
+    name: 'k80', displayName: 'K80 (equal π, default ti/tv)', kinds: ['dna', 'rna'],
+    buildProposalQ: (ctx) => buildNucleotideRateMatrix(ctx.overrides?.kappa ?? DEFAULT_KAPPA, EQUAL_DNA_FREQS, ctx.alphabet),
+    promote: GTR_PROMOTE,
   },
   {
     name: 'gy94', displayName: 'Goldman-Yang M0 (empirical π, default ω/κ)', kinds: ['codon'], autoPick: true,
     buildProposalQ: (ctx) => buildGY94RateMatrix(ctx.overrides?.omega ?? DEFAULT_OMEGA, ctx.overrides?.kappa ?? DEFAULT_KAPPA, ctx.observedFreqs),
+    promote: { targetPlugin: 'goldman-yang', label: 'Sample codon dN/dS ratio ω (Ka/Ks)' },
   },
   {
     name: 'wag', displayName: 'WAG (empirical protein)', kinds: ['protein'], autoPick: true,
     // An empirical matrix carries its own π; a proposal doesn't need data-fit frequencies here.
     buildProposalQ: (_ctx) => denseRateMatrixFromJSON(buildBuiltInMatrix('wag')),
+    promote: GTR_PROMOTE,
   },
 ];
 

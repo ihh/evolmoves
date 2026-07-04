@@ -358,3 +358,4 @@ code {
 .param-warning { margin: 4px 0 0; font-size: 12px; color: var(--error); line-height: 1.4; }
 /* Selected radio's parameters render inline right beneath it (see RadioGroup renderSub). */
 .radio-item .plugin-options { margin-left: 1.6rem; }
+.param-toggle.promote-sub { margin-left: 1.6rem; }

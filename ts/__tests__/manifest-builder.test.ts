@@ -136,6 +136,30 @@ describe('manifest-builder — pure logic', () => {
         };
         expect(JSON.stringify(buildRunManifest(cfg, PLUGINS))).toBe(JSON.stringify(buildRunManifest(cfg, PLUGINS)));
     });
+
+    // Substitution PROMOTE (base→parametric target): the UI activates gtr / goldman-yang, which the
+    // builder maps to --gtr / --sample-gy-omega. gtr samples π by default (weightGtrFreq) with the
+    // exchangeabilities opt-in off (weightGtrExch=0).
+    it('promoting a base model to GTR emits --gtr (π sampled, exchangeabilities opt-in off)', () => {
+        const o = buildManifestOptions({ activePlugins: ['gtr'], inputPath: '/a', alphabet: 'dna' }, PLUGINS);
+        expect(o.gtr).toBe(true);
+        expect(o.weightGtrFreq).toBe(1);
+        expect(o.weightGtrExch).toBe(0);
+    });
+    it('promoting a codon base to Goldman-Yang emits --sample-gy-omega', () => {
+        const o = buildManifestOptions({ activePlugins: ['goldman-yang'], inputPath: '/a', alphabet: 'codon' }, PLUGINS);
+        expect(o.sampleGyOmega).toBe(true);
+    });
+
+    // Indel dedup: the base TKF92 indel is sampled ONLY via the 'indel-rates' plugin (the hardcoded
+    // base-indel Parameters group was removed). Selecting it still emits --sample-indel + its weights.
+    it("the 'indel-rates' plugin emits --sample-indel with the κ/rate/r move weights", () => {
+        const o = buildManifestOptions({ activePlugins: ['indel-rates'], inputPath: '/a', alphabet: 'dna' }, PLUGINS);
+        expect(o.sampleIndel).toBe(true);
+        expect(o.weightIndelKappa).toBeGreaterThan(0);
+        expect(o.weightIndelRate).toBeGreaterThan(0);
+        expect(o.weightIndelR).toBeGreaterThan(0);
+    });
 });
 
 describe('manifest-builder — evolmoves launch round-trip', () => {
