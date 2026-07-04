@@ -6,6 +6,7 @@
  */
 import { Panel, Markdown } from './ui';
 import { sampleControls, isControlChecked } from './model-helpers';
+import { proposalModelByName, autoPickProposalModel, type AlphabetKind } from '../../../ts/proposal-models';
 import type { RegistryFile, PluginDescriptor } from '../registry';
 import type { ModelSelection } from '../useModelSelection';
 
@@ -15,13 +16,27 @@ const INFERRED_OUTPUTS = new Set(['scalar-posterior', 'site-quantity', 'node-qua
 
 export function SelectedModelPanel({
     registry, substClaimed, indelClaimed, activeDescriptors, sel,
+    usingModelFile, autoDetect, substModel, modelPath, alphaKind,
 }: {
     registry: RegistryFile;
     substClaimed: boolean;
     indelClaimed: boolean;
     activeDescriptors: PluginDescriptor[];
     sel: ModelSelection;
+    usingModelFile: boolean;
+    autoDetect: boolean;
+    substModel: string;
+    modelPath: string;
+    alphaKind: AlphabetKind;
 }) {
+    // Name the ACTUAL base substitution model that will run (mirrors the Substitution panel), so the
+    // summary is concrete — a `-m` file basename, "auto-detected", or the chosen/default built-in.
+    const resolvedSubstName = (() => {
+        if (usingModelFile) return `model file ${modelPath.trim().split(/[/\\]/).pop() || '(-m)'}`;
+        if (autoDetect) return 'auto-detected from your data';
+        const m = (substModel ? proposalModelByName(substModel) : undefined) ?? autoPickProposalModel(alphaKind);
+        return m ? m.displayName : 'built-in';
+    })();
     const pluginFullyFixed = (d: PluginDescriptor): boolean => {
         // (M7) A plugin that always samples intrinsically (dynfield/tkfdp DP Gibbs) is never "fully
         // fixed" — its inferred outputs (e.g. coupling-matrix) stay live even with no explicit toggle on.
@@ -35,7 +50,7 @@ export function SelectedModelPanel({
             <ul className="active-list">
                 {!substClaimed && (
                     <li className="active-item base-model">
-                        <div className="ai-name">{registry.baseModels.substitution.label}</div>
+                        <div className="ai-name">{registry.baseModels.substitution.label} — {resolvedSubstName}</div>
                         <div className="ai-doc"><Markdown text={registry.baseModels.substitution.doc} /></div>
                     </li>
                 )}

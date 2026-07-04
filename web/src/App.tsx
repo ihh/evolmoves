@@ -234,6 +234,8 @@ export function App() {
                         indelClaimed={indelClaimed}
                         activeDescriptors={activeDescriptors}
                         sel={sel}
+                        usingModelFile={usingModelFile} autoDetect={autoDetect}
+                        substModel={substModel} modelPath={modelPath} alphaKind={alphaKind}
                     />
 
                     <ParametersPanel
