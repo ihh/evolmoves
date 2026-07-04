@@ -194,7 +194,11 @@ export function App() {
 
                     <TreesPanel treePriors={groups.treePriors} sel={sel} />
 
-                    <SubstitutionPanel substFactors={groups.substFactors} sel={sel} />
+                    <SubstitutionPanel
+                        substFactors={groups.substFactors} sel={sel}
+                        usingModelFile={usingModelFile} autoDetect={autoDetect}
+                        substModel={substModel} modelPath={modelPath} alphaKind={alphaKind}
+                    />
 
                     <IndelPanel indelFactors={groups.indelFactors} sel={sel} />
 

@@ -40,7 +40,7 @@ export function SamplerPanel({
                     <select value={substModel} onChange={(e) => setSubstModel(e.target.value)}>
                         {substModelOptions.map((m) => <option key={m.name} value={m.name}>{m.displayName}</option>)}
                     </select>
-                    <span className="small muted">A fixed built-in model over your <strong>{alphabetSpec}</strong> alphabet, used for proposals (its parameters don't vary).</span>
+                    <span className="small muted">A fixed built-in model over your <strong>{alphabetSpec}</strong> alphabet — the alignment <em>proposal</em> (Metropolis–Hastings is invariant to it, so it stays fixed). To sample substitution parameters, promote it in “Parameters — what to sample”.</span>
                 </label>
             </Collapse>
             <p className="small">

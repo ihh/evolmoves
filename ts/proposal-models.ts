@@ -18,7 +18,9 @@ import { RateMatrix, denseRateMatrixFromJSON } from './submat';
 import { Alphabet } from './sequence';
 import { buildNucleotideRateMatrix } from './substmodels/nucleotide';
 import { buildGY94RateMatrix } from './substmodels/goldman-yang';
-import { buildBuiltInMatrix } from './io/protein-matrices';
+import { buildBuiltInMatrix, BuiltInProteinMatrix } from './io/protein-matrices';
+
+// TODO(LG08): needs the authentic LG08 exchangeability matrix + π added to ts/io/protein-matrices.ts before it can be offered.
 
 export type AlphabetKind = 'dna' | 'rna' | 'protein' | 'codon' | 'other';
 
@@ -67,10 +69,23 @@ export interface ProposalReadyModel {
    *  all promote to a GTR seeded exactly from their matrix). `exchOptIn`: GTR samples π by default and
    *  exposes an opt-in to ALSO sample the exchangeabilities. */
   promote?: { targetPlugin: 'gtr' | 'goldman-yang'; label: string; exchOptIn?: boolean };
+  /** For a non-promotable model whose fixedness is INTRINSIC (e.g. JC69 — no free parameters at all),
+   *  the specific reason to show in the UI INSTEAD of the generic "no MCMC sampling moves…" warning. */
+  noParamsNote?: string;
 }
 
 /** The GTR promote descriptor shared by every reversible base model (nucleotide + empirical protein). */
 const GTR_PROMOTE = { targetPlugin: 'gtr', label: 'Sample GTR substitution parameters', exchOptIn: true } as const;
+
+/** An empirical protein matrix (WAG/JTT/Dayhoff/mtREV/HIVb) as a fixed proposal.  Each carries its own
+ *  π + exchangeabilities, so it needs no data-fit frequencies; all are reversible ⇒ promote to GTR. */
+function empiricalProteinModel(name: BuiltInProteinMatrix, displayName: string): ProposalReadyModel {
+  return {
+    name, displayName, kinds: ['protein'],
+    buildProposalQ: (_ctx) => denseRateMatrixFromJSON(buildBuiltInMatrix(name)),
+    promote: GTR_PROMOTE,
+  };
+}
 
 const DEFAULT_KAPPA = 2;      // typical transition/transversion bias
 const DEFAULT_OMEGA = 0.4;    // mild purifying selection (a common codon default)
@@ -90,6 +105,19 @@ export const proposalModelRegistry: ProposalReadyModel[] = [
     promote: GTR_PROMOTE,
   },
   {
+    // F81: empirical base frequencies, no ti/tv bias (κ=1) — the empirical-π sibling of JC69.
+    name: 'f81', displayName: 'F81 (empirical π)', kinds: ['dna', 'rna'],
+    buildProposalQ: (ctx) => buildNucleotideRateMatrix(1, ctx.observedFreqs, ctx.alphabet),
+    promote: GTR_PROMOTE,
+  },
+  {
+    // JC69: equal π + no ti/tv bias (κ=1) — the parameter-free minimal model.  No promote: it has no
+    // free parameters to sample (promoting it would just re-derive an unconstrained GTR from scratch).
+    name: 'jc69', displayName: 'JC69 (equal π, no free parameters)', kinds: ['dna', 'rna'],
+    buildProposalQ: (ctx) => buildNucleotideRateMatrix(1, EQUAL_DNA_FREQS, ctx.alphabet),
+    noParamsNote: 'The Jukes-Cantor model has no free parameters that can be sampled.',
+  },
+  {
     name: 'gy94', displayName: 'Goldman-Yang M0 (empirical π, default ω/κ)', kinds: ['codon'], autoPick: true,
     buildProposalQ: (ctx) => buildGY94RateMatrix(ctx.overrides?.omega ?? DEFAULT_OMEGA, ctx.overrides?.kappa ?? DEFAULT_KAPPA, ctx.observedFreqs),
     promote: { targetPlugin: 'goldman-yang', label: 'Sample codon dN/dS ratio ω (Ka/Ks)' },
@@ -100,6 +128,10 @@ export const proposalModelRegistry: ProposalReadyModel[] = [
     buildProposalQ: (_ctx) => denseRateMatrixFromJSON(buildBuiltInMatrix('wag')),
     promote: GTR_PROMOTE,
   },
+  empiricalProteinModel('jtt', 'JTT (empirical protein)'),
+  empiricalProteinModel('dayhoff', 'Dayhoff (empirical protein)'),
+  empiricalProteinModel('mtrev', 'mtREV (empirical mitochondrial protein)'),
+  empiricalProteinModel('hivb', 'HIVb (empirical HIV protein)'),
 ];
 
 /** Look a proposal-ready model up by name. */
