@@ -1,0 +1,190 @@
+# Neural tree message-passing — a forward-compatible framework (planning doc)
+
+**Status:** design synthesis. Workflow-designed + adversarially verified (`tree-mp-framework-design`, 2026-07-04).
+Records Ian's architecture space, the unifying framework, the refinements from the design thread, and the
+adversarial critiques **with their resolutions**. Near-term BUILD scope is deliberately narrow (INC-A/B only —
+see §7); the rest is *written design*, materialized only when a specific variant is trained and shown to help.
+Spec-first under the Amendment Waiver (the LaTeX appendix follows once a variant beats FelsDot). Sibling docs:
+`reproduce-felsenstein-tree-mp.md` (the reproduce-`sSubst` line), memory `nn-kernel-signal-thesis`.
+
+## 1. Goal + the anchor that already exists
+
+Replace the reattachment **proposal** scorer (`sSubst`) with a neural tree message-passing surrogate that
+REPRODUCES Felsenstein exactly and can add signal beyond it — a DB-safe proposal scorer (MH keeps the true
+likelihood, so it is DB-exact for any params by the Extension-I firewall, PROVIDED it is a canonical function
+of the *unlabelled* history). Increment 1 (`ts/felsenstein-marginals.ts`, `computeColumnNodeMarginals`) already
+does the exact log-semiring inside+outside pass — every node reads out `ColumnLogProb`. That is the R²=1 anchor;
+it stays UNTOUCHED as the oracle, and the framework is a bit-identical generalization of it.
+
+## 2. The unifying framework
+
+Every variant is a composition of a small **closed** component set over a common state — a **per-node PSWM
+(channels × columns)** at every node. (Ian's "all-ones PSWM at internal nodes" generalization already exists,
+implicitly: `felsenstein.ts:250` inits internal nodes to all-zeros-in-log = the all-ones mask.) The Pass runs
+per-column (matching `computeColumnNodeMarginals` + the WASM kernel shape); the `Real[node][col][channel]`
+3-tensor is materialized ONLY at RowEncoder boundaries, confining the transpose to the Mamba seam and keeping
+the hot Fels path column-local.
+
+**Six pluggable components** (grounded in shipped code):
+- **InitFn** — leaf multi-one-hot (`felsenstein.ts:254-259`) + internal all-ones mask.
+- **EdgeFn** — the branch message. `FelsExpm(Q,t)` = `pullUp` (`carried-clv.ts:78`); its reverse (outside) =
+  `logπ + pullUp(logP, rest − logπ)` (the reversible-Q transpose, `felsenstein-marginals.ts:86-88`).
+- **CombineFn** — the internal-node combine. Felsenstein = **un-normalised** elementwise log-sum over the child
+  *set* (`felsenstein-marginals.ts:83`). (Convex/softmax combine is FORBIDDEN — it cannot represent the
+  un-normalised child-sum on ≥3-child nodes; the reproduce-Felsenstein crux.)
+- **RowEncoder** — bidirectional Mamba across columns | identity.
+- **TimeParamFactory** — a **pre-sweep factory** producing a per-edge `τ` (column-independent, like `exp(Q·t)`),
+  NOT an inner-loop peer: `FixedBranchLength` | `PredictedTime(τ = softplus(w·(embeds⊕t)+b))`. (This is the
+  tree analog of Mamba's selective Δt; keeping it pre-sweep is what lets `exp(R·τ)` cache like `exp(Q·t)`.)
+- **ReadoutFn** — the reattachment scorer. **See the blocking-defect resolution in §6: it is an ADDITIVE
+  RESIDUAL over the FelsExpm base score, not a replacement.**
+
+A **Pass** = one inside+outside sweep → a per-node PSWM at every node (`computeColumnNodeMarginals` generalized
+to take `(init, edge, combine)`). Two ordered sweeps realise full-diameter reach (not a diameter-deep stack).
+A **Stream** = an optional RowEncoder then a Pass; **multiple parallel streams** (A-channel exact-Felsenstein ‖
+D-channel Mamba side streams) are concatenated ONLY at the readout — so new signal never competes with
+Felsenstein's A channels (fixes the `FelsWithMambaAtLeaves` disadvantage). Streams cannot read each other's
+state inside a Pass (a *structural* impossibility — `runTreeMPPass` takes exactly one stream), except the one
+legitimate ordered feed-forward (the peeled variant's D-pass uses the A-stream's per-node PSWMs as internal
+selfMasks), carried by an explicit ordered `crossStreamMasks` map.
+
+**Reduction discipline (the load-bearing property):** each component has a Felsenstein/identity setting, so the
+whole framework collapses to OrigFels by knobs; each variant is a partial de-reduction. The strongest and
+cleanest reduction is **readout-zeroing**: a side stream reduces to OrigFels because the readout MLP zeroes its
+D-block — so *nothing in the side stream* (Mamba, channel-norm, learned-R peel, MLP-propagator) needs its own
+Felsenstein reduction. This decouples side-stream internals from the anchor.
+
+## 3. The variant catalog (each a config)
+
+1. **OrigFels** (= Increment 1): A-stream {FelsInit, FelsExpm, FixedBL, LogSum} → FelsDot. The anchor, already
+   green.
+2. **FelsWithMambaAtLeaves+RateResiduals**: Mamba at LEAVES (ungapped seq, canonical-for-free) → `PerturbedExpm`
+   (Δ_e = MLP(pooled leaf summary), a rate residual on the existing Q,t). Reduces at Δ_e=0. **EXACT-BUT-
+   DEPRECATED** — its mixed-channel design is the disadvantage Ian flagged; kept only as the reduction baseline.
+3. **FelsWithPeeledMambaSideChannels(TimeWarped)**: A-stream ‖ D-stream {Mamba (Checkpoint 1) → Pass with
+   `LearnedExpm(global R)`, `PredictedTime τ`, internal selfMask = A-stream PSWMs (Checkpoint 2)} → MLPChannel
+   readout. Reduces by readout-zeroing the D-block (exact, whole-stream).
+4. **FelsWithMambaSideChannels**: as 3 but skip the D-pass (Checkpoint-1 features → readout). Cleanest reduction.
+5. **…UsingMLPs**: the D-pass edge is a site-local MLP instead of `LearnedExpm`. The MLP-propagator has no
+   log-semiring identity, but that is IRRELEVANT — the readout zeroes the D-stream, so it never has to be
+   Felsenstein.
+6. **OrigFelsWithInterleavedMamba(TimeWarped)**: Mamba before each message-passing level. **A distinct Pass
+   implementation, not a free option** (see §6 correction) — the lone asymptotic cost blow-up (×tree-depth);
+   deferred.
+
+## 4. Refinements from the design thread (fold-ins)
+
+- **Cut the JX (pruned) edge**, not MX — matches `DeleteBranch(j,x)`; the candidate-L PSWM must have no X signal
+  (else the reattach dot-product is self-referential).
+- **Per-stream tree-context (intact-H vs cut-T′).** The correctness-bearing A-stream peels on cut-T′; the Mamba
+  side streams may peel on intact-H, computed once and shared across the move-type/source/destination heads (the
+  expensive Mamba is what gets reused). DB-safe (intact-H side channels are a canonical function of H); only a
+  mixing-quality question (leaking X's current position). A one-flag switch, "do it twice" the clean fallback.
+- **Shared embeddings feed multiple heads** (the factored proposal): topology-destination (reattach residual
+  firewall), **realignment-coordinates**, and **alignment envelope / banded bandwidth** (adaptive from the
+  entropy signal — wide where uncertain, narrow where conserved; the principled fix for the fixed-band-freeze
+  rule). Each head declares which of the **two DB mechanisms** it uses.
+- **Two DB mechanisms, not one per head:** (a) the **additive-residual-riding-selection** seam (the reattach
+  scorer — DB-safe for any weights by the firewall); (b) the **pluggable support-restriction** seam (topology
+  `candidateFilter` + alignment envelope both plug in — DB-preserving when symmetric-canonical, via the existing
+  local-envelope membership guard for a deterministic band, or a `q(band|H')/q(band|H)` density for a stochastic
+  one). Realignment-coords / move-type / source heads carry their own Hastings density.
+- **Logit-space PSWMs.** Keep every stream's per-node state as unnormalised log-vectors (the log-CLV backbone
+  already is) — the natural home for linear/MLP/attention, and it makes positional **entropy** (softmax →
+  per-column entropy) a cheap conservation/confidence signal for the realignment/envelope heads.
+
+## 5. Canonicality + DB (the sole gate)
+
+The featurizer-invariance is the SOLE selection-correctness gate (flux/DB is provably blind to a miscalibrated
+selection weight). The dominant hazard, verified:
+- **G-DOMINANT (hard gate): the MSA COLUMN axis is NOT canonical.** `BuildMSA` (`history.ts:275`) roots at
+  `Math.max(...nodes)` and orders columns by a node-id-dependent postorder scan. So **any Mamba across MSA
+  columns at INTERNAL nodes is non-DB-safe as specified.** SAFE DEFAULT: Mamba only at LEAVES over the
+  **ungapped** `history.seqs` sequence (intrinsic 5'→3' order, relabel-invariant — exactly what `nn-ssm.ts`
+  already does, gated by `nn-ssm-invariance.test.ts`). Internal-node/gapped-column Mamba is gated on **FIX A**
+  (a content-derived canonical column order — an own increment + invariance test; possibly not always uniquely
+  definable on a partial order → an open problem, §8).
+- **G-LATENT:** never concat a binary node's two children in `Children()` order (a child-order leak). Use an
+  order-free reduce, or the per-EDGE `τ = proj(D_parent, D_child_of_this_edge, t)` form (canonical by
+  construction — an edge names one parent + one child).
+
+## 6. Adversarial critiques and resolutions
+
+**BLOCKING 1 — ReadoutFn must be an ADDITIVE residual over FelsExpm, not a replacement.** *Critique:* the shipped
+DB seam (`withResidual`, `mcmc-runner.ts:605-644`) ADDS `f_θ` to the true FelsExpm `scoreEdge`, never replaces
+it; a `score(...)→logits` ReadoutFn that plugs a neural EdgeFn into the reattach Pass would DISCARD the exact-
+Felsenstein anchor and is only DB-safe if the neural score is itself canonical — defeating the firewall.
+*Resolution:* **adopt** — `ReadoutFn` is typed `residual(xPSWM, candPSWMs, baseScore) → Map<Node,Real>`, returning
+a residual ADDED to the FelsExpm `scoreEdge`. The A-stream always contributes the exact base; side streams
+contribute a residual, never the whole logit. This *is* the firewall, and it makes "reduces to OrigFels"
+literal (zero residual ⇒ the base score). The doc's earlier "swap the EdgeFn" framing was wrong; the neural
+content lives in the ReadoutFn residual, not a replacement EdgeFn.
+
+**BLOCKING 2 — CombineFn permutation-invariance must be typed-or-tested.** *Critique:* `combine(messages:
+NodeState[])` takes an ORDERED array; if the order is `Children()`/Map order (node-id-dependent), a non-
+commutative Combine breaks DB silently (flux/DB is blind to it). `LogSum` is commutative (safe), but a future
+`AdditiveResidualCombine` (attention over children) is at risk, and the gate has NO message-permutation test.
+*Resolution:* **adopt** — Combine consumes an unordered multiset (or every impl must be a commutative +
+associative + float-stable reduce), and a permute-invariance test (mirroring `nn-ssm-invariance.test.ts`,
+permuting the messages array + relabelling) is added to the reduction gate. The `encodeSubtreeSSM`
+residue-sort is the float-stability precedent; the same discipline applies here. Same fix covers the
+`crossStreamMasks` selfMask (must be read via the `TreeContext` schedule, never a positional node index).
+
+**CORRECTION 3 — variant 6's interleaved encoder is a distinct Pass impl, not a closed-set option.** *Critique:*
+a per-level Mamba needs a cross-node, per-tree-LEVEL signature and forces per-level 3-tensor materialization
+inside the hot loop — a different data dependency from every per-column/per-edge component. *Resolution:* accept
+— it is a `LevelEncoder` + a second Pass implementation (materialize-per-level), and it is deferred anyway (the
+lone ×tree-depth cost blow-up, blocked on FIX A + `ssmPassSeq`). The closed-component-set claim holds for
+variants 1–5; variant 6 is honestly a second Pass shape.
+
+**CORRECTION 4 (the important one) — do not build the full config space on speculation.** *Critique:* six
+EdgeFn / four Combine / TimeParamFactory / crossStreamMasks / a StreamSpec DSL is de-reduction scaffolding for
+variants that are all DEFERRED, for a surrogate not yet shown to beat FelsDot (the NN kernel is still 6-leaf-
+noisy, 2 GO / 1 NO-GO). CLAUDE.md: "don't churn production code on speculation." *Resolution:* **strongly adopt**
+— the near-term BUILD is only the reduction skeleton (INC-A, + maybe INC-B); everything past that stays as *this
+written design*, and a component impl is materialized only when a specific variant is being trained and
+measured. The full framework is the FORWARD-COMPATIBLE map, not the near-term worklist. The `StreamSpec`
+generalizes to a stages-array only when the peeled variant's second pass actually lands (YAGNI until then).
+
+**Not over-engineered (kept):** the multi-stream concat-at-readout enforced as a *structural* impossibility
+(one stream per `runTreeMPPass`, no API to read another stream) is a real invariant in the type system, not a
+convention — keep it.
+
+## 7. Build order + near-term scope
+
+**BUILD NOW (bit-identical refactors, zero neural code):**
+- **INC-A — the FelsExpm reduction skeleton.** `nn-tree-mp-types.ts` (interfaces); `nn-tree-scaffold.ts` (lift
+  `edgeLogExpGetter` bit-neutrally); `nn-edge-fels.ts` / `nn-combine-fels.ts` / `nn-init-fels.ts` (thin wrappers
+  over `pullUp` / elementwise-log-add / the leaf-init loop); `nn-tree-mp.ts` `runTreeMPPass` (the inside+outside
+  body generalized from `computeColumnNodeMarginals`). **THE GATE** (`nn-tree-mp-reduction.test.ts`): on the
+  5-leaf DNA fixture, `runTreeMPPass(FelsExpm/LogSum/FelsInit)` is **Object.is-equal** to `computeColumnNodeMarginals`
+  at every present node+column, and Σ_col == `computeLogSub`. `computeColumnNodeMarginals` stays untouched (only
+  `edgeLogExpGetter` relocates bit-neutrally) ⇒ Increment 1 + its test stay green. The gate must exercise the
+  three outside-pass special cases (leaf-root β mask, sibling-rest order, the transpose) — the reduction is
+  "same functions, same operand order," and the test proves it.
+- **INC-B (optional, if clean) — Readout-as-Pass.** Parameterize `makeCarriedCLVScorer` → `nn-tree-readout.ts`;
+  gate: the existing carried-CLV parity test stays bit-for-bit.
+
+**WRITTEN DESIGN ONLY (materialize per trained/measured variant):** INC-C pipeline+streams; INC-D
+`ssmPassSeq` per-column exposure + `initSSMPassThrough` (+ thread `Dm`, a hard-coded const today); INC-E first
+side-channel stream + the readout-zeroing reduction test (one test, three configs — the proof that reduction is
+via the readout); INC-F EdgeFn de-reductions (PerturbedExpm Δ=0 first, then LearnedExpm R≡Q via the reversible
+eigendecomp dispatch); the reproduce-`sSubst` training gate; the `candidateScorer` wiring (additive residual).
+
+## 8. Open questions + deferrals (named)
+
+- **FIX A** (canonical MSA column order): a total order on a *partial* order is a choice; content-derived
+  (residue-multiset over leaves by a leaf-intrinsic key à la `nn-ssm.ts:seqCompare`), ties broken content-only,
+  never node id. May not be uniquely definable for irreducibly-concurrent columns — an open problem; needs its
+  own invariance test before ANY internal-node/gapped Mamba is DB-safe on-policy.
+- Mamba exact pass-through needs `ssmPassSeq` (per-position output — `encodeRowSSM` pools and DISCARDS it today)
+  AND `Dm` settable to `A` (`SSM_DM=4` is a frozen const). If it can't pass through, that IS the finding (a
+  skip must be wired).
+- `LearnedExpm` R≡Q bit-identity REQUIRES dispatching through the reversible-Q symmetric eigendecomp
+  (`submat.ts:245`), not a generic dense expm (~1e-13 drift otherwise).
+- Per-branch LEARNED MATRIX (R itself branch-specific) is FORBIDDEN as default — de-amortizes the expm to
+  O(nodes·D³). Only global-R + predicted-τ is on the cheap path.
+- MLP-across-sites on the A-stream is FORBIDDEN (no standalone log-semiring identity); only valid as a zeroed
+  side stream or a zero-init residual on a FelsExpm base.
+- Interleaved variant (6), AdditiveResidualCombine/AttentionReadout trained paths, per-stream intact-H context,
+  the realignment/envelope heads — all named, all deferred behind a proven-to-help gate.
