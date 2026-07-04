@@ -100,6 +100,21 @@ describe('parseData', () => {
         expect(r.summary).toEqual({ nSeqs: 3, nCols: 4, leafNames: ['A', 'B', 'C'] });
     });
 
+    test('overview: matrix is leaves × columns; symbols[code] recovers each residue; gaps are -1', () => {
+        const ov = parseData(STOCKHOLM, undefined, dna).overview!;
+        expect(ov.names).toEqual(['A', 'B', 'C']);
+        expect(ov.symbols).toEqual(['A', 'C', 'G', 'T']);
+        expect(ov.matrix).toHaveLength(3);                                  // one row per leaf
+        expect(ov.matrix.every((row) => row.length === 4)).toBe(true);      // cols = alignment width
+        const decode = (m: number[][]) => m.map((row) => row.map((c) => (c < 0 ? '-' : ov.symbols[c])).join(''));
+        expect(decode(ov.matrix)).toEqual(['ACGT', 'ACGA', 'ACTT']);        // rows in sorted-name order
+
+        // A column-internal gap comes back as -1, NOT a residue.
+        const gapStk = ['# STOCKHOLM 1.0', '#=GF NH (A:0.1,B:0.1);', 'A AC-T', 'B ACGT', '//'].join('\n');
+        const g = parseData(gapStk, undefined, dna).overview!;
+        expect(g.matrix.map((row) => row.map((c) => (c < 0 ? '-' : g.symbols[c])).join(''))).toEqual(['AC-T', 'ACGT']);
+    });
+
     test('aligned FASTA + a separate Newick tree → history + summary', () => {
         const r = parseData(FASTA, NEWICK, dna);
         expect(r.error).toBeUndefined();
