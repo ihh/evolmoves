@@ -21,10 +21,13 @@
  *
  * WHAT THIS IS NOT (deliberately EXCLUDED — they drag node builtins or are
  * out-of-scope for a v1 in-browser single-chain run):
- *   - `ts/mcmc-runner.ts` (imports `fs` for trace writing; the runner split into
- *     a pure dispatch core + a node trace-writer is a DEFERRED follow-up owned by
- *     another agent — the React layer will drive the kernel move functions, or
- *     the split core, once it lands).
+ *   - `ts/mcmc-runner.ts` — kept excluded for the v1 in-browser surface (the React
+ *     layer drives the kernel move functions directly for now).  It is NO LONGER
+ *     `fs`-blocked, though: its only node builtin (the checkpoint snapshot
+ *     write/read) now goes through the injected `CheckpointStore` seam
+ *     (`ts/checkpoint-store.ts`), with the `fs` adapter obtained via a guarded
+ *     lazy `require`, so a Web Worker CAN import the runner and checkpoint via a
+ *     `memoryCheckpointStore()` (web-readiness §2-D/§3).
  *   - `ts/replica-*` / `ts/multichain-*` / `ts/multifamily-*` / worker-pool
  *     (v1 is single-chain in-browser; no `worker_threads`).
  *   - `ts/io/*`, `ts/cli/*`, `ts/leaf-annotations.ts` (all `fs`).
