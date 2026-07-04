@@ -13,8 +13,12 @@
     "noEmit": true,
     "jsx": "react-jsx",
     "strict": true,
-    "noUnusedLocals": true,
-    "noUnusedParameters": true,
+    // noUnusedLocals/Parameters are OFF to match the root tsconfig (line 96, deliberately commented
+    // out): the sampler Worker imports ts/run-analysis → mcmc-runner, pulling the kernel into the web
+    // compilation, and the kernel never enforced unused-locals.  Enforcing it here would flag pre-existing
+    // kernel imports the node typecheck tolerates (whack-a-mole as the kernel evolves).
+    "noUnusedLocals": false,
+    "noUnusedParameters": false,
     "noFallthroughCasesInSwitch": true
   },
   "include": ["src", "vite.config.ts"]
