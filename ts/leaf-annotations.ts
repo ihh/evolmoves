@@ -24,6 +24,14 @@ import { NodeNameMap } from './msa';
 import { History } from './history';
 import type { Metadata } from './io/newick-meta';
 import type { BeastTaxon } from './io/beast-xml';
+// `loadLeafAnnotationsTSV` (below) reads a file via `fs.readFileSync` — a Node-only
+// entry point never called in the browser (annotations are threaded as data there).
+// The static `import * as fs` is required for the Node CLI, which runs under ESM
+// (`npx tsx`) where a lazy `require('fs')` is NOT defined.  In a browser/Worker
+// bundle Vite externalizes this `fs` to a `__vite-browser-external` stub — dead
+// code, exactly like `ts/webgpu/host.ts`'s guarded `fs`/`path`/`url` imports: the
+// build succeeds with a benign externalization warning and the stub is never
+// invoked (loadLeafAnnotationsTSV is not reachable at runtime in the worker).
 import * as fs from 'fs';
 
 /** F1.6 registry entry: one declared annotation kind. */

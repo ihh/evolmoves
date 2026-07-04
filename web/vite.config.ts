@@ -7,6 +7,11 @@ import * as path from 'path';
 // server to serve from the repo root.
 export default defineConfig({
     plugins: [react()],
+    // The in-browser MCMC Worker (`src/sampler.worker.ts`) pulls a large shared kernel graph that
+    // Vite code-splits.  The default worker output format is `iife`, which Rollup rejects for a
+    // code-splitting build ("UMD and IIFE output formats are not supported for code-splitting
+    // builds").  ES-module workers support code splitting; all target browsers support `{type:'module'}`.
+    worker: { format: 'es' },
     resolve: {
         alias: [
             // The kernel's `ts/webgpu/host.ts` dynamically `import('webgpu')`s the Node-only
