@@ -9,7 +9,9 @@ import { loadLogo, pickRandom } from './logo';
 import { phylopicToMarkup } from './phylopic';
 
 const BASE = import.meta.env.BASE_URL;
-const PALETTE = { ink: '#1d1d1f', paper: null, tree: '#1d1d1f', moon: '#1d1d1f' };
+// The moon is a yellow base so its CSS saturation pulse (em-moon-glow) reads as yellow; a saturate(0)
+// filter (its resting state) desaturates it back to a neutral grey outline.
+const PALETTE = { ink: '#1d1d1f', paper: null, tree: '#1d1d1f', moon: 'hsl(46, 90%, 45%)' };
 
 /** Three fairly DISTINCT bright hues (~120° apart, random rotation + jitter). Hues near yellow read
  *  almost white on the page, so darken the lightness across the yellow band so every critter stays
