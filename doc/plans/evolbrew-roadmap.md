@@ -39,6 +39,37 @@ _Last updated 2026-07-03._
    max-height/opacity collapse transition (contraction delay) so the shift is gradual and the eye can
    follow — i.e. keep the container mounted and toggle a `.collapsed` class rather than instant-unmount.
 
+## Round-2 UI feedback (Ian, 2026-07-03) — to action
+- **"Empirical model (from -m)" label** is unclear — clarify (it's the fixed matrix from the `-m` file,
+  or the auto-picked built-in when none). Say what it actually is.
+- **Add Jukes-Cantor, F81, GTR as models for ANY alphabet** (incl. custom). F81 + HKY85 should
+  **warm-init their frequencies from the input data** (empirical π). Likely needs a custom plugin per
+  model + wiring so they're offered for every alphabet kind.
+- **"Sample GTR substitution parameters"** needs the all-unchecked warning (like "Sample the indel
+  parameters") when both sub-options (π, exchangeabilities) are off.
+- **"No MCMC sampling moves…" warning** should be a FALLBACK only (a newly-authored plugin that failed
+  to expose a promotion scheme). Our plugins shouldn't trigger it. Jukes-Cantor is the one legitimate
+  case → give it a custom message: **"The Jukes-Cantor model has no free parameters that can be sampled."**
+- **Manifest.json pane still shows manifest-builder errors for some options** — many from empty required
+  text inputs. Action: **drive a browser + systematically sweep** every option for build errors; and
+  when the cause is an empty required input, **error-style that input** (same color as the error text),
+  not just the manifest pane.
+- **"Summed-out MSA" is mis-categorised** — it's an INDEL scoring scheme, not a substitution model. Move
+  it to the Indel-model group; rename to something like **"Marginalize indels; sample ancestral sequences"**.
+- **Branch-site ω** — is "Branch-**SITE**" caps intentional/standard? (No — lowercase it: "branch-site".)
+- **coupling-matrix output for TKF-DP** should be available even when param-sampling is off (the Potts
+  coupling structure exists regardless) — investigate why it's greyed.
+- **Alphabet dropdown**: drop the "(ACGT)"/"(ACGU)" spell-outs and the "(20 aa)" reminder.
+- **"Free branch lengths" submenu collapses instantly** — the collapse transition isn't applied there;
+  make the collapse styling uniform across ALL sub-param containers.
+- **General mechanism #1 — cross-group decorative text.** A plugin located in one group should be able to
+  declare hint text in ANOTHER group (e.g. Phylogeography shows "structured-coalescent phylogeography
+  (MASCO) is under Trees" as a wayfinding hint, distinct from the existing conflict "selected elsewhere" note).
+- **General mechanism #2 — aligned option grids.** Any group of options presented together (e.g. the MCMC
+  panel: label / input / default) should align in a grid/table, not ragged. Make it a shared style.
+- **Then: naive-user QA.** Delegate an adversarial "naive user" agent to poke around the live page
+  cluelessly and file a usage report.
+
 ## Refactors (grown-monolith cleanups)
 - **Extract components from `App.tsx`** — the Trees / Parameters / Sampler / Files panels + the promote
   control into their own files before the SPA grows further.
