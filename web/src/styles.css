@@ -525,6 +525,19 @@ code {
 .radio-owned input { cursor: default; }
 
 /* In-browser live sampler (DashboardPanel) — Run/Cancel bar + progress bar. */
-.run-bar { margin: .8rem 0 .4rem; }
+/* Primary "Run in browser" action + live dashboard, above the columns (not buried in a panel). */
+.run-section { margin: .25rem 0 1.5rem; display: flex; flex-direction: column; gap: 1.25rem; }
+.run-cta {
+    align-self: flex-start;
+    font-size: 1.05rem; font-weight: 600; letter-spacing: .01em;
+    padding: .85rem 2.25rem;
+    box-shadow: 0 2px 12px rgba(0, 113, 227, .32);
+}
+.run-cta:disabled { box-shadow: none; }
+.run-cta.running { background: #d9342b; box-shadow: 0 2px 12px rgba(217, 52, 43, .32); }
+.run-cta.running:hover:not(:disabled) { background: #e5453c; }
+
+/* While a run is in flight the frozen config reads as a locked snapshot: dimmed + non-interactive. */
+.columns.running-frozen { opacity: .5; pointer-events: none; filter: saturate(.65); transition: opacity .25s ease; }
 .progress { height: 8px; border-radius: 4px; background: #e8e8ed; overflow: hidden; margin: .3rem 0; }
 .progress-fill { height: 100%; background: var(--accent); border-radius: 4px; transition: width .2s ease; }
