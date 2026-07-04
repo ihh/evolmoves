@@ -543,7 +543,7 @@ export function historyToStockholm (
   alphabet: Alphabet,
   gapChar: string = '-',
   wildChar: string = '*',
-  _extraGF: ReadonlyArray<readonly [string, string]> = []
+  extraGF: ReadonlyArray<readonly [string, string]> = []
 ): string {
   // Convert the history to a Stockholm format string
   const lines: string[] = [];
@@ -558,6 +558,9 @@ export function historyToStockholm (
     }
   }
   lines.push('#=GF NH ' + treeToNewick(history.tree, history.branchLength, nodeNameArray, rootNode));
+  // Extra per-record #=GF annotations (e.g. `#=GF logL <value>` on each posterior sample). The parser
+  // skips all non-NH `#=GF`/`#` lines on input, so these are output-only and round-trip-safe.
+  for (const [key, value] of extraGF) lines.push(`#=GF ${key} ${value}`);
   // Add the MSA
   const msa = BuildMSA(history);
   // Multi-char-token (F2.3 codon) alphabets write whole-token columns, so a gap
