@@ -120,6 +120,11 @@ export interface PluginDescriptor {
      *  config form (priors, per-plugin weights, grid sizes).  Binds the flat option registry to the
      *  panel without an `owningPlugin` tag on every `OPTION_SPECS` row (execution-plan §0C decision #6). */
     optionKeys?: string[];
+    /** The subset of this plugin's `--weight-*` optionKeys that are PROPOSAL / mixing moves rather than
+     *  parameter-sampling toggles (e.g. archetype split-merge, topology co-sampling).  Must be ⊆
+     *  `optionKeys`.  The UI renders these in the "Sampler — proposals" pane and EXCLUDES them from
+     *  "Parameters — what to sample" (a move explores the chain; it does not add a sampled parameter). */
+    proposalMoveKeys?: string[];
     /** Structure/sampling split: for a model that has BOTH a fixed and a "sample its parameters"
      *  variant (MixFrag/MixFrag-sampled, MixDom/MixDom-sampled), this fixed descriptor names the
      *  boolean opts key that switches it into sampled mode.  EvolBrew renders the two as ONE model

@@ -119,6 +119,11 @@ export const factorPluginRegistry: FactorPluginDescriptor[] = [
     {
         name: 'tkfdp', displayName: 'TKF-DP (Potts model)', category: 'substitution', description: 'Column-clustering covariation substitution.',
         flagKey: 'sampleTkfdp', cliFlag: '--sample-tkfdp', exclusiveGroup: 'substitution-factor', ownsSubstitution: true, specType: 'columnCRPCap2',
+        // Structural hyperparameters (Potts prior σ_H, CRP α_z, reassign subsample) as sub-options;
+        // topology co-sampling is a PROPOSAL move. K_c comes from the -m profile-mixture model (no flag).
+        // The always-on reassign/Potts Gibbs sweeps are intrinsic (not exposed).
+        optionKeys: ['tkfdpSigmaH', 'tkfdpAlphaz', 'tkfdpReassignSubsample', 'weightTkfdpTopology'],
+        proposalMoveKeys: ['weightTkfdpTopology'],
         outputs: ['coupling-matrix'],
         parameters: [
             { name: 'potts.coupling', semanticType: 'real', displayName: 'Potts coupling', description: 'Cap-2 column-pair coupling strength.' },
@@ -131,9 +136,17 @@ export const factorPluginRegistry: FactorPluginDescriptor[] = [
     {
         name: 'dynfield', displayName: 'TKF-DP (dynamic latent field)', category: 'substitution', description: 'Cap>2 covariation latent field.',
         flagKey: 'sampleDynfield', cliFlag: '--sample-dynfield', exclusiveGroup: 'substitution-factor', ownsSubstitution: true, specType: 'columnDynfield',
-        // Only the OPT-IN moves (default weight 0) are user toggles; the always-on Gibbs sweeps that
-        // realise the DP are intrinsic to the model, not a fix/sample choice (so not exposed).
-        optionKeys: ['weightDynfieldSplitMerge', 'weightDynfieldFieldRate', 'weightDynfieldSiteRate'],
+        // Structural hyperparameters (grid sizes, concentrations, Γ+I rate-axis knobs) render as
+        // sub-options under the model; the opt-in --weight-* moves are toggles. The always-on Gibbs
+        // sweeps that realise the DP are intrinsic (not exposed). NOTE: K_a (archetypes) has no flag —
+        // it is derived as K_c·L — so it is not listed. weightDynfieldSplitMerge is a PROPOSAL move.
+        optionKeys: [
+            'dynfieldClasses', 'dynfieldFields', 'dynfieldAlphaz', 'dynfieldRhoChain',
+            'dynfieldFieldRateBins', 'dynfieldFieldRateAlpha', 'dynfieldFieldRatePinv',
+            'dynfieldSiteRateBins', 'dynfieldSiteRateAlpha', 'dynfieldSiteRatePinv',
+            'weightDynfieldSplitMerge', 'weightDynfieldFieldRate', 'weightDynfieldSiteRate',
+        ],
+        proposalMoveKeys: ['weightDynfieldSplitMerge'],
         outputs: ['coupling-matrix'],
         parameters: [
             { name: 'dynfield.piArch', semanticType: 'simplex', displayName: 'Archetype stationaries', description: 'Shared vocabulary of archetype equilibrium distributions.' },
