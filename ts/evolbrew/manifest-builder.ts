@@ -58,7 +58,7 @@ export interface BuilderConfig {
     optionValues?: Record<string, string | boolean | undefined>;
     /** Input alignment (Stockholm) path — becomes `inputs.inputAbsPath` + `options.input`.  May be empty
      *  when `inputData` carries the alignment inline (browser-entered data → self-contained manifest). */
-    inputPath: string;
+    inputPath?: string;
     /** INLINE input alignment (prepared Stockholm content) → `inputs.inputData`.  Preferred over a path
      *  when the data was entered/prepared in the browser: the emitted manifest is self-contained and
      *  `launch` materialises it to a temp file.  When set, no `inputAbsPath` file is required. */
