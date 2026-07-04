@@ -14,8 +14,8 @@
  */
 
 import { Real } from './mathutil';
-import { RateMatrix, denseRateMatrixFromJSON } from './submat';
-import { Alphabet } from './sequence';
+import { RateMatrix, DenseRateMatrix, denseRateMatrixFromJSON } from './submat';
+import { Alphabet, createDummyAlphabetMapping } from './sequence';
 import { buildNucleotideRateMatrix } from './substmodels/nucleotide';
 import { buildGY94RateMatrix, N_SENSE_CODONS } from './substmodels/goldman-yang';
 import { buildF81PoissonQ } from './cluster/cat';
@@ -98,8 +98,8 @@ const EQUAL_DNA_FREQS = [0.25, 0.25, 0.25, 0.25];
  * lets JC69/F81 be formed over ANY alphabet (DNA/RNA/protein/codon), not just nucleotides.  The
  * per-kind carrier uses the standard EvolMoves ordering for that kind (PAML order for protein via an
  * empirical matrix, {@link STANDARD_CODON_ORDER} for codons), which matches the order the empirical
- * `ctx.observedFreqs` are supplied in.  A `'custom'`/`'other'` alphabet has no built-in carrier and
- * throws (deliberately — there is no clean base model to borrow an alphabet mapping from).
+ * `ctx.observedFreqs` are supplied in.  A `'custom'`/`'other'` alphabet has no built-in carrier, so it
+ * gets a minimal one built directly over `ctx.alphabet` (see below).
  */
 function baseSubForAlphabet(ctx: ProposalModelCtx): RateMatrix {
   const kind = alphabetKind(ctx.alphabet);
@@ -114,8 +114,26 @@ function baseSubForAlphabet(ctx: ProposalModelCtx): RateMatrix {
     case 'codon':
       return buildGY94RateMatrix(DEFAULT_OMEGA, DEFAULT_KAPPA, new Array(N_SENSE_CODONS).fill(1 / N_SENSE_CODONS));
     default:
-      throw new Error(`F81/JC69 proposal: no built-in base substitution model for alphabet kind '${kind}'.`);
+      // A custom ('other') alphabet has no canonical built-in carrier, so build the smallest correct
+      // one directly over ctx.alphabet: a uniform-exchangeability, uniform-π dense generator (Q_ij = 1/A
+      // off-diagonal, negative diagonal).  buildF81PoissonQ reads only this matrix's alphabet mapping +
+      // size (its rates are ignored — buildGtrRateMatrix rebuilds them from the supplied π and uniform
+      // exchangeabilities), so a uniform placeholder over the identity (observed = augmented) mapping is
+      // sufficient and correct for ANY custom token set.
+      return baseSubForCustomAlphabet(ctx.alphabet);
   }
+}
+
+/** Minimal alphabet carrier for a custom (`'other'`) alphabet: a uniform-exchangeability, uniform-π
+ *  dense generator over `alphabet` (size `A = alphabet.length`), on the identity observed/augmented
+ *  mapping.  Only its alphabet mapping + size are read by {@link buildF81PoissonQ}, so the rates are a
+ *  neutral placeholder; it is nonetheless a valid rate matrix (uniform F81/Poisson generator). */
+function baseSubForCustomAlphabet(alphabet: Alphabet): DenseRateMatrix {
+  const A = alphabet.length;
+  const dense = new DenseRateMatrix(createDummyAlphabetMapping(alphabet), new Array(A).fill(1 / A));
+  for (let i = 0; i < A; i++) for (let j = 0; j < A; j++) if (i !== j) dense.setRate(i, j, 1 / A);
+  dense.setNegativeDiagonal();
+  return dense;
 }
 
 export const proposalModelRegistry: ProposalReadyModel[] = [
@@ -132,20 +150,36 @@ export const proposalModelRegistry: ProposalReadyModel[] = [
   },
   {
     // F81: empirical π + uniform (Poisson) exchangeabilities — the empirical-π sibling of JC69.  Over
-    // DNA/RNA this is Felsenstein-81; over protein/codon it is the empirical-frequency Poisson model
-    // (uniform exchangeabilities, data-fit π).  buildF81PoissonQ(π=observed) serves any alphabet.
-    name: 'f81', displayName: 'F81 (empirical π, uniform exchangeabilities)', kinds: ['dna', 'rna', 'protein', 'codon'],
+    // DNA/RNA this is Felsenstein-81; over protein/codon/custom it is the empirical-frequency Poisson
+    // model (uniform exchangeabilities, data-fit π).  buildF81PoissonQ(π=observed) serves any alphabet
+    // (incl. a custom 'other' set, via the minimal alphabet carrier baseSubForAlphabet builds).  It is
+    // the FIXED simpler sibling of the custom-alphabet GTR default below; it keeps its GTR promote on
+    // every alphabet (a reversible F81 seeds a GTR exactly), so on 'other' too it is promotable.
+    name: 'f81', displayName: 'F81 (empirical π, uniform exchangeabilities)', kinds: ['dna', 'rna', 'protein', 'codon', 'other'],
     buildProposalQ: (ctx) => buildF81PoissonQ(ctx.observedFreqs, baseSubForAlphabet(ctx)),
     promote: GTR_PROMOTE,
   },
   {
     // JC69: equal π + uniform (Poisson) exchangeabilities — the parameter-free minimal model.  Over
-    // DNA/RNA this is Jukes-Cantor; over protein/codon it is the Poisson (flat-π, equal-rates) model.
-    // No promote: it has no free parameters to sample (promoting it would just re-derive an
+    // DNA/RNA this is Jukes-Cantor; over protein/codon/custom it is the Poisson (flat-π, equal-rates)
+    // model.  No promote: it has no free parameters to sample (promoting it would just re-derive an
     // unconstrained GTR from scratch).  buildF81PoissonQ(π=1/A) serves any alphabet.
-    name: 'jc69', displayName: 'JC69 (equal π, no free parameters)', kinds: ['dna', 'rna', 'protein', 'codon'],
+    name: 'jc69', displayName: 'JC69 (equal π, no free parameters)', kinds: ['dna', 'rna', 'protein', 'codon', 'other'],
     buildProposalQ: (ctx) => buildF81PoissonQ(new Array(ctx.alphabet.length).fill(1 / ctx.alphabet.length), baseSubForAlphabet(ctx)),
     noParamsNote: 'The Jukes-Cantor (Poisson) model has no free parameters that can be sampled.',
+  },
+  {
+    // GTR (custom-alphabet auto-pick default): warm-initialised as a "scaled F81" — empirical π +
+    // CONSTANT (uniform) exchangeabilities — so the initial proposal Q is exactly F81's, but promoting
+    // SAMPLES the exchangeabilities (the full general reversible model).  This is the natural default
+    // for a custom ('other') alphabet, where GTR is the most general reversible substitution model and
+    // no domain-specific empirical matrix exists.  It sits alongside F81 (the fixed simpler model) and
+    // JC69 (parameter-free): all three share the F81/Poisson warm-init machinery, but GTR is the one
+    // whose promote is framed as sampling the full exchangeability matrix.  ('other' only — the
+    // per-alphabet auto-pick defaults for dna/rna/protein/codon are unchanged: HKY85/LG08/GY94.)
+    name: 'gtr', displayName: 'GTR (warm-init π, sampled exchangeabilities)', kinds: ['other'], autoPick: true,
+    buildProposalQ: (ctx) => buildF81PoissonQ(ctx.observedFreqs, baseSubForAlphabet(ctx)),
+    promote: GTR_PROMOTE,
   },
   {
     name: 'gy94', displayName: 'Goldman-Yang M0 (empirical π, default ω/κ)', kinds: ['codon'], autoPick: true,
@@ -173,7 +207,7 @@ export function proposalModelByName(name: string): ProposalReadyModel | undefine
 }
 
 /** The auto-pick proposal-ready default for an alphabet kind (used when the target is not itself a
- *  usable proposal).  Undefined for `other` (no built-in default — the user must supply one). */
+ *  usable proposal): HKY85 (dna/rna), LG08 (protein), GY94 (codon), GTR (custom 'other'). */
 export function autoPickProposalModel(kind: AlphabetKind): ProposalReadyModel | undefined {
   return proposalModelRegistry.find((m) => m.autoPick && m.kinds.includes(kind));
 }
