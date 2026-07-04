@@ -38,7 +38,8 @@ export function App() {
     const [logo, setLogo] = useState<LogoManifest | null>(null);
     // Three random critters picked ONCE per page load (not on every render).
     const [critters, setCritters] = useState<PhylopicEntry[]>([]);
-    // A random ±10° spin per critter, applied over the load "fall".
+    // Per-critter load spin (deg), fed to the generated animations as --spin: left anticlockwise 10–15°,
+    // right clockwise 10–15°, centre a random ±10° (set in the load effect below).
     const [critterSpins, setCritterSpins] = useState<number[]>([]);
 
     // The ONE source of truth for the model being built (selected plugins + option values).
