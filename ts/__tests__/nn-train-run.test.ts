@@ -38,9 +38,9 @@ function makeTestHistory(): History {
 }
 
 describe('nn-train-run — offline training from saved files', () => {
-    test('reconstructSampleIters follows the CLI trace convention burnIn + (k+1)·thinning', () => {
-        expect(reconstructSampleIters(4, 10, 0)).toEqual([10, 20, 30, 40]);
-        expect(reconstructSampleIters(3, 5, 100)).toEqual([105, 110, 115]);
+    test('reconstructSampleIters is the RAW loop-iter burnIn + k·thinning + (thinning−1) (2026-07-04 fix)', () => {
+        expect(reconstructSampleIters(4, 10, 0)).toEqual([9, 19, 29, 39]);
+        expect(reconstructSampleIters(3, 5, 100)).toEqual([104, 109, 114]);
         expect(reconstructSampleIters(0, 10, 0)).toEqual([]);
     });
 
@@ -80,16 +80,16 @@ describe('nn-train-run — offline training from saved files', () => {
         const res = trainFromFiles(jsonlPath, samplesPath, dnaAlphabet, { thinning, burnIn, lr: 0.05, epochs: 120 });
         expect(res.numSamples).toBe(140);                     // one record per iteration (onSample every iter)
         expect(res.numMoves).toBeGreaterThan(0);              // regraft moves were logged
-        expect(res.weights.length).toBe(6);
+        expect(res.weights.length).toBe(8);
         for (const wd of res.weights) expect(Number.isFinite(wd)).toBe(true);
         expect(Number.isFinite(res.rewardMean)).toBe(true);
-        expect(res.featureSchema).toBe(1);
+        expect(res.featureSchema).toBe(3);
         // The written weights.json shape (what the deploy side loads).
         const outPath = path.join(dir, 'weights.json');
         fs.writeFileSync(outPath, JSON.stringify({ featureSchema: res.featureSchema, weights: res.weights }));
         const loaded = JSON.parse(fs.readFileSync(outPath, 'utf-8'));
-        expect(loaded.weights.length).toBe(6);
-        expect(loaded.featureSchema).toBe(1);
+        expect(loaded.weights.length).toBe(8);
+        expect(loaded.featureSchema).toBe(3);
 
         fs.rmSync(dir, { recursive: true, force: true });
     }, 30000);   // a real chain + windowed-MSD + training is slow under full-suite worker contention

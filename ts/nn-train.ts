@@ -41,8 +41,12 @@ export interface TrainingExample {
 /** Residual selection logits `baseLogits_i + w·features_i` for one move (K entries). */
 export function residualLogits(features: number[][], baseLogits: number[], w: Float64Array): number[] {
     return features.map((f, i) => {
+        // Unscorable / probability-zero candidate (baseLogit −Infinity, or a null restored to non-finite):
+        // keep it AS-IS.  Adding a residual to a zero-probability candidate is meaningless, and `w·(−∞)`
+        // poisons the run with NaN — the sSubst=−Infinity class the audit flagged (2026-07-04).
+        if (!Number.isFinite(baseLogits[i])) return baseLogits[i];
         let r = baseLogits[i];
-        for (let d = 0; d < w.length; d++) r += w[d] * f[d];
+        for (let d = 0; d < w.length; d++) { const fd = f[d]; if (Number.isFinite(fd)) r += w[d] * fd; }
         return r;
     });
 }
@@ -100,7 +104,9 @@ export function policyGradient(
         if (adv === 0) continue;
         for (let d = 0; d < D; d++) {
             let ef = 0;
-            for (let i = 0; i < K; i++) ef += p[i] * ex.features[i][d];
+            // E_π[features]: skip zero-probability candidates (an unscorable −Inf-logit candidate has p=0 but
+            // may carry a non-finite feature — `0·(−∞)=NaN` would poison the gradient; audit 2026-07-04).
+            for (let i = 0; i < K; i++) { if (p[i] !== 0 && Number.isFinite(ex.features[i][d])) ef += p[i] * ex.features[i][d]; }
             grad[d] += adv * (ex.features[ex.chosenIdx][d] - ef);
         }
     }
@@ -232,7 +238,10 @@ export function perMoveRewards(moveIters: number[], sampleRewards: number[], sam
             const mid = (lo + hi) >> 1;
             if (sampleIters[mid] < it) lo = mid + 1; else hi = mid;
         }
-        const idx = lo >= sampleRewards.length ? sampleRewards.length - 1 : lo;
-        return sampleRewards[idx];
+        // Credit the move with the return that INCLUDES its OWN induced displacement: samples[lo] is the
+        // post-move state, so the sample-step INTO it (r_{lo-1}) brackets the move ⇒ the return is G_{lo-1},
+        // NOT G_lo (which starts at the NEXT block's displacement and omits the move's own jump — audit
+        // 2026-07-04 item 2b).  Clamp: a move before the first sample ⇒ G_0; after the last ⇒ the terminal.
+        return sampleRewards[Math.max(0, Math.min(lo, sampleRewards.length) - 1)];
     });
 }

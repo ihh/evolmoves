@@ -365,7 +365,7 @@ export async function collectTrainingData(fx: Fixture, opts: {
 /** Phase 2 — train the linear residual offline (empty rows ⇒ zero residual ⇒ TRAINED == BASE). */
 export function trainResidual(
     data: { rows: ReturnType<typeof readTrajectory>; samples: History[]; sampleIters: number[] },
-    opts: { window: number; lr: number; epochs: number; l2: number; rewardWeights?: [number, number, number]; freezeFeatureIndices?: number[]; importanceClip?: number },
+    opts: { window: number; lr: number; epochs: number; l2: number; rewardWeights?: [number, number, number]; freezeFeatureIndices?: number[]; importanceClip?: number; gamma?: number },
 ): { weights: number[]; rewardMean: number; objectiveTrace: number[] } {
     if (data.rows.length === 0) return { weights: [], rewardMean: 0, objectiveTrace: [] };
     const res = trainFromData(data.rows, data.samples, data.sampleIters, opts);
@@ -523,7 +523,7 @@ export async function runNnMeasure(opts: NnMeasureOpts): Promise<{
             if (!opts.quiet) console.error(`[nn-measure] ON-POLICY re-log: ${opts.onPolicyRounds} rounds × ` +
                 `${opts.epochsPerRound ?? 10} epochs, reward [topo,branch,aln]=[${rw.join(',')}]${opts.importanceClip !== undefined ? `, IS-clip=${opts.importanceClip}` : ''}`);
             const op = await trainOnPolicy(fx, {
-                rounds: opts.onPolicyRounds, epochsPerRound: opts.epochsPerRound ?? 10, trainIters: opts.trainIters,
+                rounds: opts.onPolicyRounds, epochsPerRound: opts.epochsPerRound ?? 1, trainIters: opts.trainIters,   // 1 = every accumulated step on-policy (audit 2026-07-04: >1 without IS-clip is biased)
                 thinning: opts.thinning, burnIn: opts.burnIn, window: opts.window, lr: opts.lr ?? 0.05, l2: opts.l2 ?? 0,
                 rewardWeights: opts.rewardWeights, freezeFeatureIndices: opts.freezeAnchor ? [0] : undefined,
                 importanceClip: opts.importanceClip, tmpDir, seedBase: opts.seedBase, quiet: opts.quiet,
@@ -643,7 +643,7 @@ if (isEntryModule(import.meta.url)) {
         freezeAnchor: process.argv.includes('--freeze-anchor'),   // residual can't touch/invert the sSubst anchor
         importanceClip: process.argv.includes('--is-clip') ? Number(flag('is-clip', '10')) : undefined,   // off-policy correction
         onPolicyRounds: process.argv.includes('--on-policy-rounds') ? Number(flag('on-policy-rounds', '10')) : undefined,   // fix #3
-        epochsPerRound: Number(flag('epochs-per-round', '10')),
+        epochsPerRound: Number(flag('epochs-per-round', '1')),   // on-policy default (audit 2026-07-04)
         quiet: process.argv.includes('--quiet'),   // parallel sweep: suppress table, still writes --out-json
     }).then((r) => process.exit(r.report.trainedWins ? 0 : 0)).catch((e) => { console.error(e); process.exit(1); });
 }

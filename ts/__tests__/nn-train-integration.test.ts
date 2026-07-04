@@ -88,14 +88,14 @@ describe('nn-train — end-to-end training loop on a real chain (log → reward-
         for (const ex of examples) {
             const K = ex.features.length;
             expect(ex.baseLogits.length).toBe(K);
-            for (const fv of ex.features) expect(fv.length).toBe(6);
+            for (const fv of ex.features) expect(fv.length).toBe(8);
             expect(ex.chosenIdx).toBeGreaterThanOrEqual(0);
             expect(ex.chosenIdx).toBeLessThan(K);
         }
 
         // --- Train: the fitted residual is finite, 6-dim; the surrogate objective ascends. ---
         const { w, objectiveTrace } = trainReinforce(examples, { lr: 0.05, epochs: 150 });
-        expect(w.length).toBe(6);
+        expect(w.length).toBe(8);
         for (const wd of w) expect(Number.isFinite(wd)).toBe(true);
         expect(objectiveTrace.length).toBe(150);
         for (const o of objectiveTrace) expect(Number.isFinite(o)).toBe(true);

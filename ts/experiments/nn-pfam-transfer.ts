@@ -46,7 +46,7 @@ function fixtureOpts(pfamDir: string, family: string, seedBase: number, targetId
  *  gradient step; over rounds ≫ |fixtures| every family is revisited.  Returns the accumulated w. */
 export async function trainAcrossFixtures(fixtures: Fixture[], opts: {
     rounds: number; trainIters: number; epochsPerRound: number; thinning: number; window: number;
-    lr: number; l2: number; rewardWeights?: [number, number, number]; freezeFeatureIndices?: number[]; tmpDir: string; seedBase: number; quiet?: boolean;
+    lr: number; l2: number; rewardWeights?: [number, number, number]; freezeFeatureIndices?: number[]; gamma?: number; tmpDir: string; seedBase: number; quiet?: boolean;
 }): Promise<{ weights: number[]; rounds: { fixture: number; rows: number; reward: number; wInf: number }[] }> {
     const D = FEATURE_DIM_V1;
     const w = new Float64Array(D);
@@ -59,7 +59,7 @@ export async function trainAcrossFixtures(fixtures: Fixture[], opts: {
             tmpDir: opts.tmpDir, residual: scorer,
         });
         if (data.rows.length === 0) { trace.push({ fixture: k, rows: 0, reward: NaN, wInf: Math.max(0, ...Array.from(w, Math.abs)) }); continue; }
-        const res = trainResidual(data, { window: opts.window, lr: opts.lr, epochs: opts.epochsPerRound, l2: opts.l2, rewardWeights: opts.rewardWeights, freezeFeatureIndices: opts.freezeFeatureIndices });
+        const res = trainResidual(data, { window: opts.window, lr: opts.lr, epochs: opts.epochsPerRound, l2: opts.l2, rewardWeights: opts.rewardWeights, freezeFeatureIndices: opts.freezeFeatureIndices, gamma: opts.gamma });
         for (let d = 0; d < D; d++) w[d] += res.weights[d] ?? 0;
         const wInf = Math.max(0, ...Array.from(w, Math.abs));
         trace.push({ fixture: k, rows: data.rows.length, reward: res.rewardMean, wInf });
@@ -71,7 +71,7 @@ export async function trainAcrossFixtures(fixtures: Fixture[], opts: {
 export interface TransferFoldOpts {
     pfamDir: string; heldOut: string; families: string[]; targetId: number; K: number;
     rounds: number; trainIters: number; epochsPerRound: number; abIters: number; thinning: number;
-    window: number; lr: number; l2: number; rewardWeights?: [number, number, number]; freezeAnchor?: boolean; warmupIters: number;
+    window: number; lr: number; l2: number; rewardWeights?: [number, number, number]; freezeAnchor?: boolean; gamma?: number; warmupIters: number;
     testSubsamples: number; seedBase: number; outJson?: string; cellId?: string; quiet?: boolean;
 }
 
@@ -92,7 +92,7 @@ export async function runTransferFold(o: TransferFoldOpts): Promise<void> {
         const trained = await trainAcrossFixtures(trainFixtures, {
             rounds: o.rounds, trainIters: o.trainIters, epochsPerRound: o.epochsPerRound, thinning: o.thinning,
             window: o.window, lr: o.lr, l2: o.l2, rewardWeights: o.rewardWeights,
-            freezeFeatureIndices: o.freezeAnchor ? [0] : undefined, tmpDir, seedBase: o.seedBase, quiet: o.quiet,
+            freezeFeatureIndices: o.freezeAnchor ? [0] : undefined, gamma: o.gamma, tmpDir, seedBase: o.seedBase, quiet: o.quiet,
         });
         const w = trained.weights;
         const scorer = makeLinearResidualScorer(w);
@@ -140,6 +140,7 @@ if (isEntryModule(import.meta.url)) {
         thinning: Number(flag('thin', '5')), window: Number(flag('window', '8')),
         lr: Number(flag('lr', '0.02')), l2: Number(flag('l2', '0')), rewardWeights: rw,
         freezeAnchor: process.argv.includes('--freeze-anchor'),   // freeze sSubst (raw-scale anchor) ⇒ residual is purely scale-invariant structural
+        gamma: process.argv.includes('--gamma') ? Number(flag('gamma', '0.9')) : undefined,   // forward reward-to-go horizon (default 0.9)
 
         warmupIters: Number(flag('warmup', '100')), testSubsamples: Number(flag('test-subsamples', '3')),
         seedBase: Number(flag('seed', '1000')), outJson: flag('out-json', '') || undefined,

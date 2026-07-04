@@ -18,7 +18,7 @@ import * as fs from 'fs';
 import { History, parseStockholm } from '../history';
 import { Alphabet } from '../sequence';
 import { alphabetFromModelJSON } from '../submat';
-import { computeWindowedMSD } from '../nn-reward';
+import { computeWindowedMSD, computeDiscountedRewardToGo } from '../nn-reward';
 import { readTrajectory } from './nn-replay';
 import { examplesFromRows, perMoveRewards, trainReinforce, TrainOpts } from '../nn-train';
 import { FEATURE_SCHEMA_VERSION } from '../nn-features';
@@ -35,11 +35,13 @@ export function readHistoryTrace(traceText: string, alphabet: Alphabet, decodeCh
         .map((r) => parseStockholm(r + '\n//\n', alphabet, '-', decodeChar).history);
 }
 
-/** Reconstruct the (unrecorded) sample iterations from the run's thinning + burn-in.  Sample `k`
- *  (0-indexed) was recorded at MCMC iteration `burnIn + (k+1)·thinning` (the CLI trace-row convention). */
+/** Reconstruct the (unrecorded) sample iterations from the run's thinning + burn-in, in the RAW loop-iter
+ *  space the trajectory rows (`row.iter`) and `onSample` use — NOT the CLI trace-file `it+1` convention.
+ *  Sample `k` (0-indexed) is recorded at raw MCMC iteration `burnIn + k·thinning + (thinning−1)` (audit
+ *  2026-07-04 item 2a: the old `+1` desynced the offline join from `nn-measure`'s raw-iter join). */
 export function reconstructSampleIters(count: number, thinning: number, burnIn: number): number[] {
     const iters: number[] = [];
-    for (let k = 0; k < count; k++) iters.push(burnIn + (k + 1) * thinning);
+    for (let k = 0; k < count; k++) iters.push(burnIn + k * thinning + (thinning - 1));
     return iters;
 }
 
@@ -58,12 +60,17 @@ export function trainFromData(
     rows: ReturnType<typeof readTrajectory>,
     samples: History[],
     sampleIters: number[],
-    opts: { window?: number; rewardWeights?: [number, number, number] } & TrainOpts = {},
+    opts: { window?: number; rewardWeights?: [number, number, number]; gamma?: number } & TrainOpts = {},
 ): HarnessResult {
     // `rewardWeights` [topology, branch, alignment] reshapes what the reward credits.  Default equal;
-    // for the ATTACHMENT head (a topology move) use [1,0,0] so it is rewarded for topology displacement,
-    // not the alignment-dominated composite (findings 2026-07-03).
-    const { reward } = computeWindowedMSD(samples, { window: opts.window ?? 8, weights: opts.rewardWeights });
+    // for the ATTACHMENT head (a topology move) use [1,0,0] so it is rewarded for topology displacement.
+    // REWARD = FORWARD discounted reward-to-go (findings 2026-07-04) — the correct RL credit: a move is
+    // rewarded for the displacement it causes GOING FORWARD.  This REPLACES the old backward-windowed MSD,
+    // which credited a move with PAST/surrounding displacement (a bug — RL rewards the future return, not the
+    // past).  `gamma` tunes the horizon (0 = pure per-move ESJD; default 0.9).  The backward window survives
+    // ONLY as a displacement METRIC (`computeWindowedMSD`, e.g. nn-measure's meanRfSq), never as a reward.
+    void computeWindowedMSD;   // retained for the metric use; deliberately NOT the training reward
+    const { reward } = computeDiscountedRewardToGo(samples, { gamma: opts.gamma ?? 0.9, weights: opts.rewardWeights });
     const rowRewards = perMoveRewards(rows.map((r) => r.iter), reward, sampleIters);
     const examples = examplesFromRows(rows, rowRewards);
     const { w, rewardMean, objectiveTrace } = trainReinforce(examples, opts);

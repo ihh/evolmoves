@@ -6,7 +6,7 @@
  * reused diagnostics distances, the standardisation is sane, and a MOVING chain scores
  * higher reward than a FROZEN one.
  */
-import { computeWindowedMSD } from '../nn-reward';
+import { computeWindowedMSD, computeDiscountedRewardToGo } from '../nn-reward';
 import { parseTreeAndMSA, History } from '../history';
 import { Alphabet } from '../sequence';
 
@@ -68,5 +68,33 @@ describe('nn-reward — windowed MSD', () => {
             expect(Number.isFinite(topoOnly.reward[i])).toBe(true);
         }
         expect(def.reward.length).toBe(samples.length);
+    });
+});
+
+describe('nn-reward — discounted FORWARD reward-to-go (2026-07-04, the fix for the backward-window bug)', () => {
+    // topoA → topoA → topoB: the ONLY topology jump is the forward step s1→s2. So the raw one-step
+    // returns are r0=0, r1=(rf²>0), r2=0(terminal), and G_t = r_t + γ·G_{t+1} with G_2=0.
+    const samples = () => [topoA(), topoA(), topoB()];
+
+    test('recursion G_t = r_t + γ·G_{t+1}, terminal G=0, forward-credited', () => {
+        const r = computeDiscountedRewardToGo(samples(), { gamma: 0.9 });
+        expect(r.rfSq[2]).toBe(0);                        // terminal sample: no future ⇒ G=0
+        expect(r.rfSq[1]).toBeGreaterThan(0);            // the jump's own step
+        // r0 = 0 (no jump s0→s1) ⇒ G_0 = γ·G_1 exactly — the recursion, without hard-coding the RF magnitude.
+        expect(r.rfSq[0]).toBeCloseTo(0.9 * r.rfSq[1], 6);
+    });
+
+    test('γ=0 ⇒ pure one-step ESJD (a sample credited ONLY with its own next-step)', () => {
+        const r = computeDiscountedRewardToGo(samples(), { gamma: 0 });
+        expect(r.rfSq[0]).toBe(0);                        // s0→s1 has no jump
+        expect(r.rfSq[1]).toBeGreaterThan(0);            // s1→s2 is the jump
+        expect(r.rfSq[2]).toBe(0);
+    });
+
+    test('a FORWARD reward credits the mover, not the mover-before (contrast with the old backward window)', () => {
+        // The jump is at step s1→s2.  Forward-to-go puts the credit on sample 1 (G_1>0), the sample the
+        // move ACTS from — not on sample 2 (the post-jump frozen state, G_2=0).
+        const r = computeDiscountedRewardToGo(samples(), { gamma: 0.5 });
+        expect(r.rfSq[1]).toBeGreaterThan(r.rfSq[2]);
     });
 });

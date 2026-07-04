@@ -113,12 +113,16 @@ describe('nn-train — offline REINFORCE trainer', () => {
         expect(Math.abs(wReg[0])).toBeGreaterThan(0);   // still learns SOME signal, just gentler
     });
 
-    test('perMoveRewards credits each move the first sample at-or-after its iteration', () => {
+    test('perMoveRewards credits each move the return G_{lo-1} that INCLUDES its own induced jump (2026-07-04 fix)', () => {
+        // sampleIters (raw loop-iters): [10,20,30]; per-sample FORWARD returns G: [1,2,3].  A move at iter
+        // `it` is bracketed by samples[lo-1]..samples[lo] (lo = first sample-iter >= it) and credited with
+        // G_{lo-1} — the return whose first per-step term is the move's OWN block displacement (audit item 2b).
         const sampleIters = [10, 20, 30];
         const sampleRewards = [1, 2, 3];
         const moveIters = [1, 10, 11, 25, 30, 35];
+        //  it=1→lo0→G_0=1 ; it=10→lo0→1 ; it=11→lo1→G_0=1 ; it=25→lo2→G_1=2 ; it=30→lo2→G_1=2 ; it=35→lo3→G_2=3
         expect(perMoveRewards(moveIters, sampleRewards, sampleIters))
-            .toEqual([1, 1, 2, 3, 3, 3]);
+            .toEqual([1, 1, 1, 2, 2, 3]);
         // No samples ⇒ all-zero (no reward signal).
         expect(perMoveRewards([1, 2], [], [])).toEqual([0, 0]);
     });

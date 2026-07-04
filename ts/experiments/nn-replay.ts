@@ -27,7 +27,13 @@ export function readTrajectory(path: string): TrajectoryRow[] {
     for (const line of text.split('\n')) {
         const s = line.trim();
         if (s.length === 0) continue;
-        rows.push(JSON.parse(s) as TrajectoryRow);
+        const row = JSON.parse(s) as TrajectoryRow;
+        // JSON serialises ±Infinity/NaN as `null`; the only non-finite value we log is the −Infinity of an
+        // UNSCORABLE candidate (sSubst / logit).  Restore it so the trainer's non-finite guards fire on the
+        // right value instead of a spurious 0 (audit 2026-07-04 — the file arm of the −Infinity poisoning).
+        if (row.logWs) for (let i = 0; i < row.logWs.length; i++) if (!Number.isFinite(row.logWs[i])) row.logWs[i] = -Infinity;
+        if (row.features) for (const fv of row.features) for (let d = 0; d < fv.length; d++) if (!Number.isFinite(fv[d])) fv[d] = -Infinity;
+        rows.push(row);
     }
     return rows;
 }

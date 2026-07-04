@@ -52,6 +52,14 @@ export interface WindowedMSDResult {
     alnSq: number[];
 }
 
+/** RF (split symmetric-difference) distance between two precomputed split-signature sets. */
+function rfFromSig(a: Set<string>, b: Set<string>): number {
+    let d = 0;
+    for (const s of a) if (!b.has(s)) d++;
+    for (const s of b) if (!a.has(s)) d++;
+    return d;
+}
+
 /** Alignment displacement from precomputed aligned-pair signatures: the Jaccard symmetric
  *  difference (== {@link import('./diagnostics').alignmentDistance}). */
 function alnDistFromSig(a: Set<string>, b: Set<string>): number {
@@ -141,4 +149,48 @@ export function computeWindowedMSD(
     for (let t = 0; t < N; t++) reward[t] = wTopo * zRF[t] + wBranch * zBL[t] + wAln * zAL[t];
 
     return { reward, rfSq, blSq, alnSq };
+}
+
+/** Options for {@link computeDiscountedRewardToGo}. */
+export interface RewardToGoOptions {
+    /** Discount γ ∈ [0,1).  0 ⇒ the sharp per-move ESJD (only the immediate one-step displacement);
+     *  →1 ⇒ undiscounted forward sum.  Default 0.9. */
+    gamma?: number;
+    /** Per-axis weights after z-scoring (topology, branch, alignment).  Default equal `[1,1,1]`. */
+    weights?: [number, number, number];
+}
+
+/**
+ * FORWARD discounted reward-to-go — proper temporal credit assignment, the fix for the backward-window's
+ * mis-credit (findings 2026-07-04).  For each sample `t`, the ONE-STEP displacement `r_t = d(s_t, s_{t+1})²`
+ * per axis; the return `G_t = r_t + γ·G_{t+1}` (backward recursion) is the discounted sum of the movement
+ * that FOLLOWS `t`.  A move (credited with `G` at its next sample) is thus rewarded for the displacement it
+ * causes going forward, not the window of prior moves' displacement.  Axes z-scored + weighted like the
+ * windowed reward.  Same {@link WindowedMSDResult} shape (rfSq/blSq/alnSq hold the per-axis returns).
+ */
+export function computeDiscountedRewardToGo(samples: History[], opts: RewardToGoOptions = {}): WindowedMSDResult {
+    const gamma = Math.min(0.9999, Math.max(0, opts.gamma ?? 0.9));
+    const [wTopo, wBranch, wAln] = opts.weights ?? [1, 1, 1];
+    const N = samples.length;
+    const { topoSig, alnSig } = buildStructureSignatures(samples);
+
+    // one-step FORWARD displacements r_t = d(s_t, s_{t+1})² per axis.
+    const rStepRF = new Array(N).fill(0), rStepBL = new Array(N).fill(0), rStepAL = new Array(N).fill(0);
+    for (let t = 0; t < N - 1; t++) {
+        const rf = rfFromSig(topoSig[t], topoSig[t + 1]);
+        const bl = branchLengthDistance(samples[t], samples[t + 1]);
+        const al = alnDistFromSig(alnSig[t], alnSig[t + 1]);
+        rStepRF[t] = rf * rf; rStepBL[t] = bl * bl; rStepAL[t] = al * al;
+    }
+    // discounted reward-to-go G_t = r_t + γ·G_{t+1} (backward recursion from the tail).
+    const gRF = new Array(N).fill(0), gBL = new Array(N).fill(0), gAL = new Array(N).fill(0);
+    for (let t = N - 2; t >= 0; t--) {
+        gRF[t] = rStepRF[t] + gamma * gRF[t + 1];
+        gBL[t] = rStepBL[t] + gamma * gBL[t + 1];
+        gAL[t] = rStepAL[t] + gamma * gAL[t + 1];
+    }
+    const zRF = zscore(gRF), zBL = zscore(gBL), zAL = zscore(gAL);
+    const reward = new Array<number>(N);
+    for (let t = 0; t < N; t++) reward[t] = wTopo * zRF[t] + wBranch * zBL[t] + wAln * zAL[t];
+    return { reward, rfSq: gRF, blSq: gBL, alnSq: gAL };
 }
