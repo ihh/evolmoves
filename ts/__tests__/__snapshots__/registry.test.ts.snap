@@ -215,6 +215,9 @@ exports[`EvolBrew plugin registry matches the snapshot (version-independent body
         },
       ],
       "priority": 33,
+      "requiresInput": [
+        "dates",
+      ],
       "version": "1.0.0",
     },
     {
@@ -282,6 +285,9 @@ exports[`EvolBrew plugin registry matches the snapshot (version-independent body
         },
       ],
       "priority": 32,
+      "requiresInput": [
+        "dates",
+      ],
       "version": "1.0.0",
     },
     {
@@ -362,6 +368,9 @@ exports[`EvolBrew plugin registry matches the snapshot (version-independent body
         },
       ],
       "priority": 29,
+      "requiresInput": [
+        "dates",
+      ],
       "version": "1.0.0",
     },
     {
@@ -441,6 +450,9 @@ exports[`EvolBrew plugin registry matches the snapshot (version-independent body
         },
       ],
       "priority": 28,
+      "requiresInput": [
+        "dates",
+      ],
       "version": "1.0.0",
     },
     {
@@ -652,6 +664,9 @@ exports[`EvolBrew plugin registry matches the snapshot (version-independent body
       "requiredOptionKeys": [
         "bdmmDemeData",
       ],
+      "requiresInput": [
+        "dates",
+      ],
       "requiresLeafAnnotations": [
         "phylogeography.deme",
       ],
@@ -661,8 +676,11 @@ exports[`EvolBrew plugin registry matches the snapshot (version-independent body
       "build": [Function],
       "category": "phylogeography",
       "cliFlag": "--masco",
+      "conflictsWith": [
+        "trait-ctmc",
+      ],
       "description": "Structured (multi-deme) coalescent with migration.",
-      "displayName": "MASCO structured coalescent",
+      "displayName": "MASCOT (structured coalescent)",
       "doc": "**MASCOT** — the structured (multi-deme) coalescent with migration, marginalised over lineage demes. [Müller et al. (2017)](https://pubmed.ncbi.nlm.nih.gov/28666382/).",
       "exclusiveGroup": "tree-prior",
       "exclusiveGroups": [
@@ -731,7 +749,7 @@ exports[`EvolBrew plugin registry matches the snapshot (version-independent body
     {
       "category": "tree-prior",
       "cliFlag": "--time-tree",
-      "description": "The Mode-2 default genealogy prior: a constant effective population size Ne (Kingman / serial coalescent).",
+      "description": "The default genealogy prior for a dated (time-calibrated) tree: a constant effective population size Ne (Kingman / serial coalescent).",
       "displayName": "Constant-size coalescent",
       "doc": "The neutral **coalescent** under a constant effective population size *Ne* — the standard neutral genealogy prior. [Kingman (1982)](https://doi.org/10.1016/0304-4149(82)90011-4).",
       "exclusiveGroup": "tree-prior",
@@ -973,7 +991,7 @@ exports[`EvolBrew plugin registry matches the snapshot (version-independent body
     {
       "category": "substitution",
       "cliFlag": "--sample-raser",
-      "description": "Markov-modulated rate-switch substitution (covarion/SSRV) — a hidden rate class switches along branches at rate ν.",
+      "description": "Covarion / heterotachy — a site’s substitution rate switches on and off along branches (across-lineage rate variation).",
       "displayName": "RASER covarion (heterotachy)",
       "doc": "**Covarion / SSRV** heterotachy — a hidden rate class switches along branches at rate ν. [Tuffley & Steel (1998)](https://pubmed.ncbi.nlm.nih.gov/9401352/); [Penn et al. (2008)](https://doi.org/10.1371/journal.pcbi.1000214).",
       "exclusiveGroup": "substitution-factor",
@@ -1021,7 +1039,7 @@ exports[`EvolBrew plugin registry matches the snapshot (version-independent body
     {
       "category": "substitution",
       "cliFlag": "--sample-raser-persite",
-      "description": "Per-site covarion: a per-column switching-rate (ν) mixture over a fixed grid + a shift-branch report (which branches a site’s rate shifts on).",
+      "description": "Per-site covarion — detects which sites change substitution rate across the tree, and which branches the shift occurs on.",
       "displayName": "RASER per-site rate shifts",
       "doc": "**RASER per-site** rate-shift detection + a shift-branch report. [Penn et al. (2008)](https://doi.org/10.1371/journal.pcbi.1000214).",
       "exclusiveGroup": "substitution-factor",
@@ -1171,9 +1189,9 @@ exports[`EvolBrew plugin registry matches the snapshot (version-independent body
     {
       "category": "substitution",
       "cliFlag": "--sample-tkfdp",
-      "description": "Column-clustering covariation substitution.",
+      "description": "Correlated-substitution model — alignment columns cluster into co-evolving groups, inferred jointly with the tree and alignment (pairwise column coupling).",
       "displayName": "TKF-DP (Potts model)",
-      "doc": "The EvolMoves **TKF-DP** covariation model (cap-2 Potts): columns cluster into co-evolving groups over the TKF92 indel process. [Thorne, Kishino & Felsenstein (1992)](https://pubmed.ncbi.nlm.nih.gov/1556741/).",
+      "doc": "The EvolMoves **TKF-DP** correlated-substitution model — alignment columns cluster into co-evolving groups (pairwise coupling) over the TKF92 indel process. [Thorne, Kishino & Felsenstein (1992)](https://pubmed.ncbi.nlm.nih.gov/1556741/).",
       "exclusiveGroup": "substitution-factor",
       "flagKey": "sampleTkfdp",
       "intrinsicSampling": true,
@@ -1199,7 +1217,7 @@ exports[`EvolBrew plugin registry matches the snapshot (version-independent body
         "weightTkfdpTopology",
       ],
       "outputDocs": {
-        "coupling-matrix": "Column×column co-evolution coupling (cap-2 Potts).",
+        "coupling-matrix": "Column×column co-evolution coupling (pairwise).",
       },
       "outputs": [
         "coupling-matrix",
@@ -1207,7 +1225,7 @@ exports[`EvolBrew plugin registry matches the snapshot (version-independent body
       "ownsSubstitution": true,
       "parameters": [
         {
-          "description": "Cap-2 column-pair coupling strength.",
+          "description": "Pairwise column-coupling strength.",
           "displayName": "Potts coupling",
           "name": "potts.coupling",
           "semanticType": "real",
@@ -1229,9 +1247,9 @@ exports[`EvolBrew plugin registry matches the snapshot (version-independent body
     {
       "category": "substitution",
       "cliFlag": "--sample-dynfield",
-      "description": "Cap>2 covariation latent field.",
+      "description": "Correlated-substitution model — co-evolving column groups via a latent field, capturing multi-column (not just pairwise) covariation.",
       "displayName": "TKF-DP (dynamic latent field)",
-      "doc": "The EvolMoves **TKF-DP dynamic latent field** (cap>2): an exact polynomial column-covariation field over the TKF92 process.",
+      "doc": "The EvolMoves **TKF-DP dynamic latent field** — an exact polynomial model of column co-evolution (multi-column groups, beyond pairwise) over the TKF92 process.",
       "exclusiveGroup": "substitution-factor",
       "flagKey": "sampleDynfield",
       "intrinsicSampling": true,
@@ -1466,10 +1484,11 @@ exports[`EvolBrew plugin registry matches the snapshot (version-independent body
     {
       "category": "indel",
       "cliFlag": "--summed-out-msa",
-      "description": "Summed-out-MSA indel scheme: marginalise indels + sample ancestral sequences (the neural-seq2seq seam).",
+      "description": "Experimental / reference indel scheme — marginalises over the alignment (indels), carrying ancestral sequences as a normalised nuisance. A research target, not a general ancestral-sequence reconstruction method.",
       "displayName": "Marginalise indels; sample ancestral sequences",
-      "doc": "The summed-out-MSA indel scheme — marginalise indels and sample ancestral sequences, with the alignment carried as a normalised nuisance (the neural-seq2seq seam).",
+      "doc": "An **experimental / reference** indel scheme — the alignment (indels) is marginalised out, with ancestral sequences carried as a normalised nuisance. A research target, not a general ancestral-sequence reconstruction method.",
       "exclusiveGroup": "indel-factor",
+      "experimental": true,
       "flagKey": "summedOutMsa",
       "name": "summed-out",
       "operators": [],
@@ -1682,6 +1701,9 @@ exports[`EvolBrew plugin registry matches the snapshot (version-independent body
       "category": "phylogeography",
       "cliFlag": "--trait-ctmc",
       "compositional": true,
+      "conflictsWith": [
+        "masco-tree-prior",
+      ],
       "description": "A discrete trait (e.g. sampling location) evolves down the tree under a reversible CTMC; ancestral-state reconstruction with optional BSSVS rate selection.",
       "displayName": "Lemey phylogeography trait CTMC",
       "doc": "**Bayesian phylogeography** — a discrete trait (e.g. location) evolves under a reversible CTMC; ancestral reconstruction + BSSVS. [Lemey et al. (2009)](https://pubmed.ncbi.nlm.nih.gov/19779555/).",
@@ -1737,6 +1759,9 @@ exports[`EvolBrew plugin registry matches the snapshot (version-independent body
         },
       ],
       "priority": 2,
+      "requiredOptionKeys": [
+        "traitData",
+      ],
       "requiresLeafAnnotations": [
         "phylogeography.deme",
       ],
@@ -1747,7 +1772,7 @@ exports[`EvolBrew plugin registry matches the snapshot (version-independent body
       "category": "clock",
       "cliFlag": "--time-tree",
       "compositional": true,
-      "description": "Uncorrelated-lognormal relaxed clock: per-branch rates i.i.d. lognormal(M, σ). The Mode-2 default clock.",
+      "description": "Uncorrelated-lognormal relaxed clock: per-branch rates i.i.d. lognormal(M, σ). The default molecular clock for a dated tree.",
       "displayName": "UCLN relaxed clock",
       "doc": "**UCLN** uncorrelated-lognormal relaxed clock — per-branch rates i.i.d. lognormal. [Drummond et al. (2006)](https://doi.org/10.1371/journal.pbio.0040088).",
       "exclusiveGroups": [
@@ -1806,9 +1831,9 @@ exports[`EvolBrew plugin registry matches the snapshot (version-independent body
       "category": "tree-prior",
       "cliFlag": "--bl-prior-rate",
       "compositional": true,
-      "description": "Mode-1 branch-length prior: i.i.d. Exp(rate) per branch (a fixed-rate regulariser, not sampled).",
+      "description": "Free-branch-length prior: i.i.d. Exp(rate) per branch (a fixed-rate regulariser, not sampled).",
       "displayName": "Exponential branch-length prior",
-      "doc": "A Mode-1 i.i.d. **Exp(rate)** per-branch-length prior (a regulariser).",
+      "doc": "A free-branch-length i.i.d. **Exp(rate)** per-branch prior (a regulariser).",
       "flagKey": "blPriorRate",
       "name": "exponential-branch-length",
       "operators": [],
