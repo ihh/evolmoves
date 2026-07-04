@@ -97,9 +97,9 @@ function critterCSS(prefix: string, c: Critter): { imgRule: string; trackRule: s
 // (equal, shallower) peak together a touch earlier.  The sides also drift outward from a slight inward
 // start (±8px on margin-left, a separate constant-velocity track); the centre goes straight up.
 const DESKTOP: Critter[] = [
-    { key: '0', restAngle: 54, y0: 19, vertical: { kind: 'apexHeight', apexY: -3 }, driftX: 8 },
-    { key: '1', restAngle: -3, y0: 25, vertical: { kind: 'apexHeight', apexY: -3 } },
-    { key: '2', restAngle: -54, y0: 19, vertical: { kind: 'apexHeight', apexY: -3 }, driftX: -8 },
+    { key: '0', restAngle: 54, y0: 17, vertical: { kind: 'apexHeight', apexY: -3 }, driftX: 8 },
+    { key: '1', restAngle: -3, y0: 28, vertical: { kind: 'apexHeight', apexY: -3 } },
+    { key: '2', restAngle: -54, y0: 22, vertical: { kind: 'apexHeight', apexY: -3 }, driftX: -8 },
 ];
 // Mobile stack (top / middle / bottom): start compressed near the top (each begins higher above its rest
 // row) and fall under gravity to their spread rows, with increasing launch velocity down the stack
