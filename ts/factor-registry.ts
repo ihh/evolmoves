@@ -110,7 +110,7 @@ export const factorPluginRegistry: FactorPluginDescriptor[] = [
         operators: [{ name: 'omegaSlide0', defaultWeight: 1 }, { name: 'omegaSlide1', defaultWeight: 1 }],
     },
     {
-        name: 'branch-site-omega', displayName: 'Branch-SITE ω (Yang-Nielsen model A)', category: 'substitution',
+        name: 'branch-site-omega', displayName: 'Branch-site ω (Yang-Nielsen model A)', category: 'substitution',
         description: 'Branch-site codon dN/dS: a 4-class site×branch mixture where a foreground clade may carry sites under positive selection (ω2>1) while the background stays purifying/neutral — per-site empirical-Bayes P(positive) (PAML branch-site test / model A).',
         flagKey: 'branchSiteOmega', cliFlag: '--branch-site-omega', exclusiveGroup: 'substitution-factor', ownsSubstitution: true, specType: 'branchSiteOmega',
         outputs: ['site-quantity', 'scalar-posterior', 'node-label'],
@@ -212,15 +212,12 @@ export const factorPluginRegistry: FactorPluginDescriptor[] = [
         ],
     },
     {
-        name: 'summed-out', displayName: 'Summed-out MSA', category: 'substitution', description: 'Summed-out ancestral-sequence target (owns substitution + indel).',
-        flagKey: 'summedOutMsa', cliFlag: '--summed-out-msa', exclusiveGroup: 'substitution-factor', ownsSubstitution: true, ownsIndel: true,
-        // No codec (specType): a Mode-1 target, reconstructed from CLI flags.  Ancestral resample is a system move.
-        // (M3) Owns BOTH factors, like MixDom — the Indel panel shows a wayfinding note, not a silent delete.
-        groupNotes: [{
-            group: 'indel',
-            whenActive: 'The summed-out target owns the indel factor (it is selected under Substitution).',
-            always: 'The summed-out-MSA target supplies its own indel model — pick it under Substitution.',
-        }],
+        name: 'summed-out', displayName: 'Marginalise indels; sample ancestral sequences', category: 'indel',
+        description: 'Summed-out-MSA indel scheme: marginalise indels + sample ancestral sequences (the neural-seq2seq seam).',
+        flagKey: 'summedOutMsa', cliFlag: '--summed-out-msa', exclusiveGroup: 'indel-factor', ownsIndel: true,
+        // No codec (specType): a free-branch-lengths target, reconstructed from CLI flags.  Ancestral resample is a system move.
+        // It owns the indel-pairhmm factor (marginalises indels; samples ancestral sequences), so it lives in the
+        // Indel menu, mutually exclusive with the other indel-factor owners (MixFrag / MixDom).
         parameters: [], operators: [],
     },
     {
