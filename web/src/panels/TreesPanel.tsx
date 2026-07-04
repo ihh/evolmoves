@@ -42,27 +42,27 @@ export function TreesPanel({ treePriors, sel }: { treePriors: PluginDescriptor[]
     const uclnDescriptor = descByName.get('ucln-clock');
     const blPriorSpec = SPEC_BY_KEY.get('blPriorRate');
 
-    // Selecting a dated tree prior: (a) drop the exponential branch-length regulariser + clear its
-    // rate — meaningless with a dated tree, and it would otherwise leak blPriorRate + timeTree into
-    // the manifest together (exponential-branch-length has NO exclusiveGroup, so selectPlugin's
-    // group-clear does not remove it — we must clear it explicitly).
+    // Selecting a dated tree prior: drop the exponential branch-length regulariser — meaningless with a
+    // dated tree (exponential-branch-length has NO exclusiveGroup, so selectPlugin's group-clear does
+    // not remove it — deselect it explicitly).  Its stale blPriorRate value is dropped by the builder's
+    // (M1) option-ownership emission (the plugin is no longer active), so no hand-clear is needed here.
     const selectDated = (name: string) => {
         selectPlugin(name, true);
         selectPlugin('exponential-branch-length', false);
-        setOpt('blPriorRate', undefined);
     };
-    // Selecting "Free branch lengths": (b) clear any molecular-clock choice — the clock applies to a
-    // dated tree only, so it must not survive a return to free branch lengths.
+    // Selecting "Free branch lengths": clear any molecular-clock choice — the clock applies to a dated
+    // tree only, so it must not survive a return to free branch lengths.  (M5 also enforces this
+    // invariant, but clearing the tree-prior group here keeps the transition explicit.)
     const selectFree = () => {
         clearGroup('tree-prior');
         clearGroup('clock');
     };
     // Free-branch sub-radio. uniform ⇔ no exp-bl plugin; exponential ⇔ the plugin active with its
     // rate SEEDED in the UI. blPriorRate is the plugin's flagKey, so a default in options-spec would
-    // auto-activate the exponential prior on EVERY run — seed it here (optValues) only.
+    // auto-activate the exponential prior on EVERY run — seed it here (optValues) only.  Deselecting
+    // exponential-branch-length drops its stale blPriorRate via (M1) ownership emission (no hand-clear).
     const selectUniformBL = () => {
         selectPlugin('exponential-branch-length', false);
-        setOpt('blPriorRate', undefined);
     };
     const selectExponentialBL = () => {
         selectPlugin('exponential-branch-length', true);
@@ -77,7 +77,7 @@ export function TreesPanel({ treePriors, sel }: { treePriors: PluginDescriptor[]
                         <input type="radio" name="tree-prior" checked={onFree} onChange={selectFree} />
                         <span>Free branch lengths (no dated tree)</span>
                     </label>
-                    {onFree && (
+                    <Collapse open={onFree}>
                         <div className="sub-options">
                             <div className="radio-subheader">Branch-length prior</div>
                             <label className="radio" title="No branch-length prior (flat).">
@@ -94,7 +94,7 @@ export function TreesPanel({ treePriors, sel }: { treePriors: PluginDescriptor[]
                                 </Collapse>
                             )}
                         </div>
-                    )}
+                    </Collapse>
                 </div>
 
                 {buckets.map((b) => b.items.length > 0 && (
@@ -113,7 +113,7 @@ export function TreesPanel({ treePriors, sel }: { treePriors: PluginDescriptor[]
                 ))}
             </div>
 
-            {!onFree && (
+            <Collapse open={!onFree}>
                 <div className="tree-clock">
                     <div className="radio-subheader">Molecular clock</div>
                     <div className="radio-group">
@@ -122,7 +122,7 @@ export function TreesPanel({ treePriors, sel }: { treePriors: PluginDescriptor[]
                                 <input type="radio" name="clock" checked={uclnEffective} onChange={() => selectPlugin('ucln-clock', true)} />
                                 <span>UCLN relaxed clock</span>
                             </label>
-                            {uclnDescriptor && <Collapse open={uclnEffective}>{renderSub(uclnDescriptor)}</Collapse>}
+                            {uclnDescriptor && <Collapse open={!onFree && uclnEffective}>{renderSub(uclnDescriptor)}</Collapse>}
                         </div>
                         <div className="radio-item">
                             <label className="radio" title="A single substitution rate shared across all branches (strict molecular clock). The absolute rate is identified only via the tree/clock priors or tip dates — not from sequence data alone. Fixed topology in this mode.">
@@ -132,7 +132,7 @@ export function TreesPanel({ treePriors, sel }: { treePriors: PluginDescriptor[]
                         </div>
                     </div>
                 </div>
-            )}
+            </Collapse>
         </Panel>
     );
 }

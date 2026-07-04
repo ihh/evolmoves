@@ -6,6 +6,8 @@
  * lives in `useModelSelection`; the panels import these helpers to LABEL and GROUP that state.
  */
 import { MCMC_OPTION_SPECS } from '../../../ts/evolbrew/manifest-builder';
+import { exclusiveGroupsOf } from '../../../ts/plugin-registry';
+import { proposalModelRegistry } from '../../../ts/proposal-models';
 import type { OptionSpec } from '../../../ts/options-spec';
 import type { PluginDescriptor } from '../registry';
 
@@ -77,8 +79,10 @@ export function proposalControls(d: PluginDescriptor): SampleControl[] {
 
 /** A single "sample this" checkbox for a model: either the MASTER toggle of a fixed/sampled model
  *  (flips --mixfrag ↔ --sample-mixfrag) or a per-quantity move-weight toggle.  `on`/`off` are the
- *  option values written when checked / unchecked. */
-export interface SampleControl { key: string; label: string; title?: string; on: string | boolean; off: string | boolean | undefined; }
+ *  option values written when checked / unchecked.  (M4) `master` — when set, a SEPARATE boolean opts
+ *  key that must ALSO be on for the weight to take effect (e.g. Goldman-Yang κ: the weight alone does
+ *  nothing until `sampleGyKappa` is set); the control writes both and reflects the master. */
+export interface SampleControl { key: string; label: string; title?: string; on: string | boolean; off: string | boolean | undefined; master?: string; }
 
 export function sampleControls(d: PluginDescriptor): SampleControl[] {
     const controls: SampleControl[] = [];
@@ -91,9 +95,22 @@ export function sampleControls(d: PluginDescriptor): SampleControl[] {
         });
     }
     for (const q of sampledQuantities(d)) {
-        controls.push({ key: q.key, label: q.label, title: q.spec.help, on: onWeight(q), off: '0' });
+        controls.push({ key: q.key, label: q.label, title: q.spec.help, on: onWeight(q), off: '0', master: d.optionMasters?.[q.key] });
     }
     return controls;
+}
+
+/** (M4) Apply a sample-control toggle: write the weight/flag value, AND — for a master-gated quantity
+ *  — the master boolean (`true` on / `undefined` off), so a κ toggle actually enables κ sampling. */
+export function applySampleControlToggle(c: SampleControl, checked: boolean, setOpt: SetOpt): void {
+    setOpt(c.key, checked ? c.on : c.off);
+    if (c.master) setOpt(c.master, checked ? true : undefined);
+}
+
+/** (M4) Whether a sample-control reads as ON.  A master-gated control reflects its MASTER boolean —
+ *  its weight may default > 0 yet do nothing until the master is set — so the checkbox tracks the master. */
+export function isControlChecked(c: SampleControl, isSampled: (key: string) => boolean): boolean {
+    return isSampled(c.master ?? c.key);
 }
 
 /** The option controls to render for a selected plugin: its VALUE flagKey first (e.g.
@@ -110,15 +127,40 @@ export function pluginOptionSpecs(d: PluginDescriptor): OptionSpec[] {
 }
 
 /** The substitution-factor plugins that a base model PROMOTES to (not shown in the factor radio; reached
- *  via the "Sample the substitution model's parameters" control in the Parameters pane). */
-export const PROMOTE_TARGETS = ['gtr', 'goldman-yang'];
+ *  via the "Sample the substitution model's parameters" control in the Parameters pane).  DERIVED from
+ *  the proposal-model registry's `promote.targetPlugin` values — one source of truth, not a hard-coded list. */
+export const PROMOTE_TARGETS: string[] = [
+    ...new Set(proposalModelRegistry.flatMap((m) => (m.promote ? [m.promote.targetPlugin] : []))),
+];
 
-/** Which panel a radio exclusive-group is shown in — for the "selected elsewhere" cross-panel note. */
-export const RADIO_PANEL_LABEL: Record<string, string> = {
-    'tree-prior': 'Trees',
-    'substitution-factor': 'Substitution model',
-    'indel-factor': 'Indel model',
-};
+/** (M5) A pure invariant pass: drop any selected plugin whose `requiresGroup` has no OTHER active member
+ *  in that exclusive group (e.g. a molecular clock requires an active dated tree prior).  Run after every
+ *  selection change so removing a MASCO/BDMM tree prior from OUTSIDE Trees also clears the now-orphaned
+ *  clock.  Iterates to a fixpoint (a drop can cascade). */
+export function enforceRequirements(selected: Set<string>, descByName: Map<string, PluginDescriptor>): Set<string> {
+    const groupsOf = (n: string) => { const d = descByName.get(n); return d ? exclusiveGroupsOf(d) : []; };
+    let next = selected;
+    for (;;) {
+        const orphan = [...next].find((n) => {
+            const req = descByName.get(n)?.requiresGroup;
+            return req !== undefined && ![...next].some((o) => o !== n && groupsOf(o).includes(req));
+        });
+        if (orphan === undefined) return next;
+        next = new Set(next);
+        next.delete(orphan);
+    }
+}
+
+/** (M8) The option keys that MUST carry a value when this plugin is active: its declared
+ *  `requiredOptionKeys` PLUS its selecting flagKey when that flag takes a REQUIRED argument
+ *  (`--branch-omega <taxa>`, not an optional `[file]` or a plain boolean).  The UI error-styles these
+ *  inputs when empty; the builder validates them. */
+export function requiredOptionKeysOf(d: PluginDescriptor): Set<string> {
+    const req = new Set<string>(d.requiredOptionKeys ?? []);
+    const flagSpec = SPEC_BY_KEY.get(d.flagKey);
+    if (flagSpec && flagSpec.kind !== 'boolean' && !flagSpec.cliFlag.includes('[')) req.add(d.flagKey);
+    return req;
+}
 
 /** The compositional categories, in the order they appear as panels.
  *  NOTE: the 'clock' and 'tree-prior' compositional categories are NOT listed here — they fold
