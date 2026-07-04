@@ -150,7 +150,7 @@ deterministic seed --- a nonlinear {\em selective} random-feature encoder --- an
 $(W_Q,W_K)$ is trained; end-to-end training of the projections through \eqnref{nnssmrec} is deferred and does
 not affect correctness (the residual is exact for any parameters).
 
-\subsection{Training: REINFORCE on a windowed-displacement reward}
+\subsection{Training: REINFORCE on a displacement-reward return}
 \seclabel{nnreward}
 
 Treat the chain as a Markov decision process and tune $\theta$ by the policy-gradient estimator
@@ -159,18 +159,22 @@ Treat the chain as a Markov decision process and tune $\theta$ by the policy-gra
 \nabla_\theta J \;=\; \mathbb{E}\Big[\textstyle\sum_t \nabla_\theta\log\pi_\theta(a_t\mid s_t)\,\big(G_t-b_t\big)\Big],
 \eqnlabel{nnreinforce}
 \end{equation}
-with the return built from a {\em backward-windowed mean-squared displacement} reward
-$R_t=\frac1{W'}\sum_{w=1}^{W'}\lVert x_t-x_{t-w}\rVert^2$ ($W'=\min(W,t)$), a standardised weighted sum
-of the per-axis squared jumps in topology (Robinson--Foulds), branch length, and alignment.  The reward
-is {\em truth-free} and fully determined the instant $x_t$ is chosen (the window looks backward, so no
-forward rollout is needed to evaluate it); at stationarity it estimates a truncated, trace-weighted
-integrated autocorrelation, so maximising it minimises autocorrelation across all directions of state
-space at once.  The window $W$ is set adaptively by Sokal/Geyer initial-sequence estimation
-\cite{Geyer1992} (a {\em multiple} of the integrated autocorrelation time).  The variance of
-\eqnref{nnreinforce} is reduced by the {\em sibling leave-one-out} (RLOO) baseline native to the
-multiple-try method \cite{LiuLiangWong2000}: the $K$ candidate branches drawn at a step share the backward
-window, so the leave-one-out mean of their windowed rewards is a valid, action-independent baseline
-computed from the trials already taken.  Training is {\em offline}: real chains are run under the base
+with the return the {\em discounted reward-to-go} of a one-step {\em mean-squared displacement} reward,
+\begin{equation}
+G_t=\sum_{k\ge t}\gamma^{\,k-t}r_k=r_t+\gamma\,G_{t+1},\qquad r_t=\lVert x_{t+1}-x_t\rVert^2,
+\eqnlabel{nnreturn}
+\end{equation}
+where $r_t$ is a standardised weighted sum of the per-axis squared jumps in topology (Robinson--Foulds),
+branch length, and alignment between consecutive samples.  The reward is {\em truth-free}; the return looks
+{\em forward} from the action --- reinforcement learning credits {\em future} displacement, not past --- with
+the discount $\gamma<1$ truncating the horizon at a {\em multiple} of the integrated autocorrelation time,
+set from Sokal/Geyer initial-sequence estimation \cite{Geyer1992}.  At stationarity $G_t$ estimates a
+discounted, trace-weighted integrated autocorrelation, so maximising it minimises autocorrelation across all
+directions of state space at once.  The advantage $G_t-b_t$ subtracts a standardised baseline (the batch-mean
+return); the lower-variance {\em sibling leave-one-out} (RLOO) baseline native to the multiple-try method
+\cite{LiuLiangWong2000} --- the leave-one-out mean over the $K$ candidate branches drawn at a step, an
+action-independent control variate --- requires per-state multi-candidate returns that the single-action
+offline logs approximate by the batch standardisation.  Training is {\em offline}: real chains are run under the base
 likelihood-weighted policy with their attachment-selection trajectories logged (the sampler's
 $\mathtt{--nn\text{-}log\text{-}trajectories}$ trace: candidate branches, selection logits, chosen index);
 $\theta$ is fit to the logs, then {\em frozen} for a clean deployment chain, sidestepping the ergodicity
