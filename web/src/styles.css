@@ -79,6 +79,10 @@ header h1 {
     100% { filter: saturate(0.45); }
 }
 .logo .critters { position: absolute; inset: 0; }
+/* Each critter's <img> sits in a full-overlay .critter-track <div>.  The img is positioned/animated exactly
+   as if it were a direct child of .critters (the track is inset:0, so its % box is identical) — the track's
+   only job is to carry the horizontal drift on its own transform (composited/smooth, not spun). */
+.logo .critter-track { position: absolute; inset: 0; }
 /* Fleur-de-lis: three tips fanning up + outward from the pot.  The load MOTION (each tip's rise-overshoot-
    fall parabola + its constant-rate spin) is GENERATED from physics into logo-keyframes.generated.css
    (imported right after this file in main.tsx): that file sets each critter's rest `translate`/`rotate`, its
@@ -103,7 +107,7 @@ header h1 {
     .logo .pot { width: 84px; bottom: -34px; }
     /* Fit the critters to the pot: cap BOTH width and height so a wide-aspect critter scales down
        (keeping its aspect) instead of overflowing the cauldron.  Landscape/desktop keep them big. */
-    .logo .critter { height: auto; width: auto; max-height: 22%; max-width: 74px; }
+    .logo .critter { height: auto; width: auto; max-height: 15.5%; max-width: 52px; }   /* shrunk √2 to sit in the pot */
     /* Stacked mobile logo — layout only; the compressed-start gravity fall + constant spin (generated)
        live in the @media block of logo-keyframes.generated.css. */
     .logo .critter-0 { left: 50%; top: 0%;  }

@@ -161,16 +161,19 @@ export function App() {
                     <div className="logo" aria-label="organisms falling into the potion">
                         <div className="critters">
                             {critters.map((c, i) => (
-                                <img
-                                    key={c.uuid}
-                                    className={`critter critter-${i}`}
-                                    style={{ '--spin': `${critterSpins[i] ?? 0}deg` } as CSSProperties}
-                                    src={`${import.meta.env.BASE_URL}${c.file}`}
-                                    width={c.w}
-                                    height={c.h}
-                                    alt={c.taxon}
-                                    title={`${c.taxon} — silhouette via PhyloPic (${c.contributor}), public domain`}
-                                />
+                                // Track div carries the horizontal drift (its own transform); the img inside
+                                // carries the vertical parabola + spin.  See logo-keyframes.generated.css.
+                                <div key={c.uuid} className={`critter-track critter-track-${i}`}>
+                                    <img
+                                        className={`critter critter-${i}`}
+                                        style={{ '--spin': `${critterSpins[i] ?? 0}deg` } as CSSProperties}
+                                        src={`${import.meta.env.BASE_URL}${c.file}`}
+                                        width={c.w}
+                                        height={c.h}
+                                        alt={c.taxon}
+                                        title={`${c.taxon} — silhouette via PhyloPic (${c.contributor}), public domain`}
+                                    />
+                                </div>
                             ))}
                         </div>
                         <img className="pot" src={`${import.meta.env.BASE_URL}${POT_FILE}`} alt="potion" />
