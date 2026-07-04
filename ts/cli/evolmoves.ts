@@ -694,6 +694,10 @@ async function executeMcmcRun(opts: any): Promise<void> {
                 if (!opts.quiet) process.stderr.write(activeTreePrior.impliesTimeTreeMessage + '\n');
             }
         }
+        if (opts.strictClock && !opts.timeTree) {
+            opts.timeTree = true;
+            if (!opts.quiet) process.stderr.write('--strict-clock implies --time-tree.\n');
+        }
         // Likelihood-factor single-ownership (substitution-felsenstein / indel-pairhmm): at most
         // one owner of each factor may be active.  The registry (ts/factor-registry.ts) drives
         // this centrally, replacing the ~8 scattered per-plugin "mutually exclusive with X / Y / Z"
@@ -1842,9 +1846,9 @@ async function executeMcmcRun(opts: any): Promise<void> {
         let resumeExtra: Map<string, any> | undefined;
         if (opts.timeTree) {
             if (opts.replica) { process.stderr.write('Error: --time-tree is single-chain only (not --replica)\n'); process.exit(1); }
-            const { nodeTimesStateSlot, clockRatesStateSlot, rootStateSlot } = await import('../tree-state');
+            const { nodeTimesStateSlot, clockRatesStateSlot, rootStateSlot, deriveBranchLengths } = await import('../tree-state');
             const { constantCoalescentTermFixedNe, coalescentIntervals } = await import('../timetree/coalescent');
-            const { uclnClockTerm } = await import('../timetree/clocks');
+            const { uclnClockTerm, strictClockTerm } = await import('../timetree/clocks');
             const { timeTreeMovesTerm, timeTreeRateMovesTerm } = await import('../timetree/moves');
             const { makeBranchKey, Children, degree } = await import('../tree');
             const tree = initialHistory.tree;
@@ -1894,11 +1898,25 @@ async function executeMcmcRun(opts: any): Promise<void> {
             const M = opts.clockMean !== undefined ? parseFloat(opts.clockMean) : logr.reduce((s, x) => s + x, 0) / logr.length;
             const sigma = opts.clockSd !== undefined ? parseFloat(opts.clockSd)
                 : Math.max(0.25, Math.sqrt(logr.reduce((s, x) => s + (x - M) * (x - M), 0) / logr.length));
+            if (opts.strictClock) {
+                // A STRICT clock shares ONE rate across all branches. Collapse the per-branch warm-start
+                // fit to its geometric mean exp(M) so the initial state satisfies the all-rates-equal
+                // invariant; branch lengths are re-derived below (a strict clock implies an ultrametric
+                // time-tree, which the warm-start is not, so the initial lengths shift and the chain
+                // re-times from here). Only the global upDown rate move runs (timeTreeRateMovesTerm strict).
+                const shared = Math.exp(M);
+                for (const bk of clockRates.keys()) clockRates.set(bk, shared);
+            }
             resumeExtra = new Map<string, any>([
                 ['tree.nodeTimes', nodeTimesStateSlot(nodeTimes)],
                 ['tree.clockRates', clockRatesStateSlot(clockRates)],
                 ['tree.root', rootStateSlot(root)],
             ]);
+            if (opts.strictClock) {
+                // Re-derive branch lengths from (node times × the shared rate) so the initial history is
+                // consistent with the collapsed rates (else the first move would jump).
+                initialHistory = { ...initialHistory, branchLength: deriveBranchLengths(resumeExtra, tree) };
+            }
             const { N, S } = coalescentIntervals(tree, nodeTimes);
             const Ne = opts.coalescentNe !== undefined ? parseFloat(opts.coalescentNe) : Math.max(1e-3, S / Math.max(1, N - 1));
             // F3.6(b): MASCO REPLACES the panmictic coalescent as the (single-owner) genealogy
@@ -1910,9 +1928,9 @@ async function executeMcmcRun(opts: any): Promise<void> {
                 : constantCoalescentTermFixedNe(Ne);
             priorTerms.push(
                 genealogyPrior,
-                uclnClockTerm({ logMean: M, logSd: sigma }),
+                opts.strictClock ? strictClockTerm({ logMean: M, logSd: sigma }) : uclnClockTerm({ logMean: M, logSd: sigma }),
                 timeTreeMovesTerm({ logScaleBound: 0.5 }),
-                timeTreeRateMovesTerm({ logScaleBound: 0.5 }),
+                timeTreeRateMovesTerm({ logScaleBound: 0.5, strict: !!opts.strictClock }),
             );
             // F3.3 monophyly constraints + node-age calibrations (\secref{nodecalibration}).
             if (opts.constraint || opts.calibrate) {

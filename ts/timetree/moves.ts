@@ -338,13 +338,16 @@ export function clockRateSwapOp(): Operator {
  * mixer + the clock-rate slide and swap.  Add it to a Mode-2 chain that uses a
  * per-branch clock (UCLN) — NOT a strict clock (its rates must stay equal).
  */
-export function timeTreeRateMovesTerm(opts: { logScaleBound?: Real } = {}): LogTargetTerm {
+export function timeTreeRateMovesTerm(opts: { logScaleBound?: Real; strict?: boolean } = {}): LogTargetTerm {
+    // Under a STRICT clock all branches share ONE rate, so the per-branch moves (clockRateSlide / swap)
+    // would violate the all-rates-equal invariant.  Only the global upDown move (which scales every rate
+    // together against the tree height) is strict-safe — it samples the single shared rate.
     return {
         name: 'timeTreeRateMoves',
         stateSchema: [],
         requiredConstraints: {},
         logProb: (): Real => 0,
-        operators: [upDownOp(opts), clockRateSlideOp(opts), clockRateSwapOp()],
+        operators: opts.strict ? [upDownOp(opts)] : [upDownOp(opts), clockRateSlideOp(opts), clockRateSwapOp()],
         sampleInitial: (_rng: RandomNumberGenerator): Map<string, StateSlot> => new Map<string, StateSlot>(),
     };
 }

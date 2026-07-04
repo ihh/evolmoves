@@ -1723,7 +1723,7 @@ exports[`EvolBrew plugin registry matches the snapshot (version-independent body
     },
     {
       "category": "clock",
-      "cliFlag": "--time-tree",
+      "cliFlag": "--strict-clock",
       "compositional": true,
       "description": "A single global substitution rate shared across all branches (the strict molecular clock).",
       "displayName": "Strict clock",
@@ -1731,7 +1731,8 @@ exports[`EvolBrew plugin registry matches the snapshot (version-independent body
       "exclusiveGroups": [
         "clock",
       ],
-      "flagKey": "timeTree",
+      "flagKey": "strictClock",
+      "impliesTimeTree": true,
       "name": "strict-clock",
       "operators": [],
       "optionKeys": [],
