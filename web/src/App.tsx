@@ -16,7 +16,7 @@ import {
     BuilderConfig,
 } from '../../ts/evolbrew/manifest-builder';
 import type { OptionSpec } from '../../ts/options-spec';
-import { alphabetKind, autoPickProposalModel, proposalModelRegistry, type AlphabetKind } from '../../ts/proposal-models';
+import { alphabetKind, autoPickProposalModel, proposalModelByName, proposalModelRegistry, type AlphabetKind } from '../../ts/proposal-models';
 import { parseAlphabet } from '../../ts/sequence';
 import { exclusiveGroupsOf } from '../../ts/plugin-registry';
 
@@ -91,6 +91,10 @@ function sampleControls(d: PluginDescriptor): SampleControl[] {
 }
 
 /** The compositional categories, in the order they appear as panels. */
+/** The substitution-factor plugins that a base model PROMOTES to (not shown in the factor radio; reached
+ *  via the "Sample the substitution model's parameters" control in the Parameters pane). */
+const PROMOTE_TARGETS = ['gtr', 'goldman-yang'];
+
 /** Which panel a radio exclusive-group is shown in — for the "selected elsewhere" cross-panel note. */
 const RADIO_PANEL_LABEL: Record<string, string> = {
     'tree-prior': 'Trees',
@@ -170,7 +174,9 @@ export function App() {
         const p = [...registry.plugins].filter((x) => !x.variantOf).sort(byPriority);
         return {
             treePriors: p.filter((x) => x.exclusiveGroup === 'tree-prior'),
-            substFactors: p.filter((x) => x.exclusiveGroup === 'substitution-factor'),
+            // gtr + goldman-yang are the PROMOTE targets of the base model, reached only through the
+            // "Sample the substitution model's parameters" control (not the factor radio) — one source of truth.
+            substFactors: p.filter((x) => x.exclusiveGroup === 'substitution-factor' && !PROMOTE_TARGETS.includes(x.name)),
             indelFactors: p.filter((x) => x.exclusiveGroup === 'indel-factor'),
             compositional: p.filter((x) => x.compositional),
         };
@@ -258,29 +264,35 @@ export function App() {
     // Output types whose existence depends on something being sampled (grey them when fully fixed);
     // structural / reconstruction outputs (tree, alignment, ancestral labels) are always produced.
     const INFERRED_OUTPUTS = new Set(['scalar-posterior', 'site-quantity', 'node-quantity', 'coupling-matrix']);
-    const descriptorsWithControls = activeDescriptors.filter((d) => sampleControls(d).length > 0);
+    const descriptorsWithControls = activeDescriptors.filter((d) => sampleControls(d).length > 0 && !PROMOTE_TARGETS.includes(d.name));
 
-    // Base models (no plugin owns the factor) still have sampleable parameters — expose them too. The
-    // base TKF92 indel model: a master --sample-indel toggle, and, once on, per-parameter move toggles.
-    const baseGroups: { name: string; displayName: string; controls: SampleControl[]; warning?: string }[] = [];
-    if (selectedInGroup('indel-factor') === '') {
-        const q = (key: string, label: string): SampleControl => ({ key, label, title: SPEC_BY_KEY.get(key)?.help, on: '1', off: '0' });
-        const indelOn = isSampled('sampleIndel');
-        const anySub = ['weightIndelKappa', 'weightIndelRate', 'weightIndelR'].some((k) => isSampled(k));
-        baseGroups.push({
-            name: 'base-indel',
-            displayName: 'TKF92 (indel)',
-            controls: [
-                { key: 'sampleIndel', label: 'Sample the indel parameters', title: 'Co-sample the TKF92 indel rates (otherwise held fixed).', on: true, off: undefined },
-                ...(indelOn ? [q('weightIndelKappa', 'indel ratio κ = λ/μ'), q('weightIndelRate', 'overall indel rate'), q('weightIndelR', 'fragment length r')] : []),
-            ],
-            warning: indelOn && !anySub ? 'No parameters checked — nothing will be sampled (the indel model stays fixed). Check at least one.' : undefined,
+    // The base substitution model's PROMOTE control (proposal→parametric target). Shown when the
+    // substitution factor is the base (none) or already a promote target. Under an explicit alphabet it
+    // uses the chosen model's promote metadata; under Auto-detect (dna/rna/protein ⇒ all promote to GTR)
+    // a generic GTR promote; under a -m model file a generic GTR promote; a non-promotable base warns.
+    const activeSubstFactor = selectedInGroup('substitution-factor');
+    const substPromote: { target: string; label: string } | 'none' | null = (() => {
+        if (activeSubstFactor !== '' && !PROMOTE_TARGETS.includes(activeSubstFactor)) return null;  // a distinct target is chosen
+        if (usingModelFile) return { target: 'gtr', label: "Sample the substitution model's parameters (promote to GTR)" };
+        if (autoDetect) return { target: 'gtr', label: 'Sample the substitution model assigned by alphabet auto-detection' };
+        const pm = proposalModelByName(substModel)?.promote;
+        return pm ? { target: pm.targetPlugin, label: pm.label } : 'none';
+    })();
+    const substPromoteActive = substPromote !== null && substPromote !== 'none' && activeSubstFactor === substPromote.target;
+
+    // The sampleable-parameter groups: one per active plugin (the base TKF92 indel is handled by the
+    // 'indel-rates' plugin — checking it in the Indel-rates panel surfaces its λ/μ/r toggles here). Each
+    // group warns if the user has activated it but unchecked ALL its per-parameter move toggles (nothing
+    // would be sampled) — the generic form of the earlier indel-specific warning.
+    const paramGroups: { name: string; displayName: string; controls: SampleControl[]; warning?: string }[] =
+        descriptorsWithControls.map((d) => {
+            const controls = sampleControls(d);
+            const weightCtrls = controls.filter((c) => c.off === '0');   // the per-parameter move toggles
+            const warning = weightCtrls.length > 0 && !weightCtrls.some((c) => isSampled(c.key))
+                ? 'No parameters checked — nothing will be sampled (the model stays fixed). Check at least one.'
+                : undefined;
+            return { name: d.name, displayName: d.displayName, controls, warning };
         });
-    }
-    const paramGroups: { name: string; displayName: string; controls: SampleControl[]; warning?: string }[] = [
-        ...baseGroups,
-        ...descriptorsWithControls.map((d) => ({ name: d.name, displayName: d.displayName, controls: sampleControls(d) })),
-    ];
 
     const download = () => {
         if (!built?.manifest) return;
@@ -513,10 +525,31 @@ export function App() {
                     </Panel>
 
                     <Panel title="Parameters — what to sample">
-                        {paramGroups.length === 0 ? (
-                            <p className="muted">No model parameters to sample — the chain infers the tree + alignment only. Choose a substitution or indel model to expose its parameters.</p>
+                        {(paramGroups.length === 0 && !substPromote) ? (
+                            <p className="muted">No model parameters to sample — the chain infers the tree + alignment only.</p>
                         ) : (
                             <div className="param-panel">
+                                {substPromote && (
+                                    <div className="param-group">
+                                        <div className="pg-name">Substitution model (base)</div>
+                                        {substPromote === 'none' ? (
+                                            <p className="param-warning">⚠ No MCMC sampling moves are currently implemented for this model.</p>
+                                        ) : (
+                                            <>
+                                                <label className="param-toggle" title="Promote the fixed proposal model to a sampleable parametric target — the proposal stays fixed, the target is sampled, and Metropolis–Hastings corrects for the difference.">
+                                                    <input type="checkbox" checked={substPromoteActive} onChange={(e) => selectPlugin(substPromote.target, e.target.checked)} />
+                                                    <span>{substPromote.label}</span>
+                                                </label>
+                                                {substPromoteActive && sampleControls(descByName.get(substPromote.target)!).map((c) => (
+                                                    <label className="param-toggle promote-sub" key={c.key} title={c.title}>
+                                                        <input type="checkbox" checked={isSampled(c.key)} onChange={(e) => setOpt(c.key, e.target.checked ? c.on : c.off)} />
+                                                        <span>{c.label}</span>
+                                                    </label>
+                                                ))}
+                                            </>
+                                        )}
+                                    </div>
+                                )}
                                 {paramGroups.map((g) => (
                                     <div className="param-group" key={g.name}>
                                         <div className="pg-name">{g.displayName}</div>
