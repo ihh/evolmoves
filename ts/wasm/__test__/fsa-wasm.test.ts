@@ -213,15 +213,19 @@ maybeDescribe('FSA WASM parity', () => {
     test('distance matrix matches TS on 3-seq DNA', async () => {
         const sequences = [[0, 1, 2, 3, 0], [0, 1, 2, 3, 1], [0, 2, 2, 3, 0]];
         const col = [[0, 1, 2, 3, 4], [0, 1, 2, 3, 4], [0, 1, 2, 3, 4]];
+        // Exercise the Rust JOINT-distance kernel: `useIndels: true` is the only
+        // path `distancesFromMSAWasm` routes to Rust (the subs-only default has
+        // no Rust counterpart).  Both sides fully overlap (5 matched cols/pair)
+        // so the sparse-overlap fallback never fires.
         const ts = distancesFromMSA({
             sequences, colAssignments: col, nCols: 5,
             lambda: 0.05, mu: 0.06, r: 0.55, Qsub: Q_DNA, pi: PI_DNA,
-            tauInit: 1.0, nNewtonIters: 5,
+            tauInit: 1.0, nNewtonIters: 5, useIndels: true,
         });
         const w = distancesFromMSAWasm({
             sequences, colAssignments: col, nCols: 5,
             lambda: 0.05, mu: 0.06, r: 0.55, Qsub: Q_DNA, pi: PI_DNA,
-            tauInit: 1.0, nNewtonIters: 5,
+            tauInit: 1.0, nNewtonIters: 5, useIndels: true,
         });
         for (let i = 0; i < 3; i++)
             for (let j = 0; j < 3; j++)
