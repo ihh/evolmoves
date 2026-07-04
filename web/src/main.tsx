@@ -4,6 +4,7 @@ import { App } from './App';
 import { NotFound } from './NotFound';
 import { EvolmovesLogo } from './EvolmovesLogo';
 import './styles.css';
+import './logo-keyframes.generated.css';   // physics-generated critter animations (see scripts/gen-logo-keyframes.ts)
 
 // Tiny router: the config builder lives at the base path; any other path is a 404 (the SPA server
 // falls back to index.html, so unknown URLs land here and get the spooky-cauldron fail page).
