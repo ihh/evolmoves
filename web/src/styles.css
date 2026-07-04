@@ -175,6 +175,28 @@ input[type="radio"], input[type="checkbox"] { accent-color: var(--accent); width
 }
 .checkbox-plugin { margin-bottom: .35rem; }
 
+/* A non-selectable section label inside a radio list (Trees panel sub-headers): small, uppercase,
+   muted — deliberately NOT styled like a `.radio` row so it never reads as a choosable option. */
+.radio-subheader {
+    margin: .5rem 0 .1rem;
+    padding: 0 .4rem;
+    font-size: .72rem; font-weight: 600;
+    text-transform: uppercase; letter-spacing: .05em;
+    color: var(--text-3);
+}
+.radio-bucket:first-child .radio-subheader,
+.radio-group > .radio-bucket:first-of-type .radio-subheader { margin-top: .2rem; }
+/* A nested sub-header (inside .sub-options) needs no top margin — the border-left already offsets it. */
+.sub-options .radio-subheader { margin-top: 0; }
+
+/* The molecular-clock sub-region, shown only under a dated tree prior. */
+.tree-clock { margin-top: .6rem; padding-top: .5rem; border-top: 1px solid var(--border); }
+
+/* A disabled radio row (e.g. Strict clock — not yet wired in the kernel). */
+.radio.radio-disabled { cursor: not-allowed; color: var(--text-3); }
+.radio.radio-disabled:hover { background: none; }
+.radio.radio-disabled input { cursor: not-allowed; }
+
 /* ---- option fields ---- */
 .opt { display: flex; align-items: center; gap: .6rem; flex-wrap: wrap; }
 .opt-value.path { flex-direction: column; align-items: stretch; gap: .3rem; margin-bottom: .85rem; }
