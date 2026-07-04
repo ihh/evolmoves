@@ -12,7 +12,6 @@
  */
 import { useCallback, useEffect, useMemo, useState, type CSSProperties } from 'react';
 import { loadRegistry, RegistryFile } from './registry';
-import type { History } from '../../ts/history';
 import { loadLogo, pickRandom, POT_FILE, LogoManifest, PhylopicEntry } from './logo';
 import {
     buildRunManifest,
@@ -21,9 +20,9 @@ import {
 import { alphabetKind, autoPickProposalModel, proposalModelRegistry, type AlphabetKind } from '../../ts/proposal-models';
 import { parseAlphabet } from '../../ts/sequence';
 import { useModelSelection } from './useModelSelection';
+import { useInputSources } from './useInputSources';
 import { PROMOTE_TARGETS } from './panels/model-helpers';
-import { FilesPanel } from './panels/FilesPanel';
-import { DataPanel } from './panels/DataPanel';
+import { InputsPanel } from './panels/InputsPanel';
 import { TreesPanel } from './panels/TreesPanel';
 import { SubstitutionPanel } from './panels/SubstitutionPanel';
 import { IndelPanel } from './panels/IndelPanel';
@@ -47,35 +46,27 @@ export function App() {
     // The ONE source of truth for the model being built (selected plugins + option values).
     const sel = useModelSelection(registry);
 
-    // File paths (as they appear on the machine that will run `evolmoves launch`).
-    const [inputPath, setInputPath] = useState('');
-    const [modelPath, setModelPath] = useState('');
-    const [outputPath, setOutputPath] = useState('');
-
-    // Direct in-browser data entry: the alignment a user pastes/uploads is parsed CLIENT-SIDE into a
-    // History (+ a prepared Stockholm string they can download as `prepared.stk`).  ADDITIVE to the
-    // file-PATH flow above — nothing here disables typing a path.
-    const [parsedHistory, setParsedHistory] = useState<History | null>(null);
-    const [preparedStk, setPreparedStk] = useState<string | null>(null);
-    // Stable so DataPanel's report effect doesn't re-fire every render.
-    const onDataParsed = useCallback((h: History | null, stk: string | null) => {
-        setParsedHistory(h);
-        setPreparedStk(stk);
-    }, []);
-    // When data parses and the user hasn't typed an input path, default it to the file they'll
-    // download (`prepared.stk`) so the emitted manifest references it — never clobber a typed path.
-    useEffect(() => {
-        if (parsedHistory && preparedStk && inputPath.trim() === '') setInputPath('prepared.stk');
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [parsedHistory, preparedStk]);
-
     // Alphabet + built-in model, used when no model file is given (emits --alphabet / --subst-model).
+    // (The picker itself now lives at the top of the Substitution panel — the alphabet decides which
+    // substitution models are offered, so it belongs there.)
     const [alphabet, setAlphabet] = useState('auto');      // 'auto' (detect from data) | preset | 'custom'
     const [customAlphabet, setCustomAlphabet] = useState('');
     const [substModel, setSubstModel] = useState('');      // '' = auto-pick by alphabet
+    const alphabetSpec = alphabet === 'custom' ? customAlphabet.trim() : alphabet;
+
+    // Tip-dates path lives in the model-selection option store (the manifest builder reads it as an
+    // option), so it is threaded into the input-sources hook rather than owned there; the dates CONTENT
+    // (for upload / paste → download + path auto-fill) is owned by the hook.
+    const datesPath = String(sel.optValues['dates'] ?? '');
+    const setDatesPath = useCallback((v: string) => sel.setOpt('dates', v), [sel]);
+
+    // ALL input/output state — paths (input alignment / model JSON / output), the browser-side alignment
+    // parse (pasted/uploaded → History + prepared .stk), and the prepared model/dates file content.
+    const sources = useInputSources({ alphabetSpec, datesPath, setDatesPath });
+    const { inputPath, modelPath, outputPath } = sources;
+
     const usingModelFile = modelPath.trim().length > 0;
     const autoDetect = !usingModelFile && alphabet === 'auto';
-    const alphabetSpec = alphabet === 'custom' ? customAlphabet.trim() : alphabet;
     // The proposal substitution-model chooser only applies when an explicit alphabet is set (not
     // auto-detect, not a model file) — the alphabet's kind decides which models are offered.
     const showProposalModel = !usingModelFile && !autoDetect;
@@ -212,18 +203,11 @@ export function App() {
 
             <div className="columns">
                 <div className="config">
-                    <FilesPanel
-                        inputPath={inputPath} setInputPath={setInputPath}
-                        modelPath={modelPath} setModelPath={setModelPath}
-                        outputPath={outputPath} setOutputPath={setOutputPath}
-                        alphabet={alphabet} setAlphabet={setAlphabet}
-                        customAlphabet={customAlphabet} setCustomAlphabet={setCustomAlphabet}
-                        usingModelFile={usingModelFile} autoDetect={autoDetect}
-                        datesValue={String(sel.optValues['dates'] ?? '')} setDates={(v) => sel.setOpt('dates', v)}
+                    <InputsPanel
+                        sources={sources}
+                        datesPath={datesPath} setDatesPath={setDatesPath}
                         datesRequired={datesRequired}
                     />
-
-                    <DataPanel alphabetSpec={alphabetSpec} onParsed={onDataParsed} />
 
                     <TreesPanel treePriors={groups.treePriors} sel={sel} />
 
@@ -232,6 +216,8 @@ export function App() {
                         usingModelFile={usingModelFile} autoDetect={autoDetect}
                         substModel={substModel} setSubstModel={setSubstModel} substModelOptions={substModelOptions}
                         modelPath={modelPath} alphaKind={alphaKind}
+                        alphabet={alphabet} setAlphabet={setAlphabet}
+                        customAlphabet={customAlphabet} setCustomAlphabet={setCustomAlphabet}
                     />
 
                     <IndelPanel indelFactors={groups.indelFactors} sel={sel} />

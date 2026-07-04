@@ -304,6 +304,44 @@ code {
 .data-needs { color: var(--text-2); }
 .data-err { color: var(--error); font-family: var(--mono); font-size: .82rem; }
 .data-actions { margin-top: .85rem; }
+.data-file-row { margin-top: .4rem; }
+.data-textarea.prepared-textarea { min-height: 6rem; }
+
+/* ---- SourceInput (reusable READ-file control: path + upload + drop + manual entry) ---- */
+.source-input {
+    position: relative; display: flex; flex-direction: column; gap: .3rem;
+    margin-bottom: .95rem; padding: .55rem .6rem; border: 1px solid transparent; border-radius: 10px;
+    transition: border-color .12s ease, background .12s ease;
+}
+.source-input.dragging { border-color: var(--accent); background: var(--accent-soft); }
+.source-head { display: flex; flex-direction: column; gap: .3rem; }
+.source-label { font-family: var(--sans); font-size: .9rem; font-weight: 500; color: var(--text); }
+.source-controls { display: flex; align-items: stretch; gap: .4rem; flex-wrap: wrap; }
+.source-path {
+    flex: 1 1 12rem; min-width: 0; padding: .5rem .65rem; font: inherit; color: var(--text);
+    border: 1px solid var(--border-strong); border-radius: 7px; background: var(--card);
+}
+.source-path::placeholder { color: var(--text-3); }
+.source-path:focus { outline: none; border-color: var(--accent); box-shadow: var(--focus); }
+/* Small, secondary buttons (the page's default button is a big accent pill). */
+.source-btn {
+    flex: 0 0 auto; padding: .4rem .8rem; font: inherit; font-size: .82rem; font-weight: 500;
+    color: var(--text); background: var(--canvas); border: 1px solid var(--border-strong);
+    border-radius: 7px; cursor: pointer;
+}
+.source-btn:hover:not(:disabled) { background: var(--header-tint); border-color: var(--accent); }
+.source-hint { margin: 0; }
+/* Error-styled required-empty source (matches the M8 opt-error look). */
+.source-input.opt-error .source-label { color: var(--error); }
+.source-input.opt-error .source-path { border-color: var(--error); background: var(--error-soft); }
+.source-input.opt-error .source-path:focus { border-color: var(--error); box-shadow: 0 0 0 3px var(--error-soft); }
+/* The drop overlay while a file is dragged over the control. */
+.source-drop-hint {
+    position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+    pointer-events: none; border-radius: 10px; background: var(--accent-soft);
+    color: var(--accent); font-size: .85rem; font-weight: 600; letter-spacing: .01em;
+}
+.prepared-entry { display: flex; flex-direction: column; }
 
 /* ---- selected-model summary ---- */
 .active-list { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: .9rem; }

@@ -19,6 +19,7 @@ import type { ModelSelection } from '../useModelSelection';
 
 export function SubstitutionPanel({
     substFactors, sel, usingModelFile, autoDetect, substModel, setSubstModel, substModelOptions, modelPath, alphaKind,
+    alphabet, setAlphabet, customAlphabet, setCustomAlphabet,
 }: {
     substFactors: PluginDescriptor[];
     sel: ModelSelection;
@@ -29,9 +30,16 @@ export function SubstitutionPanel({
     substModelOptions: ProposalReadyModel[];
     modelPath: string;
     alphaKind: AlphabetKind;
+    /** Alphabet SPEC + custom string (moved here from the Inputs panel — it drives which substitution
+     *  models are offered, so it belongs above the model choice). */
+    alphabet: string;
+    setAlphabet: (v: string) => void;
+    customAlphabet: string;
+    setCustomAlphabet: (v: string) => void;
 }) {
     const activeSubstFactor = sel.selectedInGroup('substitution-factor');
     const renderSub = (d: PluginDescriptor) => pluginSub(d, sel.optValues, sel.setOpt);
+    const customEmpty = alphabet === 'custom' && !usingModelFile && customAlphabet.trim() === '';
 
     // The point substitution model = the target (when no override below is chosen) AND the fixed alignment
     // proposal.  For an explicit alphabet it's a DROPDOWN (the models serving that alphabet); for a `-m`
@@ -60,6 +68,34 @@ export function SubstitutionPanel({
 
     return (
         <Panel title="Substitution model">
+            <div className={`alphabet-picker${usingModelFile ? ' ap-disabled' : ''}`}>
+                <label className="ap-field">
+                    <span className="ap-label">Alphabet</span>
+                    <select value={alphabet} disabled={usingModelFile} onChange={(e) => setAlphabet(e.target.value)}>
+                        <option value="auto">Auto-detect (from the alignment)</option>
+                        <option value="dna">DNA</option>
+                        <option value="rna">RNA</option>
+                        <option value="protein">Protein</option>
+                        <option value="codon">Codons (universal code, no stops)</option>
+                        <option value="custom">Custom…</option>
+                    </select>
+                </label>
+                <Collapse open={alphabet === 'custom' && !usingModelFile}>
+                    <label className={`ap-field${customEmpty ? ' ap-error' : ''}`}>
+                        <span className="ap-label">Custom alphabet</span>
+                        <input type="text" value={customAlphabet} disabled={usingModelFile} onChange={(e) => setCustomAlphabet(e.target.value)}
+                            placeholder="e.g. ACGT  —  or comma-separated tokens (AAA,AAC,…) for codons" />
+                    </label>
+                    <Collapse open={customEmpty}>
+                        <p className="param-warning">⚠ Enter an alphabet, or the run falls back to auto-detect.</p>
+                    </Collapse>
+                </Collapse>
+                <p className="ap-hint">{usingModelFile
+                    ? 'Overridden by the model file.'
+                    : autoDetect
+                        ? 'The alphabet is detected from the alignment; a built-in substitution model + default indel rates are used — no model file needed.'
+                        : 'A built-in substitution model (chosen below) + default indel rates are used — no model file needed.'}</p>
+            </div>
             <div className="radio-group">
                 <div className="radio-item subst-base">
                     <label className="radio" title="The substitution model applied at each site. Choose a factor below to replace it with a mixture, codon-selection, or covariation model.">
