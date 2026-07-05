@@ -208,8 +208,21 @@ permanent fraud proofs** (fork = fraud, chain on `H(X′)`); relaxing to ε keep
 downgrades detection to redundancy/statistical checks + reputation (chain on block metadata + approximate
 continuity, fine for ergodic MCMC). So pursue bit-determinism as the DEFAULT (shared libm + pinned wasm)
 because it makes anti-cheat trivial — but the program is **not blocked on perfection**; it degrades
-gracefully. **First step: MEASURE** the actual cross-engine divergence (V8 vs JSC) on a fixed run to see
-whether/where it bites before committing to the libm port.
+gracefully.
+
+**MEASURED (2026-07-05) — see `doc/findings/ledger-determinism-measurement-2026-07-05.md`.** Playwright
+drove the production build in V8 (Chromium) and JSC (WebKit). **Control:** same engine twice =
+bit-IDENTICAL (per-engine deterministic ✓). **Cross-engine:** V8 vs JSC **diverges at iter ~9** — `logL`
+differs immediately (not a last ULP), MSA width differs by sample 1 ⇒ completely different trajectories
+within ~10 iterations. Two consequences that revise the plan: (1) **error-tolerance does NOT rescue
+verifiability** — the divergence is chaotic/gross, not ε-close, so you can't "re-run within ε" across
+engines (it only helps the aggregate posterior); (2) **the fix surface is large and not just `Math.*`** —
+~1025 `Math.log` + 495 `Math.exp` across dozens of files **plus mathjs** (the `exp(Qt)` transition matrices
+go through mathjs eigendecomposition in `submat.ts`, itself cross-engine-nondeterministic and likely the
+*first* divergence). So the economical canonical signing engine is **not** a hardened TS kernel but the
+**pinned WASM** one: this points at completing the **full Rust/WASM kernel** (the deferred tier) so the
+WHOLE state transition runs in one deterministic binary. Interim: an **error-tolerant / N-fold-redundant**
+ledger among identical-wasm runners unblocks crowdsourcing before that port lands.
 
 ### Load-bearing requirement #2 — the bisection dispute game (cheap fraud proofs)
 Re-running a whole `n`-iteration block costs as much as producing it. Honest fast-path = accept
