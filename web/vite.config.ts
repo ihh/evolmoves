@@ -7,6 +7,10 @@ import * as path from 'path';
 // server to serve from the repo root.
 export default defineConfig({
     plugins: [react()],
+    // GitHub Pages serves a project site under /<repo>/, so the production build needs a base path
+    // (assets, incl. the wasm emitted by `new URL(...,import.meta.url)`, are prefixed with it).  The
+    // Pages CI sets PAGES_BASE=/evolmoves/; dev + a custom-domain build stay at '/'.
+    base: process.env.PAGES_BASE || '/',
     // The in-browser MCMC Worker (`src/sampler.worker.ts`) pulls a large shared kernel graph that
     // Vite code-splits.  The default worker output format is `iife`, which Rollup rejects for a
     // code-splitting build ("UMD and IIFE output formats are not supported for code-splitting
