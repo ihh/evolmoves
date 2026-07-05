@@ -21,7 +21,7 @@
  * extension (would thread a per-(column,class) `U`).
  */
 import { Real, logSumExp } from '../mathutil';
-import { Node, Tree, BranchKey, parseBranch, GetTreeNodes, Parent } from '../tree';
+import { Node, Tree, parseBranch, GetTreeNodes, Parent } from '../tree';
 import { History, BuildMSA } from '../history';
 import { MSAColumn, ColumnNodes, ColumnResidues } from '../msa';
 import { DenseRateMatrix } from '../submat';
@@ -467,7 +467,6 @@ export function mixDomParamsFromSlots(base: MixDomParams, extra?: Map<string, St
   const kap = extra.get(MIXDOM_SLOT_KAPPA)?.value as Real[] | undefined;
   const nu = extra.get(MIXDOM_SLOT_NU)?.value as Real[] | undefined;
   if (!fr && !ex && !ind && !kap && !nu) return base;
-  const ndom = base.domains.length;
   const A = base.domains[0].rateMatrix.getSize();
   const nExch = (A * (A - 1)) / 2;
   const domains: MixDomDomain[] = base.domains.map((dom, d) => {

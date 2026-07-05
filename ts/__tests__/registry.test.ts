@@ -11,7 +11,7 @@
  * (the real emit script reads package.json + `git rev-parse`, which are not reproducible).
  */
 import { buildRegistry } from '../../scripts/emit-registry';
-import { OUTPUT_TYPE_TABLE, OutputType, REGISTRY_SCHEMA_VERSION } from '../plugin-registry';
+import { OUTPUT_TYPE_TABLE, OutputType, REGISTRY_SCHEMA_VERSION, exclusiveGroupsOf } from '../plugin-registry';
 import { allPlugins } from '../plugin-registry-index';
 import { OPTION_SPECS } from '../options-spec';
 
@@ -91,6 +91,16 @@ describe('EvolBrew plugin registry', () => {
         }
     });
 
+    it('every proposalMoveKey is a --weight-* key ⊆ its plugin optionKeys (not a Parameters toggle)', () => {
+        for (const p of registry.plugins) {
+            const optKeys = new Set(p.optionKeys ?? []);
+            for (const k of p.proposalMoveKeys ?? []) {
+                expect(/^weight[A-Z]/.test(k)).toBe(true);   // a move weight
+                expect(optKeys.has(k)).toBe(true);           // single-source ownership
+            }
+        }
+    });
+
     it('every operator has a non-empty name and a finite non-negative default weight', () => {
         for (const p of registry.plugins) {
             for (const op of p.operators ?? []) {
@@ -115,5 +125,61 @@ describe('EvolBrew plugin registry', () => {
 
     it('allPlugins() and the emitted plugin set agree (order + names)', () => {
         expect(registry.plugins.map((p) => p.name)).toEqual(allPlugins().map((p) => p.name));
+    });
+
+    // --- EvolBrew review-fix mechanism fields (M2/M3/M4/M5/M7/M8) — validity ---
+
+    it('every conflictsWith name resolves to a real plugin (M2)', () => {
+        const names = new Set(registry.plugins.map((p) => p.name));
+        for (const p of registry.plugins) {
+            for (const n of p.conflictsWith ?? []) {
+                expect(names.has(n)).toBe(true);
+                expect(n).not.toBe(p.name);   // a plugin never conflicts with itself
+            }
+        }
+    });
+
+    it('every groupNotes.group is a real panel group (a plugin category) (M3)', () => {
+        const categories = new Set(registry.plugins.map((p) => p.category));
+        for (const p of registry.plugins) {
+            for (const gn of p.groupNotes ?? []) {
+                expect(categories.has(gn.group as typeof p.category)).toBe(true);
+                // At least one of whenActive/always is present (an empty note is useless).
+                expect(Boolean(gn.whenActive || gn.always)).toBe(true);
+            }
+        }
+    });
+
+    it('every optionMasters key AND value resolves to a real OPTION_SPECS mcmc key (M4)', () => {
+        const mcmcKeys = new Set(OPTION_SPECS.filter((s) => s.command === 'mcmc').map((s) => s.key));
+        for (const p of registry.plugins) {
+            for (const [weightKey, masterKey] of Object.entries(p.optionMasters ?? {})) {
+                expect(mcmcKeys.has(weightKey)).toBe(true);
+                expect(mcmcKeys.has(masterKey)).toBe(true);
+            }
+        }
+    });
+
+    it('every requiresGroup names a real exclusive group (M5)', () => {
+        const groups = new Set<string>();
+        for (const p of registry.plugins) for (const g of exclusiveGroupsOf(p)) groups.add(g);
+        for (const p of registry.plugins) {
+            if (p.requiresGroup !== undefined) expect(groups.has(p.requiresGroup)).toBe(true);
+        }
+    });
+
+    it('intrinsicSampling, when present, is a boolean (M7)', () => {
+        for (const p of registry.plugins) {
+            if (p.intrinsicSampling !== undefined) expect(typeof p.intrinsicSampling).toBe('boolean');
+        }
+    });
+
+    it('every requiredOptionKeys entry resolves to a real OPTION_SPECS mcmc key (M8)', () => {
+        const mcmcKeys = new Set(OPTION_SPECS.filter((s) => s.command === 'mcmc').map((s) => s.key));
+        for (const p of registry.plugins) {
+            for (const k of p.requiredOptionKeys ?? []) {
+                expect(mcmcKeys.has(k)).toBe(true);
+            }
+        }
     });
 });

@@ -11,12 +11,14 @@
  * matrix when swapping in dataset frequencies.
  */
 import { describe, it, expect } from '@jest/globals';
+import * as fs from 'fs';
+import * as path from 'path';
 import {
     buildBuiltInMatrix, applyEmpiricalFrequencies,
     BuiltInProteinMatrix,
 } from '../io/protein-matrices';
 
-const ALL: BuiltInProteinMatrix[] = ['dayhoff', 'jtt', 'wag', 'mtrev', 'hivb'];
+const ALL: BuiltInProteinMatrix[] = ['dayhoff', 'jtt', 'wag', 'lg', 'mtrev', 'hivb'];
 
 function checkValidQMatrix(json: any, atol = 1e-6) {
     const alpha = json.alphabet;
@@ -83,5 +85,56 @@ describe('built-in protein matrices', () => {
     it('WAG fixture has the expected π_a (matching PAML dat/wag.dat)', async () => {
         const json = buildBuiltInMatrix('wag');
         expect(json.rootprob['a']).toBeCloseTo(0.0866279, 6);
+    });
+
+    describe('LG (Le & Gascuel 2008)', () => {
+        it('is a 20×20 matrix with π summing to 1 and the published π_a', () => {
+            const json = buildBuiltInMatrix('lg');
+            expect(json.alphabet).toBe('arndcqeghilkmfpstwyv');
+            expect(json.alphabet.length).toBe(20);
+            let piSum = 0;
+            for (const c of json.alphabet) piSum += json.rootprob[c];
+            expect(piSum).toBeCloseTo(1, 5);
+            expect(json.rootprob['a']).toBeCloseTo(0.079066, 6);   // published LG08 π(Ala)
+        });
+
+        it('Q is reversible (π_i Q_ij = π_j Q_ji) and mean-rate normalised', () => {
+            const json = buildBuiltInMatrix('lg');
+            const alpha = json.alphabet.split('');
+            const pi = alpha.map((c) => json.rootprob[c]);
+            let maxRev = 0;
+            let meanRate = 0;
+            for (let i = 0; i < 20; i++) {
+                let rowOff = 0;
+                for (let j = 0; j < 20; j++) {
+                    if (i === j) continue;
+                    const qij = json.subrate[alpha[i]][alpha[j]];
+                    const qji = json.subrate[alpha[j]][alpha[i]];
+                    expect(qij).toBeGreaterThanOrEqual(0);
+                    maxRev = Math.max(maxRev, Math.abs(pi[i] * qij - pi[j] * qji));
+                    rowOff += qij;
+                }
+                meanRate += pi[i] * rowOff;
+            }
+            expect(maxRev).toBeLessThan(1e-12);
+            expect(meanRate).toBeCloseTo(1.0, 5);
+        });
+
+        it('reproduces the authenticated lg.json fixture (proves the values are genuine LG08)', () => {
+            const built = buildBuiltInMatrix('lg');
+            const lgJson = JSON.parse(
+                fs.readFileSync(path.join(__dirname, '__data__', 'lg.json'), 'utf8'),
+            );
+            const alpha = built.alphabet.split('');
+            for (let i = 0; i < 20; i++) {
+                expect(built.rootprob[alpha[i]]).toBeCloseTo(lgJson.rootprob[alpha[i]], 6);
+                for (let j = 0; j < 20; j++) {
+                    if (i === j) continue;
+                    expect(built.subrate[alpha[i]][alpha[j]]).toBeCloseTo(
+                        lgJson.subrate[alpha[i]][alpha[j]], 5,
+                    );
+                }
+            }
+        });
     });
 });

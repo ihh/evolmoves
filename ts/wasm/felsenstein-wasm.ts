@@ -15,17 +15,14 @@
  *
  * f64 throughout.  No precision loss vs. the TS reference.
  */
-import * as math from 'mathjs';
-
 import { getWasmModuleSync } from './wasm-loader';
-import { History, BuildMSA } from '../history';
+import { History } from '../history';
 import {
     PrecomputedFelsensteinParams,
-    precomputeFelsensteinParams,
     ColumnLogProb,
     buildObservationMap,
 } from '../felsenstein';
-import { Tree, BranchLengthMap, Node, makeBranchKey, SubtreeRoot } from '../tree';
+import { Node, makeBranchKey, SubtreeRoot } from '../tree';
 import { ColumnNodes } from '../msa';
 import { recordTier } from '../tier-usage';
 import { RateMatrix } from '../submat';

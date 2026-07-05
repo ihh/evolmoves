@@ -17,9 +17,8 @@
  * Bracketed comments without a leading `&` are ignored (per the FigTree spec).
  */
 
-import { Real } from '../mathutil';
 import {
-    Tree, Node, BranchLengthMap, BranchKey, makeBranchKey, parseNewick, parseBranch,
+    Tree, Node, BranchLengthMap, BranchKey, parseNewick, parseBranch,
 } from '../tree';
 
 export type Metadata = Map<string, string>;

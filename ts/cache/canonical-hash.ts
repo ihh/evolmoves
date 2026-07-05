@@ -32,7 +32,7 @@
  * branch-length comparisons here are bit-exact (option (b)).
  */
 import { Real, Integer } from '../mathutil';
-import { BranchLength, BranchLengthMap, BranchKey, Node, Tree, parseBranch, postorderTraversal } from '../tree';
+import { BranchLength, BranchLengthMap, Node, Tree, parseBranch, postorderTraversal } from '../tree';
 import { SymIndex } from '../sequence';
 import { NodeSymMap, NodeSeqMap } from '../sequence';
 import { RateMatrix } from '../submat';

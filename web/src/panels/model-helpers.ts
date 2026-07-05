@@ -1,0 +1,239 @@
+/**
+ * model-helpers — the pure (React-free) selection/model logic shared across the EvolBrew panels.
+ *
+ * Everything here is a pure function or a const map derived from `registry.json` + the MCMC option
+ * specs.  It carries NO React state: the single source of truth (the `selected` set + `optValues`)
+ * lives in `useModelSelection`; the panels import these helpers to LABEL and GROUP that state.
+ */
+import { MCMC_OPTION_SPECS } from '../../../ts/evolbrew/manifest-builder';
+import { exclusiveGroupsOf } from '../../../ts/plugin-registry';
+import { proposalModelRegistry } from '../../../ts/proposal-models';
+import type { OptionSpec } from '../../../ts/options-spec';
+import type { PluginDescriptor } from '../registry';
+
+export const SPEC_BY_KEY = new Map<string, OptionSpec>(MCMC_OPTION_SPECS.map((s) => [s.key, s]));
+
+export type OptValues = Record<string, string | boolean | undefined>;
+
+/** A mutator for a single option value (the `optValues` codec the panels write through). */
+export type SetOpt = (key: string, value: string | boolean | undefined) => void;
+
+/** A model quantity the chain can SAMPLE (one MCMC move), derived from a plugin's `--weight-*` option.
+ *  Sampling it ⇔ its move weight > 0.  These are the ACTUAL sampled coordinates (e.g. TKF92 samples
+ *  κ=λ/μ + overall rate + r, not λ and μ independently), so they are the honest toggle set. */
+export interface SampledQuantity { key: string; label: string; spec: OptionSpec; defaultOn: boolean; }
+
+/** A concise label for a sampled quantity, parsed from its (consistently-phrased) weight-flag help,
+ *  e.g. "Selection weight of the indel ratio (κ=λ/μ) resampling move" → "indel ratio (κ=λ/μ)". */
+export function quantityLabel(spec: OptionSpec): string {
+    let s = spec.help
+        .replace(/^With\s+(?:--[\w-]+\s*)+:\s*/i, '')                              // "With --bdsir --bdsir-sample-n:"
+        .replace(/^(the\s+)?(selection\s+weight|move\s+weight|weight)\s+(?:of|for)\s+(the\s+|each\s+)?/i, '')
+        .replace(/^(Holmes-Rubin|conjugate|uniformization-Dirichlet|pooled-Gamma|block|per-column)\s+/i, '') // leading move-type qualifier
+        .replace(/\s+(resampling\s+moves?|RW\s+moves?|block\s+moves?|[\w-]*[Ss]lides?|[\w-]*[Gg]ibbs|moves?|draws?|sweeps?|operators?|hyperparameter\s+moves?)\b.*$/i, '')
+        // drop a trailing IMPLEMENTATION parenthetical (Dirichlet/Gamma/Gibbs…) but keep a QUANTITY one (κ=λ/μ, dN/dS)
+        .replace(/\s*\([^)]*(?:Dirichlet|Gamma|occupancy|uniformization|pooled|sub-simplex|class-mass|Metropolis|Gibbs|slice|conjugate)[^)]*\)\s*$/i, '')
+        .replace(/\.?\s*Default\b.*$/i, '')
+        .replace(/\s*\(with[^)]*\)\s*$/i, '')
+        .trim();
+    if (!s) s = spec.cliFlag.replace(/^--weight-/, '').replace(/[-<>]+/g, ' ').trim();
+    const c0 = s.charAt(0);
+    return c0 >= 'a' && c0 <= 'z' ? c0.toUpperCase() + s.slice(1) : s;   // don't upper-case a Greek/symbol initial
+}
+
+/** The sampled quantities a plugin owns — its `--weight-*` option keys (a weight > 0 ⇒ that quantity
+ *  is inferred).  Chain-level move weights (align/topology) are NOT plugin option keys, so excluded. */
+export function sampledQuantities(d: PluginDescriptor): SampledQuantity[] {
+    const proposalKeys = new Set(d.proposalMoveKeys ?? []);   // these live in the Sampler pane, not here
+    const specs = (d.optionKeys ?? [])
+        .filter((k) => /^weight[A-Z]/.test(k) && !proposalKeys.has(k))
+        .map((k) => SPEC_BY_KEY.get(k))
+        .filter((s): s is OptionSpec => !!s);
+    // With exactly one sampled quantity AND one declared parameter, the mapping is unambiguous — use
+    // the parameter's curated displayName (e.g. "Γ shape α") over the help-parsed label.
+    const single = specs.length === 1 && d.parameters?.length === 1 ? d.parameters[0].displayName : null;
+    return specs.map((spec) => ({
+        key: spec.key,
+        label: single ?? quantityLabel(spec),
+        spec,
+        defaultOn: parseFloat(spec.default ?? '0') > 0,
+    }));
+}
+
+/** The move-weight string for a quantity when toggled ON — its own positive default, else 1. */
+export function onWeight(q: SampledQuantity): string {
+    return parseFloat(q.spec.default ?? '0') > 0 ? (q.spec.default as string) : '1';
+}
+
+/** A plugin's PROPOSAL / mixing-move toggles (its `proposalMoveKeys`) — a weight > 0 enables the move.
+ *  Rendered in "Sampler — proposals" (they tune HOW the chain explores), not in "Parameters". */
+export function proposalControls(d: PluginDescriptor): SampleControl[] {
+    return (d.proposalMoveKeys ?? [])
+        .map((k) => SPEC_BY_KEY.get(k))
+        .filter((s): s is OptionSpec => !!s)
+        .map((spec) => ({
+            key: spec.key, label: quantityLabel(spec), title: spec.help,
+            on: parseFloat(spec.default ?? '0') > 0 ? (spec.default as string) : '1', off: '0',
+        }));
+}
+
+/** A single "sample this" checkbox for a model: either the MASTER toggle of a fixed/sampled model
+ *  (flips --mixfrag ↔ --sample-mixfrag) or a per-quantity move-weight toggle.  `on`/`off` are the
+ *  option values written when checked / unchecked.  (M4) `master` — when set, a SEPARATE boolean opts
+ *  key that must ALSO be on for the weight to take effect (e.g. Goldman-Yang κ: the weight alone does
+ *  nothing until `sampleGyKappa` is set); the control writes both and reflects the master. */
+export interface SampleControl { key: string; label: string; title?: string; on: string | boolean; off: string | boolean | undefined; master?: string; }
+
+export function sampleControls(d: PluginDescriptor): SampleControl[] {
+    const controls: SampleControl[] = [];
+    if (d.sampledFlagKey) {
+        controls.push({
+            key: d.sampledFlagKey,
+            label: `Sample ${d.sampledParamsLabel ?? 'its parameters'}`,
+            title: `Co-sample ${d.displayName}'s parameters (otherwise held fixed).`,
+            on: true, off: undefined,
+        });
+    }
+    for (const q of sampledQuantities(d)) {
+        controls.push({ key: q.key, label: q.label, title: q.spec.help, on: onWeight(q), off: '0', master: d.optionMasters?.[q.key] });
+    }
+    return controls;
+}
+
+/** (M4) Apply a sample-control toggle: write the weight/flag value, AND — for a master-gated quantity
+ *  — the master boolean (`true` on / `undefined` off), so a κ toggle actually enables κ sampling. */
+export function applySampleControlToggle(c: SampleControl, checked: boolean, setOpt: SetOpt): void {
+    setOpt(c.key, checked ? c.on : c.off);
+    if (c.master) setOpt(c.master, checked ? true : undefined);
+}
+
+/** (M4) Whether a sample-control reads as ON.  A master-gated control reflects its MASTER boolean —
+ *  its weight may default > 0 yet do nothing until the master is set — so the checkbox tracks the master. */
+export function isControlChecked(c: SampleControl, isSampled: (key: string) => boolean): boolean {
+    return isSampled(c.master ?? c.key);
+}
+
+/** The option controls to render for a selected plugin: its VALUE flagKey first (e.g.
+ *  `--branch-site-omega <taxa>` carries the plugin's required input, so it MUST be offered — without
+ *  it the manifest can't be built), then its bound `optionKeys` (deduped). */
+export function pluginOptionSpecs(d: PluginDescriptor): OptionSpec[] {
+    const keys: string[] = [];
+    const flagSpec = SPEC_BY_KEY.get(d.flagKey);
+    if (flagSpec && flagSpec.kind !== 'boolean') keys.push(d.flagKey);
+    // `--weight-*` keys are the SAMPLING toggles — they live in the Parameters panel, not here (the
+    // config sub-options are the structural settings: priors, grid sizes, data files).
+    for (const k of d.optionKeys ?? []) if (!/^weight[A-Z]/.test(k) && !keys.includes(k)) keys.push(k);
+    return keys.map((k) => SPEC_BY_KEY.get(k)).filter((s): s is OptionSpec => !!s);
+}
+
+/** The substitution-factor plugins that a base model PROMOTES to (not shown in the factor radio; reached
+ *  via the "Sample the substitution model's parameters" control in the Parameters pane).  DERIVED from
+ *  the proposal-model registry's `promote.targetPlugin` values — one source of truth, not a hard-coded list. */
+export const PROMOTE_TARGETS: string[] = [
+    ...new Set(proposalModelRegistry.flatMap((m) => (m.promote ? [m.promote.targetPlugin] : []))),
+];
+
+/** (M5) A pure invariant pass: drop any selected plugin whose `requiresGroup` has no OTHER active member
+ *  in that exclusive group (e.g. a molecular clock requires an active dated tree prior).  Run after every
+ *  selection change so removing a MASCO/BDMM tree prior from OUTSIDE Trees also clears the now-orphaned
+ *  clock.  Iterates to a fixpoint (a drop can cascade). */
+export function enforceRequirements(selected: Set<string>, descByName: Map<string, PluginDescriptor>): Set<string> {
+    const groupsOf = (n: string) => { const d = descByName.get(n); return d ? exclusiveGroupsOf(d) : []; };
+    let next = selected;
+    for (;;) {
+        const orphan = [...next].find((n) => {
+            const req = descByName.get(n)?.requiresGroup;
+            return req !== undefined && ![...next].some((o) => o !== n && groupsOf(o).includes(req));
+        });
+        if (orphan === undefined) return next;
+        next = new Set(next);
+        next.delete(orphan);
+    }
+}
+
+/** (M8) The option keys that MUST carry a value when this plugin is active: its declared
+ *  `requiredOptionKeys` PLUS its selecting flagKey when that flag takes a REQUIRED argument
+ *  (`--branch-omega <taxa>`, not an optional `[file]` or a plain boolean).  The UI error-styles these
+ *  inputs when empty; the builder validates them. */
+export function requiredOptionKeysOf(d: PluginDescriptor): Set<string> {
+    const req = new Set<string>(d.requiredOptionKeys ?? []);
+    const flagSpec = SPEC_BY_KEY.get(d.flagKey);
+    if (flagSpec && flagSpec.kind !== 'boolean' && !flagSpec.cliFlag.includes('[')) req.add(d.flagKey);
+    return req;
+}
+
+/** The compositional categories, in the order they appear as panels.
+ *  NOTE: the 'clock' and 'tree-prior' compositional categories are NOT listed here — they fold
+ *  into the bespoke Trees panel (molecular clock + exponential branch-length prior), which owns
+ *  the ucln-clock / strict-clock / exponential-branch-length plugins directly.  The 'indel'
+ *  category is likewise absent: the base-TKF92 indel is co-sampled via the "TKF92 (base indel)"
+ *  group in "Parameters — what to sample" (mirroring the substitution "(base)" group), NOT a
+ *  separate compositional panel.  Its sole member — the 'indel-rates' descriptor (--sample-indel)
+ *  — still drives the SAME sampleIndel/weightIndel* options via the CLI/manifest path. */
+export const COMPOSITIONAL_ORDER: { category: string; title: string }[] = [
+    { category: 'site-rate', title: 'Site-rate variation' },
+    { category: 'phylogeography', title: 'Phylogeography' },
+    { category: 'constraint', title: 'Constraints & calibrations' },
+];
+
+/** The substitution-factor plugins, grouped under alphabet sub-headers in the "Substitution model"
+ *  radio (mirrors `TREE_PRIOR_SUBGROUPS`).  A hardcoded UI grouping (NOT a descriptor field): each
+ *  bucket lists `groups.substFactors` names; any factor not listed falls into a trailing "Other"
+ *  bucket (future-proofing).  Members render in the descriptor's priority order, not this list's. */
+export const SUBST_FACTOR_SUBGROUPS: { title: string; names: string[] }[] = [
+    // 61-codon models (dN/dS selection) — require a codon model (e.g. -m ecm-rest.json).
+    { title: 'Codon models', names: ['codon-site-omega', 'branch-omega', 'branch-site-omega'] },
+    // Nucleotide / protein / general-alphabet models.
+    { title: 'Any alphabet (nucleotide / protein / general)', names: ['cat', 'c-mixture', 'mixdom', 'raser', 'raser-persite', 'tkfdp', 'dynfield'] },
+];
+
+/** Human-readable label overrides for value-flag plugin inputs whose raw CLI flag is opaque (keyed
+ *  by OptionSpec key).  Passed to `OptionField`; absent keys fall through to its derived flag-label. */
+export const OPTION_LABELS: Record<string, string> = {
+    branchOmega: 'Foreground taxa (comma-separated)',
+    branchSiteOmega: 'Foreground taxa (comma-separated)',
+    traitCtmc: 'Trait states (comma-separated, e.g. us,uk,china)',
+    mascoDemeData: 'Per-leaf types (TSV: leaf<TAB>deme/host/variant)',
+    bdmmDemeData: 'Per-leaf types (TSV: leaf<TAB>deme/host/variant)',
+    blPriorRate: 'Prior rate (Exp)',
+    // MixFrag's `[file]` is OPTIONAL (no argument ⇒ the bundled trained mixture).
+    mixfrag: 'Custom fragment-mixture JSON (optional)',
+    sampleMixfrag: 'Custom fragment-mixture JSON (optional)',
+};
+
+/** A human label for a plugin option input: an explicit OPTION_LABELS override, else DERIVED from the
+ *  cliFlag — drop the `<arg>`/`[arg]` placeholder, the plugin's own flag prefix (`--masco` from
+ *  `--masco-ne`), and leading dashes, then title-case — so inputs read "Ne", "Mig prior", "Clock mean"
+ *  instead of the raw `--masco-ne` flag.  `flagPrefix` is the owning plugin's cliFlag (its callers know it). */
+export function humanizeOptionLabel(spec: OptionSpec, flagPrefix?: string): string {
+    if (OPTION_LABELS[spec.key]) return OPTION_LABELS[spec.key];
+    let f = spec.cliFlag.replace(/,?\s*<.*?>|,?\s*\[.*?\]/g, '').trim();
+    // (M15) a combined short+long flag ("-n, --iterations") — drop the leading "-x, " short-flag token so
+    // the long flag drives the label (generic: any single short alias immediately before a `--long` flag).
+    f = f.replace(/^-[^-\s,]+,\s*(?=--)/, '');
+    if (flagPrefix && f.startsWith(flagPrefix + '-')) f = f.slice(flagPrefix.length + 1);
+    f = f.replace(/^-+/, '');
+    if (!f) return spec.cliFlag;
+    return f.split('-').map((w, i) => (i === 0 ? w.charAt(0).toUpperCase() + w.slice(1) : w)).join(' ');
+}
+
+/** The three sampled coordinates of the base TKF92 indel model (driven as raw `--weight-indel-*`
+ *  options, NOT via the 'indel-rates' plugin selection).  Titles come from each spec's `help`. */
+export const INDEL_BASE_TOGGLES: { key: string; label: string }[] = [
+    { key: 'weightIndelKappa', label: 'indel ratio κ = λ/μ' },
+    { key: 'weightIndelRate', label: 'overall indel rate' },
+    { key: 'weightIndelR', label: 'fragment length r' },
+];
+
+/** The dated tree priors, grouped under sub-headers in the bespoke Trees panel.  A hardcoded UI
+ *  grouping (NOT a descriptor field): each bucket lists `groups.treePriors` names; any registry
+ *  tree prior not listed here falls into a trailing "Other" bucket (future-proofing).  Members are
+ *  rendered in the descriptor's priority order, not this list's order. */
+export const TREE_PRIOR_SUBGROUPS: { title: string; names: string[] }[] = [
+    // Grouped by principle: neutral coalescent demography vs speciation/diversification vs epidemic
+    // phylodynamics vs structured (multi-deme / multi-type) phylogeography.
+    { title: 'Coalescent (population genetics)', names: ['constant-coalescent', 'growth-coalescent-exp-tree-prior', 'growth-coalescent-logistic-tree-prior'] },
+    { title: 'Speciation / diversification', names: ['yule-tree-prior', 'birth-death-tree-prior'] },
+    { title: 'Phylodynamics', names: ['fbd-tree-prior', 'bdsky-tree-prior', 'bdsir-tree-prior', 'phydyn-tree-prior'] },
+    { title: 'Structured (phylogeography)', names: ['masco-tree-prior', 'bdmm-tree-prior'] },
+];

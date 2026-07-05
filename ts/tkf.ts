@@ -2,7 +2,7 @@
 import { Integer, Real, Util, logSumExp, log1mexp, logAddExp, RandomNumberGenerator } from "./mathutil";
 import { RateMatrix, DenseRateMatrix, BlockyRateMatrix, TabulatedRateMatrix } from "./submat";
 import { yangGammaRates } from "./substmodels/gamma";
-import { PairHMM, PairHMMStateType, StateIndex, StateTransitionMatrix, EmissionFunction, StateTypeFunction } from './hmm';
+import { PairHMM, PairHMMStateType, StateIndex, EmissionFunction, StateTypeFunction } from './hmm';
 import { SmidePairHMM, SmideStateIndex } from "./smide";
 import { Alphabet, SymIndex, SeqPos } from "./sequence";
 

@@ -207,7 +207,17 @@ function distanceFixture(
     lambda: number, mu: number, r: number,
     Qsub: number[][], pi: number[],
 ) {
-    const res = distancesFromMSA({ sequences, colAssignments, nCols, lambda, mu, r, Qsub, pi, tauInit: 1.0, nNewtonIters: 5 });
+    // The Rust `distances_from_msa` kernel these fixtures validate implements
+    // the JOINT (indel+substitution) Newton distance with no sparse-overlap
+    // fallback, so pin exactly that: `useIndels: true` restores the historical
+    // joint τ (the fixture output is unchanged) and `minAlignedSites: 0`
+    // disables the TS-only fallback so the fixture stays a pure Rust-kernel
+    // mirror.  (The production default is now substitution-only — see
+    // `distancesFromMSA` — but that path has no Rust counterpart to test here.)
+    const res = distancesFromMSA({
+        sequences, colAssignments, nCols, lambda, mu, r, Qsub, pi,
+        tauInit: 1.0, nNewtonIters: 5, useIndels: true, minAlignedSites: 0,
+    });
     write(`fsa_distance__${caseName}.json`, {
         kernel: 'fsa_distance',
         case: caseName,

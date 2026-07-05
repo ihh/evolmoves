@@ -36,7 +36,7 @@
  *     returns null for cross-presence, so the host falls back to this TS kernel.
  */
 import { Real, logSumExp } from './mathutil';
-import { Node, Tree, SubtreeRoot, makeBranchKey } from './tree';
+import { Node, SubtreeRoot, makeBranchKey } from './tree';
 import { History } from './history';
 import { MSAColumn, ColumnNodes, ColumnResidues } from './msa';
 import { DenseRateMatrix } from './submat';

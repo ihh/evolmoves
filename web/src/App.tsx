@@ -5,97 +5,35 @@
  * the user's model choices, and emits a `manifest.json` that runs unchanged via `evolmoves launch`
  * (the §4 UI→kernel contract).  All the model logic lives in the kernel's browser-safe
  * `manifest-builder` (imported directly — same language, no interop shim).
+ *
+ * App is a thin composition: the model state lives in `useModelSelection` (the single source of
+ * truth); each panel under `panels/` receives the slices it needs and reports changes back through
+ * that hook.  The pure labelling/grouping helpers live in `panels/model-helpers`.
  */
-import { useEffect, useMemo, useState, type ReactNode, type CSSProperties } from 'react';
-import { loadRegistry, RegistryFile, PluginDescriptor } from './registry';
+import { useCallback, useEffect, useMemo, useState, type CSSProperties } from 'react';
+import { loadRegistry, RegistryFile } from './registry';
 import { loadLogo, pickRandom, POT_FILE, LogoManifest, PhylopicEntry } from './logo';
-import { OptionField } from './components/OptionField';
 import {
     buildRunManifest,
-    MCMC_OPTION_SPECS,
     BuilderConfig,
 } from '../../ts/evolbrew/manifest-builder';
-import type { OptionSpec } from '../../ts/options-spec';
-
-const SPEC_BY_KEY = new Map<string, OptionSpec>(MCMC_OPTION_SPECS.map((s) => [s.key, s]));
-
-type OptValues = Record<string, string | boolean | undefined>;
-
-/** A model quantity the chain can SAMPLE (one MCMC move), derived from a plugin's `--weight-*` option.
- *  Sampling it ⇔ its move weight > 0.  These are the ACTUAL sampled coordinates (e.g. TKF92 samples
- *  κ=λ/μ + overall rate + r, not λ and μ independently), so they are the honest toggle set. */
-interface SampledQuantity { key: string; label: string; spec: OptionSpec; defaultOn: boolean; }
-
-/** A concise label for a sampled quantity, parsed from its (consistently-phrased) weight-flag help,
- *  e.g. "Selection weight of the indel ratio (κ=λ/μ) resampling move" → "indel ratio (κ=λ/μ)". */
-function quantityLabel(spec: OptionSpec): string {
-    let s = spec.help
-        .replace(/^With\s+(?:--[\w-]+\s*)+:\s*/i, '')                              // "With --bdsir --bdsir-sample-n:"
-        .replace(/^(the\s+)?(selection\s+weight|move\s+weight|weight)\s+(?:of|for)\s+(the\s+|each\s+)?/i, '')
-        .replace(/^(Holmes-Rubin|conjugate|uniformization-Dirichlet|pooled-Gamma|block|per-column)\s+/i, '') // leading move-type qualifier
-        .replace(/\s+(resampling\s+moves?|RW\s+moves?|block\s+moves?|[\w-]*[Ss]lides?|[\w-]*[Gg]ibbs|moves?|draws?|sweeps?|operators?|hyperparameter\s+moves?)\b.*$/i, '')
-        // drop a trailing IMPLEMENTATION parenthetical (Dirichlet/Gamma/Gibbs…) but keep a QUANTITY one (κ=λ/μ, dN/dS)
-        .replace(/\s*\([^)]*(?:Dirichlet|Gamma|occupancy|uniformization|pooled|sub-simplex|class-mass|Metropolis|Gibbs|slice|conjugate)[^)]*\)\s*$/i, '')
-        .replace(/\.?\s*Default\b.*$/i, '')
-        .replace(/\s*\(with[^)]*\)\s*$/i, '')
-        .trim();
-    if (!s) s = spec.cliFlag.replace(/^--weight-/, '').replace(/[-<>]+/g, ' ').trim();
-    const c0 = s.charAt(0);
-    return c0 >= 'a' && c0 <= 'z' ? c0.toUpperCase() + s.slice(1) : s;   // don't upper-case a Greek/symbol initial
-}
-
-/** The sampled quantities a plugin owns — its `--weight-*` option keys (a weight > 0 ⇒ that quantity
- *  is inferred).  Chain-level move weights (align/topology) are NOT plugin option keys, so excluded. */
-function sampledQuantities(d: PluginDescriptor): SampledQuantity[] {
-    const specs = (d.optionKeys ?? [])
-        .filter((k) => /^weight[A-Z]/.test(k))
-        .map((k) => SPEC_BY_KEY.get(k))
-        .filter((s): s is OptionSpec => !!s);
-    // With exactly one sampled quantity AND one declared parameter, the mapping is unambiguous — use
-    // the parameter's curated displayName (e.g. "Γ shape α") over the help-parsed label.
-    const single = specs.length === 1 && d.parameters?.length === 1 ? d.parameters[0].displayName : null;
-    return specs.map((spec) => ({
-        key: spec.key,
-        label: single ?? quantityLabel(spec),
-        spec,
-        defaultOn: parseFloat(spec.default ?? '0') > 0,
-    }));
-}
-
-/** The move-weight string for a quantity when toggled ON — its own positive default, else 1. */
-function onWeight(q: SampledQuantity): string {
-    return parseFloat(q.spec.default ?? '0') > 0 ? (q.spec.default as string) : '1';
-}
-
-/** A single "sample this" checkbox for a model: either the MASTER toggle of a fixed/sampled model
- *  (flips --mixfrag ↔ --sample-mixfrag) or a per-quantity move-weight toggle.  `on`/`off` are the
- *  option values written when checked / unchecked. */
-interface SampleControl { key: string; label: string; title?: string; on: string | boolean; off: string | boolean | undefined; }
-function sampleControls(d: PluginDescriptor): SampleControl[] {
-    const controls: SampleControl[] = [];
-    if (d.sampledFlagKey) {
-        controls.push({
-            key: d.sampledFlagKey,
-            label: `Sample ${d.sampledParamsLabel ?? 'its parameters'}`,
-            title: `Co-sample ${d.displayName}'s parameters (otherwise held fixed).`,
-            on: true, off: undefined,
-        });
-    }
-    for (const q of sampledQuantities(d)) {
-        controls.push({ key: q.key, label: q.label, title: q.spec.help, on: onWeight(q), off: '0' });
-    }
-    return controls;
-}
-
-/** The compositional categories, in the order they appear as panels. */
-const COMPOSITIONAL_ORDER: { category: string; title: string }[] = [
-    { category: 'site-rate', title: 'Site-rate variation' },
-    { category: 'clock', title: 'Molecular clock' },
-    { category: 'phylogeography', title: 'Phylogeography' },
-    { category: 'indel', title: 'Indel rates' },
-    { category: 'constraint', title: 'Constraints & calibrations' },
-    { category: 'tree-prior', title: 'Branch-length prior' },
-];
+import { alphabetKind, autoPickProposalModel, proposalModelRegistry, type AlphabetKind } from '../../ts/proposal-models';
+import { parseAlphabet } from '../../ts/sequence';
+import { useModelSelection } from './useModelSelection';
+import { useInputSources } from './useInputSources';
+import { PROMOTE_TARGETS } from './panels/model-helpers';
+import { InputsPanel } from './panels/InputsPanel';
+import { TreesPanel } from './panels/TreesPanel';
+import { SubstitutionPanel } from './panels/SubstitutionPanel';
+import { IndelPanel } from './panels/IndelPanel';
+import { CompositionalPanels } from './panels/CompositionalPanels';
+import { SamplerPanel } from './panels/SamplerPanel';
+import { MCMCPanel } from './panels/MCMCPanel';
+import { SelectedModelPanel } from './panels/SelectedModelPanel';
+import { ParametersPanel } from './panels/ParametersPanel';
+import { ManifestPanel } from './panels/ManifestPanel';
+import { DashboardPanel } from './panels/DashboardPanel';
+import { useSampler } from './useSampler';
 
 export function App() {
     const [registry, setRegistry] = useState<RegistryFile | null>(null);
@@ -103,20 +41,60 @@ export function App() {
     const [logo, setLogo] = useState<LogoManifest | null>(null);
     // Three random critters picked ONCE per page load (not on every render).
     const [critters, setCritters] = useState<PhylopicEntry[]>([]);
-    // A random ±10° spin per critter, applied over the load "fall".
+    // Per-critter load spin (deg), fed to the generated animations as --spin: left anticlockwise 10–15°,
+    // right clockwise 10–15°, centre a random ±10° (set in the load effect below).
     const [critterSpins, setCritterSpins] = useState<number[]>([]);
 
-    // Model selections.
-    const [treePrior, setTreePrior] = useState('');       // plugin name, '' = Mode-1 (no tree prior)
-    const [substFactor, setSubstFactor] = useState('');   // '' = base model (-m)
-    const [indelFactor, setIndelFactor] = useState('');
-    const [compositional, setCompositional] = useState<Record<string, boolean>>({});
-    const [optValues, setOptValues] = useState<OptValues>({});
+    // The ONE source of truth for the model being built (selected plugins + option values).
+    const sel = useModelSelection(registry);
 
-    // File paths (as they appear on the machine that will run `evolmoves launch`).
-    const [inputPath, setInputPath] = useState('');
-    const [modelPath, setModelPath] = useState('');
-    const [outputPath, setOutputPath] = useState('');
+    // Alphabet + built-in model, used when no model file is given (emits --alphabet / --subst-model).
+    // (The picker itself now lives at the top of the Substitution panel — the alphabet decides which
+    // substitution models are offered, so it belongs there.)
+    const [alphabet, setAlphabet] = useState('auto');      // 'auto' (detect from data) | preset | 'custom'
+    const [customAlphabet, setCustomAlphabet] = useState('');
+    const [substModel, setSubstModel] = useState('');      // '' = auto-pick by alphabet
+    const alphabetSpec = alphabet === 'custom' ? customAlphabet.trim() : alphabet;
+
+    // Tip-dates path lives in the model-selection option store (the manifest builder reads it as an
+    // option), so it is threaded into the input-sources hook rather than owned there; the dates CONTENT
+    // (for upload / paste → download + path auto-fill) is owned by the hook.
+    const datesPath = String(sel.optValues['dates'] ?? '');
+    const setDatesPath = useCallback((v: string) => sel.setOpt('dates', v), [sel]);
+
+    // ALL input/output state — paths (input alignment / model JSON / output), the browser-side alignment
+    // parse (pasted/uploaded → History + prepared .stk), and the prepared model/dates file content.
+    const sources = useInputSources({ alphabetSpec, datesPath, setDatesPath });
+    const { inputPath, modelPath, outputPath } = sources;
+
+    // In-browser MCMC sampler (Phase-2): owns a Web Worker that runs one single chain and streams
+    // live trace/MSA back for the DashboardPanel.  Runs only against inline data (browser has no
+    // filesystem), so it needs a prepared alignment AND no run-machine model-file path.
+    const sampler = useSampler();
+
+    const usingModelFile = modelPath.trim().length > 0;
+    // A model JSON pasted / uploaded in the browser (no run-machine path) is embedded INLINE in the
+    // manifest as `modelData`.  Like a model file, it fully specifies alphabet + matrices + indel rates,
+    // so it stands in for both an --alphabet preset and a --subst-model choice.
+    const usingModelData = !usingModelFile && sources.model.hasContent;
+    const usingModel = usingModelFile || usingModelData;
+    const autoDetect = !usingModel && alphabet === 'auto';
+    // The proposal substitution-model chooser only applies when an explicit alphabet is set (not
+    // auto-detect, not a model file/paste) — the alphabet's kind decides which models are offered.
+    const showProposalModel = !usingModel && !autoDetect;
+    // The kind of the chosen alphabet (presets ARE their kind names; a custom set is parsed), used to
+    // offer only the substitution models that serve it.
+    const alphaKind: AlphabetKind = useMemo(() => {
+        if (alphabet !== 'custom') return alphabet as AlphabetKind;
+        try { return alphabetKind(parseAlphabet(customAlphabet.trim())); } catch { return 'other'; }
+    }, [alphabet, customAlphabet]);
+    const substModelOptions = useMemo(() => proposalModelRegistry.filter((m) => m.kinds.includes(alphaKind)), [alphaKind]);
+    // Keep the substitution model valid for the alphabet: when it no longer serves the chosen alphabet
+    // (or is unset), snap it to that alphabet's default (the auto-pick), so the SELECTED option is the
+    // default — no ambiguous "Auto" entry.
+    useEffect(() => {
+        if (!substModelOptions.some((m) => m.name === substModel)) setSubstModel(autoPickProposalModel(alphaKind)?.name ?? '');
+    }, [alphaKind, substModelOptions, substModel]);
 
     useEffect(() => {
         loadRegistry().then(setRegistry).catch((e) => setError(String(e.message ?? e)));
@@ -124,44 +102,60 @@ export function App() {
             setLogo(m);
             if (m) {
                 setCritters(pickRandom(m.pool, 3));
-                setCritterSpins([0, 1, 2].map(() => Math.round(Math.random() * 20 - 10)));
+                // Per-critter load spin (degrees the petal rotates as it settles; a +spin rotates
+                // anticlockwise, −spin clockwise — see the rise-* keyframes).  Left: anticlockwise 10–15°;
+                // right: clockwise 10–15°; centre: a random ±10°.
+                setCritterSpins([
+                    10 + Math.round(Math.random() * 5),      // 0 = left  → anticlockwise
+                    Math.round(Math.random() * 20 - 10),     // 1 = centre → random
+                    -(10 + Math.round(Math.random() * 5)),   // 2 = right → clockwise
+                ]);
             }
         });
     }, []);
 
     const groups = useMemo(() => {
         if (!registry) return null;
-        const byPriority = (a: PluginDescriptor, b: PluginDescriptor) => (b.priority ?? 0) - (a.priority ?? 0);
+        const byPriority = (a: { priority?: number }, b: { priority?: number }) => (b.priority ?? 0) - (a.priority ?? 0);
         // Hide the sampled sibling of a fixed/sampled pair — it's folded into the fixed model's
         // "sample its parameters" toggle, not a separate model choice.
         const p = [...registry.plugins].filter((x) => !x.variantOf).sort(byPriority);
         return {
             treePriors: p.filter((x) => x.exclusiveGroup === 'tree-prior'),
-            substFactors: p.filter((x) => x.exclusiveGroup === 'substitution-factor'),
+            // gtr + goldman-yang are the PROMOTE targets of the base model, reached only through the
+            // "Sample the substitution model's parameters" control (not the factor radio) — one source of truth.
+            substFactors: p.filter((x) => x.exclusiveGroup === 'substitution-factor' && !PROMOTE_TARGETS.includes(x.name)),
             indelFactors: p.filter((x) => x.exclusiveGroup === 'indel-factor'),
-            compositional: p.filter((x) => x.compositional),
+            compositional: p.filter((x) => x.compositional && x.category !== 'site-rate'),
+            // +Γ / +I are compositional but belong WITH the substitution model — folded into SubstitutionPanel
+            // as a sub-section, so they're excluded here and passed to SubstitutionPanel instead.
+            siteRateFactors: p.filter((x) => x.compositional && x.category === 'site-rate'),
         };
     }, [registry]);
-
-    const activePlugins = useMemo(() => {
-        const names = [treePrior, substFactor, indelFactor].filter(Boolean);
-        for (const [name, on] of Object.entries(compositional)) if (on) names.push(name);
-        return names;
-    }, [treePrior, substFactor, indelFactor, compositional]);
-
-    const setOpt = (key: string, value: string | boolean | undefined) =>
-        setOptValues((v) => ({ ...v, [key]: value }));
 
     // Build the manifest live (or capture the config error, e.g. a value-flag plugin missing its value).
     const built = useMemo(() => {
         if (!registry) return null;
         try {
+            // Input alignment: a typed run-machine PATH wins; otherwise, if the alignment parsed in the
+            // browser, embed the prepared Stockholm INLINE (`inputData`) so the manifest is self-contained;
+            // with neither, a placeholder path keeps the preview shaped (the download stays disabled).
+            const typedInput = inputPath.trim().length > 0;
+            const inlineInput = !typedInput && sources.preparedStk != null;
+            // Tip dates: a typed dates PATH (an option) wins; otherwise embed pasted dates content inline
+            // under the `sampling.date` leaf-annotation feature (launch routes it through --leaf-annotations).
+            const inlineDates = datesPath.trim() === '' && sources.dates.hasContent;
             const cfg: BuilderConfig = {
-                activePlugins,
-                optionValues: optValues,
-                inputPath: inputPath || 'INPUT.stk',
-                modelPath: modelPath || 'MODEL.json',
+                activePlugins: sel.activePlugins,
+                optionValues: sel.optValues,
+                inputPath: typedInput ? inputPath : (inlineInput ? '' : 'INPUT.stk'),
+                inputData: inlineInput ? (sources.preparedStk ?? undefined) : undefined,
+                modelPath: usingModelFile ? modelPath : undefined,
+                modelData: usingModelData ? sources.model.content : undefined,
+                alphabet: usingModel || autoDetect ? undefined : (alphabetSpec || undefined),
+                substModel: !usingModelData && showProposalModel && substModel ? substModel : undefined,
                 outputPath: outputPath || undefined,
+                leafAnnotationData: inlineDates ? [{ feature: 'sampling.date', content: sources.dates.content }] : undefined,
                 evolmovesVersion: registry.evolmovesVersion,
                 gitSha: registry.gitSha,
                 timestamp: '',   // omitted for byte-stable previews
@@ -170,13 +164,16 @@ export function App() {
         } catch (e) {
             return { manifest: null, err: String((e as Error).message ?? e) };
         }
-    }, [registry, activePlugins, optValues, inputPath, modelPath, outputPath]);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [registry, sel.activePlugins, sel.optValues, inputPath, sources.preparedStk, modelPath, usingModelData,
+        sources.model.content, datesPath, sources.dates.content, outputPath, usingModelFile, usingModel, autoDetect,
+        showProposalModel, alphabetSpec, substModel]);
 
     if (error) return <div className="app error-page">⚠ {error}</div>;
     if (!registry || !groups) return <div className="app loading">Loading registry…</div>;
 
     const activeDescriptors = registry.plugins
-        .filter((x) => activePlugins.includes(x.name))
+        .filter((x) => sel.activePlugins.includes(x.name))
         .sort((a, b) => (b.priority ?? 0) - (a.priority ?? 0));
     // The base (default) models still apply unless a plugin claims their factor.
     const substClaimed = activeDescriptors.some((d) => (d as { ownsSubstitution?: boolean }).ownsSubstitution);
@@ -185,34 +182,26 @@ export function App() {
     // target is overridden (MixFrag / MixDom / summed-out) — then the proposal stays TKF92 and MH
     // corrects acceptance to the true target.
     const indelOverrideName = activeDescriptors.find((d) => (d as { ownsIndel?: boolean }).ownsIndel)?.displayName;
+    // The active substitution FACTOR (empty = base point model).  Any factor overrides the point model
+    // with something a single fixed Q can't represent (a DP/mixture/site-or-branch model), so it CANNOT
+    // serve as its own alignment proposal — then a separate proposal-ready model is needed, and the
+    // "Substitution model (proposals)" dropdown surfaces in the Sampler.  With no factor, the base point
+    // model (chosen in the Substitution panel) IS the proposal, so that dropdown stays hidden.
+    const activeSubstFactor = sel.selectedInGroup('substitution-factor');
+    const needsSeparateProposal = showProposalModel && activeSubstFactor !== '';
+    // (M10) A shared top-level input is required iff SOME active plugin declares it in `requiresInput`
+    // (e.g. serial/dated tree priors need 'dates') — read the field generically, no tree-prior name list.
+    const datesRequired = activeDescriptors.some((d) => (d.requiresInput ?? []).includes('dates'));
 
-    // A sampled quantity is being inferred iff its move weight (current value, else the spec default)
-    // is > 0.  A plugin whose sampled quantities are ALL off is fully FIXED — its inferred outputs
-    // (posteriors) are moot, so the Selected-model panel greys them.
-    const isSampled = (key: string): boolean => {
-        const v = optValues[key];
-        const raw = v === undefined ? (SPEC_BY_KEY.get(key)?.default ?? '0') : v;
-        return typeof raw === 'boolean' ? raw : parseFloat(String(raw)) > 0;
-    };
-    const pluginFullyFixed = (d: PluginDescriptor): boolean => {
-        const ctrls = sampleControls(d);
-        return ctrls.length > 0 && ctrls.every((c) => !isSampled(c.key));
-    };
-    // Output types whose existence depends on something being sampled (grey them when fully fixed);
-    // structural / reconstruction outputs (tree, alignment, ancestral labels) are always produced.
-    const INFERRED_OUTPUTS = new Set(['scalar-posterior', 'site-quantity', 'node-quantity', 'coupling-matrix']);
-    const descriptorsWithControls = activeDescriptors.filter((d) => sampleControls(d).length > 0);
-
-    const download = () => {
-        if (!built?.manifest) return;
-        const blob = new Blob([JSON.stringify(built.manifest, null, 2) + '\n'], { type: 'application/json' });
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = 'manifest.json';
-        a.click();
-        URL.revokeObjectURL(url);
-    };
+    // Run-in-browser is possible only with INLINE data (no run-machine paths the browser can't read):
+    // a prepared alignment, a valid built manifest, and no model FILE path (an inline model paste is OK).
+    const inputInline = inputPath.trim() === '' && sources.preparedStk != null;
+    const canRun = inputInline && built?.manifest != null && !usingModelFile;
+    const runTitle = canRun
+        ? 'Run this analysis in your browser'
+        : usingModelFile
+            ? 'A model FILE path can only be read by the CLI — paste the model JSON to run in-browser'
+            : 'Enter an alignment in the app (paste/upload) to run in-browser';
 
     return (
         <div className="app">
@@ -220,7 +209,7 @@ export function App() {
                 <div className="titles">
                 <h1>EvolBrew</h1>
                 <p className="sub">
-                    Concoct a phylogenetic analysis, then run it with <code>evolmoves launch manifest.json</code>.
+                    Mix up a phylogenetic analysis, then run it with <code>evolmoves launch manifest.json</code>.
                     <span className="meta"> registry v{registry.schemaVersion} · evolmoves {registry.evolmovesVersion}
                         {registry.gitSha ? ` · ${registry.gitSha.slice(0, 7)}` : ''} · {registry.plugins.length} plugins</span>
                 </p>
@@ -230,14 +219,19 @@ export function App() {
                     <div className="logo" aria-label="organisms falling into the potion">
                         <div className="critters">
                             {critters.map((c, i) => (
-                                <img
-                                    key={c.uuid}
-                                    className={`critter critter-${i}`}
-                                    style={{ '--spin': `${critterSpins[i] ?? 0}deg` } as CSSProperties}
-                                    src={`${import.meta.env.BASE_URL}${c.file}`}
-                                    alt={c.taxon}
-                                    title={`${c.taxon} — silhouette via PhyloPic (${c.contributor}), public domain`}
-                                />
+                                // Track div carries the horizontal drift (its own transform); the img inside
+                                // carries the vertical parabola + spin.  See logo-keyframes.generated.css.
+                                <div key={c.uuid} className={`critter-track critter-track-${i}`}>
+                                    <img
+                                        className={`critter critter-${i}`}
+                                        style={{ '--spin': `${critterSpins[i] ?? 0}deg` } as CSSProperties}
+                                        src={`${import.meta.env.BASE_URL}${c.file}`}
+                                        width={c.w}
+                                        height={c.h}
+                                        alt={c.taxon}
+                                        title={`${c.taxon} — silhouette via PhyloPic (${c.contributor}), public domain`}
+                                    />
+                                </div>
                             ))}
                         </div>
                         <img className="pot" src={`${import.meta.env.BASE_URL}${POT_FILE}`} alt="potion" />
@@ -245,175 +239,87 @@ export function App() {
                 )}
             </header>
 
-            <div className="columns">
+            {/* Primary action + live results, up top where they belong — the dashboard appears above the
+                (frozen) config the moment a run starts. */}
+            <div className="run-section">
+                {sampler.status === 'running' ? (
+                    <button className="run-cta running" onClick={sampler.stop} title="Stop the run and keep the trace collected so far">■ Stop</button>
+                ) : (
+                    <button
+                        className="run-cta"
+                        disabled={!canRun}
+                        title={runTitle}
+                        onClick={() => built?.manifest && sampler.start(built.manifest)}
+                    >
+                        ▶ Run in browser
+                    </button>
+                )}
+                {sampler.status !== 'idle' && <DashboardPanel s={sampler} />}
+            </div>
+
+            <div className={`columns${sampler.status === 'running' ? ' running-frozen' : ''}`}>
                 <div className="config">
-                    <Panel title="Files">
-                        <PathField label="Input alignment (Stockholm, with #=GF NH tree)" value={inputPath} onChange={setInputPath} placeholder="/path/to/alignment.stk" />
-                        <PathField label="Model JSON" value={modelPath} onChange={setModelPath} placeholder="/path/to/model.json" />
-                        <PathField label="Output (optional)" value={outputPath} onChange={setOutputPath} placeholder="/path/to/out.stk" />
-                    </Panel>
+                    <InputsPanel
+                        sources={sources}
+                        datesPath={datesPath} setDatesPath={setDatesPath}
+                        datesRequired={datesRequired}
+                        setAlphabet={setAlphabet}
+                    />
 
-                    <Panel title="Trees — genealogy prior">
-                        <RadioGroup
-                            name="tree-prior"
-                            options={groups.treePriors}
-                            value={treePrior}
-                            noneLabel="(none — Mode-1 uniform tree prior)"
-                            onChange={setTreePrior}
-                        />
-                        <SubOptions descriptors={groups.treePriors} activeName={treePrior} optValues={optValues} setOpt={setOpt} />
-                    </Panel>
+                    <SubstitutionPanel
+                        substFactors={groups.substFactors} siteRateFactors={groups.siteRateFactors} sel={sel}
+                        usingModelFile={usingModelFile} autoDetect={autoDetect}
+                        substModel={substModel} setSubstModel={setSubstModel} substModelOptions={substModelOptions}
+                        modelPath={modelPath} alphaKind={alphaKind}
+                        alphabet={alphabet} setAlphabet={setAlphabet}
+                        customAlphabet={customAlphabet} setCustomAlphabet={setCustomAlphabet}
+                    />
 
-                    <Panel title="Substitution model">
-                        <RadioGroup
-                            name="subst-factor"
-                            options={groups.substFactors}
-                            value={substFactor}
-                            noneLabel="Empirical model (from -m)"
-                            onChange={setSubstFactor}
-                        />
-                        <SubOptions descriptors={groups.substFactors} activeName={substFactor} optValues={optValues} setOpt={setOpt} />
-                    </Panel>
+                    <IndelPanel indelFactors={groups.indelFactors} sel={sel} />
 
-                    <Panel title="Indel model">
-                        <RadioGroup
-                            name="indel-factor"
-                            options={groups.indelFactors}
-                            value={indelFactor}
-                            noneLabel="TKF92"
-                            onChange={setIndelFactor}
-                        />
-                        <SubOptions descriptors={groups.indelFactors} activeName={indelFactor} optValues={optValues} setOpt={setOpt} />
-                    </Panel>
+                    <TreesPanel treePriors={groups.treePriors} sel={sel} />
 
-                    {COMPOSITIONAL_ORDER.map(({ category, title }) => {
-                        const items = groups.compositional.filter((x) => x.category === category);
-                        if (items.length === 0) return null;
-                        return (
-                            <Panel title={title} key={category}>
-                                {items.map((d) => (
-                                    <CheckboxPlugin
-                                        key={d.name}
-                                        descriptor={d}
-                                        checked={!!compositional[d.name]}
-                                        onToggle={(on) => setCompositional((c) => ({ ...c, [d.name]: on }))}
-                                        optValues={optValues}
-                                        setOpt={setOpt}
-                                    />
-                                ))}
-                            </Panel>
-                        );
-                    })}
-
-                    <Panel title="Sampler — proposals">
-                        <p className="small">
-                            Alignment moves propose from the <strong>base TKF92</strong> pair-HMM
-                            (λ, μ, r from your <code>-m</code> model). This tunes <em>how the chain explores</em>,
-                            not the posterior — Metropolis–Hastings is invariant to it.
-                        </p>
-                        {indelClaimed ? (
-                            <p className="small muted">
-                                Your indel target is <strong>{indelOverrideName}</strong>, so the proposal <strong>diverges</strong> from
-                                the target: proposals stay TKF92 and MH corrects acceptance to the true target.
-                            </p>
-                        ) : (
-                            <p className="small muted">
-                                Your indel target is also TKF92, so the proposal <strong>coincides with the target</strong> — one model in both roles.
-                            </p>
-                        )}
-                        <p className="small muted">
-                            This is where sampler/mixing tuning lives (move weights; learned proposal guidance — coming).
-                        </p>
-                    </Panel>
-
-                    <Panel title="MCMC">
-                        {['iterations', 'seed', 'thinning', 'burnIn', 'maxSeconds'].map((k) => {
-                            const s = SPEC_BY_KEY.get(k);
-                            return s ? <OptionField key={k} spec={s} value={optValues[k]} onChange={setOpt} /> : null;
-                        })}
-                    </Panel>
+                    <CompositionalPanels compositional={groups.compositional} sel={sel} />
                 </div>
 
                 <div className="output">
-                    <Panel title="Selected model">
-                            <ul className="active-list">
-                                {!substClaimed && (
-                                    <li className="active-item base-model">
-                                        <div className="ai-name">{registry.baseModels.substitution.label}</div>
-                                        <div className="ai-doc"><Markdown text={registry.baseModels.substitution.doc} /></div>
-                                    </li>
-                                )}
-                                {!indelClaimed && (
-                                    <li className="active-item base-model">
-                                        <div className="ai-name">{registry.baseModels.indel.label}</div>
-                                        <div className="ai-doc"><Markdown text={registry.baseModels.indel.doc} /></div>
-                                    </li>
-                                )}
-                                {activeDescriptors.map((d) => (
-                                    <li key={d.name} className="active-item">
-                                        <div className="ai-name">{d.displayName}</div>
-                                        {d.doc && <div className="ai-doc"><Markdown text={d.doc} /></div>}
-                                        {d.outputs && d.outputs.length > 0 && (
-                                            <ul className="ai-outputs">
-                                                {d.outputs.map((o) => {
-                                                    const meaning = d.outputDocs?.[o] ?? registry.outputTypeTable[o]?.description;
-                                                    // Grey an inferred output when nothing that determines it is being sampled.
-                                                    const muted = INFERRED_OUTPUTS.has(o) && pluginFullyFixed(d);
-                                                    return (
-                                                        <li key={o} className={muted ? 'output-muted' : undefined}
-                                                            title={muted ? 'Not inferred under the current sampling config (see Parameters).' : undefined}>
-                                                            <span className="ai-otype">{o}</span>
-                                                            {meaning && <> — {meaning}</>}
-                                                        </li>
-                                                    );
-                                                })}
-                                            </ul>
-                                        )}
-                                    </li>
-                                ))}
-                            </ul>
-                    </Panel>
+                    <SelectedModelPanel
+                        registry={registry}
+                        substClaimed={substClaimed}
+                        indelClaimed={indelClaimed}
+                        activeDescriptors={activeDescriptors}
+                        sel={sel}
+                        usingModelFile={usingModelFile} autoDetect={autoDetect}
+                        substModel={substModel} modelPath={modelPath} alphaKind={alphaKind}
+                    />
 
-                    <Panel title="Parameters — what to sample">
-                        {descriptorsWithControls.length === 0 ? (
-                            <p className="muted">No model parameters to sample — the chain infers the tree + alignment only. Add a model above to expose its parameters.</p>
-                        ) : (
-                            <div className="param-panel">
-                                {descriptorsWithControls.map((d) => (
-                                    <div className="param-group" key={d.name}>
-                                        <div className="pg-name">{d.displayName}</div>
-                                        {sampleControls(d).map((c) => (
-                                            <label className="param-toggle" key={c.key} title={c.title}>
-                                                <input
-                                                    type="checkbox"
-                                                    checked={isSampled(c.key)}
-                                                    onChange={(e) => setOpt(c.key, e.target.checked ? c.on : c.off)}
-                                                />
-                                                <span>{c.label}</span>
-                                            </label>
-                                        ))}
-                                    </div>
-                                ))}
-                            </div>
-                        )}
-                    </Panel>
+                    <ParametersPanel
+                        activeDescriptors={activeDescriptors}
+                        sel={sel}
+                        usingModelFile={usingModelFile}
+                        autoDetect={autoDetect}
+                        substModel={substModel}
+                    />
 
-                    <Panel title="manifest.json">
-                        {built?.err ? (
-                            <div className="build-error">⚠ {built.err}</div>
-                        ) : (
-                            <>
-                                <div className="actions">
-                                    <button onClick={download} disabled={!inputPath || !modelPath}>Download manifest.json</button>
-                                    <span className="run-hint">then <code>evolmoves launch manifest.json</code></span>
-                                </div>
-                                {(!inputPath || !modelPath) && (
-                                    <p className="muted small">Set the input alignment + model paths to enable download.</p>
-                                )}
-                                <pre className="manifest">{JSON.stringify(built?.manifest, null, 2)}</pre>
-                            </>
-                        )}
-                    </Panel>
+                    <SamplerPanel
+                        autoDetect={autoDetect}
+                        showProposalModel={needsSeparateProposal}
+                        substModel={substModel} setSubstModel={setSubstModel}
+                        substModelOptions={substModelOptions}
+                        alphabetSpec={alphabetSpec}
+                        indelClaimed={indelClaimed}
+                        indelOverrideName={indelOverrideName}
+                        activeDescriptors={activeDescriptors}
+                        sel={sel}
+                    />
+
+                    <MCMCPanel sel={sel} />
+
+                    <ManifestPanel
+                        built={built}
+                        inputReady={inputPath.trim() !== '' || sources.preparedStk != null}
+                        plugins={registry.plugins}
+                    />
                 </div>
             </div>
 
@@ -425,119 +331,6 @@ export function App() {
                     </span>
                 </footer>
             )}
-        </div>
-    );
-}
-
-/** Minimal, safe inline Markdown → React: `[text](url)` links (new-tab), `**strong**`, `*em*`.
- *  Content is authored in the registry (trusted), so no HTML injection — we build React nodes. */
-function Markdown({ text }: { text: string }): ReactNode {
-    const nodes: ReactNode[] = [];
-    const re = /\[([^\]]+)\]\((https?:\/\/[^)]+)\)|\*\*([^*]+)\*\*|\*([^*]+)\*/g;
-    let last = 0;
-    let m: RegExpExecArray | null;
-    let k = 0;
-    while ((m = re.exec(text)) !== null) {
-        if (m.index > last) nodes.push(text.slice(last, m.index));
-        if (m[1] && m[2]) {
-            nodes.push(<a key={k++} href={m[2]} target="_blank" rel="noopener noreferrer">{m[1]}</a>);
-        } else if (m[3]) {
-            nodes.push(<strong key={k++}>{m[3]}</strong>);
-        } else if (m[4]) {
-            nodes.push(<em key={k++}>{m[4]}</em>);
-        }
-        last = m.index + m[0].length;
-    }
-    if (last < text.length) nodes.push(text.slice(last));
-    return <>{nodes}</>;
-}
-
-function Panel({ title, children }: { title: string; children: ReactNode }) {
-    return (
-        <section className="panel">
-            <h2>{title}</h2>
-            <div className="panel-body">{children}</div>
-        </section>
-    );
-}
-
-function PathField({ label, value, onChange, placeholder }: { label: string; value: string; onChange: (v: string) => void; placeholder: string }) {
-    return (
-        <label className="opt opt-value path">
-            <span className="opt-flag">{label}</span>
-            <input type="text" value={value} placeholder={placeholder} onChange={(e) => onChange(e.target.value)} />
-        </label>
-    );
-}
-
-function RadioGroup({ name, options, value, noneLabel, onChange }: {
-    name: string; options: PluginDescriptor[]; value: string; noneLabel: string; onChange: (v: string) => void;
-}) {
-    return (
-        <div className="radio-group">
-            <label className="radio" title={noneLabel}>
-                <input type="radio" name={name} checked={value === ''} onChange={() => onChange('')} />
-                <span>{noneLabel}</span>
-            </label>
-            {options.map((d) => (
-                <label className="radio" key={d.name} title={d.description}>
-                    <input type="radio" name={name} checked={value === d.name} onChange={() => onChange(d.name)} />
-                    <span>{d.displayName}</span>
-                </label>
-            ))}
-        </div>
-    );
-}
-
-/** The option controls to render for a selected plugin: its VALUE flagKey first (e.g.
- *  `--branch-site-omega <taxa>` carries the plugin's required input, so it MUST be offered — without
- *  it the manifest can't be built), then its bound `optionKeys` (deduped). */
-function pluginOptionSpecs(d: PluginDescriptor): OptionSpec[] {
-    const keys: string[] = [];
-    const flagSpec = SPEC_BY_KEY.get(d.flagKey);
-    if (flagSpec && flagSpec.kind !== 'boolean') keys.push(d.flagKey);
-    // `--weight-*` keys are the SAMPLING toggles — they live in the Parameters panel, not here (the
-    // config sub-options are the structural settings: priors, grid sizes, data files).
-    for (const k of d.optionKeys ?? []) if (!/^weight[A-Z]/.test(k) && !keys.includes(k)) keys.push(k);
-    return keys.map((k) => SPEC_BY_KEY.get(k)).filter((s): s is OptionSpec => !!s);
-}
-
-/** Render the option sub-form for whichever radio option (if any) is currently active. */
-function SubOptions({ descriptors, activeName, optValues, setOpt }: {
-    descriptors: PluginDescriptor[]; activeName: string; optValues: OptValues; setOpt: (k: string, v: string | boolean | undefined) => void;
-}) {
-    const d = descriptors.find((x) => x.name === activeName);
-    const specs = d ? pluginOptionSpecs(d) : [];
-    return specs.length ? <PluginOptions specs={specs} optValues={optValues} setOpt={setOpt} /> : null;
-}
-
-function CheckboxPlugin({ descriptor, checked, onToggle, optValues, setOpt }: {
-    descriptor: PluginDescriptor; checked: boolean; onToggle: (on: boolean) => void;
-    optValues: OptValues; setOpt: (k: string, v: string | boolean | undefined) => void;
-}) {
-    const specs = pluginOptionSpecs(descriptor);
-    return (
-        <div className="checkbox-plugin">
-            <label className="checkbox" title={descriptor.description}>
-                <input type="checkbox" checked={checked} onChange={(e) => onToggle(e.target.checked)} />
-                <span>{descriptor.displayName}</span>
-            </label>
-            {checked && specs.length > 0 && (
-                <PluginOptions specs={specs} optValues={optValues} setOpt={setOpt} />
-            )}
-        </div>
-    );
-}
-
-/** The bound sub-option controls for a plugin. */
-function PluginOptions({ specs, optValues, setOpt }: {
-    specs: OptionSpec[]; optValues: OptValues; setOpt: (k: string, v: string | boolean | undefined) => void;
-}) {
-    return (
-        <div className="sub-options">
-            {specs.map((s) => (
-                <OptionField key={s.key} spec={s} value={optValues[s.key]} onChange={setOpt} />
-            ))}
         </div>
     );
 }

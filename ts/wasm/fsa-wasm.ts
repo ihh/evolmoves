@@ -28,7 +28,10 @@ import {
 import { newtonOnLogTau } from '../fsa/newton';
 import { pairViterbi, PairCol, ViterbiResult } from '../fsa/viterbi_sl';
 import { pairViterbiLinearSpace } from '../fsa/viterbi_linspace';
-import { distancesFromMSA, DistanceMatrix } from '../fsa/distance';
+import {
+    distancesFromMSA, DistanceMatrix, matchedColumnCounts,
+    DEFAULT_MIN_ALIGNED_SITES, DEFAULT_FALLBACK_DISTANCE,
+} from '../fsa/distance';
 import { bionj as tsBionj, BioNJResult } from '../fsa/bionj';
 import { fitchPresence } from '../fsa/fitch';
 import { sequenceAnnealing, AnnealingResult, PairPosterior } from '../fsa/amap';
@@ -290,11 +293,24 @@ export function distancesFromMSAWasm(args: {
     pi: Real[];
     tauInit?: Real;
     nNewtonIters?: Real;
+    /** See {@link distancesFromMSA}.  Default FALSE (substitution-only). */
+    useIndels?: boolean;
+    /** See {@link distancesFromMSA}.  Default {@link DEFAULT_MIN_ALIGNED_SITES}. */
+    minAlignedSites?: number;
+    /** See {@link distancesFromMSA}.  Default {@link DEFAULT_FALLBACK_DISTANCE}. */
+    fallbackDistance?: Real;
 }): DistanceMatrix {
     const tauInit = args.tauInit ?? 1.0;
     const nIters = (args.nNewtonIters ?? 5) as number;
-    if (!fsaWasmAvailable()) {
-        return distancesFromMSA({ ...args, tauInit, nNewtonIters: nIters });
+    const useIndels = args.useIndels ?? false;
+    const minAlignedSites = args.minAlignedSites ?? DEFAULT_MIN_ALIGNED_SITES;
+    const fallbackDistance = args.fallbackDistance ?? DEFAULT_FALLBACK_DISTANCE;
+    // The Rust kernel implements ONLY the joint (indel+substitution) Newton
+    // distance — there is no subs-only or fallback code path in Rust.  So the
+    // default substitution-only distance (and the WASM-absent case) route
+    // through the TS reference; only the opt-in joint distance uses Rust.
+    if (!useIndels || !fsaWasmAvailable()) {
+        return distancesFromMSA({ ...args, tauInit, nNewtonIters: nIters, useIndels, minAlignedSites, fallbackDistance });
     }
     const mod = tryLoadWasm()!;
     const n = args.sequences.length;
@@ -332,6 +348,17 @@ export function distancesFromMSAWasm(args: {
     for (let i = 0; i < n; i++)
         for (let j = 0; j < n; j++)
             d[i][j] = dFlat[i * n + j];
+    // The Rust kernel has no sparse-overlap fallback; apply the same one the TS
+    // path applies so both backends agree for every input.
+    if (minAlignedSites > 0) {
+        const matched = matchedColumnCounts(args.sequences, args.colAssignments, args.nCols);
+        for (let i = 0; i < n; i++)
+            for (let j = i + 1; j < n; j++)
+                if (matched[i][j] < minAlignedSites) {
+                    d[i][j] = fallbackDistance;
+                    d[j][i] = fallbackDistance;
+                }
+    }
     return { d, Qstar: d };
 }
 
