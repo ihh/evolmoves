@@ -15,23 +15,17 @@
 import { initBrowserWasm } from '../../ts/wasm/wasm-loader';
 import { runSingleChainAnalysis, type AnalysisSetup } from '../../ts/run-analysis';
 import { BuildMSA, type History } from '../../ts/history';
-import { GetTreeNodes, treeToNewick } from '../../ts/tree';
+import { GetTreeNodes } from '../../ts/tree';
+import { sampleAncestralSequences } from '../../ts/ancestral';
+import { seededRNG } from '../../ts/rng';
+import type { NodeSeqMap } from '../../ts/sequence';
 import type { StateSlot } from '../../ts/priors';
 import { resolveRunInputs } from './sampler-inputs';
-import { overviewMatrix, computeConsensus } from './data-input';
+import { computeConsensus, liveSnapshot } from './data-input';
 import type { ToWorker, FromWorker } from './sampler-protocol';
 
 let cancelled = false;
 const post = (m: FromWorker) => (self as unknown as Worker).postMessage(m);
-
-/** The current sampled tree as a Newick string (for the dashboard's live tree glyph) — mirrors the
- *  `historyToStockholm` #=GF NH construction (root = max node id; Node<i> fallback names). */
-function historyNewick(h: History): string {
-    const rootNode = Math.max(...GetTreeNodes(h.tree));
-    const names = Array.from({ length: rootNode + 1 }, (_, i) => `Node${i}`);
-    for (const [node, name] of h.nodeName.nodeToName.entries()) if (node < names.length) names[node] = name;
-    return treeToNewick(h.tree, h.branchLength, names, rootNode);
-}
 
 // Large / structural slots we never surface as a scalar trace series.
 const SKIP_SLOTS = new Set(['tree.branchLengths']);
@@ -108,10 +102,17 @@ self.onmessage = async (e: MessageEvent<ToWorker>) => {
                 if (cancelled) return;
                 post({ type: 'sample', iter, logL, logPrior, params: scalarsFromExtra(latestExtra, h) });
                 if (iter > lastProgress + PROGRESS_EVERY) { post({ type: 'progress', iter, total }); lastProgress = iter; }
-                // Periodic MSA snapshot for the live view.  The dashboard (LiveMsaCanvas) does its own
-                // client-side change detection + recency-decay animation — the worker just ships the matrix.
+                // Periodic history snapshot for the live view: leaves + ancestral rows in one shared
+                // row order (LiveHistoryView renders the tree + alignment against it, in lockstep).
                 if (sampleCount % MSA_EVERY === 0) {
-                    post({ type: 'msa', iter, msa: overviewMatrix(h, alphabet), newick: historyNewick(h) });
+                    // Display-only ancestral draw (Felsenstein peeling + stochastic traceback). A fresh
+                    // constant-seeded RNG makes it a deterministic function of the history, so internal rows
+                    // change only where the history changed. Approximate under mixture/CAT models (uses the
+                    // collapsed params.sub) — fine for a live glyph; soft-fail to leaf-only rows on error.
+                    let anc: NodeSeqMap | undefined;
+                    try { anc = sampleAncestralSequences(h, params.sub, Math.max(...GetTreeNodes(h.tree)), seededRNG(0x5eed)); }
+                    catch { anc = undefined; }
+                    post({ type: 'msa', iter, snapshot: liveSnapshot(h, alphabet, anc) });
                 }
                 sampleCount++;
             },

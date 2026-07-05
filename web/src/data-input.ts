@@ -20,7 +20,9 @@
  * `needs: 'alignment'`.  {@link parseData} never throws — failures come back as `error`.
  */
 import { parseStockholm, parseNewickAndFasta, BuildMSA, GetPairwiseAlignmentMap, type History } from '../../ts/history';
-import { Children, degree, GetTreeNodes, type Node } from '../../ts/tree';
+import { Children, degree, GetTreeNodes, makeBranchKey, type Node } from '../../ts/tree';
+import type { LiveSnapshot } from './sampler-protocol';
+import type { NodeSeqMap } from '../../ts/sequence';
 import { MSALengths, type MSA, type MSAColumn } from '../../ts/msa';
 import { decodeMEA } from '../../ts/consensus';
 import { maxCladeCredibilityTree } from '../../ts/tree-consensus';
@@ -265,6 +267,82 @@ export function overviewMatrix(history: History, alphabet: Alphabet): OverviewMa
         return row;
     });
     return { names, symbols: alphabet.map((s) => String(s)), matrix };
+}
+
+/**
+ * Build the LIVE-dashboard {@link LiveSnapshot}: leaves AND internal (ancestral) nodes in ONE shared
+ * top-to-bottom row order, so the alignment matrix and the tree glyph render the SAME rows and line up
+ * node-for-node.  Order = an in-order tree traversal (each internal node placed between its child
+ * subtrees) ladderized by min leaf-descendant name (deterministic across samples; the row count is
+ * fixed at 2N−1 for a binary tree, so the client's row-index recency diff never length-mismatches).
+ *
+ * Internal residues are NOT on a plain `History` (its `seqs` is leaves-only by invariant), so pass
+ * `ancestralSeqs` (e.g. `sampleAncestralSequences(history, params.sub, root, rng)`); without it the
+ * internal rows render as all-gap.  `treeX∈[0,1]` is a cumulative-branch-length phylogram (depth
+ * cladogram fallback when the tree has no lengths); `parentRow` links each row to its parent's row.
+ */
+export function liveSnapshot(history: History, alphabet: Alphabet, ancestralSeqs?: NodeSeqMap): LiveSnapshot {
+    const tree = history.tree;
+    const root = Math.max(...GetTreeNodes(tree));            // == BuildMSA's root, so positions line up
+
+    const fullSeqs: NodeSeqMap = new Map(history.seqs);      // leaves + internal residues overlaid
+    if (ancestralSeqs) for (const [n, s] of ancestralSeqs) fullSeqs.set(n, s);
+
+    const nameOf = (n: Node) => history.nodeName.nodeToName.get(n) ?? `Node${n}`;
+    // memoized min leaf-descendant name → a stable ladderize order across MCMC samples
+    const minLeaf = new Map<Node, string>();
+    const computeMinLeaf = (n: Node): string => {
+        const cached = minLeaf.get(n);
+        if (cached !== undefined) return cached;
+        const kids = Children(n, tree, root);
+        const v = kids.length === 0 ? nameOf(n) : kids.map(computeMinLeaf).reduce((a, b) => (a < b ? a : b));
+        minLeaf.set(n, v);
+        return v;
+    };
+
+    const orderedNodes: Node[] = [];
+    const xById = new Map<Node, number>(), depthById = new Map<Node, number>(), parentById = new Map<Node, Node>();
+    let maxLen = 0, maxDepth = 0;
+    const visit = (n: Node, parent: Node | null, cumLen: number, depth: number) => {
+        const bl = parent === null ? 0 : (history.branchLength.get(makeBranchKey(parent, n)) ?? 0);
+        const x = cumLen + bl;
+        xById.set(n, x); depthById.set(n, depth);
+        if (parent !== null) parentById.set(n, parent);
+        if (x > maxLen) maxLen = x;
+        if (depth > maxDepth) maxDepth = depth;
+        const kids = Children(n, tree, root).slice().sort((a, b) => computeMinLeaf(a).localeCompare(computeMinLeaf(b)));
+        const mid = kids.length >> 1;
+        for (let i = 0; i < mid; i++) visit(kids[i], n, x, depth + 1);
+        orderedNodes.push(n);                               // internal node sits between its child subtrees
+        for (let i = mid; i < kids.length; i++) visit(kids[i], n, x, depth + 1);
+    };
+    visit(root, null, 0, 0);
+
+    const rowOf = new Map<Node, number>();
+    orderedNodes.forEach((n, r) => rowOf.set(n, r));
+    const usePhylo = maxLen > 1e-9;
+    const msa = BuildMSA(history);
+    const nCols = msa.length;
+
+    const matrix: number[][] = [], nodeIds: number[] = [], names: string[] = [];
+    const treeX: number[] = [], isLeaf: boolean[] = [], parentRow: number[] = [];
+    for (const node of orderedNodes) {
+        const seq = fullSeqs.get(node) ?? [];
+        const row = new Array<number>(nCols);
+        for (let c = 0; c < nCols; c++) {
+            const pos = msa[c].get(node);                   // BuildMSA yields internal positions too
+            row[c] = pos === undefined ? -1 : (seq[pos] ?? -1);
+        }
+        matrix.push(row);
+        nodeIds.push(node);
+        const leaf = degree(node, tree) === 1;
+        isLeaf.push(leaf);
+        names.push(history.nodeName.nodeToName.get(node) ?? (leaf ? `Node${node}` : ''));
+        treeX.push(usePhylo ? xById.get(node)! / maxLen : depthById.get(node)! / Math.max(1, maxDepth));
+        const p = parentById.get(node);
+        parentRow.push(p === undefined ? -1 : rowOf.get(p)!);
+    }
+    return { symbols: alphabet.map((s) => String(s)), matrix, nodeIds, isLeaf, names, treeX, parentRow };
 }
 
 /** The post-run consensus summary the sampler Worker posts to the dashboard: the MEA consensus

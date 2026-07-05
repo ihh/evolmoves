@@ -15,7 +15,7 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { RunManifest } from '../../ts/evolbrew/manifest-builder';
-import type { FromWorker, MsaSnapshot, RunSummary, ResultsMsg } from './sampler-protocol';
+import type { FromWorker, LiveSnapshot, RunSummary, ResultsMsg } from './sampler-protocol';
 
 export type SamplerStatus = 'idle' | 'running' | 'done' | 'error';
 
@@ -29,10 +29,8 @@ export interface SamplerState {
     /** series name -> recorded values (logL, logPrior, tree length, MSA width, sampled params…),
      *  strided-downsampled to ≤ MAX_POINTS points. */
     series: Record<string, number[]>;
-    /** latest MSA snapshot (a single O(1) snapshot, replaced each `msa` message). */
-    msa: MsaSnapshot | null;
-    /** latest sampled tree as Newick (for the live tree glyph), replaced each `msa` message. */
-    newick: string | null;
+    /** latest live history snapshot (leaves + ancestral rows + shared tree layout), replaced each `msa` message. */
+    snapshot: LiveSnapshot | null;
     progress: { iter: number; total: number };
     summary: RunSummary | null;
     /** post-run consensus (MEA alignment + MCC tree); null until a completed/stopped run decodes it. */
@@ -58,8 +56,7 @@ export function useSampler() {
     // Live, high-rate state lives in refs (mutated in place) and is surfaced via a throttled tick.
     const seriesRef = useRef<Record<string, Series>>({});
     const progressRef = useRef<{ iter: number; total: number }>({ iter: 0, total: 0 });
-    const msaRef = useRef<MsaSnapshot | null>(null);
-    const newickRef = useRef<string | null>(null);
+    const snapshotRef = useRef<LiveSnapshot | null>(null);
     const stopFallbackRef = useRef<number | null>(null);
     // Rare/terminal state is ordinary React state.
     const [meta, setMeta] = useState<{ status: SamplerStatus; summary: RunSummary | null; results: ResultsMsg | null; error: string | null; seedInfo: string | null }>(
@@ -81,8 +78,7 @@ export function useSampler() {
     const resetLive = useCallback(() => {
         seriesRef.current = {};
         progressRef.current = { iter: 0, total: 0 };
-        msaRef.current = null;
-        newickRef.current = null;
+        snapshotRef.current = null;
     }, []);
 
     // Stop (do NOT discard): a partially-completed run is still a valid, shorter sample.  Ask the worker to
@@ -138,8 +134,7 @@ export function useSampler() {
                     break;
                 }
                 case 'msa':
-                    msaRef.current = msg.msa;
-                    newickRef.current = msg.newick;
+                    snapshotRef.current = msg.snapshot;
                     scheduleRender();
                     break;
                 case 'results':
@@ -173,8 +168,8 @@ export function useSampler() {
     const series: Record<string, number[]> = {};
     for (const [k, s] of Object.entries(seriesRef.current)) series[k] = s.points;
     return {
-        status: meta.status, series, msa: msaRef.current,
-        newick: newickRef.current, progress: progressRef.current,
+        status: meta.status, series, snapshot: snapshotRef.current,
+        progress: progressRef.current,
         summary: meta.summary, results: meta.results, error: meta.error, seedInfo: meta.seedInfo, start, stop,
     };
 }
