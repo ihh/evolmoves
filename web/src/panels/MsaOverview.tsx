@@ -9,6 +9,7 @@
  * lives at the call site.
  */
 import { useEffect, useRef, useState } from 'react';
+import { allocate, MAG_H, MAG_V } from '../msa-fisheye';
 
 // Two sub-palettes because A/C/G/T mean different things in a nucleotide vs a protein alphabet.  Chosen
 // per-alignment from the alphabet symbols (below).  Keyed by UPPERCASE symbol; gaps + unlisted fall back.
@@ -42,41 +43,88 @@ function buildColorTable(symbols: string[]): [number, number, number][] {
     return upper.map((s) => { const hex = pal[s]; return hex ? hexToRgb(hex) : UNKNOWN_COLOR; });
 }
 
-export function MsaOverview({ names, symbols, matrix, pxPerResidue = 2 }: {
+export function MsaOverview({ names, symbols, matrix, pxPerResidue = 2, colActivity, rowActivity }: {
     names: string[];
     /** code → residue character (the observed alphabet). */
     symbols: string[];
     /** matrix[row][col] = residue code (≥0) or -1 for a gap. */
     matrix: number[][];
     pxPerResidue?: number;
+    /** OPTIONAL per-column recency-of-change (see msa-fisheye).  When present (with `rowActivity`),
+     *  columns/rows magnify by recent change — the "exponentially-decaying magnifying glass".  Absent ⇒
+     *  the uniform ImageData blit (byte-identical to before; used by the input inspector + consensus). */
+    colActivity?: number[];
+    /** OPTIONAL per-row recency-of-change (see {@link colActivity}). */
+    rowActivity?: number[];
 }) {
     const canvasRef = useRef<HTMLCanvasElement>(null);
     const [hover, setHover] = useState('');
     const nSeqs = matrix.length;
     const nCols = nSeqs ? matrix[0].length : 0;
+    const fisheye = colActivity != null || rowActivity != null;
 
     useEffect(() => {
         const canvas = canvasRef.current;
         if (!canvas || nSeqs === 0 || nCols === 0) return;
-        canvas.width = nCols;
-        canvas.height = nSeqs;
         const ctx = canvas.getContext('2d');
         if (!ctx) return;
         const table = buildColorTable(symbols);
-        const img = ctx.createImageData(nCols, nSeqs);
-        const data = img.data;
+
+        if (!fisheye) {
+            // Uniform bird's-eye: one ImageData pixel per residue (unchanged — the input inspector +
+            // consensus panel render EXACTLY as before).
+            canvas.width = nCols;
+            canvas.height = nSeqs;
+            const img = ctx.createImageData(nCols, nSeqs);
+            const data = img.data;
+            for (let r = 0; r < nSeqs; r++) {
+                const row = matrix[r];
+                let p = r * nCols * 4;
+                for (let c = 0; c < nCols; c++) {
+                    const code = row[c];
+                    const rgb = code < 0 ? GAP_COLOR : (table[code] ?? UNKNOWN_COLOR);
+                    data[p] = rgb[0]; data[p + 1] = rgb[1]; data[p + 2] = rgb[2]; data[p + 3] = 255;
+                    p += 4;
+                }
+            }
+            ctx.putImageData(img, 0, 0);
+            return;
+        }
+
+        // 2D focus+context fisheye: a variable-width, variable-height grid whose column widths / row
+        // heights are allocated proportionally to their recency-of-change activity.  Total width + height
+        // stay constant, so the active region bulges at the expense of quiet columns/rows and returns to
+        // uniform as activity → 0.  Columns magnify strongly (MAG_H); rows subtly (MAG_V, tempered).
+        const totalW = nCols * pxPerResidue;
+        const totalH = nSeqs * pxPerResidue;
+        const wcol = new Array<number>(nCols);
+        for (let c = 0; c < nCols; c++) wcol[c] = 1 + MAG_H * (colActivity?.[c] ?? 0);
+        const wrow = new Array<number>(nSeqs);
+        for (let r = 0; r < nSeqs; r++) wrow[r] = 1 + MAG_V * (rowActivity?.[r] ?? 0);
+        const pxCol = allocate(wcol, totalW);
+        const pxRow = allocate(wrow, totalH);
+        const xOff = new Array<number>(nCols);
+        for (let c = 0, x = 0; c < nCols; c++) { xOff[c] = x; x += pxCol[c]; }
+        const yOff = new Array<number>(nSeqs);
+        for (let r = 0, y = 0; r < nSeqs; r++) { yOff[r] = y; y += pxRow[r]; }
+
+        canvas.width = totalW;
+        canvas.height = totalH;
+        // Gaps == background: fill the whole canvas with the gap colour, then draw only residue cells.
+        ctx.fillStyle = `rgb(${GAP_COLOR[0]},${GAP_COLOR[1]},${GAP_COLOR[2]})`;
+        ctx.fillRect(0, 0, totalW, totalH);
         for (let r = 0; r < nSeqs; r++) {
             const row = matrix[r];
-            let p = r * nCols * 4;
+            const ry = yOff[r], rh = pxRow[r];
             for (let c = 0; c < nCols; c++) {
                 const code = row[c];
-                const rgb = code < 0 ? GAP_COLOR : (table[code] ?? UNKNOWN_COLOR);
-                data[p] = rgb[0]; data[p + 1] = rgb[1]; data[p + 2] = rgb[2]; data[p + 3] = 255;
-                p += 4;
+                if (code < 0) continue;                         // gap ⇒ leave background
+                const rgb = table[code] ?? UNKNOWN_COLOR;
+                ctx.fillStyle = `rgb(${rgb[0]},${rgb[1]},${rgb[2]})`;
+                ctx.fillRect(xOff[c], ry, pxCol[c], rh);
             }
         }
-        ctx.putImageData(img, 0, 0);
-    }, [matrix, symbols, nSeqs, nCols]);
+    }, [matrix, symbols, nSeqs, nCols, fisheye, colActivity, rowActivity, pxPerResidue]);
 
     const onMove = (e: React.MouseEvent<HTMLCanvasElement>) => {
         const canvas = canvasRef.current;
