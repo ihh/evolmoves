@@ -1,0 +1,74 @@
+## Build EvolBrew (the in-browser MCMC app in web/) and deploy it to GitHub Pages.
+##
+## The app runs the kernel in a Web Worker and loads the Rust→WASM kernel at runtime from
+## `rust/pkg-web` (a gitignored `wasm-pack --target web` build output), which Vite bundles as a
+## hashed asset — so the CI must build the WASM BEFORE the Vite build.  The site is a PROJECT page
+## (https://ihh.github.io/evolmoves/), hence PAGES_BASE=/evolmoves/ so asset URLs resolve.
+##
+## ONE-TIME SETUP (repo owner, in the browser — a Pages/settings change the agent cannot make):
+##   Settings → Pages → Build and deployment → Source: "GitHub Actions".
+## A private repo can serve a public Pages site on GitHub Pro/Team/Enterprise.
+name: Deploy EvolBrew to GitHub Pages
+
+on:
+  push:
+    branches: [main, evolbrew-param-sampling]
+    paths: ['web/**', 'ts/**', 'rust/**', '.github/workflows/deploy-pages.yml', 'package.json', 'package-lock.json']
+  workflow_dispatch:
+
+# Least-privilege token that can publish to Pages.
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+# One live deploy at a time; don't cancel an in-flight publish.
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            web/package-lock.json
+
+      # rustup + cargo are preinstalled on the runner; add the wasm target + the official wasm-pack.
+      - name: Set up wasm toolchain
+        run: |
+          rustup target add wasm32-unknown-unknown
+          curl https://rustwasm.github.io/wasm-pack/installer/init.sh -sSf | sh
+
+      - name: Install kernel deps (root — the app imports ../../ts/* whose deps resolve here)
+        run: npm ci
+
+      - name: Build the web-target WASM (rust/pkg-web)
+        run: npm run build:wasm:web
+
+      - name: Build the app
+        run: |
+          cd web
+          npm ci
+          PAGES_BASE=/evolmoves/ npm run build
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: web/dist
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
