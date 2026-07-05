@@ -181,6 +181,36 @@ transcendentals match. Corollary: **only the deterministic WASM-f64 (or TS-refer
 honest contributors). This is the single most important engineering constraint; needs a manifest-schema
 field for the kernel hash.
 
+**RNG vs FP split (Ian, 2026-07-05).** These two determinism needs are very different in difficulty:
+- **RNG — already solved.** `ts/rng.ts` is a Mersenne Twister — pure `u32` integer arithmetic — plus the
+  RNG-replay call-count discipline (`withCallCount`/`fastForwardRNG`). Integer PRNGs are bit-identical
+  across platforms by construction; the float draw is an exact `int / 2³²`. Only the *decision* it feeds
+  (`log u < logHR`) pulls in FP.
+- **FP — the real work; the current hybrid kernel leaks.** WebAssembly FP is deterministic by spec
+  (round-to-nearest, no x87 80-bit intermediates, no implicit FMA in the MVP) and transcendentals
+  (`exp/log/pow`) are *compiled into the binary*, so a **pinned wasm binary run by everyone is bit-identical
+  including transcendentals**. But EvolBrew's kernel is HYBRID: Forward/Felsenstein are wasm, yet much
+  state-affecting FP (priors, tree-prior densities, the acceptance-ratio glue) runs in **JS**, where
+  `Math.exp/log/pow` use the platform libm and differ in the last ULP across engines (V8 vs JSC vs Node).
+  So today it is **not** cross-platform bit-deterministic. Fix (cheaper than a full Rust port): **route
+  every state-affecting `exp/log/pow` through ONE implementation** — export the wasm's, or vendor a
+  MUSL/fdlibm-style softfloat libm (`ts/detmath.ts`) that matches the Rust `libm` crate the wasm compiles —
+  so JS and wasm agree bit-for-bit. Golden-pinned so any platform reproduces the exact bits.
+
+**Error tolerance is the relief valve (Ian, 2026-07-05) — deeper than it looks.** MCMC is *ergodic /
+self-correcting*: continuing a chain from an ε-perturbed state does NOT bias the stationary distribution
+(perturbations wash out), and the posterior is a statistical aggregate over millions of samples, robust to
+a bounded *fraction* of bad blocks. Consequences: (a) a *correct posterior* needs only the transition
+kernel right + the bad fraction bounded — not perfect determinism; (b) ε-tolerance is **self-limiting
+against cheating** — a cheat within ε does bounded harm, one exceeding ε is caught, so the damage ceiling
+equals the ε tolerated for honest FP noise. The dial: **exact bit-determinism buys the cheapest, exact,
+permanent fraud proofs** (fork = fraud, chain on `H(X′)`); relaxing to ε keeps the science valid but
+downgrades detection to redundancy/statistical checks + reputation (chain on block metadata + approximate
+continuity, fine for ergodic MCMC). So pursue bit-determinism as the DEFAULT (shared libm + pinned wasm)
+because it makes anti-cheat trivial — but the program is **not blocked on perfection**; it degrades
+gracefully. **First step: MEASURE** the actual cross-engine divergence (V8 vs JSC) on a fixed run to see
+whether/where it bites before committing to the libm port.
+
 ### Load-bearing requirement #2 — the bisection dispute game (cheap fraud proofs)
 Re-running a whole `n`-iteration block costs as much as producing it. Honest fast-path = accept
 optimistically + randomly spot-check a fraction. For a *contested* block, don't re-run all `n`: **binary-
