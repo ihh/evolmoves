@@ -35,6 +35,23 @@ This session's landmarks (all on the branch): moon-phase logo; subs-only warm-in
 dashboard; three real browser-only bugs found + fixed (Vite worker dep-reload, WASM URL base, stale
 `rust/pkg-web`).
 
+**Phase-2c shipped after that (2026-07-04), all browser-verified:**
+- **Post-run analysis view** — on a completed *or* stopped run the worker decodes the posterior
+  **consensus tree** (`tree-consensus.ts:maxCladeCredibilityTree`, MCC) + **consensus alignment**
+  (`consensus.ts:decodeMEA`, MEA) from the retained `sampledHistories`; the `ResultsPanel` renders them
+  (TreeGlyph + MsaOverview + MEA/clade-credibility scores).
+- **Cooperative Stop** — `MCMCConfig.shouldStop` (node byte-identical, cli.test 64/64) lets a Stopped run
+  RETURN its partial trace so the consensus still decodes (a hard `terminate()` used to discard it).
+- **Live MSA fisheye** — `msa-fisheye.ts` (`updateActivity` + `allocate`): the worker diffs the overview
+  every thinned sample into per-**column** + per-**row** exponential-decay change-recency; `MsaOverview`
+  gains opt-in `colActivity`/`rowActivity` props → a **canvas 2D fisheye** (mutated column widens strongly
+  MAG_H=12; its row heightens subtly MAG_V=2.5; fixed total canvas so the region magnifies + fades). The
+  consensus/input MsaOverview passes no activity ⇒ byte-identical uniform. Caption "size ∝ recent change".
+  - **Deferred smoothing (the "careful way", Ian 2026-07-04):** the fisheye updates in ~10-sample steps
+    (msa cadence). Canvas is the agreed renderer (not CSS — scales to big alignments). The elegant smooth
+    version is a **spring / quadratic-potential force-layout** — columns repel with springs, energy-minimizing
+    — so widths relax continuously instead of stepping. "A roving fisheye is fine for now."
+
 ## Next steps (in rough priority)
 
 1. **Post-run analysis / results view** (the high-value near-term; "Phase 2c" that did NOT ship — only the
