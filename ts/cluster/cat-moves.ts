@@ -17,7 +17,7 @@
  */
 import { Real, RandomNumberGenerator, logSumExp } from '../mathutil';
 import { TKF92Params } from '../tkf';
-import { Operator, ChainState, StateSlot, EffectClass } from '../priors';
+import { Operator, ChainState, EffectClass } from '../priors';
 import { precomputeFelsensteinParams, ColumnLogProb, PrecomputedFelsensteinParams } from '../felsenstein';
 import { ColumnResidues } from '../msa';
 import { buildClusterContext } from './cluster-likelihood';

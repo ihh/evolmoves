@@ -20,6 +20,55 @@ a fully-offline equivalent; the paid managed-AWS tier is deliberately LAST.
 The plan is FOUR foundational infrastructure tracks (Phase 0, parallelisable, mostly "safe to build now")
 feeding the FOUR product tiers (v1→v4) already specified in the design doc.
 
+## ⇒ Current execution order (Ian, 2026-07-04)
+
+**STATUS (2026-07-04, end of the marathon build session).** Steps 1–3 below are ✅ **DONE**: Phase 1 (v1
+config builder + lean input inspector), direct in-browser data entry (paste/upload/drag + BioNJ tree-less
+start + worked examples), and **Phase 2 (in-browser WASM MCMC Worker + live dashboard)** — all shipped on
+`evolbrew-param-sampling` and verified END-TO-END in a real browser run (a WASM-backed chain streaming
+logL/params traces + a live tree + alignment glyph). The **next steps** are Phase 3 (checkpoint-resume + the
+evolmov.es shared page below) and the high-value near-term **post-run analysis view** (consensus tree +
+`decodeMEA` consensus alignment + per-`OutputType` renderers — the "2c" renderers; only the *live* dashboard
+shipped, not the *results* view). **→ For resuming after a break, read `doc/plans/evolbrew-HANDOFF.md`.**
+
+Do these IN THIS ORDER, deferring public deployment:
+
+1. **Finish Phase 1 — EXCEPT deploy.** Complete the config-builder v1 (naive-user QA fixes landed as the
+   M9–M15 generic mechanisms; remaining: the read-only **input inspector**, and any descriptor-completion
+   tail). Do NOT do the 0A hosting/deploy step yet — v1 keeps running from the Vite dev/build locally.
+
+   **Viewer decision (Ian, 2026-07-04).** The INPUT inspector is a LEAN custom **1–2 px/residue canvas MSA
+   overview** (`web/src/panels/MsaOverview.tsx`) — the whole alignment at a glance for QC (conserved
+   blocks, gappy/ragged regions), one `ImageData` blit, ZERO new deps. NOT react-msaview: it's built on
+   MUI + MST (~200 KB gz + a UI framework this lean plain-CSS app doesn't otherwise use; the `@jbrowse/*`
+   deps are just `svgcanvas` + a MST fork, NOT the JBrowse browser). **react-msaview is reserved for a
+   SEPARATE, lazy-loaded results page** on the CONSENSUS alignment (Phase 2), where its interactivity —
+   annotation tracks, structure links, sequence search — earns the weight; loading it there keeps it off
+   the core bundle.
+2. **Direct entry of sequences / data via the UI** (was backlog #29). Let the user PASTE or UPLOAD/drag-drop
+   the actual sequence data (FASTA / Stockholm / Newick) in the browser, not just type a file PATH for the
+   CLI to read. This also resolves the top naive-user QA blocker (input must be Stockholm-with-embedded-tree,
+   no FASTA/Newick ingest) — pair it with an in-browser `evolmoves init`-equivalent (FASTA + optional Newick
+   → prepared Stockholm). Having the data client-side is ALSO the prerequisite for Phase 2 running the chain
+   in-browser, so this bridges v1 → v2.
+3. **Phase 2 — in-browser launcher + live dashboard.** Broken into:
+   - **2a ✅ (done, `a5b090a`).** `CheckpointStore` adapter (`ts/checkpoint-store.ts`) — the runners drop their
+     `import 'fs'` (lazy-require pattern), so a Web Worker can import them; Node behavior byte-identical.
+   - **2b-i (the load-bearing refactor).** The CLI `mcmc` action (`ts/cli/evolmoves.ts` ~488–2300) builds the
+     target + registers plugins + dispatches the run ALL inline, reading files via `fs` (`loadModel`, input
+     `parseStockholm`, `detectAlphabet`). Extract a PURE, fs-free `runFromManifest`-style core over the
+     SINGLE-CHAIN path (`runMCMC` ~2296) that takes an in-memory `History` + resolved params/alphabet + the
+     parsed opts + callbacks (`onSample`, `checkpointStore`); the CLI does its file reads then calls it
+     (behavior unchanged — existing `mcmc`/CLI tests are the equivalence gate). Families/replica/multichain
+     stay CLI-only for browser v1.
+   - **2b-ii.** `sampler.worker.ts` wrapping the pure core; `onThinnedSample`/`onAsdsf` → `postMessage`;
+     start/pause/resume; thinned + batched payloads.
+   - **2c.** One React renderer per `OutputType` (trace+histogram `scalar-posterior`, skyline/HPD
+     `trajectory`, MSA-overview + tracks `site-*`/`node-*`, heatmap `coupling-matrix`), fed the in-memory
+     alignment from the direct-data-entry increment — no file round-trip.
+
+Deploy (0A hosting on EvolMoves.org) happens AFTER, when Ian calls for it.
+
 ---
 
 ## Phase 0 — foundational infrastructure (parallel tracks, start now)
@@ -153,11 +202,54 @@ already codec-serialized (`tkf-params-codec.ts`/`term-codec.ts`). Two watch-item
 first (in-browser replica exchange = the deferred `WorkerHost` Web-Worker port, decision #4). This is the
 *how* behind "run the chain client-side" above.
 
-## Phase 3 — v3 checkpoint-edit-resume
+## Phase 3 — v3 checkpoint-edit-resume + the evolmov.es shared-run page
 
 Client-side pause → edit the safe-delta set (operator weights, adaptation step-sizes; widen only with
 verified-posterior-invariance) → resume, via the WASM engine + the checkpoint/resume machinery (F4.6, task
-#26). `editLog` manifest field (ignored by v1/v2). No server.
+#26). `editLog` manifest field (ignored by v1/v2). No server for the single-user case.
+
+### ★ evolmov.es "instant cluster via shared URL" (Ian, 2026-07-04) — the crowdsourcing centrepiece
+
+The short-URL domain is **evolmov.es**. A user prepares an analysis at **evolbrew.org**, clicks
+**"Create a public page"**, and the app mints an **evolmov.es shortURL** (with an **admin password**) and
+redirects them there. The whole design is **one-time passwords, no user accounts** — everything is a
+shareable secret, so cloud state stays trivial.
+
+- **The public run page (admin view).** From the evolmov.es page the admin can: set **max parallel
+  replicates**, toggle **results visible to the public** (viewable without a password), and perform other
+  live-run management tasks.
+- **Contributor links.** The page exposes links carrying a **query-param-encoded "contrib password"** to
+  hand out to crowdsourcing volunteers. A volunteer just **points their machine at the link** → it connects
+  to an **AWS Lambda** → posts a **temporary lock** → retrieves the current state → starts running MCMC
+  **in-browser** → **pushes state regularly back via Lambda → DynamoDB, renewing the lock** (the lock is
+  eventually released if no contribs arrive for a while). Optionally the volunteer associates a
+  **name/handle + a (hidden?) email address** with their contributions — **for the leaderboard only**.
+- **The password model (all changeable/disableable by the admin at any time):**
+  - **admin password** — full control; can change the contrib password at any time. (Maybe prompt the admin
+    for a **recovery email** when first creating the evolmov.es link — the ONLY optional identity, recovery
+    only, not an account.)
+  - **contrib password** — embedded in the contributor links; gates contributing MCMC time.
+  - **trace password** — gates downloading traces.
+  - **leaderboard password** — gates seeing whose **IP address** (or **name/handle** if entered) has
+    contributed the most cycles.
+- **Cloud load is deliberately light** (serverless / very cheap): download the registry + current state,
+  upload/stash **compressed** trace data, compute the leaderboard. No user management, no heavy state.
+- **Bonus — screensaver plugin registry.** An incentive layer: a contributor gets to **watch a little
+  cartoon / procedural animation / etc. while their CPU grinds** (a plugin *registry* so the screensavers
+  are pluggable, like the model/OutputType registries).
+
+**AWS deployment plan** is needed at this stage (checkpoint/resume + the shared page + the Lambda/DynamoDB
+backend) — see `doc/plans/aws-deployment.md` (to be written; `aws-execution.md` holds the earlier SBC-fanout
+infra, a different concern). The serverless surface is small: Lambda (stateless Put/Get + lock renew),
+DynamoDB (`{configName,password} → {manifest,state,leaderboard}`), S3 for large compressed trace chunks.
+
+**Checkpoint I/O adapter (web-readiness §2-D/§3, ~3–4 d).** The kernel's snapshot save/load is the ONE
+remaining embedded `fs` call in core (`mcmc-runner.ts` ~2560/3213, `replica-mcmc.ts`). Introduce a
+`CheckpointStore { save(snapshot):Promise<void>; load():Promise<Snapshot|null> }` adapter — Node impl =
+`fs`, browser impl = **IndexedDB** (or a download/upload blob for portability, since IndexedDB is
+origin-scoped — §6.5) — and inject it at startup. **NOTE:** the Phase-2 worker already landed a
+`CheckpointStore` split (`ts/checkpoint-store.ts` + fs-free `ts/checkpoint-store-memory.ts`); this Phase-3
+work adds the IndexedDB impl + the resume UI on top of it.
 
 **Checkpoint I/O adapter (web-readiness §2-D/§3, ~3–4 d).** The kernel's snapshot save/load is the ONE
 remaining embedded `fs` call in core (`mcmc-runner.ts` ~2560/3213, `replica-mcmc.ts`). Introduce a
@@ -171,14 +263,27 @@ and route `posterior/stepping-stone.ts` `process.stderr.write` through the progr
 
 ## Phase 4 — thin-cloud convenience (v4), then the eventual paid tier (last)
 
-- **v4a save/resume via bookmark URL** + **v4b instant-cluster N-browser fan-out** (design doc §v4): a thin
-  serverless stack — one AWS Lambda (stateless PutItem/GetItem) + one DynamoDB table (`{configName,password}
-  → {manifest,state,traceChunks}`) + an S3 bucket for large trace chunks; incremental trace upload; download
-  with the config password; named configs; optional email nudge (recovery only, NOT accounts). The browsers
-  are the workers; the cloud is just the shared results store (+ an optional MC³ swap relay later).
+- **v4a save/resume via bookmark URL** + **v4b instant-cluster N-browser fan-out**: the concrete realization
+  of the Phase-3 evolmov.es spec above — the thin serverless stack (Lambda stateless Put/Get + lock renew,
+  DynamoDB `{configName,password} → {manifest,state,leaderboard}`, S3 for compressed trace chunks), the
+  contributor-link flow, incremental trace upload, the **leaderboard** computation (cycles by IP / handle),
+  the **screensaver plugin registry**, and password rotation. The browsers are the workers; the cloud is just
+  the shared results store + lock coordinator (+ an optional MC³ swap relay later).
 - **Managed AWS orchestration (paid, LAST):** run/scale on AWS through the app, Stripe billing, real accounts —
   a pure-convenience final tier, always behind the free browser-fan-out + BYO-cloud + CLI paths. Not built until
   the free stack is mature.
+
+## Repo separation (Ian, 2026-07-04, cross-cutting decision)
+
+There is (and will be more) **back-end / cloud infrastructure we don't necessarily want to release**. Two
+options were weighed; **Ian prefers the second**:
+
+1. ~~Public `@ihh/evolmoves` + split the backend into a separate (private) repo.~~
+2. **✅ Keep `@ihh/evolmoves` PRIVATE (the full repo), and publish a curated public SUBSET to
+   `@evoldoers/evolmoves`.** The public subset = the kernel + web app + docs (everything a user/contributor
+   needs); the private-only = backend/cloud infra (Lambda, DynamoDB glue, orchestration) + any unreleased
+   services. A publish script (subtree/filtered export) keeps `@evoldoers/evolmoves` in sync from the private
+   monorepo. This keeps one dev repo while controlling what's public.
 
 ---
 

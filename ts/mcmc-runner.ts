@@ -704,7 +704,25 @@ import { resetTierUsage, getTierUsage, TierUsage } from './tier-usage';
 import { seededRNG, withCallCount, fastForwardRNG } from './rng';
 import { historyToCigarTree, cigarTreeToHistory } from './cigartree';
 import { Alphabet } from './sequence';
-import * as fs from 'fs';
+// Type-only import — erased at compile time, so this runner carries NO static
+// dependency on `fs` (checkpoint-store.ts is the `fs`-touching Node adapter).
+// The concrete `fsCheckpointStore` is obtained via a guarded lazy `require`
+// (see `fsCheckpointStoreLazy` below), keeping the module importable from a
+// browser / Web-Worker bundle.
+import type { CheckpointStore } from './checkpoint-store-memory';
+
+/**
+ * Node-only default checkpoint store, obtained via a guarded lazy `require`
+ * (the same pattern as `ts/wasm/wasm-loader.ts`).  This runner never statically
+ * imports `fs` or `ts/checkpoint-store.ts`, so its import closure stays free of
+ * node builtins.  Reached only on Node, and only when a caller configured a
+ * `snapshotPath` without supplying an explicit `checkpointStore`.
+ */
+function fsCheckpointStoreLazy(path: string): CheckpointStore {
+    // eslint-disable-next-line @typescript-eslint/no-var-requires, @typescript-eslint/no-require-imports
+    const { fsCheckpointStore } = require('./checkpoint-store') as typeof import('./checkpoint-store');
+    return fsCheckpointStore(path);
+}
 
 /**
  * Self-contained snapshot of an MCMC chain at a single iteration.  Sufficient
@@ -1149,6 +1167,14 @@ export interface MCMCConfig {
      *  JSON to `snapshotPath` every `snapshotInterval` iterations. */
     snapshotPath?: string;
     snapshotInterval?: number;
+    /** Pluggable checkpoint sink (web-readiness §2-D/§3).  When supplied, the
+     *  periodic + error snapshots go through this store instead of the `fs`
+     *  default — the seam that lets the runner checkpoint in a browser / Web
+     *  Worker (inject `memoryCheckpointStore()` or a custom store).  When
+     *  ABSENT and a `snapshotPath` is set, the runner falls back to the Node
+     *  `fsCheckpointStore(snapshotPath)` (byte-identical to the pre-refactor
+     *  `fs` write/read).  See `ts/checkpoint-store.ts`. */
+    checkpointStore?: CheckpointStore;
     /** On-error snapshot.  When set, the runner catches any exception
      *  in the iteration loop, writes the snapshot of the last completed
      *  iter to this path with `failedIter: true`, and rethrows. */
@@ -2616,9 +2642,13 @@ export async function runMCMC(
             : async (h: History) => betaPower * await evalLLCore(h);
     resetTierUsage(); // run-scoped tier tally (one chain per worker process in the campaign)
 
-    // Snapshot configuration validation.
-    if (config.snapshotPath !== undefined && !config.alphabet) {
-        throw new Error('runMCMC: alphabet required when snapshotPath is set');
+    // Snapshot configuration validation.  A snapshot is written when EITHER a
+    // `snapshotPath` OR an injected `checkpointStore` is configured (the store
+    // is the browser/Web-Worker seam) — both need `alphabet` for the
+    // cigartree-encoded snapshot.
+    if ((config.snapshotPath !== undefined || config.checkpointStore !== undefined)
+        && !config.alphabet) {
+        throw new Error('runMCMC: alphabet required when snapshotPath / checkpointStore is set');
     }
     if (config.errorSnapshotPath !== undefined && !config.alphabet) {
         throw new Error('runMCMC: alphabet required when errorSnapshotPath is set');
@@ -3088,7 +3118,10 @@ export async function runMCMC(
                 return persisted.size > 0 ? serializeExtra(persisted) : undefined;
             })(),
         };
-        fs.writeFileSync(path, JSON.stringify(snapshot));
+        // Route through the injected store when present; otherwise fall back to
+        // the Node fs store for `path` (byte-identical to the old inline write).
+        const store = config.checkpointStore ?? fsCheckpointStoreLazy(path);
+        store.save(snapshot);
     };
 
     let currentIter = startIter;
@@ -3704,8 +3737,9 @@ export async function runMCMC(
             }
         }
 
-        // Periodic snapshot (#150).
-        if (config.snapshotPath && snapshotInterval > 0
+        // Periodic snapshot (#150).  Triggered by a `snapshotPath` OR an
+        // injected `checkpointStore` (the browser/Web-Worker seam).
+        if ((config.snapshotPath || config.checkpointStore) && snapshotInterval > 0
             && (iter + 1) % snapshotInterval === 0) {
             writeSnapshotAsync(iter);
         }
@@ -3762,7 +3796,13 @@ export async function resumeMCMC(
     snapshotPath: string,
     config: MCMCConfig,
 ): Promise<MCMCResult> {
-    const raw = fs.readFileSync(snapshotPath, 'utf-8');
+    // Read via the injected store when present (the `snapshotPath` arg is then a
+    // label only); otherwise the Node fs store for `snapshotPath`.
+    const store = config.checkpointStore ?? fsCheckpointStoreLazy(snapshotPath);
+    const raw = store.load();
+    if (raw === null) {
+        throw new Error(`resumeMCMC: no snapshot found at ${snapshotPath}`);
+    }
     const snapshot: MCMCSnapshot = JSON.parse(raw);
     const alphabet = config.alphabet ?? snapshot.alphabet;
     if (!alphabet) {

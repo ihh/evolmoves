@@ -1,0 +1,29 @@
+{
+    "name": "mixed-init-highkappa-replica-subonly",
+    "description": "Substitution-only tempering, gentle ladder: T_indel = [1,1,1,1] (untempered indel HMM, bounds ancestral-sequence length), T_sub = [1,1.25,1.5,2] (conservative 4-rung ladder). The model-wide T=[1,2,4,8] run blew up alignment lengths 200× on the hot rung; the original sub-only retry kept T_sub=[1,2,4,8] which is still aggressive (substitution likelihood would be flattened 8× on the hot rung, potentially crashing the swap acceptance for sub-mode bridging as well). This gentler ladder targets adjacent-rung sub-likelihood gaps that swap criterion can plausibly accept (target gap per swap pair ~10-20% of cold logL spread). Same 4-leaf, 8 chains 4T+4D, κ=0.98 fixture; swapInterval=50.",
+    "R": 4,
+    "nLeaves": 4,
+    "treeHeight": 1.0,
+    "lambda": 0.49,
+    "mu": 0.5,
+    "r": 0.5,
+    "numIterations": 5000,
+    "burnIn": 1000,
+    "thinning": 50,
+    "moveWeights": {
+        "alignSubtree": 1.0,
+        "pruneGraftAlign": 1.0,
+        "pruneGraft": 1.0,
+        "treeScale": 0.0,
+        "branchSlide": 0.0
+    },
+    "subtreeExpansionProb": 0.6,
+    "bandWidth": 20,
+    "logScaleBound": 0.0,
+    "seedBase": 20260603,
+    "numChains": 8,
+    "numDisplacedChains": 4,
+    "initPerturbationMoves": 5,
+    "temperatures": { "sub": [1, 1.25, 1.5, 2], "indel": [1, 1, 1, 1] },
+    "swapInterval": 50
+}

@@ -63,7 +63,10 @@ header h1 {
 .logo .pot {
     position: absolute; left: 50%;
     transform: translateX(-50%);
-    width: 150px; height: auto;
+    /* Reserve the box from the SVG's aspect (1161×1080) BEFORE it loads.  The pot is bottom-anchored,
+       so with `height: auto` its height jumps 0 → full on load and the whole cauldron pops UPWARD —
+       the "jump" seen mid-fall on slower (mobile) loads.  `aspect-ratio` fixes the height up front. */
+    width: 150px; height: auto; aspect-ratio: 1161 / 1080;
     bottom: -82px;
     filter: saturate(0.45);
     -webkit-mask-image: linear-gradient(to bottom, #000 42%, transparent 55%);
@@ -76,28 +79,50 @@ header h1 {
     100% { filter: saturate(0.45); }
 }
 .logo .critters { position: absolute; inset: 0; }
+/* Each critter's <img> sits in a full-overlay .critter-track <div>.  The img is positioned/animated exactly
+   as if it were a direct child of .critters (the track is inset:0, so its % box is identical) — the track's
+   only job is to carry the horizontal drift on its own transform (composited/smooth, not spun). */
+.logo .critter-track { position: absolute; inset: 0; }
+/* Fleur-de-lis: three tips fanning up + outward from the pot.  The load MOTION (each tip's rise-overshoot-
+   fall parabola + its constant-rate spin) is GENERATED from physics into logo-keyframes.generated.css
+   (imported right after this file in main.tsx): that file sets each critter's rest `translate`/`rotate`, its
+   two decoupled animations, and the @keyframes.  HERE we set only layout (position + size).
+   Centre-anchor: the −50% x-anchor lives in the generated INDIVIDUAL `translate` (applied outside `rotate`,
+   so the spin never skews it); every critter is `left:X%`-anchored, NEVER `right:` (a late-loading
+   `width:auto` <img> would otherwise jerk left as its box grows). */
 .logo .critter { position: absolute; width: auto; opacity: .85; }
-/* Fleur-de-lis: three well-separated tips fanning up + outward from the pot at the base, diving in.
-   On load each settles into place once (500ms, ease-out, ~20px): the two side tips FALL in, the
-   centre tip rises up.  `from`-only keyframes let the resting transform (rotation) supply the end. */
-.logo .critter-0 { height: 20%; left: 9%;  top: 16%; transform: rotate(54deg);  animation: fall-0 800ms ease-out; }   /* left tip — falls in */
-.logo .critter-1 { height: 23%; left: 50%; top: 1%;  transform: translateX(-50%) rotate(-3deg); animation: rise-1 800ms ease-out; } /* centre tip — rises */
-.logo .critter-2 { height: 20%; right: 9%; top: 16%; transform: rotate(-54deg); animation: fall-2 800ms ease-out; }   /* right tip — falls in */
-/* Movement runs ALONG each petal's axis (radial from the base), not straight up/down: the side
-   tips slide in diagonally toward the pot, the centre tip rises vertically.  ~20px total. */
-/* The `--spin` var (a random ±10° per critter, set inline in App) makes each critter spin a little
-   through the fall — it starts rotated by --spin and settles to its resting angle. */
-@keyframes fall-0 { from { transform: translate(-12px, -16px) rotate(calc(54deg + var(--spin, 0deg))); } }             /* left petal: down-right */
-@keyframes rise-1 { from { transform: translateX(-50%) translateY(20px) rotate(calc(-3deg + var(--spin, 0deg))); } }   /* centre petal: up */
-@keyframes fall-2 { from { transform: translate(12px, -16px) rotate(calc(-54deg + var(--spin, 0deg))); } }             /* right petal: down-left */
+.logo .critter-0 { height: 20%; left: 25%; top: 16%; }   /* left tip  */
+.logo .critter-1 { height: 23%; left: 50%; top: 1%;  }   /* centre tip */
+.logo .critter-2 { height: 20%; left: 75%; top: 16%; }   /* right tip  */
 @media (prefers-reduced-motion: reduce) {
     .logo .critter, .logo .pot { animation: none; }
+}
+/* Narrow (portrait-phone) views: the header wraps tall, so a stretched logo balloons the critters
+   and the fleur-de-lis spreads too wide.  Instead: a fixed, compact logo with the three critters
+   stacked in a column, tumbling straight DOWN into the pot. */
+@media (max-width: 560px) {
+    /* Bottom-align the fixed-height logo so the cauldron sits at the header's base, near-flush with
+       the columns below (as the stretched desktop logo does) rather than floating mid-header. */
+    .logo { align-self: flex-end; width: 84px; height: 168px; }
+    .logo .pot { width: 84px; bottom: -34px; }
+    /* Fit the critters to the pot: cap BOTH width and height so a wide-aspect critter scales down
+       (keeping its aspect) instead of overflowing the cauldron.  Landscape/desktop keep them big. */
+    .logo .critter { height: auto; width: auto; max-height: 15.5%; max-width: 52px; }   /* shrunk √2 to sit in the pot */
+    /* Stacked mobile logo — layout only; the compressed-start gravity fall + constant spin (generated)
+       live in the @media block of logo-keyframes.generated.css. */
+    .logo .critter-0 { left: 50%; top: 0%;  }
+    .logo .critter-1 { left: 50%; top: 26%; }
+    .logo .critter-2 { left: 50%; top: 52%; }
 }
 header .sub { margin: 0; color: var(--text-2); font-size: 1.02rem; }
 header .meta { display: block; font-size: .8rem; margin-top: .5rem; color: var(--text-3); }
 
 /* ---- layout ---- */
 .columns { display: grid; grid-template-columns: 1fr 1fr; gap: 1.5rem; align-items: start; }
+/* Grid/flex items default to `min-width: auto` (= min-content), so a wide child — the manifest JSON,
+   a long panel heading — refuses to shrink and pushes the column past the viewport on narrow screens.
+   `min-width: 0` lets them shrink; the manifest scrolls inside its own `overflow` box instead. */
+.columns > * { min-width: 0; }
 @media (max-width: 940px) { .columns { grid-template-columns: 1fr; } }
 .output { position: sticky; top: 1.5rem; }
 
@@ -142,6 +167,41 @@ input[type="radio"], input[type="checkbox"] { accent-color: var(--accent); width
 }
 .checkbox-plugin { margin-bottom: .35rem; }
 
+/* A non-selectable section label inside a radio list (Trees panel sub-headers): small, uppercase,
+   muted — deliberately NOT styled like a `.radio` row so it never reads as a choosable option. */
+.radio-subheader {
+    margin: .5rem 0 .1rem;
+    padding: 0 .4rem;
+    font-size: .72rem; font-weight: 600;
+    text-transform: uppercase; letter-spacing: .05em;
+    color: var(--text-3);
+}
+.radio-bucket:first-child .radio-subheader,
+.radio-group > .radio-bucket:first-of-type .radio-subheader { margin-top: .2rem; }
+/* A nested sub-header (inside .sub-options) needs no top margin — the border-left already offsets it. */
+.sub-options .radio-subheader { margin-top: 0; }
+
+/* Mounted-collapse container for EVERY conditionally-revealed sub-option group (radio sub-options,
+   checkbox sub-forms, the Parameters/Sampler toggle groups, the Files custom-alphabet box, …; see
+   components/Collapse.tsx). The children stay mounted; when the parent control is toggled the block
+   contracts smoothly instead of the list jumping. `max-height` is a generous upper bound that must
+   exceed the tallest revealed group (the tallest is the Sampler "mixing moves" aggregate, which stacks
+   one param-group per active plugin) so the open state shows fully — the opacity fade masks the late
+   height-snap on close, so an over-generous cap costs nothing. */
+.collapse { overflow: hidden; max-height: 90rem; opacity: 1; transition: max-height 220ms ease, opacity 160ms ease; }
+.collapse.collapsed { max-height: 0; opacity: 0; }
+@media (prefers-reduced-motion: reduce) {
+    .collapse { transition: none; }
+}
+
+/* The molecular-clock sub-region, shown only under a dated tree prior. */
+.tree-clock { margin-top: .6rem; padding-top: .5rem; border-top: 1px solid var(--border); }
+
+/* A disabled radio row (e.g. Strict clock — not yet wired in the kernel). */
+.radio.radio-disabled { cursor: not-allowed; color: var(--text-3); }
+.radio.radio-disabled:hover { background: none; }
+.radio.radio-disabled input { cursor: not-allowed; }
+
 /* ---- option fields ---- */
 .opt { display: flex; align-items: center; gap: .6rem; flex-wrap: wrap; }
 .opt-value.path { flex-direction: column; align-items: stretch; gap: .3rem; margin-bottom: .85rem; }
@@ -162,6 +222,48 @@ input[type="radio"], input[type="checkbox"] { accent-color: var(--accent); width
 .opt-value.path input { width: 100%; }
 .opt-default { font-size: .74rem; color: var(--text-3); }
 
+/* ---- aligned option grid (shared) ----
+   A vertical list of `.opt` value-rows whose three parts — flag label, input, default hint — line up in
+   columns instead of wrapping raggedly.  The container defines three tracks (auto-sized label / bounded
+   input / auto-sized default) and each `.opt` row spreads across them with `subgrid`, so the label column
+   auto-fits the widest flag and every input starts at the same x.  Drop `.opt-grid` around ANY flat group
+   of OptionField rows (the MCMC panel, and any similar plain option list) to get the same tidy columns. */
+.opt-grid {
+    display: grid;
+    grid-template-columns: auto minmax(6rem, 13rem) auto;
+    column-gap: .7rem;
+    row-gap: .5rem;
+    align-items: center;
+}
+.opt-grid > .opt {
+    display: grid;
+    grid-column: 1 / -1;
+    grid-template-columns: subgrid;
+    align-items: center;
+    gap: 0;                       /* the container's column-gap governs the spacing between columns */
+    padding: .1rem 0;
+}
+.opt-grid > .opt > .opt-flag { min-width: 0; overflow-wrap: anywhere; }
+.opt-grid > .opt > input,
+.opt-grid > .opt > select { width: 100%; min-width: 0; }   /* fill the (consistent-width) input column */
+.opt-grid > .opt > .opt-default { justify-self: start; }
+/* Narrow screens: stop forcing three columns so nothing is squeezed past the panel padding — each row
+   stacks its label above a full-width input, degrading gracefully instead of overflowing. */
+@media (max-width: 560px) {
+    .opt-grid { grid-template-columns: 1fr; }
+    .opt-grid > .opt {
+        grid-template-columns: 1fr;
+        justify-items: start;
+        row-gap: .15rem;
+    }
+    .opt-grid > .opt > input,
+    .opt-grid > .opt > select { width: 100%; }
+}
+/* (M8) a required-and-empty input: same error token as the manifest build error */
+.opt-error .opt-flag { color: var(--error); }
+.opt-error input[type="text"], .opt-error select { border-color: var(--error); background: var(--error-soft); }
+.opt-error input[type="text"]:focus, .opt-error select:focus { border-color: var(--error); box-shadow: 0 0 0 3px var(--error-soft); }
+
 /* ---- actions ---- */
 .actions { display: flex; align-items: center; gap: .85rem; flex-wrap: wrap; margin-bottom: .6rem; }
 button {
@@ -178,6 +280,76 @@ code {
     background: var(--canvas); padding: .12rem .4rem; border-radius: 5px;
     border: 1px solid var(--border); color: var(--text);
 }
+
+/* ---- Sequence data (direct in-browser entry) ---- */
+.data-intro { margin: 0 0 .85rem; line-height: 1.5; }
+.data-field { margin-bottom: .6rem; }
+.dropzone {
+    position: relative; border: 1.5px dashed var(--border-strong); border-radius: 10px;
+    background: var(--canvas); transition: border-color .12s ease, background .12s ease;
+}
+.dropzone.dragging { border-color: var(--accent); background: var(--accent-soft); }
+.data-textarea {
+    display: block; width: 100%; resize: vertical; min-height: 8.5rem;
+    border: none; background: transparent; border-radius: 10px;
+    padding: .6rem .75rem; font-family: var(--mono); font-size: .8rem; line-height: 1.5; color: var(--text);
+}
+.data-textarea::placeholder { color: var(--text-3); }
+.data-textarea:focus { outline: none; }
+.dropzone:focus-within { border-color: var(--accent); box-shadow: var(--focus); }
+.data-textarea-tree { min-height: 4rem; }
+.data-file { margin-top: .4rem; font-size: .8rem; color: var(--text-2); }
+.data-status { margin: .5rem 0 0; font-size: .86rem; line-height: 1.5; }
+.data-ok { color: var(--success); font-weight: 500; }
+.data-needs { color: var(--text-2); }
+.data-err { color: var(--error); font-family: var(--mono); font-size: .82rem; }
+.data-actions { margin-top: .85rem; }
+.data-file-row { margin-top: .4rem; }
+.data-textarea.prepared-textarea { min-height: 6rem; }
+
+/* ---- SourceInput (reusable READ-file control: path + upload + drop + manual entry) ---- */
+.source-input {
+    position: relative; display: flex; flex-direction: column; gap: .3rem;
+    margin-bottom: .95rem; padding: .55rem .6rem; border: 1px solid transparent; border-radius: 10px;
+    transition: border-color .12s ease, background .12s ease;
+}
+.source-input.dragging { border-color: var(--accent); background: var(--accent-soft); }
+.source-head { display: flex; flex-direction: column; gap: .3rem; }
+.source-label { font-family: var(--sans); font-size: .9rem; font-weight: 500; color: var(--text); }
+.source-controls { display: flex; align-items: stretch; gap: .4rem; flex-wrap: wrap; }
+.source-path {
+    flex: 1 1 12rem; min-width: 0; padding: .5rem .65rem; font: inherit; color: var(--text);
+    border: 1px solid var(--border-strong); border-radius: 7px; background: var(--card);
+}
+.source-path::placeholder { color: var(--text-3); }
+.source-path:focus { outline: none; border-color: var(--accent); box-shadow: var(--focus); }
+/* Small, secondary buttons (the page's default button is a big accent pill). */
+.source-btn {
+    flex: 0 0 auto; padding: .4rem .8rem; font: inherit; font-size: .82rem; font-weight: 500;
+    color: var(--text); background: var(--canvas); border: 1px solid var(--border-strong);
+    border-radius: 7px; cursor: pointer;
+}
+.source-btn:hover:not(:disabled) { background: var(--header-tint); border-color: var(--accent); }
+.source-hint { margin: 0; }
+/* Error-styled required-empty source (matches the M8 opt-error look). */
+.source-input.opt-error .source-label { color: var(--error); }
+.source-input.opt-error .source-path { border-color: var(--error); background: var(--error-soft); }
+.source-input.opt-error .source-path:focus { border-color: var(--error); box-shadow: 0 0 0 3px var(--error-soft); }
+/* The drop overlay while a file is dragged over the control. */
+.source-drop-hint {
+    position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+    pointer-events: none; border-radius: 10px; background: var(--accent-soft);
+    color: var(--accent); font-size: .85rem; font-weight: 600; letter-spacing: .01em;
+}
+.prepared-entry { display: flex; flex-direction: column; }
+
+/* ---- "Load a worked example" row (top of the Input alignment control) ---- */
+.example-loader { display: flex; flex-direction: column; gap: .35rem; margin: .1rem 0 .2rem; }
+.example-loader-label { margin: 0; }
+.example-buttons { display: flex; flex-wrap: wrap; gap: .4rem; }
+.example-citation { margin: 0; line-height: 1.5; }
+.example-citation a { color: var(--accent); text-decoration: none; border-bottom: 1px solid var(--border-strong); }
+.example-citation a:hover { border-color: var(--accent); }
 
 /* ---- selected-model summary ---- */
 .active-list { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: .9rem; }
@@ -205,6 +377,12 @@ code {
 .param-toggle { display: flex; align-items: baseline; gap: .5rem; font-size: .85rem; cursor: pointer; color: var(--text-2); }
 .param-toggle input { margin: 0; position: relative; top: 1px; }
 .param-toggle:hover { color: var(--text); }
+
+/* ---- MCMC move-weight controls (Sampler panel) ---- */
+.moves-section { margin-top: 1rem; padding-top: 1rem; border-top: 1px solid var(--border); }
+.moves-heading { font-size: .95rem; font-weight: 600; margin: 0 0 .3rem; }
+/* the collapsed Advanced-movers group sits below the two visible groups with the same divider rhythm */
+.move-advanced { margin-top: .2rem; border-top: 1px solid var(--border); padding-top: .9rem; }
 
 .muted { color: var(--text-2); } .small { font-size: .84rem; }
 
@@ -248,25 +426,16 @@ code {
 .nf-home:hover { background: var(--accent-soft); border-color: var(--accent); }
 .nf-home:focus-visible { outline: none; box-shadow: var(--focus); }
 
-/* 404 critters: on load they settle in like the main logo (two fall diagonally, the middle rises,
-   ~20px, 800ms ease-out) and their colour saturation pulses once, exactly like the main cauldron
-   (0.45 → 1 → 0.45, ease-in up / ease-out down).  The 404 cauldron itself stays un-pulsed. */
+/* 404 critters: on load they settle in like the main logo — each RISES with a gravity parabola + a
+   separate constant-rate spin, GENERATED from physics into logo-keyframes.generated.css (the .nf-critter-N
+   rules + nf-fall-y-* / nf-spin-* keyframes; --spin is set inline per critter in NotFound), while their
+   colour saturation pulses once (nf-pulse below, 0.45 → 1 → 0.45), exactly like the main cauldron.  The 404
+   cauldron itself stays un-pulsed; reduced-motion is handled in the generated file (loaded after this one). */
 .nf-critter { filter: saturate(0.45); }
-.nf-critter-0 { animation: nf-fall-0 800ms ease-out, nf-pulse 800ms ease-out; }
-.nf-critter-1 { animation: nf-rise-1 800ms ease-out, nf-pulse 800ms ease-out; }
-.nf-critter-2 { animation: nf-fall-2 800ms ease-out, nf-pulse 800ms ease-out; }
-/* `--spin` (random ±10° per critter, set inline in NotFound) adds a little angular momentum:
-   each critter starts rotated by --spin and unwinds to its resting orientation over the fall. */
-@keyframes nf-fall-0 { from { transform: translate(-22px, -30px) rotate(var(--spin, 0deg)); } }   /* left — falls in down-right */
-@keyframes nf-rise-1 { from { transform: translate(0, 32px) rotate(var(--spin, 0deg)); } }         /* centre — rises */
-@keyframes nf-fall-2 { from { transform: translate(22px, -30px) rotate(var(--spin, 0deg)); } }     /* right — falls in down-left */
 @keyframes nf-pulse {
     0%   { filter: saturate(0.45); animation-timing-function: ease-in; }
     50%  { filter: saturate(1);    animation-timing-function: ease-out; }
     100% { filter: saturate(0.45); }
-}
-@media (prefers-reduced-motion: reduce) {
-    .nf-critter, .nf-critter-0, .nf-critter-1, .nf-critter-2 { animation: none; filter: none; }
 }
 
 /* ---- credits footer ---- */
@@ -279,3 +448,112 @@ code {
 }
 .credits a { color: var(--text-2); text-decoration: none; border-bottom: 1px solid var(--border-strong); }
 .credits a:hover { color: var(--accent); border-color: var(--accent); }
+
+/* ── evolmoves.org logo: swaying canopy limbs ──────────────────────────────────
+   Each lifted limb rotates a few degrees about its attachment point once on load (a wind-sway
+   settle, mirroring the falling critters). --em-sway is the limb's random start angle; --em-delay
+   staggers a gust across the tree; the critter rides inside the limb group. */
+.evolmoves-logo { display: block; width: 100%; }
+.evolmoves-logo svg { display: block; width: 100%; height: auto; overflow: visible; }
+/* A branch nudged by a gust: ONE slow ~half-swing — released from ±--em-amp, it swings through
+   equilibrium, overshoots slightly the other way, and settles to rest (roughly half a cycle, no ringing).
+   easeInOutSine (cubic-bezier(0.37,0,0.63,1)) on each half gives a truly sinusoidal velocity — slow at
+   the turning points, fast through the middle. Desynced per-limb by amplitude (incl. sign) + stagger. */
+.em-breeze { animation: em-breeze 1700ms var(--em-bdelay, 0ms) both; }
+@keyframes em-breeze {
+    0%   { transform: rotate(var(--em-amp, 4deg));                animation-timing-function: cubic-bezier(0.37, 0, 0.63, 1); }
+    55%  { transform: rotate(calc(-0.25 * var(--em-amp, 4deg)));  animation-timing-function: cubic-bezier(0.37, 0, 0.63, 1); }
+    100% { transform: rotate(0deg); }
+}
+/* The moon rises a touch on load (behind the branches), curving gently to the LEFT along ONE smooth arc:
+   a quadratic bezier from (4px right, 14px low) up to rest (0,0) with control point (1,7) so it bows left.
+   x AND y are sampled TOGETHER at 8 steps and linear-tweened — the two axes move in lockstep (no wobble
+   from one finishing before the other), so it reads as a single smooth curve.  The .em-moon also carries
+   the halo + saturation pulse: it sits BEHIND the branches in paint order, so its drop-shadow halo (soft
+   10%-sat yellow) renders behind the tree too; the halo colour is literal (unaffected by the saturate). */
+.em-moon { filter: saturate(0.1) drop-shadow(0 0 12px hsl(46, 10%, 55%)); animation: em-moon-rise 1400ms linear both, em-moon-glow 900ms ease-out both; }
+@keyframes em-moon-rise {
+    0%    { transform: translate(4px, 14px); }
+    12.5% { transform: translate(3.28px, 12.25px); }
+    25%   { transform: translate(2.63px, 10.5px); }
+    37.5% { transform: translate(2.03px, 8.75px); }
+    50%   { transform: translate(1.5px, 7px); }
+    62.5% { transform: translate(1.03px, 5.25px); }
+    75%   { transform: translate(0.63px, 3.5px); }
+    87.5% { transform: translate(0.28px, 1.75px); }
+    100%  { transform: translate(0, 0); }
+}
+@keyframes em-moon-glow {
+    0%   { filter: saturate(0.15) drop-shadow(0 0 12px hsl(46, 10%, 55%)); }
+    50%  { filter: saturate(0.2)  drop-shadow(0 0 12px hsl(46, 10%, 55%)); }
+    100% { filter: saturate(0.1)  drop-shadow(0 0 12px hsl(46, 10%, 55%)); }
+}
+/* Critter: soft white glow, DARK throughout with a subtle brightness pulse on load — starts at 0.25,
+   pulses to 0.3, settles at 0.2 (≈20%).  The glow is carried in every keyframe (an animated `filter`
+   overrides a static one) so it stays constant. */
+.em-critter { filter: brightness(0.2) saturate(0.85) drop-shadow(0 0 3px rgba(255,255,255,0.5)); animation: em-pulse 900ms ease-out var(--em-delay, 0ms) both; }
+@keyframes em-pulse {
+    0%   { filter: brightness(0.25) saturate(0.85) drop-shadow(0 0 3px rgba(255,255,255,0.5)); animation-timing-function: ease-in; }
+    50%  { filter: brightness(0.3)  saturate(1.3)  drop-shadow(0 0 3px rgba(255,255,255,0.5)); animation-timing-function: ease-out; }
+    100% { filter: brightness(0.2)  saturate(0.85) drop-shadow(0 0 3px rgba(255,255,255,0.5)); }
+}
+@media (prefers-reduced-motion: reduce) {
+    .em-breeze, .em-moon { animation: none; }
+    .em-critter { animation: none; filter: brightness(0.2) saturate(0.85) drop-shadow(0 0 3px rgba(255,255,255,0.5)); }
+}
+
+/* ── Alphabet picker (built-in model, no -m file) ─────────────────────────────── */
+.alphabet-picker { display: flex; flex-direction: column; gap: 8px; margin: 8px 0 4px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--header-tint); }
+.ap-field { display: flex; flex-direction: column; gap: 3px; }
+.ap-label { font-size: 12px; font-weight: 600; color: var(--text-2); }
+.alphabet-picker select, .alphabet-picker input { font: inherit; padding: 5px 7px; border: 1px solid var(--border-strong); border-radius: 6px; background: var(--card); color: var(--text); }
+.alphabet-picker select:focus, .alphabet-picker input:focus { outline: none; box-shadow: var(--focus); border-color: var(--accent); }
+.ap-hint { margin: 2px 0 0; font-size: 12px; color: var(--text-3); line-height: 1.4; }
+.alphabet-picker.ap-disabled { opacity: 0.5; }
+.param-warning { margin: 4px 0 0; font-size: 12px; color: var(--error); line-height: 1.4; }
+/* Selected radio's parameters render inline right beneath it (see RadioGroup renderSub). */
+.radio-item .plugin-options { margin-left: 1.6rem; }
+.param-toggle.promote-sub { margin-left: 1.6rem; }
+
+/* The point-substitution-model dropdown in the Substitution panel's base option (mirrors the Sampler's
+   proposal dropdown; sits just under the "Point substitution model" radio). */
+.subst-base .subst-model-select { display: block; margin: .15rem 0 .35rem 1.95rem; max-width: 22rem; }
+
+/* Error-styled custom-alphabet field (empty but 'Custom' selected) — matches the M8 opt-error look. */
+.ap-error .ap-label { color: var(--error); }
+.ap-error input[type="text"] { border-color: var(--error); background: var(--error-soft); }
+
+/* (M11) "Advanced / experimental" disclosure inside a radio group; (M13) read-only owned-elsewhere row. */
+.radio-advanced { margin: .2rem 0 0 .1rem; }
+.radio-advanced > summary { cursor: pointer; font-size: .82rem; color: var(--text-2); padding: .3rem .4rem; user-select: none; }
+.radio-advanced > summary:hover { color: var(--text); }
+.radio-owned { cursor: default; opacity: .8; }
+.radio-owned input { cursor: default; }
+
+/* In-browser live sampler (DashboardPanel) — Run/Cancel bar + progress bar. */
+/* Primary "Run in browser" action + live dashboard, above the columns (not buried in a panel). */
+.run-section { margin: .25rem 0 1.5rem; display: flex; flex-direction: column; gap: 1.25rem; }
+.run-cta {
+    align-self: flex-start;
+    font-size: 1.05rem; font-weight: 600; letter-spacing: .01em;
+    padding: .85rem 2.25rem;
+    box-shadow: 0 2px 12px rgba(0, 113, 227, .32);
+}
+.run-cta:disabled { box-shadow: none; }
+.run-cta.running { background: #d9342b; box-shadow: 0 2px 12px rgba(217, 52, 43, .32); }
+.run-cta.running:hover:not(:disabled) { background: #e5453c; }
+
+/* While a run is in flight the frozen config reads as a locked snapshot: dimmed + non-interactive. */
+.columns.running-frozen { opacity: .5; pointer-events: none; filter: saturate(.65); transition: opacity .25s ease; }
+
+/* Live-sampler snapshot row: current tree glyph + alignment overview, above the traces. */
+.sampler-snapshot { display: flex; gap: 1rem; align-items: flex-start; flex-wrap: wrap; margin: .9rem 0 .5rem; }
+.snap-item { display: flex; flex-direction: column; gap: .3rem; }
+.snap-item.snap-msa { flex: 1 1 200px; min-width: 180px; }
+.snap-label { font-size: .68rem; text-transform: uppercase; letter-spacing: .05em; color: var(--text-3); }
+.tree-glyph { border: 1px solid #e8e8ed; border-radius: 8px; background: #fff; }
+.dash-actions { margin: .5rem 0 .2rem; }
+button.secondary { background: var(--accent-soft); color: var(--accent); box-shadow: none; font-weight: 500; padding: .45rem 1.1rem; font-size: .85rem; }
+button.secondary:hover:not(:disabled) { background: #dceaff; }
+.progress { height: 8px; border-radius: 4px; background: #e8e8ed; overflow: hidden; margin: .3rem 0; }
+.progress-fill { height: 100%; background: var(--accent); border-radius: 4px; transition: width .2s ease; }

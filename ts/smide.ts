@@ -816,7 +816,6 @@ export class SmideForwardMatrix {
  */
 export class SmideForwardBandCompact {
   private hmm: SmidePairHMM;
-  private x: LogProfile;
   private y: LogProfile;
   private Lx: Integer;
   private Ly: Integer;
@@ -841,7 +840,6 @@ export class SmideForwardBandCompact {
       throw new Error('SmideForwardBandCompact requires envelope.coordBounds (CoordEnvelope/FullEnvelope/banded); use SmideForwardMatrix for path/local envelopes');
     }
     this.hmm = hmm;
-    this.x = x;
     this.y = y;
     this.Lx = x.length;
     this.Ly = y.length;

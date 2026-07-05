@@ -83,6 +83,18 @@ describe('parseStockholm', () => {
 
     runParseMSATest(pairwise, tree, branchLengths, nodeNameMap, seqs, msa);
   });
+
+  it('historyToStockholm writes extra #=GF annotations (e.g. logL) and they round-trip', () => {
+    const alphabet = ['a','c','d','e','f','g','h','i','k','l','m','n','p','q','r','s','t','v'];
+    const { history } = parseStockholm(readFileSync(__dirname + '/__data__/test.stk', 'utf8'), alphabet);
+    const out = historyToStockholm(history, alphabet, '-', '*', [['logL', '-42.5']]);
+    // the extra annotation is emitted (was silently dropped before the extraGF fix)...
+    expect(out).toContain('#=GF logL -42.5');
+    // ...alongside the mandatory tree line...
+    expect(out).toContain('#=GF NH ');
+    // ...and the parser skips the non-NH #=GF line, so the record still round-trips.
+    expect(() => parseStockholm(out, alphabet)).not.toThrow();
+  });
 });
 
 describe('isValidHistory root-invariance (regression #27)', () => {

@@ -36,10 +36,10 @@
  * fixtures).
  */
 import { Real } from '../mathutil';
-import { History, BuildMSA } from '../history';
+import { BuildMSA } from '../history';
 import { MSAColumn } from '../msa';
 import { TKF92Params } from '../tkf';
-import { LogTargetTerm, Operator, ChainState, StateSlot, EffectClass } from '../priors';
+import { LogTargetTerm, Operator, ChainState, EffectClass } from '../priors';
 import { orderingFromExtra, INDEL_ORDERING_SLOT } from '../indel-ordering';
 import {
   MixDomParams, mixdomOrderedTarget, mixdomPrecompute, mixdomSegmentPosteriors,

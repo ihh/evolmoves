@@ -48,10 +48,27 @@ describe('manifest-builder — pure logic', () => {
     it('implies --time-tree when a tree prior requires it', () => {
         const opts = buildManifestOptions({
             activePlugins: ['bdsky-tree-prior'],
+            optionValues: { dates: '/dates.tsv' },   // (M10) bdsky is a serial prior — requires --dates
             inputPath: '/in.stk', modelPath: '/m.json',
         }, PLUGINS);
         expect(opts.bdsky).toBe(true);
         expect(opts.timeTree).toBe(true);
+    });
+
+    it('(M10) a serial tree prior requires the dates input (bdsky throws without --dates, builds with it)', () => {
+        // Without --dates every tip is age 0 ⇒ a degenerate through-time-sampling run; the builder refuses.
+        expect(() => buildManifestOptions({
+            activePlugins: ['bdsky-tree-prior'],
+            inputPath: '/in.stk', modelPath: '/m.json',
+        }, PLUGINS)).toThrow(/requires.*dates|dates.*input/);
+        // With --dates supplied it builds.
+        const ok = buildManifestOptions({
+            activePlugins: ['bdsky-tree-prior'],
+            optionValues: { dates: '/dates.tsv' },
+            inputPath: '/in.stk', modelPath: '/m.json',
+        }, PLUGINS);
+        expect(ok.bdsky).toBe(true);
+        expect(ok.timeTree).toBe(true);
     });
 
     it('requires a value for a value-flag plugin (e.g. +Γ needs K)', () => {
@@ -66,6 +83,22 @@ describe('manifest-builder — pure logic', () => {
             inputPath: '/in.stk', modelPath: '/m.json',
         }, PLUGINS);
         expect(ok.gamma).toBe(4);
+    });
+
+    it('(M9) rejects an alphabet-restricted factor on the wrong alphabet, allows codon / unknown', () => {
+        // goldman-yang carries alphabetKinds:['codon'] — 61-codon GY94 can't run on protein data.
+        expect(() => buildManifestOptions({
+            activePlugins: ['goldman-yang'], alphabet: 'protein', inputPath: '/in.stk',
+        }, PLUGINS)).toThrow(/codon/);
+        // codon alphabet is fine.
+        expect(() => buildManifestOptions({
+            activePlugins: ['goldman-yang'], alphabet: 'codon', inputPath: '/in.stk',
+        }, PLUGINS)).not.toThrow();
+        // Unknown alphabet (auto-detect: no alphabet, no model file) is allowed — the kernel validates
+        // at run time; the generic rule errs toward showing/allowing a possibly-valid choice.
+        expect(() => buildManifestOptions({
+            activePlugins: ['goldman-yang'], inputPath: '/in.stk',
+        }, PLUGINS)).not.toThrow();
     });
 
     it('an OPTIONAL-argument value-flag (--sample-mixfrag [file]) stands alone (no value required)', () => {
@@ -128,6 +161,51 @@ describe('manifest-builder — pure logic', () => {
         expect(m.options.gtr).toBe(true);
     });
 
+    // Inline (browser-entered) data → self-contained manifest: content is embedded in inputs.inputData /
+    // modelData / leafAnnotationData rather than referenced by a run-machine path.
+    it('embeds inline alignment content in inputs.inputData with NO path required', () => {
+        const m = buildRunManifest({
+            activePlugins: [],
+            inputData: '# STOCKHOLM 1.0\nA ACGT\nB ACGA\n//\n',
+            evolmovesVersion: '1.0.0', gitSha: null, timestamp: '',
+        }, PLUGINS);
+        expect(m.inputs.inputData).toBe('# STOCKHOLM 1.0\nA ACGT\nB ACGA\n//\n');
+        // No path is required; the absolute path is an empty placeholder.
+        expect(m.inputs.inputAbsPath).toBe('');
+        // options.input is NOT set — launch materialises inputData to a temp file and supplies the path.
+        expect('input' in m.options).toBe(false);
+    });
+
+    it('embeds inline model JSON in inputs.modelData and does NOT emit --model or --alphabet', () => {
+        const m = buildRunManifest({
+            activePlugins: [],
+            inputPath: '/abs/in.stk',
+            modelData: '{"alphabet":"acgt"}',
+            alphabet: 'dna',   // ignored: a pasted model wins over a preset alphabet
+            evolmovesVersion: '1.0.0', gitSha: null, timestamp: '',
+        }, PLUGINS);
+        expect(m.inputs.modelData).toBe('{"alphabet":"acgt"}');
+        expect(m.inputs.modelAbsPath).toBe(null);
+        expect('model' in m.options).toBe(false);
+        expect('alphabet' in m.options).toBe(false);
+    });
+
+    it('carries inline tip-dates as a sampling.date leafAnnotationData entry', () => {
+        const m = buildRunManifest({
+            activePlugins: [],
+            inputData: '# STOCKHOLM 1.0\nA ACGT\n//\n',
+            leafAnnotationData: [{ feature: 'sampling.date', content: 'A\t2019.5\n' }],
+            evolmovesVersion: '1.0.0', gitSha: null, timestamp: '',
+        }, PLUGINS);
+        expect(m.inputs.leafAnnotationData).toEqual([{ feature: 'sampling.date', content: 'A\t2019.5\n' }]);
+    });
+
+    it('requires SOME input alignment (a path or inline data), throwing when neither is given', () => {
+        expect(() => buildRunManifest({
+            activePlugins: [], evolmovesVersion: '1.0.0', gitSha: null, timestamp: '',
+        } as never, PLUGINS)).toThrow(/input alignment is required/);
+    });
+
     it('is deterministic: identical config → byte-identical manifest', () => {
         const cfg = {
             activePlugins: ['gtr', 'invariable-sites'],
@@ -135,6 +213,138 @@ describe('manifest-builder — pure logic', () => {
             inputPath: '/a', modelPath: '/b', evolmovesVersion: '1.0.0', gitSha: 'x', timestamp: 'T',
         };
         expect(JSON.stringify(buildRunManifest(cfg, PLUGINS))).toBe(JSON.stringify(buildRunManifest(cfg, PLUGINS)));
+    });
+
+    // Substitution PROMOTE (base→parametric target): the UI activates gtr / goldman-yang, which the
+    // builder maps to --gtr / --sample-gy-omega. gtr samples π by default (weightGtrFreq) with the
+    // exchangeabilities opt-in off (weightGtrExch=0).
+    it('promoting a base model to GTR emits --gtr (π sampled, exchangeabilities opt-in off)', () => {
+        const o = buildManifestOptions({ activePlugins: ['gtr'], inputPath: '/a', alphabet: 'dna' }, PLUGINS);
+        expect(o.gtr).toBe(true);
+        expect(o.weightGtrFreq).toBe(1);
+        expect(o.weightGtrExch).toBe(0);
+    });
+    it('promoting a codon base to Goldman-Yang emits --sample-gy-omega', () => {
+        const o = buildManifestOptions({ activePlugins: ['goldman-yang'], inputPath: '/a', alphabet: 'codon' }, PLUGINS);
+        expect(o.sampleGyOmega).toBe(true);
+    });
+
+    // (M1 reconcile, doc/plans/evolbrew-review-mechanisms.md) The base-TKF92-indel "Sample the indel
+    // parameters" group now selects the 'indel-rates' plugin (so ownership emits its keys and deselect
+    // drops them) rather than setting the raw sampleIndel option with no plugin. An ORPHAN raw
+    // sampleIndel (owned by indel-rates, plugin NOT selected) is correctly dropped by M1 ownership.
+    it('the base-indel group emits --sample-indel + move weights via the indel-rates plugin (M1 ownership)', () => {
+        const o = buildManifestOptions({
+            activePlugins: ['indel-rates'],
+            optionValues: { weightIndelKappa: '1' },
+            inputPath: '/a', alphabet: 'dna',
+        }, PLUGINS);
+        expect(o.sampleIndel).toBe(true);
+        expect(o.weightIndelKappa).toBe(1);
+        // M1: an owned value with its plugin deselected no longer leaks into the manifest.
+        const orphan = buildManifestOptions({
+            activePlugins: [],
+            optionValues: { sampleIndel: true, weightIndelKappa: '1' },
+            inputPath: '/a', alphabet: 'dna',
+        }, PLUGINS);
+        expect(orphan.sampleIndel).not.toBe(true);
+    });
+    it("the 'indel-rates' plugin emits --sample-indel with the κ/rate/r move weights", () => {
+        const o = buildManifestOptions({ activePlugins: ['indel-rates'], inputPath: '/a', alphabet: 'dna' }, PLUGINS);
+        expect(o.sampleIndel).toBe(true);
+        expect(o.weightIndelKappa).toBeGreaterThan(0);
+        expect(o.weightIndelRate).toBeGreaterThan(0);
+        expect(o.weightIndelR).toBeGreaterThan(0);
+    });
+});
+
+// EvolBrew review-fix mechanisms (doc/plans/evolbrew-review-mechanisms.md): M1 ownership-aware
+// emission, M2 declarative conflictsWith validation, M8 required-option validation.
+describe('manifest-builder — review-fix mechanisms (M1/M2/M8)', () => {
+    it('M1: a stale optValue for a NON-active plugin is dropped; an ACTIVE plugin owns its value', () => {
+        // branchOmega is owned by the (deselected) branch-omega plugin → dropped; cat is the active model.
+        const dropped = buildManifestOptions({
+            activePlugins: ['cat'],
+            optionValues: { branchOmega: 'A,B' },
+            inputPath: '/a', modelPath: '/m.json',
+        }, PLUGINS);
+        expect(dropped.branchOmega).toBeUndefined();
+        // The SAME key, with its owning plugin active, IS emitted.
+        const kept = buildManifestOptions({
+            activePlugins: ['branch-omega'],
+            optionValues: { branchOmega: 'A,B' },
+            inputPath: '/a', modelPath: '/m.json',
+        }, PLUGINS);
+        expect(kept.branchOmega).toBe('A,B');
+    });
+
+    it('M1: unowned/global option values (iterations, seed) always pass regardless of selection', () => {
+        const o = buildManifestOptions({
+            activePlugins: [],
+            optionValues: { iterations: '13', seed: '5' },
+            inputPath: '/a',
+        }, PLUGINS);
+        expect(o.iterations).toBe(13);
+        expect(o.seed).toBe(5);
+    });
+
+    it('M2: validateSelection rejects a declared conflictsWith combo (c-mixture + invariable-sites)', () => {
+        expect(() => validateSelection(['c-mixture', 'invariable-sites'], PLUGINS)).toThrow(/conflictsWith|mutually exclusive/);
+        expect(() => validateSelection(['c-mixture', 'gamma-rate-mixture'], PLUGINS)).toThrow(/conflictsWith|mutually exclusive/);
+        // c-mixture composes fine with a tree prior + a clock (no declared conflict).
+        expect(() => validateSelection(['c-mixture', 'yule-tree-prior'], PLUGINS)).not.toThrow();
+    });
+
+    it('M8: an active plugin missing a required option throws a clear, named error', () => {
+        // MASCO needs --masco-deme-data; without it the build must fail (not silently emit a broken run).
+        expect(() => buildManifestOptions({
+            activePlugins: ['masco-tree-prior'],
+            inputPath: '/a',
+        }, PLUGINS)).toThrow(/masco-deme-data|mascoDemeData/);
+        // With the required file supplied it builds.
+        const ok = buildManifestOptions({
+            activePlugins: ['masco-tree-prior'],
+            optionValues: { mascoDemeData: '/demes.tsv' },
+            inputPath: '/a',
+        }, PLUGINS);
+        expect(ok.mascoDemeData).toBe('/demes.tsv');
+        expect(ok.timeTree).toBe(true);
+    });
+});
+
+// The bespoke EvolBrew "Trees" panel emits, from the SAME activePlugins/optionValues, exactly one of
+// three tree-prior states: free branch lengths (uniform | exponential), or a dated tree prior (which
+// implies --time-tree) with a molecular clock. These pin the manifest contract for each.
+describe('manifest-builder — Trees panel contract (tree-prior / branch-length / clock)', () => {
+    it('free + uniform branch lengths (no tree-prior plugin) stays Mode-1: timeTree not enabled, no blPriorRate', () => {
+        const o = buildManifestOptions({ activePlugins: [], inputPath: '/a' }, PLUGINS);
+        // timeTree is a boolean flag, so the builder carries it as `false` (Mode-1) rather than
+        // omitting it; the contract is only that it is NOT enabled (Mode-2 off).
+        expect(o.timeTree).not.toBe(true);
+        expect(o.blPriorRate).toBeUndefined();
+    });
+
+    it('free + exponential branch lengths emits blPriorRate (coerced) and does NOT enable timeTree', () => {
+        const o = buildManifestOptions({
+            activePlugins: ['exponential-branch-length'],
+            optionValues: { blPriorRate: '0.5' },
+            inputPath: '/a',
+        }, PLUGINS);
+        expect(o.blPriorRate).toBe(0.5);
+        // The Exp branch-length prior is a Mode-1 regulariser — it must NOT imply a time-tree.
+        expect(o.timeTree).not.toBe(true);
+    });
+
+    it('a dated tree prior (Yule) implies timeTree', () => {
+        const o = buildManifestOptions({ activePlugins: ['yule-tree-prior'], inputPath: '/a' }, PLUGINS);
+        expect(o.timeTree).toBe(true);
+    });
+
+    it('dated + strict-clock and dated + ucln-clock both imply timeTree (strict is currently a manifest no-op)', () => {
+        const strict = buildManifestOptions({ activePlugins: ['yule-tree-prior', 'strict-clock'], inputPath: '/a' }, PLUGINS);
+        expect(strict.timeTree).toBe(true);
+        const ucln = buildManifestOptions({ activePlugins: ['yule-tree-prior', 'ucln-clock'], inputPath: '/a' }, PLUGINS);
+        expect(ucln.timeTree).toBe(true);
     });
 });
 
@@ -165,4 +375,50 @@ describe('manifest-builder — evolmoves launch round-trip', () => {
             for (const f of [manifestFile, outputFile]) if (fs.existsSync(f)) fs.unlinkSync(f);
         }
     }, 130000);
+
+    // The load-bearing inline-data gate: a manifest carrying the alignment INLINE (inputs.inputData) must
+    // run BYTE-IDENTICALLY to one pointing at a file with the SAME content (launch materialises the inline
+    // blob to a temp file transparently — the run reads content, never the path).
+    it('a manifest with inline inputData runs byte-identically to one pointing at a file with the same content', () => {
+        const inlineManifest = tmpFile('.inline.manifest.json');
+        const pathManifest = tmpFile('.path.manifest.json');
+        const outInline = tmpFile('.inline.stk');
+        const outPath = tmpFile('.path.stk');
+        const files = [inlineManifest, pathManifest, outInline, outPath];
+        try {
+            const stkContent = fs.readFileSync(STK_FILE, 'utf-8');
+            const commonOpts = { iterations: '8', seed: '123', thinning: '2', quiet: true };
+
+            // (1) Inline: the alignment content is embedded in inputs.inputData (no inputPath).
+            const inline = buildRunManifest({
+                activePlugins: [], optionValues: commonOpts,
+                inputData: stkContent, modelPath: MODEL_FILE, outputPath: outInline,
+                evolmovesVersion: '0.0.0', gitSha: null, timestamp: new Date(0).toISOString(),
+            }, PLUGINS);
+            expect(inline.inputs.inputData).toBe(stkContent);
+            expect(inline.inputs.inputAbsPath).toBe('');
+            fs.writeFileSync(inlineManifest, JSON.stringify(inline, null, 2) + '\n');
+
+            // (2) Path: the SAME content referenced by inputAbsPath.
+            const viaPath = buildRunManifest({
+                activePlugins: [], optionValues: commonOpts,
+                inputPath: STK_FILE, modelPath: MODEL_FILE, outputPath: outPath,
+                evolmovesVersion: '0.0.0', gitSha: null, timestamp: new Date(0).toISOString(),
+            }, PLUGINS);
+            expect(viaPath.inputs.inputData).toBeUndefined();
+            fs.writeFileSync(pathManifest, JSON.stringify(viaPath, null, 2) + '\n');
+
+            const cwd = path.resolve(__dirname, '..', '..');
+            const r1 = spawnSync('npx', ['tsx', CLI, 'launch', inlineManifest], { encoding: 'utf-8', timeout: 120000, cwd });
+            const r2 = spawnSync('npx', ['tsx', CLI, 'launch', pathManifest], { encoding: 'utf-8', timeout: 120000, cwd });
+            expect(r1.status).toBe(0);
+            expect(r2.status).toBe(0);
+            expect(fs.existsSync(outInline)).toBe(true);
+            expect(fs.existsSync(outPath)).toBe(true);
+            // Byte-for-byte identical outputs — the materialisation is transparent.
+            expect(fs.readFileSync(outInline, 'utf-8')).toBe(fs.readFileSync(outPath, 'utf-8'));
+        } finally {
+            for (const f of files) if (fs.existsSync(f)) fs.unlinkSync(f);
+        }
+    }, 180000);
 });

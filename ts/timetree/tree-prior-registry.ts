@@ -77,6 +77,9 @@ export const treePriorRegistry: TreePriorDescriptor[] = [
         description: 'Serially-sampled birth-death: sampling through time at rate ψ (fossils / dated genomes).',
         flagKey: 'fbd', cliFlag: '--fbd', exclusiveGroup: 'tree-prior', impliesTimeTree: true,
         outputs: ['timed-tree'],
+        // (M10) serial/dated tree prior — needs dated (fossil / through-time) tips via --dates, else every
+        // tip is age 0 and the through-time-sampling model is degenerate at launch.
+        requiresInput: ['dates'],
         optionKeys: ['fbdDiversificationPrior', 'fbdSerialRatePrior', 'fbdSamplingFraction', 'fbdRootPrior', 'weightFbdDiversification', 'weightFbdTurnover', 'weightFbdSerialRate'],
         impliesTimeTreeMessage: '--fbd implies --time-tree (Mode-2): the fossilised birth-death prior scores node times (serial tip ages via --dates).',
         parameters: [
@@ -103,6 +106,8 @@ export const treePriorRegistry: TreePriorDescriptor[] = [
         description: 'Piecewise-constant birth-death: the genomic-epidemiology R_e(t) estimator.',
         flagKey: 'bdsky', cliFlag: '--bdsky', exclusiveGroup: 'tree-prior', impliesTimeTree: true,
         outputs: ['timed-tree', 'trajectory'],
+        // (M10) serial (through-time-sampling) tree prior — requires dated tips via --dates.
+        requiresInput: ['dates'],
         optionKeys: ['bdskyIntervals', 'bdskyChangeTimes', 'bdskyRho', 'bdskyReSd', 'bdskyDeltaPrior', 'bdskyRootPrior', 'weightBdskyRe', 'weightBdskyDelta', 'weightBdskySamplingProportion'],
         impliesTimeTreeMessage: '--bdsky implies --time-tree (Mode-2): the birth-death skyline scores node times (serial tip ages via --dates).',
         parameters: [
@@ -131,6 +136,8 @@ export const treePriorRegistry: TreePriorDescriptor[] = [
         description: 'Mechanistic SIR-driven birth-death: R_0, population size, prevalence trajectory.',
         flagKey: 'bdsir', cliFlag: '--bdsir', exclusiveGroup: 'tree-prior', impliesTimeTree: true,
         outputs: ['timed-tree', 'trajectory'],
+        // (M10) serial (through-time-sampling) tree prior — requires dated tips via --dates.
+        requiresInput: ['dates'],
         optionKeys: ['bdsirIntervals', 'bdsirPopulation', 'bdsirSampleN', 'bdsirR0Mean', 'bdsirR0Sd', 'bdsirDeltaPrior', 'bdsirRho', 'bdsirRootPrior', 'weightBdsirR0', 'weightBdsirDelta', 'weightBdsirSamplingProportion', 'weightBdsirN'],
         impliesTimeTreeMessage: '--bdsir implies --time-tree (Mode-2): the birth-death-SIR prior scores node times (serial tip ages via --dates).',
         parameters: [
@@ -163,6 +170,8 @@ export const treePriorRegistry: TreePriorDescriptor[] = [
         description: 'Mechanistic SIR-driven coalescent (Volz): R_0, recovery rate γ, prevalence trajectory; the coalescent analog of BDSIR.',
         flagKey: 'phydyn', cliFlag: '--phydyn', exclusiveGroup: 'tree-prior', impliesTimeTree: true,
         outputs: ['timed-tree', 'trajectory'],
+        // (M10) serial (through-time-sampling) tree prior — requires dated tips via --dates.
+        requiresInput: ['dates'],
         optionKeys: ['phydynPopulation', 'phydynSampleN', 'phydynR0Mean', 'phydynR0Sd', 'phydynGammaPrior', 'phydynOriginPrior', 'phydynSubsteps', 'weightPhydynR0', 'weightPhydynGamma', 'weightPhydynOrigin', 'weightPhydynN'],
         impliesTimeTreeMessage: '--phydyn implies --time-tree (Mode-2): the PhyDyn SIR coalescent scores node times (serial tip ages via --dates).',
         parameters: [
@@ -237,12 +246,23 @@ export const treePriorRegistry: TreePriorDescriptor[] = [
         },
     },
     {
-        name: 'bdmm-tree-prior', displayName: 'BDMM (multi-type birth-death)', category: 'phylogeography',
+        name: 'bdmm-tree-prior', displayName: 'BDMM (multi-type birth-death)', category: 'phylogeography', exclusiveGroups: ['phylogeography'],
         description: 'Multi-type / structured birth-death-migration: per-type R_e + between-type migration (structured epidemics).',
         flagKey: 'bdmm', cliFlag: '--bdmm', exclusiveGroup: 'tree-prior', impliesTimeTree: true,
         outputs: ['timed-tree', 'trajectory', 'node-label', 'scalar-posterior'],
         requiresLeafAnnotations: ['phylogeography.deme'],
+        // (M10) structured serial (through-time-sampling) tree prior — requires dated tips via --dates.
+        requiresInput: ['dates'],
         optionKeys: ['bdmmDemeData', 'bdmmRho', 'bdmmReSd', 'bdmmDeltaPrior', 'bdmmMigPrior', 'bdmmRootPrior', 'weightBdmmRe', 'weightBdmmDelta', 'weightBdmmSamplingProportion', 'weightBdmmMigration'],
+        // (M8) --bdmm-deme-data (leaf→type TSV) is REQUIRED for the run (CLI refuses without it, cli:1313).
+        requiredOptionKeys: ['bdmmDemeData'],
+        // (M3) BDMM is a structured birth-death tree prior chosen under Trees — the Phylogeography panel
+        // shows this wayfinding note (even when inactive) so users know where structured phylogeography lives.
+        groupNotes: [{
+            group: 'phylogeography',
+            whenActive: 'BDMM (multi-type birth-death) is selected under Trees.',
+            always: 'Structured birth-death phylogeography is under Trees (BDMM).',
+        }],
         impliesTimeTreeMessage: '--bdmm implies --time-tree (Mode-2): the multi-type birth-death scores node times (serial tip ages via --dates; per-leaf types via --bdmm-deme-data).',
         parameters: [
             { name: 'bdmm.Re', semanticType: 'positive-real', displayName: 'Per-type R_e', description: 'Per-type effective reproduction number (length-K vector).' },
@@ -271,11 +291,23 @@ export const treePriorRegistry: TreePriorDescriptor[] = [
         },
     },
     {
-        name: 'masco-tree-prior', displayName: 'MASCO structured coalescent', category: 'phylogeography',
+        name: 'masco-tree-prior', displayName: 'MASCOT (structured coalescent)', category: 'phylogeography', exclusiveGroups: ['phylogeography'],
         description: 'Structured (multi-deme) coalescent with migration.', flagKey: 'masco', cliFlag: '--masco',
         exclusiveGroup: 'tree-prior', impliesTimeTree: true, outputs: ['timed-tree', 'node-label'],
         requiresLeafAnnotations: ['phylogeography.deme'],
         optionKeys: ['mascoDemeData', 'mascoNe', 'mascoMigration', 'mascoNePrior', 'mascoMigPrior', 'weightMascoNe', 'weightMascoMigration'],
+        // (M8) --masco-deme-data (leaf→deme TSV) is REQUIRED for the run (CLI refuses without it, cli:1287).
+        requiredOptionKeys: ['mascoDemeData'],
+        // (M2) MASCOT and the Lemey trait-CTMC are both single-trait phylogeography models; the CLI
+        // hard-rejects the combo — declare it so the builder + UI catch it too (symmetric with trait-ctmc).
+        conflictsWith: ['trait-ctmc'],
+        // (M3) MASCO is a structured-coalescent tree prior chosen under Trees — the Phylogeography panel
+        // shows this wayfinding note (even when inactive) so users know where structured phylogeography lives.
+        groupNotes: [{
+            group: 'phylogeography',
+            whenActive: 'MASCO (structured coalescent) is selected under Trees.',
+            always: 'Structured-coalescent phylogeography is under Trees (MASCO).',
+        }],
         impliesTimeTreeMessage: '--masco implies --time-tree (Mode-2): the structured coalescent needs node times.',
         parameters: [
             { name: 'mascot.Ne', semanticType: 'positive-real', displayName: 'Per-deme effective size Ne', description: 'Per-deme effective population size (length-K vector).' },
