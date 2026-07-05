@@ -61,8 +61,11 @@ export function DashboardPanel({ s }: { s: SamplerState }) {
                     )}
                     {s.msa && (
                         <div className="snap-item snap-msa">
-                            <div className="snap-label">alignment</div>
-                            <MsaOverview names={s.msa.names} symbols={s.msa.symbols} matrix={s.msa.matrix} />
+                            <div className="snap-label">alignment <span className="small muted">· size ∝ recent change</span></div>
+                            <MsaOverview
+                                names={s.msa.names} symbols={s.msa.symbols} matrix={s.msa.matrix}
+                                colActivity={s.colActivity ?? undefined} rowActivity={s.rowActivity ?? undefined}
+                            />
                         </div>
                     )}
                 </div>

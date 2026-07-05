@@ -19,10 +19,19 @@ import { GetTreeNodes, treeToNewick } from '../../ts/tree';
 import type { StateSlot } from '../../ts/priors';
 import { resolveRunInputs } from './sampler-inputs';
 import { overviewMatrix, computeConsensus } from './data-input';
+import { updateActivity, ACTIVITY_DECAY } from './msa-fisheye';
 import type { ToWorker, FromWorker } from './sampler-protocol';
 
 let cancelled = false;
 const post = (m: FromWorker) => (self as unknown as Worker).postMessage(m);
+
+// Run-scoped MSA-fisheye activity state (RESET at the top of every 'start' — no stale carry-over
+// between runs).  `prevOverview` is the last thinned sample's residue matrix (for cell-change
+// detection); `colActivity`/`rowActivity` are the exponentially-decaying per-column / per-row
+// recency-of-change that drive the geometric magnification in `MsaOverview`.
+let prevOverview: { matrix: number[][] } | null = null;
+let colActivity: number[] = [];
+let rowActivity: number[] = [];
 
 /** The current sampled tree as a Newick string (for the dashboard's live tree glyph) — mirrors the
  *  `historyToStockholm` #=GF NH construction (root = max node id; Node<i> fallback names). */
@@ -81,6 +90,10 @@ self.onmessage = async (e: MessageEvent<ToWorker>) => {
     const msg = e.data;
     if (msg.type === 'cancel') { cancelled = true; return; }
     if (msg.type !== 'start') return;
+    // Reset the fisheye activity state for this fresh run (critical — no carry-over from a prior run).
+    prevOverview = null;
+    colActivity = [];
+    rowActivity = [];
     try {
         await initBrowserWasm();                                     // MUST precede the first MCMC step
         const { initialHistory, params, alphabet, opts } = resolveRunInputs(msg.manifest);
@@ -108,7 +121,15 @@ self.onmessage = async (e: MessageEvent<ToWorker>) => {
                 if (cancelled) return;
                 post({ type: 'sample', iter, logL, logPrior, params: scalarsFromExtra(latestExtra, h) });
                 if (iter > lastProgress + PROGRESS_EVERY) { post({ type: 'progress', iter, total }); lastProgress = iter; }
-                if (sampleCount % MSA_EVERY === 0) post({ type: 'msa', iter, msa: overviewMatrix(h, alphabet), newick: historyNewick(h) });
+                // Update the fisheye activity EVERY thinned sample (a single move touches only a cell or
+                // two, so we must diff every sample or the change is missed between MSA posts).  Cheap for
+                // the small in-browser alignments; a per-column/row hash is the later optimisation.
+                const cur = overviewMatrix(h, alphabet);
+                ({ colActivity, rowActivity } = updateActivity(prevOverview?.matrix ?? null, cur.matrix, colActivity, rowActivity, ACTIVITY_DECAY));
+                prevOverview = { matrix: cur.matrix };
+                if (sampleCount % MSA_EVERY === 0) {
+                    post({ type: 'msa', iter, msa: cur, newick: historyNewick(h), colActivity: colActivity.slice(), rowActivity: rowActivity.slice() });
+                }
                 sampleCount++;
             },
             // Cooperative Stop: the main thread posts {type:'cancel'} → the runner breaks + RETURNS NORMALLY,
