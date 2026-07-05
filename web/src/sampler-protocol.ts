@@ -73,7 +73,8 @@ export type FromWorker =
     | { type: 'msa'; iter: number; snapshot: LiveSnapshot }
     | ResultsMsg
     | { type: 'done'; summary: RunSummary }
-    | { type: 'error'; message: string };
+    | { type: 'diag'; text: string }                       // copyable debug breadcrumb (prod debugging)
+    | { type: 'error'; message: string; stack?: string };
 
 /** The post-run posterior consensus: the MEA consensus alignment (as an {@link MsaSnapshot} the
  *  MsaOverview renders) + the maximum-clade-credibility consensus tree (Newick) + their scores.

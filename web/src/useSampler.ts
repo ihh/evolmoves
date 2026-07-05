@@ -36,6 +36,10 @@ export interface SamplerState {
     /** post-run consensus (MEA alignment + MCC tree); null until a completed/stopped run decodes it. */
     results: ResultsMsg | null;
     error: string | null;
+    /** worker error stack, if any (copyable prod diagnostics). */
+    errorStack: string | null;
+    /** worker debug breadcrumbs since the run started (copyable prod diagnostics). */
+    diagnostics: string[];
     seedInfo: string | null;
 }
 
@@ -58,9 +62,10 @@ export function useSampler() {
     const progressRef = useRef<{ iter: number; total: number }>({ iter: 0, total: 0 });
     const snapshotRef = useRef<LiveSnapshot | null>(null);
     const stopFallbackRef = useRef<number | null>(null);
+    const diagRef = useRef<string[]>([]);
     // Rare/terminal state is ordinary React state.
-    const [meta, setMeta] = useState<{ status: SamplerStatus; summary: RunSummary | null; results: ResultsMsg | null; error: string | null; seedInfo: string | null }>(
-        { status: 'idle', summary: null, results: null, error: null, seedInfo: null });
+    const [meta, setMeta] = useState<{ status: SamplerStatus; summary: RunSummary | null; results: ResultsMsg | null; error: string | null; errorStack: string | null; seedInfo: string | null }>(
+        { status: 'idle', summary: null, results: null, error: null, errorStack: null, seedInfo: null });
     const [, setTick] = useState(0);
 
     const scheduleRender = useCallback(() => {
@@ -79,6 +84,7 @@ export function useSampler() {
         seriesRef.current = {};
         progressRef.current = { iter: 0, total: 0 };
         snapshotRef.current = null;
+        diagRef.current = [];
     }, []);
 
     // Stop (do NOT discard): a partially-completed run is still a valid, shorter sample.  Ask the worker to
@@ -106,7 +112,7 @@ export function useSampler() {
     const start = useCallback((manifest: RunManifest) => {
         teardown();                                           // re-run: kill any prior worker + pending frame first
         resetLive();
-        setMeta({ status: 'running', summary: null, results: null, error: null, seedInfo: null });
+        setMeta({ status: 'running', summary: null, results: null, error: null, errorStack: null, seedInfo: null });
         setTick((t) => t + 1);
         const w = new Worker(new URL('./sampler.worker.ts', import.meta.url), { type: 'module' });
         workerRef.current = w;
@@ -147,9 +153,13 @@ export function useSampler() {
                     setMeta((m) => ({ ...m, status: 'done', summary: msg.summary }));
                     setTick((t) => t + 1);
                     break;
+                case 'diag':
+                    diagRef.current.push(msg.text);
+                    scheduleRender();
+                    break;
                 case 'error':
                     teardown();
-                    setMeta((m) => ({ ...m, status: 'error', error: msg.message }));
+                    setMeta((m) => ({ ...m, status: 'error', error: msg.message, errorStack: msg.stack ?? null }));
                     setTick((t) => t + 1);
                     break;
             }
@@ -157,7 +167,7 @@ export function useSampler() {
         w.onerror = (e) => {
             if (workerRef.current !== w) return;
             teardown();
-            setMeta((m) => ({ ...m, status: 'error', error: e.message || 'Worker error.' }));
+            setMeta((m) => ({ ...m, status: 'error', error: e.message || 'Worker error.', errorStack: `${e.filename}:${e.lineno}:${e.colno}` }));
             setTick((t) => t + 1);
         };
         w.postMessage({ type: 'start', manifest });
@@ -169,7 +179,7 @@ export function useSampler() {
     for (const [k, s] of Object.entries(seriesRef.current)) series[k] = s.points;
     return {
         status: meta.status, series, snapshot: snapshotRef.current,
-        progress: progressRef.current,
+        progress: progressRef.current, diagnostics: diagRef.current, errorStack: meta.errorStack,
         summary: meta.summary, results: meta.results, error: meta.error, seedInfo: meta.seedInfo, start, stop,
     };
 }
