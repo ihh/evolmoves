@@ -87,6 +87,9 @@ export interface AnalysisHooks {
      *  surface the setup).  The CLI uses it to capture the initial move-weights for
      *  its post-run adapted-move-mix report. */
     onSetup?: (setup: AnalysisSetup) => void;
+    /** Cooperative-cancellation predicate ({@link MCMCConfig.shouldStop}) — a Web Worker's Stop button
+     *  wires this so the chain halts yet RETURNS NORMALLY, its partial trace preserved. */
+    shouldStop?: () => boolean;
 }
 
 /** Everything the CLI's dispatch paths (single / replica / multichain / families)
@@ -1124,6 +1127,7 @@ export async function buildAnalysisConfig(
             // likelihood-weighted policy fills the trace; off ⇒ both undefined ⇒ bit-identical.
             logTrajectory: hooks?.logTrajectory,
             onProposal: hooks?.onProposal,
+            shouldStop: hooks?.shouldStop,
             adaptMoveWeights,
             moveWeightAdaptObjective,
             moveWeightAdaptInterval,

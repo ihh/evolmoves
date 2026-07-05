@@ -60,6 +60,7 @@ export function useSampler() {
     const progressRef = useRef<{ iter: number; total: number }>({ iter: 0, total: 0 });
     const msaRef = useRef<MsaSnapshot | null>(null);
     const newickRef = useRef<string | null>(null);
+    const stopFallbackRef = useRef<number | null>(null);
     // Rare/terminal state is ordinary React state.
     const [meta, setMeta] = useState<{ status: SamplerStatus; summary: RunSummary | null; results: ResultsMsg | null; error: string | null; seedInfo: string | null }>(
         { status: 'idle', summary: null, results: null, error: null, seedInfo: null });
@@ -74,6 +75,7 @@ export function useSampler() {
         workerRef.current?.terminate();
         workerRef.current = null;
         if (rafRef.current != null) { cancelAnimationFrame(rafRef.current); rafRef.current = null; }
+        if (stopFallbackRef.current != null) { clearTimeout(stopFallbackRef.current); stopFallbackRef.current = null; }
     }, []);
 
     const resetLive = useCallback(() => {
@@ -83,14 +85,26 @@ export function useSampler() {
         newickRef.current = null;
     }, []);
 
-    // Stop (do NOT discard): a partially-completed run is still a valid, shorter sample.  Halt the worker
-    // but KEEP the accumulated trace + MSA + progress, and mark the run 'done' so the results stay on screen
-    // (and downloadable).  A fresh start() resets everything.
+    // Stop (do NOT discard): a partially-completed run is still a valid, shorter sample.  Ask the worker to
+    // halt COOPERATIVELY — its runner breaks + RETURNS NORMALLY, decodes the posterior consensus on the
+    // partial trace, and posts 'results' + 'done' (which tears down here + keeps the trace on screen).  Do
+    // NOT hard-terminate now — that would discard the trace before the consensus decode.  Fallback: if the
+    // worker doesn't respond in ~8 s (stuck in one long uninterruptible WASM call), force it so the UI never
+    // hangs.  A fresh start() resets everything.
     const stop = useCallback(() => {
-        workerRef.current?.postMessage({ type: 'cancel' });   // cooperative stop (the worker also honours it)…
-        teardown();                                           // …then hard-terminate (authoritative + immediate)
-        setMeta((m) => (m.status === 'running' ? { ...m, status: 'done' } : m));
-        setTick((t) => t + 1);
+        const w = workerRef.current;
+        if (!w) return;
+        w.postMessage({ type: 'cancel' });
+        if (stopFallbackRef.current == null) {
+            stopFallbackRef.current = window.setTimeout(() => {
+                stopFallbackRef.current = null;
+                if (workerRef.current === w) {
+                    teardown();
+                    setMeta((m) => (m.status === 'running' ? { ...m, status: 'done' } : m));
+                    setTick((t) => t + 1);
+                }
+            }, 8000);
+        }
     }, [teardown]);
 
     const start = useCallback((manifest: RunManifest) => {

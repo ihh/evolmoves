@@ -111,6 +111,9 @@ self.onmessage = async (e: MessageEvent<ToWorker>) => {
                 if (sampleCount % MSA_EVERY === 0) post({ type: 'msa', iter, msa: overviewMatrix(h, alphabet), newick: historyNewick(h) });
                 sampleCount++;
             },
+            // Cooperative Stop: the main thread posts {type:'cancel'} → the runner breaks + RETURNS NORMALLY,
+            // so the consensus block below still runs on the partial trace (vs a hard terminate that discards it).
+            shouldStop: () => cancelled,
         });
 
         const logLs = result.logLikelihoods ?? [];
@@ -133,8 +136,9 @@ self.onmessage = async (e: MessageEvent<ToWorker>) => {
                     nSamples: c.nSamples,
                     columnReliabilities: c.columnReliabilities,
                 });
-            } catch {
-                /* soft: consensus decode failed on this trace — skip results, still finish the run. */
+            } catch (err) {
+                // soft: consensus decode failed on this trace — skip results, still finish the run.
+                console.warn('EvolBrew: consensus decode skipped:', err);
             }
         }
 

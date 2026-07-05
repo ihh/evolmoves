@@ -1141,6 +1141,10 @@ export interface MCMCConfig {
     /** Wall-clock cap.  Chain exits early once this is exceeded.
      *  Default 1800 (30 min). */
     maxWallClockSeconds?: number;
+    /** Cooperative-cancellation predicate, checked once per iteration.  When it returns true the chain
+     *  breaks and `runMCMC` RETURNS NORMALLY (partial result, `stoppedReason: 'cancelled'`) — so a Web
+     *  Worker's Stop can halt yet still hand back the retained trace.  Undefined ⇒ no-op (node-identical). */
+    shouldStop?: () => boolean;
     /** #174: cap the SMIDE Forward working memory (envelope-cell count).  Finite
      *  ⇒ the alignment-proposal kernels sample/score via O(SMIDE·min(Lx,Ly))
      *  linear-space strips instead of the full Lx·Ly matrix (same proposal
@@ -1466,7 +1470,7 @@ export interface MCMCResult {
     wallClockHit: boolean;
     /** Why the chain stopped: ran out of `numIterations`, hit the wall-clock
      *  cap, or (hands-free) reached `targetESS`. */
-    stoppedReason: 'iterations' | 'wallClock' | 'targetESS' | 'asdsf';
+    stoppedReason: 'iterations' | 'wallClock' | 'targetESS' | 'asdsf' | 'cancelled';
     /** Which compute tier (gpu/wasm/ts) each DP engine actually used during
      *  this run — behaviour-neutral observability (ts/tier-usage.ts). Counts are
      *  per-call dispatches: forward ≈ #alignment-DP builds, felsenstein ≈
@@ -3135,6 +3139,14 @@ export async function runMCMC(
     try {
     for (let iter = startIter; iter < config.numIterations; iter++) {
         currentIter = iter;
+        // Cooperative cancellation (e.g. a Web Worker's Stop button): halt the chain but RETURN normally so
+        // the caller gets the partial result (the retained `sampledHistories` → the browser consensus decode),
+        // instead of a hard worker.terminate() that discards everything. Undefined for every other caller ⇒
+        // a no-op ⇒ node byte-identical.
+        if (config.shouldStop?.()) {
+            result.stoppedReason = 'cancelled';
+            break;
+        }
         if (Number.isFinite(wallClockCapMs)
             && Date.now() - wallClockStartMs > wallClockCapMs) {
             result.wallClockHit = true;
