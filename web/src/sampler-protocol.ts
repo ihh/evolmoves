@@ -40,7 +40,7 @@ export type FromWorker =
     | { type: 'setup'; totalIterations: number; seriesNames: string[]; seedInfo: string; initialLogL?: number }
     | { type: 'progress'; iter: number; total: number }
     | SampleMsg
-    | { type: 'msa'; iter: number; msa: MsaSnapshot; newick: string }
+    | { type: 'msa'; iter: number; msa: MsaSnapshot; newick: string; colActivity: number[]; rowActivity: number[] }
     | ResultsMsg
     | { type: 'done'; summary: RunSummary }
     | { type: 'error'; message: string };
