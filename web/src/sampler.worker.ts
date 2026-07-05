@@ -27,6 +27,9 @@ import type { ToWorker, FromWorker } from './sampler-protocol';
 let cancelled = false;
 const post = (m: FromWorker) => (self as unknown as Worker).postMessage(m);
 
+const BOIL_K = 4;                // ancestral "boil": independent exact posterior draws shipped per snapshot
+const BOIL_CELL_CAP = 300_000;   // skip the boil (K→1) above ~this many node×col×K cells (data volume)
+
 // Large / structural slots we never surface as a scalar trace series.
 const SKIP_SLOTS = new Set(['tree.branchLengths']);
 // Friendly component labels for a few well-known small RealArray slots.  A `null` entry hides
@@ -105,14 +108,19 @@ self.onmessage = async (e: MessageEvent<ToWorker>) => {
                 // Periodic history snapshot for the live view: leaves + ancestral rows in one shared
                 // row order (LiveHistoryView renders the tree + alignment against it, in lockstep).
                 if (sampleCount % MSA_EVERY === 0) {
-                    // Display-only ancestral draw (Felsenstein peeling + stochastic traceback). A fresh
-                    // constant-seeded RNG makes it a deterministic function of the history, so internal rows
-                    // change only where the history changed. Approximate under mixture/CAT models (uses the
-                    // collapsed params.sub) — fine for a live glyph; soft-fail to leaf-only rows on error.
-                    let anc: NodeSeqMap | undefined;
-                    try { anc = sampleAncestralSequences(h, params.sub, Math.max(...GetTreeNodes(h.tree)), seededRNG(0x5eed)); }
-                    catch { anc = undefined; }
-                    post({ type: 'msa', iter, snapshot: liveSnapshot(h, alphabet, anc) });
+                    // Ancestral rows: K EXACT posterior draws (Felsenstein peeling + stochastic traceback).
+                    // draws[0] fills the alignment's internal rows; all K feed the client "boil" (uncertain
+                    // positions shimmer among the draws). Deterministic seeds ⇒ stable given the history.
+                    // Capped by size (K→1 for huge alignments); approximate under mixtures (collapsed
+                    // params.sub); soft-fails to no ancestral rows on error.
+                    let draws: NodeSeqMap[] = [];
+                    try {
+                        const root = Math.max(...GetTreeNodes(h.tree));
+                        const K = GetTreeNodes(h.tree).size * BuildMSA(h).length * BOIL_K <= BOIL_CELL_CAP ? BOIL_K : 1;
+                        for (let k = 0; k < K; k++) draws.push(sampleAncestralSequences(h, params.sub, root, seededRNG(0x5eed + k * 7919)));
+                    } catch { draws = []; }
+                    const snapshot = liveSnapshot(h, alphabet, draws[0], draws.length > 1 ? draws : undefined);
+                    post({ type: 'msa', iter, snapshot });
                 }
                 sampleCount++;
             },

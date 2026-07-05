@@ -281,7 +281,9 @@ export function overviewMatrix(history: History, alphabet: Alphabet): OverviewMa
  * internal rows render as all-gap.  `treeX∈[0,1]` is a cumulative-branch-length phylogram (depth
  * cladogram fallback when the tree has no lengths); `parentRow` links each row to its parent's row.
  */
-export function liveSnapshot(history: History, alphabet: Alphabet, ancestralSeqs?: NodeSeqMap): LiveSnapshot {
+export function liveSnapshot(
+    history: History, alphabet: Alphabet, ancestralSeqs?: NodeSeqMap, boilDrawsList?: NodeSeqMap[],
+): LiveSnapshot {
     const tree = history.tree;
     const root = Math.max(...GetTreeNodes(tree));            // == BuildMSA's root, so positions line up
 
@@ -342,7 +344,22 @@ export function liveSnapshot(history: History, alphabet: Alphabet, ancestralSeqs
         const p = parentById.get(node);
         parentRow.push(p === undefined ? -1 : rowOf.get(p)!);
     }
-    return { symbols: alphabet.map((s) => String(s)), matrix, nodeIds, isLeaf, names, treeX, parentRow };
+
+    // Optional "boil": K exact ancestral draws → per-internal-row per-column residue (reusing the same
+    // MSA positions), so the client shimmers each internal cell among them.
+    let boilRows: number[] | undefined, boilDraws: number[][][] | undefined;
+    if (boilDrawsList && boilDrawsList.length > 0) {
+        boilRows = [];
+        for (let r = 0; r < orderedNodes.length; r++) if (degree(orderedNodes[r], tree) !== 1) boilRows.push(r);
+        const brows = boilRows;
+        boilDraws = boilDrawsList.map((draw) => brows.map((r) => {
+            const seq = draw.get(orderedNodes[r]) ?? [];
+            const row = new Array<number>(nCols);
+            for (let c = 0; c < nCols; c++) { const pos = msa[c].get(orderedNodes[r]); row[c] = pos === undefined ? -1 : (seq[pos] ?? -1); }
+            return row;
+        }));
+    }
+    return { symbols: alphabet.map((s) => String(s)), matrix, nodeIds, isLeaf, names, treeX, parentRow, boilRows, boilDraws };
 }
 
 /** The post-run consensus summary the sampler Worker posts to the dashboard: the MEA consensus

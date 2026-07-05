@@ -28,6 +28,12 @@ const FIXED_H = 160;    // fixed total height (px) — tree and alignment share 
 const TREE_W = 150;     // tree canvas width (px)
 const PAD = 6;          // tree horizontal padding (px)
 const OLD = -1e12;      // "never modified" ⇒ Δt huge
+const BOIL_HZ = 5;      // ancestral shimmer: how often each internal cell re-picks among the K draws
+
+/** cheap 3-int hash → an unsigned int (per-cell, per-time-step draw selection for the boil). */
+function hash3(a: number, b: number, c: number): number {
+    return ((Math.imul(a, 73856093) ^ Math.imul(b, 19349663) ^ Math.imul(c, 83492791)) >>> 0);
+}
 
 /** Split `total` px among `weights` proportionally, each ≥ 1 px, summing to EXACTLY `total`. */
 function allocate(weights: number[], total: number): number[] {
@@ -56,6 +62,7 @@ export function LiveHistoryView({ snapshot }: { snapshot: LiveSnapshot }) {
     const lastRowRef = useRef<number[]>([]);
     const lastCellRef = useRef<number[][]>([]);
     const entropyRef = useRef<number[]>([]);   // S per column (leaf-only)
+    const boilIdxRef = useRef<number[]>([]);   // row → index into boilRows (-1 for leaves / no boil)
     const strokeRef = useRef('#3a86c8');
     const rafRef = useRef<number | null>(null);
 
@@ -101,6 +108,11 @@ export function LiveHistoryView({ snapshot }: { snapshot: LiveSnapshot }) {
             S[c] = bits / (n * log2A);                         // spec: entropyBits / (nUngappedLeaf · log2 A)
         }
         entropyRef.current = S;
+
+        // row → boil-draw index (for the per-frame ancestral shimmer)
+        const bi = new Array<number>(nRows).fill(-1);
+        if (snapshot.boilRows) snapshot.boilRows.forEach((r, i) => { bi[r] = i; });
+        boilIdxRef.current = bi;
     }, [snapshot]);
 
     // Single rAF loop drawing BOTH canvases against ONE shared h[]/yTop[] — guaranteed lockstep.
@@ -141,19 +153,23 @@ export function LiveHistoryView({ snapshot }: { snapshot: LiveSnapshot }) {
                 if (msaCanvas.height !== fixedH) msaCanvas.height = fixedH;
                 mctx.fillStyle = `rgb(${GAP_COLOR[0]},${GAP_COLOR[1]},${GAP_COLOR[2]})`;
                 mctx.fillRect(0, 0, fixedW, fixedH);
+                const boilDraws = snap.boilDraws, bidx = boilIdxRef.current;
+                const K = boilDraws ? boilDraws.length : 0, step = Math.floor(tSec * BOIL_HZ);
                 for (let r = 0; r < nRows; r++) {
-                    const row = matrix[r], rh = h[r], cr = lcell[r] ?? []; let x = 0;
+                    const row = matrix[r], rh = h[r], cr = lcell[r] ?? [], leaf = snap.isLeaf[r];
+                    const bi = leaf ? -1 : bidx[r]; let x = 0;
                     for (let c = 0; c < nCols; c++) {
-                        const code = row[c], cw = w[c];
+                        const cw = w[c];
+                        // internal cells "boil": pick one of the K exact ancestral draws (per cell, time-stepped)
+                        let code = row[c];
+                        if (K > 0 && bi >= 0) code = boilDraws![hash3(r, c, step) % K][bi][c];
                         if (code >= 0) {
                             const rgb = table[code] ?? UNKNOWN_COLOR;
-                            const br = C + (1 - C) * Math.exp(-R * (now - (cr[c] ?? OLD)) / 1000);
+                            // leaves: per-cell recency brightness; internals: full (the boil IS their animation)
+                            const br = leaf ? C + (1 - C) * Math.exp(-R * (now - (cr[c] ?? OLD)) / 1000) : 1;
                             const s = sat[c];
                             const L = 0.299 * rgb[0] + 0.587 * rgb[1] + 0.114 * rgb[2];   // luminance/grey
-                            const rr = br * (L + s * (rgb[0] - L));       // desaturate toward grey, then brightness
-                            const gg = br * (L + s * (rgb[1] - L));
-                            const bb = br * (L + s * (rgb[2] - L));
-                            mctx.fillStyle = `rgb(${Math.round(rr)},${Math.round(gg)},${Math.round(bb)})`;
+                            mctx.fillStyle = `rgb(${Math.round(br * (L + s * (rgb[0] - L)))},${Math.round(br * (L + s * (rgb[1] - L)))},${Math.round(br * (L + s * (rgb[2] - L)))})`;
                             mctx.fillRect(x, yTop[r], cw, rh);
                         }
                         x += cw;

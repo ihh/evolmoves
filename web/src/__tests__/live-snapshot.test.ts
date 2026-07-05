@@ -45,3 +45,38 @@ test('liveSnapshot: one row per node, well-formed layout, leaf-consistent, ances
     expect(s2.matrix.some((row, r) => !s2.isLeaf[r] && row.some((x) => x >= 0))).toBe(true);
     for (let r = 0; r < nodes.length; r++) if (s2.isLeaf[r]) expect(s2.matrix[r]).toEqual(s.matrix[r]);
 });
+
+test('liveSnapshot boil: K draws → per-internal-row per-column residues, gaps consistent', () => {
+    const fasta = WORKED_EXAMPLES.find((e) => e.id === 'globins')!.fasta;
+    const alphabet = resolveAlphabet('auto', fasta, detectFormat(fasta));
+    const h = parseData(fasta, undefined, alphabet).history!;
+    const nodes = [...GetTreeNodes(h.tree)];
+    const internals = nodes.filter((n) => degree(n, h.tree) !== 1);
+    const nCols = liveSnapshot(h, alphabet).matrix[0].length;
+    // three fake draws: internal node → a constant residue k (so present cells differ across draws)
+    const draws: NodeSeqMap[] = [0, 1, 2].map((k) => {
+        const m = new Map<number, number[]>();
+        for (const n of internals) m.set(n, new Array(nCols + 1).fill(k));
+        return m;
+    });
+    const s = liveSnapshot(h, alphabet, draws[0], draws);
+    expect(s.boilRows).toBeDefined();
+    expect(s.boilDraws).toBeDefined();
+    expect(s.boilDraws!.length).toBe(3);
+    expect(s.boilRows!.length).toBe(internals.length);
+    expect(s.boilRows!.every((r) => !s.isLeaf[r])).toBe(true);           // boil rows are the internal rows
+    for (const draw of s.boilDraws!) {
+        expect(draw.length).toBe(s.boilRows!.length);
+        for (const row of draw) expect(row.length).toBe(nCols);
+    }
+    // present cell ⇒ draw k shows residue k; gap ⇒ -1 in ALL draws (presence is draw-independent)
+    let presentSeen = false;
+    for (let i = 0; i < s.boilRows!.length; i++) {
+        for (let c = 0; c < nCols; c++) {
+            const v0 = s.boilDraws![0][i][c];
+            if (v0 < 0) { expect(s.boilDraws![1][i][c]).toBe(-1); expect(s.boilDraws![2][i][c]).toBe(-1); }
+            else { presentSeen = true; expect(v0).toBe(0); expect(s.boilDraws![1][i][c]).toBe(1); expect(s.boilDraws![2][i][c]).toBe(2); }
+        }
+    }
+    expect(presentSeen).toBe(true);                                       // the boil actually differs somewhere
+});
