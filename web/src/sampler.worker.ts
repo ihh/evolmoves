@@ -18,7 +18,7 @@ import { BuildMSA, type History } from '../../ts/history';
 import { GetTreeNodes, treeToNewick } from '../../ts/tree';
 import type { StateSlot } from '../../ts/priors';
 import { resolveRunInputs } from './sampler-inputs';
-import { overviewMatrix } from './data-input';
+import { overviewMatrix, computeConsensus } from './data-input';
 import type { ToWorker, FromWorker } from './sampler-protocol';
 
 let cancelled = false;
@@ -114,6 +114,30 @@ self.onmessage = async (e: MessageEvent<ToWorker>) => {
         });
 
         const logLs = result.logLikelihoods ?? [];
+
+        // Post-run analysis: decode the posterior consensus (MEA alignment + MCC tree) from the
+        // retained sampled histories, and post it BEFORE the terminal `done`.  Guarded: needs ≥ 2
+        // samples; a decode failure is soft (the run still finishes) — never crash a completed run.
+        const histories = result.sampledHistories ?? [];
+        if (histories.length >= 2) {
+            try {
+                const scores = result.logLikelihoodThinned;
+                const sampleScores = scores && scores.length === histories.length ? scores : undefined;
+                const c = computeConsensus(histories, alphabet, sampleScores);
+                post({
+                    type: 'results',
+                    consensusMsa: c.consensusMsa,
+                    consensusNewick: c.consensusNewick,
+                    meaScore: c.meaScore,
+                    mccScore: c.mccScore,
+                    nSamples: c.nSamples,
+                    columnReliabilities: c.columnReliabilities,
+                });
+            } catch {
+                /* soft: consensus decode failed on this trace — skip results, still finish the run. */
+            }
+        }
+
         post({
             type: 'done',
             summary: {
