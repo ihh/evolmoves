@@ -553,6 +553,9 @@ code {
 .snap-label { font-size: .68rem; text-transform: uppercase; letter-spacing: .05em; color: var(--text-3); }
 .tree-glyph { border: 1px solid #e8e8ed; border-radius: 8px; background: #fff; }
 .dash-actions { margin: .5rem 0 .2rem; }
+.results-grid { display: flex; gap: 1.4rem; align-items: flex-start; flex-wrap: wrap; margin: .8rem 0 .3rem; }
+.results-item { display: flex; flex-direction: column; gap: .35rem; }
+.results-item.results-msa { flex: 1 1 320px; min-width: 260px; }
 button.secondary { background: var(--accent-soft); color: var(--accent); box-shadow: none; font-weight: 500; padding: .45rem 1.1rem; font-size: .85rem; }
 button.secondary:hover:not(:disabled) { background: #dceaff; }
 .progress { height: 8px; border-radius: 4px; background: #e8e8ed; overflow: hidden; margin: .3rem 0; }

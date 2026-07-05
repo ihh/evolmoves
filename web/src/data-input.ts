@@ -22,6 +22,9 @@
 import { parseStockholm, parseNewickAndFasta, BuildMSA, GetPairwiseAlignmentMap, type History } from '../../ts/history';
 import { Children, degree, GetTreeNodes, type Node } from '../../ts/tree';
 import { MSALengths, type MSA, type MSAColumn } from '../../ts/msa';
+import { decodeMEA } from '../../ts/consensus';
+import { maxCladeCredibilityTree } from '../../ts/tree-consensus';
+import { stripNewickMetadata } from '../../ts/io/newick-meta';
 import { parseAlphabet, ALPHABET_PRESETS, indexOfResidue, type Alphabet } from '../../ts/sequence';
 import { fitchPresence } from '../../ts/fsa/fitch';
 import { bionjHistoryFromAlignedMSA } from '../../ts/fsa/bionj-history';
@@ -262,6 +265,91 @@ export function overviewMatrix(history: History, alphabet: Alphabet): OverviewMa
         return row;
     });
     return { names, symbols: alphabet.map((s) => String(s)), matrix };
+}
+
+/** The post-run consensus summary the sampler Worker posts to the dashboard: the MEA consensus
+ *  alignment (as an {@link OverviewMatrix} the {@link MsaOverview} renders directly), the MCC
+ *  consensus tree (Newick), and the two scores. */
+export interface ConsensusSummary {
+    consensusMsa: OverviewMatrix;
+    consensusNewick: string;
+    meaScore: number;
+    mccScore: number;
+    nSamples: number;
+    columnReliabilities: number[];
+}
+
+/** Leaf nodes of a history's tree (degree ≤ 1), by node id. */
+function leafNodesOf(h: History): Node[] {
+    return Array.from(GetTreeNodes(h.tree)).filter((n) => degree(n, h.tree) === 1);
+}
+
+/**
+ * Decode the posterior consensus from a set of sampled histories (a completed / stopped in-browser
+ * run): the MEA consensus alignment ({@link decodeMEA}, TCS objective) + the maximum-clade-credibility
+ * consensus tree ({@link maxCladeCredibilityTree}), packaged for the results view.
+ *
+ * Residues are matched across samples by leaf NAME (relabelled to a canonical per-name leaf id),
+ * exactly as the CLI `consensus-alignment` command does — internal ancestral nodes are dropped (they
+ * are resampled and share no common residue set), and leaf node indices can differ between samples
+ * with different topologies.  The MEA is over the leaf (observed) sequences only.
+ *
+ * Pure + browser-safe: `decodeMEA` / `maxCladeCredibilityTree` are fs-free.  Requires ≥ 1 history
+ * (the caller guards for ≥ 2 before it is meaningful).  `sampleScores` (per-sample logL, aligned with
+ * `histories`) picks the MEA backbone; omit to fall back to the highest-column-weight sample.
+ */
+export function computeConsensus(histories: History[], alphabet: Alphabet, sampleScores?: number[]): ConsensusSummary {
+    const first = histories[0];
+    const leafNames = leafNodesOf(first)
+        .map((n) => first.nodeName.nodeToName.get(n) ?? `Node${n}`)
+        .sort();
+    const canonId = new Map<string, number>();
+    leafNames.forEach((nm, i) => canonId.set(nm, i));
+    // Residue sequence per canonical leaf id (taken from the first sample; the leaves are the observed
+    // input, identical across samples).
+    const seqOfCanon: (number[] | undefined)[] = leafNames.map(() => undefined);
+    for (const n of leafNodesOf(first)) {
+        const nm = first.nodeName.nodeToName.get(n);
+        if (nm !== undefined && canonId.has(nm)) seqOfCanon[canonId.get(nm)!] = first.seqs.get(n);
+    }
+    // Relabel each sample's MSA to canonical leaf ids, dropping internal/ancestral node columns.
+    const relabel = (h: History): MSA =>
+        BuildMSA(h)
+            .map((c) => {
+                const lc: MSAColumn = new Map<number, number>();
+                for (const [n, p] of c.entries()) {
+                    const nm = h.nodeName.nodeToName.get(n);
+                    const cid = nm !== undefined ? canonId.get(nm) : undefined;
+                    if (cid !== undefined && degree(n, h.tree) === 1) lc.set(cid, p);
+                }
+                return lc;
+            })
+            .filter((c) => c.size > 0);
+    const msas = histories.map(relabel);
+    const { consensus, columnReliabilities, meaScore } = decodeMEA(msas, 'tcs', sampleScores ? { sampleScores } : undefined);
+    // Build the residue matrix (rows = canonical leaves; cols = consensus columns; -1 = gap).
+    const nCols = consensus.length;
+    const matrix = leafNames.map((_nm, cid) => {
+        const seq = seqOfCanon[cid] ?? [];
+        const row = new Array<number>(nCols);
+        for (let c = 0; c < nCols; c++) {
+            const pos = consensus[c].get(cid);
+            row[c] = pos === undefined ? -1 : (seq[pos] ?? -1);
+        }
+        return row;
+    });
+    const consensusMsa: OverviewMatrix = { names: leafNames, symbols: alphabet.map((s) => String(s)), matrix };
+    const mcc = maxCladeCredibilityTree(histories);
+    // The MCC Newick carries `[&prob=…,length_mean=…]` clade annotations whose internal commas
+    // would break the TreeGlyph parser; strip them to a plain renderable Newick.
+    return {
+        consensusMsa,
+        consensusNewick: stripNewickMetadata(mcc.rootedNewick),
+        meaScore,
+        mccScore: mcc.score,
+        nSamples: histories.length,
+        columnReliabilities,
+    };
 }
 
 /** An aligned input reduced to the warm-init BioNJ inputs: leaf index-sequences (`sequences[i]`), the
