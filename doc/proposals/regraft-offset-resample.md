@@ -1,7 +1,10 @@
 # Proposal: resample the regraft pendant length in SPRA (offset+pendant MTM) — LaTeX amendment
 
-**Status:** PROPOSED, awaiting approval (per `CLAUDE.md` "LaTeX is the definitive
-specification"). No `doc/tex/` edits until approved.
+**Status:** **APPLIED** (spec landed as `main.tex` §spraPendantMTM `\seclabel{spraPendantMTM}`; implemented as
+the `reattachMtm` pendant path in `mcmc-runner.ts`; CLI-wired `--pendant-tries`/`--pendant-rate`).
+**OUTSTANDING (2026-07-04):** no `_stat_*_db` gate exercises the pendant MTM yet — it is spec'd+shipped+wired
+but never DB-validated (see `doc/plans/tree-mp-framework.md` §0.4 E-B), and it was never enabled in the mixing
+harnesses so its acceptance/ESS effect is unmeasured (E-A). Do NOT archive this doc until the DB gate lands.
 
 **Task:** #103. Follows [[baliphy-topology-mixing]], [[regraft-branchlen-bottleneck]].
 **Scope (author-decided):** **offset + pendant** — keep the simplex offset

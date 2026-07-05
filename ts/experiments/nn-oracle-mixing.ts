@@ -141,6 +141,7 @@ async function runArm(fx: { startH: History; params: any }, truthBips: Set<strin
     const res = await runMCMC(fx.startH, {
         seed, numIterations: iters, thinning: 5, burnIn: Math.floor(iters / 10), params: fx.params,
         reattachAttach: 'likelihood', reattachAttachBeta: 1, bandWidth: Infinity, subtreeExpansionProb: 0.5,
+        reattachRealign: process.env.REATTACH_REALIGN === '0' ? false : true,   // diagnostic: 0 ⇒ PG (topology-only), isolates the offset from the alignment resample
         moveWeights: { alignSubtree: 1, pruneGraftAlign: 0, pruneGraft: 0, reattachMtm: 4 } as any,
         skipSampledHistoriesStorage: true, attachmentResidual: residual,
         onSample: (h: History) => { rfs.push(rf(bipartitions(h.tree, leafSet), truthBips)); },

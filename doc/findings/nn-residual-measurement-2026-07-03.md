@@ -164,3 +164,36 @@ error bar) and **one fixture** (seed 3000), at 6 leaves where base already mixes
 across seeds/fixtures + a topology-limited regime to be a robust GO — but it is the first evidence the
 approach works at all. Reproduce:
 `EVOLMOVES_DISABLE_WGSL=1 npx tsx ts/experiments/nn-measure.ts --mode oracle --leaves 6 --reps 2 --train-iters 1500 --ab-iters 6000 --displace 15 --seed 3000 --reward-weights 1,0,0 --on-policy-rounds 30 --epochs-per-round 1 --lr 0.02`.
+
+## UPDATE 4 (2026-07-04) — E1 oracle-mixing null + realign decomposition; the sSubst protocol mismatch; RECONCILED to the pre-existing pendant kernel
+
+**E1 (`ts/experiments/nn-oracle-mixing.ts`) — toward-truth selection oracle barely helps.** A `candidateScorer`
+residual `−λ·rf(graftedTree, truth)` (pushes selection toward truth-consistent edges) vs BASE (`sSubst` alone),
+reattach-only, displaced init. Result (paired):
+
+| arm | meanRF-to-truth | P(hit truth) | reattach accept |
+|---|---|---|---|
+| PGA (realign ON) BASE | 2.660 | 0.4 % | **16.9 %** |
+| PGA ORACLE | 2.618 | 0.7 % | 14.6 % |
+| PG (realign OFF) BASE | 2.640 | 1.0 % | **15.8 %** |
+| PG ORACLE | 2.580 | 1.4 % | 13.8 % |
+
+Two reads: (1) **PG ≈ PGA (~16 % both)** ⇒ the alignment resample is not the acceptance cap on this fixture;
+(2) the toward-truth oracle *lowers* acceptance slightly while nudging meanRF down ⇒ **selection is not the
+acceptance bottleneck**.
+
+**The mechanism = a scoring↔proposing protocol mismatch.** `sSubst` (`scoreCarriedEdgeSub`, `mcmc-runner.ts:553`)
+is scored at the branch MIDPOINT with the INHERITED pendant (substitution-only); the default proposal attaches
+at a RANDOM offset (`:1788`, `l_lm=rng()·lTarget`) with the inherited pendant (`:1789`). Score ≠ proposed
+config ⇒ ~16 %, not ~100 %. Not a training bug — a proposal-design gap. To approach 100 %: score and propose
+with the SAME protocol (+ full factors) AND include a "stay" candidate (Ian, 2026-07-04).
+
+**RECONCILIATION (corrects the "offset is the cap" reading).** These harnesses ran the **weak default path**
+(random offset + inherited pendant) — they never set `pendantTries`. That is the #103 "random split" regime.
+The production-faithful `ts/experiments/branchlen-spr-diagnostic.ts` (#103, BB12029, fast-LL drift = 0) already
+ranked the levers: **offset only +1.3 (NOT the lever); +pendant +31 (the lever); local-3 +12 more; residual
+~−12 INDEL-driven.** The offset+pendant MTM is already spec'd (`main.tex` §spraPendantMTM), implemented
+(`reattachMtm` pendant path) and CLI-wired (`--pendant-tries`, default 4) — see [[regraft-branchlen-bottleneck]].
+So the next experiment is to **enable + benchmark that existing pendant MTM (never turned on in these harnesses)
+and add its missing DB gate**, not to build a new kernel. Full next-step map: `doc/plans/tree-mp-framework.md`
+§0.4 (E-A…E-E).
