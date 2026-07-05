@@ -444,10 +444,21 @@ function coerceOption(s: OptionSpec, v: unknown): unknown {
   if (s.kind === 'boolean') return !!v;
   if (v === undefined) return undefined;   // absent value-flag without a default
   switch (s.kind) {
-    case 'int':
+    case 'int': {
       // Integer caps register the sentinel 'Infinity' (e.g. --band-width,
       // --forward-memory-budget); everything else is a base-10 integer.
-      return v === 'Infinity' ? Infinity : parseInt(v as string, 10);
+      // Coercion MUST be idempotent and JSON-round-trip-safe: a built manifest stores the
+      // ALREADY-coerced number Infinity, which (a) JSON-serialises to `null` and (b) on a
+      // second parseOptions, `parseInt(Infinity)` → NaN.  A NaN cap silently BANDS an
+      // unbanded envelope (--band-width) → the SMIDE Forward returns NaN → every alignment
+      // move's H-R is NaN → 100% rejection (the EvolBrew "frozen MSA" bug).  So accept the
+      // string sentinel AND the number Infinity, and treat a null/NaN on an Infinity-defaulted
+      // option as Infinity (its full-envelope / no-cap default) rather than a broken NaN.
+      if (v === 'Infinity' || v === Infinity) return Infinity;
+      const n = parseInt(v as string, 10);
+      if (Number.isNaN(n) && s.default === 'Infinity') return Infinity;
+      return n;
+    }
     case 'number':
       return parseFloat(v as string);          // parseFloat('Infinity') === Infinity
     case 'enum': {
