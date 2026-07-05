@@ -8,6 +8,7 @@
 import { Panel } from './ui';
 import { TracePlot } from './TracePlot';
 import { LiveHistoryView } from './LiveHistoryView';
+import { DiagnosticsBox } from './DiagnosticsBox';
 import type { SamplerState } from '../useSampler';
 
 /** Download the collected trace as a TSV (one column per series, one row per sample).  For long runs
@@ -34,6 +35,7 @@ export function DashboardPanel({ s }: { s: SamplerState }) {
     return (
         <Panel title="Live sampler">
             {s.status === 'error' && <div className="error-page small">⚠ {s.error}</div>}
+            <DiagnosticsBox s={s} />
             <div className="progress" aria-label="progress">
                 <div style={{ width: `${pct}%` }} className="progress-fill" />
             </div>

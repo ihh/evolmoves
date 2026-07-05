@@ -26,6 +26,7 @@ import type { ToWorker, FromWorker } from './sampler-protocol';
 
 let cancelled = false;
 const post = (m: FromWorker) => (self as unknown as Worker).postMessage(m);
+const diag = (text: string) => { console.log('[EvolBrew worker]', text); post({ type: 'diag', text }); };
 
 const BOIL_K = 4;                // ancestral "boil": independent exact posterior draws shipped per snapshot
 const BOIL_CELL_CAP = 300_000;   // skip the boil (K→1) above ~this many node×col×K cells (data volume)
@@ -79,8 +80,19 @@ self.onmessage = async (e: MessageEvent<ToWorker>) => {
     if (msg.type === 'cancel') { cancelled = true; return; }
     if (msg.type !== 'start') return;
     try {
-        await initBrowserWasm();                                     // MUST precede the first MCMC step
+        diag(`worker start · ${navigator.userAgent}`);
+        // Probe the WASM asset BEFORE init: on the deployed base path / iOS WebKit, a 404 or a wrong
+        // Content-Type (not application/wasm) makes instantiateStreaming fail — this reports which.
+        try {
+            const wasmUrl = new URL('../../rust/pkg-web/evolmoves_bg.wasm', import.meta.url).href;
+            const r = await fetch(wasmUrl, { method: 'GET' });
+            diag(`wasm probe: HTTP ${r.status} · type=${r.headers.get('content-type')} · ${wasmUrl}`);
+        } catch (pe) { diag(`wasm probe FAILED: ${(pe as Error)?.message}`); }
+        diag('initBrowserWasm: start');
+        try { await initBrowserWasm(); diag('initBrowserWasm: OK'); }     // MUST precede the first MCMC step
+        catch (ie) { diag(`initBrowserWasm: FAILED — ${(ie as Error)?.message}`); throw ie; }
         const { initialHistory, params, alphabet, opts } = resolveRunInputs(msg.manifest);
+        diag('resolveRunInputs: OK');
         const total = Number(opts.iterations);
         let latestExtra: Map<string, StateSlot> | undefined;
         let sampleCount = 0;
@@ -88,10 +100,13 @@ self.onmessage = async (e: MessageEvent<ToWorker>) => {
         const MSA_EVERY = 10;
         const PROGRESS_EVERY = 200;
 
+        diag(`runSingleChainAnalysis: starting (${total} iters)`);
+        let firstStep = true;
         const result = await runSingleChainAnalysis(initialHistory, params, alphabet, opts, {}, {
             log: () => { /* browser: swallow stderr-style announces */ },
             fail: () => { throw new Error('This configuration failed option validation and cannot run in the browser.'); },
             onSetup: (setup) => {
+                diag('onSetup: reached (initial likelihood computed)');
                 post({
                     type: 'setup',
                     totalIterations: total,
@@ -100,7 +115,7 @@ self.onmessage = async (e: MessageEvent<ToWorker>) => {
                 });
             },
             // Cache the latest extra-state every iteration so onThinnedSample can read sampled scalars.
-            onSampleState: (_h, extra) => { latestExtra = extra; },
+            onSampleState: (_h, extra) => { latestExtra = extra; if (firstStep) { diag('first onSampleState: reached'); firstStep = false; } },
             onThinnedSample: (h, logL, logPrior, iter) => {
                 if (cancelled) return;
                 post({ type: 'sample', iter, logL, logPrior, params: scalarsFromExtra(latestExtra, h) });
@@ -166,6 +181,6 @@ self.onmessage = async (e: MessageEvent<ToWorker>) => {
             },
         });
     } catch (err) {
-        post({ type: 'error', message: String((err as Error)?.message ?? err) });
+        post({ type: 'error', message: String((err as Error)?.message ?? err), stack: (err as Error)?.stack });
     }
 };
