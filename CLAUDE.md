@@ -33,9 +33,10 @@ LaTeX-amendment proposals; `doc/archive/` (+ `/proposals`) = completed / handoff
 retracted / superseded; `doc/findings/` = investigation results. Move a doc to `archive/`
 as it completes (don't let them pile up) and fix its in-repo path references when you move it.
 
-## Current state (last updated 2026-07-02)
+## Current state (last updated 2026-07-04)
 
-The MCMC kernel is validated and the fast suite is green (1871 tests / 212 suites, ~4 min).
+The MCMC kernel is validated and the fast suite is green (2112 tests / 234 suites, ~5 min;
+count rose after merging `origin/main` — the EvolBrew front-end + browser-safe runner refactors).
 Recent landmarks (do **not** re-open these as if open — they are done):
 
 ### MCMC kernel
