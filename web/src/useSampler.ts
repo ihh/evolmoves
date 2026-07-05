@@ -31,10 +31,6 @@ export interface SamplerState {
     series: Record<string, number[]>;
     /** latest MSA snapshot (a single O(1) snapshot, replaced each `msa` message). */
     msa: MsaSnapshot | null;
-    /** per-column recency-of-change activity for the live MSA fisheye (replaced each `msa` message). */
-    colActivity: number[] | null;
-    /** per-row recency-of-change activity for the live MSA fisheye (replaced each `msa` message). */
-    rowActivity: number[] | null;
     /** latest sampled tree as Newick (for the live tree glyph), replaced each `msa` message. */
     newick: string | null;
     progress: { iter: number; total: number };
@@ -63,8 +59,6 @@ export function useSampler() {
     const seriesRef = useRef<Record<string, Series>>({});
     const progressRef = useRef<{ iter: number; total: number }>({ iter: 0, total: 0 });
     const msaRef = useRef<MsaSnapshot | null>(null);
-    const colActivityRef = useRef<number[] | null>(null);
-    const rowActivityRef = useRef<number[] | null>(null);
     const newickRef = useRef<string | null>(null);
     const stopFallbackRef = useRef<number | null>(null);
     // Rare/terminal state is ordinary React state.
@@ -88,8 +82,6 @@ export function useSampler() {
         seriesRef.current = {};
         progressRef.current = { iter: 0, total: 0 };
         msaRef.current = null;
-        colActivityRef.current = null;
-        rowActivityRef.current = null;
         newickRef.current = null;
     }, []);
 
@@ -147,8 +139,6 @@ export function useSampler() {
                 }
                 case 'msa':
                     msaRef.current = msg.msa;
-                    colActivityRef.current = msg.colActivity;
-                    rowActivityRef.current = msg.rowActivity;
                     newickRef.current = msg.newick;
                     scheduleRender();
                     break;
@@ -183,7 +173,7 @@ export function useSampler() {
     const series: Record<string, number[]> = {};
     for (const [k, s] of Object.entries(seriesRef.current)) series[k] = s.points;
     return {
-        status: meta.status, series, msa: msaRef.current, colActivity: colActivityRef.current, rowActivity: rowActivityRef.current,
+        status: meta.status, series, msa: msaRef.current,
         newick: newickRef.current, progress: progressRef.current,
         summary: meta.summary, results: meta.results, error: meta.error, seedInfo: meta.seedInfo, start, stop,
     };
