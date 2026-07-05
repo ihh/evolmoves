@@ -7,8 +7,7 @@
  */
 import { Panel } from './ui';
 import { TracePlot } from './TracePlot';
-import { LiveMsaCanvas } from './LiveMsaCanvas';
-import { TreeGlyph } from './TreeGlyph';
+import { LiveHistoryView } from './LiveHistoryView';
 import type { SamplerState } from '../useSampler';
 
 /** Download the collected trace as a TSV (one column per series, one row per sample).  For long runs
@@ -50,21 +49,13 @@ export function DashboardPanel({ s }: { s: SamplerState }) {
                 </div>
             )}
 
-            {/* Live snapshot: the current tree + alignment, above the traces. */}
-            {(s.newick || s.msa) && (
+            {/* Live snapshot: the current tree + alignment row-aligned in one view, above the traces. */}
+            {s.snapshot && (
                 <div className="sampler-snapshot">
-                    {s.newick && (
-                        <div className="snap-item">
-                            <div className="snap-label">tree</div>
-                            <TreeGlyph newick={s.newick} />
-                        </div>
-                    )}
-                    {s.msa && (
-                        <div className="snap-item snap-msa">
-                            <div className="snap-label">alignment <span className="small muted">· size ∝ recent change</span></div>
-                            <LiveMsaCanvas symbols={s.msa.symbols} matrix={s.msa.matrix} />
-                        </div>
-                    )}
+                    <div className="snap-item snap-history">
+                        <div className="snap-label">tree + alignment <span className="small muted">· ancestral rows · size ∝ recent change · pulse ∝ column entropy</span></div>
+                        <LiveHistoryView snapshot={s.snapshot} />
+                    </div>
                 </div>
             )}
 

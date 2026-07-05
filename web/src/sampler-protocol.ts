@@ -18,11 +18,33 @@ export type ToWorker =
 // ---- worker -> main ----
 
 /** MsaOverview props (== web/src/panels/MsaOverview.tsx): rows = leaves, cols = alignment
- *  columns, `matrix[r][c]` = residue code (≥0) or -1 for a gap; `symbols[code]` = char. */
+ *  columns, `matrix[r][c]` = residue code (≥0) or -1 for a gap; `symbols[code]` = char.
+ *  Still used by the post-run consensus (`ResultsMsg.consensusMsa`). */
 export interface MsaSnapshot {
     names: string[];
     symbols: string[];
     matrix: number[][];
+}
+
+/** The LIVE-dashboard history snapshot: leaves AND internal (ancestral) nodes in ONE shared
+ *  top-to-bottom row order (an in-order tree traversal, ladderized by min leaf-descendant name so the
+ *  order is deterministic across samples).  Every array is parallel, indexed by ROW, so the alignment
+ *  matrix and the tree glyph render the SAME rows and line up node-for-node.  Built worker-side by
+ *  `liveSnapshot` (it needs the `History`). */
+export interface LiveSnapshot {
+    symbols: string[];
+    /** matrix[row][col] = residue code (≥0) or -1 for a gap. */
+    matrix: number[][];
+    /** History Node id of each row (leaves + internals). */
+    nodeIds: number[];
+    /** degree===1 per row — needed for the leaf-only column entropy. */
+    isLeaf: boolean[];
+    /** display name per row ('' for anonymous internal nodes). */
+    names: string[];
+    /** normalized [0,1] tree x per row (phylogram by cumulative branch length; cladogram fallback). */
+    treeX: number[];
+    /** row index of each node's parent, or -1 for the root. */
+    parentRow: number[];
 }
 
 /** One thinned sample's scalar values.  `logL`/`logPrior` are always present; the rest
@@ -40,7 +62,7 @@ export type FromWorker =
     | { type: 'setup'; totalIterations: number; seriesNames: string[]; seedInfo: string; initialLogL?: number }
     | { type: 'progress'; iter: number; total: number }
     | SampleMsg
-    | { type: 'msa'; iter: number; msa: MsaSnapshot; newick: string }
+    | { type: 'msa'; iter: number; snapshot: LiveSnapshot }
     | ResultsMsg
     | { type: 'done'; summary: RunSummary }
     | { type: 'error'; message: string };
