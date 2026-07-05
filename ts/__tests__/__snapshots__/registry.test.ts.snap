@@ -6,46 +6,55 @@ exports[`EvolBrew plugin registry matches the snapshot (version-independent body
     "alignment": {
       "description": "The sampled multiple sequence alignment.",
       "format": "Stockholm/FASTA",
+      "label": "Alignment",
       "renderer": "msa-viewer",
     },
     "coupling-matrix": {
       "description": "A per-pair coupling (site×site / class×class).",
       "format": "pairwise matrix TSV",
+      "label": "Column-coupling matrix",
       "renderer": "heatmap",
     },
     "node-label": {
       "description": "A discrete label per node/branch (ancestral state, deme, shift-branch).",
       "format": "Nexus [&key=…] (discrete)",
+      "label": "Per-branch label",
       "renderer": "annotated-tree",
     },
     "node-quantity": {
       "description": "A quantitative value per node/branch (per-branch rate/ω, LBI).",
       "format": "Nexus [&key=…] (real)",
+      "label": "Per-node value",
       "renderer": "annotated-tree",
     },
     "scalar-posterior": {
       "description": "A global sampled scalar/vector (histogram + trace).",
       "format": "trace TSV",
+      "label": "Posterior estimate",
       "renderer": "histogram+trace",
     },
     "site-label": {
       "description": "A discrete label per alignment column (mixture class, site annotation).",
       "format": "per-column TSV (discrete)",
+      "label": "Per-site label",
       "renderer": "alignment-track",
     },
     "site-quantity": {
       "description": "A quantitative value per alignment column (per-site ω, rate, selection posterior).",
       "format": "per-column TSV (real)",
+      "label": "Per-site value",
       "renderer": "alignment-track",
     },
     "timed-tree": {
       "description": "The sampled time-tree (topology + node ages).",
       "format": "Newick/Nexus + node dates",
+      "label": "Dated tree",
       "renderer": "tree-viewer",
     },
     "trajectory": {
       "description": "A quantity through time (R_e(t), N_e(t), prevalence I(t)).",
       "format": "(time, value, hpd) TSV",
+      "label": "Time trajectory",
       "renderer": "skyline-plot",
     },
   },
@@ -206,6 +215,9 @@ exports[`EvolBrew plugin registry matches the snapshot (version-independent body
         },
       ],
       "priority": 33,
+      "requiresInput": [
+        "dates",
+      ],
       "version": "1.0.0",
     },
     {
@@ -273,6 +285,9 @@ exports[`EvolBrew plugin registry matches the snapshot (version-independent body
         },
       ],
       "priority": 32,
+      "requiresInput": [
+        "dates",
+      ],
       "version": "1.0.0",
     },
     {
@@ -353,6 +368,9 @@ exports[`EvolBrew plugin registry matches the snapshot (version-independent body
         },
       ],
       "priority": 29,
+      "requiresInput": [
+        "dates",
+      ],
       "version": "1.0.0",
     },
     {
@@ -432,6 +450,9 @@ exports[`EvolBrew plugin registry matches the snapshot (version-independent body
         },
       ],
       "priority": 28,
+      "requiresInput": [
+        "dates",
+      ],
       "version": "1.0.0",
     },
     {
@@ -558,7 +579,17 @@ exports[`EvolBrew plugin registry matches the snapshot (version-independent body
       "displayName": "BDMM (multi-type birth-death)",
       "doc": "**BDMM** — multi-type birth–death-migration: per-type R_e + between-type migration (structured epidemics). [Kühnert et al. (2016)](https://pubmed.ncbi.nlm.nih.gov/27189573/).",
       "exclusiveGroup": "tree-prior",
+      "exclusiveGroups": [
+        "phylogeography",
+      ],
       "flagKey": "bdmm",
+      "groupNotes": [
+        {
+          "always": "Structured birth-death phylogeography is under Trees (BDMM).",
+          "group": "phylogeography",
+          "whenActive": "BDMM (multi-type birth-death) is selected under Trees.",
+        },
+      ],
       "impliesTimeTree": true,
       "impliesTimeTreeMessage": "--bdmm implies --time-tree (Mode-2): the multi-type birth-death scores node times (serial tip ages via --dates; per-leaf types via --bdmm-deme-data).",
       "name": "bdmm-tree-prior",
@@ -630,6 +661,12 @@ exports[`EvolBrew plugin registry matches the snapshot (version-independent body
         },
       ],
       "priority": 27,
+      "requiredOptionKeys": [
+        "bdmmDemeData",
+      ],
+      "requiresInput": [
+        "dates",
+      ],
       "requiresLeafAnnotations": [
         "phylogeography.deme",
       ],
@@ -639,11 +676,24 @@ exports[`EvolBrew plugin registry matches the snapshot (version-independent body
       "build": [Function],
       "category": "phylogeography",
       "cliFlag": "--masco",
+      "conflictsWith": [
+        "trait-ctmc",
+      ],
       "description": "Structured (multi-deme) coalescent with migration.",
-      "displayName": "MASCO structured coalescent",
+      "displayName": "MASCOT (structured coalescent)",
       "doc": "**MASCOT** — the structured (multi-deme) coalescent with migration, marginalised over lineage demes. [Müller et al. (2017)](https://pubmed.ncbi.nlm.nih.gov/28666382/).",
       "exclusiveGroup": "tree-prior",
+      "exclusiveGroups": [
+        "phylogeography",
+      ],
       "flagKey": "masco",
+      "groupNotes": [
+        {
+          "always": "Structured-coalescent phylogeography is under Trees (MASCO).",
+          "group": "phylogeography",
+          "whenActive": "MASCO (structured coalescent) is selected under Trees.",
+        },
+      ],
       "impliesTimeTree": true,
       "impliesTimeTreeMessage": "--masco implies --time-tree (Mode-2): the structured coalescent needs node times.",
       "name": "masco-tree-prior",
@@ -688,6 +738,9 @@ exports[`EvolBrew plugin registry matches the snapshot (version-independent body
         },
       ],
       "priority": 26,
+      "requiredOptionKeys": [
+        "mascoDemeData",
+      ],
       "requiresLeafAnnotations": [
         "phylogeography.deme",
       ],
@@ -696,7 +749,7 @@ exports[`EvolBrew plugin registry matches the snapshot (version-independent body
     {
       "category": "tree-prior",
       "cliFlag": "--time-tree",
-      "description": "The Mode-2 default genealogy prior: a constant effective population size Ne (Kingman / serial coalescent).",
+      "description": "The default genealogy prior for a dated (time-calibrated) tree: a constant effective population size Ne (Kingman / serial coalescent).",
       "displayName": "Constant-size coalescent",
       "doc": "The neutral **coalescent** under a constant effective population size *Ne* — the standard neutral genealogy prior. [Kingman (1982)](https://doi.org/10.1016/0304-4149(82)90011-4).",
       "exclusiveGroup": "tree-prior",
@@ -781,6 +834,10 @@ exports[`EvolBrew plugin registry matches the snapshot (version-independent body
     {
       "category": "substitution",
       "cliFlag": "--sample-cmixture",
+      "conflictsWith": [
+        "gamma-rate-mixture",
+        "invariable-sites",
+      ],
       "description": "Data-informed site-class substitution mixture.",
       "displayName": "Site-class mixture",
       "doc": "A data-informed **site-class mixture** of reversible substitution matrices.",
@@ -834,6 +891,9 @@ exports[`EvolBrew plugin registry matches the snapshot (version-independent body
       "version": "1.0.0",
     },
     {
+      "alphabetKinds": [
+        "codon",
+      ],
       "category": "substitution",
       "cliFlag": "--sample-gy-omega",
       "description": "Codon dN/dS (ω) substitution.",
@@ -853,9 +913,13 @@ exports[`EvolBrew plugin registry matches the snapshot (version-independent body
         },
       ],
       "optionKeys": [
+        "sampleGyKappa",
         "weightGyOmega",
         "weightGyKappa",
       ],
+      "optionMasters": {
+        "weightGyKappa": "sampleGyKappa",
+      },
       "outputDocs": {
         "scalar-posterior": "Genome-wide dN/dS ratio ω (and κ).",
       },
@@ -882,6 +946,9 @@ exports[`EvolBrew plugin registry matches the snapshot (version-independent body
       "version": "1.0.0",
     },
     {
+      "alphabetKinds": [
+        "codon",
+      ],
       "category": "substitution",
       "cliFlag": "--sample-site-omega",
       "description": "Per-site dN/dS (ω) mixture over GY94 matrices — positive-selection detection (FUBAR/M8-style).",
@@ -924,7 +991,7 @@ exports[`EvolBrew plugin registry matches the snapshot (version-independent body
     {
       "category": "substitution",
       "cliFlag": "--sample-raser",
-      "description": "Markov-modulated rate-switch substitution (covarion/SSRV) — a hidden rate class switches along branches at rate ν.",
+      "description": "Covarion / heterotachy — a site’s substitution rate switches on and off along branches (across-lineage rate variation).",
       "displayName": "RASER covarion (heterotachy)",
       "doc": "**Covarion / SSRV** heterotachy — a hidden rate class switches along branches at rate ν. [Tuffley & Steel (1998)](https://pubmed.ncbi.nlm.nih.gov/9401352/); [Penn et al. (2008)](https://doi.org/10.1371/journal.pcbi.1000214).",
       "exclusiveGroup": "substitution-factor",
@@ -972,7 +1039,7 @@ exports[`EvolBrew plugin registry matches the snapshot (version-independent body
     {
       "category": "substitution",
       "cliFlag": "--sample-raser-persite",
-      "description": "Per-site covarion: a per-column switching-rate (ν) mixture over a fixed grid + a shift-branch report (which branches a site’s rate shifts on).",
+      "description": "Per-site covarion — detects which sites change substitution rate across the tree, and which branches the shift occurs on.",
       "displayName": "RASER per-site rate shifts",
       "doc": "**RASER per-site** rate-shift detection + a shift-branch report. [Penn et al. (2008)](https://doi.org/10.1371/journal.pcbi.1000214).",
       "exclusiveGroup": "substitution-factor",
@@ -1012,6 +1079,9 @@ exports[`EvolBrew plugin registry matches the snapshot (version-independent body
       "version": "1.0.0",
     },
     {
+      "alphabetKinds": [
+        "codon",
+      ],
       "category": "substitution",
       "cliFlag": "--branch-omega",
       "description": "Per-branch codon dN/dS (ω): a foreground clade under its own ω vs a background ω — detects positive selection on specific lineages (PAML branch test).",
@@ -1055,10 +1125,13 @@ exports[`EvolBrew plugin registry matches the snapshot (version-independent body
       "version": "1.0.0",
     },
     {
+      "alphabetKinds": [
+        "codon",
+      ],
       "category": "substitution",
       "cliFlag": "--branch-site-omega",
       "description": "Branch-site codon dN/dS: a 4-class site×branch mixture where a foreground clade may carry sites under positive selection (ω2>1) while the background stays purifying/neutral — per-site empirical-Bayes P(positive) (PAML branch-site test / model A).",
-      "displayName": "Branch-SITE ω (Yang-Nielsen model A)",
+      "displayName": "Branch-site ω (Yang-Nielsen model A)",
       "doc": "**Branch-site model A** — site×branch positive selection on a foreground clade. [Zhang, Nielsen & Yang (2005)](https://pubmed.ncbi.nlm.nih.gov/16107592/).",
       "exclusiveGroup": "substitution-factor",
       "flagKey": "branchSiteOmega",
@@ -1116,11 +1189,12 @@ exports[`EvolBrew plugin registry matches the snapshot (version-independent body
     {
       "category": "substitution",
       "cliFlag": "--sample-tkfdp",
-      "description": "Column-clustering covariation substitution.",
+      "description": "Correlated-substitution model — alignment columns cluster into co-evolving groups, inferred jointly with the tree and alignment (pairwise column coupling).",
       "displayName": "TKF-DP (Potts model)",
-      "doc": "The EvolMoves **TKF-DP** covariation model (cap-2 Potts): columns cluster into co-evolving groups over the TKF92 indel process. [Thorne, Kishino & Felsenstein (1992)](https://pubmed.ncbi.nlm.nih.gov/1556741/).",
+      "doc": "The EvolMoves **TKF-DP** correlated-substitution model — alignment columns cluster into co-evolving groups (pairwise coupling) over the TKF92 indel process. [Thorne, Kishino & Felsenstein (1992)](https://pubmed.ncbi.nlm.nih.gov/1556741/).",
       "exclusiveGroup": "substitution-factor",
       "flagKey": "sampleTkfdp",
+      "intrinsicSampling": true,
       "name": "tkfdp",
       "operators": [
         {
@@ -1136,8 +1210,14 @@ exports[`EvolBrew plugin registry matches the snapshot (version-independent body
           "name": "cluster.alphaZSlice",
         },
       ],
+      "optionKeys": [
+        "tkfdpSigmaH",
+        "tkfdpAlphaz",
+        "tkfdpReassignSubsample",
+        "weightTkfdpTopology",
+      ],
       "outputDocs": {
-        "coupling-matrix": "Column×column co-evolution coupling (cap-2 Potts).",
+        "coupling-matrix": "Column×column co-evolution coupling (pairwise).",
       },
       "outputs": [
         "coupling-matrix",
@@ -1145,7 +1225,7 @@ exports[`EvolBrew plugin registry matches the snapshot (version-independent body
       "ownsSubstitution": true,
       "parameters": [
         {
-          "description": "Cap-2 column-pair coupling strength.",
+          "description": "Pairwise column-coupling strength.",
           "displayName": "Potts coupling",
           "name": "potts.coupling",
           "semanticType": "real",
@@ -1158,17 +1238,21 @@ exports[`EvolBrew plugin registry matches the snapshot (version-independent body
         },
       ],
       "priority": 16,
+      "proposalMoveKeys": [
+        "weightTkfdpTopology",
+      ],
       "specType": "columnCRPCap2",
       "version": "1.0.0",
     },
     {
       "category": "substitution",
       "cliFlag": "--sample-dynfield",
-      "description": "Cap>2 covariation latent field.",
+      "description": "Correlated-substitution model — co-evolving column groups via a latent field, capturing multi-column (not just pairwise) covariation.",
       "displayName": "TKF-DP (dynamic latent field)",
-      "doc": "The EvolMoves **TKF-DP dynamic latent field** (cap>2): an exact polynomial column-covariation field over the TKF92 process.",
+      "doc": "The EvolMoves **TKF-DP dynamic latent field** — an exact polynomial model of column co-evolution (multi-column groups, beyond pairwise) over the TKF92 process.",
       "exclusiveGroup": "substitution-factor",
       "flagKey": "sampleDynfield",
+      "intrinsicSampling": true,
       "name": "dynfield",
       "operators": [
         {
@@ -1217,6 +1301,16 @@ exports[`EvolBrew plugin registry matches the snapshot (version-independent body
         },
       ],
       "optionKeys": [
+        "dynfieldClasses",
+        "dynfieldFields",
+        "dynfieldAlphaz",
+        "dynfieldRhoChain",
+        "dynfieldFieldRateBins",
+        "dynfieldFieldRateAlpha",
+        "dynfieldFieldRatePinv",
+        "dynfieldSiteRateBins",
+        "dynfieldSiteRateAlpha",
+        "dynfieldSiteRatePinv",
         "weightDynfieldSplitMerge",
         "weightDynfieldFieldRate",
         "weightDynfieldSiteRate",
@@ -1243,6 +1337,9 @@ exports[`EvolBrew plugin registry matches the snapshot (version-independent body
         },
       ],
       "priority": 15,
+      "proposalMoveKeys": [
+        "weightDynfieldSplitMerge",
+      ],
       "specType": "columnDynfield",
       "version": "1.0.0",
     },
@@ -1298,10 +1395,17 @@ exports[`EvolBrew plugin registry matches the snapshot (version-independent body
       "category": "substitution",
       "cliFlag": "--mixdom",
       "description": "Domain-wise Phylo-HMM (owns substitution + indel).",
-      "displayName": "MixDom",
+      "displayName": "MixDom (mixture of TKF92 domains)",
       "doc": "A domain-wise **phylo-HMM**: the alignment is a mixture over evolutionary domains, each its own substitution+indel regime.",
       "exclusiveGroup": "substitution-factor",
       "flagKey": "mixdom",
+      "groupNotes": [
+        {
+          "always": "MixDom supplies its own indel model — pick it under Substitution.",
+          "group": "indel",
+          "whenActive": "MixDom owns the indel factor (it is selected under Substitution).",
+        },
+      ],
       "name": "mixdom",
       "operators": [],
       "outputDocs": {
@@ -1378,27 +1482,27 @@ exports[`EvolBrew plugin registry matches the snapshot (version-independent body
       "version": "1.0.0",
     },
     {
-      "category": "substitution",
+      "category": "indel",
       "cliFlag": "--summed-out-msa",
-      "description": "Summed-out ancestral-sequence target (owns substitution + indel).",
-      "displayName": "Summed-out MSA",
-      "doc": "The summed-out-MSA target — a full-sequence model with the alignment carried as a normalised nuisance (the neural-seq2seq seam).",
-      "exclusiveGroup": "substitution-factor",
+      "description": "Experimental / reference indel scheme — marginalises over the alignment (indels), carrying ancestral sequences as a normalised nuisance. A research target, not a general ancestral-sequence reconstruction method.",
+      "displayName": "Marginalise indels; sample ancestral sequences",
+      "doc": "An **experimental / reference** indel scheme — the alignment (indels) is marginalised out, with ancestral sequences carried as a normalised nuisance. A research target, not a general ancestral-sequence reconstruction method.",
+      "exclusiveGroup": "indel-factor",
+      "experimental": true,
       "flagKey": "summedOutMsa",
       "name": "summed-out",
       "operators": [],
       "outputDocs": undefined,
       "ownsIndel": true,
-      "ownsSubstitution": true,
       "parameters": [],
-      "priority": 12,
+      "priority": 10,
       "version": "1.0.0",
     },
     {
       "category": "indel",
       "cliFlag": "--mixfrag",
       "description": "Fragment-mixture indel model.",
-      "displayName": "MixFrag",
+      "displayName": "MixFrag (TKF92 with geometric mixture on fragment lengths)",
       "doc": "**MixFrag** — a fragment-mixture (phase-type geometric) indel model generalising TKF92 fragments.",
       "exclusiveGroup": "indel-factor",
       "flagKey": "mixfrag",
@@ -1407,7 +1511,7 @@ exports[`EvolBrew plugin registry matches the snapshot (version-independent body
       "outputDocs": undefined,
       "ownsIndel": true,
       "parameters": [],
-      "priority": 11,
+      "priority": 12,
       "sampledFlagKey": "sampleMixfrag",
       "sampledParamsLabel": "the fragtype mixture (extension, weights)",
       "specType": "mixfrag",
@@ -1454,7 +1558,7 @@ exports[`EvolBrew plugin registry matches the snapshot (version-independent body
           "semanticType": "simplex",
         },
       ],
-      "priority": 10,
+      "priority": 11,
       "specType": "mixfragSampling",
       "variantOf": "mixfrag",
       "version": "1.0.0",
@@ -1597,9 +1701,15 @@ exports[`EvolBrew plugin registry matches the snapshot (version-independent body
       "category": "phylogeography",
       "cliFlag": "--trait-ctmc",
       "compositional": true,
+      "conflictsWith": [
+        "masco-tree-prior",
+      ],
       "description": "A discrete trait (e.g. sampling location) evolves down the tree under a reversible CTMC; ancestral-state reconstruction with optional BSSVS rate selection.",
       "displayName": "Lemey phylogeography trait CTMC",
       "doc": "**Bayesian phylogeography** — a discrete trait (e.g. location) evolves under a reversible CTMC; ancestral reconstruction + BSSVS. [Lemey et al. (2009)](https://pubmed.ncbi.nlm.nih.gov/19779555/).",
+      "exclusiveGroups": [
+        "phylogeography",
+      ],
       "flagKey": "traitCtmc",
       "name": "trait-ctmc",
       "operators": [
@@ -1649,6 +1759,9 @@ exports[`EvolBrew plugin registry matches the snapshot (version-independent body
         },
       ],
       "priority": 2,
+      "requiredOptionKeys": [
+        "traitData",
+      ],
       "requiresLeafAnnotations": [
         "phylogeography.deme",
       ],
@@ -1659,9 +1772,12 @@ exports[`EvolBrew plugin registry matches the snapshot (version-independent body
       "category": "clock",
       "cliFlag": "--time-tree",
       "compositional": true,
-      "description": "Uncorrelated-lognormal relaxed clock: per-branch rates i.i.d. lognormal(M, σ). The Mode-2 default clock.",
+      "description": "Uncorrelated-lognormal relaxed clock: per-branch rates i.i.d. lognormal(M, σ). The default molecular clock for a dated tree.",
       "displayName": "UCLN relaxed clock",
       "doc": "**UCLN** uncorrelated-lognormal relaxed clock — per-branch rates i.i.d. lognormal. [Drummond et al. (2006)](https://doi.org/10.1371/journal.pbio.0040088).",
+      "exclusiveGroups": [
+        "clock",
+      ],
       "flagKey": "timeTree",
       "name": "ucln-clock",
       "operators": [],
@@ -1684,17 +1800,22 @@ exports[`EvolBrew plugin registry matches the snapshot (version-independent body
         },
       ],
       "priority": 6,
+      "requiresGroup": "tree-prior",
       "specType": "uclnClock",
       "version": "1.0.0",
     },
     {
       "category": "clock",
-      "cliFlag": "--time-tree",
+      "cliFlag": "--strict-clock",
       "compositional": true,
       "description": "A single global substitution rate shared across all branches (the strict molecular clock).",
       "displayName": "Strict clock",
       "doc": "A **strict molecular clock** — one global substitution rate across all branches. [Zuckerkandl & Pauling (1965)](https://doi.org/10.1016/b978-1-4832-2734-4.50017-6).",
-      "flagKey": "timeTree",
+      "exclusiveGroups": [
+        "clock",
+      ],
+      "flagKey": "strictClock",
+      "impliesTimeTree": true,
       "name": "strict-clock",
       "operators": [],
       "optionKeys": [],
@@ -1702,6 +1823,7 @@ exports[`EvolBrew plugin registry matches the snapshot (version-independent body
       "outputs": [],
       "parameters": [],
       "priority": 5,
+      "requiresGroup": "tree-prior",
       "specType": "strictClock",
       "version": "1.0.0",
     },
@@ -1709,9 +1831,9 @@ exports[`EvolBrew plugin registry matches the snapshot (version-independent body
       "category": "tree-prior",
       "cliFlag": "--bl-prior-rate",
       "compositional": true,
-      "description": "Mode-1 branch-length prior: i.i.d. Exp(rate) per branch (a fixed-rate regulariser, not sampled).",
+      "description": "Free-branch-length prior: i.i.d. Exp(rate) per branch (a fixed-rate regulariser, not sampled).",
       "displayName": "Exponential branch-length prior",
-      "doc": "A Mode-1 i.i.d. **Exp(rate)** per-branch-length prior (a regulariser).",
+      "doc": "A free-branch-length i.i.d. **Exp(rate)** per-branch prior (a regulariser).",
       "flagKey": "blPriorRate",
       "name": "exponential-branch-length",
       "operators": [],

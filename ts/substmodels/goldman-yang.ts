@@ -371,7 +371,7 @@ export function goldmanYangKaKsPrior(opts: GoldmanYangOpts = {}): LogTargetTerm 
         requiredConstraints: {},
         operators,
         likelihoodFactorOverrides: new Map([['substitution-felsenstein', subOverride]]),
-        sampleInitial: (rng: RandomNumberGenerator) => {
+        sampleInitial: (_rng: RandomNumberGenerator) => {
             const m = new Map<string, StateSlot>();
             m.set(OMEGA_SLOT, { kind: 'RealArray', value: [initialOmega] });
             if (sampleKappa) m.set(KAPPA_SLOT, { kind: 'RealArray', value: [initialKappa] });

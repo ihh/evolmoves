@@ -1,5 +1,7 @@
 # EvolBrew / EvolMoves.org — parallel-agent kickoff handoff
 
+> **⚠ SUPERSEDED (2026-07-04)** — one-time kickoff/handoff doc. Current state + next steps: **doc/plans/evolbrew-HANDOFF.md**; authoritative plan: **doc/plans/evolbrew-execution-plan.md**.
+
 **Purpose:** a start-here handoff for an agent (in a separate checkout / branch) picking up the
 **EvolBrew** frontend workstream while the kernel-side agent continues on `main`. Prepared 2026-07-02.
 

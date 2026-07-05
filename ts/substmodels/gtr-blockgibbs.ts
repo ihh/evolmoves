@@ -204,7 +204,7 @@ export function gtrBlockGibbsPrior(base: TKF92Params, opts: GtrBlockGibbsOpts = 
     name: 'gtrBlockGibbsPrior',
     stateSchema,
     requiredConstraints: {},
-    sampleInitial: (rng: () => number) => {
+    sampleInitial: (_rng: () => number) => {
       const m = new Map<string, StateSlot>();
       const seed = opts.init;
       m.set('gtr.exchangeabilities', { kind: 'RealArray', value: seed ? [...seed.exchangeabilities] : new Array(numExch).fill(1) });

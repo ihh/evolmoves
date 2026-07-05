@@ -27,7 +27,6 @@
  */
 import { Real, RandomNumberGenerator } from './../mathutil';
 import { ChainState, StateSlot, Operator, EffectClass } from '../priors';
-import { History } from '../history';
 import { buildClusterContext } from './cluster-likelihood';
 import { sampleDirichlet, logDirichletDensity } from '../substmodels/gtr';
 import {
@@ -37,7 +36,7 @@ import {
 import {
   readSiteClass, readDynfieldParams, readArchState, DynfieldParams,
   DYNFIELD_PICLASS_SLOT, DYNFIELD_PIARCH_SLOT, DYNFIELD_ARCHASSIGN_SLOT, DYNFIELD_RHOARCH_SLOT,
-  DYNFIELD_ALPHAARCH_SLOT, DYNFIELD_RHOBETAS_SLOT, DYNFIELD_RHOCHAIN_SLOT,
+  DYNFIELD_RHOBETAS_SLOT, DYNFIELD_RHOCHAIN_SLOT,
   DYNFIELD_FIELDRATE_SLOT, DYNFIELD_SITERATE_SLOT,
 } from './dynfield-moves';
 import { archStickBreakingToRho, archRow } from './dynfield-archetype';
@@ -172,10 +171,6 @@ export function piClassGibbsOperator(cfg: DynfieldFieldMoveConfig = {}): Operato
 
 // ── The tempered block HR-Gibbs on the archetype simplices π^(k) (DB-exact) ─────────────────────
 
-/** The per-archetype pooled state-entry counts + P_obs from the closed-form HR E-step over every
- *  coupled cherry in the history (the multinomial vote of the secret-destination augmentation). */
-type EStepCache = (h: History, piArchKey: Real[], archAssignKey: Real[], rhoKey: Real[], rhoChainKey: number,
-                   siteClassKey: unknown, partitionKey: unknown) => Real[][];
 /** Object-identity-keyed memo of the E-step counts `N^(k)` (all slot arrays replaced, never mutated,
  *  on an accept, so a hit means the inputs are byte-identical and the counts exact). */
 function makeArchEStepCache(): (keys: readonly unknown[], compute: () => Real[][]) => Real[][] {

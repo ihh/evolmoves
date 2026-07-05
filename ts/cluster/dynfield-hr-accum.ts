@@ -18,9 +18,9 @@
  */
 import { Real } from '../mathutil';
 import { History } from '../history';
-import { Node, GetTreeNodes, parseBranch, makeBranchKey, Parent } from '../tree';
+import { Node, parseBranch, makeBranchKey, Parent } from '../tree';
 import { ColumnResidues, MSAColumn } from '../msa';
-import { ChainState, StateSlot } from '../priors';
+import { ChainState } from '../priors';
 import { buildClusterContext, blockMembersOf } from './cluster-likelihood';
 import { hrClusterStats, ClusterHrStats } from './dynfield-hr';
 

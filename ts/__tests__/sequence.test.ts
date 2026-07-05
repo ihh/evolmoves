@@ -1,4 +1,4 @@
-import { Alphabet, lookupSymIndex, indexOfResidue, symbolsToSequence, LatentAlphabetMapping, invertObservedSym } from '../sequence';
+import { Alphabet, lookupSymIndex, indexOfResidue, symbolsToSequence, LatentAlphabetMapping, invertObservedSym, parseAlphabet, ALPHABET_PRESETS } from '../sequence';
 
 describe('indexOfResidue (case-insensitive)', () => {
   const alphabet: Alphabet = ['a', 'c', 'g', 't'];   // lowercase, as the project uses
@@ -83,3 +83,41 @@ describe('invertObservedSym', () => {
   });
 });
 
+
+describe('parseAlphabet (shared CLI + UI alphabet parser)', () => {
+  test('a plain character string is one token per character', () => {
+    expect(parseAlphabet('ACGT')).toEqual(['A', 'C', 'G', 'T']);
+    expect(parseAlphabet('ACGU')).toEqual(['A', 'C', 'G', 'U']);
+    expect(parseAlphabet('ACDEFGHIKLMNPQRSTVWY')).toHaveLength(20);
+  });
+
+  test('an unescaped comma switches to a comma-separated TOKEN list', () => {
+    expect(parseAlphabet('TTT,TTC,TTA')).toEqual(['TTT', 'TTC', 'TTA']);
+    // whitespace around tokens is trimmed
+    expect(parseAlphabet('AAA, AAC , AAG')).toEqual(['AAA', 'AAC', 'AAG']);
+  });
+
+  test('\\, escapes a literal comma inside a token', () => {
+    expect(parseAlphabet('a\\,b,c')).toEqual(['a,b', 'c']);
+  });
+
+  test('the built-in presets parse to the expected sizes', () => {
+    expect(parseAlphabet(ALPHABET_PRESETS.dna)).toEqual(['A', 'C', 'G', 'T']);
+    expect(parseAlphabet(ALPHABET_PRESETS.rna)).toEqual(['A', 'C', 'G', 'U']);
+    expect(parseAlphabet(ALPHABET_PRESETS.protein)).toHaveLength(20);
+  });
+
+  test('rejects an empty alphabet', () => {
+    expect(() => parseAlphabet('')).toThrow(/empty/i);
+    expect(() => parseAlphabet('  ,  ')).toThrow(/empty/i);   // all-blank token list
+  });
+
+  test('rejects a non-prefix-code token alphabet', () => {
+    // "A" is a proper prefix of "AB" — ambiguous decode
+    expect(() => parseAlphabet('A,AB')).toThrow(/prefix/i);
+  });
+
+  test('a fixed-length token alphabet (codons) is a valid prefix code', () => {
+    expect(() => parseAlphabet('TTT,TTC,TTA,TTG')).not.toThrow();
+  });
+});

@@ -232,21 +232,35 @@ export function tauObjectiveDerivs(args: {
   Qsub: Real[][];     // A×A substitution rate matrix
   N: Real[][];        // 5×5 expected transition counts
   W: Real[][];        // A×A expected match-emission counts
+  /**
+   * Include the pair-HMM transition (indel) term in the objective.  Default
+   * `true` — the full joint TKF92-τ objective (transition term + emission
+   * term).  When `false`, only the substitution-emission term (`Qsub`, `W`)
+   * contributes, so the optimum is the ML branch length under the substitution
+   * CTMC alone (the λ,μ,r,N indel term is dropped).  See `distancesFromMSA`'s
+   * `useIndels` flag for why the alignment-conditioned indel counts are the
+   * suspect part (the gap placement is heuristic) while the emission counts
+   * are not.
+   */
+  useIndels?: boolean;
 }): { Q1: Real; Q2: Real; gLog: Real; hLog: Real } {
   const { lambda, mu, r, tau, Qsub, N, W } = args;
+  const useIndels = args.useIndels ?? true;
 
-  // --- transition term ---
-  const { chi, chi1, chi2 } = chiAndDerivs(lambda, mu, r, tau);
+  // --- transition (indel) term; dropped in the substitution-only objective ---
   let T1 = 0, T2 = 0;
-  for (let i = 0; i < 5; i++) {
-    for (let j = 0; j < 5; j++) {
-      const nij = N[i][j];
-      if (nij === 0) continue;
-      const cij = chi[i][j];
-      if (cij <= 0) continue;
-      const ratio = chi1[i][j] / cij;
-      T1 += nij * ratio;
-      T2 += nij * (chi2[i][j] / cij - ratio * ratio);
+  if (useIndels) {
+    const { chi, chi1, chi2 } = chiAndDerivs(lambda, mu, r, tau);
+    for (let i = 0; i < 5; i++) {
+      for (let j = 0; j < 5; j++) {
+        const nij = N[i][j];
+        if (nij === 0) continue;
+        const cij = chi[i][j];
+        if (cij <= 0) continue;
+        const ratio = chi1[i][j] / cij;
+        T1 += nij * ratio;
+        T2 += nij * (chi2[i][j] / cij - ratio * ratio);
+      }
     }
   }
 
@@ -288,17 +302,23 @@ export function tauObjectiveValue(args: {
   pi: Real[];
   N: Real[][];
   W: Real[][];
+  /** Include the transition (indel) term.  Default `true`; see
+   *  `tauObjectiveDerivs`. */
+  useIndels?: boolean;
 }): Real {
   const { lambda, mu, r, tau, Qsub, pi, N, W } = args;
-  const { chi } = chiAndDerivs(lambda, mu, r, tau);
+  const useIndels = args.useIndels ?? true;
   let Tterm = 0;
-  for (let i = 0; i < 5; i++) {
-    for (let j = 0; j < 5; j++) {
-      const nij = N[i][j];
-      if (nij === 0) continue;
-      const cij = chi[i][j];
-      if (cij <= 0) continue;
-      Tterm += nij * Math.log(cij);
+  if (useIndels) {
+    const { chi } = chiAndDerivs(lambda, mu, r, tau);
+    for (let i = 0; i < 5; i++) {
+      for (let j = 0; j < 5; j++) {
+        const nij = N[i][j];
+        if (nij === 0) continue;
+        const cij = chi[i][j];
+        if (cij <= 0) continue;
+        Tterm += nij * Math.log(cij);
+      }
     }
   }
   const P = expm(Qsub, tau);

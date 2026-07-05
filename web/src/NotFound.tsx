@@ -48,7 +48,9 @@ function builtinColoured(): CritterSpec[] {
     });
 }
 
-export function NotFound() {
+/** The 404 is shared across evolbrew.org and evolmoves.org; only the exit link differs. Defaults
+ *  reproduce the evolbrew page exactly, so its behaviour is unchanged. */
+export function NotFound({ homeLabel = '← Back to the brew', homeHref = BASE }: { homeLabel?: string; homeHref?: string } = {}) {
     const [seed] = useState(() => Math.floor(Math.random() * 1e9));
     // Start with an EMPTY cauldron (no critters) so there is no flash of the scene's defaults; the
     // three PhyloPic critters then animate in once loaded.
@@ -68,12 +70,17 @@ export function NotFound() {
                 // class so CSS can drive the load move + colour pulse (like the main logo, per index).
                 const dx = [46, 0, -46];
                 critters = marks.map((mk, i) => {
-                    const spin = Math.round(Math.random() * 20 - 10); // ±10° of angular momentum over the fall
+                    // Directional load spin, matching the header logo: left (0) anticlockwise 10–15°,
+                    // right (2) clockwise 10–15°, centre (1) a random ±10°.
+                    const spin = i === 0 ? 10 + Math.round(Math.random() * 5)
+                        : i === 2 ? -(10 + Math.round(Math.random() * 5))
+                        : Math.round(Math.random() * 20 - 10);
                     return {
                         svg: `<g class="nf-critter nf-critter-${i}" style="--spin: ${spin}deg">${mk}</g>`,
                         color: brightHue(),
                         scale: 0.9,
                         dx: dx[i] ?? 0,
+                        dy: -10,   // lift the whole cluster 10px higher over the cauldron
                     };
                 });
             }
@@ -89,7 +96,7 @@ export function NotFound() {
             <div className="nf-scene" dangerouslySetInnerHTML={{ __html: svg }} />
             <div className="nf-code">404</div>
             <p className="nf-msg">Just a midnight picnic, Officer.</p>
-            <a className="nf-home" href={BASE}>← Back to the brew</a>
+            <a className="nf-home" href={homeHref}>{homeLabel}</a>
         </div>
     );
 }

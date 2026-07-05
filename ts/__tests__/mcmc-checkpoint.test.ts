@@ -11,6 +11,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { runMCMC, resumeMCMC, MCMCConfig } from '../mcmc-runner';
+import { memoryCheckpointStore, fsCheckpointStore, CheckpointStore } from '../checkpoint-store';
 import { parseTreeAndMSA } from '../history';
 import { Alphabet, createDummyAlphabetMapping } from '../sequence';
 import { DenseRateMatrix } from '../submat';
@@ -133,6 +134,71 @@ describe('MCMC checkpoint / resume', () => {
         expect(resumed.trace.logLikelihood.length).toBeGreaterThan(0);
 
         fs.unlinkSync(errorSnapshotPath);
+        fs.rmdirSync(tmpDir);
+    });
+
+    // web-readiness §2-D/§3 — the runner's ONLY node builtin (checkpoint
+    // write/read) is now behind an injected `CheckpointStore`.  A browser-safe
+    // in-memory store must snapshot + resume with no `fs` involvement, and give
+    // the SAME result as the un-snapshotted run (identical to the fs path above).
+    it('memoryCheckpointStore snapshot + resume matches the un-snapshotted run', async () => {
+        // Run A: full run, no snapshots.
+        const resultA = await runMCMC(makeHistory(), baseConfig({ numIterations: 30 }));
+
+        // Run B: same total iterations, snapshot every 10 iters INTO A MEMORY STORE
+        // (no filesystem).  One store instance is shared between run + resume.
+        const store: CheckpointStore = memoryCheckpointStore();
+        expect(store.load()).toBeNull();   // fresh store: nothing saved yet
+        await runMCMC(makeHistory(), baseConfig({
+            numIterations: 15,                    // run to iter 14
+            checkpointStore: store, snapshotInterval: 10,  // snapshot at iter 9
+            alphabet: dnaAlphabet,
+        }));
+        expect(store.load()).not.toBeNull();   // the periodic snapshot is now in memory
+        // Resume off the SAME in-memory store (the `snapshotPath` arg is a label
+        // only when a store is injected) and run to the same total (30) as run A.
+        const resultB = await resumeMCMC('unused-when-store-injected', baseConfig({
+            numIterations: 30,
+            checkpointStore: store,
+            alphabet: dnaAlphabet,
+        }));
+
+        expect(resultB.trace.logLikelihood.slice(-1)[0])
+            .toBeCloseTo(resultA.trace.logLikelihood.slice(-1)[0], 9);
+        for (const name of ['a', 'b', 'c', 'd']) {
+            const nodeA = resultA.finalHistory.nodeName.nameToNode.get(name)!;
+            const nodeB = resultB.finalHistory.nodeName.nameToNode.get(name)!;
+            expect(resultB.finalHistory.seqs.get(nodeB)).toEqual(
+                resultA.finalHistory.seqs.get(nodeA),
+            );
+        }
+    });
+});
+
+describe('CheckpointStore adapters', () => {
+    it('memoryCheckpointStore round-trips a snapshot (save then load)', () => {
+        const store = memoryCheckpointStore();
+        expect(store.load()).toBeNull();
+        const snapshot = { iter: 7, note: 'hello', nested: { a: [1, 2, 3] } };
+        store.save(snapshot);
+        expect(store.load()).toBe(JSON.stringify(snapshot));
+        expect(JSON.parse(store.load()!)).toEqual(snapshot);
+        // A second save overwrites the first.
+        store.save({ iter: 8 });
+        expect(JSON.parse(store.load()!)).toEqual({ iter: 8 });
+    });
+
+    it('fsCheckpointStore round-trips a snapshot and load()s null before save', () => {
+        const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ckpt-store-'));
+        const p = path.join(tmpDir, 'snap.json');
+        const store = fsCheckpointStore(p);
+        expect(store.load()).toBeNull();   // file absent
+        const snapshot = { iter: 3, xs: [4, 5] };
+        store.save(snapshot);
+        expect(fs.existsSync(p)).toBe(true);
+        expect(store.load()).toBe(JSON.stringify(snapshot));
+        expect(JSON.parse(store.load()!)).toEqual(snapshot);
+        fs.unlinkSync(p);
         fs.rmdirSync(tmpDir);
     });
 });

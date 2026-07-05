@@ -57,7 +57,7 @@
  * non-F81 model biases the composite chain) — enforced by the caller's wiring (out of scope here).
  */
 import { Real, RandomNumberGenerator } from './../mathutil';
-import { ChainState, StateSlot, Operator, EffectClass } from '../priors';
+import { ChainState, Operator, EffectClass } from '../priors';
 import { sampleDirichlet, logDirichletDensity } from '../substmodels/gtr';
 import {
   accumArchStateEntryCounts, accumPerCthCounts, materialiseArchAssign,
@@ -112,7 +112,7 @@ function scanLogWeight(logRho: Real, row: Real[], Nt: Real[]): Real {
 /** The (log) probability the restricted-Gibbs scan assigns label `k1` vs `k2` to cell `t`, scored
  *  against the two child rows.  Returns log P(chosen = the state's label). */
 function scanLogProbForLabel(
-  label: number, k1: number, k2: number, logRhoK1: Real, logRhoK2: Real,
+  label: number, k1: number, _k2: number, logRhoK1: Real, logRhoK2: Real,
   rowK1: Real[], rowK2: Real[], Nt: Real[],
 ): Real {
   const lwK1 = scanLogWeight(logRhoK1, rowK1, Nt);

@@ -17,8 +17,6 @@
  * The functions are designed for use in probabilistic modeling, statistical computation,
  * and reproducible scientific workflows.
  */
-import { log } from "mathjs";
-
 /**
  * Type representing a real number (floating-point).
  */
