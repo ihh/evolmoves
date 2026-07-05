@@ -7,7 +7,7 @@
  */
 import { Panel } from './ui';
 import { TracePlot } from './TracePlot';
-import { MsaOverview } from './MsaOverview';
+import { LiveMsaCanvas } from './LiveMsaCanvas';
 import { TreeGlyph } from './TreeGlyph';
 import type { SamplerState } from '../useSampler';
 
@@ -62,10 +62,7 @@ export function DashboardPanel({ s }: { s: SamplerState }) {
                     {s.msa && (
                         <div className="snap-item snap-msa">
                             <div className="snap-label">alignment <span className="small muted">· size ∝ recent change</span></div>
-                            <MsaOverview
-                                names={s.msa.names} symbols={s.msa.symbols} matrix={s.msa.matrix}
-                                colActivity={s.colActivity ?? undefined} rowActivity={s.rowActivity ?? undefined}
-                            />
+                            <LiveMsaCanvas symbols={s.msa.symbols} matrix={s.msa.matrix} />
                         </div>
                     )}
                 </div>
