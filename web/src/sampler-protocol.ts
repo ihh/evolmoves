@@ -45,6 +45,14 @@ export interface LiveSnapshot {
     treeX: number[];
     /** row index of each node's parent, or -1 for the root. */
     parentRow: number[];
+    /** OPTIONAL "boil" — K independent EXACT ancestral posterior draws (each from the same sampler that
+     *  fills `matrix`'s internal rows), so the client can shimmer each internal cell among the K draws per
+     *  frame: uncertain ancestral positions flicker among their plausible residues, confident ones stay
+     *  put.  `boilRows[i]` is the ROW of the i-th internal node; `boilDraws[k][i][col]` its residue (≥0) or
+     *  -1 for a gap in draw k.  Absent for huge alignments / mixture models (then internal rows just show
+     *  `matrix`). */
+    boilRows?: number[];
+    boilDraws?: number[][][];
 }
 
 /** One thinned sample's scalar values.  `logL`/`logPrior` are always present; the rest
