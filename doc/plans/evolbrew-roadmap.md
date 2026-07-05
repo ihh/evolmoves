@@ -7,7 +7,7 @@ agent task lists are ephemeral; this file is the record.
 Companion docs: `evolbrew-execution-plan.md` (the phased plan), `evolbrew-dashboard.md` (plugin-discovery
 design), `evolbrew-kickoff.md`. The overall platform roadmap is `competitive-platform-roadmap.md`.
 
-_Last updated 2026-07-03._
+_Last updated 2026-07-05._
 
 ---
 
@@ -78,13 +78,28 @@ _Last updated 2026-07-03._
 - **Scrub "Mode 1" / "Mode 2" from user-facing messages** (see guideline below) — many `--time-tree`
   stderr lines say "Mode-2 (time-tree): …"; reword to plain language.
 
-## ⚠ Deployment blocker (fix in progress)
-- **`cd web && npm run build` (vite/rollup production build) fails** — `ts/webgpu/host.ts` (reached via
-  the wasm shims' `import('../webgpu/host')`) statically imports the Node-only `webgpu` npm package
-  (`createRequire`/`node:path`), which rollup can't resolve for the browser. The app dev-serves fine
-  (esbuild is lenient) but can't be deployed. The browser never uses the Node `webgpu` package
-  (`navigator.gpu` + guarded host construction), so the fix is a vite alias/stub for the browser build —
-  not a kernel change. (Pre-existing EvolBrew-0B browser-safe-entry hole.)
+## Deployment + browser-parity CI
+- **RESOLVED — production build + GitHub Pages deploy.** The vite/rollup build (blocked by
+  `ts/webgpu/host.ts` statically importing the Node-only `webgpu` package) is fixed with a browser
+  alias/stub (`web/stubs/webgpu-node.ts` via `resolve.alias`). EvolBrew now builds + deploys to
+  **GitHub Pages** via `.github/workflows/deploy-pages.yml` — **LIVE (no-index prerelease) at
+  https://ihh.github.io/evolmoves/** (2026-07-05, deployed from `evolbrew-param-sampling`; see the
+  `evolbrew-github-pages-deploy` memory for the enable-Pages + environment-branch-policy gotchas). Remove
+  the `noindex` meta (`web/index.html`) + `web/public/robots.txt` when going public.
+- **RESOLVED — iOS Safari "WASM kernel used before initialisation".** `ts/wasm/wasm-loader.ts` kept the
+  initialised browser module in module-LOCAL `let`s; WebKit instantiated the loader twice across
+  worker/chunk boundaries (Chromium shared one instance, so it never showed on desktop) ⇒ `initBrowserWasm`
+  set one copy while the first MCMC-step shim read the other's `undefined`. Fix: store the module + init
+  promise on a single **`globalThis`** slot. Copyable on-screen diagnostics (`DiagnosticsBox` + worker
+  breadcrumbs + error stack + a WASM-asset fetch probe) were added to pin it and stay for future device
+  debugging.
+- **★ Browser-parity CI (build + run smoke, WebKit AND Chromium).** The iOS bug was invisible in dev and in
+  Chromium — a **Playwright WebKit** headless run of the *production build* caught it in seconds (Chromium
+  passed the same build). Productionise the throwaway repro (`node _repro.mjs`, now in the session
+  scratchpad) into CI: build `web/`, `vite preview`, then Playwright launches **both `webkit` and
+  `chromium`**, loads the app, runs the Globins example, and asserts the run reaches `running` /
+  `first onSampleState` with **no error** and the expected diag breadcrumbs. This is the "CI that tests the
+  browser environment" (Ian, 2026-07-03) — WebKit coverage is essential since it is the only engine on iOS.
 
 ## Kernel / CLI
 - **strict-clock DB validation** (in progress) — confirm the shared rate + node times sample the correct
@@ -113,6 +128,110 @@ _Last updated 2026-07-03._
   structure database**); react-msaview renders protein **structures** linked to the alignment by mouseover.
   ⇒ a fully-integrated front end taking a user from **sequences → alignment+tree → a rate-colored 3-D
   structure**. The `#=Gx` codec + the per-site/per-node `OutputType` reports are the data-side groundwork.
+
+---
+
+## ★ Verifiable crowdsourcing ledger — signed state transitions (design, Ian 2026-07-05)
+
+The **cryptographic + verification + game-theory layer** on top of the dead-simple wire protocol in
+`evolbrew-execution-plan.md` ("The contribution protocol — dead-simple, stateless"). That protocol is the
+*transport* (checkout a seed's frontier → run a fixed increment in-browser → submit the next frontier →
+server stores + dedups + optional N-fold corroboration). This section makes each increment a **publicly
+verifiable, permanently attributable claim** — turning EvolBrew crowdsourcing into a **trustless
+proof-of-*useful*-work ledger** (the useful work *is* the MCMC sampling; no artificial PoW).
+
+### The signed-transition block
+A contribution is a digital signature by an ephemeral public key `K` over the assertion that running the
+MCMC deterministically carries one block to the next:
+
+```
+block_b = {
+  chainId,          // = the seed (each seed is an independent parallel chain — see the wire protocol)
+  height: b,
+  manifestHash,     // H(M)  — and M PINS THE KERNEL BINARY HASH (see determinism below)
+  prevStateHash,    // H(X_b)     — must equal block_{b-1}.nextStateHash (chain linkage)
+  seedIn,           // S_b        — RNG state at block start
+  n,                // block size (iterations run)
+  nextStateHash,    // H(X_{b+1})
+  seedOut,          // S_{b+1}    — RNG state after n iterations
+  signer: K,        // Ed25519 public key
+  sig,              // Ed25519 sig over H(chainId ‖ b ‖ manifestHash ‖ prevStateHash ‖ seedIn ‖ n ‖
+                    //                    nextStateHash ‖ seedOut)
+}
+```
+The full states `X_b`, `X_{b+1}` (History + params + extra + rng) are stored content-addressed by their
+hash; the block signs the **hashes** for compactness. `H(state)` reuses the **hex-encoded-f64 canonical
+serialization** already used by the branch-length migration bit-identicality regression tests
+(`project_f32_branch_length_migration_pattern`; deterministic BuildMSA, sorted maps).
+
+**Why the signature is not a trust primitive.** `f(X_b, M, n, S_b) → (X_{b+1}, S_{b+1})` is a *pure
+deterministic function* (the RNG-replay property in `ts/rng.ts` — same state + rng ⇒ same next frontier).
+So anyone can re-run and check the claim byte-for-byte; the signature only adds **attribution +
+non-repudiation** (K said this, provably, forever), which is what enables rank, reputation, slashing, and
+fraud proofs. The server is a public bulletin board (availability), **not** a trust anchor — the log could
+live on IPFS / an append-only log / a chain with nothing lost.
+
+### Load-bearing requirement #1 — kernel-hash-in-manifest (cross-platform bit-determinism)
+The whole scheme rests on an auditor reproducing `X_{b+1}` **bit-for-bit**. IEEE-754 `+ − × ÷ sqrt` are
+deterministic, but **transcendentals (`exp/log/pow`) are NOT bit-identical across libm / JS-engine
+implementations** — and the MCMC lives in log-space. Fix: **`M` must pin the kernel binary hash** so "run
+under M" means *this exact compiled Rust→WASM kernel*; everyone audits with the identical wasm ⇒
+transcendentals match. Corollary: **only the deterministic WASM-f64 (or TS-reference) tier may sign** — the
+**GPU f32 tier is forbidden for signed blocks** (not bit-reproducible across GPUs; would falsely "fork"
+honest contributors). This is the single most important engineering constraint; needs a manifest-schema
+field for the kernel hash.
+
+### Load-bearing requirement #2 — the bisection dispute game (cheap fraud proofs)
+Re-running a whole `n`-iteration block costs as much as producing it. Honest fast-path = accept
+optimistically + randomly spot-check a fraction. For a *contested* block, don't re-run all `n`: **binary-
+search the first diverging iteration** (challenger and signer each supply `H(state at i)` for probed
+`i ∈ [0,n]`; the first `i` where they disagree is the single contested step), then re-run **that one step**
+from the agreed state at `i−1` to adjudicate. `O(log n)` messages, `O(1)` re-execution — the optimistic-
+rollup fraud-proof structure, valid here because every intermediate step is deterministic + reproducible.
+A determined fork (two different `X_{b+1}` from the same `X_b, M, n, S_b`) is a **cryptographic fraud proof**
+by construction: publish `{the signed wrong block, the honest recomputation}` and anyone confirms with one
+re-run.
+
+### Keypairs — throwaway Ed25519, correctness ⟂ rank
+- A key is **32 random bytes** (`crypto.getRandomValues`); use **`@noble/ed25519`** (~4 KB, audited, **pure
+  JS** — no WASM/native API, so iOS-WebKit-safe, unlike the pitfall we just fixed). Surface is 3 calls
+  (getPublicKey / sign / verify). Store `hex(priv)` in localStorage. Generate throwaways offline, instantly,
+  as many as wanted. No PKI (no CA, trust root, or revocation) — you're labelling already-verifiable claims,
+  not authenticating against a root.
+- **Correctness needs no persistent identity** — an anonymous throwaway key's block is just as verifiable.
+  Only **rank** wants continuity, and it's **opt-in**: a persistent "home" key claims its throwaways by
+  **cross-signing** (`K_home` signs "K_a,K_b,… are mine"; each counter-signs once), so their contributions
+  sum under one rank, provably, without keeping a long-lived signing key hot. This is the "merged easily".
+
+### Self-policing game theory + permanent auditability
+- Rank is **zero-sum**, so **auditing is a private good, not a public good** — catching a cheater deletes
+  their accepted work *and* raises your relative rank. The prosecution bounty is baked into the leaderboard.
+- The public log is **append-only** and the verifier is a **pure function** (M + the open-source kernel), so
+  **any block is checkable forever, retroactively** — reputation becomes a durable asset, cheating a latent
+  liability that can detonate at any future date. Effective audit rate is high ⇒ detection probability → 1 ⇒
+  honesty is the equilibrium (cheating EV negative once detection × permanent penalty > gain).
+
+### Sybil + merge properties
+- **Science is Sybil-proof:** invalid blocks are always rejected on audit; a cheater cannot get a wrong
+  `X_{b+1}` accepted. Sybil only lets them *abandon a burned key* to dodge reputation loss ⇒ rank must be
+  **forfeited-on-burn** (tied to accrued *verified* work under a key, not identity count), plus a small
+  **submission cost / stake** so invalid-block spam is a self-limiting DoS, not free.
+- **The ledger merges for free (CRDT-like):** each block is content-addressed + self-verifying, so a peer's
+  ledger is a **grow-only set** — merge = union + dedup by hash, no conflict resolution. A genuine "conflict"
+  can't be two valid blocks; it's a detected fork = a fraud proof. Cross-device sync = concatenate + dedup.
+
+### To build (when this stream is picked up)
+1. **Canonical state serialization + `H(state)`** — promote the hex-f64 bit-exact codec to a first-class,
+   spec'd, cross-platform hash of `{History, params, extra, rng}`.
+2. **Kernel-hash field in the manifest schema** (+ enforce the deterministic tier for signed runs; refuse
+   GPU-f32 signing).
+3. **Ed25519 identity module** (`@noble/ed25519`; keygen/sign/verify; localStorage; cross-sign merge/
+   delegation) — the browser side of the wire protocol's submit step.
+4. **Challenge/bisection protocol** — the fraud-proof exchange + who runs adjudication (any peer;
+   server-brokered or gossiped).
+5. **Rank formula** — verified useful work, forfeit-on-burn, discounted by any fraud found.
+6. **Anti-spam on submission** — PoW-lite or stake to bound invalid-block flooding.
+7. **Log substrate** — server bulletin board first; optionally an append-only/censorship-resistant store.
 
 ---
 
