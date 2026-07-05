@@ -92,8 +92,18 @@ function loadNodeWasm(): WasmExports | null {
 // Browser path — async init of the --target web artifact (rust/pkg-web).
 // ---------------------------------------------------------------------------
 
-let browserModule: WasmExports | null = null;
-let browserInitPromise: Promise<WasmExports> | null = null;
+// Store the initialised browser WASM module + its in-flight init promise on `globalThis`, NOT in
+// module-local `let`s.  A bundler/engine may instantiate THIS module more than once across chunk /
+// worker boundaries — notably iOS Safari (WebKit): the worker's static graph and a shim reached
+// through a code-split chunk got SEPARATE wasm-loader instances, so `initBrowserWasm` set one
+// instance's module while the first MCMC-step shim read the OTHER instance's `undefined` and threw
+// "used before initialisation" (Chromium happened to share a single instance, so it never surfaced
+// there).  A single global slot makes the init visible to every instance — engine-agnostic.
+interface WasmGlobalSlot {
+    __evolmovesBrowserWasm?: WasmExports | null;
+    __evolmovesBrowserWasmInit?: Promise<WasmExports> | null;
+}
+const wasmGlobal = globalThis as unknown as WasmGlobalSlot;
 
 /**
  * Initialise the browser WASM kernel.  Idempotent: concurrent / repeated calls
@@ -112,9 +122,9 @@ let browserInitPromise: Promise<WasmExports> | null = null;
  * Node path uses the synchronous require above).
  */
 export async function initBrowserWasm(): Promise<void> {
-    if (browserModule) return;
-    if (browserInitPromise) { await browserInitPromise; return; }
-    browserInitPromise = (async (): Promise<WasmExports> => {
+    if (wasmGlobal.__evolmovesBrowserWasm) return;
+    if (wasmGlobal.__evolmovesBrowserWasmInit) { await wasmGlobal.__evolmovesBrowserWasmInit; return; }
+    wasmGlobal.__evolmovesBrowserWasmInit = (async (): Promise<WasmExports> => {
         // Dynamic import so the web glue is NOT pulled into the Node graph, and
         // is code-split by the bundler.  The path is the --target web output
         // (a sibling of the --target nodejs rust/pkg), a BUILD ARTIFACT produced
@@ -133,7 +143,7 @@ export async function initBrowserWasm(): Promise<void> {
         await m.default(new URL('../../rust/pkg-web/evolmoves_bg.wasm', import.meta.url));
         return m;
     })();
-    browserModule = await browserInitPromise;
+    wasmGlobal.__evolmovesBrowserWasm = await wasmGlobal.__evolmovesBrowserWasmInit;
 }
 
 // ---------------------------------------------------------------------------
@@ -157,7 +167,7 @@ export async function initBrowserWasm(): Promise<void> {
  */
 export function getWasmModuleSync(): WasmExports | null {
     if (isBrowser()) {
-        if (browserModule) return browserModule;
+        if (wasmGlobal.__evolmovesBrowserWasm) return wasmGlobal.__evolmovesBrowserWasm;
         throw new Error(
             'EvolMoves WASM kernel used before initialisation: await initBrowserWasm() '
             + '(exported from ts/browser.ts) before the first MCMC step / kernel call.',
