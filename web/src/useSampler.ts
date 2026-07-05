@@ -15,7 +15,7 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { RunManifest } from '../../ts/evolbrew/manifest-builder';
-import type { FromWorker, MsaSnapshot, RunSummary } from './sampler-protocol';
+import type { FromWorker, MsaSnapshot, RunSummary, ResultsMsg } from './sampler-protocol';
 
 export type SamplerStatus = 'idle' | 'running' | 'done' | 'error';
 
@@ -35,6 +35,8 @@ export interface SamplerState {
     newick: string | null;
     progress: { iter: number; total: number };
     summary: RunSummary | null;
+    /** post-run consensus (MEA alignment + MCC tree); null until a completed/stopped run decodes it. */
+    results: ResultsMsg | null;
     error: string | null;
     seedInfo: string | null;
 }
@@ -59,8 +61,8 @@ export function useSampler() {
     const msaRef = useRef<MsaSnapshot | null>(null);
     const newickRef = useRef<string | null>(null);
     // Rare/terminal state is ordinary React state.
-    const [meta, setMeta] = useState<{ status: SamplerStatus; summary: RunSummary | null; error: string | null; seedInfo: string | null }>(
-        { status: 'idle', summary: null, error: null, seedInfo: null });
+    const [meta, setMeta] = useState<{ status: SamplerStatus; summary: RunSummary | null; results: ResultsMsg | null; error: string | null; seedInfo: string | null }>(
+        { status: 'idle', summary: null, results: null, error: null, seedInfo: null });
     const [, setTick] = useState(0);
 
     const scheduleRender = useCallback(() => {
@@ -94,7 +96,7 @@ export function useSampler() {
     const start = useCallback((manifest: RunManifest) => {
         teardown();                                           // re-run: kill any prior worker + pending frame first
         resetLive();
-        setMeta({ status: 'running', summary: null, error: null, seedInfo: null });
+        setMeta({ status: 'running', summary: null, results: null, error: null, seedInfo: null });
         setTick((t) => t + 1);
         const w = new Worker(new URL('./sampler.worker.ts', import.meta.url), { type: 'module' });
         workerRef.current = w;
@@ -126,6 +128,10 @@ export function useSampler() {
                     newickRef.current = msg.newick;
                     scheduleRender();
                     break;
+                case 'results':
+                    setMeta((m) => ({ ...m, results: msg }));
+                    setTick((t) => t + 1);
+                    break;
                 case 'done':
                     progressRef.current = { iter: msg.summary.iterations, total: progressRef.current.total || msg.summary.iterations };
                     teardown();                               // finished — free the worker (holds the whole kernel graph)
@@ -154,6 +160,6 @@ export function useSampler() {
     for (const [k, s] of Object.entries(seriesRef.current)) series[k] = s.points;
     return {
         status: meta.status, series, msa: msaRef.current, newick: newickRef.current, progress: progressRef.current,
-        summary: meta.summary, error: meta.error, seedInfo: meta.seedInfo, start, stop,
+        summary: meta.summary, results: meta.results, error: meta.error, seedInfo: meta.seedInfo, start, stop,
     };
 }

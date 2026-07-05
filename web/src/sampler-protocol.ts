@@ -41,8 +41,23 @@ export type FromWorker =
     | { type: 'progress'; iter: number; total: number }
     | SampleMsg
     | { type: 'msa'; iter: number; msa: MsaSnapshot; newick: string }
+    | ResultsMsg
     | { type: 'done'; summary: RunSummary }
     | { type: 'error'; message: string };
+
+/** The post-run posterior consensus: the MEA consensus alignment (as an {@link MsaSnapshot} the
+ *  MsaOverview renders) + the maximum-clade-credibility consensus tree (Newick) + their scores.
+ *  Posted once, when a completed / stopped run has ≥ 2 sampled histories (skipped otherwise, and on
+ *  a soft decode failure — the run still finishes). */
+export interface ResultsMsg {
+    type: 'results';
+    consensusMsa: MsaSnapshot;
+    consensusNewick: string;
+    meaScore: number;                 // total posterior weight along the chosen MEA alignment
+    mccScore: number;                 // Σ log P(clade) of the MCC tree (clade-credibility)
+    nSamples: number;                 // sampled histories the consensus was decoded from
+    columnReliabilities?: number[];   // per-consensus-column posterior weight in [0,1]
+}
 
 export interface RunSummary {
     iterations: number;              // iterations actually run (may be < total on ESS auto-stop / cancel)

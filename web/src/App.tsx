@@ -33,6 +33,7 @@ import { SelectedModelPanel } from './panels/SelectedModelPanel';
 import { ParametersPanel } from './panels/ParametersPanel';
 import { ManifestPanel } from './panels/ManifestPanel';
 import { DashboardPanel } from './panels/DashboardPanel';
+import { ResultsPanel } from './panels/ResultsPanel';
 import { useSampler } from './useSampler';
 
 export function App() {
@@ -254,6 +255,7 @@ export function App() {
                         ▶ Run in browser
                     </button>
                 )}
+                {sampler.status === 'done' && sampler.results && <ResultsPanel results={sampler.results} />}
                 {sampler.status !== 'idle' && <DashboardPanel s={sampler} />}
             </div>
 
