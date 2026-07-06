@@ -289,9 +289,14 @@ tier.
    the **`tier: 'gpu-f32'|'wasm-f64'`** discipline, length-prefixed `blockDigest`/`blockId`, `signBlock`/
    `verifyBlock`, `linksTo` chain-linkage, opt-in `signKeyClaim`/`verifyKeyClaim` cross-sign rank-merge).
    Tests: `ts/__tests__/ledger.test.ts` (roundtrip, per-field tamper detection, content-address stability,
-   chain linkage, key-claim). Jest transforms the ESM-only `@noble` via a `.js` SWC rule. **Still TODO:**
-   the browser localStorage wrapper + wiring into the wire protocol's submit step; the canonical
-   `H(state)` (#1) that `prevStateHash`/`nextStateHash` reference.
+   chain linkage, key-claim). Jest transforms the ESM-only `@noble` via a `.js` SWC rule.
+   **`ts/ledger/transition.ts` (buildBlock bridge) — SHIPPED (2026-07-06):** `buildBlock(identity, meta,
+   prev, next, alphabet)` computes `H(prev)`/`H(next)` (via #1) + `seedIn`/`seedOut` and signs a
+   chain-linked block from an actual transition (the wire protocol's submit step); `manifestDigest(M)` =
+   `H(M)`. Tested (`ledger-transition.test.ts`): verifiable + `linksTo`-linked consecutive blocks, seed
+   carriage, manifest digest stability. **The client crypto + state-hash + block foundation is complete
+   (16 ledger tests).** Still TODO: browser localStorage identity wrapper + a UI surface; wiring
+   `buildBlock` into `sampler.worker`'s submit; and the SERVER-side redundancy/quorum policy (#4).
 4. **Challenge/bisection protocol** — the fraud-proof exchange + who runs adjudication (any peer;
    server-brokered or gossiped).
 5. **Rank formula** — verified useful work, forfeit-on-burn, discounted by any fraud found.
