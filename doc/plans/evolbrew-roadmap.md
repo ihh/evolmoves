@@ -263,7 +263,16 @@ re-run.
   ledger is a **grow-only set** — merge = union + dedup by hash, no conflict resolution. A genuine "conflict"
   can't be two valid blocks; it's a detected fork = a fraud proof. Cross-device sync = concatenate + dedup.
 
-### To build (when this stream is picked up)
+### DECISION (2026-07-06) — tiered verifiability (keep the GPUs)
+WebGPU cannot be bit-identical to WASM f64 (no f64 on Apple GPUs; implementation-defined transcendentals;
+FMA/reassociation/reduction reorder — sourced verdict in `doc/findings/ledger-determinism-measurement-2026-07-05.md`).
+So verifiability is a **per-contribution tier, not a global mode**: a **mass tier** (WebGPU/f32, keep every
+Metal GPU; anti-cheat by redundancy + quorum-within-tolerance + reputation + canaries + MCMC convergence
+diagnostics) and an opt-in **audit tier** (WASM-f64 with a bundled libm + pinned reductions ⇒ bit-exact
+fraud proofs; = the Rust/WASM kernel, added later). **Ship the mass tier first.** Every block records its
+tier.
+
+### To build (mass tier first)
 1. **Canonical state serialization + `H(state)`** — promote the hex-f64 bit-exact codec to a first-class,
    spec'd, cross-platform hash of `{History, params, extra, rng}`.
 2. **Kernel-hash field in the manifest schema** (+ enforce the deterministic tier for signed runs; refuse
