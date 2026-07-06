@@ -91,6 +91,18 @@ self.onmessage = async (e: MessageEvent<ToWorker>) => {
         diag('initBrowserWasm: start');
         try { await initBrowserWasm(); diag('initBrowserWasm: OK'); }     // MUST precede the first MCMC step
         catch (ie) { diag(`initBrowserWasm: FAILED — ${(ie as Error)?.message}`); throw ie; }
+        // Compute-backend probe (WGSL/WebGPU vs WASM): report WHY. The MCMC runs in THIS Worker, so WebGPU
+        // needs navigator.gpu exposed in the WORKER context — not just the main thread (iOS Safari has
+        // historically differed). tryGetHost() is exactly what makeSmideForwardAsync uses to pick WGSL.
+        try {
+            const gpu = (globalThis as unknown as { navigator?: { gpu?: unknown } }).navigator?.gpu;
+            if (!gpu) { diag('compute backend: WASM (navigator.gpu ABSENT in this Worker ⇒ no WebGPU)'); }
+            else {
+                const { tryGetHost } = await import('../../ts/webgpu/host');
+                const host = await tryGetHost();
+                diag(`compute backend: ${host ? 'WebGPU / WGSL (GPU host acquired)' : 'WASM (navigator.gpu present but adapter/host init failed)'}`);
+            }
+        } catch (ge) { diag(`compute backend: WASM (WebGPU probe error: ${(ge as Error)?.message})`); }
         const { initialHistory, params, alphabet, opts } = resolveRunInputs(msg.manifest);
         diag('resolveRunInputs: OK');
         const total = Number(opts.iterations);
