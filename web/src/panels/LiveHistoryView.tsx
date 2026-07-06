@@ -88,6 +88,11 @@ export function LiveHistoryView({ snapshot }: { snapshot: LiveSnapshot }) {
                     if (!prow || c >= pn || row[c] !== prow[c]) { lc[c] = now; lr[r] = now; cr[c] = now; }
                 }
             }
+        } else {
+            // FIRST snapshot: treat the whole initial alignment as just-created so it renders at full size
+            // and resolves INTO the fisheye — rather than appearing as an all-1px "already settled" strip.
+            for (let c = 0; c < nCols; c++) lc[c] = now;
+            for (let r = 0; r < nRows; r++) { lr[r] = now; const cr = lcell[r]; for (let c = 0; c < nCols; c++) cr[c] = now; }
         }
         prevRef.current = matrix.map((row) => row.slice());
 
