@@ -1,12 +1,21 @@
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import * as path from 'path';
+import { execSync } from 'child_process';
+
+// A short build fingerprint so a user can confirm which deploy they're seeing (Pages' edge cache can lag).
+// CI sets BUILD_SHA (= github.sha); local builds read git; falls back to 'dev'.
+function buildSha(): string {
+    if (process.env.BUILD_SHA) return process.env.BUILD_SHA.slice(0, 7);
+    try { return execSync('git rev-parse --short HEAD').toString().trim(); } catch { return 'dev'; }
+}
 
 // The app imports the kernel's browser-safe option/manifest modules directly (same language, no
 // interop shim — kickoff §5).  Those live outside the app root (`../ts/...`), so allow Vite's dev
 // server to serve from the repo root.
 export default defineConfig({
     plugins: [react()],
+    define: { __BUILD_SHA__: JSON.stringify(buildSha()) },
     // GitHub Pages serves a project site under /<repo>/, so the production build needs a base path
     // (assets, incl. the wasm emitted by `new URL(...,import.meta.url)`, are prefixed with it).  The
     // Pages CI sets PAGES_BASE=/evolmoves/; dev + a custom-domain build stay at '/'.

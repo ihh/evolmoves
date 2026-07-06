@@ -12,6 +12,7 @@ export function DiagnosticsBox({ s }: { s: SamplerState }) {
 
     const text = [
         'EvolBrew diagnostics',
+        `build: ${__BUILD_SHA__}`,
         `time: ${new Date().toISOString()}`,
         `url:  ${location.href}`,
         `ua:   ${navigator.userAgent}`,
