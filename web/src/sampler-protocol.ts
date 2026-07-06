@@ -9,10 +9,11 @@
  * browser needs no filesystem.
  */
 import type { RunManifest } from '../../ts/evolbrew/manifest-builder';
+import type { GpuPolicy } from '../../ts/gpu-policy';
 
 // ---- main -> worker ----
 export type ToWorker =
-    | { type: 'start'; manifest: RunManifest }   // the app's built.manifest (JSON, structured-cloneable)
+    | { type: 'start'; manifest: RunManifest; gpuPolicy?: GpuPolicy }   // built.manifest + compute-backend choice
     | { type: 'cancel' };                         // best-effort; the hook also terminate()s
 
 // ---- worker -> main ----

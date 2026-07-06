@@ -15,6 +15,7 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { RunManifest } from '../../ts/evolbrew/manifest-builder';
+import type { GpuPolicy } from '../../ts/gpu-policy';
 import type { FromWorker, LiveSnapshot, RunSummary, ResultsMsg } from './sampler-protocol';
 
 export type SamplerStatus = 'idle' | 'running' | 'done' | 'error';
@@ -109,7 +110,7 @@ export function useSampler() {
         }
     }, [teardown]);
 
-    const start = useCallback((manifest: RunManifest) => {
+    const start = useCallback((manifest: RunManifest, gpuPolicy?: GpuPolicy) => {
         teardown();                                           // re-run: kill any prior worker + pending frame first
         resetLive();
         setMeta({ status: 'running', summary: null, results: null, error: null, errorStack: null, seedInfo: null });
@@ -170,7 +171,7 @@ export function useSampler() {
             setMeta((m) => ({ ...m, status: 'error', error: e.message || 'Worker error.', errorStack: `${e.filename}:${e.lineno}:${e.colno}` }));
             setTick((t) => t + 1);
         };
-        w.postMessage({ type: 'start', manifest });
+        w.postMessage({ type: 'start', manifest, gpuPolicy });
     }, [teardown, resetLive, scheduleRender]);
 
     useEffect(() => teardown, [teardown]);                    // cleanup on unmount

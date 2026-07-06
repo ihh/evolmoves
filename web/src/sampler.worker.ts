@@ -18,6 +18,7 @@ import { BuildMSA, type History } from '../../ts/history';
 import { GetTreeNodes } from '../../ts/tree';
 import { sampleAncestralSequences } from '../../ts/ancestral';
 import { seededRNG } from '../../ts/rng';
+import { setGpuPolicy, forwardGpuEnabled } from '../../ts/gpu-policy';
 import type { NodeSeqMap } from '../../ts/sequence';
 import type { StateSlot } from '../../ts/priors';
 import { resolveRunInputs } from './sampler-inputs';
@@ -80,7 +81,8 @@ self.onmessage = async (e: MessageEvent<ToWorker>) => {
     if (msg.type === 'cancel') { cancelled = true; return; }
     if (msg.type !== 'start') return;
     try {
-        diag(`worker start · ${navigator.userAgent}`);
+        setGpuPolicy(msg.gpuPolicy ?? 'both');   // compute-backend A/B: 'both'=GPU(WGSL), 'neither'=CPU(WASM)
+        diag(`worker start · gpuPolicy=${msg.gpuPolicy ?? 'both'} · ${navigator.userAgent}`);
         // Probe the WASM asset BEFORE init: on the deployed base path / iOS WebKit, a 404 or a wrong
         // Content-Type (not application/wasm) makes instantiateStreaming fail — this reports which.
         try {
@@ -95,12 +97,15 @@ self.onmessage = async (e: MessageEvent<ToWorker>) => {
         // needs navigator.gpu exposed in the WORKER context — not just the main thread (iOS Safari has
         // historically differed). tryGetHost() is exactly what makeSmideForwardAsync uses to pick WGSL.
         try {
-            const gpu = (globalThis as unknown as { navigator?: { gpu?: unknown } }).navigator?.gpu;
-            if (!gpu) { diag('compute backend: WASM (navigator.gpu ABSENT in this Worker ⇒ no WebGPU)'); }
+            if (!forwardGpuEnabled()) { diag('compute backend: WASM/CPU (GPU disabled by policy)'); }
             else {
-                const { tryGetHost } = await import('../../ts/webgpu/host');
-                const host = await tryGetHost();
-                diag(`compute backend: ${host ? 'WebGPU / WGSL (GPU host acquired)' : 'WASM (navigator.gpu present but adapter/host init failed)'}`);
+                const gpu = (globalThis as unknown as { navigator?: { gpu?: unknown } }).navigator?.gpu;
+                if (!gpu) { diag('compute backend: WASM (navigator.gpu ABSENT in this Worker ⇒ no WebGPU)'); }
+                else {
+                    const { tryGetHost } = await import('../../ts/webgpu/host');
+                    const host = await tryGetHost();
+                    diag(`compute backend: ${host ? 'WebGPU / WGSL (GPU host acquired)' : 'WASM (navigator.gpu present but adapter/host init failed)'}`);
+                }
             }
         } catch (ge) { diag(`compute backend: WASM (WebGPU probe error: ${(ge as Error)?.message})`); }
         const { initialHistory, params, alphabet, opts } = resolveRunInputs(msg.manifest);
