@@ -9,7 +9,14 @@ export default {
       },
       module: { type: 'es6' },
     }],
+    // `@noble/*` (ledger crypto) ships pure-ESM `.js`; transform it (SWC → CommonJS) so Jest can load it.
+    '^.+\\.js$': ['@swc/jest', {
+      jsc: { parser: { syntax: 'ecmascript' }, target: 'es2020' },
+      module: { type: 'commonjs' },
+    }],
   },
+  // Default is to ignore ALL of node_modules for transforms; make an exception for the ESM-only @noble.
+  transformIgnorePatterns: ['/node_modules/(?!(@noble)/)'],
   // Two tiers of long-running statistical tests, both excluded by default:
   //   _stat_*.test.ts        — minutes-to-tens-of-minutes each, suite ~1-2h.
   //                            Run via `npm run test:stat` (nightly / on demand).
