@@ -56,3 +56,43 @@ enables cheap exact fraud proofs.
 The Playwright V8-vs-JSC harness (per-engine control + cross-engine diff) is exactly the **browser-parity
 CI** on the roadmap. Productionise it: it caught both the iOS "used before init" bug AND this determinism
 divergence. (Session scratch: `repro-webkit.mjs` / `_measure.mjs`.)
+
+---
+
+## WebGPU-vs-WASM bit-determinism verdict + the DECISION (2026-07-06)
+
+Follow-up question: can WebGPU be made bit-identical to WASM f64, so we keep GPU (Apple Metal) acceleration
+AND bit-exact verifiability? A sourced verification workflow (W3C WGSL spec, Apple Metal Shading Language
+spec, NVIDIA FP whitepaper, df64 literature) settled it.
+
+**Answer: NO — genuinely impossible for a single computation. Three independently fatal barriers:**
+1. **No f64 on the hardware.** Metal Shading Language forbids `double` ("Metal does not support double…");
+   Apple GPUs have zero f64 hardware; WGSL is f32-only (f16 optional); WebGPU f64 is an unimplemented
+   proposal (gpuweb #2805). 24-bit vs 53-bit mantissa — different number sets.
+2. **Transcendentals implementation-defined.** WGSL guarantees only loose per-function tolerances (`exp`
+   3+2·|x| ULP; `sin`/`cos` only within [−π,π], no guarantee outside). "Different math libraries cannot be
+   expected to compute exactly the same result" (NVIDIA). One `exp()` inner-loop call kills bit-identity.
+3. **FMA contraction + reassociation + parallel-reduction order** (WGSL §15.7.5 explicitly permits;
+   float atomics nondeterministic run-to-run).
+
+**df64 emulation does NOT rescue it:** ~48 mantissa bits (not 53) + f32's 8-bit exponent (narrower range),
+not correctly rounded, ~2.5× slower — fails on accuracy AND performance.
+
+**DECISION — tiered verifiability (the standard BOINC/Folding@home shape, which the project's tier
+discipline already mirrors):**
+- **Mass tier — WebGPU/f32, keep every Apple GPU.** No bit-claims. Anti-cheat = redundant assignment +
+  quorum-within-tolerance + reputation + known-answer canaries, PLUS MCMC's own convergence diagnostics
+  (ESS/ASDSF — already computed by the runner) as a natural fraud detector. Validating a *distribution*,
+  not a number, so tolerance acceptance is scientifically correct here.
+- **Audit tier — WASM-f64, opt-in, sampled.** Bit-exact, portable, permanent fraud proofs; spot-checks +
+  adjudicates. **Key simplification:** WASM f64 add/sub/mul/div/sqrt are ALREADY spec-deterministic
+  (round-to-nearest, no implicit FMA) on every machine — the ONLY nondeterministic piece is transcendentals
+  (not WASM instructions), so **ship our own libm compiled into the wasm** (Rust's `libm` crate does this
+  for free) + pin reduction order. So the anchor is the **Rust/WASM kernel** (the deferred full-kernel
+  port), NOT a painful JS `fdlibm` hand-port across ~1500 `Math.*` sites. (My "2000 Math.* calls" concern
+  was about the *JS* path; the anchor should just be wasm.)
+- **Record the tier on every block** so a statistical claim is never silently swapped for a bit-exact one.
+
+**Net:** keep the Metal GPUs AND keep meaningful (tiered) verifiability — never a global choice. Ship the
+mass-tier ledger now (identity + block format + redundancy); the WASM-f64 audit anchor rides on completing
+the Rust kernel and is added when statistical anti-cheat needs a bit-exact backstop.
