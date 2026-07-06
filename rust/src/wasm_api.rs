@@ -33,6 +33,7 @@ use crate::fsa::pair_posteriors::pair_posteriors;
 use crate::fsa::viterbi::{pair_viterbi, pair_viterbi_linear_space};
 use crate::hmm::{LogProfile, LogTrans5};
 use crate::math::NEG_INF;
+use crate::matexp::ReversibleExp;
 use crate::smide::{
     smide_forward_likelihood_linear_space, smide_forward_traceback_linear_space,
     SmideForwardBandCompact, SmideForwardMatrix,
@@ -141,6 +142,62 @@ impl SmideForwardMatrixWasm {
             SmideFwdInner::Band(m) => m.ly as u32,
         }
     }
+}
+
+/// Deterministic reversible matrix exponential `exp(Q·t)` exposed across the
+/// WASM boundary — the keystone of the bit-identical-ledger program
+/// (`doc/plans/wasm-everywhere.md` M1).  Owns the ONE-time symmetric
+/// eigendecomposition of a reversible `Q` (via `crate::matexp::ReversibleExp`);
+/// TS callers then request `exp_at(t)` for MANY branch lengths, each a cheap
+/// per-`t` recombination.  Follows the stateful `SmideForwardMatrixWasm`
+/// pattern: precomputed state, cheap per-call method.  Constructed via
+/// `dense_reversible_exp_wasm`.
+#[wasm_bindgen]
+pub struct DenseReversibleExpWasm {
+    inner: ReversibleExp,
+}
+
+#[wasm_bindgen]
+impl DenseReversibleExpWasm {
+    /// `exp(Q·t)` as a row-major `n×n` `Float64Array`.  Deterministic (pure Rust
+    /// `symmetric_eigen` + Rust `exp`), so repeated calls return byte-identical
+    /// output.
+    pub fn exp_at(&self, t: f64) -> Vec<f64> {
+        let n = self.inner.size();
+        let p = self.inner.exp_at(t);
+        let mut out = vec![0.0_f64; n * n];
+        for i in 0..n {
+            for j in 0..n {
+                out[i * n + j] = p[(i, j)];
+            }
+        }
+        out
+    }
+
+    /// Matrix dimension (number of states).
+    pub fn n(&self) -> usize {
+        self.inner.size()
+    }
+}
+
+/// Build a `DenseReversibleExpWasm` from a row-major `n×n` reversible rate
+/// matrix `matrix` and its equilibrium `pi`.  Returns `None` (→ JS `undefined`)
+/// if the buffer shapes are wrong or any `pi[i] <= 0` / non-finite — mirroring
+/// the TS `DenseRateMatrix.ensureEig` guard (`D^{±½}` undefined for
+/// non-positive `π`), so the TS wrapper can fall back to the mathjs path.
+#[wasm_bindgen]
+pub fn dense_reversible_exp_wasm(matrix: &[f64], n: usize, pi: &[f64]) -> Option<DenseReversibleExpWasm> {
+    if n == 0 || matrix.len() != n * n || pi.len() != n {
+        return None;
+    }
+    for &p in pi {
+        if !(p > 0.0) || !p.is_finite() {
+            return None;
+        }
+    }
+    // `from_row_slice` reshapes the row-major TS buffer into nalgebra's storage.
+    let q = nalgebra::DMatrix::<f64>::from_row_slice(n, n, matrix);
+    Some(DenseReversibleExpWasm { inner: ReversibleExp::new(&q, pi) })
 }
 
 /// Helper: unpack a 5x5 flat `log_trans` row-major into the `LogTrans5`
