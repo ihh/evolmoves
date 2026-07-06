@@ -2,6 +2,7 @@ import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import * as path from 'path';
 import { execSync } from 'child_process';
+import { resolve } from 'path';
 
 // A short build fingerprint so a user can confirm which deploy they're seeing (Pages' edge cache can lag).
 // CI sets BUILD_SHA (= github.sha); local builds read git; falls back to 'dev'.
@@ -53,5 +54,17 @@ export default defineConfig({
     preview: {
         allowedHosts: ['.local'],   // same, for `npm run preview -- --host`
     },
-    build: { outDir: 'dist', sourcemap: true },
+    build: {
+        outDir: 'dist',
+        sourcemap: true,
+        // Multi-page build: the app (`index.html`) PLUS the standalone cross-engine determinism harness
+        // page (`determinism.html`, driven by web/playwright/determinism-gate.spec.ts).  Both are emitted
+        // by `npm run build` and served by `npm run preview`.
+        rollupOptions: {
+            input: {
+                main: resolve(__dirname, 'index.html'),
+                determinism: resolve(__dirname, 'determinism.html'),
+            },
+        },
+    },
 });
