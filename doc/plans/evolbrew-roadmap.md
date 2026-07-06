@@ -277,8 +277,15 @@ tier.
    spec'd, cross-platform hash of `{History, params, extra, rng}`.
 2. **Kernel-hash field in the manifest schema** (+ enforce the deterministic tier for signed runs; refuse
    GPU-f32 signing).
-3. **Ed25519 identity module** (`@noble/ed25519`; keygen/sign/verify; localStorage; cross-sign merge/
-   delegation) — the browser side of the wire protocol's submit step.
+3. **Ed25519 identity + signed block format — SHIPPED (2026-07-06).** `ts/ledger/identity.ts`
+   (`@noble/curves` Ed25519; 32-byte throwaway keys; `generateIdentity`/`identityFromSecret`/`signBytes`/
+   `verifyBytes`; pure-JS ⇒ browser+worker+node+iOS-WebKit safe) + `ts/ledger/block.ts` (`BlockClaim` with
+   the **`tier: 'gpu-f32'|'wasm-f64'`** discipline, length-prefixed `blockDigest`/`blockId`, `signBlock`/
+   `verifyBlock`, `linksTo` chain-linkage, opt-in `signKeyClaim`/`verifyKeyClaim` cross-sign rank-merge).
+   Tests: `ts/__tests__/ledger.test.ts` (roundtrip, per-field tamper detection, content-address stability,
+   chain linkage, key-claim). Jest transforms the ESM-only `@noble` via a `.js` SWC rule. **Still TODO:**
+   the browser localStorage wrapper + wiring into the wire protocol's submit step; the canonical
+   `H(state)` (#1) that `prevStateHash`/`nextStateHash` reference.
 4. **Challenge/bisection protocol** — the fraud-proof exchange + who runs adjudication (any peer;
    server-brokered or gossiped).
 5. **Rank formula** — verified useful work, forfeit-on-burn, discounted by any fraud found.
