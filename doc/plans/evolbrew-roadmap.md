@@ -5,7 +5,8 @@ CLI/kernel work it depends on. This is the durable, repo-tracked home for pendin
 agent task lists are ephemeral; this file is the record.
 
 Companion docs: `evolbrew-execution-plan.md` (the phased plan), `evolbrew-dashboard.md` (plugin-discovery
-design), `evolbrew-kickoff.md`. The overall platform roadmap is `competitive-platform-roadmap.md`.
+design), `evolbrew-kickoff.md`, `evolbrew-ledger-server.md` (the crowdsourcing ledger server design).
+The overall platform roadmap is `competitive-platform-roadmap.md`.
 
 _Last updated 2026-07-05._
 
