@@ -1132,6 +1132,58 @@ pub fn smide_forward_traceback_linear_space<R: FnMut() -> f64>(
     (states, lp)
 }
 
+/// Rolling-strip Forward LIKELIHOOD in `O(SMIDE·(Ly+1))` memory — the
+/// linear-space analog of `SmideForwardMatrix::get_log_forward`, and the Rust
+/// mirror of the TS `forwardLikelihoodLinearSpace`.  Runs the `\forwardstrip`
+/// primitive once end-to-end (rolling over the `i`/x axis, retaining `Ly+1`
+/// cells) and reads the absorbing-state mass.  Unlike the traceback it does NOT
+/// transpose the `Ly > Lx` case (matching the TS reference — the retained axis
+/// is always `y`, so peak memory is `O(SMIDE·(Ly+1))`, not `O(SMIDE·min)`).
+///
+/// `internal = true` returns the odds-convention internal Forward — exactly
+/// `getLogF(Lx,Ly,E)` / `SmideForwardMatrix`'s internal normaliser, WITHOUT the
+/// path-independent `logDelTotal`/`logInsTotal` factors; `false` adds them back
+/// for the full `getLogForward()` value.  The strip/emission recurrence is the
+/// SAME (tested) primitive the linear-space traceback uses.
+#[allow(clippy::too_many_arguments)]
+pub fn smide_forward_likelihood_linear_space(
+    log_trans: &LogTrans5,
+    log_sub: &[f64],
+    log_ins: &[f64],
+    log_del: &[f64],
+    x_log_profile: &LogProfile,
+    y_log_profile: &LogProfile,
+    envelope: &dyn Envelope,
+    alphabet_size: usize,
+    internal: bool,
+) -> f64 {
+    let c = SmideLinSpaceCtx::new(
+        *log_trans, log_sub, log_ins, log_del, x_log_profile, y_log_profile, envelope,
+        alphabet_size,
+    );
+    // Final row (i = Lx) of the rolling forward strip, in the odds convention.
+    let final_row = forward_strip_last_row(&c, 0, 0, STATE_S, c.lx, c.ly);
+    let lt = &c.log_trans;
+    let cell = final_row[c.ly];
+    let mut terms = vec![
+        cell[TB_M] + lt[STATE_M as usize][STATE_E as usize],
+        cell[TB_I] + lt[STATE_I as usize][STATE_E as usize],
+        cell[TB_D] + lt[STATE_D as usize][STATE_E as usize],
+    ];
+    // Empty-vs-empty: the only path is S→E.
+    if c.lx == 0 && c.ly == 0 {
+        terms.push(lt[STATE_S as usize][STATE_E as usize]);
+    }
+    let log_forward = log_sum_exp(&terms);
+    if internal {
+        log_forward
+    } else {
+        let log_del_total: f64 = c.log_ex_d.iter().sum();
+        let log_ins_total: f64 = c.log_ey_i.iter().sum();
+        log_forward + log_del_total + log_ins_total
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1683,6 +1735,46 @@ mod tests {
             assert!(
                 (lp - got).abs() < 1e-9,
                 "logProb {lp} vs analytic posterior {got} for {path:?}"
+            );
+        }
+    }
+
+    /// The rolling-strip Forward LIKELIHOOD equals the full-matrix Forward, in
+    /// BOTH the full (`getLogForward`) and the internal-odds (`getLogF(Lx,Ly,E)`)
+    /// conventions.  This is the Rust-tier logZ counterpart of the traceback's
+    /// analytic-posterior test, and pins `smide_forward_likelihood_linear_space`
+    /// (the value the WASM `get_log_forward` / `get_internal_forward` return).
+    #[test]
+    fn linspace_forward_likelihood_matches_full_matrix() {
+        let (lt, log_sub, log_ins, log_del) = ls_fixture();
+        let a = 4usize;
+        // Cover Lx>=Ly, Lx<Ly (the un-transposed retained-y axis), and empty.
+        for (xs, ys) in [
+            (vec![0usize, 2, 1], vec![3usize, 0, 1]),
+            (vec![0usize, 2], vec![3usize, 0, 1, 2]),
+            (vec![1usize, 3, 0, 2, 1], vec![2usize, 0]),
+            (vec![], vec![]),
+            (vec![0usize, 1], vec![]),
+        ] {
+            let x = delta(&xs, a);
+            let y = delta(&ys, a);
+            let env = FullEnvelope::new(xs.len() as u32, ys.len() as u32, 5);
+            let fwd = SmideForwardMatrix::new(lt, &log_sub, &log_ins, &log_del, &x, &y, &env, a);
+            let full = smide_forward_likelihood_linear_space(
+                &lt, &log_sub, &log_ins, &log_del, &x, &y, &env, a, false,
+            );
+            assert!(
+                (full - fwd.get_log_forward()).abs() < 1e-9,
+                "full logZ {full} vs matrix {} ({xs:?}×{ys:?})",
+                fwd.get_log_forward()
+            );
+            let internal = smide_forward_likelihood_linear_space(
+                &lt, &log_sub, &log_ins, &log_del, &x, &y, &env, a, true,
+            );
+            let e = fwd.get_log_f(xs.len(), ys.len(), STATE_E);
+            assert!(
+                (internal - e).abs() < 1e-9,
+                "internal {internal} vs getLogF(E) {e} ({xs:?}×{ys:?})"
             );
         }
     }

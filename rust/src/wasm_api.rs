@@ -15,7 +15,7 @@
 use wasm_bindgen::prelude::*;
 
 use crate::envelope::{
-    make_alignment_banded_envelope, CoordEnvelope, FullEnvelope, LocalAlignmentEnvelope,
+    make_alignment_banded_envelope, CoordEnvelope, Envelope, FullEnvelope, LocalAlignmentEnvelope,
     StatePathEnvelope, STATE_D,
 };
 use crate::felsenstein::{column_log_prob, column_log_profile_into, FelsensteinParams, FelsensteinScratch};
@@ -33,7 +33,10 @@ use crate::fsa::pair_posteriors::pair_posteriors;
 use crate::fsa::viterbi::{pair_viterbi, pair_viterbi_linear_space};
 use crate::hmm::{LogProfile, LogTrans5};
 use crate::math::NEG_INF;
-use crate::smide::{SmideForwardBandCompact, SmideForwardMatrix};
+use crate::smide::{
+    smide_forward_likelihood_linear_space, smide_forward_traceback_linear_space,
+    SmideForwardBandCompact, SmideForwardMatrix,
+};
 use crate::tree::{parse_branch, Tree, make_branch_key};
 use rustc_hash::FxHashMap;
 
@@ -318,6 +321,289 @@ pub fn smide_forward_local_wasm(
 // re-exports in some configurations).
 #[allow(dead_code)]
 fn _coord_envelope_used(_: &CoordEnvelope) {}
+
+// ============================================================================
+// SMIDE linear-space (rolling-strip) Forward — WASM bindings
+// ============================================================================
+//
+// The linear-space tier NEVER materializes the O(Lx·Ly) matrix.  It exposes
+// only what the proposal kernels need under a finite forward-memory budget:
+//  - the log-Forward normaliser (full + odds-convention internal), via the
+//    rolling-strip `smide_forward_likelihood_linear_space`;
+//  - a stochastic path sample, via `smide_forward_traceback_linear_space`.
+// Interior (M/I/D) cell reads are deliberately NOT offered — they would defeat
+// the linear-memory guarantee (the TS shim's LinearSpaceBackedForward.getLogF
+// throws for them too).
+//
+// The traceback's RNG stays authoritative in TS: `traceback(rng)` takes the
+// caller's JS `() => number` and invokes it once per categorical decision, so
+// the WASM sampler draws the SAME stream the TS reference would.  Only the DENSE
+// single-site-class emission is supported (log_sub of length A²); a block-packed
+// multi-class emission returns `None`, and the TS shim keeps those on the TS
+// reference (which handles the block structure).
+
+/// Result of `SmideLinSpaceForwardWasm::traceback` — the sampled S…E state path
+/// (SMIDE codes S=0,M=1,I=2,D=3,E=4) and its proposal log-probability.
+#[wasm_bindgen]
+pub struct SmideLinSpaceTracebackWasm {
+    path: Vec<u8>,
+    log_prob: f64,
+}
+
+#[wasm_bindgen]
+impl SmideLinSpaceTracebackWasm {
+    /// The sampled state path, S…E inclusive (one byte per state).
+    pub fn path(&self) -> Vec<u8> {
+        self.path.clone()
+    }
+    /// The path's proposal log-probability (odds-convention conditional posterior).
+    pub fn log_prob(&self) -> f64 {
+        self.log_prob
+    }
+}
+
+/// Linear-space SMIDE Forward, exposed across the WASM boundary.  Owns the packed
+/// emissions + the (boxed) envelope; TS reads `get_log_forward()` /
+/// `get_internal_forward()` and samples a path with `traceback(rng)`.  Built via
+/// the envelope-specific factories (`smide_linspace_forward_{full,banded,local}_wasm`).
+#[wasm_bindgen]
+pub struct SmideLinSpaceForwardWasm {
+    log_trans: LogTrans5,
+    log_sub: Vec<f64>,
+    log_ins: Vec<f64>,
+    log_del: Vec<f64>,
+    x: LogProfile,
+    y: LogProfile,
+    alphabet_size: usize,
+    budget: f64,
+    env: Box<dyn Envelope>,
+}
+
+impl SmideLinSpaceForwardWasm {
+    /// Shared constructor: validate + pack, given an already-built envelope.
+    /// Returns `None` on any shape mismatch, or on a block-packed (multi-class)
+    /// emission (`log_sub.len() != A²`) — the rolling-strip ctx is dense-only.
+    #[allow(clippy::too_many_arguments)]
+    fn build(
+        log_trans: &[f64],
+        log_sub: &[f64],
+        log_ins: &[f64],
+        log_del: &[f64],
+        x_log_profile: &[f64],
+        y_log_profile: &[f64],
+        alphabet_size: usize,
+        lx: usize,
+        ly: usize,
+        budget: f64,
+        env: Box<dyn Envelope>,
+    ) -> Option<SmideLinSpaceForwardWasm> {
+        let t = unpack_log_trans(log_trans)?;
+        if log_sub.len() != alphabet_size * alphabet_size {
+            return None;
+        }
+        if log_ins.len() != alphabet_size || log_del.len() != alphabet_size {
+            return None;
+        }
+        let x = unpack_log_profile(x_log_profile, lx, alphabet_size)?;
+        let y = unpack_log_profile(y_log_profile, ly, alphabet_size)?;
+        Some(SmideLinSpaceForwardWasm {
+            log_trans: t,
+            log_sub: log_sub.to_vec(),
+            log_ins: log_ins.to_vec(),
+            log_del: log_del.to_vec(),
+            x,
+            y,
+            alphabet_size,
+            budget,
+            env,
+        })
+    }
+}
+
+#[wasm_bindgen]
+impl SmideLinSpaceForwardWasm {
+    /// Full log-Forward likelihood (= internal + logDelTotal + logInsTotal);
+    /// bridges to TS `forwardLikelihoodLinearSpace(...)` / `getLogForward()`.
+    pub fn get_log_forward(&self) -> f64 {
+        smide_forward_likelihood_linear_space(
+            &self.log_trans,
+            &self.log_sub,
+            &self.log_ins,
+            &self.log_del,
+            &self.x,
+            &self.y,
+            &*self.env,
+            self.alphabet_size,
+            false,
+        )
+    }
+
+    /// Odds-convention internal Forward (= `forwardLikelihoodLinearSpace(...,
+    /// {internal:true})` / `getLogF(Lx,Ly,E)`); the normaliser the proposal
+    /// kernels divide by.
+    pub fn get_internal_forward(&self) -> f64 {
+        smide_forward_likelihood_linear_space(
+            &self.log_trans,
+            &self.log_sub,
+            &self.log_ins,
+            &self.log_del,
+            &self.x,
+            &self.y,
+            &*self.env,
+            self.alphabet_size,
+            true,
+        )
+    }
+
+    /// Stochastic linear-space traceback.  `rng` is a JS `() => number` returning
+    /// a draw in `[0, 1)`; it is invoked once per categorical decision (cut-cell
+    /// choice + base-case backward step), exactly as the TS reference draws from
+    /// its `RandomNumberGenerator`, so the RNG stays authoritative in TS.
+    pub fn traceback(&self, rng: &js_sys::Function) -> SmideLinSpaceTracebackWasm {
+        let mut draw = || {
+            rng.call0(&JsValue::NULL)
+                .ok()
+                .and_then(|v| v.as_f64())
+                .expect("SmideLinSpaceForwardWasm.traceback: rng() must return a JS number")
+        };
+        let (path, log_prob) = smide_forward_traceback_linear_space(
+            &self.log_trans,
+            &self.log_sub,
+            &self.log_ins,
+            &self.log_del,
+            &self.x,
+            &self.y,
+            &*self.env,
+            self.alphabet_size,
+            self.budget,
+            &mut draw,
+        );
+        SmideLinSpaceTracebackWasm { path, log_prob }
+    }
+}
+
+/// Build a linear-space SMIDE Forward over a `FullEnvelope`.  `budget` is the
+/// base-case envelope-cell count (`f64::INFINITY` ⇒ a single base case).
+#[wasm_bindgen]
+#[allow(clippy::too_many_arguments)]
+pub fn smide_linspace_forward_full_wasm(
+    log_trans: &[f64],
+    log_sub: &[f64],
+    log_ins: &[f64],
+    log_del: &[f64],
+    x_log_profile: &[f64],
+    y_log_profile: &[f64],
+    alphabet_size: usize,
+    lx: usize,
+    ly: usize,
+    budget: f64,
+) -> Option<SmideLinSpaceForwardWasm> {
+    let env: Box<dyn Envelope> = Box::new(FullEnvelope::new(lx as u32, ly as u32, 5));
+    SmideLinSpaceForwardWasm::build(
+        log_trans, log_sub, log_ins, log_del, x_log_profile, y_log_profile, alphabet_size, lx, ly,
+        budget, env,
+    )
+}
+
+/// Build a linear-space SMIDE Forward over an `AlignmentBandedEnvelope`
+/// (matched-pair `pair_xs`/`pair_ys`, guide bandwidth).
+#[wasm_bindgen]
+#[allow(clippy::too_many_arguments)]
+pub fn smide_linspace_forward_banded_wasm(
+    log_trans: &[f64],
+    log_sub: &[f64],
+    log_ins: &[f64],
+    log_del: &[f64],
+    x_log_profile: &[f64],
+    y_log_profile: &[f64],
+    alphabet_size: usize,
+    lx: usize,
+    ly: usize,
+    pair_xs: &[u32],
+    pair_ys: &[u32],
+    bandwidth: u32,
+    budget: f64,
+) -> Option<SmideLinSpaceForwardWasm> {
+    if pair_xs.len() != pair_ys.len() {
+        return None;
+    }
+    let env: Box<dyn Envelope> = Box::new(make_alignment_banded_envelope(
+        lx as u32, ly as u32, 5, STATE_D, pair_xs, pair_ys, bandwidth,
+    ));
+    SmideLinSpaceForwardWasm::build(
+        log_trans, log_sub, log_ins, log_del, x_log_profile, y_log_profile, alphabet_size, lx, ly,
+        budget, env,
+    )
+}
+
+/// Build a linear-space SMIDE Forward over a `LocalAlignmentEnvelope`
+/// (mirrors `smide_forward_local_wasm`: shifted band inside `[x1,x2)×[y1,y2)`,
+/// a `StatePathEnvelope` over `outside_state_path` elsewhere).
+#[wasm_bindgen]
+#[allow(clippy::too_many_arguments)]
+pub fn smide_linspace_forward_local_wasm(
+    log_trans: &[f64],
+    log_sub: &[f64],
+    log_ins: &[f64],
+    log_del: &[f64],
+    x_log_profile: &[f64],
+    y_log_profile: &[f64],
+    alphabet_size: usize,
+    lx: usize,
+    ly: usize,
+    x1: u32,
+    y1: u32,
+    x2: u32,
+    y2: u32,
+    inside_pair_xs: &[u32],
+    inside_pair_ys: &[u32],
+    bandwidth: u32,
+    outside_state_path: &[u8],
+    budget: f64,
+) -> Option<SmideLinSpaceForwardWasm> {
+    if inside_pair_xs.len() != inside_pair_ys.len() {
+        return None;
+    }
+    if x2 < x1 || y2 < y1 || x2 > lx as u32 || y2 > ly as u32 {
+        return None;
+    }
+    let banded = make_alignment_banded_envelope(
+        x2 - x1,
+        y2 - y1,
+        5,
+        STATE_D,
+        inside_pair_xs,
+        inside_pair_ys,
+        bandwidth,
+    );
+    let is_match = [false, true, false, false, false];
+    let is_insert = [false, false, true, false, false];
+    let is_delete = [false, false, false, true, false];
+    let state_path_env = StatePathEnvelope::new(
+        lx as u32,
+        ly as u32,
+        5,
+        outside_state_path,
+        &is_match,
+        &is_insert,
+        &is_delete,
+    );
+    let env: Box<dyn Envelope> = Box::new(LocalAlignmentEnvelope::new(
+        lx as u32,
+        ly as u32,
+        5,
+        x1,
+        y1,
+        x2,
+        y2,
+        banded,
+        state_path_env,
+    ));
+    SmideLinSpaceForwardWasm::build(
+        log_trans, log_sub, log_ins, log_del, x_log_profile, y_log_profile, alphabet_size, lx, ly,
+        budget, env,
+    )
+}
 
 /// Slice a flat per-node branch-matrix buffer into per-child Vecs.  `per_node`
 /// is the stride: `alphabet_size²` for a single dense block, or the block-packed
