@@ -1,5 +1,6 @@
 import { Real, Integer } from './mathutil';
 import * as math from 'mathjs';
+import { reversibleExpWasm } from './wasm/submat-wasm';
 import { Alphabet, SymIndex, AlphabetMapping, validatePrefixCode } from './sequence';
 
 /**
@@ -257,6 +258,12 @@ export class DenseRateMatrix implements RateMatrix {
   private eig: { V: Real[][]; lam: Real[]; Vinv: Real[][] } | null = null;
   private eigReversible = false;
   private eigBuilt = false;
+  /** Deterministic Rust/WASM `exp(Q·t)` for the reversible case (WASM-everywhere M1): replaces the
+   *  cross-engine-NONDETERMINISTIC `math.eigs` (iterative QR).  `undefined` = not yet resolved;
+   *  a `{expAt}` = the built Rust object (eig done once, cheap per-`t`); `null` = permanently ineligible
+   *  (non-reversible Q or non-positive π ⇒ the `math.expm` fallback owns it).  A reversible-but-WASM-
+   *  unavailable state is left `undefined` so it retries once the browser kernel finishes init. */
+  private wasmExp: { expAt(t: number): number[][] } | null | undefined = undefined;
   /** Escape hatch: force the `math.expm` path (e.g. to prove the eigendecomp is
    *  the ONLY behavioural change when re-baselining a bit-identical golden). */
   private static readonly EIGEN_DISABLED =
@@ -271,6 +278,29 @@ export class DenseRateMatrix implements RateMatrix {
     this.eig = null;
     this.eigReversible = false;
     this.eigBuilt = false;
+    this.wasmExp = undefined;
+  }
+
+  /** Lazily build the deterministic Rust/WASM reversible `exp(Q·t)` object, or return null so `exp()`
+   *  falls back to the mathjs path.  Ineligible (⇒ cached null) when the eigen escape hatch is set, π has
+   *  a non-positive/non-finite entry, or Q is not reversible w.r.t. π (`S=D^½QD^{-½}` asymmetric > 1e-9 —
+   *  the same gate as {@link ensureEig}).  Reversible-but-WASM-unavailable is NOT cached, so it retries
+   *  after the browser kernel finishes initialising. */
+  private ensureWasmExp(): { expAt(t: number): number[][] } | null {
+    if (this.wasmExp !== undefined) return this.wasmExp;
+    if (DenseRateMatrix.EIGEN_DISABLED) { this.wasmExp = null; return null; }
+    const n = this.matrix.length;
+    const pi = this.eqmProbs;
+    for (let i = 0; i < n; i++) if (!(pi[i] > 0) || !Number.isFinite(pi[i])) { this.wasmExp = null; return null; }
+    const sq = pi.map(p => Math.sqrt(p));
+    let asym = 0;
+    for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) {
+      asym = Math.max(asym, Math.abs(this.matrix[i][j] * sq[i] / sq[j] - this.matrix[j][i] * sq[j] / sq[i]));
+    }
+    if (!(asym < 1e-9)) { this.wasmExp = null; return null; }   // non-reversible ⇒ math.expm owns it
+    const we = reversibleExpWasm(this.matrix, this.eqmProbs);
+    if (we) { this.wasmExp = we; return we; }
+    return null;   // WASM unavailable — leave undefined to retry post-init
   }
 
   /** Lazily build the symmetric eigendecomposition if Q is reversible.  Idempotent
@@ -332,8 +362,21 @@ export class DenseRateMatrix implements RateMatrix {
   exp(time: Real): math.Matrix {
     const hit = this.expCache.get(time);
     if (hit !== undefined) return hit;
+    // Deterministic Rust/WASM reversible exp(Q·t) when eligible (WASM-everywhere M1); else the mathjs
+    // path (nondeterministic math.eigs / math.expm), kept as the fallback + readable oracle.
+    const we = this.ensureWasmExp();
+    const result = we ? math.matrix(we.expAt(time)) : this.expMathjs(time);
+    if (this.expCache.size >= DenseRateMatrix.EXP_CACHE_CAP) {
+      this.expCache.delete(this.expCache.keys().next().value as Real);  // FIFO evict oldest
+    }
+    this.expCache.set(time, result);
+    return result;
+  }
+
+  /** The TypeScript `exp(Q·t)`: symmetric-eig recombination for reversible Q, else `math.expm`.  The
+   *  fallback when the Rust/WASM reversible exp is unavailable; NOT cross-engine deterministic. */
+  private expMathjs(time: Real): math.Matrix {
     this.ensureEig();
-    let result: math.Matrix;
     if (this.eigReversible && this.eig) {
       // exp(Q·t) = V·diag(e^{λt})·Vinv, accumulated in i,k,j order so the inner
       // loop streams a row of Vinv and writes a row of R contiguously.
@@ -352,17 +395,11 @@ export class DenseRateMatrix implements RateMatrix {
           for (let j = 0; j < n; j++) Ri[j] += vik * Vk[j];
         }
       }
-      result = math.matrix(R);
-    } else {
-      const mathMatrix = math.matrix(this.matrix);
-      const scaledMatrix = math.multiply(mathMatrix, time) as math.Matrix;
-      result = math.expm(scaledMatrix);
+      return math.matrix(R);
     }
-    if (this.expCache.size >= DenseRateMatrix.EXP_CACHE_CAP) {
-      this.expCache.delete(this.expCache.keys().next().value as Real);  // FIFO evict oldest
-    }
-    this.expCache.set(time, result);
-    return result;
+    const mathMatrix = math.matrix(this.matrix);
+    const scaledMatrix = math.multiply(mathMatrix, time) as math.Matrix;
+    return math.expm(scaledMatrix);
   }
 
   /** Single-class: the one block IS the whole matrix. */

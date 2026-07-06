@@ -29,5 +29,5 @@ export default {
   // @swc/jest CommonJS-Resolution-Plus-ESM-Transform path on Node 20.
   // The TS WebGPU dispatchers are validated via standalone Node scripts
   // under `ts/webgpu/scripts/`, invoked from `npm run test:webgpu`.
-  testPathIgnorePatterns: ['/node_modules/', '/_stat_', '/_ultrastat_', '/\\.claude/', '/__test_helpers__/', '/ts/webgpu/'],
+  testPathIgnorePatterns: ['/node_modules/', '/_stat_', '/_ultrastat_', '/\\.claude/', '/__test_helpers__/', '/ts/webgpu/', '/web/playwright/'],
 };
