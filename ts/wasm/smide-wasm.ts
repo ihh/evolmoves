@@ -19,7 +19,7 @@
  * Opt out of WASM at runtime by setting `EVOLMOVES_DISABLE_WASM=1`.
  */
 import { getWasmModuleSync } from './wasm-loader';
-import { timedAsync } from '../perf-counters';
+import { timedAsync, bumpPerf } from '../perf-counters';
 import { Integer, Real, RandomNumberGenerator } from '../mathutil';
 import {
     SmideForwardMatrix,
@@ -371,8 +371,9 @@ async function makeLinSpaceForwardAsync(
     if (gpuEligible) {
         const { tryGetHost } = await import('../webgpu/host');
         const host = await tryGetHost();
-        if (host) return new GpuLinSpaceBackedForward(host, jointHMM, x, y, env, budget);
+        if (host) { recordTier('forward', 'gpu'); return new GpuLinSpaceBackedForward(host, jointHMM, x, y, env, budget); }
     }
+    recordTier('forward', 'ts');   // LinearSpaceBackedForward = the sync TS rolling-strip (smide.ts forwardLikelihoodLinearSpace)
     return new LinearSpaceBackedForward(jointHMM, x, y, env, budget);
 }
 
@@ -413,6 +414,7 @@ async function makeSmideForwardAsyncImpl(
     // lanes, but LOSES narrow bands (idle lanes + dispatch overhead), where the
     // WASM band-compact is fastest.  So: full ⇒ GPU-eligible; banded/local ⇒ CPU.
     const isFull = K === Infinity && envCoords === null;
+    bumpPerf(isFull ? 'env-full' : 'env-banded', 0);   // profiling: are the moves running FULL (GPU-eligible) or local envelopes?
     const th = getForwardThresholds();
     // CPU↔GPU is driven by the program-wide GPU policy ('both' ⇒ Forward on GPU)
     // plus the capability gate (the GPU SMIDE kernels are full-envelope only —
