@@ -113,7 +113,8 @@ self.onmessage = async (e: MessageEvent<ToWorker>) => {
         // iters) look frozen — iter count stuck, MSA + tree not moving. Progress + the live snapshot now
         // fire on a wall-clock schedule from the per-iteration `onSampleState` hook, decoupled from thinning.
         let lastProgressMs = 0, lastSnapshotMs = 0, snapshotFloorMs = 700;
-        const PROGRESS_MS = 200;
+        let runStartMs = 0, totalSnapMs = 0, lastPerfMs = 0;
+        const PROGRESS_MS = 200, PERF_MS = 5000;
 
         // Build the live snapshot (leaves + K ancestral-boil draws + tree layout) from the CURRENT state.
         const buildSnapshot = (h: History) => {
@@ -148,14 +149,24 @@ self.onmessage = async (e: MessageEvent<ToWorker>) => {
                 if (firstStep) { diag('first onSampleState: reached'); firstStep = false; }
                 if (cancelled) return;
                 const now = performance.now();
+                if (!runStartMs) runStartMs = now;
                 if (now - lastProgressMs > PROGRESS_MS) { post({ type: 'progress', iter: iterCount, total }); lastProgressMs = now; }
                 if (now - lastSnapshotMs > snapshotFloorMs) {
                     const t0 = performance.now();
                     post({ type: 'msa', iter: iterCount, snapshot: buildSnapshot(h) });
                     // adaptive floor: keep snapshot-building (ancestral peels) from eating >~25% of the
                     // worker — it competes with the actual sampling on a slow device.
-                    snapshotFloorMs = Math.max(700, (performance.now() - t0) * 3);
+                    const buildMs = performance.now() - t0;
+                    totalSnapMs += buildMs;
+                    snapshotFloorMs = Math.max(700, buildMs * 3);
                     lastSnapshotMs = performance.now();
+                }
+                // periodic perf report: iters/sec + how much of the worker the live-snapshot build is eating
+                // (so we can tell the live-view overhead from the raw MCMC cost).
+                if (now - lastPerfMs > PERF_MS) {
+                    const runMs = now - runStartMs;
+                    diag(`perf: ${iterCount} iters · ${(1000 * iterCount / Math.max(1, runMs)).toFixed(2)} iters/s · snapshot-build = ${(100 * totalSnapMs / Math.max(1, runMs)).toFixed(0)}% of worker`);
+                    lastPerfMs = now;
                 }
             },
             // Thinned samples feed the trace plots (the recorded, statistically-thinned samples).
