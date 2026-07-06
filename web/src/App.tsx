@@ -34,6 +34,7 @@ import { ParametersPanel } from './panels/ParametersPanel';
 import { ManifestPanel } from './panels/ManifestPanel';
 import { DashboardPanel } from './panels/DashboardPanel';
 import { ContributorKey } from './panels/ContributorKey';
+import type { GpuPolicy } from '../../ts/gpu-policy';
 import { ResultsPanel } from './panels/ResultsPanel';
 import { useSampler } from './useSampler';
 
@@ -53,6 +54,7 @@ export function App() {
     // Alphabet + built-in model, used when no model file is given (emits --alphabet / --subst-model).
     // (The picker itself now lives at the top of the Substitution panel — the alphabet decides which
     // substitution models are offered, so it belongs there.)
+    const [gpuPolicy, setGpuPolicy] = useState<GpuPolicy>('both');   // compute-backend A/B: 'both'=GPU, 'neither'=CPU/WASM
     const [alphabet, setAlphabet] = useState('auto');      // 'auto' (detect from data) | preset | 'custom'
     const [customAlphabet, setCustomAlphabet] = useState('');
     const [substModel, setSubstModel] = useState('');      // '' = auto-pick by alphabet
@@ -251,10 +253,17 @@ export function App() {
                         className="run-cta"
                         disabled={!canRun}
                         title={runTitle}
-                        onClick={() => built?.manifest && sampler.start(built.manifest)}
+                        onClick={() => built?.manifest && sampler.start(built.manifest, gpuPolicy)}
                     >
                         ▶ Run in browser
                     </button>
+                )}
+                {sampler.status !== 'running' && (
+                    <div className="small muted" style={{ margin: '.4rem 0' }} title="A/B the compute backend. GPU (WebGPU/WGSL) wins on large alignments; CPU (WASM f64) is often faster for small sequential runs (lower per-step latency) and is bit-reproducible.">
+                        compute backend:{' '}
+                        <label style={{ marginRight: '.7rem' }}><input type="radio" name="gpuPolicy" checked={gpuPolicy === 'both'} onChange={() => setGpuPolicy('both')} /> GPU (auto)</label>
+                        <label><input type="radio" name="gpuPolicy" checked={gpuPolicy === 'neither'} onChange={() => setGpuPolicy('neither')} /> CPU / WASM</label>
+                    </div>
                 )}
                 {sampler.status === 'done' && sampler.results && <ResultsPanel results={sampler.results} />}
                 {sampler.status !== 'idle' && <DashboardPanel s={sampler} />}
