@@ -273,8 +273,14 @@ fraud proofs; = the Rust/WASM kernel, added later). **Ship the mass tier first.*
 tier.
 
 ### To build (mass tier first)
-1. **Canonical state serialization + `H(state)`** — promote the hex-f64 bit-exact codec to a first-class,
-   spec'd, cross-platform hash of `{History, params, extra, rng}`.
+1. **Canonical `H(state)` — SHIPPED (2026-07-06).** `ts/ledger/state-digest.ts`: `hashChainState(state,
+   alphabet)` sha256s a canonical, **bit-exact** serialization (`canonicalStateString` — object keys
+   sorted, every double hex-encoded via `f64hex`, so NaN/±Inf/±0/last-ULP all distinguished; free of
+   `JSON.stringify`'s NaN→null lossiness + key-order dependence) of `historyToCigarTree(history)` (the same
+   bit-exact resume serialization) + `serializeExtra(extra)`. `rngStateId(seed, callCount)` is the
+   block's `seedIn`/`seedOut`. Tests `ts/__tests__/ledger-state-digest.test.ts` (14 total across the two
+   ledger suites): stable for equal states, changes on a **1-ULP** branch length (bit-exact end-to-end),
+   extra-map slot-order invariant but value-sensitive.
 2. **Kernel-hash field in the manifest schema** (+ enforce the deterministic tier for signed runs; refuse
    GPU-f32 signing).
 3. **Ed25519 identity + signed block format — SHIPPED (2026-07-06).** `ts/ledger/identity.ts`
