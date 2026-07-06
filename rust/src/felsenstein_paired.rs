@@ -24,6 +24,7 @@
 //!   log p_pair(c_i, c_j) = log p_single(c_i; Q₁) + log p_single(c_j; Q₂).
 
 use crate::math::{log_sum_exp, Real};
+use crate::matexp::ReversibleExp;
 use crate::submat::{DenseRateMatrix, RateMatrix};
 use crate::tree::Node;
 use nalgebra::{DMatrix, DVector};
@@ -171,72 +172,11 @@ pub fn build_pair_rate_matrix(
     q
 }
 
-/// One-time reversible eigendecomposition of a rate matrix `Q` (reversible
-/// w.r.t. equilibrium `π`), so `exp(Q·t)` at MANY branch lengths amortises the
-/// O(n³) factorisation instead of re-running Padé scaling-and-squaring per `t`.
-///
-/// For reversible `Q` (detailed balance `π_i Q_ij = π_j Q_ji`), the symmetrised
-/// `S = D^{½} Q D^{-½}` (`D = diag π`) is real-symmetric, so `S = U Λ Uᵀ` with `U`
-/// orthonormal; then `exp(Q·t) = D^{-½} U exp(Λt) Uᵀ D^{½}`.  The decomposition
-/// runs once; each branch costs one column-scale + one matmul (≈1 O(n³) op) vs a
-/// full Padé (≈10-20 O(n³) ops + a solve) per branch.  This is the same scheme
-/// the TS `DenseRateMatrix` uses on its reversible fast path (so the WASM kernel
-/// also tracks the TS reference's exp algorithm, tightening parity).  `Q_pair` is
-/// reversible by construction (it inherits DB from the reversible `Q₁`, `Q₂`).
-struct ReversibleExp {
-    d_half: Vec<Real>,     // √π_i
-    d_inv_half: Vec<Real>, // 1/√π_i
-    u: DMatrix<Real>,      // eigenvectors of S (columns)
-    lambda: DVector<Real>, // eigenvalues of S
-    n: usize,
-}
-
-impl ReversibleExp {
-    fn new(q: &DMatrix<Real>, pi: &[Real]) -> Self {
-        let n = pi.len();
-        let d_half: Vec<Real> = pi.iter().map(|&p| p.max(0.0).sqrt()).collect();
-        let d_inv_half: Vec<Real> = d_half.iter().map(|&x| if x > 0.0 { 1.0 / x } else { 0.0 }).collect();
-        // S = D^{½} Q D^{-½} (symmetric for reversible Q); force exact symmetry to
-        // kill rounding asymmetry before the symmetric eigensolver.
-        let mut s = DMatrix::<Real>::zeros(n, n);
-        for i in 0..n {
-            for j in 0..n {
-                s[(i, j)] = d_half[i] * q[(i, j)] * d_inv_half[j];
-            }
-        }
-        for i in 0..n {
-            for j in (i + 1)..n {
-                let m = 0.5 * (s[(i, j)] + s[(j, i)]);
-                s[(i, j)] = m;
-                s[(j, i)] = m;
-            }
-        }
-        let se = s.symmetric_eigen();
-        Self { d_half, d_inv_half, u: se.eigenvectors, lambda: se.eigenvalues, n }
-    }
-
-    /// `exp(Q·t)` as a dense `n×n` matrix.
-    fn exp_at(&self, t: Real) -> DMatrix<Real> {
-        let n = self.n;
-        // W = U · diag(exp(λ·t)) — scale each eigenvector column.
-        let mut w = self.u.clone();
-        for m in 0..n {
-            let e = (self.lambda[m] * t).exp();
-            for i in 0..n {
-                w[(i, m)] *= e;
-            }
-        }
-        // P_sym = W · Uᵀ = U exp(Λt) Uᵀ; then de-symmetrise by D^{∓½}.
-        let p_sym = &w * self.u.transpose();
-        let mut p = DMatrix::<Real>::zeros(n, n);
-        for i in 0..n {
-            for j in 0..n {
-                p[(i, j)] = self.d_inv_half[i] * p_sym[(i, j)] * self.d_half[j];
-            }
-        }
-        p
-    }
-}
+// The reversible eigendecomposition `exp(Q·t)` helper (`ReversibleExp`) now lives
+// in the shared `crate::matexp` module (imported above), so `wasm_api.rs` can
+// expose it as a general capability.  `Q_pair` is reversible by construction (it
+// inherits detailed balance from the reversible `Q₁`, `Q₂`), so it uses the same
+// one-time symmetric-eigendecomposition fast path as before, unchanged.
 
 /// The expensive, column-INDEPENDENT artifacts of a pair-column evaluation:
 /// the per-child log-branch matrices and the joint-equilibrium log-prior.
