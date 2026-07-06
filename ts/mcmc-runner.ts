@@ -23,6 +23,7 @@ import {
 } from './history';
 import { GetPair } from './msa';
 import { GetTreeNodes, Node, parseBranch, makeBranchKey, BranchKey, Tree, degree, Parent, Children, Descendants } from './tree';
+import { bumpPerf } from './perf-counters';
 import { sliceSample, sliceSampleMulti, SliceSheet } from './slice';
 import { ComposeSmideStatePaths } from './smide';
 import { MSA } from './msa';
@@ -3460,6 +3461,7 @@ export async function runMCMC(
         const _ws = wallByMove.get(moveType) ?? { sumMs: 0, sumMsSq: 0, count: 0 };
         _ws.sumMs += _moveDt; _ws.sumMsSq += _moveDt * _moveDt; _ws.count += 1;
         wallByMove.set(moveType, _ws);
+        bumpPerf('move:' + moveType, _moveDt);   // live per-move-type breakdown for the dashboard perf diag
 
         // Length cap as post-acceptance reversion (mirrors mcmc-runner.ts:1126-1129).
         if (outcome.accepted && !respectsLengthCap(outcome.h_prime)) {

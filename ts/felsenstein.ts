@@ -34,6 +34,7 @@ export function buildObservationMap(alphabetMapping: AlphabetMapping): Augmented
 }
 import { RateMatrix } from './submat';
 import { MSAColumn, ColumnNodes, ColumnResidues } from './msa';
+import { timedSync } from './perf-counters';
 import { History, BuildMSA, DeleteBranch } from './history';
 import { logSumExp } from './mathutil';
 import * as math from 'mathjs';
@@ -219,12 +220,34 @@ export function precomputeFelsensteinParams(
 
 /**
  * Represents the Felsenstein matrix used in the pruning algorithm.
- * 
+ *
  * This is a 2D array where element [i][j] contains the log-likelihood
  * at node i for character state j. The matrix is computed bottom-up
  * from the leaves to the root of the tree.
  */
 export type FelsensteinMatrix = Real[][]; // 2D array of log-likelihoods indexed by node and symbol index
+
+// Flatten a `blockSize × blockSize` mathjs log-exponential block to a row-major Float64Array ONCE,
+// cached by matrix IDENTITY (the length-keyed `branchExpCache` reuses the same Matrix objects across
+// moves, so the flat copy persists too).  The pruning inner loop then indexes a typed array instead of
+// calling mathjs `Matrix.get([i,j])` per cell — the latter is ~100-1000x slower (bounds-check + generic
+// dispatch + boxing) and was the dominant cost of the TS Felsenstein path the browser takes for its
+// secondary sites (logHistoryRootPSWM, run by every alignment move).  Values (incl. -∞ for structural
+// zeros) are byte-preserved, so the result is bit-identical to the old `.get()` path.
+const _flatLogExpCache = new WeakMap<math.Matrix, Float64Array>();
+function flatLogExp(m: math.Matrix, blockSize: number): Float64Array {
+  let f = _flatLogExpCache.get(m);
+  if (f === undefined) {
+    const arr = m.toArray() as number[][];
+    f = new Float64Array(blockSize * blockSize);
+    for (let i = 0; i < blockSize; i++) {
+      const ri = arr[i];
+      for (let j = 0; j < blockSize; j++) f[i * blockSize + j] = ri[j];
+    }
+    _flatLogExpCache.set(m, f);
+  }
+  return f;
+}
 
 /**
  * Computes the Felsenstein matrix for a given MSA column.
@@ -278,8 +301,10 @@ export function computeFelsensteinMatrix(
 
         if (!logBlocks) continue;
         // The branch's log-exponential for symIndex's block — a blockSize×blockSize
-        // matrix, never the dense (C·A)×(C·A) augmented matrix.
-        const blockMat = logBlocks[blk];
+        // matrix, never the dense (C·A)×(C·A) augmented matrix.  Flattened to a typed
+        // array once (cached) so the per-cell read below is a plain index, not mathjs.
+        const flatMat = flatLogExp(logBlocks[blk], blockSize);
+        const rowBase = sLocal * blockSize;
 
         // Site-class blocks are independent: only child states in the SAME
         // block as `symIndex` can have finite transition probability, so we
@@ -287,7 +312,7 @@ export function computeFelsensteinMatrix(
         // rather than O((C·A)²).  Exact (cross-block transitions are -∞).
         let childLogLikelihoods: Real[] = [];
         for (const childSymIndex of blockMembers[symIndex]) {
-          const logTransitionProb = blockMat.get([sLocal, childSymIndex - blkStart]) || -Infinity;
+          const logTransitionProb = flatMat[rowBase + (childSymIndex - blkStart)] || -Infinity;
           const cll = felsensteinMatrix[child][childSymIndex] + logTransitionProb;
           childLogLikelihoods.push(cll);
         }
@@ -396,6 +421,13 @@ export function logRootProfile(
  * @returns L*A array of log-likelihoods, where L is the number of MSA columns and A is the size of the alphabet.
  */
 export function logHistoryRootPSWM(
+  history: History,
+  root: Node,
+  rateMatrix: RateMatrix
+): LogProfile {
+  return timedSync('fels-secondary', () => logHistoryRootPSWMImpl(history, root, rateMatrix));
+}
+function logHistoryRootPSWMImpl(
   history: History,
   root: Node,
   rateMatrix: RateMatrix

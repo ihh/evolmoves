@@ -29,6 +29,7 @@ import { RateMatrix } from '../submat';
 import { MSAColumn, ColumnResidues } from '../msa';
 import { Real } from '../mathutil';
 import { felsensteinGpuEnabled } from '../gpu-policy';
+import { timedAsync } from '../perf-counters';
 
 interface WasmModule {
     felsenstein_batch_columns_log_prob(
@@ -540,6 +541,15 @@ export function felsensteinMSALogProfile(
 const DEDUP_MIN_BLOCK_SIZE = 2;
 
 export async function felsensteinMSALogLikelihoodAsync(
+    history: History,
+    rateMatrix: RateMatrix,
+    root: Node,
+    msa: MSAColumn[],
+    fels: PrecomputedFelsensteinParams,
+): Promise<Real> {
+    return timedAsync('fels-primary', () => felsensteinMSALogLikelihoodAsyncImpl(history, rateMatrix, root, msa, fels));
+}
+async function felsensteinMSALogLikelihoodAsyncImpl(
     history: History,
     rateMatrix: RateMatrix,
     root: Node,
