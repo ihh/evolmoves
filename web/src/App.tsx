@@ -333,6 +333,7 @@ export function App() {
                         created by {logo.creator} — public domain (CC0).
                     </span>
                     <ContributorKey />
+                    <span className="small muted" title="Build fingerprint — confirms which deploy you're seeing (Pages' edge cache can lag).">build {__BUILD_SHA__}</span>
                 </footer>
             )}
         </div>
