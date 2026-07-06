@@ -41,7 +41,7 @@ import * as math from 'mathjs';
 import { isBrowser } from './wasm/wasm-loader';
 
 // Shim type: the subset of `ts/wasm/felsenstein-wasm.ts` this file dispatches to.
-type FelsWasmShim = {
+export type FelsWasmShim = {
     felsensteinMSALogProfile: (...args: unknown[]) => LogProfile;
     felsensteinMSALogLikelihood: (...args: unknown[]) => Real;
     wasmAvailable: () => boolean;
@@ -58,7 +58,15 @@ type FelsWasmShim = {
 // `felsensteinMSALogLikelihoodAsync`) statically imports the shim and stays
 // WASM-accelerated in both hosts.
 let _felsWasmShim: FelsWasmShim | null | undefined;
+let _injectedShim: FelsWasmShim | null = null;
+/** Dependency-injection seam: `felsenstein-wasm.ts` calls this at module load to register the WASM shim,
+ *  so the browser's SECONDARY Felsenstein sites (logRootProfile — run by every alignment move) go through
+ *  WASM too, NOT the slow TS mathjs pruning.  felsenstein.ts cannot statically import felsenstein-wasm
+ *  (that module imports `ColumnLogProb` from here — a value cycle), and the browser has no `createRequire`,
+ *  so the shim is pushed IN rather than pulled.  Bit-equivalent: WASM ≡ TS Felsenstein (WASM-parity tests). */
+export function setFelsWasmShim(shim: FelsWasmShim): void { _injectedShim = shim; }
 function felsWasmShim(): FelsWasmShim | null {
+    if (_injectedShim) return _injectedShim;
     if (_felsWasmShim !== undefined) return _felsWasmShim;
     if (isBrowser()) { _felsWasmShim = null; return null; }
     try {
