@@ -19,6 +19,7 @@ import { GetTreeNodes } from '../../ts/tree';
 import { sampleAncestralSequences } from '../../ts/ancestral';
 import { seededRNG } from '../../ts/rng';
 import { setGpuPolicy, forwardGpuEnabled } from '../../ts/gpu-policy';
+import { enablePerfCounters, resetPerfCounters, getPerfBreakdown } from '../../ts/perf-counters';
 import type { NodeSeqMap } from '../../ts/sequence';
 import type { StateSlot } from '../../ts/priors';
 import { resolveRunInputs } from './sampler-inputs';
@@ -82,6 +83,7 @@ self.onmessage = async (e: MessageEvent<ToWorker>) => {
     if (msg.type !== 'start') return;
     try {
         setGpuPolicy(msg.gpuPolicy ?? 'both');   // compute-backend A/B: 'both'=GPU(WGSL), 'neither'=CPU(WASM)
+        enablePerfCounters(true); resetPerfCounters();   // phase-timing breakdown for the perf diag (phone profiling)
         diag(`worker start · gpuPolicy=${msg.gpuPolicy ?? 'both'} · ${navigator.userAgent}`);
         // Probe the WASM asset BEFORE init: on the deployed base path / iOS WebKit, a 404 or a wrong
         // Content-Type (not application/wasm) makes instantiateStreaming fail — this reports which.
@@ -171,6 +173,10 @@ self.onmessage = async (e: MessageEvent<ToWorker>) => {
                 if (now - lastPerfMs > PERF_MS) {
                     const runMs = now - runStartMs;
                     diag(`perf: ${iterCount} iters · ${(1000 * iterCount / Math.max(1, runMs)).toFixed(2)} iters/s · snapshot-build = ${(100 * totalSnapMs / Math.max(1, runMs)).toFixed(0)}% of worker`);
+                    // Phase breakdown (% of wall time) so a phone shows WHERE the per-iteration time goes —
+                    // notably fels-secondary (the TS Felsenstein the alignment moves run) vs fels-primary (WASM).
+                    const phases = getPerfBreakdown().map(p => `${p.label} ${(100 * p.ms / Math.max(1, runMs)).toFixed(0)}% (${p.n})`).join(' · ');
+                    if (phases) diag(`phases: ${phases}`);
                     lastPerfMs = now;
                 }
             },

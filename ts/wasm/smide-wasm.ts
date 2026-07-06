@@ -19,6 +19,7 @@
  * Opt out of WASM at runtime by setting `EVOLMOVES_DISABLE_WASM=1`.
  */
 import { getWasmModuleSync } from './wasm-loader';
+import { timedAsync } from '../perf-counters';
 import { Integer, Real, RandomNumberGenerator } from '../mathutil';
 import {
     SmideForwardMatrix,
@@ -385,6 +386,18 @@ async function makeLinSpaceForwardAsync(
  *  All callers from sync mcmc.ts code can use `makeSmideForward` (sync,
  *  WASM-default).  New async-runner code paths use this. */
 export async function makeSmideForwardAsync(
+    jointHMM: TKF92JointPairHMM,
+    x: LogProfile,
+    y: LogProfile,
+    guidepair: PairwiseAlignment,
+    K: Integer,
+    envCoords: PairwiseEnvelopeCoordinates,
+    memoryBudget: number = forwardMemoryBudget,
+    scalarOnly: boolean = false,
+): Promise<SmideForwardLike> {
+    return timedAsync('forward', () => makeSmideForwardAsyncImpl(jointHMM, x, y, guidepair, K, envCoords, memoryBudget, scalarOnly));
+}
+async function makeSmideForwardAsyncImpl(
     jointHMM: TKF92JointPairHMM,
     x: LogProfile,
     y: LogProfile,
