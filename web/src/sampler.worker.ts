@@ -20,6 +20,7 @@ import { sampleAncestralSequences } from '../../ts/ancestral';
 import { seededRNG } from '../../ts/rng';
 import { setGpuPolicy, forwardGpuEnabled } from '../../ts/gpu-policy';
 import { enablePerfCounters, resetPerfCounters, getPerfBreakdown } from '../../ts/perf-counters';
+import { resetTierUsage, summarizeTierUsage } from '../../ts/tier-usage';
 import type { NodeSeqMap } from '../../ts/sequence';
 import type { StateSlot } from '../../ts/priors';
 import { resolveRunInputs } from './sampler-inputs';
@@ -83,7 +84,7 @@ self.onmessage = async (e: MessageEvent<ToWorker>) => {
     if (msg.type !== 'start') return;
     try {
         setGpuPolicy(msg.gpuPolicy ?? 'both');   // compute-backend A/B: 'both'=GPU(WGSL), 'neither'=CPU(WASM)
-        enablePerfCounters(true); resetPerfCounters();   // phase-timing breakdown for the perf diag (phone profiling)
+        enablePerfCounters(true); resetPerfCounters(); resetTierUsage();   // phase-timing + which backend (gpu/wasm/ts) for the perf diag
         diag(`worker start · gpuPolicy=${msg.gpuPolicy ?? 'both'} · ${navigator.userAgent}`);
         // Probe the WASM asset BEFORE init: on the deployed base path / iOS WebKit, a 404 or a wrong
         // Content-Type (not application/wasm) makes instantiateStreaming fail — this reports which.
@@ -113,6 +114,7 @@ self.onmessage = async (e: MessageEvent<ToWorker>) => {
         const { initialHistory, params, alphabet, opts } = resolveRunInputs(msg.manifest);
         diag('resolveRunInputs: OK');
         const total = Number(opts.iterations);
+        diag(`forwardMemoryBudget = ${JSON.stringify((opts as Record<string, unknown>).forwardMemoryBudget)}`);   // finite ⇒ forwards forced to (slow) linear-space
         let latestExtra: Map<string, StateSlot> | undefined;
         let sampleCount = 0, iterCount = 0;
         // TIME-based update cadence (NOT iteration counts): a slow device does few iters/sec, so
@@ -177,6 +179,8 @@ self.onmessage = async (e: MessageEvent<ToWorker>) => {
                     // notably fels-secondary (the TS Felsenstein the alignment moves run) vs fels-primary (WASM).
                     const phases = getPerfBreakdown().map(p => `${p.label} ${(100 * p.ms / Math.max(1, runMs)).toFixed(0)}% (${p.n})`).join(' · ');
                     if (phases) diag(`phases: ${phases}`);
+                    diag(`tiers: ${summarizeTierUsage()}`);   // which engine ran each kernel (gpu = WGSL, wasm, ts)
+
                     lastPerfMs = now;
                 }
             },
