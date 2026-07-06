@@ -33,6 +33,7 @@ import { SelectedModelPanel } from './panels/SelectedModelPanel';
 import { ParametersPanel } from './panels/ParametersPanel';
 import { ManifestPanel } from './panels/ManifestPanel';
 import { DashboardPanel } from './panels/DashboardPanel';
+import { ContributorKey } from './panels/ContributorKey';
 import { ResultsPanel } from './panels/ResultsPanel';
 import { useSampler } from './useSampler';
 
@@ -331,6 +332,7 @@ export function App() {
                         Organism silhouettes from <a href={logo.sourceUrl} target="_blank" rel="noopener noreferrer">{logo.source}</a>,
                         created by {logo.creator} — public domain (CC0).
                     </span>
+                    <ContributorKey />
                 </footer>
             )}
         </div>

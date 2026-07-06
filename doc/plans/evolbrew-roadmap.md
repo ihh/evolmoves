@@ -296,8 +296,13 @@ tier.
    chain-linked block from an actual transition (the wire protocol's submit step); `manifestDigest(M)` =
    `H(M)`. Tested (`ledger-transition.test.ts`): verifiable + `linksTo`-linked consecutive blocks, seed
    carriage, manifest digest stability. **The client crypto + state-hash + block foundation is complete
-   (16 ledger tests).** Still TODO: browser localStorage identity wrapper + a UI surface; wiring
-   `buildBlock` into `sampler.worker`'s submit; and the SERVER-side redundancy/quorum policy (#4).
+   (16 ledger tests).**
+   **Browser contributor identity — SHIPPED (2026-07-06):** `web/src/ledger/contributor-key.ts`
+   (localStorage-persisted throwaway key: `loadOrCreateContributorKey` / `contributorPublicKeyHex` /
+   `resetContributorKey` / `shortKey`; in-memory fallback for private mode) + a `ContributorKey` footer
+   badge (short key + copy + two-click regenerate), tested (`web/src/__tests__/contributor-key.test.ts`).
+   Still TODO: **wire `buildBlock` into `sampler.worker`'s submit** (needs a server L0 endpoint to POST
+   to) and **build the server** (`evolbrew-ledger-server.md`: L0 thin record → L1 frontier assignment).
 4. **Challenge/bisection protocol** — the fraud-proof exchange + who runs adjudication (any peer;
    server-brokered or gossiped).
 5. **Rank formula** — verified useful work, forfeit-on-burn, discounted by any fraud found.
