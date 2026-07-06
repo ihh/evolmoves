@@ -107,10 +107,24 @@ self.onmessage = async (e: MessageEvent<ToWorker>) => {
         diag('resolveRunInputs: OK');
         const total = Number(opts.iterations);
         let latestExtra: Map<string, StateSlot> | undefined;
-        let sampleCount = 0;
-        let lastProgress = 0;
-        const MSA_EVERY = 10;
-        const PROGRESS_EVERY = 200;
+        let sampleCount = 0, iterCount = 0;
+        // TIME-based update cadence (NOT iteration counts): a slow device does few iters/sec, so
+        // count-gated updates (old: progress every 200 iters, snapshot every 10 thinned samples ≈ 100
+        // iters) look frozen — iter count stuck, MSA + tree not moving. Progress + the live snapshot now
+        // fire on a wall-clock schedule from the per-iteration `onSampleState` hook, decoupled from thinning.
+        let lastProgressMs = 0, lastSnapshotMs = 0, snapshotFloorMs = 700;
+        const PROGRESS_MS = 200;
+
+        // Build the live snapshot (leaves + K ancestral-boil draws + tree layout) from the CURRENT state.
+        const buildSnapshot = (h: History) => {
+            let draws: NodeSeqMap[] = [];
+            try {
+                const root = Math.max(...GetTreeNodes(h.tree));
+                const K = GetTreeNodes(h.tree).size * BuildMSA(h).length * BOIL_K <= BOIL_CELL_CAP ? BOIL_K : 1;
+                for (let k = 0; k < K; k++) draws.push(sampleAncestralSequences(h, params.sub, root, seededRNG(0x5eed + k * 7919)));
+            } catch { draws = []; }
+            return liveSnapshot(h, alphabet, draws[0], draws.length > 1 ? draws : undefined);
+        };
 
         diag(`runSingleChainAnalysis: starting (${total} iters)`);
         let firstStep = true;
@@ -126,29 +140,28 @@ self.onmessage = async (e: MessageEvent<ToWorker>) => {
                     seedInfo: `seed ${opts.seed}`,
                 });
             },
-            // Cache the latest extra-state every iteration so onThinnedSample can read sampled scalars.
-            onSampleState: (_h, extra) => { latestExtra = extra; if (firstStep) { diag('first onSampleState: reached'); firstStep = false; } },
+            // Per-iteration hook: cache extra + drive the iter count AND the live snapshot on a wall-clock
+            // schedule (so they track the state at ~1-5 Hz regardless of how slow iterations are).
+            onSampleState: (h, extra) => {
+                latestExtra = extra;
+                iterCount++;
+                if (firstStep) { diag('first onSampleState: reached'); firstStep = false; }
+                if (cancelled) return;
+                const now = performance.now();
+                if (now - lastProgressMs > PROGRESS_MS) { post({ type: 'progress', iter: iterCount, total }); lastProgressMs = now; }
+                if (now - lastSnapshotMs > snapshotFloorMs) {
+                    const t0 = performance.now();
+                    post({ type: 'msa', iter: iterCount, snapshot: buildSnapshot(h) });
+                    // adaptive floor: keep snapshot-building (ancestral peels) from eating >~25% of the
+                    // worker — it competes with the actual sampling on a slow device.
+                    snapshotFloorMs = Math.max(700, (performance.now() - t0) * 3);
+                    lastSnapshotMs = performance.now();
+                }
+            },
+            // Thinned samples feed the trace plots (the recorded, statistically-thinned samples).
             onThinnedSample: (h, logL, logPrior, iter) => {
                 if (cancelled) return;
                 post({ type: 'sample', iter, logL, logPrior, params: scalarsFromExtra(latestExtra, h) });
-                if (iter > lastProgress + PROGRESS_EVERY) { post({ type: 'progress', iter, total }); lastProgress = iter; }
-                // Periodic history snapshot for the live view: leaves + ancestral rows in one shared
-                // row order (LiveHistoryView renders the tree + alignment against it, in lockstep).
-                if (sampleCount % MSA_EVERY === 0) {
-                    // Ancestral rows: K EXACT posterior draws (Felsenstein peeling + stochastic traceback).
-                    // draws[0] fills the alignment's internal rows; all K feed the client "boil" (uncertain
-                    // positions shimmer among the draws). Deterministic seeds ⇒ stable given the history.
-                    // Capped by size (K→1 for huge alignments); approximate under mixtures (collapsed
-                    // params.sub); soft-fails to no ancestral rows on error.
-                    let draws: NodeSeqMap[] = [];
-                    try {
-                        const root = Math.max(...GetTreeNodes(h.tree));
-                        const K = GetTreeNodes(h.tree).size * BuildMSA(h).length * BOIL_K <= BOIL_CELL_CAP ? BOIL_K : 1;
-                        for (let k = 0; k < K; k++) draws.push(sampleAncestralSequences(h, params.sub, root, seededRNG(0x5eed + k * 7919)));
-                    } catch { draws = []; }
-                    const snapshot = liveSnapshot(h, alphabet, draws[0], draws.length > 1 ? draws : undefined);
-                    post({ type: 'msa', iter, snapshot });
-                }
                 sampleCount++;
             },
             // Cooperative Stop: the main thread posts {type:'cancel'} → the runner breaks + RETURNS NORMALLY,
