@@ -20,11 +20,11 @@
  * The shared-rate scaling move is a built-in time-tree move (\secref{clockratemoves},
  * a later increment); this term contributes the prior density only.
  */
-import { Real, RandomNumberGenerator } from '../mathutil';
+import { Real, RandomNumberGenerator , Util } from '../mathutil';
 import { ChainState, LogTargetTerm, StateSlot } from '../priors';
 import { clockRatesFromState } from '../tree-state';
 
-const LOG_SQRT_2PI = 0.5 * Math.log(2 * Math.PI);
+const LOG_SQRT_2PI = 0.5 * Util.log(2 * Math.PI);
 
 /**
  * Log-density of a lognormal: if `log x ~ N(M, sigma^2)` then
@@ -38,8 +38,8 @@ const LOG_SQRT_2PI = 0.5 * Math.log(2 * Math.PI);
  */
 export function lognormalLogDensity(x: Real, M: Real, sigma: Real): Real {
     if (!(x > 0) || !Number.isFinite(x)) return -Infinity;
-    const z = (Math.log(x) - M) / sigma;
-    return -Math.log(x) - Math.log(sigma) - LOG_SQRT_2PI - 0.5 * z * z;
+    const z = (Util.log(x) - M) / sigma;
+    return -Util.log(x) - Util.log(sigma) - LOG_SQRT_2PI - 0.5 * z * z;
 }
 
 /** Read the single common rate from a strict-clock `tree.clockRates` slot,

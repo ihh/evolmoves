@@ -79,8 +79,7 @@ const WIDENING_BACKLOG = new Set([
     'substmodels/gtr-blockgibbs.ts', 'substmodels/gtr.ts', 'substmodels/holmes-rubin.ts', 'substmodels/indel-rates.ts',
     'substmodels/invariable.ts', 'substmodels/mixdom-train.ts', 'substmodels/mixdom.ts', 'substmodels/mixfrag-sim.ts',
     'substmodels/mixfrag.ts', 'substmodels/nucleotide.ts', 'substmodels/raser-persite.ts', 'substmodels/raser.ts',
-    'summed-out-examples.ts', 'timetree/bdmm.ts', 'timetree/bdsir.ts', 'timetree/bdsky.ts',     'timetree/calibration.ts', 'timetree/clocks.ts', 'timetree/coalescent.ts',     'timetree/growth-coalescent.ts', 'timetree/moves.ts', 'timetree/phydyn.ts', 'timetree/topology.ts',
-    'tree-consensus.ts',
+    'summed-out-examples.ts',     'tree-consensus.ts',
 ]);
 
 /** Directories / files that are NOT chain-eligible (never signed) and so are exempt from the scan. */
