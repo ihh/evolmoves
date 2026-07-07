@@ -1,6 +1,24 @@
 # Batched multi-try reattachment (BMTR) — design, implementation, testing & integration plan
 
-**Status:** plan, 2026-07-07. Branch `claude/kernel-moves-gpu-forward-tmm5lo`.
+**Status:** Phase I SHIPPED + DB-validated, 2026-07-07 (branch `batched-multitry-reattachment`).
+Increments **1, 2, 3, 4, 7, 8, 9, 10 done**; the LaTeX amendment is applied (Appendix N,
+`\secref{batchreattach}`). Phase II WGSL batched-single-dispatch kernels (**increments 5, 6**)
+are the remaining named deferral — the "long pole"; BMTR's per-candidate Forward already runs
+GPU-accelerated + linear-space via the existing `smide-linspace` dispatcher, so the batched
+kernel only amortises dispatch overhead across N (the GPU probe sizes it). Phase III (approach-A
+in-place unification) remains optional.
+
+**Delivered (file map):** `ts/mcmc-runner.ts` `batchReattachMTM` (Mode-1 + Mode-2 dated) +
+`BmtrOpts`; the 5-place move wiring (`--weight-batch-reattach` / `--bmtr-*`); `ts/webgpu/
+probe-batch-capacity.ts` (linear-space N sizing). Tests: `batch-reattach-{reduction,dated-
+reduction,trajectory,wasm-parity,runmcmc}.test.ts`, `probe-batch-capacity.test.ts`,
+`_stat_db_batch_reattach{,_dated}.test.ts`. **Linear-space Forward** (Ian, 2026-07-07): BMTR's
+per-candidate weight uses the SCALAR realign-marginal Forward, which already routes through the
+linear-space (rolling-strip, O(Ly)) backend across all tiers (`forwardLikelihoodLinearSpace` /
+`smide_linspace_forward_*` / `smide-linspace` WebGPU); the probe sizes the batch by that linear
+footprint (N ~Lx× larger than a quadratic-dp batch).
+
+**Original plan status:** plan, 2026-07-07. Branch `claude/kernel-moves-gpu-forward-tmm5lo`.
 **Goal:** a **generalization of the existing `reattachMTM` move** (not a new algorithm) that evaluates
 **many** joint reattachment configurations
 `(reattachment branch, midpoint split, pendant length, clock rates)` per proposal, selecting among

@@ -87,7 +87,13 @@ the multiple alignment under the TKF92 indel model, and additionally supports:
   full sequences without emitting an alignment (e.g. neural seq2seq evolution models). See
   the plugin author guide's "auxiliary-state targets" section.
 - **Sampling machinery** — ESS / structure-ESS diagnostics, adaptive move weighting,
-  replica-exchange (MC³), MEA consensus decoding, posterior-predictive checks.
+  replica-exchange (MC³), MEA consensus decoding, posterior-predictive checks, and
+  **batched multiple-try reattachment** (`--weight-batch-reattach`) — a topology move that
+  evaluates many reattachment configurations (target branch, midpoint split, pendant length,
+  and, in the dated time-tree, the created-edge clock rates) of one prune as a single
+  multiple-try trial set, selecting among them by their exact realign-marginal weight, with
+  the candidate set drawn/weighted by a cheap substitution-only surrogate (`--bmtr-external`,
+  `--bmtr-candidates`); detailed-balance-gated, and free-branch-length or dated.
 - **Acceleration** — WASM + WebGPU/WGSL ports of the hot DP kernels (Forward, Felsenstein,
   Viterbi, MixDom), validated bit-for-bit against the TypeScript reference.
 - **BEAST2 interoperability** — a BEAST2 XML → EvolMoves converter (`ts/io/beast-import.ts`
