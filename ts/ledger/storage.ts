@@ -5,7 +5,7 @@
  * cross-row transactions), which is exactly what makes it lift to DynamoDB.  All methods are async so the
  * (synchronous) in-memory + SQLite stores and the (asynchronous) DynamoDB store share one signature.
  */
-import type { SignedBlock, KeyClaim } from './block';
+import type { SignedBlock, KeyClaim, LedgerTier } from './block';
 
 /** A submitted manifest = one crowdsourcing problem (model + data + immutable epoch size N). */
 export interface ManifestRecord {
@@ -15,6 +15,7 @@ export interface ManifestRecord {
     ownerSig: string;                   // hex signature over manifestId
     email?: string;                     // optional contact (NOT auth / recovery)
     epochSize: number;                  // N — immutable per manifest
+    tier: LedgerTier;                   // execution tier — bit-exact (wasm-f64) vs statistical (gpu-f32); fixed per chain
     createdAt: number;
     // Two unguessable capability tokens (visibility control, no auth server): share the data URL to reveal the
     // sequences + results, the board URL to reveal who contributed — independently (doc/plans/ledger-server.md §2).

@@ -18,6 +18,7 @@ export async function postEpochToLedger(ledgerUrl: string, manifestJson: string,
     await client.submitManifest({
         manifest: manifestJson, manifestId, ownerPubkey: toHex(id.publicKey),
         ownerSig: toHex(signBytes(id, utf8ToBytes(manifestId))), epochSize: block.steps,
+        tier: block.tier,                                // the chain's tier = the block's tier (else the tier-gate rejects it)
     });
     const res = await client.signAndPostBlock(block, id);
     return { posted: res.status === 200, status: res.body.status };

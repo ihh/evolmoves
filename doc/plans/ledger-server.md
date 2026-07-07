@@ -171,3 +171,49 @@ The math is in `doc/tex/ledger.tex` (`\secref{ledger}`, amendment waiver). Run t
 API-Gateway→Lambda + EventBridge wiring when EvolBrew goes to AWS; a UI to paste a ledger URL into the run.
 Reuses `ts/ledger/*` throughout; the server stays a thin, testable consumer of the kernel's crypto + epoch
 machinery. See also `doc/plans/wasm-everywhere.md` (the bit-exactness this ledger's verifiability rests on).
+
+## 9. Execution tiers & GPU reputation
+
+A chain runs at one of two execution tiers (`ts/ledger/block.ts:LedgerTier`): **`wasm-f64`** (bit-exact,
+cross-engine reproducible) or **`gpu-f32`** (WebGPU, *not* bit-reproducible). The tier is a **signed,
+immutable manifest field** (`ManifestRecord.tier`, default `wasm-f64`) — part of what `manifestId` commits to,
+so a chain's trust class is fixed at creation and a consumer of its results knows from the manifest whether
+they are bit-exact-verifiable or statistically-trusted. `postBlock` rejects any block whose `tier` ≠ the
+manifest's tier. **Chains are single-tier** (see "no mixing" below).
+
+### Why GPU blocks cannot be verified by recomputation
+The MCMC chain is a *branching* dynamical system, not smooth chaos: each iteration's accept/reject test
+`log u < logHR` and discrete topology/alignment moves mean a ~1e-7 float32 difference need only straddle one
+acceptance boundary to flip an accept into a reject — after which the two trajectories take different
+topologies and are **independent**. So `P(two runs still identical after n steps) ≈ (1−p)ⁿ → 0` quickly. After
+divergence a *correct* and a *buggy* GPU run both produce endpoint states that are just draws from the
+posterior; their state-distance is the posterior's own spread, **independent of correctness**. There is no
+tolerance band separating right from wrong — only the sampled *distribution* differs, so only a per-chain,
+many-sample distributional test can say anything, and that is the convergence-diagnostic research problem, not
+a per-block verifier. Hence **GPU blocks are not verified per-block.**
+
+### Reputation is tier-partitioned; trust flows CPU → GPU through the signing key
+- **`rep_cpu`** is the EigenTrust of §6, computed **only from `wasm-f64` concordance edges** (GPU blocks are
+  never byte-identical, so they contribute no concordance edges anyway — the graph is naturally CPU-only).
+- **`rep_gpu(key) = α · rep_cpu(key)`** (`α < 1`, default 0.5): a signer's GPU output is trusted in proportion
+  to the *bit-exact* reputation they have earned, on the **same signing key**. There is no GPU-derived
+  reputation, because GPU work can't be verified per-block. This **relocates Sybil resistance to the CPU
+  tier**: you cannot earn GPU trust without first doing verifiable, proof-of-work-backed CPU work. A GPU-only
+  key has `rep_gpu = α · 0 = 0`.
+- A `gpu-f32` chain has **no confirmation gate** (nothing can be confirmed by re-run), so its scheduler simply
+  extends the frontier; `rep_gpu` weights *whose* GPU contributions the leaderboard credits, not a
+  confirmation threshold.
+
+### Deferred: the distributional audit (closes the defection gap)
+The one residual risk in the CPU→GPU transfer is a high-`rep_cpu` signer defecting on GPU undetectably.
+Bound it later with the only viable slice of "statistical tolerance": periodically compare a signer's GPU
+chains against a `wasm-f64` reference on the same manifest, and dock **`rep_gpu`** (never `rep_cpu`) for a
+signer whose GPU chains systematically sample the wrong posterior. Per-chain, many-sample, not a per-block
+verifier — a slow reputation adjuster, deferred until there is collected GPU data to calibrate it.
+
+### No mixed-tier chains
+A `gpu-f32` block is non-reproducible, so a `wasm-f64` block built on top of it resumes from a state no
+verifier can reproduce — **one GPU block poisons the entire verifiable suffix**. Mixing gains nothing over
+pure chains and destroys the clean per-chain trust tier, so a chain is single-tier by the manifest's `tier`.
+
+Spec: `doc/tex/ledger.tex` `\secref{ledgertiers}`.
