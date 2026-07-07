@@ -1,0 +1,162 @@
+# EvolBrew Ledger Server — architecture
+
+A distributed **proof-of-computation ledger** for crowdsourced MCMC. Volunteers extend chains of exact,
+reproducible epochs; the server schedules work, verifies posted blocks, deduplicates them, and maintains a
+reputation-weighted leaderboard. The "proof" is **bit-exact reproducibility** (the WASM-everywhere determinism
+work) plus **reputation-weighted concordance** (independent volunteers posting the *identical* next block).
+
+Centralised now (one server) as a convenience; the design is intrinsically distributed — a block is a
+self-contained, signed, independently-verifiable claim, so the "server" is only an index + scheduler.
+
+---
+
+## 1. Shape (FaaS-ready)
+
+```
+Express shell (routing only)
+   └─► stateless handler fns  (submitManifest · getWork · postBlock · leaderboard)
+         └─► StoragePort  (SqliteStore now → DynamoDbStore later)
+   [cron] recomputeReputation  (standalone script → EventBridge-scheduled Lambda later)
+```
+
+- The **Express shell** does nothing but parse/route/serialise. Each endpoint is a pure
+  `handler(port, input) → output` — a future Lambda with zero code change.
+- All persistence goes through the **`StoragePort`** interface; no handler touches SQL. The interface is
+  key-access / single-table-friendly (no multi-row transactions the handlers depend on) so a DynamoDB impl
+  drops in.
+- Crypto/block/epoch logic is **reused from the kernel** (`ts/ledger/{identity,block,epoch,state-digest}.ts`);
+  the server is a thin consumer, never a re-implementation.
+
+## 2. Identity & auth — no passwords
+
+The **Ed25519 signing key IS the identity** (`ts/ledger/identity.ts`). Everything else follows:
+
+- **Manifest ownership** → the owner signs the manifest; the signature is the proof (and the future login).
+- **Visibility** (private data vs public leaderboard) → two **unguessable capability URLs**. No auth server;
+  composes with a real access layer later.
+- **Email** (optional, in the manifest) → contact / future account-linking, **not** password recovery. Key
+  loss ⇒ mint a new key.
+- **Accounts/payments** are a future overlay (an account *owns* a home key, proven by signing). Not built,
+  not precluded.
+
+### Multi-key consolidation (mutual KeyClaim)
+A user on several browsers has several keys. A **home key cross-signs** the browser keys and the leaderboard
+merges the cluster into one identity. **Fix required:** `block.ts:signKeyClaim` today has only the home key
+sign — that lets a home key falsely claim a high-rep key it doesn't control. Make it **mutual**: the
+ephemeral/browser key must **counter-sign** ("yes, home owns me"); merge a cluster only when *both* signatures
+verify. (This is also the anti-poaching guarantee for consolidation — you can only merge keys you hold.)
+
+## 3. Data model
+
+| Table | Key | Fields |
+|---|---|---|
+| **manifests** | `manifestId = H(M, data, N)` | manifest (model+data+epoch-size N), `ownerPubkey`, `ownerSig`, `email?`, `createdAt` |
+| **blocks** | `blockId` | `manifestId`, `chainId` (seed), `height`, `prevBlockId`, `nextStateHash`, `seedIn`, `seedOut`, `signer`, `signature`, `tier`, `postedAt`, `firstPoster` |
+| **keyclaims** | `(home, ephemeral)` | `homeSig`, `ephemeralSig` (both required) |
+| **reputation** | `signerId` | `reputation` (recomputed), `lastUpdated` |
+
+`blockId`, `blockDigest`, `verifyBlock`, `linksTo` come from `ts/ledger/block.ts`; the epoch/state machinery
+(`LedgerCheckpoint`, `runEpoch`, `serializeCheckpoint`, `verifyCheckpointChain`) from `ts/ledger/epoch.ts`.
+
+## 4. Concepts (precise)
+
+- **Chain** = one seed's trajectory from a manifest's genesis. A manifest has *many* chains (independent
+  posterior samples); anyone may seed as many as they like.
+- **Block / epoch** = exactly **N** iterations (N immutable per manifest), `f(X, M, N, S) → (X', S')`, signed.
+  N does double duty: the ledger block size **and** the trace thinning interval.
+- **Concordant blocks** = independent signers posting the **byte-identical** next block on the same parent.
+  Because `f` is deterministic, honest volunteers always agree — **concordance is the verification**. It
+  defends against independent bugs (they won't coincide on the same wrong block).
+- **Confirmed transition** = a parent whose concordant children's **summed signer reputation ≥ `THRESHOLD`**.
+  Reputation-weighting is what defends against Sybil collusion (many cheap identities posting a fake
+  concordant block sum to ~0 reputation).
+
+## 5. Handlers
+
+### `submitManifest(manifest, ownerSig)`
+Open: anyone who signs may post. Verify `ownerSig` against the manifest digest; store. The owner (or anyone)
+may then seed chains (genesis blocks, distinct seeds). Genesis anchors on `H(M)` + `H(genesis state)`.
+
+### `getWork(manifestId)` — the scheduler
+1. Pick a **chain**, weighted toward **shorter** ones (spread effort ⇒ many chains of moderate length for
+   good coverage; spawn a fresh seed if all chains are long).
+2. Within that chain return the **earliest under-confirmed** block = the next block after the longest
+   fully-confirmed prefix. Sequential confirmation: never build k+1 on an unconfirmed k. The volunteer either
+   **confirms** it (re-run → post the identical child) or, if it's childless, **extends** it.
+3. **Cooldown**: don't hand out a block extended in the last *T* seconds (avoid two volunteers redundantly
+   extending the same parent).
+4. Return `{ state, seedOut, manifest }` (the resume checkpoint).
+
+A contested block self-heals: a discordant fork just means the concordant child keeps accruing reputation
+until it crosses `THRESHOLD`, and the frontier advances.
+
+### `postBlock(signedBlock)`
+1. **Verify the signature** (`verifyBlock`); reject if bad.
+2. **Check linkage** (`linksTo` the claimed parent, right manifest/height); reject orphans.
+3. **Dedup by `blockId`**: if new, record the signer as **`firstPoster`** (discovery). If it already exists,
+   this post is a **confirmation** — record the confirming signer, **do not** overwrite `firstPoster`.
+4. **Anti-poaching**: discovery credit binds to `firstPoster` (earliest `postedAt`); copying a freshly-posted
+   block off the feed earns only a *confirmation* edge, never the discovery.
+
+### `getLeaderboard()`
+Read `reputation`; aggregate across each signer's mutually-cross-signed key cluster.
+
+### `recomputeReputation()` — periodic
+The reputation model (§6). Standalone script → future scheduled Lambda.
+
+## 6. Reputation — EigenTrust / personalised-PageRank on a proof-of-work endorsement graph
+
+**The endorsement graph is derived, not declared, and proof-of-work-backed.** When veteran Y independently
+re-runs and posts the byte-identical block newbie X discovered, that concordance *is* an endorsement — an edge
+**Y → X**. Forging an edge requires actually re-running X's N-iteration transition, so unlike a hyperlink,
+every trust edge costs real computation.
+
+**Reputation is the anchored eigenvector:**
+```
+r = (1 − d)·p  +  d·Cᵀ·r
+```
+- `C[Y][X]` = Y's row-normalised endorsement weight toward X (share of Y's confirmations landing on blocks X
+  discovered). Row-normalisation caps any one signer's outflow.
+- `p` = a pre-trusted **anchor** distribution (maintainers + a small **base for verified IDs**). The anchor is
+  the Bayesian prior and the Sybil defence: a closed Sybil ring has ~0 inflow from the anchors, so ~0 rank,
+  *and* each fake endorsement still costs a real re-run. It's also the bootstrap for the zero-rep newcomer.
+- Fold in each signer's own **Beta** concordant-vs-discordant *rate* as a self-weight (reliable-because-
+  accurate, separate from trusted-because-endorsed).
+- **Penalise discordance** — a signer whose child disagrees with the concordant consensus (a determinism bug
+  or fraud; also a free kernel-correctness alarm). Discordance is handled here, not in the scheduler.
+- **Recency-decay** edges so reputation tracks current behaviour.
+
+Solve by power iteration each cycle. The `ledger.tex` appendix formalises this as the mean-field / eigenvector
+fixed point of a Bayesian trust model (latent signer honesty `θᵢ ~ Beta`, latent block correctness,
+concordance as the likelihood) — that's the probabilistic justification, not a heuristic. Lineage: PageRank
+(Brin & Page), EigenTrust (Kamvar et al.), Beta reputation (Jøsang & Ismail).
+
+**Mechanism check (the newbie/veteran story):** a veteran Y confirming newbie X's block adds edge Y→X with
+weight ∝ `r_Y`, so X's rank jumps ≈ `d·r_Y` on the next recompute — a lot, because Y is trusted. A hundred
+newbies confirming add ≈ 0. That's PageRank's "a link from a high-rank node is worth more," now
+proof-of-work-real: Y's endorsement cost Y a re-run.
+
+## 7. AWS translation (design targets)
+
+| Now | Later |
+|---|---|
+| Express route | API Gateway → **Lambda** (per handler) |
+| `SqliteStore` | `DynamoDbStore` (single-table; `blockId`/`manifestId`/`signerId` as keys) |
+| `recomputeReputation` script | **EventBridge**-scheduled Lambda |
+| local files / env config | S3 (large states) + SSM/env |
+
+The handlers being pure `(port, input) → output` and the `StoragePort` being key-access-only are exactly what
+make this lift-and-shift, not a rewrite.
+
+## 8. Build plan
+
+1. `StoragePort` interface + `SqliteStore` + schema.
+2. `submitManifest` + `postBlock` (verify/link/dedup/first-poster) + tests.
+3. `getWork` scheduler (earliest-under-confirmed + prefer-short + cooldown) + tests.
+4. `recomputeReputation` power-iteration + the mutual-KeyClaim fix + tests (veteran lifts newbie; Sybil ring
+   stays ~0).
+5. `getLeaderboard` + the two capability-URL surfaces.
+6. `ledger.tex` appendix (the math) under the amendment waiver.
+
+Reuse `ts/ledger/*` throughout; keep the server a thin, testable consumer of the kernel's crypto + epoch
+machinery. See also `doc/plans/wasm-everywhere.md` (the bit-exactness this ledger's verifiability rests on).
