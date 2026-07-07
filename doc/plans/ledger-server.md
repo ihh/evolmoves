@@ -148,15 +148,26 @@ proof-of-work-real: Y's endorsement cost Y a re-run.
 The handlers being pure `(port, input) → output` and the `StoragePort` being key-access-only are exactly what
 make this lift-and-shift, not a rewrite.
 
-## 8. Build plan
+## 8. Status — SHIPPED (2026-07-07)
 
-1. `StoragePort` interface + `SqliteStore` + schema.
-2. `submitManifest` + `postBlock` (verify/link/dedup/first-poster) + tests.
-3. `getWork` scheduler (earliest-under-confirmed + prefer-short + cooldown) + tests.
-4. `recomputeReputation` power-iteration + the mutual-KeyClaim fix + tests (veteran lifts newbie; Sybil ring
-   stays ~0).
-5. `getLeaderboard` + the two capability-URL surfaces.
-6. `ledger.tex` appendix (the math) under the amendment waiver.
+All of it is built, tested, and committed under `ts/ledger/` (10 test suites / 41 tests):
 
-Reuse `ts/ledger/*` throughout; keep the server a thin, testable consumer of the kernel's crypto + epoch
+| Piece | File | Tests |
+|---|---|---|
+| Reputation (anchored PageRank + consolidation) | `reputation.ts` | `ledger-reputation.test.ts` |
+| Mutual-KeyClaim (both signatures) | `block.ts` | `ledger.test.ts` |
+| StoragePort + InMemoryStore | `storage.ts` | (via handlers) |
+| SqliteStore (persistent) | `sqlite-store.ts` | `ledger-sqlite-store.test.ts` |
+| Handlers (submit/post/keyclaim/work/recompute/leaderboard/data/board) | `ledger-handlers.ts` | `ledger-handlers.test.ts` |
+| Capability-URL views (data / board) | `ledger-handlers.ts` | `ledger-handlers.test.ts` |
+| HTTP shell | `server.ts` | `ledger-server.test.ts` |
+| Host-agnostic client | `ledger-client.ts` | `ledger-client.test.ts` |
+| Browser wiring (post each epoch) | `web/src/ledger/post-epoch.ts`, `useSampler.ts` | (e2e via client) |
+
+The math is in `doc/tex/ledger.tex` (`\secref{ledger}`, amendment waiver). Run the server:
+`LEDGER_DB=ledger.db LEDGER_ANCHORS="<pubkeyHex>:1" npm run ledger-server` (in-memory if `LEDGER_DB` unset).
+
+**Remaining (deployment, not code):** a `DynamoDbStore` (same `StoragePort`, single-table) + the
+API-Gateway→Lambda + EventBridge wiring when EvolBrew goes to AWS; a UI to paste a ledger URL into the run.
+Reuses `ts/ledger/*` throughout; the server stays a thin, testable consumer of the kernel's crypto + epoch
 machinery. See also `doc/plans/wasm-everywhere.md` (the bit-exactness this ledger's verifiability rests on).
