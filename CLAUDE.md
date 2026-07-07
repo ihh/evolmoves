@@ -688,11 +688,18 @@ See `doc/plugin-author-guide.md` for the one-page reference.  Briefly:
   (`forwardLikelihoodLinearSpace`/`smide_linspace_forward_*`/`smide-linspace` WebGPU). `ts/webgpu/
   probe-batch-capacity.ts` sizes the batch `N` by that LINEAR footprint (N ~Lx× larger than a quadratic-dp
   batch would allow — the point of linear space).
-- **Deferred (named, NOT dropped):** the WGSL batched-SINGLE-DISPATCH Forward + Felsenstein-combine kernels
-  (Phase-II increments 5–6, the "long pole"; the per-candidate Forward is ALREADY GPU-accelerated via the
-  `smide-linspace` dispatcher — the batched kernel only amortises dispatch overhead across `N`, which the
-  probe now sizes); the Approach-A in-place unification into `reattachMTM` (Phase III, optional); learned
-  `f_θ` external proposal (the seam is wired, training = the NN-kernel program); pruned-subtree `x` batching.
+- **GPU (Phase II) — batched Forward SHIPPED + GPU-validated (2026-07-07, inc 5):** the WGSL batched
+  linear-space Forward computes `N` candidates' full scalar realign-marginal Forward in ONE dispatch
+  (`webgpu/kernels/wgsl/smide_forward_scalar_batched.wgsl`, `ts/webgpu/dispatchers/smide-batched.ts`); one
+  256-thread workgroup per candidate reusing `smide_forward_strip.wgsl`'s rolling-strip. GPU-validated on
+  2× RTX 2080 Ti to maxAbs 2.5e-5 < 1e-3 (`run-smide-batched-parity.ts`, in `npm run test:webgpu`); the
+  probe (inc 4) sizes N by the linear footprint (live-device `suggestedBatchN=6979` vs quad `101`).
+- **Deferred (named, NOT dropped):** the candidate-batched Felsenstein combine kernel + the deep BMTR
+  hot-loop INTEGRATION (inc 6 — Felsenstein is already column-batched + carried-CLV-amortised so the
+  combine's GPU-batching upside is small; wiring the batched kernels into the w_z weight loop is a
+  DB-critical refactor needing re-validation of every gate — the batched Forward is the delivered
+  prerequisite); Approach-A in-place unification into `reattachMTM` (Phase III, optional); learned `f_θ`
+  external proposal (seam wired, training = the NN-kernel program); pruned-subtree `x` batching.
 
 ### F3.5 tip-dating — serial (heterochronous) coalescent SHIPPED (2026-07-01, spec-first)
 - LaTeX `\secref{coalescent}` (approved amendment): the interval backbone is the merged

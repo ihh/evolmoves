@@ -1,12 +1,23 @@
 # Batched multi-try reattachment (BMTR) — design, implementation, testing & integration plan
 
-**Status:** Phase I SHIPPED + DB-validated, 2026-07-07 (branch `batched-multitry-reattachment`).
-Increments **1, 2, 3, 4, 7, 8, 9, 10 done**; the LaTeX amendment is applied (Appendix N,
-`\secref{batchreattach}`). Phase II WGSL batched-single-dispatch kernels (**increments 5, 6**)
-are the remaining named deferral — the "long pole"; BMTR's per-candidate Forward already runs
-GPU-accelerated + linear-space via the existing `smide-linspace` dispatcher, so the batched
-kernel only amortises dispatch overhead across N (the GPU probe sizes it). Phase III (approach-A
-in-place unification) remains optional.
+**Status:** Phase I SHIPPED + DB-validated + Phase-II Forward kernel GPU-validated, 2026-07-07
+(branch `batched-multitry-reattachment`). Increments **1, 2, 3, 4, 5, 7, 8, 9, 10 done**; the
+LaTeX amendment is applied (Appendix N, `\secref{batchreattach}`).
+- **Inc 5 (WGSL batched linear-space Forward) DONE + GPU-validated** on 2× RTX 2080 Ti:
+  N candidates' full scalar Forward in ONE dispatch match `forwardLikelihoodLinearSpace` to
+  maxAbs 2.5e-5 < 1e-3 (`webgpu/kernels/wgsl/smide_forward_scalar_batched.wgsl`,
+  `ts/webgpu/dispatchers/smide-batched.ts`, `run-smide-batched-parity.ts`). The probe (inc 4)
+  sizes N by the linear footprint (measured `suggestedBatchN=6979` vs quad `101` on the live
+  device — ~69× more candidates/dispatch).
+- **Inc 6 (candidate-batched Felsenstein combine) + the deep BMTR hot-loop integration —
+  named DEFERRAL.** Reasoning: (a) Felsenstein is ALREADY column-batched + carried-CLV-amortised
+  (the candidate-independent up-down sweep — the dominant cost — is computed once; only the O(A²)
+  combine is per-candidate), so a candidate-batched combine kernel has materially smaller upside
+  than the Forward; (b) wiring the batched kernels into `batchReattachMTM`'s weight loop is a
+  DB-critical refactor of the w_z weight path (currently each candidate samples its alignment via
+  `pruneGraftAlignForward`; a batched-selection restructure would need re-validation of every BMTR
+  + reattachMTM DB gate). The batched Forward kernel is the reusable prerequisite building block,
+  now delivered + validated. Phase III (approach-A in-place unification) remains optional.
 
 **Delivered (file map):** `ts/mcmc-runner.ts` `batchReattachMTM` (Mode-1 + Mode-2 dated) +
 `BmtrOpts`; the 5-place move wiring (`--weight-batch-reattach` / `--bmtr-*`); `ts/webgpu/
