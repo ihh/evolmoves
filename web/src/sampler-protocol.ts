@@ -10,6 +10,7 @@
  */
 import type { RunManifest } from '../../ts/evolbrew/manifest-builder';
 import type { GpuPolicy } from '../../ts/gpu-policy';
+import type { BlockClaim } from '../../ts/ledger/block';
 
 // ---- main -> worker ----
 export type ToWorker =
@@ -104,4 +105,5 @@ export interface RunSummary {
     blockHash: string[];             // per-epoch blockId, a hash chain (see ts/ledger/epoch.ts)
     chainId: string;                 // the chain's seed / identity
     tier: string;                    // execution tier (wasm-f64 = bit-exact; gpu-f32 = statistical)
+    latestBlock?: BlockClaim;        // the newest epoch's unsigned claim — the main thread signs + posts it to the ledger
 }

@@ -4,7 +4,7 @@
 import { generateIdentity, identityFromSecret, signBytes, verifyBytes, toHex } from '../ledger/identity';
 import {
     type BlockClaim, blockDigest, blockId, signBlock, verifyBlock, linksTo,
-    signKeyClaim, verifyKeyClaim,
+    signKeyClaim, verifyKeyClaim, homeSignKeyClaim, counterSignKeyClaim,
 } from '../ledger/block';
 
 function claim(over: Partial<BlockClaim> = {}): BlockClaim {
@@ -76,11 +76,21 @@ describe('ledger block', () => {
         expect(linksTo(parent, claim({ height: 4, prevStateHash: 'ff'.repeat(32), chainId: 'other' }))).toBe(false);
     });
 
-    it('key-claim cross-sign merges an ephemeral key under a home key; rejects tamper', () => {
+    it('mutual key-claim merges a device key under a home key; rejects tamper + one-sided claims', () => {
         const home = generateIdentity(), ephemeral = generateIdentity();
-        const kc = signKeyClaim(home, ephemeral.publicKey);
+        const kc = signKeyClaim(home, ephemeral);            // BOTH keys sign
         expect(verifyKeyClaim(kc)).toBe(true);
         expect(verifyKeyClaim({ ...kc, ephemeral: toHex(generateIdentity().publicKey) })).toBe(false);
         expect(verifyKeyClaim({ ...kc, home: toHex(generateIdentity().publicKey) })).toBe(false);
+        // a one-sided claim (no valid counter-signature) is rejected — you can't claim a key you don't hold
+        expect(verifyKeyClaim({ ...kc, ephemeralSignature: '00'.repeat(64) })).toBe(false);
+    });
+
+    it('two-device key-claim: home signs, device counter-signs, same result', () => {
+        const home = generateIdentity(), device = generateIdentity();
+        const partial = homeSignKeyClaim(home, device.publicKey);
+        expect(verifyKeyClaim(counterSignKeyClaim(device, partial))).toBe(true);
+        // a stranger cannot counter-sign into the claim
+        expect(verifyKeyClaim(counterSignKeyClaim(generateIdentity(), partial))).toBe(false);
     });
 });
