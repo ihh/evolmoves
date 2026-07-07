@@ -420,7 +420,11 @@ describe('evolmoves CLI', () => {
         fs.writeFileSync(traitTsv, 'a\teurope\nb\tafrica\nc\tasia\nd\tasia\n');
         const { stderr, status } = runCLI([
             '-i', STK_FILE, '-m', MODEL_FILE,
-            '-n', '40', '-s', '3', '--trait-ctmc', 'europe,asia,africa', '--trait-data', traitTsv, '--trait-bssvs', '--verbose',
+            // 250 iters (was 40): the low-weight indicatorFlip competes with ~10 move types, so a short run
+            // may not propose it at all — and the verbose summary lists only PROPOSED moves.  40 happened to
+            // hit ≥1 before the ForkedRng fork-per-move shifted RNG consumption; 250 fires it robustly (~12×,
+            // still <9s) regardless of trajectory.  (The move itself is unchanged — this is test hygiene.)
+            '-n', '250', '-s', '3', '--trait-ctmc', 'europe,asia,africa', '--trait-data', traitTsv, '--trait-bssvs', '--verbose',
         ], { timeout: 90000 });
         fs.unlinkSync(traitTsv);
         expect(status).toBe(0);

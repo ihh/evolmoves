@@ -45,7 +45,7 @@ import {
 } from '../mcmc';
 import { TKF92Params, TKF92IndelParams, TKF92JointPairHMM } from '../tkf';
 import { DenseRateMatrix } from '../submat';
-import { seededRNG, mersenneTwisterRNG } from '../rng';
+import { seededRNG, mersenneTwisterRNG, forkRng } from '../rng';
 import { TreeScaling, BranchSliding } from '../mcmc';
 import { makeBranchKey, parseBranch, GetTreeNodes, BranchKey } from '../tree';
 import { SmideForwardMatrix, SmideStatePath, SmideStateIndex } from '../smide';
@@ -284,7 +284,7 @@ describe('AlignNodes <-> logAlignNodesProb tight consistency', () => {
             const rng = seededRNG(seed);
             const [hist_r, hist_a, l_ra, a_ra] = DeleteBranch(r, a, history);
             const [phi_mx, h_prime, logProb] = await AlignNodes(
-                rng, r, a, hist_r, hist_a, l_ra, a_ra, Infinity, null, params
+                forkRng(rng), r, a, hist_r, hist_a, l_ra, a_ra, Infinity, null, params
             );
             const computed = await logAlignNodesProb(r, a, h_prime, phi_mx, a_ra, Infinity, null, params);
             // 8-decimal match: well past floating-point noise — if this
@@ -348,7 +348,7 @@ describe('SplitAndAlign <-> logSplitAndAlignProb', () => {
             const m = Math.max(...Array.from(GetTreeNodes(history_fb.tree)),
                                ...Array.from(GetTreeNodes(history_xyz.tree))) + 1;
             const [phi_lm, phi_mn, phi_mx, h_result, logProb] = await SplitAndAlign(
-                rng, f, m, b, x,
+                forkRng(rng), f, m, b, x,
                 history_fb, history_xyz, phi_fb,
                 0.5, l_fx, sharedGuideMSA,
                 Infinity, null, params
@@ -418,7 +418,7 @@ describe('AlignSubtree logHastingsRatio convention', () => {
         const orderedLeaves = [y, z];
         const rng = seededRNG(7777);
         const [h_prime, logHR] = await AlignSubtree(
-            rng, nodesToRealign, g, orderedLeaves, history, Infinity, params
+            forkRng(rng), nodesToRealign, g, orderedLeaves, history, Infinity, params
         );
         const logTarget = await makeTKFLogLikelihood(params);
         const targetRatio = await logTarget(h_prime) - await logTarget(history);
@@ -448,7 +448,7 @@ describe('AlignSubtree logHastingsRatio convention', () => {
         const b = history.nodeName.nameToNode.get('b')!;
         const rng = seededRNG(8888);
         const [h_prime, logHR] = await PruneGraftAlign(
-            rng, m, x, z, f, b, history, 0.9, 0.3, Infinity, params
+            forkRng(rng), m, x, z, f, b, history, 0.9, 0.3, Infinity, params
         );
         const logTarget = await makeTKFLogLikelihood(params);
         const targetRatio = await logTarget(h_prime) - await logTarget(history);

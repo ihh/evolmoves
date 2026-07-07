@@ -21,6 +21,7 @@
 import { getWasmModuleSync } from './wasm-loader';
 import { timedAsync, bumpPerf } from '../perf-counters';
 import { Integer, Real, RandomNumberGenerator } from '../mathutil';
+import { ForkedRng } from '../rng';
 import {
     SmideForwardMatrix,
     SmideStateIndex,
@@ -213,7 +214,7 @@ export interface SmideForwardLike {
      *  proposal kernels MUST prefer this over the sync {@link traceback} when it
      *  is present (mixing an f32 sample with an f64 score breaks detailed
      *  balance — Q_used != Q_actual). */
-    sampleAsync?(rng: RandomNumberGenerator): Promise<{ path: StatePath; logProb: Real }>;
+    sampleAsync?(rng: ForkedRng): Promise<{ path: StatePath; logProb: Real }>;
     /** #22: async reverse-move density — the log probability that
      *  {@link sampleAsync} produces `path`, via the reverse-cut-replay over the
      *  same f32 GPU strips.  Present iff `sampleAsync` is.  `scoreAsync(sampled)
@@ -392,7 +393,7 @@ class GpuLinSpaceBackedForward implements SmideForwardLike {
         private budget: number,
     ) {}
 
-    async sampleAsync(rng: RandomNumberGenerator): Promise<{ path: StatePath; logProb: Real }> {
+    async sampleAsync(rng: ForkedRng): Promise<{ path: StatePath; logProb: Real }> {
         const { smideForwardTracebackLinearSpaceWebGPU } = await import('../webgpu/dispatchers/smide-linspace');
         return smideForwardTracebackLinearSpaceWebGPU(this.host, this.hmm, this.x, this.y, this.env, rng, this.budget);
     }

@@ -28,7 +28,7 @@ import { Alphabet, createDummyAlphabetMapping } from '../sequence';
 import { History, BuildMSA, parseTreeAndMSA } from '../history';
 import { parseBranch } from '../tree';
 import { reattachMTM } from '../mcmc-runner';
-import { mersenneTwisterRNG } from '../rng';
+import { mersenneTwisterRNG, forkRng } from '../rng';
 import { multiLeafMatchKey } from '../../experiments/oracle/boss-dp';
 
 function dnaParams(lambda: number, mu: number, r: number, alphabet: Alphabet): TKF92Params {
@@ -129,7 +129,7 @@ async function runDB(withAlignment: boolean): Promise<void> {
         timeInState.set(currentKey, (timeInState.get(currentKey) ?? 0) + 1);
         attempted++;
         // NNI / NNIA = reattachMTM under the symmetric 'nn' attach policy (K=1).
-        const outcome = await reattachMTM(rng, h, params, Infinity, flatPrior, Infinity,
+        const outcome = await reattachMTM(forkRng(rng), h, params, Infinity, flatPrior, Infinity,
             { realign: withAlignment, K: 1, pendant: 'inherited', attach: 'nn' });
         if (outcome.accepted) {
             const proposedKey = stateKey(outcome.h_prime, leafMap, leafSet, topoOnly);
