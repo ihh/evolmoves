@@ -1,7 +1,8 @@
 # Batched multi-try reattachment (BMTR) — design, implementation, testing & integration plan
 
 **Status:** plan, 2026-07-07. Branch `claude/kernel-moves-gpu-forward-tmm5lo`.
-**Goal:** a new MCMC kernel move that evaluates **many** joint reattachment configurations
+**Goal:** a **generalization of the existing `reattachMTM` move** (not a new algorithm) that evaluates
+**many** joint reattachment configurations
 `(reattachment branch, midpoint split, pendant length, clock rates)` per proposal, selecting among
 them by their **exact realign-marginal target weight**, with the candidate set drawn/weighted by an
 **externally-supplied proposal** (default = the carried-homology substitution-only surrogate). Its
@@ -34,6 +35,51 @@ against the true target owns correctness (the arbitrary-weights firewall of `\se
 
 `N` is fixed before sampling — chosen by a new GPU-capability probe so the batch fills the device — and
 the batch is split into sub-dispatches if it would exceed GPU memory.
+
+**This is a generalization of an existing move, delivered without modifying it in place.** BMTR reuses
+`reattachMTM`'s primitives (`reattachWeight`, `pruneGraftAlignForward`, the timing wrappers, the
+carried-CLV surrogate) **verbatim**; it is shipped as a **sibling entry point** first (small blast
+radius), with an optional later in-place unification into `reattachMTM`. See §0bis.
+
+---
+
+## 0bis. Modify-vs-new decision and delivery sequencing
+
+**Mathematically BMTR *is* `reattachMTM`, generalized along the branch axis.** The existing engine varies
+the length tuple on **one** policy-selected branch (`M=1`, `K` length trials). BMTR additionally varies
+the **branch** (`M>1`). The fully-unified engine is the `M×K` product; today's `reattachMTM` is exactly
+its `M=1` corner — which is the **bit-identical reduction anchor**. Same per-candidate weight, same
+forward constructor, same accept algebra (`logZF − logZR`), same surrogate.
+
+**But "modify the engine in place" and "reuse the engine's parts" are two very different blast radii,**
+because `reattachMTM` (`ts/mcmc-runner.ts:2169`) is the *single* engine that `PG`, `PGA`, `slide`, `NNI`,
+and both Mode-2 slides dispatch through. It is pinned by **five DB gates** —
+`_stat_db_reattach_mtm` (4 gates), `_stat_db_nni`, `_stat_db_slidenode`, `_stat_db_timevalid_slide`,
+`_stat_db_timevalid_slide_mtm` (the two dated gates ~30 min each) — and **two bit-exact goldens**
+(`attachment-proposal-golden.json`, `branch-length-migration-golden.json`).
+
+| Approach | What changes | Blast radius |
+|---|---|---|
+| **A. In-place** — teach `reattachMTM`'s loop to range over branches (the `M×K` engine, the reattach-rewire "one engine" ideal) | the engine body: forward trial loop, reverse reference-set construction, fold `logAttach` into the weight | **Large** — must keep all 5 DB gates + 2 goldens bit-identical (achievable, the reattach-rewire pattern, but the expensive careful kind of change) |
+| **B. Sibling `batchReattachMTM`** — reuse `reattachWeight`/`pruneGraftAlignForward`/wrappers/`carried-clv` verbatim | one new function + its own gates; existing engine byte-untouched, new dispatch behind a default-0 weight | **Small** — shared primitives read-only; matches how every prior move was added |
+
+**Decision: B first, then optionally A as a later bit-identical-gated unification pass.** Approach B gets
+a correct, DB-validated, both-modes move at small blast radius without re-risking the five existing gates;
+folding it into `reattachMTM` afterwards (the "unify every reattachment move onto one engine" directive of
+`reattach-rewire-handoff.md`) is a self-contained refactor gated on keeping every existing golden/DB test
+bit-identical. The reused primitives are **not** modified under either approach — only the trial-loop /
+reference-set orchestration differs.
+
+**Effort / risk (focused engineering).**
+- **CPU-complete, correct, both modes: ~2–3 weeks** (increments 1–3, 7–10 below) — the move is fully
+  functional and DB-validated on WASM/TS with **no GPU**.
+- **+ GPU batched kernels: ~4–6 weeks total** (increments 4–6) — the WGSL batched Forward is the long
+  pole and the only irreducibly-new surface (the deferred batch/vmap item exists in no tier yet). GPU is
+  **pure speedup**; it lands after the CPU tiers are green and never gates correctness (the `wasm-f64`/
+  `gpu-f32` ledger firewall keeps f32 out of any bit-exact claim).
+- **Highest risk:** the multi-branch reverse reference-set + surrogate-normaliser DB bookkeeping (where
+  the reattach-rewire bugs lived). Contained by the `M=1`→`reattachMTM` bit-reduction, the
+  uniform-surrogate reduction, the flux-DB gate, and the exact-posterior topology calibration.
 
 ---
 
@@ -133,9 +179,10 @@ separate `\proposal_att(rev)/\proposal_att(fwd)` factor).
 
 ### 2.4 Reductions (the correctness anchors)
 
-- **`N = 1`, `g` a point mass on the policy-chosen branch, `K` coordinate tries** ⇒ **bit-identical** to
-  today's single-target `reattachMTM` (`log g − log Z_g = 0`; the separate `\proposal_att` Hastings
-  reappears). This is the primary regression gate.
+- **The `M=1` corner** (single policy-selected branch, `K` length trials — no branch variation) ⇒
+  **bit-identical** to today's single-target `reattachMTM` (`log g − log Z_g = 0`; the separate
+  `\proposal_att` Hastings reappears). This is the primary regression gate and the anchor for a later
+  in-place unification (§0bis approach A).
 - **`g` uniform, exhaustive** ⇒ a pure product-space MTM with no surrogate — DB-exact by LLW with a
   deterministic trial set; cross-checks the firewall term is inert.
 - **Mode 2, `N=1`** ⇒ today's `timeValidSlide` (dated wrapper); **`N` reach-`d`** ⇒ today's
@@ -245,8 +292,17 @@ existing async shims follow.
 
 ## 5. Implementation increments (each independently green)
 
-Ordered so every step keeps `npm test` (fast suite) + `npm run typecheck` green and the existing
-`_stat_db_reattach_mtm` gates bit-identical until BMTR is explicitly enabled.
+This realises **Approach B** (§0bis): a sibling `batchReattachMTM` reusing the existing engine's
+primitives, so every step keeps `npm test` (fast suite) + `npm run typecheck` green and — critically —
+the five existing gates (`_stat_db_reattach_mtm`, `_stat_db_nni`, `_stat_db_slidenode`,
+`_stat_db_timevalid_slide{,_mtm}`) + the two goldens (`attachment-proposal`, `branch-length-migration`)
+**bit-identical** throughout, because `reattachMTM` itself is not touched. BMTR is inert until its
+`--weight-batch-reattach` (default 0) is set.
+
+**Phase I (CPU-complete, ~2–3 wk):** increments 1–3, 7–10 — a correct, DB-validated, both-modes move on
+WASM/TS with no GPU. **Phase II (GPU, ~2–4 wk):** increments 4–6, pure speedup behind the ledger firewall.
+**Phase III (optional):** increment 11 — fold BMTR into `reattachMTM` (Approach A) as a later
+bit-identical-gated unification, only if the "one engine" ideal is worth the larger blast radius.
 
 1. **TS reference `batchReattachMTM` (Mode 1), N-candidate loop, no GPU.**
    New `ts/mcmc-runner.ts` `batchReattachMTM(rng, history, params, …, opts: BmtrOpts, currentExtra, terms)`.
@@ -288,6 +344,11 @@ Ordered so every step keeps `npm test` (fast suite) + `npm run typecheck` green 
 10. **Docs sync (the CLAUDE.md ⚑ checklist).** LaTeX↔TS cross-ref row, README capability line, roadmap
     audit flip, plugin-guide note (BMTR as the batched-proposal consumer of the attachment seam),
     CLAUDE.md "Current state" landmark + test count bump.
+11. **(Phase III, optional) In-place unification (Approach A).** Fold `batchReattachMTM` into
+    `reattachMTM` so a single `M×K` engine covers every reattachment move, retiring the sibling. Gated on
+    re-confirming all five existing DB gates + both goldens **bit-identical** (the `M=1` corner is the
+    proof), plus the BMTR gates. Only worth it for the "one engine" ideal of `reattach-rewire-handoff.md`;
+    the larger blast radius is why it is sequenced last, not first.
 
 ---
 
