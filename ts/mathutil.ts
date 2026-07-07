@@ -27,6 +27,13 @@ export type Real = number;
  */
 export type Integer = number;
 
+// Deterministic scalar transcendentals (WASM-everywhere M2, doc/plans/wasm-everywhere.md).  `detmath` is the
+// internal impl layer (Rust-libm-via-WASM); chain code never calls it directly — it calls the `Util.*` seam
+// below, which routes here.  This gives ONE indirection point for the accepted trajectory to be bit-identical
+// across JS engines (V8/JSC/…).  Basic arithmetic (+ − × ÷ √) is already IEEE-754 bit-identical, so it stays raw.
+// (mathutil→detmath→wasm-loader is acyclic: wasm-loader imports nothing from mathutil.)
+import * as detmath from './detmath';
+
 /**
  * Computes the log-sum-exp of an array of numbers.
  * 
@@ -56,7 +63,7 @@ export function logSumExp(arr: Real[]): Real {
 export function log1mexp(x: Real): Real {
   if (x < 0) return NaN;
   if (x === 0) return -Infinity;
-  return x < Math.LN2 ? Math.log(-Math.expm1(-x)) : Math.log1p(-Math.exp(-x));
+  return x < Math.LN2 ? Util.log(-Util.expm1(-x)) : Util.log1p(-Util.exp(-x));
 }
 
 /**
@@ -69,7 +76,7 @@ export function logAddExp(a: Real, b: Real): Real {
   if (b === -Infinity) return a;
   const max = a > b ? a : b;
   const min = a > b ? b : a;
-  return max + Math.log1p(Math.exp(min - max));
+  return max + Util.log1p(Util.exp(min - max));
 }
 
 /**
@@ -219,7 +226,7 @@ export function sampleUniformSimplex(
   const e = new Array<Real>(k);
   let sum = 0;
   for (let i = 0; i < k; i++) {
-    e[i] = -Math.log(1 - rng());
+    e[i] = -Util.log(1 - rng());
     sum += e[i];
   }
   const scale = T / sum;
@@ -235,9 +242,13 @@ export function sampleUniformSimplex(
  * we ensure reproducible results across different environments.
  */
 export namespace RUtil {
+  /* eslint-disable no-restricted-properties -- RUtil is a SELF-CONTAINED reproducible software libm
+     (its own polynomial reduction, deterministic by construction); it is deliberately NOT routed through
+     the detmath/WASM substrate and is not on the MCMC accept path.  The `Math.pow(2, e)` calls use INTEGER
+     exponents (exact / correctly-rounded), and `Math.log2` here is part of its own radix decomposition. */
   /**
    * Approximates the natural logarithm function.
-   * 
+   *
    * @param x Input value (must be positive)
    * @returns Natural logarithm of x
    */
@@ -295,6 +306,7 @@ export namespace RUtil {
     // Reconstruct: exp(x) = exp(r) * 2^n
     return exp_r * Math.pow(2, n);
   }
+  /* eslint-enable no-restricted-properties */
 }
 
 /**
@@ -305,6 +317,13 @@ export namespace RUtil {
  * the {@link RUtil} namespace instead.
  */
 export namespace Util {
-  export function exp(x: Real): Real { return Math.exp(x); }
-  export function log(x: Real): Real { return Math.log(x); }
+  // WASM-everywhere M2: `Util.*` is THE deterministic-transcendental seam.  Chain-affecting code calls these
+  // (never `Math.{exp,log,log1p,expm1,pow}` and never `detmath.*` directly — a lint rule enforces it); they
+  // dispatch to the deterministic Rust-libm-via-WASM substrate so the accepted chain is bit-identical across
+  // JS engines.  `detmath` itself falls back to `Math.*` (its non-signed oracle) only when wasm is unavailable.
+  export function exp(x: Real): Real { return detmath.exp(x); }
+  export function log(x: Real): Real { return detmath.log(x); }
+  export function log1p(x: Real): Real { return detmath.log1p(x); }
+  export function expm1(x: Real): Real { return detmath.expm1(x); }
+  export function pow(x: Real, y: Real): Real { return detmath.pow(x, y); }
 };

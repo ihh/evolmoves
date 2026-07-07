@@ -1,4 +1,4 @@
-import { Integer, Real, RandomNumberGenerator } from './mathutil';
+import { Integer, Real, RandomNumberGenerator, Util } from './mathutil';
 import { SeqPos, SeqLen } from './sequence';
 import { PairHMM, StateIndex, StateTypeFunction, StatePath, PairHMMStateType } from './hmm';
 import { PairwiseAlignment } from './pairalign';
@@ -395,5 +395,5 @@ export function uniformAdmissibleLogEnvCoordsProposalProb(
         return N < 2 ? 0 : -Infinity;
     }
     if (N < 2) return -Infinity;
-    return -Math.log(N * (N - 1) / 2);
+    return -Util.log(N * (N - 1) / 2);
 }

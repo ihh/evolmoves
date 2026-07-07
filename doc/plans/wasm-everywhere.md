@@ -1,7 +1,8 @@
 # WASM Everywhere — bit-identical state transition for the verifiable ledger
 
-**Status (2026-07-06):** M0 (determinism gate) ✓ · M1 (deterministic `exp(Qt)`) ✓ · M2 (rest of the
-minimal critical path) next. **Decision (Ian):** make the whole accepted-state trajectory a deterministic
+**Status (2026-07-06):** M0 (determinism gate) ✓ · M1 (deterministic `exp(Qt)`) ✓ · **M2 (rest of the
+minimal critical path) ✓ — the cross-engine gate flipped 275 → ∞ (NONE) on the minimal config: the
+North-Star number moved for the first time.** Next: widen (M3+). **Decision (Ian):** make the whole accepted-state trajectory a deterministic
 function of the compiled kernel + the (already cross-engine-deterministic) MT19937 stream, so
 `hashChainState(state)` after N iterations is byte-identical across V8 / JSC / any wasm runtime. The
 ledger's `H(state)` becomes bit-provable (anyone re-runs the pinned engine and checks), not merely
@@ -131,6 +132,20 @@ probs. WASM-parity-tested bit-equivalent against the TS oracle; re-baseline any 
 
 When M2a+b+c land, the **minimal-config cross-engine gate flips 275 → ∞** — the first milestone where the
 North-Star number moves. Flip that gate leg to CI-blocking on the minimal config.
+
+**M2 DONE (2026-07-06).** Delivered as an all-det-math substrate (not the M2b Rust port — the indel likelihood
+stays JS, routed through `Util.*`): the `Util.{exp,log,log1p,expm1,pow}` seam in `ts/mathutil.ts` now dispatches
+to `detmath` (Rust-libm-via-WASM), and every chain-affecting transcendental in `mathutil.ts`, `tkf.ts`,
+`hmm.ts`, `felsenstein.ts` (via `Util.log`), `mcmc.ts`, `mcmc-runner.ts`, `envelope.ts` calls the seam instead
+of raw `Math.*`. Result: **cross-engine gate 275 → NONE (∞)** on the minimal config (V8 vs JSC bit-identical
+for the full 500-iter pinned trajectory); control gate still −1; TS-vs-WASM drift catcher (`mcmc.test`) green;
+DB intact (`_stat_alignsubtree_mh_vs_exact` TV 0.0544 < 0.10, maxDev 0.0303 < 0.035 — the ~1e-14 libm shift is
+purely numerical). The two bit-pinned goldens (branch-length-migration, attachment-proposal) were re-baselined.
+A source-scanning guard (`ts/__tests__/detmath-seam-guard.test.ts`, the repo's eslint-less "lint rule") makes a
+future raw `Math.{exp,log,log1p,expm1,pow}` in those modules a build failure; the self-contained `RUtil`
+software-libm namespace is the one documented exception. Note `Math.cos` in the Box-Muller `standardNormal`
+(mcmc-runner) is NOT on the minimal path (only UCLN-style rho moves use it) and has no det-substrate counterpart
+yet — it gets one when those configs are widened into the gate (M3+).
 
 ## Then — widen (Milestones 3+)
 

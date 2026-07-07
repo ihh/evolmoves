@@ -1,4 +1,4 @@
-import { Integer, Real, RandomNumberGenerator, fisherYatesShuffle, logSumExp, safeLogSub } from "./mathutil";
+import { Integer, Real, RandomNumberGenerator, fisherYatesShuffle, logSumExp, safeLogSub, Util } from "./mathutil";
 import { PairwiseAlignment } from "./pairalign";
 import { Node, Tree, BranchKey, parseBranch, Parent, Children, SubtreeBranches, BranchLength, BranchLengthMap, GetTreeNodes, makeBranchKey, serializeBranchKey, degree  } from "./tree";
 import { AlignTraceback, logPathTransProb, logPairAlignGapProb, StripPath, StatePathToPairAlign, DescendantLength } from "./hmm";
@@ -1420,7 +1420,7 @@ export function tkf92SummedOutParts(
     const [m, n] = parseBranch(branch);
     sub += cache.forward(history.seqs.get(m)!, history.seqs.get(n)!, history.branchLength.get(branch)!);
   }
-  const logPi = params.sub.getEqmProbs().map((p) => (p > 0 ? Math.log(p) : -Infinity));
+  const logPi = params.sub.getEqmProbs().map((p) => (p > 0 ? Util.log(p) : -Infinity));
   for (const node of GetTreeNodes(history.tree)) {
     const deg = degree(node, history.tree);
     if (deg <= 1) continue;
@@ -2756,7 +2756,7 @@ export function TreeScaling(
     logScaleBound: number
 ): { h_prime: History; proposedBranchLengths: BranchLengthMap; logHastingsRatio: Real } {
     const logAlpha = (rng() * 2 - 1) * logScaleBound;
-    const alpha = Math.exp(logAlpha);
+    const alpha = Util.exp(logAlpha);
 
     const newBranchLengths = new Map(history.branchLength);
     for (const [bk, len] of newBranchLengths) {
