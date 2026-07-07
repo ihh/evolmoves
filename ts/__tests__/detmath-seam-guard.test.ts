@@ -29,12 +29,12 @@ import * as path from 'path';
 
 const TS_ROOT = path.join(__dirname, '..');
 
-/** Transcendentals WITH a `Util.*` deterministic counterpart — the fix is "use Util.X". */
-const SEAMED = ['exp', 'log', 'log1p', 'expm1', 'pow'] as const;
-/** Transcendentals with NO det-substrate counterpart yet (M3 widening) — still nondeterministic if used on a
- *  chain path; today they live only in not-yet-migrated modules (e.g. Box-Muller `cos` in geometric-gap-target). */
-const UNSEAMED = ['log2', 'log10', 'sin', 'cos', 'tan', 'asin', 'acos', 'atan', 'atan2',
-    'sinh', 'cosh', 'tanh', 'asinh', 'acosh', 'atanh', 'cbrt', 'hypot'] as const;
+/** Transcendentals WITH a `Util.*` deterministic counterpart — the fix is always "use Util.X".  The det-math
+ *  substrate now covers the FULL non-deterministic set (Rust libm via WASM), so nothing is un-seamed. */
+const SEAMED = ['exp', 'log', 'log1p', 'expm1', 'pow', 'log2', 'log10', 'sin', 'cos', 'tan', 'asin', 'acos',
+    'atan', 'atan2', 'sinh', 'cosh', 'tanh', 'asinh', 'acosh', 'atanh', 'cbrt', 'hypot'] as const;
+/** Empty — every transcendental now has a Util.* seam. */
+const UNSEAMED: readonly string[] = [];
 const ALL_TRANSCENDENTAL = [...SEAMED, ...UNSEAMED];
 const TRANSCENDENTAL_RE = new RegExp(`\\bMath\\.(${ALL_TRANSCENDENTAL.join('|')})\\s*\\(`);
 
@@ -48,12 +48,8 @@ const GUARDED_MODULES = ['mathutil.ts', 'tkf.ts', 'hmm.ts', 'felsenstein.ts', 'm
  * gains the missing seam (M3) OR the config is brought onto the accept path, remove the entry + migrate.
  */
 const GUARDED_EXCEPTIONS: { module: string; snippet: string; reason: string }[] = [
-    {
-        module: 'mcmc-runner.ts',
-        snippet: 'Math.cos(2 * Math.PI',
-        reason: 'Box-Muller standardNormal — used only by UCLN relaxed-clock rho moves, OFF the minimal accept '
-            + 'path; no det-cos in the substrate yet (M3 widening). The paired Util.log is already deterministic.',
-    },
+    // (Empty — the det-math substrate now covers the full transcendental set, so every guarded-module
+    //  transcendental routes through Util.*.  The former Box-Muller Math.cos in mcmc-runner is now Util.cos.)
 ];
 
 function isAllowedException(module: string, hitText: string): boolean {
@@ -189,6 +185,6 @@ describe('native-transcendental lint — chain-affecting Math.* routes through t
         expect(scanForTranscendentals(
             '/* eslint-disable no-restricted-properties */\nMath.pow(2, n)\n/* eslint-enable no-restricted-properties */').length).toBe(0);
         expect(seamHint('log')).toMatch(/Util\.log/);
-        expect(seamHint('cos')).toMatch(/no det seam/);
+        expect(seamHint('cos')).toMatch(/Util\.cos/);   // cos is now seamed (full substrate)
     });
 });

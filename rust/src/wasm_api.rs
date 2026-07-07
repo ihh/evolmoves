@@ -64,6 +64,42 @@ pub fn det_ln_1p(x: f64) -> f64 { x.ln_1p() }
 pub fn det_exp_m1(x: f64) -> f64 { x.exp_m1() }
 #[wasm_bindgen]
 pub fn det_powf(x: f64, y: f64) -> f64 { x.powf(y) }
+// The remaining non-deterministic transcendentals — so the Util.* seam covers the FULL set (Box-Muller cos,
+// log2/log10, inverse/hyperbolic trig, hypot, cbrt) and every chain module can route through it.
+#[wasm_bindgen]
+pub fn det_log2(x: f64) -> f64 { x.log2() }
+#[wasm_bindgen]
+pub fn det_log10(x: f64) -> f64 { x.log10() }
+#[wasm_bindgen]
+pub fn det_sin(x: f64) -> f64 { x.sin() }
+#[wasm_bindgen]
+pub fn det_cos(x: f64) -> f64 { x.cos() }
+#[wasm_bindgen]
+pub fn det_tan(x: f64) -> f64 { x.tan() }
+#[wasm_bindgen]
+pub fn det_asin(x: f64) -> f64 { x.asin() }
+#[wasm_bindgen]
+pub fn det_acos(x: f64) -> f64 { x.acos() }
+#[wasm_bindgen]
+pub fn det_atan(x: f64) -> f64 { x.atan() }
+#[wasm_bindgen]
+pub fn det_atan2(y: f64, x: f64) -> f64 { y.atan2(x) }
+#[wasm_bindgen]
+pub fn det_sinh(x: f64) -> f64 { x.sinh() }
+#[wasm_bindgen]
+pub fn det_cosh(x: f64) -> f64 { x.cosh() }
+#[wasm_bindgen]
+pub fn det_tanh(x: f64) -> f64 { x.tanh() }
+#[wasm_bindgen]
+pub fn det_asinh(x: f64) -> f64 { x.asinh() }
+#[wasm_bindgen]
+pub fn det_acosh(x: f64) -> f64 { x.acosh() }
+#[wasm_bindgen]
+pub fn det_atanh(x: f64) -> f64 { x.atanh() }
+#[wasm_bindgen]
+pub fn det_cbrt(x: f64) -> f64 { x.cbrt() }
+#[wasm_bindgen]
+pub fn det_hypot(x: f64, y: f64) -> f64 { x.hypot(y) }
 
 /// SMIDE log-Forward likelihood over a full (unbanded) envelope.
 ///

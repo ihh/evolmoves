@@ -1966,7 +1966,7 @@ async function tryAlignNode(
 /** Standard normal via Box–Muller (consumes two rng draws). */
 function standardNormal(rng: RandomNumberGenerator): Real {
     let u = rng(); while (u <= 0) u = rng();
-    return Math.sqrt(-2 * Util.log(u)) * Math.cos(2 * Math.PI * rng());
+    return Math.sqrt(-2 * Util.log(u)) * Util.cos(2 * Math.PI * rng());
 }
 
 
