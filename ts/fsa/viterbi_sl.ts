@@ -11,7 +11,7 @@
  *
  * All-TypeScript so the warm-start A/B can run every method on one DP backend.
  */
-import { Real } from '../mathutil';
+import { Real , Util } from '../mathutil';
 import { forwardBackward, buildPairHMMParams, PairHMMParams } from './pair_fb';
 import { newtonOnLogTau } from './newton';
 
@@ -27,10 +27,10 @@ export interface ViterbiResult { columns: PairCol[]; logJoint: Real; }
  *  ordered column list (preserving the D/I interleaving) and the path log-probability. */
 export function pairViterbi(X: number[], Y: number[], params: PairHMMParams): ViterbiResult {
   const Lx = X.length, Ly = Y.length;
-  const logEmitI = Y.map(y => Math.log(params.pi[y]));
-  const logEmitD = X.map(x => Math.log(params.pi[x]));
-  const logEmitM = X.map(x => Y.map(y => Math.log(params.pi[x] * params.P[x][y])));
-  const logChi = params.chi.map(row => row.map(v => v > 0 ? Math.log(v) : NEG));
+  const logEmitI = Y.map(y => Util.log(params.pi[y]));
+  const logEmitD = X.map(x => Util.log(params.pi[x]));
+  const logEmitM = X.map(x => Y.map(y => Util.log(params.pi[x] * params.P[x][y])));
+  const logChi = params.chi.map(row => row.map(v => v > 0 ? Util.log(v) : NEG));
 
   const V: Real[][][] = Array.from({ length: Lx + 1 }, () => Array.from({ length: Ly + 1 }, () => Array<Real>(5).fill(NEG)));
   const bp: number[][][] = Array.from({ length: Lx + 1 }, () => Array.from({ length: Ly + 1 }, () => Array<number>(5).fill(-1)));
@@ -101,7 +101,7 @@ export function viterbiSingleLinkageMSA(inp: ViterbiSLInput): MSAResult {
     const tau = estimateTML(X, Y, inp);
     const params = buildPairHMMParams({ lambda: inp.lambda, mu: inp.mu, r: inp.r, tau, Qsub: inp.Qsub, pi: inp.pi });
     const vit = viterbiFn(X, Y, params);
-    const nullLL = X.reduce((s, x) => s + Math.log(inp.pi[x]), 0) + Y.reduce((s, y) => s + Math.log(inp.pi[y]), 0);
+    const nullLL = X.reduce((s, x) => s + Util.log(inp.pi[x]), 0) + Y.reduce((s, y) => s + Util.log(inp.pi[y]), 0);
     links.push({ a, b, odds: vit.logJoint - nullLL, viterbi: vit });
   }
   links.sort((p, q) => q.odds - p.odds);

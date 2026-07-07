@@ -18,7 +18,7 @@
  * `~/tkf-mixdom/python/tkfmixdom/jax/tree/fsa_anneal.py` (lines ~212–264).
  */
 
-import { Real } from '../mathutil';
+import { Real , Util } from '../mathutil';
 import { logSumExp } from '../mathutil';
 import * as math from 'mathjs';
 import { chiAndDerivs } from './derivatives';
@@ -38,7 +38,7 @@ function lse2(a: Real, b: Real): Real {
   if (a === NEG_INF) return b;
   if (b === NEG_INF) return a;
   const m = Math.max(a, b);
-  return m + Math.log(Math.exp(a - m) + Math.exp(b - m));
+  return m + Util.log(Util.exp(a - m) + Util.exp(b - m));
 }
 
 /** logsumexp of an array. */
@@ -47,8 +47,8 @@ function lseArr(xs: Real[]): Real {
   for (const x of xs) if (x > m) m = x;
   if (m === NEG_INF) return NEG_INF;
   let s = 0;
-  for (const x of xs) s += Math.exp(x - m);
-  return m + Math.log(s);
+  for (const x of xs) s += Util.exp(x - m);
+  return m + Util.log(s);
 }
 
 export interface PairHMMParams {
@@ -129,10 +129,10 @@ export function forwardBackward(
   // logEmitM[i-1][j-1] = log( π_{X[i-1]} · P_{X[i-1], Y[j-1]} ), 1-indexed
   // logEmitI[j-1]      = log( π_{Y[j-1]} )
   // logEmitD[i-1]      = log( π_{X[i-1]} )
-  const logEmitI: Real[] = Y.map(y => Math.log(params.pi[y]));
-  const logEmitD: Real[] = X.map(x => Math.log(params.pi[x]));
-  const logEmitM: Real[][] = X.map(x => Y.map(y => Math.log(params.pi[x] * params.P[x][y])));
-  const logChi: Real[][] = params.chi.map(row => row.map(v => v > 0 ? Math.log(v) : NEG_INF));
+  const logEmitI: Real[] = Y.map(y => Util.log(params.pi[y]));
+  const logEmitD: Real[] = X.map(x => Util.log(params.pi[x]));
+  const logEmitM: Real[][] = X.map(x => Y.map(y => Util.log(params.pi[x] * params.P[x][y])));
+  const logChi: Real[][] = params.chi.map(row => row.map(v => v > 0 ? Util.log(v) : NEG_INF));
 
   // -------- Forward --------
   // F[i][j][s]; allocate (Lx+1)·(Ly+1)·5.  We store all five states even
@@ -224,22 +224,22 @@ export function forwardBackward(
         // s → M (consume X[i+1-1]=X[i], Y[j+1-1]=Y[j])
         if (i + 1 <= Lx && j + 1 <= Ly) {
           const c = fsij + logChi[s][M] + logEmitM[i][j] + B[i + 1][j + 1][M] - logZ;
-          if (c > -Infinity) N[s][M] += Math.exp(c);
+          if (c > -Infinity) N[s][M] += Util.exp(c);
         }
         // s → I (consume Y[j])
         if (j + 1 <= Ly) {
           const c = fsij + logChi[s][I] + logEmitI[j] + B[i][j + 1][I] - logZ;
-          if (c > -Infinity) N[s][I] += Math.exp(c);
+          if (c > -Infinity) N[s][I] += Util.exp(c);
         }
         // s → D (consume X[i])
         if (i + 1 <= Lx) {
           const c = fsij + logChi[s][D] + logEmitD[i] + B[i + 1][j][D] - logZ;
-          if (c > -Infinity) N[s][D] += Math.exp(c);
+          if (c > -Infinity) N[s][D] += Util.exp(c);
         }
         // s → E only at corner
         if (i === Lx && j === Ly) {
           const c = fsij + logChi[s][E] + B[i][j][E] - logZ;
-          if (c > -Infinity) N[s][E] += Math.exp(c);
+          if (c > -Infinity) N[s][E] += Util.exp(c);
         }
       }
     }
@@ -263,7 +263,7 @@ export function forwardBackward(
     for (let j = 1; j <= Ly; j++) {
       const lp = F[i][j][M] + B[i][j][M] - logZ;
       if (lp === NEG_INF) continue;
-      const p = Math.exp(lp);
+      const p = Util.exp(lp);
       if (p < 1e-15) continue;
       W[X[i - 1]][Y[j - 1]] += p;
       if (cand) cand.push([`${i},${j}`, p]);
@@ -373,8 +373,8 @@ function lseN(values: Real[]): Real {
   for (let k = 0; k < values.length; k++) if (values[k] > m) m = values[k];
   if (m === NEG_INF) return NEG_INF;
   let s = 0;
-  for (let k = 0; k < values.length; k++) s += Math.exp(values[k] - m);
-  return m + Math.log(s);
+  for (let k = 0; k < values.length; k++) s += Util.exp(values[k] - m);
+  return m + Util.log(s);
 }
 
 /**
@@ -573,15 +573,15 @@ export function fbBaseCase(
         if (fsij === NEG_INF) continue;
         if (i + 1 <= Lx && j + 1 <= Ly) {
           const c = fsij + logChi[s][M] + ctx.logEmitM[i][j] + B[ri + 1][j + 1][M] - logZ;
-          if (c > NEG_INF) N[s][M] += Math.exp(c);
+          if (c > NEG_INF) N[s][M] += Util.exp(c);
         }
         if (j + 1 <= Ly) {
           const c = fsij + logChi[s][I] + ctx.logEmitI[j] + B[ri][j + 1][I] - logZ;
-          if (c > NEG_INF) N[s][I] += Math.exp(c);
+          if (c > NEG_INF) N[s][I] += Util.exp(c);
         }
         if (i + 1 <= Lx) {
           const c = fsij + logChi[s][D] + ctx.logEmitD[i] + B[ri + 1][j][D] - logZ;
-          if (c > NEG_INF) N[s][D] += Math.exp(c);
+          if (c > NEG_INF) N[s][D] += Util.exp(c);
         }
       }
     }
@@ -596,11 +596,11 @@ export function fbBaseCase(
         if (fsij === NEG_INF) continue;
         if (j + 1 <= Ly) {
           const c = fsij + logChi[s][I] + ctx.logEmitI[j] + B[ri][j + 1][I] - logZ;
-          if (c > NEG_INF) N[s][I] += Math.exp(c);
+          if (c > NEG_INF) N[s][I] += Util.exp(c);
         }
         if (j === Ly) {
           const c = fsij + logChi[s][E] - logZ;
-          if (c > NEG_INF) N[s][E] += Math.exp(c);
+          if (c > NEG_INF) N[s][E] += Util.exp(c);
         }
       }
     }
@@ -611,7 +611,7 @@ export function fbBaseCase(
     for (let j = 1; j <= Ly; j++) {
       const lp = F[ri][j][M] + B[ri][j][M] - logZ;
       if (lp === NEG_INF) continue;
-      const p = Math.exp(lp);
+      const p = Util.exp(lp);
       if (p < 1e-15) continue;
       W[ctx.X[i - 1]][ctx.Y[j - 1]] += p;
       if (p >= threshold) matchPost.set(`${i},${j}`, p);
@@ -727,10 +727,10 @@ export interface ForwardBackwardLinearSpaceOpts {
  *  reuse the same context. */
 export function buildFBLinCtx(X: number[], Y: number[], params: PairHMMParams): FBLinCtx {
   const Lx = X.length, Ly = Y.length, A = params.pi.length;
-  const logEmitI: Real[] = Y.map(y => Math.log(params.pi[y]));
-  const logEmitD: Real[] = X.map(x => Math.log(params.pi[x]));
-  const logEmitM: Real[][] = X.map(x => Y.map(y => Math.log(params.pi[x] * params.P[x][y])));
-  const logChi: Real[][] = params.chi.map(row => row.map(v => v > 0 ? Math.log(v) : NEG_INF));
+  const logEmitI: Real[] = Y.map(y => Util.log(params.pi[y]));
+  const logEmitD: Real[] = X.map(x => Util.log(params.pi[x]));
+  const logEmitM: Real[][] = X.map(x => Y.map(y => Util.log(params.pi[x] * params.P[x][y])));
+  const logChi: Real[][] = params.chi.map(row => row.map(v => v > 0 ? Util.log(v) : NEG_INF));
   return { X, Y, Lx, Ly, A, logChi, logEmitM, logEmitI, logEmitD };
 }
 
