@@ -16,7 +16,7 @@ import {
 } from './ledger-handlers';
 import type { SignedBlock, KeyClaim } from './block';
 
-export interface LedgerServerConfig { anchors: Map<string, number>; scheduler: SchedulerOpts; }
+export interface LedgerServerConfig { anchors: Map<string, number>; scheduler: SchedulerOpts; alphaGpu?: number; }
 
 /** Build (do not start) the ledger HTTP server over an injected store.  `now()` is injected for testability. */
 export function createLedgerServer(store: StoragePort, cfg: LedgerServerConfig, now: () => number = Date.now): Server {
@@ -32,7 +32,7 @@ export function createLedgerServer(store: StoragePort, cfg: LedgerServerConfig, 
             if (m === 'POST' && p === '/block')    { const r = await postBlock(store, await readJson(req) as unknown as SignedBlock, t);    return send(r.status === 'rejected' ? 400 : 200, r); }
             if (m === 'POST' && p === '/keyclaim') { const r = await postKeyClaim(store, await readJson(req) as unknown as KeyClaim, t); return send(r.ok ? 200 : 400, r); }
             if (m === 'GET'  && p === '/work')     { const w = await getWork(store, url.searchParams.get('manifestId') ?? '', cfg.scheduler, t); return send(w ? 200 : 404, w ?? { reason: 'no work available' }); }
-            if (m === 'GET'  && p === '/leaderboard') return send(200, await getLeaderboard(store));
+            if (m === 'GET'  && p === '/leaderboard') return send(200, await getLeaderboard(store, cfg.alphaGpu));
             if (m === 'GET'  && p.startsWith('/data/'))  { const r = await getData(store, p.slice('/data/'.length));   return send(r.ok ? 200 : 404, r); }
             if (m === 'GET'  && p.startsWith('/board/')) { const r = await getBoard(store, p.slice('/board/'.length)); return send(r.ok ? 200 : 404, r); }
             if (m === 'POST' && p === '/recompute')   return send(200, { updated: await recomputeReputation(store, cfg.anchors, t) });   // the cron entry (→ EventBridge Lambda)
@@ -68,6 +68,7 @@ if (typeof process !== 'undefined' && process.argv[1] && /server\.[tj]s$/.test(p
     const cfg: LedgerServerConfig = {
         anchors: anchorsFromEnv(process.env.LEDGER_ANCHORS),
         scheduler: { threshold: Number(process.env.LEDGER_THRESHOLD ?? 1), cooldownMs: Number(process.env.LEDGER_COOLDOWN_MS ?? 30_000) },
+        alphaGpu: Number(process.env.LEDGER_GPU_ALPHA ?? 0.5),   // CPU→GPU reputation discount
     };
     // LEDGER_DB=path ⇒ persistent SQLite; unset ⇒ in-memory (dev).
     const store: StoragePort = process.env.LEDGER_DB ? new SqliteStore(process.env.LEDGER_DB) : new InMemoryStore();

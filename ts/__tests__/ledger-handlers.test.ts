@@ -65,7 +65,7 @@ describe('ledger handlers', () => {
         await postBlock(store, signBlock(lone, mkClaim({ chainId: 's2' })), 2);           // lone, unconfirmed
         await recomputeReputation(store, new Map([[toHex(veteran.publicKey), 1]]), 3);
         const lb = await getLeaderboard(store);
-        const rep = (id: LedgerIdentity) => lb.find((r) => r.signerId === toHex(id.publicKey))!.reputation;
+        const rep = (id: LedgerIdentity) => lb.find((r) => r.signerId === toHex(id.publicKey))!.repCpu;
         expect(rep(newbie)).toBeGreaterThan(rep(lone));
     });
 
@@ -87,6 +87,38 @@ describe('ledger handlers', () => {
         const board = await getBoard(store, boardToken);
         expect(board.contributors!.find((c) => c.signer === toHex(a.publicKey))!.discoveries).toBe(1);
         expect(JSON.stringify(await getData(store, dataToken))).not.toContain(boardToken);
+    });
+
+    it('tier gate: a block whose tier ≠ the manifest tier is rejected', async () => {
+        const store = new InMemoryStore(), owner = generateIdentity();
+        await withManifest(store, owner);                                        // default tier = wasm-f64
+        const a = generateIdentity();
+        expect((await postBlock(store, signBlock(a, mkClaim({ tier: 'gpu-f32' })), 0)).reason).toMatch(/tier mismatch/);
+        expect((await postBlock(store, signBlock(a, mkClaim({ tier: 'wasm-f64' })), 0)).status).toBe('discovery');
+    });
+
+    it('per-tier reputation: repGpu = α·repCpu; a GPU-only key has repGpu 0', async () => {
+        const store = new InMemoryStore(), owner = generateIdentity(); await withManifest(store, owner);
+        const veteran = generateIdentity(), newbie = generateIdentity();
+        await postBlock(store, signBlock(newbie, mkClaim()), 0);                 // wasm-f64 discovery
+        await postBlock(store, signBlock(veteran, mkClaim()), 1);                // veteran confirms ⇒ newbie earns repCpu
+        await recomputeReputation(store, new Map([[toHex(veteran.publicKey), 1]]), 2);
+        const nb = (await getLeaderboard(store, 0.5)).find((r) => r.signerId === toHex(newbie.publicKey))!;
+        expect(nb.repCpu).toBeGreaterThan(0);
+        expect(nb.repGpu).toBeCloseTo(0.5 * nb.repCpu, 12);                      // discounted key-linked transfer
+    });
+
+    it('gpu-f32 chain: getWork extends without a confirmation gate; a GPU-only signer earns no repCpu', async () => {
+        const store = new InMemoryStore(), owner = generateIdentity();
+        await submitManifest(store, { manifest: '{}', manifestId: MID, ownerPubkey: toHex(owner.publicKey), ownerSig: ownerSigHex(owner), epochSize: 1000, tier: 'gpu-f32' }, 0);
+        const a = generateIdentity();
+        await postBlock(store, signBlock(a, mkClaim({ tier: 'gpu-f32' })), 0);
+        const w = await getWork(store, MID, { threshold: 1, cooldownMs: 0 }, 1000);
+        expect(w).toMatchObject({ task: 'extend', height: 1 });                  // no confirmation possible ⇒ extend, not confirm
+        await recomputeReputation(store, new Map(), 2);
+        const ra = (await getLeaderboard(store, 0.5)).find((r) => r.signerId === toHex(a.publicKey))!;
+        expect(ra.repCpu).toBe(0);                                              // GPU work is unverifiable ⇒ no CPU reputation
+        expect(ra.repGpu).toBe(0);
     });
 
     it('postKeyClaim requires a valid mutual claim', async () => {

@@ -5,7 +5,7 @@
  * `Date.now()`.  Crypto is reused from `./block` + `./identity`; reputation from `./reputation`.
  */
 import { hexToBytes, utf8ToBytes, randomBytes, bytesToHex } from '@noble/hashes/utils.js';
-import { type SignedBlock, type KeyClaim, blockId, verifyBlock, verifyKeyClaim, linksTo } from './block';
+import { type SignedBlock, type KeyClaim, type LedgerTier, blockId, verifyBlock, verifyKeyClaim, linksTo } from './block';
 import { verifyBytes } from './identity';
 import type { StoragePort, BlockRecord } from './storage';
 import { computeReputation, type Endorsement } from './reputation';
@@ -14,7 +14,10 @@ import { computeReputation, type Endorsement } from './reputation';
 
 export interface ManifestInput {
     manifest: string; manifestId: string; ownerPubkey: string; ownerSig: string; epochSize: number; email?: string;
+    tier?: LedgerTier;                                    // default 'wasm-f64' (bit-exact); 'gpu-f32' = statistical
 }
+
+const VALID_TIERS: LedgerTier[] = ['wasm-f64', 'gpu-f32'];
 
 /** Verify the owner's signature over the manifestId, mint the two capability URLs, then store (idempotent —
  *  a re-submit returns the existing tokens rather than minting new ones). */
@@ -23,10 +26,12 @@ export async function submitManifest(store: StoragePort, input: ManifestInput, n
     try { ok = verifyBytes(hexToBytes(input.ownerPubkey), hexToBytes(input.ownerSig), utf8ToBytes(input.manifestId)); } catch { /* bad hex */ }
     if (!ok) return { ok: false, reason: 'invalid owner signature' };
     if (input.epochSize <= 0) return { ok: false, reason: 'epochSize must be positive' };
+    const tier: LedgerTier = input.tier ?? 'wasm-f64';    // default bit-exact; chains are single-tier + immutable
+    if (!VALID_TIERS.includes(tier)) return { ok: false, reason: `unknown tier: ${tier}` };
     const existing = await store.getManifest(input.manifestId);
     if (existing) return { ok: true, dataUrl: `/data/${existing.dataToken}`, boardUrl: `/board/${existing.boardToken}` };
     const dataToken = bytesToHex(randomBytes(24)), boardToken = bytesToHex(randomBytes(24));   // unguessable capabilities
-    await store.putManifest({ ...input, createdAt: now, dataToken, boardToken });
+    await store.putManifest({ ...input, tier, createdAt: now, dataToken, boardToken });
     return { ok: true, dataUrl: `/data/${dataToken}`, boardUrl: `/board/${boardToken}` };
 }
 
@@ -63,7 +68,9 @@ export type PostResult = { status: 'discovery' | 'confirmation' | 'rejected'; re
 
 export async function postBlock(store: StoragePort, signed: SignedBlock, now: number): Promise<PostResult> {
     if (!verifyBlock(signed)) return { status: 'rejected', reason: 'invalid signature' };
-    if (!(await store.getManifest(signed.manifestHash))) return { status: 'rejected', reason: 'unknown manifest' };
+    const manifest = await store.getManifest(signed.manifestHash);
+    if (!manifest) return { status: 'rejected', reason: 'unknown manifest' };
+    if (signed.tier !== manifest.tier) return { status: 'rejected', reason: `tier mismatch: block '${signed.tier}' ≠ chain '${manifest.tier}'` };
     // linkage: genesis (height 0) needs no parent; otherwise a same-chain height-1 parent must link to it.
     if (signed.height > 0) {
         const parents = (await store.listBlocksByManifest(signed.manifestHash))
@@ -106,7 +113,9 @@ export interface WorkItem {
  *  tip (to extend once fully confirmed), skipping anything touched within the cooldown so volunteers don't
  *  collide.  Returns `chainId:'new'` when there is no manifest work yet (seed a genesis). */
 export async function getWork(store: StoragePort, manifestId: string, opts: SchedulerOpts, now: number): Promise<WorkItem | null> {
-    if (!(await store.getManifest(manifestId))) return null;
+    const manifest = await store.getManifest(manifestId);
+    if (!manifest) return null;
+    const gpuChain = manifest.tier === 'gpu-f32';         // GPU: nothing is confirmable by re-run ⇒ just extend the frontier
     const byChain = new Map<string, BlockRecord[]>();
     for (const b of await store.listBlocksByManifest(manifestId)) {
         (byChain.get(b.block.chainId) ?? byChain.set(b.block.chainId, []).get(b.block.chainId)!).push(b);
@@ -114,11 +123,13 @@ export async function getWork(store: StoragePort, manifestId: string, opts: Sche
     if (byChain.size === 0) return { chainId: 'new', task: 'extend', height: 0 };   // no chains yet ⇒ seed one
 
     const lastTouch = (b: BlockRecord) => Math.max(b.firstPostedAt, ...b.confirmers.map((c) => c.postedAt), 0);
-    const isConfirmed = async (b: BlockRecord) => {
-        let sum = 0;
-        for (const s of [b.firstPoster, ...b.confirmers.map((c) => c.signer)]) sum += await store.getReputation(s);
-        return sum >= opts.threshold;
-    };
+    const isConfirmed = gpuChain
+        ? async () => true                                // no confirmation possible ⇒ every block "done", extend the tip
+        : async (b: BlockRecord) => {
+            let sum = 0;
+            for (const s of [b.firstPoster, ...b.confirmers.map((c) => c.signer)]) sum += await store.getReputation(s);
+            return sum >= opts.threshold;
+        };
     // prefer the shortest chain
     const chains = [...byChain.entries()]
         .map(([id, bs]) => ({ id, bs: bs.sort((x, y) => x.block.height - y.block.height) }))
@@ -154,6 +165,9 @@ export async function recomputeReputation(store: StoragePort, anchors: Map<strin
     const edges: Endorsement[] = [];
     for (const b of blocks) {
         signers.add(b.firstPoster);
+        // Only BIT-EXACT (wasm-f64) concordance is a verifiable endorsement; GPU blocks carry none (they are
+        // never byte-identical, so they have no confirmers anyway — this makes the CPU-only graph explicit).
+        if (b.block.tier !== 'wasm-f64') continue;
         for (const c of b.confirmers) { signers.add(c.signer); edges.push({ from: c.signer, to: b.firstPoster, weight: 1 }); }
     }
     const claims = (await store.listKeyClaims()).filter((k) => verifyKeyClaim(k.claim)).map((k) => ({ a: k.claim.home, b: k.claim.ephemeral }));
@@ -163,11 +177,14 @@ export async function recomputeReputation(store: StoragePort, anchors: Map<strin
     return recs.length;
 }
 
-// --- getLeaderboard: signers by (recomputed) reputation, high first ---
+// --- getLeaderboard: signers by reputation, high first, per tier ---
 
-export async function getLeaderboard(store: StoragePort): Promise<{ signerId: string; reputation: number }[]> {
+/** `repCpu` is the stored bit-exact EigenTrust; `repGpu = alphaGpu·repCpu` is the discounted key-linked
+ *  transfer that trusts a signer's GPU output in proportion to their verifiable CPU work (no GPU-derived term,
+ *  since GPU work is unverifiable). See doc/plans/ledger-server.md §9, `\secref{ledgertiers}`. */
+export async function getLeaderboard(store: StoragePort, alphaGpu = 0.5): Promise<{ signerId: string; repCpu: number; repGpu: number }[]> {
     const signers = new Set<string>();
     for (const b of await store.listAllBlocks()) { signers.add(b.firstPoster); for (const c of b.confirmers) signers.add(c.signer); }
-    const rows = await Promise.all([...signers].map(async (s) => ({ signerId: s, reputation: await store.getReputation(s) })));
-    return rows.sort((a, b) => b.reputation - a.reputation);
+    const rows = await Promise.all([...signers].map(async (s) => { const repCpu = await store.getReputation(s); return { signerId: s, repCpu, repGpu: alphaGpu * repCpu }; }));
+    return rows.sort((a, b) => b.repCpu - a.repCpu);
 }
