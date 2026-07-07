@@ -21,6 +21,10 @@ import type { LiveSnapshot } from '../sampler-protocol';
 import { buildColorTable, GAP_COLOR, UNKNOWN_COLOR } from './msa-palette';
 
 const R = 1;            // recency decay rate (Hz)
+const WARP = 8;         // size-fisheye boost: a just-changed row/col gets weight 1+WARP, decaying to the
+                        // uniform baseline 1.  The baseline is what makes `allocate` (proportional) show a
+                        // SMOOTH decay — a pure exp(-RΔt) weight preserves ratios, so the fisheye would freeze
+                        // between snapshots and only jump when a new snapshot re-stamps cells.
 const C = 0.4;          // cell brightness floor (fully aged)
 const F = 2;            // saturation pulse frequency scale (Hz per unit S)
 const G = 0.3;          // saturation pulse amplitude scale
@@ -145,8 +149,8 @@ export function LiveHistoryView({ snapshot, running }: { snapshot: LiveSnapshot;
 
                 // shared per-row heights (recency) + per-col widths
                 const wrow = new Array<number>(nRows), wcol = new Array<number>(nCols);
-                for (let r = 0; r < nRows; r++) wrow[r] = Math.exp(-R * (now - (lr[r] ?? OLD)) / 1000);
-                for (let c = 0; c < nCols; c++) wcol[c] = Math.exp(-R * (now - (lc[c] ?? OLD)) / 1000);
+                for (let r = 0; r < nRows; r++) wrow[r] = 1 + WARP * Math.exp(-R * (now - (lr[r] ?? OLD)) / 1000);
+                for (let c = 0; c < nCols; c++) wcol[c] = 1 + WARP * Math.exp(-R * (now - (lc[c] ?? OLD)) / 1000);
                 const fixedH = Math.max(nRows, FIXED_H);
                 const fixedW = Math.max(nCols, slotWRef.current);
                 const h = allocate(wrow, fixedH), w = allocate(wcol, fixedW);
