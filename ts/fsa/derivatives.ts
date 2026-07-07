@@ -9,7 +9,7 @@
  */
 
 import * as math from 'mathjs';
-import { Real } from '../mathutil';
+import { Real , Util } from '../mathutil';
 
 // SMIDE state indices (must match `ts/smide.ts`).
 const S = 0, M = 1, I = 2, D = 3, E = 4;
@@ -30,7 +30,7 @@ export function gAndDerivs(x: Real): { g: Real; g1: Real; g2: Real } {
     const g2 = 1 / 3   + x / 4 + x2 / 10 + x3 / 36  + x4 / 168;
     return { g, g1, g2 };
   }
-  const ex = Math.exp(x);
+  const ex = Util.exp(x);
   const x2 = x * x;
   const x3 = x2 * x;
   const g  = (ex - 1) / x;
@@ -52,7 +52,7 @@ export interface ChiAtoms {
 
 export function chiAtoms(lambda: Real, mu: Real, tau: Real): ChiAtoms {
   // α (survival) and Φ = 1 − α
-  const alpha  = Math.exp(-mu * tau);
+  const alpha  = Util.exp(-mu * tau);
   const alpha1 = -mu * alpha;
   const alpha2 = mu * mu * alpha;
   const Phi    = 1 - alpha;
@@ -317,7 +317,7 @@ export function tauObjectiveValue(args: {
         if (nij === 0) continue;
         const cij = chi[i][j];
         if (cij <= 0) continue;
-        Tterm += nij * Math.log(cij);
+        Tterm += nij * Util.log(cij);
       }
     }
   }
@@ -330,7 +330,7 @@ export function tauObjectiveValue(args: {
       if (wab === 0) continue;
       const pab = P[a][b];
       if (pab <= 0) continue;
-      Eterm += wab * (Math.log(pi[a]) + Math.log(pab));
+      Eterm += wab * (Util.log(pi[a]) + Util.log(pab));
     }
   }
   return Tterm + Eterm;

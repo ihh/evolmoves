@@ -64,9 +64,7 @@ function isAllowedException(module: string, hitText: string): boolean {
  */
 const WIDENING_BACKLOG = new Set([
     'alignment-auxiliary.ts', 'ancestral.ts', 'cli/evolmoves.ts',                     'felsenstein-paired.ts',
-    'fsa/derivatives.ts', 'fsa/newton.ts', 'fsa/pair_fb.ts', 'fsa/pair_posteriors.ts', 'fsa/pair_selection.ts',
-    'fsa/profile_nj.ts', 'fsa/profile_pair.ts', 'fsa/viterbi_linspace.ts', 'fsa/viterbi_sl.ts',
-    'geometric-gap-target.ts', 'multifamily-mcmc.ts', 'multifamily-sharedtree.ts', 'phylogeo/mascot.ts',
+            'geometric-gap-target.ts', 'multifamily-mcmc.ts', 'multifamily-sharedtree.ts', 'phylogeo/mascot.ts',
     'phylogeo/trait-ctmc.ts', 'posterior/stepping-stone.ts', 'postproc/mcc.ts', 'priors.ts', 'replica-mcmc.ts',
     'run-analysis.ts', 'simulator.ts', 'slice.ts', 'submat.ts',                         'summed-out-examples.ts',     'tree-consensus.ts',
 ]);

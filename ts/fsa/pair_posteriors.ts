@@ -10,7 +10,7 @@
  * Exactly two FB passes per pair.  Don't add a third "verification" pass.
  */
 
-import { Real } from '../mathutil';
+import { Real , Util } from '../mathutil';
 import { buildPairHMMParams, forwardBackward, PairFBResult } from './pair_fb';
 import { newtonOnLogTau } from './newton';
 
@@ -56,7 +56,7 @@ export function pairPosteriors(args: {
   const nIters = args.nNewtonIters ?? 5;
   const L = Math.max(args.X.length, args.Y.length);
   const topK = args.topKFactor !== undefined
-    ? Math.ceil(args.topKFactor * L * Math.log(Math.max(2, L)))
+    ? Math.ceil(args.topKFactor * L * Util.log(Math.max(2, L)))
     : undefined;
 
   // Pass #1
