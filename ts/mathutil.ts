@@ -326,4 +326,21 @@ export namespace Util {
   export function log1p(x: Real): Real { return detmath.log1p(x); }
   export function expm1(x: Real): Real { return detmath.expm1(x); }
   export function pow(x: Real, y: Real): Real { return detmath.pow(x, y); }
+  export function log2(x: Real): Real { return detmath.log2(x); }
+  export function log10(x: Real): Real { return detmath.log10(x); }
+  export function sin(x: Real): Real { return detmath.sin(x); }
+  export function cos(x: Real): Real { return detmath.cos(x); }
+  export function tan(x: Real): Real { return detmath.tan(x); }
+  export function asin(x: Real): Real { return detmath.asin(x); }
+  export function acos(x: Real): Real { return detmath.acos(x); }
+  export function atan(x: Real): Real { return detmath.atan(x); }
+  export function atan2(y: Real, x: Real): Real { return detmath.atan2(y, x); }
+  export function sinh(x: Real): Real { return detmath.sinh(x); }
+  export function cosh(x: Real): Real { return detmath.cosh(x); }
+  export function tanh(x: Real): Real { return detmath.tanh(x); }
+  export function asinh(x: Real): Real { return detmath.asinh(x); }
+  export function acosh(x: Real): Real { return detmath.acosh(x); }
+  export function atanh(x: Real): Real { return detmath.atanh(x); }
+  export function cbrt(x: Real): Real { return detmath.cbrt(x); }
+  export function hypot(x: Real, y: Real): Real { return detmath.hypot(x, y); }
 };

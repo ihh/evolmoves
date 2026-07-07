@@ -45,6 +45,36 @@ describe('detmath — deterministic scalar transcendentals', () => {
         }
     });
 
+    it('the full transcendental set (trig/hyperbolic/log2/…) agrees with Math.* to a few ULP', () => {
+        const unary: [keyof typeof detmath, (x: number) => number, number[]][] = [
+            ['log2', Math.log2, [1e-8, 0.5, 1, 2, 8, 1e6]],
+            ['log10', Math.log10, [1e-8, 0.5, 1, 10, 1000]],
+            ['sin', Math.sin, [-3, -1, 0, 0.5, 1.5, 3, 6]],
+            ['cos', Math.cos, [-3, -1, 0, 0.5, 1.5, 3, 6.28]],
+            ['tan', Math.tan, [-1, -0.3, 0, 0.3, 1]],
+            ['asin', Math.asin, [-0.9, -0.3, 0, 0.3, 0.9]],
+            ['acos', Math.acos, [-0.9, -0.3, 0, 0.3, 0.9]],
+            ['atan', Math.atan, [-5, -1, 0, 1, 5]],
+            ['sinh', Math.sinh, [-2, -0.5, 0, 0.5, 2]],
+            ['cosh', Math.cosh, [-2, -0.5, 0, 0.5, 2]],
+            ['tanh', Math.tanh, [-2, -0.5, 0, 0.5, 2]],
+            ['asinh', Math.asinh, [-3, -0.5, 0, 0.5, 3]],
+            ['acosh', Math.acosh, [1, 1.5, 5, 100]],
+            ['atanh', Math.atanh, [-0.9, -0.3, 0, 0.3, 0.9]],
+            ['cbrt', Math.cbrt, [-27, -1, 0, 1, 8, 1000]],
+        ];
+        for (const [name, ref, xs] of unary) {
+            const fn = detmath[name] as (x: number) => number;
+            for (const x of xs) if (Number.isFinite(ref(x))) expect(relDiff(fn(x), ref(x))).toBeLessThan(FEW_ULP);
+        }
+        for (const [y, x] of [[1, 1], [-1, 1], [1, -1], [3, 4], [-2, -5]]) {
+            expect(relDiff(detmath.atan2(y, x), Math.atan2(y, x))).toBeLessThan(FEW_ULP);
+        }
+        for (const [a, b] of [[3, 4], [5, 12], [0, 7], [1e-8, 1]]) {
+            expect(relDiff(detmath.hypot(a, b), Math.hypot(a, b))).toBeLessThan(FEW_ULP);
+        }
+    });
+
     it('is deterministic: same input → EXACTLY identical output', () => {
         for (const x of [-5, -0.3, 1e-8, 0.7, 3.14, 42, 700]) {
             expect(detmath.exp(x)).toBe(detmath.exp(x));
