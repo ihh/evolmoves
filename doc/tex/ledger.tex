@@ -1,0 +1,110 @@
+% =====================================================================
+%  Distributed proof-of-computation ledger + reputation (EvolBrew).
+%  Quarantined in a separate file, \input'ed by main.tex near the end,
+%  under Ian's "Amendment Waiver" (2026-07-07) — the waiver covers only
+%  this appendix and forbids edits to the core algorithm body.
+%  Software-architecture companion: doc/plans/ledger-server.md.
+% =====================================================================
+
+\section{Distributed proof-of-computation ledger and reputation}
+\seclabel{ledger}
+
+The MCMC kernel of this paper is, by construction, a \emph{deterministic} state transition: given a state
+$\history$, model $M$, iteration count $N$ and pseudo-random generator state $S$, running $N$ iterations
+yields a unique successor $(\history',S')$, reproducible bit-for-bit across execution engines. This section
+formalises how that determinism underwrites a distributed ledger in which volunteers crowdsource the sampling,
+and a principled reputation metric for weighting their contributions.
+
+\subsection{Epochs, blocks and chain integrity}
+\seclabel{ledgerchain}
+
+Fix a manifest $M$ with immutable \emph{epoch size} $N$. A \emph{chain} is a trajectory from a genesis state
+$\history_0$ (seeded from $M$'s data and a chosen PRNG seed); its $b$-th \emph{block} records the transition
+\begin{equation}
+  f(\history_b, M, N, S_b) \;\longrightarrow\; (\history_{b+1}, S_{b+1}),
+  \label{eq:ledgerblock}
+\end{equation}
+signed by its author. A block commits to the hashes $H(\history_b)$ (the parent), $H(\history_{b+1})$ (the
+child), the serialised PRNG states $S_b,S_{b+1}$, $N$, and $H(M)$; its identifier $\mathrm{id} = H(\cdot)$ is the
+hash of that tuple. Chains link by $\history$-hash: block $b{+}1$'s parent hash equals block $b$'s child hash.
+
+Because $f$ is deterministic and $S$ is serialised exactly, a block is \emph{independently verifiable}: any
+party re-runs $N$ iterations from $(\history_b,S_b)$ and checks that the result reproduces $\history_{b+1}$
+byte-for-byte. The epoch-boundary states $\{\history_b\}$ are themselves a thinned posterior sample (thinning
+interval $N$), self-verifying against the signed chain since $H(\history_b)$ is committed in $\mathrm{id}_b$. A
+signed, linked, reproducible block is therefore a self-contained proof of computation; the ``server'' is only
+an index and a work scheduler.
+
+\subsection{Concordance as verification}
+\seclabel{ledgerconcordance}
+
+Let a block's \emph{concordant} set be the distinct signers who independently posted the byte-identical child
+$\history_{b+1}$ on the same parent. Determinism makes concordance the verification primitive, and it isolates
+two failure modes:
+\begin{itemize}
+  \item \textbf{Independent error} (a signer's kernel is subtly wrong). Two independent implementations will
+    not commit the \emph{same} wrong $\history_{b+1}$, so a faulty signer is \emph{discordant}, not confirmed.
+  \item \textbf{Sybil collusion} (many cheap identities posting a shared fabricated child). Concordance alone
+    does not catch this; it is defeated by weighting concordance by signer reputation (\secref{ledgerrep}).
+\end{itemize}
+A transition is \emph{confirmed} when the summed reputation of its concordant signers exceeds a threshold
+$\tau$:
+\begin{equation}
+  \textstyle\sum_{i \in \mathrm{conc}(b)} r_i \;\ge\; \tau .
+  \label{eq:ledgerconfirm}
+\end{equation}
+The scheduler serves the \emph{earliest} unconfirmed block on a chain (confirming sequentially, never building
+on an unconfirmed prefix), preferring shorter chains and applying a cooldown to recently-extended blocks so
+volunteers do not duplicate effort. Discordance is not handled here but by the reputation update
+(\secref{ledgerrep}); a contested block self-heals as its concordant child accrues reputation past $\tau$.
+
+\subsection{Reputation as an anchored eigenvector}
+\seclabel{ledgerrep}
+
+Reputation is defined on a \emph{derived, proof-of-work-backed} endorsement graph. When signer $Y$
+independently reproduces and posts the block that signer $X$ first discovered, that concordance is an
+endorsement $Y\!\to\!X$. Unlike a hyperlink, forging the edge requires actually re-running $X$'s $N$-iteration
+transition, so each edge costs real computation. Let $C$ be the row-normalised endorsement matrix, $C_{YX}$
+the share of $Y$'s confirmations landing on blocks $X$ discovered. Reputation $r$ is the anchored dominant
+eigenvector,
+\begin{equation}
+  r \;=\; (1-d)\,p \;+\; d\,C^{\!\top} r,
+  \label{eq:ledgereigen}
+\end{equation}
+computed by power iteration, exactly the personalised-PageRank / EigenTrust recursion
+\cite{BrinPage1998,KamvarEtAl2003}. Here $p$ is a pre-trusted \emph{anchor} distribution (maintainers plus a
+small base mass for identity-verified signers). The anchor plays three roles at once: it is the Bayesian prior
+(\secref{ledgerbayes}), the bootstrap for a zero-reputation newcomer, and the Sybil defence --- a closed Sybil
+cluster receives no inflow from the anchors in \eqref{eq:ledgereigen} and so converges to negligible rank,
+while each fake endorsement additionally costs a real re-run. Row-normalisation caps any one signer's outflow;
+a per-signer Beta score (\secref{ledgerbayes}) and a recency decay on edges further temper the raw graph, and
+a signer whose child is \emph{discordant} with consensus is penalised.
+
+The mechanism is the familiar PageRank asymmetry, now proof-of-work-real: a veteran $Y$ (large $r_Y$)
+confirming a newcomer $X$'s block raises $X$'s rank by $\approx d\,r_Y$ on the next recomputation, whereas many
+zero-rank confirmers add almost nothing --- and $Y$'s endorsement cost $Y$ a genuine re-run.
+
+\subsection{Probabilistic justification}
+\seclabel{ledgerbayes}
+
+Equation~\eqref{eq:ledgereigen} is not an ad hoc score; it is the mean-field fixed point of a Bayesian trust
+model. Give each signer a latent honesty $\theta_i\!\sim\!\mathrm{Beta}(\alpha_i,\beta_i)$ (the probability a
+given block they post is correct), and each posted block a latent correctness $z_b\!\in\!\{0,1\}$. Observed
+concordance is the likelihood: a set of \emph{independent} signers committing the identical child is
+overwhelmingly evidence of $z_b{=}1$ (the alternative requiring every one of them to err identically), so the
+posterior on $z_b$ concentrates rapidly with each additional reputable confirmation
+--- the Beta-reputation observation model \cite{JosangIsmail2002}. Coupling the per-signer posteriors through
+the shared block-correctness variables and imposing the anchor prior $p$, the mean-field / power-iteration
+solution for the posterior trust of each signer is precisely \eqref{eq:ledgereigen}. Reputation $r_i$ thus
+admits the operational reading of the transitive trust that flows from the pre-trusted anchors to signer $i$
+along proof-of-work endorsement edges --- equivalently, the (anchor-priored) posterior probability that $i$
+posts correct blocks given the observed concordance structure.
+
+\subsection{Identity and consolidation}
+\seclabel{ledgeridentity}
+
+A signer is an Ed25519 key; no passwords are needed, since manifest ownership and block authorship are proved
+by signature. A single participant running from several devices holds several keys; to consolidate their
+reputation a persistent \emph{home} key and each \emph{browser} key \emph{mutually} cross-sign a claim (both
+signatures required --- a one-sided claim would let a home key absorb a high-reputation key it does not
+control), and the leaderboard treats the mutually-signed cluster as one node in \eqref{eq:ledgereigen}.
