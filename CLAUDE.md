@@ -33,10 +33,13 @@ LaTeX-amendment proposals; `doc/archive/` (+ `/proposals`) = completed / handoff
 retracted / superseded; `doc/findings/` = investigation results. Move a doc to `archive/`
 as it completes (don't let them pile up) and fix its in-repo path references when you move it.
 
-## Current state (last updated 2026-07-04)
+## Current state (last updated 2026-07-07)
 
-The MCMC kernel is validated and the fast suite is green (2112 tests / 234 suites, ~5 min;
-count rose after merging `origin/main` — the EvolBrew front-end + browser-safe runner refactors).
+The MCMC kernel is validated and the fast suite is green (2229/2231 tests, 255 suites, ~5 min;
+count rose after merging `origin/main` — EvolBrew front-end, det-math WASM-everywhere seam, and the
+proof-of-computation ledger). The lone red test on Ubuntu-20.04 boxes is `ledger-sqlite-store`:
+`better-sqlite3` v12 needs a C++20 compiler (g++-9 here only does C++2a), so its native binding can't
+build locally — CI (newer toolchain) builds it. Rebuild WASM after any `rust/src` pull.
 Recent landmarks (do **not** re-open these as if open — they are done):
 
 ### MCMC kernel
