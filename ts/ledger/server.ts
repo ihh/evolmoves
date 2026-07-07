@@ -11,7 +11,7 @@ import { createServer, type Server, type IncomingMessage, type ServerResponse } 
 import { InMemoryStore, type StoragePort } from './storage';
 import { SqliteStore } from './sqlite-store';
 import {
-    submitManifest, postBlock, postKeyClaim, getWork, getLeaderboard, recomputeReputation,
+    submitManifest, postBlock, postKeyClaim, getWork, getLeaderboard, recomputeReputation, getData, getBoard,
     type SchedulerOpts, type ManifestInput,
 } from './ledger-handlers';
 import type { SignedBlock, KeyClaim } from './block';
@@ -33,6 +33,8 @@ export function createLedgerServer(store: StoragePort, cfg: LedgerServerConfig, 
             if (m === 'POST' && p === '/keyclaim') { const r = await postKeyClaim(store, await readJson(req) as unknown as KeyClaim, t); return send(r.ok ? 200 : 400, r); }
             if (m === 'GET'  && p === '/work')     { const w = await getWork(store, url.searchParams.get('manifestId') ?? '', cfg.scheduler, t); return send(w ? 200 : 404, w ?? { reason: 'no work available' }); }
             if (m === 'GET'  && p === '/leaderboard') return send(200, await getLeaderboard(store));
+            if (m === 'GET'  && p.startsWith('/data/'))  { const r = await getData(store, p.slice('/data/'.length));   return send(r.ok ? 200 : 404, r); }
+            if (m === 'GET'  && p.startsWith('/board/')) { const r = await getBoard(store, p.slice('/board/'.length)); return send(r.ok ? 200 : 404, r); }
             if (m === 'POST' && p === '/recompute')   return send(200, { updated: await recomputeReputation(store, cfg.anchors, t) });   // the cron entry (→ EventBridge Lambda)
             if (m === 'GET'  && p === '/health')       return send(200, { ok: true });
             send(404, { reason: 'not found' });

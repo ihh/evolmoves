@@ -16,6 +16,10 @@ export interface ManifestRecord {
     email?: string;                     // optional contact (NOT auth / recovery)
     epochSize: number;                  // N — immutable per manifest
     createdAt: number;
+    // Two unguessable capability tokens (visibility control, no auth server): share the data URL to reveal the
+    // sequences + results, the board URL to reveal who contributed — independently (doc/plans/ledger-server.md §2).
+    dataToken: string;
+    boardToken: string;
 }
 
 /** A block, with its discovery/confirmation bookkeeping.  `firstPoster` is the discoverer (bound at first
@@ -41,6 +45,8 @@ export interface StoragePort {
     putManifest(m: ManifestRecord): Promise<void>;
     getManifest(manifestId: string): Promise<ManifestRecord | null>;
     listManifests(): Promise<ManifestRecord[]>;
+    /** Resolve a capability token → its manifest + which surface it grants (data vs board). */
+    getManifestByToken(token: string): Promise<{ manifest: ManifestRecord; kind: 'data' | 'board' } | null>;
 
     getBlock(blockId: string): Promise<BlockRecord | null>;
     putBlock(b: BlockRecord): Promise<void>;
@@ -68,6 +74,13 @@ export class InMemoryStore implements StoragePort {
     async putManifest(m: ManifestRecord) { this.manifests.set(m.manifestId, m); }
     async getManifest(id: string) { return this.manifests.get(id) ?? null; }
     async listManifests() { return [...this.manifests.values()]; }
+    async getManifestByToken(token: string): Promise<{ manifest: ManifestRecord; kind: 'data' | 'board' } | null> {
+        for (const m of this.manifests.values()) {
+            if (m.dataToken === token) return { manifest: m, kind: 'data' };
+            if (m.boardToken === token) return { manifest: m, kind: 'board' };
+        }
+        return null;
+    }
 
     async getBlock(id: string) { return this.blocks.get(id) ?? null; }
     async putBlock(b: BlockRecord) { this.blocks.set(b.blockId, b); }

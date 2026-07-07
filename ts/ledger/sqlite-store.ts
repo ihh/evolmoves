@@ -10,7 +10,7 @@ import Database from 'better-sqlite3';
 import type { StoragePort, ManifestRecord, BlockRecord, KeyClaimRecord, ReputationRecord } from './storage';
 import type { SignedBlock, KeyClaim } from './block';
 
-interface ManifestRow { manifestId: string; manifest: string; ownerPubkey: string; ownerSig: string; email: string | null; epochSize: number; createdAt: number; }
+interface ManifestRow { manifestId: string; manifest: string; ownerPubkey: string; ownerSig: string; email: string | null; epochSize: number; createdAt: number; dataToken: string; boardToken: string; }
 interface BlockRow { blockId: string; manifestId: string; block: string; firstPoster: string; firstPostedAt: number; confirmers: string; }
 interface KeyClaimRow { claim: string; createdAt: number; }
 
@@ -23,7 +23,9 @@ export class SqliteStore implements StoragePort {
         this.db.exec(`
             CREATE TABLE IF NOT EXISTS manifests (
                 manifestId TEXT PRIMARY KEY, manifest TEXT, ownerPubkey TEXT, ownerSig TEXT,
-                email TEXT, epochSize INTEGER, createdAt INTEGER);
+                email TEXT, epochSize INTEGER, createdAt INTEGER, dataToken TEXT, boardToken TEXT);
+            CREATE INDEX IF NOT EXISTS manifests_data_token ON manifests(dataToken);
+            CREATE INDEX IF NOT EXISTS manifests_board_token ON manifests(boardToken);
             CREATE TABLE IF NOT EXISTS blocks (
                 blockId TEXT PRIMARY KEY, manifestId TEXT, block TEXT,
                 firstPoster TEXT, firstPostedAt INTEGER, confirmers TEXT);
@@ -37,7 +39,7 @@ export class SqliteStore implements StoragePort {
     close(): void { this.db.close(); }
 
     async putManifest(m: ManifestRecord): Promise<void> {
-        this.db.prepare('INSERT OR REPLACE INTO manifests VALUES (@manifestId,@manifest,@ownerPubkey,@ownerSig,@email,@epochSize,@createdAt)')
+        this.db.prepare('INSERT OR REPLACE INTO manifests VALUES (@manifestId,@manifest,@ownerPubkey,@ownerSig,@email,@epochSize,@createdAt,@dataToken,@boardToken)')
             .run({ ...m, email: m.email ?? null });
     }
     async getManifest(manifestId: string): Promise<ManifestRecord | null> {
@@ -46,6 +48,11 @@ export class SqliteStore implements StoragePort {
     }
     async listManifests(): Promise<ManifestRecord[]> {
         return (this.db.prepare('SELECT * FROM manifests').all() as ManifestRow[]).map((r) => this.toManifest(r));
+    }
+    async getManifestByToken(token: string): Promise<{ manifest: ManifestRecord; kind: 'data' | 'board' } | null> {
+        const r = this.db.prepare('SELECT * FROM manifests WHERE dataToken=? OR boardToken=?').get(token, token) as ManifestRow | undefined;
+        if (!r) return null;
+        return { manifest: this.toManifest(r), kind: r.dataToken === token ? 'data' : 'board' };
     }
 
     async getBlock(blockId: string): Promise<BlockRecord | null> {
@@ -88,7 +95,7 @@ export class SqliteStore implements StoragePort {
     }
 
     private toManifest(r: ManifestRow): ManifestRecord {
-        return { manifestId: r.manifestId, manifest: r.manifest, ownerPubkey: r.ownerPubkey, ownerSig: r.ownerSig, email: r.email ?? undefined, epochSize: r.epochSize, createdAt: r.createdAt };
+        return { manifestId: r.manifestId, manifest: r.manifest, ownerPubkey: r.ownerPubkey, ownerSig: r.ownerSig, email: r.email ?? undefined, epochSize: r.epochSize, createdAt: r.createdAt, dataToken: r.dataToken, boardToken: r.boardToken };
     }
     private toBlock(r: BlockRow): BlockRecord {
         return { block: JSON.parse(r.block) as SignedBlock, blockId: r.blockId, firstPoster: r.firstPoster, firstPostedAt: r.firstPostedAt, confirmers: JSON.parse(r.confirmers) as BlockRecord['confirmers'] };

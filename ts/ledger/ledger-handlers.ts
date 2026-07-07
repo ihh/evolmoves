@@ -4,7 +4,7 @@
  * clock injected (`now`) so they stay deterministic + unit-testable and the Express/Lambda shell supplies
  * `Date.now()`.  Crypto is reused from `./block` + `./identity`; reputation from `./reputation`.
  */
-import { hexToBytes, utf8ToBytes } from '@noble/hashes/utils.js';
+import { hexToBytes, utf8ToBytes, randomBytes, bytesToHex } from '@noble/hashes/utils.js';
 import { type SignedBlock, type KeyClaim, blockId, verifyBlock, verifyKeyClaim, linksTo } from './block';
 import { verifyBytes } from './identity';
 import type { StoragePort, BlockRecord } from './storage';
@@ -16,16 +16,45 @@ export interface ManifestInput {
     manifest: string; manifestId: string; ownerPubkey: string; ownerSig: string; epochSize: number; email?: string;
 }
 
-/** Verify the owner's signature over the manifestId, then store (idempotent). */
-export async function submitManifest(store: StoragePort, input: ManifestInput, now: number): Promise<{ ok: boolean; reason?: string }> {
+/** Verify the owner's signature over the manifestId, mint the two capability URLs, then store (idempotent —
+ *  a re-submit returns the existing tokens rather than minting new ones). */
+export async function submitManifest(store: StoragePort, input: ManifestInput, now: number): Promise<{ ok: boolean; reason?: string; dataUrl?: string; boardUrl?: string }> {
     let ok = false;
     try { ok = verifyBytes(hexToBytes(input.ownerPubkey), hexToBytes(input.ownerSig), utf8ToBytes(input.manifestId)); } catch { /* bad hex */ }
     if (!ok) return { ok: false, reason: 'invalid owner signature' };
     if (input.epochSize <= 0) return { ok: false, reason: 'epochSize must be positive' };
-    if (!(await store.getManifest(input.manifestId))) {
-        await store.putManifest({ ...input, createdAt: now });
+    const existing = await store.getManifest(input.manifestId);
+    if (existing) return { ok: true, dataUrl: `/data/${existing.dataToken}`, boardUrl: `/board/${existing.boardToken}` };
+    const dataToken = bytesToHex(randomBytes(24)), boardToken = bytesToHex(randomBytes(24));   // unguessable capabilities
+    await store.putManifest({ ...input, createdAt: now, dataToken, boardToken });
+    return { ok: true, dataUrl: `/data/${dataToken}`, boardUrl: `/board/${boardToken}` };
+}
+
+// --- capability-URL views: two independently-shareable unguessable surfaces per manifest ---
+
+/** The DATA view (share the data URL to reveal the sequences + results): manifest content + its blocks. Never
+ *  leaks the capability tokens; a board token cannot open it (kind check). */
+export async function getData(store: StoragePort, token: string): Promise<{ ok: boolean; reason?: string; manifestId?: string; manifest?: string; epochSize?: number; blocks?: unknown[] }> {
+    const found = await store.getManifestByToken(token);
+    if (!found || found.kind !== 'data') return { ok: false, reason: 'not found' };
+    const blocks = (await store.listBlocksByManifest(found.manifest.manifestId))
+        .map((b) => ({ blockId: b.blockId, chainId: b.block.chainId, height: b.block.height, nextStateHash: b.block.nextStateHash, tier: b.block.tier }));
+    return { ok: true, manifestId: found.manifest.manifestId, manifest: found.manifest.manifest, epochSize: found.manifest.epochSize, blocks };
+}
+
+/** The BOARD view (share the board URL to reveal WHO contributed): per-manifest discovery/confirmation counts
+ *  by signer. A data token cannot open it. */
+export async function getBoard(store: StoragePort, token: string): Promise<{ ok: boolean; reason?: string; manifestId?: string; contributors?: { signer: string; discoveries: number; confirmations: number }[] }> {
+    const found = await store.getManifestByToken(token);
+    if (!found || found.kind !== 'board') return { ok: false, reason: 'not found' };
+    const tally = new Map<string, { discoveries: number; confirmations: number }>();
+    const bump = (s: string, k: 'discoveries' | 'confirmations') => { const t = tally.get(s) ?? { discoveries: 0, confirmations: 0 }; t[k]++; tally.set(s, t); };
+    for (const b of await store.listBlocksByManifest(found.manifest.manifestId)) {
+        bump(b.firstPoster, 'discoveries');
+        for (const c of b.confirmers) bump(c.signer, 'confirmations');
     }
-    return { ok: true };                                  // idempotent: re-submitting the same manifest is fine
+    const contributors = [...tally.entries()].map(([signer, t]) => ({ signer, ...t })).sort((a, b) => (b.discoveries + b.confirmations) - (a.discoveries + a.confirmations));
+    return { ok: true, manifestId: found.manifest.manifestId, contributors };
 }
 
 // --- postBlock: verify, link, dedup, first-poster (anti-poaching) ---
