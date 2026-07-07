@@ -41,6 +41,30 @@ use crate::smide::{
 use crate::tree::{parse_branch, Tree, make_branch_key};
 use rustc_hash::FxHashMap;
 
+// -----------------------------------------------------------------------------
+// Deterministic scalar transcendentals — the WASM-everywhere det-math substrate (M2a).
+//
+// The sole cross-engine bit-identicality leak is the `Math.*` transcendentals: each
+// JS engine's libm differs in the last ULP (IEEE-754 does not mandate correct rounding
+// for exp/log/pow/…).  These expose Rust's `f64` transcendentals — the pure-software
+// `libm` compiled into this wasm binary — which are IDENTICAL across every wasm runtime
+// AND identical to the same calls inside the Rust kernel ports (ONE libm everywhere, so
+// a `detmath.log` in a JS prior matches an `f64::ln` in a Rust port bit-for-bit).
+// `ts/detmath.ts` calls these; a raw-`Math.*` lint keeps chain-affecting code off the
+// nondeterministic engine libm.  Basic arithmetic (+ − × ÷ √) is already IEEE-754
+// bit-identical across engines and needs no such wrapper.
+// -----------------------------------------------------------------------------
+#[wasm_bindgen]
+pub fn det_exp(x: f64) -> f64 { x.exp() }
+#[wasm_bindgen]
+pub fn det_ln(x: f64) -> f64 { x.ln() }
+#[wasm_bindgen]
+pub fn det_ln_1p(x: f64) -> f64 { x.ln_1p() }
+#[wasm_bindgen]
+pub fn det_exp_m1(x: f64) -> f64 { x.exp_m1() }
+#[wasm_bindgen]
+pub fn det_powf(x: f64, y: f64) -> f64 { x.powf(y) }
+
 /// SMIDE log-Forward likelihood over a full (unbanded) envelope.
 ///
 /// Inputs (all row-major where 2D):
