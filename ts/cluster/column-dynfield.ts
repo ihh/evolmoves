@@ -24,7 +24,7 @@
  * Column-changing (alignment) moves are supported via the born-only repair with site-class
  * threading (`dynfield-repair.ts`, the latent-field analogue of the cap-2 DP-6a repair).
  */
-import { Real, RandomNumberGenerator } from './../mathutil';
+import { Real, RandomNumberGenerator , Util } from './../mathutil';
 import { TKF92Params, getTempCoup, getTempSub } from '../tkf';
 import { LogTargetTerm, ChainState, StateSlot, LikelihoodFactorOverride } from '../priors';
 import { crpLogDensity } from './cap2-crp';
@@ -198,7 +198,7 @@ export function columnDynfieldPrior(base: TKF92Params, params0: DynfieldParams, 
     const piClass = getParams(state.extra).piClass;
     const ctx = buildClusterContext(state.history);
     let lp = 0;
-    for (const col of ctx.msa) { const c = sc.get(ctx.colHash.get(col)!) ?? 0; lp += Math.log(piClass[c]); }
+    for (const col of ctx.msa) { const c = sc.get(ctx.colHash.get(col)!) ?? 0; lp += Util.log(piClass[c]); }
     return lp;
   };
 

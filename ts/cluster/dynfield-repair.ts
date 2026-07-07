@@ -37,7 +37,7 @@
  * the repair THROWS if `T_sub ≠ 1` (loud, not silently wrong).  Annealed (Neal) repair is cap-2-only
  * (`annealedRepairBookkeeping` throws for `maxBlockSize > 2`), so dynfield uses only this DP-6a path.
  */
-import { Real, RandomNumberGenerator } from './../mathutil';
+import { Real, RandomNumberGenerator , Util } from './../mathutil';
 import { History, BuildMSA } from '../history';
 import { GetTreeNodes, Node } from '../tree';
 import { ColumnResidues } from '../msa';
@@ -115,9 +115,9 @@ export function dynfieldRepairBookkeeping(
   // of the destroyed columns' classes (drawn from the prior in the reverse move).
   const classDraw = new Map<string, number>();
   let logQfwd = 0;
-  for (const h of red.wHashes) { const c = drawClass(piClass, rng); classDraw.set(h, c); logQfwd += Math.log(piClass[c]); }
+  for (const h of red.wHashes) { const c = drawClass(piClass, rng); classDraw.set(h, c); logQfwd += Util.log(piClass[c]); }
   let logQrev = 0;
-  for (const h of red.destroyedHashes) { const c = oldSC.get(h) ?? 0; logQrev += Math.log(piClass[c]); }
+  for (const h of red.destroyedHashes) { const c = oldSC.get(h) ?? 0; logQrev += Util.log(piClass[c]); }
   const classProposalRatio = logQrev - logQfwd;
 
   // New site-class map: persisting carried by coord-key (destroyed dropped), born from the draw.

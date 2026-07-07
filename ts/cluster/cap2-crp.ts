@@ -20,7 +20,7 @@
  * StringMap): `partner: number[]` over items {0..M-1}, with `partner[i] = i` for a
  * singleton and `partner[i] = j`, `partner[j] = i` for the pair {i, j}.
  */
-import { RandomNumberGenerator } from './../mathutil';
+import { RandomNumberGenerator , Util } from './../mathutil';
 import { logGamma } from '../substmodels/gamma';
 
 /** A cap-2 partition of {0..M-1}: `partner[i] = i` (singleton) or the pair partner. */
@@ -39,7 +39,7 @@ export function partitionSummary(partner: Cap2Partition): PartitionSummary {
 
 /** `log P(C | α_z) = log Γ(α_z) + (S+P) log α_z − log Γ(α_z + M)` (\eqref{tkfdp-crp-density-cap2}). */
 export function crpCap2LogDensity(summary: PartitionSummary, alphaZ: number): number {
-  return logGamma(alphaZ) + summary.K * Math.log(alphaZ) - logGamma(alphaZ + summary.M);
+  return logGamma(alphaZ) + summary.K * Util.log(alphaZ) - logGamma(alphaZ + summary.M);
 }
 
 /**
@@ -57,7 +57,7 @@ export function crpCap2LogDensity(summary: PartitionSummary, alphaZ: number): nu
 export function crpLogDensity(blockSizes: number[], alphaZ: number): number {
   let M = 0, blockTerm = 0;
   for (const s of blockSizes) { M += s; blockTerm += logGamma(s); }
-  return logGamma(alphaZ) + blockSizes.length * Math.log(alphaZ) + blockTerm - logGamma(alphaZ + M);
+  return logGamma(alphaZ) + blockSizes.length * Util.log(alphaZ) + blockTerm - logGamma(alphaZ + M);
 }
 
 /** Block sizes (one entry per distinct table) from a `blockId: number[]` codec

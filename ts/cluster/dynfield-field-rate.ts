@@ -17,7 +17,7 @@
  * ({@link yangGammaBinMeans}`(1, ·) = [1.0]` EXACTLY), so the outer `logSumExp` collapses to the ONE
  * Increment-A term at `ρ_chain·1`.
  */
-import { Real } from '../mathutil';
+import { Real , Util } from '../mathutil';
 import { yangGammaBinMeans } from '../substmodels/gamma';
 
 /** A discretised-Γ+invariant rate mixture: parallel `rates[b]` (multipliers `m_b ≥ 0`) and
@@ -50,10 +50,10 @@ export function discretisedGammaInvBins(Kr: number, alphaGamma: Real, pInv: Real
   const means = yangGammaBinMeans(Kr, alphaGamma);        // K_r quantile-MEANS, mean 1 (K_r=1 → [1.0])
   const rates: Real[] = [];
   const logW: Real[] = [];
-  if (pInv > 0) { rates.push(0); logW.push(Math.log(pInv)); }
+  if (pInv > 0) { rates.push(0); logW.push(Util.log(pInv)); }
   const wGamma = (1 - pInv) / Kr;
   if (wGamma > 0) {
-    const lwGamma = Math.log(wGamma);
+    const lwGamma = Util.log(wGamma);
     for (const m of means) { rates.push(m); logW.push(lwGamma); }
   }
   return { rates, logW };

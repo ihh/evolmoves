@@ -63,12 +63,7 @@ function isAllowedException(module: string, hitText: string): boolean {
  * visible.  A raw transcendental in a file that is neither guarded nor listed here is a build failure.
  */
 const WIDENING_BACKLOG = new Set([
-    'alignment-auxiliary.ts', 'ancestral.ts', 'cli/evolmoves.ts', 'cluster/cap2-crp.ts', 'cluster/cat-moves.ts',
-    'cluster/cluster-moves.ts', 'cluster/column-crp.ts', 'cluster/column-dynfield.ts', 'cluster/covariation-model.ts',
-    'cluster/dynfield-emission.ts', 'cluster/dynfield-field-moves.ts', 'cluster/dynfield-field-rate.ts',
-    'cluster/dynfield-hr.ts', 'cluster/dynfield-kernel.ts', 'cluster/dynfield-moves.ts', 'cluster/dynfield-repair.ts',
-    'cluster/dynfield-simulator.ts', 'cluster/dynfield-site-rate.ts', 'cluster/dynfield-split-merge.ts',
-    'cluster/pair-marginal.ts', 'cluster/pinned-realign.ts', 'cluster/reassign.ts', 'felsenstein-paired.ts',
+    'alignment-auxiliary.ts', 'ancestral.ts', 'cli/evolmoves.ts',                     'felsenstein-paired.ts',
     'fsa/derivatives.ts', 'fsa/newton.ts', 'fsa/pair_fb.ts', 'fsa/pair_posteriors.ts', 'fsa/pair_selection.ts',
     'fsa/profile_nj.ts', 'fsa/profile_pair.ts', 'fsa/viterbi_linspace.ts', 'fsa/viterbi_sl.ts',
     'geometric-gap-target.ts', 'multifamily-mcmc.ts', 'multifamily-sharedtree.ts', 'phylogeo/mascot.ts',
