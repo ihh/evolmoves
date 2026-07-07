@@ -25,7 +25,7 @@ export class LedgerClient {
     postBlock(block: SignedBlock) { return this.post<{ status: 'discovery' | 'confirmation' | 'rejected'; blockId?: string; reason?: string }>('/block', block); }
     postKeyClaim(claim: KeyClaim) { return this.post<{ ok: boolean; reason?: string }>('/keyclaim', claim); }
     getWork(manifestId: string) { return this.get('/work?manifestId=' + encodeURIComponent(manifestId)); }
-    getLeaderboard() { return this.get<{ signerId: string; reputation: number }[]>('/leaderboard'); }
+    getLeaderboard() { return this.get<{ signerId: string; repCpu: number; repGpu: number }[]>('/leaderboard'); }
     getData(token: string) { return this.get('/data/' + token); }
     getBoard(token: string) { return this.get('/board/' + token); }
 
