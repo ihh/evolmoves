@@ -32,7 +32,7 @@ import {
     scoreCarriedEdge, pickProportionalLog, selectionLogQ, AttachmentPoint,
 } from './mcmc-runner';
 import { CollectionState, StateSlot, ChainState, LogTargetTerm, Operator } from './priors';
-import { Real, logSumExp } from './mathutil';
+import { Real, logSumExp , Util } from './mathutil';
 import { BranchLengthMap, makeBranchKey, parseBranch, degree, Node, GetTreeNodes } from './tree';
 import { TKF92Params, tkf92ParamsFromState } from './tkf';
 import { makeTargetLogLikelihood, PruneGraftAlign, pruneGraftAlignForward, PGAForwardBreakdown } from './mcmc';
@@ -165,10 +165,10 @@ const DEFAULT_BLOCK_WEIGHTS: MCMCConfig['moveWeights'] = {
     alignSubtree: 5, alignBranch: 3, alignNode: 3, pruneGraftAlign: 0, pruneGraft: 0,
 };
 const expLogPrior = (rate: Real) => (bE: BranchLengthMap): Real => {
-    let s = 0; for (const v of bE.values()) s += Math.log(rate) - rate * v; return s;
+    let s = 0; for (const v of bE.values()) s += Util.log(rate) - rate * v; return s;
 };
 const lognormalLogPrior = (sigma: Real) => (r: Real): Real =>
-    r > 0 ? -Math.log(r) - Math.log(sigma) - 0.5 * (Math.log(r) / sigma) ** 2 : -Infinity;
+    r > 0 ? -Util.log(r) - Util.log(sigma) - 0.5 * (Util.log(r) / sigma) ** 2 : -Infinity;
 
 /** Golden-ratio odd stride to decorrelate per-family / per-round seed streams. */
 const SEED_STRIDE = 0x9e3779b9;
@@ -308,7 +308,7 @@ export async function runSharedTreeMultiFamilyMCMC(
         // ---- per-family RATE-MULTIPLIER moves (single-family MH; r_0 fixed) ----
         for (let f = 1; f < N; f++) {
             const logAlpha = (bRng() * 2 - 1) * rateScaleBound;
-            const rNew = rate[f] * Math.exp(logAlpha);
+            const rNew = rate[f] * Util.exp(logAlpha);
             const matHist = materializeEffectiveLengths(families[f].history, bE, rNew);
             const merged = mergedParamExtra(currentGlobal, families[f].extra);
             const params = tkf92ParamsFromState(merged, config.params);
@@ -316,7 +316,7 @@ export async function runSharedTreeMultiFamilyMCMC(
             // Single positive-real multiplicative proposal ⇒ Jacobian = logAlpha.
             const logAccept = (llNew - currentLL[f]) + (rLogPrior(rNew) - rLogPrior(rate[f])) + logAlpha;
             rProposed++;
-            if (Math.log(bRng()) < logAccept) {
+            if (Util.log(bRng()) < logAccept) {
                 rate[f] = rNew;
                 families[f].extra.set(RATE_MULTIPLIER_SLOT, { kind: 'RealArray', value: [rNew] });
                 currentLL[f] = llNew;
@@ -331,7 +331,7 @@ export async function runSharedTreeMultiFamilyMCMC(
             let proposal: GlobalProposal;
             if (useBL) {
                 const logAlpha = (gRng() * 2 - 1) * blScaleBound;
-                const bENew = scaleBranchLengths(currentGlobal.get('tree.branchLengths')!.value as BranchLengthMap, Math.exp(logAlpha));
+                const bENew = scaleBranchLengths(currentGlobal.get('tree.branchLengths')!.value as BranchLengthMap, Util.exp(logAlpha));
                 const candidate = new Map(currentGlobal);
                 candidate.set('tree.branchLengths', { kind: 'RealMap', value: bENew } as StateSlot);
                 proposal = { proposed: candidate, logHR: bENew.size * logAlpha }; // scale nBranches positive reals
@@ -448,7 +448,7 @@ export async function proposeSharedTopologyStep(
     const u = tRng();                                       // shared split-offset fraction
     // Offset Jacobian, in SHARED coords (r_f cancels), counted ONCE — mirrors
     // tryTkfdpTopology's logLengthCorrection (mcmc-runner.ts:1637).
-    const logLengthCorrection = Math.log(l_ln) - Math.log(l_ij + l_jk);
+    const logLengthCorrection = Util.log(l_ln) - Util.log(l_ij + l_jk);
 
     // ---- per-family realignment via PruneGraftAlign, SAME attachment + offset ----
     const proposedHists: History[] = new Array(N);
@@ -507,7 +507,7 @@ export async function proposeSharedTopologyStep(
     if (Number.isNaN(logAccept)) throw new Error('proposeSharedTopologyStep: NaN logAccept');
     const debug = { sumPgaLogHR, logLengthCorrection, dPriorBE, dTopoPrior, logAccept, proposedRefHistory: proposedHists[0], proposedBE: newBE };
 
-    if (Math.log(tRng()) < logAccept) {
+    if (Util.log(tRng()) < logAccept) {
         for (let f = 0; f < N; f++) families[f].history = proposedHists[f];   // ATOMIC in-place swap
         const newGlobal = new Map(currentGlobal);
         newGlobal.set('tree.branchLengths', { kind: 'RealMap', value: newBE } as StateSlot);
@@ -603,7 +603,7 @@ export async function proposeSharedTopologyMTM(
     const l_ij = bE.get(makeBranchKey(i, j));
     const l_jk = bE.get(makeBranchKey(j, k));
     if (l_ln === undefined || l_jx === undefined || l_ij === undefined || l_jk === undefined) return reject;
-    const logLengthCorrection = Math.log(l_ln) - Math.log(l_ij + l_jk);    // once (fixed attachment)
+    const logLengthCorrection = Util.log(l_ln) - Util.log(l_ij + l_jk);    // once (fixed attachment)
 
     // ---- forward K offset tries ----
     type Try = { proposedHists: History[]; bds: PGAForwardBreakdown[]; logWtry: Real };
@@ -702,7 +702,7 @@ export async function proposeSharedTopologyMTM(
     if (Number.isNaN(logA)) throw new Error('proposeSharedTopologyMTM: NaN logA');
     const debug = { sumPgaLogHR: logZF - logZR, logLengthCorrection, dPriorBE, dTopoPrior, logAccept: logA, proposedRefHistory: Hp[0], proposedBE: newBE };
 
-    if (Math.log(tRng()) < logA) {
+    if (Util.log(tRng()) < logA) {
         for (let f = 0; f < N; f++) families[f].history = Hp[f];
         const newGlobal = new Map(currentGlobal);
         newGlobal.set('tree.branchLengths', { kind: 'RealMap', value: newBE } as StateSlot);

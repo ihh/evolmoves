@@ -62,12 +62,7 @@ function isAllowedException(module: string, hitText: string): boolean {
  * migrates to Util.*, DELETE its line here** — the list shrinks monotonically and the remaining work stays
  * visible.  A raw transcendental in a file that is neither guarded nor listed here is a build failure.
  */
-const WIDENING_BACKLOG = new Set([
-    'alignment-auxiliary.ts', 'ancestral.ts', 'cli/evolmoves.ts',                     'felsenstein-paired.ts',
-            'geometric-gap-target.ts', 'multifamily-mcmc.ts', 'multifamily-sharedtree.ts', 'phylogeo/mascot.ts',
-    'phylogeo/trait-ctmc.ts', 'posterior/stepping-stone.ts', 'postproc/mcc.ts', 'priors.ts', 'replica-mcmc.ts',
-    'run-analysis.ts', 'simulator.ts', 'slice.ts', 'submat.ts',                         'summed-out-examples.ts',     'tree-consensus.ts',
-]);
+const WIDENING_BACKLOG = new Set([]);
 
 /** Directories / files that are NOT chain-eligible (never signed) and so are exempt from the scan. */
 function isExempt(rel: string): boolean {

@@ -16,7 +16,7 @@
  */
 import { runMCMC, MCMCConfig, MCMCResult, buildTargetConfig, bindExtra } from './mcmc-runner';
 import { CollectionState, StateSlot, ChainState, LogTargetTerm, Operator, CollectionOperator, mergedExtra, emptyExtraState } from './priors';
-import { Real } from './mathutil';
+import { Real , Util } from './mathutil';
 import { TKF92Params, tkf92ParamsFromState, TKF92_SLOT_SPECS } from './tkf';
 import { makeTargetLogLikelihood } from './mcmc';
 import { mersenneTwisterRNG, forkRng } from './rng';
@@ -470,7 +470,7 @@ export async function globalMetropolisStep(
     if (Number.isNaN(logAccept)) {
         throw new Error('globalMetropolisStep: NaN logAccept (likelihood/prior bug).');
     }
-    if (Math.log(rng()) < logAccept) {
+    if (Util.log(rng()) < logAccept) {
         return { accepted: true, globalExtra: proposal.proposed, currentLL: [...propLL], logAccept };
     }
     return { accepted: false, globalExtra: currentGlobal, currentLL, logAccept };

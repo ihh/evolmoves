@@ -28,7 +28,7 @@
  * land in a follow-up under the same interface.
  */
 
-import { Integer, Real, RandomNumberGenerator } from './mathutil';
+import { Integer, Real, RandomNumberGenerator , Util } from './mathutil';
 import { ForkedRng } from './rng';
 import { Tree, BranchLengthMap, BranchKey, Node } from './tree';
 import { History, EnvelopeCoordinates } from './history';
@@ -1335,7 +1335,7 @@ export function exponentialBranchLengthPrior(rate: Real): LogTargetTerm {
     if (!(rate > 0) || !Number.isFinite(rate)) {
         throw new Error(`exponentialBranchLengthPrior: rate must be positive finite, got ${rate}`);
     }
-    const logRate = Math.log(rate);
+    const logRate = Util.log(rate);
     return {
         name: 'exponentialBranchLengthPrior',
         stateSchema: [],
@@ -1355,7 +1355,7 @@ export function exponentialBranchLengthPrior(rate: Real): LogTargetTerm {
             for (const bk of tree) {
                 let u = rng();
                 while (u <= 0) u = rng();
-                branchLength.set(bk as BranchKey, -Math.log(u) / rate);
+                branchLength.set(bk as BranchKey, -Util.log(u) / rate);
             }
             return { branchLength };
         },

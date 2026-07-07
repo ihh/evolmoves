@@ -1,4 +1,4 @@
-import { Real, Integer } from './mathutil';
+import { Real, Integer , Util } from './mathutil';
 import * as math from 'mathjs';
 import { reversibleExpWasm } from './wasm/submat-wasm';
 import { Alphabet, SymIndex, AlphabetMapping, validatePrefixCode } from './sequence';
@@ -383,7 +383,7 @@ export class DenseRateMatrix implements RateMatrix {
       const { V, lam, Vinv } = this.eig;
       const n = lam.length;
       const d: Real[] = new Array(n);
-      for (let k = 0; k < n; k++) d[k] = Math.exp(lam[k] * time);
+      for (let k = 0; k < n; k++) d[k] = Util.exp(lam[k] * time);
       const R: Real[][] = Array.from({ length: n }, () => new Array(n).fill(0));
       for (let i = 0; i < n; i++) {
         const Vi = V[i];
@@ -685,7 +685,7 @@ export function makeGeometricGrid(cMin: Real, ratio: Real, K: Integer): Real[] {
     throw new Error(`makeGeometricGrid: K must be an integer ≥ 2, got ${K}`);
   }
   const out: Real[] = new Array(K);
-  for (let k = 0; k < K; k++) out[k] = cMin * Math.pow(ratio, k);
+  for (let k = 0; k < K; k++) out[k] = cMin * Util.pow(ratio, k);
   return out;
 }
 

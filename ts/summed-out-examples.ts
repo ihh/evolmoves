@@ -32,7 +32,7 @@
  * reproduces the ordinary base-TKF92 chain (the identity golden) — the sanity anchor that
  * the machinery is a faithful re-expression of the base model.
  */
-import { Real, logSumExp } from './mathutil';
+import { Real, logSumExp , Util } from './mathutil';
 import { History } from './history';
 import { TKF92Params } from './tkf';
 import { LogTargetTerm } from './priors';
@@ -76,15 +76,15 @@ export function makeFixedPairHMM(pi: number[], opts: FixedPairHMMOpts = {}): Fix
   const e = 1 - alpha - 2 * beta;
   if (e <= 0) throw new Error(`makeFixedPairHMM: need alpha+2β<1 (got α=${alpha}, β=${beta}, e=${e}).`);
   if (lambda < 0 || lambda >= 1) throw new Error(`makeFixedPairHMM: need λ∈[0,1) (got ${lambda}).`);
-  const logPi = pi.map((p) => (p > 0 ? Math.log(p) : -Infinity));
-  const logAlpha = Math.log(alpha), logBeta = Math.log(beta), logE = Math.log(e);
+  const logPi = pi.map((p) => (p > 0 ? Util.log(p) : -Infinity));
+  const logAlpha = Util.log(alpha), logBeta = Util.log(beta), logE = Util.log(e);
   const rho = (alpha + beta) / (1 - beta);          // < 1  ⇒  proper (Σ_L G(L) = 1)
-  const logRho = Math.log(rho);
-  const logMargConst = Math.log(e / (1 - beta));     // G(L) = [e/(1−β)]·ρ^L  (geometric length)
+  const logRho = Util.log(rho);
+  const logMargConst = Util.log(e / (1 - beta));     // G(L) = [e/(1−β)]·ρ^L  (geometric length)
 
   // Symmetric joint match emission π(a)·P_sub(b|a) = (1−λ)π(a)[a=b] + λ·π(a)π(b).
   const logEmitM = (a: number, b: number): Real =>
-    logPi[a] + Math.log((a === b ? 1 - lambda : 0) + lambda * pi[b]);
+    logPi[a] + Util.log((a === b ? 1 - lambda : 0) + lambda * pi[b]);
 
   const logJoint = (x: number[], y: number[]): Real => {
     const Lx = x.length, Ly = y.length;
