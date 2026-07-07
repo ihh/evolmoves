@@ -50,7 +50,13 @@ function allocate(weights: number[], total: number): number[] {
     return px;
 }
 
-export function LiveHistoryView({ snapshot }: { snapshot: LiveSnapshot }) {
+export function LiveHistoryView({ snapshot, running }: { snapshot: LiveSnapshot; running: boolean }) {
+    // Read live inside the rAF: when the chain has STOPPED, freeze the ancestral "boil" (draw each internal
+    // cell's actual sampled state instead of time-stepping through the K posterior draws) — the recency
+    // decay keeps running so sizes settle to rest.  A ref (not state) so the rAF sees the latest without
+    // re-subscribing.
+    const runningRef = useRef(running);
+    runningRef.current = running;
     const boxRef = useRef<HTMLDivElement>(null);
     const treeCanvasRef = useRef<HTMLCanvasElement>(null);
     const msaCanvasRef = useRef<HTMLCanvasElement>(null);
@@ -159,7 +165,8 @@ export function LiveHistoryView({ snapshot }: { snapshot: LiveSnapshot }) {
                 mctx.fillStyle = `rgb(${GAP_COLOR[0]},${GAP_COLOR[1]},${GAP_COLOR[2]})`;
                 mctx.fillRect(0, 0, fixedW, fixedH);
                 const boilDraws = snap.boilDraws, bidx = boilIdxRef.current;
-                const K = boilDraws ? boilDraws.length : 0, step = Math.floor(tSec * BOIL_HZ);
+                // Freeze the boil once the chain stops (K→0 ⇒ internal cells render their actual sampled state).
+                const K = (runningRef.current && boilDraws) ? boilDraws.length : 0, step = Math.floor(tSec * BOIL_HZ);
                 for (let r = 0; r < nRows; r++) {
                     const row = matrix[r], rh = h[r], cr = lcell[r] ?? [], leaf = snap.isLeaf[r];
                     const bi = leaf ? -1 : bidx[r]; let x = 0;
