@@ -248,6 +248,26 @@ export function App() {
             <div className="run-section">
                 {sampler.status === 'running' ? (
                     <button className="run-cta running" onClick={sampler.stop} title="Stop the run and keep the trace collected so far">■ Stop</button>
+                ) : sampler.status === 'done' ? (
+                    // A run has finished — the chain is a resumable epoch chain.  Primary CTA continues
+                    // the SAME chain (bit-exactly), muted secondary restarts fresh.
+                    <div className="run-cta-group">
+                        <button
+                            className="run-cta"
+                            title="Run one more epoch from the retained checkpoint — the trace compounds (bit-exact resume)."
+                            onClick={sampler.runMore}
+                        >
+                            ▶ Run {(sampler.summary?.epochSize ?? 0).toLocaleString()} more
+                        </button>
+                        <button
+                            className="run-cta muted"
+                            disabled={!canRun}
+                            title="Discard this chain and start a fresh run from the beginning."
+                            onClick={() => built?.manifest && sampler.start(built.manifest, gpuPolicy)}
+                        >
+                            ↺ Restart
+                        </button>
+                    </div>
                 ) : (
                     <button
                         className="run-cta"

@@ -542,6 +542,15 @@ code {
 .run-cta:disabled { box-shadow: none; }
 .run-cta.running { background: #d9342b; box-shadow: 0 2px 12px rgba(217, 52, 43, .32); }
 .run-cta.running:hover:not(:disabled) { background: #e5453c; }
+/* "Run N more" (primary) + "Restart" (muted secondary) shown side-by-side after a run finishes. */
+.run-cta-group { display: flex; gap: .6rem; align-items: center; flex-wrap: wrap; }
+.run-cta.muted {
+    background: transparent; color: var(--accent, #0071e3);
+    box-shadow: none; border: 1px solid rgba(0, 113, 227, .5);
+    font-size: .95rem; font-weight: 500; padding: .7rem 1.4rem;
+}
+.run-cta.muted:hover:not(:disabled) { background: rgba(0, 113, 227, .08); }
+.run-cta.muted:disabled { opacity: .5; }
 
 /* While a run is in flight the frozen config reads as a locked snapshot: dimmed + non-interactive. */
 .columns.running-frozen { opacity: .5; pointer-events: none; filter: saturate(.65); transition: opacity .25s ease; }

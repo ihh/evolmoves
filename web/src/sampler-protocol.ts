@@ -14,6 +14,7 @@ import type { GpuPolicy } from '../../ts/gpu-policy';
 // ---- main -> worker ----
 export type ToWorker =
     | { type: 'start'; manifest: RunManifest; gpuPolicy?: GpuPolicy }   // built.manifest + compute-backend choice
+    | { type: 'runMore' }                         // "Run N more": run ONE more epoch from the retained checkpoint
     | { type: 'cancel' };                         // best-effort; the hook also terminate()s
 
 // ---- worker -> main ----
@@ -97,4 +98,10 @@ export interface RunSummary {
     finalLogL: number;
     acceptance: Record<string, { accepted: number; proposed: number }>; // from MCMCResult.trace.acceptanceRates
     stoppedReason?: string;          // MCMCResult.stoppedReason if any
+    // --- ledger / epoch chain (the resumable, verifiable checkpoint) ---
+    epochSize: number;               // N — iterations per epoch ("Run N more" runs exactly this many)
+    chainHeight: number;             // number of completed epochs (each a signed ledger block)
+    blockHash: string[];             // per-epoch blockId, a hash chain (see ts/ledger/epoch.ts)
+    chainId: string;                 // the chain's seed / identity
+    tier: string;                    // execution tier (wasm-f64 = bit-exact; gpu-f32 = statistical)
 }

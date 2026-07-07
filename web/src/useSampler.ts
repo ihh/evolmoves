@@ -110,6 +110,16 @@ export function useSampler() {
         }
     }, [teardown]);
 
+    // "Run N more": resume the SAME chain by running one more epoch of N from the worker's retained
+    // checkpoint (the trace compounds).  Only valid on a live worker that has already finished a run.
+    const runMore = useCallback(() => {
+        const w = workerRef.current;
+        if (!w) return;                                      // no live worker (hard-stopped / never started)
+        setMeta((m) => ({ ...m, status: 'running' }));
+        setTick((t) => t + 1);
+        w.postMessage({ type: 'runMore' });
+    }, []);
+
     const start = useCallback((manifest: RunManifest, gpuPolicy?: GpuPolicy) => {
         teardown();                                           // re-run: kill any prior worker + pending frame first
         resetLive();
@@ -150,7 +160,11 @@ export function useSampler() {
                     break;
                 case 'done':
                     progressRef.current = { iter: msg.summary.iterations, total: progressRef.current.total || msg.summary.iterations };
-                    teardown();                               // finished — free the worker (holds the whole kernel graph)
+                    // Epoch model: KEEP the worker alive so "Run N more" can resume the SAME chain from
+                    // its retained checkpoint (bit-exactly).  The worker is freed on a fresh start /
+                    // restart / unmount / error instead.  (It holds the whole kernel graph — the cost of
+                    // resumability.)
+                    if (stopFallbackRef.current != null) { clearTimeout(stopFallbackRef.current); stopFallbackRef.current = null; }
                     setMeta((m) => ({ ...m, status: 'done', summary: msg.summary }));
                     setTick((t) => t + 1);
                     break;
@@ -195,6 +209,6 @@ export function useSampler() {
     return {
         status: meta.status, series, snapshot: snapshotRef.current,
         progress: progressRef.current, diagnostics: diagRef.current, errorStack: meta.errorStack,
-        summary: meta.summary, results: meta.results, error: meta.error, seedInfo: meta.seedInfo, start, stop,
+        summary: meta.summary, results: meta.results, error: meta.error, seedInfo: meta.seedInfo, start, stop, runMore,
     };
 }
