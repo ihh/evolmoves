@@ -645,14 +645,14 @@ export function getTempCoup(p: { temperatures?: Map<string, Real>; temperatureCo
 export function temperWeights(m: Real[][], temperature?: Real): Real[][] {
     if (temperature === undefined || temperature === 1) return m;
     const inv = 1 / temperature;
-    return m.map(row => row.map(p => p === 0 ? 0 : Math.pow(p, inv)));
+    return m.map(row => row.map(p => p === 0 ? 0 : Util.pow(p, inv)));
 }
 
 /** 1D version of {@link temperWeights}, for I/D emission vectors. */
 export function temperWeights1D(v: Real[], temperature?: Real): Real[] {
     if (temperature === undefined || temperature === 1) return v;
     const inv = 1 / temperature;
-    return v.map(p => p === 0 ? 0 : Math.pow(p, inv));
+    return v.map(p => p === 0 ? 0 : Util.pow(p, inv));
 }
 
 /**
@@ -667,7 +667,7 @@ export type TKFProbs = {
     kappa: Real;
     nu: Real;
     /** Direct log-space values for α, 1−α, β, 1−β, γ, 1−γ.  Computed from
-     *  the model formulae rather than via `Math.log(realProb)` so that
+     *  the model formulae rather than via `Util.log(realProb)` so that
      *  underflow at extreme branch lengths (e.g. α rounding to 1.0 in
      *  float when μt < machine ε) doesn't poison downstream log-form
      *  constructions like the TKF92 triad transition matrix. */
@@ -841,12 +841,12 @@ export function ComputeTKFProbs(params: TKF92Params, t: Real, transitionsOnly = 
         logBeta = 0; log1mBeta = -Infinity;
         logGamma = -Infinity; log1mGamma = 0;
     } else {
-        const E1          = -Math.expm1(-muMinusLam * t);
+        const E1          = -Util.expm1(-muMinusLam * t);
         const denomMix    = muMinusLam + lambda * E1;
-        const logE1       = E1 === 0 ? -Infinity : Math.log(E1);
-        const logDenomMix = Math.log(denomMix);
-        logBeta     = Math.log(lambda) + logE1 - logDenomMix;
-        log1mBeta   = Math.log(muMinusLam) - logDenomMix;
+        const logE1       = E1 === 0 ? -Infinity : Util.log(E1);
+        const logDenomMix = Util.log(denomMix);
+        logBeta     = Util.log(lambda) + logE1 - logDenomMix;
+        log1mBeta   = Util.log(muMinusLam) - logDenomMix;
         const gammaTaylorThreshold = 1e-6;
         if (muMinusLam * t < gammaTaylorThreshold) {
             // Two-term Taylor: γ = (λt/2) · (1 - (5μ + 2λ)t/6).  The leading
@@ -857,13 +857,13 @@ export function ComputeTKFProbs(params: TKF92Params, t: Real, transitionsOnly = 
             if (t === 0) {
                 logGamma = -Infinity;
             } else {
-                logGamma = Math.log(lambda) + Math.log(t) - Math.LN2
-                         + Math.log1p(-correction);
+                logGamma = Util.log(lambda) + Util.log(t) - Math.LN2
+                         + Util.log1p(-correction);
             }
             log1mGamma = logGamma === -Infinity ? 0 : log1mexp(-logGamma);
         } else {
-            logGamma   = gamma === 0 ? -Infinity : Math.log(gamma);
-            log1mGamma = Math.log1p(-gamma);
+            logGamma   = gamma === 0 ? -Infinity : Util.log(gamma);
+            log1mGamma = Util.log1p(-gamma);
         }
     }
 
@@ -1054,7 +1054,7 @@ export class TKF92JointPairHMM extends SmidePairHMM {
         // directly.  At extreme branch lengths some entries (e.g. the M→D
         // entry, which has factor (1-α) ≈ μt at small t) are subnormal in
         // real space but representable in log; building in log avoids the
-        // precision loss that `Math.log(realEntry)` would introduce when
+        // precision loss that `Util.log(realEntry)` would introduce when
         // downstream code (logPathTransProb / SmideForwardMatrix) takes
         // sums of logs along a path.
         //
@@ -1066,8 +1066,8 @@ export class TKF92JointPairHMM extends SmidePairHMM {
         //     logT[i][j] = log(1-r) + logTKF91[i][j]
         const r = params.indel.r;
         const NINF = -Infinity;
-        const log_r   = r === 0 ? NINF : Math.log(r);
-        const log_1mr = Math.log1p(-r);
+        const log_r   = r === 0 ? NINF : Util.log(r);
+        const log_1mr = Util.log1p(-r);
         const logTKF91 = buildTKF91JointMatrixLog(probs);
 
         const logT: Real[][] = Array.from({ length: 5 }, () => new Array<Real>(5).fill(NINF));
@@ -1107,7 +1107,7 @@ export class TKF92JointPairHMM extends SmidePairHMM {
         // Log of zero handled by treating as -Infinity (matches the
         // structural-zero convention everywhere else).
         const bs = this.getSubBlockSize(); // substitution block (= A for single class)
-        const logPi = probs.pi.map(p => p > 0 ? Math.log(p) : NINF);
+        const logPi = probs.pi.map(p => p > 0 ? Util.log(p) : NINF);
         // Substitution-side tempering on emissions: log p / T_sub.
         const T_sub = getTempSub(params);
         const temper = (x: Real): Real => (T_sub === 1 || x === NINF) ? x : x / T_sub;
@@ -1116,7 +1116,7 @@ export class TKF92JointPairHMM extends SmidePairHMM {
         const logMatchBlocks: Real[][][] = probs.exp_Qt.map((blk, c) => {
             const off = c * bs;
             return blk.map((row, i) => row.map((x) => {
-                const le = x > 0 ? Math.log(x) : NINF;
+                const le = x > 0 ? Util.log(x) : NINF;
                 return temper((logPi[off + i] === NINF || le === NINF) ? NINF : logPi[off + i] + le);
             }));
         });
@@ -1191,7 +1191,7 @@ export function buildTKF91JointMatrix(probs: TKFProbs): Real[][] {
 
 /**
  * Log-space version of `buildTKF91JointMatrix`.  Returns a 5×5 matrix of
- * log-probabilities (entries are `Math.log(realEntry)` where `realEntry > 0`,
+ * log-probabilities (entries are `Util.log(realEntry)` where `realEntry > 0`,
  * and `-Infinity` for the structurally zero entries — the first column and
  * the absorbing E row).
  *
@@ -1208,15 +1208,15 @@ export function buildTKF91JointMatrixLog(probs: TKFProbs): Real[][] {
     const { kappa,
             logAlpha, log1mAlpha, logBeta, log1mBeta, logGamma, log1mGamma } = probs;
     // Read log-space TKF probabilities directly from `probs` (computed
-    // from the model formulae) — using `Math.log(real)` here would
+    // from the model formulae) — using `Util.log(real)` here would
     // underflow at extreme branch lengths where α rounds to 1.0 or β
     // rounds to 0 in IEEE double.
     const NINF = -Infinity;
     // κ ∈ (0,1) for a valid model.  κ≥1 (λ≥μ) or κ≤0 (transient boundary proposal) is a
     // zero-density state: log1p(−κ) / log(κ) would be NaN and poison every transition
     // entry; substitute −∞ (clean reject).  Valid κ is byte-identical to before.
-    const logKappa    = kappa > 0 ? Math.log(kappa) : NINF;
-    const log1mKappa  = kappa < 1 ? Math.log1p(-kappa) : NINF;
+    const logKappa    = kappa > 0 ? Util.log(kappa) : NINF;
+    const log1mKappa  = kappa < 1 ? Util.log1p(-kappa) : NINF;
     // Repeated combinations.
     const mrowM = log1mBeta + logKappa + logAlpha;
     const mrowI = logBeta;
@@ -1308,8 +1308,8 @@ export function tkf92RootLengthLogProb(
     // byte-identical to before, so no golden shifts.
     if (!(kappa > 0 && kappa < 1 && nu > 0 && nu < 1)) return -Infinity;
     const logP = L === 0
-        ? Math.log(1 - kappa)
-        : Math.log(kappa) + (L - 1) * Math.log(nu) + Math.log(1 - nu);
+        ? Util.log(1 - kappa)
+        : Util.log(kappa) + (L - 1) * Util.log(nu) + Util.log(1 - nu);
     return (temperature === undefined || temperature === 1) ? logP : logP / temperature;
 }
 
@@ -1337,7 +1337,7 @@ export function tkf92RegularizedSingletLogProb(
     const { lambda, mu, r } = indel;
     const kappa = lambda / mu;
     const nu = r + (1 - r) * kappa;
-    const logP = L * Math.log(nu) + Math.log(1 - nu);
+    const logP = L * Util.log(nu) + Util.log(1 - nu);
     return (temperature === undefined || temperature === 1) ? logP : logP / temperature;
 }
 
@@ -1606,8 +1606,8 @@ export class TriadHMM implements PairHMM {
         // log(1-r) + logTKF91); off-diag and terminal: logT = log(1-r) +
         // logTKF91.  SS (start) and EE (end) get no self-loop r-correction
         // — they're structural endpoints.
-        const log_r    = r === 0 ? NINF : Math.log(r);
-        const log_1mr  = Math.log1p(-r);
+        const log_r    = r === 0 ? NINF : Util.log(r);
+        const log_1mr  = Util.log1p(-r);
         this.tLog = Array.from({ length: N }, () => new Array<Real>(N).fill(NINF));
         for (let i = 0; i < N; i++) {
             const isTerminal = i === TriadStateIndex.SS || i === TriadStateIndex.EE;
@@ -1706,7 +1706,7 @@ export class TriadHMM implements PairHMM {
      * @returns Transition probability from state i to state j
      */
     getTransition(i: TriadStateIndex, j: TriadStateIndex): Real {
-        return Math.exp(this.tLog[i][j]);
+        return Util.exp(this.tLog[i][j]);
     }
 
     /** Log-space transition; -Infinity for unreachable transitions. */
@@ -1725,7 +1725,7 @@ export class TriadHMM implements PairHMM {
      * @param value - New transition probability value (real-space).
      */
     setTransition(i: TriadStateIndex, j: TriadStateIndex, value: Real): void {
-        this.tLog[i][j] = value > 0 ? Math.log(value) : -Infinity;
+        this.tLog[i][j] = value > 0 ? Util.log(value) : -Infinity;
     }
 
 }
@@ -1996,7 +1996,7 @@ export function TriadRestoreNullState(
             const log_pK0    = log_pDirect   === -Infinity ? -Infinity : log_pDirect   - log_norm;
             const log_pK1    = log_pIndirect === -Infinity ? -Infinity : log_pIndirect - log_norm;
             const kNext   = [i, INSDEL];
-            const pK0     = Math.exp(log_pK0);
+            const pK0     = Util.exp(log_pK0);
             const idx     = rng() < pK0 ? 0 : 1;
             k = kNext[idx];
             logProb += idx === 0 ? log_pK0 : log_pK1;

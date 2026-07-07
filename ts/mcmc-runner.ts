@@ -410,7 +410,7 @@ export function distanceWeightedAttachmentProposal(
     cfg: DistanceWeightConfig,
 ): AttachmentProposal {
     const weight = (dist: number): number =>
-        (dist >= 1 && dist <= cfg.reach) ? Math.pow(cfg.decay, dist - 1) : 0;
+        (dist >= 1 && dist <= cfg.reach) ? Util.pow(cfg.decay, dist - 1) : 0;
 
     /** Σ over candidate target branches of `weight(dist(node, near endpoint))` —
      *  the proposal normalizer around `(node, x)` in `tree`. */
@@ -477,7 +477,7 @@ export function distanceWeightedAttachmentProposal(
             // Z_rev > 0 (the reverse target (i,k) sits at the same distance and so
             // carries the same positive weight).  Guard the degenerate case.
             if (!(Z_fwd > 0) || !(Z_rev > 0)) return -Infinity;
-            return Math.log(Z_fwd) - Math.log(Z_rev);
+            return Util.log(Z_fwd) - Util.log(Z_rev);
         },
     };
 }
@@ -555,7 +555,7 @@ export async function scoreCarriedEdgeSub(
 export function pickProportionalLog(rng: RandomNumberGenerator, logW: Real[]): number {
     const Z = logSumExp(logW);
     if (!Number.isFinite(Z)) return -1;
-    const target = Math.log(rng()) + Z;
+    const target = Util.log(rng()) + Z;
     let acc = -Infinity;
     for (let t = 0; t < logW.length; t++) { acc = logSumExp([acc, logW[t]]); if (acc >= target) return t; }
     return logW.length - 1;
@@ -666,7 +666,7 @@ export function likelihoodWeightedAttachmentProposal(
         },
     };
 }
-import { Real, Integer, RandomNumberGenerator, logSumExp } from './mathutil';
+import { Real, Integer, RandomNumberGenerator, logSumExp, Util } from './mathutil';
 import {
     AlignSubtree,
     PruneGraftAlign,
@@ -883,7 +883,7 @@ export function reweightMovesByESJD(
         const mean = means.get(m);
         if (mean === undefined) continue;           // not proposed → keep weight
         const ratio = mean / meanOfMeans;           // >1 ⇒ out-jumps average ⇒ grow
-        let factor = Math.exp(gain * Math.log(Math.max(ratio, 1e-12)));
+        let factor = Util.exp(gain * Util.log(Math.max(ratio, 1e-12)));
         factor = Math.min(clampHi, Math.max(clampLo, factor));
         cur.set(m, (cur.get(m) ?? 0) * factor);
     }
@@ -1661,7 +1661,7 @@ function acceptAlignProposal(
         ? repair.sumPrior({ history: proposed, extra: patchedExtra }) - repair.sumPrior({ history, extra: currentExtra })
         : priorLogProb(proposed) - priorLogProb(history);
     const logAccept = logHR + priorDelta + hookLogHR;
-    if (Math.log(rng()) < logAccept) {
+    if (Util.log(rng()) < logAccept) {
         return { h_prime: proposed, accepted: true, proposed, logHR: logAccept, breakdown,
                  proposedExtra: withBranchLengthSlot(patchedExtra, currentExtra, proposed) };
     }
@@ -1783,7 +1783,7 @@ async function tryTkfdpTopology(
     const l_jk = history.branchLength.get(makeBranchKey(j, k))!;
     const l_lm = rng() * l_ln;                 // uniform split offset on the target branch
     const l_mx = l_jx;                          // inherited pendant
-    const logLengthCorrection = Math.log(l_ln) - Math.log(l_ij + l_jk);
+    const logLengthCorrection = Util.log(l_ln) - Util.log(l_ij + l_jk);
 
     let proposed: History, pgaLogHR: Real;
     try {
@@ -1966,7 +1966,7 @@ async function tryAlignNode(
 /** Standard normal via Box–Muller (consumes two rng draws). */
 function standardNormal(rng: RandomNumberGenerator): Real {
     let u = rng(); while (u <= 0) u = rng();
-    return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * rng());
+    return Math.sqrt(-2 * Util.log(u)) * Math.cos(2 * Math.PI * rng());
 }
 
 
@@ -2049,15 +2049,15 @@ export function sliceBranchMove(
     // g̃(t) = logL(H | ℓ_b = eᵗ) + log prior + t, with the +t Jacobian for the
     // log-length coordinate.  Non-positive / non-finite lengths score −∞.
     const gtilde = (t: number): number => {
-        const ell = Math.exp(t);
+        const ell = Util.exp(t);
         if (!(ell > 0) || !Number.isFinite(ell)) return -Infinity;
         const hT = withEll(ell);
         const score = peel.evaluate(ell) + computeLogIndel(hT, untempered) + priorLogProb(hT) + t;
         return Number.isFinite(score) ? score : -Infinity;
     };
 
-    const tNew = sliceSample({ logDensity: gtilde }, Math.log(ell0), w, m, rng);
-    const ellNew = Math.exp(tNew);
+    const tNew = sliceSample({ logDensity: gtilde }, Util.log(ell0), w, m, rng);
+    const ellNew = Util.exp(tNew);
     const h_prime = withEll(ellNew);
     return {
         h_prime, accepted: true, proposed: h_prime, logHR: 0,
@@ -2095,8 +2095,8 @@ export function orientGibbsTarget(
  *  forward/reverse (the rate is a run constant), so its only Hastings imprint is
  *  the explicit `−log q` factors below; never tie the rate to the (direction-
  *  dependent) current pendant or it would break detailed balance. */
-function expProposalSample(rng: RandomNumberGenerator, rate: number): number { return -Math.log(rng()) / rate; }
-function expProposalLogDensity(ell: number, rate: number): number { return Math.log(rate) - rate * ell; }
+function expProposalSample(rng: RandomNumberGenerator, rate: number): number { return -Util.log(rng()) / rate; }
+function expProposalLogDensity(ell: number, rate: number): number { return Util.log(rate) - rate * ell; }
 
 /** Pendant-length policy for {@link reattachMTM}: inherit ℓ_jx (q degenerate, no
  *  Hastings term) or resample ℓ_mx ∼ Exp(rate). */
@@ -2361,8 +2361,8 @@ export async function reattachMTM(
         const l_mx = pend === 'inherited' ? lPend : drawMx();
         return {
             l_lm, l_mx,
-            logQ: logQ(l_mx) - Math.log(lTarget),
-            logQTilde: logQ(lPend) - Math.log(lMerge),
+            logQ: logQ(l_mx) - Util.log(lTarget),
+            logQTilde: logQ(lPend) - Util.log(lMerge),
         };
     };
 
@@ -2416,8 +2416,8 @@ export async function reattachMTM(
             const lo = Math.max(tX, tBotT);
             const window = tTopT - lo;
             const tM = lo + rng() * window;
-            const rho_mn = Math.exp(M + S * standardNormal(rng));
-            const rho_mx = Math.exp(M + S * standardNormal(rng));
+            const rho_mn = Util.exp(M + S * standardNormal(rng));
+            const rho_mx = Util.exp(M + S * standardNormal(rng));
             const rho_lm = rates.get(makeBranchKey(ll, nn))!;   // inherit target-edge rate (ρ_ln)
             const rho_ik = rates.get(makeBranchKey(ii, jj))!;   // inherit merge parent-side rate (ρ_ij)
             const tII = times.get(ii)!, tKK = times.get(kk)!;
@@ -2438,8 +2438,8 @@ export async function reattachMTM(
             extra.set('tree.clockRates', clockRatesStateSlot(newRates));
             return {
                 l_lm, l_mx, mode2: { l_mn, l_ik },
-                logQ: (ld(rho_mn) + ld(rho_mx)) - Math.log(window),
-                logQTilde: (ld(rho_jk) + ld(rho_jx)) - Math.log(windowHome),
+                logQ: (ld(rho_mn) + ld(rho_mx)) - Util.log(window),
+                logQTilde: (ld(rho_jk) + ld(rho_jx)) - Util.log(windowHome),
                 extra,
             };
         };
@@ -2463,7 +2463,7 @@ export async function reattachMTM(
     if (!Number.isFinite(logZF)) return { h_prime: history, accepted: false };
 
     // Select k* ∝ W.
-    const targetSel = Math.log(rng()) + logZF;
+    const targetSel = Util.log(rng()) + logZF;
     let acc = -Infinity, starIdx = -1;
     for (let t = 0; t < fwd.length; t++) {
         acc = logSumExp([acc, logWs[t]]);
@@ -2529,7 +2529,7 @@ export async function reattachMTM(
             const ikRevIdx = revSet.findIndex(e => e.edge === ikKey);
             logAttach = selectionLogQ(revScores, ikRevIdx) - selectionLogQ(datedCtx!.fwdScores!, datedCtx!.fwdChosenIdx!);
         } else {
-            logAttach = Math.log(datedCtx!.fwdSet.length) - Math.log(revSet.length);
+            logAttach = Util.log(datedCtx!.fwdSet.length) - Util.log(revSet.length);
         }
     } else {
         reverseWrapper = undatedWrapper;
@@ -2571,7 +2571,7 @@ export async function reattachMTM(
             ? { j, x, candBranches: selectionSink.cands.map(c => c.targetBranch),
                 logWs: selectionSink.logWs, chosenIdx: selectionSink.chosenIdx }
             : undefined;
-    if (Math.log(rng()) < logA) {
+    if (Util.log(rng()) < logA) {
         // proposedExtra: Mode-1 the branch-length slot; Mode-2 the selected candidate's
         // re-keyed nodeTimes/clockRates (lengths are derived from them downstream).
         return {
@@ -3234,7 +3234,7 @@ export async function runMCMC(
                 throw new Error(`Term operator '${opKey}' produced NaN logAccept.`);
             }
             const isGibbs = op.kind === 'gibbs';
-            const accepted = isGibbs ? true : (Math.log(rng()) < logAccept);
+            const accepted = isGibbs ? true : (Util.log(rng()) < logAccept);
             // F5.5 extension F: per-op window bookkeeping for the
             // adapt hook.  Only updates when this op declared `adapt`.
             const windowEntry = adaptWindow.get(sel.index);
@@ -3400,7 +3400,7 @@ export async function runMCMC(
             const newPrior = priorLogProb(h_prime);
             const logAccept = hr + (newLL - currentLL) + (newPrior - currentPrior);
             if (Number.isNaN(logAccept)) throw new Error(`TreeScaling returned NaN logAccept.`);
-            if (Math.log(rng()) < logAccept) {
+            if (Util.log(rng()) < logAccept) {
                 const patchedExtra = new Map(currentExtra);
                 patchedExtra.set('tree.branchLengths', branchLengthsStateSlot(proposedBranchLengths));
                 outcome = { h_prime, accepted: true, proposed: h_prime, logHR: logAccept, proposedExtra: patchedExtra };
@@ -3420,7 +3420,7 @@ export async function runMCMC(
             const newPrior = priorLogProb(bsResult.h_prime);
             const logAccept = bsResult.logHastingsRatio + (newLL - currentLL) + (newPrior - currentPrior);
             if (Number.isNaN(logAccept)) throw new Error(`BranchSliding returned NaN logAccept.`);
-            if (Math.log(rng()) < logAccept) {
+            if (Util.log(rng()) < logAccept) {
                 const patchedExtra = new Map(currentExtra);
                 patchedExtra.set('tree.branchLengths', branchLengthsStateSlot(bsResult.proposedBranchLengths));
                 outcome = { h_prime: bsResult.h_prime, accepted: true, proposed: bsResult.h_prime, logHR: logAccept, proposedExtra: patchedExtra };
@@ -3444,7 +3444,7 @@ export async function runMCMC(
 
         // No-silent-reject invariant (central backstop to the dispatch catch
         // above and the per-kernel NaN guards): a NaN logHR means some kernel
-        // evaluated `Math.log(rng()) < NaN` — always false — and SILENTLY
+        // evaluated `Util.log(rng()) < NaN` — always false — and SILENTLY
         // rejected the move, biasing the chain.  Surface it loudly with iter+move
         // context.  (`undefined` = a legitimate structural skip / cleanly-handled
         // NoTracebackPathError reject; `-Infinity` = a genuine zero-density
