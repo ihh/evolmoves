@@ -168,7 +168,21 @@ export function useSampler() {
         w.onerror = (e) => {
             if (workerRef.current !== w) return;
             teardown();
-            setMeta((m) => ({ ...m, status: 'error', error: e.message || 'Worker error.', errorStack: `${e.filename}:${e.lineno}:${e.colno}` }));
+            // A worker MODULE-LOAD failure (a bad import / bundle error) fires onerror with NO useful detail on
+            // iOS WebKit — empty message, undefined filename/lineno.  Distinguish it from a run error and surface
+            // whatever IS available: `e.error` sometimes carries the real Error (with a stack); `e.filename:lineno`
+            // when it's a runtime throw.  (0 breadcrumbs + this branch ⇒ the worker never ran = a load failure.)
+            const err = (e as ErrorEvent).error as Error | undefined;
+            const loc = e.filename ? `${e.filename}:${e.lineno}:${e.colno}` : '';
+            const msg = e.message || err?.message
+                || 'Worker failed to LOAD (a bundle/deploy error, not a run error). See the browser console for the failing import/module.';
+            setMeta((m) => ({ ...m, status: 'error', error: msg, errorStack: err?.stack || loc || null }));
+            setTick((t) => t + 1);
+        };
+        w.onmessageerror = () => {
+            if (workerRef.current !== w) return;
+            teardown();
+            setMeta((m) => ({ ...m, status: 'error', error: 'Worker message could not be deserialised.', errorStack: null }));
             setTick((t) => t + 1);
         };
         w.postMessage({ type: 'start', manifest, gpuPolicy });
