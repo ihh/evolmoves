@@ -216,4 +216,12 @@ A `gpu-f32` block is non-reproducible, so a `wasm-f64` block built on top of it 
 verifier can reproduce — **one GPU block poisons the entire verifiable suffix**. Mixing gains nothing over
 pure chains and destroys the clean per-chain trust tier, so a chain is single-tier by the manifest's `tier`.
 
+### Exposure (UI + CLI)
+The tier is honestly coupled to the compute backend — you can't claim bit-exact while running GPU. The EvolBrew
+UI derives it from the compute-backend radio ("CPU/WASM — bit-exact" vs "GPU — statistical"); the CLI's `--gpu`
+flag does the same (default off ⇒ CPU/WASM/`wasm-f64` + bit-exact & reproducible; on ⇒ WebGPU/WGSL/`gpu-f32`,
+faster but not bit-reproducible). Node WebGPU comes from the `webgpu` npm package via `ts/webgpu/host.ts`,
+with per-op CPU fallback when no device is present. `--ledger-tier` additionally lets a manifest author
+*declare* a crowdsourced chain's accepted tier.
+
 Spec: `doc/tex/ledger.tex` `\secref{ledgertiers}`.

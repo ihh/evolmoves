@@ -123,6 +123,19 @@ describe('evolmoves CLI', () => {
         expect(stdout).toContain('//');
     });
 
+    it('defaults to the CPU/WASM (bit-exact) backend', async () => {
+        const { stderr } = runCLI(['-i', STK_FILE, '-m', MODEL_FILE, '-n', '2', '-s', '1']);
+        expect(stderr).toContain('Compute backend: CPU/WASM');
+        expect(stderr).toContain('wasm-f64');
+    });
+
+    it('--gpu selects the WebGPU backend (statistical tier gpu-f32) and completes', async () => {
+        const { stderr, status } = runCLI(['-i', STK_FILE, '-m', MODEL_FILE, '-n', '2', '-s', '1', '--gpu']);
+        expect(status).toBe(0);                                 // must not crash (per-op CPU fallback if no device)
+        expect(stderr).toContain('GPU (WebGPU');
+        expect(stderr).toContain('gpu-f32');
+    });
+
     it('accepts tree-less aligned FASTA — warm-initialises a BioNJ starting tree and runs', async () => {
         // No tree in the input (aligned FASTA, one gap column): the CLI must build a BioNJ start tree
         // via the shared warm-init (same as the web app / `evolmoves init`), not throw "No #=GF NH line".
