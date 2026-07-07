@@ -39,7 +39,7 @@
  * instead of the prior to reduce the integration distance.  Tracked
  * under F4.4 in `doc/plans/competitive-platform-roadmap.md`.
  */
-import { Real, Integer, RandomNumberGenerator, logSumExp } from '../mathutil';
+import { Real, Integer, RandomNumberGenerator, logSumExp , Util } from '../mathutil';
 import { History } from '../history';
 import { runMCMC, MCMCConfig, MCMCResult } from '../mcmc-runner';
 import { seededRNG } from '../rng';
@@ -67,9 +67,9 @@ export function betaLadder(K: Integer, alpha: Real = 0.3): Real[] {
     const out: Real[] = new Array(K + 1);
     const invAlpha = 1 / alpha;
     for (let k = 0; k <= K; k++) {
-        out[k] = Math.pow(k / K, invAlpha);
+        out[k] = Util.pow(k / K, invAlpha);
     }
-    out[0] = 0;  // exact (avoid Math.pow(0, x) = 0 corner)
+    out[0] = 0;  // exact (avoid Util.pow(0, x) = 0 corner)
     out[K] = 1;  // exact
     return out;
 }
@@ -133,7 +133,7 @@ export function steppingStoneEstimator(
         // log r_k = -log N_k + logsumexp_i (dBeta · logL_i)
         const scaled: Real[] = new Array(Nk);
         for (let i = 0; i < Nk; i++) scaled[i] = dBeta * samples[i];
-        const lr = -Math.log(Nk) + logSumExp(scaled);
+        const lr = -Util.log(Nk) + logSumExp(scaled);
         logIncrements[k] = lr;
         total += lr;
     }

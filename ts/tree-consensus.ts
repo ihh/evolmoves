@@ -18,6 +18,7 @@
  * is the TKF92 ancestral root under the project's node numbering.  Support is
  * the fraction of sampled trees containing the clade.
  */
+import { Util } from './mathutil';
 import { History } from './history';
 import { Node, Tree, GetTreeNodes, parseBranch, makeBranchKey } from './tree';
 
@@ -185,7 +186,7 @@ export function maxCladeCredibilityTree(samples: History[]): ConsensusTreeResult
     let bestI = 0, bestScore = -Infinity;
     for (let i = 0; i < rooted.length; i++) {
         let s = 0;
-        for (const n of internalClades(rooted[i])) s += Math.log(support.get(rooted[i].cladeKey.get(n)!)!);
+        for (const n of internalClades(rooted[i])) s += Util.log(support.get(rooted[i].cladeKey.get(n)!)!);
         if (s > bestScore) { bestScore = s; bestI = i; }
     }
     const bestR = rooted[bestI];

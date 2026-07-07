@@ -7,7 +7,7 @@
  * that exactly keeps cross-tier numerics consistent.
  */
 
-import { Real } from '../mathutil';
+import { Real , Util } from '../mathutil';
 import { tauObjectiveDerivs } from './derivatives';
 
 export interface NewtonResult {
@@ -56,10 +56,10 @@ export function newtonOnLogTau(args: {
   const { lambda, mu, r, Qsub, N, W } = args;
   const nIters = args.nIters ?? 5;
   const useIndels = args.useIndels ?? true;
-  let u = Math.log(args.tauInit);
+  let u = Util.log(args.tauInit);
   const steps: Real[] = [];
   for (let it = 0; it < nIters; it++) {
-    const tau = Math.exp(u);
+    const tau = Util.exp(u);
     const { gLog, hLog } = tauObjectiveDerivs({ lambda, mu, r, tau, Qsub, N, W, useIndels });
     const safe = Math.abs(hLog) > HESSIAN_FLOOR ? -hLog : 1;
     let step = gLog / safe;
@@ -68,6 +68,6 @@ export function newtonOnLogTau(args: {
     u += step;
     steps.push(step);
   }
-  const tau = Math.min(TAU_MAX, Math.max(TAU_MIN, Math.exp(u)));
+  const tau = Math.min(TAU_MAX, Math.max(TAU_MIN, Util.exp(u)));
   return { tau, iters: nIters, steps };
 }

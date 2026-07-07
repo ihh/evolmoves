@@ -11,6 +11,7 @@
  *   npx ts-node ts/cli/evolmoves.ts -i input.stk -m model.json -n 5000 -o output.stk --trace trace.tsv
  */
 
+import { Util } from '../mathutil';
 import { Command } from 'commander';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -52,6 +53,10 @@ import { registerTraitAnnotationKinds } from '../phylogeo/trait-ctmc';
 import { loadLeafAnnotationsTSV, mergeLeafAnnotations, validateLeafAnnotations, registerLeafAnnotationKind, LEAF_ANNOTATION_SPECS, leafAnnotationsFromStockholmGS, leafAnnotationsFromNewickMetadata, coerceRegisteredAnnotations } from '../leaf-annotations';
 import { parseNewickWithMetadata } from '../io/newick-meta';
 import { renderBaliPhyMAP, renderTreeAnnotatorNexus } from '../io/writers';
+import {
+    detectFormat as detectInputFormat, stockholmHasTree, splitCombinedFastaNewick,
+    historyFromTreelessInput, type DataFormat, type WarmInitModelParams,
+} from '../io/warm-init-input';
 import { parseGappedMSA, scoreMSA } from '../msa-score';
 import {
     posteriorPredictiveCheck, renderPosteriorPredictiveTSV,
@@ -916,9 +921,63 @@ async function executeMcmcRun(opts: any): Promise<void> {
 
         if (!quiet) process.stderr.write('Parsing input alignment...\n');
         const stkContent = fs.readFileSync(inputPath, 'utf-8');
+        // Tree-less input is accepted (like the web app): a Stockholm alignment with a `#=GF NH` tree
+        // takes the standard parse; a tree-less Stockholm or an aligned FASTA warm-initialises a BioNJ
+        // starting tree from the alignment-implied distances (the same warm-start `evolmoves init` /
+        // the web app use), seeded with THIS run's model params.
+        const inputFormat = detectInputFormat(stkContent);
+        // `ext`/`decodeChar` are also consumed downstream (output writing, degenerate reporting), so build
+        // the tolerant decoder unconditionally here regardless of which parse branch runs.
         const { ext, decodeChar, tokenizeRow } = tolerantInput(alphabet, strictInput);
-        let { history: initialHistory } = parseStockholm(stkContent, ext.alphabet, '-', decodeChar, tokenizeRow);
-        noteDegenerate(initialHistory, ext, quiet);
+        let initialHistory: History;
+        if (inputFormat === 'stockholm' && stockholmHasTree(stkContent)) {
+            ({ history: initialHistory } = parseStockholm(stkContent, ext.alphabet, '-', decodeChar, tokenizeRow));
+            noteDegenerate(initialHistory, ext, quiet);
+        } else if (inputFormat === 'stockholm' || inputFormat === 'fasta') {
+            // No tree in the input — build a BioNJ starting tree from the alignment.
+            let body = stkContent;
+            const format: DataFormat = inputFormat;
+            if (inputFormat === 'fasta') {
+                const split = splitCombinedFastaNewick(stkContent);
+                body = split.fasta;
+                if (split.newick && !quiet) process.stderr.write(
+                    'Note: an embedded Newick tree was found but is ignored here — a BioNJ starting tree is ' +
+                    'built instead. Use `evolmoves init --newick <tree>` to seed a specific tree.\n');
+            }
+            // Seed the BioNJ distance step with this run's model params (indel rates + representative Q/π).
+            const reprQ = params.sub.getRepresentativeDense();
+            const A = reprQ.getSize();
+            const qMat = reprQ.getMatrix();
+            const warmModel: WarmInitModelParams = {
+                lambda: params.indel.lambda, mu: params.indel.mu, r: params.indel.r,
+                Qsub: Array.from({ length: A }, (_, i) =>
+                    Array.from({ length: A }, (_, j) => qMat.get([i, j]) as number)),
+                pi: reprQ.getEqmProbs(),
+            };
+            let res: { history: History } | { needs: 'tree' };
+            try {
+                res = historyFromTreelessInput(body, format, alphabet, warmModel);
+            } catch (e) {
+                process.stderr.write(`Error: could not parse the tree-less alignment: ${(e as Error).message}\n`);
+                process.exit(1);
+            }
+            if ('needs' in res) {
+                process.stderr.write(
+                    'Error: the input sequences are not aligned (unequal lengths), so a starting tree cannot ' +
+                    'be built directly. Align them first, or run `evolmoves init -i <sequences.fa> -m ' +
+                    '<model.json>` to build an initial alignment + tree via the warm-start (FSA) pipeline, ' +
+                    'then run `mcmc` on its output.\n');
+                process.exit(1);
+            }
+            if (!quiet) process.stderr.write('No tree in input — warm-initialising a BioNJ starting tree.\n');
+            initialHistory = res.history;
+        } else {
+            process.stderr.write(
+                `Error: unrecognised input format for '${inputPath}'. Provide a Stockholm alignment ` +
+                '(optionally with a #=GF NH tree) or an aligned FASTA. A bare Newick tree needs a companion ' +
+                'alignment; unaligned sequences need `evolmoves init` first.\n');
+            process.exit(1);
+        }
 
         // Mode-1 un-rooting: merge out the bifurcating (degree-2) root so topology
         // moves operate on the unrooted tree — NNI reaches the edge it otherwise hides,
@@ -1193,7 +1252,7 @@ async function executeMcmcRun(opts: any): Promise<void> {
             // which can't cross the worker boundary → fall back to serial.
             const K = Math.max(1, parseInt(opts.rungs, 10) || 4);
             const hot = parseFloat(opts.hotTemp) || 4;
-            const ladder = Array.from({ length: K }, (_, k) => (K === 1 ? 1 : Math.pow(hot, k / (K - 1))));
+            const ladder = Array.from({ length: K }, (_, k) => (K === 1 ? 1 : Util.pow(hot, k / (K - 1))));
             let swapInterval = Math.max(1, parseInt(opts.swapInterval, 10) || 10);
             // Each swap block is an independent thinned sub-run (the thinning counter
             // does NOT carry across blocks), so swapInterval < thinning records zero

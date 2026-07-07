@@ -13,7 +13,7 @@
  * lines 1303–1374).
  */
 
-import { Real } from '../mathutil';
+import { Real , Util } from '../mathutil';
 import { RandomNumberGenerator } from '../mathutil';
 
 export type Pair = [number, number];
@@ -51,7 +51,7 @@ export function selectPairsErdosRenyi(
   c: Real = 2.0,
 ): Pair[] {
   if (nSeqs <= 3) return selectPairsFull(nSeqs);
-  const p = Math.min(1.0, (c * Math.log(nSeqs)) / nSeqs);
+  const p = Math.min(1.0, (c * Util.log(nSeqs)) / nSeqs);
   const pairSet = new Set<string>();
   const pairs: Pair[] = [];
   for (let i = 0; i < nSeqs; i++) {
@@ -116,5 +116,5 @@ export function selectPairs(args: {
   if (args.nSeqs <= fullThreshold) return selectPairsFull(args.nSeqs);
   if (args.c !== undefined) return selectPairsErdosRenyi(args.nSeqs, args.rng, args.c);
   const D = args.targetDegree ?? AUTO_TARGET_DEGREE;
-  return selectPairsErdosRenyi(args.nSeqs, args.rng, D / Math.log(args.nSeqs));
+  return selectPairsErdosRenyi(args.nSeqs, args.rng, D / Util.log(args.nSeqs));
 }

@@ -9,7 +9,7 @@
  * accumulated sub-MSA is the alignment; the online NJ guide tree is discarded (steps
  * 5–6 rebuild the tree with BioNJ).  All-TS, like {@link viterbiSingleLinkageMSA}.
  */
-import { Real, logSumExp } from '../mathutil';
+import { Real, logSumExp , Util } from '../mathutil';
 import { buildPairHMMParams } from './pair_fb';
 import { newtonOnLogTau } from './newton';
 import { ProfileCol, pairFBProfile, pairViterbiProfile } from './profile_pair';
@@ -26,7 +26,7 @@ function pull(clv: ProfileCol, logP: Real[][], A: number): ProfileCol {
   for (let a = 0; a < A; a++) { const t: Real[] = []; const row = logP[a]; for (let b = 0; b < A; b++) t.push(row[b] + clv[b]); out[a] = logSumExp(t); }
   return out;
 }
-const logMat = (P: Real[][]): Real[][] => P.map(row => row.map(v => v > 0 ? Math.log(v) : NEG));
+const logMat = (P: Real[][]): Real[][] => P.map(row => row.map(v => v > 0 ? Util.log(v) : NEG));
 
 export function profileNJMSA(inp: ViterbiSLInput): MSAResult {
   const n = inp.sequences.length;

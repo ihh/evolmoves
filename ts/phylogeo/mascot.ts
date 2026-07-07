@@ -29,7 +29,7 @@ import { Tree, Node, degree, GetTreeNodes, Children } from '../tree';
 import { History } from '../history';
 import { ChainState, StateSlot, LogTargetTerm, Operator, EffectClass } from '../priors';
 import { nodeTimesFromState } from '../tree-state';
-import { Real, RandomNumberGenerator } from '../mathutil';
+import { Real, RandomNumberGenerator , Util } from '../mathutil';
 
 export const MASCOT_NE_SLOT = 'mascot.Ne';            // (K,) per-deme effective sizes
 export const MASCOT_MIG_SLOT = 'mascot.migration';    // (K(K−1),) off-diagonal backward rates, row-major (k≠l)
@@ -118,7 +118,7 @@ export function mascotLogDensity(
       let lambda = 0; const merged = new Array<number>(K).fill(0);
       for (let k = 0; k < K; k++) { const m = invNe[k] * pa[k] * pb[k]; merged[k] = m; lambda += m; }
       if (!(lambda > 0)) return -Infinity;     // the two lineages share no deme support
-      logD += Math.log(lambda);
+      logD += Util.log(lambda);
       for (let k = 0; k < K; k++) merged[k] /= lambda;
       extant.delete(c1); extant.delete(c2);
       p.set(ev.node, merged); extant.add(ev.node);
@@ -131,17 +131,17 @@ export function mascotLogDensity(
 /** log prior on the per-deme `Ne`: `1/Ne_k ~ Exp(neHyperRate)` iid (Jacobian 1/Ne_k²). */
 function neLogPrior(Ne: number[], neHyperRate: number): Real {
   let lp = 0;
-  for (const ne of Ne) { if (!(ne > 0) || !Number.isFinite(ne)) return -Infinity; lp += Math.log(neHyperRate) - neHyperRate / ne - 2 * Math.log(ne); }
+  for (const ne of Ne) { if (!(ne > 0) || !Number.isFinite(ne)) return -Infinity; lp += Util.log(neHyperRate) - neHyperRate / ne - 2 * Util.log(ne); }
   return lp;
 }
 /** log prior on the migration rates: `M_{kl} ~ Exp(migPriorRate)` iid. */
 function migLogPrior(migOffdiag: number[], migPriorRate: number): Real {
   let lp = 0;
-  for (const m of migOffdiag) { if (m < 0 || !Number.isFinite(m)) return -Infinity; lp += Math.log(migPriorRate) - migPriorRate * m; }
+  for (const m of migOffdiag) { if (m < 0 || !Number.isFinite(m)) return -Infinity; lp += Util.log(migPriorRate) - migPriorRate * m; }
   return lp;
 }
 
-function sampleNormal(rng: RandomNumberGenerator): Real { const u1 = Math.max(rng(), 1e-300), u2 = rng(); return Math.sqrt(-2 * Math.log(u1)) * Math.cos(2 * Math.PI * u2); }
+function sampleNormal(rng: RandomNumberGenerator): Real { const u1 = Math.max(rng(), 1e-300), u2 = rng(); return Math.sqrt(-2 * Util.log(u1)) * Util.cos(2 * Math.PI * u2); }
 
 /** log-scale random-walk MH on one entry of a positive-vector slot (`x' = x·e^{σz}`, logHR = σz).
  *  Exported so sibling structured tree-prior terms (e.g. BDMM's migration-rate slide,
@@ -156,11 +156,11 @@ export class PositiveVectorSlide implements Operator {
     if (!cur || cur.length === 0) return { proposed: state, logHR: 0 };
     const i = Math.min(cur.length - 1, Math.floor(rng() * cur.length));
     const z = this.sigma * sampleNormal(rng);
-    const next = cur.slice(); next[i] = cur[i] * Math.exp(z);
+    const next = cur.slice(); next[i] = cur[i] * Util.exp(z);
     const extra = new Map(state.extra); extra.set(this.slot, { kind: 'RealArray', value: next });
     return { proposed: { history: state.history, extra }, logHR: z };
   }
-  adapt(a: { acceptanceRate: number }): void { this.sigma = Math.min(10, Math.max(1e-3, this.sigma * Math.exp(a.acceptanceRate - 0.44))); }
+  adapt(a: { acceptanceRate: number }): void { this.sigma = Math.min(10, Math.max(1e-3, this.sigma * Util.exp(a.acceptanceRate - 0.44))); }
 }
 
 /** Read the per-leaf deme index from `history.leafAnnotations[kind]` mapped through `demes`. */

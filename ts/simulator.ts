@@ -23,7 +23,7 @@
  *   §"The likelihood function"                     → factorisation we mirror
  */
 
-import { Integer, Real, RandomNumberGenerator, logSumExp } from './mathutil';
+import { Integer, Real, RandomNumberGenerator, logSumExp , Util } from './mathutil';
 import { Node, Tree, BranchKey, BranchLengthMap, parseBranch, makeBranchKey } from './tree';
 import { Sequence, SymIndex, NodeSeqMap, SeqLenMap } from './sequence';
 import { History } from './history';
@@ -186,8 +186,8 @@ export function ForwardSampleBranch(
         const m = Math.max(...vals);
         if (!Number.isFinite(m)) return NEG_INF;
         let sum = 0;
-        for (const v of vals) sum += Math.exp(v - m);
-        return m + Math.log(sum);
+        for (const v of vals) sum += Util.exp(v - m);
+        return m + Util.log(sum);
     };
 
     for (let i = 0; i <= Lx; i++) {
@@ -330,7 +330,7 @@ function sampleLogCategorical(
     let acc = 0;
     for (let i = 0; i < logWeights.length; i++) {
         if (!Number.isFinite(logWeights[i])) continue;
-        acc += Math.exp(logWeights[i] - logZ);
+        acc += Util.exp(logWeights[i] - logZ);
         if (u < acc) return i;
     }
     // Floating-point underflow fallthrough: return the last finite index.

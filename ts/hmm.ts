@@ -180,22 +180,22 @@ export function GapProb(
     j: Integer
 ): Real {
   const logT = hmm.getLogTransitionMatrix();
-  const a = Math.exp(logT[X][Y]);
-  const b = Math.exp(logT[X][I]);
-  const c = Math.exp(logT[X][D]);
-  const f = Math.exp(logT[I][Y]);
-  const g = Math.exp(logT[I][I]);
-  const h = Math.exp(logT[I][D]);
-  const p = Math.exp(logT[D][Y]);
-  const q = Math.exp(logT[D][I]);
-  const r = Math.exp(logT[D][D]);
+  const a = Util.exp(logT[X][Y]);
+  const b = Util.exp(logT[X][I]);
+  const c = Util.exp(logT[X][D]);
+  const f = Util.exp(logT[I][Y]);
+  const g = Util.exp(logT[I][I]);
+  const h = Util.exp(logT[I][D]);
+  const p = Util.exp(logT[D][Y]);
+  const q = Util.exp(logT[D][I]);
+  const r = Util.exp(logT[D][D]);
   const gr = g*r;
   const z = gr > 0 ? h*q/(gr) : 0;   // self-loops g=t_II/r=t_DD underflow to 0 at extreme branch lengths → 0/0; z=0 ⇒ 2F1(·,0)=1 (no I/D interleaving), the correct limit
   if (i === 0) {
-    return j === 0 ? a : b*Math.pow(g,j-1)*f;
+    return j === 0 ? a : b*Util.pow(g,j-1)*f;
   } else if (j === 0)
-    return c*Math.pow(r,i-1)*p;
-  return Math.pow(g,j-1) * Math.pow(r,i-1) *
+    return c*Util.pow(r,i-1)*p;
+  return Util.pow(g,j-1) * Util.pow(r,i-1) *
               ((j > 1 ? hypergeom2F1(1-i,2-j,2,z)*(j-1)*z*b*r*f : 0)
              + hypergeom2F1(1-i,1-j,1,z)*(b*h*p + c*q*f)
              + (i > 1 ? hypergeom2F1(2-i,1-j,2,z)*(i-1)*z*c*g*p : 0));
@@ -241,15 +241,15 @@ export function logGapProb (
       `entry is missing for a tree node referenced by a pairwise alignment).`);
   }
   const logT = hmm.getLogTransitionMatrix();
-  const a = Math.exp(logT[X][Y]);
-  const b = Math.exp(logT[X][I]);
-  const c = Math.exp(logT[X][D]);
-  const f = Math.exp(logT[I][Y]);
-  const g = Math.exp(logT[I][I]);
-  const h = Math.exp(logT[I][D]);
-  const p = Math.exp(logT[D][Y]);
-  const q = Math.exp(logT[D][I]);
-  const r = Math.exp(logT[D][D]);
+  const a = Util.exp(logT[X][Y]);
+  const b = Util.exp(logT[X][I]);
+  const c = Util.exp(logT[X][D]);
+  const f = Util.exp(logT[I][Y]);
+  const g = Util.exp(logT[I][I]);
+  const h = Util.exp(logT[I][D]);
+  const p = Util.exp(logT[D][Y]);
+  const q = Util.exp(logT[D][I]);
+  const r = Util.exp(logT[D][D]);
   const gr = g*r;
   const z = gr > 0 ? h*q/(gr) : 0;   // self-loops g=t_II/r=t_DD underflow to 0 at extreme branch lengths → 0/0; z=0 ⇒ 2F1(·,0)=1 (no I/D interleaving), the correct limit
   if (i === 0) {
@@ -320,7 +320,7 @@ export function initGapTracebackState(
   // Real-form is fine here: pDelete only ever compares ratios of small log-
   // probabilities via logSumExp, so the exp on individual entries is just a
   // unit-conversion, not a path product.
-  const transitionMatrix = logT.map(row => row.map(x => Math.exp(x)));
+  const transitionMatrix = logT.map(row => row.map(x => Util.exp(x)));
   let currentState = Y;
 
   const done : () => boolean = () => (i === 0 && j === 0);

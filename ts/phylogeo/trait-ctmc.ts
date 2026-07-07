@@ -21,7 +21,7 @@
  * the trait CTMC is a pending proposal (benchmark-then-LaTeX); promote to a `'trait-ctmc'`
  * likelihood-factor override if MC³ tempering of the trait factor is later wanted.
  */
-import { Real, RandomNumberGenerator } from '../mathutil';
+import { Real, RandomNumberGenerator , Util } from '../mathutil';
 import { Node, Tree, GetTreeNodes, BranchKey, BranchLengthMap } from '../tree';
 import { History } from '../history';
 import { MSAColumn } from '../msa';
@@ -64,7 +64,7 @@ export function bssvsLogPrior(indicators: number[], D: number, poissonMean: numb
   if (!indicatorsConnected(indicators, D)) return -Infinity;
   const K = indicators.reduce((s, d) => s + (d > 0.5 ? 1 : 0), 0);
   const maxK = (D * (D - 1)) / 2;
-  const logPoisson = K * Math.log(poissonMean) - poissonMean - lgamma(K + 1);
+  const logPoisson = K * Util.log(poissonMean) - poissonMean - lgamma(K + 1);
   const logChoose = lgamma(maxK + 1) - lgamma(K + 1) - lgamma(maxK - K + 1);
   return logPoisson - logChoose;
 }
@@ -165,7 +165,7 @@ export function sampleAncestralTrait(
 }
 
 // ── parameter moves (Dirichlet on the two simplices, log-scale RW on the rate) ───────────────────
-function sampleNormal(rng: RandomNumberGenerator): Real { const u1 = Math.max(rng(), 1e-300), u2 = rng(); return Math.sqrt(-2 * Math.log(u1)) * Math.cos(2 * Math.PI * u2); }
+function sampleNormal(rng: RandomNumberGenerator): Real { const u1 = Math.max(rng(), 1e-300), u2 = rng(); return Math.sqrt(-2 * Util.log(u1)) * Util.cos(2 * Math.PI * u2); }
 const clampStep = (s: Real): Real => Math.min(10, Math.max(1e-3, s));
 
 /** A Dirichlet-proposal MH move over a simplex slot (`π' ~ Dir(κ·π)`); `adapt` tunes κ toward 0.44. */
@@ -185,7 +185,7 @@ class SimplexDirichletMove implements Operator {
     const logHR = logDirichletDensity(cur, alphaR) - logDirichletDensity(next, alphaF);
     return { proposed: { history: state.history, extra }, logHR };
   }
-  adapt(a: { acceptanceRate: number }): void { this.kappa = Math.min(1e4, Math.max(1, this.kappa * Math.exp(0.44 - a.acceptanceRate))); }
+  adapt(a: { acceptanceRate: number }): void { this.kappa = Math.min(1e4, Math.max(1, this.kappa * Util.exp(0.44 - a.acceptanceRate))); }
 }
 
 /** log-scale random walk on the positive `trait.rate` scalar (`r' = r·e^{σz}`); logHR = σz. */
@@ -200,10 +200,10 @@ class TraitRateSlide implements Operator {
     if (!cur) throw new Error('trait.rateSlide: trait.rate slot absent');
     const z = this.sigma * sampleNormal(rng);
     const extra = new Map(state.extra);
-    extra.set(TRAIT_RATE_SLOT, { kind: 'RealArray', value: [cur[0] * Math.exp(z)] });
+    extra.set(TRAIT_RATE_SLOT, { kind: 'RealArray', value: [cur[0] * Util.exp(z)] });
     return { proposed: { history: state.history, extra }, logHR: z };
   }
-  adapt(a: { acceptanceRate: number }): void { this.sigma = clampStep(this.sigma * Math.exp(a.acceptanceRate - 0.44)); }
+  adapt(a: { acceptanceRate: number }): void { this.sigma = clampStep(this.sigma * Util.exp(a.acceptanceRate - 0.44)); }
 }
 
 /** BSSVS single-bit-flip MH on `trait.indicators` (symmetric ⇒ logHR 0; the runner adds the trait

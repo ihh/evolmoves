@@ -3,6 +3,10 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <!-- Prerelease: decline search-engine indexing. For a project Pages site under /evolmoves/,
+         robots.txt at the subpath is ignored by crawlers (they read only the host root), so THIS
+         per-page tag is the real safeguard. Remove both when going public. -->
+    <meta name="robots" content="noindex, nofollow" />
     <title>EvolBrew — EvolMoves config builder</title>
   </head>
   <body>

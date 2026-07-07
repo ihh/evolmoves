@@ -10,7 +10,7 @@
  * column's π-weighted marginal.  Forward–Backward yields the expected counts the same
  * Newton step (`newtonOnLogTau`) consumes for t_ML; Viterbi yields the column path.
  */
-import { Real } from '../mathutil';
+import { Real , Util } from '../mathutil';
 import { logSumExp } from '../mathutil';
 import { PairHMMParams } from './pair_fb';
 import { PairCol } from './viterbi_sl';
@@ -20,13 +20,13 @@ const NEG = -Infinity;
 
 export type ProfileCol = Real[];   // log-CLV over the alphabet
 
-function lse2(a: Real, b: Real): Real { if (a === NEG) return b; if (b === NEG) return a; const m = Math.max(a, b); return m + Math.log(Math.exp(a - m) + Math.exp(b - m)); }
+function lse2(a: Real, b: Real): Real { if (a === NEG) return b; if (b === NEG) return a; const m = Math.max(a, b); return m + Util.log(Util.exp(a - m) + Util.exp(b - m)); }
 
 /** Log-emission tables for the profile pair HMM at the given params. */
 function emissions(X: ProfileCol[], Y: ProfileCol[], params: PairHMMParams) {
   const A = params.pi.length;
-  const logPi = params.pi.map(p => Math.log(p));
-  const logP = params.P.map(row => row.map(v => v > 0 ? Math.log(v) : NEG));
+  const logPi = params.pi.map(p => Util.log(p));
+  const logP = params.P.map(row => row.map(v => v > 0 ? Util.log(v) : NEG));
   // msgY[j][a] = log Σ_b P_ab e^{cY[j][b]} (pull Y-col j up to ancestor state a).
   const msgY = Y.map(cy => { const out = new Array<Real>(A); for (let a = 0; a < A; a++) { const t: Real[] = []; for (let b = 0; b < A; b++) t.push(logP[a][b] + cy[b]); out[a] = logSumExp(t); } return out; });
   const logEmitD = X.map(cx => { const t: Real[] = []; for (let a = 0; a < A; a++) t.push(logPi[a] + cx[a]); return logSumExp(t); });
@@ -42,7 +42,7 @@ export interface ProfileFBResult { logZ: Real; N: Real[][]; W: Real[][]; }
 export function pairFBProfile(X: ProfileCol[], Y: ProfileCol[], params: PairHMMParams): ProfileFBResult {
   const Lx = X.length, Ly = Y.length, A = params.pi.length;
   const { logEmitM, logEmitI, logEmitD, logPi, logP } = emissions(X, Y, params);
-  const logChi = params.chi.map(row => row.map(v => v > 0 ? Math.log(v) : NEG));
+  const logChi = params.chi.map(row => row.map(v => v > 0 ? Util.log(v) : NEG));
 
   const F: Real[][][] = Array.from({ length: Lx + 1 }, () => Array.from({ length: Ly + 1 }, () => Array<Real>(5).fill(NEG)));
   F[0][0][S] = 0;
@@ -78,13 +78,13 @@ export function pairFBProfile(X: ProfileCol[], Y: ProfileCol[], params: PairHMMP
     if (i + 1 <= Lx) acc(t, D, F[i][j][t] + logChi[t][D] + logEmitD[i] + B[i + 1][j][D] - logZ);
   }
   for (let t = 0; t < 5; t++) acc(t, E, F[Lx][Ly][t] + logChi[t][E] - logZ);
-  for (let a = 0; a < 5; a++) for (let b = 0; b < 5; b++) N[a][b] = Nlog[a][b] === NEG ? 0 : Math.exp(Nlog[a][b]);
+  for (let a = 0; a < 5; a++) for (let b = 0; b < 5; b++) N[a][b] = Nlog[a][b] === NEG ? 0 : Util.exp(Nlog[a][b]);
   // Emission counts W[a][b] = Σ_{match cells} P(match here) · P(anc=a,desc=b | cell).
   for (let i = 1; i <= Lx; i++) for (let j = 1; j <= Ly; j++) {
     const post = F[i][j][M] + B[i][j][M] - logZ;                // log P(M at i,j)
     if (post === NEG || !Number.isFinite(post)) continue;
     const cx = X[i - 1], cy = Y[j - 1]; const em = logEmitM[i - 1][j - 1];
-    for (let a = 0; a < A; a++) { const mb = logPi[a] + cx[a]; if (mb === NEG) continue; for (let b = 0; b < A; b++) { const lp = post + mb + logP[a][b] + cy[b] - em; if (lp > -40) W[a][b] += Math.exp(lp); } }
+    for (let a = 0; a < A; a++) { const mb = logPi[a] + cx[a]; if (mb === NEG) continue; for (let b = 0; b < A; b++) { const lp = post + mb + logP[a][b] + cy[b] - em; if (lp > -40) W[a][b] += Util.exp(lp); } }
   }
   return { logZ, N, W };
 }
@@ -93,7 +93,7 @@ export function pairFBProfile(X: ProfileCol[], Y: ProfileCol[], params: PairHMMP
 export function pairViterbiProfile(X: ProfileCol[], Y: ProfileCol[], params: PairHMMParams): { columns: PairCol[]; logJoint: Real } {
   const Lx = X.length, Ly = Y.length;
   const { logEmitM, logEmitI, logEmitD } = emissions(X, Y, params);
-  const logChi = params.chi.map(row => row.map(v => v > 0 ? Math.log(v) : NEG));
+  const logChi = params.chi.map(row => row.map(v => v > 0 ? Util.log(v) : NEG));
   const V: Real[][][] = Array.from({ length: Lx + 1 }, () => Array.from({ length: Ly + 1 }, () => Array<Real>(5).fill(NEG)));
   const bp: number[][][] = Array.from({ length: Lx + 1 }, () => Array.from({ length: Ly + 1 }, () => Array<number>(5).fill(-1)));
   V[0][0][S] = 0;

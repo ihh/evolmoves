@@ -33,7 +33,7 @@ import { TKF92Params, TKF92IndelParams, tkf92ParamsFromState } from '../tkf';
 import { denseRateMatrixFromJSON } from '../submat';
 import { parseNewick, parseBranch, GetTreeNodes, degree, Node } from '../tree';
 import { SimulateHistory } from '../simulator';
-import { seededRNG, mersenneTwisterRNG } from '../rng';
+import { seededRNG, mersenneTwisterRNG, forkRng } from '../rng';
 import { StateSlot } from '../priors';
 import { History } from '../history';
 
@@ -78,7 +78,7 @@ async function realignSequence(params: TKF92Params): Promise<History[]> {
     for (let t = 0; t < 8; t++) {
         const [a, b] = parseBranch(branches[t % branches.length]);
         const [hPrime, logHR] = await AlignSubtree(
-            mersenneTwisterRNG(1000 + t), new Set([a, b]), a, [b], h0, Infinity, params);
+            forkRng(mersenneTwisterRNG(1000 + t)), new Set([a, b]), a, [b], h0, Infinity, params);
         if (Number.isFinite(logHR)) seq.push(hPrime);
     }
     return seq;
@@ -114,7 +114,7 @@ describe.each([
         for (let t = 0; t < branches.length; t++) {
             const [a, b] = parseBranch(branches[t]);
             const [, logHR] = await AlignSubtree(
-                mersenneTwisterRNG(7000 + t), new Set([a, b]), a, [b], h0, Infinity, params);
+                forkRng(mersenneTwisterRNG(7000 + t)), new Set([a, b]), a, [b], h0, Infinity, params);
             if (!Number.isFinite(logHR)) continue;
             maxAbs = Math.max(maxAbs, Math.abs(logHR));
             count++;

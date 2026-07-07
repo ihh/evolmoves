@@ -9,20 +9,52 @@
  * browser needs no filesystem.
  */
 import type { RunManifest } from '../../ts/evolbrew/manifest-builder';
+import type { GpuPolicy } from '../../ts/gpu-policy';
 
 // ---- main -> worker ----
 export type ToWorker =
-    | { type: 'start'; manifest: RunManifest }   // the app's built.manifest (JSON, structured-cloneable)
+    | { type: 'start'; manifest: RunManifest; gpuPolicy?: GpuPolicy }   // built.manifest + compute-backend choice
+    | { type: 'runMore' }                         // "Run N more": run ONE more epoch from the retained checkpoint
     | { type: 'cancel' };                         // best-effort; the hook also terminate()s
 
 // ---- worker -> main ----
 
 /** MsaOverview props (== web/src/panels/MsaOverview.tsx): rows = leaves, cols = alignment
- *  columns, `matrix[r][c]` = residue code (≥0) or -1 for a gap; `symbols[code]` = char. */
+ *  columns, `matrix[r][c]` = residue code (≥0) or -1 for a gap; `symbols[code]` = char.
+ *  Still used by the post-run consensus (`ResultsMsg.consensusMsa`). */
 export interface MsaSnapshot {
     names: string[];
     symbols: string[];
     matrix: number[][];
+}
+
+/** The LIVE-dashboard history snapshot: leaves AND internal (ancestral) nodes in ONE shared
+ *  top-to-bottom row order (an in-order tree traversal, ladderized by min leaf-descendant name so the
+ *  order is deterministic across samples).  Every array is parallel, indexed by ROW, so the alignment
+ *  matrix and the tree glyph render the SAME rows and line up node-for-node.  Built worker-side by
+ *  `liveSnapshot` (it needs the `History`). */
+export interface LiveSnapshot {
+    symbols: string[];
+    /** matrix[row][col] = residue code (≥0) or -1 for a gap. */
+    matrix: number[][];
+    /** History Node id of each row (leaves + internals). */
+    nodeIds: number[];
+    /** degree===1 per row — needed for the leaf-only column entropy. */
+    isLeaf: boolean[];
+    /** display name per row ('' for anonymous internal nodes). */
+    names: string[];
+    /** normalized [0,1] tree x per row (phylogram by cumulative branch length; cladogram fallback). */
+    treeX: number[];
+    /** row index of each node's parent, or -1 for the root. */
+    parentRow: number[];
+    /** OPTIONAL "boil" — K independent EXACT ancestral posterior draws (each from the same sampler that
+     *  fills `matrix`'s internal rows), so the client can shimmer each internal cell among the K draws per
+     *  frame: uncertain ancestral positions flicker among their plausible residues, confident ones stay
+     *  put.  `boilRows[i]` is the ROW of the i-th internal node; `boilDraws[k][i][col]` its residue (≥0) or
+     *  -1 for a gap in draw k.  Absent for huge alignments / mixture models (then internal rows just show
+     *  `matrix`). */
+    boilRows?: number[];
+    boilDraws?: number[][][];
 }
 
 /** One thinned sample's scalar values.  `logL`/`logPrior` are always present; the rest
@@ -40,9 +72,25 @@ export type FromWorker =
     | { type: 'setup'; totalIterations: number; seriesNames: string[]; seedInfo: string; initialLogL?: number }
     | { type: 'progress'; iter: number; total: number }
     | SampleMsg
-    | { type: 'msa'; iter: number; msa: MsaSnapshot; newick: string }
+    | { type: 'msa'; iter: number; snapshot: LiveSnapshot }
+    | ResultsMsg
     | { type: 'done'; summary: RunSummary }
-    | { type: 'error'; message: string };
+    | { type: 'diag'; text: string }                       // copyable debug breadcrumb (prod debugging)
+    | { type: 'error'; message: string; stack?: string };
+
+/** The post-run posterior consensus: the MEA consensus alignment (as an {@link MsaSnapshot} the
+ *  MsaOverview renders) + the maximum-clade-credibility consensus tree (Newick) + their scores.
+ *  Posted once, when a completed / stopped run has ≥ 2 sampled histories (skipped otherwise, and on
+ *  a soft decode failure — the run still finishes). */
+export interface ResultsMsg {
+    type: 'results';
+    consensusMsa: MsaSnapshot;
+    consensusNewick: string;
+    meaScore: number;                 // total posterior weight along the chosen MEA alignment
+    mccScore: number;                 // Σ log P(clade) of the MCC tree (clade-credibility)
+    nSamples: number;                 // sampled histories the consensus was decoded from
+    columnReliabilities?: number[];   // per-consensus-column posterior weight in [0,1]
+}
 
 export interface RunSummary {
     iterations: number;              // iterations actually run (may be < total on ESS auto-stop / cancel)
@@ -50,4 +98,10 @@ export interface RunSummary {
     finalLogL: number;
     acceptance: Record<string, { accepted: number; proposed: number }>; // from MCMCResult.trace.acceptanceRates
     stoppedReason?: string;          // MCMCResult.stoppedReason if any
+    // --- ledger / epoch chain (the resumable, verifiable checkpoint) ---
+    epochSize: number;               // N — iterations per epoch ("Run N more" runs exactly this many)
+    chainHeight: number;             // number of completed epochs (each a signed ledger block)
+    blockHash: string[];             // per-epoch blockId, a hash chain (see ts/ledger/epoch.ts)
+    chainId: string;                 // the chain's seed / identity
+    tier: string;                    // execution tier (wasm-f64 = bit-exact; gpu-f32 = statistical)
 }

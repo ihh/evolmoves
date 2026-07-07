@@ -41,7 +41,7 @@ import {
     History, BuildMSA, parseTreeAndMSA, isValidHistory,
     DeleteBranch, AddBranch,
 } from '../history';
-import { mersenneTwisterRNG } from '../rng';
+import { mersenneTwisterRNG, forkRng } from '../rng';
 import { AlignNodes } from '../mcmc';
 import {
     parseBranch, GetTreeNodes, makeBranchKey,
@@ -164,7 +164,7 @@ describe('Atomic-move chain: single-branch AlignNodes Gibbs only', () => {
                 // Use the original alignment as the guidepair (with K=∞ it's
                 // inert; here just for completeness).
                 const [statePath, , ] = await AlignNodes(
-                    rng, a, b, h_m, h_x, l_mx, a_mx_orig,
+                    forkRng(rng), a, b, h_m, h_x, l_mx, a_mx_orig,
                     Infinity, null, params,
                 );
                 const jointHMM = new TKF92JointPairHMM(params, l_mx);

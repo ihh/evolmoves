@@ -21,7 +21,7 @@
  * (First version: spans bounded by two coupled match-pins only.  Branch-end-bounded spans
  * — a sequence boundary as the outer anchor — are a later extension.)
  */
-import { Real, RandomNumberGenerator } from './../mathutil';
+import { Real, RandomNumberGenerator , Util } from './../mathutil';
 import { Node } from '../tree';
 import { MSAColumn, MSALengths } from '../msa';
 import { ClusterContext, blockClusterId, blockMembersOf } from './cluster-likelihood';
@@ -118,7 +118,7 @@ export function selectPinnedRealignSpan(
   const spans = pinnedRealignSpans(ctx, partition, region);
   if (spans.length === 0) return null;
   const pick = Math.min(spans.length - 1, Math.floor(rng() * spans.length));
-  return { anchors: spans[pick], logProb: -Math.log(spans.length), nSpans: spans.length };
+  return { anchors: spans[pick], logProb: -Util.log(spans.length), nSpans: spans.length };
 }
 
 /** Bridge to the `EnvelopeCoordinates` the realign envelope consumes (`[colL, colR]`). */

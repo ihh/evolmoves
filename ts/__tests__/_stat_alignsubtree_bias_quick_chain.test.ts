@@ -16,7 +16,7 @@ import { Alphabet, createDummyAlphabetMapping } from '../sequence';
 import { History, parseTreeAndMSA, isValidHistory, BuildMSA } from '../history';
 import { AlignSubtree, makeTKFLogLikelihood } from '../mcmc';
 import { GetTreeNodes, parseBranch } from '../tree';
-import { seededRNG } from '../rng';
+import { seededRNG, forkRng } from '../rng';
 
 const FIXTURE_ROOT = path.join(__dirname, '..', '..', 'experiments', 'oracle', 'fixtures', 'cases');
 
@@ -102,7 +102,7 @@ describe('AS-only chain bias verification on bimodal fixture', () => {
                     const nodes = new Set(GetTreeNodes(subtree));
                     nodes.add(rootNode);
                     const [proposed, logHR, /*breakdown*/] = await AlignSubtree(
-                        rng, nodes, rootNode, filtered, current, Infinity, params,
+                        forkRng(rng), nodes, rootNode, filtered, current, Infinity, params,
                     );
                     nAS++;
                     if (!isValidHistory(proposed) || Number.isNaN(logHR)) {

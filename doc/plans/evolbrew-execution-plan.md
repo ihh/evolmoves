@@ -224,6 +224,26 @@ shareable secret, so cloud state stays trivial.
   **in-browser** → **pushes state regularly back via Lambda → DynamoDB, renewing the lock** (the lock is
   eventually released if no contribs arrive for a while). Optionally the volunteer associates a
   **name/handle + a (hidden?) email address** with their contributions — **for the leaderboard only**.
+- **★ The contribution protocol — dead-simple, stateless (Ian, 2026-07-05).** The wire protocol is a pure
+  state-transition exchange; the server holds **NO MCMC logic** — it just stores, dedups, and brokers
+  seeds. One round-trip:
+  - **Checkout (client GET).** For a `manifest`, the client asks for an **open seed** (see "seeds" below).
+    Server returns that seed's current frontier: `{ manifest, runTracker, state (History + params + extra
+    state), rng }`.
+  - **Submit (client POST).** The client runs a **fixed increment** of moves in-browser, then posts back
+    `{ runTracker' (move count advanced by exactly that fixed step), nextState (next History + params +
+    extra), nextRng }`.
+  - **Store + dedup.** The server **stores every submission** and **dedups** them — idempotent on
+    `{seed, moveCount}`, so re-posting an already-recorded frontier (or two volunteers landing the same
+    corroborating increment) is absorbed, not double-counted.
+  - **Seeds = parallel chains.** Each **seed is an independent parallel chain.** The server can **list the
+    open (available) seeds** for a manifest, under **server-defined policies** — e.g. whether an increment
+    must be **corroborated N-fold** (two+ volunteers reproduce the same next-frontier from the same
+    (state, rng)) before the chain advances, or not; and how many seeds may be checked out at once.
+  - **Admin** decides **how many initial seeds to post** (= the number of parallel chains launched).
+  - Net: the server is a content-addressed store of `{ seed → chain of (moveCount, state, rng) frontiers }`
+    with a checkout + dedup + optional-corroboration policy. Determinism (same state + same rng ⇒ same next
+    frontier — the RNG-replay property in `ts/rng.ts`) makes corroboration a byte-for-byte equality check.
 - **The password model (all changeable/disableable by the admin at any time):**
   - **admin password** — full control; can change the contrib password at any time. (Maybe prompt the admin
     for a **recovery email** when first creating the evolmov.es link — the ONLY optional identity, recovery

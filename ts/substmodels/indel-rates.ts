@@ -23,7 +23,7 @@
  * stored (λ,μ,r) coordinates, which carry a λ/μ² Jacobian from the change of
  * variables (λ, λ/μ, r) → (λ, μ, r): `log h − h·λ + log λ − 2·log μ`.
  */
-import { Real } from '../mathutil';
+import { Real , Util } from '../mathutil';
 import { LogTargetTerm, ChainState, StateSlot, Operator, EffectClass } from '../priors';
 
 const SLOT = 'indel.rates';
@@ -56,11 +56,11 @@ export interface IndelRatesPriorOpts {
 function sampleNormal(rng: () => number): Real {
     const u1 = Math.max(1e-300, rng());
     const u2 = rng();
-    return Math.sqrt(-2 * Math.log(u1)) * Math.cos(2 * Math.PI * u2);
+    return Math.sqrt(-2 * Util.log(u1)) * Util.cos(2 * Math.PI * u2);
 }
 
-const logit = (x: Real): Real => Math.log(x / (1 - x));
-const expit = (y: Real): Real => 1 / (1 + Math.exp(-y));
+const logit = (x: Real): Real => Util.log(x / (1 - x));
+const expit = (y: Real): Real => 1 / (1 + Util.exp(-y));
 const clampSigma = (s: Real): Real => Math.min(5, Math.max(1e-3, s));
 
 /** One scalar Metropolis slide on the `[λ,μ,r]` slot along a decorrelated axis.
@@ -88,7 +88,7 @@ class IndelSlideOperator implements Operator {
         return { proposed: { history: state.history, extra }, logHR };
     }
     adapt(a: { acceptanceRate: number }): void {
-        this.sigma = clampSigma(this.sigma * Math.exp(a.acceptanceRate - 0.44));
+        this.sigma = clampSigma(this.sigma * Util.exp(a.acceptanceRate - 0.44));
     }
 }
 
@@ -104,13 +104,13 @@ export function indelRatesPrior(opts: IndelRatesPriorOpts = {}): LogTargetTerm {
     if (!(kLo >= 0 && kHi <= 1 && kLo < kHi)) {
         throw new Error(`indelRatesPrior: kappaRange must be [lo,hi] with 0≤lo<hi≤1, got [${kLo},${kHi}]`);
     }
-    const logKNorm = Math.log(kHi - kLo);   // U(kLo,kHi) density = 1/(kHi−kLo); 0 for [0,1]
+    const logKNorm = Util.log(kHi - kLo);   // U(kLo,kHi) density = 1/(kHi−kLo); 0 for [0,1]
 
     /** Prior log-density in stored (λ,μ,r) coords (incl. the λ/μ² Jacobian). */
     const logPrior = (lam: Real, mu: Real, r: Real): Real => {
         const kappa = mu > 0 ? lam / mu : -1;
         if (!(lam > 0 && mu > 0 && kappa > kLo && kappa < kHi && r > 0 && r < 1)) return -Infinity;
-        return Math.log(h) - h * lam + Math.log(lam) - 2 * Math.log(mu) - logKNorm;
+        return Util.log(h) - h * lam + Util.log(lam) - 2 * Util.log(mu) - logKNorm;
     };
 
     // Three scalar slides, each a class instance whose adaptive width is an explicit
@@ -120,19 +120,19 @@ export function indelRatesPrior(opts: IndelRatesPriorOpts = {}): LogTargetTerm {
         ([lam, mu, r], z, sigma) => {
             const kappa = lam / mu;
             const kappaN = expit(logit(kappa) + sigma * z);
-            return { next: [kappaN * mu, mu, r], logHR: Math.log((kappaN * (1 - kappaN)) / (kappa * (1 - kappa))) };
+            return { next: [kappaN * mu, mu, r], logHR: Util.log((kappaN * (1 - kappaN)) / (kappa * (1 - kappa))) };
         });
     // rate-move: scale λ,μ by s=e^{σ·z} (κ preserved).  2-param scaling ⇒ s².
     const rateOp = new IndelSlideOperator('indelRateScale', wRate, opts.rateSigma ?? 0.3,
         ([lam, mu, r], z, sigma) => {
-            const s = Math.exp(sigma * z);
-            return { next: [lam * s, mu * s, r], logHR: 2 * Math.log(s) };
+            const s = Util.exp(sigma * z);
+            return { next: [lam * s, mu * s, r], logHR: 2 * Util.log(s) };
         });
     // r-move: resample r.  logit-Gaussian; Jacobian r'(1−r')/[r(1−r)].
     const rOp = new IndelSlideOperator('indelRSlide', wR, opts.rSigma ?? 0.3,
         ([lam, mu, r], z, sigma) => {
             const rN = expit(logit(r) + sigma * z);
-            return { next: [lam, mu, rN], logHR: Math.log((rN * (1 - rN)) / (r * (1 - r))) };
+            return { next: [lam, mu, rN], logHR: Util.log((rN * (1 - rN)) / (r * (1 - r))) };
         });
 
     return {
@@ -146,7 +146,7 @@ export function indelRatesPrior(opts: IndelRatesPriorOpts = {}): LogTargetTerm {
                 if (!(lam < mu)) throw new Error(`indelRatesPrior.init: need λ < μ, got λ=${lam} μ=${mu}`);
             } else {
                 // Prior: λ ~ Exp(h), κ=λ/μ ~ U(kLo,kHi) ⇒ μ = λ/κ > λ, r ~ U(0,1).
-                lam = -Math.log(Math.max(1e-300, rng())) / h;
+                lam = -Util.log(Math.max(1e-300, rng())) / h;
                 mu = lam / (kLo + (kHi - kLo) * rng());
                 r = rng();
             }

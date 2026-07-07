@@ -23,6 +23,7 @@ import {
 } from './history';
 import { GetPair } from './msa';
 import { GetTreeNodes, Node, parseBranch, makeBranchKey, BranchKey, Tree, degree, Parent, Children, Descendants } from './tree';
+import { bumpPerf } from './perf-counters';
 import { sliceSample, sliceSampleMulti, SliceSheet } from './slice';
 import { ComposeSmideStatePaths } from './smide';
 import { MSA } from './msa';
@@ -241,7 +242,7 @@ export interface AttachmentProposal {
      *  logging): when supplied, the likelihood-weighted policy fills it in-place from
      *  the candidate array + logits it ALREADY computes (no extra rng draw); other
      *  policies ignore it.  Omitted ⇒ no fill (bit-identical). */
-    sample(rng: RandomNumberGenerator, history: History, nniOnly: boolean, sink?: AttachmentSelectionSink):
+    sample(rng: ForkedRng, history: History, nniOnly: boolean, sink?: AttachmentSelectionSink):
         (AttachmentPoint | null) | Promise<AttachmentPoint | null>;
     /** The attachment-selection Hastings contribution
      *  `log q(reverse | h') − log q(forward | h)` for the move that grafted
@@ -409,7 +410,7 @@ export function distanceWeightedAttachmentProposal(
     cfg: DistanceWeightConfig,
 ): AttachmentProposal {
     const weight = (dist: number): number =>
-        (dist >= 1 && dist <= cfg.reach) ? Math.pow(cfg.decay, dist - 1) : 0;
+        (dist >= 1 && dist <= cfg.reach) ? Util.pow(cfg.decay, dist - 1) : 0;
 
     /** Σ over candidate target branches of `weight(dist(node, near endpoint))` —
      *  the proposal normalizer around `(node, x)` in `tree`. */
@@ -476,7 +477,7 @@ export function distanceWeightedAttachmentProposal(
             // Z_rev > 0 (the reverse target (i,k) sits at the same distance and so
             // carries the same positive weight).  Guard the degenerate case.
             if (!(Z_fwd > 0) || !(Z_rev > 0)) return -Infinity;
-            return Math.log(Z_fwd) - Math.log(Z_rev);
+            return Util.log(Z_fwd) - Util.log(Z_rev);
         },
     };
 }
@@ -554,7 +555,7 @@ export async function scoreCarriedEdgeSub(
 export function pickProportionalLog(rng: RandomNumberGenerator, logW: Real[]): number {
     const Z = logSumExp(logW);
     if (!Number.isFinite(Z)) return -1;
-    const target = Math.log(rng()) + Z;
+    const target = Util.log(rng()) + Z;
     let acc = -Infinity;
     for (let t = 0; t < logW.length; t++) { acc = logSumExp([acc, logW[t]]); if (acc >= target) return t; }
     return logW.length - 1;
@@ -665,7 +666,7 @@ export function likelihoodWeightedAttachmentProposal(
         },
     };
 }
-import { Real, Integer, RandomNumberGenerator, logSumExp } from './mathutil';
+import { Real, Integer, RandomNumberGenerator, logSumExp, Util } from './mathutil';
 import {
     AlignSubtree,
     PruneGraftAlign,
@@ -701,7 +702,7 @@ import { NoTracebackPathError } from './smide';
 import { getForwardMemoryBudget, setForwardMemoryBudget } from './wasm/smide-wasm';
 import { GpuPolicy, getGpuPolicyRaw, setGpuPolicy } from './gpu-policy';
 import { resetTierUsage, getTierUsage, TierUsage } from './tier-usage';
-import { seededRNG, withCallCount, fastForwardRNG } from './rng';
+import { withCallCount, forkRng, ForkedRng, checkpointMTRNG, type CheckpointableRNG, type MTState } from './rng';
 import { historyToCigarTree, cigarTreeToHistory } from './cigartree';
 import { Alphabet } from './sequence';
 // Type-only import — erased at compile time, so this runner carries NO static
@@ -882,7 +883,7 @@ export function reweightMovesByESJD(
         const mean = means.get(m);
         if (mean === undefined) continue;           // not proposed → keep weight
         const ratio = mean / meanOfMeans;           // >1 ⇒ out-jumps average ⇒ grow
-        let factor = Math.exp(gain * Math.log(Math.max(ratio, 1e-12)));
+        let factor = Util.exp(gain * Util.log(Math.max(ratio, 1e-12)));
         factor = Math.min(clampHi, Math.max(clampLo, factor));
         cur.set(m, (cur.get(m) ?? 0) * factor);
     }
@@ -1141,6 +1142,10 @@ export interface MCMCConfig {
     /** Wall-clock cap.  Chain exits early once this is exceeded.
      *  Default 1800 (30 min). */
     maxWallClockSeconds?: number;
+    /** Cooperative-cancellation predicate, checked once per iteration.  When it returns true the chain
+     *  breaks and `runMCMC` RETURNS NORMALLY (partial result, `stoppedReason: 'cancelled'`) — so a Web
+     *  Worker's Stop can halt yet still hand back the retained trace.  Undefined ⇒ no-op (node-identical). */
+    shouldStop?: () => boolean;
     /** #174: cap the SMIDE Forward working memory (envelope-cell count).  Finite
      *  ⇒ the alignment-proposal kernels sample/score via O(SMIDE·min(Lx,Ly))
      *  linear-space strips instead of the full Lx·Ly matrix (same proposal
@@ -1185,6 +1190,12 @@ export interface MCMCConfig {
     resumeIter?: Integer;
     /** RNG call count to advance past on resume.  Defaults to 0. */
     resumeRngCallCount?: Integer;
+    /** Exact MT19937 state to resume the RNG from (the ledger's bit-exact "run N more"
+     *  path — the previous epoch's `seedOut`).  When set it takes PRECEDENCE over
+     *  `resumeRngCallCount`: the RNG is restored to this exact stream position rather than
+     *  fast-forwarded by a draw count.  Undefined ⇒ the legacy seed / callCount path
+     *  (bit-identical to before).  See `ts/ledger/epoch.ts`. */
+    resumeRngState?: MTState;
     /** F5.5 Stage 2 — `ChainState.extra` to restore on resume.  When set,
      *  skips the initial `term.sampleInitial` walk and adopts this map
      *  verbatim.  Populated by `resumeMCMC` from the snapshot.  Not
@@ -1407,6 +1418,10 @@ export interface MCMCResult {
      *  the chain — for replica per-rung continuity (resume the next block from it)
      *  and to score the swap criterion against the rung's actual sampled state. */
     finalExtra: Map<string, StateSlot>;
+    /** The exact MT19937 RNG state after the final iteration — the ledger epoch's `seedOut`.
+     *  Feed it back as the next epoch's {@link MCMCConfig.resumeRngState} to continue the chain
+     *  bit-for-bit ("run N more").  Captured via the checkpointable RNG's `saveState()`. */
+    finalRngState: MTState;
     /** Per-move-type acceptance counts. */
     acceptanceCounts: {
         alignSubtree: { accepted: number; proposed: number };
@@ -1466,7 +1481,7 @@ export interface MCMCResult {
     wallClockHit: boolean;
     /** Why the chain stopped: ran out of `numIterations`, hit the wall-clock
      *  cap, or (hands-free) reached `targetESS`. */
-    stoppedReason: 'iterations' | 'wallClock' | 'targetESS' | 'asdsf';
+    stoppedReason: 'iterations' | 'wallClock' | 'targetESS' | 'asdsf' | 'cancelled';
     /** Which compute tier (gpu/wasm/ts) each DP engine actually used during
      *  this run — behaviour-neutral observability (ts/tier-usage.ts). Counts are
      *  per-call dispatches: forward ≈ #alignment-DP builds, felsenstein ≈
@@ -1656,7 +1671,7 @@ function acceptAlignProposal(
         ? repair.sumPrior({ history: proposed, extra: patchedExtra }) - repair.sumPrior({ history, extra: currentExtra })
         : priorLogProb(proposed) - priorLogProb(history);
     const logAccept = logHR + priorDelta + hookLogHR;
-    if (Math.log(rng()) < logAccept) {
+    if (Util.log(rng()) < logAccept) {
         return { h_prime: proposed, accepted: true, proposed, logHR: logAccept, breakdown,
                  proposedExtra: withBranchLengthSlot(patchedExtra, currentExtra, proposed) };
     }
@@ -1679,7 +1694,7 @@ function stripFactorOverrides(config: TargetConfig | undefined, keys: Set<string
 
 /** Async parallel of `tryAlignSubtree` (mcmc-runner.ts:547). */
 async function tryAlignSubtree(
-    rng: RandomNumberGenerator,
+    rng: ForkedRng,
     history: History,
     params: TKF92Params,
     expansionProb: number,
@@ -1760,7 +1775,7 @@ async function tryAlignSubtree(
  * TKF-DP-gated in the dispatch, so that path is only hit by a misconfiguration).
  */
 async function tryTkfdpTopology(
-    rng: RandomNumberGenerator,
+    rng: ForkedRng,
     history: History,
     params: TKF92Params,
     bandWidth: Integer,
@@ -1778,7 +1793,7 @@ async function tryTkfdpTopology(
     const l_jk = history.branchLength.get(makeBranchKey(j, k))!;
     const l_lm = rng() * l_ln;                 // uniform split offset on the target branch
     const l_mx = l_jx;                          // inherited pendant
-    const logLengthCorrection = Math.log(l_ln) - Math.log(l_ij + l_jk);
+    const logLengthCorrection = Util.log(l_ln) - Util.log(l_ij + l_jk);
 
     let proposed: History, pgaLogHR: Real;
     try {
@@ -1809,7 +1824,7 @@ async function tryTkfdpTopology(
  *  because AlignSubtree leaves the topology unchanged (same symmetry argument
  *  as NNI/PG), so every flavour shares this identical accept. */
 async function proposeAlignSubtree(
-    rng: RandomNumberGenerator,
+    rng: ForkedRng,
     nodes: Set<Node>,
     rootNode: Node,
     orderedLeaves: Node[],
@@ -1864,7 +1879,7 @@ async function proposeAlignSubtree(
  *  ALWAYS fires the single-branch neighbourhood, which the random-subtree path
  *  (`tryAlignSubtree`) discards via its `leaves >= 2` guard. */
 async function tryAlignBranch(
-    rng: RandomNumberGenerator,
+    rng: ForkedRng,
     history: History,
     params: TKF92Params,
     bandWidth: Integer,
@@ -1904,7 +1919,7 @@ async function tryAlignBranch(
  *  AlignSubtree kernel (m's residues marginalised through the Felsenstein
  *  profiles).  No SampleSubtree — this ALWAYS fires the 3-branch star. */
 async function tryAlignNode(
-    rng: RandomNumberGenerator,
+    rng: ForkedRng,
     history: History,
     params: TKF92Params,
     bandWidth: Integer,
@@ -1961,7 +1976,7 @@ async function tryAlignNode(
 /** Standard normal via Box–Muller (consumes two rng draws). */
 function standardNormal(rng: RandomNumberGenerator): Real {
     let u = rng(); while (u <= 0) u = rng();
-    return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * rng());
+    return Math.sqrt(-2 * Util.log(u)) * Util.cos(2 * Math.PI * rng());
 }
 
 
@@ -2044,15 +2059,15 @@ export function sliceBranchMove(
     // g̃(t) = logL(H | ℓ_b = eᵗ) + log prior + t, with the +t Jacobian for the
     // log-length coordinate.  Non-positive / non-finite lengths score −∞.
     const gtilde = (t: number): number => {
-        const ell = Math.exp(t);
+        const ell = Util.exp(t);
         if (!(ell > 0) || !Number.isFinite(ell)) return -Infinity;
         const hT = withEll(ell);
         const score = peel.evaluate(ell) + computeLogIndel(hT, untempered) + priorLogProb(hT) + t;
         return Number.isFinite(score) ? score : -Infinity;
     };
 
-    const tNew = sliceSample({ logDensity: gtilde }, Math.log(ell0), w, m, rng);
-    const ellNew = Math.exp(tNew);
+    const tNew = sliceSample({ logDensity: gtilde }, Util.log(ell0), w, m, rng);
+    const ellNew = Util.exp(tNew);
     const h_prime = withEll(ellNew);
     return {
         h_prime, accepted: true, proposed: h_prime, logHR: 0,
@@ -2090,8 +2105,8 @@ export function orientGibbsTarget(
  *  forward/reverse (the rate is a run constant), so its only Hastings imprint is
  *  the explicit `−log q` factors below; never tie the rate to the (direction-
  *  dependent) current pendant or it would break detailed balance. */
-function expProposalSample(rng: RandomNumberGenerator, rate: number): number { return -Math.log(rng()) / rate; }
-function expProposalLogDensity(ell: number, rate: number): number { return Math.log(rate) - rate * ell; }
+function expProposalSample(rng: RandomNumberGenerator, rate: number): number { return -Util.log(rng()) / rate; }
+function expProposalLogDensity(ell: number, rate: number): number { return Util.log(rate) - rate * ell; }
 
 /** Pendant-length policy for {@link reattachMTM}: inherit ℓ_jx (q degenerate, no
  *  Hastings term) or resample ℓ_mx ∼ Exp(rate). */
@@ -2152,7 +2167,7 @@ export interface ReattachOpts {
  *  factor.  (NNI attachment is deferred to the degree-2 suppression refactor —
  *  `doc/proposals/mode1-degree2-suppression.md` — where it is symmetric by construction.) */
 export async function reattachMTM(
-    rng: RandomNumberGenerator,
+    rng: ForkedRng,
     history: History,
     params: TKF92Params,
     bandWidth: Integer,
@@ -2356,8 +2371,8 @@ export async function reattachMTM(
         const l_mx = pend === 'inherited' ? lPend : drawMx();
         return {
             l_lm, l_mx,
-            logQ: logQ(l_mx) - Math.log(lTarget),
-            logQTilde: logQ(lPend) - Math.log(lMerge),
+            logQ: logQ(l_mx) - Util.log(lTarget),
+            logQTilde: logQ(lPend) - Util.log(lMerge),
         };
     };
 
@@ -2411,8 +2426,8 @@ export async function reattachMTM(
             const lo = Math.max(tX, tBotT);
             const window = tTopT - lo;
             const tM = lo + rng() * window;
-            const rho_mn = Math.exp(M + S * standardNormal(rng));
-            const rho_mx = Math.exp(M + S * standardNormal(rng));
+            const rho_mn = Util.exp(M + S * standardNormal(rng));
+            const rho_mx = Util.exp(M + S * standardNormal(rng));
             const rho_lm = rates.get(makeBranchKey(ll, nn))!;   // inherit target-edge rate (ρ_ln)
             const rho_ik = rates.get(makeBranchKey(ii, jj))!;   // inherit merge parent-side rate (ρ_ij)
             const tII = times.get(ii)!, tKK = times.get(kk)!;
@@ -2433,8 +2448,8 @@ export async function reattachMTM(
             extra.set('tree.clockRates', clockRatesStateSlot(newRates));
             return {
                 l_lm, l_mx, mode2: { l_mn, l_ik },
-                logQ: (ld(rho_mn) + ld(rho_mx)) - Math.log(window),
-                logQTilde: (ld(rho_jk) + ld(rho_jx)) - Math.log(windowHome),
+                logQ: (ld(rho_mn) + ld(rho_mx)) - Util.log(window),
+                logQTilde: (ld(rho_jk) + ld(rho_jx)) - Util.log(windowHome),
                 extra,
             };
         };
@@ -2458,7 +2473,7 @@ export async function reattachMTM(
     if (!Number.isFinite(logZF)) return { h_prime: history, accepted: false };
 
     // Select k* ∝ W.
-    const targetSel = Math.log(rng()) + logZF;
+    const targetSel = Util.log(rng()) + logZF;
     let acc = -Infinity, starIdx = -1;
     for (let t = 0; t < fwd.length; t++) {
         acc = logSumExp([acc, logWs[t]]);
@@ -2524,7 +2539,7 @@ export async function reattachMTM(
             const ikRevIdx = revSet.findIndex(e => e.edge === ikKey);
             logAttach = selectionLogQ(revScores, ikRevIdx) - selectionLogQ(datedCtx!.fwdScores!, datedCtx!.fwdChosenIdx!);
         } else {
-            logAttach = Math.log(datedCtx!.fwdSet.length) - Math.log(revSet.length);
+            logAttach = Util.log(datedCtx!.fwdSet.length) - Util.log(revSet.length);
         }
     } else {
         reverseWrapper = undatedWrapper;
@@ -2566,7 +2581,7 @@ export async function reattachMTM(
             ? { j, x, candBranches: selectionSink.cands.map(c => c.targetBranch),
                 logWs: selectionSink.logWs, chosenIdx: selectionSink.chosenIdx }
             : undefined;
-    if (Math.log(rng()) < logA) {
+    if (Util.log(rng()) < logA) {
         // proposedExtra: Mode-1 the branch-length slot; Mode-2 the selected candidate's
         // re-keyed nodeTimes/clockRates (lengths are derived from them downstream).
         return {
@@ -2587,10 +2602,23 @@ export async function runMCMC(
 ): Promise<MCMCResult> {
     const startIter = config.resumeIter ?? 0;
     const resumeRngCallCount = config.resumeRngCallCount ?? 0;
-    const baseRng = resumeRngCallCount > 0
-        ? fastForwardRNG(config.seed, resumeRngCallCount)
-        : seededRNG(config.seed);
-    const rng = withCallCount(baseRng);
+    // Checkpointable MT19937 — the exact-resumable RNG that makes the ledger's "run N more"
+    // bit-exact.  Its full internal state can be snapshotted (`cp.saveState()`, exported as the
+    // epoch block's `seedOut`) and restored verbatim (`checkpointMTRNG(state)`, the next epoch's
+    // `seedIn`), so two epochs of N resumed through a serialized checkpoint reproduce a single 2N
+    // continuous run bit-for-bit.  Precedence:
+    //   1. an explicit `resumeRngState` (the exact MT stream position) wins — the ledger resume path;
+    //   2. else the legacy callCount fast-forward (bit-IDENTICAL to the old `fastForwardRNG` path:
+    //      same MT seed + the same number of discarded draws) — the fs-snapshot resume path;
+    //   3. else a fresh seed (bit-identical to the old `seededRNG(config.seed)`).
+    const cp: CheckpointableRNG = config.resumeRngState !== undefined
+        ? checkpointMTRNG(config.resumeRngState)
+        : (() => {
+            const c = checkpointMTRNG(config.seed);
+            for (let i = 0; i < resumeRngCallCount; i++) c();
+            return c;
+        })();
+    const rng = withCallCount(cp);
     // The target likelihood is async: its Felsenstein column-sum runs on GPU
     // (f32) or CPU/WASM (f64) per the program-wide `gpuPolicy`, so the whole
     // chain scores on one tier (sampler == scorer; detailed balance preserved).
@@ -2804,6 +2832,7 @@ export async function runMCMC(
     const result: MCMCResult = {
         finalHistory: current,
         finalExtra: currentExtra,
+        finalRngState: cp.saveState(),   // placeholder; overwritten with the post-loop state below
         acceptanceCounts: {
             alignSubtree: { accepted: 0, proposed: 0 },
             alignBranch: { accepted: 0, proposed: 0 },
@@ -3135,6 +3164,14 @@ export async function runMCMC(
     try {
     for (let iter = startIter; iter < config.numIterations; iter++) {
         currentIter = iter;
+        // Cooperative cancellation (e.g. a Web Worker's Stop button): halt the chain but RETURN normally so
+        // the caller gets the partial result (the retained `sampledHistories` → the browser consensus decode),
+        // instead of a hard worker.terminate() that discards everything. Undefined for every other caller ⇒
+        // a no-op ⇒ node byte-identical.
+        if (config.shouldStop?.()) {
+            result.stoppedReason = 'cancelled';
+            break;
+        }
         if (Number.isFinite(wallClockCapMs)
             && Date.now() - wallClockStartMs > wallClockCapMs) {
             result.wallClockHit = true;
@@ -3221,7 +3258,7 @@ export async function runMCMC(
                 throw new Error(`Term operator '${opKey}' produced NaN logAccept.`);
             }
             const isGibbs = op.kind === 'gibbs';
-            const accepted = isGibbs ? true : (Math.log(rng()) < logAccept);
+            const accepted = isGibbs ? true : (Util.log(rng()) < logAccept);
             // F5.5 extension F: per-op window bookkeeping for the
             // adapt hook.  Only updates when this op declared `adapt`.
             const windowEntry = adaptWindow.get(sel.index);
@@ -3248,7 +3285,7 @@ export async function runMCMC(
             }
         } else if (moveType === 'alignSubtree') {
             outcome = await tryAlignSubtree(
-                rng, current, iterParams, config.subtreeExpansionProb, config.bandWidth,
+                forkRng(rng), current, iterParams, config.subtreeExpansionProb, config.bandWidth,
                 priorLogProb,
                 config.proposeEnvCoords, config.logEnvCoordsProposalProb,
                 // #157: alignment moves don't change owned plugin state ⇒ bind the
@@ -3260,22 +3297,22 @@ export async function runMCMC(
             );
         } else if (moveType === 'alignBranch') {
             outcome = await tryAlignBranch(
-                rng, current, iterParams, config.bandWidth, priorLogProb, currentExtra, proposalSeqCap, bindExtra(stripFactorOverrides(targetConfig, repairFactorKeys), currentExtra), repairAccept, anchorTerm,
+                forkRng(rng), current, iterParams, config.bandWidth, priorLogProb, currentExtra, proposalSeqCap, bindExtra(stripFactorOverrides(targetConfig, repairFactorKeys), currentExtra), repairAccept, anchorTerm,
             );
         } else if (moveType === 'alignNode') {
             outcome = await tryAlignNode(
-                rng, current, iterParams, config.bandWidth, priorLogProb, currentExtra, proposalSeqCap, bindExtra(stripFactorOverrides(targetConfig, repairFactorKeys), currentExtra), repairAccept, anchorTerm,
+                forkRng(rng), current, iterParams, config.bandWidth, priorLogProb, currentExtra, proposalSeqCap, bindExtra(stripFactorOverrides(targetConfig, repairFactorKeys), currentExtra), repairAccept, anchorTerm,
             );
         } else if (moveType === 'alignBranchFull') {
             // Unbanded (full-envelope) Holmes-Bruno: forces Infinity regardless of
             // config.bandWidth, so it's a true Gibbs move (~100% accept) that
             // resamples the whole alignment, not just a +-band excursion.
             outcome = await tryAlignBranch(
-                rng, current, iterParams, Infinity, priorLogProb, currentExtra, proposalSeqCap,
+                forkRng(rng), current, iterParams, Infinity, priorLogProb, currentExtra, proposalSeqCap,
             );
         } else if (moveType === 'alignNodeFull') {
             outcome = await tryAlignNode(
-                rng, current, iterParams, Infinity, priorLogProb, currentExtra, proposalSeqCap,
+                forkRng(rng), current, iterParams, Infinity, priorLogProb, currentExtra, proposalSeqCap,
             );
         } else if (moveType === 'pruneGraftAlign') {
             // Stage 2 (reattach rewire): \pgamtm through the unified engine —
@@ -3287,14 +3324,14 @@ export async function runMCMC(
             // selection of \secref{attachpolicy} \proposal_L — else uniform); the
             // single-try (K=1) is its only structural difference from reattachMtm.
             outcome = await reattachMTM(
-                rng, current, iterParams, config.bandWidth, priorLogProb, proposalSeqCap,
+                forkRng(rng), current, iterParams, config.bandWidth, priorLogProb, proposalSeqCap,
                 { realign: true, K: 1, pendant: 'inherited', attach: cfgAttach, logTrajectory: config.logTrajectory }, currentExtra, terms,
             );
         } else if (moveType === 'pruneGraft') {
             // Stage 2: \pgmtm (non-realigning) through the unified engine.  Same
             // shared cfgAttach policy as SPRA (\secref{attachpolicy}).
             outcome = await reattachMTM(
-                rng, current, iterParams, config.bandWidth, priorLogProb, proposalSeqCap,
+                forkRng(rng), current, iterParams, config.bandWidth, priorLogProb, proposalSeqCap,
                 { realign: false, K: 1, pendant: 'inherited', attach: cfgAttach, logTrajectory: config.logTrajectory }, currentExtra, terms,
             );
         } else if (moveType === 'sliceBranch') {
@@ -3308,13 +3345,13 @@ export async function runMCMC(
             // Gate 4, reach-d DB maxDev 0.267).  The exact log Z_fwd − log Z_rev
             // selection term rides in via opts.attach.
             outcome = await reattachMTM(
-                rng, current, iterParams, config.bandWidth, priorLogProb, proposalSeqCap,
+                forkRng(rng), current, iterParams, config.bandWidth, priorLogProb, proposalSeqCap,
                 { realign: false, K: 1, pendant: 'inherited', attach: { reach: slideReach, decay: slideDecay } }, currentExtra, terms,
             );
         } else if (moveType === 'slideNodeAlign') {
             // Stage 2: SlideNodeAlign = \pgamtm under the reach-d attach proposal.
             outcome = await reattachMTM(
-                rng, current, iterParams, config.bandWidth, priorLogProb, proposalSeqCap,
+                forkRng(rng), current, iterParams, config.bandWidth, priorLogProb, proposalSeqCap,
                 { realign: true, K: 1, pendant: 'inherited', attach: { reach: slideReach, decay: slideDecay } }, currentExtra, terms,
             );
         } else if (moveType === 'reattachMtm') {
@@ -3327,7 +3364,7 @@ export async function runMCMC(
             // structural difference from SPRA is K>1 tries + the resampled pendant.
             // `reattachRealign=false` selects \pgmtm (non-realigning) instead.
             outcome = await reattachMTM(
-                rng, current, iterParams, config.bandWidth, priorLogProb, proposalSeqCap,
+                forkRng(rng), current, iterParams, config.bandWidth, priorLogProb, proposalSeqCap,
                 {
                     realign: config.reattachRealign ?? true, K: pendantTries, pendant: { rate: pendantRate },
                     attach: cfgAttach, logTrajectory: config.logTrajectory,
@@ -3340,7 +3377,7 @@ export async function runMCMC(
             // age+rate tries on ONE B_valid target edge, |B_valid| count selection.
             // `uclnHyper` is the created-rate marginal (validated present above when wTVSM > 0).
             outcome = await reattachMTM(
-                rng, current, iterParams, config.bandWidth, priorLogProb, proposalSeqCap,
+                forkRng(rng), current, iterParams, config.bandWidth, priorLogProb, proposalSeqCap,
                 { realign: true, K: pendantTries, pendant: 'inherited', attach: 'uniform',
                   dated: { ucln: uclnHyper!, reach: slideReach,
                            attachLikelihood: config.reattachAttach === 'likelihood' ? { beta: config.reattachAttachBeta ?? 1 } : undefined } },
@@ -3350,7 +3387,7 @@ export async function runMCMC(
             // Mode-2 SINGLE-TRY time-valid subtree-slide (K=1, full B_valid), routed
             // through reattachMTM-dated (\secref{timingwrapper}).
             outcome = await reattachMTM(
-                rng, current, iterParams, config.bandWidth, priorLogProb, proposalSeqCap,
+                forkRng(rng), current, iterParams, config.bandWidth, priorLogProb, proposalSeqCap,
                 { realign: true, K: 1, pendant: 'inherited', attach: 'uniform',
                   dated: { ucln: uclnHyper!, reach: Infinity,
                            attachLikelihood: config.reattachAttach === 'likelihood' ? { beta: config.reattachAttachBeta ?? 1 } : undefined } },
@@ -3361,20 +3398,20 @@ export async function runMCMC(
             // attach policy (uniform over the 2(n-3) interchanges, ratio 1 — replaces
             // the asymmetric node-first selection).  \secref{attachpolicy}.
             outcome = await reattachMTM(
-                rng, current, iterParams, config.bandWidth, priorLogProb, proposalSeqCap,
+                forkRng(rng), current, iterParams, config.bandWidth, priorLogProb, proposalSeqCap,
                 { realign: true, K: 1, pendant: 'inherited', attach: 'nn' }, currentExtra, terms,
             );
         } else if (moveType === 'nni') {
             // Stage 3: NNI = \pgmtm under the symmetric interchange attach policy.
             outcome = await reattachMTM(
-                rng, current, iterParams, config.bandWidth, priorLogProb, proposalSeqCap,
+                forkRng(rng), current, iterParams, config.bandWidth, priorLogProb, proposalSeqCap,
                 { realign: false, K: 1, pendant: 'inherited', attach: 'nn' }, currentExtra, terms,
             );
         } else if (moveType === 'tkfdpTopology') {
             // DP-6 (#230): symmetric NNI + decoupled realign routed through the born-only
             // column-changing repair (`acceptAlignProposal` + `repairAccept`).  TKF-DP-gated.
             outcome = await tryTkfdpTopology(
-                rng, current, iterParams, config.bandWidth, priorLogProb, currentExtra,
+                forkRng(rng), current, iterParams, config.bandWidth, priorLogProb, currentExtra,
                 proposalSeqCap, repairAccept,
             );
         } else if (moveType === 'treeScale') {
@@ -3387,7 +3424,7 @@ export async function runMCMC(
             const newPrior = priorLogProb(h_prime);
             const logAccept = hr + (newLL - currentLL) + (newPrior - currentPrior);
             if (Number.isNaN(logAccept)) throw new Error(`TreeScaling returned NaN logAccept.`);
-            if (Math.log(rng()) < logAccept) {
+            if (Util.log(rng()) < logAccept) {
                 const patchedExtra = new Map(currentExtra);
                 patchedExtra.set('tree.branchLengths', branchLengthsStateSlot(proposedBranchLengths));
                 outcome = { h_prime, accepted: true, proposed: h_prime, logHR: logAccept, proposedExtra: patchedExtra };
@@ -3407,7 +3444,7 @@ export async function runMCMC(
             const newPrior = priorLogProb(bsResult.h_prime);
             const logAccept = bsResult.logHastingsRatio + (newLL - currentLL) + (newPrior - currentPrior);
             if (Number.isNaN(logAccept)) throw new Error(`BranchSliding returned NaN logAccept.`);
-            if (Math.log(rng()) < logAccept) {
+            if (Util.log(rng()) < logAccept) {
                 const patchedExtra = new Map(currentExtra);
                 patchedExtra.set('tree.branchLengths', branchLengthsStateSlot(bsResult.proposedBranchLengths));
                 outcome = { h_prime: bsResult.h_prime, accepted: true, proposed: bsResult.h_prime, logHR: logAccept, proposedExtra: patchedExtra };
@@ -3431,7 +3468,7 @@ export async function runMCMC(
 
         // No-silent-reject invariant (central backstop to the dispatch catch
         // above and the per-kernel NaN guards): a NaN logHR means some kernel
-        // evaluated `Math.log(rng()) < NaN` — always false — and SILENTLY
+        // evaluated `Util.log(rng()) < NaN` — always false — and SILENTLY
         // rejected the move, biasing the chain.  Surface it loudly with iter+move
         // context.  (`undefined` = a legitimate structural skip / cleanly-handled
         // NoTracebackPathError reject; `-Infinity` = a genuine zero-density
@@ -3448,6 +3485,7 @@ export async function runMCMC(
         const _ws = wallByMove.get(moveType) ?? { sumMs: 0, sumMsSq: 0, count: 0 };
         _ws.sumMs += _moveDt; _ws.sumMsSq += _moveDt * _moveDt; _ws.count += 1;
         wallByMove.set(moveType, _ws);
+        bumpPerf('move:' + moveType, _moveDt);   // live per-move-type breakdown for the dashboard perf diag
 
         // Length cap as post-acceptance reversion (mirrors mcmc-runner.ts:1126-1129).
         if (outcome.accepted && !respectsLengthCap(outcome.h_prime)) {
@@ -3756,6 +3794,7 @@ export async function runMCMC(
 
     result.finalHistory = current;
     result.finalExtra = currentExtra;   // #160: final sampled extra for replica continuity
+    result.finalRngState = cp.saveState();   // ledger epoch seedOut (exact MT stream position)
     // Sync-API-compatible trace projection (a superset view of the flat arrays).
     const moveKeys = Object.keys(result.acceptanceCounts) as MoveType[];
     const seqLenSum = (h: History): number => { let s = 0; for (const v of h.seqLen.values()) s += v; return s; };

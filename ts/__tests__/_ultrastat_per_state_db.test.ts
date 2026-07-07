@@ -43,7 +43,7 @@ import {
 import {
     GetTreeNodes, parseBranch, degree, makeBranchKey, Node, BranchKey,
 } from '../tree';
-import { mersenneTwisterRNG } from '../rng';
+import { mersenneTwisterRNG, forkRng } from '../rng';
 import { multiLeafMatchKey } from '../../experiments/oracle/boss-dp';
 import { setForwardMemoryBudget } from '../wasm/smide-wasm';
 
@@ -339,7 +339,7 @@ describe('Per-state DB: AlignSubtree on bimodal 3-leaf 0101v01v01', () => {
                 const nodesToRealign = new Set(GetTreeNodes(subtree));
                 nodesToRealign.add(subtreeRoot);
                 const [h_prime, logHR] = await AlignSubtree(
-                    rng, nodesToRealign, subtreeRoot, filtered, current, 50, params,
+                    forkRng(rng), nodesToRealign, subtreeRoot, filtered, current, 50, params,
                 );
                 if (!isValidHistory(h_prime) || !Number.isFinite(logHR)) return current;
                 return Math.log(rng()) < logHR ? h_prime : current;
@@ -492,7 +492,7 @@ describe('Per-state DB: PruneGraft on 3-leaf 01v10v1', () => {
                 if (!endpoints) return current;
                 const { i, j, x, k, l, n, l_lm, l_mx } = endpoints;
                 const { h_prime, logHastingsRatio } = await PruneGraft(
-                    rng, i, j, x, l, n, current, l_lm, l_mx, params,
+                    forkRng(rng), i, j, x, l, n, current, l_lm, l_mx, params,
                 );
                 if (!isValidHistory(h_prime) || !Number.isFinite(logHastingsRatio)) return current;
                 const logAccept = logHastingsRatio + logLengthCorrection(current, i, j, k, l, n);
@@ -520,7 +520,7 @@ describe('Per-state DB: PruneGraftAlign on 3-leaf 01v10v1', () => {
                 if (!endpoints) return current;
                 const { i, j, x, k, l, n, l_lm, l_mx } = endpoints;
                 const [h_prime, logHastingsRatio] = await PruneGraftAlign(
-                    rng, i, j, x, l, n, current, l_lm, l_mx, 50, params,
+                    forkRng(rng), i, j, x, l, n, current, l_lm, l_mx, 50, params,
                 );
                 if (!isValidHistory(h_prime) || !Number.isFinite(logHastingsRatio)) return current;
                 const logAccept = logHastingsRatio + logLengthCorrection(current, i, j, k, l, n);

@@ -23,7 +23,7 @@
  * the E-step, so the model is identical on both paths).
  */
 import { BlockyRateMatrix } from '../submat';
-import { Real } from '../mathutil';
+import { Real , Util } from '../mathutil';
 import { History } from '../history';
 import { TKF92Params, tkf92ParamsFromState } from '../tkf';
 import { LogTargetTerm, Operator, ChainState, StateSlot, EffectClass } from '../priors';
@@ -162,7 +162,7 @@ class MixProfileOperator implements Operator {
   }
   // S → target acceptance; K → throughput hill-climb (mirrors GTR FreqBlock).
   adapt(a: { acceptanceRate: number }): void {
-    this.S = Math.max(2, Math.min(5000, this.S * Math.exp(0.4 * (0.30 - a.acceptanceRate))));
+    this.S = Math.max(2, Math.min(5000, this.S * Util.exp(0.4 * (0.30 - a.acceptanceRate))));
     if (++this.nAdapt % 4 === 0) { const tput = this.K * a.acceptanceRate; if (tput < this.lastTput) this.kDir = -this.kDir; this.K = Math.max(2, Math.min(this.A, this.K + this.kDir)); this.lastTput = tput; }
   }
 }
@@ -211,7 +211,7 @@ class MixExchOperator implements Operator {
     return { proposed, logHR: finiteOr(logQrev - logQfwd) };
   }
   adapt(a: { acceptanceRate: number }): void {
-    this.K = Math.max(1, Math.min(this.PAIRS.length, Math.round(this.K * Math.exp(0.5 * (a.acceptanceRate - 0.30)))));
+    this.K = Math.max(1, Math.min(this.PAIRS.length, Math.round(this.K * Util.exp(0.5 * (a.acceptanceRate - 0.30)))));
   }
 }
 

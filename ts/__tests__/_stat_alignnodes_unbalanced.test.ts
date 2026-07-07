@@ -13,7 +13,7 @@ import { TKF92Params } from '../tkf';
 import { DenseRateMatrix } from '../submat';
 import { Alphabet, createDummyAlphabetMapping } from '../sequence';
 import { parseTreeAndMSA, BuildMSA, DeleteBranch } from '../history';
-import { mersenneTwisterRNG } from '../rng';
+import { mersenneTwisterRNG, forkRng } from '../rng';
 import { AlignNodes, logAlignNodesProb } from '../mcmc';
 import { SmideStatePath } from '../smide';
 import { GetPair } from '../msa';
@@ -58,7 +58,7 @@ describe('AlignNodes Q-consistency, balanced vs unbalanced', () => {
         const exampleResults = new Map<string, { phi_mx: SmideStatePath }>();
         for (let i = 0; i < N; i++) {
             const rng = mersenneTwisterRNG(800000 + i);
-            const [phi_mx, , logProb] = await AlignNodes(rng, M, X, hm_sub, hx_sub, l_mx_recovered, guidepair, Infinity, null, params);
+            const [phi_mx, , logProb] = await AlignNodes(forkRng(rng), M, X, hm_sub, hx_sub, l_mx_recovered, guidepair, Infinity, null, params);
             const k = pathKey(phi_mx);
             empirical.set(k, (empirical.get(k) ?? 0) + 1);
             if (!exampleResults.has(k)) exampleResults.set(k, { phi_mx });
