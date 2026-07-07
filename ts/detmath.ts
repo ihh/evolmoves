@@ -41,42 +41,66 @@ interface DetMathWasm {
     det_hypot(x: number, y: number): number;
 }
 
-let cached: DetMathWasm | null = null;
-/** The wasm det-math module, or null (⇒ Math.* fallback).  Cached once found; while unavailable it retries
- *  (so a pre-init browser call falls back to Math.* now and picks up wasm after initBrowserWasm()). */
-function mod(): DetMathWasm | null {
-    if (cached) return cached;
-    if (typeof process !== 'undefined' && process.env.EVOLMOVES_DISABLE_WASM === '1') return null;
-    try {
-        const m = getWasmModuleSync() as unknown as Partial<DetMathWasm> | null;
-        if (m && typeof m.det_exp === 'function') { cached = m as DetMathWasm; return cached; }
-    } catch { /* wasm not ready (browser pre-init) — Math.* fallback, retry next call */ }
-    return null;
-}
+// Bound implementations: native `Math.*` until the wasm substrate binds ONCE, then the deterministic Rust
+// libm.  Binding once — rather than a module lookup + property access PER transcendental — is the whole point:
+// the old per-call `mod()` wrapper was ~35% of MCMC runtime (millions of transcendentals per iteration).
+// After binding, each exported function is a direct call through a captured function reference.
+let _exp = Math.exp, _log = Math.log, _log1p = Math.log1p, _expm1 = Math.expm1, _pow = Math.pow,
+    _log2 = Math.log2, _log10 = Math.log10, _sin = Math.sin, _cos = Math.cos, _tan = Math.tan,
+    _asin = Math.asin, _acos = Math.acos, _atan = Math.atan, _atan2 = Math.atan2,
+    _sinh = Math.sinh, _cosh = Math.cosh, _tanh = Math.tanh, _asinh = Math.asinh, _acosh = Math.acosh,
+    _atanh = Math.atanh, _cbrt = Math.cbrt, _hypot = Math.hypot;
+let ready = false;      // true once resolved — bound to wasm OR settled permanently on native Math.*
+let boundToWasm = false;
 
-export function exp(x: number): number { const m = mod(); return m ? m.det_exp(x) : Math.exp(x); }
-export function log(x: number): number { const m = mod(); return m ? m.det_ln(x) : Math.log(x); }
-export function log1p(x: number): number { const m = mod(); return m ? m.det_ln_1p(x) : Math.log1p(x); }
-export function expm1(x: number): number { const m = mod(); return m ? m.det_exp_m1(x) : Math.expm1(x); }
-export function pow(x: number, y: number): number { const m = mod(); return m ? m.det_powf(x, y) : Math.pow(x, y); }
-export function log2(x: number): number { const m = mod(); return m ? m.det_log2(x) : Math.log2(x); }
-export function log10(x: number): number { const m = mod(); return m ? m.det_log10(x) : Math.log10(x); }
-export function sin(x: number): number { const m = mod(); return m ? m.det_sin(x) : Math.sin(x); }
-export function cos(x: number): number { const m = mod(); return m ? m.det_cos(x) : Math.cos(x); }
-export function tan(x: number): number { const m = mod(); return m ? m.det_tan(x) : Math.tan(x); }
-export function asin(x: number): number { const m = mod(); return m ? m.det_asin(x) : Math.asin(x); }
-export function acos(x: number): number { const m = mod(); return m ? m.det_acos(x) : Math.acos(x); }
-export function atan(x: number): number { const m = mod(); return m ? m.det_atan(x) : Math.atan(x); }
-export function atan2(y: number, x: number): number { const m = mod(); return m ? m.det_atan2(y, x) : Math.atan2(y, x); }
-export function sinh(x: number): number { const m = mod(); return m ? m.det_sinh(x) : Math.sinh(x); }
-export function cosh(x: number): number { const m = mod(); return m ? m.det_cosh(x) : Math.cosh(x); }
-export function tanh(x: number): number { const m = mod(); return m ? m.det_tanh(x) : Math.tanh(x); }
-export function asinh(x: number): number { const m = mod(); return m ? m.det_asinh(x) : Math.asinh(x); }
-export function acosh(x: number): number { const m = mod(); return m ? m.det_acosh(x) : Math.acosh(x); }
-export function atanh(x: number): number { const m = mod(); return m ? m.det_atanh(x) : Math.atanh(x); }
-export function cbrt(x: number): number { const m = mod(); return m ? m.det_cbrt(x) : Math.cbrt(x); }
-export function hypot(x: number, y: number): number { const m = mod(); return m ? m.det_hypot(x, y) : Math.hypot(x, y); }
+/** Resolve the substrate once: bind to the Rust-libm-via-WASM det-math if available, else settle on native
+ *  `Math.*`.  In the browser wasm arrives after `initBrowserWasm()`, so a pre-init call retries; in Node wasm
+ *  is synchronous, so a failure there settles permanently on native (no per-call retry). */
+function resolve(): void {
+    if (ready) return;
+    if (typeof process !== 'undefined' && process.env.EVOLMOVES_DISABLE_WASM === '1') { ready = true; return; }
+    try {
+        const m = getWasmModuleSync() as unknown as DetMathWasm | null;
+        if (m && typeof m.det_exp === 'function') {
+            _exp = m.det_exp; _log = m.det_ln; _log1p = m.det_ln_1p; _expm1 = m.det_exp_m1; _pow = m.det_powf;
+            _log2 = m.det_log2; _log10 = m.det_log10; _sin = m.det_sin; _cos = m.det_cos; _tan = m.det_tan;
+            _asin = m.det_asin; _acos = m.det_acos; _atan = m.det_atan; _atan2 = m.det_atan2;
+            _sinh = m.det_sinh; _cosh = m.det_cosh; _tanh = m.det_tanh; _asinh = m.det_asinh; _acosh = m.det_acosh;
+            _atanh = m.det_atanh; _cbrt = m.det_cbrt; _hypot = m.det_hypot;
+            boundToWasm = true; ready = true; return;
+        }
+    } catch { /* wasm not ready */ }
+    // Not bound.  In Node (no window/importScripts) wasm should be synchronous ⇒ settle on native permanently;
+    // in the browser it comes later ⇒ leave `ready` false to retry.
+    if (typeof (globalThis as { window?: unknown }).window === 'undefined'
+        && typeof (globalThis as { importScripts?: unknown }).importScripts === 'undefined') ready = true;
+}
+resolve();   // eager: Node binds at module load; browser is a no-op here and rebinds on first use
+
+// Each export: a single predicted-false branch (after `ready`) + a direct call — no per-call module lookup.
+export function exp(x: number): number { if (!ready) resolve(); return _exp(x); }
+export function log(x: number): number { if (!ready) resolve(); return _log(x); }
+export function log1p(x: number): number { if (!ready) resolve(); return _log1p(x); }
+export function expm1(x: number): number { if (!ready) resolve(); return _expm1(x); }
+export function pow(x: number, y: number): number { if (!ready) resolve(); return _pow(x, y); }
+export function log2(x: number): number { if (!ready) resolve(); return _log2(x); }
+export function log10(x: number): number { if (!ready) resolve(); return _log10(x); }
+export function sin(x: number): number { if (!ready) resolve(); return _sin(x); }
+export function cos(x: number): number { if (!ready) resolve(); return _cos(x); }
+export function tan(x: number): number { if (!ready) resolve(); return _tan(x); }
+export function asin(x: number): number { if (!ready) resolve(); return _asin(x); }
+export function acos(x: number): number { if (!ready) resolve(); return _acos(x); }
+export function atan(x: number): number { if (!ready) resolve(); return _atan(x); }
+export function atan2(y: number, x: number): number { if (!ready) resolve(); return _atan2(y, x); }
+export function sinh(x: number): number { if (!ready) resolve(); return _sinh(x); }
+export function cosh(x: number): number { if (!ready) resolve(); return _cosh(x); }
+export function tanh(x: number): number { if (!ready) resolve(); return _tanh(x); }
+export function asinh(x: number): number { if (!ready) resolve(); return _asinh(x); }
+export function acosh(x: number): number { if (!ready) resolve(); return _acosh(x); }
+export function atanh(x: number): number { if (!ready) resolve(); return _atanh(x); }
+export function cbrt(x: number): number { if (!ready) resolve(); return _cbrt(x); }
+export function hypot(x: number, y: number): number { if (!ready) resolve(); return _hypot(x, y); }
 
 /** True when the deterministic (wasm) path is active; false ⇒ the Math.* oracle fallback is in use.  For
  *  diagnostics / the determinism-gate breadcrumb only — correctness does not depend on it. */
-export function detMathDeterministic(): boolean { return mod() !== null; }
+export function detMathDeterministic(): boolean { if (!ready) resolve(); return boundToWasm; }
