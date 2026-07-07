@@ -6,7 +6,11 @@ North-Star number moved for the first time.** · **ForkedRng** ✓ (async-RNG-in
 compile-time class — every async RNG consumer requires a `ForkedRng`, gate stayed ∞) · **ExecMode\<T\>** ✓
 (prototype — compile-time bit-exactness tier; a `gpu-f32` chain can't reach `auditTierClaim`; NOT yet wired
 through runMCMC) · **native-transcendental linter** ✓ (`detmath-seam-guard.test.ts` — full 22-transcendental
-set, no-new-holes ratchet, 79-file widening backlog). Next: widen (M3+). **Decision (Ian):** make the whole accepted-state trajectory a deterministic
+set, no-new-holes ratchet, 79-file widening backlog). · **WIDENING COMPLETE (2026-07-06)** — all 79 backlog
+files migrated `Math.*`→`Util.*`; the linter passes with an EMPTY backlog ⇒ every chain-eligible file's
+transcendentals are deterministic. Full det-math substrate (all 22 transcendentals via Rust libm). Fast suite
+2152/2152. **Remaining: the config-sweep determinism gate (prove each manifest bit-reproducible cross-engine) +
+ExecMode→runMCMC wiring + `bitExactMode()` WASM-presence assertion.** **Decision (Ian):** make the whole accepted-state trajectory a deterministic
 function of the compiled kernel + the (already cross-engine-deterministic) MT19937 stream, so
 `hashChainState(state)` after N iterations is byte-identical across V8 / JSC / any wasm runtime. The
 ledger's `H(state)` becomes bit-provable (anyone re-runs the pinned engine and checks), not merely
