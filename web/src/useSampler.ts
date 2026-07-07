@@ -17,6 +17,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { RunManifest } from '../../ts/evolbrew/manifest-builder';
 import type { GpuPolicy } from '../../ts/gpu-policy';
 import type { FromWorker, LiveSnapshot, RunSummary, ResultsMsg } from './sampler-protocol';
+import { postEpochToLedger } from './ledger/post-epoch';
 
 export type SamplerStatus = 'idle' | 'running' | 'done' | 'error';
 
@@ -64,6 +65,10 @@ export function useSampler() {
     const snapshotRef = useRef<LiveSnapshot | null>(null);
     const stopFallbackRef = useRef<number | null>(null);
     const diagRef = useRef<string[]>([]);
+    // Optional ledger posting: when a ledger URL is configured, each completed epoch's block is signed +
+    // posted to the crowdsourcing ledger (fire-and-forget; failures never touch the local trace).
+    const manifestRef = useRef<RunManifest | null>(null);
+    const ledgerUrlRef = useRef<string | undefined>(undefined);
     // Rare/terminal state is ordinary React state.
     const [meta, setMeta] = useState<{ status: SamplerStatus; summary: RunSummary | null; results: ResultsMsg | null; error: string | null; errorStack: string | null; seedInfo: string | null }>(
         { status: 'idle', summary: null, results: null, error: null, errorStack: null, seedInfo: null });
@@ -120,9 +125,11 @@ export function useSampler() {
         w.postMessage({ type: 'runMore' });
     }, []);
 
-    const start = useCallback((manifest: RunManifest, gpuPolicy?: GpuPolicy) => {
+    const start = useCallback((manifest: RunManifest, gpuPolicy?: GpuPolicy, ledgerUrl?: string) => {
         teardown();                                           // re-run: kill any prior worker + pending frame first
         resetLive();
+        manifestRef.current = manifest;
+        ledgerUrlRef.current = ledgerUrl;
         setMeta({ status: 'running', summary: null, results: null, error: null, errorStack: null, seedInfo: null });
         setTick((t) => t + 1);
         const w = new Worker(new URL('./sampler.worker.ts', import.meta.url), { type: 'module' });
@@ -167,6 +174,12 @@ export function useSampler() {
                     if (stopFallbackRef.current != null) { clearTimeout(stopFallbackRef.current); stopFallbackRef.current = null; }
                     setMeta((m) => ({ ...m, status: 'done', summary: msg.summary }));
                     setTick((t) => t + 1);
+                    // Post this epoch's block to the ledger (opt-in, fire-and-forget).
+                    if (ledgerUrlRef.current && manifestRef.current && msg.summary.latestBlock) {
+                        postEpochToLedger(ledgerUrlRef.current, JSON.stringify(manifestRef.current), msg.summary.latestBlock)
+                            .then((r) => { diagRef.current.push(`[ledger] epoch ${msg.summary.chainHeight}: ${r.status}`); })
+                            .catch((e) => { diagRef.current.push(`[ledger] post failed: ${String(e)}`); });
+                    }
                     break;
                 case 'diag':
                     diagRef.current.push(msg.text);

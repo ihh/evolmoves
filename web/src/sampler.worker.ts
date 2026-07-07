@@ -179,6 +179,7 @@ async function runOneEpoch(): Promise<void> {
             blockHash: checkpoint.blockHash,
             chainId: checkpoint.chainId,
             tier: checkpoint.tier,
+            latestBlock: checkpoint.blocks[checkpoint.blocks.length - 1],   // newest epoch's claim → main thread signs + posts
         },
     });
 }
