@@ -39,7 +39,7 @@ import { DenseRateMatrix } from '../submat';
 import { buildGY94RateMatrix, GammaPrior, logGammaDensity, N_SENSE_CODONS } from './goldman-yang';
 import { resolveClades } from '../timetree/monophyly';
 import { BranchKey, Node, Tree, mrca, Parent, Descendants, SubtreeBranches, makeBranchKey } from '../tree';
-import { Real, RandomNumberGenerator } from '../mathutil';
+import { Real, RandomNumberGenerator , Util } from '../mathutil';
 
 /** Length-C `[ω_0…ω_{C-1}]` — the per-branch-class dN/dS ratios (class 0 = background). */
 export const BRANCH_SUB_CLASS_PARAMS_SLOT = 'branchSub.classParams';
@@ -130,7 +130,7 @@ function readClassOmegas(extra: Map<string, StateSlot>, fallback: Real[]): Real[
 }
 function stdNormal(rng: RandomNumberGenerator): Real {
     const u1 = Math.max(rng(), 1e-300), u2 = rng();
-    return Math.sqrt(-2 * Math.log(u1)) * Math.cos(2 * Math.PI * u2);
+    return Math.sqrt(-2 * Util.log(u1)) * Util.cos(2 * Math.PI * u2);
 }
 
 /** Multiplicative log-space RW MH on ONE ω-class element of the classParams array. */
@@ -145,16 +145,16 @@ class ClassOmegaSlideOperator implements Operator {
     constructor(private readonly classIndex: number, private readonly fallback: Real[], weight: Real, initialSigma: Real) {
         // No term-name prefix: the runner displays `${termName}.${op.name}` ⇒ `branchOmega.omegaSlide0`.
         this.name = `omegaSlide${classIndex}`;
-        this.weight = weight; this.logSigma = Math.log(initialSigma);
+        this.weight = weight; this.logSigma = Util.log(initialSigma);
     }
     propose(state: ChainState, rng: RandomNumberGenerator): { proposed: ChainState; logHR: Real } {
         const cur = readClassOmegas(state.extra, this.fallback).slice();
         const x = cur[this.classIndex];
-        const xNew = x * Math.exp(Math.exp(this.logSigma) * stdNormal(rng));
+        const xNew = x * Util.exp(Util.exp(this.logSigma) * stdNormal(rng));
         cur[this.classIndex] = xNew;
         const patched = new Map(state.extra);
         patched.set(BRANCH_SUB_CLASS_PARAMS_SLOT, { kind: 'RealArray', value: cur });
-        return { proposed: { history: state.history, extra: patched }, logHR: Math.log(xNew) - Math.log(x) };
+        return { proposed: { history: state.history, extra: patched }, logHR: Util.log(xNew) - Util.log(x) };
     }
     adapt(args: OperatorAdaptArgs): void {
         if (!args.isBurnIn) return;

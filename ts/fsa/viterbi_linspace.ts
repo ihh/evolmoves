@@ -25,7 +25,7 @@
  * This TS function is the definitive correctness reference for the Rust/WASM
  * (`rust/src/fsa/viterbi.rs`) and WGSL (`fsa_viterbi_*_strip.wgsl`) ports.
  */
-import { Real } from '../mathutil';
+import { Real , Util } from '../mathutil';
 import { PairHMMParams } from './pair_fb';
 import { PairCol, ViterbiResult } from './viterbi_sl';
 
@@ -50,9 +50,9 @@ export interface ViterbiLinCtx {
 
 export function makeViterbiLinCtx(X: number[], Y: number[], params: PairHMMParams): ViterbiLinCtx {
   const A = params.pi.length;
-  const logPi: Real[] = params.pi.map(p => Math.log(p));
-  const logP: Real[][] = params.P.map(row => row.map(v => Math.log(v)));
-  const logChi: Real[][] = params.chi.map(row => row.map(v => v > 0 ? Math.log(v) : NEG));
+  const logPi: Real[] = params.pi.map(p => Util.log(p));
+  const logP: Real[][] = params.P.map(row => row.map(v => Util.log(v)));
+  const logChi: Real[][] = params.chi.map(row => row.map(v => v > 0 ? Util.log(v) : NEG));
   const logEmitI: Real[] = Y.map(y => logPi[y]);
   const logEmitD: Real[] = X.map(x => logPi[x]);
   void A;

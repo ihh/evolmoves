@@ -1,4 +1,5 @@
 import { Integer, Real, Util, logSumExp, RandomNumberGenerator } from './mathutil'
+import { ForkedRng } from './rng'
 import { PairHMM, StateIndex, PairHMMStateType, StatePath } from './hmm'
 import { SeqPos, SeqLen } from './sequence'
 import { AlignmentEnvelope } from './envelope'
@@ -1465,7 +1466,7 @@ export function makeCpuStripProvider(c: SmideLinSpaceCtx): LinSpaceStripProvider
 interface LinSpaceAnn { s: SmideStateIndex; i: Integer; j: Integer; }
 
 type LinSpaceMode =
-    | { kind: 'sample'; rng: RandomNumberGenerator }
+    | { kind: 'sample'; rng: ForkedRng }
     | { kind: 'score'; slice: LinSpaceAnn[] };   // (i0,j0,s0) … (i1,j1,s1) inclusive
 
 /**
@@ -1605,7 +1606,7 @@ export async function linSpaceSampleOrScore(
  */
 export async function smideForwardTracebackLinearSpaceWithProvider(
     hmm: SmidePairHMM, x: LogProfile, y: LogProfile, envelope: AlignmentEnvelope,
-    rng: RandomNumberGenerator, memoryBudget: Real,
+    rng: ForkedRng, memoryBudget: Real,
     makeProvider?: (c: SmideLinSpaceCtx) => LinSpaceStripProvider | Promise<LinSpaceStripProvider>,
 ): Promise<{ path: StatePath, logProb: Real }> {
     if (y.length > x.length) {

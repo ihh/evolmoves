@@ -22,7 +22,7 @@
  * rates to be meaningful) — ship with the UCLN clock in the next increment.
  */
 import { Tree, BranchKey, Node, GetTreeNodes, degree, Children, Parent } from '../tree';
-import { Real, RandomNumberGenerator } from '../mathutil';
+import { Real, RandomNumberGenerator , Util } from '../mathutil';
 import { ChainState, StateSlot, LogTargetTerm, Operator } from '../priors';
 import {
     nodeTimesFromState, rootFromState, nodeTimesStateSlot, deriveBranchLengths,
@@ -125,7 +125,7 @@ export function timesScalingOp(opts: { logScaleBound?: Real } = {}): Operator {
             const root = rootFromState(state.extra);
             if (nodeTimes === undefined || root === undefined) throw new Error('timesScaling requires Mode 2 (tree.nodeTimes, tree.root)');
             const delta = (rng() * 2 - 1) * D; // Uniform(-D, D)
-            const s = Math.exp(delta);
+            const s = Util.exp(delta);
             const newTimes = new Map(nodeTimes);
             let kUp = 0; // count of internal ages scaled = N-1
             for (const n of GetTreeNodes(tree)) {
@@ -185,7 +185,7 @@ export function rootHeightSlideOp(opts: { logScaleBound?: Real } = {}): Operator
             if (!(h > 0)) return { proposed: state, logHR: 0 }; // degenerate (root at its oldest child)
             const delta = (rng() * 2 - 1) * D; // Uniform(-D, D)
             const newTimes = new Map(nodeTimes);
-            newTimes.set(root, maxChildAge + h * Math.exp(delta));
+            newTimes.set(root, maxChildAge + h * Util.exp(delta));
             // Jacobian e^δ on the single scaled coordinate ⇒ logHR = δ.
             return { proposed: withNewNodeTimes(state, tree, newTimes), logHR: delta };
         },
@@ -262,7 +262,7 @@ export function upDownOp(opts: { logScaleBound?: Real; strict?: boolean } = {}):
             const root = rootFromState(state.extra);
             if (nodeTimes === undefined || rates === undefined || root === undefined) throw new Error('upDown requires Mode 2 (tree.nodeTimes, tree.clockRates, tree.root)');
             const delta = (rng() * 2 - 1) * D;
-            const s = Math.exp(delta);
+            const s = Util.exp(delta);
             const newTimes = new Map(nodeTimes);
             let kUp = 0;
             for (const n of GetTreeNodes(tree)) {
@@ -311,7 +311,7 @@ export function clockRateSlideOp(opts: { logScaleBound?: Real } = {}): Operator 
             const bk = keys[Math.floor(rng() * keys.length)];
             const delta = (rng() * 2 - 1) * D;
             const newRates = new Map(rates);
-            newRates.set(bk, rates.get(bk)! * Math.exp(delta));
+            newRates.set(bk, rates.get(bk)! * Util.exp(delta));
             return { proposed: withNewClockRates(state, state.history.tree, newRates), logHR: delta };
         },
     };

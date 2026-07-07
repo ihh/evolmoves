@@ -61,7 +61,7 @@ import { nodeTimesFromState } from '../tree-state';
 import { rootAgeLogPrior } from './yule';
 import { lambdaMuPsiFromReDeltaS } from './bdsky';
 import { migrationGenerator, leafDemes, PositiveVectorSlide } from '../phylogeo/mascot';
-import { logSumExp, Real, RandomNumberGenerator } from '../mathutil';
+import { logSumExp, Real, RandomNumberGenerator , Util } from '../mathutil';
 
 const RE_SLOT = 'bdmm.Re';               // per-type R_e (RealArray length K)
 const DELTA_SLOT = 'bdmm.delta';         // shared becoming-uninfectious rate δ (RealArray length 1)
@@ -255,7 +255,7 @@ function rescale(g: number[]): number {
     for (const x of g) { const a = Math.abs(x); if (a > m) m = a; }
     if (!(m > 0) || !Number.isFinite(m)) return 0;
     for (let i = 0; i < g.length; i++) g[i] /= m;
-    return Math.log(m);
+    return Util.log(m);
 }
 
 // ---------------------------------------------------------------------------
@@ -368,7 +368,7 @@ export function bdmmLogDensity(
     const terms: number[] = [];
     for (let i = 0; i < K; i++) {
         if (!(pi[i] >= 0) || !Number.isFinite(pi[i])) return -Infinity;
-        if (rootG[i] > 0 && pi[i] > 0) terms.push(Math.log(pi[i]) + Math.log(rootG[i]));
+        if (rootG[i] > 0 && pi[i] > 0) terms.push(Util.log(pi[i]) + Util.log(rootG[i]));
     }
     if (terms.length === 0) return -Infinity;
     let lp = logD + logSumExp(terms);
@@ -380,7 +380,7 @@ export function bdmmLogDensity(
         for (let i = 0; i < K; i++) sumPiE += pi[i] * Eorigin[i];
         const oneMinus = 1 - sumPiE;
         if (!(oneMinus > 0) || !Number.isFinite(oneMinus)) return -Infinity;
-        lp -= Math.log(oneMinus);
+        lp -= Util.log(oneMinus);
     }
     if (!Number.isFinite(lp)) return -Infinity;
     return lp;
@@ -415,7 +415,7 @@ function readArray(state: ChainState, slot: string): Real[] | undefined {
 /** Standard normal from two uniforms (Box–Muller). */
 function stdNormal(rng: RandomNumberGenerator): Real {
     const u1 = Math.max(rng(), 1e-300), u2 = rng();
-    return Math.sqrt(-2 * Math.log(u1)) * Math.cos(2 * Math.PI * u2);
+    return Math.sqrt(-2 * Util.log(u1)) * Util.cos(2 * Math.PI * u2);
 }
 
 /** Per-type multiplicative (log-space) RW MH on `R_e`: picks a uniform-random type each
@@ -430,17 +430,17 @@ class ReSlideOperator implements Operator {
     private logSigma: Real;
     private readonly targetRate = 0.44;
     constructor(private readonly K: number, private readonly initial: Real, weight: Real, initialSigma: Real) {
-        this.weight = weight; this.logSigma = Math.log(initialSigma);
+        this.weight = weight; this.logSigma = Util.log(initialSigma);
     }
     propose(state: ChainState, rng: RandomNumberGenerator): { proposed: ChainState; logHR: Real } {
         const arr = readArray(state, RE_SLOT) ?? new Array<Real>(this.K).fill(this.initial);
         const i = Math.min(arr.length - 1, Math.floor(rng() * arr.length));
         const re = arr[i];
-        const reNew = re * Math.exp(Math.exp(this.logSigma) * stdNormal(rng));
+        const reNew = re * Util.exp(Util.exp(this.logSigma) * stdNormal(rng));
         const next = arr.slice(); next[i] = reNew;
         const patched = new Map(state.extra);
         patched.set(RE_SLOT, { kind: 'RealArray', value: next });
-        return { proposed: { history: state.history, extra: patched }, logHR: Math.log(reNew) - Math.log(re) };
+        return { proposed: { history: state.history, extra: patched }, logHR: Util.log(reNew) - Util.log(re) };
     }
     adapt(args: OperatorAdaptArgs): void {
         if (!args.isBurnIn) return;
@@ -458,15 +458,15 @@ class DeltaSlideOperator implements Operator {
     private logSigma: Real;
     private readonly targetRate = 0.44;
     constructor(private readonly initial: Real, weight: Real, initialSigma: Real) {
-        this.weight = weight; this.logSigma = Math.log(initialSigma);
+        this.weight = weight; this.logSigma = Util.log(initialSigma);
     }
     propose(state: ChainState, rng: RandomNumberGenerator): { proposed: ChainState; logHR: Real } {
         const arr = readArray(state, DELTA_SLOT) ?? [this.initial];
         const d = arr[0];
-        const dNew = d * Math.exp(Math.exp(this.logSigma) * stdNormal(rng));
+        const dNew = d * Util.exp(Util.exp(this.logSigma) * stdNormal(rng));
         const patched = new Map(state.extra);
         patched.set(DELTA_SLOT, { kind: 'RealArray', value: [dNew] });
-        return { proposed: { history: state.history, extra: patched }, logHR: Math.log(dNew) - Math.log(d) };
+        return { proposed: { history: state.history, extra: patched }, logHR: Util.log(dNew) - Util.log(d) };
     }
     adapt(args: OperatorAdaptArgs): void {
         if (!args.isBurnIn) return;
@@ -484,18 +484,18 @@ class SamplingProportionSlideOperator implements Operator {
     private logSigma: Real;
     private readonly targetRate = 0.44;
     constructor(private readonly initial: Real, weight: Real, initialSigma: Real) {
-        this.weight = weight; this.logSigma = Math.log(initialSigma);
+        this.weight = weight; this.logSigma = Util.log(initialSigma);
     }
     propose(state: ChainState, rng: RandomNumberGenerator): { proposed: ChainState; logHR: Real } {
         const arr = readArray(state, S_SLOT) ?? [this.initial];
         const s = arr[0];
         if (!(s > 0) || !(s < 1)) return { proposed: { history: state.history, extra: state.extra }, logHR: -Infinity };
-        const y = Math.log(s / (1 - s));
-        const yNew = y + Math.exp(this.logSigma) * stdNormal(rng);
-        const sNew = 1 / (1 + Math.exp(-yNew));
+        const y = Util.log(s / (1 - s));
+        const yNew = y + Util.exp(this.logSigma) * stdNormal(rng);
+        const sNew = 1 / (1 + Util.exp(-yNew));
         const patched = new Map(state.extra);
         patched.set(S_SLOT, { kind: 'RealArray', value: [sNew] });
-        const logHR = Math.log(sNew * (1 - sNew)) - Math.log(s * (1 - s));
+        const logHR = Util.log(sNew * (1 - sNew)) - Util.log(s * (1 - s));
         return { proposed: { history: state.history, extra: patched }, logHR };
     }
     adapt(args: OperatorAdaptArgs): void {
@@ -511,14 +511,14 @@ class SamplingProportionSlideOperator implements Operator {
 /** LogNormal(logMean, logSd) log-density at x>0. */
 function logNormalLogPdf(x: Real, logMean: Real, logSd: Real): Real {
     if (!(x > 0)) return -Infinity;
-    const lx = Math.log(x);
-    return -Math.log(x) - Math.log(logSd) - 0.5 * Math.log(2 * Math.PI) - ((lx - logMean) * (lx - logMean)) / (2 * logSd * logSd);
+    const lx = Util.log(x);
+    return -Util.log(x) - Util.log(logSd) - 0.5 * Util.log(2 * Math.PI) - ((lx - logMean) * (lx - logMean)) / (2 * logSd * logSd);
 }
 
 /** log prior on the migration rates: `m_ij ~ Exp(migPriorRate)` iid. */
 function migLogPrior(migOffdiag: number[], migPriorRate: number): Real {
     let lp = 0;
-    for (const m of migOffdiag) { if (m < 0 || !Number.isFinite(m)) return -Infinity; lp += Math.log(migPriorRate) - migPriorRate * m; }
+    for (const m of migOffdiag) { if (m < 0 || !Number.isFinite(m)) return -Infinity; lp += Util.log(migPriorRate) - migPriorRate * m; }
     return lp;
 }
 
@@ -678,7 +678,7 @@ export function bdmmTerm(opts: BdmmOpts): LogTargetTerm {
             const { rootAge } = bdmmEventCount(state.history.tree, nodeTimes);
             return bdmmLogDensity(state.history.tree, nodeTimes, typeOf, K, lambda, mu, psi, mig, rho, cond, undefined, subSteps)
                 + rePrior                                     // R_e ~ LogNormal (per type)
-                + (Math.log(deltaRate) - deltaRate * delta)   // δ ~ Exp(deltaRate)
+                + (Util.log(deltaRate) - deltaRate * delta)   // δ ~ Exp(deltaRate)
                 + 0                                            // s ~ Uniform(0,1) ⇒ log density 0
                 + migPrior                                     // m_ij ~ Exp(migRate)
                 + rootAgeLogPrior(rootAge, rootRate);
@@ -686,9 +686,9 @@ export function bdmmTerm(opts: BdmmOpts): LogTargetTerm {
         operators,
         sampleInitial: (rng: RandomNumberGenerator): Map<string, StateSlot> => {
             const Re: number[] = [];
-            for (let i = 0; i < K; i++) Re.push(Math.exp(reLogMean + reLogSd * stdNormal(rng)));   // R_e ~ LogNormal
+            for (let i = 0; i < K; i++) Re.push(Util.exp(reLogMean + reLogSd * stdNormal(rng)));   // R_e ~ LogNormal
             let u = rng(); while (u <= 0) u = rng();
-            const delta = -Math.log(u) / deltaRate;              // δ ~ Exp(deltaRate)
+            const delta = -Util.log(u) / deltaRate;              // δ ~ Exp(deltaRate)
             let s = rng(); while (s <= 0 || s >= 1) s = rng();    // s ~ Uniform(0,1) open
             const m = new Map<string, StateSlot>([
                 [RE_SLOT, { kind: 'RealArray', value: Re }],
@@ -697,7 +697,7 @@ export function bdmmTerm(opts: BdmmOpts): LogTargetTerm {
             ]);
             if (nOff > 0) {
                 const mig: number[] = [];
-                for (let i = 0; i < nOff; i++) { let um = rng(); while (um <= 0) um = rng(); mig.push(-Math.log(um) / migRate); }   // m_ij ~ Exp
+                for (let i = 0; i < nOff; i++) { let um = rng(); while (um <= 0) um = rng(); mig.push(-Util.log(um) / migRate); }   // m_ij ~ Exp
                 m.set(MIG_SLOT, { kind: 'RealArray', value: mig });
             }
             return m;

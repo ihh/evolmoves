@@ -17,7 +17,7 @@
  * same per-node combine sequence) so the f64 parity holds to round-off (1e-9) and the f32 WGSL tier
  * to 1e-3 after log-rescale.
  */
-import { Real } from '../mathutil';
+import { Real , Util } from '../mathutil';
 import {
     DynfieldTreeNode, perClassFieldQ,
     dynfieldHistoryToKernelInputs, dynfieldHistoryBlockLogLikMM,
@@ -156,7 +156,7 @@ export function dynfieldMMKernel(inp: DynfieldKernelInputs): Real {
         let mx = 0; for (let th = 0; th < L; th++) { if (clv.rho1[th] > mx) mx = clv.rho1[th]; if (clv.s[th] > mx) mx = clv.s[th]; }
         if (!(mx > 0) || !Number.isFinite(mx)) return clv;
         for (let th = 0; th < L; th++) { clv.rho1[th] /= mx; clv.s[th] /= mx; }
-        clv.logScale += Math.log(mx);
+        clv.logScale += Util.log(mx);
         return clv;
     };
 
@@ -190,11 +190,11 @@ export function dynfieldMMKernel(inp: DynfieldKernelInputs): Real {
             const msgs: KClv[] = [];
             if (isLeaf[node]) msgs.push(leafClv(node));
             for (let ci = 0; ci < cnt; ci++) msgs.push(mmRescale(mmEdge(clv[childIds[off + ci]], childEdge[off + ci])));
-            if (msgs.length === 1) { const r = mmMassOne(msgs[0]); answer = Math.log(r.mass) + r.logScale; break; }
+            if (msgs.length === 1) { const r = mmMassOne(msgs[0]); answer = Util.log(r.mass) + r.logScale; break; }
             let acc = msgs[0];
             for (let i = 1; i < msgs.length - 1; i++) acc = mmRescale(mmCombine(acc, msgs[i]));
             const r = mmMassTwo(acc, msgs[msgs.length - 1]);
-            answer = Math.log(r.mass) + r.logScale; break;
+            answer = Util.log(r.mass) + r.logScale; break;
         }
         const cnt = childCount[node];
         if (cnt === 0) { clv[node] = leafClv(node); continue; }     // observed leaf
@@ -278,9 +278,9 @@ export function dynfieldTreePrecompute(
     };
     for (let e = 0; e < nEdges; e++) {
         const t = edgeLen[e];
-        const decay = Math.exp(-rhoChain * t);
+        const decay = Util.exp(-rhoChain * t);
         for (let th = 0; th < L; th++) {
-            beta[e * L + th] = Math.exp(-rhoChain * (1 - rho[th]) * t);
+            beta[e * L + th] = Util.exp(-rhoChain * (1 - rho[th]) * t);
             // P_F(θ→θ') = ρ_θ' + (δ−ρ_θ')·e^{−ρ_chain·t}; row indexed by (thv → thu).
             const rb = (e * L + th) * L;
             for (let thu = 0; thu < L; thu++) pfRow[rb + thu] = rho[thu] + ((th === thu ? 1 : 0) - rho[thu]) * decay;

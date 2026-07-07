@@ -23,7 +23,7 @@ import { History, isValidHistory, parseTreeAndMSA } from '../history';
 import { Node, Tree, BranchKey, makeBranchKey, parseBranch } from '../tree';
 import { PruneGraft } from '../mcmc';
 import { distanceWeightedAttachmentProposal, reattachMTM, AttachmentPoint } from '../mcmc-runner';
-import { mersenneTwisterRNG } from '../rng';
+import { mersenneTwisterRNG, forkRng } from '../rng';
 
 const dna: Alphabet = ['A', 'C', 'G', 'T'];
 
@@ -81,7 +81,7 @@ describe('DistanceWeightedAttachmentProposal — forward sampler', () => {
         const tally = new Map<BranchKey, number>();
         let nPA = 0;
         for (let t = 0; t < 120000; t++) {
-            const a = proposal.sample(rng, h, false) as AttachmentPoint | null;
+            const a = proposal.sample(forkRng(rng), h, false) as AttachmentPoint | null;
             if (a === null) continue;
             if (a.j === P && a.x === A) {
                 tally.set(a.targetBranch, (tally.get(a.targetBranch) ?? 0) + 1);
@@ -105,7 +105,7 @@ describe('DistanceWeightedAttachmentProposal — forward sampler', () => {
         const rng = mersenneTwisterRNG(7);
         let drawn = 0;
         for (let t = 0; t < 40000; t++) {
-            const a = proposal.sample(rng, h, false) as AttachmentPoint | null;
+            const a = proposal.sample(forkRng(rng), h, false) as AttachmentPoint | null;
             if (a === null) continue;
             drawn++;
             const dist = nodeDepths(h.tree, a.j).get(a.l)!;
@@ -125,12 +125,12 @@ describe('DistanceWeightedAttachmentProposal — reverse density', () => {
         const rng = mersenneTwisterRNG(seed);
         const params = dnaParams(0.02, 0.022, 0.5);
         for (let t = 0; t < 200; t++) {
-            const a = proposal.sample(rng, h, false) as AttachmentPoint | null;
+            const a = proposal.sample(forkRng(rng), h, false) as AttachmentPoint | null;
             if (a === null) continue;
             const l_ln = h.branchLength.get(a.targetBranch)!;
             const l_lm = rng() * l_ln;
             const l_jx = h.branchLength.get(makeBranchKey(a.j, a.x))!;
-            const { h_prime } = await PruneGraft(rng, a.i, a.j, a.x, a.l, a.n, h, l_lm, l_jx, params);
+            const { h_prime } = await PruneGraft(forkRng(rng), a.i, a.j, a.x, a.l, a.n, h, l_lm, l_jx, params);
             if (h_prime !== h && isValidHistory(h_prime)) return { A: a, hPrime: h_prime };
         }
         return null;
@@ -186,7 +186,7 @@ describe('SlideNode via reattachMTM — smoke', () => {
         const rng = mersenneTwisterRNG(123);
         let moved = 0;
         for (let t = 0; t < 200; t++) {
-            const o = await reattachMTM(rng, h, params, Infinity, flatPrior, Infinity,
+            const o = await reattachMTM(forkRng(rng), h, params, Infinity, flatPrior, Infinity,
                 { realign: false, K: 1, pendant: 'inherited', attach: { reach: Infinity, decay: 0.5 } });
             expect(isValidHistory(o.h_prime)).toBe(true);
             if (o.accepted) { moved++; h = o.h_prime; }
@@ -199,7 +199,7 @@ describe('SlideNode via reattachMTM — smoke', () => {
         const rng = mersenneTwisterRNG(456);
         let moved = 0;
         for (let t = 0; t < 120; t++) {
-            const o = await reattachMTM(rng, h, params, Infinity, flatPrior, Infinity,
+            const o = await reattachMTM(forkRng(rng), h, params, Infinity, flatPrior, Infinity,
                 { realign: true, K: 1, pendant: 'inherited', attach: { reach: 2, decay: 0.7 } });
             expect(isValidHistory(o.h_prime)).toBe(true);
             if (o.accepted) { moved++; h = o.h_prime; }

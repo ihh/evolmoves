@@ -28,6 +28,7 @@
  * not a sampled tree) is left to a future implementation.
  */
 
+import { Util } from '../mathutil';
 import { Tree, Node, BranchLengthMap, parseBranch, treeToNewick } from '../tree';
 import { bipartitions } from '../diagnostics';
 
@@ -181,7 +182,7 @@ export function maximumCladeCredibility(samples: PosteriorTree[]): MCCResult {
         for (const c of clades) {
             const p = cladeProbs.get(c) ?? 0;
             if (p <= 0) { score = -Infinity; break; }
-            score += Math.log(p);
+            score += Util.log(p);
         }
         if (score > bestScore) {
             bestScore = score;

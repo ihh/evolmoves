@@ -1,46 +1,16 @@
 /**
  * MsaOverview — a lean, dependency-free "bird's-eye" alignment view: ONE pixel (scaled to 1–2 CSS px)
  * per residue, colour-coded, the whole MSA visible at a glance for input QC (conserved blocks, gappy
- * regions, ragged ends).  A single `ImageData` blit — fast for thousands of sequences × columns — no
- * react-msaview / MUI / MST.  (The heavy interactive viewer is reserved for a separate, lazy-loaded
- * results page on the consensus alignment.)
+ * regions, ragged ends).  A single `ImageData` blit — fast for thousands of sequences × columns.
+ *
+ * STATIC / uniform — used by the input inspector and the post-run consensus panel.  The live dashboard's
+ * animated (per-column/row recency-decayed) alignment is {@link LiveMsaCanvas}.
  *
  * Pure: it takes a residue-code MATRIX (`-1` = gap) + the alphabet symbols; the History→matrix bridge
  * lives at the call site.
  */
 import { useEffect, useRef, useState } from 'react';
-
-// Two sub-palettes because A/C/G/T mean different things in a nucleotide vs a protein alphabet.  Chosen
-// per-alignment from the alphabet symbols (below).  Keyed by UPPERCASE symbol; gaps + unlisted fall back.
-const NUC_PALETTE: Record<string, string> = { A: '#57a14a', C: '#3d78c3', G: '#e8a13a', T: '#d9503f', U: '#d9503f' };
-// Amino acids grouped by property (Clustal-ish): hydrophobic / aromatic / positive / negative / polar / special.
-const AA_PALETTE: Record<string, string> = {
-    A: '#8cc78c', I: '#57a14a', L: '#57a14a', M: '#57a14a', V: '#57a14a',
-    F: '#7a9e3a', W: '#7a9e3a', Y: '#7a9e3a',
-    R: '#2f6fd0', K: '#2f6fd0', H: '#57a5c9',
-    D: '#d9503f', E: '#d9503f',
-    N: '#28a08a', Q: '#28a08a', S: '#28a08a', T: '#28a08a',
-    C: '#e6b800', G: '#e08a3a', P: '#c97fb0',
-};
-// IUPAC nucleotide codes (incl. ambiguity) — a protein alphabet always contains E/F/I/L/P/Q, which are
-// NOT here, so "every symbol is a nucleotide code" cleanly separates the two.
-const NUC_CODES = new Set(['A', 'C', 'G', 'T', 'U', 'N', 'R', 'Y', 'S', 'W', 'K', 'M', 'B', 'D', 'H', 'V']);
-const GAP_COLOR: [number, number, number] = [235, 235, 240];
-const UNKNOWN_COLOR: [number, number, number] = [200, 200, 206];
-
-function hexToRgb(hex: string): [number, number, number] {
-    const n = parseInt(hex.slice(1), 16);
-    return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
-}
-
-/** Precompute a code→RGB lookup (the per-pixel loop does no string work).  Nucleotide palette iff every
- *  symbol is an IUPAC nucleotide code, else the amino-acid palette (codons/other → the grey fallback). */
-function buildColorTable(symbols: string[]): [number, number, number][] {
-    const upper = symbols.map((s) => (s ?? '').toUpperCase());
-    const isNuc = upper.every((s) => s === '' || NUC_CODES.has(s));
-    const pal = isNuc ? NUC_PALETTE : AA_PALETTE;
-    return upper.map((s) => { const hex = pal[s]; return hex ? hexToRgb(hex) : UNKNOWN_COLOR; });
-}
+import { buildColorTable, GAP_COLOR, UNKNOWN_COLOR } from './msa-palette';
 
 export function MsaOverview({ names, symbols, matrix, pxPerResidue = 2 }: {
     names: string[];
@@ -58,11 +28,11 @@ export function MsaOverview({ names, symbols, matrix, pxPerResidue = 2 }: {
     useEffect(() => {
         const canvas = canvasRef.current;
         if (!canvas || nSeqs === 0 || nCols === 0) return;
-        canvas.width = nCols;
-        canvas.height = nSeqs;
         const ctx = canvas.getContext('2d');
         if (!ctx) return;
         const table = buildColorTable(symbols);
+        canvas.width = nCols;
+        canvas.height = nSeqs;
         const img = ctx.createImageData(nCols, nSeqs);
         const data = img.data;
         for (let r = 0; r < nSeqs; r++) {

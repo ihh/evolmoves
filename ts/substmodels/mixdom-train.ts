@@ -35,7 +35,7 @@
  * those two moves reuse `G`; deferred until profiling shows it matters (the DB gate runs on tiny
  * fixtures).
  */
-import { Real } from '../mathutil';
+import { Real , Util } from '../mathutil';
 import { BuildMSA } from '../history';
 import { MSAColumn } from '../msa';
 import { TKF92Params } from '../tkf';
@@ -65,10 +65,10 @@ const finiteOr = (x: Real): Real => (Number.isFinite(x) ? x : -Infinity);
 function sampleNormal(rng: () => number): Real {
   const u1 = Math.max(1e-300, rng());
   const u2 = rng();
-  return Math.sqrt(-2 * Math.log(u1)) * Math.cos(2 * Math.PI * u2);
+  return Math.sqrt(-2 * Util.log(u1)) * Util.cos(2 * Math.PI * u2);
 }
-const logit = (x: Real): Real => Math.log(x / (1 - x));
-const expit = (y: Real): Real => 1 / (1 + Math.exp(-y));
+const logit = (x: Real): Real => Util.log(x / (1 - x));
+const expit = (y: Real): Real => 1 / (1 + Util.exp(-y));
 const clampSigma = (s: Real): Real => Math.min(5, Math.max(1e-3, s));
 
 /** `Beta(a, b)` sample via two Gammas (`G(a)/(G(a)+G(b))`), in `(0,1)`. */
@@ -80,7 +80,7 @@ function sampleBeta(a: Real, b: Real, rng: () => number): Real {
 /** `log Beta(x | a, b)` density. */
 function logBetaPdf(x: Real, a: Real, b: Real): Real {
   if (!(x > 0 && x < 1)) return -Infinity;
-  return lgamma(a + b) - lgamma(a) - lgamma(b) + (a - 1) * Math.log(x) + (b - 1) * Math.log(1 - x);
+  return lgamma(a + b) - lgamma(a) - lgamma(b) + (a - 1) * Util.log(x) + (b - 1) * Util.log(1 - x);
 }
 
 /** Upper-triangular (i<j) exchangeability index ↔ (i,j). */
@@ -179,7 +179,7 @@ class MixDomFreqOperator implements Operator {
     return { proposed, logHR: finiteOr(freqSubSimplexLogQ(qCur, B, this.S, alphaRev) - freqSubSimplexLogQ(qNew, B, this.S, alphaFwd)) };
   }
   adapt(a: { acceptanceRate: number }): void {
-    this.S = Math.max(2, Math.min(5000, this.S * Math.exp(0.4 * (0.30 - a.acceptanceRate))));
+    this.S = Math.max(2, Math.min(5000, this.S * Util.exp(0.4 * (0.30 - a.acceptanceRate))));
     if (++this.nAdapt % 4 === 0) { const tput = this.K * a.acceptanceRate; if (tput < this.lastTput) this.kDir = -this.kDir; this.K = Math.max(2, Math.min(this.A, this.K + this.kDir)); this.lastTput = tput; }
   }
 }
@@ -228,7 +228,7 @@ class MixDomExchOperator implements Operator {
     return { proposed, logHR: finiteOr(logQrev - logQfwd) };
   }
   adapt(a: { acceptanceRate: number }): void {
-    this.K = Math.max(1, Math.min(this.nExch, Math.round(this.K * Math.exp(0.5 * (a.acceptanceRate - 0.30)))));
+    this.K = Math.max(1, Math.min(this.nExch, Math.round(this.K * Util.exp(0.5 * (a.acceptanceRate - 0.30)))));
   }
 }
 
@@ -256,7 +256,7 @@ class MixDomIndelSlide implements Operator {
     return { proposed: { history: state.history, extra }, logHR };
   }
   adapt(a: { acceptanceRate: number }): void {
-    this.sigma = clampSigma(this.sigma * Math.exp(a.acceptanceRate - 0.44));
+    this.sigma = clampSigma(this.sigma * Util.exp(a.acceptanceRate - 0.44));
   }
 }
 
@@ -358,12 +358,12 @@ export function mixdomTrainTarget(params: MixDomParams, baseParams: TKF92Params,
   const kappaStep = (lam: Real, mu: Real, z: Real, sigma: Real) => {
     const kappa = lam / mu;
     const kappaN = expit(logit(kappa) + sigma * z);
-    return { lamN: kappaN * mu, muN: mu, logHR: Math.log((kappaN * (1 - kappaN)) / (kappa * (1 - kappa))) };
+    return { lamN: kappaN * mu, muN: mu, logHR: Util.log((kappaN * (1 - kappaN)) / (kappa * (1 - kappa))) };
   };
   // rate-slide: scale λ_d,μ_d by s=e^{σz} (κ_d preserved).  2-param scaling ⇒ s².
   const rateStep = (lam: Real, mu: Real, z: Real, sigma: Real) => {
-    const s = Math.exp(sigma * z);
-    return { lamN: lam * s, muN: mu * s, logHR: 2 * Math.log(s) };
+    const s = Util.exp(sigma * z);
+    return { lamN: lam * s, muN: mu * s, logHR: 2 * Util.log(s) };
   };
 
   const operators: Operator[] = [
@@ -390,7 +390,7 @@ export function mixdomTrainTarget(params: MixDomParams, baseParams: TKF92Params,
       // indel: λ_d ~ Exp(h), κ_d=λ_d/μ_d ~ U(0,1); stored-coord density incl. the λ/μ² Jacobian.
       const lam = ind[d * P], mu = ind[d * P + 1], kappa = mu > 0 ? lam / mu : -1;
       if (!(lam > 0 && mu > 0 && kappa > 0 && kappa < 1)) return -Infinity;
-      lp += Math.log(h) - h * lam + Math.log(lam) - 2 * Math.log(mu);
+      lp += Util.log(h) - h * lam + Util.log(lam) - 2 * Util.log(mu);
       // π^{(d)} ~ Dirichlet(1).
       lp += logDirichletDensity(fr.slice(d * A, (d + 1) * A), freqAlpha);
     }

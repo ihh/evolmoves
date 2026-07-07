@@ -21,7 +21,7 @@
  * terms own disjoint slots and `tkf92ParamsFromState` composes them
  * into the standard `+I+Γ` mixture.
  */
-import { Real } from '../mathutil';
+import { Real , Util } from '../mathutil';
 import { LogTargetTerm, ChainState, StateSlot } from '../priors';
 import { logGamma } from './gamma';
 
@@ -34,7 +34,7 @@ import { logGamma } from './gamma';
 function logBetaDensity(x: Real, a: Real, b: Real): Real {
     if (!(x > 0) || !(x < 1)) return -Infinity;
     const logB = logGamma(a) + logGamma(b) - logGamma(a + b);
-    return -logB + (a - 1) * Math.log(x) + (b - 1) * Math.log(1 - x);
+    return -logB + (a - 1) * Util.log(x) + (b - 1) * Util.log(1 - x);
 }
 
 /** Sample from `Beta(a, b)` via the standard X/(X+Y) construction
@@ -50,7 +50,7 @@ function sampleBeta(a: Real, b: Real, rng: () => number): Real {
 function sampleGammaShape1(shape: Real, rng: () => number): Real {
     if (shape < 1) {
         const u = Math.max(1e-300, rng());
-        return sampleGammaShape1(shape + 1, rng) * Math.pow(u, 1 / shape);
+        return sampleGammaShape1(shape + 1, rng) * Util.pow(u, 1 / shape);
     }
     const d = shape - 1 / 3;
     const c = 1 / Math.sqrt(9 * d);
@@ -60,13 +60,13 @@ function sampleGammaShape1(shape: Real, rng: () => number): Real {
         do {
             const u1 = Math.max(1e-300, rng());
             const u2 = rng();
-            x = Math.sqrt(-2 * Math.log(u1)) * Math.cos(2 * Math.PI * u2);
+            x = Math.sqrt(-2 * Util.log(u1)) * Util.cos(2 * Math.PI * u2);
             v = 1 + c * x;
         } while (v <= 0);
         v = v * v * v;
         const u = rng();
         if (u < 1 - 0.0331 * x * x * x * x) return d * v;
-        if (Math.log(u) < 0.5 * x * x + d * (1 - v + Math.log(v))) return d * v;
+        if (Util.log(u) < 0.5 * x * x + d * (1 - v + Util.log(v))) return d * v;
     }
 }
 
@@ -94,7 +94,7 @@ export interface InvariableSitesPriorOpts {
 function sampleNormal(rng: () => number): Real {
     const u1 = Math.max(1e-300, rng());
     const u2 = rng();
-    return Math.sqrt(-2 * Math.log(u1)) * Math.cos(2 * Math.PI * u2);
+    return Math.sqrt(-2 * Util.log(u1)) * Util.cos(2 * Math.PI * u2);
 }
 
 const SLOT_NAME = 'rates.invariantFraction';
@@ -157,16 +157,16 @@ export function invariableSitesPrior(opts: InvariableSitesPriorOpts = {}): LogTa
                         `invariableSitesPrior.pInvSlide: current p_inv must be in (0, 1), got ${cur}`,
                     );
                 }
-                const u = Math.log(cur / (1 - cur)) + sigma * sampleNormal(rng);
-                const newP = 1 / (1 + Math.exp(-u));
+                const u = Util.log(cur / (1 - cur)) + sigma * sampleNormal(rng);
+                const newP = 1 / (1 + Util.exp(-u));
                 const patched = new Map(state.extra);
                 patched.set(SLOT_NAME, { kind: 'RealArray', value: [newP] });
                 // Jacobian of the logit transform: dp/du = p · (1 − p).
                 // The symmetric Gaussian RW on logit has q(u'|u) = q(u|u'),
                 // so the proposal-density ratio on p-space is the Jacobian
                 // ratio: log q(p|p') − log q(p'|p) = log[p'(1−p') / (p(1−p))].
-                const logHR = Math.log(newP) + Math.log(1 - newP)
-                            - Math.log(cur) - Math.log(1 - cur);
+                const logHR = Util.log(newP) + Util.log(1 - newP)
+                            - Util.log(cur) - Util.log(1 - cur);
                 return {
                     proposed: { history: state.history, extra: patched },
                     logHR,

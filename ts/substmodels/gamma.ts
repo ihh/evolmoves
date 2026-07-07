@@ -25,7 +25,7 @@
  * likelihood penalty, so MCMC naturally treats them as anchors
  * without any heuristic annotation.
  */
-import { Integer, Real } from '../mathutil';
+import { Integer, Real , Util } from '../mathutil';
 import { LogTargetTerm, ChainState, StateSlot } from '../priors';
 
 // ============================================================================
@@ -45,13 +45,13 @@ export function logGamma(z: Real): Real {
     const g = 7;
     if (z < 0.5) {
         // Reflection: Γ(z) Γ(1-z) = π / sin(πz)
-        return Math.log(Math.PI / Math.sin(Math.PI * z)) - logGamma(1 - z);
+        return Util.log(Math.PI / Util.sin(Math.PI * z)) - logGamma(1 - z);
     }
     z -= 1;
     let x = p[0];
     for (let i = 1; i < g + 2; i++) x += p[i] / (z + i);
     const t = z + g + 0.5;
-    return 0.5 * Math.log(2 * Math.PI) + (z + 0.5) * Math.log(t) - t + Math.log(x);
+    return 0.5 * Util.log(2 * Math.PI) + (z + 0.5) * Util.log(t) - t + Util.log(x);
 }
 
 /** Regularized lower incomplete Γ function `P(a, x) = γ(a, x) / Γ(a)`,
@@ -73,10 +73,10 @@ export function regularizedLowerIncompleteGamma(a: Real, x: Real): Real {
             term *= x / ap;
             sum += term;
             if (Math.abs(term) < Math.abs(sum) * 1e-15) {
-                return sum * Math.exp(-x + a * Math.log(x) - gln);
+                return sum * Util.exp(-x + a * Util.log(x) - gln);
             }
         }
-        return sum * Math.exp(-x + a * Math.log(x) - gln);
+        return sum * Util.exp(-x + a * Util.log(x) - gln);
     } else {
         // Continued fraction (Lentz's method).
         const FPMIN = 1e-300;
@@ -96,7 +96,7 @@ export function regularizedLowerIncompleteGamma(a: Real, x: Real): Real {
             h *= delta;
             if (Math.abs(delta - 1) < 1e-15) break;
         }
-        return 1 - h * Math.exp(-x + a * Math.log(x) - gln);
+        return 1 - h * Util.exp(-x + a * Util.log(x) - gln);
     }
 }
 
@@ -232,7 +232,7 @@ export interface GammaIidRateMixtureOpts {
 function sampleNormal(rng: () => number): Real {
     const u1 = Math.max(1e-300, rng());
     const u2 = rng();
-    return Math.sqrt(-2 * Math.log(u1)) * Math.cos(2 * Math.PI * u2);
+    return Math.sqrt(-2 * Util.log(u1)) * Util.cos(2 * Math.PI * u2);
 }
 
 /** Log-density of `α` under the prior. */
@@ -240,10 +240,10 @@ function logAlphaPrior(alpha: Real, prior: GammaAlphaPrior): Real {
     if (!(alpha > 0)) return -Infinity;
     switch (prior.kind) {
         case 'exp':
-            return Math.log(prior.rate) - prior.rate * alpha;
+            return Util.log(prior.rate) - prior.rate * alpha;
         case 'lognormal': {
-            const la = Math.log(alpha);
-            return -la - Math.log(prior.sigma) - 0.5 * Math.log(2 * Math.PI)
+            const la = Util.log(alpha);
+            return -la - Util.log(prior.sigma) - 0.5 * Util.log(2 * Math.PI)
                  - ((la - prior.mu) ** 2) / (2 * prior.sigma ** 2);
         }
     }
@@ -254,10 +254,10 @@ function sampleAlpha(rng: () => number, prior: GammaAlphaPrior): Real {
     switch (prior.kind) {
         case 'exp': {
             const u = Math.max(1e-300, rng());
-            return -Math.log(u) / prior.rate;
+            return -Util.log(u) / prior.rate;
         }
         case 'lognormal':
-            return Math.exp(prior.mu + prior.sigma * sampleNormal(rng));
+            return Util.exp(prior.mu + prior.sigma * sampleNormal(rng));
     }
 }
 
@@ -312,14 +312,14 @@ export function gammaIidRateMixture(opts: GammaIidRateMixtureOpts): LogTargetTer
                 }
                 const curAlpha = (slot.value as Real[])[0];
                 // Log-scale Gaussian random walk: log α' = log α + σ · z.
-                const newAlpha = curAlpha * Math.exp(sigma * sampleNormal(rng));
+                const newAlpha = curAlpha * Util.exp(sigma * sampleNormal(rng));
                 const patched = new Map(state.extra);
                 patched.set('rates.gammaAlpha', { kind: 'RealArray', value: [newAlpha] });
                 return {
                     proposed: { history: state.history, extra: patched },
                     // Jacobian of the log transform: q(α|α')/q(α'|α) = α'/α
                     // because q is symmetric in log-space and dα'/dα = α'/α.
-                    logHR: Math.log(newAlpha / curAlpha),
+                    logHR: Util.log(newAlpha / curAlpha),
                 };
             },
         }],

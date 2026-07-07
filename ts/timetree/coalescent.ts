@@ -20,7 +20,7 @@
 import { Tree, Node, degree, GetTreeNodes } from '../tree';
 import { ChainState, StateSlot, LogTargetTerm, Operator } from '../priors';
 import { nodeTimesFromState } from '../tree-state';
-import { Real, RandomNumberGenerator } from '../mathutil';
+import { Real, RandomNumberGenerator , Util } from '../mathutil';
 
 /**
  * The constant-Ne coalescent log-density from the pre-computed interval sum
@@ -32,7 +32,7 @@ import { Real, RandomNumberGenerator } from '../mathutil';
 export function coalescentLogDensityFromS(S: Real, N: number, Ne: Real): Real {
     if (!(Ne > 0) || !Number.isFinite(Ne)) return -Infinity;
     if (!(S >= 0) || !Number.isFinite(S)) return -Infinity;
-    return -(N - 1) * Math.log(Ne) - S / Ne;
+    return -(N - 1) * Util.log(Ne) - S / Ne;
 }
 
 /**
@@ -62,7 +62,7 @@ export function coalescentLogDensity(internalAgesAsc: number[], N: number, Ne: R
  *  (Jacobian `|d(1/Ne)/dNe| = 1/Ne^2`): `log rate - rate/Ne - 2 log Ne`. */
 export function neHyperLogPrior(Ne: Real, rate: Real): Real {
     if (!(Ne > 0) || !Number.isFinite(Ne)) return -Infinity;
-    return Math.log(rate) - rate / Ne - 2 * Math.log(Ne);
+    return Util.log(rate) - rate / Ne - 2 * Util.log(Ne);
 }
 
 /** A single merged-coalescent interval `[a,b]` over which `k` lineages coexist, `w = b − a`.
@@ -149,7 +149,7 @@ function neGibbsOperator(neHyperRate: Real): Operator {
             // x | times ~ Gamma(shape=N, rate=S+neHyperRate) = Erlang(N): sum of N Exp(beta).
             const beta = S + neHyperRate;
             let logprod = 0;
-            for (let i = 0; i < N; i++) { let u = rng(); while (u <= 0) u = rng(); logprod += Math.log(u); }
+            for (let i = 0; i < N; i++) { let u = rng(); while (u <= 0) u = rng(); logprod += Util.log(u); }
             const x = -logprod / beta;
             const Ne = 1 / x;
             const newExtra = new Map(state.extra);
@@ -216,7 +216,7 @@ export function constantCoalescentTerm(opts: { neHyperRate?: Real } = {}): LogTa
         sampleInitial: (rng: RandomNumberGenerator): Map<string, StateSlot> => {
             // 1/Ne ~ Exp(neHyperRate): x = -log(u)/neHyperRate, Ne = 1/x.
             let u = rng(); while (u <= 0) u = rng();
-            const Ne = 1 / (-Math.log(u) / neHyperRate);
+            const Ne = 1 / (-Util.log(u) / neHyperRate);
             return new Map<string, StateSlot>([['coalescent.Ne', { kind: 'RealArray', value: [Ne] }]]);
         },
     };

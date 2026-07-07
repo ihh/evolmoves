@@ -21,6 +21,8 @@ import {
     PrecomputedFelsensteinParams,
     ColumnLogProb,
     buildObservationMap,
+    setFelsWasmShim,
+    type FelsWasmShim,
 } from '../felsenstein';
 import { Node, makeBranchKey, SubtreeRoot } from '../tree';
 import { ColumnNodes } from '../msa';
@@ -29,6 +31,7 @@ import { RateMatrix } from '../submat';
 import { MSAColumn, ColumnResidues } from '../msa';
 import { Real } from '../mathutil';
 import { felsensteinGpuEnabled } from '../gpu-policy';
+import { timedAsync } from '../perf-counters';
 
 interface WasmModule {
     felsenstein_batch_columns_log_prob(
@@ -546,6 +549,15 @@ export async function felsensteinMSALogLikelihoodAsync(
     msa: MSAColumn[],
     fels: PrecomputedFelsensteinParams,
 ): Promise<Real> {
+    return timedAsync('fels-primary', () => felsensteinMSALogLikelihoodAsyncImpl(history, rateMatrix, root, msa, fels));
+}
+async function felsensteinMSALogLikelihoodAsyncImpl(
+    history: History,
+    rateMatrix: RateMatrix,
+    root: Node,
+    msa: MSAColumn[],
+    fels: PrecomputedFelsensteinParams,
+): Promise<Real> {
     let kernelMsa: MSAColumn[] = msa;
     let kernelMultipliers: number[] | undefined = undefined;
     // #35 cross-eval column memo: residue keys of the kernel columns + the
@@ -643,3 +655,10 @@ export async function felsensteinMSALogProfileAsync(
     // TODO #160: WGSL felsenstein_root_pswm path.
     return felsensteinMSALogProfile(history, rateMatrix, root, msa, fels);
 }
+
+// Register this WASM shim with felsenstein.ts at load, so its SECONDARY Felsenstein sites (logRootProfile,
+// run by every alignment move) go through WASM in BOTH hosts — in particular the browser, which cannot
+// createRequire this module and previously fell back to the TS mathjs pruning (measured at ~35% of the
+// browser run).  Same module singleton ⇒ registering here is idempotent; `wasmAvailable()` still gates
+// each call, so a host without the kernel transparently keeps the TS fallback.
+setFelsWasmShim({ felsensteinMSALogProfile, felsensteinMSALogLikelihood, wasmAvailable } as unknown as FelsWasmShim);

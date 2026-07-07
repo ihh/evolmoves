@@ -35,7 +35,7 @@
  *     (`ts/wasm/felsenstein-paired-wasm.ts`) only implements the same-presence case and
  *     returns null for cross-presence, so the host falls back to this TS kernel.
  */
-import { Real, logSumExp } from './mathutil';
+import { Real, logSumExp , Util } from './mathutil';
 import { Node, SubtreeRoot, makeBranchKey } from './tree';
 import { History } from './history';
 import { MSAColumn, ColumnNodes, ColumnResidues } from './msa';
@@ -67,7 +67,7 @@ export function buildPairRateMatrix(Q1: DenseRateMatrix, Q2: DenseRateMatrix, H:
   // Kernel K[a,b] = π_a π_b e^{-H[a,b]}; at H≡0, r=c=1 and this reduces exactly to
   // the independent product π₁⊗π₂ (no change to the H=0 / factorable-null path).
   const K: number[][] = [];
-  for (let a = 0; a < k; a++) { K[a] = []; for (let b = 0; b < k; b++) K[a][b] = pi1[a] * pi2[b] * Math.exp(-H[a][b]); }
+  for (let a = 0; a < k; a++) { K[a] = []; for (let b = 0; b < k; b++) K[a][b] = pi1[a] * pi2[b] * Util.exp(-H[a][b]); }
   const r = new Array<number>(k).fill(1), c = new Array<number>(k).fill(1);
   for (let it = 0; it < 1000; it++) {
     let maxErr = 0;
@@ -97,11 +97,11 @@ export function buildPairRateMatrix(Q1: DenseRateMatrix, Q2: DenseRateMatrix, H:
     // (a,b) → (a',b): S₁[a,a'] · π₁^eff[a'] · exp(-½(H[a',b] - H[a,b])), π₁^eff ∝ π₁ e^{-h₁};
     // M₁[a,a'] already carries the bare π₁[a'] destination, so multiply by r[a'].
     for (let ap = 0; ap < k; ap++) if (ap !== a) {
-      Q.setRate(src, ap * k + b, (M1.get([a, ap]) as number) * r[ap] * Math.exp(-0.5 * (H[ap][b] - H[a][b])));
+      Q.setRate(src, ap * k + b, (M1.get([a, ap]) as number) * r[ap] * Util.exp(-0.5 * (H[ap][b] - H[a][b])));
     }
     // (a,b) → (a,b'): M₂[b,b'] · c[b'] · exp(-½(H[a,b'] - H[a,b]))
     for (let bp = 0; bp < k; bp++) if (bp !== b) {
-      Q.setRate(src, a * k + bp, (M2.get([b, bp]) as number) * c[bp] * Math.exp(-0.5 * (H[a][bp] - H[a][b])));
+      Q.setRate(src, a * k + bp, (M2.get([b, bp]) as number) * c[bp] * Util.exp(-0.5 * (H[a][bp] - H[a][b])));
     }
     // double moves (a≠a' AND b≠b') stay 0 (\eqref{eq:tkfdp-qpair-double}).
   }

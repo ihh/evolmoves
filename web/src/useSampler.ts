@@ -15,7 +15,8 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { RunManifest } from '../../ts/evolbrew/manifest-builder';
-import type { FromWorker, MsaSnapshot, RunSummary } from './sampler-protocol';
+import type { GpuPolicy } from '../../ts/gpu-policy';
+import type { FromWorker, LiveSnapshot, RunSummary, ResultsMsg } from './sampler-protocol';
 
 export type SamplerStatus = 'idle' | 'running' | 'done' | 'error';
 
@@ -29,13 +30,17 @@ export interface SamplerState {
     /** series name -> recorded values (logL, logPrior, tree length, MSA width, sampled params…),
      *  strided-downsampled to ≤ MAX_POINTS points. */
     series: Record<string, number[]>;
-    /** latest MSA snapshot (a single O(1) snapshot, replaced each `msa` message). */
-    msa: MsaSnapshot | null;
-    /** latest sampled tree as Newick (for the live tree glyph), replaced each `msa` message. */
-    newick: string | null;
+    /** latest live history snapshot (leaves + ancestral rows + shared tree layout), replaced each `msa` message. */
+    snapshot: LiveSnapshot | null;
     progress: { iter: number; total: number };
     summary: RunSummary | null;
+    /** post-run consensus (MEA alignment + MCC tree); null until a completed/stopped run decodes it. */
+    results: ResultsMsg | null;
     error: string | null;
+    /** worker error stack, if any (copyable prod diagnostics). */
+    errorStack: string | null;
+    /** worker debug breadcrumbs since the run started (copyable prod diagnostics). */
+    diagnostics: string[];
     seedInfo: string | null;
 }
 
@@ -56,11 +61,12 @@ export function useSampler() {
     // Live, high-rate state lives in refs (mutated in place) and is surfaced via a throttled tick.
     const seriesRef = useRef<Record<string, Series>>({});
     const progressRef = useRef<{ iter: number; total: number }>({ iter: 0, total: 0 });
-    const msaRef = useRef<MsaSnapshot | null>(null);
-    const newickRef = useRef<string | null>(null);
+    const snapshotRef = useRef<LiveSnapshot | null>(null);
+    const stopFallbackRef = useRef<number | null>(null);
+    const diagRef = useRef<string[]>([]);
     // Rare/terminal state is ordinary React state.
-    const [meta, setMeta] = useState<{ status: SamplerStatus; summary: RunSummary | null; error: string | null; seedInfo: string | null }>(
-        { status: 'idle', summary: null, error: null, seedInfo: null });
+    const [meta, setMeta] = useState<{ status: SamplerStatus; summary: RunSummary | null; results: ResultsMsg | null; error: string | null; errorStack: string | null; seedInfo: string | null }>(
+        { status: 'idle', summary: null, results: null, error: null, errorStack: null, seedInfo: null });
     const [, setTick] = useState(0);
 
     const scheduleRender = useCallback(() => {
@@ -72,29 +78,52 @@ export function useSampler() {
         workerRef.current?.terminate();
         workerRef.current = null;
         if (rafRef.current != null) { cancelAnimationFrame(rafRef.current); rafRef.current = null; }
+        if (stopFallbackRef.current != null) { clearTimeout(stopFallbackRef.current); stopFallbackRef.current = null; }
     }, []);
 
     const resetLive = useCallback(() => {
         seriesRef.current = {};
         progressRef.current = { iter: 0, total: 0 };
-        msaRef.current = null;
-        newickRef.current = null;
+        snapshotRef.current = null;
+        diagRef.current = [];
     }, []);
 
-    // Stop (do NOT discard): a partially-completed run is still a valid, shorter sample.  Halt the worker
-    // but KEEP the accumulated trace + MSA + progress, and mark the run 'done' so the results stay on screen
-    // (and downloadable).  A fresh start() resets everything.
+    // Stop (do NOT discard): a partially-completed run is still a valid, shorter sample.  Ask the worker to
+    // halt COOPERATIVELY — its runner breaks + RETURNS NORMALLY, decodes the posterior consensus on the
+    // partial trace, and posts 'results' + 'done' (which tears down here + keeps the trace on screen).  Do
+    // NOT hard-terminate now — that would discard the trace before the consensus decode.  Fallback: if the
+    // worker doesn't respond in ~8 s (stuck in one long uninterruptible WASM call), force it so the UI never
+    // hangs.  A fresh start() resets everything.
     const stop = useCallback(() => {
-        workerRef.current?.postMessage({ type: 'cancel' });   // cooperative stop (the worker also honours it)…
-        teardown();                                           // …then hard-terminate (authoritative + immediate)
-        setMeta((m) => (m.status === 'running' ? { ...m, status: 'done' } : m));
-        setTick((t) => t + 1);
+        const w = workerRef.current;
+        if (!w) return;
+        w.postMessage({ type: 'cancel' });
+        if (stopFallbackRef.current == null) {
+            stopFallbackRef.current = window.setTimeout(() => {
+                stopFallbackRef.current = null;
+                if (workerRef.current === w) {
+                    teardown();
+                    setMeta((m) => (m.status === 'running' ? { ...m, status: 'done' } : m));
+                    setTick((t) => t + 1);
+                }
+            }, 8000);
+        }
     }, [teardown]);
 
-    const start = useCallback((manifest: RunManifest) => {
+    // "Run N more": resume the SAME chain by running one more epoch of N from the worker's retained
+    // checkpoint (the trace compounds).  Only valid on a live worker that has already finished a run.
+    const runMore = useCallback(() => {
+        const w = workerRef.current;
+        if (!w) return;                                      // no live worker (hard-stopped / never started)
+        setMeta((m) => ({ ...m, status: 'running' }));
+        setTick((t) => t + 1);
+        w.postMessage({ type: 'runMore' });
+    }, []);
+
+    const start = useCallback((manifest: RunManifest, gpuPolicy?: GpuPolicy) => {
         teardown();                                           // re-run: kill any prior worker + pending frame first
         resetLive();
-        setMeta({ status: 'running', summary: null, error: null, seedInfo: null });
+        setMeta({ status: 'running', summary: null, results: null, error: null, errorStack: null, seedInfo: null });
         setTick((t) => t + 1);
         const w = new Worker(new URL('./sampler.worker.ts', import.meta.url), { type: 'module' });
         workerRef.current = w;
@@ -122,19 +151,30 @@ export function useSampler() {
                     break;
                 }
                 case 'msa':
-                    msaRef.current = msg.msa;
-                    newickRef.current = msg.newick;
+                    snapshotRef.current = msg.snapshot;
                     scheduleRender();
+                    break;
+                case 'results':
+                    setMeta((m) => ({ ...m, results: msg }));
+                    setTick((t) => t + 1);
                     break;
                 case 'done':
                     progressRef.current = { iter: msg.summary.iterations, total: progressRef.current.total || msg.summary.iterations };
-                    teardown();                               // finished — free the worker (holds the whole kernel graph)
+                    // Epoch model: KEEP the worker alive so "Run N more" can resume the SAME chain from
+                    // its retained checkpoint (bit-exactly).  The worker is freed on a fresh start /
+                    // restart / unmount / error instead.  (It holds the whole kernel graph — the cost of
+                    // resumability.)
+                    if (stopFallbackRef.current != null) { clearTimeout(stopFallbackRef.current); stopFallbackRef.current = null; }
                     setMeta((m) => ({ ...m, status: 'done', summary: msg.summary }));
                     setTick((t) => t + 1);
                     break;
+                case 'diag':
+                    diagRef.current.push(msg.text);
+                    scheduleRender();
+                    break;
                 case 'error':
                     teardown();
-                    setMeta((m) => ({ ...m, status: 'error', error: msg.message }));
+                    setMeta((m) => ({ ...m, status: 'error', error: msg.message, errorStack: msg.stack ?? null }));
                     setTick((t) => t + 1);
                     break;
             }
@@ -142,10 +182,24 @@ export function useSampler() {
         w.onerror = (e) => {
             if (workerRef.current !== w) return;
             teardown();
-            setMeta((m) => ({ ...m, status: 'error', error: e.message || 'Worker error.' }));
+            // A worker MODULE-LOAD failure (a bad import / bundle error) fires onerror with NO useful detail on
+            // iOS WebKit — empty message, undefined filename/lineno.  Distinguish it from a run error and surface
+            // whatever IS available: `e.error` sometimes carries the real Error (with a stack); `e.filename:lineno`
+            // when it's a runtime throw.  (0 breadcrumbs + this branch ⇒ the worker never ran = a load failure.)
+            const err = (e as ErrorEvent).error as Error | undefined;
+            const loc = e.filename ? `${e.filename}:${e.lineno}:${e.colno}` : '';
+            const msg = e.message || err?.message
+                || 'Worker failed to LOAD (a bundle/deploy error, not a run error). See the browser console for the failing import/module.';
+            setMeta((m) => ({ ...m, status: 'error', error: msg, errorStack: err?.stack || loc || null }));
             setTick((t) => t + 1);
         };
-        w.postMessage({ type: 'start', manifest });
+        w.onmessageerror = () => {
+            if (workerRef.current !== w) return;
+            teardown();
+            setMeta((m) => ({ ...m, status: 'error', error: 'Worker message could not be deserialised.', errorStack: null }));
+            setTick((t) => t + 1);
+        };
+        w.postMessage({ type: 'start', manifest, gpuPolicy });
     }, [teardown, resetLive, scheduleRender]);
 
     useEffect(() => teardown, [teardown]);                    // cleanup on unmount
@@ -153,7 +207,8 @@ export function useSampler() {
     const series: Record<string, number[]> = {};
     for (const [k, s] of Object.entries(seriesRef.current)) series[k] = s.points;
     return {
-        status: meta.status, series, msa: msaRef.current, newick: newickRef.current, progress: progressRef.current,
-        summary: meta.summary, error: meta.error, seedInfo: meta.seedInfo, start, stop,
+        status: meta.status, series, snapshot: snapshotRef.current,
+        progress: progressRef.current, diagnostics: diagRef.current, errorStack: meta.errorStack,
+        summary: meta.summary, results: meta.results, error: meta.error, seedInfo: meta.seedInfo, start, stop, runMore,
     };
 }

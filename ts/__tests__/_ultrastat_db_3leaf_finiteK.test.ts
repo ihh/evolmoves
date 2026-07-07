@@ -42,7 +42,7 @@ import { Alphabet, createDummyAlphabetMapping } from '../sequence';
 import { History, BuildMSA, parseTreeAndMSA, isValidHistory } from '../history';
 import { GetTreeNodes } from '../tree';
 import { AlignSubtree, SampleSubtree } from '../mcmc';
-import { mersenneTwisterRNG } from '../rng';
+import { mersenneTwisterRNG, forkRng } from '../rng';
 import { multiLeafMatchKey, TreeShape } from '../../experiments/oracle/boss-dp';
 
 const ABC_TREE_SHAPE: TreeShape = {
@@ -110,7 +110,7 @@ async function runChainDB(
         nodes.add(rootNode);
         const filteredCopy = filtered.slice();
         try {
-            const [h_prime, logHR] = await AlignSubtree(rng, nodes, rootNode, filteredCopy, h, K, params);
+            const [h_prime, logHR] = await AlignSubtree(forkRng(rng), nodes, rootNode, filteredCopy, h, K, params);
             if (!isValidHistory(h_prime)) continue;
             proposedTotal++;
             const proposedKey = historyToPartialOrderKey(h_prime, leafMap);

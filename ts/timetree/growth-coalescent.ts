@@ -47,7 +47,7 @@ import { nodeTimesFromState } from '../tree-state';
 import { coalescentIntervalList, CoalescentInterval, neHyperLogPrior } from './coalescent';
 import { drawErlang } from './yule';
 import { stdNormal } from './birth-death';
-import { Real, RandomNumberGenerator } from '../mathutil';
+import { Real, RandomNumberGenerator , Util } from '../mathutil';
 
 // Slot names.
 const NE0_SLOT = 'growth.Ne0';          // exponential present size Ne0 (>0)
@@ -72,7 +72,7 @@ const G_EPS = 1e-8;
  */
 export function expGrowthIntervalIntegral(a: Real, b: Real, Ne0: Real, g: Real): Real {
     if (Math.abs(g) < G_EPS) return (b - a) / Ne0;
-    return (Math.exp(g * b) - Math.exp(g * a)) / (g * Ne0);
+    return (Util.exp(g * b) - Util.exp(g * a)) / (g * Ne0);
 }
 
 /**
@@ -87,7 +87,7 @@ export function expGrowthB(intervals: CoalescentInterval[], g: Real): Real {
     const smallG = Math.abs(g) < G_EPS;
     for (const iv of intervals) {
         const cChoose2 = iv.k * (iv.k - 1) / 2;
-        const term = smallG ? iv.w : (Math.exp(g * iv.b) - Math.exp(g * iv.a)) / g;
+        const term = smallG ? iv.w : (Util.exp(g * iv.b) - Util.exp(g * iv.a)) / g;
         B += cChoose2 * term;
     }
     return B;
@@ -110,7 +110,7 @@ export function growthCoalescentExpLogDensity(
     const B = expGrowthB(intervals, g);
     let sumInternalAges = 0;
     for (const t of internalAgesAsc) sumInternalAges += t;
-    const lp = -B / Ne0 - (N - 1) * Math.log(Ne0) + g * sumInternalAges;
+    const lp = -B / Ne0 - (N - 1) * Util.log(Ne0) + g * sumInternalAges;
     if (!Number.isFinite(lp)) return -Infinity;
     return lp;
 }
@@ -135,7 +135,7 @@ export function logisticIntervalIntegral(a: Real, b: Real, N0: Real, K: Real, g:
     const q = (K - N0) / N0;
     const dTau = b - a;
     // (1/K)·[ dTau − q·e^{−g·a}·expm1(−g·dTau)/g ]
-    return (1 / K) * (dTau - q * Math.exp(-g * a) * Math.expm1(-g * dTau) / g);
+    return (1 / K) * (dTau - q * Util.exp(-g * a) * Util.expm1(-g * dTau) / g);
 }
 
 /**
@@ -161,11 +161,11 @@ export function growthCoalescentLogisticLogDensity(
     for (const age of internalAgesAsc) {
         // Ne(age) = K/(1 + q·e^{−g·age}); guard a non-positive size (would arise only for
         // q < −1, i.e. K < 0 — excluded upstream — so this is defensive).
-        const denom = 1 + q * Math.exp(-g * age);
+        const denom = 1 + q * Util.exp(-g * age);
         if (!(denom > 0)) return -Infinity;
         const NeAge = K / denom;
         if (!(NeAge > 0) || !Number.isFinite(NeAge)) return -Infinity;
-        lp -= Math.log(NeAge);
+        lp -= Util.log(NeAge);
     }
     if (!Number.isFinite(lp)) return -Infinity;
     return lp;
@@ -190,7 +190,7 @@ function requireNodeTimes(state: ChainState, who: string): Map<Node, Real> {
 /** log density of the signed growth-rate prior `g ~ Normal(0, σ_g)`. */
 export function growthRateLogPrior(g: Real, sigmaG: Real): Real {
     if (!Number.isFinite(g)) return -Infinity;
-    return -0.5 * Math.log(2 * Math.PI * sigmaG * sigmaG) - (g * g) / (2 * sigmaG * sigmaG);
+    return -0.5 * Util.log(2 * Math.PI * sigmaG * sigmaG) - (g * g) / (2 * sigmaG * sigmaG);
 }
 
 // ---------------------------------------------------------------------------
@@ -243,12 +243,12 @@ export class GrowthRateSlideOperator implements Operator {
 
     constructor(private readonly fallback: Real, weight: Real, initialSigma: Real) {
         this.weight = weight;
-        this.logSigma = Math.log(initialSigma);
+        this.logSigma = Util.log(initialSigma);
     }
 
     propose(state: ChainState, rng: RandomNumberGenerator): { proposed: ChainState; logHR: Real } {
         const g = readScalar(state, GROWTH_RATE_SLOT, this.fallback);
-        const gNew = g + Math.exp(this.logSigma) * stdNormal(rng);
+        const gNew = g + Util.exp(this.logSigma) * stdNormal(rng);
         const patched = new Map(state.extra);
         patched.set(GROWTH_RATE_SLOT, { kind: 'RealArray', value: [gNew] });
         return { proposed: { history: state.history, extra: patched }, logHR: 0 };   // symmetric
@@ -281,15 +281,15 @@ export class PositiveScalarSlideOperator implements Operator {
     ) {
         this.name = opName;
         this.weight = weight;
-        this.logSigma = Math.log(initialSigma);
+        this.logSigma = Util.log(initialSigma);
     }
 
     propose(state: ChainState, rng: RandomNumberGenerator): { proposed: ChainState; logHR: Real } {
         const x = readScalar(state, this.slot, this.fallback);
-        const xNew = x * Math.exp(Math.exp(this.logSigma) * stdNormal(rng));
+        const xNew = x * Util.exp(Util.exp(this.logSigma) * stdNormal(rng));
         const patched = new Map(state.extra);
         patched.set(this.slot, { kind: 'RealArray', value: [xNew] });
-        return { proposed: { history: state.history, extra: patched }, logHR: Math.log(xNew) - Math.log(x) };
+        return { proposed: { history: state.history, extra: patched }, logHR: Util.log(xNew) - Util.log(x) };
     }
 
     adapt(args: OperatorAdaptArgs): void {
@@ -412,7 +412,7 @@ export function growthCoalescentExpTerm(opts: GrowthCoalescentExpOpts = {}): Log
         sampleInitial: (rng: RandomNumberGenerator): Map<string, StateSlot> => {
             // 1/Ne0 ~ Exp(neHyperRate): Ne0 = 1 / (−log u / rate);  g ~ Normal(0, σ_g).
             let u = rng(); while (u <= 0) u = rng();
-            const Ne0 = 1 / (-Math.log(u) / neHyperRate);
+            const Ne0 = 1 / (-Util.log(u) / neHyperRate);
             const g = sigmaG * stdNormal(rng);
             return new Map<string, StateSlot>([
                 [NE0_SLOT, { kind: 'RealArray', value: [Ne0] }],
@@ -499,9 +499,9 @@ export function growthCoalescentLogisticTerm(opts: GrowthCoalescentLogisticOpts 
         ],
         sampleInitial: (rng: RandomNumberGenerator): Map<string, StateSlot> => {
             let u = rng(); while (u <= 0) u = rng();
-            const N0 = 1 / (-Math.log(u) / n0HyperRate);
+            const N0 = 1 / (-Util.log(u) / n0HyperRate);
             let v = rng(); while (v <= 0) v = rng();
-            const K = 1 / (-Math.log(v) / kHyperRate);
+            const K = 1 / (-Util.log(v) / kHyperRate);
             const g = sigmaG * stdNormal(rng);
             return new Map<string, StateSlot>([
                 [N0_SLOT, { kind: 'RealArray', value: [N0] }],

@@ -28,7 +28,7 @@
  * first component, then the two success probabilities).  It is a PRIVATE slot
  * (read directly by the override, never folded into `TKF92Params`).
  */
-import { Real, RandomNumberGenerator, logSumExp } from './mathutil';
+import { Real, RandomNumberGenerator, logSumExp , Util } from './mathutil';
 import { History } from './history';
 import { parseBranch } from './tree';
 import { ChainState, StateSlot, Operator } from './priors';
@@ -55,25 +55,25 @@ export interface GeometricGapTargetOpts {
     wWeight?: Real;
 }
 
-const logit = (x: Real): Real => Math.log(x / (1 - x));
-const expit = (y: Real): Real => 1 / (1 + Math.exp(-y));
+const logit = (x: Real): Real => Util.log(x / (1 - x));
+const expit = (y: Real): Real => 1 / (1 + Util.exp(-y));
 const clampSigma = (s: Real): Real => Math.min(5, Math.max(1e-3, s));
 
 function sampleNormal(rng: RandomNumberGenerator): Real {
     const u1 = Math.max(1e-300, rng());
     const u2 = rng();
-    return Math.sqrt(-2 * Math.log(u1)) * Math.cos(2 * Math.PI * u2);
+    return Math.sqrt(-2 * Util.log(u1)) * Util.cos(2 * Math.PI * u2);
 }
 
 /** log Beta(x; a, b) density, `-Infinity` on the boundary. */
 function logBeta(x: Real, a: Real, b: Real): Real {
     if (!(x > 0) || !(x < 1)) return -Infinity;
-    return (a - 1) * Math.log(x) + (b - 1) * Math.log(1 - x)
+    return (a - 1) * Util.log(x) + (b - 1) * Util.log(1 - x)
         - (logGamma(a) + logGamma(b) - logGamma(a + b));
 }
 
 function sampleGammaShape1(shape: Real, rng: RandomNumberGenerator): Real {
-    if (shape < 1) return sampleGammaShape1(shape + 1, rng) * Math.pow(Math.max(1e-300, rng()), 1 / shape);
+    if (shape < 1) return sampleGammaShape1(shape + 1, rng) * Util.pow(Math.max(1e-300, rng()), 1 / shape);
     const d = shape - 1 / 3, c = 1 / Math.sqrt(9 * d);
     for (;;) {
         let x: Real, v: Real;
@@ -81,7 +81,7 @@ function sampleGammaShape1(shape: Real, rng: RandomNumberGenerator): Real {
         v = v * v * v;
         const u = rng();
         if (u < 1 - 0.0331 * x * x * x * x) return d * v;
-        if (Math.log(u) < 0.5 * x * x + d * (1 - v + Math.log(v))) return d * v;
+        if (Util.log(u) < 0.5 * x * x + d * (1 - v + Util.log(v))) return d * v;
     }
 }
 function sampleBeta(a: Real, b: Real, rng: RandomNumberGenerator): Real {
@@ -122,12 +122,12 @@ export function gapMixtureLogL(lengths: number[], params: Real[], components: 1 
         const G = lengths.length;
         let S = 0;
         for (const l of lengths) S += l;
-        return G * Math.log(q) + (S - G) * Math.log(1 - q);
+        return G * Util.log(q) + (S - G) * Util.log(1 - q);
     }
     const [w, q1, q2] = params;
     if (!(w > 0 && w < 1 && q1 > 0 && q1 < 1 && q2 > 0 && q2 < 1)) return -Infinity;
-    const lw1 = Math.log(w) + Math.log(q1), c1 = Math.log(1 - q1);
-    const lw2 = Math.log(1 - w) + Math.log(q2), c2 = Math.log(1 - q2);
+    const lw1 = Util.log(w) + Util.log(q1), c1 = Util.log(1 - q1);
+    const lw2 = Util.log(1 - w) + Util.log(q2), c2 = Util.log(1 - q2);
     let total = 0;
     for (const l of lengths) {
         total += logSumExp([lw1 + (l - 1) * c1, lw2 + (l - 1) * c2]);
@@ -158,10 +158,10 @@ function makeLogitSlideOp(name: string, idx: number, sigma0: Real, weight: Real)
             extra.set(SLOT, { kind: 'RealArray', value: cur });
             return {
                 proposed: { history: state.history, extra },
-                logHR: Math.log((nv * (1 - nv)) / (c * (1 - c))),
+                logHR: Util.log((nv * (1 - nv)) / (c * (1 - c))),
             };
         },
-        adapt: (a) => { sigma = clampSigma(sigma * Math.exp(a.acceptanceRate - 0.44)); },
+        adapt: (a) => { sigma = clampSigma(sigma * Util.exp(a.acceptanceRate - 0.44)); },
     };
 }
 

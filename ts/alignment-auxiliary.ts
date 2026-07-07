@@ -42,7 +42,7 @@
  * an ancestral-seq or branch-length change is a MISS.
  */
 
-import { Real } from './mathutil';
+import { Real , Util } from './mathutil';
 import { lgamma } from './substmodels/block-gibbs';
 import { PairwiseAlignment } from './pairalign';
 import { Sequence } from './sequence';
@@ -83,7 +83,7 @@ export function logBinom(n: number, k: number): Real {
 export function logUniformMatchesAux(Lx: number, Ly: number, m: number): Real {
   const minL = Math.min(Lx, Ly);
   if (m < 0 || m > minL) return -Infinity;
-  return -Math.log(minL + 1) - logBinom(Lx, m) - logBinom(Ly, m);
+  return -Util.log(minL + 1) - logBinom(Lx, m) - logBinom(Ly, m);
 }
 
 /** Convenience wrapper of {@link logUniformMatchesAux} that reads `m`, `Lx`,

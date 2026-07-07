@@ -37,7 +37,7 @@ import { Tree, Node, degree, GetTreeNodes } from '../tree';
 import { ChainState, StateSlot, LogTargetTerm, Operator, OperatorAdaptArgs, EffectClass } from '../priors';
 import { nodeTimesFromState } from '../tree-state';
 import { rootAgeLogPrior } from './yule';
-import { Real, RandomNumberGenerator } from '../mathutil';
+import { Real, RandomNumberGenerator, Util } from '../mathutil';
 
 const DIVERSIFICATION_SLOT = 'bd.diversification';   // d = λ − μ  (>0)
 const TURNOVER_SLOT = 'bd.turnover';                 // ε = μ/λ    (∈ [0,1))
@@ -52,14 +52,14 @@ function bdDenominator(age: Real, lambda: Real, mu: Real, rho: Real): Real {
     const r = lambda - mu;
     const lamD = rho * lambda;
     const muD = (1 - rho) * lambda + mu;
-    return lamD - muD * Math.exp(-r * age);
+    return lamD - muD * Util.exp(-r * age);
 }
 
 /** `p_0(t)`: probability a lineage of age `t` leaves no sampled descendant
  *  (extinction/non-sampling by the present).  `\eqref{eq:bdfunctions}`. */
 export function bdP0(age: Real, lambda: Real, mu: Real, rho = 1): Real {
     const r = lambda - mu;
-    return (mu * (1 - Math.exp(-r * age))) / bdDenominator(age, lambda, mu, rho);
+    return (mu * (1 - Util.exp(-r * age))) / bdDenominator(age, lambda, mu, rho);
 }
 
 /** `p_1(t) = r² e^{−rt} / D(t)²`: the single-sampled-descendant propagator.
@@ -67,7 +67,7 @@ export function bdP0(age: Real, lambda: Real, mu: Real, rho = 1): Real {
 export function bdP1(age: Real, lambda: Real, mu: Real, rho = 1): Real {
     const r = lambda - mu;
     const den = bdDenominator(age, lambda, mu, rho);
-    return (r * r * Math.exp(-r * age)) / (den * den);
+    return (r * r * Util.exp(-r * age)) / (den * den);
 }
 
 /** `log p_1(t)` computed directly in log-space (`2 log r − rt − 2 log D(t)`); returns
@@ -77,7 +77,7 @@ function bdLogP1(age: Real, lambda: Real, mu: Real, rho: Real): Real {
     if (!(r > 0)) return -Infinity;
     const den = bdDenominator(age, lambda, mu, rho);
     if (!(den > 0) || !Number.isFinite(den)) return -Infinity;
-    return 2 * Math.log(r) - r * age - 2 * Math.log(den);
+    return 2 * Util.log(r) - r * age - 2 * Util.log(den);
 }
 
 // ---------------------------------------------------------------------------
@@ -107,7 +107,7 @@ export function birthDeathLogDensity(
     if (nInternal < 1 || N < 2) return -Infinity;
     const rootAge = internalAgesAsc[nInternal - 1];
 
-    let lp = N * Math.log(rho) + (N - 1) * Math.log(lambda);
+    let lp = N * Util.log(rho) + (N - 1) * Util.log(lambda);
     for (const t of internalAgesAsc) {
         if (!(t >= 0) || !Number.isFinite(t)) return -Infinity;
         lp += bdLogP1(t, lambda, mu, rho);
@@ -116,7 +116,7 @@ export function birthDeathLogDensity(
     if (conditionOnSurvival) {
         const oneMinusP0 = 1 - bdP0(rootAge, lambda, mu, rho);
         if (!(oneMinusP0 > 0)) return -Infinity;
-        lp -= 2 * Math.log(oneMinusP0);
+        lp -= 2 * Util.log(oneMinusP0);
     }
     return lp;
 }
@@ -165,7 +165,7 @@ function readScalar(state: ChainState, slot: string, fallback: Real): Real {
  *  slides) reuse the SAME normal-draw stream rather than copy it (avoids RNG-stream drift). */
 export function stdNormal(rng: RandomNumberGenerator): Real {
     const u1 = Math.max(rng(), 1e-300), u2 = rng();
-    return Math.sqrt(-2 * Math.log(u1)) * Math.cos(2 * Math.PI * u2);
+    return Math.sqrt(-2 * Util.log(u1)) * Util.cos(2 * Math.PI * u2);
 }
 
 /** Multiplicative (log-space) random-walk MH on the positive net-diversification `d`.
@@ -183,15 +183,15 @@ class DiversificationSlideOperator implements Operator {
 
     constructor(private readonly fallback: Real, weight: Real, initialSigma: Real) {
         this.weight = weight;
-        this.logSigma = Math.log(initialSigma);
+        this.logSigma = Util.log(initialSigma);
     }
 
     propose(state: ChainState, rng: RandomNumberGenerator): { proposed: ChainState; logHR: Real } {
         const d = readScalar(state, DIVERSIFICATION_SLOT, this.fallback);
-        const dNew = d * Math.exp(Math.exp(this.logSigma) * stdNormal(rng));
+        const dNew = d * Util.exp(Util.exp(this.logSigma) * stdNormal(rng));
         const patched = new Map(state.extra);
         patched.set(DIVERSIFICATION_SLOT, { kind: 'RealArray', value: [dNew] });
-        return { proposed: { history: state.history, extra: patched }, logHR: Math.log(dNew) - Math.log(d) };
+        return { proposed: { history: state.history, extra: patched }, logHR: Util.log(dNew) - Util.log(d) };
     }
 
     adapt(args: OperatorAdaptArgs): void {
@@ -215,7 +215,7 @@ class TurnoverSlideOperator implements Operator {
 
     constructor(private readonly fallback: Real, weight: Real, initialSigma: Real) {
         this.weight = weight;
-        this.logSigma = Math.log(initialSigma);
+        this.logSigma = Util.log(initialSigma);
     }
 
     propose(state: ChainState, rng: RandomNumberGenerator): { proposed: ChainState; logHR: Real } {
@@ -225,12 +225,12 @@ class TurnoverSlideOperator implements Operator {
         if (!(eps > 0) || !(eps < 1)) {
             return { proposed: { history: state.history, extra: state.extra }, logHR: -Infinity };
         }
-        const y = Math.log(eps / (1 - eps));
-        const yNew = y + Math.exp(this.logSigma) * stdNormal(rng);
-        const epsNew = 1 / (1 + Math.exp(-yNew));
+        const y = Util.log(eps / (1 - eps));
+        const yNew = y + Util.exp(this.logSigma) * stdNormal(rng);
+        const epsNew = 1 / (1 + Util.exp(-yNew));
         const patched = new Map(state.extra);
         patched.set(TURNOVER_SLOT, { kind: 'RealArray', value: [epsNew] });
-        const logHR = Math.log(epsNew * (1 - epsNew)) - Math.log(eps * (1 - eps));
+        const logHR = Util.log(epsNew * (1 - epsNew)) - Util.log(eps * (1 - eps));
         return { proposed: { history: state.history, extra: patched }, logHR };
     }
 
@@ -336,7 +336,7 @@ export function birthDeathTerm(opts: BirthDeathOpts = {}): LogTargetTerm {
             const { lambda, mu } = lambdaMuFromDiversificationTurnover(d, eps);
             const { N, internalAgesAsc, rootAge } = birthDeathTreeStats(state.history.tree, nodeTimes);
             return birthDeathLogDensity(internalAgesAsc, N, lambda, mu, rho, survival)
-                + (Math.log(dRate) - dRate * d)          // d ~ Exp(dRate)
+                + (Util.log(dRate) - dRate * d)          // d ~ Exp(dRate)
                 + 0                                       // ε ~ Uniform(0,1) ⇒ log density 0
                 + rootAgeLogPrior(rootAge, rootRate);
         },
@@ -346,7 +346,7 @@ export function birthDeathTerm(opts: BirthDeathOpts = {}): LogTargetTerm {
         ],
         sampleInitial: (rng: RandomNumberGenerator): Map<string, StateSlot> => {
             let u = rng(); while (u <= 0) u = rng();
-            const d = -Math.log(u) / dRate;          // d ~ Exp(dRate)
+            const d = -Util.log(u) / dRate;          // d ~ Exp(dRate)
             // ε ~ Uniform(0,1), drawn on the OPEN interval so the logit slide always has
             // a finite starting logit (an exact 0/1 would freeze `bd.turnoverSlide`).
             let eps = rng(); while (eps <= 0 || eps >= 1) eps = rng();

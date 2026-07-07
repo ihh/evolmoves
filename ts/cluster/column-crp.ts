@@ -29,7 +29,7 @@
  * re-assignment sweep (`kind:'gibbs'`, Extension E), the Potts slide, and the
  * α_z move land in DP-3 / DP-4; the column-changing repair in DP-6.
  */
-import { Real, RandomNumberGenerator } from './../mathutil';
+import { Real, RandomNumberGenerator , Util } from './../mathutil';
 import { RateMatrix, BlockyRateMatrix } from '../submat';
 import { TKF92Params, getTempCoup } from '../tkf';
 import { LogTargetTerm, ChainState, StateSlot, LikelihoodFactorOverride } from '../priors';
@@ -103,11 +103,11 @@ export interface ColumnCRPCap2Opts {
   annealRungs?: number;
 }
 
-const LOG_2PI = Math.log(2 * Math.PI);
+const LOG_2PI = Util.log(2 * Math.PI);
 /** `log N(x; mean, sd²)`. */
 function normalLogPdf(x: number, mean: number, sd: number): Real {
   const z = (x - mean) / sd;
-  return -0.5 * LOG_2PI - Math.log(sd) - 0.5 * z * z;
+  return -0.5 * LOG_2PI - Util.log(sd) - 0.5 * z * z;
 }
 
 /** All-zero k×k matrix (the factorable-null Potts point). */
@@ -218,7 +218,7 @@ export function columnCRPCap2Prior(base: TKF92Params, opts: ColumnCRPCap2Opts = 
         const relabeled = relabelCoupledPartitionByDelta(ctx0, msa, partition, sel.anchors[1]);
         const c = buildClusterContext(state.history, msa);
         const n = nSpansForRegion(c, relabeled, region);
-        return n > 0 ? -Math.log(n) : -Infinity;                // uniform over spans; 0 spans ⇒ unreachable
+        return n > 0 ? -Util.log(n) : -Infinity;                // uniform over spans; 0 spans ⇒ unreachable
       },
       // Accept-time partner of the env-density re-key: carry the cap-2 pairing onto the accepted
       // (post-realign) history's columns by the SAME per-node Δlength shift, instead of letting the

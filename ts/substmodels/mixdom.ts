@@ -20,7 +20,7 @@
  * Markov chain is supported for any F; a site-class mixture (`E=Σ_c classdist·U(j,c)`) is a future
  * extension (would thread a per-(column,class) `U`).
  */
-import { Real, logSumExp } from '../mathutil';
+import { Real, logSumExp , Util } from '../mathutil';
 import { Node, Tree, parseBranch, GetTreeNodes, Parent } from '../tree';
 import { History, BuildMSA } from '../history';
 import { MSAColumn, ColumnNodes, ColumnResidues } from '../msa';
@@ -74,8 +74,8 @@ export interface MixDomParams {
 function rootSingletLog(insRate: Real, delRate: Real): Real[][] {
   const kappa = insRate / delRate;
   const m = Array.from({ length: 5 }, () => new Array<Real>(5).fill(NEG_INF));
-  m[ST_S][ST_I] = Math.log(kappa);       m[ST_S][ST_E] = Math.log(1 - kappa);
-  m[ST_I][ST_I] = Math.log(kappa);       m[ST_I][ST_E] = Math.log(1 - kappa);
+  m[ST_S][ST_I] = Util.log(kappa);       m[ST_S][ST_E] = Util.log(1 - kappa);
+  m[ST_I][ST_I] = Util.log(kappa);       m[ST_I][ST_E] = Util.log(1 - kappa);
   return m;
 }
 
@@ -141,9 +141,9 @@ export function mixdomPrecompute(msa: MSAColumn[], history: History, params: Mix
   const root = Math.max(...nodes);
   const L = msa.length;
   const ndom = params.domains.length;
-  const logKappa = Math.log(params.kappaMain);
-  const log1mKappa = Math.log(1 - params.kappaMain);
-  const logV = params.domDist.map((x) => Math.log(x));
+  const logKappa = Util.log(params.kappaMain);
+  const log1mKappa = Util.log(1 - params.kappaMain);
+  const logV = params.domDist.map((x) => Util.log(x));
 
   // Real branches oriented parent→child (the virtual root edge is handled separately).
   const branches = [...tree].map((key) => {
@@ -197,9 +197,9 @@ export function mixdomPrecompute(msa: MSAColumn[], history: History, params: Mix
       logBreal[r][d] = buildTKF91CondMatrixLog(ComputeTKFProbs(tkfParams, t));
     }
     logBroot[d] = rootSingletLog(dom.insRate, dom.delRate);
-    logFrag[d] = dom.fragDist.map((x) => Math.log(x));
-    logExt[d] = dom.extMatrix.map((row) => row.map((x) => Math.log(x)));
-    logNotext[d] = dom.extMatrix.map((row) => Math.log(1 - row.reduce((a, b) => a + b, 0)));
+    logFrag[d] = dom.fragDist.map((x) => Util.log(x));
+    logExt[d] = dom.extMatrix.map((row) => row.map((x) => Util.log(x)));
+    logNotext[d] = dom.extMatrix.map((row) => Util.log(1 - row.reduce((a, b) => a + b, 0)));
   }
 
   return { L, ndom, nb, logU, logBreal, logBroot, logExt, logNotext, logFrag, typeReal, typeRoot, profileId, logV, logKappa, log1mKappa };
@@ -352,7 +352,7 @@ export function mixdomSegmentPosteriors(inp: MixDomDPInputs): MixDomSegmentPoste
     for (let k = 0; k < L; k++) {
       for (let l = k + 1; l <= L; l++) {
         const lm = barF[k] + logKappa + logV[d] + G[k][l - 1][d] + beta[l] - logZ;
-        if (lm > NEG_INF) { const m = Math.exp(lm); diff[k] += m; diff[l] -= m; }
+        if (lm > NEG_INF) { const m = Util.exp(lm); diff[k] += m; diff[l] -= m; }
       }
     }
     let run = 0;
@@ -363,8 +363,8 @@ export function mixdomSegmentPosteriors(inp: MixDomDPInputs): MixDomSegmentPoste
   let eD = 0;
   const enDom = new Array<Real>(ndom).fill(0);
   for (let l = 1; l <= L; l++) {
-    eD += Math.exp(barF[l] + beta[l] - logZ);
-    for (let d = 0; d < ndom; d++) enDom[d] += Math.exp(Farr[l][d] + beta[l] - logZ);
+    eD += Util.exp(barF[l] + beta[l] - logZ);
+    for (let d = 0; d < ndom; d++) enDom[d] += Util.exp(Farr[l][d] + beta[l] - logZ);
   }
   return { gamma, eD, enDom, logZ };
 }

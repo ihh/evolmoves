@@ -16,7 +16,7 @@ import { PairwiseAlignment } from '../pairalign';
 import { FullEnvelope } from '../envelope';
 import { LogProfile } from '../felsenstein';
 import { Real } from '../mathutil';
-import { mersenneTwisterRNG } from '../rng';
+import { mersenneTwisterRNG, forkRng } from '../rng';
 
 describe('SMIDE HMM Tests', () => {
   // Test alphabet: DNA
@@ -879,7 +879,7 @@ describe('SMIDE HMM Tests', () => {
       for (const budget of [Infinity, 4, 1]) {
         const rng = mersenneTwisterRNG(424242);
         for (let n = 0; n < 150; n++) {
-          const s = await smideForwardTracebackLinearSpaceWithProvider(hmm, x, y, env, rng, budget);
+          const s = await smideForwardTracebackLinearSpaceWithProvider(hmm, x, y, env, forkRng(rng), budget);
           const scored = await smideLinearSpaceScoreWithProvider(hmm, x, y, env, s.path as SmideStatePath, budget);
           expect(scored).toBeCloseTo(s.logProb, 12);   // CPU f64 ⇒ bit-identical
         }
@@ -920,7 +920,7 @@ describe('SMIDE HMM Tests', () => {
       const rng = mersenneTwisterRNG(20260606);
       const count = new Map<string, number>(); const lp = new Map<string, Real>();
       for (let n = 0; n < N; n++) {
-        const r = await smideForwardTracebackLinearSpaceWithProvider(hmm, x, y, env, rng, 1);
+        const r = await smideForwardTracebackLinearSpaceWithProvider(hmm, x, y, env, forkRng(rng), 1);
         const key = (r.path as SmideStatePath).join('');
         count.set(key, (count.get(key) ?? 0) + 1); lp.set(key, r.logProb);
       }
@@ -940,7 +940,7 @@ describe('SMIDE HMM Tests', () => {
       const env = FullEnvelope(seqX.length, seqY.length, hmm.getNumStates());
       const rng = mersenneTwisterRNG(99);
       for (let n = 0; n < 100; n++) {
-        const s = await smideForwardTracebackLinearSpaceWithProvider(hmm, x, y, env, rng, 1);
+        const s = await smideForwardTracebackLinearSpaceWithProvider(hmm, x, y, env, forkRng(rng), 1);
         const scored = await smideLinearSpaceScoreWithProvider(hmm, x, y, env, s.path as SmideStatePath, 1);
         expect(scored).toBeCloseTo(s.logProb, 12);
       }

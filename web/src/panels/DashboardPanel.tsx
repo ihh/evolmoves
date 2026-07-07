@@ -7,8 +7,8 @@
  */
 import { Panel } from './ui';
 import { TracePlot } from './TracePlot';
-import { MsaOverview } from './MsaOverview';
-import { TreeGlyph } from './TreeGlyph';
+import { LiveHistoryView } from './LiveHistoryView';
+import { DiagnosticsBox } from './DiagnosticsBox';
 import type { SamplerState } from '../useSampler';
 
 /** Download the collected trace as a TSV (one column per series, one row per sample).  For long runs
@@ -35,6 +35,7 @@ export function DashboardPanel({ s }: { s: SamplerState }) {
     return (
         <Panel title="Live sampler">
             {s.status === 'error' && <div className="error-page small">⚠ {s.error}</div>}
+            <DiagnosticsBox s={s} />
             <div className="progress" aria-label="progress">
                 <div style={{ width: `${pct}%` }} className="progress-fill" />
             </div>
@@ -50,21 +51,13 @@ export function DashboardPanel({ s }: { s: SamplerState }) {
                 </div>
             )}
 
-            {/* Live snapshot: the current tree + alignment, above the traces. */}
-            {(s.newick || s.msa) && (
+            {/* Live snapshot: the current tree + alignment row-aligned in one view, above the traces. */}
+            {s.snapshot && (
                 <div className="sampler-snapshot">
-                    {s.newick && (
-                        <div className="snap-item">
-                            <div className="snap-label">tree</div>
-                            <TreeGlyph newick={s.newick} />
-                        </div>
-                    )}
-                    {s.msa && (
-                        <div className="snap-item snap-msa">
-                            <div className="snap-label">alignment</div>
-                            <MsaOverview names={s.msa.names} symbols={s.msa.symbols} matrix={s.msa.matrix} />
-                        </div>
-                    )}
+                    <div className="snap-item snap-history">
+                        <div className="snap-label">tree + alignment <span className="small muted">· ancestral rows · size ∝ recent change · pulse ∝ column entropy</span></div>
+                        <LiveHistoryView snapshot={s.snapshot} running={s.status === 'running'} />
+                    </div>
                 </div>
             )}
 

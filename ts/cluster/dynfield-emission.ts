@@ -24,7 +24,7 @@
  * three-tier port (TS → Rust f64 → WGSL f32+log-rescale).
  */
 import * as math from 'mathjs';
-import { Real, logSumExp } from '../mathutil';
+import { Real, logSumExp , Util } from '../mathutil';
 import { History } from '../history';
 import { Node, makeBranchKey, Children, Parent, postorderTraversal } from '../tree';
 import { MSAColumn, ColumnResidues } from '../msa';
@@ -89,10 +89,10 @@ export function perClassFieldCherrySigma(PHalf: Real[][][][], piField: Real[][][
  *  sets `(w_J,w_π)=(1,0)` (the ≥1-jump weight is itself 0 there). */
 export function jumpWeights(rho: Real[], t: Real, rhoChain: Real = 1): { alpha: Real; beta: Real[]; wJ: Real[]; wPi: Real[] } {
     const s = t / 2, r = rhoChain;
-    const alpha = Math.exp(-r * s);
+    const alpha = Util.exp(-r * s);
     const beta: Real[] = [], wJ: Real[] = [], wPi: Real[] = [];
     for (const rho_th of rho) {
-        const b = Math.exp(-r * (1 - rho_th) * s);
+        const b = Util.exp(-r * (1 - rho_th) * s);
         beta.push(b);
         const denom = 1 - b;
         if (denom > 1e-15) { wJ.push((1 - alpha) / denom); wPi.push((alpha - b) / denom); }
@@ -178,7 +178,7 @@ export function dynfieldCherryBlockLogLik(
         const T4 = omb * omb * (JpX * JpY);              // [jump, jump]
         total += rho[th] * (T1 + T2 + T3 + T4);
     }
-    return Math.log(total);
+    return Util.log(total);
 }
 
 // ===========================================================================
@@ -209,7 +209,7 @@ export interface DynfieldTreeNode {
 /** F81-on-DP field transition `P_F(θ→θ'; t) = ρ_θ' + (δ−ρ_θ')·e^{−ρ_chain·t}`
  *  (`eq:dynfield-transition`). */
 function fieldTransitionRow(rho: Real[], thFrom: number, t: Real, rhoChain: Real): Real[] {
-    const decay = Math.exp(-rhoChain * t);
+    const decay = Util.exp(-rhoChain * t);
     return rho.map((rp, thp) => rp + ((thFrom === thp ? 1 : 0) - rp) * decay);
 }
 
@@ -250,7 +250,7 @@ export function dynfieldTreeBlockLogLik(
         for (const { child, t } of node.children!) {
             const childCLV = clvOf(child);
             // β_full(θ,t) and the per-(c,θ) branch transitions.
-            const betaFull = rho.map((rp) => Math.exp(-rhoChain * (1 - rp) * t));
+            const betaFull = rho.map((rp) => Util.exp(-rhoChain * (1 - rp) * t));
             const P: Real[][][] = []; // P[c-index? no, per (s,θ)] — index by [s][θ]
             const Ps: Real[][][][] = classes.map((c) => rho.map((_, th) => branchTransition(piField, S, c, th, t, eta)));
             void P;
@@ -271,7 +271,7 @@ export function dynfieldTreeBlockLogLik(
     const rootCLV = clvOf(root);
     let total = 0;
     for (let th = 0; th < L; th++) { let s = 0; for (let rt = 0; rt < Am; rt++) s += piTuple(th, rt) * rootCLV[th][rt]; total += rho[th] * s; }
-    return Math.log(total);
+    return Util.log(total);
 }
 
 /** Apply per-column A×A matrices to an A^m tensor (flat): out[rt_p] = Σ_rt_c
@@ -333,7 +333,7 @@ function mmEdge(
     // marg_u(θ_u) = rho1_u + s_u  (each A normalised ⟨π,A⟩=1).
     const margChild = rho.map((_unused, thu) => child.rho1[thu] + child.s[thu]);
     for (let thv = 0; thv < L; thv++) {
-        const b = Math.exp(-rhoChain * (1 - rho[thv]) * t);
+        const b = Util.exp(-rhoChain * (1 - rho[thv]) * t);
         rho1[thv] = b * child.rho1[thv];
         for (let si = 0; si < m; si++) {
             const P = branchP(classes[si], thv, t), cv = child.A[si][thv];
@@ -385,7 +385,7 @@ function mmRescale(clv: MMClv): MMClv {
     let mx = 0; for (let th = 0; th < clv.rho1.length; th++) mx = Math.max(mx, clv.rho1[th], clv.s[th]);
     if (!(mx > 0) || !Number.isFinite(mx)) return clv;
     for (let th = 0; th < clv.rho1.length; th++) { clv.rho1[th] /= mx; clv.s[th] /= mx; }
-    clv.logScale += Math.log(mx);
+    clv.logScale += Util.log(mx);
     return clv;
 }
 
@@ -452,13 +452,13 @@ export function dynfieldTreeBlockLogLikMM(
         return acc;
     };
 
-    if (!root.children) { const r = mmMassOne(leafClv(root.residues as number[]), classes, rho, piField); return Math.log(r.mass) + r.logScale; }
+    if (!root.children) { const r = mmMassOne(leafClv(root.residues as number[]), classes, rho, piField); return Util.log(r.mass) + r.logScale; }
     const rootMsgs = root.children.map(({ child, t }) => mmRescale(mmEdge(nodeClv(child), classes, t, rho, piField, branchP, rhoChain)));
-    if (rootMsgs.length === 1) { const r = mmMassOne(rootMsgs[0], classes, rho, piField); return Math.log(r.mass) + r.logScale; }
+    if (rootMsgs.length === 1) { const r = mmMassOne(rootMsgs[0], classes, rho, piField); return Util.log(r.mass) + r.logScale; }
     let acc = rootMsgs[0];
     for (let i = 1; i < rootMsgs.length - 1; i++) acc = mmRescale(mmCombine(acc, rootMsgs[i], classes, rho, piField));
     const r = mmMassTwo(acc, rootMsgs[rootMsgs.length - 1], classes, rho, piField);
-    return Math.log(r.mass) + r.logScale;
+    return Util.log(r.mass) + r.logScale;
 }
 
 /** Log-space analogue of {@link applyColumnMatrices}: `logMs[s]` are log A×A matrices,
@@ -561,7 +561,7 @@ export function dynfieldHistoryBlockLogLik(
     for (const u of U) { let n = u; D.add(n); while (n !== mrca) { const p = Parent(n, tree, root)!; D.add(p); n = p; } }
 
     // log π^{c_s,θ}(a) and the per-(θ,rt) residue prior ∏_s π^{c_s,θ}(rt_s).
-    const logPi = piField.map((perC) => perC.map((row) => row.map((p) => Math.log(p))));
+    const logPi = piField.map((perC) => perC.map((row) => row.map((p) => Util.log(p))));
     const logPiTuple = (th: number, rtFlat: number): Real => {
         let lp = 0, f = rtFlat;
         for (let s = m - 1; s >= 0; s--) { lp += logPi[classes[s]][th][f % A]; f = Math.floor(f / A); }
@@ -578,12 +578,12 @@ export function dynfieldHistoryBlockLogLik(
         let P = logExpCache.get(key);
         if (P === undefined) {
             // Increment C landmine: assemble the LINEAR mixture Σ_b w_b·exp(Q·t·η·m_b) FIRST, then a
-            // single elementwise Math.log.  The dense w_{b>0}·P_b terms make the summed matrix strictly
+            // single elementwise Util.log.  The dense w_{b>0}·P_b terms make the summed matrix strictly
             // positive everywhere even at the m_0=0 witness atom (exp(0)=I has exact-zero off-diagonals),
             // so log is clean — a per-bin-log-then-logSumExp path would drag −∞ into every off-diagonal.
             const Qbase = Qcf[c][th].map((row) => row.map((q) => q * t * eta));
             const lin = mixedBranchP(siteRateBins, expmScaledFromQ(Qbase));
-            P = lin.map((row) => row.map((v) => Math.log(v)));
+            P = lin.map((row) => row.map((v) => Util.log(v)));
             logExpCache.set(key, P);
         }
         return P;
@@ -611,8 +611,8 @@ export function dynfieldHistoryBlockLogLik(
             if (!D.has(child)) continue;
             const childCLV = clv.get(child)!;
             const t = history.branchLength.get(makeBranchKey(node, child))!;
-            const betaFull = rho.map((rp) => Math.exp(-rhoChain * (1 - rp) * t));
-            const logBeta = betaFull.map((b) => Math.log(b));
+            const betaFull = rho.map((rp) => Util.exp(-rhoChain * (1 - rp) * t));
+            const logBeta = betaFull.map((b) => Util.log(b));
             // log P_s(θ) per (column s, field θ).
             const logPs: Real[][][][] = classes.map((c) => rho.map((_, th) => logBranchP(c, th, t)));
             // logMarg(θc) = logΣ_rt [logPiTuple(θc,rt) + childCLV[θc][rt]]  (≥1-jump consume).
@@ -625,7 +625,7 @@ export function dynfieldHistoryBlockLogLik(
                 const pfRow = fieldTransitionRow(rho, thp, t, rhoChain);
                 // ≥1-jump scalar: logΣ_θc log[P_F(θp→θc) − βfull·δ] + logMarg[θc].
                 const jumpTerms: Real[] = [];
-                for (let thc = 0; thc < L; thc++) { const w = pfRow[thc] - (thc === thp ? betaFull[thp] : 0); if (w > 0) jumpTerms.push(Math.log(w) + logMarg[thc]); }
+                for (let thc = 0; thc < L; thc++) { const w = pfRow[thc] - (thc === thp ? betaFull[thp] : 0); if (w > 0) jumpTerms.push(Util.log(w) + logMarg[thc]); }
                 const logJump = jumpTerms.length ? logSumExp(jumpTerms) : -Infinity;
                 // no-jump: logβfull(θp) + per-column tensor-product applied to childCLV[θp].
                 const logNJ = logApplyColumnMatrices(childCLV[thp], logPs.map((perTh) => perTh[thp]), A, m);
@@ -638,7 +638,7 @@ export function dynfieldHistoryBlockLogLik(
     // Root prior at the MRCA: field ~ ρ (stationary), residues ~ ∏π^{c,θ}.
     const rootCLV = clv.get(mrca)!;
     const terms: Real[] = [];
-    for (let th = 0; th < L; th++) { const lr = Math.log(rho[th]); for (let rt = 0; rt < Am; rt++) terms.push(lr + logPiTuple(th, rt) + rootCLV[th][rt]); }
+    for (let th = 0; th < L; th++) { const lr = Util.log(rho[th]); for (let rt = 0; rt < Am; rt++) terms.push(lr + logPiTuple(th, rt) + rootCLV[th][rt]); }
     return logSumExp(terms);
 }
 
@@ -704,11 +704,11 @@ export function dynfieldHistoryBlockLogLikMM(
             // observation as a message, then marginalise the product EXACTLY (no projection).
             const msgs = stChildren.map((c) => mmRescale(mmEdge(clv.get(c)!, classes, blen(node, c), rho, piField, branchP, rhoChain)));
             if (hasObs(node)) msgs.unshift(leafClv(node));
-            if (msgs.length === 1) { const r = mmMassOne(msgs[0], classes, rho, piField); answer = Math.log(r.mass) + r.logScale; break; }
+            if (msgs.length === 1) { const r = mmMassOne(msgs[0], classes, rho, piField); answer = Util.log(r.mass) + r.logScale; break; }
             let acc = msgs[0];
             for (let i = 1; i < msgs.length - 1; i++) acc = mmRescale(mmCombine(acc, msgs[i], classes, rho, piField));
             const r = mmMassTwo(acc, msgs[msgs.length - 1], classes, rho, piField);
-            answer = Math.log(r.mass) + r.logScale; break;
+            answer = Util.log(r.mass) + r.logScale; break;
         }
         if (stChildren.length === 0) { clv.set(node, leafClv(node)); continue; }         // observed leaf
         // Connector / internal node: combine children edge-messages (project).  (No EvolMoves
@@ -841,9 +841,9 @@ export function dynfieldHistoryToKernelInputs(
     };
     for (let e = 0; e < nEdges; e++) {
         const t = edgeLen[e];
-        const decay = Math.exp(-rhoChain * t);
+        const decay = Util.exp(-rhoChain * t);
         for (let th = 0; th < L; th++) {
-            beta[e * L + th] = Math.exp(-rhoChain * (1 - rho[th]) * t);
+            beta[e * L + th] = Util.exp(-rhoChain * (1 - rho[th]) * t);
             const rb = (e * L + th) * L;
             for (let thu = 0; thu < L; thu++) pfRow[rb + thu] = rho[thu] + ((th === thu ? 1 : 0) - rho[thu]) * decay;
         }

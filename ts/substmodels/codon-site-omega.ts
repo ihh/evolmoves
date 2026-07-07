@@ -27,7 +27,7 @@ import { buildClusterContext, ClusterContext } from '../cluster/cluster-likeliho
 import { buildGY94RateMatrix, N_SENSE_CODONS } from './goldman-yang';
 import { sampleDirichlet, logDirichletDensity } from './gtr';
 import { DenseRateMatrix } from '../submat';
-import { Real, RandomNumberGenerator, logSumExp } from '../mathutil';
+import { Real, RandomNumberGenerator, logSumExp , Util } from '../mathutil';
 
 /** coord-key → ω-grid-index (decimal string); a column absent ⇒ grid cell 0. */
 export const SITE_OMEGA_CLASS_SLOT = 'site.omegaClass';
@@ -158,7 +158,7 @@ export function codonSiteOmegaPrior(opts: CodonSiteOmegaOpts = {}): LogTargetTer
         const n = omegaBlockSizes(readOmegaClass(state.extra), ctx, G);
         const w = readWeights(state.extra, G);
         let lp = logDirichletDensity(w, dirichletPrior);
-        for (let g = 0; g < G; g++) if (n[g] > 0) lp += n[g] * Math.log(w[g]);
+        for (let g = 0; g < G; g++) if (n[g] > 0) lp += n[g] * Util.log(w[g]);
         return lp;
     };
 
@@ -197,7 +197,7 @@ export function siteOmegaReassignGibbsOperator(gridQ: DenseRateMatrix[], G: numb
         propose: (state: ChainState, rng: RandomNumberGenerator): { proposed: ChainState; logHR: Real } => {
             const ctx = buildClusterContext(state.history);
             const table = cache.get(state.history, ctx);
-            const logW0 = readWeights(state.extra, G).map(x => Math.log(x));
+            const logW0 = readWeights(state.extra, G).map(x => Util.log(x));
             const assign = readOmegaClass(state.extra);
             const sweep = ctx.msa.filter(() => subsample >= 1 || rng() < subsample);
             for (const col of sweep) {
@@ -240,6 +240,6 @@ export function siteOmegaWeightGibbsOperator(dirichletPrior: Real[], G: number, 
 function drawCategoricalLog(logW: Real[], rng: RandomNumberGenerator): number {
     const Z = logSumExp(logW);
     let u = rng();
-    for (let i = 0; i < logW.length; i++) { u -= Math.exp(logW[i] - Z); if (u <= 0) return i; }
+    for (let i = 0; i < logW.length; i++) { u -= Util.exp(logW[i] - Z); if (u <= 0) return i; }
     return logW.length - 1;
 }
