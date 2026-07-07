@@ -86,3 +86,47 @@ export function fastForwardRNG(
     for (let i = 0; i < n; i++) rng();
     return rng;
 }
+
+/**
+ * A {@link RandomNumberGenerator} that has been FORKED from a parent — an independent stream, safe to hand to
+ * an async operation.
+ *
+ * The brand is nominal: {@link forkRng} / {@link forkRngN} are the ONLY way to obtain one.  So a function that
+ * declares its `rng` parameter as `ForkedRng` CANNOT be given the shared master stream (a plain
+ * `RandomNumberGenerator` is not assignable to `ForkedRng`) — the async-RNG-interleaving hazard becomes a
+ * COMPILE error at the call site, not a latent cross-engine nondeterminism bug.  Async functions that consume
+ * the RNG take `ForkedRng`; the top-level chain holds a plain `RandomNumberGenerator` and MUST fork before
+ * handing it to any of them.  A `ForkedRng` is still a `RandomNumberGenerator` (draw it normally); the brand
+ * only restricts where one can be OBTAINED.  See doc/plans/wasm-everywhere.md (async-RNG determinism).
+ */
+export type ForkedRng = RandomNumberGenerator & { readonly __forkedRngBrand: unique symbol };
+
+/**
+ * Fork a deterministic CHILD RNG stream from `parent`.
+ *
+ * Consumes exactly ONE draw from `parent` (so the parent's own stream stays deterministic) and uses it to
+ * seed a fresh, independent MT19937.  The child is a SEPARATE stream, so an async operation handed the child
+ * cannot interleave its draws with the parent's — or with sibling forks.
+ *
+ * This is the SAFE pattern for RNG use across an async boundary or inside a `Promise.all`: without it, if two
+ * concurrent async ops draw from the shared stream, the *order* of draws depends on microtask/scheduling
+ * timing, which can differ across JS engines (V8 vs JSC) and silently break the bit-identical ledger.  Fork
+ * one child per concurrent op instead (see {@link forkRngN}) and the outcome is deterministic regardless of
+ * scheduling.  The {@link ForkedRng} brand makes "fork before an async RNG consumer" a compile-time
+ * obligation rather than a convention.  See doc/plans/wasm-everywhere.md.
+ */
+export function forkRng(parent: RandomNumberGenerator): ForkedRng {
+    // One parent draw → a uint32 seed for a fresh MT19937.  MT's seeding separates nearby seeds well, so
+    // sibling forks (from consecutive parent draws) yield distinct, uncorrelated child streams.
+    const seed = Math.floor(parent() * 0x100000000) >>> 0;
+    return mersenneTwisterRNG(seed) as ForkedRng;
+}
+
+/**
+ * Fork `n` independent child RNGs from `parent` — one per concurrent async op in a `Promise.all`.  Draws `n`
+ * parent values (deterministic), returning `n` distinct child streams so the concurrent ops never share or
+ * interleave a stream; the aggregate is bit-identical regardless of which op's promise resolves first.
+ */
+export function forkRngN(parent: RandomNumberGenerator, n: number): ForkedRng[] {
+    return Array.from({ length: n }, () => forkRng(parent));
+}
