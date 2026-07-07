@@ -6,7 +6,7 @@
  */
 import { utf8ToBytes } from '@noble/hashes/utils.js';
 import { InMemoryStore } from '../ledger/storage';
-import { submitManifest, postBlock, postKeyClaim, getWork, recomputeReputation, getLeaderboard } from '../ledger/ledger-handlers';
+import { submitManifest, postBlock, postKeyClaim, getWork, recomputeReputation, getLeaderboard, getData, getBoard } from '../ledger/ledger-handlers';
 import { generateIdentity, signBytes, toHex, type LedgerIdentity } from '../ledger/identity';
 import { signBlock, signKeyClaim, blockId, type BlockClaim } from '../ledger/block';
 
@@ -67,6 +67,26 @@ describe('ledger handlers', () => {
         const lb = await getLeaderboard(store);
         const rep = (id: LedgerIdentity) => lb.find((r) => r.signerId === toHex(id.publicKey))!.reputation;
         expect(rep(newbie)).toBeGreaterThan(rep(lone));
+    });
+
+    it('capability URLs: data token opens data only, board token opens board only, no cross-access + no token leak', async () => {
+        const store = new InMemoryStore(), owner = generateIdentity();
+        const res = await submitManifest(store, { manifest: 'SEQUENCES', manifestId: MID, ownerPubkey: toHex(owner.publicKey), ownerSig: ownerSigHex(owner), epochSize: 1000 }, 0);
+        expect(res.dataUrl).toMatch(/^\/data\/[0-9a-f]+$/);
+        expect(res.boardUrl).toMatch(/^\/board\/[0-9a-f]+$/);
+        const dataToken = res.dataUrl!.slice('/data/'.length), boardToken = res.boardUrl!.slice('/board/'.length);
+        expect(dataToken).not.toBe(boardToken);
+        const a = generateIdentity();
+        await postBlock(store, signBlock(a, mkClaim()), 0);
+        // each token opens ONLY its own surface
+        expect((await getData(store, dataToken)).ok).toBe(true);
+        expect((await getData(store, boardToken)).ok).toBe(false);
+        expect((await getBoard(store, boardToken)).ok).toBe(true);
+        expect((await getBoard(store, dataToken)).ok).toBe(false);
+        // the board attributes the discovery; the data view never echoes a capability token
+        const board = await getBoard(store, boardToken);
+        expect(board.contributors!.find((c) => c.signer === toHex(a.publicKey))!.discoveries).toBe(1);
+        expect(JSON.stringify(await getData(store, dataToken))).not.toContain(boardToken);
     });
 
     it('postKeyClaim requires a valid mutual claim', async () => {
