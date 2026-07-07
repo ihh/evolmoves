@@ -2594,6 +2594,295 @@ export async function reattachMTM(
 }
 
 
+// =====================================================================
+//  Batched multiple-try reattachment (BMTR) — \secref{batchreattach}
+// ---------------------------------------------------------------------
+//  A GENERALISATION of reattachMTM along the BRANCH axis: the trial set is the
+//  whole product space (target branch, midpoint split, pendant length) of a
+//  single prune (j,x), evaluated as ONE multiple-try trial set.  reattachMTM is
+//  the single-target corner (one policy-chosen branch, K length tries); BMTR
+//  varies the branch and takes one coordinate draw per branch.  It REUSES
+//  reattachMTM's primitives (pruneGraftAlignForward, the reattach-weight algebra,
+//  the carried-CLV surrogate) — the engine itself is byte-untouched (Approach B,
+//  doc/plans/batched-multitry-reattachment.md §0bis).
+//
+//  This TS reference is the parity oracle for the (later) WASM-f64 / WGSL-f32
+//  batched backends; here every candidate's Forward is a plain per-candidate
+//  pruneGraftAlignForward call in a host loop.
+// =====================================================================
+
+/** Options for {@link batchReattachMTM} (Mode 1; the dated Mode-2 branch is added
+ *  in a later increment). */
+export interface BmtrOpts {
+    /** true ⇒ \pgamtm realign-marginal (w_z) per candidate; false ⇒ \pgmtm (carry
+     *  the alignment through). */
+    realign: boolean;
+    /** Trial-set size.  `N ≥ |candidate branches|` ⇒ EXHAUSTIVE (every feasible
+     *  branch tried once, the external proposal `g` inert); `N < |cands|` ⇒
+     *  SUBSAMPLED (draw N branches i.i.d. ∝ g, the normaliser ratio enters A). */
+    N: number;
+    pendant: PendantPolicy;
+    /** The external trial-set proposal `g` (\eqnref{batchproposalweight}):
+     *  `'carried'` = exp(β·s_sub) (the carried-homology substitution surrogate, the
+     *  default likelihood-weighted policy); `'uniform'` = g≡1. */
+    external: 'carried' | 'uniform';
+    /** Inverse temperature β on the carried-homology score for `external:'carried'`
+     *  (the validated 0.1 sweet spot by default); ignored for `'uniform'`. */
+    beta?: number;
+    /** Reach-d restriction of the candidate set (graph distance from j to the near
+     *  target endpoint ≤ reach); applied IDENTICALLY forward and reverse ⇒ symmetric
+     *  ⇒ DB-preserving (the support-restriction lemma).  Default ∞ (whole tree). */
+    reach?: number;
+    /** 0D trajectory sink (neural-proposal training data): capture the N-candidate
+     *  forward selection.  Off ⇒ undefined trace ⇒ bit-identical. */
+    logTrajectory?: boolean;
+}
+
+/** `batchReattachMTM` — the batched product-space MTM reattachment
+ *  (\secref{batchreattach}).  The per-candidate weight is the SAME augmented-target
+ *  w_z weight of \eqnref{pgamtmweight} that {@link reattachMTM} uses; the only new
+ *  bookkeeping is the branch-selection density of the external proposal `g` folded
+ *  into `logQ` (present only in the subsampled regime — \eqnref{batchweight}).
+ *
+ *  Reductions (the correctness anchors):
+ *   - `N=1, external:'carried'` ⇒ reduces to `reattachMTM({K:1, attach:'likelihood'})`:
+ *     the rng order is identical (pick j, pick x, ∝g branch pick, wrapper draw, forward
+ *     DP, selection draw, accept draw), so the proposed history is BIT-identical; the
+ *     accept `logA` is ALGEBRAICALLY identical (the `g`-fold IS the branch Hastings,
+ *     distributed into the weights instead of reattachMTM's separate `logAttach`) and
+ *     matches to float SUMMATION ORDER (~1e-13, not bit-exact — the same terms, a
+ *     different grouping).  Pinned by `batch-reattach-reduction.test.ts`.
+ *   - `external:'uniform', exhaustive` ⇒ a pure product-space MTM (no surrogate).
+ *
+ *  DB: Liu–Liang–Wong MTM with the trial set = product-space configurations and the
+ *  \pgamtm augmented-target marginal weight (flux-DB validated at `maxDev 0.079`);
+ *  the external `g` enters only through the symmetric selection normaliser
+ *  Z_g(H)/Z_g(H'), so \targetdistribution is invariant for any strictly-positive `g`
+ *  (the arbitrary-weights firewall, \secref{pluggableattach}). */
+export async function batchReattachMTM(
+    rng: ForkedRng,
+    history: History,
+    params: TKF92Params,
+    bandWidth: Integer,
+    priorLogProb: (h: History) => Real,
+    maxProposalSeqLen: number,
+    opts: BmtrOpts,
+    currentExtra: Map<string, StateSlot> = emptyExtraState(),
+    terms: LogTargetTerm[] = [],
+): Promise<MoveOutcome> {
+    const N = Math.max(1, Math.floor(opts.N));
+    const pend = opts.pendant;
+    const beta = opts.beta ?? 0.1;
+    const reach = opts.reach ?? Infinity;
+    const reject = (proposed?: History): MoveOutcome =>
+        proposed ? { h_prime: history, accepted: false, proposed } : { h_prime: history, accepted: false };
+
+    // Multiple-try (N>1 / exhaustive) + onHistoryProposed hook is not DB-validated
+    // (as in reattachMTM's K>1 guard); allow only the single-try N=1 corner + hook.
+    const hasHook = terms.some(t => t.onHistoryProposed);
+    // realignDecoupledFactors (cap-2 TKF-DP column-changing repair) is not DB-validated
+    // for the MTM prior path — mirror reattachMTM's guard.
+    if (terms.some(t => t.realignDecoupledFactors && t.realignDecoupledFactors.length > 0)) {
+        throw new Error(
+            'batchReattachMTM: a column-changing repair term (realignDecoupledFactors set) is not ' +
+            'DB-validated — zero the reattachment moves under --sample-tkfdp (DP-6b).');
+    }
+
+    const drawMx = (): number => pend === 'inherited' ? NaN : expProposalSample(rng, pend.rate);
+    const logQpend = (ell: number): number => pend === 'inherited' ? 0 : expProposalLogDensity(ell, pend.rate);
+
+    // Term-supplied additive residuals f_θ (Extension I); empty on every production
+    // term ⇒ g is exactly exp(β·s_sub) ⇒ the carried policy is bit-identical.
+    const candidateScorers: ((ctx: AttachScorerCtx) => Real)[] =
+        (terms ?? []).flatMap(t => t.attachmentPolicy?.candidateScorer ? [t.attachmentPolicy.candidateScorer] : []);
+
+    const reattachTargetConfig = bindExtra(targetConfigFromTerms(terms), currentExtra);
+
+    // Pick the prune (j,x) uniformly — IDENTICAL to the likelihood-weighted policy's
+    // sample() (two rng draws, same node/neighbour order) so N=1 matches reattachMTM.
+    const internalNodes: Node[] = [];
+    for (const v of GetTreeNodes(history.tree)) if (degree(v, history.tree) >= 3) internalNodes.push(v);
+    if (internalNodes.length < 1) return reject();
+    const j = internalNodes[Math.floor(rng() * internalNodes.length)];
+    const neighbours = neighboursOf(j, history.tree);
+    if (neighbours.length < 3) return reject();
+    const x = neighbours[Math.floor(rng() * neighbours.length)];
+
+    // Candidate branch set for this prune (the same set forward and reverse — the
+    // contracted tree is identical on both sides).  Reach-d filter is symmetric.
+    const enumerate = (base: History): OrientedCandidate[] => {
+        const nbrs = neighboursOf(j, base.tree);
+        const all = enumerateAttachmentCandidates(base.tree, j, x, nbrs, false);
+        if (!Number.isFinite(reach)) return all;
+        const depths = bfsNodeDepths(base.tree, j);
+        return all.filter(c => (depths.get(c.l) ?? Infinity) <= reach);
+    };
+    const fwdCands = enumerate(history);
+    if (fwdCands.length === 0) return reject();
+
+    // Carried-homology surrogate g (β·s_sub + Σ f_θ), mirroring the likelihood policy's
+    // scoreAll VERBATIM so the g-logits — and hence the N=1 reduction — are bit-identical.
+    const withResidual = (s: Real, base: History, c: OrientedCandidate): Real => {
+        const bs = Number.isFinite(s) ? beta * s : -Infinity;
+        if (candidateScorers.length === 0 || !Number.isFinite(bs)) return bs;
+        const ctx: AttachScorerCtx = {
+            contracted: base.tree, root: rootOfHistory(base), j, x,
+            edge: { l: c.l, n: c.n }, sSubst: s, history: base,
+        };
+        let acc = bs;
+        for (const f of candidateScorers) acc += f(ctx);
+        return Number.isFinite(acc) ? acc : -Infinity;
+    };
+    const scoreG = async (base: History, cands: OrientedCandidate[]): Promise<Real[]> => {
+        if (opts.external === 'uniform') return cands.map(() => 0);
+        try {
+            const scorer = makeCarriedCLVScorer(base, j, x, params);
+            return cands.map(c => withResidual(scorer.scoreEdge(c.l, c.n), base, c));
+        } catch {
+            return Promise.all(cands.map(async c =>
+                withResidual(await scoreCarriedEdgeSub(params, base, j, x, c.i, c.l, c.n, c.targetBranch), base, c)));
+        }
+    };
+
+    const gFwd = await scoreG(history, fwdCands);
+    const logZgFwd = logSumExp(gFwd);
+    const exhaustive = N >= fwdCands.length;
+    if (hasHook && (exhaustive || N > 1)) {
+        throw new Error(
+            `batchReattachMTM: onHistoryProposed hook + multiple-try (N=${N}, exhaustive=${exhaustive}) ` +
+            `is not DB-validated (cf. reattachMTM K>1 guard).  Use N=1 subsampled, or route the term elsewhere.`);
+    }
+
+    // \undated timing wrapper (Mode 1): offset u → ℓ_lm=u·ℓ_ln (ℓ_mn via the engine),
+    // pendant inherited/resampled, merged ℓ_ik summed.  Scalars fold the Jacobian.
+    const undatedWrapper = (base: History, ii: Node, kk: Node, ll: Node, nn: Node):
+        { l_lm: Real; l_mx: Real; logQ: Real; logQTilde: Real } => {
+        const lTarget = base.branchLength.get(makeBranchKey(ll, nn))!;
+        const lPend = base.branchLength.get(makeBranchKey(j, x))!;
+        const lMerge = base.branchLength.get(makeBranchKey(ii, j))! + base.branchLength.get(makeBranchKey(j, kk))!;
+        const l_lm = rng() * lTarget;
+        const l_mx = pend === 'inherited' ? lPend : drawMx();
+        return { l_lm, l_mx, logQ: logQpend(l_mx) - Util.log(lTarget), logQTilde: logQpend(lPend) - Util.log(lMerge) };
+    };
+
+    const forward = (h: History, ii: Node, ll: Node, nn: Node, llm: Real, lmx: Real): Promise<PGAForwardBreakdown> =>
+        opts.realign
+            ? pruneGraftAlignForward(rng, ii, j, x, ll, nn, h, llm, lmx, bandWidth, params, maxProposalSeqLen, undefined, reattachTargetConfig)
+            : pruneGraftForward(rng, ii, j, x, ll, nn, h, llm, lmx, params, maxProposalSeqLen, reattachTargetConfig);
+
+    // \reattachweight: the coordinate-blind per-candidate weight (the g-selection
+    // density is folded in explicitly by the caller, NOT here — kept separate so the
+    // exhaustive/subsampled split is a single visible term).
+    const reattachWeight = async (base: History, ii: Node, ll: Node, nn: Node,
+        cand: { l_lm: Real; l_mx: Real; logQ: Real; logQTilde: Real }):
+        Promise<{ logW: Real; logWHome: Real; bd: PGAForwardBreakdown | null }> => {
+        let bd: PGAForwardBreakdown;
+        try {
+            bd = await forward(base, ii, ll, nn, cand.l_lm, cand.l_mx);
+        } catch (e) {
+            if (e instanceof NoTracebackPathError) return { logW: -Infinity, logWHome: -Infinity, bd: null };
+            throw e;
+        }
+        if (!bd.valid || !isValidHistory(bd.h_prime)) return { logW: -Infinity, logWHome: -Infinity, bd };
+        const w = (bd.logLHPrime - bd.logProbAlignFwd) + priorLogProb(bd.h_prime)
+            + bd.destLiftSum - bd.logProbMidFwd - cand.logQ;
+        const wHome = (bd.logLHistory - bd.logProbAlignRev) + priorLogProb(base)
+            + bd.srcLiftSum - bd.logProbMidRev - cand.logQTilde;
+        return { logW: Number.isFinite(w) ? w : -Infinity, logWHome: Number.isFinite(wHome) ? wHome : -Infinity, bd };
+    };
+
+    // Forward trial set: EXHAUSTIVE (all candidate branch indices) or SUBSAMPLED
+    // (N branch draws ∝ g — one rng each; N=1 carried == the policy's single pick).
+    let trialIdx: number[];
+    if (exhaustive) {
+        trialIdx = fwdCands.map((_c, idx) => idx);
+    } else {
+        trialIdx = [];
+        for (let t = 0; t < N; t++) {
+            const bi = pickProportionalLog(rng, gFwd);
+            if (bi < 0) return reject();   // no scorable candidate
+            trialIdx.push(bi);
+        }
+    }
+
+    const fwd: { logW: Real; logWHome: Real; bd: PGAForwardBreakdown | null; bi: number }[] = [];
+    for (const bi of trialIdx) {
+        const c = fwdCands[bi];
+        const cand = undatedWrapper(history, c.i, c.k, c.l, c.n);
+        const res = await reattachWeight(history, c.i, c.l, c.n, cand);
+        const gFold = exhaustive ? 0 : (gFwd[bi] - logZgFwd);   // −log[g(b)/Z_g(H)] folded into W
+        fwd.push({ logW: res.logW - gFold, logWHome: res.logWHome, bd: res.bd, bi });
+    }
+    const logWs = fwd.map(f => f.logW);
+    const logZF = logSumExp(logWs);
+    if (!Number.isFinite(logZF)) return reject();
+
+    // Select k* ∝ W.
+    const targetSel = Util.log(rng()) + logZF;
+    let accS = -Infinity, starIdx = -1;
+    for (let t = 0; t < fwd.length; t++) { accS = logSumExp([accS, logWs[t]]); if (accS >= targetSel) { starIdx = t; break; } }
+    if (starIdx < 0) starIdx = fwd.length - 1;
+    const star = fwd[starIdx];
+    if (star.bd === null || !star.bd.valid) return reject();
+    const hPrime = star.bd.h_prime;
+    if (!isValidHistory(hPrime)) return reject();
+    const sc = fwdCands[star.bi];
+    const { i, k } = sc;
+
+    // Reference set at H': home stratum (the reverse trial regenerating H, via the
+    // selected candidate's logWHome) + the reverse trials on H''s candidate set.
+    const revCands = enumerate(hPrime);
+    const ikKey = makeBranchKey(i, k);
+    const homeIdx = revCands.findIndex(c => c.targetBranch === ikKey);
+    if (homeIdx < 0) return reject(hPrime);   // reach-d excluded the return branch ⇒ reverse can't reach H
+    const gRev = await scoreG(hPrime, revCands);
+    const logZgRev = logSumExp(gRev);
+    const homeGFold = exhaustive ? 0 : (gRev[homeIdx] - logZgRev);
+    const refWs: Real[] = [star.logWHome - homeGFold];
+
+    if (exhaustive) {
+        for (let ci = 0; ci < revCands.length; ci++) {
+            if (ci === homeIdx) continue;
+            const c = revCands[ci];
+            const candR = undatedWrapper(hPrime, c.i, c.k, c.l, c.n);
+            refWs.push((await reattachWeight(hPrime, c.i, c.l, c.n, candR)).logW);
+        }
+    } else {
+        for (let t = 0; t < N - 1; t++) {
+            const bi = pickProportionalLog(rng, gRev);
+            if (bi < 0) { refWs.push(-Infinity); continue; }
+            const c = revCands[bi];
+            const candR = undatedWrapper(hPrime, c.i, c.k, c.l, c.n);
+            const resR = await reattachWeight(hPrime, c.i, c.l, c.n, candR);
+            refWs.push(resR.logW - (gRev[bi] - logZgRev));
+        }
+    }
+    const logZR = logSumExp(refWs);
+    if (!Number.isFinite(logZR)) return reject(hPrime);
+
+    // The branch-selection Hastings lives INSIDE the weights (the g-fold), so there is
+    // no separate logAttach term (contrast reattachMTM, whose single-branch selection
+    // Hastings is an additive `logAttach`).  A=min(1, ΣW/ΣW̃) ⇒ logA = logZF − logZR.
+    const hook = applyHistoryProposedHooks(terms, { history, extra: currentExtra }, hPrime, rng);
+    const logA = logZF - logZR + hook.logHR;
+    if (Number.isNaN(logA)) throw new Error('batchReattachMTM produced NaN acceptance ratio.');
+
+    const reattachTrace: ReattachTrace | undefined =
+        (opts.logTrajectory && opts.external === 'carried')
+            ? { j, x, candBranches: fwdCands.map(c => c.targetBranch), logWs: gFwd, chosenIdx: star.bi }
+            : undefined;
+
+    if (Util.log(rng()) < logA) {
+        return {
+            h_prime: hPrime, accepted: true, proposed: hPrime, logHR: logA,
+            proposedExtra: withBranchLengthSlot(hook.extra, currentExtra, hPrime),
+            reattachTrace,
+        };
+    }
+    return { h_prime: history, accepted: false, proposed: hPrime, logHR: logA, reattachTrace };
+}
+
+
 /** Async MCMC main loop.  Awaits the per-iteration kernel calls so
  *  WGSL dispatches can land. */
 export async function runMCMC(
