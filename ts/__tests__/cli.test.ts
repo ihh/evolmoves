@@ -123,6 +123,51 @@ describe('evolmoves CLI', () => {
         expect(stdout).toContain('//');
     });
 
+    it('accepts tree-less aligned FASTA — warm-initialises a BioNJ starting tree and runs', async () => {
+        // No tree in the input (aligned FASTA, one gap column): the CLI must build a BioNJ start tree
+        // via the shared warm-init (same as the web app / `evolmoves init`), not throw "No #=GF NH line".
+        const faFile = tmpFile('.fa');
+        fs.writeFileSync(faFile,
+            '>A\nMKWVTAA-LLL\n>B\nMKWVTAA-LLV\n>C\nMKWVSAAGLLL\n>D\nMKWVSAAGLLV\n');
+        try {
+            const { stdout, stderr, status } = runCLI(['-i', faFile, '-m', MODEL_FILE, '-n', '10', '-s', '1']);
+            expect(status).toBe(0);
+            expect(stderr).toContain('No tree in input');
+            expect(stderr).toContain('Initial log-likelihood');
+            // Output is a valid Stockholm history (with the warm-init tree written back as #=GF NH).
+            expect(stdout).toContain('# STOCKHOLM 1.0');
+            expect(stdout).toContain('#=GF NH');
+        } finally {
+            try { fs.unlinkSync(faFile); } catch { /* best-effort */ }
+        }
+    });
+
+    it('accepts a tree-less Stockholm (no #=GF NH) — warm-initialises a BioNJ starting tree', async () => {
+        const stkFile = tmpFile('.stk');
+        fs.writeFileSync(stkFile,
+            '# STOCKHOLM 1.0\nA MKWVTAA-LLL\nB MKWVTAA-LLV\nC MKWVSAAGLLL\nD MKWVSAAGLLV\n//\n');
+        try {
+            const { stderr, status } = runCLI(['-i', stkFile, '-m', MODEL_FILE, '-n', '10', '-s', '1']);
+            expect(status).toBe(0);
+            expect(stderr).toContain('No tree in input');
+        } finally {
+            try { fs.unlinkSync(stkFile); } catch { /* best-effort */ }
+        }
+    });
+
+    it('rejects UNALIGNED FASTA with an actionable error pointing at `evolmoves init`', async () => {
+        const faFile = tmpFile('.fa');
+        fs.writeFileSync(faFile, '>A\nMKWVIL\n>B\nMKWV\n>C\nMKWVILAA\n');   // unequal lengths
+        try {
+            const { stderr, status } = runCLI(['-i', faFile, '-m', MODEL_FILE, '-n', '5', '-s', '1']);
+            expect(status).toBe(1);
+            expect(stderr).toContain('not aligned');
+            expect(stderr).toContain('evolmoves init');
+        } finally {
+            try { fs.unlinkSync(faFile); } catch { /* best-effort */ }
+        }
+    });
+
     it('writes output to file with -o', async () => {
         const outFile = tmpFile('.stk');
         try {
