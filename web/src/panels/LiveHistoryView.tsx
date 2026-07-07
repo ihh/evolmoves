@@ -153,7 +153,9 @@ export function LiveHistoryView({ snapshot, running }: { snapshot: LiveSnapshot;
                 // Δt=1/R (value WARP/(R·e)), then fades — so a changed row/col swells UP smoothly out of the
                 // uniform baseline (floored at 1) and settles back down, rather than jumping to max.
                 const pulse = (t: number) => { const dt = (now - (t ?? OLD)) / 1000; return Math.max(1, WARP * dt * Math.exp(-R * dt)); };
-                for (let r = 0; r < nRows; r++) wrow[r] = pulse(lr[r]);
+                // Internal (ancestral) rows are frozen at the 1px floor — only LEAF rows get the recency pulse,
+                // so the leaves (the data) own the vertical space and the tree's internals are thin connectors.
+                for (let r = 0; r < nRows; r++) wrow[r] = snap.isLeaf[r] ? pulse(lr[r]) : 0;
                 for (let c = 0; c < nCols; c++) wcol[c] = pulse(lc[c]);
                 const fixedH = Math.max(nRows, FIXED_H);
                 const fixedW = Math.max(nCols, slotWRef.current);
