@@ -25,14 +25,14 @@
 import { Tree, Node, degree, GetTreeNodes, parseBranch } from '../tree';
 import { ChainState, StateSlot, LogTargetTerm, Operator } from '../priors';
 import { nodeTimesFromState } from '../tree-state';
-import { Real, RandomNumberGenerator } from '../mathutil';
+import { Real, RandomNumberGenerator, Util } from '../mathutil';
 
 /** The Yule log-density (data part of `\eqref{eq:yuledensity}`, WITHOUT the λ / root
  *  hyperpriors): `(N-2) log λ − λ L`. */
 export function yuleLogDensity(N: number, treeLen: Real, lambda: Real): Real {
     if (!(lambda > 0) || !Number.isFinite(lambda)) return -Infinity;
     if (!(treeLen >= 0) || !Number.isFinite(treeLen)) return -Infinity;
-    return (N - 2) * Math.log(lambda) - lambda * treeLen;
+    return (N - 2) * Util.log(lambda) - lambda * treeLen;
 }
 
 /** Total time-length of the tree `L = Σ_branches |t_anc − t_desc| = Σ_{n≠root} dur_n`,
@@ -58,13 +58,13 @@ export function yuleTreeStats(tree: Tree, nodeTimes: Map<Node, Real>): { N: numb
 /** log density of the default root-age hyperprior `t_root ~ Exp(rate)`. */
 export function rootAgeLogPrior(rootAge: Real, rate: Real): Real {
     if (!(rootAge >= 0) || !Number.isFinite(rootAge)) return -Infinity;
-    return Math.log(rate) - rate * rootAge;
+    return Util.log(rate) - rate * rootAge;
 }
 
 /** log density of the birth-rate hyperprior `λ ~ Exp(rate)`. */
 function lambdaLogPrior(lambda: Real, rate: Real): Real {
     if (!(lambda > 0) || !Number.isFinite(lambda)) return -Infinity;
-    return Math.log(rate) - rate * lambda;
+    return Util.log(rate) - rate * lambda;
 }
 
 /** Draw `Gamma(shape=k, rate=b)` for INTEGER k ≥ 1 as an Erlang (sum of k Exp(b)).
@@ -72,7 +72,7 @@ function lambdaLogPrior(lambda: Real, rate: Real): Real {
  *  reuse the SAME draw stream rather than copy it (avoids RNG-stream drift). */
 export function drawErlang(k: number, b: Real, rng: RandomNumberGenerator): Real {
     let logprod = 0;
-    for (let i = 0; i < k; i++) { let u = rng(); while (u <= 0) u = rng(); logprod += Math.log(u); }
+    for (let i = 0; i < k; i++) { let u = rng(); while (u <= 0) u = rng(); logprod += Util.log(u); }
     return -logprod / b;
 }
 
@@ -147,7 +147,7 @@ export function yuleTerm(opts: { lambdaPriorRate?: Real; rootAgePriorRate?: Real
         operators: [{ ...lambdaGibbsOperator(lambdaRate), weight: opts.lambdaWeight ?? 1 } as Operator],
         sampleInitial: (rng: RandomNumberGenerator): Map<string, StateSlot> => {
             let u = rng(); while (u <= 0) u = rng();
-            const lambda = -Math.log(u) / lambdaRate;   // λ ~ Exp(lambdaRate)
+            const lambda = -Util.log(u) / lambdaRate;   // λ ~ Exp(lambdaRate)
             return new Map<string, StateSlot>([['yule.lambda', { kind: 'RealArray', value: [lambda] }]]);
         },
     };
