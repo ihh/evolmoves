@@ -26,7 +26,7 @@ import { History, BuildMSA } from '../history';
 import { ColumnNodes, ColumnResidues, MSAColumn } from '../msa';
 import { Node, Children, parseBranch, makeBranchKey, GetTreeNodes } from '../tree';
 import { DenseRateMatrix, BlockyRateMatrix } from '../submat';
-import { Real, logSumExp } from '../mathutil';
+import { Real, logSumExp , Util } from '../mathutil';
 
 export interface HolmesRubinStats {
   /** substitution log-likelihood Σ_cols log Z_col */
@@ -87,8 +87,8 @@ export function holmesRubinEStep(history: History, sub: DenseRateMatrix): Holmes
   const branchLen = (c: Node): number => history.branchLength.get(makeBranchKey(parentOf.get(c)!, c))!;
   for (const c of parentOf.keys()) {
     const t = branchLen(c);
-    Pb.set(c, Array.from({ length: A }, (_, a) => Array.from({ length: A }, (_, b) => { let s = 0; for (let k = 0; k < A; k++) s += U[a][k] * U[b][k] * Math.exp(lam[k] * t); return Math.sqrt(pi[b] / pi[a]) * s; })));
-    Jb.set(c, Array.from({ length: A }, (_, k) => Array.from({ length: A }, (_, l) => Math.abs(lam[k] - lam[l]) < 1e-9 ? t * Math.exp(lam[k] * t) : (Math.exp(lam[k] * t) - Math.exp(lam[l] * t)) / (lam[k] - lam[l]))));
+    Pb.set(c, Array.from({ length: A }, (_, a) => Array.from({ length: A }, (_, b) => { let s = 0; for (let k = 0; k < A; k++) s += U[a][k] * U[b][k] * Util.exp(lam[k] * t); return Math.sqrt(pi[b] / pi[a]) * s; })));
+    Jb.set(c, Array.from({ length: A }, (_, k) => Array.from({ length: A }, (_, l) => Math.abs(lam[k] - lam[l]) < 1e-9 ? t * Util.exp(lam[k] * t) : (Util.exp(lam[k] * t) - Util.exp(lam[l] * t)) / (lam[k] - lam[l]))));
   }
 
   const Gtot: number[][] = Array.from({ length: A }, () => new Array(A).fill(0));
@@ -126,12 +126,12 @@ export function holmesRubinEStep(history: History, sub: DenseRateMatrix): Holmes
         for (const c of indChildren.get(n)!) { const P = Pb.get(c)!, ic = inV.get(c)!; for (let a = 0; a < A; a++) { let s = 0; for (let b = 0; b < A; b++) s += P[a][b] * ic[b]; v[a] *= s; } }
       }
       let sum = 0; for (let a = 0; a < A; a++) sum += v[a];
-      let ls = 0; if (sum > 0) { for (let a = 0; a < A; a++) v[a] /= sum; ls = Math.log(sum); }
+      let ls = 0; if (sum > 0) { for (let a = 0; a < A; a++) v[a] /= sum; ls = Util.log(sum); }
       let childScale = 0; for (const c of (indChildren.get(n) ?? [])) childScale += logScaleIn.get(c)!;
       inV.set(n, v); logScaleIn.set(n, ls + childScale);
     }
     let zRoot = 0; for (let a = 0; a < A; a++) zRoot += pi[a] * inV.get(indRoot)![a];
-    const logZ = Math.log(zRoot) + logScaleIn.get(indRoot)!;
+    const logZ = Util.log(zRoot) + logScaleIn.get(indRoot)!;
     logL += logZ;
     // A column with zero root likelihood (zRoot=0, e.g. all root-profile mass on a
     // residue whose frequency drifted to ~0 on a hot rung) contributes −∞ to logL and
@@ -154,11 +154,11 @@ export function holmesRubinEStep(history: History, sub: DenseRateMatrix): Holmes
         const ov = outV.get(n)!; let oi = ov.map((x, a) => x * kids.filter(s => s !== c).reduce((p, s) => p * msg.get(s)![a], 1));
         let sib = 0; for (const s of kids) if (s !== c) sib += logScaleIn.get(s)!;
         // rescale outInto
-        let sum = 0; for (let a = 0; a < A; a++) sum += oi[a]; let ls = 0; if (sum > 0) { oi = oi.map(x => x / sum); ls = Math.log(sum); }
+        let sum = 0; for (let a = 0; a < A; a++) sum += oi[a]; let ls = 0; if (sum > 0) { oi = oi.map(x => x / sum); ls = Util.log(sum); }
         outInto.set(c, oi); logScaleInto.set(c, logScaleOut.get(n)! + sib + ls);
         // outV[c](b) = Σ_a outInto_c(a) P_c(a,b)
         const P = Pb.get(c)!; let ovc = Array.from({ length: A }, (_, b) => { let s = 0; for (let a = 0; a < A; a++) s += oi[a] * P[a][b]; return s; });
-        let sum2 = 0; for (let b = 0; b < A; b++) sum2 += ovc[b]; let ls2 = 0; if (sum2 > 0) { ovc = ovc.map(x => x / sum2); ls2 = Math.log(sum2); }
+        let sum2 = 0; for (let b = 0; b < A; b++) sum2 += ovc[b]; let ls2 = 0; if (sum2 > 0) { ovc = ovc.map(x => x / sum2); ls2 = Util.log(sum2); }
         outV.set(c, ovc); logScaleOut.set(c, logScaleInto.get(c)! + ls2);
       }
     }
@@ -166,7 +166,7 @@ export function holmesRubinEStep(history: History, sub: DenseRateMatrix): Holmes
     // eigenbasis accumulation over induced branches (all child nodes with an outside message)
     for (const c of outInto.keys()) {
       const o = outInto.get(c)!, inn = inV.get(c)!;
-      const w = Math.exp(logScaleInto.get(c)! + logScaleIn.get(c)! - logZ);   // (outInto·inV/Z) scale factor
+      const w = Util.exp(logScaleInto.get(c)! + logScaleIn.get(c)! - logZ);   // (outInto·inV/Z) scale factor
       const Ot = new Array(A).fill(0), It = new Array(A).fill(0);
       for (let k = 0; k < A; k++) { let so = 0, si = 0; for (let a = 0; a < A; a++) { so += o[a] * U[a][k] / Math.max(sq[a], 1e-150); si += inn[a] * U[a][k] * sq[a]; } Ot[k] = so; It[k] = si; }
       const J = Jb.get(c)!;
@@ -211,10 +211,10 @@ function prepClass(history: History, dense: DenseRateMatrix, weight: number, par
   const branchLen = (c: Node): number => history.branchLength.get(makeBranchKey(parentOf.get(c)!, c))!;
   for (const c of parentOf.keys()) {
     const t = branchLen(c);
-    Pb.set(c, Array.from({ length: A }, (_, a) => Array.from({ length: A }, (_, b) => { let s = 0; for (let k = 0; k < A; k++) s += U[a][k] * U[b][k] * Math.exp(lam[k] * t); return Math.sqrt(pi[b] / pi[a]) * s; })));
-    Jb.set(c, Array.from({ length: A }, (_, k) => Array.from({ length: A }, (_, l) => Math.abs(lam[k] - lam[l]) < 1e-9 ? t * Math.exp(lam[k] * t) : (Math.exp(lam[k] * t) - Math.exp(lam[l] * t)) / (lam[k] - lam[l]))));
+    Pb.set(c, Array.from({ length: A }, (_, a) => Array.from({ length: A }, (_, b) => { let s = 0; for (let k = 0; k < A; k++) s += U[a][k] * U[b][k] * Util.exp(lam[k] * t); return Math.sqrt(pi[b] / pi[a]) * s; })));
+    Jb.set(c, Array.from({ length: A }, (_, k) => Array.from({ length: A }, (_, l) => Math.abs(lam[k] - lam[l]) < 1e-9 ? t * Util.exp(lam[k] * t) : (Util.exp(lam[k] * t) - Util.exp(lam[l] * t)) / (lam[k] - lam[l]))));
   }
-  return { A, pi, lam, U, sq, Q, Pb, Jb, logW: Math.log(weight) };
+  return { A, pi, lam, U, sq, Q, Pb, Jb, logW: Util.log(weight) };
 }
 
 /** One class's contribution for one column: the column log-likelihood `logZ`, the
@@ -239,12 +239,12 @@ function columnEigContribs(prep: ClassPrep, indChildren: Map<Node, Node[]>, indR
       for (const c of indChildren.get(n)!) { const P = Pb.get(c)!, ic = inV.get(c)!; for (let a = 0; a < A; a++) { let s = 0; for (let b = 0; b < A; b++) s += P[a][b] * ic[b]; v[a] *= s; } }
     }
     let sum = 0; for (let a = 0; a < A; a++) sum += v[a];
-    let ls = 0; if (sum > 0) { for (let a = 0; a < A; a++) v[a] /= sum; ls = Math.log(sum); }
+    let ls = 0; if (sum > 0) { for (let a = 0; a < A; a++) v[a] /= sum; ls = Util.log(sum); }
     let childScale = 0; for (const c of (indChildren.get(n) ?? [])) childScale += logScaleIn.get(c)!;
     inV.set(n, v); logScaleIn.set(n, ls + childScale);
   }
   let zRoot = 0; for (let a = 0; a < A; a++) zRoot += pi[a] * inV.get(indRoot)![a];
-  const logZ = Math.log(zRoot) + logScaleIn.get(indRoot)!;
+  const logZ = Util.log(zRoot) + logScaleIn.get(indRoot)!;
   if (!Number.isFinite(logZ)) return { logZ, normRoot: new Array(A).fill(0), branches: [] };
   const normRoot = Array.from({ length: A }, (_, a) => pi[a] * inV.get(indRoot)![a] / zRoot);
 
@@ -259,10 +259,10 @@ function columnEigContribs(prep: ClassPrep, indChildren: Map<Node, Node[]>, indR
     for (const c of kids) {
       const ov = outV.get(n)!; let oi = ov.map((x, a) => x * kids.filter(s => s !== c).reduce((p, s) => p * msg.get(s)![a], 1));
       let sib = 0; for (const s of kids) if (s !== c) sib += logScaleIn.get(s)!;
-      let sum = 0; for (let a = 0; a < A; a++) sum += oi[a]; let ls = 0; if (sum > 0) { oi = oi.map(x => x / sum); ls = Math.log(sum); }
+      let sum = 0; for (let a = 0; a < A; a++) sum += oi[a]; let ls = 0; if (sum > 0) { oi = oi.map(x => x / sum); ls = Util.log(sum); }
       outInto.set(c, oi); logScaleInto.set(c, logScaleOut.get(n)! + sib + ls);
       const P = Pb.get(c)!; let ovc = Array.from({ length: A }, (_, b) => { let s = 0; for (let a = 0; a < A; a++) s += oi[a] * P[a][b]; return s; });
-      let sum2 = 0; for (let b = 0; b < A; b++) sum2 += ovc[b]; let ls2 = 0; if (sum2 > 0) { ovc = ovc.map(x => x / sum2); ls2 = Math.log(sum2); }
+      let sum2 = 0; for (let b = 0; b < A; b++) sum2 += ovc[b]; let ls2 = 0; if (sum2 > 0) { ovc = ovc.map(x => x / sum2); ls2 = Util.log(sum2); }
       outV.set(c, ovc); logScaleOut.set(c, logScaleInto.get(c)! + ls2);
     }
   }
@@ -326,12 +326,12 @@ export function holmesRubinMixtureEStep(history: History, blocky: BlockyRateMatr
     logL += logZmix;
     for (let c = 0; c < C; c++) {
       if (!Number.isFinite(terms[c])) continue;
-      const gamma = Math.exp(terms[c] - logZmix);
+      const gamma = Util.exp(terms[c] - logZmix);
       classMass[c] += gamma;
       for (let a = 0; a < A; a++) rootOcc[c][a] += gamma * cc[c].normRoot[a];
       const Gc = G[c];
       for (const br of cc[c].branches) {
-        const wB = Math.exp(br.scale + preps[c].logW - logZmix);   // = γ_c · exp(scale − logZ_c)
+        const wB = Util.exp(br.scale + preps[c].logW - logZmix);   // = γ_c · exp(scale − logZ_c)
         const J = br.J, Ot = br.Ot, It = br.It;
         for (let k = 0; k < A; k++) for (let l = 0; l < A; l++) Gc[k][l] += J[k][l] * Ot[k] * It[l] * wB;
       }
@@ -400,7 +400,7 @@ export function holmesRubinMixDomEStep(
       for (let a = 0; a < A; a++) rootOcc[d][a] += g * cc.normRoot[a];
       const Gd = G[d];
       for (const br of cc.branches) {
-        const wB = g * Math.exp(br.scale - cc.logZ);   // = γ_d(j)/U(j,d) × exp(scale)
+        const wB = g * Util.exp(br.scale - cc.logZ);   // = γ_d(j)/U(j,d) × exp(scale)
         const { J, Ot, It } = br;
         for (let k = 0; k < A; k++) for (let l = 0; l < A; l++) Gd[k][l] += J[k][l] * Ot[k] * It[l] * wB;
       }

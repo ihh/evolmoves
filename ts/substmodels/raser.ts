@@ -36,7 +36,7 @@ import { DenseRateMatrix } from '../submat';
 import { AlphabetMapping, Alphabet, SymIndex } from '../sequence';
 import { yangGammaRates } from './gamma';
 import { GammaPrior, logGammaDensity } from './goldman-yang';
-import { Real, RandomNumberGenerator } from '../mathutil';
+import { Real, RandomNumberGenerator , Util } from '../mathutil';
 
 const NU_SLOT = 'raser.nu';           // global switching rate ν (>0)
 const GAMMA_ALPHA_SLOT = 'raser.gammaAlpha';   // Γ shape α (>0), only when sampled
@@ -109,7 +109,7 @@ function readScalar(extra: Map<string, StateSlot>, slot: string, fallback: Real)
 }
 function stdNormal(rng: RandomNumberGenerator): Real {
     const u1 = Math.max(rng(), 1e-300), u2 = rng();
-    return Math.sqrt(-2 * Math.log(u1)) * Math.cos(2 * Math.PI * u2);
+    return Math.sqrt(-2 * Util.log(u1)) * Util.cos(2 * Math.PI * u2);
 }
 
 /** Multiplicative log-space RW MH on a positive scalar slot (ν or α). */
@@ -121,14 +121,14 @@ class LogSlideOperator implements Operator {
     private logSigma: Real;
     private readonly targetRate = 0.44;
     constructor(readonly name: string, private readonly slot: string, private readonly fallback: Real, weight: Real, initialSigma: Real) {
-        this.weight = weight; this.logSigma = Math.log(initialSigma);
+        this.weight = weight; this.logSigma = Util.log(initialSigma);
     }
     propose(state: ChainState, rng: RandomNumberGenerator): { proposed: ChainState; logHR: Real } {
         const x = readScalar(state.extra, this.slot, this.fallback);
-        const xNew = x * Math.exp(Math.exp(this.logSigma) * stdNormal(rng));
+        const xNew = x * Util.exp(Util.exp(this.logSigma) * stdNormal(rng));
         const patched = new Map(state.extra);
         patched.set(this.slot, { kind: 'RealArray', value: [xNew] });
-        return { proposed: { history: state.history, extra: patched }, logHR: Math.log(xNew) - Math.log(x) };
+        return { proposed: { history: state.history, extra: patched }, logHR: Util.log(xNew) - Util.log(x) };
     }
     adapt(args: OperatorAdaptArgs): void {
         if (!args.isBurnIn) return;

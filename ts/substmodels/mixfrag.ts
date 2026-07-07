@@ -24,7 +24,7 @@
  * reduce-check tests).
  */
 
-import { Real, Integer, logSumExp, logAddExp } from "../mathutil";
+import { Real, Integer, logSumExp, logAddExp, Util } from "../mathutil";
 import { TKFProbs, TKF92Params, ComputeTKFProbs, buildTKF91JointMatrixLog } from "../tkf";
 import { PairwiseAlignment } from "../pairalign";
 import { History } from "../history";
@@ -97,9 +97,9 @@ export function mixfragPairTransLog(probs: TKFProbs, mixture: MixFragMixture, te
   const logTKF91 = buildTKF91JointMatrixLog(probs);
   const sS = 0, sM = 1, sI = 2, sD = 3, sE = 4;
 
-  const log_w = weights.map((w) => (w > 0 ? Math.log(w) : NINF));
-  const log_1mr = exts.map((r) => Math.log1p(-r));
-  const log_r = exts.map((r) => (r === 0 ? NINF : Math.log(r)));
+  const log_w = weights.map((w) => (w > 0 ? Util.log(w) : NINF));
+  const log_1mr = exts.map((r) => Util.log1p(-r));
+  const log_r = exts.map((r) => (r === 0 ? NINF : Util.log(r)));
 
   // Emitting types: (block base index, SMIDE type index).
   const blocks: Array<[number, number]> = [[M0, sM], [I0, sI], [D0, sD]];
@@ -306,13 +306,13 @@ export function mixfragMarginalLengthLogProb(
 
   let logP: Real;
   if (L === 0) {
-    logP = Math.log1p(-kappa); // 1−κ
+    logP = Util.log1p(-kappa); // 1−κ
   } else {
-    const logKappa = Math.log(kappa);
-    const log1mKappa = Math.log1p(-kappa);
-    const log_w = weights.map((w) => (w > 0 ? Math.log(w) : NINF));
-    const log_1mr = exts.map((r) => Math.log1p(-r));
-    const log_r = exts.map((r) => (r === 0 ? NINF : Math.log(r)));
+    const logKappa = Util.log(kappa);
+    const log1mKappa = Util.log1p(-kappa);
+    const log_w = weights.map((w) => (w > 0 ? Util.log(w) : NINF));
+    const log_1mr = exts.map((r) => Util.log1p(-r));
+    const log_r = exts.map((r) => (r === 0 ? NINF : Util.log(r)));
     // logS[f][g] = log( (1−r_f) w_g κ + r_f[f=g] ).
     const logS: Real[][] = Array.from({ length: F }, (_unused, f) =>
       Array.from({ length: F }, (_u2, g) => {
@@ -320,7 +320,7 @@ export function mixfragMarginalLengthLogProb(
         return f === g ? logAddExp(log_r[f], off) : off;
       }),
     );
-    const logc = exts.map((r) => Math.log1p(-r) + log1mKappa); // (1−r_f)(1−κ)
+    const logc = exts.map((r) => Util.log1p(-r) + log1mKappa); // (1−r_f)(1−κ)
 
     // φ = w; apply S^{L−1}; then dot with c; ×κ out front (all in log space).
     let phi = log_w.slice();
@@ -553,13 +553,13 @@ const slotToMixture = (v: Real[]): MixFragMixture => {
 };
 const mixtureToSlot = (m: MixFragMixture): Real[] => [...m.exts, ...m.weights];
 
-const mfLogit = (x: Real): Real => Math.log(x / (1 - x));
-const mfExpit = (y: Real): Real => 1 / (1 + Math.exp(-y));
+const mfLogit = (x: Real): Real => Util.log(x / (1 - x));
+const mfExpit = (y: Real): Real => 1 / (1 + Util.exp(-y));
 const mfClampSigma = (s: Real): Real => Math.min(5, Math.max(1e-3, s));
 /** Standard-normal variate (Box-Muller), as in ts/substmodels/{gamma,indel-rates}.ts. */
 function mfNormal(rng: () => number): Real {
   const u1 = Math.max(1e-300, rng());
-  return Math.sqrt(-2 * Math.log(u1)) * Math.cos(2 * Math.PI * rng());
+  return Math.sqrt(-2 * Util.log(u1)) * Util.cos(2 * Math.PI * rng());
 }
 
 /** Extension move (\secref{mixfragsample}): pick a fragtype f, logit-slide r_f,
@@ -580,10 +580,10 @@ class MixfragExtSlideOperator implements Operator {
     v[f] = rN;
     const extra = new Map(state.extra);
     extra.set(MIXFRAG_SLOT, { kind: 'RealArray', value: v });
-    const logHR = Math.log((rN * (1 - rN)) / (r * (1 - r)));
+    const logHR = Util.log((rN * (1 - rN)) / (r * (1 - r)));
     return { proposed: { history: state.history, extra }, logHR: Number.isFinite(logHR) ? logHR : -Infinity };
   }
-  adapt(a: { acceptanceRate: number }): void { this.sigma = mfClampSigma(this.sigma * Math.exp(a.acceptanceRate - 0.44)); }
+  adapt(a: { acceptanceRate: number }): void { this.sigma = mfClampSigma(this.sigma * Util.exp(a.acceptanceRate - 0.44)); }
 }
 
 /** Weight move (\secref{mixfragsample}): pick i≠j, hold the total s=w_i+w_j and the
@@ -610,10 +610,10 @@ class MixfragWeightSlideOperator implements Operator {
     v[F + j] = s * (1 - pN);
     const extra = new Map(state.extra);
     extra.set(MIXFRAG_SLOT, { kind: 'RealArray', value: v });
-    const logHR = Math.log((pN * (1 - pN)) / (p * (1 - p)));
+    const logHR = Util.log((pN * (1 - pN)) / (p * (1 - p)));
     return { proposed: { history: state.history, extra }, logHR: Number.isFinite(logHR) ? logHR : -Infinity };
   }
-  adapt(a: { acceptanceRate: number }): void { this.sigma = mfClampSigma(this.sigma * Math.exp(a.acceptanceRate - 0.44)); }
+  adapt(a: { acceptanceRate: number }): void { this.sigma = mfClampSigma(this.sigma * Util.exp(a.acceptanceRate - 0.44)); }
 }
 
 /** Options for {@link mixfragSamplingTarget}.  Plain data (structured-clone-safe). */
