@@ -2,7 +2,11 @@
 
 **Status (2026-07-06):** M0 (determinism gate) ✓ · M1 (deterministic `exp(Qt)`) ✓ · **M2 (rest of the
 minimal critical path) ✓ — the cross-engine gate flipped 275 → ∞ (NONE) on the minimal config: the
-North-Star number moved for the first time.** Next: widen (M3+). **Decision (Ian):** make the whole accepted-state trajectory a deterministic
+North-Star number moved for the first time.** · **ForkedRng** ✓ (async-RNG-interleaving hazard eliminated as a
+compile-time class — every async RNG consumer requires a `ForkedRng`, gate stayed ∞) · **ExecMode\<T\>** ✓
+(prototype — compile-time bit-exactness tier; a `gpu-f32` chain can't reach `auditTierClaim`; NOT yet wired
+through runMCMC) · **native-transcendental linter** ✓ (`detmath-seam-guard.test.ts` — full 22-transcendental
+set, no-new-holes ratchet, 79-file widening backlog). Next: widen (M3+). **Decision (Ian):** make the whole accepted-state trajectory a deterministic
 function of the compiled kernel + the (already cross-engine-deterministic) MT19937 stream, so
 `hashChainState(state)` after N iterations is byte-identical across V8 / JSC / any wasm runtime. The
 ledger's `H(state)` becomes bit-provable (anyone re-runs the pinned engine and checks), not merely
@@ -149,11 +153,26 @@ yet — it gets one when those configs are widened into the gate (M3+).
 
 ## Then — widen (Milestones 3+)
 
-Each additional ported/det-math'd term *widens* the config for which the gate is green: fixed-tree →
-sampled branch lengths → +GTR → +Γ → time-tree priors → CAT/TKF-DP. The long tail is the ~40 prior/term
-`logProb` files (transcendental-LIGHT ⇒ det-math substrate, parallelizable — each just swaps its `Math.*`
-to `detmath.*` + gets a per-term cross-engine gate widening) plus the transcendental-HEAVY proposal
-densities still in TS (the triad Forward DP; the full-matrix `SmideForwardMatrix.traceback` — Rust ports).
+Each additional det-math'd term *widens* the config for which the gate is green: fixed-tree → sampled branch
+lengths → +GTR → +Γ → time-tree priors → CAT/TKF-DP. The long tail is the **79-file `WIDENING_BACKLOG`** (the
+model/prior/cluster/substmodels/timetree ecosystem — tracked by the transcendental linter, which fails on any
+NEW hole and shrinks as each file swaps `Math.*` → `Util.*` and is deleted from the backlog). Widening is now a
+lint-and-sweep, **not** 40 rewrites — the `Util.*` seam does the work; each migrated file just gets a per-config
+gate widening. Transcendental-HEAVY proposal densities still in TS (triad Forward DP; full-matrix
+`SmideForwardMatrix.traceback`) may want Rust ports.
+
+**Named M3 dependencies uncovered by this session:**
+- **det-cos / det-sin substrate** — Box-Muller `standardNormal` (mcmc-runner, UCLN-rho only) + `geometric-gap-target`
+  use `Math.cos`; no det-`cos` in the substrate yet. Needed before the gate reaches relaxed-clock configs.
+  (Currently a documented `GUARDED_EXCEPTIONS` entry in the linter — off the minimal accept path.)
+- **FastMode det-math toggle** — det-math has a real per-call WASM-boundary tax (it tipped heavy MCMC tests
+  over their timeouts under parallel load). Only the *signing* path needs it; add a mode that routes `Util.*`
+  back to native `Math.*` for `gpu-f32`/exploratory runs. Naturally unified with **ExecMode\<T\>**: `bitExactMode`
+  = det-math + WASM f64; `acceleratedMode` = native + GPU.
+- **Wire ExecMode `TaggedRun<E>` through `runMCMC`** — the prototype (`ts/ledger/exec-mode.ts`) is proven but
+  standalone; thread `<E>` through the runner's result type so `signBlock`/`auditTierClaim` gate on it end-to-end.
+- **`ts/experiments` fork gap** — those diagnostics call async moves un-forked (excluded from typecheck + Jest,
+  so off the guarantee surface, but they won't compile if typechecked).
 
 ## Interim ledger (Strategy B) — unblock crowdsourcing NOW
 
