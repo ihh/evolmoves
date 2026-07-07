@@ -39,6 +39,7 @@ import {
     WebGPUHost,
 } from '../host';
 import { Real, Integer, RandomNumberGenerator } from '../../mathutil';
+import { ForkedRng } from '../../rng';
 import { LogProfile } from '../../felsenstein';
 import { StatePath } from '../../hmm';
 import { AlignmentEnvelope } from '../../envelope';
@@ -215,7 +216,7 @@ export function makeGpuStripProvider(host: WebGPUHost): (c: SmideLinSpaceCtx) =>
  */
 export async function smideForwardTracebackLinearSpaceWebGPU(
     host: WebGPUHost, hmm: SmidePairHMM, x: LogProfile, y: LogProfile, envelope: AlignmentEnvelope,
-    rng: RandomNumberGenerator, memoryBudget: Real,
+    rng: ForkedRng, memoryBudget: Real,
 ): Promise<{ path: StatePath, logProb: Real }> {
     return smideForwardTracebackLinearSpaceWithProvider(hmm, x, y, envelope, rng, memoryBudget, makeGpuStripProvider(host));
 }

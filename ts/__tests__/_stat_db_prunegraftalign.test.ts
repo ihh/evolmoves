@@ -27,7 +27,7 @@ import { Alphabet, createDummyAlphabetMapping } from '../sequence';
 import { History, BuildMSA, parseTreeAndMSA, isValidHistory } from '../history';
 import { GetTreeNodes, parseBranch, degree, makeBranchKey, type BranchKey } from '../tree';
 import { PruneGraftAlign } from '../mcmc';
-import { mersenneTwisterRNG } from '../rng';
+import { mersenneTwisterRNG, forkRng } from '../rng';
 import { multiLeafMatchKey, TreeShape } from '../../experiments/oracle/boss-dp';
 
 const FIXTURE_ROOT = path.join(
@@ -253,7 +253,7 @@ describe('DB diagnostic for PruneGraftAlign on 3-leaf 01v10v1', () => {
 
             attempted++;
             try {
-                const [pgaHist, pgaLogHR] = await PruneGraftAlign(rng, i_node, j, x, l, n, h, l_lm, l_mx, Infinity, params);
+                const [pgaHist, pgaLogHR] = await PruneGraftAlign(forkRng(rng), i_node, j, x, l, n, h, l_lm, l_mx, Infinity, params);
                 if (!isValidHistory(pgaHist)) continue;
                 const proposedKey = stateKey(pgaHist, leafMap, leafSet);
                 const transKey = `${currentKey}→${proposedKey}`;
@@ -439,7 +439,7 @@ describe('DB diagnostic for PruneGraftAlign — adjacent-ins/del fixture', () =>
 
             attempted++;
             try {
-                const [pgaHist, pgaLogHR] = await PruneGraftAlign(rng, i_node, j, x, l, n, h, l_lm, l_mx, Infinity, params);
+                const [pgaHist, pgaLogHR] = await PruneGraftAlign(forkRng(rng), i_node, j, x, l, n, h, l_lm, l_mx, Infinity, params);
                 if (!isValidHistory(pgaHist)) continue;
                 const proposedKey = stateKey(pgaHist, leafMap, leafSet);
                 const transKey = `${currentKey}→${proposedKey}`;

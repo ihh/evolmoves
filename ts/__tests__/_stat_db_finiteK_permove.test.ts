@@ -40,7 +40,7 @@ import { History, BuildMSA, parseTreeAndMSA } from '../history';
 import { parseBranch } from '../tree';
 import { runMCMC } from '../mcmc-runner';
 import { reattachMTM } from '../mcmc-runner';
-import { mersenneTwisterRNG } from '../rng';
+import { mersenneTwisterRNG, forkRng } from '../rng';
 import { multiLeafMatchKey } from '../../experiments/oracle/boss-dp';
 
 function dnaParams(lambda: number, mu: number, r: number, alphabet: Alphabet): TKF92Params {
@@ -222,7 +222,7 @@ async function runTopoMoveDB(label: string, attach: 'nn' | 'uniform', K: number)
     for (let iter = 0; iter < numIter; iter++) {
         timeInState.set(currentKey, (timeInState.get(currentKey) ?? 0) + 1);
         // NNIA = reattachMTM attach 'nn'; PGA (SPRA) = attach 'uniform'.  Both realign=true, K=1.
-        const outcome = await reattachMTM(rng, h, params, K, flatPrior, Infinity,
+        const outcome = await reattachMTM(forkRng(rng), h, params, K, flatPrior, Infinity,
             { realign: true, K: 1, pendant: 'inherited', attach });
         if (outcome.accepted) {
             const proposedKey = stateKey(outcome.h_prime, leafMap, leafSet, false);

@@ -25,7 +25,7 @@ import { Alphabet, createDummyAlphabetMapping } from '../sequence';
 import { History, BuildMSA, parseTreeAndMSA, isValidHistory } from '../history';
 import { GetTreeNodes, parseBranch, degree, makeBranchKey, type BranchKey } from '../tree';
 import { PruneGraft } from '../mcmc';
-import { mersenneTwisterRNG } from '../rng';
+import { mersenneTwisterRNG, forkRng } from '../rng';
 import { multiLeafMatchKey, TreeShape } from '../../experiments/oracle/boss-dp';
 
 const FIXTURE_ROOT = path.join(
@@ -231,7 +231,7 @@ describe('DB diagnostic for PruneGraft on 3-leaf 01v10v1', () => {
 
             attempted++;
             try {
-                const result = await PruneGraft(rng, i_node, j, x, l, n, h, l_lm, l_mx, params);
+                const result = await PruneGraft(forkRng(rng), i_node, j, x, l, n, h, l_lm, l_mx, params);
                 if (!isValidHistory(result.h_prime)) continue;
                 const proposedKey = stateKey(result.h_prime, leafMap, leafSet);
                 const transKey = `${currentKey}→${proposedKey}`;

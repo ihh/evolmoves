@@ -18,7 +18,7 @@ import { runMCMC } from '../mcmc-runner';
 import { TKF92Params } from '../tkf';
 import { DenseRateMatrix } from '../submat';
 import { createDummyAlphabetMapping, Alphabet } from '../sequence';
-import { withCallCount, fastForwardRNG } from '../rng';
+import { withCallCount, fastForwardRNG, forkRng } from '../rng';
 import { AlignSubtree, SampleSubtree } from '../mcmc';
 import { GetTreeNodes } from '../tree';
 import type { RandomNumberGenerator } from '../mathutil';
@@ -98,12 +98,15 @@ describe('RNG-replay infrastructure (task #54)', () => {
             const rng2 = withCallCount(fastForwardRNG(SEED, target.rngCallCountBefore));
             const replayedMove = selectMove(rng2, moveWeights);
             expect(replayedMove).toBe('alignSubtree');
-            const [subtree, rootNode, leaves] = SampleSubtree(rng2, target.h_pre.tree, 0.6);
+            // Mirror the runner: it forks the master ONCE (after selectMove's single
+            // draw) and the fork drives SampleSubtree + AlignSubtree together.
+            const child = forkRng(rng2);
+            const [subtree, rootNode, leaves] = SampleSubtree(child, target.h_pre.tree, 0.6);
             const filteredLeaves = leaves.filter((l: number) => l !== rootNode);
             // Skip structural-reject captures; the original wouldn't have produced a breakdown there.
             expect(filteredLeaves.length).toBeGreaterThanOrEqual(2);
             const nodes = new Set(GetTreeNodes(subtree)); nodes.add(rootNode);
-            const [, logHR_replay] = await AlignSubtree(rng2, nodes, rootNode, filteredLeaves, target.h_pre, Infinity, params);
+            const [, logHR_replay] = await AlignSubtree(child, nodes, rootNode, filteredLeaves, target.h_pre, Infinity, params);
             const diff = Math.abs(logHR_replay - target.logHR);
             expect(diff).toBeLessThan(1e-12);
         }

@@ -22,7 +22,7 @@ import { reattachMTM } from '../mcmc-runner';
 import { constantCoalescentTermFixedNe } from '../timetree/coalescent';
 import { uclnClockTerm } from '../timetree/clocks';
 import { monophylyConstraintTerm } from '../timetree/monophyly';
-import { mersenneTwisterRNG } from '../rng';
+import { mersenneTwisterRNG, forkRng } from '../rng';
 
 function dnaParams(lambda: number, mu: number, r: number, alphabet: Alphabet): TKF92Params {
     const mapping = createDummyAlphabetMapping(alphabet);
@@ -113,7 +113,7 @@ describe('Detailed balance — Extension I monophyly support restriction (Mode-2
             timeInState.set(currentKey, (timeInState.get(currentKey) ?? 0) + 1);
             attempted++;
             const outcome = await reattachMTM(
-                rng, h, params, Infinity, () => 0, Infinity,
+                forkRng(rng), h, params, Infinity, () => 0, Infinity,
                 { realign: true, K, pendant: 'inherited', attach: 'uniform', dated: { ucln: { logMean: M, logSd: sigma }, reach: Infinity } },
                 extra, terms,
             );
@@ -174,7 +174,7 @@ describe('Detailed balance — Extension I monophyly support restriction (Mode-2
         const rng = mersenneTwisterRNG(424242);
         let broke = false;
         for (let iter = 0; iter < 4000 && !broke; iter++) {
-            const outcome = await reattachMTM(rng, h, params, Infinity, () => 0, Infinity,
+            const outcome = await reattachMTM(forkRng(rng), h, params, Infinity, () => 0, Infinity,
                 { realign: true, K: 4, pendant: 'inherited', attach: 'uniform', dated: { ucln: { logMean: M, logSd: sigma }, reach: Infinity } },
                 extra, terms);
             if (outcome.accepted) {

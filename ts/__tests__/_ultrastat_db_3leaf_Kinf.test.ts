@@ -31,7 +31,7 @@ import { Alphabet, createDummyAlphabetMapping } from '../sequence';
 import { History, BuildMSA, parseTreeAndMSA, isValidHistory } from '../history';
 import { GetTreeNodes } from '../tree';
 import { AlignSubtree, SampleSubtree } from '../mcmc';
-import { mersenneTwisterRNG } from '../rng';
+import { mersenneTwisterRNG, forkRng } from '../rng';
 import {
     tokensToMultiLeafPartialOrder, multiLeafMatchKey, TreeShape,
 } from '../../experiments/oracle/boss-dp';
@@ -144,7 +144,7 @@ describe('Direct DB-violation diagnostic on AlignSubtree chain', () => {
             const nodes = new Set(GetTreeNodes(subtree));
             nodes.add(rootNode);
             try {
-                const [h_prime, logHR] = await AlignSubtree(rng, nodes, rootNode, filtered, h, Infinity, params);
+                const [h_prime, logHR] = await AlignSubtree(forkRng(rng), nodes, rootNode, filtered, h, Infinity, params);
                 if (isValidHistory(h_prime)) {
                     const proposedState = historyToKey(h_prime, leafMap);
                     const transitionKey = `${currentState}→${proposedState}`;

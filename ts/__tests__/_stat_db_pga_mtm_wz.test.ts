@@ -44,7 +44,7 @@ import {
     makeTKFLogLikelihood, BranchPaths,
 } from '../mcmc';
 import { ComposeSmideStatePaths, SmideStatePath } from '../smide';
-import { mersenneTwisterRNG } from '../rng';
+import { mersenneTwisterRNG, forkRng } from '../rng';
 import { RandomNumberGenerator } from '../mathutil';
 import { multiLeafMatchKey } from '../../experiments/oracle/boss-dp';
 
@@ -146,7 +146,7 @@ async function pgaForwardInstrumented(
     const nameForM = history.nodeName.nodeToName.get(m);
     const phi_ln = sampledPaths.get(l, n)!;
     const [phi_lm, phi_mn, phi_mx, h_prime, h_1, logProbMid_fwd, logProbAlign_fwd] =
-        await SplitAndAlign(rng, l, m, n, x, history_ik, history_x, phi_ln, l_lm, l_mx,
+        await SplitAndAlign(forkRng(rng), l, m, n, x, history_ik, history_x, phi_ln, l_lm, l_mx,
                             guideMSA, Infinity, null, params, nameForM);
     void phi_lm; void phi_mn;
     const phi_ik = ComposeSmideStatePaths(sampledPaths.get(i, j)!, sampledPaths.get(j, k)!);

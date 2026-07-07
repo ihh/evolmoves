@@ -27,7 +27,7 @@ import { Alphabet, createDummyAlphabetMapping } from '../sequence';
 import { parseTreeAndMSA, History, isValidHistory } from '../history';
 import { AlignSubtree, SampleSubtree, makeTKFLogLikelihood } from '../mcmc';
 import { GetTreeNodes, parseBranch } from '../tree';
-import { mersenneTwisterRNG } from '../rng';
+import { mersenneTwisterRNG, forkRng } from '../rng';
 
 const FIXTURE_ROOT = path.join(__dirname, '..', '..', 'experiments', 'oracle', 'fixtures', 'cases');
 const FIXTURE = 'marginal_3leaf_lam008_mu011_r037_tA025_tB055_tP012_tC080_0101v01v01.json';
@@ -115,7 +115,7 @@ describe('AlignSubtree DB visit-ratio regression on bimodal fixture', () => {
                         const nodesToRealign = new Set(GetTreeNodes(subtree));
                         nodesToRealign.add(subtreeRoot);
                         const [h_prime, logHR] = await AlignSubtree(
-                            rng, nodesToRealign, subtreeRoot, filtered, current, 50, params,
+                            forkRng(rng), nodesToRealign, subtreeRoot, filtered, current, 50, params,
                         );
                         if (isValidHistory(h_prime) && Number.isFinite(logHR)) {
                             const u = rng();

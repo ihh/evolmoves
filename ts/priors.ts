@@ -29,6 +29,7 @@
  */
 
 import { Integer, Real, RandomNumberGenerator } from './mathutil';
+import { ForkedRng } from './rng';
 import { Tree, BranchLengthMap, BranchKey, Node } from './tree';
 import { History, EnvelopeCoordinates } from './history';
 import { MSA } from './msa';
@@ -385,7 +386,7 @@ export interface CollectionOperator {
     proposeCollection(
         families: { history: History; extra: Map<string, StateSlot> }[],
         globalExtra: Map<string, StateSlot>,
-        rng: RandomNumberGenerator,
+        rng: ForkedRng,
         params?: import('./tkf').TKF92Params,
     ): { proposed: Map<string, StateSlot>; logHR: Real } | null
         | Promise<{ proposed: Map<string, StateSlot>; logHR: Real } | null>;

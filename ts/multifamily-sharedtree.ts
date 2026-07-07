@@ -37,7 +37,7 @@ import { BranchLengthMap, makeBranchKey, parseBranch, degree, Node, GetTreeNodes
 import { TKF92Params, tkf92ParamsFromState } from './tkf';
 import { makeTargetLogLikelihood, PruneGraftAlign, pruneGraftAlignForward, PGAForwardBreakdown } from './mcmc';
 import { NoTracebackPathError } from './smide';
-import { mersenneTwisterRNG } from './rng';
+import { mersenneTwisterRNG, forkRng } from './rng';
 import { History, isValidHistory } from './history';
 import { LinkageSpec, splitTermsByLinkage } from './linkage';
 import { MultiFamilyResult, GlobalMoveTarget, globalMetropolisStep, GlobalProposal } from './multifamily-mcmc';
@@ -460,7 +460,7 @@ export async function proposeSharedTopologyStep(
         const l_mx = r * l_jx;                              // inherited pendant
         let proposed: History, pgaLogHR: Real;
         try {
-            [proposed, pgaLogHR] = await PruneGraftAlign(aRng, i, j, x, l, n, matHists[f], l_lm, l_mx, bandWidth, paramsPerFamily[f], maxProposalSeqLen);
+            [proposed, pgaLogHR] = await PruneGraftAlign(forkRng(aRng), i, j, x, l, n, matHists[f], l_lm, l_mx, bandWidth, paramsPerFamily[f], maxProposalSeqLen);
         } catch (e) {
             if (e instanceof NoTracebackPathError) return reject;
             throw e;
@@ -542,7 +542,7 @@ async function drawSharedAttachment(
         const c = cands[selIdx];
         return { att: { j: jj, x: xx, i: c.i, k: c.k, l: c.l, n: c.n, targetBranch: c.targetBranch }, logQfwd: selectionLogQ(fwdScores, selIdx), fwdJX: { jj, xx } };
     }
-    const a = await nnAttachmentProposal.sample(tRng, refHist, true);       // uniform NNI, symmetric
+    const a = await nnAttachmentProposal.sample(forkRng(tRng), refHist, true);       // uniform NNI, symmetric
     if (a === null) return null;
     return { att: a, logQfwd: 0, fwdJX: null };
 }
@@ -619,7 +619,7 @@ export async function proposeSharedTopologyMTM(
             const l_lm = u * r * l_ln, l_mx = r * l_jx;
             let bd: PGAForwardBreakdown;
             try {
-                bd = await pruneGraftAlignForward(aRng, i, j, x, l, n, matHists[f], l_lm, l_mx, bandWidth, paramsPerFamily[f], maxProposalSeqLen);
+                bd = await pruneGraftAlignForward(forkRng(aRng), i, j, x, l, n, matHists[f], l_lm, l_mx, bandWidth, paramsPerFamily[f], maxProposalSeqLen);
             } catch (e) { if (e instanceof NoTracebackPathError) { ok = false; break; } throw e; }
             if (!bd.valid || !isValidHistory(bd.h_prime)) { ok = false; break; }
             const logWfam = bd.logLHPrime - bd.logProbSplit - bd.logProbSampledPaths;
@@ -671,7 +671,7 @@ export async function proposeSharedTopologyMTM(
             const l_lm = uR * l_ik_f;
             let bdR: PGAForwardBreakdown;
             try {
-                bdR = await pruneGraftAlignForward(aRngR, orientedR.i, j, x, orientedR.l, orientedR.n, Hp[f], l_lm, l_mx_f, bandWidth, paramsPerFamily[f], maxProposalSeqLen);
+                bdR = await pruneGraftAlignForward(forkRng(aRngR), orientedR.i, j, x, orientedR.l, orientedR.n, Hp[f], l_lm, l_mx_f, bandWidth, paramsPerFamily[f], maxProposalSeqLen);
             } catch (e) { if (e instanceof NoTracebackPathError) { ok = false; break; } throw e; }
             if (!bdR.valid) { ok = false; break; }
             const w = bdR.logLHPrime - bdR.logProbSplit - bdR.logProbSampledPaths;

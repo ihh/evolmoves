@@ -15,7 +15,7 @@
  */
 import { globalMetropolisStep, GlobalMoveTarget } from '../multifamily-mcmc';
 import { CollectionOperator, StateSlot } from '../priors';
-import { mersenneTwisterRNG } from '../rng';
+import { mersenneTwisterRNG, forkRng } from '../rng';
 
 const G = 21; // grid theta ∈ {0..20}
 const llF = (theta: number, peak: number) => -0.5 * ((theta - peak) / 4) ** 2;
@@ -66,7 +66,7 @@ async function runChain(op: CollectionOperator, steps: number, burn: number) {
     const counts = new Array<number>(G).fill(0);
     let accepted = 0;
     for (let s = 0; s < steps; s++) {
-        const p = (await op.proposeCollection([], g, rng))!;
+        const p = (await op.proposeCollection([], g, forkRng(rng)))!;
         const res = await globalMetropolisStep(rng, g, ll, { proposed: p.proposed, logHR: p.logHR }, target);
         if (res.accepted) { g = res.globalExtra; ll = res.currentLL; accepted++; }
         if (s >= burn) counts[getTheta(g)]++;

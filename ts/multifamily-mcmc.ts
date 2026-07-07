@@ -19,7 +19,7 @@ import { CollectionState, StateSlot, ChainState, LogTargetTerm, Operator, Collec
 import { Real } from './mathutil';
 import { TKF92Params, tkf92ParamsFromState, TKF92_SLOT_SPECS } from './tkf';
 import { makeTargetLogLikelihood } from './mcmc';
-import { mersenneTwisterRNG } from './rng';
+import { mersenneTwisterRNG, forkRng } from './rng';
 import { History } from './history';
 import { LinkageSpec, splitTermsByLinkage, linkShared } from './linkage';
 import { gtrPooledFreqCollectionOperator } from './substmodels/gtr-pooled';
@@ -365,7 +365,7 @@ async function runCoupledMultiFamilyMCMC(
                 for (const [k, v] of proposed.extra) candidate.set(k, v);
                 proposal = { proposed: candidate, logHR };
             } else {
-                const p = await mover.op.proposeCollection(families, currentGlobal, gRng, opParams);
+                const p = await mover.op.proposeCollection(families, currentGlobal, forkRng(gRng), opParams);
                 if (p === null) { proposal = null; } else {
                     const candidate = new Map(currentGlobal);
                     for (const [k, v] of p.proposed) candidate.set(k, v);
