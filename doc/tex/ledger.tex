@@ -108,3 +108,43 @@ by signature. A single participant running from several devices holds several ke
 reputation a persistent \emph{home} key and each \emph{browser} key \emph{mutually} cross-sign a claim (both
 signatures required --- a one-sided claim would let a home key absorb a high-reputation key it does not
 control), and the leaderboard treats the mutually-signed cluster as one node in \eqref{eq:ledgereigen}.
+
+\subsection{Execution tiers and cross-tier reputation}
+\seclabel{ledgertiers}
+
+Blocks are produced at one of two execution tiers: a bit-exact, cross-engine-reproducible CPU tier
+($\mathrm{wasm}$-$f64$) and a GPU tier ($\mathrm{gpu}$-$f32$) whose floating-point results are not reproducible
+across devices. The tier is fixed per chain by a signed manifest field, so a chain's trust class is immutable
+and known to any consumer of its results. The verification of \secref{ledgerconcordance} --- independent
+signers committing the \emph{byte-identical} child --- is available only at the bit-exact tier.
+
+At the GPU tier, per-block verification by recomputation is impossible in principle, because the sampler is a
+\emph{branching} dynamical system. Each iteration's acceptance test and discrete topology/alignment moves make
+a single $f32$-scale perturbation, once it straddles an acceptance boundary, flip an accept into a reject,
+after which the two trajectories are independent; thus for a per-step flip probability $p>0$,
+\begin{equation}
+  \Pr[\text{two runs identical after } n \text{ steps}] \;\approx\; (1-p)^n \;\xrightarrow{\;n\;}\; 0 .
+  \label{eq:ledgerbranching}
+\end{equation}
+Past divergence a correct and an incorrect GPU run both emit states distributed as the posterior; their
+state-space distance is the posterior's own dispersion, independent of correctness. No tolerance separates the
+two --- only the sampled \emph{distribution} differs --- so nothing weaker than a per-chain, many-sample
+distributional comparison is informative, and GPU blocks are therefore left unverified per block.
+
+Reputation is accordingly \emph{tier-partitioned}. The eigenvector $r$ of \eqref{eq:ledgereigen} is computed
+from bit-exact concordance edges alone (GPU blocks, never byte-identical, contribute none), giving a
+per-signer $r^{\mathrm{cpu}}$; the GPU reputation is a discounted transfer along the \emph{same signing key},
+\begin{equation}
+  r^{\mathrm{gpu}}_i \;=\; \alpha\, r^{\mathrm{cpu}}_i, \qquad 0 < \alpha < 1 .
+  \label{eq:ledgertiertransfer}
+\end{equation}
+There is no GPU-derived reputation term, since GPU work cannot be verified; a key that has done only GPU work
+has $r^{\mathrm{gpu}} = 0$. Equation~\eqref{eq:ledgertiertransfer} relocates the Sybil resistance of
+\secref{ledgerrep} to the CPU tier --- GPU trust is unattainable without first performing verifiable,
+proof-of-work-backed bit-exact work. A GPU chain carries no confirmation threshold (nothing can be confirmed
+by re-run); its blocks are collected and credited by $r^{\mathrm{gpu}}$. The one residual exposure --- a
+high-$r^{\mathrm{cpu}}$ signer defecting undetectably on GPU --- is closed by a deferred distributional audit
+that compares a signer's GPU chains against a bit-exact reference on the same manifest and adjusts
+$r^{\mathrm{gpu}}$ (never $r^{\mathrm{cpu}}$) alone. Finally, chains are single-tier: a GPU block is
+irreproducible, so a bit-exact block built upon it inherits an unverifiable parent state, and one GPU block
+would void the verifiable suffix of a mixed chain.

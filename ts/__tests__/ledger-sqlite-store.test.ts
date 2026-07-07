@@ -27,7 +27,7 @@ describe('SqliteStore', () => {
         expect((await postBlock(store, signBlock(veteran, mkClaim()), 1)).status).toBe('confirmation');
         await recomputeReputation(store, new Map([[toHex(veteran.publicKey), 1]]), 2);
         const lb = await getLeaderboard(store);
-        expect(lb.find((r) => r.signerId === toHex(newbie.publicKey))!.reputation).toBeGreaterThan(0);
+        expect(lb.find((r) => r.signerId === toHex(newbie.publicKey))!.repCpu).toBeGreaterThan(0);
         store.close();
     });
 
