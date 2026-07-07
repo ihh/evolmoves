@@ -14,7 +14,7 @@
  *   - **HKY85**: κ free, π supplied/empirical (κ + base composition).
  */
 
-import { Real, RandomNumberGenerator } from '../mathutil';
+import { Real, RandomNumberGenerator , Util } from '../mathutil';
 import { DenseRateMatrix } from '../submat';
 import { Alphabet, createDummyAlphabetMapping } from '../sequence';
 import {
@@ -87,16 +87,16 @@ class KappaSlideOperator implements Operator {
     private logSigma: Real;
     constructor(private readonly fallback: Real, weight: Real, initialSigma: Real) {
         this.weight = weight;
-        this.logSigma = Math.log(initialSigma);
+        this.logSigma = Util.log(initialSigma);
     }
     propose(state: ChainState, rng: RandomNumberGenerator): { proposed: ChainState; logHR: Real } {
         const x = readScalar(state, KAPPA_SLOT, this.fallback);
         const u1 = Math.max(rng(), 1e-300), u2 = rng();
-        const z = Math.sqrt(-2 * Math.log(u1)) * Math.cos(2 * Math.PI * u2);
-        const xNew = x * Math.exp(Math.exp(this.logSigma) * z);
+        const z = Math.sqrt(-2 * Util.log(u1)) * Util.cos(2 * Math.PI * u2);
+        const xNew = x * Util.exp(Util.exp(this.logSigma) * z);
         const patched = new Map(state.extra);
         patched.set(KAPPA_SLOT, { kind: 'RealArray', value: [xNew] });
-        return { proposed: { history: state.history, extra: patched }, logHR: Math.log(xNew) - Math.log(x) };
+        return { proposed: { history: state.history, extra: patched }, logHR: Util.log(xNew) - Util.log(x) };
     }
     adapt(args: OperatorAdaptArgs): void {
         if (!args.isBurnIn) return;

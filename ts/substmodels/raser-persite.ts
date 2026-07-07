@@ -44,7 +44,7 @@ import { yangGammaRates } from './gamma';
 import { sampleDirichlet, logDirichletDensity } from './gtr';
 import { sampleAncestralColumn, augSymToClass } from '../ancestral';
 import { makeBranchKey, Node } from '../tree';
-import { Real, RandomNumberGenerator, logSumExp } from '../mathutil';
+import { Real, RandomNumberGenerator, logSumExp , Util } from '../mathutil';
 
 /** coord-key → ν-grid-index (decimal string); a column absent ⇒ grid cell 0. */
 export const SITE_NU_CLASS_SLOT = 'site.nuClass';
@@ -81,7 +81,7 @@ export function nuBlockSizes(nuClass: Map<string, number>, ctx: ClusterContext, 
 export function defaultNuGrid(G: number): Real[] {
     if (G <= 1) return [0];
     const grid: Real[] = [0];
-    for (let i = 0; i < G - 1; i++) grid.push(0.5 * Math.pow(2, i));   // 0.5, 1, 2, 4, …
+    for (let i = 0; i < G - 1; i++) grid.push(0.5 * Util.pow(2, i));   // 0.5, 1, 2, 4, …
     return grid;
 }
 
@@ -197,7 +197,7 @@ export function raserPerSitePrior(base: TKF92Params, opts: RaserPerSiteOpts = {}
         const n = nuBlockSizes(readNuClass(state.extra), ctx, G);
         const w = readWeights(state.extra, G);
         let lp = logDirichletDensity(w, dirichletPrior);
-        for (let g = 0; g < G; g++) if (n[g] > 0) lp += n[g] * Math.log(w[g]);
+        for (let g = 0; g < G; g++) if (n[g] > 0) lp += n[g] * Util.log(w[g]);
         return lp;
     };
 
@@ -233,7 +233,7 @@ export function siteNuReassignGibbsOperator(gridQ: DenseRateMatrix[], G: number,
         propose: (state: ChainState, rng: RandomNumberGenerator): { proposed: ChainState; logHR: Real } => {
             const ctx = buildClusterContext(state.history);
             const table = cache.get(state.history, ctx);
-            const logW0 = readWeights(state.extra, G).map(x => Math.log(x));
+            const logW0 = readWeights(state.extra, G).map(x => Util.log(x));
             const assign = readNuClass(state.extra);
             const sweep = ctx.msa.filter(() => subsample >= 1 || rng() < subsample);
             for (const col of sweep) {
@@ -275,7 +275,7 @@ export function siteNuWeightGibbsOperator(dirichletPrior: Real[], G: number, wei
 function drawCategoricalLog(logW: Real[], rng: RandomNumberGenerator): number {
     const Z = logSumExp(logW);
     let u = rng();
-    for (let i = 0; i < logW.length; i++) { u -= Math.exp(logW[i] - Z); if (u <= 0) return i; }
+    for (let i = 0; i < logW.length; i++) { u -= Util.exp(logW[i] - Z); if (u <= 0) return i; }
     return logW.length - 1;
 }
 
@@ -296,14 +296,14 @@ export function raserPerSiteNuPosterior(
     const ctx = buildClusterContext(history);
     const table = new ColumnLLCache(cfg.gridQ).get(history, ctx);
     const w = readWeights(extra, cfg.G);
-    const logW0 = w.map(x => Math.log(Math.max(x, 1e-300)));
+    const logW0 = w.map(x => Util.log(Math.max(x, 1e-300)));
     const nuMean = new Map<string, number>(), pShifting = new Map<string, number>();
     for (const col of ctx.msa) {
         const key = ctx.colHash.get(col)!;
         const f = table.get(key)!;
         const lp = f.map((fc, g) => logW0[g] + fc);
         const Z = logSumExp(lp);
-        const p = lp.map(l => Math.exp(l - Z));
+        const p = lp.map(l => Util.exp(l - Z));
         let mean = 0, ps = 0;
         for (let g = 0; g < cfg.G; g++) { mean += cfg.nuGrid[g] * p[g]; if (cfg.nuGrid[g] > 0) ps += p[g]; }
         nuMean.set(key, mean); pShifting.set(key, ps);

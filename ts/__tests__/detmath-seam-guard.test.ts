@@ -73,13 +73,7 @@ const WIDENING_BACKLOG = new Set([
     'fsa/profile_nj.ts', 'fsa/profile_pair.ts', 'fsa/viterbi_linspace.ts', 'fsa/viterbi_sl.ts',
     'geometric-gap-target.ts', 'multifamily-mcmc.ts', 'multifamily-sharedtree.ts', 'phylogeo/mascot.ts',
     'phylogeo/trait-ctmc.ts', 'posterior/stepping-stone.ts', 'postproc/mcc.ts', 'priors.ts', 'replica-mcmc.ts',
-    'run-analysis.ts', 'simulator.ts', 'slice.ts', 'submat.ts', 'substmodels/block-gibbs.ts',
-    'substmodels/branch-omega.ts', 'substmodels/branch-site-omega.ts', 'substmodels/cmixture.ts',
-    'substmodels/codon-site-omega.ts', 'substmodels/gamma.ts', 'substmodels/goldman-yang.ts',
-    'substmodels/gtr-blockgibbs.ts', 'substmodels/gtr.ts', 'substmodels/holmes-rubin.ts', 'substmodels/indel-rates.ts',
-    'substmodels/invariable.ts', 'substmodels/mixdom-train.ts', 'substmodels/mixdom.ts', 'substmodels/mixfrag-sim.ts',
-    'substmodels/mixfrag.ts', 'substmodels/nucleotide.ts', 'substmodels/raser-persite.ts', 'substmodels/raser.ts',
-    'summed-out-examples.ts',     'tree-consensus.ts',
+    'run-analysis.ts', 'simulator.ts', 'slice.ts', 'submat.ts',                         'summed-out-examples.ts',     'tree-consensus.ts',
 ]);
 
 /** Directories / files that are NOT chain-eligible (never signed) and so are exempt from the scan. */

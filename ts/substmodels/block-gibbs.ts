@@ -19,32 +19,32 @@
  * same `rng()` draw sequence), so refactoring GTR onto them is byte-identical
  * (pinned by `substmodels-block-gibbs-engine.test.ts`).
  */
-import { Real } from '../mathutil';
+import { Real , Util } from '../mathutil';
 import { sampleDirichlet, logDirichletDensity } from './gtr';
 
 /** Marsaglia–Tsang `Gamma(shape, rate)` sampler (Box–Muller normal inside). */
 export function sampleGamma(shape: number, rate: number, rng: () => number): number {
-  if (shape < 1) return sampleGamma(shape + 1, rate, rng) * Math.pow(rng(), 1 / shape);
+  if (shape < 1) return sampleGamma(shape + 1, rate, rng) * Util.pow(rng(), 1 / shape);
   const d = shape - 1 / 3, c = 1 / Math.sqrt(9 * d);
   for (;;) {
     let x: number, v: number;
-    do { const u1 = rng(), u2 = rng(); x = Math.sqrt(-2 * Math.log(u1)) * Math.cos(2 * Math.PI * u2); v = 1 + c * x; } while (v <= 0);
+    do { const u1 = rng(), u2 = rng(); x = Math.sqrt(-2 * Util.log(u1)) * Util.cos(2 * Math.PI * u2); v = 1 + c * x; } while (v <= 0);
     v = v * v * v; const u = rng();
     if (u < 1 - 0.0331 * x * x * x * x) return d * v / rate;
-    if (Math.log(u) < 0.5 * x * x + d * (1 - v + Math.log(v))) return d * v / rate;
+    if (Util.log(u) < 0.5 * x * x + d * (1 - v + Util.log(v))) return d * v / rate;
   }
 }
 
 /** `log Γ(z)` via the Lanczos approximation. */
 export function lgamma(z: number): number {
   const g = 7, c = [0.99999999999980993, 676.5203681218851, -1259.1392167224028, 771.32342877765313, -176.61502916214059, 12.507343278686905, -0.13857109526572012, 9.9843695780195716e-6, 1.5056327351493116e-7];
-  if (z < 0.5) return Math.log(Math.PI / Math.sin(Math.PI * z)) - lgamma(1 - z);
+  if (z < 0.5) return Util.log(Math.PI / Util.sin(Math.PI * z)) - lgamma(1 - z);
   z -= 1; let x = c[0]; for (let i = 1; i < g + 2; i++) x += c[i] / (z + i); const t = z + g + 0.5;
-  return 0.5 * Math.log(2 * Math.PI) + (z + 0.5) * Math.log(t) - t + Math.log(x);
+  return 0.5 * Util.log(2 * Math.PI) + (z + 0.5) * Util.log(t) - t + Util.log(x);
 }
 
 /** `log` density of `Gamma(x | shape, rate)` (rate parameterisation). */
-export const logGammaPdf = (x: number, sh: number, rt: number): Real => sh * Math.log(rt) - lgamma(sh) + (sh - 1) * Math.log(x) - rt * x;
+export const logGammaPdf = (x: number, sh: number, rt: number): Real => sh * Util.log(rt) - lgamma(sh) + (sh - 1) * Util.log(x) - rt * x;
 
 /** Pick `K` distinct indices in `[0, n)` by a partial Fisher–Yates shuffle.
  *  Consumes exactly `K` `rng()` draws (the draw sequence the GTR operators relied
