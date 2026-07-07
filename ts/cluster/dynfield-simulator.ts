@@ -31,7 +31,7 @@
  * params in-support (the caller draws them from the same priors the inference `logProb` scores).
  */
 import * as math from 'mathjs';
-import { Real, RandomNumberGenerator } from '../mathutil';
+import { Real, RandomNumberGenerator , Util } from '../mathutil';
 import { perClassFieldQ } from './dynfield-emission';
 
 /** A simulated dynfield block: per leaf, the `m` observed residues (one per block column), the per-column
@@ -80,7 +80,7 @@ function branchTransition(Qcf: Real[][][][], c: number, th: number, t: Real, eta
 
 /** F81-on-DP field transition row `P_F(θ_from→·; t) = ρ + (δ−ρ)·e^{−ρ_chain·t}` (`eq:dynfield-transition`). */
 function fieldTransitionRow(rho: Real[], thFrom: number, t: Real, rhoChain: Real): Real[] {
-  const decay = Math.exp(-rhoChain * t);
+  const decay = Util.exp(-rhoChain * t);
   return rho.map((rp, thp) => rp + ((thFrom === thp ? 1 : 0) - rp) * decay);
 }
 
@@ -112,7 +112,7 @@ export function simulateDynfieldBlock(
     const thP = fieldAt.get(parent)!;
     const rP = residAt.get(parent)!;
     for (const { child, t } of tree.edges.get(parent) ?? []) {
-      const betaFull = Math.exp(-rhoChain * (1 - rho[thP]) * t);
+      const betaFull = Util.exp(-rhoChain * (1 - rho[thP]) * t);
       let thC: number;
       const rC = new Array<number>(m);
       if (rng() < betaFull) {

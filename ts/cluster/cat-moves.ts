@@ -15,7 +15,7 @@
  * `ColumnLogProb` the term's `'substitution-felsenstein'` override uses, so the
  * Gibbs targets the model's own conditional.
  */
-import { Real, RandomNumberGenerator, logSumExp } from '../mathutil';
+import { Real, RandomNumberGenerator, logSumExp , Util } from '../mathutil';
 import { TKF92Params } from '../tkf';
 import { Operator, ChainState, EffectClass } from '../priors';
 import { precomputeFelsensteinParams, ColumnLogProb, PrecomputedFelsensteinParams } from '../felsenstein';
@@ -33,7 +33,7 @@ import {
 function drawCategoricalLog(logW: Real[], rng: RandomNumberGenerator): number {
     const Z = logSumExp(logW);
     let u = rng();
-    for (let i = 0; i < logW.length; i++) { u -= Math.exp(logW[i] - Z); if (u <= 0) return i; }
+    for (let i = 0; i < logW.length; i++) { u -= Util.exp(logW[i] - Z); if (u <= 0) return i; }
     return logW.length - 1;
 }
 
@@ -124,7 +124,7 @@ export function catReassignGibbsOperator(base: TKF92Params, cfg: CatReassignConf
                 const candPi: Real[][] = [];
                 for (const [c, n] of occ) {
                     if (n <= 0) continue;                // ci may now be 0-occupancy (skip)
-                    logW.push(Math.log(n) + colLL(colI, prefelsFor(c)));
+                    logW.push(Util.log(n) + colLL(colI, prefelsFor(c)));
                     candId.push(c); candPi.push(profiles.get(c)!);
                 }
                 // Auxiliaries: if i was a singleton, reuse its π as auxiliary 1 (Neal Alg 8),
@@ -136,7 +136,7 @@ export function catReassignGibbsOperator(base: TKF92Params, cfg: CatReassignConf
                 for (const pi of auxPis) {
                     const Qa = buildF81PoissonQ(pi, base.sub);
                     const pf = precomputeFelsensteinParams(Qa, state.history.branchLength, state.history.tree, root);
-                    logW.push(Math.log(alphaZ / m) + colLL(colI, pf));
+                    logW.push(Util.log(alphaZ / m) + colLL(colI, pf));
                     candId.push(null); candPi.push(pi);
                 }
 
@@ -236,12 +236,12 @@ export function catAlphaSliceOperator(priorShape: Real, priorRate: Real, sliceWi
             const ctx = buildClusterContext(state.history);
             const blockSizes = catBlockSizes(readCatClass(state.extra), ctx);
             const logDensity = (t: Real): Real => {
-                const al = Math.exp(t);
+                const al = Util.exp(t);
                 return crpLogDensity(blockSizes, al) + (priorShape - 1) * t - priorRate * al + t;
             };
-            const tNew = sliceSample({ logDensity }, Math.log(alphaZ), sliceWidth, 50, rng);
+            const tNew = sliceSample({ logDensity }, Util.log(alphaZ), sliceWidth, 50, rng);
             const extra = new Map(state.extra);
-            extra.set(CAT_ALPHA_SLOT, { kind: 'RealArray', value: [Math.exp(tNew)] });
+            extra.set(CAT_ALPHA_SLOT, { kind: 'RealArray', value: [Util.exp(tNew)] });
             return { proposed: { history: state.history, extra }, logHR: 0 };
         },
     };

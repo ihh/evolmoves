@@ -23,7 +23,7 @@
  * batched (WASM) table exactly as before; the likelihood hits the lazy TS `p_pmarg` exactly as
  * before; the two never cross (the sweep precomputes every candidate pair it queries).
  */
-import { Real, logSumExp } from './../mathutil';
+import { Real, logSumExp , Util } from './../mathutil';
 import { History } from '../history';
 import { MSAColumn, ColumnResidues } from '../msa';
 import { RateMatrix } from '../submat';
@@ -101,7 +101,7 @@ export function makePottsCap2Model(base: { sub: RateMatrix }): CovariationModel 
     prepare(history: History, ctx: ClusterContext, opts: PrepareScoringOpts): BlockScorer {
       const { sub, H, pairCache, swept } = opts;
       const C = sub.getNumClasses();
-      const logWc = Array.from({ length: C }, (_unused, c) => Math.log(sub.getClassWeight(c)));
+      const logWc = Array.from({ length: C }, (_unused, c) => Util.log(sub.getClassWeight(c)));
       const tHash = treeHash(history.tree, history.branchLength, ctx.canon);
       const hHash = pottsHash(H);
       const prefels = precomputeFelsensteinParams(sub, history.branchLength, history.tree, ctx.root);

@@ -4,7 +4,7 @@
  * `columnCRPCap2Prior` term (`cluster.pottsMatrix`, `cluster.alphaZ`) and are
  * wired into its `operators[]`.
  */
-import { Real, RandomNumberGenerator } from './../mathutil';
+import { Real, RandomNumberGenerator , Util } from './../mathutil';
 import { ChainState, Operator, EffectClass } from '../priors';
 import { buildClusterContext, blockSizesFromSlot } from './cluster-likelihood';
 import { crpLogDensity } from './cap2-crp';
@@ -13,7 +13,7 @@ import { sliceSample } from '../slice';
 /** Standard-normal variate (Box-Muller), as in `ts/substmodels/gamma.ts`. */
 function sampleNormal(rng: RandomNumberGenerator): Real {
   const u1 = Math.max(1e-300, rng()), u2 = rng();
-  return Math.sqrt(-2 * Math.log(u1)) * Math.cos(2 * Math.PI * u2);
+  return Math.sqrt(-2 * Util.log(u1)) * Util.cos(2 * Math.PI * u2);
 }
 const clampSigma = (s: Real): Real => Math.min(10, Math.max(1e-3, s));
 
@@ -43,7 +43,7 @@ class PottsSlideOperator implements Operator {
     extra.set('cluster.pottsMatrix', { kind: 'RealArray', value: next });
     return { proposed: { history: state.history, extra }, logHR: 0 };
   }
-  adapt(a: { acceptanceRate: number }): void { this.sigma = clampSigma(this.sigma * Math.exp(a.acceptanceRate - 0.44)); }
+  adapt(a: { acceptanceRate: number }): void { this.sigma = clampSigma(this.sigma * Util.exp(a.acceptanceRate - 0.44)); }
 }
 
 /**
@@ -70,12 +70,12 @@ class AlphaZSliceOperator implements Operator {
     const blockSizes = blockSizesFromSlot(partition, buildClusterContext(state.history));
     const { a, b } = this;
     const logDensity = (t: Real): Real => {
-      const al = Math.exp(t);
+      const al = Util.exp(t);
       return crpLogDensity(blockSizes, al) + (a - 1) * t - b * al + t;   // Ewens + Gamma(a,b) + Jacobian
     };
-    const tNew = sliceSample({ logDensity }, Math.log(alphaZ), this.w, 50, rng);
+    const tNew = sliceSample({ logDensity }, Util.log(alphaZ), this.w, 50, rng);
     const extra = new Map(state.extra);
-    extra.set('cluster.alphaZ', { kind: 'RealArray', value: [Math.exp(tNew)] });
+    extra.set('cluster.alphaZ', { kind: 'RealArray', value: [Util.exp(tNew)] });
     return { proposed: { history: state.history, extra }, logHR: 0 };
   }
 }

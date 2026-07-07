@@ -13,7 +13,7 @@
  * EXACT Gibbs full conditional `P(c_i | C^{-i}, partition, field, data) ∝
  * π_class(c_i)·exp(blockLogLik(block_i | c_i))`.
  */
-import { Real, RandomNumberGenerator, logSumExp } from './../mathutil';
+import { Real, RandomNumberGenerator, logSumExp , Util } from './../mathutil';
 import { History } from '../history';
 import { MSAColumn } from '../msa';
 import { Node } from '../tree';
@@ -56,7 +56,7 @@ export function stickBreakingToRho(betas: Real[]): Real[] {
 function drawCategoricalLog(logW: Real[], rng: RandomNumberGenerator): number {
   const Z = logSumExp(logW);
   let u = rng();
-  for (let i = 0; i < logW.length; i++) { u -= Math.exp(logW[i] - Z); if (u <= 0) return i; }
+  for (let i = 0; i < logW.length; i++) { u -= Util.exp(logW[i] - Z); if (u <= 0) return i; }
   return logW.length - 1;
 }
 
@@ -260,7 +260,7 @@ export function siteClassLogWeights(
   const logW: Real[] = [];
   for (let c = 0; c < Kc; c++) {
     const classes = blockHashes.map((h, k) => (k === iIdx ? c : (siteClass.get(h) ?? 0)));
-    logW.push(Math.log(piClass[c]) + dynfieldBlockLogLikMarginalised(history, root, blockCols, classes, rho, piField, S, eta, rhoChain, fr, sr));
+    logW.push(Util.log(piClass[c]) + dynfieldBlockLogLikMarginalised(history, root, blockCols, classes, rho, piField, S, eta, rhoChain, fr, sr));
   }
   return logW;
 }

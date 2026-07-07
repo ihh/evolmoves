@@ -23,7 +23,7 @@
  * `m_1 = 1`, so the per-column `branchP` mixture is exactly `exp(Q·t·η·1)` — Increment A's `branchP`.
  */
 import * as math from 'mathjs';
-import { Real } from '../mathutil';
+import { Real , Util } from '../mathutil';
 import { RateBins, SINGLE_RATE_BIN, discretisedGammaInvBins } from './dynfield-field-rate';
 
 export type { RateBins };
@@ -51,7 +51,7 @@ export function siteRateBinSig(bins: RateBins): string {
  */
 export function mixedBranchP(bins: RateBins, expmScaled: (m: Real) => number[][]): number[][] {
   if (bins.rates.length === 1 && bins.rates[0] === 1 && bins.logW[0] === 0) return expmScaled(1);
-  const w = bins.logW.map((lw) => Math.exp(lw));
+  const w = bins.logW.map((lw) => Util.exp(lw));
   let out: number[][] | null = null;
   for (let b = 0; b < bins.rates.length; b++) {
     const P = expmScaled(bins.rates[b]);

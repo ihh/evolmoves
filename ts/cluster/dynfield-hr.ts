@@ -23,7 +23,7 @@
  * (`U^last`): the LAST segment is a time-reversed bridge — `U^last_ij = π^k[i]·S[i,j]·W_j`, an i↔j
  * swap, NOT `Q·W` (reversibility-forced).
  */
-import { Real } from '../mathutil';
+import { Real , Util } from '../mathutil';
 
 // ── Field-side (F81-on-DP) closed forms ────────────────────────────────────────────────────────
 
@@ -31,7 +31,7 @@ import { Real } from '../mathutil';
  *  Returns `[P_XY, E_T (L,), E_N_theta]`.  Mirrors `hr.py:field_expected_dwell_jumps`. */
 export function fieldExpectedDwellJumps(rho: Real[], rhoChain: Real, thetaX: number, thetaY: number, t: Real): { PXY: Real; ET: Real[]; EN: Real } {
   const L = rho.length;
-  const gT = Math.exp(-rhoChain * t);
+  const gT = Util.exp(-rhoChain * t);
   const deltaXY = thetaX === thetaY ? 1 : 0;
   const PXY = gT * deltaXY + (1 - gT) * rho[thetaY];
   const I1 = rhoChain > 0 ? (1 - gT) / rhoChain : t;
@@ -56,7 +56,7 @@ export function fieldExpectedDwellJumps(rho: Real[], rhoChain: Real, thetaX: num
  *  Mirrors `hr.py:field_expected_arrivals`. */
 export function fieldExpectedArrivals(rho: Real[], rhoChain: Real, thetaX: number, thetaY: number, t: Real): Real[] {
   const L = rho.length;
-  const gT = Math.exp(-rhoChain * t);
+  const gT = Util.exp(-rhoChain * t);
   const I1 = rhoChain > 0 ? (1 - gT) / rhoChain : t;
   const deltaXY = thetaX === thetaY ? 1 : 0;
   const PXY = gT * deltaXY + (1 - gT) * rho[thetaY];
@@ -93,7 +93,7 @@ export function gtrEigendecomp(piK: Real[], S: Real[][]): GtrEig {
 export function gtrTransitionProb(eig: GtrEig, t: Real): Real[][] {
   const { xi, U, Dhalf } = eig;
   const A = xi.length;
-  const ex = xi.map((x) => Math.exp(x * t));
+  const ex = xi.map((x) => Util.exp(x * t));
   const P: Real[][] = Array.from({ length: A }, () => new Array<Real>(A).fill(0));
   for (let i = 0; i < A; i++) for (let j = 0; j < A; j++) { let s = 0; for (let al = 0; al < A; al++) s += U[i][al] * U[j][al] * ex[al]; P[i][j] = (Dhalf[j] / Dhalf[i]) * s; }
   return P;
@@ -107,7 +107,7 @@ export function gtrBridgeHr(piK: Real[], S: Real[][], X: number, Y: number, t: R
   const A = piK.length;
   const P = gtrTransitionProb(e, t);
   const PXY = P[X][Y];
-  const exT = xi.map((x) => Math.exp(x * t));
+  const exT = xi.map((x) => Util.exp(x * t));
   const J: Real[][] = Array.from({ length: A }, () => new Array<Real>(A).fill(0));
   for (let a = 0; a < A; a++) for (let b = 0; b < A; b++) { const d = xi[a] - xi[b]; J[a][b] = Math.abs(d) < 1e-12 ? t * exT[a] : (exT[a] - exT[b]) / d; }
   const factorYX = Dhalf[Y] / Dhalf[X];
@@ -128,16 +128,16 @@ export function gtrFreeEndHrAvgCase1(piK: Real[], S: Real[][], X: number, t: Rea
   const e = eig ?? gtrEigendecomp(piK, S);
   const { xi, U: Uv, Dhalf } = e;
   const A = piK.length;
-  const Z = Math.abs(delta) < 1e-12 ? t : (Math.exp(delta * t) - 1) / delta;
+  const Z = Math.abs(delta) < 1e-12 ? t : (Util.exp(delta * t) - 1) / delta;
   const Eh = new Array<Real>(A).fill(0);
   for (let a = 0; a < A; a++) {
     const xa = xi[a];
     if (Math.abs(xa) < 1e-12) {
-      Eh[a] = Math.abs(delta) < 1e-12 ? t / 2 : (t * Math.exp(delta * t) / (Math.exp(delta * t) - 1) - 1 / delta);
+      Eh[a] = Math.abs(delta) < 1e-12 ? t / 2 : (t * Util.exp(delta * t) / (Util.exp(delta * t) - 1) - 1 / delta);
     } else {
       const xpd = xa + delta;
-      if (Math.abs(xpd) < 1e-12) Eh[a] = (t + (Math.exp(-xa * t) - 1) / xa) / (Z * xa);
-      else Eh[a] = ((Math.exp(xpd * t) - 1) / xpd - Z) / (Z * xa);
+      if (Math.abs(xpd) < 1e-12) Eh[a] = (t + (Util.exp(-xa * t) - 1) / xa) / (Z * xa);
+      else Eh[a] = ((Util.exp(xpd * t) - 1) / xpd - Z) / (Z * xa);
     }
   }
   const factor = 1 / Dhalf[X];
@@ -154,10 +154,10 @@ export function gtrTransitionAvgCase1(piK: Real[], S: Real[][], X: number, t: Re
   const e = eig ?? gtrEigendecomp(piK, S);
   const { xi, U: Uv, Dhalf } = e;
   const A = piK.length;
-  const Z1 = Math.abs(delta) < 1e-12 ? t : (Math.exp(delta * t) - 1) / delta;
-  const pref = Math.exp(delta * t) / Math.max(Z1, 1e-300);
+  const Z1 = Math.abs(delta) < 1e-12 ? t : (Util.exp(delta * t) - 1) / delta;
+  const pref = Util.exp(delta * t) / Math.max(Z1, 1e-300);
   const Eexp = new Array<Real>(A).fill(0);
-  for (let al = 0; al < A; al++) { const d = xi[al] - delta; Eexp[al] = Math.abs(d) < 1e-12 ? pref * t : pref * (Math.exp(d * t) - 1) / d; }
+  for (let al = 0; al < A; al++) { const d = xi[al] - delta; Eexp[al] = Math.abs(d) < 1e-12 ? pref * t : pref * (Util.exp(d * t) - 1) / d; }
   const Pavg = new Array<Real>(A).fill(0);
   for (let a = 0; a < A; a++) { let s = 0; for (let al = 0; al < A; al++) s += Uv[X][al] * Uv[a][al] * Eexp[al]; Pavg[a] = (Dhalf[a] / Dhalf[X]) * s; }
   return Pavg;
@@ -189,8 +189,8 @@ export function hrClusterStats(
   const L = rho.length;
   const Ka = piArch.length, A = piArch[0].length, N = classes.length;
   const eigs = piArch.map((pk) => gtrEigendecomp(pk, S));
-  const betaT = rho.map((r) => Math.exp(-rhoChain * (1 - r) * t));
-  const gT = Math.exp(-rhoChain * t);
+  const betaT = rho.map((r) => Util.exp(-rhoChain * (1 - r) * t));
+  const gT = Util.exp(-rhoChain * t);
 
   const V = zeros2(Ka, A), W = zeros2(Ka, A);
   const U: Real[][][] = Array.from({ length: Ka }, () => zeros2(A, A));
@@ -245,7 +245,7 @@ export function hrClusterStats(
       const deltaLast = -deltaFirst;
       let Etau1: Real;
       if (Math.abs(deltaFirst) < 1e-12) Etau1 = t / 2;
-      else { const ex = Math.exp(deltaFirst * t); Etau1 = t * ex / (ex - 1) - 1 / deltaFirst; }
+      else { const ex = Util.exp(deltaFirst * t); Etau1 = t * ex / (ex - 1) - 1 / deltaFirst; }
       const EtauMtoT = t - Etau1;
 
       for (let n = 0; n < N; n++) {
@@ -324,8 +324,8 @@ export function jacobiEigSym(Ain: Real[][]): { values: Real[]; vectors: Real[][]
     for (let p = 0; p < n; p++) for (let q = p + 1; q < n; q++) {
       if (Math.abs(a[p][q]) < 1e-300) continue;
       const app = a[p][p], aqq = a[q][q], apq = a[p][q];
-      const phi = 0.5 * Math.atan2(2 * apq, aqq - app);
-      const c = Math.cos(phi), s = Math.sin(phi);
+      const phi = 0.5 * Util.atan2(2 * apq, aqq - app);
+      const c = Util.cos(phi), s = Util.sin(phi);
       for (let k = 0; k < n; k++) {
         const akp = a[k][p], akq = a[k][q];
         a[k][p] = c * akp - s * akq; a[k][q] = s * akp + c * akq;

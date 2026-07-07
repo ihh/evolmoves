@@ -25,7 +25,7 @@
  * `Σ log ρ_arch[arch]`, the TSB `Beta(1,α_arch)` on the ρ_arch sticks, `Beta(a,b)` on the field
  * sticks, and `Gamma(shape,rate)` on `rhoChain`.  `S`/`eta` are not sampled (no prior contribution).
  */
-import { Real, RandomNumberGenerator } from './../mathutil';
+import { Real, RandomNumberGenerator , Util } from './../mathutil';
 import { ChainState, StateSlot, Operator, EffectClass } from '../priors';
 import { buildClusterContext } from './cluster-likelihood';
 import { sampleDirichlet, logDirichletDensity } from '../substmodels/gtr';
@@ -45,16 +45,16 @@ import { collectBlockCherries, blockClusterCherry } from './dynfield-hr-accum';
 /** Box–Muller standard normal. */
 function sampleNormal(rng: RandomNumberGenerator): Real {
   const u1 = Math.max(rng(), 1e-300), u2 = rng();
-  return Math.sqrt(-2 * Math.log(u1)) * Math.cos(2 * Math.PI * u2);
+  return Math.sqrt(-2 * Util.log(u1)) * Util.cos(2 * Math.PI * u2);
 }
 /** Clamp an adaptive step into a sane range. */
 function clampStep(s: Real): Real { return Math.min(10, Math.max(1e-3, s)); }
-const logit = (p: Real): Real => Math.log(p / (1 - p));
-const sigmoid = (x: Real): Real => 1 / (1 + Math.exp(-x));
+const logit = (p: Real): Real => Util.log(p / (1 - p));
+const sigmoid = (x: Real): Real => 1 / (1 + Util.exp(-x));
 /** log density of `Beta(x | a, b)`. */
 function logBetaPdf(x: Real, a: Real, b: Real): Real {
   if (x <= 0 || x >= 1) return -Infinity;
-  return (a - 1) * Math.log(x) + (b - 1) * Math.log(1 - x) - (lgamma(a) + lgamma(b) - lgamma(a + b));
+  return (a - 1) * Util.log(x) + (b - 1) * Util.log(1 - x) - (lgamma(a) + lgamma(b) - lgamma(a + b));
 }
 
 /** Prior hyperparameters for the field parameters (see {@link dynfieldFieldParamLogPrior}). */
@@ -104,7 +104,7 @@ export function dynfieldFieldParamLogPrior(extra: Map<string, StateSlot>, priors
   // each row is used once, so this equals Σ_{c,θ} logDir(piField row) — bit-identical).
   for (let k = 0; k < Ka; k++) lp += logDirichletDensity(archRow(arch.piArchFlat, k, A), filled(A, aPa));
   // Archetype-assignment categorical prior Σ_{c,θ} log ρ_arch[arch(c,θ)].
-  for (const k of arch.archAssignFlat) lp += Math.log(Math.max(arch.rhoArch[Math.round(k)], 1e-300));
+  for (const k of arch.archAssignFlat) lp += Util.log(Math.max(arch.rhoArch[Math.round(k)], 1e-300));
   // TSB Beta(1, α_arch) prior on the ρ_arch sticks (reconstruct from ρ_arch).
   const archBetas = rhoArchToBetas(arch.rhoArch);
   for (const b of archBetas) lp += logBetaPdf(b, 1, arch.alphaArch);
@@ -240,7 +240,7 @@ export class PiArchBlockGibbsOperator implements Operator {
   }
   // S → target 0.30 accept; K → throughput (K·accept) hill-climb (mirrors FreqBlockOperator).
   adapt(a: { acceptanceRate: number }): void {
-    this.S = Math.max(2, Math.min(5000, this.S * Math.exp(0.4 * (0.30 - a.acceptanceRate))));
+    this.S = Math.max(2, Math.min(5000, this.S * Util.exp(0.4 * (0.30 - a.acceptanceRate))));
     if (++this.nAdapt % 4 === 0) { const tput = this.K * a.acceptanceRate; if (tput < this.lastTput) this.kDir = -this.kDir; this.K = Math.max(2, Math.min(this.A, this.K + this.kDir)); this.lastTput = tput; }
   }
 }
@@ -349,12 +349,12 @@ export class RhoChainSlideOperator implements Operator {
     const cur = state.extra.get(DYNFIELD_RHOCHAIN_SLOT)?.value as number[] | undefined;
     if (!cur) throw new Error('dynfield.rhoChainSlide: dynfield.rhoChain slot absent');
     const z = this.sigma * sampleNormal(rng);
-    const next = cur[0] * Math.exp(z);
+    const next = cur[0] * Util.exp(z);
     const extra = new Map(state.extra);
     extra.set(DYNFIELD_RHOCHAIN_SLOT, { kind: 'RealArray', value: [next] });
     return { proposed: { history: state.history, extra }, logHR: z };   // log(ρ'/ρ) = z
   }
-  adapt(a: { acceptanceRate: number }): void { this.sigma = clampStep(this.sigma * Math.exp(a.acceptanceRate - 0.44)); }
+  adapt(a: { acceptanceRate: number }): void { this.sigma = clampStep(this.sigma * Util.exp(a.acceptanceRate - 0.44)); }
 }
 
 // ── Archetype-assignment reassign Gibbs + ρ_arch TSB conjugate Gibbs ─────────────────────────────
@@ -384,8 +384,8 @@ export function archReassignGibbsOperator(cfg: { weight?: Real } = {}): Operator
       const A = p.S.length, Ka = Math.round(arch.piArchFlat.length / A);
       const Kc = p.piClass.length, L = p.rho.length;
       const piArch = Array.from({ length: Ka }, (_u, k) => archRow(arch.piArchFlat, k, A));
-      const logRhoArch = arch.rhoArch.map((r) => Math.log(Math.max(r, 1e-300)));
-      const logPiArch = piArch.map((row) => row.map((v) => Math.log(Math.max(v, 1e-300))));
+      const logRhoArch = arch.rhoArch.map((r) => Util.log(Math.max(r, 1e-300)));
+      const logPiArch = piArch.map((row) => row.map((v) => Util.log(Math.max(v, 1e-300))));
       // Per-(c,θ) state-entry counts N[c,θ,a] under the CURRENT assignment.
       const Ncth = accumPerCthCounts(state, p);
       const newAssign = arch.archAssignFlat.slice();
@@ -457,10 +457,10 @@ export class RhoBetaSlideOperator implements Operator {
     next[i] = bNew;
     const extra = new Map(state.extra);
     extra.set(DYNFIELD_RHOBETAS_SLOT, { kind: 'RealArray', value: next });
-    const logHR = (Math.log(bNew) + Math.log(1 - bNew)) - (Math.log(b) + Math.log(1 - b));
+    const logHR = (Util.log(bNew) + Util.log(1 - bNew)) - (Util.log(b) + Util.log(1 - b));
     return { proposed: { history: state.history, extra }, logHR };
   }
-  adapt(a: { acceptanceRate: number }): void { this.sigma = clampStep(this.sigma * Math.exp(a.acceptanceRate - 0.44)); }
+  adapt(a: { acceptanceRate: number }): void { this.sigma = clampStep(this.sigma * Util.exp(a.acceptanceRate - 0.44)); }
 }
 
 // ── Increment B/C rate-mixture hyperparameter RW-MH moves (α_γ multiplicative, p_inv logit) ──────
@@ -489,12 +489,12 @@ function rateAlphaSlide(name: string, slot: string, sigma0: Real, weight: Real):
       const cur = state.extra.get(slot)?.value as number[] | undefined;
       if (!cur) return { proposed: state, logHR: 0 };            // axis off ⇒ inert
       const z = sigma * sampleNormal(rng);
-      const next = [cur[0], cur[1] * Math.exp(z), cur[2]];
+      const next = [cur[0], cur[1] * Util.exp(z), cur[2]];
       const extra = new Map(state.extra);
       extra.set(slot, { kind: 'RealArray', value: next });
       return { proposed: { history: state.history, extra }, logHR: z };   // log(α'/α)
     },
-    adapt: (a: { acceptanceRate: number }): void => { sigma = clampStep(sigma * Math.exp(a.acceptanceRate - 0.44)); },
+    adapt: (a: { acceptanceRate: number }): void => { sigma = clampStep(sigma * Util.exp(a.acceptanceRate - 0.44)); },
   };
 }
 
@@ -518,10 +518,10 @@ function ratePinvSlide(name: string, slot: string, sigma0: Real, weight: Real): 
       const next = [cur[0], cur[1], pNew];
       const extra = new Map(state.extra);
       extra.set(slot, { kind: 'RealArray', value: next });
-      const logHR = (Math.log(pNew) + Math.log(1 - pNew)) - (Math.log(p) + Math.log(1 - p));
+      const logHR = (Util.log(pNew) + Util.log(1 - pNew)) - (Util.log(p) + Util.log(1 - p));
       return { proposed: { history: state.history, extra }, logHR };
     },
-    adapt: (a: { acceptanceRate: number }): void => { sigma = clampStep(sigma * Math.exp(a.acceptanceRate - 0.44)); },
+    adapt: (a: { acceptanceRate: number }): void => { sigma = clampStep(sigma * Util.exp(a.acceptanceRate - 0.44)); },
   };
 }
 
@@ -547,9 +547,9 @@ export function siteRatePinvSlideOperator(sigma = 0.3, weight = 0): Operator {
 /** Draw an index from unnormalised log-weights (subtractive cumulative). */
 function drawCategoricalLogW(logW: Real[], rng: RandomNumberGenerator): number {
   let mx = -Infinity; for (const w of logW) if (w > mx) mx = w;
-  let Z = 0; for (const w of logW) Z += Math.exp(w - mx);
+  let Z = 0; for (const w of logW) Z += Util.exp(w - mx);
   let u = rng() * Z;
-  for (let i = 0; i < logW.length; i++) { u -= Math.exp(logW[i] - mx); if (u <= 0) return i; }
+  for (let i = 0; i < logW.length; i++) { u -= Util.exp(logW[i] - mx); if (u <= 0) return i; }
   return logW.length - 1;
 }
 
