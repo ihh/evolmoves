@@ -56,7 +56,7 @@ export function DashboardPanel({ s }: { s: SamplerState }) {
                 <div className="sampler-snapshot">
                     <div className="snap-item snap-history">
                         <div className="snap-label">tree + alignment <span className="small muted">· ancestral rows · size ∝ recent change · pulse ∝ column entropy</span></div>
-                        <LiveHistoryView snapshot={s.snapshot} />
+                        <LiveHistoryView snapshot={s.snapshot} running={s.status === 'running'} />
                     </div>
                 </div>
             )}
