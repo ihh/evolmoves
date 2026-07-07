@@ -66,7 +66,7 @@ import { logPathTransProb, logPairAlignGapProb, StripPath } from '../hmm';
 import {
     SmideStatePath, SmideStateIndex,
 } from '../smide';
-import { mersenneTwisterRNG } from '../rng';
+import { mersenneTwisterRNG, forkRng } from '../rng';
 import {
     AlignSubtree, AlignSubtreeBreakdown, SampleSubtree, SamplePaths,
     SampleMidpoint, logSampledMidpointPathProb,
@@ -208,7 +208,7 @@ async function sampleProposalsFrom(
         let proposed: History, logHR: number, breakdown: AlignSubtreeBreakdown;
         try {
             [proposed, logHR, breakdown] = await AlignSubtree(
-                rng, nodesToRealign, subtreeRoot, filtered, sourceHistory,
+                forkRng(rng), nodesToRealign, subtreeRoot, filtered, sourceHistory,
                 bandWidth, params,
             );
         } catch {
@@ -253,7 +253,7 @@ async function materializeKeyMatch(
         nodesToRealign.add(subtreeRoot);
         try {
             const [proposed, logHR] = await AlignSubtree(
-                rng, nodesToRealign, subtreeRoot, filtered, sourceHistory,
+                forkRng(rng), nodesToRealign, subtreeRoot, filtered, sourceHistory,
                 bandWidth, params,
             );
             if (!isValidHistory(proposed) || !Number.isFinite(logHR)) continue;

@@ -47,7 +47,7 @@ import { ChainState, StateSlot, LogTargetTerm, Operator, OperatorAdaptArgs, Effe
 import { nodeTimesFromState } from '../tree-state';
 import { rootAgeLogPrior } from './yule';
 import { lambdaMuFromDiversificationTurnover } from './birth-death';
-import { Real, RandomNumberGenerator } from '../mathutil';
+import { Real, RandomNumberGenerator, Util } from '../mathutil';
 
 const DIVERSIFICATION_SLOT = 'bd.diversification';   // d = λ − μ  (>0)
 const TURNOVER_SLOT = 'bd.turnover';                 // ε = μ/λ    (∈ [0,1))
@@ -73,7 +73,7 @@ export function fbdC1C2(lambda: Real, mu: Real, psi: Real, rho: Real): { c1: Rea
  *  `\eqref{eq:fbdfunctions}`. */
 export function fbdE(age: Real, lambda: Real, mu: Real, psi: Real, rho: Real): Real {
     const { c1, c2 } = fbdC1C2(lambda, mu, psi, rho);
-    const e = Math.exp(-c1 * age);
+    const e = Util.exp(-c1 * age);
     const num = e * (1 - c2) - (1 + c2);
     const den = e * (1 - c2) + (1 + c2);
     return ((lambda + mu + psi) + c1 * (num / den)) / (2 * lambda);
@@ -85,9 +85,9 @@ export function fbdE(age: Real, lambda: Real, mu: Real, psi: Real, rho: Real): R
 export function fbdLogQ(age: Real, lambda: Real, mu: Real, psi: Real, rho: Real): Real {
     const { c1, c2 } = fbdC1C2(lambda, mu, psi, rho);
     if (!(c1 > 0)) return -Infinity;
-    const den = Math.exp(-c1 * age) * (1 - c2) + (1 + c2);
+    const den = Util.exp(-c1 * age) * (1 - c2) + (1 + c2);
     if (!(den > 0) || !Number.isFinite(den)) return -Infinity;
-    return Math.log(4) - c1 * age - 2 * Math.log(den);
+    return Util.log(4) - c1 * age - 2 * Util.log(den);
 }
 
 // ---------------------------------------------------------------------------
@@ -124,9 +124,9 @@ export function fbdLogDensity(
     if (nInternal !== N - 1) return -Infinity;
     const rootAge = internalAgesAsc[nInternal - 1];
 
-    let lp = (nExtant > 0 ? nExtant * Math.log(rho) : 0)
-        + (N - 1) * Math.log(lambda)
-        + (nSerial > 0 ? nSerial * Math.log(psi) : 0);
+    let lp = (nExtant > 0 ? nExtant * Util.log(rho) : 0)
+        + (N - 1) * Util.log(lambda)
+        + (nSerial > 0 ? nSerial * Util.log(psi) : 0);
     // Branching nodes: Σ log q(t_i), plus the extra origin q(t_root) (the "doubled root").
     for (const t of internalAgesAsc) {
         if (!(t >= 0) || !Number.isFinite(t)) return -Infinity;
@@ -145,7 +145,7 @@ export function fbdLogDensity(
     if (conditionOnSampling) {
         const oneMinusE = 1 - fbdE(rootAge, lambda, mu, psi, rho);
         if (!(oneMinusE > 0)) return -Infinity;
-        lp -= Math.log(oneMinusE);
+        lp -= Util.log(oneMinusE);
     }
     return lp;
 }
@@ -188,7 +188,7 @@ function readScalar(state: ChainState, slot: string, fallback: Real): Real {
 /** Standard normal from two uniforms (Box–Muller). */
 function stdNormal(rng: RandomNumberGenerator): Real {
     const u1 = Math.max(rng(), 1e-300), u2 = rng();
-    return Math.sqrt(-2 * Math.log(u1)) * Math.cos(2 * Math.PI * u2);
+    return Math.sqrt(-2 * Util.log(u1)) * Util.cos(2 * Math.PI * u2);
 }
 
 /** Multiplicative (log-space) random-walk MH on the positive serial sampling rate ψ
@@ -206,15 +206,15 @@ class SerialRateSlideOperator implements Operator {
 
     constructor(private readonly fallback: Real, weight: Real, initialSigma: Real) {
         this.weight = weight;
-        this.logSigma = Math.log(initialSigma);
+        this.logSigma = Util.log(initialSigma);
     }
 
     propose(state: ChainState, rng: RandomNumberGenerator): { proposed: ChainState; logHR: Real } {
         const psi = readScalar(state, SERIAL_RATE_SLOT, this.fallback);
-        const psiNew = psi * Math.exp(Math.exp(this.logSigma) * stdNormal(rng));
+        const psiNew = psi * Util.exp(Util.exp(this.logSigma) * stdNormal(rng));
         const patched = new Map(state.extra);
         patched.set(SERIAL_RATE_SLOT, { kind: 'RealArray', value: [psiNew] });
-        return { proposed: { history: state.history, extra: patched }, logHR: Math.log(psiNew) - Math.log(psi) };
+        return { proposed: { history: state.history, extra: patched }, logHR: Util.log(psiNew) - Util.log(psi) };
     }
 
     adapt(args: OperatorAdaptArgs): void {
@@ -236,14 +236,14 @@ class DiversificationSlideOperator implements Operator {
     private logSigma: Real;
     private readonly targetRate = 0.44;
     constructor(private readonly fallback: Real, weight: Real, initialSigma: Real) {
-        this.weight = weight; this.logSigma = Math.log(initialSigma);
+        this.weight = weight; this.logSigma = Util.log(initialSigma);
     }
     propose(state: ChainState, rng: RandomNumberGenerator): { proposed: ChainState; logHR: Real } {
         const d = readScalar(state, DIVERSIFICATION_SLOT, this.fallback);
-        const dNew = d * Math.exp(Math.exp(this.logSigma) * stdNormal(rng));
+        const dNew = d * Util.exp(Util.exp(this.logSigma) * stdNormal(rng));
         const patched = new Map(state.extra);
         patched.set(DIVERSIFICATION_SLOT, { kind: 'RealArray', value: [dNew] });
-        return { proposed: { history: state.history, extra: patched }, logHR: Math.log(dNew) - Math.log(d) };
+        return { proposed: { history: state.history, extra: patched }, logHR: Util.log(dNew) - Util.log(d) };
     }
     adapt(args: OperatorAdaptArgs): void {
         if (!args.isBurnIn) return;
@@ -261,19 +261,19 @@ class TurnoverSlideOperator implements Operator {
     private logSigma: Real;
     private readonly targetRate = 0.44;
     constructor(private readonly fallback: Real, weight: Real, initialSigma: Real) {
-        this.weight = weight; this.logSigma = Math.log(initialSigma);
+        this.weight = weight; this.logSigma = Util.log(initialSigma);
     }
     propose(state: ChainState, rng: RandomNumberGenerator): { proposed: ChainState; logHR: Real } {
         const eps = readScalar(state, TURNOVER_SLOT, this.fallback);
         if (!(eps > 0) || !(eps < 1)) {
             return { proposed: { history: state.history, extra: state.extra }, logHR: -Infinity };
         }
-        const y = Math.log(eps / (1 - eps));
-        const yNew = y + Math.exp(this.logSigma) * stdNormal(rng);
-        const epsNew = 1 / (1 + Math.exp(-yNew));
+        const y = Util.log(eps / (1 - eps));
+        const yNew = y + Util.exp(this.logSigma) * stdNormal(rng);
+        const epsNew = 1 / (1 + Util.exp(-yNew));
         const patched = new Map(state.extra);
         patched.set(TURNOVER_SLOT, { kind: 'RealArray', value: [epsNew] });
-        const logHR = Math.log(epsNew * (1 - epsNew)) - Math.log(eps * (1 - eps));
+        const logHR = Util.log(epsNew * (1 - epsNew)) - Util.log(eps * (1 - eps));
         return { proposed: { history: state.history, extra: patched }, logHR };
     }
     adapt(args: OperatorAdaptArgs): void {
@@ -389,9 +389,9 @@ export function fbdTerm(opts: FbdOpts = {}): LogTargetTerm {
             const { lambda, mu } = lambdaMuFromDiversificationTurnover(d, eps);
             const { nExtant, serialTipAges, internalAgesAsc, rootAge } = fbdTreeStats(state.history.tree, nodeTimes);
             return fbdLogDensity(internalAgesAsc, serialTipAges, nExtant, lambda, mu, psi, rho, cond)
-                + (Math.log(dRate) - dRate * d)          // d ~ Exp(dRate)
+                + (Util.log(dRate) - dRate * d)          // d ~ Exp(dRate)
                 + 0                                       // ε ~ Uniform(0,1) ⇒ log density 0
-                + (Math.log(psiRate) - psiRate * psi)     // ψ ~ Exp(psiRate)
+                + (Util.log(psiRate) - psiRate * psi)     // ψ ~ Exp(psiRate)
                 + rootAgeLogPrior(rootAge, rootRate);
         },
         operators: [
@@ -401,10 +401,10 @@ export function fbdTerm(opts: FbdOpts = {}): LogTargetTerm {
         ],
         sampleInitial: (rng: RandomNumberGenerator): Map<string, StateSlot> => {
             let u = rng(); while (u <= 0) u = rng();
-            const d = -Math.log(u) / dRate;          // d ~ Exp(dRate)
+            const d = -Util.log(u) / dRate;          // d ~ Exp(dRate)
             let eps = rng(); while (eps <= 0 || eps >= 1) eps = rng();   // ε ~ Uniform(0,1) open
             let up = rng(); while (up <= 0) up = rng();
-            const psi = -Math.log(up) / psiRate;     // ψ ~ Exp(psiRate)
+            const psi = -Util.log(up) / psiRate;     // ψ ~ Exp(psiRate)
             return new Map<string, StateSlot>([
                 [DIVERSIFICATION_SLOT, { kind: 'RealArray', value: [d] }],
                 [TURNOVER_SLOT, { kind: 'RealArray', value: [eps] }],

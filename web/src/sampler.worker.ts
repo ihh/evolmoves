@@ -1,54 +1,51 @@
 /**
- * sampler.worker.ts — the in-browser MCMC Web Worker (EvolBrew Phase-2).
+ * sampler.worker.ts — the in-browser MCMC Web Worker (EvolBrew Phase-2), EPOCH edition.
  *
- * On a `start` message it initialises the browser WASM kernel, reconstructs the run inputs
- * from the app's built `RunManifest`, and runs ONE single-chain MCMC via
- * `runSingleChainAnalysis`, streaming setup / per-sample scalars / a periodic MSA snapshot /
- * a final summary back to the main thread through the `sampler-protocol` messages.  A `cancel`
- * message sets a cooperative flag (the hook also `terminate()`s the worker, which is authoritative).
+ * A run is a CHAIN of fixed-size EPOCHS (`ts/ledger/epoch.ts`).  On `start` the worker initialises
+ * the browser WASM kernel, reconstructs the run inputs + the base MCMC config from the app's built
+ * `RunManifest`, builds a GENESIS checkpoint, and runs ONE epoch of N iterations — streaming setup /
+ * per-sample scalars / a periodic MSA snapshot / consensus / a summary back to the main thread.  It
+ * then RETAINS the checkpoint.  A `runMore` message runs ANOTHER epoch of N from that exact
+ * `{ state, rngState }` position and APPENDS to the compounding trace — bit-exactly resumable, each
+ * epoch a signed ledger block.  A `cancel` sets a cooperative flag (the hook also `terminate()`s).
  *
- * fs-free by construction: `runSingleChainAnalysis`'s static import closure is node-builtin-free
- * (checkpoint-store / leaf-annotations fs use is behind lazy `require`s never reached here — no
- * snapshotPath, no annotation file load), and `initBrowserWasm`/`resolveRunInputs`/`overviewMatrix`
- * all use only browser-safe modules.
+ * fs-free by construction: `buildAnalysisConfig` + `runEpoch`'s static import closure is
+ * node-builtin-free (the checkpoint-store / leaf-annotations fs use is behind lazy `require`s never
+ * reached here — no snapshotPath, no annotation file load).
  */
 import { initBrowserWasm } from '../../ts/wasm/wasm-loader';
-import { runSingleChainAnalysis, type AnalysisSetup } from '../../ts/run-analysis';
+import { buildAnalysisConfig } from '../../ts/run-analysis';
 import { BuildMSA, type History } from '../../ts/history';
-import { GetTreeNodes, treeToNewick } from '../../ts/tree';
+import { GetTreeNodes } from '../../ts/tree';
+import { sampleAncestralSequences } from '../../ts/ancestral';
+import { seededRNG } from '../../ts/rng';
+import { setGpuPolicy, forwardGpuEnabled } from '../../ts/gpu-policy';
+import { enablePerfCounters, resetPerfCounters, getPerfBreakdown } from '../../ts/perf-counters';
+import { resetTierUsage, summarizeTierUsage } from '../../ts/tier-usage';
+import type { NodeSeqMap, Alphabet } from '../../ts/sequence';
 import type { StateSlot } from '../../ts/priors';
+import type { TKF92Params } from '../../ts/tkf';
+import type { MCMCConfig } from '../../ts/mcmc-runner';
+import { genesisCheckpoint, runEpoch, type LedgerCheckpoint } from '../../ts/ledger/epoch';
+import type { LedgerTier } from '../../ts/ledger/block';
 import { resolveRunInputs } from './sampler-inputs';
-import { overviewMatrix } from './data-input';
+import { computeConsensus, liveSnapshot } from './data-input';
 import type { ToWorker, FromWorker } from './sampler-protocol';
 
 let cancelled = false;
 const post = (m: FromWorker) => (self as unknown as Worker).postMessage(m);
+const diag = (text: string) => { console.log('[EvolBrew worker]', text); post({ type: 'diag', text }); };
 
-/** The current sampled tree as a Newick string (for the dashboard's live tree glyph) — mirrors the
- *  `historyToStockholm` #=GF NH construction (root = max node id; Node<i> fallback names). */
-function historyNewick(h: History): string {
-    const rootNode = Math.max(...GetTreeNodes(h.tree));
-    const names = Array.from({ length: rootNode + 1 }, (_, i) => `Node${i}`);
-    for (const [node, name] of h.nodeName.nodeToName.entries()) if (node < names.length) names[node] = name;
-    return treeToNewick(h.tree, h.branchLength, names, rootNode);
-}
+const BOIL_K = 4;                // ancestral "boil": independent exact posterior draws shipped per snapshot
+const BOIL_CELL_CAP = 300_000;   // skip the boil (K→1) above ~this many node×col×K cells (data volume)
 
 // Large / structural slots we never surface as a scalar trace series.
 const SKIP_SLOTS = new Set(['tree.branchLengths']);
-// Friendly component labels for a few well-known small RealArray slots.  A `null` entry hides
-// that component (none here, but the mechanism is used by the length-1/length-N fallback below).
 const FRIENDLY: Record<string, (string | null)[]> = {
     'indel.rates': ['λ', 'μ', 'r'],
     'codon.omega': ['ω'],
 };
 
-/**
- * Discover small numeric scalars to plot from the current history + the latest `ChainState.extra`.
- * Always includes two history-derived structural scalars (tree length, MSA width); then surfaces any
- * `extra` slot whose value is a number or a short (≤6) numeric array — so sampled term parameters
- * (indel rates, ω, bd.diversification, yule.lambda, growth rates, …) appear with NO per-plugin code.
- * Long arrays (profiles, per-branch vectors, node-time vectors) are skipped.
- */
 function scalarsFromExtra(extra: Map<string, StateSlot> | undefined, h: History): Record<string, number> {
     const out: Record<string, number> = {
         'tree length': [...h.branchLength.values()].reduce((a, b) => a + b, 0),
@@ -63,7 +60,7 @@ function scalarsFromExtra(extra: Map<string, StateSlot> | undefined, h: History)
             const labels = FRIENDLY[name];
             v.forEach((x: number, i: number) => {
                 const lbl = labels?.[i];
-                if (lbl === null) return;                       // explicitly hidden component
+                if (lbl === null) return;
                 const key = lbl ?? (v.length === 1 ? name : `${name}[${i}]`);
                 out[key] = x;
             });
@@ -72,59 +69,213 @@ function scalarsFromExtra(extra: Map<string, StateSlot> | undefined, h: History)
     return out;
 }
 
-/** The always-on series (params appear lazily as they show up in `sample` messages). */
-function baseSeriesNames(_setup: AnalysisSetup): string[] {
-    return ['logL', 'logPrior', 'tree length', 'MSA width'];
+// ---- persistent run state (survives across epochs so "Run N more" compounds the same chain) ----
+let inited = false;
+let checkpoint: LedgerCheckpoint | null = null;
+let baseConfig: MCMCConfig | null = null;
+let alphabet: Alphabet | null = null;
+let params: TKF92Params | null = null;
+let epochSize = 0;
+/** The compounding thinned trace (sampled histories accumulated across every epoch) — fed to the
+ *  posterior consensus, so "Run N more" refines the SAME consensus rather than resetting it. */
+let accumHistories: History[] = [];
+let accumScores: number[] = [];
+let latestExtra: Map<string, StateSlot> | undefined;
+let cumulativeIter = 0;
+let sampleCount = 0;
+let lastLogL = Number.NaN;
+// live-snapshot cadence (wall-clock, not iteration count — a slow device stays responsive).
+let lastProgressMs = 0, lastSnapshotMs = 0, snapshotFloorMs = 700;
+let runStartMs = 0, totalSnapMs = 0, lastPerfMs = 0;
+const PROGRESS_MS = 200, PERF_MS = 5000;
+
+/** Build the live snapshot (leaves + K ancestral-boil draws + tree layout) from the CURRENT state. */
+function buildSnapshot(h: History): ReturnType<typeof liveSnapshot> {
+    let draws: NodeSeqMap[] = [];
+    try {
+        const root = Math.max(...GetTreeNodes(h.tree));
+        const K = GetTreeNodes(h.tree).size * BuildMSA(h).length * BOIL_K <= BOIL_CELL_CAP ? BOIL_K : 1;
+        for (let k = 0; k < K; k++) draws.push(sampleAncestralSequences(h, params!.sub, root, seededRNG(0x5eed + k * 7919)));
+    } catch { draws = []; }
+    return liveSnapshot(h, alphabet!, draws[0], draws.length > 1 ? draws : undefined);
+}
+
+/** Per-iteration hook: cache extra + drive iter count AND the live snapshot on a wall-clock schedule. */
+function onSampleState(h: History, extra: Map<string, StateSlot> | undefined): void {
+    latestExtra = extra;
+    cumulativeIter++;
+    if (cancelled) return;
+    const now = performance.now();
+    if (!runStartMs) runStartMs = now;
+    if (now - lastProgressMs > PROGRESS_MS) {
+        post({ type: 'progress', iter: cumulativeIter, total: (checkpoint ? checkpoint.height + 1 : 1) * epochSize });
+        lastProgressMs = now;
+    }
+    if (now - lastSnapshotMs > snapshotFloorMs) {
+        const t0 = performance.now();
+        post({ type: 'msa', iter: cumulativeIter, snapshot: buildSnapshot(h) });
+        const buildMs = performance.now() - t0;
+        totalSnapMs += buildMs;
+        snapshotFloorMs = Math.max(700, buildMs * 3);
+        lastSnapshotMs = performance.now();
+    }
+    if (now - lastPerfMs > PERF_MS) {
+        const runMs = now - runStartMs;
+        diag(`perf: ${cumulativeIter} iters · ${(1000 * cumulativeIter / Math.max(1, runMs)).toFixed(2)} iters/s · snapshot-build = ${(100 * totalSnapMs / Math.max(1, runMs)).toFixed(0)}% of worker`);
+        const phases = getPerfBreakdown().map(p => `${p.label} ${(100 * p.ms / Math.max(1, runMs)).toFixed(0)}% (${p.n})`).join(' · ');
+        if (phases) diag(`phases: ${phases}`);
+        diag(`tiers: ${summarizeTierUsage()}`);
+        lastPerfMs = now;
+    }
+}
+
+/** Thinned samples feed the trace plots (recorded, statistically-thinned samples). */
+function onThinnedSample(h: History, logL: number, logPrior: number, iter: number): void {
+    if (cancelled) return;
+    post({ type: 'sample', iter: cumulativeIter, logL, logPrior, params: scalarsFromExtra(latestExtra, h) });
+    sampleCount++;
+    lastLogL = logL;
+}
+
+/** Decode + post the posterior consensus from the compounding trace (guarded: needs ≥ 2 samples). */
+function postConsensus(): void {
+    if (accumHistories.length < 2) return;
+    try {
+        const scores = accumScores.length === accumHistories.length ? accumScores : undefined;
+        const c = computeConsensus(accumHistories, alphabet!, scores);
+        post({
+            type: 'results',
+            consensusMsa: c.consensusMsa, consensusNewick: c.consensusNewick,
+            meaScore: c.meaScore, mccScore: c.mccScore, nSamples: c.nSamples,
+            columnReliabilities: c.columnReliabilities,
+        });
+    } catch (err) {
+        console.warn('EvolBrew: consensus decode skipped:', err);
+    }
+}
+
+/** Run ONE epoch from the retained checkpoint, compound the trace, post consensus + done. */
+async function runOneEpoch(): Promise<void> {
+    if (!checkpoint || !baseConfig || !alphabet) throw new Error('runOneEpoch: no checkpoint (start first).');
+    diag(`epoch ${checkpoint.height + 1}: ${epochSize} iters from height ${checkpoint.height}`);
+    const { checkpoint: next, result } = await runEpoch(checkpoint, baseConfig, alphabet);
+    checkpoint = next;
+    // Compound the thinned trace across epochs (the consensus refines rather than resets).
+    for (const s of result.sampledHistories) accumHistories.push(s);
+    for (const s of result.logLikelihoodThinned) accumScores.push(s);
+    if (result.logLikelihoods.length > 0) lastLogL = result.logLikelihoods[result.logLikelihoods.length - 1];
+
+    postConsensus();
+    post({
+        type: 'done',
+        summary: {
+            iterations: cumulativeIter,
+            samples: sampleCount,
+            finalLogL: lastLogL,
+            acceptance: Object.fromEntries(result.trace.acceptanceRates),
+            stoppedReason: result.stoppedReason,
+            epochSize,
+            chainHeight: checkpoint.height,
+            blockHash: checkpoint.blockHash,
+            chainId: checkpoint.chainId,
+            tier: checkpoint.tier,
+            latestBlock: checkpoint.blocks[checkpoint.blocks.length - 1],   // newest epoch's claim → main thread signs + posts
+        },
+    });
+}
+
+/** One-time WASM init + backend probe (idempotent — subsequent epochs skip it). */
+async function ensureInit(gpuPolicy: string | undefined): Promise<void> {
+    if (inited) return;
+    setGpuPolicy((gpuPolicy as 'both' | 'neither') ?? 'both');
+    enablePerfCounters(true); resetPerfCounters(); resetTierUsage();
+    diag(`worker start · gpuPolicy=${gpuPolicy ?? 'both'} · ${navigator.userAgent}`);
+    try {
+        const wasmUrl = new URL('../../rust/pkg-web/evolmoves_bg.wasm', import.meta.url).href;
+        const r = await fetch(wasmUrl, { method: 'GET' });
+        diag(`wasm probe: HTTP ${r.status} · type=${r.headers.get('content-type')} · ${wasmUrl}`);
+    } catch (pe) { diag(`wasm probe FAILED: ${(pe as Error)?.message}`); }
+    diag('initBrowserWasm: start');
+    try { await initBrowserWasm(); diag('initBrowserWasm: OK'); }
+    catch (ie) { diag(`initBrowserWasm: FAILED — ${(ie as Error)?.message}`); throw ie; }
+    try {
+        if (!forwardGpuEnabled()) { diag('compute backend: WASM/CPU (GPU disabled by policy)'); }
+        else {
+            const gpu = (globalThis as unknown as { navigator?: { gpu?: unknown } }).navigator?.gpu;
+            if (!gpu) { diag('compute backend: WASM (navigator.gpu ABSENT in this Worker ⇒ no WebGPU)'); }
+            else {
+                const { tryGetHost } = await import('../../ts/webgpu/host');
+                const host = await tryGetHost();
+                diag(`compute backend: ${host ? 'WebGPU / WGSL (GPU host acquired)' : 'WASM (navigator.gpu present but adapter/host init failed)'}`);
+            }
+        }
+    } catch (ge) { diag(`compute backend: WASM (WebGPU probe error: ${(ge as Error)?.message})`); }
+    inited = true;
 }
 
 self.onmessage = async (e: MessageEvent<ToWorker>) => {
     const msg = e.data;
     if (msg.type === 'cancel') { cancelled = true; return; }
+
+    if (msg.type === 'runMore') {
+        // Resume the SAME chain: run one more epoch of N, appending to the compounding trace.
+        try {
+            if (!checkpoint) { post({ type: 'error', message: 'No checkpoint to resume — start a run first.' }); return; }
+            cancelled = false;   // a fresh user-initiated epoch (clears any prior cooperative stop)
+            await runOneEpoch();
+        } catch (err) {
+            post({ type: 'error', message: String((err as Error)?.message ?? err), stack: (err as Error)?.stack });
+        }
+        return;
+    }
+
     if (msg.type !== 'start') return;
     try {
-        await initBrowserWasm();                                     // MUST precede the first MCMC step
-        const { initialHistory, params, alphabet, opts } = resolveRunInputs(msg.manifest);
-        const total = Number(opts.iterations);
-        let latestExtra: Map<string, StateSlot> | undefined;
-        let sampleCount = 0;
-        let lastProgress = 0;
-        const MSA_EVERY = 10;
-        const PROGRESS_EVERY = 200;
+        const gpuPolicy = msg.gpuPolicy ?? 'both';
+        await ensureInit(gpuPolicy);
 
-        const result = await runSingleChainAnalysis(initialHistory, params, alphabet, opts, {}, {
+        // Fresh chain — reset the compounding state.
+        cancelled = false;
+        checkpoint = null; accumHistories = []; accumScores = [];
+        cumulativeIter = 0; sampleCount = 0; lastLogL = Number.NaN;
+        lastProgressMs = 0; lastSnapshotMs = 0; snapshotFloorMs = 700; runStartMs = 0; totalSnapMs = 0; lastPerfMs = 0;
+
+        const inputs = resolveRunInputs(msg.manifest);
+        diag('resolveRunInputs: OK');
+        alphabet = inputs.alphabet;
+        params = inputs.params;
+        const opts = inputs.opts;
+        epochSize = Number(opts.iterations);
+        const seed = Number(opts.seed);
+        // Bit-exact audit tier only on the deterministic CPU/WASM backend; GPU (f32) is statistical.
+        const tier: LedgerTier = gpuPolicy === 'neither' ? 'wasm-f64' : 'gpu-f32';
+        diag(`forwardMemoryBudget = ${JSON.stringify((opts as Record<string, unknown>).forwardMemoryBudget)}`);
+
+        // Build the base MCMC config (registers terms, seeds owned state, computes the initial LL).
+        const setup = await buildAnalysisConfig(inputs.initialHistory, params, alphabet, opts, {}, {
             log: () => { /* browser: swallow stderr-style announces */ },
             fail: () => { throw new Error('This configuration failed option validation and cannot run in the browser.'); },
-            onSetup: (setup) => {
-                post({
-                    type: 'setup',
-                    totalIterations: total,
-                    seriesNames: baseSeriesNames(setup),
-                    seedInfo: `seed ${opts.seed}`,
-                });
+            onSetup: () => {
+                diag('onSetup: reached (initial likelihood computed)');
+                post({ type: 'setup', totalIterations: epochSize, seriesNames: ['logL', 'logPrior', 'tree length', 'MSA width'], seedInfo: `seed ${seed}` });
             },
-            // Cache the latest extra-state every iteration so onThinnedSample can read sampled scalars.
-            onSampleState: (_h, extra) => { latestExtra = extra; },
-            onThinnedSample: (h, logL, logPrior, iter) => {
-                if (cancelled) return;
-                post({ type: 'sample', iter, logL, logPrior, params: scalarsFromExtra(latestExtra, h) });
-                if (iter > lastProgress + PROGRESS_EVERY) { post({ type: 'progress', iter, total }); lastProgress = iter; }
-                if (sampleCount % MSA_EVERY === 0) post({ type: 'msa', iter, msa: overviewMatrix(h, alphabet), newick: historyNewick(h) });
-                sampleCount++;
-            },
+            onSampleState,
+            onThinnedSample,
+            shouldStop: () => cancelled,
+        });
+        baseConfig = setup.config;
+
+        // Genesis checkpoint anchors on H(M) (the manifest) + H(genesis state); each epoch is a block.
+        checkpoint = genesisCheckpoint({
+            manifest: msg.manifest, epochSize, seed, tier,
+            initialHistory: setup.initialHistory,
+            initialExtra: setup.resumeExtra as Map<string, StateSlot> | undefined,
+            chainId: String(seed),
         });
 
-        const logLs = result.logLikelihoods ?? [];
-        post({
-            type: 'done',
-            summary: {
-                iterations: logLs.length || total,
-                samples: sampleCount,
-                finalLogL: logLs.length > 0 ? logLs[logLs.length - 1] : Number.NaN,
-                acceptance: Object.fromEntries(result.trace.acceptanceRates),
-                stoppedReason: result.stoppedReason,
-            },
-        });
+        diag(`runEpoch: starting (epoch size ${epochSize})`);
+        await runOneEpoch();
     } catch (err) {
-        post({ type: 'error', message: String((err as Error)?.message ?? err) });
+        post({ type: 'error', message: String((err as Error)?.message ?? err), stack: (err as Error)?.stack });
     }
 };

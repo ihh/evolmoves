@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="robots" content="noindex, nofollow" />
+    <!-- Cross-engine determinism harness page. The <title> is the completion signal the Playwright
+         driver polls: 'determinism:running' → 'determinism:done' | 'determinism:error'. -->
+    <title>determinism:running</title>
+  </head>
+  <body>
+    <p>Running the pinned cross-engine determinism harness&hellip; (watch <code>document.title</code>).</p>
+    <script type="module" src="/src/determinism-main.ts"></script>
+  </body>
+</html>

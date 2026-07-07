@@ -542,17 +542,30 @@ code {
 .run-cta:disabled { box-shadow: none; }
 .run-cta.running { background: #d9342b; box-shadow: 0 2px 12px rgba(217, 52, 43, .32); }
 .run-cta.running:hover:not(:disabled) { background: #e5453c; }
+/* "Run N more" (primary) + "Restart" (muted secondary) shown side-by-side after a run finishes. */
+.run-cta-group { display: flex; gap: .6rem; align-items: center; flex-wrap: wrap; }
+.run-cta.muted {
+    background: transparent; color: var(--accent, #0071e3);
+    box-shadow: none; border: 1px solid rgba(0, 113, 227, .5);
+    font-size: .95rem; font-weight: 500; padding: .7rem 1.4rem;
+}
+.run-cta.muted:hover:not(:disabled) { background: rgba(0, 113, 227, .08); }
+.run-cta.muted:disabled { opacity: .5; }
 
 /* While a run is in flight the frozen config reads as a locked snapshot: dimmed + non-interactive. */
 .columns.running-frozen { opacity: .5; pointer-events: none; filter: saturate(.65); transition: opacity .25s ease; }
 
 /* Live-sampler snapshot row: current tree glyph + alignment overview, above the traces. */
-.sampler-snapshot { display: flex; gap: 1rem; align-items: flex-start; flex-wrap: wrap; margin: .9rem 0 .5rem; }
+.sampler-snapshot { display: flex; gap: 1rem; align-items: stretch; margin: .9rem 0 .5rem; }
 .snap-item { display: flex; flex-direction: column; gap: .3rem; }
 .snap-item.snap-msa { flex: 1 1 200px; min-width: 180px; }
+.snap-item.snap-history { flex: 1 1 auto; }
 .snap-label { font-size: .68rem; text-transform: uppercase; letter-spacing: .05em; color: var(--text-3); }
 .tree-glyph { border: 1px solid #e8e8ed; border-radius: 8px; background: #fff; }
 .dash-actions { margin: .5rem 0 .2rem; }
+.results-grid { display: flex; gap: 1.4rem; align-items: flex-start; flex-wrap: wrap; margin: .8rem 0 .3rem; }
+.results-item { display: flex; flex-direction: column; gap: .35rem; }
+.results-item.results-msa { flex: 1 1 320px; min-width: 260px; }
 button.secondary { background: var(--accent-soft); color: var(--accent); box-shadow: none; font-weight: 500; padding: .45rem 1.1rem; font-size: .85rem; }
 button.secondary:hover:not(:disabled) { background: #dceaff; }
 .progress { height: 8px; border-radius: 4px; background: #e8e8ed; overflow: hidden; margin: .3rem 0; }

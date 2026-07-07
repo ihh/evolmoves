@@ -61,7 +61,7 @@
  * columns are over the 61-codon alphabet.
  */
 
-import { Real, RandomNumberGenerator } from '../mathutil';
+import { Real, RandomNumberGenerator , Util } from '../mathutil';
 import { DenseRateMatrix } from '../submat';
 import { createDummyAlphabetMapping } from '../sequence';
 import {
@@ -211,7 +211,7 @@ export function logGammaDensity(x: Real, p: GammaPrior): Real {
     if (x <= 0) return -Infinity;
     const { shape, rate } = p;
     // log( rate^shape / Γ(shape) · x^{shape-1} · e^{-rate·x} )
-    return shape * Math.log(rate) - logGamma(shape) + (shape - 1) * Math.log(x) - rate * x;
+    return shape * Util.log(rate) - logGamma(shape) + (shape - 1) * Util.log(x) - rate * x;
 }
 
 /** Lanczos log-Γ (g=7, n=9), accurate to ~1e-13 for x>0 — enough for a prior
@@ -225,13 +225,13 @@ function logGamma(x: Real): Real {
     ];
     if (x < 0.5) {
         // Reflection: Γ(x)Γ(1−x) = π / sin(πx)
-        return Math.log(Math.PI / Math.sin(Math.PI * x)) - logGamma(1 - x);
+        return Util.log(Math.PI / Util.sin(Math.PI * x)) - logGamma(1 - x);
     }
     x -= 1;
     let a = c[0];
     const t = x + g + 0.5;
     for (let i = 1; i < g + 2; i++) a += c[i] / (x + i);
-    return 0.5 * Math.log(2 * Math.PI) + (x + 0.5) * Math.log(t) - t + Math.log(a);
+    return 0.5 * Util.log(2 * Math.PI) + (x + 0.5) * Util.log(t) - t + Util.log(a);
 }
 
 const OMEGA_SLOT = 'codon.omega';
@@ -270,20 +270,20 @@ class ScalarLogSlideOperator implements Operator {
     ) {
         this.name = slot === OMEGA_SLOT ? 'omegaSlide' : slot === KAPPA_SLOT ? 'kappaSlide' : `${slot}.slide`;
         this.weight = weight;
-        this.logSigma = Math.log(initialSigma);
+        this.logSigma = Util.log(initialSigma);
     }
 
     propose(state: ChainState, rng: RandomNumberGenerator): { proposed: ChainState; logHR: Real } {
         const x = readScalar(state, this.slot, this.fallback);
-        const sigma = Math.exp(this.logSigma);
+        const sigma = Util.exp(this.logSigma);
         // Box–Muller standard normal from two uniforms.
         const u1 = Math.max(rng(), 1e-300), u2 = rng();
-        const z = Math.sqrt(-2 * Math.log(u1)) * Math.cos(2 * Math.PI * u2);
-        const xNew = x * Math.exp(sigma * z);
+        const z = Math.sqrt(-2 * Util.log(u1)) * Util.cos(2 * Math.PI * u2);
+        const xNew = x * Util.exp(sigma * z);
         const patched = new Map(state.extra);
         patched.set(this.slot, { kind: 'RealArray', value: [xNew] });
         // Proposal Hastings ratio for the multiplicative kernel: q(x|x')/q(x'|x) = x'/x.
-        const logHR = Math.log(xNew) - Math.log(x);
+        const logHR = Util.log(xNew) - Util.log(x);
         return { proposed: { history: state.history, extra: patched }, logHR };
     }
 

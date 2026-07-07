@@ -21,7 +21,7 @@
  * Pure + offline: no rng, no sampler contact (mirrors nn-train.ts).  NOT a correctness gate for the chain
  * (that is the firewall + featurizer invariance); this only fits selection weights.
  */
-import { Real, logSumExp } from './mathutil';
+import { Real, logSumExp, Util } from './mathutil';
 import { seededRNG } from './rng';
 
 /** Attention parameters.  `WQ` is `d×Dctx`, `WK` is `d×Dcand`, both ROW-MAJOR Float64Array.  Zero ⇒ the
@@ -68,7 +68,7 @@ export function attentionResidualLogits(candFeatures: number[][], context: numbe
 function softmax(logits: number[]): number[] {
     if (logits.length === 0) return [];
     const z = logSumExp(logits as Real[]);
-    return logits.map((l) => Math.exp(l - z));
+    return logits.map((l) => Util.exp(l - z));
 }
 
 /** One training example for the attention model: candidate features, the prune context, the logged base
@@ -148,7 +148,7 @@ export function attentionObjective(examples: AttnExample[], advantages: number[]
         const resid = attentionResidualLogits(ex.candFeatures, ex.context, p);
         const logits = ex.baseLogits.map((bl, c) => Number.isFinite(bl) ? bl + resid[c] : bl);
         const prob = softmax(logits);
-        obj += advantages[e] * Math.log(Math.max(prob[ex.chosenIdx], 1e-300));
+        obj += advantages[e] * Util.log(Math.max(prob[ex.chosenIdx], 1e-300));
     }
     return obj;
 }

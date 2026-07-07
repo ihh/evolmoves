@@ -27,6 +27,7 @@
  *     `process.stderr.write` + `process.exit(1)`; a browser can throw instead).
  */
 
+import { Util } from './mathutil';
 import type { History } from './history';
 import { TKF92Params, tkf92ParamsFromState } from './tkf';
 import type { Alphabet } from './sequence';
@@ -87,6 +88,9 @@ export interface AnalysisHooks {
      *  surface the setup).  The CLI uses it to capture the initial move-weights for
      *  its post-run adapted-move-mix report. */
     onSetup?: (setup: AnalysisSetup) => void;
+    /** Cooperative-cancellation predicate ({@link MCMCConfig.shouldStop}) — a Web Worker's Stop button
+     *  wires this so the chain halts yet RETURNS NORMALLY, its partial trace preserved. */
+    shouldStop?: () => boolean;
 }
 
 /** Everything the CLI's dispatch paths (single / replica / multichain / families)
@@ -957,7 +961,7 @@ export async function buildAnalysisConfig(
                 const dur = nodeTimes.get(p)! - nodeTimes.get(c)!;
                 const rho = dur > 0 ? initialHistory.branchLength.get(bk)! / dur : 1;
                 clockRates.set(bk, rho > 0 ? rho : 1e-6);
-                logr.push(Math.log(clockRates.get(bk)!));
+                logr.push(Util.log(clockRates.get(bk)!));
             }
             const M = opts.clockMean !== undefined ? parseFloat(opts.clockMean) : logr.reduce((s, x) => s + x, 0) / logr.length;
             const sigma = opts.clockSd !== undefined ? parseFloat(opts.clockSd)
@@ -968,7 +972,7 @@ export async function buildAnalysisConfig(
                 // invariant; branch lengths are re-derived below (a strict clock implies an ultrametric
                 // time-tree, which the warm-start is not, so the initial lengths shift and the chain
                 // re-times from here). Only the global upDown rate move runs (timeTreeRateMovesTerm strict).
-                const shared = Math.exp(M);
+                const shared = Util.exp(M);
                 for (const bk of clockRates.keys()) clockRates.set(bk, shared);
             }
             resumeExtra = new Map<string, any>([
@@ -1124,6 +1128,7 @@ export async function buildAnalysisConfig(
             // likelihood-weighted policy fills the trace; off ⇒ both undefined ⇒ bit-identical.
             logTrajectory: hooks?.logTrajectory,
             onProposal: hooks?.onProposal,
+            shouldStop: hooks?.shouldStop,
             adaptMoveWeights,
             moveWeightAdaptObjective,
             moveWeightAdaptInterval,

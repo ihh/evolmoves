@@ -28,7 +28,7 @@
  * factorises (DP-0), so the K_c² sum factorises into two K_c sums and
  *   p_pmarg(c_i, c_j) = p_smarg(c_i) + p_smarg(c_j).
  */
-import { Real, logSumExp } from './../mathutil';
+import { Real, logSumExp , Util } from './../mathutil';
 import { Node } from '../tree';
 import { History } from '../history';
 import { MSAColumn, ColumnResidues, ColumnNodes } from '../msa';
@@ -130,7 +130,7 @@ export function pPmarg(
   sub: RateMatrix, H: number[][], cache?: PairLikelihoodCache,
 ): Real {
   const C = sub.getNumClasses();
-  const logW = Array.from({ length: C }, (_unused, c) => Math.log(sub.getClassWeight(c)));
+  const logW = Array.from({ length: C }, (_unused, c) => Util.log(sub.getClassWeight(c)));
 
   let pairHash = '', tHash = '', hHash = '';
   if (cache) {

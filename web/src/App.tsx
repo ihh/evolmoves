@@ -33,6 +33,9 @@ import { SelectedModelPanel } from './panels/SelectedModelPanel';
 import { ParametersPanel } from './panels/ParametersPanel';
 import { ManifestPanel } from './panels/ManifestPanel';
 import { DashboardPanel } from './panels/DashboardPanel';
+import { ContributorKey } from './panels/ContributorKey';
+import type { GpuPolicy } from '../../ts/gpu-policy';
+import { ResultsPanel } from './panels/ResultsPanel';
 import { useSampler } from './useSampler';
 
 export function App() {
@@ -51,6 +54,7 @@ export function App() {
     // Alphabet + built-in model, used when no model file is given (emits --alphabet / --subst-model).
     // (The picker itself now lives at the top of the Substitution panel — the alphabet decides which
     // substitution models are offered, so it belongs there.)
+    const [gpuPolicy, setGpuPolicy] = useState<GpuPolicy>('both');   // compute-backend A/B: 'both'=GPU, 'neither'=CPU/WASM
     const [alphabet, setAlphabet] = useState('auto');      // 'auto' (detect from data) | preset | 'custom'
     const [customAlphabet, setCustomAlphabet] = useState('');
     const [substModel, setSubstModel] = useState('');      // '' = auto-pick by alphabet
@@ -244,16 +248,44 @@ export function App() {
             <div className="run-section">
                 {sampler.status === 'running' ? (
                     <button className="run-cta running" onClick={sampler.stop} title="Stop the run and keep the trace collected so far">■ Stop</button>
+                ) : sampler.status === 'done' ? (
+                    // A run has finished — the chain is a resumable epoch chain.  Primary CTA continues
+                    // the SAME chain (bit-exactly), muted secondary restarts fresh.
+                    <div className="run-cta-group">
+                        <button
+                            className="run-cta"
+                            title="Run one more epoch from the retained checkpoint — the trace compounds (bit-exact resume)."
+                            onClick={sampler.runMore}
+                        >
+                            ▶ Run {(sampler.summary?.epochSize ?? 0).toLocaleString()} more
+                        </button>
+                        <button
+                            className="run-cta muted"
+                            disabled={!canRun}
+                            title="Discard this chain and start a fresh run from the beginning."
+                            onClick={() => built?.manifest && sampler.start(built.manifest, gpuPolicy)}
+                        >
+                            ↺ Restart
+                        </button>
+                    </div>
                 ) : (
                     <button
                         className="run-cta"
                         disabled={!canRun}
                         title={runTitle}
-                        onClick={() => built?.manifest && sampler.start(built.manifest)}
+                        onClick={() => built?.manifest && sampler.start(built.manifest, gpuPolicy)}
                     >
                         ▶ Run in browser
                     </button>
                 )}
+                {sampler.status !== 'running' && (
+                    <div className="small muted" style={{ margin: '.4rem 0' }} title="A/B the compute backend. GPU (WebGPU/WGSL) wins on large alignments; CPU (WASM f64) is often faster for small sequential runs (lower per-step latency) and is bit-reproducible.">
+                        compute backend:{' '}
+                        <label style={{ marginRight: '.7rem' }}><input type="radio" name="gpuPolicy" checked={gpuPolicy === 'both'} onChange={() => setGpuPolicy('both')} /> GPU (auto)</label>
+                        <label><input type="radio" name="gpuPolicy" checked={gpuPolicy === 'neither'} onChange={() => setGpuPolicy('neither')} /> CPU / WASM</label>
+                    </div>
+                )}
+                {sampler.status === 'done' && sampler.results && <ResultsPanel results={sampler.results} />}
                 {sampler.status !== 'idle' && <DashboardPanel s={sampler} />}
             </div>
 
@@ -329,6 +361,8 @@ export function App() {
                         Organism silhouettes from <a href={logo.sourceUrl} target="_blank" rel="noopener noreferrer">{logo.source}</a>,
                         created by {logo.creator} — public domain (CC0).
                     </span>
+                    <ContributorKey />
+                    <span className="small muted" title="Build fingerprint — confirms which deploy you're seeing (Pages' edge cache can lag).">build {__BUILD_SHA__}</span>
                 </footer>
             )}
         </div>

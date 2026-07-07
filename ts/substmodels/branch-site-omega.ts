@@ -69,7 +69,7 @@ import { branchMaskedPrefels, foregroundBranchSet, BranchOmegaMode } from './bra
 import { sampleDirichlet, logDirichletDensity } from './gtr';
 import { resolveClades } from '../timetree/monophyly';
 import { BranchKey, Node } from '../tree';
-import { Real, RandomNumberGenerator, logSumExp } from '../mathutil';
+import { Real, RandomNumberGenerator, logSumExp , Util } from '../mathutil';
 
 // ---------------------------------------------------------------------------------------------
 //  Slots
@@ -293,7 +293,7 @@ export function buildBranchSiteOmegaConfig(opts: BranchSiteOmegaOpts): BranchSit
 
 function stdNormal(rng: RandomNumberGenerator): Real {
     const u1 = Math.max(rng(), 1e-300), u2 = rng();
-    return Math.sqrt(-2 * Math.log(u1)) * Math.cos(2 * Math.PI * u2);
+    return Math.sqrt(-2 * Util.log(u1)) * Util.cos(2 * Math.PI * u2);
 }
 
 /** Multiplicative log-space RW MH on ONE element (index 0=ω0, 1=ω2) of the omegas array.  Returns
@@ -312,17 +312,17 @@ class OmegaSlideOperator implements Operator {
     constructor(private readonly index: 0 | 1, private readonly fallback: [Real, Real], weight: Real, initialSigma: Real) {
         // No term-name prefix: the runner displays `${termName}.${op.name}` ⇒ `branchSiteOmega.omega0Slide`.
         this.name = index === 0 ? 'omega0Slide' : 'omega2Slide';
-        this.weight = weight; this.logSigma = Math.log(initialSigma);
+        this.weight = weight; this.logSigma = Util.log(initialSigma);
     }
     propose(state: ChainState, rng: RandomNumberGenerator): { proposed: ChainState; logHR: Real } {
         const cur = readOmegas(state.extra, this.fallback);
         const x = cur[this.index];
-        const xNew = x * Math.exp(Math.exp(this.logSigma) * stdNormal(rng));
+        const xNew = x * Util.exp(Util.exp(this.logSigma) * stdNormal(rng));
         const next: [Real, Real] = [cur[0], cur[1]];
         next[this.index] = xNew;
         const patched = new Map(state.extra);
         patched.set(BRANCH_SITE_OMEGA_PARAMS_SLOT, { kind: 'RealArray', value: next });
-        return { proposed: { history: state.history, extra: patched }, logHR: Math.log(xNew) - Math.log(x) };
+        return { proposed: { history: state.history, extra: patched }, logHR: Util.log(xNew) - Util.log(x) };
     }
     adapt(args: OperatorAdaptArgs): void {
         if (!args.isBurnIn) return;
@@ -337,7 +337,7 @@ class OmegaSlideOperator implements Operator {
 function drawCategoricalLog(logW: Real[], rng: RandomNumberGenerator): number {
     const Z = logSumExp(logW);
     let u = rng();
-    for (let i = 0; i < logW.length; i++) { u -= Math.exp(logW[i] - Z); if (u <= 0) return i; }
+    for (let i = 0; i < logW.length; i++) { u -= Util.exp(logW[i] - Z); if (u <= 0) return i; }
     return logW.length - 1;
 }
 
@@ -356,7 +356,7 @@ export function branchSiteReassignGibbsOperator(cfg: BranchSiteOmegaConfig, weig
             const ctx = buildClusterContext(state.history);
             const [omega0, omega2] = readOmegas(state.extra, cfg.initialOmegas);
             const table = cache.get(state.history, ctx, omega0, omega2);
-            const logW0 = readWeights(state.extra).map(x => Math.log(x));
+            const logW0 = readWeights(state.extra).map(x => Util.log(x));
             const assign = readSiteClass(state.extra);
             const sweep = ctx.msa.filter(() => subsample >= 1 || rng() < subsample);
             for (const col of sweep) {
@@ -435,7 +435,7 @@ export function branchSiteOmegaPrior(opts: BranchSiteOmegaOpts): LogTargetTerm {
         const n = siteClassBlockSizes(readSiteClass(state.extra), ctx);
         const w = readWeights(state.extra);
         let lp = logDirichletDensity(w, cfg.dirichletPrior);
-        for (let k = 0; k < N_SITE_CLASSES; k++) if (n[k] > 0) lp += n[k] * Math.log(w[k]);
+        for (let k = 0; k < N_SITE_CLASSES; k++) if (n[k] > 0) lp += n[k] * Util.log(w[k]);
         lp += logGammaDensity(omega0, cfg.omega0Prior);
         lp += logGammaDensity(omega2, cfg.omega2Prior);
         return lp;
@@ -484,14 +484,14 @@ export function branchSiteClassPosterior(
     const [omega0, omega2] = readOmegas(extra, cfg.initialOmegas);
     const table = new BranchSiteColumnLLCache(cfg.kappa, cfg.codonFreqs, cfg.normalize, cfg.foregroundOf).get(history, ctx, omega0, omega2);
     const w = readWeights(extra);
-    const logW0 = w.map(x => Math.log(Math.max(x, 1e-300)));
+    const logW0 = w.map(x => Util.log(Math.max(x, 1e-300)));
     const pPositive = new Map<string, number>(), pClass = new Map<string, number[]>();
     for (const col of ctx.msa) {
         const key = ctx.colHash.get(col)!;
         const f = table.get(key)!;
         const lp = f.map((fc, k) => logW0[k] + fc);
         const Z = logSumExp(lp);
-        const p = lp.map(l => Math.exp(l - Z));
+        const p = lp.map(l => Util.exp(l - Z));
         pClass.set(key, p);
         pPositive.set(key, p[2] + p[3]);   // classes 2a, 2b
     }

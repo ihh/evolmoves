@@ -21,7 +21,7 @@ import { nodeTimesStateSlot, clockRatesStateSlot, rootStateSlot, deriveBranchLen
 import { reattachMTM } from '../mcmc-runner';
 import { constantCoalescentTermFixedNe } from '../timetree/coalescent';
 import { uclnClockTerm } from '../timetree/clocks';
-import { mersenneTwisterRNG } from '../rng';
+import { mersenneTwisterRNG, forkRng } from '../rng';
 
 function dnaParams(lambda: number, mu: number, r: number, alphabet: Alphabet): TKF92Params {
     const mapping = createDummyAlphabetMapping(alphabet);
@@ -112,7 +112,7 @@ describe('Detailed balance — time-valid subtree-slide (Mode-2 topology move)',
             timeInState.set(currentKey, (timeInState.get(currentKey) ?? 0) + 1);
             attempted++;
             const outcome = await reattachMTM(
-                rng, h, params, Infinity, () => 0, Infinity,
+                forkRng(rng), h, params, Infinity, () => 0, Infinity,
                 { realign: true, K: 1, pendant: 'inherited', attach: 'uniform', dated: { ucln: { logMean: M, logSd: sigma }, reach: Infinity } },
                 extra, terms,
             );

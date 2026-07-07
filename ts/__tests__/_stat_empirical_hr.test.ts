@@ -47,7 +47,7 @@ import { Alphabet, createDummyAlphabetMapping } from '../sequence';
 import { AlignNodes } from '../mcmc';
 import { TKF92Params, TKF92JointPairHMM } from '../tkf';
 import { DenseRateMatrix } from '../submat';
-import { mersenneTwisterRNG } from '../rng';
+import { mersenneTwisterRNG, forkRng } from '../rng';
 import { PairwiseAlignment } from '../pairalign';
 import {
     SmideStatePath, SmideStateIndex, SmideForwardMatrix,
@@ -214,7 +214,7 @@ describe('AlignNodes proposal density vs analytical (SMIDE-joint, two TS code pa
         const reportedLog = new Map<string, number>();
         for (let i = 0; i < N; i++) {
             const [phi, , logProb] = await AlignNodes(
-                rng, a_node, b_node, hist_a, hist_b, lmx,
+                forkRng(rng), a_node, b_node, hist_a, hist_b, lmx,
                 emptyGuide, Infinity, null, params,
             );
             const key = phi.join(',');

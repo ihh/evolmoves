@@ -7,7 +7,7 @@ import { SampleSubtree, AlignSubtree, PruneGraft, PruneGraftAlign, makeTKFLogLik
 import { TKF92Params, TKF92IndelParams } from '../tkf';
 import { DenseRateMatrix } from '../submat';
 import { RandomNumberGenerator } from '../mathutil';
-import { seededRNG } from '../rng';
+import { seededRNG, forkRng } from '../rng';
 import { Children, Parent, GetTreeNodes, parseBranch, makeBranchKey } from '../tree';
 import { historyToCigarTree } from '../cigartree';
 
@@ -83,7 +83,7 @@ async function tryAlignSubtreeMove(
         nodes.add(rootNode);
 
         const [proposed, logHR] = await AlignSubtree(
-            rng, nodes, rootNode, filteredLeaves, history, Infinity, params
+            forkRng(rng), nodes, rootNode, filteredLeaves, history, Infinity, params
         );
 
         if (!isValidHistory(proposed)) return { history, accepted: false };
@@ -267,7 +267,7 @@ describe('Integration tests', () => {
 
                 try {
                     const { h_prime, logHastingsRatio } = await PruneGraft(
-                        rng, i, j, x, i, k, current, 0.5, 0.5, params
+                        forkRng(rng), i, j, x, i, k, current, 0.5, 0.5, params
                     );
                     expect(isValidHistory(h_prime)).toBe(true);
                     // PruneGraft returns the full M-H log ratio per

@@ -27,7 +27,7 @@
  * The order is determined by the natural iteration `for i: for j > i`, which is
  * what `tkf92ParamsFromState`'s GTR fold uses.  Other k follow the same convention.
  */
-import { Real } from '../mathutil';
+import { Real , Util } from '../mathutil';
 import { RateMatrix } from '../submat';
 import { logGamma } from './gamma';
 
@@ -41,7 +41,7 @@ function sampleGamma(shape: Real, rng: () => number): Real {
     if (!(shape > 0)) throw new Error(`sampleGamma: shape must be positive, got ${shape}`);
     if (shape < 1) {
         const u = Math.max(1e-300, rng());
-        return sampleGamma(shape + 1, rng) * Math.pow(u, 1 / shape);
+        return sampleGamma(shape + 1, rng) * Util.pow(u, 1 / shape);
     }
     // Marsaglia-Tsang for shape ≥ 1.
     const d = shape - 1 / 3;
@@ -54,13 +54,13 @@ function sampleGamma(shape: Real, rng: () => number): Real {
         do {
             const u1 = Math.max(1e-300, rng());
             const u2 = rng();
-            x = Math.sqrt(-2 * Math.log(u1)) * Math.cos(2 * Math.PI * u2);  // N(0, 1)
+            x = Math.sqrt(-2 * Util.log(u1)) * Util.cos(2 * Math.PI * u2);  // N(0, 1)
             v = 1 + c * x;
         } while (v <= 0);
         v = v * v * v;
         const u = rng();
         if (u < 1 - 0.0331 * x * x * x * x) return d * v;
-        if (Math.log(u) < 0.5 * x * x + d * (1 - v + Math.log(v))) return d * v;
+        if (Util.log(u) < 0.5 * x * x + d * (1 - v + Util.log(v))) return d * v;
     }
 }
 
@@ -96,7 +96,7 @@ export function logDirichletDensity(x: Real[], alpha: Real[]): Real {
         // integrable boundary singularity); clamp x to a small floor so a near-degenerate proposed
         // point can't spuriously spike the density (α_i ≥ 1 unaffected).  See the Dirichlet audit.
         const xi = alpha[i] < 1 ? Math.max(x[i], 1e-12) : x[i];
-        s += (alpha[i] - 1) * Math.log(xi);
+        s += (alpha[i] - 1) * Util.log(xi);
     }
     return s;
 }

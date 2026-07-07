@@ -25,7 +25,7 @@
  * leaf-broadcast landmine).  A RAW `sym` index into the projections would read out of bounds (`undefined →
  * NaN`) or a wrong row.  Every projection read folds `sym % Din` (the observedSym convention) FIRST.
  */
-import { Real, RandomNumberGenerator, softplus } from './mathutil';
+import { Real, RandomNumberGenerator, softplus, Util } from './mathutil';
 import { seededRNG } from './rng';
 import { stdNormal } from './timetree/birth-death';
 import { SymIndex } from './sequence';
@@ -65,13 +65,13 @@ export function initSSMParams(rng: RandomNumberGenerator, Din: number): SSMParam
     const WDelta = draw(Dm * Din, 1 / Din);
     const WB = draw(N * Din, 1 / Din);
     const WC = draw(N * Din, 1 / Din);
-    const bDelta = new Float64Array(Dm).fill(Math.log(Math.expm1(1)));   // log(e-1) ⇒ softplus ≈ 1
+    const bDelta = new Float64Array(Dm).fill(Util.log(Util.expm1(1)));   // log(e-1) ⇒ softplus ≈ 1
     const logA = new Float64Array(Dm * N);
-    for (let c = 0; c < Dm; c++) for (let n = 0; n < N; n++) logA[c * N + n] = Math.log(n + 1);
+    for (let c = 0; c < Dm; c++) for (let n = 0; n < N; n++) logA[c * N + n] = Util.log(n + 1);
     const D = new Float64Array(Dm).fill(1);
     // Init asserts: A<0 finite (guarantees Ā∈(0,1] contraction); all projections finite.
     for (let c = 0; c < Dm; c++) for (let n = 0; n < N; n++) {
-        const A = -Math.exp(logA[c * N + n]);
+        const A = -Util.exp(logA[c * N + n]);
         if (!Number.isFinite(A) || A >= 0) throw new Error(`initSSMParams: A[${c},${n}]=${A} must be finite and <0`);
     }
     for (const [name, arr] of [['Win', Win], ['WDelta', WDelta], ['WB', WB], ['WC', WC], ['bDelta', bDelta], ['D', D]] as [string, Float64Array][])
@@ -119,8 +119,8 @@ export function ssmPass(s: SymIndex[], P: SSMParams, forward: boolean): { ySum: 
             let yc = P.D[c] * uc;                                // skip term
             const cN = c * N;
             for (let n = 0; n < N; n++) {
-                const A = -Math.exp(P.logA[cN + n]);             // < 0
-                const Abar = Math.min(Math.exp(delta * A), 1);   // ∈ (0,1] (clamp rounding)
+                const A = -Util.exp(P.logA[cN + n]);             // < 0
+                const Abar = Math.min(Util.exp(delta * A), 1);   // ∈ (0,1] (clamp rounding)
                 const Bbar = delta * P.WB[n * Din + sym];
                 let hnew = Abar * h[cN + n] + Bbar * uc;
                 // Backstop: map any non-finite (incl. NaN — Math.sign(NaN) would leak NaN) to a finite bound.

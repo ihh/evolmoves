@@ -17,7 +17,7 @@ import { DenseRateMatrix } from '../submat';
 import { createDummyAlphabetMapping, Alphabet } from '../sequence';
 import { History, parseTreeAndMSA } from '../history';
 import { PairwiseAlignment } from '../pairalign';
-import { mersenneTwisterRNG } from '../rng';
+import { mersenneTwisterRNG, forkRng } from '../rng';
 import { SmideStatePath } from '../smide';
 
 function makeParams(lambda: number, mu: number, r: number, alphabet: Alphabet): TKF92Params {
@@ -71,7 +71,7 @@ describe('AlignNodes sampler vs logAlignNodesProb density agreement', () => {
 
         for (let i = 0; i < N; i++) {
             const [phi_mx, _hmx, logProbFromSampler] = await AlignNodes(
-                rng, m, x, hm, hx, l_mx_from_history, guidepair, K, envcoords, params,
+                forkRng(rng), m, x, hm, hx, l_mx_from_history, guidepair, K, envcoords, params,
             );
             const key = serPath(phi_mx);
             empiricalCounts.set(key, (empiricalCounts.get(key) ?? 0) + 1);

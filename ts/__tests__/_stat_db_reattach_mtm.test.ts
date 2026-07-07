@@ -17,7 +17,7 @@ import { Alphabet, createDummyAlphabetMapping } from '../sequence';
 import { History, BuildMSA, parseTreeAndMSA } from '../history';
 import { parseBranch } from '../tree';
 import { reattachMTM, ReattachOpts } from '../mcmc-runner';
-import { mersenneTwisterRNG } from '../rng';
+import { mersenneTwisterRNG, forkRng } from '../rng';
 import { multiLeafMatchKey } from '../../experiments/oracle/boss-dp';
 
 function dnaParams(lambda: number, mu: number, r: number, alphabet: Alphabet): TKF92Params {
@@ -83,7 +83,7 @@ async function runDB(opts: ReattachOpts, prior: (h: History) => number, seed: nu
     for (let iter = 0; iter < numIter; iter++) {
         timeInState.set(currentKey, (timeInState.get(currentKey) ?? 0) + 1);
         attempted++;
-        const out = await reattachMTM(rng, h, params, Infinity, prior, Infinity, opts);
+        const out = await reattachMTM(forkRng(rng), h, params, Infinity, prior, Infinity, opts);
         if (out.accepted) {
             const proposedKey = stateKey(out.h_prime, leafMap, leafSet);
             accepted.set(`${currentKey}→${proposedKey}`, (accepted.get(`${currentKey}→${proposedKey}`) ?? 0) + 1);

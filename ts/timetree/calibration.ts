@@ -20,7 +20,7 @@ import { History } from '../history';
 import { ChainState, StateSlot, LogTargetTerm, AttachFilterCtx } from '../priors';
 import { nodeTimesFromState, rootFromState } from '../tree-state';
 import { resolveClades, graftKeepsClades } from './monophyly';
-import { Real } from '../mathutil';
+import { Real , Util } from '../mathutil';
 
 /** A calibration distribution family (the base family `g` of `\eqref{eq:nodeagecalibration}`). */
 export type CalibrationFamily =
@@ -30,7 +30,7 @@ export type CalibrationFamily =
     | { kind: 'uniform'; width: Real }
     | { kind: 'normal'; mean: Real; sd: Real };
 
-const LOG_2PI = Math.log(2 * Math.PI);
+const LOG_2PI = Util.log(2 * Math.PI);
 
 /** Lanczos log-Γ (g=7), accurate to ~1e-13 for x>0 — self-contained (mirrors goldman-yang). */
 function logGamma(x: Real): Real {
@@ -39,12 +39,12 @@ function logGamma(x: Real): Real {
         771.32342877765313, -176.61502916214059, 12.507343278686905,
         -0.13857109526572012, 9.9843695780195716e-6, 1.5056327351493116e-7,
     ];
-    if (x < 0.5) return Math.log(Math.PI / Math.sin(Math.PI * x)) - logGamma(1 - x);
+    if (x < 0.5) return Util.log(Math.PI / Util.sin(Math.PI * x)) - logGamma(1 - x);
     x -= 1;
     let a = c[0];
     const t = x + 7.5;
     for (let i = 1; i < 9; i++) a += c[i] / (x + i);
-    return 0.5 * LOG_2PI + (x + 0.5) * Math.log(t) - t + Math.log(a);
+    return 0.5 * LOG_2PI + (x + 0.5) * Util.log(t) - t + Util.log(a);
 }
 
 /**
@@ -57,26 +57,26 @@ export function calibrationLogDensity(age: Real, offset: Real, family: Calibrati
     if (!Number.isFinite(age)) return -Infinity;
     if (family.kind === 'normal') {
         const z = (age - family.mean) / family.sd;
-        return -0.5 * LOG_2PI - Math.log(family.sd) - 0.5 * z * z;
+        return -0.5 * LOG_2PI - Util.log(family.sd) - 0.5 * z * z;
     }
     const y = age - offset;
     switch (family.kind) {
         case 'lognormal': {
             if (!(y > 0)) return -Infinity;
-            const z = (Math.log(y) - family.logMean) / family.logSd;
-            return -0.5 * LOG_2PI - Math.log(y) - Math.log(family.logSd) - 0.5 * z * z;
+            const z = (Util.log(y) - family.logMean) / family.logSd;
+            return -0.5 * LOG_2PI - Util.log(y) - Util.log(family.logSd) - 0.5 * z * z;
         }
         case 'exponential':
             if (!(y >= 0)) return -Infinity;
-            return -Math.log(family.mean) - y / family.mean;
+            return -Util.log(family.mean) - y / family.mean;
         case 'gamma': {
             if (!(y > 0)) return -Infinity;
             const { shape, rate } = family;
-            return shape * Math.log(rate) - logGamma(shape) + (shape - 1) * Math.log(y) - rate * y;
+            return shape * Util.log(rate) - logGamma(shape) + (shape - 1) * Util.log(y) - rate * y;
         }
         case 'uniform':
             if (!(y >= 0) || !(y <= family.width)) return -Infinity;
-            return -Math.log(family.width);
+            return -Util.log(family.width);
     }
 }
 

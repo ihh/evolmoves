@@ -15,7 +15,7 @@
  */
 import { TKF92Params, tkf92ParamsFromState } from '../tkf';
 import { LogTargetTerm, Operator, ChainState, StateSlot, EffectClass } from '../priors';
-import { Real } from '../mathutil';
+import { Real , Util } from '../mathutil';
 import { holmesRubinEStepAuto } from '../wasm/holmes-rubin-wasm';
 import { HolmesRubinStats } from './holmes-rubin';
 import { History } from '../history';
@@ -110,7 +110,7 @@ class ExchBlockOperator implements Operator {
     return { proposed, logHR: Number.isFinite(logHR) ? logHR : -Infinity };
   }
   adapt(a: { acceptanceRate: number }): void {
-    this.K = Math.max(1, Math.min(this.PAIRS.length, Math.round(this.K * Math.exp(0.5 * (a.acceptanceRate - 0.30)))));
+    this.K = Math.max(1, Math.min(this.PAIRS.length, Math.round(this.K * Util.exp(0.5 * (a.acceptanceRate - 0.30)))));
   }
 }
 
@@ -175,7 +175,7 @@ class FreqBlockOperator implements Operator {
   }
   // S → target acceptance (higher S ⇒ tighter ⇒ more accept); K → throughput (K·accept) hill-climb.
   adapt(a: { acceptanceRate: number }): void {
-    this.S = Math.max(2, Math.min(5000, this.S * Math.exp(0.4 * (0.30 - a.acceptanceRate))));
+    this.S = Math.max(2, Math.min(5000, this.S * Util.exp(0.4 * (0.30 - a.acceptanceRate))));
     if (++this.nAdapt % 4 === 0) { const tput = this.K * a.acceptanceRate; if (tput < this.lastTput) this.kDir = -this.kDir; this.K = Math.max(2, Math.min(this.A, this.K + this.kDir)); this.lastTput = tput; }
   }
 }

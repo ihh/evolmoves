@@ -60,7 +60,7 @@ import { nodeTimesFromState } from '../tree-state';
 import { coalescentIntervalList, CoalescentInterval } from './coalescent';
 import { rootAgeLogPrior } from './yule';
 import { stdNormal } from './birth-death';
-import { Real, RandomNumberGenerator } from '../mathutil';
+import { Real, RandomNumberGenerator , Util } from '../mathutil';
 
 const R0_SLOT = 'phydyn.R0';         // basic reproduction number R_0 (>0)
 const GAMMA_SLOT = 'phydyn.gamma';   // recovery/removal rate γ (>0) — PURE recovery (no ψ)
@@ -189,7 +189,7 @@ export function phydynLogDensity(
         if (!(S > 0) || !(I > 0)) return -Infinity;
         const NeAge = N * I / (2 * beta * S);
         if (!(NeAge > 0) || !Number.isFinite(NeAge)) return -Infinity;
-        lp -= Math.log(NeAge);
+        lp -= Util.log(NeAge);
     }
     if (!Number.isFinite(lp)) return -Infinity;
     return lp;
@@ -225,14 +225,14 @@ class LogSlideOperator implements Operator {
     private logSigma: Real;
     private readonly targetRate = 0.44;
     constructor(readonly name: string, private readonly slot: string, private readonly fallback: Real, weight: Real, initialSigma: Real) {
-        this.weight = weight; this.logSigma = Math.log(initialSigma);
+        this.weight = weight; this.logSigma = Util.log(initialSigma);
     }
     propose(state: ChainState, rng: RandomNumberGenerator): { proposed: ChainState; logHR: Real } {
         const x = readScalar(state, this.slot) ?? this.fallback;
-        const xNew = x * Math.exp(Math.exp(this.logSigma) * stdNormal(rng));
+        const xNew = x * Util.exp(Util.exp(this.logSigma) * stdNormal(rng));
         const patched = new Map(state.extra);
         patched.set(this.slot, { kind: 'RealArray', value: [xNew] });
-        return { proposed: { history: state.history, extra: patched }, logHR: Math.log(xNew) - Math.log(x) };
+        return { proposed: { history: state.history, extra: patched }, logHR: Util.log(xNew) - Util.log(x) };
     }
     adapt(args: OperatorAdaptArgs): void {
         if (!args.isBurnIn) return;
@@ -243,8 +243,8 @@ class LogSlideOperator implements Operator {
 /** LogNormal(logMean, logSd) log-density at x>0. */
 function logNormalLogPdf(x: Real, logMean: Real, logSd: Real): Real {
     if (!(x > 0)) return -Infinity;
-    const lx = Math.log(x);
-    return -Math.log(x) - Math.log(logSd) - 0.5 * Math.log(2 * Math.PI) - ((lx - logMean) * (lx - logMean)) / (2 * logSd * logSd);
+    const lx = Util.log(x);
+    return -Util.log(x) - Util.log(logSd) - 0.5 * Util.log(2 * Math.PI) - ((lx - logMean) * (lx - logMean)) / (2 * logSd * logSd);
 }
 
 // ---------------------------------------------------------------------------
@@ -317,11 +317,11 @@ export function phydynTermFixed(
 export function phydynTerm(opts: PhydynOpts = {}): LogTargetTerm {
     const fixedN = opts.populationSize ?? 1000;
     const sampleN = opts.sampleN ?? false;
-    const r0LogMean = opts.r0PriorLogMean ?? Math.log(2);
+    const r0LogMean = opts.r0PriorLogMean ?? Util.log(2);
     const r0LogSd = opts.r0PriorLogSd ?? 0.5;
     const gammaRate = opts.gammaPriorRate ?? 1;
     const originRate = opts.originPriorRate ?? 1;
-    const nLogMean = opts.nPriorLogMean ?? Math.log(fixedN);
+    const nLogMean = opts.nPriorLogMean ?? Util.log(fixedN);
     const nLogSd = opts.nPriorLogSd ?? 1;
     const initialR0 = opts.initialR0 ?? 2;
     const initialGamma = opts.initialGamma ?? 1;
@@ -373,7 +373,7 @@ export function phydynTerm(opts: PhydynOpts = {}): LogTargetTerm {
             const density = phydynLogDensity(R0, gamma, N, 1, origin, intervals, internalAgesAsc, nLeaves, sub);
             return density
                 + logNormalLogPdf(R0, r0LogMean, r0LogSd)                     // R_0 ~ LogNormal
-                + (Math.log(gammaRate) - gammaRate * gamma)                   // γ ~ Exp
+                + (Util.log(gammaRate) - gammaRate * gamma)                   // γ ~ Exp
                 + rootAgeLogPrior(origin, originRate)                         // origin ~ Exp (>0)
                 + (sampleN ? logNormalLogPdf(N, nLogMean, nLogSd) : 0);       // N ~ LogNormal (only if sampled)
         },
@@ -382,25 +382,25 @@ export function phydynTerm(opts: PhydynOpts = {}): LogTargetTerm {
             // Seed R_0 above 1 (a GROWING epidemic): the tree density is −∞ for a non-growing
             // epidemic (I(t) starting from I0=1 never reaches #leaves), so R_0>1 is a support
             // constraint given multi-tip data, not a bias — R0Slide explores from here.
-            const R0 = Math.max(1.5, Math.exp(r0LogMean + r0LogSd * stdNormal(rng)));
+            const R0 = Math.max(1.5, Util.exp(r0LogMean + r0LogSd * stdNormal(rng)));
             let u = rng(); while (u <= 0) u = rng();
-            const gamma = -Math.log(u) / gammaRate;
+            const gamma = -Util.log(u) / gammaRate;
             let v = rng(); while (v <= 0) v = rng();
-            const N0 = sampleN ? Math.exp(nLogMean + nLogSd * stdNormal(rng)) : fixedN;
+            const N0 = sampleN ? Util.exp(nLogMean + nLogSd * stdNormal(rng)) : fixedN;
             // The origin MUST sit strictly above the root AND be large enough that the SIR
             // prevalence supports the sampled lineages (I(origin) ≥ #leaves) — else the density is
             // −∞ and every move's target ratio is NaN.  Seed it valid-BY-CONSTRUCTION from the tree
             // carried in `partial`: a rootAge + frozen-S growth-time floor, an Exp(originRate) jitter
             // on top, then a geometric bump until phydynLogDensity is finite.  (The isolated
             // phydynTermFixed DB/reduction tests set the origin by hand and never hit this path.)
-            let origin = -Math.log(v) / originRate;   // fallback (no Mode-2 tree in partial)
+            let origin = -Util.log(v) / originRate;   // fallback (no Mode-2 tree in partial)
             const nodeTimes = nodeTimesFromState(partial.extra);
             if (nodeTimes) {
                 const { N: nLeaves, internalAgesAsc, intervals } = phydynTreeStats(partial.history.tree, nodeTimes);
                 const rootAge = internalAgesAsc.length ? internalAgesAsc[internalAgesAsc.length - 1] : 0;
                 const g = gamma * (R0 - 1);                                  // frozen-S growth rate β−γ
-                const growthFloor = g > 1e-9 ? Math.log(Math.max(2, nLeaves)) / g : Math.max(rootAge, 1) * 4;
-                origin = Math.max(rootAge * 1.5, growthFloor) + (-Math.log(v) / originRate) + 1e-6;
+                const growthFloor = g > 1e-9 ? Util.log(Math.max(2, nLeaves)) / g : Math.max(rootAge, 1) * 4;
+                origin = Math.max(rootAge * 1.5, growthFloor) + (-Util.log(v) / originRate) + 1e-6;
                 for (let tries = 0; tries < 60 && !Number.isFinite(
                         phydynLogDensity(R0, gamma, N0, 1, origin, intervals, internalAgesAsc, nLeaves,
                             opts.subSteps ?? subStepsFor(R0, gamma, origin))); tries++) {

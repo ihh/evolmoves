@@ -25,7 +25,7 @@
  * note for the matched forward/reverse treatment it needs.
  */
 import { Tree, BranchKey, Node, makeBranchKey, GetTreeNodes, Parent } from '../tree';
-import { Real } from '../mathutil';
+import { Real , Util } from '../mathutil';
 
 /** A valid attachment edge of the contracted tree, with the age window for the
  *  inserted node m. */
@@ -84,7 +84,7 @@ export function timeValidEdges(
  */
 export function timeValidAttachmentLogDensity(edges: TimeValidEdge[], chosen: TimeValidEdge): Real {
     if (edges.length === 0 || !(chosen.width > 0)) return -Infinity;
-    return -Math.log(edges.length) - Math.log(chosen.width);
+    return -Util.log(edges.length) - Util.log(chosen.width);
 }
 
 /**
@@ -99,5 +99,5 @@ export function sampleTimeValidAttachment(
     if (edges.length === 0) throw new Error('sampleTimeValidAttachment: empty valid-edge set');
     const e = edges[Math.floor(rng() * edges.length)];
     const age = e.windowLo + rng() * e.width;
-    return { edge: e, age, logDensity: -Math.log(edges.length) - Math.log(e.width) };
+    return { edge: e, age, logDensity: -Util.log(edges.length) - Util.log(e.width) };
 }

@@ -27,7 +27,7 @@ import { createDummyAlphabetMapping, Alphabet } from '../sequence';
 import { parseNewick, degree, GetTreeNodes } from '../tree';
 import { History } from '../history';
 import { SimulateHistory } from '../simulator';
-import { seededRNG } from '../rng';
+import { seededRNG, forkRng } from '../rng';
 
 const dnaAlphabet: Alphabet = ['A', 'C', 'G', 'T'];
 function dnaParams(lambda: number, mu: number, r: number): TKF92Params {
@@ -119,7 +119,7 @@ describe('AlignSubtree H-R consistency vs LaTeX spec', () => {
             let kernelResult;
             try {
                 kernelResult = await AlignSubtree(
-                    moveRng, nodesToRealign, subtreeRoot, filteredLeaves,
+                    forkRng(moveRng), nodesToRealign, subtreeRoot, filteredLeaves,
                     initial, /*bandWidth*/ 12, params,
                 );
             } catch (err) {

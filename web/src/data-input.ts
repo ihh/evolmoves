@@ -20,8 +20,13 @@
  * `needs: 'alignment'`.  {@link parseData} never throws — failures come back as `error`.
  */
 import { parseStockholm, parseNewickAndFasta, BuildMSA, GetPairwiseAlignmentMap, type History } from '../../ts/history';
-import { Children, degree, GetTreeNodes, type Node } from '../../ts/tree';
+import { Children, degree, GetTreeNodes, makeBranchKey, type Node } from '../../ts/tree';
+import type { LiveSnapshot } from './sampler-protocol';
+import type { NodeSeqMap } from '../../ts/sequence';
 import { MSALengths, type MSA, type MSAColumn } from '../../ts/msa';
+import { decodeMEA } from '../../ts/consensus';
+import { maxCladeCredibilityTree } from '../../ts/tree-consensus';
+import { stripNewickMetadata } from '../../ts/io/newick-meta';
 import { parseAlphabet, ALPHABET_PRESETS, indexOfResidue, type Alphabet } from '../../ts/sequence';
 import { fitchPresence } from '../../ts/fsa/fitch';
 import { bionjHistoryFromAlignedMSA } from '../../ts/fsa/bionj-history';
@@ -262,6 +267,184 @@ export function overviewMatrix(history: History, alphabet: Alphabet): OverviewMa
         return row;
     });
     return { names, symbols: alphabet.map((s) => String(s)), matrix };
+}
+
+/**
+ * Build the LIVE-dashboard {@link LiveSnapshot}: leaves AND internal (ancestral) nodes in ONE shared
+ * top-to-bottom row order, so the alignment matrix and the tree glyph render the SAME rows and line up
+ * node-for-node.  Order = an in-order tree traversal (each internal node placed between its child
+ * subtrees) ladderized by min leaf-descendant name (deterministic across samples; the row count is
+ * fixed at 2N−1 for a binary tree, so the client's row-index recency diff never length-mismatches).
+ *
+ * Internal residues are NOT on a plain `History` (its `seqs` is leaves-only by invariant), so pass
+ * `ancestralSeqs` (e.g. `sampleAncestralSequences(history, params.sub, root, rng)`); without it the
+ * internal rows render as all-gap.  `treeX∈[0,1]` is a cumulative-branch-length phylogram (depth
+ * cladogram fallback when the tree has no lengths); `parentRow` links each row to its parent's row.
+ */
+export function liveSnapshot(
+    history: History, alphabet: Alphabet, ancestralSeqs?: NodeSeqMap, boilDrawsList?: NodeSeqMap[],
+): LiveSnapshot {
+    const tree = history.tree;
+    const root = Math.max(...GetTreeNodes(tree));            // == BuildMSA's root, so positions line up
+
+    const fullSeqs: NodeSeqMap = new Map(history.seqs);      // leaves + internal residues overlaid
+    if (ancestralSeqs) for (const [n, s] of ancestralSeqs) fullSeqs.set(n, s);
+
+    const nameOf = (n: Node) => history.nodeName.nodeToName.get(n) ?? `Node${n}`;
+    // memoized min leaf-descendant name → a stable ladderize order across MCMC samples
+    const minLeaf = new Map<Node, string>();
+    const computeMinLeaf = (n: Node): string => {
+        const cached = minLeaf.get(n);
+        if (cached !== undefined) return cached;
+        const kids = Children(n, tree, root);
+        const v = kids.length === 0 ? nameOf(n) : kids.map(computeMinLeaf).reduce((a, b) => (a < b ? a : b));
+        minLeaf.set(n, v);
+        return v;
+    };
+
+    const orderedNodes: Node[] = [];
+    const xById = new Map<Node, number>(), depthById = new Map<Node, number>(), parentById = new Map<Node, Node>();
+    let maxLen = 0, maxDepth = 0;
+    const visit = (n: Node, parent: Node | null, cumLen: number, depth: number) => {
+        const bl = parent === null ? 0 : (history.branchLength.get(makeBranchKey(parent, n)) ?? 0);
+        const x = cumLen + bl;
+        xById.set(n, x); depthById.set(n, depth);
+        if (parent !== null) parentById.set(n, parent);
+        if (x > maxLen) maxLen = x;
+        if (depth > maxDepth) maxDepth = depth;
+        const kids = Children(n, tree, root).slice().sort((a, b) => computeMinLeaf(a).localeCompare(computeMinLeaf(b)));
+        const mid = kids.length >> 1;
+        for (let i = 0; i < mid; i++) visit(kids[i], n, x, depth + 1);
+        orderedNodes.push(n);                               // internal node sits between its child subtrees
+        for (let i = mid; i < kids.length; i++) visit(kids[i], n, x, depth + 1);
+    };
+    visit(root, null, 0, 0);
+
+    const rowOf = new Map<Node, number>();
+    orderedNodes.forEach((n, r) => rowOf.set(n, r));
+    const usePhylo = maxLen > 1e-9;
+    const msa = BuildMSA(history);
+    const nCols = msa.length;
+
+    const matrix: number[][] = [], nodeIds: number[] = [], names: string[] = [];
+    const treeX: number[] = [], isLeaf: boolean[] = [], parentRow: number[] = [];
+    for (const node of orderedNodes) {
+        const seq = fullSeqs.get(node) ?? [];
+        const row = new Array<number>(nCols);
+        for (let c = 0; c < nCols; c++) {
+            const pos = msa[c].get(node);                   // BuildMSA yields internal positions too
+            row[c] = pos === undefined ? -1 : (seq[pos] ?? -1);
+        }
+        matrix.push(row);
+        nodeIds.push(node);
+        const leaf = degree(node, tree) === 1;
+        isLeaf.push(leaf);
+        names.push(history.nodeName.nodeToName.get(node) ?? (leaf ? `Node${node}` : ''));
+        treeX.push(usePhylo ? xById.get(node)! / maxLen : depthById.get(node)! / Math.max(1, maxDepth));
+        const p = parentById.get(node);
+        parentRow.push(p === undefined ? -1 : rowOf.get(p)!);
+    }
+
+    // Optional "boil": K exact ancestral draws → per-internal-row per-column residue (reusing the same
+    // MSA positions), so the client shimmers each internal cell among them.
+    let boilRows: number[] | undefined, boilDraws: number[][][] | undefined;
+    if (boilDrawsList && boilDrawsList.length > 0) {
+        boilRows = [];
+        for (let r = 0; r < orderedNodes.length; r++) if (degree(orderedNodes[r], tree) !== 1) boilRows.push(r);
+        const brows = boilRows;
+        boilDraws = boilDrawsList.map((draw) => brows.map((r) => {
+            const seq = draw.get(orderedNodes[r]) ?? [];
+            const row = new Array<number>(nCols);
+            for (let c = 0; c < nCols; c++) { const pos = msa[c].get(orderedNodes[r]); row[c] = pos === undefined ? -1 : (seq[pos] ?? -1); }
+            return row;
+        }));
+    }
+    return { symbols: alphabet.map((s) => String(s)), matrix, nodeIds, isLeaf, names, treeX, parentRow, boilRows, boilDraws };
+}
+
+/** The post-run consensus summary the sampler Worker posts to the dashboard: the MEA consensus
+ *  alignment (as an {@link OverviewMatrix} the {@link MsaOverview} renders directly), the MCC
+ *  consensus tree (Newick), and the two scores. */
+export interface ConsensusSummary {
+    consensusMsa: OverviewMatrix;
+    consensusNewick: string;
+    meaScore: number;
+    mccScore: number;
+    nSamples: number;
+    columnReliabilities: number[];
+}
+
+/** Leaf nodes of a history's tree (degree ≤ 1), by node id. */
+function leafNodesOf(h: History): Node[] {
+    return Array.from(GetTreeNodes(h.tree)).filter((n) => degree(n, h.tree) === 1);
+}
+
+/**
+ * Decode the posterior consensus from a set of sampled histories (a completed / stopped in-browser
+ * run): the MEA consensus alignment ({@link decodeMEA}, TCS objective) + the maximum-clade-credibility
+ * consensus tree ({@link maxCladeCredibilityTree}), packaged for the results view.
+ *
+ * Residues are matched across samples by leaf NAME (relabelled to a canonical per-name leaf id),
+ * exactly as the CLI `consensus-alignment` command does — internal ancestral nodes are dropped (they
+ * are resampled and share no common residue set), and leaf node indices can differ between samples
+ * with different topologies.  The MEA is over the leaf (observed) sequences only.
+ *
+ * Pure + browser-safe: `decodeMEA` / `maxCladeCredibilityTree` are fs-free.  Requires ≥ 1 history
+ * (the caller guards for ≥ 2 before it is meaningful).  `sampleScores` (per-sample logL, aligned with
+ * `histories`) picks the MEA backbone; omit to fall back to the highest-column-weight sample.
+ */
+export function computeConsensus(histories: History[], alphabet: Alphabet, sampleScores?: number[]): ConsensusSummary {
+    const first = histories[0];
+    const leafNames = leafNodesOf(first)
+        .map((n) => first.nodeName.nodeToName.get(n) ?? `Node${n}`)
+        .sort();
+    const canonId = new Map<string, number>();
+    leafNames.forEach((nm, i) => canonId.set(nm, i));
+    // Residue sequence per canonical leaf id (taken from the first sample; the leaves are the observed
+    // input, identical across samples).
+    const seqOfCanon: (number[] | undefined)[] = leafNames.map(() => undefined);
+    for (const n of leafNodesOf(first)) {
+        const nm = first.nodeName.nodeToName.get(n);
+        if (nm !== undefined && canonId.has(nm)) seqOfCanon[canonId.get(nm)!] = first.seqs.get(n);
+    }
+    // Relabel each sample's MSA to canonical leaf ids, dropping internal/ancestral node columns.
+    const relabel = (h: History): MSA =>
+        BuildMSA(h)
+            .map((c) => {
+                const lc: MSAColumn = new Map<number, number>();
+                for (const [n, p] of c.entries()) {
+                    const nm = h.nodeName.nodeToName.get(n);
+                    const cid = nm !== undefined ? canonId.get(nm) : undefined;
+                    if (cid !== undefined && degree(n, h.tree) === 1) lc.set(cid, p);
+                }
+                return lc;
+            })
+            .filter((c) => c.size > 0);
+    const msas = histories.map(relabel);
+    const { consensus, columnReliabilities, meaScore } = decodeMEA(msas, 'tcs', sampleScores ? { sampleScores } : undefined);
+    // Build the residue matrix (rows = canonical leaves; cols = consensus columns; -1 = gap).
+    const nCols = consensus.length;
+    const matrix = leafNames.map((_nm, cid) => {
+        const seq = seqOfCanon[cid] ?? [];
+        const row = new Array<number>(nCols);
+        for (let c = 0; c < nCols; c++) {
+            const pos = consensus[c].get(cid);
+            row[c] = pos === undefined ? -1 : (seq[pos] ?? -1);
+        }
+        return row;
+    });
+    const consensusMsa: OverviewMatrix = { names: leafNames, symbols: alphabet.map((s) => String(s)), matrix };
+    const mcc = maxCladeCredibilityTree(histories);
+    // The MCC Newick carries `[&prob=…,length_mean=…]` clade annotations whose internal commas
+    // would break the TreeGlyph parser; strip them to a plain renderable Newick.
+    return {
+        consensusMsa,
+        consensusNewick: stripNewickMetadata(mcc.rootedNewick),
+        meaScore,
+        mccScore: mcc.score,
+        nSamples: histories.length,
+        columnReliabilities,
+    };
 }
 
 /** An aligned input reduced to the warm-init BioNJ inputs: leaf index-sequences (`sequences[i]`), the

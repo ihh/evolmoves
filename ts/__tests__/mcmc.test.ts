@@ -1,4 +1,5 @@
 import stringify from 'fast-json-stable-stringify';
+import { forkRng } from '../rng';
 import { History, parseTreeAndMSA, historyToStockholm, DeleteBranch, MergeBranches, isValidHistory } from '../history';
 import { Alphabet, createDummyAlphabetMapping } from '../sequence';
 import { SampleSubtree, SamplePaths, logSampledPathsProb, SampleMidpoint, logSampledMidpointPathProb, BranchPaths,
@@ -508,7 +509,7 @@ describe ('MCMC kernel moves', () => {
         const rng = mockRNG();
         const a_mx = H_abcdefgmxyz.pairwise.get(m, x)!;
         const [phi_mx, h_result, logProb] = await AlignNodes(
-            rng, m, x, H_abcdefgm, H_xyz, 1.0, a_mx, Infinity, null, tkfParams
+            forkRng(rng), m, x, H_abcdefgm, H_xyz, 1.0, a_mx, Infinity, null, tkfParams
         );
         expect(isValidHistory(h_result, {logWarnings: true})).toBe(true);
         expect(Number.isFinite(logProb)).toBe(true);
@@ -521,7 +522,7 @@ describe ('MCMC kernel moves', () => {
         const rng = mockRNG();
         const a_mx = H_abcdefgmxyz.pairwise.get(m, x)!;
         const [phi_mx, h_result, logProb] = await AlignNodes(
-            rng, m, x, H_abcdefgm, H_xyz, 1.0, a_mx, Infinity, null, tkfParams
+            forkRng(rng), m, x, H_abcdefgm, H_xyz, 1.0, a_mx, Infinity, null, tkfParams
         );
         const computedLogProb = await logAlignNodesProb(m, x, h_result, phi_mx, a_mx, Infinity, null, tkfParams);
         expect(computedLogProb).toBeCloseTo(logProb, 9);
@@ -532,7 +533,7 @@ describe ('MCMC kernel moves', () => {
         const rng = mockRNG();
         const guideMSA = BuildMSA(H_abcdefgmxyz);
         const [phi_lm, phi_mn, phi_mx, h_result, logProb] = await SplitAndAlign(
-            rng, f, m, e, x, H_abcdefg, H_xyz, SMDMME_path, 0.99, 1.0, guideMSA, Infinity, null, tkfParams
+            forkRng(rng), f, m, e, x, H_abcdefg, H_xyz, SMDMME_path, 0.99, 1.0, guideMSA, Infinity, null, tkfParams
         );
         expect(isValidHistory(h_result, {logWarnings: true})).toBe(true);
         expect(Number.isFinite(logProb)).toBe(true);
@@ -545,7 +546,7 @@ describe ('MCMC kernel moves', () => {
         const rng = mockRNG();
         const guideMSA = BuildMSA(H_abcdefgmxyz);
         const [phi_lm, phi_mn, phi_mx, h_result, logProb] = await SplitAndAlign(
-            rng, f, m, e, x, H_abcdefg, H_xyz, SMDMME_path, 0.99, 1.0, guideMSA, Infinity, null, tkfParams
+            forkRng(rng), f, m, e, x, H_abcdefg, H_xyz, SMDMME_path, 0.99, 1.0, guideMSA, Infinity, null, tkfParams
         );
         // Verify the midpoint probability component matches
         const logMidProb = logSampledMidpointPathProb(f, m, e, h_result, SMDMME_path, phi_lm, phi_mn, tkfParams);
@@ -591,7 +592,7 @@ describe ('MCMC kernel moves', () => {
         const nodesToRealign = new Set([g, f, m, x, y, z]);
         const orderedLeaves = [y, z];
         const [h_result, logHastingsRatio] = await AlignSubtree(
-            rng, nodesToRealign, g, orderedLeaves, H_abcdefgmxyz, Infinity, tkfParams
+            forkRng(rng), nodesToRealign, g, orderedLeaves, H_abcdefgmxyz, Infinity, tkfParams
         );
         expect(isValidHistory(h_result, {logWarnings: true})).toBe(true);
         expect(Number.isFinite(logHastingsRatio)).toBe(true);
@@ -607,7 +608,7 @@ describe ('MCMC kernel moves', () => {
         // ((x,k)j)i = ((d,c)e)m, so i=m, j=e, x=d (the pruned node)
         // attachment branch l-n = m-x, l_lm=0.6, l_mx=0.3
         const { h_prime, logHastingsRatio } = await PruneGraft(
-            rng, m, e, d, m, x, H_abcdefgmxyz, 0.6, 0.3, tkfParams
+            forkRng(rng), m, e, d, m, x, H_abcdefgmxyz, 0.6, 0.3, tkfParams
         );
         expect(isValidHistory(h_prime, {logWarnings: true})).toBe(true);
         expect(Number.isFinite(logHastingsRatio)).toBe(true);
@@ -622,7 +623,7 @@ describe ('MCMC kernel moves', () => {
         // ((x,k)j)i = ((z,y)x)m, so i=m, j=x, x=z (the pruned node)
         // attachment branch l-n = f-b, l_lm=0.9, l_mx=0.3
         const [h_prime, logHastingsRatio] = await PruneGraftAlign(
-            rng, m, x, z, f, b, H_abcdefgmxyz, 0.9, 0.3, Infinity, tkfParams
+            forkRng(rng), m, x, z, f, b, H_abcdefgmxyz, 0.9, 0.3, Infinity, tkfParams
         );
         expect(isValidHistory(h_prime, {logWarnings: true})).toBe(true);
         expect(Number.isFinite(logHastingsRatio)).toBe(true);

@@ -107,5 +107,8 @@ describe('nn-trajectory-logger — JSONL round-trip + replay fidelity', () => {
         for (const q of res.logQ) expect(q).toBeLessThanOrEqual(1e-9);
 
         fs.rmSync(dir, { recursive: true, force: true });
-    });
+        // 60s: this runs a real MCMC chain + JSONL round-trip.  The default 5000ms is too tight under
+        // full-suite parallel load (esp. with the det-math WASM-boundary overhead) — it timed out only
+        // in the loaded suite, never in isolation.  Other MCMC-running tests carry explicit timeouts too.
+    }, 60000);
 });

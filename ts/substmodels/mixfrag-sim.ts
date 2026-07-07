@@ -18,7 +18,7 @@
  * the fragtype labellings and indel orderings that share an alignment).  Generative
  * model and target therefore match, which is what makes the SBC valid.
  */
-import { Integer, Real } from '../mathutil';
+import { Integer, Real , Util } from '../mathutil';
 import { RandomNumberGenerator } from '../mathutil';
 import { TKF92Params, ComputeTKFProbs } from '../tkf';
 import { History } from '../history';
@@ -47,7 +47,7 @@ function rowStochastic(logT: Real[][]): Real[][] {
     let m = -Infinity;
     for (const x of row) if (x > m) m = x;
     if (!Number.isFinite(m)) return new Array(row.length).fill(0);
-    const e = row.map((x) => (Number.isFinite(x) ? Math.exp(x - m) : 0));
+    const e = row.map((x) => (Number.isFinite(x) ? Util.exp(x - m) : 0));
     const s = e.reduce((a, b) => a + b, 0);
     return e.map((x) => x / s);
   });

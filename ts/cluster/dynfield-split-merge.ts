@@ -56,7 +56,7 @@
  * `archReassignGibbs` MUST be off while this move runs (it is only F81-exact; co-running it on a
  * non-F81 model biases the composite chain) — enforced by the caller's wiring (out of scope here).
  */
-import { Real, RandomNumberGenerator } from './../mathutil';
+import { Real, RandomNumberGenerator , Util } from './../mathutil';
 import { ChainState, Operator, EffectClass } from '../priors';
 import { sampleDirichlet, logDirichletDensity } from '../substmodels/gtr';
 import {
@@ -105,7 +105,7 @@ export function freeSlotCount(archAssignFlat: Real[], Ka: number): number {
  *  `g_t(k) ∝ ρ_arch[k]·∏_a row[a]^{Nt[a]}`. */
 function scanLogWeight(logRho: Real, row: Real[], Nt: Real[]): Real {
   let ll = logRho;
-  for (let a = 0; a < row.length; a++) ll += Nt[a] * Math.log(Math.max(row[a], 1e-300));
+  for (let a = 0; a < row.length; a++) ll += Nt[a] * Util.log(Math.max(row[a], 1e-300));
   return ll;
 }
 
@@ -118,9 +118,9 @@ function scanLogProbForLabel(
   const lwK1 = scanLogWeight(logRhoK1, rowK1, Nt);
   const lwK2 = scanLogWeight(logRhoK2, rowK2, Nt);
   const mx = Math.max(lwK1, lwK2);
-  const w1 = Math.exp(lwK1 - mx), w2 = Math.exp(lwK2 - mx);
+  const w1 = Util.exp(lwK1 - mx), w2 = Util.exp(lwK2 - mx);
   const p1 = w1 / (w1 + w2);
-  return label === k1 ? Math.log(Math.max(p1, 1e-300)) : Math.log(Math.max(1 - p1, 1e-300));
+  return label === k1 ? Util.log(Math.max(p1, 1e-300)) : Util.log(Math.max(1 - p1, 1e-300));
 }
 
 /** Draw the scan label for cell `t` and return the choice + its log probability. */
@@ -131,10 +131,10 @@ function scanDraw(
   const lwK1 = scanLogWeight(logRhoK1, rowK1, Nt);
   const lwK2 = scanLogWeight(logRhoK2, rowK2, Nt);
   const mx = Math.max(lwK1, lwK2);
-  const w1 = Math.exp(lwK1 - mx), w2 = Math.exp(lwK2 - mx);
+  const w1 = Util.exp(lwK1 - mx), w2 = Util.exp(lwK2 - mx);
   const p1 = w1 / (w1 + w2);
-  if (rng() < p1) return { label: k1, logP: Math.log(Math.max(p1, 1e-300)) };
-  return { label: k2, logP: Math.log(Math.max(1 - p1, 1e-300)) };
+  if (rng() < p1) return { label: k1, logP: Util.log(Math.max(p1, 1e-300)) };
+  return { label: k2, logP: Util.log(Math.max(1 - p1, 1e-300)) };
 }
 
 /** Per-archetype augmented counts `N^(k)` at a given archAssign, on the given history.  Builds the
@@ -152,7 +152,7 @@ function countsAtAssignment(state: ChainState, archAssignFlat: Real[]): Real[][]
 /** Shannon entropy of a simplex row (nats). */
 function rowEntropy(row: Real[]): Real {
   let h = 0;
-  for (const p of row) if (p > 0) h -= p * Math.log(p);
+  for (const p of row) if (p > 0) h -= p * Util.log(p);
   return h;
 }
 
@@ -164,7 +164,7 @@ function rowTVD(a: Real[], b: Real[]): Real {
 }
 
 /** Logistic σ(z) = 1/(1+e^{−z}). */
-function logistic(z: Real): Real { return 1 / (1 + Math.exp(-z)); }
+function logistic(z: Real): Real { return 1 / (1 + Util.exp(-z)); }
 
 /**
  * Targeted STEP-0 pair-select weights (design (B), `pairSelectWeights`) — the ε-floor mixture
@@ -213,13 +213,13 @@ export function pairSelectWeights(
       Z += wij;
     }
   }
-  const logZ = Math.log(Z);
+  const logZ = Util.log(Z);
   return {
     Z,
     logP: (i: number, j: number): Real => {
       const wij = w.get(key(i, j));
       if (wij === undefined) throw new Error(`pairSelectWeights: pair (${i},${j}) not in the enumerated live pair-set`);
-      return Math.log(wij) - logZ;
+      return Util.log(wij) - logZ;
     },
   };
 }
@@ -262,8 +262,8 @@ export function scoreSplitMerge(
   selectOpts: { selectEps: Real; selectBeta: Real } = { selectEps: 1, selectBeta: 1 },
 ): { logQfwd: Real; logQrev: Real } {
   const arch = readArchState(state.extra)!;
-  const logRhoK1 = Math.log(Math.max(arch.rhoArch[k1], 1e-300));
-  const logRhoK2 = Math.log(Math.max(arch.rhoArch[k2], 1e-300));
+  const logRhoK1 = Util.log(Math.max(arch.rhoArch[k1], 1e-300));
+  const logRhoK2 = Util.log(Math.max(arch.rhoArch[k2], 1e-300));
   const rowK1split = archRow(xSplitPiArchFlat, k1, A);
   const rowK2split = archRow(xSplitPiArchFlat, k2, A);
   const rowK1merged = archRow(xMergedPiArchFlat, k1, A);
@@ -318,7 +318,7 @@ export function scoreSplitMerge(
   // the bit-check by log(F/(F−1))≈0.693).  Ka recovered from the passed merged piArch length.
   const KaMerged = Math.round(xMergedPiArchFlat.length / A);
   const F = freeSlotCount(xMergedArch, KaMerged);
-  const logSlotFwd = -Math.log(F);                                 // uniform k_dead among F free slots
+  const logSlotFwd = -Util.log(F);                                 // uniform k_dead among F free slots
   const logSlotRev = 0;                                            // deterministic freed slot
 
   // (B) TARGETED SELECTION density (default-off: selectEps=1 ⇒ both terms = log(1/C(M,2)) ⇒ cancel).
@@ -383,8 +383,8 @@ export function proposeArchSplit(
   const seedSum = alphaMerged.reduce((s, v) => s + v, 0);
   const seedMean = alphaMerged.map((v) => v / (seedSum || 1));
   const Ncth = accumPerCthCounts(state, p);
-  const logRhoK1 = Math.log(Math.max(arch.rhoArch[k1], 1e-300));
-  const logRhoK2 = Math.log(Math.max(arch.rhoArch[k2], 1e-300));
+  const logRhoK1 = Util.log(Math.max(arch.rhoArch[k1], 1e-300));
+  const logRhoK2 = Util.log(Math.max(arch.rhoArch[k2], 1e-300));
   const cellCth = (t: number): [number, number] => [Math.floor(t / L), t % L];
   const Aprime = arch.archAssignFlat.slice();
   Aprime[i] = k1; Aprime[j] = k2;
@@ -521,7 +521,7 @@ export class ArchSplitMergeOperator implements Operator {
     outer:
     for (let a = 0; a < cells.length; a++) {
       for (let b = a + 1; b < cells.length; b++) {
-        acc += Math.exp(sel.logP(cells[a], cells[b])) * sel.Z;   // = w({a,b})
+        acc += Util.exp(sel.logP(cells[a], cells[b])) * sel.Z;   // = w({a,b})
         if (u < acc) { ci = cells[a]; cj = cells[b]; break outer; }
       }
     }

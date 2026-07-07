@@ -51,7 +51,7 @@ import { Alphabet, createDummyAlphabetMapping } from '../sequence';
 import { History, BuildMSA, parseTreeAndMSA, isValidHistory } from '../history';
 import { GetTreeNodes } from '../tree';
 import { AlignSubtree, SampleSubtree } from '../mcmc';
-import { mersenneTwisterRNG } from '../rng';
+import { mersenneTwisterRNG, forkRng } from '../rng';
 import {
     tokensToMultiLeafPartialOrder,
     multiLeafMatchKey,
@@ -200,7 +200,7 @@ describe('MCMC vs oracle: AlignSubtree empirical π and detailed balance', () =>
             nodes.add(rootNode);
             const filteredCopy = filtered.slice();
             try {
-                const [h_prime, logHR] = await AlignSubtree(rng, nodes, rootNode, filteredCopy, h, K, params);
+                const [h_prime, logHR] = await AlignSubtree(forkRng(rng), nodes, rootNode, filteredCopy, h, K, params);
                 if (!isValidHistory(h_prime)) continue;
                 proposed_total++;
                 const proposedKey = historyToPartialOrderKey(h_prime, leafMap);

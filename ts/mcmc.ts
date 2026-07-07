@@ -1,4 +1,5 @@
-import { Integer, Real, RandomNumberGenerator, fisherYatesShuffle, logSumExp, safeLogSub } from "./mathutil";
+import { Integer, Real, RandomNumberGenerator, fisherYatesShuffle, logSumExp, safeLogSub, Util } from "./mathutil";
+import { ForkedRng } from "./rng";
 import { PairwiseAlignment } from "./pairalign";
 import { Node, Tree, BranchKey, parseBranch, Parent, Children, SubtreeBranches, BranchLength, BranchLengthMap, GetTreeNodes, makeBranchKey, serializeBranchKey, degree  } from "./tree";
 import { AlignTraceback, logPathTransProb, logPairAlignGapProb, StripPath, StatePathToPairAlign, DescendantLength } from "./hmm";
@@ -616,7 +617,7 @@ export function logSampledMidpointPathProb(
  *
  *  Callers in async MCMC runners use this; sync callers use `AlignNodes`. */
 export async function AlignNodes(
-  rng: RandomNumberGenerator,
+  rng: ForkedRng,
   m: Node,
   x: Node,
   hm: History,
@@ -1420,7 +1421,7 @@ export function tkf92SummedOutParts(
     const [m, n] = parseBranch(branch);
     sub += cache.forward(history.seqs.get(m)!, history.seqs.get(n)!, history.branchLength.get(branch)!);
   }
-  const logPi = params.sub.getEqmProbs().map((p) => (p > 0 ? Math.log(p) : -Infinity));
+  const logPi = params.sub.getEqmProbs().map((p) => (p > 0 ? Util.log(p) : -Infinity));
   for (const node of GetTreeNodes(history.tree)) {
     const deg = degree(node, history.tree);
     if (deg <= 1) continue;
@@ -1795,7 +1796,7 @@ export function AlignSubtreeRecordSplits(
  * @returns Object containing the proposed history and log Hastings ratio
  */
 export async function PruneGraft(
-  rng: RandomNumberGenerator,
+  rng: ForkedRng,
   i: Node,
   j: Node,
   x: Node,
@@ -1947,7 +1948,7 @@ export async function PruneGraft(
 
 /** `SplitAndAlign`.  Identical semantics. */
 export async function SplitAndAlign(
-  rng: RandomNumberGenerator,
+  rng: ForkedRng,
   l: Node, m: Node, n: Node, x: Node,
   h_ln: History, h_x: History,
   phi_ln: SmideStatePath,
@@ -2008,7 +2009,7 @@ export async function logSplitAndAlignProbDecomposed(
 }
 
 async function rewindIterStd(
-  rng: RandomNumberGenerator,
+  rng: ForkedRng,
   l: Node, m: Node, n: Node, x: Node,
   history_0: History, history_x: History,
   history_prime: History,
@@ -2038,7 +2039,7 @@ async function rewindIterStd(
 }
 
 async function rewindIterDeg(
-  rng: RandomNumberGenerator,
+  rng: ForkedRng,
   m: Node, x: Node,
   history_0: History, history_x: History,
   history_prime: History,
@@ -2072,7 +2073,7 @@ async function rewindIterDeg(
  *  populated only when the `ALIGNSUBTREE_DIAG_CAPTURE_INPUTS` env-var is set,
  *  so production overhead is zero. */
 export async function AlignSubtreeRewindSplits(
-  rng: RandomNumberGenerator,
+  rng: ForkedRng,
   splits: AlignSubtreeSplitEntry[],
   historyFlat: History,
   sampledPaths: BranchPaths,
@@ -2218,7 +2219,7 @@ function maxProposedNodeLen(paths: BranchPaths): number {
 }
 
 export async function AlignSubtree(
-  rng: RandomNumberGenerator,
+  rng: ForkedRng,
   nodesToRealign: Set<Node>,
   rootNode: Node,
   orderedLeavesOfRealignedSubtree: Node[],
@@ -2419,7 +2420,7 @@ export interface PGAForwardBreakdown {
  *  of {@link PruneGraftAlign} so both that wrapper and {@link GibbsSPR} share one
  *  implementation; the wrapper reassembles the exact same logHR float expression. */
 export async function pruneGraftAlignForward(
-  rng: RandomNumberGenerator,
+  rng: ForkedRng,
   i: Node, j: Node, x: Node,
   l: Node, n: Node,
   history: History,
@@ -2545,7 +2546,7 @@ export async function pruneGraftAlignForward(
  *  {@link reattachMTM}'s w_z weight formulas give the PGMTM weight (plain target,
  *  no pendant marginal).  `valid=false` when a carry-through guard fails. */
 export async function pruneGraftForward(
-  rng: RandomNumberGenerator,
+  rng: ForkedRng,
   i: Node, j: Node, x: Node, l: Node, n: Node,
   history: History, l_lm: BranchLength, l_mx: BranchLength,
   params: TKF92Params, maxProposalSeqLen: number = Infinity,
@@ -2700,7 +2701,7 @@ export async function pruneGraftCarriedLogSub(
 }
 
 export async function PruneGraftAlign(
-  rng: RandomNumberGenerator,
+  rng: ForkedRng,
   i: Node, j: Node, x: Node,
   l: Node, n: Node,
   history: History,
@@ -2756,7 +2757,7 @@ export function TreeScaling(
     logScaleBound: number
 ): { h_prime: History; proposedBranchLengths: BranchLengthMap; logHastingsRatio: Real } {
     const logAlpha = (rng() * 2 - 1) * logScaleBound;
-    const alpha = Math.exp(logAlpha);
+    const alpha = Util.exp(logAlpha);
 
     const newBranchLengths = new Map(history.branchLength);
     for (const [bk, len] of newBranchLengths) {

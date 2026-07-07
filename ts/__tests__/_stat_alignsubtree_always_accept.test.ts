@@ -15,7 +15,7 @@ import { Alphabet, createDummyAlphabetMapping } from '../sequence';
 import { History, BuildMSA, parseTreeAndMSA, isValidHistory } from '../history';
 import { GetTreeNodes } from '../tree';
 import { AlignSubtree, SampleSubtree } from '../mcmc';
-import { mersenneTwisterRNG } from '../rng';
+import { mersenneTwisterRNG, forkRng } from '../rng';
 import {
     tokensToMultiLeafPartialOrder, multiLeafMatchKey, TreeShape,
 } from '../../experiments/oracle/boss-dp';
@@ -145,7 +145,7 @@ describe('AlignSubtree chain with logHR=0 (always accept)', () => {
             attempted++;
             let proposed: History;
             try {
-                [proposed] = await AlignSubtree(rng, nodes, rootNode, filtered, h, Infinity, params);
+                [proposed] = await AlignSubtree(forkRng(rng), nodes, rootNode, filtered, h, Infinity, params);
             } catch { invalid++; continue; }
             if (!isValidHistory(proposed)) { invalid++; continue; }
             // ALWAYS ACCEPT (force logHR = 0).

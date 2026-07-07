@@ -15,7 +15,7 @@
  * no History / likelihood here.  The callers (`sliceBranchMove`, the sliced
  * SlideNode kernels) supply the Jacobian-folded densities.
  */
-import { RandomNumberGenerator } from './mathutil';
+import { RandomNumberGenerator , Util } from './mathutil';
 
 /** Unnormalised log-density over a sheet's scalar coordinate. */
 export type SliceLogDensity = (x: number) => number;
@@ -32,7 +32,7 @@ export interface SliceSheet {
 /** Exp(1) draw = −log U, with U pinned off 0 so the level is finite. */
 function exponential1(rng: RandomNumberGenerator): number {
     const u = rng();
-    return -Math.log(u > 0 ? u : Number.MIN_VALUE);
+    return -Util.log(u > 0 ? u : Number.MIN_VALUE);
 }
 
 /**

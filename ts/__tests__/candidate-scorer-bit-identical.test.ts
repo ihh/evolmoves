@@ -24,6 +24,7 @@
  */
 import { runMCMC, likelihoodWeightedAttachmentProposal, AttachmentPoint,
     enumerateAttachmentCandidates, neighboursOf } from '../mcmc-runner';
+import { forkRng } from '../rng';
 import { parseTreeAndMSA, History } from '../history';
 import { Alphabet, createDummyAlphabetMapping } from '../sequence';
 import { DenseRateMatrix } from '../submat';
@@ -261,8 +262,8 @@ describe('candidateScorer — forced-fallback fwd/rev symmetry (two-scoreAll-pat
         // injection that skipped the fallback could never change the pick here.
         let changed = false;
         for (let seed = 1; seed <= 60 && !changed; seed++) {
-            const a = await propNoRes.sample(mkLCG(seed * 2654435761), h, false) as AttachmentPoint | null;
-            const b = await propRes.sample(mkLCG(seed * 2654435761), h, false) as AttachmentPoint | null;
+            const a = await propNoRes.sample(forkRng(mkLCG(seed * 2654435761)), h, false) as AttachmentPoint | null;
+            const b = await propRes.sample(forkRng(mkLCG(seed * 2654435761)), h, false) as AttachmentPoint | null;
             if (a && b && a.targetBranch !== b.targetBranch) changed = true;
         }
         expect(changed).toBe(true);   // ⇒ the residual WAS consumed on the fallback path.
@@ -277,8 +278,8 @@ describe('candidateScorer — forced-fallback fwd/rev symmetry (two-scoreAll-pat
         // invariant), so IF it is added identically to every candidate the pick is unchanged.
         // A one-candidate-only or one-path-only constant injection WOULD change it.
         for (let seed = 1; seed <= 30; seed++) {
-            const a = await propNoRes.sample(mkLCG(seed * 40503), h, false) as AttachmentPoint | null;
-            const b = await propConst.sample(mkLCG(seed * 40503), h, false) as AttachmentPoint | null;
+            const a = await propNoRes.sample(forkRng(mkLCG(seed * 40503)), h, false) as AttachmentPoint | null;
+            const b = await propConst.sample(forkRng(mkLCG(seed * 40503)), h, false) as AttachmentPoint | null;
             expect(a === null).toBe(b === null);
             if (a && b) {
                 expect(a.targetBranch).toBe(b.targetBranch);

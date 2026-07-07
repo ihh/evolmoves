@@ -58,7 +58,7 @@
  * invalidating) moves — those re-instantiate B via AIS (Tier-2, DP-6/7); see
  * `doc/plans/ais-partition-reinstantiation.md`.
  */
-import { Real, RandomNumberGenerator, logSumExp } from './../mathutil';
+import { Real, RandomNumberGenerator, logSumExp , Util } from './../mathutil';
 import { History } from '../history';
 import { MSAColumn } from '../msa';
 import { Node } from '../tree';
@@ -94,7 +94,7 @@ export function setToReassign(hashes: Iterable<string>): StateSlot {
 function drawCategoricalLog(logW: Real[], rng: RandomNumberGenerator): number {
   const Z = logSumExp(logW);
   let u = rng();
-  for (let i = 0; i < logW.length; i++) { u -= Math.exp(logW[i] - Z); if (u <= 0) return i; }
+  for (let i = 0; i < logW.length; i++) { u -= Util.exp(logW[i] - Z); if (u <= 0) return i; }
   return logW.length - 1;
 }
 
@@ -149,7 +149,7 @@ export function freeAndWeighColumn(
     const memberCols = members.map((h) => { const c = hashToCol.get(h); if (!c) throw new Error(`freeAndWeighColumn: block member ${h} absent from MSA`); return c; });
     const blkB = scorer.blockLogLik(memberCols);                 // blockLogLik(B); |B|=1 ⇒ p_smarg(j)
     const blkBi = scorer.blockLogLik([colI, ...memberCols]);     // blockLogLik(B ∪ {i}); |B|=1 ⇒ p_pmarg(i,j)
-    const logSize = Math.log(members.length);                    // CRP predictive size weight (log 1 = 0 at cap-2)
+    const logSize = Util.log(members.length);                    // CRP predictive size weight (log 1 = 0 at cap-2)
     if (cold) logW.push(logSize + blkBi - blkB);
     else logW.push(logSize + invTSub * pSi + invTCoup * (blkBi - blkB - pSi));
     cand.push(members);
@@ -225,7 +225,7 @@ export function reassignColumnsOperator(base: TKF92Params, pairCache: PairLikeli
         return slot ? slotToPotts(slot, k) : Array.from({ length: k }, () => new Array<number>(k).fill(0));
       })();
       const alphaZ = (state.extra.get('cluster.alphaZ')?.value as number[] | undefined)?.[0] ?? 1;
-      const logAlphaZ = Math.log(alphaZ);
+      const logAlphaZ = Util.log(alphaZ);
       const ctx: ClusterContext = buildClusterContext(state.history);
 
       const partition = new Map(readPartition(state.extra));   // working copy
@@ -628,7 +628,7 @@ export function annealedRepairBookkeeping(
   }
   const tCoup = opts.tCoup && opts.tCoup > 0 ? opts.tCoup : 1;
   const invTc = 1 / tCoup;
-  const logAlphaZ = Math.log(alphaZ);
+  const logAlphaZ = Util.log(alphaZ);
   const red = reduceToCred(oldState, proposedHistory, k);
   // Born-only: nothing created or destroyed AND the tree unchanged ⇒ partition preserved (logHR 0).
   // The tree-equality guard matters for topology moves — see repairBookkeeping for the rationale.

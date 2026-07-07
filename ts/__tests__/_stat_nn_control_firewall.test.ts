@@ -42,7 +42,7 @@ import { parseNewick, parseBranch, degree, Node } from '../tree';
 import { reattachMTM } from '../mcmc-runner';
 import { AttachScorerCtx } from '../priors';
 import { SimulateHistory } from '../simulator';
-import { mersenneTwisterRNG } from '../rng';
+import { mersenneTwisterRNG, forkRng } from '../rng';
 import { Real } from '../mathutil';
 
 // --- NAME-based unrooted-topology signature (node ids differ across parses ⇒ key bipartitions by name). ---
@@ -113,7 +113,7 @@ async function runArm(
     for (let iter = 0; iter < numIter; iter++) {
         if (iter >= burnIn) timeIn.set(curKey, (timeIn.get(curKey) ?? 0) + 1);
         attempted++;
-        const outcome = await reattachMTM(rng, h, params, Infinity, flatPrior, Infinity, {
+        const outcome = await reattachMTM(forkRng(rng), h, params, Infinity, flatPrior, Infinity, {
             realign: false, K: 1, pendant: 'inherited',
             attach: { kind: 'likelihood', beta }, attachmentResidual: residual,
         });

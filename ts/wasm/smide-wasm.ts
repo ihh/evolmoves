@@ -19,7 +19,9 @@
  * Opt out of WASM at runtime by setting `EVOLMOVES_DISABLE_WASM=1`.
  */
 import { getWasmModuleSync } from './wasm-loader';
+import { timedAsync, bumpPerf } from '../perf-counters';
 import { Integer, Real, RandomNumberGenerator } from '../mathutil';
+import { ForkedRng } from '../rng';
 import {
     SmideForwardMatrix,
     SmideStateIndex,
@@ -44,6 +46,23 @@ interface WasmSmideMatrix {
     get_log_f(i: number, j: number, state: number): number;
     lx(): number;
     ly(): number;
+    free?: () => void;
+}
+
+/** Result of a linear-space WASM traceback: the S…E state path + its logProb. */
+interface WasmLinSpaceTraceback {
+    path(): Uint8Array;
+    log_prob(): number;
+    free?: () => void;
+}
+
+/** The stateful linear-space (rolling-strip) WASM Forward.  Exposes only the
+ *  absorbing-state normalizer (both conventions) + a stochastic traceback —
+ *  interior cell reads are unsupported under the linear-memory budget. */
+interface WasmLinSpaceMatrix {
+    get_log_forward(): number;
+    get_internal_forward(): number;
+    traceback(rng: RandomNumberGenerator): WasmLinSpaceTraceback;
     free?: () => void;
 }
 
@@ -95,6 +114,53 @@ interface WasmModule {
         bandwidth: number,
         outside_state_path: Uint8Array,
     ): WasmSmideMatrix | undefined;
+    smide_linspace_forward_full_wasm(
+        log_trans: Float64Array,
+        log_sub: Float64Array,
+        log_ins: Float64Array,
+        log_del: Float64Array,
+        x_log_profile: Float64Array,
+        y_log_profile: Float64Array,
+        alphabet_size: number,
+        lx: number,
+        ly: number,
+        budget: number,
+    ): WasmLinSpaceMatrix | undefined;
+    smide_linspace_forward_banded_wasm(
+        log_trans: Float64Array,
+        log_sub: Float64Array,
+        log_ins: Float64Array,
+        log_del: Float64Array,
+        x_log_profile: Float64Array,
+        y_log_profile: Float64Array,
+        alphabet_size: number,
+        lx: number,
+        ly: number,
+        pair_xs: Uint32Array,
+        pair_ys: Uint32Array,
+        bandwidth: number,
+        budget: number,
+    ): WasmLinSpaceMatrix | undefined;
+    smide_linspace_forward_local_wasm(
+        log_trans: Float64Array,
+        log_sub: Float64Array,
+        log_ins: Float64Array,
+        log_del: Float64Array,
+        x_log_profile: Float64Array,
+        y_log_profile: Float64Array,
+        alphabet_size: number,
+        lx: number,
+        ly: number,
+        x1: number,
+        y1: number,
+        x2: number,
+        y2: number,
+        inside_pair_xs: Uint32Array,
+        inside_pair_ys: Uint32Array,
+        bandwidth: number,
+        outside_state_path: Uint8Array,
+        budget: number,
+    ): WasmLinSpaceMatrix | undefined;
 }
 
 /** The shared loader, narrowed to this shim's kernel surface.  Node: lazily
@@ -148,7 +214,7 @@ export interface SmideForwardLike {
      *  proposal kernels MUST prefer this over the sync {@link traceback} when it
      *  is present (mixing an f32 sample with an f64 score breaks detailed
      *  balance — Q_used != Q_actual). */
-    sampleAsync?(rng: RandomNumberGenerator): Promise<{ path: StatePath; logProb: Real }>;
+    sampleAsync?(rng: ForkedRng): Promise<{ path: StatePath; logProb: Real }>;
     /** #22: async reverse-move density — the log probability that
      *  {@link sampleAsync} produces `path`, via the reverse-cut-replay over the
      *  same f32 GPU strips.  Present iff `sampleAsync` is.  `scoreAsync(sampled)
@@ -244,6 +310,60 @@ class LinearSpaceBackedForward implements SmideForwardLike {
 }
 
 /**
+ * WASM (Rust f64) linear-space SMIDE Forward — the CPU-accelerated analog of
+ * {@link LinearSpaceBackedForward} (and the f64 sibling of
+ * {@link GpuLinSpaceBackedForward}).  Never materializes the O(Lx·Ly) matrix:
+ * `getLogForward()` / `getLogF(Lx,Ly,E)` read the rolling-strip normalizer, and
+ * `traceback(rng)` samples a path via the Rust divide-and-conquer recursion —
+ * both in O(SMIDE·min(Lx,Ly)) strip memory + O(budget) base case.  The RNG is
+ * the caller's own `() => number`, passed across the WASM boundary and invoked
+ * once per categorical decision, so the sampler draws the same stream (and hence
+ * the same conditional distribution) as the TS reference
+ * {@link smideForwardTracebackLinearSpace}.
+ *
+ * As with the TS/GPU linear-space backings, interior (M/I/D) `getLogF` reads are
+ * unsupported (they would defeat the linear-memory guarantee) and throw.
+ */
+class WasmLinSpaceBackedForward implements SmideForwardLike {
+    constructor(
+        private wasm: WasmLinSpaceMatrix,
+        private lxVal: number,
+        private lyVal: number,
+    ) {}
+
+    getLogForward(): Real {
+        return this.wasm.get_log_forward();
+    }
+
+    getLogF(i: Integer, j: Integer, state: SmideStateIndex): Real {
+        const Lx = this.lxVal, Ly = this.lyVal;
+        if (state === SmideStateIndex.SmideStateE)
+            return (i === Lx && j === Ly) ? this.wasm.get_internal_forward() : -Infinity;
+        if (state === SmideStateIndex.SmideStateS)
+            return (i === 0 && j === 0) ? 0 : -Infinity;
+        throw new Error(
+            'WasmLinSpaceBackedForward.getLogF: interior (M/I/D) cell reads are not supported '
+            + 'under a finite forwardMemoryBudget (only the absorbing E normalizer and the S '
+            + 'origin).  Set the budget to Infinity to materialize the full matrix.',
+        );
+    }
+
+    traceback(rng: RandomNumberGenerator): { path: StatePath; logProb: Real } {
+        const res = this.wasm.traceback(rng);
+        const path = Array.from(res.path()) as StatePath;
+        const logProb = res.log_prob();
+        res.free?.();
+        return { path, logProb };
+    }
+
+    /** Release the wasm-bindgen matrix's WASM linear memory now.  See
+     *  SmideForwardLike.free (REQUIRED in hot MCMC loops). */
+    free(): void {
+        this.wasm.free?.();
+    }
+}
+
+/**
  * GPU (f32) linear-space SMIDE Forward — the async analog of
  * {@link LinearSpaceBackedForward} (#22).  Samples and scores alignment paths
  * via the WebGPU rolling-strip recursion (ts/webgpu/dispatchers/smide-linspace),
@@ -273,7 +393,7 @@ class GpuLinSpaceBackedForward implements SmideForwardLike {
         private budget: number,
     ) {}
 
-    async sampleAsync(rng: RandomNumberGenerator): Promise<{ path: StatePath; logProb: Real }> {
+    async sampleAsync(rng: ForkedRng): Promise<{ path: StatePath; logProb: Real }> {
         const { smideForwardTracebackLinearSpaceWebGPU } = await import('../webgpu/dispatchers/smide-linspace');
         return smideForwardTracebackLinearSpaceWebGPU(this.host, this.hmm, this.x, this.y, this.env, rng, this.budget);
     }
@@ -357,22 +477,107 @@ function flattenProfile(prof: LogProfile, alphabetSize: number): Float64Array {
     return out;
 }
 
+/** Build a WASM-backed linear-space Forward for the given envelope, or `null`
+ *  when it is unavailable / not applicable (WASM disabled, module missing, a
+ *  multi-site-class block-packed emission, or a WASM-side shape rejection) — in
+ *  which case the caller falls back to the TS {@link LinearSpaceBackedForward}.
+ *  Mirrors the envelope dispatch of {@link makeSmideForward}, but calls the
+ *  linear-space constructors and threads the base-case `budget`. */
+function buildWasmLinSpace(
+    jointHMM: TKF92JointPairHMM,
+    x: LogProfile,
+    y: LogProfile,
+    guidepair: PairwiseAlignment,
+    K: Integer,
+    envCoords: PairwiseEnvelopeCoordinates,
+    budget: number,
+): WasmLinSpaceBackedForward | null {
+    if (!wasmAvailable()) return null;
+    const packed = packHmmEmissions(jointHMM);
+    // The rolling-strip ctx uses a DENSE A×A emission; a block-packed multi-class
+    // emission (blockSize != A) stays on the TS reference, which handles blocks.
+    if (packed.blockSize !== packed.alphabetSize) return null;
+    const mod = loadSmideWasm();
+    if (!mod) return null;
+    const lx = x.length, ly = y.length;
+    const xFlat = flattenProfile(x, packed.alphabetSize);
+    const yFlat = flattenProfile(y, packed.alphabetSize);
+
+    let wasm: WasmLinSpaceMatrix | undefined;
+    if (envCoords !== null) {
+        const [c1, c2] = envCoords;
+        const x1 = c1[0], y1 = c1[1], x2 = c2[0], y2 = c2[1];
+        const pairs = guidepair.getPairs();
+        const pairXs = new Uint32Array(pairs.length);
+        const pairYs = new Uint32Array(pairs.length);
+        for (let i = 0; i < pairs.length; i++) { pairXs[i] = pairs[i][0]; pairYs[i] = pairs[i][1]; }
+        const mps = MostProbableStatePath(guidepair, lx, ly);
+        const mpsU8 = new Uint8Array(mps.length);
+        for (let i = 0; i < mps.length; i++) mpsU8[i] = mps[i];
+        // Same infinite-band → whole-sub-region mapping as makeSmideForward's local
+        // path (ToInt32(Infinity)=0 would collapse the band to the guide diagonal).
+        const localBandwidth = Number.isFinite(K) ? K : (lx + ly);
+        wasm = mod.smide_linspace_forward_local_wasm(
+            packed.logTransFlat, packed.logSubFlat, packed.logInsFlat, packed.logDelFlat,
+            xFlat, yFlat, packed.alphabetSize, lx, ly,
+            x1, y1, x2, y2, pairXs, pairYs, localBandwidth, mpsU8, budget,
+        );
+    } else if (K !== Infinity) {
+        const pairs = guidepair.getPairs();
+        const pairXs = new Uint32Array(pairs.length);
+        const pairYs = new Uint32Array(pairs.length);
+        for (let i = 0; i < pairs.length; i++) { pairXs[i] = pairs[i][0]; pairYs[i] = pairs[i][1]; }
+        wasm = mod.smide_linspace_forward_banded_wasm(
+            packed.logTransFlat, packed.logSubFlat, packed.logInsFlat, packed.logDelFlat,
+            xFlat, yFlat, packed.alphabetSize, lx, ly, pairXs, pairYs, K, budget,
+        );
+    } else {
+        wasm = mod.smide_linspace_forward_full_wasm(
+            packed.logTransFlat, packed.logSubFlat, packed.logInsFlat, packed.logDelFlat,
+            xFlat, yFlat, packed.alphabetSize, lx, ly, budget,
+        );
+    }
+    if (!wasm) return null;
+    return new WasmLinSpaceBackedForward(wasm, lx, ly);
+}
+
+/** CPU linear-space Forward: WASM (Rust f64) when available/applicable, else the
+ *  TS {@link LinearSpaceBackedForward} (transparent fallback).  Records the
+ *  chosen tier, matching {@link makeSmideForward}. */
+function makeCpuLinSpaceForward(
+    jointHMM: TKF92JointPairHMM, x: LogProfile, y: LogProfile,
+    guidepair: PairwiseAlignment, K: Integer, envCoords: PairwiseEnvelopeCoordinates,
+    budget: number,
+): SmideForwardLike {
+    const w = buildWasmLinSpace(jointHMM, x, y, guidepair, K, envCoords, budget);
+    if (w) { recordTier('forward', 'wasm'); return w; }
+    recordTier('forward', 'ts');
+    const env = MakeEnvelope(x.length, y.length, jointHMM, guidepair, K, envCoords);
+    return new LinearSpaceBackedForward(jointHMM, x, y, env, budget);
+}
+
 /** Select the linear-space SMIDE Forward backing for an async caller (#22): the
  *  GPU (f32) rolling-strip recursion when WGSL is live, a GPU host is available,
- *  and the envelope is full (the strip kernels are full-only); otherwise the
- *  sync CPU/TS recursion.  Both expose the same SmideForwardLike — the GPU one
- *  additionally carries the async `sampleAsync`/`scoreAsync` DB-exact pair the
- *  async proposal kernels prefer. */
+ *  and the envelope is full (the strip kernels are full-only); otherwise the CPU
+ *  path (WASM f64 when available, else the TS recursion).  All expose the same
+ *  SmideForwardLike — the GPU one additionally carries the async
+ *  `sampleAsync`/`scoreAsync` DB-exact pair the async proposal kernels prefer. */
 async function makeLinSpaceForwardAsync(
     jointHMM: TKF92JointPairHMM, x: LogProfile, y: LogProfile,
-    env: AlignmentEnvelope, budget: number, gpuEligible: boolean,
+    guidepair: PairwiseAlignment, K: Integer, envCoords: PairwiseEnvelopeCoordinates,
+    budget: number, gpuEligible: boolean,
 ): Promise<SmideForwardLike> {
     if (gpuEligible) {
         const { tryGetHost } = await import('../webgpu/host');
         const host = await tryGetHost();
-        if (host) return new GpuLinSpaceBackedForward(host, jointHMM, x, y, env, budget);
+        if (host) {
+            recordTier('forward', 'gpu');
+            const env = MakeEnvelope(x.length, y.length, jointHMM, guidepair, K, envCoords);
+            return new GpuLinSpaceBackedForward(host, jointHMM, x, y, env, budget);
+        }
     }
-    return new LinearSpaceBackedForward(jointHMM, x, y, env, budget);
+    // CPU linear-space: WASM rolling-strip when available (records tier 'wasm'), else the TS recursion ('ts').
+    return makeCpuLinSpaceForward(jointHMM, x, y, guidepair, K, envCoords, budget);
 }
 
 /** Async variant of `makeSmideForward` that tries WGSL > WASM > TS.
@@ -394,12 +599,25 @@ export async function makeSmideForwardAsync(
     memoryBudget: number = forwardMemoryBudget,
     scalarOnly: boolean = false,
 ): Promise<SmideForwardLike> {
+    return timedAsync('forward', () => makeSmideForwardAsyncImpl(jointHMM, x, y, guidepair, K, envCoords, memoryBudget, scalarOnly));
+}
+async function makeSmideForwardAsyncImpl(
+    jointHMM: TKF92JointPairHMM,
+    x: LogProfile,
+    y: LogProfile,
+    guidepair: PairwiseAlignment,
+    K: Integer,
+    envCoords: PairwiseEnvelopeCoordinates,
+    memoryBudget: number = forwardMemoryBudget,
+    scalarOnly: boolean = false,
+): Promise<SmideForwardLike> {
     const Lx = x.length, Ly = y.length;
     // GPU is FULL-envelope only (see doc/findings/gpu-smide-forward-benchmarks):
     // it wins the unconstrained O(L²) DP because every causal step saturates its
     // lanes, but LOSES narrow bands (idle lanes + dispatch overhead), where the
     // WASM band-compact is fastest.  So: full ⇒ GPU-eligible; banded/local ⇒ CPU.
     const isFull = K === Infinity && envCoords === null;
+    bumpPerf(isFull ? 'env-full' : 'env-banded', 0);   // profiling: are the moves running FULL (GPU-eligible) or local envelopes?
     const th = getForwardThresholds();
     // CPU↔GPU is driven by the program-wide GPU policy ('both' ⇒ Forward on GPU)
     // plus the capability gate (the GPU SMIDE kernels are full-envelope only —
@@ -413,8 +631,7 @@ export async function makeSmideForwardAsync(
     // (1) Explicit linear-space opt-in: a finite forwardMemoryBudget forces the
     // rolling-strip path with that base case, regardless of size or device.
     if (Number.isFinite(memoryBudget)) {
-        const env = MakeEnvelope(Lx, Ly, jointHMM, guidepair, K, envCoords);
-        return makeLinSpaceForwardAsync(jointHMM, x, y, env, memoryBudget, useGpu);
+        return makeLinSpaceForwardAsync(jointHMM, x, y, guidepair, K, envCoords, memoryBudget, useGpu);
     }
 
     // (2) Auto memory threshold: a quadratic DP larger than the platform's cell
@@ -427,8 +644,7 @@ export async function makeSmideForwardAsync(
     const cellCount = (Lx + 1) * (Ly + 1);
     const cellLimit = useGpu ? th.gpuQuadraticCellLimit : th.cpuQuadraticCellLimit;
     if (cellCount > cellLimit) {
-        const env = MakeEnvelope(Lx, Ly, jointHMM, guidepair, K, envCoords);
-        return makeLinSpaceForwardAsync(jointHMM, x, y, env, th.linSpaceBaseCaseCells, useGpu);
+        return makeLinSpaceForwardAsync(jointHMM, x, y, guidepair, K, envCoords, th.linSpaceBaseCaseCells, useGpu);
     }
 
     // (3) Full envelope on GPU: row-scan (short) vs anti-diagonal (long), gated
@@ -473,10 +689,10 @@ export function makeSmideForward(
 ): SmideForwardLike {
     if (Number.isFinite(memoryBudget)) {
         // Linear-space path: skip the full Lx·Ly matrix (WASM/WGSL/TS) entirely.
-        // The proposal kernels only sample a path and read the E normalizer,
-        // both of which LinearSpaceBackedForward serves in O(SMIDE·min) memory.
-        const env = MakeEnvelope(x.length, y.length, jointHMM, guidepair, K, envCoords);
-        return new LinearSpaceBackedForward(jointHMM, x, y, env, memoryBudget);
+        // The proposal kernels only sample a path and read the E normalizer, both
+        // of which the linear-space backing serves in O(SMIDE·min) memory.  Prefer
+        // the WASM (Rust f64) rolling-strip when available; else the TS recursion.
+        return makeCpuLinSpaceForward(jointHMM, x, y, guidepair, K, envCoords, memoryBudget);
     }
     if (!wasmAvailable()) {
         recordTier('forward', 'ts');

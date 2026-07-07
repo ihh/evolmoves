@@ -21,7 +21,7 @@
  * The softmax score-function makes the per-move gradient exact and finite-difference-checkable:
  *   ∇_w log π_θ(chosen) = features_chosen − Σ_i π_i · features_i .
  */
-import { Real, logSumExp } from './mathutil';
+import { Real, logSumExp, Util } from './mathutil';
 import type { TrajectoryRow } from './nn-trajectory-logger';
 import type { AttachScorerCtx } from './priors';
 import { extractCandidateFeatures } from './nn-features';
@@ -55,7 +55,7 @@ export function residualLogits(features: number[][], baseLogits: number[], w: Fl
 export function softmax(logits: number[]): number[] {
     if (logits.length === 0) return [];
     const z = logSumExp(logits as Real[]);
-    return logits.map((l) => Math.exp(l - z));
+    return logits.map((l) => Util.exp(l - z));
 }
 
 /** Standardise a reward series to mean-0 / unit-variance advantages (the per-batch advantage
@@ -173,7 +173,7 @@ export function trainReinforce(examples: TrainingExample[], opts: TrainOpts = {}
             const ex = examples[e];
             if (ex.features.length < 2) continue;
             const p = softmax(residualLogits(ex.features, ex.baseLogits, w));
-            obj += advantages[e] * Math.log(Math.max(p[ex.chosenIdx], 1e-300));
+            obj += advantages[e] * Util.log(Math.max(p[ex.chosenIdx], 1e-300));
         }
         objectiveTrace.push(obj);
     }
