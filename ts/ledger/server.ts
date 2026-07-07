@@ -9,6 +9,7 @@
  */
 import { createServer, type Server, type IncomingMessage, type ServerResponse } from 'node:http';
 import { InMemoryStore, type StoragePort } from './storage';
+import { SqliteStore } from './sqlite-store';
 import {
     submitManifest, postBlock, postKeyClaim, getWork, getLeaderboard, recomputeReputation,
     type SchedulerOpts, type ManifestInput,
@@ -66,5 +67,7 @@ if (typeof process !== 'undefined' && process.argv[1] && /server\.[tj]s$/.test(p
         anchors: anchorsFromEnv(process.env.LEDGER_ANCHORS),
         scheduler: { threshold: Number(process.env.LEDGER_THRESHOLD ?? 1), cooldownMs: Number(process.env.LEDGER_COOLDOWN_MS ?? 30_000) },
     };
-    createLedgerServer(new InMemoryStore(), cfg).listen(port, () => console.error(`[ledger] listening on :${port}`));
+    // LEDGER_DB=path ⇒ persistent SQLite; unset ⇒ in-memory (dev).
+    const store: StoragePort = process.env.LEDGER_DB ? new SqliteStore(process.env.LEDGER_DB) : new InMemoryStore();
+    createLedgerServer(store, cfg).listen(port, () => console.error(`[ledger] listening on :${port} (${process.env.LEDGER_DB ? 'sqlite' : 'in-memory'})`));
 }
