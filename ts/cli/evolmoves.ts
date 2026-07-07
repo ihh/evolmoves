@@ -11,6 +11,7 @@
  *   npx ts-node ts/cli/evolmoves.ts -i input.stk -m model.json -n 5000 -o output.stk --trace trace.tsv
  */
 
+import { Util } from '../mathutil';
 import { Command } from 'commander';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -1193,7 +1194,7 @@ async function executeMcmcRun(opts: any): Promise<void> {
             // which can't cross the worker boundary → fall back to serial.
             const K = Math.max(1, parseInt(opts.rungs, 10) || 4);
             const hot = parseFloat(opts.hotTemp) || 4;
-            const ladder = Array.from({ length: K }, (_, k) => (K === 1 ? 1 : Math.pow(hot, k / (K - 1))));
+            const ladder = Array.from({ length: K }, (_, k) => (K === 1 ? 1 : Util.pow(hot, k / (K - 1))));
             let swapInterval = Math.max(1, parseInt(opts.swapInterval, 10) || 10);
             // Each swap block is an independent thinned sub-run (the thinning counter
             // does NOT carry across blocks), so swapInterval < thinning records zero

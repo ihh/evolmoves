@@ -12,7 +12,7 @@
  * symbol carries `(site-class, residue)`; the block-diagonal transitions keep the class
  * constant down a column, so a draw also yields a per-column site-class as a by-product.
  */
-import { Real, RandomNumberGenerator } from './mathutil';
+import { Real, RandomNumberGenerator , Util } from './mathutil';
 import { Node, Tree, SubtreeRoot, makeBranchKey } from './tree';
 import { History, BuildMSA } from './history';
 import { MSAColumn, ColumnNodes, ColumnResidues } from './msa';
@@ -25,9 +25,9 @@ import {
 /** Draw an index from unnormalised log-weights (subtractive cumulative). */
 function drawCatLog(logW: Real[], rng: RandomNumberGenerator): number {
   let mx = -Infinity; for (const w of logW) if (w > mx) mx = w;
-  let Z = 0; for (const w of logW) Z += Math.exp(w - mx);
+  let Z = 0; for (const w of logW) Z += Util.exp(w - mx);
   let u = rng() * Z;
-  for (let i = 0; i < logW.length; i++) { u -= Math.exp(logW[i] - mx); if (u <= 0) return i; }
+  for (let i = 0; i < logW.length; i++) { u -= Util.exp(logW[i] - mx); if (u <= 0) return i; }
   return logW.length - 1;
 }
 
