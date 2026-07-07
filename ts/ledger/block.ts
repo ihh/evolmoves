@@ -99,23 +99,53 @@ export function linksTo(parent: BlockClaim, child: BlockClaim): boolean {
         && child.prevStateHash === parent.nextStateHash;
 }
 
-// --- optional identity merge: a persistent "home" key cross-signs an ephemeral key so ranks merge ---
+// --- optional identity merge: a "home" key and a device key MUTUALLY cross-sign so ranks merge ---
+//
+// The claim is MUTUAL (both keys sign the same message): a one-sided home→ephemeral claim would let a home
+// key absorb the reputation of a high-rank key it does NOT control, so consolidation requires the claimed
+// key to counter-sign ("yes, home owns me").  The leaderboard merges a cluster only when BOTH verify.
 
 export interface KeyClaim {
     /** hex home public key. */ home: string;
-    /** hex ephemeral public key the home key claims as its own. */ ephemeral: string;
-    /** hex signature by the HOME key. */ signature: string;
+    /** hex ephemeral (device) public key, claimed as the same identity. */ ephemeral: string;
+    /** hex signature by the HOME key over the claim message. */ homeSignature: string;
+    /** hex counter-signature by the EPHEMERAL key over the SAME message. */ ephemeralSignature: string;
 }
 
-/** `home` cross-signs `ephemeralPublicKey` to claim it (opt-in rank merge). */
-export function signKeyClaim(home: LedgerIdentity, ephemeralPublicKey: Uint8Array): KeyClaim {
-    const msg = sha256(concatBytes(utf8ToBytes(KEYCLAIM_DOMAIN), home.publicKey, ephemeralPublicKey));
-    return { home: bytesToHex(home.publicKey), ephemeral: bytesToHex(ephemeralPublicKey), signature: bytesToHex(signBytes(home, msg)) };
+/** The canonical claim message both keys sign (domain-separated, order = home‖ephemeral). */
+function keyClaimMessage(homePub: Uint8Array, ephemeralPub: Uint8Array): Uint8Array {
+    return sha256(concatBytes(utf8ToBytes(KEYCLAIM_DOMAIN), homePub, ephemeralPub));
 }
 
+/** `home` and `ephemeral` MUTUALLY cross-sign to consolidate their reputation (opt-in rank merge). Both
+ *  identities are required — in the two-device flow, {@link homeSignKeyClaim} + {@link counterSignKeyClaim}
+ *  build the same claim across devices. */
+export function signKeyClaim(home: LedgerIdentity, ephemeral: LedgerIdentity): KeyClaim {
+    const msg = keyClaimMessage(home.publicKey, ephemeral.publicKey);
+    return {
+        home: bytesToHex(home.publicKey), ephemeral: bytesToHex(ephemeral.publicKey),
+        homeSignature: bytesToHex(signBytes(home, msg)),
+        ephemeralSignature: bytesToHex(signBytes(ephemeral, msg)),
+    };
+}
+
+/** Two-device step 1: the home key signs, leaving the counter-signature blank for the device to fill. */
+export function homeSignKeyClaim(home: LedgerIdentity, ephemeralPublicKey: Uint8Array): Omit<KeyClaim, 'ephemeralSignature'> {
+    const msg = keyClaimMessage(home.publicKey, ephemeralPublicKey);
+    return { home: bytesToHex(home.publicKey), ephemeral: bytesToHex(ephemeralPublicKey), homeSignature: bytesToHex(signBytes(home, msg)) };
+}
+
+/** Two-device step 2: the ephemeral (device) key counter-signs the home-signed partial claim. */
+export function counterSignKeyClaim(ephemeral: LedgerIdentity, partial: Omit<KeyClaim, 'ephemeralSignature'>): KeyClaim {
+    const msg = keyClaimMessage(hexToBytes(partial.home), ephemeral.publicKey);
+    return { ...partial, ephemeralSignature: bytesToHex(signBytes(ephemeral, msg)) };
+}
+
+/** Verify BOTH signatures of a mutual key claim (either failing ⇒ reject). */
 export function verifyKeyClaim(claim: KeyClaim): boolean {
     try {
-        const msg = sha256(concatBytes(utf8ToBytes(KEYCLAIM_DOMAIN), hexToBytes(claim.home), hexToBytes(claim.ephemeral)));
-        return verifyBytes(hexToBytes(claim.home), hexToBytes(claim.signature), msg);
+        const msg = keyClaimMessage(hexToBytes(claim.home), hexToBytes(claim.ephemeral));
+        return verifyBytes(hexToBytes(claim.home), hexToBytes(claim.homeSignature), msg)
+            && verifyBytes(hexToBytes(claim.ephemeral), hexToBytes(claim.ephemeralSignature), msg);
     } catch { return false; }
 }
