@@ -1,112 +1,165 @@
 # WASM Everywhere — bit-identical state transition for the verifiable ledger
 
-**Status:** planning → milestone 0. **Decision (Ian, 2026-07-06):** commit to Strategy A —
-pin the WASM kernel as the canonical signing engine by completing the full Rust/WASM state
-transition, so `hashChainState(state)` after N iterations is byte-identical across V8 / JSC /
-any wasm runtime. The ledger's `H(state)` becomes bit-provable (anyone re-runs the pinned
-wasm + the deterministic MT19937 stream and checks), not merely corroborated. The TS kernel
-stays the readable oracle — it just stops being what you *sign* with.
+**Status (2026-07-06):** M0 (determinism gate) ✓ · M1 (deterministic `exp(Qt)`) ✓ · M2 (rest of the
+minimal critical path) next. **Decision (Ian):** make the whole accepted-state trajectory a deterministic
+function of the compiled kernel + the (already cross-engine-deterministic) MT19937 stream, so
+`hashChainState(state)` after N iterations is byte-identical across V8 / JSC / any wasm runtime. The
+ledger's `H(state)` becomes bit-provable (anyone re-runs the pinned engine and checks), not merely
+corroborated. The TS kernel stays the readable oracle — it just stops being what you *sign* with.
 
-Supersedes the tiered-verifiability plan (GPU mass tier + WASM audit tier): the GPU gave no
-significant speedup for the sequential per-forward workload (profiling, 2026-07-06), so there
-is no reason to keep it in the trust model. The GPU stays available as a pure local accelerator
-that never enters signing.
+Supersedes the tiered-verifiability plan (GPU mass tier + WASM audit tier): the GPU gave no significant
+speedup for the sequential per-forward workload (profiling, 2026-07-06), so it does not enter the trust
+model. It stays a pure local accelerator.
 
-## The load-bearing insight — determinism is all-or-nothing per critical path
+## The load-bearing refinement — it's the transcendentals, not the arithmetic
 
-The recorded measurement (`doc/findings/ledger-determinism-measurement-2026-07-05.md`) shows V8
-and JSC diverge at **iter ~9**: `logL` differs immediately (not a last ULP — `c0a3b840…` vs
-`c0a3e485…`), and by sample 1 the **MSA width flips 159→160**. That structural flip is an
-*accept decision* tipping on a last-ULP difference in `logAccept`, then MCMC chaos amplifying it.
+The original framing ("port the full state transition to Rust") is **sufficient but heavier than
+necessary.** The determinism requirement is far narrower:
 
-Consequence: **the cross-engine divergence-iteration does not move smoothly as we port modules.**
-It stays at ~9 until the *last* transcendental feeding the accept comparison is deterministic,
-then jumps to ∞. So milestones must be planned around **closing one complete accept-critical path
-for a minimal config to first-green**, then *widening* the green config as more terms port. Do
-NOT expect per-milestone movement of the number until a whole path is closed.
+- **IEEE-754 basic arithmetic is already bit-identical across engines, by spec.** ECMAScript mandates
+  binary64 with round-to-nearest-even and fixed left-to-right operand evaluation, so `+ − × ÷` are
+  correctly-rounded and identical on V8, JSC, SpiderMonkey **and** wasm. `√` is correctly-rounded on all
+  real IEEE-754 hardware. So dot products, matrix multiplies, `logSumExp`'s max-and-sum, any fixed-order
+  reduction — **already deterministic.** Porting them to Rust changes nothing about determinism.
+- **The `Math.*` transcendentals are the ONLY cross-engine leak.** `exp, log, log2, log10, log1p, expm1,
+  pow, sin, cos, tan, asin, acos, atan, atan2, sinh, cosh, tanh, cbrt, hypot` (and anything built on them,
+  e.g. `hypergeom2F1`) are "implementation-approximated" in the spec — NOT correctly-rounded-guaranteed —
+  so each engine's libm differs in the last ULP. (Plus `Math.random`/`Date.now`, which we don't use — the
+  RNG is integer MT19937.)
 
-## What is already deterministic (in Rust/WASM), chain-affecting
+So "make the state transition deterministic" = **make the transcendentals deterministic, and leave the
+arithmetic alone.** That splits into two flavors with two different fixes:
 
-- SMIDE Forward (full / band / **linear-space**) + linspace stochastic traceback — covers the
-  alignment **likelihood** AND the alignment **proposal density** (`rust/src/smide.rs`,
-  `wasm_api.rs`). RNG stays authoritative in TS via a `js_sys::Function` callback ⇒ bit-identical
-  path stream (the pattern for RNG-across-boundary in the whole port).
-- Felsenstein pruning-sum (`felsenstein.rs`) — **but fed pre-exponentiated `log exp(Qt)` from TS**
-  (the keystone leak below).
-- Felsenstein-paired: **internal Rust eig-exp** (`ReversibleExp`, `felsenstein_paired.rs:194`) —
-  the reversible matrix-exp already exists in Rust and is parity-tested. The keystone is ~90% built.
-- MixDom / dynfield / Holmes-Rubin inner kernels; envelopes; the single `tkf92_triad_log_transition`.
-- Init-only (not per-iteration; chain-affecting only via the seeded start): all FSA warm-start /
-  BioNJ / AMAP.
-- **MT19937 RNG is already cross-engine deterministic** (integer ops) — keep the loop + RNG in TS;
-  only their *reductions* (log/exp) must become deterministic.
+1. **Scalar transcendentals** (the indel likelihood's `exp`/`expm1`/`log1p`, `hypergeom2F1`, the priors'
+   `log`/`exp`, the accept-test `log`): a **deterministic libm suffices** — keep the surrounding arithmetic
+   in JS, swap only the primitive. The deterministic libm is either (a) a **pure-JS software libm**
+   (fdlibm/musl port — deterministic *because* it is only IEEE-754 arithmetic + integer bit-twiddling, no
+   libm call; ~5–20× slower than native), or (b) a **Rust-libm-via-WASM** call (deterministic; per-call
+   boundary cost). **Do NOT need to port the computation** — only its transcendental calls.
+2. **Iterative linear algebra** (mathjs `eigs`/`expm`): the nondeterminism is the **QR iteration itself**
+   (convergence path, eigenvector ordering/signs), not a scalar `exp`. You cannot det-libm your way out —
+   you must replace the **algorithm** with a deterministic one. This is exactly why M1 was a full Rust port
+   (`ReversibleExp`), not a libm swap.
 
-## Remaining chain-affecting TS surface — ranked (leverage × 1/effort)
+### The refined port strategy (per component, not "everything")
 
-| # | Surface | Effort | Notes |
-|---|---|---|---|
-| **1 (keystone)** | `exp(Qt)→log` — `submat.ts` `expBlocks` (mathjs `eigs`/`expm`) | **Low** | Rust `ReversibleExp`+`sym_eig`+nalgebra Padé already built & parity-tested; wire `submat.ts` to it. Necessary-not-sufficient (moves the gate by 0 alone). |
-| **2** | Deterministic scalar-math substrate (`det_log/exp/expm1/log1p`; later `hypergeom2F1`) | Low-med | The keystone-under-the-keystone; every other milestone depends on it. Land in M0. Reuse `rust/src/math.rs` (`log_sum_exp` etc.). |
-| **3** | Indel likelihood — `ComputeTKFProbs` (`tkf.ts:708`), joint/cond matrix build, `logGapProb`+`hypergeom2F1` (`hmm.ts`), length probs | Med-high | `hypergeom2F1` is a genuine special-function port; the other half of `logL`. |
-| **4** | logL/logHR combination + **accept test** (`mcmc-runner.ts:3224/3237`, `acceptAlignProposal:1663`, all `Math.log(rng())<logAccept`) | Low (after #2) | The amplifier. Closing this + #1 + #3 gives the **first green cross-engine gate** on a minimal (no-prior) config. |
-| **5** | Proposal densities / Hastings — triad Forward DP (TS!), `AlignNodes`, `SplitAndAlign`, full-matrix `SmideForwardMatrix.traceback`, attachment `logZ` | High | Triad Forward DP is the big piece; only the linspace traceback is WASM today. |
-| **6** | ~40 prior/term `logProb` files (indel/subst params, all time-tree priors, phylogeo, cluster/TKF-DP Gibbs orchestration) | Very high (long tail) | Each ported term *widens* the green config. Parallelizable. Inner kernels already WASM; the `logProb`/Gibbs/accept is TS. |
-| 7 (skip) | Runner loop + RNG | — | Already deterministic; keep in TS. |
+| Component kind | Fix | Why |
+|---|---|---|
+| Basic arithmetic (`+−×÷√`, reductions, matmuls) | **nothing** | already bit-identical by IEEE-754 |
+| Iterative linear algebra (`exp(Qt)`, any future eig/svd) | **Rust algorithm** (`ReversibleExp`, done) | iteration nondeterminism, not a scalar libm |
+| Transcendental-HEAVY hot path (indel likelihood: many `exp`/`log`/`hypergeom` per eval) | **Rust port** | one wasm boundary amortizes N transcendentals; a slow JS software libm × many calls hurts |
+| Transcendental-LIGHT long tail (~40 prior `logProb` files: a few `log`/`exp` each) | **det-math substrate** (deterministic libm + call-site sweep + lint) | far lighter than 40 Rust ports; few calls ⇒ software-libm cost negligible |
 
-## Milestone 0 — the determinism GATE (build first)
+**The one honest cost:** deterministic transcendentals are inherently slower than native `Math.*` (native
+*is* the nondeterministic thing). You pay it either as a software libm or as wasm-boundary crossings — an
+argument for keeping the surrounding arithmetic native/JS rather than dragging it into wasm too.
 
-North Star metric: **first-divergence iteration** of `hashChainState(state)` between engines on a
-pinned fixture (Globins, seed 42, default moves). Target = ∞. Use the shipped bit-exact digest
-`ts/ledger/state-digest.ts:hashChainState` (hex-f64, sorted keys) — NOT the reverted ad-hoc
-logL/width probe.
+## The all-or-nothing insight (unchanged, now confirmed empirically)
 
-- New spec `ts/ledger/playwright/determinism-gate.spec.ts` + a worker debug hook: run N iters at
-  fixed seed, `hashChainState(state)` every K iters, return the hex vector.
-- Add `webkit` (JSC) + `firefox` (SpiderMonkey) projects to `playwright.config.ts` (today Chromium
-  V8 only). Playwright ships headless WebKit/Firefox for Linux CI.
-- Three assertions, three maturities:
-  - **Control (CI-blocking NOW):** Chromium twice → identical H(state). Cheap regression guard vs
-    hidden nondeterminism (Map order, `Date.now`, `Math.random`, unstable sort). Also catches the
-    class of bug from this session (iOS "used before init", chunk-dup).
-  - **Cross-engine (tracked-red North Star):** V8 vs JSC → binary-search the first divergent iter;
-    report it. `xfail` until Strategy A closes a critical path, then flip to blocking on the minimal
-    config, widening as terms port.
-  - (optional) V8 vs SpiderMonkey as a third witness.
+The cross-engine divergence-iteration does NOT move smoothly as modules port. The accept test
+(`Math.log(rng()) < logAccept`) amplifies any last-ULP difference into a structural divergence within ~10
+iters, so the gate stays put until the *last* transcendental on a critical path is deterministic, then jumps
+to ∞. **Confirmed by M1:** making `exp(Qt)` deterministic moved the cross-engine gate by **exactly 0** (275 →
+275) because the indel likelihood + accept-test `Math.log` are still JS. Plan around **closing one complete
+accept-critical path for a minimal config to first-green**, then widening.
 
-## Milestone 1 — close the minimal critical path to first-green
+## What is already deterministic, chain-affecting
 
-Port, in this order, everything the accept test of a **minimal config** (fixed topology + TKF92
-alignment sampling, no substitution/tree-param priors) touches: the det-math substrate (M0.2) →
-`exp(Qt)` into Rust (M1: wire `submat.ts`→`ReversibleExp`) → the indel likelihood (`ComputeTKFProbs`
-+ `logGapProb`/`hypergeom2F1`) → the accept-test reductions. When the last of these lands, the
-minimal-config cross-engine gate flips **~iter 9 → ∞** (first green). Each piece is WASM-parity-tested
-bit-equivalent against the TS oracle (f64) so the oracle stays in lockstep.
+- SMIDE Forward (full / band / **linear-space**) + linspace stochastic traceback — the alignment
+  **likelihood** AND the alignment **proposal density** (`rust/src/smide.rs`). RNG stays TS-authoritative
+  via a `js_sys::Function` callback ⇒ bit-identical path stream (the pattern for RNG-across-boundary).
+- Felsenstein pruning-sum (`felsenstein.rs`); Felsenstein-paired (internal Rust eig-exp).
+- **`exp(Qt)` — DONE (M1).** `matexp.rs` `ReversibleExp` (nalgebra `symmetric_eigen`) exposed via
+  `DenseReversibleExpWasm`; `submat.ts` `DenseRateMatrix.exp` routes to it for reversible Q (mathjs is the
+  fallback + oracle). `BlockyRateMatrix`/`TabulatedRateMatrix` delegate, so one seam covers all subst exps.
+- MixDom / dynfield / Holmes-Rubin inner kernels; envelopes; `tkf92_triad_log_transition`.
+- Init-only (chain-affecting only via the seeded start): all FSA warm-start / BioNJ / AMAP.
+- **MT19937 RNG** — integer, cross-engine deterministic. Keep the loop + RNG in TS; only their reductions
+  (log/exp) need det-math.
 
-## Then — widen (Milestones 2+)
+## Milestone 0 — determinism GATE ✓ DONE
 
-Each additional ported term (proposal densities #5, then the ~40 prior files #6) *widens* the config
-for which the cross-engine gate is green: fixed-tree → sampled branch lengths → +GTR → +Γ → time-tree
-priors → CAT/TKF-DP. The long tail is parallelizable (independent term files, each with its own
-parity test).
+North-Star metric: first-divergence iteration of `hashChainState` (the shipped hex-f64 digest) between
+engines on a pinned fixture. Shipped:
+- `ts/ledger/determinism-harness.ts` (`runDeterminismHashVector` + `firstDivergence`) — the pinned MCMC,
+  hashed every K iters; used by BOTH legs so the only variable is the engine.
+- **Control** (`ts/__tests__/ledger-determinism-gate.test.ts`, Node, CI-blocking): same engine twice →
+  byte-identical (**-1**). Catches per-engine nondeterminism (Map order, `Date.now`, `Math.random`,
+  chunk-dup module state — the class of bug that hit us 3× this session).
+- **Cross-engine** (`web/playwright/determinism-gate.spec.ts`, Chromium V8 vs WebKit JSC): the browser
+  harness runs the kernel on the page + reports the first divergent iter. **Baseline: iter 275.**
+- (Deferred) fold the cross-engine leg into CI (webkit project) once it can flip green on a minimal config;
+  optionally add SpiderMonkey as a third witness.
 
-## Interim ledger (Strategy B) — unblock crowdsourcing NOW, before the port lands
+## Milestone 1 — the keystone `exp(Qt)` ✓ DONE
 
-Ship corroboration-among-identical-wasm-runners while Strategy A completes:
+M1a exposed + validated the deterministic Rust reversible exp (parity vs mathjs ~1e-14, bit-identical
+across Rust re-runs). M1b wired it into `DenseRateMatrix.exp`; the two bit-pinned golden trajectories
+re-baselined (the expected ~1e-14 shift), 2121 fast tests green, drift catcher green. Gate result: control
+**-1**, cross-engine **275 (unchanged)** — necessary-not-sufficient, exactly as predicted.
+
+**Follow-up (small):** the M1a parity test now compares Rust-vs-Rust (Q.exp uses the Rust path); add an
+`EVOLMOVES_DISABLE_WASM` guard to `reversibleExpWasm` so a forced-mathjs oracle comparison restores the
+standing Rust-vs-mathjs check.
+
+## Milestone 2 — close the minimal critical path to first-green (NEXT)
+
+The minimal config (fixed topology + TKF92 alignment sampling, no substitution/tree-param priors) has its
+accept test touching exactly: `exp(Qt)` (done) + the **indel likelihood** + the **accept-test reductions**.
+Two pieces:
+
+**M2a — det-math substrate** (`ts/detmath.ts`): deterministic `exp / log / log1p / expm1 / pow` + a
+deterministic `hypergeom2F1` on them. **Recommended implementation: route to the Rust libm via WASM** —
+expose Rust's `f64::{exp,ln,ln_1p,exp_m1,powf}` (the `libm` crate compiled into the wasm binary — a pure
+software libm, deterministic across wasm runtimes) as scalar `#[wasm_bindgen]` fns, with `Math.*` as the
+non-signed oracle fallback. This is *simpler* than a fresh fdlibm/musl JS port AND gives **one libm
+everywhere** — a `detmath.log` in a JS prior is bit-identical to an `f64::ln` inside a Rust port, so no
+JS↔Rust boundary inconsistency. (A pure-JS fdlibm port is the alternative — no per-call boundary, faster for
+heavier use — but it must bit-match Rust's `libm` for that same consistency, a harder guarantee; reserve it
+if the scalar wasm-call overhead ever bites on the light tail, which it should not.) Plus a **lint rule**
+(eslint `no-restricted-properties` or a custom check) banning raw `Math.{exp,log,log2,log10,log1p,expm1,pow,
+sin,…}` in chain-affecting modules, so a missed call site is a build error, not a silent nondeterminism hole
+(the gate is the backstop). Validate each `detmath.*` against `Math.*` to ~1 ULP + assert determinism.
+
+**M2b — indel likelihood** (transcendental-heavy ⇒ **Rust port**, one boundary): `ComputeTKFProbs`
+(`tkf.ts:708`, α/β/γ), the joint/cond matrix build, `logGapProb`/`hypergeom2F1` (`hmm.ts`), the length
+probs. WASM-parity-tested bit-equivalent against the TS oracle; re-baseline any golden it shifts.
+
+**M2c — accept-test reductions** (transcendental-light ⇒ det-math): the `logHR` assembly + `logSumExp` +
+`Math.log(rng()) < logAccept` sites (`mcmc-runner.ts:3224/3237`, `acceptAlignProposal:1663`) use
+`detmath.log`/`detmath.exp`.
+
+When M2a+b+c land, the **minimal-config cross-engine gate flips 275 → ∞** — the first milestone where the
+North-Star number moves. Flip that gate leg to CI-blocking on the minimal config.
+
+## Then — widen (Milestones 3+)
+
+Each additional ported/det-math'd term *widens* the config for which the gate is green: fixed-tree →
+sampled branch lengths → +GTR → +Γ → time-tree priors → CAT/TKF-DP. The long tail is the ~40 prior/term
+`logProb` files (transcendental-LIGHT ⇒ det-math substrate, parallelizable — each just swaps its `Math.*`
+to `detmath.*` + gets a per-term cross-engine gate widening) plus the transcendental-HEAVY proposal
+densities still in TS (the triad Forward DP; the full-matrix `SmideForwardMatrix.traceback` — Rust ports).
+
+## Interim ledger (Strategy B) — unblock crowdsourcing NOW
+
+Ship corroboration-among-identical-wasm-runners while the port completes:
 - Add a **`kernelHash` field to the manifest M** pinning the exact wasm binary a signed run used.
-- Verification = **N-fold redundancy on the same pinned engine**: independent contributors running
-  the identical wasm agree bit-for-bit (control gate proves per-engine determinism), so a block is
-  trusted when ≥N runners corroborate `H(state')`. Weaker anti-cheat than cross-engine bit-proof,
-  but it works TODAY and needs no port. Bit-provable cross-engine verification arrives as Strategy A
-  milestones close.
+- Verify by **N-fold redundancy on the same pinned engine**: independent contributors on identical wasm
+  agree bit-for-bit (the control gate proves per-engine determinism), so a block is trusted when ≥N runners
+  corroborate `H(state')`. Weaker than cross-engine bit-proof, but works TODAY, no port needed. Bit-provable
+  cross-engine verification arrives as the minimal-config gate (and then wider configs) flips green.
 
 ## Risks
 
-- **Iterative eig determinism:** the Rust `ReversibleExp` must be deterministic across wasm runtimes
-  (it is — pure Rust `sym_eig`/Padé, no platform libm) and correct; it does NOT need to match the TS
-  mathjs eig bit-for-bit — the TS oracle is re-baselined to the Rust result once wired.
-- **Breadth of priors (#6):** the long tail is the bulk of the effort; parallelize, and note that
-  until a term ports, any config using it stays cross-engine-red (all-or-nothing per config).
-- **RNG threading:** every ported move that consumes randomness uses the `js_sys::Function` callback
-  so the MT19937 stream stays TS-authoritative and identical (proven by the linspace traceback).
-- **Keeping the oracle in lockstep:** each milestone re-baselines the TS golden to the Rust result +
-  keeps the WASM-parity test green (the `mcmc.test` drift-catcher discipline).
+- **Completeness of the det-math sweep:** a single missed `Math.exp` in a chain-affecting path leaves the
+  cross-engine gate red. Mitigate with the lint rule (build error) + the gate (the empirical backstop).
+- **Software-libm perf:** fdlibm scalars are ~5–20× native `Math.*`. Fine for the transcendental-light long
+  tail; the reason the transcendental-heavy indel likelihood is a Rust port instead.
+- **det-math correctness:** the fdlibm/musl ports must match the reference to ≤1 ULP AND be deterministic;
+  both are well-trodden (fdlibm is the reference implementation). Test each against `Math.*` + for
+  cross-engine identity.
+- **RNG threading:** every ported move that consumes randomness uses the `js_sys::Function` callback so the
+  MT19937 stream stays TS-authoritative and identical (proven by the linspace traceback).
+- **Oracle lockstep:** each port re-baselines the TS golden to the Rust/det-math result + keeps the parity
+  test green (`mcmc.test` drift-catcher discipline). Golden re-baselines are safe only while the statistical
+  DB tests still pass (correctness preserved, not just re-pinned).
