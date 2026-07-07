@@ -1,6 +1,13 @@
 # LaTeX-amendment proposal — batched multi-try reattachment, `\secref{batchreattach}`
 
-**Status:** PROPOSED, awaiting explicit approval. Per `CLAUDE.md` "LaTeX is the definitive
+**Status:** ✅ APPROVED + APPLIED (2026-07-07, Ian). `doc/tex/batch-reattach.tex` created with the §2
+text verbatim, `\input{batch-reattach}` added to `main.tex` after `\input{ledger}`; `cd doc/tex && make`
+clean (Appendix N, zero undefined refs/cites). CLAUDE.md cross-ref row added. Archived here per the
+post-approval checklist. Original proposal preserved below for the record.
+
+---
+
+**Original status:** PROPOSED, awaiting explicit approval. Per `CLAUDE.md` "LaTeX is the definitive
 specification", **no `doc/tex/` edits until approved.** This move **generalises the core `\pgamtm`
 reattachment move** (main-body `\secref{prunegraftalign}`), so it is **not** covered by the standing
 phylodynamics / substitution / NN-kernel appendix exemptions and needs a per-change approval.
