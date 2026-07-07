@@ -89,7 +89,9 @@ the multiple alignment under the TKF92 indel model, and additionally supports:
 - **Sampling machinery** — ESS / structure-ESS diagnostics, adaptive move weighting,
   replica-exchange (MC³), MEA consensus decoding, posterior-predictive checks.
 - **Acceleration** — WASM + WebGPU/WGSL ports of the hot DP kernels (Forward, Felsenstein,
-  Viterbi, MixDom), validated bit-for-bit against the TypeScript reference.
+  Viterbi, MixDom), validated bit-for-bit against the TypeScript reference. The CLI runs CPU/WASM
+  (bit-exact, reproducible) by default; `--gpu` opts into the WebGPU backend (faster on large data,
+  but not bit-reproducible — a statistical run).
 - **BEAST2 interoperability** — a BEAST2 XML → EvolMoves converter (`ts/io/beast-import.ts`
   `beastToEvolMoves`) mapping BEAST tree priors (coalescent / exponential- & logistic-growth /
   Yule / birth-death / FBD / BDSKY / Mascot), substitution + site models (GTR/HKY/JC, +Γ, +I, codon
@@ -106,6 +108,9 @@ The MCMC command reads a Stockholm alignment and a JSON substitution model:
 ```bash
 npx evolmoves -i input.stk -m model.json -n 10000 -s 1 -o samples.stk
 ```
+
+Add `--gpu` to use the WebGPU compute backend (faster on large alignments; not bit-reproducible).
+The default CPU/WASM backend is bit-exact and reproducible.
 
 `npx evolmoves --help` lists every flag (grouped by category). Subcommands `init`
 (build an initial alignment from unaligned FASTA), `consensus-alignment`, and

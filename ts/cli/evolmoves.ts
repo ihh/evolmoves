@@ -43,6 +43,7 @@ import {
     alignmentTraceESS, topologyTraceESSGuarded, perParameterESS,
 } from '../diagnostics';
 import { releaseHost } from '../webgpu/host';
+import { setGpuPolicy } from '../gpu-policy';
 import { initialAlignmentPipelineAuto } from '../wasm/fsa-wasm';
 import { decodeMEA, ConsensusResult, MEAObjective } from '../consensus';
 import { fsaConsensusFromTrace } from '../fsa-consensus';
@@ -694,6 +695,15 @@ async function executeMcmcRun(opts: any): Promise<void> {
         // single-option clamps stay here (§8.3).  `cfg` reproduces the previous
         // inline parseInt / parseFloat / enum-fallback / `!!` exactly.
         const cfg = parseOptions(opts) as unknown as McmcOptions;
+        // Compute backend (opt-in GPU). Default OFF ⇒ CPU/WASM (f64): bit-exact + reproducible, so a run is a
+        // wasm-f64 (verifiable) ledger chain. --gpu selects WebGPU/WGSL (f32): faster on large alignments but
+        // NOT bit-reproducible ⇒ a gpu-f32 (statistical) chain. The backend honestly determines the tier.
+        const useGpu = !!opts.gpu;
+        setGpuPolicy(useGpu ? 'both' : 'neither');
+        if (!opts.quiet) process.stderr.write(useGpu
+            ? 'Compute backend: GPU (WebGPU/WGSL f32) — faster on large data, NOT bit-reproducible → ledger tier gpu-f32.\n'
+            : 'Compute backend: CPU/WASM (f64) — bit-exact & reproducible → ledger tier wasm-f64.\n');
+        if (useGpu && opts.ledgerTier === 'wasm-f64') process.stderr.write('Note: --gpu output is not bit-exact; its ledger tier is gpu-f32 regardless of --ledger-tier.\n');
         // F3.6(b) MASCO structured coalescent REQUIRES Mode-2 (it reads tree.nodeTimes) and is a
         // single-chain, single-family prior.  Force --time-tree on (and reject the incompatible
         // multi-chain/multi-family modes) before the Mode-2 block reads opts.timeTree.
