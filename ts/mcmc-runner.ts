@@ -773,6 +773,10 @@ export type MoveType =
     | 'slideNode'
     | 'slideNodeAlign'
     | 'reattachMtm'
+    /** BMTR (\secref{batchreattach}) — batched product-space multiple-try reattachment:
+     *  the whole (target branch, split, pendant) product space of one prune as ONE MTM
+     *  trial set ({@link batchReattachMTM}).  Mode-1 topology move (disabled in Mode-2). */
+    | 'batchReattach'
     | 'timeValidSlideMtm'
     | 'timeValidSlide'
     /** DP-6 (#230) — TKF-DP topology co-sampling: symmetric NNI + decoupled realign through the
@@ -993,6 +997,14 @@ export interface MCMCConfig {
          *  pendant) pairs (vs the baseline's inherited ℓ_jx).  The diagnostic lever
          *  for the topology freeze on divergent protein.  Default 0. */
         reattachMtm?: number;
+        /** batchReattach (BMTR, \secref{batchreattach}) — batched product-space
+         *  multiple-try reattachment: draw/enumerate N reattachment configurations
+         *  spanning the whole candidate-branch set of one prune, evaluate all N
+         *  realign-marginal weights, select ∝ W, accept min(1, ΣW/ΣW̃).  The
+         *  generalisation of reattachMtm along the branch axis.  Mode-1 topology move
+         *  (disabled in Mode-2 v1).  Default 0.  Tunables: `bmtrCandidates` (N),
+         *  `bmtrExternal` (g), `bmtrRealign`, `bmtrReach`, `bmtrBeta`. */
+        batchReattach?: number;
         /** timeValidSlideMtm (\secref{timevalidspr}, #111) — the Mode-2 time-valid
          *  subtree-slide, MULTIPLE-TRY: gibbsSPR-in-Mode-2 over the time-valid
          *  attachment edges, exploiting the relaxed-clock reattachment freedom (free
@@ -1031,6 +1043,18 @@ export interface MCMCConfig {
      *  (default 1, = bali-phy-like) is the inverse-temperature. */
     reattachAttach?: 'uniform' | 'likelihood';
     reattachAttachBeta?: number;
+    /** BMTR (\secref{batchreattach}) tunables.  `bmtrCandidates` is N, the trial-set
+     *  size (N ≥ |candidate branches| ⇒ EXHAUSTIVE — every branch tried once, g inert;
+     *  N < |cands| ⇒ SUBSAMPLED ∝ g).  `bmtrExternal` is the external proposal g
+     *  (`'carried'` = exp(β·s_sub), the default; `'uniform'` = g≡1).  `bmtrRealign`
+     *  toggles \pgamtm (realign, default true) vs \pgmtm.  `bmtrReach` is the optional
+     *  reach-d restriction of the candidate set (default ∞).  `bmtrBeta` is β for the
+     *  carried surrogate (default 0.1, the validated sweet spot). */
+    bmtrCandidates?: number;
+    bmtrExternal?: 'carried' | 'uniform';
+    bmtrRealign?: boolean;
+    bmtrReach?: number;
+    bmtrBeta?: number;
     /** EvolBrew 0D (neural-proposal groundwork): when true, reattach moves capture
      *  their forward attachment-selection trajectory (candidates + logits + chosen
      *  index) into {@link MoveOutcome.reattachTrace}, surfaced via `onProposal` for the
@@ -1357,7 +1381,7 @@ export type MCMCMoveWeights = MCMCConfig['moveWeights'];
  *    disables them along with the Mode-1 topology moves. */
 export const MODE1_TOPOLOGY_MOVES = [
     'pruneGraftAlign', 'pruneGraft', 'nniAlign', 'nni',
-    'slideNode', 'slideNodeAlign', 'reattachMtm', 'tkfdpTopology',
+    'slideNode', 'slideNodeAlign', 'reattachMtm', 'batchReattach', 'tkfdpTopology',
 ] as const satisfies readonly (keyof MCMCMoveWeights)[];
 
 export const MODE1_BRANCH_LENGTH_MOVES = [
@@ -1390,7 +1414,7 @@ export const BUILTIN_MOVE_TYPES = ['alignSubtree', 'alignBranch', 'alignNode', '
     'pruneGraftAlign', 'pruneGraft',
     'nniAlign', 'nni', 'tkfdpTopology', 'treeScale', 'branchSlide',
     'sliceBranch', 'slideNode', 'slideNodeAlign',
-    'reattachMtm', 'timeValidSlideMtm', 'timeValidSlide', 'termOperator'] as const;
+    'reattachMtm', 'batchReattach', 'timeValidSlideMtm', 'timeValidSlide', 'termOperator'] as const;
 
 /** Sync-API-compatible trace view of a run.  A superset projection of the flat
  *  MCMCResult arrays so existing `result.trace.*` consumers keep working. */
@@ -1442,6 +1466,7 @@ export interface MCMCResult {
         slideNode: { accepted: number; proposed: number };
         slideNodeAlign: { accepted: number; proposed: number };
         reattachMtm: { accepted: number; proposed: number };
+        batchReattach: { accepted: number; proposed: number };
         timeValidSlideMtm: { accepted: number; proposed: number };
         timeValidSlide: { accepted: number; proposed: number };
         tkfdpTopology: { accepted: number; proposed: number };    };
@@ -3138,6 +3163,7 @@ export async function runMCMC(
             slideNode: { accepted: 0, proposed: 0 },
             slideNodeAlign: { accepted: 0, proposed: 0 },
             reattachMtm: { accepted: 0, proposed: 0 },
+            batchReattach: { accepted: 0, proposed: 0 },
             timeValidSlideMtm: { accepted: 0, proposed: 0 },
             timeValidSlide: { accepted: 0, proposed: 0 },
             tkfdpTopology: { accepted: 0, proposed: 0 },            termOperator: { accepted: 0, proposed: 0 },
@@ -3192,6 +3218,7 @@ export async function runMCMC(
     let wSN = config.moveWeights.slideNode ?? 0;
     let wSNA = config.moveWeights.slideNodeAlign ?? 0;
     let wSPM = config.moveWeights.reattachMtm ?? 0;
+    let wBMTR = config.moveWeights.batchReattach ?? 0;
     let wTVSM = config.moveWeights.timeValidSlideMtm ?? 0;
     let wTVS = config.moveWeights.timeValidSlide ?? 0;
     let wTkfdpTopo = config.moveWeights.tkfdpTopology ?? 0;
@@ -3202,6 +3229,12 @@ export async function runMCMC(
     const sliceSteps = config.sliceSteps ?? 10;
     // reattachMtm (\secref{spraPendantMTM}) tunables.
     const pendantTries = config.pendantTries ?? 4;
+    // BMTR (\secref{batchreattach}) tunables.
+    const bmtrN = config.bmtrCandidates ?? 32;
+    const bmtrExternal = config.bmtrExternal ?? 'carried';
+    const bmtrRealign = config.bmtrRealign ?? true;
+    const bmtrReach = config.bmtrReach ?? Infinity;
+    const bmtrBeta = config.bmtrBeta ?? (config.reattachAttachBeta ?? 0.1);
     // Attachment policy for the GLOBAL prune-regraft moves (SPRA/SPR + reattachMtm):
     // the likelihood-weighted bali-phy edge selection (\secref{attachpolicy},
     // \proposal_L) when configured, else uniform.  Loop-invariant; shared so SPRA/SPR
@@ -3273,7 +3306,7 @@ export async function runMCMC(
     // #71: `let` so the periodic re-tune can keep it consistent with the
     // rewritten weight scalars (the active-builtin total is held constant, so
     // this only ever drifts by float-rounding — recomputed defensively).
-    let totalWeight = wAS + wAB + wAN + wABF + wANF + wPGA + wPG + wNNIA + wNNI + wTkfdpTopo + wTS + wBS + wSB + wSN + wSNA + wSPM + wTVSM + wTVS + wTermOps;
+    let totalWeight = wAS + wAB + wAN + wABF + wANF + wPGA + wPG + wNNIA + wNNI + wTkfdpTopo + wTS + wBS + wSB + wSN + wSNA + wSPM + wBMTR + wTVSM + wTVS + wTermOps;
     // `!(>0)` catches NaN (an explicit NaN weight) as well as ≤0, instead of the
     // old `<= 0` which let NaN through to silently break move selection.
     if (!(totalWeight > 0)) {
@@ -3299,7 +3332,7 @@ export async function runMCMC(
         ['pruneGraftAlign', wPGA], ['pruneGraft', wPG],
         ['nniAlign', wNNIA], ['nni', wNNI], ['tkfdpTopology', wTkfdpTopo], ['treeScale', wTS], ['branchSlide', wBS],
         ['sliceBranch', wSB], ['slideNode', wSN], ['slideNodeAlign', wSNA],
-        ['reattachMtm', wSPM], ['timeValidSlideMtm', wTVSM], ['timeValidSlide', wTVS],    ];
+        ['reattachMtm', wSPM], ['batchReattach', wBMTR], ['timeValidSlideMtm', wTVSM], ['timeValidSlide', wTVS],    ];
     const mwActive: MoveType[] = mwInitial.filter(([, w]) => w > 0).map(([m]) => m);
     const mwCur = new Map<MoveType, number>(mwInitial.filter(([, w]) => w > 0));
     const mwActiveTotal = mwActive.reduce((s, m) => s + mwCur.get(m)!, 0);
@@ -3386,6 +3419,7 @@ export async function runMCMC(
         acc += wSN;   if (u < acc) return { kind: 'builtin', type: 'slideNode' };
         acc += wSNA;  if (u < acc) return { kind: 'builtin', type: 'slideNodeAlign' };
         acc += wSPM;  if (u < acc) return { kind: 'builtin', type: 'reattachMtm' };
+        acc += wBMTR; if (u < acc) return { kind: 'builtin', type: 'batchReattach' };
         acc += wTVSM; if (u < acc) return { kind: 'builtin', type: 'timeValidSlideMtm' };
         acc += wTVS;  if (u < acc) return { kind: 'builtin', type: 'timeValidSlide' };        // F5.5 Stage 2B — term-provided operator.  Cumulative pass through
         // termOps in declaration order; numerical rounding at the tail end
@@ -3657,6 +3691,20 @@ export async function runMCMC(
                 {
                     realign: config.reattachRealign ?? true, K: pendantTries, pendant: { rate: pendantRate },
                     attach: cfgAttach, logTrajectory: config.logTrajectory,
+                },
+                currentExtra, terms,
+            );
+        } else if (moveType === 'batchReattach') {
+            // BMTR (\secref{batchreattach}): the batched product-space multiple-try
+            // reattachment — reattachMtm generalised along the branch axis.  Mode-1 only
+            // (v1); disabled in Mode-2 via MODE1_TOPOLOGY_MOVES.  The external proposal
+            // `g` (carried surrogate / uniform) shapes the trial set; MH owns correctness.
+            outcome = await batchReattachMTM(
+                forkRng(rng), current, iterParams, config.bandWidth, priorLogProb, proposalSeqCap,
+                {
+                    realign: bmtrRealign, N: bmtrN, pendant: { rate: pendantRate },
+                    external: bmtrExternal, beta: bmtrBeta, reach: bmtrReach,
+                    logTrajectory: config.logTrajectory,
                 },
                 currentExtra, terms,
             );
@@ -4046,8 +4094,9 @@ export async function runMCMC(
                 wSN = mwCur.get('slideNode') ?? wSN;
                 wSNA = mwCur.get('slideNodeAlign') ?? wSNA;
                 wSPM = mwCur.get('reattachMtm') ?? wSPM;
+                wBMTR = mwCur.get('batchReattach') ?? wBMTR;
                 wTVSM = mwCur.get('timeValidSlideMtm') ?? wTVSM;
-                wTVS = mwCur.get('timeValidSlide') ?? wTVS;                totalWeight = wAS + wAB + wAN + wABF + wANF + wPGA + wPG + wNNIA + wNNI + wTkfdpTopo + wTS + wBS + wSB + wSN + wSNA + wSPM + wTVSM + wTVS + wTermOps;
+                wTVS = mwCur.get('timeValidSlide') ?? wTVS;                totalWeight = wAS + wAB + wAN + wABF + wANF + wPGA + wPG + wNNIA + wNNI + wTkfdpTopo + wTS + wBS + wSB + wSN + wSNA + wSPM + wBMTR + wTVSM + wTVS + wTermOps;
             }
             // Reset the window every interval (even on a dead/zero window) so
             // stale counts don't leak into the next regime.  EXCEPTION: the
