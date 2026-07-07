@@ -21,10 +21,10 @@ import type { LiveSnapshot } from '../sampler-protocol';
 import { buildColorTable, GAP_COLOR, UNKNOWN_COLOR } from './msa-palette';
 
 const R = 1;            // recency decay rate (Hz)
-const WARP = 8;         // size-fisheye boost: a just-changed row/col gets weight 1+WARP, decaying to the
-                        // uniform baseline 1.  The baseline is what makes `allocate` (proportional) show a
-                        // SMOOTH decay — a pure exp(-RΔt) weight preserves ratios, so the fisheye would freeze
-                        // between snapshots and only jump when a new snapshot re-stamps cells.
+const WARP = 8;         // size-fisheye pulse scale.  Weight = max(1, WARP·Δt·e^(−R·Δt)): baseline 1 (uniform),
+                        // swelling to a peak of WARP/(R·e) at Δt=1/R, then fading back to 1.  The baseline is
+                        // what lets `allocate` (proportional) render a SMOOTH per-column/row relaxation — a
+                        // pure exp weight preserves ratios, so the fisheye would freeze between snapshots.
 const C = 0.4;          // cell brightness floor (fully aged)
 const F = 2;            // saturation pulse frequency scale (Hz per unit S)
 const G = 0.3;          // saturation pulse amplitude scale
@@ -149,8 +149,12 @@ export function LiveHistoryView({ snapshot, running }: { snapshot: LiveSnapshot;
 
                 // shared per-row heights (recency) + per-col widths
                 const wrow = new Array<number>(nRows), wcol = new Array<number>(nCols);
-                for (let r = 0; r < nRows; r++) wrow[r] = 1 + WARP * Math.exp(-R * (now - (lr[r] ?? OLD)) / 1000);
-                for (let c = 0; c < nCols; c++) wcol[c] = 1 + WARP * Math.exp(-R * (now - (lc[c] ?? OLD)) / 1000);
+                // Per-row/col recency PULSE: Δt·e^(−R·Δt) is 0 at the instant of change, swells to a peak at
+                // Δt=1/R (value WARP/(R·e)), then fades — so a changed row/col swells UP smoothly out of the
+                // uniform baseline (floored at 1) and settles back down, rather than jumping to max.
+                const pulse = (t: number) => { const dt = (now - (t ?? OLD)) / 1000; return Math.max(1, WARP * dt * Math.exp(-R * dt)); };
+                for (let r = 0; r < nRows; r++) wrow[r] = pulse(lr[r]);
+                for (let c = 0; c < nCols; c++) wcol[c] = pulse(lc[c]);
                 const fixedH = Math.max(nRows, FIXED_H);
                 const fixedW = Math.max(nCols, slotWRef.current);
                 const h = allocate(wrow, fixedH), w = allocate(wcol, fixedW);
