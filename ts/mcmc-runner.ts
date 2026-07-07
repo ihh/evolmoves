@@ -702,7 +702,7 @@ import { NoTracebackPathError } from './smide';
 import { getForwardMemoryBudget, setForwardMemoryBudget } from './wasm/smide-wasm';
 import { GpuPolicy, getGpuPolicyRaw, setGpuPolicy } from './gpu-policy';
 import { resetTierUsage, getTierUsage, TierUsage } from './tier-usage';
-import { seededRNG, withCallCount, fastForwardRNG, forkRng, ForkedRng } from './rng';
+import { withCallCount, forkRng, ForkedRng, checkpointMTRNG, type CheckpointableRNG, type MTState } from './rng';
 import { historyToCigarTree, cigarTreeToHistory } from './cigartree';
 import { Alphabet } from './sequence';
 // Type-only import — erased at compile time, so this runner carries NO static
@@ -1190,6 +1190,12 @@ export interface MCMCConfig {
     resumeIter?: Integer;
     /** RNG call count to advance past on resume.  Defaults to 0. */
     resumeRngCallCount?: Integer;
+    /** Exact MT19937 state to resume the RNG from (the ledger's bit-exact "run N more"
+     *  path — the previous epoch's `seedOut`).  When set it takes PRECEDENCE over
+     *  `resumeRngCallCount`: the RNG is restored to this exact stream position rather than
+     *  fast-forwarded by a draw count.  Undefined ⇒ the legacy seed / callCount path
+     *  (bit-identical to before).  See `ts/ledger/epoch.ts`. */
+    resumeRngState?: MTState;
     /** F5.5 Stage 2 — `ChainState.extra` to restore on resume.  When set,
      *  skips the initial `term.sampleInitial` walk and adopts this map
      *  verbatim.  Populated by `resumeMCMC` from the snapshot.  Not
@@ -1412,6 +1418,10 @@ export interface MCMCResult {
      *  the chain — for replica per-rung continuity (resume the next block from it)
      *  and to score the swap criterion against the rung's actual sampled state. */
     finalExtra: Map<string, StateSlot>;
+    /** The exact MT19937 RNG state after the final iteration — the ledger epoch's `seedOut`.
+     *  Feed it back as the next epoch's {@link MCMCConfig.resumeRngState} to continue the chain
+     *  bit-for-bit ("run N more").  Captured via the checkpointable RNG's `saveState()`. */
+    finalRngState: MTState;
     /** Per-move-type acceptance counts. */
     acceptanceCounts: {
         alignSubtree: { accepted: number; proposed: number };
@@ -2592,10 +2602,23 @@ export async function runMCMC(
 ): Promise<MCMCResult> {
     const startIter = config.resumeIter ?? 0;
     const resumeRngCallCount = config.resumeRngCallCount ?? 0;
-    const baseRng = resumeRngCallCount > 0
-        ? fastForwardRNG(config.seed, resumeRngCallCount)
-        : seededRNG(config.seed);
-    const rng = withCallCount(baseRng);
+    // Checkpointable MT19937 — the exact-resumable RNG that makes the ledger's "run N more"
+    // bit-exact.  Its full internal state can be snapshotted (`cp.saveState()`, exported as the
+    // epoch block's `seedOut`) and restored verbatim (`checkpointMTRNG(state)`, the next epoch's
+    // `seedIn`), so two epochs of N resumed through a serialized checkpoint reproduce a single 2N
+    // continuous run bit-for-bit.  Precedence:
+    //   1. an explicit `resumeRngState` (the exact MT stream position) wins — the ledger resume path;
+    //   2. else the legacy callCount fast-forward (bit-IDENTICAL to the old `fastForwardRNG` path:
+    //      same MT seed + the same number of discarded draws) — the fs-snapshot resume path;
+    //   3. else a fresh seed (bit-identical to the old `seededRNG(config.seed)`).
+    const cp: CheckpointableRNG = config.resumeRngState !== undefined
+        ? checkpointMTRNG(config.resumeRngState)
+        : (() => {
+            const c = checkpointMTRNG(config.seed);
+            for (let i = 0; i < resumeRngCallCount; i++) c();
+            return c;
+        })();
+    const rng = withCallCount(cp);
     // The target likelihood is async: its Felsenstein column-sum runs on GPU
     // (f32) or CPU/WASM (f64) per the program-wide `gpuPolicy`, so the whole
     // chain scores on one tier (sampler == scorer; detailed balance preserved).
@@ -2809,6 +2832,7 @@ export async function runMCMC(
     const result: MCMCResult = {
         finalHistory: current,
         finalExtra: currentExtra,
+        finalRngState: cp.saveState(),   // placeholder; overwritten with the post-loop state below
         acceptanceCounts: {
             alignSubtree: { accepted: 0, proposed: 0 },
             alignBranch: { accepted: 0, proposed: 0 },
@@ -3770,6 +3794,7 @@ export async function runMCMC(
 
     result.finalHistory = current;
     result.finalExtra = currentExtra;   // #160: final sampled extra for replica continuity
+    result.finalRngState = cp.saveState();   // ledger epoch seedOut (exact MT stream position)
     // Sync-API-compatible trace projection (a superset view of the flat arrays).
     const moveKeys = Object.keys(result.acceptanceCounts) as MoveType[];
     const seqLenSum = (h: History): number => { let s = 0; for (const v of h.seqLen.values()) s += v; return s; };

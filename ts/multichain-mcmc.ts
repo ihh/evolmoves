@@ -25,6 +25,7 @@
  */
 import { History } from './history';
 import { Real, Integer } from './mathutil';
+import { checkpointMTRNG } from './rng';
 import {
     runMCMC, MCMCConfig, MCMCResult, MoveType,
 } from './mcmc-runner';
@@ -188,6 +189,7 @@ export async function runMultiChainMCMC(
     const primary: MCMCResult = {
         finalHistory: histories[0],
         finalExtra: new Map(),   // #160: multichain summary carries no single sampled-extra
+        finalRngState: checkpointMTRNG(0).saveState(),   // aggregate summary — no single RNG stream to resume
         acceptanceCounts: summed,
         termOpAcceptanceCounts: new Map(),
         logHRs: [],
