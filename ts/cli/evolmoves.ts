@@ -43,6 +43,7 @@ import {
     alignmentTraceESS, topologyTraceESSGuarded, perParameterESS,
 } from '../diagnostics';
 import { releaseHost } from '../webgpu/host';
+import { setGpuPolicy } from '../gpu-policy';
 import { initialAlignmentPipelineAuto } from '../wasm/fsa-wasm';
 import { decodeMEA, ConsensusResult, MEAObjective } from '../consensus';
 import { fsaConsensusFromTrace } from '../fsa-consensus';
@@ -538,6 +539,8 @@ interface McmcOptions {
     slideReach: number; slideDecay: number; sliceWidth: number; sliceSteps: number;
     pendantTries: number; pendantRate: number;
     reattachAttach: 'likelihood' | 'uniform'; reattachAttachBeta: number;
+    weightBatchReattach: number; bmtrCandidates: number;
+    bmtrExternal: 'carried' | 'uniform'; bmtrNoRealign: boolean; bmtrReach: number;
 }
 
 /**
@@ -694,6 +697,15 @@ async function executeMcmcRun(opts: any): Promise<void> {
         // single-option clamps stay here (§8.3).  `cfg` reproduces the previous
         // inline parseInt / parseFloat / enum-fallback / `!!` exactly.
         const cfg = parseOptions(opts) as unknown as McmcOptions;
+        // Compute backend (opt-in GPU). Default OFF ⇒ CPU/WASM (f64): bit-exact + reproducible, so a run is a
+        // wasm-f64 (verifiable) ledger chain. --gpu selects WebGPU/WGSL (f32): faster on large alignments but
+        // NOT bit-reproducible ⇒ a gpu-f32 (statistical) chain. The backend honestly determines the tier.
+        const useGpu = !!opts.gpu;
+        setGpuPolicy(useGpu ? 'both' : 'neither');
+        if (!opts.quiet) process.stderr.write(useGpu
+            ? 'Compute backend: GPU (WebGPU/WGSL f32) — faster on large data, NOT bit-reproducible → ledger tier gpu-f32.\n'
+            : 'Compute backend: CPU/WASM (f64) — bit-exact & reproducible → ledger tier wasm-f64.\n');
+        if (useGpu && opts.ledgerTier === 'wasm-f64') process.stderr.write('Note: --gpu output is not bit-exact; its ledger tier is gpu-f32 regardless of --ledger-tier.\n');
         // F3.6(b) MASCO structured coalescent REQUIRES Mode-2 (it reads tree.nodeTimes) and is a
         // single-chain, single-family prior.  Force --time-tree on (and reject the incompatible
         // multi-chain/multi-family modes) before the Mode-2 block reads opts.timeTree.
@@ -1523,6 +1535,7 @@ async function executeMcmcRun(opts: any): Promise<void> {
                 ['slideNode', 'SlideNode (local prune-graft)'],
                 ['slideNodeAlign', 'SlideNodeAlign (local prune-graft+align)'],
                 ['reattachMtm', 'SPRA+pendant resample (MTM)'],
+                ['batchReattach', 'Batched multi-try reattachment (BMTR)'],
                 ['timeValidSlideMtm', 'Time-valid subtree-slide (time-tree MTM)'],
                 ['timeValidSlide', 'Time-valid subtree-slide (time-tree single-MH)'],
                 ['nniAlign', 'NNIA (NNI+align)'],
@@ -1538,7 +1551,7 @@ async function executeMcmcRun(opts: any): Promise<void> {
             const _obsMap = result.moveObs ?? new Map();
             const _topoKeys = new Set(['pruneGraftAlign', 'pruneGraft', 'nniAlign', 'nni',
                 'slideNode', 'slideNodeAlign',
-                'reattachMtm', 'timeValidSlideMtm', 'timeValidSlide']);
+                'reattachMtm', 'batchReattach', 'timeValidSlideMtm', 'timeValidSlide']);
             const moveProfile: Array<Record<string, number | string>> = [];
             for (const [key, label] of moveNames) {
                 const stats = result.acceptanceCounts[key];
@@ -2448,6 +2461,7 @@ marginalLikelihoodCommand
                 slideNode: parseFloat(opts.weightSlideNode),
                 slideNodeAlign: parseFloat(opts.weightSlideNodeAlign),
                 reattachMtm: parseFloat(opts.weightSpraPendantMtm),
+                batchReattach: parseFloat(opts.weightBatchReattach),
                 timeValidSlideMtm: parseFloat(opts.weightTimevalidSlideMtm),
                 timeValidSlide: parseFloat(opts.weightTimevalidSlide),
             },
@@ -2459,6 +2473,11 @@ marginalLikelihoodCommand
             pendantRate: parseFloat(opts.pendantRate),
             reattachAttach: opts.reattachAttach === 'uniform' ? 'uniform' : 'likelihood',
             reattachAttachBeta: parseFloat(opts.reattachAttachBeta),
+            // BMTR (\secref{batchreattach}) tunables; reach 0 ⇒ ∞ (whole tree).
+            bmtrCandidates: parseInt(opts.bmtrCandidates, 10),
+            bmtrExternal: opts.bmtrExternal === 'uniform' ? 'uniform' : 'carried',
+            bmtrRealign: !opts.bmtrNoRealign,
+            bmtrReach: parseInt(opts.bmtrReach, 10) > 0 ? parseInt(opts.bmtrReach, 10) : Infinity,
             subtreeExpansionProb: expansionProb,
             bandWidth,
             logScaleBound: scaleBound,

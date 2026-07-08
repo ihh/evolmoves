@@ -24,7 +24,7 @@ import { Node, BranchKey, makeBranchKey } from './tree';
 import { MSAColumn } from './msa';
 import { NodeSymMap } from './sequence';
 import { PrecomputedFelsensteinParams, computeFelsensteinMatrix } from './felsenstein';
-import { pullUp } from './carried-clv';
+import { insideOutsideMessages } from './carried-clv';
 
 /** Log-space neutral (all-zeros = all-ones in probability) message of width A+1. */
 function zeros(A: number): Real[] { return new Array<Real>(A + 1).fill(0); }
@@ -56,48 +56,33 @@ export function computeColumnNodeMarginals(
   const { logPi, blockMembers, blockSize: bs, postorderNodes, parentToChildrenMap, invertedObservationMap } = prefels;
   const logExp = edgeLogExpGetter(prefels);
 
-  // Outside pass (preorder = reverse postorder): β carries the ROOT PRIOR (standard inside–outside: β_root =
-  // logπ, propagated down), so the marginal is γ_v = α_v + β_v (no extra prior); β_c = pullUp(logT_{p,c},
-  // β_p + Σ_{siblings s≠c} pullUp(logT_{p,s}, α_s)).
-  const beta = new Map<Node, Real[]>();
-  // β_root = logπ, but if the root is itself a LEAF (the `nodes[last]` rooting can pick one) it also carries
-  // its OWN observed residue — restrict β_root to the observed augmented states (a one-hot mask on logπ),
-  // exactly as `computeFelsensteinMatrix` inits a leaf.  An internal root ⇒ plain logπ.
-  const betaRoot = logPi.slice();
+  // Outside pass via THE shared inside–outside primitive (carried-clv `insideOutsideMessages`) — no second
+  // implementation.  It returns `aOut[v]` (the node outside WITHOUT logπ); the standard node outside is
+  // β_v = logπ + aOut[v], so the marginal is γ_v = logπ + α_v + aOut[v].  `rootMask` seeds aOut[root]: an
+  // internal root ⇒ zeros (β_root = logπ); a LEAF root ⇒ 0 on the observed augmented states, −∞ elsewhere
+  // (β_root = logπ restricted to the observed residue), matching `computeFelsensteinMatrix`'s leaf init.
+  const down = new Map<Node, Real[]>();
+  for (const v of postorderNodes) down.set(v, alpha[v]);
+  const logExpMap = new Map<BranchKey, number[][][]>();
+  for (const [p, kids] of parentToChildrenMap) for (const c of kids) { const bk = makeBranchKey(p, c); logExpMap.set(bk, logExp(bk)); }
+  let rootMask: Real[] | undefined;
   const rootObs = colResidues.get(root);
   if (rootObs !== undefined) {
     const allowed = new Set<number>(invertedObservationMap.get(rootObs) ?? []);
-    for (let i = 0; i <= A; i++) if (!allowed.has(i)) betaRoot[i] = -Infinity;
+    rootMask = new Array<Real>(A + 1).fill(0);
+    for (let i = 0; i <= A; i++) if (!allowed.has(i)) rootMask[i] = -Infinity;
   }
-  beta.set(root, betaRoot);
-  for (const p of [...postorderNodes].reverse()) {
-    const kids = parentToChildrenMap.get(p) ?? [];
-    if (kids.length === 0) continue;
-    const betaP = beta.get(p) ?? logPi.slice();
-    // Child→parent INSIDE messages (pullUp reads logP in the inside orientation logP[parent][child]).
-    const childUp = new Map<Node, Real[]>();
-    for (const c of kids) childUp.set(c, pullUp(logExp(makeBranchKey(p, c)), alpha[c], blockMembers, A, bs));
-    for (const c of kids) {
-      // rest = outside-at-parent for c (everything above p + c's siblings), carrying logπ.
-      const rest = betaP.slice();
-      for (const c2 of kids) { if (c2 === c) continue; const m = childUp.get(c2)!; for (let s = 0; s <= A; s++) rest[s] += m[s]; }
-      // Parent→child OUTSIDE message needs the REVERSED edge, logP[child][parent].  For a reversible Q,
-      // logP[i][j] = logP[j][i] + logπ[j] − logπ[i], so the transpose read = logπ + pullUp(logP, rest − logπ):
-      const restMinusPi = rest.map((r, i) => r - logPi[i]);
-      const pulled = pullUp(logExp(makeBranchKey(p, c)), restMinusPi, blockMembers, A, bs);
-      beta.set(c, pulled.map((v, j) => logPi[j] + v));
-    }
-  }
+  const { aOut } = insideOutsideMessages(down, prefels, logExpMap, root, blockMembers, A, bs, rootMask);
 
-  // γ_v = α_v + β_v (β already carries logπ), present nodes only.
+  // γ_v = logπ + α_v + aOut[v], present nodes only.
   const gamma = new Map<Node, Real[]>();
   for (const v of postorderNodes) {
     if (!msaColumn.has(v)) continue;
-    const bv = beta.get(v);
-    if (bv === undefined) continue;
+    const ov = aOut.get(v);
+    if (ov === undefined) continue;
     const av = alpha[v];
     const g = new Array<Real>(A + 1);
-    for (let i = 0; i <= A; i++) g[i] = av[i] + bv[i];
+    for (let i = 0; i <= A; i++) g[i] = logPi[i] + av[i] + ov[i];
     gamma.set(v, g);
   }
   return gamma;

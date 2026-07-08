@@ -41,7 +41,8 @@ export interface TreeMPContext {
   logExp(bk: BranchKey): number[][][];
 }
 
-/** Outside-pass root initialisation (β_root): logπ, masked to the root's own observation if the root is a leaf. */
+/** Outside-pass root initialisation — the `logπ`-less root outside message (all-zeros for an internal root;
+ *  0/−∞ masked to the root's own observation if the root is a leaf).  `logπ` enters at the marginal, not here. */
 export interface InitFn { rootOutside(root: Node, res: NodeSymMap, ctx: TreeMPContext): NodeState; }
 
 /** The branch message transform, both directions. */
@@ -65,7 +66,17 @@ export interface ReadoutFn {
 }
 
 /** A single-stream Pass configuration. */
-export interface TreeMPPass { init: InitFn; edge: EdgeFn; combine: CombineFn; }
+export interface TreeMPPass {
+  init: InitFn;
+  edge: EdgeFn;
+  combine: CombineFn;
+  /** Per-node additive prior folded into the marginal FIRST, as `γ_v = (prior_v + α_v) + β_v`.  The FelsExpm
+   *  config returns `logπ` here — matching the shared {@link import('./carried-clv').insideOutsideMessages}
+   *  convention where the outside message `β_v` is `logπ`-LESS and `logπ` is added ONCE at the readout (float
+   *  addition is not associative, so the marginal must add `logπ` in exactly this position to stay bit-identical
+   *  to `computeColumnNodeMarginals`).  Absent ⇒ `γ_v = α_v + β_v` (the neutral, no-prior readout). */
+  marginalPrior?: (ctx: TreeMPContext) => NodeState;
+}
 
 /** Build the per-column {@link TreeMPContext} (lazy per-edge log-transition conversion, mathjs Matrix[] →
  *  number[][][], once per edge — no re-exponentiation). */
@@ -86,7 +97,8 @@ export function makeTreeMPContext(prefels: PrecomputedFelsensteinParams, root: N
  * bit-identical to {@link import('./felsenstein-marginals').computeColumnNodeMarginals}: the inside CLV is the
  * shared `computeFelsensteinMatrix`; the outside is the same preorder recursion, but the child→parent and
  * parent→child messages go through `pass.edge` and the sibling accumulation through `pass.combine` (in the
- * oracle's child order, for exact bit-identity).  γ_v = α_v + β_v on present nodes.
+ * oracle's child order, for exact bit-identity).  γ_v = (prior_v + α_v) + β_v on present nodes, with `prior`
+ * from `pass.marginalPrior` (= logπ for FelsExpm, absent ⇒ γ_v = α_v + β_v).
  */
 export function runTreeMPPass(
   ctx: TreeMPContext, msaColumn: MSAColumn, colResidues: NodeSymMap, pass: TreeMPPass,
@@ -110,6 +122,7 @@ export function runTreeMPPass(
     }
   }
 
+  const prior = pass.marginalPrior ? pass.marginalPrior(ctx) : undefined;
   const gamma = new Map<Node, NodeState>();
   for (const v of postorderNodes) {
     if (!msaColumn.has(v)) continue;
@@ -117,7 +130,8 @@ export function runTreeMPPass(
     if (bv === undefined) continue;
     const av = alpha[v];
     const g = new Array<Real>(A + 1);
-    for (let i = 0; i <= A; i++) g[i] = av[i] + bv[i];
+    // (prior + α) + β, folded in this order to bit-match `computeColumnNodeMarginals`'s `logπ + α + aOut`.
+    for (let i = 0; i <= A; i++) g[i] = prior ? (prior[i] + av[i]) + bv[i] : av[i] + bv[i];
     gamma.set(v, g);
   }
   return gamma;
@@ -127,10 +141,12 @@ export function runTreeMPPass(
 // FelsExpm config — the exact-Felsenstein reduction (Rung 0). Thin wrappers over pullUp / log-add / leaf-init.
 // ---------------------------------------------------------------------------
 
-/** β_root = logπ, masked to the root's observed residue if the root is a leaf (the leaf-root fix). */
+/** aOut_root seed (the `logπ`-LESS outside at the root, matching `insideOutsideMessages`' `rootMask`): all-zeros
+ *  for an internal root; 0 on the observed augmented states / −∞ elsewhere if the root is a leaf (leaf-root fix).
+ *  `logπ` is NOT carried in the outside message — it is folded in once at the marginal (see {@link FELS_EXPM_PASS}). */
 export const felsInit: InitFn = {
   rootOutside(root, res, ctx) {
-    const b = ctx.prefels.logPi.slice();
+    const b = new Array<Real>(ctx.A + 1).fill(0);
     const obs = res.get(root);
     if (obs !== undefined) {
       const allowed = new Set<number>(ctx.prefels.invertedObservationMap.get(obs) ?? []);
@@ -140,16 +156,15 @@ export const felsInit: InitFn = {
   },
 };
 
-/** FelsExpm edge: inside = pullUp; outside (reversible-Q transpose) = logπ + pullUp(logP, rest − logπ). */
+/** FelsExpm edge (the `insideOutsideMessages` convention): inside = pullUp; outside (reversible-Q transpose) =
+ *  pullUp(logP, rest) with rest the `logπ`-less sibling accumulation — NO `logπ` dance, since `logπ` is added
+ *  at the marginal, not carried in the message. */
 export const felsExpmEdge: EdgeFn = {
   insideMessage(childState, bk, ctx) {
     return pullUp(ctx.logExp(bk), childState, ctx.prefels.blockMembers, ctx.A, ctx.bs);
   },
   outsideMessage(rest, bk, ctx) {
-    const lp = ctx.prefels.logPi;
-    const restMinusPi = rest.map((r, i) => r - lp[i]);
-    const pulled = pullUp(ctx.logExp(bk), restMinusPi, ctx.prefels.blockMembers, ctx.A, ctx.bs);
-    return pulled.map((v, j) => lp[j] + v);
+    return pullUp(ctx.logExp(bk), rest, ctx.prefels.blockMembers, ctx.A, ctx.bs);
   },
 };
 
@@ -162,5 +177,10 @@ export const logSumCombine: CombineFn = (messages) => {
   return acc;
 };
 
-/** The exact-Felsenstein Pass config (Rung 0) — bit-identical to `computeColumnNodeMarginals`. */
-export const FELS_EXPM_PASS: TreeMPPass = { init: felsInit, edge: felsExpmEdge, combine: logSumCombine };
+/** The exact-Felsenstein Pass config (Rung 0) — bit-identical to `computeColumnNodeMarginals` (which itself
+ *  routes through the shared `insideOutsideMessages`).  `marginalPrior = logπ` folds the root prior in at the
+ *  readout, matching that primitive's `logπ`-less outside + `logπ`-at-marginal convention. */
+export const FELS_EXPM_PASS: TreeMPPass = {
+  init: felsInit, edge: felsExpmEdge, combine: logSumCombine,
+  marginalPrior: (ctx) => ctx.prefels.logPi,
+};
