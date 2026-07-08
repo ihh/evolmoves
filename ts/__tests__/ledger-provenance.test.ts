@@ -15,10 +15,13 @@ import { execSync } from 'child_process';
 import { fileURLToPath } from 'url';
 import type { CodeProvenance } from '../ledger/block';
 import { attestDigest, blockId, signBlock, verifyBlock, type BlockClaim } from '../ledger/block';
-import { activePluginProvenance, activePluginIdsFromOptions } from '../ledger/plugin-provenance';
+import {
+    activePluginProvenance, activePluginIdsFromOptions,
+    registerPluginProvenance, clearRegisteredPluginProvenance,
+} from '../ledger/plugin-provenance';
 import { kernelProvenance, gatherPlatform } from '../ledger/platform';
 import { generateIdentity } from '../ledger/identity';
-import { allPlugins } from '../plugin-registry-index';
+import { allPlugins, defaultCoalescentDescriptor } from '../plugin-registry-index';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(here, '..', '..');
@@ -153,6 +156,93 @@ describe('activePluginIdsFromOptions (registry-based inference from a manifest)'
     });
 });
 
+describe('activePluginIdsFromOptions — exclusive-group precedence', () => {
+    const coalescent = 'constant-coalescent';                                    // flagKey 'timeTree' (broad gate)
+    const yule = allPlugins().find((p) => p.flagKey === 'yule')!.name;            // its own specific flag
+
+    it('{timeTree, yule} keeps ONLY the specific-flag tree prior (yule), dropping the default coalescent', () => {
+        const ids = activePluginIdsFromOptions({ timeTree: true, yule: true });
+        expect(ids).toContain(yule);
+        expect(ids).not.toContain(coalescent);       // the bug fix: no constant-coalescent on --yule
+    });
+
+    it('{timeTree} alone keeps the default constant-coalescent (it is the sole active member)', () => {
+        const ids = activePluginIdsFromOptions({ timeTree: true });
+        expect(ids).toContain(coalescent);
+        expect(ids).not.toContain(yule);
+    });
+
+    it('a non-grouped plugin is unaffected by tree-prior precedence', () => {
+        const cat = allPlugins().find((p) => p.flagKey === 'sampleCat')!;         // no exclusiveGroup collision here
+        const ids = activePluginIdsFromOptions({ timeTree: true, yule: true, sampleCat: true });
+        expect(ids).toContain(yule);
+        expect(ids).not.toContain(coalescent);
+        expect(ids).toContain(cat.name);             // survives regardless of the tree-prior winner
+    });
+});
+
+describe('activePluginProvenance — descriptor-declared version / provenanceHash', () => {
+    // Mutate the SOURCE descriptor object (allPlugins() spreads from it) so the freshly-built index picks
+    // up the declared fields; restore afterwards.  No built-in declares these by default.
+    it('surfaces a descriptor-declared version and provenanceHash into the provenance entry', () => {
+        const savedVersion = defaultCoalescentDescriptor.version;
+        const savedHash = defaultCoalescentDescriptor.provenanceHash;
+        try {
+            defaultCoalescentDescriptor.version = '2.3.4';
+            defaultCoalescentDescriptor.provenanceHash = 'f'.repeat(64);
+            const prov = activePluginProvenance(['constant-coalescent']);
+            expect(prov).toHaveLength(1);
+            expect(prov[0]).toEqual({ id: 'constant-coalescent', version: '2.3.4', hash: 'f'.repeat(64) });
+        } finally {
+            defaultCoalescentDescriptor.version = savedVersion;
+            defaultCoalescentDescriptor.provenanceHash = savedHash;
+        }
+    });
+
+    it('a descriptor declaring neither yields just {id}', () => {
+        expect(defaultCoalescentDescriptor.version).toBeUndefined();
+        expect(defaultCoalescentDescriptor.provenanceHash).toBeUndefined();
+        expect(activePluginProvenance(['constant-coalescent'])).toEqual([{ id: 'constant-coalescent' }]);
+    });
+});
+
+describe('registerPluginProvenance — bespoke / third-party self-registration', () => {
+    afterEach(() => clearRegisteredPluginProvenance());
+
+    it('a self-registered plugin activates from its flagKey and carries its version/hash', () => {
+        registerPluginProvenance({ id: 'my-bespoke-model', flagKey: 'myBespoke', version: '0.9.0', hash: 'ab'.repeat(32) });
+        const ids = activePluginIdsFromOptions({ myBespoke: true });
+        expect(ids).toContain('my-bespoke-model');
+        const prov = activePluginProvenance(ids);
+        expect(prov.find((p) => p.id === 'my-bespoke-model')).toEqual({
+            id: 'my-bespoke-model', version: '0.9.0', hash: 'ab'.repeat(32),
+        });
+    });
+
+    it('a self-registered plugin participates in exclusive-group precedence (beats the default coalescent)', () => {
+        // A bespoke tree prior in the same exclusiveGroup, with its OWN specific flag, wins over the
+        // broad-gated default coalescent — exactly as the built-in --yule does.
+        registerPluginProvenance({ id: 'bespoke-tree-prior', flagKey: 'bespokePrior', exclusiveGroup: 'tree-prior' });
+        const ids = activePluginIdsFromOptions({ timeTree: true, bespokePrior: true });
+        expect(ids).toContain('bespoke-tree-prior');
+        expect(ids).not.toContain('constant-coalescent');
+    });
+
+    it('a self-registered entry prefers its own version/hash over a same-id built-in descriptor', () => {
+        const d = allPlugins()[0];
+        registerPluginProvenance({ id: d.name, version: '9.9.9', hash: 'cd'.repeat(32) });
+        const prov = activePluginProvenance([d.name]);
+        expect(prov[0]).toEqual({ id: d.name, version: '9.9.9', hash: 'cd'.repeat(32) });
+    });
+
+    it('is cleared by clearRegisteredPluginProvenance (test isolation)', () => {
+        registerPluginProvenance({ id: 'transient', flagKey: 'transientFlag' });
+        expect(activePluginIdsFromOptions({ transientFlag: true })).toContain('transient');
+        clearRegisteredPluginProvenance();
+        expect(activePluginIdsFromOptions({ transientFlag: true })).not.toContain('transient');
+    });
+});
+
 describe('code.plugins in a signed attestation', () => {
     const mkClaim = (): BlockClaim => ({
         chainId: 's1', height: 0, manifestHash: 'aa'.repeat(32), prevStateHash: '00'.repeat(32),
@@ -192,5 +282,26 @@ describe('code.plugins in a signed attestation', () => {
         // and the digest the signature must match indeed differs after the tamper
         expect(attestDigest(blockId(claim as BlockClaim), tampered.code!, tampered.platform!))
             .not.toEqual(attestDigest(blockId(mkClaim()), block.code!, block.platform!));
+    });
+
+    it('a self-registered third-party plugin appears in code.plugins with its version/hash, wins its group, and the block verifies', () => {
+        try {
+            registerPluginProvenance({
+                id: 'bespoke-tree-prior', flagKey: 'bespokePrior', exclusiveGroup: 'tree-prior',
+                version: '0.9.0', hash: 'ab'.repeat(32),
+            });
+            const block = attestedBlock({ timeTree: true, bespokePrior: true });
+            const plugins = block.code!.plugins!;
+            const bespoke = plugins.find((p) => p.id === 'bespoke-tree-prior');
+            expect(bespoke).toEqual({ id: 'bespoke-tree-prior', version: '0.9.0', hash: 'ab'.repeat(32) });
+            // exclusive-group precedence held: the broad-gated default coalescent is NOT attested
+            expect(plugins.map((p) => p.id)).not.toContain('constant-coalescent');
+            // block still verifies + blockId invariant (provenance rides alongside, never inside, the id)
+            expect(verifyBlock(block)).toBe(true);
+            const { signer: _s, signature: _sig, code: _c, platform: _p, ...claim } = block;
+            expect(blockId(claim as BlockClaim)).toBe(blockId(mkClaim()));
+        } finally {
+            clearRegisteredPluginProvenance();
+        }
     });
 });
