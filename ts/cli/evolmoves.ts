@@ -539,6 +539,8 @@ interface McmcOptions {
     slideReach: number; slideDecay: number; sliceWidth: number; sliceSteps: number;
     pendantTries: number; pendantRate: number;
     reattachAttach: 'likelihood' | 'uniform'; reattachAttachBeta: number;
+    weightBatchReattach: number; bmtrCandidates: number;
+    bmtrExternal: 'carried' | 'uniform'; bmtrNoRealign: boolean; bmtrReach: number;
 }
 
 /**
@@ -1533,6 +1535,7 @@ async function executeMcmcRun(opts: any): Promise<void> {
                 ['slideNode', 'SlideNode (local prune-graft)'],
                 ['slideNodeAlign', 'SlideNodeAlign (local prune-graft+align)'],
                 ['reattachMtm', 'SPRA+pendant resample (MTM)'],
+                ['batchReattach', 'Batched multi-try reattachment (BMTR)'],
                 ['timeValidSlideMtm', 'Time-valid subtree-slide (time-tree MTM)'],
                 ['timeValidSlide', 'Time-valid subtree-slide (time-tree single-MH)'],
                 ['nniAlign', 'NNIA (NNI+align)'],
@@ -1548,7 +1551,7 @@ async function executeMcmcRun(opts: any): Promise<void> {
             const _obsMap = result.moveObs ?? new Map();
             const _topoKeys = new Set(['pruneGraftAlign', 'pruneGraft', 'nniAlign', 'nni',
                 'slideNode', 'slideNodeAlign',
-                'reattachMtm', 'timeValidSlideMtm', 'timeValidSlide']);
+                'reattachMtm', 'batchReattach', 'timeValidSlideMtm', 'timeValidSlide']);
             const moveProfile: Array<Record<string, number | string>> = [];
             for (const [key, label] of moveNames) {
                 const stats = result.acceptanceCounts[key];
@@ -2458,6 +2461,7 @@ marginalLikelihoodCommand
                 slideNode: parseFloat(opts.weightSlideNode),
                 slideNodeAlign: parseFloat(opts.weightSlideNodeAlign),
                 reattachMtm: parseFloat(opts.weightSpraPendantMtm),
+                batchReattach: parseFloat(opts.weightBatchReattach),
                 timeValidSlideMtm: parseFloat(opts.weightTimevalidSlideMtm),
                 timeValidSlide: parseFloat(opts.weightTimevalidSlide),
             },
@@ -2469,6 +2473,11 @@ marginalLikelihoodCommand
             pendantRate: parseFloat(opts.pendantRate),
             reattachAttach: opts.reattachAttach === 'uniform' ? 'uniform' : 'likelihood',
             reattachAttachBeta: parseFloat(opts.reattachAttachBeta),
+            // BMTR (\secref{batchreattach}) tunables; reach 0 ⇒ ∞ (whole tree).
+            bmtrCandidates: parseInt(opts.bmtrCandidates, 10),
+            bmtrExternal: opts.bmtrExternal === 'uniform' ? 'uniform' : 'carried',
+            bmtrRealign: !opts.bmtrNoRealign,
+            bmtrReach: parseInt(opts.bmtrReach, 10) > 0 ? parseInt(opts.bmtrReach, 10) : Infinity,
             subtreeExpansionProb: expansionProb,
             bandWidth,
             logScaleBound: scaleBound,

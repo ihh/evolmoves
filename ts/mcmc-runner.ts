@@ -672,6 +672,8 @@ import {
     PruneGraftAlign,
     pruneGraftAlignForward,
     pruneGraftForward,
+    pruneGraftDeferredForward,
+    sampleDeferredWinnerPendant,
     pruneGraftCarriedLogSub,
     PruneGraft,
     SampleSubtree,
@@ -689,6 +691,8 @@ import {
 import type { AlignSubtreeBreakdown, PGAForwardBreakdown, TargetConfig, PluggableFinalTarget } from './mcmc';
 import { makePeeledLogSub } from './felsenstein';
 import { makeCarriedCLVScorer } from './carried-clv';
+import { deferredReattachWeightFromSplit, batchedDeferredWeights, BatchForwardImpl } from './reattach-marginal';
+import { gpuBatchDeferredForward } from './webgpu/dispatchers/batched-deferred-forward';
 import {
     LogTargetTerm, ChainState, StateSlot, Operator,
     chainStateFromHistory, sumTermLogProbs, sumTermLogProbsTempered, applyHistoryProposedHooks,
@@ -773,6 +777,10 @@ export type MoveType =
     | 'slideNode'
     | 'slideNodeAlign'
     | 'reattachMtm'
+    /** BMTR (\secref{batchreattach}) — batched product-space multiple-try reattachment:
+     *  the whole (target branch, split, pendant) product space of one prune as ONE MTM
+     *  trial set ({@link batchReattachMTM}).  Mode-1 topology move (disabled in Mode-2). */
+    | 'batchReattach'
     | 'timeValidSlideMtm'
     | 'timeValidSlide'
     /** DP-6 (#230) — TKF-DP topology co-sampling: symmetric NNI + decoupled realign through the
@@ -993,6 +1001,14 @@ export interface MCMCConfig {
          *  pendant) pairs (vs the baseline's inherited ℓ_jx).  The diagnostic lever
          *  for the topology freeze on divergent protein.  Default 0. */
         reattachMtm?: number;
+        /** batchReattach (BMTR, \secref{batchreattach}) — batched product-space
+         *  multiple-try reattachment: draw/enumerate N reattachment configurations
+         *  spanning the whole candidate-branch set of one prune, evaluate all N
+         *  realign-marginal weights, select ∝ W, accept min(1, ΣW/ΣW̃).  The
+         *  generalisation of reattachMtm along the branch axis.  Mode-1 topology move
+         *  (disabled in Mode-2 v1).  Default 0.  Tunables: `bmtrCandidates` (N),
+         *  `bmtrExternal` (g), `bmtrRealign`, `bmtrReach`, `bmtrBeta`. */
+        batchReattach?: number;
         /** timeValidSlideMtm (\secref{timevalidspr}, #111) — the Mode-2 time-valid
          *  subtree-slide, MULTIPLE-TRY: gibbsSPR-in-Mode-2 over the time-valid
          *  attachment edges, exploiting the relaxed-clock reattachment freedom (free
@@ -1031,6 +1047,22 @@ export interface MCMCConfig {
      *  (default 1, = bali-phy-like) is the inverse-temperature. */
     reattachAttach?: 'uniform' | 'likelihood';
     reattachAttachBeta?: number;
+    /** BMTR (\secref{batchreattach}) tunables.  `bmtrCandidates` is N, the trial-set
+     *  size (N ≥ |candidate branches| ⇒ EXHAUSTIVE — every branch tried once, g inert;
+     *  N < |cands| ⇒ SUBSAMPLED ∝ g).  `bmtrExternal` is the external proposal g
+     *  (`'carried'` = exp(β·s_sub), the default; `'uniform'` = g≡1).  `bmtrRealign`
+     *  toggles \pgamtm (realign, default true) vs \pgmtm.  `bmtrReach` is the optional
+     *  reach-d restriction of the candidate set (default ∞).  `bmtrBeta` is β for the
+     *  carried surrogate (default 0.1, the validated sweet spot). */
+    bmtrCandidates?: number;
+    bmtrExternal?: 'carried' | 'uniform';
+    bmtrRealign?: boolean;
+    /** M3b (\secref{deferredpendant}): defer the pendant — score candidates by the pendant MARGINAL
+     *  (getLogForward, batched in ONE dispatch) and sample the pendant for the winner only.  Requires
+     *  `bmtrRealign`.  Off ⇒ the per-candidate sampled-pendant weight. */
+    bmtrDeferPendant?: boolean;
+    bmtrReach?: number;
+    bmtrBeta?: number;
     /** EvolBrew 0D (neural-proposal groundwork): when true, reattach moves capture
      *  their forward attachment-selection trajectory (candidates + logits + chosen
      *  index) into {@link MoveOutcome.reattachTrace}, surfaced via `onProposal` for the
@@ -1357,7 +1389,7 @@ export type MCMCMoveWeights = MCMCConfig['moveWeights'];
  *    disables them along with the Mode-1 topology moves. */
 export const MODE1_TOPOLOGY_MOVES = [
     'pruneGraftAlign', 'pruneGraft', 'nniAlign', 'nni',
-    'slideNode', 'slideNodeAlign', 'reattachMtm', 'tkfdpTopology',
+    'slideNode', 'slideNodeAlign', 'reattachMtm', 'batchReattach', 'tkfdpTopology',
 ] as const satisfies readonly (keyof MCMCMoveWeights)[];
 
 export const MODE1_BRANCH_LENGTH_MOVES = [
@@ -1390,7 +1422,7 @@ export const BUILTIN_MOVE_TYPES = ['alignSubtree', 'alignBranch', 'alignNode', '
     'pruneGraftAlign', 'pruneGraft',
     'nniAlign', 'nni', 'tkfdpTopology', 'treeScale', 'branchSlide',
     'sliceBranch', 'slideNode', 'slideNodeAlign',
-    'reattachMtm', 'timeValidSlideMtm', 'timeValidSlide', 'termOperator'] as const;
+    'reattachMtm', 'batchReattach', 'timeValidSlideMtm', 'timeValidSlide', 'termOperator'] as const;
 
 /** Sync-API-compatible trace view of a run.  A superset projection of the flat
  *  MCMCResult arrays so existing `result.trace.*` consumers keep working. */
@@ -1442,6 +1474,7 @@ export interface MCMCResult {
         slideNode: { accepted: number; proposed: number };
         slideNodeAlign: { accepted: number; proposed: number };
         reattachMtm: { accepted: number; proposed: number };
+        batchReattach: { accepted: number; proposed: number };
         timeValidSlideMtm: { accepted: number; proposed: number };
         timeValidSlide: { accepted: number; proposed: number };
         tkfdpTopology: { accepted: number; proposed: number };    };
@@ -2144,6 +2177,27 @@ export interface ReattachOpts {
      *  policy populates it — via a SINK filled from the already-computed logits, no extra
      *  rng.  Unset (every existing dispatch) ⇒ no sink, no trace, bit-identical. */
     logTrajectory?: boolean;
+    /** BMTR (\secref{batchreattach}): when set, run the BATCHED product-space mode — the
+     *  whole candidate-branch set of ONE prune is the multiple-try trial set (instead of the
+     *  single-target `K` length-tries on one `attach`-chosen branch).  `N` ≥ |candidates| ⇒
+     *  EXHAUSTIVE (every branch once, the external `g` inert); `N` < |candidates| ⇒ SUBSAMPLED
+     *  (draw `N` ∝ `g`, the normaliser ratio folded into `logQ`).  `external` is the branch
+     *  surrogate (`'carried'` = exp(β·s_sub) via the carried-CLV scorer, default; `'uniform'`);
+     *  `reach` restricts the candidate set by graph distance (symmetric ⇒ DB-preserving).
+     *  Composes with `dated` (the batched time-valid slide).  When set, `attach`/`K` are
+     *  ignored (the batched trial set replaces the single-branch selection).  See the
+     *  batched-mode block in {@link reattachMTM} and the {@link batchReattachMTM} alias. */
+    batch?: { N: number; external: 'carried' | 'uniform'; beta?: number; reach?: number;
+              /** M3b deferred-pendant (\secref{deferredpendant}): score each candidate by the pendant
+               *  MARGINAL `deferredWeight` (getLogForward-based) instead of the sampled-pendant
+               *  `logLHPrime − logProbAlignFwd`, and use the winner's already-sampled pendant (the exact
+               *  AlignNodes conditional).  The Rao-Blackwellisation of the pendant within reattachMTM's
+               *  involution — DB-identical to plain BMTR for single-state-path pendants, and the exact
+               *  target marginal otherwise.  Requires `realign:true`. */
+              deferPendant?: boolean;
+              /** M3b Phase B: the batched pendant-Forward impl for `deferPendant` (score N candidates'
+               *  marginals in ONE dispatch).  Omitted ⇒ the TS-loop reference (bit-identical). */
+              deferBatchImpl?: BatchForwardImpl };
 }
 
 /** `reattachMTM` — the unified single-target × K-try reattachment MTM
@@ -2200,7 +2254,7 @@ export async function reattachMTM(
     // length-selection — plausibly DB-OK but UNVALIDATED and unused in production
     // (no production term defines the hook); fail loudly rather than guess.
     const hasHook = terms.some(t => t.onHistoryProposed);
-    if (hasHook && K > 1) {
+    if (!opts.batch && hasHook && K > 1) {
         throw new Error(
             `reattachMTM: onHistoryProposed hook + K=${K}>1 (multiple-try) is not ` +
             `DB-validated.  Use K=1 (the rerouted PG/PGA/slide moves), route the term ` +
@@ -2265,7 +2319,44 @@ export async function reattachMTM(
     } | null = null;
     let att: AttachmentPoint | null = null;   // Mode-1 attachment point (null for dated)
     let selectionSink: AttachmentSelectionSink | undefined;  // 0D trajectory sink (logTrajectory only)
-    if (opts.dated) {
+    // BMTR batched-mode state (\secref{batchreattach}); null in the single-target mode.  The
+    // batched selection fixes ONLY the prune (j,x) [+ i,k,datedCtx for dated]; the candidate
+    // branch SET is enumerated in the batched block below (i,k,l,n vary per candidate in
+    // Mode-1, so they stay at the −1 placeholders here).
+    let batchDatedState: { nodeTimes: Map<Node, Real>; clockRates: Map<BranchKey, Real>; root: Node; tX: Real } | null = null;
+    if (opts.batch) {
+        if (opts.dated) {
+            const nodeTimes = nodeTimesFromState(currentExtra);
+            const clockRates = clockRatesFromState(currentExtra);
+            const root = rootFromState(currentExtra);
+            if (nodeTimes === undefined || clockRates === undefined || root === undefined) {
+                throw new Error('reattachMTM batched dated: requires Mode 2 (tree.nodeTimes/clockRates/root).');
+            }
+            const internal: Node[] = [];
+            for (const v of GetTreeNodes(history.tree)) if (v !== root && degree(v, history.tree) >= 3) internal.push(v);
+            if (internal.length === 0) return { h_prime: history, accepted: false };
+            j = internal[Math.floor(rng() * internal.length)];
+            const iParent = Parent(j, history.tree, root);
+            if (iParent === null) return { h_prime: history, accepted: false };
+            i = iParent;
+            const kids = Children(j, history.tree, root);
+            if (kids.length !== 2) return { h_prime: history, accepted: false };
+            x = kids[Math.floor(rng() * 2)];
+            k = kids[0] === x ? kids[1] : kids[0];
+            l = -1; n = -1;
+            batchDatedState = { nodeTimes, clockRates, root, tX: nodeTimes.get(x)! };
+            datedCtx = { nodeTimes, clockRates, root, M: opts.dated.ucln.logMean, S: opts.dated.ucln.logSd, fwdSet: [] };
+        } else {
+            const internalNodes: Node[] = [];
+            for (const v of GetTreeNodes(history.tree)) if (degree(v, history.tree) >= 3) internalNodes.push(v);
+            if (internalNodes.length < 1) return { h_prime: history, accepted: false };
+            j = internalNodes[Math.floor(rng() * internalNodes.length)];
+            const neighbours = neighboursOf(j, history.tree);
+            if (neighbours.length < 3) return { h_prime: history, accepted: false };
+            x = neighbours[Math.floor(rng() * neighbours.length)];
+            i = -1; k = -1; l = -1; n = -1;
+        }
+    } else if (opts.dated) {
         const nodeTimes = nodeTimesFromState(currentExtra);
         const clockRates = clockRatesFromState(currentExtra);
         const root = rootFromState(currentExtra);
@@ -2331,8 +2422,6 @@ export async function reattachMTM(
         if (att === null) return { h_prime: history, accepted: false };
         ({ i, j, x, k, l, n } = att);
     }
-    const l_ln = history.branchLength.get(makeBranchKey(l, n))!;
-    const l_jx = history.branchLength.get(makeBranchKey(j, x))!;
 
     // Per-candidate forward dispatched on realign: \pgamtm realigns
     // (pruneGraftAlignForward, w_z marginal); \pgmtm carries the alignment through
@@ -2344,11 +2433,22 @@ export async function reattachMTM(
     // the reattach move never changes owned plugin state, so the same binding is
     // correct for every candidate/reverse history it scores.
     const reattachTargetConfig = bindExtra(targetConfigFromTerms(terms), currentExtra);
+    // M3b deferred-pendant (\secref{deferredpendant}): score by the pendant MARGINAL — the SCORING
+    // forward samples only the midpoint (no per-candidate pendant traceback / logLHPrime), and the
+    // winner's real pendant is drawn after selection.  Requires the realigning (w_z) path; batched only.
+    const deferPendant = opts.batch?.deferPendant ?? false;
+    if (deferPendant && !opts.realign) throw new Error('reattachMTM: batch.deferPendant requires realign:true.');
+    // Batched pendant-Forward impl for the deferred move.  undefined ⇒ the TS-loop reference (BIT-identical
+    // to the per-candidate path; the current default).  A GPU/WASM `BatchForwardImpl` (gpuBatchDeferredForward)
+    // wires here for the parallel dispatch (statistical f32 parity; task #20).
+    const deferBatchImpl: BatchForwardImpl | undefined = opts.batch?.deferBatchImpl;
     const forward = (h: History, ii: Node, ll: Node, nn: Node, llm: Real, lmx: Real,
                      mode2?: { l_mn: Real; l_ik: Real }): Promise<PGAForwardBreakdown> =>
-        opts.realign
-            ? pruneGraftAlignForward(rng, ii, j, x, ll, nn, h, llm, lmx, bandWidth, params, maxProposalSeqLen, mode2, reattachTargetConfig)
-            : pruneGraftForward(rng, ii, j, x, ll, nn, h, llm, lmx, params, maxProposalSeqLen, reattachTargetConfig);
+        deferPendant
+            ? pruneGraftDeferredForward(rng, ii, j, x, ll, nn, h, llm, lmx, params, maxProposalSeqLen, mode2)
+            : opts.realign
+                ? pruneGraftAlignForward(rng, ii, j, x, ll, nn, h, llm, lmx, bandWidth, params, maxProposalSeqLen, mode2, reattachTargetConfig)
+                : pruneGraftForward(rng, ii, j, x, ll, nn, h, llm, lmx, params, maxProposalSeqLen, reattachTargetConfig);
 
     // A timing-wrapper candidate (\secref{timingwrapper}): the length tuple
     // (ℓ_lm,ℓ_mx,ℓ_mn,ℓ_ik) plus the wrapper's SCALAR proposal densities — `logQ`
@@ -2393,9 +2493,24 @@ export async function reattachMTM(
             throw e;
         }
         if (!bd.valid || !isValidHistory(bd.h_prime)) return { logW: -Infinity, logWHome: -Infinity, bd };
-        const w = (bd.logLHPrime - bd.logProbAlignFwd) + priorOf(bd.h_prime, cand.extra)
+        // M3b deferred-pendant (\secref{deferredpendant}): replace the sampled-pendant target part
+        // `logLHPrime − logProbAlignFwd` (a state-PATH estimate) with the pendant MARGINAL
+        // `deferredWeight = log Σ_φ target` (getLogForward-based) — the exact Rao-Blackwellisation.
+        // The lifts/mid/q/prior are UNCHANGED (the pendant lift L_mx was already excluded from
+        // destLiftSum); the winner's pendant is bd.h_prime's already-sampled AlignNodes conditional.
+        let tgtFwd: Real, tgtHome: Real;
+        if (deferPendant) {
+            const [hmP, hxP, lmxP] = DeleteBranch(j, x, bd.h_prime);
+            tgtFwd = (await deferredReattachWeightFromSplit(hmP, hxP, j, x, lmxP, params)).deferredWeight;
+            const [hmH, hxH, lmxH] = DeleteBranch(j, x, base);
+            tgtHome = (await deferredReattachWeightFromSplit(hmH, hxH, j, x, lmxH, params)).deferredWeight;
+        } else {
+            tgtFwd = bd.logLHPrime - bd.logProbAlignFwd;
+            tgtHome = bd.logLHistory - bd.logProbAlignRev;
+        }
+        const w = tgtFwd + priorOf(bd.h_prime, cand.extra)
             + bd.destLiftSum - bd.logProbMidFwd - cand.logQ;
-        const wHome = (bd.logLHistory - bd.logProbAlignRev) + priorOf(base, baseExtra)
+        const wHome = tgtHome + priorOf(base, baseExtra)
             + bd.srcLiftSum - bd.logProbMidRev - cand.logQTilde;
         return {
             logW: Number.isFinite(w) ? w : -Infinity,
@@ -2455,6 +2570,202 @@ export async function reattachMTM(
         };
     const datedPriorOf = (h: History, extra?: Map<string, StateSlot>): Real =>
         sumTermLogProbs(terms, { history: h, extra: extra ?? currentExtra });
+
+    // ===================== BMTR batched mode (\secref{batchreattach}) =====================
+    // The branch-axis generalisation: the trial set is the whole candidate-branch SET of the
+    // one prune (j,x) rather than K length-tries on a single `attach`-chosen branch.  It reuses
+    // the SHARED closures above (forward, undatedWrapper/makeDatedWrapper, reattachWeight,
+    // undated/datedPriorOf) VERBATIM — this block is the entire difference between the single-
+    // target engine and BMTR.  EXHAUSTIVE (N≥|C|, g inert) or SUBSAMPLED (N<|C|, ∝g, the
+    // Z_g(H')/Z_g(H) normaliser folded into logQ).  Both modes (undated + dated).
+    if (opts.batch) {
+        const batch = opts.batch;
+        const N = Math.max(1, Math.floor(batch.N));
+        const beta = batch.beta ?? 0.1;
+        const reach = batch.reach ?? Infinity;
+        const dated = opts.dated;
+        const reject = (proposed?: History): MoveOutcome =>
+            proposed ? { h_prime: history, accepted: false, proposed } : { h_prime: history, accepted: false };
+        if (terms.some(t => t.realignDecoupledFactors && t.realignDecoupledFactors.length > 0)) {
+            throw new Error('reattachMTM batched: a column-changing repair term (realignDecoupledFactors) is not ' +
+                'DB-validated — zero the reattachment moves under --sample-tkfdp (DP-6b).');
+        }
+        if (dated && !opts.realign) throw new Error('reattachMTM batched dated requires realign:true.');
+
+        type Cand = OrientedCandidate;
+        const enumerateUndated = (base: History): Cand[] => {
+            const nbrs = neighboursOf(j, base.tree);
+            const all = enumerateAttachmentCandidates(base.tree, j, x, nbrs, false);
+            if (!Number.isFinite(reach)) return all;
+            const depths = bfsNodeDepths(base.tree, j);
+            return all.filter(c => (depths.get(c.l) ?? Infinity) <= reach);
+        };
+        const enumerateDated = (contracted: Tree, times: Map<Node, Real>, root: Node, tX: Real, pi: Node, sk: Node, excl: BranchKey, depthBase: History): Cand[] => {
+            const depths = Number.isFinite(reach) ? bfsNodeDepths(depthBase.tree, j) : null;
+            const nearDepth = (e: TimeValidEdge): number => Math.min(depths!.get(e.parent) ?? Infinity, depths!.get(e.child) ?? Infinity);
+            return timeValidEdges(contracted, times, root, tX)
+                .filter(e => e.edge !== excl && (depths === null || nearDepth(e) <= reach))
+                .map(e => ({ targetBranch: e.edge, i: pi, k: sk, l: e.parent, n: e.child }));
+        };
+        // External surrogate g (β·s_sub + Σ f_θ); mirrors the likelihood policy's scoreAll
+        // VERBATIM so the N=1 reduction to the single-target likelihood policy is exact.
+        const withResidual = (s: Real, base: History, c: Cand): Real => {
+            const bs = Number.isFinite(s) ? beta * s : -Infinity;
+            if (candidateScorers.length === 0 || !Number.isFinite(bs)) return bs;
+            const ctx: AttachScorerCtx = { contracted: base.tree, root: rootOfHistory(base), j, x, edge: { l: c.l, n: c.n }, sSubst: s, history: base };
+            let acc = bs;
+            for (const f of candidateScorers) acc += f(ctx);
+            return Number.isFinite(acc) ? acc : -Infinity;
+        };
+        const scoreG = async (base: History, cands: Cand[]): Promise<Real[]> => {
+            if (batch.external === 'uniform') return cands.map(() => 0);
+            if (dated) return Promise.all(cands.map(async c => withResidual(await scoreCarriedEdgeSub(params, base, j, x, c.i, c.l, c.n, c.targetBranch), base, c)));
+            try {
+                const scorer = makeCarriedCLVScorer(base, j, x, params);
+                return cands.map(c => withResidual(scorer.scoreEdge(c.l, c.n), base, c));
+            } catch {
+                return Promise.all(cands.map(async c => withResidual(await scoreCarriedEdgeSub(params, base, j, x, c.i, c.l, c.n, c.targetBranch), base, c)));
+            }
+        };
+        const bWrapper = dated ? makeDatedWrapper(batchDatedState!.nodeTimes, batchDatedState!.clockRates, currentExtra) : undatedWrapper;
+        const bPriorOf = dated ? datedPriorOf : undatedPriorOf;
+
+        // Forward candidate set.
+        let fwdCands: Cand[];
+        if (dated) {
+            const { nodeTimes, root, tX } = batchDatedState!;
+            const Tprime = MergeBranches(i, j, k, DeleteBranch(j, x, history)[0])[0];
+            fwdCands = enumerateDated(Tprime.tree, nodeTimes, root, tX, i, k, makeBranchKey(i, k), history);
+        } else {
+            fwdCands = enumerateUndated(history);
+        }
+        if (fwdCands.length === 0) return reject();
+        const gFwd = await scoreG(history, fwdCands);
+        const logZgFwd = logSumExp(gFwd);
+        const exhaustive = N >= fwdCands.length;
+        if (hasHook && (exhaustive || N > 1)) {
+            throw new Error(`reattachMTM batched: onHistoryProposed hook + multiple-try (N=${N}, exhaustive=${exhaustive}) is not DB-validated.`);
+        }
+
+        let trialIdx: number[];
+        if (exhaustive) trialIdx = fwdCands.map((_c, idx) => idx);
+        else { trialIdx = []; for (let t = 0; t < N; t++) { const bi = pickProportionalLog(rng, gFwd); if (bi < 0) return reject(); trialIdx.push(bi); } }
+
+        const fwd: { logW: Real; logWHome: Real; bd: PGAForwardBreakdown | null; bi: number; extra?: Map<string, StateSlot> }[] = [];
+        if (deferPendant) {
+            // Phase B (\secref{deferredpendant}, batched): run all N midpoint-only forwards, then score
+            // their pendant MARGINALS in ONE batched dispatch (shared descendant), and assemble the
+            // weights with reattachWeight's EXACT formula.  Bit-identical to the per-candidate deferPendant
+            // path (batchedDeferredWeights == N single calls) — validated by deferred-reattach-batched.
+            const rows: { cand: Candidate; bi: number; gFold: Real; bd: PGAForwardBreakdown | null }[] = [];
+            for (const bi of trialIdx) {
+                const c = fwdCands[bi];
+                const cand = bWrapper(history, c.i, j, c.k, x, c.l, c.n);
+                const gFold = exhaustive ? 0 : (gFwd[bi] - logZgFwd);
+                let bd: PGAForwardBreakdown | null = null;
+                try { bd = await forward(history, c.i, c.l, c.n, cand.l_lm, cand.l_mx, cand.mode2); }
+                catch (e) { if (!(e instanceof NoTracebackPathError)) throw e; }
+                rows.push({ cand, bi, gFold, bd });
+            }
+            const [homeHm, hx, homeLmx] = DeleteBranch(j, x, history);   // shared home split + pruned subtree
+            const homeDw = (await batchedDeferredWeights([{ h_m: homeHm, l_mx: homeLmx }], hx, j, x, params, deferBatchImpl))[0].deferredWeight;
+            const validIdx = rows.map((r, idx) => (r.bd && r.bd.valid && isValidHistory(r.bd.h_prime)) ? idx : -1).filter(idx => idx >= 0);
+            const splits = validIdx.map(idx => ({ h_m: DeleteBranch(j, x, rows[idx].bd!.h_prime)[0], l_mx: rows[idx].cand.l_mx }));
+            const tgts = await batchedDeferredWeights(splits, hx, j, x, params, deferBatchImpl);
+            const tgtByRow = new Map<number, Real>(); validIdx.forEach((idx, kk) => tgtByRow.set(idx, tgts[kk].deferredWeight));
+            for (let idx = 0; idx < rows.length; idx++) {
+                const { cand, bi, gFold, bd } = rows[idx];
+                if (!tgtByRow.has(idx)) { fwd.push({ logW: -Infinity, logWHome: -Infinity, bd, bi, extra: cand.extra }); continue; }
+                const w = tgtByRow.get(idx)! + bPriorOf(bd!.h_prime, cand.extra) + bd!.destLiftSum - bd!.logProbMidFwd - cand.logQ;
+                const wHome = homeDw + bPriorOf(history, currentExtra) + bd!.srcLiftSum - bd!.logProbMidRev - cand.logQTilde;
+                fwd.push({ logW: (Number.isFinite(w) ? w : -Infinity) - gFold, logWHome: Number.isFinite(wHome) ? wHome : -Infinity, bd, bi, extra: cand.extra });
+            }
+        } else for (const bi of trialIdx) {
+            const c = fwdCands[bi];
+            const cand = bWrapper(history, c.i, j, c.k, x, c.l, c.n);
+            const res = await reattachWeight(history, currentExtra, c.i, c.l, c.n, cand, bPriorOf);
+            const gFold = exhaustive ? 0 : (gFwd[bi] - logZgFwd);
+            fwd.push({ logW: res.logW - gFold, logWHome: res.logWHome, bd: res.bd, bi, extra: cand.extra });
+        }
+        const logWs = fwd.map(f => f.logW);
+        const logZF = logSumExp(logWs);
+        if (!Number.isFinite(logZF)) return reject();
+
+        const targetSel = Util.log(rng()) + logZF;
+        let accS = -Infinity, starIdx = -1;
+        for (let t = 0; t < fwd.length; t++) { accS = logSumExp([accS, logWs[t]]); if (accS >= targetSel) { starIdx = t; break; } }
+        if (starIdx < 0) starIdx = fwd.length - 1;
+        const star = fwd[starIdx];
+        if (star.bd === null || !star.bd.valid) return reject();
+        const sc = fwdCands[star.bi];
+        // M3b (\secref{deferredpendant}): the deferred SCORING forward left a placeholder pendant on
+        // the winner; draw its REAL pendant against its OWN sampled midpoint (the exact-conditional RB
+        // Gibbs step — outside the MTM acceptance, which used the pendant-marginal weight).
+        let hPrime = star.bd.h_prime;
+        if (deferPendant) hPrime = await sampleDeferredWinnerPendant(rng, j, x, sc.l, sc.n, history, hPrime, bandWidth, params);
+        if (!isValidHistory(hPrime)) return reject();
+        const ikKey = makeBranchKey(sc.i, sc.k);
+
+        let revCands: Cand[];
+        let revWrapper: (base: History, ii: Node, jj: Node, kk: Node, xx: Node, ll: Node, nn: Node) => Candidate;
+        let revBaseExtra: Map<string, StateSlot>;
+        if (dated) {
+            const newTimes = nodeTimesFromState(star.extra!)!;
+            const newRates = clockRatesFromState(star.extra!)!;
+            const { root, tX } = batchDatedState!;
+            const iRev = Parent(j, hPrime.tree, root);
+            if (iRev === null) return reject(hPrime);
+            const kidsR = Children(j, hPrime.tree, root);
+            if (kidsR.length !== 2) return reject(hPrime);
+            const kRev = kidsR[0] === x ? kidsR[1] : kidsR[0];
+            const Tdprime = MergeBranches(sc.l, j, sc.n, DeleteBranch(j, x, hPrime)[0])[0];
+            revCands = enumerateDated(Tdprime.tree, newTimes, root, tX, iRev, kRev, makeBranchKey(sc.l, sc.n), hPrime);
+            revWrapper = makeDatedWrapper(newTimes, newRates, star.extra!);
+            revBaseExtra = star.extra!;
+        } else {
+            revCands = enumerateUndated(hPrime);
+            revWrapper = undatedWrapper;
+            revBaseExtra = currentExtra;
+        }
+        const homeIdx = revCands.findIndex(c => c.targetBranch === ikKey);
+        if (homeIdx < 0) return reject(hPrime);
+        const gRev = await scoreG(hPrime, revCands);
+        const logZgRev = logSumExp(gRev);
+        const homeGFold = exhaustive ? 0 : (gRev[homeIdx] - logZgRev);
+        const refWs: Real[] = [star.logWHome - homeGFold];
+        if (exhaustive) {
+            for (let ci = 0; ci < revCands.length; ci++) {
+                if (ci === homeIdx) continue;
+                const c = revCands[ci];
+                const candR = revWrapper(hPrime, c.i, j, c.k, x, c.l, c.n);
+                refWs.push((await reattachWeight(hPrime, revBaseExtra, c.i, c.l, c.n, candR, bPriorOf)).logW);
+            }
+        } else {
+            for (let t = 0; t < N - 1; t++) {
+                const bi = pickProportionalLog(rng, gRev);
+                if (bi < 0) { refWs.push(-Infinity); continue; }
+                const c = revCands[bi];
+                const candR = revWrapper(hPrime, c.i, j, c.k, x, c.l, c.n);
+                const resR = await reattachWeight(hPrime, revBaseExtra, c.i, c.l, c.n, candR, bPriorOf);
+                refWs.push(resR.logW - (gRev[bi] - logZgRev));
+            }
+        }
+        const logZR = logSumExp(refWs);
+        if (!Number.isFinite(logZR)) return reject(hPrime);
+        const hook = applyHistoryProposedHooks(terms, { history, extra: currentExtra }, hPrime, rng);
+        const logA = logZF - logZR + hook.logHR;
+        if (Number.isNaN(logA)) throw new Error('reattachMTM batched produced NaN acceptance ratio.');
+        const reattachTrace: ReattachTrace | undefined =
+            (opts.logTrajectory && batch.external === 'carried')
+                ? { j, x, candBranches: fwdCands.map(c => c.targetBranch), logWs: gFwd, chosenIdx: star.bi }
+                : undefined;
+        if (Util.log(rng()) < logA) {
+            return { h_prime: hPrime, accepted: true, proposed: hPrime, logHR: logA,
+                proposedExtra: dated ? star.extra! : withBranchLengthSlot(hook.extra, currentExtra, hPrime), reattachTrace };
+        }
+        return { h_prime: history, accepted: false, proposed: hPrime, logHR: logA, reattachTrace };
+    }
+    // =================== end BMTR batched mode ===================
 
     const wrapper = opts.dated
         ? makeDatedWrapper(datedCtx!.nodeTimes, datedCtx!.clockRates, currentExtra)
@@ -2591,6 +2902,110 @@ export async function reattachMTM(
         };
     }
     return { h_prime: history, accepted: false, proposed: hPrime, logHR: logA, reattachTrace };
+}
+
+
+// =====================================================================
+//  Batched multiple-try reattachment (BMTR) — \secref{batchreattach}
+// ---------------------------------------------------------------------
+//  A GENERALISATION of reattachMTM along the BRANCH axis: the trial set is the
+//  whole product space (target branch, midpoint split, pendant length) of a
+//  single prune (j,x), evaluated as ONE multiple-try trial set.  reattachMTM is
+//  the single-target corner (one policy-chosen branch, K length tries); BMTR
+//  varies the branch and takes one coordinate draw per branch.  It REUSES
+//  reattachMTM's primitives (pruneGraftAlignForward, the reattach-weight algebra,
+//  the carried-CLV surrogate) — the engine itself is byte-untouched (Approach B,
+//  doc/plans/batched-multitry-reattachment.md §0bis).
+//
+//  This TS reference is the parity oracle for the (later) WASM-f64 / WGSL-f32
+//  batched backends; here every candidate's Forward is a plain per-candidate
+//  pruneGraftAlignForward call in a host loop.
+// =====================================================================
+
+/** Options for {@link batchReattachMTM} (Mode 1; the dated Mode-2 branch is added
+ *  in a later increment). */
+export interface BmtrOpts {
+    /** true ⇒ \pgamtm realign-marginal (w_z) per candidate; false ⇒ \pgmtm (carry
+     *  the alignment through). */
+    realign: boolean;
+    /** Trial-set size.  `N ≥ |candidate branches|` ⇒ EXHAUSTIVE (every feasible
+     *  branch tried once, the external proposal `g` inert); `N < |cands|` ⇒
+     *  SUBSAMPLED (draw N branches i.i.d. ∝ g, the normaliser ratio enters A). */
+    N: number;
+    pendant: PendantPolicy;
+    /** The external trial-set proposal `g` (\eqnref{batchproposalweight}):
+     *  `'carried'` = exp(β·s_sub) (the carried-homology substitution surrogate, the
+     *  default likelihood-weighted policy); `'uniform'` = g≡1. */
+    external: 'carried' | 'uniform';
+    /** Inverse temperature β on the carried-homology score for `external:'carried'`
+     *  (the validated 0.1 sweet spot by default); ignored for `'uniform'`. */
+    beta?: number;
+    /** Reach-d restriction of the candidate set (graph distance from j to the near
+     *  target endpoint ≤ reach); applied IDENTICALLY forward and reverse ⇒ symmetric
+     *  ⇒ DB-preserving (the support-restriction lemma).  Default ∞ (whole tree). */
+    reach?: number;
+    /** 0D trajectory sink (neural-proposal training data): capture the N-candidate
+     *  forward selection.  Off ⇒ undefined trace ⇒ bit-identical. */
+    logTrajectory?: boolean;
+    /** M3b deferred-pendant (\secref{deferredpendant}): score each candidate by the pendant
+     *  MARGINAL instead of the sampled-pendant estimate (the exact Rao-Blackwellisation; the
+     *  winner keeps its AlignNodes-sampled pendant).  Requires `realign:true`. */
+    deferPendant?: boolean;
+    /** M3b Phase B: the batched pendant-Forward impl (score the N marginals in ONE dispatch).
+     *  Omitted ⇒ the TS-loop reference (bit-identical). */
+    deferBatchImpl?: BatchForwardImpl;
+    /** Mode-2 (dated) coordinate (\secref{timingwrapper}): the batched generalisation of
+     *  the time-valid subtree-slide.  The candidate set is the time-valid target edges of
+     *  the contracted tree; each candidate draws a node age t_m ∼ U(window) + created-edge
+     *  rates ρ ∼ lognormal(M,σ), deriving the four branch lengths.  Reads node
+     *  times/rates/root from `currentExtra`; the Mode-2 prior comes from `terms` (coalescent
+     *  + clock).  `reach`=∞ ⇒ the whole time-valid set.  Requires `realign:true`. */
+    dated?: { ucln: { logMean: Real; logSd: Real }; reach: number };
+}
+
+/** `batchReattachMTM` — the batched product-space MTM reattachment
+ *  (\secref{batchreattach}).  The per-candidate weight is the SAME augmented-target
+ *  w_z weight of \eqnref{pgamtmweight} that {@link reattachMTM} uses; the only new
+ *  bookkeeping is the branch-selection density of the external proposal `g` folded
+ *  into `logQ` (present only in the subsampled regime — \eqnref{batchweight}).
+ *
+ *  Reductions (the correctness anchors):
+ *   - `N=1, external:'carried'` ⇒ reduces to `reattachMTM({K:1, attach:'likelihood'})`:
+ *     the rng order is identical (pick j, pick x, ∝g branch pick, wrapper draw, forward
+ *     DP, selection draw, accept draw), so the proposed history is BIT-identical; the
+ *     accept `logA` is ALGEBRAICALLY identical (the `g`-fold IS the branch Hastings,
+ *     distributed into the weights instead of reattachMTM's separate `logAttach`) and
+ *     matches to float SUMMATION ORDER (~1e-13, not bit-exact — the same terms, a
+ *     different grouping).  Pinned by `batch-reattach-reduction.test.ts`.
+ *   - `external:'uniform', exhaustive` ⇒ a pure product-space MTM (no surrogate).
+ *
+ *  DB: Liu–Liang–Wong MTM with the trial set = product-space configurations and the
+ *  \pgamtm augmented-target marginal weight (flux-DB validated at `maxDev 0.079`);
+ *  the external `g` enters only through the symmetric selection normaliser
+ *  Z_g(H)/Z_g(H'), so \targetdistribution is invariant for any strictly-positive `g`
+ *  (the arbitrary-weights firewall, \secref{pluggableattach}). */
+export async function batchReattachMTM(
+    rng: ForkedRng,
+    history: History,
+    params: TKF92Params,
+    bandWidth: Integer,
+    priorLogProb: (h: History) => Real,
+    maxProposalSeqLen: number,
+    opts: BmtrOpts,
+    currentExtra: Map<string, StateSlot> = emptyExtraState(),
+    terms: LogTargetTerm[] = [],
+): Promise<MoveOutcome> {
+    // Consolidated (Approach A): BMTR is now a MODE of reattachMTM (opts.batch); this is a
+    // thin compatibility delegator that maps BmtrOpts → ReattachOpts.  The single-engine
+    // reattachMTM owns the whole batched product-space logic (the batched-mode block),
+    // sharing the wrappers / reattach-weight / prior VERBATIM with the single-target path —
+    // no duplicated orchestration.  Kept so the BMTR tests + the runner dispatch call one name.
+    return reattachMTM(rng, history, params, bandWidth, priorLogProb, maxProposalSeqLen, {
+        realign: opts.realign, K: 1, pendant: opts.pendant, attach: 'uniform',
+        dated: opts.dated ? { ucln: opts.dated.ucln, reach: opts.dated.reach } : undefined,
+        logTrajectory: opts.logTrajectory,
+        batch: { N: opts.N, external: opts.external, beta: opts.beta, reach: opts.reach, deferPendant: opts.deferPendant, deferBatchImpl: opts.deferBatchImpl },
+    }, currentExtra, terms);
 }
 
 
@@ -2849,6 +3264,7 @@ export async function runMCMC(
             slideNode: { accepted: 0, proposed: 0 },
             slideNodeAlign: { accepted: 0, proposed: 0 },
             reattachMtm: { accepted: 0, proposed: 0 },
+            batchReattach: { accepted: 0, proposed: 0 },
             timeValidSlideMtm: { accepted: 0, proposed: 0 },
             timeValidSlide: { accepted: 0, proposed: 0 },
             tkfdpTopology: { accepted: 0, proposed: 0 },            termOperator: { accepted: 0, proposed: 0 },
@@ -2903,6 +3319,7 @@ export async function runMCMC(
     let wSN = config.moveWeights.slideNode ?? 0;
     let wSNA = config.moveWeights.slideNodeAlign ?? 0;
     let wSPM = config.moveWeights.reattachMtm ?? 0;
+    let wBMTR = config.moveWeights.batchReattach ?? 0;
     let wTVSM = config.moveWeights.timeValidSlideMtm ?? 0;
     let wTVS = config.moveWeights.timeValidSlide ?? 0;
     let wTkfdpTopo = config.moveWeights.tkfdpTopology ?? 0;
@@ -2913,6 +3330,13 @@ export async function runMCMC(
     const sliceSteps = config.sliceSteps ?? 10;
     // reattachMtm (\secref{spraPendantMTM}) tunables.
     const pendantTries = config.pendantTries ?? 4;
+    // BMTR (\secref{batchreattach}) tunables.
+    const bmtrN = config.bmtrCandidates ?? 32;
+    const bmtrExternal = config.bmtrExternal ?? 'carried';
+    const bmtrRealign = config.bmtrRealign ?? true;
+    const bmtrReach = config.bmtrReach ?? Infinity;
+    const bmtrBeta = config.bmtrBeta ?? (config.reattachAttachBeta ?? 0.1);
+    const bmtrDeferPendant = config.bmtrDeferPendant ?? false;
     // Attachment policy for the GLOBAL prune-regraft moves (SPRA/SPR + reattachMtm):
     // the likelihood-weighted bali-phy edge selection (\secref{attachpolicy},
     // \proposal_L) when configured, else uniform.  Loop-invariant; shared so SPRA/SPR
@@ -2984,7 +3408,7 @@ export async function runMCMC(
     // #71: `let` so the periodic re-tune can keep it consistent with the
     // rewritten weight scalars (the active-builtin total is held constant, so
     // this only ever drifts by float-rounding — recomputed defensively).
-    let totalWeight = wAS + wAB + wAN + wABF + wANF + wPGA + wPG + wNNIA + wNNI + wTkfdpTopo + wTS + wBS + wSB + wSN + wSNA + wSPM + wTVSM + wTVS + wTermOps;
+    let totalWeight = wAS + wAB + wAN + wABF + wANF + wPGA + wPG + wNNIA + wNNI + wTkfdpTopo + wTS + wBS + wSB + wSN + wSNA + wSPM + wBMTR + wTVSM + wTVS + wTermOps;
     // `!(>0)` catches NaN (an explicit NaN weight) as well as ≤0, instead of the
     // old `<= 0` which let NaN through to silently break move selection.
     if (!(totalWeight > 0)) {
@@ -3010,7 +3434,7 @@ export async function runMCMC(
         ['pruneGraftAlign', wPGA], ['pruneGraft', wPG],
         ['nniAlign', wNNIA], ['nni', wNNI], ['tkfdpTopology', wTkfdpTopo], ['treeScale', wTS], ['branchSlide', wBS],
         ['sliceBranch', wSB], ['slideNode', wSN], ['slideNodeAlign', wSNA],
-        ['reattachMtm', wSPM], ['timeValidSlideMtm', wTVSM], ['timeValidSlide', wTVS],    ];
+        ['reattachMtm', wSPM], ['batchReattach', wBMTR], ['timeValidSlideMtm', wTVSM], ['timeValidSlide', wTVS],    ];
     const mwActive: MoveType[] = mwInitial.filter(([, w]) => w > 0).map(([m]) => m);
     const mwCur = new Map<MoveType, number>(mwInitial.filter(([, w]) => w > 0));
     const mwActiveTotal = mwActive.reduce((s, m) => s + mwCur.get(m)!, 0);
@@ -3097,6 +3521,7 @@ export async function runMCMC(
         acc += wSN;   if (u < acc) return { kind: 'builtin', type: 'slideNode' };
         acc += wSNA;  if (u < acc) return { kind: 'builtin', type: 'slideNodeAlign' };
         acc += wSPM;  if (u < acc) return { kind: 'builtin', type: 'reattachMtm' };
+        acc += wBMTR; if (u < acc) return { kind: 'builtin', type: 'batchReattach' };
         acc += wTVSM; if (u < acc) return { kind: 'builtin', type: 'timeValidSlideMtm' };
         acc += wTVS;  if (u < acc) return { kind: 'builtin', type: 'timeValidSlide' };        // F5.5 Stage 2B — term-provided operator.  Cumulative pass through
         // termOps in declaration order; numerical rounding at the tail end
@@ -3368,6 +3793,24 @@ export async function runMCMC(
                 {
                     realign: config.reattachRealign ?? true, K: pendantTries, pendant: { rate: pendantRate },
                     attach: cfgAttach, logTrajectory: config.logTrajectory,
+                },
+                currentExtra, terms,
+            );
+        } else if (moveType === 'batchReattach') {
+            // BMTR (\secref{batchreattach}): the batched product-space multiple-try
+            // reattachment — reattachMtm generalised along the branch axis.  Mode-1 only
+            // (v1); disabled in Mode-2 via MODE1_TOPOLOGY_MOVES.  The external proposal
+            // `g` (carried surrogate / uniform) shapes the trial set; MH owns correctness.
+            outcome = await batchReattachMTM(
+                forkRng(rng), current, iterParams, config.bandWidth, priorLogProb, proposalSeqCap,
+                {
+                    realign: bmtrRealign, N: bmtrN, pendant: { rate: pendantRate },
+                    external: bmtrExternal, beta: bmtrBeta, reach: bmtrReach,
+                    logTrajectory: config.logTrajectory,
+                    // M3b: defer the pendant + route the batched marginal Forward to GPU (self-falls-back
+                    // to the TS loop when no GPU host — the deferred move is bit-identical either tier at f64).
+                    deferPendant: bmtrDeferPendant,
+                    deferBatchImpl: bmtrDeferPendant ? gpuBatchDeferredForward : undefined,
                 },
                 currentExtra, terms,
             );
@@ -3757,8 +4200,9 @@ export async function runMCMC(
                 wSN = mwCur.get('slideNode') ?? wSN;
                 wSNA = mwCur.get('slideNodeAlign') ?? wSNA;
                 wSPM = mwCur.get('reattachMtm') ?? wSPM;
+                wBMTR = mwCur.get('batchReattach') ?? wBMTR;
                 wTVSM = mwCur.get('timeValidSlideMtm') ?? wTVSM;
-                wTVS = mwCur.get('timeValidSlide') ?? wTVS;                totalWeight = wAS + wAB + wAN + wABF + wANF + wPGA + wPG + wNNIA + wNNI + wTkfdpTopo + wTS + wBS + wSB + wSN + wSNA + wSPM + wTVSM + wTVS + wTermOps;
+                wTVS = mwCur.get('timeValidSlide') ?? wTVS;                totalWeight = wAS + wAB + wAN + wABF + wANF + wPGA + wPG + wNNIA + wNNI + wTkfdpTopo + wTS + wBS + wSB + wSN + wSNA + wSPM + wBMTR + wTVSM + wTVS + wTermOps;
             }
             // Reset the window every interval (even on a dead/zero window) so
             // stale counts don't leak into the next regime.  EXCEPTION: the

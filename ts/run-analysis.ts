@@ -176,6 +176,7 @@ export async function buildAnalysisConfig(
             slideNode: cfg.weightSlideNode,
             slideNodeAlign: cfg.weightSlideNodeAlign,
             reattachMtm: cfg.weightSpraPendantMtm,
+            batchReattach: cfg.weightBatchReattach,
             timeValidSlideMtm: cfg.weightTimevalidSlideMtm,
             timeValidSlide: cfg.weightTimevalidSlide,
         };
@@ -1123,6 +1124,12 @@ export async function buildAnalysisConfig(
             pendantRate: cfg.pendantRate,
             reattachAttach: cfg.reattachAttach,
             reattachAttachBeta: cfg.reattachAttachBeta,
+            // BMTR (\secref{batchreattach}) tunables; reach 0 ⇒ ∞ (whole tree).
+            bmtrCandidates: cfg.bmtrCandidates,
+            bmtrExternal: cfg.bmtrExternal,
+            bmtrRealign: !cfg.bmtrNoRealign,
+            bmtrDeferPendant: cfg.bmtrDeferPendant,
+            bmtrReach: cfg.bmtrReach > 0 ? cfg.bmtrReach : Infinity,
             // EvolBrew 0D: capture the reattach attachment-selection trajectory into
             // MoveOutcome.reattachTrace and stream it to JSONL via onProposal.  Only the
             // likelihood-weighted policy fills the trace; off ⇒ both undefined ⇒ bit-identical.

@@ -33,9 +33,10 @@ LaTeX-amendment proposals; `doc/archive/` (+ `/proposals`) = completed / handoff
 retracted / superseded; `doc/findings/` = investigation results. Move a doc to `archive/`
 as it completes (don't let them pile up) and fix its in-repo path references when you move it.
 
-## Current state (last updated 2026-07-02)
+## Current state (last updated 2026-07-07)
 
-The MCMC kernel is validated and the fast suite is green (1871 tests / 212 suites, ~4 min).
+The MCMC kernel is validated and the fast suite is green (2198 tests / 250 suites, ~4 min;
+the one `ledger-sqlite-store` failure is a pre-existing native-binding env issue, not kernel).
 Recent landmarks (do **not** re-open these as if open — they are done):
 
 ### MCMC kernel
@@ -654,6 +655,52 @@ See `doc/plugin-author-guide.md` for the one-page reference.  Briefly:
   `--time-tree`; start-of-run conformity check). Mode-2 single-chain ⇒ no term-codec needed.
 - Remaining: a calibration-density recovery/SBC test; the Heled-Drummond correction (v2).
 
+### BMTR — batched multiple-try reattachment — Phase I SHIPPED + DB-validated (2026-07-07, spec-first)
+- **The GENERALISATION of `reattachMTM` along the branch axis** (`\secref{batchreattach}`, Appendix N
+  `doc/tex/batch-reattach.tex`, `\input` by main.tex — a per-change-approved amendment REFERENCING
+  `\secref{prunegraftalign}`/`\secref{pluggableattach}` without editing the main body, the nn-kernel.tex
+  pattern). The whole product space `(target branch, split, pendant [, dated rates])` of ONE prune is a
+  single MTM trial set: evaluate all `N` realign-marginal weights, select `∝ W`, accept `min(1,ΣW/ΣW̄)`.
+  `reattachMTM` is the single-target corner (one branch, K length-tries). `\cite{LiuLiangWong2000,RedelingsSuchard2005}`.
+- `ts/mcmc-runner.ts` `batchReattachMTM` (+ `BmtrOpts`): REUSES `pruneGraftAlignForward`, the reattach-weight
+  algebra, `makeCarriedCLVScorer`, `enumerateAttachmentCandidates`, `timeValidEdges`/`makeDatedWrapper`
+  **verbatim** — the `reattachMTM` engine is byte-untouched (Approach B; the 5 existing DB gates + 2 goldens
+  unaffected). **Two regimes**: EXHAUSTIVE (`N≥|𝒞|`, every branch once, the external proposal `g` inert) +
+  SUBSAMPLED (`N<|𝒞|`, draw `N` branches `∝ g`, the `Z_g(H')/Z_g(H)` normaliser FOLDED into `logQ` — the
+  branch-selection Hastings distributed into the weights, not a separate `logAttach`). External `g` =
+  `'carried'` (`exp(β·s_sub)`, the carried-CLV surrogate) or `'uniform'`. **Both modes**: Mode-1 (free branch
+  lengths) + Mode-2 dated (the batched time-valid subtree-slide; `opts.dated`, coalescent×clock prior via
+  `terms`, `proposedExtra` re-keys nodeTimes/clockRates).
+- **The reduction anchors** (the correctness proof; [[reason-dont-experiment-for-db]]): `N=1, external:'carried'`
+  ⇒ reduces to `reattachMTM({K:1,attach:'likelihood'})` — the rng order is identical ⇒ proposed `h'`
+  BIT-identical; `logA` algebra-identical to float summation order (~1e-13, the `g`-fold vs a separate
+  `logAttach`). Dated `N=1 uniform` ⇒ `timeValidSlide` (~1e-15). Pinned by `batch-reattach-{,dated-}reduction.test.ts`.
+- **DB gates** (flux-balance `maxDev<0.5` on the lumped (topology,alignment) state, the `reattachMTM`
+  methodology): `_stat_db_batch_reattach` Mode-1 (exhaustive-uniform 0.219, subsampled-carried 0.486,
+  subsampled-carried+resampled-pendant 0.280 @ 80k) + `_stat_db_batch_reattach_dated` Mode-2 (exhaustive
+  0.280, subsampled 0.336). WASM-f64 byte-identical replay under `bitExactMode()` (`batch-reattach-wasm-parity`).
+- **CLI** `--weight-batch-reattach` / `--bmtr-candidates <N>` / `--bmtr-external carried|uniform` /
+  `--bmtr-no-realign` / `--bmtr-reach` (β reuses `--reattach-attach-beta`); the `batchReattach` MoveType is a
+  Mode-1 topology move (auto-disabled in Mode-2 + under `--sample-tkfdp`/`--sample-dynfield` via
+  `MODE1_TOPOLOGY_MOVES`). N-candidate trajectory logging (`--nn-log-trajectories`; off ⇒ bit-identical).
+- **Linear-space (Ian, 2026-07-07):** BMTR's per-candidate weight uses the SCALAR realign-marginal Forward, so
+  it already routes through the O(Ly) rolling-strip (linear-MEMORY) backend across all tiers
+  (`forwardLikelihoodLinearSpace`/`smide_linspace_forward_*`/`smide-linspace` WebGPU). `ts/webgpu/
+  probe-batch-capacity.ts` sizes the batch `N` by that LINEAR footprint (N ~Lx× larger than a quadratic-dp
+  batch would allow — the point of linear space).
+- **GPU (Phase II) — batched Forward SHIPPED + GPU-validated (2026-07-07, inc 5):** the WGSL batched
+  linear-space Forward computes `N` candidates' full scalar realign-marginal Forward in ONE dispatch
+  (`webgpu/kernels/wgsl/smide_forward_scalar_batched.wgsl`, `ts/webgpu/dispatchers/smide-batched.ts`); one
+  256-thread workgroup per candidate reusing `smide_forward_strip.wgsl`'s rolling-strip. GPU-validated on
+  2× RTX 2080 Ti to maxAbs 2.5e-5 < 1e-3 (`run-smide-batched-parity.ts`, in `npm run test:webgpu`); the
+  probe (inc 4) sizes N by the linear footprint (live-device `suggestedBatchN=6979` vs quad `101`).
+- **Deferred (named, NOT dropped):** the candidate-batched Felsenstein combine kernel + the deep BMTR
+  hot-loop INTEGRATION (inc 6 — Felsenstein is already column-batched + carried-CLV-amortised so the
+  combine's GPU-batching upside is small; wiring the batched kernels into the w_z weight loop is a
+  DB-critical refactor needing re-validation of every gate — the batched Forward is the delivered
+  prerequisite); Approach-A in-place unification into `reattachMTM` (Phase III, optional); learned `f_θ`
+  external proposal (seam wired, training = the NN-kernel program); pruned-subtree `x` batching.
+
 ### F3.5 tip-dating — serial (heterochronous) coalescent SHIPPED (2026-07-01, spec-first)
 - LaTeX `\secref{coalescent}` (approved amendment): the interval backbone is the merged
   sampling+coalescence timeline — `k_i` rises by one at each dated tip (going back), falls at
@@ -1057,6 +1104,7 @@ The LaTeX document (`doc/tex/main.tex`) is the algorithmic specification. Sectio
 | **Target likelihood** (sec "The likelihood function") | `\targetdistribution` | `mcmc.ts`: `makeTKFLogLikelihood()` → `TargetLogLikelihood` |
 | **MEA consensus alignment** (Appendix, `\secref{mea}`) | (column-DAG decoder; TCS/SPS objectives) | `consensus.ts`: `decodeMEA(samples, objective)`, `MEAObjective` |
 | **Learned attachment residual** (NN-kernel appendix, `\secref{nnresidual}`/`\secref{nnkernel}`, `\eqref{eq:nnresidualweight}`) | additive `f_θ` on the likelihood-weighted regraft selection (generalises the `\secref{pluggableattach}` filter's `{0,−∞}` mask; DB by the arbitrary-weights firewall) | `priors.ts`: `attachmentPolicy.candidateScorer` / `AttachScorerCtx`; `mcmc-runner.ts`: `likelihoodWeightedAttachmentProposal(...,candidateScorers)`; `nn-features.ts` (canonical featurizer); `nn-trajectory-logger.ts` + `--nn-log-trajectories` (P0 training-data logging) |
+| **Batched multiple-try reattachment (BMTR)** (Appendix N, `\secref{batchreattach}`, `\eqref{eq:batchweight}`/`batchaccept`/`batchproposalweight`) | product-space `(branch,split,pendant,rates)` MTM trial set, all `N` realign-marginal Forward evaluated in one batched dispatch; `N=1` bit-reduces to `reattachMTM`; external proposal `g` shapes trials (mixing), MH owns correctness | `mcmc-runner.ts`: `batchReattachMTM` (reuses `reattachWeight`/`pruneGraftAlignForward`/carried-CLV verbatim); `--weight-batch-reattach` / `--bmtr-candidates` / `--bmtr-external`; batched tiers `ts/webgpu/{probe-batch-capacity,dispatchers/smide-batched}.ts` + `webgpu/kernels/wgsl/smide_forward_batched.wgsl` |
 
 ### Key LaTeX Macros (Non-Obvious)
 
