@@ -1172,9 +1172,6 @@ export interface MCMCConfig {
      *  arithmetic degenerates).  The simulator must respect the same cap
      *  for the chain target and the truth distribution to coincide. */
     maxBranchLength?: number;
-    /** Wall-clock cap.  Chain exits early once this is exceeded.
-     *  Default 1800 (30 min). */
-    maxWallClockSeconds?: number;
     /** Cooperative-cancellation predicate, checked once per iteration.  When it returns true the chain
      *  breaks and `runMCMC` RETURNS NORMALLY (partial result, `stoppedReason: 'cancelled'`) — so a Web
      *  Worker's Stop can halt yet still hand back the retained trace.  Undefined ⇒ no-op (node-identical). */
@@ -1304,8 +1301,9 @@ export interface MCMCConfig {
     /** Hands-free mode: ESS-targeted auto-stop.  When set, the runner computes
      *  a live auto-burn-in cut + lugsail ESS on the recorded log-likelihood
      *  trace every `essCheckIntervalSamples` samples and breaks the chain once
-     *  ESS(logL) ≥ `targetESS`.  `numIterations` / `maxWallClockSeconds` remain
-     *  upper bounds (budget caps).  Unset ⇒ no ESS stopping (back-compatible). */
+     *  ESS(logL) ≥ `targetESS`.  `numIterations` / a caller-supplied `shouldStop`
+     *  (e.g. a boundary wall-clock cap) remain upper bounds (budget caps).  Unset ⇒
+     *  no ESS stopping (back-compatible). */
     targetESS?: number;
     /** Cadence (in recorded samples) of the ESS check + `onDiagnostic` callback.
      *  Default 50. */
@@ -1525,12 +1523,11 @@ export interface MCMCResult {
     perIterAccepted?: boolean[];
     /** Number of otherwise-accepted moves reverted by the length cap. */
     lengthCapRejections: Integer;
-    /** True iff the chain exited early because `maxWallClockSeconds`
-     *  was reached. */
-    wallClockHit: boolean;
-    /** Why the chain stopped: ran out of `numIterations`, hit the wall-clock
-     *  cap, or (hands-free) reached `targetESS`. */
-    stoppedReason: 'iterations' | 'wallClock' | 'targetESS' | 'asdsf' | 'cancelled';
+    /** Why the chain stopped: ran out of `numIterations`, was told to stop by the
+     *  caller-supplied `config.shouldStop` predicate (`'cancelled'` — this is also how a
+     *  boundary wall-clock cap surfaces, since the kernel owns no clock; see
+     *  `ts/run-controls.ts`), or (hands-free) reached `targetESS`. */
+    stoppedReason: 'iterations' | 'targetESS' | 'asdsf' | 'cancelled';
     /** Which compute tier (gpu/wasm/ts) each DP engine actually used during
      *  this run — behaviour-neutral observability (ts/tier-usage.ts). Counts are
      *  per-call dispatches: forward ≈ #alignment-DP builds, felsenstein ≈
@@ -3297,7 +3294,6 @@ export async function runMCMC(
         logPriorThinned: [],
         burnInRecords: 0,
         lengthCapRejections: 0,
-        wallClockHit: false,
         stoppedReason: 'iterations',
         // Placeholder; the real projection is assembled from the flat arrays
         // just before `return result`.
@@ -3525,10 +3521,6 @@ export async function runMCMC(
         return true;
     };
 
-    // Wall-clock cap.
-    const wallClockCapMs = (config.maxWallClockSeconds ?? 1800) * 1000;
-    const wallClockStartMs = Date.now();
-
     type MoveSelection =
         | { kind: 'builtin'; type: MoveType }
         | { kind: 'termOp'; index: Integer };
@@ -3622,17 +3614,14 @@ export async function runMCMC(
         // the caller gets the partial result (the retained `sampledHistories` → the browser consensus decode),
         // instead of a hard worker.terminate() that discards everything. Undefined for every other caller ⇒
         // a no-op ⇒ node byte-identical.
+        // The ONLY caller-driven early stop.  A boundary wall-clock cap arrives THROUGH this
+        // same predicate (see `ts/run-controls.ts:wallClockShouldStop`); the kernel reads no
+        // ambient time itself, so its trajectory is host- and machine-independent.
         if (config.shouldStop?.()) {
             result.stoppedReason = 'cancelled';
             break;
         }
-        if (Number.isFinite(wallClockCapMs)
-            && Date.now() - wallClockStartMs > wallClockCapMs) {
-            result.wallClockHit = true;
-            result.stoppedReason = 'wallClock';
-            break;
-        }
-        result.iterations++;   // committed to running this iteration's move (past the stop checks)
+        result.iterations++;   // committed to running this iteration's move (past the stop check)
 
         const h_pre = current;
         const rngCallCountBefore = rng.getCallCount() + resumeRngCallCount;

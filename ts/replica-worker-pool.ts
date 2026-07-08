@@ -191,7 +191,6 @@ export class ReplicaWorkerPool {
             logLikelihoodThinned: r.logLikelihoodThinned,
             logPriorThinned: r.logPriorThinned,
             lengthCapRejections: r.lengthCapRejections,
-            wallClockHit: r.wallClockHit,
             // Phase 1: parameter-sampling terms now run on the parallel path, so the
             // worker reports per-operator acceptance — decode the entries back to a Map.
             termOpAcceptanceCounts: new Map(r.termOpAcceptanceCounts),
