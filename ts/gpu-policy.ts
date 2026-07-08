@@ -29,10 +29,9 @@
  * runners snapshot the policy, apply `config.gpuPolicy`, and restore in a
  * `finally`.
  *
- * `EVOLMOVES_DISABLE_WGSL=1` survives as the single GLOBAL ops/test kill-switch:
- * when set it forces the effective policy to `'neither'` regardless of what was
- * configured.  It is the env-level override; `setGpuPolicy` is the programmatic
- * control.
+ * The GPU is disabled program-wide with `setGpuPolicy('neither')` (the set-once
+ * replacement for the former `EVOLMOVES_DISABLE_WGSL=1` env kill-switch — the
+ * kernel reads no ambient environment).
  */
 
 export type GpuPolicy = 'neither' | 'felsenstein' | 'both';
@@ -47,14 +46,10 @@ const DEFAULT_POLICY: GpuPolicy = 'both';
 
 let current: GpuPolicy = DEFAULT_POLICY;
 
-/** True when the global env kill-switch is set (forces `'neither'`). */
-function wgslGloballyDisabled(): boolean {
-    return typeof process !== 'undefined' && process.env.EVOLMOVES_DISABLE_WGSL === '1';
-}
-
-/** The active policy, honouring the global kill-switch. */
+/** The active policy.  Set-once at the boundary; disable the GPU program-wide with
+ *  `setGpuPolicy('neither')` (the former `EVOLMOVES_DISABLE_WGSL` env kill-switch). */
 export function getGpuPolicy(): GpuPolicy {
-    return wgslGloballyDisabled() ? 'neither' : current;
+    return current;
 }
 
 /** Set the program-wide policy.  Run-scoped: callers that change it for a region
@@ -63,8 +58,9 @@ export function setGpuPolicy(p: GpuPolicy): void {
     current = validateGpuPolicy(p);
 }
 
-/** The configured policy IGNORING the env kill-switch — for snapshot/restore so a
- *  `finally` puts back exactly what was set, not the env-masked value. */
+/** The configured policy — for snapshot/restore so a `finally` puts back exactly
+ *  what was set.  (Now identical to {@link getGpuPolicy}; retained as the stable
+ *  snapshot/restore entry point.) */
 export function getGpuPolicyRaw(): GpuPolicy {
     return current;
 }

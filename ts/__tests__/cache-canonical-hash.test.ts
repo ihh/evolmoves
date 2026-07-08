@@ -9,6 +9,7 @@ import {
     canonicalizeTree, columnDataHash, columnLeafKeyPacked, columnCoordsHash, columnCoordsKey, treeHash, paramsHash,
 } from '../cache/canonical-hash';
 import { ColumnCache } from '../cache/column-cache';
+import { setBackend, resetBackend } from '../backend-policy';
 import { DenseRateMatrix, BlockyRateMatrix } from '../submat';
 import { createDummyAlphabetMapping } from '../sequence';
 
@@ -496,11 +497,11 @@ describe('F5.10 intra-eval cache integration in makeTKFLogLikelihood (TS path)',
         // Compare WASM (uncached) vs TS (cached) — both should produce
         // the same answer (the cache is content-addressed and identity
         // is bit-exact in branch lengths + Q + columns).
-        delete process.env.EVOLMOVES_DISABLE_WASM;
+        resetBackend();
         const wasmLL = await makeTKFLogLikelihood(params as any)(h0);
-        process.env.EVOLMOVES_DISABLE_WASM = '1';
+        setBackend('ts');
         const tsLL = await makeTKFLogLikelihood(params as any)(h0);
-        delete process.env.EVOLMOVES_DISABLE_WASM;
+        resetBackend();
         expect(Number.isFinite(wasmLL)).toBe(true);
         expect(Number.isFinite(tsLL)).toBe(true);
         // The two paths use the same Felsenstein algorithm; the cache

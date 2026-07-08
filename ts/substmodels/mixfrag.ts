@@ -392,10 +392,6 @@ const mixfragMarginalCache = new Map<string, Map<number, number>>(); // paramsKe
  *  relative to the per-iteration unchanged-branch reuse. */
 const MIXFRAG_CACHE_CAP = 200_000;
 
-function mixfragCacheDisabled(): boolean {
-  return typeof process !== 'undefined' && process.env.EVOLMOVES_DISABLE_MIXFRAG_CACHE === '1';
-}
-
 /** Clear all MixFrag per-branch caches (tests / benchmarking). */
 export function clearMixfragCache(): void {
   mixfragScoreCache.clear();
@@ -440,9 +436,6 @@ function mixfragBranchScoreCached(
   p: TKF92Params, paramsKey: string, mixture: MixFragMixture,
   t: number, alignment: PairwiseAlignment, lenX: Integer, lenY: Integer,
 ): number {
-  if (mixfragCacheDisabled()) {
-    return logMixFragPairGapProb(mixfragPairTransLog(ComputeTKFProbs(p, t, true), mixture, 1), alignment, lenX, lenY);
-  }
   const innerKey = `${t}|${mixfragGapSig(alignment, lenX, lenY)}`;
   let scores = mixfragScoreCache.get(paramsKey);
   if (scores === undefined) { scores = new Map(); mixfragScoreCache.set(paramsKey, scores); }
@@ -456,7 +449,6 @@ function mixfragBranchScoreCached(
 
 /** Cached MixFrag marginal-length term for the degree correction. */
 function mixfragMarginalCached(paramsKey: string, lambda: number, mu: number, mixture: MixFragMixture, L: Integer): number {
-  if (mixfragCacheDisabled()) return mixfragMarginalLengthLogProb(L, lambda, mu, mixture, 1);
   let inner = mixfragMarginalCache.get(paramsKey);
   if (inner === undefined) { inner = new Map(); mixfragMarginalCache.set(paramsKey, inner); }
   const hit = inner.get(L);

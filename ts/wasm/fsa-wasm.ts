@@ -16,6 +16,8 @@
  * - Sparse posteriors come back as three parallel arrays.
  */
 import { getWasmModuleSync } from './wasm-loader';
+import { getBackend } from '../backend-policy';
+import { getGpuPolicy } from '../gpu-policy';
 import { Real } from '../mathutil';
 import {
     pairPosteriors as tsPairPosteriors,
@@ -220,7 +222,7 @@ function tryLoadWasm(): FsaWasmModule | null {
 
 export function fsaWasmAvailable(): boolean {
     if (forceTsFallback) return false;
-    if (typeof process !== 'undefined' && process.env.EVOLMOVES_DISABLE_WASM === '1') return false;
+    if (getBackend() === 'ts') return false;
     return tryLoadWasm() !== null;
 }
 
@@ -699,8 +701,7 @@ export async function forwardBackwardLinearSpaceAuto(args: {
     budgetCells?: Real;
     noTranspose?: boolean;
 }): Promise<PairFBResult> {
-    const wgslDisabled = typeof process !== 'undefined'
-        && process.env && process.env.EVOLMOVES_DISABLE_WGSL === '1';
+    const wgslDisabled = getGpuPolicy() === 'neither';
     if (!wgslDisabled) {
         try {
             const [{ forwardBackwardLinearSpaceWgsl }, { tryGetHost }] = await Promise.all([
@@ -743,8 +744,7 @@ export async function pairViterbiAuto(
     X: number[], Y: number[], params: PairHMMParams,
     opts: { linearSpace?: boolean; budgetCells?: Real } = {},
 ): Promise<ViterbiResult> {
-    const wgslDisabled = typeof process !== 'undefined'
-        && process.env && process.env.EVOLMOVES_DISABLE_WGSL === '1';
+    const wgslDisabled = getGpuPolicy() === 'neither';
     if (!wgslDisabled) {
         try {
             const [{ pairViterbiLinearSpaceWgsl }, { tryGetHost }] = await Promise.all([
