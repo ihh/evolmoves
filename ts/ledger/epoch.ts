@@ -167,6 +167,15 @@ export async function runEpoch(
         // adaptation (both would make the trajectory iteration-index-dependent, breaking N+N==2N).
         burnIn: 0,
         adaptMoveWeights: false,
+        // Reproducibility (reproducibility-leak-audit.md #1): a ledger epoch is EXACTLY N iterations,
+        // independent of ambient machine speed or early-stop heuristics.  The default wall-clock cap would
+        // truncate a slow volunteer's epoch before N, and an ESS / shouldStop heuristic would stop on a
+        // trajectory-dependent condition — either makes the final block a function of CPU speed / config
+        // OUTSIDE the manifest, so two honest volunteers produce DIFFERENT (discordant) blocks.  The block
+        // claims `steps: cp.epochSize`; it must actually run that many.
+        maxWallClockSeconds: Infinity,
+        shouldStop: undefined,
+        targetESS: undefined,
     };
 
     const result = await runMCMC(cp.state, epochConfig);
