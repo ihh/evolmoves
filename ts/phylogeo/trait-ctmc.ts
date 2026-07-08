@@ -31,6 +31,8 @@ import { createDummyAlphabetMapping, Alphabet } from '../sequence';
 import { precomputeFelsensteinParams, ColumnLogProb } from '../felsenstein';
 import { sampleAncestralColumn, augSymToResidue } from '../ancestral';
 import { ChainState, StateSlot, Operator, EffectClass, LogTargetTerm, LikelihoodFactorOverride } from '../priors';
+import { type Move } from '../moves/move';
+import { paramSlideDescriptor, type MoveDescriptor } from '../moves/move-descriptor';
 import { registerLeafAnnotationKind, LEAF_ANNOTATION_SPECS } from '../leaf-annotations';
 import { sampleDirichlet, logDirichletDensity } from '../substmodels/gtr';
 import { logGammaPdf, lgamma } from '../substmodels/block-gibbs';
@@ -169,11 +171,30 @@ function sampleNormal(rng: RandomNumberGenerator): Real { const u1 = Math.max(rn
 const clampStep = (s: Real): Real => Math.min(10, Math.max(1e-3, s));
 
 /** A Dirichlet-proposal MH move over a simplex slot (`π' ~ Dir(κ·π)`); `adapt` tunes κ toward 0.44. */
-class SimplexDirichletMove implements Operator {
+class SimplexDirichletMove implements Move {
   readonly constraints = { preserves: [] };
   readonly effectClass: EffectClass[] = ['param'];
   readonly kind = 'mh' as const;
-  constructor(readonly name: string, private slot: string, private kappa: Real, readonly weight: Real) {}
+  readonly descriptor: MoveDescriptor;
+  constructor(readonly name: string, private slot: string, private kappa: Real, readonly weight: Real) {
+    this.descriptor = {
+      name, cliFlag: `--weight-${name}`, weightKey: `weight_${name}`, label: name, tier: 'plugin',
+      summary: `Dirichlet-proposal Metropolis move on the simplex slot '${slot}' (π' ~ Dir(κ·π)).`,
+      samples: ['param'], preserves: [], kind: 'mh',
+      policy: "Dirichlet-proposal Metropolis (π' ~ Dir(κ·π)), κ adapted toward the 0.44 optimum",
+      cost: { total: 'N·L·A', span: 'log N', memory: 'N·L', class: 'moderate' },
+      gpuKernel: false, batchable: false, db: 'db-validated', adapts: true,
+      modes: ['free-branch-lengths', 'dated-time-tree'],
+      chainTypes: ['single', 'replica', 'multi-family'],
+      compat: [],
+      whenToEnable: 'auto-enabled with the trait-CTMC phylogeography term',
+      fixes: `resamples the ${name} simplex parameter`,
+      defaultOn: true, defaultWeight: 1,
+    };
+  }
+  /** Explicit adaptation state (the `kappa` proposal concentration) — serialized for bit-exact resume. */
+  serializeState(): { kappa: number } { return { kappa: this.kappa }; }
+  restoreState(state: unknown): void { this.kappa = (state as { kappa: number }).kappa; }
   propose(state: ChainState, rng: RandomNumberGenerator): { proposed: ChainState; logHR: Real } {
     const cur = state.extra.get(this.slot)?.value as number[] | undefined;
     if (!cur) throw new Error(`${this.name}: ${this.slot} slot absent`);
@@ -189,12 +210,19 @@ class SimplexDirichletMove implements Operator {
 }
 
 /** log-scale random walk on the positive `trait.rate` scalar (`r' = r·e^{σz}`); logHR = σz. */
-class TraitRateSlide implements Operator {
+class TraitRateSlide implements Move {
   readonly name = 'trait.rateSlide';
   readonly constraints = { preserves: [] };
   readonly effectClass: EffectClass[] = ['param'];
   readonly kind = 'mh' as const;
+  readonly descriptor: MoveDescriptor = paramSlideDescriptor({
+    name: 'trait.rateSlide', cliFlag: '--weight-trait-rate', weightKey: 'weight_trait.rateSlide', label: 'trait.rateSlide',
+    summary: "Multiplicative log-space random-walk Metropolis slide on the trait-CTMC clock rate 'trait.rate'.",
+  });
   constructor(private sigma: Real, readonly weight: Real) {}
+  /** Explicit adaptation state (the `sigma` step size) — serialized for bit-exact resume. */
+  serializeState(): { sigma: number } { return { sigma: this.sigma }; }
+  restoreState(state: unknown): void { this.sigma = (state as { sigma: number }).sigma; }
   propose(state: ChainState, rng: RandomNumberGenerator): { proposed: ChainState; logHR: Real } {
     const cur = state.extra.get(TRAIT_RATE_SLOT)?.value as number[] | undefined;
     if (!cur) throw new Error('trait.rateSlide: trait.rate slot absent');
@@ -208,11 +236,29 @@ class TraitRateSlide implements Operator {
 
 /** BSSVS single-bit-flip MH on `trait.indicators` (symmetric ⇒ logHR 0; the runner adds the trait
  *  likelihood + the `bssvsLogPrior` change, which is `−∞` when the flip disconnects the graph). */
-class TraitIndicatorFlip implements Operator {
+class TraitIndicatorFlip implements Move {
   readonly name = 'trait.indicatorFlip';
   readonly constraints = { preserves: [] };
   readonly effectClass: EffectClass[] = ['param'];
   readonly kind = 'mh' as const;
+  // A BSSVS single-bit flip is a STATE-SPACE move (it toggles a discrete indicator), not an
+  // adaptive step-size move: it holds NO mutable tuning state, so it is stateless (no adapt() ⇒ no
+  // serializeState) and its descriptor declares adapts:false.
+  readonly descriptor: MoveDescriptor = {
+    name: 'trait.indicatorFlip', cliFlag: '--weight-trait-bssvs', weightKey: 'weight_trait.indicatorFlip',
+    label: 'trait.indicatorFlip', tier: 'plugin',
+    summary: "BSSVS single-bit-flip Metropolis on the trait-CTMC migration-route indicators 'trait.indicators'.",
+    samples: ['param'], preserves: [], kind: 'mh',
+    policy: 'symmetric single-bit flip of one BSSVS indicator (logHR 0)',
+    cost: { total: 'N·L·A', span: 'log N', memory: 'N·L', class: 'moderate' },
+    gpuKernel: false, batchable: false, db: 'db-validated', adapts: false,
+    modes: ['free-branch-lengths', 'dated-time-tree'],
+    chainTypes: ['single', 'replica', 'multi-family'],
+    compat: [],
+    whenToEnable: 'auto-enabled with the trait-CTMC term when BSSVS sparse-route selection is on',
+    fixes: 'selects the sparse set of active migration routes',
+    defaultOn: true, defaultWeight: 1,
+  };
   constructor(readonly weight: Real) {}
   propose(state: ChainState, rng: RandomNumberGenerator): { proposed: ChainState; logHR: Real } {
     const cur = state.extra.get(TRAIT_IND_SLOT)?.value as number[] | undefined;
