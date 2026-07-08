@@ -56,7 +56,9 @@ describe('LedgerClient ↔ server end-to-end', () => {
             expect(res.body.status).toBe('discovery');
             // the discoverer's attestation persisted (populated coarse fingerprint), and blockId is the bare id
             const rec = (await store.getBlock(blockId(mkClaim())))!;
-            expect(rec.block.codeHash).toBeDefined();
+            expect(rec.block.code).toBeDefined();
+            expect(rec.block.code!.hash.length).toBeGreaterThan(0);   // hash slot filled (build-baked or 'unknown')
+            expect(rec.block.code!.version.length).toBeGreaterThan(0); // version slot from package.json / fallback
             expect(rec.block.platform!.engine).toMatch(/^node-/);
         } finally {
             await new Promise<void>((r) => server.close(() => r()));
