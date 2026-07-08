@@ -155,10 +155,20 @@ So the deferred move is `reattachMTM`'s involution with one auxiliary Rao-Blackw
 - **Move reduction (single-path ⇒ plain BMTR):** on an ungapped fixture the deferred move and plain BMTR
   (same rng) select the same candidate + propose the same h', `logA` to 7e-15 (`deferred-reattach-move`,
   REDUCTION). PASSING.  Gappy live-chain smoke: 54/100 accepts, valid, no throws. PASSING.
-- **Flux-balance DB (the involution's empirical backstop):** `_stat_db_deferred_reattach` — the
-  `reattachMTM`/BMTR flux methodology with `deferPendant:true` on the divergent length-5 fixture (multi-
-  state-path pendants over the chain, where `deferredWeight ≠ logLHPrime − logProbAlignFwd`), exhaustive-
-  uniform + subsampled-carried-resampled-Exp-prior gates, `maxDev < 0.5`.
+- **Flux-balance DB (the involution's empirical backstop): PASSED.** `_stat_db_deferred_reattach` (the
+  `reattachMTM`/BMTR flux methodology, `deferPendant:true`, divergent length-5 fixture ⇒ multi-state-path
+  pendants where `deferredWeight ≠ logLHPrime − logProbAlignFwd`) — exhaustive-uniform + subsampled-
+  carried-resampled-Exp-prior, both `maxDev < 0.5` for BOTH forwards:
+  - correctness-first (`pruneGraftAlignForward`): 0.284 / 0.430.
+  - Phase A (`pruneGraftDeferredForward`, the shipped forward): 0.333 / 0.341.
+
+## 6. Status
+
+The deferred move is COMPLETE and DB-correct.  Phase A (midpoint-only scoring forward + winner-only
+pendant Gibbs) is the shipped `deferPendant`; Phase B primitive (`batchedDeferredWeights` + `gpuBatch...`)
+is built + parity-pinned.  Remaining (perf only, the move is correct without it): wire
+`batchedDeferredWeights` into the batch-block forward loop (one dispatch instead of N sequential
+marginal Forwards) + GPU-vs-TS parity + DB re-run.
 
 ## 7. Proposed `batch-reattach.tex` amendment (apply only after approval)
 
