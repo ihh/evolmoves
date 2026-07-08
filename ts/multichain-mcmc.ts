@@ -190,6 +190,7 @@ export async function runMultiChainMCMC(
         finalHistory: histories[0],
         finalExtra: new Map(),   // #160: multichain summary carries no single sampled-extra
         finalRngState: checkpointMTRNG(0).saveState(),   // aggregate summary — no single RNG stream to resume
+        finalMoveState: {},                              // aggregate summary — no single move-state to resume
         acceptanceCounts: summed,
         termOpAcceptanceCounts: new Map(),
         logHRs: [],

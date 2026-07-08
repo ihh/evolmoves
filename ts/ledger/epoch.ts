@@ -59,6 +59,11 @@ export interface LedgerCheckpoint {
     extra: Map<string, StateSlot>;
     /** Exact MT19937 stream position — the next epoch's `seedIn`. */
     rngState: MTState;
+    /** Per-move adaptation state (step sizes, round-robin cursors, running sufficient stats) — the
+     *  kernel-side analogue of `extra`.  Fed back as the next epoch's `MCMCConfig.resumeMoveState` so
+     *  adaptation continues bit-for-bit across a resume.  `Record<opKey, blob>`, keyed `${termName}.${op.name}`;
+     *  empty when no move adapts. */
+    moveState: Record<string, unknown>;
     // --- the signed epoch chain (parallel arrays, length == height) ---
     /** Full per-epoch `BlockClaim` (for `linksTo` + signing/posting). */
     blocks: BlockClaim[];
@@ -117,6 +122,7 @@ export function genesisCheckpoint(spec: GenesisSpec): LedgerCheckpoint {
         state: spec.initialHistory,
         extra: persistableExtra(spec.initialExtra ?? emptyExtraState()),
         rngState: checkpointMTRNG(spec.seed).saveState(),
+        moveState: {},                    // no adaptation yet at genesis
         blocks: [],
         blockHash: [],
         blockState: [],
@@ -151,6 +157,9 @@ export async function runEpoch(
         // Resume the EXACT RNG stream position (the previous epoch's seedOut) — the bit-exact path.
         resumeRngState: cp.rngState,
         resumeRngCallCount: 0,
+        // Resume each move's adaptation/cursor state (the kernel-side analogue of resumeExtra) so
+        // propose-mutated state (e.g. dynfield's round-robin cursor) continues bit-for-bit across the resume.
+        resumeMoveState: cp.moveState,
         // Resume the owned slots (FULL for non-tree terms ⇒ no re-seed ⇒ no RNG consumed); empty at
         // genesis lets the first epoch seed term slots from the chain RNG (matching a continuous run).
         resumeExtra: cp.extra.size > 0 ? cp.extra : baseConfig.resumeExtra,
@@ -186,6 +195,7 @@ export async function runEpoch(
         state: nextState,
         extra: nextExtra,
         rngState: nextRngState,
+        moveState: result.finalMoveState,   // the epoch's collected move adaptation/cursor state
         blocks: [...cp.blocks, claim],
         blockHash: [...cp.blockHash, id],
         blockState: [...cp.blockState, nextState],
@@ -252,6 +262,7 @@ export interface SerializedCheckpoint {
     state: Record<string, unknown>;                                   // cigartree
     extra: Record<string, { kind: string; value: unknown }>;         // serializeExtra
     rngState: string;                                                 // mtStateToHex
+    moveState: Record<string, unknown>;                              // JSON-native (per-move serializeState blobs)
     blocks: BlockClaim[];                                             // JSON-native
     blockHash: string[];
     blockState: Record<string, unknown>[];                           // cigartree[]
@@ -270,6 +281,7 @@ export function serializeCheckpoint(cp: LedgerCheckpoint, alphabet: Alphabet): S
         state: historyToCigarTree(cp.state, undefined, alphabet),
         extra: serializeExtra(cp.extra),
         rngState: mtStateToHex(cp.rngState),
+        moveState: cp.moveState,                                      // already JSON-safe (plain per-move blobs)
         blocks: cp.blocks,
         blockHash: cp.blockHash,
         blockState: cp.blockState.map((h) => historyToCigarTree(h, undefined, alphabet)),
@@ -290,6 +302,7 @@ export function deserializeCheckpoint(snap: SerializedCheckpoint, alphabet?: Alp
         state: cigarTreeToHistory(snap.state, alph),
         extra: deserializeExtra(snap.extra),
         rngState: mtStateFromHex(snap.rngState),
+        moveState: snap.moveState ?? {},                             // ?? {} tolerates pre-moveState snapshots
         blocks: snap.blocks,
         blockHash: snap.blockHash,
         blockState: snap.blockState.map((t) => cigarTreeToHistory(t, alph)),
