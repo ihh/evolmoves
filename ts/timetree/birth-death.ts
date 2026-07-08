@@ -35,6 +35,8 @@
  */
 import { Tree, Node, degree, GetTreeNodes } from '../tree';
 import { ChainState, StateSlot, LogTargetTerm, Operator, OperatorAdaptArgs, EffectClass } from '../priors';
+import { type Move } from '../moves/move';
+import { paramSlideDescriptor, type MoveDescriptor } from '../moves/move-descriptor';
 import { nodeTimesFromState } from '../tree-state';
 import { rootAgeLogPrior } from './yule';
 import { Real, RandomNumberGenerator, Util } from '../mathutil';
@@ -172,19 +174,30 @@ export function stdNormal(rng: RandomNumberGenerator): Real {
  *  Proposal `d' = d·exp(σZ)`; returns the proposal Hastings ratio `log(d'/d)` (the
  *  Jacobian of the multiplicative kernel).  The runner adds the target-LL + prior
  *  deltas.  Adapts σ toward the 1-D RW optimum (0.44) during burn-in (Extension F). */
-class DiversificationSlideOperator implements Operator {
+class DiversificationSlideOperator implements Move {
     readonly name = 'bd.diversificationSlide';
     readonly constraints = { preserves: [] };
     readonly effectClass: EffectClass[] = ['param'];
     readonly weight: Real;
     readonly kind = 'mh' as const;
+    readonly descriptor: MoveDescriptor;
     private logSigma: Real;
     private readonly targetRate = 0.44;
 
     constructor(private readonly fallback: Real, weight: Real, initialSigma: Real) {
         this.weight = weight;
         this.logSigma = Util.log(initialSigma);
+        this.descriptor = paramSlideDescriptor({
+            name: this.name, cliFlag: '--weight-bd-diversification', weightKey: 'weight_bd_diversification',
+            label: this.name,
+            summary: 'Multiplicative log-space RW-Metropolis slide on the crBD net diversification d = λ − μ.',
+            owner: 'birthDeath', specRef: '\\secref{bdpriors}',
+        });
     }
+
+    /** Explicit adaptation state (the `logSigma` RW step size) — serialized so it survives a checkpoint. */
+    serializeState(): { logSigma: number } { return { logSigma: this.logSigma }; }
+    restoreState(state: unknown): void { this.logSigma = (state as { logSigma: number }).logSigma; }
 
     propose(state: ChainState, rng: RandomNumberGenerator): { proposed: ChainState; logHR: Real } {
         const d = readScalar(state, DIVERSIFICATION_SLOT, this.fallback);
@@ -204,19 +217,39 @@ class DiversificationSlideOperator implements Operator {
  *  space (`y' = y + σZ`, `ε' = logistic(y')`); returns the change-of-variable Hastings
  *  ratio `log(ε'(1−ε')) − log(ε(1−ε))` (the ratio of `|dy/dε|` at the two points).  The
  *  runner adds the target-LL + prior deltas.  Adapts σ during burn-in (Extension F). */
-class TurnoverSlideOperator implements Operator {
+class TurnoverSlideOperator implements Move {
     readonly name = 'bd.turnoverSlide';
     readonly constraints = { preserves: [] };
     readonly effectClass: EffectClass[] = ['param'];
     readonly weight: Real;
     readonly kind = 'mh' as const;
+    readonly descriptor: MoveDescriptor;
     private logSigma: Real;
     private readonly targetRate = 0.44;
 
     constructor(private readonly fallback: Real, weight: Real, initialSigma: Real) {
         this.weight = weight;
         this.logSigma = Util.log(initialSigma);
+        this.descriptor = {
+            name: this.name, cliFlag: '--weight-bd-turnover', weightKey: 'weight_bd_turnover', label: this.name,
+            tier: 'plugin', owner: 'birthDeath',
+            summary: 'Logit-space RW-Metropolis slide on the crBD turnover ε = μ/λ ∈ (0,1).',
+            samples: ['param'], preserves: [], kind: 'mh',
+            policy: 'logit-space random-walk Metropolis',
+            cost: { total: 'N', span: '1', memory: '1', class: 'cheap' },
+            gpuKernel: false, batchable: false,
+            db: 'db-validated', adapts: true, specRef: '\\secref{bdpriors}',
+            modes: ['dated-time-tree'],
+            chainTypes: ['single', 'replica', 'multi-family'],
+            compat: [],
+            whenToEnable: 'auto-enabled with the constant-rate birth-death tree prior',
+            fixes: 'resamples the crBD turnover ε = μ/λ', defaultOn: true, defaultWeight: 1,
+        };
     }
+
+    /** Explicit adaptation state (the `logSigma` RW step size) — serialized so it survives a checkpoint. */
+    serializeState(): { logSigma: number } { return { logSigma: this.logSigma }; }
+    restoreState(state: unknown): void { this.logSigma = (state as { logSigma: number }).logSigma; }
 
     propose(state: ChainState, rng: RandomNumberGenerator): { proposed: ChainState; logHR: Real } {
         const eps = readScalar(state, TURNOVER_SLOT, this.fallback);
