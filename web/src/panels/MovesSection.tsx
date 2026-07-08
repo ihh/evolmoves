@@ -75,6 +75,10 @@ function BmtrOptions({ sel }: { sel: ModelSelection }) {
                 <input type="checkbox" checked={!noRealign} onChange={(e) => sel.setOpt('bmtrNoRealign', e.target.checked ? undefined : true)} />
                 <span className="opt-flag">Realign each candidate</span>
             </label>
+            <label className="opt opt-bool" title="Score all candidates by their pendant-alignment marginal computed in ONE batched, GPU-accelerated Forward (sampling the pendant alignment only for the chosen candidate). Same proposal distribution, faster — and the path that exercises the batched GPU dispatch, so enable this to benchmark BMTR on the GPU backend.">
+                <input type="checkbox" checked={sel.optValues['bmtrDeferPendant'] === true} onChange={(e) => sel.setOpt('bmtrDeferPendant', e.target.checked ? true : undefined)} />
+                <span className="opt-flag">Defer pendant — batched GPU Forward</span>
+            </label>
         </div>
     );
 }
