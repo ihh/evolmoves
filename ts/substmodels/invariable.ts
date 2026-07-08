@@ -22,7 +22,9 @@
  * into the standard `+I+Γ` mixture.
  */
 import { Real , Util } from '../mathutil';
-import { LogTargetTerm, ChainState, StateSlot } from '../priors';
+import { LogTargetTerm, ChainState, StateSlot, EffectClass } from '../priors';
+import { type Move } from '../moves/move';
+import { paramSlideDescriptor, type MoveDescriptor } from '../moves/move-descriptor';
 import { logGamma } from './gamma';
 
 // ============================================================================
@@ -99,6 +101,57 @@ function sampleNormal(rng: () => number): Real {
 
 const SLOT_NAME = 'rates.invariantFraction';
 
+/** Logit-space symmetric Gaussian random-walk Metropolis slide on the invariant
+ *  fraction `p_inv`.  A `Move` (not a factory closure) so the captured slide width
+ *  `sigma` is an inspectable `readonly` field, not opaque closure state.  Non-adapting
+ *  (fixed `sigma`), so it carries no serializeState.  `propose` is byte-identical to
+ *  the prior closure form (one `sampleNormal(rng)` draw; logit-transform Jacobian). */
+class PInvSlideOperator implements Move {
+    readonly name = 'pInvSlide';
+    readonly constraints = { preserves: [] };
+    readonly effectClass: EffectClass[] = ['param'];
+    readonly kind = 'mh' as const;
+    readonly descriptor: MoveDescriptor;
+    constructor(private readonly sigma: Real, readonly weight: Real) {
+        this.descriptor = paramSlideDescriptor({
+            name: this.name, cliFlag: '--weight-invariable-pinv', weightKey: 'weightInvariablePinv',
+            label: 'invariant fraction p_inv',
+            summary: 'Logit-space symmetric Gaussian random-walk Metropolis slide on the +I invariant-sites fraction p_inv.',
+            owner: 'invariable', adapts: false,
+        });
+    }
+    propose(state: ChainState, rng: () => number): { proposed: ChainState; logHR: Real } {
+        const slot = state.extra.get(SLOT_NAME);
+        if (!slot) {
+            throw new Error(
+                `invariableSitesPrior.pInvSlide: '${SLOT_NAME}' slot not in state.extra`,
+            );
+        }
+        const cur = (slot.value as Real[])[0];
+        // Logit-space symmetric RW: logit(p') = logit(p) + σ · z.
+        // Equivalent to p' = sigmoid(logit(p) + σ · z).
+        if (!(cur > 0 && cur < 1)) {
+            throw new Error(
+                `invariableSitesPrior.pInvSlide: current p_inv must be in (0, 1), got ${cur}`,
+            );
+        }
+        const u = Util.log(cur / (1 - cur)) + this.sigma * sampleNormal(rng);
+        const newP = 1 / (1 + Util.exp(-u));
+        const patched = new Map(state.extra);
+        patched.set(SLOT_NAME, { kind: 'RealArray', value: [newP] });
+        // Jacobian of the logit transform: dp/du = p · (1 − p).
+        // The symmetric Gaussian RW on logit has q(u'|u) = q(u|u'),
+        // so the proposal-density ratio on p-space is the Jacobian
+        // ratio: log q(p|p') − log q(p'|p) = log[p'(1−p') / (p(1−p))].
+        const logHR = Util.log(newP) + Util.log(1 - newP)
+                    - Util.log(cur) - Util.log(1 - cur);
+        return {
+            proposed: { history: state.history, extra: patched },
+            logHR,
+        };
+    }
+}
+
 /**
  * Build a `LogTargetTerm` for the +I (invariable-sites) class.  Owns
  * the canonical slot `'rates.invariantFraction'`; the
@@ -137,41 +190,6 @@ export function invariableSitesPrior(opts: InvariableSitesPriorOpts = {}): LogTa
             if (!slot) return 0;
             return logBetaDensity((slot.value as Real[])[0], a, b);
         },
-        operators: [{
-            name: 'pInvSlide',
-            constraints: { preserves: [] },
-            effectClass: ['param'],
-            weight,
-            propose: (state, rng) => {
-                const slot = state.extra.get(SLOT_NAME);
-                if (!slot) {
-                    throw new Error(
-                        `invariableSitesPrior.pInvSlide: '${SLOT_NAME}' slot not in state.extra`,
-                    );
-                }
-                const cur = (slot.value as Real[])[0];
-                // Logit-space symmetric RW: logit(p') = logit(p) + σ · z.
-                // Equivalent to p' = sigmoid(logit(p) + σ · z).
-                if (!(cur > 0 && cur < 1)) {
-                    throw new Error(
-                        `invariableSitesPrior.pInvSlide: current p_inv must be in (0, 1), got ${cur}`,
-                    );
-                }
-                const u = Util.log(cur / (1 - cur)) + sigma * sampleNormal(rng);
-                const newP = 1 / (1 + Util.exp(-u));
-                const patched = new Map(state.extra);
-                patched.set(SLOT_NAME, { kind: 'RealArray', value: [newP] });
-                // Jacobian of the logit transform: dp/du = p · (1 − p).
-                // The symmetric Gaussian RW on logit has q(u'|u) = q(u|u'),
-                // so the proposal-density ratio on p-space is the Jacobian
-                // ratio: log q(p|p') − log q(p'|p) = log[p'(1−p') / (p(1−p))].
-                const logHR = Util.log(newP) + Util.log(1 - newP)
-                            - Util.log(cur) - Util.log(1 - cur);
-                return {
-                    proposed: { history: state.history, extra: patched },
-                    logHR,
-                };
-            },
-        }],
+        operators: [new PInvSlideOperator(sigma, weight)],
     };
 }
