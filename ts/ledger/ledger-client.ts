@@ -3,9 +3,10 @@
  * `fetch`-based, so it runs unchanged in the browser (the web app posts each epoch's block) and in Node 18+
  * (the CLI, tests).  Thin typed wrappers over the server routes; `fetchImpl` is injectable for testing.
  */
-import { type SignedBlock, type KeyClaim, type BlockClaim, signBlock } from './block';
+import { type SignedBlock, type KeyClaim, type BlockClaim, type PlatformFingerprint, signBlock } from './block';
 import type { LedgerIdentity } from './identity';
 import type { ManifestInput } from './ledger-handlers';
+import { gatherPlatform, kernelCodeHash, type GpuAdapterInfo } from './platform';
 
 export interface LedgerResponse<T = Record<string, unknown>> { status: number; body: T; }
 
@@ -30,6 +31,16 @@ export class LedgerClient {
     getBoard(token: string) { return this.get('/board/' + token); }
 
     /** Sign a block claim with the contributor identity and post it — the per-epoch ledger contribution.
-     *  The main thread holds the key (localStorage); the worker only produces the unsigned {@link BlockClaim}. */
-    signAndPostBlock(claim: BlockClaim, identity: LedgerIdentity) { return this.postBlock(signBlock(identity, claim)); }
+     *  The main thread holds the key (localStorage); the worker only produces the unsigned {@link BlockClaim}.
+     *  Pass `attest` to ride a signed provenance attestation alongside the block (blockId is unchanged). */
+    signAndPostBlock(claim: BlockClaim, identity: LedgerIdentity, attest?: { codeHash: string; platform: PlatformFingerprint }) {
+        return this.postBlock(signBlock(identity, claim, attest));
+    }
+
+    /** Convenience: post the block WITH a provenance attestation auto-filled from {@link kernelCodeHash} +
+     *  {@link gatherPlatform} (pass a WebGPU `adapter.info` as `gpuInfo` when the run used the GPU).  The
+     *  attestation is signed but does NOT enter the blockId, so concordance is preserved. */
+    signAndPostAttestedBlock(claim: BlockClaim, identity: LedgerIdentity, gpuInfo?: GpuAdapterInfo) {
+        return this.signAndPostBlock(claim, identity, { codeHash: kernelCodeHash(), platform: gatherPlatform(gpuInfo) });
+    }
 }

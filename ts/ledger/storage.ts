@@ -5,7 +5,12 @@
  * cross-row transactions), which is exactly what makes it lift to DynamoDB.  All methods are async so the
  * (synchronous) in-memory + SQLite stores and the (asynchronous) DynamoDB store share one signature.
  */
-import type { SignedBlock, KeyClaim, LedgerTier } from './block';
+import type { SignedBlock, KeyClaim, LedgerTier, PlatformFingerprint } from './block';
+
+/** The provenance a single post attests (see `./platform`): which kernel code + platform class produced it.
+ *  Retained PER POST so a transition confirmed on several platforms keeps every platform's attestation
+ *  (cross-implementation concordance + GPU/OS forensic grouping). */
+export interface PostAttestation { codeHash: string; platform: PlatformFingerprint; }
 
 /** A submitted manifest = one crowdsourcing problem (model + data + immutable epoch size N). */
 export interface ManifestRecord {
@@ -30,7 +35,9 @@ export interface BlockRecord {
     blockId: string;
     firstPoster: string;                // discoverer (earliest postedAt) — never overwritten
     firstPostedAt: number;
-    confirmers: { signer: string; postedAt: number }[];
+    // The discoverer's own attestation lives on `block` (block.codeHash / block.platform); each CONFIRMER's
+    // attestation is retained here per-post, since only the discoverer's SignedBlock is stored in `block`.
+    confirmers: { signer: string; postedAt: number; attestation?: PostAttestation }[];
 }
 
 export interface KeyClaimRecord { claim: KeyClaim; createdAt: number; }
@@ -51,7 +58,7 @@ export interface StoragePort {
 
     getBlock(blockId: string): Promise<BlockRecord | null>;
     putBlock(b: BlockRecord): Promise<void>;
-    addConfirmer(blockId: string, signer: string, postedAt: number): Promise<void>;
+    addConfirmer(blockId: string, signer: string, postedAt: number, attestation?: PostAttestation): Promise<void>;
     /** All blocks of a manifest (the scheduler walks chains). */
     listBlocksByManifest(manifestId: string): Promise<BlockRecord[]>;
     /** All blocks across all manifests (the reputation recompute). */
@@ -85,10 +92,10 @@ export class InMemoryStore implements StoragePort {
 
     async getBlock(id: string) { return this.blocks.get(id) ?? null; }
     async putBlock(b: BlockRecord) { this.blocks.set(b.blockId, b); }
-    async addConfirmer(id: string, signer: string, postedAt: number) {
+    async addConfirmer(id: string, signer: string, postedAt: number, attestation?: PostAttestation) {
         const b = this.blocks.get(id);
         if (b && b.firstPoster !== signer && !b.confirmers.some((c) => c.signer === signer)) {
-            b.confirmers.push({ signer, postedAt });
+            b.confirmers.push(attestation ? { signer, postedAt, attestation } : { signer, postedAt });
         }
     }
     async listBlocksByManifest(manifestId: string) {

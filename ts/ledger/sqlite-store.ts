@@ -7,7 +7,7 @@
  * CLI only).
  */
 import Database from 'better-sqlite3';
-import type { StoragePort, ManifestRecord, BlockRecord, KeyClaimRecord, ReputationRecord } from './storage';
+import type { StoragePort, ManifestRecord, BlockRecord, KeyClaimRecord, ReputationRecord, PostAttestation } from './storage';
 import type { SignedBlock, KeyClaim, LedgerTier } from './block';
 
 interface ManifestRow { manifestId: string; manifest: string; ownerPubkey: string; ownerSig: string; email: string | null; epochSize: number; tier: string; createdAt: number; dataToken: string; boardToken: string; }
@@ -63,10 +63,10 @@ export class SqliteStore implements StoragePort {
         this.db.prepare('INSERT OR REPLACE INTO blocks VALUES (@blockId,@manifestId,@block,@firstPoster,@firstPostedAt,@confirmers)')
             .run({ blockId: b.blockId, manifestId: b.block.manifestHash, block: JSON.stringify(b.block), firstPoster: b.firstPoster, firstPostedAt: b.firstPostedAt, confirmers: JSON.stringify(b.confirmers) });
     }
-    async addConfirmer(blockId: string, signer: string, postedAt: number): Promise<void> {
+    async addConfirmer(blockId: string, signer: string, postedAt: number, attestation?: PostAttestation): Promise<void> {
         const b = await this.getBlock(blockId);
         if (b && b.firstPoster !== signer && !b.confirmers.some((c) => c.signer === signer)) {
-            b.confirmers.push({ signer, postedAt });
+            b.confirmers.push(attestation ? { signer, postedAt, attestation } : { signer, postedAt });
             this.db.prepare('UPDATE blocks SET confirmers=? WHERE blockId=?').run(JSON.stringify(b.confirmers), blockId);
         }
     }
