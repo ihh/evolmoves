@@ -23,7 +23,9 @@
  * prior + the λ-Gibbs move only.
  */
 import { Tree, Node, degree, GetTreeNodes, parseBranch } from '../tree';
-import { ChainState, StateSlot, LogTargetTerm, Operator } from '../priors';
+import { ChainState, StateSlot, LogTargetTerm, Operator, EffectClass } from '../priors';
+import { type Move } from '../moves/move';
+import { type MoveDescriptor } from '../moves/move-descriptor';
 import { nodeTimesFromState } from '../tree-state';
 import { Real, RandomNumberGenerator, Util } from '../mathutil';
 
@@ -78,23 +80,49 @@ export function drawErlang(k: number, b: Real, rng: RandomNumberGenerator): Real
 
 /** Gibbs operator on `λ`: draws `λ ~ Gamma(N-1, L+lambdaPriorRate)` exactly.  For N=2
  *  the shape is 1 (Exp); the density's `λ^{N-2}=λ^0` factor is constant, so the
- *  conditional is just the prior tilted by the length — still exact. */
-function lambdaGibbsOperator(lambdaPriorRate: Real): Operator {
-    return {
-        name: 'yule.lambdaGibbs',
-        constraints: { preserves: [] },
-        effectClass: ['param'],
-        kind: 'gibbs',
-        propose: (state: ChainState, rng: RandomNumberGenerator) => {
-            const nodeTimes = nodeTimesFromState(state.extra);
-            if (nodeTimes === undefined) throw new Error('yule.lambdaGibbs requires Mode 2 (tree.nodeTimes)');
-            const { N, treeLen } = yuleTreeStats(state.history.tree, nodeTimes);
-            const lambda = drawErlang(Math.max(1, N - 1), treeLen + lambdaPriorRate, rng);
-            const newExtra = new Map(state.extra);
-            newExtra.set('yule.lambda', { kind: 'RealArray', value: [lambda] });
-            return { proposed: { history: state.history, extra: newExtra }, logHR: 0 };
-        },
-    };
+ *  conditional is just the prior tilted by the length — still exact.  Stateless (a
+ *  conjugate draw — no adaptation) ⇒ no serializeState. */
+class LambdaGibbsOperator implements Move {
+    readonly name = 'yule.lambdaGibbs';
+    readonly constraints = { preserves: [] };
+    readonly effectClass: EffectClass[] = ['param'];
+    readonly kind = 'gibbs' as const;
+    readonly weight: Real;
+    readonly descriptor: MoveDescriptor;
+
+    constructor(private readonly lambdaPriorRate: Real, weight: Real) {
+        this.weight = weight;
+        this.descriptor = {
+            name: this.name, cliFlag: '--weight-yule-lambda', weightKey: 'weight_yule_lambda', label: this.name,
+            tier: 'plugin', owner: 'yule',
+            summary: 'Conjugate Gibbs draw of the Yule birth rate λ ~ Gamma(N-1, L+rate) (Erlang).',
+            samples: ['param'], preserves: [], kind: 'gibbs',
+            policy: 'conjugate Gamma (Erlang) full-conditional draw',
+            cost: { total: 'N', span: '1', memory: '1', class: 'cheap' },
+            gpuKernel: false, batchable: false,
+            db: 'gibbs-exact', adapts: false, specRef: '\\secref{yuleprior}',
+            modes: ['dated-time-tree'],
+            chainTypes: ['single', 'replica', 'multi-family'],
+            compat: [],
+            whenToEnable: 'auto-enabled with the Yule tree prior',
+            fixes: 'resamples the Yule birth rate λ', defaultOn: true, defaultWeight: 1,
+        };
+    }
+
+    propose(state: ChainState, rng: RandomNumberGenerator): { proposed: ChainState; logHR: Real } {
+        const nodeTimes = nodeTimesFromState(state.extra);
+        if (nodeTimes === undefined) throw new Error('yule.lambdaGibbs requires Mode 2 (tree.nodeTimes)');
+        const { N, treeLen } = yuleTreeStats(state.history.tree, nodeTimes);
+        const lambda = drawErlang(Math.max(1, N - 1), treeLen + this.lambdaPriorRate, rng);
+        const newExtra = new Map(state.extra);
+        newExtra.set('yule.lambda', { kind: 'RealArray', value: [lambda] });
+        return { proposed: { history: state.history, extra: newExtra }, logHR: 0 };
+    }
+}
+
+/** Thin factory wrapper (keeps the call site / any external reference unchanged in shape). */
+function lambdaGibbsOperator(lambdaPriorRate: Real, weight: Real): Move {
+    return new LambdaGibbsOperator(lambdaPriorRate, weight);
 }
 
 /** Yule with a KNOWN (fixed) birth rate `λ` — the degenerate `yuleTerm` with no
@@ -144,7 +172,7 @@ export function yuleTerm(opts: { lambdaPriorRate?: Real; rootAgePriorRate?: Real
                 + lambdaLogPrior(lambda, lambdaRate)
                 + rootAgeLogPrior(rootAge, rootRate);
         },
-        operators: [{ ...lambdaGibbsOperator(lambdaRate), weight: opts.lambdaWeight ?? 1 } as Operator],
+        operators: [lambdaGibbsOperator(lambdaRate, opts.lambdaWeight ?? 1)],
         sampleInitial: (rng: RandomNumberGenerator): Map<string, StateSlot> => {
             let u = rng(); while (u <= 0) u = rng();
             const lambda = -Util.log(u) / lambdaRate;   // λ ~ Exp(lambdaRate)
