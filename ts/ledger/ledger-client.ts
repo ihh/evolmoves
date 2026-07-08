@@ -7,11 +7,19 @@ import { type SignedBlock, type KeyClaim, type BlockClaim, type PlatformFingerpr
 import type { LedgerIdentity } from './identity';
 import type { ManifestInput } from './ledger-handlers';
 import { gatherPlatform, kernelProvenance, type GpuAdapterInfo } from './platform';
+import { checkLedgerSafeManifest, ledgerSafeWarning } from './ledger-safe';
 
 export interface LedgerResponse<T = Record<string, unknown>> { status: number; body: T; }
 
+type PostBlockBody = { status: 'discovery' | 'confirmation' | 'rejected'; blockId?: string; reason?: string };
+
 export class LedgerClient {
-    constructor(private readonly baseUrl: string, private readonly fetchImpl: typeof fetch = fetch) {}
+    /** @param warn where the courtesy ledger-safe refusal is surfaced (defaults to `console.warn`). */
+    constructor(
+        private readonly baseUrl: string,
+        private readonly fetchImpl: typeof fetch = fetch,
+        private readonly warn: (msg: string) => void = (m) => console.warn(m),
+    ) {}
 
     private async post<T>(path: string, body: unknown): Promise<LedgerResponse<T>> {
         const r = await this.fetchImpl(`${this.baseUrl}${path}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
@@ -23,24 +31,48 @@ export class LedgerClient {
     }
 
     submitManifest(input: ManifestInput) { return this.post<{ ok: boolean; dataUrl?: string; boardUrl?: string; reason?: string }>('/manifest', input); }
-    postBlock(block: SignedBlock) { return this.post<{ status: 'discovery' | 'confirmation' | 'rejected'; blockId?: string; reason?: string }>('/block', block); }
+    postBlock(block: SignedBlock) { return this.post<PostBlockBody>('/block', block); }
     postKeyClaim(claim: KeyClaim) { return this.post<{ ok: boolean; reason?: string }>('/keyclaim', claim); }
     getWork(manifestId: string) { return this.get('/work?manifestId=' + encodeURIComponent(manifestId)); }
     getLeaderboard() { return this.get<{ signerId: string; repCpu: number; repGpu: number }[]>('/leaderboard'); }
     getData(token: string) { return this.get('/data/' + token); }
     getBoard(token: string) { return this.get('/board/' + token); }
 
+    /** CLIENT-SIDE courtesy pre-flight: if `manifestOptions` is given and carries a deliberately-active
+     *  non-ledger-safe option, warn and return a local refusal (status 0, `rejected`) WITHOUT posting — so
+     *  the volunteer doesn't burn compute on blocks nobody can independently confirm.  Returns `null` when
+     *  there is nothing to refuse (no options supplied, or all reproducible).  See {@link checkLedgerSafeManifest}.
+     *  This is purely client-side — the server stays reproducibility-agnostic (concordance is the arbiter). */
+    private ledgerSafePreflight(manifestOptions?: Record<string, unknown>): LedgerResponse<PostBlockBody> | null {
+        if (!manifestOptions) return null;
+        const { ok, offending } = checkLedgerSafeManifest(manifestOptions);
+        if (ok) return null;
+        const reason = ledgerSafeWarning(offending);
+        this.warn(reason);
+        return { status: 0, body: { status: 'rejected', reason } };
+    }
+
     /** Sign a block claim with the contributor identity and post it — the per-epoch ledger contribution.
      *  The main thread holds the key (localStorage); the worker only produces the unsigned {@link BlockClaim}.
-     *  Pass `attest` to ride a signed provenance attestation alongside the block (blockId is unchanged). */
-    signAndPostBlock(claim: BlockClaim, identity: LedgerIdentity, attest?: { code: CodeProvenance; platform: PlatformFingerprint }) {
+     *  Pass `attest` to ride a signed provenance attestation alongside the block (blockId is unchanged).
+     *  Pass the run's `manifestOptions` to enable the ledger-safe pre-flight (see {@link ledgerSafePreflight});
+     *  omit it to post unconditionally (the pre-flight is off, back-compatible with existing callers). */
+    signAndPostBlock(
+        claim: BlockClaim,
+        identity: LedgerIdentity,
+        attest?: { code: CodeProvenance; platform: PlatformFingerprint },
+        manifestOptions?: Record<string, unknown>,
+    ) {
+        const refusal = this.ledgerSafePreflight(manifestOptions);
+        if (refusal) return Promise.resolve(refusal);
         return this.postBlock(signBlock(identity, claim, attest));
     }
 
     /** Convenience: post the block WITH a provenance attestation auto-filled from {@link kernelProvenance} +
      *  {@link gatherPlatform} (pass a WebGPU `adapter.info` as `gpuInfo` when the run used the GPU).  The
-     *  attestation is signed but does NOT enter the blockId, so concordance is preserved. */
-    signAndPostAttestedBlock(claim: BlockClaim, identity: LedgerIdentity, gpuInfo?: GpuAdapterInfo) {
-        return this.signAndPostBlock(claim, identity, { code: kernelProvenance(), platform: gatherPlatform(gpuInfo) });
+     *  attestation is signed but does NOT enter the blockId, so concordance is preserved.  `manifestOptions`
+     *  (if supplied) drives the same ledger-safe pre-flight as {@link signAndPostBlock}. */
+    signAndPostAttestedBlock(claim: BlockClaim, identity: LedgerIdentity, gpuInfo?: GpuAdapterInfo, manifestOptions?: Record<string, unknown>) {
+        return this.signAndPostBlock(claim, identity, { code: kernelProvenance(), platform: gatherPlatform(gpuInfo) }, manifestOptions);
     }
 }
