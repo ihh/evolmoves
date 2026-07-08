@@ -356,6 +356,8 @@ code {
 .active-item { display: flex; flex-direction: column; gap: .3rem; }
 .active-item + .active-item { border-top: 1px solid var(--border); padding-top: .9rem; }
 .ai-name { font-weight: 600; }
+.compute-backend { margin-top: 1rem; padding-top: .9rem; border-top: 1px solid var(--border); display: flex; flex-direction: column; gap: .3rem; }
+.compute-backend .opt-bool { margin: 0; }
 .ai-doc { font-size: .82rem; line-height: 1.45; color: var(--text-2); }
 .ai-doc a { color: var(--accent); text-decoration: none; border-bottom: 1px solid var(--border-strong); }
 .ai-doc a:hover { border-color: var(--accent); }

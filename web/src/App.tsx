@@ -278,13 +278,6 @@ export function App() {
                         ▶ Run in browser
                     </button>
                 )}
-                {sampler.status !== 'running' && (
-                    <div className="small muted" style={{ margin: '.4rem 0' }} title="The compute backend also sets the ledger verification tier. CPU/WASM (f64) is bit-reproducible → a bit-exact, independently-verifiable chain. GPU (WebGPU/WGSL f32) is faster on large alignments but not bit-reproducible → a statistically-trusted chain (its blocks aren't re-run-verifiable; reputation transfers from your CPU work).">
-                        compute backend &amp; verification:{' '}
-                        <label style={{ marginRight: '.7rem' }}><input type="radio" name="gpuPolicy" checked={gpuPolicy === 'neither'} onChange={() => setGpuPolicy('neither')} /> CPU / WASM — bit-exact (verifiable)</label>
-                        <label><input type="radio" name="gpuPolicy" checked={gpuPolicy === 'both'} onChange={() => setGpuPolicy('both')} /> GPU — faster (statistical)</label>
-                    </div>
-                )}
                 {sampler.status === 'done' && sampler.results && <ResultsPanel results={sampler.results} />}
                 {sampler.status !== 'idle' && <DashboardPanel s={sampler} />}
             </div>
@@ -323,6 +316,7 @@ export function App() {
                         sel={sel}
                         usingModelFile={usingModelFile} autoDetect={autoDetect}
                         substModel={substModel} modelPath={modelPath} alphaKind={alphaKind}
+                        gpuPolicy={gpuPolicy} setGpuPolicy={setGpuPolicy}
                     />
 
                     <ParametersPanel

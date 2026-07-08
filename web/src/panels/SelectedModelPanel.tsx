@@ -9,6 +9,7 @@ import { sampleControls, isControlChecked } from './model-helpers';
 import { proposalModelByName, autoPickProposalModel, type AlphabetKind } from '../../../ts/proposal-models';
 import type { RegistryFile, PluginDescriptor } from '../registry';
 import type { ModelSelection } from '../useModelSelection';
+import type { GpuPolicy } from '../../../ts/gpu-policy';
 
 // Output types whose existence depends on something being sampled (grey them when fully fixed);
 // structural / reconstruction outputs (tree, alignment, ancestral labels) are always produced.
@@ -17,6 +18,7 @@ const INFERRED_OUTPUTS = new Set(['scalar-posterior', 'site-quantity', 'node-qua
 export function SelectedModelPanel({
     registry, substClaimed, indelClaimed, activeDescriptors, sel,
     usingModelFile, autoDetect, substModel, modelPath, alphaKind,
+    gpuPolicy, setGpuPolicy,
 }: {
     registry: RegistryFile;
     substClaimed: boolean;
@@ -28,6 +30,10 @@ export function SelectedModelPanel({
     substModel: string;
     modelPath: string;
     alphaKind: AlphabetKind;
+    /** Compute backend for ALL likelihood evaluation (Felsenstein + Forward + BMTR's batched Forward)
+     *  — independent of the sampler, so it lives here with the model rather than in the run section. */
+    gpuPolicy: GpuPolicy;
+    setGpuPolicy: (p: GpuPolicy) => void;
 }) {
     // Name the ACTUAL base substitution model that will run (mirrors the Substitution panel), so the
     // summary is concrete — a `-m` file basename, "auto-detected", or the chosen/default built-in.
@@ -83,6 +89,24 @@ export function SelectedModelPanel({
                     </li>
                 ))}
             </ul>
+
+            {/* Compute backend — governs ALL likelihood evaluation (Felsenstein + Forward + BMTR's
+                batched Forward), independent of the sampler, so it belongs with the model.  Also sets
+                the ledger verification tier. */}
+            <div className="compute-backend">
+                <div className="ai-name">Compute backend</div>
+                <p className="small muted" title="The compute backend also sets the ledger verification tier. CPU/WASM (f64) is bit-reproducible → a bit-exact, independently-verifiable chain. GPU (WebGPU/WGSL f32) is faster on large alignments but not bit-reproducible → a statistically-trusted chain (its blocks aren't re-run-verifiable; reputation transfers from your CPU work).">
+                    Where every likelihood is evaluated (also sets the ledger verification tier):
+                </p>
+                <label className="opt opt-bool">
+                    <input type="radio" name="gpuPolicy" checked={gpuPolicy === 'neither'} onChange={() => setGpuPolicy('neither')} />
+                    <span className="opt-flag">CPU / WASM — bit-exact (verifiable)</span>
+                </label>
+                <label className="opt opt-bool">
+                    <input type="radio" name="gpuPolicy" checked={gpuPolicy === 'both'} onChange={() => setGpuPolicy('both')} />
+                    <span className="opt-flag">GPU — faster (statistical)</span>
+                </label>
+            </div>
         </Panel>
     );
 }
