@@ -18,7 +18,9 @@
  * supplies the prior + the Ne-Gibbs move only.
  */
 import { Tree, Node, degree, GetTreeNodes } from '../tree';
-import { ChainState, StateSlot, LogTargetTerm, Operator } from '../priors';
+import { ChainState, StateSlot, LogTargetTerm, Operator, EffectClass } from '../priors';
+import { type Move } from '../moves/move';
+import { type MoveDescriptor } from '../moves/move-descriptor';
 import { nodeTimesFromState } from '../tree-state';
 import { Real, RandomNumberGenerator , Util } from '../mathutil';
 
@@ -135,28 +137,54 @@ export function coalescentIntervals(tree: Tree, nodeTimes: Map<Node, Real>): { N
 }
 
 /** Gibbs operator on `Ne`: draws `x = 1/Ne ~ Gamma(N, S+neHyperRate)` (Erlang,
- *  integer shape `N`) and sets `Ne = 1/x`.  Accepts deterministically. */
-function neGibbsOperator(neHyperRate: Real): Operator {
-    return {
-        name: 'coalescent.NeGibbs',
-        constraints: { preserves: [] },
-        effectClass: ['param'],
-        kind: 'gibbs',
-        propose: (state: ChainState, rng: RandomNumberGenerator) => {
-            const nodeTimes = nodeTimesFromState(state.extra);
-            if (nodeTimes === undefined) throw new Error('coalescent.NeGibbs requires Mode 2 (tree.nodeTimes)');
-            const { N, S } = coalescentIntervals(state.history.tree, nodeTimes);
-            // x | times ~ Gamma(shape=N, rate=S+neHyperRate) = Erlang(N): sum of N Exp(beta).
-            const beta = S + neHyperRate;
-            let logprod = 0;
-            for (let i = 0; i < N; i++) { let u = rng(); while (u <= 0) u = rng(); logprod += Util.log(u); }
-            const x = -logprod / beta;
-            const Ne = 1 / x;
-            const newExtra = new Map(state.extra);
-            newExtra.set('coalescent.Ne', { kind: 'RealArray', value: [Ne] });
-            return { proposed: { history: state.history, extra: newExtra }, logHR: 0 };
-        },
-    };
+ *  integer shape `N`) and sets `Ne = 1/x`.  Accepts deterministically.  Stateless (a
+ *  conjugate draw — no adaptation) ⇒ no serializeState. */
+class NeGibbsOperator implements Move {
+    readonly name = 'coalescent.NeGibbs';
+    readonly constraints = { preserves: [] };
+    readonly effectClass: EffectClass[] = ['param'];
+    readonly kind = 'gibbs' as const;
+    readonly weight: Real;
+    readonly descriptor: MoveDescriptor;
+
+    constructor(private readonly neHyperRate: Real, weight: Real) {
+        this.weight = weight;
+        this.descriptor = {
+            name: this.name, cliFlag: '--weight-coalescent-ne', weightKey: 'weight_coalescent_ne', label: this.name,
+            tier: 'plugin', owner: 'constantCoalescent',
+            summary: 'Conjugate Gibbs draw of the coalescent Ne: 1/Ne ~ Gamma(N, S+rate) (Erlang).',
+            samples: ['param'], preserves: [], kind: 'gibbs',
+            policy: 'conjugate Gamma (Erlang) full-conditional draw',
+            cost: { total: 'N', span: '1', memory: '1', class: 'cheap' },
+            gpuKernel: false, batchable: false,
+            db: 'gibbs-exact', adapts: false, specRef: '\\secref{coalescent}',
+            modes: ['dated-time-tree'],
+            chainTypes: ['single', 'replica', 'multi-family'],
+            compat: [],
+            whenToEnable: 'auto-enabled with the constant-size coalescent tree prior',
+            fixes: 'resamples the coalescent effective size Ne', defaultOn: true, defaultWeight: 1,
+        };
+    }
+
+    propose(state: ChainState, rng: RandomNumberGenerator): { proposed: ChainState; logHR: Real } {
+        const nodeTimes = nodeTimesFromState(state.extra);
+        if (nodeTimes === undefined) throw new Error('coalescent.NeGibbs requires Mode 2 (tree.nodeTimes)');
+        const { N, S } = coalescentIntervals(state.history.tree, nodeTimes);
+        // x | times ~ Gamma(shape=N, rate=S+neHyperRate) = Erlang(N): sum of N Exp(beta).
+        const beta = S + this.neHyperRate;
+        let logprod = 0;
+        for (let i = 0; i < N; i++) { let u = rng(); while (u <= 0) u = rng(); logprod += Util.log(u); }
+        const x = -logprod / beta;
+        const Ne = 1 / x;
+        const newExtra = new Map(state.extra);
+        newExtra.set('coalescent.Ne', { kind: 'RealArray', value: [Ne] });
+        return { proposed: { history: state.history, extra: newExtra }, logHR: 0 };
+    }
+}
+
+/** Thin factory wrapper (keeps the call site unchanged in shape). */
+function neGibbsOperator(neHyperRate: Real, weight = 1): Move {
+    return new NeGibbsOperator(neHyperRate, weight);
 }
 
 /**
