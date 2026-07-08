@@ -692,6 +692,7 @@ import type { AlignSubtreeBreakdown, PGAForwardBreakdown, TargetConfig, Pluggabl
 import { makePeeledLogSub } from './felsenstein';
 import { makeCarriedCLVScorer } from './carried-clv';
 import { deferredReattachWeightFromSplit, batchedDeferredWeights, BatchForwardImpl } from './reattach-marginal';
+import { gpuBatchDeferredForward } from './webgpu/dispatchers/batched-deferred-forward';
 import {
     LogTargetTerm, ChainState, StateSlot, Operator,
     chainStateFromHistory, sumTermLogProbs, sumTermLogProbsTempered, applyHistoryProposedHooks,
@@ -1056,6 +1057,10 @@ export interface MCMCConfig {
     bmtrCandidates?: number;
     bmtrExternal?: 'carried' | 'uniform';
     bmtrRealign?: boolean;
+    /** M3b (\secref{deferredpendant}): defer the pendant — score candidates by the pendant MARGINAL
+     *  (getLogForward, batched in ONE dispatch) and sample the pendant for the winner only.  Requires
+     *  `bmtrRealign`.  Off ⇒ the per-candidate sampled-pendant weight. */
+    bmtrDeferPendant?: boolean;
     bmtrReach?: number;
     bmtrBeta?: number;
     /** EvolBrew 0D (neural-proposal groundwork): when true, reattach moves capture
@@ -2946,6 +2951,9 @@ export interface BmtrOpts {
      *  MARGINAL instead of the sampled-pendant estimate (the exact Rao-Blackwellisation; the
      *  winner keeps its AlignNodes-sampled pendant).  Requires `realign:true`. */
     deferPendant?: boolean;
+    /** M3b Phase B: the batched pendant-Forward impl (score the N marginals in ONE dispatch).
+     *  Omitted ⇒ the TS-loop reference (bit-identical). */
+    deferBatchImpl?: BatchForwardImpl;
     /** Mode-2 (dated) coordinate (\secref{timingwrapper}): the batched generalisation of
      *  the time-valid subtree-slide.  The candidate set is the time-valid target edges of
      *  the contracted tree; each candidate draws a node age t_m ∼ U(window) + created-edge
@@ -2996,7 +3004,7 @@ export async function batchReattachMTM(
         realign: opts.realign, K: 1, pendant: opts.pendant, attach: 'uniform',
         dated: opts.dated ? { ucln: opts.dated.ucln, reach: opts.dated.reach } : undefined,
         logTrajectory: opts.logTrajectory,
-        batch: { N: opts.N, external: opts.external, beta: opts.beta, reach: opts.reach, deferPendant: opts.deferPendant },
+        batch: { N: opts.N, external: opts.external, beta: opts.beta, reach: opts.reach, deferPendant: opts.deferPendant, deferBatchImpl: opts.deferBatchImpl },
     }, currentExtra, terms);
 }
 
@@ -3328,6 +3336,7 @@ export async function runMCMC(
     const bmtrRealign = config.bmtrRealign ?? true;
     const bmtrReach = config.bmtrReach ?? Infinity;
     const bmtrBeta = config.bmtrBeta ?? (config.reattachAttachBeta ?? 0.1);
+    const bmtrDeferPendant = config.bmtrDeferPendant ?? false;
     // Attachment policy for the GLOBAL prune-regraft moves (SPRA/SPR + reattachMtm):
     // the likelihood-weighted bali-phy edge selection (\secref{attachpolicy},
     // \proposal_L) when configured, else uniform.  Loop-invariant; shared so SPRA/SPR
@@ -3798,6 +3807,10 @@ export async function runMCMC(
                     realign: bmtrRealign, N: bmtrN, pendant: { rate: pendantRate },
                     external: bmtrExternal, beta: bmtrBeta, reach: bmtrReach,
                     logTrajectory: config.logTrajectory,
+                    // M3b: defer the pendant + route the batched marginal Forward to GPU (self-falls-back
+                    // to the TS loop when no GPU host — the deferred move is bit-identical either tier at f64).
+                    deferPendant: bmtrDeferPendant,
+                    deferBatchImpl: bmtrDeferPendant ? gpuBatchDeferredForward : undefined,
                 },
                 currentExtra, terms,
             );
