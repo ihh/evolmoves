@@ -10,7 +10,7 @@ import { createLedgerServer } from '../ledger/server';
 import { InMemoryStore } from '../ledger/storage';
 import { LedgerClient } from '../ledger/ledger-client';
 import { generateIdentity, signBytes, toHex } from '../ledger/identity';
-import type { BlockClaim } from '../ledger/block';
+import { blockId, type BlockClaim } from '../ledger/block';
 
 const MID = 'aa'.repeat(32);
 const mkClaim = (o: Partial<BlockClaim> = {}): BlockClaim => ({
@@ -38,6 +38,26 @@ describe('LedgerClient ↔ server end-to-end', () => {
 
             const dataToken = sub.body.dataUrl!.slice('/data/'.length);
             expect((await client.getData(dataToken)).status).toBe(200);
+        } finally {
+            await new Promise<void>((r) => server.close(() => r()));
+        }
+    });
+
+    it('signAndPostAttestedBlock: auto-filled provenance rides through the server, blockId unchanged', async () => {
+        const store = new InMemoryStore();
+        const server = createLedgerServer(store, { anchors: new Map(), scheduler: { threshold: 1, cooldownMs: 0 } });
+        await new Promise<void>((r) => server.listen(0, r));
+        const client = new LedgerClient(`http://127.0.0.1:${(server.address() as AddressInfo).port}`);
+        try {
+            const owner = generateIdentity();
+            await client.submitManifest({ manifest: '{}', manifestId: MID, ownerPubkey: toHex(owner.publicKey), ownerSig: toHex(signBytes(owner, utf8ToBytes(MID))), epochSize: 1000 });
+            const contributor = generateIdentity();
+            const res = await client.signAndPostAttestedBlock(mkClaim(), contributor);
+            expect(res.body.status).toBe('discovery');
+            // the discoverer's attestation persisted (populated coarse fingerprint), and blockId is the bare id
+            const rec = (await store.getBlock(blockId(mkClaim())))!;
+            expect(rec.block.codeHash).toBeDefined();
+            expect(rec.block.platform!.engine).toMatch(/^node-/);
         } finally {
             await new Promise<void>((r) => server.close(() => r()));
         }
