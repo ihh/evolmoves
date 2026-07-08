@@ -2552,6 +2552,97 @@ export async function pruneGraftAlignForward(
   };
 }
 
+/**
+ * M3b deferred-pendant SCORING forward (\secref{deferredpendant}, Phase A): the perf-optimal
+ * per-candidate forward for the deferred move — samples ONLY the midpoint (no per-candidate
+ * pendant `AlignNodes` traceback, no `logLHPrime` Felsenstein), so the caller scores the candidate
+ * by the pendant MARGINAL (`deferredReattachWeightFromSplit`) and samples the pendant for the WINNER
+ * alone.  Same SamplePaths/prune/mid/lift machinery as {@link pruneGraftAlignForward}; the ONLY
+ * differences are: (1) `SampleMidpoint` in place of `SplitAndAlign` (the pendant is deferred), (2) a
+ * placeholder no-match pendant so `h_prime` is a valid full history for the branch-length prior (it is
+ * REPLACED by the winner's sampled pendant post-selection), (3) the lifts exclude the pendant path
+ * (`destLiftSum` = `L_lm+L_mn+L_ik`, no `L_mx` to strip), (4) `logLHPrime/logLHistory/logProbAlign*`
+ * unused (the deferred weight is pendant-marginal).  DB-equivalent to the correctness-first deferred
+ * move (validated by `deferred-reattach-move` + `_stat_db_deferred_reattach`).
+ */
+export async function pruneGraftDeferredForward(
+  rng: ForkedRng,
+  i: Node, j: Node, x: Node, l: Node, n: Node,
+  history: History, l_lm: BranchLength, l_mx: BranchLength,
+  params: TKF92Params, maxProposalSeqLen: number = Infinity,
+  mode2?: { l_mn: BranchLength; l_ik: BranchLength },
+): Promise<PGAForwardBreakdown> {
+  const { tree } = history;
+  const k = Children(j, tree, i).find((c) => c !== x);
+  if (k === undefined) throw new Error('Sibling node k not found');
+  const invalid = (): PGAForwardBreakdown => ({
+    h_prime: history, logProbSampledPaths: -Infinity, logProbSplit: -Infinity,
+    logProbSampledPathsPrime: -Infinity, logProbSplitPrime: -Infinity,
+    logLHPrime: NaN, logLHistory: NaN, valid: false,
+    logProbMidFwd: -Infinity, logProbAlignFwd: 0, logProbMidRev: -Infinity, logProbAlignRev: 0,
+    destLiftSum: -Infinity, srcLiftSum: -Infinity, lenLn: NaN, lenIk: NaN, logAlignMarginalFwd: 0,
+  });
+  const tempTree = new Set<BranchKey>([
+    makeBranchKey(i, j), makeBranchKey(j, k), makeBranchKey(j, x), makeBranchKey(l, n),
+  ]);
+  const [sampledPaths, logProbSampledPaths] = SamplePaths(rng, tempTree, i, history, params);
+  if (Number.isFinite(maxProposalSeqLen) && maxProposedNodeLen(sampledPaths) > maxProposalSeqLen) return invalid();
+  const [history_j, history_x] = DeleteBranch(j, x, history);
+  const [history_ik] = MergeBranches(i, j, k, history_j);
+  if (mode2 !== undefined) history_ik.branchLength.set(makeBranchKey(i, k), mode2.l_ik);
+  const m = j;
+  const nameForM_pg = history.nodeName.nodeToName.get(m);
+  const phi_ln = sampledPaths.get(l, n)!;
+  // (1) sample the midpoint ONLY (no AlignNodes) — the pendant is deferred to the winner.
+  const [phi_lm, phi_mn, h_m, logProbMidFwd] = SampleMidpoint(
+    rng, l, m, n, history_ik, phi_ln, l_lm, params, nameForM_pg, mode2?.l_mn);
+  // (2) placeholder no-match pendant ⇒ h_prime is a valid full history (prior includes l_mx).
+  const Lm = h_m.seqLen.get(m) ?? 0, Lx = history_x.seqLen.get(x) ?? 0;
+  const emptyMx = new PairwiseAlignment([], Lm, Lx);
+  const h_prime = AddBranch(m, x, h_m, history_x, l_mx, emptyMx);
+  const phi_ik = ComposeSmideStatePaths(sampledPaths.get(i, j)!, sampledPaths.get(j, k)!);
+  const logProbMidRev = logSampledMidpointPathProb(i, j, k, history, phi_ik, sampledPaths.get(i, j)!, sampledPaths.get(j, k)!, params);
+  // (3) lifts EXCLUDE the pendant path (destLiftSum = L_lm+L_mn+L_ik directly).
+  const tempTreePrime = new Set<BranchKey>([makeBranchKey(l, m), makeBranchKey(m, n), makeBranchKey(i, k)]);
+  const proposedPaths = new BranchPaths();
+  proposedPaths.set(l, m, phi_lm); proposedPaths.set(m, n, phi_mn); proposedPaths.set(i, k, phi_ik);
+  const destLiftSum = logSampledPathsProb(tempTreePrime, l, h_prime, proposedPaths, params);
+  const L_jx = logSampledPathsProb(new Set<BranchKey>([makeBranchKey(j, x)]), i, history, sampledPaths, params);
+  const srcLiftSum = logProbSampledPaths - L_jx;   // L_ij + L_jk + L_ln
+  const lenLn = history.branchLength.get(makeBranchKey(l, n))!;
+  const lenIk = mode2 !== undefined ? mode2.l_ik
+    : history.branchLength.get(makeBranchKey(i, j))! + history.branchLength.get(makeBranchKey(j, k))!;
+  const valid = Number.isFinite(logProbMidFwd) && Number.isFinite(logProbSampledPaths);
+  return {
+    h_prime, logProbSampledPaths, logProbSplit: logProbMidFwd,
+    logProbSampledPathsPrime: destLiftSum, logProbSplitPrime: logProbMidRev,
+    logLHPrime: NaN, logLHistory: NaN, valid,
+    logProbMidFwd, logProbAlignFwd: 0, logProbMidRev, logProbAlignRev: 0,
+    destLiftSum, srcLiftSum, lenLn, lenIk, logAlignMarginalFwd: 0,
+  };
+}
+
+/**
+ * M3b: sample the WINNER's pendant against its OWN sampled midpoint (\secref{deferredpendant}, Phase A).
+ * `hPrimePlaceholder` is the winner's `pruneGraftDeferredForward` output (h_m + placeholder no-match
+ * pendant).  Strip the placeholder, and draw the real `(m,x)` pendant from `AlignNodes`' Forward — the
+ * EXACT conditional `π(φ_mx | m)` given the winner's midpoint (the RB-firewall Gibbs draw: it does NOT
+ * enter the MTM acceptance, which uses the pendant-marginal weight).  Same guide/envelope as
+ * {@link SplitAndAlign}'s pendant step, so the resulting `h'` is exactly a sampled reattachment.
+ */
+export async function sampleDeferredWinnerPendant(
+  rng: ForkedRng, j: Node, x: Node, l: Node, n: Node,
+  originalHistory: History, hPrimePlaceholder: History, bandWidth: Integer, params: TKF92Params,
+): Promise<History> {
+  const m = j;
+  const [h_m, h_x, l_mx] = DeleteBranch(m, x, hPrimePlaceholder);
+  const guideMSA = BuildMSA(originalHistory);
+  const relayFwd = nearFarEndpoints(originalHistory.tree, x, l, n)[0];
+  const [guidepair, envcoords_mx] = MakePairGuide(l, m, n, x, h_m, guideMSA, null, relayFwd);
+  const [, realHPrime] = await AlignNodes(rng, m, x, h_m, h_x, l_mx, guidepair, bandWidth, envcoords_mx, params);
+  return realHPrime;
+}
+
 /** Non-realigning forward construction (\prunegraft / \pgmtm): carries the pendant
  *  alignment through (`a_mx = a_mj∘a_jx`, with the two size-equality guards) and
  *  uses {@link SampleMidpoint} (no AlignNodes / Forward).  Returns a

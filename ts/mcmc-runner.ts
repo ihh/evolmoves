@@ -672,6 +672,8 @@ import {
     PruneGraftAlign,
     pruneGraftAlignForward,
     pruneGraftForward,
+    pruneGraftDeferredForward,
+    sampleDeferredWinnerPendant,
     pruneGraftCarriedLogSub,
     PruneGraft,
     SampleSubtree,
@@ -2423,11 +2425,18 @@ export async function reattachMTM(
     // the reattach move never changes owned plugin state, so the same binding is
     // correct for every candidate/reverse history it scores.
     const reattachTargetConfig = bindExtra(targetConfigFromTerms(terms), currentExtra);
+    // M3b deferred-pendant (\secref{deferredpendant}): score by the pendant MARGINAL — the SCORING
+    // forward samples only the midpoint (no per-candidate pendant traceback / logLHPrime), and the
+    // winner's real pendant is drawn after selection.  Requires the realigning (w_z) path; batched only.
+    const deferPendant = opts.batch?.deferPendant ?? false;
+    if (deferPendant && !opts.realign) throw new Error('reattachMTM: batch.deferPendant requires realign:true.');
     const forward = (h: History, ii: Node, ll: Node, nn: Node, llm: Real, lmx: Real,
                      mode2?: { l_mn: Real; l_ik: Real }): Promise<PGAForwardBreakdown> =>
-        opts.realign
-            ? pruneGraftAlignForward(rng, ii, j, x, ll, nn, h, llm, lmx, bandWidth, params, maxProposalSeqLen, mode2, reattachTargetConfig)
-            : pruneGraftForward(rng, ii, j, x, ll, nn, h, llm, lmx, params, maxProposalSeqLen, reattachTargetConfig);
+        deferPendant
+            ? pruneGraftDeferredForward(rng, ii, j, x, ll, nn, h, llm, lmx, params, maxProposalSeqLen, mode2)
+            : opts.realign
+                ? pruneGraftAlignForward(rng, ii, j, x, ll, nn, h, llm, lmx, bandWidth, params, maxProposalSeqLen, mode2, reattachTargetConfig)
+                : pruneGraftForward(rng, ii, j, x, ll, nn, h, llm, lmx, params, maxProposalSeqLen, reattachTargetConfig);
 
     // A timing-wrapper candidate (\secref{timingwrapper}): the length tuple
     // (ℓ_lm,ℓ_mx,ℓ_mn,ℓ_ik) plus the wrapper's SCALAR proposal densities — `logQ`
@@ -2460,10 +2469,6 @@ export async function reattachMTM(
     // weight W and the home (reverse) weight W̃ — each (target − align) + prior + lift
     // − logProbMid − [scalar logQ], the Jacobian folded into the wrapper's scalar.
     // W = T_marg · e^L / (h_mid · q), W̃ = … / q̃ (\eqnref{pgamtmweight}).
-    // M3b deferred-pendant: score by the pendant MARGINAL (\secref{deferredpendant}).  Requires the
-    // realigning (w_z) path; only meaningful in batched mode (the whole trial set scored by the marginal).
-    const deferPendant = opts.batch?.deferPendant ?? false;
-    if (deferPendant && !opts.realign) throw new Error('reattachMTM: batch.deferPendant requires realign:true.');
     const reattachWeight = async (
         base: History, baseExtra: Map<string, StateSlot>, ii: Node, ll: Node, nn: Node,
         cand: Candidate, priorOf: (h: History, extra?: Map<string, StateSlot>) => Real,
@@ -2652,9 +2657,13 @@ export async function reattachMTM(
         if (starIdx < 0) starIdx = fwd.length - 1;
         const star = fwd[starIdx];
         if (star.bd === null || !star.bd.valid) return reject();
-        const hPrime = star.bd.h_prime;
-        if (!isValidHistory(hPrime)) return reject();
         const sc = fwdCands[star.bi];
+        // M3b (\secref{deferredpendant}): the deferred SCORING forward left a placeholder pendant on
+        // the winner; draw its REAL pendant against its OWN sampled midpoint (the exact-conditional RB
+        // Gibbs step — outside the MTM acceptance, which used the pendant-marginal weight).
+        let hPrime = star.bd.h_prime;
+        if (deferPendant) hPrime = await sampleDeferredWinnerPendant(rng, j, x, sc.l, sc.n, history, hPrime, bandWidth, params);
+        if (!isValidHistory(hPrime)) return reject();
         const ikKey = makeBranchKey(sc.i, sc.k);
 
         let revCands: Cand[];

@@ -1,17 +1,14 @@
 /**
  * M3b deferred-pendant MOVE (\secref{deferredpendant}) — reduction + smoke.
  *
- *  (1) REDUCTION: on a fully UNGAPPED fixture every pendant alignment is single-state-path, so the
- *      pendant MARGINAL `deferredWeight` equals the sampled-pendant estimate `logLHPrime − logProbAlignFwd`
- *      (the ungapped anchor, 1.4e-14).  The deferred move (`deferPendant:true`) and plain BMTR
- *      (`deferPendant:false`), driven from the SAME rng, therefore select the same candidate and propose
- *      the same h', with `logA` agreeing to float summation order.
+ *  (1) ACCEPTANCE PARITY: the deferred move (Phase A: the midpoint-only scoring forward samples NO
+ *      per-candidate pendant, so it does NOT share plain BMTR's rng stream — DB-equivalent, not
+ *      bit-identical) targets the same π, so on a live chain its acceptance rate is comparable to plain
+ *      BMTR's.  (The exact per-candidate WEIGHT identity is the separate deferred-reattach-weight-identity
+ *      test, 1.4e-14; the correctness proof is the flux-DB gate _stat_db_deferred_reattach.)
  *
- *  (2) SMOKE: on a GAPPY fixture (multi-state-path pendants, where the two weights genuinely differ) the
- *      deferred move runs a live chain without throwing, proposes valid histories, and accepts a
- *      non-trivial fraction.
- *
- * The DB flux gate is the separate `_stat_db_deferred_reattach`.
+ *  (2) SMOKE: on a GAPPY fixture (multi-state-path pendants) the deferred move runs a live chain without
+ *      throwing, proposes valid histories, and accepts a non-trivial fraction.
  */
 import { batchReattachMTM, BmtrOpts } from '../mcmc-runner';
 import { forkRng } from '../rng';
@@ -45,29 +42,25 @@ const BAND = Infinity, MAXLEN = 500;
 const blKey = (h: History) => [...h.branchLength.entries()].sort((a, b) => a[0] - b[0]).map(([b, l]) => `${b}:${l}`).join(',');
 
 describe('M3b deferred-pendant move', () => {
-    test('REDUCTION: ungapped ⇒ deferPendant matches plain BMTR (same h\', logA ~float)', async () => {
-        const p = params(), h0 = ungapped();
-        const base: BmtrOpts = { realign: true, N: 1000, pendant: 'inherited', external: 'uniform' };
-        let compared = 0, proposedSeen = 0, maxLogADelta = 0;
-        for (let seed = 1; seed <= 40; seed++) {
-            const plain = await batchReattachMTM(forkRng(mkLCG(seed * 2654435761)), h0, p, BAND, expPrior, MAXLEN, { ...base, deferPendant: false });
-            const defer = await batchReattachMTM(forkRng(mkLCG(seed * 2654435761)), h0, p, BAND, expPrior, MAXLEN, { ...base, deferPendant: true });
-            expect(defer.proposed === undefined).toBe(plain.proposed === undefined);
-            if (defer.proposed && plain.proposed) {
-                expect([...defer.proposed.tree].sort()).toEqual([...plain.proposed.tree].sort());
-                expect(blKey(defer.proposed)).toBe(blKey(plain.proposed));   // same candidate selected
-                proposedSeen++;
-            }
-            if (plain.logHR !== undefined && defer.logHR !== undefined) {
-                maxLogADelta = Math.max(maxLogADelta, Math.abs((plain.logHR as number) - (defer.logHR as number)));
-            }
-            compared++;
+    async function acceptRate(deferP: boolean, seed: number, iters: number): Promise<number> {
+        const p = params(); let h = ungapped();
+        const opts: BmtrOpts = { realign: true, N: 1000, pendant: 'inherited', external: 'uniform', deferPendant: deferP };
+        const rng = forkRng(mkLCG(seed)); let acc = 0;
+        for (let it = 0; it < iters; it++) {
+            const out = await batchReattachMTM(rng, h, p, BAND, expPrior, MAXLEN, opts);
+            if (out.accepted) { h = out.h_prime; acc++; }
         }
+        return acc / iters;
+    }
+    test('ACCEPTANCE PARITY: deferred vs plain BMTR comparable rate (same π)', async () => {
+        const plainRate = await acceptRate(false, 111, 150);
+        const deferRate = await acceptRate(true, 111, 150);
         // eslint-disable-next-line no-console
-        console.log(`REDUCTION: compared=${compared} proposedSeen=${proposedSeen} maxLogADelta=${maxLogADelta.toExponential(2)}`);
-        expect(compared).toBe(40);
-        expect(proposedSeen).toBeGreaterThan(5);
-        expect(maxLogADelta).toBeLessThan(1e-9);
+        console.log(`PARITY: plain=${(plainRate*100).toFixed(1)}% defer=${(deferRate*100).toFixed(1)}%`);
+        expect(plainRate).toBeGreaterThan(0.1);
+        expect(deferRate).toBeGreaterThan(0.1);
+        // Both target π; rates are comparable (loose band — different rng streams, finite chain).
+        expect(Math.abs(plainRate - deferRate)).toBeLessThan(0.25);
     });
 
     test('SMOKE: gappy live chain never throws, valid histories, some accepts', async () => {
