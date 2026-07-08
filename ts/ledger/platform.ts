@@ -65,23 +65,43 @@ export function gatherPlatform(gpuInfo?: GpuAdapterInfo): PlatformFingerprint {
     return fp;
 }
 
-/** The build-baked kernel code hash, if the build stamped one (a `globalThis.__KERNEL_CODE_HASH__` a browser
- *  bundle can define, or a generated `./kernel-code-hash` module in Node), else a clearly-marked `'unknown'`.
+/** The fields a build step can bake into the generated `./kernel-provenance.generated` module (all
+ *  OPTIONAL — the emitter omits any it can't compute; see `scripts/emit-kernel-provenance.mjs`). */
+interface BakedProvenance {
+    hash?: string;
+    commit?: string;
+    dirty?: boolean;
+}
+
+/**
+ * Read the build-baked provenance literal, if `scripts/emit-kernel-provenance.mjs` has stamped one.  This
+ * is a GUARDED-LAZY read of the generated `./kernel-provenance.generated` module — a plain literal of
+ * constants (no git/fs at runtime; the capture happened at BUILD time, the firewall).  Node-only (the
+ * generated module is resolved via `createRequire`); on a fresh checkout that never ran the emitter, the
+ * module is absent and this returns `{}` (→ `kernelProvenance` falls back to `hash:'unknown'`, no commit).
  *
- *  TODO (noted follow-up, deliberately NOT built here): a build step that bakes `H(wasm ‖ bundle)` into that
- *  generated module / global.  This helper is only the read-side seam. */
-function kernelCodeHash(): string {
-    const baked = (globalThis as unknown as { __KERNEL_CODE_HASH__?: string }).__KERNEL_CODE_HASH__;
-    if (typeof baked === 'string' && baked.length > 0) return baked;
+ * Browser-closure-safe: `require('module')` is behind `isNodeHost()`; a browser never touches it.  A
+ * browser bundle may still surface a code hash the old way, via a `globalThis.__KERNEL_CODE_HASH__` global.
+ */
+function readBakedProvenance(): BakedProvenance {
     if (isNodeHost()) {
         try {
             // eslint-disable-next-line @typescript-eslint/no-var-requires, @typescript-eslint/no-require-imports
             const { createRequire } = require('module') as typeof import('module');
             const localRequire = createRequire(import.meta.url);
-            const mod = localRequire('./kernel-code-hash') as { KERNEL_CODE_HASH?: string };
-            if (typeof mod.KERNEL_CODE_HASH === 'string' && mod.KERNEL_CODE_HASH.length > 0) return mod.KERNEL_CODE_HASH;
-        } catch { /* no generated module baked yet */ }
+            const mod = localRequire('./kernel-provenance.generated') as { KERNEL_PROVENANCE?: BakedProvenance };
+            if (mod.KERNEL_PROVENANCE && typeof mod.KERNEL_PROVENANCE === 'object') return mod.KERNEL_PROVENANCE;
+        } catch { /* no generated provenance module baked yet (e.g. a fresh checkout / browser) */ }
     }
+    return {};
+}
+
+/** The build-baked kernel code hash: the generated module's baked WASM hash, else a
+ *  `globalThis.__KERNEL_CODE_HASH__` a browser bundle can define, else a clearly-marked `'unknown'`. */
+function kernelCodeHash(baked: BakedProvenance): string {
+    if (typeof baked.hash === 'string' && baked.hash.length > 0) return baked.hash;
+    const global = (globalThis as unknown as { __KERNEL_CODE_HASH__?: string }).__KERNEL_CODE_HASH__;
+    if (typeof global === 'string' && global.length > 0) return global;
     return 'unknown';
 }
 
@@ -107,13 +127,20 @@ function kernelVersion(): string {
 /**
  * The forward-compatible {@link CodeProvenance} to attest.  Fills the two REQUIRED slots — `hash` (the
  * build-baked {@link kernelCodeHash}, else `'unknown'`) and `version` (from `package.json`, else a literal
- * fallback).  The optional slots (`commit` / `dirty` / `release` / `plugins`) are populate-later seams —
- * NOT built in this pass:
- *   - `commit` + `dirty`  ← a build step capturing the git SHA + working-tree state (noted follow-up),
+ * fallback) — and MERGES the build-baked optional slots when present:
+ *   - `commit` + `dirty`  ← the git SHA + working-tree state captured by `scripts/emit-kernel-provenance.mjs`,
+ * which are OMITTED entirely on a fresh checkout that never ran the emitter (so the object stays honest:
+ * no commit claim rather than a fabricated one).  The remaining optional slots are still populate-later
+ * seams handled elsewhere:
  *   - `release`           ← whether the build is an official tagged release (noted follow-up),
- *   - `plugins`           ← enumerating the active plugin registry (noted follow-up).
- * Browser-closure-safe: every host access is `typeof`-guarded (via {@link kernelCodeHash}/{@link kernelVersion}).
+ *   - `plugins`           ← {@link activePluginProvenance} (a standalone helper; wired by the run config).
+ * Browser-closure-safe: every host access is `typeof`-/`isNodeHost`-guarded (the baked module is a plain
+ * literal — safe to require — and this function never reads git/fs at runtime).
  */
 export function kernelProvenance(): CodeProvenance {
-    return { hash: kernelCodeHash(), version: kernelVersion() };
+    const baked = readBakedProvenance();
+    const prov: CodeProvenance = { hash: kernelCodeHash(baked), version: kernelVersion() };
+    if (typeof baked.commit === 'string' && baked.commit.length > 0) prov.commit = baked.commit;
+    if (typeof baked.dirty === 'boolean') prov.dirty = baked.dirty;
+    return prov;
 }
