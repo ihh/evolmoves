@@ -75,7 +75,7 @@ function logExpMatrixBlocks(sub: RateMatrix, len: number): number[][][] {
  *  global augmented index, blk=⌊a/bs⌋ is its class, and the within-block entry is
  *  `logPBlocks[blk][a−blk·bs][b−blk·bs]`.  Single-class ⇒ bs=A+1, blk=0 ⇒ the
  *  familiar full-matrix read. */
-function pullUp(logPBlocks: number[][][], vec: Real[], block: SymIndex[][], A: number, bs: number): Real[] {
+export function pullUp(logPBlocks: number[][][], vec: Real[], block: SymIndex[][], A: number, bs: number): Real[] {
   const out = new Array<Real>(A + 1);
   for (let a = 0; a <= A; a++) {
     const blk = Math.floor(a / bs);
