@@ -1,7 +1,7 @@
 # M3b — deferred-pendant reattachment: derivation (for review)
 
-**Status:** derivation settled with Ian in dialogue; grounded numerically.  Contains a proposed
-`batch-reattach.tex` amendment (§7) to apply ONLY after explicit approval (LaTeX is definitive).
+**Status:** COMPLETE — shipped, DB-validated (§6).  The `batch-reattach.tex` amendment (§7) is
+APPROVED and APPLIED (`\seclabel{deferredpendant}`, Appendix N).
 
 **Goal.** A reattachment move that scores each candidate (attachment branch × midpoint+pendant
 lengths) by its pendant **marginal** — WITHOUT sampling a pendant alignment per candidate — via the
@@ -162,17 +162,24 @@ So the deferred move is `reattachMTM`'s involution with one auxiliary Rao-Blackw
   - correctness-first (`pruneGraftAlignForward`): 0.284 / 0.430.
   - Phase A (`pruneGraftDeferredForward`, the shipped forward): 0.333 / 0.341.
 
-## 6. Status
+## 6. Status — COMPLETE
 
-The deferred move is COMPLETE and DB-correct.  Phase A (midpoint-only scoring forward + winner-only
-pendant Gibbs) is the shipped `deferPendant`; Phase B primitive (`batchedDeferredWeights` + `gpuBatch...`)
-is built + parity-pinned.  Remaining (perf only, the move is correct without it): wire
-`batchedDeferredWeights` into the batch-block forward loop (one dispatch instead of N sequential
-marginal Forwards) + GPU-vs-TS parity + DB re-run.
+The deferred-pendant reattachment move is done end-to-end:
+- **Correctness:** derivation (involution, RB firewall) + weight (machine precision) + **DB (both flux
+  gates pass, both forwards: 0.284/0.430 correctness-first, 0.333/0.341 Phase A)**.
+- **Phase A** (midpoint-only scoring forward + winner-only pendant Gibbs): the shipped `deferPendant`.
+- **Phase B** (`batchedDeferredWeights` wired into the batch-block forward loop): **bit-identical** to
+  the per-candidate Phase A path (trajectory hash `f080dd86` verified via git stash ⇒ inherits Phase A's
+  DB validation, no gate re-run) — the clean-start de-risker was bit-identity, not a slow gate.
+- **GPU:** `gpuBatchDeferredForward` (inc-5 dispatch, shared descendant, length-bucketed, diagonalise-once
+  premultiply) as `deferBatchImpl`, TS fallback; GPU-vs-TS parity 1.9e-6 on 2× RTX 2080 Ti.
+- **Integration:** CLI `--bmtr-defer-pendant` → runner → dispatch; end-to-end `mcmc` run verified.
 
-## 7. Proposed `batch-reattach.tex` amendment (apply only after approval)
+The N per-candidate pendant Forwards are now ONE batched GPU dispatch + one traceback for the winner.
 
-Add `\secref{deferredpendant}` to Appendix N, after `\secref{batchweight}`:
+## 7. `batch-reattach.tex` amendment — APPLIED (`\seclabel{deferredpendant}`, Appendix N)
+
+Added to Appendix N, after `\secref{batchweight}`:
 
 > **Deferred-pendant scoring.**  The batched weight of \eqnref{batchweight} is the pendant-\emph{marginal}
 > $\targetdistribution^{\rm marg}$ at a sampled midpoint.  Given the sampled midpoint path (fixing the
