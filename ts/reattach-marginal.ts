@@ -245,3 +245,46 @@ export async function marginalReattachWeightsForEdge(
   }
   return out;
 }
+
+/**
+ * The deferred-pendant weight for a GIVEN split history `h_m` — the general (SAMPLED-midpoint) form.
+ *
+ * The move samples the midpoint path (a triad-HMM proposal), which fixes m's ACTUAL column set — not
+ * the all-match-to-l stub {@link marginalReattachWeight} assumes.  This scores the pendant marginal for
+ * m's real columns in `h_m` (m present, x NOT yet attached):
+ *
+ *   deferredWeight = getLogForward(seqm=RootPSWM(h_m,m) vs seqx)      (a)+(b) sub of m/x cols + pendant indel
+ *                  + Σ_{h_m cols where m absent & root present} logSub (c) the m-and-x-invisible substitution
+ *                  + logIndel(h_m)                                     non-pendant indel
+ *                  − tkf92RootLengthLogProb(Lm)                        − m's length prior (joint-HMM m-generation)
+ *
+ * This equals `reattachMTM`'s per-candidate weight `logLHPrime − logProbAlignFwd` at the SAME sampled
+ * midpoint — including gapped/degenerate midpoints — gated by `deferred-reattach-weight-identity-gapped`.
+ * (For the all-match midpoint, {@link marginalReattachWeight} is the peel-reuse fast path giving the same
+ * value; this form re-peels `h_m` per candidate — correctness first; peel-reuse for sampled midpoints is
+ * a later optimisation.)
+ */
+export async function deferredReattachWeightFromSplit(
+  h_m: History, hx: History, m: Node, x: Node, l_mx: Real, params: TKF92Params,
+): Promise<{ deferredWeight: Real; logW: Real; getLogForward: Real; logIndelRest: Real; mInvisibleSub: Real }> {
+  const seqm = logHistoryRootPSWM(h_m, m, params.sub);
+  const seqx = logHistoryRootPSWM(hx, x, params.sub);
+  const jointHMM = new TKF92JointPairHMM(params, l_mx);
+  const nStates = jointHMM.getLogTransitionMatrix().length;
+  const getLogForward = new SmideForwardMatrix(
+    jointHMM, seqm, seqx, FullEnvelope(seqm.length, seqx.length, nStates)).getLogForward();
+
+  const root = Math.max(...GetTreeNodes(h_m.tree));
+  const pf = precomputeFelsensteinParams(params.sub, h_m.branchLength, h_m.tree, root);
+  let mInvisibleSub = 0;
+  for (const col of BuildMSA(h_m)) {
+    const nodes = ColumnNodes(col);
+    if (nodes.has(m) || !nodes.has(root)) continue;   // m present ⇒ scored by the pendant Forward
+    mInvisibleSub += ColumnLogProb(ColumnResidues(col, h_m.seqs), col, h_m.tree, pf, root);
+  }
+  const logIndelRest = makeTKFLogLikelihoodComponents(params)(h_m).logIndel;
+  const logW = getLogForward + mInvisibleSub + logIndelRest;
+  const Lm = h_m.seqLen.get(m) ?? seqm.length;    // m's residue count = # columns m is present in
+  const deferredWeight = logW - tkf92RootLengthLogProb(Lm, params.indel);
+  return { deferredWeight, logW, getLogForward, logIndelRest, mInvisibleSub };
+}
