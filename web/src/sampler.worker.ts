@@ -21,6 +21,8 @@ import { GetTreeNodes } from '../../ts/tree';
 import { sampleAncestralSequences } from '../../ts/ancestral';
 import { seededRNG } from '../../ts/rng';
 import { setGpuPolicy, forwardGpuEnabled } from '../../ts/gpu-policy';
+import { setBrowserShaderSources } from '../../ts/webgpu/host';
+import { wgslBundle, wgslBundleCount } from './wgsl-bundle';
 import { enablePerfCounters, resetPerfCounters, getPerfBreakdown } from '../../ts/perf-counters';
 import { resetTierUsage, summarizeTierUsage } from '../../ts/tier-usage';
 import type { NodeSeqMap, Alphabet } from '../../ts/sequence';
@@ -188,9 +190,12 @@ async function runOneEpoch(): Promise<void> {
 /** One-time WASM init + backend probe (idempotent — subsequent epochs skip it). */
 async function ensureInit(gpuPolicy: string | undefined): Promise<void> {
     if (inited) return;
+    // Inject the bundled WGSL sources BEFORE any GPU dispatch — the browser has no
+    // filesystem and must not fetch shaders at runtime (base-path-fragile under /evolmoves/).
+    setBrowserShaderSources(wgslBundle);
     setGpuPolicy((gpuPolicy as 'both' | 'neither') ?? 'both');
     enablePerfCounters(true); resetPerfCounters(); resetTierUsage();
-    diag(`worker start · gpuPolicy=${gpuPolicy ?? 'both'} · ${navigator.userAgent}`);
+    diag(`worker start · gpuPolicy=${gpuPolicy ?? 'both'} · wgsl=${wgslBundleCount} shaders · ${navigator.userAgent}`);
     try {
         const wasmUrl = new URL('../../rust/pkg-web/evolmoves_bg.wasm', import.meta.url).href;
         const r = await fetch(wasmUrl, { method: 'GET' });
