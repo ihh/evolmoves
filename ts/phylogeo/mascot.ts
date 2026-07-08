@@ -30,6 +30,8 @@ import { History } from '../history';
 import { ChainState, StateSlot, LogTargetTerm, Operator, EffectClass } from '../priors';
 import { nodeTimesFromState } from '../tree-state';
 import { Real, RandomNumberGenerator , Util } from '../mathutil';
+import { type Move } from '../moves/move';
+import { paramSlideDescriptor, type MoveDescriptor } from '../moves/move-descriptor';
 
 export const MASCOT_NE_SLOT = 'mascot.Ne';            // (K,) per-deme effective sizes
 export const MASCOT_MIG_SLOT = 'mascot.migration';    // (K(K−1),) off-diagonal backward rates, row-major (k≠l)
@@ -146,11 +148,21 @@ function sampleNormal(rng: RandomNumberGenerator): Real { const u1 = Math.max(rn
 /** log-scale random-walk MH on one entry of a positive-vector slot (`x' = x·e^{σz}`, logHR = σz).
  *  Exported so sibling structured tree-prior terms (e.g. BDMM's migration-rate slide,
  *  `ts/timetree/bdmm.ts`) reuse the SAME move rather than copy it. */
-export class PositiveVectorSlide implements Operator {
+export class PositiveVectorSlide implements Move {
   readonly constraints = { preserves: [] };
   readonly effectClass: EffectClass[] = ['param'];
   readonly kind = 'mh' as const;
-  constructor(readonly name: string, private slot: string, private sigma: Real, readonly weight: Real) {}
+  readonly descriptor: MoveDescriptor;
+  constructor(readonly name: string, private slot: string, private sigma: Real, readonly weight: Real) {
+    this.descriptor = paramSlideDescriptor({
+      name, cliFlag: `--weight-${name}`, weightKey: `weight_${name}`, label: name,
+      summary: `Multiplicative log-space random-walk Metropolis slide on one entry of the positive-vector slot '${slot}'.`,
+    });
+  }
+  /** Explicit adaptation state (the `sigma` step size) — serialized so it survives a checkpoint/resume
+   *  instead of silently escaping (the Move contract; `adapt` mutates it). */
+  serializeState(): { sigma: number } { return { sigma: this.sigma }; }
+  restoreState(state: unknown): void { this.sigma = (state as { sigma: number }).sigma; }
   propose(state: ChainState, rng: RandomNumberGenerator): { proposed: ChainState; logHR: Real } {
     const cur = state.extra.get(this.slot)?.value as number[] | undefined;
     if (!cur || cur.length === 0) return { proposed: state, logHR: 0 };
