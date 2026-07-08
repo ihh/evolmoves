@@ -2413,6 +2413,20 @@ export interface PGAForwardBreakdown {
   srcLiftSum: Real;
   lenLn: Real;
   lenIk: Real;
+  /** The pendant AlignNodes Forward marginal `getLogForward()` (the m→x realign-marginal),
+   *  formerly discarded.  MEASURED relationship (pga-forward-marginal-equivalence.test.ts):
+   *
+   *    getLogForward  =  logSub(h')  +  indel(m,x branch)          -- whole-tree substitution
+   *                                                                   + the PENDANT branch's own indel
+   *    logLHPrime     =  getLogForward  +  indel(non-m,x branches) -- the rest of the tree's indel
+   *
+   *  So it is NOT equal to `logLHPrime − logProbAlignFwd` (that also carries every OTHER branch's
+   *  indel; the sampled φ_mx cancels, leaving getLogForward + the non-pendant indel).  It is the
+   *  pendant contribution only — obtainable WITHOUT sampling the pendant alignment or building h'
+   *  (a linear-space scalar Forward).  The BMTR deferred-pendant / batched-Forward path (P3) reads
+   *  THIS and ADDS the non-pendant indel (both pendant-independent) to recover the target term;
+   *  it does NOT get the whole weight from getLogForward alone.  `\pgmtm` (non-realign) sets it 0. */
+  logAlignMarginalFwd: Real;
 }
 
 /** The forward construction of PruneGraftAlign (\algoref{prunegraftalign} lines
@@ -2458,7 +2472,7 @@ export async function pruneGraftAlignForward(
       logLHPrime: NaN, logLHistory: NaN, valid: false,
       logProbMidFwd: -Infinity, logProbAlignFwd: -Infinity,
       logProbMidRev: -Infinity, logProbAlignRev: -Infinity,
-      destLiftSum: -Infinity, srcLiftSum: -Infinity, lenLn: NaN, lenIk: NaN,
+      destLiftSum: -Infinity, srcLiftSum: -Infinity, lenLn: NaN, lenIk: NaN, logAlignMarginalFwd: 0,
     };
   }
   const [history_j, history_x, _l_jx, _a_jx] = DeleteBranch(j, x, history);
@@ -2488,7 +2502,7 @@ export async function pruneGraftAlignForward(
   // F2.10 on-path relay (\makepairguide): forward uses the endpoint of (l,n) on x's side
   // computed on the ORIGINAL tree (where (l,n) is an edge and x is present).
   const relayFwd = nearFarEndpoints(history.tree, x, l, n)[0];
-  const [phi_lm, phi_mn, phi_mx, h_prime, logProbSplit, logProbMidFwd, logProbAlignFwd, _logAlignMarginal] = await SplitAndAlign(
+  const [phi_lm, phi_mn, phi_mx, h_prime, logProbSplit, logProbMidFwd, logProbAlignFwd, logAlignMarginalFwd] = await SplitAndAlign(
     rng, l, m, n, x, history_ik, history_x, phi_ln, l_lm, l_mx,
     guideMSA, bandWidth, envcoords, params, nameForM_pg, mode2?.l_mn, relayFwd,
   );
@@ -2534,7 +2548,7 @@ export async function pruneGraftAlignForward(
     logProbSampledPathsPrime, logProbSplitPrime,
     logLHPrime, logLHistory, valid,
     logProbMidFwd, logProbAlignFwd, logProbMidRev, logProbAlignRev,
-    destLiftSum, srcLiftSum, lenLn, lenIk,
+    destLiftSum, srcLiftSum, lenLn, lenIk, logAlignMarginalFwd,
   };
 }
 
@@ -2566,7 +2580,7 @@ export async function pruneGraftForward(
     logProbSampledPathsPrime: -Infinity, logProbSplitPrime: -Infinity,
     logLHPrime: NaN, logLHistory: NaN, valid: false,
     logProbMidFwd: -Infinity, logProbAlignFwd: 0, logProbMidRev: -Infinity, logProbAlignRev: 0,
-    destLiftSum: -Infinity, srcLiftSum: -Infinity, lenLn: NaN, lenIk: NaN,
+    destLiftSum: -Infinity, srcLiftSum: -Infinity, lenLn: NaN, lenIk: NaN, logAlignMarginalFwd: 0,
   });
   if (Number.isFinite(maxProposalSeqLen) && maxProposedNodeLen(sampledPaths) > maxProposalSeqLen) return invalid();
   const [history_j, history_x, _l_jx, a_jx] = DeleteBranch(j, x, history);
@@ -2598,7 +2612,7 @@ export async function pruneGraftForward(
     logLHPrime, logLHistory, valid,
     logProbMidFwd: logProbMid, logProbAlignFwd: 0, logProbMidRev: log_h2, logProbAlignRev: 0,
     destLiftSum: logProbSampledPathsPrime, srcLiftSum: logProbSampledPaths,
-    lenLn, lenIk,
+    lenLn, lenIk, logAlignMarginalFwd: 0,
   };
 }
 
