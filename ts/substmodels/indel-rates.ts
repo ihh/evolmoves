@@ -25,6 +25,8 @@
  */
 import { Real , Util } from '../mathutil';
 import { LogTargetTerm, ChainState, StateSlot, Operator, EffectClass } from '../priors';
+import { type Move } from '../moves/move';
+import { paramSlideDescriptor, type MoveDescriptor } from '../moves/move-descriptor';
 
 const SLOT = 'indel.rates';
 
@@ -64,20 +66,33 @@ const expit = (y: Real): Real => 1 / (1 + Util.exp(-y));
 const clampSigma = (s: Real): Real => Math.min(5, Math.max(1e-3, s));
 
 /** One scalar Metropolis slide on the `[λ,μ,r]` slot along a decorrelated axis.
- *  A CLASS so the adaptive slide width `sigma` is an explicit instance field, not
- *  state hidden in a closure (doc/archive/worker-term-serialization.md Phase 2).  The
+ *  A `Move` so the adaptive slide width `sigma` is an explicit instance field, not
+ *  state hidden in a closure (doc/archive/worker-term-serialization.md Phase 2), and
+ *  the adaptation state is EXPLICITLY checkpoint-serializable (serializeState).  The
  *  per-axis math is a pure `step` strategy; propose/adapt are byte-identical to the
  *  prior closure form (one `sampleNormal(rng)` draw per propose; `adapt` retunes
  *  `sigma` toward the 0.44 scalar-slide acceptance target). */
-class IndelSlideOperator implements Operator {
+class IndelSlideOperator implements Move {
     readonly constraints = { preserves: [] };
     readonly effectClass: EffectClass[] = ['param'];
+    readonly kind = 'mh' as const;
+    readonly descriptor: MoveDescriptor;
     constructor(
         readonly name: string,
         readonly weight: Real,
         private sigma: Real,
         private readonly step: (cur: [Real, Real, Real], z: Real, sigma: Real) => { next: [Real, Real, Real]; logHR: Real },
-    ) {}
+    ) {
+        this.descriptor = paramSlideDescriptor({
+            name, cliFlag: `--weight-${name}`, weightKey: `weight_${name}`, label: name,
+            summary: `Scalar Metropolis slide resampling the '${name}' decorrelated indel-parameter axis.`,
+            owner: 'sampleIndel', specRef: '\\secref{indelparam}',
+        });
+    }
+    /** Explicit adaptation state (the slide width `sigma`) — checkpoint-serializable so it
+     *  cannot silently escape a resume.  This is the whole point of the Move contract. */
+    serializeState(): { sigma: number } { return { sigma: this.sigma }; }
+    restoreState(state: unknown): void { this.sigma = (state as { sigma: number }).sigma; }
     propose(state: ChainState, rng: () => number): { proposed: ChainState; logHR: Real } {
         const slot = state.extra.get(SLOT);
         if (!slot) throw new Error(`indelRatesPrior: '${SLOT}' slot not in state.extra`);
