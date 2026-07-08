@@ -8,6 +8,7 @@ import type { LedgerIdentity } from './identity';
 import type { ManifestInput } from './ledger-handlers';
 import { gatherPlatform, kernelProvenance, type GpuAdapterInfo } from './platform';
 import { checkLedgerSafeManifest, tierForcingWarning, nonBindingWarning } from './ledger-safe';
+import { activePluginProvenance, activePluginIdsFromOptions } from './plugin-provenance';
 
 export interface LedgerResponse<T = Record<string, unknown>> { status: number; body: T; }
 
@@ -76,8 +77,17 @@ export class LedgerClient {
     /** Convenience: post the block WITH a provenance attestation auto-filled from {@link kernelProvenance} +
      *  {@link gatherPlatform} (pass a WebGPU `adapter.info` as `gpuInfo` when the run used the GPU).  The
      *  attestation is signed but does NOT enter the blockId, so concordance is preserved.  `manifestOptions`
-     *  (if supplied) drives the same manifest-role pre-flight as {@link signAndPostBlock}. */
+     *  (if supplied) drives the same manifest-role pre-flight as {@link signAndPostBlock} AND populates
+     *  `code.plugins` with the BUILT-IN plugins the run turned on (inferred from the manifest via
+     *  {@link activePluginIdsFromOptions} → {@link activePluginProvenance}).  `plugins` is left UNSET when no
+     *  plugin is active (no empty array — the common case stays clean + the canonicalization stable).  This
+     *  composes with `kernelProvenance()` (whose static hash/version/commit/dirty are untouched). */
     signAndPostAttestedBlock(claim: BlockClaim, identity: LedgerIdentity, gpuInfo?: GpuAdapterInfo, manifestOptions?: Record<string, unknown>) {
-        return this.signAndPostBlock(claim, identity, { code: kernelProvenance(), platform: gatherPlatform(gpuInfo) }, manifestOptions);
+        const code = kernelProvenance();
+        if (manifestOptions) {
+            const plugins = activePluginProvenance(activePluginIdsFromOptions(manifestOptions));
+            if (plugins.length > 0) code.plugins = plugins;   // omit entirely when empty (stable canonicalization)
+        }
+        return this.signAndPostBlock(claim, identity, { code, platform: gatherPlatform(gpuInfo) }, manifestOptions);
     }
 }

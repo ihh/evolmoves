@@ -14,7 +14,10 @@ import * as path from 'path';
 import { execSync } from 'child_process';
 import { fileURLToPath } from 'url';
 import type { CodeProvenance } from '../ledger/block';
-import { activePluginProvenance } from '../ledger/plugin-provenance';
+import { attestDigest, blockId, signBlock, verifyBlock, type BlockClaim } from '../ledger/block';
+import { activePluginProvenance, activePluginIdsFromOptions } from '../ledger/plugin-provenance';
+import { kernelProvenance, gatherPlatform } from '../ledger/platform';
+import { generateIdentity } from '../ledger/identity';
 import { allPlugins } from '../plugin-registry-index';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -114,5 +117,80 @@ describe('activePluginProvenance', () => {
 
     it('returns an empty array for no active plugins', () => {
         expect(activePluginProvenance([])).toEqual([]);
+    });
+});
+
+describe('activePluginIdsFromOptions (registry-based inference from a manifest)', () => {
+    it('infers a plugin from its activating boolean flagKey (--sample-cat → catPoisson descriptor)', () => {
+        const ids = activePluginIdsFromOptions({ sampleCat: true });
+        const cat = allPlugins().find((p) => p.flagKey === 'sampleCat')!;
+        expect(cat).toBeDefined();
+        expect(ids).toContain(cat.name);
+    });
+
+    it('infers a plugin from a valued (non-boolean) flagKey set off its default (--branch-omega)', () => {
+        const bo = allPlugins().find((p) => p.flagKey === 'branchOmega')!;
+        expect(bo).toBeDefined();
+        expect(activePluginIdsFromOptions({ branchOmega: 'A,B' })).toContain(bo.name);
+        // absent / empty ⇒ not active
+        expect(activePluginIdsFromOptions({})).not.toContain(bo.name);
+    });
+
+    it('a boolean flagKey left false does NOT activate its plugin', () => {
+        const cat = allPlugins().find((p) => p.flagKey === 'sampleCat')!;
+        expect(activePluginIdsFromOptions({ sampleCat: false })).not.toContain(cat.name);
+    });
+
+    it('a plain manifest (no plugin flags active) yields no plugin ids', () => {
+        expect(activePluginIdsFromOptions({ input: 'aln.sto', steps: 1000 })).toEqual([]);
+    });
+
+    it('is deterministic (registry order) and de-duplicated', () => {
+        const a = activePluginIdsFromOptions({ sampleCat: true, mixfrag: true });
+        const b = activePluginIdsFromOptions({ mixfrag: true, sampleCat: true });
+        expect(a).toEqual(b);                       // order follows the registry, not the options bag
+        expect(new Set(a).size).toBe(a.length);     // no dupes
+    });
+});
+
+describe('code.plugins in a signed attestation', () => {
+    const mkClaim = (): BlockClaim => ({
+        chainId: 's1', height: 0, manifestHash: 'aa'.repeat(32), prevStateHash: '00'.repeat(32),
+        seedIn: '01', steps: 1000, nextStateHash: '11'.repeat(32), seedOut: '02', tier: 'wasm-f64',
+    });
+
+    /** Mirror of ledger-client's assembly: kernelProvenance() + inferred plugins → signed block. */
+    function attestedBlock(manifestOptions: Record<string, unknown>) {
+        const code = kernelProvenance();
+        const plugins = activePluginProvenance(activePluginIdsFromOptions(manifestOptions));
+        if (plugins.length > 0) code.plugins = plugins;
+        return signBlock(generateIdentity(), mkClaim(), { code, platform: gatherPlatform() });
+    }
+
+    it('a plugin-activating manifest puts that plugin id in code.plugins and the block verifies', () => {
+        const cat = allPlugins().find((p) => p.flagKey === 'sampleCat')!;
+        const block = attestedBlock({ sampleCat: true });
+        expect(block.code!.plugins).toBeDefined();
+        expect(block.code!.plugins!.map((p) => p.id)).toContain(cat.name);
+        expect(verifyBlock(block)).toBe(true);
+    });
+
+    it('a plain manifest leaves code.plugins UNSET (no empty array)', () => {
+        const block = attestedBlock({ input: 'aln.sto' });
+        expect(block.code!.plugins).toBeUndefined();
+        expect(verifyBlock(block)).toBe(true);
+    });
+
+    it('tampering a plugin id breaks verification (plugins are covered by the signature)', () => {
+        const block = attestedBlock({ sampleCat: true });
+        expect(verifyBlock(block)).toBe(true);
+        const tampered = { ...block, code: { ...block.code!, plugins: [{ id: 'evil-plugin' }] } };
+        expect(verifyBlock(tampered)).toBe(false);
+        // sanity: the tamper only changed the plugins field, blockId is unchanged (concordance invariant)
+        const { signer: _s, signature: _sig, code: _c, platform: _p, ...claim } = tampered;
+        expect(blockId(claim as BlockClaim)).toBe(blockId(mkClaim()));
+        // and the digest the signature must match indeed differs after the tamper
+        expect(attestDigest(blockId(claim as BlockClaim), tampered.code!, tampered.platform!))
+            .not.toEqual(attestDigest(blockId(mkClaim()), block.code!, block.platform!));
     });
 });
