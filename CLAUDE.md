@@ -35,11 +35,11 @@ as it completes (don't let them pile up) and fix its in-repo path references whe
 
 ## Current state (last updated 2026-07-08)
 
-The MCMC kernel is validated and the fast suite is green (2228 tests / 263 suites, ~4 min on `main`;
-the one `ledger-sqlite-store` failure is a pre-existing native-binding env issue, not kernel).
-On the `nn-kernel` branch the count rises with the neural-kernel test suites. Rebuild WASM after any
-`rust/src` pull. NOTE: on Ubuntu-20.04 boxes `ledger-sqlite-store` also fails to build locally —
-`better-sqlite3` v12 needs a C++20 compiler (g++-9 here only does C++2a); CI builds it.
+The MCMC kernel is validated and the fast suite is green. On `main`: 2228 tests / 263 suites, ~4 min.
+On the `nn-kernel` branch (current, re-merged with `origin/main` 2026-07-08): 2281 passing / 273 suites,
+~4 min. The lone `ledger-sqlite-store` failure (2 tests) is a pre-existing native-binding env issue,
+NOT kernel — on Ubuntu-20.04 boxes `better-sqlite3` v12 needs a C++20 compiler (g++-9 here only does
+C++2a); CI builds it. Rebuild WASM after any `rust/src` pull.
 Recent landmarks (do **not** re-open these as if open — they are done):
 
 ### MCMC kernel

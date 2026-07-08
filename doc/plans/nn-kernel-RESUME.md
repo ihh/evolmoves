@@ -15,7 +15,25 @@ compact index; §0 is the detail.
 - `origin/main` was merged into `nn-kernel` **twice** this session: (1) EvolBrew front-end + browser-safe
   runner refactors; (2) the det-math **WASM-everywhere seam** (all chain transcendentals via `Util.*` →
   Rust-libm) + the **ledger** subsystem. So nn-kernel is current with main through `92f0e28`.
-  **main has since advanced — re-merge current main first when you resume** (`git fetch && git merge origin/main`).
+
+### 2026-07-08 re-merge with `origin/main` (the whole BMTR program, PR#29/#30) — DONE
+- Merged `origin/main` (47 commits: BMTR batched-MTM + deferred-pendant, ledger server, doc-sync) into
+  nn-kernel (merge `51b0220`). Fast suite green (2281 passing / 273 suites; only the env `ledger-sqlite-store`
+  fails). No `rust/src` change in the merge ⇒ no WASM rebuild needed.
+- **Three conflicts, resolved:** (a) `mcmc-runner.ts` `ReattachMTMOpts` — kept BOTH nn-kernel's
+  `attachmentResidual` and main's `batch` fields; the BMTR batched path's `reattachTrace` now also populates
+  nn-kernel's featurizer fields (`candL/candN/sSubst`, the last captured β-less via a new `scoreG` `sSubstOut`
+  out-param — deterministic, no rng, only when `logTrajectory && external==='carried'`). (b) `CLAUDE.md` header.
+  (c) **`felsenstein-marginals.ts` (add/add) — the interesting one.** main's commit `2b9caf6` refactored
+  `computeColumnNodeMarginals` to delegate to the shared `carried-clv.ts:insideOutsideMessages` (DRY, one
+  inside-outside impl); nn-kernel had its own inline `pullUp` outside pass. The two are numerically equal but
+  **bit-different** (main keeps the outside message `logπ`-LESS and adds `logπ` once at the marginal; nn-kernel's
+  inline carried `logπ` in β via a `+logπ/−logπ` dance — float add isn't associative). **Resolution (DRY):** kept
+  main's unified `computeColumnNodeMarginals` and **reformulated the nn framework** (`nn-tree-mp.ts`) to match
+  `insideOutsideMessages`' convention — `felsInit` is now `logπ`-less, `felsExpmEdge.outsideMessage` drops the
+  dance, and a new optional `TreeMPPass.marginalPrior` (= `logπ` for FelsExpm) folds the prior in at the readout
+  as `(prior+α)+β`. The INC-A `Object.is` gate (`nn-tree-mp-reduction`) passes against the shared primitive.
+  So the framework's reduction anchor is now **`insideOutsideMessages`**, not the old inline pass.
 - Fast suite: **254/255 green**. The one red, `ledger-sqlite-store`, is ENVIRONMENTAL — `better-sqlite3`
   v12 needs a C++20 compiler and this box has only g++-9 (C++2a); its native binding can't build locally
   (JS deps installed via `--ignore-scripts`). NOT an nn defect; CI builds it.
