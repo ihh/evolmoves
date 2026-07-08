@@ -7,14 +7,14 @@ import { type SignedBlock, type KeyClaim, type BlockClaim, type PlatformFingerpr
 import type { LedgerIdentity } from './identity';
 import type { ManifestInput } from './ledger-handlers';
 import { gatherPlatform, kernelProvenance, type GpuAdapterInfo } from './platform';
-import { checkLedgerSafeManifest, ledgerSafeWarning } from './ledger-safe';
+import { checkLedgerSafeManifest, tierForcingWarning, nonBindingWarning } from './ledger-safe';
 
 export interface LedgerResponse<T = Record<string, unknown>> { status: number; body: T; }
 
 type PostBlockBody = { status: 'discovery' | 'confirmation' | 'rejected'; blockId?: string; reason?: string };
 
 export class LedgerClient {
-    /** @param warn where the courtesy ledger-safe refusal is surfaced (defaults to `console.warn`). */
+    /** @param warn where the courtesy manifest-role warning / refusal is surfaced (defaults to `console.warn`). */
     constructor(
         private readonly baseUrl: string,
         private readonly fetchImpl: typeof fetch = fetch,
@@ -38,24 +38,29 @@ export class LedgerClient {
     getData(token: string) { return this.get('/data/' + token); }
     getBoard(token: string) { return this.get('/board/' + token); }
 
-    /** CLIENT-SIDE courtesy pre-flight: if `manifestOptions` is given and carries a deliberately-active
-     *  non-ledger-safe option, warn and return a local refusal (status 0, `rejected`) WITHOUT posting — so
-     *  the volunteer doesn't burn compute on blocks nobody can independently confirm.  Returns `null` when
-     *  there is nothing to refuse (no options supplied, or all reproducible).  See {@link checkLedgerSafeManifest}.
+    /** CLIENT-SIDE courtesy pre-flight on `manifestOptions` (a posted manifest declares WHAT the result is,
+     *  not HOW to compute it).  Returns a local refusal (status 0, `rejected`) WITHOUT posting when a
+     *  deliberately-active TIER-FORCING option is present (an unenforceable / uncheckable backend choice) —
+     *  so the volunteer doesn't burn compute on blocks nobody can independently confirm.  A deliberately-active
+     *  NON-BINDING field only earns a warning; the block is still posted (returns `null`).  Returns `null` when
+     *  there is nothing to act on (no options supplied, or all binding).  See {@link checkLedgerSafeManifest}.
      *  This is purely client-side — the server stays reproducibility-agnostic (concordance is the arbiter). */
     private ledgerSafePreflight(manifestOptions?: Record<string, unknown>): LedgerResponse<PostBlockBody> | null {
         if (!manifestOptions) return null;
-        const { ok, offending } = checkLedgerSafeManifest(manifestOptions);
-        if (ok) return null;
-        const reason = ledgerSafeWarning(offending);
-        this.warn(reason);
-        return { status: 0, body: { status: 'rejected', reason } };
+        const { ok, tierForcing, nonBinding } = checkLedgerSafeManifest(manifestOptions);
+        if (!ok) {                                     // tier-forcing present ⇒ DECLINE to post entirely
+            const reason = tierForcingWarning(tierForcing);
+            this.warn(reason);
+            return { status: 0, body: { status: 'rejected', reason } };
+        }
+        if (nonBinding.length > 0) this.warn(nonBindingWarning(nonBinding));   // WARN and proceed
+        return null;
     }
 
     /** Sign a block claim with the contributor identity and post it — the per-epoch ledger contribution.
      *  The main thread holds the key (localStorage); the worker only produces the unsigned {@link BlockClaim}.
      *  Pass `attest` to ride a signed provenance attestation alongside the block (blockId is unchanged).
-     *  Pass the run's `manifestOptions` to enable the ledger-safe pre-flight (see {@link ledgerSafePreflight});
+     *  Pass the run's `manifestOptions` to enable the manifest-role pre-flight (see {@link ledgerSafePreflight});
      *  omit it to post unconditionally (the pre-flight is off, back-compatible with existing callers). */
     signAndPostBlock(
         claim: BlockClaim,
@@ -71,7 +76,7 @@ export class LedgerClient {
     /** Convenience: post the block WITH a provenance attestation auto-filled from {@link kernelProvenance} +
      *  {@link gatherPlatform} (pass a WebGPU `adapter.info` as `gpuInfo` when the run used the GPU).  The
      *  attestation is signed but does NOT enter the blockId, so concordance is preserved.  `manifestOptions`
-     *  (if supplied) drives the same ledger-safe pre-flight as {@link signAndPostBlock}. */
+     *  (if supplied) drives the same manifest-role pre-flight as {@link signAndPostBlock}. */
     signAndPostAttestedBlock(claim: BlockClaim, identity: LedgerIdentity, gpuInfo?: GpuAdapterInfo, manifestOptions?: Record<string, unknown>) {
         return this.signAndPostBlock(claim, identity, { code: kernelProvenance(), platform: gatherPlatform(gpuInfo) }, manifestOptions);
     }
