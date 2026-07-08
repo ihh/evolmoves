@@ -1,16 +1,21 @@
 /**
- * DIAG (M3b, the RB grounding): with the MIDPOINT held FIXED (one split history h_m), is the pendant
- * pair-HMM path probability proportional to the full target across ALL pendant alignments φ_mx?  I.e.
+ * DIAG (M3b grounding). Three findings, all with the MIDPOINT held FIXED (one split history h_m):
  *
- *     logLHPrime(φ) − logP_pendant(φ)  =  const   (independent of φ)
+ * (1) FLATNESS: `logLHPrime(φ) − logP_pendant(φ)` is constant across ALL pendant alignments φ_mx (to
+ *     3.6e-14) ⇒ the pendant pair-HMM path prob is proportional to the full target given a fixed
+ *     midpoint, so the pendant is exactly Rao-Blackwellisable inside reattachMTM's sampled-midpoint
+ *     structure.  (Contrast _diag_pendant_phi_independence, which resampled BOTH → 5.3-nat spread.)
  *
- * If flat, the pendant Forward is the EXACT conditional π(φ_mx | h_m, rest of tree) given a fixed
- * midpoint — so the pendant may be Rao-Blackwellised (scored by its marginal getLogForward, sampled
- * only for the winner) inside reattachMTM's sampled-midpoint structure.  This is the per-φ claim, which
- * is STRONGER than the sums-match (M = getLogForward + const) the M3a oracle showed.
+ * (2) `G = tkf92RootLengthLogProb(Lm)`: the offset between the ALIGNMENT marginal
+ *     (`logSumExp_φ logPairAlignProb`, ₂F₁, indel-orderings summed) and the recipe pieces is exactly
+ *     m's TKF92 length prior (equilibrium divided out by the odds emissions).
  *
- * Contrast: _diag_pendant_phi_independence varied the SEED (resampling BOTH midpoint and pendant) and
- * saw a 5.3-nat spread — that conflated the midpoint.  Here the midpoint is fixed; only φ_mx varies.
+ * (3) THE STATE-PATH AUGMENTATION (why the move does NOT subtract G): `SmideForwardMatrix.getLogForward`
+ *     (sums SMIDE STATE PATHS) ≠ `logSumExp_φ logPairAlignProb` (sums ALIGNMENTS, ₂F₁-marginalising
+ *     orderings) — a ~0.05-nat, φ-independent state-path augmentation term.  reattachMTM's augmented
+ *     w_z weight runs on the STATE-PATH-augmented getLogForward (via `bd.logAlignMarginalFwd`), NOT the
+ *     alignment marginal.  So the deferred move uses `W` (getLogForward-based) directly and inherits
+ *     reattachMTM's DB; the G/alignment-marginal (findings 1–2) is a DIFFERENT object, not the weight.
  */
 import { parseTreeAndMSA, History, BuildMSA, SplitBranch, AddBranch } from '../history';
 import { GetPair } from '../msa';
@@ -19,9 +24,13 @@ import { PairwiseAlignment, PairwiseAlignmentMap } from '../pairalign';
 import { Alphabet, createDummyAlphabetMapping } from '../sequence';
 import { DenseRateMatrix } from '../submat';
 import { makeBranchKey, GetTreeNodes, Node } from '../tree';
-import { TKF92Params, TKF92JointPairHMM } from '../tkf';
+import { TKF92Params, TKF92JointPairHMM, tkf92RootLengthLogProb } from '../tkf';
 import { logHistoryRootPSWM } from '../felsenstein';
 import { logPairAlignProb } from '../hmm';
+import { logSumExp } from '../mathutil';
+import { SmideForwardMatrix } from '../smide';
+import { FullEnvelope } from '../envelope';
+import { marginalReattachWeightsForEdge } from '../reattach-marginal';
 
 const dna: Alphabet = ['A', 'C', 'G', 'T'];
 function params(): TKF92Params {
@@ -68,7 +77,7 @@ test('DIAG fixed-midpoint: logLHPrime(φ) − logP_pendant(φ) is FLAT across pe
   const lt = makeTKFLogLikelihood(p);
   const l_mx = 0.45;
   const cases: Array<[string, string, number]> = [['P', 'R', 0.5], ['A', 'P', 0.35], ['B', 'P', 0.5], ['C', 'Q', 0.6], ['D', 'Q', 0.4]];
-  let worstSpread = 0;
+  let worstSpread = 0, worstG = 0;
   for (const [ls, ns, u] of cases) {
     const l = c.nodeName.nameToNode.get(ls)!, n = c.nodeName.nameToNode.get(ns)!;
     const x = Math.max(...GetTreeNodes(c.tree)) + 2;
@@ -78,20 +87,33 @@ test('DIAG fixed-midpoint: logLHPrime(φ) − logP_pendant(φ) is FLAT across pe
     const seqm = logHistoryRootPSWM(hm, m, p.sub);
     const seqx = logHistoryRootPSWM(hx, x, p.sub);
     const pendantHMM = new TKF92JointPairHMM(p, l_mx);
-    const diffs: number[] = [];
+    const diffs: number[] = []; const pends: number[] = [];
     for (const phi of enumPW(Lm, Lx)) {
       const lhp = await lt(AddBranch(m, x, hm, hx, l_mx, phi));
       if (!Number.isFinite(lhp)) continue;
       const pend = logPairAlignProb(pendantHMM, phi, seqm, seqx);   // pendant HMM path prob
       if (!Number.isFinite(pend)) continue;
-      diffs.push(lhp - pend);
+      diffs.push(lhp - pend); pends.push(pend);
     }
     const spread = Math.max(...diffs) - Math.min(...diffs);
     worstSpread = Math.max(worstSpread, spread);
+    // Direct check: does SmideForwardMatrix.getLogForward == logSumExp_φ logPairAlignProb?
+    const nStates = pendantHMM.getLogTransitionMatrix().length;
+    const gLFfwd = new SmideForwardMatrix(pendantHMM, seqm, seqx, FullEnvelope(seqm.length, seqx.length, nStates)).getLogForward();
+    const gLFsum = logSumExp(pends);
     // eslint-disable-next-line no-console
-    console.log(`(${ls},${ns})@${u}: nφ=${diffs.length}  spread of [logLHPrime − logP_pendant] = ${spread.toExponential(3)}`);
+    console.log(`  getLogForward(SmideForward)=${gLFfwd.toFixed(6)}  logSumExp_φ logPairAlignProb=${gLFsum.toFixed(6)}  Δ=${(gLFfwd - gLFsum).toExponential(3)}`);
+    // C1 = the flat value = logLHPrime − logP_pendant.  G_true = (m-inv + non-pendant-indel) − C1.
+    const C1 = diffs[0];
+    const [{ mInvisibleSub, logIndelRest }] = await marginalReattachWeightsForEdge(c, hx, l, n, x, [{ u, l_mx }], p);
+    const Gtrue = (mInvisibleSub + logIndelRest) - C1;
+    const Ghyp = tkf92RootLengthLogProb(Lm, p.indel);
+    // eslint-disable-next-line no-console
+    console.log(`(${ls},${ns})@${u}: spread=${spread.toExponential(2)}  Lm=${Lm}  G_true=${Gtrue.toFixed(6)}  rootLenProb(Lm)=${Ghyp.toFixed(6)}  Δ=${(Gtrue - Ghyp).toExponential(2)}`);
+    worstG = Math.max(worstG, Math.abs(Gtrue - Ghyp));
   }
   // eslint-disable-next-line no-console
-  console.log(`WORST spread = ${worstSpread.toExponential(3)}  (flat ⇒ pendant Forward is the exact φ-conditional given a fixed midpoint)`);
+  console.log(`WORST flatness spread = ${worstSpread.toExponential(3)};  WORST |G_true − rootLenProb(Lm)| = ${worstG.toExponential(3)}`);
   expect(worstSpread).toBeLessThan(1e-9);
+  expect(worstG).toBeLessThan(1e-9);   // G = m's length prior alone (equilibrium divided out by odds)
 });

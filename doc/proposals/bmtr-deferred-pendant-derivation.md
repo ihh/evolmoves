@@ -47,23 +47,29 @@ contributes zero to the weight and only rides into `H'`.  **Mixing corollary** (
 The deferred move keeps sampling the midpoint, so like-to-like is preserved exactly where it matters;
 deferring the pendant changes neither the weight nor the acceptance.
 
-## 3. The weight (what must be computed cheaply)
+## 3. The weight (NO G subtraction — it is `reattachMTM`'s augmented weight)
 
-`reattachMTM` gets the per-candidate weight `M = C1 + getLogForward` for free from
-`logLHPrime − logProbAlignFwd` at its sampled pendant.  The deferred move must produce the SAME `M`
-WITHOUT a full Felsenstein per candidate, so it needs `C1` cheaply from `h_m`:
+`reattachMTM`'s per-candidate weight is the **augmented w_z weight**, `(logLHPrime − logProbAlignFwd)
++ lifts − mid − q`, and it runs on the **state-path-augmented** pendant marginal `getLogForward`
+(`SmideForwardMatrix.getLogForward`, summing SMIDE STATE PATHS) — via `bd.logAlignMarginalFwd`; P3a
+confirms `logLHPrime − logProbAlignFwd = getLogForward + non-pendant-indel`.  So the deferred weight is
 
 ```
-M(c) = getLogForward + C1,     C1 = m-inv-sub + non-pendant-indel − G
+W_deferred(c) = getLogForward + m-inv-sub + non-pendant-indel   (= marginalReattachWeight's W)
+                + lifts − mid − q                                (the coordinate/midpoint terms the move computes anyway)
 ```
 
-where `G` is m's ancestral (root-length + equilibrium) prior — the joint pendant-HMM's m-generation
-term, spurious for the weight because the midpoint already carries m's generation via `logProbMid` +
-the (l,m)/(m,n) branch terms.  `marginalReattachWeight` (M3a) already computes `getLogForward +
-m-inv-sub + non-pendant-indel = M + G`; the deferred weight is that **minus `G`**.  Recovering `G`
-(gated to machine precision against the brute-force marginal oracle) is the one open computational
-task (§6); it is an EFFICIENCY requirement (to use the cheap batched Forward), not a correctness one —
-the weight itself is exactly `reattachMTM`'s.
+`marginalReattachWeight`'s `W = getLogForward + m-inv + non-pendant-indel` IS the (target − align) part
+of `reattachMTM`'s weight — **no correction term**.  DB is inherited by matching `reattachMTM`'s weight.
+
+**Why there is NO `G` subtraction** (the detour, recorded so it is not re-attempted): the brute-force
+oracle's `M = logSumExp_φ logTarget` is the **alignment** marginal (`logTarget` uses the ₂F₁, summing
+indel orderings).  `W` differs from it by `M − W ≈ 3.5` = (state-path augmentation term, ~0.05) +
+(m's TKF92 length prior `G = tkf92RootLengthLogProb(Lm)`).  BUT the augmented-MH move runs on the
+STATE-PATH-augmented weight (`getLogForward` sums state paths, the lifts are `logSampledPathsProb`
+state-path augmentation densities), NOT the alignment marginal.  Subtracting `G` to force `W` onto the
+alignment marginal would move it AWAY from `reattachMTM`'s weight.  The state-path augmentation is a
+FEATURE of `getLogForward`, not an error (`_diag_marginal_G_recovery`, findings 1–3).
 
 ## 4. The move
 
@@ -72,8 +78,8 @@ the external proposal `g` (the M4 seam):
 
 1. **Sample the midpoint** path (triad proposal) → fixes m's columns + `h_m`; book `logProbMid`.
 2. **Score the pendant marginal** `getLogForward` (batched linear-space Forward, no traceback) and
-   form `M(c) = getLogForward + C1` (§3).
-3. Weight `logW_k = M(c_k) + lifts − logProbMid_k − logQ_k` — `reattachMTM`'s weight, pendant-free.
+   form the (target − align) part `W = getLogForward + m-inv-sub + non-pendant-indel` (§3, no G).
+3. Weight `logW_k = W_k + lifts − logProbMid_k − logQ_k` — `reattachMTM`'s augmented weight, pendant-free.
 4. Select `c* ∝ exp(logW_k)`; MTM acceptance `min(1, ΣW/ΣW̃)` — `reattachMTM`'s, unchanged.
 5. **Sample the winner's pendant** `φ_mx ~` the pendant Forward (exact conditional given `c*`'s
    midpoint) → the concrete `H'`.
@@ -83,17 +89,21 @@ pendant is drawn from the same exact conditional).
 
 ## 5. Reductions / gates
 
-- **Weight identity:** `M(c)` from §3 must equal `reattachMTM`'s `logLHPrime − logProbAlignFwd` at any
-  sampled pendant (φ-flat, already 3.6e-14) AND the brute-force marginal oracle (the `G` gate).
+- **Weight identity (the real gate):** `W_deferred(c)` (§3, incl. lifts) must equal `reattachMTM`'s
+  actual per-candidate weight at any sampled pendant — φ-flat given the midpoint (already 3.6e-14 for
+  the `logLHPrime − logProbAlignFwd` part).  NOT the ₂F₁ alignment marginal (that differs by the
+  state-path augmentation + length prior — see §3).
 - **Flux-balance DB:** must reproduce `_stat_db_batch_reattach`'s numbers (same target, same candidate
   set; a different *proposal*, so DB is the check that it is a valid proposal).
 - **`N=1`, `g` = point mass:** reduces to a single-branch reattach + pendant sample.
 
-## 6. Open computational task (not a correctness question)
+## 6. Resolved: no open weight-recovery task
 
-`G` recovery: my first analytic guess (`tkf92RootLengthLogProb(Lm) + Σ_cols logSumExp(logπ+seqm)`) was
-off by ~18 nats.  Nail the correct m-ancestral-prior term against the oracle so `M(c) = getLogForward +
-m-inv + non-pendant-indel − G` matches the brute-force marginal to machine precision.  Task #18.
+The `G`/"exact marginal `M(c)`" line of §3 in earlier drafts is CLOSED as a detour (the alignment
+marginal is the wrong object; the move uses the state-path-augmented `W`).  What remains is the ordinary
+implementation of the move (§4) reusing `reattachMTM`'s weight/lift/mid/q machinery with the pendant
+scored by `getLogForward` and sampled for the winner only — task #19.  The state-path augmentation and
+length prior are characterised in `_diag_marginal_G_recovery` (findings 1–3) for the record.
 
 ## 7. Proposed `batch-reattach.tex` amendment (apply only after approval)
 
