@@ -384,6 +384,31 @@ code {
 /* the collapsed Advanced-movers group sits below the two visible groups with the same divider rhythm */
 .move-advanced { margin-top: .2rem; border-top: 1px solid var(--border); padding-top: .9rem; }
 
+/* ---- registry-driven move rows (MovesSection) ---- */
+.move-row { padding: .3rem 0; }
+.move-row + .move-row { border-top: 1px dashed var(--border); }
+.move-head { display: flex; align-items: center; gap: .5rem; flex-wrap: wrap; }
+.move-toggle { display: flex; align-items: center; gap: .45rem; cursor: pointer; font-size: .9rem; }
+.move-toggle input { margin: 0; }
+.move-name { font-weight: 500; }
+.move-weight { width: 4.5rem; margin-left: auto; text-align: right; }
+.move-summary { margin: .15rem 0 0 1.55rem; }
+.move-illegal { margin: .1rem 0 0 1.55rem; color: var(--text-3); font-style: italic; }
+.move-disabled .move-toggle { cursor: not-allowed; color: var(--text-3); }
+.move-disabled .move-name { color: var(--text-3); }
+.bmtr-options { margin: .4rem 0 .2rem 1.55rem; }
+.move-advanced-list { margin-top: .3rem; }
+.move-advanced-list > summary { cursor: pointer; font-size: .82rem; color: var(--text-2); }
+
+/* the small "GPU" affordance on a move with a WebGPU kernel: muted when merely available, accent when
+   the GPU backend is selected (the move's kernel is live). */
+.gpu-badge {
+    display: inline-block; font: 600 .62rem/1.4 var(--sans); letter-spacing: .04em;
+    padding: .05rem .32rem; border-radius: .4rem; vertical-align: middle;
+    background: var(--border); color: var(--text-3);
+}
+.gpu-badge.gpu-live { background: var(--accent-soft); color: var(--accent); }
+
 .muted { color: var(--text-2); } .small { font-size: .84rem; }
 
 /* ---- manifest preview ---- */

@@ -343,6 +343,7 @@ export function App() {
                         indelOverrideName={indelOverrideName}
                         activeDescriptors={activeDescriptors}
                         sel={sel}
+                        gpuActive={gpuPolicy === 'both'}
                     />
 
                     <MCMCPanel sel={sel} />
