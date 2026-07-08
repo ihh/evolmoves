@@ -8,7 +8,7 @@ import { utf8ToBytes } from '@noble/hashes/utils.js';
 import { InMemoryStore } from '../ledger/storage';
 import { submitManifest, postBlock, postKeyClaim, getWork, recomputeReputation, getLeaderboard, getData, getBoard } from '../ledger/ledger-handlers';
 import { generateIdentity, signBytes, toHex, type LedgerIdentity } from '../ledger/identity';
-import { signBlock, signKeyClaim, blockId, type BlockClaim, type PlatformFingerprint } from '../ledger/block';
+import { signBlock, signKeyClaim, blockId, type BlockClaim, type PlatformFingerprint, type CodeProvenance } from '../ledger/block';
 
 const MID = 'aa'.repeat(32);
 const ownerSigHex = (id: LedgerIdentity, mid = MID) => toHex(signBytes(id, utf8ToBytes(mid)));
@@ -126,16 +126,18 @@ describe('ledger handlers', () => {
         const alice = generateIdentity(), bob = generateIdentity(), claim = mkClaim();
         const platA: PlatformFingerprint = { os: 'darwin', arch: 'arm64', engine: 'node-v20' };
         const platB: PlatformFingerprint = { os: 'linux', arch: 'x64', engine: 'node-v22', gpu: { vendor: 'nvidia', architecture: 'turing', device: '2080ti' } };
+        const codeA: CodeProvenance = { hash: 'aa'.repeat(8), version: '1.0.0' };
+        const codeB: CodeProvenance = { hash: 'bb'.repeat(8), version: '1.1.0', plugins: [{ id: 'mixdom' }] };
         // discovery WITH attestation, then a byte-identical confirmation on a DIFFERENT platform
-        expect((await postBlock(store, signBlock(alice, claim, { codeHash: 'aa'.repeat(8), platform: platA }), 100)).status).toBe('discovery');
-        expect((await postBlock(store, signBlock(bob, claim, { codeHash: 'bb'.repeat(8), platform: platB }), 200)).status).toBe('confirmation');
+        expect((await postBlock(store, signBlock(alice, claim, { code: codeA, platform: platA }), 100)).status).toBe('discovery');
+        expect((await postBlock(store, signBlock(bob, claim, { code: codeB, platform: platB }), 200)).status).toBe('confirmation');
         const rec = (await store.getBlock(blockId(claim)))!;
         // discoverer's attestation rides on the stored block
-        expect(rec.block.codeHash).toBe('aa'.repeat(8));
+        expect(rec.block.code).toEqual(codeA);
         expect(rec.block.platform).toEqual(platA);
         // confirmer's own (different) attestation retained per-post — enables cross-platform forensic grouping
         expect(rec.confirmers).toHaveLength(1);
-        expect(rec.confirmers[0].attestation).toEqual({ codeHash: 'bb'.repeat(8), platform: platB });
+        expect(rec.confirmers[0].attestation).toEqual({ code: codeB, platform: platB });
     });
 
     it('postBlock still accepts bare (un-attested) blocks; no attestation stored', async () => {
@@ -144,7 +146,7 @@ describe('ledger handlers', () => {
         expect((await postBlock(store, signBlock(a, claim), 0)).status).toBe('discovery');
         expect((await postBlock(store, signBlock(b, claim), 1)).status).toBe('confirmation');
         const rec = (await store.getBlock(blockId(claim)))!;
-        expect(rec.block.codeHash).toBeUndefined();
+        expect(rec.block.code).toBeUndefined();
         expect(rec.confirmers[0].attestation).toBeUndefined();
     });
 
