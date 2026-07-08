@@ -1,169 +1,120 @@
-# M3b — deferred-pendant reattachment: derivation for review
+# M3b — deferred-pendant reattachment: derivation (for review)
 
-**Status:** derivation for Ian's proof-review, BEFORE any code (per `reason-dont-experiment-for-db`
-+ the amendment waiver: draft the md proposal first).  Contains a proposed `batch-reattach.tex`
-amendment (§8) to apply only after approval.
+**Status:** derivation settled with Ian in dialogue; grounded numerically.  Contains a proposed
+`batch-reattach.tex` amendment (§7) to apply ONLY after explicit approval (LaTeX is definitive).
 
-**Goal.** A reattachment move that selects the attachment coordinate `c` (target branch, split `u`,
-pendant length `ℓ_mx` [, dated rates]) using the pendant-**marginal** weight — WITHOUT sampling a
-pendant alignment for every candidate — and then samples the pendant for the **winner only**.  This
-is what lets an external (neural) coordinate proposal drive selection cheaply (one Forward, no
-traceback, per candidate) and is the payoff the M1–M4 marginal machinery was built for.
-
----
-
-## 1. What is NOT true (the refuted shortcut)
-
-The tempting argument — "the deferred move is a free Rao-Blackwellization of `batchReattachMTM`
-because its per-candidate weight `logLHPrime(φ) − logProbAlignFwd(φ)` is φ-independent" — is **false**.
-`_diag_pendant_phi_independence` measures a **~5.3-nat spread** of that quantity across sampled
-pendants at a fixed candidate.  `logProbAlignFwd` is the *proposal* density of the sampled alignment,
-not the exact target conditional `π(φ|c)`; their ratio (the MH importance weight) is φ-dependent by
-design.  So the sampled-pendant weight genuinely depends on which φ was drawn, and one cannot simply
-"not sample" the losers and keep `batchReattachMTM`'s weight.
-
-The refutation, though, removes the need for φ-independence entirely (§2).
+**Goal.** A reattachment move that scores each candidate (attachment branch × midpoint+pendant
+lengths) by its pendant **marginal** — WITHOUT sampling a pendant alignment per candidate — via the
+parallel linear-space Forward, and samples the actual pendant `φ_mx` for the **winner only**.  This is
+the payoff the M1–M4 marginal machinery was built for (and where the batched linear-space Forward,
+inc 5, pays off — inc 6).
 
 ---
 
-## 2. The construction: Metropolis-within-Gibbs
+## 1. The result, in one line
 
-State `(c, φ)`: attachment coordinate `c` of the pruned subtree `x`, pendant `(m,x)` alignment `φ`.
-Target `π(c,φ) = π(H)`.  Factor over the pendant:
+**The deferred move is `reattachMTM` reorganised to defer the pendant sample — not a new move.  DB is
+INHERITED from `reattachMTM`, not re-derived.**  Two auxiliaries, treated differently:
+
+- **Midpoint path** — a triad-HMM *proposal* (Ian: not exact, for efficiency).  Must be SAMPLED per
+  candidate and corrected via `logProbMid` / the w_z lifts — `reattachMTM`'s machinery, unchanged.
+- **Pendant alignment `φ_mx`** — given the sampled midpoint, the pendant pair-HMM Forward is the
+  EXACT conditional `π(φ_mx | h_m, rest)`.  So the pendant is Rao-Blackwellised: scored by its
+  marginal `getLogForward` (the batched linear-space Forward over many candidates), with the concrete
+  `φ_mx` sampled for the winner only.
+
+## 2. Why the pendant can be deferred but the midpoint cannot (grounded)
+
+The false start (`_diag_pendant_phi_independence`): `logLHPrime(φ) − logProbAlignFwd(φ)` varies ~5.3
+nats across sampled trials — so it looked like the pendant mattered.  But that resampled BOTH midpoint
+and pendant.  Holding the **midpoint fixed** (`_diag_marginal_G_recovery`) and varying only `φ_mx`:
 
 ```
-π(c,φ) = π_marg(c) · π(φ|c),     π_marg(c) = Σ_φ π(c,φ) = exp(M(c)).
+logLHPrime(φ) − logP_pendant(φ) = const    (flat to 3.6e-14, incl. gapped edges B/D)
 ```
 
-The move is the composition **`G_φ ∘ K_c`**:
+Since `logProbAlignFwd(φ) = logP_pendant(φ) − getLogForward`, this gives
 
-- **`K_c`** — a `π_marg`-reversible MTM kernel on the coordinate `c` alone (it does NOT read `φ`).
-- **`G_φ`** — the EXACT Gibbs draw `φ ~ π(·|c)`.
+```
+logLHPrime(φ) − logProbAlignFwd(φ) = C1 + getLogForward     — φ-INDEPENDENT, given the midpoint.
+```
 
-Metropolis-within-Gibbs invariance: if `K_c` leaves `π_marg` invariant and `G_φ` is the exact
-conditional, `G_φ ∘ K_c` leaves `π` invariant.  Both factors are standard; the composite is a correct
-`π`-sampler.  **Crucially, φ-independence is not required** — `K_c` uses the marginal `M(c)`, and the
-winner's pendant is *refreshed* by an exact Gibbs, not carried from a proposal.
+So `reattachMTM`'s per-candidate weight does not depend on which pendant it sampled (the w_z lifts also
+exclude the pendant — `destLiftSum = L_lm+L_mn+L_ik`, the `L_mx` subtracted out).  The pendant sample
+contributes zero to the weight and only rides into `H'`.  **Mixing corollary** (Ian's question): the
+"compare like-to-like" MTM principle — sample the auxiliary whose weight is a noisy one-sample estimate
+— applies to the MIDPOINT (a proposal, genuinely noisy) and NOT the pendant (weight exact, noiseless).
+The deferred move keeps sampling the midpoint, so like-to-like is preserved exactly where it matters;
+deferring the pendant changes neither the weight nor the acceptance.
 
-### 2a. `K_c` — marginal MTM on the coordinate
+## 3. The weight (what must be computed cheaply)
 
-Prune `x` (deterministic given `(j,x)`) → contracted tree `T'`, current coordinate `c₀`.
+`reattachMTM` gets the per-candidate weight `M = C1 + getLogForward` for free from
+`logLHPrime − logProbAlignFwd` at its sampled pendant.  The deferred move must produce the SAME `M`
+WITHOUT a full Felsenstein per candidate, so it needs `C1` cheaply from `h_m`:
 
-1. Draw `N` trial coordinates `c_1..c_N ~ g(·|T')` (the external proposal: uniform / likelihood /
-   neural — the M4 seam; or exhaustive over candidate branches).
-2. Weight `logW_k = M(c_k) − log g(c_k)` (the standard MTM-independence weight, LLW with
-   `λ(c₀,c_k)=1/[g(c₀)g(c_k)]` ⇒ `w = π_marg(c_k)/g(c_k)`).
-3. Select `c* ∝ exp(logW_k)`.
-4. Reverse reference set = `{c₀} ∪ {N−1 fresh draws ~ g(·|T')}`; weights `logW̃_k`.
-5. Accept `c*` with `A = min(1, Σ_k exp(logW_k) / Σ_k exp(logW̃_k))`.
+```
+M(c) = getLogForward + C1,     C1 = m-inv-sub + non-pendant-indel − G
+```
 
-This is the ordinary MTM-independence chain on `π_marg`; **no pendant is sampled**, so the whole
-alignment-auxiliary / w_z / lift machinery of `batchReattachMTM` disappears from the weight.  The
-`(u, ℓ_mx)` coordinate proposal densities are part of `g`.
+where `G` is m's ancestral (root-length + equilibrium) prior — the joint pendant-HMM's m-generation
+term, spurious for the weight because the midpoint already carries m's generation via `logProbMid` +
+the (l,m)/(m,n) branch terms.  `marginalReattachWeight` (M3a) already computes `getLogForward +
+m-inv-sub + non-pendant-indel = M + G`; the deferred weight is that **minus `G`**.  Recovering `G`
+(gated to machine precision against the brute-force marginal oracle) is the one open computational
+task (§6); it is an EFFICIENCY requirement (to use the cheap batched Forward), not a correctness one —
+the weight itself is exactly `reattachMTM`'s.
 
-### 2b. `G_φ` — exact pendant Gibbs
+## 4. The move
 
-On acceptance, graft `x` at `c*` with a **placeholder** pendant (e.g. all-match), then run
-`alignBranch` (Holmes-Bruno single-branch alignment Gibbs, verified 100%-accept at full envelope) on
-the `(m,x)` branch → `φ* ~ π(φ|c*)` exactly.  `alignBranch` is an exact conditional draw regardless of
-the starting alignment, so the placeholder washes out.  (On rejection, keep `(c₀,φ₀)`; `G_φ` may still
-run as an ordinary pendant-realignment sweep — valid either way.)
+Per candidate `c = (branch (l,n), midpoint lengths, pendant length ℓ_mx [, dated rates])`, drawn from
+the external proposal `g` (the M4 seam):
 
-**Why `alignBranch`, not the pendant Forward proposal:** the refutation (§1) shows the pendant Forward
-posterior ≠ `π(φ|c)`.  `alignBranch` IS the exact conditional (that is its DB property), so `G_φ` needs
-no MH correction and the MwG decomposition is clean.
+1. **Sample the midpoint** path (triad proposal) → fixes m's columns + `h_m`; book `logProbMid`.
+2. **Score the pendant marginal** `getLogForward` (batched linear-space Forward, no traceback) and
+   form `M(c) = getLogForward + C1` (§3).
+3. Weight `logW_k = M(c_k) + lifts − logProbMid_k − logQ_k` — `reattachMTM`'s weight, pendant-free.
+4. Select `c* ∝ exp(logW_k)`; MTM acceptance `min(1, ΣW/ΣW̃)` — `reattachMTM`'s, unchanged.
+5. **Sample the winner's pendant** `φ_mx ~` the pendant Forward (exact conditional given `c*`'s
+   midpoint) → the concrete `H'`.
 
----
+DB is `reattachMTM`'s (the weight and acceptance are identical per sampled midpoint; the winner's
+pendant is drawn from the same exact conditional).
 
-## 3. The two load-bearing requirements
+## 5. Reductions / gates
 
-**R1 — the weight must be the EXACT marginal `M(c)`.**  `K_c` targets `π_marg(c)=exp(M(c))`.  My M3a
-`marginalReattachWeight` returns `W(c) = getLogForward + m-inv-sub + non-pendant-indel`, which the M3a
-oracle showed equals `M(c) + G(c)` where `G(c)` is the TKF92 **joint** pendant-HMM m-from-equilibrium
-term (`G≈−3.5`, weakly `Lm`-dependent).  Using `W` (i.e. `getLogForward`) instead of `M` is NOT valid:
-`exp(logW_k) = π_marg(c_k)·exp(G(c_k))/g(c_k)` forces `λ(c₀,c_k) ∝ exp(G(c_k))`, which is
-destination-only, hence NOT symmetric, so `K_c` would target `π_marg·exp(G) ≠ π_marg`.  **`G` must be
-removed** — `M(c) = getLogForward − G + m-inv-sub + non-pendant-indel`.
+- **Weight identity:** `M(c)` from §3 must equal `reattachMTM`'s `logLHPrime − logProbAlignFwd` at any
+  sampled pendant (φ-flat, already 3.6e-14) AND the brute-force marginal oracle (the `G` gate).
+- **Flux-balance DB:** must reproduce `_stat_db_batch_reattach`'s numbers (same target, same candidate
+  set; a different *proposal*, so DB is the check that it is a valid proposal).
+- **`N=1`, `g` = point mass:** reduces to a single-branch reattach + pendant sample.
 
-**R2 — the pendant refresh must be an exact Gibbs.**  `alignBranch` full-envelope (R1 and R2 are the
-whole content of the correctness argument; everything else is standard MTM-independence + MwG).
+## 6. Open computational task (not a correctness question)
 
----
+`G` recovery: my first analytic guess (`tkf92RootLengthLogProb(Lm) + Σ_cols logSumExp(logπ+seqm)`) was
+off by ~18 nats.  Nail the correct m-ancestral-prior term against the oracle so `M(c) = getLogForward +
+m-inv + non-pendant-indel − G` matches the brute-force marginal to machine precision.  Task #18.
 
-## 4. The open question for your review (the crux of R1)
+## 7. Proposed `batch-reattach.tex` amendment (apply only after approval)
 
-The clean route to an EXACT `M(c)` hinges on the normalisation of the pendant Forward:
+Add `\secref{deferredpendant}` to Appendix N, after `\secref{batchweight}`:
 
-- `getLogForward` currently comes from the TKF92 **joint** pair HMM `P(m,x)` (`AlignNodes`,
-  `mcmc.ts:633`), which includes generating `m` from equilibrium ⇒ the `G` term.
-- If instead the pendant marginal at `c` is read as the log-normaliser of the **conditional** pendant
-  realignment (m fixed by its CLV/PSWM, only x's alignment marginalised) — i.e. what `alignBranch`'s
-  own Forward computes when it resamples the `(m,x)` branch in the full grafted tree — does that
-  normaliser equal `M(c)` directly (no `G`)?
-
-If **yes**, then `M(c)` is exactly the log-normaliser of the same `alignBranch` Forward we already use
-for `G_φ` (R2), and R1 is automatic — no separate `G`-recovery, no re-derivation.  If **no** (the
-`alignBranch` Forward carries the same `G`), then I need to isolate `G` explicitly (the joint-HMM
-m-generation marginal, or reconstruct the conditional pendant HMM that strip-J removed).
-
-**Questions for you:**
-1. Is the MwG decomposition of §2 sound as framed (marginal MTM on `c` + exact Gibbs on `φ`)?
-2. Is the `alignBranch` Forward normaliser the conditional (no `G`) or the joint (with `G`)?  This
-   decides whether R1 is free or needs explicit `G`-recovery.
-3. Any objection to the marginal MTM using an external `g` on the coordinate (the M4 seam), given the
-   arbitrary-`g`-affects-mixing-not-correctness firewall (`\secref{pluggableattach}`) applies to `K_c`
-   the same way it does to `batchReattachMTM`'s branch selection?
+> **Deferred-pendant scoring.**  The batched weight of \eqnref{batchweight} is the pendant-\emph{marginal}
+> $\targetdistribution^{\rm marg}$ at a sampled midpoint.  Given the sampled midpoint path (fixing the
+> attachment node $m$'s columns), the pendant pair-HMM Forward is the exact conditional
+> $\targetdistribution(\phi_{mx}\mid m)$ — equivalently, the per-candidate weight
+> $\log\targetdistribution(\history'_k)-\log\proposal(\phi_{mx})$ is independent of the sampled pendant
+> $\phi_{mx}$ (the pendant lift $L_{mx}$ cancels from \eqnref{batchweight}).  The pendant may therefore be
+> scored by its marginal alone — the linear-space Forward of \eqnref{batchforward} — and the concrete
+> $\phi_{mx}$ sampled for the selected candidate only, with no change to the weight or the acceptance
+> \eqnref{batchaccept}.  The midpoint path remains sampled (it is a triad-HMM proposal, not exact) and
+> corrected by $\log h^{\rm mid}_k$.  \cite{LiuLiangWong2000, RedelingsSuchard2005, HolmesBruno2001}
 
 ---
 
-## 5. Reductions / consistency checks (to gate against, once built)
+## 8. Superseded framing (kept for the record)
 
-- **`N=1`, `g` = point mass on `c₀`'s branch:** `K_c` proposes only re-coordinates of the same branch;
-  a pure coordinate (split/pendant) move + pendant Gibbs — should match a single-branch
-  reattach + `alignBranch`.
-- **Marginal-weight oracle:** `M(c)` computed by the implementation must equal the brute-force
-  `logSumExp_φ logTarget(H'(c,φ))` (the M3a oracle) to machine precision — this is the R1 gate.
-- **Flux-balance DB:** the deferred move must reproduce `_stat_db_batch_reattach`'s numbers (same
-  target, same contracted candidate set) — it is a different *proposal* over the identical state space.
-- **`alignBranch` exactness** is already gated (full-envelope 100%-accept invariant).
-
----
-
-## 6. What this is NOT
-
-- Not `batchReattachMTM` (which samples a pendant per candidate and uses the w_z weight).  This defers
-  the pendant to the winner and uses the marginal weight; they target the same `π` by different proposals.
-- Not dependent on φ-independence (§1) — that was the refuted route.
-
----
-
-## 7. Implementation sketch (only after approval)
-
-`reattachMTM`-adjacent (or a new `deferredReattachMTM`): reuse `marginalReattachWeightsForEdge` (M4)
-for the `M(c)` list (with the R1 `G`-correction), the LLW-independence acceptance, then graft-winner +
-`alignBranch`.  DB-gate as §5.
-
----
-
-## 8. Proposed `batch-reattach.tex` amendment (apply only after approval)
-
-Add a subsection `\secref{deferredpendant}` to Appendix N, after `\secref{batchweight}`:
-
-> **Deferred-pendant selection.**  When the pendant alignment is not required to score a candidate —
-> because the trial weight is the pendant-\emph{marginal} $\targetdistribution^{\rm marg}(\history'_k)$
-> of \eqnref{batchweight} — the pendant may be sampled for the selected candidate alone.  Write the
-> attachment state as $(c,\phi)$ (coordinate $c$, pendant alignment $\phi$) with
-> $\targetdistribution(c,\phi)=\targetdistribution^{\rm marg}(c)\,\targetdistribution(\phi\mid c)$.
-> The move is the Metropolis-within-Gibbs composition $G_\phi\circ K_c$: $K_c$ is the multiple-try
-> independence kernel of \eqnref{batchaccept} on the coordinate marginal
-> $\targetdistribution^{\rm marg}(c)$ with weights $W_k=\targetdistribution^{\rm marg}(c_k)/g(c_k)$
-> (no pendant drawn); $G_\phi$ is the exact single-branch alignment Gibbs \algoref{alignbranch}
-> [Holmes-Bruno] resampling $\phi\mid c^\star$ at the selected coordinate.  Since $K_c$ leaves
-> $\targetdistribution^{\rm marg}$ invariant and $G_\phi$ is the exact conditional, the composition
-> leaves $\targetdistribution$ invariant.  The weight MUST be the exact marginal (not the joint
-> pendant-HMM Forward, which differs by the $m$-generation normaliser); the pendant refresh MUST be the
-> exact Gibbs (not the pendant-Forward proposal, whose density is not the conditional).
-> \cite{LiuLiangWong2000, HolmesBruno2001, RedelingsSuchard2005}
-
-(Final wording depends on your answers in §4 — in particular whether `M(c)` is the `alignBranch`
-Forward normaliser.)
+An earlier draft framed this as a Metropolis-within-Gibbs with the whole local alignment marginalised
+(marginal MTM on the coordinate + exact Gibbs on the pendant).  That is WRONG: the midpoint path is a
+triad-HMM proposal, not exactly marginalizable, so there is no exact triad normaliser to weight by.
+The correct construction keeps the midpoint sampled (§1); only the pendant is Rao-Blackwellised.
