@@ -40,6 +40,8 @@ import { BuildMSA } from '../history';
 import { MSAColumn } from '../msa';
 import { TKF92Params } from '../tkf';
 import { LogTargetTerm, Operator, ChainState, EffectClass } from '../priors';
+import { type Move } from '../moves/move';
+import { paramSlideDescriptor, type MoveDescriptor } from '../moves/move-descriptor';
 import { orderingFromExtra, INDEL_ORDERING_SLOT } from '../indel-ordering';
 import {
   MixDomParams, mixdomOrderedTarget, mixdomPrecompute, mixdomSegmentPosteriors,
@@ -81,6 +83,27 @@ function sampleBeta(a: Real, b: Real, rng: () => number): Real {
 function logBetaPdf(x: Real, a: Real, b: Real): Real {
   if (!(x > 0 && x < 1)) return -Infinity;
   return lgamma(a + b) - lgamma(a) - lgamma(b) + (a - 1) * Util.log(x) + (b - 1) * Util.log(1 - x);
+}
+
+/** Inline {@link MoveDescriptor} for the data-informed MixDom-training M-H moves (the block-Gibbs /
+ *  Dirichlet / Beta conditionals that are NOT plain scalar slides).  Fills the boilerplate the same way
+ *  {@link paramSlideDescriptor} does for the scalar slides; all are plugin-tier, `samples:['param']`,
+ *  kind:'mh' (they return a Hastings ratio and are accepted by the runner's M-H test, despite the
+ *  historical `…Gibbs` operator names). */
+function mixdomTrainDescriptor(o: { name: string; label: string; summary: string; adapts: boolean }): MoveDescriptor {
+  return {
+    name: o.name, cliFlag: `--weight-${o.name}`, weightKey: `weight_${o.name}`, label: o.label,
+    tier: 'plugin', owner: 'mixdomTrain', summary: o.summary, samples: ['param'], preserves: [], kind: 'mh',
+    policy: 'data-informed Metropolis-Hastings (E-step conditional; reverse density recomputed at the proposed state)',
+    cost: { total: 'N·L·A', span: 'log N', memory: 'N·L', class: 'moderate' },
+    gpuKernel: false, batchable: false, db: 'db-validated', adapts: o.adapts, specRef: '\\secref{mixdomtrain}',
+    modes: ['free-branch-lengths', 'dated-time-tree'],
+    chainTypes: ['single', 'replica', 'multi-family'],
+    compat: [],
+    whenToEnable: 'auto-enabled with the MixDom parameter-training model',
+    fixes: `resamples the ${o.label}`,
+    defaultOn: true, defaultWeight: 1,
+  };
 }
 
 /** Upper-triangular (i<j) exchangeability index ↔ (i,j). */
@@ -142,15 +165,29 @@ function makeTrainEStepCache(): TrainEStep {
 /** Per-domain equilibrium move: pick a domain `d` uniformly (symmetric ⇒ no domain term in logHR),
  *  resample a `K`-block of `π^{(d)}` from the uniformization-Dirichlet conditional of
  *  `\secref{subparamgibbs}` with domain d's γ-weighted statistics (RAW `Q=S·π` ⇒ ρ_ij=S_ij). */
-class MixDomFreqOperator implements Operator {
+class MixDomFreqOperator implements Move {
   readonly name = 'mixdomFreqGibbs';
   readonly constraints = { preserves: [] };
   readonly effectClass: EffectClass[] = ['param'];
+  readonly kind = 'mh' as const;
+  readonly descriptor: MoveDescriptor = mixdomTrainDescriptor({
+    name: 'mixdomFreqGibbs', label: "per-domain equilibrium π^(d)", adapts: true,
+    summary: 'Per-domain equilibrium move: resample a K-block of π^(d) from the uniformization-Dirichlet conditional (data-informed M-H).',
+  });
   private K: number;
   private S: number;
   private nAdapt = 0;
   private lastTput = -1;
   private kDir = 1;
+  /** Explicit adaptation state (block size K, concentration S, and the K-tuning counters) — all mutated
+   *  by adapt(), so all must be checkpoint-serializable to survive a bit-exact resume. */
+  serializeState(): { K: number; S: number; nAdapt: number; lastTput: number; kDir: number } {
+    return { K: this.K, S: this.S, nAdapt: this.nAdapt, lastTput: this.lastTput, kDir: this.kDir };
+  }
+  restoreState(state: unknown): void {
+    const s = state as { K: number; S: number; nAdapt: number; lastTput: number; kDir: number };
+    this.K = s.K; this.S = s.S; this.nAdapt = s.nAdapt; this.lastTput = s.lastTput; this.kDir = s.kDir;
+  }
   constructor(
     private readonly base: MixDomParams, private readonly ndom: number, private readonly A: number,
     private readonly aPi: Real, K0: number, S0: number, readonly weight: Real, private readonly eStep: TrainEStep,
@@ -188,13 +225,22 @@ class MixDomFreqOperator implements Operator {
  *  from the CONJUGATE Gamma conditional `S_ij ~ Gamma(a_S+N^d_ij+N^d_ji, b_S+T^d_iπ^d_j+T^d_jπ^d_i)`
  *  (\eqref{eq:mixdom-exch}; RAW per-domain Q ⇒ the Gamma kernel is exact at native scale, the prior
  *  pseudocounts adding directly to the Holmes–Rubin sufficient statistics). */
-class MixDomExchOperator implements Operator {
+class MixDomExchOperator implements Move {
   readonly name = 'mixdomExchGibbs';
   readonly constraints = { preserves: [] };
   readonly effectClass: EffectClass[] = ['param'];
+  readonly kind = 'mh' as const;
+  readonly descriptor: MoveDescriptor = mixdomTrainDescriptor({
+    name: 'mixdomExchGibbs', label: "per-domain exchangeabilities S^(d)", adapts: true,
+    summary: 'Per-domain exchangeability move: resample a K-block of S^(d) from the conjugate Gamma conditional (data-informed M-H).',
+  });
   private readonly PAIRS: [number, number][];
   private readonly nExch: number;
   private K: number;
+  /** Explicit adaptation state (the block size K, mutated by adapt()) — checkpoint-serializable so it
+   *  cannot silently escape a resume. */
+  serializeState(): { K: number } { return { K: this.K }; }
+  restoreState(state: unknown): void { this.K = (state as { K: number }).K; }
   constructor(
     private readonly base: MixDomParams, private readonly ndom: number, A: number,
     private readonly aS: Real, private readonly bS: Real, K0: number, readonly weight: Real, private readonly eStep: TrainEStep,
@@ -238,14 +284,26 @@ class MixDomExchOperator implements Operator {
 // [λ_d, μ_d] slot, picking a domain uniformly (symmetric ⇒ no domain term).
 // ============================================================================
 
-class MixDomIndelSlide implements Operator {
+class MixDomIndelSlide implements Move {
   readonly constraints = { preserves: [] };
   readonly effectClass: EffectClass[] = ['param'];
+  readonly kind = 'mh' as const;
+  readonly descriptor: MoveDescriptor;
   constructor(
     readonly name: string, readonly weight: Real, private readonly base: MixDomParams, private readonly ndom: number,
     private sigma: Real,
     private readonly step: (lam: Real, mu: Real, z: Real, sigma: Real) => { lamN: Real; muN: Real; logHR: Real },
-  ) {}
+  ) {
+    this.descriptor = paramSlideDescriptor({
+      name, cliFlag: `--weight-${name}`, weightKey: `weight_${name}`, label: name, owner: 'mixdomTrain',
+      summary: `Per-domain prior-Metropolis slide resampling the '${name}' indel-parameter axis.`,
+      specRef: '\\secref{indelparam}',
+    });
+  }
+  /** Explicit adaptation state (the slide width `sigma`, mutated by adapt()) — checkpoint-serializable
+   *  so it cannot silently escape a resume. */
+  serializeState(): { sigma: number } { return { sigma: this.sigma }; }
+  restoreState(state: unknown): void { this.sigma = (state as { sigma: number }).sigma; }
   propose(state: ChainState, rng: () => number): { proposed: ChainState; logHR: Real } {
     const ind = (state.extra.get(MIXDOM_SLOT_INDEL)?.value as Real[] | undefined) ?? mixDomSlotsFromParams(this.base).indel;
     const d = Math.min(this.ndom - 1, Math.floor(rng() * this.ndom));
@@ -266,10 +324,15 @@ class MixDomIndelSlide implements Operator {
 
 /** Domain-distribution move: full-simplex `ν ~ Dirichlet(α_ν + E[n^dom])` (data-informed ⇒ reverse
  *  recomputes E[n^dom] at the proposed ν). */
-class MixDomNuOperator implements Operator {
+class MixDomNuOperator implements Move {
   readonly name = 'mixdomNuGibbs';
   readonly constraints = { preserves: [] };
   readonly effectClass: EffectClass[] = ['param'];
+  readonly kind = 'mh' as const;
+  readonly descriptor: MoveDescriptor = mixdomTrainDescriptor({
+    name: 'mixdomNuGibbs', label: 'domain distribution ν', adapts: false,
+    summary: 'Domain-distribution move: full-simplex ν ~ Dirichlet(α_ν + E[n^dom]) (data-informed M-H).',
+  });
   constructor(private readonly base: MixDomParams, private readonly alphaNu: Real, readonly weight: Real, private readonly eStep: TrainEStep) {}
   propose(state: ChainState, rng: () => number): { proposed: ChainState; logHR: Real } {
     const stCur = this.eStep(state, this.base);
@@ -286,10 +349,15 @@ class MixDomNuOperator implements Operator {
 
 /** Top-level κ_main move: `κ_main ~ Beta(a_κ + E[D], b_κ + 1)` (the geometric domain-count
  *  conditional, \eqref{eq:mixdom-partition-sum}; data-informed ⇒ reverse recomputes E[D] at κ'). */
-class MixDomKappaMainOperator implements Operator {
+class MixDomKappaMainOperator implements Move {
   readonly name = 'mixdomKappaMainGibbs';
   readonly constraints = { preserves: [] };
   readonly effectClass: EffectClass[] = ['param'];
+  readonly kind = 'mh' as const;
+  readonly descriptor: MoveDescriptor = mixdomTrainDescriptor({
+    name: 'mixdomKappaMainGibbs', label: 'top-level κ_main', adapts: false,
+    summary: 'Top-level κ_main move: κ_main ~ Beta(a_κ + E[D], b_κ + 1) (data-informed M-H).',
+  });
   constructor(private readonly base: MixDomParams, private readonly aKap: Real, private readonly bKap: Real, readonly weight: Real, private readonly eStep: TrainEStep) {}
   propose(state: ChainState, rng: () => number): { proposed: ChainState; logHR: Real } {
     const stCur = this.eStep(state, this.base);
