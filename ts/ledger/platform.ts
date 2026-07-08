@@ -1,8 +1,8 @@
 /**
  * platform.ts — gather the COARSE, privacy-aware code+platform provenance that rides alongside a ledger block
- * ({@link PlatformFingerprint} + {@link codeHash}).  Two facts a block should attest without leaking identity:
+ * ({@link PlatformFingerprint} + {@link CodeProvenance}).  Two facts a block should attest without leaking identity:
  *   - WHICH platform class ran it (OS / arch / JS engine, and — if GPU — the coarse WebGPU adapter class), and
- *   - WHICH kernel code produced it (a build-baked hash of the wasm + bundle; stubbed here).
+ *   - WHICH kernel code produced it ({@link kernelProvenance}: a build-baked hash + release version; the hash is stubbed here).
  *
  * NO unique device identifier is ever collected (no MAC / serial / hostname) — only the categorical facts that
  * group blocks for cross-implementation concordance and forensic bucketing.
@@ -11,7 +11,7 @@
  * sees a node builtin — this file may be pulled into `ts/browser.ts`'s closure through the ledger client), and
  * the browser reads `navigator`.  Every host access is `typeof`-guarded so a bare reference never throws.
  */
-import type { PlatformFingerprint } from './block';
+import type { PlatformFingerprint, CodeProvenance } from './block';
 
 /** The subset of a WebGPU `GPUAdapterInfo` we retain (all coarse — a device CLASS, never a serial).  The
  *  caller (the WebGPU host) passes `adapter.info` here; this module never imports the WebGPU host. */
@@ -65,15 +65,12 @@ export function gatherPlatform(gpuInfo?: GpuAdapterInfo): PlatformFingerprint {
     return fp;
 }
 
-/**
- * The kernel code hash to attest.  STUB: returns the build-baked `KERNEL_CODE_HASH` if the build stamped one
- * (a `globalThis.__KERNEL_CODE_HASH__` a browser bundle can define, or a generated `./kernel-code-hash`
- * module in Node), else a clearly-marked `'unknown'`.
+/** The build-baked kernel code hash, if the build stamped one (a `globalThis.__KERNEL_CODE_HASH__` a browser
+ *  bundle can define, or a generated `./kernel-code-hash` module in Node), else a clearly-marked `'unknown'`.
  *
- * TODO (noted follow-up, deliberately NOT built here): a build step that bakes `H(wasm ‖ bundle)` into that
- * generated module / global.  This helper is only the read-side seam.
- */
-export function kernelCodeHash(): string {
+ *  TODO (noted follow-up, deliberately NOT built here): a build step that bakes `H(wasm ‖ bundle)` into that
+ *  generated module / global.  This helper is only the read-side seam. */
+function kernelCodeHash(): string {
     const baked = (globalThis as unknown as { __KERNEL_CODE_HASH__?: string }).__KERNEL_CODE_HASH__;
     if (typeof baked === 'string' && baked.length > 0) return baked;
     if (isNodeHost()) {
@@ -86,4 +83,37 @@ export function kernelCodeHash(): string {
         } catch { /* no generated module baked yet */ }
     }
     return 'unknown';
+}
+
+/** A literal fallback release lineage, used when `package.json` is unreadable (e.g. a browser bundle that did
+ *  not inline it).  Kept deliberately coarse — the exact version is a build-baked concern (noted follow-up). */
+const FALLBACK_VERSION = '0.0.0-unknown';
+
+/** The release lineage the running code belongs to — read from `package.json` via the SAME guarded-lazy Node
+ *  `createRequire` pattern as {@link kernelCodeHash}, with a literal fallback if unreadable / in a browser. */
+function kernelVersion(): string {
+    if (isNodeHost()) {
+        try {
+            // eslint-disable-next-line @typescript-eslint/no-var-requires, @typescript-eslint/no-require-imports
+            const { createRequire } = require('module') as typeof import('module');
+            const localRequire = createRequire(import.meta.url);
+            const pkg = localRequire('../../package.json') as { version?: string };
+            if (typeof pkg.version === 'string' && pkg.version.length > 0) return pkg.version;
+        } catch { /* package.json not resolvable from here (e.g. bundled) */ }
+    }
+    return FALLBACK_VERSION;
+}
+
+/**
+ * The forward-compatible {@link CodeProvenance} to attest.  Fills the two REQUIRED slots — `hash` (the
+ * build-baked {@link kernelCodeHash}, else `'unknown'`) and `version` (from `package.json`, else a literal
+ * fallback).  The optional slots (`commit` / `dirty` / `release` / `plugins`) are populate-later seams —
+ * NOT built in this pass:
+ *   - `commit` + `dirty`  ← a build step capturing the git SHA + working-tree state (noted follow-up),
+ *   - `release`           ← whether the build is an official tagged release (noted follow-up),
+ *   - `plugins`           ← enumerating the active plugin registry (noted follow-up).
+ * Browser-closure-safe: every host access is `typeof`-guarded (via {@link kernelCodeHash}/{@link kernelVersion}).
+ */
+export function kernelProvenance(): CodeProvenance {
+    return { hash: kernelCodeHash(), version: kernelVersion() };
 }

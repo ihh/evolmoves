@@ -59,18 +59,56 @@ export interface PlatformFingerprint {
     gpu?: { vendor: string; architecture: string; device: string };
 }
 
+/** Provenance of ONE non-standard code component (e.g. a plugin / extension) that took part in the run.
+ *  `id` names it; `hash`/`version` pin it when known.  Empty on a plain public build. */
+export interface PluginProvenance {
+    /** stable identifier of the plugin / extension. */
+    id: string;
+    /** optional content hash of the plugin code, when the build can compute it. */
+    hash?: string;
+    /** optional release/version string of the plugin, when known. */
+    version?: string;
+}
+
+/**
+ * The code provenance a block attests — a FORWARD-COMPATIBLE object (not a bare hash), canonicalized by
+ * {@link canonicalJson} (sorted keys, recursive), so new optional slots can be added later WITHOUT a flag day:
+ * an old verifier canonicalizes whatever keys arrive and still verifies a block carrying an extra field.
+ *
+ * Only `hash` + `version` are required: a bare hash dead-ends on bespoke/plugin builds, so `version` anchors
+ * the code to a release lineage.  The rest are optional slots, populated when known:
+ *   - `commit` + `dirty`  — honest public-build provenance (git SHA + a working-tree-modified flag),
+ *   - `release`           — was this an official tagged release build,
+ *   - `plugins`           — names the non-standard code that took part (see {@link PluginProvenance}).
+ */
+export interface CodeProvenance {
+    /** content hash of the kernel code that produced the transition (`'unknown'` if the build baked none). */
+    hash: string;
+    /** release lineage the code belongs to (e.g. the package version). */
+    version: string;
+    /** OPTIONAL git commit SHA of the build. */
+    commit?: string;
+    /** OPTIONAL: was the working tree modified relative to `commit`. */
+    dirty?: boolean;
+    /** OPTIONAL: was this an official tagged-release build. */
+    release?: boolean;
+    /** OPTIONAL: provenance of any non-standard plugins/extensions that took part. */
+    plugins?: PluginProvenance[];
+}
+
 export interface SignedBlock extends BlockClaim {
     /** hex Ed25519 public key of the signer. */
     signer: string;
     /** hex Ed25519 signature — over {@link blockDigest} for a legacy (bare) block, or over the attestation
-     *  digest (see {@link attestDigest}) when this block carries a {@link codeHash} + {@link platform}. */
+     *  digest (see {@link attestDigest}) when this block carries a {@link code} + {@link platform}. */
     signature: string;
     /**
-     * OPTIONAL provenance attestation: a hash of the kernel code that produced the transition.  RIDES ALONGSIDE
-     * the block — it is SIGNED but deliberately does NOT enter {@link blockId} (see the concordance invariant
-     * below).  When present, `platform` is present too and the signature covers the attestation digest.
+     * OPTIONAL provenance attestation: the forward-compatible {@link CodeProvenance} of the kernel code that
+     * produced the transition.  RIDES ALONGSIDE the block — it is SIGNED but deliberately does NOT enter
+     * {@link blockId} (see the concordance invariant below).  When present, `platform` is present too and the
+     * signature covers the attestation digest.
      */
-    codeHash?: string;
+    code?: CodeProvenance;
     /** OPTIONAL provenance attestation: the coarse platform fingerprint (see {@link PlatformFingerprint}). */
     platform?: PlatformFingerprint;
 }
@@ -78,7 +116,7 @@ export interface SignedBlock extends BlockClaim {
 const BLOCK_DOMAIN = 'evolmoves-ledger-block/1';
 const KEYCLAIM_DOMAIN = 'evolmoves-ledger-keyclaim/1';
 /** Domain-separated from {@link BLOCK_DOMAIN}: the attestation digest signs the transition's blockId TOGETHER
- *  with the (codeHash, platform) provenance, without those two ever touching the blockId itself. */
+ *  with the (code, platform) provenance, without those two ever touching the blockId itself. */
 const ATTEST_DOMAIN = 'evolmoves-ledger-attest/1';
 
 /** Length-prefix a list of strings so no two distinct field vectors can collide, then sha256. */
@@ -105,7 +143,7 @@ export function blockDigest(claim: BlockClaim): Uint8Array {
 /** A stable content address for a block (its digest as hex) — the ledger dedups + links on this.
  *
  *  THE CONCORDANCE INVARIANT: `blockId` is a function of the TRANSITION alone (the {@link BlockClaim} fields).
- *  It deliberately excludes `codeHash`/`platform` so two honest clients on DIFFERENT machines/builds that
+ *  It deliberately excludes `code`/`platform` so two honest clients on DIFFERENT machines/builds that
  *  produce the same bit-exact transition get the SAME blockId — "same blockId ⇒ same transition" is what
  *  makes cross-implementation confirmation meaningful.  The provenance attestation rides alongside (signed,
  *  see {@link signBlock}), never inside, the id. */
@@ -113,35 +151,45 @@ export function blockId(claim: BlockClaim): string {
     return bytesToHex(blockDigest(claim));
 }
 
-/** Deterministic, field-ordered serialization of a platform fingerprint (so the signed digest is stable
- *  across runs/hosts).  JSON.stringify emits object keys in insertion order, so building the object in a
- *  FIXED field order is a canonical form; `gpu:undefined` is dropped by JSON.stringify. */
-export function canonicalPlatform(p: PlatformFingerprint): string {
-    const gpu = p.gpu ? { vendor: p.gpu.vendor, architecture: p.gpu.architecture, device: p.gpu.device } : undefined;
-    return JSON.stringify({ os: p.os, arch: p.arch, engine: p.engine, gpu });
+/**
+ * Deterministic, SORTED-KEY, recursive JSON canonicalization — the forward-compatibility crux of the
+ * attestation.  Object keys are emitted in sorted order (recursively, so nested `gpu` / `plugins[]` are
+ * canonical too) and `undefined`-valued keys are dropped.  This is what lets the attestation objects
+ * ({@link CodeProvenance}, {@link PlatformFingerprint}) GROW without a flag day: a verifier canonicalizes
+ * whatever keys arrive rather than a hardcoded field list, so a block carrying a field the verifier has
+ * never heard of still round-trips (the new field enters the signed digest transparently on both sides).
+ * Insertion order is irrelevant — two objects with the same keys/values digest identically.
+ */
+export function canonicalJson(value: unknown): string {
+    if (value === null || typeof value !== 'object') return JSON.stringify(value) ?? 'null';
+    if (Array.isArray(value)) return '[' + value.map((v) => canonicalJson(v)).join(',') + ']';
+    const obj = value as Record<string, unknown>;
+    const keys = Object.keys(obj).filter((k) => obj[k] !== undefined).sort();
+    return '{' + keys.map((k) => JSON.stringify(k) + ':' + canonicalJson(obj[k])).join(',') + '}';
 }
 
-/** The attestation digest: signs the transition's `blockId` TOGETHER with the (codeHash, canonical platform)
- *  provenance — domain-separated from {@link blockDigest}.  Because it binds `blockId` (not the raw claim),
- *  the attestation is anchored to the exact transition without the provenance ever entering the id. */
-export function attestDigest(id: string, codeHash: string, canonicalPlatformStr: string): Uint8Array {
-    return digestFields(ATTEST_DOMAIN, [id, codeHash, canonicalPlatformStr]);
+/** The attestation digest: signs the transition's `blockId` TOGETHER with the (code, platform) provenance —
+ *  domain-separated from {@link blockDigest}.  Both provenance objects are serialized by {@link canonicalJson}
+ *  (sorted-key, so forward-compatible).  Because it binds `blockId` (not the raw claim), the attestation is
+ *  anchored to the exact transition without the provenance ever entering the id. */
+export function attestDigest(id: string, code: CodeProvenance, platform: PlatformFingerprint): Uint8Array {
+    return digestFields(ATTEST_DOMAIN, [id, canonicalJson(code), canonicalJson(platform)]);
 }
 
 /** Sign a claim → a SignedBlock.
  *
  *  With no `attest`, this is the LEGACY path: sign {@link blockDigest} exactly as before (bare block).
- *  With `attest`, sign the {@link attestDigest} over `(blockId, codeHash, canonicalPlatform)` and attach the
- *  provenance.  Either way {@link blockId} is untouched (the invariant). */
+ *  With `attest`, sign the {@link attestDigest} over `(blockId, canonicalJson(code), canonicalJson(platform))`
+ *  and attach the provenance.  Either way {@link blockId} is untouched (the invariant). */
 export function signBlock(
     id: LedgerIdentity,
     claim: BlockClaim,
-    attest?: { codeHash: string; platform: PlatformFingerprint },
+    attest?: { code: CodeProvenance; platform: PlatformFingerprint },
 ): SignedBlock {
     const signer = bytesToHex(id.publicKey);
     if (attest) {
-        const digest = attestDigest(blockId(claim), attest.codeHash, canonicalPlatform(attest.platform));
-        return { ...claim, signer, signature: bytesToHex(signBytes(id, digest)), codeHash: attest.codeHash, platform: attest.platform };
+        const digest = attestDigest(blockId(claim), attest.code, attest.platform);
+        return { ...claim, signer, signature: bytesToHex(signBytes(id, digest)), code: attest.code, platform: attest.platform };
     }
     return { ...claim, signer, signature: bytesToHex(signBytes(id, blockDigest(claim))) };
 }
@@ -149,14 +197,14 @@ export function signBlock(
 /** Verify a SignedBlock's SIGNATURE (attribution).  This does NOT re-run the transition — that is the
  *  auditor's separate job (bit-exact for `wasm-f64`; statistical/redundancy for `gpu-f32`).
  *
- *  An ATTESTED block (carries `codeHash` + `platform`) is verified over the {@link attestDigest}; a bare
- *  block over {@link blockDigest}.  This makes the attestation NON-STRIPPABLE (dropping it flips the verify
- *  path so the signature no longer matches) and TAMPER-PROOF (mutating codeHash/platform changes the digest). */
+ *  An ATTESTED block (carries `code` + `platform`) is verified over the {@link attestDigest}; a bare block
+ *  over {@link blockDigest}.  This makes the attestation NON-STRIPPABLE (dropping it flips the verify path so
+ *  the signature no longer matches) and TAMPER-PROOF (mutating any field of code/platform changes the digest). */
 export function verifyBlock(block: SignedBlock): boolean {
-    const { signer, signature, codeHash, platform, ...claim } = block;
+    const { signer, signature, code, platform, ...claim } = block;
     try {
-        const digest = (codeHash !== undefined && platform !== undefined)
-            ? attestDigest(blockId(claim as BlockClaim), codeHash, canonicalPlatform(platform))
+        const digest = (code !== undefined && platform !== undefined)
+            ? attestDigest(blockId(claim as BlockClaim), code, platform)
             : blockDigest(claim as BlockClaim);
         return verifyBytes(hexToBytes(signer), hexToBytes(signature), digest);
     } catch { return false; }
