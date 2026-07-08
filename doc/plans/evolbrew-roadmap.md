@@ -325,3 +325,17 @@ tier.
   *override* the base factor they own (some also *read* the `-m`, e.g. TKF-DP takes its column classes
   from an `-m` profile mixture; Goldman-Yang reuses the `-m` codon alphabet). So `-m` = the proposal +
   alphabet + seed; promotion and plugins are the sampled targets.
+
+## Ledger admin options (future — likely NOT in the manifest, Ian 2026-07-08)
+
+A separate *admin* surface (not the solo-runner config page, and probably not the signed manifest):
+- **Seed a new chain, or N new chains** for a manifest.
+- **Max-iteration "finished" threshold** — when a chain reaches it, the scheduler stops presenting it as
+  available work (the chain is officially complete).
+- **Per-chain allow-GPU as an admin policy** — the open question: a chain could *declare* whether it accepts
+  GPU-computed blocks, which would let a GPU chain be compared against a CPU reference chain. For now the
+  allow-GPU / tier choice is exposed as a **solo-mode control on the Model pane** (it governs all likelihood
+  evaluation, so it lives with the model/likelihood config, not the Sampler/Moves panel), and there is **no
+  dedicated ledger panel** on the EvolBrew page — a whole panel for one option is premature. Revisit if/when
+  the admin options above accumulate. (Decision + rationale: `project-reproducibility-firewall` memory /
+  `doc/plans/ledger-server.md §10`.)
