@@ -15,6 +15,8 @@
  */
 import { TKF92Params, tkf92ParamsFromState } from '../tkf';
 import { LogTargetTerm, Operator, ChainState, StateSlot, EffectClass } from '../priors';
+import { type Move } from '../moves/move';
+import { type MoveDescriptor } from '../moves/move-descriptor';
 import { Real , Util } from '../mathutil';
 import { holmesRubinEStepAuto } from '../wasm/holmes-rubin-wasm';
 import { HolmesRubinStats } from './holmes-rubin';
@@ -63,10 +65,24 @@ export interface GtrBlockGibbsOpts {
  *  throughput peak.  A CLASS so the adaptive block size `K` is an explicit instance
  *  field, not state hidden in a closure (doc/archive/worker-term-serialization.md
  *  Phase 2).  The propose/adapt math is byte-identical to the prior closure form. */
-class ExchBlockOperator implements Operator {
+class ExchBlockOperator implements Move {
   readonly name = 'exchBlockGibbs';
   readonly constraints = { preserves: [] };
   readonly effectClass: EffectClass[] = ['param'];
+  readonly descriptor: MoveDescriptor = {
+    name: 'exchBlockGibbs', cliFlag: '--weight-gtr-exch', weightKey: 'exchWeight',
+    label: 'GTR exchangeability block-Gibbs', tier: 'plugin', owner: 'gtr',
+    summary: 'Data-informed Holmes-Rubin block-Gibbs resample of a K-block of GTR exchangeabilities.',
+    samples: ['param'], preserves: [], kind: 'mh',
+    policy: 'Holmes-Rubin data-informed Gamma-conditional block move (Metropolis-Hastings)',
+    cost: { total: 'N·L·A', span: 'log N', memory: 'N·L', class: 'moderate' },
+    gpuKernel: false, batchable: false,
+    db: 'db-validated', adapts: true, specRef: '\\secref{subparamgibbs}',
+    modes: ['free-branch-lengths', 'dated-time-tree'],
+    chainTypes: ['single', 'replica', 'multi-family'], compat: [],
+    whenToEnable: 'auto-enabled with the GTR block-Gibbs factor when exchangeabilities are sampled',
+    fixes: 'resamples the GTR exchangeability parameters', defaultOn: false, defaultWeight: 0,
+  };
   private readonly PAIRS: [number, number][];
   private K: number;
   constructor(
@@ -77,6 +93,9 @@ class ExchBlockOperator implements Operator {
     this.PAIRS = exchPairs(A);
     this.K = Math.max(1, Math.min(this.PAIRS.length, Math.round(K0)));
   }
+  /** Explicit adaptation state — the adaptive block size `K` — exposed for checkpoint-serialisable resume. */
+  serializeState(): { K: number } { return { K: this.K }; }
+  restoreState(state: unknown): void { this.K = (state as { K: number }).K; }
   /** shape/rate of the conditional for pair e, given E-step stats + frequencies π */
   private cond(e: number, st: { Nij: Real[][]; Ti: Real[] }, pi: Real[]): [number, number] {
     const [i, j] = this.PAIRS[e];
@@ -126,10 +145,24 @@ class ExchBlockOperator implements Operator {
  * all-frequency joint sensitivity; K and S adapt during burn-in (validated in
  * ts/experiments/diag-hr-freq-fix.ts: K≈4 → ~50% accept, ~2 params/move).
  */
-class FreqBlockOperator implements Operator {
+class FreqBlockOperator implements Move {
   readonly name = 'freqBlockGibbs';
   readonly constraints = { preserves: [] };
   readonly effectClass: EffectClass[] = ['param'];
+  readonly descriptor: MoveDescriptor = {
+    name: 'freqBlockGibbs', cliFlag: '--weight-gtr-freq', weightKey: 'freqWeight',
+    label: 'GTR frequency block-Gibbs', tier: 'plugin', owner: 'gtr',
+    summary: 'Uniformization sub-simplex Dirichlet block resample of a K-block of GTR frequencies.',
+    samples: ['param'], preserves: [], kind: 'mh',
+    policy: 'uniformization-Dirichlet sub-simplex block move (Metropolis-Hastings)',
+    cost: { total: 'N·L·A', span: 'log N', memory: 'N·L', class: 'moderate' },
+    gpuKernel: false, batchable: false,
+    db: 'db-validated', adapts: true, specRef: '\\secref{subparamgibbs}',
+    modes: ['free-branch-lengths', 'dated-time-tree'],
+    chainTypes: ['single', 'replica', 'multi-family'], compat: [],
+    whenToEnable: 'auto-enabled with the GTR block-Gibbs factor',
+    fixes: 'resamples the GTR equilibrium frequencies', defaultOn: true, defaultWeight: 1,
+  };
   private K: number;
   private S: number;
   private nAdapt = 0;
@@ -142,6 +175,15 @@ class FreqBlockOperator implements Operator {
   ) {
     this.K = Math.max(2, Math.min(A, Math.round(K0)));
     this.S = Math.max(2, S0);
+  }
+  /** Explicit adaptation state — block size `K`, concentration `S`, and the throughput hill-climb counters
+   *  (`nAdapt`/`lastTput`/`kDir`) — exposed for checkpoint-serialisable bit-exact resume. */
+  serializeState(): { K: number; S: number; nAdapt: number; lastTput: number; kDir: number } {
+    return { K: this.K, S: this.S, nAdapt: this.nAdapt, lastTput: this.lastTput, kDir: this.kDir };
+  }
+  restoreState(state: unknown): void {
+    const s = state as { K: number; S: number; nAdapt: number; lastTput: number; kDir: number };
+    this.K = s.K; this.S = s.S; this.nAdapt = s.nAdapt; this.lastTput = s.lastTput; this.kDir = s.kDir;
   }
   // The uniformization pseudocounts (`uniformizationAlpha`) and the sub-simplex
   // block proposal (`proposeFreqSubSimplex`/`freqSubSimplexLogQ`) now live in the
