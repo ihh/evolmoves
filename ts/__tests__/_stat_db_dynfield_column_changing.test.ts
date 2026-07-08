@@ -9,10 +9,10 @@
  * the COUPLING (`coupNew−coupOld`) AND — unlike cap-2, whose singleton equals base — a
  * SINGLETON-DIFFERENCE (`fSub_LF−base`, the covarion-like latent-field singleton), plus a site-class
  * born/destroyed proposal ratio.  A correct-vs-broken comparison pinned this: dropping the
- * singleton-difference + the destroyed-class term (the design-agent's incomplete form,
- * `DYNFIELD_REPAIR_AGENT_VERSION=1`) drives the TV from ~0.06 to ~0.10 (+58%) with the
+ * singleton-difference + the destroyed-class term (the design-agent's incomplete form, since removed
+ * along with its env escape hatch) drove the TV from ~0.06 to ~0.10 (+58%) with the
  * over-accept / over-explore signature of a biased sampler.  The threshold below passes the correct
- * repair (single-chain TV ~0.043 @120k, ~0.061 @60k — decreasing with N) and fails the broken one.
+ * repair (single-chain TV ~0.043 @120k, ~0.061 @60k — decreasing with N).
  * (A tighter floor ~0.014 needs the cap-2 8-chain across-chain method; this single-chain gate is the
  * regression guard.)
  */

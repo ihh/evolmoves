@@ -487,7 +487,7 @@ describe('hands-free (autopilot) mode', () => {
             expect(Number.isFinite(s.essLL)).toBe(true);
             expect(s.postBurnIn).toBeLessThanOrEqual(s.samples);
         }
-        expect(['iterations', 'wallClock', 'targetESS']).toContain(result.stoppedReason);
+        expect(['iterations', 'targetESS', 'cancelled']).toContain(result.stoppedReason);
     });
 
     it('targetESS stops the chain early (stoppedReason=targetESS)', async () => {

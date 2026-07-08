@@ -116,3 +116,31 @@ export async function smideForwardScalarBatchedWebGPU(host: WebGPUHost, ctxs: Sm
     }
     return out;
 }
+
+/**
+ * Capacity-bounded batched Forward: dispatch the N ctxs in CHUNKS of at most `maxPerDispatch`
+ * (the `probe-batch-capacity` linear-space bound), preserving input order and concatenating the
+ * results.  Each chunk is an INDEPENDENT {@link smideForwardScalarBatchedWebGPU} dispatch padded
+ * to that CHUNK's own (LX,LY) bin, so — since every candidate's Forward reads only its own true
+ * (Lx_b,Ly_b) and never a padding cell — the per-candidate scalar is IDENTICAL to the one it would
+ * get in a single all-N dispatch (bit-identical f32: same kernel, same per-candidate inputs, no
+ * cross-candidate reduction).  `maxPerDispatch ≥ N` (the common case: device buffers dwarf the
+ * trial-set footprint) ⇒ one dispatch, exactly {@link smideForwardScalarBatchedWebGPU}.
+ *
+ * The caller should length-sort the ctxs first (as {@link gpuBatchDeferredForward} does) so each
+ * chunk is length-homogeneous and wastes minimal bin padding.
+ */
+export async function smideForwardScalarBatchedChunked(
+    host: WebGPUHost, ctxs: SmideLinSpaceCtx[], maxPerDispatch: number,
+): Promise<Real[]> {
+    const N = ctxs.length;
+    if (N === 0) return [];
+    const cap = Math.max(1, Math.floor(maxPerDispatch));
+    if (cap >= N) return smideForwardScalarBatchedWebGPU(host, ctxs);
+    const out: Real[] = new Array(N);
+    for (let s = 0; s < N; s += cap) {
+        const packed = await smideForwardScalarBatchedWebGPU(host, ctxs.slice(s, s + cap));
+        for (let idx = 0; idx < packed.length; idx++) out[s + idx] = packed[idx];
+    }
+    return out;
+}

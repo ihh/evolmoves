@@ -56,6 +56,8 @@
  */
 import { Tree, Node, degree, GetTreeNodes } from '../tree';
 import { ChainState, StateSlot, LogTargetTerm, Operator, OperatorAdaptArgs, EffectClass } from '../priors';
+import { type Move } from '../moves/move';
+import { paramSlideDescriptor, type MoveDescriptor } from '../moves/move-descriptor';
 import { nodeTimesFromState } from '../tree-state';
 import { coalescentIntervalList, CoalescentInterval } from './coalescent';
 import { rootAgeLogPrior } from './yule';
@@ -217,16 +219,25 @@ function readScalar(state: ChainState, slot: string): Real | undefined {
 
 /** Multiplicative (log-space) RW MH on a positive scalar slot (R_0, γ, origin, or N).  Proposal
  *  `x' = x·exp(σZ)`; Jacobian Hastings ratio `log(x'/x)` (the runner adds the target Δ). */
-class LogSlideOperator implements Operator {
+class LogSlideOperator implements Move {
     readonly constraints = { preserves: [] };
     readonly effectClass: EffectClass[] = ['param'];
     readonly weight: Real;
     readonly kind = 'mh' as const;
+    readonly descriptor: MoveDescriptor;
     private logSigma: Real;
     private readonly targetRate = 0.44;
     constructor(readonly name: string, private readonly slot: string, private readonly fallback: Real, weight: Real, initialSigma: Real) {
         this.weight = weight; this.logSigma = Util.log(initialSigma);
+        this.descriptor = paramSlideDescriptor({
+            name, cliFlag: `--weight-${name}`, weightKey: `weight_${name}`, label: name,
+            summary: `Multiplicative log-space random-walk Metropolis slide on the '${slot}' scalar.`,
+            owner: 'phydyn', specRef: '\\secref{phydyn}',
+        });
     }
+    /** Explicit adaptation state (the `logSigma` step size) — checkpoint-serializable, not buried in a closure. */
+    serializeState(): { logSigma: number } { return { logSigma: this.logSigma }; }
+    restoreState(state: unknown): void { this.logSigma = (state as { logSigma: number }).logSigma; }
     propose(state: ChainState, rng: RandomNumberGenerator): { proposed: ChainState; logHR: Real } {
         const x = readScalar(state, this.slot) ?? this.fallback;
         const xNew = x * Util.exp(Util.exp(this.logSigma) * stdNormal(rng));

@@ -93,18 +93,17 @@ describe('#145B pluggable final-target', () => {
     it('perColumnCacheable: the memoised path equals the wholesale fallback, and re-eval hits the cache', async () => {
         const params = dnaParams();
         const h = smallHistory(params);
-        // columnLogProb returns −1 per column; the memo-off fallback now sums
-        // columnLogProb directly (= −#columns), so the cache path and the memo-off
-        // path must agree.
+        // columnLogProb returns −1 per column; the memo is validated pure memoization
+        // (a hit returns the identical value a miss would compute), so a first pass
+        // (all misses) and later passes (hits) must agree.
         const target: PluggableFinalTarget = {
             name: 'cached-const', perColumnCacheable: true,
             columnLogProb: () => -1,
         };
-        process.env.EVOLMOVES_DISABLE_COLUMN_MEMO = '1';
+        resetColumnMemo();
         const off = await makeTargetLogLikelihood(params, { finalTarget: target })(h);
-        delete process.env.EVOLMOVES_DISABLE_COLUMN_MEMO;
         // `off` = base TKF92 indel (this target overrides only substitution) +
-        // Σ columnLogProb (= −#columns); the on/off agreement below is the invariant.
+        // Σ columnLogProb (= −#columns); the pass-to-pass agreement below is the invariant.
 
         resetColumnMemo();
         const on1 = await makeTargetLogLikelihood(params, { finalTarget: target })(h);

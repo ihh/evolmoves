@@ -34,6 +34,8 @@
  * so alignment/topology moves are disabled (the CLI zeroes them); branch-length scaling stays.
  */
 import { ChainState, StateSlot, LogTargetTerm, Operator, EffectClass, LikelihoodFactorOverride } from '../priors';
+import { type Move } from '../moves/move';
+import { type MoveDescriptor } from '../moves/move-descriptor';
 import { precomputeFelsensteinParams, ColumnLogProb, PrecomputedFelsensteinParams } from '../felsenstein';
 import { ColumnResidues, ColumnNodes } from '../msa';
 import { buildClusterContext, ClusterContext } from '../cluster/cluster-likelihood';
@@ -221,55 +223,97 @@ export function raserPerSitePrior(base: TKF92Params, opts: RaserPerSiteOpts = {}
     };
 }
 
-/** Per-site finite-mixture Gibbs reassignment: `p(z_c=g) ∝ w_g · f_c(g)`.  `kind:'gibbs'`. */
-export function siteNuReassignGibbsOperator(gridQ: DenseRateMatrix[], G: number, weight: Real, subsample: Real): Operator {
-    const cache = new ColumnLLCache(gridQ);
+/** Inline `MoveDescriptor` for an exact-Gibbs plugin operator (no adapt ⇒ stateless; `paramSlideDescriptor`
+ *  can't be reused because it forces `kind:'mh'` + `samples:['param']`). */
+function siteNuGibbsDescriptor(o: { name: string; summary: string; samples: EffectClass[]; fixes: string }): MoveDescriptor {
     return {
-        name: 'siteNu.reassignGibbs',
-        constraints: { preserves: [] },
-        effectClass: ['partition'] as EffectClass[],
-        kind: 'gibbs',
-        weight,
-        propose: (state: ChainState, rng: RandomNumberGenerator): { proposed: ChainState; logHR: Real } => {
-            const ctx = buildClusterContext(state.history);
-            const table = cache.get(state.history, ctx);
-            const logW0 = readWeights(state.extra, G).map(x => Util.log(x));
-            const assign = readNuClass(state.extra);
-            const sweep = ctx.msa.filter(() => subsample >= 1 || rng() < subsample);
-            for (const col of sweep) {
-                const key = ctx.colHash.get(col)!;
-                const f = table.get(key)!;
-                const logW: Real[] = new Array(G);
-                for (let g = 0; g < G; g++) logW[g] = logW0[g] + f[g];
-                assign.set(key, drawCategoricalLog(logW, rng));
-            }
-            const strMap = new Map<string, string>();
-            for (const [k, v] of assign) strMap.set(k, String(v));
-            const patched = new Map(state.extra);
-            patched.set(SITE_NU_CLASS_SLOT, { kind: 'StringMap', value: strMap });
-            return { proposed: { history: state.history, extra: patched }, logHR: 0 };
-        },
+        name: o.name, cliFlag: `--weight-${o.name}`, weightKey: `weight_${o.name}`, label: o.name,
+        tier: 'plugin', owner: 'sampleRaserPersite',
+        summary: o.summary, samples: o.samples, preserves: [], kind: 'gibbs',
+        policy: 'exact Gibbs full-conditional draw',
+        cost: { total: 'N·L·A', span: 'log N', memory: 'N·L', class: 'moderate' },
+        gpuKernel: false, batchable: false,
+        db: 'gibbs-exact', adapts: false, specRef: '\\secref{raserpersite}',
+        modes: ['free-branch-lengths', 'dated-time-tree'],
+        chainTypes: ['single', 'replica', 'multi-family'],
+        compat: [],
+        whenToEnable: 'auto-enabled with its owning model factor', fixes: o.fixes,
+        defaultOn: true, defaultWeight: 1,
     };
 }
 
+/** Per-site finite-mixture Gibbs reassignment: `p(z_c=g) ∝ w_g · f_c(g)`.  `kind:'gibbs'`. */
+class SiteNuReassignGibbsOperator implements Move {
+    readonly name = 'siteNu.reassignGibbs';
+    readonly constraints = { preserves: [] };
+    readonly effectClass: EffectClass[] = ['partition'];
+    readonly kind = 'gibbs' as const;
+    readonly weight: Real;
+    readonly descriptor: MoveDescriptor;
+    // Pure per-history likelihood memoization (not chain state — a fresh cache recomputes identically),
+    // so no serializeState is required by the Move contract.
+    private readonly cache: ColumnLLCache;
+    constructor(gridQ: DenseRateMatrix[], private readonly G: number, weight: Real, private readonly subsample: Real) {
+        this.weight = weight;
+        this.cache = new ColumnLLCache(gridQ);
+        this.descriptor = siteNuGibbsDescriptor({
+            name: this.name, samples: ['partition'],
+            summary: 'Exact per-site Gibbs reassignment over the fixed ν grid.',
+            fixes: 'resamples the per-column ν-class assignment',
+        });
+    }
+    propose(state: ChainState, rng: RandomNumberGenerator): { proposed: ChainState; logHR: Real } {
+        const ctx = buildClusterContext(state.history);
+        const table = this.cache.get(state.history, ctx);
+        const logW0 = readWeights(state.extra, this.G).map(x => Util.log(x));
+        const assign = readNuClass(state.extra);
+        const sweep = ctx.msa.filter(() => this.subsample >= 1 || rng() < this.subsample);
+        for (const col of sweep) {
+            const key = ctx.colHash.get(col)!;
+            const f = table.get(key)!;
+            const logW: Real[] = new Array(this.G);
+            for (let g = 0; g < this.G; g++) logW[g] = logW0[g] + f[g];
+            assign.set(key, drawCategoricalLog(logW, rng));
+        }
+        const strMap = new Map<string, string>();
+        for (const [k, v] of assign) strMap.set(k, String(v));
+        const patched = new Map(state.extra);
+        patched.set(SITE_NU_CLASS_SLOT, { kind: 'StringMap', value: strMap });
+        return { proposed: { history: state.history, extra: patched }, logHR: 0 };
+    }
+}
+export function siteNuReassignGibbsOperator(gridQ: DenseRateMatrix[], G: number, weight: Real, subsample: Real): Operator {
+    return new SiteNuReassignGibbsOperator(gridQ, G, weight, subsample);
+}
+
 /** Conjugate Gibbs draw of the grid weights `w | z ~ Dirichlet(δ + n)`.  `kind:'gibbs'`. */
+class SiteNuWeightGibbsOperator implements Move {
+    readonly name = 'siteNu.weightGibbs';
+    readonly constraints = { preserves: [] };
+    readonly effectClass: EffectClass[] = ['param'];
+    readonly kind = 'gibbs' as const;
+    readonly weight: Real;
+    readonly descriptor: MoveDescriptor;
+    constructor(private readonly dirichletPrior: Real[], private readonly G: number, weight: Real) {
+        this.weight = weight;
+        this.descriptor = siteNuGibbsDescriptor({
+            name: this.name, samples: ['param'],
+            summary: 'Conjugate Dirichlet draw of the ν-grid mixture weights.',
+            fixes: 'resamples the ν-grid mixture weights',
+        });
+    }
+    propose(state: ChainState, rng: RandomNumberGenerator): { proposed: ChainState; logHR: Real } {
+        const ctx = buildClusterContext(state.history);
+        const n = nuBlockSizes(readNuClass(state.extra), ctx, this.G);
+        const post = this.dirichletPrior.map((a, g) => a + n[g]);
+        const wNew = sampleDirichlet(post, rng);
+        const patched = new Map(state.extra);
+        patched.set(SITE_NU_WEIGHT_SLOT, { kind: 'RealArray', value: wNew });
+        return { proposed: { history: state.history, extra: patched }, logHR: 0 };
+    }
+}
 export function siteNuWeightGibbsOperator(dirichletPrior: Real[], G: number, weight: Real): Operator {
-    return {
-        name: 'siteNu.weightGibbs',
-        constraints: { preserves: [] },
-        effectClass: ['param'] as EffectClass[],
-        kind: 'gibbs',
-        weight,
-        propose: (state: ChainState, rng: RandomNumberGenerator): { proposed: ChainState; logHR: Real } => {
-            const ctx = buildClusterContext(state.history);
-            const n = nuBlockSizes(readNuClass(state.extra), ctx, G);
-            const post = dirichletPrior.map((a, g) => a + n[g]);
-            const wNew = sampleDirichlet(post, rng);
-            const patched = new Map(state.extra);
-            patched.set(SITE_NU_WEIGHT_SLOT, { kind: 'RealArray', value: wNew });
-            return { proposed: { history: state.history, extra: patched }, logHR: 0 };
-        },
-    };
+    return new SiteNuWeightGibbsOperator(dirichletPrior, G, weight);
 }
 
 function drawCategoricalLog(logW: Real[], rng: RandomNumberGenerator): number {

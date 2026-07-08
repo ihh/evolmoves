@@ -118,6 +118,11 @@ export interface PluginDescriptor {
     /** Per-plugin semver (its parameter/operator/output semantics).  Recorded in the manifest's
      *  `pluginVersions` map so a rerun can warn on a drift.  Defaults to '1.0.0' at emit time. */
     version?: string;
+    /** OPTIONAL content hash of this plugin's code, surfaced into the ledger's
+     *  `CodeProvenance.plugins[].hash` (see `ts/ledger/plugin-provenance.ts`).  MOST built-ins leave
+     *  this unset — they are already covered by the top-level kernel `code.hash`/`version`; a descriptor
+     *  sets it only when its plugin code is versioned/hashed independently of the kernel. */
+    provenanceHash?: string;
     /** The `OPTION_SPECS` keys (camelCase `opts` attributes) this plugin OWNS — its sub-options in the
      *  config form (priors, per-plugin weights, grid sizes).  Binds the flat option registry to the
      *  panel without an `owningPlugin` tag on every `OPTION_SPECS` row (execution-plan §0C decision #6). */

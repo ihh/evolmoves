@@ -8,10 +8,97 @@
 import { MCMC_OPTION_SPECS } from '../../../ts/evolbrew/manifest-builder';
 import { exclusiveGroupsOf } from '../../../ts/plugin-registry';
 import { proposalModelRegistry } from '../../../ts/proposal-models';
+import { moveRegistry } from '../../../ts/moves/move-registry';
+import type { MoveDescriptor, MoveCompatContext } from '../../../ts/moves/move-descriptor';
 import type { OptionSpec } from '../../../ts/options-spec';
 import type { PluginDescriptor } from '../registry';
+import type { ModelSelection } from '../useModelSelection';
 
 export const SPEC_BY_KEY = new Map<string, OptionSpec>(MCMC_OPTION_SPECS.map((s) => [s.key, s]));
+
+// ---------------------------------------------------------------------------
+// MCMC moves — the registry-driven view of the built-in state-space moves.  The Sampler panel renders
+// the move list FROM `moveRegistry` (one `MoveDescriptor` per move) so a new kernel move surfaces in the
+// UI with no hand-edited list; the descriptor also carries `gpuKernel` (the GPU affordance) and `compat`
+// (the grey-out rules).  A move whose `weightKey` has no MCMC option spec (e.g. the full-envelope
+// realign variants, not CLI-exposed) can't be driven from the browser and is silently omitted.
+// ---------------------------------------------------------------------------
+
+/** A move descriptor paired with its bound move-weight option spec (guaranteed present). */
+export interface RunnableMove { d: MoveDescriptor; spec: OptionSpec; }
+
+/** A named bucket of moves for the panel, split into the default-on primary set and an advanced set. */
+export interface MoveGroup { title: string; note: string; primary: RunnableMove[]; advanced: RunnableMove[]; }
+
+/** The moves that CAN be driven from the browser: those whose `weightKey` resolves to an MCMC option
+ *  spec (so a weight can actually be written into the manifest).  Preserves registry insertion order. */
+export function runnableMoves(): RunnableMove[] {
+    return Object.values(moveRegistry)
+        .map((d) => ({ d, spec: SPEC_BY_KEY.get(d.weightKey) }))
+        .filter((m): m is RunnableMove => !!m.spec);
+}
+
+/** Group the runnable moves into the two panel buckets — alignment-changing moves vs tree/branch-length
+ *  moves — derived from each descriptor's `samples` effect classes (no hand-maintained key list).  Within
+ *  each bucket the default-on moves are `primary`, the rest `advanced` (the collapsed "more movers"). */
+export function groupedMoves(): MoveGroup[] {
+    const moves = runnableMoves();
+    const split = (arr: RunnableMove[]) => ({
+        primary: arr.filter((m) => m.d.defaultOn),
+        advanced: arr.filter((m) => !m.d.defaultOn),
+    });
+    const align = moves.filter((m) => m.d.samples.includes('alignment'));
+    const tree = moves.filter((m) => !m.d.samples.includes('alignment'));
+    return [
+        { title: 'Alignment moves', note: 'Propose new alignments. SPRA and NNIA also rearrange the tree while realigning.', ...split(align) },
+        { title: 'Tree & branch-length moves', note: 'Change topology, overall scale, and branch lengths (alignment held fixed).', ...split(tree) },
+    ];
+}
+
+/** Best-effort {@link MoveCompatContext} for the browser launcher, derived from the current selection:
+ *  the tree parameterisation (dated time-tree iff an active plugin implies it or `--time-tree` is set),
+ *  the active plugin flagKeys, and which moves are currently enabled (weight > 0).  The launcher is
+ *  single-chain and co-samples the tree+alignment (it exposes no fix-alignment / fix-topology toggle),
+ *  so those flags are false; the alphabet / dated-tip / deme fields are unused by any move compat rule
+ *  and left at benign placeholders. */
+export function deriveMoveCompatContext(sel: ModelSelection): MoveCompatContext {
+    const activePlugins = new Set<string>();
+    let timeTree = false;
+    for (const name of sel.selected) {
+        const d = sel.descByName.get(name);
+        if (!d) continue;
+        if (d.flagKey) activePlugins.add(d.flagKey);
+        if (d.impliesTimeTree) timeTree = true;
+    }
+    const tt = sel.optValues['timeTree'];
+    if (tt === true || (typeof tt === 'string' && tt !== '' && tt !== 'false')) timeTree = true;
+    const activeMoves = new Set<string>(runnableMoves().filter((m) => sel.isSampled(m.d.weightKey)).map((m) => m.d.name));
+    return {
+        mode: timeTree ? 'dated-time-tree' : 'free-branch-lengths',
+        activePlugins, activeMoves,
+        fixedTopology: false, fixedAlignment: false,
+        alphabet: 'dna', hasDatedTips: false, demeCount: 0, chainType: 'single',
+    };
+}
+
+/** Evaluate a move's `compat` rules against a context: which fired at each severity.  `disabled` is true
+ *  iff an `illegal` rule fired (the UI greys it out + zeroes its weight; the CLI would reject it). */
+export function moveCompatState(d: MoveDescriptor, ctx: MoveCompatContext): { disabled: boolean; illegalReasons: string[]; advisories: string[] } {
+    const fired = d.compat.filter((r) => r.when(ctx));
+    const illegalReasons = fired.filter((r) => r.severity === 'illegal').map((r) => r.reason);
+    const advisories = fired.filter((r) => r.severity !== 'illegal').map((r) => r.reason);
+    return { disabled: illegalReasons.length > 0, illegalReasons, advisories };
+}
+
+/** The move-weight string written when a move is toggled ON — its own positive default weight, else 1. */
+export function moveOnWeight(d: MoveDescriptor): string {
+    return d.defaultWeight > 0 ? String(d.defaultWeight) : '1';
+}
+
+/** The BMTR sub-option keys surfaced in the panel when the move is enabled (a curated, small subset of
+ *  the full knob set): trial-set size and the external proposal (the realign toggle is rendered
+ *  separately as an inverted `bmtrNoRealign` checkbox). */
+export const BMTR_SUBOPTION_KEYS = ['bmtrCandidates', 'bmtrExternal'] as const;
 
 export type OptValues = Record<string, string | boolean | undefined>;
 

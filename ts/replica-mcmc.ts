@@ -33,6 +33,7 @@ import {
     runMCMC, MCMCConfig, MCMCResult, MoveType, buildTargetConfig,
 } from './mcmc-runner';
 import { seededRNG, withCallCount } from './rng';
+import { wallClockShouldStop } from './run-controls';
 import { Alphabet } from './sequence';
 import { historyToCigarTree, cigarTreeToHistory } from './cigartree';
 import { traceStopESS, ESSMetric } from './diagnostics';
@@ -379,7 +380,7 @@ function appendAcceptance(
 export type AppendableResult = Pick<MCMCResult,
     'acceptanceCounts' | 'logHRs' | 'logLikelihoods' | 'logPriors'
     | 'sampledHistories' | 'logLikelihoodThinned' | 'logPriorThinned'
-    | 'lengthCapRejections' | 'wallClockHit' | 'termOpAcceptanceCounts'>;
+    | 'lengthCapRejections' | 'termOpAcceptanceCounts'>;
 
 function appendResult(dst: AccumulatedAsyncResult, src: AppendableResult): void {
     appendAcceptance(dst.acceptanceCounts, src.acceptanceCounts);
@@ -390,7 +391,9 @@ function appendResult(dst: AccumulatedAsyncResult, src: AppendableResult): void 
     dst.logLikelihoodThinned.push(...src.logLikelihoodThinned);
     dst.logPriorThinned.push(...src.logPriorThinned);
     dst.lengthCapRejections += src.lengthCapRejections;
-    dst.wallClockHit = dst.wallClockHit || src.wallClockHit;
+    // `wallClockHit` is NOT merged from the rung results: the kernel no longer reports one
+    // (it owns no clock).  The global wall-clock cap is enforced by the outer swap loop's
+    // own elapsed check, which sets `accumulated[*].wallClockHit` directly (see below).
     // Merge per-term-operator counts (the parameter-resampling move acceptance).
     if (src.termOpAcceptanceCounts) {
         for (const [k, st] of src.termOpAcceptanceCounts) {
@@ -505,7 +508,10 @@ function buildRungSubConfig(
         maxInternalSeqLenRatio: config.maxInternalSeqLenRatio,
         maxSeqLength: config.maxSeqLength,
         maxBranchLength: config.maxBranchLength,
-        maxWallClockSeconds: config.maxWallClockSeconds,
+        // The kernel owns no wall clock; hand each rung-block a fresh boundary cap (same
+        // per-block `?? 1800` budget the old `maxWallClockSeconds` default gave via runMCMC).
+        // The GLOBAL cap is the outer swap loop's own elapsed check below.
+        shouldStop: wallClockShouldStop(config.maxWallClockSeconds ?? 1800),
         proposeEnvCoords: config.proposeEnvCoords,
         logEnvCoordsProposalProb: config.logEnvCoordsProposalProb,
         forwardMemoryBudget: config.forwardMemoryBudget,

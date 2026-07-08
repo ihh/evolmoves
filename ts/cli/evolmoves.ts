@@ -1515,7 +1515,11 @@ async function executeMcmcRun(opts: any): Promise<void> {
                 process.stderr.write(`Autopilot: stopped — chains reached ASDSF topology convergence (< ${asdsfThreshold}).\n`);
             } else if (result.stoppedReason === 'targetESS') {
                 process.stderr.write(`Autopilot: stopped early — reached target ESS(${essMetric})=${targetESS} at iteration ${result.logLikelihoods.length}\n`);
-            } else if (result.wallClockHit) {
+            } else if (((result as { stoppedReason?: string }).stoppedReason) === 'wallClock'
+                || result.stoppedReason === 'cancelled') {
+                // The kernel owns no clock: the single-chain wall-clock cap now surfaces as
+                // `'cancelled'` (the boundary `shouldStop` fired — see ts/run-controls.ts); the
+                // replica/multichain paths still report the explicit `'wallClock'` reason.
                 process.stderr.write(`Note: ${useAsdsf ? 'chains did NOT reach ASDSF convergence — ' : 'chain '}exited on wall-clock cap\n`);
             }
             if (result.lengthCapRejections > 0) {

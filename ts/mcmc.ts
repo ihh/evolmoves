@@ -5,7 +5,7 @@ import { Node, Tree, BranchKey, parseBranch, Parent, Children, SubtreeBranches, 
 import { AlignTraceback, logPathTransProb, logPairAlignGapProb, StripPath, StatePathToPairAlign, DescendantLength } from "./hmm";
 import { MSA, MSAColumn, ColumnResidues, GetPair } from "./msa";
 import {
-  columnMemoInner, columnMemoContextHashFor, columnMemoEnabled,
+  columnMemoInner, columnMemoContextHashFor,
   recordColumnMemoHit, recordColumnMemoMiss, boundColumnMemo,
 } from "./cache/column-memo";
 import { columnLeafKeyPacked } from "./cache/canonical-hash";
@@ -19,6 +19,7 @@ import { felsensteinMSALogLikelihoodAsync } from "./wasm/felsenstein-wasm";
 import { makeSmideForwardAsync } from "./wasm/smide-wasm";
 import { AlignmentAuxiliaryForwardCache } from "./alignment-auxiliary";
 import type { ChainState, StateSlot, Operator, TreeConstraints } from "./priors";
+import { getBackend } from "./backend-policy";
 
 /**
  * Samples a random subtree from a given tree using a stochastic expansion process.
@@ -854,22 +855,14 @@ export interface TargetConfig {
  *  against the #35 cross-eval memo (ts/cache/column-memo), namespaced by the
  *  target name so its values never collide with the base TKF column memo, and
  *  keyed by (sub-model, tree, branches, column residue pattern) — so an
- *  alignment move at fixed tree reuses every unchanged column.  Memo-disabled
- *  (EVOLMOVES_DISABLE_COLUMN_MEMO=1) ⇒ the wholesale `substitutionLogL`. */
+ *  alignment move at fixed tree reuses every unchanged column.  The memo is a
+ *  validated pure memoization, so it is always on. */
 function makeColumnCachedSubOverride(
   t: PluggableFinalTarget,
 ): (h: History, p: unknown, extra: Map<string, any>) => Promise<Real> {
   const columnLogProb = t.columnLogProb!;
   return async (history: History, p: unknown, _extra: Map<string, any>): Promise<Real> => {
     const params = p as TKF92Params;
-    if (!columnMemoEnabled()) {
-      // Memo-off fallback: sum `columnLogProb` directly (NOT `substitutionLogL`,
-      // which is optional in the generalised interface).  By contract the two
-      // agree, so this is the same value the memo path accumulates.
-      let s = 0;
-      for (const col of BuildMSA(history)) s += columnLogProb(history, params, col);
-      return s;
-    }
     const msa = BuildMSA(history);
     const nodes = Array.from(GetTreeNodes(history.tree));
     const root = nodes[nodes.length - 1];
@@ -1002,11 +995,9 @@ export function makeTargetLogLikelihood(
   // ts/__tests__/branch-length-migration-bit-identical.test.ts).  Here only the
   // ID-free exponentials are cached and the cheap O(N) ID-keyed scaffolding is
   // rebuilt every call, so there is no node-id-bearing value to mis-retrieve and
-  // no validate-on-hit.  Bit-identical to `EVOLMOVES_DISABLE_PREFELS_CACHE=1`.
-  const cacheDisabled = typeof process !== 'undefined' && process.env.EVOLMOVES_DISABLE_PREFELS_CACHE === '1';
-  const branchExpCache: BranchExpCache | undefined = cacheDisabled
-    ? undefined
-    : branchExpInner(memoParamsHash(params.sub));
+  // no validate-on-hit.  This exp cache is a validated pure memoization (a hit
+  // returns the identical value a miss would compute), so it is always on.
+  const branchExpCache: BranchExpCache | undefined = branchExpInner(memoParamsHash(params.sub));
   return async (history: History): Promise<Real> => {
     let logLikelihood = 0;
     // #145B: indel side.  A pluggable target with scope substitution+indel
@@ -1122,42 +1113,34 @@ export function makeTargetLogLikelihood(
       }
       return logLikelihood;
     }
-    if (typeof process !== 'undefined' && process.env.EVOLMOVES_DISABLE_WASM === '1') {
+    if (getBackend() === 'ts') {
       // F5.10 v1 intra-eval column cache (TS path).  Two columns with the
       // same residue + coordinate pattern produce identical Felsenstein
       // column logProbs (tree + params are fixed within a single evalLL
       // call), so a content-addressed lookup avoids the per-column DP
       // cost for duplicates.  Useful on conserved-region-rich alignments.
       // Cross-evaluation caching (across iterations) is the v2 follow-on
-      // gated by MCMCConfig.useColumnCache.
-      //
-      // Disable via EVOLMOVES_DISABLE_COLUMN_CACHE=1 for benchmarking.
-      const cacheDisabled = typeof process !== 'undefined' && process.env.EVOLMOVES_DISABLE_COLUMN_CACHE === '1';
-      if (cacheDisabled) {
-        for (const col of msa) {
-          const colResidues = ColumnResidues(col, history.seqs);
-          logLikelihood += invT_sub * ColumnLogProb(colResidues, col, history.tree, prefels, rootNode);
+      // gated by MCMCConfig.useColumnCache.  This cache is validated pure
+      // memoization (a hit returns the identical value a miss would compute),
+      // so it is always on.
+      const { ColumnCache } = await import('./cache/column-cache');
+      const { columnLeafKeyPacked } = await import('./cache/canonical-hash');
+      const colCache = new ColumnCache<Real>(msa.length);
+      // Cache key is the cheap lossless leaf-residue packing (#98): column
+      // position in the MSA is irrelevant to the Felsenstein column
+      // likelihood — only the residue pattern at each leaf matters, so two
+      // columns with the same pattern (the typical regime for conserved
+      // sites) hit the cache regardless of where they sit.  ColumnResidues is
+      // built only on a miss (the DP needs it; the key does not).
+      const scratch = new Uint8Array(prefels.maxNode + 1);
+      for (const col of msa) {
+        const key = columnLeafKeyPacked(col, history.seqs, scratch);
+        let v = colCache.lookup(key);
+        if (v === undefined) {
+          v = ColumnLogProb(ColumnResidues(col, history.seqs), col, history.tree, prefels, rootNode);
+          colCache.store(key, v);
         }
-      } else {
-        const { ColumnCache } = await import('./cache/column-cache');
-        const { columnLeafKeyPacked } = await import('./cache/canonical-hash');
-        const colCache = new ColumnCache<Real>(msa.length);
-        // Cache key is the cheap lossless leaf-residue packing (#98): column
-        // position in the MSA is irrelevant to the Felsenstein column
-        // likelihood — only the residue pattern at each leaf matters, so two
-        // columns with the same pattern (the typical regime for conserved
-        // sites) hit the cache regardless of where they sit.  ColumnResidues is
-        // built only on a miss (the DP needs it; the key does not).
-        const scratch = new Uint8Array(prefels.maxNode + 1);
-        for (const col of msa) {
-          const key = columnLeafKeyPacked(col, history.seqs, scratch);
-          let v = colCache.lookup(key);
-          if (v === undefined) {
-            v = ColumnLogProb(ColumnResidues(col, history.seqs), col, history.tree, prefels, rootNode);
-            colCache.store(key, v);
-          }
-          logLikelihood += invT_sub * v;
-        }
+        logLikelihood += invT_sub * v;
       }
     } else {
       logLikelihood += invT_sub * await felsensteinMSALogLikelihoodAsync(history, params.sub, rootNode, msa, prefels);
@@ -1543,7 +1526,7 @@ export interface AlignSubtreeIterRecord {
   log_h2_align: Real;         // always — reverse density of align step
   // WIP-INSTRUMENTATION (composition-bug diagnosis 2026-05-29).
   // Per-iter inputs captured for downstream recompute.  Optional — only
-  // populated when ALIGNSUBTREE_DIAG_CAPTURE_INPUTS env-var is set, so
+  // populated when the `captureInputs` parameter is passed, so
   // production overhead is zero.
   _capturedInputs?: {
     history_prime_pre_iter?: History;   // history at start of this iter (h')
@@ -2070,7 +2053,7 @@ async function rewindIterDeg(
  *  per-direction density sums, and the per-iter `iterRecords` used by the
  *  diagnostic harnesses (`_rng_replay`, `_alignnodes_context_replay`, the
  *  `_stat_kernel_q_density*` probes).  The per-iter `_capturedInputs` are
- *  populated only when the `ALIGNSUBTREE_DIAG_CAPTURE_INPUTS` env-var is set,
+ *  populated only when the `captureInputs` parameter is passed,
  *  so production overhead is zero. */
 export async function AlignSubtreeRewindSplits(
   rng: ForkedRng,
@@ -2081,6 +2064,7 @@ export async function AlignSubtreeRewindSplits(
   bandWidth: Integer,
   envcoords: EnvelopeCoordinates,
   params: TKF92Params,
+  captureInputs = false,
 ): Promise<[History, SmideStatePath, Real, BranchPaths, Real, Real,
             Real, Real, Real, Real, Real, Real, AlignSubtreeIterRecord[]]> {
   let history_prime = historyFlat;
@@ -2096,13 +2080,13 @@ export async function AlignSubtreeRewindSplits(
 
   // --- Diagnostic instrumentation (off the hot path). ---
   // Per-direction sums and per-iter capture for the diagnostic harnesses.
-  // The `_capturedInputs` branch is a no-op unless ALIGNSUBTREE_DIAG_CAPTURE_INPUTS
-  // is set; the algorithm body is unaffected either way.
+  // The `_capturedInputs` branch is a no-op unless the `captureInputs`
+  // parameter is passed (drivable from a diagnostic test); the algorithm body
+  // is unaffected either way.
   const iterRecords: AlignSubtreeIterRecord[] = [];
   let sumLog_h_1: Real = 0, sumLog_h_2: Real = 0;
   let sumLog_h_1_mid: Real = 0, sumLog_h_2_mid: Real = 0;
   let sumLog_h_1_align: Real = 0, sumLog_h_2_align: Real = 0;
-  const captureInputs = typeof process !== 'undefined' && process.env.ALIGNSUBTREE_DIAG_CAPTURE_INPUTS === '1';
   const tryGetCallCount = (r: RandomNumberGenerator): number | undefined => {
     const fn = r as unknown as { getCallCount?: () => number };
     return typeof fn.getCallCount === 'function' ? fn.getCallCount() : undefined;

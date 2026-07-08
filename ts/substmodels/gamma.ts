@@ -26,7 +26,9 @@
  * without any heuristic annotation.
  */
 import { Integer, Real , Util } from '../mathutil';
-import { LogTargetTerm, ChainState, StateSlot } from '../priors';
+import { LogTargetTerm, ChainState, StateSlot, EffectClass } from '../priors';
+import { type Move } from '../moves/move';
+import { paramSlideDescriptor, type MoveDescriptor } from '../moves/move-descriptor';
 
 // ============================================================================
 // Γ function and regularized lower incomplete Γ (Numerical Recipes §6.2)
@@ -261,6 +263,47 @@ function sampleAlpha(rng: () => number, prior: GammaAlphaPrior): Real {
     }
 }
 
+const GAMMA_ALPHA_SLOT = 'rates.gammaAlpha';
+
+/** Log-scale Gaussian random-walk Metropolis slide on the Γ shape `α`.  A `Move`
+ *  (not a factory closure) so the captured slide width `sigma` is an inspectable
+ *  `readonly` field, not opaque closure state.  Non-adapting (fixed `sigma`), so it
+ *  carries no serializeState.  `propose` is byte-identical to the prior closure form
+ *  (one `sampleNormal(rng)` draw; log-transform Jacobian `log(α'/α)`). */
+class GammaAlphaSlideOperator implements Move {
+    readonly name = 'alphaSlide';
+    readonly constraints = { preserves: [] };
+    readonly effectClass: EffectClass[] = ['param'];
+    readonly kind = 'mh' as const;
+    readonly descriptor: MoveDescriptor;
+    constructor(private readonly sigma: Real, readonly weight: Real) {
+        this.descriptor = paramSlideDescriptor({
+            name: this.name, cliFlag: '--weight-gamma-alpha', weightKey: 'weightGammaAlpha', label: 'Γ shape α',
+            summary: 'Log-scale Gaussian random-walk Metropolis slide on the discretized-Γ rate-mixture shape α.',
+            owner: 'gamma', db: 'sbc-validated', adapts: false,
+        });
+    }
+    propose(state: ChainState, rng: () => number): { proposed: ChainState; logHR: Real } {
+        const slot = state.extra.get(GAMMA_ALPHA_SLOT);
+        if (!slot) {
+            throw new Error(
+                'gammaIidRateMixture.alphaSlide: rates.gammaAlpha slot not in state.extra',
+            );
+        }
+        const curAlpha = (slot.value as Real[])[0];
+        // Log-scale Gaussian random walk: log α' = log α + σ · z.
+        const newAlpha = curAlpha * Util.exp(this.sigma * sampleNormal(rng));
+        const patched = new Map(state.extra);
+        patched.set(GAMMA_ALPHA_SLOT, { kind: 'RealArray', value: [newAlpha] });
+        return {
+            proposed: { history: state.history, extra: patched },
+            // Jacobian of the log transform: q(α|α')/q(α'|α) = α'/α
+            // because q is symmetric in log-space and dα'/dα = α'/α.
+            logHR: Util.log(newAlpha / curAlpha),
+        };
+    }
+}
+
 /**
  * Build a `LogTargetTerm` that adds an IID discretized-Γ rate mixture
  * to a TKF92 chain.  Owns canonical slots `rates.gammaAlpha` (shape α,
@@ -298,30 +341,6 @@ export function gammaIidRateMixture(opts: GammaIidRateMixtureOpts): LogTargetTer
             if (!slot) return 0;
             return logAlphaPrior((slot.value as Real[])[0], alphaPrior);
         },
-        operators: [{
-            name: 'alphaSlide',
-            constraints: { preserves: [] },
-            effectClass: ['param'],
-            weight: opWeight,
-            propose: (state, rng) => {
-                const slot = state.extra.get('rates.gammaAlpha');
-                if (!slot) {
-                    throw new Error(
-                        'gammaIidRateMixture.alphaSlide: rates.gammaAlpha slot not in state.extra',
-                    );
-                }
-                const curAlpha = (slot.value as Real[])[0];
-                // Log-scale Gaussian random walk: log α' = log α + σ · z.
-                const newAlpha = curAlpha * Util.exp(sigma * sampleNormal(rng));
-                const patched = new Map(state.extra);
-                patched.set('rates.gammaAlpha', { kind: 'RealArray', value: [newAlpha] });
-                return {
-                    proposed: { history: state.history, extra: patched },
-                    // Jacobian of the log transform: q(α|α')/q(α'|α) = α'/α
-                    // because q is symmetric in log-space and dα'/dα = α'/α.
-                    logHR: Util.log(newAlpha / curAlpha),
-                };
-            },
-        }],
+        operators: [new GammaAlphaSlideOperator(sigma, opWeight)],
     };
 }
