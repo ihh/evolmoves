@@ -64,7 +64,7 @@ const NEG = -Infinity;
 /** Per-block elementwise log of exp(Q·len): one bs×bs log-matrix per
  *  substitution block (log P(from→to) within a class).  Single-class → one block
  *  (the whole matrix).  Never assembles the (C·A)² augmented matrix. */
-function logExpMatrixBlocks(sub: RateMatrix, len: number): number[][][] {
+export function logExpMatrixBlocks(sub: RateMatrix, len: number): number[][][] {
   return sub.expBlocks(len).map(
     (b) => (math.map(b, (v) => Util.log(v)) as math.Matrix).toArray() as number[][],
   );
