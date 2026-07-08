@@ -1,0 +1,136 @@
+/**
+ * move-descriptor.ts — the machine-readable property-matrix row for an MCMC move.  One `MoveDescriptor` per
+ * move drives (1) the user-facing move matrix (docs + EvolBrew UI table), (2) the UI grey-out, and (3) the CLI
+ * upfront reject — the same single-source pattern as `PluginDescriptor` / the factor + tree-prior registries.
+ *
+ * It is the DESCRIPTIVE + POLICY sibling of the runtime {@link import('../priors').Operator}: it never carries
+ * `propose()`, only the metadata the operator can't express in an inspectable way.  `samples`/`preserves`
+ * reuse the runtime {@link import('../priors').EffectClass}; the compat predicates generalise the runtime
+ * `checkMove` admissibility test into a data-driven, severity-tagged, UI-consumable form.
+ *
+ * Design record: `doc/proposals/move-descriptor-schema.md`.
+ */
+import type { EffectClass } from '../priors';
+
+/** Big-O cost as symbolic functions of the scale variables — for the matrix AND the GPU dispatch cost model.
+ *  Vars: L=columns, N=taxa, T=subtree size, B=band width, C=candidate/batch count, A=alphabet size. */
+export interface MoveCost {
+    /** Total work, e.g. `'L·B'` (banded Forward), `'T·L²'`, `'C·L·A'` (batched). */
+    total: string;
+    /** Parallel span / depth — what cannot be parallelised, e.g. `'L'` (row scan), `'log L'` (assoc-scan), `'1'`. */
+    span: string;
+    /** Peak memory, e.g. `'L·B'`, `'L²'`. */
+    memory: string;
+    /** Scannable summary derived from `total` at typical scales. */
+    class: 'cheap' | 'moderate' | 'expensive';
+}
+
+export type MoveTier = 'core' | 'plugin';           // core state-space move vs plugin-owned parameter sampler
+export type MoveKind = 'gibbs' | 'mh';              // exact (100 % accept) vs Metropolis-Hastings
+export type DbStatus = 'gibbs-exact' | 'db-validated' | 'sbc-validated' | 'experimental';
+export type ChainType = 'single' | 'replica' | 'multi-family';
+/** Plain-language tree parameterisation (never the internal "Mode 1/2" jargon). */
+export type TreeMode = 'free-branch-lengths' | 'dated-time-tree';
+
+/** The active configuration a compat predicate may inspect. */
+export interface MoveCompatContext {
+    mode: TreeMode;
+    activePlugins: ReadonlySet<string>;     // flagKeys of active plugins (factors / tree priors / …)
+    activeMoves: ReadonlySet<string>;       // names of other enabled moves (for move↔move dependencies)
+    fixedTopology: boolean;
+    fixedAlignment: boolean;
+    alphabet: string;                       // 'dna' | 'rna' | 'protein' | 'codon' | custom
+    hasDatedTips: boolean;
+    demeCount: number;
+    chainType: ChainType;
+}
+
+/** One compatibility rule — a pure predicate + a SEVERITY.  The three-tier split is the crux: only `illegal`
+ *  blocks; the other two are advisories. */
+export interface MoveCompatRule {
+    /** `illegal` = would break detailed balance / give wrong results ⇒ UI greys out, CLI rejects.
+     *  `degenerate` = legal but a no-op/waste ⇒ soft warn.
+     *  `mixing-required` = legal, but OMITTING it breaks convergence ⇒ soft warn. */
+    severity: 'illegal' | 'degenerate' | 'mixing-required';
+    /** Shown in the UI tooltip / CLI message when the rule fires. */
+    reason: string;
+    /** Pure predicate: true ⇒ the rule FIRES in this configuration. */
+    when: (ctx: MoveCompatContext) => boolean;
+}
+
+export interface MoveDescriptor {
+    // --- identity ---
+    name: string;                   // matches Operator.name (e.g. 'omegaSlide', 'alignSubtree')
+    cliFlag: string;                // '--weight-...'
+    weightKey: string;              // opts key, e.g. 'weightAlign'
+    label: string;                  // UI display name
+    tier: MoveTier;
+    owner?: string;                 // plugin flagKey when tier==='plugin' (auto-on/off with that plugin)
+
+    // --- behaviour ---
+    summary: string;                // one-line human description (the matrix cell / tooltip)
+    samples: EffectClass[];         // what it MUTATES (reuses the runtime effect classes)
+    preserves: EffectClass[];       // what it holds fixed (the complement — for composition reasoning)
+    kind: MoveKind;
+    policy: string;                 // proposal mechanism, e.g. 'multiplicative log-space random walk'
+    attachmentPolicy?: string;      // for regraft moves: the candidate policy (extends \secref{pluggableattach})
+
+    // --- cost / performance ---
+    cost: MoveCost;
+    gpuKernel: boolean;             // has a WGSL kernel
+    batchable: boolean;             // batchable across candidates/columns ⇒ GPU wins at low per-item size
+
+    // --- correctness / trust ---
+    db: DbStatus;
+    typicalAccept?: number;         // Gibbs=1; MH varies — expectation-setting + diagnostics
+    adapts: boolean;                // self-tuning (F5.5 ext-F adaptation hook)
+    specRef?: string;               // LaTeX \secref (spec provenance)
+    citations?: string[];           // bib keys
+
+    // --- compatibility (the hard block + soft warns) ---
+    modes: TreeMode[];              // tree modes it is legal in
+    chainTypes: ChainType[];        // single / replica / multi-family
+    compat: MoveCompatRule[];       // severity-tagged predicates (drive grey-out / reject / advisories)
+
+    // --- user guidance (which & when) ---
+    whenToEnable: string;           // the regime where it helps
+    fixes: string;                  // the mixing problem it addresses (the "why")
+    defaultOn: boolean;
+    defaultWeight: number;
+}
+
+/** Fields every descriptor must define (the well-formedness the drift guardrail checks). */
+export const REQUIRED_DESCRIPTOR_KEYS: (keyof MoveDescriptor)[] = [
+    'name', 'cliFlag', 'weightKey', 'label', 'tier', 'summary', 'samples', 'preserves',
+    'kind', 'policy', 'cost', 'gpuKernel', 'batchable', 'db', 'adapts',
+    'modes', 'chainTypes', 'compat', 'whenToEnable', 'fixes', 'defaultOn', 'defaultWeight',
+];
+
+/**
+ * Factory for the common "plugin parameter slide" descriptor — a multiplicative log-space random-walk
+ * Metropolis move on one scalar slot.  Fills the boilerplate so a plugin's param movers get a valid descriptor
+ * without hand-authoring every field; this is the seed of the future PluginDescriptor-generated movers.  Cost
+ * reflects the substitution-likelihood recompute a param change triggers (the proposal itself is O(1)).
+ */
+export function paramSlideDescriptor(o: {
+    name: string; cliFlag: string; weightKey: string; label: string; summary: string;
+    owner?: string; db?: DbStatus; adapts?: boolean; defaultOn?: boolean; defaultWeight?: number;
+    specRef?: string; citations?: string[];
+}): MoveDescriptor {
+    return {
+        name: o.name, cliFlag: o.cliFlag, weightKey: o.weightKey, label: o.label,
+        tier: 'plugin', owner: o.owner,
+        summary: o.summary, samples: ['param'], preserves: [], kind: 'mh',
+        policy: 'multiplicative log-space random-walk Metropolis',
+        cost: { total: 'N·L·A', span: 'log N', memory: 'N·L', class: 'moderate' },   // triggers a Felsenstein recompute
+        gpuKernel: false, batchable: false,
+        db: o.db ?? 'db-validated', adapts: o.adapts ?? true,
+        specRef: o.specRef, citations: o.citations,
+        modes: ['free-branch-lengths', 'dated-time-tree'],
+        chainTypes: ['single', 'replica', 'multi-family'],
+        compat: [],
+        whenToEnable: 'auto-enabled with its owning model factor',
+        fixes: `resamples the ${o.label} parameter`,
+        defaultOn: o.defaultOn ?? true, defaultWeight: o.defaultWeight ?? 1,
+    };
+}
