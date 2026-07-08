@@ -267,13 +267,18 @@ export async function marginalReattachWeightsForEdge(
 export async function deferredReattachWeightFromSplit(
   h_m: History, hx: History, m: Node, x: Node, l_mx: Real, params: TKF92Params,
 ): Promise<{ deferredWeight: Real; logW: Real; getLogForward: Real; logIndelRest: Real; mInvisibleSub: Real }> {
-  const seqm = logHistoryRootPSWM(h_m, m, params.sub);
-  const seqx = logHistoryRootPSWM(hx, x, params.sub);
-  const jointHMM = new TKF92JointPairHMM(params, l_mx);
-  const nStates = jointHMM.getLogTransitionMatrix().length;
-  const getLogForward = new SmideForwardMatrix(
-    jointHMM, seqm, seqx, FullEnvelope(seqm.length, seqx.length, nStates)).getLogForward();
+  const [w] = await batchedDeferredWeights([{ h_m, l_mx }], hx, m, x, params);
+  return w;
+}
 
+/** The pendant-Forward-INDEPENDENT part of the deferred weight for a split `h_m`: m's PSWM `seqm`
+ *  (the ancestor for the batched Forward), the m-invisible substitution, the non-pendant indel, and
+ *  m's length `Lm`.  Cheap (a peel + a few column evals + the indel probs) — separated from the
+ *  O(L·Ly) pendant Forward so the Forwards can be BATCHED across candidates (Phase B). */
+export function deferredWeightPrep(
+  h_m: History, m: Node, params: TKF92Params,
+): { seqm: LogProfile; mInvisibleSub: Real; logIndelRest: Real; Lm: number } {
+  const seqm = logHistoryRootPSWM(h_m, m, params.sub);
   const root = Math.max(...GetTreeNodes(h_m.tree));
   const pf = precomputeFelsensteinParams(params.sub, h_m.branchLength, h_m.tree, root);
   let mInvisibleSub = 0;
@@ -283,8 +288,39 @@ export async function deferredReattachWeightFromSplit(
     mInvisibleSub += ColumnLogProb(ColumnResidues(col, h_m.seqs), col, h_m.tree, pf, root);
   }
   const logIndelRest = makeTKFLogLikelihoodComponents(params)(h_m).logIndel;
-  const logW = getLogForward + mInvisibleSub + logIndelRest;
-  const Lm = h_m.seqLen.get(m) ?? seqm.length;    // m's residue count = # columns m is present in
-  const deferredWeight = logW - tkf92RootLengthLogProb(Lm, params.indel);
-  return { deferredWeight, logW, getLogForward, logIndelRest, mInvisibleSub };
+  return { seqm, mInvisibleSub, logIndelRest, Lm: h_m.seqLen.get(m) ?? seqm.length };
+}
+
+/** The N pendant marginals `getLogForward` for a shared descendant `seqx` (the pruned subtree x — the
+ *  SAME across all candidates) against N varying ancestors `seqms` over branches `l_mxs`.  The Phase-B
+ *  batch point: the descendant is computed once, and the Forwards are the batchable work.  Default: the
+ *  TS reference loop (correct; the parity oracle for the WASM/GPU batched dispatch).  A `batchImpl` may
+ *  route to `smideForwardScalarBatchedWebGPU` (inc-5) — one dispatch, shared descendant, length-bucketed. */
+export type BatchForwardImpl = (seqms: LogProfile[], seqx: LogProfile, l_mxs: Real[], params: TKF92Params) => Promise<Real[]>;
+
+const tsBatchForward: BatchForwardImpl = async (seqms, seqx, l_mxs, params) => seqms.map((seqm, k) => {
+  const hmm = new TKF92JointPairHMM(params, l_mxs[k]);
+  const nStates = hmm.getLogTransitionMatrix().length;
+  return new SmideForwardMatrix(hmm, seqm, seqx, FullEnvelope(seqm.length, seqx.length, nStates)).getLogForward();
+});
+
+/**
+ * Batched deferred weights (Phase B): score N candidate splits `{h_m, l_mx}` (SHARED pruned subtree
+ * `hx`, attachment node `m`, descendant `x`) by the pendant marginal, computing the N pendant Forwards
+ * in ONE batch (`batchImpl`) with the descendant `seqx` shared.  Bit-identical to N calls of
+ * {@link deferredReattachWeightFromSplit} (parity-pinned by `batched-deferred-weights.test.ts`).
+ */
+export async function batchedDeferredWeights(
+  splits: { h_m: History; l_mx: Real }[], hx: History, m: Node, x: Node, params: TKF92Params,
+  batchImpl: BatchForwardImpl = tsBatchForward,
+): Promise<{ deferredWeight: Real; logW: Real; getLogForward: Real; logIndelRest: Real; mInvisibleSub: Real }[]> {
+  const seqx = logHistoryRootPSWM(hx, x, params.sub);            // SHARED descendant — computed ONCE
+  const preps = splits.map(s => deferredWeightPrep(s.h_m, m, params));
+  const getLogForwards = await batchImpl(preps.map(p => p.seqm), seqx, splits.map(s => s.l_mx), params);
+  return preps.map((p, k) => {
+    const getLogForward = getLogForwards[k];
+    const logW = getLogForward + p.mInvisibleSub + p.logIndelRest;
+    const deferredWeight = logW - tkf92RootLengthLogProb(p.Lm, params.indel);
+    return { deferredWeight, logW, getLogForward, logIndelRest: p.logIndelRest, mInvisibleSub: p.mInvisibleSub };
+  });
 }
