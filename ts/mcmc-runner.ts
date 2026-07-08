@@ -30,6 +30,7 @@ import { MSA } from './msa';
 import { TKF92Params, TKF92_SLOT_SPECS, tkf92ParamsFromState, getTempAxis } from './tkf';
 import { branchLengthsStateSlot, validateTreeStateMode, validateCalibrationMandate, deriveBranchLengths,
     nodeTimesFromState, clockRatesFromState, rootFromState, nodeTimesStateSlot, clockRatesStateSlot } from './tree-state';
+import { coreMoveRegistry, type MoveExecContext } from './moves/core-moves';
 import { timeValidEdges, TimeValidEdge } from './timetree/topology';
 import { lognormalLogDensity } from './timetree/clocks';
 import { windowedStructureESS, robinsonFouldsDistance, traceStopESS } from './diagnostics';
@@ -1559,7 +1560,7 @@ function reachableFromExcludingEdge(
     return visited;
 }
 
-type MoveOutcome = {
+export type MoveOutcome = {
     h_prime: History;
     accepted: boolean;
     proposed?: History;
@@ -1643,7 +1644,7 @@ export function buildTargetConfig(
 /** DP-6 column-changing repair context for the AlignSubtree-family accept
  *  (`\secref{tkfdp-column-changing}`).  Present only for a chain whose loaded terms
  *  declare {@link LogTargetTerm.realignDecoupledFactors} (TKF-DP). */
-interface RepairAccept {
+export interface RepairAccept {
     terms: LogTargetTerm[];
     sumPrior: (state: ChainState) => Real;
 }
@@ -1714,7 +1715,7 @@ function acceptAlignProposal(
 /** DP-6 decoupled realign: strip a set of factor-override keys from a target config so
  *  the realign is scored without the term's coupling factor.  Returns the config
  *  unchanged when there is nothing to strip (so non-TKF-DP chains are untouched). */
-function stripFactorOverrides(config: TargetConfig | undefined, keys: Set<string>): TargetConfig | undefined {
+export function stripFactorOverrides(config: TargetConfig | undefined, keys: Set<string>): TargetConfig | undefined {
     if (!config || keys.size === 0) return config;
     const overrides = config.finalTarget ? finalTargetToFactorOverrides(config.finalTarget) : config.factorOverrides;
     if (!overrides) return config;
@@ -1726,7 +1727,7 @@ function stripFactorOverrides(config: TargetConfig | undefined, keys: Set<string
 }
 
 /** Async parallel of `tryAlignSubtree` (mcmc-runner.ts:547). */
-async function tryAlignSubtree(
+export async function tryAlignSubtree(
     rng: ForkedRng,
     history: History,
     params: TKF92Params,
@@ -1807,7 +1808,7 @@ async function tryAlignSubtree(
  * histories).  Without a `repair` term this degenerates to a plain symmetric NNIAlign (the move is
  * TKF-DP-gated in the dispatch, so that path is only hit by a misconfiguration).
  */
-async function tryTkfdpTopology(
+export async function tryTkfdpTopology(
     rng: ForkedRng,
     history: History,
     params: TKF92Params,
@@ -1911,7 +1912,7 @@ async function proposeAlignSubtree(
  *  AlignSubtree kernel (profile-vs-profile Forward).  No SampleSubtree — this
  *  ALWAYS fires the single-branch neighbourhood, which the random-subtree path
  *  (`tryAlignSubtree`) discards via its `leaves >= 2` guard. */
-async function tryAlignBranch(
+export async function tryAlignBranch(
     rng: ForkedRng,
     history: History,
     params: TKF92Params,
@@ -1951,7 +1952,7 @@ async function tryAlignBranch(
  *  and jointly resamples the three pairwise alignments incident to m via the
  *  AlignSubtree kernel (m's residues marginalised through the Felsenstein
  *  profiles).  No SampleSubtree — this ALWAYS fires the 3-branch star. */
-async function tryAlignNode(
+export async function tryAlignNode(
     rng: ForkedRng,
     history: History,
     params: TKF92Params,
@@ -3708,194 +3709,29 @@ export async function runMCMC(
                     logHR: logAccept,
                 };
             }
-        } else if (moveType === 'alignSubtree') {
-            outcome = await tryAlignSubtree(
-                forkRng(rng), current, iterParams, config.subtreeExpansionProb, config.bandWidth,
-                priorLogProb,
-                config.proposeEnvCoords, config.logEnvCoordsProposalProb,
-                // #157: alignment moves don't change owned plugin state ⇒ bind the
-                // current extra; the kernel scores current vs proposed history both
-                // at this binding, so the override's owned-state factor cancels right.
-                // DP-6: under a repair term the realign is scored with the cluster
-                // overrides stripped (decoupled ℓ_sing) and `repairAccept` re-seats.
-                currentExtra, proposalSeqCap, bindExtra(stripFactorOverrides(targetConfig, repairFactorKeys), currentExtra), repairAccept,
-            );
-        } else if (moveType === 'alignBranch') {
-            outcome = await tryAlignBranch(
-                forkRng(rng), current, iterParams, config.bandWidth, priorLogProb, currentExtra, proposalSeqCap, bindExtra(stripFactorOverrides(targetConfig, repairFactorKeys), currentExtra), repairAccept, anchorTerm,
-            );
-        } else if (moveType === 'alignNode') {
-            outcome = await tryAlignNode(
-                forkRng(rng), current, iterParams, config.bandWidth, priorLogProb, currentExtra, proposalSeqCap, bindExtra(stripFactorOverrides(targetConfig, repairFactorKeys), currentExtra), repairAccept, anchorTerm,
-            );
-        } else if (moveType === 'alignBranchFull') {
-            // Unbanded (full-envelope) Holmes-Bruno: forces Infinity regardless of
-            // config.bandWidth, so it's a true Gibbs move (~100% accept) that
-            // resamples the whole alignment, not just a +-band excursion.
-            outcome = await tryAlignBranch(
-                forkRng(rng), current, iterParams, Infinity, priorLogProb, currentExtra, proposalSeqCap,
-            );
-        } else if (moveType === 'alignNodeFull') {
-            outcome = await tryAlignNode(
-                forkRng(rng), current, iterParams, Infinity, priorLogProb, currentExtra, proposalSeqCap,
-            );
-        } else if (moveType === 'pruneGraftAlign') {
-            // Stage 2 (reattach rewire): \pgamtm through the unified engine —
-            // K=1, inherited pendant.  DB-equivalent to the old tryPruneGraftMove
-            // PGA (\secref{prunegraftalign} Gate 1, maxDev 0.288); the w_z weight
-            // carries the length correction the old PGA applied explicitly (log
-            // ℓ_ln − log ℓ_ik).  Scores ONE branch.  Attach = the SHARED cfgAttach
-            // policy (likelihood-weighted when configured — the bali-phy edge
-            // selection of \secref{attachpolicy} \proposal_L — else uniform); the
-            // single-try (K=1) is its only structural difference from reattachMtm.
-            outcome = await reattachMTM(
-                forkRng(rng), current, iterParams, config.bandWidth, priorLogProb, proposalSeqCap,
-                { realign: true, K: 1, pendant: 'inherited', attach: cfgAttach, logTrajectory: config.logTrajectory }, currentExtra, terms,
-            );
-        } else if (moveType === 'pruneGraft') {
-            // Stage 2: \pgmtm (non-realigning) through the unified engine.  Same
-            // shared cfgAttach policy as SPRA (\secref{attachpolicy}).
-            outcome = await reattachMTM(
-                forkRng(rng), current, iterParams, config.bandWidth, priorLogProb, proposalSeqCap,
-                { realign: false, K: 1, pendant: 'inherited', attach: cfgAttach, logTrajectory: config.logTrajectory }, currentExtra, terms,
-            );
-        } else if (moveType === 'sliceBranch') {
-            // \slicebranch — Gibbs slice-sample one branch length (\secref{slicesample}).
-            outcome = sliceBranchMove(
-                rng, current, iterParams, priorLogProb, sliceWidth, sliceSteps, currentExtra,
-            );
-        } else if (moveType === 'slideNode') {
-            // Stage 2: SlideNode = \pgmtm under the distance-weighted (reach-d)
-            // attachment proposal, now one engine (\secref{prunegraftalign}
-            // Gate 4, reach-d DB maxDev 0.267).  The exact log Z_fwd − log Z_rev
-            // selection term rides in via opts.attach.
-            outcome = await reattachMTM(
-                forkRng(rng), current, iterParams, config.bandWidth, priorLogProb, proposalSeqCap,
-                { realign: false, K: 1, pendant: 'inherited', attach: { reach: slideReach, decay: slideDecay } }, currentExtra, terms,
-            );
-        } else if (moveType === 'slideNodeAlign') {
-            // Stage 2: SlideNodeAlign = \pgamtm under the reach-d attach proposal.
-            outcome = await reattachMTM(
-                forkRng(rng), current, iterParams, config.bandWidth, priorLogProb, proposalSeqCap,
-                { realign: true, K: 1, pendant: 'inherited', attach: { reach: slideReach, decay: slideDecay } }, currentExtra, terms,
-            );
-        } else if (moveType === 'reattachMtm') {
-            // Unified single-target reattachment MTM (\secref{prunegraftalign}, \pgamtm):
-            // K-try (offset, pendant) MTM on ONE uniform-chosen target branch, scored by
-            // the w_z augmented-target weight.  This is the engine that subsumes the
-            // SPRA-with-pendant-resample move (the old spraPendantMtm): realign=true ⇒
-            // \pgamtm, resampled pendant ⇒ Exp(pendantRate), shared cfgAttach policy
-            // (likelihood-weighted when configured — same as SPRA/SPR now).  Its only
-            // structural difference from SPRA is K>1 tries + the resampled pendant.
-            // `reattachRealign=false` selects \pgmtm (non-realigning) instead.
-            outcome = await reattachMTM(
-                forkRng(rng), current, iterParams, config.bandWidth, priorLogProb, proposalSeqCap,
-                {
-                    realign: config.reattachRealign ?? true, K: pendantTries, pendant: { rate: pendantRate },
-                    attach: cfgAttach, logTrajectory: config.logTrajectory,
-                },
-                currentExtra, terms,
-            );
-        } else if (moveType === 'batchReattach') {
-            // BMTR (\secref{batchreattach}): the batched product-space multiple-try
-            // reattachment — reattachMtm generalised along the branch axis.  Mode-1 only
-            // (v1); disabled in Mode-2 via MODE1_TOPOLOGY_MOVES.  The external proposal
-            // `g` (carried surrogate / uniform) shapes the trial set; MH owns correctness.
-            outcome = await batchReattachMTM(
-                forkRng(rng), current, iterParams, config.bandWidth, priorLogProb, proposalSeqCap,
-                {
-                    realign: bmtrRealign, N: bmtrN, pendant: { rate: pendantRate },
-                    external: bmtrExternal, beta: bmtrBeta, reach: bmtrReach,
-                    logTrajectory: config.logTrajectory,
-                    // M3b: defer the pendant + route the batched marginal Forward to GPU (self-falls-back
-                    // to the TS loop when no GPU host — the deferred move is bit-identical either tier at f64).
-                    deferPendant: bmtrDeferPendant,
-                    deferBatchImpl: bmtrDeferPendant ? gpuBatchDeferredForward : undefined,
-                },
-                currentExtra, terms,
-            );
-        } else if (moveType === 'timeValidSlideMtm') {
-            // Mode-2 time-valid subtree-slide, reach-d MULTIPLE-TRY, routed through the
-            // unified reattachMTM (\secref{timingwrapper}, dated wrapper, scheme iii): K
-            // age+rate tries on ONE B_valid target edge, |B_valid| count selection.
-            // `uclnHyper` is the created-rate marginal (validated present above when wTVSM > 0).
-            outcome = await reattachMTM(
-                forkRng(rng), current, iterParams, config.bandWidth, priorLogProb, proposalSeqCap,
-                { realign: true, K: pendantTries, pendant: 'inherited', attach: 'uniform',
-                  dated: { ucln: uclnHyper!, reach: slideReach,
-                           attachLikelihood: config.reattachAttach === 'likelihood' ? { beta: config.reattachAttachBeta ?? 1 } : undefined } },
-                currentExtra, terms,
-            );
-        } else if (moveType === 'timeValidSlide') {
-            // Mode-2 SINGLE-TRY time-valid subtree-slide (K=1, full B_valid), routed
-            // through reattachMTM-dated (\secref{timingwrapper}).
-            outcome = await reattachMTM(
-                forkRng(rng), current, iterParams, config.bandWidth, priorLogProb, proposalSeqCap,
-                { realign: true, K: 1, pendant: 'inherited', attach: 'uniform',
-                  dated: { ucln: uclnHyper!, reach: Infinity,
-                           attachLikelihood: config.reattachAttach === 'likelihood' ? { beta: config.reattachAttachBeta ?? 1 } : undefined } },
-                currentExtra, terms,
-            );
-        } else if (moveType === 'nniAlign') {
-            // Stage 3: NNIA = \pgamtm under the symmetric nearest-neighbour-interchange
-            // attach policy (uniform over the 2(n-3) interchanges, ratio 1 — replaces
-            // the asymmetric node-first selection).  \secref{attachpolicy}.
-            outcome = await reattachMTM(
-                forkRng(rng), current, iterParams, config.bandWidth, priorLogProb, proposalSeqCap,
-                { realign: true, K: 1, pendant: 'inherited', attach: 'nn' }, currentExtra, terms,
-            );
-        } else if (moveType === 'nni') {
-            // Stage 3: NNI = \pgmtm under the symmetric interchange attach policy.
-            outcome = await reattachMTM(
-                forkRng(rng), current, iterParams, config.bandWidth, priorLogProb, proposalSeqCap,
-                { realign: false, K: 1, pendant: 'inherited', attach: 'nn' }, currentExtra, terms,
-            );
-        } else if (moveType === 'tkfdpTopology') {
-            // DP-6 (#230): symmetric NNI + decoupled realign routed through the born-only
-            // column-changing repair (`acceptAlignProposal` + `repairAccept`).  TKF-DP-gated.
-            outcome = await tryTkfdpTopology(
-                forkRng(rng), current, iterParams, config.bandWidth, priorLogProb, currentExtra,
-                proposalSeqCap, repairAccept,
-            );
-        } else if (moveType === 'treeScale') {
-            // F3.2 Stage B — TreeScaling returns the new branch lengths
-            // via `proposedBranchLengths`; wrap in an extraPatch with the
-            // `'tree.branchLengths'` canonical slot.  h_prime.branchLength
-            // is also populated for downstream compatibility.
-            const { h_prime, proposedBranchLengths, logHastingsRatio: hr } = TreeScaling(rng, current, logScaleBound);
-            const newLL = await evalLL(h_prime);
-            const newPrior = priorLogProb(h_prime);
-            const logAccept = hr + (newLL - currentLL) + (newPrior - currentPrior);
-            if (Number.isNaN(logAccept)) throw new Error(`TreeScaling returned NaN logAccept.`);
-            if (Util.log(rng()) < logAccept) {
-                const patchedExtra = new Map(currentExtra);
-                patchedExtra.set('tree.branchLengths', branchLengthsStateSlot(proposedBranchLengths));
-                outcome = { h_prime, accepted: true, proposed: h_prime, logHR: logAccept, proposedExtra: patchedExtra };
-                currentLL = newLL;
-                currentPrior = newPrior;
-            } else {
-                outcome = { h_prime: current, accepted: false, proposed: h_prime, logHR: logAccept };
-            }
         } else {
-            // F3.2 Stage B — BranchSliding returns the new branch lengths
-            // via `proposedBranchLengths`; wrap in an extraPatch.
-            const bsResult = BranchSliding(rng, current);
-            if (!bsResult) {
-                throw new Error(`BranchSliding returned null (kernel/state invariant violation).`);
-            }
-            const newLL = await evalLL(bsResult.h_prime);
-            const newPrior = priorLogProb(bsResult.h_prime);
-            const logAccept = bsResult.logHastingsRatio + (newLL - currentLL) + (newPrior - currentPrior);
-            if (Number.isNaN(logAccept)) throw new Error(`BranchSliding returned NaN logAccept.`);
-            if (Util.log(rng()) < logAccept) {
-                const patchedExtra = new Map(currentExtra);
-                patchedExtra.set('tree.branchLengths', branchLengthsStateSlot(bsResult.proposedBranchLengths));
-                outcome = { h_prime: bsResult.h_prime, accepted: true, proposed: bsResult.h_prime, logHR: logAccept, proposedExtra: patchedExtra };
-                currentLL = newLL;
-                currentPrior = newPrior;
-            } else {
-                outcome = { h_prime: current, accepted: false, proposed: bsResult.h_prime, logHR: logAccept };
-            }
+            // Data-driven CORE-move dispatch (\secref{...}): the ~18-branch `else if (moveType === …)`
+            // chain is now one {@link CoreMove} per moveType in {@link coreMoveRegistry}.  Each move's
+            // `execute` calls the SAME tryXxx / reattachMTM with the SAME args in the SAME order as the old
+            // branch — reading them from this `ctx` instead of the closure locals — so the chain trajectory
+            // stays BIT-IDENTICAL (the mcmc.test.ts WASM-drift catcher + the *bit-identical* goldens gate it).
+            // `treeScale`/`branchSlide` reach the {LL, prior} caches via ctx.currentLL/currentPrior (read) +
+            // ctx.setCurrentLL/setCurrentPrior (write on accept), preserving the exact inline-update semantics
+            // the post-dispatch refresh below skips for those two moves.  The plugin `op.propose` (termOp) path
+            // is NOT a core move — it stays inline in the `if (sel.kind === 'termOp')` branch above.
+            const ctx: MoveExecContext = {
+                rng, current, iterParams, config, priorLogProb, currentExtra, targetConfig,
+                proposalSeqCap, repairAccept, anchorTerm, cfgAttach, terms, repairFactorKeys, evalLL,
+                slideReach, slideDecay, sliceWidth, sliceSteps, pendantTries, pendantRate, uclnHyper,
+                bmtrN, bmtrExternal, bmtrRealign, bmtrReach, bmtrBeta, bmtrDeferPendant, logScaleBound,
+                currentLL, currentPrior,
+                setCurrentLL: (v) => { currentLL = v; },
+                setCurrentPrior: (v) => { currentPrior = v; },
+                forkRng, bindExtra, stripFactorOverrides, branchLengthsStateSlot,
+                TreeScaling, BranchSliding, sliceBranchMove, reattachMTM, batchReattachMTM,
+                tryAlignSubtree, tryAlignBranch, tryAlignNode, tryTkfdpTopology,
+            };
+            outcome = await coreMoveRegistry[moveType as Exclude<MoveType, 'termOperator'>].execute(ctx);
         }
         } catch (e) {
             // DB-safe (user-confirmed 2026-06-06): a kernel exception is a bug,
