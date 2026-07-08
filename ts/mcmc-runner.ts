@@ -1466,6 +1466,10 @@ export interface MCMCResult {
      *  epoch's {@link MCMCConfig.resumeMoveState} to continue adaptation bit-for-bit.  `Record<opKey, blob>`,
      *  keyed `${termName}.${op.name}`; empty when no move exposes `serializeState`. */
     finalMoveState: Record<string, unknown>;
+    /** The ACTUAL number of iterations run (≤ `numIterations`; fewer on a wall-clock / shouldStop / targetESS
+     *  early stop).  The ledger epoch runner uses this to detect a partial epoch (a chunk that stopped before
+     *  the N-boundary is resumable but not postable). */
+    iterations: number;
     /** Per-move-type acceptance counts. */
     acceptanceCounts: {
         alignSubtree: { accepted: number; proposed: number };
@@ -3261,6 +3265,7 @@ export async function runMCMC(
         finalExtra: currentExtra,
         finalRngState: cp.saveState(),   // placeholder; overwritten with the post-loop state below
         finalMoveState: {},              // placeholder; collected from the moves post-loop below
+        iterations: 0,                   // incremented per committed iteration; the ACTUAL count run (≤ numIterations)
         acceptanceCounts: {
             alignSubtree: { accepted: 0, proposed: 0 },
             alignBranch: { accepted: 0, proposed: 0 },
@@ -3627,6 +3632,7 @@ export async function runMCMC(
             result.stoppedReason = 'wallClock';
             break;
         }
+        result.iterations++;   // committed to running this iteration's move (past the stop checks)
 
         const h_pre = current;
         const rngCallCountBefore = rng.getCallCount() + resumeRngCallCount;
