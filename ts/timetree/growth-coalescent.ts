@@ -43,6 +43,8 @@
  */
 import { Tree, Node } from '../tree';
 import { ChainState, StateSlot, LogTargetTerm, Operator, OperatorAdaptArgs, EffectClass } from '../priors';
+import { type Move } from '../moves/move';
+import { paramSlideDescriptor, type MoveDescriptor } from '../moves/move-descriptor';
 import { nodeTimesFromState } from '../tree-state';
 import { coalescentIntervalList, CoalescentInterval, neHyperLogPrior } from './coalescent';
 import { drawErlang } from './yule';
@@ -204,25 +206,50 @@ export function growthRateLogPrior(g: Real, sigmaG: Real): Real {
  * `1/Ne0 ~ Exp(neHyperRate)` prior).  Drawn as an Erlang(N) via the shared {@link drawErlang},
  * so at g = 0 (⇒ B(0) = S) the draw stream is Object.is-identical to the constant-Ne Ne-Gibbs.
  */
-export function ne0GibbsOperator(neHyperRate: Real): Operator {
-    return {
-        name: 'growth.Ne0Gibbs',
-        constraints: { preserves: [] },
-        effectClass: ['param'],
-        kind: 'gibbs',
-        propose: (state: ChainState, rng: RandomNumberGenerator) => {
-            const nodeTimes = requireNodeTimes(state, 'growth.Ne0Gibbs');
-            const g = readScalar(state, GROWTH_RATE_SLOT, 0);
-            const { N, intervals } = coalescentIntervalList(state.history.tree, nodeTimes);
-            const B = expGrowthB(intervals, g);
-            const beta = B + neHyperRate;
-            const x = drawErlang(N, beta, rng);   // x = 1/Ne0 ~ Gamma(N, B(g)+neHyperRate)
-            const Ne0 = 1 / x;
-            const newExtra = new Map(state.extra);
-            newExtra.set(NE0_SLOT, { kind: 'RealArray', value: [Ne0] });
-            return { proposed: { history: state.history, extra: newExtra }, logHR: 0 };
-        },
-    };
+class Ne0GibbsOperator implements Move {
+    readonly name = 'growth.Ne0Gibbs';
+    readonly constraints = { preserves: [] };
+    readonly effectClass: EffectClass[] = ['param'];
+    readonly kind = 'gibbs' as const;
+    readonly weight: Real;
+    readonly descriptor: MoveDescriptor;
+
+    constructor(private readonly neHyperRate: Real, weight: Real) {
+        this.weight = weight;
+        this.descriptor = {
+            name: this.name, cliFlag: '--weight-growth-ne0', weightKey: 'weight_growth_ne0', label: this.name,
+            tier: 'plugin', owner: 'growthCoalescentExp',
+            summary: 'Conjugate Gibbs draw of the exp-growth present size: 1/Ne0 ~ Gamma(N, B(g)+rate) (Erlang).',
+            samples: ['param'], preserves: [], kind: 'gibbs',
+            policy: 'conjugate Gamma (Erlang) full-conditional draw',
+            cost: { total: 'N', span: '1', memory: '1', class: 'cheap' },
+            gpuKernel: false, batchable: false,
+            db: 'gibbs-exact', adapts: false, specRef: '\\secref{growthcoalescent}',
+            modes: ['dated-time-tree'],
+            chainTypes: ['single', 'replica', 'multi-family'],
+            compat: [],
+            whenToEnable: 'auto-enabled with the exponential-growth coalescent tree prior',
+            fixes: 'resamples the exp-growth present effective size Ne0', defaultOn: true, defaultWeight: 1,
+        };
+    }
+
+    propose(state: ChainState, rng: RandomNumberGenerator): { proposed: ChainState; logHR: Real } {
+        const nodeTimes = requireNodeTimes(state, 'growth.Ne0Gibbs');
+        const g = readScalar(state, GROWTH_RATE_SLOT, 0);
+        const { N, intervals } = coalescentIntervalList(state.history.tree, nodeTimes);
+        const B = expGrowthB(intervals, g);
+        const beta = B + this.neHyperRate;
+        const x = drawErlang(N, beta, rng);   // x = 1/Ne0 ~ Gamma(N, B(g)+neHyperRate)
+        const Ne0 = 1 / x;
+        const newExtra = new Map(state.extra);
+        newExtra.set(NE0_SLOT, { kind: 'RealArray', value: [Ne0] });
+        return { proposed: { history: state.history, extra: newExtra }, logHR: 0 };
+    }
+}
+
+/** Thin factory wrapper (keeps the call site unchanged in shape; stateless conjugate draw ⇒ no serializeState). */
+export function ne0GibbsOperator(neHyperRate: Real, weight = 1): Move {
+    return new Ne0GibbsOperator(neHyperRate, weight);
 }
 
 /**
@@ -232,19 +259,39 @@ export function ne0GibbsOperator(neHyperRate: Real): Operator {
  * kernel — `g` may be negative.  Adapts logSigma toward the 1-D RW optimum (0.44) during
  * burn-in (Extension F), mirroring the birth-death slide's adapt hook.
  */
-export class GrowthRateSlideOperator implements Operator {
+export class GrowthRateSlideOperator implements Move {
     readonly name = 'growth.growthRateSlide';
     readonly constraints = { preserves: [] };
     readonly effectClass: EffectClass[] = ['param'];
     readonly weight: Real;
     readonly kind = 'mh' as const;
+    readonly descriptor: MoveDescriptor;
     private logSigma: Real;
     private readonly targetRate = 0.44;
 
     constructor(private readonly fallback: Real, weight: Real, initialSigma: Real) {
         this.weight = weight;
         this.logSigma = Util.log(initialSigma);
+        this.descriptor = {
+            name: this.name, cliFlag: '--weight-growth-rate', weightKey: 'weight_growth_rate', label: this.name,
+            tier: 'plugin', owner: 'growthCoalescent',
+            summary: 'Additive symmetric RW-Metropolis slide on the signed growth rate g of the growth coalescent.',
+            samples: ['param'], preserves: [], kind: 'mh',
+            policy: 'additive symmetric random-walk Metropolis',
+            cost: { total: 'N', span: '1', memory: '1', class: 'cheap' },
+            gpuKernel: false, batchable: false,
+            db: 'db-validated', adapts: true, specRef: '\\secref{growthcoalescent}',
+            modes: ['dated-time-tree'],
+            chainTypes: ['single', 'replica', 'multi-family'],
+            compat: [],
+            whenToEnable: 'auto-enabled with a parametric growth coalescent tree prior',
+            fixes: 'resamples the signed growth rate g', defaultOn: true, defaultWeight: 1,
+        };
     }
+
+    /** Explicit adaptation state (the `logSigma` RW step size) — serialized so it survives a checkpoint. */
+    serializeState(): { logSigma: number } { return { logSigma: this.logSigma }; }
+    restoreState(state: unknown): void { this.logSigma = (state as { logSigma: number }).logSigma; }
 
     propose(state: ChainState, rng: RandomNumberGenerator): { proposed: ChainState; logHR: Real } {
         const g = readScalar(state, GROWTH_RATE_SLOT, this.fallback);
@@ -266,12 +313,13 @@ export class GrowthRateSlideOperator implements Operator {
  * `log(x'/x)` (the runner adds the target-LL + prior deltas).  Cloned from the birth-death
  * diversification slide.  Adapts σ toward 0.44 during burn-in (Extension F).
  */
-export class PositiveScalarSlideOperator implements Operator {
+export class PositiveScalarSlideOperator implements Move {
     readonly name: string;
     readonly constraints = { preserves: [] };
     readonly effectClass: EffectClass[] = ['param'];
     readonly weight: Real;
     readonly kind = 'mh' as const;
+    readonly descriptor: MoveDescriptor;
     private logSigma: Real;
     private readonly targetRate = 0.44;
 
@@ -282,7 +330,16 @@ export class PositiveScalarSlideOperator implements Operator {
         this.name = opName;
         this.weight = weight;
         this.logSigma = Util.log(initialSigma);
+        this.descriptor = paramSlideDescriptor({
+            name: this.name, cliFlag: `--weight-${this.name}`, weightKey: `weight_${this.name}`, label: this.name,
+            summary: `Multiplicative log-space RW-Metropolis slide on the '${this.slot}' positive scalar.`,
+            owner: 'growthCoalescentLogistic', specRef: '\\secref{growthcoalescent}',
+        });
     }
+
+    /** Explicit adaptation state (the `logSigma` RW step size) — serialized so it survives a checkpoint. */
+    serializeState(): { logSigma: number } { return { logSigma: this.logSigma }; }
+    restoreState(state: unknown): void { this.logSigma = (state as { logSigma: number }).logSigma; }
 
     propose(state: ChainState, rng: RandomNumberGenerator): { proposed: ChainState; logHR: Real } {
         const x = readScalar(state, this.slot, this.fallback);
@@ -406,7 +463,7 @@ export function growthCoalescentExpTerm(opts: GrowthCoalescentExpOpts = {}): Log
                 + growthRateLogPrior(g, sigmaG);             // g ~ Normal(0, σ_g)
         },
         operators: [
-            { ...ne0GibbsOperator(neHyperRate), weight: opts.ne0Weight ?? 1 } as Operator,
+            ne0GibbsOperator(neHyperRate, opts.ne0Weight ?? 1),
             new GrowthRateSlideOperator(initialG, opts.growthRateWeight ?? 1, initialSigma),
         ],
         sampleInitial: (rng: RandomNumberGenerator): Map<string, StateSlot> => {
