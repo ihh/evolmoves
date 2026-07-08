@@ -32,6 +32,8 @@
  */
 import { History } from '../history';
 import { ChainState, StateSlot, LogTargetTerm, Operator, OperatorAdaptArgs, EffectClass, LikelihoodFactorOverride } from '../priors';
+import { type Move } from '../moves/move';
+import { paramSlideDescriptor, type MoveDescriptor } from '../moves/move-descriptor';
 import { precomputeFelsensteinParams, ColumnLogProb, PrecomputedFelsensteinParams } from '../felsenstein';
 import { ColumnResidues } from '../msa';
 import { buildClusterContext } from '../cluster/cluster-likelihood';
@@ -134,19 +136,28 @@ function stdNormal(rng: RandomNumberGenerator): Real {
 }
 
 /** Multiplicative log-space RW MH on ONE ω-class element of the classParams array. */
-class ClassOmegaSlideOperator implements Operator {
+class ClassOmegaSlideOperator implements Move {
     readonly constraints = { preserves: [] };
     readonly effectClass: EffectClass[] = ['param'];
     readonly weight: Real;
     readonly kind = 'mh' as const;
     readonly name: string;
+    readonly descriptor: MoveDescriptor;
     private logSigma: Real;
     private readonly targetRate = 0.44;
     constructor(private readonly classIndex: number, private readonly fallback: Real[], weight: Real, initialSigma: Real) {
         // No term-name prefix: the runner displays `${termName}.${op.name}` ⇒ `branchOmega.omegaSlide0`.
         this.name = `omegaSlide${classIndex}`;
         this.weight = weight; this.logSigma = Util.log(initialSigma);
+        this.descriptor = paramSlideDescriptor({
+            name: this.name, cliFlag: `--weight-${this.name}`, weightKey: `weight_${this.name}`, label: this.name,
+            summary: `Multiplicative log-space random-walk Metropolis slide on ω-class ${classIndex} of the branch-ω classParams.`,
+            owner: 'branchOmega', specRef: '\\secref{branchmodel}',
+        });
     }
+    /** Explicit adaptation state (the `logSigma` step size) — checkpoint-serializable, not buried in a closure. */
+    serializeState(): { logSigma: number } { return { logSigma: this.logSigma }; }
+    restoreState(state: unknown): void { this.logSigma = (state as { logSigma: number }).logSigma; }
     propose(state: ChainState, rng: RandomNumberGenerator): { proposed: ChainState; logHR: Real } {
         const cur = readClassOmegas(state.extra, this.fallback).slice();
         const x = cur[this.classIndex];

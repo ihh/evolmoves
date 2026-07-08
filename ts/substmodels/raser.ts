@@ -29,6 +29,8 @@
  */
 import { TKF92Params } from '../tkf';
 import { ChainState, StateSlot, LogTargetTerm, Operator, OperatorAdaptArgs, EffectClass, LikelihoodFactorOverride } from '../priors';
+import { type Move } from '../moves/move';
+import { paramSlideDescriptor, type MoveDescriptor } from '../moves/move-descriptor';
 import { precomputeFelsensteinParams, ColumnLogProb, PrecomputedFelsensteinParams } from '../felsenstein';
 import { ColumnResidues } from '../msa';
 import { buildClusterContext } from '../cluster/cluster-likelihood';
@@ -113,16 +115,25 @@ function stdNormal(rng: RandomNumberGenerator): Real {
 }
 
 /** Multiplicative log-space RW MH on a positive scalar slot (ν or α). */
-class LogSlideOperator implements Operator {
+class LogSlideOperator implements Move {
     readonly constraints = { preserves: [] };
     readonly effectClass: EffectClass[] = ['param'];
     readonly weight: Real;
     readonly kind = 'mh' as const;
+    readonly descriptor: MoveDescriptor;
     private logSigma: Real;
     private readonly targetRate = 0.44;
     constructor(readonly name: string, private readonly slot: string, private readonly fallback: Real, weight: Real, initialSigma: Real) {
         this.weight = weight; this.logSigma = Util.log(initialSigma);
+        this.descriptor = paramSlideDescriptor({
+            name, cliFlag: `--weight-${name}`, weightKey: `weight_${name}`, label: name,
+            summary: `Multiplicative log-space random-walk Metropolis slide on the '${slot}' scalar.`,
+            owner: 'sampleRaser', specRef: '\\secref{raser}',
+        });
     }
+    /** Explicit adaptation state (the `logSigma` step size) — checkpoint-serializable, not buried in a closure. */
+    serializeState(): { logSigma: number } { return { logSigma: this.logSigma }; }
+    restoreState(state: unknown): void { this.logSigma = (state as { logSigma: number }).logSigma; }
     propose(state: ChainState, rng: RandomNumberGenerator): { proposed: ChainState; logHR: Real } {
         const x = readScalar(state.extra, this.slot, this.fallback);
         const xNew = x * Util.exp(Util.exp(this.logSigma) * stdNormal(rng));
