@@ -88,23 +88,74 @@ the external proposal `g` (the M4 seam):
 DB is `reattachMTM`'s (the weight and acceptance are identical per sampled midpoint; the winner's
 pendant is drawn from the same exact conditional).
 
-## 5. Reductions / gates
+## 5. Weight-matching is necessary, NOT sufficient — the proof is the involution
 
-- **Weight identity (the real gate, PASSING):** `deferredWeight(c)` equals `reattachMTM`'s actual
-  per-candidate weight `logLHPrime − logProbAlignFwd` — `deferred-reattach-weight-identity.test.ts`,
-  1.4e-14 on the ungapped fixture — AND the brute-force marginal over DISTINCT alignments —
-  `reattach-marginal-weight.test.ts`, 7e-15.
-- **Flux-balance DB:** must reproduce `_stat_db_batch_reattach`'s numbers (same target, same candidate
-  set; a different *proposal*, so DB is the check that it is a valid proposal).
-- **`N=1`, `g` = point mass:** reduces to a single-branch reattach + pendant sample.
+The ungapped anchor showed `deferredWeight == reattachMTM`'s `logLHPrime − logProbAlignFwd` (1.4e-14),
+but the GAPPED anchor (`deferred-reattach-weight-gapped.test.ts`) shows they DIVERGE by up to ~0.4 nat
+for sampled midpoints whose pendant alignment has multiple state paths.  Evidence (not hypothesis):
 
-## 6. Resolved: no open weight-recovery task
+- Full envelopes throughout (`bandWidth=Infinity`; `mcmc-runner.ts:2419` threads it to the forward).
+- `AlignNodes` (`mcmc.ts:648-652`) returns TWO quantities: `logProbAlignFwd` = the sampled **state-path**
+  density (from `traceback`), and `getLogForward` = the **alignment marginal** (the comment: weight "by
+  the marginal rather than a sampled-alignment estimate").
+- So `reattachMTM`'s weight is a sampled-**path** estimate; `deferredWeight` is the alignment **marginal**
+  (= the true target pendant marginal, brute-force-gated to 2.8e-14 on the gapped fixture).  They
+  coincide only when the pendant alignment is 1:1 with its state path (single-path, e.g. all-match).
 
-The `G`/"exact marginal `M(c)`" line of §3 in earlier drafts is CLOSED as a detour (the alignment
-marginal is the wrong object; the move uses the state-path-augmented `W`).  What remains is the ordinary
-implementation of the move (§4) reusing `reattachMTM`'s weight/lift/mid/q machinery with the pendant
-scored by `getLogForward` and sampled for the winner only — task #19.  The state-path augmentation and
-length prior are characterised in `_diag_marginal_G_recovery` (findings 1–3) for the record.
+**So the deferred move is genuinely a DIFFERENT move from `reattachMTM` off the single-path case, and
+its DB is NOT inherited by weight-matching.**  It is `reattachMTM` with the pendant **Rao-Blackwellised**
+(the `AlignNodes` path-sampling replaced by the `getLogForward` marginal; the pendant sampled for the
+WINNER only).  Correctness must be proven by the matched-reverse **involution** on the state-path
+auxiliaries — carried on ALL branches — which is `reattachMTM`'s actual DB machinery, harder here because
+the midpoint sub-move itself already carries state paths on `(l,m),(m,n)` (Ian: >2 branches sampled).
+
+### 5.1 The auxiliary state
+`reattachMTM` per trial samples state paths on the source set `{(i,j),(j,k),(j,x),(l,n)}` (via
+`SamplePaths` → the lifts), the midpoint split `{(l,m),(m,n)}` (via `SampleMidpoint`), AND the pendant
+`{(m,x)}` (via `AlignNodes`).  The **deferred** move samples everything EXCEPT the pendant: the pendant
+`{(m,x)}` is integrated (`getLogForward`) in the per-candidate weight, and its path is instantiated only
+for the selected winner (a fresh `AlignNodes` draw = the exact conditional given the winner's midpoint).
+
+### 5.2 The Rao-Blackwell is EXACT (the firewall closes)
+`reattachMTM`'s per-trial weight is `W(c,φ) = (logLHPrime(c,φ) − logProbAlignFwd(φ)) + destLiftSum(c)
++ log lenLn − logProbMidFwd(c)`, with `φ` the sampled pendant path and `logProbAlignFwd(φ)=log q(φ|c)`
+its sampling density, so `exp(logLHPrime−logProbAlignFwd) = target(c,φ)/q(φ|c)`.  Integrate the pendant:
+
+```
+W_marg(c) = log Σ_φ q(φ|c)·exp(W(c,φ))  restricted to the target part
+          = log Σ_φ target(c,φ) + destLiftSum(c) + log lenLn − logProbMidFwd(c)
+          = deferredWeight(c)      + destLiftSum(c) + log lenLn − logProbMidFwd(c)
+```
+(`deferredWeight(c) = log Σ_φ target(c,φ)` is the exact pendant marginal — the brute-force gate, 2.8e-14).
+
+**The winner's pendant must be drawn from the WEIGHT-TILTED conditional**, not plain `q`:
+```
+q(φ|c*)·W(c*,φ)/W_marg(c*)  =  target(c*,φ) / Σ_φ target(c*,φ)  =  π(φ | c*)   — the EXACT posterior.
+```
+and that is exactly what `AlignNodes`' Forward traceback samples (∝ `target(c*,φ)`, normaliser
+`getLogForward = Σ_φ target`).  So "select `c* ∝ W_marg`, then draw the winner's pendant from the
+`AlignNodes` conditional" reproduces the joint `(c*,φ*) ∝ W(c,φ)` EXACTLY — the RB is not an
+approximation.  Equivalently: an MTM over `(branch, split, midpoint paths)` with the pendant-integrated
+weight `W_marg`, composed with an exact Gibbs draw of the winner's pendant.
+
+### 5.3 Why the involution then closes
+The MTM auxiliaries that the matched-reverse involution `R` acts on — the source `{(i,j),(j,k),(j,x),(l,n)}`
+and midpoint `{(l,m),(m,n)}` state paths, and the `lenLn/lenIk` Jacobian — are UNCHANGED from
+`reattachMTM` (whose involution is DB-validated, `_stat_db_pga_mtm_wz`).  The only change is that the
+pendant `(m,x)` path is no longer one of them: it is integrated in `W_marg` and re-drawn (fwd) from
+`π(φ|c*)` / matched (rev) by the home's existing `φ_jx` (which under the same exact conditional has
+density `π(φ_jx|home)`).  Because the tilted winner-draw is the exact posterior (§5.2), the pendant
+densities cancel against the marginal and add NOTHING to the acceptance beyond `W_marg` — the firewall.
+So the deferred move is `reattachMTM`'s involution with one auxiliary Rao-Blackwellised, and it is
+`π`-invariant.  The flux-DB gate is the empirical backstop, not the proof ([[reason-dont-experiment-for-db]]).
+
+### 5.4 Reductions / gates
+- **Weight identity (necessary):** ungapped 1.4e-14; brute-force marginal 7e-15/2.8e-14 (gapped). PASSING.
+- **`N=1` reduction:** the single-candidate deferred move (marginal weight + winner-pendant draw) vs a
+  pendant-Rao-Blackwellised single reattach — must agree.  TODO.
+- **Flux-balance DB (the involution's empirical proof):** must satisfy detailed balance on the lumped
+  (topology, alignment) state — the `reattachMTM` methodology (`_stat_db_batch_reattach`).  This is where
+  §5.3's RB firewall is confirmed or refuted.  TODO.
 
 ## 7. Proposed `batch-reattach.tex` amendment (apply only after approval)
 
