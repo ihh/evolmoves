@@ -1,39 +1,57 @@
 /**
- * ANTI-DRIFT GUARD: every OPTION_SPEC must carry an EXPLICIT boolean `ledgerSafe` classification.
+ * ANTI-DRIFT GUARD: every OPTION_SPEC must carry an EXPLICIT `manifestRole` classification, one of the
+ * three literals `'binding' | 'non-binding' | 'tier-forcing'`.
  *
- * This is the whole point of `ledgerSafe` living on the spec (not in a hand-maintained side list):
- * adding a new CLI option forces the author to classify it as reproducible (part of the sampled
- * trajectory) or not (debug / diagnostic / verbosity / output-formatting / ambient).  Forgetting is a
- * red test here, caught at build time — the client-side ledger-safe pre-flight is only as good as this.
+ * This is the whole point of `manifestRole` living on the spec (not in a hand-maintained side list):
+ * adding a new CLI option forces the author to classify it as binding (defines the sampled trajectory),
+ * non-binding (does not affect it — debug / diagnostic / output / run-control), or tier-forcing (forces a
+ * compute backend — never posted).  Forgetting is a red test here, caught at build time — the client-side
+ * manifest-role pre-flight is only as good as this.
  */
 import { OPTION_SPECS, optionSpecsFor } from '../options-spec';
-import { ledgerSafeOptionKeys } from '../ledger/ledger-safe';
+import { bindingOptionKeys, nonBindingOptionKeys, tierForcingOptionKeys } from '../ledger/ledger-safe';
 
-describe('ledgerSafe classification (anti-drift guard)', () => {
-    it('every OPTION_SPEC has an explicit boolean ledgerSafe (no undefined)', () => {
-        const unclassified = OPTION_SPECS.filter((s) => typeof s.ledgerSafe !== 'boolean');
-        expect(unclassified.map((s) => `${s.command}:${s.key}`)).toEqual([]);
+const ROLES = ['binding', 'non-binding', 'tier-forcing'] as const;
+
+describe('manifestRole classification (anti-drift guard)', () => {
+    it('every OPTION_SPEC has an explicit manifestRole that is one of the three literals', () => {
+        const unclassified = OPTION_SPECS.filter((s) => !(ROLES as readonly string[]).includes(s.manifestRole));
+        expect(unclassified.map((s) => `${s.command}:${s.key}=${String(s.manifestRole)}`)).toEqual([]);
     });
 
-    it('the derived safe-key set is a strict subset of the mcmc keys (some are deliberately unsafe)', () => {
+    it('the binding keys are a strict subset of the mcmc keys (some are non-binding / tier-forcing)', () => {
         const mcmcKeys = new Set(optionSpecsFor('mcmc').map((s) => s.key));
-        const safe = ledgerSafeOptionKeys();
-        for (const k of safe) expect(mcmcKeys.has(k)).toBe(true);
-        expect(safe.size).toBeGreaterThan(0);
-        expect(safe.size).toBeLessThan(mcmcKeys.size);   // at least one mcmc option is classified unsafe
+        const binding = bindingOptionKeys();
+        for (const k of binding) expect(mcmcKeys.has(k)).toBe(true);
+        expect(binding.size).toBeGreaterThan(0);
+        expect(binding.size).toBeLessThan(mcmcKeys.size);   // at least one mcmc option is not binding
     });
 
-    it('the reproducibility-critical options are classified safe', () => {
-        const safe = ledgerSafeOptionKeys();
+    it('the three role key-sets partition the mcmc options with no overlap', () => {
+        const mcmcKeys = new Set(optionSpecsFor('mcmc').map((s) => s.key));
+        const binding = bindingOptionKeys();
+        const nonBinding = nonBindingOptionKeys();
+        const tierForcing = tierForcingOptionKeys();
+        expect(binding.size + nonBinding.size + tierForcing.size).toBe(mcmcKeys.size);
+        for (const k of [...binding, ...nonBinding, ...tierForcing]) expect(mcmcKeys.has(k)).toBe(true);
+    });
+
+    it('the reproducibility-critical options are classified binding', () => {
+        const binding = bindingOptionKeys();
         for (const k of ['seed', 'iterations', 'model', 'alphabet', 'ledgerTier', 'dates', 'gtr', 'sampleIndel']) {
-            expect(safe.has(k)).toBe(true);
+            expect(binding.has(k)).toBe(true);
         }
     });
 
-    it('the debug / diagnostic / ambient-execution flags are classified UNsafe', () => {
-        const safe = ledgerSafeOptionKeys();
-        for (const k of ['gpu', 'maxSeconds', 'verbose', 'quiet', 'trace', 'diagnosticsJson', 'nnLogTrajectories']) {
-            expect(safe.has(k)).toBe(false);
+    it('the debug / diagnostic / output flags are classified non-binding', () => {
+        const nonBinding = nonBindingOptionKeys();
+        for (const k of ['maxSeconds', 'verbose', 'quiet', 'trace', 'diagnosticsJson', 'nnLogTrajectories']) {
+            expect(nonBinding.has(k)).toBe(true);
         }
+    });
+
+    it('gpu is the SOLE tier-forcing option', () => {
+        const tierForcing = tierForcingOptionKeys();
+        expect([...tierForcing]).toEqual(['gpu']);
     });
 });
