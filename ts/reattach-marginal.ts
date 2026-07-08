@@ -22,13 +22,18 @@
  * per-column profiles — σ-invariance).
  */
 import { Real, logSumExp } from './mathutil';
-import { Node, BranchKey, makeBranchKey } from './tree';
-import { History, BuildMSA } from './history';
-import { ColumnResidues } from './msa';
+import { Node, BranchKey, makeBranchKey, GetTreeNodes } from './tree';
+import { History, BuildMSA, SplitBranch } from './history';
+import { ColumnResidues, ColumnNodes, GetPair } from './msa';
 import { LogProfile } from './felsenstein';
-import { precomputeFelsensteinParams, computeFelsensteinMatrix } from './felsenstein';
+import { precomputeFelsensteinParams, computeFelsensteinMatrix, logHistoryRootPSWM, ColumnLogProb } from './felsenstein';
 import { RateMatrix } from './submat';
 import { insideOutsideMessages, pullUp, logExpMatrixBlocks } from './carried-clv';
+import { TKF92Params, TKF92JointPairHMM } from './tkf';
+import { makeTKFLogLikelihoodComponents } from './mcmc';
+import { SmideForwardMatrix } from './smide';
+import { FullEnvelope } from './envelope';
+import { PairwiseAlignment } from './pairalign';
 
 /**
  * Per-column midpoint PSWM at split `u` on edge (l,n) of the contracted `history`, from one peel.
@@ -93,3 +98,98 @@ export function midpointColumnPSWM(
 /** The column-marginal log-likelihood implied by a midpoint profile (logSumExp over states) —
  *  a convenience for tests/consumers that want the per-column evidence at m. */
 export function columnProfileLogEvidence(profile: Real[]): Real { return logSumExp(profile); }
+
+/** Insert an all-match midpoint m on edge (l,n) of `contracted` at fraction u from l (l_lm=u·ℓ),
+ *  m mirroring l (l→m all-match, m→n inherits l→n) — the same split {@link midpointColumnPSWM}
+ *  and buildCarriedHPrime assume.  Returns the split history + m's node id. */
+function allMatchSplit(contracted: History, l: Node, n: Node, u: Real): { hm: History; m: Node } {
+  const ell = contracted.branchLength.get(makeBranchKey(l, n));
+  if (ell === undefined) throw new Error(`allMatchSplit: edge (${l},${n}) absent`);
+  const msa = BuildMSA(contracted);
+  const aLN = GetPair(msa, l, n);                    // m→n inherits l→n
+  const seqLenL = contracted.seqLen.get(l) ?? 0;
+  const idPairs: [number, number][] = [];
+  for (let p = 0; p < seqLenL; p++) idPairs.push([p, p]);
+  const aLM = new PairwiseAlignment(idPairs, seqLenL, seqLenL);   // l→m all-match
+  const m = Math.max(...GetTreeNodes(contracted.tree)) + 1;
+  const hm = SplitBranch(l, m, n, contracted, u * ell, (1 - u) * ell, seqLenL, aLM, aLN, `m${m}`);
+  return { hm, m };
+}
+
+/**
+ * The **deferred-pendant marginal reattachment weight** `W(l,n)` (M3, BMTR marginal path,
+ * doc/plans/batched-multitry-reattachment.md) — the whole-history log-density of grafting the
+ * pruned subtree `hx` onto edge (l,n) at split `u` with pendant length `l_mx`, **marginalised
+ * over the pendant alignment φ_mx** (i.e. NOT sampling the pendant), computed from ONE peel of
+ * the contracted tree:
+ *
+ *   W(l,n) = getLogForward                        (a) m-present cols' sub via m's PSWM + (b) x-insert
+ *                                                     cols' sub + the (m,x) pendant indel — MARGINAL over φ_mx
+ *          + Σ_{cols invisible to both m,x} logSub (c) the substitution getLogForward can't see
+ *                                                     (contracted cols where l — hence m — is absent)
+ *          + logIndel(h_m)                          the indel of every branch EXCEPT the pendant
+ *                                                     (the contracted tree with edge (l,n) split at m)
+ *
+ * `W` tracks the true marginal `logSumExp_{φ_mx} logTarget(H'(l,n,φ_mx))` up to a BASELINE
+ * OFFSET (~3.5 nats on the test fixture) that is irrelevant to candidate selection: `getLogForward`
+ * uses the TKF92 **joint** pendant pair-HMM `P(m,x)`, which includes generating m's sequence from
+ * equilibrium — a term that (i) is largely divided out by the odds emissions and (ii) cancels in
+ * `AlignNodes`' H-R ratio, but survives as a near-constant baseline here.  Its only residual
+ * per-candidate variation (~0.1 nat, scaling weakly with `Lm = seqLen(l)`) is a proposal-quality
+ * wobble, NOT a correctness issue.  The marginal-vs-marginal oracle (`reattach-marginal-weight.test.ts`)
+ * pins that `M − W` is near-CONSTANT across candidates — the selection-relevant invariant — and that
+ * the m-invisible term (c) keeps candidates with m-absent columns in line.  Making `W` the EXACT
+ * marginal would require subtracting the joint HMM's m-generation normalization (a conditional
+ * pendant HMM); named refinement, not needed for a proposal weight.
+ *
+ * ── How this relates to the SAMPLED-pendant `reattachMTM` weight (the DB-exact one) ──
+ * `mcmc-runner.ts:reattachWeight` computes the SAME target but for ONE **sampled** pendant φ_mx:
+ * `W_sampled = (logLHPrime − logProbAlignFwd) + prior + lift − logProbMid − logQ`.  There
+ * `logLHPrime = logTarget(H'(φ_mx))` at the sampled φ, and `logProbAlignFwd` is that φ's forward
+ * proposal density; the two differ from this marginal only in whether φ_mx is integrated
+ * (`getLogForward = logSumExp_φ P(φ)`, this function) or sampled-then-corrected (reattachMTM).
+ *
+ * ── DB status (READ THIS before wiring into an acceptance) ──
+ * The **DB-correctness firewall is the w_z weight consistency** ([[prunegraftalign-mtm-wz-db-exact]]),
+ * NOT this weight equalling the true marginal: a Liu–Liang–Wong MTM is invariant for ANY
+ * per-candidate weight as long as the SAME formula scores the forward trials and the reverse
+ * (home) trials (Extension I, [[extension-i-pluggable-attachment]]).  So `W` here is a *proposal*
+ * weight; using it in a deferred-pendant MTM needs (i) a matching reverse `W̃` and (ii) the
+ * winner's pendant sampled AFTER selection with its density folded into the accept — that
+ * two-stage acceptance restructure is M3b and is NOT done here.  This function is the value
+ * only; it is consumed by the external-coordinate proposal seam (M4) and the NN handoff (M5).
+ */
+export async function marginalReattachWeight(
+  contracted: History, hx: History, l: Node, n: Node, x: Node, u: Real, l_mx: Real, params: TKF92Params,
+): Promise<{ logW: Real; getLogForward: Real; logIndelRest: Real; mInvisibleSub: Real }> {
+  // (a)+(b) getLogForward — the pendant realign-marginal, m's PSWM from ONE peel (deferred),
+  // aligned to x's PSWM over the (m,x) branch under a FULL envelope (no band — the whole point
+  // of the marginal is to not pre-commit an alignment; [[no-band-for-hard-alignments]]).
+  const seqm = midpointColumnPSWM(contracted, l, n, u, params.sub);
+  const seqx = logHistoryRootPSWM(hx, x, params.sub);
+  const jointHMM = new TKF92JointPairHMM(params, l_mx);
+  const nStates = jointHMM.getLogTransitionMatrix().length;
+  const fwd = new SmideForwardMatrix(jointHMM, seqm, seqx, FullEnvelope(seqm.length, seqx.length, nStates));
+  const getLogForward = fwd.getLogForward();
+
+  // (c) the m-and-x-invisible substitution: contracted columns where l (hence the all-match m)
+  // is absent are NOT reachable by the pendant Forward (neither m nor x present).  Their sub is
+  // the contracted-tree column likelihood — from the SAME peel structure (root at the max node).
+  const root = Math.max(...GetTreeNodes(contracted.tree));
+  const pf = precomputeFelsensteinParams(params.sub, contracted.branchLength, contracted.tree, root);
+  const cmsa = BuildMSA(contracted);
+  let mInvisibleSub = 0;
+  for (const col of cmsa) {
+    const nodes = ColumnNodes(col);
+    if (nodes.has(l)) continue;          // l present ⇒ m present ⇒ scored by the pendant Forward
+    if (!nodes.has(root)) continue;      // ColumnLogProb needs the root present
+    mInvisibleSub += ColumnLogProb(ColumnResidues(col, contracted.seqs), col, contracted.tree, pf, root);
+  }
+
+  // non-pendant indel = logIndel of the contracted tree with edge (l,n) split at m (no pendant).
+  const { hm } = allMatchSplit(contracted, l, n, u);
+  const logIndelRest = makeTKFLogLikelihoodComponents(params)(hm).logIndel;
+
+  const logW = getLogForward + mInvisibleSub + logIndelRest;
+  return { logW, getLogForward, logIndelRest, mInvisibleSub };
+}
