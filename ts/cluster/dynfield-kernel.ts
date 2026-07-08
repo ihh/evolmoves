@@ -27,6 +27,7 @@ import { Node } from '../tree';
 import { MSAColumn } from '../msa';
 import { dynfieldMMKernelWasmOrNull } from '../wasm/dynfield-wasm';
 import { recordTier } from '../tier-usage';
+import { getBackend } from '../backend-policy';
 import { RateBins, SINGLE_SITE_RATE_BIN, siteRateBinSig, mixedBranchP, expmScaledFromQ } from './dynfield-site-rate';
 
 /**
@@ -325,11 +326,19 @@ let dynfieldForceTsFallback = false;
 export function setDynfieldForceTsFallback(v: boolean): void { dynfieldForceTsFallback = v; }
 export function getDynfieldForceTsFallback(): boolean { return dynfieldForceTsFallback; }
 
+let dynfieldParityAssert = false;
+/** Enable the pure-TS re-score parity tripwire in {@link dynfieldHistoryBlockLogLikMMWired}
+ *  (the former `EVOLMOVES_DYNFIELD_PARITY_ASSERT` env gate).  Off by default (zero cost);
+ *  a diagnostic test flips it in a try/finally.  It caught the single-node zero-edge WASM-guard
+ *  NaN — keep it as the permanent kernel-drift tripwire. */
+export function setDynfieldParityAssert(v: boolean): void { dynfieldParityAssert = v; }
+export function getDynfieldParityAssert(): boolean { return dynfieldParityAssert; }
+
 /** Whether the WASM dynfield path will be used for the next scorer call (WASM
- *  loadable AND not force-disabled AND not globally disabled). */
+ *  loadable AND not force-disabled AND not TS-backend). */
 export function dynfieldKernelWasmActive(): boolean {
     if (dynfieldForceTsFallback) return false;
-    if (typeof process !== 'undefined' && process.env.EVOLMOVES_DISABLE_WASM === '1') return false;
+    if (getBackend() === 'ts') return false;
     return true;   // dynfieldMMKernelWasmOrNull returns null when the artifact is genuinely missing
 }
 
@@ -349,15 +358,16 @@ export function dynfieldHistoryBlockLogLikMMWired(
     const inp = dynfieldHistoryToKernelInputs(history, root, cols, classes, rho, piField, S, eta, rhoChain, siteRateBins);
     if (inp === null) return 0;                                // empty block ⇒ log 1 (reference parity)
     let result: Real;
-    if (!dynfieldForceTsFallback && !(typeof process !== 'undefined' && process.env.EVOLMOVES_DISABLE_WASM === '1')) {
+    if (!dynfieldForceTsFallback && getBackend() !== 'ts') {
         const w = dynfieldMMKernelWasmOrNull(inp);
         if (w !== null) { recordTier('dynfield', 'wasm'); result = w; }
         else { recordTier('dynfield', 'ts'); result = dynfieldMMKernel(inp); }
     } else { recordTier('dynfield', 'ts'); result = dynfieldMMKernel(inp); }
-    // Opt-in footgun guard: when `EVOLMOVES_DYNFIELD_PARITY_ASSERT=1`, re-score via the pure-TS
-    // reference and throw (with the flat tables) on any divergence.  Off by default (zero cost); it
-    // caught the single-node zero-edge WASM-guard NaN.  Keep it as the permanent kernel-drift tripwire.
-    if (typeof process !== 'undefined' && process.env.EVOLMOVES_DYNFIELD_PARITY_ASSERT === '1') {
+    // Opt-in footgun guard: when the parity-assert flag is set (setDynfieldParityAssert), re-score via
+    // the pure-TS reference and throw (with the flat tables) on any divergence.  Off by default (zero
+    // cost); it caught the single-node zero-edge WASM-guard NaN.  Keep it as the permanent kernel-drift
+    // tripwire.
+    if (dynfieldParityAssert) {
         const ref = dynfieldHistoryBlockLogLikMM(history, root, cols, classes, rho, piField, S, eta, rhoChain, siteRateBins);
         const dev = Math.abs(result - ref);
         if (!(dev <= 1e-7) || (Number.isFinite(ref) !== Number.isFinite(result))) {

@@ -264,10 +264,6 @@ export class DenseRateMatrix implements RateMatrix {
    *  (non-reversible Q or non-positive π ⇒ the `math.expm` fallback owns it).  A reversible-but-WASM-
    *  unavailable state is left `undefined` so it retries once the browser kernel finishes init. */
   private wasmExp: { expAt(t: number): number[][] } | null | undefined = undefined;
-  /** Escape hatch: force the `math.expm` path (e.g. to prove the eigendecomp is
-   *  the ONLY behavioural change when re-baselining a bit-identical golden). */
-  private static readonly EIGEN_DISABLED =
-    typeof process !== 'undefined' && process.env.EVOLMOVES_DISABLE_EIGEN_EXPM === '1';
 
   /** Drop every exp-derived cache.  Called by all content mutators (`setRate`,
    *  `setProb`, `setProbs`, `setNegativeDiagonal`).  Both caches depend on the
@@ -282,13 +278,12 @@ export class DenseRateMatrix implements RateMatrix {
   }
 
   /** Lazily build the deterministic Rust/WASM reversible `exp(Q·t)` object, or return null so `exp()`
-   *  falls back to the mathjs path.  Ineligible (⇒ cached null) when the eigen escape hatch is set, π has
+   *  falls back to the mathjs path.  Ineligible (⇒ cached null) when π has
    *  a non-positive/non-finite entry, or Q is not reversible w.r.t. π (`S=D^½QD^{-½}` asymmetric > 1e-9 —
    *  the same gate as {@link ensureEig}).  Reversible-but-WASM-unavailable is NOT cached, so it retries
    *  after the browser kernel finishes initialising. */
   private ensureWasmExp(): { expAt(t: number): number[][] } | null {
     if (this.wasmExp !== undefined) return this.wasmExp;
-    if (DenseRateMatrix.EIGEN_DISABLED) { this.wasmExp = null; return null; }
     const n = this.matrix.length;
     const pi = this.eqmProbs;
     for (let i = 0; i < n; i++) if (!(pi[i] > 0) || !Number.isFinite(pi[i])) { this.wasmExp = null; return null; }
@@ -304,14 +299,13 @@ export class DenseRateMatrix implements RateMatrix {
   }
 
   /** Lazily build the symmetric eigendecomposition if Q is reversible.  Idempotent
-   *  (guarded by `eigBuilt`).  On any failure — disabled by env, non-positive π,
+   *  (guarded by `eigBuilt`).  On any failure — non-positive π,
    *  asymmetry above 1e-9, `math.eigs` throwing, or an unexpected decomposition
    *  shape — leaves `eigReversible=false` so `exp()` uses the `math.expm`
    *  fallback. */
   private ensureEig(): void {
     if (this.eigBuilt) return;
     this.eigBuilt = true;
-    if (DenseRateMatrix.EIGEN_DISABLED) return;  // eigReversible stays false
     const n = this.matrix.length;
     const pi = this.eqmProbs;
     for (let i = 0; i < n; i++) {

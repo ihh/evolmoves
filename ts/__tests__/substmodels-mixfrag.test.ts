@@ -232,11 +232,10 @@ describe('MixFrag plugin term (end-to-end)', () => {
     clearMixfragCache();
     const cold = await indelOf(params, h, fo); // cache miss → populate
     const warm = await indelOf(params, h, fo); // every branch a cache hit
-    process.env.EVOLMOVES_DISABLE_MIXFRAG_CACHE = '1';
-    const off = await indelOf(params, h, fo); // cache bypassed
-    delete process.env.EVOLMOVES_DISABLE_MIXFRAG_CACHE;
+    clearMixfragCache();
+    const recompute = await indelOf(params, h, fo); // fresh cold recompute
     expect(warm.logIndel).toBe(cold.logIndel); // memo is deterministic
-    expect(off.logIndel).toBe(cold.logIndel); // and bit-identical to recompute
+    expect(recompute.logIndel).toBe(cold.logIndel); // and bit-identical to recompute
   });
 
   it('declares a move-weight override that zeroes the inert indel-r move', () => {
