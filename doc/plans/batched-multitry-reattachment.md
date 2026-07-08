@@ -416,6 +416,29 @@ firewall, bin padding), citing `\cite{LiuLiangWong2000, RedelingsSuchard2005}`.
 
 ---
 
+## 7bis. Marginal (deferred-pendant) path — M1–M4 SHIPPED (2026-07-07)
+
+A layer for the NN kernel: evaluate the reattachment weight *marginally over the pendant alignment*
+(no pendant sampled) from ONE peel, with the coordinate proposal `(u, ℓ_mx[, ρ])` supplied from
+OUTSIDE.  `ts/reattach-marginal.ts`:
+
+- **M1/M2** `insideOutsideMessages` (`carried-clv.ts`) + `midpointColumnPSWM` — midpoint-node PSWM at
+  split u from one inside×outside peel (parity vs per-candidate re-peel, 1e-9).
+- **M3a** `marginalReattachWeight` = `getLogForward + Σ_{cols invisible to both m,x}logSub +
+  logIndel(h_m)`.  The m-invisible term is the non-obvious correction (`getLogForward` scores only
+  m/x-present columns; `reattachMTM` sidesteps it via full `logLHPrime`).  It is a **proposal weight**,
+  tracking the true marginal to a near-constant baseline offset (~3.5 nat, the joint-HMM m-from-eq term
+  that cancels in `AlignNodes`' H-R).  Oracle `reattach-marginal-weight.test.ts` (brute-force
+  `logSumExp_φ logTarget` over all pendant alignments) pins `M − W` near-constant (spread 0.10 nat).
+- **M4** `peelEdge`/`midpointPSWMFromPeel`/`marginalReattachWeightsForEdge` — peel once per edge, eval an
+  externally-supplied `CoordinateTry[]` list (the coordinate-axis analogue of the branch-axis
+  `candidateScorer`; the NN reads the peeled quantities without re-peeling).
+
+DB firewall unchanged (w_z consistency; the weight affects mixing not correctness).  **M3b** (the
+deferred two-stage acceptance: select by `W`, then sample only the winner's pendant) is NOT wired —
+until then the DB-exact path is `reattachMTM`'s sampled-pendant `reattachWeight`.  Handoff:
+`doc/plans/bmtr-marginal-nn-handoff.md`.
+
 ## 8. Non-goals (v1) / deferred (named, not dropped)
 
 - **Alignment-conditioned batching** — BMTR's weight is the alignment-*marginal* w_z; a fixed-alignment
