@@ -5,6 +5,7 @@
  * would they be net-faster forcing TS+cache?"
  */
 import { parseTreeAndMSA } from '../history';
+import { setBackend, resetBackend } from '../backend-policy';
 import { makeTKFLogLikelihood } from '../mcmc';
 import { TKF92Params } from '../tkf';
 import { DenseRateMatrix } from '../submat';
@@ -68,6 +69,7 @@ async function timeNCalls(n: number, fn: () => Promise<unknown>): Promise<number
 }
 
 describe('TS+cache vs WASM-no-cache headroom', () => {
+    afterAll(() => resetBackend());
     test('compare three paths on conserved fixture (DNA + protein)', async () => {
         const N_CALLS = 4;
         const conservedFrac = 0.95;
@@ -82,24 +84,19 @@ describe('TS+cache vs WASM-no-cache headroom', () => {
             const h = makeFixture(c.L, c.alphabet, c.cols, conservedFrac);
             const params = makeUniformQ(c.alphabet);
             const ll = makeTKFLogLikelihood(params);
-            // Warm up all three paths.
-            process.env.EVOLMOVES_DISABLE_WASM = '1';
-            process.env.EVOLMOVES_DISABLE_COLUMN_CACHE = '1';
+            // The column cache is now always on (validated pure memoization).  Compare
+            // the two backends: TS (with cache) vs WASM.
+            // Warm up both paths.
+            setBackend('ts');
             await ll(h);
-            process.env.EVOLMOVES_DISABLE_COLUMN_CACHE = '0';
-            await ll(h);
-            delete process.env.EVOLMOVES_DISABLE_WASM;
+            resetBackend();
             await ll(h);
             // Measure.
-            process.env.EVOLMOVES_DISABLE_WASM = '1';
-            process.env.EVOLMOVES_DISABLE_COLUMN_CACHE = '1';
-            const tTsNoCache = await timeNCalls(N_CALLS, () => ll(h));
-            process.env.EVOLMOVES_DISABLE_COLUMN_CACHE = '0';
+            setBackend('ts');
             const tTsCache = await timeNCalls(N_CALLS, () => ll(h));
-            delete process.env.EVOLMOVES_DISABLE_WASM;
-            delete process.env.EVOLMOVES_DISABLE_COLUMN_CACHE;
+            resetBackend();
             const tWasm = await timeNCalls(N_CALLS, () => ll(h));
-            const line = `  ${c.label.padEnd(18)} TS=${String(tTsNoCache).padStart(5)}ms  TS+cache=${String(tTsCache).padStart(5)}ms  WASM=${String(tWasm).padStart(5)}ms  | WASM/(TS+cache)=${(tWasm/Math.max(1,tTsCache)).toFixed(2)}×`;
+            const line = `  ${c.label.padEnd(18)} TS+cache=${String(tTsCache).padStart(5)}ms  WASM=${String(tWasm).padStart(5)}ms  | WASM/(TS+cache)=${(tWasm/Math.max(1,tTsCache)).toFixed(2)}×`;
             lines.push(line);
         }
         // eslint-disable-next-line no-console

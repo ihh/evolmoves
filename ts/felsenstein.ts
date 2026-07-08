@@ -39,6 +39,7 @@ import { History, BuildMSA, DeleteBranch } from './history';
 import { logSumExp } from './mathutil';
 import * as math from 'mathjs';
 import { isBrowser } from './wasm/wasm-loader';
+import { getBackend } from './backend-policy';
 
 // Shim type: the subset of `ts/wasm/felsenstein-wasm.ts` this file dispatches to.
 export type FelsWasmShim = {
@@ -400,8 +401,8 @@ export function logRootProfile(
 ): LogProfile {
   const params = precomputeFelsensteinParams(rateMatrix, branchLengths, tree, root);
   // WASM-accelerated batch when available; bit-equivalent TS fallback.
-  // Opt out by setting EVOLMOVES_DISABLE_WASM=1.
-  if (typeof process === 'undefined' || process.env.EVOLMOVES_DISABLE_WASM !== '1') {
+  // Opt out via setBackend('ts') (backend-policy).
+  if (getBackend() !== 'ts') {
     // Lazily resolved WASM shim (see felsWasmShim above) — null in the browser,
     // where this secondary path falls through to the TS profile below.
     const shim = felsWasmShim();
