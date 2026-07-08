@@ -1229,6 +1229,13 @@ export interface MCMCConfig {
      *  fast-forwarded by a draw count.  Undefined ⇒ the legacy seed / callCount path
      *  (bit-identical to before).  See `ts/ledger/epoch.ts`. */
     resumeRngState?: MTState;
+    /** Per-move adaptation state to restore on resume — the kernel-side analogue of `resumeExtra` (which
+     *  restores the target-side `extra`).  A `Record<opKey, blob>` keyed by `${termName}.${op.name}`, where
+     *  each blob is that operator's own `serializeState()` value (step sizes, round-robin cursors, running
+     *  sufficient stats).  Without it, a resumed chain rebuilds every move at its DEFAULT adaptation, which is
+     *  non-bit-identical for any chain that adapted; with it, adaptation continues bit-for-bit.  Undefined ⇒
+     *  default adaptation (bit-identical to before the ledger wired this).  See `ts/ledger/epoch.ts`. */
+    resumeMoveState?: Record<string, unknown>;
     /** F5.5 Stage 2 — `ChainState.extra` to restore on resume.  When set,
      *  skips the initial `term.sampleInitial` walk and adopts this map
      *  verbatim.  Populated by `resumeMCMC` from the snapshot.  Not
@@ -1455,6 +1462,10 @@ export interface MCMCResult {
      *  Feed it back as the next epoch's {@link MCMCConfig.resumeRngState} to continue the chain
      *  bit-for-bit ("run N more").  Captured via the checkpointable RNG's `saveState()`. */
     finalRngState: MTState;
+    /** Per-move adaptation state after the final iteration — the kernel-side "seedOut".  Feed back as the next
+     *  epoch's {@link MCMCConfig.resumeMoveState} to continue adaptation bit-for-bit.  `Record<opKey, blob>`,
+     *  keyed `${termName}.${op.name}`; empty when no move exposes `serializeState`. */
+    finalMoveState: Record<string, unknown>;
     /** Per-move-type acceptance counts. */
     acceptanceCounts: {
         alignSubtree: { accepted: number; proposed: number };
@@ -3249,6 +3260,7 @@ export async function runMCMC(
         finalHistory: current,
         finalExtra: currentExtra,
         finalRngState: cp.saveState(),   // placeholder; overwritten with the post-loop state below
+        finalMoveState: {},              // placeholder; collected from the moves post-loop below
         acceptanceCounts: {
             alignSubtree: { accepted: 0, proposed: 0 },
             alignBranch: { accepted: 0, proposed: 0 },
@@ -3388,6 +3400,17 @@ export async function runMCMC(
         for (const op of t.operators) {
             const ovr = moveWeightOverrides?.get(op.name);
             termOps.push({ termName: t.name, op, weight: ovr !== undefined ? ovr : (op.weight ?? 1) });
+        }
+    }
+    // Ledger resume: restore each adapting move's serialized adaptation state (step sizes, round-robin
+    // cursors, running stats) — the kernel-side analogue of `resumeExtra`.  Keyed `${termName}.${op.name}`;
+    // a move that omits restoreState (stateless) is skipped.  Without this, a resumed chain would rebuild
+    // moves at DEFAULT adaptation and diverge from the pre-resume run.
+    if (config.resumeMoveState) {
+        for (const { termName, op } of termOps) {
+            const saved = config.resumeMoveState[`${termName}.${op.name}`];
+            const m = op as unknown as { restoreState?: (s: unknown) => void };
+            if (saved !== undefined && typeof m.restoreState === 'function') m.restoreState(saved);
         }
     }
     // F5.5 extension F: per-op window for adaptive step-size driving.
@@ -4075,6 +4098,14 @@ export async function runMCMC(
     result.finalHistory = current;
     result.finalExtra = currentExtra;   // #160: final sampled extra for replica continuity
     result.finalRngState = cp.saveState();   // ledger epoch seedOut (exact MT stream position)
+    // Collect each adapting move's state → the epoch's kernel-side "seedOut".  Keyed `${termName}.${op.name}`;
+    // stateless moves (no serializeState) contribute nothing.
+    const finalMoveState: Record<string, unknown> = {};
+    for (const { termName, op } of termOps) {
+        const m = op as unknown as { serializeState?: () => unknown };
+        if (typeof m.serializeState === 'function') finalMoveState[`${termName}.${op.name}`] = m.serializeState();
+    }
+    result.finalMoveState = finalMoveState;
     // Sync-API-compatible trace projection (a superset view of the flat arrays).
     const moveKeys = Object.keys(result.acceptanceCounts) as MoveType[];
     const seqLenSum = (h: History): number => { let s = 0; for (const v of h.seqLen.values()) s += v; return s; };

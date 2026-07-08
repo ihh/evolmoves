@@ -151,6 +151,19 @@ test('SELF-VERIFYING TRACE: H(blockState[i]) equals the state hash committed in 
     }
 });
 
+test('moveState: flows genesis → epoch → wire (the kernel-side auxiliary-state seam)', async () => {
+    const N = 4, seed = 5;
+    const genesis = genesisCheckpoint({ manifest: MANIFEST, epochSize: N, seed, initialHistory: makeHistory() });
+    expect(genesis.moveState).toEqual({});                            // no adaptation at genesis
+    const cp1 = (await runEpoch(genesis, baseConfig(seed), dnaAlphabet)).checkpoint;
+    expect(cp1.moveState).toBeDefined();                             // runEpoch collected it from runMCMC's finalMoveState
+    // The checkpoint carries ARBITRARY per-move state (step sizes, round-robin cursors, running stats) across
+    // the wire — inject the kinds the real moves emit and confirm it survives serialize→JSON→deserialize.
+    const injected = { ...cp1, moveState: { 'sub.omegaSlide': { logSigma: -0.73 }, 'dynfield.piArchBlockGibbs': { nextArch: 3, K: 2, S: [1, 2] } } };
+    const back = deserializeCheckpoint(JSON.parse(JSON.stringify(serializeCheckpoint(injected, dnaAlphabet))));
+    expect(back.moveState).toEqual(injected.moveState);
+});
+
 test('WIRE FORM: serialize→deserialize is a faithful round-trip (state, rng, blocks, trace)', async () => {
     const N = 6, seed = 9;
     let cp = genesisCheckpoint({ manifest: MANIFEST, epochSize: N, seed, initialHistory: makeHistory() });
