@@ -1128,6 +1128,7 @@ export async function buildAnalysisConfig(
             bmtrCandidates: cfg.bmtrCandidates,
             bmtrExternal: cfg.bmtrExternal,
             bmtrRealign: !cfg.bmtrNoRealign,
+            bmtrDeferPendant: cfg.bmtrDeferPendant,
             bmtrReach: cfg.bmtrReach > 0 ? cfg.bmtrReach : Infinity,
             // EvolBrew 0D: capture the reattach attachment-selection trajectory into
             // MoveOutcome.reattachTrace and stream it to JSONL via onProposal.  Only the
