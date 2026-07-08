@@ -691,7 +691,7 @@ import {
 import type { AlignSubtreeBreakdown, PGAForwardBreakdown, TargetConfig, PluggableFinalTarget } from './mcmc';
 import { makePeeledLogSub } from './felsenstein';
 import { makeCarriedCLVScorer } from './carried-clv';
-import { deferredReattachWeightFromSplit } from './reattach-marginal';
+import { deferredReattachWeightFromSplit, batchedDeferredWeights, BatchForwardImpl } from './reattach-marginal';
 import {
     LogTargetTerm, ChainState, StateSlot, Operator,
     chainStateFromHistory, sumTermLogProbs, sumTermLogProbsTempered, applyHistoryProposedHooks,
@@ -2189,7 +2189,10 @@ export interface ReattachOpts {
                *  AlignNodes conditional).  The Rao-Blackwellisation of the pendant within reattachMTM's
                *  involution — DB-identical to plain BMTR for single-state-path pendants, and the exact
                *  target marginal otherwise.  Requires `realign:true`. */
-              deferPendant?: boolean };
+              deferPendant?: boolean;
+              /** M3b Phase B: the batched pendant-Forward impl for `deferPendant` (score N candidates'
+               *  marginals in ONE dispatch).  Omitted ⇒ the TS-loop reference (bit-identical). */
+              deferBatchImpl?: BatchForwardImpl };
 }
 
 /** `reattachMTM` — the unified single-target × K-try reattachment MTM
@@ -2430,6 +2433,10 @@ export async function reattachMTM(
     // winner's real pendant is drawn after selection.  Requires the realigning (w_z) path; batched only.
     const deferPendant = opts.batch?.deferPendant ?? false;
     if (deferPendant && !opts.realign) throw new Error('reattachMTM: batch.deferPendant requires realign:true.');
+    // Batched pendant-Forward impl for the deferred move.  undefined ⇒ the TS-loop reference (BIT-identical
+    // to the per-candidate path; the current default).  A GPU/WASM `BatchForwardImpl` (gpuBatchDeferredForward)
+    // wires here for the parallel dispatch (statistical f32 parity; task #20).
+    const deferBatchImpl: BatchForwardImpl | undefined = opts.batch?.deferBatchImpl;
     const forward = (h: History, ii: Node, ll: Node, nn: Node, llm: Real, lmx: Real,
                      mode2?: { l_mn: Real; l_ik: Real }): Promise<PGAForwardBreakdown> =>
         deferPendant
@@ -2640,7 +2647,35 @@ export async function reattachMTM(
         else { trialIdx = []; for (let t = 0; t < N; t++) { const bi = pickProportionalLog(rng, gFwd); if (bi < 0) return reject(); trialIdx.push(bi); } }
 
         const fwd: { logW: Real; logWHome: Real; bd: PGAForwardBreakdown | null; bi: number; extra?: Map<string, StateSlot> }[] = [];
-        for (const bi of trialIdx) {
+        if (deferPendant) {
+            // Phase B (\secref{deferredpendant}, batched): run all N midpoint-only forwards, then score
+            // their pendant MARGINALS in ONE batched dispatch (shared descendant), and assemble the
+            // weights with reattachWeight's EXACT formula.  Bit-identical to the per-candidate deferPendant
+            // path (batchedDeferredWeights == N single calls) — validated by deferred-reattach-batched.
+            const rows: { cand: Candidate; bi: number; gFold: Real; bd: PGAForwardBreakdown | null }[] = [];
+            for (const bi of trialIdx) {
+                const c = fwdCands[bi];
+                const cand = bWrapper(history, c.i, j, c.k, x, c.l, c.n);
+                const gFold = exhaustive ? 0 : (gFwd[bi] - logZgFwd);
+                let bd: PGAForwardBreakdown | null = null;
+                try { bd = await forward(history, c.i, c.l, c.n, cand.l_lm, cand.l_mx, cand.mode2); }
+                catch (e) { if (!(e instanceof NoTracebackPathError)) throw e; }
+                rows.push({ cand, bi, gFold, bd });
+            }
+            const [homeHm, hx, homeLmx] = DeleteBranch(j, x, history);   // shared home split + pruned subtree
+            const homeDw = (await batchedDeferredWeights([{ h_m: homeHm, l_mx: homeLmx }], hx, j, x, params, deferBatchImpl))[0].deferredWeight;
+            const validIdx = rows.map((r, idx) => (r.bd && r.bd.valid && isValidHistory(r.bd.h_prime)) ? idx : -1).filter(idx => idx >= 0);
+            const splits = validIdx.map(idx => ({ h_m: DeleteBranch(j, x, rows[idx].bd!.h_prime)[0], l_mx: rows[idx].cand.l_mx }));
+            const tgts = await batchedDeferredWeights(splits, hx, j, x, params, deferBatchImpl);
+            const tgtByRow = new Map<number, Real>(); validIdx.forEach((idx, kk) => tgtByRow.set(idx, tgts[kk].deferredWeight));
+            for (let idx = 0; idx < rows.length; idx++) {
+                const { cand, bi, gFold, bd } = rows[idx];
+                if (!tgtByRow.has(idx)) { fwd.push({ logW: -Infinity, logWHome: -Infinity, bd, bi, extra: cand.extra }); continue; }
+                const w = tgtByRow.get(idx)! + bPriorOf(bd!.h_prime, cand.extra) + bd!.destLiftSum - bd!.logProbMidFwd - cand.logQ;
+                const wHome = homeDw + bPriorOf(history, currentExtra) + bd!.srcLiftSum - bd!.logProbMidRev - cand.logQTilde;
+                fwd.push({ logW: (Number.isFinite(w) ? w : -Infinity) - gFold, logWHome: Number.isFinite(wHome) ? wHome : -Infinity, bd, bi, extra: cand.extra });
+            }
+        } else for (const bi of trialIdx) {
             const c = fwdCands[bi];
             const cand = bWrapper(history, c.i, j, c.k, x, c.l, c.n);
             const res = await reattachWeight(history, currentExtra, c.i, c.l, c.n, cand, bPriorOf);
