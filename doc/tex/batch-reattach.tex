@@ -100,10 +100,11 @@ the pendant state-path lift $L_{mx}$ cancels from the augmented weight \eqnref{b
 The pendant may therefore be \emph{deferred}: score each candidate by its pendant marginal --- the
 Forward likelihood of \algoref{alignnodes}, evaluated over the whole batch by \secref{batchforward} ---
 select $k^\star$ by \eqnref{batchaccept}, and sample the concrete $\phi_{mx}$ for the selected candidate
-alone, with no change to the weight or the acceptance.  The marginal used is the
-\emph{state-path-augmented} pendant likelihood (the Forward sums the pair-HMM state paths, matching the
-augmented-target weight of \eqnref{batchweight}), not the indel-ordering-marginalised alignment
-likelihood; subtracting the ancestral length prior to recover the latter would move the weight off the
-target and must not be done.  The winner's single pendant is drawn by the exact single-branch alignment
-Gibbs \cite{HolmesBruno2001}, so the deferred move reproduces \algoref{prunegraftalign}'s law with one
-pendant sample per accepted move instead of one per candidate.  \cite{LiuLiangWong2000, RedelingsSuchard2005}
+alone, with no change to the weight or the acceptance.  The pendant marginal used is the Forward
+likelihood $\sum_{\phi_{mx}}\Pr(\phi_{mx})$ (the Forward sums all state paths, equivalently sums the
+per-alignment gap probabilities), which equals the deferred per-candidate weight
+$\log\targetdistribution(\history'_k)-\log\proposal(\phi_{mx})$ exactly, up to the $m$-generation length
+prior carried already by the sampled-midpoint terms.  The winner's single pendant is drawn by the exact
+single-branch alignment Gibbs \cite{HolmesBruno2001}, so the deferred move reproduces
+\algoref{prunegraftalign}'s law with one pendant sample per accepted move instead of one per candidate.
+\cite{LiuLiangWong2000, RedelingsSuchard2005}

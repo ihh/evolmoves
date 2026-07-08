@@ -1,21 +1,18 @@
 /**
- * M3 marginal-vs-marginal ORACLE for the deferred-pendant reattachment weight (a PROPOSAL weight).
+ * M3 marginal-vs-marginal ORACLE for the deferred-pendant reattachment weight.
  *
- * Reference (nothing shared with the weight's peel machinery): the TRUE marginal
+ * Reference (nothing shared with the weight's peel machinery): the TRUE pendant marginal
  *
- *     M(l,n) = logSumExp_{φ_mx} logTarget( H'(l,n, φ_mx) )
+ *     M(l,n) = logSumExp_{DISTINCT alignments φ_mx} logTarget( H'(l,n, φ_mx) )
  *
  * — the whole-history log-density of grafting the pruned leaf x onto edge (l,n) at split u, summed
- * over EVERY pendant alignment φ_mx (brute force: all pairwise alignments of m's Lm columns to x's
- * Lx residues, rebuilt with allMatchSplit → AddBranch, summed via makeTKFLogLikelihood).
+ * over every DISTINCT pendant alignment (deduped by match-set; NOT state paths — summing per-path
+ * would double-count the indel orderings logTarget already ₂F₁-sums).
  *
- * The weight tracks M up to a BASELINE OFFSET (getLogForward uses the TKF92 JOINT pendant HMM, which
- * includes an m-from-equilibrium term that cancels in AlignNodes' H-R but survives as a near-constant
- * baseline here — see marginalReattachWeight's doc).  Since a Liu–Liang–Wong MTM is invariant under
- * ANY per-candidate weight applied consistently fwd/rev ([[prunegraftalign-mtm-wz-db-exact]]), the
- * SELECTION-relevant property is that `M − W` is near-CONSTANT across candidates — NOT `M == W`.  This
- * oracle pins that (spread ≪ 1 nat over diverse grafts) and that the m-invisible substitution term
- * keeps candidates whose columns are m-absent in line (without it they blow out by several nats).
+ * With the correct (deduped) enumeration, M equals the deferred weight EXACTLY:
+ *   M == deferredWeight == getLogForward + m-inv-sub + non-pendant-indel − tkf92RootLengthLogProb(Lm)
+ * (the `G` = m's length prior is the joint pendant HMM's m-generation; there is NO further offset —
+ * the earlier "near-constant offset" was purely an alignment double-counting bug in this enumeration).
  */
 import { parseTreeAndMSA, History, BuildMSA, SplitBranch, AddBranch } from '../history';
 import { GetPair } from '../msa';
@@ -62,17 +59,23 @@ function leafHistory(name: string, seq: string, x: Node): { hx: History } {
   return { hx };
 }
 
-/** Enumerate every pairwise alignment (match/insert/delete DFS) between lengths Lm and Lx. */
+/** Enumerate DISTINCT alignments (match-SETS) between lengths Lm and Lx — deduped, NOT state paths.
+ *  A gap region with both deletes and inserts has several interleavings (paths) but is ONE alignment;
+ *  logTarget already sums those orderings (₂F₁), so summing per-path would double-count. */
 function enumeratePairwise(Lm: number, Lx: number): PairwiseAlignment[] {
-  const out: PairwiseAlignment[] = [];
+  const seen = new Map<string, PairwiseAlignment>();
   const rec = (im: number, ix: number, matches: [number, number][]) => {
-    if (im === Lm && ix === Lx) { out.push(new PairwiseAlignment([...matches], Lm, Lx)); return; }
+    if (im === Lm && ix === Lx) {
+      const key = matches.map(m => `${m[0]},${m[1]}`).join(';');
+      if (!seen.has(key)) seen.set(key, new PairwiseAlignment([...matches], Lm, Lx));
+      return;
+    }
     if (im < Lm && ix < Lx) rec(im + 1, ix + 1, [...matches, [im, ix]]); // match
     if (im < Lm) rec(im + 1, ix, matches);                                // delete (m only)
     if (ix < Lx) rec(im, ix + 1, matches);                                // insert (x only)
   };
   rec(0, 0, []);
-  return out;
+  return [...seen.values()];
 }
 
 function allMatchSplitH(contracted: History, l: Node, n: Node, u: number): { hm: History; m: Node } {
@@ -88,7 +91,7 @@ function allMatchSplitH(contracted: History, l: Node, n: Node, u: number): { hm:
   return { hm, m };
 }
 
-describe('M3 — deferred-pendant marginal weight tracks the brute-force marginal (near-constant offset)', () => {
+describe('M3 — deferred-pendant weight == brute-force marginal over distinct alignments', () => {
   const p = params();
   const logTarget = makeTKFLogLikelihood(p);
   const l_mx = 0.45;
@@ -102,7 +105,7 @@ describe('M3 — deferred-pendant marginal weight tracks the brute-force margina
     { ls: 'D', ns: 'Q', u: 0.4 },
   ];
 
-  async function offsetOf(ls: string, ns: string, u: number): Promise<{ offset: number; mInv: number; nphi: number }> {
+  async function offsetOf(ls: string, ns: string, u: number): Promise<{ err: number; mInv: number; nphi: number }> {
     const contracted = contractedHistory();
     const id = (nm: string): Node => contracted.nodeName.nameToNode.get(nm)!;
     const l = id(ls), n = id(ns);
@@ -118,27 +121,22 @@ describe('M3 — deferred-pendant marginal weight tracks the brute-force margina
     }
     const M = logSumExp(perPhi);
     const w = await marginalReattachWeight(contracted, hx, l, n, x, u, l_mx, p);
-    expect(Number.isFinite(M) && Number.isFinite(w.logW)).toBe(true);
-    return { offset: M - w.logW, mInv: w.mInvisibleSub, nphi: perPhi.length };
+    expect(Number.isFinite(M) && Number.isFinite(w.deferredWeight)).toBe(true);
+    return { err: Math.abs(M - w.deferredWeight), mInv: w.mInvisibleSub, nphi: perPhi.length };
   }
 
-  test('M − W is near-constant across diverse grafts (selection-relevant invariant)', async () => {
-    const offsets: number[] = [];
-    let anyMInvisible = false;
+  test('deferredWeight == brute-force marginal over DISTINCT alignments (machine precision)', async () => {
+    let worstErr = 0, anyMInvisible = false;
     for (const { ls, ns, u } of cases) {
-      const { offset, mInv, nphi } = await offsetOf(ls, ns, u);
-      offsets.push(offset);
+      const { err, mInv, nphi } = await offsetOf(ls, ns, u);
+      worstErr = Math.max(worstErr, err);
       if (mInv !== 0) anyMInvisible = true;
       // eslint-disable-next-line no-console
-      console.log(`(${ls},${ns})@${u}: offset M−W=${offset.toFixed(4)}  mInvSub=${mInv.toFixed(4)}  nφ=${nphi}`);
+      console.log(`(${ls},${ns})@${u}: |M − deferredWeight|=${err.toExponential(2)}  mInvSub=${mInv.toFixed(4)}  nφ=${nphi}`);
     }
-    const spread = Math.max(...offsets) - Math.min(...offsets);
     // eslint-disable-next-line no-console
-    console.log(`offset spread = ${spread.toFixed(4)} over ${offsets.length} candidates`);
-    // The offset varies only ~0.1 nat (weakly with Lm); a real per-candidate relative-weight error
-    // of a few % — fine for a proposal.  Without the m-invisible term the B/D grafts would blow the
-    // spread out by several nats, so this gate also guards that term.
-    expect(spread).toBeLessThan(0.25);
+    console.log(`worst |M − deferredWeight| = ${worstErr.toExponential(3)}`);
+    expect(worstErr).toBeLessThan(1e-9);
     expect(anyMInvisible).toBe(true);   // the B/D grafts must actually exercise the m-invisible term
   });
 });

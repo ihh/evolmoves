@@ -29,7 +29,7 @@ import { LogProfile } from './felsenstein';
 import { precomputeFelsensteinParams, computeFelsensteinMatrix, logHistoryRootPSWM, ColumnLogProb } from './felsenstein';
 import { RateMatrix } from './submat';
 import { insideOutsideMessages, pullUp, logExpMatrixBlocks } from './carried-clv';
-import { TKF92Params, TKF92JointPairHMM } from './tkf';
+import { TKF92Params, TKF92JointPairHMM, tkf92RootLengthLogProb } from './tkf';
 import { makeTKFLogLikelihoodComponents } from './mcmc';
 import { SmideForwardMatrix } from './smide';
 import { FullEnvelope } from './envelope';
@@ -149,45 +149,37 @@ function allMatchSplit(contracted: History, l: Node, n: Node, u: Real): { hm: Hi
  * over the pendant alignment φ_mx** (i.e. NOT sampling the pendant), computed from ONE peel of
  * the contracted tree:
  *
- *   W(l,n) = getLogForward                        (a) m-present cols' sub via m's PSWM + (b) x-insert
+ *   logW  = getLogForward                        (a) m-present cols' sub via m's PSWM + (b) x-insert
  *                                                     cols' sub + the (m,x) pendant indel — MARGINAL over φ_mx
- *          + Σ_{cols invisible to both m,x} logSub (c) the substitution getLogForward can't see
+ *         + Σ_{cols invisible to both m,x} logSub (c) the substitution getLogForward can't see
  *                                                     (contracted cols where l — hence m — is absent)
- *          + logIndel(h_m)                          the indel of every branch EXCEPT the pendant
- *                                                     (the contracted tree with edge (l,n) split at m)
+ *         + logIndel(h_m)                          the indel of every branch EXCEPT the pendant
  *
- * `W` tracks the true marginal `logSumExp_{φ_mx} logTarget(H'(l,n,φ_mx))` up to a BASELINE
- * OFFSET (~3.5 nats on the test fixture) that is irrelevant to candidate selection: `getLogForward`
- * uses the TKF92 **joint** pendant pair-HMM `P(m,x)`, which includes generating m's sequence from
- * equilibrium — a term that (i) is largely divided out by the odds emissions and (ii) cancels in
- * `AlignNodes`' H-R ratio, but survives as a near-constant baseline here.  Its only residual
- * per-candidate variation (~0.1 nat, scaling weakly with `Lm = seqLen(l)`) is a proposal-quality
- * wobble, NOT a correctness issue.  The marginal-vs-marginal oracle (`reattach-marginal-weight.test.ts`)
- * pins that `M − W` is near-CONSTANT across candidates — the selection-relevant invariant — and that
- * the m-invisible term (c) keeps candidates with m-absent columns in line.  Making `W` the EXACT
- * marginal would require subtracting the joint HMM's m-generation normalization (a conditional
- * pendant HMM); named refinement, not needed for a proposal weight.
+ *   deferredWeight = logW − tkf92RootLengthLogProb(Lm)      ← the value to USE (see below)
  *
- * ── How this relates to the SAMPLED-pendant `reattachMTM` weight (the DB-exact one) ──
- * `mcmc-runner.ts:reattachWeight` computes the SAME target but for ONE **sampled** pendant φ_mx:
- * `W_sampled = (logLHPrime − logProbAlignFwd) + prior + lift − logProbMid − logQ`.  There
- * `logLHPrime = logTarget(H'(φ_mx))` at the sampled φ, and `logProbAlignFwd` is that φ's forward
- * proposal density; the two differ from this marginal only in whether φ_mx is integrated
- * (`getLogForward = logSumExp_φ P(φ)`, this function) or sampled-then-corrected (reattachMTM).
+ * `deferredWeight` is the EXACT pendant marginal `logSumExp_{DISTINCT φ_mx} logTarget(H'(l,n,φ_mx))`
+ * (two independent machine-precision gates: `reattach-marginal-weight.test.ts` vs the brute-force
+ * marginal, 7e-15; `deferred-reattach-weight-identity.test.ts` vs `reattachMTM`'s ACTUAL per-candidate
+ * weight `logLHPrime − logProbAlignFwd`, 1.4e-14).  The single correction is `G = tkf92RootLengthLogProb(Lm)`,
+ * m's TKF92 length prior: `getLogForward`'s joint pendant HMM double-counts m's generation, which the
+ * sampled-midpoint terms of `reattachMTM` already carry, so it is SUBTRACTED.  (`logW` alone — no G — is
+ * the joint-HMM value; the earlier "near-constant baseline offset ~3.5 nat" was NOT a real term, it was
+ * an alignment DOUBLE-COUNTING bug in the oracle's enumeration, now fixed by deduping to distinct
+ * alignments.  `Lm` = m's column count, = seqm.length for the all-match midpoint.)
  *
- * ── DB status (READ THIS before wiring into an acceptance) ──
- * The **DB-correctness firewall is the w_z weight consistency** ([[prunegraftalign-mtm-wz-db-exact]]),
- * NOT this weight equalling the true marginal: a Liu–Liang–Wong MTM is invariant for ANY
- * per-candidate weight as long as the SAME formula scores the forward trials and the reverse
- * (home) trials (Extension I, [[extension-i-pluggable-attachment]]).  So `W` here is a *proposal*
- * weight; using it in a deferred-pendant MTM needs (i) a matching reverse `W̃` and (ii) the
- * winner's pendant sampled AFTER selection with its density folded into the accept — that
- * two-stage acceptance restructure is M3b and is NOT done here.  This function is the value
- * only; it is consumed by the external-coordinate proposal seam (M4) and the NN handoff (M5).
+ * ── Relation to `reattachMTM` (the DB-exact move) ──
+ * `mcmc-runner.ts:reattachWeight` computes the SAME per-candidate weight but by SAMPLING one pendant:
+ * `logLHPrime − logProbAlignFwd`, which is φ-INDEPENDENT given the midpoint and equals `deferredWeight`
+ * exactly.  So the deferred move uses `deferredWeight` (+ the lifts − mid − q `reattachMTM` computes),
+ * scoring the pendant by its marginal instead of sampling it, and sampling the winner's pendant only
+ * (an exact single-branch alignment Gibbs).  DB is INHERITED from `reattachMTM` (`\secref{deferredpendant}`).
+ *
+ * SCOPE: `Lm`/m-presence assume the ALL-MATCH midpoint (m = l).  The move samples the midpoint, so the
+ * gapped/degenerate case (m's columns ≠ all-match) still needs the P3 m-presence generalisation.
  */
 export async function marginalReattachWeight(
   contracted: History, hx: History, l: Node, n: Node, x: Node, u: Real, l_mx: Real, params: TKF92Params,
-): Promise<{ logW: Real; getLogForward: Real; logIndelRest: Real; mInvisibleSub: Real }> {
+): Promise<{ logW: Real; deferredWeight: Real; getLogForward: Real; logIndelRest: Real; mInvisibleSub: Real }> {
   const [w] = await marginalReattachWeightsForEdge(contracted, hx, l, n, x, [{ u, l_mx }], params);
   return w;
 }
@@ -212,7 +204,7 @@ export interface CoordinateTry { u: Real; l_mx: Real; }
  */
 export async function marginalReattachWeightsForEdge(
   contracted: History, hx: History, l: Node, n: Node, x: Node, coords: CoordinateTry[], params: TKF92Params,
-): Promise<{ logW: Real; getLogForward: Real; logIndelRest: Real; mInvisibleSub: Real }[]> {
+): Promise<{ logW: Real; deferredWeight: Real; getLogForward: Real; logIndelRest: Real; mInvisibleSub: Real }[]> {
   // ── u-independent, computed ONCE ──
   const peel = peelEdge(contracted, l, n, params.sub);               // the reusable edge peel
   const seqx = logHistoryRootPSWM(hx, x, params.sub);               // x's PSWM (pendant descendant)
@@ -229,7 +221,7 @@ export async function marginalReattachWeightsForEdge(
   const comp = makeTKFLogLikelihoodComponents(params);
 
   // ── per external coordinate try ──
-  const out: { logW: Real; getLogForward: Real; logIndelRest: Real; mInvisibleSub: Real }[] = [];
+  const out: { logW: Real; deferredWeight: Real; getLogForward: Real; logIndelRest: Real; mInvisibleSub: Real }[] = [];
   for (const { u, l_mx } of coords) {
     // (a)+(b) getLogForward — m's PSWM at split u (cheap propagation of the reused peel), aligned to
     // seqx over the (m,x) branch under a FULL envelope ([[no-band-for-hard-alignments]]).
@@ -241,7 +233,15 @@ export async function marginalReattachWeightsForEdge(
     // non-pendant indel = logIndel of the contracted tree split at m (u-dependent split lengths).
     const { hm } = allMatchSplit(contracted, l, n, u);
     const logIndelRest = comp(hm).logIndel;
-    out.push({ logW: getLogForward + mInvisibleSub + logIndelRest, getLogForward, logIndelRest, mInvisibleSub });
+    const logW = getLogForward + mInvisibleSub + logIndelRest;
+    // `deferredWeight` = reattachMTM's EXACT per-candidate pendant-marginal weight
+    // (logLHPrime − logProbAlignFwd), matched to 1.4e-14 by `deferred-reattach-weight-identity.test.ts`.
+    // It is `logW − G`, G = m's TKF92 length prior (Lm = seqm.length for the all-match midpoint): the
+    // joint pendant HMM's m-generation double-counts m's length prior, which the sampled-midpoint terms
+    // already carry, so it is subtracted.  (The `logW`-vs-₂F₁-alignment-marginal offset is a SEPARATE
+    // state-path augmentation ~0.05 nat that cancels here because both sides use the odds getLogForward.)
+    const deferredWeight = logW - tkf92RootLengthLogProb(seqm.length, params.indel);
+    out.push({ logW, deferredWeight, getLogForward, logIndelRest, mInvisibleSub });
   }
   return out;
 }

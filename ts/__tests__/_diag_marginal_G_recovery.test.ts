@@ -10,12 +10,12 @@
  *     (`logSumExp_φ logPairAlignProb`, ₂F₁, indel-orderings summed) and the recipe pieces is exactly
  *     m's TKF92 length prior (equilibrium divided out by the odds emissions).
  *
- * (3) THE STATE-PATH AUGMENTATION (why the move does NOT subtract G): `SmideForwardMatrix.getLogForward`
- *     (sums SMIDE STATE PATHS) ≠ `logSumExp_φ logPairAlignProb` (sums ALIGNMENTS, ₂F₁-marginalising
- *     orderings) — a ~0.05-nat, φ-independent state-path augmentation term.  reattachMTM's augmented
- *     w_z weight runs on the STATE-PATH-augmented getLogForward (via `bd.logAlignMarginalFwd`), NOT the
- *     alignment marginal.  So the deferred move uses `W` (getLogForward-based) directly and inherits
- *     reattachMTM's DB; the G/alignment-marginal (findings 1–2) is a DIFFERENT object, not the weight.
+ * (3) The `G` IS subtracted (deferredWeight = logW − G) and equals reattachMTM's actual weight to
+ *     1.4e-14 (`deferred-reattach-weight-identity.test.ts`).  NOTE: an earlier version of this file
+ *     claimed a ~0.05-nat "state-path augmentation" gap between getLogForward and `logSumExp_φ 2F1`.
+ *     That was WRONG — `Forward = Σ_{DISTINCT alignments} 2F1` holds EXACTLY (Ian); the gap was an
+ *     alignment DOUBLE-COUNTING bug (summing over state PATHS, so gap regions with both inserts and
+ *     deletes were counted once per interleaving).  See `_diag_forward_equals_2f1_sum.test.ts`.
  */
 import { parseTreeAndMSA, History, BuildMSA, SplitBranch, AddBranch } from '../history';
 import { GetPair } from '../msa';
