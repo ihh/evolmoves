@@ -93,7 +93,11 @@ the multiple alignment under the TKF92 indel model, and additionally supports:
   and, in the dated time-tree, the created-edge clock rates) of one prune as a single
   multiple-try trial set, selecting among them by their exact realign-marginal weight, with
   the candidate set drawn/weighted by a cheap substitution-only surrogate (`--bmtr-external`,
-  `--bmtr-candidates`); detailed-balance-gated, and free-branch-length or dated.
+  `--bmtr-candidates`); detailed-balance-gated, and free-branch-length or dated. Add
+  `--bmtr-defer-pendant` to Rao-Blackwellise the pendant: score every candidate by its
+  pendant-marginal (one batched linear-space Forward per candidate, GPU-batched when a device is
+  present) and sample the concrete pendant alignment for the winner only — same target, fewer
+  per-candidate alignment tracebacks.
 - **Acceleration** — WASM + WebGPU/WGSL ports of the hot DP kernels (Forward, Felsenstein,
   Viterbi, MixDom), validated bit-for-bit against the TypeScript reference. The CLI runs CPU/WASM
   (bit-exact, reproducible) by default; `--gpu` opts into the WebGPU backend (faster on large data,
