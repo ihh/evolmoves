@@ -13,7 +13,8 @@
  */
 import { parseTreeAndMSA, BuildMSA, History } from '../history';
 import { precomputeFelsensteinParams } from '../felsenstein';
-import { felsensteinMSALogLikelihoodAsync } from '../wasm/felsenstein-wasm';
+import { felsensteinMSALogLikelihoodAsync, setColumnMemoDisabledForTest } from '../wasm/felsenstein-wasm';
+import { setGpuPolicy, resetGpuPolicy } from '../gpu-policy';
 import { rawTreeHash } from '../cache/canonical-hash';
 import {
     columnMemoInner, columnMemoContextHash, columnMemoStats, resetColumnMemo,
@@ -103,16 +104,15 @@ describe('columnMemo store', () => {
 });
 
 describe('felsensteinMSALogLikelihoodAsync column memo (#35)', () => {
-    const savedWgsl = process.env.EVOLMOVES_DISABLE_WGSL;
-    beforeAll(() => { process.env.EVOLMOVES_DISABLE_WGSL = '1'; });
-    afterAll(() => { if (savedWgsl === undefined) delete process.env.EVOLMOVES_DISABLE_WGSL; else process.env.EVOLMOVES_DISABLE_WGSL = savedWgsl; });
-    afterEach(() => { delete process.env.EVOLMOVES_DISABLE_COLUMN_MEMO; resetColumnMemo(); });
+    beforeAll(() => { setGpuPolicy('neither'); });   // f64 determinism (GPU off)
+    afterAll(() => { resetGpuPolicy(); });
+    afterEach(() => { setColumnMemoDisabledForTest(false); resetColumnMemo(); });
 
     async function llMemoOff(h: History, p: TKF92Params): Promise<number> {
-        process.env.EVOLMOVES_DISABLE_COLUMN_MEMO = '1';
+        setColumnMemoDisabledForTest(true);
         resetColumnMemo();
         const v = await evalLL(h, p);
-        delete process.env.EVOLMOVES_DISABLE_COLUMN_MEMO;
+        setColumnMemoDisabledForTest(false);
         return v;
     }
 

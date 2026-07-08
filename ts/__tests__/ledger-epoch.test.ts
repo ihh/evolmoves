@@ -151,6 +151,50 @@ test('SELF-VERIFYING TRACE: H(blockState[i]) equals the state hash committed in 
     }
 });
 
+test('partial epoch: a wall-clock-style early stop + resume yields a block bit-identical to one full epoch', async () => {
+    const N = 10, seed = 3;
+    // Reference: one uninterrupted N-iteration epoch.
+    const genA = genesisCheckpoint({ manifest: MANIFEST, epochSize: N, seed, initialHistory: makeHistory() });
+    const full = (await runEpoch(genA, baseConfig(seed), dnaAlphabet)).checkpoint;
+    expect(full.height).toBe(1);
+    expect(full.blockHash.length).toBe(1);
+
+    // Chunked: force the first chunk to stop early (the wall-clock analogue), then resume for the remainder.
+    const genB = genesisCheckpoint({ manifest: MANIFEST, epochSize: N, seed, initialHistory: makeHistory() });
+    let calls = 0;
+    const chunk1cfg: MCMCConfig = { ...baseConfig(seed), shouldStop: () => (++calls > 7) };   // stop after ~7 iters
+    const partial = (await runEpoch(genB, chunk1cfg, dnaAlphabet)).checkpoint;
+    expect(partial.height).toBe(0);                                   // NOT postable — no block yet
+    expect(partial.blockHash.length).toBe(0);
+    expect(partial.epochIter).toBeGreaterThan(0);
+    expect(partial.epochIter).toBeLessThan(N);
+    expect(partial.epochStart).toBeDefined();
+
+    const done = (await runEpoch(partial, baseConfig(seed), dnaAlphabet)).checkpoint;           // resume the rest
+    expect(done.height).toBe(1);
+    expect(done.epochIter).toBe(0);
+
+    // The block spans the whole [start, start+N] and is bit-identical to the single-shot run.
+    expect(done.blockHash).toEqual(full.blockHash);
+    expect(done.blocks[0].steps).toBe(N);
+    expect(done.blocks[0].nextStateHash).toBe(full.blocks[0].nextStateHash);
+    expect(done.blocks[0].seedOut).toBe(full.blocks[0].seedOut);
+    expect(mtStateToHex(done.rngState)).toBe(mtStateToHex(full.rngState));
+});
+
+test('moveState: flows genesis → epoch → wire (the kernel-side auxiliary-state seam)', async () => {
+    const N = 4, seed = 5;
+    const genesis = genesisCheckpoint({ manifest: MANIFEST, epochSize: N, seed, initialHistory: makeHistory() });
+    expect(genesis.moveState).toEqual({});                            // no adaptation at genesis
+    const cp1 = (await runEpoch(genesis, baseConfig(seed), dnaAlphabet)).checkpoint;
+    expect(cp1.moveState).toBeDefined();                             // runEpoch collected it from runMCMC's finalMoveState
+    // The checkpoint carries ARBITRARY per-move state (step sizes, round-robin cursors, running stats) across
+    // the wire — inject the kinds the real moves emit and confirm it survives serialize→JSON→deserialize.
+    const injected = { ...cp1, moveState: { 'sub.omegaSlide': { logSigma: -0.73 }, 'dynfield.piArchBlockGibbs': { nextArch: 3, K: 2, S: [1, 2] } } };
+    const back = deserializeCheckpoint(JSON.parse(JSON.stringify(serializeCheckpoint(injected, dnaAlphabet))));
+    expect(back.moveState).toEqual(injected.moveState);
+});
+
 test('WIRE FORM: serialize→deserialize is a faithful round-trip (state, rng, blocks, trace)', async () => {
     const N = 6, seed = 9;
     let cp = genesisCheckpoint({ manifest: MANIFEST, epochSize: N, seed, initialHistory: makeHistory() });

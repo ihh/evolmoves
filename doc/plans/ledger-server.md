@@ -225,3 +225,48 @@ with per-op CPU fallback when no device is present. `--ledger-tier` additionally
 *declare* a crowdsourced chain's accepted tier.
 
 Spec: `doc/tex/ledger.tex` `\secref{ledgertiers}`.
+
+## 10. Reproducibility firewall (SHIPPED 2026-07-08)
+
+The `wasm-f64` audit tier requires the MCMC trajectory to be a **pure function of `(manifest, checkpoint)`**
+— checkpoint = `history + extra + rngState + moveState`. Everything else is a leak. This arc closed them all,
+enforced so they can't regress. Design record + memory: `project-reproducibility-firewall`.
+
+### The firewall lint
+`ts/__tests__/kernel-firewall-guard.test.ts` scans the kernel closure (ts/ minus cli/io/experiments/webgpu/
+wasm-shims/tests/ledger-server) and fails on any `process.env`, `Date.now`/`performance.now`/`new Date`,
+`Math.random`, or `fs` — `WIDENING_BACKLOG` **empty**. 9 boundary/orchestration files are `isExempt` with
+documented reasons (their ambient reads are run-scoped and never feed the chain). This is the durable guard,
+the same ratchet as the det-math seam-guard.
+
+### What each leak class became
+- **Env vars** (~16 kernel reads): trajectory leaks DELETED (`EVOLMOVES_DISABLE_EIGEN_EXPM`,
+  `DYNFIELD_REPAIR_AGENT_VERSION`); cache toggles DELETED (caches always on); diagnostics RELOCATED to
+  set-once/param hooks; the WASM/TS backend → `ts/backend-policy.ts` `setBackend`/`getBackend` (default wasm),
+  `DISABLE_WGSL` → `setGpuPolicy('neither')`. No CLI `--backend` flag (deliberate — programmatic/test API only).
+- **Time**: removed `MCMCConfig.maxWallClockSeconds` + the kernel `Date.now`. The wall-clock limit is now a
+  **caller property** — `ts/run-controls.ts` `wallClockShouldStop(seconds)` builds the `shouldStop` the caller
+  passes in; callers keep their 1800 s default. Added `MCMCResult.iterations` (actual count run).
+
+### Partial epochs — external interruption is fine
+A chain may run FEWER than N iterations (wall-clock / `shouldStop` / `targetESS`); it just can't be **posted**
+until `iteration mod N == 0`. `runEpoch` returns a resumable mid-epoch checkpoint (`LedgerCheckpoint.epochIter`
++ frozen `epochStart` anchors) with `height`/`blocks` unchanged; the block is produced only at the N-boundary
+and spans the whole `[start, start+N]`, so **997 + 3 more iterations ≡ one continuous 1000-iteration epoch,
+bit-for-bit** (`burnIn:0` + `adaptMoveWeights:false` make the trajectory iteration-index-independent). Kernel-
+side auxiliary move state (adaptation, dynfield's round-robin cursor) rides `moveState` alongside `rngState`.
+
+### Provenance attestation (signed, not in `blockId`)
+Blocks carry `code: CodeProvenance` + `platform` as a signed attestation the poster's signature covers
+(`digestFields(ATTEST_DOMAIN, [blockId, canonicalJson(code), canonicalJson(platform)])`) but which is **NOT in
+`blockId`** — so two honest posters producing the same transition still collide on `blockId` (concordance
+intact), while the provenance is non-strippable + tamper-proof. `CodeProvenance` is extensible (sorted-key
+`canonicalJson` ⇒ forward-compatible); `hash`/`commit`/`dirty` are build-baked (`scripts/emit-kernel-provenance.mjs`).
+
+### `manifestRole` — a CLIENT-side pre-flight, not a server gate
+`OptionSpec.manifestRole ∈ {binding, non-binding, tier-forcing}` (guard-tested — every option must declare one).
+The check is **client-side only**: the server stays reproducibility-agnostic because concordance already
+self-excludes non-reproducible manifests (they never confirm), and a server whitelist would centralize plugin
+approval — which we explicitly rejected (a deterministic third-party plugin earns trust via concordance, no
+admin blessing). `non-binding` → warn + post; **`gpu` = `tier-forcing` → decline to post** (a manifest declares
+WHAT the result is, not HOW; `gpu` is an unenforceable/uncheckable "how", already recorded in the platform attestation).

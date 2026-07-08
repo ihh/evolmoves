@@ -17,6 +17,8 @@
 import { Real, RandomNumberGenerator , Util } from '../mathutil';
 import { DenseRateMatrix } from '../submat';
 import { Alphabet, createDummyAlphabetMapping } from '../sequence';
+import { type Move } from '../moves/move';
+import { paramSlideDescriptor, type MoveDescriptor } from '../moves/move-descriptor';
 import {
     ChainState, StateSlot, LogTargetTerm, Operator, OperatorAdaptArgs, LikelihoodFactorOverride, EffectClass,
 } from '../priors';
@@ -78,17 +80,26 @@ function readScalar(state: ChainState, slot: string, fallback: Real): Real {
 /** Multiplicative (log-space) random-walk MH on a single positive scalar slot — the κ-slide, mirroring
  *  goldman-yang's `ScalarLogSlideOperator`.  Returns only the proposal Hastings ratio `log(x'/x)`; the
  *  runner adds the target-LL + prior deltas.  Adapts σ toward the 1-D RW optimum (0.44) in burn-in. */
-class KappaSlideOperator implements Operator {
+class KappaSlideOperator implements Move {
     readonly name = 'kappaSlide';
     readonly constraints = { preserves: [] };
     readonly effectClass: EffectClass[] = ['param'];
     readonly kind = 'mh' as const;
     readonly weight: Real;
+    readonly descriptor: MoveDescriptor = paramSlideDescriptor({
+        name: 'kappaSlide', cliFlag: '--weight-kappa', weightKey: 'kappaWeight', label: 'kappaSlide',
+        summary: "Multiplicative log-space random-walk Metropolis slide on the HKY85 'codon.kappa' (ts/tv) scalar.",
+        owner: 'nucleotide', specRef: '\\secref{subparam}',
+    });
     private logSigma: Real;
     constructor(private readonly fallback: Real, weight: Real, initialSigma: Real) {
         this.weight = weight;
         this.logSigma = Util.log(initialSigma);
     }
+    /** Explicit adaptation state (the `logSigma` step size) — so it survives a checkpoint instead of
+     *  escaping in a closure.  Mirrors goldman-yang's `ScalarLogSlideOperator`. */
+    serializeState(): { logSigma: number } { return { logSigma: this.logSigma }; }
+    restoreState(state: unknown): void { this.logSigma = (state as { logSigma: number }).logSigma; }
     propose(state: ChainState, rng: RandomNumberGenerator): { proposed: ChainState; logHR: Real } {
         const x = readScalar(state, KAPPA_SLOT, this.fallback);
         const u1 = Math.max(rng(), 1e-300), u2 = rng();

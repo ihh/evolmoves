@@ -12,6 +12,7 @@ import { DenseRateMatrix } from '../../submat';
 import { createDummyAlphabetMapping } from '../../sequence';
 import { seededRNG } from '../../rng';
 import { runMCMC, resumeMCMC } from '../../mcmc-runner';
+import { wallClockShouldStop } from '../../run-controls';
 import { runReplicaMCMC } from '../../replica-mcmc';
 import { isValidHistory } from '../../history';
 import { getGpuPolicyRaw } from '../../gpu-policy';
@@ -81,8 +82,9 @@ async function main(): Promise<void> {
         // confirms the cap plumbing is alive without forcing rejections.
         maxInternalSeqLenRatio: 4,
         // #151 wall-clock cap exerciser.  Smoke runs in ~1s, so 60s is
-        // a non-trigger guard.
-        maxWallClockSeconds: 60,
+        // a non-trigger guard.  The kernel owns no clock, so the cap arrives via the
+        // boundary `shouldStop` predicate (ts/run-controls.ts).
+        shouldStop: wallClockShouldStop(60),
         // #152 trace plumbing: thin every 5 iters, discard records
         // emitted before iter 10 (= the first 2 thinned records, at
         // iter 4 and iter 9, since `iter < burnIn` is iteration-level
@@ -152,8 +154,10 @@ async function main(): Promise<void> {
         console.error('FAIL: lengthCapRejections missing');
         process.exit(1);
     }
-    if (result.wallClockHit !== false) {
-        console.error(`FAIL: wallClockHit=${result.wallClockHit}; expected false in smoke`);
+    // The 60s boundary cap must NOT have fired in a ~1s smoke: the chain runs to its
+    // iteration budget, so `stoppedReason` is 'iterations' (never 'cancelled').
+    if (result.stoppedReason === 'cancelled') {
+        console.error(`FAIL: stoppedReason=cancelled; the 60s wall-clock guard should not fire in smoke`);
         process.exit(1);
     }
     console.log(`  callbacks: onSample=${onSampleCalls}, onProposal=${onProposalCalls}, lengthCapRejections=${result.lengthCapRejections}`);

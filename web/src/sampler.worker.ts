@@ -15,6 +15,7 @@
  */
 import { initBrowserWasm } from '../../ts/wasm/wasm-loader';
 import { buildAnalysisConfig } from '../../ts/run-analysis';
+import { wallClockShouldStop, combineShouldStop } from '../../ts/run-controls';
 import { BuildMSA, type History } from '../../ts/history';
 import { GetTreeNodes } from '../../ts/tree';
 import { sampleAncestralSequences } from '../../ts/ancestral';
@@ -261,7 +262,13 @@ self.onmessage = async (e: MessageEvent<ToWorker>) => {
             },
             onSampleState,
             onThinnedSample,
-            shouldStop: () => cancelled,
+            // The kernel owns no clock (ts/run-controls.ts): the Stop button (cancel) AND the
+            // wall-clock cap both arrive through `shouldStop`.  Honour the panel's `maxSeconds`
+            // field, defaulting to the old 1800s safety cap when unset.
+            shouldStop: combineShouldStop(
+                () => cancelled,
+                wallClockShouldStop(Number((opts as Record<string, unknown>).maxSeconds) || 1800),
+            ),
         });
         baseConfig = setup.config;
 

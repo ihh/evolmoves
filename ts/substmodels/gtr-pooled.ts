@@ -14,9 +14,11 @@
  * so DB-correctness is inherited.
  */
 import { TKF92Params, tkf92ParamsFromState } from '../tkf';
-import { CollectionOperator, StateSlot } from '../priors';
+import { CollectionOperator, StateSlot, EffectClass } from '../priors';
+import { type MoveDescriptor } from '../moves/move-descriptor';
 import { Real } from '../mathutil';
 import { History } from '../history';
+import { ForkedRng } from '../rng';
 import { holmesRubinEStepAuto } from '../wasm/holmes-rubin-wasm';
 import { HolmesRubinStats } from './holmes-rubin';
 import { pickBlock, uniformizationAlpha, proposeFreqSubSimplex, freqSubSimplexLogQ } from './block-gibbs';
@@ -61,37 +63,72 @@ export interface GtrPooledFreqOpts {
  * `FreqBlockOperator` (the uniformization sub-simplex Dirichlet move,
  * `\secref{subparamgibbs}`) but (i) reads/writes the SHARED `gtr.frequencies`
  * slot in `globalExtra`, and (ii) builds its conditional from the POOLED E-step
- * over all families.  K/S are fixed (no adapt hook on collection ops yet). */
-export function gtrPooledFreqCollectionOperator(base: TKF92Params, opts: GtrPooledFreqOpts = {}): CollectionOperator {
-    const aPi = opts.aPi ?? 1;
-    const K = Math.max(2, Math.round(opts.freqBlockSize ?? 4));
-    const S = Math.max(2, opts.freqConc ?? 80);
-    return {
-        name: 'gtrPooledFreq',
-        effectClass: ['param'],
-        weight: opts.weight ?? 1,
-        async proposeCollection(families, globalExtra, rng) {
-            const frSlot = globalExtra.get('gtr.frequencies');
-            if (!frSlot) return null; // frequencies not shared globally ⇒ nothing to do
-            const piCur = (frSlot.value as Real[]).slice();
-            const A = piCur.length;
-            const histories = families.map((f) => f.history);
-            // Current pooled stats under the shared GTR (folded from globalExtra).
-            const subCur = tkf92ParamsFromState(globalExtra, base).sub as never as { getMatrix(): { get(ij: [number, number]): number } };
-            const stCur = await pooledHolmesRubinStats(histories, subCur);
-            const B = pickBlock(A, Math.min(K, A), rng);
-            const Mcur = subCur.getMatrix();
-            const alphaFwd = uniformizationAlpha(A, aPi, stCur, (i, j) => Mcur.get([i, j]), piCur);
-            const { piNew, qCur, qNew } = proposeFreqSubSimplex(piCur, B, S, alphaFwd, rng);
-            const proposed = new Map(globalExtra);
-            proposed.set('gtr.frequencies', { kind: 'RealArray', value: piNew } as StateSlot);
-            // Reverse pooled stats under the proposed shared GTR.
-            const subNew = tkf92ParamsFromState(proposed, base).sub as never as { getMatrix(): { get(ij: [number, number]): number } };
-            const stNew = await pooledHolmesRubinStats(histories, subNew);
-            const Mnew = subNew.getMatrix();
-            const alphaRev = uniformizationAlpha(A, aPi, stNew, (i, j) => Mnew.get([i, j]), piNew);
-            const logHR = freqSubSimplexLogQ(qCur, B, S, alphaRev) - freqSubSimplexLogQ(qNew, B, S, alphaFwd);
-            return { proposed, logHR: Number.isFinite(logHR) ? logHR : -Infinity };
-        },
+ * over all families.  K/S are fixed (no adapt hook on collection ops yet).
+ *
+ * A CLASS (not a factory closure) so the captured config becomes inspectable
+ * `private readonly` fields + a self-describing {@link MoveDescriptor}, closing the
+ * closure-opacity hazard.  This is a {@link CollectionOperator} (pooled
+ * `proposeCollection`, not a single-`ChainState` `propose`), so it cannot
+ * `implements Move` (whose Operator base needs `propose`); it carries the same
+ * descriptor metadata directly.  No mutable/adaptation state ⇒ no serializeState.
+ * The propose math is byte-identical to the prior closure form. */
+export class GtrPooledFreqCollectionOperator implements CollectionOperator {
+    readonly name = 'gtrPooledFreq';
+    readonly effectClass: EffectClass[] = ['param'];
+    readonly weight: Real;
+    readonly descriptor: MoveDescriptor = {
+        name: 'gtrPooledFreq', cliFlag: '--weight-gtr-pooled-freq', weightKey: 'weight',
+        label: 'Pooled shared-GTR frequency block-Gibbs', tier: 'plugin', owner: 'gtr',
+        summary: 'Uniformization sub-simplex Dirichlet block resample of the shared GTR frequencies, pooled across all families.',
+        samples: ['param'], preserves: [], kind: 'mh',
+        policy: 'pooled-corpus uniformization-Dirichlet sub-simplex block move (Metropolis-Hastings)',
+        cost: { total: 'N·L·A', span: 'log N', memory: 'N·L', class: 'moderate' },
+        gpuKernel: false, batchable: false,
+        db: 'db-validated', adapts: false, specRef: '\\secref{subparamgibbs}',
+        modes: ['free-branch-lengths', 'dated-time-tree'],
+        chainTypes: ['multi-family'], compat: [],
+        whenToEnable: 'multi-family fits with shared GTR frequencies across the corpus',
+        fixes: 'resamples the shared-across-families GTR equilibrium frequencies', defaultOn: true, defaultWeight: 1,
     };
+    private readonly aPi: Real;
+    private readonly K: number;
+    private readonly S: number;
+    constructor(private readonly base: TKF92Params, opts: GtrPooledFreqOpts = {}) {
+        this.aPi = opts.aPi ?? 1;
+        this.K = Math.max(2, Math.round(opts.freqBlockSize ?? 4));
+        this.S = Math.max(2, opts.freqConc ?? 80);
+        this.weight = opts.weight ?? 1;
+    }
+    async proposeCollection(
+        families: { history: History; extra: Map<string, StateSlot> }[],
+        globalExtra: Map<string, StateSlot>,
+        rng: ForkedRng,
+    ): Promise<{ proposed: Map<string, StateSlot>; logHR: Real } | null> {
+        const frSlot = globalExtra.get('gtr.frequencies');
+        if (!frSlot) return null; // frequencies not shared globally ⇒ nothing to do
+        const piCur = (frSlot.value as Real[]).slice();
+        const A = piCur.length;
+        const histories = families.map((f) => f.history);
+        // Current pooled stats under the shared GTR (folded from globalExtra).
+        const subCur = tkf92ParamsFromState(globalExtra, this.base).sub as never as { getMatrix(): { get(ij: [number, number]): number } };
+        const stCur = await pooledHolmesRubinStats(histories, subCur);
+        const B = pickBlock(A, Math.min(this.K, A), rng);
+        const Mcur = subCur.getMatrix();
+        const alphaFwd = uniformizationAlpha(A, this.aPi, stCur, (i, j) => Mcur.get([i, j]), piCur);
+        const { piNew, qCur, qNew } = proposeFreqSubSimplex(piCur, B, this.S, alphaFwd, rng);
+        const proposed = new Map(globalExtra);
+        proposed.set('gtr.frequencies', { kind: 'RealArray', value: piNew } as StateSlot);
+        // Reverse pooled stats under the proposed shared GTR.
+        const subNew = tkf92ParamsFromState(proposed, this.base).sub as never as { getMatrix(): { get(ij: [number, number]): number } };
+        const stNew = await pooledHolmesRubinStats(histories, subNew);
+        const Mnew = subNew.getMatrix();
+        const alphaRev = uniformizationAlpha(A, this.aPi, stNew, (i, j) => Mnew.get([i, j]), piNew);
+        const logHR = freqSubSimplexLogQ(qCur, B, this.S, alphaRev) - freqSubSimplexLogQ(qNew, B, this.S, alphaFwd);
+        return { proposed, logHR: Number.isFinite(logHR) ? logHR : -Infinity };
+    }
+}
+
+/** Factory wrapper preserving the original call sites (bit-identical to the prior closure form). */
+export function gtrPooledFreqCollectionOperator(base: TKF92Params, opts: GtrPooledFreqOpts = {}): CollectionOperator {
+    return new GtrPooledFreqCollectionOperator(base, opts);
 }

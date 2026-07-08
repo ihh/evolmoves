@@ -115,12 +115,6 @@ export function boundColumnMemo(inner: ColumnValueMemo): void {
     }
 }
 
-/** Whether the cross-eval column memo is active (default ON). */
-export function columnMemoEnabled(): boolean {
-    if (typeof process === 'undefined') return true;
-    return process.env.EVOLMOVES_DISABLE_COLUMN_MEMO !== '1';
-}
-
 /** Telemetry hooks (called by the consumer; used by tests/benchmarks). */
 export function recordColumnMemoHit(n = 1): void { _hits += n; }
 export function recordColumnMemoMiss(n = 1): void { _misses += n; }

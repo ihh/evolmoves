@@ -31,6 +31,7 @@ import { Alphabet } from './sequence';
 import { TKF92Params, tkf92ParamsFromState } from './tkf';
 import { Real } from './mathutil';
 import { runMCMC, MCMCConfig, MCMCResult, buildTargetConfig } from './mcmc-runner';
+import { wallClockShouldStop } from './run-controls';
 import { makeTargetLogLikelihoodComponents } from './mcmc';
 import { StateSlot, serializeExtra, deserializeExtra } from './priors';
 import { LogTargetTerm } from './priors';
@@ -91,7 +92,6 @@ export interface SerializedBlockResult {
     logPriorThinned: Real[];
     sampledHistoriesCigar: Record<string, unknown>[];
     lengthCapRejections: number;
-    wallClockHit: boolean;
     /** Per-term-operator acceptance, as `[key, {accepted, proposed}]` entries (a
      *  Map serialized to a plain array for the boundary).  Non-empty once
      *  parameter-sampling terms run on the parallel path (Phase 1). */
@@ -181,7 +181,10 @@ function buildSubConfig(label: number, totalIterDone: number, block: number): MC
         logScaleBound: bc.logScaleBound,
         maxInternalSeqLenRatio: bc.maxInternalSeqLenRatio,
         maxSeqLength: bc.maxSeqLength,
-        maxWallClockSeconds: bc.maxWallClockSeconds,
+        // Boundary wall-clock cap (the kernel owns no clock): a fresh per-block budget, same
+        // `?? 1800` default the old `maxWallClockSeconds` gave.  Global cap = the main-thread
+        // swap loop's own elapsed check.
+        shouldStop: wallClockShouldStop(bc.maxWallClockSeconds ?? 1800),
         forwardMemoryBudget: bc.forwardMemoryBudget,
         gpuPolicy: 'neither',  // N rungs share cores; never the GPU
         reattachAttach: bc.reattachAttach,
@@ -206,7 +209,6 @@ function serializeResult(r: MCMCResult): SerializedBlockResult {
         logPriorThinned: r.logPriorThinned,
         sampledHistoriesCigar: r.sampledHistories.map(h => historyToCigarTree(h, undefined, alphabet)),
         lengthCapRejections: r.lengthCapRejections,
-        wallClockHit: r.wallClockHit,
         termOpAcceptanceCounts: [...r.termOpAcceptanceCounts],
     };
 }

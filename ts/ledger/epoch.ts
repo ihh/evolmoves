@@ -59,6 +59,19 @@ export interface LedgerCheckpoint {
     extra: Map<string, StateSlot>;
     /** Exact MT19937 stream position — the next epoch's `seedIn`. */
     rngState: MTState;
+    /** Per-move adaptation state (step sizes, round-robin cursors, running sufficient stats) — the
+     *  kernel-side analogue of `extra`.  Fed back as the next epoch's `MCMCConfig.resumeMoveState` so
+     *  adaptation continues bit-for-bit across a resume.  `Record<opKey, blob>`, keyed `${termName}.${op.name}`;
+     *  empty when no move adapts. */
+    moveState: Record<string, unknown>;
+    /** Iterations completed into the CURRENT (in-progress) epoch; 0 (or absent) at a clean N-boundary.  A
+     *  partial epoch (0 < epochIter < N) is resumable but NOT postable — the block is produced only when a
+     *  chunk reaches the boundary — so a slow / wall-clock-interrupted volunteer can checkpoint mid-epoch and
+     *  continue, yielding a block bit-identical to one uninterrupted N-iteration epoch. */
+    epochIter?: number;
+    /** The epoch-start anchors (prevStateHash + seedIn), frozen when the in-progress epoch began, so the block
+     *  spans the whole [start, start+N] regardless of chunking.  Present iff `epochIter > 0`. */
+    epochStart?: { prevStateHash: string; seedIn: string };
     // --- the signed epoch chain (parallel arrays, length == height) ---
     /** Full per-epoch `BlockClaim` (for `linksTo` + signing/posting). */
     blocks: BlockClaim[];
@@ -117,6 +130,8 @@ export function genesisCheckpoint(spec: GenesisSpec): LedgerCheckpoint {
         state: spec.initialHistory,
         extra: persistableExtra(spec.initialExtra ?? emptyExtraState()),
         rngState: checkpointMTRNG(spec.seed).saveState(),
+        moveState: {},                    // no adaptation yet at genesis
+        epochIter: 0,                     // at a clean N-boundary
         blocks: [],
         blockHash: [],
         blockState: [],
@@ -124,68 +139,98 @@ export function genesisCheckpoint(spec: GenesisSpec): LedgerCheckpoint {
 }
 
 /**
- * Run ONE epoch: exactly `cp.epochSize` iterations from `{ cp.state, cp.rngState, cp.extra }`, then
- * append the committed block + boundary state.  Returns the NEXT checkpoint (height + 1) AND the raw
- * `MCMCResult` (so a caller can compound the epoch's thinned `sampledHistories` into a growing trace);
- * `cp` is not mutated.
+ * Advance the chain toward the next N-boundary from `{ cp.state, cp.rngState, cp.extra, cp.moveState }`.
+ * Runs up to `cp.epochSize - cp.epochIter` iterations, but the wall clock / shouldStop / targetESS may stop
+ * it SOONER — that is fine: a partial run (`epochIter < N`) is resumable but NOT postable, and returns a
+ * mid-epoch checkpoint with `height`/`blocks` unchanged.  Only when the run reaches the N-boundary is a
+ * `BlockClaim` produced — spanning the WHOLE `[epoch start, epoch start + N]`, so 997 + 3 more iterations
+ * yield a block bit-identical to one continuous 1000-iteration epoch.  Returns the NEXT checkpoint AND the raw
+ * `MCMCResult` (a caller can compound the thinned `sampledHistories` into a growing trace); `cp` is not mutated.
  *
- * `baseConfig` is the chain's full `MCMCConfig` (params, moveWeights, priorTerms, seed, …); the epoch
- * overrides only the resume + iteration-count fields.  Determinism guards (`burnIn: 0`,
- * `adaptMoveWeights: false`, `resumeIter: 0`) keep every epoch a clean fixed-N advance — no
- * iteration-index-dependent behaviour, so N + N == 2N bit-for-bit.  Sampled-history recording is left
- * to `baseConfig` (a pure sink — it never affects the trajectory or the RNG).
+ * `baseConfig` is the chain's full `MCMCConfig`; the epoch overrides only the resume + iteration-count fields.
+ * `burnIn: 0` + `adaptMoveWeights: false` + `resumeIter: 0` make the trajectory ITERATION-INDEX-INDEPENDENT,
+ * which is exactly what makes chunk1+chunk2 bit-identical to one run (and N+N==2N).  Sampled-history recording
+ * is left to `baseConfig` (a pure sink — it never affects the trajectory or the RNG).
  */
 export async function runEpoch(
     cp: LedgerCheckpoint,
     baseConfig: MCMCConfig,
     alphabet: Alphabet,
 ): Promise<{ checkpoint: LedgerCheckpoint; result: MCMCResult }> {
-    const prevStateHash = checkpointStateHash(cp.state, alphabet, cp.extra);
-    const seedIn = mtStateToHex(cp.rngState);
+    const epochIter = cp.epochIter ?? 0;
+    const remaining = cp.epochSize - epochIter;
+    // The block spans [epoch start, epoch start + N].  At a clean boundary (epochIter 0) the start anchors are
+    // the current position; when resuming a PARTIAL epoch they were frozen when the epoch began, so the block
+    // is independent of how the N iterations were chunked.
+    const epochStart = epochIter === 0
+        ? { prevStateHash: checkpointStateHash(cp.state, alphabet, cp.extra), seedIn: mtStateToHex(cp.rngState) }
+        : cp.epochStart!;
 
     const epochConfig: MCMCConfig = {
         ...baseConfig,
         alphabet,
-        numIterations: cp.epochSize,
+        // Run up to the NEXT N-boundary.  The wall clock / shouldStop / targetESS may stop it sooner — that is
+        // FINE: a partial run is not postable, just resumable.  Running 997 then 3 more is bit-identical to
+        // 1000 continuous (below), so the eventual block is independent of the chunking.
+        numIterations: remaining,
         resumeIter: 0,
-        // Resume the EXACT RNG stream position (the previous epoch's seedOut) — the bit-exact path.
+        // Resume the EXACT RNG stream position (the previous chunk's seedOut) — the bit-exact path.
         resumeRngState: cp.rngState,
         resumeRngCallCount: 0,
+        // Resume each move's adaptation/cursor state (the kernel-side analogue of resumeExtra) so
+        // propose-mutated state (e.g. dynfield's round-robin cursor) continues bit-for-bit across the resume.
+        resumeMoveState: cp.moveState,
         // Resume the owned slots (FULL for non-tree terms ⇒ no re-seed ⇒ no RNG consumed); empty at
         // genesis lets the first epoch seed term slots from the chain RNG (matching a continuous run).
         resumeExtra: cp.extra.size > 0 ? cp.extra : baseConfig.resumeExtra,
-        // Each epoch is a clean fixed-N advance: no burn-in slice, no iteration-indexed move-weight
-        // adaptation (both would make the trajectory iteration-index-dependent, breaking N+N==2N).
+        // burn-in slice + iteration-indexed move-weight adaptation OFF ⇒ the trajectory is
+        // iteration-index-INDEPENDENT, which is exactly what makes chunk1+chunk2 bit-identical to one
+        // continuous run (and N+N==2N).
         burnIn: 0,
         adaptMoveWeights: false,
     };
 
     const result = await runMCMC(cp.state, epochConfig);
 
+    const ran = result.iterations;                       // actual iters run (≤ remaining; fewer on wall-clock / stop)
+    const newEpochIter = epochIter + ran;
     const nextState = result.finalHistory;
     const nextExtra = persistableExtra(result.finalExtra);
     const nextRngState = result.finalRngState;
-    const nextStateHash = checkpointStateHash(nextState, alphabet, nextExtra);
+    const nextMoveState = result.finalMoveState;
 
+    // PARTIAL epoch (not yet at an N-boundary): NO block is postable.  Return a resumable mid-epoch checkpoint;
+    // a slow / interrupted volunteer simply continues from here.  height + blocks are unchanged.
+    if (newEpochIter < cp.epochSize) {
+        return {
+            checkpoint: { ...cp, state: nextState, extra: nextExtra, rngState: nextRngState, moveState: nextMoveState, epochIter: newEpochIter, epochStart },
+            result,
+        };
+    }
+
+    // COMPLETED epoch (newEpochIter === N): produce the block spanning [epochStart, here], steps = N.
+    const nextStateHash = checkpointStateHash(nextState, alphabet, nextExtra);
     const claim: BlockClaim = {
         chainId: cp.chainId,
         height: cp.height,            // block index = the height BEFORE this epoch (genesis → 0)
         manifestHash: cp.manifestHash,
-        prevStateHash,
-        seedIn,
+        prevStateHash: epochStart.prevStateHash,
+        seedIn: epochStart.seedIn,
         steps: cp.epochSize,
         nextStateHash,
         seedOut: mtStateToHex(nextRngState),
         tier: cp.tier,
     };
     const id = blockId(claim);
-
     const checkpoint: LedgerCheckpoint = {
         ...cp,
         height: cp.height + 1,
         state: nextState,
         extra: nextExtra,
         rngState: nextRngState,
+        moveState: nextMoveState,
+        epochIter: 0,
+        epochStart: undefined,
         blocks: [...cp.blocks, claim],
         blockHash: [...cp.blockHash, id],
         blockState: [...cp.blockState, nextState],
@@ -252,6 +297,9 @@ export interface SerializedCheckpoint {
     state: Record<string, unknown>;                                   // cigartree
     extra: Record<string, { kind: string; value: unknown }>;         // serializeExtra
     rngState: string;                                                 // mtStateToHex
+    moveState: Record<string, unknown>;                              // JSON-native (per-move serializeState blobs)
+    epochIter?: number;                                              // within-epoch progress (0 at a boundary)
+    epochStart?: { prevStateHash: string; seedIn: string };          // present iff mid-epoch (epochIter > 0)
     blocks: BlockClaim[];                                             // JSON-native
     blockHash: string[];
     blockState: Record<string, unknown>[];                           // cigartree[]
@@ -270,6 +318,9 @@ export function serializeCheckpoint(cp: LedgerCheckpoint, alphabet: Alphabet): S
         state: historyToCigarTree(cp.state, undefined, alphabet),
         extra: serializeExtra(cp.extra),
         rngState: mtStateToHex(cp.rngState),
+        moveState: cp.moveState,                                      // already JSON-safe (plain per-move blobs)
+        epochIter: cp.epochIter ?? 0,
+        epochStart: cp.epochStart,
         blocks: cp.blocks,
         blockHash: cp.blockHash,
         blockState: cp.blockState.map((h) => historyToCigarTree(h, undefined, alphabet)),
@@ -290,6 +341,9 @@ export function deserializeCheckpoint(snap: SerializedCheckpoint, alphabet?: Alp
         state: cigarTreeToHistory(snap.state, alph),
         extra: deserializeExtra(snap.extra),
         rngState: mtStateFromHex(snap.rngState),
+        moveState: snap.moveState ?? {},                             // ?? {} tolerates pre-moveState snapshots
+        epochIter: snap.epochIter ?? 0,
+        epochStart: snap.epochStart,
         blocks: snap.blocks,
         blockHash: snap.blockHash,
         blockState: snap.blockState.map((t) => cigarTreeToHistory(t, alph)),

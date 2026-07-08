@@ -3,9 +3,10 @@
  */
 import { generateIdentity, identityFromSecret, signBytes, verifyBytes, toHex } from '../ledger/identity';
 import {
-    type BlockClaim, blockDigest, blockId, signBlock, verifyBlock, linksTo,
-    signKeyClaim, verifyKeyClaim, homeSignKeyClaim, counterSignKeyClaim,
+    type BlockClaim, type PlatformFingerprint, type CodeProvenance, blockDigest, blockId, signBlock, verifyBlock, linksTo,
+    canonicalJson, signKeyClaim, verifyKeyClaim, homeSignKeyClaim, counterSignKeyClaim,
 } from '../ledger/block';
+import { gatherPlatform } from '../ledger/platform';
 
 function claim(over: Partial<BlockClaim> = {}): BlockClaim {
     return {
@@ -92,5 +93,125 @@ describe('ledger block', () => {
         expect(verifyKeyClaim(counterSignKeyClaim(device, partial))).toBe(true);
         // a stranger cannot counter-sign into the claim
         expect(verifyKeyClaim(counterSignKeyClaim(generateIdentity(), partial))).toBe(false);
+    });
+});
+
+describe('ledger block — provenance attestation (rides alongside, NOT in blockId)', () => {
+    const plat = (over: Partial<PlatformFingerprint> = {}): PlatformFingerprint =>
+        ({ os: 'linux', arch: 'x64', engine: 'node-v20.11.0', ...over });
+    const code = (over: Partial<CodeProvenance> = {}): CodeProvenance =>
+        ({ hash: 'deadbeef'.repeat(8), version: '1.2.3', ...over });
+    const attest = (over: Partial<{ code: CodeProvenance; platform: PlatformFingerprint }> = {}) =>
+        ({ code: code(), platform: plat(), ...over });
+
+    it('THE INVARIANT: the attestation never changes blockId (concordance preserved)', () => {
+        const id = generateIdentity();
+        const c = claim();
+        const bare = signBlock(id, c);
+        const attested = signBlock(id, c, attest());
+        // 1. attesting a block does not move its content address
+        expect(blockId(attested)).toBe(blockId(bare));
+        // 2. two honest clients, SAME transition, DIFFERENT code+platform ⇒ identical blockId
+        const machineA = signBlock(generateIdentity(), c, attest({ code: code({ hash: 'aa'.repeat(16), version: '9.9.9' }), platform: plat({ os: 'darwin', arch: 'arm64' }) }));
+        const machineB = signBlock(generateIdentity(), c, attest({ code: code({ hash: 'bb'.repeat(16) }), platform: plat({ os: 'win32' }) }));
+        expect(blockId(machineA)).toBe(blockId(bare));
+        expect(blockId(machineB)).toBe(blockId(bare));
+        // sanity: the attestation actually differs between them (the invariance is non-trivial)
+        expect(canonicalJson(machineA.code!)).not.toBe(canonicalJson(machineB.code!));
+        expect(canonicalJson(machineA.platform!)).not.toBe(canonicalJson(machineB.platform!));
+    });
+
+    it('verifies an attested block; FAILS on tampered code / platform / stripped attestation', () => {
+        const id = generateIdentity();
+        const b = signBlock(id, claim(), attest());
+        expect(verifyBlock(b)).toBe(true);
+        expect(b.code).toEqual(code());
+        expect(b.platform).toEqual(plat());
+        // tamper the code hash → attest digest changes → signature no longer matches
+        expect(verifyBlock({ ...b, code: code({ hash: 'cc'.repeat(16) }) })).toBe(false);
+        // tamper any OTHER code field (version) → fails too
+        expect(verifyBlock({ ...b, code: code({ version: '6.6.6' }) })).toBe(false);
+        // tamper the platform (any field) → fails
+        expect(verifyBlock({ ...b, platform: plat({ arch: 'arm64' }) })).toBe(false);
+        expect(verifyBlock({ ...b, platform: plat({ gpu: { vendor: 'nvidia', architecture: 'turing', device: '2080ti' } }) })).toBe(false);
+        // NON-STRIPPABLE: dropping the attestation flips the verify path (blockDigest) ⇒ the attest-signature fails
+        const stripped: typeof b = { ...b }; delete stripped.code; delete stripped.platform;
+        expect(verifyBlock(stripped)).toBe(false);
+        // half-stripped (only one of the pair) also fails
+        expect(verifyBlock({ ...b, platform: undefined })).toBe(false);
+        expect(verifyBlock({ ...b, code: undefined })).toBe(false);
+        // and a transition field is still covered (blockId is bound into the attest digest)
+        expect(verifyBlock({ ...b, steps: 999 })).toBe(false);
+    });
+
+    it('FORWARD-COMPAT: a block whose code carries an EXTRA unknown field still round-trips', () => {
+        const id = generateIdentity();
+        // an OLD verifier canonicalizes whatever keys arrive — a field it has never heard of enters the
+        // signed digest transparently on both sides, so no flag day is needed to add slots to CodeProvenance.
+        const future = { ...code(), commit: 'abc123', dirty: true, unknownSlot: 'from-the-future', nested: { z: 2, a: 1 } } as unknown as CodeProvenance;
+        const b = signBlock(id, claim(), { code: future, platform: plat() });
+        expect(verifyBlock(b)).toBe(true);
+        // the extra field is covered by the signature — mutating it breaks verify
+        const tampered = { ...(future as unknown as Record<string, unknown>), unknownSlot: 'tampered' } as unknown as CodeProvenance;
+        expect(verifyBlock({ ...b, code: tampered })).toBe(false);
+    });
+
+    it('ORDER-INDEPENDENCE: canonicalJson digests the same object identically regardless of key insertion order', () => {
+        // sorted-key recursion ⇒ insertion order is irrelevant (this is what makes forward-compat safe)
+        const c1 = { hash: 'x', version: '1', commit: 'abc', dirty: true, plugins: [{ id: 'a', hash: 'h', version: 'v' }] };
+        const c2 = { plugins: [{ version: 'v', id: 'a', hash: 'h' }], dirty: true, commit: 'abc', version: '1', hash: 'x' };
+        expect(canonicalJson(c1)).toBe(canonicalJson(c2));
+        // and at the block level: signing with one order, then presenting the SAME content in a different
+        // insertion order, still verifies (the digest is order-independent by construction)
+        const id = generateIdentity();
+        const b = signBlock(id, claim(), { code: c1 as unknown as CodeProvenance, platform: plat() });
+        expect(verifyBlock({ ...b, code: c2 as unknown as CodeProvenance })).toBe(true);
+        // undefined-valued keys are dropped (so an absent optional slot is indistinguishable from omitted)
+        expect(canonicalJson({ hash: 'x', version: '1', commit: undefined })).toBe(canonicalJson({ version: '1', hash: 'x' }));
+    });
+
+    it('the plugins list is covered by the signature (tamper a plugin id ⇒ verify fails)', () => {
+        const id = generateIdentity();
+        const withPlugins = code({ plugins: [{ id: 'mixdom', hash: 'aa'.repeat(8), version: '2.0' }, { id: 'raser' }] });
+        const b = signBlock(id, claim(), { code: withPlugins, platform: plat() });
+        expect(verifyBlock(b)).toBe(true);
+        // rename a plugin ⇒ different canonicalJson ⇒ signature no longer matches
+        const evil = code({ plugins: [{ id: 'EVIL', hash: 'aa'.repeat(8), version: '2.0' }, { id: 'raser' }] });
+        expect(verifyBlock({ ...b, code: evil })).toBe(false);
+        // add a plugin ⇒ also caught
+        const extra = code({ plugins: [{ id: 'mixdom', hash: 'aa'.repeat(8), version: '2.0' }, { id: 'raser' }, { id: 'sneaked-in' }] });
+        expect(verifyBlock({ ...b, code: extra })).toBe(false);
+    });
+
+    it('a LEGACY (bare) block still signs + verifies over blockDigest', () => {
+        const id = generateIdentity();
+        const b = signBlock(id, claim());
+        expect(b.code).toBeUndefined();
+        expect(b.platform).toBeUndefined();
+        expect(verifyBlock(b)).toBe(true);
+        expect(verifyBlock({ ...b, steps: 999 })).toBe(false);   // transition tamper still caught
+    });
+
+    it('an attested signature is NOT valid as a bare block and vice-versa (domain separation)', () => {
+        const id = generateIdentity();
+        const c = claim();
+        const bare = signBlock(id, c);
+        const attested = signBlock(id, c, attest());
+        // swapping the signature across the two verify paths must fail (different domains + digests)
+        expect(verifyBlock({ ...attested, signature: bare.signature })).toBe(false);
+        expect(verifyBlock({ ...bare, code: attested.code, platform: attested.platform })).toBe(false);
+    });
+
+    it('gatherPlatform returns a populated coarse fingerprint in Node (no unique device id)', () => {
+        const fp = gatherPlatform();
+        expect(fp.os.length).toBeGreaterThan(0);
+        expect(fp.arch.length).toBeGreaterThan(0);
+        expect(fp.engine).toMatch(/^node-/);       // Node engine string
+        expect(fp.gpu).toBeUndefined();             // no GPU info passed ⇒ CPU fingerprint
+        // GPU class is retained when adapter info is supplied, coarse only
+        const withGpu = gatherPlatform({ vendor: 'apple', architecture: 'metal-3', device: 'm1' });
+        expect(withGpu.gpu).toEqual({ vendor: 'apple', architecture: 'metal-3', device: 'm1' });
+        // canonicalJson is deterministic (sorted-key)
+        expect(canonicalJson(fp)).toBe(canonicalJson(gatherPlatform()));
     });
 });
