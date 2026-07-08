@@ -88,6 +88,15 @@ export function setForceTsFallback(v: boolean): void {
     forceTsFallback = v;
 }
 
+/** Test-only escape hatch: disable the cross-eval column memo (the former
+ *  `EVOLMOVES_DISABLE_COLUMN_MEMO` env gate).  The memo is validated pure
+ *  memoization (byte-identical to memo-off), so it is always on in production;
+ *  the byte-identicality test flips this in a try/finally to compare. */
+let columnMemoDisabledForTest = false;
+export function setColumnMemoDisabledForTest(v: boolean): void {
+    columnMemoDisabledForTest = v;
+}
+
 export function wasmAvailable(): boolean {
     return !forceTsFallback && tryLoadWasm() !== null;
 }
@@ -581,8 +590,9 @@ async function felsensteinMSALogLikelihoodAsyncImpl(
         }
     }
     // The memo rides on the dedup grouping (it needs the per-rep residue keys),
-    // so it is active only when dedup is.  Default ON; EVOLMOVES_DISABLE_COLUMN_MEMO=1 off.
-    const memoActive = dedupEnabled && env.EVOLMOVES_DISABLE_COLUMN_MEMO !== '1';
+    // so it is active only when dedup is.  Always ON in production (validated pure
+    // memoization); a test can flip it off via setColumnMemoDisabledForTest.
+    const memoActive = dedupEnabled && !columnMemoDisabledForTest;
     if (dedupEnabled && msa.length > 1) {
         const { columnLeafKeyPacked } = await import('../cache/canonical-hash');
         // Cheap lossless within-eval key (#98): a byte vector packed by raw Node
