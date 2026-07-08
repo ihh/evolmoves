@@ -30,8 +30,13 @@ import {
     runMCMC, MCMCConfig, MCMCResult, MoveType,
 } from './mcmc-runner';
 import { averageStdDevSplitFrequencies } from './diagnostics';
+import { wallClockShouldStop, combineShouldStop } from './run-controls';
 
 export interface MultiChainMCMCConfig extends MCMCConfig {
+    /** Wall-clock cap (seconds) for the WHOLE multi-chain run.  Default 1800.  The kernel owns
+     *  no clock (see `ts/run-controls.ts`): this orchestrator checks elapsed time itself and
+     *  hands each per-chain block a boundary `shouldStop` derived from the remaining budget. */
+    maxWallClockSeconds?: number;
     /** Number of INDEPENDENT chains (different seeds).  ASDSF needs ≥2.
      *  Default 2. */
     numChains?: Integer;
@@ -141,7 +146,10 @@ export async function runMultiChainMCMC(
                 essMetric: undefined,
                 essCheckIntervalSamples: undefined,
                 onDiagnostic: undefined,
-                maxWallClockSeconds: remainingSec,
+                // The kernel owns no wall clock; fold the remaining global budget into the
+                // block's `shouldStop` (AND-combined with any caller cancel).  The outer loop
+                // below still owns the authoritative global-cap break.
+                shouldStop: combineShouldStop(config.shouldStop, wallClockShouldStop(remainingSec)),
             };
             const r = await runMCMC(histories[k], blockConfig);
             histories[k] = r.finalHistory;
@@ -202,8 +210,10 @@ export async function runMultiChainMCMC(
         logPriorThinned: [],
         burnInRecords: 0,
         lengthCapRejections,
-        wallClockHit: stoppedReason === 'wallClock',
-        stoppedReason,
+        // `primary` is the kernel-shaped `MCMCResult`, whose `stoppedReason` no longer carries
+        // a wall-clock value (the kernel owns no clock).  A wall-clock stop surfaces here as
+        // `'cancelled'`; the multi-chain-level `wallClock` reason stays on `MultiChainMCMCResult.stoppedReason`.
+        stoppedReason: stoppedReason === 'wallClock' ? 'cancelled' : stoppedReason,
         finalMoveWeights: finalMW[0],
         trace: {
             logLikelihood: pooledLL,
