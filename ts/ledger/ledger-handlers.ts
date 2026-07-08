@@ -77,14 +77,19 @@ export async function postBlock(store: StoragePort, signed: SignedBlock, now: nu
             .filter((b) => b.block.chainId === signed.chainId && b.block.height === signed.height - 1);
         if (!parents.some((p) => linksTo(p.block, signed))) return { status: 'rejected', reason: 'no linking parent' };
     }
+    // Retain this post's provenance attestation (if any) so a transition confirmed on several platforms keeps
+    // every platform's (codeHash, platform) — cross-implementation concordance + GPU/OS forensic grouping.
+    const attestation = (signed.codeHash !== undefined && signed.platform !== undefined)
+        ? { codeHash: signed.codeHash, platform: signed.platform } : undefined;
     const id = blockId(signed);
     const existing = await store.getBlock(id);
     if (existing) {
         // dedup: the discoverer keeps first-poster credit; a DIFFERENT signer becomes a concordant confirmer.
         // Copying a freshly-posted block off the feed therefore earns only a confirmation edge, never discovery.
-        if (signed.signer !== existing.firstPoster) await store.addConfirmer(id, signed.signer, now);
+        if (signed.signer !== existing.firstPoster) await store.addConfirmer(id, signed.signer, now, attestation);
         return { status: 'confirmation', blockId: id };
     }
+    // The discoverer's own attestation rides on the stored `block` (block.codeHash / block.platform).
     await store.putBlock({ block: signed, blockId: id, firstPoster: signed.signer, firstPostedAt: now, confirmers: [] });
     return { status: 'discovery', blockId: id };
 }
