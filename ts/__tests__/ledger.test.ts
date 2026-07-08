@@ -3,9 +3,10 @@
  */
 import { generateIdentity, identityFromSecret, signBytes, verifyBytes, toHex } from '../ledger/identity';
 import {
-    type BlockClaim, blockDigest, blockId, signBlock, verifyBlock, linksTo,
-    signKeyClaim, verifyKeyClaim, homeSignKeyClaim, counterSignKeyClaim,
+    type BlockClaim, type PlatformFingerprint, blockDigest, blockId, signBlock, verifyBlock, linksTo,
+    canonicalPlatform, signKeyClaim, verifyKeyClaim, homeSignKeyClaim, counterSignKeyClaim,
 } from '../ledger/block';
+import { gatherPlatform } from '../ledger/platform';
 
 function claim(over: Partial<BlockClaim> = {}): BlockClaim {
     return {
@@ -92,5 +93,82 @@ describe('ledger block', () => {
         expect(verifyKeyClaim(counterSignKeyClaim(device, partial))).toBe(true);
         // a stranger cannot counter-sign into the claim
         expect(verifyKeyClaim(counterSignKeyClaim(generateIdentity(), partial))).toBe(false);
+    });
+});
+
+describe('ledger block — provenance attestation (rides alongside, NOT in blockId)', () => {
+    const plat = (over: Partial<PlatformFingerprint> = {}): PlatformFingerprint =>
+        ({ os: 'linux', arch: 'x64', engine: 'node-v20.11.0', ...over });
+    const attest = (over: Partial<{ codeHash: string; platform: PlatformFingerprint }> = {}) =>
+        ({ codeHash: 'deadbeef'.repeat(8), platform: plat(), ...over });
+
+    it('THE INVARIANT: the attestation never changes blockId (concordance preserved)', () => {
+        const id = generateIdentity();
+        const c = claim();
+        const bare = signBlock(id, c);
+        const attested = signBlock(id, c, attest());
+        // 1. attesting a block does not move its content address
+        expect(blockId(attested)).toBe(blockId(bare));
+        // 2. two honest clients, SAME transition, DIFFERENT code+platform ⇒ identical blockId
+        const machineA = signBlock(generateIdentity(), c, attest({ codeHash: 'aa'.repeat(16), platform: plat({ os: 'darwin', arch: 'arm64' }) }));
+        const machineB = signBlock(generateIdentity(), c, attest({ codeHash: 'bb'.repeat(16), platform: plat({ os: 'win32' }) }));
+        expect(blockId(machineA)).toBe(blockId(bare));
+        expect(blockId(machineB)).toBe(blockId(bare));
+        // sanity: the attestation actually differs between them (the invariance is non-trivial)
+        expect(machineA.codeHash).not.toBe(machineB.codeHash);
+        expect(canonicalPlatform(machineA.platform!)).not.toBe(canonicalPlatform(machineB.platform!));
+    });
+
+    it('verifies an attested block; FAILS on tampered codeHash / platform / stripped attestation', () => {
+        const id = generateIdentity();
+        const b = signBlock(id, claim(), attest());
+        expect(verifyBlock(b)).toBe(true);
+        expect(b.codeHash).toBe(attest().codeHash);
+        expect(b.platform).toEqual(plat());
+        // tamper the code hash → attest digest changes → signature no longer matches
+        expect(verifyBlock({ ...b, codeHash: 'cc'.repeat(16) })).toBe(false);
+        // tamper the platform (any field) → fails
+        expect(verifyBlock({ ...b, platform: plat({ arch: 'arm64' }) })).toBe(false);
+        expect(verifyBlock({ ...b, platform: plat({ gpu: { vendor: 'nvidia', architecture: 'turing', device: '2080ti' } }) })).toBe(false);
+        // NON-STRIPPABLE: dropping the attestation flips the verify path (blockDigest) ⇒ the attest-signature fails
+        const stripped: typeof b = { ...b }; delete stripped.codeHash; delete stripped.platform;
+        expect(verifyBlock(stripped)).toBe(false);
+        // half-stripped (only one of the pair) also fails
+        expect(verifyBlock({ ...b, platform: undefined })).toBe(false);
+        expect(verifyBlock({ ...b, codeHash: undefined })).toBe(false);
+        // and a transition field is still covered (blockId is bound into the attest digest)
+        expect(verifyBlock({ ...b, steps: 999 })).toBe(false);
+    });
+
+    it('a LEGACY (bare) block still signs + verifies over blockDigest', () => {
+        const id = generateIdentity();
+        const b = signBlock(id, claim());
+        expect(b.codeHash).toBeUndefined();
+        expect(b.platform).toBeUndefined();
+        expect(verifyBlock(b)).toBe(true);
+        expect(verifyBlock({ ...b, steps: 999 })).toBe(false);   // transition tamper still caught
+    });
+
+    it('an attested signature is NOT valid as a bare block and vice-versa (domain separation)', () => {
+        const id = generateIdentity();
+        const c = claim();
+        const bare = signBlock(id, c);
+        const attested = signBlock(id, c, attest());
+        // swapping the signature across the two verify paths must fail (different domains + digests)
+        expect(verifyBlock({ ...attested, signature: bare.signature })).toBe(false);
+        expect(verifyBlock({ ...bare, codeHash: attested.codeHash, platform: attested.platform })).toBe(false);
+    });
+
+    it('gatherPlatform returns a populated coarse fingerprint in Node (no unique device id)', () => {
+        const fp = gatherPlatform();
+        expect(fp.os.length).toBeGreaterThan(0);
+        expect(fp.arch.length).toBeGreaterThan(0);
+        expect(fp.engine).toMatch(/^node-/);       // Node engine string
+        expect(fp.gpu).toBeUndefined();             // no GPU info passed ⇒ CPU fingerprint
+        // GPU class is retained when adapter info is supplied, coarse only
+        const withGpu = gatherPlatform({ vendor: 'apple', architecture: 'metal-3', device: 'm1' });
+        expect(withGpu.gpu).toEqual({ vendor: 'apple', architecture: 'metal-3', device: 'm1' });
+        // canonicalPlatform is deterministic + field-ordered
+        expect(canonicalPlatform(fp)).toBe(canonicalPlatform(gatherPlatform()));
     });
 });
