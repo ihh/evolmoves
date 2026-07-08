@@ -11,6 +11,7 @@
 import type { PluginProvenance } from './block';
 import { allPlugins } from '../plugin-registry-index';
 import type { PluginDescriptor } from '../plugin-registry';
+import { isOptionActive } from './ledger-safe';
 
 /** Lazy, memoised `name → descriptor` index over {@link allPlugins} (built once on first use). */
 let byName: Map<string, PluginDescriptor> | undefined;
@@ -41,6 +42,35 @@ export function activePluginProvenance(activePluginIds: string[]): PluginProvena
         const withHash = d as { hash?: string };
         if (typeof withHash.hash === 'string' && withHash.hash.length > 0) entry.hash = withHash.hash;
         out.push(entry);
+    }
+    return out;
+}
+
+/**
+ * Infer which BUILT-IN plugins a run turned ON, from its manifest `options` bag.  Walks the in-repo plugin
+ * registry ({@link allPlugins}) in REGISTRY ORDER and includes a descriptor's `name` when its activating
+ * option — the descriptor's `flagKey` (the camelCase `opts` key that selects the plugin, e.g. `sampleCat`,
+ * `mixfrag`, `branchOmega`, `yule`) — is DELIBERATELY ACTIVE in `options`.  "Deliberately active" reuses the
+ * one {@link isOptionActive} notion (shared with the ledger-safe pre-flight): a boolean flag counts only
+ * when `true`; a valued flag (string/file/enum) counts when it is set AND moved off its coerced default —
+ * so a manifest builder emitting every option at its default never spuriously activates a plugin.
+ *
+ * Deterministic (registry order) and de-duplicated by name.  Feed the result to {@link activePluginProvenance}
+ * to populate `CodeProvenance.plugins`.
+ *
+ * KNOWN LIMITATION — this sees ONLY built-in plugins that were toggled on via a registry `flagKey`.  A truly
+ * bespoke / third-party plugin is NOT in the registry, so it will NOT appear here; capturing that would need
+ * plugin self-registration of provenance (a larger mechanism, the remaining seam of `CodeProvenance.plugins`).
+ * In the meantime the attestation's `commit` + `dirty` fields already flag a modified / non-standard build.
+ */
+export function activePluginIdsFromOptions(options: Record<string, unknown>): string[] {
+    const out: string[] = [];
+    const seen = new Set<string>();
+    for (const d of allPlugins()) {
+        if (seen.has(d.name)) continue;
+        if (!isOptionActive(d.flagKey, options[d.flagKey])) continue;
+        seen.add(d.name);
+        out.push(d.name);
     }
     return out;
 }
