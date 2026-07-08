@@ -2169,6 +2169,17 @@ export interface ReattachOpts {
      *  policy populates it — via a SINK filled from the already-computed logits, no extra
      *  rng.  Unset (every existing dispatch) ⇒ no sink, no trace, bit-identical. */
     logTrajectory?: boolean;
+    /** BMTR (\secref{batchreattach}): when set, run the BATCHED product-space mode — the
+     *  whole candidate-branch set of ONE prune is the multiple-try trial set (instead of the
+     *  single-target `K` length-tries on one `attach`-chosen branch).  `N` ≥ |candidates| ⇒
+     *  EXHAUSTIVE (every branch once, the external `g` inert); `N` < |candidates| ⇒ SUBSAMPLED
+     *  (draw `N` ∝ `g`, the normaliser ratio folded into `logQ`).  `external` is the branch
+     *  surrogate (`'carried'` = exp(β·s_sub) via the carried-CLV scorer, default; `'uniform'`);
+     *  `reach` restricts the candidate set by graph distance (symmetric ⇒ DB-preserving).
+     *  Composes with `dated` (the batched time-valid slide).  When set, `attach`/`K` are
+     *  ignored (the batched trial set replaces the single-branch selection).  See the
+     *  batched-mode block in {@link reattachMTM} and the {@link batchReattachMTM} alias. */
+    batch?: { N: number; external: 'carried' | 'uniform'; beta?: number; reach?: number };
 }
 
 /** `reattachMTM` — the unified single-target × K-try reattachment MTM
@@ -2225,7 +2236,7 @@ export async function reattachMTM(
     // length-selection — plausibly DB-OK but UNVALIDATED and unused in production
     // (no production term defines the hook); fail loudly rather than guess.
     const hasHook = terms.some(t => t.onHistoryProposed);
-    if (hasHook && K > 1) {
+    if (!opts.batch && hasHook && K > 1) {
         throw new Error(
             `reattachMTM: onHistoryProposed hook + K=${K}>1 (multiple-try) is not ` +
             `DB-validated.  Use K=1 (the rerouted PG/PGA/slide moves), route the term ` +
@@ -2290,7 +2301,44 @@ export async function reattachMTM(
     } | null = null;
     let att: AttachmentPoint | null = null;   // Mode-1 attachment point (null for dated)
     let selectionSink: AttachmentSelectionSink | undefined;  // 0D trajectory sink (logTrajectory only)
-    if (opts.dated) {
+    // BMTR batched-mode state (\secref{batchreattach}); null in the single-target mode.  The
+    // batched selection fixes ONLY the prune (j,x) [+ i,k,datedCtx for dated]; the candidate
+    // branch SET is enumerated in the batched block below (i,k,l,n vary per candidate in
+    // Mode-1, so they stay at the −1 placeholders here).
+    let batchDatedState: { nodeTimes: Map<Node, Real>; clockRates: Map<BranchKey, Real>; root: Node; tX: Real } | null = null;
+    if (opts.batch) {
+        if (opts.dated) {
+            const nodeTimes = nodeTimesFromState(currentExtra);
+            const clockRates = clockRatesFromState(currentExtra);
+            const root = rootFromState(currentExtra);
+            if (nodeTimes === undefined || clockRates === undefined || root === undefined) {
+                throw new Error('reattachMTM batched dated: requires Mode 2 (tree.nodeTimes/clockRates/root).');
+            }
+            const internal: Node[] = [];
+            for (const v of GetTreeNodes(history.tree)) if (v !== root && degree(v, history.tree) >= 3) internal.push(v);
+            if (internal.length === 0) return { h_prime: history, accepted: false };
+            j = internal[Math.floor(rng() * internal.length)];
+            const iParent = Parent(j, history.tree, root);
+            if (iParent === null) return { h_prime: history, accepted: false };
+            i = iParent;
+            const kids = Children(j, history.tree, root);
+            if (kids.length !== 2) return { h_prime: history, accepted: false };
+            x = kids[Math.floor(rng() * 2)];
+            k = kids[0] === x ? kids[1] : kids[0];
+            l = -1; n = -1;
+            batchDatedState = { nodeTimes, clockRates, root, tX: nodeTimes.get(x)! };
+            datedCtx = { nodeTimes, clockRates, root, M: opts.dated.ucln.logMean, S: opts.dated.ucln.logSd, fwdSet: [] };
+        } else {
+            const internalNodes: Node[] = [];
+            for (const v of GetTreeNodes(history.tree)) if (degree(v, history.tree) >= 3) internalNodes.push(v);
+            if (internalNodes.length < 1) return { h_prime: history, accepted: false };
+            j = internalNodes[Math.floor(rng() * internalNodes.length)];
+            const neighbours = neighboursOf(j, history.tree);
+            if (neighbours.length < 3) return { h_prime: history, accepted: false };
+            x = neighbours[Math.floor(rng() * neighbours.length)];
+            i = -1; k = -1; l = -1; n = -1;
+        }
+    } else if (opts.dated) {
         const nodeTimes = nodeTimesFromState(currentExtra);
         const clockRates = clockRatesFromState(currentExtra);
         const root = rootFromState(currentExtra);
@@ -2356,8 +2404,6 @@ export async function reattachMTM(
         if (att === null) return { h_prime: history, accepted: false };
         ({ i, j, x, k, l, n } = att);
     }
-    const l_ln = history.branchLength.get(makeBranchKey(l, n))!;
-    const l_jx = history.branchLength.get(makeBranchKey(j, x))!;
 
     // Per-candidate forward dispatched on realign: \pgamtm realigns
     // (pruneGraftAlignForward, w_z marginal); \pgmtm carries the alignment through
@@ -2480,6 +2526,170 @@ export async function reattachMTM(
         };
     const datedPriorOf = (h: History, extra?: Map<string, StateSlot>): Real =>
         sumTermLogProbs(terms, { history: h, extra: extra ?? currentExtra });
+
+    // ===================== BMTR batched mode (\secref{batchreattach}) =====================
+    // The branch-axis generalisation: the trial set is the whole candidate-branch SET of the
+    // one prune (j,x) rather than K length-tries on a single `attach`-chosen branch.  It reuses
+    // the SHARED closures above (forward, undatedWrapper/makeDatedWrapper, reattachWeight,
+    // undated/datedPriorOf) VERBATIM — this block is the entire difference between the single-
+    // target engine and BMTR.  EXHAUSTIVE (N≥|C|, g inert) or SUBSAMPLED (N<|C|, ∝g, the
+    // Z_g(H')/Z_g(H) normaliser folded into logQ).  Both modes (undated + dated).
+    if (opts.batch) {
+        const batch = opts.batch;
+        const N = Math.max(1, Math.floor(batch.N));
+        const beta = batch.beta ?? 0.1;
+        const reach = batch.reach ?? Infinity;
+        const dated = opts.dated;
+        const reject = (proposed?: History): MoveOutcome =>
+            proposed ? { h_prime: history, accepted: false, proposed } : { h_prime: history, accepted: false };
+        if (terms.some(t => t.realignDecoupledFactors && t.realignDecoupledFactors.length > 0)) {
+            throw new Error('reattachMTM batched: a column-changing repair term (realignDecoupledFactors) is not ' +
+                'DB-validated — zero the reattachment moves under --sample-tkfdp (DP-6b).');
+        }
+        if (dated && !opts.realign) throw new Error('reattachMTM batched dated requires realign:true.');
+
+        type Cand = OrientedCandidate;
+        const enumerateUndated = (base: History): Cand[] => {
+            const nbrs = neighboursOf(j, base.tree);
+            const all = enumerateAttachmentCandidates(base.tree, j, x, nbrs, false);
+            if (!Number.isFinite(reach)) return all;
+            const depths = bfsNodeDepths(base.tree, j);
+            return all.filter(c => (depths.get(c.l) ?? Infinity) <= reach);
+        };
+        const enumerateDated = (contracted: Tree, times: Map<Node, Real>, root: Node, tX: Real, pi: Node, sk: Node, excl: BranchKey, depthBase: History): Cand[] => {
+            const depths = Number.isFinite(reach) ? bfsNodeDepths(depthBase.tree, j) : null;
+            const nearDepth = (e: TimeValidEdge): number => Math.min(depths!.get(e.parent) ?? Infinity, depths!.get(e.child) ?? Infinity);
+            return timeValidEdges(contracted, times, root, tX)
+                .filter(e => e.edge !== excl && (depths === null || nearDepth(e) <= reach))
+                .map(e => ({ targetBranch: e.edge, i: pi, k: sk, l: e.parent, n: e.child }));
+        };
+        // External surrogate g (β·s_sub + Σ f_θ); mirrors the likelihood policy's scoreAll
+        // VERBATIM so the N=1 reduction to the single-target likelihood policy is exact.
+        const withResidual = (s: Real, base: History, c: Cand): Real => {
+            const bs = Number.isFinite(s) ? beta * s : -Infinity;
+            if (candidateScorers.length === 0 || !Number.isFinite(bs)) return bs;
+            const ctx: AttachScorerCtx = { contracted: base.tree, root: rootOfHistory(base), j, x, edge: { l: c.l, n: c.n }, sSubst: s, history: base };
+            let acc = bs;
+            for (const f of candidateScorers) acc += f(ctx);
+            return Number.isFinite(acc) ? acc : -Infinity;
+        };
+        const scoreG = async (base: History, cands: Cand[]): Promise<Real[]> => {
+            if (batch.external === 'uniform') return cands.map(() => 0);
+            if (dated) return Promise.all(cands.map(async c => withResidual(await scoreCarriedEdgeSub(params, base, j, x, c.i, c.l, c.n, c.targetBranch), base, c)));
+            try {
+                const scorer = makeCarriedCLVScorer(base, j, x, params);
+                return cands.map(c => withResidual(scorer.scoreEdge(c.l, c.n), base, c));
+            } catch {
+                return Promise.all(cands.map(async c => withResidual(await scoreCarriedEdgeSub(params, base, j, x, c.i, c.l, c.n, c.targetBranch), base, c)));
+            }
+        };
+        const bWrapper = dated ? makeDatedWrapper(batchDatedState!.nodeTimes, batchDatedState!.clockRates, currentExtra) : undatedWrapper;
+        const bPriorOf = dated ? datedPriorOf : undatedPriorOf;
+
+        // Forward candidate set.
+        let fwdCands: Cand[];
+        if (dated) {
+            const { nodeTimes, root, tX } = batchDatedState!;
+            const Tprime = MergeBranches(i, j, k, DeleteBranch(j, x, history)[0])[0];
+            fwdCands = enumerateDated(Tprime.tree, nodeTimes, root, tX, i, k, makeBranchKey(i, k), history);
+        } else {
+            fwdCands = enumerateUndated(history);
+        }
+        if (fwdCands.length === 0) return reject();
+        const gFwd = await scoreG(history, fwdCands);
+        const logZgFwd = logSumExp(gFwd);
+        const exhaustive = N >= fwdCands.length;
+        if (hasHook && (exhaustive || N > 1)) {
+            throw new Error(`reattachMTM batched: onHistoryProposed hook + multiple-try (N=${N}, exhaustive=${exhaustive}) is not DB-validated.`);
+        }
+
+        let trialIdx: number[];
+        if (exhaustive) trialIdx = fwdCands.map((_c, idx) => idx);
+        else { trialIdx = []; for (let t = 0; t < N; t++) { const bi = pickProportionalLog(rng, gFwd); if (bi < 0) return reject(); trialIdx.push(bi); } }
+
+        const fwd: { logW: Real; logWHome: Real; bd: PGAForwardBreakdown | null; bi: number; extra?: Map<string, StateSlot> }[] = [];
+        for (const bi of trialIdx) {
+            const c = fwdCands[bi];
+            const cand = bWrapper(history, c.i, j, c.k, x, c.l, c.n);
+            const res = await reattachWeight(history, currentExtra, c.i, c.l, c.n, cand, bPriorOf);
+            const gFold = exhaustive ? 0 : (gFwd[bi] - logZgFwd);
+            fwd.push({ logW: res.logW - gFold, logWHome: res.logWHome, bd: res.bd, bi, extra: cand.extra });
+        }
+        const logWs = fwd.map(f => f.logW);
+        const logZF = logSumExp(logWs);
+        if (!Number.isFinite(logZF)) return reject();
+
+        const targetSel = Util.log(rng()) + logZF;
+        let accS = -Infinity, starIdx = -1;
+        for (let t = 0; t < fwd.length; t++) { accS = logSumExp([accS, logWs[t]]); if (accS >= targetSel) { starIdx = t; break; } }
+        if (starIdx < 0) starIdx = fwd.length - 1;
+        const star = fwd[starIdx];
+        if (star.bd === null || !star.bd.valid) return reject();
+        const hPrime = star.bd.h_prime;
+        if (!isValidHistory(hPrime)) return reject();
+        const sc = fwdCands[star.bi];
+        const ikKey = makeBranchKey(sc.i, sc.k);
+
+        let revCands: Cand[];
+        let revWrapper: (base: History, ii: Node, jj: Node, kk: Node, xx: Node, ll: Node, nn: Node) => Candidate;
+        let revBaseExtra: Map<string, StateSlot>;
+        if (dated) {
+            const newTimes = nodeTimesFromState(star.extra!)!;
+            const newRates = clockRatesFromState(star.extra!)!;
+            const { root, tX } = batchDatedState!;
+            const iRev = Parent(j, hPrime.tree, root);
+            if (iRev === null) return reject(hPrime);
+            const kidsR = Children(j, hPrime.tree, root);
+            if (kidsR.length !== 2) return reject(hPrime);
+            const kRev = kidsR[0] === x ? kidsR[1] : kidsR[0];
+            const Tdprime = MergeBranches(sc.l, j, sc.n, DeleteBranch(j, x, hPrime)[0])[0];
+            revCands = enumerateDated(Tdprime.tree, newTimes, root, tX, iRev, kRev, makeBranchKey(sc.l, sc.n), hPrime);
+            revWrapper = makeDatedWrapper(newTimes, newRates, star.extra!);
+            revBaseExtra = star.extra!;
+        } else {
+            revCands = enumerateUndated(hPrime);
+            revWrapper = undatedWrapper;
+            revBaseExtra = currentExtra;
+        }
+        const homeIdx = revCands.findIndex(c => c.targetBranch === ikKey);
+        if (homeIdx < 0) return reject(hPrime);
+        const gRev = await scoreG(hPrime, revCands);
+        const logZgRev = logSumExp(gRev);
+        const homeGFold = exhaustive ? 0 : (gRev[homeIdx] - logZgRev);
+        const refWs: Real[] = [star.logWHome - homeGFold];
+        if (exhaustive) {
+            for (let ci = 0; ci < revCands.length; ci++) {
+                if (ci === homeIdx) continue;
+                const c = revCands[ci];
+                const candR = revWrapper(hPrime, c.i, j, c.k, x, c.l, c.n);
+                refWs.push((await reattachWeight(hPrime, revBaseExtra, c.i, c.l, c.n, candR, bPriorOf)).logW);
+            }
+        } else {
+            for (let t = 0; t < N - 1; t++) {
+                const bi = pickProportionalLog(rng, gRev);
+                if (bi < 0) { refWs.push(-Infinity); continue; }
+                const c = revCands[bi];
+                const candR = revWrapper(hPrime, c.i, j, c.k, x, c.l, c.n);
+                const resR = await reattachWeight(hPrime, revBaseExtra, c.i, c.l, c.n, candR, bPriorOf);
+                refWs.push(resR.logW - (gRev[bi] - logZgRev));
+            }
+        }
+        const logZR = logSumExp(refWs);
+        if (!Number.isFinite(logZR)) return reject(hPrime);
+        const hook = applyHistoryProposedHooks(terms, { history, extra: currentExtra }, hPrime, rng);
+        const logA = logZF - logZR + hook.logHR;
+        if (Number.isNaN(logA)) throw new Error('reattachMTM batched produced NaN acceptance ratio.');
+        const reattachTrace: ReattachTrace | undefined =
+            (opts.logTrajectory && batch.external === 'carried')
+                ? { j, x, candBranches: fwdCands.map(c => c.targetBranch), logWs: gFwd, chosenIdx: star.bi }
+                : undefined;
+        if (Util.log(rng()) < logA) {
+            return { h_prime: hPrime, accepted: true, proposed: hPrime, logHR: logA,
+                proposedExtra: dated ? star.extra! : withBranchLengthSlot(hook.extra, currentExtra, hPrime), reattachTrace };
+        }
+        return { h_prime: history, accepted: false, proposed: hPrime, logHR: logA, reattachTrace };
+    }
+    // =================== end BMTR batched mode ===================
 
     const wrapper = opts.dated
         ? makeDatedWrapper(datedCtx!.nodeTimes, datedCtx!.clockRates, currentExtra)
@@ -2702,343 +2912,17 @@ export async function batchReattachMTM(
     currentExtra: Map<string, StateSlot> = emptyExtraState(),
     terms: LogTargetTerm[] = [],
 ): Promise<MoveOutcome> {
-    const N = Math.max(1, Math.floor(opts.N));
-    const pend = opts.pendant;
-    const beta = opts.beta ?? 0.1;
-    const reach = opts.reach ?? Infinity;
-    const dated = opts.dated;
-    const reject = (proposed?: History): MoveOutcome =>
-        proposed ? { h_prime: history, accepted: false, proposed } : { h_prime: history, accepted: false };
-
-    // Multiple-try (N>1 / exhaustive) + onHistoryProposed hook is not DB-validated
-    // (as in reattachMTM's K>1 guard); allow only the single-try N=1 corner + hook.
-    const hasHook = terms.some(t => t.onHistoryProposed);
-    // realignDecoupledFactors (cap-2 TKF-DP column-changing repair) is not DB-validated
-    // for the MTM prior path — mirror reattachMTM's guard.
-    if (terms.some(t => t.realignDecoupledFactors && t.realignDecoupledFactors.length > 0)) {
-        throw new Error(
-            'batchReattachMTM: a column-changing repair term (realignDecoupledFactors set) is not ' +
-            'DB-validated — zero the reattachment moves under --sample-tkfdp (DP-6b).');
-    }
-    if (dated && !opts.realign) throw new Error('batchReattachMTM: the dated (Mode-2) path requires realign:true.');
-    if (dated && hasHook) throw new Error('batchReattachMTM dated + onHistoryProposed hook is not DB-validated.');
-
-    const drawMx = (): number => pend === 'inherited' ? NaN : expProposalSample(rng, pend.rate);
-    const logQpend = (ell: number): number => pend === 'inherited' ? 0 : expProposalLogDensity(ell, pend.rate);
-
-    // Term-supplied additive residuals f_θ (Extension I); empty on every production
-    // term ⇒ g is exactly exp(β·s_sub) ⇒ the carried policy is bit-identical.
-    const candidateScorers: ((ctx: AttachScorerCtx) => Real)[] =
-        (terms ?? []).flatMap(t => t.attachmentPolicy?.candidateScorer ? [t.attachmentPolicy.candidateScorer] : []);
-
-    const reattachTargetConfig = bindExtra(targetConfigFromTerms(terms), currentExtra);
-
-    // A per-side candidate carries its orientation (i,k,l,n) + target branch; for dated it
-    // additionally carries the merge-parent i / sibling k which are FIXED across the side.
-    type Cand = OrientedCandidate;
-    // A coordinate draw: the four lengths' scalar densities (Jacobian folded) + optionally
-    // (dated) the derived (m,n)/(i,k) lengths and the re-keyed nodeTimes/clockRates extra.
-    type Coord = { l_lm: Real; l_mx: Real; logQ: Real; logQTilde: Real;
-                   mode2?: { l_mn: Real; l_ik: Real }; extra?: Map<string, StateSlot> };
-
-    // ---- Prune selection (mode-dependent rng order) --------------------------------------
-    let i: Node, j: Node, x: Node, k: Node;
-    let datedState: { nodeTimes: Map<Node, Real>; clockRates: Map<BranchKey, Real>; root: Node; tX: Real } | null = null;
-    if (dated) {
-        const nodeTimes = nodeTimesFromState(currentExtra);
-        const clockRates = clockRatesFromState(currentExtra);
-        const root = rootFromState(currentExtra);
-        if (nodeTimes === undefined || clockRates === undefined || root === undefined) {
-            throw new Error('batchReattachMTM dated: requires Mode 2 (tree.nodeTimes/clockRates/root).');
-        }
-        const internal: Node[] = [];
-        for (const v of GetTreeNodes(history.tree)) if (v !== root && degree(v, history.tree) >= 3) internal.push(v);
-        if (internal.length === 0) return reject();
-        j = internal[Math.floor(rng() * internal.length)];
-        const iParent = Parent(j, history.tree, root);
-        if (iParent === null) return reject();
-        i = iParent;
-        const kids = Children(j, history.tree, root);
-        if (kids.length !== 2) return reject();
-        x = kids[Math.floor(rng() * 2)];
-        k = kids[0] === x ? kids[1] : kids[0];
-        datedState = { nodeTimes, clockRates, root, tX: nodeTimes.get(x)! };
-    } else {
-        // Pick the prune (j,x) uniformly — IDENTICAL to the likelihood-weighted policy's
-        // sample() (two rng draws, same node/neighbour order) so N=1 matches reattachMTM.
-        const internalNodes: Node[] = [];
-        for (const v of GetTreeNodes(history.tree)) if (degree(v, history.tree) >= 3) internalNodes.push(v);
-        if (internalNodes.length < 1) return reject();
-        j = internalNodes[Math.floor(rng() * internalNodes.length)];
-        const neighbours = neighboursOf(j, history.tree);
-        if (neighbours.length < 3) return reject();
-        x = neighbours[Math.floor(rng() * neighbours.length)];
-        i = -1; k = -1;   // Mode-1 i/k vary per candidate (set below); placeholders
-    }
-
-    // ---- Candidate-set builders (mode-dependent) -----------------------------------------
-    // Mode-1: enumerateAttachmentCandidates on `base` (contracted tree = base minus (j,x)).
-    // Dated: the time-valid edges of the contracted tree, all sharing the prune parent `pi`
-    //   / sibling `sk`, excluding the return edge `excl`; reach-d on graph distance from j.
-    const enumerateUndated = (base: History): Cand[] => {
-        const nbrs = neighboursOf(j, base.tree);
-        const all = enumerateAttachmentCandidates(base.tree, j, x, nbrs, false);
-        if (!Number.isFinite(reach)) return all;
-        const depths = bfsNodeDepths(base.tree, j);
-        return all.filter(c => (depths.get(c.l) ?? Infinity) <= reach);
-    };
-    const enumerateDated = (
-        contracted: Tree, times: Map<Node, Real>, root: Node, tX: Real, pi: Node, sk: Node, excl: BranchKey, depthBase: History,
-    ): Cand[] => {
-        const depths = Number.isFinite(reach) ? bfsNodeDepths(depthBase.tree, j) : null;
-        const nearDepth = (e: TimeValidEdge): number => Math.min(depths!.get(e.parent) ?? Infinity, depths!.get(e.child) ?? Infinity);
-        return timeValidEdges(contracted, times, root, tX)
-            .filter(e => e.edge !== excl && (depths === null || nearDepth(e) <= reach))
-            .map(e => ({ targetBranch: e.edge, i: pi, k: sk, l: e.parent, n: e.child }));
-    };
-
-    // ---- Forward candidate set -----------------------------------------------------------
-    let fwdCands: Cand[];
-    if (dated) {
-        const { nodeTimes, root, tX } = datedState!;
-        const Tprime = MergeBranches(i, j, k, DeleteBranch(j, x, history)[0])[0];
-        fwdCands = enumerateDated(Tprime.tree, nodeTimes, root, tX, i, k, makeBranchKey(i, k), history);
-    } else {
-        fwdCands = enumerateUndated(history);
-    }
-    if (fwdCands.length === 0) return reject();
-
-    // ---- External surrogate g (β·s_sub + Σ f_θ) ------------------------------------------
-    // Mirrors the likelihood policy's scoreAll VERBATIM (Mode-1 batch CLV + fallback; dated
-    // per-edge), so the g-logits — and hence the N=1 reductions — are bit-identical.
-    const withResidual = (s: Real, base: History, c: Cand): Real => {
-        const bs = Number.isFinite(s) ? beta * s : -Infinity;
-        if (candidateScorers.length === 0 || !Number.isFinite(bs)) return bs;
-        const ctx: AttachScorerCtx = {
-            contracted: base.tree, root: rootOfHistory(base), j, x,
-            edge: { l: c.l, n: c.n }, sSubst: s, history: base,
-        };
-        let acc = bs;
-        for (const f of candidateScorers) acc += f(ctx);
-        return Number.isFinite(acc) ? acc : -Infinity;
-    };
-    const scoreG = async (base: History, cands: Cand[]): Promise<Real[]> => {
-        if (opts.external === 'uniform') return cands.map(() => 0);
-        if (dated) {
-            return Promise.all(cands.map(async c =>
-                withResidual(await scoreCarriedEdgeSub(params, base, j, x, c.i, c.l, c.n, c.targetBranch), base, c)));
-        }
-        try {
-            const scorer = makeCarriedCLVScorer(base, j, x, params);
-            return cands.map(c => withResidual(scorer.scoreEdge(c.l, c.n), base, c));
-        } catch {
-            return Promise.all(cands.map(async c =>
-                withResidual(await scoreCarriedEdgeSub(params, base, j, x, c.i, c.l, c.n, c.targetBranch), base, c)));
-        }
-    };
-
-    const gFwd = await scoreG(history, fwdCands);
-    const logZgFwd = logSumExp(gFwd);
-    const exhaustive = N >= fwdCands.length;
-    if (hasHook && (exhaustive || N > 1)) {
-        throw new Error(
-            `batchReattachMTM: onHistoryProposed hook + multiple-try (N=${N}, exhaustive=${exhaustive}) ` +
-            `is not DB-validated (cf. reattachMTM K>1 guard).  Use N=1 subsampled, or route the term elsewhere.`);
-    }
-
-    // ---- Timing wrappers -----------------------------------------------------------------
-    // \undated timing wrapper (Mode 1): offset u → ℓ_lm=u·ℓ_ln, pendant inherited/resampled,
-    // merged ℓ_ik summed; scalars fold the Jacobian.
-    const undatedWrapper = (base: History, ii: Node, kk: Node, ll: Node, nn: Node): Coord => {
-        const lTarget = base.branchLength.get(makeBranchKey(ll, nn))!;
-        const lPend = base.branchLength.get(makeBranchKey(j, x))!;
-        const lMerge = base.branchLength.get(makeBranchKey(ii, j))! + base.branchLength.get(makeBranchKey(j, kk))!;
-        const l_lm = rng() * lTarget;
-        const l_mx = pend === 'inherited' ? lPend : drawMx();
-        return { l_lm, l_mx, logQ: logQpend(l_mx) - Util.log(lTarget), logQTilde: logQpend(lPend) - Util.log(lMerge) };
-    };
-    // \dated timing wrapper (Mode 2, scheme iii): draw t_m∼U(window) + ρ_mn,ρ_mx∼clock prior;
-    // inherit ρ_lm=ρ_ln, ρ_ik=ρ_ij; derive the four lengths; re-key nodeTimes/clockRates into
-    // `extra`.  A FACTORY bound to a (times, rates, baseExtra) — the fwd uses H's, the reverse
-    // uses H''s.  Ported verbatim from reattachMTM's makeDatedWrapper.
-    const makeDatedWrapper = (times: Map<Node, Real>, rates: Map<BranchKey, Real>, baseExtra: Map<string, StateSlot>) =>
-        (_base: History, ii: Node, kk: Node, ll: Node, nn: Node): Coord => {
-            const M = dated!.ucln.logMean, S = dated!.ucln.logSd;
-            const ld = (r: number): number => lognormalLogDensity(r, M, S);
-            const tX = times.get(x)!;
-            const tTopT = Math.max(times.get(ll)!, times.get(nn)!), tBotT = Math.min(times.get(ll)!, times.get(nn)!);
-            const lo = Math.max(tX, tBotT);
-            const window = tTopT - lo;
-            const tM = lo + rng() * window;
-            const rho_mn = Util.exp(M + S * standardNormal(rng));
-            const rho_mx = Util.exp(M + S * standardNormal(rng));
-            const rho_lm = rates.get(makeBranchKey(ll, nn))!;   // inherit target-edge rate (ρ_ln)
-            const rho_ik = rates.get(makeBranchKey(ii, j))!;    // inherit merge parent-side rate (ρ_ij)
-            const tII = times.get(ii)!, tKK = times.get(kk)!;
-            const l_lm = rho_lm * (tTopT - tM);
-            const l_mn = rho_mn * (tM - tBotT);
-            const l_mx = rho_mx * (tM - tX);
-            const l_ik = rho_ik * (Math.max(tII, tKK) - Math.min(tII, tKK));
-            const windowHome = Math.max(tII, tKK) - Math.max(tX, Math.min(tII, tKK));
-            const rho_jk = rates.get(makeBranchKey(j, kk))!;    // present k-side rate (reverse re-samples)
-            const rho_jx = rates.get(makeBranchKey(j, x))!;     // present pendant rate
-            const newTimes = new Map(times); newTimes.set(j, tM);
-            const newRates = new Map(rates);
-            newRates.delete(makeBranchKey(ii, j)); newRates.delete(makeBranchKey(j, kk)); newRates.delete(makeBranchKey(ll, nn));
-            newRates.set(makeBranchKey(ii, kk), rho_ik); newRates.set(makeBranchKey(ll, j), rho_lm);
-            newRates.set(makeBranchKey(j, nn), rho_mn); newRates.set(makeBranchKey(j, x), rho_mx);
-            const extra = new Map(baseExtra);
-            extra.set('tree.nodeTimes', nodeTimesStateSlot(newTimes));
-            extra.set('tree.clockRates', clockRatesStateSlot(newRates));
-            return { l_lm, l_mx, mode2: { l_mn, l_ik },
-                logQ: (ld(rho_mn) + ld(rho_mx)) - Util.log(window),
-                logQTilde: (ld(rho_jk) + ld(rho_jx)) - Util.log(windowHome), extra };
-        };
-
-    // Mode-1 prior = history-only; dated prior = the Mode-2 terms over the candidate's extra.
-    const priorOf = (h: History, extra?: Map<string, StateSlot>): Real =>
-        dated ? sumTermLogProbs(terms, { history: h, extra: extra ?? currentExtra }) : priorLogProb(h);
-
-    const forward = (h: History, ii: Node, ll: Node, nn: Node, llm: Real, lmx: Real, mode2?: { l_mn: Real; l_ik: Real }): Promise<PGAForwardBreakdown> =>
-        opts.realign
-            ? pruneGraftAlignForward(rng, ii, j, x, ll, nn, h, llm, lmx, bandWidth, params, maxProposalSeqLen, mode2, reattachTargetConfig)
-            : pruneGraftForward(rng, ii, j, x, ll, nn, h, llm, lmx, params, maxProposalSeqLen, reattachTargetConfig);
-
-    // \reattachweight: the coordinate-blind per-candidate weight (the g-selection density is
-    // folded in explicitly by the caller — kept separate so the exhaustive/subsampled split
-    // is a single visible term).  `baseExtra` feeds the dated home-prior priorOf(base,·).
-    const reattachWeight = async (base: History, baseExtra: Map<string, StateSlot>, ii: Node, ll: Node, nn: Node, cand: Coord):
-        Promise<{ logW: Real; logWHome: Real; bd: PGAForwardBreakdown | null }> => {
-        let bd: PGAForwardBreakdown;
-        try {
-            bd = await forward(base, ii, ll, nn, cand.l_lm, cand.l_mx, cand.mode2);
-        } catch (e) {
-            if (e instanceof NoTracebackPathError) return { logW: -Infinity, logWHome: -Infinity, bd: null };
-            throw e;
-        }
-        if (!bd.valid || !isValidHistory(bd.h_prime)) return { logW: -Infinity, logWHome: -Infinity, bd };
-        const w = (bd.logLHPrime - bd.logProbAlignFwd) + priorOf(bd.h_prime, cand.extra)
-            + bd.destLiftSum - bd.logProbMidFwd - cand.logQ;
-        const wHome = (bd.logLHistory - bd.logProbAlignRev) + priorOf(base, baseExtra)
-            + bd.srcLiftSum - bd.logProbMidRev - cand.logQTilde;
-        return { logW: Number.isFinite(w) ? w : -Infinity, logWHome: Number.isFinite(wHome) ? wHome : -Infinity, bd };
-    };
-
-    const fwdWrapper = dated ? makeDatedWrapper(datedState!.nodeTimes, datedState!.clockRates, currentExtra) : undatedWrapper;
-
-    // Forward trial set: EXHAUSTIVE (all candidate indices) or SUBSAMPLED (N branch draws ∝ g
-    // — one rng each; N=1 carried == the policy's single pick).
-    let trialIdx: number[];
-    if (exhaustive) {
-        trialIdx = fwdCands.map((_c, idx) => idx);
-    } else {
-        trialIdx = [];
-        for (let t = 0; t < N; t++) {
-            const bi = pickProportionalLog(rng, gFwd);
-            if (bi < 0) return reject();   // no scorable candidate
-            trialIdx.push(bi);
-        }
-    }
-
-    const fwd: { logW: Real; logWHome: Real; bd: PGAForwardBreakdown | null; bi: number; extra?: Map<string, StateSlot> }[] = [];
-    for (const bi of trialIdx) {
-        const c = fwdCands[bi];
-        const cand = fwdWrapper(history, c.i, c.k, c.l, c.n);
-        const res = await reattachWeight(history, currentExtra, c.i, c.l, c.n, cand);
-        const gFold = exhaustive ? 0 : (gFwd[bi] - logZgFwd);   // −log[g(b)/Z_g(H)] folded into W
-        fwd.push({ logW: res.logW - gFold, logWHome: res.logWHome, bd: res.bd, bi, extra: cand.extra });
-    }
-    const logWs = fwd.map(f => f.logW);
-    const logZF = logSumExp(logWs);
-    if (!Number.isFinite(logZF)) return reject();
-
-    // Select k* ∝ W.
-    const targetSel = Util.log(rng()) + logZF;
-    let accS = -Infinity, starIdx = -1;
-    for (let t = 0; t < fwd.length; t++) { accS = logSumExp([accS, logWs[t]]); if (accS >= targetSel) { starIdx = t; break; } }
-    if (starIdx < 0) starIdx = fwd.length - 1;
-    const star = fwd[starIdx];
-    if (star.bd === null || !star.bd.valid) return reject();
-    const hPrime = star.bd.h_prime;
-    if (!isValidHistory(hPrime)) return reject();
-    const sc = fwdCands[star.bi];
-    // Home edge (regenerates H): the selected candidate's (i,k) — the prune's near
-    // neighbour + sibling.  In Mode-1 these vary per candidate (top-level i,k are unused
-    // placeholders); in dated they are the fixed prune parent/sibling.  Reading sc.i/sc.k
-    // is correct for both.
-    const ikKey = makeBranchKey(sc.i, sc.k);
-
-    // ---- Reference set at H': home stratum + reverse trials over H''s candidate set --------
-    let revCands: Cand[];
-    let revWrapper: (base: History, ii: Node, kk: Node, ll: Node, nn: Node) => Coord;
-    let revBaseExtra: Map<string, StateSlot>;
-    if (dated) {
-        const newTimes = nodeTimesFromState(star.extra!)!;
-        const newRates = clockRatesFromState(star.extra!)!;
-        const { root, tX } = datedState!;
-        const iRev = Parent(j, hPrime.tree, root);
-        if (iRev === null) return reject(hPrime);
-        const kidsR = Children(j, hPrime.tree, root);
-        if (kidsR.length !== 2) return reject(hPrime);
-        const kRev = kidsR[0] === x ? kidsR[1] : kidsR[0];
-        const Tdprime = MergeBranches(sc.l, j, sc.n, DeleteBranch(j, x, hPrime)[0])[0];
-        revCands = enumerateDated(Tdprime.tree, newTimes, root, tX, iRev, kRev, makeBranchKey(sc.l, sc.n), hPrime);
-        revWrapper = makeDatedWrapper(newTimes, newRates, star.extra!);
-        revBaseExtra = star.extra!;
-    } else {
-        revCands = enumerateUndated(hPrime);
-        revWrapper = undatedWrapper;
-        revBaseExtra = currentExtra;
-    }
-    const homeIdx = revCands.findIndex(c => c.targetBranch === ikKey);
-    if (homeIdx < 0) return reject(hPrime);   // reach-d / time-validity excluded the return branch
-    const gRev = await scoreG(hPrime, revCands);
-    const logZgRev = logSumExp(gRev);
-    const homeGFold = exhaustive ? 0 : (gRev[homeIdx] - logZgRev);
-    const refWs: Real[] = [star.logWHome - homeGFold];
-
-    if (exhaustive) {
-        for (let ci = 0; ci < revCands.length; ci++) {
-            if (ci === homeIdx) continue;
-            const c = revCands[ci];
-            const candR = revWrapper(hPrime, c.i, c.k, c.l, c.n);
-            refWs.push((await reattachWeight(hPrime, revBaseExtra, c.i, c.l, c.n, candR)).logW);
-        }
-    } else {
-        for (let t = 0; t < N - 1; t++) {
-            const bi = pickProportionalLog(rng, gRev);
-            if (bi < 0) { refWs.push(-Infinity); continue; }
-            const c = revCands[bi];
-            const candR = revWrapper(hPrime, c.i, c.k, c.l, c.n);
-            const resR = await reattachWeight(hPrime, revBaseExtra, c.i, c.l, c.n, candR);
-            refWs.push(resR.logW - (gRev[bi] - logZgRev));
-        }
-    }
-    const logZR = logSumExp(refWs);
-    if (!Number.isFinite(logZR)) return reject(hPrime);
-
-    // The branch-selection Hastings lives INSIDE the weights (the g-fold), so there is
-    // no separate logAttach term (contrast reattachMTM, whose single-branch selection
-    // Hastings is an additive `logAttach`).  A=min(1, ΣW/ΣW̃) ⇒ logA = logZF − logZR.
-    const hook = applyHistoryProposedHooks(terms, { history, extra: currentExtra }, hPrime, rng);
-    const logA = logZF - logZR + hook.logHR;
-    if (Number.isNaN(logA)) throw new Error('batchReattachMTM produced NaN acceptance ratio.');
-
-    const reattachTrace: ReattachTrace | undefined =
-        (opts.logTrajectory && opts.external === 'carried')
-            ? { j, x, candBranches: fwdCands.map(c => c.targetBranch), logWs: gFwd, chosenIdx: star.bi }
-            : undefined;
-
-    if (Util.log(rng()) < logA) {
-        return {
-            h_prime: hPrime, accepted: true, proposed: hPrime, logHR: logA,
-            // Dated: adopt the winning candidate's re-keyed nodeTimes/clockRates; Mode-1: the
-            // branch-length slot (plus any hook extra-patch).
-            proposedExtra: dated ? star.extra! : withBranchLengthSlot(hook.extra, currentExtra, hPrime),
-            reattachTrace,
-        };
-    }
-    return { h_prime: history, accepted: false, proposed: hPrime, logHR: logA, reattachTrace };
+    // Consolidated (Approach A): BMTR is now a MODE of reattachMTM (opts.batch); this is a
+    // thin compatibility delegator that maps BmtrOpts → ReattachOpts.  The single-engine
+    // reattachMTM owns the whole batched product-space logic (the batched-mode block),
+    // sharing the wrappers / reattach-weight / prior VERBATIM with the single-target path —
+    // no duplicated orchestration.  Kept so the BMTR tests + the runner dispatch call one name.
+    return reattachMTM(rng, history, params, bandWidth, priorLogProb, maxProposalSeqLen, {
+        realign: opts.realign, K: 1, pendant: opts.pendant, attach: 'uniform',
+        dated: opts.dated ? { ucln: opts.dated.ucln, reach: opts.dated.reach } : undefined,
+        logTrajectory: opts.logTrajectory,
+        batch: { N: opts.N, external: opts.external, beta: opts.beta, reach: opts.reach },
+    }, currentExtra, terms);
 }
 
 
