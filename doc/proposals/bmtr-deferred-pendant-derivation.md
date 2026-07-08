@@ -150,12 +150,15 @@ So the deferred move is `reattachMTM`'s involution with one auxiliary Rao-Blackw
 `π`-invariant.  The flux-DB gate is the empirical backstop, not the proof ([[reason-dont-experiment-for-db]]).
 
 ### 5.4 Reductions / gates
-- **Weight identity (necessary):** ungapped 1.4e-14; brute-force marginal 7e-15/2.8e-14 (gapped). PASSING.
-- **`N=1` reduction:** the single-candidate deferred move (marginal weight + winner-pendant draw) vs a
-  pendant-Rao-Blackwellised single reattach — must agree.  TODO.
-- **Flux-balance DB (the involution's empirical proof):** must satisfy detailed balance on the lumped
-  (topology, alignment) state — the `reattachMTM` methodology (`_stat_db_batch_reattach`).  This is where
-  §5.3's RB firewall is confirmed or refuted.  TODO.
+- **Weight identity (necessary):** ungapped 1.4e-14 (`deferred-reattach-weight-identity`); brute-force
+  marginal 7e-15 (`reattach-marginal-weight`) / 2.8e-14 gapped (`deferred-reattach-weight-gapped`). PASSING.
+- **Move reduction (single-path ⇒ plain BMTR):** on an ungapped fixture the deferred move and plain BMTR
+  (same rng) select the same candidate + propose the same h', `logA` to 7e-15 (`deferred-reattach-move`,
+  REDUCTION). PASSING.  Gappy live-chain smoke: 54/100 accepts, valid, no throws. PASSING.
+- **Flux-balance DB (the involution's empirical backstop):** `_stat_db_deferred_reattach` — the
+  `reattachMTM`/BMTR flux methodology with `deferPendant:true` on the divergent length-5 fixture (multi-
+  state-path pendants over the chain, where `deferredWeight ≠ logLHPrime − logProbAlignFwd`), exhaustive-
+  uniform + subsampled-carried-resampled-Exp-prior gates, `maxDev < 0.5`.
 
 ## 7. Proposed `batch-reattach.tex` amendment (apply only after approval)
 
