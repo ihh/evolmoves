@@ -137,7 +137,7 @@ export const pruneGraftDescriptor: MoveDescriptor = coreDescriptor({
 /** Gibbs slice-sample of one branch length (log-space). */
 export const sliceBranchDescriptor: MoveDescriptor = coreDescriptor({
     name: 'sliceBranch', cliFlag: '--weight-slice-branch', weightKey: 'weightSliceBranch', label: 'Slice-sample branch length',
-    summary: 'Gibbs slice-sample one branch length in log-space (\\secref{slicesample}).',
+    summary: 'Gibbs slice-sample one branch length in log-space.',
     samples: ['branchLength'], preserves: ['topology', 'alignment'], kind: 'gibbs', typicalAccept: 1,
     cost: LENGTH_COST, policy: 'stepping-out slice sampler on one log-branch-length', specRef: '\\secref{slicesample}',
     whenToEnable: 'when branch lengths mix slowly under the random-walk slide', fixes: 'per-branch length mixing',
@@ -147,7 +147,7 @@ export const sliceBranchDescriptor: MoveDescriptor = coreDescriptor({
 /** SlideNode — local distance-weighted prune-graft, single MH (fixed MSA). */
 export const slideNodeDescriptor: MoveDescriptor = coreDescriptor({
     name: 'slideNode', cliFlag: '--weight-slide-node', weightKey: 'weightSlideNode', label: 'Slide node (local SPR)',
-    summary: 'Local (distance-weighted, reach-d) fixed-MSA prune-graft, single MH (\\secref{slidenode}).',
+    summary: 'Local (distance-weighted, reach-d) fixed-MSA prune-graft, single MH.',
     samples: ['topology'], preserves: ['branchLength', 'alignment'], kind: 'mh',
     policy: 'prune and regraft within a distance-d neighbourhood, exact Z_fwd/Z_rev selection',
     attachmentPolicy: 'distance-weighted (reach-d) edge selection', specRef: '\\secref{slidenode}',
@@ -184,13 +184,13 @@ export const reattachMtmDescriptor: MoveDescriptor = coreDescriptor({
 export const batchReattachDescriptor: MoveDescriptor = coreDescriptor({
     name: 'batchReattach', cliFlag: '--weight-batch-reattach', weightKey: 'weightBatchReattach', label: 'Batched multiple-try reattachment (BMTR)',
     summary: 'Evaluates the whole (target branch, split, pendant) product space of one prune as ONE MTM trial set '
-           + '— reattachMtm generalised along the branch axis (\\secref{batchreattach}).',
+           + '— reattachMtm generalised along the branch axis.',
     samples: ['topology', 'alignment', 'branchLength'], preserves: [], kind: 'mh', gpuKernel: true, batchable: true,
     policy: 'batched realign-marginal Forward over N candidate reattachments, select ∝ W; external proposal shapes trials',
     attachmentPolicy: 'external proposal g (carried surrogate / uniform) shapes trials; MH owns correctness',
     specRef: '\\secref{batchreattach}',
     compat: [FIXED_TOPOLOGY_ILLEGAL,
-        { severity: 'illegal', reason: 'Mode-1 (free branch lengths) only in v1', when: (c) => c.mode === 'dated-time-tree' }],
+        { severity: 'illegal', reason: 'available only with free branch lengths, not a dated time-tree (v1)', when: (c) => c.mode === 'dated-time-tree' }],
     whenToEnable: 'larger alignments where batched candidate evaluation (GPU) pays off', fixes: 'topology mixing via product-space multiple-try',
     defaultOn: false, defaultWeight: 0,
 });
