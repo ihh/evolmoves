@@ -1,6 +1,35 @@
 # Batched multi-try reattachment (BMTR) — design, implementation, testing & integration plan
 
-**Status:** plan, 2026-07-07. Branch `claude/kernel-moves-gpu-forward-tmm5lo`.
+**Status:** Phase I SHIPPED + DB-validated + Phase-II Forward kernel GPU-validated, 2026-07-07
+(branch `batched-multitry-reattachment`). Increments **1, 2, 3, 4, 5, 7, 8, 9, 10 done**; the
+LaTeX amendment is applied (Appendix N, `\secref{batchreattach}`).
+- **Inc 5 (WGSL batched linear-space Forward) DONE + GPU-validated** on 2× RTX 2080 Ti:
+  N candidates' full scalar Forward in ONE dispatch match `forwardLikelihoodLinearSpace` to
+  maxAbs 2.5e-5 < 1e-3 (`webgpu/kernels/wgsl/smide_forward_scalar_batched.wgsl`,
+  `ts/webgpu/dispatchers/smide-batched.ts`, `run-smide-batched-parity.ts`). The probe (inc 4)
+  sizes N by the linear footprint (measured `suggestedBatchN=6979` vs quad `101` on the live
+  device — ~69× more candidates/dispatch).
+- **Inc 6 (candidate-batched Felsenstein combine) + the deep BMTR hot-loop integration —
+  named DEFERRAL.** Reasoning: (a) Felsenstein is ALREADY column-batched + carried-CLV-amortised
+  (the candidate-independent up-down sweep — the dominant cost — is computed once; only the O(A²)
+  combine is per-candidate), so a candidate-batched combine kernel has materially smaller upside
+  than the Forward; (b) wiring the batched kernels into `batchReattachMTM`'s weight loop is a
+  DB-critical refactor of the w_z weight path (currently each candidate samples its alignment via
+  `pruneGraftAlignForward`; a batched-selection restructure would need re-validation of every BMTR
+  + reattachMTM DB gate). The batched Forward kernel is the reusable prerequisite building block,
+  now delivered + validated. Phase III (approach-A in-place unification) remains optional.
+
+**Delivered (file map):** `ts/mcmc-runner.ts` `batchReattachMTM` (Mode-1 + Mode-2 dated) +
+`BmtrOpts`; the 5-place move wiring (`--weight-batch-reattach` / `--bmtr-*`); `ts/webgpu/
+probe-batch-capacity.ts` (linear-space N sizing). Tests: `batch-reattach-{reduction,dated-
+reduction,trajectory,wasm-parity,runmcmc}.test.ts`, `probe-batch-capacity.test.ts`,
+`_stat_db_batch_reattach{,_dated}.test.ts`. **Linear-space Forward** (Ian, 2026-07-07): BMTR's
+per-candidate weight uses the SCALAR realign-marginal Forward, which already routes through the
+linear-space (rolling-strip, O(Ly)) backend across all tiers (`forwardLikelihoodLinearSpace` /
+`smide_linspace_forward_*` / `smide-linspace` WebGPU); the probe sizes the batch by that linear
+footprint (N ~Lx× larger than a quadratic-dp batch).
+
+**Original plan status:** plan, 2026-07-07. Branch `claude/kernel-moves-gpu-forward-tmm5lo`.
 **Goal:** a **generalization of the existing `reattachMTM` move** (not a new algorithm) that evaluates
 **many** joint reattachment configurations
 `(reattachment branch, midpoint split, pendant length, clock rates)` per proposal, selecting among
@@ -386,6 +415,29 @@ selection/reference/acceptance, the `N=1` reduction to `\pgamtm`, and the batche
 firewall, bin padding), citing `\cite{LiuLiangWong2000, RedelingsSuchard2005}`.
 
 ---
+
+## 7bis. Marginal (deferred-pendant) path — M1–M4 SHIPPED (2026-07-07)
+
+A layer for the NN kernel: evaluate the reattachment weight *marginally over the pendant alignment*
+(no pendant sampled) from ONE peel, with the coordinate proposal `(u, ℓ_mx[, ρ])` supplied from
+OUTSIDE.  `ts/reattach-marginal.ts`:
+
+- **M1/M2** `insideOutsideMessages` (`carried-clv.ts`) + `midpointColumnPSWM` — midpoint-node PSWM at
+  split u from one inside×outside peel (parity vs per-candidate re-peel, 1e-9).
+- **M3a** `marginalReattachWeight` = `getLogForward + Σ_{cols invisible to both m,x}logSub +
+  logIndel(h_m)`.  The m-invisible term is the non-obvious correction (`getLogForward` scores only
+  m/x-present columns; `reattachMTM` sidesteps it via full `logLHPrime`).  It is a **proposal weight**,
+  tracking the true marginal to a near-constant baseline offset (~3.5 nat, the joint-HMM m-from-eq term
+  that cancels in `AlignNodes`' H-R).  Oracle `reattach-marginal-weight.test.ts` (brute-force
+  `logSumExp_φ logTarget` over all pendant alignments) pins `M − W` near-constant (spread 0.10 nat).
+- **M4** `peelEdge`/`midpointPSWMFromPeel`/`marginalReattachWeightsForEdge` — peel once per edge, eval an
+  externally-supplied `CoordinateTry[]` list (the coordinate-axis analogue of the branch-axis
+  `candidateScorer`; the NN reads the peeled quantities without re-peeling).
+
+DB firewall unchanged (w_z consistency; the weight affects mixing not correctness).  **M3b** (the
+deferred two-stage acceptance: select by `W`, then sample only the winner's pendant) is NOT wired —
+until then the DB-exact path is `reattachMTM`'s sampled-pendant `reattachWeight`.  Handoff:
+`doc/plans/bmtr-marginal-nn-handoff.md`.
 
 ## 8. Non-goals (v1) / deferred (named, not dropped)
 

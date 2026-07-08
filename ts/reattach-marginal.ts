@@ -1,0 +1,326 @@
+/**
+ * Midpoint-node PSWM from ONE inside–outside peel (P2 of the BMTR marginal build,
+ * doc/plans/batched-multitry-reattachment.md).
+ *
+ * For a candidate reattachment on edge (l,n) at split u (m sits u·ℓ from l), the node `m`'s
+ * profile — what {@link AlignNodes} feeds its pendant Forward as `seqm` — is the posterior at
+ * a point on the edge.  The current move gets it by re-peeling the split history per candidate
+ * (`logHistoryRootPSWM(hm, m)`); this computes ALL candidates' midpoint PSWMs from ONE peel of
+ * the contracted tree by propagating the edge's two directional messages to m:
+ *
+ *   seqm[col][s] = logπ[s] + pullUp(exp(Q·u·ℓ), lSide)[s] + pullUp(exp(Q·(1−u)·ℓ), nSide)[s]
+ *
+ * where (lSide, nSide) are the two directional messages ON edge (l,n) from the shared
+ * {@link insideOutsideMessages} pass (rooting at l makes `down[n]` the n-side inside and
+ * `restAtP[n]` the l-side message at l's position).  Reversible-Q root-invariance makes the
+ * profile at m independent of where the peel is rooted, so it matches the per-candidate
+ * re-peel bit-for-bit (parity-pinned by reattach-marginal.test.ts).
+ *
+ * v1 SCOPE: the all-present (ungapped) column case + the all-match midpoint stub (m mirrors l).
+ * The gapped-column / induced-subtree m-presence bookkeeping (which columns m appears in under a
+ * sampled midpoint split) rides on top in P3 (it only restricts the column SET, not these
+ * per-column profiles — σ-invariance).
+ */
+import { Real, logSumExp } from './mathutil';
+import { Node, BranchKey, makeBranchKey, GetTreeNodes } from './tree';
+import { History, BuildMSA, SplitBranch } from './history';
+import { ColumnResidues, ColumnNodes, GetPair } from './msa';
+import { LogProfile } from './felsenstein';
+import { precomputeFelsensteinParams, computeFelsensteinMatrix, logHistoryRootPSWM, ColumnLogProb } from './felsenstein';
+import { RateMatrix } from './submat';
+import { insideOutsideMessages, pullUp, logExpMatrixBlocks } from './carried-clv';
+import { TKF92Params, TKF92JointPairHMM, tkf92RootLengthLogProb } from './tkf';
+import { makeTKFLogLikelihoodComponents } from './mcmc';
+import { SmideForwardMatrix } from './smide';
+import { FullEnvelope } from './envelope';
+import { PairwiseAlignment } from './pairalign';
+
+/**
+ * Per-column midpoint PSWM at split `u` on edge (l,n) of the contracted `history`, from one peel.
+ * `u` is the fraction of the edge on l's side (l_lm = u·ℓ_ln).  Returns one length-(A+1)
+ * log-profile per MSA column in which l is present (matching `logHistoryRootPSWM(split, m)`'s
+ * column set for the all-match-to-l stub).  Peels ONCE (rooted at l); every candidate on this
+ * edge reuses the result, and different `u` only re-propagate the two messages.
+ */
+export function midpointColumnPSWM(
+  history: History, l: Node, n: Node, u: Real, rateMatrix: RateMatrix,
+): LogProfile {
+  return midpointPSWMFromPeel(peelEdge(history, l, n, rateMatrix), u, rateMatrix);
+}
+
+/**
+ * The per-EDGE reusable peel (M4, the coordinate-proposal seam) — everything about edge (l,n) that
+ * is INDEPENDENT of the split fraction u.  Computing it once lets an EXTERNALLY-supplied list of
+ * coordinate tries `(u, l_mx)` (uniform / likelihood / a neural kernel) each be turned into a
+ * midpoint PSWM by a cheap two-matrix propagation — the peel is NOT recomputed per try, and the
+ * external proposer never has to encode (or re-run) the peel to read the same quantities.
+ */
+export interface EdgePeel {
+  ell: Real;                                             // branch length ℓ_ln
+  A: number;                                             // observed-alphabet max index
+  bs: number;                                            // site-class block size
+  blockMembers: number[][];
+  /** Per column (in which l is present): the two directional messages ON edge (l,n) at l's and n's
+   *  positions — `lSide` = l-side message, `nSide` = n-side inside.  Propagating these by u·ℓ and
+   *  (1−u)·ℓ and multiplying gives the midpoint CLV at any split u. */
+  cols: { lSide: Real[]; nSide: Real[] }[];
+}
+
+/** Peel edge (l,n) ONCE (rooted at l), returning the u-independent {@link EdgePeel}. */
+export function peelEdge(history: History, l: Node, n: Node, rateMatrix: RateMatrix): EdgePeel {
+  const ell = history.branchLength.get(makeBranchKey(l, n));
+  if (ell === undefined) throw new Error(`peelEdge: edge (${l},${n}) absent`);
+  const prefels = precomputeFelsensteinParams(rateMatrix, history.branchLength, history.tree, l);
+  const { blockMembers, blockSize: bs, postorderNodes, parentToChildrenMap, branchMatrixLogExponentials } = prefels;
+  const A = rateMatrix.getSize() - 1;
+  const logExpMap = new Map<BranchKey, number[][][]>();
+  for (const [p, kids] of parentToChildrenMap) for (const c of kids) {
+    const bk = makeBranchKey(p, c);
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    logExpMap.set(bk, (branchMatrixLogExponentials.get(bk) as any).map((mm: any) => mm.toArray() as number[][]));
+  }
+  const msa = BuildMSA(history);
+  const cols: { lSide: Real[]; nSide: Real[] }[] = [];
+  for (const col of msa) {
+    if (!col.has(l)) continue;   // m mirrors l ⇒ present iff l present (matches logHistoryRootPSWM(split,m))
+    const res = ColumnResidues(col, history.seqs);
+    const alpha = computeFelsensteinMatrix(prefels, col, res);
+    const down = new Map<Node, Real[]>();
+    for (const vn of postorderNodes) down.set(vn, alpha[vn]);
+    let rootMask: Real[] | undefined;
+    const lObs = res.get(l);
+    if (lObs !== undefined) {
+      const allowed = new Set<number>(prefels.invertedObservationMap.get(lObs) ?? []);
+      rootMask = new Array<Real>(A + 1).fill(0);
+      for (let i = 0; i <= A; i++) if (!allowed.has(i)) rootMask[i] = -Infinity;
+    }
+    const { restAtP } = insideOutsideMessages(down, prefels, logExpMap, l, blockMembers, A, bs, rootMask);
+    cols.push({
+      lSide: restAtP.get(n) ?? new Array<Real>(A + 1).fill(0),   // l-side message at l's position
+      nSide: down.get(n) ?? new Array<Real>(A + 1).fill(0),      // n-side inside at n
+    });
+  }
+  return { ell, A, bs, blockMembers, cols };
+}
+
+/** Midpoint PSWM at split `u` from a reused {@link EdgePeel} — the cheap per-try step (two exps +
+ *  a pullUp per column).  Bit-identical to {@link midpointColumnPSWM} (parity-pinned). */
+export function midpointPSWMFromPeel(peel: EdgePeel, u: Real, rateMatrix: RateMatrix): LogProfile {
+  const { ell, A, bs, blockMembers } = peel;
+  const halfL = logExpMatrixBlocks(rateMatrix, u * ell);          // l-side: propagate u·ℓ
+  const halfN = logExpMatrixBlocks(rateMatrix, (1 - u) * ell);    // n-side: propagate (1−u)·ℓ
+  const out: LogProfile = [];
+  for (const { lSide, nSide } of peel.cols) {
+    const lAtM = pullUp(halfL, lSide, blockMembers, A, bs);
+    const nAtM = pullUp(halfN, nSide, blockMembers, A, bs);
+    // The CLV at m — product of the two directional messages — WITHOUT the root prior logπ.
+    const prof = new Array<Real>(A + 1);
+    for (let s = 0; s <= A; s++) prof[s] = lAtM[s] + nAtM[s];
+    out.push(prof);
+  }
+  return out;
+}
+
+/** The column-marginal log-likelihood implied by a midpoint profile (logSumExp over states) —
+ *  a convenience for tests/consumers that want the per-column evidence at m. */
+export function columnProfileLogEvidence(profile: Real[]): Real { return logSumExp(profile); }
+
+/** Insert an all-match midpoint m on edge (l,n) of `contracted` at fraction u from l (l_lm=u·ℓ),
+ *  m mirroring l (l→m all-match, m→n inherits l→n) — the same split {@link midpointColumnPSWM}
+ *  and buildCarriedHPrime assume.  Returns the split history + m's node id. */
+function allMatchSplit(contracted: History, l: Node, n: Node, u: Real): { hm: History; m: Node } {
+  const ell = contracted.branchLength.get(makeBranchKey(l, n));
+  if (ell === undefined) throw new Error(`allMatchSplit: edge (${l},${n}) absent`);
+  const msa = BuildMSA(contracted);
+  const aLN = GetPair(msa, l, n);                    // m→n inherits l→n
+  const seqLenL = contracted.seqLen.get(l) ?? 0;
+  const idPairs: [number, number][] = [];
+  for (let p = 0; p < seqLenL; p++) idPairs.push([p, p]);
+  const aLM = new PairwiseAlignment(idPairs, seqLenL, seqLenL);   // l→m all-match
+  const m = Math.max(...GetTreeNodes(contracted.tree)) + 1;
+  const hm = SplitBranch(l, m, n, contracted, u * ell, (1 - u) * ell, seqLenL, aLM, aLN, `m${m}`);
+  return { hm, m };
+}
+
+/**
+ * The **deferred-pendant marginal reattachment weight** `W(l,n)` (M3, BMTR marginal path,
+ * doc/plans/batched-multitry-reattachment.md) — the whole-history log-density of grafting the
+ * pruned subtree `hx` onto edge (l,n) at split `u` with pendant length `l_mx`, **marginalised
+ * over the pendant alignment φ_mx** (i.e. NOT sampling the pendant), computed from ONE peel of
+ * the contracted tree:
+ *
+ *   logW  = getLogForward                        (a) m-present cols' sub via m's PSWM + (b) x-insert
+ *                                                     cols' sub + the (m,x) pendant indel — MARGINAL over φ_mx
+ *         + Σ_{cols invisible to both m,x} logSub (c) the substitution getLogForward can't see
+ *                                                     (contracted cols where l — hence m — is absent)
+ *         + logIndel(h_m)                          the indel of every branch EXCEPT the pendant
+ *
+ *   deferredWeight = logW − tkf92RootLengthLogProb(Lm)      ← the value to USE (see below)
+ *
+ * `deferredWeight` is the EXACT pendant marginal `logSumExp_{DISTINCT φ_mx} logTarget(H'(l,n,φ_mx))`
+ * (two independent machine-precision gates: `reattach-marginal-weight.test.ts` vs the brute-force
+ * marginal, 7e-15; `deferred-reattach-weight-identity.test.ts` vs `reattachMTM`'s ACTUAL per-candidate
+ * weight `logLHPrime − logProbAlignFwd`, 1.4e-14).  The single correction is `G = tkf92RootLengthLogProb(Lm)`,
+ * m's TKF92 length prior: `getLogForward`'s joint pendant HMM double-counts m's generation, which the
+ * sampled-midpoint terms of `reattachMTM` already carry, so it is SUBTRACTED.  (`logW` alone — no G — is
+ * the joint-HMM value; the earlier "near-constant baseline offset ~3.5 nat" was NOT a real term, it was
+ * an alignment DOUBLE-COUNTING bug in the oracle's enumeration, now fixed by deduping to distinct
+ * alignments.  `Lm` = m's column count, = seqm.length for the all-match midpoint.)
+ *
+ * ── Relation to `reattachMTM` (the DB-exact move) ──
+ * `mcmc-runner.ts:reattachWeight` computes the SAME per-candidate weight but by SAMPLING one pendant:
+ * `logLHPrime − logProbAlignFwd`, which is φ-INDEPENDENT given the midpoint and equals `deferredWeight`
+ * exactly.  So the deferred move uses `deferredWeight` (+ the lifts − mid − q `reattachMTM` computes),
+ * scoring the pendant by its marginal instead of sampling it, and sampling the winner's pendant only
+ * (an exact single-branch alignment Gibbs).  DB is INHERITED from `reattachMTM` (`\secref{deferredpendant}`).
+ *
+ * SCOPE: `Lm`/m-presence assume the ALL-MATCH midpoint (m = l).  The move samples the midpoint, so the
+ * gapped/degenerate case (m's columns ≠ all-match) still needs the P3 m-presence generalisation.
+ */
+export async function marginalReattachWeight(
+  contracted: History, hx: History, l: Node, n: Node, x: Node, u: Real, l_mx: Real, params: TKF92Params,
+): Promise<{ logW: Real; deferredWeight: Real; getLogForward: Real; logIndelRest: Real; mInvisibleSub: Real }> {
+  const [w] = await marginalReattachWeightsForEdge(contracted, hx, l, n, x, [{ u, l_mx }], params);
+  return w;
+}
+
+/** One externally-supplied coordinate try: the split fraction `u` (l_lm = u·ℓ_ln) and the pendant
+ *  length `l_mx`.  (ρ / dated-clock coordinates ride here in the Mode-2 extension — named-deferred.) */
+export interface CoordinateTry { u: Real; l_mx: Real; }
+
+/**
+ * M4 — the EXTERNAL coordinate-proposal seam.  Evaluate {@link marginalReattachWeight} for a LIST
+ * of `(u, l_mx)` tries on ONE edge (l,n), supplied from OUTSIDE (uniform / likelihood / a neural
+ * kernel), reusing a SINGLE peel of the contracted tree.  This is the coordinate-axis analogue of
+ * the branch-axis `attachmentPolicy.candidateScorer` seam (`priors.ts:AttachScorerCtx`): the kernel
+ * does NOT bake in how the tries are chosen, and the external proposer reads the SAME peeled
+ * quantities the weight uses (via {@link peelEdge} / {@link midpointPSWMFromPeel}) WITHOUT encoding
+ * or re-running the peel — the user's requirement, and the consistency `reattachMTM` needs too
+ * (its `attach` policy scores the branch, this scores the coordinate).
+ *
+ * The u-INDEPENDENT work (the edge peel + x's PSWM + the m-invisible substitution) is done ONCE;
+ * each try costs only a two-matrix propagation + one pendant Forward + one logIndel(h_m).  See
+ * {@link marginalReattachWeight} for the DB firewall — every returned `logW` is a proposal weight.
+ */
+export async function marginalReattachWeightsForEdge(
+  contracted: History, hx: History, l: Node, n: Node, x: Node, coords: CoordinateTry[], params: TKF92Params,
+): Promise<{ logW: Real; deferredWeight: Real; getLogForward: Real; logIndelRest: Real; mInvisibleSub: Real }[]> {
+  // ── u-independent, computed ONCE ──
+  const peel = peelEdge(contracted, l, n, params.sub);               // the reusable edge peel
+  const seqx = logHistoryRootPSWM(hx, x, params.sub);               // x's PSWM (pendant descendant)
+  // (c) m-and-x-invisible substitution: contracted cols where l (hence all-match m) is absent are
+  // unreachable by the pendant Forward; their sub is the contracted-tree column likelihood.
+  const root = Math.max(...GetTreeNodes(contracted.tree));
+  const pf = precomputeFelsensteinParams(params.sub, contracted.branchLength, contracted.tree, root);
+  let mInvisibleSub = 0;
+  for (const col of BuildMSA(contracted)) {
+    const nodes = ColumnNodes(col);
+    if (nodes.has(l) || !nodes.has(root)) continue;
+    mInvisibleSub += ColumnLogProb(ColumnResidues(col, contracted.seqs), col, contracted.tree, pf, root);
+  }
+  const comp = makeTKFLogLikelihoodComponents(params);
+
+  // ── per external coordinate try ──
+  const out: { logW: Real; deferredWeight: Real; getLogForward: Real; logIndelRest: Real; mInvisibleSub: Real }[] = [];
+  for (const { u, l_mx } of coords) {
+    // (a)+(b) getLogForward — m's PSWM at split u (cheap propagation of the reused peel), aligned to
+    // seqx over the (m,x) branch under a FULL envelope ([[no-band-for-hard-alignments]]).
+    const seqm = midpointPSWMFromPeel(peel, u, params.sub);
+    const jointHMM = new TKF92JointPairHMM(params, l_mx);
+    const nStates = jointHMM.getLogTransitionMatrix().length;
+    const getLogForward = new SmideForwardMatrix(
+      jointHMM, seqm, seqx, FullEnvelope(seqm.length, seqx.length, nStates)).getLogForward();
+    // non-pendant indel = logIndel of the contracted tree split at m (u-dependent split lengths).
+    const { hm } = allMatchSplit(contracted, l, n, u);
+    const logIndelRest = comp(hm).logIndel;
+    const logW = getLogForward + mInvisibleSub + logIndelRest;
+    // `deferredWeight` = reattachMTM's EXACT per-candidate pendant-marginal weight
+    // (logLHPrime − logProbAlignFwd), matched to 1.4e-14 by `deferred-reattach-weight-identity.test.ts`.
+    // It is `logW − G`, G = m's TKF92 length prior (Lm = seqm.length for the all-match midpoint): the
+    // joint pendant HMM's m-generation double-counts m's length prior, which the sampled-midpoint terms
+    // already carry, so it is subtracted.  (The `logW`-vs-₂F₁-alignment-marginal offset is a SEPARATE
+    // state-path augmentation ~0.05 nat that cancels here because both sides use the odds getLogForward.)
+    const deferredWeight = logW - tkf92RootLengthLogProb(seqm.length, params.indel);
+    out.push({ logW, deferredWeight, getLogForward, logIndelRest, mInvisibleSub });
+  }
+  return out;
+}
+
+/**
+ * The deferred-pendant weight for a GIVEN split history `h_m` — the general (SAMPLED-midpoint) form.
+ *
+ * The move samples the midpoint path (a triad-HMM proposal), which fixes m's ACTUAL column set — not
+ * the all-match-to-l stub {@link marginalReattachWeight} assumes.  This scores the pendant marginal for
+ * m's real columns in `h_m` (m present, x NOT yet attached):
+ *
+ *   deferredWeight = getLogForward(seqm=RootPSWM(h_m,m) vs seqx)      (a)+(b) sub of m/x cols + pendant indel
+ *                  + Σ_{h_m cols where m absent & root present} logSub (c) the m-and-x-invisible substitution
+ *                  + logIndel(h_m)                                     non-pendant indel
+ *                  − tkf92RootLengthLogProb(Lm)                        − m's length prior (joint-HMM m-generation)
+ *
+ * This equals `reattachMTM`'s per-candidate weight `logLHPrime − logProbAlignFwd` at the SAME sampled
+ * midpoint — including gapped/degenerate midpoints — gated by `deferred-reattach-weight-identity-gapped`.
+ * (For the all-match midpoint, {@link marginalReattachWeight} is the peel-reuse fast path giving the same
+ * value; this form re-peels `h_m` per candidate — correctness first; peel-reuse for sampled midpoints is
+ * a later optimisation.)
+ */
+export async function deferredReattachWeightFromSplit(
+  h_m: History, hx: History, m: Node, x: Node, l_mx: Real, params: TKF92Params,
+): Promise<{ deferredWeight: Real; logW: Real; getLogForward: Real; logIndelRest: Real; mInvisibleSub: Real }> {
+  const [w] = await batchedDeferredWeights([{ h_m, l_mx }], hx, m, x, params);
+  return w;
+}
+
+/** The pendant-Forward-INDEPENDENT part of the deferred weight for a split `h_m`: m's PSWM `seqm`
+ *  (the ancestor for the batched Forward), the m-invisible substitution, the non-pendant indel, and
+ *  m's length `Lm`.  Cheap (a peel + a few column evals + the indel probs) — separated from the
+ *  O(L·Ly) pendant Forward so the Forwards can be BATCHED across candidates (Phase B). */
+export function deferredWeightPrep(
+  h_m: History, m: Node, params: TKF92Params,
+): { seqm: LogProfile; mInvisibleSub: Real; logIndelRest: Real; Lm: number } {
+  const seqm = logHistoryRootPSWM(h_m, m, params.sub);
+  const root = Math.max(...GetTreeNodes(h_m.tree));
+  const pf = precomputeFelsensteinParams(params.sub, h_m.branchLength, h_m.tree, root);
+  let mInvisibleSub = 0;
+  for (const col of BuildMSA(h_m)) {
+    const nodes = ColumnNodes(col);
+    if (nodes.has(m) || !nodes.has(root)) continue;   // m present ⇒ scored by the pendant Forward
+    mInvisibleSub += ColumnLogProb(ColumnResidues(col, h_m.seqs), col, h_m.tree, pf, root);
+  }
+  const logIndelRest = makeTKFLogLikelihoodComponents(params)(h_m).logIndel;
+  return { seqm, mInvisibleSub, logIndelRest, Lm: h_m.seqLen.get(m) ?? seqm.length };
+}
+
+/** The N pendant marginals `getLogForward` for a shared descendant `seqx` (the pruned subtree x — the
+ *  SAME across all candidates) against N varying ancestors `seqms` over branches `l_mxs`.  The Phase-B
+ *  batch point: the descendant is computed once, and the Forwards are the batchable work.  Default: the
+ *  TS reference loop (correct; the parity oracle for the WASM/GPU batched dispatch).  A `batchImpl` may
+ *  route to `smideForwardScalarBatchedWebGPU` (inc-5) — one dispatch, shared descendant, length-bucketed. */
+export type BatchForwardImpl = (seqms: LogProfile[], seqx: LogProfile, l_mxs: Real[], params: TKF92Params) => Promise<Real[]>;
+
+const tsBatchForward: BatchForwardImpl = async (seqms, seqx, l_mxs, params) => seqms.map((seqm, k) => {
+  const hmm = new TKF92JointPairHMM(params, l_mxs[k]);
+  const nStates = hmm.getLogTransitionMatrix().length;
+  return new SmideForwardMatrix(hmm, seqm, seqx, FullEnvelope(seqm.length, seqx.length, nStates)).getLogForward();
+});
+
+/**
+ * Batched deferred weights (Phase B): score N candidate splits `{h_m, l_mx}` (SHARED pruned subtree
+ * `hx`, attachment node `m`, descendant `x`) by the pendant marginal, computing the N pendant Forwards
+ * in ONE batch (`batchImpl`) with the descendant `seqx` shared.  Bit-identical to N calls of
+ * {@link deferredReattachWeightFromSplit} (parity-pinned by `batched-deferred-weights.test.ts`).
+ */
+export async function batchedDeferredWeights(
+  splits: { h_m: History; l_mx: Real }[], hx: History, m: Node, x: Node, params: TKF92Params,
+  batchImpl: BatchForwardImpl = tsBatchForward,
+): Promise<{ deferredWeight: Real; logW: Real; getLogForward: Real; logIndelRest: Real; mInvisibleSub: Real }[]> {
+  const seqx = logHistoryRootPSWM(hx, x, params.sub);            // SHARED descendant — computed ONCE
+  const preps = splits.map(s => deferredWeightPrep(s.h_m, m, params));
+  const getLogForwards = await batchImpl(preps.map(p => p.seqm), seqx, splits.map(s => s.l_mx), params);
+  return preps.map((p, k) => {
+    const getLogForward = getLogForwards[k];
+    const logW = getLogForward + p.mInvisibleSub + p.logIndelRest;
+    const deferredWeight = logW - tkf92RootLengthLogProb(p.Lm, params.indel);
+    return { deferredWeight, logW, getLogForward, logIndelRest: p.logIndelRest, mInvisibleSub: p.mInvisibleSub };
+  });
+}

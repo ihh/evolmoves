@@ -345,6 +345,7 @@ function makeEmptyAccumulated(): AccumulatedAsyncResult {
             slideNode: { accepted: 0, proposed: 0 },
             slideNodeAlign: { accepted: 0, proposed: 0 },
             reattachMtm: { accepted: 0, proposed: 0 },
+            batchReattach: { accepted: 0, proposed: 0 },
             timeValidSlideMtm: { accepted: 0, proposed: 0 },
             timeValidSlide: { accepted: 0, proposed: 0 },
             tkfdpTopology: { accepted: 0, proposed: 0 },

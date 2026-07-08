@@ -64,7 +64,7 @@ const NEG = -Infinity;
 /** Per-block elementwise log of exp(Q·len): one bs×bs log-matrix per
  *  substitution block (log P(from→to) within a class).  Single-class → one block
  *  (the whole matrix).  Never assembles the (C·A)² augmented matrix. */
-function logExpMatrixBlocks(sub: RateMatrix, len: number): number[][][] {
+export function logExpMatrixBlocks(sub: RateMatrix, len: number): number[][][] {
   return sub.expBlocks(len).map(
     (b) => (math.map(b, (v) => Util.log(v)) as math.Matrix).toArray() as number[][],
   );
@@ -75,7 +75,7 @@ function logExpMatrixBlocks(sub: RateMatrix, len: number): number[][][] {
  *  global augmented index, blk=⌊a/bs⌋ is its class, and the within-block entry is
  *  `logPBlocks[blk][a−blk·bs][b−blk·bs]`.  Single-class ⇒ bs=A+1, blk=0 ⇒ the
  *  familiar full-matrix read. */
-function pullUp(logPBlocks: number[][][], vec: Real[], block: SymIndex[][], A: number, bs: number): Real[] {
+export function pullUp(logPBlocks: number[][][], vec: Real[], block: SymIndex[][], A: number, bs: number): Real[] {
   const out = new Array<Real>(A + 1);
   for (let a = 0; a <= A; a++) {
     const blk = Math.floor(a / bs);
@@ -284,13 +284,31 @@ function buildParentMap(prefels: PrecomputedFelsensteinParams, root: Node): Map<
  *  at s_parent.  Standard inside–outside over the FULL T′ (absent subtrees give the
  *  neutral [0..] message, so it is correct at every edge, even outside the column's
  *  induced subtree). */
-function upPass(
+/**
+ * THE shared outside (preorder) pass of the inside–outside peel.  Given the inside CLVs
+ * `down` (= `computeFelsensteinMatrix` per node), returns the two directional message maps:
+ *   • `restAtP[c]` — the parent-side message at the PARENT's position (before the p→c edge):
+ *     everything above p + p's other children, NOT carrying logπ.  This is what a MIDPOINT
+ *     lands on: propagating `down[c]` by `u·ℓ` and `restAtP[c]` by `(1−u)·ℓ` and adding logπ
+ *     gives the posterior at a point splitting edge (p,c) at fraction u from c.
+ *   • `aOut[c]` — the outside message AT c (after crossing the edge) = `pullUp(edge, restAtP[c])`,
+ *     NO logπ.  The node outside is `β_c = logπ + aOut[c]`, so the node marginal is
+ *     `γ_c = logπ + down[c] + aOut[c]` (this is what {@link computeColumnNodeMarginals} reads).
+ * `rootMask` seeds `aOut[root]` (default all-zeros ⇒ β_root = logπ); a LEAF root passes a
+ * one-hot-over-observed mask (−∞ off the observed residue), matching the leaf-root β restriction.
+ *
+ * This is the ONE outside pass — carried-clv's surrogate combine, the node marginals
+ * (felsenstein-marginals), and the midpoint PSWM all consume it, so there is no second
+ * inside–outside implementation.
+ */
+export function insideOutsideMessages(
   down: Map<Node, Real[]>, prefels: PrecomputedFelsensteinParams,
   logExpByEdge: Map<BranchKey, number[][][]>, root: Node, block: SymIndex[][], A: number, bs: number,
-): Map<Node, Real[]> {
+  rootMask?: Real[],
+): { restAtP: Map<Node, Real[]>; aOut: Map<Node, Real[]> } {
   const restAtP = new Map<Node, Real[]>();
   const A_out = new Map<Node, Real[]>();
-  A_out.set(root, zeros(A));
+  A_out.set(root, rootMask ? rootMask.slice() : zeros(A));
   for (const p of [...prefels.postorderNodes].reverse()) {     // preorder
     const kids = prefels.parentToChildrenMap.get(p) ?? [];
     if (kids.length === 0) continue;
@@ -309,7 +327,16 @@ function upPass(
       A_out.set(c, pullUp(logExpByEdge.get(makeBranchKey(p, c))!, acc, block, A, bs));
     }
   }
-  return restAtP;
+  return { restAtP, aOut: A_out };
+}
+
+/** carried-clv surrogate combine consumes only the pre-edge `restAtP` — a thin wrapper over
+ *  the shared {@link insideOutsideMessages} (bit-identical to the former inline pass). */
+function upPass(
+  down: Map<Node, Real[]>, prefels: PrecomputedFelsensteinParams,
+  logExpByEdge: Map<BranchKey, number[][][]>, root: Node, block: SymIndex[][], A: number, bs: number,
+): Map<Node, Real[]> {
+  return insideOutsideMessages(down, prefels, logExpByEdge, root, block, A, bs).restAtP;
 }
 
 /** clvX = CLV of pruned subtree X at the attachment point x (prefelsX rooted at x). */
