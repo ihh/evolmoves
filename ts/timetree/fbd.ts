@@ -43,7 +43,9 @@
  * `bd.turnover`, `fbd.serialRate`.
  */
 import { Tree, Node, degree, GetTreeNodes } from '../tree';
-import { ChainState, StateSlot, LogTargetTerm, Operator, OperatorAdaptArgs, EffectClass } from '../priors';
+import { ChainState, StateSlot, LogTargetTerm, OperatorAdaptArgs, EffectClass } from '../priors';
+import { type Move } from '../moves/move';
+import { paramSlideDescriptor, type MoveDescriptor } from '../moves/move-descriptor';
 import { nodeTimesFromState } from '../tree-state';
 import { rootAgeLogPrior } from './yule';
 import { lambdaMuFromDiversificationTurnover } from './birth-death';
@@ -195,19 +197,29 @@ function stdNormal(rng: RandomNumberGenerator): Real {
  *  (a clone of `birth-death.ts:DiversificationSlideOperator`).  Proposal `ψ' = ψ·exp(σZ)`;
  *  returns the multiplicative Hastings ratio `log(ψ'/ψ)`.  The runner adds the target-LL +
  *  prior deltas.  Adapts σ toward the 1-D RW optimum (0.44) during burn-in (Extension F). */
-class SerialRateSlideOperator implements Operator {
+class SerialRateSlideOperator implements Move {
     readonly name = 'fbd.serialRateSlide';
     readonly constraints = { preserves: [] };
     readonly effectClass: EffectClass[] = ['param'];
     readonly weight: Real;
     readonly kind = 'mh' as const;
+    readonly descriptor: MoveDescriptor;
     private logSigma: Real;
     private readonly targetRate = 0.44;
 
     constructor(private readonly fallback: Real, weight: Real, initialSigma: Real) {
         this.weight = weight;
         this.logSigma = Util.log(initialSigma);
+        this.descriptor = paramSlideDescriptor({
+            name: this.name, cliFlag: `--weight-${this.name}`, weightKey: `weight_${this.name}`, label: this.name,
+            summary: 'Multiplicative log-space random-walk Metropolis slide on the FBD serial sampling rate ψ.',
+            owner: 'fbd', specRef: '\\secref{fbd}',
+        });
     }
+
+    /** Adaptation state (the `logSigma` RW step) — serialized so it survives a checkpoint resume. */
+    serializeState(): { logSigma: number } { return { logSigma: this.logSigma }; }
+    restoreState(state: unknown): void { this.logSigma = (state as { logSigma: number }).logSigma; }
 
     propose(state: ChainState, rng: RandomNumberGenerator): { proposed: ChainState; logHR: Real } {
         const psi = readScalar(state, SERIAL_RATE_SLOT, this.fallback);
@@ -227,17 +239,25 @@ class SerialRateSlideOperator implements Operator {
 // byte-identical to birth-death.ts (the crBD reparameterisation is shared, \secref{fbd}).
 
 /** Multiplicative log-space RW MH on net diversification `d = λ − μ` (>0). */
-class DiversificationSlideOperator implements Operator {
+class DiversificationSlideOperator implements Move {
     readonly name = 'bd.diversificationSlide';
     readonly constraints = { preserves: [] };
     readonly effectClass: EffectClass[] = ['param'];
     readonly weight: Real;
     readonly kind = 'mh' as const;
+    readonly descriptor: MoveDescriptor;
     private logSigma: Real;
     private readonly targetRate = 0.44;
     constructor(private readonly fallback: Real, weight: Real, initialSigma: Real) {
         this.weight = weight; this.logSigma = Util.log(initialSigma);
+        this.descriptor = paramSlideDescriptor({
+            name: this.name, cliFlag: `--weight-${this.name}`, weightKey: `weight_${this.name}`, label: this.name,
+            summary: 'Multiplicative log-space random-walk Metropolis slide on net diversification d = λ − μ.',
+            owner: 'fbd', specRef: '\\secref{fbd}',
+        });
     }
+    serializeState(): { logSigma: number } { return { logSigma: this.logSigma }; }
+    restoreState(state: unknown): void { this.logSigma = (state as { logSigma: number }).logSigma; }
     propose(state: ChainState, rng: RandomNumberGenerator): { proposed: ChainState; logHR: Real } {
         const d = readScalar(state, DIVERSIFICATION_SLOT, this.fallback);
         const dNew = d * Util.exp(Util.exp(this.logSigma) * stdNormal(rng));
@@ -252,17 +272,33 @@ class DiversificationSlideOperator implements Operator {
 }
 
 /** Logit-space RW MH on turnover `ε = μ/λ` (∈ (0,1)). */
-class TurnoverSlideOperator implements Operator {
+class TurnoverSlideOperator implements Move {
     readonly name = 'bd.turnoverSlide';
     readonly constraints = { preserves: [] };
     readonly effectClass: EffectClass[] = ['param'];
     readonly weight: Real;
     readonly kind = 'mh' as const;
+    readonly descriptor: MoveDescriptor;
     private logSigma: Real;
     private readonly targetRate = 0.44;
     constructor(private readonly fallback: Real, weight: Real, initialSigma: Real) {
         this.weight = weight; this.logSigma = Util.log(initialSigma);
+        this.descriptor = {
+            name: this.name, cliFlag: `--weight-${this.name}`, weightKey: `weight_${this.name}`, label: this.name,
+            tier: 'plugin', owner: 'fbd',
+            summary: 'Logit-space random-walk Metropolis slide on turnover ε = μ/λ ∈ (0,1).',
+            samples: ['param'], preserves: [], kind: 'mh',
+            policy: 'logit-space random-walk Metropolis',
+            cost: { total: 'N·L·A', span: 'log N', memory: 'N·L', class: 'moderate' },
+            gpuKernel: false, batchable: false,
+            db: 'db-validated', adapts: true, specRef: '\\secref{fbd}',
+            modes: ['dated-time-tree'], chainTypes: ['single', 'replica', 'multi-family'], compat: [],
+            whenToEnable: 'auto-enabled with its owning tree prior',
+            fixes: 'resamples the turnover ε parameter', defaultOn: true, defaultWeight: 1,
+        };
     }
+    serializeState(): { logSigma: number } { return { logSigma: this.logSigma }; }
+    restoreState(state: unknown): void { this.logSigma = (state as { logSigma: number }).logSigma; }
     propose(state: ChainState, rng: RandomNumberGenerator): { proposed: ChainState; logHR: Real } {
         const eps = readScalar(state, TURNOVER_SLOT, this.fallback);
         if (!(eps > 0) || !(eps < 1)) {
