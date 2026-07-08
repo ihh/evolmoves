@@ -75,6 +75,21 @@ import { sampleCRPCap2Conditional, sampleCRPConditional, crpLogDensity } from '.
 import { CovariationModel, BlockScorer } from './covariation-model';
 import { readDynfieldParams, latentFieldParamsOf } from './dynfield-moves';
 
+// --- Opt-in repair-decline instrumentation (diagnostics only; off by default). ---
+// The cap-2 / n-ary predictive can honestly DECLINE a reassignment (the reverse of a
+// create-into-block move).  A diagnostic harness can count declines by calling
+// `enableDeclineCounter()`; production leaves the counter null ⇒ zero cost, no ambient
+// state (this replaced the former `TKFDP_DECLINE_COUNT` env gate + `globalThis.__decline`).
+let _declineCounter: { n: number } | null = null;
+/** Turn on (and zero) the repair-decline counter for a diagnostic run. */
+export function enableDeclineCounter(): void { _declineCounter = { n: 0 }; }
+/** Turn the counter back off (production default). */
+export function disableDeclineCounter(): void { _declineCounter = null; }
+/** Reset the counter to zero without disabling it. */
+export function resetDeclineCount(): void { if (_declineCounter) _declineCounter.n = 0; }
+/** The number of declines counted since the counter was enabled/reset (0 if disabled). */
+export function getDeclineCount(): number { return _declineCounter?.n ?? 0; }
+
 /** The flagged-for-reassignment coord-hashes are stored as a `StringMap`
  *  set-as-map (each hash → itself); reuse the StringMap codec (no new codec). */
 export const REASSIGN_SLOT = 'cluster.toReassign';
@@ -461,7 +476,7 @@ export function apexCredDraw(red: CredReduction, alphaZ: number, maxBlockSize: n
     // cap-2 (Potts): the validated, bit-identical predictive.  All surviving blocks are size-2.
     const { partner, declined } = sampleCRPCap2Conditional(wHashes.length, openHashes.length, survivingBlocks.length, alphaZ, rng);
     if (declined) {
-      if (process.env.TKFDP_DECLINE_COUNT === '1') { (globalThis as Record<string, unknown>).__decline = (((globalThis as Record<string, unknown>).__decline as number) ?? 0) + 1; }
+      if (_declineCounter) _declineCounter.n++;
       return { cPrime, declined: true };
     }
     const nW = wHashes.length;
@@ -478,7 +493,7 @@ export function apexCredDraw(red: CredReduction, alphaZ: number, maxBlockSize: n
   const existing: string[][] = [...survivingBlocks, ...openHashes.map((h) => [h])];
   const { groups, declined } = sampleCRPConditional(wHashes.length, existing.map((b) => b.length), alphaZ, maxBlockSize, rng);
   if (declined) {
-    if (process.env.TKFDP_DECLINE_COUNT === '1') { (globalThis as Record<string, unknown>).__decline = (((globalThis as Record<string, unknown>).__decline as number) ?? 0) + 1; }
+    if (_declineCounter) _declineCounter.n++;
     return { cPrime, declined: true };
   }
   // Materialise each final group's members (existing members + the created columns seated into it).
