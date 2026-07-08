@@ -689,6 +689,7 @@ import {
 import type { AlignSubtreeBreakdown, PGAForwardBreakdown, TargetConfig, PluggableFinalTarget } from './mcmc';
 import { makePeeledLogSub } from './felsenstein';
 import { makeCarriedCLVScorer } from './carried-clv';
+import { deferredReattachWeightFromSplit } from './reattach-marginal';
 import {
     LogTargetTerm, ChainState, StateSlot, Operator,
     chainStateFromHistory, sumTermLogProbs, sumTermLogProbsTempered, applyHistoryProposedHooks,
@@ -2179,7 +2180,14 @@ export interface ReattachOpts {
      *  Composes with `dated` (the batched time-valid slide).  When set, `attach`/`K` are
      *  ignored (the batched trial set replaces the single-branch selection).  See the
      *  batched-mode block in {@link reattachMTM} and the {@link batchReattachMTM} alias. */
-    batch?: { N: number; external: 'carried' | 'uniform'; beta?: number; reach?: number };
+    batch?: { N: number; external: 'carried' | 'uniform'; beta?: number; reach?: number;
+              /** M3b deferred-pendant (\secref{deferredpendant}): score each candidate by the pendant
+               *  MARGINAL `deferredWeight` (getLogForward-based) instead of the sampled-pendant
+               *  `logLHPrime − logProbAlignFwd`, and use the winner's already-sampled pendant (the exact
+               *  AlignNodes conditional).  The Rao-Blackwellisation of the pendant within reattachMTM's
+               *  involution — DB-identical to plain BMTR for single-state-path pendants, and the exact
+               *  target marginal otherwise.  Requires `realign:true`. */
+              deferPendant?: boolean };
 }
 
 /** `reattachMTM` — the unified single-target × K-try reattachment MTM
@@ -2452,6 +2460,10 @@ export async function reattachMTM(
     // weight W and the home (reverse) weight W̃ — each (target − align) + prior + lift
     // − logProbMid − [scalar logQ], the Jacobian folded into the wrapper's scalar.
     // W = T_marg · e^L / (h_mid · q), W̃ = … / q̃ (\eqnref{pgamtmweight}).
+    // M3b deferred-pendant: score by the pendant MARGINAL (\secref{deferredpendant}).  Requires the
+    // realigning (w_z) path; only meaningful in batched mode (the whole trial set scored by the marginal).
+    const deferPendant = opts.batch?.deferPendant ?? false;
+    if (deferPendant && !opts.realign) throw new Error('reattachMTM: batch.deferPendant requires realign:true.');
     const reattachWeight = async (
         base: History, baseExtra: Map<string, StateSlot>, ii: Node, ll: Node, nn: Node,
         cand: Candidate, priorOf: (h: History, extra?: Map<string, StateSlot>) => Real,
@@ -2464,9 +2476,24 @@ export async function reattachMTM(
             throw e;
         }
         if (!bd.valid || !isValidHistory(bd.h_prime)) return { logW: -Infinity, logWHome: -Infinity, bd };
-        const w = (bd.logLHPrime - bd.logProbAlignFwd) + priorOf(bd.h_prime, cand.extra)
+        // M3b deferred-pendant (\secref{deferredpendant}): replace the sampled-pendant target part
+        // `logLHPrime − logProbAlignFwd` (a state-PATH estimate) with the pendant MARGINAL
+        // `deferredWeight = log Σ_φ target` (getLogForward-based) — the exact Rao-Blackwellisation.
+        // The lifts/mid/q/prior are UNCHANGED (the pendant lift L_mx was already excluded from
+        // destLiftSum); the winner's pendant is bd.h_prime's already-sampled AlignNodes conditional.
+        let tgtFwd: Real, tgtHome: Real;
+        if (deferPendant) {
+            const [hmP, hxP, lmxP] = DeleteBranch(j, x, bd.h_prime);
+            tgtFwd = (await deferredReattachWeightFromSplit(hmP, hxP, j, x, lmxP, params)).deferredWeight;
+            const [hmH, hxH, lmxH] = DeleteBranch(j, x, base);
+            tgtHome = (await deferredReattachWeightFromSplit(hmH, hxH, j, x, lmxH, params)).deferredWeight;
+        } else {
+            tgtFwd = bd.logLHPrime - bd.logProbAlignFwd;
+            tgtHome = bd.logLHistory - bd.logProbAlignRev;
+        }
+        const w = tgtFwd + priorOf(bd.h_prime, cand.extra)
             + bd.destLiftSum - bd.logProbMidFwd - cand.logQ;
-        const wHome = (bd.logLHistory - bd.logProbAlignRev) + priorOf(base, baseExtra)
+        const wHome = tgtHome + priorOf(base, baseExtra)
             + bd.srcLiftSum - bd.logProbMidRev - cand.logQTilde;
         return {
             logW: Number.isFinite(w) ? w : -Infinity,
@@ -2871,6 +2898,10 @@ export interface BmtrOpts {
     /** 0D trajectory sink (neural-proposal training data): capture the N-candidate
      *  forward selection.  Off ⇒ undefined trace ⇒ bit-identical. */
     logTrajectory?: boolean;
+    /** M3b deferred-pendant (\secref{deferredpendant}): score each candidate by the pendant
+     *  MARGINAL instead of the sampled-pendant estimate (the exact Rao-Blackwellisation; the
+     *  winner keeps its AlignNodes-sampled pendant).  Requires `realign:true`. */
+    deferPendant?: boolean;
     /** Mode-2 (dated) coordinate (\secref{timingwrapper}): the batched generalisation of
      *  the time-valid subtree-slide.  The candidate set is the time-valid target edges of
      *  the contracted tree; each candidate draws a node age t_m ∼ U(window) + created-edge
@@ -2921,7 +2952,7 @@ export async function batchReattachMTM(
         realign: opts.realign, K: 1, pendant: opts.pendant, attach: 'uniform',
         dated: opts.dated ? { ucln: opts.dated.ucln, reach: opts.dated.reach } : undefined,
         logTrajectory: opts.logTrajectory,
-        batch: { N: opts.N, external: opts.external, beta: opts.beta, reach: opts.reach },
+        batch: { N: opts.N, external: opts.external, beta: opts.beta, reach: opts.reach, deferPendant: opts.deferPendant },
     }, currentExtra, terms);
 }
 
