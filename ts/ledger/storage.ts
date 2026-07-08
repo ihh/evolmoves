@@ -5,12 +5,12 @@
  * cross-row transactions), which is exactly what makes it lift to DynamoDB.  All methods are async so the
  * (synchronous) in-memory + SQLite stores and the (asynchronous) DynamoDB store share one signature.
  */
-import type { SignedBlock, KeyClaim, LedgerTier, PlatformFingerprint } from './block';
+import type { SignedBlock, KeyClaim, LedgerTier, PlatformFingerprint, CodeProvenance } from './block';
 
 /** The provenance a single post attests (see `./platform`): which kernel code + platform class produced it.
  *  Retained PER POST so a transition confirmed on several platforms keeps every platform's attestation
  *  (cross-implementation concordance + GPU/OS forensic grouping). */
-export interface PostAttestation { codeHash: string; platform: PlatformFingerprint; }
+export interface PostAttestation { code: CodeProvenance; platform: PlatformFingerprint; }
 
 /** A submitted manifest = one crowdsourcing problem (model + data + immutable epoch size N). */
 export interface ManifestRecord {
@@ -35,7 +35,7 @@ export interface BlockRecord {
     blockId: string;
     firstPoster: string;                // discoverer (earliest postedAt) — never overwritten
     firstPostedAt: number;
-    // The discoverer's own attestation lives on `block` (block.codeHash / block.platform); each CONFIRMER's
+    // The discoverer's own attestation lives on `block` (block.code / block.platform); each CONFIRMER's
     // attestation is retained here per-post, since only the discoverer's SignedBlock is stored in `block`.
     confirmers: { signer: string; postedAt: number; attestation?: PostAttestation }[];
 }

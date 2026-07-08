@@ -78,9 +78,9 @@ export async function postBlock(store: StoragePort, signed: SignedBlock, now: nu
         if (!parents.some((p) => linksTo(p.block, signed))) return { status: 'rejected', reason: 'no linking parent' };
     }
     // Retain this post's provenance attestation (if any) so a transition confirmed on several platforms keeps
-    // every platform's (codeHash, platform) — cross-implementation concordance + GPU/OS forensic grouping.
-    const attestation = (signed.codeHash !== undefined && signed.platform !== undefined)
-        ? { codeHash: signed.codeHash, platform: signed.platform } : undefined;
+    // every platform's (code, platform) — cross-implementation concordance + GPU/OS forensic grouping.
+    const attestation = (signed.code !== undefined && signed.platform !== undefined)
+        ? { code: signed.code, platform: signed.platform } : undefined;
     const id = blockId(signed);
     const existing = await store.getBlock(id);
     if (existing) {
@@ -89,7 +89,7 @@ export async function postBlock(store: StoragePort, signed: SignedBlock, now: nu
         if (signed.signer !== existing.firstPoster) await store.addConfirmer(id, signed.signer, now, attestation);
         return { status: 'confirmation', blockId: id };
     }
-    // The discoverer's own attestation rides on the stored `block` (block.codeHash / block.platform).
+    // The discoverer's own attestation rides on the stored `block` (block.code / block.platform).
     await store.putBlock({ block: signed, blockId: id, firstPoster: signed.signer, firstPostedAt: now, confirmers: [] });
     return { status: 'discovery', blockId: id };
 }
