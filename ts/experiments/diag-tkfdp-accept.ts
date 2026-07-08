@@ -8,6 +8,7 @@ import { parseTreeAndMSA, History } from '../history';
 import { runMCMC, MoveType } from '../mcmc-runner';
 import { StateSlot } from '../priors';
 import { columnCRPCap2Prior } from '../cluster/column-crp';
+import { enableDeclineCounter, getDeclineCount } from '../cluster/reassign';
 
 const bin: Alphabet = ['0', '1'];
 function rev(pi: number[], rho: number): DenseRateMatrix {
@@ -30,15 +31,14 @@ async function main() {
     prop.set(mt, (prop.get(mt) ?? 0) + 1);
     if (a) acc.set(mt, (acc.get(mt) ?? 0) + 1);
   };
-  process.env.TKFDP_DECLINE_COUNT = '1';
-  (globalThis as Record<string, unknown>).__decline = 0;
+  enableDeclineCounter();
   await runMCMC(h0, {
     seed: 7, params: base, numIterations: N,
     moveWeights: { alignSubtree: 1, alignBranch: 1, alignNode: 1 } as never,
     bandWidth: Infinity, subtreeExpansionProb: 0.5, strictMoves: true, priorTerms: [term],
     onSampleState, skipSampledHistoriesStorage: true,
   });
-  const decline = (globalThis as Record<string, unknown>).__decline as number;
+  const decline = getDeclineCount();
   process.stderr.write(`\nH${process.env.HNZ === '1' ? '≠0' : '≡0'}  N=${N}  α_z=${alphaZ}  (full envelope)\n`);
   let totalAlignProp = 0, totalAlignAcc = 0;
   for (const mt of ['alignBranch', 'alignNode', 'alignSubtree', 'cluster.reassignColumns']) {
