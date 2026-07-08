@@ -67,6 +67,18 @@ function isActiveValue(spec: OptionSpec, value: unknown): boolean {
     return true;
 }
 
+/**
+ * Is the mcmc option `key` DELIBERATELY ACTIVE in a manifest, per the SAME {@link isActiveValue} notion this
+ * module's pre-flight uses (boolean → only when `true`; else defined AND moved off its coerced default)?
+ * Public so other ledger provenance code (e.g. active-plugin inference in `plugin-provenance.ts`) reuses the
+ * ONE active-value definition rather than duplicating it.  An unknown key (not in the mcmc spec) is inactive
+ * — there is no spec to judge it against.
+ */
+export function isOptionActive(key: string, value: unknown): boolean {
+    const spec = MCMC_SPEC_BY_KEY.get(key);
+    return spec ? isActiveValue(spec, value) : false;
+}
+
 export interface ManifestRoleResult {
     /** true iff the manifest carries no deliberately-active tier-forcing option (non-binding does NOT
      *  make it not-ok — non-binding fields are harmless noise, only warned about). */
