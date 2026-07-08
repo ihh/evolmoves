@@ -60,6 +60,8 @@
  */
 import { History } from '../history';
 import { ChainState, StateSlot, LogTargetTerm, Operator, OperatorAdaptArgs, EffectClass, LikelihoodFactorOverride } from '../priors';
+import { type Move } from '../moves/move';
+import { paramSlideDescriptor, type MoveDescriptor } from '../moves/move-descriptor';
 import { ColumnLogProb } from '../felsenstein';
 import { ColumnResidues } from '../msa';
 import { buildClusterContext, ClusterContext } from '../cluster/cluster-likelihood';
@@ -301,19 +303,28 @@ function stdNormal(rng: RandomNumberGenerator): Real {
  *  Gaussian is symmetric in log-space and cancels); the runner adds the target + prior deltas.
  *  The ω2 ≥ 1 constraint is NOT enforced here (it lives in `logProb` as a −∞ reject, so the
  *  Hastings symmetry stays intact — see the module header). */
-class OmegaSlideOperator implements Operator {
+class OmegaSlideOperator implements Move {
     readonly constraints = { preserves: [] };
     readonly effectClass: EffectClass[] = ['param'];
     readonly weight: Real;
     readonly kind = 'mh' as const;
     readonly name: string;
+    readonly descriptor: MoveDescriptor;
     private logSigma: Real;
     private readonly targetRate = 0.44;
     constructor(private readonly index: 0 | 1, private readonly fallback: [Real, Real], weight: Real, initialSigma: Real) {
         // No term-name prefix: the runner displays `${termName}.${op.name}` ⇒ `branchSiteOmega.omega0Slide`.
         this.name = index === 0 ? 'omega0Slide' : 'omega2Slide';
         this.weight = weight; this.logSigma = Util.log(initialSigma);
+        this.descriptor = paramSlideDescriptor({
+            name: this.name, cliFlag: `--weight-${this.name}`, weightKey: `weight_${this.name}`, label: this.name,
+            summary: `Multiplicative log-space random-walk Metropolis slide on branch-site ω${index === 0 ? '0' : '2'}.`,
+            owner: 'branchSiteOmega', specRef: '\\secref{branchsite}',
+        });
     }
+    /** Explicit adaptation state (the `logSigma` step size) — checkpoint-serializable, not buried in a closure. */
+    serializeState(): { logSigma: number } { return { logSigma: this.logSigma }; }
+    restoreState(state: unknown): void { this.logSigma = (state as { logSigma: number }).logSigma; }
     propose(state: ChainState, rng: RandomNumberGenerator): { proposed: ChainState; logHR: Real } {
         const cur = readOmegas(state.extra, this.fallback);
         const x = cur[this.index];
@@ -341,59 +352,101 @@ function drawCategoricalLog(logW: Real[], rng: RandomNumberGenerator): number {
     return logW.length - 1;
 }
 
+/** Inline `MoveDescriptor` for an exact-Gibbs plugin operator (no adapt ⇒ stateless; `paramSlideDescriptor`
+ *  can't be reused because it forces `kind:'mh'` + `samples:['param']`). */
+function branchSiteGibbsDescriptor(o: { name: string; summary: string; samples: EffectClass[]; fixes: string }): MoveDescriptor {
+    return {
+        name: o.name, cliFlag: `--weight-${o.name}`, weightKey: `weight_${o.name}`, label: o.name,
+        tier: 'plugin', owner: 'branchSiteOmega',
+        summary: o.summary, samples: o.samples, preserves: [], kind: 'gibbs',
+        policy: 'exact Gibbs full-conditional draw',
+        cost: { total: 'N·L·A', span: 'log N', memory: 'N·L', class: 'moderate' },
+        gpuKernel: false, batchable: false,
+        db: 'gibbs-exact', adapts: false, specRef: '\\secref{branchsite}',
+        modes: ['free-branch-lengths', 'dated-time-tree'],
+        chainTypes: ['single', 'replica', 'multi-family'],
+        compat: [],
+        whenToEnable: 'auto-enabled with its owning model factor', fixes: o.fixes,
+        defaultOn: true, defaultWeight: 1,
+    };
+}
+
 /** Per-site finite-mixture Gibbs reassignment: each column's exact full conditional over the 4
  *  site-classes is `p(z_c=k) ∝ p_k · f_c(k)`, with `f_c(k)` the branch-masked column LL from the
  *  ω-keyed cache.  `kind:'gibbs'` (deterministic accept). */
+class BranchSiteReassignGibbsOperator implements Move {
+    readonly name = 'branchSite.reassignGibbs';
+    readonly constraints = { preserves: [] };
+    readonly effectClass: EffectClass[] = ['partition'];
+    readonly kind = 'gibbs' as const;
+    readonly weight: Real;
+    readonly descriptor: MoveDescriptor;
+    // Pure per-history likelihood memoization (not chain state — a fresh cache recomputes identically),
+    // so no serializeState is required by the Move contract.
+    private readonly cache: BranchSiteColumnLLCache;
+    constructor(private readonly cfg: BranchSiteOmegaConfig, weight: Real, private readonly subsample: Real) {
+        this.weight = weight;
+        this.cache = new BranchSiteColumnLLCache(cfg.kappa, cfg.codonFreqs, cfg.normalize, cfg.foregroundOf);
+        this.descriptor = branchSiteGibbsDescriptor({
+            name: this.name, samples: ['partition'],
+            summary: 'Exact per-site Gibbs reassignment over the 4 branch-site ω classes.',
+            fixes: 'resamples the per-column site-class assignment',
+        });
+    }
+    propose(state: ChainState, rng: RandomNumberGenerator): { proposed: ChainState; logHR: Real } {
+        const ctx = buildClusterContext(state.history);
+        const [omega0, omega2] = readOmegas(state.extra, this.cfg.initialOmegas);
+        const table = this.cache.get(state.history, ctx, omega0, omega2);
+        const logW0 = readWeights(state.extra).map(x => Util.log(x));
+        const assign = readSiteClass(state.extra);
+        const sweep = ctx.msa.filter(() => this.subsample >= 1 || rng() < this.subsample);
+        for (const col of sweep) {
+            const key = ctx.colHash.get(col)!;
+            const f = table.get(key)!;
+            const logW: Real[] = new Array(N_SITE_CLASSES);
+            for (let k = 0; k < N_SITE_CLASSES; k++) logW[k] = logW0[k] + f[k];
+            assign.set(key, drawCategoricalLog(logW, rng));
+        }
+        const strMap = new Map<string, string>();
+        for (const [k, v] of assign) strMap.set(k, String(v));
+        const patched = new Map(state.extra);
+        patched.set(BRANCH_SITE_OMEGA_CLASS_SLOT, { kind: 'StringMap', value: strMap });
+        return { proposed: { history: state.history, extra: patched }, logHR: 0 };
+    }
+}
 export function branchSiteReassignGibbsOperator(cfg: BranchSiteOmegaConfig, weight: Real, subsample: Real): Operator {
-    const cache = new BranchSiteColumnLLCache(cfg.kappa, cfg.codonFreqs, cfg.normalize, cfg.foregroundOf);
-    return {
-        name: 'branchSite.reassignGibbs',
-        constraints: { preserves: [] },
-        effectClass: ['partition'] as EffectClass[],
-        kind: 'gibbs',
-        weight,
-        propose: (state: ChainState, rng: RandomNumberGenerator): { proposed: ChainState; logHR: Real } => {
-            const ctx = buildClusterContext(state.history);
-            const [omega0, omega2] = readOmegas(state.extra, cfg.initialOmegas);
-            const table = cache.get(state.history, ctx, omega0, omega2);
-            const logW0 = readWeights(state.extra).map(x => Util.log(x));
-            const assign = readSiteClass(state.extra);
-            const sweep = ctx.msa.filter(() => subsample >= 1 || rng() < subsample);
-            for (const col of sweep) {
-                const key = ctx.colHash.get(col)!;
-                const f = table.get(key)!;
-                const logW: Real[] = new Array(N_SITE_CLASSES);
-                for (let k = 0; k < N_SITE_CLASSES; k++) logW[k] = logW0[k] + f[k];
-                assign.set(key, drawCategoricalLog(logW, rng));
-            }
-            const strMap = new Map<string, string>();
-            for (const [k, v] of assign) strMap.set(k, String(v));
-            const patched = new Map(state.extra);
-            patched.set(BRANCH_SITE_OMEGA_CLASS_SLOT, { kind: 'StringMap', value: strMap });
-            return { proposed: { history: state.history, extra: patched }, logHR: 0 };
-        },
-    };
+    return new BranchSiteReassignGibbsOperator(cfg, weight, subsample);
 }
 
 /** Conjugate Gibbs draw of the site-class weights `p | z ~ Dirichlet(δ + n)` (finite mixture +
  *  symmetric-Dirichlet prior ⇒ exact conjugate posterior).  `kind:'gibbs'`. */
+class BranchSiteWeightGibbsOperator implements Move {
+    readonly name = 'branchSite.weightGibbs';
+    readonly constraints = { preserves: [] };
+    readonly effectClass: EffectClass[] = ['param'];
+    readonly kind = 'gibbs' as const;
+    readonly weight: Real;
+    readonly descriptor: MoveDescriptor;
+    constructor(private readonly cfg: BranchSiteOmegaConfig, weight: Real) {
+        this.weight = weight;
+        this.descriptor = branchSiteGibbsDescriptor({
+            name: this.name, samples: ['param'],
+            summary: 'Conjugate Dirichlet draw of the branch-site class weights.',
+            fixes: 'resamples the site-class mixture weights',
+        });
+    }
+    propose(state: ChainState, rng: RandomNumberGenerator): { proposed: ChainState; logHR: Real } {
+        const ctx = buildClusterContext(state.history);
+        const n = siteClassBlockSizes(readSiteClass(state.extra), ctx);
+        const post = this.cfg.dirichletPrior.map((a, k) => a + n[k]);
+        const wNew = sampleDirichlet(post, rng);
+        const patched = new Map(state.extra);
+        patched.set(BRANCH_SITE_OMEGA_WEIGHT_SLOT, { kind: 'RealArray', value: wNew });
+        return { proposed: { history: state.history, extra: patched }, logHR: 0 };
+    }
+}
 export function branchSiteWeightGibbsOperator(cfg: BranchSiteOmegaConfig, weight: Real): Operator {
-    return {
-        name: 'branchSite.weightGibbs',
-        constraints: { preserves: [] },
-        effectClass: ['param'] as EffectClass[],
-        kind: 'gibbs',
-        weight,
-        propose: (state: ChainState, rng: RandomNumberGenerator): { proposed: ChainState; logHR: Real } => {
-            const ctx = buildClusterContext(state.history);
-            const n = siteClassBlockSizes(readSiteClass(state.extra), ctx);
-            const post = cfg.dirichletPrior.map((a, k) => a + n[k]);
-            const wNew = sampleDirichlet(post, rng);
-            const patched = new Map(state.extra);
-            patched.set(BRANCH_SITE_OMEGA_WEIGHT_SLOT, { kind: 'RealArray', value: wNew });
-            return { proposed: { history: state.history, extra: patched }, logHR: 0 };
-        },
-    };
+    return new BranchSiteWeightGibbsOperator(cfg, weight);
 }
 
 // ---------------------------------------------------------------------------------------------
