@@ -81,3 +81,29 @@ batched evaluation is a numerical accelerator only: the reference is the per-can
 \algoref{alignnodes}, and the acceptance arithmetic \eqnref{batchaccept} is computed in the exact
 (double-precision) tier, so the reduced-precision batch enters selection and the acceptance sum without
 affecting the target.  \cite{LiuLiangWong2000, RedelingsSuchard2005}
+
+\subsection{Deferred-pendant scoring}
+\seclabel{deferredpendant}
+
+The batched weight \eqnref{batchweight} is the pendant-\emph{marginal} $\targetdistribution^{\rm marg}$
+at a sampled midpoint, and the pendant alignment need not be sampled to evaluate it.  Write the
+attachment as $(c,\phi_{mx})$: the coordinate $c$ (target branch, split, pendant length) together with
+the sampled midpoint path fixes the attachment node $m$ and its columns; $\phi_{mx}$ is the
+pendant $m\!\to\!x$ alignment.  Two facts separate the two auxiliaries.  First, the midpoint path is a
+triad-HMM \emph{proposal} (\algoref{samplemidpoint}), not exact, so it is sampled per candidate and corrected
+by $\log h^{\rm mid}_k$ --- unchanged from \eqnref{batchweight}.  Second, \emph{given} the sampled
+midpoint the pendant pair-HMM Forward is the exact conditional $\targetdistribution(\phi_{mx}\mid m)$;
+equivalently the per-candidate weight
+$\log\targetdistribution(\history'_k)-\log\proposal(\phi_{mx})$ is independent of $\phi_{mx}$, because
+the pendant state-path lift $L_{mx}$ cancels from the augmented weight \eqnref{batchweight}.
+
+The pendant may therefore be \emph{deferred}: score each candidate by its pendant marginal --- the
+Forward likelihood of \algoref{alignnodes}, evaluated over the whole batch by \secref{batchforward} ---
+select $k^\star$ by \eqnref{batchaccept}, and sample the concrete $\phi_{mx}$ for the selected candidate
+alone, with no change to the weight or the acceptance.  The marginal used is the
+\emph{state-path-augmented} pendant likelihood (the Forward sums the pair-HMM state paths, matching the
+augmented-target weight of \eqnref{batchweight}), not the indel-ordering-marginalised alignment
+likelihood; subtracting the ancestral length prior to recover the latter would move the weight off the
+target and must not be done.  The winner's single pendant is drawn by the exact single-branch alignment
+Gibbs \cite{HolmesBruno2001}, so the deferred move reproduces \algoref{prunegraftalign}'s law with one
+pendant sample per accepted move instead of one per candidate.  \cite{LiuLiangWong2000, RedelingsSuchard2005}
