@@ -28,6 +28,8 @@
  */
 import { Tree, Node, degree, GetTreeNodes } from '../tree';
 import { ChainState, StateSlot, LogTargetTerm, Operator, OperatorAdaptArgs, EffectClass } from '../priors';
+import { type Move } from '../moves/move';
+import { paramSlideDescriptor, type MoveDescriptor } from '../moves/move-descriptor';
 import { nodeTimesFromState } from '../tree-state';
 import { rootAgeLogPrior } from './yule';
 import { bdskyLogDensity, bdskyTreeStats, equidistantChangeTimes } from './bdsky';
@@ -149,16 +151,24 @@ function stdNormal(rng: RandomNumberGenerator): Real {
 }
 
 /** Multiplicative (log-space) RW MH on a positive scalar slot (R_0, δ, or N). */
-class LogSlideOperator implements Operator {
+class LogSlideOperator implements Move {
     readonly constraints = { preserves: [] };
     readonly effectClass: EffectClass[] = ['param'];
     readonly weight: Real;
     readonly kind = 'mh' as const;
+    readonly descriptor: MoveDescriptor;
     private logSigma: Real;
     private readonly targetRate = 0.44;
     constructor(readonly name: string, private readonly slot: string, private readonly fallback: Real, weight: Real, initialSigma: Real) {
         this.weight = weight; this.logSigma = Util.log(initialSigma);
+        this.descriptor = paramSlideDescriptor({
+            name: this.name, cliFlag: `--weight-${this.name}`, weightKey: `weight_${this.name}`, label: this.name,
+            summary: `Multiplicative log-space random-walk Metropolis slide on the '${this.slot}' scalar.`,
+            owner: 'bdsir', specRef: '\\secref{bdsir}',
+        });
     }
+    serializeState(): { logSigma: number } { return { logSigma: this.logSigma }; }
+    restoreState(state: unknown): void { this.logSigma = (state as { logSigma: number }).logSigma; }
     propose(state: ChainState, rng: RandomNumberGenerator): { proposed: ChainState; logHR: Real } {
         const x = readScalar(state, this.slot) ?? this.fallback;
         const xNew = x * Util.exp(Util.exp(this.logSigma) * stdNormal(rng));
@@ -173,17 +183,33 @@ class LogSlideOperator implements Operator {
 }
 
 /** Logit-space RW MH on the sampling proportion s ∈ (0,1). */
-class SamplingProportionSlideOperator implements Operator {
+class SamplingProportionSlideOperator implements Move {
     readonly name = 'bdsir.sSlide';
     readonly constraints = { preserves: [] };
     readonly effectClass: EffectClass[] = ['param'];
     readonly weight: Real;
     readonly kind = 'mh' as const;
+    readonly descriptor: MoveDescriptor;
     private logSigma: Real;
     private readonly targetRate = 0.44;
     constructor(private readonly fallback: Real, weight: Real, initialSigma: Real) {
         this.weight = weight; this.logSigma = Util.log(initialSigma);
+        this.descriptor = {
+            name: this.name, cliFlag: `--weight-${this.name}`, weightKey: `weight_${this.name}`, label: this.name,
+            tier: 'plugin', owner: 'bdsir',
+            summary: 'Logit-space random-walk Metropolis slide on the sampling proportion s ∈ (0,1).',
+            samples: ['param'], preserves: [], kind: 'mh',
+            policy: 'logit-space random-walk Metropolis',
+            cost: { total: 'N·L·A', span: 'log N', memory: 'N·L', class: 'moderate' },
+            gpuKernel: false, batchable: false,
+            db: 'db-validated', adapts: true, specRef: '\\secref{bdsir}',
+            modes: ['dated-time-tree'], chainTypes: ['single', 'replica', 'multi-family'], compat: [],
+            whenToEnable: 'auto-enabled with its owning tree prior',
+            fixes: 'resamples the sampling-proportion s parameter', defaultOn: true, defaultWeight: 1,
+        };
     }
+    serializeState(): { logSigma: number } { return { logSigma: this.logSigma }; }
+    restoreState(state: unknown): void { this.logSigma = (state as { logSigma: number }).logSigma; }
     propose(state: ChainState, rng: RandomNumberGenerator): { proposed: ChainState; logHR: Real } {
         const s = readScalar(state, S_SLOT) ?? this.fallback;
         if (!(s > 0) || !(s < 1)) return { proposed: { history: state.history, extra: state.extra }, logHR: -Infinity };
