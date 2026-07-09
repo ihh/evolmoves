@@ -33,6 +33,9 @@ import { branchLengthsStateSlot, validateTreeStateMode, validateCalibrationManda
 import { coreMoveRegistry, type MoveExecContext } from './moves/core-moves';
 import { moveRegistry } from './moves/move-registry';
 import { moveClassOf, type MoveClass } from './moves/move-descriptor';
+import {
+    type MoveTypePolicy, type ActiveMove, policyWeights, sampleByCumulative, sumWeights, logProbOf,
+} from './nn/movetype/policy';
 import { timeValidEdges, TimeValidEdge } from './timetree/topology';
 import { lognormalLogDensity } from './timetree/clocks';
 import { windowedStructureESS, robinsonFouldsDistance, traceStopESS } from './diagnostics';
@@ -1065,6 +1068,13 @@ export interface MCMCConfig {
      *  `adaptMoveWeights` is on, adaptation retunes the `m_i` and renormalises them WITHIN each class, so
      *  it can never disturb the `C_class` balance the user set here. */
     classWeights?: Partial<Record<MoveClass, number>>;
+    /** Axis-A NEURAL MOVE-TYPE POLICY (`doc/plans/nn-movetype-policy.md`): a state-dependent reweighting of
+     *  the move-type selection, `p(m|x) ∝ w_m·exp(g_θ(class(m);x))` (class head).  When set, the runner samples
+     *  the move type from this policy AND composes the required acceptance correction
+     *  `log p(m|x') − log p(m|x)` into the single {@link kernelAccept} (the OUTER-selection ratio does not
+     *  cancel).  `classResidual≡0` ⇒ `p ∝ w` ⇒ bit-identical to the fixed-weight runner.  Omitted ⇒ the
+     *  ordinary `selectMove` path (bit-identical).  See {@link MoveTypePolicy}. */
+    moveTypePolicy?: MoveTypePolicy;
     /** SlideNode-family tunables (\secref{slidenode}).  `slideReach` is the
      *  graph-distance cap of the local attachment set; `slideDecay` the geometric
      *  weight per extra edge (1 = uniform within reach) for the single-MH
@@ -3893,6 +3903,32 @@ export async function runMCMC(
     // Forward to CPU via 'felsenstein'/'neither').  Run-scoped: restored below.
     const prevGpuPolicy = getGpuPolicyRaw();
     if (config.gpuPolicy) setGpuPolicy(config.gpuPolicy);
+
+    // Axis-A move-type policy (`config.moveTypePolicy`, doc/plans/nn-movetype-policy.md).  The active moves in
+    // selectMove ORDER with their LIVE effective weights (the `wXX` lets — retuned by adaptation — + the
+    // term-ops) and each move's MoveClass, so `policyWeights` reduces to `selectMove` at `g_θ≡0` (same order,
+    // same weights).  `getW` closures read the live lets.  Nothing runs unless `moveTypePolicy` is set.
+    const moveTypePolicy = config.moveTypePolicy;
+    const builtinPolicyOrder: [MoveType, () => number][] = [
+        ['alignSubtree', () => wAS], ['alignBranch', () => wAB], ['alignNode', () => wAN],
+        ['alignBranchFull', () => wABF], ['alignNodeFull', () => wANF],
+        ['pruneGraftAlign', () => wPGA], ['pruneGraft', () => wPG],
+        ['nniAlign', () => wNNIA], ['nni', () => wNNI], ['tkfdpTopology', () => wTkfdpTopo],
+        ['treeScale', () => wTS], ['branchSlide', () => wBS], ['sliceBranch', () => wSB],
+        ['slideNode', () => wSN], ['slideNodeAlign', () => wSNA], ['reattachMtm', () => wSPM],
+        ['batchReattach', () => wBMTR], ['timeValidSlideMtm', () => wTVSM], ['timeValidSlide', () => wTVS],
+    ];
+    const enumeratePolicyMoves = (): { sel: MoveSelection; active: ActiveMove }[] => {
+        const out: { sel: MoveSelection; active: ActiveMove }[] = [];
+        for (const [type, getW] of builtinPolicyOrder) {
+            out.push({ sel: { kind: 'builtin', type }, active: { weight: getW(), cls: classOfMove(type) } });
+        }
+        for (let i = 0; i < termOps.length; i++) {
+            out.push({ sel: { kind: 'termOp', index: i }, active: { weight: termOps[i].weight, cls: termOps[i].op.effectClass?.[0] } });
+        }
+        return out;
+    };
+
     try {
     for (let iter = startIter; iter < config.numIterations; iter++) {
         currentIter = iter;
@@ -3920,7 +3956,38 @@ export async function runMCMC(
         // below; the accept block re-derives independently via evalLL when
         // the move's proposedExtra changes currentExtra.
         const iterParams = tkf92ParamsFromState(currentExtra, config.params);
-        const sel = selectMove(rng() * totalWeight);
+        // Axis-A: sample the move type from the policy `p(m|x) ∝ w_m·exp(g_θ(class))` (state-dependent), and
+        // stash what the acceptance correction `log p(m|x') − log p(m|x)` needs.  `g_θ≡0` ⇒ same distribution
+        // as `selectMove`.  No policy ⇒ the ordinary `selectMove` path (bit-identical).
+        let sel: MoveSelection;
+        let policySel: { active: ActiveMove[]; chosenIdx: number; logPcur: Real } | undefined;
+        if (moveTypePolicy) {
+            const moves = enumeratePolicyMoves();
+            const active = moves.map(m => m.active);
+            const weights = policyWeights(active, moveTypePolicy, { history: current, extra: currentExtra });
+            const chosenIdx = sampleByCumulative(weights, rng() * sumWeights(weights));
+            sel = moves[chosenIdx].sel;
+            policySel = { active, chosenIdx, logPcur: logProbOf(weights, chosenIdx) };
+        } else {
+            sel = selectMove(rng() * totalWeight);
+        }
+        // The move-type selection ratio `Δsel = log p(m|x') − log p(m|x)` (0 without a policy, or with the
+        // DB-gate negative control).  `kernelAccept` composes it into the single acceptance.
+        const selectionLogRatio = (proposedHistory: History, proposedExtra: Map<string, StateSlot>): Real => {
+            if (!moveTypePolicy || moveTypePolicy.omitSelectionCorrection || !policySel) return 0;
+            const wProp = policyWeights(policySel.active, moveTypePolicy, { history: proposedHistory, extra: proposedExtra });
+            return logProbOf(wProp, policySel.chosenIdx) - policySel.logPcur;
+        };
+        // The single kernel-accept with the axis-A correction.  A Gibbs move under a state-dependent policy is
+        // no longer deterministic-accept: Metropolise it on `Δsel` (logHR 0 + a fresh accept draw).
+        const decideOutcome = (proposal: MoveProposal): MoveOutcome => {
+            const dSel = selectionLogRatio(proposal.proposed, proposal.proposedExtra ?? currentExtra);
+            if (dSel === 0) return kernelAccept(proposal, current);
+            if (proposal.kind === 'gibbs') {
+                return kernelAccept({ ...proposal, kind: undefined, acceptDraw: Util.log(rng()), logHR: 0 }, current, dSel);
+            }
+            return kernelAccept(proposal, current, dSel);
+        };
         // For wall-clock + perIterMoveType + onProposal callbacks, lumped
         // term-ops report as `'termOperator'`; per-op detail goes into
         // `result.termOpAcceptanceCounts` keyed by `${termName}.${opName}`.
@@ -3997,7 +4064,7 @@ export async function runMCMC(
             const proposal: MoveProposal = isGibbs
                 ? { proposed: proposedState.history, kind: 'gibbs', logHR: logAccept, proposedExtra: proposedState.extra }
                 : { proposed: proposedState.history, acceptDraw: Util.log(rng()), logHR: logAccept, proposedExtra: proposedState.extra };
-            outcome = kernelAccept(proposal, current);
+            outcome = decideOutcome(proposal);
             // F5.5 extension F: per-op window bookkeeping for the adapt hook.  Only updates when this op
             // declared `adapt`.
             const windowEntry = adaptWindow.get(sel.index);
@@ -4030,7 +4097,7 @@ export async function runMCMC(
             const proposal = await coreMoveRegistry[moveType as Exclude<MoveType, 'termOperator'>].execute(ctx);
             // THE single kernel accept (spec: the MCMC kernel decides; moves return Hastings ratios).  Axis-A
             // move-type selection ratio composes here as the 3rd arg (M-A0(b); 0 for now ⇒ bit-identical).
-            outcome = kernelAccept(proposal, current);
+            outcome = decideOutcome(proposal);
             // treeScale/branchSlide: adopt the proposal's recomputed {LL, prior} on accept (they carry `newLL`/
             // `newPrior`); other moves leave them undefined ⇒ the post-dispatch refresh recomputes as before.
             if (outcome.accepted && proposal.newLL !== undefined) { currentLL = proposal.newLL; currentPrior = proposal.newPrior!; }
