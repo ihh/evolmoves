@@ -91,6 +91,9 @@ export interface AnalysisHooks {
     /** Cooperative-cancellation predicate ({@link MCMCConfig.shouldStop}) — a Web Worker's Stop button
      *  wires this so the chain halts yet RETURNS NORMALLY, its partial trace preserved. */
     shouldStop?: () => boolean;
+    /** Cooperative scheduler yield ({@link MCMCConfig.cooperativeYield}) — a Web Worker wires a macrotask
+     *  yield so its Stop message is delivered mid-run (so `shouldStop` becomes responsive).  CLI: unset. */
+    cooperativeYield?: () => Promise<void> | void;
 }
 
 /** Everything the CLI's dispatch paths (single / replica / multichain / families)
@@ -1141,6 +1144,7 @@ export async function buildAnalysisConfig(
             logTrajectory: hooks?.logTrajectory,
             onProposal: hooks?.onProposal,
             shouldStop: hooks?.shouldStop,
+            cooperativeYield: hooks?.cooperativeYield,
             adaptMoveWeights,
             moveWeightAdaptObjective,
             moveWeightAdaptInterval,

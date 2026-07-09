@@ -25,6 +25,14 @@ export interface MoveCost {
     class: 'cheap' | 'moderate' | 'expensive';
 }
 
+/** The effort-allocation bucket a move belongs to — the `C_class` axis of the class×move product weight model
+ *  (`doc/proposals/sampler-intent-redesign.md` §2).  Deliberately the SAME taxonomy as the runtime
+ *  {@link import('../priors').EffectClass} (NOT a parallel one): a move's class is its PRIMARY effect,
+ *  `samples[0]` — 'alignment' / 'topology' / 'branchLength' / 'param' (Parameters + Phylodynamics scalars) /
+ *  'ordering' / 'partition'.  The user's class-effort levers (`MCMCConfig.classWeights`) key off this;
+ *  within-class adaptation renormalises the `m_i` per class so those levers are never disturbed. */
+export type MoveClass = EffectClass;
+
 export type MoveTier = 'core' | 'plugin';           // core state-space move vs plugin-owned parameter sampler
 export type MoveKind = 'gibbs' | 'mh';              // exact (100 % accept) vs Metropolis-Hastings
 export type DbStatus = 'gibbs-exact' | 'db-validated' | 'sbc-validated' | 'experimental';
@@ -69,6 +77,12 @@ export interface MoveDescriptor {
 
     // --- behaviour ---
     summary: string;                // one-line human description (the matrix cell / tooltip)
+    /** The effort-allocation bucket for the class×move product weight (`C_class` axis).  The move's PRIMARY
+     *  effect — by convention `samples[0]` — reusing the {@link MoveClass}/`EffectClass` taxonomy.  The core
+     *  registry factories ({@link import('./move-registry')}) always set it, so every REGISTERED move is
+     *  mapped; a hand-authored plugin descriptor MAY omit it, in which case consumers derive it as
+     *  `samples[0]` (the {@link moveClassOf} accessor). */
+    class?: MoveClass;
     samples: EffectClass[];         // what it MUTATES (reuses the runtime effect classes)
     preserves: EffectClass[];       // what it holds fixed (the complement — for composition reasoning)
     kind: MoveKind;
@@ -99,9 +113,16 @@ export interface MoveDescriptor {
     defaultWeight: number;
 }
 
+/** The class×move product-weight bucket of a descriptor — its explicit `class` if set, else its primary
+ *  effect `samples[0]`.  The single source consumers use so a hand-authored descriptor that omits `class`
+ *  still maps correctly (proposal §5: "reuse `samples[0]`'s bucket"). */
+export function moveClassOf(d: Pick<MoveDescriptor, 'class' | 'samples'>): MoveClass {
+    return d.class ?? d.samples[0];
+}
+
 /** Fields every descriptor must define (the well-formedness the drift guardrail checks). */
 export const REQUIRED_DESCRIPTOR_KEYS: (keyof MoveDescriptor)[] = [
-    'name', 'cliFlag', 'weightKey', 'label', 'tier', 'summary', 'samples', 'preserves',
+    'name', 'cliFlag', 'weightKey', 'label', 'tier', 'summary', 'class', 'samples', 'preserves',
     'kind', 'policy', 'cost', 'gpuKernel', 'batchable', 'db', 'adapts',
     'modes', 'chainTypes', 'compat', 'whenToEnable', 'fixes', 'defaultOn', 'defaultWeight',
 ];
@@ -120,7 +141,7 @@ export function paramSlideDescriptor(o: {
     return {
         name: o.name, cliFlag: o.cliFlag, weightKey: o.weightKey, label: o.label,
         tier: 'plugin', owner: o.owner,
-        summary: o.summary, samples: ['param'], preserves: [], kind: 'mh',
+        summary: o.summary, class: 'param', samples: ['param'], preserves: [], kind: 'mh',
         policy: 'multiplicative log-space random-walk Metropolis',
         cost: { total: 'N·L·A', span: 'log N', memory: 'N·L', class: 'moderate' },   // triggers a Felsenstein recompute
         gpuKernel: false, batchable: false,

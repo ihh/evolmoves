@@ -169,16 +169,54 @@ export async function wgslDir(): Promise<string> {
     return _path!.resolve(here, '../../webgpu/kernels/wgsl');
 }
 
-/** Async shader load — works in both Node (reads from disk) and
- *  browser (fetches relative to `baseUrl`).  In browser, `baseUrl`
- *  defaults to `./wgsl/`. */
+/**
+ * Browser-side WGSL source registry.  In the browser there is no filesystem
+ * and a runtime `fetch('./wgsl/<name>')` is fragile: it resolves relative to
+ * the *worker/bundle* location, which under a GitHub-Pages project base path
+ * (`/evolmoves/`) points at a directory that does not exist — the `.wgsl`
+ * files are not emitted as static assets.  Instead, a Vite-compiled entry
+ * eagerly imports every kernel as a raw string (via `import.meta.glob(...,
+ * { query: '?raw', eager: true })`) and injects the resulting
+ * `basename -> source` map here ONCE at startup, before any GPU dispatch.
+ *
+ * `host.ts` is shared Node+browser and therefore cannot itself contain
+ * `import.meta.glob` (Node has no such transform), so this mirrors the
+ * set-once `setGpuPolicy`/`setBackend` injection pattern.  Node is unaffected:
+ * its `loadShaderAsync`/`loadShader` read from disk as before.
+ */
+let _browserShaderSources: Record<string, string> | null = null;
+
+/**
+ * Inject the bundled WGSL sources for the browser (set-once).  MUST be called
+ * from a Vite-compiled entry (the app + the sampler Worker are SEPARATE module
+ * graphs — inject in each that will dispatch on the GPU) before the first
+ * `loadShaderAsync`.  No-op semantics on Node (never called there).
+ */
+export function setBrowserShaderSources(map: Record<string, string>): void {
+    _browserShaderSources = map;
+}
+
+/** Async shader load — works in both Node (reads from disk) and browser
+ *  (reads from the bundled source map injected via {@link setBrowserShaderSources}).
+ *  The optional `baseUrl` is retained for signature compatibility but is
+ *  unused in the browser now that shaders are bundled, not fetched. */
 export async function loadShaderAsync(basename: string, baseUrl?: string): Promise<string> {
+    void baseUrl;
     if (isBrowser()) {
-        const base = baseUrl ?? './wgsl';
-        const url = `${base}/${basename}`;
-        const r = await fetch(url);
-        if (!r.ok) throw new Error(`fetch ${url} failed: ${r.status}`);
-        return r.text();
+        if (!_browserShaderSources) {
+            throw new Error(
+                `WGSL source map not initialised: call setBrowserShaderSources(...) at browser `
+                + `startup before any GPU dispatch (missing shader "${basename}").`,
+            );
+        }
+        const src = _browserShaderSources[basename];
+        if (src === undefined) {
+            throw new Error(
+                `WGSL shader "${basename}" not found in the bundled source map `
+                + `(have: ${Object.keys(_browserShaderSources).join(', ')}).`,
+            );
+        }
+        return src;
     }
     await loadNodeImports();
     const dir = await wgslDir();
