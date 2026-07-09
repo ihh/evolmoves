@@ -326,9 +326,29 @@ tier.
   from an `-m` profile mixture; Goldman-Yang reuses the `-m` codon alphabet). So `-m` = the proposal +
   alphabet + seed; promotion and plugins are the sampled targets.
 
+## ★ EvolBrew page suite — three pages, organized by intent (Ian 2026-07-08)
+
+EvolBrew is three surfaces. Each has (or now has) a design doc; build from those.
+
+1. **Config / runner page** (exists; being polished):
+   - **Sampler panel reorganized around intent** — `doc/proposals/sampler-intent-redesign.md`: the goals/moves/
+     tuning taxonomy, the class×move weight product model (+ presets + per-class ESS guidance), the global-policy
+     registration mechanism, and "preserve alignments when DB-safe". The move-UI refactor lives here.
+   - **Import manifest** — load an existing manifest to reproduce/continue a run (the reverse of the manifest
+     builder; also the ledger "continue this chain" entry). Round-trips the manifest the builder emits.
+   - **Drag-and-drop input + model/param files** — drop sequence/tree/alignment files AND model JSON / param
+     files onto the page (extends the existing direct-entry; auto-detect format, wire into `resolveRunInputs`).
+2. **Ledger admin page** (new) — `doc/proposals/ledger-admin-page.md`: create chain(s), scheduling policy +
+   finished-threshold, progress tracking, signer allowlist (restrict contributions), close/reopen. Owner-
+   authenticated; NOT the solo-runner page, NOT the public leaderboard.
+3. **Results analysis page** (new) — `doc/proposals/results-analysis-page.md`: consensus alignment/tree with
+   per-column/per-branch confidence, param/popgen/phylodynamic posterior visualizations (via the `OutputType`
+   renderer grid), and trace export (BEAST/RevBayes/Tracer/NEXUS). The "post-run analysis view" the handoff notes.
+
 ## Ledger admin options (future — likely NOT in the manifest, Ian 2026-07-08)
 
-A separate *admin* surface (not the solo-runner config page, and probably not the signed manifest):
+Fleshed out in `doc/proposals/ledger-admin-page.md`. A separate *admin* surface (not the solo-runner config
+page, and probably not the signed manifest):
 - **Seed a new chain, or N new chains** for a manifest.
 - **Max-iteration "finished" threshold** — when a chain reaches it, the scheduler stops presenting it as
   available work (the chain is officially complete).
