@@ -7,18 +7,20 @@
  * replaces that chain with one {@link CoreMove} per `moveType`, keyed in {@link coreMoveRegistry}.  The runner
  * builds a {@link MoveExecContext} once at the dispatch point and does `coreMoveRegistry[moveType].execute(ctx)`.
  *
- * BIT-IDENTICAL BY CONSTRUCTION: every `execute` calls the SAME kernel with the SAME arguments in the SAME order
- * as the original branch — it only reads them from `ctx` instead of the runner's closure locals.  No kernel, no
- * argument, no `forkRng(rng)` placement, and no accept logic changes.  The chain trajectory is therefore
- * byte-identical (the `mcmc.test.ts` WASM-drift catcher and the `*bit-identical*` golden traces are the gate).
+ * SPEC-FAITHFUL PROPOSAL FORM (M-A0(b0)): every `execute` returns a pure {@link MoveProposal} — the proposed
+ * history + full `logHR` + its drawn `acceptDraw` — and does NOT decide acceptance.  The runner does the single
+ * {@link kernelAccept} at the dispatch point (composing the axis-A move-type selection ratio).  Bit-identical
+ * when that ratio is 0: the SAME kernel is called with the SAME args in the SAME order and draws its accept RNG
+ * at the SAME position; `acceptDraw < logHR` reproduces the old in-move `log(u) < logHR`.  (The `mcmc.test.ts`
+ * WASM-drift catcher + the `*bit-identical*` golden traces gate this.)
  *
  * NB — the FIRST dispatch branch (the plugin `op.propose(…)` / `termOp` path) is NOT a core move; it stays inline
  * in the runner and never routes through this registry.
  *
- * The `treeScale` / `branchSlide` moves are the only two that decide acceptance inline AND mutate the runner's
- * `currentLL` / `currentPrior` caches (the post-dispatch refresh skips them).  They reach those caches through
- * `ctx.currentLL` / `ctx.currentPrior` (read) + `ctx.setCurrentLL` / `ctx.setCurrentPrior` (write on accept) —
- * preserving the exact update semantics (and the exact number of `evalLL` calls) of the original inline code.
+ * The `treeScale` / `branchSlide` moves are the only two that recompute `{LL, prior}` inside `execute` (to form
+ * their `logHR`).  They READ the caches via `ctx.currentLL` / `ctx.currentPrior` and hand the recomputed values
+ * back on the proposal as `newLL` / `newPrior`; the runner adopts them on accept (so the exact number of
+ * `evalLL` calls is unchanged and the cache semantics match the old inline update).
  */
 import { gpuBatchDeferredForward } from '../webgpu/dispatchers/batched-deferred-forward';
 import { Util } from '../mathutil';
@@ -31,9 +33,9 @@ import type { forkRng } from '../rng';
 import type { branchLengthsStateSlot } from '../tree-state';
 import type { MoveDescriptor } from './move-descriptor';
 import type {
-    MoveType, MoveOutcome, MCMCConfig, LikelihoodWeightConfig, RepairAccept,
-    reattachMTM, batchReattachMTM, sliceBranchMove, bindExtra, stripFactorOverrides,
-    tryAlignSubtree, tryAlignBranch, tryAlignNode, tryTkfdpTopology,
+    MoveType, MoveProposal, MCMCConfig, LikelihoodWeightConfig, RepairAccept,
+    reattachMTMProposal, batchReattachMTMProposal, sliceBranchMoveProposal, bindExtra, stripFactorOverrides,
+    tryAlignSubtreeProposal, tryAlignBranchProposal, tryAlignNodeProposal, tryTkfdpTopologyProposal,
 } from '../mcmc-runner';
 import {
     alignSubtreeDescriptor, alignBranchDescriptor, alignNodeDescriptor,
@@ -81,11 +83,10 @@ export interface MoveExecContext {
     bmtrDeferPendant: boolean;
     logScaleBound: number;
 
-    // --- the runner's {LL, prior} caches (treeScale/branchSlide read + write these) ---
+    // --- the runner's {LL, prior} caches (treeScale/branchSlide READ these to form logHR; the
+    //     recomputed values ride the proposal as `newLL`/`newPrior`, applied by the runner on accept) ---
     currentLL: Real;
     currentPrior: Real;
-    setCurrentLL: (v: Real) => void;
-    setCurrentPrior: (v: Real) => void;
 
     // --- helpers used inline by the branches (module-level; carried so the wrap stays call-for-call identical) ---
     forkRng: typeof forkRng;
@@ -94,20 +95,23 @@ export interface MoveExecContext {
     branchLengthsStateSlot: typeof branchLengthsStateSlot;
     TreeScaling: typeof TreeScaling;
     BranchSliding: typeof BranchSliding;
-    sliceBranchMove: typeof sliceBranchMove;
-    reattachMTM: typeof reattachMTM;
-    batchReattachMTM: typeof batchReattachMTM;
-    tryAlignSubtree: typeof tryAlignSubtree;
-    tryAlignBranch: typeof tryAlignBranch;
-    tryAlignNode: typeof tryAlignNode;
-    tryTkfdpTopology: typeof tryTkfdpTopology;
+    // The pure PROPOSAL variants (the runner does the single kernelAccept; see {@link CoreMove}).
+    sliceBranchMoveProposal: typeof sliceBranchMoveProposal;
+    reattachMTMProposal: typeof reattachMTMProposal;
+    batchReattachMTMProposal: typeof batchReattachMTMProposal;
+    tryAlignSubtreeProposal: typeof tryAlignSubtreeProposal;
+    tryAlignBranchProposal: typeof tryAlignBranchProposal;
+    tryAlignNodeProposal: typeof tryAlignNodeProposal;
+    tryTkfdpTopologyProposal: typeof tryTkfdpTopologyProposal;
 }
 
 /** A self-describing core move: its {@link MoveDescriptor} (metadata) + an `execute` that reproduces the old
  *  dispatch branch verbatim, reading from {@link MoveExecContext}. */
 export interface CoreMove {
     readonly descriptor: MoveDescriptor;
-    execute(ctx: MoveExecContext): Promise<MoveOutcome>;
+    /** Pure PROPOSAL (spec-faithful): compute the proposed history + `logHR` + drawn `acceptDraw`, no
+     *  decision.  The runner does the single {@link kernelAccept}, composing the axis-A selection ratio. */
+    execute(ctx: MoveExecContext): Promise<MoveProposal>;
 }
 
 /** The data-driven replacement for the runner's core-move `else-if` chain.  One entry per built-in `MoveType`
@@ -116,7 +120,7 @@ export const coreMoveRegistry: Record<Exclude<MoveType, 'termOperator'>, CoreMov
     alignSubtree: {
         descriptor: alignSubtreeDescriptor,
         async execute(ctx) {
-            return await ctx.tryAlignSubtree(
+            return await ctx.tryAlignSubtreeProposal(
                 ctx.forkRng(ctx.rng), ctx.current, ctx.iterParams, ctx.config.subtreeExpansionProb, ctx.config.bandWidth,
                 ctx.priorLogProb,
                 ctx.config.proposeEnvCoords, ctx.config.logEnvCoordsProposalProb,
@@ -132,7 +136,7 @@ export const coreMoveRegistry: Record<Exclude<MoveType, 'termOperator'>, CoreMov
     alignBranch: {
         descriptor: alignBranchDescriptor,
         async execute(ctx) {
-            return await ctx.tryAlignBranch(
+            return await ctx.tryAlignBranchProposal(
                 ctx.forkRng(ctx.rng), ctx.current, ctx.iterParams, ctx.config.bandWidth, ctx.priorLogProb, ctx.currentExtra, ctx.proposalSeqCap, ctx.bindExtra(ctx.stripFactorOverrides(ctx.targetConfig, ctx.repairFactorKeys), ctx.currentExtra), ctx.repairAccept, ctx.anchorTerm,
             );
         },
@@ -140,7 +144,7 @@ export const coreMoveRegistry: Record<Exclude<MoveType, 'termOperator'>, CoreMov
     alignNode: {
         descriptor: alignNodeDescriptor,
         async execute(ctx) {
-            return await ctx.tryAlignNode(
+            return await ctx.tryAlignNodeProposal(
                 ctx.forkRng(ctx.rng), ctx.current, ctx.iterParams, ctx.config.bandWidth, ctx.priorLogProb, ctx.currentExtra, ctx.proposalSeqCap, ctx.bindExtra(ctx.stripFactorOverrides(ctx.targetConfig, ctx.repairFactorKeys), ctx.currentExtra), ctx.repairAccept, ctx.anchorTerm,
             );
         },
@@ -151,7 +155,7 @@ export const coreMoveRegistry: Record<Exclude<MoveType, 'termOperator'>, CoreMov
             // Unbanded (full-envelope) Holmes-Bruno: forces Infinity regardless of
             // config.bandWidth, so it's a true Gibbs move (~100% accept) that
             // resamples the whole alignment, not just a +-band excursion.
-            return await ctx.tryAlignBranch(
+            return await ctx.tryAlignBranchProposal(
                 ctx.forkRng(ctx.rng), ctx.current, ctx.iterParams, Infinity, ctx.priorLogProb, ctx.currentExtra, ctx.proposalSeqCap,
             );
         },
@@ -159,7 +163,7 @@ export const coreMoveRegistry: Record<Exclude<MoveType, 'termOperator'>, CoreMov
     alignNodeFull: {
         descriptor: alignNodeFullDescriptor,
         async execute(ctx) {
-            return await ctx.tryAlignNode(
+            return await ctx.tryAlignNodeProposal(
                 ctx.forkRng(ctx.rng), ctx.current, ctx.iterParams, Infinity, ctx.priorLogProb, ctx.currentExtra, ctx.proposalSeqCap,
             );
         },
@@ -175,7 +179,7 @@ export const coreMoveRegistry: Record<Exclude<MoveType, 'termOperator'>, CoreMov
             // policy (likelihood-weighted when configured — the bali-phy edge
             // selection of \secref{attachpolicy} \proposal_L — else uniform); the
             // single-try (K=1) is its only structural difference from reattachMtm.
-            return await ctx.reattachMTM(
+            return await ctx.reattachMTMProposal(
                 ctx.forkRng(ctx.rng), ctx.current, ctx.iterParams, ctx.config.bandWidth, ctx.priorLogProb, ctx.proposalSeqCap,
                 { realign: true, K: 1, pendant: 'inherited', attach: ctx.cfgAttach, logTrajectory: ctx.config.logTrajectory, attachmentResidual: ctx.config.attachmentResidual }, ctx.currentExtra, ctx.terms,
             );
@@ -186,7 +190,7 @@ export const coreMoveRegistry: Record<Exclude<MoveType, 'termOperator'>, CoreMov
         async execute(ctx) {
             // Stage 2: \pgmtm (non-realigning) through the unified engine.  Same
             // shared cfgAttach policy as SPRA (\secref{attachpolicy}).
-            return await ctx.reattachMTM(
+            return await ctx.reattachMTMProposal(
                 ctx.forkRng(ctx.rng), ctx.current, ctx.iterParams, ctx.config.bandWidth, ctx.priorLogProb, ctx.proposalSeqCap,
                 { realign: false, K: 1, pendant: 'inherited', attach: ctx.cfgAttach, logTrajectory: ctx.config.logTrajectory, attachmentResidual: ctx.config.attachmentResidual }, ctx.currentExtra, ctx.terms,
             );
@@ -196,7 +200,7 @@ export const coreMoveRegistry: Record<Exclude<MoveType, 'termOperator'>, CoreMov
         descriptor: sliceBranchDescriptor,
         async execute(ctx) {
             // \slicebranch — Gibbs slice-sample one branch length (\secref{slicesample}).
-            return ctx.sliceBranchMove(
+            return ctx.sliceBranchMoveProposal(
                 ctx.rng, ctx.current, ctx.iterParams, ctx.priorLogProb, ctx.sliceWidth, ctx.sliceSteps, ctx.currentExtra,
             );
         },
@@ -208,7 +212,7 @@ export const coreMoveRegistry: Record<Exclude<MoveType, 'termOperator'>, CoreMov
             // attachment proposal, now one engine (\secref{prunegraftalign}
             // Gate 4, reach-d DB maxDev 0.267).  The exact log Z_fwd − log Z_rev
             // selection term rides in via opts.attach.
-            return await ctx.reattachMTM(
+            return await ctx.reattachMTMProposal(
                 ctx.forkRng(ctx.rng), ctx.current, ctx.iterParams, ctx.config.bandWidth, ctx.priorLogProb, ctx.proposalSeqCap,
                 { realign: false, K: 1, pendant: 'inherited', attach: { reach: ctx.slideReach, decay: ctx.slideDecay } }, ctx.currentExtra, ctx.terms,
             );
@@ -218,7 +222,7 @@ export const coreMoveRegistry: Record<Exclude<MoveType, 'termOperator'>, CoreMov
         descriptor: slideNodeAlignDescriptor,
         async execute(ctx) {
             // Stage 2: SlideNodeAlign = \pgamtm under the reach-d attach proposal.
-            return await ctx.reattachMTM(
+            return await ctx.reattachMTMProposal(
                 ctx.forkRng(ctx.rng), ctx.current, ctx.iterParams, ctx.config.bandWidth, ctx.priorLogProb, ctx.proposalSeqCap,
                 { realign: true, K: 1, pendant: 'inherited', attach: { reach: ctx.slideReach, decay: ctx.slideDecay } }, ctx.currentExtra, ctx.terms,
             );
@@ -235,7 +239,7 @@ export const coreMoveRegistry: Record<Exclude<MoveType, 'termOperator'>, CoreMov
             // (likelihood-weighted when configured — same as SPRA/SPR now).  Its only
             // structural difference from SPRA is K>1 tries + the resampled pendant.
             // `reattachRealign=false` selects \pgmtm (non-realigning) instead.
-            return await ctx.reattachMTM(
+            return await ctx.reattachMTMProposal(
                 ctx.forkRng(ctx.rng), ctx.current, ctx.iterParams, ctx.config.bandWidth, ctx.priorLogProb, ctx.proposalSeqCap,
                 {
                     realign: ctx.config.reattachRealign ?? true, K: ctx.pendantTries, pendant: { rate: ctx.pendantRate },
@@ -253,7 +257,7 @@ export const coreMoveRegistry: Record<Exclude<MoveType, 'termOperator'>, CoreMov
             // reattachment — reattachMtm generalised along the branch axis.  Mode-1 only
             // (v1); disabled in Mode-2 via MODE1_TOPOLOGY_MOVES.  The external proposal
             // `g` (carried surrogate / uniform) shapes the trial set; MH owns correctness.
-            return await ctx.batchReattachMTM(
+            return await ctx.batchReattachMTMProposal(
                 ctx.forkRng(ctx.rng), ctx.current, ctx.iterParams, ctx.config.bandWidth, ctx.priorLogProb, ctx.proposalSeqCap,
                 {
                     realign: ctx.bmtrRealign, N: ctx.bmtrN, pendant: { rate: ctx.pendantRate },
@@ -275,7 +279,7 @@ export const coreMoveRegistry: Record<Exclude<MoveType, 'termOperator'>, CoreMov
             // unified reattachMTM (\secref{timingwrapper}, dated wrapper, scheme iii): K
             // age+rate tries on ONE B_valid target edge, |B_valid| count selection.
             // `uclnHyper` is the created-rate marginal (validated present above when wTVSM > 0).
-            return await ctx.reattachMTM(
+            return await ctx.reattachMTMProposal(
                 ctx.forkRng(ctx.rng), ctx.current, ctx.iterParams, ctx.config.bandWidth, ctx.priorLogProb, ctx.proposalSeqCap,
                 { realign: true, K: ctx.pendantTries, pendant: 'inherited', attach: 'uniform',
                   dated: { ucln: ctx.uclnHyper!, reach: ctx.slideReach,
@@ -289,7 +293,7 @@ export const coreMoveRegistry: Record<Exclude<MoveType, 'termOperator'>, CoreMov
         async execute(ctx) {
             // Mode-2 SINGLE-TRY time-valid subtree-slide (K=1, full B_valid), routed
             // through reattachMTM-dated (\secref{timingwrapper}).
-            return await ctx.reattachMTM(
+            return await ctx.reattachMTMProposal(
                 ctx.forkRng(ctx.rng), ctx.current, ctx.iterParams, ctx.config.bandWidth, ctx.priorLogProb, ctx.proposalSeqCap,
                 { realign: true, K: 1, pendant: 'inherited', attach: 'uniform',
                   dated: { ucln: ctx.uclnHyper!, reach: Infinity,
@@ -304,7 +308,7 @@ export const coreMoveRegistry: Record<Exclude<MoveType, 'termOperator'>, CoreMov
             // Stage 3: NNIA = \pgamtm under the symmetric nearest-neighbour-interchange
             // attach policy (uniform over the 2(n-3) interchanges, ratio 1 — replaces
             // the asymmetric node-first selection).  \secref{attachpolicy}.
-            return await ctx.reattachMTM(
+            return await ctx.reattachMTMProposal(
                 ctx.forkRng(ctx.rng), ctx.current, ctx.iterParams, ctx.config.bandWidth, ctx.priorLogProb, ctx.proposalSeqCap,
                 { realign: true, K: 1, pendant: 'inherited', attach: 'nn' }, ctx.currentExtra, ctx.terms,
             );
@@ -314,7 +318,7 @@ export const coreMoveRegistry: Record<Exclude<MoveType, 'termOperator'>, CoreMov
         descriptor: nniDescriptor,
         async execute(ctx) {
             // Stage 3: NNI = \pgmtm under the symmetric interchange attach policy.
-            return await ctx.reattachMTM(
+            return await ctx.reattachMTMProposal(
                 ctx.forkRng(ctx.rng), ctx.current, ctx.iterParams, ctx.config.bandWidth, ctx.priorLogProb, ctx.proposalSeqCap,
                 { realign: false, K: 1, pendant: 'inherited', attach: 'nn' }, ctx.currentExtra, ctx.terms,
             );
@@ -325,7 +329,7 @@ export const coreMoveRegistry: Record<Exclude<MoveType, 'termOperator'>, CoreMov
         async execute(ctx) {
             // DP-6 (#230): symmetric NNI + decoupled realign routed through the born-only
             // column-changing repair (`acceptAlignProposal` + `repairAccept`).  TKF-DP-gated.
-            return await ctx.tryTkfdpTopology(
+            return await ctx.tryTkfdpTopologyProposal(
                 ctx.forkRng(ctx.rng), ctx.current, ctx.iterParams, ctx.config.bandWidth, ctx.priorLogProb, ctx.currentExtra,
                 ctx.proposalSeqCap, ctx.repairAccept,
             );
@@ -343,15 +347,11 @@ export const coreMoveRegistry: Record<Exclude<MoveType, 'termOperator'>, CoreMov
             const newPrior = ctx.priorLogProb(h_prime);
             const logAccept = hr + (newLL - ctx.currentLL) + (newPrior - ctx.currentPrior);
             if (Number.isNaN(logAccept)) throw new Error(`TreeScaling returned NaN logAccept.`);
-            if (Util.log(ctx.rng()) < logAccept) {
-                const patchedExtra = new Map(ctx.currentExtra);
-                patchedExtra.set('tree.branchLengths', ctx.branchLengthsStateSlot(proposedBranchLengths));
-                ctx.setCurrentLL(newLL);
-                ctx.setCurrentPrior(newPrior);
-                return { h_prime, accepted: true, proposed: h_prime, logHR: logAccept, proposedExtra: patchedExtra };
-            } else {
-                return { h_prime: ctx.current, accepted: false, proposed: h_prime, logHR: logAccept };
-            }
+            const patchedExtra = new Map(ctx.currentExtra);
+            patchedExtra.set('tree.branchLengths', ctx.branchLengthsStateSlot(proposedBranchLengths));
+            // Proposal form: draw the accept RNG here (unchanged position), defer the decision + cache update
+            // to the runner (which adopts `newLL`/`newPrior` on accept).
+            return { proposed: h_prime, acceptDraw: Util.log(ctx.rng()), logHR: logAccept, proposedExtra: patchedExtra, newLL, newPrior };
         },
     },
     branchSlide: {
@@ -367,15 +367,9 @@ export const coreMoveRegistry: Record<Exclude<MoveType, 'termOperator'>, CoreMov
             const newPrior = ctx.priorLogProb(bsResult.h_prime);
             const logAccept = bsResult.logHastingsRatio + (newLL - ctx.currentLL) + (newPrior - ctx.currentPrior);
             if (Number.isNaN(logAccept)) throw new Error(`BranchSliding returned NaN logAccept.`);
-            if (Util.log(ctx.rng()) < logAccept) {
-                const patchedExtra = new Map(ctx.currentExtra);
-                patchedExtra.set('tree.branchLengths', ctx.branchLengthsStateSlot(bsResult.proposedBranchLengths));
-                ctx.setCurrentLL(newLL);
-                ctx.setCurrentPrior(newPrior);
-                return { h_prime: bsResult.h_prime, accepted: true, proposed: bsResult.h_prime, logHR: logAccept, proposedExtra: patchedExtra };
-            } else {
-                return { h_prime: ctx.current, accepted: false, proposed: bsResult.h_prime, logHR: logAccept };
-            }
+            const patchedExtra = new Map(ctx.currentExtra);
+            patchedExtra.set('tree.branchLengths', ctx.branchLengthsStateSlot(bsResult.proposedBranchLengths));
+            return { proposed: bsResult.h_prime, acceptDraw: Util.log(ctx.rng()), logHR: logAccept, proposedExtra: patchedExtra, newLL, newPrior };
         },
     },
 };

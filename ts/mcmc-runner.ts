@@ -3990,55 +3990,50 @@ export async function runMCMC(
             if (Number.isNaN(logAccept)) {
                 throw new Error(`Term operator '${opKey}' produced NaN logAccept.`);
             }
+            // Route the plugin-operator accept through the SAME single {@link kernelAccept} as core moves.
+            // Gibbs ⇒ deterministic accept (no accept RNG, as before); MH ⇒ draw `acceptDraw` (unchanged
+            // position) and defer the decision.  Bit-identical: `kernelAccept` composes `extraLogHR=0` here.
             const isGibbs = op.kind === 'gibbs';
-            const accepted = isGibbs ? true : (Util.log(rng()) < logAccept);
-            // F5.5 extension F: per-op window bookkeeping for the
-            // adapt hook.  Only updates when this op declared `adapt`.
+            const proposal: MoveProposal = isGibbs
+                ? { proposed: proposedState.history, kind: 'gibbs', logHR: logAccept, proposedExtra: proposedState.extra }
+                : { proposed: proposedState.history, acceptDraw: Util.log(rng()), logHR: logAccept, proposedExtra: proposedState.extra };
+            outcome = kernelAccept(proposal, current);
+            // F5.5 extension F: per-op window bookkeeping for the adapt hook.  Only updates when this op
+            // declared `adapt`.
             const windowEntry = adaptWindow.get(sel.index);
             if (windowEntry !== undefined) {
                 windowEntry.proposed += 1;
-                if (accepted) windowEntry.accepted += 1;
+                if (outcome.accepted) windowEntry.accepted += 1;
             }
-            if (accepted) {
-                outcome = {
-                    h_prime: proposedState.history,
-                    accepted: true,
-                    proposed: proposedState.history,
-                    logHR: logAccept,
-                    proposedExtra: proposedState.extra,
-                };
+            if (outcome.accepted) {
                 result.termOpAcceptanceCounts.get(opKey)!.accepted++;
-            } else {
-                outcome = {
-                    h_prime: current,
-                    accepted: false,
-                    proposed: proposedState.history,
-                    logHR: logAccept,
-                };
             }
         } else {
             // Data-driven CORE-move dispatch (\secref{...}): the ~18-branch `else if (moveType === …)`
-            // chain is now one {@link CoreMove} per moveType in {@link coreMoveRegistry}.  Each move's
-            // `execute` calls the SAME tryXxx / reattachMTM with the SAME args in the SAME order as the old
-            // branch — reading them from this `ctx` instead of the closure locals — so the chain trajectory
-            // stays BIT-IDENTICAL (the mcmc.test.ts WASM-drift catcher + the *bit-identical* goldens gate it).
-            // `treeScale`/`branchSlide` reach the {LL, prior} caches via ctx.currentLL/currentPrior (read) +
-            // ctx.setCurrentLL/setCurrentPrior (write on accept), preserving the exact inline-update semantics
-            // the post-dispatch refresh below skips for those two moves.  The plugin `op.propose` (termOp) path
-            // is NOT a core move — it stays inline in the `if (sel.kind === 'termOp')` branch above.
+            // chain is one {@link CoreMove} per moveType in {@link coreMoveRegistry}.  Each move's `execute`
+            // returns a pure {@link MoveProposal}; the SINGLE {@link kernelAccept} below makes the one decision
+            // (composing the axis-A move-type selection ratio — 0 here ⇒ bit-identical).  `treeScale`/
+            // `branchSlide` recompute {LL, prior} inside execute (reading ctx.currentLL/currentPrior) and return
+            // them as `newLL`/`newPrior`, adopted on accept below.  The plugin `op.propose` (termOp) path is NOT
+            // a core move — it stays inline in the `if (sel.kind === 'termOp')` branch above.
             const ctx: MoveExecContext = {
                 rng, current, iterParams, config, priorLogProb, currentExtra, targetConfig,
                 proposalSeqCap, repairAccept, anchorTerm, cfgAttach, terms, repairFactorKeys, evalLL,
                 slideReach, slideDecay, sliceWidth, sliceSteps, pendantTries, pendantRate, uclnHyper,
                 bmtrN, bmtrExternal, bmtrRealign, bmtrReach, bmtrBeta, bmtrDeferPendant, logScaleBound,
                 currentLL, currentPrior,
-                setCurrentLL: (v) => { currentLL = v; },
-                setCurrentPrior: (v) => { currentPrior = v; },
                 forkRng, bindExtra, stripFactorOverrides, branchLengthsStateSlot,
-                TreeScaling, BranchSliding, sliceBranchMove, reattachMTM, batchReattachMTM,
-                tryAlignSubtree, tryAlignBranch, tryAlignNode, tryTkfdpTopology,
+                TreeScaling, BranchSliding,
+                sliceBranchMoveProposal, reattachMTMProposal, batchReattachMTMProposal,
+                tryAlignSubtreeProposal, tryAlignBranchProposal, tryAlignNodeProposal, tryTkfdpTopologyProposal,
             };
-            outcome = await coreMoveRegistry[moveType as Exclude<MoveType, 'termOperator'>].execute(ctx);
+            const proposal = await coreMoveRegistry[moveType as Exclude<MoveType, 'termOperator'>].execute(ctx);
+            // THE single kernel accept (spec: the MCMC kernel decides; moves return Hastings ratios).  Axis-A
+            // move-type selection ratio composes here as the 3rd arg (M-A0(b); 0 for now ⇒ bit-identical).
+            outcome = kernelAccept(proposal, current);
+            // treeScale/branchSlide: adopt the proposal's recomputed {LL, prior} on accept (they carry `newLL`/
+            // `newPrior`); other moves leave them undefined ⇒ the post-dispatch refresh recomputes as before.
+            if (outcome.accepted && proposal.newLL !== undefined) { currentLL = proposal.newLL; currentPrior = proposal.newPrior!; }
         }
         } catch (e) {
             // DB-safe (user-confirmed 2026-06-06): a kernel exception is a bug,
