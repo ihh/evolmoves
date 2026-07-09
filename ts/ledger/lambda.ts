@@ -28,7 +28,7 @@ export interface ApiGatewayV2Event {
     headers?: Record<string, string | undefined>;
     body?: string | null;
     isBase64Encoded?: boolean;
-    requestContext?: { http?: { method?: string; path?: string } };
+    requestContext?: { http?: { method?: string; path?: string }; stage?: string };
 }
 
 /** The API-GW-v2 proxy response shape. */
@@ -91,7 +91,13 @@ export function setStoreForTest(store: StoragePort, cfg?: LedgerDispatchConfig):
 /** Normalise an API-GW-v2 event into the shared {@link LedgerRequest} (method/path/query/parsed-body). */
 export function eventToRequest(event: ApiGatewayV2Event): LedgerRequest {
     const method = event.requestContext?.http?.method ?? 'GET';
-    const path = event.rawPath ?? event.requestContext?.http?.path ?? '/';
+    // API-GW-v2 NAMED stages (non-$default) prefix rawPath with the stage — e.g. /prod/health — so strip it
+    // to recover the bare route (/health) dispatch matches.  $default stages carry no prefix.
+    const stage = event.requestContext?.stage;
+    let path = event.rawPath ?? event.requestContext?.http?.path ?? '/';
+    if (stage && stage !== '$default' && (path === `/${stage}` || path.startsWith(`/${stage}/`))) {
+        path = path.slice(stage.length + 1) || '/';
+    }
     const query: Record<string, string | undefined> = { ...(event.queryStringParameters ?? {}) };
     let body: unknown;
     if (event.body != null && event.body !== '') {
