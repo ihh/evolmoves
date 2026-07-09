@@ -51,20 +51,28 @@ choice*, so the term is **required, not free**. That distinction drives the DB g
 log p(m | x) = log w_m + f_θ(m; state) − logZ(x),   over the active set A = { m : w_m > 0 },
 logZ(x) = logSumExp_{m∈A} ( log w_m + f_θ(m; state) )
 ```
-- **`f_θ ≡ 0` ⇒ bit-identical to today's fixed-weight runner** (`logZ` is state-independent, the
-  correction is exactly 0). This is the positive-control baseline.
+- **`w_m` is the landed class×move effective weight** `w_i = C_{class(i)} · m_i`
+  (`doc/proposals/sampler-intent-redesign.md` §2, merged 2026-07-09): `m_i` = the within-class
+  `moveWeights` entry (adaptation retunes it within class), `C_class` = the user's cross-class effort
+  lever (`classWeights`); `moveRegistry[name].class` gives a move's `MoveClass`. In the runner these are
+  the `wAS…wTVS` effective-weight `let`s (`mcmc-runner.ts:3430+`) that `selectMove` already scans. The
+  policy operates on the FINAL `w_m` — the class×move factorization is upstream and orthogonal.
+- **`f_θ ≡ 0` ⇒ bit-identical to today's runner** (`logZ` is state-independent, the correction is
+  exactly 0). Positive-control baseline. NOTE: whether `f_θ` learns at the move level, the class level
+  (`C_class(x)`), or both is an M-A2 ARCHITECTURE question — the class taxonomy makes a class→move
+  factored policy natural — and does NOT affect M-A0 (the hook + DB gate operate on the flat `w_m`).
 - **Mask = the active set `A`** (nonzero-weight, non-disabled moves — a RUN CONSTANT, e.g. Mode-2 /
-  `--sample-tkfdp` gating). Same support at `x` and `x'` ⇒ the correction is always finite; no
-  support-asymmetry rejects.
+  `--sample-tkfdp` gating, plus any `C_class = 0`). Same support at `x` and `x'` ⇒ the correction is
+  always finite; no support-asymmetry rejects.
 - **ε-mix** the neural distribution with the base weights (`(1−ε)·softmax + ε·w/Σw`) to floor every
   active move's probability ⇒ bounded correction variance + guaranteed ergodicity.
 - **Amortized cost:** `p(·|x)` is cached from the previous iteration (on accept, the proposed-state
   policy becomes the current one) ⇒ ~one neural forward per iteration, not two.
 
-> **DEPENDENCY (hold):** the "active set = nonzero-weight moves" contract reads the move-weight
-> representation directly. That representation is being restructured (UI agent, incoming merge to
-> main). The policy module + `selectMove` hook + DB gate are BLOCKED on that merge; the refactor and
-> docs are not.
+> **DEPENDENCY (RESOLVED 2026-07-09):** the "active set = nonzero-weight moves" contract reads the
+> move-weight representation, which was restructured to the class×move product model (merged into
+> nn-kernel, merge `845f4d2`). M-A0(b) — the `selectMove` hook + DB gate — is now UNBLOCKED and builds
+> against `w_i = C_class · m_i`.
 
 ## 2. Architecture — Mamba/GCN → graph readout → masked softmax
 
@@ -118,8 +126,8 @@ framing as the (parked) axis-C training. CPU-isolated A/B vs the fixed-weight ba
 ([[timed-ab-needs-cpu-isolation]]).
 
 ## 6. Milestones
-- **M-A0** — (a) planning docs + the `ts/nn/` refactor [independent, doing now]; (b) **HELD on merge:**
-  the `f_θ≡0` `selectMove` hook + `_stat_db_movetype_selection` gate. Land (b) before any architecture.
+- **M-A0** — (a) planning docs + the `ts/nn/` refactor [DONE]; (b) [UNBLOCKED, next] the `f_θ≡0`
+  `selectMove` hook + `_stat_db_movetype_selection` gate. Land (b) before any architecture.
 - **M-A1** — graph featurizer (`nn/movetype/features.ts`) + move-type trajectory logger + reward wiring.
 - **M-A2** — the Mamba/GCN graph readout head (`nn/movetype/policy.ts`).
 - **M-A3** — train + measure ESS/second vs the fixed-weight baseline.
