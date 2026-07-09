@@ -44,6 +44,9 @@ export interface ReplicaMCMCAsyncConfig {
     numIterations: Integer;
     params: TKF92Params;
     moveWeights: MCMCConfig['moveWeights'];
+    /** Class×move product-weight class-effort levers (`C_class`), forwarded to every rung.
+     *  See {@link MCMCConfig.classWeights}.  Omitted ⇒ every `C_class = 1` ⇒ effective ≡ moveWeights. */
+    classWeights?: MCMCConfig['classWeights'];
     subtreeExpansionProb: number;
     bandWidth: Integer;
     thinning?: Integer;
@@ -489,6 +492,9 @@ function buildRungSubConfig(
         numIterations: block,
         params: chainParams,
         moveWeights,
+        // Class-effort levers are user-owned + constant across blocks (adaptation
+        // only retunes the within-class `m_i` carried in `moveWeights`).
+        classWeights: config.classWeights,
         // One re-tune per block (interval = block length); count carried forward.
         adaptMoveWeights,
         moveWeightAdaptInterval: adaptMoveWeights ? block : undefined,
