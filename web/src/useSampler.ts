@@ -70,8 +70,8 @@ export function useSampler() {
     const manifestRef = useRef<RunManifest | null>(null);
     const ledgerUrlRef = useRef<string | undefined>(undefined);
     // Rare/terminal state is ordinary React state.
-    const [meta, setMeta] = useState<{ status: SamplerStatus; summary: RunSummary | null; results: ResultsMsg | null; error: string | null; errorStack: string | null; seedInfo: string | null }>(
-        { status: 'idle', summary: null, results: null, error: null, errorStack: null, seedInfo: null });
+    const [meta, setMeta] = useState<{ status: SamplerStatus; summary: RunSummary | null; results: ResultsMsg | null; error: string | null; errorStack: string | null; seedInfo: string | null; epochSize: number }>(
+        { status: 'idle', summary: null, results: null, error: null, errorStack: null, seedInfo: null, epochSize: 0 });
     const [, setTick] = useState(0);
 
     const scheduleRender = useCallback(() => {
@@ -125,12 +125,22 @@ export function useSampler() {
         w.postMessage({ type: 'runMore' });
     }, []);
 
+    // "Reset": return to the pre-run config state.  Tears down the (retained) worker, clears the live
+    // trace, and drops status back to 'idle' — so the config inputs unfreeze, the dashboard/results
+    // disappear, and the Reset control itself (only shown while 'done') goes away.  Does NOT re-run.
+    const reset = useCallback(() => {
+        teardown();
+        resetLive();
+        setMeta({ status: 'idle', summary: null, results: null, error: null, errorStack: null, seedInfo: null, epochSize: 0 });
+        setTick((t) => t + 1);
+    }, [teardown, resetLive]);
+
     const start = useCallback((manifest: RunManifest, gpuPolicy?: GpuPolicy, ledgerUrl?: string) => {
         teardown();                                           // re-run: kill any prior worker + pending frame first
         resetLive();
         manifestRef.current = manifest;
         ledgerUrlRef.current = ledgerUrl;
-        setMeta({ status: 'running', summary: null, results: null, error: null, errorStack: null, seedInfo: null });
+        setMeta({ status: 'running', summary: null, results: null, error: null, errorStack: null, seedInfo: null, epochSize: 0 });
         setTick((t) => t + 1);
         const w = new Worker(new URL('./sampler.worker.ts', import.meta.url), { type: 'module' });
         workerRef.current = w;
@@ -141,7 +151,9 @@ export function useSampler() {
                 case 'setup':
                     for (const n of msg.seriesNames) seriesRef.current[n] = { points: [], stride: 1, seen: 0 };
                     progressRef.current = { iter: 0, total: msg.totalIterations };
-                    setMeta((m) => ({ ...m, status: 'running', seedInfo: msg.seedInfo }));
+                    // `epochSize` (= configured chain length N) is captured HERE so the "Run N more" label is
+                    // always correct — even on the hard-stop fallback path, which never delivers a summary.
+                    setMeta((m) => ({ ...m, status: 'running', seedInfo: msg.seedInfo, epochSize: msg.totalIterations }));
                     scheduleRender();
                     break;
                 case 'progress':
@@ -222,6 +234,10 @@ export function useSampler() {
     return {
         status: meta.status, series, snapshot: snapshotRef.current,
         progress: progressRef.current, diagnostics: diagRef.current, errorStack: meta.errorStack,
-        summary: meta.summary, results: meta.results, error: meta.error, seedInfo: meta.seedInfo, start, stop, runMore,
+        summary: meta.summary, results: meta.results, error: meta.error, seedInfo: meta.seedInfo,
+        // Configured chain length N (captured at setup) — the "Run N more" label reads this so it is
+        // always correct, even on the hard-stop fallback (which posts no summary).
+        epochSize: meta.summary?.epochSize ?? meta.epochSize,
+        start, stop, runMore, reset,
     };
 }
