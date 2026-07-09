@@ -42,3 +42,7 @@ sbc-*-results/
 sbc-phase*/
 test-results/
 aggregate-summary.json
+
+# Lambda bundle (built by `npm run build:lambda`, packaged by SAM)
+dist/
+.aws-sam/
