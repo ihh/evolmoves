@@ -105,7 +105,7 @@ export function ConfidenceMsa({ names, symbols, matrix, reliabilities, pxPerResi
                     />
                     <canvas
                         ref={msaRef}
-                        style={{ display: 'block', width: w, height: nSeqs * pxPerResidue, imageRendering: 'pixelated', maxHeight: 360 }}
+                        style={{ display: 'block', width: w, height: nSeqs * pxPerResidue, imageRendering: 'pixelated' }}
                         onMouseMove={(e) => onMove(e, false)}
                     />
                 </div>
