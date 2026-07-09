@@ -1,12 +1,18 @@
 # nn-kernel — RESUME SNAPSHOT (context-switch stash, 2026-07-07)
 
+> **REFOCUS 2026-07-09.** The neural program has pivoted from reattachment-location scoring (axis C)
+> to proposing the **move type** (axis A), then the **locus** (axis B). Axis C is PARKED on the
+> carried-CLV surrogate; its worklist lives in `nn-attach-reattach-INVESTIGATION.md` and its code is
+> being quarantined under `ts/nn/attach/`. **Active plan: `doc/plans/nn-movetype-policy.md`.** The
+> §0-reattach material below (and the E-A…E-E worklist) is the parked axis-C context, not the current
+> thread. The Mamba/GCN substrate (`tree-mp-framework.md` §1–8) is shared and underpins axis A.
+
 **Why this file exists.** Neural-kernel work was PAUSED to run an unrelated multi-session build
 (`batched-multitry-reattachment`, on its own branch off `main`). This is the "start here" to rehydrate
 the NN thread after a cleared context.
 
-**To resume NN work:** `git checkout nn-kernel` (this file only exists on that branch), then read
-`doc/plans/tree-mp-framework.md` **§0** for the full state-of-play + next-step map. This file is the
-compact index; §0 is the detail.
+**To resume NN work:** `git checkout nn-kernel`, then read `doc/plans/nn-movetype-policy.md` (axis A,
+the active thread). For the parked axis-C reattach context see `nn-attach-reattach-INVESTIGATION.md`.
 
 ---
 
