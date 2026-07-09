@@ -18,6 +18,8 @@ import type { RunManifest } from '../../ts/evolbrew/manifest-builder';
 import type { GpuPolicy } from '../../ts/gpu-policy';
 import type { FromWorker, LiveSnapshot, RunSummary, ResultsMsg } from './sampler-protocol';
 import { postEpochToLedger } from './ledger/post-epoch';
+import { contributorPublicKeyHex } from './ledger/contributor-key';
+import { initLedgerState, applyEpochResult, applyEpochError, type LedgerRunState } from './ledger/ledger-state';
 
 export type SamplerStatus = 'idle' | 'running' | 'done' | 'error';
 
@@ -43,6 +45,8 @@ export interface SamplerState {
     /** worker debug breadcrumbs since the run started (copyable prod diagnostics). */
     diagnostics: string[];
     seedInfo: string | null;
+    /** live crowdsourcing-ledger status when this run is contributing (opt-in); null otherwise. */
+    ledger: LedgerRunState | null;
 }
 
 interface Series { points: number[]; stride: number; seen: number; }
@@ -72,6 +76,8 @@ export function useSampler() {
     // Rare/terminal state is ordinary React state.
     const [meta, setMeta] = useState<{ status: SamplerStatus; summary: RunSummary | null; results: ResultsMsg | null; error: string | null; errorStack: string | null; seedInfo: string | null; epochSize: number }>(
         { status: 'idle', summary: null, results: null, error: null, errorStack: null, seedInfo: null, epochSize: 0 });
+    // Opt-in crowdsourcing-ledger status (null unless this run is contributing).
+    const [ledger, setLedger] = useState<LedgerRunState | null>(null);
     const [, setTick] = useState(0);
 
     const scheduleRender = useCallback(() => {
@@ -131,6 +137,7 @@ export function useSampler() {
     const reset = useCallback(() => {
         teardown();
         resetLive();
+        setLedger(null);
         setMeta({ status: 'idle', summary: null, results: null, error: null, errorStack: null, seedInfo: null, epochSize: 0 });
         setTick((t) => t + 1);
     }, [teardown, resetLive]);
@@ -140,6 +147,9 @@ export function useSampler() {
         resetLive();
         manifestRef.current = manifest;
         ledgerUrlRef.current = ledgerUrl;
+        // Contributing run: seed the ledger status (contributor id known immediately; chain/URLs fill in
+        // as epochs post).  Non-contributing runs clear it (null ⇒ no ledger panel, byte-identical run).
+        setLedger(ledgerUrl ? initLedgerState(ledgerUrl, contributorPublicKeyHex()) : null);
         setMeta({ status: 'running', summary: null, results: null, error: null, errorStack: null, seedInfo: null, epochSize: 0 });
         setTick((t) => t + 1);
         const w = new Worker(new URL('./sampler.worker.ts', import.meta.url), { type: 'module' });
@@ -186,11 +196,22 @@ export function useSampler() {
                     if (stopFallbackRef.current != null) { clearTimeout(stopFallbackRef.current); stopFallbackRef.current = null; }
                     setMeta((m) => ({ ...m, status: 'done', summary: msg.summary }));
                     setTick((t) => t + 1);
-                    // Post this epoch's block to the ledger (opt-in, fire-and-forget).
+                    // Post this epoch's block to the ledger (opt-in, fire-and-forget).  Purely a sink:
+                    // the sampling trajectory is untouched, and any ledger failure only updates status.
                     if (ledgerUrlRef.current && manifestRef.current && msg.summary.latestBlock) {
-                        postEpochToLedger(ledgerUrlRef.current, JSON.stringify(manifestRef.current), msg.summary.latestBlock)
-                            .then((r) => { diagRef.current.push(`[ledger] epoch ${msg.summary.chainHeight}: ${r.status}`); })
-                            .catch((e) => { diagRef.current.push(`[ledger] post failed: ${String(e)}`); });
+                        const m = manifestRef.current;
+                        const summary = msg.summary;
+                        postEpochToLedger(ledgerUrlRef.current, JSON.stringify(m), m.options, summary.latestBlock!)
+                            .then((r) => {
+                                setLedger((prev) => (prev ? applyEpochResult(prev, summary.chainId, summary.chainHeight, r) : prev));
+                                diagRef.current.push(`[ledger] epoch ${summary.chainHeight}: ${r.declined ? 'declined' : r.status}`);
+                                setTick((t) => t + 1);
+                            })
+                            .catch((e) => {
+                                setLedger((prev) => (prev ? applyEpochError(prev, e) : prev));
+                                diagRef.current.push(`[ledger] post failed: ${String(e)}`);
+                                setTick((t) => t + 1);
+                            });
                     }
                     break;
                 case 'diag':
@@ -234,7 +255,7 @@ export function useSampler() {
     return {
         status: meta.status, series, snapshot: snapshotRef.current,
         progress: progressRef.current, diagnostics: diagRef.current, errorStack: meta.errorStack,
-        summary: meta.summary, results: meta.results, error: meta.error, seedInfo: meta.seedInfo,
+        summary: meta.summary, results: meta.results, error: meta.error, seedInfo: meta.seedInfo, ledger,
         // Configured chain length N (captured at setup) — the "Run N more" label reads this so it is
         // always correct, even on the hard-stop fallback (which posts no summary).
         epochSize: meta.summary?.epochSize ?? meta.epochSize,

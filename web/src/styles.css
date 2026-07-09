@@ -579,6 +579,23 @@ code {
 .run-cta.muted:hover:not(:disabled) { background: rgba(0, 113, 227, .08); }
 .run-cta.muted:disabled { opacity: .5; }
 
+/* Contribute opt-in + live ledger status (crowdsourcing). */
+.contribute-toggle { display: inline-flex; align-items: center; gap: .5rem; align-self: flex-start; cursor: pointer; color: var(--text-2); }
+.contribute-toggle.disabled { opacity: .55; cursor: not-allowed; }
+.contribute-toggle input { flex: none; }
+.ledger-status { display: flex; flex-direction: column; gap: .5rem; }
+.ledger-row { display: flex; align-items: center; gap: .4rem; flex-wrap: wrap; }
+.ledger-key { color: var(--text-3); font-size: .8rem; text-transform: uppercase; letter-spacing: .03em; }
+.ledger-row code { background: var(--accent-soft); padding: .05rem .35rem; border-radius: 4px; font-family: var(--mono); font-size: .8rem; word-break: break-all; }
+.ledger-links { gap: 1rem; }
+.ledger-links a { font-size: .85rem; }
+.ledger-epochs { list-style: none; margin: .25rem 0 0; padding: 0; display: flex; flex-direction: column; gap: .2rem; }
+.ledger-epoch { display: flex; align-items: baseline; gap: .5rem; }
+.ledger-epoch-status { font-size: .85rem; font-weight: 500; }
+.ledger-epoch.ok .ledger-epoch-status { color: var(--success); }
+.ledger-epoch.no .ledger-epoch-status { color: var(--error); }
+.ledger-error { color: var(--error); }
+
 /* While a run is in flight the frozen config reads as a locked snapshot: dimmed + non-interactive. */
 .columns.running-frozen { opacity: .5; pointer-events: none; filter: saturate(.65); transition: opacity .25s ease; }
 
