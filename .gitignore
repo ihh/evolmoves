@@ -46,3 +46,9 @@ aggregate-summary.json
 # Lambda bundle (built by `npm run build:lambda`, packaged by SAM)
 dist/
 .aws-sam/
+
+# AWS SAM guided-deploy state (account/region) + local secrets
+samconfig.toml
+**/samconfig.toml
+.env
+.env.*
