@@ -4,7 +4,7 @@
  * later (the latter mostly via {@link paramSlideDescriptor}-style generation).  The registry is the single
  * source the move matrix / UI grey-out / CLI reject read.  Design record: `doc/proposals/move-descriptor-schema.md`.
  */
-import type { MoveDescriptor, MoveCost, MoveKind, MoveCompatRule, DbStatus } from './move-descriptor';
+import type { MoveDescriptor, MoveCost, MoveKind, MoveCompatRule, DbStatus, MoveClass } from './move-descriptor';
 import type { EffectClass } from '../priors';
 
 /** A realign-cost profile (T subtree branches × banded Forward) — shared by the alignment + realigning moves. */
@@ -27,12 +27,14 @@ function coreDescriptor(o: {
     name: string; cliFlag: string; weightKey: string; label: string; summary: string;
     samples: EffectClass[]; preserves: EffectClass[]; kind: MoveKind; policy: string;
     whenToEnable: string; fixes: string; defaultOn: boolean; defaultWeight: number;
+    class?: MoveClass;      // override the primary-effect default (`samples[0]`)
     cost?: MoveCost; gpuKernel?: boolean; batchable?: boolean; db?: DbStatus;
     compat?: MoveCompatRule[]; specRef?: string; attachmentPolicy?: string; typicalAccept?: number;
 }): MoveDescriptor {
     return {
         name: o.name, cliFlag: o.cliFlag, weightKey: o.weightKey, label: o.label, tier: 'core',
-        summary: o.summary, samples: o.samples, preserves: o.preserves, kind: o.kind, policy: o.policy,
+        // Class = the PRIMARY effect (`samples[0]`) for the class×move product weight, unless overridden.
+        summary: o.summary, class: o.class ?? o.samples[0], samples: o.samples, preserves: o.preserves, kind: o.kind, policy: o.policy,
         attachmentPolicy: o.attachmentPolicy,
         cost: o.cost ?? REALIGN_COST, gpuKernel: o.gpuKernel ?? false, batchable: o.batchable ?? false,
         db: o.db ?? 'db-validated', adapts: false, specRef: o.specRef, typicalAccept: o.typicalAccept,
@@ -49,6 +51,7 @@ export const alignSubtreeDescriptor: MoveDescriptor = {
     tier: 'core',
     summary: 'Resample the alignment of a random subtree by stochastic Forward traceback on the '
            + 'envelope-restricted TKF92 triad HMMs (augmented-MH).',
+    class: 'alignment',
     samples: ['alignment'], preserves: ['topology', 'branchLength'],   // realigns only; tree + lengths fixed
     kind: 'mh',
     policy: 'sample a random subtree; Forward-sample its internal alignment on the banded pair/triad HMMs',
