@@ -10,15 +10,18 @@
 import { createServer, type Server, type IncomingMessage, type ServerResponse } from 'node:http';
 import { InMemoryStore, type StoragePort } from './storage';
 import { SqliteStore } from './sqlite-store';
-import {
-    submitManifest, postBlock, postKeyClaim, getWork, getLeaderboard, recomputeReputation, getData, getBoard,
-    type SchedulerOpts, type ManifestInput,
-} from './ledger-handlers';
-import type { SignedBlock, KeyClaim } from './block';
+import { dispatchLedgerRequest, anchorsFromEnv, type LedgerDispatchConfig } from './dispatch';
 
-export interface LedgerServerConfig { anchors: Map<string, number>; scheduler: SchedulerOpts; alphaGpu?: number; }
+// Re-exported for back-compat: `anchorsFromEnv` moved to `dispatch.ts` (so the Lambda can use it without
+// dragging SqliteStore/better-sqlite3 into its bundle); existing importers of `../ledger/server` still work.
+export { anchorsFromEnv };
 
-/** Build (do not start) the ledger HTTP server over an injected store.  `now()` is injected for testability. */
+/** Config for the HTTP shell — identical to {@link LedgerDispatchConfig} (the shell only forwards it). */
+export type LedgerServerConfig = LedgerDispatchConfig;
+
+/** Build (do not start) the ledger HTTP server over an injected store.  `now()` is injected for testability.
+ *  The shell is now a THIN transport: it normalises the node:http request → {@link dispatchLedgerRequest}
+ *  (the shared route table, also used by the Lambda adapter) → an HTTP response. */
 export function createLedgerServer(store: StoragePort, cfg: LedgerServerConfig, now: () => number = Date.now): Server {
     return createServer((req, res) => { void handle(req, res); });
 
@@ -26,18 +29,12 @@ export function createLedgerServer(store: StoragePort, cfg: LedgerServerConfig, 
         const send = (code: number, body: unknown) => { res.writeHead(code, { 'content-type': 'application/json' }); res.end(JSON.stringify(body)); };
         try {
             const url = new URL(req.url ?? '/', 'http://localhost');
-            const t = now();
-            const p = url.pathname, m = req.method;
-            if (m === 'POST' && p === '/manifest') { const r = await submitManifest(store, await readJson(req) as unknown as ManifestInput, t); return send(r.ok ? 200 : 400, r); }
-            if (m === 'POST' && p === '/block')    { const r = await postBlock(store, await readJson(req) as unknown as SignedBlock, t);    return send(r.status === 'rejected' ? 400 : 200, r); }
-            if (m === 'POST' && p === '/keyclaim') { const r = await postKeyClaim(store, await readJson(req) as unknown as KeyClaim, t); return send(r.ok ? 200 : 400, r); }
-            if (m === 'GET'  && p === '/work')     { const w = await getWork(store, url.searchParams.get('manifestId') ?? '', cfg.scheduler, t); return send(w ? 200 : 404, w ?? { reason: 'no work available' }); }
-            if (m === 'GET'  && p === '/leaderboard') return send(200, await getLeaderboard(store, cfg.alphaGpu));
-            if (m === 'GET'  && p.startsWith('/data/'))  { const r = await getData(store, p.slice('/data/'.length));   return send(r.ok ? 200 : 404, r); }
-            if (m === 'GET'  && p.startsWith('/board/')) { const r = await getBoard(store, p.slice('/board/'.length)); return send(r.ok ? 200 : 404, r); }
-            if (m === 'POST' && p === '/recompute')   return send(200, { updated: await recomputeReputation(store, cfg.anchors, t) });   // the cron entry (→ EventBridge Lambda)
-            if (m === 'GET'  && p === '/health')       return send(200, { ok: true });
-            send(404, { reason: 'not found' });
+            const method = req.method ?? 'GET';
+            const hasBody = method === 'POST' || method === 'PUT' || method === 'PATCH';
+            const body = hasBody ? await readJson(req) : undefined;
+            const query = Object.fromEntries(url.searchParams.entries());
+            const { status, body: out } = await dispatchLedgerRequest({ method, path: url.pathname, query, body }, store, cfg, now());
+            send(status, out);
         } catch (e) { send(500, { error: String((e as Error)?.message ?? e) }); }
     }
 }
@@ -51,15 +48,6 @@ async function readJson(req: IncomingMessage): Promise<Record<string, unknown>> 
     });
     const raw = Buffer.concat(chunks).toString('utf8');
     return raw ? JSON.parse(raw) : {};
-}
-
-/** Parse LEDGER_ANCHORS="pubkeyHex:weight,pubkeyHex:weight" (the pre-trusted maintainer/verified-id set). */
-export function anchorsFromEnv(spec: string | undefined): Map<string, number> {
-    const m = new Map<string, number>();
-    for (const pair of (spec ?? '').split(',').map((s) => s.trim()).filter(Boolean)) {
-        const [key, w] = pair.split(':'); if (key) m.set(key, Number(w ?? 1) || 1);
-    }
-    return m;
 }
 
 // --- entry point (only when run directly, not when imported by a test) ---
