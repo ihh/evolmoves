@@ -37,7 +37,7 @@
  * the repair THROWS if `T_sub ≠ 1` (loud, not silently wrong).  Annealed (Neal) repair is cap-2-only
  * (`annealedRepairBookkeeping` throws for `maxBlockSize > 2`), so dynfield uses only this DP-6a path.
  */
-import { Real, RandomNumberGenerator , Util } from './../mathutil';
+import { Real, RandomNumberGenerator , Util } from '../mathutil';
 import { History, BuildMSA } from '../history';
 import { GetTreeNodes, Node } from '../tree';
 import { ColumnResidues } from '../msa';

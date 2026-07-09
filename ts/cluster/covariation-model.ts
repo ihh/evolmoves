@@ -23,7 +23,7 @@
  * batched (WASM) table exactly as before; the likelihood hits the lazy TS `p_pmarg` exactly as
  * before; the two never cross (the sweep precomputes every candidate pair it queries).
  */
-import { Real, logSumExp , Util } from './../mathutil';
+import { Real, logSumExp , Util } from '../mathutil';
 import { History } from '../history';
 import { MSAColumn, ColumnResidues } from '../msa';
 import { RateMatrix } from '../submat';

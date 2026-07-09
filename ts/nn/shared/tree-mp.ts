@@ -19,12 +19,12 @@
  *     the oracle uses the oracle's child order; strict permute-canonicalisation is a named follow-on.)
  */
 import * as math from 'mathjs';
-import { Real } from './mathutil';
-import { Node, BranchKey, makeBranchKey } from './tree';
-import { MSAColumn } from './msa';
-import { NodeSymMap } from './sequence';
-import { PrecomputedFelsensteinParams, computeFelsensteinMatrix } from './felsenstein';
-import { pullUp } from './carried-clv';
+import { Real } from '../../mathutil';
+import { Node, BranchKey, makeBranchKey } from '../../tree';
+import { MSAColumn } from '../../msa';
+import { NodeSymMap } from '../../sequence';
+import { PrecomputedFelsensteinParams, computeFelsensteinMatrix } from '../../felsenstein';
+import { pullUp } from '../../carried-clv';
 
 /** A per-node message / marginal — a length-(A+1) log-vector (one channel block for the FelsExpm stream). */
 export type NodeState = Real[];
@@ -71,7 +71,7 @@ export interface TreeMPPass {
   edge: EdgeFn;
   combine: CombineFn;
   /** Per-node additive prior folded into the marginal FIRST, as `γ_v = (prior_v + α_v) + β_v`.  The FelsExpm
-   *  config returns `logπ` here — matching the shared {@link import('./carried-clv').insideOutsideMessages}
+   *  config returns `logπ` here — matching the shared {@link import('../../carried-clv').insideOutsideMessages}
    *  convention where the outside message `β_v` is `logπ`-LESS and `logπ` is added ONCE at the readout (float
    *  addition is not associative, so the marginal must add `logπ` in exactly this position to stay bit-identical
    *  to `computeColumnNodeMarginals`).  Absent ⇒ `γ_v = α_v + β_v` (the neutral, no-prior readout). */
@@ -94,7 +94,7 @@ export function makeTreeMPContext(prefels: PrecomputedFelsensteinParams, root: N
 
 /**
  * One inside+outside Pass → per-node column marginals γ_v, via pluggable components.  The FelsExpm config is
- * bit-identical to {@link import('./felsenstein-marginals').computeColumnNodeMarginals}: the inside CLV is the
+ * bit-identical to {@link import('../../felsenstein-marginals').computeColumnNodeMarginals}: the inside CLV is the
  * shared `computeFelsensteinMatrix`; the outside is the same preorder recursion, but the child→parent and
  * parent→child messages go through `pass.edge` and the sibling accumulation through `pass.combine` (in the
  * oracle's child order, for exact bit-identity).  γ_v = (prior_v + α_v) + β_v on present nodes, with `prior`

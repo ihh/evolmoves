@@ -20,12 +20,12 @@
  *
  * Run: EVOLMOVES_DISABLE_WGSL=1 npx tsx ts/experiments/nn-oracle-mixing.ts [--leaves 6 --displace 5 --reps 4 --iters 12000 --lambda-oracle 3]
  */
-import { Tree, BranchKey, Node, makeBranchKey, parseBranch, degree } from '../tree';
-import { History } from '../history';
-import { Real } from '../mathutil';
-import { runMCMC, MCMCConfig } from '../mcmc-runner';
-import { AttachScorerCtx } from '../priors';
-import { buildOracleFixture, NnMeasureOpts } from './nn-measure';
+import { Tree, BranchKey, Node, makeBranchKey, parseBranch, degree } from '../../tree';
+import { History } from '../../history';
+import { Real } from '../../mathutil';
+import { runMCMC, MCMCConfig } from '../../mcmc-runner';
+import { AttachScorerCtx } from '../../priors';
+import { buildOracleFixture, NnMeasureOpts } from './measure';
 
 // ---------------------------------------------------------------------------
 // Topology helpers: X-subtree, the SPR grafted topology, leaf bipartitions, RF distance.

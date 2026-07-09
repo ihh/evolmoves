@@ -6,7 +6,7 @@
 import {
     initAttentionParams, attentionResidualLogits, attentionPolicyGradient, attentionObjective,
     trainAttention, AttnExample, AttentionParams,
-} from '../nn-attention';
+} from '../nn/attach/attention';
 import { seededRNG } from '../rng';
 
 const D = 3, DCTX = 2, DCAND = 4;

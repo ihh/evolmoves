@@ -23,10 +23,10 @@
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { buildPfamFixture, collectTrainingData, trainResidual, runArm, Fixture, ArmMetrics, NnMeasureOpts } from './nn-measure';
-import { makeLinearResidualScorer } from '../nn-train';
-import { FEATURE_DIM_V1, FEATURE_NAMES_V1 } from '../nn-features';
-import { isEntryModule } from './entry-guard';
+import { buildPfamFixture, collectTrainingData, trainResidual, runArm, Fixture, ArmMetrics, NnMeasureOpts } from './measure';
+import { makeLinearResidualScorer } from '../../nn/attach/train';
+import { FEATURE_DIM_V1, FEATURE_NAMES_V1 } from '../../nn/attach/features';
+import { isEntryModule } from '../entry-guard';
 
 const f = (x: number, d = 3): string => (Number.isFinite(x) ? x.toFixed(d) : 'n/a');
 const fin = (x: number): number | null => (Number.isFinite(x) ? x : null);

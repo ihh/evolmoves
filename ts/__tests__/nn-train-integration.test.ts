@@ -17,10 +17,10 @@ import { parseTreeAndMSA, History } from '../history';
 import { Alphabet, createDummyAlphabetMapping } from '../sequence';
 import { DenseRateMatrix } from '../submat';
 import { TKF92Params } from '../tkf';
-import { makeTrajectoryLogger } from '../nn-trajectory-logger';
-import { readTrajectory } from '../experiments/nn-replay';
-import { computeWindowedMSD } from '../nn-reward';
-import { examplesFromRows, perMoveRewards, trainReinforce } from '../nn-train';
+import { makeTrajectoryLogger } from '../nn/shared/trajectory-logger';
+import { readTrajectory } from '../experiments/nn-attach/replay';
+import { computeWindowedMSD } from '../nn/shared/reward';
+import { examplesFromRows, perMoveRewards, trainReinforce } from '../nn/attach/train';
 
 const dnaAlphabet: Alphabet = ['A', 'C', 'G', 'T'];
 

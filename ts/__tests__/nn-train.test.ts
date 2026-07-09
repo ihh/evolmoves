@@ -10,8 +10,8 @@ import { seededRNG } from '../rng';
 import {
     residualLogits, softmax, standardizeAdvantages, policyGradient, trainReinforce,
     examplesFromRows, perMoveRewards, TrainingExample,
-} from '../nn-train';
-import type { TrajectoryRow } from '../nn-trajectory-logger';
+} from '../nn/attach/train';
+import type { TrajectoryRow } from '../nn/shared/trajectory-logger';
 
 /** The scalar objective the gradient ascends: Σ_e advantage_e · log π_θ(chosen_e). */
 function objective(examples: TrainingExample[], advantages: number[], w: Float64Array): number {

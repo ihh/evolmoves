@@ -15,7 +15,7 @@
  * Usage: npx tsx ts/experiments/nn-pfam-aggregate.ts <sweep.jsonl> [manifest.txt] [--allow-incomplete]
  */
 import * as fs from 'fs';
-import { isEntryModule } from './entry-guard';
+import { isEntryModule } from '../entry-guard';
 
 interface Counts { reattachAcc: number; reattachProp: number; }
 interface Mixing {

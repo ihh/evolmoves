@@ -3,10 +3,10 @@
  *
  * `makeTrajectoryLogger(path)` returns an `onProposal` callback (the widened
  * `MCMCConfig.onProposal` shape) plus a `close()`.  For each reattach move that carried a
- * {@link import('../mcmc-runner').ReattachTrace} (only under `config.logTrajectory`, and
+ * {@link import('../../../mcmc-runner').ReattachTrace} (only under `config.logTrajectory`, and
  * only for the likelihood-weighted policy), it appends ONE versioned JSONL row recording
  * the forward attachment selection: the candidate branches, their selection logits, and
- * the chosen index — enough for the offline replay ({@link import('./nn-replay')}) to
+ * the chosen index — enough for the offline replay ({@link import('../../experiments/nn-attach/replay')}) to
  * re-derive `selectionLogQ` and reconstruct the `∇log π_θ` inputs for the reward join.
  *
  * The logger is a pure SINK: it reads only what the kernel already computed (no rng, no
@@ -21,9 +21,9 @@
  *   close();
  */
 import * as fs from 'fs';
-import { History } from './history';
-import { ReattachTrace, MoveType } from './mcmc-runner';
-import { FEATURE_SCHEMA_VERSION, extractCandidateFeatures } from './nn-features';
+import { History } from '../../history';
+import { ReattachTrace, MoveType } from '../../mcmc-runner';
+import { FEATURE_SCHEMA_VERSION, extractCandidateFeatures } from '../attach/features';
 
 /** The on-disk row format.  `v` pins the ROW schema; `featureSchema` pins the FEATURE
  *  schema the offline reward join must match.  A v2 row is SELF-SUFFICIENT for offline

@@ -32,8 +32,8 @@ import { TKF92Params } from '../tkf';
 import { LogTargetTerm, ChainState, AttachScorerCtx } from '../priors';
 import { Real } from '../mathutil';
 import { degree, GetTreeNodes } from '../tree';
-import { makeLinearResidualScorer } from '../nn-train';
-import { extractCandidateFeatures } from '../nn-features';
+import { makeLinearResidualScorer } from '../nn/attach/train';
+import { extractCandidateFeatures } from '../nn/attach/features';
 
 const dnaAlphabet: Alphabet = ['A', 'C', 'G', 'T'];
 

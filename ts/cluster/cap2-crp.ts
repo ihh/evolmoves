@@ -20,7 +20,7 @@
  * StringMap): `partner: number[]` over items {0..M-1}, with `partner[i] = i` for a
  * singleton and `partner[i] = j`, `partner[j] = i` for the pair {i, j}.
  */
-import { RandomNumberGenerator , Util } from './../mathutil';
+import { RandomNumberGenerator , Util } from '../mathutil';
 import { logGamma } from '../substmodels/gamma';
 
 /** A cap-2 partition of {0..M-1}: `partner[i] = i` (singleton) or the pair partner. */

@@ -15,7 +15,7 @@
  * factor `Σ_col ColumnLogProb(col, blocky)` (same root = last `GetTreeNodes`, same
  * per-column DP), so registering the term with no pairs is a no-op — the DP-2b gate.
  */
-import { Real } from './../mathutil';
+import { Real } from '../mathutil';
 import { Node, GetTreeNodes } from '../tree';
 import { History, BuildMSA } from '../history';
 import { MSAColumn } from '../msa';

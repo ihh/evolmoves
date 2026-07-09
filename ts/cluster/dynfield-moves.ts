@@ -13,7 +13,7 @@
  * EXACT Gibbs full conditional `P(c_i | C^{-i}, partition, field, data) ∝
  * π_class(c_i)·exp(blockLogLik(block_i | c_i))`.
  */
-import { Real, RandomNumberGenerator, logSumExp , Util } from './../mathutil';
+import { Real, RandomNumberGenerator, logSumExp , Util } from '../mathutil';
 import { History } from '../history';
 import { MSAColumn } from '../msa';
 import { Node } from '../tree';

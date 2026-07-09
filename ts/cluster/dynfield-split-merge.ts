@@ -56,7 +56,7 @@
  * `archReassignGibbs` MUST be off while this move runs (it is only F81-exact; co-running it on a
  * non-F81 model biases the composite chain) — enforced by the caller's wiring (out of scope here).
  */
-import { Real, RandomNumberGenerator , Util } from './../mathutil';
+import { Real, RandomNumberGenerator , Util } from '../mathutil';
 import { ChainState, Operator, EffectClass } from '../priors';
 import { sampleDirichlet, logDirichletDensity } from '../substmodels/gtr';
 import {

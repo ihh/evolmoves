@@ -25,12 +25,12 @@
  * leaf-broadcast landmine).  A RAW `sym` index into the projections would read out of bounds (`undefined →
  * NaN`) or a wrong row.  Every projection read folds `sym % Din` (the observedSym convention) FIRST.
  */
-import { Real, RandomNumberGenerator, softplus, Util } from './mathutil';
-import { seededRNG } from './rng';
-import { stdNormal } from './timetree/birth-death';
-import { SymIndex } from './sequence';
-import { History } from './history';
-import { Node } from './tree';
+import { Real, RandomNumberGenerator, softplus, Util } from '../../mathutil';
+import { seededRNG } from '../../rng';
+import { stdNormal } from '../../timetree/birth-death';
+import { SymIndex } from '../../sequence';
+import { History } from '../../history';
+import { Node } from '../../tree';
 
 /** Master seed for the fixed random-feature projections (frozen source constant). */
 export const SSM_SEED = 0x5A11;

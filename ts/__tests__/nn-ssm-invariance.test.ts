@@ -9,12 +9,12 @@
  * the proof.  The residue-string-sorted Float64 accumulation in `encodeSubtreeSSM` is what keeps the strict
  * gate under permute+relabel; if a case fails, fix the reduction, never loosen to a tolerance.
  */
-import { encodeRowSSM, encodeSubtreeSSM, initSelectiveSSM } from '../nn-ssm';
+import { encodeRowSSM, encodeSubtreeSSM, initSelectiveSSM } from '../nn/shared/ssm';
 import {
     prunedSubtreeLeafSet, attentionQueryFeatures, attentionKeyFeatures, makeSSMContext,
     ATTENTION_CONTEXT_DIM, ATTENTION_CANDIDATE_DIM, CandidateFeatureInput,
-} from '../nn-features';
-import { initAttentionParams, attentionResidualLogits } from '../nn-attention';
+} from '../nn/attach/features';
+import { initAttentionParams, attentionResidualLogits } from '../nn/attach/attention';
 import { Tree, BranchKey, Node, makeBranchKey } from '../tree';
 import { History } from '../history';
 import { NodeNameMap } from '../msa';

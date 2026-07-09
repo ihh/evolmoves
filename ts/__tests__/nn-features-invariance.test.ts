@@ -21,7 +21,7 @@
 import {
     extractCandidateFeatures, CandidateFeatureInput, FEATURE_DIM_V1, FEATURE_SCHEMA_VERSION,
     extractContextFeatures, CONTEXT_DIM,
-} from '../nn-features';
+} from '../nn/attach/features';
 import { Tree, BranchKey, Node, makeBranchKey } from '../tree';
 import { History } from '../history';
 import { NodeNameMap } from '../msa';

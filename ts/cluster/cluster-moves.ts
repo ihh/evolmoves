@@ -4,7 +4,7 @@
  * `columnCRPCap2Prior` term (`cluster.pottsMatrix`, `cluster.alphaZ`) and are
  * wired into its `operators[]`.
  */
-import { Real, RandomNumberGenerator , Util } from './../mathutil';
+import { Real, RandomNumberGenerator , Util } from '../mathutil';
 import { ChainState, Operator, EffectClass } from '../priors';
 import { buildClusterContext, blockSizesFromSlot } from './cluster-likelihood';
 import { crpLogDensity } from './cap2-crp';

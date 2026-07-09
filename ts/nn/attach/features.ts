@@ -22,11 +22,11 @@
  * offline reward join, so appending a feature is a schema-version bump, never an in-place
  * edit of the v1 layout.
  */
-import { Real } from './mathutil';
-import { Node, Tree, BranchKey, makeBranchKey, parseBranch, degree } from './tree';
-import { History } from './history';
-import { bfsNodeDepths } from './mcmc-runner';
-import { BiSSMParams, encodeSubtreeSSM, initSelectiveSSM, SSM_DE } from './nn-ssm';
+import { Real } from '../../mathutil';
+import { Node, Tree, BranchKey, makeBranchKey, parseBranch, degree } from '../../tree';
+import { History } from '../../history';
+import { bfsNodeDepths } from '../../mcmc-runner';
+import { BiSSMParams, encodeSubtreeSSM, initSelectiveSSM, SSM_DE } from '../shared/ssm';
 
 /** Feature-schema version.  Logged trajectory rows carry it so a replay can reject a mismatched
  *  featurizer.  BUMP (never mutate a shipped layout) to add/reorder features.
@@ -58,7 +58,7 @@ export const FEATURE_NAMES_V1: readonly string[] = [
 export const FEATURE_DIM_V1 = FEATURE_NAMES_V1.length;
 
 /** Inputs to {@link extractCandidateFeatures}: the prune geometry + the base score.  A
- *  direct read of {@link import('./priors').AttachScorerCtx}'s fields, kept as a local
+ *  direct read of {@link import('../../priors').AttachScorerCtx}'s fields, kept as a local
  *  shape so the featurizer has no import cycle with the scorer-context definition. */
 export interface CandidateFeatureInput {
     /** The base history the candidate is scored against. */

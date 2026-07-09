@@ -58,7 +58,7 @@
  * invalidating) moves — those re-instantiate B via AIS (Tier-2, DP-6/7); see
  * `doc/plans/ais-partition-reinstantiation.md`.
  */
-import { Real, RandomNumberGenerator, logSumExp , Util } from './../mathutil';
+import { Real, RandomNumberGenerator, logSumExp , Util } from '../mathutil';
 import { History } from '../history';
 import { MSAColumn } from '../msa';
 import { Node } from '../tree';

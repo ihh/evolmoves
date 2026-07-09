@@ -7,7 +7,7 @@
  * verdict). Kept small so it lands well under the fast-suite budget; `gpuPolicy:'neither'` is baked into
  * the harness config so the test is env-independent.
  */
-import { runNnMeasure } from '../experiments/nn-measure';
+import { runNnMeasure } from '../experiments/nn-attach/measure';
 
 describe('nn-measure — go/no-go harness plumbing', () => {
     test('both arms produce finite ESS + a well-formed report (self mode, 2 reps, tiny)', async () => {

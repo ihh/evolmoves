@@ -24,7 +24,7 @@
  * Column-changing (alignment) moves are supported via the born-only repair with site-class
  * threading (`dynfield-repair.ts`, the latent-field analogue of the cap-2 DP-6a repair).
  */
-import { Real, RandomNumberGenerator , Util } from './../mathutil';
+import { Real, RandomNumberGenerator , Util } from '../mathutil';
 import { TKF92Params, getTempCoup, getTempSub } from '../tkf';
 import { LogTargetTerm, ChainState, StateSlot, LikelihoodFactorOverride } from '../priors';
 import { crpLogDensity } from './cap2-crp';

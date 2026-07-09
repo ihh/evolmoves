@@ -15,14 +15,14 @@
  * <model.json> [--out weights.json] [--thinning N] [--burn-in N] [--window W] [--lr R] [--epochs E]`.
  */
 import * as fs from 'fs';
-import { History, parseStockholm } from '../history';
-import { Alphabet } from '../sequence';
-import { alphabetFromModelJSON } from '../submat';
-import { computeWindowedMSD, computeDiscountedRewardToGo } from '../nn-reward';
-import { readTrajectory } from './nn-replay';
-import { examplesFromRows, perMoveRewards, trainReinforce, TrainOpts } from '../nn-train';
-import { FEATURE_SCHEMA_VERSION } from '../nn-features';
-import { isEntryModule } from './entry-guard';
+import { History, parseStockholm } from '../../history';
+import { Alphabet } from '../../sequence';
+import { alphabetFromModelJSON } from '../../submat';
+import { computeWindowedMSD, computeDiscountedRewardToGo } from '../../nn/shared/reward';
+import { readTrajectory } from './replay';
+import { examplesFromRows, perMoveRewards, trainReinforce, TrainOpts } from '../../nn/attach/train';
+import { FEATURE_SCHEMA_VERSION } from '../../nn/attach/features';
+import { isEntryModule } from '../entry-guard';
 
 /** Split a multi-record Stockholm trace (one `# STOCKHOLM 1.0` block per sample, `//`-terminated) into
  *  histories — mirrors the CLI consensus reader.  Only the tree + alignment structure is used downstream

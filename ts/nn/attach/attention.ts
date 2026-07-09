@@ -21,8 +21,8 @@
  * Pure + offline: no rng, no sampler contact (mirrors nn-train.ts).  NOT a correctness gate for the chain
  * (that is the firewall + featurizer invariance); this only fits selection weights.
  */
-import { Real, logSumExp, Util } from './mathutil';
-import { seededRNG } from './rng';
+import { Real, logSumExp, Util } from '../../mathutil';
+import { seededRNG } from '../../rng';
 
 /** Attention parameters.  `WQ` is `d×Dctx`, `WK` is `d×Dcand`, both ROW-MAJOR Float64Array.  Zero ⇒ the
  *  residual is identically 0 (the base policy). */

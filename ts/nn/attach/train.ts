@@ -21,10 +21,10 @@
  * The softmax score-function makes the per-move gradient exact and finite-difference-checkable:
  *   ∇_w log π_θ(chosen) = features_chosen − Σ_i π_i · features_i .
  */
-import { Real, logSumExp, Util } from './mathutil';
-import type { TrajectoryRow } from './nn-trajectory-logger';
-import type { AttachScorerCtx } from './priors';
-import { extractCandidateFeatures } from './nn-features';
+import { Real, logSumExp, Util } from '../../mathutil';
+import type { TrajectoryRow } from '../shared/trajectory-logger';
+import type { AttachScorerCtx } from '../../priors';
+import { extractCandidateFeatures } from './features';
 
 /** One offline training example = one logged reattach move + its assembled reward. */
 export interface TrainingExample {

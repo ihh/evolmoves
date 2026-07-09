@@ -15,8 +15,8 @@ import { spawnSync, SpawnSyncOptions } from 'child_process';
 import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
-import { readTrajectory, verifyRoundTrip } from '../experiments/nn-replay';
-import { FEATURE_SCHEMA_VERSION } from '../nn-features';
+import { readTrajectory, verifyRoundTrip } from '../experiments/nn-attach/replay';
+import { FEATURE_SCHEMA_VERSION } from '../nn/attach/features';
 
 const CLI = path.resolve(__dirname, '..', 'cli', 'evolmoves.ts');
 const TEST_DATA = path.resolve(__dirname, '__data__');

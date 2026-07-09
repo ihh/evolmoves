@@ -9,7 +9,7 @@
  * Usage: npx tsx ts/experiments/nn-pfam-transfer-aggregate.ts <transfer.jsonl> [manifest.txt] [--allow-incomplete]
  */
 import * as fs from 'fs';
-import { isEntryModule } from './entry-guard';
+import { isEntryModule } from '../entry-guard';
 
 interface Counts { reattachAcc: number; reattachProp: number; }
 interface Mixing { topoESS: number | null; topoDistinct: number; topoFrozen: boolean; alignESS: number | null; logLESS: number | null; meanRfSq: number; nSamples: number; }

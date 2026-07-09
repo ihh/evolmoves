@@ -13,8 +13,8 @@ import { parseTreeAndMSA, historyToStockholm, History } from '../history';
 import { Alphabet, createDummyAlphabetMapping } from '../sequence';
 import { DenseRateMatrix } from '../submat';
 import { TKF92Params } from '../tkf';
-import { makeTrajectoryLogger } from '../nn-trajectory-logger';
-import { readHistoryTrace, reconstructSampleIters, trainFromFiles } from '../experiments/nn-train-run';
+import { makeTrajectoryLogger } from '../nn/shared/trajectory-logger';
+import { readHistoryTrace, reconstructSampleIters, trainFromFiles } from '../experiments/nn-attach/train-run';
 
 const dnaAlphabet: Alphabet = ['A', 'C', 'G', 'T'];
 

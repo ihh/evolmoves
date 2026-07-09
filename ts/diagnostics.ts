@@ -835,7 +835,7 @@ export function distinctAlignmentCount(samples: History[]): number {
  *  {@link historySplits} split strings) and the alignment aligned-pair set (per-leaf-pair
  *  `"a,b:posA,posB"` keys, whose Jaccard symmetric difference equals
  *  {@link alignmentDistance}).  Extracted from {@link windowedStructureESS} so the neural
- *  reward path ({@link import('./nn-reward')}) reuses the IDENTICAL signature construction;
+ *  reward path ({@link import('./nn/shared/reward')}) reuses the IDENTICAL signature construction;
  *  the ESS path's outputs are bit-preserved (pinned by a golden windowedStructureESS test).
  *  Note this covers 2 of the reward's 3 components — the branch-length term is NOT a set
  *  signature and is computed separately in nn-reward.ts (`branchLengthDistance`). */

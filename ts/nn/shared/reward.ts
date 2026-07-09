@@ -25,11 +25,11 @@
  *      pure branch-length movement.  v1 keeps the raw union-of-keys metric (documented);
  *      a topology-aware split-length metric is a named future refinement.
  */
-import { History } from './history';
+import { History } from '../../history';
 import {
     branchLengthDistance,
     buildStructureSignatures,
-} from './diagnostics';
+} from '../../diagnostics';
 
 /** Options for {@link computeWindowedMSD}. */
 export interface WindowedMSDOptions {
@@ -61,7 +61,7 @@ function rfFromSig(a: Set<string>, b: Set<string>): number {
 }
 
 /** Alignment displacement from precomputed aligned-pair signatures: the Jaccard symmetric
- *  difference (== {@link import('./diagnostics').alignmentDistance}). */
+ *  difference (== {@link import('../../diagnostics').alignmentDistance}). */
 function alnDistFromSig(a: Set<string>, b: Set<string>): number {
     if (a.size === 0 && b.size === 0) return 0;
     let inter = 0;

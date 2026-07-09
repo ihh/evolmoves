@@ -29,7 +29,7 @@
  * re-assignment sweep (`kind:'gibbs'`, Extension E), the Potts slide, and the
  * α_z move land in DP-3 / DP-4; the column-changing repair in DP-6.
  */
-import { Real, RandomNumberGenerator , Util } from './../mathutil';
+import { Real, RandomNumberGenerator , Util } from '../mathutil';
 import { RateMatrix, BlockyRateMatrix } from '../submat';
 import { TKF92Params, getTempCoup } from '../tkf';
 import { LogTargetTerm, ChainState, StateSlot, LikelihoodFactorOverride } from '../priors';

@@ -25,7 +25,7 @@
  * `Σ log ρ_arch[arch]`, the TSB `Beta(1,α_arch)` on the ρ_arch sticks, `Beta(a,b)` on the field
  * sticks, and `Gamma(shape,rate)` on `rhoChain`.  `S`/`eta` are not sampled (no prior contribution).
  */
-import { Real, RandomNumberGenerator , Util } from './../mathutil';
+import { Real, RandomNumberGenerator , Util } from '../mathutil';
 import { ChainState, StateSlot, Operator, EffectClass } from '../priors';
 import { buildClusterContext } from './cluster-likelihood';
 import { sampleDirichlet, logDirichletDensity } from '../substmodels/gtr';

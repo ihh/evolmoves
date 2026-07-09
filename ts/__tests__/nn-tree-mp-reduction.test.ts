@@ -16,7 +16,7 @@ import { computeLogSub } from '../mcmc';
 import { GetTreeNodes } from '../tree';
 import { logSumExp } from '../mathutil';
 import { computeColumnNodeMarginals } from '../felsenstein-marginals';
-import { makeTreeMPContext, runTreeMPPass, FELS_EXPM_PASS } from '../nn-tree-mp';
+import { makeTreeMPContext, runTreeMPPass, FELS_EXPM_PASS } from '../nn/shared/tree-mp';
 
 const dna: Alphabet = ['A', 'C', 'G', 'T'];
 

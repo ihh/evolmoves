@@ -4,7 +4,7 @@
  */
 import {
     SSM_SEED, SSM_DM, SSM_N, SSM_DE, initSSMParams, initSelectiveSSM, ssmPass, encodeRowSSM,
-} from '../nn-ssm';
+} from '../nn/shared/ssm';
 import { softplus } from '../mathutil';
 import { seededRNG } from '../rng';
 

@@ -27,7 +27,7 @@ import { DenseRateMatrix, BlockyRateMatrix, denseRateMatrixFromJSON, blockyRateM
 import { MCMCMoveWeights } from '../mcmc-runner';
 import { runMCMC, MCMCConfig, buildTargetConfig,
     MODE1_TOPOLOGY_MOVES, MODE1_BRANCH_LENGTH_MOVES, MODE2_NATIVE_TOPOLOGY_MOVES, ALIGNMENT_MOVES } from '../mcmc-runner';
-import { makeTrajectoryLogger, TrajectoryLogger } from '../nn-trajectory-logger';
+import { makeTrajectoryLogger, TrajectoryLogger } from '../nn/shared/trajectory-logger';
 import { runReplicaMCMC, ReplicaMCMCAsyncConfig } from '../replica-mcmc';
 import { LogTargetTermSpec, buildTerm } from '../term-codec';
 import { runMultiChainMCMC } from '../multichain-mcmc';

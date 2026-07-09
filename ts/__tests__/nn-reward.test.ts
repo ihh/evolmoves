@@ -6,7 +6,7 @@
  * reused diagnostics distances, the standardisation is sane, and a MOVING chain scores
  * higher reward than a FROZEN one.
  */
-import { computeWindowedMSD, computeDiscountedRewardToGo } from '../nn-reward';
+import { computeWindowedMSD, computeDiscountedRewardToGo } from '../nn/shared/reward';
 import { parseTreeAndMSA, History } from '../history';
 import { Alphabet } from '../sequence';
 

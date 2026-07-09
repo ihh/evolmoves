@@ -21,7 +21,7 @@
  * (First version: spans bounded by two coupled match-pins only.  Branch-end-bounded spans
  * — a sequence boundary as the outer anchor — are a later extension.)
  */
-import { Real, RandomNumberGenerator , Util } from './../mathutil';
+import { Real, RandomNumberGenerator , Util } from '../mathutil';
 import { Node } from '../tree';
 import { MSAColumn, MSALengths } from '../msa';
 import { ClusterContext, blockClusterId, blockMembersOf } from './cluster-likelihood';
