@@ -11,6 +11,14 @@ Parameters:
     Type: String
     Default: dev
     Description: Deployment stage (dev|staging|prod) — suffixes resource names and the HTTP API stage.
+  ThrottleRateLimit:
+    Type: Number
+    Default: 50
+    Description: Stage-level steady-state request/sec cap (light DoS guard — bounds total volume, not per-client).
+  ThrottleBurstLimit:
+    Type: Number
+    Default: 100
+    Description: Stage-level burst request cap (token-bucket depth) for the throttle.
   TablePrefix:
     Type: String
     Default: evolbrew-ledger
@@ -121,6 +129,12 @@ Resources:
     Type: AWS::Serverless::HttpApi
     Properties:
       StageName: !Ref Stage
+      # Light DoS guard: a stage-level throttle bounds TOTAL request volume, so a thoughtless/runaway
+      # automated poster is 429'd rather than running up unbounded Lambda+DynamoDB cost. NOT per-client
+      # (concordance already denies spammers trust); per-signer limits + banning defer to the admin surface.
+      DefaultRouteSettings:
+        ThrottlingRateLimit: !Ref ThrottleRateLimit
+        ThrottlingBurstLimit: !Ref ThrottleBurstLimit
 
   # --- API Lambda: all ledger routes → the shared dispatch over DynamoDbStore ---
 
