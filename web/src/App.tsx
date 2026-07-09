@@ -35,6 +35,7 @@ import { ManifestPanel } from './panels/ManifestPanel';
 import { DashboardPanel } from './panels/DashboardPanel';
 import { ContributorKey } from './panels/ContributorKey';
 import { LedgerPanel } from './panels/LedgerPanel';
+import { AdminPanel } from './panels/AdminPanel';
 import type { GpuPolicy } from '../../ts/gpu-policy';
 import { ResultsPanel } from './panels/ResultsPanel';
 import { useSampler } from './useSampler';
@@ -44,7 +45,12 @@ import { ledgerUrlForRun, contributeBackendOk, DEFAULT_LEDGER_API } from './ledg
 // place `import.meta.env` is legal — so `config.ts` stays pure + unit-testable.
 const LEDGER_API_BASE = (import.meta.env.VITE_LEDGER_API ?? '').trim() || DEFAULT_LEDGER_API;
 
+type AppView = 'build' | 'admin';
+
 export function App() {
+    // Top-level view: the config builder ('build') vs the owner-authenticated chain admin surface ('admin').
+    // Single-page — the header nav toggles which surface renders; the sampler/config state is untouched.
+    const [view, setView] = useState<AppView>('build');
     const [registry, setRegistry] = useState<RegistryFile | null>(null);
     const [error, setError] = useState<string | null>(null);
     const [logo, setLogo] = useState<LogoManifest | null>(null);
@@ -228,6 +234,10 @@ export function App() {
                     <span className="meta"> registry v{registry.schemaVersion} · evolmoves {registry.evolmovesVersion}
                         {registry.gitSha ? ` · ${registry.gitSha.slice(0, 7)}` : ''} · {registry.plugins.length} plugins</span>
                 </p>
+                <nav className="app-nav" aria-label="views">
+                    <button type="button" className={`app-nav-tab${view === 'build' ? ' active' : ''}`} onClick={() => setView('build')}>Build</button>
+                    <button type="button" className={`app-nav-tab${view === 'admin' ? ' active' : ''}`} onClick={() => setView('admin')} title="Manage crowdsourced chains you own (close/reopen, allow/ban lists, finished threshold)">Admin</button>
+                </nav>
                 </div>
 
                 {logo && critters.length > 0 && (
@@ -254,6 +264,9 @@ export function App() {
                 )}
             </header>
 
+            {view === 'admin' && <AdminPanel apiBase={LEDGER_API_BASE} />}
+
+            {view === 'build' && <>
             {/* Primary action + live results, up top where they belong — the dashboard appears above the
                 (frozen) config the moment a run starts. */}
             <div className="run-section">
@@ -375,6 +388,7 @@ export function App() {
                     />
                 </div>
             </div>
+            </>}
 
             {logo && (
                 <footer className="credits">
