@@ -46,21 +46,31 @@ multiple-try* selection where the Hastings self-corrects and arbitrary weights a
 ([[prunegraftalign-mtm-wz-db-exact]], the Extension-I firewall). In A the policy is the *outer kernel
 choice*, so the term is **required, not free**. That distinction drives the DB gate (§4).
 
-### Policy form — additive residual on log-weights
+### Policy form — CLASS × SUBTYPE FACTORED additive residual (decided 2026-07-09)
+The selection distribution mirrors the weight model's two levels `w_i = C_class · m_i`:
 ```
-log p(m | x) = log w_m + f_θ(m; state) − logZ(x),   over the active set A = { m : w_m > 0 },
-logZ(x) = logSumExp_{m∈A} ( log w_m + f_θ(m; state) )
+p(m | x)        = p(class(m) | x) · p(m | class(m), x)
+p(class | x)    = softmax_class   [ log Ĉ_class + g_θ(class; x) ],   Ĉ_class = Σ_{i∈class} w_i
+p(m | class, x) = softmax_{i∈class}[ log m_i    + h_θ(m; class, x) ]
 ```
-- **`w_m` is the landed class×move effective weight** `w_i = C_{class(i)} · m_i`
-  (`doc/proposals/sampler-intent-redesign.md` §2, merged 2026-07-09): `m_i` = the within-class
-  `moveWeights` entry (adaptation retunes it within class), `C_class` = the user's cross-class effort
-  lever (`classWeights`); `moveRegistry[name].class` gives a move's `MoveClass`. In the runner these are
-  the `wAS…wTVS` effective-weight `let`s (`mcmc-runner.ts:3430+`) that `selectMove` already scans. The
-  policy operates on the FINAL `w_m` — the class×move factorization is upstream and orthogonal.
-- **`f_θ ≡ 0` ⇒ bit-identical to today's runner** (`logZ` is state-independent, the correction is
-  exactly 0). Positive-control baseline. NOTE: whether `f_θ` learns at the move level, the class level
-  (`C_class(x)`), or both is an M-A2 ARCHITECTURE question — the class taxonomy makes a class→move
-  factored policy natural — and does NOT affect M-A0 (the hook + DB gate operate on the flat `w_m`).
+Equivalently per move, `log p(m|x) ∝ log w_m + r(m,x)` with `r(m,x) = g_θ(class(m),x) + h_θ(m,x)` — the
+hook only needs the FLAT `r(m,x)`; the factorization is how a real `f_θ` decomposes, not a separate
+sampling path (sampling stays a single inverse-CDF draw over `W_m = w_m·exp(r)`).
+- **Why factored:** (1) `p(class|x)` is the learned state-dependent version of the user's manual
+  `C_class` lever — `C_class(x)` — and `m_i` stays with the existing ESJD within-class adapter, so the
+  neural policy slots into the class layer without stepping on it; (2) the class level is where the
+  long-horizon strategic signal lives ([[nn-kernel-signal-thesis]]) and is low-dim (~5 classes) ⇒ easy
+  to learn, interpretable; (3) any `p(m|x)` factors this way exactly ⇒ no loss of generality.
+- **FIRST learned head (M-A2, Ian 2026-07-09): CLASS HEAD ONLY** — `g_θ(class;x)`, `h_θ≡0`. A learned
+  `C_class(x)`; within-class mix left to ESJD adaptation. Subtype head `h_θ` is a later refinement.
+- **`g_θ≡0, h_θ≡0` (i.e. `r≡0`) ⇒ `p(m|x)=w_m/Σw`** = today's `selectMove` distribution EXACTLY:
+  `p = (Ĉ_class/Σ)·(w_i/Ĉ_class) = w_i/Σ`. Sampled by single inverse-CDF over `W_m` with one `rng()`
+  draw ⇒ bit-identical (no extra RNG). Positive-control baseline.
+- **`w_m` / `m_i` / `Ĉ_class` come from the landed model** (`sampler-intent-redesign.md` §2, merged
+  2026-07-09): `m_i` = within-class `moveWeights` (ESJD adaptation retunes it within class), `C_class` =
+  cross-class `classWeights` lever, `w_i = C_class·m_i`; `moveRegistry[name].class` → `MoveClass`. In the
+  runner the effective weights are the `wAS…wTVS` `let`s (`mcmc-runner.ts:3430+`) `selectMove` scans, and
+  `Ĉ_class = Σ_{i∈class} w_i` is the per-class total (add the per-class sum alongside `mwClassTotals`).
 - **Mask = the active set `A`** (nonzero-weight, non-disabled moves — a RUN CONSTANT, e.g. Mode-2 /
   `--sample-tkfdp` gating, plus any `C_class = 0`). Same support at `x` and `x'` ⇒ the correction is
   always finite; no support-asymmetry rejects.
