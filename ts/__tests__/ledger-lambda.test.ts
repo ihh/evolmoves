@@ -29,6 +29,15 @@ describe('ledger Lambda adapter', () => {
         expect(JSON.parse(res.body)).toEqual({ ok: true });
     });
 
+    it('strips a NAMED API-GW stage prefix from rawPath (the /prod/health routing bug)', () => {
+        // A named (non-$default) stage prefixes rawPath: /prod/health.  dispatch matches the bare /health.
+        const staged = { ...mkEvent('GET', '/prod/health'), requestContext: { http: { method: 'GET', path: '/prod/health' }, stage: 'prod' } };
+        expect(eventToRequest(staged).path).toBe('/health');
+        // stage root + $default (no prefix) both pass through untouched
+        expect(eventToRequest({ ...mkEvent('GET', '/prod'), requestContext: { http: { method: 'GET', path: '/prod' }, stage: 'prod' } }).path).toBe('/');
+        expect(eventToRequest({ ...mkEvent('GET', '/health'), requestContext: { http: { method: 'GET', path: '/health' }, stage: '$default' } }).path).toBe('/health');
+    });
+
     it('POST /manifest then POST /block then GET /leaderboard round-trip through the proxy', async () => {
         const owner = generateIdentity(), MID = 'aa'.repeat(32);
         const man = await handler(mkEvent('POST', '/manifest', {
