@@ -11,6 +11,7 @@
  */
 import {
     submitManifest, postBlock, postKeyClaim, getWork, getLeaderboard, recomputeReputation, getData, getBoard,
+    closeChain, reopenChain, setAllowlist, setBanlist, setMaxIterations, getChainStatus,
     type SchedulerOpts, type ManifestInput,
 } from './ledger-handlers';
 import type { StoragePort } from './storage';
@@ -67,6 +68,41 @@ export async function dispatchLedgerRequest(
     }
     if (m === 'GET' && p.startsWith('/board/')) {
         const r = await getBoard(store, p.slice('/board/'.length));
+        return { status: r.ok ? 200 : 404, body: r };
+    }
+    // --- admin: owner-authenticated chain policy (doc/proposals/ledger-admin-page.md). Each mutation body
+    //     carries { manifestId, ownerSig, ...arg }; the handler verifies the ownerSig against the manifest's
+    //     stored owner key (see `authOwnerAction`). Wired here so the node:http server AND the Lambda inherit
+    //     them from the ONE route table (no lambda.ts change needed). ---
+    if (m === 'POST' && p === '/admin/close') {
+        const b = (req.body ?? {}) as { manifestId?: string; ownerSig?: string };
+        const r = await closeChain(store, b.manifestId ?? '', b.ownerSig ?? '');
+        return { status: r.ok ? 200 : 400, body: r };
+    }
+    if (m === 'POST' && p === '/admin/reopen') {
+        const b = (req.body ?? {}) as { manifestId?: string; ownerSig?: string };
+        const r = await reopenChain(store, b.manifestId ?? '', b.ownerSig ?? '');
+        return { status: r.ok ? 200 : 400, body: r };
+    }
+    if (m === 'POST' && p === '/admin/allowlist') {
+        const b = (req.body ?? {}) as { manifestId?: string; signers?: string[]; ownerSig?: string };
+        const r = await setAllowlist(store, b.manifestId ?? '', b.signers ?? [], b.ownerSig ?? '');
+        return { status: r.ok ? 200 : 400, body: r };
+    }
+    if (m === 'POST' && p === '/admin/banlist') {
+        const b = (req.body ?? {}) as { manifestId?: string; signers?: string[]; ownerSig?: string };
+        const r = await setBanlist(store, b.manifestId ?? '', b.signers ?? [], b.ownerSig ?? '');
+        return { status: r.ok ? 200 : 400, body: r };
+    }
+    if (m === 'POST' && p === '/admin/max-iterations') {
+        const b = (req.body ?? {}) as { manifestId?: string; maxIterations?: number; ownerSig?: string };
+        const r = await setMaxIterations(store, b.manifestId ?? '', Number(b.maxIterations), b.ownerSig ?? '');
+        return { status: r.ok ? 200 : 400, body: r };
+    }
+    // PUBLIC read: /chain/<manifestId>/status (path-encoded id, like /data/<token>).
+    if (m === 'GET' && p.startsWith('/chain/') && p.endsWith('/status')) {
+        const id = p.slice('/chain/'.length, p.length - '/status'.length);
+        const r = await getChainStatus(store, id);
         return { status: r.ok ? 200 : 404, body: r };
     }
     if (m === 'POST' && p === '/recompute') {

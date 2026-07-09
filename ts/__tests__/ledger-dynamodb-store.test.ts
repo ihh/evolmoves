@@ -112,6 +112,24 @@ maybe('DynamoDbStore (against DynamoDB Local)', () => {
         expect(w).not.toBeNull();
     });
 
+    it('the admin owner-policy fields round-trip (closed/allowlist/banlist/maxIterations)', async () => {
+        const owner = generateIdentity();
+        await submitManifest(store, { manifest: '{}', manifestId: MID, ownerPubkey: toHex(owner.publicKey), ownerSig: ownerSig(owner), epochSize: 1000 }, 0);
+        // un-administered manifest ⇒ every admin field absent (matches the InMemory `undefined` semantics)
+        const bare = (await store.getManifest(MID))!;
+        expect(bare.closed).toBeUndefined();
+        expect(bare.allowlist).toBeUndefined();
+        expect(bare.banlist).toBeUndefined();
+        expect(bare.maxIterations).toBeUndefined();
+        // set them all and confirm the round-trip preserves values + types (bool / string[] / number)
+        await store.putManifest({ ...bare, closed: true, allowlist: ['aa', 'bb'], banlist: ['cc'], maxIterations: 5000 });
+        const admin = (await store.getManifest(MID))!;
+        expect(admin.closed).toBe(true);
+        expect(admin.allowlist).toEqual(['aa', 'bb']);
+        expect(admin.banlist).toEqual(['cc']);
+        expect(admin.maxIterations).toBe(5000);
+    });
+
     it('reputation round-trips (getReputation default 0, putReputations batch)', async () => {
         expect(await store.getReputation('nobody')).toBe(0);
         await store.putReputations([{ signerId: 'x', reputation: 0.5, updatedAt: 1 }, { signerId: 'y', reputation: 0.25, updatedAt: 1 }]);
