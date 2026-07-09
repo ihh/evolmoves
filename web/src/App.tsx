@@ -34,9 +34,15 @@ import { ParametersPanel } from './panels/ParametersPanel';
 import { ManifestPanel } from './panels/ManifestPanel';
 import { DashboardPanel } from './panels/DashboardPanel';
 import { ContributorKey } from './panels/ContributorKey';
+import { LedgerPanel } from './panels/LedgerPanel';
 import type { GpuPolicy } from '../../ts/gpu-policy';
 import { ResultsPanel } from './panels/ResultsPanel';
 import { useSampler } from './useSampler';
+import { ledgerUrlForRun, contributeBackendOk, DEFAULT_LEDGER_API } from './ledger/config';
+
+// Build-time ledger API base (`VITE_LEDGER_API`, defaulting to the live gateway).  Read here — the one
+// place `import.meta.env` is legal — so `config.ts` stays pure + unit-testable.
+const LEDGER_API_BASE = (import.meta.env.VITE_LEDGER_API ?? '').trim() || DEFAULT_LEDGER_API;
 
 export function App() {
     const [registry, setRegistry] = useState<RegistryFile | null>(null);
@@ -55,6 +61,11 @@ export function App() {
     // (The picker itself now lives at the top of the Substitution panel — the alphabet decides which
     // substitution models are offered, so it belongs there.)
     const [gpuPolicy, setGpuPolicy] = useState<GpuPolicy>('both');   // compute-backend A/B: 'both'=GPU, 'neither'=CPU/WASM
+    // Opt-in "contribute this run to the crowdsourcing ledger" (off by default; only meaningful on the
+    // reproducible CPU/WASM backend — a GPU run can't join the bit-exact audit chain).
+    const [contribute, setContribute] = useState(false);
+    const contributeEnabled = contributeBackendOk(gpuPolicy);      // toggle only usable on CPU/WASM
+    const contributeActive = contribute && contributeEnabled;     // effective (GPU forces it off)
     const [alphabet, setAlphabet] = useState('auto');      // 'auto' (detect from data) | preset | 'custom'
     const [customAlphabet, setCustomAlphabet] = useState('');
     const [substModel, setSubstModel] = useState('');      // '' = auto-pick by alphabet
@@ -273,11 +284,24 @@ export function App() {
                         className="run-cta"
                         disabled={!canRun}
                         title={runTitle}
-                        onClick={() => built?.manifest && sampler.start(built.manifest, gpuPolicy)}
+                        onClick={() => built?.manifest && sampler.start(built.manifest, gpuPolicy, ledgerUrlForRun(contribute, gpuPolicy, LEDGER_API_BASE))}
                     >
                         ▶ Run in browser
                     </button>
                 )}
+                {/* Contribute opt-in — only offered before a run starts; gated on the reproducible backend. */}
+                {sampler.status === 'idle' && (
+                    <label
+                        className={`contribute-toggle small${contributeEnabled ? '' : ' disabled'}`}
+                        title={contributeEnabled
+                            ? 'Share this run with the crowdsourcing ledger: sign + post each completed epoch as a verifiable block under your contributor id. Off by default; posting never changes your sampling.'
+                            : 'Contributing needs the reproducible CPU/WASM backend (bit-exact). Switch the compute backend to CPU/WASM in the model panel to enable it.'}
+                    >
+                        <input type="checkbox" checked={contributeActive} disabled={!contributeEnabled} onChange={(e) => setContribute(e.target.checked)} />
+                        <span>Contribute this run to the ledger{contributeEnabled ? '' : ' (CPU/WASM only)'}</span>
+                    </label>
+                )}
+                {sampler.ledger && <LedgerPanel ledger={sampler.ledger} />}
                 {sampler.status === 'done' && sampler.results && <ResultsPanel results={sampler.results} />}
                 {sampler.status !== 'idle' && <DashboardPanel s={sampler} />}
             </div>
