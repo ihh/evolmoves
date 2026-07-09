@@ -38,6 +38,7 @@ import { LedgerPanel } from './panels/LedgerPanel';
 import { AdminPanel } from './panels/AdminPanel';
 import type { GpuPolicy } from '../../ts/gpu-policy';
 import { ResultsPanel } from './panels/ResultsPanel';
+import { ResultsView } from './panels/ResultsView';
 import { useSampler } from './useSampler';
 import { ledgerUrlForRun, contributeBackendOk, DEFAULT_LEDGER_API } from './ledger/config';
 
@@ -45,7 +46,7 @@ import { ledgerUrlForRun, contributeBackendOk, DEFAULT_LEDGER_API } from './ledg
 // place `import.meta.env` is legal — so `config.ts` stays pure + unit-testable.
 const LEDGER_API_BASE = (import.meta.env.VITE_LEDGER_API ?? '').trim() || DEFAULT_LEDGER_API;
 
-type AppView = 'build' | 'admin';
+type AppView = 'build' | 'admin' | 'results';
 
 export function App() {
     // Top-level view: the config builder ('build') vs the owner-authenticated chain admin surface ('admin').
@@ -236,6 +237,9 @@ export function App() {
                 </p>
                 <nav className="app-nav" aria-label="views">
                     <button type="button" className={`app-nav-tab${view === 'build' ? ' active' : ''}`} onClick={() => setView('build')}>Build</button>
+                    <button type="button" className={`app-nav-tab${view === 'results' ? ' active' : ''}`} onClick={() => setView('results')} title="Analyse the finished run: consensus alignment + tree with confidence, MCMC diagnostics, trace export">
+                        Results{sampler.results ? ' •' : ''}
+                    </button>
                     <button type="button" className={`app-nav-tab${view === 'admin' ? ' active' : ''}`} onClick={() => setView('admin')} title="Manage crowdsourced chains you own (close/reopen, allow/ban lists, finished threshold)">Admin</button>
                 </nav>
                 </div>
@@ -265,6 +269,12 @@ export function App() {
             </header>
 
             {view === 'admin' && <AdminPanel apiBase={LEDGER_API_BASE} />}
+
+            {view === 'results' && (
+                <div className="results-view">
+                    <ResultsView sampler={sampler} />
+                </div>
+            )}
 
             {view === 'build' && <>
             {/* Primary action + live results, up top where they belong — the dashboard appears above the
