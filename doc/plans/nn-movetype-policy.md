@@ -136,8 +136,16 @@ framing as the (parked) axis-C training. CPU-isolated A/B vs the fixed-weight ba
 ([[timed-ab-needs-cpu-isolation]]).
 
 ## 6. Milestones
-- **M-A0** — (a) planning docs + the `ts/nn/` refactor [DONE]; (b) [UNBLOCKED, next] the `f_θ≡0`
-  `selectMove` hook + `_stat_db_movetype_selection` gate. Land (b) before any architecture.
+- **M-A0(b0)** — [DONE 2026-07-09] spec-fidelity refactor (Ian: the LaTeX writes every move to `\Return`
+  a Hastings ratio; the kernel accepts — the impl had drifted to self-accepting moves). Introduced
+  `MoveProposal` + the single pure `kernelAccept(proposal, extraLogHR)`; converted EVERY mover (align
+  family, `reattachMTM`, TS/BS, slice, tkfdp, termOp) to pure proposals; the runner does ONE
+  `kernelAccept` at the dispatch point. Bit-identical (full suite green bar the env ledger test). The
+  axis-A `Δsel` now plugs in as `kernelAccept`'s 3rd arg. Commits: MoveProposal/kernelAccept + align →
+  reattachMTM → standalone movers → runner single-accept.
+- **M-A0(b)** — [NEXT] the `f_θ≡0` move-type policy hook (compute `p(m|x)`, sample, feed
+  `Δsel = log p(m|x') − log p(m|x)` into `kernelAccept`) + `_stat_db_movetype_selection` gate. The Gibbs
+  branch of `kernelAccept` throws on `extraLogHR≠0` — the hook Metropolises Gibbs moves with its own draw.
 - **M-A1** — graph featurizer (`nn/movetype/features.ts`) + move-type trajectory logger + reward wiring.
 - **M-A2** — the Mamba/GCN graph readout head (`nn/movetype/policy.ts`).
 - **M-A3** — train + measure ESS/second vs the fixed-weight baseline.
