@@ -10,6 +10,46 @@ import { TracePlot } from './TracePlot';
 import { LiveHistoryView } from './LiveHistoryView';
 import { DiagnosticsBox } from './DiagnosticsBox';
 import type { SamplerState } from '../useSampler';
+import { moveRegistry } from '../../../ts/moves/move-registry';
+
+// Friendly display name per acceptance-key (the runner keys by move-type name, e.g. `batchReattach`).
+// Sourced from the SAME move descriptors the Moves panel renders, so labels never drift; keys with no
+// descriptor (e.g. the lumped `termOperator`) fall back to a readable form.
+const MOVE_LABEL: Record<string, string> = Object.fromEntries(
+    Object.values(moveRegistry).map((d) => [d.name, d.label]),
+);
+function moveLabel(key: string): string {
+    return MOVE_LABEL[key] ?? (key === 'termOperator' ? 'Parameter / term operators' : key);
+}
+
+/** Per-move acceptance breakdown from the run summary — the ONLY place the user can SEE that a move
+ *  (notably BMTR) is actually firing and being accepted.  Shows every move that was proposed at least
+ *  once, accepted/proposed with a percentage; moves with zero proposals are hidden (never selected). */
+function AcceptanceTable({ acceptance }: { acceptance: Record<string, { accepted: number; proposed: number }> }) {
+    const rows = Object.entries(acceptance)
+        .filter(([, v]) => v.proposed > 0)
+        .sort((a, b) => b[1].proposed - a[1].proposed);
+    if (rows.length === 0) return null;
+    return (
+        <details className="move-acceptance" open>
+            <summary className="small">Move acceptance <span className="muted">(accepted / proposed this run)</span></summary>
+            <table className="accept-table">
+                <tbody>
+                    {rows.map(([key, v]) => {
+                        const pct = v.proposed ? (100 * v.accepted / v.proposed) : 0;
+                        return (
+                            <tr key={key}>
+                                <td className="accept-name">{moveLabel(key)}</td>
+                                <td className="accept-count">{v.accepted.toLocaleString()} / {v.proposed.toLocaleString()}</td>
+                                <td className="accept-pct muted">{pct.toFixed(1)}%</td>
+                            </tr>
+                        );
+                    })}
+                </tbody>
+            </table>
+        </details>
+    );
+}
 
 /** Download the collected trace as a TSV (one column per series, one row per sample).  For long runs
  *  the plotted series are strided-downsampled, so this is the plotted/thinned trace, not every draw. */
@@ -50,6 +90,7 @@ export function DashboardPanel({ s }: { s: SamplerState }) {
                     {s.summary.stoppedReason ? ` · ${s.summary.stoppedReason}` : ''}
                 </div>
             )}
+            {s.summary?.acceptance && <AcceptanceTable acceptance={s.summary.acceptance} />}
 
             {/* Live snapshot: the current tree + alignment row-aligned in one view, above the traces. */}
             {s.snapshot && (

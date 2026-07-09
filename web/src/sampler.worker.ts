@@ -15,11 +15,14 @@
  */
 import { initBrowserWasm } from '../../ts/wasm/wasm-loader';
 import { buildAnalysisConfig } from '../../ts/run-analysis';
+import { wallClockShouldStop, combineShouldStop } from '../../ts/run-controls';
 import { BuildMSA, type History } from '../../ts/history';
 import { GetTreeNodes } from '../../ts/tree';
 import { sampleAncestralSequences } from '../../ts/ancestral';
 import { seededRNG } from '../../ts/rng';
 import { setGpuPolicy, forwardGpuEnabled } from '../../ts/gpu-policy';
+import { setBrowserShaderSources } from '../../ts/webgpu/host';
+import { wgslBundle, wgslBundleCount } from './wgsl-bundle';
 import { enablePerfCounters, resetPerfCounters, getPerfBreakdown } from '../../ts/perf-counters';
 import { resetTierUsage, summarizeTierUsage } from '../../ts/tier-usage';
 import type { NodeSeqMap, Alphabet } from '../../ts/sequence';
@@ -35,6 +38,27 @@ import type { ToWorker, FromWorker } from './sampler-protocol';
 let cancelled = false;
 const post = (m: FromWorker) => (self as unknown as Worker).postMessage(m);
 const diag = (text: string) => { console.log('[EvolBrew worker]', text); post({ type: 'diag', text }); };
+
+// ---- cooperative macrotask yield (Stop responsiveness) ----
+// The runner's per-iteration loop is all-microtask (each move `await`s only WASM / resolved Promises),
+// so it NEVER drains this worker's task queue — a Stop message posted from the main thread would sit
+// undelivered until the whole epoch finished (making Stop feel "stuck" for thousands of iterations).
+// `config.cooperativeYield` (wired below) does a MessageChannel round-trip that returns control to the
+// event loop, letting the pending `cancel` task run (`cancelled = true`) so the runner's `shouldStop`
+// breaks within a few iterations.  Throttled so the sample loop keeps its throughput between yields.
+const YIELD_EVERY = 8;
+let yieldTick = 0;
+const yieldChannel = new MessageChannel();
+let yieldResolve: (() => void) | null = null;
+yieldChannel.port1.onmessage = () => { const r = yieldResolve; yieldResolve = null; r?.(); };
+function macrotaskYield(): Promise<void> {
+    return new Promise<void>((resolve) => { yieldResolve = resolve; yieldChannel.port2.postMessage(0); });
+}
+function cooperativeYield(): Promise<void> | void {
+    if (cancelled) return;                              // already stopping — shouldStop will break now
+    if (++yieldTick % YIELD_EVERY !== 0) return;        // most iters: no event-loop turn (keep throughput)
+    return macrotaskYield();                            // drain the task queue → deliver a pending Stop
+}
 
 const BOIL_K = 4;                // ancestral "boil": independent exact posterior draws shipped per snapshot
 const BOIL_CELL_CAP = 300_000;   // skip the boil (K→1) above ~this many node×col×K cells (data volume)
@@ -187,9 +211,12 @@ async function runOneEpoch(): Promise<void> {
 /** One-time WASM init + backend probe (idempotent — subsequent epochs skip it). */
 async function ensureInit(gpuPolicy: string | undefined): Promise<void> {
     if (inited) return;
+    // Inject the bundled WGSL sources BEFORE any GPU dispatch — the browser has no
+    // filesystem and must not fetch shaders at runtime (base-path-fragile under /evolmoves/).
+    setBrowserShaderSources(wgslBundle);
     setGpuPolicy((gpuPolicy as 'both' | 'neither') ?? 'both');
     enablePerfCounters(true); resetPerfCounters(); resetTierUsage();
-    diag(`worker start · gpuPolicy=${gpuPolicy ?? 'both'} · ${navigator.userAgent}`);
+    diag(`worker start · gpuPolicy=${gpuPolicy ?? 'both'} · wgsl=${wgslBundleCount} shaders · ${navigator.userAgent}`);
     try {
         const wasmUrl = new URL('../../rust/pkg-web/evolmoves_bg.wasm', import.meta.url).href;
         const r = await fetch(wasmUrl, { method: 'GET' });
@@ -261,7 +288,16 @@ self.onmessage = async (e: MessageEvent<ToWorker>) => {
             },
             onSampleState,
             onThinnedSample,
-            shouldStop: () => cancelled,
+            // The kernel owns no clock (ts/run-controls.ts): the Stop button (cancel) AND the
+            // wall-clock cap both arrive through `shouldStop`.  Honour the panel's `maxSeconds`
+            // field, defaulting to the old 1800s safety cap when unset.
+            shouldStop: combineShouldStop(
+                () => cancelled,
+                wallClockShouldStop(Number((opts as Record<string, unknown>).maxSeconds) || 1800),
+            ),
+            // Makes the Stop button responsive: yields to the event loop so the `cancel` message is
+            // delivered mid-run (an all-microtask loop otherwise starves it).  See the note at top.
+            cooperativeYield,
         });
         baseConfig = setup.config;
 

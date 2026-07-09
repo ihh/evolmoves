@@ -15,6 +15,7 @@
  * enforces it; the cross-engine determinism gate is the empirical backstop).
  */
 import { getWasmModuleSync } from './wasm/wasm-loader';
+import { getBackend } from './backend-policy';
 
 interface DetMathWasm {
     det_exp(x: number): number;
@@ -58,7 +59,7 @@ let boundToWasm = false;
  *  is synchronous, so a failure there settles permanently on native (no per-call retry). */
 function resolve(): void {
     if (ready) return;
-    if (typeof process !== 'undefined' && process.env.EVOLMOVES_DISABLE_WASM === '1') { ready = true; return; }
+    if (getBackend() === 'ts') { ready = true; return; }
     try {
         const m = getWasmModuleSync() as unknown as DetMathWasm | null;
         if (m && typeof m.det_exp === 'function') {

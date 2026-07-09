@@ -57,6 +57,8 @@
 import { Tree, Node, degree, GetTreeNodes, Children } from '../tree';
 import { History } from '../history';
 import { ChainState, StateSlot, LogTargetTerm, Operator, OperatorAdaptArgs, EffectClass } from '../priors';
+import { type Move } from '../moves/move';
+import { paramSlideDescriptor, type MoveDescriptor } from '../moves/move-descriptor';
 import { nodeTimesFromState } from '../tree-state';
 import { rootAgeLogPrior } from './yule';
 import { lambdaMuPsiFromReDeltaS } from './bdsky';
@@ -421,17 +423,26 @@ function stdNormal(rng: RandomNumberGenerator): Real {
 /** Per-type multiplicative (log-space) RW MH on `R_e`: picks a uniform-random type each
  *  proposal and slides that element.  Returns the multiplicative Hastings ratio.  (Clone of
  *  `bdsky.ReSlideOperator` pointed at `bdmm.Re`.) */
-class ReSlideOperator implements Operator {
+class ReSlideOperator implements Move {
     readonly name = 'bdmm.ReSlide';
     readonly constraints = { preserves: [] };
     readonly effectClass: EffectClass[] = ['param'];
     readonly weight: Real;
     readonly kind = 'mh' as const;
+    readonly descriptor: MoveDescriptor;
     private logSigma: Real;
     private readonly targetRate = 0.44;
     constructor(private readonly K: number, private readonly initial: Real, weight: Real, initialSigma: Real) {
         this.weight = weight; this.logSigma = Util.log(initialSigma);
+        this.descriptor = paramSlideDescriptor({
+            name: this.name, cliFlag: `--weight-${this.name}`, weightKey: `weight_${this.name}`, label: this.name,
+            summary: `Per-type multiplicative log-space random-walk Metropolis slide on the '${RE_SLOT}' vector.`,
+            owner: 'bdmm', specRef: '\\secref{bdmm}',
+        });
     }
+    /** Explicit adaptation state (the `logSigma` step size) — checkpoint-serializable, not buried in a closure. */
+    serializeState(): { logSigma: number } { return { logSigma: this.logSigma }; }
+    restoreState(state: unknown): void { this.logSigma = (state as { logSigma: number }).logSigma; }
     propose(state: ChainState, rng: RandomNumberGenerator): { proposed: ChainState; logHR: Real } {
         const arr = readArray(state, RE_SLOT) ?? new Array<Real>(this.K).fill(this.initial);
         const i = Math.min(arr.length - 1, Math.floor(rng() * arr.length));
@@ -449,17 +460,26 @@ class ReSlideOperator implements Operator {
 }
 
 /** Multiplicative log-space RW MH on the shared becoming-uninfectious rate `δ` (>0). */
-class DeltaSlideOperator implements Operator {
+class DeltaSlideOperator implements Move {
     readonly name = 'bdmm.deltaSlide';
     readonly constraints = { preserves: [] };
     readonly effectClass: EffectClass[] = ['param'];
     readonly weight: Real;
     readonly kind = 'mh' as const;
+    readonly descriptor: MoveDescriptor;
     private logSigma: Real;
     private readonly targetRate = 0.44;
     constructor(private readonly initial: Real, weight: Real, initialSigma: Real) {
         this.weight = weight; this.logSigma = Util.log(initialSigma);
+        this.descriptor = paramSlideDescriptor({
+            name: this.name, cliFlag: `--weight-${this.name}`, weightKey: `weight_${this.name}`, label: this.name,
+            summary: `Multiplicative log-space random-walk Metropolis slide on the '${DELTA_SLOT}' scalar.`,
+            owner: 'bdmm', specRef: '\\secref{bdmm}',
+        });
     }
+    /** Explicit adaptation state (the `logSigma` step size) — checkpoint-serializable, not buried in a closure. */
+    serializeState(): { logSigma: number } { return { logSigma: this.logSigma }; }
+    restoreState(state: unknown): void { this.logSigma = (state as { logSigma: number }).logSigma; }
     propose(state: ChainState, rng: RandomNumberGenerator): { proposed: ChainState; logHR: Real } {
         const arr = readArray(state, DELTA_SLOT) ?? [this.initial];
         const d = arr[0];
@@ -475,17 +495,26 @@ class DeltaSlideOperator implements Operator {
 }
 
 /** Logit-space RW MH on the shared sampling proportion `s ∈ (0,1)`. */
-class SamplingProportionSlideOperator implements Operator {
+class SamplingProportionSlideOperator implements Move {
     readonly name = 'bdmm.sSlide';
     readonly constraints = { preserves: [] };
     readonly effectClass: EffectClass[] = ['param'];
     readonly weight: Real;
     readonly kind = 'mh' as const;
+    readonly descriptor: MoveDescriptor;
     private logSigma: Real;
     private readonly targetRate = 0.44;
     constructor(private readonly initial: Real, weight: Real, initialSigma: Real) {
         this.weight = weight; this.logSigma = Util.log(initialSigma);
+        this.descriptor = paramSlideDescriptor({
+            name: this.name, cliFlag: `--weight-${this.name}`, weightKey: `weight_${this.name}`, label: this.name,
+            summary: `Logit-space random-walk Metropolis slide on the '${S_SLOT}' sampling proportion.`,
+            owner: 'bdmm', specRef: '\\secref{bdmm}',
+        });
     }
+    /** Explicit adaptation state (the `logSigma` step size) — checkpoint-serializable, not buried in a closure. */
+    serializeState(): { logSigma: number } { return { logSigma: this.logSigma }; }
+    restoreState(state: unknown): void { this.logSigma = (state as { logSigma: number }).logSigma; }
     propose(state: ChainState, rng: RandomNumberGenerator): { proposed: ChainState; logHR: Real } {
         const arr = readArray(state, S_SLOT) ?? [this.initial];
         const s = arr[0];

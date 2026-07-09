@@ -17,7 +17,9 @@ import { Real, RandomNumberGenerator, logSumExp , Util } from '../mathutil';
 import { History } from '../history';
 import { MSAColumn } from '../msa';
 import { Node } from '../tree';
-import { ChainState, StateSlot, Operator, EffectClass } from '../priors';
+import { ChainState, StateSlot, EffectClass } from '../priors';
+import { type Move } from '../moves/move';
+import { type MoveDescriptor } from '../moves/move-descriptor';
 import { ClusterContext, buildClusterContext, blockMembersOf } from './cluster-likelihood';
 import { dynfieldHistoryBlockLogLikMMWired as dynfieldHistoryBlockLogLikMM } from './dynfield-kernel';
 import { ArchetypeState, identityArchState, materialisePiField } from './dynfield-archetype';
@@ -284,37 +286,70 @@ export interface SiteClassGibbsConfig {
 }
 
 /**
- * The `dynfield.siteClassGibbs` sweep (`Operator.kind:'gibbs'`): resample each swept
+ * The `dynfield.siteClassGibbs` sweep (`Move`, `kind:'gibbs'`): resample each swept
  * column's site-class from its exact full conditional ({@link resampleSiteClass}).
  * Reads the partition (`column.partition`) to find each column's block; mutates a
- * working copy of `column.siteClass`. */
-export function siteClassGibbsOperator(getParams: (extra: Map<string, StateSlot>) => DynfieldParams, cfg: SiteClassGibbsConfig = {}): Operator {
-  const subsample = cfg.subsampleFraction ?? 1.0;
-  return {
-    name: 'dynfield.siteClassGibbs',
-    constraints: { preserves: [] },
-    effectClass: ['param'] as EffectClass[],
-    kind: 'gibbs',
-    weight: cfg.weight ?? 1,
-    propose: (state: ChainState, rng: RandomNumberGenerator): { proposed: ChainState; logHR: Real } => {
-      const ctx: ClusterContext = buildClusterContext(state.history);
-      const params = getParams(state.extra);
-      const partition = (state.extra.get('column.partition')?.value as Map<string, string> | undefined) ?? new Map<string, string>();
-      const siteClass = readSiteClass(state.extra);
-      const root = ctx.root;
-
-      // Sweep set drawn first (the only rng() before the per-column resamples).
-      const sweep: MSAColumn[] = [];
-      for (const col of ctx.msa) { if (subsample >= 1 || rng() < subsample) sweep.push(col); }
-      for (const colI of sweep) {
-        const hI = ctx.colHash.get(colI)!;
-        const members = blockMembersOf(partition.get(hI) ?? hI);
-        resampleSiteClass(siteClass, colI, members, state.history, root, ctx.hashToCol, ctx.colHash, params, rng);
-      }
-
-      const newExtra = new Map(state.extra);
-      newExtra.set(SITE_CLASS_SLOT, writeSiteClass(siteClass));
-      return { proposed: { history: state.history, extra: newExtra }, logHR: 0 };
-    },
+ * working copy of `column.siteClass`.
+ *
+ * A CLASS (was a factory closure) so the captured config (`getParams`, `subsample`,
+ * `weight`) is explicit and the {@link Move} descriptor rides on the object.  This is a
+ * pure-Gibbs sweep with NO adaptation state — hence no serializeState/restoreState
+ * (nothing mutable to checkpoint; the cluster context is rebuilt per `propose`). */
+export class SiteClassGibbsOperator implements Move {
+  readonly name = 'dynfield.siteClassGibbs';
+  readonly constraints = { preserves: [] };
+  readonly effectClass: EffectClass[] = ['param'];
+  readonly kind = 'gibbs' as const;
+  readonly weight: Real;
+  readonly descriptor: MoveDescriptor = {
+    name: 'dynfield.siteClassGibbs', cliFlag: '--weight-dynfield-siteclass', weightKey: 'weightDynfieldSiteclass',
+    label: 'dynfield per-column site-class Gibbs', tier: 'plugin', owner: 'sampleDynfield',
+    summary: 'Exact Gibbs sweep of the per-column latent site-class from its full conditional under the latent-field likelihood.',
+    samples: ['param'], preserves: [], kind: 'gibbs',
+    policy: 'per-column exact Gibbs full-conditional sweep',
+    cost: { total: 'N·L·A', span: 'log N', memory: 'N·L', class: 'moderate' },
+    gpuKernel: false, batchable: false,
+    db: 'gibbs-exact', typicalAccept: 1, adapts: false, specRef: '\\secref{tkfdp-dynfield}',
+    modes: ['free-branch-lengths', 'dated-time-tree'],
+    chainTypes: ['single', 'replica', 'multi-family'], compat: [],
+    whenToEnable: 'auto-enabled with --sample-dynfield',
+    fixes: 'resamples the per-column coevolution site-class',
+    defaultOn: true, defaultWeight: 1,
   };
+
+  constructor(
+    private readonly getParams: (extra: Map<string, StateSlot>) => DynfieldParams,
+    cfg: SiteClassGibbsConfig = {},
+  ) {
+    this.subsample = cfg.subsampleFraction ?? 1.0;
+    this.weight = cfg.weight ?? 1;
+  }
+  private readonly subsample: number;
+
+  propose(state: ChainState, rng: RandomNumberGenerator): { proposed: ChainState; logHR: Real } {
+    const subsample = this.subsample;
+    const ctx: ClusterContext = buildClusterContext(state.history);
+    const params = this.getParams(state.extra);
+    const partition = (state.extra.get('column.partition')?.value as Map<string, string> | undefined) ?? new Map<string, string>();
+    const siteClass = readSiteClass(state.extra);
+    const root = ctx.root;
+
+    // Sweep set drawn first (the only rng() before the per-column resamples).
+    const sweep: MSAColumn[] = [];
+    for (const col of ctx.msa) { if (subsample >= 1 || rng() < subsample) sweep.push(col); }
+    for (const colI of sweep) {
+      const hI = ctx.colHash.get(colI)!;
+      const members = blockMembersOf(partition.get(hI) ?? hI);
+      resampleSiteClass(siteClass, colI, members, state.history, root, ctx.hashToCol, ctx.colHash, params, rng);
+    }
+
+    const newExtra = new Map(state.extra);
+    newExtra.set(SITE_CLASS_SLOT, writeSiteClass(siteClass));
+    return { proposed: { history: state.history, extra: newExtra }, logHR: 0 };
+  }
+}
+
+/** Backwards-compatible factory for {@link SiteClassGibbsOperator} (constructs the class). */
+export function siteClassGibbsOperator(getParams: (extra: Map<string, StateSlot>) => DynfieldParams, cfg: SiteClassGibbsConfig = {}): SiteClassGibbsOperator {
+  return new SiteClassGibbsOperator(getParams, cfg);
 }

@@ -64,6 +64,8 @@
 import { Real, RandomNumberGenerator , Util } from '../mathutil';
 import { DenseRateMatrix } from '../submat';
 import { createDummyAlphabetMapping } from '../sequence';
+import { type Move } from '../moves/move';
+import { paramSlideDescriptor, type MoveDescriptor } from '../moves/move-descriptor';
 import {
     ChainState, StateSlot, LogTargetTerm, Operator, OperatorAdaptArgs, LikelihoodFactorOverride, EffectClass,
 } from '../priors';
@@ -253,12 +255,13 @@ function readScalar(state: ChainState, slot: string, fallback: Real): Real {
  *  move — the Gaussian kernel is symmetric in log-space and cancels).  The runner
  *  supplies the target-LL and prior deltas.  Adapts `σ` toward the 1-D RW optimum
  *  (0.44) during burn-in (Extension F). */
-class ScalarLogSlideOperator implements Operator {
+export class ScalarLogSlideOperator implements Move {
     readonly name: string;
     readonly constraints = { preserves: [] };
     readonly effectClass: EffectClass[] = ['param'];
     readonly weight: Real;
     readonly kind = 'mh' as const;
+    readonly descriptor: MoveDescriptor;
     private logSigma: Real;
     private readonly targetRate = 0.44;
 
@@ -271,7 +274,17 @@ class ScalarLogSlideOperator implements Operator {
         this.name = slot === OMEGA_SLOT ? 'omegaSlide' : slot === KAPPA_SLOT ? 'kappaSlide' : `${slot}.slide`;
         this.weight = weight;
         this.logSigma = Util.log(initialSigma);
+        this.descriptor = paramSlideDescriptor({
+            name: this.name, cliFlag: `--weight-${this.name}`, weightKey: `weight_${this.name}`, label: this.name,
+            summary: `Multiplicative log-space random-walk Metropolis slide on the '${slot}' scalar.`,
+            owner: 'sampleGyOmega', specRef: '\\secref{subparam}',
+        });
     }
+
+    /** Explicit adaptation state (the `logSigma` step size) — so it can be serialized into a checkpoint
+     *  instead of silently escaping on resume.  This is the whole point of the Move contract. */
+    serializeState(): { logSigma: number } { return { logSigma: this.logSigma }; }
+    restoreState(state: unknown): void { this.logSigma = (state as { logSigma: number }).logSigma; }
 
     propose(state: ChainState, rng: RandomNumberGenerator): { proposed: ChainState; logHR: Real } {
         const x = readScalar(state, this.slot, this.fallback);

@@ -30,6 +30,9 @@ import { MSA } from './msa';
 import { TKF92Params, TKF92_SLOT_SPECS, tkf92ParamsFromState, getTempAxis } from './tkf';
 import { branchLengthsStateSlot, validateTreeStateMode, validateCalibrationMandate, deriveBranchLengths,
     nodeTimesFromState, clockRatesFromState, rootFromState, nodeTimesStateSlot, clockRatesStateSlot } from './tree-state';
+import { coreMoveRegistry, type MoveExecContext } from './moves/core-moves';
+import { moveRegistry } from './moves/move-registry';
+import { moveClassOf, type MoveClass } from './moves/move-descriptor';
 import { timeValidEdges, TimeValidEdge } from './timetree/topology';
 import { lognormalLogDensity } from './timetree/clocks';
 import { windowedStructureESS, robinsonFouldsDistance, traceStopESS } from './diagnostics';
@@ -1052,6 +1055,16 @@ export interface MCMCConfig {
          *  alignment.  Requires Mode 2 + a `uclnClockTerm`.  Default 0. */
         timeValidSlide?: number;
     };
+    /** Class×move product-weight model (`doc/proposals/sampler-intent-redesign.md` §2):
+     *  the per-move EFFECTIVE selection weight is `w_i = C_{class(i)} · m_i`, where `m_i` is the
+     *  {@link moveWeights} entry (the within-class mix) and `C_class` is the class's SHARE OF EFFORT
+     *  set here — the user's cross-class lever ('alignment' / 'topology' / 'branchLength' / 'param' / …,
+     *  the {@link MoveClass}/`EffectClass` taxonomy; a move's class is `moveRegistry[name].class`, its
+     *  primary effect).  A class absent from this map (or the whole field omitted) ⇒ `C_class = 1`, so
+     *  the default `w_i = 1 · m_i = m_i` EXACTLY (bit-identical to a chain that never set it).  When
+     *  `adaptMoveWeights` is on, adaptation retunes the `m_i` and renormalises them WITHIN each class, so
+     *  it can never disturb the `C_class` balance the user set here. */
+    classWeights?: Partial<Record<MoveClass, number>>;
     /** SlideNode-family tunables (\secref{slidenode}).  `slideReach` is the
      *  graph-distance cap of the local attachment set; `slideDecay` the geometric
      *  weight per extra edge (1 = uniform within reach) for the single-MH
@@ -1206,13 +1219,18 @@ export interface MCMCConfig {
      *  arithmetic degenerates).  The simulator must respect the same cap
      *  for the chain target and the truth distribution to coincide. */
     maxBranchLength?: number;
-    /** Wall-clock cap.  Chain exits early once this is exceeded.
-     *  Default 1800 (30 min). */
-    maxWallClockSeconds?: number;
     /** Cooperative-cancellation predicate, checked once per iteration.  When it returns true the chain
      *  breaks and `runMCMC` RETURNS NORMALLY (partial result, `stoppedReason: 'cancelled'`) — so a Web
      *  Worker's Stop can halt yet still hand back the retained trace.  Undefined ⇒ no-op (node-identical). */
     shouldStop?: () => boolean;
+    /** Cooperative scheduler yield, awaited once per iteration (right before the {@link shouldStop} check).
+     *  A Web Worker sets this to a macrotask yield (e.g. a MessageChannel round-trip) so a Stop message
+     *  posted from the main thread is actually DELIVERED to the worker mid-run: an all-microtask async loop
+     *  (every move `await`s only WASM / resolved Promises) never drains the task queue, so WITHOUT this hook
+     *  `shouldStop` keeps reading a stale flag until the whole epoch finishes.  The hook may throttle
+     *  internally (yield to the event loop only every K calls); it consumes no RNG and mutates no chain
+     *  state, so it is DB-neutral.  Undefined ⇒ never awaited ⇒ node byte-identical (zero overhead). */
+    cooperativeYield?: () => Promise<void> | void;
     /** #174: cap the SMIDE Forward working memory (envelope-cell count).  Finite
      *  ⇒ the alignment-proposal kernels sample/score via O(SMIDE·min(Lx,Ly))
      *  linear-space strips instead of the full Lx·Ly matrix (same proposal
@@ -1263,6 +1281,13 @@ export interface MCMCConfig {
      *  fast-forwarded by a draw count.  Undefined ⇒ the legacy seed / callCount path
      *  (bit-identical to before).  See `ts/ledger/epoch.ts`. */
     resumeRngState?: MTState;
+    /** Per-move adaptation state to restore on resume — the kernel-side analogue of `resumeExtra` (which
+     *  restores the target-side `extra`).  A `Record<opKey, blob>` keyed by `${termName}.${op.name}`, where
+     *  each blob is that operator's own `serializeState()` value (step sizes, round-robin cursors, running
+     *  sufficient stats).  Without it, a resumed chain rebuilds every move at its DEFAULT adaptation, which is
+     *  non-bit-identical for any chain that adapted; with it, adaptation continues bit-for-bit.  Undefined ⇒
+     *  default adaptation (bit-identical to before the ledger wired this).  See `ts/ledger/epoch.ts`. */
+    resumeMoveState?: Record<string, unknown>;
     /** F5.5 Stage 2 — `ChainState.extra` to restore on resume.  When set,
      *  skips the initial `term.sampleInitial` walk and adopts this map
      *  verbatim.  Populated by `resumeMCMC` from the snapshot.  Not
@@ -1331,8 +1356,9 @@ export interface MCMCConfig {
     /** Hands-free mode: ESS-targeted auto-stop.  When set, the runner computes
      *  a live auto-burn-in cut + lugsail ESS on the recorded log-likelihood
      *  trace every `essCheckIntervalSamples` samples and breaks the chain once
-     *  ESS(logL) ≥ `targetESS`.  `numIterations` / `maxWallClockSeconds` remain
-     *  upper bounds (budget caps).  Unset ⇒ no ESS stopping (back-compatible). */
+     *  ESS(logL) ≥ `targetESS`.  `numIterations` / a caller-supplied `shouldStop`
+     *  (e.g. a boundary wall-clock cap) remain upper bounds (budget caps).  Unset ⇒
+     *  no ESS stopping (back-compatible). */
     targetESS?: number;
     /** Cadence (in recorded samples) of the ESS check + `onDiagnostic` callback.
      *  Default 50. */
@@ -1489,6 +1515,14 @@ export interface MCMCResult {
      *  Feed it back as the next epoch's {@link MCMCConfig.resumeRngState} to continue the chain
      *  bit-for-bit ("run N more").  Captured via the checkpointable RNG's `saveState()`. */
     finalRngState: MTState;
+    /** Per-move adaptation state after the final iteration — the kernel-side "seedOut".  Feed back as the next
+     *  epoch's {@link MCMCConfig.resumeMoveState} to continue adaptation bit-for-bit.  `Record<opKey, blob>`,
+     *  keyed `${termName}.${op.name}`; empty when no move exposes `serializeState`. */
+    finalMoveState: Record<string, unknown>;
+    /** The ACTUAL number of iterations run (≤ `numIterations`; fewer on a wall-clock / shouldStop / targetESS
+     *  early stop).  The ledger epoch runner uses this to detect a partial epoch (a chunk that stopped before
+     *  the N-boundary is resumable but not postable). */
+    iterations: number;
     /** Per-move-type acceptance counts. */
     acceptanceCounts: {
         alignSubtree: { accepted: number; proposed: number };
@@ -1544,12 +1578,11 @@ export interface MCMCResult {
     perIterAccepted?: boolean[];
     /** Number of otherwise-accepted moves reverted by the length cap. */
     lengthCapRejections: Integer;
-    /** True iff the chain exited early because `maxWallClockSeconds`
-     *  was reached. */
-    wallClockHit: boolean;
-    /** Why the chain stopped: ran out of `numIterations`, hit the wall-clock
-     *  cap, or (hands-free) reached `targetESS`. */
-    stoppedReason: 'iterations' | 'wallClock' | 'targetESS' | 'asdsf' | 'cancelled';
+    /** Why the chain stopped: ran out of `numIterations`, was told to stop by the
+     *  caller-supplied `config.shouldStop` predicate (`'cancelled'` — this is also how a
+     *  boundary wall-clock cap surfaces, since the kernel owns no clock; see
+     *  `ts/run-controls.ts`), or (hands-free) reached `targetESS`. */
+    stoppedReason: 'iterations' | 'targetESS' | 'asdsf' | 'cancelled';
     /** Which compute tier (gpu/wasm/ts) each DP engine actually used during
      *  this run — behaviour-neutral observability (ts/tier-usage.ts). Counts are
      *  per-call dispatches: forward ≈ #alignment-DP builds, felsenstein ≈
@@ -1594,7 +1627,7 @@ function reachableFromExcludingEdge(
     return visited;
 }
 
-type MoveOutcome = {
+export type MoveOutcome = {
     h_prime: History;
     accepted: boolean;
     proposed?: History;
@@ -1678,7 +1711,7 @@ export function buildTargetConfig(
 /** DP-6 column-changing repair context for the AlignSubtree-family accept
  *  (`\secref{tkfdp-column-changing}`).  Present only for a chain whose loaded terms
  *  declare {@link LogTargetTerm.realignDecoupledFactors} (TKF-DP). */
-interface RepairAccept {
+export interface RepairAccept {
     terms: LogTargetTerm[];
     sumPrior: (state: ChainState) => Real;
 }
@@ -1749,7 +1782,7 @@ function acceptAlignProposal(
 /** DP-6 decoupled realign: strip a set of factor-override keys from a target config so
  *  the realign is scored without the term's coupling factor.  Returns the config
  *  unchanged when there is nothing to strip (so non-TKF-DP chains are untouched). */
-function stripFactorOverrides(config: TargetConfig | undefined, keys: Set<string>): TargetConfig | undefined {
+export function stripFactorOverrides(config: TargetConfig | undefined, keys: Set<string>): TargetConfig | undefined {
     if (!config || keys.size === 0) return config;
     const overrides = config.finalTarget ? finalTargetToFactorOverrides(config.finalTarget) : config.factorOverrides;
     if (!overrides) return config;
@@ -1761,7 +1794,7 @@ function stripFactorOverrides(config: TargetConfig | undefined, keys: Set<string
 }
 
 /** Async parallel of `tryAlignSubtree` (mcmc-runner.ts:547). */
-async function tryAlignSubtree(
+export async function tryAlignSubtree(
     rng: ForkedRng,
     history: History,
     params: TKF92Params,
@@ -1842,7 +1875,7 @@ async function tryAlignSubtree(
  * histories).  Without a `repair` term this degenerates to a plain symmetric NNIAlign (the move is
  * TKF-DP-gated in the dispatch, so that path is only hit by a misconfiguration).
  */
-async function tryTkfdpTopology(
+export async function tryTkfdpTopology(
     rng: ForkedRng,
     history: History,
     params: TKF92Params,
@@ -1946,7 +1979,7 @@ async function proposeAlignSubtree(
  *  AlignSubtree kernel (profile-vs-profile Forward).  No SampleSubtree — this
  *  ALWAYS fires the single-branch neighbourhood, which the random-subtree path
  *  (`tryAlignSubtree`) discards via its `leaves >= 2` guard. */
-async function tryAlignBranch(
+export async function tryAlignBranch(
     rng: ForkedRng,
     history: History,
     params: TKF92Params,
@@ -1986,7 +2019,7 @@ async function tryAlignBranch(
  *  and jointly resamples the three pairwise alignments incident to m via the
  *  AlignSubtree kernel (m's residues marginalised through the Felsenstein
  *  profiles).  No SampleSubtree — this ALWAYS fires the 3-branch star. */
-async function tryAlignNode(
+export async function tryAlignNode(
     rng: ForkedRng,
     history: History,
     params: TKF92Params,
@@ -3302,6 +3335,8 @@ export async function runMCMC(
         finalHistory: current,
         finalExtra: currentExtra,
         finalRngState: cp.saveState(),   // placeholder; overwritten with the post-loop state below
+        finalMoveState: {},              // placeholder; collected from the moves post-loop below
+        iterations: 0,                   // incremented per committed iteration; the ACTUAL count run (≤ numIterations)
         acceptanceCounts: {
             alignSubtree: { accepted: 0, proposed: 0 },
             alignBranch: { accepted: 0, proposed: 0 },
@@ -3333,7 +3368,6 @@ export async function runMCMC(
         logPriorThinned: [],
         burnInRecords: 0,
         lengthCapRejections: 0,
-        wallClockHit: false,
         stoppedReason: 'iterations',
         // Placeholder; the real projection is assembled from the flat arrays
         // just before `return result`.
@@ -3358,25 +3392,60 @@ export async function runMCMC(
     // proposal to the fallback move — a silent footgun that masqueraded as a
     // mixing failure).  alignSubtree/pruneGraftAlign/pruneGraft previously lacked
     // the guard; all are uniform now.
-    let wAS = config.moveWeights.alignSubtree ?? 0;
-    let wAB = config.moveWeights.alignBranch ?? 0;
-    let wAN = config.moveWeights.alignNode ?? 0;
-    let wABF = config.moveWeights.alignBranchFull ?? 0;
-    let wANF = config.moveWeights.alignNodeFull ?? 0;
-    let wPGA = config.moveWeights.pruneGraftAlign ?? 0;
-    let wPG = config.moveWeights.pruneGraft ?? 0;
-    let wNNIA = config.moveWeights.nniAlign ?? 0;
-    let wNNI = config.moveWeights.nni ?? 0;
-    let wTS = config.moveWeights.treeScale ?? 0;
-    let wBS = config.moveWeights.branchSlide ?? 0;
-    let wSB = config.moveWeights.sliceBranch ?? 0;
-    let wSN = config.moveWeights.slideNode ?? 0;
-    let wSNA = config.moveWeights.slideNodeAlign ?? 0;
-    let wSPM = config.moveWeights.reattachMtm ?? 0;
-    let wBMTR = config.moveWeights.batchReattach ?? 0;
-    let wTVSM = config.moveWeights.timeValidSlideMtm ?? 0;
-    let wTVS = config.moveWeights.timeValidSlide ?? 0;
-    let wTkfdpTopo = config.moveWeights.tkfdpTopology ?? 0;
+    // Class×move product weight (\secref sampler-intent-redesign §2): the effective per-move selection
+    // weight is `w_i = C_{class(i)} · m_i`.  `m_i` is the raw `config.moveWeights` entry (the within-class
+    // mix, the quantity adaptation retunes); `classWeightOf` supplies `C_class` (the user's cross-class
+    // lever, defaulting to 1 for any absent class).  With the field omitted every `C_class = 1`, so
+    // `w_i = 1 · m_i = m_i` bit-EXACTLY — a pure, behaviour-preserving refactor on the default path.
+    const classWeights = config.classWeights ?? {};
+    const classOfMove = (mt: MoveType): MoveClass | undefined => {
+        const d = moveRegistry[mt];
+        return d !== undefined ? moveClassOf(d) : undefined;
+    };
+    const classWeightOf = (mt: MoveType): number => {
+        const cls = classOfMove(mt);
+        return cls !== undefined ? (classWeights[cls] ?? 1) : 1;
+    };
+    // Raw within-class weights m_i (from config; the seed of `mwCur`, the adapted mix).
+    const mAS = config.moveWeights.alignSubtree ?? 0;
+    const mAB = config.moveWeights.alignBranch ?? 0;
+    const mAN = config.moveWeights.alignNode ?? 0;
+    const mABF = config.moveWeights.alignBranchFull ?? 0;
+    const mANF = config.moveWeights.alignNodeFull ?? 0;
+    const mPGA = config.moveWeights.pruneGraftAlign ?? 0;
+    const mPG = config.moveWeights.pruneGraft ?? 0;
+    const mNNIA = config.moveWeights.nniAlign ?? 0;
+    const mNNI = config.moveWeights.nni ?? 0;
+    const mTS = config.moveWeights.treeScale ?? 0;
+    const mBS = config.moveWeights.branchSlide ?? 0;
+    const mSB = config.moveWeights.sliceBranch ?? 0;
+    const mSN = config.moveWeights.slideNode ?? 0;
+    const mSNA = config.moveWeights.slideNodeAlign ?? 0;
+    const mSPM = config.moveWeights.reattachMtm ?? 0;
+    const mBMTR = config.moveWeights.batchReattach ?? 0;
+    const mTVSM = config.moveWeights.timeValidSlideMtm ?? 0;
+    const mTVS = config.moveWeights.timeValidSlide ?? 0;
+    const mTkfdpTopo = config.moveWeights.tkfdpTopology ?? 0;
+    // Effective weights w_i = m_i · C_class — what `selectMove` reads (rewritten in place by adaptation).
+    let wAS = mAS * classWeightOf('alignSubtree');
+    let wAB = mAB * classWeightOf('alignBranch');
+    let wAN = mAN * classWeightOf('alignNode');
+    let wABF = mABF * classWeightOf('alignBranchFull');
+    let wANF = mANF * classWeightOf('alignNodeFull');
+    let wPGA = mPGA * classWeightOf('pruneGraftAlign');
+    let wPG = mPG * classWeightOf('pruneGraft');
+    let wNNIA = mNNIA * classWeightOf('nniAlign');
+    let wNNI = mNNI * classWeightOf('nni');
+    let wTS = mTS * classWeightOf('treeScale');
+    let wBS = mBS * classWeightOf('branchSlide');
+    let wSB = mSB * classWeightOf('sliceBranch');
+    let wSN = mSN * classWeightOf('slideNode');
+    let wSNA = mSNA * classWeightOf('slideNodeAlign');
+    let wSPM = mSPM * classWeightOf('reattachMtm');
+    let wBMTR = mBMTR * classWeightOf('batchReattach');
+    let wTVSM = mTVSM * classWeightOf('timeValidSlideMtm');
+    let wTVS = mTVS * classWeightOf('timeValidSlide');
+    let wTkfdpTopo = mTkfdpTopo * classWeightOf('tkfdpTopology');
     // SlideNode-family tunables (\secref{slidenode}).
     const slideReach = config.slideReach ?? Infinity;
     const slideDecay = config.slideDecay ?? 1;
@@ -3436,11 +3505,31 @@ export async function runMCMC(
     // the CLI announces it (the runner stays silent).
     const moveWeightOverrides = collectMoveWeightOverrides(terms);
     if (moveWeightOverrides) validateMoveWeightOverrideOwnership(terms);
+    // Term-op class×move product: a plugin operator's effective weight is also `C_class · m`, keyed by its
+    // PRIMARY declared effect (`op.effectClass?.[0]` — mostly 'param', so `classWeights.param` scales the
+    // parameter/phylodynamics movers).  Term-ops are not adapted, so `C_class` is a static scale here.
+    // With `classWeights` omitted every `C_class = 1` ⇒ weight unchanged ⇒ bit-identical.
+    const termOpClassWeight = (op: Operator): number => {
+        const cls = op.effectClass?.[0];
+        return cls !== undefined ? (classWeights[cls] ?? 1) : 1;
+    };
     const termOps: { termName: string; op: Operator; weight: Real }[] = [];
     for (const t of terms) {
         for (const op of t.operators) {
             const ovr = moveWeightOverrides?.get(op.name);
-            termOps.push({ termName: t.name, op, weight: ovr !== undefined ? ovr : (op.weight ?? 1) });
+            const base = ovr !== undefined ? ovr : (op.weight ?? 1);
+            termOps.push({ termName: t.name, op, weight: base * termOpClassWeight(op) });
+        }
+    }
+    // Ledger resume: restore each adapting move's serialized adaptation state (step sizes, round-robin
+    // cursors, running stats) — the kernel-side analogue of `resumeExtra`.  Keyed `${termName}.${op.name}`;
+    // a move that omits restoreState (stateless) is skipped.  Without this, a resumed chain would rebuild
+    // moves at DEFAULT adaptation and diverge from the pre-resume run.
+    if (config.resumeMoveState) {
+        for (const { termName, op } of termOps) {
+            const saved = config.resumeMoveState[`${termName}.${op.name}`];
+            const m = op as unknown as { restoreState?: (s: unknown) => void };
+            if (saved !== undefined && typeof m.restoreState === 'function') m.restoreState(saved);
         }
     }
     // F5.5 extension F: per-op window for adaptive step-size driving.
@@ -3472,26 +3561,43 @@ export async function runMCMC(
 
     // #71 — auto-adjusting kernel (move-mix) weights state.  `mwActive` is the
     // set of BUILT-IN moves that start with positive weight; only these are
-    // adapted (term-operators and disabled moves are untouched).  `mwActiveTotal`
-    // is the constant their weights are renormalised back to each round, so the
-    // built-in/term-op balance and `totalWeight` stay fixed.  All state is inert
-    // unless `adaptMoveWeights` is set.
+    // adapted (term-operators and disabled moves are untouched).  Adaptation
+    // retunes the WITHIN-CLASS mix `m_i` and renormalises PER CLASS (each class's
+    // raw total is held fixed — see `mwClassTotals`), so — since the effective
+    // weight is `C_class · m_i` and `C_class` is constant — a class's total
+    // effective contribution (the user's `classWeights` balance) is never
+    // disturbed by adaptation, and `totalWeight` stays fixed.  `mwCur` holds the
+    // RAW `m_i` (not the effective weight); the effective scalars `w*` are
+    // recomputed as `m_i · C_class` after each re-tune.  All inert unless
+    // `adaptMoveWeights` is set.
     const adaptMoveWeights = config.adaptMoveWeights ?? false;
     const mwAdaptInterval = config.moveWeightAdaptInterval ?? 200;
     const mwGain0 = config.moveWeightAdaptGain ?? 0.4;
     if (mwAdaptInterval < 1) {
         throw new Error(`moveWeightAdaptInterval must be >= 1; got ${mwAdaptInterval}`);
     }
+    // mwInitial holds the RAW within-class weights m_i (NOT the effective m·C).
     const mwInitial: [MoveType, number][] = [
-        ['alignSubtree', wAS], ['alignBranch', wAB], ['alignNode', wAN],
-        ['alignBranchFull', wABF], ['alignNodeFull', wANF],
-        ['pruneGraftAlign', wPGA], ['pruneGraft', wPG],
-        ['nniAlign', wNNIA], ['nni', wNNI], ['tkfdpTopology', wTkfdpTopo], ['treeScale', wTS], ['branchSlide', wBS],
-        ['sliceBranch', wSB], ['slideNode', wSN], ['slideNodeAlign', wSNA],
-        ['reattachMtm', wSPM], ['batchReattach', wBMTR], ['timeValidSlideMtm', wTVSM], ['timeValidSlide', wTVS],    ];
+        ['alignSubtree', mAS], ['alignBranch', mAB], ['alignNode', mAN],
+        ['alignBranchFull', mABF], ['alignNodeFull', mANF],
+        ['pruneGraftAlign', mPGA], ['pruneGraft', mPG],
+        ['nniAlign', mNNIA], ['nni', mNNI], ['tkfdpTopology', mTkfdpTopo], ['treeScale', mTS], ['branchSlide', mBS],
+        ['sliceBranch', mSB], ['slideNode', mSN], ['slideNodeAlign', mSNA],
+        ['reattachMtm', mSPM], ['batchReattach', mBMTR], ['timeValidSlideMtm', mTVSM], ['timeValidSlide', mTVS],    ];
     const mwActive: MoveType[] = mwInitial.filter(([, w]) => w > 0).map(([m]) => m);
     const mwCur = new Map<MoveType, number>(mwInitial.filter(([, w]) => w > 0));
-    const mwActiveTotal = mwActive.reduce((s, m) => s + mwCur.get(m)!, 0);
+    // Per-class grouping of the active moves + each class's FIXED raw total (the
+    // within-class renormalisation target).  Adaptation calls the tested
+    // `reweightMovesByESJD` helper once per class with these totals, so the mix
+    // shifts within a class while the class total (hence the user's cross-class
+    // balance) is preserved.
+    const mwByClass = new Map<MoveClass, MoveType[]>();
+    const mwClassTotals = new Map<MoveClass, number>();
+    for (const m of mwActive) {
+        const cls = classOfMove(m) ?? 'param';   // registry-mapped primary effect
+        const arr = mwByClass.get(cls); if (arr) arr.push(m); else mwByClass.set(cls, [m]);
+        mwClassTotals.set(cls, (mwClassTotals.get(cls) ?? 0) + mwCur.get(m)!);
+    }
     // Windowed ESJD accumulators (squared jump in log-target) + proposal counts,
     // reset every `mwAdaptInterval` iters so each re-tune sees the recent regime.
     const mwEsjd = new Map<MoveType, number>(mwActive.map((m) => [m, 0]));
@@ -3549,10 +3655,6 @@ export async function runMCMC(
         }
         return true;
     };
-
-    // Wall-clock cap.
-    const wallClockCapMs = (config.maxWallClockSeconds ?? 1800) * 1000;
-    const wallClockStartMs = Date.now();
 
     type MoveSelection =
         | { kind: 'builtin'; type: MoveType }
@@ -3647,16 +3749,17 @@ export async function runMCMC(
         // the caller gets the partial result (the retained `sampledHistories` → the browser consensus decode),
         // instead of a hard worker.terminate() that discards everything. Undefined for every other caller ⇒
         // a no-op ⇒ node byte-identical.
+        // The ONLY caller-driven early stop.  A boundary wall-clock cap arrives THROUGH this
+        // same predicate (see `ts/run-controls.ts:wallClockShouldStop`); the kernel reads no
+        // ambient time itself, so its trajectory is host- and machine-independent.
+        // Cooperative yield FIRST (browser only): drain the worker's task queue so a pending Stop
+        // message is delivered and the `shouldStop` check below sees it THIS iteration.  No-op on Node.
+        if (config.cooperativeYield) await config.cooperativeYield();
         if (config.shouldStop?.()) {
             result.stoppedReason = 'cancelled';
             break;
         }
-        if (Number.isFinite(wallClockCapMs)
-            && Date.now() - wallClockStartMs > wallClockCapMs) {
-            result.wallClockHit = true;
-            result.stoppedReason = 'wallClock';
-            break;
-        }
+        result.iterations++;   // committed to running this iteration's move (past the stop check)
 
         const h_pre = current;
         const rngCallCountBefore = rng.getCallCount() + resumeRngCallCount;
@@ -3762,195 +3865,29 @@ export async function runMCMC(
                     logHR: logAccept,
                 };
             }
-        } else if (moveType === 'alignSubtree') {
-            outcome = await tryAlignSubtree(
-                forkRng(rng), current, iterParams, config.subtreeExpansionProb, config.bandWidth,
-                priorLogProb,
-                config.proposeEnvCoords, config.logEnvCoordsProposalProb,
-                // #157: alignment moves don't change owned plugin state ⇒ bind the
-                // current extra; the kernel scores current vs proposed history both
-                // at this binding, so the override's owned-state factor cancels right.
-                // DP-6: under a repair term the realign is scored with the cluster
-                // overrides stripped (decoupled ℓ_sing) and `repairAccept` re-seats.
-                currentExtra, proposalSeqCap, bindExtra(stripFactorOverrides(targetConfig, repairFactorKeys), currentExtra), repairAccept,
-            );
-        } else if (moveType === 'alignBranch') {
-            outcome = await tryAlignBranch(
-                forkRng(rng), current, iterParams, config.bandWidth, priorLogProb, currentExtra, proposalSeqCap, bindExtra(stripFactorOverrides(targetConfig, repairFactorKeys), currentExtra), repairAccept, anchorTerm,
-            );
-        } else if (moveType === 'alignNode') {
-            outcome = await tryAlignNode(
-                forkRng(rng), current, iterParams, config.bandWidth, priorLogProb, currentExtra, proposalSeqCap, bindExtra(stripFactorOverrides(targetConfig, repairFactorKeys), currentExtra), repairAccept, anchorTerm,
-            );
-        } else if (moveType === 'alignBranchFull') {
-            // Unbanded (full-envelope) Holmes-Bruno: forces Infinity regardless of
-            // config.bandWidth, so it's a true Gibbs move (~100% accept) that
-            // resamples the whole alignment, not just a +-band excursion.
-            outcome = await tryAlignBranch(
-                forkRng(rng), current, iterParams, Infinity, priorLogProb, currentExtra, proposalSeqCap,
-            );
-        } else if (moveType === 'alignNodeFull') {
-            outcome = await tryAlignNode(
-                forkRng(rng), current, iterParams, Infinity, priorLogProb, currentExtra, proposalSeqCap,
-            );
-        } else if (moveType === 'pruneGraftAlign') {
-            // Stage 2 (reattach rewire): \pgamtm through the unified engine —
-            // K=1, inherited pendant.  DB-equivalent to the old tryPruneGraftMove
-            // PGA (\secref{prunegraftalign} Gate 1, maxDev 0.288); the w_z weight
-            // carries the length correction the old PGA applied explicitly (log
-            // ℓ_ln − log ℓ_ik).  Scores ONE branch.  Attach = the SHARED cfgAttach
-            // policy (likelihood-weighted when configured — the bali-phy edge
-            // selection of \secref{attachpolicy} \proposal_L — else uniform); the
-            // single-try (K=1) is its only structural difference from reattachMtm.
-            outcome = await reattachMTM(
-                forkRng(rng), current, iterParams, config.bandWidth, priorLogProb, proposalSeqCap,
-                { realign: true, K: 1, pendant: 'inherited', attach: cfgAttach, logTrajectory: config.logTrajectory, attachmentResidual: config.attachmentResidual }, currentExtra, terms,
-            );
-        } else if (moveType === 'pruneGraft') {
-            // Stage 2: \pgmtm (non-realigning) through the unified engine.  Same
-            // shared cfgAttach policy as SPRA (\secref{attachpolicy}).
-            outcome = await reattachMTM(
-                forkRng(rng), current, iterParams, config.bandWidth, priorLogProb, proposalSeqCap,
-                { realign: false, K: 1, pendant: 'inherited', attach: cfgAttach, logTrajectory: config.logTrajectory, attachmentResidual: config.attachmentResidual }, currentExtra, terms,
-            );
-        } else if (moveType === 'sliceBranch') {
-            // \slicebranch — Gibbs slice-sample one branch length (\secref{slicesample}).
-            outcome = sliceBranchMove(
-                rng, current, iterParams, priorLogProb, sliceWidth, sliceSteps, currentExtra,
-            );
-        } else if (moveType === 'slideNode') {
-            // Stage 2: SlideNode = \pgmtm under the distance-weighted (reach-d)
-            // attachment proposal, now one engine (\secref{prunegraftalign}
-            // Gate 4, reach-d DB maxDev 0.267).  The exact log Z_fwd − log Z_rev
-            // selection term rides in via opts.attach.
-            outcome = await reattachMTM(
-                forkRng(rng), current, iterParams, config.bandWidth, priorLogProb, proposalSeqCap,
-                { realign: false, K: 1, pendant: 'inherited', attach: { reach: slideReach, decay: slideDecay } }, currentExtra, terms,
-            );
-        } else if (moveType === 'slideNodeAlign') {
-            // Stage 2: SlideNodeAlign = \pgamtm under the reach-d attach proposal.
-            outcome = await reattachMTM(
-                forkRng(rng), current, iterParams, config.bandWidth, priorLogProb, proposalSeqCap,
-                { realign: true, K: 1, pendant: 'inherited', attach: { reach: slideReach, decay: slideDecay } }, currentExtra, terms,
-            );
-        } else if (moveType === 'reattachMtm') {
-            // Unified single-target reattachment MTM (\secref{prunegraftalign}, \pgamtm):
-            // K-try (offset, pendant) MTM on ONE uniform-chosen target branch, scored by
-            // the w_z augmented-target weight.  This is the engine that subsumes the
-            // SPRA-with-pendant-resample move (the old spraPendantMtm): realign=true ⇒
-            // \pgamtm, resampled pendant ⇒ Exp(pendantRate), shared cfgAttach policy
-            // (likelihood-weighted when configured — same as SPRA/SPR now).  Its only
-            // structural difference from SPRA is K>1 tries + the resampled pendant.
-            // `reattachRealign=false` selects \pgmtm (non-realigning) instead.
-            outcome = await reattachMTM(
-                forkRng(rng), current, iterParams, config.bandWidth, priorLogProb, proposalSeqCap,
-                {
-                    realign: config.reattachRealign ?? true, K: pendantTries, pendant: { rate: pendantRate },
-                    attach: cfgAttach, logTrajectory: config.logTrajectory,
-                    attachmentResidual: config.attachmentResidual,
-                },
-                currentExtra, terms,
-            );
-        } else if (moveType === 'batchReattach') {
-            // BMTR (\secref{batchreattach}): the batched product-space multiple-try
-            // reattachment — reattachMtm generalised along the branch axis.  Mode-1 only
-            // (v1); disabled in Mode-2 via MODE1_TOPOLOGY_MOVES.  The external proposal
-            // `g` (carried surrogate / uniform) shapes the trial set; MH owns correctness.
-            outcome = await batchReattachMTM(
-                forkRng(rng), current, iterParams, config.bandWidth, priorLogProb, proposalSeqCap,
-                {
-                    realign: bmtrRealign, N: bmtrN, pendant: { rate: pendantRate },
-                    external: bmtrExternal, beta: bmtrBeta, reach: bmtrReach,
-                    logTrajectory: config.logTrajectory,
-                    // M3b: defer the pendant + route the batched marginal Forward to GPU (self-falls-back
-                    // to the TS loop when no GPU host — the deferred move is bit-identical either tier at f64).
-                    deferPendant: bmtrDeferPendant,
-                    deferBatchImpl: bmtrDeferPendant ? gpuBatchDeferredForward : undefined,
-                },
-                currentExtra, terms,
-            );
-        } else if (moveType === 'timeValidSlideMtm') {
-            // Mode-2 time-valid subtree-slide, reach-d MULTIPLE-TRY, routed through the
-            // unified reattachMTM (\secref{timingwrapper}, dated wrapper, scheme iii): K
-            // age+rate tries on ONE B_valid target edge, |B_valid| count selection.
-            // `uclnHyper` is the created-rate marginal (validated present above when wTVSM > 0).
-            outcome = await reattachMTM(
-                forkRng(rng), current, iterParams, config.bandWidth, priorLogProb, proposalSeqCap,
-                { realign: true, K: pendantTries, pendant: 'inherited', attach: 'uniform',
-                  dated: { ucln: uclnHyper!, reach: slideReach,
-                           attachLikelihood: config.reattachAttach === 'likelihood' ? { beta: config.reattachAttachBeta ?? 1 } : undefined } },
-                currentExtra, terms,
-            );
-        } else if (moveType === 'timeValidSlide') {
-            // Mode-2 SINGLE-TRY time-valid subtree-slide (K=1, full B_valid), routed
-            // through reattachMTM-dated (\secref{timingwrapper}).
-            outcome = await reattachMTM(
-                forkRng(rng), current, iterParams, config.bandWidth, priorLogProb, proposalSeqCap,
-                { realign: true, K: 1, pendant: 'inherited', attach: 'uniform',
-                  dated: { ucln: uclnHyper!, reach: Infinity,
-                           attachLikelihood: config.reattachAttach === 'likelihood' ? { beta: config.reattachAttachBeta ?? 1 } : undefined } },
-                currentExtra, terms,
-            );
-        } else if (moveType === 'nniAlign') {
-            // Stage 3: NNIA = \pgamtm under the symmetric nearest-neighbour-interchange
-            // attach policy (uniform over the 2(n-3) interchanges, ratio 1 — replaces
-            // the asymmetric node-first selection).  \secref{attachpolicy}.
-            outcome = await reattachMTM(
-                forkRng(rng), current, iterParams, config.bandWidth, priorLogProb, proposalSeqCap,
-                { realign: true, K: 1, pendant: 'inherited', attach: 'nn' }, currentExtra, terms,
-            );
-        } else if (moveType === 'nni') {
-            // Stage 3: NNI = \pgmtm under the symmetric interchange attach policy.
-            outcome = await reattachMTM(
-                forkRng(rng), current, iterParams, config.bandWidth, priorLogProb, proposalSeqCap,
-                { realign: false, K: 1, pendant: 'inherited', attach: 'nn' }, currentExtra, terms,
-            );
-        } else if (moveType === 'tkfdpTopology') {
-            // DP-6 (#230): symmetric NNI + decoupled realign routed through the born-only
-            // column-changing repair (`acceptAlignProposal` + `repairAccept`).  TKF-DP-gated.
-            outcome = await tryTkfdpTopology(
-                forkRng(rng), current, iterParams, config.bandWidth, priorLogProb, currentExtra,
-                proposalSeqCap, repairAccept,
-            );
-        } else if (moveType === 'treeScale') {
-            // F3.2 Stage B — TreeScaling returns the new branch lengths
-            // via `proposedBranchLengths`; wrap in an extraPatch with the
-            // `'tree.branchLengths'` canonical slot.  h_prime.branchLength
-            // is also populated for downstream compatibility.
-            const { h_prime, proposedBranchLengths, logHastingsRatio: hr } = TreeScaling(rng, current, logScaleBound);
-            const newLL = await evalLL(h_prime);
-            const newPrior = priorLogProb(h_prime);
-            const logAccept = hr + (newLL - currentLL) + (newPrior - currentPrior);
-            if (Number.isNaN(logAccept)) throw new Error(`TreeScaling returned NaN logAccept.`);
-            if (Util.log(rng()) < logAccept) {
-                const patchedExtra = new Map(currentExtra);
-                patchedExtra.set('tree.branchLengths', branchLengthsStateSlot(proposedBranchLengths));
-                outcome = { h_prime, accepted: true, proposed: h_prime, logHR: logAccept, proposedExtra: patchedExtra };
-                currentLL = newLL;
-                currentPrior = newPrior;
-            } else {
-                outcome = { h_prime: current, accepted: false, proposed: h_prime, logHR: logAccept };
-            }
         } else {
-            // F3.2 Stage B — BranchSliding returns the new branch lengths
-            // via `proposedBranchLengths`; wrap in an extraPatch.
-            const bsResult = BranchSliding(rng, current);
-            if (!bsResult) {
-                throw new Error(`BranchSliding returned null (kernel/state invariant violation).`);
-            }
-            const newLL = await evalLL(bsResult.h_prime);
-            const newPrior = priorLogProb(bsResult.h_prime);
-            const logAccept = bsResult.logHastingsRatio + (newLL - currentLL) + (newPrior - currentPrior);
-            if (Number.isNaN(logAccept)) throw new Error(`BranchSliding returned NaN logAccept.`);
-            if (Util.log(rng()) < logAccept) {
-                const patchedExtra = new Map(currentExtra);
-                patchedExtra.set('tree.branchLengths', branchLengthsStateSlot(bsResult.proposedBranchLengths));
-                outcome = { h_prime: bsResult.h_prime, accepted: true, proposed: bsResult.h_prime, logHR: logAccept, proposedExtra: patchedExtra };
-                currentLL = newLL;
-                currentPrior = newPrior;
-            } else {
-                outcome = { h_prime: current, accepted: false, proposed: bsResult.h_prime, logHR: logAccept };
-            }
+            // Data-driven CORE-move dispatch (\secref{...}): the ~18-branch `else if (moveType === …)`
+            // chain is now one {@link CoreMove} per moveType in {@link coreMoveRegistry}.  Each move's
+            // `execute` calls the SAME tryXxx / reattachMTM with the SAME args in the SAME order as the old
+            // branch — reading them from this `ctx` instead of the closure locals — so the chain trajectory
+            // stays BIT-IDENTICAL (the mcmc.test.ts WASM-drift catcher + the *bit-identical* goldens gate it).
+            // `treeScale`/`branchSlide` reach the {LL, prior} caches via ctx.currentLL/currentPrior (read) +
+            // ctx.setCurrentLL/setCurrentPrior (write on accept), preserving the exact inline-update semantics
+            // the post-dispatch refresh below skips for those two moves.  The plugin `op.propose` (termOp) path
+            // is NOT a core move — it stays inline in the `if (sel.kind === 'termOp')` branch above.
+            const ctx: MoveExecContext = {
+                rng, current, iterParams, config, priorLogProb, currentExtra, targetConfig,
+                proposalSeqCap, repairAccept, anchorTerm, cfgAttach, terms, repairFactorKeys, evalLL,
+                slideReach, slideDecay, sliceWidth, sliceSteps, pendantTries, pendantRate, uclnHyper,
+                bmtrN, bmtrExternal, bmtrRealign, bmtrReach, bmtrBeta, bmtrDeferPendant, logScaleBound,
+                currentLL, currentPrior,
+                setCurrentLL: (v) => { currentLL = v; },
+                setCurrentPrior: (v) => { currentPrior = v; },
+                forkRng, bindExtra, stripFactorOverrides, branchLengthsStateSlot,
+                TreeScaling, BranchSliding, sliceBranchMove, reattachMTM, batchReattachMTM,
+                tryAlignSubtree, tryAlignBranch, tryAlignNode, tryTkfdpTopology,
+            };
+            outcome = await coreMoveRegistry[moveType as Exclude<MoveType, 'termOperator'>].execute(ctx);
         }
         } catch (e) {
             // DB-safe (user-confirmed 2026-06-06): a kernel exception is a bug,
@@ -4234,30 +4171,40 @@ export async function runMCMC(
                 const { alignESS, topoESS } = windowedStructureESS(mwHistWindow, { maxLag: 60 });
                 adaptScores = mixedAdaptScores(mwActive, mwEsjd, mwRf2, mwProp, alignESS, topoESS);
             }
-            const changed = reweightMovesByESJD(mwActive, mwCur, adaptScores, mwProp, mwActiveTotal, gain);
+            // Retarget adaptation to the WITHIN-CLASS mix: renormalise each class's
+            // `m_i` back to that class's FIXED raw total (`mwClassTotals`), so the
+            // user's cross-class `classWeights` balance is never disturbed.  Reuses
+            // the tested `reweightMovesByESJD` verbatim, once per class — a
+            // single-move class trivially renorms to its own total (unchanged).
+            let changed = false;
+            for (const [cls, members] of mwByClass) {
+                const c = reweightMovesByESJD(members, mwCur, adaptScores, mwProp, mwClassTotals.get(cls)!, gain);
+                changed = changed || c;
+            }
             if (changed) {
                 mwAdaptCount++;
-                // Write the retuned weights back to the closure scalars
-                // `selectMove` reads (inactive moves keep their value via `??`).
-                wAS = mwCur.get('alignSubtree') ?? wAS;
-                wAB = mwCur.get('alignBranch') ?? wAB;
-                wAN = mwCur.get('alignNode') ?? wAN;
-                wABF = mwCur.get('alignBranchFull') ?? wABF;
-                wANF = mwCur.get('alignNodeFull') ?? wANF;
-                wPGA = mwCur.get('pruneGraftAlign') ?? wPGA;
-                wPG = mwCur.get('pruneGraft') ?? wPG;
-                wNNIA = mwCur.get('nniAlign') ?? wNNIA;
-                wNNI = mwCur.get('nni') ?? wNNI;
-                wTkfdpTopo = mwCur.get('tkfdpTopology') ?? wTkfdpTopo;
-                wTS = mwCur.get('treeScale') ?? wTS;
-                wBS = mwCur.get('branchSlide') ?? wBS;
-                wSB = mwCur.get('sliceBranch') ?? wSB;
-                wSN = mwCur.get('slideNode') ?? wSN;
-                wSNA = mwCur.get('slideNodeAlign') ?? wSNA;
-                wSPM = mwCur.get('reattachMtm') ?? wSPM;
-                wBMTR = mwCur.get('batchReattach') ?? wBMTR;
-                wTVSM = mwCur.get('timeValidSlideMtm') ?? wTVSM;
-                wTVS = mwCur.get('timeValidSlide') ?? wTVS;                totalWeight = wAS + wAB + wAN + wABF + wANF + wPGA + wPG + wNNIA + wNNI + wTkfdpTopo + wTS + wBS + wSB + wSN + wSNA + wSPM + wBMTR + wTVSM + wTVS + wTermOps;
+                // Rebuild the effective closure scalars `selectMove` reads as
+                // `m_i · C_class` (mwCur holds the retuned RAW m_i; inactive moves
+                // keep their value via the raw fallback).
+                wAS = (mwCur.get('alignSubtree') ?? mAS) * classWeightOf('alignSubtree');
+                wAB = (mwCur.get('alignBranch') ?? mAB) * classWeightOf('alignBranch');
+                wAN = (mwCur.get('alignNode') ?? mAN) * classWeightOf('alignNode');
+                wABF = (mwCur.get('alignBranchFull') ?? mABF) * classWeightOf('alignBranchFull');
+                wANF = (mwCur.get('alignNodeFull') ?? mANF) * classWeightOf('alignNodeFull');
+                wPGA = (mwCur.get('pruneGraftAlign') ?? mPGA) * classWeightOf('pruneGraftAlign');
+                wPG = (mwCur.get('pruneGraft') ?? mPG) * classWeightOf('pruneGraft');
+                wNNIA = (mwCur.get('nniAlign') ?? mNNIA) * classWeightOf('nniAlign');
+                wNNI = (mwCur.get('nni') ?? mNNI) * classWeightOf('nni');
+                wTkfdpTopo = (mwCur.get('tkfdpTopology') ?? mTkfdpTopo) * classWeightOf('tkfdpTopology');
+                wTS = (mwCur.get('treeScale') ?? mTS) * classWeightOf('treeScale');
+                wBS = (mwCur.get('branchSlide') ?? mBS) * classWeightOf('branchSlide');
+                wSB = (mwCur.get('sliceBranch') ?? mSB) * classWeightOf('sliceBranch');
+                wSN = (mwCur.get('slideNode') ?? mSN) * classWeightOf('slideNode');
+                wSNA = (mwCur.get('slideNodeAlign') ?? mSNA) * classWeightOf('slideNodeAlign');
+                wSPM = (mwCur.get('reattachMtm') ?? mSPM) * classWeightOf('reattachMtm');
+                wBMTR = (mwCur.get('batchReattach') ?? mBMTR) * classWeightOf('batchReattach');
+                wTVSM = (mwCur.get('timeValidSlideMtm') ?? mTVSM) * classWeightOf('timeValidSlideMtm');
+                wTVS = (mwCur.get('timeValidSlide') ?? mTVS) * classWeightOf('timeValidSlide');                totalWeight = wAS + wAB + wAN + wABF + wANF + wPGA + wPG + wNNIA + wNNI + wTkfdpTopo + wTS + wBS + wSB + wSN + wSNA + wSPM + wBMTR + wTVSM + wTVS + wTermOps;
             }
             // Reset the window every interval (even on a dead/zero window) so
             // stale counts don't leak into the next regime.  EXCEPTION: the
@@ -4294,6 +4241,14 @@ export async function runMCMC(
     result.finalHistory = current;
     result.finalExtra = currentExtra;   // #160: final sampled extra for replica continuity
     result.finalRngState = cp.saveState();   // ledger epoch seedOut (exact MT stream position)
+    // Collect each adapting move's state → the epoch's kernel-side "seedOut".  Keyed `${termName}.${op.name}`;
+    // stateless moves (no serializeState) contribute nothing.
+    const finalMoveState: Record<string, unknown> = {};
+    for (const { termName, op } of termOps) {
+        const m = op as unknown as { serializeState?: () => unknown };
+        if (typeof m.serializeState === 'function') finalMoveState[`${termName}.${op.name}`] = m.serializeState();
+    }
+    result.finalMoveState = finalMoveState;
     // Sync-API-compatible trace projection (a superset view of the flat arrays).
     const moveKeys = Object.keys(result.acceptanceCounts) as MoveType[];
     const seqLenSum = (h: History): number => { let s = 0; for (const v of h.seqLen.values()) s += v; return s; };

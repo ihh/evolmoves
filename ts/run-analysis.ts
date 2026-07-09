@@ -91,12 +91,20 @@ export interface AnalysisHooks {
     /** Cooperative-cancellation predicate ({@link MCMCConfig.shouldStop}) — a Web Worker's Stop button
      *  wires this so the chain halts yet RETURNS NORMALLY, its partial trace preserved. */
     shouldStop?: () => boolean;
+    /** Cooperative scheduler yield ({@link MCMCConfig.cooperativeYield}) — a Web Worker wires a macrotask
+     *  yield so its Stop message is delivered mid-run (so `shouldStop` becomes responsive).  CLI: unset. */
+    cooperativeYield?: () => Promise<void> | void;
 }
 
 /** Everything the CLI's dispatch paths (single / replica / multichain / families)
  *  need out of the shared setup. */
 export interface AnalysisSetup {
     config: MCMCConfig;
+    /** Wall-clock budget (seconds) from `--max-seconds`, or undefined if unset.  The kernel
+     *  owns no clock (see `ts/run-controls.ts`); a single-chain runner folds this into
+     *  `config.shouldStop` at its boundary, so the shared `config` here stays clock-free
+     *  (the browser worker consumes `config` directly and adds only its own cancel stop). */
+    maxSeconds: number | undefined;
     /** Possibly re-derived history (strict-clock re-derives branch lengths). */
     initialHistory: History;
     // eslint-disable-next-line @typescript-eslint/no-explicit-any -- LogTargetTerm[], kept loose as in the CLI
@@ -1136,6 +1144,7 @@ export async function buildAnalysisConfig(
             logTrajectory: hooks?.logTrajectory,
             onProposal: hooks?.onProposal,
             shouldStop: hooks?.shouldStop,
+            cooperativeYield: hooks?.cooperativeYield,
             adaptMoveWeights,
             moveWeightAdaptObjective,
             moveWeightAdaptInterval,
@@ -1153,7 +1162,6 @@ export async function buildAnalysisConfig(
             burnIn,
             logScaleBound: scaleBound,
             forwardMemoryBudget,
-            maxWallClockSeconds: maxSeconds,
             priorTerms: priorTerms.length > 0 ? priorTerms : undefined,
             finalTarget,
             resumeExtra,
@@ -1184,7 +1192,7 @@ export async function buildAnalysisConfig(
             } : undefined,
         };
 
-    const setup: AnalysisSetup = { config, initialHistory, priorTerms, priorTermSpecs, moveWeights, resumeExtra };
+    const setup: AnalysisSetup = { config, maxSeconds, initialHistory, priorTerms, priorTermSpecs, moveWeights, resumeExtra };
     hooks?.onSetup?.(setup);
     return setup;
 }
@@ -1207,5 +1215,13 @@ export async function runSingleChainAnalysis(
 ): Promise<MCMCResult> {
     const setup = await buildAnalysisConfig(initialHistory, params, alphabet, opts, resolved, hooks);
     const { runMCMC } = await import('./mcmc-runner');
-    return runMCMC(setup.initialHistory, setup.config);
+    const { wallClockShouldStop, combineShouldStop } = await import('./run-controls');
+    // The kernel owns no wall clock; the single-chain (CLI / batch) safety cap lives here at
+    // the boundary — same 1800s default as the old `maxWallClockSeconds ?? 1800`, AND-combined
+    // with any cooperative-cancel `shouldStop` the caller already supplied.  (The browser
+    // worker calls `buildAnalysisConfig` directly, NOT this, so it stays clock-free by default.)
+    return runMCMC(setup.initialHistory, {
+        ...setup.config,
+        shouldStop: combineShouldStop(setup.config.shouldStop, wallClockShouldStop(setup.maxSeconds ?? 1800)),
+    });
 }

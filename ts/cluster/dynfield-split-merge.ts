@@ -56,8 +56,10 @@
  * `archReassignGibbs` MUST be off while this move runs (it is only F81-exact; co-running it on a
  * non-F81 model biases the composite chain) — enforced by the caller's wiring (out of scope here).
  */
-import { Real, RandomNumberGenerator , Util } from '../mathutil';
-import { ChainState, Operator, EffectClass } from '../priors';
+import { Real, RandomNumberGenerator , Util } from './../mathutil';
+import { ChainState, EffectClass } from '../priors';
+import { type Move } from '../moves/move';
+import { type MoveDescriptor } from '../moves/move-descriptor';
 import { sampleDirichlet, logDirichletDensity } from '../substmodels/gtr';
 import {
   accumArchStateEntryCounts, accumPerCthCounts, materialiseArchAssign,
@@ -481,11 +483,26 @@ function liveCells(Kc: number, L: number): number[] {
  * `dynfield.archSplitMerge` (`kind:'mh'`) — the reversible Jain–Neal archetype split/merge move.
  * Returns ONLY the q-ratio `logHR = log q_rev − log q_fwd`; the runner adds `(ΔLL + Δprior)`.
  */
-export class ArchSplitMergeOperator implements Operator {
+export class ArchSplitMergeOperator implements Move {
   readonly name = 'dynfield.archSplitMerge';
   readonly constraints = { preserves: [] };
   readonly effectClass: EffectClass[] = ['param'];
   readonly kind = 'mh' as const;
+  readonly descriptor: MoveDescriptor = {
+    name: 'dynfield.archSplitMerge', cliFlag: '--weight-dynfield-split-merge', weightKey: 'weightDynfieldSplitMerge',
+    label: 'dynfield archetype split-merge', tier: 'plugin', owner: 'sampleDynfield',
+    summary: 'Reversible Jain-Neal split/merge over the dynfield archetype assignment — the escape from a collapsed-archetype mode single-cell reassignment cannot reach.',
+    samples: ['param'], preserves: [], kind: 'mh',
+    policy: 'reversible Jain-Neal archetype split/merge (Metropolis-Hastings)',
+    cost: { total: 'N·L·A', span: 'log N', memory: 'N·L', class: 'expensive' },
+    gpuKernel: false, batchable: false,
+    db: 'db-validated', adapts: false, specRef: '\\secref{tkfdp-dynfield}', citations: ['JainNeal2004'],
+    modes: ['free-branch-lengths', 'dated-time-tree'],
+    chainTypes: ['single', 'replica', 'multi-family'], compat: [],
+    whenToEnable: 'auto-enabled with --sample-dynfield when the archetype vocabulary collapses under a sparse prior',
+    fixes: 'splits a collapsed latent-field archetype into two clusters (or merges two similar ones)',
+    defaultOn: false, defaultWeight: 0,
+  };
   private readonly rowTemper: Real;
   private readonly selectEps: Real;
   private readonly selectBeta: Real;

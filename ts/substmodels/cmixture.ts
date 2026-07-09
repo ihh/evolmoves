@@ -27,6 +27,8 @@ import { Real , Util } from '../mathutil';
 import { History } from '../history';
 import { TKF92Params, tkf92ParamsFromState } from '../tkf';
 import { LogTargetTerm, Operator, ChainState, StateSlot, EffectClass } from '../priors';
+import { type Move } from '../moves/move';
+import { type MoveDescriptor } from '../moves/move-descriptor';
 import { gtrParamsFromRateMatrix, sampleDirichlet, logDirichletDensity } from './gtr';
 import { holmesRubinMixtureEStep, HolmesRubinMixtureStats } from './holmes-rubin';
 import {
@@ -101,10 +103,24 @@ const finiteOr = (x: Real): Real => (Number.isFinite(x) ? x : -Infinity);
 /** Mixing-weight move: full-simplex Dirichlet draw from `w ~ Dirichlet(α_w + n_c)`
  *  (\secref{subparamgibbsmix}), the responsibility masses `n_c` being the
  *  E-step's class masses.  Data-informed ⇒ M-H (reverse recomputes `n_c`). */
-class MixWeightOperator implements Operator {
+class MixWeightOperator implements Move {
   readonly name = 'mixWeightGibbs';
   readonly constraints = { preserves: [] };
   readonly effectClass: EffectClass[] = ['param'];
+  readonly descriptor: MoveDescriptor = {
+    name: 'mixWeightGibbs', cliFlag: '--weight-mix-weights', weightKey: 'weightWeights',
+    label: 'C-mixture class-weight Gibbs', tier: 'plugin', owner: 'cmixture',
+    summary: 'Data-informed full-simplex Dirichlet resample of the site-class mixing weights.',
+    samples: ['param'], preserves: [], kind: 'mh',
+    policy: 'data-informed Dirichlet(alpha_w + n_c) draw (Metropolis-Hastings)',
+    cost: { total: 'N·L·A', span: 'log N', memory: 'N·L', class: 'moderate' },
+    gpuKernel: false, batchable: false,
+    db: 'db-validated', adapts: false, specRef: '\\secref{subparamgibbsmix}',
+    modes: ['free-branch-lengths', 'dated-time-tree'],
+    chainTypes: ['single', 'replica', 'multi-family'], compat: [],
+    whenToEnable: 'auto-enabled with the C-mixture block-Gibbs factor',
+    fixes: 'resamples the site-class mixing weights', defaultOn: true, defaultWeight: 1,
+  };
   constructor(private readonly base: TKF92Params, _C: number, private readonly alphaW: Real, readonly weight: Real, private readonly eStep: MixEStepCache) {}
   propose(state: ChainState, rng: () => number): { proposed: ChainState; logHR: Real } {
     const { w, f, e, blocky } = readMixState(state, this.base);
@@ -125,10 +141,24 @@ class MixWeightOperator implements Operator {
  *  its equilibrium `π^{(c)}` from the uniformization-Dirichlet conditional with
  *  that class's responsibility-weighted statistics (\secref{subparamgibbsmix}).
  *  The class pick is symmetric (1/C both directions) ⇒ no class term in logHR. */
-class MixProfileOperator implements Operator {
+class MixProfileOperator implements Move {
   readonly name = 'mixProfileGibbs';
   readonly constraints = { preserves: [] };
   readonly effectClass: EffectClass[] = ['param'];
+  readonly descriptor: MoveDescriptor = {
+    name: 'mixProfileGibbs', cliFlag: '--weight-mix-profiles', weightKey: 'weightProfiles',
+    label: 'C-mixture per-class profile block-Gibbs', tier: 'plugin', owner: 'cmixture',
+    summary: 'Uniformization sub-simplex Dirichlet block resample of one site-class equilibrium profile.',
+    samples: ['param'], preserves: [], kind: 'mh',
+    policy: 'uniformization-Dirichlet sub-simplex block move on a uniformly-picked class (Metropolis-Hastings)',
+    cost: { total: 'N·L·A', span: 'log N', memory: 'N·L', class: 'moderate' },
+    gpuKernel: false, batchable: false,
+    db: 'db-validated', adapts: true, specRef: '\\secref{subparamgibbsmix}',
+    modes: ['free-branch-lengths', 'dated-time-tree'],
+    chainTypes: ['single', 'replica', 'multi-family'], compat: [],
+    whenToEnable: 'auto-enabled with the C-mixture block-Gibbs factor',
+    fixes: 'resamples the per-class equilibrium profiles', defaultOn: true, defaultWeight: 1,
+  };
   private K: number;
   private S: number;
   private nAdapt = 0;
@@ -137,6 +167,15 @@ class MixProfileOperator implements Operator {
   constructor(private readonly base: TKF92Params, private readonly C: number, private readonly A: number, private readonly aPi: Real, K0: number, S0: number, readonly weight: Real, private readonly eStep: MixEStepCache) {
     this.K = Math.max(2, Math.min(A, Math.round(K0)));
     this.S = Math.max(2, S0);
+  }
+  /** Explicit adaptation state — block size `K`, concentration `S`, and the throughput hill-climb counters
+   *  (`nAdapt`/`lastTput`/`kDir`) — exposed for checkpoint-serialisable bit-exact resume. */
+  serializeState(): { K: number; S: number; nAdapt: number; lastTput: number; kDir: number } {
+    return { K: this.K, S: this.S, nAdapt: this.nAdapt, lastTput: this.lastTput, kDir: this.kDir };
+  }
+  restoreState(state: unknown): void {
+    const s = state as { K: number; S: number; nAdapt: number; lastTput: number; kDir: number };
+    this.K = s.K; this.S = s.S; this.nAdapt = s.nAdapt; this.lastTput = s.lastTput; this.kDir = s.kDir;
   }
   private classQget(blocky: BlockyRateMatrix, c: number): (i: number, j: number) => number {
     const M = blocky.getClassDense(c).getMatrix();
@@ -173,16 +212,33 @@ class MixProfileOperator implements Operator {
  *  contributing its flux at its own π^{(c)}.  Default weight 0 (weakly
  *  identified, opt-in — the profile mixture's point is varying profiles at fixed
  *  exchangeabilities). */
-class MixExchOperator implements Operator {
+class MixExchOperator implements Move {
   readonly name = 'mixExchGibbs';
   readonly constraints = { preserves: [] };
   readonly effectClass: EffectClass[] = ['param'];
+  readonly descriptor: MoveDescriptor = {
+    name: 'mixExchGibbs', cliFlag: '--weight-mix-exch', weightKey: 'weightExch',
+    label: 'C-mixture shared-exchangeability block-Gibbs', tier: 'plugin', owner: 'cmixture',
+    summary: 'Pooled Holmes-Rubin block-Gibbs resample of a K-block of the shared mixture exchangeabilities.',
+    samples: ['param'], preserves: [], kind: 'mh',
+    policy: 'pooled Holmes-Rubin Gamma-conditional block move over all classes (Metropolis-Hastings)',
+    cost: { total: 'N·L·A', span: 'log N', memory: 'N·L', class: 'moderate' },
+    gpuKernel: false, batchable: false,
+    db: 'db-validated', adapts: true, specRef: '\\secref{subparamgibbsmix}',
+    modes: ['free-branch-lengths', 'dated-time-tree'],
+    chainTypes: ['single', 'replica', 'multi-family'], compat: [],
+    whenToEnable: 'auto-enabled with the C-mixture block-Gibbs factor when exchangeabilities are sampled',
+    fixes: 'resamples the shared mixture exchangeability parameters', defaultOn: false, defaultWeight: 0,
+  };
   private readonly PAIRS: [number, number][];
   private K: number;
   constructor(private readonly base: TKF92Params, private readonly C: number, A: number, private readonly aRho: Real, private readonly bRho: Real, K0: number, readonly weight: Real, private readonly eStep: MixEStepCache) {
     this.PAIRS = exchPairs(A);
     this.K = Math.max(1, Math.min(this.PAIRS.length, Math.round(K0)));
   }
+  /** Explicit adaptation state — the adaptive block size `K` — exposed for checkpoint-serialisable resume. */
+  serializeState(): { K: number } { return { K: this.K }; }
+  restoreState(state: unknown): void { this.K = (state as { K: number }).K; }
   /** pooled shape/rate for pair e: sum over classes of the per-class flux at π^{(c)}. */
   private cond(e: number, st: HolmesRubinMixtureStats, pis: Real[][]): [number, number] {
     const [i, j] = this.PAIRS[e];

@@ -17,6 +17,7 @@ import { bionj as tsBionj } from '../../fsa/bionj';
 import { fitchPresence } from '../../fsa/fitch';
 import { sequenceAnnealing, PairPosterior } from '../../fsa/amap';
 import { makeBranchKey, parseBranch, Tree, Node } from '../../tree';
+import { setGpuPolicy, getGpuPolicyRaw } from '../../gpu-policy';
 
 const WASM_PKG = path.resolve(__dirname, '../../../rust/pkg/evolmoves.js');
 const WASM_AVAILABLE = fs.existsSync(WASM_PKG);
@@ -141,9 +142,9 @@ maybeDescribe('FSA WASM parity', () => {
         expect(Math.abs(sumW - sumNm)).toBeLessThan(5e-3);
     });
 
-    test('auto dispatcher with EVOLMOVES_DISABLE_WGSL skips WGSL tier (WASM path)', async () => {
-        const prev = process.env.EVOLMOVES_DISABLE_WGSL;
-        process.env.EVOLMOVES_DISABLE_WGSL = '1';
+    test('auto dispatcher with GPU policy "neither" skips WGSL tier (WASM path)', async () => {
+        const prev = getGpuPolicyRaw();
+        setGpuPolicy('neither');
         try {
             const X = [0, 1, 2, 3, 0, 2];
             const Y = [0, 2, 1, 3, 1, 2, 0];
@@ -156,8 +157,7 @@ maybeDescribe('FSA WASM parity', () => {
             // With WGSL disabled the path is WASM (f64); should match much tighter.
             expect(Math.abs(auto.logZ - cpu.logZ)).toBeLessThan(1e-9);
         } finally {
-            if (prev === undefined) delete process.env.EVOLMOVES_DISABLE_WGSL;
-            else process.env.EVOLMOVES_DISABLE_WGSL = prev;
+            setGpuPolicy(prev);
         }
     });
 
@@ -402,8 +402,8 @@ describe('Warm-start pipeline auto dispatcher', () => {
 describe('FSA auto dispatcher (WGSL off, WASM off → TS fallback)', () => {
     test('falls through WGSL→WASM→TS when both upper tiers are unavailable', async () => {
         const shim = await import('../fsa-wasm');
-        const prevWgsl = process.env.EVOLMOVES_DISABLE_WGSL;
-        process.env.EVOLMOVES_DISABLE_WGSL = '1';
+        const prevWgsl = getGpuPolicyRaw();
+        setGpuPolicy('neither');
         shim.setForceTsFallbackFsa(true);
         try {
             const X = [0, 1, 0, 1, 1];
@@ -419,8 +419,7 @@ describe('FSA auto dispatcher (WGSL off, WASM off → TS fallback)', () => {
             expect(auto.W.length).toBe(2);
         } finally {
             shim.setForceTsFallbackFsa(false);
-            if (prevWgsl === undefined) delete process.env.EVOLMOVES_DISABLE_WGSL;
-            else process.env.EVOLMOVES_DISABLE_WGSL = prevWgsl;
+            setGpuPolicy(prevWgsl);
         }
     });
 });

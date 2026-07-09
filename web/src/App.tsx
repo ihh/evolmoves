@@ -249,23 +249,23 @@ export function App() {
                 {sampler.status === 'running' ? (
                     <button className="run-cta running" onClick={sampler.stop} title="Stop the run and keep the trace collected so far">■ Stop</button>
                 ) : sampler.status === 'done' ? (
-                    // A run has finished — the chain is a resumable epoch chain.  Primary CTA continues
-                    // the SAME chain (bit-exactly), muted secondary restarts fresh.
+                    // A run has finished/stopped — the chain is a resumable epoch chain.  Primary CTA
+                    // continues the SAME chain (bit-exactly) by another epoch of N; the muted secondary
+                    // RESETS back to the editable config (does not re-run).
                     <div className="run-cta-group">
                         <button
                             className="run-cta"
                             title="Run one more epoch from the retained checkpoint — the trace compounds (bit-exact resume)."
                             onClick={sampler.runMore}
                         >
-                            ▶ Run {(sampler.summary?.epochSize ?? 0).toLocaleString()} more
+                            ▶ Run {sampler.epochSize.toLocaleString()} more
                         </button>
                         <button
                             className="run-cta muted"
-                            disabled={!canRun}
-                            title="Discard this chain and start a fresh run from the beginning."
-                            onClick={() => built?.manifest && sampler.start(built.manifest, gpuPolicy)}
+                            title="Clear this run and return to the configuration (unfreezes the inputs so you can reconfigure). Does not re-run."
+                            onClick={sampler.reset}
                         >
-                            ↺ Restart
+                            ↺ Reset
                         </button>
                     </div>
                 ) : (
@@ -278,18 +278,13 @@ export function App() {
                         ▶ Run in browser
                     </button>
                 )}
-                {sampler.status !== 'running' && (
-                    <div className="small muted" style={{ margin: '.4rem 0' }} title="The compute backend also sets the ledger verification tier. CPU/WASM (f64) is bit-reproducible → a bit-exact, independently-verifiable chain. GPU (WebGPU/WGSL f32) is faster on large alignments but not bit-reproducible → a statistically-trusted chain (its blocks aren't re-run-verifiable; reputation transfers from your CPU work).">
-                        compute backend &amp; verification:{' '}
-                        <label style={{ marginRight: '.7rem' }}><input type="radio" name="gpuPolicy" checked={gpuPolicy === 'neither'} onChange={() => setGpuPolicy('neither')} /> CPU / WASM — bit-exact (verifiable)</label>
-                        <label><input type="radio" name="gpuPolicy" checked={gpuPolicy === 'both'} onChange={() => setGpuPolicy('both')} /> GPU — faster (statistical)</label>
-                    </div>
-                )}
                 {sampler.status === 'done' && sampler.results && <ResultsPanel results={sampler.results} />}
                 {sampler.status !== 'idle' && <DashboardPanel s={sampler} />}
             </div>
 
-            <div className={`columns${sampler.status === 'running' ? ' running-frozen' : ''}`}>
+            {/* Config is frozen while a run is live AND after it finishes/stops (the frozen config is the
+                one that produced the shown results); "Reset" returns to 'idle', unfreezing it. */}
+            <div className={`columns${sampler.status === 'running' || sampler.status === 'done' ? ' running-frozen' : ''}`}>
                 <div className="config">
                     <InputsPanel
                         sources={sources}
@@ -323,6 +318,7 @@ export function App() {
                         sel={sel}
                         usingModelFile={usingModelFile} autoDetect={autoDetect}
                         substModel={substModel} modelPath={modelPath} alphaKind={alphaKind}
+                        gpuPolicy={gpuPolicy} setGpuPolicy={setGpuPolicy}
                     />
 
                     <ParametersPanel
@@ -343,6 +339,7 @@ export function App() {
                         indelOverrideName={indelOverrideName}
                         activeDescriptors={activeDescriptors}
                         sel={sel}
+                        gpuActive={gpuPolicy === 'both'}
                     />
 
                     <MCMCPanel sel={sel} />

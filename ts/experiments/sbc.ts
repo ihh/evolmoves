@@ -36,6 +36,7 @@ import {
     MCMCMoveWeights,
 } from '../mcmc-runner';
 import { runMCMC, MCMCConfig } from '../mcmc-runner';
+import { wallClockShouldStop } from '../run-controls';
 import { GpuPolicy } from '../gpu-policy';
 import { SimulateHistory } from '../simulator';
 import { seededRNG } from '../rng';
@@ -691,7 +692,9 @@ export async function runSBC(
                 // config.maxInternalSeqLenRatio explicitly.
                 maxInternalSeqLenRatio: config.maxInternalSeqLenRatio ?? Infinity,
                 maxSeqLength: maxSeqLen,
-                maxWallClockSeconds: config.maxWallClockSeconds,
+                // Kernel owns no clock; the wall-clock cap lives at this boundary (same 1800s
+                // default the old `maxWallClockSeconds` gave via runMCMC).
+                shouldStop: wallClockShouldStop(config.maxWallClockSeconds ?? 1800),
                 forwardMemoryBudget: config.forwardMemoryBudget,
                 gpuPolicy: config.gpuPolicy,
             };

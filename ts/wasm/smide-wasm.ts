@@ -19,6 +19,7 @@
  * Opt out of WASM at runtime by setting `EVOLMOVES_DISABLE_WASM=1`.
  */
 import { getWasmModuleSync } from './wasm-loader';
+import { getBackend } from '../backend-policy';
 import { timedAsync, bumpPerf } from '../perf-counters';
 import { Integer, Real, RandomNumberGenerator } from '../mathutil';
 import { ForkedRng } from '../rng';
@@ -190,7 +191,7 @@ export function getForwardMemoryBudget(): number { return forwardMemoryBudget; }
 
 export function wasmAvailable(): boolean {
     if (forceTsFallback) return false;
-    if (typeof process !== 'undefined' && process.env.EVOLMOVES_DISABLE_WASM === '1') return false;
+    if (getBackend() === 'ts') return false;
     return loadSmideWasm() !== null;
 }
 

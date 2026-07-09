@@ -25,6 +25,7 @@ import { TKF92Params } from '../tkf';
 import { DenseRateMatrix } from '../submat';
 import { createDummyAlphabetMapping, Alphabet } from '../sequence';
 import { GetTreeNodes } from '../tree';
+import { setGpuPolicy, getGpuPolicyRaw } from '../gpu-policy';
 
 function makeUniformQ(alphabet: Alphabet): TKF92Params {
     const mapping = createDummyAlphabetMapping(alphabet);
@@ -83,9 +84,9 @@ async function dedupVsNoDedup(alphabet: Alphabet): Promise<{ on: number; off: nu
     const saved = {
         dis: process.env.EVOLMOVES_DISABLE_WASM_DEDUP,
         force: process.env.EVOLMOVES_FORCE_WASM_DEDUP,
-        wgsl: process.env.EVOLMOVES_DISABLE_WGSL,
+        wgsl: getGpuPolicyRaw(),
     };
-    process.env.EVOLMOVES_DISABLE_WGSL = '1'; // f64 determinism
+    setGpuPolicy('neither'); // f64 determinism (GPU off)
     try {
         // AUTO-gated dedup (no FORCE): protein block 20 and DNA block 4 both now
         // clear DEDUP_MIN_BLOCK_SIZE=2, so this exercises the production gate.
@@ -99,7 +100,7 @@ async function dedupVsNoDedup(alphabet: Alphabet): Promise<{ on: number; off: nu
     } finally {
         if (saved.dis === undefined) delete process.env.EVOLMOVES_DISABLE_WASM_DEDUP; else process.env.EVOLMOVES_DISABLE_WASM_DEDUP = saved.dis;
         if (saved.force === undefined) delete process.env.EVOLMOVES_FORCE_WASM_DEDUP; else process.env.EVOLMOVES_FORCE_WASM_DEDUP = saved.force;
-        if (saved.wgsl === undefined) delete process.env.EVOLMOVES_DISABLE_WGSL; else process.env.EVOLMOVES_DISABLE_WGSL = saved.wgsl;
+        setGpuPolicy(saved.wgsl);
     }
 }
 

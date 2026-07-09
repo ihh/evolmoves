@@ -30,6 +30,8 @@ import { PairwiseAlignment } from "../pairalign";
 import { History } from "../history";
 import { parseBranch, GetTreeNodes, degree } from "../tree";
 import { LogTargetTerm, LikelihoodFactorOverride, factorOverrideTerm, ChainState, StateSlot, Operator, EffectClass } from "../priors";
+import { type Move } from "../moves/move";
+import { paramSlideDescriptor, type MoveDescriptor } from "../moves/move-descriptor";
 import { sampleDirichlet, logDirichletDensity } from "./gtr";
 
 const NINF = -Infinity;
@@ -390,10 +392,6 @@ const mixfragMarginalCache = new Map<string, Map<number, number>>(); // paramsKe
  *  relative to the per-iteration unchanged-branch reuse. */
 const MIXFRAG_CACHE_CAP = 200_000;
 
-function mixfragCacheDisabled(): boolean {
-  return typeof process !== 'undefined' && process.env.EVOLMOVES_DISABLE_MIXFRAG_CACHE === '1';
-}
-
 /** Clear all MixFrag per-branch caches (tests / benchmarking). */
 export function clearMixfragCache(): void {
   mixfragScoreCache.clear();
@@ -438,9 +436,6 @@ function mixfragBranchScoreCached(
   p: TKF92Params, paramsKey: string, mixture: MixFragMixture,
   t: number, alignment: PairwiseAlignment, lenX: Integer, lenY: Integer,
 ): number {
-  if (mixfragCacheDisabled()) {
-    return logMixFragPairGapProb(mixfragPairTransLog(ComputeTKFProbs(p, t, true), mixture, 1), alignment, lenX, lenY);
-  }
   const innerKey = `${t}|${mixfragGapSig(alignment, lenX, lenY)}`;
   let scores = mixfragScoreCache.get(paramsKey);
   if (scores === undefined) { scores = new Map(); mixfragScoreCache.set(paramsKey, scores); }
@@ -454,7 +449,6 @@ function mixfragBranchScoreCached(
 
 /** Cached MixFrag marginal-length term for the degree correction. */
 function mixfragMarginalCached(paramsKey: string, lambda: number, mu: number, mixture: MixFragMixture, L: Integer): number {
-  if (mixfragCacheDisabled()) return mixfragMarginalLengthLogProb(L, lambda, mu, mixture, 1);
   let inner = mixfragMarginalCache.get(paramsKey);
   if (inner === undefined) { inner = new Map(); mixfragMarginalCache.set(paramsKey, inner); }
   const hit = inner.get(L);
@@ -565,11 +559,21 @@ function mfNormal(rng: () => number): Real {
 /** Extension move (\secref{mixfragsample}): pick a fragtype f, logit-slide r_f,
  *  holding the other extensions and all weights fixed.  Jacobian
  *  r_f'(1−r_f') / [r_f(1−r_f)].  Adaptive σ toward the 0.44 scalar-slide target. */
-class MixfragExtSlideOperator implements Operator {
+class MixfragExtSlideOperator implements Move {
   readonly name = 'mixfragExtSlide';
   readonly constraints = { preserves: [] };
   readonly effectClass: EffectClass[] = ['param'];
+  readonly kind = 'mh' as const;
+  readonly descriptor: MoveDescriptor = paramSlideDescriptor({
+    name: this.name, cliFlag: '--weight-mixfrag-ext', weightKey: 'weightMixfragExt', label: 'MixFrag extension r_f',
+    summary: "Pick a fragtype f and logit-slide its extension r_f (Metropolis), holding the other exts + all weights fixed.",
+    owner: 'sampleMixfrag',
+  });
   constructor(private readonly F: number, readonly weight: Real, private sigma: Real) {}
+  /** Explicit adaptation state (the slide width `sigma`) — checkpoint-serializable so it
+   *  cannot silently escape a resume.  This is the whole point of the Move contract. */
+  serializeState(): { sigma: number } { return { sigma: this.sigma }; }
+  restoreState(state: unknown): void { this.sigma = (state as { sigma: number }).sigma; }
   propose(state: ChainState, rng: () => number): { proposed: ChainState; logHR: Real } {
     const slot = state.extra.get(MIXFRAG_SLOT);
     if (!slot) throw new Error(`mixfragSamplingTarget: '${MIXFRAG_SLOT}' slot not in state.extra`);
@@ -590,11 +594,21 @@ class MixfragExtSlideOperator implements Operator {
  *  other weights fixed, and slide the logit of the conditional proportion p=w_i/s;
  *  w_i'=s·p', w_j'=s·(1−p').  Jacobian p'(1−p') / [p(1−p)]; stays on the simplex by
  *  construction.  At F=2 this is the single w_1↔w_2 slide. */
-class MixfragWeightSlideOperator implements Operator {
+class MixfragWeightSlideOperator implements Move {
   readonly name = 'mixfragWeightSlide';
   readonly constraints = { preserves: [] };
   readonly effectClass: EffectClass[] = ['param'];
+  readonly kind = 'mh' as const;
+  readonly descriptor: MoveDescriptor = paramSlideDescriptor({
+    name: this.name, cliFlag: '--weight-mixfrag-weight', weightKey: 'weightMixfragWeight', label: 'MixFrag weight w_f',
+    summary: "Pick i≠j, hold the total w_i+w_j and slide the logit of the conditional proportion (Metropolis), staying on the weight simplex.",
+    owner: 'sampleMixfrag',
+  });
   constructor(private readonly F: number, readonly weight: Real, private sigma: Real) {}
+  /** Explicit adaptation state (the slide width `sigma`) — checkpoint-serializable so it
+   *  cannot silently escape a resume.  This is the whole point of the Move contract. */
+  serializeState(): { sigma: number } { return { sigma: this.sigma }; }
+  restoreState(state: unknown): void { this.sigma = (state as { sigma: number }).sigma; }
   propose(state: ChainState, rng: () => number): { proposed: ChainState; logHR: Real } {
     const slot = state.extra.get(MIXFRAG_SLOT);
     if (!slot) throw new Error(`mixfragSamplingTarget: '${MIXFRAG_SLOT}' slot not in state.extra`);

@@ -140,14 +140,8 @@ export function dynfieldRepairBookkeeping(
   const decompOld = clusterFactorDecomposition(oldState.history, red.rawC, model, base, [], red.ctxOld, pairCache, oldSC, fieldParams);
   const baseNew = baseLogSub(proposedHistory, base);
   const baseOld = baseLogSub(oldState.history, base);
-  // DIAGNOSTIC ONLY (env-gated): the design-agent's INCOMPLETE form — coupling-only correction
-  // (no singleton-difference) + forward-class-only proposal ratio.  Used by the DB-gate driver to
-  // confirm those two corrections are load-bearing (its TV is much worse).  NEVER set in production.
-  const broken = process.env.DYNFIELD_REPAIR_AGENT_VERSION === '1';
-  const correction = broken
-    ? invTc * (decompNew.fCoupExcess - decompOld.fCoupExcess)
-    : invTc * (decompNew.fCoupExcess - decompOld.fCoupExcess) + (decompNew.fSub - baseNew) - (decompOld.fSub - baseOld);
-  const classRatio = broken ? -logQfwd : classProposalRatio;
+  const correction = invTc * (decompNew.fCoupExcess - decompOld.fCoupExcess) + (decompNew.fSub - baseNew) - (decompOld.fSub - baseOld);
+  const classRatio = classProposalRatio;
 
   const repairRatio = crpLogDensity(blockSizesFromSlot(red.rawC, red.ctxOld), alphaZ)
                     - crpLogDensity(blockSizesFromSlot(cPrime, red.ctxNew), alphaZ);

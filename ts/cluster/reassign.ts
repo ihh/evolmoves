@@ -63,7 +63,9 @@ import { History } from '../history';
 import { MSAColumn } from '../msa';
 import { Node } from '../tree';
 import { RateMatrix } from '../submat';
-import { ChainState, StateSlot, Operator } from '../priors';
+import { ChainState, StateSlot, EffectClass } from '../priors';
+import { type Move } from '../moves/move';
+import { type MoveDescriptor } from '../moves/move-descriptor';
 import { TKF92Params, getTempSub, getTempCoup } from '../tkf';
 import { PairLikelihoodCache } from './pair-marginal';
 import { ClusterContext, buildClusterContext, pairClusterId, partnerOf, slotToPotts,
@@ -72,6 +74,21 @@ import { ClusterContext, buildClusterContext, pairClusterId, partnerOf, slotToPo
 import { sampleCRPCap2Conditional, sampleCRPConditional, crpLogDensity } from './cap2-crp';
 import { CovariationModel, BlockScorer } from './covariation-model';
 import { readDynfieldParams, latentFieldParamsOf } from './dynfield-moves';
+
+// --- Opt-in repair-decline instrumentation (diagnostics only; off by default). ---
+// The cap-2 / n-ary predictive can honestly DECLINE a reassignment (the reverse of a
+// create-into-block move).  A diagnostic harness can count declines by calling
+// `enableDeclineCounter()`; production leaves the counter null ⇒ zero cost, no ambient
+// state (this replaced the former `TKFDP_DECLINE_COUNT` env gate + `globalThis.__decline`).
+let _declineCounter: { n: number } | null = null;
+/** Turn on (and zero) the repair-decline counter for a diagnostic run. */
+export function enableDeclineCounter(): void { _declineCounter = { n: 0 }; }
+/** Turn the counter back off (production default). */
+export function disableDeclineCounter(): void { _declineCounter = null; }
+/** Reset the counter to zero without disabling it. */
+export function resetDeclineCount(): void { if (_declineCounter) _declineCounter.n = 0; }
+/** The number of declines counted since the counter was enabled/reset (0 if disabled). */
+export function getDeclineCount(): number { return _declineCounter?.n ?? 0; }
 
 /** The flagged-for-reassignment coord-hashes are stored as a `StringMap`
  *  set-as-map (each hash → itself); reuse the StringMap codec (no new codec). */
@@ -199,77 +216,116 @@ export interface ReassignConfig {
  * column's cap-2 membership from the exact conditional; clears the flagged set.
  * `pairCache` is shared with the term's likelihood override (DP-1 pPmarg cache).
  */
-export function reassignColumnsOperator(base: TKF92Params, pairCache: PairLikelihoodCache, model: CovariationModel, cfg: ReassignConfig = {}): Operator {
+/**
+ * The `cluster.reassignColumns` Gibbs sweep (`Move`, `kind:'gibbs'`, `\algoref{tkfdp-reassign}`).
+ * A CLASS (was a factory closure) so the captured config (`sub`/`k` derived from `base`, `pairCache`,
+ * `model`, `subsampleFraction`, `weight`) is explicit and the {@link Move} descriptor rides on the
+ * object.  Shared by the cap-2 Potts (`--sample-tkfdp`) and the n-ary latent-field (`--sample-dynfield`)
+ * factors.  A pure-Gibbs partition sweep with NO adaptation state — hence no serializeState/restoreState
+ * (nothing mutable to checkpoint; the `sub`/`k` fields are deterministic functions of `base`).
+ */
+export class ReassignColumnsOperator implements Move {
+  readonly name = 'cluster.reassignColumns';
+  readonly constraints = { preserves: [] };
+  readonly effectClass: EffectClass[] = ['partition'];
+  readonly kind = 'gibbs' as const;
+  readonly weight: Real;
+  readonly descriptor: MoveDescriptor = {
+    name: 'cluster.reassignColumns', cliFlag: '--weight-tkfdp-reassign', weightKey: 'weightTkfdpReassign',
+    label: 'column-reassignment Gibbs sweep', tier: 'plugin', owner: 'sampleTkfdp',
+    summary: 'Exact Gibbs reseat of each swept column\'s block membership from its class-marginal full conditional (shared by --sample-tkfdp cap-2 Potts and --sample-dynfield n-ary latent field).',
+    samples: ['partition'], preserves: [], kind: 'gibbs',
+    policy: 'per-column exact Gibbs reseat (CRP predictive × block likelihood)',
+    cost: { total: 'N·L·A', span: 'log N', memory: 'N·L', class: 'expensive' },
+    gpuKernel: false, batchable: false,
+    db: 'gibbs-exact', typicalAccept: 1, adapts: false, specRef: '\\secref{tkfdp}',
+    modes: ['free-branch-lengths', 'dated-time-tree'],
+    chainTypes: ['single', 'replica', 'multi-family'], compat: [],
+    whenToEnable: 'auto-enabled with --sample-tkfdp / --sample-dynfield',
+    fixes: 'resamples the auxiliary column-coevolution partition',
+    defaultOn: true, defaultWeight: 1,
+  };
+
   // Any RateMatrix works (the model marginalises its classes); `k` (alphabet size) sizes the Potts
   // slot.  The covariation LIKELIHOOD (p_smarg/p_pmarg + the (n1,n2)-outer batched precompute + the
-  // cross-sweep p_smarg memo) now lives in the {@link CovariationModel}; this operator is the
+  // cross-sweep p_smarg memo) lives in the {@link CovariationModel}; this operator is the
   // SAMPLER (cap-2 seating + bookkeeping) and queries the model's {@link BlockScorer}.
-  const sub = base.sub;
-  const k = sub.getRepresentativeDense().getSize();
-  const subsampleFraction = cfg.subsampleFraction ?? 0.01;
+  private readonly sub: RateMatrix;
+  private readonly k: number;
+  private readonly subsampleFraction: number;
+  constructor(
+    base: TKF92Params,
+    private readonly pairCache: PairLikelihoodCache,
+    private readonly model: CovariationModel,
+    cfg: ReassignConfig = {},
+  ) {
+    this.sub = base.sub;
+    this.k = this.sub.getRepresentativeDense().getSize();
+    this.subsampleFraction = cfg.subsampleFraction ?? 0.01;
+    this.weight = cfg.weight ?? 1;
+  }
 
-  return {
-    name: 'cluster.reassignColumns',
-    constraints: { preserves: [] },
-    effectClass: ['partition'],
-    kind: 'gibbs',
-    weight: cfg.weight ?? 1,
-    propose: (state: ChainState, rng: RandomNumberGenerator, params?: TKF92Params): { proposed: ChainState; logHR: Real } => {
-      // DP-7: per-rung tempering of the coupling factor (`\secref{tkfdp-tempering}`).
-      // `params` carries the chain's `temperatureSub`/`temperatureCoup` (the runner
-      // passes its live `iterParams`; absent ⇒ T=1, the untempered cold-chain form).
-      const invTSub = params ? 1 / getTempSub(params) : 1;
-      const invTCoup = params ? 1 / getTempCoup(params) : 1;
-      const H = (() => {
-        const slot = state.extra.get('cluster.pottsMatrix')?.value as number[] | undefined;
-        return slot ? slotToPotts(slot, k) : Array.from({ length: k }, () => new Array<number>(k).fill(0));
-      })();
-      const alphaZ = (state.extra.get('cluster.alphaZ')?.value as number[] | undefined)?.[0] ?? 1;
-      const logAlphaZ = Util.log(alphaZ);
-      const ctx: ClusterContext = buildClusterContext(state.history);
+  propose(state: ChainState, rng: RandomNumberGenerator, params?: TKF92Params): { proposed: ChainState; logHR: Real } {
+    const { sub, k, subsampleFraction, pairCache, model } = this;
+    // DP-7: per-rung tempering of the coupling factor (`\secref{tkfdp-tempering}`).
+    // `params` carries the chain's `temperatureSub`/`temperatureCoup` (the runner
+    // passes its live `iterParams`; absent ⇒ T=1, the untempered cold-chain form).
+    const invTSub = params ? 1 / getTempSub(params) : 1;
+    const invTCoup = params ? 1 / getTempCoup(params) : 1;
+    const H = (() => {
+      const slot = state.extra.get('cluster.pottsMatrix')?.value as number[] | undefined;
+      return slot ? slotToPotts(slot, k) : Array.from({ length: k }, () => new Array<number>(k).fill(0));
+    })();
+    const alphaZ = (state.extra.get('cluster.alphaZ')?.value as number[] | undefined)?.[0] ?? 1;
+    const logAlphaZ = Util.log(alphaZ);
+    const ctx: ClusterContext = buildClusterContext(state.history);
 
-      const partition = new Map(readPartition(state.extra));   // working copy
-      const flagged = readToReassign(state.extra);
+    const partition = new Map(readPartition(state.extra));   // working copy
+    const flagged = readToReassign(state.extra);
 
-      // Sweep set: flagged (still present) ∪ subsample of the rest.  Drawn FIRST (the only rng()
-      // before the seating loop) so the model's precompute below — which consumes no rng — leaves
-      // the draw sequence bit-identical to the inlined form.
-      const sweepCols: MSAColumn[] = [];
-      for (const col of ctx.msa) {
-        const h = ctx.colHash.get(col)!;
-        if (flagged.has(h) || subsampleFraction >= 1 || rng() < subsampleFraction) sweepCols.push(col);
-      }
+    // Sweep set: flagged (still present) ∪ subsample of the rest.  Drawn FIRST (the only rng()
+    // before the seating loop) so the model's precompute below — which consumes no rng — leaves
+    // the draw sequence bit-identical to the inlined form.
+    const sweepCols: MSAColumn[] = [];
+    for (const col of ctx.msa) {
+      const h = ctx.colHash.get(col)!;
+      if (flagged.has(h) || subsampleFraction >= 1 || rng() < subsampleFraction) sweepCols.push(col);
+    }
 
-      // The covariation likelihood is the MODEL's: prepare a BlockScorer with the sweep set as the
-      // batched-precompute hint (the (n1,n2)-outer Qpair reuse — the protein-scale path — now lives
-      // in the model).  Then per swept column: one single-site reseat from the exact (DP-7-tempered)
-      // f_β conditional (`\algoref{tkfdp-reassign}`); candidates ⊥ ∪ open singletons over the whole
-      // MSA; α_z is UNTEMPERED (Amendment 3 tempers only Δ_coup).  Shared with the DP-6b annealed
-      // repair via {@link seatColumn}.
-      // Latent-field model conditions on the sampled per-column site-class ('column.siteClass');
-      // cap-2 Potts ignores it.  Read it so the reseat scores blocks under the current classes.
-      const scSlot = state.extra.get('column.siteClass')?.value as Map<string, string> | undefined;
-      const siteClass = scSlot ? new Map([...scSlot].map(([h, c]) => [h, parseInt(c, 10)] as [string, number])) : undefined;
-      // Latent-field model: thread the LIVE field params (the term's `dynfield.*` slots) so the
-      // reseat Gibbs scores under the SAME likelihood the target's override uses — once the
-      // field-parameter moves have resampled them away from construction, a stale fallback would
-      // make this Gibbs sweep target the wrong conditional (DB violation).  Absent ⇒ undefined
-      // (cap-2 Potts ignores it; the latent-field scorer then uses its construction params).
-      const dynParams = readDynfieldParams(state.extra);
-      const fieldParams = dynParams ? latentFieldParamsOf(dynParams) : undefined;
-      const scorer = model.prepare(state.history, ctx, { sub, H, pairCache, swept: sweepCols, siteClass, fieldParams });
-      for (const colI of sweepCols) {
-        // LF-5: n-ary reseat capped at the model's max block size (cap-2 Potts ⇒ 2 ⇒ bit-identical;
-        // latent-field ⇒ allows blocks of size > 2).
-        seatColumn(partition, colI, ctx.msa, scorer, ctx.colHash, ctx.hashToCol, logAlphaZ, invTSub, invTCoup, model.maxBlockSize, rng);
-      }
+    // The covariation likelihood is the MODEL's: prepare a BlockScorer with the sweep set as the
+    // batched-precompute hint (the (n1,n2)-outer Qpair reuse — the protein-scale path — now lives
+    // in the model).  Then per swept column: one single-site reseat from the exact (DP-7-tempered)
+    // f_β conditional (`\algoref{tkfdp-reassign}`); candidates ⊥ ∪ open singletons over the whole
+    // MSA; α_z is UNTEMPERED (Amendment 3 tempers only Δ_coup).  Shared with the DP-6b annealed
+    // repair via {@link seatColumn}.
+    // Latent-field model conditions on the sampled per-column site-class ('column.siteClass');
+    // cap-2 Potts ignores it.  Read it so the reseat scores blocks under the current classes.
+    const scSlot = state.extra.get('column.siteClass')?.value as Map<string, string> | undefined;
+    const siteClass = scSlot ? new Map([...scSlot].map(([h, c]) => [h, parseInt(c, 10)] as [string, number])) : undefined;
+    // Latent-field model: thread the LIVE field params (the term's `dynfield.*` slots) so the
+    // reseat Gibbs scores under the SAME likelihood the target's override uses — once the
+    // field-parameter moves have resampled them away from construction, a stale fallback would
+    // make this Gibbs sweep target the wrong conditional (DB violation).  Absent ⇒ undefined
+    // (cap-2 Potts ignores it; the latent-field scorer then uses its construction params).
+    const dynParams = readDynfieldParams(state.extra);
+    const fieldParams = dynParams ? latentFieldParamsOf(dynParams) : undefined;
+    const scorer = model.prepare(state.history, ctx, { sub, H, pairCache, swept: sweepCols, siteClass, fieldParams });
+    for (const colI of sweepCols) {
+      // LF-5: n-ary reseat capped at the model's max block size (cap-2 Potts ⇒ 2 ⇒ bit-identical;
+      // latent-field ⇒ allows blocks of size > 2).
+      seatColumn(partition, colI, ctx.msa, scorer, ctx.colHash, ctx.hashToCol, logAlphaZ, invTSub, invTCoup, model.maxBlockSize, rng);
+    }
 
-      const newExtra = new Map(state.extra);
-      newExtra.set('column.partition', { kind: 'StringMap', value: partition });
-      if (state.extra.has(REASSIGN_SLOT)) newExtra.set(REASSIGN_SLOT, setToReassign([]));   // clear the flagged set
-      return { proposed: { history: state.history, extra: newExtra }, logHR: 0 };
-    },
-  };
+    const newExtra = new Map(state.extra);
+    newExtra.set('column.partition', { kind: 'StringMap', value: partition });
+    if (state.extra.has(REASSIGN_SLOT)) newExtra.set(REASSIGN_SLOT, setToReassign([]));   // clear the flagged set
+    return { proposed: { history: state.history, extra: newExtra }, logHR: 0 };
+  }
+}
+
+/** Backwards-compatible factory for {@link ReassignColumnsOperator} (constructs the class). */
+export function reassignColumnsOperator(base: TKF92Params, pairCache: PairLikelihoodCache, model: CovariationModel, cfg: ReassignConfig = {}): ReassignColumnsOperator {
+  return new ReassignColumnsOperator(base, pairCache, model, cfg);
 }
 
 /**
@@ -420,7 +476,7 @@ export function apexCredDraw(red: CredReduction, alphaZ: number, maxBlockSize: n
     // cap-2 (Potts): the validated, bit-identical predictive.  All surviving blocks are size-2.
     const { partner, declined } = sampleCRPCap2Conditional(wHashes.length, openHashes.length, survivingBlocks.length, alphaZ, rng);
     if (declined) {
-      if (process.env.TKFDP_DECLINE_COUNT === '1') { (globalThis as Record<string, unknown>).__decline = (((globalThis as Record<string, unknown>).__decline as number) ?? 0) + 1; }
+      if (_declineCounter) _declineCounter.n++;
       return { cPrime, declined: true };
     }
     const nW = wHashes.length;
@@ -437,7 +493,7 @@ export function apexCredDraw(red: CredReduction, alphaZ: number, maxBlockSize: n
   const existing: string[][] = [...survivingBlocks, ...openHashes.map((h) => [h])];
   const { groups, declined } = sampleCRPConditional(wHashes.length, existing.map((b) => b.length), alphaZ, maxBlockSize, rng);
   if (declined) {
-    if (process.env.TKFDP_DECLINE_COUNT === '1') { (globalThis as Record<string, unknown>).__decline = (((globalThis as Record<string, unknown>).__decline as number) ?? 0) + 1; }
+    if (_declineCounter) _declineCounter.n++;
     return { cPrime, declined: true };
   }
   // Materialise each final group's members (existing members + the created columns seated into it).

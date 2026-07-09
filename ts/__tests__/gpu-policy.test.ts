@@ -2,8 +2,10 @@
  * Unit tests for the program-wide GPU dispatch policy (ts/gpu-policy.ts).
  *
  * Exercises the three policies ('neither' | 'felsenstein' | 'both'), the
- * per-engine derived gates, the EVOLMOVES_DISABLE_WGSL global kill-switch, the
- * config validator, and the snapshot/restore (run-scoping) contract.
+ * per-engine derived gates, the config validator, and the snapshot/restore
+ * (run-scoping) contract.  The GPU is disabled program-wide with
+ * `setGpuPolicy('neither')` (the set-once replacement for the removed
+ * EVOLMOVES_DISABLE_WGSL env kill-switch).
  */
 import {
     GpuPolicy,
@@ -18,16 +20,8 @@ import {
 } from '../gpu-policy';
 
 describe('gpu-policy', () => {
-    const savedEnv = process.env.EVOLMOVES_DISABLE_WGSL;
-    beforeEach(() => {
-        delete process.env.EVOLMOVES_DISABLE_WGSL;
-        resetGpuPolicy();
-    });
-    afterEach(() => {
-        if (savedEnv === undefined) delete process.env.EVOLMOVES_DISABLE_WGSL;
-        else process.env.EVOLMOVES_DISABLE_WGSL = savedEnv;
-        resetGpuPolicy();
-    });
+    beforeEach(() => { resetGpuPolicy(); });
+    afterEach(() => { resetGpuPolicy(); });
 
     it('defaults to "both" (library default)', async () => {
         expect(getGpuPolicy()).toBe('both');
@@ -54,23 +48,13 @@ describe('gpu-policy', () => {
         expect(triadGapGpuEnabled()).toBe(true);
     });
 
-    it('EVOLMOVES_DISABLE_WGSL=1 forces effective "neither" regardless of policy', async () => {
-        setGpuPolicy('both');
-        process.env.EVOLMOVES_DISABLE_WGSL = '1';
+    it('setGpuPolicy("neither") disables every engine and is preserved by the raw getter', async () => {
+        setGpuPolicy('neither');
         expect(getGpuPolicy()).toBe('neither');
         expect(forwardGpuEnabled()).toBe(false);
         expect(felsensteinGpuEnabled()).toBe(false);
         expect(triadGapGpuEnabled()).toBe(false);
-        // ...but the RAW (configured) value is preserved for snapshot/restore.
-        expect(getGpuPolicyRaw()).toBe('both');
-    });
-
-    it('EVOLMOVES_DISABLE_WGSL set to anything other than "1" does NOT disable', async () => {
-        setGpuPolicy('both');
-        process.env.EVOLMOVES_DISABLE_WGSL = '0';
-        expect(getGpuPolicy()).toBe('both');
-        process.env.EVOLMOVES_DISABLE_WGSL = 'true';
-        expect(getGpuPolicy()).toBe('both');
+        expect(getGpuPolicyRaw()).toBe('neither');
     });
 
     it('snapshot/restore (run-scoping) puts back exactly what was set', async () => {

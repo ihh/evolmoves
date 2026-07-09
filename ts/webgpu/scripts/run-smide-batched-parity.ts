@@ -12,7 +12,7 @@ import { FullEnvelope } from '../../envelope';
 import { LogProfile } from '../../felsenstein';
 import { Real } from '../../mathutil';
 import { tryGetHost } from '../host';
-import { smideForwardScalarBatchedWebGPU } from '../dispatchers/smide-batched';
+import { smideForwardScalarBatchedWebGPU, smideForwardScalarBatchedChunked } from '../dispatchers/smide-batched';
 
 const alphabet = ['A', 'C', 'G', 'T'];
 const A = 4;
@@ -82,6 +82,22 @@ async function main() {
         else console.log(`  ok   b=${b} (Lx=${specs[b].lx},Ly=${specs[b].ly}): gpu=${gpu[b].toFixed(5)} ref=${refs[b].toFixed(5)} |Δ|=${d.toExponential(2)}`);
     }
     console.log(fails === 0 ? `PASS run-smide-batched-parity: ${specs.length} candidates, maxAbs=${maxAbs.toExponential(3)} < 1e-3` : `FAIL run-smide-batched-parity: ${fails}/${specs.length} candidates, maxAbs=${maxAbs.toExponential(3)}`);
+
+    // CHUNKING (probe-batch-capacity): dispatching in capacity-bounded chunks must reproduce the
+    // single all-N dispatch EXACTLY (each candidate reads only its own true (Lx,Ly); padding to a
+    // chunk-local bin never enters the arithmetic).  Force a tiny cap so several chunks are exercised.
+    const chunked = await smideForwardScalarBatchedChunked(host, ctxs, 3);
+    let chunkMax = 0;
+    for (let b = 0; b < specs.length; b++) {
+        const dc = Math.abs(chunked[b] - gpu[b]);
+        if (Number.isFinite(chunked[b]) || Number.isFinite(gpu[b])) chunkMax = Math.max(chunkMax, dc);
+    }
+    const chunkOK = chunkMax === 0;   // bit-identical: same kernel, same per-candidate inputs
+    console.log(chunkOK
+        ? `PASS chunked(cap=3)==single dispatch: maxAbs=${chunkMax.toExponential(3)} (bit-identical)`
+        : `FAIL chunked(cap=3) vs single: maxAbs=${chunkMax.toExponential(3)} (expected 0)`);
+    if (!chunkOK) fails++;
+
     process.exit(fails === 0 ? 0 : 1);
 }
 main().catch(e => { console.error('THREW', e); process.exit(1); });
