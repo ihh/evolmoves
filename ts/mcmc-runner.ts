@@ -1615,6 +1615,54 @@ export type MoveOutcome = {
     reattachTrace?: ReattachTrace;
 };
 
+/**
+ * A pure move PROPOSAL — the spec-faithful compositional form (`main.tex`: every move algorithm
+ * `\Return`s a history + Hastings ratio `h`, and "the MCMC kernel" does the single acceptance).  A move
+ * computes its proposed history + full log-Hastings ratio and DRAWS its accept randomness
+ * `acceptDraw = log(u)` (at the SAME RNG-stream position the old in-move accept used), but does NOT
+ * decide acceptance — {@link kernelAccept} makes the one decision, composing any additional Hastings
+ * factor (e.g. the move-type selection ratio `log p(m|x') − log p(m|x)`).  A structural / zero-density
+ * reject leaves `acceptDraw` undefined (no RNG drawn) ⇒ `kernelAccept` rejects without consuming RNG.
+ */
+export type MoveProposal = {
+    proposed: History;
+    /** `log(u)`, `u~Uniform(0,1)` — the move's accept draw, taken at the SAME stream position as the old
+     *  in-move accept.  `undefined` ⇒ a structural reject that never drew ⇒ {@link kernelAccept} rejects. */
+    acceptDraw?: Real;
+    /** The full log-Hastings/acceptance ratio the move computed (proposal ratio + target ratio). */
+    logHR: Real;
+    /** `'gibbs'` ⇒ deterministic accept (a state-dependent selection ratio, if any, still Metropolises it). */
+    kind?: 'mh' | 'gibbs';
+    proposedExtra?: Map<string, StateSlot>;
+    /** TS/BS: the recomputed `{LL, prior}` to adopt on accept (spares the runner a re-eval). */
+    newLL?: Real;
+    newPrior?: Real;
+    breakdown?: AlignSubtreeBreakdown;
+    reattachTrace?: ReattachTrace;
+};
+
+/**
+ * THE single kernel accept step: decide a {@link MoveProposal} and build the {@link MoveOutcome},
+ * composing an optional extra log-Hastings factor `extraLogHR` (the axis-A move-type selection ratio
+ * `log p(m|x') − log p(m|x)`; default 0 ⇒ bit-identical to the move's own former internal accept).
+ * PURE — draws no RNG (the proposal already drew `acceptDraw`), so composition is deterministic and the
+ * `extraLogHR=0` path reproduces the old decision exactly (`acceptDraw < logHR`).
+ */
+export function kernelAccept(p: MoveProposal, current: History, extraLogHR = 0): MoveOutcome {
+    if (p.acceptDraw === undefined) {
+        return { h_prime: current, accepted: false, proposed: p.proposed, logHR: p.logHR,
+                 breakdown: p.breakdown, reattachTrace: p.reattachTrace };
+    }
+    const logA = p.logHR + extraLogHR;
+    const accepted = p.kind === 'gibbs' ? true : (p.acceptDraw < logA);
+    if (accepted) {
+        return { h_prime: p.proposed, accepted: true, proposed: p.proposed, logHR: logA,
+                 proposedExtra: p.proposedExtra, breakdown: p.breakdown, reattachTrace: p.reattachTrace };
+    }
+    return { h_prime: current, accepted: false, proposed: p.proposed, logHR: logA,
+             breakdown: p.breakdown, reattachTrace: p.reattachTrace };
+}
+
 /** #145B: build the per-chain {@link TargetConfig} from the prior terms' F5.5
  *  likelihood-factor overrides.  Returns `undefined` when no term registers an
  *  override (the common case) ⇒ callers get the bit-identical base-TKF92 target. */
@@ -1706,7 +1754,11 @@ type RealignEnvProposers = {
  *  and carries the repaired partition in `proposedExtra`.  The realign that produced
  *  `logHR` MUST have been scored DECOUPLED (cluster overrides stripped); the net is
  *  then eq tkfdp-column-changing-accept = `Q_align + ΔL_TKF92 + ℓ(H',C') − ℓ(H,C)`. */
-function acceptAlignProposal(
+/** Build the align-family {@link MoveProposal} (the AS/PGA/PG/NNI shared accept, in pure proposal form):
+ *  fire the DP-6 repair hook (unconditional — part of the proposal), fold the prior delta + hook H-R into
+ *  `logHR`, and DRAW the accept randomness `acceptDraw` (the last RNG draw, unchanged position).  The
+ *  decision is deferred to {@link kernelAccept}. */
+function buildAlignProposal(
     rng: RandomNumberGenerator,
     history: History, proposed: History, logHR: Real, breakdown: AlignSubtreeBreakdown | undefined,
     priorLogProb: (h: History) => Real, currentExtra: Map<string, StateSlot>,
@@ -1723,7 +1775,7 @@ function acceptAlignProposal(
     /** DP-6/DP-7: the live per-rung params (tempering axes), forwarded to the repair
      *  hook so its coupling-excess correction is tempered by `1/T_coup` on hot rungs. */
     params?: TKF92Params,
-): MoveOutcome {
+): MoveProposal {
     let patchedExtra = currentExtra, hookLogHR = 0;
     if (repair) {
         const hook = applyHistoryProposedHooks(repair.terms, { history, extra: currentExtra }, proposed, rng, realignedRegion, params);
@@ -1737,11 +1789,28 @@ function acceptAlignProposal(
         ? repair.sumPrior({ history: proposed, extra: patchedExtra }) - repair.sumPrior({ history, extra: currentExtra })
         : priorLogProb(proposed) - priorLogProb(history);
     const logAccept = logHR + priorDelta + hookLogHR;
-    if (Util.log(rng()) < logAccept) {
-        return { h_prime: proposed, accepted: true, proposed, logHR: logAccept, breakdown,
-                 proposedExtra: withBranchLengthSlot(patchedExtra, currentExtra, proposed) };
-    }
-    return { h_prime: history, accepted: false, proposed, logHR: logAccept, breakdown };
+    return { proposed, acceptDraw: Util.log(rng()), logHR: logAccept, breakdown,
+             proposedExtra: withBranchLengthSlot(patchedExtra, currentExtra, proposed) };
+}
+
+/** Thin backward-compatible wrapper: build the align proposal and decide it at the kernel (no extra
+ *  Hastings factor).  Bit-identical to the former in-function accept.  Direct callers (the standalone
+ *  move fns + tests) keep this {@link MoveOutcome} entry point; the runner uses {@link buildAlignProposal}
+ *  + {@link kernelAccept} so it can compose the move-type selection ratio. */
+function acceptAlignProposal(
+    rng: RandomNumberGenerator,
+    history: History, proposed: History, logHR: Real, breakdown: AlignSubtreeBreakdown | undefined,
+    priorLogProb: (h: History) => Real, currentExtra: Map<string, StateSlot>,
+    repair: RepairAccept | undefined,
+    realignedRegion?: Set<Node>,
+    pinnedRelabel?: (proposedHistory: History) => Map<string, StateSlot>,
+    params?: TKF92Params,
+): MoveOutcome {
+    return kernelAccept(
+        buildAlignProposal(rng, history, proposed, logHR, breakdown, priorLogProb, currentExtra,
+            repair, realignedRegion, pinnedRelabel, params),
+        history,
+    );
 }
 
 /** DP-6 decoupled realign: strip a set of factor-override keys from a target config so
