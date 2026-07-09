@@ -1176,6 +1176,14 @@ export interface MCMCConfig {
      *  breaks and `runMCMC` RETURNS NORMALLY (partial result, `stoppedReason: 'cancelled'`) — so a Web
      *  Worker's Stop can halt yet still hand back the retained trace.  Undefined ⇒ no-op (node-identical). */
     shouldStop?: () => boolean;
+    /** Cooperative scheduler yield, awaited once per iteration (right before the {@link shouldStop} check).
+     *  A Web Worker sets this to a macrotask yield (e.g. a MessageChannel round-trip) so a Stop message
+     *  posted from the main thread is actually DELIVERED to the worker mid-run: an all-microtask async loop
+     *  (every move `await`s only WASM / resolved Promises) never drains the task queue, so WITHOUT this hook
+     *  `shouldStop` keeps reading a stale flag until the whole epoch finishes.  The hook may throttle
+     *  internally (yield to the event loop only every K calls); it consumes no RNG and mutates no chain
+     *  state, so it is DB-neutral.  Undefined ⇒ never awaited ⇒ node byte-identical (zero overhead). */
+    cooperativeYield?: () => Promise<void> | void;
     /** #174: cap the SMIDE Forward working memory (envelope-cell count).  Finite
      *  ⇒ the alignment-proposal kernels sample/score via O(SMIDE·min(Lx,Ly))
      *  linear-space strips instead of the full Lx·Ly matrix (same proposal
@@ -3617,6 +3625,9 @@ export async function runMCMC(
         // The ONLY caller-driven early stop.  A boundary wall-clock cap arrives THROUGH this
         // same predicate (see `ts/run-controls.ts:wallClockShouldStop`); the kernel reads no
         // ambient time itself, so its trajectory is host- and machine-independent.
+        // Cooperative yield FIRST (browser only): drain the worker's task queue so a pending Stop
+        // message is delivered and the `shouldStop` check below sees it THIS iteration.  No-op on Node.
+        if (config.cooperativeYield) await config.cooperativeYield();
         if (config.shouldStop?.()) {
             result.stoppedReason = 'cancelled';
             break;
