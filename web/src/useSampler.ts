@@ -19,6 +19,7 @@ import type { GpuPolicy } from '../../ts/gpu-policy';
 import type { FromWorker, LiveSnapshot, RunSummary, ResultsMsg } from './sampler-protocol';
 import { postEpochToLedger } from './ledger/post-epoch';
 import { contributorPublicKeyHex } from './ledger/contributor-key';
+import { recordOwnedChain } from './ledger/owned-chains';
 import { initLedgerState, applyEpochResult, applyEpochError, type LedgerRunState } from './ledger/ledger-state';
 
 export type SamplerStatus = 'idle' | 'running' | 'done' | 'error';
@@ -203,6 +204,12 @@ export function useSampler() {
                         const summary = msg.summary;
                         postEpochToLedger(ledgerUrlRef.current, JSON.stringify(m), m.options, summary.latestBlock!)
                             .then((r) => {
+                                // Track this as a chain we own (our key submitted its manifest), so the Admin
+                                // view can list + administer it across sessions on this device. Keyed by the
+                                // manifest hash; refreshes the capability URLs as they come back.
+                                if (r.posted && summary.latestBlock) {
+                                    recordOwnedChain({ manifestId: summary.latestBlock.manifestHash, dataUrl: r.dataUrl, boardUrl: r.boardUrl, createdAt: Date.now() });
+                                }
                                 setLedger((prev) => (prev ? applyEpochResult(prev, summary.chainId, summary.chainHeight, r) : prev));
                                 diagRef.current.push(`[ledger] epoch ${summary.chainHeight}: ${r.declined ? 'declined' : r.status}`);
                                 setTick((t) => t + 1);
