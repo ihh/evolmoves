@@ -9,7 +9,7 @@ import type { GpuPolicy } from '../../../ts/gpu-policy';
 
 /** The live EvolBrew ledger gateway — the fallback when `VITE_LEDGER_API` is unset.  Will later move
  *  behind `api.evolbrew.org`; override at build time via `VITE_LEDGER_API` (resolved in `App.tsx`). */
-export const DEFAULT_LEDGER_API = 'https://mln1g96gng.execute-api.us-east-1.amazonaws.com/prod';
+export const DEFAULT_LEDGER_API = 'https://api.evolbrew.org';
 
 /** Only the reproducible CPU/WASM (f64) backend may contribute to the bit-exact audit chain: a GPU
  *  (f32) run is not bit-reproducible, so its blocks can't be posted to a `wasm-f64` chain (per the
