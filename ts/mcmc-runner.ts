@@ -31,6 +31,8 @@ import { TKF92Params, TKF92_SLOT_SPECS, tkf92ParamsFromState, getTempAxis } from
 import { branchLengthsStateSlot, validateTreeStateMode, validateCalibrationMandate, deriveBranchLengths,
     nodeTimesFromState, clockRatesFromState, rootFromState, nodeTimesStateSlot, clockRatesStateSlot } from './tree-state';
 import { coreMoveRegistry, type MoveExecContext } from './moves/core-moves';
+import { moveRegistry } from './moves/move-registry';
+import { moveClassOf, type MoveClass } from './moves/move-descriptor';
 import { timeValidEdges, TimeValidEdge } from './timetree/topology';
 import { lognormalLogDensity } from './timetree/clocks';
 import { windowedStructureESS, robinsonFouldsDistance, traceStopESS } from './diagnostics';
@@ -1024,6 +1026,16 @@ export interface MCMCConfig {
          *  alignment.  Requires Mode 2 + a `uclnClockTerm`.  Default 0. */
         timeValidSlide?: number;
     };
+    /** Class×move product-weight model (`doc/proposals/sampler-intent-redesign.md` §2):
+     *  the per-move EFFECTIVE selection weight is `w_i = C_{class(i)} · m_i`, where `m_i` is the
+     *  {@link moveWeights} entry (the within-class mix) and `C_class` is the class's SHARE OF EFFORT
+     *  set here — the user's cross-class lever ('alignment' / 'topology' / 'branchLength' / 'param' / …,
+     *  the {@link MoveClass}/`EffectClass` taxonomy; a move's class is `moveRegistry[name].class`, its
+     *  primary effect).  A class absent from this map (or the whole field omitted) ⇒ `C_class = 1`, so
+     *  the default `w_i = 1 · m_i = m_i` EXACTLY (bit-identical to a chain that never set it).  When
+     *  `adaptMoveWeights` is on, adaptation retunes the `m_i` and renormalises them WITHIN each class, so
+     *  it can never disturb the `C_class` balance the user set here. */
+    classWeights?: Partial<Record<MoveClass, number>>;
     /** SlideNode-family tunables (\secref{slidenode}).  `slideReach` is the
      *  graph-distance cap of the local attachment set; `slideDecay` the geometric
      *  weight per extra edge (1 = uniform within reach) for the single-MH
@@ -3326,25 +3338,60 @@ export async function runMCMC(
     // proposal to the fallback move — a silent footgun that masqueraded as a
     // mixing failure).  alignSubtree/pruneGraftAlign/pruneGraft previously lacked
     // the guard; all are uniform now.
-    let wAS = config.moveWeights.alignSubtree ?? 0;
-    let wAB = config.moveWeights.alignBranch ?? 0;
-    let wAN = config.moveWeights.alignNode ?? 0;
-    let wABF = config.moveWeights.alignBranchFull ?? 0;
-    let wANF = config.moveWeights.alignNodeFull ?? 0;
-    let wPGA = config.moveWeights.pruneGraftAlign ?? 0;
-    let wPG = config.moveWeights.pruneGraft ?? 0;
-    let wNNIA = config.moveWeights.nniAlign ?? 0;
-    let wNNI = config.moveWeights.nni ?? 0;
-    let wTS = config.moveWeights.treeScale ?? 0;
-    let wBS = config.moveWeights.branchSlide ?? 0;
-    let wSB = config.moveWeights.sliceBranch ?? 0;
-    let wSN = config.moveWeights.slideNode ?? 0;
-    let wSNA = config.moveWeights.slideNodeAlign ?? 0;
-    let wSPM = config.moveWeights.reattachMtm ?? 0;
-    let wBMTR = config.moveWeights.batchReattach ?? 0;
-    let wTVSM = config.moveWeights.timeValidSlideMtm ?? 0;
-    let wTVS = config.moveWeights.timeValidSlide ?? 0;
-    let wTkfdpTopo = config.moveWeights.tkfdpTopology ?? 0;
+    // Class×move product weight (\secref sampler-intent-redesign §2): the effective per-move selection
+    // weight is `w_i = C_{class(i)} · m_i`.  `m_i` is the raw `config.moveWeights` entry (the within-class
+    // mix, the quantity adaptation retunes); `classWeightOf` supplies `C_class` (the user's cross-class
+    // lever, defaulting to 1 for any absent class).  With the field omitted every `C_class = 1`, so
+    // `w_i = 1 · m_i = m_i` bit-EXACTLY — a pure, behaviour-preserving refactor on the default path.
+    const classWeights = config.classWeights ?? {};
+    const classOfMove = (mt: MoveType): MoveClass | undefined => {
+        const d = moveRegistry[mt];
+        return d !== undefined ? moveClassOf(d) : undefined;
+    };
+    const classWeightOf = (mt: MoveType): number => {
+        const cls = classOfMove(mt);
+        return cls !== undefined ? (classWeights[cls] ?? 1) : 1;
+    };
+    // Raw within-class weights m_i (from config; the seed of `mwCur`, the adapted mix).
+    const mAS = config.moveWeights.alignSubtree ?? 0;
+    const mAB = config.moveWeights.alignBranch ?? 0;
+    const mAN = config.moveWeights.alignNode ?? 0;
+    const mABF = config.moveWeights.alignBranchFull ?? 0;
+    const mANF = config.moveWeights.alignNodeFull ?? 0;
+    const mPGA = config.moveWeights.pruneGraftAlign ?? 0;
+    const mPG = config.moveWeights.pruneGraft ?? 0;
+    const mNNIA = config.moveWeights.nniAlign ?? 0;
+    const mNNI = config.moveWeights.nni ?? 0;
+    const mTS = config.moveWeights.treeScale ?? 0;
+    const mBS = config.moveWeights.branchSlide ?? 0;
+    const mSB = config.moveWeights.sliceBranch ?? 0;
+    const mSN = config.moveWeights.slideNode ?? 0;
+    const mSNA = config.moveWeights.slideNodeAlign ?? 0;
+    const mSPM = config.moveWeights.reattachMtm ?? 0;
+    const mBMTR = config.moveWeights.batchReattach ?? 0;
+    const mTVSM = config.moveWeights.timeValidSlideMtm ?? 0;
+    const mTVS = config.moveWeights.timeValidSlide ?? 0;
+    const mTkfdpTopo = config.moveWeights.tkfdpTopology ?? 0;
+    // Effective weights w_i = m_i · C_class — what `selectMove` reads (rewritten in place by adaptation).
+    let wAS = mAS * classWeightOf('alignSubtree');
+    let wAB = mAB * classWeightOf('alignBranch');
+    let wAN = mAN * classWeightOf('alignNode');
+    let wABF = mABF * classWeightOf('alignBranchFull');
+    let wANF = mANF * classWeightOf('alignNodeFull');
+    let wPGA = mPGA * classWeightOf('pruneGraftAlign');
+    let wPG = mPG * classWeightOf('pruneGraft');
+    let wNNIA = mNNIA * classWeightOf('nniAlign');
+    let wNNI = mNNI * classWeightOf('nni');
+    let wTS = mTS * classWeightOf('treeScale');
+    let wBS = mBS * classWeightOf('branchSlide');
+    let wSB = mSB * classWeightOf('sliceBranch');
+    let wSN = mSN * classWeightOf('slideNode');
+    let wSNA = mSNA * classWeightOf('slideNodeAlign');
+    let wSPM = mSPM * classWeightOf('reattachMtm');
+    let wBMTR = mBMTR * classWeightOf('batchReattach');
+    let wTVSM = mTVSM * classWeightOf('timeValidSlideMtm');
+    let wTVS = mTVS * classWeightOf('timeValidSlide');
+    let wTkfdpTopo = mTkfdpTopo * classWeightOf('tkfdpTopology');
     // SlideNode-family tunables (\secref{slidenode}).
     const slideReach = config.slideReach ?? Infinity;
     const slideDecay = config.slideDecay ?? 1;
@@ -3404,11 +3451,20 @@ export async function runMCMC(
     // the CLI announces it (the runner stays silent).
     const moveWeightOverrides = collectMoveWeightOverrides(terms);
     if (moveWeightOverrides) validateMoveWeightOverrideOwnership(terms);
+    // Term-op class×move product: a plugin operator's effective weight is also `C_class · m`, keyed by its
+    // PRIMARY declared effect (`op.effectClass?.[0]` — mostly 'param', so `classWeights.param` scales the
+    // parameter/phylodynamics movers).  Term-ops are not adapted, so `C_class` is a static scale here.
+    // With `classWeights` omitted every `C_class = 1` ⇒ weight unchanged ⇒ bit-identical.
+    const termOpClassWeight = (op: Operator): number => {
+        const cls = op.effectClass?.[0];
+        return cls !== undefined ? (classWeights[cls] ?? 1) : 1;
+    };
     const termOps: { termName: string; op: Operator; weight: Real }[] = [];
     for (const t of terms) {
         for (const op of t.operators) {
             const ovr = moveWeightOverrides?.get(op.name);
-            termOps.push({ termName: t.name, op, weight: ovr !== undefined ? ovr : (op.weight ?? 1) });
+            const base = ovr !== undefined ? ovr : (op.weight ?? 1);
+            termOps.push({ termName: t.name, op, weight: base * termOpClassWeight(op) });
         }
     }
     // Ledger resume: restore each adapting move's serialized adaptation state (step sizes, round-robin
@@ -3451,26 +3507,43 @@ export async function runMCMC(
 
     // #71 — auto-adjusting kernel (move-mix) weights state.  `mwActive` is the
     // set of BUILT-IN moves that start with positive weight; only these are
-    // adapted (term-operators and disabled moves are untouched).  `mwActiveTotal`
-    // is the constant their weights are renormalised back to each round, so the
-    // built-in/term-op balance and `totalWeight` stay fixed.  All state is inert
-    // unless `adaptMoveWeights` is set.
+    // adapted (term-operators and disabled moves are untouched).  Adaptation
+    // retunes the WITHIN-CLASS mix `m_i` and renormalises PER CLASS (each class's
+    // raw total is held fixed — see `mwClassTotals`), so — since the effective
+    // weight is `C_class · m_i` and `C_class` is constant — a class's total
+    // effective contribution (the user's `classWeights` balance) is never
+    // disturbed by adaptation, and `totalWeight` stays fixed.  `mwCur` holds the
+    // RAW `m_i` (not the effective weight); the effective scalars `w*` are
+    // recomputed as `m_i · C_class` after each re-tune.  All inert unless
+    // `adaptMoveWeights` is set.
     const adaptMoveWeights = config.adaptMoveWeights ?? false;
     const mwAdaptInterval = config.moveWeightAdaptInterval ?? 200;
     const mwGain0 = config.moveWeightAdaptGain ?? 0.4;
     if (mwAdaptInterval < 1) {
         throw new Error(`moveWeightAdaptInterval must be >= 1; got ${mwAdaptInterval}`);
     }
+    // mwInitial holds the RAW within-class weights m_i (NOT the effective m·C).
     const mwInitial: [MoveType, number][] = [
-        ['alignSubtree', wAS], ['alignBranch', wAB], ['alignNode', wAN],
-        ['alignBranchFull', wABF], ['alignNodeFull', wANF],
-        ['pruneGraftAlign', wPGA], ['pruneGraft', wPG],
-        ['nniAlign', wNNIA], ['nni', wNNI], ['tkfdpTopology', wTkfdpTopo], ['treeScale', wTS], ['branchSlide', wBS],
-        ['sliceBranch', wSB], ['slideNode', wSN], ['slideNodeAlign', wSNA],
-        ['reattachMtm', wSPM], ['batchReattach', wBMTR], ['timeValidSlideMtm', wTVSM], ['timeValidSlide', wTVS],    ];
+        ['alignSubtree', mAS], ['alignBranch', mAB], ['alignNode', mAN],
+        ['alignBranchFull', mABF], ['alignNodeFull', mANF],
+        ['pruneGraftAlign', mPGA], ['pruneGraft', mPG],
+        ['nniAlign', mNNIA], ['nni', mNNI], ['tkfdpTopology', mTkfdpTopo], ['treeScale', mTS], ['branchSlide', mBS],
+        ['sliceBranch', mSB], ['slideNode', mSN], ['slideNodeAlign', mSNA],
+        ['reattachMtm', mSPM], ['batchReattach', mBMTR], ['timeValidSlideMtm', mTVSM], ['timeValidSlide', mTVS],    ];
     const mwActive: MoveType[] = mwInitial.filter(([, w]) => w > 0).map(([m]) => m);
     const mwCur = new Map<MoveType, number>(mwInitial.filter(([, w]) => w > 0));
-    const mwActiveTotal = mwActive.reduce((s, m) => s + mwCur.get(m)!, 0);
+    // Per-class grouping of the active moves + each class's FIXED raw total (the
+    // within-class renormalisation target).  Adaptation calls the tested
+    // `reweightMovesByESJD` helper once per class with these totals, so the mix
+    // shifts within a class while the class total (hence the user's cross-class
+    // balance) is preserved.
+    const mwByClass = new Map<MoveClass, MoveType[]>();
+    const mwClassTotals = new Map<MoveClass, number>();
+    for (const m of mwActive) {
+        const cls = classOfMove(m) ?? 'param';   // registry-mapped primary effect
+        const arr = mwByClass.get(cls); if (arr) arr.push(m); else mwByClass.set(cls, [m]);
+        mwClassTotals.set(cls, (mwClassTotals.get(cls) ?? 0) + mwCur.get(m)!);
+    }
     // Windowed ESJD accumulators (squared jump in log-target) + proposal counts,
     // reset every `mwAdaptInterval` iters so each re-tune sees the recent regime.
     const mwEsjd = new Map<MoveType, number>(mwActive.map((m) => [m, 0]));
@@ -4044,30 +4117,40 @@ export async function runMCMC(
                 const { alignESS, topoESS } = windowedStructureESS(mwHistWindow, { maxLag: 60 });
                 adaptScores = mixedAdaptScores(mwActive, mwEsjd, mwRf2, mwProp, alignESS, topoESS);
             }
-            const changed = reweightMovesByESJD(mwActive, mwCur, adaptScores, mwProp, mwActiveTotal, gain);
+            // Retarget adaptation to the WITHIN-CLASS mix: renormalise each class's
+            // `m_i` back to that class's FIXED raw total (`mwClassTotals`), so the
+            // user's cross-class `classWeights` balance is never disturbed.  Reuses
+            // the tested `reweightMovesByESJD` verbatim, once per class — a
+            // single-move class trivially renorms to its own total (unchanged).
+            let changed = false;
+            for (const [cls, members] of mwByClass) {
+                const c = reweightMovesByESJD(members, mwCur, adaptScores, mwProp, mwClassTotals.get(cls)!, gain);
+                changed = changed || c;
+            }
             if (changed) {
                 mwAdaptCount++;
-                // Write the retuned weights back to the closure scalars
-                // `selectMove` reads (inactive moves keep their value via `??`).
-                wAS = mwCur.get('alignSubtree') ?? wAS;
-                wAB = mwCur.get('alignBranch') ?? wAB;
-                wAN = mwCur.get('alignNode') ?? wAN;
-                wABF = mwCur.get('alignBranchFull') ?? wABF;
-                wANF = mwCur.get('alignNodeFull') ?? wANF;
-                wPGA = mwCur.get('pruneGraftAlign') ?? wPGA;
-                wPG = mwCur.get('pruneGraft') ?? wPG;
-                wNNIA = mwCur.get('nniAlign') ?? wNNIA;
-                wNNI = mwCur.get('nni') ?? wNNI;
-                wTkfdpTopo = mwCur.get('tkfdpTopology') ?? wTkfdpTopo;
-                wTS = mwCur.get('treeScale') ?? wTS;
-                wBS = mwCur.get('branchSlide') ?? wBS;
-                wSB = mwCur.get('sliceBranch') ?? wSB;
-                wSN = mwCur.get('slideNode') ?? wSN;
-                wSNA = mwCur.get('slideNodeAlign') ?? wSNA;
-                wSPM = mwCur.get('reattachMtm') ?? wSPM;
-                wBMTR = mwCur.get('batchReattach') ?? wBMTR;
-                wTVSM = mwCur.get('timeValidSlideMtm') ?? wTVSM;
-                wTVS = mwCur.get('timeValidSlide') ?? wTVS;                totalWeight = wAS + wAB + wAN + wABF + wANF + wPGA + wPG + wNNIA + wNNI + wTkfdpTopo + wTS + wBS + wSB + wSN + wSNA + wSPM + wBMTR + wTVSM + wTVS + wTermOps;
+                // Rebuild the effective closure scalars `selectMove` reads as
+                // `m_i · C_class` (mwCur holds the retuned RAW m_i; inactive moves
+                // keep their value via the raw fallback).
+                wAS = (mwCur.get('alignSubtree') ?? mAS) * classWeightOf('alignSubtree');
+                wAB = (mwCur.get('alignBranch') ?? mAB) * classWeightOf('alignBranch');
+                wAN = (mwCur.get('alignNode') ?? mAN) * classWeightOf('alignNode');
+                wABF = (mwCur.get('alignBranchFull') ?? mABF) * classWeightOf('alignBranchFull');
+                wANF = (mwCur.get('alignNodeFull') ?? mANF) * classWeightOf('alignNodeFull');
+                wPGA = (mwCur.get('pruneGraftAlign') ?? mPGA) * classWeightOf('pruneGraftAlign');
+                wPG = (mwCur.get('pruneGraft') ?? mPG) * classWeightOf('pruneGraft');
+                wNNIA = (mwCur.get('nniAlign') ?? mNNIA) * classWeightOf('nniAlign');
+                wNNI = (mwCur.get('nni') ?? mNNI) * classWeightOf('nni');
+                wTkfdpTopo = (mwCur.get('tkfdpTopology') ?? mTkfdpTopo) * classWeightOf('tkfdpTopology');
+                wTS = (mwCur.get('treeScale') ?? mTS) * classWeightOf('treeScale');
+                wBS = (mwCur.get('branchSlide') ?? mBS) * classWeightOf('branchSlide');
+                wSB = (mwCur.get('sliceBranch') ?? mSB) * classWeightOf('sliceBranch');
+                wSN = (mwCur.get('slideNode') ?? mSN) * classWeightOf('slideNode');
+                wSNA = (mwCur.get('slideNodeAlign') ?? mSNA) * classWeightOf('slideNodeAlign');
+                wSPM = (mwCur.get('reattachMtm') ?? mSPM) * classWeightOf('reattachMtm');
+                wBMTR = (mwCur.get('batchReattach') ?? mBMTR) * classWeightOf('batchReattach');
+                wTVSM = (mwCur.get('timeValidSlideMtm') ?? mTVSM) * classWeightOf('timeValidSlideMtm');
+                wTVS = (mwCur.get('timeValidSlide') ?? mTVS) * classWeightOf('timeValidSlide');                totalWeight = wAS + wAB + wAN + wABF + wANF + wPGA + wPG + wNNIA + wNNI + wTkfdpTopo + wTS + wBS + wSB + wSN + wSNA + wSPM + wBMTR + wTVSM + wTVS + wTermOps;
             }
             // Reset the window every interval (even on a dead/zero window) so
             // stale counts don't leak into the next regime.  EXCEPTION: the
