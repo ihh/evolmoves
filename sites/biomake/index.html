@@ -1,0 +1,764 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BioMake — a GNU Make-compatible build tool with Prolog logic</title>
+<meta name="description" content="BioMake is a GNU Make-compatible utility for declarative workflow management: run Makefiles you already have, plus multi-wildcard targets, MD5 checksums, cluster job queues, and Prolog-powered dependency logic.">
+<style>
+  :root{
+    --paper:#f2f4f6;
+    --panel:#ffffff;
+    --ink:#161b23;
+    --ink-2:#39424f;
+    --muted:#616c7a;
+    --line:#e1e5ec;
+    --line-2:#eceff4;
+    --accent:#1f7a5c;
+    --accent-strong:#16624a;
+    --accent-soft:#e5f0ea;
+    --term-bg:#111720;
+    --term-panel:#161d28;
+    --term-ink:#e8ecf2;
+    --term-dim:#8b96a6;
+    --term-line:#28313f;
+    --term-green:#74d3a2;
+    --term-amber:#e6b673;
+    --term-violet:#b7a6ee;
+    --radius:14px;
+    --radius-sm:9px;
+    --maxw:1120px;
+    --mono:ui-monospace,"SF Mono",SFMono-Regular,"JetBrains Mono","Cascadia Code",Menlo,Consolas,"Liberation Mono",monospace;
+    --sans:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+  }
+
+  *{box-sizing:border-box}
+  html{-webkit-text-size-adjust:100%}
+  body{
+    margin:0;
+    background:var(--paper);
+    color:var(--ink);
+    font-family:var(--sans);
+    font-size:17px;
+    line-height:1.6;
+    -webkit-font-smoothing:antialiased;
+    text-rendering:optimizeLegibility;
+    overflow-x:hidden;
+  }
+  a{color:var(--accent-strong);text-decoration:none}
+  a:hover{text-decoration:underline}
+  h1,h2,h3{line-height:1.1;letter-spacing:-0.02em;margin:0}
+  p{margin:0}
+  :focus-visible{outline:2.5px solid var(--accent);outline-offset:3px;border-radius:4px}
+
+  .wrap{max-width:var(--maxw);margin:0 auto;padding:0 24px}
+
+  .mono{font-family:var(--mono)}
+  .eyebrow{
+    font-family:var(--mono);
+    font-size:12.5px;
+    letter-spacing:0.14em;
+    text-transform:uppercase;
+    color:var(--accent-strong);
+    font-weight:600;
+  }
+  .arrow{font-family:var(--mono);color:var(--accent);font-weight:700}
+
+  /* ---------- header ---------- */
+  header.site{
+    position:sticky;top:0;z-index:50;
+    background:rgba(242,244,246,0.82);
+    backdrop-filter:saturate(1.4) blur(10px);
+    -webkit-backdrop-filter:saturate(1.4) blur(10px);
+    border-bottom:1px solid var(--line);
+  }
+  .nav{display:flex;align-items:center;gap:24px;height:62px}
+  .brand{
+    font-family:var(--mono);
+    font-weight:700;
+    font-size:18px;
+    letter-spacing:-0.01em;
+    color:var(--ink);
+    display:inline-flex;align-items:center;gap:8px;
+    white-space:nowrap;
+  }
+  .brand:hover{text-decoration:none}
+  .brand .glyph{color:var(--accent);font-weight:700}
+  .nav-links{display:flex;gap:22px;margin-left:auto;align-items:center}
+  .nav-links a{
+    font-size:14.5px;color:var(--ink-2);font-weight:500;
+  }
+  .nav-links a:hover{color:var(--accent-strong);text-decoration:none}
+  .gh-pill{
+    font-family:var(--mono);font-size:13px;font-weight:600;
+    border:1px solid var(--line);background:var(--panel);
+    padding:7px 13px;border-radius:999px;color:var(--ink)!important;
+    display:inline-flex;align-items:center;gap:7px;
+  }
+  .gh-pill:hover{border-color:var(--accent);text-decoration:none}
+  .nav-toggle{display:none}
+
+  /* ---------- hero ---------- */
+  .hero{padding:74px 0 40px}
+  .hero-grid{display:grid;grid-template-columns:1.05fr 0.95fr;gap:52px;align-items:center}
+  .hero h1{
+    font-size:clamp(38px,5.4vw,60px);
+    font-weight:800;
+    margin:18px 0 0;
+    letter-spacing:-0.03em;
+  }
+  .hero h1 .lede-accent{color:var(--accent-strong)}
+  .hero .sub{
+    margin-top:22px;font-size:19px;color:var(--ink-2);max-width:36ch;
+  }
+  .cta-row{display:flex;flex-wrap:wrap;gap:12px;margin-top:30px}
+  .btn{
+    display:inline-flex;align-items:center;gap:9px;
+    font-size:15px;font-weight:600;
+    padding:12px 20px;border-radius:10px;
+    border:1px solid transparent;cursor:pointer;
+  }
+  .btn-primary{background:var(--accent);color:#fff}
+  .btn-primary:hover{background:var(--accent-strong);text-decoration:none}
+  .btn-ghost{background:var(--panel);border-color:var(--line);color:var(--ink)}
+  .btn-ghost:hover{border-color:var(--accent);color:var(--accent-strong);text-decoration:none}
+  .btn .mono{font-family:var(--mono)}
+
+  .hero-meta{
+    display:flex;flex-wrap:wrap;gap:8px 18px;margin-top:26px;
+    font-family:var(--mono);font-size:12.5px;color:var(--muted);
+  }
+  .hero-meta span{display:inline-flex;align-items:center;gap:7px}
+  .hero-meta .dot{width:6px;height:6px;border-radius:50%;background:var(--accent);display:inline-block}
+
+  /* terminal card */
+  .term{
+    background:var(--term-bg);
+    border-radius:var(--radius);
+    border:1px solid #05090f;
+    box-shadow:0 24px 50px -24px rgba(16,24,38,0.5),0 2px 0 rgba(255,255,255,0.02) inset;
+    overflow:hidden;
+  }
+  .term-bar{
+    display:flex;align-items:center;gap:8px;
+    padding:11px 15px;border-bottom:1px solid var(--term-line);
+    background:var(--term-panel);
+  }
+  .term-bar .tdot{width:11px;height:11px;border-radius:50%;background:#33404f}
+  .term-bar .tname{
+    margin-left:8px;font-family:var(--mono);font-size:12px;color:var(--term-dim);
+  }
+  pre{margin:0;font-family:var(--mono)}
+  .term pre{
+    padding:18px 18px;font-size:13.5px;line-height:1.7;color:var(--term-ink);
+    overflow-x:auto;
+  }
+  .term pre .c{color:var(--term-dim)}
+  .term pre .g{color:var(--term-green)}
+  .term pre .a{color:var(--term-amber)}
+  .term pre .v{color:var(--term-violet)}
+  .term pre .p{color:var(--term-dim)}
+  .term pre b{color:#fff;font-weight:600}
+
+  /* dependency graph strip */
+  .graph{
+    margin-top:16px;background:var(--panel);border:1px solid var(--line);
+    border-radius:var(--radius);padding:16px 18px;
+  }
+  .graph .glabel{font-family:var(--mono);font-size:11.5px;letter-spacing:0.1em;text-transform:uppercase;color:var(--muted);margin-bottom:10px}
+  .graph svg{display:block;width:100%;height:auto}
+
+  /* ---------- section shell ---------- */
+  section{padding:64px 0}
+  .section-head{max-width:62ch;margin-bottom:34px}
+  .section-head h2{font-size:clamp(26px,3.4vw,34px);font-weight:800;margin-top:12px}
+  .section-head p{margin-top:14px;color:var(--ink-2);font-size:18px}
+  .band{background:var(--panel);border-top:1px solid var(--line);border-bottom:1px solid var(--line)}
+
+  /* why grid */
+  .why-grid{display:grid;grid-template-columns:repeat(2,1fr);gap:16px}
+  .card{
+    background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);
+    padding:24px 22px;
+  }
+  .band .card{background:var(--paper)}
+  .card .ct{
+    font-family:var(--mono);font-size:12px;color:var(--accent-strong);
+    letter-spacing:0.05em;font-weight:600;margin-bottom:12px;display:flex;align-items:center;gap:9px;
+  }
+  .card h3{font-size:19px;font-weight:700;letter-spacing:-0.01em}
+  .card p{margin-top:9px;color:var(--ink-2);font-size:15.5px}
+  .card .num{
+    font-family:var(--mono);font-size:12px;color:var(--muted);
+    border:1px solid var(--line);border-radius:6px;padding:2px 7px;
+  }
+
+  /* install */
+  .install-grid{display:grid;grid-template-columns:0.9fr 1.1fr;gap:34px;align-items:start}
+  .steps{counter-reset:step;display:flex;flex-direction:column;gap:20px}
+  .step{display:flex;gap:16px}
+  .step .idx{
+    flex:0 0 auto;width:30px;height:30px;border-radius:8px;
+    background:var(--accent-soft);color:var(--accent-strong);
+    font-family:var(--mono);font-weight:700;font-size:14px;
+    display:grid;place-items:center;border:1px solid #cfe3d8;
+  }
+  .step h3{font-size:16.5px;font-weight:700}
+  .step p{margin-top:4px;color:var(--ink-2);font-size:15px}
+  .step code{font-family:var(--mono);font-size:13px;background:var(--line-2);padding:2px 6px;border-radius:5px}
+
+  .code-panel{
+    background:var(--term-bg);border-radius:var(--radius);overflow:hidden;
+    border:1px solid #05090f;
+  }
+  .code-panel pre{
+    padding:18px;font-size:13.5px;line-height:1.75;color:var(--term-ink);overflow-x:auto;
+  }
+  .code-panel pre .c{color:var(--term-dim)}
+  .code-panel pre .g{color:var(--term-green)}
+  .code-panel pre .prompt{color:var(--accent);user-select:none}
+
+  /* examples */
+  .example{margin-bottom:40px}
+  .example:last-child{margin-bottom:0}
+  .example .ex-head{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap;margin-bottom:14px}
+  .example .ex-tag{
+    font-family:var(--mono);font-size:11.5px;letter-spacing:0.08em;text-transform:uppercase;
+    color:#fff;background:var(--accent);padding:3px 9px;border-radius:6px;font-weight:600;
+  }
+  .example h3{font-size:20px;font-weight:700}
+  .example > p{color:var(--ink-2);font-size:16px;margin:0 0 16px;max-width:66ch}
+  .ex-body{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+  .ex-body.single{grid-template-columns:1fr}
+  .filelabel{
+    font-family:var(--mono);font-size:12px;color:var(--term-dim);
+    padding:10px 15px;border-bottom:1px solid var(--term-line);background:var(--term-panel);
+    display:flex;justify-content:space-between;align-items:center;
+  }
+  .filelabel .ft{color:var(--accent);font-weight:600}
+  .codefile{background:var(--term-bg);border-radius:var(--radius-sm);overflow:hidden;border:1px solid #05090f}
+  .codefile pre{
+    padding:16px;font-size:13px;line-height:1.7;color:var(--term-ink);overflow-x:auto;
+  }
+  .codefile pre .c{color:var(--term-dim)}
+  .codefile pre .g{color:var(--term-green)}
+  .codefile pre .a{color:var(--term-amber)}
+  .codefile pre .v{color:var(--term-violet)}
+  .codefile pre b{color:#fff;font-weight:600}
+
+  /* features */
+  .feat-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:16px}
+  .feat{
+    background:var(--panel);border:1px solid var(--line);border-radius:var(--radius-sm);
+    padding:20px;
+  }
+  .feat h3{font-size:16px;font-weight:700;display:flex;align-items:center;gap:9px}
+  .feat h3 .arrow{font-size:15px}
+  .feat ul{margin:12px 0 0;padding-left:0;list-style:none}
+  .feat li{
+    font-size:14.5px;color:var(--ink-2);padding:5px 0 5px 18px;position:relative;
+  }
+  .feat li::before{
+    content:"–";position:absolute;left:0;color:var(--accent);font-family:var(--mono);
+  }
+  .feat li code{font-family:var(--mono);font-size:12.5px;background:var(--line-2);padding:1px 5px;border-radius:4px;color:var(--ink)}
+
+  .note{
+    margin-top:26px;font-size:14.5px;color:var(--muted);
+    border-left:3px solid var(--line);padding:4px 0 4px 16px;
+  }
+  .note code{font-family:var(--mono);font-size:12.5px}
+
+  /* links */
+  .link-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:16px}
+  .linkcard{
+    display:block;background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);
+    padding:22px;color:var(--ink);
+  }
+  .linkcard:hover{border-color:var(--accent);text-decoration:none;transform:translateY(-2px)}
+  .linkcard{transition:transform .16s ease,border-color .16s ease}
+  .linkcard .lk-k{font-family:var(--mono);font-size:12px;color:var(--muted);letter-spacing:0.05em}
+  .linkcard h3{font-size:17px;font-weight:700;margin-top:8px;display:flex;align-items:center;gap:8px}
+  .linkcard p{margin-top:7px;color:var(--ink-2);font-size:14.5px}
+  .linkcard .go{color:var(--accent-strong)}
+
+  /* cite */
+  .cite{
+    background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);
+    padding:24px 26px;margin-top:22px;
+  }
+  .cite .eyebrow{margin-bottom:12px;display:block}
+  .cite p{font-size:16px;color:var(--ink-2)}
+  .cite .authors{color:var(--ink);font-weight:600}
+  .cite .venue{font-style:italic}
+
+  /* footer */
+  footer.site{border-top:1px solid var(--line);background:var(--panel);padding:40px 0 56px;margin-top:24px}
+  .foot-grid{display:flex;justify-content:space-between;gap:24px;flex-wrap:wrap;align-items:flex-start}
+  .foot-brand{font-family:var(--mono);font-weight:700;font-size:16px;color:var(--ink)}
+  .foot-brand .glyph{color:var(--accent)}
+  .foot p{font-size:14px;color:var(--muted);margin-top:8px;max-width:44ch}
+  .foot-links{display:flex;gap:22px;flex-wrap:wrap}
+  .foot-links a{font-size:14px;color:var(--ink-2)}
+
+  /* responsive */
+  @media (max-width:900px){
+    .hero-grid{grid-template-columns:1fr;gap:34px}
+    .install-grid{grid-template-columns:1fr;gap:24px}
+    .why-grid{grid-template-columns:1fr}
+    .feat-grid{grid-template-columns:1fr 1fr}
+    .link-grid{grid-template-columns:1fr}
+    .ex-body{grid-template-columns:1fr}
+  }
+  @media (max-width:620px){
+    body{font-size:16px}
+    .nav-links{display:none}
+    .feat-grid{grid-template-columns:1fr}
+    .hero{padding:48px 0 24px}
+    section{padding:48px 0}
+    .btn{flex:1 1 auto;justify-content:center}
+  }
+  @media (prefers-reduced-motion:reduce){
+    *{transition:none!important}
+    .linkcard:hover{transform:none}
+  }
+</style>
+</head>
+<body>
+
+<header class="site">
+  <div class="wrap nav">
+    <a class="brand" href="#top"><span>biomake</span><span class="glyph">&lt;--</span></a>
+    <nav class="nav-links" aria-label="Primary">
+      <a href="#what">What it is</a>
+      <a href="#why">Why</a>
+      <a href="#install">Install</a>
+      <a href="#examples">Examples</a>
+      <a href="#features">Features</a>
+      <a class="gh-pill" href="https://github.com/evoldoers/biomake">GitHub &#8599;</a>
+    </nav>
+  </div>
+</header>
+
+<main id="top">
+
+  <!-- HERO -->
+  <section class="hero" id="what">
+    <div class="wrap hero-grid">
+      <div class="hero-copy">
+        <span class="eyebrow">GNU Make&#8211;compatible &middot; Prolog-powered</span>
+        <h1>Build pipelines that <span class="lede-accent">think in rules</span>, not just timestamps.</h1>
+        <p class="sub">BioMake runs the Makefiles you already have &mdash; then adds cluster job queues, MD5 checksums, multi-wildcard targets, and declarative logic programming in Prolog.</p>
+        <div class="cta-row">
+          <a class="btn btn-primary" href="#install">Get started</a>
+          <a class="btn btn-ghost" href="https://github.com/evoldoers/biomake"><span class="mono">github.com/evoldoers/biomake</span></a>
+        </div>
+        <div class="hero-meta">
+          <span><span class="dot"></span> SWI-Prolog 7</span>
+          <span><span class="dot"></span> macOS &amp; Linux</span>
+          <span><span class="dot"></span> BSD 3-Clause</span>
+        </div>
+      </div>
+
+      <div class="hero-visual">
+        <div class="term" role="img" aria-label="A BioMake session: a rule with a multi-wildcard target and a Prolog guard, followed by the biomake command and its build output.">
+          <div class="term-bar">
+            <span class="tdot"></span><span class="tdot"></span><span class="tdot"></span>
+            <span class="tname">Makefile</span>
+          </div>
+<pre><span class="c"># one rule, two wildcards, guarded by a Prolog goal</span>
+<span class="g">align-$X-$Y</span>: $X.fa $Y.fa <span class="v">{sp(X),sp(Y)}</span>
+    align $X.fa $Y.fa &gt; <b>$@</b>
+</pre>
+          <div class="term-bar" style="border-top:1px solid var(--term-line)">
+            <span class="tname">$ shell</span>
+          </div>
+<pre><span class="a">$</span> biomake <b>align-mouse-human</b>
+<span class="c">% Target align-mouse-human not materialized</span>
+<span class="c">% build required</span>
+ align mouse.fa human.fa &gt; align-mouse-human
+<span class="g">% align-mouse-human built</span>
+</pre>
+        </div>
+
+        <div class="graph" aria-hidden="false">
+          <div class="glabel">A theoretical build path</div>
+          <svg viewBox="0 0 560 62" role="img" aria-label="Dependency chain: x.baz depends on x.bar, which depends on x.foo.">
+            <defs>
+              <marker id="ah" markerWidth="9" markerHeight="9" refX="6" refY="3" orient="auto">
+                <path d="M0,0 L6,3 L0,6 Z" fill="#1f7a5c"></path>
+              </marker>
+            </defs>
+            <!-- nodes -->
+            <g font-family="ui-monospace,Menlo,monospace" font-size="14">
+              <rect x="2" y="16" width="94" height="30" rx="8" fill="#e5f0ea" stroke="#bcd9cb"></rect>
+              <text x="49" y="35" text-anchor="middle" fill="#16624a">x.baz</text>
+
+              <rect x="233" y="16" width="94" height="30" rx="8" fill="#ffffff" stroke="#d7dde5"></rect>
+              <text x="280" y="35" text-anchor="middle" fill="#39424f">x.bar</text>
+
+              <rect x="464" y="16" width="94" height="30" rx="8" fill="#ffffff" stroke="#d7dde5"></rect>
+              <text x="511" y="35" text-anchor="middle" fill="#39424f">x.foo</text>
+            </g>
+            <!-- edges: target <-- dep -->
+            <g stroke="#1f7a5c" stroke-width="2" marker-end="url(#ah)" fill="none">
+              <path d="M231,31 L100,31"></path>
+              <path d="M462,31 L331,31"></path>
+            </g>
+            <g font-family="ui-monospace,Menlo,monospace" font-size="12" fill="#1f7a5c">
+              <text x="165" y="24" text-anchor="middle">&lt;--</text>
+              <text x="396" y="24" text-anchor="middle">&lt;--</text>
+            </g>
+          </svg>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- WHY -->
+  <section class="band" id="why">
+    <div class="wrap">
+      <div class="section-head">
+        <span class="eyebrow">Why not just Make?</span>
+        <h2>Make is everywhere in bioinformatics &mdash; and it hits real limits on real datasets.</h2>
+        <p>BioMake keeps the parts of GNU Make that work and fixes the parts that don't: fragile timestamps, no native cluster support, and dependency logic you can't easily extend. It reads a plain <code class="mono">Makefile</code> out of the box, so there's nothing to rewrite.</p>
+      </div>
+      <div class="why-grid">
+        <div class="card">
+          <div class="ct"><span class="num">01</span> Signatures, not clocks</div>
+          <h3>MD5 checksums instead of timestamps</h3>
+          <p>File modification times are fragile, especially on networked filesystems. Turn on <code class="mono">--md5-hash</code> and BioMake rebuilds only when a file's contents actually change.</p>
+        </div>
+        <div class="card">
+          <div class="ct"><span class="num">02</span> Parallel by design</div>
+          <h3>Local threads and cluster queues</h3>
+          <p>Point <code class="mono">--queue-engine</code> at an internal thread pool or a real scheduler &mdash; Sun Grid Engine, PBS, or Slurm &mdash; and the same rules fan out across a cluster.</p>
+        </div>
+        <div class="card">
+          <div class="ct"><span class="num">03</span> More than one wildcard</div>
+          <h3>Multiple variables per target</h3>
+          <p>Ordinary Make allows a single <code class="mono">%</code> per pattern. BioMake lets a target carry several wildcards at once &mdash; <code class="mono">align-$X-$Y</code> matches on both <code class="mono">X</code> and <code class="mono">Y</code>.</p>
+        </div>
+        <div class="card">
+          <div class="ct"><span class="num">04</span> Rules are logic programs</div>
+          <h3>Declarative dependency logic in Prolog</h3>
+          <p>Guard rules with a goal in braces, enumerate targets with <code class="mono">$(bagof&hellip;)</code>, or embed facts and rules directly &mdash; without leaving your Makefile.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- INSTALL -->
+  <section id="install">
+    <div class="wrap">
+      <div class="section-head">
+        <span class="eyebrow">Getting started</span>
+        <h2>Install</h2>
+        <p>The only dependency is SWI-Prolog (version 7). There are no build steps &mdash; add BioMake to your <code class="mono">PATH</code> and you're ready.</p>
+      </div>
+      <div class="install-grid">
+        <div class="steps">
+          <div class="step">
+            <div class="idx">1</div>
+            <div>
+              <h3>Install SWI-Prolog</h3>
+              <p>Grab it from <a href="https://www.swi-prolog.org">swi-prolog.org</a>. It's the sole requirement.</p>
+            </div>
+          </div>
+          <div class="step">
+            <div class="idx">2</div>
+            <div>
+              <h3>Clone and add to your PATH</h3>
+              <p>Get the latest source from GitHub. No installation steps required &mdash; just make <code>bin</code> visible.</p>
+            </div>
+          </div>
+          <div class="step">
+            <div class="idx">3</div>
+            <div>
+              <h3>Or install system-wide</h3>
+              <p>Run <code>make install</code> to copy into <code>/usr/local/share</code> and symlink into <code>/usr/local/bin</code> &mdash; or <code>make symlink</code> to link in place.</p>
+            </div>
+          </div>
+          <div class="step">
+            <div class="idx">4</div>
+            <div>
+              <h3>Or use the SWI-Prolog pack</h3>
+              <p>Prefer a package manager? Install straight from the Prolog toplevel.</p>
+            </div>
+          </div>
+        </div>
+
+        <div class="code-panel">
+          <div class="filelabel"><span>terminal</span><span class="ft">shell</span></div>
+<pre><span class="c"># 2 &mdash; add biomake to your path</span>
+<span class="prompt">$</span> export PATH=$PATH:$HOME/biomake/bin
+<span class="prompt">$</span> biomake -h
+
+<span class="c"># 3 &mdash; system-wide install (from the repo root)</span>
+<span class="prompt">$</span> make install
+<span class="c"># &hellip; or leave the repo in place:</span>
+<span class="prompt">$</span> make symlink
+
+<span class="c"># run the test suite</span>
+<span class="prompt">$</span> make test
+
+<span class="c"># 4 &mdash; via the SWI-Prolog pack system</span>
+<span class="prompt">?-</span> pack_install(<span class="g">'biomake'</span>).</pre>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- EXAMPLES -->
+  <section class="band" id="examples">
+    <div class="wrap">
+      <div class="section-head">
+        <span class="eyebrow">In practice</span>
+        <h2>A few real examples</h2>
+        <p>No Prolog knowledge is needed to start &mdash; but a little goes a long way. Each example below is valid BioMake input.</p>
+      </div>
+
+      <!-- Example 1 -->
+      <div class="example">
+        <div class="ex-head">
+          <span class="ex-tag">Multi-wildcard</span>
+          <h3>Compare any two files with one rule</h3>
+        </div>
+        <p>Say <code class="mono">align</code> compares two <code class="mono">.fa</code> files. Unlike Make, a single pattern rule can carry two wildcards. With <code class="mono">x.fa</code> and <code class="mono">y.fa</code> present, ask for the target by name.</p>
+        <div class="ex-body">
+          <div class="codefile">
+            <div class="filelabel"><span>Makefile</span><span class="ft">rule</span></div>
+<pre><span class="g">align-$X-$Y</span>: $X.fa $Y.fa
+    align $X.fa $Y.fa &gt; <b>$@</b></pre>
+          </div>
+          <div class="codefile">
+            <div class="filelabel"><span>shell</span><span class="ft">run</span></div>
+<pre><span class="a">$</span> biomake <b>align-x-y</b></pre>
+          </div>
+        </div>
+      </div>
+
+      <!-- Example 2 -->
+      <div class="example">
+        <div class="ex-head">
+          <span class="ex-tag">Embedded Prolog</span>
+          <h3>Let logic decide when a rule applies</h3>
+        </div>
+        <p>Define facts between <code class="mono">prolog</code> and <code class="mono">endprolog</code>, then guard the rule with a goal in braces. Here it only fires when both wildcards name a known species &mdash; so <code class="mono">align-platypus-coelacanth</code> won't build, even if the files exist.</p>
+        <div class="ex-body single">
+          <div class="codefile">
+            <div class="filelabel"><span>Makefile</span><span class="ft">prolog + rule</span></div>
+<pre><span class="v">prolog</span>
+sp(mouse).
+sp(human).
+sp(zebrafish).
+<span class="v">endprolog</span>
+
+<span class="g">align-$X-$Y</span>: $X.fa $Y.fa <span class="v">{sp(X),sp(Y)}</span>
+    align $X.fa $Y.fa &gt; <b>$@</b></pre>
+          </div>
+        </div>
+      </div>
+
+      <!-- Example 3 -->
+      <div class="example">
+        <div class="ex-head">
+          <span class="ex-tag">bagof</span>
+          <h3>Enumerate every target from a query</h3>
+        </div>
+        <p>The <code class="mono">$(bagof&hellip;)</code> function wraps Prolog's <code class="mono">bagof/3</code>, expanding a query into a dependency list. Requiring an <em>ordered</em> pair means each symmetric comparison runs once &mdash; <code class="mono">mouse-zebrafish</code>, never also <code class="mono">zebrafish-mouse</code>.</p>
+        <div class="ex-body single">
+          <div class="codefile">
+            <div class="filelabel"><span>Makefile</span><span class="ft">bagof</span></div>
+<pre><span class="v">prolog</span>
+
+sp(mouse).
+sp(human).
+sp(zebrafish).
+
+ordered_pair(X,Y) :- sp(X),sp(Y),X@&lt;Y.
+
+make_filename(F) :-
+  ordered_pair(X,Y),
+  format(atom(F),<span class="a">"align-~w-~w"</span>,[X,Y]).
+
+<span class="v">endprolog</span>
+
+<span class="g">all</span>: $(bagof F,make_filename(F))
+
+<span class="g">align-$X-$Y</span>: $X.fa $Y.fa <span class="v">{ ordered_pair(X,Y) }</span>
+    align $X.fa $Y.fa &gt; <b>$@</b></pre>
+          </div>
+        </div>
+      </div>
+
+      <!-- Example 4 -->
+      <div class="example">
+        <div class="ex-head">
+          <span class="ex-tag">Native syntax</span>
+          <h3>Or write rules directly in Prolog</h3>
+        </div>
+        <p>Prefer to skip Makefile syntax entirely? Put a <code class="mono">Makeprog</code> in your directory and use the native <code class="mono">&lt;--</code> rule operator. The two files below are equivalent.</p>
+        <div class="ex-body">
+          <div class="codefile">
+            <div class="filelabel"><span>Makeprog</span><span class="ft">prolog</span></div>
+<pre><span class="a">'%.bar'</span> <span class="g">&lt;--</span> <span class="a">'%.foo'</span>,
+    <span class="a">'foo2bar $&lt; &gt; $@'</span>.
+
+<span class="a">'%.baz'</span> <span class="g">&lt;--</span> <span class="a">'%.bar'</span>,
+    <span class="a">'bar2baz $&lt; &gt; $@'</span>.</pre>
+          </div>
+          <div class="codefile">
+            <div class="filelabel"><span>Makefile</span><span class="ft">equivalent</span></div>
+<pre><span class="g">%.bar</span>: %.foo
+    foo2bar $&lt; &gt; <b>$@</b>
+
+<span class="g">%.baz</span>: %.bar
+    bar2baz $&lt; &gt; <b>$@</b></pre>
+          </div>
+        </div>
+        <p class="note">Convert an existing <code>Makefile</code> to Prolog with <code>biomake -T</code> (long form <code>--translate</code>) to see the mapping for yourself.</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- FEATURES -->
+  <section id="features">
+    <div class="wrap">
+      <div class="section-head">
+        <span class="eyebrow">Reference</span>
+        <h2>What's in the box</h2>
+        <p>BioMake supports most of GNU Make's functionality and syntax, then layers its own extensions on top.</p>
+      </div>
+      <div class="feat-grid">
+        <div class="feat">
+          <h3><span class="arrow">&lt;--</span> GNU Make compatibility</h3>
+          <ul>
+            <li>Recursive &amp; expanded <a href="https://www.gnu.org/software/make/manual/make.html#Flavors">variable flavors</a></li>
+            <li>Automatic variables <code>$&lt;</code>, <code>$@</code>, <code>$^</code>, <code>$(@F)</code></li>
+            <li>All text &amp; filename functions, the shell function</li>
+            <li>Conditionals: <code>ifeq</code>, <code>ifdef</code>, &hellip;</li>
+            <li><code>include</code>, wildcards, phony targets</li>
+          </ul>
+        </div>
+        <div class="feat">
+          <h3><span class="arrow">&lt;--</span> Prolog logic</h3>
+          <ul>
+            <li>Embed facts &amp; rules with <code>prolog</code> / <code>endprolog</code></li>
+            <li>Target goals tested before dependencies build</li>
+            <li>Deps goals can inspect built files</li>
+            <li><code>$(bagof T,Goal)</code> generates target lists</li>
+            <li>Special vars <code>TARGET</code> and <code>DEPS</code></li>
+          </ul>
+        </div>
+        <div class="feat">
+          <h3><span class="arrow">&lt;--</span> Queues &amp; parallelism</h3>
+          <ul>
+            <li><code>-Q poolq</code> &mdash; local thread pool</li>
+            <li><code>-Q sge</code> &middot; <code>pbs</code> &middot; <code>slurm</code></li>
+            <li><code>-j</code> to set job threads</li>
+            <li>Per-recipe <code>QsubArgs</code>, <code>QsubHeader</code></li>
+            <li><code>--qsub-args</code> for queue configuration</li>
+          </ul>
+        </div>
+        <div class="feat">
+          <h3><span class="arrow">&lt;--</span> MD5 checksums</h3>
+          <ul>
+            <li><code>-H</code> / <code>--md5-hash</code> to enable</li>
+            <li>Rebuilds on content change, not mtime</li>
+            <li>Uses <code>md5</code> / <code>md5sum</code>, or SWI fallback</li>
+            <li>Cached &mdash; recompute with <code>-C</code></li>
+            <li>Robust across networked filesystems</li>
+          </ul>
+        </div>
+        <div class="feat">
+          <h3><span class="arrow">&lt;--</span> Arithmetic on lists</h3>
+          <ul>
+            <li><code>$(iota N)</code> &mdash; numbers 1&hellip;N</li>
+            <li><code>$(iota S,E)</code> &mdash; a range</li>
+            <li><code>$(add X,L)</code> over a list</li>
+            <li><code>$(multiply Y,L)</code>, <code>$(divide Z,L)</code></li>
+          </ul>
+        </div>
+        <div class="feat">
+          <h3><span class="arrow">&lt;--</span> Handy CLI options</h3>
+          <ul>
+            <li><code>-n</code> dry run &middot; <code>-B</code> always make</li>
+            <li><code>-k</code> keep going after error</li>
+            <li><code>-t</code> touch &middot; <code>-N</code> ignore deps</li>
+            <li><code>-T</code> translate a Makefile to Prolog</li>
+            <li><code>-y</code> sync a working dir to S3 / rsync</li>
+          </ul>
+        </div>
+      </div>
+      <p class="note">Some GNU Make features aren't implemented yet &mdash; order-only prerequisites, directory search, multiple rules per target, static-pattern, double-colon, and suffix rules among them. Several special targets (<code>.PHONY</code>, <code>.SILENT</code>, <code>.ONESHELL</code>, <code>.DELETE_ON_ERROR</code>&hellip;) <em>are</em> supported. See the README's compatibility notes for the full list.</p>
+    </div>
+  </section>
+
+  <!-- LINKS + CITE -->
+  <section class="band" id="links">
+    <div class="wrap">
+      <div class="section-head">
+        <span class="eyebrow">Go deeper</span>
+        <h2>Links &amp; references</h2>
+      </div>
+      <div class="link-grid">
+        <a class="linkcard" href="https://github.com/evoldoers/biomake">
+          <span class="lk-k">source</span>
+          <h3>evoldoers/biomake <span class="go">&#8599;</span></h3>
+          <p>The repository, issue tracker, and full README on GitHub.</p>
+        </a>
+        <a class="linkcard" href="https://academic.oup.com/bioinformatics/article/33/21/3502/3806980">
+          <span class="lk-k">paper</span>
+          <h3>Bioinformatics (2017) <span class="go">&#8599;</span></h3>
+          <p>The peer-reviewed article describing BioMake's design and motivation.</p>
+        </a>
+        <a class="linkcard" href="https://www.swi-prolog.org">
+          <span class="lk-k">dependency</span>
+          <h3>SWI-Prolog <span class="go">&#8599;</span></h3>
+          <p>The Prolog engine BioMake runs on &mdash; version 7, the only requirement.</p>
+        </a>
+        <a class="linkcard" href="https://www.gnu.org/software/make/manual/">
+          <span class="lk-k">background</span>
+          <h3>GNU Make manual <span class="go">&#8599;</span></h3>
+          <p>The syntax and semantics BioMake is compatible with.</p>
+        </a>
+        <a class="linkcard" href="https://github.com/evoldoers">
+          <span class="lk-k">org</span>
+          <h3>evoldoers <span class="go">&#8599;</span></h3>
+          <p>The Evolutionary Software Foundation &mdash; BioMake's home organization.</p>
+        </a>
+        <a class="linkcard" href="https://github.com/evoldoers/biomake/issues">
+          <span class="lk-k">contribute</span>
+          <h3>Report an issue <span class="go">&#8599;</span></h3>
+          <p>Missing a GNU Make feature you rely on? Open an issue and say so.</p>
+        </a>
+      </div>
+
+      <div class="cite">
+        <span class="eyebrow">How to cite</span>
+        <p><span class="authors">Holmes, I. H. &amp; Mungall, C. J.</span> (2017). BioMake: a GNU make-compatible utility for declarative workflow management. <span class="venue">Bioinformatics</span>, 33(21), 3502&ndash;3504. &nbsp;<a href="https://academic.oup.com/bioinformatics/article/33/21/3502/3806980">Oxford Academic</a> &middot; <a href="https://pubmed.ncbi.nlm.nih.gov/28486579/">PubMed 28486579</a></p>
+      </div>
+    </div>
+  </section>
+
+</main>
+
+<footer class="site">
+  <div class="wrap foot-grid">
+    <div>
+      <div class="foot-brand">biomake <span class="glyph">&lt;--</span></div>
+      <p>A GNU Make-compatible build utility with cluster queues, MD5 signatures, and Prolog logic. Available for macOS and Linux under the BSD 3-Clause license.</p>
+    </div>
+    <nav class="foot-links" aria-label="Footer">
+      <a href="https://github.com/evoldoers/biomake">GitHub</a>
+      <a href="https://github.com/evoldoers/biomake/blob/master/README.md">README</a>
+      <a href="https://academic.oup.com/bioinformatics/article/33/21/3502/3806980">Paper</a>
+      <a href="https://www.swi-prolog.org">SWI-Prolog</a>
+      <a href="https://opensource.org/licenses/BSD-3-Clause">License</a>
+    </nav>
+  </div>
+</footer>
+
+</body>
+</html>
