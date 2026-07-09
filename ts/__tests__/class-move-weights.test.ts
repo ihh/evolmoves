@@ -51,7 +51,7 @@ function baseConfig(overrides: Partial<MCMCConfig> = {}): MCMCConfig {
         params: dnaTKFParams(),
         // Three moves in three distinct classes: alignSubtree (alignment),
         // pruneGraft (topology), branchSlide (branchLength) — equal m_i.
-        moveWeights: { alignSubtree: 1, pruneGraft: 1, branchSlide: 1 },
+        moveWeights: { alignSubtree: 1, pruneGraftAlign: 0, pruneGraft: 1, branchSlide: 1 },
         subtreeExpansionProb: 0.5,
         bandWidth: Infinity,
         thinning: 1,
@@ -115,7 +115,7 @@ describe('class×move product weights — the C_class lever', () => {
             seed: 3,
             numIterations: 200,
             params: dnaTKFParams(),
-            moveWeights: { treeScale: 1, branchSlide: 1, pruneGraft: 1, nni: 1 },
+            moveWeights: { alignSubtree: 0, pruneGraftAlign: 0, treeScale: 1, branchSlide: 1, pruneGraft: 1, nni: 1 },
             subtreeExpansionProb: 0.5,
             bandWidth: Infinity,
             thinning: 1,
