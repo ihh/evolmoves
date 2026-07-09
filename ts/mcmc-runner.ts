@@ -1664,8 +1664,10 @@ export type MoveProposal = {
     /** `log(u)`, `u~Uniform(0,1)` — the move's accept draw, taken at the SAME stream position as the old
      *  in-move accept.  `undefined` ⇒ a structural reject that never drew ⇒ {@link kernelAccept} rejects. */
     acceptDraw?: Real;
-    /** The full log-Hastings/acceptance ratio the move computed (proposal ratio + target ratio). */
-    logHR: Real;
+    /** The full log-Hastings/acceptance ratio the move computed (proposal ratio + target ratio).  Omitted
+     *  on a structural reject (`acceptDraw` undefined) — preserving the old `outcome.logHR === undefined`
+     *  so the runner does not push it to `logHRs`. */
+    logHR?: Real;
     /** `'gibbs'` ⇒ deterministic accept (a state-dependent selection ratio, if any, still Metropolises it). */
     kind?: 'mh' | 'gibbs';
     proposedExtra?: Map<string, StateSlot>;
@@ -1688,7 +1690,7 @@ export function kernelAccept(p: MoveProposal, current: History, extraLogHR = 0):
         return { h_prime: current, accepted: false, proposed: p.proposed, logHR: p.logHR,
                  breakdown: p.breakdown, reattachTrace: p.reattachTrace };
     }
-    const logA = p.logHR + extraLogHR;
+    const logA = p.logHR! + extraLogHR;
     const accepted = p.kind === 'gibbs' ? true : (p.acceptDraw < logA);
     if (accepted) {
         return { h_prime: p.proposed, accepted: true, proposed: p.proposed, logHR: logA,
@@ -2365,7 +2367,7 @@ export interface ReattachOpts {
  *  w_z weight via `log ℓ_ln`/`log ℓ_ik`, so the attachment term is the complete extra
  *  factor.  (NNI attachment is deferred to the degree-2 suppression refactor —
  *  `doc/proposals/mode1-degree2-suppression.md` — where it is symmetric by construction.) */
-export async function reattachMTM(
+export async function reattachMTMProposal(
     rng: ForkedRng,
     history: History,
     params: TKF92Params,
@@ -2391,7 +2393,10 @@ export async function reattachMTM(
      *  as `tryPruneGraftMove` does, so the rerouted PG/PGA keep firing it.
      *  No-op (zero rng) when no term defines the hook → bit-identical. */
     terms: LogTargetTerm[] = [],
-): Promise<MoveOutcome> {
+): Promise<MoveProposal> {
+    // Structural / zero-density reject in pure-proposal form: no accept draw taken ⇒ `kernelAccept`
+    // rejects without consuming RNG, and `logHR` stays undefined (so the runner does not push it).
+    const rejectP = (proposed?: History): MoveProposal => ({ proposed: proposed ?? history, acceptDraw: undefined });
     const K = Math.max(1, Math.floor(opts.K));
     const pend = opts.pendant;
     // K=1 + hook ≡ the old single-try PGA+hook (DB-validated by inheritance,
@@ -2481,13 +2486,13 @@ export async function reattachMTM(
             }
             const internal: Node[] = [];
             for (const v of GetTreeNodes(history.tree)) if (v !== root && degree(v, history.tree) >= 3) internal.push(v);
-            if (internal.length === 0) return { h_prime: history, accepted: false };
+            if (internal.length === 0) return rejectP();
             j = internal[Math.floor(rng() * internal.length)];
             const iParent = Parent(j, history.tree, root);
-            if (iParent === null) return { h_prime: history, accepted: false };
+            if (iParent === null) return rejectP();
             i = iParent;
             const kids = Children(j, history.tree, root);
-            if (kids.length !== 2) return { h_prime: history, accepted: false };
+            if (kids.length !== 2) return rejectP();
             x = kids[Math.floor(rng() * 2)];
             k = kids[0] === x ? kids[1] : kids[0];
             l = -1; n = -1;
@@ -2496,10 +2501,10 @@ export async function reattachMTM(
         } else {
             const internalNodes: Node[] = [];
             for (const v of GetTreeNodes(history.tree)) if (degree(v, history.tree) >= 3) internalNodes.push(v);
-            if (internalNodes.length < 1) return { h_prime: history, accepted: false };
+            if (internalNodes.length < 1) return rejectP();
             j = internalNodes[Math.floor(rng() * internalNodes.length)];
             const neighbours = neighboursOf(j, history.tree);
-            if (neighbours.length < 3) return { h_prime: history, accepted: false };
+            if (neighbours.length < 3) return rejectP();
             x = neighbours[Math.floor(rng() * neighbours.length)];
             i = -1; k = -1; l = -1; n = -1;
         }
@@ -2513,13 +2518,13 @@ export async function reattachMTM(
         if (hasHook) throw new Error('reattachMTM dated + onHistoryProposed hook is not DB-validated.');
         const internal: Node[] = [];
         for (const v of GetTreeNodes(history.tree)) if (v !== root && degree(v, history.tree) >= 3) internal.push(v);
-        if (internal.length === 0) return { h_prime: history, accepted: false };
+        if (internal.length === 0) return rejectP();
         j = internal[Math.floor(rng() * internal.length)];
         const iParent = Parent(j, history.tree, root);
-        if (iParent === null) return { h_prime: history, accepted: false };
+        if (iParent === null) return rejectP();
         i = iParent;
         const kids = Children(j, history.tree, root);
-        if (kids.length !== 2) return { h_prime: history, accepted: false };
+        if (kids.length !== 2) return rejectP();
         x = kids[Math.floor(rng() * 2)];
         k = kids[0] === x ? kids[1] : kids[0];
         const tX = nodeTimes.get(x)!;
@@ -2543,7 +2548,7 @@ export async function reattachMTM(
         const fwdSet = timeValidEdges(Tprime.tree, nodeTimes, root, tX)
             .filter(e => e.edge !== ikKey && (depthsF === null || nearDepth(e, depthsF) <= reach)
                 && graftOK(Tprime.tree, e));
-        if (fwdSet.length === 0) return { h_prime: history, accepted: false };
+        if (fwdSet.length === 0) return rejectP();
         // Target-edge selection: uniform (one rng draw) OR ∝ exp(beta·carried logSub)
         // over the time-valid set (also one rng draw, via pickProportionalLog) — same
         // rng budget, so resume bit-replay is unchanged.
@@ -2552,7 +2557,7 @@ export async function reattachMTM(
         if (likBeta !== undefined) {
             fwdScores = await Promise.all(fwdSet.map(e => scoreDatedEdge(history, likBeta, j, x, i, e.parent, e.child, e.edge)));
             fwdChosenIdx = pickProportionalLog(rng, fwdScores);
-            if (fwdChosenIdx < 0) return { h_prime: history, accepted: false };  // no scorable edge
+            if (fwdChosenIdx < 0) return rejectP();  // no scorable edge
             eSel = fwdSet[fwdChosenIdx];
         } else {
             eSel = fwdSet[Math.floor(rng() * fwdSet.length)];
@@ -2566,7 +2571,7 @@ export async function reattachMTM(
         selectionSink = opts.logTrajectory
             ? { cands: [], logWs: [], sSubst: [], chosenIdx: -1 } : undefined;
         att = await attachmentProposal.sample(rng, history, nniOnly, selectionSink);
-        if (att === null) return { h_prime: history, accepted: false };
+        if (att === null) return rejectP();
         ({ i, j, x, k, l, n } = att);
     }
 
@@ -2731,8 +2736,7 @@ export async function reattachMTM(
         const beta = batch.beta ?? 0.1;
         const reach = batch.reach ?? Infinity;
         const dated = opts.dated;
-        const reject = (proposed?: History): MoveOutcome =>
-            proposed ? { h_prime: history, accepted: false, proposed } : { h_prime: history, accepted: false };
+        const reject = rejectP;
         if (terms.some(t => t.realignDecoupledFactors && t.realignDecoupledFactors.length > 0)) {
             throw new Error('reattachMTM batched: a column-changing repair term (realignDecoupledFactors) is not ' +
                 'DB-validated — zero the reattachment moves under --sample-tkfdp (DP-6b).');
@@ -2913,11 +2917,8 @@ export async function reattachMTM(
                     candL: fwdCands.map(c => c.l), candN: fwdCands.map(c => c.n),
                     sSubst: sSubstFwd!, logWs: gFwd, chosenIdx: star.bi }
                 : undefined;
-        if (Util.log(rng()) < logA) {
-            return { h_prime: hPrime, accepted: true, proposed: hPrime, logHR: logA,
-                proposedExtra: dated ? star.extra! : withBranchLengthSlot(hook.extra, currentExtra, hPrime), reattachTrace };
-        }
-        return { h_prime: history, accepted: false, proposed: hPrime, logHR: logA, reattachTrace };
+        return { proposed: hPrime, acceptDraw: Util.log(rng()), logHR: logA,
+            proposedExtra: dated ? star.extra! : withBranchLengthSlot(hook.extra, currentExtra, hPrime), reattachTrace };
     }
     // =================== end BMTR batched mode ===================
 
@@ -2935,7 +2936,7 @@ export async function reattachMTM(
     }
     const logWs = fwd.map(f => f.logW);
     const logZF = logSumExp(logWs);
-    if (!Number.isFinite(logZF)) return { h_prime: history, accepted: false };
+    if (!Number.isFinite(logZF)) return rejectP();
 
     // Select k* ∝ W.
     const targetSel = Util.log(rng()) + logZF;
@@ -2946,9 +2947,9 @@ export async function reattachMTM(
     }
     if (starIdx < 0) starIdx = fwd.length - 1;
     const star = fwd[starIdx];
-    if (star.bd === null || !star.bd.valid) return { h_prime: history, accepted: false };
+    if (star.bd === null || !star.bd.valid) return rejectP();
     const hPrime = star.bd.h_prime;
-    if (!isValidHistory(hPrime)) return { h_prime: history, accepted: false };
+    if (!isValidHistory(hPrime)) return rejectP();
 
     // Reference set at H': home stratum (present H via the selected candidate's
     // reverse weight W̃) + (K−1) fresh reverse trials grafting x onto (i,k).
@@ -2994,7 +2995,7 @@ export async function reattachMTM(
         const revSet = timeValidEdges(Tdprime.tree, newTimes, datedCtx!.root, tX)
             .filter(e => e.edge !== lnKey && (depthsR === null || nearDepthR(e, depthsR) <= reach)
                 && graftOKrev(e));
-        if (!revSet.some(e => e.edge === ikKey)) return { h_prime: history, accepted: false, proposed: hPrime };
+        if (!revSet.some(e => e.edge === ikKey)) return rejectP(hPrime);
         reverseWrapper = makeDatedWrapper(newTimes, newRates, star.extra!);
         if (datedCtx!.likBeta !== undefined && datedCtx!.fwdScores !== undefined) {
             // Likelihood-guided: importance-selection ratio over the time-valid sets,
@@ -3015,7 +3016,7 @@ export async function reattachMTM(
         refWs.push((await reattachWeight(hPrime, currentExtra, orientedR.i, orientedR.l, orientedR.n, candR, priorOf)).logW);
     }
     const logZR = logSumExp(refWs);
-    if (!Number.isFinite(logZR)) return { h_prime: history, accepted: false, proposed: hPrime };
+    if (!Number.isFinite(logZR)) return rejectP(hPrime);
 
     // DP-6 guard: a term that declares `realignDecoupledFactors` (the cap-2 TKF-DP
     // cluster prior) does its COLUMN-CHANGING repair in `onHistoryProposed`, which
@@ -3048,16 +3049,28 @@ export async function reattachMTM(
                 sSubst: selectionSink.sSubst,
                 logWs: selectionSink.logWs, chosenIdx: selectionSink.chosenIdx }
             : undefined;
-    if (Util.log(rng()) < logA) {
-        // proposedExtra: Mode-1 the branch-length slot; Mode-2 the selected candidate's
-        // re-keyed nodeTimes/clockRates (lengths are derived from them downstream).
-        return {
-            h_prime: hPrime, accepted: true, proposed: hPrime, logHR: logA,
-            proposedExtra: opts.dated ? star.extra! : withBranchLengthSlot(hook.extra, currentExtra, hPrime),
-            reattachTrace,
-        };
-    }
-    return { h_prime: history, accepted: false, proposed: hPrime, logHR: logA, reattachTrace };
+    // proposedExtra: Mode-1 the branch-length slot; Mode-2 the selected candidate's
+    // re-keyed nodeTimes/clockRates (lengths are derived from them downstream).
+    return {
+        proposed: hPrime, acceptDraw: Util.log(rng()), logHR: logA,
+        proposedExtra: opts.dated ? star.extra! : withBranchLengthSlot(hook.extra, currentExtra, hPrime),
+        reattachTrace,
+    };
+}
+
+/** Thin backward-compatible wrapper: propose + decide at the kernel with no extra Hastings factor.
+ *  Bit-identical to the former in-function accept.  Direct callers (the core-move registry's execute +
+ *  tests) keep this {@link MoveOutcome} entry point; the runner uses {@link reattachMTMProposal} +
+ *  {@link kernelAccept} so it can compose the move-type selection ratio. */
+export async function reattachMTM(
+    rng: ForkedRng, history: History, params: TKF92Params, bandWidth: Integer,
+    priorLogProb: (h: History) => Real, maxProposalSeqLen: number, opts: ReattachOpts,
+    currentExtra: Map<string, StateSlot> = emptyExtraState(), terms: LogTargetTerm[] = [],
+): Promise<MoveOutcome> {
+    return kernelAccept(
+        await reattachMTMProposal(rng, history, params, bandWidth, priorLogProb, maxProposalSeqLen, opts, currentExtra, terms),
+        history,
+    );
 }
 
 
