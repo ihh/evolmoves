@@ -16,7 +16,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { RunManifest } from '../../ts/evolbrew/manifest-builder';
 import type { GpuPolicy } from '../../ts/gpu-policy';
-import type { FromWorker, LiveSnapshot, RunSummary, ResultsMsg } from './sampler-protocol';
+import type { FromWorker, LiveSnapshot, RunSummary, ResultsMsg, TraceRecord } from './sampler-protocol';
 import { postEpochToLedger } from './ledger/post-epoch';
 import { contributorPublicKeyHex } from './ledger/contributor-key';
 import { recordOwnedChain } from './ledger/owned-chains';
@@ -29,11 +29,22 @@ export type SamplerStatus = 'idle' | 'running' | 'done' | 'error';
  *  plot ≤ MAX_POINTS points. */
 const MAX_POINTS = 1500;
 
+/** Cap on the FULL (unstrided) trace kept for the Results view's faithful diagnostics + `.log` export.
+ *  Past this the oldest records are dropped (a running window) and `traceTruncated` is set, so the
+ *  Results view labels the export honestly rather than growing memory without bound on a very long run. */
+const MAX_TRACE_RECORDS = 200_000;
+
 export interface SamplerState {
     status: SamplerStatus;
     /** series name -> recorded values (logL, logPrior, tree length, MSA width, sampled params…),
      *  strided-downsampled to ≤ MAX_POINTS points. */
     series: Record<string, number[]>;
+    /** The FULL (unstrided) thinned trace — one record per emitted sample, compounding across epochs.
+     *  Distinct from `series` (which is strided for the live plots): the Results view reads this so ESS,
+     *  burn-in and the Tracer `.log` are faithful.  Windowed at {@link MAX_TRACE_RECORDS}. */
+    trace: TraceRecord[];
+    /** true iff `trace` dropped its oldest records (exceeded the window) — a truncated `.log`. */
+    traceTruncated: boolean;
     /** latest live history snapshot (leaves + ancestral rows + shared tree layout), replaced each `msa` message. */
     snapshot: LiveSnapshot | null;
     progress: { iter: number; total: number };
@@ -66,6 +77,9 @@ export function useSampler() {
     const rafRef = useRef<number | null>(null);
     // Live, high-rate state lives in refs (mutated in place) and is surfaced via a throttled tick.
     const seriesRef = useRef<Record<string, Series>>({});
+    // The full unstrided trace (Results-view diagnostics + `.log` export), windowed at MAX_TRACE_RECORDS.
+    const traceRef = useRef<TraceRecord[]>([]);
+    const traceTruncatedRef = useRef(false);
     const progressRef = useRef<{ iter: number; total: number }>({ iter: 0, total: 0 });
     const snapshotRef = useRef<LiveSnapshot | null>(null);
     const stopFallbackRef = useRef<number | null>(null);
@@ -95,6 +109,8 @@ export function useSampler() {
 
     const resetLive = useCallback(() => {
         seriesRef.current = {};
+        traceRef.current = [];
+        traceTruncatedRef.current = false;
         progressRef.current = { iter: 0, total: 0 };
         snapshotRef.current = null;
         diagRef.current = [];
@@ -177,6 +193,10 @@ export function useSampler() {
                     put('logL', msg.logL);
                     put('logPrior', msg.logPrior);
                     for (const [name, v] of Object.entries(msg.params)) put(name, v);
+                    // Keep the FULL record for the Results view (unstrided): ESS / burn-in / `.log` need it.
+                    const t = traceRef.current;
+                    t.push({ sample: msg.iter, logL: msg.logL, logPrior: msg.logPrior, params: msg.params });
+                    if (t.length > MAX_TRACE_RECORDS) { t.shift(); traceTruncatedRef.current = true; }
                     scheduleRender();
                     break;
                 }
@@ -260,7 +280,8 @@ export function useSampler() {
     const series: Record<string, number[]> = {};
     for (const [k, s] of Object.entries(seriesRef.current)) series[k] = s.points;
     return {
-        status: meta.status, series, snapshot: snapshotRef.current,
+        status: meta.status, series, trace: traceRef.current, traceTruncated: traceTruncatedRef.current,
+        snapshot: snapshotRef.current,
         progress: progressRef.current, diagnostics: diagRef.current, errorStack: meta.errorStack,
         summary: meta.summary, results: meta.results, error: meta.error, seedInfo: meta.seedInfo, ledger,
         // Configured chain length N (captured at setup) — the "Run N more" label reads this so it is
@@ -269,3 +290,6 @@ export function useSampler() {
         start, stop, runMore, reset,
     };
 }
+
+/** The full return shape of {@link useSampler} — the object App threads to the dashboard + Results view. */
+export type Sampler = ReturnType<typeof useSampler>;

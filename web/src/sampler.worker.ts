@@ -170,6 +170,8 @@ function postConsensus(): void {
         post({
             type: 'results',
             consensusMsa: c.consensusMsa, consensusNewick: c.consensusNewick,
+            annotatedNewick: c.annotatedNewick,
+            sampledNewicks: c.sampledNewicks, sampledTreesTruncated: c.sampledTreesTruncated,
             meaScore: c.meaScore, mccScore: c.mccScore, nSamples: c.nSamples,
             columnReliabilities: c.columnReliabilities,
         });
