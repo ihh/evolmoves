@@ -157,10 +157,16 @@ framing as the (parked) axis-C training. CPU-isolated A/B vs the fixed-weight ba
   invariance gate `nn-movetype-features-invariance` (bit-identical under insertion-reorder + a genuine
   clade-swap relabel — the DB-safety gate, since flux is blind to a selection-weight bug).  NOTE: the residual
   must be a function of the STATE only (not chain history) for `p(m|x)` to be well-defined — so recent-accept-
-  rates etc. are OUT (long-horizon/memory needs an augmented state, F5.11, not the featurizer).  (b) [NEXT] the
-  move-type trajectory logger (`nn/movetype/trajectory-logger.ts`, a runner `onMoveTypeSelection` callback
-  recording features + chosen class + class logProbs + accepted) + the reward join (reuse `nn/shared/reward.ts`
-  windowed-MSD).  When wired the featurizer becomes chain-eligible ⇒ route its `sqrt` through `Util.*`.
+  rates etc. are OUT (long-horizon/memory needs an augmented state, F5.11, not the featurizer).  (b) [DONE] the
+  move-type trajectory logger `nn/movetype/trajectory-logger.ts` (`makeMoveTypeLogger` → the runner
+  `onMoveTypeSelection` callback: one JSONL row/iter = features + chosen `MoveClass` + `log p(class|x)` +
+  accepted; `attachMoveTypeRewards` joins the move-agnostic windowed-MSD reward offline). Pure sink ⇒ off =
+  bit-identical. Test `nn-movetype-logger` (row schema, class law Σp=1, policy up-weights topology, join).
+  NOTE: the featurizer is now chain-reachable via the logging path but only READS state for a SINK (not a live
+  residual), so its `sqrt` is not yet chain-critical; route through `Util.*` when a live residual consumes it.
+- **M-A2** — [NEXT] the learned class head: Mamba/GCN over the per-node embeddings → graph pool → masked
+  softmax `g_θ(class|x)`, wired as the `moveTypePolicy.classResidual`. Train (M-A3) offline REINFORCE/RLOO on
+  the logged rows; measure ESS/second vs the fixed-weight baseline (CPU-isolated).
 - **M-A1** — graph featurizer (`nn/movetype/features.ts`) + move-type trajectory logger + reward wiring.
 - **M-A2** — the Mamba/GCN graph readout head (`nn/movetype/policy.ts`).
 - **M-A3** — train + measure ESS/second vs the fixed-weight baseline.
