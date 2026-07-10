@@ -63,10 +63,17 @@ Tier (i) and most of Tier (ii) are already SHIPPED** — the design doc's "TODO"
   `validateCalibrationMandate`, etc.
 
 **So the genuine remaining S2 work is unification + exposure, not building checks from scratch:**
-- **S2.2** — a single `validateComposition({mode, families, plugins, moves, host})` entry point that
-  COMPOSES the existing scattered validators into one gate, callable by import / CLI / builder / MCP; and
-  **resolve the dangling `checkMoveCompatibility`** (still zero callers — either wire it or delete it in
-  favour of `validateTermOpModeCompatibility`, which appears to have superseded its role).
+- **S2.2 — SHIPPED (2026-07-09).** `validateComposition(config): CompositionResult` + the fail-loud
+  `assertComposition(config)` wrapper live in `ts/evolbrew/manifest-builder.ts` (next to `validateSelection`,
+  the browser-safe pure module the builder / CLI / BEAST importer / future MCP `check_composition` all
+  import). It COMPOSES the config-expressible validators — exclusive-group + `conflictsWith` (the shared
+  non-throwing core `validateSelection` now delegates to), `requiresGroup` (M5), `alphabetKinds` (M9),
+  `requiresInput` (M10), `requiredOptionKeys` (M8) — returning coded violations (never throwing for a
+  legality problem). `buildRunManifest` calls `assertComposition` as the single enforcement point. The
+  runtime-only checks (term-op×mode, ownership, tree-state-mode, calibration-mandate, backend/GPU) stay at
+  runner startup (they need a live ChainState/terms/host). **`checkMoveCompatibility` was DELETED** (not
+  wired): zero callers, `requiredConstraints` never populated non-empty (a permanent no-op), and its
+  empty-`preserves` footgun made it un-wirable — its mode axis is covered by `validateTermOpModeCompatibility`.
 - **S2.3 = `buildRunFromConfig`** (Tier (iii) item 8) — the host-agnostic `BuilderConfig → run` path with an
   injected file-resolver. This is **on the critical path for the other tracks**: the MCP-over-Node-CLI host
   and the fast-mode-as-manifest-profile both consume it. Promote it out of "sequence later" — it unblocks

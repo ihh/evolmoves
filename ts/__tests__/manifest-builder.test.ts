@@ -13,6 +13,8 @@ import {
     buildRunManifest,
     buildManifestOptions,
     validateSelection,
+    validateComposition,
+    assertComposition,
 } from '../evolbrew/manifest-builder';
 import { allPlugins } from '../plugin-registry-index';
 
@@ -345,6 +347,93 @@ describe('manifest-builder — Trees panel contract (tree-prior / branch-length 
         expect(strict.timeTree).toBe(true);
         const ucln = buildManifestOptions({ activePlugins: ['yule-tree-prior', 'ucln-clock'], inputPath: '/a' }, PLUGINS);
         expect(ucln.timeTree).toBe(true);
+    });
+});
+
+// S2.2 — the single composition legality gate.  `validateComposition` is the PURE two-form core
+// (never throws for a legality violation; returns coded violations); `assertComposition` is the
+// fail-loud wrapper the builder enforces.  It COMPOSES the previously-scattered config-expressible
+// validators (exclusive-group, conflictsWith, requiresGroup, alphabet, requiresInput, requiredOption).
+describe('manifest-builder — validateComposition / assertComposition (S2.2)', () => {
+    it('a legal composition is {ok:true} with no violations, and assertComposition does not throw', () => {
+        const cfg = { activePlugins: ['bdsky-tree-prior', 'gtr', 'invariable-sites'], optionValues: { dates: '/d.tsv' }, inputPath: '/a' };
+        const r = validateComposition(cfg, PLUGINS);
+        expect(r.ok).toBe(true);
+        expect(r.violations).toEqual([]);
+        expect(() => assertComposition(cfg, PLUGINS)).not.toThrow();
+    });
+
+    it('exclusive-group clash → ok:false, code exclusive-group; assertComposition throws', () => {
+        const cfg = { activePlugins: ['yule-tree-prior', 'bdsky-tree-prior'], inputPath: '/a' };
+        const r = validateComposition(cfg, PLUGINS);
+        expect(r.ok).toBe(false);
+        expect(r.violations.map((v) => v.code)).toContain('exclusive-group');
+        expect(r.violations.find((v) => v.code === 'exclusive-group')!.message).toMatch(/tree-prior/);
+        expect(() => assertComposition(cfg, PLUGINS)).toThrow(/not legal|tree-prior/);
+    });
+
+    it('conflictsWith clash → ok:false, code conflicts-with', () => {
+        const cfg = { activePlugins: ['c-mixture', 'invariable-sites'], inputPath: '/a' };
+        const r = validateComposition(cfg, PLUGINS);
+        expect(r.ok).toBe(false);
+        expect(r.violations.map((v) => v.code)).toContain('conflicts-with');
+        expect(() => assertComposition(cfg, PLUGINS)).toThrow(/mutually exclusive|conflictsWith/);
+    });
+
+    it('missing required option (M8) → ok:false, code missing-required-option (MASCO needs deme-data)', () => {
+        const bad = { activePlugins: ['masco-tree-prior'], inputPath: '/a' };
+        const r = validateComposition(bad, PLUGINS);
+        expect(r.ok).toBe(false);
+        expect(r.violations.map((v) => v.code)).toContain('missing-required-option');
+        expect(r.violations.find((v) => v.code === 'missing-required-option')!.message).toMatch(/masco-deme-data|mascoDemeData/);
+        // With the option supplied it is legal.
+        expect(validateComposition({ ...bad, optionValues: { mascoDemeData: '/demes.tsv' } }, PLUGINS).ok).toBe(true);
+    });
+
+    it('missing required input (M10) → ok:false, code missing-required-input (serial bdsky needs dates)', () => {
+        const r = validateComposition({ activePlugins: ['bdsky-tree-prior'], inputPath: '/a' }, PLUGINS);
+        expect(r.ok).toBe(false);
+        expect(r.violations.map((v) => v.code)).toContain('missing-required-input');
+        expect(r.violations.find((v) => v.code === 'missing-required-input')!.message).toMatch(/dates/);
+    });
+
+    it('illegal alphabet combo (M9) → ok:false, code alphabet-mismatch (codon GY94 on protein)', () => {
+        const r = validateComposition({ activePlugins: ['goldman-yang'], alphabet: 'protein', inputPath: '/a' }, PLUGINS);
+        expect(r.ok).toBe(false);
+        expect(r.violations.map((v) => v.code)).toContain('alphabet-mismatch');
+        expect(r.violations.find((v) => v.code === 'alphabet-mismatch')!.message).toMatch(/codon/);
+        // codon alphabet is legal.
+        expect(validateComposition({ activePlugins: ['goldman-yang'], alphabet: 'codon', inputPath: '/a' }, PLUGINS).ok).toBe(true);
+    });
+
+    it('required-group (M5) → ok:false when a molecular clock has no active tree prior; legal with one', () => {
+        const bad = validateComposition({ activePlugins: ['ucln-clock'], inputPath: '/a' }, PLUGINS);
+        expect(bad.ok).toBe(false);
+        expect(bad.violations.map((v) => v.code)).toContain('required-group');
+        const ok = validateComposition({ activePlugins: ['yule-tree-prior', 'ucln-clock'], inputPath: '/a' }, PLUGINS);
+        expect(ok.ok).toBe(true);
+    });
+
+    it('aggregates multiple violations; assertComposition lists them all', () => {
+        // Two clashing tree priors AND a missing required input.
+        const cfg = { activePlugins: ['yule-tree-prior', 'bdsky-tree-prior'], inputPath: '/a' };
+        const r = validateComposition(cfg, PLUGINS);
+        expect(r.violations.length).toBeGreaterThanOrEqual(2);
+        let msg = '';
+        try { assertComposition(cfg, PLUGINS); } catch (e) { msg = (e as Error).message; }
+        expect(msg).toMatch(/exclusive-group/);
+        expect(msg).toMatch(/missing-required-input/);
+    });
+
+    it('throws (not {ok:false}) on genuinely malformed input — an unknown plugin name', () => {
+        expect(() => validateComposition({ activePlugins: ['no-such-plugin'], inputPath: '/a' }, PLUGINS)).toThrow(/unknown plugin/);
+    });
+
+    it('buildRunManifest enforces the gate: an illegal selection throws the aggregated error', () => {
+        expect(() => buildRunManifest({
+            activePlugins: ['yule-tree-prior', 'bdsky-tree-prior'],
+            inputPath: '/a', evolmovesVersion: '1.0.0', gitSha: null, timestamp: '',
+        }, PLUGINS)).toThrow(/not legal/);
     });
 });
 
