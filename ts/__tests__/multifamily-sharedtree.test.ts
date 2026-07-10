@@ -18,15 +18,18 @@ import {
     runSharedTreeMultiFamilyMCMC, proposeSharedTopologyStep, proposeSharedTopologyMTM,
     buildSharedTreeCollection, RATE_MULTIPLIER_SLOT,
 } from '../multifamily-sharedtree';
-import { buildTargetConfig } from '../mcmc-runner';
+import { buildTargetConfig, bindExtra } from '../mcmc-runner';
 import { mersenneTwisterRNG } from '../rng';
-import { makeTargetLogLikelihood } from '../mcmc';
-import { emptyExtraState, StateSlot, CollectionState } from '../priors';
+import { makeTargetLogLikelihood, computeLogSub } from '../mcmc';
+import { emptyExtraState, StateSlot, CollectionState, LogTargetTerm, Operator, ChainState } from '../priors';
 import { parseTreeAndMSA, History, suppressDegree2Nodes } from '../history';
 import { Alphabet, createDummyAlphabetMapping } from '../sequence';
 import { DenseRateMatrix } from '../submat';
 import { TKF92Params } from '../tkf';
 import { BranchLengthMap } from '../tree';
+import { linkShared } from '../linkage';
+import { goldmanYangKaKsPrior, buildGY94RateMatrix, N_SENSE_CODONS } from '../substmodels/goldman-yang';
+import { codonAlphabet, tokenizeCodonRow } from '../substmodels/codon';
 
 const dna: Alphabet = ['A', 'C', 'G', 'T'];
 function dnaParams(): TKF92Params {
@@ -352,5 +355,137 @@ describe('runSharedTreeMultiFamilyMCMC — shared genuine-NNI topology move (Inc
             if (leafGrouping(res.families[0].finalHistory) !== inputKey) changed++;
         }
         expect(changed).toBeGreaterThan(0);
+    });
+});
+
+// ============================================================================
+// F2.8 — --shared-tree × PER-FAMILY factor-override composition.  A shared tree
+// across families, each family carrying its OWN Goldman–Yang ω (a per-family
+// 'substitution-felsenstein' override).  The tree stays genuinely shared; the
+// override factor is applied per family, reading each family's own codon.omega.
+// ============================================================================
+describe('runSharedTreeMultiFamilyMCMC — per-family substitution override composition', () => {
+    const FREQS = Array(N_SENSE_CODONS).fill(1 / N_SENSE_CODONS);
+    // A 61-state codon base: buildGY94 (unit-rate, uniform freqs) is a valid
+    // reversible codon Q for the indel-emission eqm; ω is the override's own scalar.
+    const codonBase = (): TKF92Params => ({ sub: buildGY94RateMatrix(1, 2, FREQS, true), indel: { lambda: 0.02, mu: 0.04, r: 0.5 } });
+    const CODON_TREE = '((A:0.3,B:0.3)P:0.2,C:0.4)R;';
+    const codonHist = (rows: Record<string, string>): History =>
+        parseTreeAndMSA(CODON_TREE, new Map(Object.entries(rows)), codonAlphabet(), '-', undefined, (r) => tokenizeCodonRow(r)).history;
+    // Two families' single-codon alignments (kept to 1 column: each 61-state
+    // Felsenstein eval is costly, so a minimal fixture keeps the suite fast);
+    // internal P,R are placeholders (3 chars).
+    const rowsA = { A: 'TTT', B: 'TTC', C: 'TTG', P: '***', R: '***' };
+    const rowsB = { A: 'TTT', B: 'TTT', C: 'TTT', P: '***', R: '***' };
+    const omegaSlot = (w: number): StateSlot => ({ kind: 'RealArray', value: [w] });
+
+    test('the override is applied PER FAMILY (each family reads its OWN codon.omega)', async () => {
+        const gy = goldmanYangKaKsPrior({ codonFreqs: FREQS });
+        const base = codonBase();
+        const h = codonHist(rowsA);
+        // IDENTICAL data in both families, but different ω ⇒ any LL difference is
+        // due to the per-family override reading the family's own slot.
+        const families = [
+            { history: h, extra: new Map<string, StateSlot>([['codon.omega', omegaSlot(0.2)]]) },
+            { history: h, extra: new Map<string, StateSlot>([['codon.omega', omegaSlot(1.5)]]) },
+        ];
+        const rate = [1, 1];
+        const config = { seed: 1, numIterations: 1, params: base, moveWeights: {} } as never;
+        const { targetConfig } = buildTargetConfig([gy], undefined);
+        const target = makeSharedTreeGlobalTarget(families, rate, config, [], targetConfig, () => 0);
+        const g = new Map<string, StateSlot>([['tree.branchLengths', bEslot(h.branchLength)]]);
+        const [ll0, ll1] = await target.familyDataLogLik(g);
+        // Same data, different ω ⇒ the per-family override MUST make the LLs differ.
+        expect(Math.abs(ll0 - ll1)).toBeGreaterThan(1e-6);
+        // Each family's LL equals an INDEPENDENT scoring at that family's own ω.
+        const direct = async (w: number): Promise<number> => {
+            const { targetConfig: tc } = buildTargetConfig([gy], undefined);
+            return makeTargetLogLikelihood(base, bindExtra(tc, new Map<string, StateSlot>([['codon.omega', omegaSlot(w)]])))(h);
+        };
+        expect(ll0).toBeCloseTo(await direct(0.2), 9);
+        expect(ll1).toBeCloseTo(await direct(1.5), 9);
+    });
+
+    // A LIGHTWEIGHT (4-state DNA) per-family 'substitution-felsenstein' override —
+    // same SHAPE as the real GY plugin (owns a positive scalar slot; its override
+    // rebuilds a matrix from the slot; a multiplicative slide resamples it) but
+    // cheap enough for a full end-to-end loop (the 61-codon GY eval is ~5s each).
+    // Composition is model-agnostic, so this proves the runner threads a per-family
+    // override through the full block + sweep loop; GY (above) proves the numbers.
+    const SCALE_SLOT = 'test.subScale';
+    const dnaScaledQ = (s: number): DenseRateMatrix => {
+        const m = new DenseRateMatrix(createDummyAlphabetMapping(dna));
+        for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) if (i !== j) m.setRate(i, j, 0.25 * s);
+        m.setNegativeDiagonal();
+        return m;
+    };
+    const readScale = (st: ChainState): number => (st.extra.get(SCALE_SLOT)?.value as number[] | undefined)?.[0] ?? 1;
+    const dnaScaleOverrideTerm = (): LogTargetTerm => {
+        const op: Operator = {
+            name: 'subScaleSlide', constraints: { preserves: [] }, effectClass: ['param'], weight: 1, kind: 'mh',
+            propose(state, rng) {
+                const x = readScale(state);
+                const xNew = x * Math.exp(0.2 * (rng() * 2 - 1));
+                const patched = new Map(state.extra);
+                patched.set(SCALE_SLOT, { kind: 'RealArray', value: [xNew] });
+                return { proposed: { history: state.history, extra: patched }, logHR: Math.log(xNew) - Math.log(x) };
+            },
+        };
+        return {
+            name: 'dna-sub-scale',
+            requiredConstraints: {},
+            stateSchema: [{ slotName: SCALE_SLOT, kind: 'RealArray' }],
+            operators: [op],
+            likelihoodFactorOverrides: new Map([['substitution-felsenstein',
+                async (history, _params, extra) => computeLogSub(history, dnaScaledQ((extra.get(SCALE_SLOT)?.value as number[] | undefined)?.[0] ?? 1))]]),
+            logProb: (st: ChainState) => { const s = readScale(st); return s > 0 ? -s : -Infinity; },  // Exp(1)
+            sampleInitial: () => new Map<string, StateSlot>([[SCALE_SLOT, { kind: 'RealArray', value: [1] }]]),
+        };
+    };
+
+    test('runs end-to-end (DNA override): ONE shared tree, r_0=1, and each family carries its own resampled override slot', async () => {
+        const term = dnaScaleOverrideTerm();
+        const base = dnaParams();
+        const { collection } = buildSharedTreeCollection([histRef(), histDiv()]);
+        const res = await runSharedTreeMultiFamilyMCMC(
+            collection,
+            { seed: 7, numIterations: 12, params: base, priorTerms: [term], moveWeights: { alignSubtree: 1 }, bandWidth: Infinity, thinning: 1, burnIn: 0, skipSampledHistoriesStorage: true } as never,
+            { rounds: 4, globalMovesPerRound: 1 },
+        );
+        // Shared-tree invariant: both families keep the IDENTICAL branch-key set.
+        const t0 = [...res.families[0].finalHistory.tree].sort((a, b) => a - b);
+        expect([...res.families[1].finalHistory.tree].sort((a, b) => a - b)).toEqual(t0);
+        // Each family carries its OWN override slot (per-family scope).
+        for (let f = 0; f < 2; f++) {
+            const w = res.families[f].finalExtra.get(SCALE_SLOT);
+            expect(w).toBeDefined();
+            expect((w!.value as number[])[0]).toBeGreaterThan(0);
+        }
+        // Family 0 is the rate reference.
+        expect((res.families[0].finalExtra.get(RATE_MULTIPLIER_SLOT)!.value as number[])[0]).toBe(1);
+    });
+
+    test('a POOLED (global-scoped) override is REFUSED under --shared-tree', async () => {
+        const gy = goldmanYangKaKsPrior({ codonFreqs: FREQS });
+        const base = codonBase();
+        const { collection } = buildSharedTreeCollection([codonHist(rowsA), codonHist(rowsA)]);
+        await expect(runSharedTreeMultiFamilyMCMC(
+            collection,
+            { seed: 1, numIterations: 4, params: base, priorTerms: [gy], moveWeights: { alignSubtree: 1 }, bandWidth: Infinity, burnIn: 0, skipSampledHistoriesStorage: true } as never,
+            // Mark codon.omega GLOBAL ⇒ a pooled override ⇒ the shared-tree block
+            // can't score under it ⇒ refuse.
+            { rounds: 2, linkage: linkShared(['codon.omega']) },
+        )).rejects.toThrow(/POOLED|global-scoped/i);
+    });
+
+    test('override + shared-topology moves is REFUSED (topology move scores bare TKF92)', async () => {
+        const gy = goldmanYangKaKsPrior({ codonFreqs: FREQS });
+        const base = codonBase();
+        const { collection } = buildSharedTreeCollection([codonHist(rowsA), codonHist(rowsA)]);
+        await expect(runSharedTreeMultiFamilyMCMC(
+            collection,
+            { seed: 1, numIterations: 4, params: base, priorTerms: [gy], moveWeights: { alignSubtree: 1 }, bandWidth: Infinity, burnIn: 0, skipSampledHistoriesStorage: true } as never,
+            { rounds: 2, topologyMovesPerRound: 1 },
+        )).rejects.toThrow(/shared-topology moves are not yet supported/i);
     });
 });
