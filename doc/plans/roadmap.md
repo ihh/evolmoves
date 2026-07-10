@@ -128,7 +128,7 @@ Evidence cells are condensed to a status + a pointer; the full per-feature detai
 | F5.5 Worked third-party plugin (Ka/Ks) | ✓ | `goldmanYangKaKsPrior`. |
 | F5.6 Adaptive operator scaling | ⊘/~ | ext-F `Operator.adapt` hook self-tunes every param-move slide. treeScale/branchSlide adaptive versions wontfix (not a bottleneck). |
 | F5.7 Auto-tune operator weights | ✓ | M3 PB-12 screen; production config documented. |
-| **F5.7-MCP Auto-generated MCP registry / agent tool surface** | ~ | **Both hosts shipped this session.** Host A `ts/mcp/` (stdio server) + Host B browser "Assistant" (`web/src/agent/`); `ts/agent/tools.ts` = host-agnostic capability API, **9 tools incl. `import_beast`**. Remaining: `emit-mcp` schema serializer, MCP streaming, OpenAI provider, the reasoners. §3 Agentic. |
+| **F5.7-MCP Auto-generated MCP registry / agent tool surface** | ~ | **Both hosts shipped this session.** Host A `ts/mcp/` (stdio server) + Host B browser "Assistant" (`web/src/agent/`); `ts/agent/tools.ts` = host-agnostic capability API, **9 tools incl. `import_beast`**. Remaining: `emit-mcp` schema serializer, MCP streaming, **Google (Gemini) + OpenAI provider keys on the Assistant page** (only `AnthropicClient` concrete today), the reasoners. §3 Agentic. |
 | F5.8 IUPAC ambiguity + missing data | ✓ | `ts/iupac.ts`, all three tiers. |
 | F5.9 Codon-aware (frame-preserving) indel mode | ⊘ | Dropped (codons are atomic tokens). |
 | F5.10 Content-addressable column + tree cache | ✓ | Core shipped; cross-history tree-hash memo wontfix. |
@@ -146,7 +146,7 @@ Evidence cells are condensed to a status + a pointer; the full per-feature detai
 | Agentic Layer 4 diagnose → propose-delta tuner (`propose_tuning`) | ✗ | Not started. Safe-delta-bounded. §3 Agentic. |
 | Agentic Layer 5 results narration (`summarize_results` reasoner) | ✗ | Tool wrapper exists; the narration reasoner is unbuilt. §3 Agentic. |
 | Autonomous mode (closed loop to convergence) | ✗ | Not started. §3 Agentic. |
-| Verifiable crowdsourcing ledger (client crypto + reproducibility firewall) | ~ | State-digest + Ed25519 + signed blocks + browser contributor identity + reproducibility firewall SHIPPED; server, dispute game, rank, anti-spam remain. §3 EvolBrew. |
+| Verifiable crowdsourcing ledger (client crypto + reproducibility firewall) | ~ | State-digest + Ed25519 + signed blocks + browser contributor identity + reproducibility firewall + **`buildBlock`/`runEpoch` wiring (`web/src/ledger/post-epoch.ts`) + L0/L1 server (`lambda`/`dispatch`/`storage`/`dynamodb-store`) + EigenTrust reputation** all SHIPPED (`ts/ledger/`); dispute/bisection game, rank formula, anti-spam, full audit-tier bit-exactness remain. §3 EvolBrew. |
 
 ---
 
@@ -287,11 +287,14 @@ vs later where it helps.
 - **Config page**: Sampler-panel intent-redesign (`doc/proposals/sampler-intent-redesign.md`);
   import-manifest (reproduce/continue a run); drag-and-drop input + model/param files with
   autodetect · *(M)*.
-- **Results-analysis page** (new): consensus alignment/tree with per-column/per-branch
-  confidence, param/popgen/phylodynamic posterior visualizations via the `OutputType`
-  renderer grid, trace export · *(L)* · `doc/proposals/results-analysis-page.md`.
-- **Ledger-admin page** (new): create chains, scheduling + finished-threshold, progress,
-  signer allowlist, close/reopen · *(M)* · `doc/proposals/ledger-admin-page.md`.
+- **✓ Results-analysis page — SHIPPED (this session)**: `web/src/panels/ResultsView.tsx`
+  + `ResultsPanel.tsx` + `ConsensusTreeView.tsx` + `ConfidenceMsa.tsx` — consensus
+  alignment/tree with per-column/per-branch confidence, posterior visualizations via the
+  `OutputType` renderer grid, trace export; wired into `App.tsx`. Remaining polish: fuller
+  popgen/phylodynamic renderer coverage. `doc/proposals/results-analysis-page.md`.
+- **✓ Ledger-admin page — SHIPPED (this session)**: `web/src/panels/AdminPanel.tsx`
+  (create chains, scheduling + finished-threshold, progress, signer allowlist,
+  close/reopen), wired at `view==='admin'`. `doc/proposals/ledger-admin-page.md`.
 - **EvolBrew input UX** (task #29): multi-format autodetection, paste-in trees/alignments,
   baked-in worked examples per alphabet+model, drag-and-drop with hints · *(M)*.
 - **Stockholm codec → trace outputs**: connect the `#=GC/#=GS/#=GR` codec to plugin
@@ -300,14 +303,21 @@ vs later where it helps.
 - **★ Integrated viewer → rate-colored structure pipeline** (react-msaview; Stockholm
   `#=Gx`→PDB/UniProt→AlphaFold; sequences → alignment+tree → 3-D structure) · *(L)*.
 
-**Later — verifiable crowdsourcing ledger** (client crypto + firewall shipped; see
-`doc/archive/evolbrew-roadmap.md` "Verifiable crowdsourcing ledger" + `doc/archive/ledger-server.md` for the full design)
-- **Kernel-hash field in manifest schema** + enforce deterministic tier for signed runs
-  (refuse GPU-f32 signing) · *(S)*.
-- **Wire `buildBlock` into `sampler.worker` submit** + build the L0/L1 server
-  (`evolbrew-ledger-server.md`) · *(L)*.
+**Later — verifiable crowdsourcing ledger** (client crypto + firewall + server + block
+wiring SHIPPED this session — `ts/ledger/`; see `doc/archive/evolbrew-roadmap.md`
+"Verifiable crowdsourcing ledger" + `doc/archive/ledger-server.md` for the full design)
+- **✓ Kernel-hash + platform provenance in manifest — SHIPPED**:
+  `ts/ledger/kernel-provenance.generated.ts` (build-baked) + `plugin-provenance.ts` +
+  `platform.ts` attestation; deterministic-tier enforcement via `exec-mode.ts` (GPU-f32
+  declines to post). See the `block_code_platform_attestation` / `project_reproducibility_firewall`
+  memory.
+- **✓ `buildBlock` wiring + L0/L1 server — SHIPPED**: `buildBlock`
+  (`ts/ledger/transition.ts`) wired via `runEpoch`/`epoch.ts` → `web/src/ledger/post-epoch.ts`
+  (`sampler.worker` submits each signed epoch); server (`lambda.ts`/`dispatch.ts`/`storage.ts`/
+  `dynamodb-store.ts`) + EigenTrust reputation (`reputation.ts`) + capability URLs + mutual
+  KeyClaim. DynamoDbStore is the remaining AWS deploy piece.
 - **Dispute/bisection fraud-proof protocol**; **rank formula** (forfeit-on-burn); **anti-spam**
-  (stake/PoW-lite); **log substrate** · *(L)*.
+  (stake/PoW-lite); **log substrate** · *(L)* · *(remaining)*.
 - **Audit tier** = the full Rust/WASM kernel + shared-libm (`ts/detmath.ts`) routing of all
   state-affecting exp/log/pow, for bit-exact cross-engine fraud proofs (mass tier ships
   first; measured V8-vs-JSC divergence documented in
@@ -325,8 +335,11 @@ remaining work is the "genuinely new" reasoners.
   tool-calling: registry-grounded model choice + explain-back.
 - **`import_beast` end-to-end** through Host B chat (tool shipped; exercise the round-trip) ·
   *(S)*.
-- **MCP streaming** + an **OpenAI provider** for the browser LLM client (only
-  `AnthropicClient` concrete today) · *(M)*.
+- **Add Google (Gemini) and OpenAI provider keys to the Assistant page** — the browser
+  LLM client (`web/src/agent/llm-client.ts` `makeLlmClient`) has only `AnthropicClient`
+  concrete today; add `GoogleClient` / `OpenAIClient` + the paste-key UI options
+  (`web/src/panels/LlmKeyPanel.tsx`) so contributors can bring a Gemini or OpenAI key · *(M)*.
+- **MCP streaming** for the browser LLM client · *(S)*.
 - **`emit-mcp` schema serializer** (`scripts/emit-mcp.ts` + snapshot drift test) · *(S)*.
 
 **Later**
