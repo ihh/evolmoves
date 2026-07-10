@@ -151,7 +151,16 @@ framing as the (parked) axis-C training. CPU-isolated A/B vs the fixed-weight ba
   [[flux-db-blind-to-selection-potential]]): mean-alignment-length vs baseline — REDUCTION Δ=0.000, POSITIVE
   (correction) Δ=−0.020, **NEGATIVE (no correction) Δ=+0.202** ⇒ the correction is load-bearing. Deferred: SBC-
   with-topology (definitive target check); ε-mix for bounded variance/ergodicity; the subtype head `h_θ`.
-- **M-A1** — [NEXT] graph featurizer (`nn/movetype/features.ts`) + move-type trajectory logger + reward wiring.
+- **M-A1** — [IN PROGRESS] (a) [DONE] the canonical graph/state featurizer `nn/movetype/features.ts`
+  (`extractMoveTypeStateFeatures`, FROZEN v1: bias/nLeaves/alignLen/alignLenPerLeaf/meanBranchLen/branchLenCV/
+  gapFrac/meanLeafSeqLen — all counts/ratios/SORTED-multiset reductions ⇒ order+label-invariant) + the
+  invariance gate `nn-movetype-features-invariance` (bit-identical under insertion-reorder + a genuine
+  clade-swap relabel — the DB-safety gate, since flux is blind to a selection-weight bug).  NOTE: the residual
+  must be a function of the STATE only (not chain history) for `p(m|x)` to be well-defined — so recent-accept-
+  rates etc. are OUT (long-horizon/memory needs an augmented state, F5.11, not the featurizer).  (b) [NEXT] the
+  move-type trajectory logger (`nn/movetype/trajectory-logger.ts`, a runner `onMoveTypeSelection` callback
+  recording features + chosen class + class logProbs + accepted) + the reward join (reuse `nn/shared/reward.ts`
+  windowed-MSD).  When wired the featurizer becomes chain-eligible ⇒ route its `sqrt` through `Util.*`.
 - **M-A1** — graph featurizer (`nn/movetype/features.ts`) + move-type trajectory logger + reward wiring.
 - **M-A2** — the Mamba/GCN graph readout head (`nn/movetype/policy.ts`).
 - **M-A3** — train + measure ESS/second vs the fixed-weight baseline.
