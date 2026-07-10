@@ -25,6 +25,7 @@ import { mascotLogDensity } from '../phylogeo/mascot';
 import { constantCoalescentTerm } from '../timetree/coalescent';
 import {
     bdmmEsystem, bdmmLogDensity, bdmmTerm, bdmmTermFixed,
+    bdmmNodeTypePosteriors, bdmmAncestralTypePosteriorsFromState,
     BDMM_RE_SLOT, BDMM_DELTA_SLOT, BDMM_S_SLOT, BDMM_MIG_SLOT,
 } from '../timetree/bdmm';
 import { seededRNG } from '../rng';
@@ -258,6 +259,97 @@ describe('BDMM long-branch finiteness (log-rescaling)', () => {
         const lambda = [2.0, 1.5], mu = [0.5, 0.5], psi = [0.3, 0.3], mig = [0.2, 0.05];
         const d = bdmmLogDensity(smallTree, bigTimes, types, 2, lambda, mu, psi, mig, [0, 0], true);
         expect(Number.isFinite(d)).toBe(true);
+    });
+});
+
+// ---------------------------------------------------------------------------
+// (g) Ancestral-type reconstruction — the OUTSIDE (rootward) pass (node-label)
+// ---------------------------------------------------------------------------
+
+describe('BDMM ancestral-type reconstruction (inside×outside per-node type posterior)', () => {
+    // A dated 3-leaf tree ((A,B)P, C)R with structure (C sampled at 0.3) — internal nodes P, R.
+    const dated: Map<Node, number> = new Map([[A, 0], [B, 0], [C, 0.3], [P, 0.5], [R, 1.0]]);
+    const lambda = [1.4, 0.9], mu = [0.4, 0.6], psi = [0.25, 0.35];
+    const mig = [0.6, 0.15];               // ASYMMETRIC forward migration m_01 ≠ m_10
+    const SUB = 800;                        // shared RK4 resolution for the posterior + the clamp ref
+
+    /** INDEPENDENT reference: the per-node type posterior by CLAMP-AND-MARGINALISE — for each type i
+     *  compute Z_i = the density restricted to "node = type i" (clampType), then normalise Z_i/ΣZ_j.
+     *  This reuses ONLY the inside walk (`bdmmLogDensity`, DB-pinned) via the clamp seam, sharing no
+     *  code with the outside pass, so it is a genuine cross-check of the outside machinery. */
+    function clampPosterior(node: Node, typeOf: Map<Node, number>, K: number): number[] {
+        const logZ: number[] = [];
+        for (let i = 0; i < K; i++) {
+            logZ.push(bdmmLogDensity(smallTree, dated, typeOf, K, lambda, mu, psi, mig, [0, 0], false,
+                undefined, SUB, new Map<Node, number>([[node, i]])));
+        }
+        const mx = Math.max(...logZ);
+        const w = logZ.map((z) => Math.exp(z - mx));
+        const s = w.reduce((a, b) => a + b, 0);
+        return w.map((x) => x / s);
+    }
+
+    test('inside×outside posterior matches the clamp-and-marginalise reference (K=2, asymmetric)', () => {
+        const typeOf = new Map<Node, number>([[A, 0], [B, 1], [C, 0]]);   // mixed types exercise both
+        const { posteriors } = bdmmNodeTypePosteriors(smallTree, dated, typeOf, 2, lambda, mu, psi, mig, [0, 0], undefined, SUB);
+        for (const node of [P, R]) {
+            const io = posteriors.get(node)!;
+            expect(io).toBeDefined();
+            expect(io[0] + io[1]).toBeCloseTo(1, 12);              // normalised
+            const ref = clampPosterior(node, typeOf, 2);
+            expect(io[0]).toBeCloseTo(ref[0], 4);                  // agree to < 5e-5 (RK4 precision)
+            expect(io[1]).toBeCloseTo(ref[1], 4);
+        }
+    });
+
+    test('a non-trivial posterior (both nodes genuinely mixed, not a degenerate one-hot)', () => {
+        const typeOf = new Map<Node, number>([[A, 0], [B, 1], [C, 0]]);
+        const { posteriors } = bdmmNodeTypePosteriors(smallTree, dated, typeOf, 2, lambda, mu, psi, mig, [0, 0], undefined, SUB);
+        // P is the parent of a type-0 and a type-1 leaf ⇒ its type is genuinely uncertain.
+        const pP = posteriors.get(P)!;
+        expect(pP[0]).toBeGreaterThan(0.01);
+        expect(pP[0]).toBeLessThan(0.99);
+    });
+
+    test('K=1 sanity: every internal node is type 0 with probability 1', () => {
+        const oneType = new Map<Node, number>([[A, 0], [B, 0], [C, 0]]);
+        const { posteriors } = bdmmNodeTypePosteriors(smallTree, dated, oneType, 1, [1.4], [0.4], [0.25], [], [0], undefined, SUB);
+        for (const node of [P, R]) {
+            const post = posteriors.get(node)!;
+            expect(post).toEqual([1]);
+        }
+    });
+
+    test('asymmetric-migration sensitivity: a node over two same-type tips leans that type (low migration)', () => {
+        // A,B both type 0 under P; C type 1.  Under LOW migration P should lean type 0 strongly.
+        const clustered = new Map<Node, number>([[A, 0], [B, 0], [C, 1]]);
+        const lowMig = [0.02, 0.02];
+        const { posteriors } = bdmmNodeTypePosteriors(smallTree, dated, clustered, 2, lambda, mu, psi, lowMig, [0, 0], undefined, SUB);
+        const pP = posteriors.get(P)!;
+        expect(pP[0]).toBeGreaterThan(0.9);        // P (over two type-0 tips) is type 0
+        // Cross-check the leaning agrees with the clamp reference too.
+        const ref = (() => {
+            const logZ = [0, 1].map((i) => bdmmLogDensity(smallTree, dated, clustered, 2, lambda, mu, psi, lowMig, [0, 0], false, undefined, SUB, new Map([[P, i]])));
+            const mx = Math.max(...logZ); const w = logZ.map((z) => Math.exp(z - mx)); const s = w[0] + w[1];
+            return [w[0] / s, w[1] / s];
+        })();
+        expect(pP[0]).toBeCloseTo(ref[0], 4);
+    });
+
+    test('state-level helper: per-branch posteriors keyed (parent,child); root as a self-branch', () => {
+        const term = bdmmTerm({ types: ['t0', 't1'] });
+        const h = emptyHistory(smallTree, { 0: 't0', 1: 't1', 2: 't0' });
+        const init = term.sampleInitial(seededRNG(11), { history: h, extra: new Map() });
+        const extra = mode2Extra(smallTree, smallRoot, dated, init);
+        const perBranch = bdmmAncestralTypePosteriorsFromState(h, extra, ['t0', 't1']);
+        // Two internal nodes ⇒ two branch entries: P keyed (R,P); root R keyed as the self-branch (R,R).
+        expect(perBranch.size).toBe(2);
+        const pBranch = perBranch.get(makeBranchKey(R, P));
+        const rootBranch = perBranch.get(makeBranchKey(R, R));
+        expect(pBranch).toBeDefined();
+        expect(rootBranch).toBeDefined();
+        expect(pBranch![0] + pBranch![1]).toBeCloseTo(1, 12);
+        expect(rootBranch![0] + rootBranch![1]).toBeCloseTo(1, 12);
     });
 });
 
