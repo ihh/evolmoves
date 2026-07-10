@@ -44,7 +44,7 @@ import { buildClusterContext, ClusterContext } from './cluster-likelihood';
 import { crpLogDensity } from './cap2-crp';
 import { sampleDirichlet, logDirichletDensity } from '../substmodels/gtr';
 import {
-    buildF81PoissonQ, readCatClass, readProfiles, writeProfiles,
+    buildCatClassQ, readCatClass, readProfiles, writeProfiles, readRho,
     CAT_CLASS_SLOT, CAT_PROFILES_SLOT, CAT_ALPHA_SLOT,
 } from './cat';
 
@@ -54,7 +54,7 @@ import {
 function catSubLogL(
     history: History, ctx: ClusterContext,
     classOf: (h: string) => number, profileOf: (c: number) => Real[],
-    base: TKF92Params,
+    base: TKF92Params, rho?: Real[],
 ): Real {
     const prefelsByClass = new Map<number, PrecomputedFelsensteinParams>();
     let sum = 0;
@@ -62,7 +62,7 @@ function catSubLogL(
         const cid = classOf(ctx.colHash.get(col)!);
         let pf = prefelsByClass.get(cid);
         if (pf === undefined) {
-            const Qc = buildF81PoissonQ(profileOf(cid), base.sub);
+            const Qc = buildCatClassQ(profileOf(cid), rho, base.sub);
             pf = precomputeFelsensteinParams(Qc, history.branchLength, history.tree, ctx.root);
             prefelsByClass.set(cid, pf);
         }
@@ -115,6 +115,10 @@ export function catColumnChangingRepair(
     const baseEqm = base.sub.getRepresentativeDense().getEqmProbs();
     const aVec = new Array(A).fill(aPi);
     const alphaZ = (oldState.extra.get(CAT_ALPHA_SLOT)?.value as number[] | undefined)?.[0] ?? opts.alphaZ;
+    // CAT-GTR (\secref{cat-gtr}): the shared ρ is a GLOBAL vector, unchanged by a column-changing move
+    // (births/deaths don't touch it), so the SAME ρ scores both histories — the class matrices in
+    // \eqref{eq:catrepairhr} simply use the shared ρ; the born-seat cancellations are otherwise identical.
+    const rho = readRho(oldState.extra);
 
     const ctxOld = buildClusterContext(oldState.history);
     const ctxNew = buildClusterContext(proposedHistory);
@@ -174,9 +178,9 @@ export function catColumnChangingRepair(
     }
 
     // Class-aware likelihood correction (CAT − base, both histories).
-    const lCatNew = catSubLogL(proposedHistory, ctxNew, (h) => zPrime.get(h) ?? 0, (c) => workProfiles.get(c) ?? baseEqm, base);
+    const lCatNew = catSubLogL(proposedHistory, ctxNew, (h) => zPrime.get(h) ?? 0, (c) => workProfiles.get(c) ?? baseEqm, base, rho);
     const lBaseNew = baseSubLogL(proposedHistory, ctxNew, base);
-    const lCatOld = catSubLogL(oldState.history, ctxOld, (h) => z.get(h) ?? 0, profileOfOld, base);
+    const lCatOld = catSubLogL(oldState.history, ctxOld, (h) => z.get(h) ?? 0, profileOfOld, base, rho);
     const lBaseOld = baseSubLogL(oldState.history, ctxOld, base);
 
     // CRP projectivity ratio: crp(z over old) − crp(z' over new) (cancels the runner's Ewens priorDelta).

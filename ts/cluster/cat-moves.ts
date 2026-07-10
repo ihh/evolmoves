@@ -34,8 +34,9 @@ import { sliceSample } from '../slice';
 import { type Move } from '../moves/move';
 import { type MoveDescriptor } from '../moves/move-descriptor';
 import {
-    buildF81PoissonQ, readCatClass, readProfiles, writeProfiles, catBlockSizes,
-    CAT_CLASS_SLOT, CAT_PROFILES_SLOT, CAT_ALPHA_SLOT,
+    buildCatClassQ, readCatClass, readProfiles, writeProfiles, catBlockSizes,
+    readRho, normaliseSimplex,
+    CAT_CLASS_SLOT, CAT_PROFILES_SLOT, CAT_ALPHA_SLOT, CAT_RHO_SLOT,
 } from './cat';
 
 /** Draw index i with probability ∝ exp(logW[i]) (subtractive cumulative, logSumExp-normalised). */
@@ -121,6 +122,7 @@ class CatReassignGibbsOperator implements Move {
         const ctx = buildClusterContext(state.history);
         const { root } = ctx;
         const alphaZ = (state.extra.get(CAT_ALPHA_SLOT)?.value as number[] | undefined)?.[0] ?? alphaZ0;
+        const rho = readRho(state.extra);   // CAT-GTR shared exchangeabilities (undefined ⇒ F81/Poisson)
 
         // Working state: assignment (coord-key → class-id) + profiles (class-id → π).
         // Class-ids are arbitrary integers here (a monotonic counter); the final slot
@@ -144,7 +146,7 @@ class CatReassignGibbsOperator implements Move {
         const prefelsFor = (c: number): PrecomputedFelsensteinParams => {
             let pf = prefelsCache.get(c);
             if (pf === undefined) {
-                const Qc = buildF81PoissonQ(profiles.get(c)!, base.sub);
+                const Qc = buildCatClassQ(profiles.get(c)!, rho, base.sub);
                 pf = precomputeFelsensteinParams(Qc, state.history.branchLength, state.history.tree, root);
                 prefelsCache.set(c, pf);
             }
@@ -182,7 +184,7 @@ class CatReassignGibbsOperator implements Move {
             if (wasSingleton) auxPis.push(profiles.get(ci)!);
             while (auxPis.length < m) auxPis.push(sampleDirichlet(aVec, rng));
             for (const pi of auxPis) {
-                const Qa = buildF81PoissonQ(pi, base.sub);
+                const Qa = buildCatClassQ(pi, rho, base.sub);
                 const pf = precomputeFelsensteinParams(Qa, state.history.branchLength, state.history.tree, root);
                 logW.push(Util.log(alphaZ / m) + colLL(colI, pf));
                 candId.push(null); candPi.push(pi);
@@ -343,4 +345,60 @@ class CatAlphaSliceOperator implements Move {
 /** The CAT concentration α_c slice sampler (Gibbs). */
 export function catAlphaSliceOperator(priorShape: Real, priorRate: Real, sliceWidth: Real, weight: Real): Operator {
     return new CatAlphaSliceOperator(priorShape, priorRate, sliceWidth, weight);
+}
+
+/**
+ * CAT-GTR (`\secref{cat-gtr}`) — the SHARED exchangeability resample: a symmetric
+ * Dirichlet random-walk Metropolis move on the one `cat.rho` vector shared across all
+ * DP classes (each class keeps its own π).  `kind:'mh'`: the operator returns only the
+ * proposal Hastings ratio `log q(ρ|ρ') − log q(ρ'|ρ)`; the runner adds the target delta
+ * (every column rescored under its class matrix `Q^(c)=ρ·π^(c)` via the term's
+ * `'substitution-felsenstein'` override with the proposed ρ bound in `extra`) and the
+ * `Dirichlet(a_ρ)` prior delta (the term's `logProb`).
+ *
+ * ρ is scale-free (Q is unit-rate-rescaled per class); the identifiable quantity is the
+ * NORMALISED simplex `s=ρ/Σρ`, so the walk proposes `s' ~ Dirichlet(κ·s)` and STORES the
+ * simplex `s'` directly.  A fixed κ ⇒ no checkpoint state.
+ */
+class CatRhoSlideOperator implements Move {
+    readonly name = 'cat.rhoSlide';
+    readonly constraints = { preserves: [] };
+    readonly effectClass: EffectClass[] = ['param'];
+    readonly kind = 'mh' as const;
+    readonly weight: Real;
+    readonly descriptor: MoveDescriptor;
+
+    constructor(private readonly kappa: Real, weight: Real) {
+        this.weight = weight;
+        this.descriptor = catDescriptor({
+            name: this.name, samples: ['param'], kind: 'mh',
+            summary: 'CAT-GTR shared-ρ Dirichlet random-walk Metropolis resample of the pooled exchangeabilities.',
+            policy: 'Dirichlet(κ·ρ) random-walk proposal on the shared GTR exchangeability simplex',
+            db: 'db-validated', fixes: 'resamples the shared CAT-GTR exchangeabilities ρ',
+        });
+    }
+
+    propose(state: ChainState, rng: RandomNumberGenerator): { proposed: ChainState; logHR: Real } {
+        const kappa = this.kappa;
+        const rho = readRho(state.extra);
+        if (rho === undefined) return { proposed: state, logHR: 0 };   // not CAT-GTR (should not be scheduled)
+        const s = normaliseSimplex(rho);
+        const alphaFwd = s.map((p) => kappa * p);
+        const sNew = sampleDirichlet(alphaFwd, rng);
+        const alphaRev = sNew.map((p) => kappa * p);
+        // Hastings ratio for the Dirichlet-RW proposal: q(ρ|ρ')/q(ρ'|ρ).
+        const logHR = logDirichletDensity(s, alphaRev) - logDirichletDensity(sNew, alphaFwd);
+        // Numerical guard (mirrors cat.profileSlide): a component underflowing toward 0 makes κ·s a ~0
+        // Dirichlet concentration whose density blows up non-finite; a non-finite proposal HR is a clean
+        // self-reject.  Bit-neutral in the near-uniform regime.
+        if (!Number.isFinite(logHR)) return { proposed: state, logHR: -Infinity };
+        const extra = new Map(state.extra);
+        extra.set(CAT_RHO_SLOT, { kind: 'RealArray', value: sNew });
+        return { proposed: { history: state.history, extra }, logHR };
+    }
+}
+
+/** The CAT-GTR shared-ρ Dirichlet-RW MH resample. */
+export function catRhoSlideOperator(kappa = 500, weight = 1): Operator {
+    return new CatRhoSlideOperator(kappa, weight);
 }
