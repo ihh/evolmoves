@@ -409,3 +409,60 @@ informative prior; all rate parameters use multiplicative log-space random-walk 
 (multi-deme / SEIR) PhyDyn --- the coalescent analog of \secref{bdmm}, reusing the MASCO lineage
 bookkeeping of \secref{masco} with per-deme ODE-pinned $\popsize$ --- is a named increment.
 \cite{KuhnertEtAl2014}
+
+
+% --- macros local to this section -------------------------------------
+\providecommand{\treemarg}{p_{\mathrm{tree}}}   % tree prior's marginal on a node age
+
+\subsection{Calibrated tree prior (Heled--Drummond node-age correction)}
+\seclabel{calibratedtreeprior}
+
+The node-age calibration of \secref{nodecalibration} composes {\em multiplicatively} with the
+genealogy prior, which --- as flagged there --- {\em double-counts} the calibrated age against the
+tree prior's own marginal on that node: the induced marginal on $\nodeage_{m_k}$ is the product of
+the user's density and the tree prior's marginal, not the user's density alone
+\cite{HeledDrummond2012}.  This section gives the exact {\em conditioned} correction (the {\em
+calibrated} Yule / birth-death prior of \cite{HeledDrummond2012}) that removes the double count; it
+belongs to the conditioned-tree family of this appendix (it divides by a tree-process marginal,
+sharing the machinery of the fossilised birth-death \secref{fbd}).  It corrects the {\tt v1}
+multiplicative approximation of \secref{nodecalibration}, referenced here without editing that
+section; the correction is {\em opt-in}, the default remaining the naive multiplicative form.
+
+\paragraph{The conditioned density.}
+Let $\treemarg(\nodeage_{m}\mid\cdot)$ denote the genealogy prior's {\em marginal} density on the age
+of the calibrated node $m=\mrca(\calset)$ --- the density $\nodeage_m$ would have under the tree prior
+alone, integrating out every other node age.  Conditioning the tree process on the calibrated age
+(dividing out that marginal and reinstating the user's density) replaces the naive product of
+\secref{nodecalibration} by
+\begin{equation}
+\prob{\tree,\{\nodeage_n\}\mid\cdot}\;\cdot\;\prod_k
+  \frac{\prob{\nodeage_{m_k}\mid\caloffset_k,\theta_k}}{\treemarg(\nodeage_{m_k}\mid\cdot)},
+\eqnlabel{calibratedtreeprior}
+\end{equation}
+i.e.\ in log form each calibration term of \eqref{eq:nodeagecalibration} has
+$\log\treemarg(\nodeage_{m_k}\mid\cdot)$ {\em subtracted}.  The difference between
+\eqref{eq:calibratedtreeprior} and the naive product is exactly the double-counted marginal
+$\sum_k\log\treemarg(\nodeage_{m_k}\mid\cdot)$.  Under \eqref{eq:calibratedtreeprior} the calibrated
+node's induced marginal is the user's density $\prob{\nodeage_{m_k}\mid\caloffset_k,\theta_k}$ exactly
+(the tree prior's marginal cancels when the remaining node ages are integrated out), which is the
+recovery property the correction is designed to give.
+
+\paragraph{Root-age marginal under the constant-size coalescent.}
+The correction needs $\treemarg$ in closed form.  For a whole-tree {\em root} calibration
+($\calset=$ all $N$ contemporaneous leaves, $m=$ the grand MRCA) under the constant-size coalescent
+(\secref{coalescent}), the root age is the sum of the independent coalescent waiting times
+\begin{equation}
+\nodeage_{\mathrm{root}}=\sum_{\nlin=2}^{N}X_{\nlin},\qquad
+X_{\nlin}\sim\mathrm{Exp}\!\left(\lambda_{\nlin}\right),\quad
+\lambda_{\nlin}=\binom{\nlin}{2}\big/\popsize,
+\eqnlabel{coalrootmarginal}
+\end{equation}
+a hypoexponential with the (all distinct, strictly increasing) rates $\{\lambda_{\nlin}\}$, whose
+density is the distinct-rate partial-fraction mixture
+$\treemarg(t)=\sum_{\nlin}C_{\nlin}\lambda_{\nlin}e^{-\lambda_{\nlin}t}$,
+$C_{\nlin}=\prod_{j\neq \nlin}\lambda_{j}/(\lambda_{j}-\lambda_{\nlin})$; at $N=2$ it is
+$\mathrm{Exp}(1/\popsize)$.  The general {\em internal}-node marginal (a non-root calibrated clade)
+needs the conditional reconstructed-tree densities and ranked-history counts and is a named
+increment (again sharing the conditioned-tree machinery of \secref{fbd}); the naive multiplicative
+form of \secref{nodecalibration} remains the default, its bias mildest under this coalescent prior.
+\cite{HeledDrummond2012,Kingman1982}
