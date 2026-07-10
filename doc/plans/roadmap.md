@@ -61,7 +61,7 @@ Evidence cells are condensed to a status + a pointer; the full per-feature detai
 | F1.5 TKF92 oracle harness + 4-leaf SBC | ✓ | bl-saturation + mixing closures. |
 | F1.5 GTR oracle case | ~ | GTR term DB-validated; a dedicated `*gtr*` oracle fixture + (ρ,π) SBC still TODO. |
 | F1.6 Per-leaf annotation data plumbing | ✓ | `History.leafAnnotations` + `--leaf-annotations`/`--dates`; survives History ops. |
-| **F1.7 BEAST fast mode** (fixed-alignment + gaps-as-missing-data + indel-off profile) | ✗ | **Not started.** `doc/proposals/beast-fast-mode.md`; a `BuilderConfig`/manifest profile (`--beast-mode`), ★ DB-exact Felsenstein-only gate. §3 BEAST. |
+| **F1.7 BEAST fast mode** (fixed-alignment + gaps-as-missing-data + indel-off profile) | ~ | **Phase 1 MVP SHIPPED.** `--beast-mode` profile: `TargetConfig.indelOff` seam (`ts/mcmc.ts`), gaps→wildcard ingest remap (`ts/iupac.ts` `decodeResidue`/`tolerantInput`), `BEAST_MODE_DISABLED_MOVES` (re-aligning moves off, tree/length/param moves kept). ★ bit-exact Felsenstein-only reference gate (`beast-mode-felsenstein.test.ts`) + move-disable/config gate (`beast-mode-moves.test.ts`). Phase 2 (incremental CLV cache) deferred. §3 BEAST. |
 
 ### F2 — Model breadth: substitution, indel, site classes
 
