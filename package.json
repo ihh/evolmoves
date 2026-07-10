@@ -24,6 +24,8 @@
     "build:wasm:web": "cd rust && wasm-pack build --target web --out-dir pkg-web --features wasm",
     "build:wasm:mamba": "cd rust-mamba && CARGO_NET_GIT_FETCH_WITH_CLI=true RUSTFLAGS='--cfg getrandom_backend=\"wasm_js\"' wasm-pack build --target nodejs --out-dir pkg",
     "provenance": "node scripts/emit-kernel-provenance.mjs",
+    "gpu": "bash scripts/gpu.sh",
+    "gpu:check": "bash scripts/gpu.sh scripts/gpu-probe.ts",
     "test:stat": "jest --testPathPattern='_stat_' --testPathIgnorePatterns='/node_modules/|/_ultrastat_|/\\.claude/'",
     "test:ultrastat": "jest --testPathPattern='_ultrastat_' --testPathIgnorePatterns='/node_modules/|/\\.claude/'",
     "test:all": "jest --testPathIgnorePatterns='/node_modules/|/\\.claude/'",
