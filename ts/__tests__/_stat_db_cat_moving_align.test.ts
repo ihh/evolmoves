@@ -12,15 +12,20 @@
  *                      + crpLogDensity(blockSizes, α)                 [Ewens partition prior]
  *                      + Σ_block log E_{π~G_0}[ ∏_{col∈block} ColumnProb(col | Q_F81(π)) ]
  *
- * with the per-block G_0 integral estimated by a LARGE Monte-Carlo average over π~Dir(a_π·1), the
- * SAME fixed sample set (and the SAME fixed F81 prefels — branch lengths + tree are fixed) for every
- * state, so the reference is a deterministic zero-noise oracle.  A correct joint sampler's
- * (alignment ⊕ partition) marginal must match it; MC error is sized from the spread across
- * independent chains.  α is held fixed (`--weight-cat-alpha 0`) so the reference's Ewens factor is
- * exact.
+ * with the per-block G_0 integral  M_block = ∫ Dir(π|a_π) ∏_{col} ColumnProb(col|Q_F81(π)) dπ  estimated
+ * by DEFENSIVE-MIXTURE IMPORTANCE SAMPLING (proposal q = ½ Dir(a_π) + ½ Dir(a_π+κ·n_block), block-signature
+ * cached), NOT a plain π~Dir(a_π) average.  This matters: a plain-G_0 average is severely DOWNWARD-biased
+ * in log-space for likelihood-peaked (conserved) blocks — a bias that VARIES ACROSS ALIGNMENTS (as columns
+ * are born/destroyed) and so re-weights the ALIGNMENT marginal, inflating TV to ≈0.63 against a chain that
+ * is in fact DB-correct (proven by `cat-repair.test.ts` + the DB-validated align kernels).  The IS oracle
+ * covers both peaked and diffuse blocks ⇒ near-unbiased.  See
+ * `doc/findings/cat-moving-align-oracle-blocksum-is-2026-07-10.md`.  A correct joint sampler's
+ * (alignment ⊕ partition) marginal must match it; MC error is sized from the spread across independent
+ * chains.  α is held fixed (`--weight-cat-alpha 0`) so the reference's Ewens factor is exact.
  *
- * Env knobs: STAT_NUM_ITER (default 200000), STAT_CHAINS (6), STAT_MC (3000 profile samples),
- *            STAT_BURN_IN (5000), STAT_TV_MAX (0.05).  SMOKE with low STAT_NUM_ITER + STAT_MC.
+ * Env knobs: STAT_NUM_ITER (default 200000), STAT_CHAINS (6), STAT_MC (4000 IS profile samples/block),
+ *            STAT_KAPPA (4, IS proposal data-concentration), STAT_BURN_IN (5000), STAT_TV_MAX (0.05).
+ *            SMOKE with low STAT_NUM_ITER + STAT_MC.
  */
 import { parseTreeAndMSA, History } from '../history';
 import { runMCMC, MoveType } from '../mcmc-runner';
@@ -28,9 +33,9 @@ import { makeTKFLogLikelihoodComponents } from '../mcmc';
 import { catPoissonPrior, buildF81PoissonQ, readCatClass, CAT_ALPHA_SLOT } from '../cluster/cat';
 import { buildClusterContext } from '../cluster/cluster-likelihood';
 import { crpLogDensity } from '../cluster/cap2-crp';
-import { precomputeFelsensteinParams, ColumnLogProb, PrecomputedFelsensteinParams } from '../felsenstein';
+import { precomputeFelsensteinParams, ColumnLogProb } from '../felsenstein';
 import { ColumnResidues } from '../msa';
-import { sampleDirichlet } from '../substmodels/gtr';
+import { sampleDirichlet, logDirichletDensity } from '../substmodels/gtr';
 import { createDummyAlphabetMapping } from '../sequence';
 import { DenseRateMatrix } from '../submat';
 import { TKF92Params } from '../tkf';
@@ -85,7 +90,8 @@ describe('CAT moving-alignment repair is detailed-balance-correct on the joint (
     it('matches the exact profile-marginalised π̂ across independent chains (TV at floor)', async () => {
         const NUM_ITER = parseInt(process.env.STAT_NUM_ITER ?? '200000', 10);
         const CHAINS = parseInt(process.env.STAT_CHAINS ?? '6', 10);
-        const MC = parseInt(process.env.STAT_MC ?? '3000', 10);
+        const MC = parseInt(process.env.STAT_MC ?? '4000', 10);           // IS profile samples per distinct block
+        const KAPPA = parseFloat(process.env.STAT_KAPPA ?? '4');          // IS proposal data-concentration
         const BURN_IN = parseInt(process.env.STAT_BURN_IN ?? '5000', 10);
         const TV_MAX = parseFloat(process.env.STAT_TV_MAX ?? '0.05');
         const base = dnaBase();
@@ -121,39 +127,68 @@ describe('CAT moving-alignment repair is detailed-balance-correct on the joint (
             perChain.push(chainVisits);
         }
 
-        // --- Fixed F81 prefels for the MC profile samples (branch lengths + tree are FIXED). ---
-        const mcRng = mersenneTwisterRNG(999983);
+        // --- Per-block G_0 marginal via DEFENSIVE-MIXTURE IMPORTANCE SAMPLING (deterministic oracle). ---
+        // The reference's ONLY approximation is the per-block base-measure integral
+        //   M_block = ∫ Dir(π|a_π) ∏_{col∈block} ColumnProb(col|Q_F81(π)) dπ.
+        // A PLAIN π~Dir(a_π) Monte-Carlo average of this integrand is severely DOWNWARD-biased in
+        // log-space (Jensen) for any block whose likelihood peaks AWAY from the uniform profile
+        // (conserved / low-diversity columns): Dir(a_π) rarely samples near the peak, so `lse(logs)`
+        // is dominated by a few lucky draws and UNDER-estimates log M_block by several nats.  Because
+        // that bias grows with the block's likelihood-peakedness — which VARIES ACROSS ALIGNMENTS as
+        // columns are born/destroyed — it systematically re-weights the ALIGNMENT marginal while each
+        // fixed-alignment partition sub-marginal stays right (why the crude plain-MC oracle passed the
+        // 2-column `_stat_cat_db` fixed-alignment gate yet failed the moving gate at TV≈0.63; the
+        // chain, proven DB-exact by `cat-repair.test.ts` + the DB-validated align kernels, was correct,
+        // the ORACLE was biased — see `doc/findings/cat-moving-align-oracle-blocksum-is-2026-07-10.md`).
+        // Fix: an IMPORTANCE proposal  q = ½·Dir(a_π) + ½·Dir(a_π + κ·n_block)  (n_block = the block's
+        // pooled residue counts) that covers BOTH peaked (concentrated component) AND diffuse
+        // (G_0 component) blocks, giving a low-variance ⇒ near-unbiased log-estimate.  The estimate is
+        // cached by the block's residue signature (tree + branch lengths are FIXED across states, so a
+        // block's marginal depends only on its columns' residue patterns) — cheap despite many states.
+        const isRng = mersenneTwisterRNG(999983);
         const aVec = new Array(dna.length).fill(A_PI);
-        const prefels: PrecomputedFelsensteinParams[] = [];
-        for (let n = 0; n < MC; n++) {
-            const pi = sampleDirichlet(aVec, mcRng);
-            prefels.push(precomputeFelsensteinParams(buildF81PoissonQ(pi, base.sub), h0.branchLength, h0.tree, buildClusterContext(h0).root));
-        }
+        const root = buildClusterContext(h0).root;
         const indelOf = makeTKFLogLikelihoodComponents(base);
+        type Cols = ReturnType<typeof buildClusterContext>['msa'];
+        const blockMarginalCache = new Map<string, number>();
+        const logBlockMarginalIS = (cols: Cols, h: History): number => {
+            const sig = cols.map((col) => {
+                const res = ColumnResidues(col, h.seqs);
+                return [...res.entries()].sort((a, b) => a[0] - b[0]).map(([n, r]) => `${n}:${r}`).join(',');
+            }).sort().join('|');
+            const hit = blockMarginalCache.get(sig);
+            if (hit !== undefined) return hit;
+            const cnt = new Array(dna.length).fill(0);
+            for (const col of cols) for (const r of ColumnResidues(col, h.seqs).values()) if (r >= 0 && r < dna.length) cnt[r] += 1;
+            const alphaQ = aVec.map((a, i) => a + KAPPA * cnt[i]);
+            const logMix = (pi: number[]): number =>
+                lse([Math.log(0.5) + logDirichletDensity(pi, aVec), Math.log(0.5) + logDirichletDensity(pi, alphaQ)]);
+            const logs: number[] = [];
+            for (let n = 0; n < MC; n++) {
+                const pi = isRng() < 0.5 ? sampleDirichlet(aVec, isRng) : sampleDirichlet(alphaQ, isRng);
+                const pf = precomputeFelsensteinParams(buildF81PoissonQ(pi, base.sub), h.branchLength, h.tree, root);
+                let p = 0;
+                for (const col of cols) p += ColumnLogProb(ColumnResidues(col, h.seqs), col, h.tree, pf, root);
+                logs.push(p + logDirichletDensity(pi, aVec) - logMix(pi));   // IS weight Dir(π|a)/q(π)
+            }
+            const v = lse(logs) - Math.log(MC);
+            blockMarginalCache.set(sig, v);
+            return v;
+        };
 
-        // --- Exact profile-marginalised logπ per visited state (deterministic reference). ---
+        // --- Profile-marginalised logπ per visited state (deterministic reference). ---
         const logPi = new Map<string, number>();
         for (const [key, s] of snap) {
             const ctx = buildClusterContext(s.h);
             const cc = readCatClass(s.extra);
-            const byClass = new Map<number, typeof ctx.msa>();
+            const byClass = new Map<number, Cols>();
             for (const col of ctx.msa) {
                 const cid = cc.get(ctx.colHash.get(col)!) ?? 0;
                 (byClass.get(cid) ?? byClass.set(cid, []).get(cid)!).push(col);
             }
             const blockSizes: number[] = [];
             let blockSum = 0;
-            for (const cols of byClass.values()) {
-                blockSizes.push(cols.length);
-                // log E_{π~G0}[∏_{col} ColumnProb(col|π)] via the shared fixed MC prefels.
-                const logs: number[] = [];
-                for (let n = 0; n < MC; n++) {
-                    let p = 0;
-                    for (const col of cols) p += ColumnLogProb(ColumnResidues(col, s.h.seqs), col, s.h.tree, prefels[n], ctx.root);
-                    logs.push(p);
-                }
-                blockSum += lse(logs) - Math.log(MC);
-            }
+            for (const cols of byClass.values()) { blockSizes.push(cols.length); blockSum += logBlockMarginalIS(cols, s.h); }
             logPi.set(key, indelOf(s.h).logIndel + crpLogDensity(blockSizes, ALPHA) + blockSum);
         }
 
