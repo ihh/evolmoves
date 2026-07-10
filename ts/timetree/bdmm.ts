@@ -54,7 +54,7 @@
  * not exist yet, a named deferred increment).  Ownership: reads `tree.nodeTimes`; OWNS
  * `bdmm.Re` (length K), `bdmm.delta`, `bdmm.s`, `bdmm.migration` (length K(K−1)).
  */
-import { Tree, Node, degree, GetTreeNodes, Children } from '../tree';
+import { Tree, Node, degree, GetTreeNodes, Children, makeBranchKey, BranchKey } from '../tree';
 import { History } from '../history';
 import { ChainState, StateSlot, LogTargetTerm, Operator, OperatorAdaptArgs, EffectClass } from '../priors';
 import { type Move } from '../moves/move';
@@ -278,11 +278,17 @@ interface BdmmEvent { node: Node; age: number; sample: boolean; }
  * @param subSteps  optional RK4 substep count for the E-grid (and, via `grid.h`, the g-flow);
  *   a coarser grid is cheaper (used by the DB test for BOTH sampler and IS reference — DB-exact
  *   since they share the density code).  Default = `bdmmEsystem`'s `nEvents`-derived resolution.
+ * @param clampType  optional `node → type` map that CLAMPS the branching type of the given internal
+ *   node(s): at that node's merge every type-component except the clamped one is zeroed, so the
+ *   returned density is the joint marginal restricted to "node = that type" (Σ over all other typed
+ *   histories).  Undefined (every production call) leaves the walk BIT-IDENTICAL — it is the
+ *   independent, clamp-and-marginalise reference for {@link bdmmNodeTypePosteriors} (Z_i / Σ_j Z_j =
+ *   the per-node type posterior).
  */
 export function bdmmLogDensity(
     tree: Tree, nodeTimes: Map<Node, Real>, typeOf: Map<Node, number>,
     K: number, lambda: number[], mu: number[], psi: number[], migOffdiag: number[], rho: number[],
-    conditionOnSampling: boolean, originPrior?: number[], subSteps?: number,
+    conditionOnSampling: boolean, originPrior?: number[], subSteps?: number, clampType?: Map<Node, number>,
 ): Real {
     if (K < 1) return -Infinity;
     for (let i = 0; i < K; i++) {
@@ -353,6 +359,10 @@ export function bdmmLogDensity(
             }
             const merged = new Array<number>(K);
             for (let i = 0; i < K; i++) merged[i] = lambda[i] * flowed[0][i] * flowed[1][i];   // same-type birth
+            if (clampType !== undefined) {          // clamp-and-marginalise reference (default: no-op)
+                const ct = clampType.get(ev.node);
+                if (ct !== undefined) for (let i = 0; i < K; i++) if (i !== ct) merged[i] = 0;
+            }
             logD += rescale(merged);                // rescale after the merge too
             g.set(ev.node, merged); gAge.set(ev.node, ev.age); extant.add(ev.node);
         }
@@ -386,6 +396,246 @@ export function bdmmLogDensity(
     }
     if (!Number.isFinite(lp)) return -Infinity;
     return lp;
+}
+
+// ---------------------------------------------------------------------------
+// (3) The OUTSIDE (rootward) pass — ancestral-type reconstruction (node-label)
+// ---------------------------------------------------------------------------
+//
+// The INSIDE pass carries, up each extant branch, the K-vector conditional likelihood g_i(node)
+// = density of the SUBTREE below `node` given the lineage there is type i.  The OUTSIDE pass carries
+// the complementary K-vector h_i(node) = density of the REST of the tree (everything OUTSIDE node's
+// clade) given the lineage at node is type i, and the per-node type posterior is the inside×outside
+// product P(type=i | tree) ∝ g_i(node)·h_i(node), normalised over i (Felsenstein inside-outside on
+// the BD-migration process — the BDMM analog of MASCOT/Lemey ancestral-state reconstruction).
+//
+// Derivation of the h-flow.  Along a branch the inside vector evolves as dg/dage = A(age) g with
+//   A_ii = 2λ_i E_i(age) − (λ_i+μ_i+ψ_i+migOut_i),   A_ij = m_ij = G[i][j]  (i≠j),
+// i.e. exactly `gRHS`.  The total density Z = Σ_i h_i(age)·ĝ_i(age) must be CONSTANT along the branch
+// (it is the whole-tree density however we cut the branch), where ĝ(age)=Φ(age,ageₙ)g(node) is g
+// flowed up to `age`.  d/dage[hᵀĝ]=0 with dĝ/dage=Aĝ forces dh/dage = −Aᵀh, integrated DOWNWARD in
+// age (from parent age to child age).  The transpose swaps the migration direction (m_ji, the
+// MASCOT-style backward propagation): (Aᵀh)_i = A_ii h_i + Σ_{j≠i} G[j][i] h_j.
+//
+// Messages at a branching node p (children n,s; branching type k shared, same-type birth):
+//   g_k(p) = λ_k·Ĝ_{n,k}·Ĝ_{s,k}   (Ĝ = child g flowed up to age_p);  the outside message entering
+//   n's branch at age_p is  m^n_k = h_k(p)·λ_k·Ĝ_{s,k}  (outside-of-p × birth × the SIBLING subtree),
+// which flowed down to age_n gives h(n).  Rescaling any vector by a positive scalar cancels in the
+// per-node normalisation, so no cross-node offset bookkeeping is needed (unlike the density itself).
+
+/** Flow the outside vector `h` DOWN a branch from `ageHi` to `ageLo` (ageLo < ageHi) with RK4 on the
+ *  transpose flow `dh/dage = −Aᵀ(age) h` (age decreasing).  Uses the same E-grid + step resolution as
+ *  `flowBranch`.  Returns null on non-finite. */
+function flowBranchDown(
+    h: number[], ageHi: number, ageLo: number, grid: BdmmEGrid,
+    K: number, lambda: number[], mu: number[], psi: number[], migOut: number[], G: number[][],
+): number[] | null {
+    const w = ageHi - ageLo;
+    if (w <= 0) return h.slice();
+    const steps = Math.max(1, Math.ceil(w / grid.h));
+    const hstep = w / steps;
+    // dh_i/dage = −[ (2λ_iE_i − (λ_i+μ_i+ψ_i+migOut_i))·h_i + Σ_{j≠i} G[j][i]·h_j ]   (Aᵀ, transpose)
+    const rhs = (hv: number[], out: number[], Eage: number[]): void => {
+        for (let i = 0; i < K; i++) {
+            const diag = 2 * lambda[i] * Eage[i] - (lambda[i] + mu[i] + psi[i] + migOut[i]);
+            let migInT = 0;
+            for (let j = 0; j < K; j++) if (j !== i) migInT += G[j][i] * hv[j];   // TRANSPOSE: m_ji = G[j][i]
+            out[i] = -(diag * hv[i] + migInT);
+        }
+    };
+    let cur = h.slice();
+    const k1 = new Array<number>(K), k2 = new Array<number>(K), k3 = new Array<number>(K), k4 = new Array<number>(K);
+    const tmp = new Array<number>(K);
+    for (let s = 0; s < steps; s++) {
+        const a0 = ageHi - s * hstep;             // decreasing age
+        const E0 = eAt(grid, a0);
+        const Ehalf = eAt(grid, a0 - hstep / 2);
+        const E1 = eAt(grid, a0 - hstep);
+        const d = -hstep;                          // Δage per RK4 step (negative)
+        rhs(cur, k1, E0);
+        for (let i = 0; i < K; i++) tmp[i] = cur[i] + (d / 2) * k1[i];
+        rhs(tmp, k2, Ehalf);
+        for (let i = 0; i < K; i++) tmp[i] = cur[i] + (d / 2) * k2[i];
+        rhs(tmp, k3, Ehalf);
+        for (let i = 0; i < K; i++) tmp[i] = cur[i] + d * k3[i];
+        rhs(tmp, k4, E1);
+        const next = new Array<number>(K);
+        for (let i = 0; i < K; i++) {
+            const v = cur[i] + (d / 6) * (k1[i] + 2 * k2[i] + 2 * k3[i] + k4[i]);
+            if (!Number.isFinite(v)) return null;
+            next[i] = v;
+        }
+        cur = next;
+    }
+    return cur;
+}
+
+/** Normalise a non-negative vector to sum 1 (uniform fallback on a degenerate ≤0 sum). */
+function normaliseVec(v: number[]): number[] {
+    let sum = 0;
+    for (const x of v) sum += x > 0 ? x : 0;
+    const K = v.length;
+    if (!(sum > 0) || !Number.isFinite(sum)) return new Array<number>(K).fill(1 / K);
+    return v.map((x) => (x > 0 ? x / sum : 0));
+}
+
+/** The result of {@link bdmmNodeTypePosteriors}: a per-INTERNAL-node type posterior (length-K,
+ *  summing to 1), the child→parent map (for keying a branch report), and the root node id. */
+export interface BdmmNodePosteriors {
+    posteriors: Map<Node, number[]>;   // internal node → P(type=i | tree, params), length K, Σ=1
+    parentOf: Map<Node, Node>;         // internal node → its parent internal node (root absent)
+    root: Node;                        // -1 when the tree has no coalescence / invalid
+}
+
+/**
+ * The BDMM ancestral-type reconstruction: run the INSIDE g-pass (reusing `bdmmEsystem`/`flowBranch`
+ * verbatim, storing per-node g + per-child flowed-up ĝ), then the OUTSIDE h-pass, and read off the
+ * per-internal-node type posterior `P(type=i)∝ g_i·h_i`.  DENSITY-NEUTRAL: a pure readout that does
+ * not touch `bdmmLogDensity` (whose numbers the DB gate pins).  Leaf types are OBSERVED (a leaf
+ * posterior is a trivial one-hot), so only internal nodes are reported.  Params/args mirror
+ * `bdmmLogDensity` (build λ,μ,ψ from R_e/δ/s upstream). */
+export function bdmmNodeTypePosteriors(
+    tree: Tree, nodeTimes: Map<Node, Real>, typeOf: Map<Node, number>,
+    K: number, lambda: number[], mu: number[], psi: number[], migOffdiag: number[], rho: number[],
+    originPrior?: number[], subSteps?: number,
+): BdmmNodePosteriors {
+    const empty: BdmmNodePosteriors = { posteriors: new Map(), parentOf: new Map(), root: -1 };
+    if (K < 1) return empty;
+
+    // --- Event timeline + root (mirrors bdmmLogDensity) ------------------------------------------
+    const events: BdmmEvent[] = [];
+    let root: Node | undefined; let rootAge = -Infinity; let nLeaf = 0, nInternal = 0;
+    for (const n of GetTreeNodes(tree)) {
+        const t = nodeTimes.get(n);
+        if (t === undefined) return empty;
+        if (degree(n, tree) <= 1) {
+            nLeaf += 1;
+            const ty = typeOf.get(n);
+            if (ty === undefined || ty < 0 || ty >= K) return empty;
+            events.push({ node: n, age: t, sample: true });
+        } else {
+            nInternal += 1;
+            events.push({ node: n, age: t, sample: false });
+            if (t > rootAge) { rootAge = t; root = n; }
+        }
+    }
+    if (root === undefined || nInternal !== nLeaf - 1 || !(rootAge > 0) || !Number.isFinite(rootAge)) return empty;
+
+    const grid = bdmmEsystem(K, lambda, mu, psi, migOffdiag, rho, rootAge, events.length, subSteps);
+    if (grid === null) return empty;
+    const G = migrationGenerator(migOffdiag, K);
+    const migOut = new Array<number>(K);
+    for (let i = 0; i < K; i++) migOut[i] = -G[i][i];
+
+    events.sort((a, b) => (a.age - b.age) || (a.sample === b.sample ? 0 : a.sample ? -1 : 1));
+
+    // --- INSIDE pass (young→old), storing g(node) + per-child ĝ flowed up to the parent age -------
+    const g = new Map<Node, number[]>();          // node → g-vector at its own age
+    const gAge = new Map<Node, number>();
+    const gUp = new Map<Node, number[]>();          // child → its g flowed up to the parent's age
+    const parentOf = new Map<Node, Node>();
+    const extant = new Set<Node>();
+    for (const ev of events) {
+        if (ev.sample) {
+            const ty = typeOf.get(ev.node)!;
+            const v = new Array<number>(K).fill(0); v[ty] = psi[ty];
+            g.set(ev.node, v); gAge.set(ev.node, ev.age); extant.add(ev.node);
+        } else {
+            const kids = Children(ev.node, tree, root);
+            if (kids.length !== 2) return empty;
+            const flowed: number[][] = [];
+            for (const c of kids) {
+                const gc = g.get(c), ac = gAge.get(c);
+                if (gc === undefined || ac === undefined) return empty;
+                const fl = flowBranch(gc, ac, ev.age, grid, K, lambda, mu, psi, migOut, G);
+                if (fl === null) return empty;
+                rescale(fl);                        // uniform scale (cancels in the per-node posterior)
+                gUp.set(c, fl); parentOf.set(c, ev.node);
+                flowed.push(fl); extant.delete(c);
+            }
+            const merged = new Array<number>(K);
+            for (let i = 0; i < K; i++) merged[i] = lambda[i] * flowed[0][i] * flowed[1][i];
+            rescale(merged);
+            g.set(ev.node, merged); gAge.set(ev.node, ev.age); extant.add(ev.node);
+        }
+    }
+
+    // --- OUTSIDE pass (old→young): h(root)=π, then push messages down to the children -------------
+    const pi = originPrior ?? new Array<number>(K).fill(1 / K);
+    const h = new Map<Node, number[]>();
+    h.set(root, pi.slice());
+    const posteriors = new Map<Node, number[]>();
+    const internalDesc = events.filter((e) => !e.sample).sort((a, b) => b.age - a.age);   // oldest first
+    for (const ev of internalDesc) {
+        const p = ev.node;
+        const hp = h.get(p);
+        if (hp === undefined) continue;             // unreachable (parent processed first)
+        const gp = g.get(p)!;
+        const post = new Array<number>(K);
+        for (let i = 0; i < K; i++) post[i] = gp[i] * hp[i];
+        posteriors.set(p, normaliseVec(post));
+
+        const kids = Children(p, tree, root);
+        if (kids.length !== 2) continue;
+        const [c0, c1] = kids;
+        const gUp0 = gUp.get(c0)!, gUp1 = gUp.get(c1)!;   // each child's ĝ flowed up to age_p
+        const childInfo: [Node, number[]][] = [[c0, gUp1], [c1, gUp0]];   // child, SIBLING's ĝ
+        for (const [child, sibUp] of childInfo) {
+            if (degree(child, tree) <= 1) continue;  // leaf child: type observed, no h needed
+            const msg = new Array<number>(K);
+            for (let i = 0; i < K; i++) msg[i] = hp[i] * lambda[i] * sibUp[i];
+            rescale(msg);
+            const hc = flowBranchDown(msg, ev.age, gAge.get(child)!, grid, K, lambda, mu, psi, migOut, G);
+            if (hc === null) continue;
+            rescale(hc);
+            h.set(child, hc);
+        }
+    }
+    return { posteriors, parentOf, root };
+}
+
+/**
+ * State-level BDMM ancestral-type reconstruction: read the `bdmm.*` slots + node times off a
+ * `{history, extra}` sample, build λ,μ,ψ from R_e/δ/s, and return the per-BRANCH type posterior
+ * (branch = parent→child, keyed by `BranchKey`).  The ROOT (no parent branch) is keyed by its
+ * SELF-branch `makeBranchKey(root,root)`.  The value is the length-K posterior vector; the report
+ * layer slices one component per type.  Empty map when the state is not a valid Mode-2 BDMM state. */
+export function bdmmAncestralTypePosteriorsFromState(
+    history: History, extra: Map<string, StateSlot>, types: string[],
+    opts: { annotationKind?: string; samplingFraction?: number[]; originPrior?: number[]; subSteps?: number } = {},
+): Map<BranchKey, number[]> {
+    const K = types.length;
+    const out = new Map<BranchKey, number[]>();
+    if (K < 1) return out;
+    const nodeTimes = nodeTimesFromState(extra);
+    if (nodeTimes === undefined) return out;
+    const rd = (slot: string): Real[] | undefined => { const sl = extra.get(slot); return sl ? (sl.value as Real[]) : undefined; };
+    const reArr = rd(RE_SLOT), deltaArr = rd(DELTA_SLOT), sArr = rd(S_SLOT);
+    if (reArr === undefined || deltaArr === undefined || sArr === undefined) return out;
+    if (reArr.length !== K) return out;
+    const nOff = K * (K - 1);
+    const mig = nOff > 0 ? (rd(MIG_SLOT) ?? new Array<number>(nOff).fill(0)) : [];
+    if (mig.length !== nOff) return out;
+    const delta = deltaArr[0], s = sArr[0];
+    if (!(delta > 0) || !(s > 0) || !(s < 1)) return out;
+    const lambda: number[] = [], mu: number[] = [], psi: number[] = [];
+    for (let i = 0; i < K; i++) {
+        if (!(reArr[i] > 0) || !Number.isFinite(reArr[i])) return out;
+        const q = lambdaMuPsiFromReDeltaS(reArr[i], delta, s);
+        lambda.push(q.lambda); mu.push(q.mu); psi.push(q.psi);
+    }
+    const rho = opts.samplingFraction ?? new Array<number>(K).fill(0);
+    let typeOf: Map<Node, number>;
+    try { typeOf = readTypes(history, opts.annotationKind ?? 'phylogeography.deme', types); } catch { return out; }
+    const { posteriors, parentOf, root } = bdmmNodeTypePosteriors(
+        history.tree, nodeTimes, typeOf, K, lambda, mu, psi, mig, rho, opts.originPrior, opts.subSteps);
+    if (root < 0) return out;
+    for (const [node, post] of posteriors) {
+        const p = parentOf.get(node);
+        const bk = p === undefined ? makeBranchKey(node, node) : makeBranchKey(p, node);
+        out.set(bk, post);
+    }
+    return out;
 }
 
 // ---------------------------------------------------------------------------

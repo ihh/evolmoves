@@ -192,6 +192,42 @@ export async function buildTraceReportSources(
         });
     }
 
+    // --- BDMM: per-node ancestral-type posterior (node-quantity, one source per type) ----------
+    // The OUTSIDE (rootward) pass of `bdmm.ts` gives P(type=i | tree) at each internal node; we emit
+    // K node-quantity ReportSources (one per type label), each writing the trace-averaged posterior
+    // probability of THAT type per branch (branch = parent→child; the root as a self-branch).  A tiny
+    // per-sample cache avoids recomputing the whole outside pass K times per sample.
+    if (opts.bdmm) {
+        const explicit = opts.bdmmResolvedTypes ?? (opts.bdmmTypes
+            ? String(opts.bdmmTypes).split(',').map((x: string) => x.trim()).filter((x: string) => x.length > 0)
+            : undefined);
+        const types: string[] = Array.isArray(explicit) ? explicit : [];
+        if (types.length > 0) {
+            const { bdmmAncestralTypePosteriorsFromState } = await import('./timetree/bdmm');
+            const rho = (opts.bdmmRho !== undefined && opts.bdmmRho !== '') ? parseFloat(opts.bdmmRho) : 0;
+            const samplingFraction = types.map(() => rho);
+            const cache = new WeakMap<Map<string, StateSlot>, Map<number, number[]>>();
+            const posteriorsFor = (sample: TraceSample): Map<number, number[]> => {
+                const hit = cache.get(sample.extra);
+                if (hit) return hit;
+                const per = bdmmAncestralTypePosteriorsFromState(sample.history, sample.extra, types, { samplingFraction });
+                cache.set(sample.extra, per);
+                return per;
+            };
+            types.forEach((label, ti) => {
+                sources.push({
+                    outputType: 'node-quantity', name: `bdmm-anctype-${label}`, label: `p_${label}`,
+                    extract(sample: TraceSample) {
+                        const per = posteriorsFor(sample);
+                        const m = new Map<number, number>();
+                        for (const [bk, post] of per) m.set(bk, post[ti] ?? 0);
+                        return m;
+                    },
+                });
+            });
+        }
+    }
+
     // --- growth coalescent (exponential): Ne(age) = Ne0·exp(−g·age) ----------------------------
     if (opts.growthCoalescentExp) {
         const { nodeTimesFromState } = await import('./tree-state');
@@ -249,5 +285,5 @@ function makeNeAgeSource(
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- raw commander opts
 export function wantsTraceReports(opts: any): boolean {
     return !!(opts.sampleSiteOmega || opts.sampleRaserPersite || opts.branchSiteOmega
-        || opts.bdsir || opts.phydyn || opts.growthCoalescentExp || opts.growthCoalescentLogistic);
+        || opts.bdsir || opts.phydyn || opts.bdmm || opts.growthCoalescentExp || opts.growthCoalescentLogistic);
 }
