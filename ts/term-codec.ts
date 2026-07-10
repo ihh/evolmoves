@@ -39,6 +39,7 @@ import { yuleTerm } from './timetree/yule';
 import { birthDeathTerm } from './timetree/birth-death';
 import { strictClockTerm, uclnClockTerm } from './timetree/clocks';
 import { timeTreeMovesTerm, timeTreeRateMovesTerm } from './timetree/moves';
+import { tipDatePriorTerm, type TipDateSpec } from './timetree/tip-dates';
 import { mixfragIndelTarget, MixfragIndelOpts, mixfragSamplingTarget, MixfragSampleOpts } from './substmodels/mixfrag';
 import { columnCRPCap2Prior, ColumnCRPCap2Opts } from './cluster/column-crp';
 import { columnDynfieldPrior, ColumnDynfieldOpts } from './cluster/column-dynfield';
@@ -89,7 +90,8 @@ export type LogTargetTermSpec =
   | { type: 'strictClock'; opts: { logMean?: number; logSd?: number } }
   | { type: 'uclnClock'; opts: { logMean?: number; logSd?: number } }
   | { type: 'timeTreeMoves'; opts: { logScaleBound?: number } }
-  | { type: 'timeTreeRateMoves'; opts: { logScaleBound?: number } };
+  | { type: 'timeTreeRateMoves'; opts: { logScaleBound?: number } }
+  | { type: 'tipDatePrior'; specs: TipDateSpec[]; windowScale?: number; weight?: number };
 
 /** The discriminator strings, handy for tests/assertions. */
 export type LogTargetTermSpecType = LogTargetTermSpec['type'];
@@ -196,6 +198,7 @@ const TERM_BUILDERS = {
   uclnClock: (spec) => uclnClockTerm(spec.opts),
   timeTreeMoves: (spec) => timeTreeMovesTerm(spec.opts),
   timeTreeRateMoves: (spec) => timeTreeRateMovesTerm(spec.opts),
+  tipDatePrior: (spec) => tipDatePriorTerm({ specs: spec.specs, windowScale: spec.windowScale, weight: spec.weight }),
 } satisfies {
   [T in LogTargetTermSpecType]: (spec: Extract<LogTargetTermSpec, { type: T }>, ctx: BuildTermContext) => LogTargetTerm;
 };

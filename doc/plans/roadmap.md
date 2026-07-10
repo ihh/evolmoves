@@ -92,7 +92,7 @@ Evidence cells are condensed to a status + a pointer; the full per-feature detai
 | F3.2 Time-tree representation + operators (Mode 2) | ✓ | `ts/tree-state.ts`; canonical `nodeTimes`/`clockRates`/`root` slots. |
 | F3.3 Calibration nodes + monophyly constraints | ~ | `monophylyConstraintTerm` + `nodeAgeCalibrationTerm` shipped (Extension I pluggable attach). Remaining: calibration-density recovery/SBC test; Heled-Drummond calibrated-tree-prior correction (v2). §3 Phylodynamics. |
 | F3.4 Relaxed clock (strict + UCLN) | ✓ | Strict up-down Jacobian κ↓=1 fix DB-gated. Strict is fixed-topology in Mode-2 v1. |
-| F3.5 Tip-dating (serial coalescent) | ~ | `--dates` heterochronous coalescent shipped. Remaining: sampled tip-date UNCERTAINTY (leaf-age prior + bounded move); calendar-date string parsing. §3 Phylodynamics. |
+| F3.5 Tip-dating (serial coalescent) | ✓ | `--dates` heterochronous coalescent + sampled tip-date UNCERTAINTY (`--date-uncertainty`: per-tip leaf-age prior + bounded slide move, DB-gated `_stat_db_tip_date`) shipped. Remaining: calendar-date string parsing (numeric decimal-year only). §3 Phylodynamics. |
 | F3.6 Phylogeography (Lemey trait CTMC + MASCO structured coalescent, serial) | ~ | Both shipped (`--trait-ctmc`, `--masco`; serial MASCO). Remaining: skyline `Ne(t)`; `--trait-ctmc`×`--masco` compose; multi-chain; SBC gates. §3 Phylodynamics. |
 | F3/P0 BDSKY (R_e(t) skyline) | ✓ | `ts/timetree/bdsky.ts`, DB-validated. |
 | F3/P1a BDSIR (mechanistic R_e(t)) | ✓ | `ts/timetree/bdsir.ts`, DB-validated. |
@@ -212,8 +212,9 @@ vs later where it helps.
   SBC gates · *(M)*.
 - **F3.3 calibration**: a calibration-density recovery/SBC test; the Heled-Drummond
   calibrated-tree-prior double-count correction (v2) · *(M)*.
-- **F3.5 tip-dating**: sampled tip-date uncertainty (leaf-age prior + bounded move);
-  calendar-date string parsing · *(S–M)*.
+- **F3.5 tip-dating**: ~~sampled tip-date uncertainty (leaf-age prior + bounded move)~~
+  **SHIPPED (2026-07-10)** — `--date-uncertainty`, `\secref{tipdateuncertainty}`, DB-gated;
+  remaining: calendar-date string parsing · *(S)*.
 - ~~**I(t) / trajectory rendering** for BDSIR / PhyDyn / growth-coalescent~~ **SHIPPED
   (2026-07-10)** — trace-averaged `trajectory` reports (R_e(age) for BDSIR, prevalence I(t)
   for PhyDyn, Ne(age) for the growth coalescent) via the shared OutputType→renderer plumbing
