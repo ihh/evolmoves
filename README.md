@@ -132,7 +132,9 @@ The default CPU/WASM backend is bit-exact and reproducible.
 `npx evolmoves --help` lists every flag (grouped by category). Subcommands `init`
 (build an initial alignment from unaligned FASTA), `import` (convert a BEAST2 XML
 into a runnable manifest + sidecars), `launch` (re-run a saved manifest),
-`consensus-alignment`, and `posterior-predictive` cover the surrounding workflow.
+`model-finder` (rank a menu of substitution models + rate schemes for a fixed
+alignment by AIC/AICc/BIC, ModelFinder-style), `consensus-alignment`, and
+`posterior-predictive` cover the surrounding workflow.
 
 No install needed to just try it out: **evolbrew.org** runs the kernel in-browser via WASM,
 with a live dashboard and results view, and lets you optionally contribute compute to a
