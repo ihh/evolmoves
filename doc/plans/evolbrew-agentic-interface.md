@@ -279,20 +279,29 @@ produce a wrong or silently-degraded analysis.
 
 ## 7. Build order (maps onto existing plan phases)
 
-1. **Complete the descriptor set** (execution-plan §0C) + ship `emit-registry` →
-   `registry.json`. *Prerequisite for everything.*
-2. **`buildRunFromConfig` + `validateComposition`** (compatibility-by-default §3e) —
-   the typed structured-input API. *The agent's write target.*
-3. **Auto-generate the MCP server** from the registry (roadmap hook). *The agent's
-   read/act surface.*
+1. **Complete the descriptor set** + `emit-registry` → `registry.json`. **SHIPPED** (was
+   found already done during the S2 status audit — `allPlugins()` + `scripts/emit-registry.ts`).
+2. **`buildRunFromConfig` + `validateComposition`** (compatibility-by-default §3e). **SHIPPED
+   (2026-07-09)** — `validateComposition`/`assertComposition` (S2.2) + the browser-safe
+   `buildRunFromConfig` (S2.3a/b, `ts/evolbrew/build-run.ts`).
+3. **Auto-generate the MCP server** from the registry. **SHIPPED (2026-07-09) — Host A functionally
+   complete.** `ts/agent/tools.ts` = the host-agnostic, browser-safe capability API (`listModels`/
+   `describeModel`/`checkComposition`/`buildRun` + the `RunHost` interface + `launch`/`get_diagnostics`/
+   `stop`/`summarize_results`; `callAgentTool` async dispatch, `AGENT_TOOLS` schemas). `ts/mcp/server.ts`
+   = the stdio MCP server over `@modelcontextprotocol/sdk` (`npm run mcp`); `ts/mcp/run-host.ts` =
+   the in-process `NodeRunHost` (mirrors the web worker's progress/cancel/yield/samples). 8 tools live;
+   only `import_beast` deferred (needs `beastToBuilderConfig`). Ledger tools deliberately ABSENT
+   (human-gate rail). Autonomous launch. Both agent hosts consume the SAME `ts/agent/tools.ts`;
+   Host B (browser) will add a `WorkerRunHost` implementation of `RunHost`.
 4. **NL → BuilderConfig** (Layer 2) + **results narration** (Layer 5) — the LLM
-   layers consuming the descriptor `doc`/`OutputType` semantics.
-5. **Diagnose → propose-delta reasoner** (Layer 4) over `--diagnostics-json` +
+   layers consuming the descriptor `doc`/`OutputType` semantics. *NEXT (the genuinely-new reasoners).*
+5. **Diagnose → propose-delta reasoner** (Layer 4) over diagnostics +
    `convergenceReport`, bounded by the safe-delta boundary.
 6. **Autonomous mode** — the closed loop run unattended to a convergence target.
 
-Steps 1–3 are mostly *plumbing that already has a home in existing plans*; steps 4–6
-are the genuinely new agentic capability.
+Steps 1–3 are **DONE** (the plumbing); steps 4–6 are the genuinely new agentic capability
+(the LLM reasoners + the closed loop). Host B (in-browser pasted-key agent, §10) = a `WorkerRunHost`
++ the key UX + the client-side loop, riding on the same capability API.
 
 ---
 
