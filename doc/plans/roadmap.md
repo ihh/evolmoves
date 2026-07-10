@@ -88,7 +88,7 @@ Evidence cells are condensed to a status + a pointer; the full per-feature detai
 |---|---|---|
 | F3 core: Mode-2 time-trees, coalescent, strict + UCLN clocks, calibration mandate, time-valid moves | ✓ | F3 increments 1–6, all DB-validated. |
 | F3.1 Tree priors: Yule, constant-rate birth-death, FBD | ✓ | `ts/timetree/{yule,birth-death,fbd}.ts`; generative SBC for Yule/crBD. |
-| F3.1 FBD sampled ancestors (r<1, degree-2 + SA moves) | ✗ | Deferred (named). `\cite{Gavryushkina2014}`. §3 Phylodynamics. |
+| F3.1 FBD sampled ancestors (r<1, degree-2 + SA moves) | ~ | Density + RJMCMC toggle SHIPPED + DB-gated at the tree-prior level (`ts/timetree/fbd.ts` `fbdLogDensitySA`/`makeSampledAncestorToggle`, `\secref{fbdsa}`, `_stat_db_fbd_sa`). `--fbd-removal-prob`/`--weight-fbd-sa`. End-to-end degree-2-node substitution/alignment likelihood integration deferred (CLI-guarded). `\cite{Gavryushkina2014}`. |
 | F3.2 Time-tree representation + operators (Mode 2) | ✓ | `ts/tree-state.ts`; canonical `nodeTimes`/`clockRates`/`root` slots. |
 | F3.3 Calibration nodes + monophyly constraints | ~ | `monophylyConstraintTerm` + `nodeAgeCalibrationTerm` shipped (Extension I pluggable attach). Remaining: calibration-density recovery/SBC test; Heled-Drummond calibrated-tree-prior correction (v2). §3 Phylodynamics. |
 | F3.4 Relaxed clock (strict + UCLN) | ✓ | Strict up-down Jacobian κ↓=1 fix DB-gated. Strict is fixed-topology in Mode-2 v1. |
@@ -178,7 +178,11 @@ vs later where it helps.
 
 **Near-term**
 - **F3.1 FBD sampled ancestors** (r<1, degree-2 nodes + SA moves) · *(M)* ·
-  `\cite{Gavryushkina2014}`; shares FBD conditioned-tree machinery.
+  `\cite{Gavryushkina2014}`. **Tree-prior level SHIPPED** (`\secref{fbdsa}`: `fbdLogDensitySA`
+  removal-probability density + the `makeSampledAncestorToggle` RJMCMC leaf↔SA move; r=1
+  bit-reduces to `fbdLogDensity`; DB-gated `_stat_db_fbd_sa`; `--fbd-removal-prob`/`--weight-fbd-sa`).
+  **Remaining (deferred, CLI-guarded):** end-to-end integration of degree-2 sampled-ancestor
+  nodes with the substitution/alignment likelihood (leaf ⟺ degree 1 today); a generative SBC.
 - **F3/P3b EpiInf / BDMM-Prime** — the queued next increment · *(L)* ·
   `doc/findings/phylodynamics-roadmap-2026-07-01.md`.
 

@@ -42,11 +42,11 @@
  * Ownership: reads the SYSTEM-OWNED `tree.nodeTimes` slot; OWNS `bd.diversification`,
  * `bd.turnover`, `fbd.serialRate`.
  */
-import { Tree, Node, degree, GetTreeNodes } from '../tree';
+import { Tree, Node, degree, GetTreeNodes, BranchKey, makeBranchKey, parseBranch, getDirectedTopology } from '../tree';
 import { ChainState, StateSlot, LogTargetTerm, OperatorAdaptArgs, EffectClass } from '../priors';
 import { type Move } from '../moves/move';
 import { paramSlideDescriptor, type MoveDescriptor } from '../moves/move-descriptor';
-import { nodeTimesFromState } from '../tree-state';
+import { nodeTimesFromState, rootFromState } from '../tree-state';
 import { rootAgeLogPrior } from './yule';
 import { lambdaMuFromDiversificationTurnover } from './birth-death';
 import { Real, RandomNumberGenerator, Util } from '../mathutil';
@@ -54,6 +54,10 @@ import { Real, RandomNumberGenerator, Util } from '../mathutil';
 const DIVERSIFICATION_SLOT = 'bd.diversification';   // d = λ − μ  (>0)
 const TURNOVER_SLOT = 'bd.turnover';                 // ε = μ/λ    (∈ [0,1))
 const SERIAL_RATE_SLOT = 'fbd.serialRate';           // ψ          (>0)
+/** Sampled-ancestor node ids (degree-2 serial samples that were NOT removed on sampling;
+ *  the `\secref{fbdsa}` r<1 generalisation).  IntegerArray of Node ids; absent/empty ⇒ the
+ *  removal FBD (`\secref{fbd}`). */
+const SAMPLED_ANCESTOR_SLOT = 'fbd.sampledAncestors';
 
 /** A tip at an age below this is treated as EXTANT (present-day, ρ-sampled); above it,
  *  SERIAL (ψ-sampled).  The Mode-2 seeder pins the most-recent tip to age 0 exactly. */
@@ -152,6 +156,83 @@ export function fbdLogDensity(
     return lp;
 }
 
+/**
+ * The sampled-ancestor FBD reconstructed-tree log-density (`\eqref{eq:fbdsadensity}`,
+ * Gavryushkina et al. 2014), the removal-probability `r < 1` generalisation of
+ * `fbdLogDensity`.  Serial samples split into terminal fossils (degree-1 tips) with ages
+ * `serialTipAges` and SAMPLED ANCESTORS (degree-2 nodes) with ages `sampledAncestorAges`.
+ *
+ * Relative to `\eqref{eq:fbddensity}`:
+ *   - a terminal fossil at age z contributes `log(ψ(r + (1−r)E(z))) − log q(z)`
+ *     (removal `ψr` OR non-removal-then-no-sampled-descendant `ψ(1−r)E(z)`);
+ *   - a sampled ancestor at age a contributes `log(ψ(1−r))` — its propagator telescopes to 1
+ *     (one incident edge above, one below).
+ * At `r = 1` the fossil term is `log ψ` (matching `fbdLogDensity`) and the SA term is
+ * `log 0 = −∞`, so any sampled ancestor is forbidden and — with `sampledAncestorAges = []` —
+ * the density equals `fbdLogDensity` to machine precision (the load-bearing reduction).
+ *
+ * @param internalAgesAsc  the `N−1` branching-node ages ASCENDING (last = root); SAs excluded.
+ * @param serialTipAges    ages of the degree-1 terminal fossils (age>0).
+ * @param sampledAncestorAges  ages of the degree-2 sampled ancestors (age>0).
+ * @param nExtant          number of extant tips (age 0, ρ-sampled).
+ * @param removalProb      r ∈ [0,1]; r=1 recovers the removal FBD (`fbdLogDensity`).
+ */
+export function fbdLogDensitySA(
+    internalAgesAsc: number[], serialTipAges: number[], sampledAncestorAges: number[],
+    nExtant: number, lambda: Real, mu: Real, psi: Real, rho: Real, removalProb: Real,
+    conditionOnSampling: boolean,
+): Real {
+    if (!(lambda > 0) || !Number.isFinite(lambda)) return -Infinity;
+    if (!(mu >= 0) || !Number.isFinite(mu)) return -Infinity;
+    if (!(psi >= 0) || !Number.isFinite(psi)) return -Infinity;
+    if (!(rho > 0) || !(rho <= 1) || !Number.isFinite(rho)) return -Infinity;
+    if (!(removalProb >= 0) || !(removalProb <= 1) || !Number.isFinite(removalProb)) return -Infinity;
+    const nInternal = internalAgesAsc.length;
+    const nSerial = serialTipAges.length;
+    const nSA = sampledAncestorAges.length;
+    const N = nExtant + nSerial;                     // TIPS only (SAs are not tips)
+    if (nInternal < 1 || N < 2) return -Infinity;
+    // A binary reconstructed tree with N tips (origin = root) has N−1 branching nodes;
+    // sampled ancestors are degree-2 and do NOT add branching nodes.
+    if (nInternal !== N - 1) return -Infinity;
+    const rootAge = internalAgesAsc[nInternal - 1];
+
+    let lp = (nExtant > 0 ? nExtant * Util.log(rho) : 0)
+        + (N - 1) * Util.log(lambda);
+    // Branching nodes: Σ log q(t_i), plus the extra origin q(t_root) (the "doubled root").
+    for (const t of internalAgesAsc) {
+        if (!(t >= 0) || !Number.isFinite(t)) return -Infinity;
+        const lq = fbdLogQ(t, lambda, mu, psi, rho);
+        if (lq === -Infinity) return -Infinity;
+        lp += lq;
+    }
+    lp += fbdLogQ(rootAge, lambda, mu, psi, rho);
+    // Terminal fossils: log(ψ (r + (1−r)E(z))) − log q(z).
+    for (const z of serialTipAges) {
+        if (!(z > 0) || !Number.isFinite(z)) return -Infinity;
+        const lq = fbdLogQ(z, lambda, mu, psi, rho);
+        if (lq === -Infinity) return -Infinity;
+        const weight = psi * (removalProb + (1 - removalProb) * fbdE(z, lambda, mu, psi, rho));
+        if (!(weight > 0)) return -Infinity;
+        lp += Util.log(weight) - lq;
+    }
+    // Sampled ancestors: log(ψ (1−r)) each (propagator telescopes to 1).
+    if (nSA > 0) {
+        const saWeight = psi * (1 - removalProb);
+        if (!(saWeight > 0)) return -Infinity;        // r=1 ⇒ no sampled ancestors
+        for (const a of sampledAncestorAges) {
+            if (!(a > 0) || !Number.isFinite(a)) return -Infinity;
+            lp += Util.log(saWeight);
+        }
+    }
+    if (conditionOnSampling) {
+        const oneMinusE = 1 - fbdE(rootAge, lambda, mu, psi, rho);
+        if (!(oneMinusE > 0)) return -Infinity;
+        lp -= Util.log(oneMinusE);
+    }
+    return lp;
+}
+
 /** Extract `(N, nExtant, serialTipAges, internal ages ascending, root age)` from the timed
  *  tree.  Tips (degree ≤ 1) split into EXTANT (age ≤ tol) and SERIAL (age > tol); the root
  *  is the oldest internal node.  Exported for the move / DB / reduction tests. */
@@ -175,6 +256,43 @@ export function fbdTreeStats(tree: Tree, nodeTimes: Map<Node, Real>): {
     internalAges.sort((a, b) => a - b);
     const rootAge = internalAges.length > 0 ? internalAges[internalAges.length - 1] : 0;
     return { N, nExtant, serialTipAges, internalAgesAsc: internalAges, rootAge };
+}
+
+/** Sampled-ancestor generalisation of `fbdTreeStats` (`\secref{fbdsa}`).  Nodes in `saSet`
+ *  are DEGREE-2 sampled ancestors (classified by membership, NOT degree); every other node
+ *  is a tip (degree ≤ 1, split extant/serial) or a branching node (else).  The root (degree
+ *  2 but NOT in `saSet`) stays a branching node. */
+export function fbdTreeStatsSA(tree: Tree, nodeTimes: Map<Node, Real>, saSet: Set<Node>): {
+    N: number; nExtant: number; serialTipAges: number[]; sampledAncestorAges: number[];
+    internalAgesAsc: number[]; rootAge: Real;
+} {
+    const internalAges: number[] = [];
+    const serialTipAges: number[] = [];
+    const sampledAncestorAges: number[] = [];
+    let N = 0, nExtant = 0;
+    for (const n of GetTreeNodes(tree)) {
+        const t = nodeTimes.get(n);
+        if (t === undefined) throw new Error(`fbd: missing age for node ${n}`);
+        if (saSet.has(n)) {                            // sampled ancestor (degree 2, marked)
+            sampledAncestorAges.push(t);
+        } else if (degree(n, tree) <= 1) {             // leaf (tip)
+            N += 1;
+            if (t <= EXTANT_AGE_TOL) nExtant += 1;
+            else serialTipAges.push(t);
+        } else {                                       // branching node (incl. the root)
+            internalAges.push(t);
+        }
+    }
+    internalAges.sort((a, b) => a - b);
+    const rootAge = internalAges.length > 0 ? internalAges[internalAges.length - 1] : 0;
+    return { N, nExtant, serialTipAges, sampledAncestorAges, internalAgesAsc: internalAges, rootAge };
+}
+
+/** Read the sampled-ancestor node set from the `fbd.sampledAncestors` slot (empty if absent). */
+export function sampledAncestorSet(state: ChainState): Set<Node> {
+    const slot = state.extra.get(SAMPLED_ANCESTOR_SLOT);
+    if (!slot) return new Set<Node>();
+    return new Set<Node>(slot.value as number[]);
 }
 
 // ---------------------------------------------------------------------------
@@ -319,6 +437,195 @@ class TurnoverSlideOperator implements Move {
 }
 
 // ---------------------------------------------------------------------------
+// The sampled-ancestor toggle move (\secref{fbdsa}; Gavryushkina et al. 2014)
+// ---------------------------------------------------------------------------
+
+/** Uniform integer in [0, n). */
+function randInt(rng: RandomNumberGenerator, n: number): number {
+    return Math.min(n - 1, Math.floor(rng() * n));
+}
+
+/**
+ * The reversible-jump sampled-ancestor toggle (`\secref{fbdsa}`).  Picks one serial sample
+ * uniformly among the `nSerial + nSA` serial samples (a flip-invariant total ⇒ the 1/count
+ * cancels) and flips its state:
+ *
+ *   - a TERMINAL fossil `f` (degree-1, age t_f) whose parent `p` is a branching node with a
+ *     grandparent `g` (age t_g) and sibling-subtree root `c` (age t_c < t_f) is converted to
+ *     a SAMPLED ANCESTOR on the edge g→c by DELETING `p` (and its age coordinate t_p);
+ *     `logHR = −log(t_g − t_f)` (the density of the uniform draw the reverse would use).
+ *   - a SAMPLED ANCESTOR `f` (age t_f) with parent `g` and child `c` is converted back to a
+ *     terminal fossil by REINSERTING a branching node `p` at an age drawn uniformly on
+ *     (t_f, t_g); `logHR = +log(t_g − t_f)`.
+ *
+ * The map is the identity on every shared coordinate (Jacobian 1); the operator returns ONLY
+ * this proposal factor — the runner adds the target-density ratio from `fbdLogDensitySA`.
+ * Self-rejects (returns the current state with `logHR = −∞`) when the flipped node is the
+ * origin (no `g`) or the fossil cannot lie on the grandparent edge (t_f ≤ t_c).
+ */
+class SampledAncestorToggleOperator implements Move {
+    readonly name = 'fbd.sampledAncestorToggle';
+    readonly constraints = { preserves: [] };
+    readonly effectClass: EffectClass[] = ['topology'];
+    readonly weight: Real;
+    readonly kind = 'mh' as const;
+    readonly descriptor: MoveDescriptor;
+
+    constructor(weight: Real) {
+        this.weight = weight;
+        this.descriptor = {
+            name: this.name, cliFlag: `--weight-${this.name}`, weightKey: `weight_${this.name}`, label: this.name,
+            tier: 'plugin', owner: 'fbd',
+            summary: 'Reversible-jump add/remove of an FBD sampled ancestor (a serial sample that was not removed on sampling).',
+            samples: ['topology'], preserves: [], kind: 'mh',
+            policy: 'reversible-jump: flip a serial sample between terminal tip and degree-2 sampled ancestor',
+            cost: { total: 'N', span: 'log N', memory: 'N', class: 'cheap' },
+            gpuKernel: false, batchable: false,
+            db: 'db-validated', adapts: false, specRef: '\\secref{fbdsa}',
+            modes: ['dated-time-tree'], chainTypes: ['single'], compat: [],
+            whenToEnable: 'enabled with the FBD tree prior when the removal probability r < 1',
+            fixes: 'adds/removes sampled-ancestor status', defaultOn: false, defaultWeight: 0,
+        };
+    }
+
+    private reject(state: ChainState): { proposed: ChainState; logHR: Real } {
+        return { proposed: state, logHR: -Infinity };
+    }
+
+    propose(state: ChainState, rng: RandomNumberGenerator): { proposed: ChainState; logHR: Real } {
+        const tree = state.history.tree;
+        const nodeTimes = nodeTimesFromState(state.extra);
+        const root = rootFromState(state.extra);
+        if (nodeTimes === undefined || root === undefined) return this.reject(state);
+        const saSet = sampledAncestorSet(state);
+
+        // Enumerate all serial samples: degree-1 fossils (age>0, NOT an SA) ∪ sampled ancestors.
+        const fossils: Node[] = [];
+        for (const n of GetTreeNodes(tree)) {
+            if (saSet.has(n)) { fossils.push(n); continue; }
+            const t = nodeTimes.get(n);
+            if (t === undefined) return this.reject(state);
+            if (degree(n, tree) <= 1 && t > EXTANT_AGE_TOL) fossils.push(n);
+        }
+        if (fossils.length === 0) return this.reject(state);
+        const f = fossils[randInt(rng, fossils.length)];   // 1/|fossils| cancels (flip-invariant)
+        const { parent } = getDirectedTopology(tree, root);
+
+        if (saSet.has(f)) {
+            return this.saToLeaf(state, tree, nodeTimes, saSet, f, parent, rng);
+        }
+        return this.leafToSA(state, tree, nodeTimes, saSet, f, parent, rng);
+    }
+
+    /** Terminal fossil f → sampled ancestor (delete the parent branching node p). */
+    private leafToSA(
+        state: ChainState, tree: Tree, nodeTimes: Map<Node, Real>, saSet: Set<Node>,
+        f: Node, parent: Map<Node, Node>, _rng: RandomNumberGenerator,
+    ): { proposed: ChainState; logHR: Real } {
+        const p = parent.get(f);
+        if (p === undefined) return this.reject(state);        // f is the origin — not flippable
+        const g = parent.get(p);
+        if (g === undefined) return this.reject(state);        // p is the origin — exclude (v1)
+        // p's two neighbours besides g: f and the sibling subtree root c.
+        const neigh = neighbours(p, tree);
+        const others = neigh.filter(n => n !== g && n !== f);
+        if (others.length !== 1) return this.reject(state);    // p not a clean binary branching node
+        const c = others[0];
+        const tf = nodeTimes.get(f)!, tg = nodeTimes.get(g)!, tc = nodeTimes.get(c)!;
+        if (!(tf > tc)) return this.reject(state);             // fossil must lie ABOVE the subtree root
+        if (!(tg > tf)) return this.reject(state);             // and BELOW the grandparent
+        // Rewire: {g-p, p-f, p-c} → {g-f, f-c}; f becomes a degree-2 sampled ancestor; drop p.
+        const newTree = new Set<BranchKey>(tree);
+        newTree.delete(makeBranchKey(g, p));
+        newTree.delete(makeBranchKey(p, f));
+        newTree.delete(makeBranchKey(p, c));
+        newTree.add(makeBranchKey(g, f));
+        newTree.add(makeBranchKey(f, c));
+        const newTimes = new Map(nodeTimes); newTimes.delete(p);
+        const newSA = new Set(saSet); newSA.add(f);
+        const extra = rebuildExtra(state.extra, newTimes, newSA, removeBranchKeys([makeBranchKey(g, p), makeBranchKey(p, f), makeBranchKey(p, c)], addBranchKeys([makeBranchKey(g, f), makeBranchKey(f, c)])));
+        const proposed: ChainState = { history: { ...state.history, tree: newTree }, extra };
+        return { proposed, logHR: -Util.log(tg - tf) };        // reverse would draw t_p ~ U(t_f,t_g)
+    }
+
+    /** Sampled ancestor f → terminal fossil (reinsert a branching node p on the g→c edge). */
+    private saToLeaf(
+        state: ChainState, tree: Tree, nodeTimes: Map<Node, Real>, saSet: Set<Node>,
+        f: Node, parent: Map<Node, Node>, rng: RandomNumberGenerator,
+    ): { proposed: ChainState; logHR: Real } {
+        const g = parent.get(f);
+        if (g === undefined) return this.reject(state);        // f is the origin — not flippable
+        // f is degree-2: its single child c.
+        const neigh = neighbours(f, tree);
+        const others = neigh.filter(n => n !== g);
+        if (others.length !== 1) return this.reject(state);
+        const c = others[0];
+        const tf = nodeTimes.get(f)!, tg = nodeTimes.get(g)!;
+        if (!(tg > tf)) return this.reject(state);
+        const width = tg - tf;
+        const tp = tf + rng() * width;                         // t_p ~ Uniform(t_f, t_g)
+        const p = maxNode(tree) + 1;                           // fresh branching-node id
+        // Rewire: {g-f, f-c} → {g-p, p-f, p-c}; f becomes a degree-1 leaf; add p at t_p.
+        const newTree = new Set<BranchKey>(tree);
+        newTree.delete(makeBranchKey(g, f));
+        newTree.delete(makeBranchKey(f, c));
+        newTree.add(makeBranchKey(g, p));
+        newTree.add(makeBranchKey(p, f));
+        newTree.add(makeBranchKey(p, c));
+        const newTimes = new Map(nodeTimes); newTimes.set(p, tp);
+        const newSA = new Set(saSet); newSA.delete(f);
+        const extra = rebuildExtra(state.extra, newTimes, newSA, removeBranchKeys([makeBranchKey(g, f), makeBranchKey(f, c)], addBranchKeys([makeBranchKey(g, p), makeBranchKey(p, f), makeBranchKey(p, c)])));
+        const proposed: ChainState = { history: { ...state.history, tree: newTree }, extra };
+        return { proposed, logHR: Util.log(width) };
+    }
+}
+
+/** Neighbours of a node in the (unrooted) branch set. */
+function neighbours(n: Node, tree: Tree): Node[] {
+    const out: Node[] = [];
+    for (const b of tree) {
+        const [i, j] = parseBranch(b);
+        if (i === n) out.push(j);
+        else if (j === n) out.push(i);
+    }
+    return out;
+}
+
+/** Largest node id in the tree (for minting a fresh branching-node id). */
+function maxNode(tree: Tree): Node {
+    let m = -1;
+    for (const b of tree) {
+        const [i, j] = parseBranch(b);
+        if (i > m) m = i;
+        if (j > m) m = j;
+    }
+    return m;
+}
+
+type BranchEdit = { add: BranchKey[]; remove: BranchKey[] };
+function addBranchKeys(add: BranchKey[]): BranchEdit { return { add, remove: [] }; }
+function removeBranchKeys(remove: BranchKey[], edit: BranchEdit): BranchEdit { return { add: edit.add, remove }; }
+
+/** Rebuild the `extra` map with a new nodeTimes / SA-set, and the clock-rate slot patched for
+ *  the added / removed branches (added branches get rate 1 — irrelevant to the FBD density,
+ *  which depends only on topology + ages, but keeps the Mode-2 slot well-formed). */
+function rebuildExtra(
+    extra: Map<string, StateSlot>, newTimes: Map<Node, Real>, newSA: Set<Node>, edit: BranchEdit,
+): Map<string, StateSlot> {
+    const out = new Map(extra);
+    out.set('tree.nodeTimes', { kind: 'RealMap', value: new Map(newTimes) });
+    out.set(SAMPLED_ANCESTOR_SLOT, { kind: 'IntegerArray', value: [...newSA] });
+    const clockSlot = extra.get('tree.clockRates');
+    if (clockSlot) {
+        const rates = new Map(clockSlot.value as Map<BranchKey, Real>);
+        for (const bk of edit.remove) rates.delete(bk);
+        for (const bk of edit.add) if (!rates.has(bk)) rates.set(bk, 1);
+        out.set('tree.clockRates', { kind: 'RealMap', value: rates });
+    }
+    return out;
+}
+
+// ---------------------------------------------------------------------------
 // The terms
 // ---------------------------------------------------------------------------
 
@@ -347,6 +654,19 @@ export interface FbdOpts {
     serialRateWeight?: Real;
     /** Initial RW step σ for the slides (default 0.3; adapted during burn-in). */
     initialSigma?: Real;
+    /** Removal probability `r ∈ [0,1]` — the `\secref{fbdsa}` sampled-ancestor generalisation.
+     *  `r = 1` (default) is the removal FBD (`\secref{fbd}`), byte-identical to today (uses
+     *  `fbdLogDensity`); `r < 1` allows sampled ancestors and enables the SA toggle move. */
+    removalProb?: Real;
+    /** Move weight of the sampled-ancestor add/remove toggle (default 0 = off; only meaningful
+     *  when `removalProb < 1`). */
+    sampledAncestorWeight?: Real;
+}
+
+/** Build the sampled-ancestor add/remove toggle (`\secref{fbdsa}`) as a standalone `Move`
+ *  (exported for the DB / reduction tests). */
+export function makeSampledAncestorToggle(weight: Real): Move {
+    return new SampledAncestorToggleOperator(weight);
 }
 
 /** FBD with KNOWN (fixed) `λ, μ, ψ` — the degenerate `fbdTerm` with no sampled parameters
@@ -354,7 +674,8 @@ export interface FbdOpts {
  *  Yule-reduction tests, mirroring `birthDeathTermFixed`).  Includes the root-age prior. */
 export function fbdTermFixed(
     lambda: Real, mu: Real, psi: Real,
-    opts: { samplingFraction?: Real; conditionOnSampling?: boolean; rootAgePriorRate?: Real } = {},
+    opts: { samplingFraction?: Real; conditionOnSampling?: boolean; rootAgePriorRate?: Real;
+        removalProb?: Real; sampledAncestorWeight?: Real } = {},
 ): LogTargetTerm {
     if (!(lambda > 0) || !Number.isFinite(lambda)) throw new Error(`fbdTermFixed: lambda must be positive finite, got ${lambda}`);
     if (!(mu >= 0) || !Number.isFinite(mu)) throw new Error(`fbdTermFixed: mu must be >= 0, got ${mu}`);
@@ -362,20 +683,32 @@ export function fbdTermFixed(
     const rho = opts.samplingFraction ?? 1;
     const cond = opts.conditionOnSampling ?? true;
     const rootRate = opts.rootAgePriorRate ?? 1;
+    const r = opts.removalProb ?? 1;
+    if (!(r >= 0) || !(r <= 1) || !Number.isFinite(r)) throw new Error(`fbdTermFixed: removalProb must be in [0,1], got ${r}`);
+    const saWeight = opts.sampledAncestorWeight ?? 0;
     return {
         name: 'fbdFixed',
-        stateSchema: [],
+        stateSchema: r < 1 ? [{ slotName: SAMPLED_ANCESTOR_SLOT, kind: 'IntegerArray' }] : [],
         requiredConstraints: {},
         providesTimeCalibration: true,
         logProb: (state: ChainState): Real => {
             const nodeTimes = nodeTimesFromState(state.extra);
             if (nodeTimes === undefined) throw new Error('fbdFixed requires Mode 2 (tree.nodeTimes)');
+            if (r < 1) {
+                const saSet = sampledAncestorSet(state);
+                const { nExtant, serialTipAges, sampledAncestorAges, internalAgesAsc, rootAge } =
+                    fbdTreeStatsSA(state.history.tree, nodeTimes, saSet);
+                return fbdLogDensitySA(internalAgesAsc, serialTipAges, sampledAncestorAges, nExtant, lambda, mu, psi, rho, r, cond)
+                    + rootAgeLogPrior(rootAge, rootRate);
+            }
             const { nExtant, serialTipAges, internalAgesAsc, rootAge } = fbdTreeStats(state.history.tree, nodeTimes);
             return fbdLogDensity(internalAgesAsc, serialTipAges, nExtant, lambda, mu, psi, rho, cond)
                 + rootAgeLogPrior(rootAge, rootRate);
         },
-        operators: [],
-        sampleInitial: (): Map<string, StateSlot> => new Map<string, StateSlot>(),
+        operators: r < 1 && saWeight > 0 ? [new SampledAncestorToggleOperator(saWeight)] : [],
+        sampleInitial: (): Map<string, StateSlot> =>
+            r < 1 ? new Map<string, StateSlot>([[SAMPLED_ANCESTOR_SLOT, { kind: 'IntegerArray', value: [] }]])
+                  : new Map<string, StateSlot>(),
     };
 }
 
@@ -390,12 +723,16 @@ export function fbdTerm(opts: FbdOpts = {}): LogTargetTerm {
     const initialEps = opts.initialTurnover ?? 0.5;
     const initialPsi = opts.initialSerialRate ?? 0.5;
     const initialSigma = opts.initialSigma ?? 0.3;
+    const r = opts.removalProb ?? 1;
+    const saWeight = opts.sampledAncestorWeight ?? 0;
     if (!(dRate > 0) || !Number.isFinite(dRate)) throw new Error(`fbdTerm: diversificationPriorRate must be positive finite, got ${dRate}`);
     if (!(psiRate > 0) || !Number.isFinite(psiRate)) throw new Error(`fbdTerm: serialRatePriorRate must be positive finite, got ${psiRate}`);
     if (!(rho > 0) || !(rho <= 1)) throw new Error(`fbdTerm: samplingFraction must be in (0,1], got ${rho}`);
     if (!(initialD > 0)) throw new Error(`fbdTerm: initialDiversification must be positive, got ${initialD}`);
     if (!(initialEps >= 0) || !(initialEps < 1)) throw new Error(`fbdTerm: initialTurnover must be in [0,1), got ${initialEps}`);
     if (!(initialPsi > 0)) throw new Error(`fbdTerm: initialSerialRate must be positive, got ${initialPsi}`);
+    if (!(r >= 0) || !(r <= 1) || !Number.isFinite(r)) throw new Error(`fbdTerm: removalProb must be in [0,1], got ${r}`);
+    const saOn = r < 1;   // sampled ancestors only exist below full removal
 
     return {
         name: 'fbd',
@@ -403,6 +740,7 @@ export function fbdTerm(opts: FbdOpts = {}): LogTargetTerm {
             { slotName: DIVERSIFICATION_SLOT, kind: 'RealArray' },
             { slotName: TURNOVER_SLOT, kind: 'RealArray' },
             { slotName: SERIAL_RATE_SLOT, kind: 'RealArray' },
+            ...(saOn ? [{ slotName: SAMPLED_ANCESTOR_SLOT, kind: 'IntegerArray' }] : []),
         ],
         requiredConstraints: {},
         providesTimeCalibration: true,
@@ -423,17 +761,25 @@ export function fbdTerm(opts: FbdOpts = {}): LogTargetTerm {
             if (!(eps >= 0) || !(eps < 1)) return -Infinity;
             if (!(psi > 0) || !Number.isFinite(psi)) return -Infinity;
             const { lambda, mu } = lambdaMuFromDiversificationTurnover(d, eps);
+            const paramPrior = (Util.log(dRate) - dRate * d)   // d ~ Exp(dRate)
+                + 0                                             // ε ~ Uniform(0,1) ⇒ log density 0
+                + (Util.log(psiRate) - psiRate * psi);          // ψ ~ Exp(psiRate)
+            if (saOn) {
+                const saSet = sampledAncestorSet(state);
+                const { nExtant, serialTipAges, sampledAncestorAges, internalAgesAsc, rootAge } =
+                    fbdTreeStatsSA(state.history.tree, nodeTimes, saSet);
+                return fbdLogDensitySA(internalAgesAsc, serialTipAges, sampledAncestorAges, nExtant, lambda, mu, psi, rho, r, cond)
+                    + paramPrior + rootAgeLogPrior(rootAge, rootRate);
+            }
             const { nExtant, serialTipAges, internalAgesAsc, rootAge } = fbdTreeStats(state.history.tree, nodeTimes);
             return fbdLogDensity(internalAgesAsc, serialTipAges, nExtant, lambda, mu, psi, rho, cond)
-                + (Util.log(dRate) - dRate * d)          // d ~ Exp(dRate)
-                + 0                                       // ε ~ Uniform(0,1) ⇒ log density 0
-                + (Util.log(psiRate) - psiRate * psi)     // ψ ~ Exp(psiRate)
-                + rootAgeLogPrior(rootAge, rootRate);
+                + paramPrior + rootAgeLogPrior(rootAge, rootRate);
         },
         operators: [
             new DiversificationSlideOperator(initialD, opts.diversificationWeight ?? 1, initialSigma),
             new TurnoverSlideOperator(initialEps, opts.turnoverWeight ?? 1, initialSigma),
             new SerialRateSlideOperator(initialPsi, opts.serialRateWeight ?? 1, initialSigma),
+            ...(saOn && saWeight > 0 ? [new SampledAncestorToggleOperator(saWeight)] : []),
         ],
         sampleInitial: (rng: RandomNumberGenerator): Map<string, StateSlot> => {
             let u = rng(); while (u <= 0) u = rng();
@@ -441,11 +787,13 @@ export function fbdTerm(opts: FbdOpts = {}): LogTargetTerm {
             let eps = rng(); while (eps <= 0 || eps >= 1) eps = rng();   // ε ~ Uniform(0,1) open
             let up = rng(); while (up <= 0) up = rng();
             const psi = -Util.log(up) / psiRate;     // ψ ~ Exp(psiRate)
-            return new Map<string, StateSlot>([
+            const slots: [string, StateSlot][] = [
                 [DIVERSIFICATION_SLOT, { kind: 'RealArray', value: [d] }],
                 [TURNOVER_SLOT, { kind: 'RealArray', value: [eps] }],
                 [SERIAL_RATE_SLOT, { kind: 'RealArray', value: [psi] }],
-            ]);
+            ];
+            if (saOn) slots.push([SAMPLED_ANCESTOR_SLOT, { kind: 'IntegerArray', value: [] }]);  // no SAs at start
+            return new Map<string, StateSlot>(slots);
         },
     };
 }
