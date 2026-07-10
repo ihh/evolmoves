@@ -6,7 +6,7 @@
  * `SimulateHistory`, computes a battery of summary statistics on both
  * the observed and simulated data, and reports two-sided Bayesian
  * p-values per statistic.  See `experimental-plan.md` §3.3 and
- * `competitive-platform-roadmap.md` F4.3.
+ * `roadmap.md` F4.3.
  *
  * Statistics computed by default (all are scalar per-history):
  *

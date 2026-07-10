@@ -5,7 +5,7 @@
  * alignment, and the basic substitution-model + site-model + clock
  * fragments — well enough that downstream code can rebuild a
  * `History` and read off the model.  Full BEAST coverage is out of
- * scope and tracked under F1.1 in `doc/plans/competitive-platform-roadmap.md`.
+ * scope and tracked under F1.1 in `doc/plans/roadmap.md`.
  *
  * Supported elements (with the `id` and IUPAC/sequence content
  * accessors that come up in practice):

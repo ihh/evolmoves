@@ -116,7 +116,7 @@ export interface CompositionResult {
 /**
  * The SINGLE build/start-time legality gate over a {@link BuilderConfig} — the one place the builder,
  * the CLI, the BEAST importer, and the future MCP `check_composition` tool all funnel through
- * (foundational-work-plan §0 S2.2; `compatibility-by-default.md` §3b "Single composition layer").
+ * (doc/archive/foundational-work-plan.md §0 S2.2; `compatibility-by-default.md` §3b "Single composition layer").
  * It COMPOSES the previously-scattered config-expressible validators into one pass and RETURNS the
  * violations rather than throwing — so a "report legality without crashing" consumer (an MCP tool)
  * and the fail-loud {@link assertComposition} wrapper share one implementation.

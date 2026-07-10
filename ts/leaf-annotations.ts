@@ -50,7 +50,7 @@ export interface LeafAnnotationSpec {
  *  the kinds they own.  Empty initially; populated alongside each
  *  plugin's first landing. */
 export const LEAF_ANNOTATION_SPECS: Record<string, LeafAnnotationSpec> = {
-    // Populated by future plugins.  See doc/plans/competitive-platform-roadmap.md §F1.6.
+    // Populated by future plugins.  See doc/plans/roadmap.md §F1.6.
     // Example reservations (not active until consumer lands):
     //   'phylogeography.deme': { valueType: 'string', doc: '...', requiredPerLeaf: true }
     //   'sampling.date':       { valueType: 'number', doc: '...' }

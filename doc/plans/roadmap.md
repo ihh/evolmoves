@@ -1,0 +1,397 @@
+# EvolMoves roadmap — the single forward-looking plan
+
+**What this is.** The one living roadmap for EvolMoves / EvolBrew: a "where everything
+stands" feature-status snapshot plus the remaining work, organised by stream. It is the
+successor to and **supersedes five older planning docs**, now archived (linked below for
+their history and design rationale):
+
+- `doc/archive/competitive-platform-roadmap.md` — the former master roadmap + its §0bis
+  ✓/~/✗ feature-status audit table (folded in below, §2).
+- `doc/archive/evolbrew-roadmap.md` — the EvolBrew web-UI + ledger backlog.
+- `doc/archive/evolbrew-agentic-interface.md` — the agentic vision, six-layer design,
+  build order, and two-host scoping.
+- `doc/archive/foundational-work-plan.md` — the BEAST-compatibility / BEAST-fast-mode /
+  MCP-registry sequencing plan.
+- `doc/archive/post-webgpu-experimental-plan.md` — the correctness / mixing / BAliBASE
+  experimental campaign.
+
+**What this is NOT.** The detailed *design/implementation* plans still live in
+`doc/plans/` and are linked from the streams below as the "how" — this roadmap points to
+them rather than restating them:
+`compatibility-by-default.md`, `plugin-registry.md`, `wasm-everywhere.md`,
+`dp6b-annealed-repair.md`, `parametric-models-alphabets-proposal-init.md`,
+`nn-kernel-kickoff.md`, `aws-execution.md`, `replica-ladder-and-kernel-mix-survey.md`,
+`experimental-plan.md`, and the tier port plans `rust-port.md` / `webgpu-port.md` /
+`jax-port.md`. The definitive algorithmic spec remains `doc/tex/main.tex` (+ the
+quarantined `phylodynamics.tex` / `substitution.tex` / `nn-kernel.tex` / `batch-reattach.tex`
+appendices). Current shipped-status truth source: `CLAUDE.md` "Current state".
+
+_Last updated 2026-07-09._
+
+---
+
+## 1. Reading this document
+
+- **§2 Feature-status matrix** — the folded audit table, one row per feature, ✓/~/✗/⊘,
+  updated to current shipped reality. This is the snapshot.
+- **§3 Remaining work, by stream** — every open item as a concise line (what + rough
+  priority/size + a pointer to its detail doc). Comprehensive: this replaces the backlog
+  content of all five archived docs.
+- **§4 Living-doc note.**
+
+Status codes: **✓** done · **~** partial · **✗** not started · **⊘** wontfix/dropped.
+Sizes: S (small) · M · L · XL.
+
+---
+
+## 2. Feature-status matrix (folded §0bis, updated 2026-07-09)
+
+Evidence cells are condensed to a status + a pointer; the full per-feature detail lives in
+`CLAUDE.md` "Current state" and (for history) `doc/archive/competitive-platform-roadmap.md`.
+
+### F1 — Foundational correctness, I/O, reproducibility
+
+| Feature | Status | Evidence / pointer |
+|---|---|---|
+| F1.1 NEXUS / BEAST-XML / Newick-meta / FASTA readers | ✓ | `ts/io/{nexus,beast-xml,newick-meta}.ts`; `parseFasta`. |
+| F1.2 Output writers (Tracer `.log`, TreeAnnotator `.trees`, BAli-Phy MAP, MrBayes `.t`/`.p`) | ✓ | `ts/io/writers.ts`. Export round-trip hardening still open (§3 BEAST). |
+| F1.3 Silent-failure elimination + `manifest.json` + `launch` | ✓ | strict-moves + `errorCounts`; `RunManifest` + `evolmoves launch`. |
+| F1.3 Seed-swept replicates as first-class CLI mode | ~ | multi-seed `--chains` (ASDSF autopilot) shipped; per-seed replicate-OUTPUT mode still in experiment harnesses. |
+| F1.4 ESS / R̂ / ASDSF / multivariate-R̂ / Geweke auto-burn-in / topology-trace ESS / autopilot | ✓ | `diagnostics.ts`; `mcmc --auto` / `--target-ess`. (Was the M1 experimental item — now shipped.) |
+| F1.5 TKF92 oracle harness + 4-leaf SBC | ✓ | bl-saturation + mixing closures. |
+| F1.5 GTR oracle case | ~ | GTR term DB-validated; a dedicated `*gtr*` oracle fixture + (ρ,π) SBC still TODO. |
+| F1.6 Per-leaf annotation data plumbing | ✓ | `History.leafAnnotations` + `--leaf-annotations`/`--dates`; survives History ops. |
+| **F1.7 BEAST fast mode** (fixed-alignment + gaps-as-missing-data + indel-off profile) | ✗ | **Not started.** `doc/proposals/beast-fast-mode.md`; a `BuilderConfig`/manifest profile (`--beast-mode`), ★ DB-exact Felsenstein-only gate. §3 BEAST. |
+
+### F2 — Model breadth: substitution, indel, site classes
+
+| Feature | Status | Evidence / pointer |
+|---|---|---|
+| F2.1 GTR (DNA + protein), exch/freq sampling | ✓ | `ts/substmodels/gtr.ts`; unit-rate-normalized default (#163). |
+| F2.2 Protein matrices (LG/JTT/WAG/Dayhoff/mtREV/HIVb/HIVw + `+F`) | ✓ | `ts/io/protein-matrices.ts`. |
+| F2.3 Codon models (empirical ECM + parametric ω) | ✓ | KGH07 ECM + prefix-code alphabet + Goldman-Yang M0. |
+| F2.4 +Γ rate categories, +I | ✓ | `ts/substmodels/{gamma,invariable}.ts`. |
+| F2.5 CAT (PhyloBayes-style DP site mixture) | ~ | CAT-Poisson SHIPPED + DB-validated (`--sample-cat`). Remaining (`\secref{cat-scope}`): moving-alignment column repair, CAT-GTR, data-informed profile move, cross-eval cache. §3 Substitution. |
+| F2.5b DP column clustering / coevolution (cap-2 Potts + cap>2 dynfield) | ✓ | `--sample-tkfdp` / `--sample-dynfield`; archetype-DP + Γ+I + Jain-Neal split-merge, DB+SBC. Named deferrals (adaptive-τ, multi-sweep JN, etc.) in `CLAUDE.md`. |
+| F2.6 Partitioned models | ~ | Locus partitions via `--shared-tree` (F2.8). Remaining: within-locus category partitions (given-label per-column selector). Design in `doc/archive/proposals/linkage-multifamily-latex-amendment.md` §6. |
+| F2.7 ModelFinder-style model-selection sweep | ✗ | Low-priority future (Ian). Pairs with F2.6. §3 Substitution. |
+| F2.8 Multi-family / hierarchical fitting | ~ | Engine + both linkage modes + cross-family override-sharing SHIPPED. Remaining: parallel `FamilyWorkerPool`, hierarchical/global SBC, `--shared-tree` × override-plugin compose. §3 Kernel. |
+| F2.9 Ancestral-sequence sampling + summed-out-MSA target | ✓ | `withAncestralSeqs` / `--summed-out-msa`. No LaTeX section yet (deferred). |
+| F2.10 Minimal envelopes for topology-change realignment | ~ | Mechanism shipped; live SPRA/NNIA wiring deferred (Ian-gated — needs frame-invariant pin + flux gate). §3 Kernel. |
+| F2.11 Neural-guided MCMC proposals (RLOO) | ~ | Seam + trajectory logging shipped (always-off, bit-identical); offline REINFORCE+RLOO training unbuilt. `doc/plans/nn-kernel-kickoff.md`, `doc/proposals/nn-mcmc-proposal-plan.md`. §3 Kernel. |
+| F2.12 Branch-specific parameters (plugin machinery) | ✓ | Route-A prefels splice; branch-ω + branch-SITE ω shipped. |
+| F2.13 Substitution-axis selection / heterotachy (S0/S1) | ~ | Codon site-ω (FUBAR), RASER global-ν + per-site ν, branch-ω, branch-site-ω all shipped. Remaining: expected switch-count, trace-averaged renderer plumbing, branch-site SBC + moving-topology/alignment, Rate4Site, MutSel. §3 Substitution. |
+
+### F3 — Tree priors, clocks, calibration, phylodynamics
+
+| Feature | Status | Evidence / pointer |
+|---|---|---|
+| F3 core: Mode-2 time-trees, coalescent, strict + UCLN clocks, calibration mandate, time-valid moves | ✓ | F3 increments 1–6, all DB-validated. |
+| F3.1 Tree priors: Yule, constant-rate birth-death, FBD | ✓ | `ts/timetree/{yule,birth-death,fbd}.ts`; generative SBC for Yule/crBD. |
+| F3.1 FBD sampled ancestors (r<1, degree-2 + SA moves) | ✗ | Deferred (named). `\cite{Gavryushkina2014}`. §3 Phylodynamics. |
+| F3.2 Time-tree representation + operators (Mode 2) | ✓ | `ts/tree-state.ts`; canonical `nodeTimes`/`clockRates`/`root` slots. |
+| F3.3 Calibration nodes + monophyly constraints | ~ | `monophylyConstraintTerm` + `nodeAgeCalibrationTerm` shipped (Extension I pluggable attach). Remaining: calibration-density recovery/SBC test; Heled-Drummond calibrated-tree-prior correction (v2). §3 Phylodynamics. |
+| F3.4 Relaxed clock (strict + UCLN) | ✓ | Strict up-down Jacobian κ↓=1 fix DB-gated. Strict is fixed-topology in Mode-2 v1. |
+| F3.5 Tip-dating (serial coalescent) | ~ | `--dates` heterochronous coalescent shipped. Remaining: sampled tip-date UNCERTAINTY (leaf-age prior + bounded move); calendar-date string parsing. §3 Phylodynamics. |
+| F3.6 Phylogeography (Lemey trait CTMC + MASCO structured coalescent, serial) | ~ | Both shipped (`--trait-ctmc`, `--masco`; serial MASCO). Remaining: skyline `Ne(t)`; `--trait-ctmc`×`--masco` compose; multi-chain; SBC gates. §3 Phylodynamics. |
+| F3/P0 BDSKY (R_e(t) skyline) | ✓ | `ts/timetree/bdsky.ts`, DB-validated. |
+| F3/P1a BDSIR (mechanistic R_e(t)) | ✓ | `ts/timetree/bdsir.ts`, DB-validated. |
+| F3/P1b Parametric growth coalescent (exp + logistic) | ✓ | `ts/timetree/growth-coalescent.ts`, DB-validated. |
+| F3/P2 BDMM (multi-type structured birth-death-migration) | ✓ | `ts/timetree/bdmm.ts`, DB-validated. Remaining increments: ancestral-type reconstruction, sampled origin-frequency vector, time-skyline per-type R_e(t). §3 Phylodynamics. |
+| F3/P3a PhyDyn (ODE-structured SIR coalescent) | ✓ | `ts/timetree/phydyn.ts`, DB-validated. Remaining: structured/multi-deme SEIR PhyDyn; I(t) trajectory rendering. §3 Phylodynamics. |
+| F3/P3b EpiInf / BDMM-Prime | ✗ | Queued next phylodynamics increment. `doc/findings/phylodynamics-roadmap-2026-07-01.md`. §3 Phylodynamics. |
+
+### F4 — Posterior summaries, model comparison, ecosystem
+
+| Feature | Status | Evidence / pointer |
+|---|---|---|
+| F4.1 MCC tree (TreeAnnotator-equivalent) | ✓ | `ts/postproc/mcc.ts`. |
+| F4.2 Consensus MSA with per-column reliability (DAG-MEA) | ✓ | `ts/consensus.ts` + `ts/fsa/*`. |
+| F4.3 Posterior-predictive checks | ✓ | `ts/postproc/posterior-predictive.ts`. |
+| F4.4 Stepping-stone marginal likelihood | ✓ | `ts/posterior/stepping-stone.ts`. Follow-ups: generalized stepping-stone (Fan 2011) + a CLI subcommand. §3 Experiments. |
+| F4.5 Cross-tool benchmark suite | ~ | Bespoke EvolMoves-vs-BAli-Phy wall-clock bench shipped; Snakemake multi-tool suite unbuilt. §3 Experiments. |
+| F4.6 Checkpoint/resume (runner infra) | ✓ | `resumeMCMC` + periodic checkpoint. |
+| F4.6 CLI surface for checkpoint/resume | ~ | No `--checkpoint`/`--resume`/`--snapshot-interval` flags yet; trace-dashboard HTML unbuilt (task #26). §3 EvolBrew. |
+
+### F5 — Performance, plugin system, language ports, agentic
+
+| Feature | Status | Evidence / pointer |
+|---|---|---|
+| F5.1 WGSL SMIDE Forward | ✓ | `webgpu/kernels/wgsl/smide_*.wgsl`, production default. |
+| F5.1 WGSL Felsenstein + prefix-scan | ~ | Felsenstein + prefix-scan shipped; the gap-block GPU kernel is an orphaned draft (triad gap-block runs TS-only). |
+| F5.2 Rust→WASM SMIDE + Felsenstein + PSWM | ✓ | Production WASM defaults. |
+| F5.2 Rust→WASM triad gap/forward kernels | ⊘ | Wontfix — stay on TS reference tier (algorithm not retired, only its accelerated port). |
+| F5.3 JAX port | ⊘ | Dropped from critical path. `doc/plans/jax-port.md` retained for the optional research tier. |
+| F5.4 BEAGLE integration | ⊘ | Dropped. |
+| F5.5 Plugin system (`LogTargetTerm`, `ChainState`, canonical slots, extensions A–G, author guide) | ✓ | `ts/priors.ts` + `doc/plugin-author-guide.md`. |
+| F5.5 BEAST XML → plugin importer | ~ | `beastToBuilderConfig` + `import_beast` tool + strict-clock/branch-site code-gap fixes SHIPPED this session. Remaining: `evolmoves import` CLI subcommand, wider XML coverage, export round-trip. §3 BEAST. |
+| F5.5 Worked third-party plugin (Ka/Ks) | ✓ | `goldmanYangKaKsPrior`. |
+| F5.6 Adaptive operator scaling | ⊘/~ | ext-F `Operator.adapt` hook self-tunes every param-move slide. treeScale/branchSlide adaptive versions wontfix (not a bottleneck). |
+| F5.7 Auto-tune operator weights | ✓ | M3 PB-12 screen; production config documented. |
+| **F5.7-MCP Auto-generated MCP registry / agent tool surface** | ~ | **Both hosts shipped this session.** Host A `ts/mcp/` (stdio server) + Host B browser "Assistant" (`web/src/agent/`); `ts/agent/tools.ts` = host-agnostic capability API, **9 tools incl. `import_beast`**. Remaining: `emit-mcp` schema serializer, MCP streaming, OpenAI provider, the reasoners. §3 Agentic. |
+| F5.8 IUPAC ambiguity + missing data | ✓ | `ts/iupac.ts`, all three tiers. |
+| F5.9 Codon-aware (frame-preserving) indel mode | ⊘ | Dropped (codons are atomic tokens). |
+| F5.10 Content-addressable column + tree cache | ✓ | Core shipped; cross-history tree-hash memo wontfix. |
+
+### F6 — GUI, docs, validation; agentic layers
+
+| Feature | Status | Evidence / pointer |
+|---|---|---|
+| F6.1 EvolBrew web dashboard (config-builder → WASM launcher → checkpoint-edit-resume) | ~ | In-browser WASM MCMC + live dashboard SHIPPED (deployed to GitHub Pages); config/results/ledger-admin page polish + v3 edit-resume remain. §3 EvolBrew. |
+| F6a Graphical UI / config builder | ~ | EvolBrew config page exists + is being polished. §3 EvolBrew. |
+| F6b Documentation, tutorials, validation campaigns | ~ | Docs + findings extensive; end-user tutorials / getting-started guide remain. §3 Experiments. |
+| Agentic Layer 1 `buildRunFromConfig` + `validateComposition` (S2) | ✓ | `ts/evolbrew/{build-run,manifest-builder}.ts`; browser-safe. |
+| Agentic Layer 2 NL → `BuilderConfig` | ~ | Generic LLM tool-calling loop (Host B) composes configs; a grounded NL→config reasoner is the "genuinely new" piece. §3 Agentic. |
+| Agentic Layer 3 run control (launch/monitor/stop) | ✓ | Host A `NodeRunHost` + Host B `WorkerRunHost`. |
+| Agentic Layer 4 diagnose → propose-delta tuner (`propose_tuning`) | ✗ | Not started. Safe-delta-bounded. §3 Agentic. |
+| Agentic Layer 5 results narration (`summarize_results` reasoner) | ✗ | Tool wrapper exists; the narration reasoner is unbuilt. §3 Agentic. |
+| Autonomous mode (closed loop to convergence) | ✗ | Not started. §3 Agentic. |
+| Verifiable crowdsourcing ledger (client crypto + reproducibility firewall) | ~ | State-digest + Ed25519 + signed blocks + browser contributor identity + reproducibility firewall SHIPPED; server, dispute game, rank, anti-spam remain. §3 EvolBrew. |
+
+---
+
+## 3. Remaining work, by stream
+
+Every open item below is a concise line: **what** · *(size)* · pointer. Grouped near-term
+vs later where it helps.
+
+### 3.1 Kernel / MCMC
+
+**Near-term**
+- **F2.10 minimal-envelope live wiring** into SPRA/NNIA · *(M)* · Ian-gated; needs a
+  frame-invariant symmetric pin derivation + the `_stat_db_minimal_envelope` flux gate
+  (inherits the `local-envelope-alignsubtree-db-broken` root cause). Detail in `CLAUDE.md`
+  F2.10 / `doc/archive/competitive-platform-roadmap.md`.
+- **F2.8 parallel `FamilyWorkerPool`** (families run serial today) · *(M)* ·
+  `doc/archive/proposals/linkage-multifamily-latex-amendment.md` §4 (Inc-4).
+- **F2.8 `--shared-tree` × override-plugin compose** (mode-b doesn't yet compose with
+  MixFrag/MixDom/TKF-DP) · *(M)*.
+
+**Later**
+- **F2.8 hierarchical / global-parameter SBC** (Inc-5) · *(M)*.
+- **F2.11 neural-guided proposals** — offline REINFORCE + RLOO training on logged
+  trajectories (seam + logging already shipped, always-off/bit-identical) · *(L)* ·
+  `doc/plans/nn-kernel-kickoff.md`, `doc/proposals/nn-mcmc-proposal-plan.md`.
+- **BMTR deep hot-loop integration** of the sampled-pendant path + candidate-batched
+  Felsenstein combine kernel · *(L)* · named deferrals in `CLAUDE.md` BMTR section;
+  design record `doc/archive/proposals/bmtr-deferred-pendant-derivation.md`.
+- **DEG-exclusion productivity test** (`excludeDegRewindCuts`) · *(S)* · experimental,
+  `doc/archive/post-webgpu-experimental-plan.md` §M4.
+
+### 3.2 Phylodynamics
+
+**Near-term**
+- **F3.1 FBD sampled ancestors** (r<1, degree-2 nodes + SA moves) · *(M)* ·
+  `\cite{Gavryushkina2014}`; shares FBD conditioned-tree machinery.
+- **F3/P3b EpiInf / BDMM-Prime** — the queued next increment · *(L)* ·
+  `doc/findings/phylodynamics-roadmap-2026-07-01.md`.
+
+**Later**
+- **Structured / multi-deme SEIR PhyDyn** (coalescent analog of BDMM) · *(L)*.
+- **BDMM increments**: ancestral-type reconstruction (`node-label` + outside pass),
+  sampled origin-frequency vector, per-type time-skyline R_e(t) · *(M)*.
+- **F3.6 skyline Ne(t)** for MASCO; `--trait-ctmc` × `--masco` compose; multi-chain +
+  SBC gates · *(M)*.
+- **F3.3 calibration**: a calibration-density recovery/SBC test; the Heled-Drummond
+  calibrated-tree-prior double-count correction (v2) · *(M)*.
+- **F3.5 tip-dating**: sampled tip-date uncertainty (leaf-age prior + bounded move);
+  calendar-date string parsing · *(S–M)*.
+- **I(t) / trajectory rendering** for BDSIR / PhyDyn / growth-coalescent (computed but no
+  `trajectory` renderer yet) · *(S)* · ties to the results-analysis page.
+
+### 3.3 Substitution models
+
+**Near-term**
+- **F2.5 CAT remaining** (`\secref{cat-scope}`): moving-alignment column-changing repair
+  (born-only CRP re-seat); CAT-GTR (shared exchangeabilities over DP classes);
+  data-informed uniformization-Dirichlet profile move; cross-eval per-(column,class)
+  likelihood cache · *(L)*.
+- **F2.13 trace-averaged OutputType→renderer plumbing** for per-site/per-node reports
+  (codon-site-ω, RASER, branch-ω, branch-site-ω emit final-state TSV only) · *(M)* ·
+  ties to the Stockholm codec → trace-outputs item (§3.4).
+
+**Later**
+- **F2.13**: expected switch-count via full Nielsen-2002 stochastic mapping; branch-site
+  SBC + moving-topology/alignment (v1 fixed); Rate4Site; MutSel · *(M–L)*.
+- **F2.6 within-locus category partitions** (given-label per-column substitution selector,
+  reference-anchored) · *(M)* · `linkage-multifamily-latex-amendment.md` §6.
+- **F2.7 ModelFinder-style model-selection sweep** (per-partition model + scheme by IC) ·
+  *(M)* · low priority (EvolMoves co-samples the alignment).
+
+### 3.4 EvolBrew platform (web UI, ledger, results)
+
+**Near-term — config/runner page polish**
+- **Indel back in Parameters** (remove separate panel; auto-appear in "what to sample");
+  **substitution radio subdivided by alphabet**; **sub-param collapse transitions**
+  (uniform across all containers) · *(S each)* · App.tsx, blocked on Trees-restructure merge.
+- **Value-flag plugin input labels** (human labels for `trait-ctmc`,
+  `exponential-branch-length`, `branch-omega`/`branch-site-omega`, MixFrag optional
+  `[file]`) · *(S)* · task #26.
+- **Round-2 UI feedback** (Ian 2026-07-03): clarify "Empirical model (from -m)"; add
+  Jukes-Cantor/F81/GTR for ANY alphabet with data-warm-init π; GTR all-unchecked warning;
+  Jukes-Cantor "no free parameters" message; sweep manifest-pane build errors + error-style
+  empty required inputs; re-categorise "Summed-out MSA" as an indel scheme; lowercase
+  "branch-site"; ungrey TKF-DP coupling-matrix output; drop alphabet spell-outs;
+  cross-group hint text; aligned option grids; then naive-user QA · *(S each, one M sweep)*.
+- **Strict-clock UI toggle** — enable once strict-clock DB-validation lands (kernel item
+  below) · *(S)*.
+- **`-m` model-file semantics UX** (base/proposal vs plugin targets; FAQ) · *(S)*.
+
+**Near-term — deploy / CI**
+- **★ Browser-parity CI** (Playwright build+run smoke on WebKit *and* Chromium) —
+  productionise the throwaway iOS-bug repro · *(M)* · WebKit coverage is essential (iOS).
+- **Remove `noindex` meta + robots.txt** when going public · *(S)*.
+
+**Near-term — kernel/CLI adjacent**
+- **strict-clock DB validation** (in progress) — confirm posterior, add regression test,
+  decide on a dedicated shared-rate move beyond `upDownOp` · *(M)*.
+- **F4.6 checkpoint/resume CLI flags** (`--checkpoint`/`--resume`/`--snapshot-interval`)
+  + trace-dashboard HTML · *(M)* · task #26.
+- **CLI reframe**: Model-vs-Sampler help groups (#16); `--subst-model`/`--indel-model`
+  structure selectors (#18); data-fit proposal π via `warm-init.resolveProposalQ` in init;
+  scrub "Mode 1/2" from user-facing strings; restructure the `cli/evolmoves.ts` `mcmc`
+  monolith + extract `App.tsx` components · *(S–M)*.
+
+**Later — page suite (Ian 2026-07-08)**
+- **Config page**: Sampler-panel intent-redesign (`doc/proposals/sampler-intent-redesign.md`);
+  import-manifest (reproduce/continue a run); drag-and-drop input + model/param files with
+  autodetect · *(M)*.
+- **Results-analysis page** (new): consensus alignment/tree with per-column/per-branch
+  confidence, param/popgen/phylodynamic posterior visualizations via the `OutputType`
+  renderer grid, trace export · *(L)* · `doc/proposals/results-analysis-page.md`.
+- **Ledger-admin page** (new): create chains, scheduling + finished-threshold, progress,
+  signer allowlist, close/reopen · *(M)* · `doc/proposals/ledger-admin-page.md`.
+- **EvolBrew input UX** (task #29): multi-format autodetection, paste-in trees/alignments,
+  baked-in worked examples per alphabet+model, drag-and-drop with hints · *(M)*.
+- **Stockholm codec → trace outputs**: connect the `#=GC/#=GS/#=GR` codec to plugin
+  trace-averaging via `OutputType`→renderer; add a `site-node-*` OutputType cell for the
+  per-(site,branch) `#=GR` grain · *(M)*.
+- **★ Integrated viewer → rate-colored structure pipeline** (react-msaview; Stockholm
+  `#=Gx`→PDB/UniProt→AlphaFold; sequences → alignment+tree → 3-D structure) · *(L)*.
+
+**Later — verifiable crowdsourcing ledger** (client crypto + firewall shipped; see
+`doc/archive/evolbrew-roadmap.md` "Verifiable crowdsourcing ledger" + `doc/archive/ledger-server.md` for the full design)
+- **Kernel-hash field in manifest schema** + enforce deterministic tier for signed runs
+  (refuse GPU-f32 signing) · *(S)*.
+- **Wire `buildBlock` into `sampler.worker` submit** + build the L0/L1 server
+  (`evolbrew-ledger-server.md`) · *(L)*.
+- **Dispute/bisection fraud-proof protocol**; **rank formula** (forfeit-on-burn); **anti-spam**
+  (stake/PoW-lite); **log substrate** · *(L)*.
+- **Audit tier** = the full Rust/WASM kernel + shared-libm (`ts/detmath.ts`) routing of all
+  state-affecting exp/log/pow, for bit-exact cross-engine fraud proofs (mass tier ships
+  first; measured V8-vs-JSC divergence documented in
+  `doc/findings/ledger-determinism-measurement-2026-07-05.md`) · *(XL)* · overlaps
+  Performance/ports (§3.7) and `doc/plans/wasm-everywhere.md`.
+
+### 3.5 Agentic interface
+
+Design record: `doc/archive/evolbrew-agentic-interface.md` (six layers, §7 build order,
+§10 two-host scoping). Layers 1 & 3 + both hosts' plumbing shipped this session; the
+remaining work is the "genuinely new" reasoners.
+
+**Near-term**
+- **Layer 2 — grounded NL → `BuilderConfig` reasoner** · *(M)* · beyond generic
+  tool-calling: registry-grounded model choice + explain-back.
+- **`import_beast` end-to-end** through Host B chat (tool shipped; exercise the round-trip) ·
+  *(S)*.
+- **MCP streaming** + an **OpenAI provider** for the browser LLM client (only
+  `AnthropicClient` concrete today) · *(M)*.
+- **`emit-mcp` schema serializer** (`scripts/emit-mcp.ts` + snapshot drift test) · *(S)*.
+
+**Later**
+- **Layer 4 — diagnose → propose-delta tuner** (`propose_tuning`, safe-delta-bounded);
+  validate heuristics against `doc/findings/*mixing*` before unattended use · *(L)*.
+- **Layer 5 — results narration** reasoner over `OutputType` semantics (`summarize_results`
+  tool exists; the narrator does not) + `apply_edit` checkpoint-edit-resume within the
+  safe-delta boundary · *(M)*.
+- **Autonomous mode** — the closed loop run unattended to a convergence target, rail-bounded
+  by `--asdsf`/`--target-ess` · *(M)*.
+- **Ledger human-gate** for agent writes (READ tools autonomous; POSTING requires a per-post
+  human-confirmation token the agent cannot mint) · *(S–M)*.
+- **RevBayes-script ingestion** (importer, or let the agent read Rev directly) · *(M)*.
+- **Credit-card / paid compute** — DEFERRED (out of scope until the free pasted-key path is
+  proven).
+
+### 3.6 BEAST compatibility
+
+Sequencing + design: `doc/archive/foundational-work-plan.md`; the shared legality/run layer
+is `doc/plans/compatibility-by-default.md`. S1 (`beastToBuilderConfig`) + the two code-gap
+fixes shipped this session.
+
+**Near-term**
+- **`evolmoves import <xml>` CLI subcommand** (wrap the library; write sidecars + manifest,
+  print warnings/unsupported) · *(S)* · CAP1.3; removes the "library-only" caveat.
+- **S3 round-trip fixture corpus + harness** (BEAST XML → `BuilderConfig` → `RunManifest` →
+  export goldens) · *(M)* · the correctness backbone for import/fast-mode/MCP.
+- **Export round-trip hardening (F1.2)** — confirm `renderBeastLog`/`renderTreeAnnotatorNexus`
+  round-trip vs Tracer/TreeAnnotator; add missing columns (e.g. tree-prior hyperparameters) ·
+  *(S)* · CAP1.5.
+
+**Later**
+- **Widen XML coverage** (opt-in): auto-detect `--bdsir`/`--phydyn`; calendar-date-string →
+  decimal-year parsing; structured `conversion.unsupported` report · *(M)* · CAP1.4.
+- **Deferred (named)**: RevBayes-script import; multi-partition joint import beyond
+  `--families`; sampled-ancestor FBD (`SABirthDeathModel`); non-parametric skylines
+  (SkyGrid/EBSP); UCED/RLC clocks — all matrix-tracked ✗ with fallbacks.
+
+**BEAST fast mode (F1.7) — the make-or-break track** (`doc/proposals/beast-fast-mode.md`; a
+`BuilderConfig`/manifest profile, not a forked kernel):
+- Phase 1 MVP · *(M)*: `TargetConfig.indelOff` seam · gaps-as-missing-data ingest remap
+  (verify all-ones expansion for codon/large alphabets) · move-disable block (disable
+  realigning + realigning-topology, **keep** `nni`/`pruneGraft` + branch-length +
+  termOperator) · `--beast-mode` flag · **★ the DB-exact Felsenstein-only reference test**
+  (tree posterior under indel-off + fixed leaf columns == an independent fixed-alignment
+  sampler on a small enumerable tree) · docs. `validateComposition` must learn `--beast-mode`
+  exclusivity (an S2 touchpoint).
+- Phase 2 (optional) · *(M)*: incremental dirty-node CLV cache in `felsenstein.ts` (the real
+  BEAST-parity speed lever); same reference test + a per-move CLV-reuse equivalence check.
+
+### 3.7 Performance / ports
+
+- **Full Rust/WASM kernel** (the deferred native tier) — the whole state transition in one
+  deterministic binary; unblocks the ledger audit tier · *(XL)* · `doc/plans/rust-port.md`,
+  `doc/plans/wasm-everywhere.md`.
+- **WGSL gap-block GPU kernel** — currently an orphaned draft; triad gap-block runs TS-only ·
+  *(M, low priority)* · `doc/plans/webgpu-port.md`.
+- **JAX port** — optional research/TPU tier, off the critical path · *(XL)* ·
+  `doc/plans/jax-port.md`.
+- **Multi-class site-mixture GPU adoption** — deferred until after the first BAliBASE eval
+  (experiments use single site class) · *(M)*.
+
+### 3.8 Experiments & validation
+
+The full campaign (hardware allocation, per-phase gates, $0-AWS plan) lives in
+`doc/archive/post-webgpu-experimental-plan.md`; the standing experiment surface is
+`doc/plans/experimental-plan.md`. F1.4 diagnostics (Geweke / Vats-Knudson / auto-burn-in /
+alignment-trace ESS) — the old M1 code items — shipped and are ✓ in §2.
+
+**Phase V — correctness** (gate before Phase M): V1 linear-space integration **PASS**; remaining
+**V2** DNA SBC re-baseline through WGSL, **V3** protein-scale SBC (R=1000, `forwardMemoryBudget=1e5`),
+**V4** per-state DB (all five moves, both budgets), **V5** three-tier numerical parity
+(`npm run test:gpu`) · *(M, GPU-hours)*.
+
+**Phase M — mixing** (figure of merit ESS_LL/sec): **M2** replica-ladder protein followups
+(`doc/plans/replica-ladder-and-kernel-mix-survey.md`); **M3** multi-stage hyperparameter
+screen (Plackett-Burman → focused grid → 12-leaf holdout); **M4** DEG-exclusion (see §3.1) ·
+*(M–L)*.
+
+**Phase B0/B — accuracy**: **B0** intermediate Pfam validation; **B1** BAliBASE harness
+(SP/CS scores, `ts/experiments/balibase.ts`); **B2** RV11 (4-leaf); **B3** RV12 (8–12-leaf,
+Ada-only); baselines (MAFFT/BAli-Phy/consensus); **B4** comparison table + Pareto plot (the
+headline paper figure) · *(L, multi-day)* · AWS escape hatch needs g5/g6 entries in
+`scripts/aws/launch-sbc.sh` (`doc/plans/aws-execution.md`).
+
+**Model-comparison / ecosystem follow-ups**: F4.4 generalized stepping-stone (Fan 2011) + a
+CLI subcommand; F4.5 Snakemake multi-tool benchmark suite; F6b end-user tutorials /
+getting-started guide · *(S–M each)*.
+
+---
+
+## 4. Living-doc note
+
+This roadmap is a **living exception**: like the `doc/archive/competitive-platform-roadmap.md` it
+replaces, it stays in `doc/plans/` permanently and is **never archived**. Keep it in sync as
+work ships — flip §2 rows to ✓ with evidence, and move §3 items out as they land — per the
+"keep the project in sync" checklist in `CLAUDE.md`. When a *detailed* plan it links fully
+ships, archive that plan and repoint the link here; this roadmap itself only ever grows and
+gets edited, never moves.

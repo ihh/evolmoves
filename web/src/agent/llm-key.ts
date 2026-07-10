@@ -1,6 +1,6 @@
 /**
  * llm-key — the browser-local store for the user's PASTED LLM-provider API key (Host B, the in-browser
- * agent; `doc/plans/evolbrew-agentic-interface.md` §10).  The key lives ONLY in this browser's
+ * agent; `doc/archive/evolbrew-agentic-interface.md` §10).  The key lives ONLY in this browser's
  * `localStorage` and is sent ONLY to its provider's endpoint (never logged, never put in a URL) — the
  * SAME client-side trust model as the contributor Ed25519 key (`../ledger/contributor-key`), and this
  * module deliberately mirrors that module's discipline (reveal-gated in the UI, confirmation-gated

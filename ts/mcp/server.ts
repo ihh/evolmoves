@@ -1,6 +1,6 @@
 /**
  * mcp/server — the MCP stdio tool server (Host A) for EvolMoves's agentic interface
- * (MCP increment 1; `doc/plans/evolbrew-agentic-interface.md` §3 Layer 0, §4 tool surface, §10).
+ * (MCP increment 1; `doc/archive/evolbrew-agentic-interface.md` §3 Layer 0, §4 tool surface, §10).
  *
  * This is LAYER 2: the thin, Node-only MCP shell over the host-agnostic Layer-1 capability API
  * (`ts/agent/tools.ts`).  It adds ONLY the `@modelcontextprotocol/sdk` transport + the tools/list

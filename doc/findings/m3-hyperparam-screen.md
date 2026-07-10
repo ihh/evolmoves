@@ -1,6 +1,6 @@
 # M3 — hyperparameter screen (the result)
 
-_2026-06-08 · Lambda · post-webgpu-experimental-plan.md §M3. Deliverable: the
+_2026-06-08 · Lambda · doc/archive/post-webgpu-experimental-plan.md §M3. Deliverable: the
 top-3 hyperparameter settings that feed Phase B0 / Phase B._
 
 ## Method

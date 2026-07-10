@@ -8,7 +8,7 @@
  * Correctness needs NO persistent identity — an anonymous throwaway key's block is just as verifiable.
  * Only rank/reputation wants continuity, and that is opt-in: a persistent "home" key can CLAIM ephemeral
  * keys by cross-signing (see {@link signKeyClaim} in `./block`) so their contributions merge under one
- * rank.  See `doc/plans/evolbrew-roadmap.md` "Verifiable crowdsourcing ledger".
+ * rank.  See `doc/archive/evolbrew-roadmap.md` "Verifiable crowdsourcing ledger".
  */
 import { ed25519 } from '@noble/curves/ed25519.js';
 import { bytesToHex, hexToBytes } from '@noble/hashes/utils.js';

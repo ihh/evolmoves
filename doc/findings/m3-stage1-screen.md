@@ -1,6 +1,6 @@
 # M3 Stage 1 — Plackett-Burman coarse screen
 
-_2026-06-08 · Lambda · post-webgpu-experimental-plan.md §M3 Stage 1_
+_2026-06-08 · Lambda · doc/archive/post-webgpu-experimental-plan.md §M3 Stage 1_
 
 ## Setup
 

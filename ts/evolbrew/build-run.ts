@@ -1,7 +1,7 @@
 /**
  * build-run — the host-agnostic, browser-safe INPUT ASSEMBLY for an `evolmoves mcmc`
  * run (increment S2.3b; `doc/plans/compatibility-by-default.md` §3(e),
- * `doc/plans/evolbrew-agentic-interface.md` §1 Layer 1).
+ * `doc/archive/evolbrew-agentic-interface.md` §1 Layer 1).
  *
  * {@link buildRunFromConfig} is the CLI-side counterpart of the browser worker's
  * `web/src/sampler-inputs.ts:resolveRunInputs`: it turns the parsed run options

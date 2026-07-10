@@ -1,7 +1,7 @@
 /**
  * M3a — fixture-regime calibration probe.
  *
- * The M3 hyperparameter screen (post-webgpu-experimental-plan.md §M3) needs
+ * The M3 hyperparameter screen (doc/archive/post-webgpu-experimental-plan.md §M3) needs
  * five simulated-control fixtures whose mean leaf sequence length hits a
  * target:
  *

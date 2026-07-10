@@ -1,6 +1,6 @@
 /**
  * agent/tools — the HOST-AGNOSTIC, browser-safe capability API for an EvolMoves agent
- * (MCP increment 1; `doc/plans/evolbrew-agentic-interface.md` §3 Layer 0/1, §4 tool surface).
+ * (MCP increment 1; `doc/archive/evolbrew-agentic-interface.md` §3 Layer 0/1, §4 tool surface).
  *
  * This is Layer 1 of the two-layer agentic interface.  It is what BOTH hosts call:
  *   - Host A — the MCP stdio server (`ts/mcp/server.ts`, Node-only), and

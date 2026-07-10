@@ -1,6 +1,6 @@
 /**
  * worker-run-host — the BROWSER-side {@link RunHost} for the agentic run-lifecycle tools
- * (Host B increment 1; `doc/plans/evolbrew-agentic-interface.md` §10).  It implements the SAME
+ * (Host B increment 1; `doc/archive/evolbrew-agentic-interface.md` §10).  It implements the SAME
  * host-agnostic `RunHost` interface as the Node-only `ts/mcp/run-host.ts:NodeRunHost`, but drives
  * the in-browser WASM MCMC kernel through the existing Web Worker (`web/src/sampler.worker.ts`)
  * instead of an in-process `runMCMC`.  Wiring this in lets the agent tools (`launch`/`get_diagnostics`/

@@ -9,7 +9,7 @@ drift (checking them is also the fast repo-tidy checklist):
 - **CLAUDE.md** (this file) — the "Current state" landmarks, the LaTeX↔TS cross-reference
   table, and the implementation-status lists. **Bump the "last updated" date + test count.**
 - **README.md** — user-facing Capabilities + Usage (what the tool does + how to run it).
-- **`doc/plans/competitive-platform-roadmap.md`** — the §0bis audit table; flip `✗`/`~`/`✓`
+- **`doc/plans/roadmap.md`** — the §2 feature-status matrix; flip `✗`/`~`/`✓`
   **with evidence** when a feature ships (don't leave a stale `✗` on shipped work).
 - **`doc/plugin-author-guide.md`** — the plugin/extension reference; add a section when a
   new reusable pattern lands (e.g. the auxiliary-state-target composition helpers).
@@ -890,7 +890,7 @@ See `doc/plugin-author-guide.md` for the one-page reference.  Briefly:
   bug in `isValidHistory`/`parseTreeAndMSA`; leaf ⟺ degree 1 everywhere now.)
 
 ### Roadmap state
-- `doc/plans/competitive-platform-roadmap.md` §0bis audit table reflects shipped
+- `doc/plans/roadmap.md` §2 feature-status matrix reflects shipped
   items.  Latest additions: F1.6 (per-leaf annotations), F3.2 (time-tree
   representation, expanded), F3.6 (phylogeography: Lemey trait CTMC + MASCO
   structured coalescent with skyline-N_e), and the F5.5 extension audit.
@@ -932,7 +932,7 @@ EvolMoves implements a Markov Chain Monte Carlo (MCMC) kernel for joint Bayesian
 | **Research / batch / TPU port** | **JAX** | Optional.  For users who need autograd, TPU access, or to extend the model from a Python notebook.  Not on the critical path; not the definitive reference. |
 | **Native-Rust CLI** | (deferred) | A single-binary CLI is a downstream consumer of the Rust crate if a deployment niche demands it.  Currently deferred — the BEAST/RevBayes-competitiveness roadmap eats far more engineering effort than the CLI alone. |
 
-See `doc/plans/{rust-port.md, webgpu-port.md, jax-port.md, competitive-platform-roadmap.md}` for the per-tier plans.  The project's correctness audit chain runs **TS → Rust (f64) → WGSL (f32 + log-rescale)**, not TS → JAX.
+See `doc/plans/{rust-port.md, webgpu-port.md, jax-port.md, roadmap.md}` for the per-tier plans.  The project's correctness audit chain runs **TS → Rust (f64) → WGSL (f32 + log-rescale)**, not TS → JAX.
 
 ## LaTeX is the definitive specification — DO NOT EDIT WITHOUT EXPLICIT PERMISSION
 

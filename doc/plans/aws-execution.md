@@ -2,7 +2,7 @@
 
 Status: draft (2026-06-04).  Companion docs: `experimental-plan.md`
 (tier definitions), `replica-ladder-and-kernel-mix-survey.md` (the
-Tier-3.4 PT-ladder slice already done locally), `competitive-platform-roadmap.md`
+Tier-3.4 PT-ladder slice already done locally), `roadmap.md`
 (downstream phases F1-F6 — out of scope for this plan).
 
 ## 2026-06-04 pivot — SkyPilot dropped, plain `aws ec2` instead

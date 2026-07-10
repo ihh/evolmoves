@@ -37,7 +37,7 @@
  * NOT YET IMPLEMENTED: the generalised stepping-stone variant (Fan,
  * Wu, Chen, Kuo & Lewis 2011) that uses a tuned reference distribution
  * instead of the prior to reduce the integration distance.  Tracked
- * under F4.4 in `doc/plans/competitive-platform-roadmap.md`.
+ * under F4.4 in `doc/plans/roadmap.md`.
  */
 import { Real, Integer, RandomNumberGenerator, logSumExp , Util } from '../mathutil';
 import { History } from '../history';
