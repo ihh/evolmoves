@@ -146,7 +146,7 @@ $2 \times 2$ no-jump/jump case structure is unchanged.
   brute-force enumerating field atoms $\fieldsym$ at internal nodes × per-$(c,
   \fieldsym)$ GTR pruning (the equation's `eq:dynfield-clv-factor` recursion
   validated end-to-end, not just the leaf cherry).
-- **Docs:** `doc/proposals/latent-dynamic-field-cap-gt-2.md` (cross-reference the
+- **Docs:** `doc/archive/proposals/latent-dynamic-field-cap-gt-2.md` (cross-reference the
   new equation labels); the LF plan in agent memory.
 
 ## 5. No other LaTeX changes
