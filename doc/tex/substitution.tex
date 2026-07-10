@@ -303,3 +303,54 @@ net acceptance reduces to the true joint ratio
 with $\log H_{\mathrm{align}}$ the alignment kernel's own indel-and-proposal Hastings ratio.  When
 the move changes no columns \eqref{eq:catrepairhr} is $0$ and the behaviour is bit-identical to the
 fixed-alignment CAT of \secref{cat-scope}.  \cite{Neal2000,Ewens1972}
+
+\subsection{Given-label category partitions: per-partition relative rates}
+\seclabel{partitionrate}
+
+The mixtures above {\em infer} a per-column class (\secref{codonsiteomega}, \secref{cat});
+the classic {\em partitioned} analysis instead takes the per-column class as {\em given} ---
+a user-supplied label per alignment column (codon position, RNA stem/loop, gene, functional
+domain) \cite{Yang1996}.  Each of $K$ categories then gets its own substitution parameters.
+The v1 model is the standard {\em per-partition relative rate}: a single base reversible
+generator $\submat$ shared across categories, scaled per category by a positive multiplier
+$r_k$, so category $k$ evolves under $r_k\submat$.  Because scaling the generator is identical
+to scaling the branch lengths, $\exp(r_k\submat\,b)=\exp(\submat\,(r_k b))$, the per-column
+likelihood is the ordinary Felsenstein pruning ($\columnprob$, \secref{felsenstein}) run with
+the branch lengths of category $k$'s columns multiplied by $r_k$ --- one precomputed
+per-branch transition set per distinct $r_k$ (the per-class-prefels amortisation of
+\secref{cat}).  Writing $\kappa(c)\in\{1,\dots,K\}$ for the given category of column $c$,
+\begin{equation}
+L_{\mathrm{part}}(\history,\mathbf r)
+  = \sum_{c}\;\columnprob\!\bigl(c \,\big|\, \exp(r_{\kappa(c)}\submat\,b)\bigr).
+\eqnlabel{partitionratelik}
+\end{equation}
+
+\paragraph{Normalisation and parameterisation.}  The overall substitution scale is already
+carried by the branch lengths, so $\mathbf r$ must be identified against it: we impose the
+standard mean-rate-one constraint weighted by category size,
+\begin{equation}
+\sum_{k=1}^{K} p_k\,r_k = 1,
+\qquad p_k = \frac{m_k}{m},
+\eqnlabel{partitionratenorm}
+\end{equation}
+with $m_k$ the number of columns in category $k$ and $m=\sum_k m_k$ (so the mean rate over
+the whole alignment is $1$, and the branch lengths remain in expected substitutions per site).
+We reparameterise by the {\em rate mass} $q_k = p_k r_k$, which lives on the probability
+simplex ($\sum_k q_k = 1$ by \eqref{eq:partitionratenorm}), carry a symmetric Dirichlet prior
+$\mathbf q \sim \mathrm{Dir}(\delta\mathbf 1_K)$ there \cite{Yang1996}, and recover
+$r_k = q_k/p_k$.  At $\mathbf q = \mathbf p$ every $r_k=1$ and \eqref{eq:partitionratelik}
+reduces {\em exactly} to the single-$\submat$ base substitution factor $\Sigma_c\,\columnprob$
+of \secref{cat}; the initial state is seeded there, so registering the term with $K=1$ (or with
+all rates one) is a substitution-likelihood no-op --- the bit-checked reduction.
+
+\paragraph{Inference.}  The rate mass $\mathbf q$ is not conjugate (it enters $L_{\mathrm{part}}$
+through the matrix exponential), so it is resampled by a Dirichlet random-walk Metropolis move
+on the simplex, $\mathbf q' \sim \mathrm{Dir}(\varkappa\,\mathbf q)$ (the per-class profile move
+of \secref{cat}, applied to the rate simplex), with proposal Hastings ratio
+$\log q(\mathbf q\mid\mathbf q') - \log q(\mathbf q'\mid\mathbf q)$; the runner adds the target
+delta $L_{\mathrm{part}}(\mathbf q') - L_{\mathrm{part}}(\mathbf q)$ and the Dirichlet-prior
+delta.  The partition $\kappa(\cdot)$ is fixed data, so there is no reassignment sweep (the model
+is strictly simpler than the CAT mixture of \secref{cat}); v1 is fixed-alignment (the category
+label is column-keyed).  Per-category {\em unlinked} generators (own GTR exchangeabilities /
+frequencies, own $+\Gamma$) are a named later increment; the shared-$\submat$ relative-rate model
+is the MVP. \cite{Yang1996,Yang1994}
