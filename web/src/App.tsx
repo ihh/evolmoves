@@ -39,6 +39,7 @@ import { AdminPanel } from './panels/AdminPanel';
 import type { GpuPolicy } from '../../ts/gpu-policy';
 import { ResultsPanel } from './panels/ResultsPanel';
 import { ResultsView } from './panels/ResultsView';
+import { AgentPanel } from './panels/AgentPanel';
 import { useSampler } from './useSampler';
 import { ledgerUrlForRun, contributeBackendOk, DEFAULT_LEDGER_API } from './ledger/config';
 
@@ -46,7 +47,7 @@ import { ledgerUrlForRun, contributeBackendOk, DEFAULT_LEDGER_API } from './ledg
 // place `import.meta.env` is legal — so `config.ts` stays pure + unit-testable.
 const LEDGER_API_BASE = (import.meta.env.VITE_LEDGER_API ?? '').trim() || DEFAULT_LEDGER_API;
 
-type AppView = 'build' | 'admin' | 'results';
+type AppView = 'build' | 'admin' | 'results' | 'agent';
 
 export function App() {
     // Top-level view: the config builder ('build') vs the owner-authenticated chain admin surface ('admin').
@@ -241,6 +242,7 @@ export function App() {
                         Results{sampler.results ? ' •' : ''}
                     </button>
                     <button type="button" className={`app-nav-tab${view === 'admin' ? ' active' : ''}`} onClick={() => setView('admin')} title="Manage crowdsourced chains you own (close/reopen, allow/ban lists, finished threshold)">Admin</button>
+                    <button type="button" className={`app-nav-tab${view === 'agent' ? ' active' : ''}`} onClick={() => setView('agent')} title="Chat with the in-browser assistant: it composes, validates, launches, and monitors an analysis for you (bring your own LLM API key)">Assistant</button>
                 </nav>
                 </div>
 
@@ -269,6 +271,12 @@ export function App() {
             </header>
 
             {view === 'admin' && <AdminPanel apiBase={LEDGER_API_BASE} />}
+
+            {view === 'agent' && (
+                <div className="agent-view">
+                    <AgentPanel />
+                </div>
+            )}
 
             {view === 'results' && (
                 <div className="results-view">
