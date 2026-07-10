@@ -49,7 +49,7 @@ references** (grep `doc/`, `CLAUDE.md`, `README.md`, code comments) when you mov
 
 ## Current state (last updated 2026-07-10)
 
-The MCMC kernel is validated and the fast suite is green (2239 tests / 265 suites, ~4 min;
+The MCMC kernel is validated and the fast suite is green (2253 tests / 267 suites, ~4 min;
 the one `ledger-sqlite-store` failure is a pre-existing native-binding env issue, not kernel).
 Recent landmarks (do **not** re-open these as if open — they are done):
 
@@ -882,9 +882,41 @@ See `doc/plugin-author-guide.md` for the one-page reference.  Briefly:
 - Tests: `coalescent-heterochronous.test.ts` (merged-S vs hand values, Kingman reduction,
   translation invariance, dated-tip-above-a-coalescence k=1) + `_stat_db_serial_coalescent`
   (node-time moves sample the serial-coalescent internal-age law, MH-vs-grid mean+TV).
-- Deferred (named): **FBD** / birth-death-sampling (Stadler 2010 / Heath 2014 — needs
-  sampled-ancestor moves); sampled tip-date UNCERTAINTY (a leaf-age prior + bounded move);
-  calendar-date string parsing (numeric decimal-year only).
+- Deferred (named): **FBD** / birth-death-sampling (Stadler 2010 / Heath 2014 — SHIPPED, see
+  `\secref{fbdsa}` above); sampled tip-date UNCERTAINTY (**SHIPPED 2026-07-10, see next section**);
+  calendar-date string parsing (numeric decimal-year only, still open).
+
+### F3.5 sampled tip-date uncertainty (leaf-age prior + bounded move) — SHIPPED (2026-07-10, spec-first)
+- **The uncertain-date extension of the serial coalescent**: a tip's sampling date can be a RANDOM
+  VARIABLE (a calendar month/year window) instead of a fixed age. LaTeX `\secref{tipdateuncertainty}`
+  in `doc/tex/phylodynamics.tex` (phylodynamics standing exemption; REFERENCES the main-body
+  `\secref{coalescent}` without editing main.tex), `\eqref{eq:tipdateaccept}`. OPT-IN ⇒ fixed-date runs
+  BIT-IDENTICAL (the whole feature is gated behind `if (opts.dateUncertainty)`, an ADDITIVE prior term).
+- `ts/timetree/tip-dates.ts` `tipDatePriorTerm({specs,windowScale,weight})`: a slot-less,
+  `providesTimeCalibration` term that READS the system-owned `tree.nodeTimes` (like
+  `constantCoalescentTermFixedNe`) and scores each uncertain leaf's age under a `LeafAgePriorFamily`
+  (`uniform[lo,hi]` or `normal(mean,sd)`, AGE units). Its operator `TipDateSlideMove` (`tipDateSlide`)
+  is a SYMMETRIC random-walk on ONE uncertain leaf age (`logHR=0`, no Jacobian) — the leaf-node analogue
+  of the internal `nodeHeightSlide` (`\secref{nodeheightslide}`); the runner adds the full target ratio
+  `(newLL−LL)+(newPrior−prior)` so the dated tree-prior density (recomputed via `coalescentIntervals` —
+  the moved sampling event shifts the merged-timeline interval widths) AND the leaf-age prior ratio fold
+  in automatically, and `newLL` rescores the re-derived pendant branch. **The one guard**: the tip must
+  stay strictly younger than its parent (`tNew < tParent`) else a negative pendant length — a clean `−∞`
+  self-reject, the `timeOrderValid` discipline (`\secref{timescalingmoves}`); out-of-support (bounded
+  prior) rejects via the term's `−∞` logProb, no throw.
+- CLI `--date-uncertainty "name:family:params|..."` (DATE units, centred on the `--dates` point date;
+  `uniform:hw` OR `uniform:lo,hi` OR `normal:sd`; converted to the AGE prior via `age=dateOrigin−date`),
+  `--tip-date-window <frac>` (proposal-step scale, mixing-only), `--weight-tip-date`. Requires `--dates`
+  (errors otherwise), implies `--time-tree`. Term-codec `tipDatePrior` (JSON-cloneable specs).
+- Tests: `tip-dates.test.ts` (prior densities + support, symmetric `logHR=0`, tip<parent self-reject,
+  empty-specs opt-in no-op, non-leaf validation throw) + `tip-dates-wiring.test.ts` (OPT-IN: no
+  `tipDatePrior` term when unset ⇒ fixed-date term set unchanged; ADDITIVE: only that one term added;
+  requires-`--dates` error; determinism) + `_stat_db_tip_date.test.ts` (DB gate: the tip-date slide + node
+  moves sample the correct (t_B,t_R) joint on a 2-leaf uniform-prior fixture vs a 2-D grid — the
+  `_stat_db_serial_coalescent` methodology; meanB/meanR match, TV<0.05; SMOKE-tunable via `TIP_DATE_DB_ITERS`).
+- **Deferred (named):** calendar-date string parsing (numeric decimal-year only); FBD/BDSKY compose with
+  uncertain ages but a leaf age crossing 0 (more recent than the reference tip) is untested there (the
+  coalescent/MASCO family is the validated v1 target).
 
 ### F3.6(b) serially-sampled MASCO — SHIPPED (2026-07-01, spec-first)
 - `mascot.ts` moved to `ts/phylogeo/` (a phylogeography term, next to the Lemey trait-CTMC).
@@ -1265,6 +1297,7 @@ The LaTeX document (`doc/tex/main.tex`) is the algorithmic specification. Sectio
 | **MEA consensus alignment** (Appendix, `\secref{mea}`) | (column-DAG decoder; TCS/SPS objectives) | `consensus.ts`: `decodeMEA(samples, objective)`, `MEAObjective` |
 | **Learned attachment residual** (NN-kernel appendix, `\secref{nnresidual}`/`\secref{nnkernel}`, `\eqref{eq:nnresidualweight}`) | additive `f_θ` on the likelihood-weighted regraft selection (generalises the `\secref{pluggableattach}` filter's `{0,−∞}` mask; DB by the arbitrary-weights firewall) | `priors.ts`: `attachmentPolicy.candidateScorer` / `AttachScorerCtx`; `mcmc-runner.ts`: `likelihoodWeightedAttachmentProposal(...,candidateScorers)`; `nn-features.ts` (canonical featurizer); `nn-trajectory-logger.ts` + `--nn-log-trajectories` (P0 training-data logging) |
 | **Batched multiple-try reattachment (BMTR)** (Appendix N, `\secref{batchreattach}`, `\eqref{eq:batchweight}`/`batchaccept`/`batchproposalweight`) | product-space `(branch,split,pendant,rates)` MTM trial set, all `N` realign-marginal Forward evaluated in one batched dispatch; `N=1` bit-reduces to `reattachMTM`; external proposal `g` shapes trials (mixing), MH owns correctness | `mcmc-runner.ts`: `batchReattachMTM` (reuses `reattachWeight`/`pruneGraftAlignForward`/carried-CLV verbatim); `--weight-batch-reattach` / `--bmtr-candidates` / `--bmtr-external`; batched tiers `ts/webgpu/{probe-batch-capacity,dispatchers/smide-batched}.ts` + `webgpu/kernels/wgsl/smide_forward_batched.wgsl` |
+| **Sampled tip-date uncertainty** (phylodynamics appendix, `\secref{tipdateuncertainty}`, `\eqref{eq:tipdateaccept}`) | per-uncertain-leaf age prior (bounded-uniform / normal) + a symmetric bounded slide on ONE leaf age (`tip < parent` guard); tree-prior density recomputed with the moved age; OPT-IN ⇒ fixed-date runs bit-identical | `timetree/tip-dates.ts`: `tipDatePriorTerm`, `tipDateSlideOp`, `TipDateSlideMove`, `leafAgeLogDensity`; `--date-uncertainty` / `--tip-date-window` / `--weight-tip-date`; term-codec `tipDatePrior` |
 
 ### Key LaTeX Macros (Non-Obvious)
 

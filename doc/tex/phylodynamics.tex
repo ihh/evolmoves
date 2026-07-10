@@ -409,3 +409,54 @@ informative prior; all rate parameters use multiplicative log-space random-walk 
 (multi-deme / SEIR) PhyDyn --- the coalescent analog of \secref{bdmm}, reusing the MASCO lineage
 bookkeeping of \secref{masco} with per-deme ODE-pinned $\popsize$ --- is a named increment.
 \cite{KuhnertEtAl2014}
+
+\subsection{Sampled tip-date uncertainty}
+\seclabel{tipdateuncertainty}
+
+The serial coalescent \secref{coalescent} and every dated tree prior of this appendix read the leaf
+ages $\{\nodeage_\ell\}$ (tip dates, \secref{calibration}) as {\em fixed} input.  When a sampling date
+is known only to within a calendar window (a month or a year), the leaf age is instead a latent
+variable with its own prior --- the standard tip-date-uncertainty extension of dated phylogenetics.
+This is a purely additive increment on the existing Mode-2 machinery: no tree-prior density is
+changed, only the status of $\nodeage_\ell$ (from datum to sampled coordinate) and the moves that
+touch it.  With no uncertain leaf the extension is inert and the target reduces bit-for-bit to the
+fixed-date case.
+
+{\em Leaf-age prior.}  Each uncertain leaf $\ell$ carries an independent prior
+$\pi_\ell(\nodeage_\ell)$, contributing $\sum_\ell \log\pi_\ell(\nodeage_\ell)$ to the log-target.  Two
+families cover the common cases: a bounded uniform $\nodeage_\ell\sim\mathrm{U}[a_\ell,b_\ell]$ (a
+calendar interval) and a Gaussian $\nodeage_\ell\sim\mathcal N(\mu_\ell,\sigma_\ell^2)$ (a symmetric
+date uncertainty).  Both are stated in age coordinates, related to the input date by
+$\nodeage_\ell=\nodeage_{\mathrm{origin}}-\text{(sampling date)}_\ell$, where
+$\nodeage_{\mathrm{origin}}$ is the most-recent sampling date (age $0$).  A certain (point-dated) leaf
+keeps a degenerate prior and is not sampled.
+
+{\em Bounded leaf-age move.}  An uncertain leaf age is sampled by a symmetric random-walk slide: pick
+an uncertain leaf $\ell$ uniformly and propose
+$\nodeage_\ell'=\nodeage_\ell+\delta$, $\delta\sim\mathrm{U}(-W_\ell,W_\ell)$.  The proposal is
+symmetric in $\nodeage_\ell$, so the Hastings proposal ratio is $1$ (no Jacobian --- a single
+coordinate moves).  The one structural constraint is the time order
+$\nodeage_\ell'<\nodeage_{\parentstub(\ell)}$: a leaf must be strictly younger than its coalescence,
+else the derived pendant branch length
+$\clockrate_\ell\,(\nodeage_{\parentstub(\ell)}-\nodeage_\ell)$ is negative.  An out-of-order proposal
+is rejected as out of support --- exactly the guard the times-scaling and up-down moves already apply
+to internal ages (\secref{timescalingmoves}); every remaining bound (the prior support $[a_\ell,b_\ell]$)
+is enforced by $\pi_\ell$ returning $0$.  Writing the unnormalised target as
+$\pi(\history)=\prob{\history}\,\prod_\ell\pi_\ell(\nodeage_\ell)$, with $\prob{\history}$ the product
+of the sequence likelihood and the dated tree prior, the acceptance probability is the ordinary target
+ratio
+\begin{equation}
+\min\!\left(1,\;
+\frac{\prob{\history'}}{\prob{\history}}\cdot
+\frac{\pi_\ell(\nodeage_\ell')}{\pi_\ell(\nodeage_\ell)}\right),
+\eqnlabel{tipdateaccept}
+\end{equation}
+in which the tree-prior factor of $\prob{\history'}$ (serial coalescent \eqref{eq:coalescentdensity},
+MASCO, FBD, BDSKY, \dots) is {\em recomputed} with the moved leaf age --- the merged
+sampling$+$coalescence timeline of \secref{coalescent} shifts the affected sampling event, changing the
+interval widths $w_i$ --- and the likelihood is rescored through the single re-derived pendant branch
+length.  This is the leaf-node analogue of the internal node-height slide (\secref{nodeheightslide})
+with $\pi_\ell$ playing the role of the sliding window; correctness follows by the same argument
+(symmetric proposal on one node age, target ratio acceptance).  Setting every $W_\ell$ undefined (all
+leaves point-dated) collapses \eqref{eq:tipdateaccept} to the fixed-date serial coalescent
+\secref{coalescent}.
