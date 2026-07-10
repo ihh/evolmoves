@@ -214,11 +214,39 @@ export async function runSharedTreeMultiFamilyMCMC(
     const { globalTerms, localTerms } = splitTermsByLinkage(config.priorTerms ?? [], options.linkage);
     const { targetConfig } = buildTargetConfig(config.priorTerms, config.finalTarget);
 
-    // Inc 6c first cut: the shared-topology move scores per-family realignment via
-    // the bare PruneGraftAlign kernel (base TKF92 params), so a factor-override
-    // term (MixFrag/MixDom) would be silently ignored by PGA — its ΔLL would not
-    // match the override target.  Refuse loudly (override sharing under topology
-    // moves is a later increment).
+    // F2.8 override composition: a PER-FAMILY factor-override term (e.g.
+    // `--sample-gy-omega`'s `codon.omega`, or a fixed-param `--mixdom`) lands in
+    // `localTerms` (per-family scope), so it is scored + resampled inside each
+    // per-family alignment block (the block's `runMCMC` builds its own targetConfig
+    // over `localTerms` and flattens the override's operators into the move pool)
+    // AND scored by the global target (`targetConfig` is built over ALL terms, and
+    // each family's own override slot rides `families[f].extra`).  That composes
+    // with the shared tree with NO extra wiring — the tree stays genuinely shared
+    // (topology + b_e are the reference family's, materialised r_f·b_e into each
+    // family) while each family carries its own override factor + slots (perFamily).
+    //
+    // Two shapes still CANNOT compose here and are refused:
+    //   (1) a POOLED (global-scoped) override term (below): the shared-tree block
+    //       adds no operator-stripped copy of a global override term, so the block
+    //       would score base TKF92 while the global sweep scores the override — a
+    //       wrong joint target.  (Seam-1 pooling is Mode-a only; the CLI refuses it
+    //       upfront, and this is the runner backstop.)
+    //   (2) shared-TOPOLOGY moves + any override (further below): the shared NNI/SPR
+    //       scores per-family realignment via the bare PruneGraftAlign kernel (base
+    //       TKF92 params), which silently ignores the override — its ΔLL would not
+    //       match the override target.  (Override under topology moves is a later
+    //       increment.)
+    for (const t of globalTerms) {
+        if ((t.likelihoodFactorOverrides?.size ?? 0) > 0) {
+            throw new Error(
+                `runSharedTreeMultiFamilyMCMC: a POOLED (global-scoped) factor-override term ` +
+                `('${t.name}') is not supported under --shared-tree — the per-family alignment block ` +
+                `does not score under a shared override (Seam-1 pooling is Mode-a only). Keep the ` +
+                `override PER-FAMILY (do not mark its parameter slots global), or use Mode-a ` +
+                `(separate trees).`,
+            );
+        }
+    }
     if (topologyMovesPerRound > 0) {
         for (const t of config.priorTerms ?? []) {
             if ((t.likelihoodFactorOverrides?.size ?? 0) > 0) {
@@ -243,6 +271,25 @@ export async function runSharedTreeMultiFamilyMCMC(
     for (const t of globalTerms) {
         if (!t.stateSchema.every((s) => globalExtra.has(s.slotName))) {
             for (const [k, v] of t.sampleInitial(seedRng, { history: families[0].history, extra: globalExtra })) globalExtra.set(k, v);
+        }
+    }
+
+    // Seed each family's PER-FAMILY (local) term slots the caller did not
+    // pre-populate — e.g. a per-family override's `codon.omega` (`--sample-gy-omega`)
+    // or a fixed-`--mixdom` within-gap ordering ψ.  Each family seeds against its OWN
+    // history (the slot may depend on the family's data), with the shared global
+    // params visible.  This MUST run BEFORE the first `familyDataLogLik` below: the
+    // global target's `targetConfig` scores every override reading its slot from the
+    // merged (global params + per-family) extra, so an unseeded family would make an
+    // override that lacks a slot-absent fallback throw.  (Mirrors the coupled
+    // Mode-a runner's local-slot seeding; the per-family alignment blocks re-seed via
+    // their own `runMCMC`, but the global target evaluates first, so it seeds here.)
+    for (let f = 0; f < N; f++) {
+        for (const t of localTerms) {
+            if (t.stateSchema.length === 0) continue;
+            if (t.stateSchema.every((s) => families[f].extra.has(s.slotName))) continue;
+            const init = t.sampleInitial(seedRng, { history: families[f].history, extra: mergedParamExtra(globalExtra, families[f].extra) });
+            for (const [k, v] of init) if (!families[f].extra.has(k)) families[f].extra.set(k, v);
         }
     }
 
