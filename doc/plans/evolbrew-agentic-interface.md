@@ -324,3 +324,66 @@ are the genuinely new agentic capability.
 - `ts/plugin-registry.ts`, `ts/factor-registry.ts`, `ts/timetree/tree-prior-registry.ts`,
   `ts/options-spec.ts`, `ts/evolbrew/manifest-builder.ts`, `ts/io/beast-import.ts`,
   `ts/diagnostics.ts` — the concrete surfaces the tools wrap.
+
+---
+
+## 10. Two agent hosts + the ledger human-gate (2026-07-09 scoping)
+
+Resolves §8's "where does the agent run?" — the answer is **both**, over ONE host-agnostic
+tool surface (§4 already says "Backed by: Web Worker / CLI / ledger"). Two deployment targets:
+
+**Host A — MCP-over-CLI (agent on a machine with the Node CLI).** The MCP server (Layer 0)
+exposes the §4 tools; `launch`/`get_diagnostics` drive the `evolmoves` Node CLI via
+`buildRunFromConfig` + the `fsFileResolver`. This is the foundational-plan's committed path
+(`foundational-work-plan.md` §0, decision: MCP host = Node CLI).
+
+**Host B — in-browser agent, pasted LLM API key, everything through WASM (NEW first-class
+target).** The LLM loop runs CLIENT-SIDE: the user pastes their own LLM-provider API key, the
+browser runs the agent loop, and the tools drive the **in-browser WASM kernel** (Web Worker) via
+the SAME `buildRunFromConfig` + a **`mapFileResolver`** over uploaded data (no `fs`, no server).
+This is viable BECAUSE the run/build/validate/results stack is already shipped:
+
+| Piece Host B needs | Status |
+|---|---|
+| In-browser WASM MCMC + Web Worker + live dashboard + results view | SHIPPED (EvolBrew) |
+| `buildRunFromConfig` (host-agnostic run path) + `FileResolver` seam | S2.3a SHIPPED (`fs`/map resolvers); S2.3b (extract) IN FLIGHT |
+| `validateComposition` (the `check_composition` tool logic) | SHIPPED (S2.2) |
+| Registry → tool catalogue/schema (`OPTION_SPECS`/descriptors) | SHIPPED (the Layer-0 "emit-registry TODO" in §7/§0C is STALE — `registry.json` ships) |
+| Reproducibility firewall (browser-WASM run ≡ CLI run, bit-for-bit) | SHIPPED — so a Host-B run is ledger-postable identically |
+| Client-side secret UX (localStorage, reveal/erase-gated) | SHIPPED pattern — the contributor Ed25519 key-management UX is the exact template |
+
+**So Host B's genuinely-new work is narrow:** (1) a **pasted-LLM-key UX** (localStorage, reusing
+the contributor-key panel's reveal/erase-gated pattern — never networked except to the LLM
+provider); (2) a **client-side agent loop** (the LLM tool-calling harness — Layers 2/4/5's
+reasoners, host-independent); (3) **browser→LLM-provider calls** (the one real unknown: providers
+gate browser-origin CORS — e.g. Anthropic requires the `anthropic-dangerous-direct-browser-access`
+header; the key lives client-side, which is the SAME trust model as the contributor key — the
+user's own key on their own machine — but must be stated plainly); (4) **binding the §4 tool
+surface to browser implementations** (thin — they wrap already-shipped functions). Lazy-load the
+agent panel + provider SDK so it does not inflate first paint (the standing page-load concern).
+
+**Design consequence:** define the §4 tools ONCE as a host-agnostic *capability API* (pure
+functions over `buildRunFromConfig`/`validateComposition`/the Worker-or-CLI runner/`diagnostics`/
+renderers), then add TWO thin bindings — MCP-stdio (Host A) and in-browser function-call (Host B).
+Do not fork the tool logic per host.
+
+**Credit-card / paid compute — DEFERRED** (user, 2026-07-09): same wheelhouse as paid AWS
+services; out of scope until the free pasted-key path is proven. Matches the thin-cloud /
+no-accounts vision.
+
+**The ledger human-gate (hard rail; extends §6).** The agent may **READ** the ledger freely —
+`ledger_status(chainId)`, `leaderboard()`, `available_work(manifestId)` are informational, safe,
+autonomous. But **POSTING a block is HUMAN-GATED**: the agent may PREPARE a contribution and
+surface "ready to post to chain X — approve?", but the Ed25519 signing + submit happens ONLY on an
+explicit human confirmation in the UI (reusing the shipped contribute flow + the confirmation-gate
+UX). The agent NEVER auto-signs or auto-posts, even in autonomous-tuning mode. This is a stronger,
+categorical rule than §6.5's "human approves model choices" — encode it as: **ledger-write tools
+require a per-post human-confirmation token the agent cannot mint.**
+
+### Difficulty summary
+- **Host A (MCP-over-CLI):** medium — mostly the committed foundational plan (buildRunFromConfig + a registry-serializer MCP server).
+- **Host B (browser agent + pasted key + WASM):** medium-high, but new-code-LIGHT — reuses the entire shipped run/build/validate/results/key-UX stack; genuinely-new = the client-side agent loop, browser LLM calls (CORS caveat), key UX, browser tool bindings.
+- **Ledger human-gate:** low-medium — a policy boundary + a confirmation-token UI over the shipped contribute flow.
+- **Credit-card:** deferred.
+- **Biggest unknowns:** browser→LLM-provider CORS/direct-access; the Layer-2/4 reasoner quality (not architectural); bundle size (mitigated by lazy-load).
+- **Net:** no re-architecting — the host-agnostic tool surface + `buildRunFromConfig` (in flight) are the linchpin, and they are exactly the foundational work already underway. Host B rides on S2.3, does not compete with it.
