@@ -606,10 +606,33 @@ See `doc/plugin-author-guide.md` for the one-page reference.  Briefly:
   (t_f≤t_c). **DB-gated `_stat_db_fbd_sa`**: on a minimal leaf/SA fixture the two-mode target is
   closed-form (1-D quadrature over t_p); the toggle reproduces P(SA)=0.6431 (emp 0.6463) and the
   leaf-mode t_p mean 0.5586 (emp 0.5597). CLI `--fbd-removal-prob <r>` (default 1) / `--weight-fbd-sa`
-  (default 0). **Deferred (named, CLI-GUARDED):** the SA move creates degree-2 nodes the
-  substitution/alignment likelihood (leaf ⟺ degree 1) does not yet model, so `--weight-fbd-sa>0` is
-  refused end-to-end (the density + move are validated at the tree-prior level only; `--fbd-removal-prob<1`
-  alone, no SAs created, IS safe end-to-end); a generative SA SBC. `\cite{Gavryushkina2014}`.
+  (default 0).
+- **Degree-2-node likelihood integration — SHIPPED end-to-end (2026-07-10, `--weight-fbd-sa>0`
+  un-guarded).** A sampled ancestor is a DEGREE-2 **observed-internal** node (one parent + one child,
+  its sequence pinned like a leaf's). The likelihood already handled it almost entirely — the
+  Mode-2 degree-2 root proves the indel `(deg−1)` marginal-length correction is degree-generic, and
+  Felsenstein keys "observed" off `seqs` membership (`ColumnResidues`), so an observed node WITH a
+  descendant peels as `(observed emission)×(peel from descendant)` for free. Three surgical changes:
+  (1) `history.ts:observedInternalNodes` (seqs-key × degree===2) + `isValidHistory` relaxed to admit
+  degree-2 SA nodes in `seqs` (and 1-child in the binary check), GATED on that set ⇒ **no-SA histories
+  byte-identical**; (2) `mcmc.ts` routes SA-carrying histories to the **TS** `ColumnLogProb` path (the
+  WASM/WGSL kernel is not validated for observed-internal nodes) — WASM parity preserved for every
+  no-SA history (`observedInternalNodes` empty ⇒ condition unchanged); (3) the SA toggle
+  (`fbd.ts`) now carries the ALIGNMENT through the topology change — leaf→SA composes through the
+  deleted parent `p` (`a_gf=a_gp∘a_pf`, `a_fc=a_pf^T∘a_pc`), SA→leaf reinserts `p` as a copy of `f`
+  (`a_pf=id`) — plus `seqLen`/derived `branchLength`. Gates: `fbd-sa-likelihood.test` (degree-2
+  `computeLogSub` == the hand-assembled d-separation factorisation `P(f→c)·Σ_r π_r P(r→f)P(r→D)`,
+  INDEPENDENT of the pruning code; indel per-branch+degree-generic reconstruction; no-SA
+  byte-identical + `observedInternalNodes` empty) + `_stat_db_fbd_sa` **end-to-end** variant (the
+  toggle + t_p resample sample the correct (SA-status, t_p) joint WITH the real subst+indel active:
+  P(SA) ref 0.4338 emp 0.4484, t_p mean ref 0.6258 emp 0.6245 @ 20k SMOKE). Spec: `\secref{fbdsa}`
+  "Degree-2-node likelihood" paragraph (phylodynamics appendix, WAIVER). **Leaf⟺degree-1 touched:**
+  ONLY `isValidHistory` (the seqs/leaf equality + binary-child count), gated on `degree===2 ∧ seqs.has`
+  so it is inert without SAs. **Deferred (named):** the length-1/single-column fixture makes the toggle a
+  deterministic Jacobian-1 involution (DB-exact); for multi-residue sequences with genuine indel DOF the
+  p=copy reinsertion reaches only the `a_pf=id` slice, so full DB relies on companion realign moves — a
+  self-contained RJMCMC alignment integral for the toggle itself is the remaining increment; a generative
+  SA SBC. `\cite{Gavryushkina2014}`.
 
 ### F3/P0 birth-death skyline (BDSKY, R_e(t)) — SHIPPED (2026-07-01, spec-first)
 - **The piecewise-constant FBD — the genomic-epidemiology R_e(t) estimator** (the roadmap's

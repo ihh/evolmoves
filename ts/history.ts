@@ -119,10 +119,15 @@ export function isValidHistory(history: History, opts: { requireBinaryTree?: boo
     if (opts.requireBinaryTree) {
       for (const node of allNodes) {
         const children = Children(node, tree, root);
-        if (children.length !== 0 && children.length !== 2) {
-          log('not binary');
-          return false; // Not a binary tree
-        }
+        if (children.length === 0 || children.length === 2) continue;
+        // A degree-2 FBD sampled ancestor (`\secref{fbdsa}`) is observed-internal:
+        // one parent + one child ⇒ exactly 1 child when rooted, and its residues
+        // are pinned in `seqs`.  Admit it; every other 1-child / >2-child node is
+        // malformed.  With no sampled ancestors in `seqs` this never fires ⇒ the
+        // check is byte-identical to the old "0 or 2 children" rule.
+        if (children.length === 1 && degree(node, tree) === 2 && seqs.has(node)) continue;
+        log('not binary');
+        return false; // Not a binary tree
       }
     }
     
@@ -178,25 +183,24 @@ export function isValidHistory(history: History, opts: { requireBinaryTree?: boo
       }
     }
     
-    // Check seqs has entry for every leaf node and no other entries
+    // seqs must carry every degree-1 leaf, PLUS (optionally) any degree-2 FBD
+    // sampled-ancestor node (`\secref{fbdsa}`) — an observed-internal node with
+    // one parent + one child whose residues are pinned like a leaf's.  Any other
+    // seqs key (an internal node of degree ≠ 1, 2) is invalid.  With no sampled
+    // ancestors present (no seqs key of degree 2) this reduces EXACTLY to the old
+    // "seqs.keys() == degree-1 leaves" check, so no-SA histories are byte-identical.
     const seqsKeys = new Set(seqs.keys());
-    if (seqsKeys.size !== leafNodes.size) {
-      log('sequence count mismatch');
-      return false; // Mismatch in sequence count
-    }
-    
     for (const node of leafNodes) {
       if (!seqsKeys.has(node)) {
         log('missing sequence for leaf node');
         return false; // Missing sequence for leaf node
       }
     }
-    
     for (const node of seqsKeys) {
-      if (!leafNodes.has(node)) {
-        log('sequence for non-leaf node');
-        return false; // Sequence for non-leaf node
-      }
+      if (leafNodes.has(node)) continue;               // a degree-1 leaf: observed data
+      if (degree(node, tree) === 2) continue;          // a degree-2 sampled ancestor: observed-internal
+      log('sequence for non-leaf node');
+      return false; // Sequence for a non-leaf, non-SA node
     }
     
     // Check seqLen has entry for every node
@@ -250,6 +254,27 @@ export function isValidHistory(history: History, opts: { requireBinaryTree?: boo
     log('error occurred during validation');
     return false; // Any error means invalid
   }
+}
+
+/**
+ * Observed-internal nodes: nodes that carry an observed sequence (`history.seqs`)
+ * yet are NOT degree-1 leaves — the FBD **sampled ancestors** (`\secref{fbdsa}`),
+ * degree-2 nodes with one incoming + one outgoing tree edge whose residues are
+ * pinned exactly like a leaf's.
+ *
+ * The set is EMPTY for every ordinary history (only degree-1 leaves are ever in
+ * `seqs`; the Mode-2 degree-2 root is unobserved), so callers that special-case
+ * these nodes (the substitution-likelihood TS routing in `mcmc.ts`, the LaTeX
+ * degree-2 Felsenstein factor) stay byte-identical when there are no sampled
+ * ancestors.  Detection is purely structural — seqs-membership × degree === 2 —
+ * so no SA-set threading through the history is required.
+ */
+export function observedInternalNodes(history: History): Set<Node> {
+  const out = new Set<Node>();
+  for (const n of history.seqs.keys()) {
+    if (degree(n, history.tree) === 2) out.add(n);
+  }
+  return out;
 }
 
 /**
