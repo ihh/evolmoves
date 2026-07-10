@@ -40,6 +40,9 @@ import {
     BuilderConfig, CompositionViolation, RunManifest,
     validateComposition, buildRunManifest,
 } from '../evolbrew/manifest-builder';
+import { UnsupportedConstruct } from '../io/beast-import';
+import { beastToBuilderConfig } from '../io/beast-import';
+import { parseBeastXML } from '../io/beast-xml';
 
 /** A JSON-Schema fragment (kept structurally loose — v1 tool schemas are hand-small projections). */
 export type JSONSchema = Record<string, unknown>;
@@ -258,6 +261,45 @@ export function buildRun(config: BuilderConfig): BuildRunResult {
 }
 
 // ============================================================================================
+// Tool 9 — import_beast
+// ============================================================================================
+
+/** `import_beast` result: the projected {@link BuilderConfig} (ready for `check_composition`/`build_run`)
+ *  plus the importer's warnings + surfaced unsupported constructs (never silently dropped). */
+export interface ImportBeastResult {
+    config: BuilderConfig;
+    warnings: string[];
+    unsupported: UnsupportedConstruct[];
+    /** TSV (leaf<TAB>date) when the XML carries tip dates; else undefined. */
+    datesTSV?: string;
+    /** TSV (leaf<TAB>value) for a deme/discrete trait, when present. */
+    traitTSV?: string;
+    /** The trait's name (`location`, `deme`, …), when a trait TSV is emitted. */
+    traitName?: string;
+}
+
+/**
+ * Parse a BEAST2 (or BEAST1-tutorial) XML string and PROJECT it onto a runnable {@link BuilderConfig}
+ * (the model selections + option values + inline Stockholm alignment).  The returned `config` funnels
+ * through the SAME gate as every other host — feed it to `check_composition` / `build_run`.  Unsupported
+ * BEAST constructs are RETURNED (in `unsupported`), never silently dropped.  Browser-safe: `beast-xml`
+ * is a pure regex parser and `beast-import` pulls only browser-safe modules, so `import_beast` stays in
+ * the node-free barrel alongside the other read/build tools.
+ */
+export function importBeast(xml: string): ImportBeastResult {
+    const conv = beastToBuilderConfig(parseBeastXML(xml));
+    const out: ImportBeastResult = {
+        config: conv.config,
+        warnings: conv.warnings,
+        unsupported: conv.unsupported,
+    };
+    if (conv.datesTSV !== undefined) out.datesTSV = conv.datesTSV;
+    if (conv.traitTSV !== undefined) out.traitTSV = conv.traitTSV;
+    if (conv.traitName !== undefined) out.traitName = conv.traitName;
+    return out;
+}
+
+// ============================================================================================
 // Run lifecycle — the pluggable RunHost (increment 2)
 // ============================================================================================
 
@@ -382,10 +424,10 @@ const RUN_ID_SCHEMA: JSONSchema = {
 };
 
 /**
- * The tool descriptors (JSON Schema input, projected from the registry where natural).  The four
- * read/build tools (`list_models`/`describe_model`/`check_composition`/`build_run`) need no host; the
+ * The tool descriptors (JSON Schema input, projected from the registry where natural).  The read/build
+ * tools (`list_models`/`describe_model`/`check_composition`/`build_run`/`import_beast`) need no host; the
  * four run-lifecycle tools (`launch`/`get_diagnostics`/`stop`/`summarize_results`) dispatch to an
- * injected {@link RunHost}.  STILL DEFERRED: `import_beast` (needs `beastToBuilderConfig`).
+ * injected {@link RunHost}.
  */
 export function agentTools(): AgentToolDescriptor[] {
     return [
@@ -444,6 +486,23 @@ export function agentTools(): AgentToolDescriptor[] {
                 'input/model). Validates composition first: returns { ok:false, violations } on an illegal ' +
                 'selection, else { ok:true, manifest }. Builds only — it does NOT launch the run.',
             inputSchema: BUILDER_CONFIG_SCHEMA,
+        },
+        {
+            name: 'import_beast',
+            description:
+                'Convert a BEAST2 (or BEAST1-tutorial) XML into a runnable BuilderConfig: maps the tree ' +
+                'prior, substitution/site model, clock, and calibrations onto EvolMoves plugins + option ' +
+                'values, embedding the alignment inline. Returns { config, warnings, unsupported } — the ' +
+                'config feeds straight into check_composition / build_run. Unsupported BEAST constructs are ' +
+                'reported, never silently dropped. Builds only; it does NOT launch anything.',
+            inputSchema: {
+                type: 'object',
+                additionalProperties: false,
+                required: ['xml'],
+                properties: {
+                    xml: { type: 'string', description: 'The BEAST XML document text.' },
+                },
+            },
         },
         {
             name: 'launch',
@@ -505,6 +564,8 @@ export async function callAgentTool(
             return checkComposition(args as unknown as CheckCompositionInput);
         case 'build_run':
             return buildRun(args as unknown as BuilderConfig);
+        case 'import_beast':
+            return importBeast(String((args as { xml?: unknown }).xml ?? ''));
         case 'launch':
             return requireHost(name, host).launch(args as unknown as BuilderConfig);
         case 'get_diagnostics':

@@ -142,7 +142,7 @@ describe('agent/tools — buildRun', () => {
 describe('agent/tools — AGENT_TOOLS descriptors + callAgentTool dispatcher', () => {
     it('exposes the read/build + run-lifecycle tools with JSON-Schema input schemas', () => {
         expect(AGENT_TOOLS.map((t) => t.name).sort()).toEqual(
-            ['build_run', 'check_composition', 'describe_model', 'get_diagnostics', 'launch', 'list_models', 'stop', 'summarize_results'],
+            ['build_run', 'check_composition', 'describe_model', 'get_diagnostics', 'import_beast', 'launch', 'list_models', 'stop', 'summarize_results'],
         );
         for (const t of AGENT_TOOLS) {
             expect(typeof t.description).toBe('string');
