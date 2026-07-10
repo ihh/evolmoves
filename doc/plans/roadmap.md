@@ -201,8 +201,11 @@ vs later where it helps.
   stochastic density-DEPENDENT SIS/SIR case (finite N, β·S·I/N couples the lineages ⇒ no closed
   form; Vaughan et al. use a PARTICLE FILTER — a pseudo-marginal likelihood incompatible with the
   deterministic exact-logProb DB kernel without a pseudo-marginal MCMC treatment) · *(L)*.
-- **BDMM-Prime incidence/prevalence trajectories** — the multi-type trajectory sibling · *(M)* ·
-  `doc/findings/phylodynamics-roadmap-2026-07-01.md`.
+- ~~**BDMM-Prime incidence/prevalence trajectories** — the multi-type trajectory sibling~~ ✓
+  SHIPPED 2026-07-10: `bdmmPrevalenceTrajectory` (deterministic mean-field per-type prevalence ODE
+  `dI/dτ=[diag(λ−μ−ψ)+Gᵀ]I`, seeded at the origin type-prior; incidence = λ·I) → a per-type
+  `trajectory` ReportSource (`--bdmm` writes `<out>.bdmm-prevalence.tsv`, one series per type). DB-neutral
+  (a trace readout). `\secref{bdmm}` `\eqref{eq:bdmmprevalence}`; `bdmm.test.ts` + `trace-reports.test.ts`.
 
 **Later**
 - **Structured / multi-deme SEIR PhyDyn** (coalescent analog of BDMM) · *(L)*.

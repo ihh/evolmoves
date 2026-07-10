@@ -762,6 +762,16 @@ See `doc/plugin-author-guide.md` for the one-page reference.  Briefly:
   + type/migration sensitivity with ASYMMETRIC migration, long-branch rescale finiteness, term wiring)
   + `_stat_bdmm_db.test.ts` ((Re-vec,δ,s,mig) slides DB-validated on a dated 2-type tree with
   ASYMMETRIC migration vs an INDEPENDENT IS reference, 6 marginals TV<0.05, ESS 6.6%).
+- **BDMM-Prime incidence/prevalence trajectories — SHIPPED (2026-07-10).** `bdmm.ts`
+  `bdmmPrevalenceTrajectory`: a deterministic mean-field per-type expected PREVALENCE readout (the
+  multi-type sibling of the BDSIR/PhyDyn I(t) rendering), forward ODE `dI/dτ=[diag(λ−μ−ψ)+Gᵀ]I` seeded
+  at the origin type-prior (uniform 1/K), incidence = λ_i·I_i; age axis present=0. Migration inflow uses
+  the TRANSPOSE Gᵀ (inflow FROM j INTO i = m_ji), distinct from the density's g-system (G direct). A
+  per-type `trajectory` ReportSource in `plugin-reports.ts` (`--bdmm` → `<out>.bdmm-prevalence.tsv`, one
+  series per type via the NEW `TrajectoryPoint.series` multi-series extension of `trajectoryRenderer` —
+  single-series callers byte-identical). DB-NEUTRAL (a trace readout; the density/sampler untouched).
+  LaTeX `\secref{bdmm}` `\eqref{eq:bdmmprevalence}`; K=1 reduces to `exp(δ(R_e−1)(t_o−age))`. Tests
+  `bdmm.test.ts` (shape/non-neg/K=1-reduction/migration-mixing/guards) + `trace-reports.test.ts` (e2e TSV).
 - **Deferred (named):** ancestral-type reconstruction (`node-label`, needs the outside pass + a
   renderer); a sampled origin-frequency vector (v1 uniform π=1/K); time-skyline per-type R_e(t).
 

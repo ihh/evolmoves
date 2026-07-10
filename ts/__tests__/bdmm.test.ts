@@ -24,7 +24,7 @@ import {
 import { mascotLogDensity } from '../phylogeo/mascot';
 import { constantCoalescentTerm } from '../timetree/coalescent';
 import {
-    bdmmEsystem, bdmmLogDensity, bdmmTerm, bdmmTermFixed,
+    bdmmEsystem, bdmmLogDensity, bdmmTerm, bdmmTermFixed, bdmmPrevalenceTrajectory,
     BDMM_RE_SLOT, BDMM_DELTA_SLOT, BDMM_S_SLOT, BDMM_MIG_SLOT,
 } from '../timetree/bdmm';
 import { seededRNG } from '../rng';
@@ -258,6 +258,70 @@ describe('BDMM long-branch finiteness (log-rescaling)', () => {
         const lambda = [2.0, 1.5], mu = [0.5, 0.5], psi = [0.3, 0.3], mig = [0.2, 0.05];
         const d = bdmmLogDensity(smallTree, bigTimes, types, 2, lambda, mu, psi, mig, [0, 0], true);
         expect(Number.isFinite(d)).toBe(true);
+    });
+});
+
+// ---------------------------------------------------------------------------
+// (g) Per-type prevalence / incidence trajectory (BDMM-Prime readout — DB-neutral)
+// ---------------------------------------------------------------------------
+
+describe('BDMM prevalence / incidence trajectory (readout)', () => {
+    test('shape: nPoints ascending-age slices, per-type non-negative prevalence + incidence', () => {
+        const lambda = [1.4, 0.9], mu = [0.4, 0.6], psi = [0.25, 0.35], mig = [0.3, 0.1];
+        const traj = bdmmPrevalenceTrajectory(2, lambda, mu, psi, mig, 1.2, undefined, 32)!;
+        expect(traj).not.toBeNull();
+        expect(traj.length).toBe(32);
+        // age ascending, 0 at present (first) to originAge at the origin (last)
+        expect(traj[0].age).toBeCloseTo(0, 12);
+        expect(traj[traj.length - 1].age).toBeCloseTo(1.2, 12);
+        for (let i = 1; i < traj.length; i++) expect(traj[i].age).toBeGreaterThan(traj[i - 1].age);
+        for (const p of traj) {
+            expect(p.prevalence.length).toBe(2);
+            expect(p.incidence.length).toBe(2);
+            for (let i = 0; i < 2; i++) {
+                expect(Number.isFinite(p.prevalence[i])).toBe(true);
+                expect(p.prevalence[i]).toBeGreaterThanOrEqual(0);
+                // incidence = λ_i · prevalence_i
+                expect(p.incidence[i]).toBeCloseTo(lambda[i] * p.prevalence[i], 12);
+            }
+        }
+    });
+
+    test('seed: at the origin the expected prevalence equals the (uniform) origin type-prior', () => {
+        const traj = bdmmPrevalenceTrajectory(2, [1.4, 0.9], [0.4, 0.6], [0.25, 0.35], [0.3, 0.1], 2.0, undefined, 16)!;
+        const originSlice = traj[traj.length - 1];   // age == originAge ⇒ τ=0 seed
+        expect(originSlice.prevalence[0]).toBeCloseTo(0.5, 6);   // uniform π = 1/K
+        expect(originSlice.prevalence[1]).toBeCloseTo(0.5, 6);
+    });
+
+    test('K=1 reduction: prevalence == exp(δ(R_e−1)·(originAge−age)) scalar birth-death', () => {
+        // K=1, no migration: dI/dτ = (λ−μ−ψ)I = δ(R_e−1)I, I(0)=π=1 ⇒ I(age)=exp(net·(origin−age)).
+        const Re = 1.6, delta = 1.1, s = 0.4;
+        const { lambda, mu, psi } = lambdaMuPsiFromReDeltaS(Re, delta, s);
+        const net = lambda - mu - psi;              // = δ(R_e−1)
+        const originAge = 2.5;
+        const traj = bdmmPrevalenceTrajectory(1, [lambda], [mu], [psi], [], originAge, undefined, 40)!;
+        let maxErr = 0;
+        for (const p of traj) {
+            const expected = Math.exp(net * (originAge - p.age));
+            maxErr = Math.max(maxErr, Math.abs(p.prevalence[0] - expected));
+        }
+        expect(maxErr).toBeLessThan(1e-4);   // RK4 + linear grid-interpolation over origin−age
+    });
+
+    test('migration mixes the types: asymmetric migration shifts the per-type split (catches transpose)', () => {
+        // Type 0 super-critical (grows), type 1 sub-critical (shrinks); with migration 0→1 the
+        // type-1 prevalence is LIFTED relative to no migration (inflow from the growing type 0).
+        const lambda = [2.0, 0.5], mu = [0.4, 0.4], psi = [0.2, 0.2];
+        const noMig = bdmmPrevalenceTrajectory(2, lambda, mu, psi, [0, 0], 1.5, undefined, 16)!;
+        const withMig = bdmmPrevalenceTrajectory(2, lambda, mu, psi, [0.8, 0.05], 1.5, undefined, 16)!;
+        // compare the present (age 0) type-1 prevalence
+        expect(withMig[0].prevalence[1]).toBeGreaterThan(noMig[0].prevalence[1]);
+    });
+
+    test('invalid inputs → null (guards)', () => {
+        expect(bdmmPrevalenceTrajectory(2, [1, 1], [0.5, 0.5], [0.2, 0.2], [0.1, 0.1], 0, undefined, 16)).toBeNull();     // originAge ≤ 0
+        expect(bdmmPrevalenceTrajectory(2, [1, 1], [0.5, 0.5], [0.2, 0.2], [-0.1, 0.1], 1.0, undefined, 16)).toBeNull(); // negative migration
     });
 });
 
