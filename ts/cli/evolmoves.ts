@@ -952,6 +952,33 @@ async function executeMcmcRun(opts: any): Promise<void> {
             if (!quiet) process.stderr.write(`BDMM multi-type birth-death: K=${bdmmTypes.length} types [${bdmmTypes.join(',')}] (${byLeaf.size} leaves) from ${opts.bdmmDemeData}.\n`);
         }
 
+        // --seir-phydyn (structured SIR coalescent): per-leaf DEME from the same
+        // 'phylogeography.deme' annotation as MASCO/BDMM (a leaf→deme TSV via
+        // --seir-phydyn-deme-data).  Mirrors the MASCO block.
+        let seirPhydynDemes: string[] = [];
+        if (opts.seirPhydyn) {
+            const kind = 'phylogeography.deme';
+            registerTraitAnnotationKinds();
+            if (!(kind in LEAF_ANNOTATION_SPECS)) {
+                registerLeafAnnotationKind(kind, { valueType: 'string', doc: 'phylogeography deme', requiredPerLeaf: false });
+            }
+            if (!opts.seirPhydynDemeData) {
+                process.stderr.write("Error: --seir-phydyn requires --seir-phydyn-deme-data <file> (leaf→deme TSV)\n");
+                process.exit(1);
+            }
+            const byLeaf = loadLeafAnnotationsTSV(opts.seirPhydynDemeData, kind, initialHistory.nodeName!.nameToNode, fileResolver) as Map<number, string>;
+            initialHistory = { ...initialHistory, leafAnnotations: mergeLeafAnnotations(initialHistory.leafAnnotations, kind, byLeaf) };
+            const deg = new Map<number, number>();
+            for (const bk of initialHistory.tree) { const [u, v] = parseBranch(bk); deg.set(u, (deg.get(u) ?? 0) + 1); deg.set(v, (deg.get(v) ?? 0) + 1); }
+            const leafNodes = new Set(Array.from(GetTreeNodes(initialHistory.tree)).filter((n) => (deg.get(n) ?? 0) <= 1));
+            validateLeafAnnotations(initialHistory, leafNodes, initialHistory.nodeName!);
+            const observed = [...new Set<string>([...byLeaf.values()])].sort();
+            seirPhydynDemes = opts.seirPhydynDemes ? String(opts.seirPhydynDemes).split(',').map((s: string) => s.trim()).filter((s: string) => s.length > 0) : observed;
+            for (const d of observed) if (!seirPhydynDemes.includes(d)) { process.stderr.write(`Error: --seir-phydyn-demes omits observed deme '${d}'\n`); process.exit(1); }
+            if (seirPhydynDemes.length < 1) { process.stderr.write('Error: --seir-phydyn found no demes (empty deme data)\n'); process.exit(1); }
+            if (!quiet) process.stderr.write(`Structured PhyDyn (multi-deme SIR coalescent): K=${seirPhydynDemes.length} demes [${seirPhydynDemes.join(',')}] (${byLeaf.size} leaves) from ${opts.seirPhydynDemeData}.\n`);
+        }
+
         // Input summary (model-independent).  The initial log-likelihood + the
         // "Running …" line are printed AFTER the sampling terms are assembled (#164),
         // so the reported LL is for the FOLDED model the chain actually runs (base
@@ -981,7 +1008,7 @@ async function executeMcmcRun(opts: any): Promise<void> {
         //   keeps its file reads and threads the fs-resolved inputs + host sinks in.
         const mixfragContent = typeof opts.mixfrag === 'string' ? fileResolver(opts.mixfrag) : undefined;
         const sampleMixfragContent = typeof opts.sampleMixfrag === 'string' ? fileResolver(opts.sampleMixfrag) : undefined;
-        const resolved: AnalysisResolvedInputs = { finalTarget, mascoDemes, bdmmTypes, mixfragContent, sampleMixfragContent };
+        const resolved: AnalysisResolvedInputs = { finalTarget, mascoDemes, bdmmTypes, seirPhydynDemes, mixfragContent, sampleMixfragContent };
         // Captured via onSetup so the post-run adapted-move-mix report can show initial → final %.
         let capturedMoveWeights: MCMCMoveWeights | undefined;
         const hooks: AnalysisHooks = {
