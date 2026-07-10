@@ -131,6 +131,7 @@ export async function tryGetHost(): Promise<WebGPUHost | null> {
         });
         if (debug) console.error('[wgpu host] adapter:', adapter ? 'OK' : 'null');
         if (!adapter) {
+            warnGpuUnavailable('no GPU adapter');
             cachedHost = null;
             return null;
         }
@@ -153,9 +154,27 @@ export async function tryGetHost(): Promise<WebGPUHost | null> {
         return cachedHost;
     } catch (e) {
         if (debug) console.error('[wgpu host] failed:', e);
+        warnGpuUnavailable(`WebGPU init failed (${e instanceof Error ? e.message : String(e)})`);
         cachedHost = null;
         return null;
     }
+}
+
+let _warnedNoGpu = false;
+/** Loud, ONE-TIME stderr warning when the GPU was EXPLICITLY requested (`EVOLMOVES_GPU=1`, set by
+ *  `npm run gpu`) but WebGPU is unavailable — so a run never *silently* falls back to CPU when the user asked
+ *  for the GPU.  Stays quiet under the graceful default (no explicit request ⇒ CPU fallback is expected), so it
+ *  adds no noise to jest/plain runs.  Browser never warns (navigator.gpu is the norm there). */
+function warnGpuUnavailable(reason: string): void {
+    if (_warnedNoGpu || isBrowser()) return;
+    const requested = typeof process !== 'undefined' && process.env && process.env.EVOLMOVES_GPU === '1';
+    if (!requested) return;
+    _warnedNoGpu = true;
+    console.error(
+        `\n[evolmoves] ⚠ GPU was requested (EVOLMOVES_GPU=1) but WebGPU is UNAVAILABLE (${reason}).\n` +
+        `           Running on CPU/WASM.  Plain 'node'/'npx tsx' has no WebGPU in Node — launch via\n` +
+        `           'npm run gpu -- <cmd>' (the node-gpu/Dawn wrapper).  'npm run gpu:check' diagnoses.\n`,
+    );
 }
 
 /** Path to the shared WGSL source directory in Node (resolved relative
