@@ -164,6 +164,7 @@ export async function buildAnalysisConfig(
     const {
         buildTargetConfig,
         MODE1_TOPOLOGY_MOVES, MODE1_BRANCH_LENGTH_MOVES, MODE2_NATIVE_TOPOLOGY_MOVES, ALIGNMENT_MOVES,
+        FIXED_ALIGNMENT_DISABLED_MOVES, FIXED_TOPOLOGY_DISABLED_MOVES,
     } = await import('./mcmc-runner');
     // F2.9: the ancestral-sequence Gibbs term registered by --summed-out-msa
     // (built below; pushed onto priorTerms once the array exists).
@@ -204,7 +205,7 @@ export async function buildAnalysisConfig(
             // override TKF-DP installs, so it would mis-score the branch.  Do NOT re-enable
             // without confirming sliceBranch honours the factor override.
             const tkfdpDisabled: (keyof MCMCMoveWeights)[] = [
-                ...ALIGNMENT_MOVES, ...MODE1_TOPOLOGY_MOVES, ...MODE2_NATIVE_TOPOLOGY_MOVES, 'sliceBranch',
+                ...FIXED_ALIGNMENT_DISABLED_MOVES,
             ];
             // --tkfdp-realign keeps alignBranch LIVE (the pinned-pair realign co-samples the
             // alignment within a partition-preserving span via proposeRealignAnchors).
@@ -235,7 +236,7 @@ export async function buildAnalysisConfig(
             // --sample-tkfdp above (sliceBranch is also disabled: its peeled-likelihood fast-path
             // does NOT route through the 'substitution-felsenstein' override dynfield installs).
             const dynfieldDisabled: (keyof MCMCMoveWeights)[] = [
-                ...ALIGNMENT_MOVES, ...MODE1_TOPOLOGY_MOVES, ...MODE2_NATIVE_TOPOLOGY_MOVES, 'sliceBranch',
+                ...FIXED_ALIGNMENT_DISABLED_MOVES,
             ];
             const requested = dynfieldDisabled.filter((k) => (moveWeights[k] ?? 0) > 0);
             for (const k of dynfieldDisabled) moveWeights[k] = 0;
@@ -251,7 +252,7 @@ export async function buildAnalysisConfig(
             // alignment columns or the topology.  Same canonical disabled set + kept
             // branch-length-scaling rationale as --sample-tkfdp / --sample-dynfield above.
             const catDisabled: (keyof MCMCMoveWeights)[] = [
-                ...ALIGNMENT_MOVES, ...MODE1_TOPOLOGY_MOVES, ...MODE2_NATIVE_TOPOLOGY_MOVES, 'sliceBranch',
+                ...FIXED_ALIGNMENT_DISABLED_MOVES,
             ];
             const requested = catDisabled.filter((k) => (moveWeights[k] ?? 0) > 0);
             for (const k of catDisabled) moveWeights[k] = 0;
@@ -265,7 +266,7 @@ export async function buildAnalysisConfig(
             // partition is keyed by column): disable alignment/topology moves — same canonical
             // disabled set + kept branch-length-scaling rationale as --sample-cat above.
             const siteOmegaDisabled: (keyof MCMCMoveWeights)[] = [
-                ...ALIGNMENT_MOVES, ...MODE1_TOPOLOGY_MOVES, ...MODE2_NATIVE_TOPOLOGY_MOVES, 'sliceBranch',
+                ...FIXED_ALIGNMENT_DISABLED_MOVES,
             ];
             const requested = siteOmegaDisabled.filter((k) => (moveWeights[k] ?? 0) > 0);
             for (const k of siteOmegaDisabled) moveWeights[k] = 0;
@@ -280,7 +281,7 @@ export async function buildAnalysisConfig(
             // which has no column latent and co-samples the alignment freely.  Same canonical
             // disabled set + kept branch-length-scaling as --sample-site-omega / --sample-cat.
             const raserPersiteDisabled: (keyof MCMCMoveWeights)[] = [
-                ...ALIGNMENT_MOVES, ...MODE1_TOPOLOGY_MOVES, ...MODE2_NATIVE_TOPOLOGY_MOVES, 'sliceBranch',
+                ...FIXED_ALIGNMENT_DISABLED_MOVES,
             ];
             const requested = raserPersiteDisabled.filter((k) => (moveWeights[k] ?? 0) > 0);
             for (const k of raserPersiteDisabled) moveWeights[k] = 0;
@@ -296,7 +297,7 @@ export async function buildAnalysisConfig(
             // the union of the --sample-site-omega and --branch-omega disabled sets.  Branch-length
             // scaling stays.
             const branchSiteDisabled: (keyof MCMCMoveWeights)[] = [
-                ...ALIGNMENT_MOVES, ...MODE1_TOPOLOGY_MOVES, ...MODE2_NATIVE_TOPOLOGY_MOVES, 'sliceBranch',
+                ...FIXED_ALIGNMENT_DISABLED_MOVES,
             ];
             const requested = branchSiteDisabled.filter((k) => (moveWeights[k] ?? 0) > 0);
             for (const k of branchSiteDisabled) moveWeights[k] = 0;
@@ -311,7 +312,7 @@ export async function buildAnalysisConfig(
             // TOPOLOGY moves only.  UNLIKE the per-column mixtures, alignment moves are FINE (κ is
             // branch-keyed, not column-keyed), as are branch-length moves.
             const branchOmegaDisabled: (keyof MCMCMoveWeights)[] = [
-                ...MODE1_TOPOLOGY_MOVES, ...MODE2_NATIVE_TOPOLOGY_MOVES,
+                ...FIXED_TOPOLOGY_DISABLED_MOVES,
             ];
             const requested = branchOmegaDisabled.filter((k) => (moveWeights[k] ?? 0) > 0);
             for (const k of branchOmegaDisabled) moveWeights[k] = 0;
@@ -403,7 +404,7 @@ export async function buildAnalysisConfig(
             // alignment moves (fire the reconcile), treeScale/branchSlide/sliceBranch (change
             // branch lengths, not columns), and the resampleAncestral MH op.
             const summedOutDisabled: (keyof MCMCMoveWeights)[] = [
-                ...MODE1_TOPOLOGY_MOVES, ...MODE2_NATIVE_TOPOLOGY_MOVES,
+                ...FIXED_TOPOLOGY_DISABLED_MOVES,
             ];
             const soDisabled = summedOutDisabled.filter((k) => (moveWeights[k] ?? 0) > 0);
             for (const k of summedOutDisabled) moveWeights[k] = 0;

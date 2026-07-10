@@ -80,8 +80,14 @@ export interface TreeConstraints {
  * - `param`        — resamples model parameters (GTR, indel rates, Γ, +I, …).
  * - `ordering`     — resamples an indel-ordering / within-gap auxiliary (ψ).
  * - `partition`    — resamples a column/site partition (TKF-DP, CAT).
+ *
+ * The closed set lives as runtime data in {@link EFFECT_CLASSES}; the type is
+ * DERIVED from that tuple (one source of truth — the tuple and the union can
+ * never drift), and the `mode2-move-guards` completeness test asserts closure.
  */
-export type EffectClass = 'topology' | 'branchLength' | 'alignment' | 'param' | 'ordering' | 'partition';
+export const EFFECT_CLASSES = ['topology', 'branchLength', 'alignment', 'param', 'ordering', 'partition'] as const;
+
+export type EffectClass = typeof EFFECT_CLASSES[number];
 
 /** A move's contract: which constraints it preserves. */
 export interface MoveConstraints {

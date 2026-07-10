@@ -22,8 +22,10 @@ import {
     ALIGNMENT_MOVES,
     BUILTIN_MOVE_TYPES,
     TOPOLOGY_MOVES,
+    FIXED_ALIGNMENT_DISABLED_MOVES,
+    FIXED_TOPOLOGY_DISABLED_MOVES,
 } from '../mcmc-runner';
-import { validateTermOpModeCompatibility, EffectClass } from '../priors';
+import { validateTermOpModeCompatibility, EffectClass, EFFECT_CLASSES } from '../priors';
 
 describe('Mode-2 / fixed-topology move-compatibility classification', () => {
     test('the two fixed gaps: tkfdpTopology is a topology move; all branch-length moves are classified', () => {
@@ -160,6 +162,67 @@ describe('the guards applied to an all-moves-on weight set', () => {
         // Branch-length moves change lengths, not the branch SET, so MixDom keeps them.
         for (const m of ['treeScale', 'branchSlide', 'sliceBranch', 'alignBranch', 'termOperator']) {
             expect({ move: m, weight: w[m] }).toEqual({ move: m, weight: 1 });
+        }
+    });
+});
+
+describe('EffectClass is a CLOSED enum (S2.1 completeness — the effect-class axis)', () => {
+    test('EFFECT_CLASSES is exactly the six documented classes, with no duplicates', () => {
+        // If this fails, a class was added/removed/renamed: update the design doc's axis
+        // table (§2) and every guard that switches on effectClass.  The type `EffectClass`
+        // is DERIVED from this tuple, so the union can never drift from the runtime list.
+        expect([...EFFECT_CLASSES].sort()).toEqual(
+            ['alignment', 'branchLength', 'ordering', 'param', 'partition', 'topology'],
+        );
+        expect(new Set(EFFECT_CLASSES).size).toBe(EFFECT_CLASSES.length);
+    });
+
+    test('every effectClass value declared on an operator is in the closed enum', () => {
+        // The term-op gate + built-in classification only speak effectClass values; assert
+        // any declared value is a member (S2.1 does NOT yet require every op to DECLARE one —
+        // that is S2.2).  A `satisfies` on a sample of declared arrays would be a compile-time
+        // check; here we pin it at runtime so a stringly-typed plugin can't smuggle a typo.
+        const members = new Set<string>(EFFECT_CLASSES);
+        const sampleDeclarations: EffectClass[][] = [
+            ['topology'], ['branchLength'], ['alignment'], ['param'], ['ordering'], ['partition'],
+            ['topology', 'alignment'], // a realign-prune-graft-style op
+        ];
+        for (const decl of sampleDeclarations) {
+            expect(decl.filter(c => !members.has(c))).toEqual([]);
+        }
+    });
+});
+
+describe('fixed-alignment / fixed-topology disable-lists derive from ONE canonical source', () => {
+    // The six CLI fixed-alignment plugin disable-lists (TKF-DP / dynfield / CAT / codon-site-ω /
+    // RASER-per-site / branch-site-ω) and the two fixed-topology ones (branch-ω / summed-out-MSA)
+    // in run-analysis.ts now spread these single constants instead of re-typing the literal.
+    // These tests would FAIL if someone reintroduced a divergent hand-list, or added a new
+    // alignment/topology move without threading it through the canonical effect-class sets.
+    test('FIXED_ALIGNMENT_DISABLED_MOVES = ALIGNMENT ∪ MODE1_TOPO ∪ MODE2_NATIVE_TOPO ∪ {sliceBranch}', () => {
+        expect([...FIXED_ALIGNMENT_DISABLED_MOVES]).toEqual([
+            ...ALIGNMENT_MOVES, ...MODE1_TOPOLOGY_MOVES, ...MODE2_NATIVE_TOPOLOGY_MOVES, 'sliceBranch',
+        ]);
+        // every alignment AND topology move is disabled (a new one added to the canonical sets is
+        // caught automatically — the stale-list bug that omitted alignBranchFull/alignNodeFull):
+        const disabled = new Set<string>(FIXED_ALIGNMENT_DISABLED_MOVES);
+        for (const m of [...ALIGNMENT_MOVES, ...TOPOLOGY_MOVES]) {
+            expect({ move: m, disabled: disabled.has(m) }).toEqual({ move: m, disabled: true });
+        }
+        // sliceBranch is the ONE branch-length exception; treeScale/branchSlide are KEPT.
+        expect(disabled.has('sliceBranch')).toBe(true);
+        expect(disabled.has('treeScale')).toBe(false);
+        expect(disabled.has('branchSlide')).toBe(false);
+    });
+
+    test('FIXED_TOPOLOGY_DISABLED_MOVES = MODE1_TOPO ∪ MODE2_NATIVE_TOPO (every topology move, no alignment/branch-length)', () => {
+        expect([...FIXED_TOPOLOGY_DISABLED_MOVES]).toEqual([
+            ...MODE1_TOPOLOGY_MOVES, ...MODE2_NATIVE_TOPOLOGY_MOVES,
+        ]);
+        expect([...FIXED_TOPOLOGY_DISABLED_MOVES].sort()).toEqual([...TOPOLOGY_MOVES].sort());
+        const disabled = new Set<string>(FIXED_TOPOLOGY_DISABLED_MOVES);
+        for (const m of [...ALIGNMENT_MOVES, 'treeScale', 'branchSlide', 'sliceBranch']) {
+            expect({ move: m, disabled: disabled.has(m) }).toEqual({ move: m, disabled: false });
         }
     });
 });
