@@ -19,8 +19,9 @@
  * non-persistent attachments (so the flag actually mixes PG and PGA).
  *
  * Observed (seed 20260710, 50k iter): flag OFF maxDev 0.247 / flag ON maxDev 0.246 — the
- * downgrade is DB-neutral; the flag ON visits far fewer distinct alignment micro-states
- * (the expected conservative mixing reduction), which is why it defaults OFF.
+ * downgrade is DB-neutral; the flag ON visits fewer distinct alignment micro-states (skipping
+ * the no-op realigns), a benign efficiency gain.  With DB confirmed, the flag DEFAULTS ON as of
+ * 2026-07-10 (toggle off with the CLI `--no-realign-only-when-necessary`).
  */
 import { TKF92Params } from '../tkf';
 import { DenseRateMatrix } from '../submat';

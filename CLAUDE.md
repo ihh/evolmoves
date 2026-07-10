@@ -47,7 +47,7 @@ Move a doc onward **as its status changes** (don't let completed work pile up in
 or applied amendments in `proposals/`), prefer `git mv`, and **fix its in-repo path
 references** (grep `doc/`, `CLAUDE.md`, `README.md`, code comments) when you move it.
 
-## Current state (last updated 2026-07-09)
+## Current state (last updated 2026-07-10)
 
 The MCMC kernel is validated and the fast suite is green (2228 tests / 263 suites, ~4 min;
 the one `ledger-sqlite-store` failure is a pre-existing native-binding env issue, not kernel).
@@ -766,6 +766,31 @@ See `doc/plugin-author-guide.md` for the one-page reference.  Briefly:
   optional); learned `f_θ` external proposal (seam wired, training = the NN-kernel program);
   pruned-subtree `x` batching.
 
+### F2.10 minimal envelopes for topology-change realignment — WIRED + DEFAULT-ON (2026-07-10)
+- **Both parts now DEFAULT-ON** (LaTeX `\secref{minimalrealignenvelope}`), the DB-critical core-realign-path
+  surgery finalised. The single-target Mode-1 SPRA/NNIA realign now, by default: **Part 1
+  `realignOnlyWhenNecessary`** — DOWNGRADES to the non-realigning PG/NNI whenever the sampled attachment's
+  pendant homology is fully cross-topology-persistent (`allMatchesPersistent`, `mcmc-runner.ts`), i.e. carrying
+  the alignment through reproduces the same MSA so the realign does no new work (DB-safe: PG/NNI are already
+  validated); **Part 2 `minimalRealignEnvelope`** — when it DOES realign, PINS the cross-topology-persistent
+  matches (`crossTopologyPersistentPinColumns`, re-resolved PER FRAME) and re-samples only the disturbed span,
+  the pin set threaded IDENTICALLY into the forward `SplitAndAlign` + the reverse density + the AlignNodes
+  membership guard (a pure function of the INVARIANT attachment ⇒ symmetric ⇒ DB-preserving; the
+  `MinimalRealignEnvelope`/`isMinimalMSAEnvelope` multi-pin generalisation of `LocalAlignmentEnvelope`).
+- **The default resolves at the `moveDescriptors` boundary** (`ts/moves/core-moves.ts`): unset `MCMCConfig`
+  ⇒ `?? true`. Toggle OFF with the commander `--no-` negation flags **`--no-realign-only-when-necessary`** /
+  **`--no-minimal-realign-envelope`** (option-spec keys are the POSITIVE `realignOnlyWhenNecessary`/
+  `minimalRealignEnvelope`, mirroring `--no-gtr-normalize` ⇒ the manifest round-trips cleanly). Forwarded per
+  rung/worker in `replica-mcmc.ts`/`replica-worker.ts`. The low-level `ReattachOpts` fields still default OFF
+  (unset ⇒ direct `reattachMTM` callers, e.g. the BMTR reduction bit-checks, stay byte-identical).
+- **DB gates**: `_stat_db_realign_only_when_necessary` (Part 1, flux maxDev 0.192) + `_stat_db_minimal_envelope`
+  (Part 2 NNIA + PGA + the NEW **combined-both-flags NNIA** [the default config] + the NEW **PGA-specific 4-taxon
+  flux fixture** — where NNIA can't move but whole-tree PGA forms flux pairs; all `maxZ<4`, committed at 60k for
+  the parent to run fully). 5k-iter smoke: combined-NNIA maxZ 0.71, PGA-4-taxon maxZ 0.74 / maxDev 0.182.
+- **Trajectory goldens preserved, not regenerated**: `branch-length-migration-bit-identical` +
+  `attachment-proposal-bit-identical` pin UNRELATED refactor traces captured under the old flags-OFF default, so
+  they now set the two flags explicitly OFF (preserving their reference) rather than re-baselining.
+
 ### F3.5 tip-dating — serial (heterochronous) coalescent SHIPPED (2026-07-01, spec-first)
 - LaTeX `\secref{coalescent}` (approved amendment): the interval backbone is the merged
   sampling+coalescence timeline — `k_i` rises by one at each dated tip (going back), falls at
@@ -891,7 +916,8 @@ See `doc/plugin-author-guide.md` for the one-page reference.  Briefly:
 
 ### Roadmap state
 - `doc/plans/roadmap.md` §2 feature-status matrix reflects shipped
-  items.  Latest additions: F1.6 (per-leaf annotations), F3.2 (time-tree
+  items.  Latest additions: **F2.10 minimal envelopes → ✓ (WIRED + default-on, DB-gated)**,
+  F1.6 (per-leaf annotations), F3.2 (time-tree
   representation, expanded), F3.6 (phylogeography: Lemey trait CTMC + MASCO
   structured coalescent with skyline-N_e), and the F5.5 extension audit.
 - **⚠️ Stale-results caveat:** the M3 hyperparameter-screen results predate

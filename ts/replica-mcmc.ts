@@ -111,6 +111,9 @@ export interface ReplicaMCMCAsyncConfig {
     reattachAttach?: MCMCConfig['reattachAttach'];
     reattachAttachBeta?: MCMCConfig['reattachAttachBeta'];
     reattachRealign?: MCMCConfig['reattachRealign'];
+    /** F2.10 minimal-envelope features (default-ON at the move boundary), forwarded per rung. */
+    realignOnlyWhenNecessary?: MCMCConfig['realignOnlyWhenNecessary'];
+    minimalRealignEnvelope?: MCMCConfig['minimalRealignEnvelope'];
     pendantTries?: MCMCConfig['pendantTries'];
     pendantRate?: MCMCConfig['pendantRate'];
     slideReach?: MCMCConfig['slideReach'];
@@ -527,6 +530,8 @@ function buildRungSubConfig(
         reattachAttach: config.reattachAttach,
         reattachAttachBeta: config.reattachAttachBeta,
         reattachRealign: config.reattachRealign,
+        realignOnlyWhenNecessary: config.realignOnlyWhenNecessary,
+        minimalRealignEnvelope: config.minimalRealignEnvelope,
         pendantTries: config.pendantTries,
         pendantRate: config.pendantRate,
         slideReach: config.slideReach,
@@ -778,6 +783,8 @@ export async function runReplicaMCMC(
                 reattachAttach: config.reattachAttach,
                 reattachAttachBeta: config.reattachAttachBeta,
                 reattachRealign: config.reattachRealign,
+                realignOnlyWhenNecessary: config.realignOnlyWhenNecessary,
+                minimalRealignEnvelope: config.minimalRealignEnvelope,
                 pendantTries: config.pendantTries,
                 pendantRate: config.pendantRate,
                 slideReach: config.slideReach,

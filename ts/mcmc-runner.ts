@@ -1194,13 +1194,16 @@ export interface MCMCConfig {
      *  cross-topology-persistent — i.e. carrying the alignment through reproduces the
      *  same MSA, so a realign at that attachment does no new work.  DB-SAFE: PG/NNI are
      *  already DB-validated; the downgrade adds no new acceptance math, only skips a
-     *  no-op realign.  Default (unset) = OFF ⇒ existing chains stay byte-identical.
-     *  ({@link ReattachOpts.realignOnlyWhenNecessary}.) */
+     *  no-op realign.  DEFAULT-ON (2026-07-10): the CLI resolves `undefined` to ON at the
+     *  {@link moveDescriptors} boundary; pass `false` (CLI `--no-realign-only-when-necessary`)
+     *  to restore the old always-realign behaviour.  ({@link ReattachOpts.realignOnlyWhenNecessary}.) */
     realignOnlyWhenNecessary?: boolean;
     /** F2.10 Part 2 (\secref{minimalrealignenvelope}): when true, the single-target Mode-1
      *  PGA/NNIA realign uses the MINIMAL realign envelope (pin the cross-topology-persistent
-     *  matches, re-sample only the disturbed span).  DB-critical, gated by the flux DB test;
-     *  default (unset) = OFF ⇒ BIT-IDENTICAL.  ({@link ReattachOpts.minimalRealignEnvelope}.) */
+     *  matches, re-sample only the disturbed span).  DB-critical, flux-DB-gated.  DEFAULT-ON
+     *  (2026-07-10): resolved from `undefined` to ON at the {@link moveDescriptors} boundary;
+     *  pass `false` (CLI `--no-minimal-realign-envelope`) to restore the whole-pendant realign.
+     *  ({@link ReattachOpts.minimalRealignEnvelope}.) */
     minimalRealignEnvelope?: boolean;
     /** BMTR (\secref{batchreattach}) tunables.  `bmtrCandidates` is N, the trial-set
      *  size (N ≥ |candidate branches| ⇒ EXHAUSTIVE — every branch tried once, g inert;
