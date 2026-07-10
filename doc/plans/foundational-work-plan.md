@@ -15,6 +15,38 @@ mostly TODO — `evolbrew-agentic-interface.md` §1 and `evolbrew-execution-plan
 
 ---
 
+## 0. Decisions locked (Ian, 2026-07-09)
+
+Four architecture decisions were taken after review; they refine §3–§5 as follows:
+
+1. **Fast mode = a config/manifest profile, NOT a forked code path.** BEAST fast mode is a
+   `BuilderConfig`/`RunManifest` profile bundling indel-off + gaps-as-missing-data + move-disable,
+   run by the ordinary `evolmoves launch`. The ★ make-or-break gate stays: it must be DB-exact as a
+   Felsenstein-only fixed-alignment reference. (Closes Q3; matches §3 Capability-2's recommendation.)
+2. **MCP server = in-repo package; run-lifecycle host = the Node CLI.** `launch`/`get_diagnostics`
+   drive the existing `evolmoves` Node CLI (reusing checkpoint/resume). Not the browser worker, not
+   the ledger. (Closes Q2.)
+3. **BEAST-XML coverage this phase = MINIMAL:** the two code-gap fixes (strict-clock, branch-site) +
+   the `beastToBuilderConfig` retarget so common analyses round-trip. `--bdsir`/`--phydyn` auto-detect,
+   calendar-date parsing, and multi-partition import are **deferred** (named, not dropped). (Closes Q1.)
+4. **S2 = the FULL `EffectClass` / `buildRunFromConfig` legality layer** (`compatibility-by-default.md`),
+   NOT the minimal `validateSelection` fold-in. This is the one deviation from the plan's default: S2
+   grows from a quick win into a larger foundational block. **It stays FIRST in the sequence** — it is
+   the gate import/CLI/builder/MCP all funnel through, so the principled version pays off across every
+   track — but budget it as real foundational work, not a one-day promote. (Closes Q4.)
+
+Plus: **the stale-doc corrections (§6) are folded into this work** — `evolbrew-agentic-interface.md`
+§1/§7 and `evolbrew-execution-plan.md` §0C get their "registry/emit-registry/descriptors = TODO"
+claims corrected to "shipped" when the corresponding track starts. Spec obligation: fast-mode MVP
+needs **no new LaTeX** (it reuses the already-specced missing-data / Felsenstein math).
+
+**Net effect on sequencing (§4):** S2 (full EffectClass layer) is now the largest shared item but
+remains the first gate; S1 + S3 follow; then the three parallel tracks (A fast-mode kernel profile,
+B BEAST I/O minimal, C MCP-over-Node-CLI). Fast mode's kernel seams remain parallelisable with S1/S2
+since they touch different files.
+
+---
+
 ## 1. Summary of the three capabilities
 
 ### (1) Advance BEAST compatibility — F1.1 (import) / F1.2 (export)
