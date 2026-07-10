@@ -35,7 +35,7 @@ plug into.
 
 Most new plugins — MixFrag (shipped), and the C-mixture / TKF-DP samplers — are
 **target-likelihood overrides**: they replace a data-likelihood factor.  Three
-conveniences make that the shortest path (see `doc/plans/extension-surface-tidy.md`).
+conveniences make that the shortest path (see `doc/archive/extension-surface-tidy.md`).
 
 ### `factorOverrideTerm` (R1) — the no-own-state shortcut
 
@@ -426,7 +426,7 @@ matching one (its `build`/exclusion is then automatic):
 That one entry gives it exclusivity against every other substitution owner, composition with
 `--mixfrag`, and (once EvolBrew exists) its dashboard panel + export contract — no other edits.
 Design + migration plan: `doc/plans/plugin-registry.md`.  EvolBrew consumption:
-`doc/plans/evolbrew-dashboard.md`.
+`doc/archive/evolbrew-dashboard.md`.
 
 ---
 
@@ -552,7 +552,7 @@ const couplingTerm: LogTargetTerm = {
   per-class `logSumExp`; `m=1` ⇒ the base generator; plus a direct compound-Q reversibility
   check `π_i Q_ij = π_j Q_ji` (the DB claim is settled by that proof, not by the MCMC gate —
   the `_stat_` gate is the grid-vs-MCMC backstop for the ν-slide, the goldman-yang ω pattern).
-- `doc/plans/ais-partition-reinstantiation.md` §R.4 — prospective **Extension H**
+- `doc/archive/ais-partition-reinstantiation.md` §R.4 — prospective **Extension H**
   (term-supplied alignment-envelope-coords proposer), letting a term steer local
   realignment (e.g. TKF-DP pinning its covariant columns as anchors). The
   underlying kernel already exists (`AlignSubtree` + `MCMCConfig.proposeEnvCoords`

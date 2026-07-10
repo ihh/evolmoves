@@ -1,5 +1,5 @@
 /**
- * server.ts — the thin HTTP shell for the EvolBrew ledger (doc/plans/ledger-server.md §1).  Routing + JSON
+ * server.ts — the thin HTTP shell for the EvolBrew ledger (doc/archive/ledger-server.md §1).  Routing + JSON
  * only: every endpoint dispatches to a PURE handler in ./ledger-handlers over a StoragePort, injecting the
  * clock (Date.now — this is the index/server, NOT the deterministic MCMC kernel).  Zero-dependency
  * (node:http) so it runs anywhere; each route maps 1:1 to a future API-Gateway→Lambda.  The store is

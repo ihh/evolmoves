@@ -2,7 +2,7 @@
  * dynamodb-store.ts — the AWS (serverless) production {@link StoragePort}, backed by DynamoDB via AWS SDK v3.
  * Same 13-method interface as {@link InMemoryStore} / {@link SqliteStore}, so the pure handlers
  * (`./ledger-handlers`) and the shared route dispatch (`./dispatch`) run against it with NO change — the
- * whole point of the StoragePort abstraction (doc/plans/ledger-server.md §1, §7).  Semantics MUST match
+ * whole point of the StoragePort abstraction (doc/archive/ledger-server.md §1, §7).  Semantics MUST match
  * SqliteStore exactly; the contract test (`ts/__tests__/ledger-dynamodb-store.test.ts`) pins that against
  * DynamoDB Local.
  *

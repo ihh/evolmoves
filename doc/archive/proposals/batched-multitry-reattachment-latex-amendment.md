@@ -12,7 +12,7 @@ specification", **no `doc/tex/` edits until approved.** This move **generalises 
 reattachment move** (main-body `\secref{prunegraftalign}`), so it is **not** covered by the standing
 phylodynamics / substitution / NN-kernel appendix exemptions and needs a per-change approval.
 
-**Design record:** `doc/plans/batched-multitry-reattachment.md`.
+**Design record:** `doc/archive/batched-multitry-reattachment.md`.
 **Governance model (proposed):** follow the `nn-kernel.tex` precedent — put the spec in a **new
 quarantined appendix** `doc/tex/batch-reattach.tex`, `\input` by `main.tex` near the other appendices,
 that **references** `\secref{prunegraftalign}` / `\secref{pluggableattach}` / `\eqnref{pgamtmweight}`
@@ -36,7 +36,7 @@ glue near `\secref{prunegraftalign}`.
 %  A separate file for the batched-Forward reattachment move, quarantined for
 %  one review under the propose-first LaTeX rule.  It REFERENCES the core moves
 %  (\secref{prunegraftalign}, \secref{pluggableattach}) and does not edit them.
-%  Design record: doc/plans/batched-multitry-reattachment.md.
+%  Design record: doc/archive/batched-multitry-reattachment.md.
 % =====================================================================
 
 \section{Batched multiple-try reattachment}

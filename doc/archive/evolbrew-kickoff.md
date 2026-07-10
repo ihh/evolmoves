@@ -1,6 +1,6 @@
 # EvolBrew / EvolMoves.org — parallel-agent kickoff handoff
 
-> **⚠ SUPERSEDED (2026-07-04)** — one-time kickoff/handoff doc. Current state + next steps: **doc/plans/evolbrew-HANDOFF.md**; authoritative plan: **doc/plans/evolbrew-execution-plan.md**.
+> **⚠ SUPERSEDED (2026-07-04)** — one-time kickoff/handoff doc. Current state + next steps: **doc/archive/evolbrew-HANDOFF.md**; authoritative plan: **doc/archive/evolbrew-execution-plan.md**.
 
 **Purpose:** a start-here handoff for an agent (in a separate checkout / branch) picking up the
 **EvolBrew** frontend workstream while the kernel-side agent continues on `main`. Prepared 2026-07-02.
@@ -19,10 +19,10 @@
 
 ## 1. Read these first (authoritative, in order)
 
-1. `doc/plans/evolbrew-execution-plan.md` — the *how* + order: Phase-0 infra tracks (0A–0D) → product
+1. `doc/archive/evolbrew-execution-plan.md` — the *how* + order: Phase-0 infra tracks (0A–0D) → product
    tiers v1–v4. **This is the spine.**
-2. `doc/plans/evolbrew-dashboard.md` — the *design* (EvolMoves.org, panels, viz, the v4 thin-cloud).
-3. `doc/plans/web-readiness.md` — the **code-level blocker analysis + the adapter architecture (§3) +
+2. `doc/archive/evolbrew-dashboard.md` — the *design* (EvolMoves.org, panels, viz, the v4 thin-cloud).
+3. `doc/archive/web-readiness.md` — the **code-level blocker analysis + the adapter architecture (§3) +
    the risk register (§6)**. Note its `[ECLIPSED → …]` markers: §2-B (WASM web loader), §2-E (browser
    entry), and §8 (the `OptionSpec` registry) have SHIPPED; §2-C (Web-Worker harness) and §2-D
    (CheckpointStore adapter) are still live and folded into execution-plan Phases 2/3.

@@ -105,7 +105,7 @@ behind `webgpu/host.ts` (its own `navigator.gpu` device); burn-wgpu manages its
 *own* wgpu device. In one WASM/Worker app these are two GPU contexts. Decide
 early: (a) run the net on burn-**ndarray**/CPU-WASM first (no GPU contention) and
 only add burn-wgpu once it pays; (b) if both on GPU, confirm two devices coexist
-in the Web-Worker host from `doc/plans/web-readiness.md`. Recommend (a) for P0–P2.
+in the Web-Worker host from `doc/archive/web-readiness.md`. Recommend (a) for P0–P2.
 
 **H2 — Cost/benefit inverts at small scale (the binding strategic risk).** The
 design's "encoder asymptotically free vs the Felsenstein floor" holds at genomic

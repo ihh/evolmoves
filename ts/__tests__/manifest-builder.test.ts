@@ -231,7 +231,7 @@ describe('manifest-builder — pure logic', () => {
         expect(o.sampleGyOmega).toBe(true);
     });
 
-    // (M1 reconcile, doc/plans/evolbrew-review-mechanisms.md) The base-TKF92-indel "Sample the indel
+    // (M1 reconcile, doc/archive/evolbrew-review-mechanisms.md) The base-TKF92-indel "Sample the indel
     // parameters" group now selects the 'indel-rates' plugin (so ownership emits its keys and deselect
     // drops them) rather than setting the raw sampleIndel option with no plugin. An ORPHAN raw
     // sampleIndel (owned by indel-rates, plugin NOT selected) is correctly dropped by M1 ownership.
@@ -260,7 +260,7 @@ describe('manifest-builder — pure logic', () => {
     });
 });
 
-// EvolBrew review-fix mechanisms (doc/plans/evolbrew-review-mechanisms.md): M1 ownership-aware
+// EvolBrew review-fix mechanisms (doc/archive/evolbrew-review-mechanisms.md): M1 ownership-aware
 // emission, M2 declarative conflictsWith validation, M8 required-option validation.
 describe('manifest-builder — review-fix mechanisms (M1/M2/M8)', () => {
     it('M1: a stale optValue for a NON-active plugin is dropped; an ACTIVE plugin owns its value', () => {

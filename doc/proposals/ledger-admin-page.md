@@ -4,7 +4,7 @@
 **Goal:** a chain-owner / maintainer surface for the EvolBrew crowdsourcing ledger — distinct from the
 solo-runner config page and from the public leaderboard. Everything here is an **admin action on a chain**,
 authenticated by the chain's owner capability (not the public block-posting path). Companion to
-`doc/plans/ledger-server.md` (the server) and the "Ledger admin options" note in
+`doc/archive/ledger-server.md` (the server) and the "Ledger admin options" note in
 `doc/plans/evolbrew-roadmap.md`.
 
 ## Why a separate page

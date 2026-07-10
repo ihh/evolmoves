@@ -1,10 +1,10 @@
 # EvolBrew / EvolMoves.org — detailed execution plan
 
-**Companion to** `doc/plans/evolbrew-dashboard.md` (the design). This is the *how* + *in what order*.
+**Companion to** `doc/archive/evolbrew-dashboard.md` (the design). This is the *how* + *in what order*.
 Scoped 2026-07-02 from three prep-scoping passes (build/release/bundling; plugin discovery/versioning;
 neural-kernel groundwork) whose full reports are summarised below.
 
-**Prior art:** `doc/plans/web-readiness.md` (2026-06-24) is the **code-level blocker analysis**
+**Prior art:** `doc/archive/web-readiness.md` (2026-06-24) is the **code-level blocker analysis**
 (file:line evidence per browser blocker), the **adapter-injection architecture** (§3), and the
 **risk register** (§6) this plan builds on. Its §2-B (WASM web loader), §2-E (browser entry), and §8
 (the `OptionSpec` single-source-of-truth registry) have since SHIPPED and are marked ECLIPSED there;
@@ -29,7 +29,7 @@ start + worked examples), and **Phase 2 (in-browser WASM MCMC Worker + live dash
 logL/params traces + a live tree + alignment glyph). The **next steps** are Phase 3 (checkpoint-resume + the
 evolmov.es shared page below) and the high-value near-term **post-run analysis view** (consensus tree +
 `decodeMEA` consensus alignment + per-`OutputType` renderers — the "2c" renderers; only the *live* dashboard
-shipped, not the *results* view). **→ For resuming after a break, read `doc/plans/evolbrew-HANDOFF.md`.**
+shipped, not the *results* view). **→ For resuming after a break, read `doc/archive/evolbrew-HANDOFF.md`.**
 
 Do these IN THIS ORDER, deferring public deployment:
 

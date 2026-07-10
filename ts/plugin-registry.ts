@@ -2,11 +2,11 @@
  * Plugin registry — the `PluginDescriptor` that lets a plugin declare its CLI integration AND
  * (optionally) its EvolBrew UI + export metadata in one place, so adding a plugin is one
  * descriptor rather than edits scattered across the CLI, the options spec, and the mutual-
- * exclusion lists.  Aligned with `doc/plans/evolbrew-dashboard.md` §"Plugin discovery": the
+ * exclusion lists.  Aligned with `doc/archive/evolbrew-dashboard.md` §"Plugin discovery": the
  * same descriptors drive the CLI here and the future EvolBrew dashboard (no per-plugin UI code).
  *
  * See `doc/plans/plugin-registry.md` for the design + migration plan, and
- * `doc/plans/evolbrew-execution-plan.md` §0C for the `registry.json` export this feeds.
+ * `doc/archive/evolbrew-execution-plan.md` §0C for the `registry.json` export this feeds.
  */
 
 // Type-only import: `LogTargetTermSpecType` is a pure string-union alias (erased at compile time),
@@ -160,7 +160,7 @@ export interface PluginDescriptor {
     requiresLeafAnnotations?: string[];
 
     // --- EvolBrew review-fix mechanisms (M1-M8; all optional, back-compatible) ---
-    // See `doc/plans/evolbrew-review-mechanisms.md`.  These are consumed NOW by the manifest-builder
+    // See `doc/archive/evolbrew-review-mechanisms.md`.  These are consumed NOW by the manifest-builder
     // (M1 ownership emission, M2 conflict validation, M8 required-option validation) and by the CLI's
     // conflict check; the UI-only ones (M3/M4/M5/M7) are DATA the Phase-2 dashboard reads.
     /** (M2) Plugins this one is mutually exclusive with, BEYOND shared exclusive-group / factor

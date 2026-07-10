@@ -105,7 +105,7 @@ See `doc/plugin-author-guide.md` for the one-page reference.  Briefly:
 - **G** Topology-validity hook (`LogTargetTerm.isValidHistory?`).
 
 ### Plugin registry (PluginDescriptor) — tree-prior increment SHIPPED (2026-07-01)
-- `ts/plugin-registry.ts` `PluginDescriptor` (aligned with `doc/plans/evolbrew-dashboard.md`
+- `ts/plugin-registry.ts` `PluginDescriptor` (aligned with `doc/archive/evolbrew-dashboard.md`
   §"Plugin discovery" — the SAME descriptors will drive the future EvolBrew UI): CLI-integration
   fields (`flagKey`/`cliFlag`/`exclusiveGroup`/`impliesTimeTree`) + optional EvolBrew/export
   fields (`parameters` with STATISTICAL types, `outputs` with the CLOSED `OutputType` enum:
@@ -130,7 +130,7 @@ See `doc/plugin-author-guide.md` for the one-page reference.  Briefly:
 
 ### EvolBrew 0B (browser-WASM path) — SHIPPED (2026-07-02, Node byte-identical)
 - **The in-browser entry point + host-agnostic WASM loader** (EvolMoves.org groundwork; plan
-  `doc/plans/evolbrew-execution-plan.md` Phase 0B). `ts/browser.ts` = a curated node-builtin-FREE
+  `doc/archive/evolbrew-execution-plan.md` Phase 0B). `ts/browser.ts` = a curated node-builtin-FREE
   kernel entry (its 100+-file import closure has ZERO eager node builtins — excludes `trait-ctmc.ts`
   (self-registers→fs), mcmc-runner/replica/io/cli/fsa-pipeline). `ts/wasm/wasm-loader.ts`:
   `isBrowser()` (window||importScripts probe), `getWasmModuleSync()` (Node lazy `createRequire`;

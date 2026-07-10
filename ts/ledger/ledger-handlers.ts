@@ -1,6 +1,6 @@
 /**
  * ledger-handlers.ts — the EvolBrew ledger server's endpoint logic as PURE functions over a {@link StoragePort}
- * (doc/plans/ledger-server.md §5).  Each is a future Lambda: `handler(store, input, now) → output`, with the
+ * (doc/archive/ledger-server.md §5).  Each is a future Lambda: `handler(store, input, now) → output`, with the
  * clock injected (`now`) so they stay deterministic + unit-testable and the Express/Lambda shell supplies
  * `Date.now()`.  Crypto is reused from `./block` + `./identity`; reputation from `./reputation`.
  */
@@ -193,7 +193,7 @@ export async function recomputeReputation(store: StoragePort, anchors: Map<strin
 
 /** `repCpu` is the stored bit-exact EigenTrust; `repGpu = alphaGpu·repCpu` is the discounted key-linked
  *  transfer that trusts a signer's GPU output in proportion to their verifiable CPU work (no GPU-derived term,
- *  since GPU work is unverifiable). See doc/plans/ledger-server.md §9, `\secref{ledgertiers}`. */
+ *  since GPU work is unverifiable). See doc/archive/ledger-server.md §9, `\secref{ledgertiers}`. */
 export async function getLeaderboard(store: StoragePort, alphaGpu = 0.5): Promise<{ signerId: string; repCpu: number; repGpu: number }[]> {
     const signers = new Set<string>();
     for (const b of await store.listAllBlocks()) { signers.add(b.firstPoster); for (const c of b.confirmers) signers.add(c.signer); }

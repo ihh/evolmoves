@@ -188,7 +188,7 @@ unchanged); a profile move additionally re-roots the affected class's pruning.
   profile set) for the gold-standard DB check.
 - **`doc/plugin-author-guide.md`** — note the mixture E-step + the three conditionals
   as the worked "resample any target" example.
-- **`doc/plans/site-class-mixtures.md`** — cross-reference the new `\seclabel{subparamgibbsmix}`.
+- **`doc/archive/site-class-mixtures.md`** — cross-reference the new `\seclabel{subparamgibbsmix}`.
 
 No change to any other LaTeX section, to the single-class move, or to the indel side.
 ```

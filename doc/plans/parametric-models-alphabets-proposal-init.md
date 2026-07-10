@@ -1,7 +1,7 @@
 # Parametric substitution models, user alphabets, and a proposal-init layer
 
 **Status:** active (design agreed 2026-07-03). Companion to the EvolBrew reframe
-(`doc/plans/evolbrew-execution-plan.md`) — this is the model/alphabet half of "the user shouldn't
+(`doc/archive/evolbrew-execution-plan.md`) — this is the model/alphabet half of "the user shouldn't
 have to hand-write a model JSON."
 
 ## Motivation

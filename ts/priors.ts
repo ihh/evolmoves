@@ -1138,7 +1138,7 @@ export function factorOverrideTerm(opts: FactorOverrideTermOpts): LogTargetTerm 
 }
 
 // ============================================================================
-// R3 — capability facets (doc/plans/extension-surface-tidy.md).
+// R3 — capability facets (doc/archive/extension-surface-tidy.md).
 //
 // `LogTargetTerm` is a small required CORE (`name`, `logProb`, `sampleInitial`,
 // `stateSchema`, `operators`, `requiredConstraints`) plus several OPTIONAL

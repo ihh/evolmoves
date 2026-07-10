@@ -1,6 +1,6 @@
 /**
  * Midpoint-node PSWM from ONE inside–outside peel (P2 of the BMTR marginal build,
- * doc/plans/batched-multitry-reattachment.md).
+ * doc/archive/batched-multitry-reattachment.md).
  *
  * For a candidate reattachment on edge (l,n) at split u (m sits u·ℓ from l), the node `m`'s
  * profile — what {@link AlignNodes} feeds its pendant Forward as `seqm` — is the posterior at
@@ -144,7 +144,7 @@ function allMatchSplit(contracted: History, l: Node, n: Node, u: Real): { hm: Hi
 
 /**
  * The **deferred-pendant marginal reattachment weight** `W(l,n)` (M3, BMTR marginal path,
- * doc/plans/batched-multitry-reattachment.md) — the whole-history log-density of grafting the
+ * doc/archive/batched-multitry-reattachment.md) — the whole-history log-density of grafting the
  * pruned subtree `hx` onto edge (l,n) at split `u` with pendant length `l_mx`, **marginalised
  * over the pendant alignment φ_mx** (i.e. NOT sampling the pendant), computed from ONE peel of
  * the contracted tree:

@@ -3109,7 +3109,7 @@ export async function reattachMTM(
 //  varies the branch and takes one coordinate draw per branch.  It REUSES
 //  reattachMTM's primitives (pruneGraftAlignForward, the reattach-weight algebra,
 //  the carried-CLV surrogate) — the engine itself is byte-untouched (Approach B,
-//  doc/plans/batched-multitry-reattachment.md §0bis).
+//  doc/archive/batched-multitry-reattachment.md §0bis).
 //
 //  This TS reference is the parity oracle for the (later) WASM-f64 / WGSL-f32
 //  batched backends; here every candidate's Forward is a plain per-candidate

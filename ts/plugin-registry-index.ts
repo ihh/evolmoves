@@ -15,7 +15,7 @@
  * the pure `plugin-registry` types — no `fs`, no term factories).  Adding a plugin's UI/export
  * metadata is a descriptor entry here or in one of the two registries, never per-panel UI code.
  *
- * See `doc/plans/evolbrew-execution-plan.md` §0C.
+ * See `doc/archive/evolbrew-execution-plan.md` §0C.
  */
 import { PluginDescriptor, OutputType, REGISTRY_SCHEMA_VERSION } from './plugin-registry';
 import { treePriorRegistry } from './timetree/tree-prior-registry';
