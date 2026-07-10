@@ -108,6 +108,11 @@ the multiple alignment under the TKF92 indel model, and additionally supports:
   GY94, FUBAR, branch-site), clocks and MRCA calibrations to the corresponding CLI flags; a library
   of worked example configs (`doc/examples/beast/`) and an honest compatibility matrix
   (`doc/beast-compatibility-matrix.md`).
+- **Runs in the browser** — the same MCMC kernel compiles to WASM and runs client-side, no
+  server required. **EvolBrew** (evolbrew.org) is a web app built on this: a live run
+  dashboard, a post-run results/analysis view (consensus MSA + consensus tree + diagnostics +
+  export), and an optional crowdsourcing **ledger** — contribute idle browser compute to a
+  shared chain and merge results with other contributors.
 
 New models are added as **plugins** (`LogTargetTerm`s); see `doc/plugin-author-guide.md`.
 
@@ -125,3 +130,7 @@ The default CPU/WASM backend is bit-exact and reproducible.
 `npx evolmoves --help` lists every flag (grouped by category). Subcommands `init`
 (build an initial alignment from unaligned FASTA), `consensus-alignment`, and
 `posterior-predictive` cover the surrounding workflow.
+
+No install needed to just try it out: **evolbrew.org** runs the kernel in-browser via WASM,
+with a live dashboard and results view, and lets you optionally contribute compute to a
+shared crowdsourcing ledger.
