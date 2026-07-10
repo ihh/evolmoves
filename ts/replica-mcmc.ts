@@ -70,6 +70,9 @@ export interface ReplicaMCMCAsyncConfig {
      *  target across the boundary — `rungConcurrency > 1` with a `finalTarget`
      *  throws, exactly like `priorTerms`.  Absent ⇒ base TKF92 swap, unchanged. */
     finalTarget?: PluggableFinalTarget;
+    /** F1.7 BEAST fast mode: drop the indel likelihood factor (pure Felsenstein
+     *  on the fixed alignment).  Forwarded to every rung + the swap criterion. */
+    indelOff?: boolean;
     maxInternalSeqLenRatio?: number;
     maxSeqLength?: number;
     /** Hard cap on every branch length.  Forwarded to each rung.  See
@@ -514,6 +517,8 @@ function buildRungSubConfig(
         // the rung samples π* (substitution-only or sub+indel per the target);
         // the swap criterion uses the matching components (see below).
         finalTarget: config.finalTarget,
+        // F1.7 BEAST fast mode: drop the indel factor on every rung.
+        indelOff: config.indelOff,
         maxInternalSeqLenRatio: config.maxInternalSeqLenRatio,
         maxSeqLength: config.maxSeqLength,
         maxBranchLength: config.maxBranchLength,
@@ -664,7 +669,7 @@ export async function runReplicaMCMC(
     // any override the targetConfig is `undefined` ⇒ base TKF92, bit-identical to
     // the old `makeTKFLogLikelihoodComponents` path.  (The parallel path rejects
     // a finalTarget above, so this pluggable form is reached only when serial.)
-    const { terms: swapTerms, targetConfig: swapTargetConfig } = buildTargetConfig(config.priorTerms, config.finalTarget);
+    const { terms: swapTerms, targetConfig: swapTargetConfig } = buildTargetConfig(config.priorTerms, config.finalTarget, config.indelOff);
     // F2.5b DP-7 (`\secref{tkfdp-tempering}`, Amendment 3): the coupling factor
     // f_coup tempered on the swap's third axis is the DATA coupling-excess Σ Δ_coup
     // ALONE (the `'coupling-excess'` likelihood factor, returned as `logCoup` by the

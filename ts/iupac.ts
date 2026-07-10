@@ -156,9 +156,16 @@ export function extendedObservedAlphabet(baseAlph: Alphabet): ExtendedAlphabet {
  * alphabet.  Gap characters ('-', '.', '~') return -1.  Unknown characters
  * throw in `strict` mode, or map to the full wildcard in `lenient` mode.
  * Case-insensitive (BAliBASE lowercase inserts).
+ *
+ * F1.7 BEAST fast mode: when `gapsAsMissing` is true a gap character decodes to
+ * the full-wildcard index (all-ones observation = missing data) instead of -1
+ * (absence).  This makes every leaf present in every column, so the alignment is
+ * gap-free/rectangular and the Felsenstein peel spans the whole tree at every
+ * column (BEAST/RevBayes gap-as-missing semantics).  This is STRICTLY mode-gated
+ * at ingest so gaps never enter the statistical-alignment path as wildcards.
  */
-export function decodeResidue(c: string, ext: ExtendedAlphabet, mode: InputTolerance): SymIndex {
-  if (GAP_CHARS.has(c)) return -1;
+export function decodeResidue(c: string, ext: ExtendedAlphabet, mode: InputTolerance, gapsAsMissing = false): SymIndex {
+  if (GAP_CHARS.has(c)) return gapsAsMissing ? ext.wildcardIndex : -1;
   const idx = indexOfResidue(ext.alphabet, c);
   if (idx >= 0) return idx;
   if (mode === 'strict') {
