@@ -22,7 +22,9 @@
  *
  * Ownership: reads `tree.nodeTimes`; OWNS `mascot.Ne` (length K) + `mascot.migration` (the K(K−1)
  * off-diagonal backward rates).  `ownsTreePrior` ⇒ single-ownership vs the coalescent / Yule / …
- * (`validateTreePriorOwnership`).  Serially-sampled (dated) OR contemporaneous tips; constant Ne + M (skyline Ne(t) deferred).
+ * (`validateTreePriorOwnership`).  Serially-sampled (dated) OR contemporaneous tips; constant M, and
+ * a per-deme effective size that is either constant OR a piecewise-constant skyline `Ne_i(t)` over
+ * time intervals (`\secref{mascoskyline}`, the structured-coalescent analog of BDSKY's `R_e(t)`).
  */
 import * as math from 'mathjs';
 import { Tree, Node, degree, GetTreeNodes, Children } from '../tree';
@@ -32,8 +34,9 @@ import { nodeTimesFromState } from '../tree-state';
 import { Real, RandomNumberGenerator , Util } from '../mathutil';
 import { type Move } from '../moves/move';
 import { paramSlideDescriptor, type MoveDescriptor } from '../moves/move-descriptor';
+import { intervalOf, equidistantChangeTimes } from '../timetree/bdsky';
 
-export const MASCOT_NE_SLOT = 'mascot.Ne';            // (K,) per-deme effective sizes
+export const MASCOT_NE_SLOT = 'mascot.Ne';            // (K,) per-deme sizes, or (L·K,) skyline [interval][deme]
 export const MASCOT_MIG_SLOT = 'mascot.migration';    // (K(K−1),) off-diagonal backward rates, row-major (k≠l)
 
 /** Build the K×K backward migration generator `G` (rows sum 0) from the `K(K−1)` off-diagonal rates
@@ -45,15 +48,40 @@ export function migrationGenerator(migOffdiag: number[], K: number): number[][] 
   return G;
 }
 
+/** A piecewise-constant skyline `Ne_i(t)` for MASCO (`\secref{mascoskyline}`): the structured-
+ *  coalescent analog of BDSKY's `R_e(t)`.  Backward time is split into `L` intervals by the `L−1`
+ *  interior change-times (ages, ascending, present→past), each interval carrying its own per-deme
+ *  effective sizes.  `neByInterval[l][k]` = Ne of deme `k` in interval `l` (interval 0 = present-day). */
+export interface MascoSkyline {
+  changeTimesAsc: number[];     // L−1 interior change-times (ages, ascending); [] for L=1
+  neByInterval: number[][];     // [L][K] per-interval per-deme effective sizes Ne (present→past)
+}
+
 /** The MASCOT structured-coalescent log-density (the data part, without the Ne / migration priors).
  *  `demeOf` maps each LEAF node to its deme index in `[0,K)`; `Ne` length K; `migOffdiag` length
- *  K(K−1); `nSub` sub-steps per interval for the no-coalescence integral (K=1 is exact at any nSub). */
+ *  K(K−1); `nSub` sub-steps per interval for the no-coalescence integral (K=1 is exact at any nSub).
+ *
+ *  With `skyline` supplied the per-deme size becomes piecewise-constant in time (`\secref{mascoskyline}`):
+ *  the coalescence + no-coalescence contributions read `1/Ne_i(t)` at the event's / sub-step's age (the
+ *  migration is untouched).  Absent `skyline` (the default) there is a single interval reusing the constant
+ *  `Ne`, BIT-IDENTICAL to the pre-skyline path — and a single-interval `skyline` reduces to it too. */
 export function mascotLogDensity(
   tree: Tree, nodeTimes: Map<Node, Real>, demeOf: Map<Node, number>, Ne: number[], migOffdiag: number[], nSub = 16,
+  skyline?: MascoSkyline,
 ): Real {
   const K = Ne.length;
-  for (const ne of Ne) if (!(ne > 0) || !Number.isFinite(ne)) return -Infinity;
-  const invNe = Ne.map((ne) => 1 / ne);
+  // Per-interval per-deme sizes: no skyline ⇒ ONE interval reusing `Ne` (bit-identical to the
+  // pre-skyline path); a skyline supplies the change-times + per-interval sizes.
+  const changeTimesAsc = skyline ? skyline.changeTimesAsc : [];
+  const neByInterval = skyline ? skyline.neByInterval : [Ne];
+  for (const row of neByInterval) {
+    if (row.length !== K) return -Infinity;
+    for (const ne of row) if (!(ne > 0) || !Number.isFinite(ne)) return -Infinity;
+  }
+  const invNeByInterval = neByInterval.map((row) => row.map((ne) => 1 / ne));
+  // `1/Ne` for the deme vector active at `age`; the single-interval / no-skyline case returns the
+  // same array for every age (⇒ the arithmetic below is identical to the constant-Ne code).
+  const invNeAt = (age: number): number[] => invNeByInterval[intervalOf(age, changeTimesAsc)];
   const G = migrationGenerator(migOffdiag, K);
   const Gt = math.transpose(math.matrix(G)) as math.Matrix;   // p evolves as dp/dt = Gᵀ p
 
@@ -97,6 +125,7 @@ export function mascotLogDensity(
       const ext = [...extant];
       for (let s = 0; s < steps; s++) {
         if (substep) {
+          const invNe = invNeAt(prevAge + s * dt);   // left-point interval Ne(t) (skyline; else constant)
           let rate = 0;   // penalty = Σ_{a<b} Σ_k invNe_k p_a,k p_b,k (current, left-point).
           for (let i = 0; i < ext.length; i++) for (let j = i + 1; j < ext.length; j++) {
             const pa = p.get(ext[i])!, pb = p.get(ext[j])!;
@@ -117,6 +146,7 @@ export function mascotLogDensity(
       if (kids.length !== 2) throw new Error(`mascotLogDensity: internal node ${ev.node} has ${kids.length} children (need a binary node)`);
       const [c1, c2] = kids;
       const pa = p.get(c1)!, pb = p.get(c2)!;
+      const invNe = invNeAt(ev.age);   // interval Ne(t) at the coalescence age (skyline; else constant)
       let lambda = 0; const merged = new Array<number>(K).fill(0);
       for (let k = 0; k < K; k++) { const m = invNe[k] * pa[k] * pb[k]; merged[k] = m; lambda += m; }
       if (!(lambda > 0)) return -Infinity;     // the two lineages share no deme support
@@ -195,10 +225,18 @@ export interface MascotOpts {
   demes: string[];
   /** Leaf-annotation kind holding the deme (default `'phylogeography.deme'`). */
   annotationKind?: string;
-  /** Initial per-deme Ne (default 1 each) + off-diagonal migration rates (default 0.1 each). */
+  /** Initial per-deme Ne (default 1 each) + off-diagonal migration rates (default 0.1 each).  Under
+   *  a skyline (`neIntervals`>1) `initNe` may be length K (tiled across intervals) or length L·K. */
   initNe?: number[]; initMig?: number[];
   /** `1/Ne_k ~ Exp(neHyperRate)` (default 1); `M_{kl} ~ Exp(migPriorRate)` (default 1). */
   neHyperRate?: Real; migPriorRate?: Real;
+  /** Skyline Ne(t) (`\secref{mascoskyline}`): number of piecewise-constant time intervals `L` for
+   *  the per-deme Ne (default 1 = constant Ne, bit-identical to the pre-skyline behaviour).  The Ne
+   *  slot then holds `L·K` entries, laid out `[interval][deme]` (interval 0 = present-day). */
+  neIntervals?: number;
+  /** Explicit interior change-times (ages, length `L−1`, ascending) for the skyline; overrides the
+   *  equidistant-over-rootAge scheme (`L = neChangeTimes.length + 1`). */
+  neChangeTimes?: number[];
   /** Move weights + step + integration sub-steps. */
   neWeight?: Real; migWeight?: Real; neSigma?: Real; migSigma?: Real; nSub?: number;
 }
@@ -212,7 +250,19 @@ export function mascotTerm(opts: MascotOpts): LogTargetTerm {
   const nOff = K * (K - 1);
   const neHyperRate = opts.neHyperRate ?? 1, migPriorRate = opts.migPriorRate ?? 1;
   const nSub = opts.nSub ?? 16;
-  const ne0 = opts.initNe ?? new Array<number>(K).fill(1);
+  // Skyline Ne(t): L intervals (L=1 = constant Ne, the pre-skyline path).  Explicit change-times
+  // (if given) fix L; else `neIntervals` (equidistant over the live root age, resolved per logProb).
+  const explicitCT = opts.neChangeTimes && opts.neChangeTimes.length > 0 ? opts.neChangeTimes : undefined;
+  const L = explicitCT ? explicitCT.length + 1 : (opts.neIntervals ?? 1);
+  if (!(L >= 1)) throw new Error(`mascotTerm: neIntervals must be >= 1, got ${L}`);
+  if (explicitCT) for (let i = 1; i < explicitCT.length; i++) if (!(explicitCT[i] > explicitCT[i - 1])) throw new Error('mascotTerm: neChangeTimes must be strictly ascending positive');
+  // ne0 has L·K entries.  A length-K `initNe` is TILED across intervals; length L·K is used as-is.
+  let ne0: number[];
+  if (opts.initNe) {
+    if (opts.initNe.length === L * K) ne0 = [...opts.initNe];
+    else if (opts.initNe.length === K) { ne0 = []; for (let l = 0; l < L; l++) ne0.push(...opts.initNe); }
+    else throw new Error(`mascotTerm: initNe must be length K=${K} or L·K=${L * K}, got ${opts.initNe.length}`);
+  } else ne0 = new Array<number>(L * K).fill(1);
   const mig0 = opts.initMig ?? new Array<number>(nOff).fill(0.1);
 
   const logProb = (state: ChainState): Real => {
@@ -223,7 +273,18 @@ export function mascotTerm(opts: MascotOpts): LogTargetTerm {
     const prior = neLogPrior(Ne, neHyperRate) + migLogPrior(mig, migPriorRate);
     if (prior === -Infinity) return -Infinity;
     const demeOf = leafDemes(state.history, kind, demes);
-    return prior + mascotLogDensity(state.history.tree, nodeTimes, demeOf, Ne, mig, nSub);
+    if (L === 1) {   // constant Ne — the pre-skyline path (bit-identical)
+      return prior + mascotLogDensity(state.history.tree, nodeTimes, demeOf, Ne, mig, nSub);
+    }
+    if (Ne.length !== L * K) return -Infinity;
+    // Skyline: equidistant change-times over the LIVE root age (recomputed every call — a stale grid
+    // would break detailed balance under time moves), or the explicit boundaries.
+    let rootAge = -Infinity;
+    for (const t of nodeTimes.values()) if (t > rootAge) rootAge = t;
+    const changeTimesAsc = explicitCT ?? equidistantChangeTimes(rootAge, L);
+    const neByInterval: number[][] = [];
+    for (let l = 0; l < L; l++) neByInterval.push(Ne.slice(l * K, (l + 1) * K));
+    return prior + mascotLogDensity(state.history.tree, nodeTimes, demeOf, neByInterval[0], mig, nSub, { changeTimesAsc, neByInterval });
   };
 
   const operators: Operator[] = [new PositiveVectorSlide('mascot.NeSlide', MASCOT_NE_SLOT, opts.neSigma ?? 0.4, opts.neWeight ?? 1)];

@@ -563,7 +563,16 @@ async function executeMcmcRun(opts: any): Promise<void> {
         const activeTreePrior = selectTreePrior(opts);
         if (opts.masco) {
             if (opts.replica) { process.stderr.write('Error: --masco is single-chain only (not --replica).\n'); process.exit(1); }
-            if (opts.traitCtmc) { process.stderr.write('Error: --masco is not combinable with --trait-ctmc — the trait-CTMC likelihood factor does not yet compose with the time-tree. Supply demes via --masco-deme-data instead.\n'); process.exit(1); }
+            // MASCO (the structured-coalescent genealogy prior) COMPOSES with the Lemey trait-CTMC (a
+            // separate trait-LIKELIHOOD factor): they own different factors and the runner seeds the
+            // trait plugin's own slots even alongside MASCO's Mode-2 tree-state.  The ONE requirement is
+            // that they read DISTINCT leaf-annotation kinds — MASCO owns 'phylogeography.deme', so the
+            // trait-CTMC must use a different --trait-kind (else the deme TSV and the trait TSV collide
+            // under one annotation key: mergeLeafAnnotations would silently overwrite per leaf).
+            if (opts.traitCtmc && (opts.traitKind ?? 'phylogeography.deme') === 'phylogeography.deme') {
+                process.stderr.write("Error: --masco and --trait-ctmc both default to the 'phylogeography.deme' leaf annotation. MASCO owns that (the deme structuring the genealogy); give the trait CTMC a DISTINCT annotation with --trait-kind <key> (e.g. --trait-kind trait.host) so the two read separate per-leaf data.\n");
+                process.exit(1);
+            }
         }
         if (activeTreePrior) {
             if (opts.families) { process.stderr.write(`Error: ${activeTreePrior.cliFlag} is not compatible with --families (time-tree × multi-family is a later increment).\n`); process.exit(1); }
@@ -895,10 +904,11 @@ async function executeMcmcRun(opts: any): Promise<void> {
             if (!(kind in LEAF_ANNOTATION_SPECS)) {
                 registerLeafAnnotationKind(kind, { valueType: 'string', doc: 'phylogeography deme', requiredPerLeaf: false });
             }
-            // --masco is self-contained: it loads its own deme TSV.  (We do NOT reuse a
-            // --trait-ctmc-supplied annotation, because running the trait-CTMC likelihood factor
-            // alongside Mode-2 is a separate, currently-unsupported combination — the trait factor
-            // reads a rate slot the Mode-2 resumeExtra path does not initialize, trait-ctmc.ts:269.)
+            // --masco is self-contained: it loads its own deme TSV into 'phylogeography.deme'.  When
+            // --trait-ctmc composes it reads a DISTINCT --trait-kind annotation (the guard above), so
+            // the two never collide under one annotation key.  (The runner seeds the trait plugin's own
+            // slots even in Mode-2, mcmc-runner.ts:3570 — the earlier "resumeExtra doesn't init trait
+            // slots" concern is stale.)
             if (!opts.mascoDemeData) {
                 process.stderr.write("Error: --masco requires --masco-deme-data <file> (leaf→deme TSV)\n");
                 process.exit(1);
