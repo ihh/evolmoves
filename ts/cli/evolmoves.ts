@@ -481,7 +481,15 @@ async function runFamiliesMode(
             : 'No shared sampling terms — families share the FIXED -m parameters; each samples its own tree + alignment.\n');
 
     const famConfig: MCMCConfig = { ...config, priorTerms: d.priorTerms.length > 0 ? d.priorTerms : undefined };
-    const result = await runMultiFamilyMCMC(d.collection, famConfig, { linkage: d.linkage });
+    // F2.8 parallel FamilyWorkerPool: only the UNCOUPLED case (families share the
+    // FIXED -m params — no shared sampled slots) runs across the pool; when
+    // parameters are shared the run is coupled and stays serial (the option is a
+    // no-op there).  The concurrency knob is user-facing `--family-workers`.
+    const familyWorkers = Math.max(1, parseInt(String(opts.familyWorkers ?? '1'), 10) || 1);
+    if (familyWorkers > 1 && sharedSlots.length === 0 && !quiet) {
+        process.stderr.write(`Running up to ${Math.min(familyWorkers, families.length)} independent families concurrently across worker threads.\n`);
+    }
+    const result = await runMultiFamilyMCMC(d.collection, famConfig, { linkage: d.linkage, familyWorkers });
 
     // --- Write per-family output (<output>.fam<N>.sto, or concatenated to stdout). ---
     const base = outputPath ? outputPath.replace(/\.(sto|stk|stockholm)$/i, '') : undefined;

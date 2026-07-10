@@ -23,6 +23,7 @@ import { mersenneTwisterRNG, forkRng } from './rng';
 import { History } from './history';
 import { LinkageSpec, splitTermsByLinkage, linkShared } from './linkage';
 import { gtrPooledFreqCollectionOperator } from './substmodels/gtr-pooled';
+import { LogTargetTermSpec } from './term-codec';
 
 export interface MultiFamilyResult {
     /** Per-family chain results, in the input family order.  In a coupled run
@@ -47,6 +48,25 @@ export interface MultiFamilyOptions {
     rounds?: number;
     /** Global MH moves per round (default = number of global operators). */
     globalMovesPerRound?: number;
+    /** F2.8 parallel `FamilyWorkerPool`: max INDEPENDENT families to run
+     *  concurrently across Node worker threads.  Applies ONLY to the UNCOUPLED
+     *  path (families with no shared/global state — the case that runs serially
+     *  today).  `≤ 1` (default) ⇒ the serial loop, byte-for-byte unchanged.  `> 1`
+     *  ⇒ a bounded worker pool of `min(familyWorkers, N)` workers; the aggregate
+     *  result is BYTE-IDENTICAL to serial (each family's seed is derived from the
+     *  base seed + family INDEX, not scheduling order; a chain is a pure function
+     *  of its seed + config).  Requires the tsx loader (like the replica ladder);
+     *  the coupled path ignores this and stays serial. */
+    familyWorkers?: number;
+    /** Fresh per-family boundary wall-clock cap (seconds) applied inside each
+     *  worker (the kernel owns no clock).  Default 1800 — the same unconditional
+     *  cap the single-chain callers apply.  Only used on the worker-pool path. */
+    maxWallClockSeconds?: number;
+    /** Plain-data specs for any PER-FAMILY prior terms, required to transport them
+     *  across the worker boundary (the live `LogTargetTerm`s are function-valued).
+     *  When `config.priorTerms` is set but no specs are given, the pool declines
+     *  and the run falls back to the serial loop (never silently dropping terms). */
+    priorTermSpecs?: LogTargetTermSpec[];
 }
 
 /** The assembled default all-shared multi-family setup (see {@link buildMultiFamilyDefault}). */
@@ -142,17 +162,85 @@ export async function runMultiFamilyMCMC(
     if (families.length === 1 && families[0].extra.size === 0) {
         return { families: [await runMCMC(families[0].history, config)], globalExtra };
     }
-    // (Serial here; Inc 4 parallelises this loop over the worker pool.)
+
+    // The per-family seed + resume-extra are a PURE function of the family INDEX
+    // (family 0 keeps the base seed so N=1 stays bit-identical; the rest get a
+    // golden-ratio-strided decorrelated seed), so they are identical whether the
+    // families run serially or across the worker pool — the F2.8 determinism
+    // firewall.  `effResumeExtra` mirrors the serial `{...config, seed[, resumeExtra]}`
+    // spread exactly: use the family's own extra when present, else the config's.
+    const familySeed = (f: number): number =>
+        f === 0 ? config.seed : (config.seed + f * FAMILY_SEED_STRIDE) >>> 0;
+    const effResumeExtra = (fam: ChainState): Map<string, StateSlot> | undefined =>
+        fam.extra.size > 0 ? fam.extra : config.resumeExtra;
+
+    // ---- F2.8 parallel path: run the INDEPENDENT families across a bounded
+    // worker pool, aggregating BYTE-IDENTICALLY to the serial loop below. ----
+    const workers = Math.max(1, Math.floor(options.familyWorkers ?? 1));
+    if (workers > 1 && families.length > 1) {
+        const pooled = await tryRunFamiliesParallel(
+            families, config, options, workers, familySeed, effResumeExtra);
+        if (pooled) return { families: pooled, globalExtra };
+        // (Declined — an incompatible config; fall through to the serial loop.)
+    }
+
+    // ---- Serial path (the default; also the fallback for a pool-incompatible config). ----
     const results: MCMCResult[] = [];
     for (let f = 0; f < families.length; f++) {
         const fam = families[f];
-        const seed = f === 0 ? config.seed : (config.seed + f * FAMILY_SEED_STRIDE) >>> 0;
+        const seed = familySeed(f);
         const famConfig: MCMCConfig = fam.extra.size === 0
             ? { ...config, seed }
             : { ...config, seed, resumeExtra: fam.extra };
         results.push(await runMCMC(fam.history, famConfig));
     }
     return { families: results, globalExtra };
+}
+
+/**
+ * F2.8 parallel `FamilyWorkerPool` driver (uncoupled path).  Builds one task per
+ * family — each carrying its index-derived seed + effective resume-extra — and
+ * runs them across `min(workers, N)` Node worker threads.  Returns the per-family
+ * `MCMCResult`s in family order, BYTE-IDENTICAL to the serial loop, OR `null`
+ * when the config cannot cross the worker boundary (the caller then runs serial).
+ *
+ * Lazily imports `./family-worker-pool` so single-family / jest runs (which never
+ * set `familyWorkers > 1`) never parse its `worker_threads` / `import.meta`.
+ */
+async function tryRunFamiliesParallel(
+    families: ChainState[],
+    config: MCMCConfig,
+    options: MultiFamilyOptions,
+    workers: number,
+    familySeed: (f: number) => number,
+    effResumeExtra: (fam: ChainState) => Map<string, StateSlot> | undefined,
+): Promise<MCMCResult[] | null> {
+    // Decide eligibility with the worker-FREE helpers first, so a declined config
+    // never loads the `worker_threads` module (`family-worker-pool`).
+    const { familyPoolIncompatibility, cloneableFamilyConfig } = await import('./family-pool-config');
+    // Function-valued / observer config cannot cross the boundary ⇒ run serial.
+    if (familyPoolIncompatibility(config)) return null;
+    // Per-family prior terms are function-valued; without plain-data specs we
+    // cannot transport them (never silently drop them) ⇒ run serial.
+    if ((config.priorTerms?.length ?? 0) > 0 && (options.priorTermSpecs?.length ?? 0) === 0) {
+        return null;
+    }
+    const { runFamiliesInPool } = await import('./family-worker-pool');
+    const alphabet = config.alphabet ?? config.params.sub.getAlphabetMapping().observedAlph;
+    const tasks = families.map((fam, f) => ({
+        familyIndex: f,
+        history: fam.history,
+        resumeExtra: effResumeExtra(fam),
+        seed: familySeed(f),
+    }));
+    return runFamiliesInPool(tasks, {
+        concurrency: Math.min(workers, families.length),
+        alphabet,
+        params: config.params,
+        termSpecs: options.priorTermSpecs,
+        scalarConfig: cloneableFamilyConfig(config),
+        maxWallClockSeconds: options.maxWallClockSeconds,
+    });
 }
 
 /**
