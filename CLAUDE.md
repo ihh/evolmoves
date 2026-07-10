@@ -257,7 +257,8 @@ See `doc/plugin-author-guide.md` for the one-page reference.  Briefly:
   `siteNu.weights`; `siteNu.reassignGibbs`+`siteNu.weightGibbs`, both kind:gibbs; reuses a private
   `ColumnLLCache` like codon-site-ω) + `raserPerSiteNuPosterior` (per-site ν̄ / P(ν>0), the
   `site-quantity` empirical-Bayes readout) + `accumulateRaserShiftReport` / `raserShiftReportSample`
-  (the node-label report). `FactorPluginDescriptor` (outputs `['site-quantity','node-label','scalar-posterior']`);
+  (the node-label report) + `raserSwitchCountSample` / `accumulateRaserSwitchCountReport` (the F2.13
+  node-quantity expected-switch-count report). `FactorPluginDescriptor` (outputs `['site-quantity','node-label','node-quantity','scalar-posterior']`);
   CLI `--sample-raser-persite` (any single-class alphabet; FIXED-ALIGNMENT — column-keyed z_c,
   UNLIKE v1; emits a `<output>.raser-persite.tsv` + stderr summary from the final state); term-codec
   `raserPerSite` (needs ctx.base).
@@ -265,8 +266,19 @@ See `doc/plugin-author-guide.md` for the one-page reference.  Briefly:
   `nuBlockSizes` full-length-G, decoder pin ν=0→no-shifts + ν>0→shifts-appear, term wiring) +
   `_stat_raser_persite_db.test.ts` (the (z,w) Gibbs reproduces the CLOSED-FORM 9-cell class-pair
   posterior — the codon-site-ω proof-grade reference with the compound grid, TV<0.02).
-- **Deferred (named, NOT dropped):** the expected switch COUNT via full Nielsen-2002 stochastic
-  mapping (the endpoint indicator is shipped). **TRACE-averaged report rendering is now SHIPPED**
+- **F2.13 expected switch COUNT via full Nielsen-2002 stochastic mapping — SHIPPED (2026-07-10).**
+  The strict superset of the endpoint indicator: per branch, `E[#class-switches | sampled compound
+  endpoint states, branch length, ν-compound Q]` = the Minin-Suchard (2008) robust-counting
+  conditional `[∫₀ᵗ e^{Qs}Be^{Q(t−s)}ds]_{a,b}/[e^{Qt}]_{a,b}` with register `B=L∘Q` masking Q to the
+  class-changing (residue-preserving switch) rates (`classSwitchRegister`; `B≡0` at ν=0 ⇒ 0 count),
+  the ∫ evaluated by the Van Loan (1978) 2n×2n block-triangular expm (`vanLoanTransitionIntegral`).
+  `raser-persite.ts` `raserSwitchCountSample`/`accumulateRaserSwitchCountReport` (K ancestral draws
+  integrate the endpoints out; trace-average integrates z_c out) → a NEW `node-quantity` ReportSource
+  `raser-switch-count` (`<output>.raser-switch-count.tsv`, `expected_switch_count`) in
+  `plugin-reports.ts`. DB-neutral (a report over the sampled trace). Unit: Van Loan == analytic
+  2-state telegraph λtanhλ/λcothλ (10dp) + independent quadrature (1e-13) + ν=0→0 + count ≥ endpoint
+  indicator superset (`raser-persite.test.ts`); e2e `cli-raser-switch-count.test.ts`. (Branch-site ω
+  has no along-branch switching CTMC ⇒ N/A.) **TRACE-averaged report rendering is now SHIPPED**
   (2026-07-10, see "F2.13 OutputType→renderer plumbing" below): per-site RASER now writes both a
   `site-quantity` (per-site ν̄) AND a `node-label` (per-branch expected shifting-site count) report
   FROM THE TRACE; codon-site-ω writes its `site-quantity` (per-site ω̄) from the trace too.

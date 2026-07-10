@@ -19,6 +19,7 @@ import { buildRaserCompoundQ, raserPrior } from '../substmodels/raser';
 import {
     raserPerSitePrior, buildRaserPerSiteConfig, nuBlockSizes, defaultNuGrid,
     raserShiftReportSample, raserPerSiteNuPosterior, SITE_NU_CLASS_SLOT, SITE_NU_WEIGHT_SLOT, readNuClass,
+    classSwitchRegister, vanLoanTransitionIntegral, expectedSwitchCountFromVanLoan, raserSwitchCountSample,
 } from '../substmodels/raser-persite';
 import { TKF92Params } from '../tkf';
 import { StateSlot } from '../priors';
@@ -142,5 +143,79 @@ describe('RASER per-site ν — shift-branch report decoder (\\secref{raserpersi
         // sanity: posterior maps cover every column
         const ctx = buildClusterContext(h);
         expect(post.nuMean.size).toBe(ctx.msa.length);
+    });
+});
+
+describe('RASER per-site — expected switch COUNT (full Nielsen-2002 stochastic mapping, \\secref{raserpersite})', () => {
+    it('Van Loan E[#switches|a,b] matches the analytic 2-state telegraph λtanhλ / λcothλ to machine precision', () => {
+        // Symmetric 2-state CTMC Q=[[-r,r],[r,-r]]; A=1 ⇒ each state its own class ⇒ every jump is a
+        // class switch.  Jumps are Poisson(λ=rt) with the endpoint fixed by parity, so the conditional
+        // expected count is E[N|same]=λ·tanh(λ), E[N|diff]=λ·coth(λ) — an INDEPENDENT closed form.
+        const r = 0.9, t = 1.7, lam = r * t;
+        const Q = [[-r, r], [r, -r]];
+        const B = classSwitchRegister(Q, 1);
+        expect(B).toEqual([[0, r], [r, 0]]);                    // A=1 ⇒ both off-diagonals are class-changing
+        const vl = vanLoanTransitionIntegral(Q, B, t);
+        expect(expectedSwitchCountFromVanLoan(vl, 0, 0)).toBeCloseTo(lam * Math.tanh(lam), 10);
+        expect(expectedSwitchCountFromVanLoan(vl, 0, 1)).toBeCloseTo(lam / Math.tanh(lam), 10);
+        expect(expectedSwitchCountFromVanLoan(vl, 1, 1)).toBeCloseTo(lam * Math.tanh(lam), 10);  // symmetry
+    });
+
+    it('classSwitchRegister masks Q to CLASS-CHANGING (residue-preserving switch) rates only; ≡0 at ν=0', () => {
+        const A = 4, m = 3;
+        const Q0 = buildRaserCompoundQ(jc69(), yangGammaRates(m, 1), 0, new Array(m).fill(1 / m)).getMatrix().toArray() as number[][];
+        const B0 = classSwitchRegister(Q0, A);
+        expect(B0.every(row => row.every(v => v === 0))).toBe(true);   // ν=0 ⇒ no class-changing rates
+        const nu = 2.5;
+        const Q = buildRaserCompoundQ(jc69(), yangGammaRates(m, 1), nu, new Array(m).fill(1 / m)).getMatrix().toArray() as number[][];
+        const B = classSwitchRegister(Q, A);
+        // The only nonzero entries are (k·A+x)→(l·A+x), k≠l (residue-preserving), each = ν·w_l = nu/m.
+        let nonzero = 0;
+        for (let i = 0; i < m * A; i++) for (let j = 0; j < m * A; j++) if (B[i][j] !== 0) {
+            nonzero++;
+            expect(Math.floor(i / A)).not.toBe(Math.floor(j / A));        // across classes
+            expect(i % A).toBe(j % A);                                    // same residue
+            expect(B[i][j]).toBeCloseTo(nu / m, 9);
+        }
+        expect(nonzero).toBe(m * (m - 1) * A);                            // m(m-1) class pairs × A residues
+    });
+
+    it('raserSwitchCountSample: ν=0 cell ⇒ 0 switches on every branch; ν>0 cell ⇒ positive expected counts', () => {
+        const h = dnaHistory();
+        const cfg = buildRaserPerSiteConfig(base(), { gammaK: 3, nuGrid: [0, 6.0] });
+        const ctx = buildClusterContext(h);
+        const allInCell = (g: number) => {
+            const m = new Map<string, string>();
+            for (const col of ctx.msa) m.set(ctx.colHash.get(col)!, String(g));
+            return new Map<string, StateSlot>([[SITE_NU_CLASS_SLOT, { kind: 'StringMap', value: m }]]);
+        };
+        const rng = mersenneTwisterRNG(20260710);
+        const rep0 = raserSwitchCountSample(cfg, h, allInCell(0), rng, 16);
+        let max0 = 0; for (const bc of rep0.values()) for (const c of bc.values()) max0 = Math.max(max0, c);
+        expect(max0).toBeLessThan(1e-9);                                  // ν=0 ⇒ no switches
+
+        const rep1 = raserSwitchCountSample(cfg, h, allInCell(1), rng, 16);
+        let max1 = 0, anyPos = false;
+        for (const bc of rep1.values()) for (const c of bc.values()) { max1 = Math.max(max1, c); if (c > 1e-6) anyPos = true; expect(c).toBeGreaterThanOrEqual(0); }
+        expect(anyPos).toBe(true);
+        expect(max1).toBeGreaterThan(0.1);                               // rapid switching ⇒ many switches
+    });
+
+    it('the expected count is a strict SUPERSET of the endpoint indicator: E[#switches] ≥ P(endpoint change) per branch (same draws)', () => {
+        // With an identically-seeded RNG both decoders draw the SAME ancestral columns; per draw the
+        // count ≥ the endpoint indicator (endpoints in different classes ⇒ ≥1 switch), so the
+        // per-branch count report dominates the endpoint-shift report.
+        const h = dnaHistory();
+        const cfg = buildRaserPerSiteConfig(base(), { gammaK: 3, nuGrid: [0, 4.0] });
+        const ctx = buildClusterContext(h);
+        const m = new Map<string, string>();
+        for (const col of ctx.msa) m.set(ctx.colHash.get(col)!, '1');    // all in the ν>0 cell
+        const extra = new Map<string, StateSlot>([[SITE_NU_CLASS_SLOT, { kind: 'StringMap', value: m }]]);
+        const shift = raserShiftReportSample(cfg, h, extra, mersenneTwisterRNG(42), 16);
+        const count = raserSwitchCountSample(cfg, h, extra, mersenneTwisterRNG(42), 16);
+        for (const [key, ind] of shift) {
+            const cnt = count.get(key)!;
+            for (const [bk, p] of ind) expect((cnt.get(bk) ?? 0)).toBeGreaterThanOrEqual(p - 1e-9);
+        }
     });
 });

@@ -14,8 +14,10 @@
  * WHICH plugins render, and WHAT each renders:
  *   - `--sample-site-omega`   (codon site-ω)   → site-quantity: per-site posterior-mean ω (from the
  *                                                 sampled ω-class trace — a full-posterior average).
- *   - `--sample-raser-persite` (per-site RASER) → site-quantity: per-site posterior ν̄; AND
- *                                                 node-label: per-branch expected #rate-shifting sites.
+ *   - `--sample-raser-persite` (per-site RASER) → site-quantity: per-site posterior ν̄; node-label:
+ *                                                 per-branch expected #rate-shifting sites (endpoint
+ *                                                 indicator); AND node-quantity: per-branch expected
+ *                                                 NUMBER of class switches (full Nielsen-2002 count).
  *   - `--branch-site-omega`   (branch-site A)   → site-quantity: per-site P(positive selection).
  *   - `--bdsir`   → trajectory: R_e(age) skyline from the SIR-pinned susceptible trajectory.
  *   - `--phydyn`  → trajectory: prevalence I(t_forward) from the SIR solve.
@@ -74,7 +76,7 @@ export async function buildTraceReportSources(
 
     // --- per-site RASER: per-site ν̄ (site-quantity) + shift-branch report (node-label) --------
     if (opts.sampleRaserPersite) {
-        const { buildRaserPerSiteConfig, raserPerSiteNuPosterior, raserShiftReportSample } =
+        const { buildRaserPerSiteConfig, raserPerSiteNuPosterior, raserShiftReportSample, raserSwitchCountSample } =
             await import('./substmodels/raser-persite');
         const nuGrid = opts.raserPersiteNuGrid
             ? String(opts.raserPersiteNuGrid).split(',').map((x: string) => parseFloat(x.trim()))
@@ -99,6 +101,21 @@ export async function buildTraceReportSources(
                 const perBranch = new Map<number, number>();
                 for (const bs of perSite.values()) {
                     for (const [bk, frac] of bs) perBranch.set(bk, (perBranch.get(bk) ?? 0) + frac);
+                }
+                return perBranch;
+            },
+        });
+        // node-quantity: per-branch EXPECTED NUMBER of class switches (Σ over columns), the full
+        // Nielsen-2002 stochastic-mapping count (Van Loan / Minin-Suchard 2008) — a strict superset
+        // of the endpoint indicator above (counts ≥2-switch branches the indicator misses).
+        const countRng = mersenneTwisterRNG(rngSeed + 991);
+        sources.push({
+            outputType: 'node-quantity', name: 'raser-switch-count', label: 'expected_switch_count',
+            extract(sample: TraceSample) {
+                const perSite = raserSwitchCountSample(cfg, sample.history, sample.extra, countRng, 8);
+                const perBranch = new Map<number, number>();
+                for (const bc of perSite.values()) {
+                    for (const [bk, c] of bc) perBranch.set(bk, (perBranch.get(bk) ?? 0) + c);
                 }
                 return perBranch;
             },

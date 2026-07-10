@@ -256,7 +256,7 @@ const PLUGIN_OUTPUT_DOCS: Record<string, Partial<Record<OutputType, string>>> = 
     'branch-omega': { 'scalar-posterior': 'Foreground vs background dN/dS (ω).', 'node-label': 'Foreground vs background branch assignment.' },
     'branch-site-omega': { 'site-quantity': 'Per-site P(positive selection) on the foreground clade.', 'scalar-posterior': 'ω₀, ω₂ and site-class weights.', 'node-label': 'Foreground-clade membership per branch.' },
     'raser': { 'scalar-posterior': 'Switching rate ν (heterotachy strength).' },
-    'raser-persite': { 'site-quantity': 'Per-site rate-shift propensity (P(ν>0)).', 'node-label': 'The branches on which a site’s rate shifts.', 'scalar-posterior': 'ν-grid class weights.' },
+    'raser-persite': { 'site-quantity': 'Per-site rate-shift propensity (P(ν>0)).', 'node-label': 'The branches on which a site’s rate shifts.', 'node-quantity': 'Expected number of rate switches per branch (Nielsen-2002 stochastic-mapping count).', 'scalar-posterior': 'ν-grid class weights.' },
     'tkfdp': { 'coupling-matrix': 'Column×column co-evolution coupling (pairwise).' },
     'dynfield': { 'coupling-matrix': 'Column×column co-evolution coupling (latent field).' },
     'cat-poisson': {},
