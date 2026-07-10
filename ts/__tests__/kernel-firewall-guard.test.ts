@@ -92,10 +92,10 @@ function isExempt(rel: string): boolean {
         || rel.startsWith('webgpu/')
         || rel.startsWith('wasm/')          // the GPU/WASM shims + loader (host-detection boundary)
         || rel === 'browser.ts'
-        || rel.startsWith('ledger/server')
-        || rel.startsWith('ledger/ledger-handlers')
-        || rel.startsWith('ledger/storage')
-        || rel.startsWith('ledger/sqlite')
+        // The whole ledger subsystem is a persistence/server BOUNDARY (the proof-of-computation ledger —
+        // server, storage, and the AWS Lambda/DynamoDB/dispatch deployment), not the MCMC kernel: it reads
+        // env config + wall-clock timestamps at its boundary by design.
+        || rel.startsWith('ledger/')
         // Run-control boundary helper: converts a wall-clock budget into `shouldStop`.
         || rel === 'run-controls.ts'
         // Run-orchestration tier (drives the kernel; excluded from browser.ts's in-browser closure):
