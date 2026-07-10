@@ -36,6 +36,8 @@ import { moveClassOf, type MoveClass } from './moves/move-descriptor';
 import {
     type MoveTypePolicy, type ActiveMove, policyWeights, sampleByCumulative, sumWeights, logProbOf,
 } from './nn/movetype/policy';
+import { extractMoveTypeStateFeatures } from './nn/movetype/features';
+import type { MoveTypeSelectionInfo } from './nn/movetype/trajectory-logger';
 import { timeValidEdges, TimeValidEdge } from './timetree/topology';
 import { lognormalLogDensity } from './timetree/clocks';
 import { windowedStructureESS, robinsonFouldsDistance, traceStopESS } from './diagnostics';
@@ -1075,6 +1077,12 @@ export interface MCMCConfig {
      *  cancel).  `classResidual≡0` ⇒ `p ∝ w` ⇒ bit-identical to the fixed-weight runner.  Omitted ⇒ the
      *  ordinary `selectMove` path (bit-identical).  See {@link MoveTypePolicy}. */
     moveTypePolicy?: MoveTypePolicy;
+    /** Axis-A M-A1 training-data sink: called once per iteration with the canonical state features, the chosen
+     *  move CLASS, the class distribution `log p(class|x)` the selection drew from (fixed-weight marginal or
+     *  {@link moveTypePolicy}), and whether the move was accepted — the offline REINFORCE inputs for the class
+     *  head.  A pure sink (`nn/movetype/trajectory-logger.ts` `makeMoveTypeLogger`); unset ⇒ zero cost,
+     *  bit-identical.  Works WITH or WITHOUT a policy (bank baseline data for the first head). */
+    onMoveTypeSelection?: (info: MoveTypeSelectionInfo) => void;
     /** SlideNode-family tunables (\secref{slidenode}).  `slideReach` is the
      *  graph-distance cap of the local attachment set; `slideDecay` the geometric
      *  weight per extra edge (1 = uniform within reach) for the single-MH
@@ -3992,6 +4000,28 @@ export async function runMCMC(
         // term-ops report as `'termOperator'`; per-op detail goes into
         // `result.termOpAcceptanceCounts` keyed by `${termName}.${opName}`.
         const moveType: MoveType = sel.kind === 'builtin' ? sel.type : 'termOperator';
+        // M-A1 move-type trajectory logging (pure sink, opt-in ⇒ bit-identical when unset): stash the state
+        // features + class distribution `log p(class|x)` + chosen class at the PRE-move state; fire the callback
+        // post-move with `accepted`.  The class distribution is the fixed-weight marginal (or the policy's) —
+        // per-move effective weights aggregated by MoveClass.
+        let moveTypeSelStash: { features: Float32Array; chosenClass: MoveClass | undefined; classLogProbs: Map<string, Real> } | undefined;
+        if (config.onMoveTypeSelection) {
+            const moves = enumeratePolicyMoves();
+            const active = moves.map(m => m.active);
+            const weights = moveTypePolicy
+                ? policyWeights(active, moveTypePolicy, { history: current, extra: currentExtra })
+                : active.map(a => a.weight);
+            const classW = new Map<string, number>();
+            for (let i = 0; i < active.length; i++) {
+                const c = String(active[i].cls ?? '?');
+                classW.set(c, (classW.get(c) ?? 0) + weights[i]);
+            }
+            let classTot = 0; for (const w of classW.values()) classTot += w;
+            const classLogProbs = new Map<string, Real>();
+            for (const [c, w] of classW) classLogProbs.set(c, w > 0 && classTot > 0 ? Util.log(w / classTot) : -Infinity);
+            const chosenClass = sel.kind === 'builtin' ? classOfMove(sel.type) : termOps[sel.index].op.effectClass?.[0];
+            moveTypeSelStash = { features: extractMoveTypeStateFeatures(current), chosenClass, classLogProbs };
+        }
         if (config.onIterStart) config.onIterStart(iter, moveType, current);
         result.acceptanceCounts[moveType].proposed++;
         const _moveT0 = Date.now();
@@ -4301,6 +4331,14 @@ export async function runMCMC(
 
         if (config.onProposal) {
             config.onProposal(h_pre, outcome.proposed, iter, moveType, outcome.accepted, outcome.breakdown, rngCallCountBefore, outcome.logHR, outcome.reattachTrace);
+        }
+        // M-A1: emit the move-type training row (features stashed pre-move; accepted now known).
+        if (config.onMoveTypeSelection && moveTypeSelStash) {
+            config.onMoveTypeSelection({
+                iter, moveType, accepted: outcome.accepted,
+                features: moveTypeSelStash.features, chosenClass: moveTypeSelStash.chosenClass,
+                classLogProbs: moveTypeSelStash.classLogProbs,
+            });
         }
         if (config.onSample) {
             config.onSample(current, iter, moveType, outcome.accepted);
