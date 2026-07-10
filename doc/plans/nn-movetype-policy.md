@@ -171,10 +171,21 @@ framing as the (parked) axis-C training. CPU-isolated A/B vs the fixed-weight ba
   >1.3× baseline). Chain-eligible now — featurizer `sqrt` / head `min` are det-math-safe (not flagged).
   (b) [LATER] the Mamba/GCN per-node featurizer → graph pool (richer inputs, SAME head shape) — only if the
   linear head shows signal.
-- **M-A3** — [NEXT] train the linear head: offline REINFORCE/RLOO on the logged rows (reward = windowed-MSD),
-  the ON-POLICY re-log loop (train→deploy→re-log→retrain — the axis-C bias lesson [[nn-kernel-status]]), then
-  measure ESS/second vs the fixed-weight baseline, CPU-isolated ([[timed-ab-needs-cpu-isolation]]). The
-  question: does a state-dependent CLASS allocation beat the fixed `C_class` mix?
+- **M-A3** — (a)+(b) [DONE] the trainer + pipeline. `nn/movetype/train.ts`: `π_w(class|x)=softmax(logged
+  classLogProbs + w_c·features)`, `softmax(log p)=p` ⇒ `w=0` = the logged policy ⇒ one step from fresh data is
+  ON-POLICY (the axis-C biased-off-policy trap noted; use the re-log loop, not many epochs on a fixed batch).
+  Per-class weights + shared features ⇒ clean score function; `classPolicyGradient` FD-gated (`nn-movetype-train`,
+  maxErr<1e-4, learns a planted signal). End-to-end integration `nn-movetype-train-integration` (log →
+  windowed-MSD reward → REINFORCE step → deploy → re-run composes). (c) [NEXT — RESEARCH] the multi-step
+  on-policy loop + the ESS/second measurement vs baseline on a HEADROOM fixture, CPU-isolated
+  ([[timed-ab-needs-cpu-isolation]]) — the empirical question: does a state-dependent CLASS allocation beat the
+  fixed `C_class` mix? Only if YES is M-A2(b) (the Mamba/GCN featurizer) worth building.
+
+## Pipeline status (2026-07-09) — axis-A is END-TO-END, gated
+`kernelAccept` seam (→ main #36) · policy hook + `Δsel` (`_stat_db_movetype_selection`) · featurizer
+(`nn-movetype-features-invariance`) · logger + reward (`nn-movetype-logger`) · linear class head
+(`nn-movetype-class-head`) · REINFORCE trainer (`nn-movetype-train`) · e2e pipeline
+(`nn-movetype-train-integration`). Remaining = the research MEASUREMENT (M-A3(c)) + the M-A2(b) architecture.
 - **M-A1** — graph featurizer (`nn/movetype/features.ts`) + move-type trajectory logger + reward wiring.
 - **M-A2** — the Mamba/GCN graph readout head (`nn/movetype/policy.ts`).
 - **M-A3** — train + measure ESS/second vs the fixed-weight baseline.
