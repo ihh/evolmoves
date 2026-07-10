@@ -53,6 +53,7 @@ import { uniformAdmissibleProposeEnvCoords, uniformAdmissibleLogEnvCoordsProposa
 import { registerTraitAnnotationKinds } from '../phylogeo/trait-ctmc';
 import { loadLeafAnnotationsTSV, mergeLeafAnnotations, validateLeafAnnotations, registerLeafAnnotationKind, LEAF_ANNOTATION_SPECS, leafAnnotationsFromStockholmGS, leafAnnotationsFromNewickMetadata, coerceRegisteredAnnotations } from '../leaf-annotations';
 import { parseNewickWithMetadata } from '../io/newick-meta';
+import { FileResolver, fsFileResolver } from '../io/file-resolver';
 import { renderBaliPhyMAP, renderTreeAnnotatorNexus } from '../io/writers';
 import {
     detectFormat as detectInputFormat, stockholmHasTree, splitCombinedFastaNewick,
@@ -93,8 +94,8 @@ interface ModelJSON {
     }>;
 }
 
-function loadModel(modelPath: string): { params: TKF92Params; alphabet: Alphabet } {
-    const raw = fs.readFileSync(modelPath, 'utf-8');
+export function loadModel(modelPath: string, fileResolver: FileResolver = fsFileResolver): { params: TKF92Params; alphabet: Alphabet } {
+    const raw = fileResolver(modelPath);
     const json: ModelJSON = JSON.parse(raw);
 
     // Alphabet: string (single-char tokens, byte-identical legacy path) or an
@@ -444,11 +445,11 @@ export function validMcmcOptionKeys(): Set<string> {
     return keys;
 }
 
-export function readManifest(manifestPath: string): RunManifest {
+export function readManifest(manifestPath: string, fileResolver: FileResolver = fsFileResolver): RunManifest {
     if (!fs.existsSync(manifestPath)) {
         throw new Error(`Manifest not found: ${manifestPath}`);
     }
-    const raw = fs.readFileSync(manifestPath, 'utf-8');
+    const raw = fileResolver(manifestPath);
     const parsed = JSON.parse(raw);
     if (parsed.manifestVersion !== 1) {
         throw new Error(
@@ -568,6 +569,7 @@ async function runFamiliesMode(
     decodeChar: (c: string) => number,
     quiet: boolean,
     outputPath: string | undefined,
+    fileResolver: FileResolver = fsFileResolver,
 ): Promise<void> {
     // --- Guards: this cut is single-chain, parameter-folding only. ---
     const refuse = (msg: string): never => { process.stderr.write(`Error: ${msg}\n`); process.exit(1); };
@@ -588,7 +590,7 @@ async function runFamiliesMode(
     // --- Load the extra families (mirror the primary input loading + Mode-1 un-rooting). ---
     const families: History[] = [primary];
     for (const famPath of opts.families as string[]) {
-        const content = fs.readFileSync(famPath, 'utf-8');
+        const content = fileResolver(famPath);
         let { history } = parseStockholm(content, ext.alphabet, '-', decodeChar);
         noteDegenerate(history, ext, quiet);
         history = suppressDegree2Nodes(history);
@@ -767,6 +769,10 @@ async function executeMcmcRun(opts: any): Promise<void> {
         }
         const inputPath = cfg.input;
         const modelPath = cfg.model;
+        // S2.3a host seam: all INPUT-DATA reads on the run path go through this resolver
+        // (Node default = read off disk; a web host injects a `mapFileResolver` over its
+        // upload map).  OUTPUT writes + host-local infra (package.json) stay on `fs`.
+        const fileResolver: FileResolver = fsFileResolver;
         const outputPath = cfg.output;
         const tracePath = cfg.trace;
         const samplesPath = cfg.samples;
@@ -895,11 +901,11 @@ async function executeMcmcRun(opts: any): Promise<void> {
         let params: TKF92Params, alphabet: Alphabet;
         try {
             if (modelPath) {
-                ({ params, alphabet } = loadModel(modelPath));
+                ({ params, alphabet } = loadModel(modelPath, fileResolver));
             } else {
                 let spec = (opts.alphabet as string | undefined) || undefined;
                 if (!spec) {
-                    spec = detectAlphabet(fs.readFileSync(inputPath, 'utf-8'));
+                    spec = detectAlphabet(fileResolver(inputPath));
                     if (!quiet) process.stderr.write(`Auto-detected alphabet: ${spec}\n`);
                 }
                 ({ params, alphabet } = buildModellessParams(spec, opts.substModel as string | undefined));
@@ -919,7 +925,7 @@ async function executeMcmcRun(opts: any): Promise<void> {
         // the proposal — the accept rescores only changed columns (column memo).
         let finalTarget: MCMCConfig['finalTarget'];
         if (opts.finalTarget) {
-            const ftModel = loadModel(opts.finalTarget);
+            const ftModel = loadModel(opts.finalTarget, fileResolver);
             if (ftModel.alphabet.join('') !== alphabet.join('')) {
                 process.stderr.write(`Error: --final-target alphabet '${ftModel.alphabet.join('')}' must match -m alphabet '${alphabet.join('')}'.\n`);
                 process.exit(1);
@@ -932,7 +938,7 @@ async function executeMcmcRun(opts: any): Promise<void> {
         }
 
         if (!quiet) process.stderr.write('Parsing input alignment...\n');
-        const stkContent = fs.readFileSync(inputPath, 'utf-8');
+        const stkContent = fileResolver(inputPath);
         // Tree-less input is accepted (like the web app): a Stockholm alignment with a `#=GF NH` tree
         // takes the standard parse; a tree-less Stockholm or an aligned FASTA warm-initialises a BioNJ
         // starting tree from the alignment-implied distances (the same warm-start `evolmoves init` /
@@ -1088,7 +1094,7 @@ async function executeMcmcRun(opts: any): Promise<void> {
             // (2) Sidecar TSVs from --leaf-annotations <feature=file...> and --dates <file> (win on conflict).
             let nSidecar = 0;
             for (const { feature, file } of sidecarSpecs) {
-                const byLeaf = loadLeafAnnotationsTSV(file, feature, nameToNode);
+                const byLeaf = loadLeafAnnotationsTSV(file, feature, nameToNode, fileResolver);
                 merged = mergeLeafAnnotations(merged, feature, byLeaf, quiet ? undefined : (m) => process.stderr.write(m + '\n'));
                 nSidecar += byLeaf.size;
             }
@@ -1125,7 +1131,7 @@ async function executeMcmcRun(opts: any): Promise<void> {
                 process.stderr.write('Error: --trait-ctmc requires --trait-data <file> (leaf→state TSV)\n');
                 process.exit(1);
             }
-            const byLeaf = loadLeafAnnotationsTSV(opts.traitData, traitKind, initialHistory.nodeName!.nameToNode);
+            const byLeaf = loadLeafAnnotationsTSV(opts.traitData, traitKind, initialHistory.nodeName!.nameToNode, fileResolver);
             initialHistory = { ...initialHistory, leafAnnotations: mergeLeafAnnotations(initialHistory.leafAnnotations, traitKind, byLeaf) };
             const deg = new Map<number, number>();
             for (const bk of initialHistory.tree) { const [u, v] = parseBranch(bk); deg.set(u, (deg.get(u) ?? 0) + 1); deg.set(v, (deg.get(v) ?? 0) + 1); }
@@ -1152,7 +1158,7 @@ async function executeMcmcRun(opts: any): Promise<void> {
                 process.stderr.write("Error: --masco requires --masco-deme-data <file> (leaf→deme TSV)\n");
                 process.exit(1);
             }
-            const byLeaf = loadLeafAnnotationsTSV(opts.mascoDemeData, kind, initialHistory.nodeName!.nameToNode) as Map<number, string>;
+            const byLeaf = loadLeafAnnotationsTSV(opts.mascoDemeData, kind, initialHistory.nodeName!.nameToNode, fileResolver) as Map<number, string>;
             initialHistory = { ...initialHistory, leafAnnotations: mergeLeafAnnotations(initialHistory.leafAnnotations, kind, byLeaf) };
             const deg = new Map<number, number>();
             for (const bk of initialHistory.tree) { const [u, v] = parseBranch(bk); deg.set(u, (deg.get(u) ?? 0) + 1); deg.set(v, (deg.get(v) ?? 0) + 1); }
@@ -1178,7 +1184,7 @@ async function executeMcmcRun(opts: any): Promise<void> {
                 process.stderr.write("Error: --bdmm requires --bdmm-deme-data <file> (leaf→type TSV)\n");
                 process.exit(1);
             }
-            const byLeaf = loadLeafAnnotationsTSV(opts.bdmmDemeData, kind, initialHistory.nodeName!.nameToNode) as Map<number, string>;
+            const byLeaf = loadLeafAnnotationsTSV(opts.bdmmDemeData, kind, initialHistory.nodeName!.nameToNode, fileResolver) as Map<number, string>;
             initialHistory = { ...initialHistory, leafAnnotations: mergeLeafAnnotations(initialHistory.leafAnnotations, kind, byLeaf) };
             const deg = new Map<number, number>();
             for (const bk of initialHistory.tree) { const [u, v] = parseBranch(bk); deg.set(u, (deg.get(u) ?? 0) + 1); deg.set(v, (deg.get(v) ?? 0) + 1); }
@@ -1218,8 +1224,8 @@ async function executeMcmcRun(opts: any): Promise<void> {
         // — EvolBrew Phase 2b-i: the single-chain run core now lives in ts/run-analysis.ts
         //   (pure + fs-free — a Web Worker can call runSingleChainAnalysis directly). The CLI
         //   keeps its file reads and threads the fs-resolved inputs + host sinks in.
-        const mixfragContent = typeof opts.mixfrag === 'string' ? fs.readFileSync(opts.mixfrag, 'utf-8') : undefined;
-        const sampleMixfragContent = typeof opts.sampleMixfrag === 'string' ? fs.readFileSync(opts.sampleMixfrag, 'utf-8') : undefined;
+        const mixfragContent = typeof opts.mixfrag === 'string' ? fileResolver(opts.mixfrag) : undefined;
+        const sampleMixfragContent = typeof opts.sampleMixfrag === 'string' ? fileResolver(opts.sampleMixfrag) : undefined;
         const resolved: AnalysisResolvedInputs = { finalTarget, mascoDemes, bdmmTypes, mixfragContent, sampleMixfragContent };
         // Captured via onSetup so the post-run adapted-move-mix report can show initial → final %.
         let capturedMoveWeights: MCMCMoveWeights | undefined;
@@ -1243,7 +1249,7 @@ async function executeMcmcRun(opts: any): Promise<void> {
         if (opts.families && opts.families.length > 0) {
             const setup = await buildAnalysisConfig(initialHistory, params, alphabet, opts, resolved, hooks);
             initialHistory = setup.initialHistory;
-            await runFamiliesMode(opts, setup.config, initialHistory, setup.priorTerms, params, ext, decodeChar, quiet, outputPath);
+            await runFamiliesMode(opts, setup.config, initialHistory, setup.priorTerms, params, ext, decodeChar, quiet, outputPath, fileResolver);
             releaseHost();
             process.exitCode = 0;
             return;
