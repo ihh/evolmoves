@@ -12,7 +12,7 @@ name: Deploy EvolBrew to GitHub Pages
 
 on:
   push:
-    branches: [main, evolbrew-param-sampling]
+    branches: [main, evolbrew]
     paths: ['web/**', 'ts/**', 'rust/**', '.github/workflows/deploy-pages.yml', 'package.json', 'package-lock.json']
   workflow_dispatch:
 
