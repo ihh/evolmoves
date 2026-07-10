@@ -51,7 +51,7 @@ async function meanAlignLen(policy: MoveTypePolicy | undefined, seed: number, nu
         seed,
         numIterations: numIter,
         params,
-        moveWeights: { alignSubtree: 1.0, nni: 0.5, pruneGraftAlign: 0.4, branchSlide: 0.5 },
+        moveWeights: { alignSubtree: 1.0, nni: 0.5, pruneGraftAlign: 0.4, pruneGraft: 0, branchSlide: 0.5 },
         moveTypePolicy: policy,
         subtreeExpansionProb: 0.6,
         bandWidth: Infinity,
