@@ -11,6 +11,7 @@
  * variant loads via `initBrowserWasm`-style async instantiation — a named follow-up, mirroring the
  * core loader's Node/browser split.
  */
+import { createRequire } from 'module';
 
 /** The bidirectional-Mamba config the wasm forward deserializes (mirrors selectssm's
  *  `BidirectionalMambaConfig`). */
@@ -69,14 +70,16 @@ export interface CompositeDims { featDim: number; dModel: number; hidden: number
 
 let mod: MambaWasm | undefined;
 
-/** Lazily load the Node wasm module (memoised).  Throws in a browser (v1). */
+/** Lazily load the Node wasm module (memoised).  Throws in a browser (v1).  Works under BOTH CommonJS (jest)
+ *  and ES modules (`tsx`/node) — the wasm-pack `--target nodejs` pkg is CommonJS, so we build a `require`
+ *  anchored at the repo root (`process.cwd()`, which is the package root under both jest and `tsx` run from
+ *  root).  This deliberately avoids `import.meta` (a syntax error under the CJS transpiler) and a runtime
+ *  `require` (undefined under ESM). */
 function getMambaWasm(): MambaWasm {
     if (mod) return mod;
     if (typeof window !== 'undefined') throw new Error('mamba-wasm: browser loading is a v1 follow-up (Node only)');
-    // eslint-disable-next-line @typescript-eslint/no-var-requires
-    const { createRequire } = require('module');
-    const req = createRequire(__filename);
-    mod = req('../../rust-mamba/pkg/evolmoves_mamba.js') as MambaWasm;
+    const req = createRequire(process.cwd() + '/package.json');
+    mod = req('./rust-mamba/pkg/evolmoves_mamba.js') as MambaWasm;
     return mod;
 }
 

@@ -14,7 +14,10 @@
  *   EVOLMOVES_DISABLE_WGSL=1 npx tsx ts/experiments/nn-movetype/composite-train-loop.ts
  */
 import { TKF92Params } from '../../tkf';
-import { History } from '../../history';
+import { History, parseTreeAndMSA } from '../../history';
+import { Alphabet, createDummyAlphabetMapping } from '../../sequence';
+import { DenseRateMatrix } from '../../submat';
+import { exponentialBranchLengthPrior } from '../../priors';
 import { runMCMC, MCMCConfig } from '../../mcmc-runner';
 import { topologyTraceESS, alignmentTraceESS, mixedTraceESS } from '../../diagnostics';
 import type { MoveClass } from '../../moves/move-descriptor';
@@ -142,15 +145,7 @@ export function deployComposite(cfg: CompositeLoopConfig, flat: Float32Array): M
 // ---- runnable research experiment: baseline (fixed-weight) vs trained-composite ESS at a fixed budget ----
 
 function dnaFixture(): CompositeLoopConfig {
-    // eslint-disable-next-line @typescript-eslint/no-var-requires
-    const { DenseRateMatrix } = require('../../submat');
-    // eslint-disable-next-line @typescript-eslint/no-var-requires
-    const { createDummyAlphabetMapping } = require('../../sequence');
-    // eslint-disable-next-line @typescript-eslint/no-var-requires
-    const { parseTreeAndMSA } = require('../../history');
-    // eslint-disable-next-line @typescript-eslint/no-var-requires
-    const { exponentialBranchLengthPrior } = require('../../priors');
-    const dna = ['A', 'C', 'G', 'T'];
+    const dna: Alphabet = ['A', 'C', 'G', 'T'];
     const Q = new DenseRateMatrix(createDummyAlphabetMapping(dna));
     for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) if (i !== j) Q.setRate(i, j, 0.25);
     Q.setNegativeDiagonal();
@@ -186,4 +181,5 @@ async function main(): Promise<void> {
     /* eslint-enable no-console */
 }
 
-if (require.main === module) main().catch(e => { console.error(e); process.exit(1); });
+// ESM-safe entry check (works under tsx; harmless under jest, where argv[1] is the jest runner).
+if (process.argv[1]?.endsWith('composite-train-loop.ts')) main().catch(e => { console.error(e); process.exit(1); });
