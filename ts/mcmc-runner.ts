@@ -21,7 +21,7 @@ import {
     History, isValidHistory, EnvelopeCoordinates, BuildMSA,
     DeleteBranch, MergeBranches, SplitBranch, AddBranch,
 } from './history';
-import { GetPair } from './msa';
+import { GetPair, MSAColumn } from './msa';
 import { GetTreeNodes, Node, parseBranch, makeBranchKey, BranchKey, Tree, degree, Parent, Children, Descendants } from './tree';
 import { bumpPerf } from './perf-counters';
 import { sliceSample, sliceSampleMulti, SliceSheet } from './slice';
@@ -180,6 +180,52 @@ function pendantPersistence(
         if (xMatchedToE.has(px)) persistent.push([pj, px]);
     }
     return { persistent, aJxSize: a_jx.size() };
+}
+
+/**
+ * F2.10 Part 2 (\secref{minimalrealignenvelope}): the minimal-realign PIN SET as INVARIANT
+ * anchor COLUMNS (not fixed DP cells).  Each returned column is a `j↔x` match column of
+ * `BuildMSA(history)` that the topology move neither creates nor destroys, chosen so it
+ * RE-RESOLVES to a valid `(m,x)` pin cell in BOTH the forward frame (`h_m`) and the reverse
+ * frame (`history_0`) through {@link MakePairGuide}'s relay proxy — this per-frame
+ * re-resolution (NOT a numerically-fixed cell) is the load-bearing detailed-balance symmetry.
+ *
+ * A column qualifies iff it contains, in addition to the implicit `{j, x}` (it is a `j↔x`
+ * match):
+ *   - the FORWARD carry endpoint `e = nearFarEndpoints(H, x, l, n)[0]` (= relayFwd): x's
+ *     residue is co-columnar with `e`, so the match is cross-topology-persistent
+ *     ({@link crossTopologyPersistentMatches}) AND the forward MakePairGuide can resolve the
+ *     m-cell via `AlignedPos(BuildMSA(h_m), e, m, col.get(e))`; AND
+ *   - BOTH source-side nodes `i` and `k`: the reverse relay `relayRev =
+ *     nearFarEndpoints(H', x, i, k)[0]` (computed on `h'` inside `pruneGraftAlignForward`) is
+ *     one of `{i,k}`, so requiring both present guarantees the reverse MakePairGuide can
+ *     resolve `AlignedPos(BuildMSA(history_0), relayRev, m, col.get(relayRev))` for EITHER
+ *     choice — making the per-frame resolution succeed IDENTICALLY forward and reverse.
+ *
+ * Requiring all of `{i, j, k, e, x}` is CONSERVATIVE: a column missing any of them is demoted
+ * to the free band (never pinned in only one direction — the ~30× `local-envelope-alignsubtree-
+ * db-broken` footgun).  Dropping pins is always DB-safe (fewer/no pins ⇒ a wider, still-correct
+ * envelope); asymmetric pinning is not — hence the both-frames-resolvable filter.
+ *
+ * @returns the MSA-level minimal envelope (`EnvelopeCoordinates`), or `null` when no column
+ *          qualifies (⇒ `pruneGraftAlignForward` runs with the unpinned envelope, bit-identical).
+ */
+export function crossTopologyPersistentPinColumns(
+    history: History,
+    att: InvariantAttachment,
+): EnvelopeCoordinates {
+    const { i, j, k, x, l, n } = att;
+    const e = nearFarEndpoints(history.tree, x, l, n)[0];   // relayFwd (forward carry endpoint)
+    const msa = BuildMSA(history);
+    const pins: MSAColumn[] = [];
+    for (const col of msa) {
+        if (col.has(j) && col.has(x) && col.has(e) && col.has(i) && col.has(k)) pins.push(col);
+    }
+    if (pins.length === 0) return null;
+    // Ascending x-position: strictly increasing in both coords by construction (j↔x matches are
+    // monotone).  `minimalRealignBand` re-validates strict monotonicity and demotes any violator.
+    pins.sort((a, b) => (a.get(x)! - b.get(x)!));
+    return { kind: 'minimal-pins', pins };
 }
 
 /** A candidate target branch for an attachment at `(j, x)`, with its `i/k/l/n`
@@ -1151,6 +1197,11 @@ export interface MCMCConfig {
      *  no-op realign.  Default (unset) = OFF ⇒ existing chains stay byte-identical.
      *  ({@link ReattachOpts.realignOnlyWhenNecessary}.) */
     realignOnlyWhenNecessary?: boolean;
+    /** F2.10 Part 2 (\secref{minimalrealignenvelope}): when true, the single-target Mode-1
+     *  PGA/NNIA realign uses the MINIMAL realign envelope (pin the cross-topology-persistent
+     *  matches, re-sample only the disturbed span).  DB-critical, gated by the flux DB test;
+     *  default (unset) = OFF ⇒ BIT-IDENTICAL.  ({@link ReattachOpts.minimalRealignEnvelope}.) */
+    minimalRealignEnvelope?: boolean;
     /** BMTR (\secref{batchreattach}) tunables.  `bmtrCandidates` is N, the trial-set
      *  size (N ≥ |candidate branches| ⇒ EXHAUSTIVE — every branch tried once, g inert;
      *  N < |cands| ⇒ SUBSAMPLED ∝ g).  `bmtrExternal` is the external proposal g
@@ -2432,6 +2483,15 @@ export interface ReattachOpts {
      *  no-op realign.  Ignored in the batched (BMTR) and dated single-target paths.
      *  Default (unset) = OFF, keeping the existing chains byte-identical. */
     realignOnlyWhenNecessary?: boolean;
+    /** F2.10 Part 2 (\secref{minimalrealignenvelope}): when true AND `realign` is true, the
+     *  single-target Mode-1 PGA/NNIA realign uses the MINIMAL realign envelope — it pins the
+     *  cross-topology-persistent matches (via {@link crossTopologyPersistentPinColumns},
+     *  re-resolved per frame) and only re-samples the disturbed span between pins, instead of
+     *  realigning the whole pendant.  DB-critical: the pin set is a pure function of the
+     *  invariant attachment and is threaded IDENTICALLY into the forward and reverse density.
+     *  Ignored in the batched (BMTR) / dated / deferred-pendant paths (v1 scope).  Default
+     *  (unset) = OFF ⇒ `envcoords=null` ⇒ BIT-IDENTICAL to today. */
+    minimalRealignEnvelope?: boolean;
     K: number;                     // length-tuple tries on the one target branch
     pendant: PendantPolicy;
     /** Attachment policy (\secref{attachpolicy}):
@@ -2741,12 +2801,22 @@ export async function reattachMTMProposal(
     // to the per-candidate path; the current default).  A GPU/WASM `BatchForwardImpl` (gpuBatchDeferredForward)
     // wires here for the parallel dispatch (statistical f32 parity; task #20).
     const deferBatchImpl: BatchForwardImpl | undefined = opts.batch?.deferBatchImpl;
+    // F2.10 Part 2 (\secref{minimalrealignenvelope}): the minimal-realign pin-set BUILDER,
+    // active ONLY on the single-target Mode-1 realign path (v1 scope: not batched/dated/
+    // deferred).  `crossTopologyPersistentPinColumns` is a pure fn of (base history, invariant
+    // attachment) — the forward closure passes it into every `pruneGraftAlignForward` call, so
+    // the FORWARD move (base=history, att) and the reverse-home weight (base=h', reverse att)
+    // each build their OWN direction-symmetric env.  undefined ⇒ envcoords=null ⇒ bit-identical.
+    const buildMinimalEnv: ((h: History, att: InvariantAttachment) => EnvelopeCoordinates) | undefined =
+        (opts.minimalRealignEnvelope && opts.realign && !opts.batch && !opts.dated && !deferPendant)
+            ? crossTopologyPersistentPinColumns
+            : undefined;
     const forward = (h: History, ii: Node, ll: Node, nn: Node, llm: Real, lmx: Real,
                      mode2?: { l_mn: Real; l_ik: Real }): Promise<PGAForwardBreakdown> =>
         deferPendant
             ? pruneGraftDeferredForward(rng, ii, j, x, ll, nn, h, llm, lmx, params, maxProposalSeqLen, mode2)
             : opts.realign
-                ? pruneGraftAlignForward(rng, ii, j, x, ll, nn, h, llm, lmx, bandWidth, params, maxProposalSeqLen, mode2, reattachTargetConfig)
+                ? pruneGraftAlignForward(rng, ii, j, x, ll, nn, h, llm, lmx, bandWidth, params, maxProposalSeqLen, mode2, reattachTargetConfig, buildMinimalEnv)
                 : pruneGraftForward(rng, ii, j, x, ll, nn, h, llm, lmx, params, maxProposalSeqLen, reattachTargetConfig);
 
     // A timing-wrapper candidate (\secref{timingwrapper}): the length tuple

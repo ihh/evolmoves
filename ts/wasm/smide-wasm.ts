@@ -37,7 +37,7 @@ import type { WebGPUHost } from '../webgpu/host';
 import { AlignmentEnvelope } from '../envelope';
 import { TKF92JointPairHMM } from '../tkf';
 import { PairwiseAlignment } from '../pairalign';
-import { MakeEnvelope, PairwiseEnvelopeCoordinates } from '../history';
+import { MakeEnvelope, PairwiseEnvelopeCoordinates, isMinimalPairwiseEnvelope } from '../history';
 import { getForwardThresholds } from '../forward-thresholds';
 import { forwardGpuEnabled } from '../gpu-policy';
 import { recordTier } from '../tier-usage';
@@ -494,6 +494,10 @@ function buildWasmLinSpace(
     budget: number,
 ): WasmLinSpaceBackedForward | null {
     if (!wasmAvailable()) return null;
+    // F2.10 minimal realign envelope (\secref{minimalrealignenvelope}) is a DISCONNECTED
+    // (start,end,reach) band; the box WASM linear-space kernel assumes 2 corner anchors, so
+    // fall back to the TS reference (visits/coordBounds-based, correct for the reach staircase).
+    if (isMinimalPairwiseEnvelope(envCoords)) return null;
     const packed = packHmmEmissions(jointHMM);
     // The rolling-strip ctx uses a DENSE A×A emission; a block-packed multi-class
     // emission (blockSize != A) stays on the TS reference, which handles blocks.
@@ -688,6 +692,15 @@ export function makeSmideForward(
     envCoords: PairwiseEnvelopeCoordinates,
     memoryBudget: number = forwardMemoryBudget,
 ): SmideForwardLike {
+    // F2.10 minimal realign envelope (\secref{minimalrealignenvelope}): a DISCONNECTED
+    // (start,end,reach) band unsupported by the box/banded WASM kernels — route to the TS
+    // full-matrix reference (SmideForwardMatrix reads env.visits cell-by-cell, honouring the
+    // reach staircase that pins the matches).  Correctness-first; WASM acceleration is deferred.
+    if (isMinimalPairwiseEnvelope(envCoords)) {
+        recordTier('forward', 'ts');
+        const env = MakeEnvelope(x.length, y.length, jointHMM, guidepair, K, envCoords);
+        return new SmideForwardMatrix(jointHMM, x, y, env);
+    }
     if (Number.isFinite(memoryBudget)) {
         // Linear-space path: skip the full Lx·Ly matrix (WASM/WGSL/TS) entirely.
         // The proposal kernels only sample a path and read the E normalizer, both

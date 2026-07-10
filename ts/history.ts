@@ -4,7 +4,7 @@ import { PairwiseAlignment, PairwiseAlignmentMap } from "./pairalign";
 import { Anc, Desc, parseNewick, Tree, Node, Parent, Children, degree, GetTreeNodes, postorderTraversal, parseBranch, Descendants, BranchLength, BranchLengthMap, makeBranchKey, treeToNewick  } from "./tree";
 import { PairHMM } from "./hmm";
 import { MSA, MSALengths, parseMSA, NodeNameMap, GetPair, AlignedPos, MSAColumn, ColumnResidues, isValidNodeNameMap } from "./msa";
-import { FullEnvelope, AlignmentEnvelope, LocalAlignmentEnvelope, AlignmentBandedEnvelope } from "./envelope";
+import { FullEnvelope, AlignmentEnvelope, LocalAlignmentEnvelope, AlignmentBandedEnvelope, minimalRealignBand } from "./envelope";
 import { SmideStateIndex, MostProbableStatePath } from './smide';
 import { stripNewickMetadata } from './io/newick-meta';
 import { StockholmAnnotations, encodeStockholmAnnotationLines } from './io/stockholm-annotations';
@@ -632,16 +632,42 @@ export function historyToStockholm (
 }
 
 /**
- * Represents coordinates for alignment envelopes in MSA space.
- * Contains start and end MSA columns, or null if no envelope is defined.
+ * F2.10 minimal realign envelope (\secref{minimalrealignenvelope}): an ordered list of
+ * INVARIANT anchor columns to PIN (forced-match bottlenecks) with banded freedom between
+ * them.  Carried alongside the legacy 2-anchor local box as a DISCRIMINATED form so the
+ * existing paths stay byte-identical; only {@link MakePairGuide} / {@link MakeEnvelope} (and
+ * the WASM Forward dispatch) branch on it.  The anchor columns are re-resolved PER FRAME
+ * (forward + reverse) via the same relay proxy the 2-anchor box uses, so the pin cells differ
+ * numerically across frames but the construction is direction-invariant (the DB requirement).
  */
-export type EnvelopeCoordinates = [MSAColumn, MSAColumn] | null;
+export type MinimalEnvelopeMSACoords = { readonly kind: 'minimal-pins'; readonly pins: MSAColumn[] };
+
+/**
+ * Represents coordinates for alignment envelopes in MSA space.
+ * Contains start and end MSA columns, a minimal-realign pin list, or null if no envelope is defined.
+ */
+export type EnvelopeCoordinates = [MSAColumn, MSAColumn] | MinimalEnvelopeMSACoords | null;
+
+/** Pairwise (per-branch) resolution of {@link MinimalEnvelopeMSACoords}: 0-based `(mPos, xPos)`
+ *  pin cells in the current frame's DP (the `+1` to the DP match cell is applied by
+ *  `minimalRealignBand`). */
+export type MinimalEnvelopePairwiseCoords = { readonly kind: 'minimal-pins'; readonly pins: [SeqPos, SeqPos][] };
 
 /**
  * Represents coordinates for pairwise alignment envelopes.
- * Contains arrays of sequence position pairs, or null if no envelope is defined.
+ * Contains arrays of sequence position pairs, a minimal-realign pin list, or null.
  */
-export type PairwiseEnvelopeCoordinates = [SeqPos, SeqPos][] | null;
+export type PairwiseEnvelopeCoordinates = [SeqPos, SeqPos][] | MinimalEnvelopePairwiseCoords | null;
+
+/** True iff `e` is a F2.10 minimal-realign pin set (MSA level), not the legacy 2-anchor box. */
+export function isMinimalMSAEnvelope(e: EnvelopeCoordinates): e is MinimalEnvelopeMSACoords {
+  return e !== null && !Array.isArray(e) && (e as MinimalEnvelopeMSACoords).kind === 'minimal-pins';
+}
+
+/** True iff `e` is a F2.10 minimal-realign pin set (pairwise level), not the legacy 2-anchor box. */
+export function isMinimalPairwiseEnvelope(e: PairwiseEnvelopeCoordinates): e is MinimalEnvelopePairwiseCoords {
+  return e !== null && !Array.isArray(e) && (e as MinimalEnvelopePairwiseCoords).kind === 'minimal-pins';
+}
 
 /**
  * Adds a branch between two nodes, merging their histories.
@@ -978,7 +1004,26 @@ export function MakePairGuide(
   );
 
   let envCoordsMX: PairwiseEnvelopeCoordinates = null;
-  if (envCoords !== null && envCoords.length === 2) {
+  if (isMinimalMSAEnvelope(envCoords)) {
+    // F2.10 minimal realign envelope (\secref{minimalrealignenvelope}): resolve each
+    // INVARIANT anchor column into its (m,x) pin cell IN THIS FRAME — the x-coordinate is
+    // invariant (`a.get(x)`, x is untouched), the m-coordinate is re-resolved via the SAME
+    // relay proxy `AlignedPos(msa, k, m, a.get(k))` the 2-anchor local box uses (m is a fresh
+    // midpoint duplicating the relay endpoint k's column membership).  Positions are 0-based;
+    // `minimalRealignBand` applies the `+1` to land the pin on the DP match cell.  A column
+    // that fails to resolve in this frame (no relay/x residue, or AlignedPos undefined) is
+    // DROPPED (demoted to the free band); the pin set is pre-filtered so the drop is symmetric
+    // across frames (see `crossTopologyPersistentPinColumns`).
+    const pins: [SeqPos, SeqPos][] = [];
+    for (const a of envCoords.pins) {
+      const kPos = a.get(k), xPos = a.get(x);
+      if (kPos === undefined || xPos === undefined) continue;
+      const mPos = AlignedPos(msa, k, m, kPos);
+      if (mPos === null) continue;
+      pins.push([mPos, xPos]);
+    }
+    envCoordsMX = { kind: 'minimal-pins', pins };
+  } else if (envCoords !== null && Array.isArray(envCoords) && envCoords.length === 2) {
     const [a1, a2] = envCoords;
     // The local-envelope corners $c_1,c_2$ are the DP cells of the MATCH states at
     // the two anchor columns (LaTeX `\localalignmentenvelope`: the band is "flanked
@@ -1014,10 +1059,17 @@ export function GetPairwiseEnvelopeCoordinates(
   y: Node,
   envCoords: EnvelopeCoordinates
 ): PairwiseEnvelopeCoordinates {
-  if (envCoords === null || envCoords.length !== 2) {
+  if (isMinimalMSAEnvelope(envCoords)) {
+    // F2.10 minimal-pins envelopes are resolved PER FRAME via the relay proxy in
+    // MakePairGuide (the m-coordinate is re-mapped through AlignedPos, unlike this simple
+    // 2-anchor helper).  They must never reach this path — the reattach realign threads them
+    // through MakePairGuide; a caller landing here would silently lose the pins.
+    throw new Error('GetPairwiseEnvelopeCoordinates: minimal-pins envelope must be resolved via MakePairGuide, not the 2-anchor helper.');
+  }
+  if (envCoords === null || !Array.isArray(envCoords) || envCoords.length !== 2) {
     return null;
   }
-  
+
   const [c1, c2] = envCoords;
   
   const xPos = c1.get(x);
@@ -1068,7 +1120,13 @@ export function MakeEnvelope(
   K: Integer,  // Band width, set to Infinity for full envelope
   envCoords: PairwiseEnvelopeCoordinates
 ): AlignmentEnvelope {
-  if (envCoords !== null) {
+  if (isMinimalPairwiseEnvelope(envCoords)) {
+    // F2.10 minimal realign envelope (\secref{minimalrealignenvelope}): a DISCONNECTED
+    // (start,end,reach) band forcing each pin to stay matched, banded between pins.  Empty
+    // pins ⇒ minimalRealignBand falls back to the plain banded/full envelope (never a
+    // zero-width box).
+    return minimalRealignBand(Lx, Ly, hmm.getNumStates(), hmm.getStateTypeFunction(), a, K, envCoords.pins);
+  } else if (envCoords !== null && Array.isArray(envCoords)) {
     const [c1, c2] = envCoords;
     return LocalAlignmentEnvelope(hmm, Lx, Ly, hmm.getNumStates(), hmm.getStateTypeFunction(), a, K, c1[0], c1[1], c2[0], c2[1]);
   } else if (K !== Infinity) {
