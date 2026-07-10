@@ -164,9 +164,17 @@ framing as the (parked) axis-C training. CPU-isolated A/B vs the fixed-weight ba
   bit-identical. Test `nn-movetype-logger` (row schema, class law Σp=1, policy up-weights topology, join).
   NOTE: the featurizer is now chain-reachable via the logging path but only READS state for a SINK (not a live
   residual), so its `sqrt` is not yet chain-critical; route through `Util.*` when a live residual consumes it.
-- **M-A2** — [NEXT] the learned class head: Mamba/GCN over the per-node embeddings → graph pool → masked
-  softmax `g_θ(class|x)`, wired as the `moveTypePolicy.classResidual`. Train (M-A3) offline REINFORCE/RLOO on
-  the logged rows; measure ESS/second vs the fixed-weight baseline (CPU-isolated).
+- **M-A2** — (a) [DONE] the LINEAR class head `nn/movetype/class-head.ts` (`makeLinearClassHead(weights)` →
+  a `MoveTypePolicy` with `g_θ(class;x) = w_class·features(x)`, features memoised by history identity). The
+  class-head analog of the axis-C linear residual; zero weights ⇒ bit-identical (gated by `nn-movetype-class-head`:
+  Object.is logLikelihood trace vs no-policy on a no-term-op fixture; a topology-favoring head proposes nni
+  >1.3× baseline). Chain-eligible now — featurizer `sqrt` / head `min` are det-math-safe (not flagged).
+  (b) [LATER] the Mamba/GCN per-node featurizer → graph pool (richer inputs, SAME head shape) — only if the
+  linear head shows signal.
+- **M-A3** — [NEXT] train the linear head: offline REINFORCE/RLOO on the logged rows (reward = windowed-MSD),
+  the ON-POLICY re-log loop (train→deploy→re-log→retrain — the axis-C bias lesson [[nn-kernel-status]]), then
+  measure ESS/second vs the fixed-weight baseline, CPU-isolated ([[timed-ab-needs-cpu-isolation]]). The
+  question: does a state-dependent CLASS allocation beat the fixed `C_class` mix?
 - **M-A1** — graph featurizer (`nn/movetype/features.ts`) + move-type trajectory logger + reward wiring.
 - **M-A2** — the Mamba/GCN graph readout head (`nn/movetype/policy.ts`).
 - **M-A3** — train + measure ESS/second vs the fixed-weight baseline.
