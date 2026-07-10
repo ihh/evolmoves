@@ -168,7 +168,10 @@ export function structuredCoalescentLogDensity(
             p.set(ev.node, v); extant.add(ev.node);
         } else {                                   // coalescence: the two children merge
             const kids = Children(ev.node, tree, root);
-            if (kids.length !== 2) throw new Error(`seirPhydyn: internal node ${ev.node} has ${kids.length} children (need a binary node)`);
+            // Non-binary coalescence ⇒ out-of-support clean −∞ reject (Layer-2 backstop; the
+            // `requiresBinaryTree` descriptor flag normalises the warm-start so this never fires
+            // on a well-formed run — it guards a stray proposal instead of crashing the chain).
+            if (kids.length !== 2) return -Infinity;
             const [c1, c2] = kids;
             const pa = p.get(c1)!, pb = p.get(c2)!;
             let lambda = 0; const merged = new Array<number>(K).fill(0);
