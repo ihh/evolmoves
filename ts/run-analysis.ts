@@ -262,8 +262,16 @@ export async function buildAnalysisConfig(
             const requested = catDisabled.filter((k) => (moveWeights[k] ?? 0) > 0);
             for (const k of catDisabled) moveWeights[k] = 0;
             if (requested.length > 0 && !quiet) {
-                log(`--sample-cat: co-samples the alignment via alignSubtree/alignBranch/alignNode + the born-only column repair; DISABLED topology/other move(s) [${requested.join(', ')}] (native topology co-sampling is a later increment). Branch-length scaling (treeScale/branchSlide) stays.\n`);
+                log(`--sample-cat: co-samples the alignment via alignSubtree/alignBranch/alignNode + the born-only column repair; DISABLED topology/other move(s) [${requested.join(', ')}]. Branch-length scaling (treeScale/branchSlide) stays; opt into topology with --weight-cat-topology.\n`);
             }
+            // CAT TOPOLOGY co-sampling (\secref{cat-topology}) — opt-in via --weight-cat-topology (default 0
+            // ⇒ fixed topology).  tkfdpTopology was zeroed above (it's in FIXED_ALIGNMENT_DISABLED_MOVES); it
+            // is the ONLY topology move compatible with the born-only column repair (the reattachMTM-routed
+            // nni/pruneGraft fold the prior into w_z and throw on a repair term), so re-enable it here.  It
+            // fires the CAT term's onHistoryProposed (catColumnChangingRepair) exactly as an alignment move
+            // does — the same born-only re-seat across the tree change.
+            const wCatTopo = parseFloat(opts.weightCatTopology ?? '0');
+            if (wCatTopo > 0) moveWeights.tkfdpTopology = wCatTopo;
         }
 
         if (opts.sampleSiteOmega) {
@@ -883,15 +891,20 @@ export async function buildAnalysisConfig(
             // FIXED ALIGNMENT (the align/topo moves were zeroed above).
             // (substitution-factor single-ownership enforced centrally, ts/factor-registry.ts;
             // CAT composes with --mixfrag — it owns only the substitution factor.)
+            const catGtr = !!opts.catGtr;
             const catOpts = {
                 alphaZ: parseFloat(opts.catAlpha),
                 auxClasses: parseInt(opts.catAuxClasses, 10),
                 reassignWeight: parseFloat(opts.weightCatReassign),
                 profileWeight: parseFloat(opts.weightCatProfile),
                 alphaWeight: parseFloat(opts.weightCatAlpha),
+                gtr: catGtr,
+                rhoWeight: parseFloat(opts.weightCatRho ?? '1'),
             };
             pushTerm({ type: 'catPoisson', opts: catOpts });
-            if (!quiet) log(`Registered CAT-Poisson DP site-profile mixture (\\secref{cat}; A=${params.sub.getRepresentativeDense().getSize()}, start = 1 class at the -m equilibrium, α ${catOpts.alphaZ}${catOpts.alphaWeight > 0 ? ' SAMPLED' : ' fixed'}, Neal Alg-8 m=${catOpts.auxClasses}; reassign weight ${catOpts.reassignWeight}, profile weight ${catOpts.profileWeight}; co-samples the alignment via the born-only column repair).\n`);
+            const wCatTopo = parseFloat(opts.weightCatTopology ?? '0');
+            const modelName = catGtr ? 'CAT-GTR' : 'CAT-Poisson';
+            if (!quiet) log(`Registered ${modelName} DP site-profile mixture (\\secref{cat}${catGtr ? '/\\secref{cat-gtr}' : ''}; A=${params.sub.getRepresentativeDense().getSize()}, start = 1 class at the -m equilibrium, α ${catOpts.alphaZ}${catOpts.alphaWeight > 0 ? ' SAMPLED' : ' fixed'}, Neal Alg-8 m=${catOpts.auxClasses}; reassign weight ${catOpts.reassignWeight}, profile weight ${catOpts.profileWeight}${catGtr ? `, shared-ρ weight ${catOpts.rhoWeight}` : ''}; co-samples the alignment via the born-only column repair${wCatTopo > 0 ? `, and the TOPOLOGY via tkfdpTopology (weight ${wCatTopo}, \\secref{cat-topology})` : ''}).\n`);
         }
         // Announce any plugin-imposed move-weight overrides on already-registered
         // moves (e.g. MixFrag zeroing the inert indel-r move under --sample-indel).

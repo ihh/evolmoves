@@ -36,7 +36,7 @@ import { buildClusterContext, ClusterContext } from './cluster-likelihood';
 import { crpLogDensity } from './cap2-crp';
 import { logDirichletDensity } from '../substmodels/gtr';
 import { logGammaDensity, GammaPrior } from '../substmodels/goldman-yang';
-import { catReassignGibbsOperator, catAlphaSliceOperator, catProfileSlideOperator } from './cat-moves';
+import { catReassignGibbsOperator, catAlphaSliceOperator, catProfileSlideOperator, catRhoSlideOperator } from './cat-moves';
 import { catColumnChangingRepair } from './cat-repair';
 
 // ---------------------------------------------------------------------------
@@ -50,6 +50,10 @@ export const CAT_CLASS_SLOT = 'column.catClass';
 export const CAT_PROFILES_SLOT = 'cat.profiles';
 /** Length-1 `[α_c]` — the site-class DP concentration. */
 export const CAT_ALPHA_SLOT = 'cat.alphaZ';
+/** CAT-GTR (`\secref{cat-gtr}`): the SHARED GTR exchangeability vector ρ (length A(A−1)/2,
+ *  scale-free — normalised to unit rate per class).  Present ONLY under `--cat-gtr`; absent ⇒
+ *  CAT-Poisson (uniform exchangeabilities), and the whole feature is bit-identical. */
+export const CAT_RHO_SLOT = 'cat.rho';
 
 // ---------------------------------------------------------------------------
 // F81 / Poisson class generator
@@ -76,6 +80,21 @@ export function buildF81PoissonQ(pi: Real[], baseSub: RateMatrix, normalize = tr
     return buildGtrRateMatrix(exch, pi, baseSub.getRepresentativeDense(), normalize);
 }
 
+/**
+ * Build a CAT class's rate matrix from its equilibrium `π^(c)` and the model's
+ * exchangeabilities (`\secref{cat-gtr}` `\eqref{eq:catgtrq}`): when `rho` is given
+ * (CAT-GTR — a SHARED GTR exchangeability vector over the DP classes) the class
+ * generator is `Q_ij = ρ_ij·π_j` (`buildGtrRateMatrix`, unit-rate normalised); when
+ * `rho` is `undefined` (CAT-Poisson) it is EXACTLY {@link buildF81PoissonQ} — the same
+ * call, so the CAT-Poisson path is bit-identical.  A UNIFORM `rho` (all equal) reduces
+ * CAT-GTR to CAT-Poisson (at `rho = [1,1,…]` it is the identical `buildGtrRateMatrix`
+ * call as `buildF81PoissonQ`, hence Object.is-identical).
+ */
+export function buildCatClassQ(pi: Real[], rho: Real[] | undefined, baseSub: RateMatrix): DenseRateMatrix {
+    if (rho === undefined) return buildF81PoissonQ(pi, baseSub);
+    return buildGtrRateMatrix(rho, pi, baseSub.getRepresentativeDense(), true);
+}
+
 // ---------------------------------------------------------------------------
 // Slot read/write helpers
 // ---------------------------------------------------------------------------
@@ -86,6 +105,19 @@ export function readCatClass(extra: Map<string, StateSlot>): Map<string, number>
     const out = new Map<string, number>();
     if (m) for (const [k, v] of m) out.set(k, parseInt(v, 10));
     return out;
+}
+
+/** Read the SHARED CAT-GTR exchangeability vector ρ (CAT-Poisson ⇒ slot absent ⇒ `undefined`). */
+export function readRho(extra: Map<string, StateSlot>): Real[] | undefined {
+    const v = extra.get(CAT_RHO_SLOT)?.value as number[] | undefined;
+    return v && v.length > 0 ? v : undefined;
+}
+
+/** ρ/Σρ — the identifiable (scale-free) normalisation of the shared exchangeabilities. */
+export function normaliseSimplex(v: Real[]): Real[] {
+    let s = 0;
+    for (const x of v) s += x;
+    return v.map((x) => x / s);
 }
 
 /** Read the per-class profiles as `π^(0..K-1)` (each an A-vector). */
@@ -149,6 +181,16 @@ export interface CatPoissonOpts {
      *  (default 500 — larger κ ⇒ smaller steps). */
     profileWeight?: Real;
     profileKappa?: Real;
+    /** CAT-GTR (`\secref{cat-gtr}`): share ONE sampled GTR exchangeability vector ρ across the DP
+     *  classes (each class keeps its own π).  Default false ⇒ CAT-Poisson (uniform exchangeabilities,
+     *  bit-identical to the shipped path). */
+    gtr?: boolean;
+    /** With `gtr`: symmetric Dirichlet base-measure concentration a_ρ on the shared ρ (default 1). */
+    rhoConc?: Real;
+    /** With `gtr`: shared-ρ Dirichlet-RW move weight (default 1) + proposal concentration κ_ρ
+     *  (default 500). */
+    rhoWeight?: Real;
+    rhoKappa?: Real;
 }
 
 /**
@@ -168,6 +210,10 @@ export function catPoissonPrior(base: TKF92Params, opts: CatPoissonOpts = {}): L
     const aPi = opts.dirichletConc ?? 1;
     const A = base.sub.getRepresentativeDense().getSize();
     const baseEqm = base.sub.getRepresentativeDense().getEqmProbs();
+    // CAT-GTR (\secref{cat-gtr}): a SHARED exchangeability vector ρ over the DP classes.
+    const gtr = !!opts.gtr;
+    const aRho = opts.rhoConc ?? 1;
+    const nExch = (A * (A - 1)) / 2;
 
     const readAlphaZ = (extra: Map<string, StateSlot>): Real =>
         (extra.get(CAT_ALPHA_SLOT)?.value as number[] | undefined)?.[0] ?? alphaZ0;
@@ -179,6 +225,7 @@ export function catPoissonPrior(base: TKF92Params, opts: CatPoissonOpts = {}): L
         const ctx = buildClusterContext(history);
         const catClass = readCatClass(extra);
         const profiles = readProfiles(extra);
+        const rho = readRho(extra);   // CAT-GTR shared exchangeabilities (undefined ⇒ F81/Poisson)
         const prefelsByClass = new Map<number, PrecomputedFelsensteinParams>();
         let sum = 0;
         for (const col of ctx.msa) {
@@ -186,7 +233,7 @@ export function catPoissonPrior(base: TKF92Params, opts: CatPoissonOpts = {}): L
             let pf = prefelsByClass.get(cid);
             if (pf === undefined) {
                 const pi = profiles[cid] ?? baseEqm;   // guard a not-yet-materialised class
-                const Qc = buildF81PoissonQ(pi, base.sub);
+                const Qc = buildCatClassQ(pi, rho, base.sub);
                 pf = precomputeFelsensteinParams(Qc, history.branchLength, history.tree, ctx.root);
                 prefelsByClass.set(cid, pf);
             }
@@ -209,6 +256,12 @@ export function catPoissonPrior(base: TKF92Params, opts: CatPoissonOpts = {}): L
             lp += logDirichletDensity(profiles[cid] ?? baseEqm, aVec);
         }
         lp += logGammaDensity(alphaZ, alphaPrior);
+        // CAT-GTR (\secref{cat-gtr}): the shared ρ carries a symmetric Dirichlet(a_ρ) prior on its
+        // NORMALISED simplex (ρ is scale-free — Q is unit-rate-rescaled per class — so the identifiable
+        // quantity is ρ/Σρ; the seed ρ=[1,…] normalises to the uniform simplex, consistent post-move
+        // where the slide stores a simplex directly).
+        const rho = readRho(state.extra);
+        if (rho !== undefined) lp += logDirichletDensity(normaliseSimplex(rho), new Array(nExch).fill(aRho));
         return lp;
     };
 
@@ -218,6 +271,7 @@ export function catPoissonPrior(base: TKF92Params, opts: CatPoissonOpts = {}): L
             { slotName: CAT_CLASS_SLOT, kind: 'StringMap' },
             { slotName: CAT_PROFILES_SLOT, kind: 'RealArray' },
             { slotName: CAT_ALPHA_SLOT, kind: 'RealArray' },
+            ...(gtr ? [{ slotName: CAT_RHO_SLOT, kind: 'RealArray' as const }] : []),
         ],
         requiredConstraints: {},
         logProb,
@@ -230,6 +284,8 @@ export function catPoissonPrior(base: TKF92Params, opts: CatPoissonOpts = {}): L
             catAlphaSliceOperator(alphaPrior.shape, alphaPrior.rate, opts.alphaSliceWidth ?? 1, opts.alphaWeight ?? 1),
             // Inc 3: per-class profile resample (Dirichlet-RW MH).
             catProfileSlideOperator(opts.profileKappa ?? 500, opts.profileWeight ?? 1),
+            // CAT-GTR (\secref{cat-gtr}): the shared-ρ Dirichlet-RW MH (only when gtr is on).
+            ...(gtr ? [catRhoSlideOperator(opts.rhoKappa ?? 500, opts.rhoWeight ?? 1)] : []),
         ],
         likelihoodFactorOverrides: new Map([['substitution-felsenstein', subOverride]]),
         // F2.5 moving-alignment column repair (`\secref{cat-moving-align}`): a column-changing
@@ -245,6 +301,11 @@ export function catPoissonPrior(base: TKF92Params, opts: CatPoissonOpts = {}): L
             m.set(CAT_CLASS_SLOT, { kind: 'StringMap', value: new Map<string, string>() }); // all class 0
             m.set(CAT_PROFILES_SLOT, writeProfiles([[...baseEqm]]));                          // 1 class = base π
             m.set(CAT_ALPHA_SLOT, { kind: 'RealArray', value: [alphaZ0] });
+            // CAT-GTR: seed the shared ρ at UNIFORM exchangeabilities (all 1) ⇒ the initial state is
+            // BIT-IDENTICAL to CAT-Poisson (buildCatClassQ routes ρ=[1,…] to the same buildGtrRateMatrix
+            // call as buildF81PoissonQ).  ρ is scale-free (unit-rate normalised per class); the Dirichlet
+            // prior/proposal act on its normalisation.
+            if (gtr) m.set(CAT_RHO_SLOT, { kind: 'RealArray', value: new Array(nExch).fill(1) });
             return m;
         },
     };

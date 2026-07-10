@@ -303,3 +303,70 @@ net acceptance reduces to the true joint ratio
 with $\log H_{\mathrm{align}}$ the alignment kernel's own indel-and-proposal Hastings ratio.  When
 the move changes no columns \eqref{eq:catrepairhr} is $0$ and the behaviour is bit-identical to the
 fixed-alignment CAT of \secref{cat-scope}.  \cite{Neal2000,Ewens1972}
+
+\subsection{CAT with a moving topology: the born-only repair across a tree change}
+\seclabel{cat-topology}
+
+\secref{cat-moving-align} fires the born-only repair on any {\em column}-changing move, keyed only
+by the lossless coordinate key of \secref{tkfdp}.  Nothing in \eqref{eq:catrepairhr} refers to the
+topology: the repair diffs $\history$ against $\history'$ by coordinate key and supplies the
+class-aware correction, the CRP-projectivity seating ratio, and the $G_0$ profile terms.  A
+{\em topology}-changing move --- subtree prune-and-regraft or nearest-neighbour interchange, routed
+through \prunegraftalign\ (\secref{prunegraftalign}) with the {\tt substitution-felsenstein} override
+stripped (the decoupled realign of \secref{cat-moving-align}) --- creates and destroys columns by
+exactly the same surgery as an alignment move, so \eqref{eq:catrepairhr} applies verbatim.  This is
+the CAT specialisation of the TKF-DP topology co-sampling move (\secref{tkfdp-column-changing}),
+minus coupling.
+
+Two points make the cross-topology case DB-correct.  First, the coordinate key
+$\mathrm{key}(c)=(\{(\mathrm{canon}(v),\mathrm{pos}_c(v))\})$ encodes the canonical ids of the
+{\em internal} nodes present in a column, so a topology change re-labels some persisting columns:
+under the coordinate-key diff they read as {\em destroyed} (old key) and {\em born} (new key).  This
+is coarser than an ideal homology tracking, but it is not a bias --- the born-seat CRP projectivity
+\eqref{eq:catbornseat} telescopes to the closed-form Ewens ratio {\em regardless of which columns are
+classified born}, so the repair Hastings \eqref{eq:catrepairhr} is exact for {\em any} column diff,
+including one induced purely by re-canonicalisation.  Second, the topology proposal carries its own
+Hastings ratio: with a uniform split offset $\ell_{lm}\sim U(0,\ell_{ln})$ on the target branch and an
+inherited pendant, the branch-length reparameterisation contributes the Jacobian
+$\log\ell_{ln}-\log(\ell_{ij}+\ell_{jk})$ (\secref{prunegraftalign}), added to the \prunegraftalign\
+proposal density $\log H_{\mathrm{align}}$; the net acceptance is again \eqref{eq:catmovingaccept}
+with $\history'$ now on a different tree.  Because the forward and reverse moves diff the same
+coordinate keys and the born-seat densities telescope, detailed balance holds across the tree change;
+the move is validated by reversibility (flux balance over the lumped
+topology\,$\oplus$\,alignment\,$\oplus$\,partition state, the exact-oracle being unavailable once
+branch lengths are resampled continuously) with the reverse-density identity \eqref{eq:catrepairhr}
+as the primary proof.  \cite{Neal2000,Ewens1972,LiuLiangWong2000}
+
+\subsection{CAT-GTR: a shared exchangeability matrix across the DP classes}
+\seclabel{cat-gtr}
+
+CAT-Poisson (\secref{cat}) fixes all exchangeabilities to unity, so a class differs from its
+neighbours only through its equilibrium $\eqm^{(\siteclass)}$.  {\em CAT-GTR} \cite{LartillotPhilippe2004}
+restores a general time-reversible exchange structure but {\em shares one} symmetric exchangeability
+vector $\rho=(\rho_{ij})_{i<j}$ across every DP class, so each class keeps its own equilibrium while
+the substitution ``geometry'' is pooled.  The class rate matrix becomes the profile-mixture form of
+\secref{subparamgibbsmix},
+\begin{equation}
+  \qsingleclass{\siteclass}_{ij} = \rho_{ij}\,\eqm^{(\siteclass)}_j \quad (i\neq j),
+  \qquad
+  \qsingleclass{\siteclass}_{ii} = -\sum_{j\neq i}\qsingleclass{\siteclass}_{ij},
+\eqnlabel{catgtrq}
+\end{equation}
+each reversible with respect to its own $\eqm^{(\siteclass)}$ and rescaled to unit expected rate at
+$\eqm^{(\siteclass)}$ (so branch lengths remain class-independent).  Setting all $\rho_{ij}$ equal
+recovers the Poisson/F81 generator of \secref{cat} exactly, so CAT-GTR reduces bit-for-bit to
+CAT-Poisson at a uniform $\rho$.
+
+The shared $\rho$ is sampled state, drawn from a symmetric Dirichlet base measure
+$\rho\sim\mathrm{Dir}(a_\rho\mathbf 1)$ on the $\binom{A}{2}$-simplex (the exchangeabilities are
+identifiable only up to the per-class rate rescaling, so the scale is fixed by normalisation, exactly
+as in \secref{subparam}).  It is resampled either by the data-informed block-Gibbs move of
+\secref{subparamgibbs} --- pooling the Holmes--Rubin sufficient statistics across {\em all} DP
+classes, since $\rho$ is shared --- or, in the reference implementation, by a symmetric Dirichlet
+random-walk Metropolis proposal $\rho'\sim\mathrm{Dir}(\kappa\rho)$ whose Hastings ratio is
+$\log\mathrm{Dir}(\rho\mid\kappa\rho')-\log\mathrm{Dir}(\rho'\mid\kappa\rho)$; the kernel adds the
+target-likelihood delta (every column rescored under its class matrix \eqref{eq:catgtrq} with the
+proposed $\rho$) and the $\mathrm{Dir}(a_\rho)$ prior delta.  Because $\rho$ is a global vector, not a
+column-keyed quantity, it is untouched by the born-only column repair of \secref{cat-moving-align}: the
+class matrices in \eqref{eq:catrepairhr} are simply built with the shared $\rho$ in place of the uniform
+one, and the repair's cancellations are otherwise unchanged.  \cite{LartillotPhilippe2004,Tavare1986}
