@@ -49,9 +49,33 @@ references** (grep `doc/`, `CLAUDE.md`, `README.md`, code comments) when you mov
 
 ## Current state (last updated 2026-07-10)
 
-The MCMC kernel is validated and the fast suite is green (2239 tests / 265 suites, ~4 min;
+The MCMC kernel is validated and the fast suite is green (2252 tests / 267 suites, ~4 min;
 the one `ledger-sqlite-store` failure is a pre-existing native-binding env issue, not kernel).
 Recent landmarks (do **not** re-open these as if open — they are done):
+
+### F2.7 ModelFinder-style model-selection sweep — SHIPPED (2026-07-10)
+- **A selection UTILITY (not a sampler)**: `evolmoves model-finder <msa> [--ic aic|aicc|bic]`
+  (`ts/model-finder.ts`, pure/browser-safe) fits a menu of substitution models × rate schemes on
+  ONE shared **BioNJ guide tree** (`bionjHistoryFromAlignedMSA`) and ranks by information criterion
+  (à la IQ-TREE ModelFinder / jModelTest). Menu: nucleotide **JC69/K80/HKY85/GTR**
+  (`buildNucleotideRateMatrix`/`buildGtrRateMatrix`) + protein **LG/WAG/JTT/Dayhoff**
+  (`buildBuiltInMatrix`), each × **{base, +G, +I, +I+G}**. Fitted logL MAXIMISED over the free
+  continuous params (κ, 5 GTR exchangeabilities, +Γ shape α [Yang median-method `yangGammaRates`],
+  +I p_inv, plus a nuisance tree-length scale) by **coordinate-wise golden-section** search;
+  per-column mixture likelihood is `logSumExp` over the discretised-Γ categories + an explicit
+  invariable-site class (precomputed constant-column table). NO LaTeX (tooling).
+- **IC**: `AIC=2k−2lnL`, `AICc=AIC+2k(k+1)/(n−k−1)` (→AIC if n−k−1≤0), `BIC=k·ln(n)−2lnL`; n = #sites.
+  **k** counts subst params + empirical-π (+F: HKY 3, GTR 3; JC/K80/protein 0) + scheme (+G 1, +I 1);
+  branch lengths + the tree-scale are CONSTANT across candidates ⇒ omitted (ranking-invariant).
+  Alphabet auto-detected (nucleotide vs amino-acid) or forced via `--seq-type`.
+- CLI prints a ranked table + winner (or `--tsv`); `--emit-model <file>` writes a winner JSON hint;
+  `--models`/`--schemes`/`--gamma-categories` restrict the sweep. **DB-neutral** (a fixed-alignment
+  fitter, touches no MCMC kernel). Tests: `model-finder.test.ts` (IC arithmetic pins + alphabet
+  detection + recovery: on κ=6 synthetic DNA a ts/tv-aware model beats JC69, κ recovered ≈6; +G/+I
+  param-count) + `cli-model-finder.test.ts` (e2e: table/winner/tsv/emit-model + clean refusals).
+- **Deferred (named):** PER-PARTITION model+scheme selection (single-partition is the MVP; pairs
+  with F2.6); ML-optimised (vs empirical) base frequencies; a proper Nelder-Mead for the GTR 5-D fit
+  (coordinate-golden is adequate but slow on the full menu — restrict `--models`/`--schemes` for speed).
 
 ### F3.6 BEAST compatibility — `evolmoves import` CLI + S3 corpus SHIPPED (2026-07-10)
 - **`evolmoves import <xml> [-o dir]`** (`ts/cli/evolmoves.ts`, a thin fs wrapper over the
