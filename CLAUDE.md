@@ -49,7 +49,7 @@ references** (grep `doc/`, `CLAUDE.md`, `README.md`, code comments) when you mov
 
 ## Current state (last updated 2026-07-10)
 
-The MCMC kernel is validated and the fast suite is green (2228 tests / 263 suites, ~4 min;
+The MCMC kernel is validated and the fast suite is green (2239 tests / 265 suites, ~4 min;
 the one `ledger-sqlite-store` failure is a pre-existing native-binding env issue, not kernel).
 Recent landmarks (do **not** re-open these as if open — they are done):
 
@@ -70,6 +70,34 @@ Recent landmarks (do **not** re-open these as if open — they are done):
   consumed by `evolmoves launch` (a tiny replay). NB: the run-trace export writers
   (`renderBeastLog`/`renderTreeAnnotatorNexus`, `ts/io/writers.ts`) consume MCMC-trace output, which
   belongs to a run — NOT to a static import — so the import "export golden" is the RunManifest JSON.
+
+### F2.13 trace-averaged OutputType→renderer plumbing — SHIPPED (2026-07-10)
+- **The shared output-rendering infra** several plugins DEFERRED (per-site/per-node substitution
+  reports + phylodynamics I(t)/Ne(t)/R_e(t) trajectories). Turns a run's TRACE (post-burn-in thinned
+  `{history, extra}` samples) into per-`OutputType` TSVs, TRACE-AVERAGED (not final-state). NO LaTeX
+  (it renders already-specced quantities).
+- **`ts/output-renderers.ts`** (PURE, browser-safe): `OUTPUT_RENDERERS: Map<OutputType, Renderer>` —
+  registry-driven dispatch, NOT per-plugin special-casing. Three renderers: `siteQuantityRenderer`
+  (`site-quantity`/`site-label` → per-site posterior-mean TSV), `nodeLabelRenderer`
+  (`node-label`/`node-quantity` → per-branch mean, branch decoded to parent/child names),
+  `trajectoryRenderer` (`trajectory` → resample each sample's series onto a common `[0,maxTime]`
+  grid + emit `time, mean, lo(2.5%), hi(97.5%)`). A `ReportSource` (plugin-contributed) declares its
+  `outputType` + `name` + `label` + `extract(sample)`; `renderReport(source, samples)` is the driver.
+- **`ts/plugin-reports.ts`** (imports plugin closures; LAZILY loaded by the CLI): `buildTraceReportSources(opts, params, seed)`
+  returns the `ReportSource[]` for the ACTIVE plugins — codon site-ω (per-site ω̄ from the sampled
+  ω-class trace), per-site RASER (per-site ν̄ + per-branch expected #shifting-sites), branch-site ω
+  (per-site P(positive)), BDSIR (R_e(age)), PhyDyn (prevalence I(t_fwd)), growth-coalescent exp/logistic
+  (Ne(age)). Adding a trace-rendering plugin = ONE builder here; the CLI loop is generic.
+- **The trace-extras seam:** `MCMCConfig.recordSampledExtras` (opt-in) makes the runner snapshot each
+  thinned `extra` REFERENCE into `MCMCResult.sampledExtras` parallel to `sampledHistories` (safe — term
+  ops return fresh Maps on accept, no aliasing). `run-analysis.ts` sets it only when a reporting plugin
+  is active ⇒ **DB-neutral / byte-identical** otherwise (pure additive storage). The CLI writes
+  `<output>.<name>.tsv` per source, honoring the auto-burn-in `abCut` slice. The old hardcoded
+  final-state raser-persite TSV block was REPLACED by this generic path.
+- Tests: `output-renderers.test.ts` (9, renderer shapes + registry dispatch + null fall-through) +
+  `trace-reports.test.ts` (2, E2E: `--sample-site-omega`→`.site-omega.tsv`, `--growth-coalescent-exp`
+  →`.growth-ne-exp.tsv`). **Deferred:** `coupling-matrix` + `scalar-posterior` renderers (no
+  trace-averaged plugin needs them yet).
 
 ### EvolBrew platform — SHIPPED + LIVE (2026-07-09)
 - **evolbrew.org is live**: a single-page React/TypeScript web app (`web/`) running the
@@ -238,9 +266,10 @@ See `doc/plugin-author-guide.md` for the one-page reference.  Briefly:
   `_stat_raser_persite_db.test.ts` (the (z,w) Gibbs reproduces the CLOSED-FORM 9-cell class-pair
   posterior — the codon-site-ω proof-grade reference with the compound grid, TV<0.02).
 - **Deferred (named, NOT dropped):** the expected switch COUNT via full Nielsen-2002 stochastic
-  mapping (the endpoint indicator is shipped); TRACE-averaged report rendering through the shared
-  OutputType→renderer plumbing (the final-state report + TSV is shipped; codon-site-ω is in the same
-  state — neither yet writes a per-site file FROM the trace).
+  mapping (the endpoint indicator is shipped). **TRACE-averaged report rendering is now SHIPPED**
+  (2026-07-10, see "F2.13 OutputType→renderer plumbing" below): per-site RASER now writes both a
+  `site-quantity` (per-site ν̄) AND a `node-label` (per-branch expected shifting-site count) report
+  FROM THE TRACE; codon-site-ω writes its `site-quantity` (per-site ω̄) from the trace too.
 
 ### F2.12 branch-site ω (the two-ratio branch model — lineage-specific selection) — SHIPPED (2026-07-02, spec-first)
 - **The per-BRANCH generator-dispatch seam** (F2.12 machinery), with the PAML two-ratio branch model
@@ -574,8 +603,9 @@ See `doc/plugin-author-guide.md` for the one-page reference.  Briefly:
   R_0=1→serial-coalescent, RK4 convergence, I≥k + origin>root guards, seed-VALIDITY finite-logProb
   regression, wiring) + `_stat_phydyn_db.test.ts` ((R_0,γ,origin) slides DB, all TV<0.05 vs independent IS).
 - **Deferred (named):** structured/multi-deme SEIR PhyDyn (coalescent analog of BDMM, reusing MASCO
-  bookkeeping); I(t) trajectory RENDERING (computed in `sirTrajectory`, no `trajectory` renderer yet — same
-  state as BDSIR/growth-coalescent). **NEXT (queued):** P3b growth-coalescent EpiInf/BDMM-Prime.
+  bookkeeping). **I(t) trajectory RENDERING is now SHIPPED** (2026-07-10; PhyDyn writes prevalence
+  I(t_fwd), BDSIR writes R_e(age), the growth coalescent writes Ne(age) — all trace-averaged via the
+  OutputType→renderer plumbing below). **NEXT (queued):** P3b growth-coalescent EpiInf/BDMM-Prime.
 
 ### F3/P1b parametric growth coalescent (exp + logistic Ne(t)) — SHIPPED (2026-07-02, spec-first)
 - **The deterministic-demography sibling of the skyline** — read a growth rate off dated genomes
