@@ -44,3 +44,36 @@ export function resetContributorKey(): LedgerIdentity {
     try { safeLocalStorage()?.setItem(LS_KEY, toHex(cached.secretKey)); } catch { /* stay in-memory */ }
     return cached;
 }
+
+/**
+ * Export (back up) this device's SECRET key as 64-char hex — the 32-byte Ed25519 secret that IS the
+ * contributor identity.  Anyone holding it can post as this contributor and claim its rank, so it must be
+ * revealed only on an explicit user action and never logged.  {@link importContributorKeyHex} reconstructs
+ * the identical identity from this string on another machine.
+ */
+export function exportContributorKeyHex(): string {
+    return toHex(loadOrCreateContributorKey().secretKey);
+}
+
+/**
+ * Adopt (import) an identity from a 64-char hex secret key produced by {@link exportContributorKeyHex},
+ * REPLACING the current device key.  Validates the input is a well-formed 32-byte hex secret, reconstructs
+ * the Ed25519 identity from it (deriving + checking the public key), and persists it.  Returns `{ok:false,
+ * reason}` on malformed input without touching the stored key.
+ */
+export function importContributorKeyHex(hex: string): { ok: boolean; reason?: string } {
+    const trimmed = (hex ?? '').trim().toLowerCase();
+    if (trimmed === '') return { ok: false, reason: 'Paste a key first.' };
+    if (!/^[0-9a-f]+$/.test(trimmed)) return { ok: false, reason: 'Not a hex key (expected 0-9 / a-f characters only).' };
+    if (trimmed.length !== 64) return { ok: false, reason: `A secret key is 64 hex characters (32 bytes); got ${trimmed.length}.` };
+    let id: LedgerIdentity;
+    try {
+        id = identityFromSecret(trimmed);
+        if (id.publicKey.length !== 32) return { ok: false, reason: 'Key did not derive a valid public key.' };
+    } catch (e) {
+        return { ok: false, reason: `Invalid Ed25519 secret key: ${(e as Error).message}` };
+    }
+    cached = id;
+    try { safeLocalStorage()?.setItem(LS_KEY, toHex(id.secretKey)); } catch { /* stay in-memory */ }
+    return { ok: true };
+}
