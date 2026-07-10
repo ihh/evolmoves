@@ -108,6 +108,7 @@ function isExempt(rel: string): boolean {
         // Persistence / trace sinks (Node fs IO) + the OFF-by-default profiling instrument.
         || rel.startsWith('checkpoint-store')
         || rel === 'nn/shared/trajectory-logger.ts'
+        || rel === 'nn/movetype/trajectory-logger.ts'
         || rel === 'perf-counters.ts'
         // Node-only fs entry (loadLeafAnnotationsTSV); Vite externalises `fs` in the browser bundle.
         || rel === 'leaf-annotations.ts';
