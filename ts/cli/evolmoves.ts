@@ -17,13 +17,12 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
 import { execSync } from 'child_process';
-import { Alphabet, indexOfResidue, parseAlphabet, ALPHABET_PRESETS } from '../sequence';
-import { tokenizeCodonRow, codonAlphabet } from '../substmodels/codon';
-import { alphabetKind, autoPickProposalModel, proposalModelByName, proposalModelRegistry } from '../proposal-models';
+import { Alphabet, indexOfResidue } from '../sequence';
+import { tokenizeCodonRow } from '../substmodels/codon';
 import { History, parseStockholm, historyToStockholm, isValidHistory, suppressDegree2Nodes } from '../history';
 import { extendedObservedAlphabet, decodeResidue, InputTolerance, ExtendedAlphabet } from '../iupac';
-import { TKF92Params, TKF92IndelParams, tkf92ParamsFromState } from '../tkf';
-import { DenseRateMatrix, BlockyRateMatrix, denseRateMatrixFromJSON, blockyRateMatrixFromJSON, alphabetFromModelJSON } from '../submat';
+import { TKF92Params, tkf92ParamsFromState } from '../tkf';
+import { BlockyRateMatrix } from '../submat';
 import { MCMCMoveWeights } from '../mcmc-runner';
 import { runMCMC, MCMCConfig, buildTargetConfig,
     MODE1_TOPOLOGY_MOVES, MODE1_BRANCH_LENGTH_MOVES, MODE2_NATIVE_TOPOLOGY_MOVES, ALIGNMENT_MOVES } from '../mcmc-runner';
@@ -55,10 +54,6 @@ import { loadLeafAnnotationsTSV, mergeLeafAnnotations, validateLeafAnnotations, 
 import { parseNewickWithMetadata } from '../io/newick-meta';
 import { FileResolver, fsFileResolver } from '../io/file-resolver';
 import { renderBaliPhyMAP, renderTreeAnnotatorNexus } from '../io/writers';
-import {
-    detectFormat as detectInputFormat, stockholmHasTree, splitCombinedFastaNewick,
-    historyFromTreelessInput, type DataFormat, type WarmInitModelParams,
-} from '../io/warm-init-input';
 import { parseGappedMSA, scoreMSA } from '../msa-score';
 import {
     posteriorPredictiveCheck, renderPosteriorPredictiveTSV,
@@ -69,185 +64,18 @@ import { buildRaserPerSiteConfig, raserPerSiteNuPosterior, accumulateRaserShiftR
 import { CommandName, optionSpecsFor, parseOptions } from '../options-spec';
 
 // ============================================================
-// Model loading
+// Model loading + input assembly
 // ============================================================
-
-interface ModelJSON {
-    /** Single-character-token STRING (legacy: DNA/protein) or an ARRAY of
-     *  (possibly multi-char) token strings (F2.3 codon models — prefix-code
-     *  checked by {@link alphabetFromModelJSON}). */
-    alphabet: string | string[];
-    insrate?: number;
-    delrate?: number;
-    insextprob?: number;
-    delextprob?: number;
-    subrate?: Record<string, Record<string, number>>;
-    submat?: Record<string, Record<string, number>>;
-    rootprob?: Record<string, number>;
-    /** Empirical profile-mixture (e.g. LG+C10/C20/C60): each component shares
-     *  the alphabet but carries its own subrate, rootprob, and weight.  Loaded
-     *  via `blockyRateMatrixFromJSON` into a block-diagonal `BlockyRateMatrix`. */
-    mixture?: Array<{
-        weight: number;
-        subrate: Record<string, Record<string, number>>;
-        rootprob?: Record<string, number>;
-    }>;
-}
-
-export function loadModel(modelPath: string, fileResolver: FileResolver = fsFileResolver): { params: TKF92Params; alphabet: Alphabet } {
-    const raw = fileResolver(modelPath);
-    const json: ModelJSON = JSON.parse(raw);
-
-    // Alphabet: string (single-char tokens, byte-identical legacy path) or an
-    // array of multi-char tokens (F2.3 codons; prefix-code validated).
-    const alphabet: Alphabet = alphabetFromModelJSON(json.alphabet);
-    // Profile-mixture models (LG+CK) load as a block-diagonal BlockyRateMatrix;
-    // single-component models as a DenseRateMatrix.
-    let sub = json.mixture ? blockyRateMatrixFromJSON(json) : denseRateMatrixFromJSON(json);
-
-    // #163: interpret an empirical single-matrix input in the unit-rate convention
-    // (\secref{paramprior}) — branch lengths are then expected-substitutions-per-site
-    // and GTR seeding (\secref{subparam}) reproduces the matrix exactly.  No-op
-    // (bit-identical) for an already-unit-rate matrix like LG (|rate−1| ≈ 2e-16);
-    // only a genuinely non-unit-rate user matrix is rescaled, with a note.  (Mixture
-    // inputs keep their per-block scale for now — see follow-up.)
-    if (sub instanceof DenseRateMatrix) {
-        const M = sub.getMatrix(), pi = sub.getEqmProbs(), k = pi.length;
-        let rate = 0;
-        for (let i = 0; i < k; i++) rate -= pi[i] * (M.get([i, i]) as number);
-        if (Number.isFinite(rate) && rate > 0 && Math.abs(rate - 1) > 1e-9) {
-            const norm = new DenseRateMatrix(sub.getAlphabetMapping(), pi);
-            for (let i = 0; i < k; i++) for (let j = 0; j < k; j++) {
-                if (i !== j) norm.setRate(i, j, (M.get([i, j]) as number) / rate);
-            }
-            norm.setNegativeDiagonal();
-            sub = norm;
-            process.stderr.write(
-                `Note: input substitution matrix had expected rate ${rate.toFixed(4)} ≠ 1; ` +
-                `rescaled to unit rate so branch lengths are expected-substitutions-per-site (#163).\n`,
-            );
-        }
-    }
-
-    const lambda = json.insrate ?? 0.01;
-    let mu = json.delrate ?? lambda * 1.1;
-    const r = json.insextprob ?? json.delextprob ?? 0.5;
-
-    // TKF92 requires lambda < mu (strict inequality for finite-length sequences)
-    if (lambda >= mu) {
-        mu = lambda * 1.1;
-        process.stderr.write(
-            `Warning: insrate (${json.insrate}) >= delrate (${json.delrate}); ` +
-            `adjusted delrate to ${mu.toFixed(6)} (TKF92 requires lambda < mu)\n`
-        );
-    }
-
-    const indel: TKF92IndelParams = { lambda, mu, r };
-    return { params: { sub, indel }, alphabet };
-}
-
-/** Resolve an `--alphabet` spec to an Alphabet: a preset name (dna/rna/protein/codon) or a custom set
- *  parsed by the shared {@link parseAlphabet} (plain chars, or comma-separated tokens). */
-function resolveAlphabet(spec: string): Alphabet {
-    const s = spec.trim().toLowerCase();
-    if (s === 'codon' || s === 'codons') return codonAlphabet();
-    if (ALPHABET_PRESETS[s]) return parseAlphabet(ALPHABET_PRESETS[s]);
-    return parseAlphabet(spec);
-}
-
-/** Guess a single-character alphabet (dna | rna | protein) from a Stockholm alignment's residues, for
- *  the no-`-m`, no-`--alphabet` case. Any amino-acid-only letter ⇒ protein; U-without-T ⇒ rna; else dna.
- *  (Codon/token alphabets can't be told from DNA by residue set, so they need an explicit --alphabet.) */
-function detectAlphabet(stkContent: string): string {
-    const letters = new Set<string>();
-    for (const line of stkContent.split(/\r?\n/)) {
-        if (!line || line.startsWith('#') || line.startsWith('//')) continue;
-        const m = line.match(/^\S+\s+(.+)$/);   // "name   SEQ"
-        if (!m) continue;
-        for (const c of m[1].toUpperCase()) if (c >= 'A' && c <= 'Z') letters.add(c);
-    }
-    if ('DEFHIKLMPQRSVWY'.split('').some((c) => letters.has(c))) return 'protein';
-    if (letters.has('U') && !letters.has('T')) return 'rna';
-    return 'dna';
-}
-
-/** Build model parameters WITHOUT a -m file: the alphabet from `--alphabet`, the substitution matrix
- *  from a built-in proposal-ready model (auto-picked by alphabet, or `--subst-model`), and default
- *  TKF92 indel rates.  The substitution matrix is a CONSTANT proposal Q (uniform equilibrium for the
- *  parametric models); v1 does not yet re-fit equilibrium from the data (see warm-init / Phase 4b+). */
-function buildModellessParams(alphabetSpec: string, substModel?: string): { params: TKF92Params; alphabet: Alphabet } {
-    const alphabet = resolveAlphabet(alphabetSpec);
-    const kind = alphabetKind(alphabet);
-    const known = proposalModelRegistry.map((m) => m.name).join(', ');
-    const model = substModel ? proposalModelByName(substModel) : autoPickProposalModel(kind);
-    if (substModel && !model) {
-        throw new Error(`--subst-model '${substModel}' is not a known built-in model. Available: ${known}.`);
-    }
-    if (!model) {
-        throw new Error(`No built-in substitution model for --alphabet '${alphabetSpec}' (kind '${kind}'). Pass -m <model.json>, or --subst-model <one of: ${known}>.`);
-    }
-    const uniform = new Array(alphabet.length).fill(1 / alphabet.length);
-    const sub = model.buildProposalQ({ alphabet, observedFreqs: uniform });
-    const indel: TKF92IndelParams = { lambda: 0.01, mu: 0.011, r: 0.5 };
-    return { params: { sub, indel }, alphabet };
-}
-
-/**
- * True iff the model alphabet is a multi-character-token (F2.3 codon) alphabet —
- * i.e. at least one alphabet token spans more than one character.  The kernel is
- * alphabet-agnostic (integer SymIndex sequences), so a codon model runs through
- * the same moves/likelihood as a protein model; only the input PARSE and the
- * output WRITE need the per-column codon tokenizer, which the CLI wires when this
- * is true.  (An earlier `assertSingleCharAlphabet` guard blocked codon models at
- * the `mcmc`/`init` entry points; it was removed once the token-aware parse +
- * output round-trip landed.)
- */
-function isMultiCharAlphabet(alphabet: Alphabet): boolean {
-    return alphabet.some(tok => tok.length !== 1);
-}
-
-/**
- * Build the extended observed alphabet + tolerant decoder for an input
- * (ts/iupac.ts), plus (for a multi-char codon alphabet) the per-column
- * `tokenizeRow` splitter.  Use `ext.alphabet` everywhere the base alphabet was
- * passed to parsers / writers so degenerate/wildcard codes get valid indices and
- * round-trip on output; pass `decodeChar` (+ `tokenizeRow`) to `parseStockholm`.
- *
- * SINGLE-CHAR path (protein/DNA): `decodeChar` decodes one CHARACTER (lowercase
- * inserts uppercase, IUPAC degenerate codes → multi-one-hot wildcards, unknowns →
- * wildcard in lenient mode / throw in strict); `tokenizeRow` is undefined so
- * parseMSA falls back to one-char-per-column (byte-identical legacy behaviour).
- *
- * MULTI-CHAR path (codons): `tokenizeRow` = {@link tokenizeCodonRow} splits a row
- * into whole-codon columns (`'TTT'`, a `'---'` gap column, a `'***'` placeholder
- * column).  `decodeChar` then decodes one whole TOKEN: an all-gap-char token
- * (e.g. `'---'`) → -1 (gap) — this fixes the footgun where the default
- * per-character `decodeResidue` would compare a 3-char token against a 1-char gap
- * char and never see the gap; otherwise the codon token is looked up in the
- * extended (codon) alphabet, with `'?'` as the lenient wildcard.
- */
-function tolerantInput(baseAlph: Alphabet, strict: boolean): {
-    ext: ExtendedAlphabet; decodeChar: (c: string) => number;
-    tokenizeRow?: (row: string) => string[];
-} {
-    const ext = extendedObservedAlphabet(baseAlph);
-    const mode: InputTolerance = strict ? 'strict' : 'lenient';
-    if (!isMultiCharAlphabet(baseAlph)) {
-        return { ext, decodeChar: (c: string) => decodeResidue(c, ext, mode) };
-    }
-    // Codon (multi-char-token) path: decode a whole per-column TOKEN.
-    const GAP_CHARS = new Set(['-', '.', '~']);
-    const decodeToken = (tok: string): number => {
-        // A gap column is a run of gap characters (e.g. '---'); map to -1 so
-        // parseMSA drops it from the ungapped sequence but still lays a column.
-        if (tok.length > 0 && [...tok].every(ch => GAP_CHARS.has(ch))) return -1;
-        // Otherwise a residue codon (or the synthetic '?' wildcard): index it in
-        // the extended alphabet.  decodeResidue's single-char gap short-circuit
-        // never fires for a >1-char codon token, so this is the codon lookup.
-        return decodeResidue(tok, ext, mode);
-    };
-    return { ext, decodeChar: decodeToken, tokenizeRow: (row: string) => tokenizeCodonRow(row) };
-}
+// S2.3b: the model loading + input-parse + degree-2-suppression assembly, and the
+// tolerant-decoder / alphabet helpers it needs, are now the browser-safe,
+// FileResolver-threaded `ts/evolbrew/build-run.ts` — the CLI-side counterpart of
+// the web worker's `resolveRunInputs`.  Imported back here (the CLI is fs-tainted;
+// build-run is not) and re-exported for the file-resolver seam test + other CLI
+// commands (init / consensus / launch).
+import {
+    loadModel, isMultiCharAlphabet, tolerantInput, noteDegenerate, buildRunFromConfig,
+} from '../evolbrew/build-run';
+export { loadModel };
 
 /** Lenient tolerant `parseStockholm` for read-only consumers of sample traces
  *  (consensus / posterior-predictive / launch): a trace written by `mcmc` may
@@ -256,21 +84,6 @@ function tolerantInput(baseAlph: Alphabet, strict: boolean): {
 function parseStockholmLenient(content: string, baseAlph: Alphabet): ReturnType<typeof parseStockholm> {
     const { ext, decodeChar } = tolerantInput(baseAlph, false);
     return parseStockholm(content, ext.alphabet, '-', decodeChar);
-}
-
-/**
- * After parsing, count IUPAC degenerate / wildcard leaf observations (symbol
- * index >= baseSize) and note them.  All three Felsenstein tiers (TS, WASM,
- * WGSL) decode them to multi-one-hot leaves via the shared `buildObservationMap`
- * observation table, so this is purely informational.
- */
-function noteDegenerate(history: History, ext: ExtendedAlphabet, quiet: boolean): number {
-    let n = 0;
-    for (const seq of history.seqs.values())
-        for (const s of seq) if (s >= ext.baseSize) n++;
-    if (n > 0 && !quiet) process.stderr.write(
-        `Tolerant input: ${n} IUPAC degenerate/wildcard residue(s) decoded to multi-one-hot leaf observations.\n`);
-    return n;
 }
 
 // ============================================================
@@ -592,7 +405,7 @@ async function runFamiliesMode(
     for (const famPath of opts.families as string[]) {
         const content = fileResolver(famPath);
         let { history } = parseStockholm(content, ext.alphabet, '-', decodeChar);
-        noteDegenerate(history, ext, quiet);
+        noteDegenerate(history, ext, quiet, (m) => process.stderr.write(m));
         history = suppressDegree2Nodes(history);
         if (!isValidHistory(history)) process.stderr.write(`Warning: family '${famPath}' failed validation\n`);
         families.push(history);
@@ -895,126 +708,18 @@ async function executeMcmcRun(opts: any): Promise<void> {
             if (!quiet) process.stderr.write(`Wrote run manifest to ${manifestPath}\n`);
         }
 
-        // Load model (from -m), or build a modelless default (alphabet + built-in substitution model +
-        // default indel rates) when only --alphabet is given.
-        if (!quiet) process.stderr.write(modelPath ? 'Loading model...\n' : 'Building model from alphabet + built-in substitution model...\n');
-        let params: TKF92Params, alphabet: Alphabet;
-        try {
-            if (modelPath) {
-                ({ params, alphabet } = loadModel(modelPath, fileResolver));
-            } else {
-                let spec = (opts.alphabet as string | undefined) || undefined;
-                if (!spec) {
-                    spec = detectAlphabet(fileResolver(inputPath));
-                    if (!quiet) process.stderr.write(`Auto-detected alphabet: ${spec}\n`);
-                }
-                ({ params, alphabet } = buildModellessParams(spec, opts.substModel as string | undefined));
-            }
-        } catch (e) {
-            process.stderr.write(`Error: ${(e as Error).message}\n`);
-            process.exit(1);
-        }
-        if (!quiet && isMultiCharAlphabet(alphabet)) process.stderr.write(
-            `Multi-character-token (codon) alphabet detected (${alphabet.length} tokens); ` +
-            `parsing input with the per-column codon tokenizer.\n`);
-
-        // #145B: optional pluggable final target.  The chain PROPOSES with -m
-        // (cheap) but ACCEPTS against this substitution model (substitution-only
-        // swap; indel terms stay -m's).  Lets a cheap LG-proposal chain sample a
-        // mixture (e.g. LG+C10) posterior without paying the mixture Forward in
-        // the proposal — the accept rescores only changed columns (column memo).
-        let finalTarget: MCMCConfig['finalTarget'];
-        if (opts.finalTarget) {
-            const ftModel = loadModel(opts.finalTarget, fileResolver);
-            if (ftModel.alphabet.join('') !== alphabet.join('')) {
-                process.stderr.write(`Error: --final-target alphabet '${ftModel.alphabet.join('')}' must match -m alphabet '${alphabet.join('')}'.\n`);
-                process.exit(1);
-            }
-            const { makeSubstitutionSwapTarget } = await import('../substitution-swap-target');
-            const label = path.basename(opts.finalTarget).replace(/\.json$/i, '');
-            finalTarget = makeSubstitutionSwapTarget(ftModel.params.sub, label);
-            if (!quiet) process.stderr.write(
-                `Final target: substitution rescored under '${label}'; proposal + indel terms from '${modelPath ? path.basename(modelPath) : `built-in (${opts.alphabet})`}'.\n`);
-        }
-
-        if (!quiet) process.stderr.write('Parsing input alignment...\n');
-        const stkContent = fileResolver(inputPath);
-        // Tree-less input is accepted (like the web app): a Stockholm alignment with a `#=GF NH` tree
-        // takes the standard parse; a tree-less Stockholm or an aligned FASTA warm-initialises a BioNJ
-        // starting tree from the alignment-implied distances (the same warm-start `evolmoves init` /
-        // the web app use), seeded with THIS run's model params.
-        const inputFormat = detectInputFormat(stkContent);
-        // `ext`/`decodeChar` are also consumed downstream (output writing, degenerate reporting), so build
-        // the tolerant decoder unconditionally here regardless of which parse branch runs.
-        const { ext, decodeChar, tokenizeRow } = tolerantInput(alphabet, strictInput);
-        let initialHistory: History;
-        if (inputFormat === 'stockholm' && stockholmHasTree(stkContent)) {
-            ({ history: initialHistory } = parseStockholm(stkContent, ext.alphabet, '-', decodeChar, tokenizeRow));
-            noteDegenerate(initialHistory, ext, quiet);
-        } else if (inputFormat === 'stockholm' || inputFormat === 'fasta') {
-            // No tree in the input — build a BioNJ starting tree from the alignment.
-            let body = stkContent;
-            const format: DataFormat = inputFormat;
-            if (inputFormat === 'fasta') {
-                const split = splitCombinedFastaNewick(stkContent);
-                body = split.fasta;
-                if (split.newick && !quiet) process.stderr.write(
-                    'Note: an embedded Newick tree was found but is ignored here — a BioNJ starting tree is ' +
-                    'built instead. Use `evolmoves init --newick <tree>` to seed a specific tree.\n');
-            }
-            // Seed the BioNJ distance step with this run's model params (indel rates + representative Q/π).
-            const reprQ = params.sub.getRepresentativeDense();
-            const A = reprQ.getSize();
-            const qMat = reprQ.getMatrix();
-            const warmModel: WarmInitModelParams = {
-                lambda: params.indel.lambda, mu: params.indel.mu, r: params.indel.r,
-                Qsub: Array.from({ length: A }, (_, i) =>
-                    Array.from({ length: A }, (_, j) => qMat.get([i, j]) as number)),
-                pi: reprQ.getEqmProbs(),
-            };
-            let res: { history: History } | { needs: 'tree' };
-            try {
-                res = historyFromTreelessInput(body, format, alphabet, warmModel);
-            } catch (e) {
-                process.stderr.write(`Error: could not parse the tree-less alignment: ${(e as Error).message}\n`);
-                process.exit(1);
-            }
-            if ('needs' in res) {
-                process.stderr.write(
-                    'Error: the input sequences are not aligned (unequal lengths), so a starting tree cannot ' +
-                    'be built directly. Align them first, or run `evolmoves init -i <sequences.fa> -m ' +
-                    '<model.json>` to build an initial alignment + tree via the warm-start (FSA) pipeline, ' +
-                    'then run `mcmc` on its output.\n');
-                process.exit(1);
-            }
-            if (!quiet) process.stderr.write('No tree in input — warm-initialising a BioNJ starting tree.\n');
-            initialHistory = res.history;
-        } else {
-            process.stderr.write(
-                `Error: unrecognised input format for '${inputPath}'. Provide a Stockholm alignment ` +
-                '(optionally with a #=GF NH tree) or an aligned FASTA. A bare Newick tree needs a companion ' +
-                'alignment; unaligned sequences need `evolmoves init` first.\n');
-            process.exit(1);
-        }
-
-        // Mode-1 un-rooting: merge out the bifurcating (degree-2) root so topology
-        // moves operate on the unrooted tree — NNI reaches the edge it otherwise hides,
-        // and root-slides vanish.  Done HERE (before prior terms + time-tree setup) so
-        // terms/config/roots are all built against the suppressed history (suppressing
-        // later, e.g. inside runMCMC, would leave caller-built terms referencing the
-        // removed root).  Mode-2 (--time-tree) keeps its meaningful dated root.
-        if (!opts.timeTree) {
-            const before = GetTreeNodes(initialHistory.tree).size;
-            initialHistory = suppressDegree2Nodes(initialHistory);
-            const removed = before - GetTreeNodes(initialHistory.tree).size;
-            if (!quiet && removed > 0) {
-                process.stderr.write(`Un-rooted (untimed) tree: merged out ${removed} degree-2 node(s) → unrooted (degree-3) topology.\n`);
-            }
-        }
-
-        if (!isValidHistory(initialHistory)) {
-            process.stderr.write('Warning: Input history failed validation\n');
-        }
+        // S2.3b — model loading + input parse (Stockholm-with-tree OR BioNJ warm-start) +
+        // Mode-1 degree-2 root suppression + validation is now the browser-safe,
+        // FileResolver-threaded buildRunFromConfig (ts/evolbrew/build-run.ts).  The CLI kept
+        // the fs-existence pre-checks (above) + manifest writing; the OPTIONAL per-leaf
+        // annotation / deme feature glue (below) runs on the returned initialHistory.
+        // opts is passed AS-IS — the --time-tree implications were already applied above.
+        const built = await buildRunFromConfig(opts, fileResolver, {
+            log: (m) => process.stderr.write(m),
+            fail: (): never => process.exit(1),
+        });
+        let initialHistory = built.initialHistory;
+        const { params, alphabet, ext, decodeChar, stkContent, finalTarget } = built;
 
         // F1.6 — per-leaf annotation input data (static; consumed by downstream plugins such as the
         // phylogeography trait CTMC / MASCO, NOT part of the sequence likelihood).  Loaded HERE onto
@@ -1910,7 +1615,7 @@ initCommand
         }
 
         if (!quiet) process.stderr.write('Loading model...\n');
-        const { params: tkfParams, alphabet } = loadModel(modelPath);
+        const { params: tkfParams, alphabet } = loadModel(modelPath, fsFileResolver, (m) => process.stderr.write(m));
         const codonModel = isMultiCharAlphabet(alphabet);
         if (!quiet && codonModel) process.stderr.write(
             `Multi-character-token (codon) alphabet detected (${alphabet.length} tokens); ` +
@@ -2099,7 +1804,7 @@ consensusAlignmentCommand
             process.stderr.write(`Error: Model file not found: ${modelPath}\n`);
             process.exit(1);
         }
-        const { alphabet } = loadModel(modelPath);
+        const { alphabet } = loadModel(modelPath, fsFileResolver, (m) => process.stderr.write(m));
         const traceText = fs.readFileSync(inputPath, 'utf-8');
         // Split on `//` (end-of-record marker in Stockholm).
         const records = traceText.split(/^\/\/\s*$/m).map(r => r.trim()).filter(r => r.length > 0);
@@ -2225,7 +1930,7 @@ consensusTreeCommand
             process.stderr.write(`Error: Model file not found: ${modelPath}\n`);
             process.exit(1);
         }
-        const { alphabet } = loadModel(modelPath);
+        const { alphabet } = loadModel(modelPath, fsFileResolver, (m) => process.stderr.write(m));
         const traceText = fs.readFileSync(inputPath, 'utf-8');
         // Split on `//` (end-of-record marker in Stockholm), as consensus-alignment does.
         const records = traceText.split(/^\/\/\s*$/m).map(r => r.trim()).filter(r => r.length > 0);
@@ -2361,7 +2066,7 @@ posteriorPredictiveCommand
                 process.exit(1);
             }
         }
-        const { params, alphabet } = loadModel(modelPath);
+        const { params, alphabet } = loadModel(modelPath, fsFileResolver, (m) => process.stderr.write(m));
         const { history: observed } = parseStockholmLenient(fs.readFileSync(observedPath, 'utf-8'), alphabet);
         const traceText = fs.readFileSync(posteriorPath, 'utf-8');
         const records = traceText.split(/^\/\/\s*$/m).map(r => r.trim()).filter(r => r.length > 0);
@@ -2444,7 +2149,7 @@ marginalLikelihoodCommand
         const { runSteppingStone } = await import('../posterior/stepping-stone');
 
         if (!quiet) process.stderr.write('Loading model and parsing input...\n');
-        const { params, alphabet } = loadModel(modelPath);
+        const { params, alphabet } = loadModel(modelPath, fsFileResolver, (m) => process.stderr.write(m));
         const stkContent = fs.readFileSync(inputPath, 'utf-8');
         const { history: initialHistory } = parseStockholmLenient(stkContent, alphabet);
 

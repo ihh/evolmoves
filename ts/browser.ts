@@ -70,6 +70,12 @@ export * from './ancestral';
 export * from './ancestral-sampling';
 export * from './ancestral-target';
 
+// --- Host-agnostic run assembly (S2.3b) — the browser-safe input resolver that
+//     turns parsed opts + an injected FileResolver into the runnable {initialHistory,
+//     params, alphabet, …}. Its static closure is node-builtin-free (fs arrives only
+//     via the injected resolver); re-exported here to assert that. ---
+export * from './evolbrew/build-run';
+
 // --- Plugin / registry surfaces (pure declarations; no import-time side effects) ---
 export * from './plugin-registry';
 export * from './factor-registry';
