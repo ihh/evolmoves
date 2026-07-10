@@ -1010,6 +1010,51 @@ export async function buildAnalysisConfig(
                 timeTreeMovesTerm({ logScaleBound: 0.5 }),
                 timeTreeRateMovesTerm({ logScaleBound: 0.5, strict: !!opts.strictClock }),
             );
+            // F3.5 sampled tip-date uncertainty (\secref{coalescent}, tip-date uncertainty; proposed
+            // spec doc/proposals/tip-date-uncertainty-latex-amendment.md).  When a tip's sampling date
+            // is uncertain, its age is a random variable with a prior + a bounded slide move.  The
+            // user gives the uncertainty in DATE units (centred on the --dates point date); we convert
+            // to the AGE prior the term reads (age = dateOrigin − date).
+            if (opts.dateUncertainty) {
+                if (!tipDated) { log('Error: --date-uncertainty requires --dates (the point date each prior is centred on).\n'); fail(); }
+                const { tipDatePriorTerm, validateTipDateSpecs } = await import('./timetree/tip-dates');
+                type TDSpec = import('./timetree/tip-dates').TipDateSpec;
+                const nameToNode = initialHistory.nodeName?.nameToNode;
+                const specs: TDSpec[] = [];
+                for (const raw of String(opts.dateUncertainty).split('|').map((s: string) => s.trim()).filter(Boolean)) {
+                    const f = raw.split(':').map((s: string) => s.trim());
+                    const name = f[0] ?? '';
+                    const famName = (f[1] ?? '').toLowerCase();
+                    const params = (f[2] ?? '').split(',').map(Number);
+                    const node = nameToNode?.get(name);
+                    if (node === undefined) { log(`Error: --date-uncertainty '${raw}': no leaf named '${name}'.\n`); fail(); }
+                    if (degree(node!, tree) > 1) { log(`Error: --date-uncertainty '${raw}': node '${name}' is not a leaf.\n`); fail(); }
+                    const pointDate = sampleDates!.get(node!);
+                    if (pointDate === undefined) { log(`Error: --date-uncertainty '${raw}': leaf '${name}' has no --dates entry.\n`); fail(); }
+                    const pointAge = dateOrigin - (pointDate as number);
+                    let family: import('./timetree/tip-dates').LeafAgePriorFamily;
+                    if (famName === 'uniform') {
+                        if (params.length === 1 && Number.isFinite(params[0]) && params[0] > 0) {
+                            // half-width w (date units) ⇒ symmetric age window [pointAge−w, pointAge+w].
+                            family = { kind: 'uniform', lo: pointAge - params[0], hi: pointAge + params[0] };
+                        } else if (params.length >= 2 && params.slice(0, 2).every((x) => Number.isFinite(x)) && params[1] > params[0]) {
+                            // explicit date bounds [lo, hi] ⇒ age interval [origin−hi, origin−lo].
+                            family = { kind: 'uniform', lo: dateOrigin - params[1], hi: dateOrigin - params[0] };
+                        } else { log(`Error: --date-uncertainty '${raw}': uniform needs a positive half-width, or two increasing date bounds lo,hi.\n`); fail(); }
+                    } else if (famName === 'normal') {
+                        if (!(params.length >= 1 && Number.isFinite(params[0]) && params[0] > 0)) { log(`Error: --date-uncertainty '${raw}': normal needs a positive sd.\n`); fail(); }
+                        family = { kind: 'normal', mean: pointAge, sd: params[0] };
+                    } else { log(`Error: --date-uncertainty '${raw}': unknown family '${famName}' (uniform|normal).\n`); fail(); }
+                    specs.push({ node: node!, name, family });
+                }
+                validateTipDateSpecs(specs, tree);
+                priorTerms.push(tipDatePriorTerm({
+                    specs,
+                    windowScale: opts.tipDateWindow !== undefined ? parseFloat(String(opts.tipDateWindow)) : 1,
+                    weight: opts.weightTipDate !== undefined ? parseFloat(String(opts.weightTipDate)) : 1,
+                }));
+                if (!quiet) log(`Time-tree: ${specs.length} tip(s) with sampled date uncertainty (leaf-age prior + bounded slide move) registered.\n`);
+            }
             // F3.3 monophyly constraints + node-age calibrations (\secref{nodecalibration}).
             if (opts.constraint || opts.calibrate) {
                 const { monophylyConstraintTerm, firstNonConformingClade } = await import('./timetree/monophyly');
