@@ -15,6 +15,7 @@ import { LogTargetTerm } from '../priors';
 export interface TreePriorContext {
     mascoDemes?: string[];
     bdmmTypes?: string[];
+    seirPhydynDemes?: string[];
 }
 
 export interface TreePriorDescriptor extends PluginDescriptor {
@@ -197,6 +198,54 @@ export const treePriorRegistry: TreePriorDescriptor[] = [
                 gammaWeight: num(opts.weightPhydynGamma),
                 originWeight: num(opts.weightPhydynOrigin),
                 nWeight: num(opts.weightPhydynN),
+            });
+        },
+    },
+    {
+        name: 'seir-phydyn-tree-prior', displayName: 'Structured PhyDyn (multi-deme SIR coalescent)',
+        category: 'phylogeography', exclusiveGroups: ['phylogeography'],
+        description: 'Multi-deme SIR-structured coalescent (the structured sibling of --phydyn, coalescent analog of --bdmm): a deterministic per-deme SIR pins each deme\'s Ne_i(t); lineages carry a deme, coalesce within-deme, and migrate (MASCO-style). Delivers per-deme R_0, recovery rate γ, prevalence.',
+        flagKey: 'seirPhydyn', cliFlag: '--seir-phydyn', exclusiveGroup: 'tree-prior', impliesTimeTree: true,
+        outputs: ['timed-tree'],
+        requiresLeafAnnotations: ['phylogeography.deme'],
+        requiresInput: ['dates'],
+        requiredOptionKeys: ['seirPhydynDemeData'],
+        optionKeys: ['seirPhydynDemeData', 'seirPhydynDemes', 'seirPhydynPopulation', 'seirPhydynSampleN', 'seirPhydynR0Mean', 'seirPhydynR0Sd', 'seirPhydynGammaPrior', 'seirPhydynOriginPrior', 'seirPhydynMigPrior', 'seirPhydynSubsteps', 'weightSeirPhydynR0', 'weightSeirPhydynGamma', 'weightSeirPhydynOrigin', 'weightSeirPhydynMig', 'weightSeirPhydynN'],
+        groupNotes: [{
+            group: 'phylogeography',
+            whenActive: 'Structured PhyDyn (multi-deme SIR coalescent) is selected under Trees.',
+            always: 'Mechanistic structured-coalescent phylogeography is under Trees (structured PhyDyn).',
+        }],
+        impliesTimeTreeMessage: '--seir-phydyn implies --time-tree (Mode-2): the structured SIR coalescent scores node times (serial tip ages via --dates; per-leaf demes via --seir-phydyn-deme-data).',
+        parameters: [
+            { name: 'seirphydyn.R0', semanticType: 'positive-real', displayName: 'Per-deme R_0', description: 'Per-deme basic reproduction number (length-K vector).' },
+            { name: 'seirphydyn.gamma', semanticType: 'rate', displayName: 'Recovery rate γ', description: 'Shared pure recovery rate γ (no sampling removal in the coalescent).' },
+            { name: 'seirphydyn.origin', semanticType: 'positive-real', displayName: 'Origin height above root', description: 'Shared epidemic origin, sampled strictly above the root.' },
+            { name: 'seirphydyn.migration', semanticType: 'rate', displayName: 'Between-deme migration', description: 'Backward between-deme migration rates (K(K−1) off-diagonal).' },
+            { name: 'seirphydyn.N', semanticType: 'positive-real', displayName: 'Per-deme population N', description: 'Per-deme total (S+I) size — fixed unless --seir-phydyn-sample-n.' },
+        ],
+        operators: [{ name: 'seirphydyn.R0Slide', defaultWeight: 1 }, { name: 'seirphydyn.gammaSlide', defaultWeight: 1 }, { name: 'seirphydyn.originSlide', defaultWeight: 1 }, { name: 'seirphydyn.migSlide', defaultWeight: 1 }, { name: 'seirphydyn.NSlide', defaultWeight: 1 }],
+        build: async (opts, ctx) => {
+            const { seirPhydynTerm } = await import('./seir-phydyn');
+            const demes = ctx.seirPhydynDemes ?? [];
+            if (demes.length < 1) { process.stderr.write('Error: --seir-phydyn found no demes (empty --seir-phydyn-deme-data)\n'); process.exit(1); }
+            const parseList = (v: any) => String(v).split(',').map((s: string) => parseFloat(s.trim()));
+            return seirPhydynTerm({
+                demes,
+                annotationKind: 'phylogeography.deme',
+                populationSize: opts.seirPhydynPopulation ? parseList(opts.seirPhydynPopulation) : undefined,
+                sampleN: !!opts.seirPhydynSampleN,
+                subSteps: int(opts.seirPhydynSubsteps),
+                r0PriorLogMean: num(opts.seirPhydynR0Mean),
+                r0PriorLogSd: num(opts.seirPhydynR0Sd),
+                gammaPriorRate: num(opts.seirPhydynGammaPrior),
+                originPriorRate: num(opts.seirPhydynOriginPrior),
+                migPriorRate: num(opts.seirPhydynMigPrior),
+                r0Weight: num(opts.weightSeirPhydynR0),
+                gammaWeight: num(opts.weightSeirPhydynGamma),
+                originWeight: num(opts.weightSeirPhydynOrigin),
+                migWeight: num(opts.weightSeirPhydynMig),
+                nWeight: num(opts.weightSeirPhydynN),
             });
         },
     },

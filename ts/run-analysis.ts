@@ -58,6 +58,8 @@ export interface AnalysisResolvedInputs {
     mascoDemes?: string[];
     /** `--bdmm` type ordering (derived from the `--bdmm-deme-data` TSV). */
     bdmmTypes?: string[];
+    /** `--seir-phydyn` deme ordering (derived from the `--seir-phydyn-deme-data` TSV). */
+    seirPhydynDemes?: string[];
     /** Raw JSON text of a `--mixfrag <file>` (only when the flag is a path). */
     mixfragContent?: string;
     /** Raw JSON text of a `--sample-mixfrag <file>` (only when the flag is a path). */
@@ -154,6 +156,7 @@ export async function buildAnalysisConfig(
     const finalTarget = resolved?.finalTarget;
     const mascoDemes: string[] = resolved?.mascoDemes ?? [];
     const bdmmTypes: string[] = resolved?.bdmmTypes ?? [];
+    const seirPhydynDemes: string[] = resolved?.seirPhydynDemes ?? [];
     // Tree-prior selection (registry-driven, pure): recompute here so the module
     // is self-contained.  The CLI already computed the same value up-front to
     // drive its opts normalisation.
@@ -1068,7 +1071,7 @@ export async function buildAnalysisConfig(
             // Genealogy prior: the registry-selected tree prior (activeTreePrior, chosen above),
             // else the default panmictic coalescent.  MASCO's build reads the loaded demes.
             const genealogyPrior = activeTreePrior
-                ? await activeTreePrior.build(opts, { mascoDemes, bdmmTypes })
+                ? await activeTreePrior.build(opts, { mascoDemes, bdmmTypes, seirPhydynDemes })
                 : constantCoalescentTermFixedNe(Ne);
             priorTerms.push(
                 genealogyPrior,

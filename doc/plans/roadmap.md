@@ -98,7 +98,7 @@ Evidence cells are condensed to a status + a pointer; the full per-feature detai
 | F3/P1a BDSIR (mechanistic R_e(t)) | ✓ | `ts/timetree/bdsir.ts`, DB-validated. |
 | F3/P1b Parametric growth coalescent (exp + logistic) | ✓ | `ts/timetree/growth-coalescent.ts`, DB-validated. |
 | F3/P2 BDMM (multi-type structured birth-death-migration) | ✓ | `ts/timetree/bdmm.ts`, DB-validated. Remaining increments: ancestral-type reconstruction, sampled origin-frequency vector, time-skyline per-type R_e(t). §3 Phylodynamics. |
-| F3/P3a PhyDyn (ODE-structured SIR coalescent) | ✓ | `ts/timetree/phydyn.ts`, DB-validated; **I(t) trajectory rendering shipped** (trace-averaged `trajectory` report via the OutputType→renderer plumbing). Remaining: structured/multi-deme SEIR PhyDyn. §3 Phylodynamics. |
+| F3/P3a PhyDyn (ODE-structured SIR coalescent) | ✓ | `ts/timetree/phydyn.ts`, DB-validated; **I(t) trajectory rendering shipped** (trace-averaged `trajectory` report via the OutputType→renderer plumbing). **Structured/multi-deme SEIR PhyDyn SHIPPED** (`ts/timetree/seir-phydyn.ts`, `--seir-phydyn`; shares the structured-coalescent binary-tree requirement — see the tree-arity item in §3). §3 Phylodynamics. |
 | F3/P3b EpiInf | ~ | `ts/timetree/epiinf.ts` — the EXACT stochastic-epidemic tree likelihood, v1 the tractable LINEAR birth-death limit via the EpiInf master-equation ODE integration (`\secref{epiinf}`), reduces to `bdskyLogDensity`/`fbdLogDensity` (`epiinf.test.ts`), DB-gated (`_stat_db_epiinf`). `--epiinf` (registry-auto-wired). **Deferred:** the genuinely stochastic density-dependent SIS/SIR case (needs a particle-filter / pseudo-marginal likelihood). BDMM-Prime trajectories separate. §3 Phylodynamics. |
 
 ### F4 — Posterior summaries, model comparison, ecosystem
@@ -208,7 +208,8 @@ vs later where it helps.
   (a trace readout). `\secref{bdmm}` `\eqref{eq:bdmmprevalence}`; `bdmm.test.ts` + `trace-reports.test.ts`.
 
 **Later**
-- **Structured / multi-deme SEIR PhyDyn** (coalescent analog of BDMM) · *(L)*.
+- **✓ Structured / multi-deme SEIR PhyDyn** (coalescent analog of BDMM) — SHIPPED: `ts/timetree/seir-phydyn.ts` (per-deme SIR pins Ne_i(t); MASCO structured coalescent; per-deme R_0, γ, prevalence), wired via `--seir-phydyn` / `--seir-phydyn-deme-data`. v1 = SIR (no exposed compartment), independent per-deme SIRs coupled only through the genealogy's migration; density-only. Shares the structured-coalescent **binary-tree requirement** with MASCO/BDMM — see the tree-arity compatibility item below.
+- **★ Tree-shape (arity) plugin-compatibility declaration** — the pairwise-coalescent priors (coalescent / MASCO / SEIR-PhyDyn) require a ROOTED-BINARY tree and today each `throw`s ad-hoc on a non-binary node (crashes the run; MASCO + SEIR both hit it on the warm-start degree-3 root). Make it a DECLARED `PluginDescriptor` field (e.g. `requiresBinaryTree`) the framework enforces (normalise/root the warm-start to binary + clean −∞ reject as a backstop + disable arity-breaking moves), replacing the duplicated throws · *(M)* · §3 Kernel.
 - **BDMM increments**: ancestral-type reconstruction (`node-label` + outside pass),
   sampled origin-frequency vector, per-type time-skyline R_e(t) · *(M)*.
 - **F3.6 skyline Ne(t)** for MASCO; `--trait-ctmc` × `--masco` compose; multi-chain +

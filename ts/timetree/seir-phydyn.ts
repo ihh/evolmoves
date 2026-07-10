@@ -433,9 +433,16 @@ export function seirPhydynTerm(opts: SeirPhydynOpts): LogTargetTerm {
             const R0: number[] = [];
             for (let i = 0; i < K; i++) R0.push(Math.max(1.5, Util.exp(r0LogMean + r0LogSd * stdNormal(rng))));
             let u = rng(); while (u <= 0) u = rng();
-            const gamma = -Util.log(u) / gammaRate;
+            let gamma = -Util.log(u) / gammaRate;
             const N0: number[] = [];
             for (let i = 0; i < K; i++) N0.push(sampleN ? Util.exp(nLogMean(i) + nLogSd * stdNormal(rng)) : fixedN[i]);
+            // Draw migration BEFORE the origin-validity check and use it THERE (not a zero vector): a
+            // tree that requires cross-deme coalescence (a branching node whose children carry different
+            // demes) has density −∞ under ZERO migration, so a zero-mig validity check would ALWAYS fail
+            // and run the origin away to ∞ (bumping origin never fixes a migration-support violation).
+            // Floor each rate at 0.05 so some cross-deme flux is always feasible from the seed.
+            const mig: number[] = [];
+            for (let i = 0; i < nOff; i++) { let um = rng(); while (um <= 0) um = rng(); mig.push(Math.max(0.05, -Util.log(um) / migRate)); }
             let v = rng(); while (v <= 0) v = rng();
             // Seed the origin valid-BY-CONSTRUCTION (above rootAge AND large enough that the total
             // prevalence supports the sampled lineages) — the PhyDyn seed-validity landmine.
@@ -445,15 +452,19 @@ export function seirPhydynTerm(opts: SeirPhydynOpts): LogTargetTerm {
             try { demeOf = leafDemes(partial.history, kind, demes); } catch { demeOf = undefined; }
             if (nodeTimes && demeOf) {
                 const { nLeaves, rootAge } = seirPhydynTreeStats(partial.history.tree, nodeTimes, demeOf, K);
+                // Cap the seed γ to the tree timescale: an absurdly short infectious period (a rare
+                // Exp-tail γ draw) burns the epidemic out over the tree window ⇒ Ne→0 ⇒ −∞ that no
+                // origin bump can fix (a larger origin only lengthens the post-peak crash). The seed is
+                // just a valid starting point; the γ move explores the full prior from here.
+                gamma = Math.min(gamma, 3 / Math.max(rootAge, 0.1));
                 const gMin = gamma * (Math.min(...R0) - 1);
                 const growthFloor = gMin > 1e-9 ? Util.log(Math.max(2, nLeaves)) / gMin : Math.max(rootAge, 1) * 4;
                 origin = Math.max(rootAge * 1.5, growthFloor) + (-Util.log(v) / originRate) + 1e-6;
-                const mig0 = new Array<number>(nOff).fill(0);
                 // Recompute `sub` with the CURRENT origin each try (a coarse grid on a growing origin
                 // would go unstable → −∞ → runaway origin; capped by seirSirSubSteps).
                 for (let tries = 0; tries < 60 && !Number.isFinite(
                         seirPhydynLogDensity(partial.history.tree, nodeTimes, demeOf, K, R0, gamma, N0, 1, origin,
-                            mig0, opts.subSteps ?? seirSirSubSteps(R0, gamma, origin), nSub)); tries++) {
+                            mig, opts.subSteps ?? seirSirSubSteps(R0, gamma, origin), nSub)); tries++) {
                     origin = Math.max(origin * 1.5, rootAge + origin);
                 }
             }
@@ -462,11 +473,7 @@ export function seirPhydynTerm(opts: SeirPhydynOpts): LogTargetTerm {
                 [SEIR_GAMMA_SLOT, { kind: 'RealArray', value: [gamma] }],
                 [SEIR_ORIGIN_SLOT, { kind: 'RealArray', value: [origin] }],
             ]);
-            if (nOff > 0) {
-                const mig: number[] = [];
-                for (let i = 0; i < nOff; i++) { let um = rng(); while (um <= 0) um = rng(); mig.push(-Util.log(um) / migRate); }
-                m.set(SEIR_MIG_SLOT, { kind: 'RealArray', value: mig });
-            }
+            if (nOff > 0) m.set(SEIR_MIG_SLOT, { kind: 'RealArray', value: mig });
             if (sampleN) m.set(SEIR_NPOP_SLOT, { kind: 'RealArray', value: N0 });
             return m;
         },
