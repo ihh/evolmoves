@@ -39,6 +39,7 @@ export interface CompositeLoopConfig {
     lr?: number;
     seed?: number;
     config?: BidirMambaConfig;
+    gradClip?: number;                   // per-step gradient-norm clip (default 1.0)
 }
 
 interface LoggedMove { history: History; chosenClass: MoveClass; classLogProbs: Map<MoveClass, number>; }
@@ -105,6 +106,12 @@ async function onPolicyStep(
     if (used === 0) return 0;
     for (let j = 0; j < grad.length; j++) grad[j] /= used;
 
+    // Gradient-norm CLIP (naive REINFORCE otherwise explodes g_θ → exp overflow → degenerate policy).
+    let gnorm2 = 0; for (const gj of grad) gnorm2 += gj * gj;
+    const gnorm = Math.sqrt(gnorm2);
+    const clip = cfg.gradClip ?? 1.0;
+    if (gnorm > clip) for (let j = 0; j < grad.length; j++) grad[j] *= clip / gnorm;
+
     // Adam descent on L (minimise −Σ A·log π ⇒ ascend reward-weighted log-likelihood).
     const lr = cfg.lr ?? 0.02, b1 = 0.9, b2 = 0.999, eps = 1e-8;
     for (let j = 0; j < flat.length; j++) {
@@ -113,8 +120,7 @@ async function onPolicyStep(
         const mh = m[j] / (1 - b1 ** t), vh = v[j] / (1 - b2 ** t);
         flat[j] -= lr * mh / (Math.sqrt(vh) + eps);
     }
-    let gnorm = 0; for (const gj of grad) gnorm += gj * gj;
-    return Math.sqrt(gnorm);
+    return gnorm;   // pre-clip gradient norm (the diagnostic)
 }
 
 /** Multi-step on-policy training of the composite; returns the trained flat weights + per-step grad norms. */

@@ -51,10 +51,18 @@ export interface ActiveMove {
 export function policyWeights(
     active: ActiveMove[], policy: MoveTypePolicy, ctx: MoveTypePolicyCtx,
 ): number[] {
-    return active.map(a => {
+    // g_θ per active move (0 for a zero-weight or unclassified move — no residual).
+    const g = active.map(a => (a.weight > 0 && a.cls !== undefined) ? policy.classResidual(a.cls, ctx) : 0);
+    // Subtract max g_θ before exp() for NUMERICAL STABILITY: the common factor exp(−maxG) cancels in the
+    // normalised selection AND in the shift-invariant logProbOf, so the distribution is identical (and
+    // bit-identical at g≡0, where maxG=0). Without it a trained/large g_θ overflows exp → Inf → every active
+    // weight collapses to 0 → a degenerate/invalid selection.
+    let maxG = -Infinity;
+    for (let i = 0; i < active.length; i++) if (active[i].weight > 0 && g[i] > maxG) maxG = g[i];
+    if (!Number.isFinite(maxG)) maxG = 0;
+    return active.map((a, i) => {
         if (!(a.weight > 0)) return 0;
-        if (a.cls === undefined) return a.weight;
-        const w = a.weight * Util.exp(policy.classResidual(a.cls, ctx));
+        const w = a.weight * Util.exp(g[i] - maxG);
         return Number.isFinite(w) && w > 0 ? w : 0;
     });
 }
