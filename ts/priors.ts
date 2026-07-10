@@ -355,7 +355,7 @@ export interface Operator {
 
 /**
  * F2.8 collection-level operator (`doc/plans/compatibility-by-default.md` §3f;
- * `doc/proposals/linkage-multifamily-latex-amendment.md`).  Unlike an
+ * `doc/archive/proposals/linkage-multifamily-latex-amendment.md`).  Unlike an
  * {@link Operator} — which sees ONE `ChainState` — a `CollectionOperator`
  * resamples a SHARED (`'global'`-scoped) parameter by pooling a data-informed
  * step ACROSS ALL families: its proposal may sum sufficient statistics over the

@@ -201,7 +201,7 @@ the scheme would require. Nothing above is changed — this is additive._
 ### R.1 What this proposal *is*, relative to the existing TKF-DP work
 
 This is a **strategy proposal for the same problem** that the F2.5b plan
-(`doc/plans/f25b-dp-column-clustering.md`) and the LaTeX spec
+(`doc/archive/f25b-dp-column-clustering.md`) and the LaTeX spec
 (`\secref{tkfdp}`, Appendix B) already address: **alignment-changing coarse
 moves invalidate the column partition $B$.** It is not a new model.
 

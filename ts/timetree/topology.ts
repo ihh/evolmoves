@@ -9,7 +9,7 @@
  * only the attachment sub-proposal — and the one factor it contributes to the
  * acceptance ratio — changes.  This module provides that attachment density as a
  * pure, independently-tested function; wiring it into the augmented-MH kernel is
- * tracked in `doc/proposals/f3-increment6-timevalid-spr-handoff.md`.
+ * tracked in `doc/archive/f3-increment6-timevalid-spr-handoff.md`.
  *
  * Given the CONTRACTED tree T' (after pruning the subtree rooted at x at its
  * parent j and contracting i–j–k to i–k) with node ages {t_n}, a new parent m

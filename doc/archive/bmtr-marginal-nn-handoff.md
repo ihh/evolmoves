@@ -99,7 +99,7 @@ formalises; the coordinate seam is its natural extension and does not need a new
 - BMTR plan + LaTeX: `doc/plans/batched-multitry-reattachment.md`, `doc/tex/batch-reattach.tex`
   (`\secref{batchreattach}`).
 - NN kernel: `doc/plans/nn-kernel-kickoff.md`, `doc/tex/nn-kernel.tex`
-  (`\secref{nnresidual}`/`\secref{nnkernel}`), `doc/proposals/nn-candidate-scorer-latex-amendment.md`.
+  (`\secref{nnresidual}`/`\secref{nnkernel}`), `doc/archive/proposals/nn-candidate-scorer-latex-amendment.md`.
 - The firewall + branch seam: `priors.ts:AttachScorerCtx`, `mcmc-runner.ts:reattachWeight`,
   `\secref{pluggableattach}`, [[prunegraftalign-mtm-wz-db-exact]], [[extension-i-pluggable-attachment]].
 - Peel primitive: `ts/carried-clv.ts:insideOutsideMessages`, `ts/felsenstein-marginals.ts`.

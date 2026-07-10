@@ -38,7 +38,7 @@ tree-invariant column identity, before the topology DB gate.
 
 (original dependency note, for context:)
 
-## ⚠️ DEPENDS ON the born-only repair amendment (doc/proposals/dp6-born-only-amendment.md)
+## ⚠️ DEPENDS ON the born-only repair amendment (doc/archive/proposals/dp6-born-only-amendment.md)
 
 Ian's insight (2026-06-27): the region-based repair (re-draw EVERY in-region column) is DB-correct
 but OVER-CONSERVATIVE — it gratuitously dissolves the couplings of UNCHANGED columns.  The minimal

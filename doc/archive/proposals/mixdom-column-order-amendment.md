@@ -156,7 +156,7 @@ the precise object the $\psi$-marginal yields, plus the `\eqref{eq:mixdom-colkey
   `mixdomColumnOrder` reproduces its `sorted(lineage_id)` order and the score matches `f64`; regenerate
   / re-point the `mixdom-oracle.json` golds to creation order (the current golds use the hand-typed
   order). Then the joint-$(H,\psi)$ DB gate (mirroring `_stat_indel_ordering_joint_db`) under MixDom.
-- **Docs** — `memory/mixdom-port.md`, `doc/proposals/indel-ordering-plugin.md` (note the column-order
+- **Docs** — `memory/mixdom-port.md`, `doc/archive/proposals/indel-ordering-plugin.md` (note the column-order
   composer), plugin-author guide if the composer is a reusable surface.
 
 ## 5. Stability under reload and topology sampling (the reason for the leaf-label key)

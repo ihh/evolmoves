@@ -1,6 +1,6 @@
 /**
  * The reusable indel-ordering plugin (`ts/indel-ordering.ts`, route B of
- * `doc/proposals/indel-ordering-plugin.md`).  P0 coverage:
+ * `doc/archive/proposals/indel-ordering-plugin.md`).  P0 coverage:
  *   - mechanics: the term seeds the `'indel.ordering'` slot with per-branch paths consistent with the
  *     sequence lengths; `logProb` is 0; the slot codec round-trips losslessly.
  *   - the `resampleOrdering` proposal Hastings ratio equals `log q(ψ_old) − log q(ψ_new)` exactly

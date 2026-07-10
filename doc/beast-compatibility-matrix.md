@@ -39,7 +39,7 @@ Conversely, EvolMoves's alignment uncertainty is a capability BEAST lacks.
 |---|---|---|---|
 | `<trait traitname="date" value="A=x,B=y">` (TraitSet) | `--dates <tsv>` | ✓ | Decimal-year values written to a dates TSV. |
 | `<date value=>` per-taxon child (BEAST1) | `--dates <tsv>` | ✓ | Same path. |
-| `<trait traitname="location">` / typeTrait | `--masco-deme-data` / `--trait-data` TSV | ✓ | Discrete trait → deme/trait TSV. |
+| `<trait traitname="location">` / typeTrait | `--masco-deme-data` (under `--masco`) / trait TSV | ~ | The discrete-trait TSV is always written, but a phylogeography *flag* is auto-emitted only as `--masco-deme-data` when the tree prior is Mascot. A plain Lemey trait-CTMC run (`--trait-ctmc` / `--trait-data`) is not auto-wired — pass the emitted TSV manually. |
 | `<attr name= value=>` per-taxon (BEAST1) | trait TSV | ✓ | Same path. |
 | Calendar-date STRINGS (`2011-05-03`) | — | ✗ | EvolMoves takes numeric decimal years only. Convert dates first. |
 | Sampled tip-date UNCERTAINTY (date prior + move) | — | ✗ | EvolMoves fixes dated leaf ages; no tip-date sampling. |
@@ -57,9 +57,10 @@ Conversely, EvolMoves's alignment uncertainty is a capability BEAST lacks.
 | `FossilizedBirthDeath` | `--fbd` | ✓ | Serial sampling through time at rate ψ (dated tips). |
 | `SABirthDeathModel` (sampled ancestors) | `--fbd` | ~ | EvolMoves `--fbd` has NO sampled-ancestor moves (each sample is a terminal tip); warns. |
 | `BirthDeathSkylineModel` / `…Serial` (bdsky) | `--bdsky` (+ `--bdsky-intervals`, `--bdsky-rho`) | ~ | R_e(t) skyline. EvolMoves reparam: R_e, δ=becomeUninfectious, s=samplingProportion. Interval count read from `reproductiveNumber` dimension; explicit priors/change-times need manual review. |
+| `BDSIR` (mechanistic SIR birth-death, bdsky package) | `--bdsir` *(opt-in)* | ✗ | EvolMoves ships `--bdsir` (mechanistic SIR birth-death → R₀, susceptible population, prevalence — the birth-death analog of `--phydyn`), but the **converter does not detect it**; enable manually. Recorded as unsupported auto-detection. |
 | `BDMM` / `BDMM-Prime` (multi-type BD) | `--bdmm` | ✓ | Multi-type / structured birth-death-migration (per-type R_e + between-type migration). Per-leaf types via `--bdmm-deme-data` (a leaf→type TSV; use the emitted trait TSV if the XML carries a type trait). v1 is density-only (ancestral-type reconstruction + sampled origin-frequency deferred). |
 | `Mascot` / structured coalescent (MultiTypeTree) | `--masco` + `--masco-deme-data` | ✓ | First-order structured coalescent; needs a per-leaf deme trait. Serial tips supported. |
-| `PhyDyn` (SIR/SEIR ODE coalescent) | `--phydyn` | ~ | ODE-structured SIR coalescent (R₀, recovery rate γ, prevalence) — the coalescent analog of `--bdsir`. Not auto-detected (PhyDyn XML encodes an arbitrary ODE model); opt-in in EvolMoves for the single-population SIR case. Structured/SEIR PhyDyn is a later increment. |
+| `PhyDyn` (SIR/SEIR ODE coalescent) | `--phydyn` *(opt-in)* | ✗ | EvolMoves ships `--phydyn` (ODE-structured SIR coalescent → R₀, recovery rate γ, prevalence — the coalescent analog of `--bdsir`), but the **converter does not detect PhyDyn** (its XML encodes an arbitrary ODE); a PhyDyn model falls through to the default coalescent. Enable `--phydyn` manually for the single-population SIR case. Structured/SEIR PhyDyn is a later increment. |
 | `BayesianSkyline` / `SkyGrid` / `ExtendedBayesianSkyline` | *(fallback)* | ✗ | No non-parametric coalescent skyline in EvolMoves. Fallback: parametric growth (`--growth-coalescent-*`) or `--bdsky` (piecewise-constant BD). Recorded as unsupported. |
 
 ## Substitution models
@@ -72,8 +73,9 @@ Conversely, EvolMoves's alignment uncertainty is a capability BEAST lacks.
 | Empirical protein (LG / WAG / JTT / Dayhoff / cpREV / mtREV / Blosum62) | *(-m model JSON)* | ~ | Supplied via `-m` (e.g. the bundled LG/WAG JSON), not a flag; no substitution-parameter sampling. Warns. |
 | Protein +C profile mixture (CAT-like) | `--sample-cmixture` / `--sample-cat` | ~ | Not auto-detected from BEAST (BEAST rarely runs these); available in EvolMoves if the user opts in. Not mapped automatically. |
 | Codon GY94 / MG94 (single ω, M0) | `--sample-gy-omega` | ✓ | Goldman-Yang dN/dS. Requires a 61-codon model (`-m ecm-rest.json`); κ fixed at 2 unless `--sample-gy-kappa`. |
-| Per-site selection (FUBAR / M8 / RenaissanceCounting) | `--sample-site-omega` | ~ | Per-site ω mixture. FIXED-ALIGNMENT (alignment + topology moves disabled). Detected heuristically from spec/id. |
-| Branch-site / two-ratio (foreground clade) | `--branch-omega <taxa>` | ~ | Foreground clade's taxa must be supplied manually (the XML clade isn't auto-resolved to leaf names). Warns. |
+| Per-site selection (FUBAR / M8 / RenaissanceCounting) | `--sample-site-omega` | ~ | Per-site ω mixture. FIXED-ALIGNMENT (alignment + topology moves disabled). Detected heuristically from spec/id; converter DOES emit the flag. |
+| Two-ratio branch model (foreground clade) | `--branch-omega <taxa>` | ~ | Per-branch ω (PAML two-ratio). The **converter emits no flag** (warning only — the XML clade isn't auto-resolved to leaf names); supply the foreground taxa manually. FIXED topology. |
+| Branch-SITE model A (`BranchSiteModel`) | `--branch-site-omega <taxa>` | ~ | The full PAML branch-site test (a fraction of foreground sites under ω₂≥1 vs purifying/neutral background). Converter emits no flag (warning only); supply taxa manually. FIXED alignment + topology. |
 
 ## Site model (rate heterogeneity)
 
@@ -81,14 +83,14 @@ Conversely, EvolMoves's alignment uncertainty is a capability BEAST lacks.
 |---|---|---|---|
 | `siteModel gammaCategoryCount="K"` (+Γ) | `--gamma K` | ✓ | Yang median discrete-Γ. |
 | `proportionInvariant` (+I) | `--invariable` | ✓ | Invariable-sites class. |
-| RASER / covarion (heterotachy across lineages) | `--sample-raser` | ~ | EvolMoves ships covarion/SSRV, but BEAST's covarion package isn't auto-detected; opt-in in EvolMoves. |
+| RASER / covarion (heterotachy across lineages) | `--sample-raser` / `--sample-raser-persite` | ~ | EvolMoves ships covarion/SSRV (global-ν `--sample-raser`; per-site rate-shift detection `--sample-raser-persite`, reporting per-site P(ν>0) + a shift-branch report), but BEAST's covarion package isn't auto-detected; opt-in in EvolMoves. |
 
 ## Clock models
 
 | BEAST2 construct | EvolMoves target | Status | Notes |
 |---|---|---|---|
-| `StrictClockModel` | `--time-tree` (strict is the Mode-2 baseline) | ✓ | No extra flag; strict is the default. |
-| `UCRelaxedClockModel` (UCLN, lognormal) | `--time-tree` UCLN relaxed clock | ✓ | The default Mode-2 relaxed clock; tune with `--clock-mean` / `--clock-sd`. |
+| `StrictClockModel` | `--strict-clock` | ~ | One shared clock rate. **Converter caveat:** the dated-time-tree default is the UCLN *relaxed* clock, so a faithful strict run needs `--strict-clock` — but the converter currently emits only `--time-tree` (⇒ UCLN semantics) with a warning. Add `--strict-clock` manually. |
+| `UCRelaxedClockModel` (UCLN, lognormal) | `--time-tree` UCLN relaxed clock | ✓ | The default dated-time-tree relaxed clock; tune with `--clock-mean` / `--clock-sd`. |
 | `UCRelaxedClockModelExponential` (UCED) | `--time-tree` UCLN | ✗ | EvolMoves ships the LOGNORMAL relaxed clock only; UCLN used as the closest. Recorded as unsupported. |
 | Random Local Clock (RLC) | `--time-tree` UCLN | ✗ | No random-local-clock; UCLN fallback. Recorded as unsupported. |
 
@@ -123,6 +125,12 @@ UCED→UCLN) — that fallback is emitted with a `warning`.
 The caller (a future `evolmoves import` subcommand, or the test harness) prints
 `warnings` + `unsupported` so nothing is lost.
 
-Roll-up over the current example library + the unsupported-path tests:
-**~28 distinct BEAST constructs mapped** — roughly **17 full (✓)**,
-**8 partial (~)**, **6+ unsupported (✗, with fallbacks)**.
+Roll-up over the current matrix (the seven construct tables above, excluding
+the "things EvolMoves has that BEAST does not" table):
+**~47 distinct BEAST constructs catalogued** — roughly **25 full (✓)**,
+**14 partial (~)**, **8 unsupported / opt-in-only (✗, with fallbacks)**.
+
+Two known **converter gaps** (code, not doc): `StrictClockModel` emits only
+`--time-tree` rather than `--strict-clock` (`ts/io/beast-import.ts`, `mapClockModel`),
+and branch-site / two-ratio detection emits a warning but no `--branch-omega` /
+`--branch-site-omega` flag. Fixing either in code would upgrade its row's status.
