@@ -274,6 +274,12 @@ class CatProfileSlideOperator implements Move {
         const alphaRev = piNew.map(p => kappa * p);
         // Hastings ratio for the Dirichlet-RW proposal: q(old|new)/q(new|old).
         const logHR = logDirichletDensity(piOld, alphaRev) - logDirichletDensity(piNew, alphaFwd);
+        // Numerical guard: a profile component that underflows toward 0 makes κ·π have a ~0
+        // Dirichlet concentration, whose density (log Γ(≈0)) blows up to a non-finite value; a
+        // non-finite proposal Hastings ratio is a clean self-reject (returning −∞ leaves the state
+        // unchanged — DB-safe, no NaN into the runner's logAccept).  Never fires in the typical
+        // (near-uniform) profile regime, so it is bit-neutral for the fixed-alignment sampler.
+        if (!Number.isFinite(logHR)) return { proposed: state, logHR: -Infinity };
 
         const newProfiles = profiles.map((p, i) => i === c ? piNew : p);
         const extra = new Map(state.extra);
