@@ -181,7 +181,8 @@ export const coreMoveRegistry: Record<Exclude<MoveType, 'termOperator'>, CoreMov
             // single-try (K=1) is its only structural difference from reattachMtm.
             return await ctx.reattachMTMProposal(
                 ctx.forkRng(ctx.rng), ctx.current, ctx.iterParams, ctx.config.bandWidth, ctx.priorLogProb, ctx.proposalSeqCap,
-                { realign: true, K: 1, pendant: 'inherited', attach: ctx.cfgAttach, logTrajectory: ctx.config.logTrajectory }, ctx.currentExtra, ctx.terms,
+                { realign: true, K: 1, pendant: 'inherited', attach: ctx.cfgAttach, logTrajectory: ctx.config.logTrajectory,
+                  realignOnlyWhenNecessary: ctx.config.realignOnlyWhenNecessary }, ctx.currentExtra, ctx.terms,
             );
         },
     },
@@ -309,7 +310,8 @@ export const coreMoveRegistry: Record<Exclude<MoveType, 'termOperator'>, CoreMov
             // the asymmetric node-first selection).  \secref{attachpolicy}.
             return await ctx.reattachMTMProposal(
                 ctx.forkRng(ctx.rng), ctx.current, ctx.iterParams, ctx.config.bandWidth, ctx.priorLogProb, ctx.proposalSeqCap,
-                { realign: true, K: 1, pendant: 'inherited', attach: 'nn' }, ctx.currentExtra, ctx.terms,
+                { realign: true, K: 1, pendant: 'inherited', attach: 'nn',
+                  realignOnlyWhenNecessary: ctx.config.realignOnlyWhenNecessary }, ctx.currentExtra, ctx.terms,
             );
         },
     },

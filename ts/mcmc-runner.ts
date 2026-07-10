@@ -101,6 +101,87 @@ export interface AttachmentPoint {
     targetBranch: BranchKey;
 }
 
+/** The invariant part of an attachment `(i,j,k,l,n,x)` — the structural inputs a
+ *  `reattachMTM` regraft is a function of, EXCLUDING any sampled midpoint/guide/rng.
+ *  {@link AttachmentPoint} is assignable to it (it just carries `targetBranch` too). */
+export type InvariantAttachment = { i: Node; j: Node; k: Node; l: Node; n: Node; x: Node };
+
+/**
+ * F2.10 Part 1 — cross-topology-persistent pendant matches (\secref{minimalrealignenvelope}).
+ *
+ * A PURE function of the INVARIANT attachment `(i,j,k,l,n,x)` and the current
+ * `history` (never of a sampled guide/rng): the subset of matches on the pendant
+ * branch `j↔x` whose homology survives the topology change UNCHANGED.
+ *
+ * The move relocates `x` from hanging off `j` (between `i,k`) to hanging off `m=j`
+ * grafted at the midpoint of `(l,n)`.  In the non-realigning regraft (\prunegraft /
+ * {@link pruneGraftForward}, and the carried construction {@link buildCarriedHPrime})
+ * `x`'s matches CARRY THROUGH the NEAR endpoint `e` of `(l,n)` — the endpoint reached
+ * first walking out from `x` (via {@link nearFarEndpoints}; in an oriented attachment
+ * `e === l`).  So a match `(p_j,p_x)` on `j↔x` is *cross-topology-persistent* iff `x`'s
+ * residue `p_x` is ALSO aligned (co-columnar in the MSA) to a residue of `e`: then the
+ * carry places `p_x` in the same MSA column with the same homology partners, whether
+ * `x` is read at `j` or at `m` (which duplicates `e`).  If `p_x` is NOT co-columnar with
+ * `e`, carrying it would change its homology, so the match is treated as NON-persistent
+ * (CONSERVATIVE: when in doubt, do not certify persistence — a mis-certification could
+ * wrongly downgrade a realign that genuinely moves `x`).
+ *
+ * Part 2 (`MinimalRealignEnvelope`) reuses exactly this set as the pin set; Part 1 only
+ * uses {@link allMatchesPersistent} to decide the DB-safe PGA→PG / NNIA→NNI downgrade.
+ *
+ * @returns the persistent pendant matches as `[p_j, p_x]` position pairs (a subset of
+ *          `GetPair(msa, j, x)`, in ascending `p_j` order).
+ */
+export function crossTopologyPersistentMatches(
+    history: History,
+    att: InvariantAttachment,
+): [number, number][] {
+    return pendantPersistence(history, att).persistent;
+}
+
+/**
+ * F2.10 Part 1 — is the realign UNNECESSARY?  True iff EVERY match on the pendant
+ * branch `j↔x` is cross-topology-persistent ({@link crossTopologyPersistentMatches}),
+ * i.e. `x`'s homology is topology-invariant under this attachment, so the non-realigning
+ * \prunegraft / NNI reproduces the same MSA and a PGA/NNIA realign at the same
+ * attachment does no new work.  Vacuously true for an empty pendant (no `j↔x` match to
+ * disturb).  DB-safe to act on: PG/NNI are already DB-validated, so a downgrade adds no
+ * new acceptance math — an over-eager predicate is at worst a mixing regression, never a
+ * correctness bug (see {@link ReattachOpts.realignOnlyWhenNecessary}).
+ */
+export function allMatchesPersistent(
+    history: History,
+    att: InvariantAttachment,
+): boolean {
+    const { persistent, aJxSize } = pendantPersistence(history, att);
+    return persistent.length === aJxSize;
+}
+
+/** Shared core of {@link crossTopologyPersistentMatches} / {@link allMatchesPersistent}
+ *  (one `BuildMSA`).  See `crossTopologyPersistentMatches` for the persistence rule. */
+function pendantPersistence(
+    history: History,
+    att: InvariantAttachment,
+): { persistent: [number, number][]; aJxSize: number } {
+    const { j, x, l, n } = att;
+    // NEAR endpoint e of the target edge (l,n): the endpoint x's matches carry through
+    // in buildCarriedHPrime.  In an oriented attachment l IS the near endpoint, but
+    // resolve via nearFarEndpoints so the predicate matches the carry reference exactly
+    // regardless of l/n labelling.
+    const e = nearFarEndpoints(history.tree, x, l, n)[0];
+    const msa = BuildMSA(history);
+    const a_jx = GetPair(msa, j, x);   // pendant matches (old topology): pairs [p_j, p_x]
+    const a_ex = GetPair(msa, e, x);   // x's homology to the near endpoint (the carry): [p_e, p_x]
+    // The set of x-residues co-columnar with e (i.e. matched through the carry).
+    const xMatchedToE = new Set<number>();
+    for (const [, px] of a_ex.getPairs()) xMatchedToE.add(px);
+    const persistent: [number, number][] = [];
+    for (const [pj, px] of a_jx.getPairs()) {
+        if (xMatchedToE.has(px)) persistent.push([pj, px]);
+    }
+    return { persistent, aJxSize: a_jx.size() };
+}
+
 /** A candidate target branch for an attachment at `(j, x)`, with its `i/k/l/n`
  *  orientation (the `j`-half of an {@link AttachmentPoint}).  `dist` is the graph
  *  distance (edge count) from `j` to the near, `j`-reachable endpoint `l` — used
@@ -679,6 +760,7 @@ import {
     sampleDeferredWinnerPendant,
     pruneGraftCarriedLogSub,
     PruneGraft,
+    nearFarEndpoints,
     SampleSubtree,
     SamplePaths,
     logSplitAndAlignProb,
@@ -1060,6 +1142,15 @@ export interface MCMCConfig {
      *  (default 1, = bali-phy-like) is the inverse-temperature. */
     reattachAttach?: 'uniform' | 'likelihood';
     reattachAttachBeta?: number;
+    /** F2.10 Part 1 (\secref{minimalrealignenvelope}): when true, a realigning
+     *  single-target Mode-1 reattachment (PGA / NNIA) downgrades to its non-realigning
+     *  sibling (PG / NNI) whenever the sampled attachment's pendant homology is fully
+     *  cross-topology-persistent — i.e. carrying the alignment through reproduces the
+     *  same MSA, so a realign at that attachment does no new work.  DB-SAFE: PG/NNI are
+     *  already DB-validated; the downgrade adds no new acceptance math, only skips a
+     *  no-op realign.  Default (unset) = OFF ⇒ existing chains stay byte-identical.
+     *  ({@link ReattachOpts.realignOnlyWhenNecessary}.) */
+    realignOnlyWhenNecessary?: boolean;
     /** BMTR (\secref{batchreattach}) tunables.  `bmtrCandidates` is N, the trial-set
      *  size (N ≥ |candidate branches| ⇒ EXHAUSTIVE — every branch tried once, g inert;
      *  N < |cands| ⇒ SUBSAMPLED ∝ g).  `bmtrExternal` is the external proposal g
@@ -2332,6 +2423,15 @@ export type PendantPolicy = 'inherited' | { rate: number };
  *  (\secref{prunegraftalign}: \pgmtm/\pgamtm). */
 export interface ReattachOpts {
     realign: boolean;              // true ⇒ \pgamtm (w_z weight); false ⇒ \pgmtm
+    /** F2.10 Part 1 (\secref{minimalrealignenvelope}): when true AND `realign` is true,
+     *  the single-target Mode-1 reattachment DOWNGRADES to the non-realigning \prunegraft
+     *  (PGA→PG / NNIA→NNI) whenever the sampled attachment's pendant homology is fully
+     *  cross-topology-persistent ({@link allMatchesPersistent}) — i.e. the realign would
+     *  do no new work.  DB-safe: PG/NNI are already DB-validated, so the downgraded move
+     *  adds no new acceptance math; the only effect is a (rare, conservative) skip of a
+     *  no-op realign.  Ignored in the batched (BMTR) and dated single-target paths.
+     *  Default (unset) = OFF, keeping the existing chains byte-identical. */
+    realignOnlyWhenNecessary?: boolean;
     K: number;                     // length-tuple tries on the one target branch
     pendant: PendantPolicy;
     /** Attachment policy (\secref{attachpolicy}):
@@ -2607,6 +2707,19 @@ export async function reattachMTMProposal(
         att = await attachmentProposal.sample(rng, history, nniOnly, selectionSink);
         if (att === null) return rejectP();
         ({ i, j, x, k, l, n } = att);
+        // F2.10 Part 1 (\secref{minimalrealignenvelope}): DB-safe realign downgrade.  If
+        // this is a realigning single-target Mode-1 move (PGA/NNIA) AND the sampled
+        // attachment's pendant homology is fully cross-topology-persistent, the realign
+        // does no new work — carry the alignment through instead (\prunegraft: PGA→PG /
+        // NNIA→NNI).  PG/NNI are already DB-validated, so this adds no new acceptance
+        // math (it just chooses the non-realigning forward below).  Rebind `opts` to a
+        // local copy with `realign:false` so the `forward` closure + weight algebra pick
+        // the PG path; every other field is preserved.  Batched/dated paths never reach
+        // here.  `att` is the invariant `{i,j,k,l,n,x}` — the predicate is a pure function
+        // of it, not of any sampled midpoint/guide (the direction-symmetry requirement).
+        if (opts.realignOnlyWhenNecessary && opts.realign && allMatchesPersistent(history, att)) {
+            opts = { ...opts, realign: false };
+        }
     }
 
     // Per-candidate forward dispatched on realign: \pgamtm realigns
