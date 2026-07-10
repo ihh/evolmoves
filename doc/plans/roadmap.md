@@ -315,10 +315,16 @@ is `doc/plans/compatibility-by-default.md`. S1 (`beastToBuilderConfig`) + the tw
 fixes shipped this session.
 
 **Near-term**
-- **`evolmoves import <xml>` CLI subcommand** (wrap the library; write sidecars + manifest,
-  print warnings/unsupported) · *(S)* · CAP1.3; removes the "library-only" caveat.
-- **S3 round-trip fixture corpus + harness** (BEAST XML → `BuilderConfig` → `RunManifest` →
-  export goldens) · *(M)* · the correctness backbone for import/fast-mode/MCP.
+- **`evolmoves import <xml>` CLI subcommand** ✓ SHIPPED — wraps `beastToBuilderConfig`, writes
+  `manifest.json` + `input.sto` + `dates.tsv`/`trait.tsv` sidecars (option values repointed at
+  the written files so the manifest is runnable via `evolmoves launch`), prints
+  warnings/unsupported to stderr, refuses cleanly if `validateComposition` fails. E2E test
+  `ts/__tests__/cli-beast-import.test.ts`. CAP1.3; the "library-only" caveat is removed.
+- **S3 round-trip fixture corpus + harness** ✓ SHIPPED — `ts/__tests__/beast-roundtrip-corpus.test.ts`:
+  every `doc/examples/beast/*.xml` → `beastToBuilderConfig` → `validateComposition` (asserts OK)
+  → `buildRunManifest` → RunManifest export golden (byte-stable JSON round-trip), cross-checked
+  against each `.expected`'s asserted-flags line. Added fixture `m` (coalescent + UCLN relaxed
+  clock, dated). The correctness backbone for import/fast-mode/MCP.
 - **Export round-trip hardening (F1.2)** — confirm `renderBeastLog`/`renderTreeAnnotatorNexus`
   round-trip vs Tracer/TreeAnnotator; add missing columns (e.g. tree-prior hyperparameters) ·
   *(S)* · CAP1.5.

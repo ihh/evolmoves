@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<!-- (m) Constant-population coalescent + uncorrelated-lognormal (UCLN) relaxed
+     clock + GTR, with dated (serially-sampled) tips.  The classic dated-genome
+     phylodynamics run: the DEFAULT relaxed clock (NOT a strict clock), so it
+     maps to --time-tree (EvolMoves's Mode-2 UCLN default) WITHOUT --strict-clock. -->
+<beast version="2.6" namespace="beast.core:beast.evolution.alignment:beast.evolution.tree.coalescent:beast.evolution.substitutionmodel:beast.evolution.sitemodel:beast.evolution.branchratemodel">
+  <data id="alignment" dataType="nucleotide">
+    <sequence taxon="v2010" value="ACGTACGTACGTACGTAA"/>
+    <sequence taxon="v2013" value="ACGTACGTACGTACGTAG"/>
+    <sequence taxon="v2016" value="ACGTACGAACGTACGTAA"/>
+    <sequence taxon="v2019" value="ACGTACGTACGTACCTAA"/>
+  </data>
+
+  <tree id="Tree" spec="beast.evolution.tree.Tree">
+    <trait id="dateTrait" spec="beast.evolution.tree.TraitSet" traitname="date-forward"
+           value="v2010=2010.0,v2013=2013.0,v2016=2016.0,v2019=2019.0">
+      <taxa id="TaxonSet" spec="TaxonSet" alignment="@alignment"/>
+    </trait>
+  </tree>
+
+  <run spec="MCMC" chainLength="1000000">
+    <distribution id="posterior" spec="util.CompoundDistribution">
+      <distribution id="CoalescentConstant" spec="Coalescent">
+        <populationModel id="ConstantPopulation" spec="ConstantPopulation">
+          <parameter name="popSize" value="10.0"/>
+        </populationModel>
+        <treeIntervals spec="TreeIntervals" tree="@Tree"/>
+      </distribution>
+
+      <distribution id="treeLikelihood" spec="TreeLikelihood" data="@alignment" tree="@Tree">
+        <siteModel id="SiteModel" spec="SiteModel">
+          <substModel id="gtr" spec="GTR">
+            <frequencies spec="Frequencies" data="@alignment"/>
+          </substModel>
+        </siteModel>
+        <branchRateModel id="RelaxedClock" spec="beast.evolution.branchratemodel.UCRelaxedClockModel" tree="@Tree">
+          <LogNormal id="LogNormalDistributionModel" name="distr">
+            <parameter name="M" value="1.0"/>
+            <parameter name="S" value="0.3333"/>
+          </LogNormal>
+          <parameter name="ucldMean" value="1.0"/>
+        </branchRateModel>
+      </distribution>
+    </distribution>
+  </run>
+</beast>

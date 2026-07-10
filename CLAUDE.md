@@ -53,6 +53,24 @@ The MCMC kernel is validated and the fast suite is green (2228 tests / 263 suite
 the one `ledger-sqlite-store` failure is a pre-existing native-binding env issue, not kernel).
 Recent landmarks (do **not** re-open these as if open — they are done):
 
+### F3.6 BEAST compatibility — `evolmoves import` CLI + S3 corpus SHIPPED (2026-07-10)
+- **`evolmoves import <xml> [-o dir]`** (`ts/cli/evolmoves.ts`, a thin fs wrapper over the
+  browser-safe `beastToBuilderConfig`): parses a BEAST2 XML → writes `manifest.json`
+  (`buildRunManifest`) + `input.sto` (Stockholm) + `dates.tsv`/`trait.tsv` sidecars, REPOINTING the
+  manifest's sidecar option values (`dates`/`mascoDemeData`/…) at the written files so the manifest
+  is directly runnable via `evolmoves launch`. Prints warnings + unsupported constructs to stderr
+  (never dropped); refuses cleanly (exit 1) if `validateComposition` fails or the XML is missing/malformed.
+- **S3 round-trip corpus** `ts/__tests__/beast-roundtrip-corpus.test.ts`: every
+  `doc/examples/beast/*.xml` → `beastToBuilderConfig` → `validateComposition` (asserts OK) →
+  `buildRunManifest` → RunManifest export golden (byte-stable JSON round-trip), each cross-checked
+  against its `.expected` asserted-flags line (positive + `NOT --x`). Added fixture `m`
+  (constant coalescent + UCLN **relaxed** clock, dated — the combo none of a-l covered).
+- E2E `ts/__tests__/cli-beast-import.test.ts` (spawns the CLI): manifest + sidecars written, valid
+  mcmc manifest, dates/trait sidecars repointed, clean refusals, AND the emitted manifest is
+  consumed by `evolmoves launch` (a tiny replay). NB: the run-trace export writers
+  (`renderBeastLog`/`renderTreeAnnotatorNexus`, `ts/io/writers.ts`) consume MCMC-trace output, which
+  belongs to a run — NOT to a static import — so the import "export golden" is the RunManifest JSON.
+
 ### EvolBrew platform — SHIPPED + LIVE (2026-07-09)
 - **evolbrew.org is live**: a single-page React/TypeScript web app (`web/`) running the
   EvolMoves MCMC kernel **in-browser via WASM** — a live run dashboard, a post-run

@@ -20,11 +20,27 @@ handful of short taxa) so they parse instantly and drive the converter tests in
 | `j-strict-clock-gtr.xml` | Constant-coalescent + STRICT clock + GTR (strict clock, not the default UCLN relaxed) | `--time-tree --gtr --strict-clock` |
 | `k-branch-site-omega.xml` | Codon branch-SITE model (Yang-Nielsen model A / PAML branch-site test) | `--branch-site-omega geneA,geneB` (with a 61-codon `-m`) |
 | `l-branch-omega-tworatio.xml` | Codon TWO-RATIO branch model (PAML two-ratio / branch test) | `--branch-omega geneA,geneB` (with a 61-codon `-m`) |
+| `m-coalescent-relaxed-clock.xml` | Constant coalescent + UCLN **relaxed** clock + GTR, dated tips (the dated-genome combo; NOT a strict clock) | `--time-tree --gtr --dates` |
 
 ## Running the converter
 
-The converter is a library function today (a future `evolmoves import`
-subcommand will wrap it). From a Node/tsx script:
+**The `evolmoves import <xml>` subcommand wraps this converter** — it parses the
+XML, runs `beastToBuilderConfig`, and writes a runnable `manifest.json` plus the
+`input.sto` / `dates.tsv` / `trait.tsv` sidecars (repointing the manifest option
+values at the written files), printing the warnings + unsupported-construct list
+to stderr:
+
+```sh
+evolmoves import a-constant-coalescent-hky.xml -o run/     # writes run/manifest.json + run/input.sto ...
+evolmoves launch run/manifest.json                         # runs it (bit-identical replay)
+```
+
+The corpus is exercised end-to-end by `ts/__tests__/cli-beast-import.test.ts`
+(the CLI) and `ts/__tests__/beast-roundtrip-corpus.test.ts` (every XML →
+`BuilderConfig` → `validateComposition` → `RunManifest`, cross-checked against
+each `.expected`).
+
+You can also call the converter directly as a library function. From a Node/tsx script:
 
 ```ts
 import { parseBeastXML } from '../ts/io/beast-xml';

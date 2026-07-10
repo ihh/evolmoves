@@ -1501,6 +1501,131 @@ program.command('launch')
     });
 
 // ============================================================
+// Subcommand: import — BEAST2 (or BEAST1-tutorial) XML → a runnable
+// EvolMoves run-manifest + input/dates/trait sidecars.
+//
+// Wraps the browser-safe converter (`ts/io/beast-import.ts`,
+// `beastToBuilderConfig`) — this subcommand does the fs I/O the library
+// deliberately avoids.  It writes:
+//   - manifest.json  — the RunManifest (via buildRunManifest; runnable with
+//                       `evolmoves launch manifest.json`)
+//   - input.sto      — the BEAST alignment as Stockholm (+ starting tree)
+//   - dates.tsv      — tip dates (when the XML carries <date>/<trait date>)
+//   - trait.tsv      — the discrete deme/location trait (for --masco etc.)
+// and prints the converter's WARNINGS + UNSUPPORTED-construct list to stderr
+// (never silently dropped).  Refuses cleanly if the imported analysis does
+// not compose into a legal EvolMoves run.
+// ============================================================
+program.command('import')
+    .description('Convert a BEAST2 (or BEAST1-tutorial) XML analysis into a runnable EvolMoves run-manifest + input/dates/trait sidecars')
+    .argument('<xml>', 'Path to the BEAST XML file to import')
+    .option('-o, --out <dir>', 'Output directory for the manifest + sidecars (default: <xml-basename>.evolmoves)')
+    .option('-q, --quiet', 'Suppress the warnings / unsupported-construct report on stderr')
+    .action(async (xmlArg: string, opts: { out?: string; quiet?: boolean }) => {
+        const xmlPath = path.resolve(process.cwd(), xmlArg);
+        if (!fs.existsSync(xmlPath)) {
+            process.stderr.write(`Error: BEAST XML not found: ${xmlPath}\n`);
+            process.exit(1);
+        }
+        const xml = fs.readFileSync(xmlPath, 'utf8');
+
+        // Dynamic imports (mirror the `mcmc` handler's lazy plugin-registry import) — keeps these
+        // browser-safe modules out of the CLI's eager import closure.
+        const { parseBeastXML } = await import('../io/beast-xml');
+        const { beastToBuilderConfig } = await import('../io/beast-import');
+        const { validateComposition, buildRunManifest } = await import('../evolbrew/manifest-builder');
+        const { allPlugins } = await import('../plugin-registry-index');
+        type BuilderConfigT = import('../evolbrew/manifest-builder').BuilderConfig;
+
+        let conv: import('../io/beast-import').BeastBuilderConversion;
+        try {
+            conv = beastToBuilderConfig(parseBeastXML(xml));
+        } catch (e) {
+            process.stderr.write(`Error: failed to parse/convert the BEAST XML: ${(e as Error).message}\n`);
+            process.exit(1);
+            return;
+        }
+
+        const plugins = allPlugins();
+        // Refuse cleanly (no files written) if the imported config does not compose legally.
+        const gate = validateComposition(conv.config, plugins);
+        if (!gate.ok) {
+            process.stderr.write('Error: the imported BEAST analysis does not compose into a legal EvolMoves run:\n');
+            for (const v of gate.violations) process.stderr.write(`  - [${v.code}] ${v.message}\n`);
+            for (const u of conv.unsupported) process.stderr.write(`  unsupported: ${u.construct} — ${u.reason}\n`);
+            process.exit(1);
+            return;
+        }
+
+        // Output directory (default: <xml-basename>.evolmoves next to the cwd).
+        const base = path.basename(xmlPath).replace(/\.xml$/i, '');
+        const outDir = path.resolve(process.cwd(), opts.out ?? `${base}.evolmoves`);
+        fs.mkdirSync(outDir, { recursive: true });
+
+        // Work on a copy so we can repoint the inline data / sidecar option values at the files we write.
+        const config: BuilderConfigT = { ...conv.config, optionValues: { ...(conv.config.optionValues ?? {}) } };
+        const written: string[] = [];
+
+        // (1) Alignment sidecar (Stockholm; `config.inputData` already IS Stockholm from the converter).
+        //     Reference it by PATH (not inline) so "the manifest + sidecars" are the self-describing deliverable.
+        if (config.inputData) {
+            const inputPath = path.join(outDir, 'input.sto');
+            fs.writeFileSync(inputPath, config.inputData);
+            written.push(inputPath);
+            config.inputPath = inputPath;
+            delete config.inputData;
+        } else {
+            process.stderr.write('Warning: the XML had no alignment rows — the manifest carries no input sequences.\n');
+        }
+
+        // (2) Tip-date + discrete-trait sidecars, with the manifest option values repointed at them so the
+        //     emitted manifest is runnable from any cwd.
+        if (conv.datesTSV !== undefined) {
+            const p = path.join(outDir, 'dates.tsv');
+            fs.writeFileSync(p, conv.datesTSV);
+            written.push(p);
+            if (config.optionValues!.dates !== undefined) config.optionValues!.dates = p;
+        }
+        if (conv.traitTSV !== undefined) {
+            const p = path.join(outDir, 'trait.tsv');
+            fs.writeFileSync(p, conv.traitTSV);
+            written.push(p);
+            // The converter routes a deme/location trait to whichever of these the tree prior needs.
+            for (const k of ['mascoDemeData', 'traitData', 'bdmmDemeData']) {
+                if (config.optionValues![k] !== undefined) config.optionValues![k] = p;
+            }
+        }
+
+        // (3) Build + write the manifest (stamped with the real version/sha/timestamp, like `mcmc --manifest`).
+        config.evolmovesVersion = readEvolmovesVersion();
+        config.gitSha = readGitSha();
+        config.timestamp = new Date().toISOString();
+        let manifest;
+        try {
+            manifest = buildRunManifest(config, plugins);
+        } catch (e) {
+            process.stderr.write(`Error: failed to build the run manifest: ${(e as Error).message}\n`);
+            process.exit(1);
+            return;
+        }
+        const manifestPath = path.join(outDir, 'manifest.json');
+        fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2) + '\n');
+        written.push(manifestPath);
+
+        // (4) Report: warnings + unsupported constructs (never silently dropped), then what was written.
+        if (!opts.quiet) {
+            for (const w of conv.warnings) process.stderr.write(`WARN: ${w}\n`);
+            for (const u of conv.unsupported) process.stderr.write(`UNSUPPORTED: ${u.construct} — ${u.reason}\n`);
+        }
+        process.stderr.write(`\nWrote ${written.length} file(s) to ${outDir}:\n`);
+        for (const p of written) process.stderr.write(`  ${path.relative(process.cwd(), p)}\n`);
+        process.stderr.write(`\nRun it with:\n  evolmoves launch ${path.relative(process.cwd(), manifestPath)}\n`);
+        // stdout carries the manifest path only — machine-consumable (a pipeline can capture it).
+        process.stdout.write(manifestPath + '\n');
+        process.exitCode = 0;
+    });
+
+// ============================================================
 // Subcommand: init — FSA warm-start (Fitch + BioNJ + sequence
 // annealing + distance-tuned τ) for unaligned sequences.
 //
