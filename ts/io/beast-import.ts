@@ -556,7 +556,10 @@ function mapSubstitutionModel(
     const isProtein = dataType === 'aminoacid';
 
     if (isCodon || substLeaf.includes('codon') || substLeaf === 'mg94' || substLeaf === 'gy94' || substLeaf === 'yangcodonmodel' || substLeaf === 'yang') {
-        // Codon dN/dS (Goldman-Yang / Muse-Gaut).
+        // A branch / branch-site codon model OWNS the substitution factor and supersedes M0, so
+        // detect it FIRST (the site-model block below is skipped by this codon early-return).
+        if (root && mapBranchOrBranchSiteSelection(root, flags, warnings)) return;
+        // Otherwise: plain codon dN/dS (Goldman-Yang / Muse-Gaut) M0.
         flags.push({ flag: '--sample-gy-omega', from: `codon model (${substSpec})` });
         warnings.push('Codon GY94/MG94 dN/dS → --sample-gy-omega (Goldman-Yang M0). Requires a 61-codon model, e.g. -m ecm-rest.json. ' +
             'κ fixed at 2 unless you add --sample-gy-kappa.');
@@ -603,12 +606,113 @@ function mapSubstitutionModel(
             flags.push({ flag: '--sample-site-omega', from: `per-site selection (${fubar[0].attrs.get('spec') ?? fubar[0].tag})` });
             warnings.push('Per-site dN/dS selection (FUBAR/M8-style) → --sample-site-omega. FIXED ALIGNMENT (alignment + topology moves disabled).');
         }
-        // Branch-site (foreground clade) selection.
-        const branchSite = findAllNodes(root, n => /branchsite|tworatio|clademodel/i.test(n.attrs.get('spec') ?? ''));
-        if (branchSite.length > 0 && isCodon) {
-            warnings.push('Branch-site / two-ratio selection detected → --branch-omega <taxa> (supply the foreground clade\'s taxa manually; the XML clade could not be resolved to leaf names automatically).');
+        // Branch / branch-site (foreground clade) selection is codon-only and OWNS the substitution
+        // factor — handled in `mapBranchOrBranchSiteSelection`, called from the codon branch above.
+    }
+}
+
+/** The BEAST codon branch / branch-SITE selection models, mapped onto the two shipped EvolMoves flags:
+ *   - `--branch-site-omega` : Yang-Nielsen branch-SITE model A (per-branch × per-site ω classes; PAML branch-site test)
+ *   - `--branch-omega`      : the two-ratio BRANCH model (one ω per branch class, NO per-site variation)
+ *  Disambiguates by the spec string + presence of per-site ω-class structure, resolves the FOREGROUND
+ *  clade's leaf taxa from the referenced taxonset, and sets stem/clade mode.  Returns `true` if it
+ *  emitted a flag (⇒ the caller must NOT also emit the M0 `--sample-gy-omega`). */
+function mapBranchOrBranchSiteSelection(root: BeastXmlNode, flags: CliFlag[], warnings: string[]): boolean {
+    const specId = (n: BeastXmlNode) => ((n.attrs.get('spec') ?? '') + ' ' + (n.attrs.get('id') ?? '')).toLowerCase();
+    const branchSite = findAllNodes(root, n => /branchsite|tworatio|clademodel/i.test(specId(n)));
+    if (branchSite.length === 0) return false;
+
+    const node = branchSite[0];
+    const sid = specId(node);
+    const hasSiteClasses = hasSiteClassStructure(node);
+    // Disambiguate branch-SITE (per-branch × per-site) vs the two-ratio BRANCH model.
+    let useBranchSite: boolean;
+    let kind: string;
+    if (/branchsite/.test(sid)) { useBranchSite = true; kind = 'BranchSiteModel (per-branch × per-site classes)'; }
+    else if (/tworatio/.test(sid) && !hasSiteClasses) { useBranchSite = false; kind = 'two-ratio branch model (one ω per branch class, no per-site variation)'; }
+    else if (hasSiteClasses) { useBranchSite = true; kind = 'branch model with per-site ω classes → branch-SITE'; }
+    else { useBranchSite = true; kind = 'ambiguous branch(-site) spec — preferring the branch-SITE model'; }
+
+    const flag = useBranchSite ? '--branch-site-omega' : '--branch-omega';
+    const modeFlag = useBranchSite ? '--branch-site-omega-mode' : '--branch-omega-mode';
+    // This model OWNS the substitution factor — drop any per-M0 / per-site ω flag already emitted.
+    for (const owned of ['--sample-gy-omega', '--sample-site-omega']) {
+        const idx = flags.findIndex(f => f.flag === owned);
+        if (idx >= 0) flags.splice(idx, 1);
+    }
+    const fg = resolveForegroundTaxa(node, root);
+    if (fg.taxa.length > 0) {
+        flags.push({ flag, value: fg.taxa.join(','), from: `${kind} on {${fg.taxa.join(',')}}` });
+        if (fg.mode === 'clade') flags.push({ flag: modeFlag, value: 'clade', from: 'foreground = whole clade (stem + subtree)' });
+        warnings.push(`Branch(-site) selection: ${kind} → ${flag} ${fg.taxa.join(',')}` +
+            (fg.mode === 'clade' ? ` ${modeFlag} clade` : '') +
+            '. Resolved the foreground clade from the XML taxonset. Requires a 61-codon model (e.g. -m ecm-rest.json); ' +
+            'FIXED ALIGNMENT + FIXED TOPOLOGY (branch-length scaling stays).');
+    } else {
+        warnings.push(`Branch(-site) selection (${kind}) detected → ${flag} <taxa>, but the foreground clade ` +
+            'could not be resolved to leaf names from the XML (no <taxonset>/<taxa> reference found). ' +
+            'Supply the foreground taxa manually.');
+    }
+    return true;
+}
+
+/** Does this node carry per-SITE ω-class structure (⇒ a branch-SITE model, not a plain two-ratio
+ *  branch model)?  Signalled by an ω parameter with dimension>1 or >2 values (2 = background+foreground
+ *  two-ratio), or an explicit site-class / category / proportion / mixture element. */
+function hasSiteClassStructure(node: BeastXmlNode): boolean {
+    for (const p of findAllNodes(node, n => /omega/i.test((n.attrs.get('name') ?? '') + (n.attrs.get('id') ?? '')))) {
+        // >2 ω classes ⇒ per-SITE mixture (branch-site model A has 4).  Exactly 2 ω values is the
+        // two-ratio BRANCH model (background + foreground branch classes), NOT per-site structure.
+        const dim = parseInt(p.attrs.get('dimension') ?? '', 10);
+        if (!Number.isNaN(dim) && dim > 2) return true;
+        const vals = (p.attrs.get('value') ?? p.text.trim()).split(/\s+/).filter(Boolean);
+        if (vals.length > 2) return true;
+    }
+    return findAllNodes(node, n => /siteclass|category|proportion|mixture/i.test(
+        (n.attrs.get('name') ?? '') + (n.attrs.get('spec') ?? ''))).length > 0;
+}
+
+/** Collect the leaf taxon names referenced under a node (a `<taxonset>`/`<taxa>` with
+ *  `<taxon idref="…"/>` / `<taxon id="…"/>` children). */
+function collectTaxonRefs(node: BeastXmlNode): string[] {
+    const taxa: string[] = [];
+    for (const t of findAllNodes(node, n => n.tag === 'taxon')) {
+        const id = t.attrs.get('idref') ?? t.attrs.get('id');
+        if (id) taxa.push(id);
+    }
+    return taxa;
+}
+
+/** Resolve a branch(-site) model's FOREGROUND clade to its leaf taxon names + whether the whole
+ *  clade (stem + subtree) or just the stem is foreground.  Traces (1) a nested `<taxonset>`/`<taxa>`,
+ *  then (2) a `taxonset`/`clade`/`foreground`/`rates`/`set`/`group` attribute referencing a taxonset id
+ *  defined elsewhere in the document. */
+function resolveForegroundTaxa(node: BeastXmlNode, root: BeastXmlNode): { taxa: string[]; mode: 'stem' | 'clade' } {
+    // (1) Directly-nested taxonset/taxa.
+    let taxa = collectTaxonRefs(node);
+    // (2) A referenced taxonset id (BEAST idrefs may be written `@id` or bare `id`).
+    if (taxa.length === 0) {
+        for (const attr of ['taxonset', 'clade', 'foreground', 'rates', 'set', 'group']) {
+            const ref = node.attrs.get(attr);
+            if (!ref) continue;
+            const id = ref.replace(/^@/, '').trim();
+            if (!id) continue;
+            for (const target of findAllNodes(root, n => n.attrs.get('id') === id)) {
+                const t = collectTaxonRefs(target);
+                if (t.length > 0) { taxa = t; break; }
+            }
+            if (taxa.length > 0) break;
         }
     }
+    // Whole-clade vs stem-only.  Default is stem (the shipped default); switch to 'clade' on an
+    // explicit `mode="clade"` / `includeStem="false"` marker or a CladeModel spec.
+    const sid = ((node.attrs.get('spec') ?? '') + ' ' + (node.attrs.get('id') ?? '')).toLowerCase();
+    let mode: 'stem' | 'clade' = 'stem';
+    if (/clademodel/.test(sid) && !/tworatio/.test(sid)) mode = 'clade';
+    if ((node.attrs.get('mode') ?? '').toLowerCase() === 'clade') mode = 'clade';
+    const inclStem = node.attrs.get('includeStem') ?? node.attrs.get('includestem');
+    if (inclStem !== undefined && /^(false|0|no)$/i.test(inclStem)) mode = 'clade';
+    return { taxa, mode };
 }
 
 function isSubstSpec(leaf: string): boolean {
@@ -639,8 +743,16 @@ function mapClockModel(
     const needTimeTree = () => { if (!impliesTimeTree && !flags.some(f => f.flag === '--time-tree')) flags.push({ flag: '--time-tree', from: 'clock model (Mode-2)' }); };
 
     if (leaf.includes('strict')) {
+        // A strict clock is ONE substitution rate shared across all branches.  `--time-tree`
+        // ALONE selects EvolMoves's DEFAULT UCLN *relaxed* clock, so a strict-clock analysis
+        // must emit the shipped `--strict-clock` flag (which implies --time-tree) — an exact match.
         needTimeTree();
-        warnings.push('StrictClockModel → EvolMoves Mode-2 default (strict clock is the baseline; --time-tree suffices, no extra flag).');
+        if (!flags.some(f => f.flag === '--strict-clock')) {
+            flags.push({ flag: '--strict-clock', from: '<branchRateModel spec="StrictClockModel">' });
+        }
+        warnings.push('StrictClockModel → --strict-clock (a strict molecular clock: one substitution rate ' +
+            'shared across all branches — an exact match; implies --time-tree, tuned via --clock-mean/--clock-sd). ' +
+            'Note: --time-tree ALONE would give the default UCLN *relaxed* clock, not a strict clock.');
     } else if (leaf.includes('exp') && (leaf.includes('relax') || leaf.includes('uc'))) {
         // Uncorrelated EXPONENTIAL relaxed clock (UCED) — checked before the
         // generic ucrelaxed so the exponential variant isn't mis-read as lognormal.
