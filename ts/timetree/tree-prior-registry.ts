@@ -80,14 +80,14 @@ export const treePriorRegistry: TreePriorDescriptor[] = [
         // (M10) serial/dated tree prior — needs dated (fossil / through-time) tips via --dates, else every
         // tip is age 0 and the through-time-sampling model is degenerate at launch.
         requiresInput: ['dates'],
-        optionKeys: ['fbdDiversificationPrior', 'fbdSerialRatePrior', 'fbdSamplingFraction', 'fbdRootPrior', 'weightFbdDiversification', 'weightFbdTurnover', 'weightFbdSerialRate'],
+        optionKeys: ['fbdDiversificationPrior', 'fbdSerialRatePrior', 'fbdSamplingFraction', 'fbdRootPrior', 'fbdRemovalProb', 'weightFbdDiversification', 'weightFbdTurnover', 'weightFbdSerialRate', 'weightFbdSa'],
         impliesTimeTreeMessage: '--fbd implies --time-tree (Mode-2): the fossilised birth-death prior scores node times (serial tip ages via --dates).',
         parameters: [
             { name: 'bd.diversification', semanticType: 'positive-real', displayName: 'Net diversification d=λ−μ', description: 'Net diversification rate (birth minus death).' },
             { name: 'bd.turnover', semanticType: 'probability', displayName: 'Turnover ε=μ/λ', description: 'Extinction/speciation ratio ∈ [0,1).' },
             { name: 'fbd.serialRate', semanticType: 'rate', displayName: 'Serial sampling rate ψ', description: 'Through-time (fossil / serial genome) sampling rate.' },
         ],
-        operators: [{ name: 'bd.diversificationSlide', defaultWeight: 1 }, { name: 'bd.turnoverSlide', defaultWeight: 1 }, { name: 'fbd.serialRateSlide', defaultWeight: 1 }],
+        operators: [{ name: 'bd.diversificationSlide', defaultWeight: 1 }, { name: 'bd.turnoverSlide', defaultWeight: 1 }, { name: 'fbd.serialRateSlide', defaultWeight: 1 }, { name: 'fbd.sampledAncestorToggle', defaultWeight: 0 }],
         build: async (opts) => {
             const { fbdTerm } = await import('./fbd');
             return fbdTerm({
@@ -98,6 +98,8 @@ export const treePriorRegistry: TreePriorDescriptor[] = [
                 diversificationWeight: num(opts.weightFbdDiversification),
                 turnoverWeight: num(opts.weightFbdTurnover),
                 serialRateWeight: num(opts.weightFbdSerialRate),
+                removalProb: num(opts.fbdRemovalProb),
+                sampledAncestorWeight: num(opts.weightFbdSa),
             });
         },
     },

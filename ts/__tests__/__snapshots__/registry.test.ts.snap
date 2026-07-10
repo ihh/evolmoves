@@ -178,15 +178,21 @@ exports[`EvolBrew plugin registry matches the snapshot (version-independent body
           "defaultWeight": 1,
           "name": "fbd.serialRateSlide",
         },
+        {
+          "defaultWeight": 0,
+          "name": "fbd.sampledAncestorToggle",
+        },
       ],
       "optionKeys": [
         "fbdDiversificationPrior",
         "fbdSerialRatePrior",
         "fbdSamplingFraction",
         "fbdRootPrior",
+        "fbdRemovalProb",
         "weightFbdDiversification",
         "weightFbdTurnover",
         "weightFbdSerialRate",
+        "weightFbdSa",
       ],
       "outputDocs": {
         "timed-tree": "The dated tree (with serial/fossil tips) + diversification + sampling rate ψ.",
