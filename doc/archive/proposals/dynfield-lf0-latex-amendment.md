@@ -533,7 +533,7 @@ variant: A and C generalise, B gets a second implementor.
   (`stateSchema.scope: 'global'`), so a pooled multi-family run trains one shared field DP and one
   shared `(K_c,L,A)` stationary tensor across the corpus, with per-family/per-block field state
   integrated out. This is the mode-(a) regime of the (separately proposed) F2.8 linkage section
-  (`doc/proposals/linkage-multifamily-latex-amendment.md`).
+  (`doc/archive/proposals/linkage-multifamily-latex-amendment.md`).
 
 - **No change** to `makeTargetLogLikelihood`/`makeTargetLogLikelihoodComponents` — the field model is
   a `CovariationModel` `blockLogLik` behind the existing pluggable-target seam; `couplingExcess` and

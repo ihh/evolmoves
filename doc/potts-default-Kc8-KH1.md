@@ -30,7 +30,7 @@ These are the MAP estimates from the checkpoint:
 This is precisely the trained instance of the F2.5b generative model, which
 introduces "a single shared `k×k` symmetric Potts matrix `H`" with site
 classes "inherited from the host `+Γ`/CAT plugin" (see
-`doc/plans/f25b-dp-column-clustering.md` and `\secref{tkfdp}` Appendix B).
+`doc/archive/f25b-dp-column-clustering.md` and `\secref{tkfdp}` Appendix B).
 
 ## Where it lives
 
@@ -85,7 +85,7 @@ which mislabels them for display — do not use it as the ordering authority.)
 
 ## How to wire it as the F2.5b default (checklist for when the consumer lands)
 
-F2.5b (`doc/plans/f25b-dp-column-clustering.md`, `\secref{tkfdp}`) is the only
+F2.5b (`doc/archive/f25b-dp-column-clustering.md`, `\secref{tkfdp}`) is the only
 component that consumes a Potts `H`. When it is implemented:
 
 1. **Potts matrix `H`.** Seed the sampled `H` slot (the `N(0, σ_H²)`-prior

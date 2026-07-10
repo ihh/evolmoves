@@ -649,7 +649,7 @@ See `doc/plugin-author-guide.md` for the one-page reference.  Briefly:
   edit the main body / core DP moves): the NEW quarantined appendix `doc/tex/nn-kernel.tex`
   (`\secref{nnkernel}`/`\secref{nnresidual}`, `\input` by main.tex) formalises the additive-residual seam
   + the canonical-invariance obligation, REFERENCING (not editing) `\secref{pluggableattach}`. Design
-  record: `doc/proposals/nn-candidate-scorer-latex-amendment.md`. NEXT: P2 offline REINFORCE + RLOO on the logs.
+  record: `doc/archive/proposals/nn-candidate-scorer-latex-amendment.md`. NEXT: P2 offline REINFORCE + RLOO on the logs.
 - **Monophyly** (`ts/timetree/monophyly.ts`): `tree.ts` `mrca`/`isMonophyletic` (fixed a latent
   `Leaves(n,T,root)` = all-leaves bug); `monophylyConstraintTerm` enforces via the
   `candidateFilter` (primary, "at proposal construction") + a correct-root `logProb` indicator
@@ -730,7 +730,7 @@ See `doc/plugin-author-guide.md` for the one-page reference.  Briefly:
   `deferBatchImpl`, self-falls-back to the TS loop; GPU-vs-TS parity 1.9e-6 on 2× RTX 2080 Ti
   (`run-batched-deferred-forward-parity.ts` in `test:webgpu`). DB PASSED both flux gates both forwards:
   correctness-first 0.284/0.430, Phase A 0.333/0.341 (<0.5). LaTeX `\secref{deferredpendant}` (Appendix N).
-  Design: `doc/proposals/bmtr-deferred-pendant-derivation.md`.
+  Design: `doc/archive/proposals/bmtr-deferred-pendant-derivation.md`.
 - **Deferred (named, NOT dropped):** the candidate-batched Felsenstein combine kernel + the deep BMTR
   hot-loop INTEGRATION of the SAMPLED-pendant path (inc 6 — the deferred-pendant path IS now integrated;
   Felsenstein is already column-batched + carried-CLV-amortised so the combine's GPU-batching upside is
@@ -1169,7 +1169,7 @@ The LaTeX document (`doc/tex/main.tex`) is the algorithmic specification. Sectio
 - All primitive data structures (trees, sequences, pairwise alignments, MSAs)
 - Substitution rate matrices (dense, block-diagonal/mixture, JSON import)
 - SMIDE Pair HMM (Forward algorithm, stochastic traceback)
-- TKF92 model (joint pair HMM, 13-state boundary-preserving triad HMM built from TKF91 base + r-correction; the 6-state conditional pair HMM was removed in the strip-J refactor — see `doc/proposals/triad-strip-J.md` for the design rationale)
+- TKF92 model (joint pair HMM, 13-state boundary-preserving triad HMM built from TKF91 base + r-correction; the 6-state conditional pair HMM was removed in the strip-J refactor — see `doc/archive/proposals/triad-strip-J.md` for the design rationale)
 - Felsenstein pruning algorithm
 - Alignment envelopes (full, banded, local)
 - History manipulation (add/delete/split/merge branches, build MSA)

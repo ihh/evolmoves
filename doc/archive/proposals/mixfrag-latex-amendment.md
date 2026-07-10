@@ -2,8 +2,8 @@
 
 **Status:** awaiting human approval (per the `CLAUDE.md` LaTeX rule).
 **Author:** agent, 2026-06-24.
-**Companion plan:** `doc/plans/mixfrag-indel-plugin.md` (pushed `31829b4`).
-**Orientation/handoff:** `doc/plans/mixfrag-indel-scoring-orientation.md`.
+**Companion plan:** `doc/archive/mixfrag-indel-plugin.md` (pushed `31829b4`).
+**Orientation/handoff:** `doc/archive/mixfrag-indel-scoring-orientation.md`.
 **Canonical source:** `~/tkf-mixdom/tkf/mixfrag.tex` (`\label{sec:mixfrag}`) +
 `~/tkf-mixdom/python/tkfmixdom/jax/core/params.py` (`mixfrag_trans`,
 `mixfrag_singlet_trans`, `mixfrag_pair_index`) — both re-read after the 2026-06-24
@@ -287,7 +287,7 @@ per-branch indel score is $\pairaligngapprob^{(F)} \times \pairemitprob$.
 
 ## 5. Downstream artifacts to update on approval (TypeScript, tests, docs)
 
-Per `doc/plans/mixfrag-indel-plugin.md` (an `'indel-pairhmm'` factor override; no new
+Per `doc/archive/mixfrag-indel-plugin.md` (an `'indel-pairhmm'` factor override; no new
 framework surface):
 
 - **`ts/substmodels/mixfrag.ts`** (new): `mixfragPairTrans(λ,μ,t,{r_f},{w_f})` (the

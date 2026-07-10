@@ -1,7 +1,7 @@
 /**
  * DP-6 correctness gate (statistical) — the column-changing realign's DETAILED BALANCE on the
  * JOINT (alignment, partition) posterior (LaTeX `\secref{tkfdp-column-changing}`,
- * eq tkfdp-column-changing-accept; born-only repair, `doc/proposals/dp6-born-only-amendment.md`).
+ * eq tkfdp-column-changing-accept; born-only repair, `doc/archive/proposals/dp6-born-only-amendment.md`).
  *
  * EXACT-ORACLE across-chain gate (the gold standard, tau-FREE).  This replaced the earlier
  * within-chain visit-ratio driver (`stat-tkfdp-column-changing-db.ts`), whose

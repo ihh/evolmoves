@@ -1159,7 +1159,7 @@ export class TKF92JointPairHMM extends SmidePairHMM {
 // 2026).  Its role is now filled by the TKF91 conditional WFST
 // (`buildTKF91CondMatrix` below) plus the boundary-preserving
 // fragment-extension r-correction applied at the triad level.  See
-// `doc/proposals/triad-strip-J.md` and LaTeX §"TKF92 triad HMM" for
+// `doc/archive/proposals/triad-strip-J.md` and LaTeX §"TKF92 triad HMM" for
 // the design.
 
 /** TKF91 joint pair HMM transition matrix (5×5, rows/cols = SMIDE).
