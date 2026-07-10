@@ -221,6 +221,7 @@ pub fn composite_init_flat(
     n_classes: usize,
     config_json: &str,
     seed: u32,
+    zero_head: bool,
 ) -> Vec<f32> {
     let device = NdArrayDevice::Cpu;
     let mut rng = Rng::new(seed as u64);
@@ -230,8 +231,15 @@ pub fn composite_init_flat(
     let mut named: Vec<(String, P<B>)> = Vec::new();
     model.named(&mut named);
     let mut flat = Vec::new();
-    for (_n, p) in &named {
-        flat.extend(p_values(p));
+    for (name, p) in &named {
+        let vals = p_values(p);
+        // `zero_head` zeros the class head (mlp2 kernel+bias) ⇒ g_θ ≡ 0 at init ⇒ the policy STARTS at the
+        // fixed-weight baseline (a clean on-policy training start), the rest of the net random-init'd.
+        if zero_head && name.starts_with("mlp2") {
+            flat.extend(std::iter::repeat(0.0f32).take(vals.len()));
+        } else {
+            flat.extend(vals);
+        }
     }
     flat
 }

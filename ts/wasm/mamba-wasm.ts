@@ -52,6 +52,7 @@ interface MambaWasm {
     ): Float32Array;
     composite_init_flat(
         featDim: number, dModel: number, hidden: number, nClasses: number, config_json: string, seed: number,
+        zeroHead: boolean,
     ): Float32Array;
     composite_forward_flat(
         flat: Float32Array, input: Float32Array, nodes: number, cols: number, featDim: number,
@@ -129,9 +130,12 @@ export function mambaCompositeInputGrad(
 
 // ---- flat-weight interchange (T2): TS holds the flat weight vector; burn does forward + weight-grad ----
 
-/** The initial FLAT weight vector (seeded init).  TS holds + updates it (element-wise optimizer). */
-export function mambaCompositeInitFlat(d: CompositeDims, config: BidirMambaConfig, seed: number): Float32Array {
-    return getMambaWasm().composite_init_flat(d.featDim, d.dModel, d.hidden, d.nClasses, JSON.stringify(config), seed);
+/** The initial FLAT weight vector (seeded init).  TS holds + updates it (element-wise optimizer).
+ *  `zeroHead` zeros the class head (mlp2) ⇒ `g_θ≡0` at init ⇒ the policy starts at the fixed-weight baseline. */
+export function mambaCompositeInitFlat(
+    d: CompositeDims, config: BidirMambaConfig, seed: number, zeroHead = false,
+): Float32Array {
+    return getMambaWasm().composite_init_flat(d.featDim, d.dModel, d.hidden, d.nClasses, JSON.stringify(config), seed, zeroHead);
 }
 
 /** The composite forward from flat weights (deploy) → `nClasses` logits g_θ. */

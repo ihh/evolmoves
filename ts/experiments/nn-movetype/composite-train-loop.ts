@@ -117,7 +117,8 @@ async function onPolicyStep(
 /** Multi-step on-policy training of the composite; returns the trained flat weights + per-step grad norms. */
 export async function trainCompositeOnPolicy(cfg: CompositeLoopConfig, steps: number): Promise<{ flat: Float32Array; gradNorms: number[] }> {
     const seed0 = cfg.seed ?? 20260710;
-    const flat = Float32Array.from(mambaCompositeInitFlat(cfg.dims, blockConfig(cfg), (seed0 % 1000) + 1));
+    // zeroHead ⇒ g_θ≡0 at init ⇒ the policy STARTS at the fixed-weight baseline (clean on-policy start).
+    const flat = Float32Array.from(mambaCompositeInitFlat(cfg.dims, blockConfig(cfg), (seed0 % 1000) + 1, true));
     const m = new Float64Array(flat.length), v = new Float64Array(flat.length);
     const gradNorms: number[] = [];
     for (let step = 0; step < steps; step++) {
