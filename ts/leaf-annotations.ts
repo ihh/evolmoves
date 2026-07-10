@@ -24,15 +24,11 @@ import { NodeNameMap } from './msa';
 import { History } from './history';
 import type { Metadata } from './io/newick-meta';
 import type { BeastTaxon } from './io/beast-xml';
-// `loadLeafAnnotationsTSV` (below) reads a file via `fs.readFileSync` — a Node-only
-// entry point never called in the browser (annotations are threaded as data there).
-// The static `import * as fs` is required for the Node CLI, which runs under ESM
-// (`npx tsx`) where a lazy `require('fs')` is NOT defined.  In a browser/Worker
-// bundle Vite externalizes this `fs` to a `__vite-browser-external` stub — dead
-// code, exactly like `ts/webgpu/host.ts`'s guarded `fs`/`path`/`url` imports: the
-// build succeeds with a benign externalization warning and the stub is never
-// invoked (loadLeafAnnotationsTSV is not reachable at runtime in the worker).
-import * as fs from 'fs';
+// `loadLeafAnnotationsTSV` (below) reads its TSV through an injected
+// {@link FileResolver} (default {@link fsFileResolver} = Node `fs`).  The `fs`
+// dependency now lives entirely in `ts/io/file-resolver.ts`, so a browser/Worker
+// bundle that supplies a `mapFileResolver` never pulls a node builtin in here.
+import { FileResolver, fsFileResolver } from './io/file-resolver';
 
 /** F1.6 registry entry: one declared annotation kind. */
 export interface LeafAnnotationSpec {
@@ -251,6 +247,7 @@ export function loadLeafAnnotationsTSV(
     path: string,
     kind: string,
     nameToNode: Map<string, Node>,
+    fileResolver: FileResolver = fsFileResolver,
 ): Map<Node, unknown> {
     const spec = LEAF_ANNOTATION_SPECS[kind];
     if (spec === undefined) {
@@ -260,7 +257,7 @@ export function loadLeafAnnotationsTSV(
             `see LEAF_ANNOTATION_SPECS for the registered set.`,
         );
     }
-    const text = fs.readFileSync(path, 'utf8');
+    const text = fileResolver(path);
     const out = new Map<Node, unknown>();
     const errs: string[] = [];
     const lines = text.split('\n');
