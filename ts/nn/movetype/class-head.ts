@@ -16,16 +16,14 @@ import type { Real } from '../../mathutil';
 import type { History } from '../../history';
 import type { MoveClass } from '../../moves/move-descriptor';
 import type { MoveTypePolicy } from './policy';
-import { extractMoveTypeFeatures, moveTypeFeatureDim } from './features';
+import { extractMoveTypeStateFeatures, MOVETYPE_STATE_FEATURE_DIM } from './features';
 
 /** Options selecting the feature set the head consumes (must match at train + deploy). */
 export interface ClassHeadOpts {
     omitSelectionCorrection?: boolean;
-    /** When set, append the compositional sequence embedding (the dataset descriptor) to the features. */
-    alphabetSize?: number;
 }
 
-/** Per-class linear weights over the feature vector (length {@link moveTypeFeatureDim}). */
+/** Per-class linear weights over the feature vector (length {@link MOVETYPE_STATE_FEATURE_DIM}). */
 export type ClassHeadWeights = Map<MoveClass, Float32Array>;
 
 /** `g_θ(class; x) = w_class · features(x)`; 0 for a class with no weight vector.  `features` is the caller's
@@ -51,7 +49,7 @@ export function makeLinearClassHead(
     let cacheH: History | undefined;
     let cacheF: Float32Array | undefined;
     const feat = (h: History): Float32Array => {
-        if (h !== cacheH) { cacheH = h; cacheF = extractMoveTypeFeatures(h, { alphabetSize: opts?.alphabetSize }); }
+        if (h !== cacheH) { cacheH = h; cacheF = extractMoveTypeStateFeatures(h); }
         return cacheF!;
     };
     return {
@@ -61,6 +59,6 @@ export function makeLinearClassHead(
 }
 
 /** Convenience: a zeroed weight vector matching the featurizer's dim (trainable-from-scratch ⇒ bit-identical). */
-export function zeroClassWeights(opts?: { alphabetSize?: number }): Float32Array {
-    return new Float32Array(moveTypeFeatureDim(opts));
+export function zeroClassWeights(): Float32Array {
+    return new Float32Array(MOVETYPE_STATE_FEATURE_DIM);
 }

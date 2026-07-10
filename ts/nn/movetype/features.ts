@@ -1,35 +1,28 @@
 /**
- * Axis-A move-type policy — canonical STATE featurizer (`doc/plans/nn-movetype-policy.md`, M-A1/M-A2(b)).
+ * Axis-A move-type policy — canonical STATE SCALAR featurizer (`doc/plans/nn-movetype-policy.md`, M-A1/M-A2).
  *
  * The class-head residual `g_θ(class; x)` consumes a FROZEN vector of CANONICAL features of the current
  * history `x`.  It is GRAPH-LEVEL (one per state), not per-candidate — the structural difference from axis C.
- * Two kinds of feature, and the distinction matters (Ian, 2026-07-10):
- *
- *   • STATE-DEPENDENT (vary WITHIN a chain) — the within-chain signal a state-dependent policy exploits:
- *     alignment length + how GAPPY/RAGGED the current alignment is (`gapFrac`, `partialColFrac`,
- *     `colOccupancyEntropy` — a "window onto alignment uncertainty"), and the branch-length dispersion.
- *   • DATASET DESCRIPTORS (constant within a chain, vary ACROSS datasets) — for cross-dataset generalisation
- *     in fresh-sim training: `nLeaves`, `meanLeafSeqLen`, and the compositional {@link extractMoveTypeSeqEmbedding}
- *     (a Mamba encoding of the UNGAPPED leaf sequences — "detect homology even when unaligned").  Constant
- *     within one chain, so blind to within-chain state; they let the policy condition on WHAT KIND of data
- *     this is.
+ * These are the CHEAP scalar features: alignment length + how GAPPY/RAGGED the current alignment is (`gapFrac`,
+ * `partialColFrac`, `colOccupancyEntropy` — a "window onto alignment uncertainty"), branch-length dispersion,
+ * and size/composition scalars (`nLeaves`, `meanLeafSeqLen`).  The RICH compositional signal — the aligned,
+ * tree-augmented MSA embedding via the selectssm Mamba — is a SEPARATE artifact
+ * ({@link import('./msa-embedding').moveTypeMsaEmbedding}, a burn-composite wasm forward), not part of this
+ * cheap scalar vector.
  *
  * CORRECTNESS OBLIGATION (same as axis C): every feature MUST be a deterministic, CANONICAL function of the
  * history — invariant under child-order permutation + leaf relabel — so `p(m|x)` is well-defined as a function
  * of the STATE, not its node-id representation.  Flux DB is blind to a selection-weight bug
  * ([[flux-db-blind-to-selection-potential]]), so the invariance test `nn-movetype-features-invariance` is the
- * sole gate.  Every scalar is a count/ratio/SORTED-multiset reduction; the seq embedding is `encodeSubtreeSSM`
- * (residue-string-sorted mean ⇒ order/label-free).  BUMP {@link MOVETYPE_FEATURE_SCHEMA_VERSION} (never mutate
- * a shipped layout) to add features so logged trajectories stay replayable.
+ * sole gate.  Every scalar is a count/ratio/SORTED-multiset reduction.  BUMP {@link MOVETYPE_FEATURE_SCHEMA_VERSION}
+ * (never mutate a shipped layout) to add features so logged trajectories stay replayable.
  *
- * Chain-eligible when wired into a live residual: `Math.sqrt` (IEEE-deterministic) is exempt, but the
- * occupancy-entropy `log` routes through `Util.log`, and the SSM's transcendentals route through `Util.*` —
- * so the whole featurizer is det-math-safe.
+ * Chain-eligible when wired into a live residual: `Math.sqrt` (IEEE-deterministic) is exempt; the
+ * occupancy-entropy `log` routes through `Util.log` — so the featurizer is det-math-safe.
  */
 import { Util } from '../../mathutil';
 import { Node, parseBranch, degree } from '../../tree';
 import { History, BuildMSA } from '../../history';
-import { initSelectiveSSM, encodeSubtreeSSM, SSM_DE } from '../shared/ssm';
 
 /** Feature-schema version — logged move-type trajectory rows carry it so a replay can reject a mismatch.
  *  v2 (2026-07-10): + `partialColFrac`, `colOccupancyEntropy` (alignment-uncertainty) appended after v1. */
@@ -47,8 +40,6 @@ export const MOVETYPE_STATE_FEATURE_NAMES: readonly string[] = [
     'colOccupancyEntropy', // normalised entropy of the per-column residue-count distribution (alignment raggedness)
 ] as const;
 export const MOVETYPE_STATE_FEATURE_DIM = MOVETYPE_STATE_FEATURE_NAMES.length;
-/** The compositional sequence-embedding block dim (appended when `alphabetSize` is supplied). */
-export const MOVETYPE_SEQ_EMBED_DIM = SSM_DE;
 
 /** The canonical graph-level STATE scalar vector (all cheap; the alignment-uncertainty scalars are the
  *  within-chain signal).  Deterministic + invariant under child-order permutation and leaf relabel. */
@@ -92,34 +83,4 @@ export function extractMoveTypeStateFeatures(history: History): Float32Array {
         1, nLeaves, alignLen, nLeaves > 0 ? alignLen / nLeaves : 0, meanBL, blCV, gapFrac, meanLeafSeqLen,
         partialColFrac, colOccupancyEntropy,
     ]);
-}
-
-/** The compositional sequence embedding (`MOVETYPE_SEQ_EMBED_DIM`): the Mamba encoding of the UNGAPPED leaf
- *  sequences (`encodeSubtreeSSM` over ALL leaves — residue-string-sorted mean ⇒ order/label-invariant).  A
- *  DATASET DESCRIPTOR (constant within a chain, varies across datasets) — "detect homology even when
- *  unaligned."  `alphabetSize` = the residue-type count (fixed per run; any fixed value is canonical, the true
- *  size is most expressive). */
-export function extractMoveTypeSeqEmbedding(history: History, alphabetSize: number): Float32Array {
-    const params = initSelectiveSSM(alphabetSize);
-    const leaves = new Set<Node>();
-    const nodes = new Set<Node>();
-    for (const bk of history.tree) { const [a, b] = parseBranch(bk); nodes.add(a); nodes.add(b); }
-    for (const v of nodes) if (degree(v, history.tree) === 1) leaves.add(v);
-    return Float32Array.from(encodeSubtreeSSM(history, leaves, params));
-}
-
-/** The FULL feature vector: the state scalars, optionally ++ the compositional sequence embedding (when
- *  `alphabetSize` is given).  Dim = `MOVETYPE_STATE_FEATURE_DIM` (+ `MOVETYPE_SEQ_EMBED_DIM` with the embedding). */
-export function extractMoveTypeFeatures(history: History, opts?: { alphabetSize?: number }): Float32Array {
-    const scalars = extractMoveTypeStateFeatures(history);
-    if (opts?.alphabetSize === undefined) return scalars;
-    const emb = extractMoveTypeSeqEmbedding(history, opts.alphabetSize);
-    const out = new Float32Array(scalars.length + emb.length);
-    out.set(scalars, 0); out.set(emb, scalars.length);
-    return out;
-}
-
-/** Feature dim for a given option (so the class head sizes its weight vectors). */
-export function moveTypeFeatureDim(opts?: { alphabetSize?: number }): number {
-    return MOVETYPE_STATE_FEATURE_DIM + (opts?.alphabetSize === undefined ? 0 : MOVETYPE_SEQ_EMBED_DIM);
 }
