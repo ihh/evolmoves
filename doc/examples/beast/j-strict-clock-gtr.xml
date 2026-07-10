@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<!-- (j) Constant-population coalescent + STRICT clock + GTR substitution.
+     A strict molecular clock (one substitution rate shared across all branches)
+     must import as EvolMoves's --strict-clock, NOT the default UCLN relaxed clock
+     that --time-tree alone would select. -->
+<beast version="2.6" namespace="beast.core:beast.evolution.alignment:beast.evolution.tree.coalescent:beast.evolution.substitutionmodel:beast.evolution.sitemodel:beast.evolution.branchratemodel">
+  <data id="alignment" dataType="nucleotide">
+    <sequence taxon="TaxonA" value="ACGTACGTACGTACGTAA"/>
+    <sequence taxon="TaxonB" value="ACGTACGTACGTACGTAG"/>
+    <sequence taxon="TaxonC" value="ACGTACGAACGTACGTAA"/>
+    <sequence taxon="TaxonD" value="ACGTACGTACGTACCTAA"/>
+  </data>
+
+  <tree id="Tree" spec="beast.evolution.tree.Tree"/>
+
+  <run spec="MCMC" chainLength="1000000">
+    <distribution id="posterior" spec="util.CompoundDistribution">
+      <distribution id="CoalescentConstant" spec="Coalescent">
+        <populationModel id="ConstantPopulation" spec="ConstantPopulation">
+          <parameter name="popSize" value="1.0"/>
+        </populationModel>
+        <treeIntervals spec="TreeIntervals" tree="@Tree"/>
+      </distribution>
+
+      <distribution id="treeLikelihood" spec="TreeLikelihood" data="@alignment" tree="@Tree">
+        <siteModel id="SiteModel" spec="SiteModel">
+          <substModel id="gtr" spec="GTR">
+            <frequencies spec="Frequencies" data="@alignment"/>
+          </substModel>
+        </siteModel>
+        <branchRateModel id="StrictClock" spec="beast.evolution.branchratemodel.StrictClockModel">
+          <parameter name="clock.rate" value="1.0"/>
+        </branchRateModel>
+      </distribution>
+    </distribution>
+  </run>
+</beast>

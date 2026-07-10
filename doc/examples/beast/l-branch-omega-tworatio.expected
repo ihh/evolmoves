@@ -1,0 +1,13 @@
+# Expected EvolMoves conversion for l-branch-omega-tworatio.xml
+#
+# Tree prior : Coalescent + ConstantPopulation  -> --time-tree
+# Substitution: codon (dataType=codon)          -> GY94 M0 --sample-gy-omega, then SUPERSEDED by the branch model
+# Branch model: TwoRatioBranchModel (foreground clade + background ω, NO per-site variation)
+#                                               -> --branch-omega geneA,geneB
+#              (foreground clade RESOLVED via clade="@foreground" -> the top-level <taxonset id="foreground">)
+# Clock      : StrictClockModel                 -> --strict-clock
+#
+# Target CLI:
+#   evolmoves mcmc -i input.sto -m ecm-rest.json --time-tree --branch-omega geneA,geneB --strict-clock
+#
+# Flags asserted by the test: --branch-omega (value geneA,geneB), NOT --branch-site-omega, NOT --sample-gy-omega

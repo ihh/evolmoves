@@ -1,0 +1,13 @@
+# Expected EvolMoves conversion for k-branch-site-omega.xml
+#
+# Tree prior : Coalescent + ConstantPopulation  -> --time-tree
+# Substitution: codon (dataType=codon)          -> GY94 M0 --sample-gy-omega, then SUPERSEDED by the branch-site model
+# Site model : BranchSiteModel (foreground clade + 4 per-site ω classes, Yang-Nielsen model A)
+#                                               -> --branch-site-omega geneA,geneB
+#              (foreground clade RESOLVED from the nested <taxonset id="foreground"> to leaf names)
+# Clock      : StrictClockModel                 -> --strict-clock
+#
+# Target CLI:
+#   evolmoves mcmc -i input.sto -m ecm-rest.json --time-tree --branch-site-omega geneA,geneB --strict-clock
+#
+# Flags asserted by the test: --branch-site-omega (value geneA,geneB), NOT --sample-gy-omega, NOT --branch-omega

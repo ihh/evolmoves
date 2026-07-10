@@ -1,0 +1,13 @@
+# Expected EvolMoves conversion for j-strict-clock-gtr.xml
+#
+# Tree prior : Coalescent + ConstantPopulation  -> --time-tree (EvolMoves default constant-Ne coalescent)
+# Substitution: GTR                             -> --gtr
+# Site model : (no gamma, no invariant)         -> (none)
+# Clock      : StrictClockModel                 -> --strict-clock (one rate shared across all branches; implies --time-tree)
+#                                                  NOTE: --time-tree ALONE selects the default UCLN *relaxed* clock.
+# Dates      : (contemporaneous)                -> (none)
+#
+# Target CLI (paths filled by the caller):
+#   evolmoves mcmc -i input.sto -m model.json --time-tree --gtr --strict-clock
+#
+# Flags asserted by the test: --strict-clock, --time-tree, --gtr
