@@ -848,6 +848,14 @@ export interface TargetConfig {
    *  PROPOSED extra for an owned-state operator's proposed evaluation.  Absent ⇒
    *  the overrides receive an empty Map (back-compat; base TKF92 ignores it). */
   boundExtra?: Map<string, StateSlot>;
+  /** F1.7 BEAST fast mode.  When `true`, the entire indel likelihood factor is
+   *  DROPPED — neither the base TKF92 per-branch `TKF92JointPairHMM` + gap block
+   *  nor an `indel-pairhmm` override is scored (nor even BUILT, so the cost
+   *  vanishes).  The target reduces to the pure substitution (Felsenstein) factor,
+   *  which — on a fixed alignment with gaps ingested as missing data — is exactly
+   *  the BEAST/RevBayes fixed-alignment likelihood `Σ_columns ColumnLogProb`.  Off
+   *  (undefined/false) ⇒ byte-identical to the pre-F1.7 base TKF92 target. */
+  indelOff?: boolean;
 }
 
 /** #145B Stage 3b: a column-memoised substitution override for a
@@ -1019,32 +1027,40 @@ export function makeTargetLogLikelihood(
     // EvolMoves choice (diffuses alignments on hot rungs, at the cost of the
     // length-inflation runaway that needed length caps).  See
     // `memory/mixfrag-indel-scoring.md` and CLAUDE.md "Conventions".
-    const indelOverride = factorOverrides?.get('indel-pairhmm');
-    if (indelOverride !== undefined) {
-      const T_ind = getTempIndel(params);
-      const invT_indel = T_ind === 1 ? 1 : 1 / T_ind;
-      logLikelihood += invT_indel * await indelOverride(history, params, config?.boundExtra ?? new Map());
-      if (Number.isNaN(logLikelihood)) {
-        throw new Error(`makeTargetLogLikelihood indel-pairhmm override returned NaN for a history with ${[...history.tree].length} branches`);
-      }
+    // F1.7 BEAST fast mode (`config.indelOff`): DROP the indel factor entirely —
+    // neither the `indel-pairhmm` override nor the base TKF92 per-branch pair-HMM +
+    // marginal-length block is scored (nor even BUILT, so its cost vanishes).  The
+    // target reduces to the pure substitution factor below.
+    if (config?.indelOff) {
+      // no-op — indel likelihood contributes 0
     } else {
-      for (const [branch, alignment] of history.pairwise) {
-        const [m, n] = parseBranch(branch);
-        // transitionsOnly: logPairAlignGapProb reads only the transition matrix
-        // (gap probs); skip the substitution emission build (exp_Qt → logMatch),
-        // the per-branch bottleneck for site-class mixtures (C60: ~30 ms/branch).
-        const jointHMM = new TKF92JointPairHMM(params, history.branchLength.get(branch)!, true);
-        const seqLen_m = history.seqLen.get(m)!;
-        const seqLen_n = history.seqLen.get(n)!;
-        logLikelihood += logPairAlignGapProb(jointHMM, alignment, seqLen_m, seqLen_n);
-      }
-      const T_indel = getTempIndel(params);
-      for (const n of GetTreeNodes(history.tree)) {
-        const deg = degree(n, history.tree);
-        if (deg <= 1) continue;
-        logLikelihood -= (deg - 1) * tkf92MarginalLengthLogProb(
-          history.seqLen.get(n)!, params.indel, T_indel,
-        );
+      const indelOverride = factorOverrides?.get('indel-pairhmm');
+      if (indelOverride !== undefined) {
+        const T_ind = getTempIndel(params);
+        const invT_indel = T_ind === 1 ? 1 : 1 / T_ind;
+        logLikelihood += invT_indel * await indelOverride(history, params, config?.boundExtra ?? new Map());
+        if (Number.isNaN(logLikelihood)) {
+          throw new Error(`makeTargetLogLikelihood indel-pairhmm override returned NaN for a history with ${[...history.tree].length} branches`);
+        }
+      } else {
+        for (const [branch, alignment] of history.pairwise) {
+          const [m, n] = parseBranch(branch);
+          // transitionsOnly: logPairAlignGapProb reads only the transition matrix
+          // (gap probs); skip the substitution emission build (exp_Qt → logMatch),
+          // the per-branch bottleneck for site-class mixtures (C60: ~30 ms/branch).
+          const jointHMM = new TKF92JointPairHMM(params, history.branchLength.get(branch)!, true);
+          const seqLen_m = history.seqLen.get(m)!;
+          const seqLen_n = history.seqLen.get(n)!;
+          logLikelihood += logPairAlignGapProb(jointHMM, alignment, seqLen_m, seqLen_n);
+        }
+        const T_indel = getTempIndel(params);
+        for (const n of GetTreeNodes(history.tree)) {
+          const deg = degree(n, history.tree);
+          if (deg <= 1) continue;
+          logLikelihood -= (deg - 1) * tkf92MarginalLengthLogProb(
+            history.seqLen.get(n)!, params.indel, T_indel,
+          );
+        }
       }
     }
     const msa = BuildMSA(history);
@@ -1300,9 +1316,12 @@ export function makeTargetLogLikelihoodComponents(
   const coupOverride = factorOverrides?.get('coupling-excess');
   return async (history: History): Promise<{ logIndel: Real, logSub: Real, logCoup: Real }> => {
     const extraArg = config?.boundExtra ?? new Map();
-    const logIndel = indelOverride !== undefined
-      ? await indelOverride(history, untempered, extraArg)
-      : computeLogIndel(history, untempered);
+    // F1.7 BEAST fast mode: the indel component is 0 (matches makeTargetLogLikelihood).
+    const logIndel = config?.indelOff
+      ? 0
+      : indelOverride !== undefined
+        ? await indelOverride(history, untempered, extraArg)
+        : computeLogIndel(history, untempered);
     let logSub: Real;
     if (subOverride !== undefined) {
       logSub = await subOverride(history, untempered, extraArg);
