@@ -93,8 +93,9 @@ export const compositionalDescriptors: PluginDescriptor[] = [
         flagKey: 'traitCtmc', cliFlag: '--trait-ctmc', specType: 'traitCTMC',
         outputs: ['node-label'], requiresLeafAnnotations: ['phylogeography.deme'],
         optionKeys: ['traitCtmc', 'traitData', 'traitKind', 'traitBssvs'],
-        // (M2) both this and MASCOT are single-trait phylogeography models; the CLI hard-rejects the combo.
-        conflictsWith: ['masco-tree-prior'],
+        // The trait-CTMC (a trait-LIKELIHOOD factor) COMPOSES with the MASCO structured-coalescent
+        // genealogy prior — they own different factors — as long as they read DISTINCT annotation
+        // kinds (--trait-kind ≠ MASCO's phylogeography.deme; the CLI enforces this when both are on).
         // (M8) --trait-data (each leaf's trait state) is REQUIRED for the run (CLI refuses without it).
         requiredOptionKeys: ['traitData'],
         parameters: [
