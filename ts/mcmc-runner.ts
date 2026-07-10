@@ -1615,6 +1615,65 @@ export type MoveOutcome = {
     reattachTrace?: ReattachTrace;
 };
 
+/**
+ * A pure move PROPOSAL — the spec-faithful compositional form (`main.tex`: every move algorithm
+ * `\Return`s a history + Hastings ratio `h`, and "the MCMC kernel" does the single acceptance).  A move
+ * computes its proposed history + full log-Hastings ratio and DRAWS its accept randomness
+ * `acceptDraw = log(u)` (at the SAME RNG-stream position the old in-move accept used), but does NOT
+ * decide acceptance — {@link kernelAccept} makes the one decision, composing any additional Hastings
+ * factor (e.g. the move-type selection ratio `log p(m|x') − log p(m|x)`).  A structural / zero-density
+ * reject leaves `acceptDraw` undefined (no RNG drawn) ⇒ `kernelAccept` rejects without consuming RNG.
+ */
+export type MoveProposal = {
+    proposed: History;
+    /** `log(u)`, `u~Uniform(0,1)` — the move's accept draw, taken at the SAME stream position as the old
+     *  in-move accept.  `undefined` ⇒ a structural reject that never drew ⇒ {@link kernelAccept} rejects. */
+    acceptDraw?: Real;
+    /** The full log-Hastings/acceptance ratio the move computed (proposal ratio + target ratio).  Omitted
+     *  on a structural reject (`acceptDraw` undefined) — preserving the old `outcome.logHR === undefined`
+     *  so the runner does not push it to `logHRs`. */
+    logHR?: Real;
+    /** `'gibbs'` ⇒ deterministic accept (a state-dependent selection ratio, if any, still Metropolises it). */
+    kind?: 'mh' | 'gibbs';
+    proposedExtra?: Map<string, StateSlot>;
+    /** TS/BS: the recomputed `{LL, prior}` to adopt on accept (spares the runner a re-eval). */
+    newLL?: Real;
+    newPrior?: Real;
+    breakdown?: AlignSubtreeBreakdown;
+    reattachTrace?: ReattachTrace;
+};
+
+/**
+ * THE single kernel accept step: decide a {@link MoveProposal} and build the {@link MoveOutcome},
+ * composing an optional extra log-Hastings factor `extraLogHR` (the axis-A move-type selection ratio
+ * `log p(m|x') − log p(m|x)`; default 0 ⇒ bit-identical to the move's own former internal accept).
+ * PURE — draws no RNG (the proposal already drew `acceptDraw`), so composition is deterministic and the
+ * `extraLogHR=0` path reproduces the old decision exactly (`acceptDraw < logHR`).
+ */
+export function kernelAccept(p: MoveProposal, current: History, extraLogHR = 0): MoveOutcome {
+    if (p.kind === 'gibbs') {
+        // A deterministic-accept Gibbs draw (exact conditional, ratio 1).  With `extraLogHR=0` (M-A0(b0)
+        // + every non-policy run) accept unconditionally — no accept RNG, bit-identical.  A state-dependent
+        // selection ratio (`extraLogHR≠0`) would Metropolise it; that path is owned by the move-type hook
+        // (M-A0(b)), which supplies its own draw — kernelAccept never draws RNG itself.
+        if (extraLogHR !== 0) throw new Error('kernelAccept: a state-dependent selection ratio on a Gibbs move must be Metropolised by the caller (M-A0(b)), not composed here.');
+        return { h_prime: p.proposed, accepted: true, proposed: p.proposed, logHR: p.logHR ?? 0,
+                 proposedExtra: p.proposedExtra, breakdown: p.breakdown, reattachTrace: p.reattachTrace };
+    }
+    if (p.acceptDraw === undefined) {
+        return { h_prime: current, accepted: false, proposed: p.proposed, logHR: p.logHR,
+                 breakdown: p.breakdown, reattachTrace: p.reattachTrace };
+    }
+    const logA = p.logHR! + extraLogHR;
+    const accepted = p.acceptDraw < logA;
+    if (accepted) {
+        return { h_prime: p.proposed, accepted: true, proposed: p.proposed, logHR: logA,
+                 proposedExtra: p.proposedExtra, breakdown: p.breakdown, reattachTrace: p.reattachTrace };
+    }
+    return { h_prime: current, accepted: false, proposed: p.proposed, logHR: logA,
+             breakdown: p.breakdown, reattachTrace: p.reattachTrace };
+}
+
 /** #145B: build the per-chain {@link TargetConfig} from the prior terms' F5.5
  *  likelihood-factor overrides.  Returns `undefined` when no term registers an
  *  override (the common case) ⇒ callers get the bit-identical base-TKF92 target. */
@@ -1706,7 +1765,11 @@ type RealignEnvProposers = {
  *  and carries the repaired partition in `proposedExtra`.  The realign that produced
  *  `logHR` MUST have been scored DECOUPLED (cluster overrides stripped); the net is
  *  then eq tkfdp-column-changing-accept = `Q_align + ΔL_TKF92 + ℓ(H',C') − ℓ(H,C)`. */
-function acceptAlignProposal(
+/** Build the align-family {@link MoveProposal} (the AS/PGA/PG/NNI shared accept, in pure proposal form):
+ *  fire the DP-6 repair hook (unconditional — part of the proposal), fold the prior delta + hook H-R into
+ *  `logHR`, and DRAW the accept randomness `acceptDraw` (the last RNG draw, unchanged position).  The
+ *  decision is deferred to {@link kernelAccept}. */
+function buildAlignProposal(
     rng: RandomNumberGenerator,
     history: History, proposed: History, logHR: Real, breakdown: AlignSubtreeBreakdown | undefined,
     priorLogProb: (h: History) => Real, currentExtra: Map<string, StateSlot>,
@@ -1723,7 +1786,7 @@ function acceptAlignProposal(
     /** DP-6/DP-7: the live per-rung params (tempering axes), forwarded to the repair
      *  hook so its coupling-excess correction is tempered by `1/T_coup` on hot rungs. */
     params?: TKF92Params,
-): MoveOutcome {
+): MoveProposal {
     let patchedExtra = currentExtra, hookLogHR = 0;
     if (repair) {
         const hook = applyHistoryProposedHooks(repair.terms, { history, extra: currentExtra }, proposed, rng, realignedRegion, params);
@@ -1737,11 +1800,28 @@ function acceptAlignProposal(
         ? repair.sumPrior({ history: proposed, extra: patchedExtra }) - repair.sumPrior({ history, extra: currentExtra })
         : priorLogProb(proposed) - priorLogProb(history);
     const logAccept = logHR + priorDelta + hookLogHR;
-    if (Util.log(rng()) < logAccept) {
-        return { h_prime: proposed, accepted: true, proposed, logHR: logAccept, breakdown,
-                 proposedExtra: withBranchLengthSlot(patchedExtra, currentExtra, proposed) };
-    }
-    return { h_prime: history, accepted: false, proposed, logHR: logAccept, breakdown };
+    return { proposed, acceptDraw: Util.log(rng()), logHR: logAccept, breakdown,
+             proposedExtra: withBranchLengthSlot(patchedExtra, currentExtra, proposed) };
+}
+
+/** Thin backward-compatible wrapper: build the align proposal and decide it at the kernel (no extra
+ *  Hastings factor).  Bit-identical to the former in-function accept.  Direct callers (the standalone
+ *  move fns + tests) keep this {@link MoveOutcome} entry point; the runner uses {@link buildAlignProposal}
+ *  + {@link kernelAccept} so it can compose the move-type selection ratio. */
+function acceptAlignProposal(
+    rng: RandomNumberGenerator,
+    history: History, proposed: History, logHR: Real, breakdown: AlignSubtreeBreakdown | undefined,
+    priorLogProb: (h: History) => Real, currentExtra: Map<string, StateSlot>,
+    repair: RepairAccept | undefined,
+    realignedRegion?: Set<Node>,
+    pinnedRelabel?: (proposedHistory: History) => Map<string, StateSlot>,
+    params?: TKF92Params,
+): MoveOutcome {
+    return kernelAccept(
+        buildAlignProposal(rng, history, proposed, logHR, breakdown, priorLogProb, currentExtra,
+            repair, realignedRegion, pinnedRelabel, params),
+        history,
+    );
 }
 
 /** DP-6 decoupled realign: strip a set of factor-override keys from a target config so
@@ -1759,7 +1839,7 @@ export function stripFactorOverrides(config: TargetConfig | undefined, keys: Set
 }
 
 /** Async parallel of `tryAlignSubtree` (mcmc-runner.ts:547). */
-export async function tryAlignSubtree(
+export async function tryAlignSubtreeProposal(
     rng: ForkedRng,
     history: History,
     params: TKF92Params,
@@ -1779,12 +1859,12 @@ export async function tryAlignSubtree(
     targetConfig?: TargetConfig,
     /** DP-6 column-changing repair (absent ⇒ no repair, bit-identical pre-DP-6). */
     repair?: RepairAccept,
-): Promise<MoveOutcome> {
+): Promise<MoveProposal> {
     const [subtree, rootNode, leaves] = SampleSubtree(rng, history.tree, expansionProb);
-    if (leaves.length < 2) return { h_prime: history, accepted: false };
+    if (leaves.length < 2) return { proposed: history, acceptDraw: undefined };
 
     const filteredLeaves = leaves.filter(l => l !== rootNode);
-    if (filteredLeaves.length < 2) return { h_prime: history, accepted: false };
+    if (filteredLeaves.length < 2) return { proposed: history, acceptDraw: undefined };
 
     const nodes = new Set(GetTreeNodes(subtree));
     nodes.add(rootNode);
@@ -1797,7 +1877,7 @@ export async function tryAlignSubtree(
         );
     } catch (e) {
         if (e instanceof NoTracebackPathError) {
-            return { h_prime: history, accepted: false, logHR: -Infinity };
+            return { proposed: history, acceptDraw: undefined, logHR: -Infinity };
         }
         throw e;
     }
@@ -1812,7 +1892,19 @@ export async function tryAlignSubtree(
     // AS reports the full M-H ratio (already includes the likelihood ratio); the
     // shared accept adds the prior delta and (under a DP-6 repair term) fires the
     // column-changing repair on the patched extra.  `nodes` is the realigned region 𝒲.
-    return acceptAlignProposal(rng, history, proposed, logHR, breakdown, priorLogProb, currentExtra, repair, nodes, undefined, params);
+    return buildAlignProposal(rng, history, proposed, logHR, breakdown, priorLogProb, currentExtra, repair, nodes, undefined, params);
+}
+
+/** Backward-compat {@link MoveOutcome} wrapper for {@link tryAlignSubtreeProposal} (test/direct callers). */
+export async function tryAlignSubtree(
+    rng: ForkedRng, history: History, params: TKF92Params, expansionProb: number, bandWidth: Integer,
+    priorLogProb: (h: History) => Real, proposeEnvCoords?: MCMCConfig['proposeEnvCoords'],
+    logEnvCoordsProposalProb?: MCMCConfig['logEnvCoordsProposalProb'],
+    currentExtra: Map<string, StateSlot> = emptyExtraState(), maxProposalSeqLen: number = Infinity,
+    targetConfig?: TargetConfig, repair?: RepairAccept,
+): Promise<MoveOutcome> {
+    return kernelAccept(await tryAlignSubtreeProposal(rng, history, params, expansionProb, bandWidth,
+        priorLogProb, proposeEnvCoords, logEnvCoordsProposalProb, currentExtra, maxProposalSeqLen, targetConfig, repair), history);
 }
 
 /**
@@ -1840,7 +1932,7 @@ export async function tryAlignSubtree(
  * histories).  Without a `repair` term this degenerates to a plain symmetric NNIAlign (the move is
  * TKF-DP-gated in the dispatch, so that path is only hit by a misconfiguration).
  */
-export async function tryTkfdpTopology(
+export async function tryTkfdpTopologyProposal(
     rng: ForkedRng,
     history: History,
     params: TKF92Params,
@@ -1849,9 +1941,9 @@ export async function tryTkfdpTopology(
     currentExtra: Map<string, StateSlot>,
     maxProposalSeqLen: number,
     repair: RepairAccept | undefined,
-): Promise<MoveOutcome> {
+): Promise<MoveProposal> {
     const att = await nnAttachmentProposal.sample(rng, history, true);
-    if (att === null) return { h_prime: history, accepted: false };
+    if (att === null) return { proposed: history, acceptDraw: undefined };
     const { i, j, x, k, l, n } = att;
     const l_ln = history.branchLength.get(makeBranchKey(l, n))!;
     const l_jx = history.branchLength.get(makeBranchKey(j, x))!;
@@ -1867,19 +1959,29 @@ export async function tryTkfdpTopology(
             rng, i, j, x, l, n, history, l_lm, l_mx, bandWidth, params, maxProposalSeqLen,
         );
     } catch (e) {
-        if (e instanceof NoTracebackPathError) return { h_prime: history, accepted: false, logHR: -Infinity };
+        if (e instanceof NoTracebackPathError) return { proposed: history, acceptDraw: undefined, logHR: -Infinity };
         throw e;
     }
-    if (!isValidHistory(proposed)) return { h_prime: history, accepted: false, logHR: -Infinity };
+    if (!isValidHistory(proposed)) return { proposed: history, acceptDraw: undefined, logHR: -Infinity };
     if (Number.isNaN(pgaLogHR)) throw new Error('tryTkfdpTopology: PruneGraftAlign returned NaN logHR (kernel bug).');
-    if (!Number.isFinite(pgaLogHR)) return { h_prime: history, accepted: false, logHR: -Infinity };
+    if (!Number.isFinite(pgaLogHR)) return { proposed: history, acceptDraw: undefined, logHR: -Infinity };
 
     // Region = ALL nodes: the born-only repair's presence gate (contents unused; it diffs H vs H').
     const region = new Set<Node>(GetTreeNodes(proposed.tree));
-    return acceptAlignProposal(
+    return buildAlignProposal(
         rng, history, proposed, pgaLogHR + logLengthCorrection, undefined,
         priorLogProb, currentExtra, repair, region, undefined, params,
     );
+}
+
+/** Backward-compat {@link MoveOutcome} wrapper for {@link tryTkfdpTopologyProposal} (test/direct callers). */
+export async function tryTkfdpTopology(
+    rng: ForkedRng, history: History, params: TKF92Params, bandWidth: Integer,
+    priorLogProb: (h: History) => Real, currentExtra: Map<string, StateSlot>,
+    maxProposalSeqLen: number, repair: RepairAccept | undefined,
+): Promise<MoveOutcome> {
+    return kernelAccept(await tryTkfdpTopologyProposal(rng, history, params, bandWidth, priorLogProb,
+        currentExtra, maxProposalSeqLen, repair), history);
 }
 
 /** Shared accept step for a CHOSEN AlignSubtree neighbourhood: run the
@@ -1909,7 +2011,7 @@ async function proposeAlignSubtree(
     /** F2.5b S-1 pinned realign: when present, confine the realign to the term's pinned span
      *  AND relabel (not re-seat) the partition.  Absent ⇒ full-region realign (bit-identical). */
     envProposers?: RealignEnvProposers,
-): Promise<MoveOutcome> {
+): Promise<MoveProposal> {
     let proposed: History, logHR: Real, breakdown: AlignSubtreeBreakdown;
     try {
         [proposed, logHR, breakdown] = await AlignSubtree(
@@ -1918,7 +2020,7 @@ async function proposeAlignSubtree(
         );
     } catch (e) {
         if (e instanceof NoTracebackPathError) {
-            return { h_prime: history, accepted: false, logHR: -Infinity };
+            return { proposed: history, acceptDraw: undefined, logHR: -Infinity };
         }
         throw e;
     }
@@ -1936,7 +2038,7 @@ async function proposeAlignSubtree(
     // preserved the partition, so the repair must RELABEL — pass `undefined` so `repairBookkeeping`
     // does the key-preserving relabel (logHR 0) instead of a born-only re-draw that would re-seat a
     // length-changing realign's shifted columns.
-    return acceptAlignProposal(rng, history, proposed, logHR, breakdown, priorLogProb, currentExtra, repair, envProposers ? undefined : nodes, envProposers?.relabelPartition, params);
+    return buildAlignProposal(rng, history, proposed, logHR, breakdown, priorLogProb, currentExtra, repair, envProposers ? undefined : nodes, envProposers?.relabelPartition, params);
 }
 
 /** Single-branch alignment Gibbs resample (Holmes-Bruno 2001).  Picks a
@@ -1944,7 +2046,7 @@ async function proposeAlignSubtree(
  *  AlignSubtree kernel (profile-vs-profile Forward).  No SampleSubtree — this
  *  ALWAYS fires the single-branch neighbourhood, which the random-subtree path
  *  (`tryAlignSubtree`) discards via its `leaves >= 2` guard. */
-export async function tryAlignBranch(
+export async function tryAlignBranchProposal(
     rng: ForkedRng,
     history: History,
     params: TKF92Params,
@@ -1961,9 +2063,9 @@ export async function tryAlignBranch(
      *  PARTITION-PRESERVING span on the chosen branch; if that branch has no span, the move is a
      *  NO-OP (it must NOT realign full-envelope).  Absent ⇒ ordinary full-branch Holmes-Bruno. */
     anchorTerm?: LogTargetTerm,
-): Promise<MoveOutcome> {
+): Promise<MoveProposal> {
     const branches = Array.from(history.tree);
-    if (branches.length === 0) return { h_prime: history, accepted: false };
+    if (branches.length === 0) return { proposed: history, acceptDraw: undefined };
     const [u, v] = parseBranch(branches[Math.floor(rng() * branches.length)]);
     const region = new Set<Node>([u, v]);
     let envProposers: RealignEnvProposers | undefined;
@@ -1971,7 +2073,7 @@ export async function tryAlignBranch(
         // Draw the pinned span (one rng draw) BEFORE the realign.  null ⇒ this branch has no
         // realignable span ⇒ no-op (a full-envelope realign here would move a coupled column).
         const ep = anchorTerm.proposeRealignAnchors({ history, extra: currentExtra }, region, rng);
-        if (!ep) return { h_prime: history, accepted: false };
+        if (!ep) return { proposed: history, acceptDraw: undefined };
         envProposers = ep;
     }
     return proposeAlignSubtree(
@@ -1979,12 +2081,22 @@ export async function tryAlignBranch(
     );
 }
 
+/** Backward-compat {@link MoveOutcome} wrapper for {@link tryAlignBranchProposal} (test/direct callers). */
+export async function tryAlignBranch(
+    rng: ForkedRng, history: History, params: TKF92Params, bandWidth: Integer,
+    priorLogProb: (h: History) => Real, currentExtra: Map<string, StateSlot> = emptyExtraState(),
+    maxProposalSeqLen: number = Infinity, targetConfig?: TargetConfig, repair?: RepairAccept, anchorTerm?: LogTargetTerm,
+): Promise<MoveOutcome> {
+    return kernelAccept(await tryAlignBranchProposal(rng, history, params, bandWidth, priorLogProb,
+        currentExtra, maxProposalSeqLen, targetConfig, repair, anchorTerm), history);
+}
+
 /** Three-branch around-a-node alignment resample (Redelings-Suchard /
  *  BAli-Phy `sample_node`).  Picks a uniform random degree-3 internal node m
  *  and jointly resamples the three pairwise alignments incident to m via the
  *  AlignSubtree kernel (m's residues marginalised through the Felsenstein
  *  profiles).  No SampleSubtree — this ALWAYS fires the 3-branch star. */
-export async function tryAlignNode(
+export async function tryAlignNodeProposal(
     rng: ForkedRng,
     history: History,
     params: TKF92Params,
@@ -2001,19 +2113,19 @@ export async function tryAlignNode(
      *  confined to a PARTITION-PRESERVING span (the {m,a,b,c} region must have a coupled
      *  match-pin pair); if not, the move is a NO-OP.  Absent ⇒ ordinary full 3-star. */
     anchorTerm?: LogTargetTerm,
-): Promise<MoveOutcome> {
+): Promise<MoveProposal> {
     const internal: Node[] = [];
     for (const n of GetTreeNodes(history.tree)) {
         if (degree(n, history.tree) === 3) internal.push(n);
     }
-    if (internal.length === 0) return { h_prime: history, accepted: false };
+    if (internal.length === 0) return { proposed: history, acceptDraw: undefined };
     const m = internal[Math.floor(rng() * internal.length)];
     const nb: Node[] = [];
     for (const bk of history.tree) {
         const [a, b] = parseBranch(bk);
         if (a === m) nb.push(b); else if (b === m) nb.push(a);
     }
-    if (nb.length !== 3) return { h_prime: history, accepted: false };
+    if (nb.length !== 3) return { proposed: history, acceptDraw: undefined };
     const [a, b, c] = nb;
     const region = new Set([m, a, b, c]);
     let envProposers: RealignEnvProposers | undefined;
@@ -2022,12 +2134,22 @@ export async function tryAlignNode(
         // at all of m,a,b,c).  null ⇒ no realignable span here ⇒ no-op (a full-envelope realign
         // would move a coupled column).
         const ep = anchorTerm.proposeRealignAnchors({ history, extra: currentExtra }, region, rng);
-        if (!ep) return { h_prime: history, accepted: false };
+        if (!ep) return { proposed: history, acceptDraw: undefined };
         envProposers = ep;
     }
     return proposeAlignSubtree(
         rng, region, a, [b, c], history, params, bandWidth, priorLogProb, currentExtra, maxProposalSeqLen, targetConfig, repair, envProposers,
     );
+}
+
+/** Backward-compat {@link MoveOutcome} wrapper for {@link tryAlignNodeProposal} (test/direct callers). */
+export async function tryAlignNode(
+    rng: ForkedRng, history: History, params: TKF92Params, bandWidth: Integer,
+    priorLogProb: (h: History) => Real, currentExtra: Map<string, StateSlot> = emptyExtraState(),
+    maxProposalSeqLen: number = Infinity, targetConfig?: TargetConfig, repair?: RepairAccept, anchorTerm?: LogTargetTerm,
+): Promise<MoveOutcome> {
+    return kernelAccept(await tryAlignNodeProposal(rng, history, params, bandWidth, priorLogProb,
+        currentExtra, maxProposalSeqLen, targetConfig, repair, anchorTerm), history);
 }
 
 // `tryPruneGraftMove` and `slideNodeMove` were deleted in the reattach rewire:
@@ -2091,7 +2213,7 @@ function standardNormal(rng: RandomNumberGenerator): Real {
  * adopts the new length via `proposedExtra`'s canonical branch-length slot.
  * `branch` defaults to a uniform random branch; the tests pin a specific one.
  */
-export function sliceBranchMove(
+export function sliceBranchMoveProposal(
     rng: RandomNumberGenerator,
     history: History,
     params: TKF92Params,
@@ -2100,12 +2222,12 @@ export function sliceBranchMove(
     m: number = 10,
     currentExtra: Map<string, StateSlot> = emptyExtraState(),
     branch?: BranchKey,
-): MoveOutcome {
+): MoveProposal {
     const branches = Array.from(history.tree);
-    if (branches.length === 0) return { h_prime: history, accepted: false };
+    if (branches.length === 0) return { proposed: history, acceptDraw: undefined };
     const bk = branch ?? branches[Math.floor(rng() * branches.length)];
     const ell0 = history.branchLength.get(bk);
-    if (ell0 === undefined || !(ell0 > 0)) return { h_prime: history, accepted: false };
+    if (ell0 === undefined || !(ell0 > 0)) return { proposed: history, acceptDraw: undefined };
 
     const withEll = (ell: number): History => {
         const newBL = new Map(history.branchLength);
@@ -2136,9 +2258,17 @@ export function sliceBranchMove(
     const ellNew = Util.exp(tNew);
     const h_prime = withEll(ellNew);
     return {
-        h_prime, accepted: true, proposed: h_prime, logHR: 0,
+        proposed: h_prime, kind: 'gibbs', logHR: 0,
         proposedExtra: withBranchLengthSlot(currentExtra, currentExtra, h_prime),
     };
+}
+
+/** Backward-compat {@link MoveOutcome} wrapper for {@link sliceBranchMoveProposal} (Gibbs; test/direct callers). */
+export function sliceBranchMove(
+    rng: RandomNumberGenerator, history: History, params: TKF92Params, priorLogProb: (h: History) => Real,
+    w: number = 1, m: number = 10, currentExtra: Map<string, StateSlot> = emptyExtraState(), branch?: BranchKey,
+): MoveOutcome {
+    return kernelAccept(sliceBranchMoveProposal(rng, history, params, priorLogProb, w, m, currentExtra, branch), history);
 }
 
 /** Orient a target branch for a `pruneGraftAlignForward` call, mirroring
@@ -2253,7 +2383,7 @@ export interface ReattachOpts {
  *  w_z weight via `log ℓ_ln`/`log ℓ_ik`, so the attachment term is the complete extra
  *  factor.  (NNI attachment is deferred to the degree-2 suppression refactor —
  *  `doc/proposals/mode1-degree2-suppression.md` — where it is symmetric by construction.) */
-export async function reattachMTM(
+export async function reattachMTMProposal(
     rng: ForkedRng,
     history: History,
     params: TKF92Params,
@@ -2279,7 +2409,10 @@ export async function reattachMTM(
      *  as `tryPruneGraftMove` does, so the rerouted PG/PGA keep firing it.
      *  No-op (zero rng) when no term defines the hook → bit-identical. */
     terms: LogTargetTerm[] = [],
-): Promise<MoveOutcome> {
+): Promise<MoveProposal> {
+    // Structural / zero-density reject in pure-proposal form: no accept draw taken ⇒ `kernelAccept`
+    // rejects without consuming RNG, and `logHR` stays undefined (so the runner does not push it).
+    const rejectP = (proposed?: History): MoveProposal => ({ proposed: proposed ?? history, acceptDraw: undefined });
     const K = Math.max(1, Math.floor(opts.K));
     const pend = opts.pendant;
     // K=1 + hook ≡ the old single-try PGA+hook (DB-validated by inheritance,
@@ -2367,13 +2500,13 @@ export async function reattachMTM(
             }
             const internal: Node[] = [];
             for (const v of GetTreeNodes(history.tree)) if (v !== root && degree(v, history.tree) >= 3) internal.push(v);
-            if (internal.length === 0) return { h_prime: history, accepted: false };
+            if (internal.length === 0) return rejectP();
             j = internal[Math.floor(rng() * internal.length)];
             const iParent = Parent(j, history.tree, root);
-            if (iParent === null) return { h_prime: history, accepted: false };
+            if (iParent === null) return rejectP();
             i = iParent;
             const kids = Children(j, history.tree, root);
-            if (kids.length !== 2) return { h_prime: history, accepted: false };
+            if (kids.length !== 2) return rejectP();
             x = kids[Math.floor(rng() * 2)];
             k = kids[0] === x ? kids[1] : kids[0];
             l = -1; n = -1;
@@ -2382,10 +2515,10 @@ export async function reattachMTM(
         } else {
             const internalNodes: Node[] = [];
             for (const v of GetTreeNodes(history.tree)) if (degree(v, history.tree) >= 3) internalNodes.push(v);
-            if (internalNodes.length < 1) return { h_prime: history, accepted: false };
+            if (internalNodes.length < 1) return rejectP();
             j = internalNodes[Math.floor(rng() * internalNodes.length)];
             const neighbours = neighboursOf(j, history.tree);
-            if (neighbours.length < 3) return { h_prime: history, accepted: false };
+            if (neighbours.length < 3) return rejectP();
             x = neighbours[Math.floor(rng() * neighbours.length)];
             i = -1; k = -1; l = -1; n = -1;
         }
@@ -2399,13 +2532,13 @@ export async function reattachMTM(
         if (hasHook) throw new Error('reattachMTM dated + onHistoryProposed hook is not DB-validated.');
         const internal: Node[] = [];
         for (const v of GetTreeNodes(history.tree)) if (v !== root && degree(v, history.tree) >= 3) internal.push(v);
-        if (internal.length === 0) return { h_prime: history, accepted: false };
+        if (internal.length === 0) return rejectP();
         j = internal[Math.floor(rng() * internal.length)];
         const iParent = Parent(j, history.tree, root);
-        if (iParent === null) return { h_prime: history, accepted: false };
+        if (iParent === null) return rejectP();
         i = iParent;
         const kids = Children(j, history.tree, root);
-        if (kids.length !== 2) return { h_prime: history, accepted: false };
+        if (kids.length !== 2) return rejectP();
         x = kids[Math.floor(rng() * 2)];
         k = kids[0] === x ? kids[1] : kids[0];
         const tX = nodeTimes.get(x)!;
@@ -2429,7 +2562,7 @@ export async function reattachMTM(
         const fwdSet = timeValidEdges(Tprime.tree, nodeTimes, root, tX)
             .filter(e => e.edge !== ikKey && (depthsF === null || nearDepth(e, depthsF) <= reach)
                 && graftOK(Tprime.tree, e));
-        if (fwdSet.length === 0) return { h_prime: history, accepted: false };
+        if (fwdSet.length === 0) return rejectP();
         // Target-edge selection: uniform (one rng draw) OR ∝ exp(beta·carried logSub)
         // over the time-valid set (also one rng draw, via pickProportionalLog) — same
         // rng budget, so resume bit-replay is unchanged.
@@ -2438,7 +2571,7 @@ export async function reattachMTM(
         if (likBeta !== undefined) {
             fwdScores = await Promise.all(fwdSet.map(e => scoreDatedEdge(history, likBeta, j, x, i, e.parent, e.child, e.edge)));
             fwdChosenIdx = pickProportionalLog(rng, fwdScores);
-            if (fwdChosenIdx < 0) return { h_prime: history, accepted: false };  // no scorable edge
+            if (fwdChosenIdx < 0) return rejectP();  // no scorable edge
             eSel = fwdSet[fwdChosenIdx];
         } else {
             eSel = fwdSet[Math.floor(rng() * fwdSet.length)];
@@ -2452,7 +2585,7 @@ export async function reattachMTM(
         selectionSink = opts.logTrajectory
             ? { cands: [], logWs: [], chosenIdx: -1 } : undefined;
         att = await attachmentProposal.sample(rng, history, nniOnly, selectionSink);
-        if (att === null) return { h_prime: history, accepted: false };
+        if (att === null) return rejectP();
         ({ i, j, x, k, l, n } = att);
     }
 
@@ -2617,8 +2750,7 @@ export async function reattachMTM(
         const beta = batch.beta ?? 0.1;
         const reach = batch.reach ?? Infinity;
         const dated = opts.dated;
-        const reject = (proposed?: History): MoveOutcome =>
-            proposed ? { h_prime: history, accepted: false, proposed } : { h_prime: history, accepted: false };
+        const reject = rejectP;
         if (terms.some(t => t.realignDecoupledFactors && t.realignDecoupledFactors.length > 0)) {
             throw new Error('reattachMTM batched: a column-changing repair term (realignDecoupledFactors) is not ' +
                 'DB-validated — zero the reattachment moves under --sample-tkfdp (DP-6b).');
@@ -2792,11 +2924,8 @@ export async function reattachMTM(
             (opts.logTrajectory && batch.external === 'carried')
                 ? { j, x, candBranches: fwdCands.map(c => c.targetBranch), logWs: gFwd, chosenIdx: star.bi }
                 : undefined;
-        if (Util.log(rng()) < logA) {
-            return { h_prime: hPrime, accepted: true, proposed: hPrime, logHR: logA,
-                proposedExtra: dated ? star.extra! : withBranchLengthSlot(hook.extra, currentExtra, hPrime), reattachTrace };
-        }
-        return { h_prime: history, accepted: false, proposed: hPrime, logHR: logA, reattachTrace };
+        return { proposed: hPrime, acceptDraw: Util.log(rng()), logHR: logA,
+            proposedExtra: dated ? star.extra! : withBranchLengthSlot(hook.extra, currentExtra, hPrime), reattachTrace };
     }
     // =================== end BMTR batched mode ===================
 
@@ -2814,7 +2943,7 @@ export async function reattachMTM(
     }
     const logWs = fwd.map(f => f.logW);
     const logZF = logSumExp(logWs);
-    if (!Number.isFinite(logZF)) return { h_prime: history, accepted: false };
+    if (!Number.isFinite(logZF)) return rejectP();
 
     // Select k* ∝ W.
     const targetSel = Util.log(rng()) + logZF;
@@ -2825,9 +2954,9 @@ export async function reattachMTM(
     }
     if (starIdx < 0) starIdx = fwd.length - 1;
     const star = fwd[starIdx];
-    if (star.bd === null || !star.bd.valid) return { h_prime: history, accepted: false };
+    if (star.bd === null || !star.bd.valid) return rejectP();
     const hPrime = star.bd.h_prime;
-    if (!isValidHistory(hPrime)) return { h_prime: history, accepted: false };
+    if (!isValidHistory(hPrime)) return rejectP();
 
     // Reference set at H': home stratum (present H via the selected candidate's
     // reverse weight W̃) + (K−1) fresh reverse trials grafting x onto (i,k).
@@ -2873,7 +3002,7 @@ export async function reattachMTM(
         const revSet = timeValidEdges(Tdprime.tree, newTimes, datedCtx!.root, tX)
             .filter(e => e.edge !== lnKey && (depthsR === null || nearDepthR(e, depthsR) <= reach)
                 && graftOKrev(e));
-        if (!revSet.some(e => e.edge === ikKey)) return { h_prime: history, accepted: false, proposed: hPrime };
+        if (!revSet.some(e => e.edge === ikKey)) return rejectP(hPrime);
         reverseWrapper = makeDatedWrapper(newTimes, newRates, star.extra!);
         if (datedCtx!.likBeta !== undefined && datedCtx!.fwdScores !== undefined) {
             // Likelihood-guided: importance-selection ratio over the time-valid sets,
@@ -2894,7 +3023,7 @@ export async function reattachMTM(
         refWs.push((await reattachWeight(hPrime, currentExtra, orientedR.i, orientedR.l, orientedR.n, candR, priorOf)).logW);
     }
     const logZR = logSumExp(refWs);
-    if (!Number.isFinite(logZR)) return { h_prime: history, accepted: false, proposed: hPrime };
+    if (!Number.isFinite(logZR)) return rejectP(hPrime);
 
     // DP-6 guard: a term that declares `realignDecoupledFactors` (the cap-2 TKF-DP
     // cluster prior) does its COLUMN-CHANGING repair in `onHistoryProposed`, which
@@ -2925,16 +3054,28 @@ export async function reattachMTM(
             ? { j, x, candBranches: selectionSink.cands.map(c => c.targetBranch),
                 logWs: selectionSink.logWs, chosenIdx: selectionSink.chosenIdx }
             : undefined;
-    if (Util.log(rng()) < logA) {
-        // proposedExtra: Mode-1 the branch-length slot; Mode-2 the selected candidate's
-        // re-keyed nodeTimes/clockRates (lengths are derived from them downstream).
-        return {
-            h_prime: hPrime, accepted: true, proposed: hPrime, logHR: logA,
-            proposedExtra: opts.dated ? star.extra! : withBranchLengthSlot(hook.extra, currentExtra, hPrime),
-            reattachTrace,
-        };
-    }
-    return { h_prime: history, accepted: false, proposed: hPrime, logHR: logA, reattachTrace };
+    // proposedExtra: Mode-1 the branch-length slot; Mode-2 the selected candidate's
+    // re-keyed nodeTimes/clockRates (lengths are derived from them downstream).
+    return {
+        proposed: hPrime, acceptDraw: Util.log(rng()), logHR: logA,
+        proposedExtra: opts.dated ? star.extra! : withBranchLengthSlot(hook.extra, currentExtra, hPrime),
+        reattachTrace,
+    };
+}
+
+/** Thin backward-compatible wrapper: propose + decide at the kernel with no extra Hastings factor.
+ *  Bit-identical to the former in-function accept.  Direct callers (the core-move registry's execute +
+ *  tests) keep this {@link MoveOutcome} entry point; the runner uses {@link reattachMTMProposal} +
+ *  {@link kernelAccept} so it can compose the move-type selection ratio. */
+export async function reattachMTM(
+    rng: ForkedRng, history: History, params: TKF92Params, bandWidth: Integer,
+    priorLogProb: (h: History) => Real, maxProposalSeqLen: number, opts: ReattachOpts,
+    currentExtra: Map<string, StateSlot> = emptyExtraState(), terms: LogTargetTerm[] = [],
+): Promise<MoveOutcome> {
+    return kernelAccept(
+        await reattachMTMProposal(rng, history, params, bandWidth, priorLogProb, maxProposalSeqLen, opts, currentExtra, terms),
+        history,
+    );
 }
 
 
@@ -3017,7 +3158,7 @@ export interface BmtrOpts {
  *  the external `g` enters only through the symmetric selection normaliser
  *  Z_g(H)/Z_g(H'), so \targetdistribution is invariant for any strictly-positive `g`
  *  (the arbitrary-weights firewall, \secref{pluggableattach}). */
-export async function batchReattachMTM(
+export async function batchReattachMTMProposal(
     rng: ForkedRng,
     history: History,
     params: TKF92Params,
@@ -3027,18 +3168,28 @@ export async function batchReattachMTM(
     opts: BmtrOpts,
     currentExtra: Map<string, StateSlot> = emptyExtraState(),
     terms: LogTargetTerm[] = [],
-): Promise<MoveOutcome> {
+): Promise<MoveProposal> {
     // Consolidated (Approach A): BMTR is now a MODE of reattachMTM (opts.batch); this is a
     // thin compatibility delegator that maps BmtrOpts → ReattachOpts.  The single-engine
     // reattachMTM owns the whole batched product-space logic (the batched-mode block),
     // sharing the wrappers / reattach-weight / prior VERBATIM with the single-target path —
     // no duplicated orchestration.  Kept so the BMTR tests + the runner dispatch call one name.
-    return reattachMTM(rng, history, params, bandWidth, priorLogProb, maxProposalSeqLen, {
+    return reattachMTMProposal(rng, history, params, bandWidth, priorLogProb, maxProposalSeqLen, {
         realign: opts.realign, K: 1, pendant: opts.pendant, attach: 'uniform',
         dated: opts.dated ? { ucln: opts.dated.ucln, reach: opts.dated.reach } : undefined,
         logTrajectory: opts.logTrajectory,
         batch: { N: opts.N, external: opts.external, beta: opts.beta, reach: opts.reach, deferPendant: opts.deferPendant, deferBatchImpl: opts.deferBatchImpl },
     }, currentExtra, terms);
+}
+
+/** Backward-compat {@link MoveOutcome} wrapper for {@link batchReattachMTMProposal} (BMTR tests + direct callers). */
+export async function batchReattachMTM(
+    rng: ForkedRng, history: History, params: TKF92Params, bandWidth: Integer,
+    priorLogProb: (h: History) => Real, maxProposalSeqLen: number, opts: BmtrOpts,
+    currentExtra: Map<string, StateSlot> = emptyExtraState(), terms: LogTargetTerm[] = [],
+): Promise<MoveOutcome> {
+    return kernelAccept(await batchReattachMTMProposal(rng, history, params, bandWidth, priorLogProb,
+        maxProposalSeqLen, opts, currentExtra, terms), history);
 }
 
 
@@ -3785,55 +3936,50 @@ export async function runMCMC(
             if (Number.isNaN(logAccept)) {
                 throw new Error(`Term operator '${opKey}' produced NaN logAccept.`);
             }
+            // Route the plugin-operator accept through the SAME single {@link kernelAccept} as core moves.
+            // Gibbs ⇒ deterministic accept (no accept RNG, as before); MH ⇒ draw `acceptDraw` (unchanged
+            // position) and defer the decision.  Bit-identical: `kernelAccept` composes `extraLogHR=0` here.
             const isGibbs = op.kind === 'gibbs';
-            const accepted = isGibbs ? true : (Util.log(rng()) < logAccept);
-            // F5.5 extension F: per-op window bookkeeping for the
-            // adapt hook.  Only updates when this op declared `adapt`.
+            const proposal: MoveProposal = isGibbs
+                ? { proposed: proposedState.history, kind: 'gibbs', logHR: logAccept, proposedExtra: proposedState.extra }
+                : { proposed: proposedState.history, acceptDraw: Util.log(rng()), logHR: logAccept, proposedExtra: proposedState.extra };
+            outcome = kernelAccept(proposal, current);
+            // F5.5 extension F: per-op window bookkeeping for the adapt hook.  Only updates when this op
+            // declared `adapt`.
             const windowEntry = adaptWindow.get(sel.index);
             if (windowEntry !== undefined) {
                 windowEntry.proposed += 1;
-                if (accepted) windowEntry.accepted += 1;
+                if (outcome.accepted) windowEntry.accepted += 1;
             }
-            if (accepted) {
-                outcome = {
-                    h_prime: proposedState.history,
-                    accepted: true,
-                    proposed: proposedState.history,
-                    logHR: logAccept,
-                    proposedExtra: proposedState.extra,
-                };
+            if (outcome.accepted) {
                 result.termOpAcceptanceCounts.get(opKey)!.accepted++;
-            } else {
-                outcome = {
-                    h_prime: current,
-                    accepted: false,
-                    proposed: proposedState.history,
-                    logHR: logAccept,
-                };
             }
         } else {
             // Data-driven CORE-move dispatch (\secref{...}): the ~18-branch `else if (moveType === …)`
-            // chain is now one {@link CoreMove} per moveType in {@link coreMoveRegistry}.  Each move's
-            // `execute` calls the SAME tryXxx / reattachMTM with the SAME args in the SAME order as the old
-            // branch — reading them from this `ctx` instead of the closure locals — so the chain trajectory
-            // stays BIT-IDENTICAL (the mcmc.test.ts WASM-drift catcher + the *bit-identical* goldens gate it).
-            // `treeScale`/`branchSlide` reach the {LL, prior} caches via ctx.currentLL/currentPrior (read) +
-            // ctx.setCurrentLL/setCurrentPrior (write on accept), preserving the exact inline-update semantics
-            // the post-dispatch refresh below skips for those two moves.  The plugin `op.propose` (termOp) path
-            // is NOT a core move — it stays inline in the `if (sel.kind === 'termOp')` branch above.
+            // chain is one {@link CoreMove} per moveType in {@link coreMoveRegistry}.  Each move's `execute`
+            // returns a pure {@link MoveProposal}; the SINGLE {@link kernelAccept} below makes the one decision
+            // (composing the axis-A move-type selection ratio — 0 here ⇒ bit-identical).  `treeScale`/
+            // `branchSlide` recompute {LL, prior} inside execute (reading ctx.currentLL/currentPrior) and return
+            // them as `newLL`/`newPrior`, adopted on accept below.  The plugin `op.propose` (termOp) path is NOT
+            // a core move — it stays inline in the `if (sel.kind === 'termOp')` branch above.
             const ctx: MoveExecContext = {
                 rng, current, iterParams, config, priorLogProb, currentExtra, targetConfig,
                 proposalSeqCap, repairAccept, anchorTerm, cfgAttach, terms, repairFactorKeys, evalLL,
                 slideReach, slideDecay, sliceWidth, sliceSteps, pendantTries, pendantRate, uclnHyper,
                 bmtrN, bmtrExternal, bmtrRealign, bmtrReach, bmtrBeta, bmtrDeferPendant, logScaleBound,
                 currentLL, currentPrior,
-                setCurrentLL: (v) => { currentLL = v; },
-                setCurrentPrior: (v) => { currentPrior = v; },
                 forkRng, bindExtra, stripFactorOverrides, branchLengthsStateSlot,
-                TreeScaling, BranchSliding, sliceBranchMove, reattachMTM, batchReattachMTM,
-                tryAlignSubtree, tryAlignBranch, tryAlignNode, tryTkfdpTopology,
+                TreeScaling, BranchSliding,
+                sliceBranchMoveProposal, reattachMTMProposal, batchReattachMTMProposal,
+                tryAlignSubtreeProposal, tryAlignBranchProposal, tryAlignNodeProposal, tryTkfdpTopologyProposal,
             };
-            outcome = await coreMoveRegistry[moveType as Exclude<MoveType, 'termOperator'>].execute(ctx);
+            const proposal = await coreMoveRegistry[moveType as Exclude<MoveType, 'termOperator'>].execute(ctx);
+            // THE single kernel accept (spec: the MCMC kernel decides; moves return Hastings ratios).  Axis-A
+            // move-type selection ratio composes here as the 3rd arg (M-A0(b); 0 for now ⇒ bit-identical).
+            outcome = kernelAccept(proposal, current);
+            // treeScale/branchSlide: adopt the proposal's recomputed {LL, prior} on accept (they carry `newLL`/
+            // `newPrior`); other moves leave them undefined ⇒ the post-dispatch refresh recomputes as before.
+            if (outcome.accepted && proposal.newLL !== undefined) { currentLL = proposal.newLL; currentPrior = proposal.newPrior!; }
         }
         } catch (e) {
             // DB-safe (user-confirmed 2026-06-06): a kernel exception is a bug,
