@@ -49,7 +49,7 @@ references** (grep `doc/`, `CLAUDE.md`, `README.md`, code comments) when you mov
 
 ## Current state (last updated 2026-07-10)
 
-The MCMC kernel is validated and the fast suite is green (2252 tests / 267 suites, ~4 min;
+The MCMC kernel is validated and the fast suite is green (~2262 tests / 268 suites, ~4 min;
 the one `ledger-sqlite-store` failure is a pre-existing native-binding env issue, not kernel).
 Recent landmarks (do **not** re-open these as if open — they are done):
 
@@ -662,7 +662,7 @@ See `doc/plugin-author-guide.md` for the one-page reference.  Briefly:
 - **Deferred (named):** structured/multi-deme SEIR PhyDyn (coalescent analog of BDMM, reusing MASCO
   bookkeeping). **I(t) trajectory RENDERING is now SHIPPED** (2026-07-10; PhyDyn writes prevalence
   I(t_fwd), BDSIR writes R_e(age), the growth coalescent writes Ne(age) — all trace-averaged via the
-  OutputType→renderer plumbing below). **NEXT (queued):** P3b growth-coalescent EpiInf/BDMM-Prime.
+  OutputType→renderer plumbing below). **P3b EpiInf v1 SHIPPED** (see its section below); **NEXT (queued):** BDMM-Prime trajectories.
 
 ### F3/P1b parametric growth coalescent (exp + logistic Ne(t)) — SHIPPED (2026-07-02, spec-first)
 - **The deterministic-demography sibling of the skyline** — read a growth rate off dated genomes
@@ -726,7 +726,38 @@ See `doc/plugin-author-guide.md` for the one-page reference.  Briefly:
   ASYMMETRIC migration vs an INDEPENDENT IS reference, 6 marginals TV<0.05, ESS 6.6%).
 - **Deferred (named):** ancestral-type reconstruction (`node-label`, needs the outside pass + a
   renderer); a sampled origin-frequency vector (v1 uniform π=1/K); time-skyline per-type R_e(t).
-  **NEXT (queued):** P3a PhyDyn, P3b EpiInf.
+
+### F3/P3b EpiInf (exact stochastic-epidemic tree likelihood) — v1 SHIPPED (2026-07-10, spec-first)
+- **The stochastic-trajectory counterpart of the DETERMINISTIC-SIR mechanistic priors BDSIR/PhyDyn**
+  (Vaughan, Leventhal, Rasmussen, Drummond, Welch, Stadler 2019): the EXACT sampled-tree density under
+  a STOCHASTIC epidemic, integrating over the hidden prevalence trajectory. LaTeX `\secref{epiinf}` in
+  `doc/tex/phylodynamics.tex` (standing exemption; `\eqref{eq:epiinfode}`). `\cite{VaughanEtAl2019}`.
+- **v1 SCOPE = the analytically tractable LINEAR birth-death-sampling limit.** With density-INDEPENDENT
+  per-lineage rates (λI, δI, ψI) the hidden lineages DECOUPLE, the master equation is exactly solvable,
+  and the tree density is analytic — exactly the serially-sampled BD density of `\secref{fbd}`. The two
+  carriers `E(τ)` (no-sampled-descendant prob) + `logQ(τ)` (branch propagator) solve the EpiInf ODEs
+  `dE/dτ=μ−(λ+μ+ψ)E+λE²`, `d(logQ)/dτ=2λE−(λ+μ+ψ)`, which `ts/timetree/epiinf.ts` `integrateEpiinfEQ`
+  integrates by RK4 (pure, recomputed every logProb, NEVER memoised — a stale E/Q would break DB under
+  the slides), assembled into `epiinfLogDensity`. Reparam (R_e=λ/δ LogNormal, δ=μ+ψ Exp, s=ψ/δ Uniform,
+  ρ default 0 serial); the slides are the DB-proven BDSKY/BDSIR kernels ⇒ DB inherits. `epiinfTerm`
+  (ownsTreePrior) + `epiinfTermFixed`; CLI `--epiinf` (registry-auto-wired, implies `--time-tree`); NO
+  term-codec (Mode-2 single-chain); `TreePriorDescriptor` outputs `['timed-tree']` (v1 has no prevalence
+  trajectory — nothing to render).
+- **The age-0-serial-tip landmine:** at ρ=0 the most-recent tip is a ψ-sample at age 0 (bdskyTreeStats);
+  logQ(0)=0 so it contributes nothing, but the required-age integration must SKIP age 0 (`logQat` returns
+  0 for age 0, the serial-tip guard is `y≥0` not `y>0`) — the initial `y>0` guard made every ρ=0 term
+  logProb −∞ (caught by the term-wiring test, not the direct-density reduction test).
+- Gates: `epiinf.test.ts` — (1) REDUCTION ANCHOR: `epiinfLogDensity` equals `bdskyLogDensity` (L=1, ρ=0)
+  AND `fbdLogDensity` (ρ=1) to integration accuracy (~1e-6); (2) INDEPENDENT cross-check: a fine
+  forward-Euler integration of the SAME E-ODE agrees with the RK4 `integrateEpiinfEQ` (sharing no code),
+  RK4 E/logQ match the FBD closed form, RK4 shows order-4 convergence — plus `_stat_db_epiinf`
+  ((R_e,δ,s) slides DB vs an INDEPENDENT IS reference, the `_stat_bdsir_db` methodology).
+- **Deferred (named, NOT dropped):** the genuinely stochastic density-DEPENDENT SIS/SIR case (finite N,
+  nonlinear incidence β·S·I/N ⇒ the depleting susceptible pool COUPLES the lineages ⇒ no closed form).
+  Vaughan et al. handle it with a PARTICLE FILTER — a Monte-Carlo (pseudo-marginal) tree-density estimate,
+  incompatible with this project's deterministic exact-logProb / detailed-balance kernel WITHOUT a
+  pseudo-marginal MCMC treatment (a distinct construction, out of scope for v1). BDMM-Prime trajectories
+  are a separate multi-type increment. **NEXT (queued):** P3a structured/multi-deme SEIR PhyDyn; BDMM increments.
 
 ### F3 Yule + crBD generative SBC — SHIPPED (2026-07-01)
 - **Both diversification priors now have a generative simulation-based-calibration test**

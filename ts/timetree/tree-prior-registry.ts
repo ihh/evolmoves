@@ -201,6 +201,36 @@ export const treePriorRegistry: TreePriorDescriptor[] = [
         },
     },
     {
+        name: 'epiinf-tree-prior', displayName: 'EpiInf (stochastic-epidemic tree likelihood)', category: 'tree-prior',
+        description: 'Exact stochastic-epidemic tree likelihood (Vaughan et al.): the tractable linear birth-death limit, integrated by the EpiInf master-equation ODE scheme; delivers R_e, δ, sampling proportion.',
+        flagKey: 'epiinf', cliFlag: '--epiinf', exclusiveGroup: 'tree-prior', impliesTimeTree: true,
+        outputs: ['timed-tree'],
+        // (M10) serial (through-time-sampling) tree prior — requires dated tips via --dates.
+        requiresInput: ['dates'],
+        optionKeys: ['epiinfRho', 'epiinfSubsteps', 'epiinfR0Mean', 'epiinfR0Sd', 'epiinfDeltaPrior', 'epiinfRootPrior', 'weightEpiinfRe', 'weightEpiinfDelta', 'weightEpiinfSamplingProportion'],
+        impliesTimeTreeMessage: '--epiinf implies --time-tree (Mode-2): the EpiInf stochastic-epidemic prior scores node times (serial tip ages via --dates).',
+        parameters: [
+            { name: 'epiinf.Re', semanticType: 'positive-real', displayName: 'Effective reproduction number R_e', description: 'Effective reproduction number R_e=λ/δ.' },
+            { name: 'epiinf.delta', semanticType: 'rate', displayName: 'Becoming-uninfectious rate δ', description: 'Becoming-uninfectious rate δ=μ+ψ.' },
+            { name: 'epiinf.s', semanticType: 'probability', displayName: 'Sampling proportion s', description: 'Sampling proportion s=ψ/δ ∈ [0,1].' },
+        ],
+        operators: [{ name: 'epiinf.ReSlide', defaultWeight: 1 }, { name: 'epiinf.deltaSlide', defaultWeight: 1 }, { name: 'epiinf.sSlide', defaultWeight: 1 }],
+        build: async (opts) => {
+            const { epiinfTerm } = await import('./epiinf');
+            return epiinfTerm({
+                samplingFraction: num(opts.epiinfRho),
+                subSteps: int(opts.epiinfSubsteps),
+                rePriorLogMean: num(opts.epiinfR0Mean),
+                rePriorLogSd: num(opts.epiinfR0Sd),
+                deltaPriorRate: num(opts.epiinfDeltaPrior),
+                rootAgePriorRate: num(opts.epiinfRootPrior),
+                reWeight: num(opts.weightEpiinfRe),
+                deltaWeight: num(opts.weightEpiinfDelta),
+                sWeight: num(opts.weightEpiinfSamplingProportion),
+            });
+        },
+    },
+    {
         name: 'growth-coalescent-exp-tree-prior', displayName: 'Exponential-growth coalescent', category: 'tree-prior',
         description: 'Parametric coalescent with an exponentially growing/declining population Ne(t)=Ne0·e^{−g·t}.',
         flagKey: 'growthCoalescentExp', cliFlag: '--growth-coalescent-exp', exclusiveGroup: 'tree-prior', impliesTimeTree: true,
