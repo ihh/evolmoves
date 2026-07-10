@@ -585,15 +585,15 @@ async function executeMcmcRun(opts: any): Promise<void> {
             process.exit(1);
         }
         // FBD sampled-ancestor toggle (--weight-fbd-sa): the move flips a serial sample to a
-        // DEGREE-2 node, which the substitution / alignment likelihood machinery (leaf ⟺ degree 1)
-        // does not yet model.  The move + the r<1 density are DB-validated at the tree-prior level
-        // (fbd.test / _stat_db_fbd_sa); the end-to-end degree-2-node likelihood integration is a
-        // deferred increment.  --fbd-removal-prob<1 WITHOUT the move (weight 0) is safe: it only
-        // reweights terminal fossils (no sampled ancestors are ever created).
-        if (parseFloat(opts.weightFbdSa ?? '0') > 0) {
-            process.stderr.write('Error: --weight-fbd-sa (the FBD add/remove-sampled-ancestor move) is not yet supported in an end-to-end run: it creates degree-2 sampled-ancestor nodes that the substitution/alignment likelihood does not yet model. The move and the r<1 density are validated at the tree-prior level; enabling them end-to-end is a deferred increment. Use --fbd-removal-prob <r> alone (with --weight-fbd-sa 0) to reweight terminal fossils under a removal probability r<1.\n');
-            process.exit(1);
-        }
+        // DEGREE-2 sampled ancestor — an OBSERVED-internal node (one parent + one child, its
+        // sequence pinned like a leaf's).  The substitution likelihood peels it as
+        // (observed emission) × (peel from the descendant), the indel likelihood scores its
+        // sequence on BOTH incident edges, and the toggle carries the alignment through the
+        // topology change (`\secref{fbdsa}`; fbd-sa-likelihood.test + the end-to-end
+        // _stat_db_fbd_sa gate).  End-to-end supported; no longer refused.  (For multi-residue
+        // sequences with genuine indel DOF the toggle carries the alignment deterministically
+        // and relies on the companion realign moves to explore the reinserted node's alignment;
+        // a full RJMCMC alignment integral for the toggle itself is a named deferred increment.)
         // Likelihood-factor single-ownership (substitution-felsenstein / indel-pairhmm): at most
         // one owner of each factor may be active.  The registry (ts/factor-registry.ts) drives
         // this centrally, replacing the ~8 scattered per-plugin "mutually exclusive with X / Y / Z"

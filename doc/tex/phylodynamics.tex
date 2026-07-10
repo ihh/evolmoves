@@ -153,6 +153,39 @@ and the terminal weight of $f$ while adding $\log(\serialrate(1-\removalprob))$ 
 supplied by the runner; the move returns only the $\mp\log(\nodeage_g-\nodeage_f)$ proposal
 factor.
 
+\paragraph{Degree-2-node likelihood.}
+A sampled ancestor is a {\em degree-2} node --- one incoming edge $g\!\to\!f$ and one
+outgoing edge $f\!\to\!c$ --- whose sequence is {\em observed} (pinned exactly like a leaf's,
+unlike an ordinary summed-out internal node).  The substitution and indel factors of the
+likelihood (\secref{likelihood}) treat it as an {\em observed-and-internal} node:
+\begin{itemize}
+\item {\bf Felsenstein pruning.}  Because the residue at $f$ is known, the conditional
+likelihood at $f$ is the observed one-hot emission times the peeled message from the
+descendant subtree,
+$\felsmx_f(x)=\delta_{x,\,s_f}\cdot\bigl[\prod_{c\in\children(f)}\sum_{y}P_{fc}(x\!\to\!y)\,\felsmx_c(y)\bigr]$,
+where $s_f$ is the observed residue --- {\em not} the fully-summed internal-node
+recursion.  The observed $s_f$ $d$-separates the tree, so the whole-tree column likelihood
+factorises as $\bigl[\text{peel below }f\bigr]\times\bigl[\text{peel above }f\text{ with }f
+\text{ pinned to }s_f\bigr]$; at $\removalprob=1$ (no sampled ancestors) this is exactly the
+ordinary column likelihood of \secref{felsenstein}.
+\item {\bf Indel (TKF92).}  The sequence at $f$ participates in the per-branch pair-HMM gap
+factor on {\em both} incident edges ($g\!\to\!f$ as descendant, $f\!\to\!c$ as ancestor), and
+$f$ receives the degree-generic marginal-length correction $(\deg(f)-1)\log P_{\rm len}(L_f)$
+with $\deg(f)=2$ --- identical to the dated-tree degree-2 root, so no new indel bookkeeping is
+required.
+\end{itemize}
+Consequently the reversible-jump move must also transform the alignment.  Converting a
+terminal fossil to a sampled ancestor {\em composes} the two pairwise alignments through the
+deleted node $p$ (the merge-branches rule: $a_{gf}=a_{gp}\circ a_{pf}$,
+$a_{fc}=a_{pf}^{\!\top}\circ a_{pc}$); the reverse reinserts $p$ as a copy of $f$
+($a_{gp}=a_{gf}$, $a_{pf}=\mathrm{id}$, $a_{pc}=a_{fc}$).  For a single-column history (no
+indel degrees of freedom) this is a deterministic Jacobian-1 involution, so the
+$\mp\log(\nodeage_g-\nodeage_f)$ factor above is exact; for multi-residue histories the
+$a_{pf}=\mathrm{id}$ reinsertion reaches only a slice of the reverse alignment space, and full
+detailed balance additionally relies on the companion realignment moves to explore the
+reinserted node's alignment (a self-contained reversible-jump alignment integral for the
+toggle is a future increment).
+
 \subsection{Birth-death skyline (piecewise-constant $R_e(t)$)}
 \seclabel{bdsky}
 
