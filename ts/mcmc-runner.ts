@@ -1439,6 +1439,26 @@ export const ALIGNMENT_MOVES = [
     'alignSubtree', 'alignBranch', 'alignNode', 'alignBranchFull', 'alignNodeFull',
 ] as const satisfies readonly (keyof MCMCMoveWeights)[];
 
+/** The canonical set of builtin moves a FIXED-ALIGNMENT plugin (TKF-DP / dynfield /
+ *  CAT / codon-site-ω / RASER-per-site / branch-site-ω) must zero: everything that
+ *  changes the alignment columns OR the topology, DERIVED from the effect-class sets
+ *  so a newly-added align/topology move is caught automatically.  `sliceBranch` is the
+ *  ONE bespoke exception (it's a branch-length move, but its peeled-likelihood fast-path
+ *  bypasses the `'substitution-felsenstein'` override these plugins install, so it would
+ *  mis-score).  Single source of truth for the six copy-pasted CLI disable-lists in
+ *  `run-analysis.ts` (pinned by the `mode2-move-guards` completeness test). */
+export const FIXED_ALIGNMENT_DISABLED_MOVES = [
+    ...ALIGNMENT_MOVES, ...MODE1_TOPOLOGY_MOVES, ...MODE2_NATIVE_TOPOLOGY_MOVES, 'sliceBranch',
+] as const satisfies readonly (keyof MCMCMoveWeights)[];
+
+/** The canonical set a FIXED-TOPOLOGY (but alignment-free) plugin (branch-ω) must zero:
+ *  every topology-changing builtin move (Mode-1 + Mode-2-native), DERIVED from the
+ *  effect-class sets.  Alignment + branch-length moves are FINE (the foreground clade is
+ *  branch-keyed, not column-keyed).  Single source of truth for the branch-ω disable-list. */
+export const FIXED_TOPOLOGY_DISABLED_MOVES = [
+    ...MODE1_TOPOLOGY_MOVES, ...MODE2_NATIVE_TOPOLOGY_MOVES,
+] as const satisfies readonly (keyof MCMCMoveWeights)[];
+
 /** Every builtin move type the runner dispatches (order is the runner's display
  *  order).  The classification sets above plus {@link ALIGNMENT_MOVES} and the
  *  generic `'termOperator'` slot must cover all of these — enforced by the
