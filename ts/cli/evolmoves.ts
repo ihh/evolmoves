@@ -1240,6 +1240,10 @@ async function executeMcmcRun(opts: any): Promise<void> {
         // once it contributes a ReportSource in plugin-reports.ts — no per-plugin CLI branch here.
         const reportOut = opts.output as string | undefined;
         if (reportOut && result.sampledExtras && result.sampledHistories.length > 0) {
+            // Thread the exact BDMM type ORDERING the run used (explicit --bdmm-types or the sorted
+            // observed set) so the ancestral-type report indexes P(type=i) consistently with the
+            // sampled bdmm.Re / migration vectors.
+            if (opts.bdmm && bdmmTypes.length > 0) (opts as { bdmmResolvedTypes?: string[] }).bdmmResolvedTypes = bdmmTypes;
             const { buildTraceReportSources } = await import('../plugin-reports');
             const { renderReport } = await import('../output-renderers');
             const reportSources = await buildTraceReportSources(opts, params, parseInt(opts.seed, 10), { bdmmTypes });
