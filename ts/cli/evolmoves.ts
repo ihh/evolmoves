@@ -1242,7 +1242,7 @@ async function executeMcmcRun(opts: any): Promise<void> {
         if (reportOut && result.sampledExtras && result.sampledHistories.length > 0) {
             const { buildTraceReportSources } = await import('../plugin-reports');
             const { renderReport } = await import('../output-renderers');
-            const reportSources = await buildTraceReportSources(opts, params, parseInt(opts.seed, 10));
+            const reportSources = await buildTraceReportSources(opts, params, parseInt(opts.seed, 10), { bdmmTypes });
             if (reportSources.length > 0) {
                 const traceSamples = [];
                 for (let i = abCut; i < result.sampledHistories.length; i++) {

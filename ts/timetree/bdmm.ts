@@ -389,6 +389,122 @@ export function bdmmLogDensity(
 }
 
 // ---------------------------------------------------------------------------
+// (3) Deterministic per-type prevalence / incidence trajectory (a READOUT — NOT
+//     part of the density; the BDMM-Prime incidence/prevalence sibling of the
+//     BDSIR / PhyDyn / growth-coalescent I(t) trajectory rendering)
+// ---------------------------------------------------------------------------
+
+/** One time-slice of the multi-type trajectory: the age (back from the most-recent tip, so
+ *  age 0 = present) and the per-type prevalence + incidence vectors. */
+export interface BdmmTrajectoryPoint {
+    age: number;             // age back from the present (0 = present, originAge = origin)
+    prevalence: number[];    // I_i(age): expected number infected of type i (length K)
+    incidence: number[];     // λ_i·I_i(age): expected new-infection rate of type i (length K)
+}
+
+/**
+ * The deterministic per-type PREVALENCE (and INCIDENCE) trajectory — the BDMM-Prime
+ * incidence/prevalence readout, the multi-type sibling of the BDSIR / PhyDyn / growth-coalescent
+ * I(t) rendering.  It is a pure READOUT of the already-sampled BDMM parameters (R_e→λ, δ→μ+ψ,
+ * migration) — the density / sampler are UNCHANGED (DB-neutral).
+ *
+ * MODELLING CHOICE (deterministic expected-trajectory, matching the sibling I(t) renderers and
+ * BDMM-Prime's "prevalence" convention).  The prevalence `I_i(t)` is the mean-field EXPECTED number
+ * of infecteds of type i under the linear multi-type birth-death-migration process.  Forward in
+ * time τ (τ=0 at the origin, τ=originAge at the present) it obeys
+ *
+ *     dI_i/dτ = (λ_i − μ_i − ψ_i)·I_i  +  Σ_{j≠i} (m_ji·I_j − m_ij·I_i)   =   [ diag(λ−μ−ψ) + Gᵀ ]·I,
+ *
+ * i.e. a per-type net birth-death rate `λ_i−μ_i−ψ_i = δ(R_e_i − 1)` (a lineage leaves the infected
+ * pool at the becoming-uninfectious rate δ=μ+ψ, whether by recovery μ or sampling+removal ψ) PLUS
+ * the migration flux.  The migration inflow into type i is `Σ_{j≠i} m_ji I_j` (rate FROM j INTO i)
+ * — this uses the TRANSPOSE of the forward generator G (`(GᵀI)_i = Σ_j G[j][i] I_j`, G[i][j]=m_ij),
+ * distinct from the density's g-system which flows the conditional likelihood with G directly.
+ * Seed: at the origin one lineage exists, its type drawn from the origin type-prior π (v1 uniform
+ * 1/K), so the EXPECTED seed is `I_i(0)=π_i`.  INCIDENCE (new infections per unit time) is the
+ * birth flux `λ_i·I_i(t)`.  The age axis reports age = originAge − τ (present = 0).
+ *
+ * At K=1 (no migration) this reduces to the scalar birth-death exponential prevalence
+ * `I(age) = exp(δ(R_e−1)·(originAge − age))` — the reduction gate.
+ *
+ * @param originAge  the origin age (v1: the root age — the oldest internal node).
+ * @param originPrior  π (length K); v1 default uniform 1/K.
+ * @param nPoints  number of age slices returned (ascending age; default 64).
+ * @param subSteps  RK4 substeps for the forward solve (default max(400, 8·nPoints)).
+ * @returns the ascending-age trajectory, or null on any non-finite / invalid input.
+ */
+export function bdmmPrevalenceTrajectory(
+    K: number, lambda: number[], mu: number[], psi: number[], migOffdiag: number[],
+    originAge: number, originPrior?: number[], nPoints = 64, subSteps?: number,
+): BdmmTrajectoryPoint[] | null {
+    if (K < 1 || !(originAge > 0) || !Number.isFinite(originAge) || nPoints < 2) return null;
+    for (let i = 0; i < K; i++) {
+        if (!Number.isFinite(lambda[i]) || !Number.isFinite(mu[i]) || !Number.isFinite(psi[i])) return null;
+    }
+    for (const m of migOffdiag) if (!(m >= 0) || !Number.isFinite(m)) return null;
+    const pi = originPrior ?? new Array<number>(K).fill(1 / K);
+    if (pi.length !== K) return null;
+    for (const p of pi) if (!(p >= 0) || !Number.isFinite(p)) return null;
+
+    const G = migrationGenerator(migOffdiag, K);
+    const net = new Array<number>(K);
+    for (let i = 0; i < K; i++) net[i] = lambda[i] - mu[i] - psi[i];   // δ(R_e_i − 1)
+
+    // dI_i/dτ = net_i·I_i + (Gᵀ I)_i  (the migration inflow is the TRANSPOSE of G).
+    const rhs = (I: number[], out: number[]): void => {
+        for (let i = 0; i < K; i++) {
+            let mig = 0;
+            for (let j = 0; j < K; j++) mig += G[j][i] * I[j];        // (Gᵀ I)_i, includes G[i][i]·I_i (outflow)
+            out[i] = net[i] * I[i] + mig;
+        }
+    };
+
+    const M = subSteps ?? Math.max(400, 8 * nPoints);
+    const h = originAge / M;
+    const grid: number[][] = new Array<number[]>(M + 1);              // grid[k] = I(τ = k·h)
+    let cur = pi.slice();
+    grid[0] = cur.slice();
+    const k1 = new Array<number>(K), k2 = new Array<number>(K), k3 = new Array<number>(K), k4 = new Array<number>(K);
+    const tmp = new Array<number>(K);
+    for (let k = 0; k < M; k++) {
+        rhs(cur, k1);
+        for (let i = 0; i < K; i++) tmp[i] = cur[i] + (h / 2) * k1[i];
+        rhs(tmp, k2);
+        for (let i = 0; i < K; i++) tmp[i] = cur[i] + (h / 2) * k2[i];
+        rhs(tmp, k3);
+        for (let i = 0; i < K; i++) tmp[i] = cur[i] + h * k3[i];
+        rhs(tmp, k4);
+        const next = new Array<number>(K);
+        for (let i = 0; i < K; i++) {
+            const v = cur[i] + (h / 6) * (k1[i] + 2 * k2[i] + 2 * k3[i] + k4[i]);
+            if (!Number.isFinite(v)) return null;
+            next[i] = Math.max(0, v);                                 // prevalence stays non-negative
+        }
+        cur = next;
+        grid[k + 1] = cur.slice();
+    }
+
+    // Sample nPoints ages ascending (age 0 = present = τ=originAge; age originAge = origin = τ=0).
+    const out: BdmmTrajectoryPoint[] = [];
+    for (let p = 0; p < nPoints; p++) {
+        const age = (originAge * p) / (nPoints - 1);
+        const tau = originAge - age;
+        const x = tau / h;
+        let lo = Math.floor(x); if (lo < 0) lo = 0; if (lo > M) lo = M;
+        const hiIdx = Math.min(M, lo + 1);
+        const frac = Math.min(1, Math.max(0, x - lo));
+        const prevalence = new Array<number>(K), incidence = new Array<number>(K);
+        for (let i = 0; i < K; i++) {
+            const v = grid[lo][i] * (1 - frac) + grid[hiIdx][i] * frac;
+            prevalence[i] = v;
+            incidence[i] = lambda[i] * v;
+        }
+        out.push({ age, prevalence, incidence });
+    }
+    return out;
+}
+
+// ---------------------------------------------------------------------------
 // Tree stats (rootAge + extant/serial split) — reuses the BDSKY convention
 // ---------------------------------------------------------------------------
 

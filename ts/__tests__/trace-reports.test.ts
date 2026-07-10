@@ -89,4 +89,46 @@ describe('trace-averaged report rendering (end-to-end)', () => {
         }
         fs.rmSync(dir, { recursive: true, force: true });
     }, 120000);
+
+    it('--bdmm writes a per-type prevalence trajectory TSV (one series per type) from the trace', () => {
+        const dir = tmpDir();
+        const aln = path.join(dir, 'dna.stk');
+        // 4 taxa with a Newick tree so we start in a valid topology; dated tips (serial).
+        fs.writeFileSync(aln, [
+            '# STOCKHOLM 1.0',
+            '#=GF NH ((a:.1,b:.3)x:.2,(c:.4,d:.2)y:.1)z;',
+            'a ACGTACGTACGT',
+            'b ACGTACGAACGT',
+            'c ACGTTCGTACGT',
+            'd ACGAACGTACGT',
+            '//', '',
+        ].join('\n'));
+        const demeTsv = path.join(dir, 'deme.tsv');
+        fs.writeFileSync(demeTsv, 'a\teurope\nb\teurope\nc\tasia\nd\tasia\n');
+        const datesTsv = path.join(dir, 'dates.tsv');
+        fs.writeFileSync(datesTsv, 'a\t2020.0\nb\t2019.5\nc\t2019.0\nd\t2018.5\n');
+        const out = path.join(dir, 'bd');
+        const { stderr, status } = runCLI([
+            'mcmc', '-i', aln, '--bdmm', '--bdmm-deme-data', demeTsv, '--dates', datesTsv,
+            '-n', '120', '--thinning', '10', '-o', out, '--seed', '13',
+        ]);
+        expect(status).toBe(0);
+        const tsvPath = `${out}.bdmm-prevalence.tsv`;
+        expect(fs.existsSync(tsvPath)).toBe(true);
+        expect(stderr).toMatch(/trace-averaged trajectory report/);
+        const lines = fs.readFileSync(tsvPath, 'utf-8').trimEnd().split('\n');
+        // header: age + a mean/lo/hi triple per type (europe, asia — sorted observed order)
+        expect(lines[0]).toBe('age\tasia_mean\tasia_lo\tasia_hi\teurope_mean\teurope_lo\teurope_hi');
+        const rows = lines.slice(1).map((l) => l.split('\t').map(Number));
+        expect(rows.length).toBeGreaterThan(1);
+        for (let i = 0; i < rows.length; i++) {
+            const [t, aMean, , , eMean] = rows[i];
+            expect(Number.isFinite(t)).toBe(true);
+            // per-type prevalence non-negative + finite
+            expect(aMean).toBeGreaterThanOrEqual(0);
+            expect(eMean).toBeGreaterThanOrEqual(0);
+            if (i > 0) expect(t).toBeGreaterThan(rows[i - 1][0]);
+        }
+        fs.rmSync(dir, { recursive: true, force: true });
+    }, 150000);
 });

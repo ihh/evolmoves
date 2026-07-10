@@ -90,6 +90,26 @@ describe('trajectoryRenderer — trace-averaged (time, mean, lo, hi) series', ()
     it('empty trace ⇒ header only', () => {
         expect(trajectoryRenderer.render([], src, [])).toBe('age\tI_mean\tI_lo\tI_hi\n');
     });
+
+    it('multi-series (per-type): one mean/lo/hi column-triple per named series', () => {
+        const msrc: ReportSource = { outputType: 'trajectory', name: 'x', label: 'prevalence', timeLabel: 'age', extract: () => [] };
+        // two samples, each carrying TWO series 'europe' + 'asia' (first-appearance column order).
+        const s1 = [
+            { time: 0, value: 10, series: 'europe' }, { time: 1, value: 20, series: 'europe' },
+            { time: 0, value: 100, series: 'asia' }, { time: 1, value: 200, series: 'asia' },
+        ];
+        const s2 = [
+            { time: 0, value: 12, series: 'europe' }, { time: 1, value: 22, series: 'europe' },
+            { time: 0, value: 110, series: 'asia' }, { time: 1, value: 210, series: 'asia' },
+        ];
+        const tsv = trajectoryRenderer.render([s1, s2], msrc, []);
+        const lines = tsv.trimEnd().split('\n');
+        expect(lines[0]).toBe('age\teurope_mean\teurope_lo\teurope_hi\tasia_mean\tasia_lo\tasia_hi');
+        const first = lines[1].split('\t').map(Number);
+        expect(first[0]).toBeCloseTo(0, 9);
+        expect(first[1]).toBeCloseTo(11, 6);      // europe mean at t=0 = (10+12)/2
+        expect(first[4]).toBeCloseTo(105, 6);     // asia mean at t=0 = (100+110)/2
+    });
 });
 
 describe('OutputType→Renderer registry dispatch', () => {
