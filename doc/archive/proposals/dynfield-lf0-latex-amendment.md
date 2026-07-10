@@ -6,7 +6,7 @@ _Written 2026-06-29.  Follows the CLAUDE.md spec-process rule (propose → appro
 update TS).  This amendment is purely **additive**: a new `\subsection` at the end of the existing
 `\secref{tkfdp}` appendix.  It changes no existing text._
 
-The dynfield plan/scope is already approved (see `doc/proposals/latent-dynamic-field-cap-gt-2.md`,
+The dynfield plan/scope is already approved (see `doc/archive/proposals/latent-dynamic-field-cap-gt-2.md`,
 "RECONCILIATION UPDATE" 2026-06-29).  This document drafts the actual LaTeX text for Ian to approve
 before it is applied.  The math is taken verbatim from `~/tkf-dp/docs/dynfield_math.md` §§1–4,
 `~/tkf-dp/src/tkfdp/coupling/dynfield/{emission.py, dp_field.py}`, and cross-checked numerically
@@ -435,7 +435,7 @@ $\Delta_{\coupterm}$ vanishes.
 ## 3. Why this amendment is necessary
 
 1. **It is the spec the LF-1..LF-7 implementation must match.**  The dynfield plan
-   (`doc/proposals/latent-dynamic-field-cap-gt-2.md`) is approved in scope, and LF-0 is explicitly
+   (`doc/archive/proposals/latent-dynamic-field-cap-gt-2.md`) is approved in scope, and LF-0 is explicitly
    "LaTeX-first" (a new algorithm/likelihood in `main.tex` → propose, await approval, then implement).
    There is currently no cap-`m` coevolution likelihood anywhere in `main.tex`: the TKF-DP appendix
    stops at the cap-2 Potts pair CTMC. The categorical-mediator field is genuinely new model content,
