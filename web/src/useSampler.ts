@@ -16,8 +16,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { RunManifest } from '../../ts/evolbrew/manifest-builder';
 import type { GpuPolicy } from '../../ts/gpu-policy';
-import type { FromWorker, LiveSnapshot, RunSummary, ResultsMsg } from './sampler-protocol';
+import type { FromWorker, LiveSnapshot, RunSummary, ResultsMsg, TraceRecord } from './sampler-protocol';
 import { postEpochToLedger } from './ledger/post-epoch';
+import { contributorPublicKeyHex } from './ledger/contributor-key';
+import { recordOwnedChain } from './ledger/owned-chains';
+import { initLedgerState, applyEpochResult, applyEpochError, type LedgerRunState } from './ledger/ledger-state';
 
 export type SamplerStatus = 'idle' | 'running' | 'done' | 'error';
 
@@ -26,11 +29,22 @@ export type SamplerStatus = 'idle' | 'running' | 'done' | 'error';
  *  plot ≤ MAX_POINTS points. */
 const MAX_POINTS = 1500;
 
+/** Cap on the FULL (unstrided) trace kept for the Results view's faithful diagnostics + `.log` export.
+ *  Past this the oldest records are dropped (a running window) and `traceTruncated` is set, so the
+ *  Results view labels the export honestly rather than growing memory without bound on a very long run. */
+const MAX_TRACE_RECORDS = 200_000;
+
 export interface SamplerState {
     status: SamplerStatus;
     /** series name -> recorded values (logL, logPrior, tree length, MSA width, sampled params…),
      *  strided-downsampled to ≤ MAX_POINTS points. */
     series: Record<string, number[]>;
+    /** The FULL (unstrided) thinned trace — one record per emitted sample, compounding across epochs.
+     *  Distinct from `series` (which is strided for the live plots): the Results view reads this so ESS,
+     *  burn-in and the Tracer `.log` are faithful.  Windowed at {@link MAX_TRACE_RECORDS}. */
+    trace: TraceRecord[];
+    /** true iff `trace` dropped its oldest records (exceeded the window) — a truncated `.log`. */
+    traceTruncated: boolean;
     /** latest live history snapshot (leaves + ancestral rows + shared tree layout), replaced each `msa` message. */
     snapshot: LiveSnapshot | null;
     progress: { iter: number; total: number };
@@ -43,6 +57,8 @@ export interface SamplerState {
     /** worker debug breadcrumbs since the run started (copyable prod diagnostics). */
     diagnostics: string[];
     seedInfo: string | null;
+    /** live crowdsourcing-ledger status when this run is contributing (opt-in); null otherwise. */
+    ledger: LedgerRunState | null;
 }
 
 interface Series { points: number[]; stride: number; seen: number; }
@@ -61,6 +77,9 @@ export function useSampler() {
     const rafRef = useRef<number | null>(null);
     // Live, high-rate state lives in refs (mutated in place) and is surfaced via a throttled tick.
     const seriesRef = useRef<Record<string, Series>>({});
+    // The full unstrided trace (Results-view diagnostics + `.log` export), windowed at MAX_TRACE_RECORDS.
+    const traceRef = useRef<TraceRecord[]>([]);
+    const traceTruncatedRef = useRef(false);
     const progressRef = useRef<{ iter: number; total: number }>({ iter: 0, total: 0 });
     const snapshotRef = useRef<LiveSnapshot | null>(null);
     const stopFallbackRef = useRef<number | null>(null);
@@ -72,6 +91,8 @@ export function useSampler() {
     // Rare/terminal state is ordinary React state.
     const [meta, setMeta] = useState<{ status: SamplerStatus; summary: RunSummary | null; results: ResultsMsg | null; error: string | null; errorStack: string | null; seedInfo: string | null; epochSize: number }>(
         { status: 'idle', summary: null, results: null, error: null, errorStack: null, seedInfo: null, epochSize: 0 });
+    // Opt-in crowdsourcing-ledger status (null unless this run is contributing).
+    const [ledger, setLedger] = useState<LedgerRunState | null>(null);
     const [, setTick] = useState(0);
 
     const scheduleRender = useCallback(() => {
@@ -88,6 +109,8 @@ export function useSampler() {
 
     const resetLive = useCallback(() => {
         seriesRef.current = {};
+        traceRef.current = [];
+        traceTruncatedRef.current = false;
         progressRef.current = { iter: 0, total: 0 };
         snapshotRef.current = null;
         diagRef.current = [];
@@ -131,6 +154,7 @@ export function useSampler() {
     const reset = useCallback(() => {
         teardown();
         resetLive();
+        setLedger(null);
         setMeta({ status: 'idle', summary: null, results: null, error: null, errorStack: null, seedInfo: null, epochSize: 0 });
         setTick((t) => t + 1);
     }, [teardown, resetLive]);
@@ -140,6 +164,9 @@ export function useSampler() {
         resetLive();
         manifestRef.current = manifest;
         ledgerUrlRef.current = ledgerUrl;
+        // Contributing run: seed the ledger status (contributor id known immediately; chain/URLs fill in
+        // as epochs post).  Non-contributing runs clear it (null ⇒ no ledger panel, byte-identical run).
+        setLedger(ledgerUrl ? initLedgerState(ledgerUrl, contributorPublicKeyHex()) : null);
         setMeta({ status: 'running', summary: null, results: null, error: null, errorStack: null, seedInfo: null, epochSize: 0 });
         setTick((t) => t + 1);
         const w = new Worker(new URL('./sampler.worker.ts', import.meta.url), { type: 'module' });
@@ -166,6 +193,10 @@ export function useSampler() {
                     put('logL', msg.logL);
                     put('logPrior', msg.logPrior);
                     for (const [name, v] of Object.entries(msg.params)) put(name, v);
+                    // Keep the FULL record for the Results view (unstrided): ESS / burn-in / `.log` need it.
+                    const t = traceRef.current;
+                    t.push({ sample: msg.iter, logL: msg.logL, logPrior: msg.logPrior, params: msg.params });
+                    if (t.length > MAX_TRACE_RECORDS) { t.shift(); traceTruncatedRef.current = true; }
                     scheduleRender();
                     break;
                 }
@@ -186,11 +217,28 @@ export function useSampler() {
                     if (stopFallbackRef.current != null) { clearTimeout(stopFallbackRef.current); stopFallbackRef.current = null; }
                     setMeta((m) => ({ ...m, status: 'done', summary: msg.summary }));
                     setTick((t) => t + 1);
-                    // Post this epoch's block to the ledger (opt-in, fire-and-forget).
+                    // Post this epoch's block to the ledger (opt-in, fire-and-forget).  Purely a sink:
+                    // the sampling trajectory is untouched, and any ledger failure only updates status.
                     if (ledgerUrlRef.current && manifestRef.current && msg.summary.latestBlock) {
-                        postEpochToLedger(ledgerUrlRef.current, JSON.stringify(manifestRef.current), msg.summary.latestBlock)
-                            .then((r) => { diagRef.current.push(`[ledger] epoch ${msg.summary.chainHeight}: ${r.status}`); })
-                            .catch((e) => { diagRef.current.push(`[ledger] post failed: ${String(e)}`); });
+                        const m = manifestRef.current;
+                        const summary = msg.summary;
+                        postEpochToLedger(ledgerUrlRef.current, JSON.stringify(m), m.options, summary.latestBlock!)
+                            .then((r) => {
+                                // Track this as a chain we own (our key submitted its manifest), so the Admin
+                                // view can list + administer it across sessions on this device. Keyed by the
+                                // manifest hash; refreshes the capability URLs as they come back.
+                                if (r.posted && summary.latestBlock) {
+                                    recordOwnedChain({ manifestId: summary.latestBlock.manifestHash, dataUrl: r.dataUrl, boardUrl: r.boardUrl, createdAt: Date.now() });
+                                }
+                                setLedger((prev) => (prev ? applyEpochResult(prev, summary.chainId, summary.chainHeight, r) : prev));
+                                diagRef.current.push(`[ledger] epoch ${summary.chainHeight}: ${r.declined ? 'declined' : r.status}`);
+                                setTick((t) => t + 1);
+                            })
+                            .catch((e) => {
+                                setLedger((prev) => (prev ? applyEpochError(prev, e) : prev));
+                                diagRef.current.push(`[ledger] post failed: ${String(e)}`);
+                                setTick((t) => t + 1);
+                            });
                     }
                     break;
                 case 'diag':
@@ -232,12 +280,16 @@ export function useSampler() {
     const series: Record<string, number[]> = {};
     for (const [k, s] of Object.entries(seriesRef.current)) series[k] = s.points;
     return {
-        status: meta.status, series, snapshot: snapshotRef.current,
+        status: meta.status, series, trace: traceRef.current, traceTruncated: traceTruncatedRef.current,
+        snapshot: snapshotRef.current,
         progress: progressRef.current, diagnostics: diagRef.current, errorStack: meta.errorStack,
-        summary: meta.summary, results: meta.results, error: meta.error, seedInfo: meta.seedInfo,
+        summary: meta.summary, results: meta.results, error: meta.error, seedInfo: meta.seedInfo, ledger,
         // Configured chain length N (captured at setup) — the "Run N more" label reads this so it is
         // always correct, even on the hard-stop fallback (which posts no summary).
         epochSize: meta.summary?.epochSize ?? meta.epochSize,
         start, stop, runMore, reset,
     };
 }
+
+/** The full return shape of {@link useSampler} — the object App threads to the dashboard + Results view. */
+export type Sampler = ReturnType<typeof useSampler>;

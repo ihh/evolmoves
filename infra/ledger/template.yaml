@@ -1,0 +1,202 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: >
+  EvolBrew crowdsourcing ledger — serverless backend.  An API Gateway HTTP API (v2) fronts a single proxy
+  Lambda that runs the shared ledger route table (ts/ledger/dispatch.ts) over a DynamoDbStore; a scheduled
+  Lambda runs the reputation recompute on an EventBridge cron.  Four PAY_PER_REQUEST DynamoDB tables back it.
+  All handlers are pure adapters over the same code the node:http server uses — see infra/ledger/README.md.
+
+Parameters:
+  Stage:
+    Type: String
+    Default: dev
+    Description: Deployment stage (dev|staging|prod) — suffixes resource names and the HTTP API stage.
+  ThrottleRateLimit:
+    Type: Number
+    Default: 50
+    Description: Stage-level steady-state request/sec cap (light DoS guard — bounds total volume, not per-client).
+  ThrottleBurstLimit:
+    Type: Number
+    Default: 100
+    Description: Stage-level burst request cap (token-bucket depth) for the throttle.
+  TablePrefix:
+    Type: String
+    Default: evolbrew-ledger
+    Description: >
+      Prefix for the four DynamoDB table names (<prefix>-manifests|-blocks|-keyclaims|-reputation).
+      MUST match LEDGER_TABLE_PREFIX passed to the Lambdas (wired below).
+  LedgerAnchors:
+    Type: String
+    Default: ''
+    Description: >
+      LEDGER_ANCHORS = "pubkeyHex:weight,pubkeyHex:weight" — the pre-trusted maintainer / verified-id set that
+      seeds EigenTrust.  Empty is valid (no anchors) but then the leaderboard has no trust root.
+  LedgerThreshold:
+    Type: Number
+    Default: 1
+    Description: Scheduler confirmation-reputation threshold (a block is "confirmed" once its signers' rep sums to this).
+  LedgerCooldownMs:
+    Type: Number
+    Default: 30000
+    Description: Scheduler per-block cooldown in ms (so volunteers don't collide on the same work item).
+  LedgerGpuAlpha:
+    Type: Number
+    Default: 0.5
+    Description: CPU→GPU reputation discount (repGpu = alpha * repCpu) on the leaderboard.
+  RecomputeSchedule:
+    Type: String
+    Default: rate(1 hour)
+    Description: EventBridge schedule expression for the reputation recompute (cron() or rate()).
+
+Globals:
+  Function:
+    Runtime: nodejs20.x
+    Architectures: [arm64]
+    MemorySize: 256
+    Timeout: 30
+    Environment:
+      Variables:
+        LEDGER_TABLE_PREFIX: !Ref TablePrefix
+        LEDGER_ANCHORS: !Ref LedgerAnchors
+        LEDGER_THRESHOLD: !Ref LedgerThreshold
+        LEDGER_COOLDOWN_MS: !Ref LedgerCooldownMs
+        LEDGER_GPU_ALPHA: !Ref LedgerGpuAlpha
+
+Resources:
+  # --- DynamoDB tables (PAY_PER_REQUEST; see ts/ledger/dynamodb-store.ts for the access-pattern rationale) ---
+
+  ManifestsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub '${TablePrefix}-manifests'
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - { AttributeName: manifestId, AttributeType: S }
+        - { AttributeName: dataToken, AttributeType: S }
+        - { AttributeName: boardToken, AttributeType: S }
+      KeySchema:
+        - { AttributeName: manifestId, KeyType: HASH }
+      GlobalSecondaryIndexes:
+        # getManifestByToken resolves EITHER capability token via its own single-partition GSI (kind = index hit).
+        - IndexName: DataTokenIndex
+          KeySchema: [{ AttributeName: dataToken, KeyType: HASH }]
+          Projection: { ProjectionType: ALL }
+        - IndexName: BoardTokenIndex
+          KeySchema: [{ AttributeName: boardToken, KeyType: HASH }]
+          Projection: { ProjectionType: ALL }
+
+  BlocksTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub '${TablePrefix}-blocks'
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - { AttributeName: blockId, AttributeType: S }
+        - { AttributeName: manifestId, AttributeType: S }
+      KeySchema:
+        - { AttributeName: blockId, KeyType: HASH }
+      GlobalSecondaryIndexes:
+        # listBlocksByManifest = one query on this GSI (PK manifestId, SK blockId).
+        - IndexName: ManifestIndex
+          KeySchema:
+            - { AttributeName: manifestId, KeyType: HASH }
+            - { AttributeName: blockId, KeyType: RANGE }
+          Projection: { ProjectionType: ALL }
+
+  KeyClaimsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub '${TablePrefix}-keyclaims'
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - { AttributeName: id, AttributeType: S }
+      KeySchema:
+        - { AttributeName: id, KeyType: HASH }
+
+  ReputationTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub '${TablePrefix}-reputation'
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - { AttributeName: signerId, AttributeType: S }
+      KeySchema:
+        - { AttributeName: signerId, KeyType: HASH }
+
+  # --- HTTP API (v2) ---
+
+  LedgerHttpApi:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      StageName: !Ref Stage
+      # Light DoS guard: a stage-level throttle bounds TOTAL request volume, so a thoughtless/runaway
+      # automated poster is 429'd rather than running up unbounded Lambda+DynamoDB cost. NOT per-client
+      # (concordance already denies spammers trust); per-signer limits + banning defer to the admin surface.
+      DefaultRouteSettings:
+        ThrottlingRateLimit: !Ref ThrottleRateLimit
+        ThrottlingBurstLimit: !Ref ThrottleBurstLimit
+
+  # --- API Lambda: all ledger routes → the shared dispatch over DynamoDbStore ---
+
+  LedgerApiFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub '${TablePrefix}-api-${Stage}'
+      CodeUri: ../../dist/lambda/          # `npm run build:lambda` output (esbuild bundle + package.json)
+      Handler: index.handler
+      Description: EvolBrew ledger API — proxies every HTTP route to ts/ledger/dispatch.
+      Policies:
+        # Least privilege: CRUD on exactly the four ledger tables (SAM's DynamoDBCrudPolicy also grants the
+        # table's index/* ARNs, so the GSI Query access the store needs is covered).
+        - DynamoDBCrudPolicy: { TableName: !Ref ManifestsTable }
+        - DynamoDBCrudPolicy: { TableName: !Ref BlocksTable }
+        - DynamoDBCrudPolicy: { TableName: !Ref KeyClaimsTable }
+        - DynamoDBCrudPolicy: { TableName: !Ref ReputationTable }
+      Events:
+        Proxy:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref LedgerHttpApi
+            Path: /{proxy+}
+            Method: ANY
+        Root:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref LedgerHttpApi
+            Path: /
+            Method: ANY
+
+  # --- Scheduled Lambda: the reputation recompute (EventBridge cron, NOT a public route) ---
+
+  LedgerRecomputeFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub '${TablePrefix}-recompute-${Stage}'
+      CodeUri: ../../dist/lambda/
+      Handler: index.scheduledHandler
+      Description: EvolBrew ledger reputation recompute — rebuilds the EigenTrust ranks on a schedule.
+      Timeout: 120
+      Policies:
+        # It reads all blocks + key claims and (over)writes reputation — no manifest access needed.
+        - DynamoDBReadPolicy: { TableName: !Ref BlocksTable }
+        - DynamoDBReadPolicy: { TableName: !Ref KeyClaimsTable }
+        - DynamoDBCrudPolicy: { TableName: !Ref ReputationTable }
+      Events:
+        Cron:
+          Type: Schedule
+          Properties:
+            Schedule: !Ref RecomputeSchedule
+            Description: Periodic EigenTrust recompute for the EvolBrew ledger.
+
+Outputs:
+  ApiBaseUrl:
+    Description: Base URL of the ledger HTTP API (the LedgerClient baseUrl / the web app's ledger endpoint).
+    Value: !Sub 'https://${LedgerHttpApi}.execute-api.${AWS::Region}.amazonaws.com/${Stage}'
+  ManifestsTableName:
+    Value: !Ref ManifestsTable
+  BlocksTableName:
+    Value: !Ref BlocksTable
+  KeyClaimsTableName:
+    Value: !Ref KeyClaimsTable
+  ReputationTableName:
+    Value: !Ref ReputationTable

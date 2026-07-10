@@ -7,7 +7,7 @@
 import { hexToBytes, utf8ToBytes, randomBytes, bytesToHex } from '@noble/hashes/utils.js';
 import { type SignedBlock, type KeyClaim, type LedgerTier, blockId, verifyBlock, verifyKeyClaim, linksTo } from './block';
 import { verifyBytes } from './identity';
-import type { StoragePort, BlockRecord } from './storage';
+import type { StoragePort, BlockRecord, ManifestRecord } from './storage';
 import { computeReputation, type Endorsement } from './reputation';
 
 // --- submitManifest: anyone who signs may post a problem ---
@@ -77,6 +77,11 @@ export async function postBlock(store: StoragePort, signed: SignedBlock, now: nu
             .filter((b) => b.block.chainId === signed.chainId && b.block.height === signed.height - 1);
         if (!parents.some((p) => linksTo(p.block, signed))) return { status: 'rejected', reason: 'no linking parent' };
     }
+    // --- owner-policy access control (doc/proposals/ledger-admin-page.md); enforced AFTER the sig/manifest/
+    //     tier/linkage checks, BEFORE dedup/store, so a closed/finished/disallowed post is rejected whether it
+    //     would have been a discovery OR a confirmation. Anti-poaching/concordance semantics below are intact. ---
+    const gate = contributionGate(manifest, signed);
+    if (gate) return { status: 'rejected', reason: gate };
     // Retain this post's provenance attestation (if any) so a transition confirmed on several platforms keeps
     // every platform's (code, platform) — cross-implementation concordance + GPU/OS forensic grouping.
     const attestation = (signed.code !== undefined && signed.platform !== undefined)
@@ -120,12 +125,13 @@ export interface WorkItem {
 export async function getWork(store: StoragePort, manifestId: string, opts: SchedulerOpts, now: number): Promise<WorkItem | null> {
     const manifest = await store.getManifest(manifestId);
     if (!manifest) return null;
+    if (manifest.closed) return null;                     // CLOSED chain ⇒ no work served (frozen)
     const gpuChain = manifest.tier === 'gpu-f32';         // GPU: nothing is confirmable by re-run ⇒ just extend the frontier
     const byChain = new Map<string, BlockRecord[]>();
     for (const b of await store.listBlocksByManifest(manifestId)) {
         (byChain.get(b.block.chainId) ?? byChain.set(b.block.chainId, []).get(b.block.chainId)!).push(b);
     }
-    if (byChain.size === 0) return { chainId: 'new', task: 'extend', height: 0 };   // no chains yet ⇒ seed one
+    if (byChain.size === 0) return extendBlocked(manifest, 0) ? null : { chainId: 'new', task: 'extend', height: 0 };   // no chains yet ⇒ seed one
 
     const lastTouch = (b: BlockRecord) => Math.max(b.firstPostedAt, ...b.confirmers.map((c) => c.postedAt), 0);
     const isConfirmed = gpuChain
@@ -152,6 +158,7 @@ export async function getWork(store: StoragePort, manifestId: string, opts: Sche
         }
         if (allConfirmed) {                              // fully confirmed ⇒ extend the tip
             const tip = bs[bs.length - 1];
+            if (extendBlocked(manifest, tip.block.height + 1)) continue;   // FINISHED chain ⇒ stop extending (try the next)
             if (lastTouch(tip) <= now - opts.cooldownMs) {
                 return { chainId: id, task: 'extend', height: tip.block.height + 1, parentStateHash: tip.block.nextStateHash, parentSeed: tip.block.seedOut };
             }
@@ -192,4 +199,168 @@ export async function getLeaderboard(store: StoragePort, alphaGpu = 0.5): Promis
     for (const b of await store.listAllBlocks()) { signers.add(b.firstPoster); for (const c of b.confirmers) signers.add(c.signer); }
     const rows = await Promise.all([...signers].map(async (s) => { const repCpu = await store.getReputation(s); return { signerId: s, repCpu, repGpu: alphaGpu * repCpu }; }));
     return rows.sort((a, b) => b.repCpu - a.repCpu);
+}
+
+// ============================================================================================================
+// ADMIN — owner-authenticated chain policy (doc/proposals/ledger-admin-page.md)
+//
+// Every admin MUTATION is authenticated EXACTLY like `submitManifest`'s ownerSig: the owner signs a canonical
+// action message with the same key that signed the manifest, verified against the stored `ownerPubkey`. The
+// message BINDS (action, manifestId, arg) so a captured "ban alice" signature can't be replayed as "ban bob"
+// (different arg ⇒ different message ⇒ different signature) nor against a DIFFERENT chain (manifestId is in the
+// message). The whole-list `setAllowlist`/`setBanlist` API (rather than incremental allow/ban/unban) is chosen
+// deliberately: one signed message commits to the EXACT resulting set (atomic, idempotent), whereas an
+// incremental op would multiply the endpoint + replay surface and only bind a delta.
+//
+// REPLAY CAVEAT (v1, documented follow-up): there is NO nonce/expiry, so a captured signature IS replayable for
+// the SAME (action, arg) on the SAME manifest. This is acceptable for these idempotent-ish admin ops (re-closing
+// a closed chain, re-setting the same list, re-setting the same maxIterations are all no-ops in effect). A
+// nonce (or a monotonically-increasing policy version bound into the message) + expiry is the v2 hardening.
+// ============================================================================================================
+
+/** Domain tag for the admin-action signing message — separates it from the block/keyclaim/manifest digests so
+ *  a signature minted for one protocol can never be a valid admin action. */
+const ADMIN_DOMAIN = 'evolbrew-admin/1';
+
+/** The canonical UTF-8 message the owner signs for an admin action. Binds (action, manifestId, arg): the
+ *  argument is IN the message so a signature is scoped to one (action, arg) on one manifest and cannot be
+ *  replayed across arguments or chains. For list mutations `arg` is the canonical `sortedUnique(signers)`
+ *  joined by ',' (so the same set always yields the same message regardless of input order/dupes); for
+ *  `set-max-iterations` it is `String(n)`; for close/reopen it is '' (no argument). */
+export function adminActionMessage(action: string, manifestId: string, arg = ''): string {
+    return `${ADMIN_DOMAIN}:${action}:${manifestId}:${arg}`;
+}
+
+/** Sorted, de-duplicated signer list — the canonical form stored AND used to build the signed `arg`, so the
+ *  owner's signature commits to the SET (not a particular order/duplication of it). */
+function sortedUnique(signers: string[]): string[] { return [...new Set(signers)].sort(); }
+
+/** Verify an owner-authenticated admin action: the manifest must exist and `ownerSig` must be the owner key's
+ *  signature over {@link adminActionMessage}. Returns the manifest on success, else a rejection reason. */
+async function authOwnerAction(
+    store: StoragePort, manifestId: string, action: string, arg: string, ownerSig: string,
+): Promise<{ manifest?: ManifestRecord; reason?: string }> {
+    const manifest = await store.getManifest(manifestId);
+    if (!manifest) return { reason: 'unknown manifest' };
+    let ok = false;
+    try { ok = verifyBytes(hexToBytes(manifest.ownerPubkey), hexToBytes(ownerSig), utf8ToBytes(adminActionMessage(action, manifestId, arg))); } catch { /* bad hex */ }
+    if (!ok) return { reason: 'invalid owner signature' };
+    return { manifest };
+}
+
+export type AdminResult = { ok: boolean; reason?: string };
+
+/** Close a chain: no further blocks accepted, no work served (frozen for archival/publication). Owner-auth. */
+export async function closeChain(store: StoragePort, manifestId: string, ownerSig: string): Promise<AdminResult> {
+    const a = await authOwnerAction(store, manifestId, 'close', '', ownerSig);
+    if (!a.manifest) return { ok: false, reason: a.reason };
+    await store.putManifest({ ...a.manifest, closed: true });
+    return { ok: true };
+}
+
+/** Reopen a closed chain: resume accepting work. Owner-auth. */
+export async function reopenChain(store: StoragePort, manifestId: string, ownerSig: string): Promise<AdminResult> {
+    const a = await authOwnerAction(store, manifestId, 'reopen', '', ownerSig);
+    if (!a.manifest) return { ok: false, reason: a.reason };
+    await store.putManifest({ ...a.manifest, closed: false });
+    return { ok: true };
+}
+
+/** Set (replace) the signer allowlist. When non-empty ONLY these signers may contribute; pass `[]` to clear it
+ *  (⇒ open). Owner-auth; the signature binds the canonical `sortedUnique(signers)`. */
+export async function setAllowlist(store: StoragePort, manifestId: string, signers: string[], ownerSig: string): Promise<AdminResult> {
+    const list = sortedUnique(signers);
+    const a = await authOwnerAction(store, manifestId, 'set-allowlist', list.join(','), ownerSig);
+    if (!a.manifest) return { ok: false, reason: a.reason };
+    await store.putManifest({ ...a.manifest, allowlist: list });
+    return { ok: true };
+}
+
+/** Set (replace) the signer banlist. Banlisted signers are ALWAYS rejected (overrides the allowlist). Pass `[]`
+ *  to clear it. Owner-auth; the signature binds the canonical `sortedUnique(signers)`. */
+export async function setBanlist(store: StoragePort, manifestId: string, signers: string[], ownerSig: string): Promise<AdminResult> {
+    const list = sortedUnique(signers);
+    const a = await authOwnerAction(store, manifestId, 'set-banlist', list.join(','), ownerSig);
+    if (!a.manifest) return { ok: false, reason: a.reason };
+    await store.putManifest({ ...a.manifest, banlist: list });
+    return { ok: true };
+}
+
+/** Set the scheduler "finished" threshold (in MCMC iterations). No block at `height·epochSize ≥ n` is accepted
+ *  and no further extend work is served. Owner-auth; the signature binds `String(n)`. */
+export async function setMaxIterations(store: StoragePort, manifestId: string, n: number, ownerSig: string): Promise<AdminResult> {
+    const a = await authOwnerAction(store, manifestId, 'set-max-iterations', String(n), ownerSig);
+    if (!a.manifest) return { ok: false, reason: a.reason };
+    if (!Number.isFinite(n) || n <= 0) return { ok: false, reason: 'maxIterations must be a positive number' };
+    await store.putManifest({ ...a.manifest, maxIterations: n });
+    return { ok: true };
+}
+
+/** PUBLIC read: chain status / progress (no auth). Aggregates the manifest's blocks (via `listBlocksByManifest`)
+ *  into height/block/confirmation/contributor/tier counts + the owner-policy flags. "confirmed" here means a
+ *  block has ≥1 concordant confirmer (a public, reputation-free signal — NOT the scheduler's reputation-weighted
+ *  threshold, which needs the anchors/reputation graph). */
+export interface ChainStatus {
+    ok: boolean; reason?: string;
+    manifestId?: string;
+    tier?: LedgerTier;
+    epochSize?: number;
+    closed?: boolean;
+    finished?: boolean;                                   // maxIterations set AND the deepest chain reached it
+    maxIterations?: number;
+    chains?: number;                                      // distinct chainId count
+    height?: number;                                      // max block height across all chains (−1 ⇒ no blocks)
+    totalBlocks?: number;
+    confirmedBlocks?: number;                             // ≥1 confirmer
+    unconfirmedBlocks?: number;
+    contributors?: number;                                // distinct signers (discoverers ∪ confirmers)
+    tierMix?: Record<string, number>;                     // block.tier → count
+    allowlistSize?: number;
+    banlistSize?: number;
+}
+export async function getChainStatus(store: StoragePort, manifestId: string): Promise<ChainStatus> {
+    const manifest = await store.getManifest(manifestId);
+    if (!manifest) return { ok: false, reason: 'unknown manifest' };
+    const blocks = await store.listBlocksByManifest(manifestId);
+    const chains = new Set<string>();
+    const contributors = new Set<string>();
+    const tierMix: Record<string, number> = {};
+    let confirmedBlocks = 0, maxHeight = -1;
+    for (const b of blocks) {
+        chains.add(b.block.chainId);
+        contributors.add(b.firstPoster);
+        for (const c of b.confirmers) contributors.add(c.signer);
+        if (b.confirmers.length > 0) confirmedBlocks++;
+        tierMix[b.block.tier] = (tierMix[b.block.tier] ?? 0) + 1;
+        if (b.block.height > maxHeight) maxHeight = b.block.height;
+    }
+    // "finished" = no further extend possible: the NEXT block on the deepest chain would hit the cap.
+    const finished = manifest.maxIterations !== undefined && (maxHeight + 1) * manifest.epochSize >= manifest.maxIterations;
+    return {
+        ok: true, manifestId, tier: manifest.tier, epochSize: manifest.epochSize,
+        closed: !!manifest.closed, finished, maxIterations: manifest.maxIterations,
+        chains: chains.size, height: maxHeight, totalBlocks: blocks.length,
+        confirmedBlocks, unconfirmedBlocks: blocks.length - confirmedBlocks,
+        contributors: contributors.size, tierMix,
+        allowlistSize: manifest.allowlist?.length ?? 0, banlistSize: manifest.banlist?.length ?? 0,
+    };
+}
+
+// --- shared enforcement predicates (used by postBlock + getWork) ---
+
+/** The `postBlock` owner-policy gate: returns a rejection reason if the block may NOT be contributed under the
+ *  chain's current policy, else undefined. Order: closed → banlist (overrides allowlist) → allowlist →
+ *  maxIterations. */
+function contributionGate(manifest: ManifestRecord, signed: SignedBlock): string | undefined {
+    if (manifest.closed) return 'chain closed';
+    if (manifest.banlist?.includes(signed.signer)) return 'signer banlisted';
+    if (manifest.allowlist && manifest.allowlist.length > 0 && !manifest.allowlist.includes(signed.signer)) return 'signer not in allowlist';
+    if (manifest.maxIterations !== undefined && signed.height * manifest.epochSize >= manifest.maxIterations) return 'chain finished (max iterations reached)';
+    return undefined;
+}
+
+/** Would extending a chain to `height` cross the "finished" threshold? (Serves the same rule as
+ *  {@link contributionGate}'s maxIterations branch, for the scheduler's extend decisions.) */
+function extendBlocked(manifest: ManifestRecord, height: number): boolean {
+    return manifest.maxIterations !== undefined && height * manifest.epochSize >= manifest.maxIterations;
 }

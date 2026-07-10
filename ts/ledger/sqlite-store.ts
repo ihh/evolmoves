@@ -10,7 +10,11 @@ import Database from 'better-sqlite3';
 import type { StoragePort, ManifestRecord, BlockRecord, KeyClaimRecord, ReputationRecord, PostAttestation } from './storage';
 import type { SignedBlock, KeyClaim, LedgerTier } from './block';
 
-interface ManifestRow { manifestId: string; manifest: string; ownerPubkey: string; ownerSig: string; email: string | null; epochSize: number; tier: string; createdAt: number; dataToken: string; boardToken: string; }
+interface ManifestRow { manifestId: string; manifest: string; ownerPubkey: string; ownerSig: string; email: string | null; epochSize: number; tier: string; createdAt: number; dataToken: string; boardToken: string; admin: string | null; }
+/** The mutable owner-policy admin fields (doc/proposals/ledger-admin-page.md) — serialised into ONE JSON
+ *  `admin` column (only the DEFINED keys, so the round-trip matches the InMemory store's `undefined`
+ *  semantics field-for-field). */
+interface AdminJson { closed?: boolean; allowlist?: string[]; banlist?: string[]; maxIterations?: number; }
 interface BlockRow { blockId: string; manifestId: string; block: string; firstPoster: string; firstPostedAt: number; confirmers: string; }
 interface KeyClaimRow { claim: string; createdAt: number; }
 
@@ -23,7 +27,8 @@ export class SqliteStore implements StoragePort {
         this.db.exec(`
             CREATE TABLE IF NOT EXISTS manifests (
                 manifestId TEXT PRIMARY KEY, manifest TEXT, ownerPubkey TEXT, ownerSig TEXT,
-                email TEXT, epochSize INTEGER, tier TEXT, createdAt INTEGER, dataToken TEXT, boardToken TEXT);
+                email TEXT, epochSize INTEGER, tier TEXT, createdAt INTEGER, dataToken TEXT, boardToken TEXT,
+                admin TEXT);
             CREATE INDEX IF NOT EXISTS manifests_data_token ON manifests(dataToken);
             CREATE INDEX IF NOT EXISTS manifests_board_token ON manifests(boardToken);
             CREATE TABLE IF NOT EXISTS blocks (
@@ -39,8 +44,8 @@ export class SqliteStore implements StoragePort {
     close(): void { this.db.close(); }
 
     async putManifest(m: ManifestRecord): Promise<void> {
-        this.db.prepare('INSERT OR REPLACE INTO manifests VALUES (@manifestId,@manifest,@ownerPubkey,@ownerSig,@email,@epochSize,@tier,@createdAt,@dataToken,@boardToken)')
-            .run({ ...m, email: m.email ?? null });
+        this.db.prepare('INSERT OR REPLACE INTO manifests VALUES (@manifestId,@manifest,@ownerPubkey,@ownerSig,@email,@epochSize,@tier,@createdAt,@dataToken,@boardToken,@admin)')
+            .run({ ...m, email: m.email ?? null, admin: serialiseAdmin(m) });
     }
     async getManifest(manifestId: string): Promise<ManifestRecord | null> {
         const r = this.db.prepare('SELECT * FROM manifests WHERE manifestId=?').get(manifestId) as ManifestRow | undefined;
@@ -95,9 +100,23 @@ export class SqliteStore implements StoragePort {
     }
 
     private toManifest(r: ManifestRow): ManifestRecord {
-        return { manifestId: r.manifestId, manifest: r.manifest, ownerPubkey: r.ownerPubkey, ownerSig: r.ownerSig, email: r.email ?? undefined, epochSize: r.epochSize, tier: r.tier as LedgerTier, createdAt: r.createdAt, dataToken: r.dataToken, boardToken: r.boardToken };
+        const base: ManifestRecord = { manifestId: r.manifestId, manifest: r.manifest, ownerPubkey: r.ownerPubkey, ownerSig: r.ownerSig, email: r.email ?? undefined, epochSize: r.epochSize, tier: r.tier as LedgerTier, createdAt: r.createdAt, dataToken: r.dataToken, boardToken: r.boardToken };
+        // Spread ONLY the defined admin keys back on (parsed from the JSON column) so an un-administered
+        // manifest round-trips with the fields still `undefined` — field-for-field identical to InMemory.
+        return r.admin ? { ...base, ...(JSON.parse(r.admin) as AdminJson) } : base;
     }
     private toBlock(r: BlockRow): BlockRecord {
         return { block: JSON.parse(r.block) as SignedBlock, blockId: r.blockId, firstPoster: r.firstPoster, firstPostedAt: r.firstPostedAt, confirmers: JSON.parse(r.confirmers) as BlockRecord['confirmers'] };
     }
+}
+
+/** Serialise the mutable owner-policy admin fields → a JSON string (only the DEFINED keys), or `null` when
+ *  none are set (⇒ an un-administered manifest keeps a NULL `admin` column and round-trips byte-identically). */
+function serialiseAdmin(m: ManifestRecord): string | null {
+    const admin: AdminJson = {};
+    if (m.closed !== undefined) admin.closed = m.closed;
+    if (m.allowlist !== undefined) admin.allowlist = m.allowlist;
+    if (m.banlist !== undefined) admin.banlist = m.banlist;
+    if (m.maxIterations !== undefined) admin.maxIterations = m.maxIterations;
+    return Object.keys(admin).length > 0 ? JSON.stringify(admin) : null;
 }
