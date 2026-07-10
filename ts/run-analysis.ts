@@ -29,6 +29,8 @@
 
 import { Util } from './mathutil';
 import type { History } from './history';
+import { BuildMSA } from './history';
+import { parsePartition } from './substmodels/partition-rate';
 import { TKF92Params, tkf92ParamsFromState } from './tkf';
 import type { Alphabet } from './sequence';
 import { GetTreeNodes, parseBranch, BranchKey } from './tree';
@@ -277,6 +279,21 @@ export async function buildAnalysisConfig(
             for (const k of siteOmegaDisabled) moveWeights[k] = 0;
             if (requested.length > 0 && !quiet) {
                 log(`--sample-site-omega (fixed-alignment): DISABLED alignment/topology move(s) [${requested.join(', ')}] — the per-site ω-class mixture is column-keyed. Branch-length scaling stays.\n`);
+            }
+        }
+
+        if (opts.partition) {
+            // F2.6 given-label partition rates (\secref{partitionrate}) are FIXED-ALIGNMENT: the
+            // per-column category label is column-index-keyed (the alignment column order IS the
+            // partition), so disable alignment/topology moves — same canonical disabled set + kept
+            // branch-length-scaling rationale as --sample-site-omega above.
+            const partitionDisabled: (keyof MCMCMoveWeights)[] = [
+                ...FIXED_ALIGNMENT_DISABLED_MOVES,
+            ];
+            const requested = partitionDisabled.filter((k) => (moveWeights[k] ?? 0) > 0);
+            for (const k of partitionDisabled) moveWeights[k] = 0;
+            if (requested.length > 0 && !quiet) {
+                log(`--partition (fixed-alignment): DISABLED alignment/topology move(s) [${requested.join(', ')}] — the per-column category partition is column-keyed. Branch-length scaling stays.\n`);
             }
         }
 
@@ -626,6 +643,22 @@ export async function buildAnalysisConfig(
             } });
             const G = omegaGrid ? omegaGrid.length : parseInt(opts.siteOmegaClasses, 10);
             if (!quiet) log(`Registered codon site-ω selection mixture (\\secref{codonsiteomega}; ${G}-cell ω-grid${omegaGrid ? ` [${omegaGrid.join(',')}]` : ''}, GY94 Q per cell, Dirichlet(${opts.siteOmegaConc}) weights via conjugate Gibbs + per-site reassignment Gibbs; per-site P(ω>1) reported; FIXED alignment).\n`);
+        }
+        if (opts.partition) {
+            // F2.6 given-label partition relative rates (\secref{partitionrate}): the user-supplied
+            // per-column category → its own relative rate over the shared base model, Σ p_k r_k = 1.
+            // Owns the substitution factor (single-ownership enforced centrally, ts/factor-registry.ts).
+            // The partition is baked to a per-column category-index array from the actual alignment.
+            const nCols = BuildMSA(initialHistory).length;
+            const parsed = parsePartition(String(opts.partition), nCols);
+            const K = Math.max(...parsed.labels) + 1;
+            pushTerm({ type: 'partitionRate', opts: {
+                labels: parsed.labels,
+                names: parsed.names,
+                dirichletConc: parseFloat(opts.partitionConc),
+                weight: parseFloat(opts.weightPartitionRate),
+            } });
+            if (!quiet) log(`Registered partitioned relative-rate substitution (\\secref{partitionrate}; ${K} categories [${parsed.names.join(', ')}] over ${nCols} columns, shared base Q scaled per category, Σ p_k r_k = 1, Dirichlet(${opts.partitionConc}) on the rate mass via a random-walk move; FIXED alignment).\n`);
         }
         if (opts.sampleRaser) {
             // RASER covarion / SSRV (\secref{raser}): the substitution factor is REPLACED by the
