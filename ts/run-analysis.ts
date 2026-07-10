@@ -1165,6 +1165,12 @@ export async function buildAnalysisConfig(
             logEnvCoordsProposalProb,
             thinning,
             burnIn,
+            // Trace-averaged OutputType→renderer plumbing (ts/plugin-reports.ts): record each
+            // thinned sample's `extra` so a per-site / per-node / trajectory report can be rendered
+            // from the WHOLE trace (not just the final state) for the active reporting plugins.
+            // Off ⇒ sampledExtras undefined ⇒ byte-identical result path.
+            recordSampledExtras: !!(opts.sampleSiteOmega || opts.sampleRaserPersite || opts.branchSiteOmega
+                || opts.bdsir || opts.phydyn || opts.growthCoalescentExp || opts.growthCoalescentLogistic),
             logScaleBound: scaleBound,
             forwardMemoryBudget,
             priorTerms: priorTerms.length > 0 ? priorTerms : undefined,

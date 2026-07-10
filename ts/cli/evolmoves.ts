@@ -60,7 +60,6 @@ import {
     renderPosteriorPredictiveHTML,
 } from '../postproc/posterior-predictive';
 import { mersenneTwisterRNG, seededRNG } from '../rng';
-import { buildRaserPerSiteConfig, raserPerSiteNuPosterior, accumulateRaserShiftReport, SITE_NU_CLASS_SLOT } from '../substmodels/raser-persite';
 import { CommandName, optionSpecsFor, parseOptions } from '../options-spec';
 
 // ============================================================
@@ -1193,30 +1192,29 @@ async function executeMcmcRun(opts: any): Promise<void> {
             if (!quiet) process.stderr.write(`Wrote ${recs.length} thinned samples to ${samplesPath}\n`);
         }
 
-        // Per-site RASER report (\secref{raserpersite}): the per-site ν̄ / P(ν>0) empirical-Bayes
-        // site posterior (weight-based, deterministic) + the shift-branch report, from the FINAL
-        // state.  Trace-averaged rendering through the shared OutputType→renderer plumbing is the
-        // EvolBrew follow-on (codon-site-ω is in the same state — neither yet writes from the trace).
-        if (opts.sampleRaserPersite && result.finalExtra.has(SITE_NU_CLASS_SLOT)) {
-            const rpNuGrid = opts.raserPersiteNuGrid ? String(opts.raserPersiteNuGrid).split(',').map((x: string) => parseFloat(x.trim())) : undefined;
-            const rpCfg = buildRaserPerSiteConfig(params, {
-                gammaK: parseInt(opts.raserClasses, 10), gammaAlpha: parseFloat(opts.raserAlpha),
-                nuGrid: rpNuGrid, gridSize: parseInt(opts.raserPersiteGrid, 10), dirichletConc: parseFloat(opts.raserPersiteConc),
-            });
-            const rpPost = raserPerSiteNuPosterior(rpCfg, result.finalHistory, result.finalExtra);
-            const rpShift = accumulateRaserShiftReport(rpCfg, [{ history: result.finalHistory, extra: result.finalExtra }], mersenneTwisterRNG(parseInt(opts.seed, 10) + 777), 16);
-            const rpKeys = [...rpPost.nuMean.keys()];
-            let rpShifting = 0; for (const p of rpPost.pShifting.values()) if (p > 0.5) rpShifting += 1;
-            if (!quiet) process.stderr.write(`RASER per-site (\\secref{raserpersite}): ${rpShifting}/${rpKeys.length} site(s) with P(ν>0) > 0.5 (candidate rate-shifting); per-site ν̄ + shift-branch report from the final state.\n`);
-            const rpOut = opts.output as string | undefined;
-            if (rpOut) {
-                const rpLines = ['site\tnu_mean\tp_shifting\tmax_branch_shift'];
-                rpKeys.forEach((k, i) => {
-                    const bs = rpShift.perBranch.get(k); let mx = 0; if (bs) for (const p of bs.values()) mx = Math.max(mx, p);
-                    rpLines.push(`${i}\t${(rpPost.nuMean.get(k) ?? 0).toFixed(4)}\t${(rpPost.pShifting.get(k) ?? 0).toFixed(4)}\t${mx.toFixed(4)}`);
-                });
-                fs.writeFileSync(`${rpOut}.raser-persite.tsv`, rpLines.join('\n') + '\n');
-                if (!quiet) process.stderr.write(`Wrote per-site RASER report to ${rpOut}.raser-persite.tsv\n`);
+        // Trace-averaged OutputType→renderer reports (ts/output-renderers.ts + ts/plugin-reports.ts):
+        // for every ACTIVE trace-rendering plugin (codon site-ω / per-site RASER / branch-site ω /
+        // BDSIR / PhyDyn / growth coalescent), render its declared OutputType from the WHOLE post-
+        // burn-in trace ({history, extra} at each thinned record — result.sampledExtras) and write
+        // `<output>.<name>.<ext>`.  Registry-driven dispatch: a new plugin's report renders for free
+        // once it contributes a ReportSource in plugin-reports.ts — no per-plugin CLI branch here.
+        const reportOut = opts.output as string | undefined;
+        if (reportOut && result.sampledExtras && result.sampledHistories.length > 0) {
+            const { buildTraceReportSources } = await import('../plugin-reports');
+            const { renderReport } = await import('../output-renderers');
+            const reportSources = await buildTraceReportSources(opts, params, parseInt(opts.seed, 10));
+            if (reportSources.length > 0) {
+                const traceSamples = [];
+                for (let i = abCut; i < result.sampledHistories.length; i++) {
+                    traceSamples.push({ history: result.sampledHistories[i], extra: result.sampledExtras[i] });
+                }
+                for (const src of reportSources) {
+                    const rendered = renderReport(src, traceSamples);
+                    if (!rendered) continue;   // OutputType with no registered renderer (skip cleanly)
+                    const p = `${reportOut}.${src.name}.${rendered.ext}`;
+                    fs.writeFileSync(p, rendered.content);
+                    if (!quiet) process.stderr.write(`Wrote trace-averaged ${src.outputType} report (${src.label}) to ${p} (${traceSamples.length} samples)\n`);
+                }
             }
         }
 

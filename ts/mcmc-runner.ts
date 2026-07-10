@@ -1419,6 +1419,16 @@ export interface MCMCConfig {
      *  History into `result.sampledHistories` at thinning intervals.
      *  Default true. */
     recordSampledHistories?: boolean;
+    /** When true, records each thinned post-burn-in sample's `ChainState.extra`
+     *  (the sampled term / owned-state slots) into `result.sampledExtras`, PARALLEL to
+     *  `result.sampledHistories`.  Off by default ⇒ `sampledExtras` stays undefined and the
+     *  result path is byte-identical (pure additive storage — DB-neutral).  The stored value is
+     *  the live `currentExtra` REFERENCE: term operators return fresh Maps + slot objects on each
+     *  accepted move (they never mutate a slot's `.value` in place), so successive snapshots do
+     *  NOT alias.  Consumed post-run by the trace-averaged OutputType→renderer plumbing
+     *  (`ts/output-renderers.ts` / `ts/plugin-reports.ts`) to render per-site / per-node /
+     *  trajectory reports from the whole trace rather than the final state. */
+    recordSampledExtras?: boolean;
     /** Progress callback, called every `progressInterval` iterations. */
     progressInterval?: Integer;
     onProgress?: (iter: Integer, accepted: number, total: number) => void;
@@ -1694,6 +1704,11 @@ export interface MCMCResult {
     logPriors: Real[];
     /** Histories sampled at thinning intervals (after burn-in). */
     sampledHistories: History[];
+    /** The `ChainState.extra` at each thinned post-burn-in record, PARALLEL to
+     *  `sampledHistories` — populated only when `MCMCConfig.recordSampledExtras` is set (else
+     *  undefined ⇒ byte-identical result path).  The trace-averaged OutputType→renderer plumbing
+     *  reads it to render per-site / per-node / trajectory reports from the whole trace. */
+    sampledExtras?: Map<string, StateSlot>[];
     /** Log-likelihood at each thinned, post-burn-in record (parallel
      *  to `sampledHistories`). */
     logLikelihoodThinned: Real[];
@@ -3621,6 +3636,7 @@ export async function runMCMC(
     let currentPrior = priorLogProb(current);
     const recordPerIter = config.recordPerIter ?? false;
     const recordSampled = config.recordSampledHistories ?? !(config.skipSampledHistoriesStorage ?? false);
+    const recordExtras = config.recordSampledExtras ?? false;
     const moveTypeKeys = BUILTIN_MOVE_TYPES;
     const wallByMove = new Map<string, MoveWallStats>(
         moveTypeKeys.map((k) => [k, { sumMs: 0, sumMsSq: 0, count: 0 }]),
@@ -3667,6 +3683,7 @@ export async function runMCMC(
         logLikelihoods: [],
         logPriors: [],
         sampledHistories: [],
+        sampledExtras: recordExtras ? [] : undefined,
         logLikelihoodThinned: [],
         logPriorThinned: [],
         burnInRecords: 0,
@@ -4342,6 +4359,9 @@ export async function runMCMC(
                 result.logLikelihoodThinned.push(currentLL);
                 result.logPriorThinned.push(currentPrior);
                 if (recordSampled) result.sampledHistories.push(current);
+                // Trace-averaged report plumbing: snapshot the current `extra` REFERENCE
+                // (term ops return fresh Maps on accept ⇒ no aliasing) parallel to the history.
+                if (recordExtras) result.sampledExtras!.push(currentExtra);
                 if (config.onThinnedSample) config.onThinnedSample(current, currentLL, currentPrior, iter);
 
                 // Hands-free: live auto-burn-in + ESS check on a coarse cadence
