@@ -2412,6 +2412,78 @@ marginalLikelihoodCommand
         process.exitCode = 0;
     });
 
+// ============================================================
+// Subcommand: model-finder — F2.7 ModelFinder-style model-selection sweep
+//
+// For a FIXED alignment, fit a menu of substitution models × rate
+// schemes on a shared BioNJ guide tree and rank them by an information
+// criterion (AIC / AICc / BIC), à la IQ-TREE ModelFinder / jModelTest.
+// A selection UTILITY, not a sampler.  Prints the ranked table + winner
+// and can emit the winner as a JSON model hint.
+// ============================================================
+
+const modelFinderCommand = program.command('model-finder')
+    .description('Rank a menu of substitution models + rate schemes for a fixed alignment by AIC/AICc/BIC (F2.7)');
+applyOptionSpecs(modelFinderCommand, 'model-finder');
+modelFinderCommand
+    .action(async (opts) => {
+        const quiet = !!opts.quiet;
+        const inputPath = opts.input as string;
+        if (!fs.existsSync(inputPath)) {
+            process.stderr.write(`Error: alignment not found: ${inputPath}\n`);
+            process.exit(1);
+        }
+        const { modelFinder, renderModelFinderTable, winnerModelHint } =
+            await import('../model-finder');
+        const rows = parseGappedMSA(fs.readFileSync(inputPath, 'utf-8'));
+        if (rows.size < 3) {
+            process.stderr.write(`Error: need at least 3 sequences to fit a tree (got ${rows.size}).\n`);
+            process.exit(1);
+        }
+        const ic = (opts.ic as 'aic' | 'aicc' | 'bic') ?? 'bic';
+        const models = opts.models
+            ? String(opts.models).split(',').map((s: string) => s.trim()).filter(Boolean)
+            : undefined;
+        // Rate schemes: accept 'base'|'none' as the no-suffix model.
+        const schemes = opts.schemes
+            ? String(opts.schemes).split(',').map((s: string) => {
+                const t = s.trim();
+                return (t === 'base' || t === 'none' || t === '-') ? '' : t;
+            })
+            : undefined;
+        const seqType = opts.seqType as ('nucleotide' | 'amino-acid' | undefined);
+        const gammaCategories = opts.gammaCategories !== undefined
+            ? parseInt(String(opts.gammaCategories), 10) : undefined;
+
+        if (!quiet) process.stderr.write(`Fitting model menu on ${rows.size} sequences (this can take a while)...\n`);
+        let res;
+        try {
+            res = modelFinder(rows, { ic, models, rateSchemes: schemes, seqType, gammaCategories });
+        } catch (e) {
+            process.stderr.write(`Error: ${e instanceof Error ? e.message : String(e)}\n`);
+            process.exit(1);
+            return;
+        }
+
+        if (opts.tsv) {
+            const icName = res.ic.toUpperCase();
+            process.stdout.write(['rank', 'model', 'k', 'lnL', icName, `d${icName}`].join('\t') + '\n');
+            res.ranked.forEach((f, i) => {
+                process.stdout.write([
+                    i + 1, f.name, f.k, f.logL.toFixed(3), f.ic.toFixed(3), f.deltaIC.toFixed(3),
+                ].join('\t') + '\n');
+            });
+        } else {
+            process.stdout.write(renderModelFinderTable(res));
+        }
+
+        if (opts.emitModel) {
+            fs.writeFileSync(String(opts.emitModel), JSON.stringify(winnerModelHint(res), null, 2) + '\n');
+            if (!quiet) process.stderr.write(`Winner hint written to ${opts.emitModel}\n`);
+        }
+        process.exitCode = 0;
+    });
+
 // #159: only parse argv when this file IS the entry script, NOT when imported
 // (e.g. by the drift-guard test, which enumerates `program`'s options).  Keyed on
 // `process.argv[1]` (the run script) rather than an env var, so it stays correct
