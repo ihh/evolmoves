@@ -143,7 +143,11 @@ export function mascotLogDensity(
       p.set(ev.node, v); extant.add(ev.node);
     } else {                                   // coalescence: the two children of ev.node merge
       const kids = Children(ev.node, tree, root);
-      if (kids.length !== 2) throw new Error(`mascotLogDensity: internal node ${ev.node} has ${kids.length} children (need a binary node)`);
+      // Non-binary coalescence: out-of-support ⇒ clean −∞ reject (Layer-2 backstop). The
+      // pairwise structured coalescent is only defined on ROOTED-BINARY trees; the descriptor's
+      // `requiresBinaryTree` flag normalises the warm-start (root insertion) so this never fires
+      // on a well-formed run — it guards a stray proposal instead of crashing the chain.
+      if (kids.length !== 2) return -Infinity;
       const [c1, c2] = kids;
       const pa = p.get(c1)!, pb = p.get(c2)!;
       const invNe = invNeAt(ev.age);   // interval Ne(t) at the coalescence age (skyline; else constant)

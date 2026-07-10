@@ -201,6 +201,16 @@ export interface PluginDescriptor {
      *  option name, e.g. serial/dated tree priors need `['dates']`.  One generic consumer surfaces +
      *  error-styles the shared input in Files and the builder validates it — NO tree-prior name list. */
     requiresInput?: string[];
+    /** Tree-shape compatibility constraint: when `true`, this plugin's density is only defined on a
+     *  ROOTED-BINARY tree (every internal node has exactly two children) — e.g. the pairwise structured
+     *  coalescents (MASCO / SEIR-PhyDyn) and BDMM, which walk the tree with a per-node `Children()`
+     *  message-passing recursion.  The framework enforces it: (L1) it root-normalises the warm-start
+     *  (BioNJ returns an UNROOTED binary tree whose designated "root" is a degree-3 node — a proper
+     *  binary root is inserted before the first density eval); (L2) each density clean-rejects a
+     *  non-binary node with −∞ rather than throwing; (L3) arity-breaking moves are disabled for such
+     *  priors.  Arity-tolerant interval/age-based priors (the plain coalescent, Yule, birth-death,
+     *  BDSKY/…) leave it unset and are byte-unchanged. */
+    requiresBinaryTree?: boolean;
     /** (M11) A developer / reference / not-yet-general seam (e.g. the summed-out ancestral target).  The
      *  generic consumer renders every `experimental` plugin behind ONE "Advanced / experimental"
      *  disclosure with a standing caution — NO per-plugin special-case. */

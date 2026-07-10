@@ -344,7 +344,10 @@ export function bdmmLogDensity(
             g.set(ev.node, v); gAge.set(ev.node, ev.age); extant.add(ev.node);
         } else {                                    // coalescence: flow both children up to this age, then merge
             const kids = Children(ev.node, tree, root);
-            if (kids.length !== 2) throw new Error(`bdmm: internal node ${ev.node} has ${kids.length} children (need a binary node)`);
+            // Non-binary coalescence ⇒ out-of-support clean −∞ reject (Layer-2 backstop; the
+            // `requiresBinaryTree` descriptor flag normalises the warm-start so this never fires
+            // on a well-formed run — it guards a stray proposal instead of crashing the chain).
+            if (kids.length !== 2) return -Infinity;
             const [c1, c2] = kids;
             const flowed: number[][] = [];
             for (const c of [c1, c2]) {

@@ -998,11 +998,26 @@ export async function buildAnalysisConfig(
             const { uclnClockTerm, strictClockTerm } = await import('./timetree/clocks');
             const { timeTreeMovesTerm, timeTreeRateMovesTerm } = await import('./timetree/moves');
             const { makeBranchKey, Children, degree } = await import('./tree');
-            const tree = initialHistory.tree;
-            const nodes = [...GetTreeNodes(tree)];
+            let tree = initialHistory.tree;
+            let nodes = [...GetTreeNodes(tree)];
             let root = nodes.find(n => degree(n, tree) === 2);
             if (root === undefined) root = nodes.filter(n => degree(n, tree) >= 3).sort((a, b) => a - b)[0];
             if (root === undefined) { log('Error: --time-tree needs an internal node (tree too small)\n'); fail(); }
+            // Layer 1 — tree-arity plugin compatibility (`PluginDescriptor.requiresBinaryTree`): the
+            // pairwise structured coalescents (MASCO / SEIR-PhyDyn) and BDMM require a ROOTED-BINARY
+            // tree, but a BioNJ warm start is unrooted (the chosen `root` above is a degree-3 node ⇒
+            // three children ⇒ the density's per-node `Children()` recursion is out of support).
+            // Insert a genuine binary root before deriving node times.  Arity-tolerant priors leave
+            // the flag unset and are byte-unchanged (this branch never fires for them).
+            if (activeTreePrior?.requiresBinaryTree && degree(root!, tree) > 2) {
+                const { insertBinaryRoot } = await import('./timetree/root-binary');
+                const rerooted = insertBinaryRoot(initialHistory, root!);
+                initialHistory = rerooted.history;
+                root = rerooted.root;
+                tree = initialHistory.tree;
+                nodes = [...GetTreeNodes(tree)];
+                if (!quiet) log(`Time-tree: ${activeTreePrior.displayName} requires a rooted-binary tree — inserted a binary root (node ${root}) into the unrooted BioNJ warm-start.\n`);
+            }
             // F3.5 tip-dating: seed nonzero leaf ages from --dates (the 'sampling.date' leaf
             // annotation, \secref{coalescent} serial coalescent).  Ages are time-before-present:
             // the most-recent sample (largest decimal-year date) is age 0, older samples positive.
@@ -1222,6 +1237,20 @@ export async function buildAnalysisConfig(
             for (const mk of disabledTopo) moveWeights[mk] = 0;
             if (disabledTopo.length > 0) {
                 log(`Time-tree: DISABLED the untimed-tree topology/branch-length moves [${disabledTopo.join(', ')}] — they corrupt or are ignored by the time-tree state (topology moves don't re-key clockRates; branch-length moves are overridden by node-age×rate derivation). Use the time-valid slides (--weight-timevalid-slide / --weight-timevalid-slide-mtm) for topology and the time/rate-axis moves for lengths under the time-tree.\n`);
+            }
+            // Layer 3 — tree-arity plugin compatibility (`requiresBinaryTree`): a prior whose density
+            // is only defined on a rooted-BINARY tree must never see an arity-breaking move.  The
+            // MODE1 topology moves (pruneGraft/nni/reattach/… — the moves that can create/remove
+            // non-binary nodes) are already zeroed above for ALL Mode-2 runs; here we make that a
+            // DECLARED consequence of the flag (belt-and-suspenders, attributed to the plugin) and
+            // note that the Mode-2-native time-valid slides are SPR-shaped ⇒ binarity-preserving ⇒
+            // stay enabled.  Any residual arity violation is caught by the Layer-2 −∞ reject.
+            if (activeTreePrior?.requiresBinaryTree) {
+                const arityBreaking = MODE1_TOPOLOGY_MOVES.filter(mk => (moveWeights[mk] ?? 0) > 0);
+                for (const mk of arityBreaking) moveWeights[mk] = 0;
+                if (arityBreaking.length > 0) {
+                    log(`Time-tree: ${activeTreePrior.displayName} requires a rooted-binary tree — also DISABLED arity-breaking topology moves [${arityBreaking.join(', ')}] (the time-valid slides preserve binarity and stay).\n`);
+                }
             }
         }
 

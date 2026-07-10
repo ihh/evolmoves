@@ -208,6 +208,7 @@ export const treePriorRegistry: TreePriorDescriptor[] = [
         flagKey: 'seirPhydyn', cliFlag: '--seir-phydyn', exclusiveGroup: 'tree-prior', impliesTimeTree: true,
         outputs: ['timed-tree'],
         requiresLeafAnnotations: ['phylogeography.deme'],
+        requiresBinaryTree: true,
         requiresInput: ['dates'],
         requiredOptionKeys: ['seirPhydynDemeData'],
         optionKeys: ['seirPhydynDemeData', 'seirPhydynDemes', 'seirPhydynPopulation', 'seirPhydynSampleN', 'seirPhydynR0Mean', 'seirPhydynR0Sd', 'seirPhydynGammaPrior', 'seirPhydynOriginPrior', 'seirPhydynMigPrior', 'seirPhydynSubsteps', 'weightSeirPhydynR0', 'weightSeirPhydynGamma', 'weightSeirPhydynOrigin', 'weightSeirPhydynMig', 'weightSeirPhydynN'],
@@ -332,6 +333,7 @@ export const treePriorRegistry: TreePriorDescriptor[] = [
         flagKey: 'bdmm', cliFlag: '--bdmm', exclusiveGroup: 'tree-prior', impliesTimeTree: true,
         outputs: ['timed-tree', 'trajectory', 'node-label', 'scalar-posterior'],
         requiresLeafAnnotations: ['phylogeography.deme'],
+        requiresBinaryTree: true,
         // (M10) structured serial (through-time-sampling) tree prior — requires dated tips via --dates.
         requiresInput: ['dates'],
         optionKeys: ['bdmmDemeData', 'bdmmRho', 'bdmmReSd', 'bdmmDeltaPrior', 'bdmmMigPrior', 'bdmmRootPrior', 'weightBdmmRe', 'weightBdmmDelta', 'weightBdmmSamplingProportion', 'weightBdmmMigration'],
@@ -376,6 +378,7 @@ export const treePriorRegistry: TreePriorDescriptor[] = [
         description: 'Structured (multi-deme) coalescent with migration.', flagKey: 'masco', cliFlag: '--masco',
         exclusiveGroup: 'tree-prior', impliesTimeTree: true, outputs: ['timed-tree', 'node-label'],
         requiresLeafAnnotations: ['phylogeography.deme'],
+        requiresBinaryTree: true,
         optionKeys: ['mascoDemeData', 'mascoNe', 'mascoMigration', 'mascoNePrior', 'mascoMigPrior', 'mascoNeIntervals', 'mascoNeChangeTimes', 'weightMascoNe', 'weightMascoMigration'],
         // (M8) --masco-deme-data (leaf→deme TSV) is REQUIRED for the run (CLI refuses without it, cli:1287).
         requiredOptionKeys: ['mascoDemeData'],
