@@ -77,7 +77,7 @@ Evidence cells are condensed to a status + a pointer; the full per-feature detai
 | F2.7 ModelFinder-style model-selection sweep | ✗ | Low-priority future (Ian). Pairs with F2.6. §3 Substitution. |
 | F2.8 Multi-family / hierarchical fitting | ~ | Engine + both linkage modes + cross-family override-sharing SHIPPED. Remaining: parallel `FamilyWorkerPool`, hierarchical/global SBC, `--shared-tree` × override-plugin compose. §3 Kernel. |
 | F2.9 Ancestral-sequence sampling + summed-out-MSA target | ✓ | `withAncestralSeqs` / `--summed-out-msa`. No LaTeX section yet (deferred). |
-| F2.10 Minimal envelopes for topology-change realignment | ~ | Mechanism shipped; live SPRA/NNIA wiring deferred (Ian-gated — needs frame-invariant pin + flux gate). §3 Kernel. |
+| F2.10 Minimal envelopes for topology-change realignment | ✓ | Both parts WIRED into live SPRA/NNIA + **DEFAULT-ON (2026-07-10)**, toggle off with `--no-realign-only-when-necessary` / `--no-minimal-realign-envelope`. Part 1 (`realignOnlyWhenNecessary`) + Part 2 (`minimalRealignEnvelope`, frame-invariant symmetric pins). DB-validated: `_stat_db_realign_only_when_necessary` (maxDev 0.192), `_stat_db_minimal_envelope` NNIA + combined-both-flags + PGA 4-taxon flux gates (all maxZ<4). §3 Kernel. |
 | F2.11 Neural-guided MCMC proposals (RLOO) | ~ | Seam + trajectory logging shipped (always-off, bit-identical); offline REINFORCE+RLOO training unbuilt. `doc/plans/nn-kernel-kickoff.md`, `doc/proposals/nn-mcmc-proposal-plan.md`. §3 Kernel. |
 | F2.12 Branch-specific parameters (plugin machinery) | ✓ | Route-A prefels splice; branch-ω + branch-SITE ω shipped. |
 | F2.13 Substitution-axis selection / heterotachy (S0/S1) | ~ | Codon site-ω (FUBAR), RASER global-ν + per-site ν, branch-ω, branch-site-ω all shipped. Remaining: expected switch-count, trace-averaged renderer plumbing, branch-site SBC + moving-topology/alignment, Rate4Site, MutSel. §3 Substitution. |
@@ -158,10 +158,6 @@ vs later where it helps.
 ### 3.1 Kernel / MCMC
 
 **Near-term**
-- **F2.10 minimal-envelope live wiring** into SPRA/NNIA · *(M)* · Ian-gated; needs a
-  frame-invariant symmetric pin derivation + the `_stat_db_minimal_envelope` flux gate
-  (inherits the `local-envelope-alignsubtree-db-broken` root cause). Detail in `CLAUDE.md`
-  F2.10 / `doc/archive/competitive-platform-roadmap.md`.
 - **F2.8 parallel `FamilyWorkerPool`** (families run serial today) · *(M)* ·
   `doc/archive/proposals/linkage-multifamily-latex-amendment.md` §4 (Inc-4).
 - **F2.8 `--shared-tree` × override-plugin compose** (mode-b doesn't yet compose with

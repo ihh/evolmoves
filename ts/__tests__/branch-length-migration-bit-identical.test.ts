@@ -126,6 +126,13 @@ describe('F3.2 prerequisite — branch-length migration bit-identicality', () =>
             thinning: 1,
             burnIn: 0,
             logScaleBound: 0.1,
+            // F2.10 minimal-envelope features are DEFAULT-ON as of 2026-07-10, which changes
+            // the PGA/NNIA proposal trajectory.  This golden pins the PRE-migration (F3.2)
+            // trajectory, an UNRELATED invariant captured under the flags-OFF behaviour, so we
+            // pin the flags OFF here to preserve its reference trace.  The flags-ON path is
+            // DB-gated separately (_stat_db_minimal_envelope / _stat_db_realign_only_when_necessary).
+            realignOnlyWhenNecessary: false,
+            minimalRealignEnvelope: false,
             skipSampledHistoriesStorage: true,
             onProposal: (
                 _h_pre: any,

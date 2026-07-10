@@ -64,6 +64,9 @@ export interface ReplicaWorkerBlockConfig {
     reattachAttach?: MCMCConfig['reattachAttach'];
     reattachAttachBeta?: MCMCConfig['reattachAttachBeta'];
     reattachRealign?: MCMCConfig['reattachRealign'];
+    /** F2.10 minimal-envelope features (default-ON at the move boundary), forwarded per worker block. */
+    realignOnlyWhenNecessary?: MCMCConfig['realignOnlyWhenNecessary'];
+    minimalRealignEnvelope?: MCMCConfig['minimalRealignEnvelope'];
     pendantTries?: MCMCConfig['pendantTries'];
     pendantRate?: MCMCConfig['pendantRate'];
     slideReach?: MCMCConfig['slideReach'];
@@ -190,6 +193,8 @@ function buildSubConfig(label: number, totalIterDone: number, block: number): MC
         reattachAttach: bc.reattachAttach,
         reattachAttachBeta: bc.reattachAttachBeta,
         reattachRealign: bc.reattachRealign,
+        realignOnlyWhenNecessary: bc.realignOnlyWhenNecessary,
+        minimalRealignEnvelope: bc.minimalRealignEnvelope,
         pendantTries: bc.pendantTries,
         pendantRate: bc.pendantRate,
         slideReach: bc.slideReach,

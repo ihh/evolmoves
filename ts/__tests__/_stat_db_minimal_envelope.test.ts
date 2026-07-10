@@ -84,21 +84,38 @@ function makeH0(): History {
 }
 const leafMap = new Map([['A', 0], ['B', 1], ['C', 2], ['D', 3], ['E', 4], ['F', 5]]);
 
-async function runDB(opts: ReattachOpts, prior: (h: History) => number, seed: number, numIter: number) {
-    const h0 = makeH0();
+// 4-taxon fixture for the PGA-specific flux gate.  A 4-taxon tree is too rigid for NNIA
+// (it never moves — see above), but the whole-tree PGA prune-and-regraft DOES form flux
+// pairs across the three unrooted quartet topologies × alignment micro-states, giving DIRECT
+// PGA alignment-lumped flux coverage with the minimal envelope ON (the split the 6-taxon NNIA
+// gate cannot exercise).  Fully matched (length-5, ungapped) at H0 so the persistent pin set
+// is non-empty out of the gate.
+function makeH0_4(): History {
+    return parseTreeAndMSA('((A:0.4,B:0.4)P:0.3,(C:0.4,D:0.4)Q:0.3)R;', new Map([
+        ['A', '01010'], ['B', '10101'], ['C', '00110'], ['D', '11001'],
+        ['P', '*****'], ['Q', '*****'], ['R', '*****'],
+    ]), alphabet).history;
+}
+const leafMap4 = new Map([['A', 0], ['B', 1], ['C', 2], ['D', 3]]);
+
+async function runDB(
+    opts: ReattachOpts, prior: (h: History) => number, seed: number, numIter: number,
+    fixture: () => History = makeH0, lmap: Map<string, number> = leafMap,
+) {
+    const h0 = fixture();
     const leafSet = new Set<number>();
-    for (const name of ['A', 'B', 'C', 'D', 'E', 'F']) leafSet.add(h0.nodeName.nameToNode.get(name)!);
+    for (const name of lmap.keys()) leafSet.add(h0.nodeName.nameToNode.get(name)!);
     const rng = mersenneTwisterRNG(seed);
     const timeInState = new Map<string, number>();
     const accepted = new Map<string, number>();
     let attempted = 0, acceptedTotal = 0;
-    let h = h0; let currentKey = stateKey(h, leafMap, leafSet);
+    let h = h0; let currentKey = stateKey(h, lmap, leafSet);
     for (let iter = 0; iter < numIter; iter++) {
         timeInState.set(currentKey, (timeInState.get(currentKey) ?? 0) + 1);
         attempted++;
         const out = await reattachMTM(forkRng(rng), h, params, Infinity, prior, Infinity, opts);
         if (out.accepted) {
-            const proposedKey = stateKey(out.h_prime, leafMap, leafSet);
+            const proposedKey = stateKey(out.h_prime, lmap, leafSet);
             accepted.set(`${currentKey}→${proposedKey}`, (accepted.get(`${currentKey}→${proposedKey}`) ?? 0) + 1);
             h = out.h_prime; currentKey = proposedKey; acceptedTotal++;
         }
@@ -161,5 +178,35 @@ describe('minimal realign envelope detailed-balance gate (F2.10 Part 2, \\secref
         console.log(`\n=== minimal-env NNIA K=1: accept ${(res.acceptedTotal*100/Math.max(res.attempted,1)).toFixed(1)}% states=${res.distinctStates} pairs=${res.dbPairs} maxZ=${res.maxZ.toFixed(2)} maxDev=${res.maxDev.toFixed(3)} ===`);
         expect(res.acceptedTotal).toBeGreaterThan(50);
         if (res.dbPairs > 0) expect(res.maxZ).toBeLessThan(4);
+    }, 3600000);
+
+    // Deliverable 3 — the NEW DEFAULT config: BOTH minimal-envelope features ON at once
+    // (minimalRealignEnvelope + realignOnlyWhenNecessary).  The composition must stay
+    // DB-correct: some attachments downgrade to the non-realigning PG/NNI (Part 1), the rest
+    // realign inside the pinned minimal envelope (Part 2).  Same flux gate as the Part-2-only
+    // NNIA case above.
+    it('Gate — NNIA (nn attach), BOTH minimal-env features ON (the default config), flat prior', async () => {
+        const opts: ReattachOpts = {
+            realign: true, K: 1, pendant: 'inherited', attach: 'nn',
+            minimalRealignEnvelope: true, realignOnlyWhenNecessary: true,
+        };
+        const res = await runDB(opts, () => 0, seed + 2, numIter);
+        // eslint-disable-next-line no-console
+        console.log(`\n=== default-config NNIA K=1: accept ${(res.acceptedTotal*100/Math.max(res.attempted,1)).toFixed(1)}% states=${res.distinctStates} pairs=${res.dbPairs} maxZ=${res.maxZ.toFixed(2)} maxDev=${res.maxDev.toFixed(3)} ===`);
+        expect(res.acceptedTotal).toBeGreaterThan(50);
+        if (res.dbPairs > 0) expect(res.maxZ).toBeLessThan(4);
+    }, 3600000);
+
+    // Deliverable 4 — the PGA-specific flux gate on the 4-taxon fixture, where NNIA cannot move
+    // but whole-tree PGA forms flux pairs across the quartet topologies.  Direct PGA
+    // alignment-lumped flux coverage with the minimal envelope ON (design targets maxZ<4,
+    // maxDev<0.25).
+    it('Gate — PGA (uniform attach), 4-taxon, minimal realign envelope ON, K=1, flat prior', async () => {
+        const opts: ReattachOpts = { realign: true, K: 1, pendant: 'inherited', attach: 'uniform', minimalRealignEnvelope: true };
+        const res = await runDB(opts, () => 0, seed + 3, numIter, makeH0_4, leafMap4);
+        // eslint-disable-next-line no-console
+        console.log(`\n=== minimal-env PGA 4-taxon K=1: accept ${(res.acceptedTotal*100/Math.max(res.attempted,1)).toFixed(1)}% states=${res.distinctStates} pairs=${res.dbPairs} maxZ=${res.maxZ.toFixed(2)} maxDev=${res.maxDev.toFixed(3)} ===`);
+        expect(res.acceptedTotal).toBeGreaterThan(100);
+        if (res.dbPairs > 0) { expect(res.maxZ).toBeLessThan(4); expect(res.maxDev).toBeLessThan(0.25); }
     }, 3600000);
 });

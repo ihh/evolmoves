@@ -182,8 +182,9 @@ export const coreMoveRegistry: Record<Exclude<MoveType, 'termOperator'>, CoreMov
             return await ctx.reattachMTMProposal(
                 ctx.forkRng(ctx.rng), ctx.current, ctx.iterParams, ctx.config.bandWidth, ctx.priorLogProb, ctx.proposalSeqCap,
                 { realign: true, K: 1, pendant: 'inherited', attach: ctx.cfgAttach, logTrajectory: ctx.config.logTrajectory,
-                  realignOnlyWhenNecessary: ctx.config.realignOnlyWhenNecessary,
-                  minimalRealignEnvelope: ctx.config.minimalRealignEnvelope }, ctx.currentExtra, ctx.terms,
+                  // F2.10 default-ON: unset MCMCConfig ⇒ both minimal-envelope features engaged.
+                  realignOnlyWhenNecessary: ctx.config.realignOnlyWhenNecessary ?? true,
+                  minimalRealignEnvelope: ctx.config.minimalRealignEnvelope ?? true }, ctx.currentExtra, ctx.terms,
             );
         },
     },
@@ -312,8 +313,9 @@ export const coreMoveRegistry: Record<Exclude<MoveType, 'termOperator'>, CoreMov
             return await ctx.reattachMTMProposal(
                 ctx.forkRng(ctx.rng), ctx.current, ctx.iterParams, ctx.config.bandWidth, ctx.priorLogProb, ctx.proposalSeqCap,
                 { realign: true, K: 1, pendant: 'inherited', attach: 'nn',
-                  realignOnlyWhenNecessary: ctx.config.realignOnlyWhenNecessary,
-                  minimalRealignEnvelope: ctx.config.minimalRealignEnvelope }, ctx.currentExtra, ctx.terms,
+                  // F2.10 default-ON: unset MCMCConfig ⇒ both minimal-envelope features engaged.
+                  realignOnlyWhenNecessary: ctx.config.realignOnlyWhenNecessary ?? true,
+                  minimalRealignEnvelope: ctx.config.minimalRealignEnvelope ?? true }, ctx.currentExtra, ctx.terms,
             );
         },
     },

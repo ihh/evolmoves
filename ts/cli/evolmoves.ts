@@ -348,6 +348,7 @@ interface McmcOptions {
     weightSlideNodeAlign: number; weightSpraPendantMtm: number;
     weightTimevalidSlideMtm: number; weightTimevalidSlide: number;
     expansionProb: number; bandWidth: number; localEnvelope: boolean; scaleBound: number; forwardMemoryBudget: number;
+    realignOnlyWhenNecessary: boolean; minimalRealignEnvelope: boolean;
     adaptWeights: boolean; adaptWeightsInterval: number; adaptWeightsGain: number;
     adaptObjective: 'esjd' | 'mixed';
     slideReach: number; slideDecay: number; sliceWidth: number; sliceSteps: number;
@@ -1032,6 +1033,9 @@ async function executeMcmcRun(opts: any): Promise<void> {
             const replicaConfig: ReplicaMCMCAsyncConfig = {
                 seed, numIterations: iterations, params, moveWeights,
                 subtreeExpansionProb: expansionProb, bandWidth, thinning, burnIn,
+                // F2.10 minimal-envelope features — DEFAULT-ON (2026-07-10), toggled off by --no-... flags.
+                realignOnlyWhenNecessary: cfg.realignOnlyWhenNecessary !== false,
+                minimalRealignEnvelope: cfg.minimalRealignEnvelope !== false,
                 // --local-envelope: windowed subtree realignment (off by default ⇒ both undefined).
                 proposeEnvCoords, logEnvCoordsProposalProb,
                 logScaleBound: scaleBound, forwardMemoryBudget, maxWallClockSeconds: maxSeconds,
@@ -2186,6 +2190,9 @@ marginalLikelihoodCommand
             sliceSteps: parseInt(opts.sliceSteps, 10),
             pendantTries: parseInt(opts.pendantTries, 10),
             pendantRate: parseFloat(opts.pendantRate),
+            // F2.10 minimal-envelope features — DEFAULT-ON (2026-07-10), toggled off by --no-... flags.
+            realignOnlyWhenNecessary: opts.realignOnlyWhenNecessary !== false,
+            minimalRealignEnvelope: opts.minimalRealignEnvelope !== false,
             reattachAttach: opts.reattachAttach === 'uniform' ? 'uniform' : 'likelihood',
             reattachAttachBeta: parseFloat(opts.reattachAttachBeta),
             // BMTR (\secref{batchreattach}) tunables; reach 0 ⇒ ∞ (whole tree).
