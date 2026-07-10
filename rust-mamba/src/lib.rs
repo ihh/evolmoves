@@ -13,7 +13,7 @@
 //! loaded weights; pin `scan_algo = Hillis` (the config default) for a run-to-run-stable reduction
 //! order.  `wgpu` is deliberately NOT built here — that is the fast/non-bit-exact tier (like WGSL).
 use burn::backend::ndarray::NdArrayDevice;
-use burn::backend::NdArray;
+use burn::backend::{Autodiff, NdArray};
 use burn::tensor::{Tensor, TensorData};
 use selectssm::config::BidirectionalMambaConfig;
 use selectssm::loader::{Linear, Store};
@@ -26,6 +26,8 @@ use composite::{CompositeDims, MoveTypeComposite};
 
 /// Deterministic CPU backend (ndarray → software libm on wasm32).
 type B = NdArray<f32>;
+/// Autodiff wrapper for the training backward (the crux: burn autodiff compiled to wasm).
+type AB = Autodiff<NdArray<f32>>;
 
 /// Run the bidirectional Mamba forward.
 ///
@@ -115,4 +117,39 @@ pub fn composite_forward_seed(
     let model = MoveTypeComposite::<B>::init(&dims, cfg, &mut rng, &device);
     let x = Tensor::<B, 3>::from_data(TensorData::new(input.to_vec(), [nodes, cols, feat_dim]), &device);
     model.forward(x).into_data().to_vec::<f32>().expect("f32 logits")
+}
+
+/// The composite BACKWARD (T3 crux): `∂(Σ d_logits·logits)/∂input`, via burn autodiff compiled to wasm.
+/// This proves the autodiff pipeline (forward→backward→grad extraction in wasm) is correct — FD-gated in TS by
+/// perturbing the input.  The training path (T4) reuses the SAME engine for the WEIGHT gradients (params are
+/// leaves like the input), so a correct input-grad validates the pipeline the trainer depends on.  Returns the
+/// row-major `(nodes,cols,feat_dim)` input gradient.
+#[wasm_bindgen]
+pub fn composite_input_grad_seed(
+    input: &[f32],
+    nodes: usize,
+    cols: usize,
+    feat_dim: usize,
+    d_model: usize,
+    hidden: usize,
+    n_classes: usize,
+    config_json: &str,
+    seed: u32,
+    d_logits: &[f32],
+) -> Vec<f32> {
+    assert_eq!(input.len(), nodes * cols * feat_dim, "input length mismatch");
+    assert_eq!(d_logits.len(), n_classes, "d_logits length must be n_classes");
+    let device = NdArrayDevice::Cpu;
+    let mut rng = Rng::new(seed as u64);
+    let cfg: BidirectionalMambaConfig =
+        serde_json::from_str(config_json).expect("parse BidirectionalMambaConfig");
+    let dims = CompositeDims { feat_dim, d_model, hidden, n_classes };
+    let model = MoveTypeComposite::<AB>::init(&dims, cfg, &mut rng, &device);
+    let x = Tensor::<AB, 3>::from_data(TensorData::new(input.to_vec(), [nodes, cols, feat_dim]), &device)
+        .require_grad();
+    let logits = model.forward(x.clone()); // (n_classes,)
+    let dl = Tensor::<AB, 1>::from_data(TensorData::new(d_logits.to_vec(), [n_classes]), &device);
+    let loss = (logits * dl).sum();
+    let grads = loss.backward();
+    x.grad(&grads).expect("input gradient").into_data().to_vec::<f32>().expect("f32 grad")
 }

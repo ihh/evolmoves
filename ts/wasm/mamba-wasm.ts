@@ -46,6 +46,10 @@ interface MambaWasm {
         input: Float32Array, nodes: number, cols: number, featDim: number, dModel: number,
         hidden: number, nClasses: number, config_json: string, seed: number,
     ): Float32Array;
+    composite_input_grad_seed(
+        input: Float32Array, nodes: number, cols: number, featDim: number, dModel: number,
+        hidden: number, nClasses: number, config_json: string, seed: number, dLogits: Float32Array,
+    ): Float32Array;
 }
 
 let mod: MambaWasm | undefined;
@@ -97,4 +101,14 @@ export function mambaCompositeLogits(
 ): Float32Array {
     return getMambaWasm().composite_forward_seed(
         input, nodes, cols, featDim, dModel, hidden, nClasses, JSON.stringify(config), seed);
+}
+
+/** The composite BACKWARD (T3): `∂(Σ dLogits·logits)/∂input` via burn autodiff-in-wasm — the autodiff-pipeline
+ *  correctness gate (FD-checkable by perturbing the input). Returns the `(nodes,cols,featDim)` input gradient. */
+export function mambaCompositeInputGrad(
+    input: Float32Array, nodes: number, cols: number, featDim: number,
+    dModel: number, hidden: number, nClasses: number, config: BidirMambaConfig, seed: number, dLogits: Float32Array,
+): Float32Array {
+    return getMambaWasm().composite_input_grad_seed(
+        input, nodes, cols, featDim, dModel, hidden, nClasses, JSON.stringify(config), seed, dLogits);
 }
