@@ -8,7 +8,7 @@
 import { History } from '../../history';
 import { RateMatrix } from '../../submat';
 import { assembleMoveTypeMambaInput } from './msa-embedding-input';
-import { mambaMsaEmbedding, BidirMambaConfig } from '../../wasm/mamba-wasm';
+import { mambaMsaEmbedding, mambaCompositeLogits, BidirMambaConfig } from '../../wasm/mamba-wasm';
 
 export interface MoveTypeEmbeddingOpts {
     /** The composite model width the input is projected to (the embedding dim). */
@@ -38,4 +38,20 @@ export function moveTypeMsaEmbedding(history: History, sub: RateMatrix, opts: Mo
     const mi = assembleMoveTypeMambaInput(history, sub);
     const config: BidirMambaConfig = { ...defaultMoveTypeBlockConfig(), ...(opts.config ?? {}) };
     return mambaMsaEmbedding(mi.data, mi.nodes, mi.cols, mi.featDim, opts.dModel, config, opts.seed);
+}
+
+export interface MoveTypeLogitsOpts extends MoveTypeEmbeddingOpts {
+    /** readout-MLP hidden width. */
+    hidden: number;
+    /** the g_θ output dim = number of MoveClasses. */
+    nClasses: number;
+}
+
+/** The move-type composite class logits `g_θ` (T1): assemble the canonical input, run the full composite
+ *  (`input_embed → Mamba → mean-pool → readout MLP → class head`).  Deterministic + canonical (like the
+ *  embedding).  Weights seeded for now; trained weights arrive with the backward (T3). */
+export function moveTypeClassLogits(history: History, sub: RateMatrix, opts: MoveTypeLogitsOpts): Float32Array {
+    const mi = assembleMoveTypeMambaInput(history, sub);
+    const config: BidirMambaConfig = { ...defaultMoveTypeBlockConfig(), ...(opts.config ?? {}) };
+    return mambaCompositeLogits(mi.data, mi.nodes, mi.cols, mi.featDim, opts.dModel, opts.hidden, opts.nClasses, config, opts.seed);
 }

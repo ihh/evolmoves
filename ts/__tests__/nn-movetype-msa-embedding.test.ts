@@ -17,7 +17,7 @@ import { Alphabet, createDummyAlphabetMapping } from '../sequence';
 import { DenseRateMatrix } from '../submat';
 import { parseTreeAndMSA, History } from '../history';
 import { Tree, BranchKey, Node } from '../tree';
-import { moveTypeMsaEmbedding } from '../nn/movetype/msa-embedding';
+import { moveTypeMsaEmbedding, moveTypeClassLogits } from '../nn/movetype/msa-embedding';
 
 const PKG = path.join(__dirname, '..', '..', 'rust-mamba', 'pkg', 'evolmoves_mamba.js');
 const dna: Alphabet = ['A', 'C', 'G', 'T'];
@@ -80,5 +80,20 @@ maybe('nn/movetype — MSA embedding composite (input-assembly → burn Mamba �
         const base = moveTypeMsaEmbedding(h, Q, { dModel: D_MODEL, seed: SEED });
         bitIdentical(moveTypeMsaEmbedding(reorderInsertion(h), Q, { dModel: D_MODEL, seed: SEED }), base);
         bitIdentical(moveTypeMsaEmbedding(hSwap, Q, { dModel: D_MODEL, seed: SEED }), base);
+    });
+
+    // T1: the full composite → per-MoveClass logits g_θ (readout MLP + class head on top of the embedding).
+    const HID = 8, NC = 3;
+    const lg = (hh: History) => moveTypeClassLogits(hh, Q, { dModel: D_MODEL, hidden: HID, nClasses: NC, seed: SEED });
+
+    it('(4) composite logits: nClasses-vector, finite, deterministic + canonical', () => {
+        const h = parseTreeAndMSA('((A:0.3,B:0.5)E:0.2,(C:0.4,D:0.35)F:0.25)G;', ROWS, dna).history;
+        const hSwap = parseTreeAndMSA('((C:0.4,D:0.35)F:0.25,(A:0.3,B:0.5)E:0.2)G;', ROWS, dna).history;
+        const base = lg(h);
+        expect(base.length).toBe(NC);
+        expect([...base].every(Number.isFinite)).toBe(true);
+        bitIdentical(lg(h), base);                       // deterministic
+        bitIdentical(lg(reorderInsertion(h)), base);     // canonical (reorder)
+        bitIdentical(lg(hSwap), base);                   // canonical (relabel)
     });
 });

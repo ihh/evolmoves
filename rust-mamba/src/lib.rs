@@ -21,6 +21,9 @@ use selectssm::rng::Rng;
 use selectssm::BidirectionalMamba;
 use wasm_bindgen::prelude::*;
 
+mod composite;
+use composite::{CompositeDims, MoveTypeComposite};
+
 /// Deterministic CPU backend (ndarray → software libm on wasm32).
 type B = NdArray<f32>;
 
@@ -86,4 +89,30 @@ pub fn msa_embedding(
     // Mean-pool over rows (dim 0) then cols (dim 1) → (1, 1, d_model), symmetric over both axes.
     let pooled = y.mean_dim(0).mean_dim(1);
     pooled.into_data().to_vec::<f32>().expect("f32 embedding")
+}
+
+/// The full move-type composite forward (T1): `(nodes,cols,featDim)` canonical PSWM-rows → `(n_classes,)`
+/// class logits `g_θ`, via `input_embed → BidirectionalMamba → mean-pool → readout MLP → class head`.  Weights
+/// init'd from `seed` (deterministic); the safetensors-weight + backward wasm entries come in T2/T3.
+#[wasm_bindgen]
+pub fn composite_forward_seed(
+    input: &[f32],
+    nodes: usize,
+    cols: usize,
+    feat_dim: usize,
+    d_model: usize,
+    hidden: usize,
+    n_classes: usize,
+    config_json: &str,
+    seed: u32,
+) -> Vec<f32> {
+    assert_eq!(input.len(), nodes * cols * feat_dim, "input length mismatch");
+    let device = NdArrayDevice::Cpu;
+    let mut rng = Rng::new(seed as u64);
+    let cfg: BidirectionalMambaConfig =
+        serde_json::from_str(config_json).expect("parse BidirectionalMambaConfig");
+    let dims = CompositeDims { feat_dim, d_model, hidden, n_classes };
+    let model = MoveTypeComposite::<B>::init(&dims, cfg, &mut rng, &device);
+    let x = Tensor::<B, 3>::from_data(TensorData::new(input.to_vec(), [nodes, cols, feat_dim]), &device);
+    model.forward(x).into_data().to_vec::<f32>().expect("f32 logits")
 }

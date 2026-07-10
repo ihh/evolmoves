@@ -42,6 +42,10 @@ interface MambaWasm {
         input: Float32Array, nodes: number, cols: number, featDim: number, dModel: number,
         config_json: string, seed: number,
     ): Float32Array;
+    composite_forward_seed(
+        input: Float32Array, nodes: number, cols: number, featDim: number, dModel: number,
+        hidden: number, nClasses: number, config_json: string, seed: number,
+    ): Float32Array;
 }
 
 let mod: MambaWasm | undefined;
@@ -80,4 +84,17 @@ export function mambaMsaEmbedding(
     config: BidirMambaConfig, seed: number,
 ): Float32Array {
     return getMambaWasm().msa_embedding(input, nodes, cols, featDim, dModel, JSON.stringify(config), seed);
+}
+
+/**
+ * The full move-type composite forward (T1): the canonical PSWM-rows tensor → `nClasses` class logits `g_θ`,
+ * via `input_embed → BidirectionalMamba → mean-pool → readout MLP → class head`.  Weights seeded (deterministic);
+ * safetensors weights + the backward come in T2/T3.
+ */
+export function mambaCompositeLogits(
+    input: Float32Array, nodes: number, cols: number, featDim: number,
+    dModel: number, hidden: number, nClasses: number, config: BidirMambaConfig, seed: number,
+): Float32Array {
+    return getMambaWasm().composite_forward_seed(
+        input, nodes, cols, featDim, dModel, hidden, nClasses, JSON.stringify(config), seed);
 }
