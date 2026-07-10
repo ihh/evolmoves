@@ -1,0 +1,236 @@
+/**
+ * plugin-reports — the per-plugin {@link ReportSource} builders for the trace-averaged
+ * OutputType→renderer plumbing (`ts/output-renderers.ts`).
+ *
+ * Given the run's `opts` + model `params`, {@link buildTraceReportSources} returns the list of
+ * ReportSources for whichever trace-rendering plugins are ACTIVE.  Each source declares its
+ * `outputType` (a key into the CLOSED `OutputType` enum) + a per-sample `extract`; the renderer
+ * registry does the shape/format work.  Adding a new trace-rendering plugin = add ONE builder here;
+ * the CLI's render/write loop is generic (no per-plugin special-casing there).
+ *
+ * This module DOES import the heavy plugin closures (config builders + posterior readouts), so it
+ * is loaded LAZILY by the CLI after a run (it is NOT on the browser kernel's static import path).
+ *
+ * WHICH plugins render, and WHAT each renders:
+ *   - `--sample-site-omega`   (codon site-ω)   → site-quantity: per-site posterior-mean ω (from the
+ *                                                 sampled ω-class trace — a full-posterior average).
+ *   - `--sample-raser-persite` (per-site RASER) → site-quantity: per-site posterior ν̄; AND
+ *                                                 node-label: per-branch expected #rate-shifting sites.
+ *   - `--branch-site-omega`   (branch-site A)   → site-quantity: per-site P(positive selection).
+ *   - `--bdsir`   → trajectory: R_e(age) skyline from the SIR-pinned susceptible trajectory.
+ *   - `--phydyn`  → trajectory: prevalence I(t_forward) from the SIR solve.
+ *   - `--growth-coalescent-exp` / `--growth-coalescent-logistic`
+ *                 → trajectory: Ne(age) from the closed-form growth demography.
+ */
+
+import type { TKF92Params } from './tkf';
+import type { StateSlot } from './priors';
+import type { ReportSource, TraceSample } from './output-renderers';
+import { mersenneTwisterRNG } from './rng';
+
+/** Read a scalar (RealArray[0]) slot from an `extra` map; undefined when absent. */
+function readScalar(extra: Map<string, StateSlot>, slot: string): number | undefined {
+    const s = extra.get(slot);
+    if (!s) return undefined;
+    const v = s.value as number[];
+    return Array.isArray(v) && v.length > 0 ? v[0] : undefined;
+}
+
+/**
+ * Build the ReportSources for every ACTIVE trace-rendering plugin.  `rngSeed` seeds any stochastic
+ * extractor (only the RASER shift-branch node-label report needs one — a deterministic ancestral
+ * decode).  Pure w.r.t. the trace: the extractors are called per recorded sample by the renderer.
+ */
+export async function buildTraceReportSources(
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any -- raw commander opts, mirrors the CLI handler
+    opts: any,
+    params: TKF92Params,
+    rngSeed: number,
+): Promise<ReportSource[]> {
+    const sources: ReportSource[] = [];
+
+    // --- codon site-ω: per-site posterior-mean ω from the sampled ω-class ---------------------
+    if (opts.sampleSiteOmega) {
+        const { readOmegaClass, defaultOmegaGrid } = await import('./substmodels/codon-site-omega');
+        const { buildClusterContext } = await import('./cluster/cluster-likelihood');
+        const grid: number[] = opts.siteOmegaGrid
+            ? String(opts.siteOmegaGrid).split(',').map((x: string) => parseFloat(x.trim()))
+            : defaultOmegaGrid(parseInt(opts.siteOmegaClasses, 10) || 4);
+        sources.push({
+            outputType: 'site-quantity', name: 'site-omega', label: 'omega_mean',
+            extract(sample: TraceSample) {
+                const ctx = buildClusterContext(sample.history);
+                const assign = readOmegaClass(sample.extra);   // colKey -> class index
+                const m = new Map<string, number>();
+                for (const col of ctx.msa) {
+                    const key = ctx.colHash.get(col)!;
+                    const z = assign.get(key) ?? 0;             // unset ⇒ cell 0
+                    m.set(key, grid[z] ?? 0);
+                }
+                return m;
+            },
+        });
+    }
+
+    // --- per-site RASER: per-site ν̄ (site-quantity) + shift-branch report (node-label) --------
+    if (opts.sampleRaserPersite) {
+        const { buildRaserPerSiteConfig, raserPerSiteNuPosterior, raserShiftReportSample } =
+            await import('./substmodels/raser-persite');
+        const nuGrid = opts.raserPersiteNuGrid
+            ? String(opts.raserPersiteNuGrid).split(',').map((x: string) => parseFloat(x.trim()))
+            : undefined;
+        const cfg = buildRaserPerSiteConfig(params, {
+            gammaK: parseInt(opts.raserClasses, 10), gammaAlpha: parseFloat(opts.raserAlpha),
+            nuGrid, gridSize: parseInt(opts.raserPersiteGrid, 10), dirichletConc: parseFloat(opts.raserPersiteConc),
+        });
+        sources.push({
+            outputType: 'site-quantity', name: 'raser-persite', label: 'nu_mean',
+            extract(sample: TraceSample) {
+                return raserPerSiteNuPosterior(cfg, sample.history, sample.extra).nuMean;
+            },
+        });
+        // node-label: per-branch expected number of rate-shifting sites (Σ over columns of the
+        // per-branch endpoint class-change fraction).  Deterministic ancestral decode ⇒ one RNG.
+        const shiftRng = mersenneTwisterRNG(rngSeed + 777);
+        sources.push({
+            outputType: 'node-label', name: 'raser-shift-branch', label: 'expected_shifting_sites',
+            extract(sample: TraceSample) {
+                const perSite = raserShiftReportSample(cfg, sample.history, sample.extra, shiftRng, 8);
+                const perBranch = new Map<number, number>();
+                for (const bs of perSite.values()) {
+                    for (const [bk, frac] of bs) perBranch.set(bk, (perBranch.get(bk) ?? 0) + frac);
+                }
+                return perBranch;
+            },
+        });
+    }
+
+    // --- branch-SITE ω: per-site P(positive selection) ---------------------------------------
+    if (opts.branchSiteOmega) {
+        const { buildBranchSiteOmegaConfig, branchSiteClassPosterior } =
+            await import('./substmodels/branch-site-omega');
+        const codonFreqs = params.sub.getEqmProbs();
+        const foregroundTaxa = String(opts.branchSiteOmega).split(',').map((x: string) => x.trim()).filter((x: string) => x.length > 0);
+        const mode = (String(opts.branchSiteOmegaMode) === 'clade') ? 'clade' : 'stem';
+        const cfg = buildBranchSiteOmegaConfig({
+            codonFreqs, foregroundTaxa, mode, kappa: parseFloat(opts.branchSiteOmegaKappa),
+        });
+        sources.push({
+            outputType: 'site-quantity', name: 'branch-site-omega', label: 'p_positive',
+            extract(sample: TraceSample) {
+                return branchSiteClassPosterior(cfg, sample.history, sample.extra).pPositive;
+            },
+        });
+    }
+
+    // --- BDSIR: R_e(age) skyline from the SIR-pinned susceptible trajectory --------------------
+    if (opts.bdsir) {
+        const { sirSusceptibleVector } = await import('./timetree/bdsir');
+        const { bdskyTreeStats, equidistantChangeTimes } = await import('./timetree/bdsky');
+        const { nodeTimesFromState } = await import('./tree-state');
+        const N = parseFloat(opts.bdsirPopulation) || 1000;
+        const rho = opts.bdsirRho !== undefined ? parseFloat(opts.bdsirRho) : 0;
+        const L = Math.max(1, parseInt(opts.bdsirIntervals, 10) || 10);
+        sources.push({
+            outputType: 'trajectory', name: 'bdsir-Re', label: 'Re', timeLabel: 'age',
+            extract(sample: TraceSample) {
+                const R0 = readScalar(sample.extra, 'bdsir.R0');
+                const delta = readScalar(sample.extra, 'bdsir.delta');
+                const Ns = readScalar(sample.extra, 'bdsir.N') ?? N;
+                const nodeTimes = nodeTimesFromState(sample.extra);
+                if (R0 === undefined || delta === undefined || !nodeTimes) return [];
+                const { rootAge } = bdskyTreeStats(sample.history.tree, nodeTimes, rho);
+                const changeTimes = equidistantChangeTimes(rootAge, L);
+                const S = sirSusceptibleVector(R0, delta, Ns, 1, rootAge, changeTimes);
+                if (!S) return [];
+                // interval i sits at age α_i (α_0 = 0 = present); R_e(age) = R0·S(age)/N.
+                return S.map((Si, i) => ({ time: i === 0 ? 0 : changeTimes[i - 1], value: R0 * Si / Ns }));
+            },
+        });
+    }
+
+    // --- PhyDyn: prevalence I(t_forward) from the SIR solve ------------------------------------
+    if (opts.phydyn) {
+        const { sirTrajectory, subStepsFor } = await import('./timetree/phydyn');
+        const N = parseFloat(opts.phydynPopulation) || 1000;
+        sources.push({
+            outputType: 'trajectory', name: 'phydyn-prevalence', label: 'I', timeLabel: 't_forward',
+            extract(sample: TraceSample) {
+                const R0 = readScalar(sample.extra, 'phydyn.R0');
+                const gamma = readScalar(sample.extra, 'phydyn.gamma');
+                const origin = readScalar(sample.extra, 'phydyn.origin');
+                const Ns = readScalar(sample.extra, 'phydyn.N') ?? N;
+                if (R0 === undefined || gamma === undefined || origin === undefined) return [];
+                const sub = opts.phydynSubsteps ? (parseInt(opts.phydynSubsteps, 10) || subStepsFor(R0, gamma, origin)) : subStepsFor(R0, gamma, origin);
+                const traj = sirTrajectory(R0, gamma, Ns, 1, origin, sub);
+                if (!traj) return [];
+                // Subsample the RK4 grid to ~64 points (the renderer resamples anyway).
+                const { IGrid, h, M } = traj;
+                const stride = Math.max(1, Math.floor(M / 64));
+                const out: { time: number; value: number }[] = [];
+                for (let k = 0; k <= M; k += stride) out.push({ time: k * h, value: IGrid[k] });
+                if (out[out.length - 1].time !== M * h) out.push({ time: M * h, value: IGrid[M] });
+                return out;
+            },
+        });
+    }
+
+    // --- growth coalescent (exponential): Ne(age) = Ne0·exp(−g·age) ----------------------------
+    if (opts.growthCoalescentExp) {
+        const { nodeTimesFromState } = await import('./tree-state');
+        sources.push(makeNeAgeSource('growth-ne-exp', nodeTimesFromState, (extra, age) => {
+            const Ne0 = readScalar(extra, 'growth.Ne0');
+            const g = readScalar(extra, 'growth.growthRate');
+            if (Ne0 === undefined || g === undefined) return undefined;
+            return Ne0 * Math.exp(-g * age);
+        }));
+    }
+
+    // --- growth coalescent (logistic): Ne(age) = K/(1 + q·exp(−g·age)), q=(K−N0)/N0 ------------
+    if (opts.growthCoalescentLogistic) {
+        const { nodeTimesFromState } = await import('./tree-state');
+        sources.push(makeNeAgeSource('growth-ne-logistic', nodeTimesFromState, (extra, age) => {
+            const N0 = readScalar(extra, 'growth.N0');
+            const K = readScalar(extra, 'growth.K');
+            const g = readScalar(extra, 'growth.growthRate');
+            if (N0 === undefined || K === undefined || g === undefined || N0 <= 0) return undefined;
+            const q = (K - N0) / N0;
+            return K / (1 + q * Math.exp(-g * age));
+        }));
+    }
+
+    return sources;
+}
+
+/** Shared builder for a present-anchored Ne(age) trajectory ReportSource (exp / logistic). */
+function makeNeAgeSource(
+    name: string,
+    nodeTimesFromState: (extra: Map<string, StateSlot>) => Map<number, number> | undefined,
+    neAt: (extra: Map<string, StateSlot>, age: number) => number | undefined,
+): ReportSource {
+    const AGE_POINTS = 64;
+    return {
+        outputType: 'trajectory', name, label: 'Ne', timeLabel: 'age',
+        extract(sample: TraceSample) {
+            const nodeTimes = nodeTimesFromState(sample.extra);
+            if (!nodeTimes) return [];
+            let rootAge = 0;
+            for (const a of nodeTimes.values()) rootAge = Math.max(rootAge, a);
+            if (!(rootAge > 0)) return [];
+            const out: { time: number; value: number }[] = [];
+            for (let i = 0; i < AGE_POINTS; i++) {
+                const age = (rootAge * i) / (AGE_POINTS - 1);
+                const v = neAt(sample.extra, age);
+                if (v !== undefined && Number.isFinite(v)) out.push({ time: age, value: v });
+            }
+            return out;
+        },
+    };
+}
+
+/** Whether any active plugin needs the trace-averaged report plumbing (⇒ record sampled extras). */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- raw commander opts
+export function wantsTraceReports(opts: any): boolean {
+    return !!(opts.sampleSiteOmega || opts.sampleRaserPersite || opts.branchSiteOmega
+        || opts.bdsir || opts.phydyn || opts.growthCoalescentExp || opts.growthCoalescentLogistic);
+}

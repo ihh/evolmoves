@@ -80,7 +80,7 @@ Evidence cells are condensed to a status + a pointer; the full per-feature detai
 | F2.10 Minimal envelopes for topology-change realignment | ✓ | Both parts WIRED into live SPRA/NNIA + **DEFAULT-ON (2026-07-10)**, toggle off with `--no-realign-only-when-necessary` / `--no-minimal-realign-envelope`. Part 1 (`realignOnlyWhenNecessary`) + Part 2 (`minimalRealignEnvelope`, frame-invariant symmetric pins). DB-validated: `_stat_db_realign_only_when_necessary` (maxDev 0.192), `_stat_db_minimal_envelope` NNIA + combined-both-flags + PGA 4-taxon flux gates (all maxZ<4). §3 Kernel. |
 | F2.11 Neural-guided MCMC proposals (RLOO) | ~ | Seam + trajectory logging shipped (always-off, bit-identical); offline REINFORCE+RLOO training unbuilt. `doc/plans/nn-kernel-kickoff.md`, `doc/proposals/nn-mcmc-proposal-plan.md`. §3 Kernel. |
 | F2.12 Branch-specific parameters (plugin machinery) | ✓ | Route-A prefels splice; branch-ω + branch-SITE ω shipped. |
-| F2.13 Substitution-axis selection / heterotachy (S0/S1) | ~ | Codon site-ω (FUBAR), RASER global-ν + per-site ν, branch-ω, branch-site-ω all shipped. Remaining: expected switch-count, trace-averaged renderer plumbing, branch-site SBC + moving-topology/alignment, Rate4Site, MutSel. §3 Substitution. |
+| F2.13 Substitution-axis selection / heterotachy (S0/S1) | ~ | Codon site-ω (FUBAR), RASER global-ν + per-site ν, branch-ω, branch-site-ω all shipped; **trace-averaged OutputType→renderer plumbing shipped** (`ts/output-renderers.ts` + `ts/plugin-reports.ts`; per-site/per-node reports render from the trace). Remaining: expected switch-count, branch-site SBC + moving-topology/alignment, Rate4Site, MutSel. §3 Substitution. |
 
 ### F3 — Tree priors, clocks, calibration, phylodynamics
 
@@ -98,7 +98,7 @@ Evidence cells are condensed to a status + a pointer; the full per-feature detai
 | F3/P1a BDSIR (mechanistic R_e(t)) | ✓ | `ts/timetree/bdsir.ts`, DB-validated. |
 | F3/P1b Parametric growth coalescent (exp + logistic) | ✓ | `ts/timetree/growth-coalescent.ts`, DB-validated. |
 | F3/P2 BDMM (multi-type structured birth-death-migration) | ✓ | `ts/timetree/bdmm.ts`, DB-validated. Remaining increments: ancestral-type reconstruction, sampled origin-frequency vector, time-skyline per-type R_e(t). §3 Phylodynamics. |
-| F3/P3a PhyDyn (ODE-structured SIR coalescent) | ✓ | `ts/timetree/phydyn.ts`, DB-validated. Remaining: structured/multi-deme SEIR PhyDyn; I(t) trajectory rendering. §3 Phylodynamics. |
+| F3/P3a PhyDyn (ODE-structured SIR coalescent) | ✓ | `ts/timetree/phydyn.ts`, DB-validated; **I(t) trajectory rendering shipped** (trace-averaged `trajectory` report via the OutputType→renderer plumbing). Remaining: structured/multi-deme SEIR PhyDyn. §3 Phylodynamics. |
 | F3/P3b EpiInf / BDMM-Prime | ✗ | Queued next phylodynamics increment. `doc/findings/phylodynamics-roadmap-2026-07-01.md`. §3 Phylodynamics. |
 
 ### F4 — Posterior summaries, model comparison, ecosystem
@@ -192,8 +192,10 @@ vs later where it helps.
   calibrated-tree-prior double-count correction (v2) · *(M)*.
 - **F3.5 tip-dating**: sampled tip-date uncertainty (leaf-age prior + bounded move);
   calendar-date string parsing · *(S–M)*.
-- **I(t) / trajectory rendering** for BDSIR / PhyDyn / growth-coalescent (computed but no
-  `trajectory` renderer yet) · *(S)* · ties to the results-analysis page.
+- ~~**I(t) / trajectory rendering** for BDSIR / PhyDyn / growth-coalescent~~ **SHIPPED
+  (2026-07-10)** — trace-averaged `trajectory` reports (R_e(age) for BDSIR, prevalence I(t)
+  for PhyDyn, Ne(age) for the growth coalescent) via the shared OutputType→renderer plumbing
+  (`ts/output-renderers.ts` + `ts/plugin-reports.ts`); CLI writes `<output>.<name>.tsv`.
 
 ### 3.3 Substitution models
 
@@ -202,9 +204,14 @@ vs later where it helps.
   (born-only CRP re-seat); CAT-GTR (shared exchangeabilities over DP classes);
   data-informed uniformization-Dirichlet profile move; cross-eval per-(column,class)
   likelihood cache · *(L)*.
-- **F2.13 trace-averaged OutputType→renderer plumbing** for per-site/per-node reports
-  (codon-site-ω, RASER, branch-ω, branch-site-ω emit final-state TSV only) · *(M)* ·
-  ties to the Stockholm codec → trace-outputs item (§3.4).
+- ~~**F2.13 trace-averaged OutputType→renderer plumbing** for per-site/per-node reports~~
+  **SHIPPED (2026-07-10)** — `ts/output-renderers.ts` (`OUTPUT_RENDERERS` = the
+  `Map<OutputType, Renderer>` dispatch: `site-quantity`/`site-label`, `node-label`/`node-quantity`,
+  `trajectory`) + `ts/plugin-reports.ts` (per-plugin `ReportSource` builders); codon site-ω
+  (per-site ω̄), per-site RASER (per-site ν̄ + per-branch expected shifting-site count), branch-site
+  ω (per-site P(positive)) now render FROM THE TRACE (post-burn-in thinned `extra` via
+  `MCMCConfig.recordSampledExtras`). Remaining: `coupling-matrix` + `scalar-posterior` renderers
+  (no trace-averaged plugin needs them yet).
 
 **Later**
 - **F2.13**: expected switch-count via full Nielsen-2002 stochastic mapping; branch-site
