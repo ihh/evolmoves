@@ -466,8 +466,29 @@ See `doc/plugin-author-guide.md` for the one-page reference.  Briefly:
   crBD/Yule reduction bit-check, density assembly, term logProb, slide HRs) + `_stat_fbd_db.test.ts`
   (the (d,ε,ψ) slides DB-validated on a DATED tree to marginal TV < 0.05 vs an INDEPENDENT
   importance-sampling reference).
-- Deferred (named, NOT dropped): FBD **sampled ancestors** (r<1, degree-2 nodes + SA moves;
-  `\cite{Gavryushkina2014}`).
+- **FBD sampled ancestors (r<1) — tree-prior level SHIPPED (2026-07-10, spec-first).** LaTeX
+  `\secref{fbdsa}` (phylodynamics appendix): the Gavryushkina et al. 2014 removal-probability
+  `r<1` generalisation. A serial sample is removed on sampling with prob `r`, else continues as a
+  DEGREE-2 **sampled ancestor**. Density `\eqref{eq:fbdsadensity}` (`fbdLogDensitySA`): a terminal
+  fossil at age z now weights `ψ(r+(1−r)E(z))` (removal OR non-removal-then-no-sampled-descendant),
+  a sampled ancestor weights `ψ(1−r)` (its propagator telescopes to 1). At r=1 the fossil weight is
+  `ψ` and any SA gives `log 0=−∞`, so with zero SAs it reduces to `fbdLogDensity` (12-dp bit-check;
+  the DEFAULT `fbdTerm`/`fbdTermFixed` path is byte-identical — still calls `fbdLogDensity`).
+  `fbdTreeStatsSA` classifies SAs by an explicit `fbd.sampledAncestors` node-set (IntegerArray slot),
+  NOT by degree (the degree-2 root stays a branching node). **The RJMCMC toggle**
+  (`makeSampledAncestorToggle`, `SampledAncestorToggleOperator`): flips one serial sample (picked
+  uniformly among the flip-invariant `nSerial+nSA` set ⇒ 1/count cancels) between a degree-1 terminal
+  tip (parent branching node `p` at free age t_p) and a degree-2 SA on the grandparent edge
+  (delete/reinsert `p`). Fixed-dimension-matched, Jacobian 1, proposal factor `∓log(t_g−t_f)` (the
+  uniform t_p draw the reverse uses); the runner adds the `fbdLogDensitySA` target ratio. Self-rejects
+  when the flipped node is the origin (no grandparent) or the fossil can't lie on the grandparent edge
+  (t_f≤t_c). **DB-gated `_stat_db_fbd_sa`**: on a minimal leaf/SA fixture the two-mode target is
+  closed-form (1-D quadrature over t_p); the toggle reproduces P(SA)=0.6431 (emp 0.6463) and the
+  leaf-mode t_p mean 0.5586 (emp 0.5597). CLI `--fbd-removal-prob <r>` (default 1) / `--weight-fbd-sa`
+  (default 0). **Deferred (named, CLI-GUARDED):** the SA move creates degree-2 nodes the
+  substitution/alignment likelihood (leaf ⟺ degree 1) does not yet model, so `--weight-fbd-sa>0` is
+  refused end-to-end (the density + move are validated at the tree-prior level only; `--fbd-removal-prob<1`
+  alone, no SAs created, IS safe end-to-end); a generative SA SBC. `\cite{Gavryushkina2014}`.
 
 ### F3/P0 birth-death skyline (BDSKY, R_e(t)) — SHIPPED (2026-07-01, spec-first)
 - **The piecewise-constant FBD — the genomic-epidemiology R_e(t) estimator** (the roadmap's

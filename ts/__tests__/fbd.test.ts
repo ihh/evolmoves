@@ -14,9 +14,10 @@ import { makeBranchKey, BranchKey, Node, Tree } from '../tree';
 import { History } from '../history';
 import { PairwiseAlignmentMap } from '../pairalign';
 import { ChainState, StateSlot } from '../priors';
-import { nodeTimesStateSlot, clockRatesStateSlot, rootStateSlot } from '../tree-state';
+import { nodeTimesStateSlot, clockRatesStateSlot, rootStateSlot, nodeTimesFromState } from '../tree-state';
 import {
-    fbdC1C2, fbdE, fbdLogQ, fbdLogDensity, fbdTreeStats, fbdTerm, fbdTermFixed,
+    fbdC1C2, fbdE, fbdLogQ, fbdLogDensity, fbdLogDensitySA, fbdTreeStats, fbdTreeStatsSA,
+    fbdTerm, fbdTermFixed, makeSampledAncestorToggle, sampledAncestorSet,
 } from '../timetree/fbd';
 import { bdP0, bdP1, birthDeathLogDensity, lambdaMuFromDiversificationTurnover } from '../timetree/birth-death';
 import { yuleTreeStats, rootAgeLogPrior } from '../timetree/yule';
@@ -229,7 +230,7 @@ describe('F3 FBD term (\\secref{fbd})', () => {
         expect(() => term.logProb(noTimes)).toThrow(/Mode 2/);
     });
 
-    it('sampleInitial seeds positive d, ψ and an ε ∈ (0,1)', () => {
+    it('sampleInitial seeds positive d, ψ and an ε ∈ (0,1) (empty SA set when r=1)', () => {
         const init = fbdTerm({ diversificationPriorRate: 2, serialRatePriorRate: 3 }).sampleInitial(seededRNG(3), mode2State(nodeTimesDated));
         const d = (init.get('bd.diversification')!.value as number[])[0];
         const eps = (init.get('bd.turnover')!.value as number[])[0];
@@ -238,5 +239,138 @@ describe('F3 FBD term (\\secref{fbd})', () => {
         expect(psi).toBeGreaterThan(0);
         expect(eps).toBeGreaterThan(0);
         expect(eps).toBeLessThan(1);
+    });
+});
+
+// ===========================================================================
+// F3.1 sampled ancestors (r < 1) — \secref{fbdsa}, Gavryushkina et al. 2014
+// ===========================================================================
+
+// A leaf/SA fixture pair sharing the same continuous coordinates.  Extant leaf 0 (age 0) is
+// the sibling subtree root c; fossil node 1 (age 0.3) is the flipped sample; extant leaf 4
+// (age 0); root/grandparent node 3 (age 1.0 = t_g).
+// LEAF config: bifurcation node 2 at age t_p ∈ (0.3, 1.0), children {0, 1}; branches
+//   (0,2),(1,2),(2,3),(4,3).  N=3 tips, β=2 branching nodes, serial fossil [0.3], NO SA.
+// SA config: node 1 is a degree-2 sampled ancestor on the edge 3→0; node 2 removed;
+//   branches (0,1),(1,3),(4,3).  N=2 tips, β=1 branching node, SA age [0.3].
+const T_F = 0.3, T_G = 1.0;
+function leafConfig(tp: number): { tree: Tree; nodeTimes: Map<Node, number>; root: Node; sa: Set<Node> } {
+    const tree = new Set<BranchKey>([
+        makeBranchKey(0, 2), makeBranchKey(1, 2), makeBranchKey(2, 3), makeBranchKey(4, 3),
+    ]);
+    const nodeTimes = new Map<Node, number>([[0, 0], [1, T_F], [2, tp], [3, T_G], [4, 0]]);
+    return { tree, nodeTimes, root: 3, sa: new Set<Node>() };
+}
+function saConfig(): { tree: Tree; nodeTimes: Map<Node, number>; root: Node; sa: Set<Node> } {
+    const tree = new Set<BranchKey>([
+        makeBranchKey(0, 1), makeBranchKey(1, 3), makeBranchKey(4, 3),
+    ]);
+    const nodeTimes = new Map<Node, number>([[0, 0], [1, T_F], [3, T_G], [4, 0]]);
+    return { tree, nodeTimes, root: 3, sa: new Set<Node>([1]) };
+}
+function saState(cfg: { tree: Tree; nodeTimes: Map<Node, number>; root: Node; sa: Set<Node> }): ChainState {
+    const clockRates = new Map<BranchKey, number>();
+    for (const bk of cfg.tree) clockRates.set(bk, 1.0);
+    const extra = new Map<string, StateSlot>([
+        ['tree.nodeTimes', nodeTimesStateSlot(cfg.nodeTimes)],
+        ['tree.clockRates', clockRatesStateSlot(clockRates)],
+        ['tree.root', rootStateSlot(cfg.root)],
+        ['fbd.sampledAncestors', { kind: 'IntegerArray', value: [...cfg.sa] }],
+    ]);
+    return { history: emptyHistory(cfg.tree), extra };
+}
+
+describe('F3.1 FBD sampled-ancestor density (\\secref{fbdsa})', () => {
+    it('REDUCTION BIT-CHECK: r=1, no sampled ancestors ⇒ fbdLogDensitySA == fbdLogDensity (12 dp)', () => {
+        // The load-bearing reduction: the r<1 generalisation collapses to the removal FBD.
+        for (const [lambda, mu, psi, rho] of [[1.8, 0.6, 0.4, 1], [2.5, 0.9, 0.7, 0.8], [1.2, 0.1, 0.05, 0.5]]) {
+            for (const cond of [false, true]) {
+                const gen = fbdLogDensitySA([0.5, 1.0], [0.3], [], 2, lambda, mu, psi, rho, /*r*/1, cond);
+                const old = fbdLogDensity([0.5, 1.0], [0.3], 2, lambda, mu, psi, rho, cond);
+                expect(gen).toBeCloseTo(old, 12);
+            }
+        }
+    });
+
+    it('term-level reduction: fbdTermFixed default (r=1) uses fbdLogDensity ⇒ byte-identical', () => {
+        // r=1 default keeps the fbdLogDensity code path — a zero-schema, zero-operator term.
+        const fixed = fbdTermFixed(1.8, 0.6, 0.4, { samplingFraction: 0.9, conditionOnSampling: true });
+        expect(fixed.stateSchema).toEqual([]);
+        expect(fixed.operators.length).toBe(0);
+    });
+
+    it('INDEPENDENT DENSITY CROSS-CHECK: SA config vs hand-assembled \\eqref{eq:fbdsadensity}', () => {
+        const lambda = 1.5, mu = 0.4, psi = 0.8, rho = 1, r = 0.5;
+        const lq = (t: number) => fbdLogQ(t, lambda, mu, psi, rho);
+        // SA config: N=2 tips, internal=[1.0], SA age [0.3], no serial fossils, ρ=1.
+        //   logλ + 2 log q(1.0) [doubled root] + log(ψ(1−r)).
+        const hand = 0 * Math.log(rho) + (2 - 1) * Math.log(lambda) + 2 * lq(T_G) + Math.log(psi * (1 - r));
+        const got = fbdLogDensitySA([T_G], [], [T_F], 2, lambda, mu, psi, rho, r, false);
+        expect(got).toBeCloseTo(hand, 12);
+    });
+
+    it('INDEPENDENT DENSITY CROSS-CHECK: leaf config vs hand-assembled fossil term ψ(r+(1−r)E(z))', () => {
+        const lambda = 1.5, mu = 0.4, psi = 0.8, rho = 1, r = 0.5, tp = 0.6;
+        const lq = (t: number) => fbdLogQ(t, lambda, mu, psi, rho);
+        // leaf config: N=3 tips, internal=[tp,1.0], serial fossil [0.3], no SA, ρ=1.
+        //   2 logλ + log q(tp) + 2 log q(1.0) + [log(ψ(r+(1−r)E(0.3))) − log q(0.3)].
+        const fossil = Math.log(psi * (r + (1 - r) * fbdE(T_F, lambda, mu, psi, rho))) - lq(T_F);
+        const hand = (3 - 1) * Math.log(lambda) + lq(tp) + 2 * lq(T_G) + fossil;
+        const got = fbdLogDensitySA([tp, T_G], [T_F], [], 2, lambda, mu, psi, rho, r, false);
+        expect(got).toBeCloseTo(hand, 12);
+    });
+
+    it('a sampled ancestor at r=1 is forbidden (log(ψ·0) = −∞)', () => {
+        expect(fbdLogDensitySA([T_G], [], [T_F], 2, 1.5, 0.4, 0.8, 1, /*r*/1, false)).toBe(-Infinity);
+    });
+
+    it('fbdTreeStatsSA classifies the degree-2 sampled ancestor by membership, not degree', () => {
+        const st = saState(saConfig());
+        const nodeTimes = new Map<Node, number>([[0, 0], [1, T_F], [3, T_G], [4, 0]]);
+        const stats = fbdTreeStatsSA(st.history.tree, nodeTimes, new Set<Node>([1]));
+        expect(stats.N).toBe(2);                        // tips 0, 4 (SA is NOT a tip)
+        expect(stats.nExtant).toBe(2);
+        expect(stats.serialTipAges).toEqual([]);
+        expect(stats.sampledAncestorAges).toEqual([T_F]);
+        expect(stats.internalAgesAsc).toEqual([T_G]);   // only the root is a branching node
+    });
+});
+
+describe('F3.1 FBD sampled-ancestor toggle move (\\secref{fbdsa})', () => {
+    const term = fbdTermFixed(1.5, 0.4, 0.8, { samplingFraction: 1, conditionOnSampling: false, removalProb: 0.5, rootAgePriorRate: 1 });
+    const move = makeSampledAncestorToggle(1);
+
+    it('leaf → SA: deletes the parent branching node, marks the fossil an SA, logHR = −log(t_g−t_f)', () => {
+        const st = saState(leafConfig(0.6));
+        const { proposed, logHR } = move.propose(st, seededRNG(11));
+        expect(logHR).toBeCloseTo(-Math.log(T_G - T_F), 12);
+        expect([...sampledAncestorSet(proposed)]).toEqual([1]);
+        // node 2 (the old parent) is gone from the tree + its age slot.
+        expect(fbdTreeStatsSA(proposed.history.tree, nodeTimesFromState(proposed.extra)!, sampledAncestorSet(proposed)).N).toBe(2);
+        // both states are finite under the term.
+        expect(Number.isFinite(term.logProb(st))).toBe(true);
+        expect(Number.isFinite(term.logProb(proposed))).toBe(true);
+    });
+
+    it('SA → leaf: reinserts a branching node with t_p ∈ (t_f,t_g), logHR = +log(t_g−t_f)', () => {
+        const st = saState(saConfig());
+        const { proposed, logHR } = move.propose(st, seededRNG(7));
+        expect(logHR).toBeCloseTo(Math.log(T_G - T_F), 12);
+        expect([...sampledAncestorSet(proposed)]).toEqual([]);
+        const nt = nodeTimesFromState(proposed.extra)!;
+        // the fresh branching node sits strictly between the fossil and the grandparent.
+        const stats = fbdTreeStatsSA(proposed.history.tree, nt, sampledAncestorSet(proposed));
+        expect(stats.N).toBe(3);
+        const tp = stats.internalAgesAsc[0];
+        expect(tp).toBeGreaterThan(T_F);
+        expect(tp).toBeLessThan(T_G);
+    });
+
+    it('the forward/reverse logHR are negatives (reversibility of the proposal factor)', () => {
+        const leaf = saState(leafConfig(0.6));
+        const { logHR: fwd } = move.propose(leaf, seededRNG(3));
+        const sa = saState(saConfig());
+        const { logHR: rev } = move.propose(sa, seededRNG(3));
+        expect(fwd).toBeCloseTo(-rev, 12);   // both evaluate ±log(t_g−t_f) over the same interval
     });
 });

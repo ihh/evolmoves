@@ -11,6 +11,8 @@
 
 % --- macros local to the phylodynamics appendix -----------------------
 \newcommand\serialrate{\psi}      % serial (through-time) sampling rate (\secref{fbd})
+\newcommand\removalprob{r}        % probability a sample is removed on sampling (\secref{fbdsa})
+\newcommand\nsa{m}                % number of sampled ancestors (\secref{fbdsa})
 \newcommand\timefwd{t_{\mathrm{fwd}}}  % forward time from the origin (\secref{bdsir})
 
 \section{Phylodynamic tree priors}
@@ -90,6 +92,66 @@ sample is a direct ancestor (a degree-2 node), requiring a removal probability $
 sampled-ancestor add/remove moves --- is a later increment.  The {\em birth-death
 skyline} \cite{Stadler2013} makes $(\yulerate,\deathrate,\serialrate)$ piecewise-constant
 on time intervals, reusing \eqref{eq:fbdfunctions} per interval (\secref{bdsky}).
+
+\subsection{Sampled ancestors (removal probability $\removalprob<1$)}
+\seclabel{fbdsa}
+
+The FBD of \secref{fbd} removes every lineage on sampling ($\removalprob=1$): every sample
+is a terminal tip.  Gavryushkina et al.\ \cite{Gavryushkina2014} relax this with a {\em
+removal probability} $\removalprob\in[0,1]$: on sampling, a lineage is removed with
+probability $\removalprob$ and otherwise (probability $1-\removalprob$) continues, so a
+sampled individual may be a direct {\em ancestor} of later samples --- a degree-2 node on
+the reconstructed tree.  The process functions \eqref{eq:fbdfunctions} are unchanged (they
+depend on $\yulerate,\deathrate,\serialrate,\samplefrac$ only, through $c_1,c_2$);
+$\removalprob$ enters only the sampling-event weights.
+
+Partition the serial ($\nodeage>0$) samples into $\nseqs_\serialrate$ {\em terminal}
+samples (degree-1 tips at ages $z_1,\dots,z_{\nseqs_\serialrate}$) and $\nsa$ {\em sampled
+ancestors} (degree-2 nodes at ages $a_1,\dots,a_\nsa$).  A terminal serial tip at age $z$
+is either sampled-and-removed (rate $\serialrate\removalprob$) or sampled-not-removed but
+leaving no sampled descendant (rate $\serialrate(1-\removalprob)E(z)$), contributing
+$\serialrate\big(\removalprob+(1-\removalprob)E(z)\big)$; a sampled ancestor at age $a$ is
+sampled-not-removed and continues down a single edge, contributing $\serialrate
+(1-\removalprob)$ with propagator factor $1$ (its incident edges above and below telescope,
+$q(a)/q(a)=1$).  Writing $\nseqs=\nseqs_0+\nseqs_\serialrate$ for the {\em tip} count
+(sampled ancestors are not tips, so a binary reconstructed tree still has $\nseqs-1$
+branching nodes at ages $\nodeage_1>\cdots>\nodeage_{\nseqs-1}$, $\nodeage_1$ the origin),
+the oriented-tree density \eqref{eq:fbddensity} generalises to
+\begin{equation}
+\begin{aligned}
+\log\prob{\tree\mid\yulerate,\deathrate,\serialrate,\samplefrac,\removalprob}
+ =\;& \nseqs_0\log\samplefrac+(\nseqs-1)\log\yulerate
+   +\log q(\nodeage_1)+\sum_{i=1}^{\nseqs-1}\log q(\nodeage_i)\\
+ &{}+\sum_{j=1}^{\nseqs_\serialrate}\Big[\log\!\big(\serialrate(\removalprob
+      +(1-\removalprob)E(z_j))\big)-\log q(z_j)\Big]
+   +\nsa\,\log\!\big(\serialrate(1-\removalprob)\big),
+\end{aligned}
+\eqnlabel{fbdsadensity}
+\end{equation}
+conditioned on the origin, with $\log(1-E(\nodeage_1))$ subtracted under
+sample-conditioning as in \eqref{eq:fbddensity}.  At $\removalprob=1$ every
+$\serialrate(\removalprob+(1-\removalprob)E)=\serialrate$ while
+$\serialrate(1-\removalprob)=0$, so any sampled ancestor forces $\log 0=-\infty$: the only
+positive-density configurations have $\nsa=0$, and \eqref{eq:fbdsadensity} is then exactly
+\eqref{eq:fbddensity} --- a bit-checked reduction.
+
+Sampled ancestors are added and removed by a reversible-jump move \cite{Gavryushkina2014}
+that flips one serial sample between its terminal and sampled-ancestor states.  A terminal
+fossil $f$ at fixed age $\nodeage_f$ whose parent $p$ is a branching node (age $\nodeage_p$)
+with sibling subtree rooted at $c$ and grandparent $g$ (age $\nodeage_g$) is converted to a
+sampled ancestor on the edge $g\!\to\!c$ by deleting $p$; the reverse reinserts a branching
+node $p$ at an age drawn uniformly on $(\nodeage_f,\nodeage_g)$.  The map is the identity on
+every shared coordinate (Jacobian $1$) and only adds/removes the single coordinate
+$\nodeage_p$, so the proposal factor is $\mp\log(\nodeage_g-\nodeage_f)$ (the density of the
+uniform draw); selecting the flipped sample uniformly among the $\nseqs_\serialrate+\nsa$
+serial samples is symmetric (their total is flip-invariant) and cancels.  The move is
+defined only when $\nodeage_c<\nodeage_f<\nodeage_g$ (the fossil must lie on the
+grandparent edge) and $g$ exists (the flipped node is not the origin); otherwise it
+self-rejects.  The target-density ratio $\pi(\text{sampled ancestor})/\pi(\text{terminal})$
+of \eqref{eq:fbdsadensity} --- which removes one $\log\yulerate$, one $\log q(\nodeage_p)$,
+and the terminal weight of $f$ while adding $\log(\serialrate(1-\removalprob))$ --- is
+supplied by the runner; the move returns only the $\mp\log(\nodeage_g-\nodeage_f)$ proposal
+factor.
 
 \subsection{Birth-death skyline (piecewise-constant $R_e(t)$)}
 \seclabel{bdsky}
