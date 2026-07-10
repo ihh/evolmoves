@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<!-- (k) Codon branch-SITE model (Yang-Nielsen model A / PAML branch-site test):
+     a FOREGROUND clade {geneA, geneB} carries a fraction of positively-selected
+     sites (ω2>=1) while the background is purifying/neutral.  Imports as
+     --branch-site-omega with the foreground clade RESOLVED from the taxonset. -->
+<beast version="2.6" namespace="beast.core:beast.evolution.alignment:beast.evolution.tree.coalescent:beast.evolution.substitutionmodel:beast.evolution.sitemodel:beast.evolution.branchratemodel">
+  <data id="alignment" dataType="codon">
+    <sequence taxon="geneA" value="ATGAAACGTGGTTAA"/>
+    <sequence taxon="geneB" value="ATGAAGCGTGGCTAA"/>
+    <sequence taxon="geneC" value="ATGAAACGCGGTTAA"/>
+    <sequence taxon="geneD" value="ATGAAACGTGGGTAA"/>
+  </data>
+
+  <tree id="Tree" spec="beast.evolution.tree.Tree"/>
+
+  <run spec="MCMC" chainLength="1000000">
+    <distribution id="posterior" spec="util.CompoundDistribution">
+      <distribution id="CoalescentConstant" spec="Coalescent">
+        <populationModel id="ConstantPopulation" spec="ConstantPopulation">
+          <parameter name="popSize" value="1.0"/>
+        </populationModel>
+        <treeIntervals spec="TreeIntervals" tree="@Tree"/>
+      </distribution>
+
+      <distribution id="treeLikelihood" spec="TreeLikelihood" data="@alignment" tree="@Tree">
+        <siteModel id="BranchSiteModel" spec="codonmodels.BranchSiteModel">
+          <!-- 4 site classes (Zhang-Nielsen-Yang 2005) — per-site ω class structure. -->
+          <parameter name="omega" dimension="4" value="0.05 1.0 2.5 2.5"/>
+          <substModel id="gy94" spec="beast.evolution.substitutionmodel.GY94">
+            <parameter name="kappa" value="2.0"/>
+            <frequencies spec="Frequencies" data="@alignment"/>
+          </substModel>
+          <!-- The FOREGROUND clade the branch-site test contrasts against the background. -->
+          <taxonset id="foreground" spec="TaxonSet">
+            <taxon idref="geneA"/>
+            <taxon idref="geneB"/>
+          </taxonset>
+        </siteModel>
+        <branchRateModel id="StrictClock" spec="beast.evolution.branchratemodel.StrictClockModel">
+          <parameter name="clock.rate" value="1.0"/>
+        </branchRateModel>
+      </distribution>
+    </distribution>
+  </run>
+</beast>

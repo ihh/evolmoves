@@ -8,15 +8,18 @@ handful of short taxa) so they parse instantly and drive the converter tests in
 
 | File | Analysis | Target EvolMoves flags |
 |---|---|---|
-| `a-constant-coalescent-hky.xml` | Constant-coalescent + strict clock + HKY (the classic contemporaneous phylogenetics run) | `--time-tree --gtr` |
+| `a-constant-coalescent-hky.xml` | Constant-coalescent + strict clock + HKY (the classic contemporaneous phylogenetics run) | `--time-tree --gtr --strict-clock` |
 | `b-exponential-growth-coalescent.xml` | Exponential-growth coalescent (growth rate off dated genomes) | `--growth-coalescent-exp --gtr --dates` |
 | `c-bdsky-serial-epi.xml` | Birth-death skyline SERIAL (genomic-epi R_e(t), dated tips) | `--bdsky --bdsky-intervals 3 --gtr --dates` |
 | `d-yule-relaxed-clock.xml` | Yule pure-birth + UCLN relaxed clock | `--yule --gtr` |
 | `e-gtr-gamma-invariant.xml` | GTR + Γ(4) + invariant sites | `--gtr --gamma 4 --invariable` |
-| `f-codon-gy94-dnds.xml` | Codon GY94 dN/dS (Ka/Ks) | `--sample-gy-omega` (with a 61-codon `-m`) |
+| `f-codon-gy94-dnds.xml` | Codon GY94 dN/dS (Ka/Ks) + strict clock | `--sample-gy-omega --strict-clock` (with a 61-codon `-m`) |
 | `g-dated-tip-coalescent.xml` | Heterochronous constant coalescent (tip-dating) | `--time-tree --gtr --dates` |
 | `h-mascot-structured-coalescent.xml` | Mascot structured coalescent (phylogeography) | `--masco --masco-deme-data --gtr` |
 | `i-calibrated-yule-mrca.xml` | Yule + monophyly-constrained lognormal node-age calibration (divergence dating) | `--yule --gtr --calibrate` |
+| `j-strict-clock-gtr.xml` | Constant-coalescent + STRICT clock + GTR (strict clock, not the default UCLN relaxed) | `--time-tree --gtr --strict-clock` |
+| `k-branch-site-omega.xml` | Codon branch-SITE model (Yang-Nielsen model A / PAML branch-site test) | `--branch-site-omega geneA,geneB` (with a 61-codon `-m`) |
+| `l-branch-omega-tworatio.xml` | Codon TWO-RATIO branch model (PAML two-ratio / branch test) | `--branch-omega geneA,geneB` (with a 61-codon `-m`) |
 
 ## Running the converter
 
