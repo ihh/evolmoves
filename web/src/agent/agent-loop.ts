@@ -75,6 +75,8 @@ export const SYSTEM_PROMPT = [
     '  composition constraints, required inputs, and outputs.',
     '- check_composition: validate a set of chosen models + option values for legality (exclusive-group',
     '  clashes, conflicts, required groups, alphabet mismatches, missing inputs) before doing anything.',
+    '- import_beast: convert a pasted BEAST XML analysis into an EvolMoves configuration, reporting any',
+    '  constructs that have no equivalent (surface those, never silently drop them).',
     '- build_run: assemble a runnable manifest from a legal configuration (builds only; does not launch).',
     '- launch / get_diagnostics / stop / summarize_results: start an MCMC run in THIS browser, poll its',
     '  progress and mixing, cancel it, and decode its consensus tree + alignment.',
