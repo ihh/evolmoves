@@ -37,6 +37,7 @@ import { crpLogDensity } from './cap2-crp';
 import { logDirichletDensity } from '../substmodels/gtr';
 import { logGammaDensity, GammaPrior } from '../substmodels/goldman-yang';
 import { catReassignGibbsOperator, catAlphaSliceOperator, catProfileSlideOperator } from './cat-moves';
+import { catColumnChangingRepair } from './cat-repair';
 
 // ---------------------------------------------------------------------------
 // Slot names (PRIVATE to this term)
@@ -231,6 +232,14 @@ export function catPoissonPrior(base: TKF92Params, opts: CatPoissonOpts = {}): L
             catProfileSlideOperator(opts.profileKappa ?? 500, opts.profileWeight ?? 1),
         ],
         likelihoodFactorOverrides: new Map([['substitution-felsenstein', subOverride]]),
+        // F2.5 moving-alignment column repair (`\secref{cat-moving-align}`): a column-changing
+        // alignment/topology move is scored DECOUPLED (this factor stripped ⇒ base Felsenstein),
+        // then `onHistoryProposed` re-keys persisting columns' classes + seats born columns from
+        // the CRP prior predictive, supplying the class-aware correction `\eqref{eq:catrepairhr}`.
+        // Absent-of-any-align-move ⇒ never fires (fixed-alignment CAT stays bit-identical).
+        realignDecoupledFactors: ['substitution-felsenstein'],
+        onHistoryProposed: (oldState, proposedHistory, rng) =>
+            catColumnChangingRepair(oldState, proposedHistory, rng, { base, aPi, alphaZ: alphaZ0 }),
         sampleInitial: (_rng: RandomNumberGenerator): Map<string, StateSlot> => {
             const m = new Map<string, StateSlot>();
             m.set(CAT_CLASS_SLOT, { kind: 'StringMap', value: new Map<string, string>() }); // all class 0

@@ -471,8 +471,20 @@ See `doc/plugin-author-guide.md` for the one-page reference.  Briefly:
   per-column dispatch, operator validity) + `_stat_cat_db.test.ts` (the reassign+profile
   sampler reproduces the EXACT DP-mixture partition posterior on a 2-column fixture:
   MC-integrated G_0 marginals × the 1:α CRP ratio, |Δ|<0.035).
-- **Deferred** (`\secref{cat-scope}`): moving-alignment column repair (born-only CRP
-  re-seat), CAT-GTR (shared sampled ρ over DP classes), the data-informed
+- **Moving-alignment column repair SHIPPED (2026-07-10, spec-first).** CAT now co-samples the
+  alignment: `ts/cluster/cat-repair.ts` `catColumnChangingRepair` is the term's `onHistoryProposed`
+  (+ `realignDecoupledFactors:['substitution-felsenstein']`), the born-only CRP re-seat
+  (`\secref{cat-moving-align}`, the TKF-DP `repairBookkeeping` sibling minus coupling): the realign
+  is scored DECOUPLED (base Felsenstein), persisting columns carry their class by lossless coord key,
+  born columns seat from the CRP PRIOR predictive, and the Hastings correction `\eqref{eq:catrepairhr}`
+  (class-aware ℓ correction + crp projectivity ratio + G_0 profile-draw terms) cancels the runner's
+  Ewens+Dirichlet priorDelta ⇒ net accept = ΔL_CAT (`\eqref{eq:catmovingaccept}`). CLI enables
+  alignSubtree/alignBranch/alignNode (topology still off). Gates: `cat-repair.test.ts` (born-seat
+  reverse-density identity on born + destroyed fixtures; fixed-alignment fields-inert bit-identical) +
+  `_stat_db_cat_moving_align.test.ts` (exact profile-marginalised (alignment⊕partition) oracle). Also
+  hardened `cat.profileSlide` against the κ·π→0 Dirichlet-density blowup (non-finite HR ⇒ clean reject).
+- **Deferred** (`\secref{cat-scope}`): topology co-sampling (v1 realigns only), CAT-GTR
+  (shared sampled ρ over DP classes), the data-informed
   uniformization-Dirichlet profile move (needs a column-restricted HR E-step), the
   cross-eval per-(column,class) likelihood cache (F5.10).
 
