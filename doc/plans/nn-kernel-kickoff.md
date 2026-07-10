@@ -164,7 +164,7 @@ Extension-I firewall lemma). `f_θ ≡ 0` ⇒ **bit-identical** to today.
       relocated to the production tier `ts/nn-trajectory-logger.ts`; single-chain guard + teardown-close;
       `cli-nn-log-trajectories.test.ts` end-to-end gate.)*
 - [x] Propose the `candidateScorer` LaTeX amendment to `\secref{pluggableattach}` (spec-first).
-      *(PROPOSED — `doc/proposals/nn-candidate-scorer-latex-amendment.md`, awaiting Ian's approval; main-body
+      *(PROPOSED — `doc/archive/proposals/nn-candidate-scorer-latex-amendment.md`, awaiting Ian's approval; main-body
       spec, NOT under the phylodynamics/substitution exemptions.)*
 - [ ] P1: wire the net output as the `candidateScorer` residual; **extend the `f_θ ≡ 0` bit-identical
       gate** + keep the featurizer-invariance test green (the sole selection-correctness gate). *(Needs a

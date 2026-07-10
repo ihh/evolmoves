@@ -31,6 +31,24 @@ describe('SqliteStore', () => {
         store.close();
     });
 
+    it('admin owner-policy fields round-trip via the JSON `admin` column (and stay undefined when unset)', async () => {
+        const store = new SqliteStore(':memory:');
+        const owner = generateIdentity();
+        await submitManifest(store, { manifest: '{}', manifestId: MID, ownerPubkey: toHex(owner.publicKey), ownerSig: ownerSig(owner), epochSize: 1000 }, 0);
+        const bare = (await store.getManifest(MID))!;
+        expect(bare.closed).toBeUndefined();
+        expect(bare.allowlist).toBeUndefined();
+        expect(bare.banlist).toBeUndefined();
+        expect(bare.maxIterations).toBeUndefined();
+        await store.putManifest({ ...bare, closed: true, allowlist: ['aa', 'bb'], banlist: ['cc'], maxIterations: 5000 });
+        const admin = (await store.getManifest(MID))!;
+        expect(admin.closed).toBe(true);
+        expect(admin.allowlist).toEqual(['aa', 'bb']);
+        expect(admin.banlist).toEqual(['cc']);
+        expect(admin.maxIterations).toBe(5000);
+        store.close();
+    });
+
     it('persists across close/reopen (file-backed)', async () => {
         const p = path.join(os.tmpdir(), `ledger-test-${Date.now()}-${Math.random().toString(36).slice(2)}.db`);
         try {

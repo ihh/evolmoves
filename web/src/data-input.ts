@@ -26,6 +26,7 @@ import type { NodeSeqMap } from '../../ts/sequence';
 import { MSALengths, type MSA, type MSAColumn } from '../../ts/msa';
 import { decodeMEA } from '../../ts/consensus';
 import { maxCladeCredibilityTree } from '../../ts/tree-consensus';
+import { historyToNewick } from '../../ts/io/writers';
 import { stripNewickMetadata } from '../../ts/io/newick-meta';
 import { parseAlphabet, ALPHABET_PRESETS, indexOfResidue, type Alphabet } from '../../ts/sequence';
 import { fitchPresence } from '../../ts/fsa/fitch';
@@ -368,11 +369,24 @@ export function liveSnapshot(
 export interface ConsensusSummary {
     consensusMsa: OverviewMatrix;
     consensusNewick: string;
+    /** The SAME MCC tree WITH its `[&prob=…,length_mean=…]` clade annotations retained (the Results
+     *  view parses these for per-branch clade-support labels; `consensusNewick` above is the stripped,
+     *  TreeGlyph-safe form). */
+    annotatedNewick: string;
+    /** Each sampled tree as a plain Newick, for the Results view's `.trees` NEXUS export; capped at
+     *  {@link SAMPLED_NEWICK_CAP} so the worker→main message stays bounded. */
+    sampledNewicks: string[];
+    sampledTreesTruncated: boolean;
     meaScore: number;
     mccScore: number;
     nSamples: number;
     columnReliabilities: number[];
 }
+
+/** Bound on the number of sampled trees shipped to the main thread for the `.trees` export — a
+ *  Worker→main structured-clone of every thinned tree would be unbounded on a long run; the export is
+ *  labelled truncated past this. */
+export const SAMPLED_NEWICK_CAP = 5000;
 
 /** Leaf nodes of a history's tree (degree ≤ 1), by node id. */
 function leafNodesOf(h: History): Node[] {
@@ -436,10 +450,17 @@ export function computeConsensus(histories: History[], alphabet: Alphabet, sampl
     const consensusMsa: OverviewMatrix = { names: leafNames, symbols: alphabet.map((s) => String(s)), matrix };
     const mcc = maxCladeCredibilityTree(histories);
     // The MCC Newick carries `[&prob=…,length_mean=…]` clade annotations whose internal commas
-    // would break the TreeGlyph parser; strip them to a plain renderable Newick.
+    // would break the TreeGlyph parser; strip them for the renderable `consensusNewick` but keep the
+    // annotated form for the Results view's per-branch support labels.
+    const sampledTreesTruncated = histories.length > SAMPLED_NEWICK_CAP;
+    const sampledNewicks = (sampledTreesTruncated ? histories.slice(0, SAMPLED_NEWICK_CAP) : histories)
+        .map((h) => historyToNewick(h));
     return {
         consensusMsa,
         consensusNewick: stripNewickMetadata(mcc.rootedNewick),
+        annotatedNewick: mcc.rootedNewick,
+        sampledNewicks,
+        sampledTreesTruncated,
         meaScore,
         mccScore: mcc.score,
         nSamples: histories.length,

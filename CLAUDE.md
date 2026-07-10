@@ -27,11 +27,25 @@ drift (checking them is also the fast repo-tidy checklist):
 by written proposal + explicit approval (see the dedicated section below). If code and
 LaTeX disagree, the LaTeX is right.
 
-**Doc-hierarchy taxonomy** (so a tidy is a quick sort, not a survey): `doc/` root = the
-how-we-work guides; `doc/plans/` = ACTIVE plans; `doc/proposals/` = design proposals +
-LaTeX-amendment proposals; `doc/archive/` (+ `/proposals`) = completed / handoff /
-retracted / superseded; `doc/findings/` = investigation results. Move a doc to `archive/`
-as it completes (don't let them pile up) and fix its in-repo path references when you move it.
+**Doc-hierarchy taxonomy** (so a tidy is a quick sort, not a survey). Each directory has a
+`README.md` that is the authoritative, expanded policy — the summary here must stay in sync
+with them:
+- `doc/` root = the how-we-work guides + stable reference docs (methodology, debugging,
+  plugin-author guide, migration playbook, the BEAST-compatibility matrix).
+- `doc/plans/` = **ACTIVE** plans (work intended/in-progress, not yet finished). Graduates to
+  `archive/` when its work fully ships. See `doc/plans/README.md`.
+- `doc/proposals/` = **OPEN** design + LaTeX-amendment proposals (awaiting approval or not yet
+  applied). An APPLIED / retracted / superseded proposal moves to `doc/archive/proposals/`.
+  See `doc/proposals/README.md`.
+- `doc/archive/` (+ `/proposals`) = completed / handoff / kickoff / retracted / superseded.
+  Only grows. See `doc/archive/README.md`.
+- `doc/findings/` = investigation results (the lab notebook). These **stay** — they are NOT
+  archived when they age; a superseded finding gets a pointer to its successor, not a move.
+  See `doc/findings/README.md`.
+
+Move a doc onward **as its status changes** (don't let completed work pile up in `plans/`
+or applied amendments in `proposals/`), prefer `git mv`, and **fix its in-repo path
+references** (grep `doc/`, `CLAUDE.md`, `README.md`, code comments) when you move it.
 
 ## Current state (last updated 2026-07-08)
 
@@ -638,7 +652,7 @@ See `doc/plugin-author-guide.md` for the one-page reference.  Briefly:
   edit the main body / core DP moves): the NEW quarantined appendix `doc/tex/nn-kernel.tex`
   (`\secref{nnkernel}`/`\secref{nnresidual}`, `\input` by main.tex) formalises the additive-residual seam
   + the canonical-invariance obligation, REFERENCING (not editing) `\secref{pluggableattach}`. Design
-  record: `doc/proposals/nn-candidate-scorer-latex-amendment.md`. NEXT: P2 offline REINFORCE + RLOO on the logs.
+  record: `doc/archive/proposals/nn-candidate-scorer-latex-amendment.md`. NEXT: P2 offline REINFORCE + RLOO on the logs.
 - **Monophyly** (`ts/timetree/monophyly.ts`): `tree.ts` `mrca`/`isMonophyletic` (fixed a latent
   `Leaves(n,T,root)` = all-leaves bug); `monophylyConstraintTerm` enforces via the
   `candidateFilter` (primary, "at proposal construction") + a correct-root `logProb` indicator
@@ -719,7 +733,7 @@ See `doc/plugin-author-guide.md` for the one-page reference.  Briefly:
   `deferBatchImpl`, self-falls-back to the TS loop; GPU-vs-TS parity 1.9e-6 on 2× RTX 2080 Ti
   (`run-batched-deferred-forward-parity.ts` in `test:webgpu`). DB PASSED both flux gates both forwards:
   correctness-first 0.284/0.430, Phase A 0.333/0.341 (<0.5). LaTeX `\secref{deferredpendant}` (Appendix N).
-  Design: `doc/proposals/bmtr-deferred-pendant-derivation.md`.
+  Design: `doc/archive/proposals/bmtr-deferred-pendant-derivation.md`.
 - **Deferred (named, NOT dropped):** the candidate-batched Felsenstein combine kernel + the deep BMTR
   hot-loop INTEGRATION of the SAMPLED-pendant path (inc 6 — the deferred-pendant path IS now integrated;
   Felsenstein is already column-batched + carried-CLV-amortised so the combine's GPU-batching upside is
@@ -1169,7 +1183,7 @@ The LaTeX document (`doc/tex/main.tex`) is the algorithmic specification. Sectio
 - All primitive data structures (trees, sequences, pairwise alignments, MSAs)
 - Substitution rate matrices (dense, block-diagonal/mixture, JSON import)
 - SMIDE Pair HMM (Forward algorithm, stochastic traceback)
-- TKF92 model (joint pair HMM, 13-state boundary-preserving triad HMM built from TKF91 base + r-correction; the 6-state conditional pair HMM was removed in the strip-J refactor — see `doc/proposals/triad-strip-J.md` for the design rationale)
+- TKF92 model (joint pair HMM, 13-state boundary-preserving triad HMM built from TKF91 base + r-correction; the 6-state conditional pair HMM was removed in the strip-J refactor — see `doc/archive/proposals/triad-strip-J.md` for the design rationale)
 - Felsenstein pruning algorithm
 - Alignment envelopes (full, banded, local)
 - History manipulation (add/delete/split/merge branches, build MSA)

@@ -1,7 +1,7 @@
 # Kernel reattachment-move map (prune / regraft / align) — Mode 1 & Mode 2
 
 **Status:** reference map, 2026-07-07. Companion to `doc/plans/batched-multitry-reattachment.md`
-(the proposed batched multi-try generalisation) and `doc/plans/reattach-rewire-handoff.md` (the
+(the proposed batched multi-try generalisation) and `doc/archive/reattach-rewire-handoff.md` (the
 unification history). All references are `file:line` at the time of writing (line numbers drift; the
 symbol names are the stable anchors).
 

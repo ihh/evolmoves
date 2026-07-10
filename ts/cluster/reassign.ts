@@ -509,7 +509,7 @@ export function apexCredDraw(red: CredReduction, alphaZ: number, maxBlockSize: n
 /**
  * DP-6a — the column-changing **repair** (`\secref{tkfdp-column-changing}`,
  * eq tkfdp-column-changing-accept), BORN-ONLY variant (the approved amendment,
- * `doc/proposals/dp6-born-only-amendment.md`).  The term's `onHistoryProposed` for a chain whose
+ * `doc/archive/proposals/dp6-born-only-amendment.md`).  The term's `onHistoryProposed` for a chain whose
  * alignment/topology moves are LIVE.  In the stick-breaking key-matching view of the DP (Large &
  * Holmes, `~/tkf-dp` `appendix-infinite-phmm.tex`) a pairing is just two columns that
  * independently drew the same coevolution key, drawn i.i.d. at the column's BIRTH and persisting

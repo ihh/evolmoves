@@ -1,6 +1,6 @@
 /**
  * Detailed-balance gate for the M3b DEFERRED-pendant move (\secref{deferredpendant}) — the empirical
- * confirmation of the Rao-Blackwellised involution (doc/proposals/bmtr-deferred-pendant-derivation.md §5).
+ * confirmation of the Rao-Blackwellised involution (doc/archive/proposals/bmtr-deferred-pendant-derivation.md §5).
  *
  * Identical flux-balance check + fixture as _stat_db_batch_reattach, but with `deferPendant:true`: the
  * per-candidate SELECTION weight is the pendant MARGINAL `deferredWeight` (getLogForward-based) instead
