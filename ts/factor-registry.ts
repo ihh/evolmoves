@@ -87,12 +87,14 @@ export const factorPluginRegistry: FactorPluginDescriptor[] = [
         operators: [{ name: 'nuSlide', defaultWeight: 1 }, { name: 'alphaSlide', defaultWeight: 1 }],
     },
     // Per-site RASER (increment 2): a per-column ν-grid mixture (FUBAR-style) + the shift-branch
-    // report ⇒ per-site rate-shift detection (site-quantity) + which branches shift (node-label).
+    // report ⇒ per-site rate-shift detection (site-quantity) + which branches shift (node-label,
+    // endpoint indicator) + the expected NUMBER of switches per branch (node-quantity, F2.13 full
+    // Nielsen-2002 stochastic-mapping count).
     {
         name: 'raser-persite', displayName: 'RASER per-site rate shifts', category: 'substitution',
         description: 'Per-site covarion — detects which sites change substitution rate across the tree, and which branches the shift occurs on.',
         flagKey: 'sampleRaserPersite', cliFlag: '--sample-raser-persite', exclusiveGroup: 'substitution-factor', ownsSubstitution: true, specType: 'raserPerSite',
-        outputs: ['site-quantity', 'node-label', 'scalar-posterior'],
+        outputs: ['site-quantity', 'node-label', 'node-quantity', 'scalar-posterior'],
         parameters: [
             { name: 'siteNu.weights', semanticType: 'simplex', displayName: 'ν-grid class weights', description: 'Mixture weights over the fixed ν grid (conjugate Dirichlet).' },
         ],

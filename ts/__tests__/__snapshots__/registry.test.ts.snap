@@ -1063,12 +1063,14 @@ exports[`EvolBrew plugin registry matches the snapshot (version-independent body
       ],
       "outputDocs": {
         "node-label": "The branches on which a site’s rate shifts.",
+        "node-quantity": "Expected number of rate switches per branch (Nielsen-2002 stochastic-mapping count).",
         "scalar-posterior": "ν-grid class weights.",
         "site-quantity": "Per-site rate-shift propensity (P(ν>0)).",
       },
       "outputs": [
         "site-quantity",
         "node-label",
+        "node-quantity",
         "scalar-posterior",
       ],
       "ownsSubstitution": true,

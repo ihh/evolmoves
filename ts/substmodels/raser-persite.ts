@@ -21,8 +21,9 @@
  * the downward traceback samples each child over ALL m·A compound states and a parent→child
  * rate-class CHANGE is drawn wherever the data support it.  The per-branch ENDPOINT class-change
  * probability P(class(s_u)≠class(s_v)) is the shift indicator; averaging over the MCMC trace
- * integrates z_c out (the tower property).  The expected switch COUNT (a strict superset via full
- * Nielsen-2002 stochastic mapping) is a named follow-on.
+ * integrates z_c out (the tower property).  Part 2c upgrades this to the expected NUMBER of switches
+ * ALONG each branch (the strict superset via full Nielsen-2002 stochastic mapping + Minin-Suchard
+ * 2008 robust counting), rendered through the `node-quantity` renderer.
  *
  * THE DECODE LANDMINE (adversarial-verified): decode the class with `augSymToClass(s, A)` where
  * A = baseQ.getSize() (the BASE alphabet size), NOT `params.blockSize` — for the dense compound
@@ -47,6 +48,7 @@ import { sampleDirichlet, logDirichletDensity } from './gtr';
 import { sampleAncestralColumn, augSymToClass } from '../ancestral';
 import { makeBranchKey, Node } from '../tree';
 import { Real, RandomNumberGenerator, logSumExp , Util } from '../mathutil';
+import * as math from 'mathjs';
 
 /** coord-key → ν-grid-index (decimal string); a column absent ⇒ grid cell 0. */
 export const SITE_NU_CLASS_SLOT = 'site.nuClass';
@@ -432,4 +434,173 @@ export function accumulateRaserShiftReport(
         perSiteAnyShift.set(key, 1 - noneProb);
     }
     return { perBranch, perSiteAnyShift };
+}
+
+// ---------------------------------------------------------------------------------------------
+//  Part 2c — the EXPECTED SWITCH-COUNT report (full Nielsen-2002 stochastic mapping).
+//
+//  The endpoint indicator (Part 2b) reports only P(class(u)≠class(v)) at the branch ENDPOINTS.  The
+//  expected NUMBER of class switches ALONG a branch is the strict superset (a branch can carry ≥2
+//  switches yet return to its starting class ⇒ the endpoint indicator misses them): given the sampled
+//  compound endpoint states (a at the parent, b at the child), the branch length t, and the cell's
+//  compound generator Q, it is the Minin & Suchard (2008) "robust counting" conditional expectation
+//
+//      E[#switches | X(0)=a, X(t)=b] = [∫₀ᵗ e^{Qs} B e^{Q(t−s)} ds]_{a,b} / [e^{Qt}]_{a,b},
+//
+//  where the register matrix B = L∘Q masks Q to the CLASS-CHANGING transitions only
+//  (L_{ij}=1 iff class(i)≠class(j); class(s)=⌊s/A⌋ — for the RASER compound these are exactly the
+//  residue-preserving switch transitions (k,x)→(l,x) at rate ν·w_l, so ν=0 ⇒ B≡0 ⇒ 0 switches).  The
+//  inner integral is evaluated by the Van Loan (1978) block-triangular matrix exponential
+//
+//      exp( [[Qt, Bt],[0, Qt]] ) = [[ e^{Qt},  ∫₀ᵗ e^{Qs} B e^{Q(t−s)} ds ],[ 0,  e^{Qt} ]],
+//
+//  whose top-right block IS the integral (one 2n×2n expm per (cell, branch length); n = m·A).
+//  Averaging over the K ancestral draws integrates the endpoint states out; averaging over the MCMC
+//  trace (with z_c resampled each sweep) integrates z_c out.  Renders through the `node-quantity`
+//  renderer.  `\cite{Nielsen2002,MininSuchard2008}`.
+// ---------------------------------------------------------------------------------------------
+
+/** Class-change register `B = L∘Q` for the compound layout `s = k·A + x` (class = ⌊s/A⌋):
+ *  `B_{ij}=Q_{ij}` when `class(i)≠class(j)` (i≠j), else 0 — the CLASS-CHANGING transition rates.
+ *  For the RASER compound these are precisely the switch-part rates, so `B≡0` at ν=0. */
+export function classSwitchRegister(Q: number[][], A: number): number[][] {
+    const n = Q.length;
+    const B = Array.from({ length: n }, () => new Array<number>(n).fill(0));
+    for (let i = 0; i < n; i++) {
+        const ci = Math.floor(i / A);
+        for (let j = 0; j < n; j++) {
+            if (i === j) continue;
+            if (Math.floor(j / A) !== ci) B[i][j] = Q[i][j];
+        }
+    }
+    return B;
+}
+
+/** Van Loan (1978) evaluation of the labelled-transition expected-count kernel: for generator `Q`,
+ *  register `B`, and branch length `t`, returns `P = e^{Qt}` and
+ *  `integral = ∫₀ᵗ e^{Qs} B e^{Q(t−s)} ds` (the bottom-right / top-right blocks of the block-triangular
+ *  matrix exponential `exp([[Qt,Bt],[0,Qt]])`).  Then, for endpoint states a,b,
+ *  `E[#labelled transitions | X(0)=a, X(t)=b] = integral_{a,b} / P_{a,b}` (Minin & Suchard 2008). */
+export function vanLoanTransitionIntegral(Q: number[][], B: number[][], t: number): { P: number[][]; integral: number[][] } {
+    const n = Q.length;
+    const M = Array.from({ length: 2 * n }, () => new Array<number>(2 * n).fill(0));
+    for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) {
+        M[i][j] = Q[i][j] * t;             // top-left  = Qt
+        M[i][j + n] = B[i][j] * t;         // top-right = (tB)  ⇒ the u=s/t substitution folds t into B
+        M[i + n][j + n] = Q[i][j] * t;     // bottom-right = Qt
+    }
+    const E = math.expm(math.matrix(M)).toArray() as number[][];
+    const P = Array.from({ length: n }, () => new Array<number>(n).fill(0));
+    const integral = Array.from({ length: n }, () => new Array<number>(n).fill(0));
+    for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) {
+        P[i][j] = E[i + n][j + n];
+        integral[i][j] = E[i][j + n];
+    }
+    return { P, integral };
+}
+
+/** `E[#class-switches | X(0)=a, X(t)=b]` for one branch from a precomputed Van Loan `{P,integral}`.
+ *  Guards a numerically-tiny / non-positive endpoint transition prob (⇒ 0) and clamps small negative
+ *  integral noise (⇒ 0). */
+export function expectedSwitchCountFromVanLoan(vl: { P: number[][]; integral: number[][] }, a: number, b: number): number {
+    const p = vl.P[a][b];
+    if (!(p > 1e-300)) return 0;
+    const c = vl.integral[a][b] / p;
+    return c > 0 ? c : 0;
+}
+
+/**
+ * One expected-switch-COUNT report sample — the full-Nielsen-2002 strict superset of the endpoint
+ * indicator {@link raserShiftReportSample}.  For each column, decode the hidden rate class at every
+ * node under the column's ASSIGNED cell Q^{(z_c)} via `sampleAncestralColumn` (K inner draws), and for
+ * each branch accumulate `E[#class-switches | sampled endpoint states, branch length, Q^{(z_c)}]`
+ * (Van Loan / Minin-Suchard 2008).  Returns, per coord-key: branchKey → mean expected switch count
+ * over the K draws.  Averaging over the MCMC trace (z_c resampled each sweep) integrates z_c out.
+ * The compound generator + its class-change register are built once per cell, and the Van Loan
+ * `{P,integral}` cached per (cell, branch length).  Runs OUT of the hot loop (recorded samples only).
+ */
+export function raserSwitchCountSample(
+    cfg: RaserPerSiteConfig, history: ChainState['history'], extra: Map<string, StateSlot>,
+    rng: RandomNumberGenerator, K: number = 8,
+): Map<string, Map<number, number>> {
+    const ctx = buildClusterContext(history);
+    const nuClass = readNuClass(extra);
+    // Per cell: the compound generator Q^{(g)} + its class-change register B^{(g)} (built once).
+    const cellQB = new Map<number, { Q: number[][]; B: number[][] }>();
+    const cellData = (g: number): { Q: number[][]; B: number[][] } => {
+        let qb = cellQB.get(g);
+        if (!qb) {
+            const Q = cfg.gridQ[g].getMatrix().toArray() as number[][];
+            qb = { Q, B: classSwitchRegister(Q, cfg.A) };
+            cellQB.set(g, qb);
+        }
+        return qb;
+    };
+    // Per (cell, branch length) Van Loan matrices (branch lengths are fixed within this call).
+    const vlCache = new Map<string, { P: number[][]; integral: number[][] }>();
+    const vlFor = (g: number, t: number): { P: number[][]; integral: number[][] } => {
+        const key = `${g}|${t}`;
+        let vl = vlCache.get(key);
+        if (!vl) { const { Q, B } = cellData(g); vl = vanLoanTransitionIntegral(Q, B, t); vlCache.set(key, vl); }
+        return vl;
+    };
+    // prefels per cell (for the ancestral decode of the endpoint compound states).
+    const prefelsByCell = new Map<number, PrecomputedFelsensteinParams>();
+    const prefelsFor = (g: number): PrecomputedFelsensteinParams => {
+        let pf = prefelsByCell.get(g);
+        if (!pf) { pf = precomputeFelsensteinParams(cfg.gridQ[g], history.branchLength, history.tree, ctx.root); prefelsByCell.set(g, pf); }
+        return pf;
+    };
+    const out = new Map<string, Map<number, number>>();
+    for (const col of ctx.msa) {
+        const key = ctx.colHash.get(col)!;
+        const g = nuClass.get(key) ?? 0;
+        const pf = prefelsFor(g);
+        const res = ColumnResidues(col, history.seqs);
+        const present = ColumnNodes(col);
+        const branchCount = new Map<number, number>();
+        for (let k = 0; k < K; k++) {
+            const sampled = sampleAncestralColumn(pf, col, res, history.tree, ctx.root, rng);
+            for (const [parent, children] of pf.parentToChildrenMap) {
+                if (!present.has(parent) || !sampled.has(parent)) continue;
+                for (const child of children) {
+                    if (!present.has(child) || !sampled.has(child)) continue;
+                    const bk = makeBranchKey(parent, child);
+                    const t = history.branchLength.get(bk);
+                    if (t === undefined || !(t > 0)) continue;
+                    const c = expectedSwitchCountFromVanLoan(vlFor(g, t), sampled.get(parent)!, sampled.get(child)!);
+                    branchCount.set(bk, (branchCount.get(bk) ?? 0) + c / K);
+                }
+            }
+        }
+        out.set(key, branchCount);
+    }
+    return out;
+}
+
+/**
+ * Accumulate the expected-switch-COUNT report over an array of recorded MCMC samples.  Returns, per
+ * coord-key, the per-branch posterior-mean expected switch count (averaged over samples × inner
+ * draws) — the `node-quantity` per-site report — plus the per-branch TOTAL expected switch count
+ * summed over sites (the aggregate `node-quantity` map the CLI renders through the node renderer).
+ */
+export function accumulateRaserSwitchCountReport(
+    cfg: RaserPerSiteConfig, samples: { history: ChainState['history']; extra: Map<string, StateSlot> }[],
+    rng: RandomNumberGenerator, K: number = 8,
+): { perSiteBranch: Map<string, Map<number, number>>; perBranchTotal: Map<number, number> } {
+    const perSiteBranch = new Map<string, Map<number, number>>();
+    const perBranchTotal = new Map<number, number>();
+    if (samples.length === 0) return { perSiteBranch, perBranchTotal };
+    for (const s of samples) {
+        const one = raserSwitchCountSample(cfg, s.history, s.extra, rng, K);
+        for (const [key, bc] of one) {
+            let acc = perSiteBranch.get(key);
+            if (!acc) { acc = new Map(); perSiteBranch.set(key, acc); }
+            for (const [bk, c] of bc) {
+                acc.set(bk, (acc.get(bk) ?? 0) + c / samples.length);
+                perBranchTotal.set(bk, (perBranchTotal.get(bk) ?? 0) + c / samples.length);
+            }
+        }
+    }
+    return { perSiteBranch, perBranchTotal };
 }
