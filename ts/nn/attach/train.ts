@@ -196,6 +196,16 @@ export function trainReinforce(examples: TrainingExample[], opts: TrainOpts = {}
  * Weights shorter/longer than the feature dim are truncated to the overlap (extra features ⇒ weight 0).
  */
 export function makeLinearResidualScorer(w: Float64Array | number[]): (ctx: AttachScorerCtx) => Real {
+    // PARKED (Ian, 2026-07-10): axis-C (neural reattachment) must migrate to the selectssm Mamba (single-source
+    // burn, as axis-A now is — ~/selectssm, ihh/selectssm; see the nn-kernel-status memory) before use; its
+    // ts/nn/shared/ssm.ts featurizer is the deprecated hand-rolled toy.  Complain LOUDLY if deployed.  The
+    // pre-park impl below is preserved for the migration — remove this throw once the scorer is rebuilt on the
+    // selectssm composite.
+    throw new Error(
+        'Axis-C neural reattachment residual is PARKED — it must be rebuilt on the selectssm Mamba (single-source '
+        + 'burn, like axis-A) before deployment; see the nn-kernel-status memory. Remove the guard in '
+        + 'ts/nn/attach/train.ts:makeLinearResidualScorer once migrated.',
+    );
     const ww = w instanceof Float64Array ? w : Float64Array.from(w);
     return (ctx: AttachScorerCtx): Real => {
         const f = extractCandidateFeatures({

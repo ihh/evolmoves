@@ -214,8 +214,16 @@ export function extractCandidateFeatures(input: CandidateFeatureInput): Float32A
  *  ONCE across the query subtree and all candidate key subtrees). */
 export interface SSMContext { params: BiSSMParams; rowCache: Map<Node, number[]>; }
 
-/** Build a fresh per-move SSM context for an alphabet of size `Din` (params memoised by (seed,Din)). */
+/** Build a fresh per-move SSM context for an alphabet of size `Din` (params memoised by (seed,Din)).
+ *  PARKED (Ian, 2026-07-10): `ts/nn/shared/ssm.ts` is the deprecated hand-rolled Mamba TOY.  Axis-C must
+ *  migrate to the REAL selectssm Mamba (single-source burn, as axis-A now is — see nn-kernel-status) before
+ *  use; this throws LOUDLY until then. */
 export function makeSSMContext(Din: number, opts?: { seed?: number }): SSMContext {
+    throw new Error(
+        'Axis-C selective-SSM featurizer is PARKED — ts/nn/shared/ssm.ts is a deprecated hand-rolled Mamba toy; '
+        + 'migrate axis-C to the real selectssm Mamba (single-source burn, like axis-A) before use. See the '
+        + 'nn-kernel-status memory. Remove this guard in ts/nn/attach/features.ts:makeSSMContext once migrated.',
+    );
     return { params: initSelectiveSSM(Din, opts), rowCache: new Map<Node, number[]>() };
 }
 

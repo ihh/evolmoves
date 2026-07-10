@@ -160,7 +160,10 @@ describe('candidateScorer — bit-identicality (always-off / when-off contract)'
 // P1 — the LIVE learned residual wired via `MCMCConfig.attachmentResidual`.
 // ---------------------------------------------------------------------------- //
 
-describe('nn-residual (P1) — makeLinearResidualScorer wired via config.attachmentResidual', () => {
+// PARKED (2026-07-10): `makeLinearResidualScorer` now throws — axis-C must migrate to the selectssm Mamba
+// before deployment (see nn-kernel-status). The shared candidateScorer-seam bit-identity + fwd/rev symmetry
+// describes above/below still run (BMTR on main uses the same seam).
+describe.skip('nn-residual (P1) — makeLinearResidualScorer wired via config.attachmentResidual', () => {
     test('NO residual == a ZERO-WEIGHT linear residual (hex-f64 chain-identical): the deploy-at-w0 gate', async () => {
         // Deploying the trained residual with all-zero weights must reproduce the base
         // likelihood-weighted chain byte-for-byte (the primary P1 regression: wiring the
