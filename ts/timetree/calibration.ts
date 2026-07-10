@@ -11,9 +11,15 @@
  *     {@link monophylyConstraintTerm} plus a target-indicator backstop;
  *   - declares `providesTimeCalibration` (it is calibration-mandate source (2), `\secref{calibration}`).
  *
- * Composition with the genealogy prior is naive-multiplicative — a documented approximation
- * that double-counts the calibrated age against the tree-prior marginal (Heled & Drummond 2012,
- * `\secref{nodecalibration}`); the calibrated-tree-prior correction is deferred.
+ * Composition with the genealogy prior is naive-multiplicative BY DEFAULT — a documented
+ * approximation that double-counts the calibrated age against the tree-prior marginal (Heled &
+ * Drummond 2012, `\secref{nodecalibration}`).  The Heled-Drummond calibrated-tree-prior correction
+ * is now available OPT-IN: supply `treePriorMarginalLogDensity` (a callback giving the ACTIVE tree
+ * prior's marginal log-density on the calibrated MRCA age) and the term SUBTRACTS it — conditioning
+ * the tree prior on the calibrated age so the user's calibration density is the ONLY prior on that
+ * node.  Absent (the default) ⇒ the v1 naive form, bit-identical.  Spec: the corrected density
+ * `\secref{calibratedtreeprior}` (`doc/tex/phylodynamics.tex`, the conditioned-tree appendix,
+ * referencing the main-body `\secref{nodecalibration}`).
  */
 import { Node, mrca, isMonophyletic, GetTreeNodes } from '../tree';
 import { History } from '../history';
@@ -89,6 +95,19 @@ export interface NodeAgeCalibrationOpts {
     offset?: Real;
     /** The calibration distribution. */
     family: CalibrationFamily;
+    /**
+     * Heled-Drummond calibrated-tree-prior correction (`\secref{nodecalibration}`, OPT-IN):
+     * `log P_tree,marg(t_m)` — the ACTIVE tree prior's marginal log-density on the calibrated
+     * MRCA age.  When present, {@link nodeAgeCalibrationTerm.logProb} SUBTRACTS this from the
+     * calibration density, conditioning the tree prior on the calibrated age (dividing out its
+     * own marginal on `t_m`) so the calibration density is the ONLY prior on the calibrated node,
+     * removing the double count (Heled & Drummond 2012).  Supplied by the constructor (the CLI /
+     * runner, which knows the active tree prior — e.g.
+     * {@link coalescentRootAgeMarginalProvider}).  ABSENT (default) ⇒ the naive multiplicative v1
+     * form, bit-identical.  The callback reads any prior hyper-parameters (e.g. `coalescent.Ne`)
+     * from `state`.
+     */
+    treePriorMarginalLogDensity?: (age: Real, state: ChainState) => Real;
 }
 
 /**
@@ -126,7 +145,15 @@ export function nodeAgeCalibrationTerm(opts: NodeAgeCalibrationOpts): LogTargetT
             const m = mrca(S, state.history.tree, root);
             const age = nodeTimes.get(m);
             if (age === undefined) throw new Error(`nodeAgeCalibration: missing age for MRCA node ${m}`);
-            return calibrationLogDensity(age, offset, opts.family);
+            const calLog = calibrationLogDensity(age, offset, opts.family);
+            // Naive v1 (default): the calibration density alone (multiplies the tree prior).
+            if (opts.treePriorMarginalLogDensity === undefined || !Number.isFinite(calLog)) return calLog;
+            // Heled-Drummond (opt-in): condition the tree prior on the calibrated age by dividing
+            // out its own marginal on t_m ⇒ log p_cal(t_m) − log P_tree,marg(t_m).  A non-finite
+            // marginal (tree prior assigns zero density to this age — degenerate) rejects the state.
+            const marg = opts.treePriorMarginalLogDensity(age, state);
+            if (!Number.isFinite(marg)) return -Infinity;
+            return calLog - marg;
         },
         // Bind S monophyletic at proposal construction (same support restriction as the
         // standalone monophyly constraint, \secref{pluggableattach}).

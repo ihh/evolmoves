@@ -925,7 +925,7 @@ export async function buildAnalysisConfig(
         if (opts.timeTree) {
             if (opts.replica) { log('Error: --time-tree is single-chain only (not --replica)\n'); fail(); }
             const { nodeTimesStateSlot, clockRatesStateSlot, rootStateSlot, deriveBranchLengths } = await import('./tree-state');
-            const { constantCoalescentTermFixedNe, coalescentIntervals } = await import('./timetree/coalescent');
+            const { constantCoalescentTermFixedNe, coalescentIntervals, coalescentRootAgeMarginalProvider } = await import('./timetree/coalescent');
             const { uclnClockTerm, strictClockTerm } = await import('./timetree/clocks');
             const { timeTreeMovesTerm, timeTreeRateMovesTerm } = await import('./timetree/moves');
             const { makeBranchKey, Children, degree } = await import('./tree');
@@ -1025,6 +1025,18 @@ export async function buildAnalysisConfig(
                         conformClades.push({ name: grp, taxa });
                     }
                 }
+                // Heled-Drummond correction (\secref{nodecalibration}, opt-in --calibrate-correction):
+                // condition the tree prior on the calibrated node age so the calibration density is the
+                // ONLY prior on that node (removes the double count).  v2 supports a ROOT-age calibration
+                // (calibrated taxa == all leaves) under the default constant-size coalescent; the general
+                // internal-node marginal needs ranked-history machinery (deferred, shares FBD's).
+                const hdCorrection = !!opts.calibrateCorrection;
+                const coalescentActive = !activeTreePrior && !opts.masco;
+                const allLeafNames = new Set<string>();
+                for (const n of GetTreeNodes(tree)) if (degree(n, tree) <= 1) {
+                    const nm = initialHistory.nodeName?.nodeToName.get(n);
+                    if (nm !== undefined) allLeafNames.add(nm);
+                }
                 // --calibrate "A,B:lognormal:0.5,0.3:0.1|C,D:exponential:1" — taxa:family:params[:offset].
                 if (opts.calibrate) {
                     for (const spec of String(opts.calibrate).split('|').map((s: string) => s.trim()).filter(Boolean)) {
@@ -1046,7 +1058,18 @@ export async function buildAnalysisConfig(
                         if (p.length < needed || p.slice(0, needed).some((x) => !Number.isFinite(x)) || !Number.isFinite(offset)) {
                             log(`Error: --calibrate '${spec}': family '${famName}' needs ${needed} finite parameter(s) (and a finite offset)\n`); fail();
                         }
-                        priorTerms.push(nodeAgeCalibrationTerm({ taxa, offset, family }));
+                        let treePriorMarginalLogDensity: ((age: number, st: any) => number) | undefined;
+                        if (hdCorrection) {
+                            const isRoot = taxa.length === allLeafNames.size && taxa.every((t) => allLeafNames.has(t));
+                            if (!coalescentActive) {
+                                log(`Error: --calibrate-correction currently supports only the default constant-size coalescent tree prior; drop the tree-prior flag or --calibrate-correction.\n`); fail();
+                            } else if (!isRoot) {
+                                log(`Error: --calibrate-correction '${spec}': only a whole-tree ROOT-age calibration (calibrated taxa = all leaves) is supported; the general internal-node correction is still in development.\n`); fail();
+                            } else {
+                                treePriorMarginalLogDensity = coalescentRootAgeMarginalProvider(N, Ne);
+                            }
+                        }
+                        priorTerms.push(nodeAgeCalibrationTerm({ taxa, offset, family, treePriorMarginalLogDensity }));
                         conformClades.push({ name: spec, taxa });   // a calibration implies monophyly of its taxa
                     }
                 }
