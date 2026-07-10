@@ -8,7 +8,7 @@
 import { History } from '../../history';
 import { RateMatrix } from '../../submat';
 import { assembleMoveTypeMambaInput } from './msa-embedding-input';
-import { mambaMsaEmbedding, mambaCompositeLogits, BidirMambaConfig } from '../../wasm/mamba-wasm';
+import { mambaMsaEmbedding, mambaCompositeLogits, mambaCompositeForwardFlat, BidirMambaConfig, CompositeDims } from '../../wasm/mamba-wasm';
 
 export interface MoveTypeEmbeddingOpts {
     /** The composite model width the input is projected to (the embedding dim). */
@@ -54,4 +54,13 @@ export function moveTypeClassLogits(history: History, sub: RateMatrix, opts: Mov
     const mi = assembleMoveTypeMambaInput(history, sub);
     const config: BidirMambaConfig = { ...defaultMoveTypeBlockConfig(), ...(opts.config ?? {}) };
     return mambaCompositeLogits(mi.data, mi.nodes, mi.cols, mi.featDim, opts.dModel, opts.hidden, opts.nClasses, config, opts.seed);
+}
+
+/** The move-type composite class logits g_θ from FLAT (deployable/trained) weights — the deploy path (T5). */
+export function moveTypeClassLogitsFromFlat(
+    history: History, sub: RateMatrix, flat: Float32Array, dims: CompositeDims, config?: BidirMambaConfig,
+): Float32Array {
+    const mi = assembleMoveTypeMambaInput(history, sub);
+    const cfg: BidirMambaConfig = { ...defaultMoveTypeBlockConfig(), ...(config ?? {}) };
+    return mambaCompositeForwardFlat(flat, mi.data, mi.nodes, mi.cols, dims, cfg);
 }
