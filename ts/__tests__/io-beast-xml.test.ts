@@ -296,6 +296,36 @@ describe('beastToEvolMoves — example library', () => {
         expect(cal).toContain(':6');   // offset (hard minimum age)
     });
 
+    it('(j) constant coalescent + STRICT clock → --strict-clock (NOT the default UCLN relaxed clock)', () => {
+        const conv = convertExample('j-strict-clock-gtr.xml');
+        expect(flagSet(conv).has('--strict-clock')).toBe(true);
+        expect(flagSet(conv).has('--time-tree')).toBe(true);
+        expect(flagSet(conv).has('--gtr')).toBe(true);
+        // The warning names the model and the exact match (no longer the misleading "--time-tree suffices").
+        expect(conv.warnings.join(' ')).toMatch(/StrictClockModel → --strict-clock/);
+    });
+
+    it('(k) codon branch-SITE model → --branch-site-omega with the RESOLVED foreground clade', () => {
+        const conv = convertExample('k-branch-site-omega.xml');
+        expect(conv.dataType).toBe('codon');
+        expect(flagSet(conv).has('--branch-site-omega')).toBe(true);
+        // Foreground clade resolved from the nested taxonset to actual leaf names.
+        expect(flagValue(conv, '--branch-site-omega')).toBe('geneA,geneB');
+        // Branch-SITE owns the substitution factor ⇒ the M0 --sample-gy-omega is dropped.
+        expect(flagSet(conv).has('--sample-gy-omega')).toBe(false);
+        // NOT the two-ratio branch model.
+        expect(flagSet(conv).has('--branch-omega')).toBe(false);
+    });
+
+    it('(l) codon TWO-RATIO branch model → --branch-omega (foreground resolved by @id reference)', () => {
+        const conv = convertExample('l-branch-omega-tworatio.xml');
+        expect(flagSet(conv).has('--branch-omega')).toBe(true);
+        expect(flagValue(conv, '--branch-omega')).toBe('geneA,geneB');
+        // The per-site branch-SITE model must NOT be chosen for a plain two-ratio spec.
+        expect(flagSet(conv).has('--branch-site-omega')).toBe(false);
+        expect(flagSet(conv).has('--sample-gy-omega')).toBe(false);
+    });
+
     it('every example produces a fixed-alignment warning (EvolMoves co-samples the MSA, BEAST does not)', () => {
         for (const name of fs.readdirSync(EXAMPLE_DIR).filter(f => f.endsWith('.xml'))) {
             const conv = convertExample(name);

@@ -4,9 +4,9 @@
 # Substitution: GY94 codon (dataType=codon)     -> --sample-gy-omega (Goldman-Yang M0 dN/dS)
 #              requires a 61-codon model         -> -m ecm-rest.json
 #              kappa held fixed at 2             -> add --sample-gy-kappa to sample it
-# Clock      : StrictClockModel                 -> --time-tree
+# Clock      : StrictClockModel                 -> --strict-clock (one rate shared across all branches; implies --time-tree)
 #
 # Target CLI:
-#   evolmoves mcmc -i input.sto -m ecm-rest.json --time-tree --sample-gy-omega
+#   evolmoves mcmc -i input.sto -m ecm-rest.json --time-tree --sample-gy-omega --strict-clock
 #
 # Flags asserted by the test: --sample-gy-omega

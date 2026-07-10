@@ -75,6 +75,45 @@ describe('beastToBuilderConfig — round-trip through the shared funnel', () => 
         expect(() => buildRunManifest(conv.config, allPlugins())).not.toThrow();
     });
 
+    it('(j) strict clock → strictClock option (NOT the default UCLN relaxed clock); composes + builds', () => {
+        const { config } = convert('j-strict-clock-gtr.xml');
+        // The strict clock imports as --strict-clock, projecting to the strictClock boolean option
+        // AND activating the strict-clock plugin — a strict-clock analysis must NOT silently become UCLN.
+        expect(config.optionValues?.strictClock).toBe(true);
+        expect(config.activePlugins).toContain('strict-clock');
+        // The default UCLN relaxed clock plugin must NOT be selected.
+        expect(config.activePlugins).not.toContain('ucln-clock');
+        // Still a legal, buildable Mode-2 config.
+        expect(config.optionValues?.timeTree ?? true).toBeTruthy();
+        expect(validateComposition(config, allPlugins()).ok).toBe(true);
+        const manifest = buildRunManifest(config, allPlugins());
+        expect(manifest.options.strictClock).toBe(true);
+    });
+
+    it('(k) codon branch-SITE model → branch-site-omega with the RESOLVED foreground taxa; composes + builds', () => {
+        const { config } = convert('k-branch-site-omega.xml');
+        // Distinguished as the branch-SITE model (per-branch × per-site) and activated.
+        expect(config.activePlugins).toContain('branch-site-omega');
+        // The foreground clade is RESOLVED from the XML taxonset to actual leaf names.
+        expect(config.optionValues?.branchSiteOmega).toBe('geneA,geneB');
+        // It owns the substitution factor, so the M0 --sample-gy-omega must NOT co-activate.
+        expect(config.activePlugins).not.toContain('goldman-yang');
+        expect(config.optionValues?.sampleGyOmega).toBeUndefined();
+        expect(validateComposition(config, allPlugins()).ok).toBe(true);
+        expect(() => buildRunManifest(config, allPlugins())).not.toThrow();
+    });
+
+    it('(l) codon TWO-RATIO branch model → branch-omega with the foreground taxa resolved by id-reference', () => {
+        const { config } = convert('l-branch-omega-tworatio.xml');
+        // Distinguished as the two-ratio BRANCH model (per-branch only, no per-site classes).
+        expect(config.activePlugins).toContain('branch-omega');
+        expect(config.activePlugins).not.toContain('branch-site-omega');
+        // Foreground resolved via the clade="@foreground" reference to a top-level taxonset.
+        expect(config.optionValues?.branchOmega).toBe('geneA,geneB');
+        expect(validateComposition(config, allPlugins()).ok).toBe(true);
+        expect(() => buildRunManifest(config, allPlugins())).not.toThrow();
+    });
+
     it('every example library XML projects to a legal, buildable config', () => {
         for (const name of fs.readdirSync(EXAMPLE_DIR).filter(f => f.endsWith('.xml'))) {
             const { config } = convert(name);

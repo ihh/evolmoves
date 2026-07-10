@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<!-- (l) Codon TWO-RATIO branch model (PAML two-ratio / branch test): ONE dN/dS ω
+     per branch class — a foreground clade {geneA, geneB} with its own ω versus a
+     single background ω, with NO per-site variation.  Imports as --branch-omega
+     (the branch model), NOT --branch-site-omega.  The foreground taxonset is
+     referenced by id (clade="@foreground") and defined at top level, so the
+     importer resolves it via the reference path. -->
+<beast version="2.6" namespace="beast.core:beast.evolution.alignment:beast.evolution.tree.coalescent:beast.evolution.substitutionmodel:beast.evolution.sitemodel:beast.evolution.branchratemodel">
+  <data id="alignment" dataType="codon">
+    <sequence taxon="geneA" value="ATGAAACGTGGTTAA"/>
+    <sequence taxon="geneB" value="ATGAAGCGTGGCTAA"/>
+    <sequence taxon="geneC" value="ATGAAACGCGGTTAA"/>
+    <sequence taxon="geneD" value="ATGAAACGTGGGTAA"/>
+  </data>
+
+  <taxonset id="foreground" spec="TaxonSet">
+    <taxon idref="geneA"/>
+    <taxon idref="geneB"/>
+  </taxonset>
+
+  <tree id="Tree" spec="beast.evolution.tree.Tree"/>
+
+  <run spec="MCMC" chainLength="1000000">
+    <distribution id="posterior" spec="util.CompoundDistribution">
+      <distribution id="CoalescentConstant" spec="Coalescent">
+        <populationModel id="ConstantPopulation" spec="ConstantPopulation">
+          <parameter name="popSize" value="1.0"/>
+        </populationModel>
+        <treeIntervals spec="TreeIntervals" tree="@Tree"/>
+      </distribution>
+
+      <distribution id="treeLikelihood" spec="TreeLikelihood" data="@alignment" tree="@Tree">
+        <siteModel id="SiteModel" spec="SiteModel">
+          <substModel id="tworatio" spec="codonmodels.TwoRatioBranchModel" clade="@foreground">
+            <!-- 2 branch-class ω's: background then foreground (NOT per-site classes). -->
+            <parameter name="omega" dimension="2" value="0.1 3.0"/>
+            <substModel id="gy94" spec="beast.evolution.substitutionmodel.GY94">
+              <parameter name="kappa" value="2.0"/>
+              <frequencies spec="Frequencies" data="@alignment"/>
+            </substModel>
+          </substModel>
+        </siteModel>
+        <branchRateModel id="StrictClock" spec="beast.evolution.branchratemodel.StrictClockModel">
+          <parameter name="clock.rate" value="1.0"/>
+        </branchRateModel>
+      </distribution>
+    </distribution>
+  </run>
+</beast>
