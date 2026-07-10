@@ -22,6 +22,7 @@
     "build:wasm": "npm run build:wasm:node && npm run build:wasm:web && npm run provenance",
     "build:wasm:node": "cd rust && wasm-pack build --target nodejs --out-dir pkg --features wasm",
     "build:wasm:web": "cd rust && wasm-pack build --target web --out-dir pkg-web --features wasm",
+    "build:wasm:mamba": "cd rust-mamba && CARGO_NET_GIT_FETCH_WITH_CLI=true RUSTFLAGS='--cfg getrandom_backend=\"wasm_js\"' wasm-pack build --target nodejs --out-dir pkg",
     "provenance": "node scripts/emit-kernel-provenance.mjs",
     "test:stat": "jest --testPathPattern='_stat_' --testPathIgnorePatterns='/node_modules/|/_ultrastat_|/\\.claude/'",
     "test:ultrastat": "jest --testPathPattern='_ultrastat_' --testPathIgnorePatterns='/node_modules/|/\\.claude/'",

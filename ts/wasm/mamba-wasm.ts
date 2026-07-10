@@ -1,0 +1,65 @@
+/**
+ * Host-agnostic loader for the isolated selectssm `BidirectionalMamba` wasm module
+ * (`rust-mamba/`), the Mamba half of the axis-A move-type MSA-embedding featurizer.
+ *
+ * Kept SEPARATE from the core kernel wasm (`ts/wasm/wasm-loader.ts` → `rust/pkg`) so burn's heavy
+ * dependency tree never bloats the everywhere-loaded kernel binary — this module is pulled in only
+ * when the move-type policy featurizer runs.  Deterministic (ndarray → software libm on wasm32);
+ * `wgpu` is deliberately not built.
+ *
+ * v1: Node only (`require` the wasm-pack `--target nodejs` build).  A browser (`--target web`)
+ * variant loads via `initBrowserWasm`-style async instantiation — a named follow-up, mirroring the
+ * core loader's Node/browser split.
+ */
+
+/** The bidirectional-Mamba config the wasm forward deserializes (mirrors selectssm's
+ *  `BidirectionalMambaConfig`). */
+export interface BidirMambaConfig {
+    hidden_features: number;
+    expansion_factor: number;
+    dt_rank: number;
+    chunk_size: number;
+    complement?: boolean;
+    tie_in_proj?: boolean;
+    tie_gate?: boolean;
+    concatenate_fwd_rev?: boolean;
+    activation?: string;
+    norm_type?: string;
+    mlp_layer?: boolean;
+    use_complex_ssm?: boolean;
+    n_channel_groups?: number;
+    dt_proj?: boolean;
+    shift_conv_size?: number;
+}
+
+interface MambaWasm {
+    bidir_forward(
+        weights: Uint8Array, prefix: string, config_json: string,
+        input: Float32Array, b: number, l: number, d: number,
+    ): Float32Array;
+}
+
+let mod: MambaWasm | undefined;
+
+/** Lazily load the Node wasm module (memoised).  Throws in a browser (v1). */
+function getMambaWasm(): MambaWasm {
+    if (mod) return mod;
+    if (typeof window !== 'undefined') throw new Error('mamba-wasm: browser loading is a v1 follow-up (Node only)');
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const { createRequire } = require('module');
+    const req = createRequire(__filename);
+    mod = req('../../rust-mamba/pkg/evolmoves_mamba.js') as MambaWasm;
+    return mod;
+}
+
+/**
+ * Bidirectional Mamba forward: `input` row-major `(b, l, d)` (rows = nodes, l = columns, d = input
+ * features) → row-major `(b, l, dOut)`.  `weights` = safetensors bytes; `prefix` = param-name
+ * prefix (`''` for a top-level export).
+ */
+export function bidirMambaForward(
+    weights: Uint8Array, config: BidirMambaConfig, input: Float32Array,
+    b: number, l: number, d: number, prefix = '',
+): Float32Array {
+    return getMambaWasm().bidir_forward(weights, prefix, JSON.stringify(config), input, b, l, d);
+}
