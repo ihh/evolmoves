@@ -316,6 +316,20 @@ export function minimalRealignBand(
 }
 
 /**
+ * F2.10 minimal realign envelope (\secref{minimalrealignenvelope}) — the spec-named entry
+ * point.  A thin adapter over {@link minimalRealignBand} matching the `MakeEnvelope`-style
+ * argument order `(hmm, Lx, Ly, N, stateType, guide, bandWidth, pins)`; `hmm` is accepted for
+ * signature uniformity with the other envelope constructors but the band is defined purely by
+ * `(Lx, Ly, N, stateType, guide, bandWidth, pins)`.
+ */
+export function MinimalRealignEnvelope(
+    _hmm: PairHMM, Lx: SeqLen, Ly: SeqLen, N: StateIndex, stateType: StateTypeFunction,
+    guide: PairwiseAlignment, bandWidth: Integer, pins: Array<[SeqPos, SeqPos]>,
+): AlignmentEnvelope {
+    return minimalRealignBand(Lx, Ly, N, stateType, guide, bandWidth, pins);
+}
+
+/**
  * Helpers for the canonical default `proposeEnvCoords` / `logEnvCoordsProposalProb`
  * pair used by `AlignSubtree` when the caller does not supply a custom
  * proposer.  See LaTeX `\alignsubtree` paragraph "Default form of
