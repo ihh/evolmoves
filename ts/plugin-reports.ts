@@ -31,6 +31,7 @@ import type { TKF92Params } from './tkf';
 import type { StateSlot } from './priors';
 import type { ReportSource, TraceSample } from './output-renderers';
 import { mersenneTwisterRNG } from './rng';
+import { Util } from './mathutil';
 
 /** Read a scalar (RealArray[0]) slot from an `extra` map; undefined when absent. */
 function readScalar(extra: Map<string, StateSlot>, slot: string): number | undefined {
@@ -238,7 +239,7 @@ export async function buildTraceReportSources(
             const Ne0 = readScalar(extra, 'growth.Ne0');
             const g = readScalar(extra, 'growth.growthRate');
             if (Ne0 === undefined || g === undefined) return undefined;
-            return Ne0 * Math.exp(-g * age);
+            return Ne0 * Util.exp(-g * age);
         }));
     }
 
@@ -251,7 +252,7 @@ export async function buildTraceReportSources(
             const g = readScalar(extra, 'growth.growthRate');
             if (N0 === undefined || K === undefined || g === undefined || N0 <= 0) return undefined;
             const q = (K - N0) / N0;
-            return K / (1 + q * Math.exp(-g * age));
+            return K / (1 + q * Util.exp(-g * age));
         }));
     }
 

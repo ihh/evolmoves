@@ -39,7 +39,7 @@ import { type MoveDescriptor, type MoveCost } from '../moves/move-descriptor';
 import { nodeTimesFromState, nodeTimesStateSlot, rootFromState, deriveBranchLengths } from '../tree-state';
 import { Real, RandomNumberGenerator, Util } from '../mathutil';
 
-const LOG_2PI = Math.log(2 * Math.PI);
+const LOG_2PI = Util.log(2 * Math.PI);
 
 /**
  * A leaf-age prior family, expressed in AGE units (time before present; the

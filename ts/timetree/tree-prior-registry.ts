@@ -257,7 +257,7 @@ export const treePriorRegistry: TreePriorDescriptor[] = [
         outputs: ['timed-tree'],
         // (M10) serial (through-time-sampling) tree prior — requires dated tips via --dates.
         requiresInput: ['dates'],
-        optionKeys: ['epiinfRho', 'epiinfSubsteps', 'epiinfR0Mean', 'epiinfR0Sd', 'epiinfDeltaPrior', 'epiinfRootPrior', 'weightEpiinfRe', 'weightEpiinfDelta', 'weightEpiinfSamplingProportion'],
+        optionKeys: ['epiinfRho', 'epiinfSubsteps', 'epiinfReMean', 'epiinfReSd', 'epiinfDeltaPrior', 'epiinfRootPrior', 'weightEpiinfRe', 'weightEpiinfDelta', 'weightEpiinfSamplingProportion'],
         impliesTimeTreeMessage: '--epiinf implies --time-tree (Mode-2): the EpiInf stochastic-epidemic prior scores node times (serial tip ages via --dates).',
         parameters: [
             { name: 'epiinf.Re', semanticType: 'positive-real', displayName: 'Effective reproduction number R_e', description: 'Effective reproduction number R_e=λ/δ.' },
@@ -270,8 +270,8 @@ export const treePriorRegistry: TreePriorDescriptor[] = [
             return epiinfTerm({
                 samplingFraction: num(opts.epiinfRho),
                 subSteps: int(opts.epiinfSubsteps),
-                rePriorLogMean: num(opts.epiinfR0Mean),
-                rePriorLogSd: num(opts.epiinfR0Sd),
+                rePriorLogMean: num(opts.epiinfReMean),
+                rePriorLogSd: num(opts.epiinfReSd),
                 deltaPriorRate: num(opts.epiinfDeltaPrior),
                 rootAgePriorRate: num(opts.epiinfRootPrior),
                 reWeight: num(opts.weightEpiinfRe),
