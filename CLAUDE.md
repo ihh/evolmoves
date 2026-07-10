@@ -47,11 +47,38 @@ Move a doc onward **as its status changes** (don't let completed work pile up in
 or applied amendments in `proposals/`), prefer `git mv`, and **fix its in-repo path
 references** (grep `doc/`, `CLAUDE.md`, `README.md`, code comments) when you move it.
 
-## Current state (last updated 2026-07-08)
+## Current state (last updated 2026-07-09)
 
 The MCMC kernel is validated and the fast suite is green (2228 tests / 263 suites, ~4 min;
 the one `ledger-sqlite-store` failure is a pre-existing native-binding env issue, not kernel).
 Recent landmarks (do **not** re-open these as if open — they are done):
+
+### EvolBrew platform — SHIPPED + LIVE (2026-07-09)
+- **evolbrew.org is live**: a single-page React/TypeScript web app (`web/`) running the
+  EvolMoves MCMC kernel **in-browser via WASM** — a live run dashboard, a post-run
+  results/analysis view (consensus MSA + consensus tree + diagnostics + export), a
+  "contribute to the shared ledger" flow, an admin page (owner-authenticated chain
+  controls: close/reopen, allow/ban lists, max-iterations), and contributor-key
+  management (browser Ed25519 identity in localStorage — backup / import-from-another-
+  machine / confirmation-gated irrevocable erase).
+- **api.evolbrew.org is live on AWS**: the ledger backend — DynamoDB + API Gateway HTTP
+  API (v2) + Lambda + an EventBridge cron recomputing reputation. Code in `ts/ledger/`
+  (`StoragePort` → `DynamoDbStore`/`InMemoryStore`, EigenTrust reputation, mutual
+  key-claims, capability URLs, a shared `dispatch.ts` route table used by both the
+  node:http shell and the Lambda adapter); infra-as-code (AWS SAM) in `infra/ledger/`.
+- **Reproducibility firewall**: the kernel is a pure function of (manifest, checkpoint) —
+  no env vars, wall-clock, filesystem, or ambient randomness reach kernel moves, enforced
+  by `ts/__tests__/kernel-firewall-guard.test.ts`. Blocks are content-addressed; a block
+  carries a signed-but-not-in-the-block-id code hash + platform fingerprint for
+  traceability (concordance-preserving provenance).
+- **Landing pages** (`sites/`): evolmoves.org (the software) and the maintaining
+  organization's page (Evolutionary Software Foundation / evoldoers.org).
+- **Sampler UX refactors**: a class×move product-weight model (effective weight
+  `w_i = C_class · m_i`, default 1 ⇒ byte-identical — `doc/proposals/sampler-intent-
+  redesign.md`) and a `MoveDescriptor` registry (`doc/proposals/move-descriptor-
+  schema.md`) that drives the web Moves panel, so a new kernel move surfaces in the UI
+  with no hand-maintained list — BMTR (batched multiple-try reattachment), including its
+  batched-GPU-Forward path, is surfaced there.
 
 ### MCMC kernel
 - **AlignSubtree augmented-MH** is derived, validated, and DB-correct (the old
