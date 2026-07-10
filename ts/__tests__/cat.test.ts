@@ -6,8 +6,8 @@
 import { readFileSync } from 'fs';
 import * as path from 'path';
 import {
-    buildF81PoissonQ, catPoissonPrior, readProfiles, writeProfiles, catBlockSizes,
-    CAT_CLASS_SLOT, CAT_PROFILES_SLOT, CAT_ALPHA_SLOT,
+    buildF81PoissonQ, buildCatClassQ, catPoissonPrior, readProfiles, writeProfiles, catBlockSizes, readRho,
+    CAT_CLASS_SLOT, CAT_PROFILES_SLOT, CAT_ALPHA_SLOT, CAT_RHO_SLOT,
 } from '../cluster/cat';
 import { parseTreeAndMSA } from '../history';
 import { computeLogSub } from '../mcmc';
@@ -268,5 +268,102 @@ describe('catPoissonPrior — increment 2 operators (reassign Gibbs + α slice)'
         const aNew = (proposed.extra.get(CAT_ALPHA_SLOT)!.value as number[])[0];
         expect(aNew).toBeGreaterThan(0);
         expect(Number.isFinite(aNew)).toBe(true);
+    });
+});
+
+describe('CAT-GTR (\\secref{cat-gtr}) — shared exchangeabilities across the DP classes', () => {
+    const base = dnaBase();
+    const M = (4 * 3) / 2;   // A(A−1)/2 exchangeabilities for DNA
+
+    test('buildCatClassQ(pi, undefined) is bit-identical to buildF81PoissonQ (CAT-Poisson path)', () => {
+        const pi = [0.15, 0.35, 0.25, 0.25];
+        const Qg = buildCatClassQ(pi, undefined, base.sub).getMatrix().toArray() as number[][];
+        const Qf = buildF81PoissonQ(pi, base.sub).getMatrix().toArray() as number[][];
+        for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) expect(Object.is(Qg[i][j], Qf[i][j])).toBe(true);
+    });
+
+    test('REDUCTION: uniform ρ=[1,…] ⇒ buildCatClassQ bit-identical to buildF81PoissonQ (Object.is)', () => {
+        const pi = [0.15, 0.35, 0.25, 0.25];
+        const Qg = buildCatClassQ(pi, new Array(M).fill(1), base.sub).getMatrix().toArray() as number[][];
+        const Qf = buildF81PoissonQ(pi, base.sub).getMatrix().toArray() as number[][];
+        for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) expect(Object.is(Qg[i][j], Qf[i][j])).toBe(true);
+    });
+
+    test('gtr OFF (default): no cat.rho slot, no cat.rhoSlide operator (bit-identical CAT-Poisson pin)', () => {
+        const term = catPoissonPrior(base, { alphaZ: 1 });
+        const h = dnaHistory();
+        const st = chainStateFromHistory(h);
+        const init = term.sampleInitial(seededRNG(1), st);
+        expect(init.has(CAT_RHO_SLOT)).toBe(false);
+        expect(readRho(init)).toBeUndefined();
+        expect(term.operators.find(o => o.name === 'cat.rhoSlide')).toBeUndefined();
+        expect(term.stateSchema!.some(s => s.slotName === CAT_RHO_SLOT)).toBe(false);
+    });
+
+    test('gtr ON: cat.rho seeded at uniform [1,…] + a cat.rhoSlide operator', () => {
+        const term = catPoissonPrior(base, { alphaZ: 1, gtr: true });
+        const h = dnaHistory();
+        const st = chainStateFromHistory(h);
+        const init = term.sampleInitial(seededRNG(1), st);
+        const rho = readRho(init);
+        expect(rho).toEqual(new Array(M).fill(1));
+        expect(term.operators.find(o => o.name === 'cat.rhoSlide')!.kind).toBe('mh');
+    });
+
+    test('REDUCTION: the CAT-GTR override at the uniform-ρ seed equals CAT-Poisson (Object.is)', async () => {
+        const h = dnaHistory();
+        const poisson = catPoissonPrior(base, { alphaZ: 1 });
+        const gtr = catPoissonPrior(base, { alphaZ: 1, gtr: true });
+        const stP = chainStateFromHistory(h), stG = chainStateFromHistory(h);
+        const initP = poisson.sampleInitial(seededRNG(1), stP);
+        const initG = gtr.sampleInitial(seededRNG(1), stG);
+        const llP = await poisson.likelihoodFactorOverrides!.get('substitution-felsenstein')!(h, {} as any, initP);
+        const llG = await gtr.likelihoodFactorOverrides!.get('substitution-felsenstein')!(h, {} as any, initG);
+        expect(llG).toBe(llP);   // bit-identical
+    });
+
+    test('a NON-uniform shared ρ genuinely changes the substitution likelihood', async () => {
+        const h = dnaHistory();
+        const gtr = catPoissonPrior(base, { alphaZ: 1, gtr: true });
+        const st = chainStateFromHistory(h);
+        const initUniform = gtr.sampleInitial(seededRNG(1), st);
+        const override = gtr.likelihoodFactorOverrides!.get('substitution-felsenstein')!;
+        const llUniform = await override(h, {} as any, initUniform);
+        const skewed = new Map(initUniform);
+        skewed.set(CAT_RHO_SLOT, { kind: 'RealArray', value: [0.5, 0.02, 0.02, 0.02, 0.02, 0.42] });   // ts/tv-skewed
+        const llSkewed = await override(h, {} as any, skewed);
+        expect(Math.abs(llSkewed - llUniform)).toBeGreaterThan(1e-6);
+    });
+
+    test('rho slide (kind:mh) proposes a valid ρ-simplex + a finite Hastings ratio + a changed ρ', () => {
+        const term = catPoissonPrior(base, { alphaZ: 1, gtr: true, rhoKappa: 50 });
+        const h = dnaHistory();
+        const st = chainStateFromHistory(h);
+        for (const [k, v] of term.sampleInitial(seededRNG(1), st)) st.extra.set(k, v);
+        const rhoSlide = term.operators.find(o => o.name === 'cat.rhoSlide')!;
+        const { proposed, logHR } = rhoSlide.propose({ history: h, extra: st.extra }, seededRNG(123));
+        expect(Number.isFinite(logHR)).toBe(true);
+        const rhoNew = readRho(proposed.extra)!;
+        expect(rhoNew.length).toBe(M);
+        expect(Math.abs(rhoNew.reduce((s, x) => s + x, 0) - 1)).toBeLessThan(1e-9);   // stored as a simplex
+        for (const x of rhoNew) expect(x).toBeGreaterThan(0);
+        expect(rhoNew.some((x, i) => x !== new Array(M).fill(1)[i])).toBe(true);       // it moved
+    });
+
+    test('logProb includes the shared-ρ Dirichlet prior only under gtr (default bit-identical)', () => {
+        const h = dnaHistory();
+        const poisson = catPoissonPrior(base, { alphaZ: 1 });
+        const stP = chainStateFromHistory(h);
+        for (const [k, v] of poisson.sampleInitial(seededRNG(1), stP)) stP.extra.set(k, v);
+        const lpP = poisson.logProb(stP);
+        const gtr = catPoissonPrior(base, { alphaZ: 1, gtr: true, rhoConc: 1 });
+        const stG = chainStateFromHistory(h);
+        for (const [k, v] of gtr.sampleInitial(seededRNG(1), stG)) stG.extra.set(k, v);
+        const lpG = gtr.logProb(stG);
+        // Both add the SAME CRP + profile-Dirichlet + Gamma(α); gtr adds one extra Dirichlet(1·1) prior on
+        // the normalised uniform ρ.  logDirichletDensity(uniform simplex, 1·1) = log((M-1)!) = log 120 for M=6.
+        const { logDirichletDensity: ldd } = require('../substmodels/gtr');
+        const rhoPrior = ldd(new Array(M).fill(1 / M), new Array(M).fill(1));
+        expect(lpG - lpP).toBeCloseTo(rhoPrior, 9);
     });
 });
