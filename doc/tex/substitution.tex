@@ -242,3 +242,64 @@ codon-site-$\omega$ mixture of \secref{codonsiteomega}; with $\mathcal{F}$ empty
 the tree and \eqref{eq:branchsitemix} is again a pure per-site mixture (no branch signal).  The
 alignment and topology are FIXED in this version (the class allocation $z$ is column-keyed and $\mathcal{F}$
 is topology-keyed); branch-length scaling is retained.  \cite{KosakovskyPondEtAl2011}
+
+\subsection{CAT with a moving alignment: the born-only column repair}
+\seclabel{cat-moving-align}
+
+\secref{cat-scope} ships CAT-Poisson (\secref{cat}) under a \emph{fixed} alignment: the
+per-column class assignment $z$ (the map from columns to occupied classes) is column-keyed, so
+an alignment- or topology-changing move that creates or destroys columns would leave the new
+columns without a class.  This section lifts that restriction with the \emph{born-only column
+repair} --- the CAT specialisation of the TKF-DP column-changing bookkeeping
+(\secref{tkfdp-column-changing}, \eqref{eq:tkfdp-column-changing-accept}), simplified by the fact
+that CAT has no coupling (its classes are independent single-column profiles, not coupled blocks).
+
+Write a realign move $\history\!\to\!\history'$ that changes the column set.  In the
+stick-breaking view of the DP each column draws its class i.i.d.\ at birth and keeps it for its
+lifetime, so we classify the columns by the lossless coordinate key of \secref{tkfdp} (injective
+on one history's columns): \emph{persisting} (present in both $\history$ and $\history'$),
+\emph{born} (in $\history'$ only), \emph{destroyed} (in $\history$ only).  Persisting columns
+carry their class unchanged (the coordinate-key accounting: a column whose key is stable keeps its
+assignment).  Each born column is seated from the CRP \emph{prior predictive} conditional on the
+assignment restricted to the persisting columns $z_{\mathrm{red}}$: it joins an occupied class $c$
+with probability $\propto n_c$ (the count over the already-seated columns) or opens a fresh class
+with probability $\propto \alpha_c$, in which case its profile is drawn from the base measure
+$\pi\sim G_0=\mathrm{Dir}(a_\pi\mathbf 1)$ (\secref{cat}).  The reverse move un-births these
+columns (seating the destroyed columns of the forward move); because the persisting assignment
+$z_{\mathrm{red}}$ is identical forward and reverse, CRP projectivity gives the sequential seating
+densities in closed form: the ratio of the born-seat proposal densities equals the ratio of the
+full Ewens densities,
+\begin{equation}
+\log q_{\mathrm{seat}}(z\!\to\!z') - \log q_{\mathrm{seat}}(z'\!\to\!z)
+   = \dpdensity(z'\mid\alpha_c) - \dpdensity(z\mid\alpha_c),
+\eqnlabel{catbornseat}
+\end{equation}
+and any new-class profile drawn from $G_0$ is reflected \emph{exactly} by the corresponding
+$G_0$ factor in the target's profile prior (the standard auxiliary-variable cancellation).
+
+The move is scored with the {\tt substitution-felsenstein} override \emph{stripped}, so the
+realign kernel sees the ordinary base-model single-$\mathbf Q$ Felsenstein
+$\ell_{\mathrm{base}}$ (partition-independent, hence valid on the transiently-unclassified
+$\history'$).  The repair then supplies the class-aware correction and the seating densities.
+Writing $L_{\mathrm{CAT}}$ for the per-column class-mixture likelihood (\secref{cat}), the repair's
+Hastings contribution is
+\begin{equation}
+\log H_{\mathrm{repair}}
+ = \bigl[L_{\mathrm{CAT}}(\history',z') - \ell_{\mathrm{base}}(\history')\bigr]
+ - \bigl[L_{\mathrm{CAT}}(\history,z) - \ell_{\mathrm{base}}(\history)\bigr]
+ + \bigl[\dpdensity(z\mid\alpha_c) - \dpdensity(z'\mid\alpha_c)\bigr]
+ + \bigl[R_{G_0} - F_{G_0}\bigr],
+\eqnlabel{catrepairhr}
+\end{equation}
+where $F_{G_0}$ (resp.\ $R_{G_0}$) is the sum of $\log G_0$ over the classes opened by the forward
+(resp.\ reverse) born-seat.  The runner takes the prior delta on the \emph{repaired} state, whose
+Ewens term $\dpdensity(z'\mid\alpha_c)-\dpdensity(z\mid\alpha_c)$ cancels \eqref{eq:catbornseat}'s
+projectivity ratio and whose per-class $\log G_0$ profile terms cancel $R_{G_0}-F_{G_0}$, so the
+net acceptance reduces to the true joint ratio
+\begin{equation}
+\log H_{\mathrm{align}} \;+\; \bigl[L_{\mathrm{CAT}}(\history',z') - L_{\mathrm{CAT}}(\history,z)\bigr],
+\eqnlabel{catmovingaccept}
+\end{equation}
+with $\log H_{\mathrm{align}}$ the alignment kernel's own indel-and-proposal Hastings ratio.  When
+the move changes no columns \eqref{eq:catrepairhr} is $0$ and the behaviour is bit-identical to the
+fixed-alignment CAT of \secref{cat-scope}.  \cite{Neal2000,Ewens1972}
