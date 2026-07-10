@@ -488,6 +488,56 @@ EpiInf term, its numerical master-equation integrator (the scaffold for the defe
 reparameterisation, slides, CLI, registry entry, and detailed-balance gate, validated by exact reduction to the
 shipped \secref{fbd}.
 
+\subsection{Skyline effective size for the structured coalescent}
+\seclabel{mascoskyline}
+
+\providecommand{\ndeme}{K}
+\providecommand{\demene}{N_e}
+\providecommand{\dememig}{M}
+
+The structured coalescent of \secref{masco} takes the per-deme effective size $\demene^{(k)}$ as
+{\em constant} through time.  Here we generalise it to a piecewise-constant {\em skyline}
+$\demene^{(k)}(t)$ --- the structured-coalescent analog of the birth--death-skyline
+$R_e(t)$ of \secref{bdsky}, and the multi-deme generalisation of the (unstructured)
+skyline coalescent.  Backward time is partitioned into $L$ intervals by $L-1$ interior change-times
+$0<\tau_1<\dots<\tau_{L-1}$ (ages before the most recent tip), with interval $i\in\{0,\dots,L-1\}$
+spanning $[\tau_i,\tau_{i+1})$ ($\tau_0=0$, $\tau_L=\infty$); each interval carries its own per-deme
+vector $\demene^{(k)}_i$.  The change-times are either fixed explicitly or laid out equidistantly on
+$[0,\alpha_{\mathrm{root}}]$ and recomputed from the live root age at every evaluation (a dynamic
+grid, exactly as in \secref{bdsky}, so a time move never leaves a stale grid).
+
+Only the deme size enters the backward walk of \secref{masco}; the migration generator $G$ is
+unchanged.  Writing $i(t)$ for the interval containing age $t$, the no-coalescence penalty over an
+interval $[t_a,t_b)$ between events becomes
+\begin{equation}
+  -\int_{t_a}^{t_b} \sum_{k} \frac{1}{\demene^{(k)}_{i(t)}}
+    \sum_{a<b} p_{a,k}(t)\, p_{b,k}(t)\, dt ,
+\eqnlabel{mascoskylinepenalty}
+\end{equation}
+and a coalescence of lineages $a,b$ at age $t$ accrues
+$+\log \sum_{k} \big(\demene^{(k)}_{i(t)}\big)^{-1} p_{a,k}\, p_{b,k}$ with merged
+$p_k \propto \big(\demene^{(k)}_{i(t)}\big)^{-1} p_{a,k}\, p_{b,k}$ --- i.e.\ the constant-$\demene$
+expressions of \secref{masco} with $1/\demene^{(k)}$ replaced by the size active in the event's (or
+sub-step's) interval.  As there, the integral \eqref{eq:mascoskylinepenalty} is evaluated by
+sub-stepping each inter-event interval, reading $\demene^{(k)}_{i(t)}$ at each sub-step's left
+endpoint; because $\demene^{(k)}(t)$ is piecewise-constant this handles change-times crossing an
+inter-event interval within the same left-point discretisation the constant-$\demene$ walk already
+uses.
+
+\paragraph{Reduction.}
+At $L=1$ there are no change-times, $i(t)\equiv 0$, and every expression above is literally the
+constant-$\demene$ density of \secref{masco} --- bit-for-bit, and likewise for any skyline whose
+intervals all carry the same $\demene^{(k)}$ (the size lookup returns the same vector at every age).
+Composed with $\ndeme=1$ this chains to the Kingman/serial coalescent reduction of \secref{masco}.
+
+\paragraph{Parameters, priors, moves.}
+The term owns $L\cdot\ndeme$ effective sizes (laid out interval-major) with the same
+$1/\demene^{(k)}_i \sim \mathrm{Exp}$ prior applied independently to each, plus the
+$\ndeme(\ndeme-1)$ migration rates as before; a single log-scale random-walk slide resamples one
+$(\text{interval},\text{deme})$ size at a time, so the move pool is flat regardless of $L$.  As with
+BDSKY the rates are piecewise-constant only (a smooth $\demene(t)$ is unidentifiable), so $L$ is kept
+modest.  \cite{MullerEtAl2017masco,Stadler2013}
+
 \subsection{Sampled tip-date uncertainty}
 \seclabel{tipdateuncertainty}
 
