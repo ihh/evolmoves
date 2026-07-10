@@ -75,15 +75,25 @@ Tier (i) and most of Tier (ii) are already SHIPPED** — the design doc's "TODO"
   wired): zero callers, `requiredConstraints` never populated non-empty (a permanent no-op), and its
   empty-`preserves` footgun made it un-wirable — its mode axis is covered by `validateTermOpModeCompatibility`.
 - **S2.3 = `buildRunFromConfig`** (Tier (iii) item 8) — the host-agnostic `BuilderConfig → run` path with an
-  injected file-resolver. This is **on the critical path for the other tracks**: the MCP-over-Node-CLI host
-  and the fast-mode-as-manifest-profile both consume it. Promote it out of "sequence later" — it unblocks
-  tracks A and C. **NOT STARTED — checkpoint:** this is a LARGE refactor of the ~700-line CLI action body
-  (`ts/cli/evolmoves.ts` ~695–1400, a dozen scattered `fs.readFileSync` threaded through term/history
-  construction), categorically bigger/riskier than the S2.1/S2.2 legality-gate increments. Recommended
-  sub-increments: **(a)** introduce + thread a `FileResolver` seam (CLI=`fs`, web=upload-map) through the
-  reads, behavior-identical; **(b)** extract `buildRunFromConfig`; each with the CLI end-to-end goldens as
-  the gate. **The legality-gate portion of S2 (S2.1 + S2.2) is COMPLETE** — S2.3 is a distinct run-builder
-  concern the plan folded under S2.
+  injected file-resolver. On the critical path for the MCP-over-Node-CLI host + the fast-mode-as-manifest
+  profile.
+  - **S2.3a SHIPPED (2026-07-09).** `FileResolver` seam (`ts/io/file-resolver.ts`: `fsFileResolver` /
+    `mapFileResolver`) threaded through the CLI's 9 mcmc-path input reads; `fs` pulled out of
+    `leaf-annotations.ts`. Behavior-identical; map-resolver equivalence test.
+  - **S2.3b SHIPPED (2026-07-09).** `buildRunFromConfig(opts, fileResolver, hooks) → BuiltRunInputs`
+    (`ts/evolbrew/build-run.ts`, **browser-safe** — enforced by re-export from `ts/browser.ts`'s node-free
+    barrel; web build clean). Extracted the input assembly (model/alphabet load → history → validation),
+    all reads resolver-injected; CLI rewired onto it, byte-identical goldens. Families/replica deferred
+    (they call the pre-existing browser-safe `buildAnalysisConfig` unchanged). **`buildRunFromConfig` ∘
+    `buildAnalysisConfig` = everything up to `runMCMC`, both browser-safe — so BOTH agent hosts can now
+    consume it.**
+  - **S2.3c (OPTIONAL, deferred) — converge the browser worker.** `web/src/sampler-inputs.ts:resolveRunInputs`
+    is a parallel browser assembly returning the same `{initialHistory, params, alphabet}` core; converging it
+    onto `buildRunFromConfig` (via a `mapFileResolver` over the manifest's inline `inputData`) dedups the two
+    paths. NOT required to unblock the agent hosts (both can already call `buildRunFromConfig`); it touches the
+    LIVE evolbrew.org run path, so it is lower-urgency cleanup with a web-app smoke-test gate.
+- **The legality-gate portion of S2 (S2.1 + S2.2) AND the host-agnostic run builder (S2.3a/b) are COMPLETE.**
+  The S2 foundation is done for the three tracks + both agent hosts; S2.3c is optional dedup.
 
 Revised sequence: **S2.2 (unify) → S2.3 (`buildRunFromConfig`) → S1 (`beastToBuilderConfig`, retargets onto
 S2.3) → S3 (fixtures) → tracks A/B/C**. `proposeAsync`/`requiresBackend`/full capability-driven runner
