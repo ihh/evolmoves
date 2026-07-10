@@ -11,6 +11,7 @@
  */
 import * as fs from 'fs';
 import type { MoveClass } from '../../moves/move-descriptor';
+import type { History } from '../../history';
 import { MOVETYPE_FEATURE_SCHEMA_VERSION } from './features';
 
 /** What the runner passes to {@link import('../../mcmc-runner').MCMCConfig.onMoveTypeSelection}. */
@@ -25,6 +26,9 @@ export interface MoveTypeSelectionInfo {
     /** `log p(class | x)` over the active classes at the pre-move state (fixed-weight marginal, or the policy
      *  distribution when a `moveTypePolicy` is set) — the selection log-prob baseline REINFORCE needs. */
     classLogProbs: Map<string, number>;
+    /** The PRE-move history (a reference).  Optional — used by the composite (Mamba) trainer, which re-assembles
+     *  the state's PSWM-rows tensor to backprop the weight gradient.  The scalar JSONL logger ignores it. */
+    history?: History;
 }
 
 /** One JSONL move-type trajectory row. */

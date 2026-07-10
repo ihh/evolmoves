@@ -4337,7 +4337,7 @@ export async function runMCMC(
             config.onMoveTypeSelection({
                 iter, moveType, accepted: outcome.accepted,
                 features: moveTypeSelStash.features, chosenClass: moveTypeSelStash.chosenClass,
-                classLogProbs: moveTypeSelStash.classLogProbs,
+                classLogProbs: moveTypeSelStash.classLogProbs, history: h_pre,
             });
         }
         if (config.onSample) {
