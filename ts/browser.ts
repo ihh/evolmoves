@@ -81,6 +81,12 @@ export * from './plugin-registry';
 export * from './factor-registry';
 export * from './timetree/tree-prior-registry';
 
+// --- Host-agnostic agent capability API (MCP increment 1, Layer 1) — the browser-safe tool
+//     functions + AGENT_TOOLS descriptors that BOTH the Node MCP server (ts/mcp/server.ts, NOT in
+//     this barrel) and a future browser agent call.  Its static closure (plugin-registry-index,
+//     manifest-builder, options-spec) is node-builtin-free; re-exported here to assert that. ---
+export * from './agent/tools';
+
 // --- Substitution-model plugins (namespaced to avoid barrel name collisions) ---
 export * as gtr from './substmodels/gtr';
 export * as gamma from './substmodels/gamma';

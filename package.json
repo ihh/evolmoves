@@ -27,6 +27,7 @@
     "test:ultrastat": "jest --testPathPattern='_ultrastat_' --testPathIgnorePatterns='/node_modules/|/\\.claude/'",
     "test:all": "jest --testPathIgnorePatterns='/node_modules/|/\\.claude/'",
     "evolmoves": "npx tsx ts/cli/evolmoves.ts",
+    "mcp": "npx tsx scripts/mcp-server.ts",
     "ledger-server": "npx tsx ts/ledger/server.ts",
     "build:lambda": "esbuild ts/ledger/lambda.ts --bundle --platform=node --target=node20 --format=cjs --outfile=dist/lambda/index.js --external:@aws-sdk/* --minify && node -e \"require('fs').writeFileSync('dist/lambda/package.json', JSON.stringify({name:'evolmoves-ledger-lambda',version:'1.0.0',type:'commonjs',main:'index.js'}))\"",
     "emit-registry": "npx tsx scripts/emit-registry.ts",
@@ -43,6 +44,7 @@
   "dependencies": {
     "@aws-sdk/client-dynamodb": "^3.577.0",
     "@aws-sdk/lib-dynamodb": "^3.577.0",
+    "@modelcontextprotocol/sdk": "^1.29.0",
     "@noble/curves": "^2.2.0",
     "@noble/hashes": "^2.2.0",
     "better-sqlite3": "^12.11.1",
