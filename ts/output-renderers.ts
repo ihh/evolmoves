@@ -36,8 +36,10 @@ export interface TraceSample { history: History; extra: Map<string, StateSlot>; 
 export type SiteQuantityExtract = Map<string, number>;
 /** `node-label` / `node-quantity` per-sample datum: `BranchKey` → value (probability / count). */
 export type NodeLabelExtract = Map<number, number>;
-/** One point of a `trajectory` series. */
-export interface TrajectoryPoint { time: number; value: number; }
+/** One point of a `trajectory` series.  `series` optionally names ONE of several co-plotted
+ *  series in the SAME report (e.g. a per-type BDMM prevalence, one series per type); when absent
+ *  the point belongs to the single default series (the original single-series behaviour). */
+export interface TrajectoryPoint { time: number; value: number; series?: string; }
 /** `trajectory` per-sample datum: a (time, value) series in the plugin's own time axis. */
 export type TrajectoryExtract = TrajectoryPoint[];
 
@@ -162,32 +164,69 @@ export const nodeLabelRenderer: Renderer = {
  * `[0, maxTime]` by linear interpolation (skipping grid points outside a sample's own range) and
  * report, per grid point, the posterior MEAN + a 95% band (2.5% / 97.5% quantiles).  Format:
  * `<timeLabel><TAB><label>_mean<TAB><label>_lo<TAB><label>_hi`.
+ *
+ * MULTI-SERIES: a point may carry a `series` name (e.g. a per-type BDMM prevalence, one series per
+ * type).  When ANY point does, the report co-plots every named series on the shared time grid, with
+ * a `<series>_mean/<series>_lo/<series>_hi` column-triple per series (columns ordered by first
+ * appearance).  When NO point names a series, the output is byte-identical to the single-series form
+ * (`<label>_mean/_lo/_hi`), so existing single-series plugins are unaffected.
  */
 export const trajectoryRenderer: Renderer = {
     ext: 'tsv',
     render(extracts: Extract[], source: ReportSource): string {
-        const seriesList = (extracts as TrajectoryExtract[])
-            .map((s) => [...s].sort((a, b) => a.time - b.time))
-            .filter((s) => s.length > 0);
         const timeLabel = source.timeLabel ?? 'time';
-        const header = `${timeLabel}\t${source.label}_mean\t${source.label}_lo\t${source.label}_hi`;
-        if (seriesList.length === 0) return header + '\n';
+        // Discover the series names (first-appearance order); an undefined series is the default.
+        const DEFAULT = source.label;
+        const seriesNames: string[] = [];
+        const seen = new Set<string>();
+        for (const e of extracts as TrajectoryExtract[]) {
+            for (const pt of e) {
+                const nm = pt.series ?? DEFAULT;
+                if (!seen.has(nm)) { seen.add(nm); seriesNames.push(nm); }
+            }
+        }
+        if (seriesNames.length === 0) seriesNames.push(DEFAULT);
+        const header = timeLabel + seriesNames.map((nm) => `\t${nm}_mean\t${nm}_lo\t${nm}_hi`).join('');
+
+        // Split each sample's extract into one monotone-time series PER series-name.
+        // perName[nm] = array of per-sample series (each a sorted (time,value)[]).
+        const perName = new Map<string, TrajectoryPoint[][]>();
+        for (const nm of seriesNames) perName.set(nm, []);
         let maxTime = 0;
-        for (const s of seriesList) maxTime = Math.max(maxTime, s[s.length - 1].time);
-        if (!(maxTime > 0)) maxTime = 1;
+        for (const e of extracts as TrajectoryExtract[]) {
+            const byName = new Map<string, TrajectoryPoint[]>();
+            for (const pt of e) {
+                const nm = pt.series ?? DEFAULT;
+                (byName.get(nm) ?? byName.set(nm, []).get(nm)!).push(pt);
+            }
+            for (const [nm, pts] of byName) {
+                const sorted = [...pts].sort((a, b) => a.time - b.time);
+                if (sorted.length === 0) continue;
+                perName.get(nm)!.push(sorted);
+                maxTime = Math.max(maxTime, sorted[sorted.length - 1].time);
+            }
+        }
+        if (!(maxTime > 0)) return header + '\n';
         const lines = [header];
         for (let g = 0; g < GRID_POINTS; g++) {
             const t = (maxTime * g) / (GRID_POINTS - 1);
-            const vals: number[] = [];
-            for (const s of seriesList) {
-                const v = interpSeries(s, t);
-                if (Number.isFinite(v)) vals.push(v);
+            const cells: string[] = [];
+            let anyFinite = false;
+            for (const nm of seriesNames) {
+                const vals: number[] = [];
+                for (const s of perName.get(nm)!) {
+                    const v = interpSeries(s, t);
+                    if (Number.isFinite(v)) vals.push(v);
+                }
+                if (vals.length === 0) { cells.push('\tNaN\tNaN\tNaN'); continue; }
+                anyFinite = true;
+                vals.sort((a, b) => a - b);
+                const mean = vals.reduce((acc, x) => acc + x, 0) / vals.length;
+                const lo = quantile(vals, 0.025), hi = quantile(vals, 0.975);
+                cells.push(`\t${mean.toFixed(6)}\t${lo.toFixed(6)}\t${hi.toFixed(6)}`);
             }
-            if (vals.length === 0) continue;
-            vals.sort((a, b) => a - b);
-            const mean = vals.reduce((acc, x) => acc + x, 0) / vals.length;
-            const lo = quantile(vals, 0.025), hi = quantile(vals, 0.975);
-            lines.push(`${t.toFixed(6)}\t${mean.toFixed(6)}\t${lo.toFixed(6)}\t${hi.toFixed(6)}`);
+            if (!anyFinite) continue;
+            lines.push(t.toFixed(6) + cells.join(''));
         }
         return lines.join('\n') + '\n';
     },

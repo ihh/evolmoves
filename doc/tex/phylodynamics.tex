@@ -353,6 +353,29 @@ are supplied per leaf via the \secref{coalescent} leaf-annotation mechanism (v1 
 leaf types); the density is scored as above, with ancestral-type reconstruction (a {\em node-label}
 output via the forward/outside pass) a named later increment.
 
+\paragraph{Incidence / prevalence trajectory (BDMM-Prime readout).}
+As a deterministic {\em readout} of the sampled parameters --- the multi-type sibling of the
+BDSIR/PhyDyn $I(t)$ rendering, and matching the BDMM-Prime prevalence convention --- we report the
+per-type expected PREVALENCE $I_i(\tau)$ (the mean number infected of type $i$) under the linear
+multi-type birth-death-migration process.  Let $t_o$ denote the origin age (the root age in v1) and
+$\tau$ forward time with $\tau=0$ at the origin and $\tau=t_o$ at the present.  The prevalence solves
+the mean-field ODE
+\begin{equation}
+\frac{dI_i}{d\tau} \;=\; (\yulerate_i-\deathrate_i-\serialrate_i)\,I_i \;+\; \sum_{j\ne i}\bigl(m_{ji}I_j - m_{ij}I_i\bigr)
+\;=\; \Bigl[\operatorname{diag}(\yulerate-\deathrate-\serialrate) + G^{\!\top}\Bigr]I,
+\eqnlabel{bdmmprevalence}
+\end{equation}
+where the per-type net rate is $\yulerate_i-\deathrate_i-\serialrate_i=\delta(R_{e,i}-1)$ (a lineage
+leaves the infected pool at the becoming-uninfectious rate $\delta$, by recovery {\em or}
+sampling-with-removal), and the migration inflow into type $i$ is $\sum_{j\ne i}m_{ji}I_j$ --- the
+{\em transpose} $G^{\!\top}$ of the forward generator $G$ ($G_{ij}=m_{ij}$), distinct from the
+$g$-system \eqref{eq:bdmmGsystem}.  The seed is the expected origin type, $I_i(0)=\pi_i$ (uniform
+$1/K$ in v1).  The INCIDENCE (new-infection rate) of type $i$ is the birth flux
+$\yulerate_i I_i(\tau)$.  The trajectory is reported on the age axis $\nodeage=t_o-\tau$
+(present $=0$); at $K=1$ (no migration) it reduces to the scalar birth-death exponential
+$I(\nodeage)=\exp\!\bigl(\delta(R_e-1)(t_o-\nodeage)\bigr)$.  This is a pure post-hoc trace-averaged
+readout: the reconstructed-tree density \eqref{eq:bdmmdensity} and the sampler are unchanged.
+
 \subsection{ODE-structured SIR coalescent (PhyDyn)}
 \seclabel{phydyn}
 

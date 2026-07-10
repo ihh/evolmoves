@@ -23,6 +23,8 @@
  *   - `--phydyn`  → trajectory: prevalence I(t_forward) from the SIR solve.
  *   - `--growth-coalescent-exp` / `--growth-coalescent-logistic`
  *                 → trajectory: Ne(age) from the closed-form growth demography.
+ *   - `--bdmm`    → trajectory: per-type PREVALENCE I_i(age) (one series per type) from the
+ *                   deterministic multi-type birth-death-migration expected-trajectory ODE.
  */
 
 import type { TKF92Params } from './tkf';
@@ -48,6 +50,7 @@ export async function buildTraceReportSources(
     opts: any,
     params: TKF92Params,
     rngSeed: number,
+    ctx?: { bdmmTypes?: string[] },
 ): Promise<ReportSource[]> {
     const sources: ReportSource[] = [];
 
@@ -216,6 +219,49 @@ export async function buildTraceReportSources(
         }));
     }
 
+    // --- BDMM: per-type PREVALENCE I_i(age), one series per type ------------------------------
+    // The deterministic multi-type birth-death-migration expected-trajectory (BDMM-Prime's
+    // prevalence): forward ODE `dI/dτ = [diag(λ−μ−ψ) + Gᵀ] I`, seeded at the origin with the
+    // uniform type-prior, mapped to the age axis (present = 0).  A pure READOUT of the sampled
+    // (bdmm.Re, bdmm.delta, bdmm.s, bdmm.migration) slots — DB-neutral.
+    if (opts.bdmm) {
+        const { bdmmPrevalenceTrajectory } = await import('./timetree/bdmm');
+        const { lambdaMuPsiFromReDeltaS, bdskyTreeStats } = await import('./timetree/bdsky');
+        const { nodeTimesFromState } = await import('./tree-state');
+        const types: string[] = (ctx?.bdmmTypes && ctx.bdmmTypes.length > 0) ? ctx.bdmmTypes : [];
+        const rho = opts.bdmmRho !== undefined && opts.bdmmRho !== '' ? parseFloat(opts.bdmmRho) : 0;
+        sources.push({
+            outputType: 'trajectory', name: 'bdmm-prevalence', label: 'prevalence', timeLabel: 'age',
+            extract(sample: TraceSample) {
+                const re = sample.extra.get('bdmm.Re');
+                const delta = readScalar(sample.extra, 'bdmm.delta');
+                const s = readScalar(sample.extra, 'bdmm.s');
+                const migSlot = sample.extra.get('bdmm.migration');
+                const nodeTimes = nodeTimesFromState(sample.extra);
+                if (!re || delta === undefined || s === undefined || !nodeTimes) return [];
+                const Re = re.value as number[];
+                const K = Re.length;
+                if (K < 1) return [];
+                const mig = migSlot ? (migSlot.value as number[]) : new Array<number>(K * (K - 1)).fill(0);
+                const lambda: number[] = [], mu: number[] = [], psi: number[] = [];
+                for (let i = 0; i < K; i++) {
+                    const q = lambdaMuPsiFromReDeltaS(Re[i], delta, s);
+                    lambda.push(q.lambda); mu.push(q.mu); psi.push(q.psi);
+                }
+                const { rootAge } = bdskyTreeStats(sample.history.tree, nodeTimes, rho);
+                if (!(rootAge > 0)) return [];
+                const traj = bdmmPrevalenceTrajectory(K, lambda, mu, psi, mig, rootAge);
+                if (!traj) return [];
+                const labelOf = (i: number) => (types[i] ?? `type${i}`);
+                const pts = [];
+                for (const p of traj) {
+                    for (let i = 0; i < K; i++) pts.push({ time: p.age, value: p.prevalence[i], series: labelOf(i) });
+                }
+                return pts;
+            },
+        });
+    }
+
     return sources;
 }
 
@@ -249,5 +295,6 @@ function makeNeAgeSource(
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- raw commander opts
 export function wantsTraceReports(opts: any): boolean {
     return !!(opts.sampleSiteOmega || opts.sampleRaserPersite || opts.branchSiteOmega
-        || opts.bdsir || opts.phydyn || opts.growthCoalescentExp || opts.growthCoalescentLogistic);
+        || opts.bdsir || opts.phydyn || opts.growthCoalescentExp || opts.growthCoalescentLogistic
+        || opts.bdmm);
 }
