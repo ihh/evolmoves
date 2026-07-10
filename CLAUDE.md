@@ -27,11 +27,25 @@ drift (checking them is also the fast repo-tidy checklist):
 by written proposal + explicit approval (see the dedicated section below). If code and
 LaTeX disagree, the LaTeX is right.
 
-**Doc-hierarchy taxonomy** (so a tidy is a quick sort, not a survey): `doc/` root = the
-how-we-work guides; `doc/plans/` = ACTIVE plans; `doc/proposals/` = design proposals +
-LaTeX-amendment proposals; `doc/archive/` (+ `/proposals`) = completed / handoff /
-retracted / superseded; `doc/findings/` = investigation results. Move a doc to `archive/`
-as it completes (don't let them pile up) and fix its in-repo path references when you move it.
+**Doc-hierarchy taxonomy** (so a tidy is a quick sort, not a survey). Each directory has a
+`README.md` that is the authoritative, expanded policy — the summary here must stay in sync
+with them:
+- `doc/` root = the how-we-work guides + stable reference docs (methodology, debugging,
+  plugin-author guide, migration playbook, the BEAST-compatibility matrix).
+- `doc/plans/` = **ACTIVE** plans (work intended/in-progress, not yet finished). Graduates to
+  `archive/` when its work fully ships. See `doc/plans/README.md`.
+- `doc/proposals/` = **OPEN** design + LaTeX-amendment proposals (awaiting approval or not yet
+  applied). An APPLIED / retracted / superseded proposal moves to `doc/archive/proposals/`.
+  See `doc/proposals/README.md`.
+- `doc/archive/` (+ `/proposals`) = completed / handoff / kickoff / retracted / superseded.
+  Only grows. See `doc/archive/README.md`.
+- `doc/findings/` = investigation results (the lab notebook). These **stay** — they are NOT
+  archived when they age; a superseded finding gets a pointer to its successor, not a move.
+  See `doc/findings/README.md`.
+
+Move a doc onward **as its status changes** (don't let completed work pile up in `plans/`
+or applied amendments in `proposals/`), prefer `git mv`, and **fix its in-repo path
+references** (grep `doc/`, `CLAUDE.md`, `README.md`, code comments) when you move it.
 
 ## Current state (last updated 2026-07-08)
 
