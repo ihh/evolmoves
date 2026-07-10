@@ -327,12 +327,12 @@ export const treePriorRegistry: TreePriorDescriptor[] = [
         description: 'Structured (multi-deme) coalescent with migration.', flagKey: 'masco', cliFlag: '--masco',
         exclusiveGroup: 'tree-prior', impliesTimeTree: true, outputs: ['timed-tree', 'node-label'],
         requiresLeafAnnotations: ['phylogeography.deme'],
-        optionKeys: ['mascoDemeData', 'mascoNe', 'mascoMigration', 'mascoNePrior', 'mascoMigPrior', 'weightMascoNe', 'weightMascoMigration'],
+        optionKeys: ['mascoDemeData', 'mascoNe', 'mascoMigration', 'mascoNePrior', 'mascoMigPrior', 'mascoNeIntervals', 'mascoNeChangeTimes', 'weightMascoNe', 'weightMascoMigration'],
         // (M8) --masco-deme-data (leaf→deme TSV) is REQUIRED for the run (CLI refuses without it, cli:1287).
         requiredOptionKeys: ['mascoDemeData'],
-        // (M2) MASCOT and the Lemey trait-CTMC are both single-trait phylogeography models; the CLI
-        // hard-rejects the combo — declare it so the builder + UI catch it too (symmetric with trait-ctmc).
-        conflictsWith: ['trait-ctmc'],
+        // MASCO (the structured-coalescent GENEALOGY prior) COMPOSES with the Lemey trait-CTMC (a
+        // trait-LIKELIHOOD factor) — they own different factors — provided they read DISTINCT leaf-
+        // annotation kinds (--trait-kind ≠ MASCO's phylogeography.deme; enforced in the CLI).
         // (M3) MASCO is a structured-coalescent tree prior chosen under Trees — the Phylogeography panel
         // shows this wayfinding note (even when inactive) so users know where structured phylogeography lives.
         groupNotes: [{
@@ -353,10 +353,15 @@ export const treePriorRegistry: TreePriorDescriptor[] = [
             const parseList = (v: any) => String(v).split(',').map((s: string) => parseFloat(s.trim()));
             const initNe = opts.mascoNe ? parseList(opts.mascoNe) : undefined;
             const initMig = opts.mascoMigration ? parseList(opts.mascoMigration) : undefined;
-            if (initNe && initNe.length !== K) { process.stderr.write(`Error: --masco-ne needs ${K} values (one per deme), got ${initNe.length}\n`); process.exit(1); }
+            // Skyline Ne(t): L equidistant intervals (--masco-ne-intervals) OR explicit boundaries
+            // (--masco-ne-change-times, ascending ages).  L=1 (the default) = constant Ne.
+            const neChangeTimes = opts.mascoNeChangeTimes ? parseList(opts.mascoNeChangeTimes) : undefined;
+            const neIntervals = neChangeTimes ? neChangeTimes.length + 1 : (opts.mascoNeIntervals !== undefined ? Math.round(parseFloat(String(opts.mascoNeIntervals))) : undefined);
+            const L = neIntervals ?? 1;
+            if (initNe && initNe.length !== K && initNe.length !== L * K) { process.stderr.write(`Error: --masco-ne needs ${K} (per-deme) or ${L * K} (per-interval-per-deme) values, got ${initNe.length}\n`); process.exit(1); }
             if (initMig && initMig.length !== K * (K - 1)) { process.stderr.write(`Error: --masco-migration needs ${K * (K - 1)} values (K(K-1) off-diagonal), got ${initMig.length}\n`); process.exit(1); }
             return mascotTerm({
-                demes, annotationKind: 'phylogeography.deme', initNe, initMig,
+                demes, annotationKind: 'phylogeography.deme', initNe, initMig, neIntervals, neChangeTimes,
                 neHyperRate: opts.mascoNePrior !== undefined ? num(opts.mascoNePrior) : undefined,
                 migPriorRate: opts.mascoMigPrior !== undefined ? num(opts.mascoMigPrior) : undefined,
                 neWeight: num(opts.weightMascoNe ?? '1'),
