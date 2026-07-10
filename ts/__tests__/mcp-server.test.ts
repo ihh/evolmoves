@@ -31,7 +31,7 @@ describe('mcp/server — tools/list', () => {
         try {
             const { tools } = await client.listTools();
             expect(tools.map((t) => t.name).sort()).toEqual(
-                ['build_run', 'check_composition', 'describe_model', 'get_diagnostics', 'launch', 'list_models', 'stop', 'summarize_results'],
+                ['build_run', 'check_composition', 'describe_model', 'get_diagnostics', 'import_beast', 'launch', 'list_models', 'stop', 'summarize_results'],
             );
             for (const t of tools) {
                 expect(typeof t.description).toBe('string');

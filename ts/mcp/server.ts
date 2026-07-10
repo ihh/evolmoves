@@ -9,15 +9,12 @@
  * barrel — the SDK + stdio transport are node-only.
  *
  * The read/build tools (READ-ONLY or PURE-BUILD): `list_models`, `describe_model`,
- * `check_composition`, `build_run`.  Increment 2 adds the run-lifecycle tools `launch`,
- * `get_diagnostics`, `stop`, `summarize_results`, which dispatch to an IN-PROCESS {@link NodeRunHost}
- * constructed here at startup (the server runs the MCMC itself — no spawned subprocess).  All tool
- * JSON-Schema inputs are `AGENT_TOOLS`, projected from the plugin registry.
+ * `check_composition`, `build_run`, `import_beast` (BEAST XML → BuilderConfig).  Increment 2 adds the
+ * run-lifecycle tools `launch`, `get_diagnostics`, `stop`, `summarize_results`, which dispatch to an
+ * IN-PROCESS {@link NodeRunHost} constructed here at startup (the server runs the MCMC itself — no
+ * spawned subprocess).  All tool JSON-Schema inputs are `AGENT_TOOLS`, projected from the plugin registry.
  *
  * ─────────────────────────────────────────────────────────────────────────────────────────────
- * DEFERRED — NOT yet on this surface:
- *   - `import_beast` — needs `beastToBuilderConfig` (BEAST XML → BuilderConfig) → a separate track.
- *
  * SAFETY RAIL (§6/§10): LAUNCH is AUTONOMOUS — a local run is the user's own compute, so the agent
  * may start/stop runs without a human gate.  The hard human gate is reserved for LEDGER POSTING
  * (publishing a result to the shared crowdsourcing ledger) — and there are NO ledger tools here.

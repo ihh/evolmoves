@@ -33,6 +33,10 @@ import {
     ParsedBeastXML, BeastXmlNode, BeastTaxon,
     findAllNodes, specLeaf,
 } from './beast-xml';
+import { OPTION_SPECS, OptionSpec } from '../options-spec';
+import { PluginDescriptor } from '../plugin-registry';
+import { allPlugins } from '../plugin-registry-index';
+import { BuilderConfig } from '../evolbrew/manifest-builder';
 
 /** One CLI flag the converter emits (or a plain toggle). */
 export interface CliFlag {
@@ -136,6 +140,112 @@ export function beastToEvolMoves(parsed: ParsedBeastXML): BeastConversion {
     return {
         alignmentFasta, dataType, datesTSV, traitTSV, traitName, startingNewick,
         flags, warnings, unsupported, taxa: parsed.taxa.map(t => t.id),
+    };
+}
+
+// ============================================================================
+// BuilderConfig projection (S1 — round-trip through the shared funnel)
+// ============================================================================
+
+/**
+ * The BEAST → EvolMoves conversion projected onto a {@link BuilderConfig}, so a BEAST analysis
+ * round-trips through the SAME funnel as the dashboard / CLI / MCP importer:
+ * `validateComposition` → `buildRunManifest` → `buildRunFromConfig`.
+ */
+export interface BeastBuilderConversion {
+    /** Selected plugins + option values + inline Stockholm — a SELF-CONTAINED run config. */
+    config: BuilderConfig;
+    /** Non-fatal warnings carried through from {@link beastToEvolMoves} (fixed-alignment note, …). */
+    warnings: string[];
+    /** BEAST constructs with no EvolMoves equivalent (never silently dropped). */
+    unsupported: UnsupportedConstruct[];
+    /** TSV (leaf<TAB>date) when the XML carries tip dates; else undefined. */
+    datesTSV?: string;
+    /** TSV (leaf<TAB>value) for the deme/discrete trait, when present. */
+    traitTSV?: string;
+    /** The trait's name (`location`, `deme`, …), when a trait TSV is emitted. */
+    traitName?: string;
+}
+
+/** Extract the long flag token (`--foo`) from a commander cliFlag string or a plugin's cliFlag.
+ *  `'-i, --input <file>'` → `'--input'`; `'--gamma <K>'` → `'--gamma'`; `'--gtr'` → `'--gtr'`. */
+function longFlagToken(cliFlag: string | undefined): string | undefined {
+    if (!cliFlag) return undefined;
+    const m = cliFlag.match(/--[A-Za-z0-9][A-Za-z0-9-]*/);
+    return m ? m[0] : undefined;
+}
+
+/**
+ * Project a parsed BEAST XML onto a {@link BuilderConfig} (deliverable S1).  It REUSES
+ * {@link beastToEvolMoves}'s mapping verbatim (the `CliFlag[]` form is kept a thin projection —
+ * NOT rewritten), then maps each emitted flag onto EITHER a plugin activation or an option value via
+ * a single flag→(plugin|option) lookup built from the registry (`allPlugins()`) + `OPTION_SPECS`:
+ *
+ *   - a flag matching a plugin descriptor's `cliFlag` → an `activePlugins` entry (the descriptor `name`);
+ *   - a flag matching an `OPTION_SPECS` value/boolean key → an `optionValues[key]` entry (booleans
+ *     coerced to `true`, everything else kept as the raw string a form yields; `buildManifestOptions`
+ *     runs the SAME `parseOptions` coercion the CLI uses);
+ *   - a value-flag plugin (e.g. `--gamma <K>`, `--calibrate <spec>`) matches BOTH, so it activates the
+ *     plugin AND records the value (the builder requires the value for such plugins);
+ *   - a flag matching NEITHER is recorded in `unsupported` (never silently dropped — the importer's discipline).
+ *
+ * The alignment rows (+ any starting tree) are embedded INLINE as Stockholm in `config.inputData`, so
+ * the emitted config is self-contained (no external file needed for `buildRunManifest`).
+ */
+export function beastToBuilderConfig(parsed: ParsedBeastXML): BeastBuilderConversion {
+    const conv = beastToEvolMoves(parsed);
+
+    // Build the flag→(plugin|option) lookup ONCE from the registry + options-spec (no parallel list).
+    const plugins = allPlugins();
+    const pluginByFlag = new Map<string, PluginDescriptor>();
+    for (const p of plugins) {
+        const key = longFlagToken(p.cliFlag);
+        // First-wins: `allPlugins()` orders tree priors before clocks, so a shared cliFlag like
+        // `--time-tree` (constant-coalescent vs ucln-clock) resolves to the tree-prior descriptor.
+        if (key && !pluginByFlag.has(key)) pluginByFlag.set(key, p);
+    }
+    const optionByFlag = new Map<string, OptionSpec>();
+    for (const s of OPTION_SPECS) {
+        if (s.command !== 'mcmc') continue;
+        const key = longFlagToken(s.cliFlag);
+        if (key && !optionByFlag.has(key)) optionByFlag.set(key, s);
+    }
+
+    const activePlugins: string[] = [];
+    const optionValues: Record<string, string | boolean | undefined> = {};
+    const unsupported: UnsupportedConstruct[] = [...conv.unsupported];
+
+    for (const f of conv.flags) {
+        const lf = longFlagToken(f.flag) ?? f.flag;
+        const plugin = pluginByFlag.get(lf);
+        const opt = optionByFlag.get(lf);
+        if (plugin && !activePlugins.includes(plugin.name)) activePlugins.push(plugin.name);
+        if (opt) {
+            // Coerce to the form representation: a boolean flag → `true`; a value flag → its raw
+            // string (numeric coercion happens downstream in `buildManifestOptions`/`parseOptions`).
+            optionValues[opt.key] = opt.kind === 'boolean' ? true : (f.value ?? true);
+        }
+        if (!plugin && !opt) {
+            unsupported.push({
+                construct: `CLI flag ${f.flag}${f.value !== undefined ? ` ${f.value}` : ''} (from ${f.from})`,
+                reason: 'Emitted by the BEAST importer but maps to no known plugin activation flag or ' +
+                    'option key — cannot be projected into a BuilderConfig.',
+            });
+        }
+    }
+
+    // Embed the alignment (+ starting tree) INLINE as Stockholm so the config is self-contained.
+    const aln = parsed.alignments.find(a => a.rows.size > 0);
+    const config: BuilderConfig = { activePlugins, optionValues };
+    if (aln) config.inputData = toStockholm(aln.rows, conv.startingNewick);
+
+    return {
+        config,
+        warnings: conv.warnings,
+        unsupported,
+        datesTSV: conv.datesTSV,
+        traitTSV: conv.traitTSV,
+        traitName: conv.traitName,
     };
 }
 
