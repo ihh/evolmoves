@@ -277,7 +277,7 @@ COMPLETE at R1–R3 + R6 + the R7 doc correction.**
 Each is independently shippable + reverts cleanly; the only hard order is R7 after R3
 (R7 fills in the history-hook facet) and R5/R7/R8 before their respective sampler programs.
 
-## Intersection with the web-readiness plan (`doc/plans/web-readiness.md`, `f0ce4c4`)
+## Intersection with the web-readiness plan (`doc/archive/web-readiness.md`, `f0ce4c4`)
 
 The web plan and this tidy align, with one overlap to coordinate:
 

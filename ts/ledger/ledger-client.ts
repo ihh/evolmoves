@@ -1,5 +1,5 @@
 /**
- * ledger-client.ts — host-agnostic client for the EvolBrew ledger server (doc/plans/ledger-server.md).
+ * ledger-client.ts — host-agnostic client for the EvolBrew ledger server (doc/archive/ledger-server.md).
  * `fetch`-based, so it runs unchanged in the browser (the web app posts each epoch's block) and in Node 18+
  * (the CLI, tests).  Thin typed wrappers over the server routes; `fetchImpl` is injectable for testing.
  */

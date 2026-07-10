@@ -54,7 +54,7 @@ endorses this framing.  EvolBrew is the manifest construction tool.
   React-native visualization ecosystem (react-msaview / JBrowse-family, below).
 - **Bundling:** a browser bundle of the EvolMoves TS kernel (the SAME source the Node/CLI path uses,
   no fork) + the WASM binary, tree-shaken to what an analysis needs.  Bundler + minification scoped
-  as prep infrastructure (see the execution plan `doc/plans/evolbrew-execution-plan.md`).
+  as prep infrastructure (see the execution plan `doc/archive/evolbrew-execution-plan.md`).
 - **Backend (only if needed):** static site initially — manifest is
   generated client-side and downloaded as a JSON blob.  No server
   required for v1.  Server addition only needed if we want
@@ -395,7 +395,7 @@ execution plan.
    version) with a load-time compat check (refuse-newer / warn-older, per-plugin).  Third-party
    plugins carry `minRegistrySchemaVersion` + `minEvolmovesVersion` and must map to an existing
    codec `specType` (a community plugin is a new UI/config of an existing term, not new inference
-   code).  Full design + effort in `doc/plans/evolbrew-execution-plan.md`.
+   code).  Full design + effort in `doc/archive/evolbrew-execution-plan.md`.
 
 4. **Naming — SETTLED (2026-07-02).**  "EvolBrew" is the internal repo name for the dashboard
    workstream; the product is branded **EvolMoves** at **EvolMoves.org** (see the header note).

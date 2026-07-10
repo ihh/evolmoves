@@ -41,7 +41,7 @@ All three pin the **same** analytic posterior, so the tiers agree with each
 other.  The Rust tier is validated **natively** (`cargo test`) — a WASM build
 was unnecessary for the distributional claim.
 
-## Site-class substitution mixtures — multi-tier parity (doc/plans/site-class-mixtures.md)
+## Site-class substitution mixtures — multi-tier parity (doc/archive/site-class-mixtures.md)
 
 Fast tests (not `test:stat`).  Validate that immutable site-class mixtures
 (`BlockyRateMatrix`: `C` classes, weights `w_c`, per-class `A×A` rate matrices)

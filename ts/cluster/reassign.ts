@@ -56,7 +56,7 @@
  * deterministic relabel of the auxiliary partition (logHR 0) and the subsequent
  * sweep is exact.  It is NOT a strict sampler for column-CHANGING (pair-
  * invalidating) moves — those re-instantiate B via AIS (Tier-2, DP-6/7); see
- * `doc/plans/ais-partition-reinstantiation.md`.
+ * `doc/archive/ais-partition-reinstantiation.md`.
  */
 import { Real, RandomNumberGenerator, logSumExp , Util } from './../mathutil';
 import { History } from '../history';

@@ -4,7 +4,7 @@
 shared-file edits*, so the parallel substitution-axis fan-out is conflict-free — and land the
 EvolBrew plugin-discovery layer as a side effect.
 
-**Alignment:** this IS the `PluginDescriptor` sketched in `doc/plans/evolbrew-dashboard.md`
+**Alignment:** this IS the `PluginDescriptor` sketched in `doc/archive/evolbrew-dashboard.md`
 (§"Plugin discovery"). The same descriptors that drive the CLI here will drive EvolBrew's
 BEAUti-style UI with no per-plugin dashboard code. So the registry is not a throwaway CLI
 mechanism — it's the discovery foundation. We add the CLI-integration fields now and leave the

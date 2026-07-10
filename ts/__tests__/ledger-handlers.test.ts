@@ -1,5 +1,5 @@
 /**
- * ledger server handlers (doc/plans/ledger-server.md §5) over the in-memory StoragePort: manifest signature
+ * ledger server handlers (doc/archive/ledger-server.md §5) over the in-memory StoragePort: manifest signature
  * check, postBlock discovery/confirmation/anti-poaching + rejection paths, the earliest-under-confirmed
  * prefer-short scheduler, the reputation recompute + leaderboard (a veteran-confirmed discoverer outranks a
  * lone poster), and the mutual key-claim endpoint.

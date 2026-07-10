@@ -22,7 +22,7 @@ Extension-I firewall lemma). `f_θ ≡ 0` ⇒ **bit-identical** to today.
 1. `doc/proposals/nn-mcmc-proposal-plan.md` — the reconciliation + **phased build (§5)** + the
    **correctness plan (§6, non-negotiable)** + open decisions (§7). **The spine.**
 2. `doc/proposals/nn-mcmc-proposal-design.md` — the underlying design (the MDP framing, the net).
-3. `doc/plans/evolbrew-execution-plan.md` §0D — the groundwork scope + decisions (10)–(12).
+3. `doc/archive/evolbrew-execution-plan.md` §0D — the groundwork scope + decisions (10)–(12).
 4. `ts/priors.ts` lines ~485–582 — the `candidateScorer` seam doc-comment + `AttachScorerCtx` +
    **the CORRECTNESS OBLIGATION** (read this verbatim before touching the scorer).
 

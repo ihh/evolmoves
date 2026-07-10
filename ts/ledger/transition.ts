@@ -1,6 +1,6 @@
 /**
  * Assemble + sign a ledger block from an actual MCMC state transition — the client side of the wire
- * protocol's "submit" step (see `doc/plans/evolbrew-execution-plan.md`).  Ties together `H(state)`
+ * protocol's "submit" step (see `doc/archive/evolbrew-execution-plan.md`).  Ties together `H(state)`
  * (`./state-digest`), the signed block format (`./block`), and the signing identity (`./identity`).
  */
 import type { Alphabet } from '../sequence';

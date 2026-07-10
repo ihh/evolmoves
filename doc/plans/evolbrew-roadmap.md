@@ -358,4 +358,4 @@ page, and probably not the signed manifest):
   evaluation, so it lives with the model/likelihood config, not the Sampler/Moves panel), and there is **no
   dedicated ledger panel** on the EvolBrew page — a whole panel for one option is premature. Revisit if/when
   the admin options above accumulate. (Decision + rationale: `project-reproducibility-firewall` memory /
-  `doc/plans/ledger-server.md §10`.)
+  `doc/archive/ledger-server.md §10`.)

@@ -17,7 +17,7 @@
  * it is unit-testable with mocked `device.limits` and never needs a live GPU; the
  * async `probeGpuBatchCapacity` just reads `tryGetHost().device.limits` and delegates.
  *
- * Plan: doc/plans/batched-multitry-reattachment.md §3.3.
+ * Plan: doc/archive/batched-multitry-reattachment.md §3.3.
  */
 import { tryGetHost } from './host';
 

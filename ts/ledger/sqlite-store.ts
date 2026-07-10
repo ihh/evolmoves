@@ -1,6 +1,6 @@
 /**
  * sqlite-store.ts — the production {@link StoragePort} backed by SQLite (better-sqlite3).  Same interface as
- * InMemoryStore, so no handler changes (doc/plans/ledger-server.md §1, §7).  Schema is single-item /
+ * InMemoryStore, so no handler changes (doc/archive/ledger-server.md §1, §7).  Schema is single-item /
  * key-access with `manifestId`-indexed blocks — deliberately DynamoDB-shaped, so the eventual DynamoDbStore
  * is the same methods over a single table.  better-sqlite3 is synchronous; the async signatures resolve
  * immediately.  This module imports a native addon, so it must NOT enter the browser import closure (server /

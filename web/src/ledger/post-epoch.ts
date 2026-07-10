@@ -4,7 +4,7 @@
  * the MAIN thread — where the contributor key lives — we run the client-side manifest-role PRE-FLIGHT, submit
  * the manifest (idempotent, the contributor self-owns it) and sign + post the attested block.  Called
  * fire-and-forget from the run's `done` handler, so a ledger failure never disturbs the local trace
- * (doc/plans/ledger-server.md).
+ * (doc/archive/ledger-server.md).
  */
 import { utf8ToBytes } from '@noble/hashes/utils.js';
 import { LedgerClient } from '../../../ts/ledger/ledger-client';

@@ -60,7 +60,7 @@ natural-language → config mapping and no NL narration of results.
 ## 2. The agentic loop
 
 The existing product loop is **specify → run → diagnose → iterate** (see
-`doc/plans/evolbrew-dashboard.md`, `doc/plans/evolbrew-execution-plan.md`). The
+`doc/archive/evolbrew-dashboard.md`, `doc/archive/evolbrew-execution-plan.md`). The
 agent slots into every step. The dream is that the human states a goal in plain
 language and supervises; the agent does the mechanical composition, launching,
 reading of diagnostics, and tuning — surfacing decisions, never hiding them.
@@ -173,7 +173,7 @@ importer's never-silently-drop discipline).
 
 Launch via the in-browser Web Worker (`web/src/.../sampler.worker.ts`, streaming
 `onThinnedSample`) for interactive runs, or the CLI/ledger path for heavy runs
-(`doc/plans/evolbrew-ledger-server.md` — signed, content-addressed increments;
+(`doc/archive/evolbrew-ledger-server.md` — signed, content-addressed increments;
 volunteer browsers via a shared URL). The agent starts the run, watches the stream,
 and can cooperatively stop (`MCMCConfig.shouldStop`).
 
@@ -187,7 +187,7 @@ ASDSF is 0.08 > 0.01 → not converged; `reattachMtm` accepts at 3% while
 iterations."* Output: a **config delta restricted to SAFE edits**.
 
 **Safety rail (load-bearing):** the v3 checkpoint-edit-resume story
-(`doc/plans/evolbrew-dashboard.md`) already defines the *safe-delta boundary* —
+(`doc/archive/evolbrew-dashboard.md`) already defines the *safe-delta boundary* —
 operator weights and adaptation step-sizes may change mid-run; the likelihood model
 and tree prior may **not** (they change the target and invalidate burn-in). The
 agent's proposals are constrained to that boundary, and every edit is recorded in

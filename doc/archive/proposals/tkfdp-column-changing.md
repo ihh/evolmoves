@@ -17,7 +17,7 @@ explains why it is necessary, and (4) lists the downstream TypeScript / test /
 doc changes. Nothing under `doc/tex/` is staged, committed, or pushed.
 
 This formalises the design **already resolved on paper** by IHH in
-`doc/plans/ais-partition-reinstantiation.md` §R.3 (the adopted joint-sampling
+`doc/archive/ais-partition-reinstantiation.md` §R.3 (the adopted joint-sampling
 scheme) and `doc/archive/f25b-dp-column-clustering.md` §4bis. It transcribes that
 resolved design into spec house style; it does **not** introduce new design.
 

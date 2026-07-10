@@ -96,7 +96,7 @@ formalises; the coordinate seam is its natural extension and does not need a new
 
 ## 5. Cross-references
 
-- BMTR plan + LaTeX: `doc/plans/batched-multitry-reattachment.md`, `doc/tex/batch-reattach.tex`
+- BMTR plan + LaTeX: `doc/archive/batched-multitry-reattachment.md`, `doc/tex/batch-reattach.tex`
   (`\secref{batchreattach}`).
 - NN kernel: `doc/plans/nn-kernel-kickoff.md`, `doc/tex/nn-kernel.tex`
   (`\secref{nnresidual}`/`\secref{nnkernel}`), `doc/archive/proposals/nn-candidate-scorer-latex-amendment.md`.

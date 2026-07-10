@@ -1,7 +1,7 @@
 /**
  * storage.ts — the EvolBrew ledger server's persistence abstraction.  Handlers depend ONLY on this
  * interface, never on a concrete database, so the SQLite impl (now) and a DynamoDB impl (later) are drop-in
- * (doc/plans/ledger-server.md §1, §7).  The interface is deliberately key-access / single-item (no
+ * (doc/archive/ledger-server.md §1, §7).  The interface is deliberately key-access / single-item (no
  * cross-row transactions), which is exactly what makes it lift to DynamoDB.  All methods are async so the
  * (synchronous) in-memory + SQLite stores and the (asynchronous) DynamoDB store share one signature.
  */
@@ -23,7 +23,7 @@ export interface ManifestRecord {
     tier: LedgerTier;                   // execution tier — bit-exact (wasm-f64) vs statistical (gpu-f32); fixed per chain
     createdAt: number;
     // Two unguessable capability tokens (visibility control, no auth server): share the data URL to reveal the
-    // sequences + results, the board URL to reveal who contributed — independently (doc/plans/ledger-server.md §2).
+    // sequences + results, the board URL to reveal who contributed — independently (doc/archive/ledger-server.md §2).
     dataToken: string;
     boardToken: string;
     // --- MUTABLE owner policy (NOT part of the signed manifest — doc/proposals/ledger-admin-page.md "Open

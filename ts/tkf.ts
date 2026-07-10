@@ -135,7 +135,7 @@ export type TKF92Params = {
 // registries; the runner is model-agnostic, calls whichever model's
 // `*ParamsFromState` matches its `evalLL` builder.
 //
-// WHICH FOLD PATTERN? (R2 — see doc/plans/extension-surface-tidy.md)
+// WHICH FOLD PATTERN? (R2 — see doc/archive/extension-surface-tidy.md)
 //   (1) Retuning a BUILT-IN TKF92 likelihood parameter (the substitution Q, the
 //       indel λ/μ/r, the Γ/I rate structure)?  Declare the slot HERE and let
 //       `tkf92ParamsFromState` fold it — the GTR / +Γ / +I / indel-rate terms do.
