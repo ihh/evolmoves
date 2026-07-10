@@ -8,20 +8,19 @@
  * BROWSER agent (Host B) reuses without any SDK import.  Keep this module OUT of `ts/browser.ts`'s
  * barrel — the SDK + stdio transport are node-only.
  *
- * The four v1 tools (all READ-ONLY or PURE-BUILD): `list_models`, `describe_model`,
- * `check_composition`, `build_run`.  Their JSON-Schema input schemas are `AGENT_TOOLS`, projected
- * from the plugin registry (so they never drift from the CLI/UI).
+ * The read/build tools (READ-ONLY or PURE-BUILD): `list_models`, `describe_model`,
+ * `check_composition`, `build_run`.  Increment 2 adds the run-lifecycle tools `launch`,
+ * `get_diagnostics`, `stop`, `summarize_results`, which dispatch to an IN-PROCESS {@link NodeRunHost}
+ * constructed here at startup (the server runs the MCMC itself — no spawned subprocess).  All tool
+ * JSON-Schema inputs are `AGENT_TOOLS`, projected from the plugin registry.
  *
  * ─────────────────────────────────────────────────────────────────────────────────────────────
- * DEFERRED — NOT in v1 (scope boundary; the surface is incomplete BY DESIGN):
- *   - `launch` / `stop` / `get_diagnostics` / `summarize_results` — need the CLI-run host
- *     (a running-chain lifecycle) → MCP increment 2.
+ * DEFERRED — NOT yet on this surface:
  *   - `import_beast` — needs `beastToBuilderConfig` (BEAST XML → BuilderConfig) → a separate track.
  *
- * SAFETY RAIL (§6/§10): the v1 tools have NO side effects.  When the deferred write tools land,
- * any ledger-write or run-launch MUST be HUMAN-GATED — the agent PROPOSES, a human CONFIRMS before
- * anything executes or is posted to the crowdsourcing ledger.  This server exposes no autonomous
- * side-effecting capability, and increment 2 inherits that rule.
+ * SAFETY RAIL (§6/§10): LAUNCH is AUTONOMOUS — a local run is the user's own compute, so the agent
+ * may start/stop runs without a human gate.  The hard human gate is reserved for LEDGER POSTING
+ * (publishing a result to the shared crowdsourcing ledger) — and there are NO ledger tools here.
  * ─────────────────────────────────────────────────────────────────────────────────────────────
  */
 
@@ -33,6 +32,7 @@ import {
 } from '@modelcontextprotocol/sdk/types.js';
 import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
 import { AGENT_TOOLS, callAgentTool } from '../agent/tools';
+import { NodeRunHost } from './run-host';
 
 /** Server identity (name/version reported to the MCP client at initialize). */
 export const MCP_SERVER_INFO = { name: 'evolmoves', version: '1.0.0' } as const;
@@ -44,8 +44,11 @@ export const MCP_SERVER_INFO = { name: 'evolmoves', version: '1.0.0' } as const;
  */
 export function createMcpServer(): Server {
     const server = new Server(MCP_SERVER_INFO, { capabilities: { tools: {} } });
+    // The in-process run host backing the run-lifecycle tools (launch/get_diagnostics/stop/
+    // summarize_results).  One host per server ⇒ its run registry lives for the server's lifetime.
+    const runHost = new NodeRunHost();
 
-    // tools/list — the four v1 tool descriptors (JSON-Schema input), straight from Layer 1.
+    // tools/list — the tool descriptors (JSON-Schema input), straight from Layer 1.
     server.setRequestHandler(ListToolsRequestSchema, async () => ({
         tools: AGENT_TOOLS.map((t) => ({
             name: t.name,
@@ -54,13 +57,14 @@ export function createMcpServer(): Server {
         })),
     }));
 
-    // tools/call — dispatch to the host-agnostic Layer-1 function; return the result as JSON text.
-    // A thrown error (unknown tool / unknown model / malformed-incomplete config) becomes an
-    // `isError` tool result rather than a protocol-level failure, so the agent can read the reason.
+    // tools/call — dispatch to the host-agnostic Layer-1 function (run-lifecycle tools go to the
+    // in-process host); return the result as JSON text.  A thrown error (unknown tool / unknown
+    // model / malformed-incomplete config / not-finished run) becomes an `isError` tool result
+    // rather than a protocol-level failure, so the agent can read the reason.
     server.setRequestHandler(CallToolRequestSchema, async (request) => {
         const { name, arguments: args } = request.params;
         try {
-            const result = callAgentTool(name, (args ?? {}) as Record<string, unknown>);
+            const result = await callAgentTool(name, (args ?? {}) as Record<string, unknown>, runHost);
             return { content: [{ type: 'text' as const, text: JSON.stringify(result, null, 2) }] };
         } catch (e) {
             return {

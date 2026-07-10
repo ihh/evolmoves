@@ -26,12 +26,12 @@ function parseToolResult(result: { content: Array<{ type: string; text?: string 
 }
 
 describe('mcp/server — tools/list', () => {
-    it('advertises exactly the four v1 tools, each with a JSON-Schema input', async () => {
+    it('advertises the read/build + run-lifecycle tools, each with a JSON-Schema input', async () => {
         const { client, close } = await connectedClient();
         try {
             const { tools } = await client.listTools();
             expect(tools.map((t) => t.name).sort()).toEqual(
-                ['build_run', 'check_composition', 'describe_model', 'list_models'],
+                ['build_run', 'check_composition', 'describe_model', 'get_diagnostics', 'launch', 'list_models', 'stop', 'summarize_results'],
             );
             for (const t of tools) {
                 expect(typeof t.description).toBe('string');
@@ -83,4 +83,38 @@ describe('mcp/server — tools/call', () => {
     it('reports the server identity', () => {
         expect(MCP_SERVER_INFO.name).toBe('evolmoves');
     });
+
+    it('runs a launch → get_diagnostics round-trip over the in-process run host', async () => {
+        const INLINE_STK = [
+            '# STOCKHOLM 1.0',
+            '#=GF NH ((a:.1,b:.3)x:.2,(c:.4,d:.2)y:.1)z;',
+            'a         ACGTA',
+            'b         ACGTA',
+            'c         AGGTC',
+            'd         AGGTC',
+            '//',
+            '',
+        ].join('\n');
+        const tick = (): Promise<void> => new Promise((r) => setImmediate(r));
+        const { client, close } = await connectedClient();
+        try {
+            const launched = parseToolResult(await client.callTool({
+                name: 'launch',
+                arguments: { activePlugins: [], inputData: INLINE_STK, alphabet: 'dna', optionValues: { iterations: '30', thinning: '2', burnIn: '0', seed: '1' } },
+            }) as never) as { runId: string };
+            expect(launched.runId).toMatch(/^run-/);
+
+            let diag = { status: 'running', iter: 0, totalIters: 0 };
+            for (let i = 0; i < 200_000; i++) {
+                diag = parseToolResult(await client.callTool({ name: 'get_diagnostics', arguments: { runId: launched.runId } }) as never) as typeof diag;
+                if (diag.status !== 'running') break;
+                await tick();
+            }
+            expect(diag.status).toBe('done');
+            expect(diag.iter).toBe(30);
+            expect(diag.totalIters).toBe(30);
+        } finally {
+            await close();
+        }
+    }, 30_000);
 });

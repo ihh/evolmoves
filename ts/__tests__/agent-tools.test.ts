@@ -140,9 +140,9 @@ describe('agent/tools — buildRun', () => {
 });
 
 describe('agent/tools — AGENT_TOOLS descriptors + callAgentTool dispatcher', () => {
-    it('exposes exactly the four v1 tools with JSON-Schema input schemas', () => {
+    it('exposes the read/build + run-lifecycle tools with JSON-Schema input schemas', () => {
         expect(AGENT_TOOLS.map((t) => t.name).sort()).toEqual(
-            ['build_run', 'check_composition', 'describe_model', 'list_models'],
+            ['build_run', 'check_composition', 'describe_model', 'get_diagnostics', 'launch', 'list_models', 'stop', 'summarize_results'],
         );
         for (const t of AGENT_TOOLS) {
             expect(typeof t.description).toBe('string');
@@ -156,12 +156,19 @@ describe('agent/tools — AGENT_TOOLS descriptors + callAgentTool dispatcher', (
         expect(props.category.enum).toEqual(expect.arrayContaining(['tree-prior', 'substitution']));
     });
 
-    it('callAgentTool dispatches by name to the Layer-1 functions', () => {
-        expect(callAgentTool('list_models', { category: 'tree-prior' })).toHaveLength(
+    it('callAgentTool dispatches by name to the Layer-1 functions', async () => {
+        expect(await callAgentTool('list_models', { category: 'tree-prior' })).toHaveLength(
             listModels({ category: 'tree-prior' }).length,
         );
-        const cc = callAgentTool('check_composition', { activePlugins: ['gtr', 'cat'] }) as { ok: boolean };
+        const cc = await callAgentTool('check_composition', { activePlugins: ['gtr', 'cat'] }) as { ok: boolean };
         expect(cc.ok).toBe(false);
-        expect(() => callAgentTool('no_such_tool', {})).toThrow(/unknown tool/);
+        await expect(callAgentTool('no_such_tool', {})).rejects.toThrow(/unknown tool/);
+    });
+
+    it('run-lifecycle tools report "not available" when no RunHost is wired', async () => {
+        await expect(callAgentTool('launch', { activePlugins: [], inputData: '' })).rejects.toThrow(/run-lifecycle not available/);
+        await expect(callAgentTool('get_diagnostics', { runId: 'run-1' })).rejects.toThrow(/run-lifecycle not available/);
+        await expect(callAgentTool('stop', { runId: 'run-1' })).rejects.toThrow(/run-lifecycle not available/);
+        await expect(callAgentTool('summarize_results', { runId: 'run-1' })).rejects.toThrow(/run-lifecycle not available/);
     });
 });

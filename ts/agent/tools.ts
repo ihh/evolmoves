@@ -19,12 +19,15 @@
  * Layer 2 (`ts/mcp/server.ts`), which is NOT in the browser barrel.
  *
  * ─────────────────────────────────────────────────────────────────────────────────────────────
- * SAFETY RAIL (§6/§10 — encode it NOW, even though the write tools are DEFERRED):
- * every tool here is READ-ONLY or PURE-BUILD (it composes a `manifest.json` object in memory; it
- * does NOT launch a run, mutate a live chain, or write to the crowdsourcing ledger).  Any FUTURE
- * ledger-write or run-launch tool (increment 2: `launch`/`stop`/`apply_edit`, and any ledger post)
- * MUST be HUMAN-GATED — the agent PROPOSES a config/edit and a human CONFIRMS before it executes.
- * No autonomous side effect is permitted through this surface.  Increment 2 inherits this rule.
+ * SAFETY RAIL (§6/§10):
+ * The read/build tools here are READ-ONLY or PURE-BUILD (they compose a `manifest.json` object in
+ * memory).  Increment 2 adds the RUN-LIFECYCLE tools (`launch`/`get_diagnostics`/`stop`/
+ * `summarize_results`), which DO start/observe/stop an in-process MCMC run.  Per §6/§10, LAUNCH is
+ * AUTONOMOUS — a local run is the user's OWN compute, so the agent may start/stop it without a human
+ * gate.  The hard human gate is reserved for LEDGER POSTING (publishing a result to the shared
+ * crowdsourcing ledger) — and there are NO ledger tools on this surface.  The run-lifecycle tools
+ * execute through an INJECTED {@link RunHost} (Node-only `NodeRunHost`; a browser could inject its
+ * worker host); when no host is wired they report "run-lifecycle not available on this host".
  * ─────────────────────────────────────────────────────────────────────────────────────────────
  */
 
@@ -255,6 +258,91 @@ export function buildRun(config: BuilderConfig): BuildRunResult {
 }
 
 // ============================================================================================
+// Run lifecycle — the pluggable RunHost (increment 2)
+// ============================================================================================
+
+/** The lifecycle state of a launched run. */
+export type RunStatus = 'running' | 'done' | 'cancelled' | 'error';
+
+/** A non-blocking snapshot of a run's progress + mixing, returned by `get_diagnostics`. */
+export interface RunDiagnostics {
+    runId: string;
+    status: RunStatus;
+    /** Iterations committed so far (≤ `totalIters`). */
+    iter: number;
+    /** The configured iteration budget (`--iterations`). */
+    totalIters: number;
+    /** Overall move acceptance rate over the run so far, in [0,1]. */
+    acceptRate: number;
+    /** Effective sample size of the log-likelihood trace (present once enough thinned samples exist). */
+    ess?: number;
+    /** Average standard deviation of split frequencies (multi-chain only; absent for a single chain). */
+    asdsf?: number;
+    /** Failure message when `status === 'error'`. */
+    error?: string;
+}
+
+/** One inference artifact produced by `summarize` (beyond the consensus tree + alignment). */
+export interface RunOutputArtifact {
+    /** A stable artifact tag (`'alignment'` / `'tree'` / a plugin `OutputType`). */
+    type: string;
+    /** A suggested filename (e.g. `consensus.fasta`). */
+    name: string;
+    /** The artifact's text content. */
+    content: string;
+}
+
+/** The consensus + artifacts a finished run yields, returned by `summarize_results`. */
+export interface RunSummary {
+    runId: string;
+    /** Iterations actually run. */
+    iterations: number;
+    /** Number of thinned post-burn-in samples the consensus was decoded from. */
+    samples: number;
+    /** Log-likelihood at the end of the chain. */
+    finalLogL: number;
+    /** Maximum-clade-credibility consensus tree, rooted Newick (with clade annotations). */
+    consensusNewick: string;
+    /** MEA (maximum-expected-accuracy) consensus alignment, as FASTA text. */
+    consensusAlignment: string;
+    /** Additional per-output artifacts (the consensus tree + alignment, plus any plugin outputs). */
+    artifacts: RunOutputArtifact[];
+}
+
+/**
+ * A pluggable in-process run executor.  The capability layer stays browser-safe (this is an
+ * interface only — no node builtins, no run execution here); a concrete host is INJECTED into
+ * {@link callAgentTool} (Node-only `ts/mcp/run-host.ts:NodeRunHost`, or a browser worker host).
+ * Launch/stop are autonomous (a local run is the user's own compute — see the safety rail above).
+ */
+export interface RunHost {
+    /** Start a run from a builder config; returns immediately with the new run's id (never blocks). */
+    launch(config: BuilderConfig): Promise<{ runId: string }>;
+    /** A non-blocking snapshot of the run's progress + mixing. */
+    getDiagnostics(runId: string): RunDiagnostics;
+    /** Cooperatively cancel the run (it ends with `status === 'cancelled'`, its partial trace kept). */
+    stop(runId: string): void;
+    /** Decode the consensus tree + alignment + artifacts.  THROWS if the run has not finished. */
+    summarize(runId: string): RunSummary;
+}
+
+/** The optional module-level default host (a host may register itself once instead of threading it
+ *  through every {@link callAgentTool} call).  An explicit `host` argument still takes precedence. */
+let defaultRunHost: RunHost | undefined;
+
+/** Register the default {@link RunHost} used by the run-lifecycle tools when no explicit host is passed. */
+export function setRunHost(host: RunHost | undefined): void {
+    defaultRunHost = host;
+}
+
+/** Resolve the host to dispatch a run-lifecycle tool to, or throw a clear "not available" error. */
+function requireHost(name: string, host: RunHost | undefined): RunHost {
+    const h = host ?? defaultRunHost;
+    if (!h) throw new Error(`agent/tools: run-lifecycle not available on this host (no RunHost wired for '${name}').`);
+    return h;
+}
+
+// ============================================================================================
 // Tool descriptors (the MCP `tools/list` surface) + the host-agnostic dispatcher
 // ============================================================================================
 
@@ -266,11 +354,38 @@ function categoryEnum(): PluginCategory[] {
 
 const ALPHABET_ENUM: AlphabetPreset[] = ['dna', 'rna', 'protein', 'codon'];
 
+/** The BuilderConfig JSON-Schema (shared by `build_run` and `launch`): a permissive object — the
+ *  rich per-option typing is surfaced via `describe_model` + enforced by validateComposition. */
+const BUILDER_CONFIG_SCHEMA: JSONSchema = {
+    type: 'object',
+    additionalProperties: true,
+    properties: {
+        activePlugins: { type: 'array', items: { type: 'string' }, description: 'Selected plugin names.' },
+        optionValues: { type: 'object', additionalProperties: true, description: 'Raw option values keyed by OPTION_SPECS key (strings/booleans).' },
+        inputPath: { type: 'string', description: 'Path to the input Stockholm alignment (or use inputData for inline content).' },
+        inputData: { type: 'string', description: 'Inline Stockholm alignment content (self-contained manifest).' },
+        modelPath: { type: 'string', description: 'Path to a model JSON file (or use alphabet for a built-in model).' },
+        modelData: { type: 'string', description: 'Inline model JSON content.' },
+        alphabet: { type: 'string', description: 'Alphabet preset/spec when no model file is given (dna/rna/protein/codon or a custom set).' },
+        substModel: { type: 'string', description: 'Built-in substitution model to force with alphabet.' },
+        outputPath: { type: 'string', description: 'Output alignment path.' },
+        tracePath: { type: 'string', description: 'Trace TSV output path.' },
+    },
+};
+
+/** The `{ runId }` input schema shared by the observe/stop/summarize tools. */
+const RUN_ID_SCHEMA: JSONSchema = {
+    type: 'object',
+    additionalProperties: false,
+    required: ['runId'],
+    properties: { runId: { type: 'string', description: 'The run id returned by launch.' } },
+};
+
 /**
- * The four v1 tool descriptors (JSON Schema input, projected from the registry where natural).
- * DEFERRED (NOT in v1 — see `ts/mcp/server.ts` TODO): `launch`/`stop`/`get_diagnostics`/
- * `summarize_results` (need the CLI-run host — increment 2) and `import_beast` (needs
- * `beastToBuilderConfig` — a separate track).
+ * The tool descriptors (JSON Schema input, projected from the registry where natural).  The four
+ * read/build tools (`list_models`/`describe_model`/`check_composition`/`build_run`) need no host; the
+ * four run-lifecycle tools (`launch`/`get_diagnostics`/`stop`/`summarize_results`) dispatch to an
+ * injected {@link RunHost}.  STILL DEFERRED: `import_beast` (needs `beastToBuilderConfig`).
  */
 export function agentTools(): AgentToolDescriptor[] {
     return [
@@ -327,23 +442,39 @@ export function agentTools(): AgentToolDescriptor[] {
             description:
                 'Assemble a runnable manifest.json from a BuilderConfig (selected plugins + option values + ' +
                 'input/model). Validates composition first: returns { ok:false, violations } on an illegal ' +
-                'selection, else { ok:true, manifest }. Builds only — it does NOT launch the run (human-gated).',
-            inputSchema: {
-                type: 'object',
-                additionalProperties: true,   // permissive: the rich per-option typing is surfaced via describe_model + enforced by validateComposition/buildRunManifest
-                properties: {
-                    activePlugins: { type: 'array', items: { type: 'string' }, description: 'Selected plugin names.' },
-                    optionValues: { type: 'object', additionalProperties: true, description: 'Raw option values keyed by OPTION_SPECS key (strings/booleans).' },
-                    inputPath: { type: 'string', description: 'Path to the input Stockholm alignment (or use inputData for inline content).' },
-                    inputData: { type: 'string', description: 'Inline Stockholm alignment content (self-contained manifest).' },
-                    modelPath: { type: 'string', description: 'Path to a model JSON file (or use alphabet for a built-in model).' },
-                    modelData: { type: 'string', description: 'Inline model JSON content.' },
-                    alphabet: { type: 'string', description: 'Alphabet preset/spec when no model file is given (dna/rna/protein/codon or a custom set).' },
-                    substModel: { type: 'string', description: 'Built-in substitution model to force with alphabet.' },
-                    outputPath: { type: 'string', description: 'Output alignment path.' },
-                    tracePath: { type: 'string', description: 'Trace TSV output path.' },
-                },
-            },
+                'selection, else { ok:true, manifest }. Builds only — it does NOT launch the run.',
+            inputSchema: BUILDER_CONFIG_SCHEMA,
+        },
+        {
+            name: 'launch',
+            description:
+                'Start an in-process MCMC run from a BuilderConfig (same shape as build_run). Validates ' +
+                'composition, builds the run inputs + config, and kicks off the chain WITHOUT blocking — ' +
+                'returns { runId } immediately. A local run is your own compute, so this needs no confirmation ' +
+                '(only posting a result to the shared ledger is human-gated). Poll get_diagnostics for progress.',
+            inputSchema: BUILDER_CONFIG_SCHEMA,
+        },
+        {
+            name: 'get_diagnostics',
+            description:
+                'A non-blocking snapshot of a launched run: { status (running/done/cancelled/error), iter, ' +
+                'totalIters, acceptRate, ess?, asdsf?, error? }. ess (log-likelihood ESS) appears once enough ' +
+                'thinned samples exist; asdsf is multi-chain only. Never blocks the chain.',
+            inputSchema: RUN_ID_SCHEMA,
+        },
+        {
+            name: 'stop',
+            description:
+                'Cooperatively cancel a running chain. It halts within a few iterations and ends with ' +
+                "status 'cancelled', its partial trace preserved (so summarize_results still works).",
+            inputSchema: RUN_ID_SCHEMA,
+        },
+        {
+            name: 'summarize_results',
+            description:
+                'Decode a FINISHED run into its consensus: the maximum-clade-credibility tree (Newick), the ' +
+                'MEA consensus alignment (FASTA), and per-output artifacts. Throws if the run is still running.',
+            inputSchema: RUN_ID_SCHEMA,
         },
     ];
 }
@@ -354,11 +485,17 @@ export const AGENT_TOOLS: AgentToolDescriptor[] = agentTools();
 /**
  * The SINGLE host-agnostic dispatcher: map a tool `name` + parsed `args` to its Layer-1 function
  * and return the plain-object result.  BOTH hosts (the MCP server; a future browser agent) call
- * this — the MCP server only adds the transport + the JSON-in/JSON-out envelope.  Throws on an
- * unknown tool name or (for describe_model) an unknown model name; the MCP layer turns a throw into
- * an `isError` tool result.
+ * this — the MCP server only adds the transport + the JSON-in/JSON-out envelope.  The read/build
+ * tools are pure; the run-lifecycle tools (`launch`/`get_diagnostics`/`stop`/`summarize_results`)
+ * dispatch to `host` (or the registered {@link setRunHost} default), and report a clear error when
+ * no host is wired.  Async so `launch` can await the host.  Throws on an unknown tool name (or an
+ * unknown model / a not-finished run); the MCP layer turns a throw into an `isError` tool result.
  */
-export function callAgentTool(name: string, args: Record<string, unknown> = {}): unknown {
+export async function callAgentTool(
+    name: string,
+    args: Record<string, unknown> = {},
+    host?: RunHost,
+): Promise<unknown> {
     switch (name) {
         case 'list_models':
             return listModels(args as ListModelsFilter);
@@ -368,6 +505,17 @@ export function callAgentTool(name: string, args: Record<string, unknown> = {}):
             return checkComposition(args as unknown as CheckCompositionInput);
         case 'build_run':
             return buildRun(args as unknown as BuilderConfig);
+        case 'launch':
+            return requireHost(name, host).launch(args as unknown as BuilderConfig);
+        case 'get_diagnostics':
+            return requireHost(name, host).getDiagnostics(String((args as { runId?: unknown }).runId ?? ''));
+        case 'stop': {
+            const runId = String((args as { runId?: unknown }).runId ?? '');
+            requireHost(name, host).stop(runId);
+            return { ok: true, runId };
+        }
+        case 'summarize_results':
+            return requireHost(name, host).summarize(String((args as { runId?: unknown }).runId ?? ''));
         default:
             throw new Error(`agent/tools: unknown tool '${name}'.`);
     }
