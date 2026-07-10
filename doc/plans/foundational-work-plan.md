@@ -77,7 +77,13 @@ Tier (i) and most of Tier (ii) are already SHIPPED** — the design doc's "TODO"
 - **S2.3 = `buildRunFromConfig`** (Tier (iii) item 8) — the host-agnostic `BuilderConfig → run` path with an
   injected file-resolver. This is **on the critical path for the other tracks**: the MCP-over-Node-CLI host
   and the fast-mode-as-manifest-profile both consume it. Promote it out of "sequence later" — it unblocks
-  tracks A and C.
+  tracks A and C. **NOT STARTED — checkpoint:** this is a LARGE refactor of the ~700-line CLI action body
+  (`ts/cli/evolmoves.ts` ~695–1400, a dozen scattered `fs.readFileSync` threaded through term/history
+  construction), categorically bigger/riskier than the S2.1/S2.2 legality-gate increments. Recommended
+  sub-increments: **(a)** introduce + thread a `FileResolver` seam (CLI=`fs`, web=upload-map) through the
+  reads, behavior-identical; **(b)** extract `buildRunFromConfig`; each with the CLI end-to-end goldens as
+  the gate. **The legality-gate portion of S2 (S2.1 + S2.2) is COMPLETE** — S2.3 is a distinct run-builder
+  concern the plan folded under S2.
 
 Revised sequence: **S2.2 (unify) → S2.3 (`buildRunFromConfig`) → S1 (`beastToBuilderConfig`, retargets onto
 S2.3) → S3 (fixtures) → tracks A/B/C**. `proposeAsync`/`requiresBackend`/full capability-driven runner
