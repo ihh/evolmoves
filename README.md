@@ -102,11 +102,13 @@ the multiple alignment under the TKF92 indel model, and additionally supports:
   Viterbi, MixDom), validated bit-for-bit against the TypeScript reference. The CLI runs CPU/WASM
   (bit-exact, reproducible) by default; `--gpu` opts into the WebGPU backend (faster on large data,
   but not bit-reproducible — a statistical run).
-- **BEAST2 interoperability** — a BEAST2 XML → EvolMoves converter (`ts/io/beast-import.ts`
-  `beastToEvolMoves`) mapping BEAST tree priors (coalescent / exponential- & logistic-growth /
-  Yule / birth-death / FBD / BDSKY / Mascot), substitution + site models (GTR/HKY/JC, +Γ, +I, codon
-  GY94, FUBAR, branch-site), clocks and MRCA calibrations to the corresponding CLI flags; a library
-  of worked example configs (`doc/examples/beast/`) and an honest compatibility matrix
+- **BEAST2 interoperability** — the `evolmoves import <xml>` subcommand converts a BEAST2 XML
+  analysis into a runnable EvolMoves run-manifest + sidecars (wrapping `ts/io/beast-import.ts`),
+  mapping BEAST tree priors (coalescent / exponential- & logistic-growth / Yule / birth-death /
+  FBD / BDSKY / Mascot), substitution + site models (GTR/HKY/JC, +Γ, +I, codon GY94, FUBAR,
+  branch-site), clocks and MRCA calibrations to the corresponding CLI flags; warnings and
+  unsupported constructs are always surfaced (never silently dropped). A library of worked example
+  configs (`doc/examples/beast/`) and an honest compatibility matrix
   (`doc/beast-compatibility-matrix.md`).
 - **Runs in the browser** — the same MCMC kernel compiles to WASM and runs client-side, no
   server required. **EvolBrew** (evolbrew.org) is a web app built on this: a live run
@@ -128,8 +130,9 @@ Add `--gpu` to use the WebGPU compute backend (faster on large alignments; not b
 The default CPU/WASM backend is bit-exact and reproducible.
 
 `npx evolmoves --help` lists every flag (grouped by category). Subcommands `init`
-(build an initial alignment from unaligned FASTA), `consensus-alignment`, and
-`posterior-predictive` cover the surrounding workflow.
+(build an initial alignment from unaligned FASTA), `import` (convert a BEAST2 XML
+into a runnable manifest + sidecars), `launch` (re-run a saved manifest),
+`consensus-alignment`, and `posterior-predictive` cover the surrounding workflow.
 
 No install needed to just try it out: **evolbrew.org** runs the kernel in-browser via WASM,
 with a live dashboard and results view, and lets you optionally contribute compute to a

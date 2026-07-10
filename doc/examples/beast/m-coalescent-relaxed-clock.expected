@@ -1,0 +1,12 @@
+# Expected EvolMoves conversion for m-coalescent-relaxed-clock.xml
+#
+# Tree prior : Coalescent + ConstantPopulation  -> --time-tree (EvolMoves default constant-Ne coalescent)
+# Substitution: GTR                             -> --gtr
+# Site model : (no gamma, no invariant)         -> (none)
+# Clock      : UCRelaxedClockModel (UCLN)       -> --time-tree UCLN relaxed clock (the DEFAULT Mode-2 clock; NOT --strict-clock)
+# Dates      : v2010..v2019 (serial)            -> --dates
+#
+# Target CLI (paths filled by the caller):
+#   evolmoves mcmc -i input.sto -m model.json --time-tree --gtr --dates dates.tsv
+#
+# Flags asserted by the test: --time-tree, --gtr, --dates, NOT --strict-clock

@@ -122,8 +122,8 @@ It NEVER silently drops. Each unmapped construct is pushed onto
 `conversion.unsupported` with a `construct` + a `reason` (the closest EvolMoves
 alternative), and — where a defensible fallback exists (skyline→constant-Ne,
 UCED→UCLN) — that fallback is emitted with a `warning`.
-The caller (a future `evolmoves import` subcommand, or the test harness) prints
-`warnings` + `unsupported` so nothing is lost.
+The caller (the `evolmoves import` subcommand, or the test harness) prints
+`warnings` + `unsupported` to stderr so nothing is lost.
 
 Roll-up over the current matrix (the seven construct tables above, excluding
 the "things EvolMoves has that BEAST does not" table):
