@@ -99,7 +99,7 @@ Evidence cells are condensed to a status + a pointer; the full per-feature detai
 | F3/P1b Parametric growth coalescent (exp + logistic) | ✓ | `ts/timetree/growth-coalescent.ts`, DB-validated. |
 | F3/P2 BDMM (multi-type structured birth-death-migration) | ✓ | `ts/timetree/bdmm.ts`, DB-validated. Remaining increments: ancestral-type reconstruction, sampled origin-frequency vector, time-skyline per-type R_e(t). §3 Phylodynamics. |
 | F3/P3a PhyDyn (ODE-structured SIR coalescent) | ✓ | `ts/timetree/phydyn.ts`, DB-validated; **I(t) trajectory rendering shipped** (trace-averaged `trajectory` report via the OutputType→renderer plumbing). Remaining: structured/multi-deme SEIR PhyDyn. §3 Phylodynamics. |
-| F3/P3b EpiInf / BDMM-Prime | ✗ | Queued next phylodynamics increment. `doc/findings/phylodynamics-roadmap-2026-07-01.md`. §3 Phylodynamics. |
+| F3/P3b EpiInf | ~ | `ts/timetree/epiinf.ts` — the EXACT stochastic-epidemic tree likelihood, v1 the tractable LINEAR birth-death limit via the EpiInf master-equation ODE integration (`\secref{epiinf}`), reduces to `bdskyLogDensity`/`fbdLogDensity` (`epiinf.test.ts`), DB-gated (`_stat_db_epiinf`). `--epiinf` (registry-auto-wired). **Deferred:** the genuinely stochastic density-dependent SIS/SIR case (needs a particle-filter / pseudo-marginal likelihood). BDMM-Prime trajectories separate. §3 Phylodynamics. |
 
 ### F4 — Posterior summaries, model comparison, ecosystem
 
@@ -190,7 +190,18 @@ vs later where it helps.
   bit-reduces to `fbdLogDensity`; DB-gated `_stat_db_fbd_sa`; `--fbd-removal-prob`/`--weight-fbd-sa`).
   **Remaining (deferred, CLI-guarded):** end-to-end integration of degree-2 sampled-ancestor
   nodes with the substitution/alignment likelihood (leaf ⟺ degree 1 today); a generative SBC.
-- **F3/P3b EpiInf / BDMM-Prime** — the queued next increment · *(L)* ·
+- ~~**F3/P3b EpiInf**~~ **v1 SHIPPED (2026-07-10)** — `ts/timetree/epiinf.ts` `epiinfTerm`
+  (`\secref{epiinf}`): the EXACT stochastic-epidemic tree likelihood in its tractable LINEAR
+  birth-death limit, computed by the EpiInf master-equation ODE integration (`integrateEpiinfEQ`
+  RK4 of the E/logQ carriers, never memoised), assembled into the serially-sampled BD density and
+  reducing to the shipped `bdskyLogDensity` (L=1, ρ=0) / `fbdLogDensity` (ρ=1) to integration
+  accuracy. Reparam (R_e, δ, s) with the BDSKY/BDSIR slides; `--epiinf` (registry-auto-wired).
+  Gates: `epiinf.test.ts` (reduction anchors + an INDEPENDENT forward-Euler ODE cross-check +
+  RK4 order-4 convergence), `_stat_db_epiinf` (DB flux vs IS). **Deferred (named):** the genuinely
+  stochastic density-DEPENDENT SIS/SIR case (finite N, β·S·I/N couples the lineages ⇒ no closed
+  form; Vaughan et al. use a PARTICLE FILTER — a pseudo-marginal likelihood incompatible with the
+  deterministic exact-logProb DB kernel without a pseudo-marginal MCMC treatment) · *(L)*.
+- **BDMM-Prime incidence/prevalence trajectories** — the multi-type trajectory sibling · *(M)* ·
   `doc/findings/phylodynamics-roadmap-2026-07-01.md`.
 
 **Later**

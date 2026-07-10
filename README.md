@@ -73,7 +73,9 @@ the multiple alignment under the TKF92 indel model, and additionally supports:
   dated genomes), the multi-type / structured birth-death (`--bdmm`, per-type R_e + between-type
   migration for structured epidemics — the birth-death analog of the structured coalescent), and the
   PhyDyn ODE-structured SIR coalescent (`--phydyn`, a mechanistic epidemic — R₀, recovery rate and
-  prevalence — the coalescent analog of `--bdsir`); node-age
+  prevalence — the coalescent analog of `--bdsir`), and EpiInf (`--epiinf`, the exact
+  stochastic-epidemic tree likelihood — this version the tractable linear birth-death limit giving
+  R_e, becoming-uninfectious rate and sampling proportion); node-age
   fossil calibrations (`--calibrate`) and monophyly constraints
   (`--constraint`, enforced at proposal construction); structured coalescent (MASCO, with
   serial tips) and discrete-trait phylogeography (Lemey CTMC) terms.
