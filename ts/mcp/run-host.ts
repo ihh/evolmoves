@@ -1,6 +1,6 @@
 /**
  * mcp/run-host — the Node-only, IN-PROCESS {@link RunHost} for the agentic run-lifecycle tools
- * (MCP increment 2; `doc/plans/evolbrew-agentic-interface.md` §4 tool table, §6/§10 safety rails).
+ * (MCP increment 2; `doc/archive/evolbrew-agentic-interface.md` §4 tool table, §6/§10 safety rails).
  *
  * This is the Node counterpart of the browser's in-process run host
  * (`web/src/sampler.worker.ts`): it drives `runMCMC` (via `runSingleChainAnalysis`) inside the MCP

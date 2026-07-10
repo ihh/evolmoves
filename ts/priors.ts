@@ -13,7 +13,7 @@
  * the runner schedules them alongside the History-mutating moves
  * (AlignSubtree, PruneGraftAlign, etc.).
  *
- * Forward compatibility with `competitive-platform-roadmap.md` F3
+ * Forward compatibility with `roadmap.md` F3
  * (Yule, birth-death, coalescent, FBD) and F3.4 (relaxed clock) is
  * the design driver — those terms own additional sampled state
  * (group sizes, rates, change points, ...) which lives in `extra`

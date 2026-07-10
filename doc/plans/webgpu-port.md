@@ -1,7 +1,7 @@
 # WebGPU port: shared-WGSL GPU acceleration tier (browser + Node + Rust)
 
 Status: draft (2026-06-04).  Companion docs: `experimental-plan.md`,
-`jax-port.md`, `rust-port.md`, `competitive-platform-roadmap.md`.
+`jax-port.md`, `rust-port.md`, `roadmap.md`.
 
 ## 1. Hierarchy and role of this tier
 
@@ -683,7 +683,7 @@ Same shape as `rust-port.md` §13/§17 and `jax-port.md` §18.
 4. **Browser-deployed MCMC chain.**  With the Rust+WASM CPU path
    plus the WGSL GPU path both shipped, EvolMoves could run a small
    chain entirely client-side at `evolmoves.org`.  Recommended in
-   `competitive-platform-roadmap.md` §6.1 as a distinguishing
+   `roadmap.md` §6.1 as a distinguishing
    feature.  **User confirms whether browser-MCMC is a target use
    case for the initial WebGPU release.**
 
@@ -706,7 +706,7 @@ Same shape as `rust-port.md` §13/§17 and `jax-port.md` §18.
   memory footprint per workgroup (`A · A · f32 = 14.8 KiB`, well
   under the typical 32 KiB limit).  Defer until codon models land
   in the TS reference (Phase F2.3 of
-  `competitive-platform-roadmap.md`).
+  `roadmap.md`).
 - **PSWM-input Felsenstein.**  Subby and machineboss both support
   PSWM inputs alongside categorical residues.  Useful for
   uncertainty-weighted leaf observations.  Defer until PSWM inputs
@@ -800,7 +800,7 @@ Key invariants:
 - `experimental-plan.md` — Tier 1 correctness experiments,
   oracle harness, simulator-based fixture generation.  WGSL
   validation reuses the same fixtures.
-- `competitive-platform-roadmap.md` — F5.1 (the WebGPU/JAX/Rust
+- `roadmap.md` — F5.1 (the WebGPU/JAX/Rust
   port suite) and F6.1 (web-app deployment) place this plan in the
   broader project trajectory.
 - `CLAUDE.md` — Project conventions; "Dynamic Programming Shapes"

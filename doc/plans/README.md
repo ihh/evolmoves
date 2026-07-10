@@ -26,13 +26,13 @@ scanning `doc/plans/` should see only live work.
 
 When you move a plan, **fix its in-repo path references** (grep for the old
 path across `doc/`, `CLAUDE.md`, `README.md`, and code comments) so nothing
-dangles. Update the `doc/plans/competitive-platform-roadmap.md` §0bis audit
-table in the same change if the completed plan flips a feature status.
+dangles. Update the `doc/plans/roadmap.md` §2 feature-status matrix in the same
+change if the completed plan flips a feature status.
 
 ## Living exceptions (stay here even though never "done")
 
-- `competitive-platform-roadmap.md` — the master audit table; a living document,
-  never archived.
+- `roadmap.md` — the single forward-looking roadmap + §2 feature-status matrix; a
+  living document, never archived (supersedes the archived `competitive-platform-roadmap.md`).
 - The per-tier port plans (`rust-port.md`, `webgpu-port.md`, `jax-port.md`) and
   `experimental-plan.md` — long-lived planning surfaces with a standing backlog.
 

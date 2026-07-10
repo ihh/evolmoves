@@ -1,5 +1,5 @@
 /**
- * AgentPanel — the in-browser EvolMoves assistant chat (Host B increment 3; `doc/plans/
+ * AgentPanel — the in-browser EvolMoves assistant chat (Host B increment 3; `doc/archive/
  * evolbrew-agentic-interface.md` §2/§10). It gates on a pasted LLM key (mounting {@link LlmKeyPanel} until
  * one is set), then runs the client-side agent loop ({@link runAgentTurn}) against the user's own compute:
  * one {@link WorkerRunHost} drives the in-browser WASM kernel, and one {@link LlmClient} (built from the

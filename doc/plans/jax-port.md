@@ -2,7 +2,7 @@
 
 Status: draft (revised 2026-06-04).  Companion docs:
 `experimental-plan.md`, `rust-port.md`, `webgpu-port.md`,
-`competitive-platform-roadmap.md`.
+`roadmap.md`.
 
 ## 1. Tier in the EvolMoves implementation hierarchy
 

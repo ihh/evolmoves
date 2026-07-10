@@ -479,7 +479,7 @@ const couplingTerm: LogTargetTerm = {
 - `ts/mcmc.ts` — `makeTKFLogLikelihood(params, factorOverrides?)` for extension C.
 - `ts/mcmc-runner.ts` — operator dispatch (E), adaptation loop (F), validity hook (G).
 - `ts/tkf.ts` — `getTempAxis`, `getTempSub`, `getTempIndel` for extension A.
-- `doc/plans/competitive-platform-roadmap.md` §F5.5 — strategic motivation.
+- `doc/plans/roadmap.md` §F5.5 — strategic motivation.
 - `doc/archive/f25b-dp-column-clustering.md` §5.5 — the requirements that motivated extensions A–E.
 - `doc/migration-playbook.md` — pattern for "this state should live in extra" migrations.
 - LaTeX `\secref{tkfdp}` — first concrete plugin's spec (F2.5b TKF-DP).

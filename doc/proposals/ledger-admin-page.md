@@ -5,7 +5,7 @@
 solo-runner config page and from the public leaderboard. Everything here is an **admin action on a chain**,
 authenticated by the chain's owner capability (not the public block-posting path). Companion to
 `doc/archive/ledger-server.md` (the server) and the "Ledger admin options" note in
-`doc/plans/evolbrew-roadmap.md`.
+`doc/archive/evolbrew-roadmap.md`.
 
 ## Why a separate page
 The solo config page produces a manifest and runs it locally; the leaderboard is public read-only. Neither is

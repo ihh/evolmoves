@@ -1,6 +1,6 @@
 /**
  * llm-client — a provider-abstracted browser LLM client that talks to the LLM provider DIRECTLY from
- * the browser (Host B, the in-browser agent; `doc/plans/evolbrew-agentic-interface.md` §10). The pasted
+ * the browser (Host B, the in-browser agent; `doc/archive/evolbrew-agentic-interface.md` §10). The pasted
  * key (`./llm-key`) lives client-side and is sent ONLY to the provider endpoint — the same trust model
  * as the contributor key.
  *

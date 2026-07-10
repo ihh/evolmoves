@@ -3,7 +3,7 @@
  *
  * A block asserts that running the MCMC deterministically carries one block to the next:
  * `f(X_b, M, n, S_b) → (X_{b+1}, S_{b+1})`.  Determinism makes this a pure function anyone can re-run and
- * check; the Ed25519 signature adds attribution + non-repudiation (see `doc/plans/evolbrew-roadmap.md`).
+ * check; the Ed25519 signature adds attribution + non-repudiation (see `doc/archive/evolbrew-roadmap.md`).
  *
  * Every block records its execution **tier** — the tiered-verifiability decision (2026-07-06): a `gpu-f32`
  * mass-tier block carries a *statistical* trust claim (checked by redundancy/quorum/reputation, since

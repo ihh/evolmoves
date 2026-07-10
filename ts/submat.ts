@@ -687,7 +687,7 @@ export function makeGeometricGrid(cMin: Real, ratio: Real, K: Integer): Real[] {
  * `RateMatrix` wrapper that caches matrix exponentials at a fixed
  * branch-length grid and approximates `exp(Q·ℓ)` at non-grid `ℓ` via
  * nearest-neighbour or linear interpolation.  See the design
- * discussion in `doc/plans/competitive-platform-roadmap.md` §F5.10
+ * discussion in `doc/plans/roadmap.md` §F5.10
  * Tabulated Likelihood — the chain state stays continuous, only the
  * likelihood evaluator is replaced with a tabulated approximation.
  *

@@ -1,5 +1,5 @@
 /**
- * LlmKeyPanel — the pasted-LLM-API-key manager for the in-browser agent (Host B; `doc/plans/
+ * LlmKeyPanel — the pasted-LLM-API-key manager for the in-browser agent (Host B; `doc/archive/
  * evolbrew-agentic-interface.md` §10). It mirrors the secret-handling discipline of `ContributorKey.tsx`:
  * the key lives ONLY in this browser's localStorage (`../agent/llm-key`), is hidden by default (reveal is
  * an explicit action), Clear is confirmation-gated, and it is never logged and never networked except to

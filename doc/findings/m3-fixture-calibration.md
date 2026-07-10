@@ -1,6 +1,6 @@
 # M3a — fixture-regime calibration
 
-_2026-06-08 · Lambda · gates M3 Stage 1–3 (`doc/plans/post-webgpu-experimental-plan.md` §M3)_
+_2026-06-08 · Lambda · gates M3 Stage 1–3 (`doc/archive/post-webgpu-experimental-plan.md` §M3)_
 
 ## Goal
 

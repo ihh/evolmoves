@@ -1,6 +1,6 @@
 # Cross-engine determinism measurement for the verifiable ledger (2026-07-05)
 
-**Question.** The trustless crowdsourcing ledger (`doc/plans/evolbrew-roadmap.md` "Verifiable crowdsourcing
+**Question.** The trustless crowdsourcing ledger (`doc/archive/evolbrew-roadmap.md` "Verifiable crowdsourcing
 ledger") needs `f(X, M, n, S) → (X′, S′)` to be **bit-reproducible across platforms** so any auditor can
 re-run a signed block and check it. RNG determinism is already given (integer Mersenne Twister). The open
 question is **floating-point**: does the current kernel reproduce bit-for-bit across JS engines?

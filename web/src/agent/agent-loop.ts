@@ -1,6 +1,6 @@
 /**
  * agent-loop — the framework-agnostic, client-side agentic loop for the in-browser EvolMoves assistant
- * (Host B increment 3; `doc/plans/evolbrew-agentic-interface.md` §2 the loop, §4 tools, §6/§10 rails).
+ * (Host B increment 3; `doc/archive/evolbrew-agentic-interface.md` §2 the loop, §4 tools, §6/§10 rails).
  *
  * It ties the shipped pieces together: it drives an {@link LlmClient} (increment 2, `./llm-client`),
  * advertises the {@link AGENT_TOOLS} surface, dispatches each requested tool through the host-agnostic
