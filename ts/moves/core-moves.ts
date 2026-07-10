@@ -182,7 +182,8 @@ export const coreMoveRegistry: Record<Exclude<MoveType, 'termOperator'>, CoreMov
             return await ctx.reattachMTMProposal(
                 ctx.forkRng(ctx.rng), ctx.current, ctx.iterParams, ctx.config.bandWidth, ctx.priorLogProb, ctx.proposalSeqCap,
                 { realign: true, K: 1, pendant: 'inherited', attach: ctx.cfgAttach, logTrajectory: ctx.config.logTrajectory,
-                  realignOnlyWhenNecessary: ctx.config.realignOnlyWhenNecessary }, ctx.currentExtra, ctx.terms,
+                  realignOnlyWhenNecessary: ctx.config.realignOnlyWhenNecessary,
+                  minimalRealignEnvelope: ctx.config.minimalRealignEnvelope }, ctx.currentExtra, ctx.terms,
             );
         },
     },
@@ -311,7 +312,8 @@ export const coreMoveRegistry: Record<Exclude<MoveType, 'termOperator'>, CoreMov
             return await ctx.reattachMTMProposal(
                 ctx.forkRng(ctx.rng), ctx.current, ctx.iterParams, ctx.config.bandWidth, ctx.priorLogProb, ctx.proposalSeqCap,
                 { realign: true, K: 1, pendant: 'inherited', attach: 'nn',
-                  realignOnlyWhenNecessary: ctx.config.realignOnlyWhenNecessary }, ctx.currentExtra, ctx.terms,
+                  realignOnlyWhenNecessary: ctx.config.realignOnlyWhenNecessary,
+                  minimalRealignEnvelope: ctx.config.minimalRealignEnvelope }, ctx.currentExtra, ctx.terms,
             );
         },
     },

@@ -2435,6 +2435,17 @@ export async function pruneGraftAlignForward(
   mode2?: { l_mn: BranchLength; l_ik: BranchLength },
   /** #145B: per-chain target config; absent ⇒ base TKF92 (bit-identical). */
   config?: TargetConfig,
+  /** F2.10 minimal realign envelope (\secref{minimalrealignenvelope}): a BUILDER for the
+   *  MSA-level pin set (INVARIANT anchor columns) as a pure function of THIS call's base
+   *  `history` + invariant attachment `{i,j,k,l,n,x}` (the runner injects
+   *  `crossTopologyPersistentPinColumns`; it lives in mcmc-runner.ts, hence the callback —
+   *  avoids the circular import).  Built ONCE here and threaded IDENTICALLY into BOTH the
+   *  forward `SplitAndAlign` and the reverse `logSplitAndAlignProbDecomposed`, so the per-frame
+   *  relay resolution is direction-symmetric (the DB requirement).  Because the builder keys
+   *  off THIS call's (base, attachment), the reverse-home weight (evaluated on `h'` with the
+   *  reverse attachment) builds its OWN correct env — never the forward's.  Absent ⇒
+   *  `envcoords=null` exactly as before ⇒ BIT-IDENTICAL (default OFF). */
+  buildMinimalEnv?: (history: History, att: { i: Node; j: Node; k: Node; l: Node; n: Node; x: Node }) => EnvelopeCoordinates,
 ): Promise<PGAForwardBreakdown> {
   const { tree } = history;
   const guideMSA = BuildMSA(history);
@@ -2482,7 +2493,11 @@ export async function pruneGraftAlignForward(
   // booked its density into logProbSampledPaths above), replacing the old
   // standalone AlignTraceback whose density was discarded.
   const phi_ln = sampledPaths.get(l, n)!;
-  const envcoords = null;
+  // F2.10 (\secref{minimalrealignenvelope}): the SAME MSA-level pin set feeds BOTH the forward
+  // SplitAndAlign (resolved in h_m's m-frame) and the reverse logSplitAndAlignProbDecomposed
+  // (resolved in history_0's m-frame) below — direction-symmetric per-frame resolution.  Built
+  // from THIS call's (history, {i,j,k,l,n,x}); absent ⇒ null ⇒ bit-identical to the pre-F2.10 realign.
+  const envcoords: EnvelopeCoordinates = buildMinimalEnv ? buildMinimalEnv(history, { i, j, k, l, n, x }) : null;
   // F2.10 on-path relay (\makepairguide): forward uses the endpoint of (l,n) on x's side
   // computed on the ORIGINAL tree (where (l,n) is an edge and x is present).
   const relayFwd = nearFarEndpoints(history.tree, x, l, n)[0];

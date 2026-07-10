@@ -86,7 +86,8 @@ describe('pinned-realign hook (proposeRealignAnchors, Extension H)', () => {
     expect(anchors).not.toBeNull();
     // the resolved anchors are guideMSA columns whose coord-keys are the two pins
     const ctx = buildClusterContext(history, guide);
-    const [cL, cR] = anchors!;
+    if (!Array.isArray(anchors)) throw new Error('expected a 2-anchor pinned-realign span');
+    const [cL, cR] = anchors;
     const keys = new Set([ctx.colHash.get(cL)!, ctx.colHash.get(cR)!]);
     const { k0, k2 } = pairedExtra();
     expect(keys).toEqual(new Set([k0, k2]));

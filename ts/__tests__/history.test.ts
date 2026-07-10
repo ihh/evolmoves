@@ -359,7 +359,7 @@ describe('MakePairGuide', () => {
         
         // Check that we got pairwise envelope coordinates
         expect(pairwiseEnvCoords).not.toBe(null);
-        if (pairwiseEnvCoords) {
+        if (pairwiseEnvCoords && Array.isArray(pairwiseEnvCoords)) {
             expect(pairwiseEnvCoords).toHaveLength(2);
             expect(pairwiseEnvCoords[0]).toHaveLength(2);
             expect(pairwiseEnvCoords[1]).toHaveLength(2);
