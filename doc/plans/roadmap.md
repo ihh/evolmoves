@@ -90,7 +90,7 @@ Evidence cells are condensed to a status + a pointer; the full per-feature detai
 | F3.1 Tree priors: Yule, constant-rate birth-death, FBD | ✓ | `ts/timetree/{yule,birth-death,fbd}.ts`; generative SBC for Yule/crBD. |
 | F3.1 FBD sampled ancestors (r<1, degree-2 + SA moves) | ~ | Density + RJMCMC toggle SHIPPED + DB-gated at the tree-prior level (`ts/timetree/fbd.ts` `fbdLogDensitySA`/`makeSampledAncestorToggle`, `\secref{fbdsa}`, `_stat_db_fbd_sa`). `--fbd-removal-prob`/`--weight-fbd-sa`. End-to-end degree-2-node substitution/alignment likelihood integration deferred (CLI-guarded). `\cite{Gavryushkina2014}`. |
 | F3.2 Time-tree representation + operators (Mode 2) | ✓ | `ts/tree-state.ts`; canonical `nodeTimes`/`clockRates`/`root` slots. |
-| F3.3 Calibration nodes + monophyly constraints | ~ | `monophylyConstraintTerm` + `nodeAgeCalibrationTerm` shipped (Extension I pluggable attach). Remaining: calibration-density recovery/SBC test; Heled-Drummond calibrated-tree-prior correction (v2). §3 Phylodynamics. |
+| F3.3 Calibration nodes + monophyly constraints | ✓ | `monophylyConstraintTerm` + `nodeAgeCalibrationTerm` (Extension I pluggable attach). **Recovery test + Heled-Drummond correction SHIPPED (2026-07-10):** `--calibrate-correction` divides out the tree prior's own node-age marginal (opt-in ⇒ default bit-identical); v2 = root-age calibration under the constant coalescent (`coalescentRootAgeMarginalLogDensity` hypoexponential), non-root deferred. Spec `\secref{calibratedtreeprior}` (phylodynamics appendix). Gated: `calibration-hd.test.ts` (marginal cross-check + corrected−naive=−marginal + default bit-identical pin) + `_stat_calibration_recovery.test.ts` (corrected recovers the density; naive = the product). |
 | F3.4 Relaxed clock (strict + UCLN) | ✓ | Strict up-down Jacobian κ↓=1 fix DB-gated. Strict is fixed-topology in Mode-2 v1. |
 | F3.5 Tip-dating (serial coalescent) | ✓ | `--dates` heterochronous coalescent + sampled tip-date UNCERTAINTY (`--date-uncertainty`: per-tip leaf-age prior + bounded slide move, DB-gated `_stat_db_tip_date`) shipped. Remaining: calendar-date string parsing (numeric decimal-year only). §3 Phylodynamics. |
 | F3.6 Phylogeography (Lemey trait CTMC + MASCO structured coalescent, serial) | ~ | Both shipped (`--trait-ctmc`, `--masco`; serial MASCO). Remaining: skyline `Ne(t)`; `--trait-ctmc`×`--masco` compose; multi-chain; SBC gates. §3 Phylodynamics. |
@@ -210,8 +210,11 @@ vs later where it helps.
   sampled origin-frequency vector, per-type time-skyline R_e(t) · *(M)*.
 - **F3.6 skyline Ne(t)** for MASCO; `--trait-ctmc` × `--masco` compose; multi-chain +
   SBC gates · *(M)*.
-- **F3.3 calibration**: a calibration-density recovery/SBC test; the Heled-Drummond
-  calibrated-tree-prior double-count correction (v2) · *(M)*.
+- ~~**F3.3 calibration**: a calibration-density recovery/SBC test; the Heled-Drummond
+  calibrated-tree-prior double-count correction (v2)~~ **SHIPPED (2026-07-10)** — `--calibrate-correction`
+  (opt-in, default bit-identical) conditions the tree prior on the calibrated node age; v2 = root-age
+  under the constant coalescent (`\secref{calibratedtreeprior}`); non-root internal-node marginal
+  (ranked-history machinery) still deferred · *(S)*.
 - **F3.5 tip-dating**: ~~sampled tip-date uncertainty (leaf-age prior + bounded move)~~
   **SHIPPED (2026-07-10)** — `--date-uncertainty`, `\secref{tipdateuncertainty}`, DB-gated;
   remaining: calendar-date string parsing · *(S)*.

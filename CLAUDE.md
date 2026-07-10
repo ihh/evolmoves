@@ -49,7 +49,7 @@ references** (grep `doc/`, `CLAUDE.md`, `README.md`, code comments) when you mov
 
 ## Current state (last updated 2026-07-10)
 
-The MCMC kernel is validated and the fast suite is green (~2276 tests / 270 suites, ~4 min;
+The MCMC kernel is validated and the fast suite is green (~2280 tests / 271 suites, ~4 min;
 the one `ledger-sqlite-store` failure is a pre-existing native-binding env issue, not kernel).
 Recent landmarks (do **not** re-open these as if open — they are done):
 
@@ -830,7 +830,22 @@ See `doc/plugin-author-guide.md` for the one-page reference.  Briefly:
   YangRannala2006/HeledDrummond2012/Hohna2016.
 - CLI `--constraint "A,B|C,D"` (monophyly) + `--calibrate "A,B:family:params:offset"` (both imply
   `--time-tree`; start-of-run conformity check). Mode-2 single-chain ⇒ no term-codec needed.
-- Remaining: a calibration-density recovery/SBC test; the Heled-Drummond correction (v2).
+- **Heled-Drummond correction + recovery test SHIPPED (2026-07-10, opt-in).** The naive multiplicative
+  composition double-counts the calibrated age against the tree prior's OWN marginal on that node (the
+  induced marginal = product, not the user's density). `nodeAgeCalibrationTerm` gains opt-in
+  `treePriorMarginalLogDensity?(age,state)`; when present logProb SUBTRACTS it (conditioning the tree
+  prior on the calibrated age ⇒ the calibration density is the ONLY prior there). Absent (default) ⇒
+  naive, **bit-identical** (Object.is-pinned). `coalescent.ts` `coalescentRootAgeMarginalLogDensity`
+  (the TMRCA hypoexponential `Σ Exp(C(k,2)/Ne)`, the "double-counted marginal") + `...MarginalProvider`.
+  CLI `--calibrate-correction`: v2 supports a **root-age** calibration (taxa = all leaves) under the
+  DEFAULT constant coalescent; non-root/non-coalescent refused (general internal-node marginal needs
+  ranked-history counts — deferred, shares FBD's conditioned-tree machinery). Spec: NEW
+  `\secref{calibratedtreeprior}` in `doc/tex/phylodynamics.tex` (appendix waiver; references main-body
+  `\secref{nodecalibration}`, NOT edited). Tests: `calibration-hd.test.ts` (N=2/3/4 marginal cross-check
+  vs independent partial-fraction + integrate-to-1 + corrected−naive=−marginal to 12dp + default
+  bit-identical pin) + `_stat_calibration_recovery.test.ts` (prior-only: CORRECTED root age recovers the
+  lognormal mean 1.124/1.133 + var + quantiles; NAIVE reproduces the product-density mean 0.890/0.895,
+  a real bias). `\cite{HeledDrummond2012}`.
 
 ### BMTR — batched multiple-try reattachment — Phase I SHIPPED + DB-validated (2026-07-07, spec-first)
 - **The GENERALISATION of `reattachMTM` along the branch axis** (`\secref{batchreattach}`, Appendix N

@@ -60,6 +60,62 @@ export function coalescentLogDensity(internalAgesAsc: number[], N: number, Ne: R
     return coalescentLogDensityFromS(S, N, Ne);
 }
 
+/**
+ * Heled-Drummond calibrated-tree-prior marginal (`\secref{nodecalibration}`, Heled & Drummond
+ * 2012): the EXACT marginal log-density of the ROOT age (TMRCA) of an `N`-tip CONTEMPORANEOUS
+ * constant-size Kingman coalescent.  Under the coalescent `TMRCA = Σ_{k=2}^N X_k` with
+ * `X_k ~ Exp(λ_k)`, `λ_k = C(k,2)/Ne = k(k−1)/(2·Ne)`, independent — a hypoexponential with the
+ * (all-distinct, strictly increasing) rates `{λ_k}`.  Density via the distinct-rate
+ * partial-fraction mixture `f(t) = Σ_k C_k λ_k e^{−λ_k t}`, `C_k = ∏_{j≠k} λ_j/(λ_j−λ_k)`,
+ * evaluated with the smallest rate factored out of the exponentials for numerical range.
+ *
+ * This is the "double-counted marginal" that the Heled-Drummond correction removes: multiplying
+ * the coalescent tree prior by a user calibration density on the root age would make the root's
+ * induced marginal the PRODUCT of this density and the user's; conditioning the tree prior on the
+ * root age (dividing by this marginal) leaves the user's density as the only prior on that node.
+ *
+ * At `N=2` it reduces to `Exp(1/Ne)`.  EXACT for modest `N`; the partial-fraction form suffers
+ * catastrophic cancellation for very large `N` (a documented limit).  The general INTERNAL-node
+ * marginal (non-root calibrated clade) needs ranked-history counts / conditional reconstructed
+ * densities and is deferred (sharing the FBD conditioned-tree machinery, `\secref{fbd}`).
+ */
+export function coalescentRootAgeMarginalLogDensity(N: number, Ne: Real, age: Real): Real {
+    if (!Number.isInteger(N) || N < 2) throw new Error(`coalescentRootAgeMarginalLogDensity: need N≥2 leaves, got ${N}`);
+    if (!(Ne > 0) || !Number.isFinite(Ne)) return -Infinity;
+    if (!Number.isFinite(age) || age < 0) return -Infinity;
+    const lam: Real[] = [];
+    for (let k = 2; k <= N; k++) lam.push((k * (k - 1)) / (2 * Ne));   // ascending; λ_2 = 1/Ne smallest
+    const lamMin = lam[0];
+    // f(t) = e^{−λ_min t} · Σ_k C_k λ_k e^{−(λ_k−λ_min) t}  (factor the smallest rate for range).
+    let sum = 0;
+    for (let k = 0; k < lam.length; k++) {
+        let Ck = 1;
+        for (let j = 0; j < lam.length; j++) if (j !== k) Ck *= lam[j] / (lam[j] - lam[k]);
+        sum += Ck * lam[k] * Util.exp(-(lam[k] - lamMin) * age);
+    }
+    if (!(sum > 0)) return -Infinity;   // numerical underflow far in the tail / out of support
+    return -lamMin * age + Util.log(sum);
+}
+
+/**
+ * A `treePriorMarginalLogDensity` provider (for {@link nodeAgeCalibrationTerm}'s Heled-Drummond
+ * opt-in) for a ROOT-age calibration under the constant-size coalescent: returns
+ * `log P_tree,marg(t_root)` = {@link coalescentRootAgeMarginalLogDensity} at the calibrated age,
+ * reading `Ne` from a fixed value (the `constantCoalescentTermFixedNe` case) or the sampled
+ * `coalescent.Ne` slot (the `constantCoalescentTerm` case).
+ */
+export function coalescentRootAgeMarginalProvider(N: number, fixedNe?: Real): (age: Real, state: ChainState) => Real {
+    return (age: Real, state: ChainState): Real => {
+        let Ne = fixedNe;
+        if (Ne === undefined) {
+            const slot = state.extra.get('coalescent.Ne');
+            if (slot === undefined) throw new Error('coalescentRootAgeMarginalProvider: no fixed Ne and coalescent.Ne slot absent');
+            Ne = (slot.value as number[])[0];
+        }
+        return coalescentRootAgeMarginalLogDensity(N, Ne, age);
+    };
+}
+
 /** log density of `Ne` under the hyperprior `1/Ne ~ Exp(rate)`
  *  (Jacobian `|d(1/Ne)/dNe| = 1/Ne^2`): `log rate - rate/Ne - 2 log Ne`. */
 export function neHyperLogPrior(Ne: Real, rate: Real): Real {
