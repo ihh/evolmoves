@@ -64,7 +64,10 @@ export function policyWeights(
 export function sampleByCumulative(weights: number[], u: number): number {
     let acc = 0;
     for (let i = 0; i < weights.length; i++) { acc += weights[i]; if (u < acc) return i; }
-    return weights.length - 1;   // numerical right-edge fallback (mirrors selectMove)
+    // Numerical right-edge (`u ≥ Σweights` from float accumulation): return the LAST NON-ZERO-weight index — a
+    // zero-weight (inactive/disabled, e.g. a Mode-2 move in a Mode-1 chain) move must NEVER be selectable.
+    for (let i = weights.length - 1; i >= 0; i--) if (weights[i] > 0) return i;
+    return weights.length - 1;   // all-zero (cannot happen for a live selection)
 }
 
 /** `Σ weights` (the inverse-CDF scale + the log-normaliser base). */
