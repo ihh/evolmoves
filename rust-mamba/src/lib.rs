@@ -16,7 +16,8 @@ use burn::backend::ndarray::NdArrayDevice;
 use burn::backend::NdArray;
 use burn::tensor::{Tensor, TensorData};
 use selectssm::config::BidirectionalMambaConfig;
-use selectssm::loader::Store;
+use selectssm::loader::{Linear, Store};
+use selectssm::rng::Rng;
 use selectssm::BidirectionalMamba;
 use wasm_bindgen::prelude::*;
 
@@ -51,4 +52,38 @@ pub fn bidir_forward(
     let x = Tensor::<B, 3>::from_data(TensorData::new(input.to_vec(), [b, l, d]), &device);
     let y = model.forward(x);
     y.into_data().to_vec::<f32>().expect("f32 output")
+}
+
+/// The axis-A move-type MSA-embedding composite (skeleton): `input_embed (featDim→dModel) →
+/// BidirectionalMamba(dModel) → mean-pool over (rows, cols) → a `dModel`-vector`.
+///
+/// `input` = row-major `(nodes, cols, featDim)` (the canonical PSWM-rows tensor from
+/// `ts/nn/movetype/msa-embedding-input.ts`).  Weights are init'd from `seed` (deterministic — same
+/// `input`+`seed`+`config` ⇒ bit-identical embedding); the DEPLOY path will load TRAINED weights
+/// instead, but the seeded-init forward is what the skeleton's determinism/invariance gates exercise.
+/// `config_json` is a `BidirectionalMambaConfig` at width `d_model` (pass `chunk_size:null` for the
+/// JAX auto-default so it divides any `cols`).  Mean-pool is symmetric ⇒ node/row order is immaterial.
+#[wasm_bindgen]
+pub fn msa_embedding(
+    input: &[f32],
+    nodes: usize,
+    cols: usize,
+    feat_dim: usize,
+    d_model: usize,
+    config_json: &str,
+    seed: u32,
+) -> Vec<f32> {
+    assert_eq!(input.len(), nodes * cols * feat_dim, "input length mismatch");
+    let device = NdArrayDevice::Cpu;
+    let mut rng = Rng::new(seed as u64);
+    let input_embed = Linear::<B>::init(feat_dim, d_model, &mut rng, &device);
+    let cfg: BidirectionalMambaConfig =
+        serde_json::from_str(config_json).expect("parse BidirectionalMambaConfig");
+    let block = BidirectionalMamba::<B>::init(d_model, cfg, &mut rng, &device);
+    let x = Tensor::<B, 3>::from_data(TensorData::new(input.to_vec(), [nodes, cols, feat_dim]), &device);
+    let h = input_embed.forward(x); // (nodes, cols, d_model)
+    let y = block.forward(h); // (nodes, cols, d_model)
+    // Mean-pool over rows (dim 0) then cols (dim 1) → (1, 1, d_model), symmetric over both axes.
+    let pooled = y.mean_dim(0).mean_dim(1);
+    pooled.into_data().to_vec::<f32>().expect("f32 embedding")
 }

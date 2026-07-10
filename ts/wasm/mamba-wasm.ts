@@ -18,7 +18,8 @@ export interface BidirMambaConfig {
     hidden_features: number;
     expansion_factor: number;
     dt_rank: number;
-    chunk_size: number;
+    /** `null` ⇒ the JAX auto-default `largest_factor_up_to(sqrt(K·L), L)` (divides any sequence length). */
+    chunk_size: number | null;
     complement?: boolean;
     tie_in_proj?: boolean;
     tie_gate?: boolean;
@@ -36,6 +37,10 @@ interface MambaWasm {
     bidir_forward(
         weights: Uint8Array, prefix: string, config_json: string,
         input: Float32Array, b: number, l: number, d: number,
+    ): Float32Array;
+    msa_embedding(
+        input: Float32Array, nodes: number, cols: number, featDim: number, dModel: number,
+        config_json: string, seed: number,
     ): Float32Array;
 }
 
@@ -62,4 +67,17 @@ export function bidirMambaForward(
     b: number, l: number, d: number, prefix = '',
 ): Float32Array {
     return getMambaWasm().bidir_forward(weights, prefix, JSON.stringify(config), input, b, l, d);
+}
+
+/**
+ * The move-type MSA-embedding composite: the canonical `(nodes, cols, featDim)` PSWM-rows tensor →
+ * `input_embed(featDim→dModel) → BidirectionalMamba(dModel) → mean-pool` → a `dModel`-vector.  Weights
+ * are init'd from `seed` (deterministic; the DEPLOY path will load trained weights).  `config` is a
+ * `dModel`-width `BidirMambaConfig` (use `chunk_size:null` for the auto-default).
+ */
+export function mambaMsaEmbedding(
+    input: Float32Array, nodes: number, cols: number, featDim: number, dModel: number,
+    config: BidirMambaConfig, seed: number,
+): Float32Array {
+    return getMambaWasm().msa_embedding(input, nodes, cols, featDim, dModel, JSON.stringify(config), seed);
 }
