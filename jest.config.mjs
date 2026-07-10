@@ -29,5 +29,7 @@ export default {
   // @swc/jest CommonJS-Resolution-Plus-ESM-Transform path on Node 20.
   // The TS WebGPU dispatchers are validated via standalone Node scripts
   // under `ts/webgpu/scripts/`, invoked from `npm run test:webgpu`.
-  testPathIgnorePatterns: ['/node_modules/', '/_stat_', '/_ultrastat_', '/\\.claude/', '/__test_helpers__/', '/ts/webgpu/', '/web/playwright/'],
+  // `/web/` is excluded wholesale: the React app's tests run under vitest (`web/src/**`, e.g.
+  // `web/src/agent/__tests__/`) or Playwright (`web/playwright/`), never root Jest (which lacks vitest).
+  testPathIgnorePatterns: ['/node_modules/', '/_stat_', '/_ultrastat_', '/\\.claude/', '/__test_helpers__/', '/ts/webgpu/', '/web/'],
 };
