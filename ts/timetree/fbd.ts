@@ -46,7 +46,9 @@ import { Tree, Node, degree, GetTreeNodes, BranchKey, makeBranchKey, parseBranch
 import { ChainState, StateSlot, LogTargetTerm, OperatorAdaptArgs, EffectClass } from '../priors';
 import { type Move } from '../moves/move';
 import { paramSlideDescriptor, type MoveDescriptor } from '../moves/move-descriptor';
-import { nodeTimesFromState, rootFromState } from '../tree-state';
+import { nodeTimesFromState, rootFromState, deriveBranchLengths, isTimeTreeMode } from '../tree-state';
+import { History } from '../history';
+import { PairwiseAlignment, PairwiseAlignmentMap } from '../pairalign';
 import { rootAgeLogPrior } from './yule';
 import { lambdaMuFromDiversificationTurnover } from './birth-death';
 import { Real, RandomNumberGenerator, Util } from '../mathutil';
@@ -445,6 +447,46 @@ function randInt(rng: RandomNumberGenerator, n: number): number {
     return Math.min(n - 1, Math.floor(rng() * n));
 }
 
+// ---------------------------------------------------------------------------
+// Degree-2 sampled-ancestor history bookkeeping (`\secref{fbdsa}`, the degree-2
+// likelihood integration).  The toggle changes the ALIGNMENT structure, not just
+// the tree, so the SA node's sequence participates correctly in the substitution
+// (observed-internal Felsenstein) + indel (two-edge) likelihood.
+//
+//   leaf→SA (drop the parent branching node p, form g—f—c): DETERMINISTIC — compose
+//     the alignments through p (a_gf = a_gp∘a_pf, a_fc = a_pf^T∘a_pc); p's residues
+//     that were homologous to neither side demote to indels (the MergeBranches rule).
+//   SA→leaf (reinsert p between g and c, hang f off p): p is inserted as a COPY of f
+//     (a_gp = a_gf, a_pf = identity, a_pc = a_fc, L_p = L_f) — the exact inverse of the
+//     compose.  For single-column / length-1 histories this is the whole story (no
+//     indel DOF), so the toggle is a Jacobian-1 deterministic INVOLUTION and the
+//     existing ∓log(t_g−t_f) proposal factor is DB-exact (validated by
+//     `_stat_db_fbd_sa`).  For multi-residue histories with genuine indel DOF the
+//     p=copy reinsertion reaches only the a_pf=identity slice of leaf mode, so full
+//     detailed balance additionally relies on the companion realign moves to explore
+//     p's alignment (a proper RJMCMC alignment integral for the toggle itself is the
+//     named deferred increment).
+// ---------------------------------------------------------------------------
+
+/** Clone a `PairwiseAlignmentMap`, omitting the branches in `drop`. */
+function clonePairwiseExcept(src: PairwiseAlignmentMap, drop: [Node, Node][]): PairwiseAlignmentMap {
+    const dropKeys = new Set(drop.map(([a, b]) => makeBranchKey(a, b)));
+    const out = new PairwiseAlignmentMap();
+    for (const bk of src.keys()) {
+        if (dropKeys.has(bk)) continue;
+        const [m, n] = parseBranch(bk);
+        out.set(m, n, src.get(m, n)!);
+    }
+    return out;
+}
+
+/** An all-match (identity) pairwise alignment between two length-`L` sequences. */
+function identityAlignment(L: number): PairwiseAlignment {
+    const pairs: [number, number][] = [];
+    for (let i = 0; i < L; i++) pairs.push([i, i]);
+    return new PairwiseAlignment(pairs, L, L);
+}
+
 /**
  * The reversible-jump sampled-ancestor toggle (`\secref{fbdsa}`).  Picks one serial sample
  * uniformly among the `nSerial + nSA` serial samples (a flip-invariant total ⇒ the 1/count
@@ -544,7 +586,26 @@ class SampledAncestorToggleOperator implements Move {
         const newTimes = new Map(nodeTimes); newTimes.delete(p);
         const newSA = new Set(saSet); newSA.add(f);
         const extra = rebuildExtra(state.extra, newTimes, newSA, removeBranchKeys([makeBranchKey(g, p), makeBranchKey(p, f), makeBranchKey(p, c)], addBranchKeys([makeBranchKey(g, f), makeBranchKey(f, c)])));
-        const proposed: ChainState = { history: { ...state.history, tree: newTree }, extra };
+        // Alignment / seqLen / branch-length bookkeeping so `f` is a valid observed-internal
+        // (degree-2) node in the substitution + indel likelihood.  Compose through p (drop it).
+        const base = state.history;
+        const agp = base.pairwise.get(g, p);
+        let newHistory: History;
+        if (agp !== undefined) {
+            const apf = base.pairwise.get(p, f)!;
+            const apc = base.pairwise.get(p, c)!;
+            const agf = agp.compose(apf);                      // g→f  (p dropped)
+            const afc = apf.transpose().compose(apc);          // f→c  (through p, p demoted to indels)
+            const pairwise = clonePairwiseExcept(base.pairwise, [[g, p], [p, f], [p, c]]);
+            pairwise.set(g, f, agf);
+            pairwise.set(f, c, afc);
+            const seqLen = new Map(base.seqLen); seqLen.delete(p);
+            const branchLength = isTimeTreeMode(extra) ? deriveBranchLengths(extra, newTree) : base.branchLength;
+            newHistory = { ...base, tree: newTree, pairwise, seqLen, branchLength };
+        } else {
+            newHistory = { ...base, tree: newTree };            // tree-prior-only (no alignments)
+        }
+        const proposed: ChainState = { history: newHistory, extra };
         return { proposed, logHR: -Util.log(tg - tf) };        // reverse would draw t_p ~ U(t_f,t_g)
     }
 
@@ -575,7 +636,25 @@ class SampledAncestorToggleOperator implements Move {
         const newTimes = new Map(nodeTimes); newTimes.set(p, tp);
         const newSA = new Set(saSet); newSA.delete(f);
         const extra = rebuildExtra(state.extra, newTimes, newSA, removeBranchKeys([makeBranchKey(g, f), makeBranchKey(f, c)], addBranchKeys([makeBranchKey(g, p), makeBranchKey(p, f), makeBranchKey(p, c)])));
-        const proposed: ChainState = { history: { ...state.history, tree: newTree }, extra };
+        // Alignment / seqLen / branch-length bookkeeping.  Reinsert p as a COPY of f (the
+        // exact inverse of the leaf→SA compose): a_gp = a_gf, a_pf = identity, a_pc = a_fc.
+        const base = state.history;
+        const agf = base.pairwise.get(g, f);
+        let newHistory: History;
+        if (agf !== undefined) {
+            const afc = base.pairwise.get(f, c)!;
+            const Lf = base.seqLen.get(f)!;
+            const pairwise = clonePairwiseExcept(base.pairwise, [[g, f], [f, c]]);
+            pairwise.set(g, p, agf);                            // g→p  = g→f
+            pairwise.set(p, f, identityAlignment(Lf));          // p→f  = identity (p copies f)
+            pairwise.set(p, c, afc);                            // p→c  = f→c
+            const seqLen = new Map(base.seqLen); seqLen.set(p, Lf);
+            const branchLength = isTimeTreeMode(extra) ? deriveBranchLengths(extra, newTree) : base.branchLength;
+            newHistory = { ...base, tree: newTree, pairwise, seqLen, branchLength };
+        } else {
+            newHistory = { ...base, tree: newTree };            // tree-prior-only (no alignments)
+        }
+        const proposed: ChainState = { history: newHistory, extra };
         return { proposed, logHR: Util.log(width) };
     }
 }

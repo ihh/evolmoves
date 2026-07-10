@@ -9,7 +9,7 @@ import {
   recordColumnMemoHit, recordColumnMemoMiss, boundColumnMemo,
 } from "./cache/column-memo";
 import { columnLeafKeyPacked } from "./cache/canonical-hash";
-import { History, BuildMSA, AddBranch, DeleteBranch, SplitBranch, MergeBranches, MakeEnvelope, MakePairGuide, EnvelopeCoordinates, PairwiseEnvelopeCoordinates, GetPairwiseEnvelopeCoordinates } from "./history";
+import { History, BuildMSA, AddBranch, DeleteBranch, SplitBranch, MergeBranches, MakeEnvelope, MakePairGuide, EnvelopeCoordinates, PairwiseEnvelopeCoordinates, GetPairwiseEnvelopeCoordinates, observedInternalNodes } from "./history";
 import { TKF92Params, TKF92JointPairHMM, TriadHMM, TriadElim, TriadForwardMatrix, TriadRestoreNullState, SplitTriadPath, ComposeTriadPath, TriadStateIndex, MidAlphabetSymIndex, tkf92MarginalLengthLogProb, getTempSub, getTempIndel, getTempCoup } from "./tkf";
 import { ComposeSmideStatePaths, SmideStatePath, TransposeSmideStatePath, SmideStateIndex } from "./smide";
 import { BranchExpCache, ColumnLogProb, logHistoryRootPSWM, precomputeFelsensteinParams } from "./felsenstein";
@@ -1129,7 +1129,15 @@ export function makeTargetLogLikelihood(
       }
       return logLikelihood;
     }
-    if (getBackend() === 'ts') {
+    // FBD sampled ancestors (`\secref{fbdsa}`): a degree-2 observed-internal node
+    // is peeled as `(observed emission) × (peel from descendant)`.  The TS
+    // `ColumnLogProb` path keys "observed" off `seqs` membership (via
+    // `ColumnResidues`), so it handles it generically; the WASM/WGSL kernel is
+    // not validated for observed-internal nodes, so route SA-carrying histories
+    // to TS (WASM parity is preserved for every ordinary — no-SA — history, where
+    // `observedInternalNodes` is empty and this condition is byte-identical).
+    const hasObservedInternal = observedInternalNodes(history).size > 0;
+    if (getBackend() === 'ts' || hasObservedInternal) {
       // F5.10 v1 intra-eval column cache (TS path).  Two columns with the
       // same residue + coordinate pattern produce identical Felsenstein
       // column logProbs (tree + params are fixed within a single evalLL
