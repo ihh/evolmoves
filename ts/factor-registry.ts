@@ -179,6 +179,17 @@ export const factorPluginRegistry: FactorPluginDescriptor[] = [
         ],
     },
     {
+        name: 'partition-rate', displayName: 'Partitioned relative rates', category: 'substitution',
+        description: 'Given-label category partition — the user supplies a per-column category (codon position, gene, structure) and each category gets its own relative substitution rate over a shared base model.',
+        flagKey: 'partition', cliFlag: '--partition', exclusiveGroup: 'substitution-factor', ownsSubstitution: true, specType: 'partitionRate',
+        outputs: ['scalar-posterior'],
+        optionKeys: ['partitionConc', 'weightPartitionRate'],
+        parameters: [
+            { name: 'partition.rates', semanticType: 'simplex', displayName: 'Per-category rate mass', description: 'Rate-mass simplex q (q_k = p_k·r_k); the per-category relative rate is r_k = q_k/p_k with Σ p_k r_k = 1.' },
+        ],
+        operators: [{ name: 'partition.rateSlide', defaultWeight: 1 }],
+    },
+    {
         name: 'cat', displayName: 'CAT (PhyloBayes DP)', category: 'substitution', description: 'Dirichlet-process site-profile mixture.',
         flagKey: 'sampleCat', cliFlag: '--sample-cat', exclusiveGroup: 'substitution-factor', ownsSubstitution: true, specType: 'catPoisson',
         outputs: ['site-label'],
