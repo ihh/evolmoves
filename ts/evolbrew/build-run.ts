@@ -226,25 +226,28 @@ export function isMultiCharAlphabet(alphabet: Alphabet): boolean {
  * char and never see the gap; otherwise the codon token is looked up in the
  * extended (codon) alphabet, with `'?'` as the lenient wildcard.
  */
-export function tolerantInput(baseAlph: Alphabet, strict: boolean): {
+export function tolerantInput(baseAlph: Alphabet, strict: boolean, gapsAsMissing = false): {
     ext: ExtendedAlphabet; decodeChar: (c: string) => number;
     tokenizeRow?: (row: string) => string[];
 } {
     const ext = extendedObservedAlphabet(baseAlph);
     const mode: InputTolerance = strict ? 'strict' : 'lenient';
     if (!isMultiCharAlphabet(baseAlph)) {
-        return { ext, decodeChar: (c: string) => decodeResidue(c, ext, mode) };
+        return { ext, decodeChar: (c: string) => decodeResidue(c, ext, mode, gapsAsMissing) };
     }
     // Codon (multi-char-token) path: decode a whole per-column TOKEN.
     const GAP_CHARS = new Set(['-', '.', '~']);
     const decodeToken = (tok: string): number => {
-        // A gap column is a run of gap characters (e.g. '---'); map to -1 so
-        // parseMSA drops it from the ungapped sequence but still lays a column.
-        if (tok.length > 0 && [...tok].every(ch => GAP_CHARS.has(ch))) return -1;
+        // A gap column is a run of gap characters (e.g. '---'); normally map to -1
+        // so parseMSA drops it from the ungapped sequence but still lays a column.
+        // F1.7 BEAST fast mode (gapsAsMissing): map it to the synthetic '?' codon
+        // wildcard index (all-ones observation = missing data) so the leaf is
+        // present in every column (gap-free/rectangular alignment).
+        if (tok.length > 0 && [...tok].every(ch => GAP_CHARS.has(ch))) return gapsAsMissing ? ext.wildcardIndex : -1;
         // Otherwise a residue codon (or the synthetic '?' wildcard): index it in
         // the extended alphabet.  decodeResidue's single-char gap short-circuit
         // never fires for a >1-char codon token, so this is the codon lookup.
-        return decodeResidue(tok, ext, mode);
+        return decodeResidue(tok, ext, mode, gapsAsMissing);
     };
     return { ext, decodeChar: decodeToken, tokenizeRow: (row: string) => tokenizeCodonRow(row) };
 }
@@ -376,7 +379,10 @@ export async function buildRunFromConfig(
     const inputFormat = detectInputFormat(stkContent);
     // `ext`/`decodeChar` are also consumed downstream (output writing, degenerate reporting), so build
     // the tolerant decoder unconditionally here regardless of which parse branch runs.
-    const { ext, decodeChar, tokenizeRow } = tolerantInput(alphabet, strictInput);
+    // F1.7 BEAST fast mode: ingest gaps as MISSING DATA (all-ones wildcard leaf
+    // observations) rather than absences, so the fixed alignment is gap-free and
+    // the Felsenstein peel spans the whole tree at every column.
+    const { ext, decodeChar, tokenizeRow } = tolerantInput(alphabet, strictInput, !!opts.beastMode);
     let initialHistory: History;
     if (inputFormat === 'stockholm' && stockholmHasTree(stkContent)) {
         ({ history: initialHistory } = parseStockholm(stkContent, ext.alphabet, '-', decodeChar, tokenizeRow));

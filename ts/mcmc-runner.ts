@@ -1284,6 +1284,11 @@ export interface MCMCConfig {
      *  `runReplicaMCMC` throws if an override is active (its swap criterion is
      *  base-TKF only). */
     finalTarget?: PluggableFinalTarget;
+    /** F1.7 BEAST fast mode: drop the indel likelihood factor entirely (pure
+     *  Felsenstein on the fixed alignment).  Threaded into the per-chain
+     *  {@link TargetConfig} so every move's target evaluation omits the indel term.
+     *  Off (undefined/false) ⇒ byte-identical to the pre-F1.7 base TKF92 target. */
+    indelOff?: boolean;
     /** Roadmap F4.4 — stepping-stone β-power.  When set, the chain targets
      *  the power posterior `π_β(θ) ∝ p(D|θ)^β · p(θ)` by scaling the
      *  untempered TKF92 log-likelihood by `β` before adding the prior:
@@ -1614,6 +1619,31 @@ export const FIXED_TOPOLOGY_DISABLED_MOVES = [
     ...MODE1_TOPOLOGY_MOVES, ...MODE2_NATIVE_TOPOLOGY_MOVES,
 ] as const satisfies readonly (keyof MCMCMoveWeights)[];
 
+/** The topology moves that ALSO re-align (they resample the pruned subtree's
+ *  pairwise alignments as part of the regraft), so they assume the indel model is
+ *  live and are incompatible with a fixed-alignment / indel-off run.  The
+ *  NON-realigning topology moves (`pruneGraft` carried-homology SPR, `nni`,
+ *  `slideNode`, `timeValidSlide`) are NOT here — a fixed-alignment BEAST-style run
+ *  keeps them for tree search.  (`tkfdpTopology` is realigning via the born-only
+ *  column repair.) */
+export const REALIGNING_TOPOLOGY_MOVES = [
+    'pruneGraftAlign', 'nniAlign', 'slideNodeAlign', 'reattachMtm', 'batchReattach',
+    'tkfdpTopology', 'timeValidSlideMtm',
+] as const satisfies readonly (keyof MCMCMoveWeights)[];
+
+/** F1.7 BEAST fast mode: the moves a fixed-alignment + indel-off run must zero.
+ *  Everything that RE-ALIGNS (the {@link ALIGNMENT_MOVES} + the realigning
+ *  topology moves) plus `sliceBranch` (its peeled-likelihood fast-path bypasses
+ *  factor semantics — inherited caveat from the fixed-alignment plugins).  UNLIKE
+ *  {@link FIXED_ALIGNMENT_DISABLED_MOVES}, this KEEPS the non-realigning topology
+ *  moves (`pruneGraft`/`nni`/`slideNode`/`timeValidSlide`) — BEAST searches
+ *  topology — and the branch-length scaling moves (`treeScale`/`branchSlide`).
+ *  Derived from the effect-class sets so a newly-added realigning move is caught
+ *  automatically (pinned by the `mode2-move-guards` completeness test). */
+export const BEAST_MODE_DISABLED_MOVES = [
+    ...ALIGNMENT_MOVES, ...REALIGNING_TOPOLOGY_MOVES, 'sliceBranch',
+] as const satisfies readonly (keyof MCMCMoveWeights)[];
+
 /** Every builtin move type the runner dispatches (order is the runner's display
  *  order).  The classification sets above plus {@link ALIGNMENT_MOVES} and the
  *  generic `'termOperator'` slot must cover all of these — enforced by the
@@ -1857,9 +1887,11 @@ export function kernelAccept(p: MoveProposal, current: History, extraLogHR = 0):
 /** #145B: build the per-chain {@link TargetConfig} from the prior terms' F5.5
  *  likelihood-factor overrides.  Returns `undefined` when no term registers an
  *  override (the common case) ⇒ callers get the bit-identical base-TKF92 target. */
-function targetConfigFromTerms(terms: LogTargetTerm[]): TargetConfig | undefined {
+function targetConfigFromTerms(terms: LogTargetTerm[], indelOff = false): TargetConfig | undefined {
     const fo = collectLikelihoodFactorOverrides(terms);
-    return fo ? { factorOverrides: fo } : undefined;
+    // F1.7 BEAST fast mode: `indelOff` alone yields a config even with no overrides.
+    if (!fo && !indelOff) return undefined;
+    return { ...(fo ? { factorOverrides: fo } : {}), ...(indelOff ? { indelOff: true } : {}) };
 }
 
 /** #157: bind the live chain `extra` into a {@link TargetConfig} so the factor
@@ -1903,13 +1935,14 @@ function finalTargetTerm(ft: PluggableFinalTarget): LogTargetTerm {
 export function buildTargetConfig(
     priorTerms: LogTargetTerm[] | undefined,
     finalTarget: PluggableFinalTarget | undefined,
+    indelOff = false,
 ): { terms: LogTargetTerm[]; targetConfig: TargetConfig | undefined } {
     const terms = finalTarget !== undefined
         ? [...(priorTerms ?? []), finalTargetTerm(finalTarget)]
         : (priorTerms ?? []);
     validateLikelihoodOverrideOwnership(terms, KNOWN_LIKELIHOOD_FACTORS);
     validateTreePriorOwnership(terms);   // F3.6: ≤1 genealogy prior (coalescent / Yule / BD / FBD / MASCO).
-    return { terms, targetConfig: targetConfigFromTerms(terms) };
+    return { terms, targetConfig: targetConfigFromTerms(terms, indelOff) };
 }
 
 /** DP-6 column-changing repair context for the AlignSubtree-family accept
@@ -3514,7 +3547,7 @@ export async function runMCMC(
     // The per-chain target config is built ONCE here and threaded to every move
     // (evalLL captures it; the kernels take it via param).  No override ⇒
     // undefined ⇒ base TKF92, bit-identical.
-    const { terms, targetConfig } = buildTargetConfig(config.priorTerms, config.finalTarget);
+    const { terms, targetConfig } = buildTargetConfig(config.priorTerms, config.finalTarget, config.indelOff);
     // F5.5 Stage 2: track `extra` (term-introduced sampled state) through the
     // chain.  Initialize by walking each term's `sampleInitial` in registration
     // order so later terms can read earlier-populated slots.  No-op for terms
