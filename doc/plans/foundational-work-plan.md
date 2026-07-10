@@ -45,6 +45,37 @@ remains the first gate; S1 + S3 follow; then the three parallel tracks (A fast-m
 B BEAST I/O minimal, C MCP-over-Node-CLI). Fast mode's kernel seams remain parallelisable with S1/S2
 since they touch different files.
 
+### Status correction (2026-07-09, after building S2.1)
+
+Grounding S2 against the CURRENT code (not the 2026-06-29 design doc) shows **`compatibility-by-default.md`
+Tier (i) and most of Tier (ii) are already SHIPPED** — the design doc's "TODO" framing is stale:
+- **Done:** the closed `EffectClass` enum + `Operator.effectClass?`; `TreeConstraints.fixedTopology`/
+  `derivedBranchLengths`; the two verified-stale guard fixes (`TOPOLOGY_MOVES` now derives from the
+  canonical Mode-1∪Mode-2 sets incl. `tkfdpTopology`; the TKF-DP fixed-alignment disable-list derives
+  from `ALIGNMENT_MOVES ∪ …`); the completeness tests (`mode2-move-guards.test.ts`, 15). S2.1 additionally
+  collapsed six duplicated inline fixed-alignment disable literals in `run-analysis.ts` into two guarded
+  exported constants (`FIXED_ALIGNMENT_DISABLED_MOVES` / `FIXED_TOPOLOGY_DISABLED_MOVES`).
+- **Wired:** `validateTermOpModeCompatibility` is called at runner startup (`mcmc-runner.ts`), closing the
+  term-op Mode-2 blind spot; the **combination-matrix smoke harness exists** (`combination-matrix.test.ts`,
+  Tier (ii) item 6).
+- **Individual validators all present:** `validateSelection` (exclusive-group/conflict/required gate, used
+  by the builder), the ownership validators, `validateBackend`/`validateGpuPolicy`/`validateTreeStateMode`/
+  `validateCalibrationMandate`, etc.
+
+**So the genuine remaining S2 work is unification + exposure, not building checks from scratch:**
+- **S2.2** — a single `validateComposition({mode, families, plugins, moves, host})` entry point that
+  COMPOSES the existing scattered validators into one gate, callable by import / CLI / builder / MCP; and
+  **resolve the dangling `checkMoveCompatibility`** (still zero callers — either wire it or delete it in
+  favour of `validateTermOpModeCompatibility`, which appears to have superseded its role).
+- **S2.3 = `buildRunFromConfig`** (Tier (iii) item 8) — the host-agnostic `BuilderConfig → run` path with an
+  injected file-resolver. This is **on the critical path for the other tracks**: the MCP-over-Node-CLI host
+  and the fast-mode-as-manifest-profile both consume it. Promote it out of "sequence later" — it unblocks
+  tracks A and C.
+
+Revised sequence: **S2.2 (unify) → S2.3 (`buildRunFromConfig`) → S1 (`beastToBuilderConfig`, retargets onto
+S2.3) → S3 (fixtures) → tracks A/B/C**. `proposeAsync`/`requiresBackend`/full capability-driven runner
+(Tier iii items 8-tail/9) stay deferred to the neural-kernel track.
+
 ---
 
 ## 1. Summary of the three capabilities
