@@ -27,6 +27,7 @@ import { goldmanYangKaKsPrior, GoldmanYangOpts } from './substmodels/goldman-yan
 import { codonSiteOmegaPrior, CodonSiteOmegaOpts } from './substmodels/codon-site-omega';
 import { raserPrior, RaserOpts } from './substmodels/raser';
 import { raserPerSitePrior, RaserPerSiteOpts } from './substmodels/raser-persite';
+import { partitionRatePrior, PartitionRateOpts } from './substmodels/partition-rate';
 import { branchOmegaPrior, BranchOmegaOpts } from './substmodels/branch-omega';
 import { branchSiteOmegaPrior, BranchSiteOmegaOpts } from './substmodels/branch-site-omega';
 import { catPoissonPrior, CatPoissonOpts } from './cluster/cat';
@@ -71,6 +72,7 @@ export type LogTargetTermSpec =
   | { type: 'branchOmega'; opts: BranchOmegaOpts }
   | { type: 'branchSiteOmega'; opts: BranchSiteOmegaOpts }
   | { type: 'catPoisson'; opts: CatPoissonOpts }
+  | { type: 'partitionRate'; opts: PartitionRateOpts }
   | { type: 'indelRates'; opts: IndelRatesPriorOpts }
   | { type: 'mixfrag'; opts: MixfragIndelOpts }
   | { type: 'mixfragSampling'; opts: MixfragSampleOpts }
@@ -153,6 +155,12 @@ const TERM_BUILDERS = {
   catPoisson: (spec, ctx) => {
     if (!ctx.base) throw new Error('buildTerm: the catPoisson term requires ctx.base (the model params)');
     return catPoissonPrior(ctx.base, spec.opts);
+  },
+  // F2.6 given-label partition relative rates: needs ctx.base for the shared base generator that
+  // each category scales.  The per-column labels are baked in spec.opts (codec-round-trippable).
+  partitionRate: (spec, ctx) => {
+    if (!ctx.base) throw new Error('buildTerm: the partitionRate term requires ctx.base (the base substitution model params)');
+    return partitionRatePrior(ctx.base, spec.opts);
   },
   indelRates: (spec) => indelRatesPrior(spec.opts),
   mixfrag: (spec) => mixfragIndelTarget(spec.opts),
