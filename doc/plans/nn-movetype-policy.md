@@ -202,3 +202,103 @@ once a variant beats baseline. Not blocking the scaffolding.
 ## 8. Axis B (locus) — designed-for, not built
 The policy hook is shaped so B slots in later as a joint `p(m, node | x)` with the same
 selection-ratio correction over the joint. Strictly A-first for now (one new DB term at a time).
+
+---
+
+# 9. AS-BUILT architecture & hyperparameter reference (2026-07-10)
+
+**This section supersedes the §2 sketch.** The head is the REAL selectssm Mamba (`ihh/selectssm`,
+`~/selectssm`) as a **single-source-burn** composite — NOT the hand-rolled `ts/nn/shared/ssm.ts` (a toy,
+retained for the parked axis-C only). Deploy = the composite forward compiled to **wasm (ndarray)**,
+bit-deterministic (transcendentals → software `libm`); train = the same module under `Autodiff<NdArray>`.
+Training milestone T1–T6 complete + gated; the remaining work is the research MEASUREMENT (does a trained
+policy raise ESS?), not plumbing.
+
+## 9.1 The input — what the net sees (`ts/nn/movetype/msa-embedding-input.ts`)
+
+`assembleMoveTypeMambaInput(history, sub)` → one tensor, an aligned + tree-augmented MSA:
+
+| Item | Value | Notes |
+|---|---|---|
+| shape | `(nodes, cols, featDim)` | rows = **every node** (leaf + internal), cols = alignment columns |
+| `featDim` | `sub.getSize() + 1` | observed alphabet + 1 gap channel. **DNA 5, protein 21.** *Fixed by the model.* |
+| per-`(node,col)` | `softmax(γ_v)` ++ gap | `γ_v` = Felsenstein **all-node marginal PSWM** (`computeColumnNodeMarginals`); absent node = one-hot gap `[0…0,1]` |
+
+Signal by design: **internal-node marginals = tree structure** ("Felsenstein for cheap tree structure");
+**aligned columns + gaps = alignment uncertainty**; STATE-dependent (moves with the alignment/tree).
+**Bit-canonical** under child-order + relabel (`max|Δ|=0`) — the sole DB gate for the featurizer.
+
+## 9.2 Composite architecture (`rust-mamba/src/composite.rs`, `MoveTypeComposite`)
+
+```
+input_embed  Linear(featDim → dModel)
+block        BidirectionalMamba(dModel)          ← selectssm
+mean-pool    over (rows, cols) → dModel vector    (symmetric ⇒ node-order-invariant)
+mlp1         Linear(dModel → hidden) + relu       ← readout head
+mlp2         Linear(hidden → nClasses)  → g_θ      (per-MoveClass logits)
+```
+
+| Dim | Default | *Sweep knob* |
+|---|---|---|
+| `dModel` | 16–32 | Mamba width / embedding dim |
+| `hidden` | 8–16 | readout-MLP hidden width |
+| `nClasses` | 3 | = #MoveClasses (`alignment, topology, branchLength`) |
+
+## 9.3 Mamba block config (`defaultMoveTypeBlockConfig`)
+
+`hidden_features`(N)=8 · `expansion_factor`(E)=2 · `dt_rank`=2 · `shift_conv_size`=3 · `activation`=silu ·
+`norm_type`=rms · `chunk_size`=null→auto(Hillis scan) · `n_channel_groups`=1 · `dt_proj`=true ·
+`concatenate_fwd_rev`=true · **`mlp_layer`=false** (block's own MLP off — we use the readout MLP) ·
+**`use_complex_ssm`=false** (the Mamba-3 RoPE trick is available but OFF — a sweep knob).
+
+## 9.4 The policy — moves & classes (`ts/nn/movetype/{policy,composite-head}.ts`)
+
+`p(m|x) ∝ w_m · exp(g_θ(class(m); x))` — reweights ONLY the cross-class allocation `C_class`; the
+within-class mix `m_i` (ESJD-adapted) is untouched. `w_m = C_class · m_m` (the runner's product model).
+
+- **Classes** (`classOrder`, = g_θ output): `alignment`, `topology`, `branchLength` (`param` not in the head yet).
+- **Moves per class**: alignment = {alignSubtree, alignBranch, alignNode…}; topology = {nni, nniAlign,
+  pruneGraft(Align), reattachMtm, batchReattach…}; branchLength = {treeScale, branchSlide, sliceBranch…}.
+- **Correctness**: move-type is the OUTER kernel choice ⇒ acceptance carries `Δsel = log p(m|x')−log p(m|x)`
+  (load-bearing, does NOT cancel — unlike axis-C; target-law-gated by `_stat_db_movetype_selection`).
+
+## 9.5 Training (`ts/experiments/nn-movetype/composite-train-loop.ts`)
+
+On-policy REINFORCE. Reward = windowed-MSD mixing; advantage = standardized reward; upstream gradient
+`∂L/∂g_θ[c] = A·(π(c) − 1[c==chosen])` (softmax-CE of `L=−Σ A·log π(chosen)`). Optimizer = **Adam**
+(lr **0.02**, β `(0.9,0.999)`, eps 1e-8) — in TS on the flat weight vector. Eval = **ESS per-iteration**
+(NOT per-second; wall-clock is a post-hoc rescale by measured per-move rates, [[timed-ab-needs-cpu-isolation]]).
+
+**Weight interchange**: TS holds the weights as a flat f32 vector; burn does all numerics. wasm
+`composite_{init,forward,grad}_flat` via a `store_from_flat` bridge (flat → synthetic safetensors → `load`;
+reuses selectssm's loader, no selectssm change). **Frozen**: `A_log` only (SSM decay ≈ orthogonal-polynomial
+eigenstructure). **Trained**: everything else.
+
+**Determinism split (Ian, 2026-07-10)**: DEPLOY (the chain's g_θ) MUST stay bit-deterministic ndarray-wasm
+(it feeds acceptance ⇒ on the reproducibility ledger). TRAINING (backward + Adam) is OFF the ledger ⇒ free
+to use **wgpu** — but that's a NATIVE `Autodiff<Wgpu>` path (wgpu-in-wasm = the flaky browser/Dawn route),
+and the GPU only pays with a BATCHED backward over padded ragged inputs (per-example launch overhead
+otherwise). So: wasm-ndarray trainer for the first (small) measurement; native-wgpu batched trainer when
+scaling to protein/headroom fixtures. Deploy stays wasm-ndarray regardless.
+
+## 9.6 Tuning levers (priority order)
+
+1. **Zero-init `mlp2`** ⇒ `g_θ` starts at 0 = the fixed-weight baseline (currently lecun-random ⇒ starts
+   OFF baseline; cleaner on-policy start). Do this before the first measurement.
+2. `dModel` / `hidden` / `N` — capacity vs cost.
+3. **Concat the scalar state features** (`extractMoveTypeStateFeatures`, the 10 v2 scalars incl.
+   `partialColFrac`, `colOccupancyEntropy`) into the readout MLP alongside the pooled embedding.
+4. `use_complex_ssm` (RoPE trick) on.
+5. δt-gap-skip channels (frozen-weight construction ⇒ half the channels track the UNGAPPED sequence; needs
+   `norm_type="none"`, available via selectssm #3).
+6. Learned row/col attention pooling (currently mean-pool).
+7. Adam lr, reward window, steps × iters-per-step.
+
+## 9.7 Test gates (all green)
+
+`nn-movetype-msa-input` (canonical input, `max|Δ|=0`) · `nn-movetype-msa-embedding` (embedding + T1 logits:
+finite/deterministic/canonical) · `nn-movetype-composite-backward` (T3 autodiff-in-wasm: cosine 0.996,
+directional-deriv rel 5.5e-4) · `nn-movetype-composite-train` (T2 round-trip bit-identical + T4 learns 13×) ·
+`nn-movetype-composite-head` (T5 deploy smoke) · `nn-movetype-composite-train-loop` (T6 loop + ESS smoke) ·
+`mamba-wasm-parity` (5.28e-7 JAX parity + bit-identical). selectssm foundation: PRs #3 (Rust↔JAX parity) +
+#4 (`BidirectionalMamba::init`), both merged; evolmoves pins `f2c58f3`.
