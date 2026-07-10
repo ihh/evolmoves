@@ -177,9 +177,13 @@ framing as the (parked) axis-C training. CPU-isolated A/B vs the fixed-weight ba
   Per-class weights + shared features ⇒ clean score function; `classPolicyGradient` FD-gated (`nn-movetype-train`,
   maxErr<1e-4, learns a planted signal). End-to-end integration `nn-movetype-train-integration` (log →
   windowed-MSD reward → REINFORCE step → deploy → re-run composes). (c) [NEXT — RESEARCH] the multi-step
-  on-policy loop + the ESS/second measurement vs baseline on a HEADROOM fixture, CPU-isolated
-  ([[timed-ab-needs-cpu-isolation]]) — the empirical question: does a state-dependent CLASS allocation beat the
-  fixed `C_class` mix? Only if YES is M-A2(b) (the Mamba/GCN featurizer) worth building.
+  on-policy loop + measure on **ESS** (per iteration, deterministic — NOT ESS/second, Ian
+  [[movetype-train-eval-on-ess-not-per-second]]): trained-policy chain vs fixed-weight baseline at a FIXED
+  ITERATION budget (no CPU isolation needed), on a HEADROOM fixture. Optional wall-clock number = a POST-HOC
+  rescale by empirically-measured per-move RATES (a cheap microbenchmark), never in training. Reward = the
+  windowed-MSD (already per-iteration/time-free ⇒ already ESS-flavoured). Empirical question: does a
+  state-dependent CLASS allocation beat the fixed `C_class` mix per ATTEMPT? Only if YES is M-A2(b) (the
+  Mamba/GCN featurizer) worth building.
 
 ## Pipeline status (2026-07-09) — axis-A is END-TO-END, gated
 `kernelAccept` seam (→ main #36) · policy hook + `Δsel` (`_stat_db_movetype_selection`) · featurizer
