@@ -93,7 +93,17 @@ descriptors: iterate **all** moves (builtin AND term-op) and abort any whose
 hand-lists + the missing term-op Mode-2 gate); run the ownership predicates;
 check family-scope, using `hasMHVariant` to compose-not-throw; derive the
 parallel-transport rule ("function-valued config field ⇒ serial") instead of the
-E1–E8 hand-enumerated throws.  Seed = wire up `checkMoveCompatibility`.
+E1–E8 hand-enumerated throws.
+
+> **UPDATE (S2.2, 2026-07-09):** the config-expressible half of this layer SHIPPED as
+> `validateComposition` / `assertComposition` in `ts/evolbrew/manifest-builder.ts` (the pure
+> two-form gate the builder/CLI/importer/MCP funnel through; `buildRunManifest` enforces it).
+> The seed named here — `checkMoveCompatibility` — was NOT wired but DELETED: it had zero
+> callers, no term ever populated `requiredConstraints` non-empty (⇒ always a no-op), and its
+> documented empty-`preserves` footgun made it un-wirable as written.  Its mode / fixed-topology
+> axis is fully covered by `validateTermOpModeCompatibility` (wired at runner startup); the
+> constraint-preservation axis remains RUNTIME-only (needs live terms/state), outside the
+> config-level gate.
 
 ### (c) Completeness tests
 Generalize `mode2-move-guards.test.ts` to all axes: every builtin AND term-op

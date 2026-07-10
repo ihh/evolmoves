@@ -94,39 +94,152 @@ function pluginByName(plugins: PluginDescriptor[], name: string): PluginDescript
     return p;
 }
 
+/** One legality problem found by {@link validateComposition}. `code` is a stable machine-readable
+ *  tag (for an MCP/importer consumer to branch on); `message` is the human-facing explanation. */
+export interface CompositionViolation {
+    code:
+        | 'exclusive-group'         // two active plugins occupy the same exclusive group
+        | 'conflicts-with'          // two active plugins declared mutually exclusive (conflictsWith)
+        | 'required-group'          // a plugin needs an active occupant of some group (e.g. clock ⇒ tree-prior)
+        | 'alphabet-mismatch'       // an alphabet-restricted plugin on an incompatible preset alphabet
+        | 'missing-required-input'  // a shared top-level input the plugin declares it requires (M10)
+        | 'missing-required-option';// a plugin's own sub-form option it requires (M8)
+    message: string;
+}
+
+/** The result of the pure {@link validateComposition} gate: legal iff `violations` is empty. */
+export interface CompositionResult {
+    ok: boolean;
+    violations: CompositionViolation[];
+}
+
 /**
- * Reject a selection with two active plugins in the same exclusive group (two tree priors, two
- * substitution factors, …) — the UI enforces this with radios, but the builder is the backstop so
- * a bad programmatic config never emits a manifest the CLI would exit-1 on.
+ * The SINGLE build/start-time legality gate over a {@link BuilderConfig} — the one place the builder,
+ * the CLI, the BEAST importer, and the future MCP `check_composition` tool all funnel through
+ * (foundational-work-plan §0 S2.2; `compatibility-by-default.md` §3b "Single composition layer").
+ * It COMPOSES the previously-scattered config-expressible validators into one pass and RETURNS the
+ * violations rather than throwing — so a "report legality without crashing" consumer (an MCP tool)
+ * and the fail-loud {@link assertComposition} wrapper share one implementation.
+ *
+ * **Purity:** never throws for a legality violation (that is a `{ok:false}` result); throws ONLY on
+ * genuinely malformed input — an `activePlugins` name absent from the descriptor set (a form/logic
+ * bug, not a user-legal-but-wrong selection).
+ *
+ * **Checks it COVERS** (everything a `BuilderConfig` can express at build time):
+ *  - exclusive-group clashes + declarative `conflictsWith` (the old {@link validateSelection} body);
+ *  - `requiresGroup` (M5) — a plugin needing an active group occupant (a molecular clock ⇒ a dated tree prior);
+ *  - `alphabetKinds` (M9) — an alphabet-restricted factor on an incompatible PRESET alphabet;
+ *  - `requiresInput` (M10) — a shared top-level input (e.g. serial tree priors need `--dates`);
+ *  - `requiredOptionKeys` (M8) — a plugin's own required sub-form option (e.g. BDMM/MASCO deme-data).
+ *
+ * **Checks that stay RUNTIME-only** (they need a live `ChainState` / assembled `terms` / resolved
+ * host that a `BuilderConfig` can't see, so they remain at runner startup — see `mcmc-runner.ts`):
+ *  - `validateTermOpModeCompatibility` (term-op `effectClass` × tree-mode / fixed-topology);
+ *  - the ownership validators (`validateCanonicalSlotOwnership` / `validateLikelihoodOverrideOwnership` /
+ *    `validateTreePriorOwnership` / `validateMoveWeightOverrideOwnership`) — over the assembled terms;
+ *  - `validateTreeStateMode` / `validateCalibrationMandate` — over the built `extra` + tree;
+ *  - `validateBackend` / GPU-policy — over the resolved host/backend.
  */
-export function validateSelection(activePlugins: string[], plugins: PluginDescriptor[]): void {
+export function validateComposition(config: BuilderConfig, plugins: PluginDescriptor[]): CompositionResult {
+    const violations: CompositionViolation[] = [];
+    // Resolve descriptors up-front; an unknown name is MALFORMED input, not a legality violation.
+    const active = (config.activePlugins ?? []).map((name) => pluginByName(plugins, name));
+
+    // (M-group) Two active plugins in one exclusive group (two tree priors, two substitution factors…).
     const seenGroup = new Map<string, string>();
-    for (const name of activePlugins) {
-        const p = pluginByName(plugins, name);
+    for (const p of active) {
         for (const group of exclusiveGroupsOf(p)) {
             const prior = seenGroup.get(group);
-            if (prior && prior !== name) {
-                throw new Error(
-                    `manifest-builder: '${name}' and '${prior}' both occupy the '${group}' group; choose one.`,
-                );
-            }
-            seenGroup.set(group, name);
-        }
-    }
-    // (M2) Declarative `conflictsWith` — cross-category exclusions BEYOND shared groups (e.g. the
-    // site-class mixture vs +Γ / +I).  The SAME source the CLI's opts-level check reads, so a combo the
-    // CLI exits-1 on is rejected here first.  (Group conflicts are already thrown above.)
-    for (let i = 0; i < activePlugins.length; i++) {
-        for (let j = i + 1; j < activePlugins.length; j++) {
-            const a = pluginByName(plugins, activePlugins[i]);
-            const b = pluginByName(plugins, activePlugins[j]);
-            if (pluginsDeclaredConflict(a, b)) {
-                throw new Error(
-                    `manifest-builder: '${a.name}' and '${b.name}' are mutually exclusive (conflictsWith); choose one.`,
-                );
+            if (prior && prior !== p.name) {
+                violations.push({ code: 'exclusive-group', message: `manifest-builder: '${p.name}' and '${prior}' both occupy the '${group}' group; choose one.` });
+            } else if (!prior) {
+                seenGroup.set(group, p.name);
             }
         }
     }
+    // (M2) Declarative `conflictsWith` — cross-category exclusions BEYOND shared groups (the
+    // site-class mixture vs +Γ / +I).  The SAME source the CLI's opts-level check reads.
+    for (let i = 0; i < active.length; i++) {
+        for (let j = i + 1; j < active.length; j++) {
+            if (pluginsDeclaredConflict(active[i], active[j])) {
+                violations.push({ code: 'conflicts-with', message: `manifest-builder: '${active[i].name}' and '${active[j].name}' are mutually exclusive (conflictsWith); choose one.` });
+            }
+        }
+    }
+    // (M5) `requiresGroup` — a plugin that needs an active occupant of some exclusive group (a
+    // molecular clock needs an active dated tree prior).  Satisfied iff SOME active plugin fills the group.
+    const activeGroups = new Set<string>();
+    for (const p of active) for (const g of exclusiveGroupsOf(p)) activeGroups.add(g);
+    for (const p of active) {
+        if (p.requiresGroup && !activeGroups.has(p.requiresGroup)) {
+            violations.push({ code: 'required-group', message: `manifest-builder: '${p.name}' requires an active '${p.requiresGroup}' plugin (e.g. a dated tree prior); select one.` });
+        }
+    }
+    // (M9) An alphabet-restricted factor on an incompatible PRESET alphabet (a 61-codon GY94 on
+    // protein data).  Fires only for an explicit preset; a model file / auto-detect leaves the kind
+    // unknown, so the kernel validates it at run time (ONE generic rule, no per-factor codon test).
+    const presetKind = config.modelPath ? undefined
+        : (['dna', 'rna', 'protein', 'codon'] as const).find((k) => k === config.alphabet);
+    if (presetKind) {
+        for (const p of active) {
+            if (!pluginServesAlphabet(p, presetKind)) {
+                violations.push({ code: 'alphabet-mismatch', message: `manifest-builder: '${p.name}' is defined only for ${(p.alphabetKinds ?? []).join('/')} data; it cannot run on the '${presetKind}' alphabet.` });
+            }
+        }
+    }
+    // (M10) Required SHARED top-level inputs (serial/dated tree priors need `dates`).  Distinct from
+    // M8's `requiredOptionKeys` (a plugin's OWN sub-form options); these are inputs owned by the Files panel.
+    for (const p of active) {
+        for (const key of p.requiresInput ?? []) {
+            const v = config.optionValues?.[key];
+            if (v === undefined || v === '') {
+                violations.push({ code: 'missing-required-input', message: `manifest-builder: '${p.name}' requires the '${key}' input to be provided.` });
+            }
+        }
+    }
+    // (M8) A plugin's OWN required option beyond its selecting flagKey (BDMM/MASCO need `--*-deme-data`).
+    // Treat an option carrying an OPTION_SPECS default as satisfied (mirrors the parsed-options check in
+    // `buildManifestOptions`, which seeds defaults) so this never rejects a config the builder accepts.
+    const specByKey = new Map(optionSpecsFor('mcmc').map((s) => [s.key, s]));
+    for (const p of active) {
+        for (const key of p.requiredOptionKeys ?? []) {
+            const spec = specByKey.get(key);
+            const v = config.optionValues?.[key] ?? spec?.default;
+            if (v === undefined || v === '' || v === false) {
+                violations.push({ code: 'missing-required-option', message: `manifest-builder: plugin '${p.name}' requires option '${spec?.cliFlag ?? key}' — supply a value for '${key}'.` });
+            }
+        }
+    }
+    return { ok: violations.length === 0, violations };
+}
+
+/**
+ * Fail-loud wrapper over {@link validateComposition}: throws ONE aggregated error listing every
+ * violation if the config is not legal.  This is the form the builder enforces at
+ * {@link buildRunManifest} time (the enforcement point) and the CLI/importer call to abort early.
+ */
+export function assertComposition(config: BuilderConfig, plugins: PluginDescriptor[]): void {
+    const { ok, violations } = validateComposition(config, plugins);
+    if (!ok) {
+        throw new Error(
+            `manifest-builder: composition is not legal:\n  - ` +
+            violations.map((v) => `[${v.code}] ${v.message}`).join('\n  - '),
+        );
+    }
+}
+
+/**
+ * Reject a selection with two active plugins in the same exclusive group (two tree priors, two
+ * substitution factors, …) OR a declared `conflictsWith` clash — the UI enforces this with radios,
+ * but the builder is the backstop so a bad programmatic config never emits a manifest the CLI would
+ * exit-1 on.  Back-compat throwing wrapper: a thin projection of {@link validateComposition} over its
+ * two selection-only violation classes (its historical scope; it takes no option values so it never
+ * enforces M5/M8/M9/M10 — those live in {@link buildManifestOptions} / {@link assertComposition}).
+ */
+export function validateSelection(activePlugins: string[], plugins: PluginDescriptor[]): void {
+    const { violations } = validateComposition({ activePlugins }, plugins);
+    const first = violations.find((v) => v.code === 'exclusive-group' || v.code === 'conflicts-with');
+    if (first) throw new Error(first.message);
 }
 
 /** The raw (string) default for every mcmc option that declares one — the seed a real commander
@@ -303,6 +416,11 @@ export function buildRunManifest(config: BuilderConfig, plugins: PluginDescripto
     if (!config.inputPath && !config.inputData) {
         throw new Error('manifest-builder: an input alignment is required (inputPath or inputData)');
     }
+    // The builder is the single legality-enforcement point (S2.2): assert the composition BEFORE
+    // building options, so an illegal selection aborts with ONE aggregated error rather than the first
+    // scattered inline throw.  A legal config passes this untouched ⇒ `buildManifestOptions` proceeds
+    // exactly as before (DB-neutral: byte-identical manifests for every currently-legal run).
+    assertComposition(config, plugins);
     // No modelPath / modelData and no alphabet is fine — the run auto-detects the alphabet from the alignment.
     const options = buildManifestOptions(config, plugins);
     const manifest: RunManifest = {

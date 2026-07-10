@@ -1208,62 +1208,15 @@ export function applyHistoryProposedHooks(
     return { extra, logHR };
 }
 
-/**
- * Run a config-load compatibility check: every active constraint
- * (the union over all `terms[i].requiredConstraints`) must be
- * preserved by every enabled operator.
- *
- * Throws on incompatibility with a message listing the offending
- * (term, operator, constraint) triples.
- *
- * `enabledOperators` should include every operator the runner might
- * schedule — both History operators (AS, PGA, PG, TS, BS) and term-
- * provided operators.
- *
- * STATUS (compat reconciliation, `doc/plans/compatibility-by-default.md`): this
- * covers the TreeConstraints-PRESERVATION axis (ultrametric / tipDated /
- * fixedTotalBranchLength) and is currently NOT wired into the runner.  The
- * tree-mode / fixed-topology axis is now enforced separately by
- * {@link validateTermOpModeCompatibility} (effectClass-based, called at chain
- * start).  This function is the seed for the Tier-(ii) unified
- * `validateComposition` layer; wire it THERE, effectClass-aware, to avoid the
- * spurious-throw footgun — a param/ordering/partition operator with empty
- * `preserves` trivially preserves every tree constraint it doesn't touch, so the
- * eventual check must skip constraints orthogonal to the operator's effectClass
- * rather than demand they be listed in `preserves`.
- */
-export function checkMoveCompatibility(
-    terms: LogTargetTerm[],
-    enabledOperators: { name: string; constraints: MoveConstraints }[],
-): void {
-    const activeConstraints = new Set<keyof TreeConstraints>();
-    const sourceByConstraint = new Map<keyof TreeConstraints, string>();
-    for (const term of terms) {
-        for (const k of Object.keys(term.requiredConstraints) as (keyof TreeConstraints)[]) {
-            if (term.requiredConstraints[k]) {
-                activeConstraints.add(k);
-                if (!sourceByConstraint.has(k)) sourceByConstraint.set(k, term.name);
-            }
-        }
-    }
-    const violations: { op: string; constraint: string; requiredBy: string }[] = [];
-    for (const op of enabledOperators) {
-        for (const k of activeConstraints) {
-            if (!op.constraints.preserves.includes(k)) {
-                violations.push({ op: op.name, constraint: k, requiredBy: sourceByConstraint.get(k)! });
-            }
-        }
-    }
-    if (violations.length > 0) {
-        const lines = violations.map(v =>
-            `  - operator '${v.op}' does not preserve '${v.constraint}' (required by term '${v.requiredBy}')`,
-        );
-        throw new Error(
-            `Move-constraint compatibility check failed:\n${lines.join('\n')}\n` +
-            `Active constraints: ${Array.from(activeConstraints).join(', ')}.`,
-        );
-    }
-}
+// NOTE (S2.2, 2026-07-09): `checkMoveCompatibility` was removed here.  It was the sole reader of
+// `term.requiredConstraints` for a decision, but had ZERO callers, no production term ever populated
+// `requiredConstraints` non-empty (so its active-constraint set was always empty ⇒ a no-op), and its
+// documented footgun (a param/ordering/partition op with empty `preserves` trivially preserves every
+// tree constraint it doesn't touch, so a naive wiring spuriously throws) meant it could not be wired
+// as-written.  Its mode / fixed-topology axis is now fully covered by `validateTermOpModeCompatibility`
+// (effectClass-based, wired at runner startup).  The types it used — `MoveConstraints` /
+// `TreeConstraints` / `requiredConstraints` — remain in active use (Operator.constraints,
+// validateTermOpModeCompatibility, the LogTargetTerm interface) and are retained.
 
 /**
  * Compatibility check (`doc/plans/compatibility-by-default.md`): reject a
