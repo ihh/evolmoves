@@ -30,7 +30,7 @@
  *   - `cli/`, `io/`, `browser.ts`                        — the process/host entry points
  *   - `experiments/`                                     — one-off diagnostics/benchmarks, not the chain
  *   - `webgpu/`, `wasm/`                                 — the GPU/WASM shims (host-detection boundary)
- *   - `ledger/{server,ledger-handlers,storage,sqlite}*`  — the ledger server/persistence boundary
+ *   - `ledger/*`                                          — the ledger server/persistence + AWS-deploy boundary
  *   - `run-controls.ts`                                  — the BOUNDARY wall-clock helper (its `Date.now`
  *                                                          converts a time budget into `shouldStop`; NOT
  *                                                          reachable from `browser.ts`'s kernel closure)
@@ -92,10 +92,10 @@ function isExempt(rel: string): boolean {
         || rel.startsWith('webgpu/')
         || rel.startsWith('wasm/')          // the GPU/WASM shims + loader (host-detection boundary)
         || rel === 'browser.ts'
-        || rel.startsWith('ledger/server')
-        || rel.startsWith('ledger/ledger-handlers')
-        || rel.startsWith('ledger/storage')
-        || rel.startsWith('ledger/sqlite')
+        // The whole ledger subsystem is a persistence/server BOUNDARY (the proof-of-computation ledger —
+        // server, storage, and the AWS Lambda/DynamoDB/dispatch deployment), not the MCMC kernel: it reads
+        // env config + wall-clock timestamps at its boundary by design.
+        || rel.startsWith('ledger/')
         // Run-control boundary helper: converts a wall-clock budget into `shouldStop`.
         || rel === 'run-controls.ts'
         // Run-orchestration tier (drives the kernel; excluded from browser.ts's in-browser closure):
