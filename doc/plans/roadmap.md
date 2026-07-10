@@ -71,7 +71,7 @@ Evidence cells are condensed to a status + a pointer; the full per-feature detai
 | F2.2 Protein matrices (LG/JTT/WAG/Dayhoff/mtREV/HIVb/HIVw + `+F`) | ✓ | `ts/io/protein-matrices.ts`. |
 | F2.3 Codon models (empirical ECM + parametric ω) | ✓ | KGH07 ECM + prefix-code alphabet + Goldman-Yang M0. |
 | F2.4 +Γ rate categories, +I | ✓ | `ts/substmodels/{gamma,invariable}.ts`. |
-| F2.5 CAT (PhyloBayes-style DP site mixture) | ~ | CAT-Poisson SHIPPED + DB-validated (`--sample-cat`). Remaining (`\secref{cat-scope}`): moving-alignment column repair, CAT-GTR, data-informed profile move, cross-eval cache. §3 Substitution. |
+| F2.5 CAT (PhyloBayes-style DP site mixture) | ~ | CAT-Poisson SHIPPED + DB-validated (`--sample-cat`), now co-samples the alignment via the born-only column repair (`\secref{cat-moving-align}`, DB-gated). Remaining (`\secref{cat-scope}`): topology co-sampling, CAT-GTR, data-informed profile move, cross-eval cache. §3 Substitution. |
 | F2.5b DP column clustering / coevolution (cap-2 Potts + cap>2 dynfield) | ✓ | `--sample-tkfdp` / `--sample-dynfield`; archetype-DP + Γ+I + Jain-Neal split-merge, DB+SBC. Named deferrals (adaptive-τ, multi-sweep JN, etc.) in `CLAUDE.md`. |
 | F2.6 Partitioned models | ~ | Locus partitions via `--shared-tree` (F2.8). Remaining: within-locus category partitions (given-label per-column selector). Design in `doc/archive/proposals/linkage-multifamily-latex-amendment.md` §6. |
 | F2.7 ModelFinder-style model-selection sweep | ✗ | Low-priority future (Ian). Pairs with F2.6. §3 Substitution. |
@@ -211,10 +211,10 @@ vs later where it helps.
 ### 3.3 Substitution models
 
 **Near-term**
-- **F2.5 CAT remaining** (`\secref{cat-scope}`): moving-alignment column-changing repair
-  (born-only CRP re-seat); CAT-GTR (shared exchangeabilities over DP classes);
-  data-informed uniformization-Dirichlet profile move; cross-eval per-(column,class)
-  likelihood cache · *(L)*.
+- **F2.5 CAT remaining** (`\secref{cat-scope}`): the moving-alignment column-changing repair
+  (born-only CRP re-seat) is SHIPPED (`\secref{cat-moving-align}`); still open — topology
+  co-sampling; CAT-GTR (shared exchangeabilities over DP classes); data-informed
+  uniformization-Dirichlet profile move; cross-eval per-(column,class) likelihood cache · *(L)*.
 - ~~**F2.13 trace-averaged OutputType→renderer plumbing** for per-site/per-node reports~~
   **SHIPPED (2026-07-10)** — `ts/output-renderers.ts` (`OUTPUT_RENDERERS` = the
   `Map<OutputType, Renderer>` dispatch: `site-quantity`/`site-label`, `node-label`/`node-quantity`,

@@ -246,18 +246,23 @@ export async function buildAnalysisConfig(
         }
 
         if (opts.sampleCat) {
-            // CAT (CAT-Poisson DP site-profile mixture, \secref{cat}) is FIXED-ALIGNMENT in
-            // this CLI version (the column-changing repair is a later increment): the DP
-            // partition/profiles are keyed by column, so disable every move that changes the
-            // alignment columns or the topology.  Same canonical disabled set + kept
-            // branch-length-scaling rationale as --sample-tkfdp / --sample-dynfield above.
-            const catDisabled: (keyof MCMCMoveWeights)[] = [
-                ...FIXED_ALIGNMENT_DISABLED_MOVES,
-            ];
+            // CAT (CAT-Poisson DP site-profile mixture, \secref{cat}) now CO-SAMPLES the alignment
+            // via the born-only column repair (\secref{cat-moving-align}): alignSubtree / alignBranch
+            // / alignNode stay LIVE (each strips the CAT 'substitution-felsenstein' override, realigns
+            // decoupled, and fires the term's onHistoryProposed to re-key persisting columns' classes +
+            // seat born columns from the CRP prior predictive).  Everything else that changes the
+            // column set or topology is still disabled: the *Full realign variants (they do not route
+            // the repair strip), the TOPOLOGY moves (nni/pruneGraft/reattachMtm/batchReattach — the
+            // reattachMTM-routed ones fold the prior into w_z and THROW on a repair term; native
+            // topology co-sampling is a later increment), and sliceBranch (its peeled fast-path
+            // bypasses the override).  Branch-length SCALING (treeScale/branchSlide) stays.
+            const catKeepAlign = new Set<keyof MCMCMoveWeights>(['alignSubtree', 'alignBranch', 'alignNode']);
+            const catDisabled = (FIXED_ALIGNMENT_DISABLED_MOVES as readonly (keyof MCMCMoveWeights)[])
+                .filter((k) => !catKeepAlign.has(k));
             const requested = catDisabled.filter((k) => (moveWeights[k] ?? 0) > 0);
             for (const k of catDisabled) moveWeights[k] = 0;
             if (requested.length > 0 && !quiet) {
-                log(`--sample-cat (fixed-alignment): DISABLED alignment/topology move(s) [${requested.join(', ')}] — CAT samples the per-column class partition + per-class profiles + α, not the alignment or topology. Branch-length scaling (treeScale/branchSlide) stays.\n`);
+                log(`--sample-cat: co-samples the alignment via alignSubtree/alignBranch/alignNode + the born-only column repair; DISABLED topology/other move(s) [${requested.join(', ')}] (native topology co-sampling is a later increment). Branch-length scaling (treeScale/branchSlide) stays.\n`);
             }
         }
 
