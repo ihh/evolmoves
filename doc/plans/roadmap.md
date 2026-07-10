@@ -74,7 +74,7 @@ Evidence cells are condensed to a status + a pointer; the full per-feature detai
 | F2.5 CAT (PhyloBayes-style DP site mixture) | ~ | CAT-Poisson SHIPPED + DB-validated (`--sample-cat`). Remaining (`\secref{cat-scope}`): moving-alignment column repair, CAT-GTR, data-informed profile move, cross-eval cache. §3 Substitution. |
 | F2.5b DP column clustering / coevolution (cap-2 Potts + cap>2 dynfield) | ✓ | `--sample-tkfdp` / `--sample-dynfield`; archetype-DP + Γ+I + Jain-Neal split-merge, DB+SBC. Named deferrals (adaptive-τ, multi-sweep JN, etc.) in `CLAUDE.md`. |
 | F2.6 Partitioned models | ~ | Locus partitions via `--shared-tree` (F2.8). Remaining: within-locus category partitions (given-label per-column selector). Design in `doc/archive/proposals/linkage-multifamily-latex-amendment.md` §6. |
-| F2.7 ModelFinder-style model-selection sweep | ✗ | Low-priority future (Ian). Pairs with F2.6. §3 Substitution. |
+| F2.7 ModelFinder-style model-selection sweep | ✓ | `evolmoves model-finder <msa> [--ic aic\|aicc\|bic]` (`ts/model-finder.ts`): fits a menu (nucleotide JC69/K80/HKY85/GTR, protein LG/WAG/JTT/Dayhoff) × {base, +G, +I, +I+G} on a fixed BioNJ guide tree by coordinate-golden-section ML, ranks by IC. Empirical π (+F), n = #sites. Prints ranked table + winner; `--emit-model` writes a winner hint. Single-partition (per-partition deferred). Tests: `model-finder.test.ts` (recovery + IC pins) + `cli-model-finder.test.ts` (e2e). §3 Substitution. |
 | F2.8 Multi-family / hierarchical fitting | ~ | Engine + both linkage modes + cross-family override-sharing + parallel `FamilyWorkerPool` (`--family-workers`, uncoupled path, byte-identical) + `--shared-tree` × PER-FAMILY override-plugin compose (per-locus `--sample-gy-omega`; POOLED overrides + override×topology-moves stay guarded) SHIPPED. Remaining: hierarchical/global SBC. §3 Kernel. |
 | F2.9 Ancestral-sequence sampling + summed-out-MSA target | ✓ | `withAncestralSeqs` / `--summed-out-msa`. No LaTeX section yet (deferred). |
 | F2.10 Minimal envelopes for topology-change realignment | ✓ | Both parts WIRED into live SPRA/NNIA + **DEFAULT-ON (2026-07-10)**, toggle off with `--no-realign-only-when-necessary` / `--no-minimal-realign-envelope`. Part 1 (`realignOnlyWhenNecessary`) + Part 2 (`minimalRealignEnvelope`, frame-invariant symmetric pins). DB-validated: `_stat_db_realign_only_when_necessary` (maxDev 0.192), `_stat_db_minimal_envelope` NNIA + combined-both-flags + PGA 4-taxon flux gates (all maxZ<4). §3 Kernel. |
@@ -229,8 +229,9 @@ vs later where it helps.
   SBC + moving-topology/alignment (v1 fixed); Rate4Site; MutSel · *(M–L)*.
 - **F2.6 within-locus category partitions** (given-label per-column substitution selector,
   reference-anchored) · *(M)* · `linkage-multifamily-latex-amendment.md` §6.
-- **F2.7 ModelFinder-style model-selection sweep** (per-partition model + scheme by IC) ·
-  *(M)* · low priority (EvolMoves co-samples the alignment).
+- **F2.7 ModelFinder-style model-selection sweep**: single-partition SHIPPED (`evolmoves
+  model-finder`, `ts/model-finder.ts`). Remaining: PER-PARTITION model+scheme selection (pairs
+  with F2.6) · *(M)*.
 
 ### 3.4 EvolBrew platform (web UI, ledger, results)
 

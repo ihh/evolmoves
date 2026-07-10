@@ -23,7 +23,8 @@ export type OptionKind = 'int' | 'number' | 'string' | 'enum' | 'boolean' | 'fil
 
 export type CommandName =
   | 'mcmc' | 'init' | 'consensus-alignment' | 'consensus-tree'
-  | 'score-msa' | 'posterior-predictive' | 'marginal-likelihood';
+  | 'score-msa' | 'posterior-predictive' | 'marginal-likelihood'
+  | 'model-finder';
 
 export interface OptionSpec {
   /** Which subcommand registers this option. */
@@ -444,6 +445,17 @@ export const OPTION_SPECS: OptionSpec[] = [
   { command: 'marginal-likelihood', key: "scaleBound", manifestRole: 'binding', cliFlag: "--scale-bound <a>", kind: 'number', group: "Move weights", default: "0.1", help: "Log-scaling factor bound A for tree-scaling move" },
   { command: 'marginal-likelihood', key: "json", manifestRole: 'non-binding', cliFlag: "--json", kind: 'boolean', group: "Stepping-stone", help: "Output result as JSON instead of human-readable text" },
   { command: 'marginal-likelihood', key: "quiet", manifestRole: 'non-binding', cliFlag: "-q, --quiet", kind: 'boolean', group: "Stepping-stone", help: "Suppress progress output (per-rung dots)" },
+
+  // ---- model-finder (F2.7): ModelFinder-style model-selection sweep ----
+  { command: 'model-finder', key: "input", manifestRole: 'binding', cliFlag: "-i, --input <msa>", kind: 'file', group: "Model selection", mandatory: true, help: "Input alignment (FASTA or Stockholm); the alignment is treated as fixed" },
+  { command: 'model-finder', key: "ic", manifestRole: 'non-binding', cliFlag: "--ic <criterion>", kind: 'enum', group: "Model selection", default: "bic", choices: ['aic', 'aicc', 'bic'], help: "Information criterion to rank by: aic, aicc, or bic (default bic). Lower is better." },
+  { command: 'model-finder', key: "models", manifestRole: 'non-binding', cliFlag: "--models <list>", kind: 'string', group: "Model selection", help: "Comma-separated base-model menu to restrict to (nucleotide: JC69,K80,HKY85,GTR; amino-acid: LG,WAG,JTT,Dayhoff). Default: the full menu for the detected alphabet." },
+  { command: 'model-finder', key: "schemes", manifestRole: 'non-binding', cliFlag: "--schemes <list>", kind: 'string', group: "Model selection", help: "Comma-separated rate schemes to test, from: base (no suffix), +G (gamma-distributed rates), +I (invariable sites), +I+G. Default: all four. Use 'base' for the no-rate-variation model." },
+  { command: 'model-finder', key: "seqType", manifestRole: 'non-binding', cliFlag: "--seq-type <type>", kind: 'enum', group: "Model selection", choices: ['nucleotide', 'amino-acid'], help: "Force the alphabet class instead of auto-detecting it from the residues" },
+  { command: 'model-finder', key: "gammaCategories", manifestRole: 'non-binding', cliFlag: "--gamma-categories <K>", kind: 'int', group: "Model selection", default: "4", help: "Number of discretized-gamma rate categories for +G schemes" },
+  { command: 'model-finder', key: "emitModel", manifestRole: 'non-binding', cliFlag: "--emit-model <file>", kind: 'file', group: "Model selection", help: "Write the winning model as a JSON hint (base model + rate scheme + fitted parameters) that names what to run for final inference" },
+  { command: 'model-finder', key: "tsv", manifestRole: 'non-binding', cliFlag: "--tsv", kind: 'boolean', group: "Model selection", help: "Emit the ranked table as tab-separated values (rank, model, k, lnL, IC, dIC) instead of the formatted report" },
+  { command: 'model-finder', key: "quiet", manifestRole: 'non-binding', cliFlag: "-q, --quiet", kind: 'boolean', group: "Model selection", help: "Suppress progress output on stderr" },
 ];
 
 /** All specs for one command, in registration order. */
