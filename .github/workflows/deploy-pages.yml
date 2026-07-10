@@ -57,7 +57,7 @@ jobs:
         run: |
           cd web
           npm ci
-          PAGES_BASE=/evolmoves/ BUILD_SHA=${{ github.sha }} npm run build
+          PAGES_BASE=/ BUILD_SHA=${{ github.sha }} npm run build
 
       - uses: actions/upload-pages-artifact@v3
         with:

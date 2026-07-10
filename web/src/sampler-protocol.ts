@@ -91,6 +91,25 @@ export interface ResultsMsg {
     mccScore: number;                 // Σ log P(clade) of the MCC tree (clade-credibility)
     nSamples: number;                 // sampled histories the consensus was decoded from
     columnReliabilities?: number[];   // per-consensus-column posterior weight in [0,1]
+    /** The MCC Newick WITH `[&prob=…,length_mean=…]` clade annotations — the source for the Results
+     *  view's per-branch clade-support labels (the plain `consensusNewick` above has them stripped so the
+     *  live TreeGlyph parser never chokes).  Absent on a decode that yields no annotations. */
+    annotatedNewick?: string;
+    /** Each thinned sampled tree as a plain Newick (`historyToNewick`), for the Results view's `.trees`
+     *  NEXUS export.  Capped (see `computeConsensus`) so the worker→main message stays bounded; the cap
+     *  is surfaced so a truncated export is labelled honestly rather than silently short. */
+    sampledNewicks?: string[];
+    sampledTreesTruncated?: boolean;  // true iff `sampledNewicks` is a capped subset of all sampled trees
+}
+
+/** One thinned draw of the numeric trace, accumulated UNstrided on the main thread (`useSampler`) so
+ *  the Results-view diagnostics (ESS, burn-in) + the Tracer `.log` export are faithful — distinct from
+ *  the strided, plot-only `series` buffers.  `sample` = the runner iteration index of this record. */
+export interface TraceRecord {
+    sample: number;
+    logL: number;
+    logPrior: number;
+    params: Record<string, number>;
 }
 
 export interface RunSummary {

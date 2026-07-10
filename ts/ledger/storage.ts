@@ -26,6 +26,23 @@ export interface ManifestRecord {
     // sequences + results, the board URL to reveal who contributed — independently (doc/plans/ledger-server.md §2).
     dataToken: string;
     boardToken: string;
+    // --- MUTABLE owner policy (NOT part of the signed manifest — doc/proposals/ledger-admin-page.md "Open
+    //     questions": the manifest declares WHAT the result is; these declare HOW the chain is operated).
+    //     All optional so an un-administered chain round-trips byte-identically (undefined ⇒ absent). Every
+    //     mutation is owner-authenticated (see `authOwnerAction` in ledger-handlers.ts) and enforced at
+    //     `postBlock` / `getWork`. ---
+    /** When true the chain is CLOSED: no further blocks accepted, no work served (frozen for archival). */
+    closed?: boolean;
+    /** Signer allowlist (hex Ed25519 pubkeys). When present AND non-empty, ONLY these signers may contribute;
+     *  empty/absent ⇒ open (anyone may contribute). An ACCESS control on who may post, orthogonal to the
+     *  reputation/concordance trust model (which governs which blocks are believed). */
+    allowlist?: string[];
+    /** Signer banlist (hex Ed25519 pubkeys). A banlisted signer's blocks are ALWAYS rejected (overrides the
+     *  allowlist). */
+    banlist?: string[];
+    /** The scheduler "finished" threshold (in MCMC iterations). When set, no block at `height·epochSize ≥
+     *  maxIterations` is accepted and no further extend work is served — the chain has reached its target. */
+    maxIterations?: number;
 }
 
 /** A block, with its discovery/confirmation bookkeeping.  `firstPoster` is the discoverer (bound at first

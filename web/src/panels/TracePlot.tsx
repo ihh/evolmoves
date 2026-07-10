@@ -16,7 +16,10 @@ function ci95(samples: number[]): [number, number] {
     return [at(0.025), at(0.975)];
 }
 
-export function TracePlot({ name, samples }: { name: string; samples: number[] }) {
+export function TracePlot({ name, samples, ess }: { name: string; samples: number[];
+    /** Optional effective sample size, shown in the header (the Results-view diagnostics pass it;
+     *  the live dashboard omits it — back-compatible). */
+    ess?: number }) {
     const n = samples.length;
     if (n === 0) return null;
 
@@ -43,7 +46,8 @@ export function TracePlot({ name, samples }: { name: string; samples: number[] }
         <div style={{ marginBottom: '0.5rem' }}>
             <div className="small" style={{ display: 'flex', justifyContent: 'space-between', gap: '0.5rem', fontVariantNumeric: 'tabular-nums' }}>
                 <strong>{name}</strong>
-                <span className="muted">{mean.toPrecision(4)} <span style={{ opacity: 0.7 }}>[{lo.toPrecision(3)}, {hi.toPrecision(3)}]</span> · n={n}</span>
+                <span className="muted">{mean.toPrecision(4)} <span style={{ opacity: 0.7 }}>[{lo.toPrecision(3)}, {hi.toPrecision(3)}]</span> · n={n}
+                    {ess !== undefined && <> · ESS {ess < 100 ? <span style={{ color: 'var(--danger, #c0392b)' }}>{Math.round(ess)}</span> : Math.round(ess)}</>}</span>
             </div>
             <svg width="100%" viewBox={`0 0 ${PLOT_W} ${PLOT_H}`} role="img" aria-label={`trace of ${name}`}
                 style={{ display: 'block', background: '#fff', border: '1px solid var(--border)', borderRadius: 6 }}>
