@@ -425,22 +425,44 @@ async function runFamiliesMode(
 
     // --- Mode-b: ONE shared tree across families (--shared-tree). ---
     if (opts.sharedTree) {
-        // Mode-b's per-family alignment block scores ONLY the local terms (no
-        // operator-stripped global override is added — that Seam-1 composition is
-        // Mode-a only), so a factor-override plugin would have its block silently
-        // score base TKF92 while the global sweep scores the override — a wrong
-        // joint target.  Refuse override sharing under --shared-tree.
-        if (sharedTerms.some((t) => (t.likelihoodFactorOverrides?.size ?? 0) > 0)) {
+        const topoMoves = Math.max(0, parseInt(String(opts.sharedTopologyMoves ?? '0'), 10) || 0);
+        // F2.8 override × --shared-tree composition.  A PER-FAMILY factor-override
+        // (e.g. `--sample-gy-omega`, a fixed `--mixdom`) COMPOSES: its term stays
+        // per-family (`prepareOverrideSharing` leaves it unshared, so it is NOT in
+        // `overrideGlobalSlots`), so the shared-tree per-family alignment block scores
+        // + resamples it, and the global sweep scores each family's own override slot.
+        // The tree stays genuinely shared; each family carries its own override factor.
+        // Two shapes still can't compose and are refused:
+        //   (1) a POOLED override (`--sample-mixdom`, `--sample-tkfdp` — their param
+        //       slots go global): the shared-tree block adds no operator-stripped copy
+        //       of a shared override, so the block would score base TKF92 while the
+        //       sweep scores the override (Seam-1 pooling is Mode-a only); and
+        //       `splitTermsByLinkage` would route the global override to the sweep-only
+        //       path.
+        //   (2) an override + shared-topology moves: the shared NNI/SPR scores
+        //       per-family realignment via the bare PruneGraftAlign (base TKF92),
+        //       silently ignoring the override.
+        const overrideTerms = sharedTerms.filter((t) => (t.likelihoodFactorOverrides?.size ?? 0) > 0);
+        const globalSlotSet = new Set(overrideGlobalSlots);
+        const pooledOverrideTerms = overrideTerms.filter((t) => t.stateSchema.some((s) => globalSlotSet.has(s.slotName)));
+        if (pooledOverrideTerms.length > 0) {
             return refuse(
-                '--families --shared-tree does not yet support the factor-override plugins ' +
-                '(MixFrag / MixDom / TKF-DP); the shared-tree per-family block does not score under the ' +
-                'shared override (Seam-1 composition is Mode-a only).  Drop --shared-tree (run shared-parameters / separate trees) or the override plugin.');
+                '--families --shared-tree does not support POOLED (cross-family shared) factor-override ' +
+                `plugins (${pooledOverrideTerms.map((t) => t.name).join(', ')}); the shared-tree per-family ` +
+                'block does not score under a shared override (Seam-1 pooling is Mode-a only).  Use a PER-FAMILY ' +
+                'override (e.g. --sample-gy-omega, which composes with --shared-tree), or drop --shared-tree ' +
+                '(run shared-parameters / separate trees).');
+        }
+        if (overrideTerms.length > 0 && topoMoves > 0) {
+            return refuse(
+                '--families --shared-tree with a factor-override plugin does not support --shared-topology-moves; ' +
+                'the shared-topology move scores per-family realignment as base TKF92, ignoring the override.  ' +
+                'Set --shared-topology-moves 0 (fixed shared topology), or drop the override plugin.');
         }
         let collection;
         try { ({ collection } = buildSharedTreeCollection(families)); }
         catch (e) { return refuse((e as Error).message); }
         const d = buildMultiFamilyDefault(families, sharedTerms, params, undefined, overrideGlobalSlots);   // param-sharing linkage + terms
-        const topoMoves = Math.max(0, parseInt(String(opts.sharedTopologyMoves ?? '0'), 10) || 0);
         const beta = parseFloat(String(opts.sharedTopologyBeta ?? '0'));
         const mtmK = Math.max(1, parseInt(String(opts.sharedTopologyMtm ?? '1'), 10) || 1);
         const stOpts: SharedTreeOptions = {

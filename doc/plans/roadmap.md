@@ -75,7 +75,7 @@ Evidence cells are condensed to a status + a pointer; the full per-feature detai
 | F2.5b DP column clustering / coevolution (cap-2 Potts + cap>2 dynfield) | ✓ | `--sample-tkfdp` / `--sample-dynfield`; archetype-DP + Γ+I + Jain-Neal split-merge, DB+SBC. Named deferrals (adaptive-τ, multi-sweep JN, etc.) in `CLAUDE.md`. |
 | F2.6 Partitioned models | ~ | Locus partitions via `--shared-tree` (F2.8). Remaining: within-locus category partitions (given-label per-column selector). Design in `doc/archive/proposals/linkage-multifamily-latex-amendment.md` §6. |
 | F2.7 ModelFinder-style model-selection sweep | ✗ | Low-priority future (Ian). Pairs with F2.6. §3 Substitution. |
-| F2.8 Multi-family / hierarchical fitting | ~ | Engine + both linkage modes + cross-family override-sharing + parallel `FamilyWorkerPool` (`--family-workers`, uncoupled path, byte-identical) SHIPPED. Remaining: hierarchical/global SBC, `--shared-tree` × override-plugin compose. §3 Kernel. |
+| F2.8 Multi-family / hierarchical fitting | ~ | Engine + both linkage modes + cross-family override-sharing + parallel `FamilyWorkerPool` (`--family-workers`, uncoupled path, byte-identical) + `--shared-tree` × PER-FAMILY override-plugin compose (per-locus `--sample-gy-omega`; POOLED overrides + override×topology-moves stay guarded) SHIPPED. Remaining: hierarchical/global SBC. §3 Kernel. |
 | F2.9 Ancestral-sequence sampling + summed-out-MSA target | ✓ | `withAncestralSeqs` / `--summed-out-msa`. No LaTeX section yet (deferred). |
 | F2.10 Minimal envelopes for topology-change realignment | ✓ | Both parts WIRED into live SPRA/NNIA + **DEFAULT-ON (2026-07-10)**, toggle off with `--no-realign-only-when-necessary` / `--no-minimal-realign-envelope`. Part 1 (`realignOnlyWhenNecessary`) + Part 2 (`minimalRealignEnvelope`, frame-invariant symmetric pins). DB-validated: `_stat_db_realign_only_when_necessary` (maxDev 0.192), `_stat_db_minimal_envelope` NNIA + combined-both-flags + PGA 4-taxon flux gates (all maxZ<4). §3 Kernel. |
 | F2.11 Neural-guided MCMC proposals (RLOO) | ~ | Seam + trajectory logging shipped (always-off, bit-identical); offline REINFORCE+RLOO training unbuilt. `doc/plans/nn-kernel-kickoff.md`, `doc/proposals/nn-mcmc-proposal-plan.md`. §3 Kernel. |
@@ -165,8 +165,10 @@ vs later where it helps.
   fully byte-identical across concurrencies (gate `ts/experiments/diag-family-pool-equiv.ts`),
   and reproduces serial under the same compute tier; a pool-incompatible config
   (function-valued hooks / un-serialized terms) transparently falls back to serial.
-- **F2.8 `--shared-tree` × override-plugin compose** (mode-b doesn't yet compose with
-  MixFrag/MixDom/TKF-DP) · *(M)*.
+- ~~**F2.8 `--shared-tree` × override-plugin compose**~~ **SHIPPED (2026-07-10)** — per-family
+  substitution/indel overrides (per-locus `--sample-gy-omega`, fixed `--mixdom`, per-family CAT)
+  now compose with the shared tree (`ts/multifamily-sharedtree.ts`); POOLED overrides
+  (`--sample-mixdom`/`--sample-tkfdp`) + override×`--shared-topology-moves` stay loud-guarded.
 
 **Later**
 - **F2.8 hierarchical / global-parameter SBC** (Inc-5) · *(M)*.
