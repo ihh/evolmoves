@@ -11,7 +11,7 @@ crate-type = ["cdylib", "rlib"]
 # Pinned git dep (reproducible).  Bump the rev deliberately when selectssm advances; the parity
 # fixture (ts/__tests__/__data__/selectssm_bidirectional_real.safetensors) is generated from the
 # matching selectssm HEAD, so rev + fixture move together.
-selectssm = { git = "ssh://git@github.com/ihh/selectssm.git", rev = "1f49b5b1780b5976787773251d62db151784afe9", default-features = false }
+selectssm = { git = "ssh://git@github.com/ihh/selectssm.git", rev = "f2c58f3", default-features = false }
 # Plain deterministic ndarray backend for inference (no autodiff needed for the forward).
 burn = { version = "0.21", default-features = false, features = ["std", "ndarray"] }
 wasm-bindgen = "0.2"
