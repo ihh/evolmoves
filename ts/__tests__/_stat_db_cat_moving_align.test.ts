@@ -23,7 +23,13 @@
  * (alignment ⊕ partition) marginal must match it; MC error is sized from the spread across independent
  * chains.  α is held fixed (`--weight-cat-alpha 0`) so the reference's Ewens factor is exact.
  *
- * Env knobs: STAT_NUM_ITER (default 200000), STAT_CHAINS (6), STAT_MC (4000 IS profile samples/block),
+ * The exact reverse-density identity (`cat-repair.test.ts`) is the PRIMARY DB proof; this gate is the
+ * statistical backstop.  The reference oracle is O(distinct-states × STAT_MC) — the per-state per-block
+ * G_0 importance-sampling integral — so iters/chains are sized so the pooled TV already sits at the
+ * finite-sample floor (< STAT_TV_MAX) while staying runnable in the stat suite (a 200k×6 default would
+ * take hours: ~1.2M distinct states each costing an IS integral).  Raise the env knobs for a stricter run.
+ *
+ * Env knobs: STAT_NUM_ITER (default 40000), STAT_CHAINS (4), STAT_MC (4000 IS profile samples/block),
  *            STAT_KAPPA (4, IS proposal data-concentration), STAT_BURN_IN (5000), STAT_TV_MAX (0.05).
  *            SMOKE with low STAT_NUM_ITER + STAT_MC.
  */
@@ -88,8 +94,8 @@ describe('CAT moving-alignment repair is detailed-balance-correct on the joint (
     jest.setTimeout(3_600_000);
 
     it('matches the exact profile-marginalised π̂ across independent chains (TV at floor)', async () => {
-        const NUM_ITER = parseInt(process.env.STAT_NUM_ITER ?? '200000', 10);
-        const CHAINS = parseInt(process.env.STAT_CHAINS ?? '6', 10);
+        const NUM_ITER = parseInt(process.env.STAT_NUM_ITER ?? '40000', 10);
+        const CHAINS = parseInt(process.env.STAT_CHAINS ?? '4', 10);
         const MC = parseInt(process.env.STAT_MC ?? '4000', 10);           // IS profile samples per distinct block
         const KAPPA = parseFloat(process.env.STAT_KAPPA ?? '4');          // IS proposal data-concentration
         const BURN_IN = parseInt(process.env.STAT_BURN_IN ?? '5000', 10);
