@@ -12,7 +12,7 @@ import {
     classLogits, classSoftmax, classPolicyGradient, standardizeAdvantages,
     trainClassHeadReinforce, ClassTrainingExample,
 } from '../nn/movetype/train';
-import { MOVETYPE_FEATURE_DIM_V1 } from '../nn/movetype/features';
+import { MOVETYPE_STATE_FEATURE_DIM } from '../nn/movetype/features';
 
 const CLASSES: MoveClass[] = ['alignment', 'topology', 'branchLength'];
 
@@ -24,7 +24,7 @@ function baseLogProbs(): Map<MoveClass, number> {
 
 function randFeatures(seed: number): Float32Array {
     // deterministic pseudo-features (bias + varied scalars)
-    const f = new Float32Array(MOVETYPE_FEATURE_DIM_V1);
+    const f = new Float32Array(MOVETYPE_STATE_FEATURE_DIM);
     f[0] = 1;
     for (let i = 1; i < f.length; i++) f[i] = ((seed * 1103515245 + i * 12345) % 1000) / 500 - 1;
     return f;
@@ -44,7 +44,7 @@ describe('nn/movetype — class-head REINFORCE (M-A3)', () => {
             });
         }
         const adv = standardizeAdvantages(examples.map(x => x.reward));
-        const dim = MOVETYPE_FEATURE_DIM_V1;
+        const dim = MOVETYPE_STATE_FEATURE_DIM;
 
         // (b) at w=0, softmax(baseLogits) == the logged prob p.
         const p0 = classSoftmax(baseLogProbs());

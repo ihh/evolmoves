@@ -17,7 +17,10 @@
 import { Alphabet } from '../sequence';
 import { parseTreeAndMSA, History } from '../history';
 import { Tree, BranchKey, Node } from '../tree';
-import { extractMoveTypeStateFeatures, MOVETYPE_FEATURE_DIM_V1 } from '../nn/movetype/features';
+import {
+    extractMoveTypeStateFeatures, extractMoveTypeSeqEmbedding, extractMoveTypeFeatures,
+    MOVETYPE_STATE_FEATURE_DIM, MOVETYPE_SEQ_EMBED_DIM,
+} from '../nn/movetype/features';
 
 const dna: Alphabet = ['A', 'C', 'G', 'T'];
 const ROWS = new Map<string, string>([
@@ -44,19 +47,30 @@ function expectBitIdentical(a: Float32Array, b: Float32Array): void {
 describe('nn/movetype — state featurizer is a CANONICAL function of the history (invariance gate)', () => {
     it('is BIT-IDENTICAL under (a) tree/map insertion reorder and (b) a clade-swap relabel', () => {
         const h = parseTreeAndMSA('((A:0.3,B:0.5)E:0.2,(C:0.4,D:0.35)F:0.25)G;', ROWS, dna).history;
-        const f = extractMoveTypeStateFeatures(h);
-        expect(f.length).toBe(MOVETYPE_FEATURE_DIM_V1);
-        expect(f[1]).toBe(4);   // nLeaves — non-degenerate
-
-        // (a) insertion-order invariance.
-        expectBitIdentical(extractMoveTypeStateFeatures(reorderInsertion(h)), f);
-
-        // (b) relabel: the SAME physical tree+alignment with the top clades swapped ⇒ re-assigned node ids.
         const hSwap = parseTreeAndMSA('((C:0.4,D:0.35)F:0.25,(A:0.3,B:0.5)E:0.2)G;', ROWS, dna).history;
-        // Confirm it IS a genuine relabel (different node-id → name assignment), not a re-parse no-op.
+        // Confirm hSwap IS a genuine relabel (different node-id → name assignment), not a re-parse no-op.
         const idsA = [...h.nodeName.nameToNode.entries()].map(([n, id]) => `${n}=${id}`).sort().join(',');
         const idsB = [...hSwap.nodeName.nameToNode.entries()].map(([n, id]) => `${n}=${id}`).sort().join(',');
         expect(idsA).not.toBe(idsB);
+
+        // (1) the v2 state scalars (incl. the alignment-uncertainty features).
+        const f = extractMoveTypeStateFeatures(h);
+        expect(f.length).toBe(MOVETYPE_STATE_FEATURE_DIM);
+        expect(f[1]).toBe(4);   // nLeaves — non-degenerate
+        expectBitIdentical(extractMoveTypeStateFeatures(reorderInsertion(h)), f);
         expectBitIdentical(extractMoveTypeStateFeatures(hSwap), f);
+
+        // (2) the compositional SSM sequence embedding (the dataset descriptor — the new canonical block).
+        const e = extractMoveTypeSeqEmbedding(h, dna.length);
+        expect(e.length).toBe(MOVETYPE_SEQ_EMBED_DIM);
+        expect([...e].some(x => x !== 0)).toBe(true);   // non-degenerate embedding
+        expectBitIdentical(extractMoveTypeSeqEmbedding(reorderInsertion(h), dna.length), e);
+        expectBitIdentical(extractMoveTypeSeqEmbedding(hSwap, dna.length), e);
+
+        // (3) the FULL feature vector (scalars ++ embedding).
+        const full = extractMoveTypeFeatures(h, { alphabetSize: dna.length });
+        expect(full.length).toBe(MOVETYPE_STATE_FEATURE_DIM + MOVETYPE_SEQ_EMBED_DIM);
+        expectBitIdentical(extractMoveTypeFeatures(reorderInsertion(h), { alphabetSize: dna.length }), full);
+        expectBitIdentical(extractMoveTypeFeatures(hSwap, { alphabetSize: dna.length }), full);
     });
 });

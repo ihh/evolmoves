@@ -17,7 +17,7 @@ import { parseTreeAndMSA } from '../history';
 import { runMCMC } from '../mcmc-runner';
 import { exponentialBranchLengthPrior } from '../priors';
 import { makeMoveTypeLogger, attachMoveTypeRewards, MoveTypeRow } from '../nn/movetype/trajectory-logger';
-import { MOVETYPE_FEATURE_DIM_V1, MOVETYPE_FEATURE_SCHEMA_VERSION } from '../nn/movetype/features';
+import { MOVETYPE_STATE_FEATURE_DIM, MOVETYPE_FEATURE_SCHEMA_VERSION } from '../nn/movetype/features';
 
 function dnaParams(): TKF92Params {
     const alphabet: Alphabet = ['A', 'C', 'G', 'T'];
@@ -61,7 +61,7 @@ describe('nn/movetype — trajectory logger + reward join (M-A1)', () => {
         for (const r of rows) {
             expect(r.v).toBe(1);
             expect(r.featureSchema).toBe(MOVETYPE_FEATURE_SCHEMA_VERSION);
-            expect(r.features.length).toBe(MOVETYPE_FEATURE_DIM_V1);
+            expect(r.features.length).toBe(MOVETYPE_STATE_FEATURE_DIM);
             expect(r.features[0]).toBe(1);           // bias
             expect(r.features[1]).toBe(4);           // nLeaves
             expect(typeof r.accepted).toBe('boolean');
@@ -83,6 +83,6 @@ describe('nn/movetype — trajectory logger + reward join (M-A1)', () => {
         // Offline reward join attaches a reward per row (here a stub iter→reward).
         const joined = attachMoveTypeRewards(rows.slice(0, 5), (it) => it * 0.01);
         expect(joined[3].reward).toBeCloseTo(joined[3].iter * 0.01, 12);
-        expect(joined[0].features.length).toBe(MOVETYPE_FEATURE_DIM_V1);
+        expect(joined[0].features.length).toBe(MOVETYPE_STATE_FEATURE_DIM);
     }, 120000);
 });

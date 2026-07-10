@@ -16,9 +16,16 @@ import type { Real } from '../../mathutil';
 import type { History } from '../../history';
 import type { MoveClass } from '../../moves/move-descriptor';
 import type { MoveTypePolicy } from './policy';
-import { extractMoveTypeStateFeatures, MOVETYPE_FEATURE_DIM_V1 } from './features';
+import { extractMoveTypeFeatures, moveTypeFeatureDim } from './features';
 
-/** Per-class linear weights over the state feature vector (length {@link MOVETYPE_FEATURE_DIM_V1}). */
+/** Options selecting the feature set the head consumes (must match at train + deploy). */
+export interface ClassHeadOpts {
+    omitSelectionCorrection?: boolean;
+    /** When set, append the compositional sequence embedding (the dataset descriptor) to the features. */
+    alphabetSize?: number;
+}
+
+/** Per-class linear weights over the feature vector (length {@link moveTypeFeatureDim}). */
 export type ClassHeadWeights = Map<MoveClass, Float32Array>;
 
 /** `g_θ(class; x) = w_class · features(x)`; 0 for a class with no weight vector.  `features` is the caller's
@@ -39,12 +46,12 @@ export function classLogit(cls: MoveClass, features: Float32Array, weights: Clas
  * weights ⇒ `classResidual≡0` ⇒ bit-identical.
  */
 export function makeLinearClassHead(
-    weights: ClassHeadWeights, opts?: { omitSelectionCorrection?: boolean },
+    weights: ClassHeadWeights, opts?: ClassHeadOpts,
 ): MoveTypePolicy {
     let cacheH: History | undefined;
     let cacheF: Float32Array | undefined;
     const feat = (h: History): Float32Array => {
-        if (h !== cacheH) { cacheH = h; cacheF = extractMoveTypeStateFeatures(h); }
+        if (h !== cacheH) { cacheH = h; cacheF = extractMoveTypeFeatures(h, { alphabetSize: opts?.alphabetSize }); }
         return cacheF!;
     };
     return {
@@ -53,7 +60,7 @@ export function makeLinearClassHead(
     };
 }
 
-/** Convenience: a zeroed weight vector of the v1 feature dim (the trainable-from-scratch init ⇒ bit-identical). */
-export function zeroClassWeights(): Float32Array {
-    return new Float32Array(MOVETYPE_FEATURE_DIM_V1);
+/** Convenience: a zeroed weight vector matching the featurizer's dim (trainable-from-scratch ⇒ bit-identical). */
+export function zeroClassWeights(opts?: { alphabetSize?: number }): Float32Array {
+    return new Float32Array(moveTypeFeatureDim(opts));
 }

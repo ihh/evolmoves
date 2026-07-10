@@ -18,7 +18,7 @@
 import { Util, logSumExp, type Real } from '../../mathutil';
 import type { MoveClass } from '../../moves/move-descriptor';
 import { makeLinearClassHead, type ClassHeadWeights } from './class-head';
-import { MOVETYPE_FEATURE_DIM_V1 } from './features';
+import { MOVETYPE_STATE_FEATURE_DIM } from './features';
 import type { MoveTypeRow } from './trajectory-logger';
 import type { MoveTypePolicy } from './policy';
 
@@ -125,7 +125,8 @@ export function trainClassHeadReinforce(examples: ClassTrainingExample[], opts: 
     const lr = opts.lr ?? 0.05;
     const epochs = Math.max(1, Math.floor(opts.epochs ?? 1));
     const l2 = opts.l2 ?? 0;
-    const dim = MOVETYPE_FEATURE_DIM_V1;
+    // The weight dim MATCHES the logged feature vector (scalars only, or scalars ++ seq embedding) — train==deploy.
+    const dim = examples.length > 0 ? examples[0].features.length : MOVETYPE_STATE_FEATURE_DIM;
     const classes = new Set<MoveClass>();
     for (const ex of examples) for (const c of ex.baseLogits.keys()) classes.add(c);
     const weights: Map<MoveClass, Float64Array> = new Map();
@@ -137,7 +138,7 @@ export function trainClassHeadReinforce(examples: ClassTrainingExample[], opts: 
         let s = 0;
         for (let e = 0; e < examples.length; e++) {
             const p = classSoftmax(classLogits(examples[e].features, examples[e].baseLogits, weights));
-            s += advantages[e] * Math.log(Math.max(p.get(examples[e].chosenClass) ?? 1e-300, 1e-300));
+            s += advantages[e] * Util.log(Math.max(p.get(examples[e].chosenClass) ?? 1e-300, 1e-300));
         }
         surrogate.push(s);
         const grad = classPolicyGradient(examples, advantages, weights, dim, { importanceClip: epochs > 1 ? opts.importanceClip : undefined });
