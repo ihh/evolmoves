@@ -10,7 +10,7 @@ use burn::tensor::activation::relu;
 use burn::tensor::backend::Backend;
 use burn::tensor::Tensor;
 use selectssm::config::BidirectionalMambaConfig;
-use selectssm::loader::Linear;
+use selectssm::loader::{Linear, Store, P};
 use selectssm::remat::ScanBackend;
 use selectssm::rng::Rng;
 use selectssm::BidirectionalMamba;
@@ -39,6 +39,25 @@ impl<B: Backend> MoveTypeComposite<B> {
         let mlp1 = Linear::init(dims.d_model, dims.hidden, rng, dev);
         let mlp2 = Linear::init(dims.hidden, dims.n_classes, rng, dev);
         Self { input_embed, block, mlp1, mlp2 }
+    }
+
+    /// Load from a `Store` (built from the flat weight vector — see `lib.rs`).  `Linear::load`/
+    /// `BidirectionalMamba::load` `require_grad` every param, so a loaded model trains under `Autodiff`.
+    pub fn load(store: &Store<B>, cfg: BidirectionalMambaConfig) -> Self {
+        let input_embed = Linear::load(store, "input_embed", true);
+        let block = BidirectionalMamba::load(store, "block", cfg);
+        let mlp1 = Linear::load(store, "mlp1", true);
+        let mlp2 = Linear::load(store, "mlp2", true);
+        Self { input_embed, block, mlp1, mlp2 }
+    }
+
+    /// Collect every parameter as `(name, P)` in a FIXED order (the flat-weight layout).  Names carry NO
+    /// `param/` prefix (the `load` path adds it) — matching selectssm's `named` convention.
+    pub fn named(&self, out: &mut Vec<(String, P<B>)>) {
+        self.input_embed.named("input_embed", out);
+        self.block.named("block", out);
+        self.mlp1.named("mlp1", out);
+        self.mlp2.named("mlp2", out);
     }
 
     /// `msa_input` = `(nodes, cols, feat_dim)` canonical PSWM-rows tensor → `(n_classes,)` logits g_θ.

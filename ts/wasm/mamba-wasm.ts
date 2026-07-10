@@ -50,7 +50,21 @@ interface MambaWasm {
         input: Float32Array, nodes: number, cols: number, featDim: number, dModel: number,
         hidden: number, nClasses: number, config_json: string, seed: number, dLogits: Float32Array,
     ): Float32Array;
+    composite_init_flat(
+        featDim: number, dModel: number, hidden: number, nClasses: number, config_json: string, seed: number,
+    ): Float32Array;
+    composite_forward_flat(
+        flat: Float32Array, input: Float32Array, nodes: number, cols: number, featDim: number,
+        dModel: number, hidden: number, nClasses: number, config_json: string,
+    ): Float32Array;
+    composite_grad_flat(
+        flat: Float32Array, input: Float32Array, nodes: number, cols: number, featDim: number,
+        dModel: number, hidden: number, nClasses: number, config_json: string, dLogits: Float32Array,
+    ): Float32Array;
 }
+
+/** Composite shape hyperparameters (must match at init/forward/grad). */
+export interface CompositeDims { featDim: number; dModel: number; hidden: number; nClasses: number; }
 
 let mod: MambaWasm | undefined;
 
@@ -111,4 +125,28 @@ export function mambaCompositeInputGrad(
 ): Float32Array {
     return getMambaWasm().composite_input_grad_seed(
         input, nodes, cols, featDim, dModel, hidden, nClasses, JSON.stringify(config), seed, dLogits);
+}
+
+// ---- flat-weight interchange (T2): TS holds the flat weight vector; burn does forward + weight-grad ----
+
+/** The initial FLAT weight vector (seeded init).  TS holds + updates it (element-wise optimizer). */
+export function mambaCompositeInitFlat(d: CompositeDims, config: BidirMambaConfig, seed: number): Float32Array {
+    return getMambaWasm().composite_init_flat(d.featDim, d.dModel, d.hidden, d.nClasses, JSON.stringify(config), seed);
+}
+
+/** The composite forward from flat weights (deploy) → `nClasses` logits g_θ. */
+export function mambaCompositeForwardFlat(
+    flat: Float32Array, input: Float32Array, nodes: number, cols: number, d: CompositeDims, config: BidirMambaConfig,
+): Float32Array {
+    return getMambaWasm().composite_forward_flat(
+        flat, input, nodes, cols, d.featDim, d.dModel, d.hidden, d.nClasses, JSON.stringify(config));
+}
+
+/** The composite WEIGHT gradient `∂(Σ dLogits·logits)/∂weights` (same flat layout).  TS steps the optimizer. */
+export function mambaCompositeGradFlat(
+    flat: Float32Array, input: Float32Array, nodes: number, cols: number, d: CompositeDims,
+    config: BidirMambaConfig, dLogits: Float32Array,
+): Float32Array {
+    return getMambaWasm().composite_grad_flat(
+        flat, input, nodes, cols, d.featDim, d.dModel, d.hidden, d.nClasses, JSON.stringify(config), dLogits);
 }

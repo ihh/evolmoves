@@ -14,9 +14,10 @@
 //! order.  `wgpu` is deliberately NOT built here — that is the fast/non-bit-exact tier (like WGSL).
 use burn::backend::ndarray::NdArrayDevice;
 use burn::backend::{Autodiff, NdArray};
+use burn::tensor::backend::Backend;
 use burn::tensor::{Tensor, TensorData};
 use selectssm::config::BidirectionalMambaConfig;
-use selectssm::loader::{Linear, Store};
+use selectssm::loader::{Linear, Store, P};
 use selectssm::rng::Rng;
 use selectssm::BidirectionalMamba;
 use wasm_bindgen::prelude::*;
@@ -28,6 +29,62 @@ use composite::{CompositeDims, MoveTypeComposite};
 type B = NdArray<f32>;
 /// Autodiff wrapper for the training backward (the crux: burn autodiff compiled to wasm).
 type AB = Autodiff<NdArray<f32>>;
+
+// ---- flat-weight interchange (T2): a flat f32 vector ↔ the composite, via a synthetic safetensors Store ----
+
+/// A parameter's flat row-major values.
+fn p_values<Bk: Backend>(p: &P<Bk>) -> Vec<f32> {
+    match p {
+        P::R1(t) => t.clone().into_data().to_vec::<f32>().unwrap(),
+        P::R2(t) => t.clone().into_data().to_vec::<f32>().unwrap(),
+        P::R3(t) => t.clone().into_data().to_vec::<f32>().unwrap(),
+    }
+}
+/// A parameter's shape.
+fn p_shape<Bk: Backend>(p: &P<Bk>) -> Vec<usize> {
+    match p {
+        P::R1(t) => t.dims().to_vec(),
+        P::R2(t) => t.dims().to_vec(),
+        P::R3(t) => t.dims().to_vec(),
+    }
+}
+
+/// The (name, shape) layout of the flat weight vector — from a throwaway NdArray template (shapes are
+/// backend/seed-independent).  The flat vector concatenates params in this `named()` order.
+fn flat_layout(dims: &CompositeDims, cfg: &BidirectionalMambaConfig) -> Vec<(String, Vec<usize>)> {
+    let device = NdArrayDevice::Cpu;
+    let mut rng = Rng::new(0);
+    let template = MoveTypeComposite::<B>::init(dims, cfg.clone(), &mut rng, &device);
+    let mut named: Vec<(String, P<B>)> = Vec::new();
+    template.named(&mut named);
+    named.iter().map(|(n, p)| (n.clone(), p_shape(p))).collect()
+}
+
+/// Build a `Store<Bk>` from the flat weight vector + layout by serializing to safetensors (names carry the
+/// `param/` prefix the loader reads) and parsing it back — reuses `Store::from_bytes`, no selectssm change.
+fn store_from_flat<Bk: Backend>(flat: &[f32], layout: &[(String, Vec<usize>)], device: Bk::Device) -> Store<Bk> {
+    use safetensors::tensor::{Dtype, TensorView};
+    let mut bufs: Vec<Vec<u8>> = Vec::with_capacity(layout.len());
+    let mut off = 0usize;
+    for (_n, shape) in layout {
+        let count: usize = shape.iter().product();
+        let mut b = Vec::with_capacity(count * 4);
+        for &f in &flat[off..off + count] {
+            b.extend_from_slice(&f.to_le_bytes());
+        }
+        bufs.push(b);
+        off += count;
+    }
+    let views: Vec<(String, TensorView)> = layout
+        .iter()
+        .zip(bufs.iter())
+        .map(|((name, shape), buf)| {
+            (format!("param/{name}"), TensorView::new(Dtype::F32, shape.clone(), buf).unwrap())
+        })
+        .collect();
+    let bytes = safetensors::serialize(views, None).expect("serialize flat weights");
+    Store::from_bytes(&bytes, device)
+}
 
 /// Run the bidirectional Mamba forward.
 ///
@@ -152,4 +209,91 @@ pub fn composite_input_grad_seed(
     let loss = (logits * dl).sum();
     let grads = loss.backward();
     x.grad(&grads).expect("input gradient").into_data().to_vec::<f32>().expect("f32 grad")
+}
+
+/// T2: the initial FLAT weight vector for the composite (seeded init → `named()`-ordered concatenation).  TS
+/// holds this vector and updates it (element-wise Adam); the layout is stable for the given dims+config.
+#[wasm_bindgen]
+pub fn composite_init_flat(
+    feat_dim: usize,
+    d_model: usize,
+    hidden: usize,
+    n_classes: usize,
+    config_json: &str,
+    seed: u32,
+) -> Vec<f32> {
+    let device = NdArrayDevice::Cpu;
+    let mut rng = Rng::new(seed as u64);
+    let cfg: BidirectionalMambaConfig = serde_json::from_str(config_json).expect("config");
+    let dims = CompositeDims { feat_dim, d_model, hidden, n_classes };
+    let model = MoveTypeComposite::<B>::init(&dims, cfg, &mut rng, &device);
+    let mut named: Vec<(String, P<B>)> = Vec::new();
+    model.named(&mut named);
+    let mut flat = Vec::new();
+    for (_n, p) in &named {
+        flat.extend(p_values(p));
+    }
+    flat
+}
+
+/// T2: the composite forward from FLAT weights (deploy) → `(n_classes,)` logits.
+#[wasm_bindgen]
+pub fn composite_forward_flat(
+    flat: &[f32],
+    input: &[f32],
+    nodes: usize,
+    cols: usize,
+    feat_dim: usize,
+    d_model: usize,
+    hidden: usize,
+    n_classes: usize,
+    config_json: &str,
+) -> Vec<f32> {
+    assert_eq!(input.len(), nodes * cols * feat_dim, "input length mismatch");
+    let device = NdArrayDevice::Cpu;
+    let cfg: BidirectionalMambaConfig = serde_json::from_str(config_json).expect("config");
+    let dims = CompositeDims { feat_dim, d_model, hidden, n_classes };
+    let layout = flat_layout(&dims, &cfg);
+    let store = store_from_flat::<B>(flat, &layout, device);
+    let model = MoveTypeComposite::<B>::load(&store, cfg);
+    let x = Tensor::<B, 3>::from_data(TensorData::new(input.to_vec(), [nodes, cols, feat_dim]), &device);
+    model.forward(x).into_data().to_vec::<f32>().expect("f32 logits")
+}
+
+/// T2/T4: the composite WEIGHT gradient from FLAT weights — `∂(Σ dLogits·logits)/∂weights`, same flat layout as
+/// the weights.  Params `require_grad` via `load`, so autodiff yields their gradients (the same engine T3
+/// FD-validated on the input).  TS applies the optimizer step to `flat` using this gradient.
+#[wasm_bindgen]
+pub fn composite_grad_flat(
+    flat: &[f32],
+    input: &[f32],
+    nodes: usize,
+    cols: usize,
+    feat_dim: usize,
+    d_model: usize,
+    hidden: usize,
+    n_classes: usize,
+    config_json: &str,
+    d_logits: &[f32],
+) -> Vec<f32> {
+    assert_eq!(input.len(), nodes * cols * feat_dim, "input length mismatch");
+    assert_eq!(d_logits.len(), n_classes, "d_logits length must be n_classes");
+    let device = NdArrayDevice::Cpu;
+    let cfg: BidirectionalMambaConfig = serde_json::from_str(config_json).expect("config");
+    let dims = CompositeDims { feat_dim, d_model, hidden, n_classes };
+    let layout = flat_layout(&dims, &cfg);
+    let store = store_from_flat::<AB>(flat, &layout, device);
+    let model = MoveTypeComposite::<AB>::load(&store, cfg);
+    let x = Tensor::<AB, 3>::from_data(TensorData::new(input.to_vec(), [nodes, cols, feat_dim]), &device);
+    let logits = model.forward(x);
+    let dl = Tensor::<AB, 1>::from_data(TensorData::new(d_logits.to_vec(), [n_classes]), &device);
+    let loss = (logits * dl).sum();
+    let grads = loss.backward();
+    let mut named: Vec<(String, P<AB>)> = Vec::new();
+    model.named(&mut named);
+    let mut g = Vec::new();
+    for (_n, p) in &named {
+        g.extend(p.grad_flat(&grads));
+    }
+    g
 }
