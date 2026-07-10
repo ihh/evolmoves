@@ -70,9 +70,10 @@ Three facts from the codebase drive everything below.
   (`21-34`) + `extendedObservedAlphabet`. A full `?` already means "any state".
 
 The upshot: **the missing-data kernel path exists; we are not missing math.** We
-are missing (a) a seam to zero the indel factor, and (b) a column-construction
-variant that presents gapped leaves as summed-out observations on the *full* tree
-rather than absences on a contracted subtree.
+are missing (a) a seam to zero the indel factor, and (b) a way to present gapped
+leaves as summed-out observations on the *full* tree rather than absences on a
+contracted subtree — achievable by a mode-gated `-`→wildcard remap at input time
+that reuses the existing IUPAC path (§3(b)), not a new column builder.
 
 ---
 
@@ -94,31 +95,55 @@ The `indel-pairhmm` factor override already "replaces the entire base indel bloc
 
 Recommend the `indelOff` config flag for the cost win.
 
-### (b) Gaps as missing data — *the one genuinely new piece*
+### (b) Gaps as missing data — *a parse-time remap, not a new builder*
 
-This is a **data-representation change, not a kernel change.** Build fixed columns
-in which each `msaColumn` includes **all leaves** (gapped leaves omitted from
-`colResidues` only), so that:
+This is a **data-representation change, not a kernel change**, and it can be made
+almost trivially:
 
-- line 282 gives each gapped leaf an all-ones (summed-out) vector,
-- line 295 (`if (!msaColumn.has(node)) continue;`) keeps it in the traversal,
-- the peel root becomes the **full tree root** at every column (not a contracted
-  subtree).
+> **Recommended: map `-`/`.`/`~` → the alphabet's all-ambiguity wildcard at input
+> parse time (mode-gated), before the `History` is built.**
 
-Two implementation routes:
+Once a gap is ingested as a real (wildcard) residue rather than dropped to `-1`,
+everything downstream falls out of the *existing, tested* IUPAC path with **zero new
+column code**:
 
-1. **A missing-data column builder** — a variant of `BuildMSA`/`ColumnResidues`
-   that emits full-node, root-spanning columns from the fixed input alignment,
-   gated on the mode. Cleanest; keeps the existing indel-path column builder
-   untouched.
-2. **Map `-` → the IUPAC wildcard symbol** at parse time (mode-gated) so the
-   existing degenerate-tip path fires and each gap becomes an all-states leaf.
-   Smaller diff, but conflates "gap" and "unknown residue" in the data model and
-   risks leaking into non-BEAST-mode paths — prefer route 1.
+- every leaf is now present in every column, so `ColumnNodes` spans the whole tree
+  and `SubtreeRoot` **stops contracting** — the peel goes to the full tree root at
+  every column, automatically (this is the property route (1) below worked hard to
+  arrange; here it is free);
+- the wildcard leaf produces an all-ones (summed-out) conditional vector via
+  `buildObservationMap` + `extendedObservedAlphabet` (`ts/felsenstein.ts:21-34`) —
+  the exact `?`/`N`/`X` machinery that already means "any state = likelihood 1", i.e.
+  BEAST's missing-data treatment;
+- the input alignment becomes gap-free/rectangular, so `BuildMSA` naturally yields
+  full columns — no `SubtreeRoot`-bypass gymnastics, no parallel builder.
 
-**Critical:** this representation must **bypass** the `SubtreeRoot` contraction
-(the entire point of the current representation). BEAST-mode wants columns whose
-`ColumnNodes` include the root. Gate the builder strictly on the mode so the indel
+The earlier worry that this "conflates gap with unknown residue" is **not a defect
+here**: in this mode indels are off and the alignment is fixed, so gap ≡ missing ≡
+unknown *is the intended semantics*. The only requirement is that the remap is
+**strictly mode-gated at ingest** (so it never touches the statistical-alignment
+path) and applied uniformly across every input reader (FASTA warm-start, Stockholm).
+
+**The one thing to verify (the "guaranteed-effective" hinge):** the target wildcard
+must expand to **all-ones over the *observed* alphabet**. That is automatic for
+nucleotide `N` and protein `X` through `extendedObservedAlphabet`. For codon
+(61-state) or other non-IUPAC alphabets, confirm the chosen symbol yields a full
+all-ones leaf vector rather than being unrecognized — if not, add a one-line
+"gap → all-ones observation" entry for those alphabets (still `O(1)` code, no new
+builder). This check is the whole risk surface of route (b).
+
+**Alternative (only if gap identity must be preserved):**
+
+1. **A missing-data column builder** — a variant of `BuildMSA`/`ColumnResidues` that
+   emits full-node, root-spanning columns while keeping gaps as absences in the data
+   model. More code and a `SubtreeRoot`-bypass to get right; choose it only if some
+   downstream consumer in the mode genuinely needs to distinguish a gap from an
+   unknown residue (in pure BEAST-mode, nothing does).
+
+With route (b), the column representation must still **bypass** the `SubtreeRoot`
+contraction — but it does so *for free* (no absences left to contract). Route (1)
+would instead need to arrange it explicitly. Either way, gate strictly on the mode so
+the indel
 path is never fed these columns.
 
 ### (c) Disable realigning moves — *scaffold exists; new disabled set*
@@ -150,7 +175,7 @@ blocks, with a stderr note.
 | Area | File(s) | Change | Size |
 |---|---|---|---|
 | Likelihood: indel off | `ts/mcmc.ts` (`TargetConfig` ~841-850, indel block 1022-1049) | new `indelOff` config, guarded skip | small |
-| Likelihood: missing-data columns | `ts/felsenstein.ts` (already supports it), a new column builder near `BuildMSA` / `msa.ts` | new mode-gated builder emitting full-node columns | **medium (the real work)** |
+| Gaps as missing data | input readers (FASTA/Stockholm parse), `ts/iupac.ts` (gap → wildcard); `ts/felsenstein.ts` already handles the rest | mode-gated `-`→wildcard remap at ingest; verify all-ones expansion for codon/large alphabets | **small** |
 | Move forcing | `ts/run-analysis.ts:173-306` (+ mirror at `ts/cli/evolmoves.ts:2458-2471`) | new disabled-set block | small (copy of `--sample-cat`) |
 | Config plumbing | `ts/mcmc-runner.ts` (`MCMCConfig` ~954), `ts/priors.ts:60` | thread a `beastMode`/`fixedAlignment` flag | small |
 | CLI flag | `ts/options-spec.ts` (shape like `--gtr` at 158), `ts/cli/evolmoves.ts` (implication note pattern 710-732) | one boolean flag | small |
@@ -165,9 +190,10 @@ All of those work unchanged on the missing-data columns.
 ## 5. Correctness subtleties (the risks)
 
 1. **Gap semantics are load-bearing.** Every likelihood, move, and the indel
-   factor assume gap = absence + contracted subtree. Missing-data columns are a
-   *parallel* representation — do **not** retrofit them onto the indel path. Gate
-   the column builder on the mode.
+   factor assume gap = absence + contracted subtree. The `-`→wildcard remap changes
+   that only for this mode — gate it **strictly at ingest** so gaps never enter the
+   statistical-alignment path as wildcards. (The remap's one hinge is the all-ones
+   expansion check for non-IUPAC alphabets; see §3(b).)
 
 2. **Non-realigning topology moves are the highest-risk integration point.**
    `pruneGraft` (carried-homology) and `nni` manipulate the `History`'s per-branch
@@ -233,7 +259,9 @@ part of the minimal correct-semantics MVP.
 likelihood/gap/move semantics, accepting the constant-factor speedups (no indel,
 no realign DP) but *not* yet incremental CLV caching:
 1. `TargetConfig.indelOff` seam (`ts/mcmc.ts`).
-2. Missing-data column builder (route 1) gated on the mode (`felsenstein.ts`/`msa.ts`).
+2. Gaps-as-missing-data via a mode-gated `-`→wildcard remap at ingest (input
+   readers / `ts/iupac.ts`), plus the all-ones-expansion check for codon/large
+   alphabets. (No new column builder — see §3(b).)
 3. BEAST-mode move-disabling block (`ts/run-analysis.ts`, mirror in `evolmoves.ts`).
 4. `--beast-mode` (or `--fixed-alignment`) CLI flag (`options-spec.ts`), threaded
    into `MCMCConfig`.
