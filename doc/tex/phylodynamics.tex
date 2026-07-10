@@ -409,3 +409,58 @@ informative prior; all rate parameters use multiplicative log-space random-walk 
 (multi-deme / SEIR) PhyDyn --- the coalescent analog of \secref{bdmm}, reusing the MASCO lineage
 bookkeeping of \secref{masco} with per-deme ODE-pinned $\popsize$ --- is a named increment.
 \cite{KuhnertEtAl2014}
+
+\subsection{Exact stochastic-epidemic tree likelihood (EpiInf)}
+\seclabel{epiinf}
+
+The mechanistic priors of \secref{bdsir} and \secref{phydyn} pin the per-lineage rates to a
+{\em deterministic} (mean-field) epidemic trajectory.  EpiInf
+\cite{VaughanEtAl2019} instead treats the epidemic as a {\em stochastic} jump process on the
+integer prevalence $I(\timefwd)$ (birth/transmission $I\to I+1$, death/recovery $I\to I-1$,
+sampling), and computes the {\em exact} density of the sampled transmission tree by integrating
+over the unobserved prevalence trajectory --- delivering incidence and prevalence with their
+stochastic uncertainty, which the deterministic priors cannot.  The reconstructed tree carries
+$k(\nodeage)$ {\em sampled} lineages (ancestral to a sample) at backward age $\nodeage$; the
+remaining $I-k$ are {\em hidden}, and EpiInf propagates the distribution over the hidden count
+between tree events.
+
+{\em v1: the analytically tractable linear-birth-death limit.}  When the per-lineage rates are
+{\em density-independent} --- birth $\yulerate\,I$, becoming-uninfectious $\delta\,I$, sampling
+$\serialrate\,I$, the constant-rate {\em linear} birth-death-sampling process --- the hidden
+lineages are exchangeable and independent, the master equation decouples, and the tree density is
+{\em analytic}: it is exactly the serially-sampled birth-death density \eqref{eq:fbddensity} of
+\secref{fbd}.  The two carrier functions --- $E(\nodeage)$, the probability a lineage of age
+$\nodeage$ leaves no sampled descendant ($E(0)=1-\rho$), and the branch propagator $q(\nodeage)$
+($q(0)=1$) --- solve the EpiInf master-equation ODEs
+\begin{equation}
+\frac{\mathrm{d}E}{\mathrm{d}\nodeage} = \deathrate - (\yulerate+\deathrate+\serialrate)E + \yulerate E^2,
+\qquad
+\frac{\mathrm{d}\log q}{\mathrm{d}\nodeage} = 2\yulerate E(\nodeage) - (\yulerate+\deathrate+\serialrate),
+\eqnlabel{epiinfode}
+\end{equation}
+which v1 integrates {\em numerically} (classic RK4, recomputed every likelihood evaluation, never
+memoised), rather than via the closed form of \eqref{eq:fbdfunctions}.  The assembled density
+\eqref{eq:fbddensity} --- $\nseqs_0\log\rho + (\nseqs-1)\log\yulerate + \nseqs_\serialrate\log\serialrate
++ \sum_{\text{branching}}\log q + \log q(\nodeage_\origin) - \sum_{\text{serial}}\log q$, minus the
+survival conditioning $\log(1-E(\nodeage_\origin))$ --- with these numerically-integrated $E,q$ therefore
+{\em reduces to \secref{fbd} / \secref{bdsky}} to integration accuracy (the correctness anchor).  The
+identifiable reparameterisation is the skyline one (\secref{bdsky}): effective reproduction number
+$R_e=\yulerate/\delta$ (LogNormal prior, median $>1$), becoming-uninfectious rate $\delta=\deathrate+\serialrate$
+($\mathrm{Exp}$ prior), sampling proportion $s=\serialrate/\delta$ (Uniform), present-day sampling fraction
+$\rho$ (default $0$, an ongoing serial epidemic); origin $=$ root age; all rate parameters use multiplicative
+log-space random-walk slides.
+
+{\em Reductions.}  $\serialrate=0,\rho=1$ recovers the crBD $p_0,p_1$ (\secref{bdpriors}); a piecewise-constant
+rate schedule on the skyline backbone recovers \secref{bdsky} --- \eqref{eq:epiinfode} is the ODE form of the
+same $E$-recursion.
+
+{\em Deferred (named).}  The genuinely stochastic, density-{\em dependent} case --- finite population $N$ with
+nonlinear incidence $\yulerate(I)=\beta S I/N$ (SIS: $S=N-I$; SIR: $S$ tracked) --- is where EpiInf departs from
+the deterministic priors: the shared, depleting susceptible pool {\em couples} the lineages, the master equation
+no longer decouples, and there is no closed form.  \cite{VaughanEtAl2019} handles it with a {\em particle filter}
+--- a Monte-Carlo (pseudo-marginal) estimate of the tree density.  That is deferred: a stochastic, unbiased-but-noisy
+likelihood is incompatible with this project's deterministic exact-$\log$-probability, detailed-balance kernel
+without a pseudo-marginal MCMC treatment (a distinct construction, out of scope for v1).  The v1 increment lands the
+EpiInf term, its numerical master-equation integrator (the scaffold for the deferred density-dependent rates), the
+reparameterisation, slides, CLI, registry entry, and detailed-balance gate, validated by exact reduction to the
+shipped \secref{fbd}.
