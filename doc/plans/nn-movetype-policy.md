@@ -143,9 +143,15 @@ framing as the (parked) axis-C training. CPU-isolated A/B vs the fixed-weight ba
   `kernelAccept` at the dispatch point. Bit-identical (full suite green bar the env ledger test). The
   axis-A `Δsel` now plugs in as `kernelAccept`'s 3rd arg. Commits: MoveProposal/kernelAccept + align →
   reattachMTM → standalone movers → runner single-accept.
-- **M-A0(b)** — [NEXT] the `f_θ≡0` move-type policy hook (compute `p(m|x)`, sample, feed
-  `Δsel = log p(m|x') − log p(m|x)` into `kernelAccept`) + `_stat_db_movetype_selection` gate. The Gibbs
-  branch of `kernelAccept` throws on `extraLogHR≠0` — the hook Metropolises Gibbs moves with its own draw.
+- **M-A0(b)** — [DONE 2026-07-09] the move-type policy hook + DB gate. `ts/nn/movetype/policy.ts` (class-head
+  `p(m|x) ∝ w_m·exp(g_θ(class))` + pure helpers) + `MCMCConfig.moveTypePolicy`; the runner samples from the
+  policy and composes `Δsel = log p(m|x') − log p(m|x)` into the single `kernelAccept` (Gibbs Metropolised on
+  `Δsel` with its own draw). `g_θ≡0` ⇒ same distribution as `selectMove`; off ⇒ bit-identical. **DB gate**
+  `_stat_db_movetype_selection` (target-law, NOT flux — flux is blind to a missing selection weight
+  [[flux-db-blind-to-selection-potential]]): mean-alignment-length vs baseline — REDUCTION Δ=0.000, POSITIVE
+  (correction) Δ=−0.020, **NEGATIVE (no correction) Δ=+0.202** ⇒ the correction is load-bearing. Deferred: SBC-
+  with-topology (definitive target check); ε-mix for bounded variance/ergodicity; the subtype head `h_θ`.
+- **M-A1** — [NEXT] graph featurizer (`nn/movetype/features.ts`) + move-type trajectory logger + reward wiring.
 - **M-A1** — graph featurizer (`nn/movetype/features.ts`) + move-type trajectory logger + reward wiring.
 - **M-A2** — the Mamba/GCN graph readout head (`nn/movetype/policy.ts`).
 - **M-A3** — train + measure ESS/second vs the fixed-weight baseline.
