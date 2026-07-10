@@ -1,7 +1,7 @@
 # Plan: MixFrag indel-scoring plugin (+ composition with TKF-DP column coupling)
 
-Companion to `doc/plans/mixfrag-indel-scoring-orientation.md` (the model handoff) and
-`doc/plans/f25b-dp-column-clustering.md` (TKF-DP). MixFrag = TKF92 with the scalar
+Companion to `doc/archive/mixfrag-indel-scoring-orientation.md` (the model handoff) and
+`doc/archive/f25b-dp-column-clustering.md` (TKF-DP). MixFrag = TKF92 with the scalar
 fragment-extension `r` promoted to a per-fragment categorical latent ("fragtype")
 `f∈{1..F}` with weight `w_f` and extension `r_f`. Pair HMM grows from 5 states to
 `3F+2`; **emissions and the substitution model are fragtype-independent**; at `F=1,

@@ -1,5 +1,5 @@
 /**
- * The reusable **indel-ordering plugin** (route B of `doc/proposals/indel-ordering-plugin.md`).
+ * The reusable **indel-ordering plugin** (route B of `doc/archive/proposals/indel-ordering-plugin.md`).
  *
  * A pairwise alignment encodes only the HOMOLOGY $H$ (which residues are aligned); the within-gap
  * insertion/deletion *ordering* $\psi$ — the specific state path through each gap region — is a
@@ -25,7 +25,7 @@
  *
  * P0 (this file): the slot + codec + `sampleInitial` + the `indel.resampleOrdering` operator.
  * P1 (deferred): the `onHistoryProposed` carry/resample adapter for alignment/topology moves and the
- * `withIndelOrdering(targetTerm)` helper (`doc/proposals/indel-ordering-plugin.md` §3a/§3).
+ * `withIndelOrdering(targetTerm)` helper (`doc/archive/proposals/indel-ordering-plugin.md` §3a/§3).
  */
 import { Real } from './mathutil';
 import { History } from './history';
@@ -132,7 +132,7 @@ function sameBranchAlignment(oldH: History, newH: History, lo: Node, hi: Node): 
 
 /**
  * Reconcile the `'indel.ordering'` slot when a core alignment/topology move proposes a new history —
- * the **carry / resample / drop** protocol (`doc/proposals/indel-ordering-plugin.md` §3a).  For each
+ * the **carry / resample / drop** protocol (`doc/archive/proposals/indel-ordering-plugin.md` §3a).  For each
  * branch of the PROPOSED history: CARRY $\psi_b$ if the branch survives with an unchanged pairwise
  * alignment (no Hastings contribution — it cancels), else FRESH-sample $\psi'_b$ from the standard
  * TKF path posterior (`SamplePaths`) and subtract its forward density.  For each OLD branch not
@@ -257,7 +257,7 @@ export interface WithIndelOrderingOpts {
 
 /**
  * Compose the indel-ordering plugin (route B) onto an order-sensitive target — the construction
- * helper of `doc/proposals/indel-ordering-plugin.md` §3.  Produces a single {@link LogTargetTerm}
+ * helper of `doc/archive/proposals/indel-ordering-plugin.md` §3.  Produces a single {@link LogTargetTerm}
  * that:
  *  - owns the `'indel.ordering'` slot, seeds it, and provides the `indel.resampleOrdering` operator;
  *  - installs the steady-state factor override (auto-derived from `orderedLogLik` reading ψ from

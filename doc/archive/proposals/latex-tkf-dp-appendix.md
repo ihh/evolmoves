@@ -6,7 +6,7 @@ Adds a new appendix `B. Coevolutionary column clustering with the
 2-component truncated TKF-DP` after the existing FSA warm-start appendix
 and immediately before `\printbibliography`.  Specifies the model and
 moves implemented by the `F2.5b` plan
-(`doc/plans/f25b-dp-column-clustering.md`).
+(`doc/archive/f25b-dp-column-clustering.md`).
 
 ## Decisions to confirm
 
@@ -653,7 +653,7 @@ typically restores mixing.
 ## Why this appendix
 
 The mathematical specification of the TKF-DP moves currently lives
-only in the implementation plan (`doc/plans/f25b-dp-column-clustering.md`).
+only in the implementation plan (`doc/archive/f25b-dp-column-clustering.md`).
 That plan is the right place for engineering trade-offs, slot-name
 tables, and effort estimates — but the model and its moves belong in
 `main.tex`, which is the authoritative algorithmic specification.
@@ -667,7 +667,7 @@ algorithm block per non-trivial procedure.
 
 If the appendix is approved:
 
-- `doc/plans/f25b-dp-column-clustering.md` is reduced to an
+- `doc/archive/f25b-dp-column-clustering.md` is reduced to an
   implementation guide that references `\secref{tkfdp}` for the math.
 - The Cross-Reference table in `CLAUDE.md` (§ Algorithms, § MCMC
   Components & Moves) gains entries mapping `\algoref{tkfdp-reassign}`
@@ -675,7 +675,7 @@ If the appendix is approved:
 - No existing equation, algorithm, or section is renumbered.
 
 No TypeScript code changes are required to land this appendix.  The TS
-implementation (per `doc/plans/f25b-dp-column-clustering.md`)
+implementation (per `doc/archive/f25b-dp-column-clustering.md`)
 happens separately, after the math is reviewed and approved here.
 
 ## What I want from you

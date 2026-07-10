@@ -240,7 +240,7 @@ break detailed balance.
   fit real indel-length distributions better than a single geometric — and
   EvolMoves is **already converging here** via the new `mixfrag` plugin
   (mixture-of-fragments indel; `ts/substmodels/mixfrag.ts`,
-  `doc/plans/mixfrag-indel-plugin.md`). Worth cross-reading MUSCLE's parameter
+  `doc/archive/mixfrag-indel-plugin.md`). Worth cross-reading MUSCLE's parameter
   *values* as an empirical sanity check on the mixfrag priors. (This one *does*
   touch the target — it's a model enrichment, handled through the normal
   LaTeX-spec-first process, not a free proposal swap.)

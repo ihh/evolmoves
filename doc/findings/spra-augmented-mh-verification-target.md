@@ -159,7 +159,7 @@ h  = (h2/h1)(p1/p2)(π'/π)
 5. For §4 (PruneGraft): is the analogous H-R correct? In particular, must the
    forward `p2` include `P(φ_ij|a_ij) P(φ_jk|a_jk)` (the old-branch lifts) and the
    reverse `p1` include `P(ψ_lm|a_lm) P(ψ_mn|a_mn)` (the new-branch lifts)? An earlier
-   draft (`doc/proposals/2026-06-09-prunegraft-path-form-revert.md`) had
+   draft (`doc/archive/proposals/2026-06-09-prunegraft-path-form-revert.md`) had
    only `q1=P(ψ_ln|a_ln)`/`q1'=P(φ_ik|a_ik)` and OMITTED these branch lifts — is that
    draft wrong?
 6. Any DB-breaking asymmetry, double-count, or missing Jacobian/normalisation?
