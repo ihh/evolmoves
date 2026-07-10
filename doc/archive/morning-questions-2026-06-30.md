@@ -220,7 +220,7 @@ half-finish all four.
 ## Q1 — dynfield (DONE)
 - **LaTeX applied** (approved): `\secref{tkfdp-dynfield}` "Sampling in the MCMC kernel" paragraph +
   the `\piclass` macro (commit `d20988f`); builds clean (137pp).  A *separate* proposal
-  (`doc/proposals/dynfield-elbo-class-latex-amendment.md`) covers the deeper, NOT-yet-approved
+  (`doc/archive/proposals/dynfield-elbo-class-latex-amendment.md`) covers the deeper, NOT-yet-approved
   divergence: the section still claims the block likelihood is "exact, no ELBO" while production
   uses the moment-matching ELBO — that correction + the class-marginalise-vs-sample wording need
   your approval.

@@ -565,7 +565,7 @@ algorithm and is replaced by the carried-substitution score above, which is also
 selection-Hastings argument (any deterministic score is valid); a per-state-flux /
 SBC-with-topology check of the new policy is the next validation. Production speed-up:
 bali-phy's incremental carried-CLV peeling instead of a fresh Felsenstein per candidate.
-LaTeX amendment drafted: `doc/proposals/likelihood-guided-attachment.md` (review deferred).
+LaTeX amendment drafted: `doc/archive/proposals/likelihood-guided-attachment.md` (review deferred).
 
 ## DB validation of the likelihood-guided attachment (2026-06-21)
 

@@ -58,7 +58,7 @@
  * The only EvolMoves component that *consumes* a Potts `H` is **F2.5b**
  * (Dirichlet-process column clustering / cap-2 TKF-DP), which is specified
  * in `doc/tex/main.tex` Appendix B (`\secref{tkfdp}`) and planned in
- * `doc/plans/f25b-dp-column-clustering.md`, but **not yet implemented in
+ * `doc/archive/f25b-dp-column-clustering.md`, but **not yet implemented in
  * TypeScript**.  This module therefore ships the trained parameters as a
  * ready default *asset* without touching the sampler.  When F2.5b is built,
  * import it as the default like so (see `doc/potts-default-Kc8-KH1.md` for

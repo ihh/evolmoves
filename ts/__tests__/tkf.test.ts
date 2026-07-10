@@ -186,7 +186,7 @@ describe('TKF92 Model Tests', () => {
   // The 6-state TKF92 conditional pair HMM was removed in the strip-J
   // refactor (June 2026).  Its role is filled by the boundary-preserving
   // TKF92 triad construction (TKF91 base + r-correction); see
-  // doc/proposals/triad-strip-J.md.
+  // doc/archive/proposals/triad-strip-J.md.
 
   describe('TriadStateType', () => {
     it('should correctly classify triad states', async () => {

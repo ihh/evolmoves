@@ -39,8 +39,8 @@ distinguishing feature is that **all the candidates' Forward-algorithm evaluatio
 once** — a single batched GPU dispatch (with a CPU/WASM ledger-safe tier and a TypeScript reference),
 sized by a GPU-capability probe run before sampling begins.
 **Applies to both Mode 1 (free branch lengths) and Mode 2 (dated time-tree).**
-**Alignment:** generalises the single-target `reattachMTM` engine (`doc/plans/reattach-rewire-handoff.md`),
-consumes the pluggable attachment seam (`\secref{pluggableattach}`, `doc/proposals/likelihood-guided-attachment.md`),
+**Alignment:** generalises the single-target `reattachMTM` engine (`doc/archive/reattach-rewire-handoff.md`),
+consumes the pluggable attachment seam (`\secref{pluggableattach}`, `doc/archive/proposals/likelihood-guided-attachment.md`),
 reuses the carried-CLV surrogate (`ts/carried-clv.ts`, `doc/findings/carried-attachment-determinism.md`),
 and builds the deferred WebGPU "batch/vmap dispatch" item (`doc/plans/webgpu-port.md` §11).
 
@@ -437,7 +437,7 @@ OUTSIDE.  `ts/reattach-marginal.ts`:
 DB firewall unchanged (w_z consistency; the weight affects mixing not correctness).  **M3b** (the
 deferred two-stage acceptance: select by `W`, then sample only the winner's pendant) is NOT wired —
 until then the DB-exact path is `reattachMTM`'s sampled-pendant `reattachWeight`.  Handoff:
-`doc/plans/bmtr-marginal-nn-handoff.md`.
+`doc/archive/bmtr-marginal-nn-handoff.md`.
 
 ## 8. Non-goals (v1) / deferred (named, not dropped)
 
@@ -476,8 +476,8 @@ until then the DB-exact path is `reattachMTM`'s sampled-pendant `reattachWeight`
 
 ## 10. Cross-references
 
-- Engine being generalised: `doc/plans/reattach-rewire-handoff.md`, `ts/mcmc-runner.ts` `reattachMTM`.
-- Surrogate proposal: `doc/proposals/likelihood-guided-attachment.md`,
+- Engine being generalised: `doc/archive/reattach-rewire-handoff.md`, `ts/mcmc-runner.ts` `reattachMTM`.
+- Surrogate proposal: `doc/archive/proposals/likelihood-guided-attachment.md`,
   `doc/findings/carried-attachment-determinism.md`, `ts/carried-clv.ts`.
 - Firewall + external-proposal seam: `\secref{pluggableattach}` (`main.tex:3599`),
   `doc/tex/nn-kernel.tex`, `doc/plans/nn-kernel-kickoff.md`.
@@ -485,5 +485,5 @@ until then the DB-exact path is `reattachMTM`'s sampled-pendant `reattachWeight`
   `ts/webgpu/host.ts`, `ts/webgpu/dispatchers/{smide,felsenstein}.ts`.
 - Ledger tiers: `ts/ledger/exec-mode.ts`, `ts/ledger/epoch.ts`, `doc/plans/wasm-everywhere.md`.
 - Mode-2 dated wrapper: `ts/mcmc-runner.ts` `makeDatedWrapper`, `ts/timetree/topology.ts` `timeValidEdges`,
-  `doc/proposals/f3-timevalid-slide-mtm.md`.
+  `doc/archive/f3-timevalid-slide-mtm.md`.
 - LaTeX amendment: `doc/proposals/batched-multitry-reattachment-latex-amendment.md`.

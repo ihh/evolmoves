@@ -1816,7 +1816,7 @@ export async function tryAlignSubtree(
 }
 
 /**
- * DP-6 TKF-DP topology co-sampling (#230, `doc/plans/dp6-topology-cosampling.md`) — the THIRD leg:
+ * DP-6 TKF-DP topology co-sampling (#230, `doc/archive/dp6-topology-cosampling.md`) — the THIRD leg:
  * sample the TREE jointly with alignment + coevolution partition under detailed balance.
  *
  * A SYMMETRIC nearest-neighbour interchange (uniform over the invariant `2(n-3)` set,
@@ -2053,7 +2053,7 @@ function standardNormal(rng: RandomNumberGenerator): Real {
 // a_mx ONCE (one Forward at an auxiliary driver θ_I) and multiple-tries the
 // reattachment PARAMETERS θ=(t_m, ρ_mn, ρ_mx) conditional on a_mx (re-score, NO DP
 // per candidate), selecting θ_J ∝ W.  Acceptance (\eqref{eq:timevalidreattachacc},
-// DB-derived + INDEPENDENTLY verified — doc/proposals/timevalid-length-resample.md):
+// DB-derived + INDEPENDENTLY verified — doc/archive/proposals/timevalid-length-resample.md):
 //     A = min(1, ΣW_F/ΣW_R · Q_R/Q_F · |B_valid|/|B_valid'|).
 // Inherit ρ_ik:=ρ_ij AND ρ_lm:=ρ_ln (both directions): this is what makes the
 // reverse reach the start exactly (the discarded ρ_jk,ρ_jx,ρ_ln are recreated by

@@ -178,7 +178,7 @@ untouched gaps, resample touched ones via `GapTraceback`; one joint MH coin
 against $P_{\text{MixDom}}$, reject reverts both.
 
 **That machinery is generic and is factored into a reusable plugin** —
-`doc/proposals/indel-ordering-plugin.md` (the **indel-ordering plugin**, a
+`doc/archive/proposals/indel-ordering-plugin.md` (the **indel-ordering plugin**, a
 TKF-DP-shaped stateful term that samples a `'indel.ordering'` slot). MixDom is its
 **first client**: it wraps its target term with the plugin's `withIndelOrdering`
 helper and reads the slot in its likelihood override. The plugin supplies the

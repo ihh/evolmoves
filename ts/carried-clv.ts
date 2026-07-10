@@ -1,7 +1,7 @@
 /**
  * Optimized carried-homology attachment scorer (#127) — the production speed-up
  * for the likelihood-guided attachment policy (`\secref{attachpolicy}`,
- * `doc/proposals/likelihood-guided-attachment.md`).
+ * `doc/archive/proposals/likelihood-guided-attachment.md`).
  *
  * {@link pruneGraftCarriedLogSub} (the reference) rebuilds the regrafted history
  * `h'` AND runs a FULL Felsenstein peel — O(cols·nodes·A²) — for EVERY candidate

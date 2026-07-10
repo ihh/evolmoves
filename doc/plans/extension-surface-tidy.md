@@ -170,7 +170,7 @@ canonical "retune-built-in" plugin).
 
 ## Preparing the TKF-DP sampler (the A-coupled plugin)
 
-TKF-DP (`\secref{tkfdp}`, F2.5b — `doc/plans/f25b-dp-column-clustering.md`) is the third
+TKF-DP (`\secref{tkfdp}`, F2.5b — `doc/archive/f25b-dp-column-clustering.md`) is the third
 target plugin and the most demanding. It overrides `'substitution-felsenstein'` with a
 cluster-aware column sum (singletons → `p_smarg`, covariant pairs → `p_pmarg` over a
 `k²×k²` Potts CTMC), and — unlike MixFrag / C-mixture / GTR, whose sampled state is
