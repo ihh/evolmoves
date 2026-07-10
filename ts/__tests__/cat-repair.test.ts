@@ -15,7 +15,7 @@
  *     onto the CAT term must not perturb a chain with the alignment moves OFF — a term stripped of
  *     the two new fields drives a byte-identical trajectory.
  */
-import { catPoissonPrior, readProfiles, CAT_CLASS_SLOT, CAT_PROFILES_SLOT, CAT_ALPHA_SLOT } from '../cluster/cat';
+import { catPoissonPrior, readProfiles, CAT_CLASS_SLOT, CAT_PROFILES_SLOT, CAT_ALPHA_SLOT, CAT_RHO_SLOT } from '../cluster/cat';
 import { catColumnChangingRepair, __catRepairInternals__ } from '../cluster/cat-repair';
 import { parseTreeAndMSA, History } from '../history';
 import { buildClusterContext } from '../cluster/cluster-likelihood';
@@ -41,6 +41,13 @@ const A_PI = 1.0, ALPHA = 0.7;
 function historyFrom(rows: [string, string][]): History {
     return parseTreeAndMSA('((A:0.4,B:0.5)P:0.3,C:0.6)R;', new Map(rows), dna).history;
 }
+
+/** A 4-taxon history on an explicit topology (for the cross-topology repair identity). */
+function historyOn(newick: string, rows: [string, string][]): History {
+    return parseTreeAndMSA(newick, new Map(rows), dna).history;
+}
+const TREE_AB_CD = '((A:0.4,B:0.5)P:0.3,(C:0.6,D:0.5)Q:0.2)R;';   // (A,B)(C,D)
+const TREE_AC_BD = '((A:0.4,C:0.5)P:0.3,(B:0.6,D:0.5)Q:0.2)R;';   // NNI swap B<->C
 
 /** Build an old ChainState whose CAT slots assign the columns of `h` to `classOf(colIndex)` with
  *  the given per-class profiles. */
@@ -103,6 +110,29 @@ describe('CAT moving-alignment born-only column repair', () => {
         }
     });
 
+    // ---- Topology co-sampling (`\secref{cat-topology}`): the repair is move-AGNOSTIC — it diffs by
+    // coordinate key, so a TOPOLOGY-changing hPrime (different tree, columns re-keyed by the new canonical
+    // internal-node ids) must satisfy the SAME reverse-density identity as an alignment move.  This is the
+    // PRIMARY DB proof for topology co-sampling (the flux gate `_stat_db_cat_topology` is the backstop).
+    test('topology change (NNI): same leaf columns, ALL re-keyed ⇒ repair identity still holds', async () => {
+        const rows: [string, string][] = [['A', 'acgt'], ['B', 'acgt'], ['C', 'acgt'], ['D', 'acgt'], ['P', '****'], ['Q', '****'], ['R', '****']];
+        const h = historyOn(TREE_AB_CD, rows);
+        const hPrime = historyOn(TREE_AC_BD, rows);   // NNI: internal canonical ids shift ⇒ every column re-keyed
+        for (const seed of [3, 8, 15, 27, 41]) {
+            const oldState = oldStateWithClasses(h, (i) => (i < 2 ? 0 : 1), [P0, P1]);
+            await assertRepairIdentity(oldState, hPrime, mersenneTwisterRNG(seed));
+        }
+    });
+
+    test('topology change + a born column ⇒ repair identity holds across the tree change', async () => {
+        const h = historyOn(TREE_AB_CD, [['A', 'acgt'], ['B', 'acgt'], ['C', 'acgt'], ['D', 'acgt'], ['P', '****'], ['Q', '****'], ['R', '****']]);
+        const hPrime = historyOn(TREE_AC_BD, [['A', 'acgtt'], ['B', 'acgtt'], ['C', 'acgtt'], ['D', 'acgtt'], ['P', '*****'], ['Q', '*****'], ['R', '*****']]);
+        for (const seed of [5, 19, 33, 47]) {
+            const oldState = oldStateWithClasses(h, (i) => (i < 2 ? 0 : 1), [P0, P1]);
+            await assertRepairIdentity(oldState, hPrime, mersenneTwisterRNG(seed));
+        }
+    });
+
     test('no-column-change ⇒ zero correction (bit-identical repair)', () => {
         const h = historyFrom([['A', 'acgt'], ['B', 'acgt'], ['C', 'acgt'], ['P', '****'], ['R', '****']]);
         const oldState = oldStateWithClasses(h, (i) => (i < 2 ? 0 : 1), [P0, P1]);
@@ -138,5 +168,53 @@ describe('CAT moving-alignment born-only column repair', () => {
         const [a, b] = await Promise.all([traj(withRepair), traj(noRepair)]);
         expect(a.length).toBeGreaterThan(0);
         expect(a).toEqual(b);
+    });
+});
+
+// CAT-GTR (`\secref{cat-gtr}`): the born-only repair must satisfy the SAME reverse-density identity with a
+// SHARED exchangeability vector ρ in play.  ρ is global (unchanged by the column diff), so it simply enters
+// each class matrix Q^(c)=ρ·π^(c); the cancellations are otherwise identical.
+describe('CAT-GTR moving-alignment born-only column repair', () => {
+    const base = dnaBase();
+    const term = catPoissonPrior(base, { alphaZ: ALPHA, dirichletConc: A_PI, gtr: true });
+    const subOverride = term.likelihoodFactorOverrides!.get('substitution-felsenstein')!;
+    const P0 = [0.4, 0.3, 0.2, 0.1];
+    const P1 = [0.1, 0.2, 0.3, 0.4];
+    const RHO = [0.5, 0.02, 0.02, 0.02, 0.02, 0.42];   // non-uniform shared exchangeabilities (DNA, M=6)
+
+    /** oldState with CAT classes AND a shared cat.rho slot. */
+    function oldStateGtr(h: History, classOf: (i: number) => number, profiles: number[][]): ChainState {
+        const st = oldStateWithClasses(h, classOf, profiles);
+        st.extra.set(CAT_RHO_SLOT, { kind: 'RealArray', value: [...RHO] });
+        return st;
+    }
+
+    async function assertRepairIdentityGtr(oldState: ChainState, hPrime: History, rng: () => number): Promise<void> {
+        const { extraPatch, logHR } = catColumnChangingRepair(oldState, hPrime, rng, { base, aPi: A_PI, alphaZ: ALPHA });
+        const patched = new Map(oldState.extra);   // carries cat.rho forward (repair doesn't touch it)
+        for (const [k, v] of extraPatch) patched.set(k, v);
+        const lCatNew = await subOverride(hPrime, {} as never, patched);
+        const lCatOld = await subOverride(oldState.history, {} as never, oldState.extra);
+        const ctxNew = buildClusterContext(hPrime), ctxOld = buildClusterContext(oldState.history);
+        const lBaseNew = __catRepairInternals__.baseSubLogL(hPrime, ctxNew, base);
+        const lBaseOld = __catRepairInternals__.baseSubLogL(oldState.history, ctxOld, base);
+        const priorDelta = term.logProb({ history: hPrime, extra: patched }) - term.logProb(oldState);
+        const lhs = logHR + priorDelta + (lBaseNew - lBaseOld);
+        const rhs = lCatNew - lCatOld;
+        expect(Number.isFinite(lhs)).toBe(true);
+        expect(lhs).toBeCloseTo(rhs, 9);
+    }
+
+    test('born-column fixture under a shared ρ ⇒ repair identity holds', async () => {
+        const h = historyFrom([['A', 'acgt'], ['B', 'acgt'], ['C', 'acgt'], ['P', '****'], ['R', '****']]);
+        const hPrime = historyFrom([['A', 'acgtt'], ['B', 'acgtt'], ['C', 'acgtt'], ['P', '*****'], ['R', '*****']]);
+        for (const seed of [11, 22, 33, 44]) await assertRepairIdentityGtr(oldStateGtr(h, (i) => (i < 2 ? 0 : 1), [P0, P1]), hPrime, mersenneTwisterRNG(seed));
+    });
+
+    test('topology change under a shared ρ ⇒ repair identity holds', async () => {
+        const rows: [string, string][] = [['A', 'acgt'], ['B', 'acgt'], ['C', 'acgt'], ['D', 'acgt'], ['P', '****'], ['Q', '****'], ['R', '****']];
+        const h = historyOn(TREE_AB_CD, rows);
+        const hPrime = historyOn(TREE_AC_BD, rows);
+        for (const seed of [7, 21, 34]) await assertRepairIdentityGtr(oldStateGtr(h, (i) => (i < 2 ? 0 : 1), [P0, P1]), hPrime, mersenneTwisterRNG(seed));
     });
 });
