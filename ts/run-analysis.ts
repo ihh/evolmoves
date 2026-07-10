@@ -891,7 +891,7 @@ export async function buildAnalysisConfig(
                 alphaWeight: parseFloat(opts.weightCatAlpha),
             };
             pushTerm({ type: 'catPoisson', opts: catOpts });
-            if (!quiet) log(`Registered CAT-Poisson DP site-profile mixture (\\secref{cat}; A=${params.sub.getRepresentativeDense().getSize()}, start = 1 class at the -m equilibrium, α ${catOpts.alphaZ}${catOpts.alphaWeight > 0 ? ' SAMPLED' : ' fixed'}, Neal Alg-8 m=${catOpts.auxClasses}; reassign weight ${catOpts.reassignWeight}, profile weight ${catOpts.profileWeight}; FIXED ALIGNMENT).\n`);
+            if (!quiet) log(`Registered CAT-Poisson DP site-profile mixture (\\secref{cat}; A=${params.sub.getRepresentativeDense().getSize()}, start = 1 class at the -m equilibrium, α ${catOpts.alphaZ}${catOpts.alphaWeight > 0 ? ' SAMPLED' : ' fixed'}, Neal Alg-8 m=${catOpts.auxClasses}; reassign weight ${catOpts.reassignWeight}, profile weight ${catOpts.profileWeight}; co-samples the alignment via the born-only column repair).\n`);
         }
         // Announce any plugin-imposed move-weight overrides on already-registered
         // moves (e.g. MixFrag zeroing the inert indel-r move under --sample-indel).
