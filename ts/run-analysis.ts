@@ -324,18 +324,26 @@ export async function buildAnalysisConfig(
         }
 
         if (opts.branchSiteOmega) {
-            // Branch-SITE ω (\secref{branchsite}, Yang-Nielsen model A) is BOTH column-keyed (the
-            // per-site 4-class partition) AND branch-keyed (the foreground clade's branch set): so
-            // it is FIXED-ALIGNMENT (column partition) AND FIXED-TOPOLOGY (foreground branch set) —
-            // the union of the --sample-site-omega and --branch-omega disabled sets.  Branch-length
-            // scaling stays.
-            const branchSiteDisabled: (keyof MCMCMoveWeights)[] = [
-                ...FIXED_ALIGNMENT_DISABLED_MOVES,
-            ];
+            // Branch-SITE ω (\secref{branchsite}, Yang-Nielsen model A) is column-keyed (the per-site
+            // 4-class partition) AND branch-keyed (the foreground clade's branch set).  Default v1 is
+            // FIXED-ALIGNMENT + FIXED-TOPOLOGY.  With --branch-site-omega-moving
+            // (\secref{branchsite-moving-align}) it CO-SAMPLES THE ALIGNMENT via the born-only column
+            // repair — alignBranch/alignNode stay LIVE (each strips the branch-site override, realigns
+            // decoupled, and fires onHistoryProposed to re-seat born columns from the Cat(w) prior).
+            // Topology stays fixed either way (the foreground clade must stay monophyletic).  (The
+            // whole-subtree alignSubtree stays disabled here — it has a codon-alphabet rewind bug
+            // unrelated to this plugin; alignBranch/alignNode suffice for column co-sampling.)
+            const bsKeepAlign = opts.branchSiteOmegaMoving
+                ? new Set<keyof MCMCMoveWeights>(['alignBranch', 'alignNode'])
+                : new Set<keyof MCMCMoveWeights>();
+            const branchSiteDisabled = (FIXED_ALIGNMENT_DISABLED_MOVES as readonly (keyof MCMCMoveWeights)[])
+                .filter((k) => !bsKeepAlign.has(k));
             const requested = branchSiteDisabled.filter((k) => (moveWeights[k] ?? 0) > 0);
             for (const k of branchSiteDisabled) moveWeights[k] = 0;
             if (requested.length > 0 && !quiet) {
-                log(`--branch-site-omega (fixed-alignment + fixed-topology): DISABLED alignment/topology move(s) [${requested.join(', ')}] — the per-site ω-class mixture is column-keyed and the foreground clade is topology-keyed. Branch-length scaling stays.\n`);
+                log(opts.branchSiteOmegaMoving
+                    ? `--branch-site-omega --branch-site-omega-moving: co-samples the alignment via alignBranch/alignNode + the born-only column repair; DISABLED topology/subtree move(s) [${requested.join(', ')}]. Branch-length scaling stays.\n`
+                    : `--branch-site-omega (fixed-alignment + fixed-topology): DISABLED alignment/topology move(s) [${requested.join(', ')}] — the per-site ω-class mixture is column-keyed and the foreground clade is topology-keyed. Branch-length scaling stays.\n`);
             }
         }
 
@@ -768,8 +776,11 @@ export async function buildAnalysisConfig(
                 kappa: parseFloat(opts.branchSiteOmegaKappa),
                 omega0Weight: omegaWeight,
                 omega2Weight: omegaWeight,
+                // Moving-alignment (\secref{branchsite-moving-align}): the codec injects ctx.base so the
+                // born-only column repair can score the decoupled realign's base Felsenstein.
+                moving: !!opts.branchSiteOmegaMoving,
             } });
-            if (!quiet) log(`Registered branch-SITE ω (\\secref{branchsite}, Yang-Nielsen model A; foreground [${foregroundTaxa.join(',')}] (${mode}), 4-class site×branch mixture, κ=${opts.branchSiteOmegaKappa}; per-site reassignment + conjugate weight Gibbs + ω0/ω2 RW slides; per-site P(positive-selection); ω2≥1; FIXED alignment + topology).\n`);
+            if (!quiet) log(`Registered branch-SITE ω (\\secref{branchsite}, Yang-Nielsen model A; foreground [${foregroundTaxa.join(',')}] (${mode}), 4-class site×branch mixture, κ=${opts.branchSiteOmegaKappa}; per-site reassignment + conjugate weight Gibbs + ω0/ω2 RW slides; per-site P(positive-selection); ω2≥1; ${opts.branchSiteOmegaMoving ? 'MOVING alignment (born-only column repair), FIXED topology' : 'FIXED alignment + topology'}).\n`);
         }
         if (opts.mixdom || opts.sampleMixdom) {
             // MixDom generalised Phylo-HMM (\secref{mixdom}): the term owns BOTH

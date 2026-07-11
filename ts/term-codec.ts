@@ -148,8 +148,16 @@ const TERM_BUILDERS = {
   // Branch-site ω: self-contained (codonFreqs + foreground clade names in spec.opts), no ctx.base.
   branchOmega: (spec) => branchOmegaPrior(spec.opts),
   // Branch-SITE ω (Yang-Nielsen model A, 4-class site×branch mixture): self-contained
-  // (codonFreqs + foreground clade names in spec.opts), no ctx.base.
-  branchSiteOmega: (spec) => branchSiteOmegaPrior(spec.opts),
+  // (codonFreqs + foreground clade names in spec.opts), no ctx.base — EXCEPT when moving-alignment
+  // is requested (\secref{branchsite-moving-align}), which needs ctx.base for the decoupled realign's
+  // base Felsenstein in the born-only column repair.
+  branchSiteOmega: (spec, ctx) => {
+    if (spec.opts.moving) {
+      if (!ctx.base) throw new Error('buildTerm: the branchSiteOmega term with moving-alignment requires ctx.base (the base substitution model params)');
+      return branchSiteOmegaPrior({ ...spec.opts, base: ctx.base });
+    }
+    return branchSiteOmegaPrior(spec.opts);
+  },
   // CAT-Poisson DP site-profile mixture: needs ctx.base for the alphabet + the
   // single-class-start base equilibrium.
   catPoisson: (spec, ctx) => {

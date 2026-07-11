@@ -430,8 +430,34 @@ See `doc/plugin-author-guide.md` for the one-page reference.  Briefly:
   branch-keyed fg); term-codec `branchSiteOmega` (self-contained, no ctx.base).
 - Tests `branch-site-omega.test.ts` (R1-R5 bit-check reductions to 10dp: C=1/ω0=1/empty-fg collapse to
   codon-site-ω, the 2b-background-routing guard, term wiring) + `_stat_branch_site_omega_db.test.ts`
-  (the (z,w) Gibbs + ω slides reproduce the class-pair posterior, TV=0.00793). **Deferred (named):** SBC;
-  moving-alignment/topology (v1 fixed); PAML's ω0∈(0,1) hard cap (one-line opt-in, deliberately not default).
+  (the (z,w) Gibbs + ω slides reproduce the class-pair posterior, TV=0.00793).
+- **Generative SBC + moving-ALIGNMENT SHIPPED (2026-07-10, spec-first).** (1) **SBC**
+  `_stat_branch_site_omega_sbc.test.ts` — draw truth (ω0*~Γ, ω2*~Γ truncated ≥1, w*~Dir(δ)), a forward
+  SUBSTITUTION simulator (per-column class z_c~Cat(w*), branch-masked GY94 `exp(Q·t)` propagation) makes
+  the codon data, the term's Gibbs+slides resample, ranks of ω0/ω2/w0..w3 pool to uniform (χ²<16.3). The
+  codon-plugin sibling of `_stat_sbc_indel`. (2) **Moving-alignment** (`\secref{branchsite-moving-align}`,
+  substitution appendix, WAIVER): `ts/substmodels/branch-site-omega-repair.ts` `branchSiteColumnChangingRepair`
+  is the term's `onHistoryProposed` (+ `realignDecoupledFactors:['substitution-felsenstein']`), the
+  born-only re-seat — SIMPLER than CAT (finite 4-class mixture, no G_0 profile draw): the realign is scored
+  DECOUPLED (base Felsenstein), persisting columns carry their class by coord key, born columns seat from the
+  **Cat(w) prior predictive**, and the Hastings correction `\eqref{eq:branchsiterepairhr}` (`(L_bs−ℓ_base)`
+  diff + `Σ_destroyed log w − Σ_born log w`) cancels the runner's multinomial priorDelta ⇒ net accept =
+  align-H-R + ΔL_bs. Enabled by opts `base` (codec injects `ctx.base` when `moving:true`); CLI
+  `--branch-site-omega-moving` (keeps alignBranch/alignNode live). Gates: `branch-site-omega-repair.test.ts`
+  (EXACT born-seat reverse-density identity on born + destroyed codon fixtures, 9 dp — the PRIMARY DB proof;
+  + fixed-alignment fields-inert bit-identical) + `_stat_db_branch_site_omega_moving.test.ts` (a SELF-CONTAINED
+  synthetic reversible column-toggle flux gate vs the EXACT w-marginalised Dirichlet-multinomial (H⊕class)
+  target — closed form, no IS needed unlike CAT).
+- **The codon alignment-kernel bug (pre-existing, NOT this plugin):** whole-subtree/single-branch realign
+  (`AlignSubtreeRewindSplits`/`rewindIterDeg`, `mcmc.ts:730` `xOdds[ix]` out-of-bounds) CRASHES on GAPPED
+  CODON fixtures (verified with a plain codon `alignBranch`, no plugin). That is why the moving DB gate uses a
+  synthetic column toggle, not the real kernel; the born-seat identity pin is the exact algebraic DB proof.
+  The `--branch-site-omega-moving` CLI wiring keeps alignBranch/alignNode live but users hit this codon bug
+  until it is fixed (a named separate fix, tracked at [[codon-alignment-rewind-bug]]).
+- **Deferred (named):** moving-TOPOLOGY (the foreground clade is a taxon set → mrca, only well-defined where it
+  stays monophyletic; a topology move can break it ⇒ needs an added regraft monophyly guard — the `cat-topology`
+  pattern does NOT transfer since CAT classes are topology-independent); PAML's ω0∈(0,1) hard cap (one-line
+  opt-in, deliberately not default); the codon realign-kernel fix (unblocks alignSubtree co-sampling).
 
 ### F2.5b (TKF-DP column clustering) — SHIPPED (cap-2 Potts + cap>2 dynfield)
 - LaTeX Appendix B (`\secref{tkfdp}`) is the definitive cap-2 spec (marginalised over
@@ -1436,6 +1462,7 @@ The LaTeX document (`doc/tex/main.tex`) is the algorithmic specification. Sectio
 | **RASER covarion / SSRV** (Appendix K, `\secref{raser}`, `\eqref{eq:rasercompound}`/`raserreductions`) | compound `Q=ν(F−I)⊗I + I⊗diag(r_kQ)`, heterotachy | `substmodels/raser.ts`: `buildRaserCompoundQ`, `raserPrior` (`'substitution-felsenstein'` override; `--sample-raser`) |
 | **RASER per-site ν** (Appendix K, `\secref{raserpersite}`, `\eqref{eq:raserpersitemix}`) | per-column ν-grid mixture (FUBAR) + shift-branch report | `substmodels/raser-persite.ts`: `raserPerSitePrior`, `raserPerSiteNuPosterior`, `accumulateRaserShiftReport` (`--sample-raser-persite`) |
 | **Branch-site ω** (Appendix K, `\secref{branchmodel}`, `\eqref{eq:branchmodellik}`) | per-branch GY94 dispatch (PAML two-ratio), lineage selection | `substmodels/branch-omega.ts`: `branchOmegaPrior`, `computeLogSubBranchwise`, `foregroundBranchSet` (`--branch-omega`) |
+| **Branch-SITE ω moving-alignment repair** (Appendix K, `\secref{branchsite-moving-align}`, `\eqref{eq:branchsiterepairhr}`/`branchsitemovingaccept`) | born-only column re-seat from the Cat(w) prior (the finite-mixture CAT-repair sibling; no G_0 draw) | `substmodels/branch-site-omega-repair.ts`: `branchSiteColumnChangingRepair` (`onHistoryProposed`; `--branch-site-omega-moving`) |
 | **Partitioned models** (Appendix K, `\secref{partitionrate}` / `\secref{partitionunlinked}`, `\eqref{eq:partitionratelik}` / `partitionunlinkedlik`) | given-label per-column category → per-category relative rate (linked) or own GTR (unlinked) | `substmodels/partition-rate.ts`: `partitionRatePrior`, `partitionedLogSub`, `partitionedUnlinkedLogSub`, `perCategorySimplexSlideOperator` (`--partition` / `--partition-model unlinked-gtr`) |
 | TKF91 joint pair HMM matrix (sec "The TKF91 joint pair HMM transition matrix") | `\tkfonejointpairmatrix` | `tkf.ts`: `buildTKF91JointMatrix(probs)` |
 | TKF91 conditional WFST matrix (sec "The TKF91 conditional WFST transition matrix") | `\tkfonecondpairmatrix` | `tkf.ts`: `buildTKF91CondMatrix(probs)` |

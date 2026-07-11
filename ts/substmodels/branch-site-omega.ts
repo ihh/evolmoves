@@ -71,7 +71,9 @@ import { branchMaskedPrefels, foregroundBranchSet, BranchOmegaMode } from './bra
 import { sampleDirichlet, logDirichletDensity } from './gtr';
 import { resolveClades } from '../timetree/monophyly';
 import { BranchKey, Node } from '../tree';
+import { TKF92Params } from '../tkf';
 import { Real, RandomNumberGenerator, logSumExp , Util } from '../mathutil';
+import { branchSiteColumnChangingRepair } from './branch-site-omega-repair';
 
 // ---------------------------------------------------------------------------------------------
 //  Slots
@@ -239,6 +241,20 @@ export interface BranchSiteOmegaOpts {
     reassignSubsample?: Real;
     /** Initial RW step σ for the ω slides (default 0.3; adapted in burn-in). */
     initialSigma?: Real;
+    /**
+     * The base TKF92 params — enables MOVING-ALIGNMENT column co-sampling
+     * (`\secref{branchsite-moving-align}`): when provided, the term declares
+     * `realignDecoupledFactors` + `onHistoryProposed` (the born-only column repair) so
+     * alignBranch/alignNode co-sample the alignment.  ABSENT ⇒ fixed-alignment v1
+     * (the repair fields are not present ⇒ bit-identical).  Must be the SAME `params.sub` the
+     * runner's decoupled realign scores with.  Topology stays fixed (the foreground clade is
+     * topology-keyed and only well-defined where it is monophyletic — see the module deferral note).
+     * NOT JSON-serializable ⇒ the term-codec injects it from `ctx.base` when {@link moving} is set.
+     */
+    base?: TKF92Params;
+    /** Serializable moving-alignment intent flag (the term-codec injects {@link base} from ctx.base
+     *  when this is set).  Default false ⇒ fixed-alignment. */
+    moving?: boolean;
 }
 
 export interface BranchSiteOmegaConfig {
@@ -510,6 +526,19 @@ export function branchSiteOmegaPrior(opts: BranchSiteOmegaOpts): LogTargetTerm {
             new OmegaSlideOperator(1, cfg.initialOmegas, opts.omega2Weight ?? 1, opts.initialSigma ?? 0.3),
         ],
         likelihoodFactorOverrides: new Map([['substitution-felsenstein', subOverride]]),
+        // F2.12 moving-alignment column repair (`\secref{branchsite-moving-align}`): when a base
+        // model is supplied a column-changing alignment move is scored DECOUPLED (this factor
+        // stripped ⇒ base Felsenstein), then `onHistoryProposed` carries persisting columns' classes
+        // + seats born columns from the Cat(w) prior predictive, supplying the class-aware correction
+        // `\eqref{eq:branchsiterepairhr}`.  Absent `base` ⇒ the fields are omitted ⇒ fixed-alignment
+        // v1 (bit-identical).  Topology stays fixed (the foreground clade is topology-keyed).
+        ...(opts.base
+            ? {
+                realignDecoupledFactors: ['substitution-felsenstein'],
+                onHistoryProposed: (oldState: ChainState, proposedHistory: History, rng: RandomNumberGenerator) =>
+                    branchSiteColumnChangingRepair(oldState, proposedHistory, rng, { cfg, base: opts.base! }),
+            }
+            : {}),
         sampleInitial: (): Map<string, StateSlot> => new Map<string, StateSlot>([
             [BRANCH_SITE_OMEGA_CLASS_SLOT, { kind: 'StringMap', value: new Map<string, string>() }],   // all class 0
             [BRANCH_SITE_OMEGA_WEIGHT_SLOT, { kind: 'RealArray', value: new Array(N_SITE_CLASSES).fill(1 / N_SITE_CLASSES) }],

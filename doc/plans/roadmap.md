@@ -80,7 +80,7 @@ Evidence cells are condensed to a status + a pointer; the full per-feature detai
 | F2.10 Minimal envelopes for topology-change realignment | ✓ | Both parts WIRED into live SPRA/NNIA + **DEFAULT-ON (2026-07-10)**, toggle off with `--no-realign-only-when-necessary` / `--no-minimal-realign-envelope`. Part 1 (`realignOnlyWhenNecessary`) + Part 2 (`minimalRealignEnvelope`, frame-invariant symmetric pins). DB-validated: `_stat_db_realign_only_when_necessary` (maxDev 0.192), `_stat_db_minimal_envelope` NNIA + combined-both-flags + PGA 4-taxon flux gates (all maxZ<4). §3 Kernel. |
 | F2.11 Neural-guided MCMC proposals (RLOO) | ~ | Seam + trajectory logging shipped (always-off, bit-identical); offline REINFORCE+RLOO training unbuilt. `doc/plans/nn-kernel-kickoff.md`, `doc/proposals/nn-mcmc-proposal-plan.md`. §3 Kernel. |
 | F2.12 Branch-specific parameters (plugin machinery) | ✓ | Route-A prefels splice; branch-ω + branch-SITE ω shipped. |
-| F2.13 Substitution-axis selection / heterotachy (S0/S1) | ~ | Codon site-ω (FUBAR), RASER global-ν + per-site ν, branch-ω, branch-site-ω all shipped; **trace-averaged OutputType→renderer plumbing shipped** (`ts/output-renderers.ts` + `ts/plugin-reports.ts`; per-site/per-node reports render from the trace); **expected switch-count** (Van Loan `node-quantity`) shipped. Remaining: branch-site SBC + moving-topology/alignment, Rate4Site, MutSel. §3 Substitution. |
+| F2.13 Substitution-axis selection / heterotachy (S0/S1) | ~ | Codon site-ω (FUBAR), RASER global-ν + per-site ν, branch-ω, branch-site-ω all shipped; **trace-averaged OutputType→renderer plumbing shipped** (`ts/output-renderers.ts` + `ts/plugin-reports.ts`; per-site/per-node reports render from the trace); **expected switch-count** (Van Loan `node-quantity`) shipped. **branch-site-ω SBC + moving-ALIGNMENT shipped** (2026-07-10, `_stat_branch_site_omega_sbc` + born-only column repair `branch-site-omega-repair.ts` + `_stat_db_branch_site_omega_moving` + `--branch-site-omega-moving`). Remaining: branch-site moving-TOPOLOGY (documented deferral — foreground clade monophyly), Rate4Site, MutSel. §3 Substitution. |
 
 ### F3 — Tree priors, clocks, calibration, phylodynamics
 
@@ -251,8 +251,17 @@ vs later where it helps.
 
 **Later**
 - **F2.13**: ~~expected switch-count via full Nielsen-2002 stochastic mapping~~ **SHIPPED
-  (2026-07-10)** (Van Loan block-exponential expected count → `node-quantity` report); still open —
-  branch-site SBC + moving-topology/alignment (v1 fixed); Rate4Site; MutSel · *(M–L)*.
+  (2026-07-10)** (Van Loan block-exponential expected count → `node-quantity` report).
+  ~~branch-site SBC + moving-alignment~~ **SHIPPED (2026-07-10)**: `_stat_branch_site_omega_sbc`
+  (rank-uniformity over ω0, ω2, the 4 class weights) + the born-only column repair
+  (`ts/substmodels/branch-site-omega-repair.ts`, `\secref{branchsite-moving-align}`, born columns
+  re-seated from the Cat(w) prior; DB-gated by `branch-site-omega-repair.test.ts` exact born-seat
+  identity + `_stat_db_branch_site_omega_moving` synthetic-toggle flux gate; `--branch-site-omega-moving`).
+  **Moving-TOPOLOGY is a documented deferral**: the foreground clade is a taxon set resolved through
+  the tree and is only well-defined where it stays monophyletic, so a topology move can break it —
+  co-sampling topology needs an added monophyly guard on the regraft (a named later increment; the
+  `cat-topology` pattern does NOT transfer because CAT classes carry no topology dependence).
+  Still open — Rate4Site; MutSel · *(M–L)*.
 - **F2.6 within-locus category partitions** — SHIPPED: `--partition` (linked-rate) +
   `--partition-model unlinked-gtr` (per-category own GTR, `\secref{partitionunlinked}`).
   Remaining (named): per-category +Γ shape α_k · *(M)*.
