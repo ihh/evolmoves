@@ -11,6 +11,8 @@ import { LiveHistoryView } from './LiveHistoryView';
 import { DiagnosticsBox } from './DiagnosticsBox';
 import type { SamplerState } from '../useSampler';
 import { moveRegistry } from '../../../ts/moves/move-registry';
+import { buildClassEssRates, deriveEssGuidance } from './ess-guidance';
+import type { RunSummary } from '../sampler-protocol';
 
 // Friendly display name per acceptance-key (the runner keys by move-type name, e.g. `batchReattach`).
 // Sourced from the SAME move descriptors the Moves panel renders, so labels never drift; keys with no
@@ -47,6 +49,51 @@ function AcceptanceTable({ acceptance }: { acceptance: Record<string, { accepted
                     })}
                 </tbody>
             </table>
+        </details>
+    );
+}
+
+/** Per-move-class mixing efficiency (sampler-intent-redesign inc-4): a small strip of ESS-per-second per
+ *  move class + a plain-language "a class is starving → raise its effort lever" line when one class is
+ *  materially behind.  The knowledge lives in the tool's observation, not the user's foresight — the user
+ *  ran a preset, we watch mixing and point at the concrete Goals lever to nudge.  Diagnostic-only. */
+function ClassEssPanel({ classEss }: { classEss: NonNullable<RunSummary['classEss']> }) {
+    const rates = buildClassEssRates(classEss.ess, classEss.wallSeconds);
+    if (rates.length === 0) return null;
+    const guidance = deriveEssGuidance(rates);
+    const fmt = (x: number) => (x >= 100 ? x.toFixed(0) : x >= 10 ? x.toFixed(1) : x.toPrecision(2));
+    // Best measurable ESS/s → the bar-scale reference (a class at the top mixes fastest).
+    const best = Math.max(...rates.map((r) => r.essPerSec), 0);
+    return (
+        <details className="class-ess" open>
+            <summary className="small">Mixing efficiency <span className="muted">(effective samples / second, per move kind)</span></summary>
+            <table className="accept-table">
+                <tbody>
+                    {rates.map((r) => {
+                        const lagging = guidance.lagging?.cls === r.cls;
+                        const frac = best > 0 && r.essPerSec > 0 ? Math.max(0.04, r.essPerSec / best) : 0;
+                        return (
+                            <tr key={r.cls} className={lagging ? 'class-ess-lagging' : undefined}>
+                                <td className="accept-name">{r.label}{lagging ? ' ⚠' : ''}</td>
+                                <td className="accept-count">
+                                    <span
+                                        className="class-ess-bar"
+                                        style={{ display: 'inline-block', height: '.6em', width: `${(frac * 100).toFixed(0)}%`, minWidth: frac > 0 ? 2 : 0, background: lagging ? 'var(--warn, #c0700a)' : 'var(--accent, #4a7)', borderRadius: 2, verticalAlign: 'middle' }}
+                                        aria-hidden
+                                    />{' '}
+                                    {r.essPerSec > 0 ? `${fmt(r.essPerSec)}/s` : '—'}
+                                </td>
+                                <td className="accept-pct muted">{fmt(r.ess)} ESS · {r.wallSeconds.toFixed(1)}s</td>
+                            </tr>
+                        );
+                    })}
+                </tbody>
+            </table>
+            {guidance.message && (
+                <div className="small class-ess-guidance" style={{ marginTop: '.4rem', color: 'var(--warn, #c0700a)' }}>
+                    ⚠ {guidance.message}
+                </div>
+            )}
         </details>
     );
 }
@@ -91,6 +138,7 @@ export function DashboardPanel({ s }: { s: SamplerState }) {
                 </div>
             )}
             {s.summary?.acceptance && <AcceptanceTable acceptance={s.summary.acceptance} />}
+            {s.summary?.classEss && <ClassEssPanel classEss={s.summary.classEss} />}
 
             {/* Live snapshot: the current tree + alignment row-aligned in one view, above the traces. */}
             {s.snapshot && (
