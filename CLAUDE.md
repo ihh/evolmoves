@@ -53,6 +53,27 @@ The MCMC kernel is validated and the fast suite is green (~2280 tests / 271 suit
 the one `ledger-sqlite-store` failure is a pre-existing native-binding env issue, not kernel).
 Recent landmarks (do **not** re-open these as if open — they are done):
 
+### F2.6 within-locus partitions — UNLINKED per-category GTR SHIPPED (2026-07-10, spec-first)
+- **The named deferred extension of the shipped `--partition` relative-rate v1**: `--partition-model
+  unlinked-gtr` gives each user-supplied category k its OWN reversible GTR generator `Q_k =
+  buildGtrRateMatrix(ρ_k, π_k)` (own exchangeabilities + frequencies, unit-rate normalised) ON TOP OF
+  the per-category relative rate — a strict superset. Per-column Felsenstein dispatches column c to
+  `Q_{κ(c)}` scaled by `r_{κ(c)}` (`partitionedUnlinkedLogSub`, `ts/substmodels/partition-rate.ts`).
+  ρ_k / π_k sampled INDEPENDENTLY per category by a shared `PerCategorySimplexSlideOperator`
+  (Dirichlet-RW MH, one move for freqs `partition.freqSlide` + one for exch `partition.exchSlide`,
+  each picks a category uniformly — the cat.profileSlide / CAT-GTR shared-ρ pattern). New slots
+  `partition.freqs` / `partition.exch` (packed `[K,L,…]`); seeded at the base model's GTR decomposition
+  (`gtrParamsFromRateMatrix`) so init ≈ base. Owns the substitution factor (already registered). FIXED
+  alignment. LaTeX `\secref{partitionunlinked}` (`\eqref{eq:partitionunlinkedlik}`, substitution appendix).
+- **Reductions**: `--partition-model linked-rate` (default) is BIT-IDENTICAL to v1 (only `partition.rateSlide`,
+  no freq/exch slots — Object.is-pinned); unlinked with ALL categories sharing identical GTR + q=p is
+  machine-precision equal to a single shared-GTR `computeLogSub` (<1e-10). Both in `partition-rate.test.ts`.
+- **DB gate** `_stat_db_partition_unlinked`: Part 1 — a BINARY-alphabet freqSlide grid-vs-MCMC (each
+  category's π_0 is one free scalar ⇒ independent 1-D marginals; the real operator vs the exact target,
+  both categories' mean/quartiles/spread match); Part 2 — a DNA freq+exch recovery (transition-biased vs
+  transversion-biased categories recover the right per-category exchangeability). SMOKE-tunable
+  (`PARTITION_UNLINKED_DB_ITERS`). **Deferred (named):** per-category +Γ shape α_k.
+
 ### F2.7 ModelFinder-style model-selection sweep — SHIPPED (2026-07-10)
 - **A selection UTILITY (not a sampler)**: `evolmoves model-finder <msa> [--ic aic|aicc|bic]`
   (`ts/model-finder.ts`, pure/browser-safe) fits a menu of substitution models × rate schemes on
@@ -1381,6 +1402,7 @@ The LaTeX document (`doc/tex/main.tex`) is the algorithmic specification. Sectio
 | **RASER covarion / SSRV** (Appendix K, `\secref{raser}`, `\eqref{eq:rasercompound}`/`raserreductions`) | compound `Q=ν(F−I)⊗I + I⊗diag(r_kQ)`, heterotachy | `substmodels/raser.ts`: `buildRaserCompoundQ`, `raserPrior` (`'substitution-felsenstein'` override; `--sample-raser`) |
 | **RASER per-site ν** (Appendix K, `\secref{raserpersite}`, `\eqref{eq:raserpersitemix}`) | per-column ν-grid mixture (FUBAR) + shift-branch report | `substmodels/raser-persite.ts`: `raserPerSitePrior`, `raserPerSiteNuPosterior`, `accumulateRaserShiftReport` (`--sample-raser-persite`) |
 | **Branch-site ω** (Appendix K, `\secref{branchmodel}`, `\eqref{eq:branchmodellik}`) | per-branch GY94 dispatch (PAML two-ratio), lineage selection | `substmodels/branch-omega.ts`: `branchOmegaPrior`, `computeLogSubBranchwise`, `foregroundBranchSet` (`--branch-omega`) |
+| **Partitioned models** (Appendix K, `\secref{partitionrate}` / `\secref{partitionunlinked}`, `\eqref{eq:partitionratelik}` / `partitionunlinkedlik`) | given-label per-column category → per-category relative rate (linked) or own GTR (unlinked) | `substmodels/partition-rate.ts`: `partitionRatePrior`, `partitionedLogSub`, `partitionedUnlinkedLogSub`, `perCategorySimplexSlideOperator` (`--partition` / `--partition-model unlinked-gtr`) |
 | TKF91 joint pair HMM matrix (sec "The TKF91 joint pair HMM transition matrix") | `\tkfonejointpairmatrix` | `tkf.ts`: `buildTKF91JointMatrix(probs)` |
 | TKF91 conditional WFST matrix (sec "The TKF91 conditional WFST transition matrix") | `\tkfonecondpairmatrix` | `tkf.ts`: `buildTKF91CondMatrix(probs)` |
 | TKF91 triad HMM (sec "The TKF91 triad HMM") | `\tkfonetriadhmm` | `tkf.ts`: built internally by `TriadHMM` constructor at r=0 |

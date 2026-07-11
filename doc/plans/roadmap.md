@@ -73,7 +73,7 @@ Evidence cells are condensed to a status + a pointer; the full per-feature detai
 | F2.4 +Γ rate categories, +I | ✓ | `ts/substmodels/{gamma,invariable}.ts`. |
 | F2.5 CAT (PhyloBayes-style DP site mixture) | ~ | CAT-Poisson SHIPPED + DB-validated (`--sample-cat`); co-samples the alignment (born-only column repair, `\secref{cat-moving-align}`); **topology co-sampling + CAT-GTR SHIPPED** (`_stat_db_cat_topology`, `catGtr`). Remaining (`\secref{cat-scope}`): data-informed profile move (in progress), cross-eval per-(column,class) cache (perf, F5.10). §3 Substitution. |
 | F2.5b DP column clustering / coevolution (cap-2 Potts + cap>2 dynfield) | ✓ | `--sample-tkfdp` / `--sample-dynfield`; archetype-DP + Γ+I + Jain-Neal split-merge, DB+SBC. Named deferrals (adaptive-τ, multi-sweep JN, etc.) in `CLAUDE.md`. |
-| F2.6 Partitioned models | ~ | Locus partitions via `--shared-tree` (F2.8); **within-locus category partitions SHIPPED** (`ts/substmodels/partition-rate.ts`, `--partition`: given-label per-column selector, per-category relative rate, `\secref{partitionrate}`). Remaining: per-category UNLINKED models (own GTR/+Γ per category — in progress). |
+| F2.6 Partitioned models | ✓ | Locus partitions via `--shared-tree` (F2.8). Within-locus category partitions: `--partition` (given-label per-column selector; `ts/substmodels/partition-rate.ts`, `\secref{partitionrate}`) — per-category relative rate (linked-rate), OR `--partition-model unlinked-gtr` (each category its OWN GTR frequencies + exchangeabilities, `\secref{partitionunlinked}`). DB-gated (`_stat_db_partition_unlinked`). Per-partition model selection SHIPPED (F2.7 `--partition`). Remaining (named): per-category +Γ shape α_k. |
 | F2.7 ModelFinder-style model-selection sweep | ✓ | `evolmoves model-finder <msa> [--ic aic\|aicc\|bic]` (`ts/model-finder.ts`): fits a menu (nucleotide JC69/K80/HKY85/GTR, protein LG/WAG/JTT/Dayhoff) × {base, +G, +I, +I+G} on a fixed BioNJ guide tree by coordinate-golden-section ML, ranks by IC. Empirical π (+F), n = #sites. Prints ranked table + winner; `--emit-model` writes a winner hint. **`--partition codon\|<ranges>` selects a best model+scheme PER partition SHIPPED** on one shared guide tree (IQ-TREE-style); combined IC = Σ per-partition IC; reduces bit-for-bit to the single-partition sweep. Tests: `model-finder.test.ts` (recovery + IC pins + per-partition reduction/assignment/recovery) + `cli-model-finder.test.ts` (e2e incl. `--partition`). §3 Substitution. |
 | F2.8 Multi-family / hierarchical fitting | ~ | Engine + both linkage modes + cross-family override-sharing + parallel `FamilyWorkerPool` (`--family-workers`, uncoupled path, byte-identical) + `--shared-tree` × PER-FAMILY override-plugin compose (per-locus `--sample-gy-omega`; POOLED overrides + override×topology-moves stay guarded) SHIPPED. Remaining: hierarchical/global SBC. §3 Kernel. |
 | F2.9 Ancestral-sequence sampling + summed-out-MSA target | ✓ | `withAncestralSeqs` / `--summed-out-msa`. No LaTeX section yet (deferred). |
@@ -248,6 +248,7 @@ vs later where it helps.
 - **F2.13**: ~~expected switch-count via full Nielsen-2002 stochastic mapping~~ **SHIPPED
   (2026-07-10)** (Van Loan block-exponential expected count → `node-quantity` report); still open —
   branch-site SBC + moving-topology/alignment (v1 fixed); Rate4Site; MutSel · *(M–L)*.
+<<<<<<< HEAD
 - **F2.6 within-locus category partitions** (given-label per-column substitution selector,
   reference-anchored) · *(M)* · `linkage-multifamily-latex-amendment.md` §6.
 - **F2.7 ModelFinder-style model-selection sweep**: single-partition + PER-PARTITION both SHIPPED
@@ -255,6 +256,14 @@ vs later where it helps.
   reuses F2.6's `parsePartition`, fits+ranks the full menu independently per category on one shared
   BioNJ guide tree (IQ-TREE-style), reduces bit-for-bit to the single-partition sweep. Remaining
   (deferred): per-partition guide tree + per-partition empirical frequencies (v1 shares both).
+=======
+- **F2.6 within-locus category partitions** — SHIPPED: `--partition` (linked-rate) +
+  `--partition-model unlinked-gtr` (per-category own GTR, `\secref{partitionunlinked}`).
+  Remaining (named): per-category +Γ shape α_k · *(M)*.
+- **F2.7 ModelFinder-style model-selection sweep**: single-partition SHIPPED (`evolmoves
+  model-finder`, `ts/model-finder.ts`). Remaining: PER-PARTITION model+scheme selection (pairs
+  with F2.6) · *(M)*.
+>>>>>>> worktree-agent-aa6b9ca8716a0fe9d
 
 ### 3.4 EvolBrew platform (web UI, ledger, results)
 
