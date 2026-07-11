@@ -933,6 +933,7 @@ export async function buildAnalysisConfig(
                 auxClasses: parseInt(opts.catAuxClasses, 10),
                 reassignWeight: parseFloat(opts.weightCatReassign),
                 profileWeight: parseFloat(opts.weightCatProfile),
+                profileInformedWeight: parseFloat(opts.weightCatProfileInformed ?? '0'),
                 alphaWeight: parseFloat(opts.weightCatAlpha),
                 gtr: catGtr,
                 rhoWeight: parseFloat(opts.weightCatRho ?? '1'),

@@ -36,7 +36,7 @@ import { buildClusterContext, ClusterContext } from './cluster-likelihood';
 import { crpLogDensity } from './cap2-crp';
 import { logDirichletDensity } from '../substmodels/gtr';
 import { logGammaDensity, GammaPrior } from '../substmodels/goldman-yang';
-import { catReassignGibbsOperator, catAlphaSliceOperator, catProfileSlideOperator, catRhoSlideOperator } from './cat-moves';
+import { catReassignGibbsOperator, catAlphaSliceOperator, catProfileSlideOperator, catProfileInformedOperator, catRhoSlideOperator } from './cat-moves';
 import { catColumnChangingRepair } from './cat-repair';
 
 // ---------------------------------------------------------------------------
@@ -181,6 +181,12 @@ export interface CatPoissonOpts {
      *  (default 500 — larger κ ⇒ smaller steps). */
     profileWeight?: Real;
     profileKappa?: Real;
+    /** DATA-INFORMED per-class profile move (`\secref{cat-datainformed-profile}`): the
+     *  uniformization/expected-count Dirichlet proposal metropolized against the true CAT
+     *  likelihood (reverse-E-step firewall).  Weight default 0 (OFF ⇒ bit-identical to the
+     *  shipped CAT); its Dirichlet base concentration δ defaults to the base measure a_π. */
+    profileInformedWeight?: Real;
+    profileInformedConc?: Real;
     /** CAT-GTR (`\secref{cat-gtr}`): share ONE sampled GTR exchangeability vector ρ across the DP
      *  classes (each class keeps its own π).  Default false ⇒ CAT-Poisson (uniform exchangeabilities,
      *  bit-identical to the shipped path). */
@@ -284,6 +290,11 @@ export function catPoissonPrior(base: TKF92Params, opts: CatPoissonOpts = {}): L
             catAlphaSliceOperator(alphaPrior.shape, alphaPrior.rate, opts.alphaSliceWidth ?? 1, opts.alphaWeight ?? 1),
             // Inc 3: per-class profile resample (Dirichlet-RW MH).
             catProfileSlideOperator(opts.profileKappa ?? 500, opts.profileWeight ?? 1),
+            // Data-informed profile resample (\secref{cat-datainformed-profile}): opt-in (default weight 0),
+            // so registering it is a NO-OP unless requested ⇒ the shipped CAT path stays bit-identical.
+            ...((opts.profileInformedWeight ?? 0) > 0
+                ? [catProfileInformedOperator(base, { priorConc: opts.profileInformedConc ?? aPi, weight: opts.profileInformedWeight })]
+                : []),
             // CAT-GTR (\secref{cat-gtr}): the shared-ρ Dirichlet-RW MH (only when gtr is on).
             ...(gtr ? [catRhoSlideOperator(opts.rhoKappa ?? 500, opts.rhoWeight ?? 1)] : []),
         ],
