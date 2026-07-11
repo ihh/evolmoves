@@ -102,6 +102,45 @@ describe('evolmoves model-finder — end to end', () => {
         }
     }, 120000);
 
+    it('--partition prints a per-partition table + winners + a combined score', () => {
+        const fx = writeFixture();
+        try {
+            const { stdout, status } = runCLI(['model-finder', '-i', fx, '--partition', 'codon', '--models', 'JC69,K80', '--schemes', 'base', '-q']);
+            expect(status).toBe(0);
+            expect(stdout).toContain('Per-partition ModelFinder sweep');
+            // Codon ⇒ three partitions each with its own winner.
+            expect(stdout).toMatch(/Partition 'pos1'/);
+            expect(stdout).toMatch(/Partition 'pos2'/);
+            expect(stdout).toMatch(/Partition 'pos3'/);
+            expect(stdout).toMatch(/Best for 'pos1': (JC69|K80)\b/);
+            expect(stdout).toContain('Combined model:');
+            expect(stdout).toMatch(/Combined \w+ =/);
+        } finally {
+            fs.unlinkSync(fx);
+        }
+    }, 120000);
+
+    it('--partition honours --tsv (partition column) and --emit-model (per-partition hints)', () => {
+        const fx = writeFixture();
+        const winner = path.join(os.tmpdir(), `evolmoves-mf-pwinner-${Date.now()}.json`);
+        try {
+            const { stdout, status } = runCLI(['model-finder', '-i', fx, '--partition', 'codon', '--models', 'JC69', '--schemes', 'base', '--tsv', '--emit-model', winner, '-q']);
+            expect(status).toBe(0);
+            const lines = stdout.trim().split('\n');
+            expect(lines[0].split('\t')[0]).toBe('partition');   // TSV has a leading partition column
+            // Per-partition winner JSON: array of hints + a combined block.
+            const hint = JSON.parse(fs.readFileSync(winner, 'utf-8'));
+            expect(Array.isArray(hint.partitions)).toBe(true);
+            expect(hint.partitions.length).toBe(3);
+            expect(hint.partitions[0].partition).toBe('pos1');
+            expect(hint.partitions[0].baseModel).toBe('JC69');
+            expect(typeof hint.combined.ic).toBe('number');
+        } finally {
+            fs.unlinkSync(fx);
+            try { fs.unlinkSync(winner); } catch { /* ignore */ }
+        }
+    }, 120000);
+
     it('refuses cleanly on a missing alignment', () => {
         const { stderr, status } = runCLI(['model-finder', '-i', '/no/such/alignment.fasta']);
         expect(status).toBe(1);
