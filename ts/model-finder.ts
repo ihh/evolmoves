@@ -54,6 +54,7 @@ import { GetTreeNodes, BranchLengthMap, Node } from './tree';
 import { ColumnResidues } from './msa';
 import { precomputeFelsensteinParams, ColumnLogProb } from './felsenstein';
 import { bionjHistoryFromAlignedMSA } from './fsa/bionj-history';
+import { parsePartition } from './substmodels/partition-rate';
 
 // ============================================================================
 // Public types
@@ -509,7 +510,26 @@ export function computeIC(ic: InformationCriterion, logL: Real, k: Integer, n: I
 
 const DEFAULT_SCHEMES = ['', '+G', '+I', '+I+G'];
 
-export function modelFinder(rows: Map<string, string>, opts: ModelFinderOptions = {}): ModelFinderResult {
+/** Everything shared by the single-partition and per-partition sweeps: the parsed
+ *  alignment, the base-model menu, the shared BioNJ guide tree, the reconstructed
+ *  guide MSA columns + the constant-column table.  Building this ONCE and running
+ *  {@link runSweep} over column subsets guarantees the per-partition path is a
+ *  strict superset of the single-partition path (bit-identical when the whole
+ *  alignment is one partition). */
+interface SweepPrep {
+    parsed: ParsedAlignment;
+    baseSpecs: BaseModelSpec[];
+    guide: History;
+    root: Node;
+    msaCols: ReturnType<typeof BuildMSA>;
+    constCol: Int32Array;
+    schemes: string[];
+    gammaCats: Integer;
+    ic: InformationCriterion;
+    seqType: SeqType;
+}
+
+function prepareSweep(rows: Map<string, string>, opts: ModelFinderOptions): SweepPrep {
     if (rows.size < 3) {
         throw new Error(`modelFinder: need at least 3 sequences to fit a tree, got ${rows.size}`);
     }
@@ -544,13 +564,24 @@ export function modelFinder(rows: Map<string, string>, opts: ModelFinderOptions 
     const guide = buildGuideTree(parsed, refQ);
     const root = guideRoot(guide.tree);
     const msaCols = BuildMSA(guide);
-    const n = msaCols.length;   // number of alignment columns = sample size
     const constCol = constantColumnTable(guide, msaCols, parsed.names.length);
 
+    return { parsed, baseSpecs, guide, root, msaCols, constCol, schemes, gammaCats, ic, seqType };
+}
+
+/** Fit + rank the full model menu over a subset of guide-MSA `cols` (parallel to
+ *  `constCol`).  `n = cols.length` is the sample size used in AICc/BIC.  Summation
+ *  order is `cols`' order, so passing the whole guide MSA reproduces the plain
+ *  {@link modelFinder} sweep bit-for-bit. */
+function runSweep(
+    prep: SweepPrep, cols: ReturnType<typeof BuildMSA>, constCol: Int32Array, nTaxa: Integer,
+): ModelFinderResult {
+    const { guide, root, baseSpecs, schemes, gammaCats, ic, seqType } = prep;
+    const n = cols.length;
     const fits: ModelFit[] = [];
     for (const base of baseSpecs) {
         for (const scheme of schemes) {
-            const { logL, k, params } = fitCandidate({ base, scheme }, guide, root, msaCols, constCol, gammaCats);
+            const { logL, k, params } = fitCandidate({ base, scheme }, guide, root, cols, constCol, gammaCats);
             const icVal = computeIC(ic, logL, k, n);
             fits.push({
                 name: base.name + scheme, baseModel: base.name, rateScheme: scheme,
@@ -558,12 +589,120 @@ export function modelFinder(rows: Map<string, string>, opts: ModelFinderOptions 
             });
         }
     }
-
     fits.sort((a, b) => a.ic - b.ic);
     const best = fits[0];
     for (const f of fits) f.deltaIC = f.ic - best.ic;
+    return { ranked: fits, best, ic, n, seqType, nTaxa };
+}
 
-    return { ranked: fits, best, ic, n, seqType, nTaxa: parsed.names.length };
+export function modelFinder(rows: Map<string, string>, opts: ModelFinderOptions = {}): ModelFinderResult {
+    const prep = prepareSweep(rows, opts);
+    return runSweep(prep, prep.msaCols, prep.constCol, prep.parsed.names.length);
+}
+
+// ============================================================================
+// F2.7 per-partition model selection (unblocked by F2.6 partition parser)
+// ============================================================================
+
+/** Map one reconstructed guide-MSA column back to its INPUT alignment column: any
+ *  leaf residue present in the column carries its input-column index via the leaf's
+ *  `colAssignments`, and all homologous leaves in a fixed alignment share it.  Leaves
+ *  are nodes `0..nTaxa−1` (BioNJ-built history convention). */
+function msaColInputColumn(col: ReturnType<typeof BuildMSA>[number], nTaxa: Integer, colAssignments: Integer[][]): Integer {
+    for (const [node, pos] of col) {
+        const si = node as number;
+        if (si < nTaxa) return colAssignments[si][pos];
+    }
+    throw new Error('msaColInputColumn: guide-MSA column has no leaf residue (cannot assign a partition)');
+}
+
+/** One partition category's independent sweep result. */
+export interface PartitionFit {
+    /** Category display name (from the partition parser). */
+    name: string;
+    /** Number of guide-MSA columns (sites) in this partition. */
+    nSites: Integer;
+    /** The independent ModelFinder sweep over this partition's columns. */
+    result: ModelFinderResult;
+}
+
+export interface PartitionModelFinderResult {
+    /** One entry per (non-empty) partition category, in category-index order. */
+    partitions: PartitionFit[];
+    ic: InformationCriterion;
+    seqType: SeqType;
+    nTaxa: Integer;
+    /** Σ per-partition best log-likelihood. */
+    combinedLogL: Real;
+    /** Σ per-partition best k (free parameters). */
+    combinedK: Integer;
+    /** Σ per-partition best IC (the combined-model score). */
+    combinedIC: Real;
+    /** Σ per-partition nSites (total sites covered, ≤ guide-MSA columns). */
+    nTotalSites: Integer;
+}
+
+/**
+ * Per-partition ModelFinder selection.  The user supplies a partition SPEC (F2.6's
+ * {@link parsePartition}: `"codon"` or explicit ranges); each partition category's
+ * columns are selected out of ONE shared BioNJ guide tree + guide MSA, and the FULL
+ * model menu is fit + ranked INDEPENDENTLY on that category (à la IQ-TREE, which does
+ * per-partition model selection on a shared tree).  The combined score sums the
+ * per-partition best ICs (k = Σ per-partition params).
+ *
+ * Guide-tree choice: ONE shared BioNJ tree over all columns (the pragmatic default;
+ * IQ-TREE partition-model selection likewise shares the tree).  A per-partition guide
+ * tree is a NAMED deferral.  Base frequencies are also whole-alignment empirical
+ * (shared, like the tree) — per-partition empirical frequencies are a named deferral.
+ *
+ * Reduction: a SINGLE partition covering the whole alignment reproduces
+ * {@link modelFinder} bit-for-bit (same guide, same `msaCols` in the same order).
+ */
+export function modelFinderPartitioned(
+    rows: Map<string, string>, partitionSpec: string, opts: ModelFinderOptions = {},
+): PartitionModelFinderResult {
+    const prep = prepareSweep(rows, opts);
+    const { parsed, msaCols, constCol } = prep;
+    const nTaxa = parsed.names.length;
+
+    // Parse the partition over the INPUT alignment width, then assign every
+    // reconstructed guide-MSA column to a category via its input column.
+    const partition = parsePartition(partitionSpec, parsed.nCols);
+    const K = partition.names.length;
+    const colCat = new Int32Array(msaCols.length);
+    for (let c = 0; c < msaCols.length; c++) {
+        const inputCol = msaColInputColumn(msaCols[c], nTaxa, parsed.colAssignments);
+        colCat[c] = partition.labels[inputCol];
+    }
+
+    // Group guide-MSA column indices by category (preserving order ⇒ bit-identical
+    // summation for the whole-alignment single-partition reduction).
+    const idxByCat: Integer[][] = Array.from({ length: K }, () => []);
+    for (let c = 0; c < msaCols.length; c++) idxByCat[colCat[c]].push(c);
+
+    const partitions: PartitionFit[] = [];
+    let combinedLogL = 0, combinedK = 0, combinedIC = 0, nTotalSites = 0;
+    for (let k = 0; k < K; k++) {
+        const idx = idxByCat[k];
+        if (idx.length === 0) continue;   // category with no reconstructed columns (all-gap input) → skip
+        const cols = idx.map(c => msaCols[c]);
+        const catConstCol = new Int32Array(idx.length);
+        idx.forEach((c, j) => { catConstCol[j] = constCol[c]; });
+        const result = runSweep(prep, cols, catConstCol, nTaxa);
+        partitions.push({ name: partition.names[k], nSites: cols.length, result });
+        combinedLogL += result.best.logL;
+        combinedK += result.best.k;
+        combinedIC += result.best.ic;
+        nTotalSites += cols.length;
+    }
+    if (partitions.length === 0) {
+        throw new Error('modelFinderPartitioned: no partition category has any reconstructed columns');
+    }
+
+    return {
+        partitions, ic: prep.ic, seqType: prep.seqType, nTaxa,
+        combinedLogL, combinedK, combinedIC, nTotalSites,
+    };
 }
 
 /** Render a ranked ModelFinder table as a plain-text report. */
@@ -598,5 +737,51 @@ export function winnerModelHint(res: ModelFinderResult): Record<string, unknown>
         seqType: res.seqType,
         params: b.params,
         note: 'Fitted on a fixed BioNJ guide tree; re-optimise under joint tree+alignment MCMC for final inference.',
+    };
+}
+
+// ============================================================================
+// Per-partition rendering + emit
+// ============================================================================
+
+/** Render a per-partition ModelFinder result: one ranked table + winner per
+ *  partition, plus the combined-model score line. */
+export function renderPartitionedModelFinder(res: PartitionModelFinderResult): string {
+    const icName = res.ic.toUpperCase();
+    const lines: string[] = [];
+    lines.push(`Per-partition ModelFinder sweep — ${res.nTaxa} ${res.seqType} sequences, `
+        + `${res.partitions.length} partition(s), ${res.nTotalSites} sites total; ranked by ${icName}`);
+    for (const part of res.partitions) {
+        lines.push('');
+        lines.push(`── Partition '${part.name}' (${part.nSites} sites) ──`);
+        lines.push(['rank', 'model', 'k', 'lnL', icName, `d${icName}`].join('\t'));
+        part.result.ranked.forEach((f, i) => {
+            lines.push([
+                String(i + 1), f.name, String(f.k),
+                f.logL.toFixed(3), f.ic.toFixed(3), f.deltaIC.toFixed(3),
+            ].join('\t'));
+        });
+        const b = part.result.best;
+        lines.push(`Best for '${part.name}': ${b.name}  (${icName} = ${b.ic.toFixed(3)}, lnL = ${b.logL.toFixed(3)}, k = ${b.k})`);
+    }
+    lines.push('');
+    lines.push(`Combined model: ${res.partitions.map(p => `${p.name}=${p.result.best.name}`).join(', ')}`);
+    lines.push(`Combined ${icName} = ${res.combinedIC.toFixed(3)}  (Σk = ${res.combinedK}, ΣlnL = ${res.combinedLogL.toFixed(3)})`);
+    return lines.join('\n') + '\n';
+}
+
+/** Emit the per-partition winners as a JSON hint: a `partitions` array of
+ *  per-category winner descriptors + the combined score. */
+export function partitionedWinnerModelHint(res: PartitionModelFinderResult): Record<string, unknown> {
+    return {
+        seqType: res.seqType,
+        ic: res.ic,
+        partitions: res.partitions.map(p => ({
+            partition: p.name,
+            nSites: p.nSites,
+            ...winnerModelHint(p.result),
+        })),
+        combined: { ic: res.combinedIC, k: res.combinedK, logL: res.combinedLogL, nSites: res.nTotalSites },
+        note: 'Per-partition selection on a fixed shared BioNJ guide tree; re-optimise under joint tree+alignment MCMC for final inference.',
     };
 }
