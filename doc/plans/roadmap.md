@@ -61,7 +61,7 @@ Evidence cells are condensed to a status + a pointer; the full per-feature detai
 | F1.5 TKF92 oracle harness + 4-leaf SBC | ✓ | bl-saturation + mixing closures. |
 | F1.5 GTR oracle case | ~ | GTR term DB-validated; a dedicated `*gtr*` oracle fixture + (ρ,π) SBC still TODO. |
 | F1.6 Per-leaf annotation data plumbing | ✓ | `History.leafAnnotations` + `--leaf-annotations`/`--dates`; survives History ops. |
-| **F1.7 BEAST fast mode** (fixed-alignment + gaps-as-missing-data + indel-off profile) | ~ | **Phase 1 MVP SHIPPED.** `--beast-mode` profile: `TargetConfig.indelOff` seam (`ts/mcmc.ts`), gaps→wildcard ingest remap (`ts/iupac.ts` `decodeResidue`/`tolerantInput`), `BEAST_MODE_DISABLED_MOVES` (re-aligning moves off, tree/length/param moves kept). ★ bit-exact Felsenstein-only reference gate (`beast-mode-felsenstein.test.ts`) + move-disable/config gate (`beast-mode-moves.test.ts`). Phase 2 (incremental CLV cache) deferred. §3 BEAST. |
+| **F1.7 Electric Monk Mode** (fixed-alignment / take-the-alignment-on-faith profile — gaps-as-missing-data + indel-off; NOT BEAST-specific) | ~ | **Phase 1 MVP SHIPPED** (as `--beast-mode`). Name (Ian, 2026-07-10): Douglas Adams' Electric Monk was built to believe things so you didn't have to — a phylo program that fixes the MSA believes it on faith, so BEAST is just the most famous believer. Profile: `TargetConfig.indelOff` seam (`ts/mcmc.ts`), gaps→wildcard ingest remap (`ts/iupac.ts` `decodeResidue`/`tolerantInput`), `BEAST_MODE_DISABLED_MOVES` (re-aligning moves off, tree/length/param moves kept). ★ bit-exact Felsenstein-only gate (`beast-mode-felsenstein.test.ts`) + move-disable gate (`beast-mode-moves.test.ts`). **Remaining (in the autonomous queue):** rename `--beast-mode`→`--electric-monk` (keep `--beast-mode` as a back-compat alias) + copy; Phase 2 incremental dirty-node CLV cache; the named deferrals. §3.7. |
 
 ### F2 — Model breadth: substitution, indel, site classes
 
@@ -400,8 +400,14 @@ fixes shipped this session.
   `--families`; sampled-ancestor FBD (`SABirthDeathModel`); non-parametric skylines
   (SkyGrid/EBSP); UCED/RLC clocks — all matrix-tracked ✗ with fallbacks.
 
-**BEAST fast mode (F1.7) — the make-or-break track** (`doc/proposals/beast-fast-mode.md`; a
-`BuilderConfig`/manifest profile, not a forked kernel):
+**Electric Monk Mode (F1.7) — the make-or-break track** (formerly "BEAST fast mode";
+`doc/proposals/beast-fast-mode.md`; a `BuilderConfig`/manifest profile, not a forked kernel — the
+fixed-alignment / take-the-alignment-on-faith profile, NOT BEAST-specific, so named for Douglas
+Adams' Electric Monk that believed things so you didn't have to). **In the autonomous queue:**
+- **Rename** `--beast-mode` → `--electric-monk` (primary) + keep `--beast-mode` as a documented
+  back-compat alias; update help/copy + `BEAST_MODE_DISABLED_MOVES`→`ELECTRIC_MONK_DISABLED_MOVES`
+  + the test names + CLAUDE.md/README. The options-spec key must match the new flag
+  (`--electric-monk`→`electricMonk`, enforced by the key↔flag guard) · *(S)*.
 - Phase 1 MVP · *(M)*: `TargetConfig.indelOff` seam · gaps-as-missing-data ingest remap
   (verify all-ones expansion for codon/large alphabets) · move-disable block (disable
   realigning + realigning-topology, **keep** `nni`/`pruneGraft` + branch-length +
