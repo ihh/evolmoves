@@ -60,7 +60,8 @@ import {
     renderPosteriorPredictiveHTML,
 } from '../postproc/posterior-predictive';
 import { mersenneTwisterRNG, seededRNG } from '../rng';
-import { CommandName, optionSpecsFor, parseOptions } from '../options-spec';
+import { CommandName, OptionSpec, optionSpecsFor, parseOptions } from '../options-spec';
+import { applyModelSelectors } from '../model-selectors';
 
 // ============================================================
 // Model loading + input assembly
@@ -313,8 +314,47 @@ function commanderAttributeName(cliFlag: string): string | undefined {
     return name.replace(/-([a-z0-9])/g, (_, c: string) => c.toUpperCase());
 }
 
+/**
+ * Model-vs-Sampler help taxonomy (CLI reframe, task #16).  Projects each fine-grained
+ * options-spec `group` to a `--help` heading with a MODEL / SAMPLER / OUTPUT macro-prefix, so
+ * `mcmc --help` splits cleanly into "what am I inferring" (the target/posterior) vs "how am I
+ * sampling it" (the proposal machinery).  The `group` data field stays the fine-grained
+ * subheading (the web config form reads it) — this projection is help-only.  `rank` orders the
+ * groups (all MODEL first, then SAMPLER, then OUTPUT); commander merges same-named headings.
+ */
+const HELP_GROUP_TAXONOMY: Record<string, { heading: string; rank: number }> = {
+    'Model':                { heading: 'MODEL — input & model structure', rank: 0 },
+    'Input tolerance':      { heading: 'MODEL — input data & annotations', rank: 1 },
+    'Sampling terms':       { heading: 'MODEL — substitution / indel / tree priors / mixtures', rank: 2 },
+    'Move weights':         { heading: 'SAMPLER — move weights', rank: 10 },
+    'Algorithm parameters': { heading: 'SAMPLER — envelopes & algorithm', rank: 11 },
+    'Replica exchange':     { heading: 'SAMPLER — replica exchange (tempering)', rank: 12 },
+    'Hands-free':           { heading: 'SAMPLER — convergence & auto-stop', rank: 13 },
+    'MCMC parameters':      { heading: 'SAMPLER — run controls', rank: 14 },
+    'Output':               { heading: 'OUTPUT — files & manifest', rank: 20 },
+    'Display':              { heading: 'OUTPUT — files & manifest', rank: 20 },
+};
+
+/** The help heading + sort rank for one option spec.  Parameter-sampling MOVE WEIGHTS filed
+ *  under "Sampling terms" (their `weight*` keys) are sampler machinery, so they route to the
+ *  SAMPLER move-weights heading.  Groups outside the taxonomy (init / consensus / … utility
+ *  commands) keep their own name and a trailing rank so they retain registration order. */
+function helpGroupInfo(s: OptionSpec): { heading: string; rank: number } {
+    if (s.group === 'Sampling terms' && /^weight/.test(s.key)) return HELP_GROUP_TAXONOMY['Move weights'];
+    return HELP_GROUP_TAXONOMY[s.group] ?? { heading: s.group, rank: 100 };
+}
+
 function applyOptionSpecs(cmd: Command, command: CommandName): Command {
-    for (const s of optionSpecsFor(command)) {
+    const specs = optionSpecsFor(command);
+    // Cluster the `mcmc` help by the Model-vs-Sampler taxonomy (a stable sort by group rank, then
+    // registration order).  Reordering is a pure PRESENTATION change: commander parses by flag
+    // name regardless of registration order, and the manifest key set is order-independent.  Other
+    // commands keep their registration order (their groups all share the trailing rank).
+    const ordered = command === 'mcmc'
+        ? specs.map((s, i) => ({ s, i })).sort((a, b) => (helpGroupInfo(a.s).rank - helpGroupInfo(b.s).rank) || (a.i - b.i)).map((x) => x.s)
+        : specs;
+    for (const s of ordered) {
+        cmd.optionsGroup(helpGroupInfo(s).heading);
         // Enforce the options-spec contract: `key` MUST equal the attribute commander derives
         // from `cliFlag` (options-spec.ts §"key").  A mismatch is a DEAD option — commander stores
         // the parsed value under its derived name, so every `opts[s.key]` read returns undefined and
@@ -560,6 +600,16 @@ async function runFamiliesMode(
 // back the parsed-options object as `any`; the typed run config is `cfg`
 // (parseOptions), while `opts` stays `any` for the feature-block presence gates.
 async function executeMcmcRun(opts: any): Promise<void> {
+        // High-level MODEL structure selectors (`--subst-model` / `--indel-model`, task #18): translate
+        // a name into the concrete plugin flags BEFORE anything reads them, so every downstream gate
+        // (`if (opts.gtr)` …), `validateComposition`, and `buildRunFromConfig` sees the resolved opts.
+        // Idempotent, so the `launch`-replay path (which re-enters here) is safe.  Explicit flags win.
+        try {
+            applyModelSelectors(opts);
+        } catch (e) {
+            process.stderr.write(`Error: ${e instanceof Error ? e.message : String(e)}\n`);
+            process.exit(1);
+        }
         // Parse options.  `parseOptions` does the per-option scalar coercion
         // (kind/choices-driven, web-readiness §8); cross-option derivations and
         // single-option clamps stay here (§8.3).  `cfg` reproduces the previous

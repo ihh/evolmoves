@@ -67,6 +67,21 @@ describe('evolmoves CLI', () => {
         expect(stdout).toContain('--seed');
     });
 
+    it('mcmc --help splits into MODEL vs SAMPLER groups and offers the structure selectors', async () => {
+        const { stdout } = runCLI(['mcmc', '--help']);
+        // Task #16: the Model-vs-Sampler help taxonomy is visible.
+        expect(stdout).toContain('MODEL — input & model structure');
+        expect(stdout).toContain('SAMPLER — move weights');
+        // Task #18: the high-level structure selectors are registered.
+        expect(stdout).toContain('--subst-model');
+        expect(stdout).toContain('--indel-model');
+    });
+
+    it('mcmc --help contains no "Mode 1/2" internal jargon (jargon scrub)', async () => {
+        const { stdout } = runCLI(['mcmc', '--help']);
+        expect(stdout).not.toMatch(/Mode 1|Mode 2/);
+    });
+
     it('init subcommand --help describes the warm-start pipeline', async () => {
         const { stdout } = runCLI(['init', '--help']);
         expect(stdout).toContain('--input');
