@@ -59,8 +59,11 @@ import { traitCTMCTerm, TraitCTMCOpts } from './phylogeo/trait-ctmc';
  * (its factory takes `base` separately), supplied via {@link BuildTermContext}.
  *
  * The `time*`/`*Clock`/`*Coalescent` variants are included for completeness, but
- * Mode-2 (time-tree) chains are single-chain only (replica + time-tree is rejected
- * upstream), so in practice only the substitution/indel/branch variants ever cross
+ * Mode-2 (time-tree) chains cross NO worker boundary today: Mode-2 runs single-chain
+ * or under --replica on the SERIAL rung path (task #37 — the rungs share the live
+ * function-valued priorTerms, no serialization); the PARALLEL rung path with Mode-2
+ * is rejected upstream precisely because these tree-prior terms lack worker-boundary
+ * codec specs.  So in practice only the substitution/indel/branch variants ever cross
  * a worker boundary today.
  */
 export type LogTargetTermSpec =
