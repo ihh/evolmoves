@@ -111,7 +111,8 @@ Evidence cells are condensed to a status + a pointer; the full per-feature detai
 | F4.4 Stepping-stone marginal likelihood | ✓ | `ts/posterior/stepping-stone.ts`. Follow-ups: generalized stepping-stone (Fan 2011) + a CLI subcommand. §3 Experiments. |
 | F4.5 Cross-tool benchmark suite | ~ | Bespoke EvolMoves-vs-BAli-Phy wall-clock bench shipped; Snakemake multi-tool suite unbuilt. §3 Experiments. |
 | F4.6 Checkpoint/resume (runner infra) | ✓ | `resumeMCMC` + periodic checkpoint. |
-| F4.6 CLI surface for checkpoint/resume | ✓ | `--checkpoint`/`--resume`/`--snapshot-interval` SHIPPED (single-chain, free-branch-length): full resumable state (history + sampled extra + move-adaptation + exact MT19937 position) via the existing MCMCSnapshot serialization (`serializeExtra`/`mtStateToHex`/cigartree) + a run-identity fingerprint; bit-identical continuation gated by `cli-checkpoint-resume.test.ts`. Trace-dashboard HTML still unbuilt (task #26). §3 EvolBrew. |
+| F4.6 CLI surface for checkpoint/resume | ✓ | `--checkpoint`/`--resume`/`--snapshot-interval` SHIPPED (single-chain, free-branch-length): full resumable state (history + sampled extra + move-adaptation + exact MT19937 position) via the existing MCMCSnapshot serialization (`serializeExtra`/`mtStateToHex`/cigartree) + a run-identity fingerprint; bit-identical continuation gated by `cli-checkpoint-resume.test.ts`. §3 EvolBrew. |
+| F4.6 trace-dashboard HTML (task #26) | ✓ | `--trace-dashboard <file.html>` SHIPPED: one self-contained HTML file (inline CSS/JS + trace as a JSON blob, no network) — logL/logPosterior trace with the burn-in cut marked, ESS/R-hat tiles, per-parameter trace + running-mean plots (from the thinned `sampledExtras`, gated on the flag ⇒ DB-neutral), per-move acceptance rates. Browser-safe renderer `ts/trace-dashboard.ts`; replica summarises cold rung. Gated by `trace-dashboard.test.ts` + `cli-trace-dashboard.test.ts`. |
 
 ### F5 — Performance, plugin system, language ports, agentic
 
@@ -389,8 +390,11 @@ vs later where it helps.
   (~50–60% accept alongside node-time moves), no dedicated move needed. Fixed-topology in Mode-2 v1.
 - **F4.6 checkpoint/resume CLI flags** (`--checkpoint`/`--resume`/`--snapshot-interval`)
   — **SHIPPED** (single-chain, free-branch-length; bit-identical continuation gated). Deferred:
-  `--adapt-weights`/`--time-tree`/`--replica` resume (refused with a clear message), trace-dashboard
-  HTML · *(M)* · task #26.
+  `--adapt-weights`/`--time-tree`/`--replica` resume (refused with a clear message) · *(M)*.
+- **F4.6 trace-dashboard HTML** (`--trace-dashboard <file.html>`, task #26) — **SHIPPED** (2026-07-11):
+  self-contained offline HTML diagnostics page (logL/logPosterior + burn-in cut, ESS/R-hat tiles,
+  per-parameter trace+running-mean, per-move acceptance); browser-safe `ts/trace-dashboard.ts`; DB-neutral
+  (per-param traces gated on the flag). Replica summarises the cold rung.
 - **CLI reframe** — Model-vs-Sampler help groups (#16 ✓ SHIPPED 2026-07-10) +
   `--subst-model`/`--indel-model` structure selectors (#18 ✓ SHIPPED 2026-07-10) +
   "Mode 1/2" scrub (✓): `applyOptionSpecs` (`ts/cli/evolmoves.ts`) projects each options-spec

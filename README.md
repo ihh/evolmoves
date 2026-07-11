@@ -167,6 +167,17 @@ Resuming fails with a clear message if the checkpoint is missing, corrupt, or wa
 different run. (Single-chain, free-branch-length runs; not yet `--replica`, `--time-tree`, or
 `--adapt-weights`.)
 
+**Trace dashboard.** Add `--trace-dashboard run.html` to write a self-contained HTML diagnostics
+page for the run: the log-likelihood / log-posterior trace with the burn-in cut marked, ESS and
+R-hat tiles, per-parameter trace + running-mean plots for every sampled scalar (indel rates, GTR
+parameters, ω, clock/tree-prior parameters), and acceptance rates per move type. It opens offline
+in any browser (inline styles + scripts, data embedded, no network). Off by default, and enabling
+it does not change the chain. For a `--replica` run it summarises the cold (T=1) chain.
+
+```bash
+npx evolmoves -i input.stk -m model.json -n 5000 -s 1 --gtr --sample-indel --trace-dashboard run.html
+```
+
 `npx evolmoves --help` lists every flag (grouped by category). Subcommands `init`
 (build an initial alignment from unaligned FASTA), `import` (convert a BEAST2 XML
 into a runnable manifest + sidecars), `launch` (re-run a saved manifest),
