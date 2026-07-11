@@ -461,3 +461,69 @@ proposed $\rho$) and the $\mathrm{Dir}(a_\rho)$ prior delta.  Because $\rho$ is 
 column-keyed quantity, it is untouched by the born-only column repair of \secref{cat-moving-align}: the
 class matrices in \eqref{eq:catrepairhr} are simply built with the shared $\rho$ in place of the uniform
 one, and the repair's cancellations are otherwise unchanged.  \cite{LartillotPhilippe2004,Tavare1986}
+
+\subsection{A data-informed profile move: the expected-occupancy Dirichlet proposal}
+\seclabel{cat-datainformed-profile}
+
+The per-class profile of \secref{cat} is resampled, in the reference implementation, by a blind
+symmetric Dirichlet random walk $\pi'\sim\mathrm{Dir}(\kappa\pi)$.  On a large or protein-scale
+alignment a class collects many columns and its posterior equilibrium is sharply peaked at the
+class's residue composition, so the blind walk --- which knows nothing of the data --- mixes slowly.
+This subsection adds a {\em data-informed} alternative that proposes a class equilibrium directly
+from the columns assigned to it, in the spirit of the uniformization / expected-count profile move of
+\secref{subparamgibbsmix} but built as an ordinary Metropolis--Hastings kernel so that its correctness
+does not depend on the proposal quality.
+
+Fix a class $k$ with the set of columns $\mathcal C_k$ currently assigned to it and its present
+equilibrium $\pi$.  Define the {\em expected residue-occupancy} vector
+%
+\begin{equation}
+\eqnlabel{catoccupancy}
+n_a(\pi)\;=\;\delta\;+\;\sum_{c\in\mathcal C_k}\Bigl[\,
+   \underbrace{\textstyle\sum_{\ell\in\leaves(c)}v_{\ell,a}}_{\text{observed leaf residues}}
+   \;+\;
+   \underbrace{P\!\left(x_{\rootnode(c)}=a\,\middle|\,c,\,Q^{(\pi)}\right)}_{\text{posterior root marginal under }Q^{(\pi)}}
+   \Bigr],
+\end{equation}
+%
+where $\delta>0$ is a Dirichlet base concentration (default the base measure $a_\pi$ of \secref{cat},
+so at $\mathcal C_k=\varnothing$ the proposal reduces to $G_0$), $v_{\ell,a}$ is one categorical
+vote for the residue observed at leaf $\ell$ (split uniformly over an ambiguous leaf's allowed
+residues, via the Felsenstein observation map), $Q^{(\pi)}$ is the class generator \eqref{eq:catgtrq}
+(the F81/Poisson matrix of \secref{cat} in CAT-Poisson), and the root marginal is the exact
+Felsenstein pruning posterior $P(x_{\rootnode(c)}=a\mid c,Q^{(\pi)})\propto\pi_a\,F_c(a)$, where
+$F_c(a)$ is the Felsenstein conditional likelihood ($\columnprofile$, \secref{felsenstein}) of column
+$c$ given root residue $a$.
+The observed-leaf term is a $\pi$-independent count; the root-marginal term is the $\pi$-{\em dependent}
+E-step that conditions the proposal on the current class geometry.  (The occupancy could be enriched by
+the posterior marginals at {\em all} internal nodes via an outside pass --- a strictly optional mixing
+refinement; the detailed balance below holds for any deterministic occupancy.)
+
+The move picks an occupied class $k$ uniformly, forms $n(\pi)$ by \eqref{eq:catoccupancy}, and proposes
+%
+\begin{equation}
+\eqnlabel{catinformedproposal}
+\pi'\;\sim\;q(\cdot\mid\pi)\;=\;\mathrm{Dir}\bigl(\,\cdot\;;\,n(\pi)\bigr).
+\end{equation}
+%
+Because $n(\cdot)$ is a {\em deterministic} function of a profile, $q$ is a proper proposal density and
+the Metropolis--Hastings acceptance is exact.  The reverse density recomputes the SAME occupancy at the
+proposed profile --- the {\em reverse E-step firewall} --- so the proposal Hastings ratio is
+%
+\begin{equation}
+\eqnlabel{catinformedhr}
+\log\frac{q(\pi\mid\pi')}{q(\pi'\mid\pi)}
+   \;=\;\log\mathrm{Dir}\bigl(\pi\;;\,n(\pi')\bigr)\;-\;\log\mathrm{Dir}\bigl(\pi'\;;\,n(\pi)\bigr),
+\end{equation}
+%
+where $n(\pi')$ is the occupancy \eqref{eq:catoccupancy} evaluated with $Q^{(\pi')}$ (a second, exact,
+Felsenstein E-step).  The kernel returns only \eqref{eq:catinformedhr}; the sampler adds the
+target-likelihood delta (every column of $\mathcal C_k$ rescored under $Q^{(\pi')}$, \secref{cat}) and
+the $\mathrm{Dir}(a_\pi)$ base-measure prior delta (the term's prior), so the accepted chain targets the
+{\em true} CAT profile posterior $p(\pi\mid\text{data})\propto\mathrm{Dir}(\pi;a_\pi)\prod_{c\in\mathcal
+C_k}f_c(\pi)$, exactly the target of the blind walk.  Detailed balance rests entirely on evaluating the
+identical occupancy $n(\cdot)$ in both directions of \eqref{eq:catinformedhr}: the quality of $n$ affects
+only the acceptance rate (mixing), never the stationary distribution --- a data-informed statistic that is
+{\em wrong} would merely mix like (or worse than) the blind walk, and could never bias the sampler.  The
+move is opt-in and composes with the blind walk of \secref{cat} (both may run); at zero weight the chain
+is bit-identical to the shipped CAT.  \cite{HolmesRubin2002,LartillotPhilippe2004,Neal2000}
