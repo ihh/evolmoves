@@ -8,7 +8,7 @@ import { factorPluginRegistry, checkFactorExclusivity } from '../factor-registry
 
 describe('tree-prior registry (\\secref{bdsky} et al.)', () => {
     it('every descriptor is a well-formed exclusiveGroup:tree-prior PluginDescriptor', () => {
-        expect(treePriorRegistry.length).toBe(11);   // yule, birth-death, fbd, bdsky, bdsir, phydyn, epiinf, growth-exp, growth-logistic, bdmm, masco
+        expect(treePriorRegistry.length).toBe(12);   // yule, birth-death, fbd, bdsky, bdsir, phydyn, seir-phydyn, epiinf, growth-exp, growth-logistic, bdmm, masco
         for (const d of treePriorRegistry) {
             expect(d.exclusiveGroup).toBe('tree-prior');
             expect(d.impliesTimeTree).toBe(true);
@@ -50,7 +50,7 @@ describe('tree-prior registry (\\secref{bdsky} et al.)', () => {
 
     it('every descriptor builds a real ownsTreePrior term (or MASCO with demes)', async () => {
         for (const d of treePriorRegistry) {
-            const term = await d.build({}, { mascoDemes: ['A', 'B'], bdmmTypes: ['A', 'B'] });
+            const term = await d.build({}, { mascoDemes: ['A', 'B'], bdmmTypes: ['A', 'B'], seirPhydynDemes: ['A', 'B'] });
             expect(term.ownsTreePrior).toBe(true);
             expect(typeof term.logProb).toBe('function');
         }
@@ -72,7 +72,7 @@ describe('factor registry — likelihood-factor exclusivity (\\secref{cat} et al
     it('registry lists the substitution owners + the indel owners; mixdom owns both, summed-out owns indel', () => {
         const sub = factorPluginRegistry.filter(p => p.ownsSubstitution).map(p => p.flagKey);
         const indel = factorPluginRegistry.filter(p => p.ownsIndel).map(p => p.flagKey);
-        expect(sub).toEqual(['gtr', 'sampleCmixture', 'sampleGyOmega', 'sampleSiteOmega', 'sampleRaser', 'sampleRaserPersite', 'branchOmega', 'branchSiteOmega', 'sampleTkfdp', 'sampleDynfield', 'sampleCat', 'mixdom', 'sampleMixdom']);
+        expect(sub).toEqual(['gtr', 'sampleCmixture', 'sampleGyOmega', 'sampleSiteOmega', 'sampleRaser', 'sampleRaserPersite', 'branchOmega', 'branchSiteOmega', 'sampleTkfdp', 'sampleDynfield', 'partition', 'sampleCat', 'mixdom', 'sampleMixdom']);
         expect(indel).toEqual(['mixdom', 'sampleMixdom', 'summedOutMsa', 'mixfrag', 'sampleMixfrag']);
     });
 

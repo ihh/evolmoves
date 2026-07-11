@@ -235,7 +235,7 @@ z         *******
                 '-i', STK_FILE, '-m', MODEL_FILE, '--families', fam2, '--shared-tree', '-n', '4', '--sample-mixfrag',
             ]);
             expect(status).not.toBe(0);
-            expect(stderr).toMatch(/shared-tree does not yet support the factor-override plugins/);
+            expect(stderr).toMatch(/shared-tree does not support POOLED .* factor-override plugins/);
         } finally {
             if (fs.existsSync(fam2)) fs.unlinkSync(fam2);
         }
