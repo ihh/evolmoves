@@ -38,6 +38,7 @@ import { BlockyRateMatrix } from './submat';
 import { seededRNG } from './rng';
 import { uniformAdmissibleProposeEnvCoords, uniformAdmissibleLogEnvCoordsProposalProb } from './envelope';
 import { makeTKFLogLikelihood } from './mcmc';
+import { parseDateOrNumber } from './io/decimal-year';
 // mcmc-runner statically imports `fs` (its checkpoint snapshot writer), so pull its
 // VALUES lazily (below) to keep this module's static import closure node-builtin-free;
 // only the erased TYPES come in statically here.
@@ -1011,7 +1012,7 @@ export async function buildAnalysisConfig(
         if (opts.timeTree) {
             if (opts.replica) { log('Error: --time-tree is single-chain only (not --replica)\n'); fail(); }
             const { nodeTimesStateSlot, clockRatesStateSlot, rootStateSlot, deriveBranchLengths } = await import('./tree-state');
-            const { constantCoalescentTermFixedNe, coalescentIntervals, coalescentRootAgeMarginalProvider } = await import('./timetree/coalescent');
+            const { constantCoalescentTermFixedNe, coalescentIntervals, coalescentRootAgeMarginalProvider, coalescentInternalAgeMarginalProvider } = await import('./timetree/coalescent');
             const { uclnClockTerm, strictClockTerm } = await import('./timetree/clocks');
             const { timeTreeMovesTerm, timeTreeRateMovesTerm } = await import('./timetree/moves');
             const { makeBranchKey, Children, degree } = await import('./tree');
@@ -1126,7 +1127,9 @@ export async function buildAnalysisConfig(
                     const f = raw.split(':').map((s: string) => s.trim());
                     const name = f[0] ?? '';
                     const famName = (f[1] ?? '').toLowerCase();
-                    const params = (f[2] ?? '').split(',').map(Number);
+                    // Bounds may be calendar dates (YYYY-MM-DD / YYYY-MM / YYYY) or decimal years;
+                    // a half-width / sd is a plain duration (a bare number, unchanged).  Malformed → NaN.
+                    const params = (f[2] ?? '').split(',').map(parseDateOrNumber);
                     const node = nameToNode?.get(name);
                     if (node === undefined) { log(`Error: --date-uncertainty '${raw}': no leaf named '${name}'.\n`); fail(); }
                     if (degree(node!, tree) > 1) { log(`Error: --date-uncertainty '${raw}': node '${name}' is not a leaf.\n`); fail(); }
@@ -1209,10 +1212,15 @@ export async function buildAnalysisConfig(
                             const isRoot = taxa.length === allLeafNames.size && taxa.every((t) => allLeafNames.has(t));
                             if (!coalescentActive) {
                                 log(`Error: --calibrate-correction currently supports only the default constant-size coalescent tree prior; drop the tree-prior flag or --calibrate-correction.\n`); fail();
-                            } else if (!isRoot) {
-                                log(`Error: --calibrate-correction '${spec}': only a whole-tree ROOT-age calibration (calibrated taxa = all leaves) is supported; the general internal-node correction is still in development.\n`); fail();
-                            } else {
+                            } else if (isRoot) {
                                 treePriorMarginalLogDensity = coalescentRootAgeMarginalProvider(N, Ne);
+                            } else {
+                                // Non-root internal clade: use the sampling-consistency (sub-genealogy)
+                                // marginal on the clade-MRCA age (cladeSize = #calibrated taxa).  Exact at
+                                // the root; for an internal clade it omits the monophyly-conditioning term
+                                // (a bounded, deferred ranked-history refinement — see the density docstring).
+                                treePriorMarginalLogDensity = coalescentInternalAgeMarginalProvider(taxa.length, Ne);
+                                if (!quiet) log(`Time-tree: --calibrate-correction on internal clade '${spec}' uses the coalescent sub-genealogy age marginal (sampling-consistency; exact monophyly-conditioning deferred).\n`);
                             }
                         }
                         priorTerms.push(nodeAgeCalibrationTerm({ taxa, offset, family, treePriorMarginalLogDensity }));
