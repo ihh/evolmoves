@@ -99,7 +99,7 @@ Evidence cells are condensed to a status + a pointer; the full per-feature detai
 | F3/P1b Parametric growth coalescent (exp + logistic) | ✓ | `ts/timetree/growth-coalescent.ts`, DB-validated. |
 | F3/P2 BDMM (multi-type structured birth-death-migration) | ✓ | `ts/timetree/bdmm.ts`, DB-validated; **BDMM-Prime incidence/prevalence trajectories + ancestral-type reconstruction SHIPPED** (`bdmmPrevalenceTrajectory`, `bdmmNodeTypePosteriors`). Remaining increments: time-skyline per-type R_e(t) (in progress), sampled origin-frequency vector. §3 Phylodynamics. |
 | F3/P3a PhyDyn (ODE-structured SIR coalescent) | ✓ | `ts/timetree/phydyn.ts`, DB-validated; **I(t) trajectory rendering shipped** (trace-averaged `trajectory` report via the OutputType→renderer plumbing). **Structured/multi-deme SEIR PhyDyn SHIPPED** (`ts/timetree/seir-phydyn.ts`, `--seir-phydyn`; shares the structured-coalescent binary-tree requirement — see the tree-arity item in §3). §3 Phylodynamics. |
-| F3/P3b EpiInf | ~ | `ts/timetree/epiinf.ts` — the EXACT stochastic-epidemic tree likelihood, v1 the tractable LINEAR birth-death limit via the EpiInf master-equation ODE integration (`\secref{epiinf}`), reduces to `bdskyLogDensity`/`fbdLogDensity` (`epiinf.test.ts`), DB-gated (`_stat_db_epiinf`). `--epiinf` (registry-auto-wired). **Deferred:** the genuinely stochastic density-dependent SIS/SIR case (needs a particle-filter / pseudo-marginal likelihood). BDMM-Prime trajectories separate. §3 Phylodynamics. |
+| F3/P3b EpiInf | ✓ (density-dependent ⊘) | `ts/timetree/epiinf.ts` — the EXACT stochastic-epidemic tree likelihood, v1 the tractable LINEAR birth-death limit via the EpiInf master-equation ODE integration (`\secref{epiinf}`), reduces to `bdskyLogDensity`/`fbdLogDensity` (`epiinf.test.ts`), DB-gated (`_stat_db_epiinf`). `--epiinf` (registry-auto-wired). **⊘ WONTFIX (Ian, 2026-07-10):** the genuinely stochastic density-dependent SIS/SIR case (finite N, β·S·I/N couples the lineages ⇒ no closed form) needs a particle-filter / pseudo-marginal likelihood, which is fundamentally incompatible with this project's exact-logProb / detailed-balance kernel — out of scope. §3 Phylodynamics. |
 
 ### F4 — Posterior summaries, model comparison, ecosystem
 
@@ -197,10 +197,11 @@ vs later where it helps.
   reducing to the shipped `bdskyLogDensity` (L=1, ρ=0) / `fbdLogDensity` (ρ=1) to integration
   accuracy. Reparam (R_e, δ, s) with the BDSKY/BDSIR slides; `--epiinf` (registry-auto-wired).
   Gates: `epiinf.test.ts` (reduction anchors + an INDEPENDENT forward-Euler ODE cross-check +
-  RK4 order-4 convergence), `_stat_db_epiinf` (DB flux vs IS). **Deferred (named):** the genuinely
-  stochastic density-DEPENDENT SIS/SIR case (finite N, β·S·I/N couples the lineages ⇒ no closed
-  form; Vaughan et al. use a PARTICLE FILTER — a pseudo-marginal likelihood incompatible with the
-  deterministic exact-logProb DB kernel without a pseudo-marginal MCMC treatment) · *(L)*.
+  RK4 order-4 convergence), `_stat_db_epiinf` (DB flux vs IS). **⊘ WONTFIX (Ian, 2026-07-10):** the
+  genuinely stochastic density-DEPENDENT SIS/SIR case (finite N, β·S·I/N couples the lineages ⇒ no
+  closed form; Vaughan et al. use a PARTICLE FILTER — a pseudo-marginal likelihood incompatible with
+  the deterministic exact-logProb DB kernel without a pseudo-marginal MCMC treatment). Out of scope
+  for the exact kernel — not a gap.
 - ~~**BDMM-Prime incidence/prevalence trajectories** — the multi-type trajectory sibling~~ ✓
   SHIPPED 2026-07-10: `bdmmPrevalenceTrajectory` (deterministic mean-field per-type prevalence ODE
   `dI/dτ=[diag(λ−μ−ψ)+Gᵀ]I`, seeded at the origin type-prior; incidence = λ·I) → a per-type
