@@ -283,9 +283,15 @@ Recent landmarks (do **not** re-open these as if open — they are done):
   (`web/src/panels/msa-palette.ts` — `supportColor`/`rgbToInt` hoisted out of `ConfidenceMsa` so the two
   surfaces share one source of truth).
 - **Accession = annotation-then-search** (`structure/accession.ts` `resolveAccessionsFromStockholm`,
-  reuses the browser-safe `ts/io/stockholm-annotations.ts:decodeStockholmAnnotations`): prefer a PDB `DR`
-  / UniProt `AC` from the input Stockholm `#=GS`; else a UniProt sequence search
-  (`structure/fetch-structure.ts:searchUniProtBySequence`). LIVE-FETCH URLs: AlphaFold
+  reuses the browser-safe `ts/io/stockholm-annotations.ts:decodeStockholmAnnotations`), resolution order:
+  (1) a PDB `DR` / UniProt `AC` from the input Stockholm `#=GS`; (2) a **UniProt entry-name / mnemonic**
+  lookup on the row name — `isUniProtEntryName`/`entryNameCandidatesFromNames` + `fetch-structure.ts:
+  searchUniProtByEntryName` (the `id:` query field, exact) — this is the **globin-example fix** (headers
+  `MYG_HUMAN`, `LGB1_LUPLU`, … are entry names, not accessions ⇒ `AF-<acc>-F1` needs the accession first);
+  (3) a UniProt **sequence search** (`searchUniProtBySequence`, gaps stripped via the central
+  `ts/gap-config.ts:isGapChar` before querying — an alignment row is gapped). A user may paste any of an
+  accession / PDB id / entry name into the panel (`StructurePanel.tsx`; a mnemonic is resolved on Show).
+  LIVE-FETCH URLs: AlphaFold
   `AF-<acc>-F1-model_v4.cif`, RCSB `<id>.cif`; all fetches fail gracefully (404/429/offline → message,
   no crash). CSP `connect-src` allowlist = `STRUCTURE_CONNECT_SRC` (alphafold.ebi.ac.uk / files.rcsb.org
   / rest.uniprot.org / www.ebi.ac.uk); the app sets NO CSP today so none was added.
@@ -315,10 +321,12 @@ Recent landmarks (do **not** re-open these as if open — they are done):
   `residueNumberToColumn` → `model.setMousePos` (a `suppressRef` guard breaks the ping-pong). The column⟷residue
   arithmetic is the PURE, unit-tested `structure/linked-selection.ts` (`columnToResidueNumber` /
   `residueNumberToColumn` inverse pair / `buildResidueToColumn` / `msaToFasta` consensus→FASTA-for-react-msaview).
-- Tests: `web/src/__tests__/structure-pipeline.test.ts` (**25**, vitest, **fetch injected/mocked** — accession
+- Tests: `web/src/__tests__/structure-pipeline.test.ts` (**31**, vitest, **fetch injected/mocked** — accession
   resolution present/absent, the gapped column→residue map, palette↔MSA colour parity, graceful fetch errors,
-  PLUS the new linked-selection column⟷residue round-trip + `buildResidueToColumn`↔paint-map parity + `msaToFasta`
-  gap/dedup/out-of-range). Gates: `cd web && npm run build` + `npx tsc --noEmit` + `npx vitest run` all pass.
+  the linked-selection column⟷residue round-trip + `buildResidueToColumn`↔paint-map parity + `msaToFasta`
+  gap/dedup/out-of-range, PLUS the entry-name resolution block: mnemonic regex accepts `MYG_HUMAN`/`LGB1_LUPLU`
+  + rejects accession/species-name, `entryNameCandidatesFromNames` order/dedup, `searchUniProtByEntryName` `id:`
+  URL + parse + graceful failure, annotation-AC-over-entry-name order, sequence-search gap-strip). Gates: `cd web && npm run build` + `npx tsc --noEmit` + `npx vitest run` all pass.
   **Deferred (named):** reading the chain-offset auth numbering from the mmCIF (v1 assumes auth from 1 for both
   paint + link); painting a plugin `site-quantity` (per-site ω / RASER ν / Rate4Site) once those surface in the
   browser results; a Playwright smoke for the linked hover (the pure column⟷residue core is unit-tested; the
