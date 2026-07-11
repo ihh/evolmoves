@@ -12,7 +12,8 @@
  */
 import { describe, it, expect, vi } from 'vitest';
 import {
-    resolveAccessionsFromStockholm, isUniProtAccession, isPdbId, normalizeUniProt, stripRegion,
+    resolveAccessionsFromStockholm, entryNameCandidatesFromNames, isUniProtAccession, isUniProtEntryName,
+    isPdbId, normalizeUniProt, stripRegion,
 } from '../structure/accession';
 import {
     columnToUngappedIndex, mapColumnValuesToResidues, ungappedLength, ungappedSequenceString,
@@ -20,8 +21,8 @@ import {
 import { residueColorInt, UNMAPPED_RESIDUE_COLOR } from '../structure/color';
 import { supportColor, rgbToInt } from '../panels/msa-palette';
 import {
-    alphafoldCifUrl, pdbCifUrl, structureSourceForAccession, searchUniProtBySequence, probeStructureUrl,
-    STRUCTURE_CONNECT_SRC,
+    alphafoldCifUrl, pdbCifUrl, structureSourceForAccession, searchUniProtBySequence,
+    searchUniProtByEntryName, probeStructureUrl, STRUCTURE_CONNECT_SRC,
 } from '../structure/fetch-structure';
 import {
     columnToResidueNumber, residueNumberToColumn, buildResidueToColumn, msaToFasta,
@@ -79,6 +80,81 @@ describe('accession resolution (annotation-then-search)', () => {
         expect(isPdbId('HHBB')).toBe(false);                     // must start with a digit
         expect(normalizeUniProt('p69905.7')).toBe('P69905');
         expect(stripRegion('HBA_HUMAN/1-141')).toBe('HBA_HUMAN');
+    });
+});
+
+// ---- (a2) UniProt entry-name (mnemonic) resolution — the globin-example fix ------------------------
+
+describe('UniProt entry-name (mnemonic) resolution', () => {
+    it('the entry-name regex accepts mnemonics and rejects accessions + species names', () => {
+        // Globin-example headers are entry names, not accessions.
+        expect(isUniProtEntryName('MYG_HUMAN')).toBe(true);
+        expect(isUniProtEntryName('LGB1_LUPLU')).toBe(true);
+        expect(isUniProtEntryName('HBB_HUMAN')).toBe(true);
+        expect(isUniProtEntryName('myg_human')).toBe(true);        // case-insensitive
+        // A bare accession is NOT an entry name (no underscore + accession-shaped).
+        expect(isUniProtEntryName('P02144')).toBe(false);
+        expect(isUniProtEntryName('P69905')).toBe(false);
+        // A bare species label: the species part is > 5 chars ⇒ rejected (must not swallow it).
+        expect(isUniProtEntryName('Homo_sapiens')).toBe(false);
+        expect(isUniProtEntryName('Pan')).toBe(false);             // no underscore at all
+        expect(isUniProtEntryName('TOOLONGCODE_HUMAN')).toBe(false); // protein code > 5 chars
+    });
+
+    it('extracts entry-name candidates from row names (order-preserving, de-duplicated, region-stripped)', () => {
+        const cands = entryNameCandidatesFromNames(['LGB1_LUPLU', 'MYG_HUMAN/1-159', 'Homo_sapiens', 'MYG_HUMAN', 'Pan']);
+        expect(cands.map((c) => c.entryName)).toEqual(['LGB1_LUPLU', 'MYG_HUMAN']);   // species name + dup dropped
+        expect(cands[1].seqName).toBe('MYG_HUMAN/1-159');           // first occurrence's raw name kept
+    });
+
+    it('searchUniProtByEntryName builds the `id:` query URL and parses the accession from a mocked response', async () => {
+        const fetchMock = vi.fn().mockResolvedValue({
+            ok: true, status: 200,
+            json: async () => ({ results: [{ primaryAccession: 'P02144', uniProtkbId: 'MYG_HUMAN' }] }),
+        });
+        const r = await searchUniProtByEntryName('MYG_HUMAN', fetchMock as unknown as typeof fetch);
+        expect(r.accession).toBe('P02144');
+        expect(r.entryName).toBe('MYG_HUMAN');
+        expect(fetchMock).toHaveBeenCalledOnce();
+        const url = String(fetchMock.mock.calls[0][0]);
+        expect(url).toContain('rest.uniprot.org/uniprotkb/search');
+        expect(decodeURIComponent(url)).toContain('query=id:MYG_HUMAN');   // the `id:` field lookup
+        expect(url).toContain('fields=accession,id');
+        // P02144 → AlphaFold model URL (what the globin example ultimately fetches).
+        expect(alphafoldCifUrl(r.accession!)).toBe('https://alphafold.ebi.ac.uk/files/AF-P02144-F1-model_v4.cif');
+    });
+
+    it('searchUniProtByEntryName fails gracefully (429 / no hit) without throwing', async () => {
+        const rateLimited = vi.fn().mockResolvedValue({ ok: false, status: 429 });
+        const a = await searchUniProtByEntryName('MYG_HUMAN', rateLimited as unknown as typeof fetch);
+        expect(a.accession).toBeUndefined();
+        expect(a.error).toMatch(/rate-limit/i);
+
+        const empty = vi.fn().mockResolvedValue({ ok: true, status: 200, json: async () => ({ results: [] }) });
+        const b = await searchUniProtByEntryName('NOSUCH_ENTRY', empty as unknown as typeof fetch);
+        expect(b.accession).toBeUndefined();
+        expect(b.error).toMatch(/No UniProt entry/i);
+    });
+
+    it('resolution order prefers an annotation AC over an entry-name lookup', () => {
+        // HBA_HUMAN is BOTH a mnemonic AND carries a #=GS accession.  resolveAccessionsFromStockholm returns
+        // the annotation accession directly (no live lookup needed) ⇒ that tier wins before the entry-name
+        // path is ever consulted.
+        const cands = resolveAccessionsFromStockholm('#=GS HBA_HUMAN AC P69905\n', ['HBA_HUMAN']);
+        expect(cands[0]).toMatchObject({ source: 'uniprot', id: 'P69905', via: 'gs-ac' });
+        expect(isUniProtEntryName('HBA_HUMAN')).toBe(true);       // it IS also a mnemonic — but AC takes precedence
+    });
+
+    it('the sequence-search fallback strips alignment gaps before querying', async () => {
+        const fetchMock = vi.fn().mockResolvedValue({
+            ok: true, status: 200,
+            json: async () => ({ results: [{ primaryAccession: 'P69905' }] }),
+        });
+        // A gapped alignment row (hyphen / dot / tilde) must be ungapped before it becomes the query.
+        await searchUniProtBySequence('VLSP-DK.TN~V', fetchMock as unknown as typeof fetch);
+        const url = String(fetchMock.mock.calls[0][0]);
+        expect(decodeURIComponent(url)).toContain('query=VLSPDKTNV');   // gaps removed
+        expect(decodeURIComponent(url)).not.toContain('-');
     });
 });
 

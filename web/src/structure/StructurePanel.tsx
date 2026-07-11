@@ -7,15 +7,20 @@
  * PRIVACY: everything else in EvolBrew runs fully in-browser.  This panel is the one place that contacts
  * external services (AlphaFold / PDB / UniProt), so it is off until the user clicks and it says so.
  *
- * Accession follows annotation-then-search: {@link resolveAccessionsFromStockholm} first (Stockholm
- * `#=GS`), else a UniProt sequence search from the reference row.
+ * Accession resolution order: annotation AC/DR ({@link resolveAccessionsFromStockholm}, Stockholm `#=GS`)
+ * → a UniProt entry-name / mnemonic lookup on the row name ({@link searchUniProtByEntryName} — the globin
+ * examples, `MYG_HUMAN` etc.) → a UniProt sequence search from the reference row ({@link
+ * searchUniProtBySequence}, gaps stripped).  A user may also paste any of an accession / PDB id / entry name.
  */
-import { Suspense, lazy, useMemo, useState } from 'react';
+import { Suspense, lazy, useEffect, useMemo, useState } from 'react';
 import type { MsaSnapshot } from '../sampler-protocol';
-import { resolveAccessionsFromStockholm, isPdbId, isUniProtAccession, type AccessionCandidate, type AccessionSource } from './accession';
+import {
+    resolveAccessionsFromStockholm, entryNameCandidatesFromNames, isPdbId, isUniProtAccession,
+    isUniProtEntryName, stripRegion, type AccessionCandidate, type AccessionSource,
+} from './accession';
 import { mapColumnValuesToResidues, ungappedSequenceString, ungappedLength } from './mapping';
 import { msaToFasta } from './linked-selection';
-import { structureSourceForAccession, searchUniProtBySequence } from './fetch-structure';
+import { structureSourceForAccession, searchUniProtBySequence, searchUniProtByEntryName } from './fetch-structure';
 
 const StructureViewer = lazy(() => import('./StructureViewer'));
 // react-msaview (+ its @jbrowse/@mui/mobx graph) is imported ONLY inside this lazy component ⇒ its own chunk.
@@ -41,6 +46,9 @@ export function StructurePanel({ consensusMsa, columnValues, quantityLabel = 'co
         () => resolveAccessionsFromStockholm(inputStockholm, names),
         [inputStockholm, names],
     );
+    // The SECOND resolution tier: row names that are UniProt entry-names / mnemonics (the globin examples —
+    // `MYG_HUMAN`, `LGB1_LUPLU`, …).  Resolved to an accession by a live `id:` lookup at Show time.
+    const entryCandidates = useMemo(() => entryNameCandidatesFromNames(names), [names]);
 
     // Reference row: default to the top candidate's row (if any), else the longest (most-resolved) row.
     const defaultRow = useMemo(() => {
@@ -59,19 +67,31 @@ export function StructurePanel({ consensusMsa, columnValues, quantityLabel = 'co
 
     const [refRow, setRefRow] = useState(defaultRow);
     const [source, setSource] = useState<AccessionSource>(candidates[0]?.source ?? 'uniprot');
-    const [accId, setAccId] = useState(candidates[0]?.id ?? '');
+    const [accId, setAccId] = useState(candidates[0]?.id ?? entryCandidates[0]?.entryName ?? '');
     const [searchMsg, setSearchMsg] = useState('');
     const [searching, setSearching] = useState(false);
     const [viewMode, setViewMode] = useState<ViewMode>('linked');
     const [shown, setShown] = useState<{ url: string; label: string; byResidue: Map<number, number>; mode: ViewMode; fasta: string; refRow: number; refName: string } | null>(null);
 
     const row = consensusMsa.matrix[refRow] ?? [];
-    const validId = source === 'pdb' ? isPdbId(accId) : isUniProtAccession(accId);
+    // If the SELECTED reference row's name is itself a UniProt entry-name (and there's no `#=GS` accession
+    // to prefer), suggest it as the accession — so switching rows follows the shown sequence.
+    const refRowEntryName = useMemo(() => {
+        const nm = stripRegion(names[refRow] ?? '');
+        return isUniProtEntryName(nm) ? nm.toUpperCase() : '';
+    }, [names, refRow]);
+    useEffect(() => {
+        if (candidates.length === 0 && refRowEntryName) setAccId(refRowEntryName);
+    }, [candidates.length, refRowEntryName]);
+
+    // A pasted / suggested id is valid if it's a PDB id, a UniProt accession, OR a UniProt entry-name
+    // (mnemonic) — the latter is resolved to an accession by a live `id:` lookup when the user clicks Show.
+    const validId = source === 'pdb' ? isPdbId(accId) : (isUniProtAccession(accId) || isUniProtEntryName(accId));
 
     const onSearch = async () => {
         setSearching(true);
         setSearchMsg('Searching UniProt…');
-        const seq = ungappedSequenceString(row, consensusMsa.symbols);
+        const seq = ungappedSequenceString(row, consensusMsa.symbols);   // ungapped (fetch layer also strips gaps)
         const r = await searchUniProtBySequence(seq);
         setSearching(false);
         if (r.accession) {
@@ -79,12 +99,31 @@ export function StructurePanel({ consensusMsa, columnValues, quantityLabel = 'co
             setAccId(r.accession);
             setSearchMsg(`UniProt hit: ${r.accession}${r.name ? ` (${r.name})` : ''}`);
         } else {
-            setSearchMsg(r.error ?? 'No UniProt match.');
+            setSearchMsg(r.error
+                ? `${r.error} — couldn't identify a structure for this sequence; paste a UniProt/PDB id.`
+                : "Couldn't identify a structure for this sequence — paste a UniProt/PDB id.");
         }
     };
 
-    const onShow = () => {
-        const src = structureSourceForAccession(source, accId);
+    const onShow = async () => {
+        let id = accId;
+        // A UniProt entry-name (mnemonic) is not directly fetchable — resolve it to an accession first.
+        if (source === 'uniprot' && !isUniProtAccession(id) && isUniProtEntryName(id)) {
+            setSearching(true);
+            setSearchMsg(`Looking up UniProt entry ${id.toUpperCase()}…`);
+            const r = await searchUniProtByEntryName(id);
+            setSearching(false);
+            if (!r.accession) {
+                setSearchMsg(r.error
+                    ? `${r.error} — couldn't identify a structure; paste a UniProt/PDB id.`
+                    : `Couldn't identify a structure for “${id}” — paste a UniProt/PDB id.`);
+                return;
+            }
+            id = r.accession;
+            setAccId(id);
+            setSearchMsg(`Resolved ${id.toUpperCase()}${r.entryName ? ` (${r.entryName})` : ''}`);
+        }
+        const src = structureSourceForAccession(source, id);
         const byResidue = mapColumnValuesToResidues(row, columnValues ?? [], 1);
         const fasta = msaToFasta(names, consensusMsa.symbols, consensusMsa.matrix);
         const refName = (names[refRow] ?? '').trim() || `seq${refRow + 1}`;
@@ -127,6 +166,12 @@ export function StructurePanel({ consensusMsa, columnValues, quantityLabel = 'co
                     Accession from alignment annotation: {candidates.slice(0, 4).map((c) => `${c.source.toUpperCase()} ${c.id}`).join(', ')}
                 </div>
             )}
+            {candidates.length === 0 && entryCandidates.length > 0 && (
+                <div className="small muted">
+                    Detected UniProt entry names: {entryCandidates.slice(0, 4).map((c) => c.entryName).join(', ')}
+                    {entryCandidates.length > 4 ? ', …' : ''} — resolved to an accession when you click Show.
+                </div>
+            )}
 
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', alignItems: 'end' }}>
                 <label className="small" style={{ display: 'flex', flexDirection: 'column', gap: '0.2rem' }}>
@@ -137,8 +182,8 @@ export function StructurePanel({ consensusMsa, columnValues, quantityLabel = 'co
                     </select>
                 </label>
                 <label className="small" style={{ display: 'flex', flexDirection: 'column', gap: '0.2rem' }}>
-                    Accession {source === 'pdb' ? '(4-char PDB id)' : '(UniProt accession)'}
-                    <input value={accId} onChange={(e) => setAccId(e.target.value.trim())} placeholder={source === 'pdb' ? '4HHB' : 'P69905'} />
+                    Accession {source === 'pdb' ? '(4-char PDB id)' : '(UniProt accession or entry name)'}
+                    <input value={accId} onChange={(e) => setAccId(e.target.value.trim())} placeholder={source === 'pdb' ? '4HHB' : 'P69905 or MYG_HUMAN'} />
                 </label>
                 <button type="button" className="secondary" onClick={onSearch} disabled={searching || row.length === 0}
                     title="Look up a UniProt accession from this row's sequence (best-effort keyword search)">
@@ -152,8 +197,8 @@ export function StructurePanel({ consensusMsa, columnValues, quantityLabel = 'co
                         <option value="ngl">3-D structure only</option>
                     </select>
                 </label>
-                <button type="button" onClick={onShow} disabled={!validId}
-                    title={validId ? 'Fetch + render the structure' : 'Enter a valid accession first'}>
+                <button type="button" onClick={onShow} disabled={!validId || searching}
+                    title={validId ? 'Fetch + render the structure' : 'Enter a valid accession, PDB id or UniProt entry name first'}>
                     ▶ Show {viewMode === 'linked' ? 'linked viewer' : '3-D structure'}
                 </button>
             </div>

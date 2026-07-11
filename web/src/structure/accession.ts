@@ -34,6 +34,12 @@ const UNIPROT_RE = /\b([OPQ][0-9][A-Z0-9]{3}[0-9]|[A-NR-Z][0-9]([A-Z][A-Z0-9]{2}
 // A 4-character PDB id: a digit then three alphanumerics (e.g. 1UBQ, 4HHB).  Bounded so it doesn't match
 // inside a longer token.
 const PDB_RE = /\b([0-9][A-Za-z0-9]{3})\b/;
+// A UniProtKB ENTRY NAME (mnemonic): a 1–5-alphanumeric protein-identification code, an underscore, then a
+// 1–5-alphanumeric species/organism code — e.g. MYG_HUMAN, LGB1_LUPLU, HBB_HUMAN.  Anchored + tightly
+// bounded on BOTH sides so it does NOT swallow an arbitrary underscored label (e.g. `Homo_sapiens`, whose
+// species part `SAPIENS` is 7 chars ⇒ rejected).  Entry names are NOT accessions — resolve them via the
+// UniProt `id:` query field ({@link import('./fetch-structure').searchUniProtByEntryName}) to an accession.
+const ENTRY_NAME_RE = /^[A-Z0-9]{1,5}_[A-Z0-9]{1,5}$/;
 
 /** UniProt accession with any `.version` suffix removed and upper-cased. */
 export function normalizeUniProt(acc: string): string {
@@ -49,6 +55,18 @@ export function isUniProtAccession(s: string): boolean {
 /** True iff `s` is a syntactically-valid 4-character PDB id. */
 export function isPdbId(s: string): boolean {
     return /^[0-9][A-Za-z0-9]{3}$/.test(s.trim());
+}
+
+/**
+ * True iff `s` looks like a UniProtKB ENTRY NAME / mnemonic (`MYG_HUMAN`, `LGB1_LUPLU`) — a resolvable
+ * handle that is NOT itself an accession.  An accession (`P02144`) has no underscore ⇒ excluded; a bare
+ * species label (`Homo_sapiens`) has an over-long species part ⇒ excluded.  Use {@link
+ * import('./fetch-structure').searchUniProtByEntryName} to turn a hit into an accession.
+ */
+export function isUniProtEntryName(s: string): boolean {
+    const m = s.trim().toUpperCase();
+    if (isUniProtAccession(m)) return false;   // an accession is not an entry name (belt-and-braces)
+    return ENTRY_NAME_RE.test(m);
 }
 
 /** Strip a Pfam-style `/start-end` region suffix from a sequence name (`P0A7Z4/1-100` → `P0A7Z4`). */
@@ -125,4 +143,33 @@ export function resolveAccessionsFromStockholm(
             return a.i - b.i;                 // stable
         })
         .map(({ c }) => c);
+}
+
+/** A row whose NAME is a UniProt entry-name / mnemonic (resolvable to an accession by a live `id:` lookup). */
+export interface EntryNameCandidate {
+    /** The upper-cased entry name (e.g. `MYG_HUMAN`), the `id:`-query argument. */
+    entryName: string;
+    /** The original row name it came from. */
+    seqName: string;
+}
+
+/**
+ * Entry-name candidates parsed out of the given row names (order-preserving, de-duplicated).  These are the
+ * SECOND resolution tier (after `#=GS`/name-embedded ACCESSIONS from {@link resolveAccessionsFromStockholm},
+ * before the sequence search): each needs a live UniProt `id:` lookup to become an accession, so — unlike an
+ * accession — it can't be resolved purely here.  The FASTA globin examples (headers `MYG_HUMAN`, `LGB1_LUPLU`,
+ * …) land here.
+ */
+export function entryNameCandidatesFromNames(rowNames: readonly string[]): EntryNameCandidate[] {
+    const seen = new Set<string>();
+    const out: EntryNameCandidate[] = [];
+    for (const raw of rowNames ?? []) {
+        const base = stripRegion(raw);
+        if (!isUniProtEntryName(base)) continue;
+        const entryName = base.toUpperCase();
+        if (seen.has(entryName)) continue;
+        seen.add(entryName);
+        out.push({ entryName, seqName: raw });
+    }
+    return out;
 }
