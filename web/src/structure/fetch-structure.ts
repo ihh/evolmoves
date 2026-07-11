@@ -13,6 +13,15 @@
  * `fetch` is injected-overridable via the last arg so unit tests mock it with no network.
  */
 import type { AccessionSource } from './accession';
+import { isGapChar } from '../../../ts/gap-config';
+
+/** Drop every alignment-gap character (central `{-,.,~}` config) from a sequence — a gapped alignment row
+ *  won't match the UniProt sequence-keyword endpoint, so the search query must be ungapped. */
+function stripGaps(s: string): string {
+    let out = '';
+    for (const ch of s) if (!isGapChar(ch)) out += ch;
+    return out;
+}
 
 export const STRUCTURE_HOSTS = {
     alphafold: 'https://alphafold.ebi.ac.uk',
@@ -94,7 +103,7 @@ export interface UniProtSearchResult {
  * @param fetchImpl  injected for tests.
  */
 export async function searchUniProtBySequence(query: string, fetchImpl: FetchLike = fetch): Promise<UniProtSearchResult> {
-    const q = query.trim().slice(0, 80);          // keep the query bounded (endpoint is keyword, not BLAST)
+    const q = stripGaps(query.trim()).slice(0, 80); // ungap first (alignment rows are gapped), then bound the query
     if (q.length === 0) return { error: 'Empty query.' };
     const url = `${STRUCTURE_HOSTS.uniprot}/uniprotkb/search`
         + `?query=${encodeURIComponent(q)}&fields=accession,protein_name&format=json&size=1`;
@@ -109,6 +118,37 @@ export async function searchUniProtBySequence(query: string, fetchImpl: FetchLik
             accession: hit.primaryAccession,
             name: hit.proteinDescription?.recommendedName?.fullName?.value,
         };
+    } catch (e) {
+        return { error: `Could not reach UniProt (offline / CORS?): ${String((e as Error).message ?? e)}` };
+    }
+}
+
+export interface UniProtEntryLookup {
+    accession?: string;
+    /** the matched entry name (mnemonic), for display. */
+    entryName?: string;
+    error?: string;
+}
+
+/**
+ * Resolve a UniProtKB ENTRY NAME / mnemonic (`MYG_HUMAN`, `LGB1_LUPLU`) to its accession via the UniProtKB
+ * REST search's `id:` query field — an EXACT lookup (unlike {@link searchUniProtBySequence}'s heuristic
+ * keyword search).  The globin example headers are entry names, not accessions, so this is how they resolve
+ * to an AlphaFold model.  `fetch` is injected for tests.  Fails gracefully (offline / 404 / 429 → message).
+ */
+export async function searchUniProtByEntryName(name: string, fetchImpl: FetchLike = fetch): Promise<UniProtEntryLookup> {
+    const n = name.trim().toUpperCase();
+    if (n.length === 0) return { error: 'Empty entry name.' };
+    const url = `${STRUCTURE_HOSTS.uniprot}/uniprotkb/search`
+        + `?query=${encodeURIComponent(`id:${n}`)}&fields=accession,id&format=json&size=1`;
+    try {
+        const res = await fetchImpl(url, { method: 'GET', headers: { Accept: 'application/json' } });
+        if (res.status === 429) return { error: 'UniProt is rate-limiting — try again shortly.' };
+        if (!res.ok) return { error: `UniProt lookup returned HTTP ${res.status}.` };
+        const body = await res.json() as { results?: Array<{ primaryAccession?: string; uniProtkbId?: string }> };
+        const hit = body.results?.[0];
+        if (!hit?.primaryAccession) return { error: `No UniProt entry named ${n}.` };
+        return { accession: hit.primaryAccession, entryName: hit.uniProtkbId ?? n };
     } catch (e) {
         return { error: `Could not reach UniProt (offline / CORS?): ${String((e as Error).message ?? e)}` };
     }

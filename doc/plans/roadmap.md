@@ -456,14 +456,18 @@ vs later where it helps.
   per-(site,branch) `#=GR` grain · *(M)*.
 - **★ Integrated viewer → rate-colored 3-D structure pipeline — SHIPPED (2026-07-11).**
   Opt-in "Load 3-D structure" affordance in the Results view (`web/src/structure/`):
-  resolves a PDB/UniProt accession from the input Stockholm `#=GS` (`resolveAccessionsFromStockholm`,
-  reuses the `decodeStockholmAnnotations` codec) or a UniProt sequence search
-  (`searchUniProtBySequence`), LIVE-FETCHES the reference mmCIF from **AlphaFold** (`AF-<acc>-F1-model_v4.cif`)
+  resolves an accession from the input Stockholm `#=GS` (`resolveAccessionsFromStockholm`, reuses the
+  `decodeStockholmAnnotations` codec), else — **entry-name fix (2026-07-11)** — a **UniProt entry-name /
+  mnemonic lookup** (`searchUniProtByEntryName`, the `id:` query field) when the row name is a mnemonic like
+  `MYG_HUMAN`/`LGB1_LUPLU` (the globin examples: entry names, not accessions ⇒ needed the `id:`→accession
+  step), else a UniProt **sequence search** (`searchUniProtBySequence`, now **gap-stripped** via the central
+  `ts/gap-config.ts:isGapChar` before querying). A pasted accession / PDB id / entry name all resolve
+  (`StructurePanel.tsx`). LIVE-FETCHES the reference mmCIF from **AlphaFold** (`AF-<acc>-F1-model_v4.cif`)
   or **RCSB PDB**, and paints the structure by the per-column posterior support via a **lazy-loaded
   NGL** viewer (`StructureViewer.tsx`, `React.lazy` ⇒ its OWN Vite chunk, ~1.3 MB, absent from the entry
   bundle — verified). The column→reference-ungapped-residue→structure-residue map (`mapping.ts`) reuses
   the SAME `supportColor` ramp as the MSA track (`color.ts`). Fetches fail gracefully (404/429/offline).
-  Vitest unit tests (`web/src/__tests__/structure-pipeline.test.ts`, 25, fetch mocked). CSP `connect-src`
+  Vitest unit tests (`web/src/__tests__/structure-pipeline.test.ts`, 31, fetch mocked). CSP `connect-src`
   allowlist documented (`STRUCTURE_CONNECT_SRC`); the app sets no CSP today so none was added.
 - **★ react-msaview MSA↔structure LINKED viewer — SHIPPED (2026-07-11).** `LinkedMsaStructureView.tsx`
   imports **react-msaview 5.5.0** (+ its `@jbrowse/core` / `@jbrowse/mobx-state-tree` / `@mui` / `mobx` /
