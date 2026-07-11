@@ -256,6 +256,8 @@ async function runOneEpoch(): Promise<void> {
             acceptance: Object.fromEntries(result.trace.acceptanceRates),
             stoppedReason: result.stoppedReason,
             epochSize,
+            epochIter: checkpoint.epochIter ?? 0,   // progress into the current epoch (0 at a boundary) → drives
+                                                    // the "Run (N − epochIter) more" label after a mid-epoch stop
             chainHeight: checkpoint.height,
             blockHash: checkpoint.blockHash,
             chainId: checkpoint.chainId,

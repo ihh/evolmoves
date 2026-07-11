@@ -1865,7 +1865,7 @@ exports[`EvolBrew plugin registry matches the snapshot (version-independent body
     {
       "category": "indel",
       "cliFlag": "--electric-monk",
-      "description": "Take-the-alignment-on-faith: hold the input alignment fixed, treat gaps as missing data, and switch the indel model OFF so the likelihood is pure Felsenstein substitution over the fixed columns (a BEAST / RAxML / IQ-TREE-style fixed-alignment run). Composes with any substitution model.",
+      "description": "Hold the input alignment fixed and IGNORE the indel part of the likelihood: gaps are treated as missing data and the indel model is switched OFF, so the likelihood is pure Felsenstein substitution over the fixed columns (a BEAST / RAxML / IQ-TREE-style fixed-alignment run). The tree and substitution parameters are still sampled; the alignment is not. Composes with any substitution model.",
       "disablesMoves": [
         "alignSubtree",
         "alignBranch",
@@ -1881,7 +1881,7 @@ exports[`EvolBrew plugin registry matches the snapshot (version-independent body
         "timeValidSlideMtm",
         "sliceBranch",
       ],
-      "displayName": "Electric Monk (fixed-alignment profile)",
+      "displayName": "Fixed alignment",
       "doc": undefined,
       "exclusiveGroup": "indel-factor",
       "flagKey": "electricMonk",

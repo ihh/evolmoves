@@ -1,6 +1,8 @@
 /**
- * SamplerPanel ("Sampler — proposals") — the proposal-side controls that tune HOW the chain explores
- * (Metropolis-Hastings is invariant to them, so they do NOT change the posterior): the fixed built-in
+ * SamplerPanel ("Sampler — proposals") — the proposal-side controls that tune HOW the chain explores.
+ * Reweighting the enabled moves (and the proposal model) is Metropolis-Hastings-invariant, so it changes
+ * only mixing speed, not the posterior; but DISABLING a move can restrict the support the chain reaches
+ * (e.g. holding the tree or the alignment fixed conditions the posterior).  The controls: the fixed built-in
  * substitution proposal model (when an explicit alphabet is set), a note on whether the indel proposal
  * coincides with or diverges from the target, the built-in MCMC move-weight mix (alignment vs tree
  * moves, plus an advanced group of specialised movers + tuning knobs), and each active plugin's
@@ -90,7 +92,11 @@ export function SamplerPanel({
                 </div>
             </Collapse>
             <p className="small muted">
-                Mixing moves explore the chain without changing the posterior.
+                Reweighting the enabled moves — or changing the proposal model above — only affects how
+                fast the chain mixes, not the posterior it targets. But turning a move <em>off</em> can
+                restrict which states the chain can reach: e.g. disabling every tree move holds the tree
+                fixed, so you then sample the posterior <em>conditioned</em> on that topology rather than
+                the full posterior.
             </p>
         </Panel>
     );
