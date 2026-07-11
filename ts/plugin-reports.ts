@@ -276,9 +276,12 @@ export async function buildTraceReportSources(
                 const migSlot = sample.extra.get('bdmm.migration');
                 const nodeTimes = nodeTimesFromState(sample.extra);
                 if (!re || delta === undefined || s === undefined || !nodeTimes) return [];
-                const Re = re.value as number[];
-                const K = Re.length;
-                if (K < 1) return [];
+                const ReFull = re.value as number[];
+                // K from the type labels (the skyline slot is length L·K, interval-major); the
+                // prevalence readout uses the PRESENT-interval (interval 0) R_e vector Re[0..K).
+                const K = types.length > 0 ? types.length : ReFull.length;
+                if (K < 1 || ReFull.length < K || ReFull.length % K !== 0) return [];
+                const Re = ReFull.slice(0, K);
                 const mig = migSlot ? (migSlot.value as number[]) : new Array<number>(K * (K - 1)).fill(0);
                 const lambda: number[] = [], mu: number[] = [], psi: number[] = [];
                 for (let i = 0; i < K; i++) {

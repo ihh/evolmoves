@@ -832,8 +832,25 @@ See `doc/plugin-author-guide.md` for the one-page reference.  Briefly:
   single-series callers byte-identical). DB-NEUTRAL (a trace readout; the density/sampler untouched).
   LaTeX `\secref{bdmm}` `\eqref{eq:bdmmprevalence}`; K=1 reduces to `exp(δ(R_e−1)(t_o−age))`. Tests
   `bdmm.test.ts` (shape/non-neg/K=1-reduction/migration-mixing/guards) + `trace-reports.test.ts` (e2e TSV).
+- **Per-type time-skyline R_e(t) — SHIPPED (2026-07-10, spec-first).** LaTeX `\secref{bdmmskyline}`
+  (phylodynamics appendix): per-type R_e is PIECEWISE-CONSTANT over L intervals (the multi-type
+  generalisation of the BDSKY skyline). `bdmm.Re` is now length **L·K, interval-major** (`Re[ℓ·K+i]`,
+  interval 0 = present). δ, s and the FORWARD migration matrix stay SHARED across intervals (scope-tight:
+  R_e only). `bdmmEsystemSkyline`/`flowBranchSky`/`bdmmLogDensitySkyline` integrate interval-by-interval
+  (E-grid `M` rounded to a multiple of L so equidistant boundaries land on grid nodes ⇒ no RK4 step
+  straddles a rate jump; `flowBranchSky` splits each branch at crossed change-times), and each event
+  contributes λ_i/ψ_i at `intervalOf(event age)` — exactly the BDSKY per-interval lookup. CLI
+  `--bdmm-intervals <L>` (default **1** ⇒ constant R_e, byte-identical) / `--bdmm-change-times <t,...>`.
+  **★ Load-bearing gate:** at L=1 `bdmmLogDensitySkyline(…,[],[lam],…)` is **BIT-IDENTICAL (Object.is)**
+  to the constant `bdmmLogDensity` (`bdmm-skyline.test.ts`), so the old numbers cannot drift; degenerate
+  L=2 (both intervals equal) matches L=1, genuine L=2 differs. DB gate `_stat_db_bdmm_skyline.test.ts`
+  (L=2, the (Re^{(0)},Re^{(1)},δ,s,mig) slides DB-validated vs an independent IS reference on a dated
+  2-type tree, ASYMMETRIC migration, 7 marginals TV<0.05; SMOKE-tunable `BDMM_SKYLINE_DB_ITERS`/
+  `BDMM_SKYLINE_IS_N`). Prevalence/ancestral readouts run at L=1 (skyline versions deferred: prevalence
+  uses the present-interval R_e; ancestral self-guards to empty at L>1).
 - **Deferred (named):** ancestral-type reconstruction (`node-label`, needs the outside pass + a
-  renderer); a sampled origin-frequency vector (v1 uniform π=1/K); time-skyline per-type R_e(t).
+  renderer); a sampled origin-frequency vector (v1 uniform π=1/K); skyline δ/s/migration + skyline
+  ancestral/prevalence readouts (v1 skylines R_e only).
 
 ### F3/P3b EpiInf (exact stochastic-epidemic tree likelihood) — v1 SHIPPED (2026-07-10, spec-first)
 - **The stochastic-trajectory counterpart of the DETERMINISTIC-SIR mechanistic priors BDSIR/PhyDyn**
