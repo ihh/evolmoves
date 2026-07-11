@@ -1542,7 +1542,10 @@ export async function buildAnalysisConfig(
             // Off ⇒ sampledExtras undefined ⇒ byte-identical result path.
             recordSampledExtras: !!(opts.sampleSiteOmega || opts.sampleRaserPersite || opts.branchSiteOmega
                 || opts.rate4site || opts.bdsir || opts.phydyn || opts.growthCoalescentExp
-                || opts.growthCoalescentLogistic || opts.bdmm),
+                || opts.growthCoalescentLogistic || opts.bdmm
+                // --trace-dashboard renders per-parameter scalar traces from the thinned `extra`s
+                // (pure additive storage ⇒ DB-neutral; the kernel is byte-identical when off).
+                || opts.traceDashboard),
             logScaleBound: scaleBound,
             forwardMemoryBudget,
             priorTerms: priorTerms.length > 0 ? priorTerms : undefined,
