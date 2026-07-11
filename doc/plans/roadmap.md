@@ -97,7 +97,7 @@ Evidence cells are condensed to a status + a pointer; the full per-feature detai
 | F3/P0 BDSKY (R_e(t) skyline) | ✓ | `ts/timetree/bdsky.ts`, DB-validated. |
 | F3/P1a BDSIR (mechanistic R_e(t)) | ✓ | `ts/timetree/bdsir.ts`, DB-validated. |
 | F3/P1b Parametric growth coalescent (exp + logistic) | ✓ | `ts/timetree/growth-coalescent.ts`, DB-validated. |
-| F3/P2 BDMM (multi-type structured birth-death-migration) | ✓ | `ts/timetree/bdmm.ts`, DB-validated; **BDMM-Prime incidence/prevalence trajectories + ancestral-type reconstruction SHIPPED** (`bdmmPrevalenceTrajectory`, `bdmmNodeTypePosteriors`). Remaining increments: time-skyline per-type R_e(t) (in progress), sampled origin-frequency vector. §3 Phylodynamics. |
+| F3/P2 BDMM (multi-type structured birth-death-migration) | ✓ | `ts/timetree/bdmm.ts`, DB-validated; **BDMM-Prime trajectories + ancestral-type reconstruction + per-type time-skyline R_e(t) SHIPPED** (`bdmmPrevalenceTrajectory`, `bdmmNodeTypePosteriors`; `\secref{bdmmskyline}`, `--bdmm-intervals`, L=1 Object.is-reduction + `_stat_db_bdmm_skyline`). Remaining increments: sampled origin-frequency vector; skyline δ/s/migration. §3 Phylodynamics. |
 | F3/P3a PhyDyn (ODE-structured SIR coalescent) | ✓ | `ts/timetree/phydyn.ts`, DB-validated; **I(t) trajectory rendering shipped** (trace-averaged `trajectory` report via the OutputType→renderer plumbing). **Structured/multi-deme SEIR PhyDyn SHIPPED** (`ts/timetree/seir-phydyn.ts`, `--seir-phydyn`; shares the structured-coalescent binary-tree requirement — see the tree-arity item in §3). §3 Phylodynamics. |
 | F3/P3b EpiInf | ✓ (density-dependent ⊘) | `ts/timetree/epiinf.ts` — the EXACT stochastic-epidemic tree likelihood, v1 the tractable LINEAR birth-death limit via the EpiInf master-equation ODE integration (`\secref{epiinf}`), reduces to `bdskyLogDensity`/`fbdLogDensity` (`epiinf.test.ts`), DB-gated (`_stat_db_epiinf`). `--epiinf` (registry-auto-wired). **⊘ WONTFIX (Ian, 2026-07-10):** the genuinely stochastic density-dependent SIS/SIR case (finite N, β·S·I/N couples the lineages ⇒ no closed form) needs a particle-filter / pseudo-marginal likelihood, which is fundamentally incompatible with this project's exact-logProb / detailed-balance kernel — out of scope. §3 Phylodynamics. |
 
@@ -211,8 +211,12 @@ vs later where it helps.
 **Later**
 - **✓ Structured / multi-deme SEIR PhyDyn** (coalescent analog of BDMM) — SHIPPED: `ts/timetree/seir-phydyn.ts` (per-deme SIR pins Ne_i(t); MASCO structured coalescent; per-deme R_0, γ, prevalence), wired via `--seir-phydyn` / `--seir-phydyn-deme-data`. v1 = SIR (no exposed compartment), independent per-deme SIRs coupled only through the genealogy's migration; density-only. Shares the structured-coalescent **binary-tree requirement** with MASCO/BDMM — see the tree-arity compatibility item below.
 - **✓ Tree-shape (arity) plugin-compatibility declaration — SHIPPED**: `PluginDescriptor.requiresBinaryTree` (set on MASCO / SEIR-PhyDyn / BDMM) drives 3-layer framework enforcement — (L1) `ts/timetree/root-binary.ts` `insertBinaryRoot` root-normalises the unrooted BioNJ warm-start (inserts a genuine binary root via an identity-copy edge split) before the first density eval; (L2) the structured densities clean-reject a non-binary node with −∞ instead of throwing; (L3) arity-breaking moves are disabled for such priors. Arity-tolerant interval/age priors (coalescent/Yule/BD/BDSKY/…) leave it unset ⇒ byte-unchanged. Regression: `root-binary.test.ts`; MASCO/SEIR/BDMM now run end-to-end without crashing.
-- **BDMM increments**: ancestral-type reconstruction (`node-label` + outside pass),
-  sampled origin-frequency vector, per-type time-skyline R_e(t) · *(M)*.
+- **✓ BDMM per-type time-skyline R_e(t)** — SHIPPED: `bdmmLogDensitySkyline`/`bdmmEsystemSkyline`/
+  `flowBranchSky` (`\secref{bdmmskyline}`); `bdmm.Re` now length L·K (interval-major), δ/s/migration
+  shared. CLI `--bdmm-intervals`/`--bdmm-change-times` (default L=1 ⇒ byte-identical). L=1 Object.is
+  reduction (`bdmm-skyline.test.ts`) + `_stat_db_bdmm_skyline` (L=2, 7 marginals TV<0.05).
+- **BDMM increments (remaining)**: ancestral-type reconstruction (`node-label` + outside pass),
+  sampled origin-frequency vector, skyline δ/s/migration + skyline ancestral/prevalence readouts · *(M)*.
 - **F3.6 skyline Ne(t)** for MASCO; `--trait-ctmc` × `--masco` compose; multi-chain +
   SBC gates · *(M)*.
 - ~~**F3.3 calibration**: a calibration-density recovery/SBC test; the Heled-Drummond
@@ -248,22 +252,14 @@ vs later where it helps.
 - **F2.13**: ~~expected switch-count via full Nielsen-2002 stochastic mapping~~ **SHIPPED
   (2026-07-10)** (Van Loan block-exponential expected count → `node-quantity` report); still open —
   branch-site SBC + moving-topology/alignment (v1 fixed); Rate4Site; MutSel · *(M–L)*.
-<<<<<<< HEAD
-- **F2.6 within-locus category partitions** (given-label per-column substitution selector,
-  reference-anchored) · *(M)* · `linkage-multifamily-latex-amendment.md` §6.
+- **F2.6 within-locus category partitions** — SHIPPED: `--partition` (linked-rate) +
+  `--partition-model unlinked-gtr` (per-category own GTR, `\secref{partitionunlinked}`).
+  Remaining (named): per-category +Γ shape α_k · *(M)*.
 - **F2.7 ModelFinder-style model-selection sweep**: single-partition + PER-PARTITION both SHIPPED
   (`evolmoves model-finder [--partition codon|<ranges>]`, `ts/model-finder.ts`). Per-partition
   reuses F2.6's `parsePartition`, fits+ranks the full menu independently per category on one shared
   BioNJ guide tree (IQ-TREE-style), reduces bit-for-bit to the single-partition sweep. Remaining
   (deferred): per-partition guide tree + per-partition empirical frequencies (v1 shares both).
-=======
-- **F2.6 within-locus category partitions** — SHIPPED: `--partition` (linked-rate) +
-  `--partition-model unlinked-gtr` (per-category own GTR, `\secref{partitionunlinked}`).
-  Remaining (named): per-category +Γ shape α_k · *(M)*.
-- **F2.7 ModelFinder-style model-selection sweep**: single-partition SHIPPED (`evolmoves
-  model-finder`, `ts/model-finder.ts`). Remaining: PER-PARTITION model+scheme selection (pairs
-  with F2.6) · *(M)*.
->>>>>>> worktree-agent-aa6b9ca8716a0fe9d
 
 ### 3.4 EvolBrew platform (web UI, ledger, results)
 

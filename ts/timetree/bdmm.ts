@@ -49,10 +49,19 @@
  * logD += log(m); both children's offsets are carried into logD at each merge.  We do NOT
  * normalise g to sum 1 and do NOT divide the merge by λ.
  *
- * v1 SCOPE: constant-in-time per type (NO time-skyline); density only (NO reconstruction of
- * ancestral node types — the `node-label` output needs an outside pass + a renderer that does
- * not exist yet, a named deferred increment).  Ownership: reads `tree.nodeTimes`; OWNS
- * `bdmm.Re` (length K), `bdmm.delta`, `bdmm.s`, `bdmm.migration` (length K(K−1)).
+ * TIME-SKYLINE (`\secref{bdmmskyline}`): per-type R_e may be PIECEWISE-CONSTANT over L intervals
+ * `[α_ℓ,α_{ℓ+1}]` (α_0=0 present, α_L=root age; the multi-type generalisation of the BDSKY skyline).
+ * The E-system \eqref{eq:bdmmEsystem} and the g-propagator \eqref{eq:bdmmGsystem} integrate
+ * interval-by-interval with the per-interval rates, and each event contributes λ_i / ψ_i at its own
+ * interval (`intervalOf(event age)`), exactly as BDSKY looks up per-interval rates.  δ, s and the
+ * FORWARD migration matrix are SHARED across intervals (only R_e is skyline in v1 — keeps scope
+ * tight).  L=1 (the default, empty `changeTimesAsc`) is BIT-IDENTICAL to the old constant-R_e BDMM
+ * (the load-bearing reduction).  The `bdmm.Re` slot is length L·K, interval-major (`Re[ℓ·K+i]`,
+ * interval 0 = present).
+ *
+ * Density only (NO reconstruction of ancestral node types under the skyline — the node-label /
+ * prevalence readouts run at L=1; a named deferred increment).  Ownership: reads `tree.nodeTimes`;
+ * OWNS `bdmm.Re` (length L·K), `bdmm.delta`, `bdmm.s`, `bdmm.migration` (length K(K−1)).
  */
 import { Tree, Node, degree, GetTreeNodes, Children, makeBranchKey, BranchKey } from '../tree';
 import { History } from '../history';
@@ -61,11 +70,11 @@ import { type Move } from '../moves/move';
 import { paramSlideDescriptor, type MoveDescriptor } from '../moves/move-descriptor';
 import { nodeTimesFromState } from '../tree-state';
 import { rootAgeLogPrior } from './yule';
-import { lambdaMuPsiFromReDeltaS } from './bdsky';
+import { lambdaMuPsiFromReDeltaS, intervalOf, equidistantChangeTimes } from './bdsky';
 import { migrationGenerator, leafDemes, PositiveVectorSlide } from '../phylogeo/mascot';
 import { logSumExp, Real, RandomNumberGenerator , Util } from '../mathutil';
 
-const RE_SLOT = 'bdmm.Re';               // per-type R_e (RealArray length K)
+const RE_SLOT = 'bdmm.Re';               // per-(interval,type) R_e skyline (RealArray length L·K, interval-major)
 const DELTA_SLOT = 'bdmm.delta';         // shared becoming-uninfectious rate δ (RealArray length 1)
 const S_SLOT = 'bdmm.s';                 // shared sampling proportion s ∈ (0,1) (RealArray length 1)
 const MIG_SLOT = 'bdmm.migration';       // forward off-diagonal migration rates m_ij (RealArray length K(K−1))
@@ -117,11 +126,35 @@ export function bdmmEsystem(
     K: number, lambda: number[], mu: number[], psi: number[], migOffdiag: number[], rho: number[],
     maxAge: number, nEvents: number, subSteps?: number,
 ): BdmmEGrid | null {
+    return bdmmEsystemSkyline(K, [], [lambda], [mu], [psi], migOffdiag, rho, maxAge, nEvents, subSteps);
+}
+
+/**
+ * The per-interval-SKYLINE generalisation of {@link bdmmEsystem}: per-type rates are
+ * PIECEWISE-CONSTANT over L intervals `[α_ℓ,α_{ℓ+1}]` (α_0=0, α_L=maxAge), with the L−1 interior
+ * boundaries `changeTimesAsc` (ascending; `[]` ⇒ L=1 ⇒ BYTE-IDENTICAL to the constant-rate
+ * `bdmmEsystem`).  Migration is SHARED across intervals (a single `migOffdiag`); only λ,μ,ψ (i.e.
+ * R_e) vary by interval.
+ *
+ * The uniform RK4 grid uses `M` substeps ROUNDED UP to a multiple of L, so the L−1 EQUIDISTANT
+ * boundaries land exactly on grid nodes and no RK4 step straddles a rate discontinuity (each step's
+ * rates come from `intervalOf(step-start age)`).  With explicit (non-equidistant) change-times a
+ * boundary may fall mid-step ⇒ an O(h) local smear in E there — DB-neutral (the sampler + its
+ * reference share this density code) and negligible on the fine grid.  L=1 ⇒ `M` unchanged.
+ */
+export function bdmmEsystemSkyline(
+    K: number, changeTimesAsc: number[], lambdaSky: number[][], muSky: number[][], psiSky: number[][],
+    migOffdiag: number[], rho: number[], maxAge: number, nEvents: number, subSteps?: number,
+): BdmmEGrid | null {
+    const L = lambdaSky.length;
+    if (L < 1 || muSky.length !== L || psiSky.length !== L) return null;
+    if (changeTimesAsc.length !== L - 1) return null;
     if (!(maxAge > 0) || !Number.isFinite(maxAge)) return null;
     const G = migrationGenerator(migOffdiag, K);
     const migOut = new Array<number>(K);
     for (let i = 0; i < K; i++) migOut[i] = -G[i][i];    // Σ_{j≠i} m_ij (forward out-rate of type i)
-    const M = subSteps ?? Math.max(400, 250 * Math.max(1, nEvents));
+    const M0 = subSteps ?? Math.max(400, 250 * Math.max(1, nEvents));
+    const M = L > 1 ? Math.ceil(M0 / L) * L : M0;         // land equidistant boundaries on grid nodes
     const h = maxAge / M;
     const tau = new Array<number>(M + 1);
     const E = new Array<number[]>(M + 1);
@@ -135,6 +168,8 @@ export function bdmmEsystem(
     const k1 = new Array<number>(K), k2 = new Array<number>(K), k3 = new Array<number>(K), k4 = new Array<number>(K);
     const tmp = new Array<number>(K);
     for (let k = 0; k < M; k++) {
+        const ell = intervalOf(k * h, changeTimesAsc);   // interval of this step's start age
+        const lambda = lambdaSky[ell], mu = muSky[ell], psi = psiSky[ell];
         eRHS(cur, k1, K, lambda, mu, psi, migOut, G);
         for (let i = 0; i < K; i++) tmp[i] = cur[i] + (h / 2) * k1[i];
         eRHS(tmp, k2, K, lambda, mu, psi, migOut, G);
@@ -250,6 +285,32 @@ function flowBranch(
     return cur;
 }
 
+/**
+ * The per-interval-SKYLINE g-flow: flow `g` from `ageLo` to `ageHi`, SPLITTING at every interior
+ * change-time crossed within the branch so each sub-segment is flowed with its interval's constant
+ * rates (via `flowBranch` verbatim).  Migration is shared across intervals.  `changeTimesAsc=[]`
+ * ⇒ one segment ⇒ BYTE-IDENTICAL to a single `flowBranch(g,ageLo,ageHi,…,lambdaSky[0],…)` call.
+ */
+function flowBranchSky(
+    g: number[], ageLo: number, ageHi: number, grid: BdmmEGrid,
+    K: number, lambdaSky: number[][], muSky: number[][], psiSky: number[][], migOut: number[], G: number[][],
+    changeTimesAsc: number[],
+): number[] | null {
+    if (ageHi <= ageLo) return g.slice();
+    const bounds = [ageLo];
+    for (const ct of changeTimesAsc) if (ct > ageLo && ct < ageHi) bounds.push(ct);
+    bounds.push(ageHi);
+    let cur = g.slice();
+    for (let seg = 0; seg < bounds.length - 1; seg++) {
+        const lo = bounds[seg], hi = bounds[seg + 1];
+        const ell = intervalOf((lo + hi) / 2, changeTimesAsc);   // interval of this segment
+        const res = flowBranch(cur, lo, hi, grid, K, lambdaSky[ell], muSky[ell], psiSky[ell], migOut, G);
+        if (res === null) return null;
+        cur = res;
+    }
+    return cur;
+}
+
 /** Factor out `m = max_i |g_i|` from `g` in place; returns `log(m)` (0 if m ≤ 0 — a dead
  *  branch, left unscaled).  The mandatory log-rescale that keeps g from underflowing. */
 function rescale(g: number[]): number {
@@ -290,11 +351,36 @@ export function bdmmLogDensity(
     K: number, lambda: number[], mu: number[], psi: number[], migOffdiag: number[], rho: number[],
     conditionOnSampling: boolean, originPrior?: number[], subSteps?: number, clampType?: Map<Node, number>,
 ): Real {
+    return bdmmLogDensitySkyline(
+        tree, nodeTimes, typeOf, K, [], [lambda], [mu], [psi], migOffdiag, rho,
+        conditionOnSampling, originPrior, subSteps, clampType);
+}
+
+/**
+ * The per-interval-SKYLINE generalisation of {@link bdmmLogDensity}: per-type R_e (⇒ λ,μ,ψ) is
+ * PIECEWISE-CONSTANT over L intervals `[α_ℓ,α_{ℓ+1}]` (α_0=0, α_L=root age), with the L−1 interior
+ * boundaries `changeTimesAsc` (ascending; `[]` ⇒ L=1 ⇒ BYTE-IDENTICAL to `bdmmLogDensity`).  Each
+ * event contributes λ_i / ψ_i at the interval containing its OWN age (`intervalOf(event age)`,
+ * exactly as BDSKY \eqref{eq:bdskydensity} looks up per-interval rates), the E-system and the g-flow
+ * integrate interval-by-interval (see {@link bdmmEsystemSkyline} / {@link flowBranchSky}), and
+ * migration is SHARED across intervals.  `lambdaSky[ℓ][i]` etc. are indexed [interval][type].
+ */
+export function bdmmLogDensitySkyline(
+    tree: Tree, nodeTimes: Map<Node, Real>, typeOf: Map<Node, number>,
+    K: number, changeTimesAsc: number[], lambdaSky: number[][], muSky: number[][], psiSky: number[][],
+    migOffdiag: number[], rho: number[],
+    conditionOnSampling: boolean, originPrior?: number[], subSteps?: number, clampType?: Map<Node, number>,
+): Real {
     if (K < 1) return -Infinity;
-    for (let i = 0; i < K; i++) {
-        if (!(lambda[i] > 0) || !Number.isFinite(lambda[i])) return -Infinity;
-        if (!(mu[i] >= 0) || !Number.isFinite(mu[i])) return -Infinity;
-        if (!(psi[i] >= 0) || !Number.isFinite(psi[i])) return -Infinity;
+    const L = lambdaSky.length;
+    if (L < 1 || muSky.length !== L || psiSky.length !== L) return -Infinity;
+    if (changeTimesAsc.length !== L - 1) return -Infinity;
+    for (let ell = 0; ell < L; ell++) {
+        for (let i = 0; i < K; i++) {
+            if (!(lambdaSky[ell][i] > 0) || !Number.isFinite(lambdaSky[ell][i])) return -Infinity;
+            if (!(muSky[ell][i] >= 0) || !Number.isFinite(muSky[ell][i])) return -Infinity;
+            if (!(psiSky[ell][i] >= 0) || !Number.isFinite(psiSky[ell][i])) return -Infinity;
+        }
     }
     for (const m of migOffdiag) if (!(m >= 0) || !Number.isFinite(m)) return -Infinity;
 
@@ -320,8 +406,8 @@ export function bdmmLogDensity(
     if (nInternal !== nLeaf - 1) return -Infinity;               // binary reconstructed tree
     if (!(rootAge > 0) || !Number.isFinite(rootAge)) return -Infinity;
 
-    // --- Integrate the E-system once over [0, rootAge] -------------------------------------
-    const grid = bdmmEsystem(K, lambda, mu, psi, migOffdiag, rho, rootAge, events.length, subSteps);
+    // --- Integrate the E-system once over [0, rootAge] (skyline: interval-by-interval) -----
+    const grid = bdmmEsystemSkyline(K, changeTimesAsc, lambdaSky, muSky, psiSky, migOffdiag, rho, rootAge, events.length, subSteps);
     if (grid === null) return -Infinity;
     const G = migrationGenerator(migOffdiag, K);
     const migOut = new Array<number>(K);
@@ -339,6 +425,7 @@ export function bdmmLogDensity(
     for (const ev of events) {
         if (ev.sample) {                            // leaf enters as a one-hot ψ_i at its sampling age
             const ty = typeOf.get(ev.node)!;
+            const psi = psiSky[intervalOf(ev.age, changeTimesAsc)];   // ψ at the tip's interval
             const v = new Array<number>(K).fill(0);
             v[ty] = psi[ty];
             g.set(ev.node, v); gAge.set(ev.node, ev.age); extant.add(ev.node);
@@ -354,12 +441,13 @@ export function bdmmLogDensity(
                 const gc = g.get(c);
                 const ac = gAge.get(c);
                 if (gc === undefined || ac === undefined) throw new Error(`bdmm: child ${c} of node ${ev.node} not yet extant`);
-                const fl = flowBranch(gc, ac, ev.age, grid, K, lambda, mu, psi, migOut, G);
+                const fl = flowBranchSky(gc, ac, ev.age, grid, K, lambdaSky, muSky, psiSky, migOut, G, changeTimesAsc);
                 if (fl === null) return -Infinity;
                 logD += rescale(fl);                // carry each child's rescale offset into logD
                 flowed.push(fl);
                 extant.delete(c);
             }
+            const lambda = lambdaSky[intervalOf(ev.age, changeTimesAsc)];   // λ at the coalescence interval
             const merged = new Array<number>(K);
             for (let i = 0; i < K; i++) merged[i] = lambda[i] * flowed[0][i] * flowed[1][i];   // same-type birth
             if (clampType !== undefined) {          // clamp-and-marginalise reference (default: no-op)
@@ -731,6 +819,8 @@ export function bdmmAncestralTypePosteriorsFromState(
     const rd = (slot: string): Real[] | undefined => { const sl = extra.get(slot); return sl ? (sl.value as Real[]) : undefined; };
     const reArr = rd(RE_SLOT), deltaArr = rd(DELTA_SLOT), sArr = rd(S_SLOT);
     if (reArr === undefined || deltaArr === undefined || sArr === undefined) return out;
+    // Ancestral reconstruction is L=1 only: a length-L·K skyline Re (L>1) self-guards to empty here
+    // (skyline ancestral is a named deferred increment); the constant-Re (length K) path is unchanged.
     if (reArr.length !== K) return out;
     const nOff = K * (K - 1);
     const mig = nOff > 0 ? (rd(MIG_SLOT) ?? new Array<number>(nOff).fill(0)) : [];
@@ -789,9 +879,10 @@ function stdNormal(rng: RandomNumberGenerator): Real {
     return Math.sqrt(-2 * Util.log(u1)) * Util.cos(2 * Math.PI * u2);
 }
 
-/** Per-type multiplicative (log-space) RW MH on `R_e`: picks a uniform-random type each
- *  proposal and slides that element.  Returns the multiplicative Hastings ratio.  (Clone of
- *  `bdsky.ReSlideOperator` pointed at `bdmm.Re`.) */
+/** Per-(interval,type) multiplicative (log-space) RW MH on the skyline `R_e`: picks a
+ *  uniform-random element of the length-L·K vector each proposal and slides it.  Returns the
+ *  multiplicative Hastings ratio.  (Clone of `bdsky.ReSlideOperator` pointed at `bdmm.Re`; at
+ *  L=1 it is the per-type slide.) */
 class ReSlideOperator implements Move {
     readonly name = 'bdmm.ReSlide';
     readonly constraints = { preserves: [] };
@@ -801,19 +892,19 @@ class ReSlideOperator implements Move {
     readonly descriptor: MoveDescriptor;
     private logSigma: Real;
     private readonly targetRate = 0.44;
-    constructor(private readonly K: number, private readonly initial: Real, weight: Real, initialSigma: Real) {
+    constructor(private readonly len: number, private readonly initial: Real, weight: Real, initialSigma: Real) {
         this.weight = weight; this.logSigma = Util.log(initialSigma);
         this.descriptor = paramSlideDescriptor({
             name: this.name, cliFlag: `--weight-${this.name}`, weightKey: `weight_${this.name}`, label: this.name,
-            summary: `Per-type multiplicative log-space random-walk Metropolis slide on the '${RE_SLOT}' vector.`,
-            owner: 'bdmm', specRef: '\\secref{bdmm}',
+            summary: `Per-(interval,type) multiplicative log-space random-walk Metropolis slide on the '${RE_SLOT}' skyline vector.`,
+            owner: 'bdmm', specRef: '\\secref{bdmmskyline}',
         });
     }
     /** Explicit adaptation state (the `logSigma` step size) — checkpoint-serializable, not buried in a closure. */
     serializeState(): { logSigma: number } { return { logSigma: this.logSigma }; }
     restoreState(state: unknown): void { this.logSigma = (state as { logSigma: number }).logSigma; }
     propose(state: ChainState, rng: RandomNumberGenerator): { proposed: ChainState; logHR: Real } {
-        const arr = readArray(state, RE_SLOT) ?? new Array<Real>(this.K).fill(this.initial);
+        const arr = readArray(state, RE_SLOT) ?? new Array<Real>(this.len).fill(this.initial);
         const i = Math.min(arr.length - 1, Math.floor(rng() * arr.length));
         const re = arr[i];
         const reNew = re * Util.exp(Util.exp(this.logSigma) * stdNormal(rng));
@@ -930,6 +1021,12 @@ export interface BdmmOpts {
     types: string[];
     /** Leaf-annotation kind holding the type (default `'phylogeography.deme'`). */
     annotationKind?: string;
+    /** Number of equidistant per-type R_e SKYLINE intervals L (default 1 ⇒ constant-in-time R_e,
+     *  byte-identical to the pre-skyline BDMM).  Ignored if `changeTimes` given. */
+    intervals?: number;
+    /** Explicit absolute interior change-times (length L−1, ascending); overrides the equidistant
+     *  scheme with FIXED boundaries (L = changeTimes.length + 1). */
+    changeTimes?: number[];
     /** Per-type present-day sampling fraction ρ_i ∈ [0,1] (default 0 each — serial). */
     samplingFraction?: number[];
     /** Condition on sampling ≥1 lineage (default true). */
@@ -964,6 +1061,21 @@ export interface BdmmOpts {
 /** Read the per-leaf type index (reuses MASCOT's `leafDemes`; throws on a missing annotation). */
 function readTypes(history: History, kind: string, types: string[]): Map<Node, number> {
     return leafDemes(history, kind, types);
+}
+
+/** The number of R_e skyline intervals L (explicit `changeTimes` ⇒ L−1 boundaries; else
+ *  `intervals`; DEFAULT 1 = constant-in-time R_e, byte-identical to the pre-skyline BDMM). */
+function resolveIntervalCount(opts: BdmmOpts): number {
+    if (opts.changeTimes && opts.changeTimes.length > 0) return opts.changeTimes.length + 1;
+    return opts.intervals ?? 1;
+}
+
+/** Resolve the L−1 interior change-times: fixed explicit boundaries, or equidistant over the
+ *  CURRENT root age (dynamic — RECOMPUTED every logProb, never memoised, so the grid always
+ *  reflects the live root; a stale grid would break detailed balance under time moves).  `[]` at L=1. */
+function resolveChangeTimes(opts: BdmmOpts, L: number, rootAge: Real): number[] {
+    if (opts.changeTimes && opts.changeTimes.length > 0) return opts.changeTimes;
+    return equidistantChangeTimes(rootAge, L);
 }
 
 /** BDMM with KNOWN (fixed) per-type `R_e`, shared `δ`, `s`, and off-diagonal migration — the
@@ -1022,9 +1134,17 @@ export function bdmmTerm(opts: BdmmOpts): LogTargetTerm {
     const initialSigma = opts.initialSigma ?? 0.3;
     const migSigma = opts.migSigma ?? 0.4;
     const subSteps = opts.subSteps;
+    const L = resolveIntervalCount(opts);                  // R_e skyline interval count (default 1)
+    if (!(L >= 1)) throw new Error(`bdmmTerm: intervals must be >= 1, got ${L}`);
     if (!(reLogSd > 0)) throw new Error(`bdmmTerm: rePriorLogSd must be positive, got ${reLogSd}`);
     if (!(deltaRate > 0) || !Number.isFinite(deltaRate)) throw new Error(`bdmmTerm: deltaPriorRate must be positive finite, got ${deltaRate}`);
     if (!(migRate > 0) || !Number.isFinite(migRate)) throw new Error(`bdmmTerm: migPriorRate must be positive finite, got ${migRate}`);
+    if (opts.changeTimes) {
+        const ct = opts.changeTimes;
+        for (let i = 1; i < ct.length; i++) if (!(ct[i] > ct[i - 1])) throw new Error('bdmmTerm: changeTimes must be strictly ascending positive');
+        if (ct.length > 0 && !(ct[0] > 0)) throw new Error('bdmmTerm: changeTimes must be positive');
+    }
+    const reLen = L * K;                                    // the `bdmm.Re` slot is length L·K (interval-major)
 
     const schema: { slotName: string; kind: 'RealArray' }[] = [
         { slotName: RE_SLOT, kind: 'RealArray' },
@@ -1034,7 +1154,7 @@ export function bdmmTerm(opts: BdmmOpts): LogTargetTerm {
     if (nOff > 0) schema.push({ slotName: MIG_SLOT, kind: 'RealArray' });
 
     const operators: Operator[] = [
-        new ReSlideOperator(K, initialRe, opts.reWeight ?? 1, initialSigma),
+        new ReSlideOperator(reLen, initialRe, opts.reWeight ?? 1, initialSigma),
         new DeltaSlideOperator(initialDelta, opts.deltaWeight ?? 1, initialSigma),
         new SamplingProportionSlideOperator(initialS, opts.sWeight ?? 1, initialSigma),
     ];
@@ -1054,7 +1174,7 @@ export function bdmmTerm(opts: BdmmOpts): LogTargetTerm {
             if (deltaArr === undefined) throw new Error('bdmm: bdmm.delta slot absent');
             if (sArr === undefined) throw new Error('bdmm: bdmm.s slot absent');
             const mig = nOff > 0 ? (readArray(state, MIG_SLOT) ?? new Array<number>(nOff).fill(0)) : [];
-            if (reArr.length !== K) return -Infinity;
+            if (reArr.length !== reLen) return -Infinity;   // length L·K (interval-major)
             if (mig.length !== nOff) return -Infinity;
             const delta = deltaArr[0], s = sArr[0];
             const nodeTimes = nodeTimesFromState(state.extra);
@@ -1064,18 +1184,25 @@ export function bdmmTerm(opts: BdmmOpts): LogTargetTerm {
             const migPrior = migLogPrior(mig, migRate);
             if (migPrior === -Infinity) return -Infinity;
             let rePrior = 0;
-            const lambda: number[] = [], mu: number[] = [], psi: number[] = [];
-            for (let i = 0; i < K; i++) {
-                const Re = reArr[i];
-                if (!(Re > 0) || !Number.isFinite(Re)) return -Infinity;
-                rePrior += logNormalLogPdf(Re, reLogMean, reLogSd);
-                const q = lambdaMuPsiFromReDeltaS(Re, delta, s);
-                lambda.push(q.lambda); mu.push(q.mu); psi.push(q.psi);
+            // Build the per-interval per-type rate arrays: Re[ℓ·K+i] ⇒ lambdaSky[ℓ][i]=Re·δ,
+            // muSky[ℓ][i]=δ(1−s), psiSky[ℓ][i]=sδ (μ,ψ shared, so interval-constant).
+            const lambdaSky: number[][] = [], muSky: number[][] = [], psiSky: number[][] = [];
+            for (let ell = 0; ell < L; ell++) {
+                const lam: number[] = [], m: number[] = [], p: number[] = [];
+                for (let i = 0; i < K; i++) {
+                    const Re = reArr[ell * K + i];
+                    if (!(Re > 0) || !Number.isFinite(Re)) return -Infinity;
+                    rePrior += logNormalLogPdf(Re, reLogMean, reLogSd);
+                    const q = lambdaMuPsiFromReDeltaS(Re, delta, s);
+                    lam.push(q.lambda); m.push(q.mu); p.push(q.psi);
+                }
+                lambdaSky.push(lam); muSky.push(m); psiSky.push(p);
             }
             const typeOf = readTypes(state.history, kind, types);
             const { rootAge } = bdmmEventCount(state.history.tree, nodeTimes);
-            return bdmmLogDensity(state.history.tree, nodeTimes, typeOf, K, lambda, mu, psi, mig, rho, cond, undefined, subSteps)
-                + rePrior                                     // R_e ~ LogNormal (per type)
+            const changeTimesAsc = resolveChangeTimes(opts, L, rootAge);   // [] at L=1
+            return bdmmLogDensitySkyline(state.history.tree, nodeTimes, typeOf, K, changeTimesAsc, lambdaSky, muSky, psiSky, mig, rho, cond, undefined, subSteps)
+                + rePrior                                     // R_e ~ LogNormal (per interval × type)
                 + (Util.log(deltaRate) - deltaRate * delta)   // δ ~ Exp(deltaRate)
                 + 0                                            // s ~ Uniform(0,1) ⇒ log density 0
                 + migPrior                                     // m_ij ~ Exp(migRate)
@@ -1084,7 +1211,7 @@ export function bdmmTerm(opts: BdmmOpts): LogTargetTerm {
         operators,
         sampleInitial: (rng: RandomNumberGenerator): Map<string, StateSlot> => {
             const Re: number[] = [];
-            for (let i = 0; i < K; i++) Re.push(Util.exp(reLogMean + reLogSd * stdNormal(rng)));   // R_e ~ LogNormal
+            for (let i = 0; i < reLen; i++) Re.push(Util.exp(reLogMean + reLogSd * stdNormal(rng)));   // R_e ~ LogNormal (L·K)
             let u = rng(); while (u <= 0) u = rng();
             const delta = -Util.log(u) / deltaRate;              // δ ~ Exp(deltaRate)
             let s = rng(); while (s <= 0 || s >= 1) s = rng();    // s ~ Uniform(0,1) open
