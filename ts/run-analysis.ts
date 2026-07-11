@@ -1055,7 +1055,7 @@ export async function buildAnalysisConfig(
         if (opts.timeTree) {
             if (opts.replica) { log('Error: --time-tree is single-chain only (not --replica)\n'); fail(); }
             const { nodeTimesStateSlot, clockRatesStateSlot, rootStateSlot, deriveBranchLengths } = await import('./tree-state');
-            const { constantCoalescentTermFixedNe, coalescentIntervals, coalescentRootAgeMarginalProvider, coalescentInternalAgeMarginalProvider } = await import('./timetree/coalescent');
+            const { constantCoalescentTermFixedNe, coalescentIntervals, coalescentRootAgeMarginalProvider, coalescentMonophyleticCladeAgeMarginalProvider } = await import('./timetree/coalescent');
             const { uclnClockTerm, strictClockTerm } = await import('./timetree/clocks');
             const { timeTreeMovesTerm, timeTreeRateMovesTerm } = await import('./timetree/moves');
             const { makeBranchKey, Children, degree } = await import('./tree');
@@ -1258,12 +1258,12 @@ export async function buildAnalysisConfig(
                             } else if (isRoot) {
                                 treePriorMarginalLogDensity = coalescentRootAgeMarginalProvider(N, Ne);
                             } else {
-                                // Non-root internal clade: use the sampling-consistency (sub-genealogy)
-                                // marginal on the clade-MRCA age (cladeSize = #calibrated taxa).  Exact at
-                                // the root; for an internal clade it omits the monophyly-conditioning term
-                                // (a bounded, deferred ranked-history refinement — see the density docstring).
-                                treePriorMarginalLogDensity = coalescentInternalAgeMarginalProvider(taxa.length, Ne);
-                                if (!quiet) log(`Time-tree: --calibrate-correction on internal clade '${spec}' uses the coalescent sub-genealogy age marginal (sampling-consistency; exact monophyly-conditioning deferred).\n`);
+                                // Non-root internal clade: the EXACT monophyly-conditioned coalescent
+                                // clade-MRCA age marginal (ranked-history / coalescent-interval combinatorics
+                                // over the n leaves, m = #calibrated taxa), superseding the older
+                                // sampling-consistency sub-genealogy approximation.
+                                treePriorMarginalLogDensity = coalescentMonophyleticCladeAgeMarginalProvider(N, taxa.length, Ne);
+                                if (!quiet) log(`Time-tree: --calibrate-correction on internal clade '${spec}' uses the exact monophyly-conditioned coalescent clade-age marginal.\n`);
                             }
                         }
                         priorTerms.push(nodeAgeCalibrationTerm({ taxa, offset, family, treePriorMarginalLogDensity }));

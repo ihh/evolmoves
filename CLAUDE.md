@@ -1075,19 +1075,25 @@ See `doc/plugin-author-guide.md` for the one-page reference.  Briefly:
   naive, **bit-identical** (Object.is-pinned). `coalescent.ts` `coalescentRootAgeMarginalLogDensity`
   (the TMRCA hypoexponential `Σ Exp(C(k,2)/Ne)`, the "double-counted marginal") + `...MarginalProvider`.
   CLI `--calibrate-correction` under the DEFAULT constant coalescent: a **root-age** calibration (taxa =
-  all leaves, EXACT) AND — **NON-ROOT internal-clade SHIPPED 2026-07-10** —
-  `coalescentInternalAgeMarginalLogDensity(cladeSize,Ne,age)` (the SAME hypoexponential with N→cladeSize;
-  the root fn now delegates to it) + `coalescentInternalAgeMarginalProvider`, the SAMPLING-CONSISTENCY
-  (sub-genealogy) marginal on the clade-MRCA age — EXACT at the root, and for a proper internal clade it
-  omits only the bounded MONOPHYLY-CONDITIONING term (the exact ranked-history version stays deferred,
-  shares FBD's conditioned-tree machinery). Non-coalescent tree priors still refused. Spec: NEW
-  `\secref{calibratedtreeprior}` in `doc/tex/phylodynamics.tex` (appendix waiver; references main-body
-  `\secref{nodecalibration}`, NOT edited; the internal-node paragraph documents the sampling-consistency
-  sub-genealogy marginal `\eqref{eq:coalinternalmarginal}`). Tests: `calibration-hd.test.ts` (N=2/3/4
-  marginal cross-check vs independent partial-fraction + integrate-to-1 + corrected−naive=−marginal to
-  12dp + default bit-identical pin; PLUS the internal-clade block: cladeSize=N bit-reduces to the root
-  marginal, cladeSize 2/3 closed forms, integrate-to-1, corrected−naive=−internal-marginal on a non-root
-  node-3 clade) + `_stat_calibration_recovery.test.ts` (prior-only: CORRECTED root age recovers the
+  all leaves, EXACT) AND — **NON-ROOT internal-clade EXACT monophyly-conditioned marginal SHIPPED
+  2026-07-10 (task #38)** — `coalescentMonophyleticCladeAgeMarginalLogDensity(n,m,Ne,age)` +
+  `coalescentMonophyleticCladeAgeMarginalProvider`, the EXACT clade-MRCA age CONDITIONED on the clade
+  being monophyletic (a calibration binds monophyly). Ranked-history / coalescent-interval combinatorics:
+  track (a,b)=(#in-clade,#out-clade lineages); monophyly ⟺ a→1 via in-in coalescences before any in-out;
+  since the level sojourn is Exp(C(k,2)/Ne) INDEPENDENT of event type and k drops by 1 per event, the age
+  is a mixture (over #out-out) of hypoexponentials with the distinct `{C(k,2)/Ne}` rates — a
+  POLYNOMIAL-size DP over (a,b) accumulates `φ_sub=Σ_k A_k e^{−(C(k,2)/Ne)t}` (leaks into the in-out
+  fail), `P_mono=Σ A_k Ne/C(k,2)`, conditioned density `φ_sub/P_mono`; every coeff stays a pure
+  exponential (child rates strictly < C ⇒ no repeated-rate `t·e^{−ρt}`). Conditioning INFLATES the rate:
+  n=3,m=2 ⇒ Exp(3/Ne) (not the sub-genealogy Exp(1/Ne)); m=n ⇒ P_mono=1 ⇒ the root marginal. This
+  SUPERSEDES `coalescentInternalAgeMarginalLogDensity` (the sampling-consistency sub-genealogy marginal),
+  which is RETAINED as the cheaper cladeSize-only approximation + shared root-marginal core. Non-coalescent
+  tree priors still refused. Spec: `\secref{calibratedtreeprior}` in `doc/tex/phylodynamics.tex` (appendix
+  waiver; `\eqref{eq:coalmonoclademarginal}` the monophyly-conditioned DP; references `\secref{nodecalibration}`,
+  main body NOT edited). Tests: `calibration-hd.test.ts` (root N=2/3/4 pins; internal-clade block: exact
+  n=3/m=2⇒Exp(3/Ne), n=4/m=2 + n=4/m=3 hand-derived mixtures, m=n⇒root, integrate-to-1, differs from
+  sub-genealogy, + an INDEPENDENT Monte-Carlo (a,b)-process cross-check of the conditioned mean/tail;
+  corrected−naive=−conditioned-marginal to 12dp) + `_stat_calibration_recovery.test.ts` (prior-only: CORRECTED root age recovers the
   lognormal mean 1.124/1.133 + var + quantiles; NAIVE reproduces the product-density mean 0.890/0.895,
   a real bias). `\cite{HeledDrummond2012}`.
 

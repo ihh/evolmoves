@@ -21,7 +21,9 @@ import { calibrationLogDensity, nodeAgeCalibrationTerm } from '../timetree/calib
 import {
     coalescentRootAgeMarginalLogDensity, coalescentRootAgeMarginalProvider,
     coalescentInternalAgeMarginalLogDensity, coalescentInternalAgeMarginalProvider,
+    coalescentMonophyleticCladeAgeMarginalLogDensity, coalescentMonophyleticCladeAgeMarginalProvider,
 } from '../timetree/coalescent';
+import { mersenneTwisterRNG } from '../rng';
 
 // 3-leaf timed tree: leaves 0,1,2 (A,B,C) at 0; node 3=MRCA(A,B) at 0.5; root 4 at 1.0.
 const tree: Tree = new Set<BranchKey>([
@@ -137,6 +139,122 @@ describe('coalescentInternalAgeMarginalLogDensity (non-root clade, sampling-cons
     });
 });
 
+describe('coalescentMonophyleticCladeAgeMarginalLogDensity (EXACT monophyly-conditioned)', () => {
+    // n=2,m=2: the clade IS the whole 2-taxon tree ⇒ Exp(1/Ne) (root).
+    it('n=2,m=2 reduces to Exp(1/Ne)', () => {
+        const Ne = 1.3;
+        for (const t of [0.1, 0.7, 2.0, 5.0]) {
+            expect(coalescentMonophyleticCladeAgeMarginalLogDensity(2, 2, Ne, t)).toBeCloseTo(Math.log(1 / Ne) - t / Ne, 12);
+        }
+    });
+
+    // n=3,m=2: the required pin — conditioning on {A,B} monophyletic inflates the pair rate
+    // from C(2,2)/Ne=1/Ne to C(3,2)/Ne=3/Ne ⇒ Exp(3/Ne), NOT the unconditioned Exp(1/Ne).
+    it('n=3,m=2 is Exp(3/Ne) — the monophyly-conditioned pair-age law', () => {
+        const Ne = 0.8;
+        for (const t of [0.05, 0.3, 1.0, 2.5, 6.0]) {
+            expect(coalescentMonophyleticCladeAgeMarginalLogDensity(3, 2, Ne, t)).toBeCloseTo(Math.log(3 / Ne) - 3 * t / Ne, 12);
+        }
+        // And it genuinely DIFFERS from the sampling-consistency sub-genealogy marginal (Exp(1/Ne)).
+        expect(coalescentMonophyleticCladeAgeMarginalLogDensity(3, 2, Ne, 1.0))
+            .not.toBeCloseTo(coalescentInternalAgeMarginalLogDensity(2, Ne, 1.0), 3);
+    });
+
+    // n=4,m=2: hand-derived mixture (3/(2Ne))e^{-3t/Ne} + (3/Ne)e^{-6t/Ne} (a genuine 2-exp mixture).
+    it('n=4,m=2 matches the hand-derived two-exponential mixture', () => {
+        const Ne = 1.1;
+        for (const t of [0.1, 0.5, 1.5, 4.0]) {
+            const f = (3 / (2 * Ne)) * Math.exp(-3 * t / Ne) + (3 / Ne) * Math.exp(-6 * t / Ne);
+            expect(coalescentMonophyleticCladeAgeMarginalLogDensity(4, 2, Ne, t)).toBeCloseTo(Math.log(f), 11);
+        }
+    });
+
+    // n=4,m=3: hand-derived hypoexponential with rates (3/Ne, 6/Ne): (6/Ne)(e^{-3t/Ne}-e^{-6t/Ne}).
+    it('n=4,m=3 matches the hand-derived hypoexponential(3/Ne,6/Ne)', () => {
+        const Ne = 0.7;
+        for (const t of [0.1, 0.5, 1.5, 3.0]) {
+            const f = (6 / Ne) * (Math.exp(-3 * t / Ne) - Math.exp(-6 * t / Ne));
+            expect(coalescentMonophyleticCladeAgeMarginalLogDensity(4, 3, Ne, t)).toBeCloseTo(Math.log(f), 11);
+        }
+    });
+
+    it('m=n reduces to the whole-tree root marginal (monophyly automatic)', () => {
+        const Ne = 0.9;
+        for (const n of [2, 3, 4, 5, 6]) {
+            for (const t of [0.1, 0.6, 1.8, 4.0]) {
+                expect(coalescentMonophyleticCladeAgeMarginalLogDensity(n, n, Ne, t))
+                    .toBeCloseTo(coalescentRootAgeMarginalLogDensity(n, Ne, t), 9);
+            }
+        }
+    });
+
+    it('integrates to 1 (a proper density) for several (n,m)', () => {
+        const cases: [number, number][] = [[3, 2], [4, 2], [5, 2], [4, 3], [5, 3], [6, 4], [7, 3]];
+        for (const [n, m] of cases) {
+            const Ne = 0.9;
+            let integral = 0;
+            const dt = 0.002, tMax = 60;
+            for (let t = dt / 2; t < tMax; t += dt) {
+                const lp = coalescentMonophyleticCladeAgeMarginalLogDensity(n, m, Ne, t);
+                if (Number.isFinite(lp)) integral += Math.exp(lp) * dt;
+            }
+            expect(integral).toBeCloseTo(1.0, 2);   // |.-1| < 0.005
+        }
+    });
+
+    it('rejects m<2 or n<m', () => {
+        expect(() => coalescentMonophyleticCladeAgeMarginalLogDensity(4, 1, 1.0, 0.5)).toThrow(/2≤m≤n/);
+        expect(() => coalescentMonophyleticCladeAgeMarginalLogDensity(3, 4, 1.0, 0.5)).toThrow(/2≤m≤n/);
+    });
+
+    // INDEPENDENT cross-check: a direct Monte-Carlo simulation of the (a,b) Kingman process,
+    // keeping only monophyletic runs, reproduces the analytic conditioned mean + a tail probability.
+    it('MC-simulated conditioned clade-MRCA age matches the analytic density (mean + tail)', () => {
+        const rng = mersenneTwisterRNG(20260710);
+        const cases: [number, number][] = [[4, 2], [5, 3], [6, 2]];
+        const Ne = 1.0;
+        for (const [n, m] of cases) {
+            // --- independent MC of the coalescent (a,b) process, conditioned on monophyly ---
+            const ages: number[] = [];
+            const target = 60000;
+            let tries = 0;
+            const maxTries = 60_000_000;
+            while (ages.length < target && tries < maxTries) {
+                tries++;
+                let a = m, b = n - m, t = 0, ok = false;
+                for (;;) {
+                    const k = a + b;
+                    const rIn = (a * (a - 1)) / 2, rOut = (b * (b - 1)) / 2, rCross = a * b;
+                    const total = rIn + rOut + rCross;   // = C(k,2)
+                    let u = rng(); while (u <= 0) u = rng();
+                    t += -Math.log(u) / (total / Ne);    // Exp(total/Ne) sojourn (type-independent)
+                    const pick = rng() * total;
+                    if (pick < rIn) { a -= 1; if (a === 1) { ok = true; break; } }
+                    else if (pick < rIn + rOut) { b -= 1; }
+                    else { break; }   // in-out ⇒ monophyly broken
+                }
+                if (ok) ages.push(t);
+            }
+            expect(ages.length).toBe(target);
+            const mcMean = ages.reduce((s, x) => s + x, 0) / ages.length;
+            // --- analytic mean + tail from MY density (numeric integration, independent code path) ---
+            const dt = 0.001, tMax = 80;
+            let mass = 0, mean = 0, tailAbove = 0;
+            const cut = 1.0;
+            for (let x = dt / 2; x < tMax; x += dt) {
+                const lp = coalescentMonophyleticCladeAgeMarginalLogDensity(n, m, Ne, x);
+                if (!Number.isFinite(lp)) continue;
+                const d = Math.exp(lp) * dt;
+                mass += d; mean += x * d; if (x > cut) tailAbove += d;
+            }
+            expect(mass).toBeCloseTo(1.0, 2);
+            const mcTail = ages.filter((x) => x > cut).length / ages.length;
+            expect(mcMean).toBeCloseTo(mean, 1);          // means agree to ~0.05
+            expect(mcTail).toBeCloseTo(tailAbove, 1);     // P(age>1) agrees to ~0.05
+        }
+    });
+});
+
 describe('nodeAgeCalibrationTerm — Heled-Drummond correction on an INTERNAL clade (opt-in)', () => {
     // Calibrate MRCA(A,B) = node 3 (an internal, non-root node) of the 3-leaf fixture.
     const family = { kind: 'lognormal' as const, logMean: -0.7, logSd: 0.5 };
@@ -162,6 +280,22 @@ describe('nodeAgeCalibrationTerm — Heled-Drummond correction on an INTERNAL cl
         for (const rootAge of [0.4, 1.0, 2.2]) {
             const st = stateWithRootAge(rootAge);
             expect(Object.is(naive.logProb(st), calibrationLogDensity(node3Age(rootAge), 0, family))).toBe(true);
+        }
+    });
+
+    it('corrected − naive = −log P (EXACT monophyly-conditioned) using the n=3,m=2 clade marginal', () => {
+        const naive = nodeAgeCalibrationTerm({ taxa: ['A', 'B'], family });
+        const corrected = nodeAgeCalibrationTerm({
+            taxa: ['A', 'B'], family,
+            treePriorMarginalLogDensity: coalescentMonophyleticCladeAgeMarginalProvider(3, 2, Ne),   // n=3, clade size 2
+        });
+        for (const rootAge of [0.4, 1.0, 2.2]) {
+            const st = stateWithRootAge(rootAge);
+            const age = node3Age(rootAge);
+            const marg = coalescentMonophyleticCladeAgeMarginalLogDensity(3, 2, Ne, age);
+            expect(corrected.logProb(st) - naive.logProb(st)).toBeCloseTo(-marg, 12);
+            // Sanity: the conditioned marginal (Exp(3/Ne)) genuinely differs from the sub-genealogy (Exp(1/Ne)).
+            expect(marg).toBeCloseTo(Math.log(3 / Ne) - 3 * age / Ne, 12);
         }
     });
 

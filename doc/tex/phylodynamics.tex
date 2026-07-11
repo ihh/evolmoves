@@ -727,10 +727,38 @@ itself a Kingman coalescent on that subsample --- gives the marginal age of the 
 so $\clsize=N$ recovers \eqref{eq:coalrootmarginal} exactly.  This is the marginal of the clade-MRCA
 age {\em without} conditioning on $\calset$ being monophyletic (which the calibration also imposes);
 the two coincide at the root, where monophyly is automatic and the correction is exact.  For a proper
-internal clade the monophyly-{\em conditioned} marginal differs and requires the conditional
-reconstructed-tree densities / ranked-history counts of the conditioned-tree machinery of
-\secref{fbd}; that conditioning term is a named, deferred increment.  The correction of
-\eqref{eq:calibratedtreeprior} therefore uses \eqref{eq:coalinternalmarginal} for internal clades ---
-removing the bulk of the double count --- while the naive multiplicative form of
-\secref{nodecalibration} remains the {\em opt-out} default.
+internal clade the monophyly-{\em conditioned} marginal differs; \eqref{eq:coalinternalmarginal} is
+kept as the cheaper ($\clsize$-only) approximation and as the shared root-marginal core, while the
+correction actually applied for an internal clade is the exact conditioned marginal below.
+
+\paragraph{Monophyly-conditioned internal-node marginal (exact).}
+The calibration binds $\calset$ monophyletic, so the marginal the correction must divide out is the
+clade-MRCA age {\em conditioned on that monophyly}.  Track the pair $(a,b)$ = (number of in-clade,
+number of out-clade lineages), starting at $(\clsize,N-\clsize)$ and running backwards in time.  Among
+the $k=a+b$ extant lineages the next coalescence is {\em in-in} ($\binom{a}{2}$ candidate pairs, $a\to
+a-1$), {\em out-out} ($\binom{b}{2}$, $b\to b-1$) or {\em in-out} ($ab$ pairs).  $\calset$ is
+monophyletic iff the in-clade group reaches a single lineage ($a\to1$) through in-in coalescences
+{\em before} any in-out coalescence occurs, and the clade-MRCA age $\nodeage_{\mrca(\calset)}$ is the
+time of that final in-in event.  Because the total exit rate of level $k$ is $\binom{k}{2}/\popsize$
+{\em regardless of the event type} (racing exponentials) and $k$ drops by exactly one per event, the
+age is always a sum of independent $\mathrm{Exp}(\binom{k}{2}/\popsize)$ over the visited levels ---
+a mixture, over the number of out-clade coalescences that intervene, of hypoexponentials with the
+distinct rates $\{\binom{k}{2}/\popsize\}$.  A polynomial-size dynamic program over the $(a,b)$ states
+accumulates the {\em sub}-density (which leaks probability into the in-out ``fail'' absorption)
+\begin{equation}
+\phi_{\mathrm{sub}}(\nodeage)=\sum_{k}A_k\,e^{-(\binom{k}{2}/\popsize)\,\nodeage},\qquad
+P_{\mathrm{mono}}=\int_0^\infty\phi_{\mathrm{sub}}=\sum_k A_k\,\popsize\big/\tbinom{k}{2},
+\eqnlabel{coalmonoclademarginal}
+\end{equation}
+with the DP recursion, for $C=\binom{a+b}{2}$ and each child rate $c<C$ contributing $A\mapsto
+(\text{rate})\,A/(C-c)$ at rate $c$ and $-(\text{rate})\,A/(C-c)$ at rate $C$ (a base term
+$\binom{a}{2}\,e^{-C\nodeage}$ at $a=2$).  Every coefficient stays a pure exponential (no
+$\nodeage\,e^{-\rho\nodeage}$ factor) because child levels always have a {\em strictly} smaller
+$\binom{k}{2}$, so a convolution never hits a repeated rate.  The monophyly-conditioned marginal used
+in \eqref{eq:calibratedtreeprior} is then $\treemarg(\nodeage_{\mrca(\calset)})=
+\phi_{\mathrm{sub}}(\nodeage)/P_{\mathrm{mono}}$.  Reductions: $\clsize=2,N=3\Rightarrow
+\mathrm{Exp}(3/\popsize)$ (the conditioning inflates the lone-pair rate from $\binom{2}{2}=1$ to
+$\binom{3}{2}=3$); $\clsize=N\Rightarrow$ monophyly is automatic, $P_{\mathrm{mono}}=1$, recovering
+\eqref{eq:coalrootmarginal}.  The naive multiplicative form of \secref{nodecalibration} remains the
+{\em opt-out} default.
 \cite{HeledDrummond2012,Kingman1982}
