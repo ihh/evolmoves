@@ -44,6 +44,7 @@ import { strictClockTerm, uclnClockTerm } from './timetree/clocks';
 import { timeTreeMovesTerm, timeTreeRateMovesTerm } from './timetree/moves';
 import { tipDatePriorTerm, type TipDateSpec } from './timetree/tip-dates';
 import { mixfragIndelTarget, MixfragIndelOpts, mixfragSamplingTarget, MixfragSampleOpts } from './substmodels/mixfrag';
+import { electricMonkIndelTarget } from './substmodels/electric-monk';
 import { columnCRPCap2Prior, ColumnCRPCap2Opts } from './cluster/column-crp';
 import { columnDynfieldPrior, ColumnDynfieldOpts } from './cluster/column-dynfield';
 import { DynfieldParams } from './cluster/dynfield-moves';
@@ -81,6 +82,7 @@ export type LogTargetTermSpec =
   | { type: 'catPoisson'; opts: CatPoissonOpts }
   | { type: 'partitionRate'; opts: PartitionRateOpts }
   | { type: 'indelRates'; opts: IndelRatesPriorOpts }
+  | { type: 'electricMonk'; opts?: Record<string, never> }
   | { type: 'mixfrag'; opts: MixfragIndelOpts }
   | { type: 'mixfragSampling'; opts: MixfragSampleOpts }
   | { type: 'mixdom'; opts: MixDomTermOpts }
@@ -182,6 +184,7 @@ const TERM_BUILDERS = {
     return partitionRatePrior(ctx.base, spec.opts);
   },
   indelRates: (spec) => indelRatesPrior(spec.opts),
+  electricMonk: () => electricMonkIndelTarget(),
   mixfrag: (spec) => mixfragIndelTarget(spec.opts),
   mixfragSampling: (spec) => mixfragSamplingTarget(spec.opts),
   mixdom: (spec, ctx) => {

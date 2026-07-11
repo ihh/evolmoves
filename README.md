@@ -85,6 +85,14 @@ the multiple alignment under the TKF92 indel model, and additionally supports:
   fossil calibrations (`--calibrate`) and monophyly constraints
   (`--constraint`, enforced at proposal construction); structured coalescent (MASCO, with
   serial tips) and discrete-trait phylogeography (Lemey CTMC) terms.
+- **Electric Monk mode** (`--electric-monk`, aka *take the alignment on faith*; `--beast-mode` is a
+  back-compat alias) — a drop-in fixed-alignment run the way BEAST / RAxML / IQ-TREE do it: hold the
+  input alignment fixed, treat gaps as missing data, and turn the indel model off so the likelihood
+  is pure Felsenstein substitution over the fixed columns. Disables the re-aligning proposals but
+  keeps tree-topology (SPR/NNI), branch-length and substitution-parameter moves; much faster per
+  iteration than the joint alignment+tree sampler, and composes with any substitution model
+  (`--gtr`, `--gamma`, `--invariable`, `--sample-cat`, the codon models, …). Named for Douglas
+  Adams' Electric Monk — a labour-saving device that believes things so you don't have to.
 - **Indel / alignment plugins** — MixFrag fragment-mixture indels (`--mixfrag`), MixDom
   domain-segmentation models (`--mixdom`), the TKF-DP column-covariation sampler
   (`--sample-tkfdp`) and its cap>2 dynamic latent field (`--sample-dynfield`, with optional

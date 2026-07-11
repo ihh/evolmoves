@@ -48,8 +48,30 @@ import {
 } from '../io/warm-init-input';
 import { FileResolver, fsFileResolver } from '../io/file-resolver';
 import { parseOptions } from '../options-spec';
+import { ingestGapsAsMissingActive } from '../factor-registry';
 // mcmc-runner statically imports `fs`; pull the finalTarget TYPE only (erased).
 import type { MCMCConfig } from '../mcmc-runner';
+
+/**
+ * F1.7 Electric Monk (fixed-alignment profile) precondition: a TRUE rectangular fixed MSA — every
+ * row (including gaps) the same length.  Under gaps-as-missing every gap is kept as a wildcard
+ * residue, so a rectangular alignment yields equal-length sequences on every node; a ragged input
+ * would silently misalign the columns.  (`validateComposition` is a config-time gate with no access
+ * to the alignment DATA, so this DATA precondition is enforced here at ingest, with a clear error.)
+ */
+function assertRectangularFixedAlignment(h: History): void {
+    let expected: number | undefined;
+    for (const seq of h.seqs.values()) {
+        if (expected === undefined) expected = seq.length;
+        else if (seq.length !== expected) {
+            throw new Error(
+                `Electric Monk (fixed-alignment) mode requires a rectangular alignment — every row the ` +
+                `same length — but the input rows differ in length (${expected} vs ${seq.length}). ` +
+                `Provide a fixed MSA with all rows (including gaps) equal length, or drop --electric-monk ` +
+                `to co-sample the alignment.`);
+        }
+    }
+}
 
 /** Host sinks for the assembly: stderr writer + option-validation abort.  Both
  *  optional (defaults: no-op log, throwing fail) so a browser caller can omit
@@ -379,13 +401,20 @@ export async function buildRunFromConfig(
     const inputFormat = detectInputFormat(stkContent);
     // `ext`/`decodeChar` are also consumed downstream (output writing, degenerate reporting), so build
     // the tolerant decoder unconditionally here regardless of which parse branch runs.
-    // F1.7 BEAST fast mode: ingest gaps as MISSING DATA (all-ones wildcard leaf
-    // observations) rather than absences, so the fixed alignment is gap-free and
-    // the Felsenstein peel spans the whole tree at every column.
-    const { ext, decodeChar, tokenizeRow } = tolerantInput(alphabet, strictInput, !!opts.beastMode);
+    // F1.7 Electric Monk (fixed-alignment profile): ingest gaps as MISSING DATA (all-ones
+    // wildcard leaf observations) rather than absences, so the fixed alignment is gap-free
+    // and the Felsenstein peel spans the whole tree at every column.  Driven by the active
+    // plugin's declarative `PluginDescriptor.ingestGapsAsMissing` (alias-aware: `--beast-mode`).
+    const gapsAsMissing = ingestGapsAsMissingActive(opts);
+    const { ext, decodeChar, tokenizeRow } = tolerantInput(alphabet, strictInput, gapsAsMissing);
     let initialHistory: History;
     if (inputFormat === 'stockholm' && stockholmHasTree(stkContent)) {
         ({ history: initialHistory } = parseStockholm(stkContent, ext.alphabet, '-', decodeChar, tokenizeRow));
+        // F1.7 Electric Monk precondition: gaps ingested as missing data require a TRUE rectangular
+        // fixed MSA — every row (incl. gaps) the same length — so the peel spans the whole tree at
+        // every column.  Under gaps-as-missing a gap is kept as a wildcard residue, so a rectangular
+        // MSA yields equal-length leaf sequences; ragged input would silently misalign the columns.
+        if (gapsAsMissing) assertRectangularFixedAlignment(initialHistory);
         noteDegenerate(initialHistory, ext, quiet, log);
     } else if (inputFormat === 'stockholm' || inputFormat === 'fasta') {
         // No tree in the input — build a BioNJ starting tree from the alignment.

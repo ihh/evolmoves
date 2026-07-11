@@ -61,7 +61,7 @@ Evidence cells are condensed to a status + a pointer; the full per-feature detai
 | F1.5 TKF92 oracle harness + 4-leaf SBC | ✓ | bl-saturation + mixing closures. |
 | F1.5 GTR oracle case | ~ | GTR term DB-validated; a dedicated `*gtr*` oracle fixture + (ρ,π) SBC still TODO. |
 | F1.6 Per-leaf annotation data plumbing | ✓ | `History.leafAnnotations` + `--leaf-annotations`/`--dates`; survives History ops. |
-| **F1.7 Electric Monk Mode** (fixed-alignment / take-the-alignment-on-faith profile — gaps-as-missing-data + indel-off; NOT BEAST-specific) | ~ | **Phase 1 MVP SHIPPED** (as `--beast-mode`). Name (Ian, 2026-07-10): Douglas Adams' Electric Monk was built to believe things so you didn't have to — a phylo program that fixes the MSA believes it on faith, so BEAST is just the most famous believer. Profile: `TargetConfig.indelOff` seam (`ts/mcmc.ts`), gaps→wildcard ingest remap (`ts/iupac.ts` `decodeResidue`/`tolerantInput`), `BEAST_MODE_DISABLED_MOVES` (re-aligning moves off, tree/length/param moves kept). ★ bit-exact Felsenstein-only gate (`beast-mode-felsenstein.test.ts`) + move-disable gate (`beast-mode-moves.test.ts`). **Remaining (autonomous queue, task #35):** RE-ARCHITECT AS A PLUGIN (Ian, 2026-07-10) — an `ownsIndel` factor plugin (constant `logIndel=0` override; auto-gets exclusivity via `checkFactorExclusivity`) + new declarative `PluginDescriptor.ingestGapsAsMissing?`/`disablesMoves?` seams + a rectangular-alignment precondition, owning `--electric-monk` (`--beast-mode` back-compat alias); removes the 3 ad-hoc core seams. Then Phase 2 CLV cache. §3.7. |
+| **F1.7 Electric Monk Mode** (fixed-alignment / take-the-alignment-on-faith profile — gaps-as-missing-data + indel-off; NOT BEAST-specific) | ✓ | **PLUGIN RE-ARCHITECTURE SHIPPED (2026-07-10, task #35).** Name (Ian, 2026-07-10): Douglas Adams' Electric Monk was built to believe things so you didn't have to — a phylo program that fixes the MSA believes it on faith, so BEAST is just the most famous believer. The old 3 ad-hoc core seams are REPLACED by composable declarative machinery: (1) an `ownsIndel` `FactorPluginDescriptor` `electric-monk` (`ts/factor-registry.ts`) whose `electricMonkIndelTarget()` (`ts/substmodels/electric-monk.ts`) registers an `indel-pairhmm` override → constant `logIndel=0` (base TKF92 pair-HMM never built; auto mutually-exclusive with `--mixfrag`/`--sample-indel`/`--summed-out-msa`/MixDom via `checkFactorExclusivity` + `validateComposition`; composes with any substitution owner GTR/CAT/+Γ/+I/codon); (2) declarative `PluginDescriptor.ingestGapsAsMissing?` (gaps→wildcard; consumed in `ts/evolbrew/build-run.ts`); (3) declarative `PluginDescriptor.disablesMoves?` (= `ELECTRIC_MONK_DISABLED_MOVES`; applied in `ts/run-analysis.ts`); (4) a rectangular-alignment precondition (ingest-time, `assertRectangularFixedAlignment`). Owns `--electric-monk` (primary); `--beast-mode` kept as a documented back-compat alias (`normalizeElectricMonkAlias`, old manifests unchanged). ★ bit-exact Felsenstein-only gate (`electric-monk-felsenstein.test.ts`) + descriptor-driven move-disable membership pin (`electric-monk-moves.test.ts`) + tree-sampler DB gate (`_stat_db_electric_monk_topology.test.ts`). **Remaining:** Phase 2 incremental dirty-node CLV cache in `felsenstein.ts` (the real BEAST-parity speed lever; a SEPARATE follow-up); gaps-as-missing on the tree-less BioNJ warm-start path. §3.7. |
 
 ### F2 — Model breadth: substitution, indel, site classes
 
@@ -472,29 +472,30 @@ fixes shipped this session.
 **Electric Monk Mode (F1.7) — the make-or-break track** (formerly "BEAST fast mode";
 `doc/proposals/beast-fast-mode.md`; the fixed-alignment / take-the-alignment-on-faith profile, NOT
 BEAST-specific, so named for Douglas Adams' Electric Monk that believed things so you didn't have
-to). **Phase 1 MVP SHIPPED as `--beast-mode`.**
-
-**RE-ARCHITECT AS A PLUGIN (Ian, 2026-07-10)** — the mode is a bundle of plugin-shaped overrides;
-making it a plugin removes the three ad-hoc core seams (`TargetConfig.indelOff`, the ingest gating,
-`BEAST_MODE_DISABLED_MOVES`) and makes it composable. In the autonomous queue (task #35):
-- **(1) Indel → constant** — an `ownsIndel` `FactorPluginDescriptor` whose
-  `LikelihoodFactorOverride('indel-pairhmm')` returns `logIndel=0` (like MixFrag but constant);
-  replaces base TKF92 ⇒ the per-branch pair-HMM is never built (the perf win). **Bonus:** as an
-  `ownsIndel` owner, `checkFactorExclusivity` AUTO-refuses `--electric-monk` with
-  `--mixfrag`/`--sample-indel` — the deferred `validateComposition` exclusivity for free. Composes
-  with substitution owners (GTR/CAT/Γ = fixed-alignment substitution inference). *(fits Extension C)*
-- **(2) Gap-wildcard alphabet** — a new declarative `PluginDescriptor.ingestGapsAsMissing?` the
-  ingest reads (mechanism exists: `decodeResidue(gapsAsMissing)` + `extendedObservedAlphabet`
-  wildcard; codon path already handles fixed-width gap-tokens). Precondition: all alphabet tokens
-  same char-length (single-char or fixed-width codons) — Electric Monk only works there. *(new seam)*
-- **(3) Rectangular-alignment check** — a `validateComposition` precondition (all rows incl. gaps
-  equal length).
-- **(4) Disable realigning moves** — a new declarative `PluginDescriptor.disablesMoves?` field (the
-  `requiresBinaryTree` pattern), replacing the ad-hoc `BEAST_MODE_DISABLED_MOVES`. *(new seam)*
-- The plugin owns `--electric-monk` (subsumes the old `--beast-mode`; keep `--beast-mode` as a
-  back-compat alias). Keep the ★ DB-exact Felsenstein-only reference gate.
-- **Phase 2** · *(M)*: incremental dirty-node CLV cache in `felsenstein.ts` (the real speed lever) +
-  a per-move CLV-reuse equivalence check.
+to). **PLUGIN RE-ARCHITECTURE SHIPPED (2026-07-10, task #35)** — the three ad-hoc core seams
+(`TargetConfig.indelOff`, the ingest gating, `BEAST_MODE_DISABLED_MOVES`) are REPLACED by composable
+declarative machinery:
+- **(1) Indel → constant** ✓ — the `ownsIndel` `FactorPluginDescriptor` `electric-monk`
+  (`ts/factor-registry.ts`); `electricMonkIndelTarget()` (`ts/substmodels/electric-monk.ts`)
+  registers a `LikelihoodFactorOverride('indel-pairhmm')` returning constant `logIndel=0` (like
+  MixFrag but constant); replaces base TKF92 ⇒ the per-branch pair-HMM is never built (the perf
+  win). As an `ownsIndel` owner, `checkFactorExclusivity` + `validateComposition` AUTO-refuse
+  `--electric-monk` with `--mixfrag`/`--summed-out-msa`/MixDom; `--sample-indel` is refused too (the
+  indel model is off ⇒ no rates to sample). Composes with substitution owners (GTR/CAT/Γ/+I/codon).
+- **(2) Gap-wildcard alphabet** ✓ — declarative `PluginDescriptor.ingestGapsAsMissing?`, consumed by
+  `ingestGapsAsMissingActive(opts)` in `ts/evolbrew/build-run.ts` (`decodeResidue(gapsAsMissing)` +
+  `extendedObservedAlphabet` wildcard). Precondition: alphabet tokens all one char-length. *(new seam)*
+- **(3) Rectangular-alignment check** ✓ — an ingest-time precondition (`assertRectangularFixedAlignment`,
+  all rows incl. gaps equal length; `validateComposition` is a config-time gate with no alignment data).
+- **(4) Disable realigning moves** ✓ — declarative `PluginDescriptor.disablesMoves?` (the
+  `requiresBinaryTree` pattern), applied in `ts/run-analysis.ts`, = the effect-derived
+  `ELECTRIC_MONK_DISABLED_MOVES` (`ts/mcmc-runner.ts`; pinned by a membership test). *(new seam)*
+- The plugin owns `--electric-monk`; `--beast-mode` kept as a documented back-compat alias
+  (`normalizeElectricMonkAlias`; old manifests carrying `beastMode:true` unchanged). Gates:
+  `electric-monk-felsenstein.test.ts` (★ bit-exact Felsenstein-only), `electric-monk-moves.test.ts`
+  (descriptor-driven disable + override), `_stat_db_electric_monk_topology.test.ts` (tree-sampler DB).
+- **Phase 2 (REMAINING)** · *(M)*: incremental dirty-node CLV cache in `felsenstein.ts` (the real
+  BEAST-parity speed lever) + a per-move CLV-reuse equivalence check.
 - **Deferred (named):** gaps-as-missing on the BioNJ warm-start path (the tree-less ingest).
 
 ### 3.7 Performance / ports
