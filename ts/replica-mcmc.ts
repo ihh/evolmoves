@@ -52,6 +52,20 @@ export interface ReplicaMCMCAsyncConfig {
     thinning?: Integer;
     burnIn?: Integer;
     logScaleBound?: number;
+    /** Task #37 — Mode-2 (time-tree) warm-start pre-seed.  A PARTIAL `extra`
+     *  (the tree-state slots `tree.nodeTimes` / `tree.clockRates` / `tree.root`)
+     *  derived once by the CLI from the warm-start tree.  Each rung's FIRST block
+     *  starts from an INDEPENDENT deep clone of this map (no aliasing between
+     *  rungs — a move on one rung's node ages must never touch another's), folded
+     *  with the terms' `sampleInitial` param slots by the runner's partial-resume
+     *  path (`runMCMC`'s `resumeExtra` seam).  Without it every Mode-2 tree-prior
+     *  term throws "requires Mode 2 (tree.nodeTimes)" because `sampleInitial` seeds
+     *  only PARAM slots.  Ignored when `resumeChainExtras` is supplied (a genuine
+     *  snapshot resume already carries each rung's full state).  SERIAL path
+     *  (`rungConcurrency = 1`) only — the parallel path needs term-codec specs for
+     *  the tree priors to cross the worker boundary (a named follow-up; the CLI
+     *  refuses Mode-2 + `--rung-concurrency > 1`). */
+    initialExtra?: Map<string, StateSlot>;
     priorTerms?: MCMCConfig['priorTerms'];
     /** Phase 1 (doc/archive/worker-term-serialization.md): plain-data specs for the
      *  `priorTerms`, parallel to that array.  REQUIRED to run priorTerms on the
@@ -567,6 +581,28 @@ async function runRungBlocks(
     return results;
 }
 
+/** Task #37 — carry a rung's `finalExtra` to the next swap block WITHOUT the stale
+ *  Mode-1 branch-length mirror.  In Mode-2 (time-tree) the ENABLED alignment moves
+ *  (alignSubtree/alignBranch/alignNode) write `tree.branchLengths` via the runner's
+ *  `withBranchLengthSlot` mirror — harmless within ONE chain (branch lengths are
+ *  DERIVED from `tree.nodeTimes`×`tree.clockRates`, the mirror is never read, and the
+ *  mode is validated only ONCE at chain start).  But the replica runner RE-enters
+ *  `runMCMC` per block on the carried extra, and `validateTreeStateMode` rejects an
+ *  extra that has BOTH the Mode-1 mirror AND the Mode-2 slots.  So when the Mode-2
+ *  slots are present, drop the mirror before carrying (returns a fresh map iff it
+ *  needs to change ⇒ Mode-1 runs are untouched / not copied). */
+function stripStaleBranchLengthMirror(
+    extra: Map<string, StateSlot> | undefined,
+): Map<string, StateSlot> | undefined {
+    if (extra === undefined) return undefined;
+    if (extra.has('tree.nodeTimes') && extra.has('tree.branchLengths')) {
+        const out = new Map(extra);
+        out.delete('tree.branchLengths');
+        return out;
+    }
+    return extra;
+}
+
 export async function runReplicaMCMC(
     initialHistory: History,
     config: ReplicaMCMCAsyncConfig,
@@ -636,7 +672,15 @@ export async function runReplicaMCMC(
     // (first block, or no sampled state).  Swapped alongside histories on accept.
     const chainExtras: (Map<string, StateSlot> | undefined)[] = config.resumeChainExtras
         ? config.resumeChainExtras.map(e => (e ? new Map(e) : undefined))
-        : new Array(N).fill(undefined);
+        // Task #37 — Mode-2 pre-seed: give EACH rung an INDEPENDENT deep clone of the
+        // warm-start tree-state so the tree priors resolve Mode 2 from block 0.  The
+        // serialize→deserialize round-trip clones the inner `RealMap`/`IntegerArray`
+        // slot values (not just the outer Map), so a node-age move on one rung can
+        // never alias another's ages.  runMCMC's partial-resume path folds each term's
+        // `sampleInitial` PARAM slots on top (present tree slots are never overwritten).
+        : config.initialExtra
+            ? Array.from({ length: N }, () => deserializeExtra(serializeExtra(config.initialExtra!)))
+            : new Array(N).fill(undefined);
     const accumulated: AccumulatedAsyncResult[] = config.resumeAccumulatedResults
         ? config.resumeAccumulatedResults.map(a => ({
             ...a,
@@ -865,7 +909,7 @@ export async function runReplicaMCMC(
             );
             for (let c = 0; c < N; c++) {
                 chainHistories[c] = blockResults[c].finalHistory;
-                chainExtras[c] = blockResults[c].finalExtra;   // #160: carry sampled state forward
+                chainExtras[c] = stripStaleBranchLengthMirror(blockResults[c].finalExtra);   // #160: carry sampled state forward (task #37: drop the Mode-2 stale BL mirror)
                 appendResult(accumulated[c], blockResults[c]);
                 const { logIndel, logSub, fCoup: fc } = await makeRungComponents(chainExtras[c])(chainHistories[c]);
                 fInd[c] = logIndel;
