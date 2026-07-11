@@ -286,13 +286,17 @@ Recent landmarks (do **not** re-open these as if open — they are done):
   reuses the browser-safe `ts/io/stockholm-annotations.ts:decodeStockholmAnnotations`), resolution order:
   (1) a PDB `DR` / UniProt `AC` from the input Stockholm `#=GS`; (2) a **UniProt entry-name / mnemonic**
   lookup on the row name — `isUniProtEntryName`/`entryNameCandidatesFromNames` + `fetch-structure.ts:
-  searchUniProtByEntryName` (the `id:` query field, exact) — this is the **globin-example fix** (headers
-  `MYG_HUMAN`, `LGB1_LUPLU`, … are entry names, not accessions ⇒ `AF-<acc>-F1` needs the accession first);
+  searchUniProtByEntryName` (query `(id:<name>) AND (reviewed:true)` — the `reviewed` clause is LOAD-BEARING:
+  a bare `id:HBB_HUMAN` top-hits the INACTIVE secondary P02023 [no AlphaFold model → 404]; the reviewed
+  Swiss-Prot P68871 is the one with a structure) — this is the **globin-example fix** (headers `MYG_HUMAN`,
+  `LGB1_LUPLU`, … are entry names, not accessions ⇒ `AF-<acc>-F1` needs the accession first);
   (3) a UniProt **sequence search** (`searchUniProtBySequence`, gaps stripped via the central
   `ts/gap-config.ts:isGapChar` before querying — an alignment row is gapped). A user may paste any of an
   accession / PDB id / entry name into the panel (`StructurePanel.tsx`; a mnemonic is resolved on Show).
-  LIVE-FETCH URLs: AlphaFold
-  `AF-<acc>-F1-model_v4.cif`, RCSB `<id>.cif`; all fetches fail gracefully (404/429/offline → message,
+  LIVE-FETCH URLs: AlphaFold — the CIF URL is read from the **prediction API** `/api/prediction/<acc>` →
+  `results[0].cifUrl` (`resolveAlphafoldCifUrl`), NOT a hardcoded version: AlphaFold RETIRES old model
+  versions (v4 → v6 as of 2026), so a hardcoded `model_v4` URL 404s for every accession; `AF_DEFAULT_VERSION`
+  (=6) is only the offline fallback. RCSB `<id>.cif`; all fetches fail gracefully (404/429/offline → message,
   no crash). CSP `connect-src` allowlist = `STRUCTURE_CONNECT_SRC` (alphafold.ebi.ac.uk / files.rcsb.org
   / rest.uniprot.org / www.ebi.ac.uk); the app sets NO CSP today so none was added.
 - **Mapping** (`structure/mapping.ts`): alignment column → reference-row ungapped residue index →

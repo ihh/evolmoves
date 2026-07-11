@@ -35,9 +35,35 @@ export const STRUCTURE_CONNECT_SRC: string[] = [
     STRUCTURE_HOSTS.alphafold, STRUCTURE_HOSTS.rcsb, STRUCTURE_HOSTS.uniprot, STRUCTURE_HOSTS.ebi,
 ];
 
-/** The mmCIF download URL for an AlphaFold predicted model of a UniProt accession. */
-export function alphafoldCifUrl(uniprot: string, version = 4): string {
+/** The AlphaFold model version to assume when the prediction API is unreachable.  AlphaFold bumps this
+ *  periodically (v4 → v6 as of 2026) and RETIRES old versions — an out-of-date hardcoded version 404s for
+ *  EVERY accession — so the live URL is normally read from the prediction API ({@link resolveAlphafoldCifUrl});
+ *  this constant is only the offline fallback.  Keep it at the current latest. */
+export const AF_DEFAULT_VERSION = 6;
+
+/** The mmCIF download URL for an AlphaFold predicted model of a UniProt accession (constructed form). */
+export function alphafoldCifUrl(uniprot: string, version = AF_DEFAULT_VERSION): string {
     return `${STRUCTURE_HOSTS.alphafold}/files/AF-${uniprot.toUpperCase()}-F1-model_v${version}.cif`;
+}
+
+/**
+ * Resolve the CURRENT AlphaFold mmCIF URL for a UniProt accession via the prediction API
+ * (`/api/prediction/<acc>` → `results[0].cifUrl`).  This is version-proof: AlphaFold retires old model
+ * versions, so a hardcoded `model_v4` URL 404s once they move to v6 — the API always names the live file.
+ * Falls back to the constructed {@link AF_DEFAULT_VERSION} URL if the API is unreachable or returns no model.
+ * CORS-safe (the API sends `access-control-allow-origin: *`).
+ */
+export async function resolveAlphafoldCifUrl(accession: string, fetchImpl: FetchLike = fetch): Promise<string> {
+    const acc = accession.toUpperCase();
+    try {
+        const res = await fetchImpl(`${STRUCTURE_HOSTS.alphafold}/api/prediction/${acc}`);
+        if (res.ok) {
+            const data = await res.json();
+            const cifUrl = Array.isArray(data) && data.length > 0 ? data[0]?.cifUrl : undefined;
+            if (typeof cifUrl === 'string' && cifUrl.length > 0) return cifUrl;
+        }
+    } catch { /* offline / CORS — fall through to the constructed latest-version URL */ }
+    return alphafoldCifUrl(acc);
 }
 
 /** The mmCIF download URL for a PDB entry from RCSB. */
@@ -139,8 +165,11 @@ export interface UniProtEntryLookup {
 export async function searchUniProtByEntryName(name: string, fetchImpl: FetchLike = fetch): Promise<UniProtEntryLookup> {
     const n = name.trim().toUpperCase();
     if (n.length === 0) return { error: 'Empty entry name.' };
+    // `AND reviewed:true` pins the canonical Swiss-Prot entry: a bare `id:HBB_HUMAN` can top-hit an
+    // INACTIVE/demerged secondary accession (e.g. P02023) that has no AlphaFold model — the reviewed
+    // entry (P68871) is the one with a structure.  Mnemonics belong to reviewed entries, so this is exact.
     const url = `${STRUCTURE_HOSTS.uniprot}/uniprotkb/search`
-        + `?query=${encodeURIComponent(`id:${n}`)}&fields=accession,id&format=json&size=1`;
+        + `?query=${encodeURIComponent(`(id:${n}) AND (reviewed:true)`)}&fields=accession,id&format=json&size=1`;
     try {
         const res = await fetchImpl(url, { method: 'GET', headers: { Accept: 'application/json' } });
         if (res.status === 429) return { error: 'UniProt is rate-limiting — try again shortly.' };
