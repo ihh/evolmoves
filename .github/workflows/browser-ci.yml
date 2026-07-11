@@ -1,0 +1,97 @@
+## Browser-parity CI: build the EvolBrew web app and prove it LOADS + RUNS the WASM MCMC kernel
+## in-browser, on BOTH deployed engines — WebKit (JSC, ≈ Safari/iOS) and Chromium (V8, ≈ Chrome/Edge).
+##
+## WHY THIS EXISTS (EvolBrew §3.4 "★ Browser-parity CI").  The node fast suite (`ci.yml`) and the web
+## vitest unit tests cover the kernel + pure UI logic, but neither can catch the class of regression
+## that only shows up in a real browser: the Web Worker failing to LOAD, the `wasm-pack --target web`
+## bundle mis-wiring under Vite, an engine-specific API gap (WebKit ≠ V8), or the app simply not
+## booting.  This Playwright smoke drives the ACTUAL app end-to-end (config page → load a tiny built-in
+## example → run a short in-browser MCMC → assert the dashboard shows progress AND a result), so a
+## broken deploy blocks the merge instead of shipping to evolbrew.org.
+##
+## The app runs the kernel in a Web Worker and loads the Rust→WASM kernel at runtime from
+## `rust/pkg-web` (a gitignored `wasm-pack --target web` output) — so the WASM MUST be built BEFORE the
+## Vite build (same ordering as `deploy-pages.yml`).  The root `npm ci` is needed because the app
+## imports the kernel's browser-safe modules from `../../ts/*`, whose deps resolve at the repo root.
+name: Browser parity CI
+
+on:
+  push:
+    branches: [main, evolbrew]
+    paths:
+      - 'web/**'
+      - 'ts/**'
+      - 'rust/**'
+      - 'package.json'
+      - 'package-lock.json'
+      - '.github/workflows/browser-ci.yml'
+  pull_request:
+    branches: [main, evolbrew]
+    paths:
+      - 'web/**'
+      - 'ts/**'
+      - 'rust/**'
+      - 'package.json'
+      - 'package-lock.json'
+      - '.github/workflows/browser-ci.yml'
+  workflow_dispatch:
+
+# Cancel a superseded in-flight run for the same ref (a newer push wins).
+concurrency:
+  group: browser-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            web/package-lock.json
+
+      # rustup + cargo are preinstalled on the runner; add the wasm target + the official wasm-pack so
+      # the web-target WASM the app loads is built from the current rust/src.
+      - name: Set up wasm toolchain
+        run: |
+          rustup target add wasm32-unknown-unknown
+          curl https://rustwasm.github.io/wasm-pack/installer/init.sh -sSf | sh
+
+      - name: Install kernel deps (root — the app imports ../../ts/* whose deps resolve here)
+        run: npm ci
+
+      - name: Build the web-target WASM (rust/pkg-web)
+        run: npm run build:wasm:web
+
+      - name: Install app deps
+        working-directory: web
+        run: npm ci
+
+      - name: Install Playwright browsers (Chromium + WebKit)
+        working-directory: web
+        run: npx playwright install --with-deps chromium webkit
+
+      - name: Build the app
+        working-directory: web
+        run: npm run build
+
+      - name: Browser-parity smoke (Chromium + WebKit)
+        working-directory: web
+        run: npx playwright test
+
+      - name: Upload Playwright report on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report
+          path: web/playwright-report
+          retention-days: 7

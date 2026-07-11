@@ -354,8 +354,16 @@ vs later where it helps.
 - **`-m` model-file semantics UX** (base/proposal vs plugin targets; FAQ) · *(S)*.
 
 **Near-term — deploy / CI**
-- **★ Browser-parity CI** (Playwright build+run smoke on WebKit *and* Chromium) —
-  productionise the throwaway iOS-bug repro · *(M)* · WebKit coverage is essential (iOS).
+- ~~**★ Browser-parity CI** (Playwright build+run smoke on WebKit *and* Chromium)~~ **SHIPPED
+  (2026-07-10)** — `.github/workflows/browser-ci.yml` (wasm-web build → `web` build → `playwright
+  install chromium webkit` → smoke) + `web/playwright.config.ts` (chromium+webkit projects, `vite
+  preview` webServer) + `web/e2e/smoke.spec.ts` (loads the app → asserts the config page renders →
+  loads the Globins built-in example → dials iterations down → runs the in-browser WASM MCMC →
+  asserts the live dashboard shows progress AND a finished-run result). `npm run test:e2e` (from
+  `web/`). Selectors are the REAL ones (h1 "EvolBrew", Panel `<h2>` "Inputs and Outputs"/"Live
+  sampler", the `.source-btn` example button, `#opt-iterations`, `.run-cta`). LOCALLY GREEN on both
+  engines (2 passed, ~36 s on macOS: Chromium 15.9 s + WebKit 16.2 s); CI run confirms on Linux.
+  WebKit coverage is essential (iOS).
 - **Remove `noindex` meta + robots.txt** when going public · *(S)*.
 
 **Near-term — kernel/CLI adjacent**
