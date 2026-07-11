@@ -113,6 +113,15 @@ export function SubstitutionPanel({
                     {explicitAlphabet && (alphaKind === 'dna' || alphaKind === 'rna') && (
                         <span className="small muted">Running GTR? Pick a base model here, then enable “Sample GTR substitution parameters” under Parameters.</span>
                     )}
+                    {/* Round-2 / -m semantics UX: name what the base model IS and how it differs from the
+                        sampled-model plugins (the factors below + the Parameters sampling toggles). */}
+                    <p className="small muted subst-base-hint">
+                        This is the <strong>base</strong> substitution model{usingModelFile ? ' (from your model file)' : ''} — the
+                        fixed starting model that is also used to <em>propose</em> alignments. To turn it into a mixture,
+                        codon-selection, or covariation model, pick a <strong>factor below</strong>; to <em>co-sample</em> its own
+                        parameters (e.g. GTR exchangeabilities, Goldman-Yang ω), enable sampling under <strong>Parameters</strong>.
+                        Those are separate from this base/proposal model.
+                    </p>
                 </div>
                 {buckets.map((b) => b.items.length > 0 && (
                     <div className="radio-bucket" key={b.title}>
