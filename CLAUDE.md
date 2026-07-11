@@ -1262,6 +1262,29 @@ See `doc/plugin-author-guide.md` for the one-page reference.  Briefly:
   to the serial coalescent on DATED fixtures** (load-bearing) + contemporaneous Kingman
   reduction + a 2-deme dated deme-sensitivity check.
 
+### F3.6 Mode-2 (time-tree) under `--replica` (MC³) — SERIAL rung path SHIPPED (2026-07-10, task #37)
+- **All eleven Mode-2 tree priors** (yule/bd/fbd/bdsky/bdsir/phydyn/seir-phydyn/epiinf/growth-exp/
+  growth-logistic/bdmm/masco) now run under `--replica` on the **SERIAL rung path** (`--rung-concurrency 1`,
+  the default). **The seam** = `ReplicaMCMCAsyncConfig.initialExtra` (`ts/replica-mcmc.ts`): the CLI threads
+  the warm-start-derived Mode-2 tree-state (the SAME `resumeExtra` the single-chain path builds in
+  `run-analysis.ts` — `tree.nodeTimes`/`tree.clockRates`/`tree.root`) into `runReplicaMCMC`, which seeds each
+  rung's initial `chainExtras` with an INDEPENDENT deep clone (`deserializeExtra(serializeExtra(initialExtra))`
+  — clones the inner RealMap/IntegerArray slot values, NOT just the outer Map, so a node-age move on one rung
+  never aliases another's), folded with each term's `sampleInitial` PARAM slots by the runner's partial-resume
+  path (present tree slots never overwritten). The old `run-analysis.ts` refusal + the MASCO-specific
+  `cli/evolmoves.ts` refusal are relaxed to fire ONLY for `--rung-concurrency > 1`.
+- **Target preservation is exact**: the cold rung (rung 0, β=1) sets T_sub=T_indel=T_coup=1 ⇒ its
+  `buildRungSubConfig(c=0, totalIterDone=0)` IS the single-chain config (seed = config.seed, one block), so a
+  1-rung single-block replica cold chain is **bit-identical** (`Object.is`) to a single-chain `runMCMC` with
+  the same `resumeExtra`. Tempering only reshapes hot rungs; the swap criterion (untempered logSub+logIndel of
+  each rung's history, whose Mode-2 branch lengths are re-derived from its extra) already scores each rung
+  against its actual state, and history+extra swap together.
+- Gates: `replica-mode2.test.ts` — (1) bit-identical target preservation; (2) no-aliasing (unit deep-clone
+  independence + integration: `finalChainExtras` per-rung distinct); (3) multi-rung constant-coalescent×UCLN
+  run completes, stays finite, proposes swaps. **PARALLEL rung path (`--rung-concurrency > 1`) still refused
+  with a clear error** (a named follow-up): the tree priors are function-valued `priorTerms` and the
+  worker-pool cigar boundary needs a term-codec spec per Mode-2 tree prior to rebuild them worker-side.
+
 ### F3 strict clock (`--strict-clock`) — WIRED + DB-VALIDATED (2026-07-03)
 - LaTeX `\secref{strictclock}`: ONE shared rate `ρ` across all branches (`B_n=ρ·dur_n`);
   `strictClockTerm` scores it under a lognormal(M,σ), throwing if the per-branch
