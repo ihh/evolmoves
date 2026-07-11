@@ -111,7 +111,7 @@ Evidence cells are condensed to a status + a pointer; the full per-feature detai
 | F4.4 Stepping-stone marginal likelihood | ✓ | `ts/posterior/stepping-stone.ts`. Follow-ups: generalized stepping-stone (Fan 2011) + a CLI subcommand. §3 Experiments. |
 | F4.5 Cross-tool benchmark suite | ~ | Bespoke EvolMoves-vs-BAli-Phy wall-clock bench shipped; Snakemake multi-tool suite unbuilt. §3 Experiments. |
 | F4.6 Checkpoint/resume (runner infra) | ✓ | `resumeMCMC` + periodic checkpoint. |
-| F4.6 CLI surface for checkpoint/resume | ~ | No `--checkpoint`/`--resume`/`--snapshot-interval` flags yet; trace-dashboard HTML unbuilt (task #26). §3 EvolBrew. |
+| F4.6 CLI surface for checkpoint/resume | ✓ | `--checkpoint`/`--resume`/`--snapshot-interval` SHIPPED (single-chain, free-branch-length): full resumable state (history + sampled extra + move-adaptation + exact MT19937 position) via the existing MCMCSnapshot serialization (`serializeExtra`/`mtStateToHex`/cigartree) + a run-identity fingerprint; bit-identical continuation gated by `cli-checkpoint-resume.test.ts`. Trace-dashboard HTML still unbuilt (task #26). §3 EvolBrew. |
 
 ### F5 — Performance, plugin system, language ports, agentic
 
@@ -362,7 +362,9 @@ vs later where it helps.
 - **strict-clock DB validation** (in progress) — confirm posterior, add regression test,
   decide on a dedicated shared-rate move beyond `upDownOp` · *(M)*.
 - **F4.6 checkpoint/resume CLI flags** (`--checkpoint`/`--resume`/`--snapshot-interval`)
-  + trace-dashboard HTML · *(M)* · task #26.
+  — **SHIPPED** (single-chain, free-branch-length; bit-identical continuation gated). Deferred:
+  `--adapt-weights`/`--time-tree`/`--replica` resume (refused with a clear message), trace-dashboard
+  HTML · *(M)* · task #26.
 - **CLI reframe**: Model-vs-Sampler help groups (#16); `--subst-model`/`--indel-model`
   structure selectors (#18); data-fit proposal π via `warm-init.resolveProposalQ` in init;
   scrub "Mode 1/2" from user-facing strings; restructure the `cli/evolmoves.ts` `mcmc`
