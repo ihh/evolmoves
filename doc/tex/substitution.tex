@@ -164,6 +164,52 @@ expected switch {\em count} (a strict superset via full Nielsen-2002 stochastic 
 a named follow-on.  This per-site model is {\em fixed-alignment} (the $z_c$ are
 column-keyed), unlike the global-$\nu$ covarion above.
 
+\subsection{Per-site evolutionary rate: the Rate4Site conservation score}
+\seclabel{rate4site}
+
+The complementary per-site readout to the covarion above is not {\em when} a site's rate
+shifts but simply {\em how fast} it evolves: the per-column relative substitution rate, whose
+posterior is the classic Rate4Site conservation score \cite{PupkoEtAl2002,MayroseEtAl2004}.
+It is a pure {\em empirical-Bayes} readout under the across-site $+\Gamma$ rate mixture of
+\secref{subparam}, requiring no new latent variable and no new sampler.
+
+Let $r_1<\dots<r_K$ be the $K$ mean-one discretised-$\Gamma(\alpha,1/\alpha)$ rate categories
+(the equal-area quantile discretisation of \secref{subparam}), with uniform prior weights
+$w_k=1/K$.  Under the $+\Gamma$ model each alignment column $c$ carries a hidden rate
+multiplier $r_c\in\{r_1,\dots,r_K\}$, and its posterior over the categories is the
+finite-mixture responsibility
+%
+\begin{equation}
+\eqnlabel{rate4siteposterior}
+p(r_c=r_k\mid c)\;=\;\frac{w_k\,f_c(k)}{\sum_{k'} w_{k'} f_c(k')},
+\qquad
+f_c(k)\;=\;\prob{c\mid r_k\submat},
+\end{equation}
+%
+where $f_c(k)$ is the ordinary Felsenstein column likelihood ($\columnprob$,
+\secref{felsenstein}) of column $c$ evaluated with the rate-scaled generator $r_k\submat$
+(equivalently, with every branch length scaled by $r_k$, since $e^{(r_k\submat)t}=e^{\submat
+(r_k t)}$).  The Rate4Site score is the posterior-mean {\em relative} rate
+%
+\begin{equation}
+\eqnlabel{rate4sitemean}
+\bar r_c\;=\;\sum_{k=1}^K r_k\,p(r_c=r_k\mid c),
+\end{equation}
+%
+reported alongside the discrete central-$95\%$ credibility band $[r_{k_{\mathrm{lo}}},
+r_{k_{\mathrm{hi}}}]$ of \eqref{eq:rate4siteposterior} (the smallest categories whose
+cumulative posterior mass reaches $2.5\%$ and $97.5\%$).  Because the grid mean is $1$,
+$\bar r_c<1$ marks a conserved (slow) column and $\bar r_c>1$ a variable (fast) one.  Two
+limits pin the readout: at $K=1$ the single category is $r_1=1$ so $\bar r_c\equiv 1$ for
+every column (and the band collapses to $[1,1]$); and columns with identical leaf data share
+an identical posterior, so a uniform-rate alignment yields a flat per-site profile.
+
+The score is a {\em site-quantity} report, averaged over the post-burn-in trace: each recorded
+sample contributes its $\bar r_c$ (recomputed against that sample's branch lengths and, when
+$\alpha$ is itself sampled, that sample's shape $\alpha$, integrating the shape uncertainty
+out), and the reported value is the trace mean.  The readout touches no move kernel --- it is
+DB-neutral by construction, computed from the sampled trace of any fixed-alignment run.
+
 \subsection{Branch-specific selection: the two-ratio branch model}
 \seclabel{branchmodel}
 
