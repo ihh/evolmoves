@@ -271,17 +271,37 @@ Recent landmarks (do **not** re-open these as if open — they are done):
 - **Mapping** (`structure/mapping.ts`): alignment column → reference-row ungapped residue index →
   structure residue number (`firstResno + i`, auth numbering; `mapColumnValuesToResidues`); gapped/NaN
   columns contribute no residue.
-- **Viewer** (`structure/StructureViewer.tsx`): the 3-D renderer is **NGL**, imported ONLY here and
+- **NGL viewer** (`structure/StructureViewer.tsx`): the 3-D renderer is **NGL**, imported ONLY here and
   `React.lazy`-loaded (`StructurePanel.tsx`) so NGL (three.js + molecular viewer, ~1.3 MB) lands in its
   OWN Vite chunk (`StructureViewer-*.js`) that downloads on demand — **verified absent from the entry
-  bundle** (NGL package signature 0× in `main-*.js`, 1× in the lazy chunk).
-- Tests: `web/src/__tests__/structure-pipeline.test.ts` (17, vitest, **fetch injected/mocked** — accession
-  resolution present/absent, the gapped column→residue map, palette↔MSA colour parity, graceful fetch
-  errors). **Deferred (named):** the full **react-msaview** MSA↔structure LINKED viewer (shipped the
-  self-contained NGL panel as the first cut — react-msaview's heavy JBrowse/mol* peer-dep graph made a
-  clean lazy Vite integration higher-risk); reading the chain-offset auth numbering from the mmCIF (v1
-  assumes auth from 1); painting a plugin `site-quantity` (per-site ω / RASER ν / Rate4Site) once those
-  surface in the browser results; a Playwright structure smoke.
+  bundle** (NGL package signature 0× in `main-*.js`, 1× in the lazy chunk). Extended (backward-compatibly)
+  with optional `highlightResno` (spotlight a residue with a ball+stick overlay) + `onHoverResno` (forward
+  NGL's `stage.signals.hovered` residue number out) — the two hooks the LINKED view drives.
+- **react-msaview LINKED MSA↔structure viewer — SHIPPED (2026-07-11).** `structure/LinkedMsaStructureView.tsx`
+  is the SECOND heavy lazy component: it imports **react-msaview** `5.5.0` (`MSAView` + `MSAModelF`) — which
+  drags in `@jbrowse/core` + `@jbrowse/mobx-state-tree` + `@mui/material` + `mobx` + `tss-react` — and it also
+  statically composes `StructureViewer`, so `React.lazy(() => import('./LinkedMsaStructureView'))` in
+  `StructurePanel` puts that WHOLE graph in its OWN Vite chunk (`LinkedMsaStructureView-*.js`, 676 kB / 220 kB
+  gzip). **Chunk-split VERIFIED against the built assets**: `jbrowse`/`mobx-state-tree`/`tss-react`/`@mui/material`
+  signatures are **0× in `main-*.js`** and present in the lazy chunk (jbrowse 5×, mobx-state-tree 3×, tss-react 6×);
+  the single `react-msaview` token in main is a UI **tooltip string**, not library code. Entry bundle **621.16 kB →
+  623.19 kB (+2.03 kB** = the view toggle + the pure `linked-selection` mapping; the react-msaview graph adds
+  nothing to `main`). A `StructurePanel` **View** toggle picks `linked` (default) vs `ngl` (the NGL panel is the
+  unchanged plain-3-D fallback — NOT deleted); both stay opt-in / no-fetch-on-render.
+- **The link** = react-msaview's documented cross-repo hover contract (`model.mouseCol` volatile +
+  `model.setMousePos(col,row)` — the SAME seam jbrowse-plugin-protein3d uses to sync MSA↔3D): a mobx `autorun`
+  on `mouseCol` → `columnToResidueNumber` → `StructureViewer.highlightResno`; NGL hover → `onHoverResno` →
+  `residueNumberToColumn` → `model.setMousePos` (a `suppressRef` guard breaks the ping-pong). The column⟷residue
+  arithmetic is the PURE, unit-tested `structure/linked-selection.ts` (`columnToResidueNumber` /
+  `residueNumberToColumn` inverse pair / `buildResidueToColumn` / `msaToFasta` consensus→FASTA-for-react-msaview).
+- Tests: `web/src/__tests__/structure-pipeline.test.ts` (**25**, vitest, **fetch injected/mocked** — accession
+  resolution present/absent, the gapped column→residue map, palette↔MSA colour parity, graceful fetch errors,
+  PLUS the new linked-selection column⟷residue round-trip + `buildResidueToColumn`↔paint-map parity + `msaToFasta`
+  gap/dedup/out-of-range). Gates: `cd web && npm run build` + `npx tsc --noEmit` + `npx vitest run` all pass.
+  **Deferred (named):** reading the chain-offset auth numbering from the mmCIF (v1 assumes auth from 1 for both
+  paint + link); painting a plugin `site-quantity` (per-site ω / RASER ν / Rate4Site) once those surface in the
+  browser results; a Playwright smoke for the linked hover (the pure column⟷residue core is unit-tested; the
+  DOM-mounted mobx/NGL hover wiring is not).
 
 ### EvolBrew platform — SHIPPED + LIVE (2026-07-09)
 - **evolbrew.org is live**: a single-page React/TypeScript web app (`web/`) running the
