@@ -14,9 +14,14 @@ import { Suspense, lazy, useMemo, useState } from 'react';
 import type { MsaSnapshot } from '../sampler-protocol';
 import { resolveAccessionsFromStockholm, isPdbId, isUniProtAccession, type AccessionCandidate, type AccessionSource } from './accession';
 import { mapColumnValuesToResidues, ungappedSequenceString, ungappedLength } from './mapping';
+import { msaToFasta } from './linked-selection';
 import { structureSourceForAccession, searchUniProtBySequence } from './fetch-structure';
 
 const StructureViewer = lazy(() => import('./StructureViewer'));
+// react-msaview (+ its @jbrowse/@mui/mobx graph) is imported ONLY inside this lazy component ⇒ its own chunk.
+const LinkedMsaStructureView = lazy(() => import('./LinkedMsaStructureView'));
+
+type ViewMode = 'ngl' | 'linked';
 
 export interface StructurePanelProps {
     consensusMsa: MsaSnapshot;
@@ -57,7 +62,8 @@ export function StructurePanel({ consensusMsa, columnValues, quantityLabel = 'co
     const [accId, setAccId] = useState(candidates[0]?.id ?? '');
     const [searchMsg, setSearchMsg] = useState('');
     const [searching, setSearching] = useState(false);
-    const [shown, setShown] = useState<{ url: string; label: string; byResidue: Map<number, number> } | null>(null);
+    const [viewMode, setViewMode] = useState<ViewMode>('linked');
+    const [shown, setShown] = useState<{ url: string; label: string; byResidue: Map<number, number>; mode: ViewMode; fasta: string; refRow: number; refName: string } | null>(null);
 
     const row = consensusMsa.matrix[refRow] ?? [];
     const validId = source === 'pdb' ? isPdbId(accId) : isUniProtAccession(accId);
@@ -80,7 +86,9 @@ export function StructurePanel({ consensusMsa, columnValues, quantityLabel = 'co
     const onShow = () => {
         const src = structureSourceForAccession(source, accId);
         const byResidue = mapColumnValuesToResidues(row, columnValues ?? [], 1);
-        setShown({ url: src.url, label: src.label, byResidue });
+        const fasta = msaToFasta(names, consensusMsa.symbols, consensusMsa.matrix);
+        const refName = (names[refRow] ?? '').trim() || `seq${refRow + 1}`;
+        setShown({ url: src.url, label: src.label, byResidue, mode: viewMode, fasta, refRow, refName });
     };
 
     if (!open) {
@@ -136,14 +144,36 @@ export function StructurePanel({ consensusMsa, columnValues, quantityLabel = 'co
                     title="Look up a UniProt accession from this row's sequence (best-effort keyword search)">
                     Search UniProt from sequence
                 </button>
+                <label className="small" style={{ display: 'flex', flexDirection: 'column', gap: '0.2rem' }}>
+                    View
+                    <select value={viewMode} onChange={(e) => setViewMode(e.target.value as ViewMode)}
+                        title="Linked = react-msaview alignment + structure with two-way hover; 3-D only = the NGL structure alone">
+                        <option value="linked">Linked MSA + 3-D (hover-synced)</option>
+                        <option value="ngl">3-D structure only</option>
+                    </select>
+                </label>
                 <button type="button" onClick={onShow} disabled={!validId}
                     title={validId ? 'Fetch + render the structure' : 'Enter a valid accession first'}>
-                    ▶ Show 3-D structure
+                    ▶ Show {viewMode === 'linked' ? 'linked viewer' : '3-D structure'}
                 </button>
             </div>
             {searchMsg && <div className="small muted">{searchMsg}</div>}
 
-            {shown && (
+            {shown && shown.mode === 'linked' && (
+                <Suspense fallback={<div className="small muted">Loading linked MSA + 3-D viewer…</div>}>
+                    <LinkedMsaStructureView
+                        fasta={shown.fasta}
+                        url={shown.url}
+                        label={shown.label}
+                        byResidue={shown.byResidue}
+                        quantityLabel={quantityLabel}
+                        referenceRow={consensusMsa.matrix[shown.refRow] ?? []}
+                        referenceName={shown.refName}
+                        firstResno={1}
+                    />
+                </Suspense>
+            )}
+            {shown && shown.mode === 'ngl' && (
                 <Suspense fallback={<div className="small muted">Loading 3-D viewer…</div>}>
                     <StructureViewer url={shown.url} label={shown.label} byResidue={shown.byResidue} quantityLabel={quantityLabel} />
                 </Suspense>

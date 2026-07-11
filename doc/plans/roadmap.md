@@ -445,11 +445,19 @@ vs later where it helps.
   NGL** viewer (`StructureViewer.tsx`, `React.lazy` ⇒ its OWN Vite chunk, ~1.3 MB, absent from the entry
   bundle — verified). The column→reference-ungapped-residue→structure-residue map (`mapping.ts`) reuses
   the SAME `supportColor` ramp as the MSA track (`color.ts`). Fetches fail gracefully (404/429/offline).
-  Vitest unit tests (`web/src/__tests__/structure-pipeline.test.ts`, 17, fetch mocked). CSP `connect-src`
-  allowlist documented (`STRUCTURE_CONNECT_SRC`); the app sets no CSP today so none was added. **Deferred:**
-  the full react-msaview MSA↔structure LINKED viewer (shipped the self-contained NGL panel as the first
-  cut — react-msaview's heavy JBrowse/mol* peer-dep graph made a clean lazy Vite integration higher-risk);
-  chain-offset auth-numbering from the mmCIF; a Playwright structure smoke · *(L)*.
+  Vitest unit tests (`web/src/__tests__/structure-pipeline.test.ts`, 25, fetch mocked). CSP `connect-src`
+  allowlist documented (`STRUCTURE_CONNECT_SRC`); the app sets no CSP today so none was added.
+- **★ react-msaview MSA↔structure LINKED viewer — SHIPPED (2026-07-11).** `LinkedMsaStructureView.tsx`
+  imports **react-msaview 5.5.0** (+ its `@jbrowse/core` / `@jbrowse/mobx-state-tree` / `@mui` / `mobx` /
+  `tss-react` graph) ONLY inside a `React.lazy` component ⇒ its OWN Vite chunk (`LinkedMsaStructureView-*.js`,
+  676 kB / 220 kB gz). **Chunk-split VERIFIED against built assets**: jbrowse/mobx-state-tree/tss-react/@mui
+  signatures 0× in `main-*.js`, present in the lazy chunk; entry bundle 621.16 → 623.19 kB (+2.03 kB = the
+  view toggle + pure mapping only). A `StructurePanel` View toggle picks `linked` (default) vs `ngl` (the NGL
+  panel kept as the plain-3-D fallback). The link uses react-msaview's documented `model.mouseCol` /
+  `setMousePos` hover contract ↔ NGL `highlightResno`/`onHoverResno`, via the pure unit-tested
+  `linked-selection.ts` (`columnToResidueNumber`/`residueNumberToColumn` inverse pair, `msaToFasta`). Gates:
+  `cd web && npm run build` + `npx tsc --noEmit` + `npx vitest run` all pass. **Deferred:** chain-offset
+  auth-numbering from the mmCIF; a Playwright smoke for the DOM-mounted hover wiring · *(L)*.
 
 **Later — verifiable crowdsourcing ledger** (client crypto + firewall + server + block
 wiring SHIPPED this session — `ts/ledger/`; see `doc/archive/evolbrew-roadmap.md`
