@@ -46,7 +46,9 @@ import {
     treeHeight, totalTreeLength, totalAlignmentLength,
     autoBurnIn, convergenceReport,
     alignmentTraceESS, topologyTraceESSGuarded, perParameterESS,
+    traceStopESS,
 } from '../diagnostics';
+import { renderTraceDashboardHTML, extractScalarParamSeries, TraceDashboardData } from '../trace-dashboard';
 import { releaseHost } from '../webgpu/host';
 import { setGpuPolicy } from '../gpu-policy';
 import { initialAlignmentPipelineAuto } from '../wasm/fsa-wasm';
@@ -404,7 +406,7 @@ mcmcCommand.action(executeMcmcRun);
 interface McmcOptions {
     input: string; model: string;
     output?: string; trace?: string; samples?: string; manifest?: string; maxSeconds?: number;
-    nnLogTrajectories?: string;
+    nnLogTrajectories?: string; traceDashboard?: string;
     iterations: number; seed: number; thinning: number; burnIn: number;
     quiet: boolean; auto: boolean; targetEss?: number;
     essMetric: 'logL' | 'alignment' | 'topology' | 'mixed';
@@ -1459,6 +1461,75 @@ async function executeMcmcRun(opts: any): Promise<void> {
                     if (!quiet) process.stderr.write(`Wrote trace-averaged ${src.outputType} report (${src.label}) to ${p} (${traceSamples.length} samples)\n`);
                 }
             }
+        }
+
+        // Self-contained HTML trace/diagnostics dashboard (task #26): one standalone
+        // .html file (inline CSS/JS + data as a JSON blob; no network) visualising the
+        // logL/logPosterior trace with the burn-in cut, ESS/R-hat tiles, per-parameter
+        // trace + running-mean plots (from the thinned `sampledExtras`, recorded only
+        // when this flag is set ⇒ DB-neutral), and per-move acceptance rates.  For a
+        // replica run `result` is the cold (T=1) rung, summarised as such.
+        if (cfg.traceDashboard) {
+            const dashPath = cfg.traceDashboard;
+            const thinnedIter: number[] = result.logLikelihoodThinned.map((_, i) => (i + 1) * thinning + burnIn);
+            const moves: TraceDashboardData['moves'] = [];
+            const moveLabels: [keyof typeof result.acceptanceCounts, string][] = [
+                ['alignSubtree', 'Subtree realignment'],
+                ['alignBranch', 'Branch realignment (Holmes-Bruno)'],
+                ['alignNode', 'Node realignment (Redelings-Suchard)'],
+                ['pruneGraftAlign', 'SPRA (prune-regraft+align)'],
+                ['pruneGraft', 'SPR (prune-regraft)'],
+                ['slideNode', 'SlideNode'],
+                ['slideNodeAlign', 'SlideNodeAlign'],
+                ['reattachMtm', 'SPRA+pendant (MTM)'],
+                ['batchReattach', 'Batched reattachment (BMTR)'],
+                ['timeValidSlideMtm', 'Time-valid slide (MTM)'],
+                ['timeValidSlide', 'Time-valid slide'],
+                ['nniAlign', 'NNIA (NNI+align)'],
+                ['nni', 'NNI'],
+                ['treeScale', 'Tree scaling'],
+                ['branchSlide', 'Branch sliding'],
+                ['sliceBranch', 'SliceBranch'],
+            ];
+            for (const [key, label] of moveLabels) {
+                const st = result.acceptanceCounts[key];
+                if (st && st.proposed > 0) moves.push({ name: label, accepted: st.accepted, proposed: st.proposed });
+            }
+            for (const [opKey, st] of (result.termOpAcceptanceCounts ?? new Map())) {
+                if (st.proposed > 0) moves.push({ name: opKey, accepted: st.accepted, proposed: st.proposed });
+            }
+            // ESS summary over the post-(fixed+auto)-burn-in slice, using the same
+            // helper the hands-free stop uses.
+            let essSummary: TraceDashboardData['ess'];
+            const postLL = result.logLikelihoodThinned.slice(abCut);
+            if (postLL.length >= 8) {
+                const s = traceStopESS(postLL, result.sampledHistories.slice(abCut), 'logL', { alsoComputeAlignment: true });
+                essSummary = {
+                    essLL: s.essLL, essAlignment: s.essAlignment, essTopology: s.essTopology,
+                    rHatLL: s.rHatLL, postBurnIn: s.postBurnIn,
+                };
+            }
+            // Per-parameter scalar traces (RealArray slots); requires recordSampledExtras,
+            // gated on this flag above.  Absent (e.g. replica) ⇒ no param panels.
+            const params = extractScalarParamSeries(result.sampledExtras);
+            const data: TraceDashboardData = {
+                title: [inputPath, modelPath].filter(Boolean).map((p) => path.basename(String(p))).join(' · ') || undefined,
+                seed,
+                iterations: result.logLikelihoods.length,
+                thinning, fixedBurnIn: burnIn, abCut,
+                abCutIter: (abCut + 1) * thinning + burnIn,
+                stoppedReason: result.stoppedReason,
+                replicaCold: !!opts.replica,
+                logLikelihoods: result.logLikelihoods,
+                logPriors: result.logPriors ?? [],
+                thinnedIter,
+                logLikelihoodThinned: result.logLikelihoodThinned,
+                logPriorThinned: result.logPriorThinned ?? [],
+                params, moves, ess: essSummary,
+                generatedAt: new Date().toISOString(),
+            };
+            fs.writeFileSync(dashPath, renderTraceDashboardHTML(data));
+            if (!quiet) process.stderr.write(`Wrote trace dashboard to ${dashPath}\n`);
         }
 
         const outputHistory = result.finalHistory;
