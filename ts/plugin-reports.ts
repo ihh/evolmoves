@@ -126,6 +126,39 @@ export async function buildTraceReportSources(
         });
     }
 
+    // --- Rate4Site: per-site posterior-mean evolutionary rate + credibility band --------------
+    // A PURE READOUT (no sampler): under the discretised-Γ rate mixture, each column's posterior
+    // over the K rate categories gives the empirical-Bayes mean relative rate r̄_c (the classic
+    // conservation score) + a discrete central-95% band.  Three site-quantity ReportSources share
+    // ONE per-sample posterior via a WeakMap cache (the K Felsenstein passes are the expensive part).
+    if (opts.rate4site) {
+        const { buildRate4SiteConfig, rate4SitePosterior } = await import('./substmodels/rate4site');
+        const cfg = buildRate4SiteConfig(params, {
+            gammaK: parseInt(opts.rate4siteClasses, 10) || undefined,
+            gammaAlpha: opts.rate4siteAlpha !== undefined ? parseFloat(opts.rate4siteAlpha) : undefined,
+        });
+        const postCache = new WeakMap<Map<string, StateSlot>, ReturnType<typeof rate4SitePosterior>>();
+        const postFor = (sample: TraceSample) => {
+            const hit = postCache.get(sample.extra);
+            if (hit) return hit;
+            const p = rate4SitePosterior(cfg, sample.history, sample.extra);
+            postCache.set(sample.extra, p);
+            return p;
+        };
+        sources.push({
+            outputType: 'site-quantity', name: 'rate4site', label: 'rate_mean',
+            extract(sample: TraceSample) { return postFor(sample).rateMean; },
+        });
+        sources.push({
+            outputType: 'site-quantity', name: 'rate4site-lo', label: 'rate_lo',
+            extract(sample: TraceSample) { return postFor(sample).rateLo; },
+        });
+        sources.push({
+            outputType: 'site-quantity', name: 'rate4site-hi', label: 'rate_hi',
+            extract(sample: TraceSample) { return postFor(sample).rateHi; },
+        });
+    }
+
     // --- branch-SITE ω: per-site P(positive selection) ---------------------------------------
     if (opts.branchSiteOmega) {
         const { buildBranchSiteOmegaConfig, branchSiteClassPosterior } =
@@ -334,7 +367,7 @@ function makeNeAgeSource(
 /** Whether any active plugin needs the trace-averaged report plumbing (⇒ record sampled extras). */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- raw commander opts
 export function wantsTraceReports(opts: any): boolean {
-    return !!(opts.sampleSiteOmega || opts.sampleRaserPersite || opts.branchSiteOmega
+    return !!(opts.sampleSiteOmega || opts.sampleRaserPersite || opts.branchSiteOmega || opts.rate4site
         || opts.bdsir || opts.phydyn || opts.growthCoalescentExp || opts.growthCoalescentLogistic
         || opts.bdmm);
 }
