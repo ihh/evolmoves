@@ -504,9 +504,24 @@ See `doc/plugin-author-guide.md` for the one-page reference.  Briefly:
   fixation identity `S(d)/S(−d)=e^d`, override==computeLogSub, additive-symmetric slide + wiring. DB gate
   `_stat_db_mutsel.test.ts`: the fitness slide reproduces the 2-free-fitness (Lys/Asn) posterior marginals
   vs a bilinear-interpolant reference (the `_stat_goldman_yang_omega_db` methodology; MCMC-vs-interpolant is
-  exact at any grid resolution; SMOKE-tunable `MUTSEL_DB_GRID_N`/`MUTSEL_DB_ITERS`). **Deferred (named):**
-  codon-level (vs AA-level) fitness; ML/sampled nucleotide mutation freqs; moving alignment (v1 fixed);
-  site-heterogeneous fitness profiles (the MutSel analogue of CAT).
+  exact at any grid resolution; SMOKE-tunable `MUTSEL_DB_GRID_N`/`MUTSEL_DB_ITERS`).
+- **CODON-LEVEL fitness + site-heterogeneous MutSel-CAT — SHIPPED (2026-07-10, spec-first).**
+  (1) **Codon-level** (`--mutsel-fitness codon|aa`, default `aa` byte-identical): `buildMutSelRateMatrixCodon`
+  (60 free sense-codon fitnesses ⇒ synonymous codons may differ = codon-usage selection, Yang-Nielsen
+  FMutSel) + `codonFitnessFromAA` broadcast; `mutSelPrior({fitnessMode})` generalises the reference/free
+  indexing. `buildMutSelRateMatrix(aaF) ≡ buildMutSelRateMatrixCodon(codonFitnessFromAA(aaF))` is
+  Object.is-exact (the AA level is the synonymous-constant special case); codon-level reversibility <1e-12;
+  DB `_stat_db_mutsel_codon` (synonymous AAA/AAG recovery). (2) **Site-heterogeneous MutSel-CAT**
+  (`--sample-mutsel-sites <K>`, `ts/substmodels/mutsel-sites.ts` `mutSelSitesPrior`, `\secref{mutselsites}`):
+  FIXED-K mixture of K SAMPLED amino-acid fitness profiles with a per-column class + conjugate Dirichlet
+  weights + per-class additive fitness slides (the codon-site-ω / CAT pattern, mixing axis = a full fitness
+  profile) + per-site empirical-Bayes profile readout (`mutSelSitesClassPosterior`). K=1 substitution factor
+  is BIT-IDENTICAL to global MutSel (Object.is — same root/BuildMSA order). DB `_stat_db_mutsel_sites`
+  (closed-form class-pair posterior for the (z,w) Gibbs [fixed profiles] + K=1 fitness-slide recovery vs the
+  bilinear interpolant). term-codec `mutSelSites`; factor `mutsel-sites`. `\cite{RodriguePhilippeLartillot2010}`.
+  **Deferred (named):** a full DIRICHLET PROCESS over the profiles (unbounded K + concentration prior — the
+  exact Rodrigue-Philippe-Lartillot 2010 model; a large increment over the fixed-K MVP); codon-level per-site
+  profiles; ML/sampled nucleotide mutation freqs; moving alignment (v1 fixed).
 
 ### F2.5b (TKF-DP column clustering) — SHIPPED (cap-2 Potts + cap>2 dynfield)
 - LaTeX Appendix B (`\secref{tkfdp}`) is the definitive cap-2 spec (marginalised over

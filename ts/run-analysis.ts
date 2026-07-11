@@ -686,6 +686,11 @@ export async function buildAnalysisConfig(
             } else {
                 nucFreqs = nucFreqsFromCodonEqm(codonFreqs);
             }
+            const mutselMode = String(opts.mutselFitness ?? 'aa');
+            if (mutselMode !== 'aa' && mutselMode !== 'codon') {
+                log(`Error: --mutsel-fitness must be 'aa' or 'codon', got '${opts.mutselFitness}'.\n`);
+                fail();
+            }
             pushTerm({ type: 'mutSel', opts: {
                 nucFreqs,
                 initialKappa: parseFloat(opts.mutselKappa),
@@ -693,8 +698,47 @@ export async function buildAnalysisConfig(
                 fitnessPriorSd: parseFloat(opts.mutselFitnessSd),
                 fitnessWeight: parseFloat(opts.weightMutselFitness),
                 kappaWeight: parseFloat(opts.weightMutselKappa),
+                fitnessMode: mutselMode as 'aa' | 'codon',
             } });
-            if (!quiet) log(`Registered MutSel mutation-selection codon model (\\secref{mutsel}; 61-codon Q = nucleotide mutation (κ=${opts.mutselKappa}${opts.sampleMutselKappa ? ', sampled' : ', fixed'}) × per-AA fitness (19 free, N(0,${opts.mutselFitnessSd}) prior); additive RW Metropolis, fitness weight ${opts.weightMutselFitness}; nucleotide freqs [${nucFreqs.map(f => f.toFixed(3)).join(',')}]; FIXED alignment).\n`);
+            const fitnessDesc = mutselMode === 'codon' ? 'per-codon fitness (60 free)' : 'per-AA fitness (19 free)';
+            if (!quiet) log(`Registered MutSel mutation-selection codon model (\\secref{mutsel}; 61-codon Q = nucleotide mutation (κ=${opts.mutselKappa}${opts.sampleMutselKappa ? ', sampled' : ', fixed'}) × ${fitnessDesc}, N(0,${opts.mutselFitnessSd}) prior; additive RW Metropolis, fitness weight ${opts.weightMutselFitness}; nucleotide freqs [${nucFreqs.map(f => f.toFixed(3)).join(',')}]; FIXED alignment).\n`);
+        }
+        if (opts.sampleMutselSites) {
+            // Site-heterogeneous MutSel (MutSel-CAT, \secref{mutselsites}): each column carries its own
+            // amino-acid fitness profile drawn from a shared mixture of K sampled profiles. Owns the
+            // substitution factor (single-ownership enforced centrally, ts/factor-registry.ts).
+            const K = parseInt(String(opts.sampleMutselSites), 10);
+            if (!(K >= 1)) {
+                log(`Error: --sample-mutsel-sites requires a positive integer number of profiles K, got '${opts.sampleMutselSites}'.\n`);
+                fail();
+            }
+            const codonFreqs = params.sub.getEqmProbs();
+            if (codonFreqs.length !== 61) {
+                log(`Error: --sample-mutsel-sites requires a 61-codon substitution model (e.g. -m ecm-rest.json); the loaded model has ${codonFreqs.length} states.\n`);
+                fail();
+            }
+            const { nucFreqsFromCodonEqm } = await import('./substmodels/mutsel');
+            let nucFreqs: number[];
+            if (opts.mutselSitesNucFreqs) {
+                nucFreqs = String(opts.mutselSitesNucFreqs).split(',').map((x: string) => parseFloat(x.trim()));
+                if (nucFreqs.length !== 4 || nucFreqs.some(f => !(f >= 0))) {
+                    log(`Error: --mutsel-sites-nuc-freqs must be 4 non-negative comma-separated values (A,C,G,T), got '${opts.mutselSitesNucFreqs}'.\n`);
+                    fail();
+                }
+            } else {
+                nucFreqs = nucFreqsFromCodonEqm(codonFreqs);
+            }
+            pushTerm({ type: 'mutSelSites', opts: {
+                numClasses: K,
+                nucFreqs,
+                kappa: parseFloat(opts.mutselSitesKappa),
+                fitnessPriorSd: parseFloat(opts.mutselSitesFitnessSd),
+                dirichletConc: parseFloat(opts.mutselSitesConc),
+                fitnessWeight: parseFloat(opts.weightMutselSitesFitness),
+                reassignWeight: parseFloat(opts.weightMutselSitesReassign),
+                weightUpdateWeight: parseFloat(opts.weightMutselSitesWeights),
+            } });
+            if (!quiet) log(`Registered site-heterogeneous MutSel (MutSel-CAT, \\secref{mutselsites}; ${K} amino-acid fitness profiles, κ=${opts.mutselSitesKappa}, N(0,${opts.mutselSitesFitnessSd}) prior, Dirichlet(${opts.mutselSitesConc}) weights via conjugate Gibbs + per-site reassignment Gibbs + per-class fitness slides; nucleotide freqs [${nucFreqs.map(f => f.toFixed(3)).join(',')}]; FIXED alignment).\n`);
         }
         if (opts.partition) {
             // F2.6 given-label partition relative rates (\secref{partitionrate}): the user-supplied

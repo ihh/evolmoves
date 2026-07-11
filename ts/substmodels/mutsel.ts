@@ -97,7 +97,23 @@ function aaIndex(aa: string): number {
 /** Codon `i` → the index (into {@link AA_ORDER}) of the amino acid it translates
  *  to.  Precomputed once from the genetic code — synonymous codons map to the
  *  same amino-acid index (so they share a fitness). */
-const CODON_AA_INDEX: readonly number[] = STANDARD_CODON_ORDER.map(c => aaIndex(STANDARD_GENETIC_CODE[c]));
+export const CODON_AA_INDEX: readonly number[] = STANDARD_CODON_ORDER.map(c => aaIndex(STANDARD_GENETIC_CODE[c]));
+
+/**
+ * Broadcast a length-20 AMINO-ACID fitness vector to the length-61 per-CODON
+ * fitness vector (each codon inherits its amino acid's fitness).  This is the map
+ * that makes the amino-acid-level MutSel (`\secref{mutsel}`, swMutSel / FMutSel0)
+ * the synonymous-constant special case of the general codon-level parameterisation
+ * (FMutSel): `buildMutSelRateMatrix(aaFitness)` ≡
+ * `buildMutSelRateMatrixCodon(codonFitnessFromAA(aaFitness))` (the load-bearing
+ * bit-check reduction).
+ */
+export function codonFitnessFromAA(aaFitness: Real[]): Real[] {
+    if (aaFitness.length !== N_AMINO_ACIDS) {
+        throw new Error(`codonFitnessFromAA: expected ${N_AMINO_ACIDS} amino-acid fitnesses, got ${aaFitness.length}.`);
+    }
+    return CODON_AA_INDEX.map(k => aaFitness[k]);
+}
 
 /** A purine↔purine (A,G) or pyrimidine↔pyrimidine (C,T) change is a transition. */
 function isTransition(a: string, b: string): boolean {
@@ -203,21 +219,41 @@ export function buildMutSelRateMatrix(
     nucFreqs: Real[],
     normalize = true,
 ): DenseRateMatrix {
-    const n = N_SENSE_CODONS;
     if (fitness.length !== N_AMINO_ACIDS) {
         throw new Error(`buildMutSelRateMatrix: expected ${N_AMINO_ACIDS} amino-acid fitnesses, got ${fitness.length}.`);
     }
-    if (nucFreqs.length !== 4) {
-        throw new Error(`buildMutSelRateMatrix: expected 4 nucleotide frequencies (ACGT), got ${nucFreqs.length}.`);
+    // Codon fitness = the fitness of the codon's amino acid ⇒ delegate to the
+    // codon-level core (the AA level is the synonymous-constant special case).
+    return buildMutSelRateMatrixCodon(codonFitnessFromAA(fitness), kappa, nucFreqs, normalize);
+}
+
+/**
+ * Build the 61-codon reversible MutSel rate matrix from a per-CODON scaled-fitness
+ * vector `codonFitness` (length {@link N_SENSE_CODONS}, in {@link STANDARD_CODON_ORDER};
+ * synonymous codons may differ ⇒ codon-usage selection, the Yang–Nielsen FMutSel
+ * parameterisation).  Identical rate law / stationary / reversibility to
+ * {@link buildMutSelRateMatrix} — only the fitness indexing changes.  See that
+ * function's docstring for the model.
+ */
+export function buildMutSelRateMatrixCodon(
+    codonFitness: Real[],
+    kappa: Real,
+    nucFreqs: Real[],
+    normalize = true,
+): DenseRateMatrix {
+    const n = N_SENSE_CODONS;
+    if (codonFitness.length !== N_SENSE_CODONS) {
+        throw new Error(`buildMutSelRateMatrixCodon: expected ${N_SENSE_CODONS} codon fitnesses, got ${codonFitness.length}.`);
     }
-    if (!(kappa >= 0)) throw new Error(`buildMutSelRateMatrix: kappa must be >= 0 (got ${kappa}).`);
+    if (nucFreqs.length !== 4) {
+        throw new Error(`buildMutSelRateMatrixCodon: expected 4 nucleotide frequencies (ACGT), got ${nucFreqs.length}.`);
+    }
+    if (!(kappa >= 0)) throw new Error(`buildMutSelRateMatrixCodon: kappa must be >= 0 (got ${kappa}).`);
     const nucSum = nucFreqs.reduce((s, f) => s + f, 0);
-    if (!(nucSum > 0)) throw new Error('buildMutSelRateMatrix: nucleotide frequencies sum to a non-positive value.');
+    if (!(nucSum > 0)) throw new Error('buildMutSelRateMatrixCodon: nucleotide frequencies sum to a non-positive value.');
     const phi = nucFreqs.map(f => f / nucSum);
 
-    // Codon fitness = the fitness of the codon's amino acid.
-    const F = new Array<Real>(n);
-    for (let i = 0; i < n; i++) F[i] = fitness[CODON_AA_INDEX[i]];
+    const F = codonFitness;
 
     // Mutation-selection stationary π_i ∝ (∏_p φ_{i,p}) · e^{F_i}.
     const piUn = new Array<Real>(n);
@@ -407,6 +443,16 @@ export interface MutSelOpts {
     kappaSigma?: Real;
     /** Rescale Q to unit expected rate (default true; #163 convention). */
     normalize?: boolean;
+    /** Fitness parameterisation: `'aa'` (default, 20 amino-acid fitnesses, synonymous-neutral —
+     *  the swMutSel / FMutSel0 family) or `'codon'` (61 sense-codon fitnesses, so synonymous
+     *  codons may differ ⇒ codon-usage selection — the Yang–Nielsen FMutSel family). */
+    fitnessMode?: 'aa' | 'codon';
+    /** (codon mode) The reference CODON, fitness pinned to 0 (default the first sense codon). */
+    referenceCodon?: string;
+    /** (codon mode) Which codons are FREE (sampled).  Default: all sense codons except the reference. */
+    freeCodons?: string[];
+    /** (codon mode) Initial fitness values keyed by codon (default all 0). */
+    initialCodonFitness?: Record<string, Real>;
 }
 
 /**
@@ -427,25 +473,52 @@ export function mutSelPrior(opts: MutSelOpts = {}): LogTargetTerm {
     const kappaPrior: GammaPrior = opts.kappaPrior ?? { shape: 2, rate: 1 };
     const fitnessPriorSd = opts.fitnessPriorSd ?? 2;
     const normalize = opts.normalize ?? true;
-    const referenceAA = opts.referenceAA ?? 'A';
-    const refIdx = aaIndex(referenceAA);
+    const mode = opts.fitnessMode ?? 'aa';
 
-    // Free amino-acid indices (all except the reference by default).
-    const freeSet = opts.freeAAs
-        ? opts.freeAAs.map(aaIndex)
-        : AA_ORDER.split('').map((_, k) => k).filter(k => k !== refIdx);
-    const freeIndices = freeSet.filter(k => k !== refIdx);
+    // The fitness vector's dimension + reference/free indexing + Q builder depend on the
+    // parameterisation.  In BOTH cases the term owns a single length-`dim` `mutsel.fitness`
+    // RealArray, one coordinate pinned to 0 (identifiability), the rest free.
+    let dim = 0;
+    let refIdx = 0;
+    let freeIndices: number[] = [];
+    const initialFitness = (() => {
+        if (mode === 'codon') {
+            dim = N_SENSE_CODONS;
+            const codonIndex = (c: string) => {
+                const k = STANDARD_CODON_ORDER.indexOf(c);
+                if (k < 0) throw new Error(`mutSelPrior: '${c}' is not one of the ${N_SENSE_CODONS} sense codons.`);
+                return k;
+            };
+            refIdx = codonIndex(opts.referenceCodon ?? STANDARD_CODON_ORDER[0]);
+            const freeSet = opts.freeCodons
+                ? opts.freeCodons.map(codonIndex)
+                : STANDARD_CODON_ORDER.map((_, k) => k);
+            freeIndices = freeSet.filter(k => k !== refIdx);
+            const f = new Array<Real>(dim).fill(0);
+            if (opts.initialCodonFitness) for (const [c, v] of Object.entries(opts.initialCodonFitness)) f[codonIndex(c)] = v;
+            f[refIdx] = 0;
+            return f;
+        }
+        dim = N_AMINO_ACIDS;
+        refIdx = aaIndex(opts.referenceAA ?? 'A');
+        const freeSet = opts.freeAAs
+            ? opts.freeAAs.map(aaIndex)
+            : AA_ORDER.split('').map((_, k) => k).filter(k => k !== refIdx);
+        freeIndices = freeSet.filter(k => k !== refIdx);
+        const f = new Array<Real>(dim).fill(0);
+        if (opts.initialFitness) for (const [aa, v] of Object.entries(opts.initialFitness)) f[aaIndex(aa)] = v;
+        f[refIdx] = 0;
+        return f;
+    })();
     if (freeIndices.length === 0) {
-        throw new Error('mutSelPrior: no free amino-acid fitnesses to sample (the reference alone is fixed).');
+        throw new Error(`mutSelPrior: no free ${mode === 'codon' ? 'codon' : 'amino-acid'} fitnesses to sample (the reference alone is fixed).`);
     }
 
-    // Initial length-20 fitness vector: 0 everywhere, overridden by initialFitness,
-    // reference pinned to 0.
-    const initialFitness = new Array<Real>(N_AMINO_ACIDS).fill(0);
-    if (opts.initialFitness) {
-        for (const [aa, v] of Object.entries(opts.initialFitness)) initialFitness[aaIndex(aa)] = v;
-    }
-    initialFitness[refIdx] = 0;
+    // The mode-appropriate Q builder from a length-`dim` fitness vector.
+    const buildQ = (fitness: Real[], kappa: Real) =>
+        mode === 'codon'
+            ? buildMutSelRateMatrixCodon(fitness, kappa, nucFreqs, normalize)
+            : buildMutSelRateMatrix(fitness, kappa, nucFreqs, normalize);
 
     const stateSchema: { slotName: string; kind: string }[] = [{ slotName: FITNESS_SLOT, kind: 'RealArray' }];
     if (sampleKappa) stateSchema.push({ slotName: KAPPA_SLOT, kind: 'RealArray' });
@@ -453,7 +526,7 @@ export function mutSelPrior(opts: MutSelOpts = {}): LogTargetTerm {
     const subOverride: LikelihoodFactorOverride = async (history, _params, extra) => {
         const fitness = (extra.get(FITNESS_SLOT)?.value as Real[] | undefined) ?? initialFitness;
         const kappa = (extra.get(KAPPA_SLOT)?.value as Real[] | undefined)?.[0] ?? initialKappa;
-        return computeLogSub(history, buildMutSelRateMatrix(fitness, kappa, nucFreqs, normalize));
+        return computeLogSub(history, buildQ(fitness, kappa));
     };
 
     const operators: Operator[] = [

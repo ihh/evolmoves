@@ -313,6 +313,18 @@ vs later where it helps.
 - **F2.13 MutSel mutation-selection codon model** — SHIPPED (2026-07-10): `--sample-mutsel`; HKY
   mutation × Halpern-Bruno fixation on per-amino-acid scaled fitness; `\secref{mutsel}`;
   flat-fitness→neutral bit-check + reversibility + `_stat_db_mutsel`.
+  - **CODON-LEVEL fitness** SHIPPED (`--mutsel-fitness codon|aa`, default `aa` byte-identical):
+    60 free sense-codon fitnesses (synonymous codons may differ ⇒ codon-usage selection, FMutSel);
+    AA-fitness == codon-fitness-with-synonymous-shared Q is Object.is-exact; codon-level reversibility
+    <1e-12; `_stat_db_mutsel_codon` (synonymous AAA/AAG recovery).
+  - **SITE-HETEROGENEOUS fitness profiles (MutSel-CAT)** SHIPPED (`--sample-mutsel-sites <K>`,
+    `ts/substmodels/mutsel-sites.ts`, `\secref{mutselsites}`): FIXED-K mixture of K sampled
+    amino-acid fitness profiles, per-column class Gibbs + conjugate Dirichlet weights + per-class
+    fitness slides + per-site empirical-Bayes profile readout (codon-site-ω / CAT pattern); K=1
+    bit-identical to global MutSel (Object.is); `_stat_db_mutsel_sites` (closed-form class-pair
+    posterior + K=1 fitness recovery). **Deferred (named):** a full Dirichlet-process over the
+    profiles (unbounded K, the exact Rodrigue-Philippe-Lartillot 2010 model — a large increment over
+    the fixed-K MVP); codon-level per-site profiles; moving alignment (v1 fixed).
 - **F2.6 within-locus category partitions** — SHIPPED: `--partition` (linked-rate) +
   `--partition-model unlinked-gtr` (per-category own GTR, `\secref{partitionunlinked}`).
   Remaining (named): per-category +Γ shape α_k · *(M)*.
