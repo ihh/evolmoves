@@ -71,7 +71,7 @@ Evidence cells are condensed to a status + a pointer; the full per-feature detai
 | F2.2 Protein matrices (LG/JTT/WAG/Dayhoff/mtREV/HIVb/HIVw + `+F`) | ✓ | `ts/io/protein-matrices.ts`. |
 | F2.3 Codon models (empirical ECM + parametric ω) | ✓ | KGH07 ECM + prefix-code alphabet + Goldman-Yang M0. |
 | F2.4 +Γ rate categories, +I | ✓ | `ts/substmodels/{gamma,invariable}.ts`. |
-| F2.5 CAT (PhyloBayes-style DP site mixture) | ~ | CAT-Poisson SHIPPED + DB-validated (`--sample-cat`); co-samples the alignment (born-only column repair, `\secref{cat-moving-align}`); **topology co-sampling + CAT-GTR SHIPPED** (`_stat_db_cat_topology`, `catGtr`). Remaining (`\secref{cat-scope}`): data-informed profile move (in progress), cross-eval per-(column,class) cache (perf, F5.10). §3 Substitution. |
+| F2.5 CAT (PhyloBayes-style DP site mixture) | ~ | CAT-Poisson SHIPPED + DB-validated (`--sample-cat`), co-samples the alignment via the born-only column repair (`\secref{cat-moving-align}`) + topology (`\secref{cat-topology}`) + CAT-GTR (`\secref{cat-gtr}`) + the data-informed profile move (`\secref{cat-datainformed-profile}`, `--weight-cat-profile-informed`, DB-gated `_stat_db_cat_informed_profile`). Remaining: cross-eval per-(column,class) cache (⊘ deferred — perf only, F5.10). §3 Substitution. |
 | F2.5b DP column clustering / coevolution (cap-2 Potts + cap>2 dynfield) | ✓ | `--sample-tkfdp` / `--sample-dynfield`; archetype-DP + Γ+I + Jain-Neal split-merge, DB+SBC. Named deferrals (adaptive-τ, multi-sweep JN, etc.) in `CLAUDE.md`. |
 | F2.6 Partitioned models | ✓ | Locus partitions via `--shared-tree` (F2.8). Within-locus category partitions: `--partition` (given-label per-column selector; `ts/substmodels/partition-rate.ts`, `\secref{partitionrate}`) — per-category relative rate (linked-rate), OR `--partition-model unlinked-gtr` (each category its OWN GTR frequencies + exchangeabilities, `\secref{partitionunlinked}`). DB-gated (`_stat_db_partition_unlinked`). Per-partition model selection SHIPPED (F2.7 `--partition`). Remaining (named): per-category +Γ shape α_k. |
 | F2.7 ModelFinder-style model-selection sweep | ✓ | `evolmoves model-finder <msa> [--ic aic\|aicc\|bic]` (`ts/model-finder.ts`): fits a menu (nucleotide JC69/K80/HKY85/GTR, protein LG/WAG/JTT/Dayhoff) × {base, +G, +I, +I+G} on a fixed BioNJ guide tree by coordinate-golden-section ML, ranks by IC. Empirical π (+F), n = #sites. Prints ranked table + winner; `--emit-model` writes a winner hint. **`--partition codon\|<ranges>` selects a best model+scheme PER partition SHIPPED** on one shared guide tree (IQ-TREE-style); combined IC = Σ per-partition IC; reduces bit-for-bit to the single-partition sweep. Tests: `model-finder.test.ts` (recovery + IC pins + per-partition reduction/assignment/recovery) + `cli-model-finder.test.ts` (e2e incl. `--partition`). §3 Substitution. |
@@ -235,10 +235,11 @@ vs later where it helps.
 ### 3.3 Substitution models
 
 **Near-term**
-- **F2.5 CAT remaining** (`\secref{cat-scope}`): the moving-alignment column-changing repair
-  (born-only CRP re-seat) is SHIPPED (`\secref{cat-moving-align}`); still open — topology
-  co-sampling; CAT-GTR (shared exchangeabilities over DP classes); data-informed
-  uniformization-Dirichlet profile move; cross-eval per-(column,class) likelihood cache · *(L)*.
+- **F2.5 CAT remaining** (`\secref{cat-scope}`): moving-alignment column repair
+  (`\secref{cat-moving-align}`), topology co-sampling (`\secref{cat-topology}`), CAT-GTR
+  (`\secref{cat-gtr}`), and the data-informed uniformization-Dirichlet profile move
+  (`\secref{cat-datainformed-profile}`, `--weight-cat-profile-informed`) are all SHIPPED + DB-gated;
+  still open — cross-eval per-(column,class) likelihood cache · *(L)*.
 - ~~**F2.13 trace-averaged OutputType→renderer plumbing** for per-site/per-node reports~~
   **SHIPPED (2026-07-10)** — `ts/output-renderers.ts` (`OUTPUT_RENDERERS` = the
   `Map<OutputType, Renderer>` dispatch: `site-quantity`/`site-label`, `node-label`/`node-quantity`,
