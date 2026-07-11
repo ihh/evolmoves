@@ -349,8 +349,8 @@ vs later where it helps.
   empty required inputs; re-categorise "Summed-out MSA" as an indel scheme; lowercase
   "branch-site"; ungrey TKF-DP coupling-matrix output; drop alphabet spell-outs;
   cross-group hint text; aligned option grids; then naive-user QA · *(S each, one M sweep)*.
-- **Strict-clock UI toggle** — enable once strict-clock DB-validation lands (kernel item
-  below) · *(S)*.
+- **Strict-clock UI toggle** — the kernel DB-validation has landed (below), so this web toggle
+  is now UNBLOCKED (add `--strict-clock` to the Trees/clock panel) · *(S)* · web.
 - **`-m` model-file semantics UX** (base/proposal vs plugin targets; FAQ) · *(S)*.
 
 **Near-term — deploy / CI**
@@ -359,8 +359,10 @@ vs later where it helps.
 - **Remove `noindex` meta + robots.txt** when going public · *(S)*.
 
 **Near-term — kernel/CLI adjacent**
-- **strict-clock DB validation** (in progress) — confirm posterior, add regression test,
-  decide on a dedicated shared-rate move beyond `upDownOp` · *(M)*.
+- ~~**strict-clock DB validation**~~ **SHIPPED (2026-07-03)** — `--strict-clock` WIRED +
+  DB-validated (`_stat_strict_clock_prior.test.ts` prior-only recovery + `timetree-strict-clock.test.ts`;
+  the up-down Jacobian κ↓=1 fix). Shared-rate-move question RESOLVED: up-down IS the shared-rate mover
+  (~50–60% accept alongside node-time moves), no dedicated move needed. Fixed-topology in Mode-2 v1.
 - **F4.6 checkpoint/resume CLI flags** (`--checkpoint`/`--resume`/`--snapshot-interval`)
   — **SHIPPED** (single-chain, free-branch-length; bit-identical continuation gated). Deferred:
   `--adapt-weights`/`--time-tree`/`--replica` resume (refused with a clear message), trace-dashboard
