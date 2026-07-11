@@ -170,8 +170,17 @@ export async function buildAnalysisConfig(
     const {
         buildTargetConfig,
         MODE1_TOPOLOGY_MOVES, MODE1_BRANCH_LENGTH_MOVES, MODE2_NATIVE_TOPOLOGY_MOVES, ALIGNMENT_MOVES,
-        FIXED_ALIGNMENT_DISABLED_MOVES, FIXED_TOPOLOGY_DISABLED_MOVES, BEAST_MODE_DISABLED_MOVES,
+        FIXED_ALIGNMENT_DISABLED_MOVES, FIXED_TOPOLOGY_DISABLED_MOVES,
     } = await import('./mcmc-runner');
+    // The Electric Monk fixed-alignment profile's disabled-move set is DECLARED on its descriptor
+    // (`PluginDescriptor.disablesMoves`); the runner applies it from there (see the `opts.electricMonk`
+    // block below).  `ELECTRIC_MONK_DISABLED_MOVES` (mcmc-runner) is the effect-derived canonical set
+    // the descriptor must equal (pinned by the `electric-monk-plugin` membership test).
+    const { factorPluginRegistry, normalizeElectricMonkAlias } = await import('./factor-registry');
+    // Back-compat: `--beast-mode` selects the same profile as `--electric-monk` (+ old manifests
+    // carry `beastMode:true`).  Normalise onto the canonical `electricMonk` opts key up front so the
+    // term registration + move-disable + `indel-pairhmm` override all see one flag.
+    normalizeElectricMonkAlias(opts);
     // F2.9: the ancestral-sequence Gibbs term registered by --summed-out-msa
     // (built below; pushed onto priorTerms once the array exists).
     // eslint-disable-next-line @typescript-eslint/no-explicit-any -- LogTargetTerm, kept loose like priorTerms
@@ -386,19 +395,22 @@ export async function buildAnalysisConfig(
                 log(`Note: --mixdom is fixed-topology in v1; disabling topology move(s) ${requested.join(', ')} (set weight 0). The alignment + within-gap ordering ψ are still co-sampled.\n`);
             }
         }
-        if (opts.beastMode) {
-            // F1.7 BEAST fast mode: a fixed-alignment, indel-OFF, gaps-as-missing-data run
-            // (BEAST/RevBayes semantics — pure Felsenstein on the fixed alignment).  Disable
-            // every RE-ALIGNING move (the alignment moves + the realigning topology moves) +
-            // sliceBranch; the indel factor is dropped via config.indelOff below.  UNLIKE the
-            // fixed-alignment substitution plugins, the NON-realigning topology moves
-            // (pruneGraft/nni/slideNode/timeValidSlide) STAY — BEAST searches topology — as do
-            // the branch-length scaling moves (treeScale/branchSlide).
-            const beastDisabled: (keyof MCMCMoveWeights)[] = [...BEAST_MODE_DISABLED_MOVES];
-            const requested = beastDisabled.filter((k) => (moveWeights[k] ?? 0) > 0);
-            for (const k of beastDisabled) moveWeights[k] = 0;
+        if (opts.electricMonk) {
+            // F1.7 Electric Monk (the "take-the-alignment-on-faith" fixed-alignment profile):
+            // a fixed-alignment, indel-OFF, gaps-as-missing-data run (BEAST/RevBayes semantics —
+            // pure Felsenstein on the fixed alignment).  The disabled move set is DECLARED by the
+            // plugin (`PluginDescriptor.disablesMoves`) — every RE-ALIGNING move (the alignment
+            // moves + the realigning topology moves) + sliceBranch; the indel factor is dropped by
+            // the `electricMonkIndelTarget` term (an `indel-pairhmm` override → 0) registered
+            // below.  UNLIKE the fixed-alignment substitution plugins, the NON-realigning topology
+            // moves (pruneGraft/nni/slideNode/timeValidSlide) STAY — a BEAST-style run searches
+            // topology — as do the branch-length scaling moves (treeScale/branchSlide).
+            const emDesc = factorPluginRegistry.find((p) => p.name === 'electric-monk')!;
+            const emDisabled = (emDesc.disablesMoves ?? []) as (keyof MCMCMoveWeights)[];
+            const requested = emDisabled.filter((k) => (moveWeights[k] ?? 0) > 0);
+            for (const k of emDisabled) moveWeights[k] = 0;
             if (requested.length > 0 && !quiet) {
-                log(`--beast-mode (fixed alignment, gaps as missing data, indel model off): DISABLED re-aligning move(s) [${requested.join(', ')}]. Tree topology (SPR/NNI), branch-length, and substitution-parameter moves stay.\n`);
+                log(`--electric-monk (fixed alignment, gaps as missing data, indel model off): DISABLED re-aligning move(s) [${requested.join(', ')}]. Tree topology (SPR/NNI), branch-length, and substitution-parameter moves stay.\n`);
             }
         }
         const expansionProb = cfg.expansionProb;
@@ -549,6 +561,17 @@ export async function buildAnalysisConfig(
             };
             pushTerm({ type: 'indelRates', opts: indelOpts });
             if (!quiet) log(`Registered indel-parameter resampling (λ,μ,r); Exp(λ) prior mean ${priorMean.toFixed(4)}.\n`);
+        }
+        if (opts.electricMonk) {
+            // F1.7 Electric Monk (fixed-alignment profile): register the `indel-pairhmm`
+            // override → constant 0 (the "indel → constant" plugin piece).  It OWNS the indel
+            // factor, so the base TKF92 pair-HMM is never built (the speed win) and it is auto
+            // mutually-exclusive with the other indel owners (--mixfrag / --sample-indel /
+            // --summed-out-msa / --mixdom) via checkFactorExclusivity + the term-ownership check.
+            // The gaps-as-missing ingest + the re-aligning-move disable are the descriptor's
+            // other two declarative seams (build-run.ts / the move-disable block above).
+            pushTerm({ type: 'electricMonk' });
+            if (!quiet) log('Registered Electric Monk fixed-alignment profile (indel model off — pure Felsenstein substitution over the fixed columns; gaps ingested as missing data; re-aligning moves disabled, tree-search + branch-length + substitution moves stay).\n');
         }
         if (opts.mixfrag) {
             const { MIXFRAG_F2_PFAM } = await import('./substmodels/mixfrag');
@@ -1469,8 +1492,6 @@ export async function buildAnalysisConfig(
             forwardMemoryBudget,
             priorTerms: priorTerms.length > 0 ? priorTerms : undefined,
             finalTarget,
-            // F1.7 BEAST fast mode: drop the indel likelihood factor entirely.
-            indelOff: opts.beastMode ? true : undefined,
             resumeExtra,
             // Live trace: write + fsync each thinned row as it is sampled, so the
             // file is tailable while the chain runs.  Single-chain only; the

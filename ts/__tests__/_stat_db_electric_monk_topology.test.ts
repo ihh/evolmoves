@@ -1,21 +1,22 @@
-// F1.7 BEAST fast mode — the ★ tree-sampler DB gate.
+// F1.7 Electric Monk (fixed-alignment profile; formerly "BEAST fast mode") — the ★ tree-sampler DB gate.
 //
-// A `--beast-mode` chain (indel OFF, fixed alignment, gaps as missing data) must
+// A `--electric-monk` chain (indel OFF, fixed alignment, gaps as missing data) must
 // sample the tree correctly from the PURE-SUBSTITUTION (Felsenstein) posterior.
 // This is proven in TWO complementary halves (cf. [[reason-dont-experiment-for-db]]):
 //
-//   1. `beast-mode-felsenstein.test.ts` proves, BIT-EXACTLY, that the beast-mode
+//   1. `electric-monk-felsenstein.test.ts` proves, BIT-EXACTLY, that the electric-monk
 //      TARGET equals an independent pure-Felsenstein computation (zero indel).  So
 //      the distribution the chain targets IS the pure-substitution posterior.
 //   2. THIS test proves the chain satisfies DETAILED BALANCE w.r.t. that target, by
 //      the house flux-balance methodology (the `_stat_db_*` gates): run the
-//      beast-mode topology sampler (NNI + branch-length moves, indelOff,
-//      gaps-as-missing) on a 4-taxon tree, LUMP by topology (DB is preserved under
-//      any lumping of a reversible chain — the `_stat_db_tkfdp_topology` idiom;
-//      branch lengths, a continuous within-lump coordinate, are excluded from the
-//      key), and check the per-topology-pair flux `N(i→j) ≈ N(j→i)`.
+//      electric-monk topology sampler (NNI + branch-length moves, indel-off via the
+//      `electricMonkIndelTarget` override, gaps-as-missing) on a 4-taxon tree, LUMP by
+//      topology (DB is preserved under any lumping of a reversible chain — the
+//      `_stat_db_tkfdp_topology` idiom; branch lengths, a continuous within-lump
+//      coordinate, are excluded from the key), and check the per-topology-pair flux
+//      `N(i→j) ≈ N(j→i)`.
 //
-// Together: the beast-mode chain samples the pure-Felsenstein posterior correctly.
+// Together: the electric-monk chain samples the pure-Felsenstein posterior correctly.
 // The 4-taxon fixture carries CONFLICTING signal (a spread 3-topology posterior)
 // so all three topologies are well-visited and the flux estimates are reliable.
 import { TKF92Params } from '../tkf';
@@ -24,6 +25,7 @@ import { Alphabet, createDummyAlphabetMapping } from '../sequence';
 import { History, parseStockholm } from '../history';
 import { computeLogSub } from '../mcmc';
 import { runMCMC } from '../mcmc-runner';
+import { electricMonkIndelTarget } from '../substmodels/electric-monk';
 import { parseBranch, GetTreeNodes, degree } from '../tree';
 import { extendedObservedAlphabet, decodeResidue } from '../iupac';
 import { logSumExp } from '../mathutil';
@@ -119,8 +121,8 @@ function collectLeaves(h: History, start: number, blocked: number, leafSet: Set<
     return out;
 }
 
-describe('F1.7 BEAST fast mode — tree sampler DB (flux-balance on the topology lumping)', () => {
-    it('beast-mode chain (NNI + BL moves, indelOff, gaps-missing) is detailed-balanced across topologies', async () => {
+describe('F1.7 Electric Monk — tree sampler DB (flux-balance on the topology lumping)', () => {
+    it('electric-monk chain (NNI + BL moves, indel-off override, gaps-missing) is detailed-balanced across topologies', async () => {
         const params = dnaParams();
 
         // For orientation only: the exact FIXED-BL Felsenstein marginals (the chain
@@ -133,7 +135,8 @@ describe('F1.7 BEAST fast mode — tree sampler DB (flux-balance on the topology
             seed: 20260710,
             numIterations: 120000,
             params,
-            indelOff: true,                     // F1.7 BEAST fast mode
+            // F1.7 Electric Monk: the indel-off profile as a prior term (`indel-pairhmm` → 0).
+            priorTerms: [electricMonkIndelTarget()],
             moveWeights: {
                 nni: 1.0,                        // topology-only; NNI mixes all 3 four-taxon topologies
                 pruneGraft: 0.0, pruneGraftAlign: 0.0, nniAlign: 0.0,
@@ -161,7 +164,7 @@ describe('F1.7 BEAST fast mode — tree sampler DB (flux-balance on the topology
         const total = [...occupancy.values()].reduce((a, b) => a + b, 0);
 
         // eslint-disable-next-line no-console
-        console.log('\n=== F1.7 beast-mode topology sampler (flux-balance DB) ===');
+        console.log('\n=== F1.7 electric-monk topology sampler (flux-balance DB) ===');
         topologies.forEach((t, i) => {
             const k = topologyKey(buildHistory(newickFor(t.cherry)));
             // eslint-disable-next-line no-console

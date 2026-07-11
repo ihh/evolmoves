@@ -113,32 +113,47 @@ Recent landmarks (do **not** re-open these as if open — they are done):
   per-partition empirical base FREQUENCIES (v1 shares whole-alignment π, like the tree); ML-optimised
   (vs empirical) base frequencies; a proper Nelder-Mead for the GTR 5-D fit (coordinate-golden is adequate
   but slow on the full menu — restrict `--models`/`--schemes` for speed).
-### F1.7 BEAST fast mode — Phase 1 MVP SHIPPED (2026-07-10, spec reuse — no new LaTeX)
-- **`--beast-mode`**: a fixed-alignment, gaps-as-missing-data, indel-OFF PROFILE (a config/manifest
-  profile, NOT a forked code path) that runs the standard BEAST/RevBayes fixed-alignment analysis —
-  pure Felsenstein substitution over the fixed columns, no TKF92 indel factor. Three orthogonal seams:
-  (1) **`TargetConfig.indelOff`** (`ts/mcmc.ts`) drops the WHOLE indel block in `makeTargetLogLikelihood`
-  + `makeTargetLogLikelihoodComponents` (`logIndel=0`) — the per-branch `TKF92JointPairHMM`+gap block is
-  not even BUILT; (2) **gaps→wildcard ingest remap** (`ts/iupac.ts` `decodeResidue(...,gapsAsMissing)` +
-  `ts/evolbrew/build-run.ts` `tolerantInput(...,gapsAsMissing)`, gated on `opts.beastMode`) makes a gap a
-  full-ambiguity leaf (all-ones = missing data) so the alignment is gap-free/rectangular and the peel
-  spans the whole tree — reuses the EXISTING IUPAC `extendedObservedAlphabet` wildcard path, zero new
-  column code; (3) **`BEAST_MODE_DISABLED_MOVES`** (`ts/mcmc-runner.ts` = `ALIGNMENT_MOVES` ∪
-  `REALIGNING_TOPOLOGY_MOVES` ∪ `sliceBranch`, run-analysis block) zeroes every RE-aligning move but KEEPS
-  the non-realigning topology moves (`pruneGraft`/`nni`/`slideNode`/`timeValidSlide` — BEAST searches
-  topology) + branch-length + substitution-parameter moves.
-- **★ The make-or-break gate**: `beast-mode-felsenstein.test.ts` — a `--beast-mode` target likelihood
-  equals an INDEPENDENT pure-Felsenstein `computeLogSub` over the fixed alignment **bit-exactly**
-  (`Object.is`), with zero indel contribution (`L_off = L_full − logIndel` to 12 dp); gaps-as-missing
-  yields a rectangular history + leaves the substitution likelihood unchanged (wildcard = summed out);
-  default-off (`{}`/`indelOff:false`) is byte-identical to base TKF92. Plus `beast-mode-moves.test.ts`
-  (disabled-set membership + the run-analysis zeroing + `buildTargetConfig(indelOff)` threading).
-- **No new LaTeX** (the missing-data / Felsenstein math is already specced; the proposal confirmed MVP
-  needs none). **Deferred (named):** Phase 2 incremental dirty-node CLV cache (the real BEAST-parity
-  speed lever); gaps-as-missing on the tree-less BioNJ warm-start path (v1 wires it for the
-  Stockholm-with-tree fixed-alignment ingest — the canonical BEAST case; the BioNJ path still treats
-  gaps as absence); `validateComposition` exclusivity (`--beast-mode` ⊥ `--sample-indel`/`--mixfrag`/
-  statistical-alignment plugins). Design: `doc/proposals/beast-fast-mode.md`.
+### F1.7 Electric Monk Mode (fixed-alignment profile) — PLUGIN RE-ARCHITECTURE SHIPPED (2026-07-10, task #35, no new LaTeX)
+- **`--electric-monk`** (Douglas Adams' Electric Monk believes things so you don't have to — here it
+  believes the input alignment so the sampler doesn't co-sample it; formerly `--beast-mode`, kept as a
+  documented back-compat ALIAS). A fixed-alignment, gaps-as-missing-data, indel-OFF profile — pure
+  Felsenstein substitution over the fixed columns — now built from FOUR composable declarative pieces,
+  REPLACING the old three ad-hoc core seams (`TargetConfig.indelOff` is GONE):
+  (1) **Indel → constant**: an `ownsIndel` `FactorPluginDescriptor` `electric-monk` (`ts/factor-registry.ts`);
+  `electricMonkIndelTarget()` (`ts/substmodels/electric-monk.ts`) is a `factorOverrideTerm` registering an
+  `indel-pairhmm` override returning CONSTANT `logIndel=0` — flows through the SAME override branch in
+  `makeTargetLogLikelihood`/`makeTKFLogLikelihoodComponents` (`ts/mcmc.ts`) that MixFrag uses, so the
+  per-branch `TKF92JointPairHMM`+gap block is never BUILT (the perf win). As an `ownsIndel` owner it is
+  AUTO mutually-exclusive with `--mixfrag`/`--summed-out-msa`/MixDom via `checkFactorExclusivity` +
+  `validateComposition` (the 'indel-factor' group), and `--sample-indel` is refused (the indel model is off
+  ⇒ no rates to sample); COMPOSES with any substitution owner (GTR/CAT/+Γ/+I/codon — verified).
+  (2) **Gap-wildcard alphabet**: declarative `PluginDescriptor.ingestGapsAsMissing?` (`ts/plugin-registry.ts`),
+  consumed by `ingestGapsAsMissingActive(opts)` in `ts/evolbrew/build-run.ts` (`decodeResidue(...,gapsAsMissing)`
+  — the EXISTING IUPAC `extendedObservedAlphabet` wildcard path).
+  (3) **Rectangular-alignment precondition**: `assertRectangularFixedAlignment` at ingest (all rows incl. gaps
+  equal length; `validateComposition` is a config-time gate with no alignment data, so this DATA precondition
+  is enforced at ingest with a clear error).
+  (4) **Disable realigning moves**: declarative `PluginDescriptor.disablesMoves?` (the `requiresBinaryTree`
+  pattern), applied generically in `ts/run-analysis.ts`, = the effect-derived `ELECTRIC_MONK_DISABLED_MOVES`
+  (`ts/mcmc-runner.ts` = `ALIGNMENT_MOVES` ∪ `REALIGNING_TOPOLOGY_MOVES` ∪ `sliceBranch`) — zeroes every
+  RE-aligning move but KEEPS the non-realigning topology (`pruneGraft`/`nni`/`slideNode`/`timeValidSlide` —
+  a BEAST-style run searches topology) + branch-length + substitution-parameter moves.
+- **Naming**: `--electric-monk` (primary, opts key `electricMonk`) / `--beast-mode` (alias, key `beastMode`);
+  `normalizeElectricMonkAlias(opts)` sets `electricMonk ||= beastMode` early on every path so old manifests
+  carrying `beastMode:true` and the descriptor's `flagKey` both resolve. Term-codec spec `electricMonk`.
+- **★ The make-or-break gate**: `electric-monk-felsenstein.test.ts` — a `--electric-monk` target likelihood
+  equals an INDEPENDENT pure-Felsenstein `computeLogSub` over the fixed alignment **bit-exactly** (`Object.is`,
+  via the plugin's override config), zero indel contribution (`L_off = L_full − logIndel` to 12 dp);
+  gaps-as-missing yields a rectangular history + leaves the substitution likelihood unchanged (wildcard =
+  summed out); default-off (`{}`) byte-identical to base TKF92. Plus `electric-monk-moves.test.ts` (the
+  descriptor `disablesMoves` === `ELECTRIC_MONK_DISABLED_MOVES` membership pin + the run-analysis zeroing +
+  the constant-0 override term) + `_stat_db_electric_monk_topology.test.ts` (tree-sampler DB via
+  `priorTerms:[electricMonkIndelTarget()]`).
+- **No new LaTeX** (the missing-data / Felsenstein math is already specced). **Deferred (named):** Phase 2
+  incremental dirty-node CLV cache in `felsenstein.ts` (the real BEAST-parity speed lever — a SEPARATE
+  follow-up, NOT built here); gaps-as-missing on the tree-less BioNJ warm-start path (v1 wires it for the
+  Stockholm-with-tree fixed-alignment ingest — the canonical case; the BioNJ path still treats gaps as
+  absence). Design: `doc/proposals/beast-fast-mode.md`.
 
 ### F3.6 BEAST compatibility — `evolmoves import` CLI + S3 corpus SHIPPED (2026-07-10)
 - **`evolmoves import <xml> [-o dir]`** (`ts/cli/evolmoves.ts`, a thin fs wrapper over the
