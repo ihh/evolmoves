@@ -14,11 +14,21 @@ import {
     closeChain, reopenChain, setAllowlist, setBanlist, setMaxIterations, getChainStatus,
     type SchedulerOpts, type ManifestInput,
 } from './ledger-handlers';
+import { getRank, getRankboard } from './rank';
 import type { StoragePort } from './storage';
 import type { SignedBlock, KeyClaim } from './block';
 
-/** Config the dispatch needs — the anchors + scheduler tuning + the GPU reputation discount. */
-export interface LedgerDispatchConfig { anchors: Map<string, number>; scheduler: SchedulerOpts; alphaGpu?: number; }
+/** Config the dispatch needs — the anchors + scheduler tuning + the GPU reputation discount + the anti-spam
+ *  PoW difficulty + the rank burn-forfeit multiplier. */
+export interface LedgerDispatchConfig {
+    anchors: Map<string, number>;
+    scheduler: SchedulerOpts;
+    alphaGpu?: number;
+    /** Anti-spam proof-of-work difficulty (leading zero bits) required to POST a block; 0 ⇒ disabled. */
+    powBits?: number;
+    /** Rank forfeit multiplier per burn event; 0 (default) ⇒ a burn TOTALLY forfeits accrued rank. */
+    burnPenalty?: number;
+}
 
 /** A transport-normalised request.  `body` is the already-parsed JSON (or `{}` for a bodyless GET). */
 export interface LedgerRequest {
@@ -48,7 +58,7 @@ export async function dispatchLedgerRequest(
         return { status: r.ok ? 200 : 400, body: r };
     }
     if (m === 'POST' && p === '/block') {
-        const r = await postBlock(store, req.body as SignedBlock, now);
+        const r = await postBlock(store, req.body as SignedBlock, now, { powBits: cfg.powBits });
         return { status: r.status === 'rejected' ? 400 : 200, body: r };
     }
     if (m === 'POST' && p === '/keyclaim') {
@@ -61,6 +71,13 @@ export async function dispatchLedgerRequest(
     }
     if (m === 'GET' && p === '/leaderboard') {
         return { status: 200, body: await getLeaderboard(store, cfg.alphaGpu) };
+    }
+    // Rank = EigenTrust reputation × verified-work accrual × forfeit-on-burn (see `./rank`). Pure read.
+    if (m === 'GET' && p === '/rankboard') {
+        return { status: 200, body: await getRankboard(store, { burnPenalty: cfg.burnPenalty }) };
+    }
+    if (m === 'GET' && p === '/rank') {
+        return { status: 200, body: await getRank(store, query.signer ?? '', { burnPenalty: cfg.burnPenalty }) };
     }
     if (m === 'GET' && p.startsWith('/data/')) {
         const r = await getData(store, p.slice('/data/'.length));

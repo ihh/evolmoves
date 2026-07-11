@@ -23,7 +23,7 @@ Parameters:
     Type: String
     Default: evolbrew-ledger
     Description: >
-      Prefix for the four DynamoDB table names (<prefix>-manifests|-blocks|-keyclaims|-reputation).
+      Prefix for the DynamoDB table names (<prefix>-manifests|-blocks|-keyclaims|-reputation|-burns).
       MUST match LEDGER_TABLE_PREFIX passed to the Lambdas (wired below).
   LedgerAnchors:
     Type: String
@@ -43,6 +43,18 @@ Parameters:
     Type: Number
     Default: 0.5
     Description: CPU→GPU reputation discount (repGpu = alpha * repCpu) on the leaderboard.
+  LedgerPowBits:
+    Type: Number
+    Default: 0
+    Description: >
+      Anti-spam proof-of-work difficulty (leading zero bits required on the (blockId, signer) hashcash
+      challenge to POST a block). 0 disables PoW (backward-compatible); ~16-20 is a modest submission tax.
+  LedgerBurnPenalty:
+    Type: Number
+    Default: 0
+    Description: >
+      Rank forfeit multiplier applied per burn event. 0 (default) makes a single burn a TOTAL forfeit of
+      accrued rank ("forfeited-on-burn"); a value in (0,1) makes a burn a partial discount.
   RecomputeSchedule:
     Type: String
     Default: rate(1 hour)
@@ -61,6 +73,8 @@ Globals:
         LEDGER_THRESHOLD: !Ref LedgerThreshold
         LEDGER_COOLDOWN_MS: !Ref LedgerCooldownMs
         LEDGER_GPU_ALPHA: !Ref LedgerGpuAlpha
+        LEDGER_POW_BITS: !Ref LedgerPowBits
+        LEDGER_BURN_PENALTY: !Ref LedgerBurnPenalty
 
 Resources:
   # --- DynamoDB tables (PAY_PER_REQUEST; see ts/ledger/dynamodb-store.ts for the access-pattern rationale) ---
@@ -123,6 +137,17 @@ Resources:
       KeySchema:
         - { AttributeName: signerId, KeyType: HASH }
 
+  # Append-only burn ledger (a caught invalid/dishonest block ⇒ forfeit-on-burn in the rank formula).
+  BurnsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub '${TablePrefix}-burns'
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - { AttributeName: id, AttributeType: S }
+      KeySchema:
+        - { AttributeName: id, KeyType: HASH }
+
   # --- HTTP API (v2) ---
 
   LedgerHttpApi:
@@ -152,6 +177,7 @@ Resources:
         - DynamoDBCrudPolicy: { TableName: !Ref BlocksTable }
         - DynamoDBCrudPolicy: { TableName: !Ref KeyClaimsTable }
         - DynamoDBCrudPolicy: { TableName: !Ref ReputationTable }
+        - DynamoDBCrudPolicy: { TableName: !Ref BurnsTable }
       Events:
         Proxy:
           Type: HttpApi
