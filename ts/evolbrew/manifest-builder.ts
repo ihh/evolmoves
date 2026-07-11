@@ -13,7 +13,7 @@
  * never pulls `plugin-registry-index` (whose tree-prior registry dynamic-imports heavy kernel
  * modules).  No `fs`, no `commander`, no term factories.  Safe in `ts/browser.ts` / the Vite app.
  */
-import { OPTION_SPECS, optionSpecsFor, parseOptions, ParsedOptions } from '../options-spec';
+import { OPTION_SPECS, optionSpecsFor, parseOptions, ParsedOptions, isNegationBoolean } from '../options-spec';
 import { PluginDescriptor, exclusiveGroupsOf, pluginsDeclaredConflict, pluginServesAlphabet } from '../plugin-registry';
 
 /** The run-manifest shape (mirrors `RunManifest` in `cli/evolmoves.ts`; kept here browser-safe). */
@@ -382,6 +382,15 @@ export function buildManifestOptions(config: BuilderConfig, plugins: PluginDescr
     // `options` is exactly the set of flags a real run carries — nothing spurious, nothing missing.
     for (const k of Object.keys(parsed)) {
         if (parsed[k] === undefined) delete parsed[k];
+    }
+    // A `--no-…` negation boolean (`realignOnlyWhenNecessary`, `minimalRealignEnvelope`,
+    // `gtrNormalize`, `cmixtureNormalize`) defaults to TRUE (feature ON).  `coerceOption` now maps an
+    // absent one to `true`, so at its default it must be OMITTED — matching the CLI's absence-of-flag
+    // (default-on) semantics that `launch` reproduces (`opts.x !== false` reads an OMITTED key as ON).
+    // Emit it ONLY when the user flipped it OFF (`false`); that faithfully encodes the "preserve
+    // alignments"/"unit-rate normalize" toggles instead of the old always-`false` (reflective) bug.
+    for (const s of specByKey.values()) {
+        if (isNegationBoolean(s) && parsed[s.key] === true) delete parsed[s.key];
     }
     // `manifest` is never part of a run-config (it's the write target); never emit it.
     delete parsed.manifest;

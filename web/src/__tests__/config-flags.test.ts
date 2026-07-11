@@ -141,6 +141,59 @@ describe('Sampler intent redesign — derived global-policy visibility (incremen
     });
 });
 
+describe('Negation-boolean encoding (--no-… flags: "Preserve alignments when DB-safe" toggle)', () => {
+    const base: BuilderConfig = { activePlugins: ['constant-coalescent'], optionValues: {} };
+    // The commander keys are the POSITIVE names; the flag is `--no-…` and DEFAULTS TO TRUE (feature ON).
+    const NEGATION_KEYS = ['realignOnlyWhenNecessary', 'minimalRealignEnvelope', 'gtrNormalize', 'cmixtureNormalize'];
+
+    test('the spec identifies these as --no-… negation flags (sanity: the fix keys off the cliFlag)', () => {
+        for (const k of NEGATION_KEYS) {
+            const spec = SPEC_BY_KEY.get(k);
+            expect(spec).toBeDefined();
+            expect(spec!.kind).toBe('boolean');
+            expect(spec!.cliFlag.startsWith('--no-')).toBe(true);
+            expect(spec!.default).toBeUndefined();   // no seeded default ⇒ commander's built-in --no- default (true)
+        }
+    });
+
+    test('LOAD-BEARING: the DEFAULT config OMITS every negation-boolean key ⇒ launch reproduces default-ON', () => {
+        // The old bug: `!!undefined` coerced each absent negation flag to `false`, so the default manifest
+        // carried `realignOnlyWhenNecessary: false` etc. — which `launch` reads as "feature turned OFF"
+        // (`opts.x !== false` is false), silently DISABLING a default-on feature.  Now they are omitted,
+        // matching the CLI's absence-of-flag (default-on) semantics.
+        const opts = buildManifestOptions(base, PLUGINS);
+        for (const k of NEGATION_KEYS) {
+            expect(k in opts).toBe(false);                         // omitted ⇒ absent from the manifest
+            // launch consumes `opts.x !== false`; an omitted key ⇒ undefined ⇒ ENABLED (default).
+            expect((opts as Record<string, unknown>)[k] !== false).toBe(true);
+        }
+    });
+
+    test('toggling "preserve alignments" OFF encodes realignOnlyWhenNecessary=false ⇒ launch DISABLES it', () => {
+        // The Moves panel writes `false` when the checkbox is unticked (undefined when default/ticked).
+        const opts = buildManifestOptions({ ...base, optionValues: { realignOnlyWhenNecessary: false } }, PLUGINS);
+        expect(opts.realignOnlyWhenNecessary).toBe(false);         // the flip IS encoded now (was reflective)
+        expect(opts.realignOnlyWhenNecessary !== false).toBe(false); // launch reads it as DISABLED
+        // The untouched sibling stays at its default (omitted / ON).
+        expect('minimalRealignEnvelope' in opts).toBe(false);
+    });
+
+    test('toggling "minimal realign envelope" OFF encodes minimalRealignEnvelope=false ⇒ launch DISABLES it', () => {
+        const opts = buildManifestOptions({ ...base, optionValues: { minimalRealignEnvelope: false } }, PLUGINS);
+        expect(opts.minimalRealignEnvelope).toBe(false);
+        expect(opts.minimalRealignEnvelope !== false).toBe(false);
+        expect('realignOnlyWhenNecessary' in opts).toBe(false);   // sibling untouched ⇒ omitted ⇒ ON
+    });
+
+    test('a positive boolean at its default STILL emits false (unchanged) — only --no-… flags are omitted', () => {
+        // The fix is surgical: positive booleans (default OFF, read as `if (opts.x)`) keep the old `false`
+        // encoding, so nothing but the four negation flags changes in the default manifest.
+        const opts = buildManifestOptions(base, PLUGINS);
+        expect(opts.electricMonk).toBe(false);
+        expect(opts.gpu).toBe(false);
+    });
+});
+
 describe('Value-flag plugin input labels', () => {
     test.each([
         ['branchOmega', 'Foreground taxa (comma-separated)'],
