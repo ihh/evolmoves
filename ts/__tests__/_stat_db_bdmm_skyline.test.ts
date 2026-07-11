@@ -71,6 +71,21 @@ function mode2State(Re: number[], delta: number, s: number, mig: number[]): Chai
     ]);
     return { history: emptyHistory(), extra };
 }
+/** Vector-δ/s/mig state for the skyline δ/s/mig term (δ,s length L; mig length L·K(K−1) interval-major). */
+function mode2StateSky(Re: number[], delta: number[], s: number[], mig: number[]): ChainState {
+    const cr = new Map<BranchKey, number>(); for (const bk of tree) cr.set(bk, 1.0);
+    const extra = new Map<string, StateSlot>([
+        ['tree.nodeTimes', nodeTimesStateSlot(nodeTimes)],
+        ['tree.clockRates', clockRatesStateSlot(cr)],
+        ['tree.root', rootStateSlot(root)],
+        ['bdmm.Re', { kind: 'RealArray', value: Re.slice() }],
+        ['bdmm.delta', { kind: 'RealArray', value: delta.slice() }],
+        ['bdmm.s', { kind: 'RealArray', value: s.slice() }],
+        ['bdmm.migration', { kind: 'RealArray', value: mig.slice() }],
+    ]);
+    return { history: emptyHistory(), extra };
+}
+
 function marginalTV(a: number[], wa: number[], b: number[], wb: number[], lo: number, hi: number, bins: number): number {
     const ha = new Array(bins).fill(0), hb = new Array(bins).fill(0);
     let sa = 0, sb = 0;
@@ -173,5 +188,99 @@ describe('BDMM SKYLINE (per-(interval,type) R_e, δ, s, migration) slides — de
         expect(marginalTV(ssS, unit, rs, rw, 0, 1, 20)).toBeLessThan(0.05);                 // s
         expect(marginalTV(scol[5], unit, cols[5], rw, 0, 8, 25)).toBeLessThan(0.05);        // m_01
         expect(marginalTV(scol[6], unit, cols[6], rw, 0, 8, 25)).toBeLessThan(0.05);        // m_10
+    });
+
+    // -------------------------------------------------------------------------------------------
+    // Task 2: δ, s AND migration ALSO piecewise-constant per interval (skyline δ/s/mig).
+    // -------------------------------------------------------------------------------------------
+    it('the skyline δ/s/mig slides sample the exact per-interval posterior (2-type, L=2, ASYMMETRIC migration)', () => {
+        // Everything is now per-interval: R_e (length L·K=4), δ (L=2), s (L=2), migration (L·K(K−1)=4,
+        // interval-major [m01^0,m10^0,m01^1,m10^1]).  Independent IS reference draws all 12 params from
+        // the priors and weights by the skyline density.  SMOKE-tunable BDMM_SKYD_DB_ITERS / BDMM_SKYD_IS_N.
+        const density = (Re: number[], delta: number[], s: number[], mig: number[]): number => {
+            const lambdaSky: number[][] = [], muSky: number[][] = [], psiSky: number[][] = [];
+            for (let ell = 0; ell < L; ell++) {
+                const lam: number[] = [], mu: number[] = [], psi: number[] = [];
+                for (let i = 0; i < K; i++) { const q = lambdaMuPsiFromReDeltaS(Re[ell * K + i], delta[ell], s[ell]); lam.push(q.lambda); mu.push(q.mu); psi.push(q.psi); }
+                lambdaSky.push(lam); muSky.push(mu); psiSky.push(psi);
+            }
+            const migSky = [mig.slice(0, 2), mig.slice(2, 4)];
+            return bdmmLogDensitySkyline(tree, nodeTimes, typeOf, K, CHANGE_TIMES, lambdaSky, muSky, psiSky, migSky[0], RHO, COND, undefined, SUBSTEPS, undefined, migSky);
+        };
+        const term = bdmmTerm({
+            types: ['t0', 't1'], intervals: L, samplingFraction: RHO, conditionOnSampling: COND,
+            rePriorLogMean: RE_LM, rePriorLogSd: RE_LS, deltaPriorRate: DELTA_RATE, migPriorRate: MIG_RATE,
+            subSteps: SUBSTEPS, skylineDelta: true, skylineS: true, skylineMig: true,
+        });
+        const logTarget = (st: ChainState) => term.logProb(st);
+
+        // --- IS reference -------------------------------------------------------------------------
+        const refRng = mersenneTwisterRNG(20260711);
+        const NIS = Number(process.env.BDMM_SKYD_IS_N ?? 600_000);
+        // columns: Re0^0,Re1^0,Re0^1,Re1^1, δ^0,δ^1, m01^0,m10^0,m01^1,m10^1  (+ s^0,s^1 tracked separately)
+        const cols: number[][] = Array.from({ length: 10 }, () => [] as number[]);
+        const rs0: number[] = [], rs1: number[] = [], rw: number[] = [];
+        let swSum = 0, sw2Sum = 0;
+        for (let i = 0; i < NIS; i++) {
+            const Re = [0, 0, 0, 0].map(() => Math.exp(RE_LM + RE_LS * gauss(refRng)));
+            const delta = [0, 0].map(() => { let u = refRng(); while (u <= 0) u = refRng(); return -Math.log(u) / DELTA_RATE; });
+            const s = [refRng(), refRng()];
+            const mig = [0, 0, 0, 0].map(() => { let u = refRng(); while (u <= 0) u = refRng(); return -Math.log(u) / MIG_RATE; });
+            const ld = density(Re, delta, s, mig);
+            if (!Number.isFinite(ld)) continue;
+            const w = Math.exp(ld);
+            for (let c = 0; c < 4; c++) cols[c].push(Re[c]);
+            cols[4].push(delta[0]); cols[5].push(delta[1]);
+            cols[6].push(mig[0]); cols[7].push(mig[1]); cols[8].push(mig[2]); cols[9].push(mig[3]);
+            rs0.push(s[0]); rs1.push(s[1]); rw.push(w);
+            swSum += w; sw2Sum += w * w;
+        }
+        const ess = (swSum * swSum) / sw2Sum;
+        expect(ess).toBeGreaterThan(0.01 * rw.length);   // 12-D IS reference non-degenerate
+
+        // --- The sampler --------------------------------------------------------------------------
+        const mcRng = mersenneTwisterRNG(11223);
+        const ops = term.operators;
+        let st = mode2StateSky([2, 2, 2, 2], [1.5, 1.5], [0.4, 0.4], [1.5, 1.5, 1.5, 1.5]);
+        let cur = logTarget(st);
+        const ITERS = Number(process.env.BDMM_SKYD_DB_ITERS ?? 1_600_000);
+        const BURN = Math.floor(ITERS * 0.1), THIN = 4;
+        const scol: number[][] = Array.from({ length: 10 }, () => [] as number[]);
+        const ss0: number[] = [], ss1: number[] = [];
+        for (let it = 0; it < ITERS; it++) {
+            const op = ops[it % ops.length];
+            const { proposed, logHR } = op.propose(st, mcRng);
+            const prop = logTarget(proposed);
+            const logAcc = logHR + (prop - cur);
+            let u = mcRng(); while (u <= 0) u = mcRng();
+            if (Math.log(u) < logAcc) { st = proposed; cur = prop; }
+            if (it >= BURN && it % THIN === 0) {
+                const re = st.extra.get('bdmm.Re')!.value as number[];
+                for (let c = 0; c < 4; c++) scol[c].push(re[c]);
+                const d = st.extra.get('bdmm.delta')!.value as number[];
+                scol[4].push(d[0]); scol[5].push(d[1]);
+                const m = st.extra.get('bdmm.migration')!.value as number[];
+                scol[6].push(m[0]); scol[7].push(m[1]); scol[8].push(m[2]); scol[9].push(m[3]);
+                const sv = st.extra.get('bdmm.s')!.value as number[];
+                ss0.push(sv[0]); ss1.push(sv[1]);
+            }
+        }
+        const unit = scol[0].map(() => 1);
+        const wmean = (x: number[]) => { let a = 0, w = 0; for (let i = 0; i < x.length; i++) { a += rw[i] * x[i]; w += rw[i]; } return a / w; };
+        const smean = (a: number[]) => a.reduce((p, x) => p + x, 0) / a.length;
+
+        // Means: all 4 R_e, both per-interval δ, both s, all 4 migration entries.
+        for (let c = 0; c < 10; c++) expect(smean(scol[c])).toBeCloseTo(wmean(cols[c]), 0);
+        expect(smean(ss0)).toBeCloseTo(wmean(rs0), 1);
+        expect(smean(ss1)).toBeCloseTo(wmean(rs1), 1);
+        // Marginal TV: per-interval δ, per-interval s, per-interval migration.
+        expect(marginalTV(scol[4], unit, cols[4], rw, 0, 6, 25)).toBeLessThan(0.05);   // δ^0
+        expect(marginalTV(scol[5], unit, cols[5], rw, 0, 6, 25)).toBeLessThan(0.05);   // δ^1
+        expect(marginalTV(ss0, unit, rs0, rw, 0, 1, 20)).toBeLessThan(0.05);           // s^0
+        expect(marginalTV(ss1, unit, rs1, rw, 0, 1, 20)).toBeLessThan(0.05);           // s^1
+        expect(marginalTV(scol[6], unit, cols[6], rw, 0, 8, 25)).toBeLessThan(0.05);   // m01^0
+        expect(marginalTV(scol[7], unit, cols[7], rw, 0, 8, 25)).toBeLessThan(0.05);   // m10^0
+        expect(marginalTV(scol[8], unit, cols[8], rw, 0, 8, 25)).toBeLessThan(0.05);   // m01^1
+        expect(marginalTV(scol[9], unit, cols[9], rw, 0, 8, 25)).toBeLessThan(0.05);   // m10^1
     });
 });

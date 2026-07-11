@@ -168,3 +168,104 @@ describe('BDMM (R_e-vec, δ, s, migration) slides — detailed balance (P2)', ()
         expect(marginalTV(sm1, unit, rm1, rw, 0, 8, 25)).toBeLessThan(0.05);
     });
 });
+
+// A strongly leaf-type-ASYMMETRIC fixture (5 type-0, 1 type-1) plus a SMALL-migration prior (below)
+// so the root/origin lineage strongly leans type 0 ⇒ the sampled origin type-frequency π has a
+// genuinely NON-uniform posterior (π_0 pulled well above 1/2).
+const typeOfOF = new Map<Node, number>([[0, 0], [1, 0], [2, 0], [3, 0], [4, 0], [5, 1]]);
+const leafTypeOF: Record<number, string> = { 0: 't0', 1: 't0', 2: 't0', 3: 't0', 4: 't0', 5: 't1' };
+const OF_MIG_RATE = 4;   // small migration (mean 0.25) so the root-type signal survives ⇒ π clearly non-uniform
+function historyOF(): History {
+    return {
+        pairwise: new PairwiseAlignmentMap(), tree, branchLength: new Map(),
+        nodeName: { nodeToName: new Map(), nameToNode: new Map() }, seqs: new Map(), seqLen: new Map(),
+        leafAnnotations: new Map([['phylogeography.deme',
+            new Map(Object.entries(leafTypeOF).map(([n, d]) => [Number(n), d])) as Map<Node, unknown>]]),
+    };
+}
+function mode2StateOF(Re: number[], delta: number, s: number, mig: number[], pi: number[]): ChainState {
+    const clockRates = new Map<BranchKey, number>();
+    for (const bk of tree) clockRates.set(bk, 1.0);
+    const extra = new Map<string, StateSlot>([
+        ['tree.nodeTimes', nodeTimesStateSlot(nodeTimes)],
+        ['tree.clockRates', clockRatesStateSlot(clockRates)],
+        ['tree.root', rootStateSlot(root)],
+        ['bdmm.Re', { kind: 'RealArray', value: Re.slice() }],
+        ['bdmm.delta', { kind: 'RealArray', value: [delta] }],
+        ['bdmm.s', { kind: 'RealArray', value: [s] }],
+        ['bdmm.migration', { kind: 'RealArray', value: mig.slice() }],
+        ['bdmm.originFreq', { kind: 'RealArray', value: pi.slice() }],
+    ]);
+    return { history: historyOF(), extra };
+}
+
+describe('BDMM sampled origin-frequency π slide — detailed balance (Task 1)', () => {
+    it('the originFreq Dirichlet slide recovers the NON-uniform π posterior (2-type, asymmetric leaves)', () => {
+        // The origin type-frequency π is sampled (Dirichlet(α=1) prior, flat over the simplex); the
+        // full posterior π(R_e,δ,s,m,π | tree) ∝ exp(bdmmLogDensity(…,π)) · priors is validated against
+        // an INDEPENDENT importance-sampling reference (draw all params incl. π~Dir(1) from the priors,
+        // weight by the density).  SMOKE-tunable via BDMM_OF_DB_ITERS / BDMM_OF_IS_N.  A COARSE RK4 grid
+        // is shared by sampler + reference (DB-exact at any resolution — same density code) to keep it cheap.
+        const OF_SUBSTEPS = 80;
+        const density = (Re: number[], delta: number, s: number, mig: number[], pi: number[]): number => {
+            const lambda: number[] = [], mu: number[] = [], psi: number[] = [];
+            for (const r of Re) { const q = lambdaMuPsiFromReDeltaS(r, delta, s); lambda.push(q.lambda); mu.push(q.mu); psi.push(q.psi); }
+            return bdmmLogDensity(tree, nodeTimes, typeOfOF, K, lambda, mu, psi, mig, RHO, COND, pi, OF_SUBSTEPS);
+        };
+        const term = bdmmTerm({
+            types: ['t0', 't1'], samplingFraction: RHO, conditionOnSampling: COND,
+            rePriorLogMean: RE_LM, rePriorLogSd: RE_LS, deltaPriorRate: DELTA_RATE, migPriorRate: OF_MIG_RATE,
+            subSteps: OF_SUBSTEPS, sampleOriginFreq: true, originFreqPriorAlpha: 1,
+        });
+        const logTarget = (st: ChainState) => term.logProb(st);
+
+        // --- IS reference: draw params + π~Dir(1) [= (u, 1−u), u~Uniform] from the priors -----------
+        const refRng = mersenneTwisterRNG(20260710);
+        const NIS = Number(process.env.BDMM_OF_IS_N ?? 300_000);
+        const rpi0: number[] = [], rw: number[] = [];
+        let swSum = 0, sw2Sum = 0;
+        for (let i = 0; i < NIS; i++) {
+            const Re = [Math.exp(RE_LM + RE_LS * gauss(refRng)), Math.exp(RE_LM + RE_LS * gauss(refRng))];
+            let u = refRng(); while (u <= 0) u = refRng();
+            const delta = -Math.log(u) / DELTA_RATE;
+            const s = refRng();
+            let u0 = refRng(); while (u0 <= 0) u0 = refRng();
+            let u1 = refRng(); while (u1 <= 0) u1 = refRng();
+            const mig = [-Math.log(u0) / OF_MIG_RATE, -Math.log(u1) / OF_MIG_RATE];
+            const p0 = refRng();                                 // π ~ Dirichlet(1,1) ⇒ π_0 ~ Uniform(0,1)
+            const pi = [p0, 1 - p0];
+            const ld = density(Re, delta, s, mig, pi);
+            if (!Number.isFinite(ld)) continue;
+            const w = Math.exp(ld);
+            rpi0.push(pi[0]); rw.push(w);
+            swSum += w; sw2Sum += w * w;
+        }
+        const ess = (swSum * swSum) / sw2Sum;
+        expect(ess).toBeGreaterThan(0.03 * rw.length);
+
+        // --- The sampler: cycle all slides (incl. originFreqSlide) with the runner's accept rule -----
+        const mcRng = mersenneTwisterRNG(97531);
+        const ops = term.operators;
+        let st = mode2StateOF([2, 2], 1.5, 0.4, [0.25, 0.25], [0.5, 0.5]);
+        let cur = logTarget(st);
+        const ITERS = Number(process.env.BDMM_OF_DB_ITERS ?? 360_000), BURN = Math.floor(0.1 * (process.env.BDMM_OF_DB_ITERS ? Number(process.env.BDMM_OF_DB_ITERS) : 360_000)), THIN = 4;
+        const spi0: number[] = [];
+        for (let it = 0; it < ITERS; it++) {
+            const op = ops[it % ops.length];
+            const { proposed, logHR } = op.propose(st, mcRng);
+            const prop = logTarget(proposed);
+            const logAcc = logHR + (prop - cur);
+            let u = mcRng(); while (u <= 0) u = mcRng();
+            if (Math.log(u) < logAcc) { st = proposed; cur = prop; }
+            if (it >= BURN && it % THIN === 0) spi0.push((st.extra.get('bdmm.originFreq')!.value as number[])[0]);
+        }
+        const unit = spi0.map(() => 1);
+        const wmean = (x: number[]) => { let a = 0, w = 0; for (let i = 0; i < x.length; i++) { a += rw[i] * x[i]; w += rw[i]; } return a / w; };
+        const smean = (a: number[]) => a.reduce((p, x) => p + x, 0) / a.length;
+        const refPi0 = wmean(rpi0), samPi0 = smean(spi0);
+        // The origin-frequency posterior is genuinely NON-uniform (leaves lean type 0).
+        expect(Math.abs(refPi0 - 0.5)).toBeGreaterThan(0.02);
+        expect(samPi0).toBeCloseTo(refPi0, 1);                                   // sampler mean matches IS
+        expect(marginalTV(spi0, unit, rpi0, rw, 0, 1, 20)).toBeLessThan(0.05);   // full π_0 marginal
+    });
+});
