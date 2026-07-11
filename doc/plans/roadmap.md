@@ -80,7 +80,7 @@ Evidence cells are condensed to a status + a pointer; the full per-feature detai
 | F2.10 Minimal envelopes for topology-change realignment | ✓ | Both parts WIRED into live SPRA/NNIA + **DEFAULT-ON (2026-07-10)**, toggle off with `--no-realign-only-when-necessary` / `--no-minimal-realign-envelope`. Part 1 (`realignOnlyWhenNecessary`) + Part 2 (`minimalRealignEnvelope`, frame-invariant symmetric pins). DB-validated: `_stat_db_realign_only_when_necessary` (maxDev 0.192), `_stat_db_minimal_envelope` NNIA + combined-both-flags + PGA 4-taxon flux gates (all maxZ<4). §3 Kernel. |
 | F2.11 Neural-guided MCMC proposals (RLOO) | ~ | Seam + trajectory logging shipped (always-off, bit-identical); offline REINFORCE+RLOO training unbuilt. `doc/plans/nn-kernel-kickoff.md`, `doc/proposals/nn-mcmc-proposal-plan.md`. §3 Kernel. |
 | F2.12 Branch-specific parameters (plugin machinery) | ✓ | Route-A prefels splice; branch-ω + branch-SITE ω shipped. |
-| F2.13 Substitution-axis selection / heterotachy (S0/S1) | ~ | Codon site-ω (FUBAR), RASER global-ν + per-site ν, branch-ω, branch-site-ω all shipped; **trace-averaged OutputType→renderer plumbing shipped** (`ts/output-renderers.ts` + `ts/plugin-reports.ts`; per-site/per-node reports render from the trace); **expected switch-count** (Van Loan `node-quantity`) shipped. Remaining: branch-site SBC + moving-topology/alignment, Rate4Site, MutSel. §3 Substitution. |
+| F2.13 Substitution-axis selection / heterotachy (S0/S1) | ~ | Codon site-ω (FUBAR), RASER global-ν + per-site ν, branch-ω, branch-site-ω all shipped; **trace-averaged OutputType→renderer plumbing shipped** (`ts/output-renderers.ts` + `ts/plugin-reports.ts`; per-site/per-node reports render from the trace); **expected switch-count** (Van Loan `node-quantity`) shipped; **MutSel mutation-selection codon model shipped (2026-07-10)** (`ts/substmodels/mutsel.ts`, `\secref{mutsel}`, `--sample-mutsel`; HKY mutation × Halpern-Bruno fixation on per-AA fitness; flat-fitness→neutral bit-check + reversibility + `_stat_db_mutsel`). Remaining: branch-site SBC + moving-topology/alignment, Rate4Site. §3 Substitution. |
 
 ### F3 — Tree priors, clocks, calibration, phylodynamics
 
@@ -252,7 +252,9 @@ vs later where it helps.
 **Later**
 - **F2.13**: ~~expected switch-count via full Nielsen-2002 stochastic mapping~~ **SHIPPED
   (2026-07-10)** (Van Loan block-exponential expected count → `node-quantity` report); still open —
-  branch-site SBC + moving-topology/alignment (v1 fixed); Rate4Site; MutSel · *(M–L)*.
+  branch-site SBC + moving-topology/alignment (v1 fixed); Rate4Site. **MutSel mutation-selection
+  codon model SHIPPED (2026-07-10)** (`--sample-mutsel`; HKY mutation × Halpern-Bruno fixation on
+  per-amino-acid scaled fitness; `\secref{mutsel}`; flat-fitness→neutral bit-check + `_stat_db_mutsel`).
 - **F2.6 within-locus category partitions** — SHIPPED: `--partition` (linked-rate) +
   `--partition-model unlinked-gtr` (per-category own GTR, `\secref{partitionunlinked}`).
   Remaining (named): per-category +Γ shape α_k · *(M)*.

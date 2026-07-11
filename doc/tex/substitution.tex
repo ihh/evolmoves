@@ -243,6 +243,59 @@ the tree and \eqref{eq:branchsitemix} is again a pure per-site mixture (no branc
 alignment and topology are FIXED in this version (the class allocation $z$ is column-keyed and $\mathcal{F}$
 is topology-keyed); branch-length scaling is retained.  \cite{KosakovskyPondEtAl2011}
 
+\subsection{Mutation-selection codon models}
+\seclabel{mutsel}
+
+The GY94 $\omega$ models of \secref{codonsiteomega}--\secref{branchsite} summarise selection through a
+single phenomenological $dN/dS$ multiplier.  A mechanistic alternative separates MUTATION from
+SELECTION at the population-genetic level \cite{HalpernBruno1998,YangNielsen2008}: a codon substitution
+$i\to j$ (single-nucleotide neighbours only) is the product of a nucleotide MUTATION rate and the
+mutation-selection fixation probability implied by a set of scaled fitnesses.  For two sense codons
+$i\neq j$ differing at a single position (nucleotide $a\to b$),
+\begin{equation}
+\mathbf{Q}_{ij} \;=\; \mu_{ij}\, S_{ij},
+\qquad
+\mu_{ij} = \phi_b\,(\text{transition}\,?\,\kappa:1),
+\qquad
+S_{ij} = \frac{F_j - F_i}{1 - e^{-(F_j - F_i)}},
+\eqnlabel{mutselrate}
+\end{equation}
+with all multi-change instantaneous rates $0$ and the diagonal set by the negative row sum.  Here
+$\phi=(\phi_A,\phi_C,\phi_G,\phi_T)$ are nucleotide mutation frequencies and $\kappa$ the mutation
+transition/transversion ratio (an HKY mutation model, $\mu$ reversible w.r.t.\ the codon composition
+$\pi^{\mathrm{mut}}_i \propto \phi_{i_1}\phi_{i_2}\phi_{i_3}$); $F_i$ is the SCALED fitness of codon
+$i$, and $S_{ij}$ is the Halpern--Bruno fixation term (the diffusion fixation-probability ratio for a
+scaled selection coefficient $F_j-F_i$), with the removable singularity $S_{ij}=1$ at $F_j=F_i$.  In
+this AMINO-ACID-level parameterisation (the swMutSel / Yang--Nielsen FMutSel family) every codon
+inherits the fitness of the amino acid it translates to, so synonymous changes have $F_j=F_i$ and
+proceed at the neutral mutation rate; there are $20$ amino-acid fitnesses, of which $19$ are free (one
+amino acid is the fixed reference $F=0$, as only fitness DIFFERENCES are identifiable).
+
+The process \eqref{eq:mutselrate} is reversible with respect to the mutation-selection stationary
+\begin{equation}
+\pi_i \;\propto\; \pi^{\mathrm{mut}}_i\, e^{F_i},
+\eqnlabel{mutselstationary}
+\end{equation}
+(restricted and renormalised over the $61$ sense codons): from the mutation reversibility
+$\pi^{\mathrm{mut}}_i\mu_{ij}=\pi^{\mathrm{mut}}_j\mu_{ji}$ and the fixation identity
+$e^{F_i}S_{ij}=e^{F_j}S_{ji}$ (both immediate from
+$S_{ij}=(F_j-F_i)/(1-e^{-(F_j-F_i)})$), one has $\pi_i\mathbf{Q}_{ij}=\pi_j\mathbf{Q}_{ji}$.  Hence the
+substitution factor is the ORDINARY per-column Felsenstein likelihood $\columnprob$
+(\secref{felsenstein}) with $\mathbf{Q}$ of \eqref{eq:mutselrate}, root-independent by the pulley
+principle; $\mathbf{Q}$ is rescaled to unit expected rate (branch lengths carry the absolute scale).
+The free amino-acid fitnesses carry a zero-mean Gaussian prior $F\sim\mathcal{N}(0,\sigma_F^2)$ and are
+resampled by a per-amino-acid ADDITIVE random-walk Metropolis slide (fitness is a real, so the
+symmetric additive kernel has Hastings ratio $1$); $\kappa$ (when sampled) carries a $\mathrm{Gamma}$
+prior and a multiplicative log-space slide.
+
+At FLAT fitness (all $F_i$ equal) every $S_{ij}=1$, so $\mathbf{Q}=\mu$ collapses to the pure
+nucleotide-mutation codon process and \eqref{eq:mutselstationary} reduces to the mutation composition
+$\pi=\pi^{\mathrm{mut}}$ --- a machine-precision reduction (the load-bearing bit-check).  Away from flat
+fitness, synonymous changes remain neutral while non-synonymous changes are up- or down-weighted by the
+amino-acid fitness difference, so the estimated $\{F_i\}$ report per-residue selective preferences
+directly.  The alignment is FIXED in this version.
+\cite{HalpernBruno1998,YangNielsen2008,GoldmanYang1994}
+
 \subsection{CAT with a moving alignment: the born-only column repair}
 \seclabel{cat-moving-align}
 

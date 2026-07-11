@@ -433,6 +433,36 @@ See `doc/plugin-author-guide.md` for the one-page reference.  Briefly:
   (the (z,w) Gibbs + ω slides reproduce the class-pair posterior, TV=0.00793). **Deferred (named):** SBC;
   moving-alignment/topology (v1 fixed); PAML's ω0∈(0,1) hard cap (one-line opt-in, deliberately not default).
 
+### MutSel mutation-selection codon model — SHIPPED (2026-07-10, spec-first)
+- **The mechanistic alternative to the GY94 ω models**: a codon substitution `i→j` (single-nt
+  neighbours) is `Q_ij = μ_ij·S_ij` = a nucleotide MUTATION rate (HKY: `μ_ij=φ_b·(ts?κ:1)`) × the
+  Halpern-Bruno mutation-selection FIXATION term `S_ij=(F_j−F_i)/(1−e^{−(F_j−F_i)})` on per-amino-acid
+  scaled fitnesses F (Halpern-Bruno 1998 / Yang-Nielsen 2008 FMutSel; the swMutSel amino-acid-fitness
+  family). AMINO-ACID-level: every codon inherits its AA's fitness ⇒ synonymous changes are neutral
+  (`S=1`); 20 AA fitnesses, 19 free + one reference pinned to 0. LaTeX `\secref{mutsel}` in
+  `doc/tex/substitution.tex` (`\eqref{eq:mutselrate}`/`mutselstationary`; substitution standing
+  exemption). `\cite{HalpernBruno1998,YangNielsen2008,GoldmanYang1994}`.
+- **Reversible w.r.t. `π_i ∝ π^mut_i·e^{F_i}`** (`π^mut ∝ ∏φ`, restricted to sense codons) — proved from
+  mutation reversibility + the fixation identity `e^{F_i}S_ij=e^{F_j}S_ji`; the CORRECT stationary is
+  passed to `DenseRateMatrix` so `getEqmProbs` + root-independence hold. `ts/substmodels/mutsel.ts`
+  `buildMutSelRateMatrix(fitness20, κ, nucFreqs4)` + `fixationTerm` (removable singularity `S(0)=1`,
+  Taylor branch for tiny |d|, `Util.expm1` else). `mutSelPrior` owns `mutsel.fitness` (len-20, ref pinned)
+  + optional `mutsel.kappa`; overrides `'substitution-felsenstein'` via `computeLogSub`. Moves:
+  `fitnessSlide` (per-AA ADDITIVE symmetric RW ⇒ logHR 0; picks a random free AA; N(0,sd) prior) +
+  `kappaSlide` (mult-log RW). `FactorPluginDescriptor` (`alphabetKinds:['codon']`, outputs
+  `['scalar-posterior']`); CLI `--sample-mutsel` (61-codon; FIXED alignment; `--sample-mutsel-kappa`,
+  `--mutsel-fitness-sd`, `--mutsel-nuc-freqs` [default: derived from the codon model composition]);
+  term-codec `mutSel` (self-contained, no ctx.base).
+- **Reductions/gates** (`mutsel.test.ts`): FLAT fitness ⇒ `Q` = the pure nucleotide-mutation codon
+  process (12-dp bit-check vs an INDEPENDENT mutation-matrix builder) + stationary = π^mut; reversibility
+  `π_iQ_ij=π_jQ_ji` <1e-12 for a general fitness vector (load-bearing); rows-sum-zero, unit-rate,
+  fixation identity `S(d)/S(−d)=e^d`, override==computeLogSub, additive-symmetric slide + wiring. DB gate
+  `_stat_db_mutsel.test.ts`: the fitness slide reproduces the 2-free-fitness (Lys/Asn) posterior marginals
+  vs a bilinear-interpolant reference (the `_stat_goldman_yang_omega_db` methodology; MCMC-vs-interpolant is
+  exact at any grid resolution; SMOKE-tunable `MUTSEL_DB_GRID_N`/`MUTSEL_DB_ITERS`). **Deferred (named):**
+  codon-level (vs AA-level) fitness; ML/sampled nucleotide mutation freqs; moving alignment (v1 fixed);
+  site-heterogeneous fitness profiles (the MutSel analogue of CAT).
+
 ### F2.5b (TKF-DP column clustering) — SHIPPED (cap-2 Potts + cap>2 dynfield)
 - LaTeX Appendix B (`\secref{tkfdp}`) is the definitive cap-2 spec (marginalised over
   per-column class assignments; cap-2 approximation to the Large & Holmes (2026) TKF-DP).
@@ -1437,6 +1467,7 @@ The LaTeX document (`doc/tex/main.tex`) is the algorithmic specification. Sectio
 | **RASER per-site ν** (Appendix K, `\secref{raserpersite}`, `\eqref{eq:raserpersitemix}`) | per-column ν-grid mixture (FUBAR) + shift-branch report | `substmodels/raser-persite.ts`: `raserPerSitePrior`, `raserPerSiteNuPosterior`, `accumulateRaserShiftReport` (`--sample-raser-persite`) |
 | **Branch-site ω** (Appendix K, `\secref{branchmodel}`, `\eqref{eq:branchmodellik}`) | per-branch GY94 dispatch (PAML two-ratio), lineage selection | `substmodels/branch-omega.ts`: `branchOmegaPrior`, `computeLogSubBranchwise`, `foregroundBranchSet` (`--branch-omega`) |
 | **Partitioned models** (Appendix K, `\secref{partitionrate}` / `\secref{partitionunlinked}`, `\eqref{eq:partitionratelik}` / `partitionunlinkedlik`) | given-label per-column category → per-category relative rate (linked) or own GTR (unlinked) | `substmodels/partition-rate.ts`: `partitionRatePrior`, `partitionedLogSub`, `partitionedUnlinkedLogSub`, `perCategorySimplexSlideOperator` (`--partition` / `--partition-model unlinked-gtr`) |
+| **MutSel codon model** (Appendix K, `\secref{mutsel}`, `\eqref{eq:mutselrate}`/`mutselstationary`) | mutation × selection: `Q_ij = μ_ij·S_ij`, HKY mutation × Halpern-Bruno fixation on per-AA fitness; π ∝ π^mut·e^F | `substmodels/mutsel.ts`: `buildMutSelRateMatrix`, `fixationTerm`, `mutSelPrior` (`'substitution-felsenstein'` override; `--sample-mutsel`) |
 | TKF91 joint pair HMM matrix (sec "The TKF91 joint pair HMM transition matrix") | `\tkfonejointpairmatrix` | `tkf.ts`: `buildTKF91JointMatrix(probs)` |
 | TKF91 conditional WFST matrix (sec "The TKF91 conditional WFST transition matrix") | `\tkfonecondpairmatrix` | `tkf.ts`: `buildTKF91CondMatrix(probs)` |
 | TKF91 triad HMM (sec "The TKF91 triad HMM") | `\tkfonetriadhmm` | `tkf.ts`: built internally by `TriadHMM` constructor at r=0 |
