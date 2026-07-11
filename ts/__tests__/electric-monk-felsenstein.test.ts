@@ -1,19 +1,22 @@
-// F1.7 BEAST fast mode — the make-or-break Felsenstein-only reference gate.
+// F1.7 Electric Monk (fixed-alignment profile; formerly "BEAST fast mode") —
+// the make-or-break Felsenstein-only reference gate.
 //
-// A `--beast-mode` run must:
+// A `--electric-monk` run must:
 //   (1) score ONLY the substitution (Felsenstein) factor — the TKF92 indel factor
-//       is dropped entirely (TargetConfig.indelOff);
+//       is dropped by the plugin's `indel-pairhmm` override returning a CONSTANT 0
+//       (`electricMonkIndelTarget`), so the base TKF92 pair-HMM is never even built;
 //   (2) treat gaps as MISSING DATA (a fully-ambiguous wildcard leaf, summed out to
 //       likelihood 1) rather than as indel events / absences;
 //   (3) equal, BIT-EXACTLY, an INDEPENDENT pure-Felsenstein computation over the
 //       fixed alignment.
 //
 // This file pins all three at the library level (no CLI), plus the default-off
-// byte-identicality of the seam.
+// byte-identicality of the seam (no override ⇒ base TKF92 unchanged).
 import {
     makeTargetLogLikelihood, makeTKFLogLikelihoodComponents,
-    computeLogSub, computeLogIndel,
+    computeLogSub, computeLogIndel, TargetConfig,
 } from '../mcmc';
+import { electricMonkIndelTarget } from '../substmodels/electric-monk';
 import { TKF92Params } from '../tkf';
 import { DenseRateMatrix } from '../submat';
 import { createDummyAlphabetMapping, Alphabet } from '../sequence';
@@ -30,6 +33,12 @@ beforeAll(() => setBackend('ts'));
 afterAll(() => resetBackend());
 
 const dnaAlphabet: Alphabet = ['A', 'C', 'G', 'T'];
+
+// The Electric Monk profile's target config: the plugin's `indel-pairhmm` override → 0.
+// (The exact seam the CLI installs via `electricMonkIndelTarget()` in the prior terms.)
+const electricMonkConfig = (): TargetConfig => ({
+    factorOverrides: electricMonkIndelTarget().likelihoodFactorOverrides!,
+});
 
 function dnaParams(lambda = 0.03, mu = 0.035, r = 0.4): TKF92Params {
     const mapping = createDummyAlphabetMapping(dnaAlphabet);
@@ -68,33 +77,33 @@ function buildHistory(decode: (c: string) => number): History {
     return parseStockholm(stockholm, dnaAlphabet, '-', decode).history;
 }
 
-describe('F1.7 BEAST fast mode — indelOff seam', () => {
+describe('F1.7 Electric Monk — indel-off override seam', () => {
     const params = dnaParams();
 
-    test('indelOff drops the indel factor: target === pure substitution (bit-exact)', async () => {
+    test('the indel override drops the indel factor: target === pure substitution (bit-exact)', async () => {
         const H = buildHistory(plainDecode);
-        const L = await makeTargetLogLikelihood(params, { indelOff: true })(H);
+        const L = await makeTargetLogLikelihood(params, electricMonkConfig())(H);
         const { logIndel, logSub } = makeTKFLogLikelihoodComponents(params)(H);
         // The indel factor is genuinely present/non-trivial on this gapped history...
         expect(logIndel).not.toBe(0);
         expect(Number.isFinite(logIndel)).toBe(true);
-        // ...and indelOff removes it exactly: the target is the substitution factor alone.
+        // ...and the override removes it exactly: the target is the substitution factor alone.
         expect(Object.is(L, logSub)).toBe(true);
     });
 
     test('indel contribution is provably removed (L_off = L_full − logIndel)', async () => {
         const H = buildHistory(plainDecode);
         const Lfull = await makeTargetLogLikelihood(params)(H);          // indel ON (base TKF92)
-        const Loff = await makeTargetLogLikelihood(params, { indelOff: true })(H);
+        const Loff = await makeTargetLogLikelihood(params, electricMonkConfig())(H);
         const logIndel = computeLogIndel(H, { ...params, temperature: 1, temperatureSub: 1, temperatureIndel: 1 });
-        // Full = substitution + indel; indelOff = substitution only ⇒ difference is exactly logIndel.
+        // Full = substitution + indel; Electric Monk = substitution only ⇒ difference is exactly logIndel.
         expect(Loff - Lfull).toBeCloseTo(-logIndel, 12);
         // The indel logprob is negative here, so dropping it strictly raises the target.
         expect(Loff).toBeGreaterThan(Lfull);
     });
 });
 
-describe('F1.7 BEAST fast mode — gaps as missing data', () => {
+describe('F1.7 Electric Monk — gaps as missing data', () => {
     const params = dnaParams();
 
     test('a gap is ingested as an all-ones wildcard leaf ⇒ gap-free rectangular history', () => {
@@ -120,12 +129,12 @@ describe('F1.7 BEAST fast mode — gaps as missing data', () => {
     });
 });
 
-describe('F1.7 BEAST fast mode — ★ Felsenstein-only reference (bit-exact)', () => {
+describe('F1.7 Electric Monk — ★ Felsenstein-only reference (bit-exact)', () => {
     const params = dnaParams();
 
-    test('beast-mode target === independent pure-Felsenstein over the fixed alignment (bit-exact)', async () => {
+    test('electric-monk target === independent pure-Felsenstein over the fixed alignment (bit-exact)', async () => {
         const H = buildHistory(missingDecode);
-        const Ltarget = await makeTargetLogLikelihood(params, { indelOff: true })(H);
+        const Ltarget = await makeTargetLogLikelihood(params, electricMonkConfig())(H);
         // computeLogSub is the independent Σ_columns ColumnLogProb reference (a separate
         // code path from makeTargetLogLikelihood's internal substitution block).
         const Lfels = computeLogSub(H, params.sub);
@@ -133,16 +142,14 @@ describe('F1.7 BEAST fast mode — ★ Felsenstein-only reference (bit-exact)', 
     });
 });
 
-describe('F1.7 BEAST fast mode — default-off is byte-identical', () => {
+describe('F1.7 Electric Monk — default-off is byte-identical', () => {
     const params = dnaParams();
 
-    test('no indelOff (undefined / empty config) reproduces base TKF92 bit-exactly', async () => {
+    test('no override (undefined / empty config) reproduces base TKF92 bit-exactly', async () => {
         const H = buildHistory(plainDecode);
         const Lbare = await makeTargetLogLikelihood(params)(H);
         const Lempty = await makeTargetLogLikelihood(params, {})(H);
-        const LoffFalse = await makeTargetLogLikelihood(params, { indelOff: false })(H);
         expect(Object.is(Lempty, Lbare)).toBe(true);
-        expect(Object.is(LoffFalse, Lbare)).toBe(true);
     });
 
     test('plain decode still drops gaps to -1 (statistical-alignment path unchanged)', () => {

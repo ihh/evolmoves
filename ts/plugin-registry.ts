@@ -13,6 +13,10 @@
 // so this does NOT pull term-codec's heavy factory closure into a browser bundle.  It gives
 // `PluginDescriptor.specType` a compile-time-checked link to the serialisation tag a plugin emits.
 import type { LogTargetTermSpecType } from './term-codec';
+// Type-only import: `MoveType` is a pure string-union of the builtin move-type names (erased at
+// compile time), so this does NOT pull the heavy `mcmc-runner` closure into a browser bundle.  It
+// gives `PluginDescriptor.disablesMoves` a compile-time-checked link to the runner's move names.
+import type { MoveType } from './mcmc-runner';
 
 /**
  * Registry schema version — bumped when the SHAPE of `registry.json` (the emitted descriptor set)
@@ -211,6 +215,23 @@ export interface PluginDescriptor {
      *  priors.  Arity-tolerant interval/age-based priors (the plain coalescent, Yule, birth-death,
      *  BDSKY/…) leave it unset and are byte-unchanged. */
     requiresBinaryTree?: boolean;
+    /** Declarative move-disable (the Electric Monk fixed-alignment profile pattern, the sibling of
+     *  {@link requiresBinaryTree}): when this plugin is active the runner ZEROES the weight of every
+     *  listed builtin move.  Electric Monk declares the re-aligning + realigning-topology moves (the
+     *  effect-derived canonical set `ELECTRIC_MONK_DISABLED_MOVES` in `ts/mcmc-runner.ts`), keeping the
+     *  non-realigning topology + branch-length + substitution-parameter moves.  Consumed generically in
+     *  `ts/run-analysis.ts` (no per-plugin `if` — the declarative-field-plus-one-generic-consumer shape).
+     *  Unset ⇒ no moves disabled (byte-unchanged). */
+    disablesMoves?: MoveType[];
+    /** Declarative ingest directive (the Electric Monk fixed-alignment profile pattern): when this
+     *  plugin is active, GAPS in the input alignment are ingested as MISSING DATA (a fully-ambiguous
+     *  wildcard leaf, summed out to likelihood 1) rather than as absences / indel events, so the fixed
+     *  alignment is gap-free / rectangular and the Felsenstein peel spans the whole tree at every column.
+     *  Realised by `ts/iupac.ts` `decodeResidue(...,gapsAsMissing)`, consumed generically in
+     *  `ts/evolbrew/build-run.ts` (`tolerantInput(...,gapsAsMissing)`).  Precondition: all alphabet tokens
+     *  are the same character length (single-char or fixed-width codons).  Unset ⇒ gaps are absences
+     *  (the statistical-alignment path; byte-unchanged). */
+    ingestGapsAsMissing?: boolean;
     /** (M11) A developer / reference / not-yet-general seam (e.g. the summed-out ancestral target).  The
      *  generic consumer renders every `experimental` plugin behind ONE "Advanced / experimental"
      *  disclosure with a standing caution — NO per-plugin special-case. */

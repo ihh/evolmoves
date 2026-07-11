@@ -428,6 +428,22 @@ That one entry gives it exclusivity against every other substitution owner, comp
 Design + migration plan: `doc/plans/plugin-registry.md`.  EvolBrew consumption:
 `doc/archive/evolbrew-dashboard.md`.
 
+**Declarative descriptor seams (the "declarative field + one generic consumer" pattern).**  Prefer a
+declarative `PluginDescriptor` field consumed by ONE generic call site over an `if (opts.myFlag)`
+branch scattered through the CLI / runner / ingest.  Existing seams (a new plugin can just SET them):
+- `requiresBinaryTree?: boolean` — the density needs a rooted-binary tree (warm-start root-normalised,
+  arity-breaking moves disabled; `ts/run-analysis.ts`).
+- `disablesMoves?: MoveType[]` — the runner zeroes the weight of every listed builtin move when the
+  plugin is active (`ts/run-analysis.ts`).  Electric Monk (`--electric-monk`) declares the re-aligning
+  + realigning-topology moves (= `ELECTRIC_MONK_DISABLED_MOVES`, effect-derived, pinned by a membership
+  test) so its fixed-alignment profile keeps only tree-search + branch-length + substitution moves.
+- `ingestGapsAsMissing?: boolean` — the ingest reads gaps as fully-ambiguous wildcard leaves (missing
+  data) instead of absences (`ingestGapsAsMissingActive(opts)` in `ts/evolbrew/build-run.ts`).
+
+Electric Monk (`ts/substmodels/electric-monk.ts` + the `electric-monk` `FactorPluginDescriptor`) is the
+worked example combining all three declarative seams with a `factorOverrideTerm` (`indel-pairhmm` → a
+constant `logIndel=0`): four composable pieces, zero forked code paths.
+
 ---
 
 ## Putting it all together — a worked example
