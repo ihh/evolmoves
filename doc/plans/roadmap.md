@@ -401,9 +401,23 @@ vs later where it helps.
   extract `App.tsx` components · *(S)*.
 
 **Later — page suite (Ian 2026-07-08)**
-- **Config page**: Sampler-panel intent-redesign (`doc/proposals/sampler-intent-redesign.md`);
-  import-manifest (reproduce/continue a run); drag-and-drop input + model/param files with
-  autodetect · *(M)*.
+- **✓ Config page — Sampler-panel intent-redesign SHIPPED (2026-07-11, incs 1-3)** (`doc/archive/proposals/sampler-intent-redesign.md`):
+  the MCMC-sampler section reorganised around INTENT (Goals / Moves / Tuning). **Inc 1** (data) —
+  `MoveDescriptor.policyDeps` + `canPreserveAlignment` + the `GLOBAL_POLICIES` registry +
+  `visibleGlobalPolicies` derived-visibility (`ts/moves/move-{descriptor,registry}.ts`). **Inc 2**
+  (class×move weights) — the product model was already in the kernel; wired the four `--class-weight-*`
+  levers (`options-spec.ts` → `run-analysis.ts`/`cli` → `MCMCConfig.classWeights`, absent ⇒ byte-identical)
+  + a Goals tier (intent presets → concrete `C_class` + an effort-lever strip) in `web/src/panels/MovesSection.tsx`.
+  **Inc 3** (global-policy surfacing) — a shared "Sampler tuning" area rendering only the policies an active
+  move depends on (band width / attachment rule / β + the headline "Preserve alignments when DB-safe").
+  Gates: `web` vitest (`config-flags.test.ts`: default-byte-identical manifest + preset→C_class + derived-visibility),
+  `ts/__tests__/move-policy-visibility.test.ts`, root tsc + guards green. **Deferred: inc 4** (per-class
+  ESS-per-second dashboard guidance) — needs the per-class structure-ESS on the live dashboard. **Known
+  caveat:** the web emits `--no-…` negation booleans (incl. `realignOnlyWhenNecessary`) as `false` at manifest
+  build, so the "preserve alignments" toggle is currently reflective (the deeper negation-boolean encoding fix
+  is a separate follow-up); `--class-weight-*` and the band/attachment policies are fully functional.
+- **Config page (remaining)**: import-manifest (reproduce/continue a run); drag-and-drop input + model/param
+  files with autodetect · *(M)*.
 - **✓ Results-analysis page — SHIPPED (this session)**: `web/src/panels/ResultsView.tsx`
   + `ResultsPanel.tsx` + `ConsensusTreeView.tsx` + `ConfidenceMsa.tsx` — consensus
   alignment/tree with per-column/per-branch confidence, posterior visualizations via the

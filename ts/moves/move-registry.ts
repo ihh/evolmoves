@@ -4,13 +4,31 @@
  * later (the latter mostly via {@link paramSlideDescriptor}-style generation).  The registry is the single
  * source the move matrix / UI grey-out / CLI reject read.  Design record: `doc/proposals/move-descriptor-schema.md`.
  */
-import type { MoveDescriptor, MoveCost, MoveKind, MoveCompatRule, DbStatus, MoveClass } from './move-descriptor';
+import type {
+    MoveDescriptor, MoveCost, MoveKind, MoveCompatRule, DbStatus, MoveClass, PolicyDep, GlobalPolicyKey,
+} from './move-descriptor';
+import { movePolicyDeps } from './move-descriptor';
 import type { EffectClass } from '../priors';
 
 /** A realign-cost profile (T subtree branches × banded Forward) — shared by the alignment + realigning moves. */
 const REALIGN_COST: MoveCost = { total: 'T·L·B', span: 'L', memory: 'L·B', class: 'moderate' };
 /** Cheap O(1)-proposal branch-length move (an O(N·L·A) likelihood recompute follows on accept). */
 const LENGTH_COST: MoveCost = { total: 'N·L·A', span: 'log N', memory: 'N·L', class: 'cheap' };
+
+// --- shared global-policy dependences (sampler-intent-redesign §3) -------------------------------------
+/** Depends on the alignment band width (any move that runs a BANDED Forward). */
+const DEP_BAND: PolicyDep = { policy: 'bandWidth' };
+/** Depends on the "preserve alignments when DB-safe" intent (a realigning topology move that can downgrade
+ *  to its non-realigning sibling when carrying the alignment through reproduces the same MSA). */
+const DEP_PRESERVE: PolicyDep = { policy: 'preserveAlignmentsWhenSafe' };
+/** Depends on the regraft attachment RULE (likelihood-weighted vs uniform edge selection). */
+const DEP_ATTACH: PolicyDep = { policy: 'reattachAttach' };
+/** Depends on the attachment sharpness β — but only when the LIKELIHOOD-weighted rule is in effect
+ *  (β is unused under uniform selection), so the knob surfaces only when it actually bites. */
+const DEP_ATTACH_BETA: PolicyDep = {
+    policy: 'reattachAttachBeta',
+    activeWhen: (s) => (s.reattachAttach ?? 'likelihood') === 'likelihood',
+};
 
 const FIXED_ALIGNMENT_ILLEGAL: MoveCompatRule = {
     severity: 'illegal', reason: 'resamples the alignment — illegal when the alignment is held fixed',
@@ -30,12 +48,14 @@ function coreDescriptor(o: {
     class?: MoveClass;      // override the primary-effect default (`samples[0]`)
     cost?: MoveCost; gpuKernel?: boolean; batchable?: boolean; db?: DbStatus;
     compat?: MoveCompatRule[]; specRef?: string; attachmentPolicy?: string; typicalAccept?: number;
+    policyDeps?: PolicyDep[]; canPreserveAlignment?: 'always' | 'conditional' | 'never';
 }): MoveDescriptor {
     return {
         name: o.name, cliFlag: o.cliFlag, weightKey: o.weightKey, label: o.label, tier: 'core',
         // Class = the PRIMARY effect (`samples[0]`) for the class×move product weight, unless overridden.
         summary: o.summary, class: o.class ?? o.samples[0], samples: o.samples, preserves: o.preserves, kind: o.kind, policy: o.policy,
         attachmentPolicy: o.attachmentPolicy,
+        policyDeps: o.policyDeps, canPreserveAlignment: o.canPreserveAlignment,
         cost: o.cost ?? REALIGN_COST, gpuKernel: o.gpuKernel ?? false, batchable: o.batchable ?? false,
         db: o.db ?? 'db-validated', adapts: false, specRef: o.specRef, typicalAccept: o.typicalAccept,
         modes: ['free-branch-lengths', 'dated-time-tree'],
@@ -64,6 +84,7 @@ export const alignSubtreeDescriptor: MoveDescriptor = {
         { severity: 'illegal', reason: 'realigns the subtree — illegal when the alignment is held fixed',
           when: (c) => c.fixedAlignment },
     ],
+    policyDeps: [DEP_BAND], canPreserveAlignment: 'never',
     whenToEnable: 'on by default — the primary alignment sampler; essential whenever indels are uncertain',
     fixes: 'alignment (indel-placement) uncertainty, jointly with the tree',
     defaultOn: true, defaultWeight: 1,
@@ -75,7 +96,7 @@ export const alignBranchDescriptor: MoveDescriptor = coreDescriptor({
     summary: 'Holmes-Bruno single-branch Gibbs realignment on the banded pair HMM (~100% accept at full envelope).',
     samples: ['alignment'], preserves: ['topology', 'branchLength'], kind: 'gibbs', typicalAccept: 1, gpuKernel: true,
     policy: 'resample one branch\'s pairwise alignment by Forward traceback', db: 'db-validated', specRef: '\\secref{alignbranch}',
-    compat: [FIXED_ALIGNMENT_ILLEGAL],
+    compat: [FIXED_ALIGNMENT_ILLEGAL], policyDeps: [DEP_BAND], canPreserveAlignment: 'never',
     whenToEnable: 'on by default — the cheap single-branch alignment mixer', fixes: 'local per-branch alignment uncertainty',
     defaultOn: true, defaultWeight: 3,
 });
@@ -86,7 +107,7 @@ export const alignNodeDescriptor: MoveDescriptor = coreDescriptor({
     summary: 'Redelings-Suchard node-centred 3-star realignment (augmented-MH) on the banded triad HMMs.',
     samples: ['alignment'], preserves: ['topology', 'branchLength'], kind: 'mh', gpuKernel: true,
     policy: 'resample the alignment of a node and its three incident branches', specRef: '\\secref{alignnode}',
-    compat: [FIXED_ALIGNMENT_ILLEGAL],
+    compat: [FIXED_ALIGNMENT_ILLEGAL], policyDeps: [DEP_BAND], canPreserveAlignment: 'never',
     whenToEnable: 'on by default — mixes indels around internal nodes', fixes: 'node-local alignment uncertainty',
     defaultOn: true, defaultWeight: 3,
 });
@@ -121,6 +142,7 @@ export const pruneGraftAlignDescriptor: MoveDescriptor = coreDescriptor({
     policy: 'prune a random subtree; regraft (single-try) at an edge chosen by the shared attach policy; realign',
     attachmentPolicy: 'likelihood-weighted edge selection (bali-phy) or uniform', specRef: '\\secref{prunegraftalign}',
     compat: [FIXED_TOPOLOGY_ILLEGAL, FIXED_ALIGNMENT_ILLEGAL],
+    policyDeps: [DEP_BAND, DEP_PRESERVE, DEP_ATTACH, DEP_ATTACH_BETA], canPreserveAlignment: 'conditional',
     whenToEnable: 'on by default — the primary topology sampler', fixes: 'tree topology uncertainty, jointly with the alignment',
     defaultOn: true, defaultWeight: 1,
 });
@@ -132,7 +154,7 @@ export const pruneGraftDescriptor: MoveDescriptor = coreDescriptor({
     samples: ['topology'], preserves: ['branchLength', 'alignment'], kind: 'mh', gpuKernel: true,
     policy: 'prune a random subtree; regraft (single-try) at an edge chosen by the shared attach policy',
     attachmentPolicy: 'likelihood-weighted edge selection (bali-phy) or uniform', specRef: '\\secref{prunegraft}',
-    compat: [FIXED_TOPOLOGY_ILLEGAL],
+    compat: [FIXED_TOPOLOGY_ILLEGAL], policyDeps: [DEP_ATTACH, DEP_ATTACH_BETA], canPreserveAlignment: 'always',
     whenToEnable: 'on by default — topology moves without an alignment change', fixes: 'tree topology uncertainty (fixed alignment)',
     defaultOn: true, defaultWeight: 1,
 });
@@ -167,6 +189,7 @@ export const slideNodeAlignDescriptor: MoveDescriptor = coreDescriptor({
     policy: 'prune and regraft within a distance-d neighbourhood, realigning the reattachment',
     attachmentPolicy: 'distance-weighted (reach-d) edge selection', specRef: '\\secref{slidenode}',
     compat: [FIXED_TOPOLOGY_ILLEGAL, FIXED_ALIGNMENT_ILLEGAL],
+    policyDeps: [DEP_BAND, DEP_PRESERVE], canPreserveAlignment: 'conditional',
     whenToEnable: 'local topology + alignment refinement near the current tree', fixes: 'local topology mixing, jointly with the alignment',
     defaultOn: false, defaultWeight: 0,
 });
@@ -178,7 +201,7 @@ export const reattachMtmDescriptor: MoveDescriptor = coreDescriptor({
     samples: ['topology', 'alignment', 'branchLength'], preserves: [], kind: 'mh', gpuKernel: true,
     policy: 'K-try (offset, pendant) MTM on one uniform-chosen target branch, w_z augmented-target selection',
     attachmentPolicy: 'likelihood-weighted or uniform target selection + resampled pendant', specRef: '\\secref{prunegraftalign}',
-    compat: [FIXED_TOPOLOGY_ILLEGAL],
+    compat: [FIXED_TOPOLOGY_ILLEGAL], policyDeps: [DEP_BAND, DEP_ATTACH, DEP_ATTACH_BETA], canPreserveAlignment: 'conditional',
     whenToEnable: 'when the pendant length benefits from co-resampling with the regraft', fixes: 'joint topology + pendant-length mixing',
     defaultOn: false, defaultWeight: 0,
 });
@@ -194,6 +217,10 @@ export const batchReattachDescriptor: MoveDescriptor = coreDescriptor({
     specRef: '\\secref{batchreattach}',
     compat: [FIXED_TOPOLOGY_ILLEGAL,
         { severity: 'illegal', reason: 'available only with free branch lengths, not a dated time-tree (v1)', when: (c) => c.mode === 'dated-time-tree' }],
+    // Band width (finite-band caveat — see the BMTR realign DB audit) + β, but β only bites under the
+    // carried surrogate proposal (`--bmtr-external carried`), not uniform trial selection.
+    policyDeps: [DEP_BAND, { policy: 'reattachAttachBeta', activeWhen: (s) => (s.bmtrExternal ?? 'carried') === 'carried' }],
+    canPreserveAlignment: 'conditional',
     whenToEnable: 'larger alignments where batched candidate evaluation (GPU) pays off', fixes: 'topology mixing via product-space multiple-try',
     defaultOn: false, defaultWeight: 0,
 });
@@ -206,6 +233,7 @@ export const timeValidSlideMtmDescriptor: MoveDescriptor = coreDescriptor({
     policy: 'K age+rate tries on one time-valid target edge, |B_valid| count selection', specRef: '\\secref{timingwrapper}',
     compat: [FIXED_TOPOLOGY_ILLEGAL,
         { severity: 'illegal', reason: 'requires a dated time-tree chain with a UCLN clock term', when: (c) => c.mode !== 'dated-time-tree' }],
+    policyDeps: [DEP_BAND], canPreserveAlignment: 'conditional',
     whenToEnable: 'dated time-tree chains with a relaxed clock', fixes: 'time-tree topology mixing (multiple-try)',
     defaultOn: false, defaultWeight: 0,
 });
@@ -218,6 +246,7 @@ export const timeValidSlideDescriptor: MoveDescriptor = coreDescriptor({
     policy: 'single-try realignment at one time-valid edge (bali-phy-shaped)', specRef: '\\secref{timingwrapper}',
     compat: [FIXED_TOPOLOGY_ILLEGAL,
         { severity: 'illegal', reason: 'requires a dated time-tree chain', when: (c) => c.mode !== 'dated-time-tree' }],
+    policyDeps: [DEP_BAND], canPreserveAlignment: 'conditional',
     whenToEnable: 'dated time-tree chains (the default time-tree topology mixer)', fixes: 'time-tree topology mixing',
     defaultOn: false, defaultWeight: 0,
 });
@@ -230,6 +259,7 @@ export const nniAlignDescriptor: MoveDescriptor = coreDescriptor({
     policy: 'uniform interchange over the 2(n-3) NNIs (ratio 1) + realign the reattachment', specRef: '\\secref{prunegraftalign}',
     attachmentPolicy: 'symmetric nearest-neighbour interchange',
     compat: [FIXED_TOPOLOGY_ILLEGAL, FIXED_ALIGNMENT_ILLEGAL],
+    policyDeps: [DEP_BAND, DEP_PRESERVE], canPreserveAlignment: 'conditional',
     whenToEnable: 'on by default — local topology mixing at scale', fixes: 'local topology mixing, jointly with the alignment',
     defaultOn: true, defaultWeight: 2,
 });
@@ -255,6 +285,7 @@ export const tkfdpTopologyDescriptor: MoveDescriptor = coreDescriptor({
     policy: 'symmetric NNI + decoupled realign with a born-only column-changing repair accept', specRef: '\\secref{tkfdp}',
     compat: [FIXED_TOPOLOGY_ILLEGAL, FIXED_ALIGNMENT_ILLEGAL,
         { severity: 'illegal', reason: 'requires the TKF-DP column-clustering factor', when: (c) => !c.activePlugins.has('sampleTkfdp') }],
+    policyDeps: [DEP_BAND], canPreserveAlignment: 'conditional',
     whenToEnable: 'with the TKF-DP column-clustering factor, to co-sample the tree', fixes: 'topology mixing under the TKF-DP partition',
     defaultOn: false, defaultWeight: 0,
 });
@@ -291,3 +322,73 @@ export const moveRegistry: Record<string, MoveDescriptor> = Object.fromEntries(
         treeScaleDescriptor, branchSlideDescriptor,
     ].map((d) => [d.name, d]),
 );
+
+// =======================================================================================================
+// Global (cross-move) sampler policies — the shared "Sampler tuning" registry (sampler-intent-redesign §3).
+// A policy lives ONCE here; a move DECLARES its dependence via `MoveDescriptor.policyDeps`; the UI surfaces
+// a policy control iff SOME ACTIVE move depends on it (the union, honouring each dep's `activeWhen`).  This
+// reuses the same descriptor-derived derivation that already drives the compat grey-out.
+// =======================================================================================================
+
+/** One global-policy descriptor: the shared control several moves read.  `optionKey` binds it to an MCMC
+ *  option (so the UI control + the manifest carry its value); `boolInvertsFlag` marks a `--no-…` negation
+ *  boolean whose ON state = the option being TRUE (the "preserve alignments when safe" default-on case). */
+export interface GlobalPolicy {
+    key: GlobalPolicyKey;
+    label: string;
+    optionKey: string;
+    summary: string;
+    /** The headline "intent" policies shown prominently (vs. the finer knobs surfaced under tuning). */
+    headline?: boolean;
+    /** True ⇒ the bound option is a `--no-…` negation boolean: ON (checked) = keep the DEFAULT behaviour
+     *  (option value TRUE / flag absent), OFF = pass the `--no-…` flag (option value FALSE). */
+    boolInvertsFlag?: boolean;
+}
+
+/** The global-policy registry, in stable display order (headline intent first). */
+export const GLOBAL_POLICIES: Record<GlobalPolicyKey, GlobalPolicy> = {
+    preserveAlignmentsWhenSafe: {
+        key: 'preserveAlignmentsWhenSafe', label: 'Preserve alignments when DB-safe', optionKey: 'realignOnlyWhenNecessary',
+        summary: 'For every prune-regraft-with-realign move, carry the current alignment through unchanged wherever that '
+               + 'reproduces the same alignment (no realignment needed) — realign only where required. Same posterior, faster.',
+        headline: true, boolInvertsFlag: true,
+    },
+    bandWidth: {
+        key: 'bandWidth', label: 'Alignment band width', optionKey: 'bandWidth',
+        summary: 'Half-width of the banded window the realignment Forward searches around the current alignment '
+               + '(wider = more thorough but slower; the full envelope removes the band).',
+    },
+    reattachAttach: {
+        key: 'reattachAttach', label: 'Regraft attachment rule', optionKey: 'reattachAttach',
+        summary: 'How a prune-regraft chooses where to reattach: likelihood-weighted (data-guided) or uniform. '
+               + 'Hastings-corrected either way, so it changes mixing speed, not the posterior.',
+    },
+    reattachAttachBeta: {
+        key: 'reattachAttachBeta', label: 'Attachment selection sharpness (β)', optionKey: 'reattachAttachBeta',
+        summary: 'Sharpness of the likelihood-weighted attachment selection (larger β = sharper). '
+               + 'Only in effect under the likelihood-weighted rule.',
+    },
+};
+
+/** The global policies a move reads, honouring each dep's `activeWhen` against the move's own settings. */
+export function movePolicyKeys(name: string, moveSettings: Record<string, unknown> = {}): GlobalPolicyKey[] {
+    const d = moveRegistry[name];
+    if (!d) return [];
+    return movePolicyDeps(d).filter((dep) => !dep.activeWhen || dep.activeWhen(moveSettings)).map((dep) => dep.policy);
+}
+
+/**
+ * The set of global policies to SURFACE in the shared tuning area: the union over ACTIVE moves of the
+ * policies each depends on (mirrors the compat-derivation the Moves panel already runs).  `moveSettings`
+ * supplies a move's own option values so a conditional dep (`activeWhen`) can be evaluated — e.g. the
+ * attachment-β knob appears only while a likelihood-weighted regraft is active.  Returned in the stable
+ * `GLOBAL_POLICIES` declaration order.
+ */
+export function visibleGlobalPolicies(
+    activeMoves: Iterable<string>,
+    moveSettings: (name: string) => Record<string, unknown> = () => ({}),
+): GlobalPolicyKey[] {
+    const seen = new Set<GlobalPolicyKey>();
+    for (const name of activeMoves) for (const k of movePolicyKeys(name, moveSettings(name))) seen.add(k);
+    return (Object.keys(GLOBAL_POLICIES) as GlobalPolicyKey[]).filter((k) => seen.has(k));
+}

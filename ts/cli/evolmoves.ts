@@ -1264,6 +1264,9 @@ async function executeMcmcRun(opts: any): Promise<void> {
             }
             const replicaConfig: ReplicaMCMCAsyncConfig = {
                 seed, numIterations: iterations, params, moveWeights,
+                // Class×move product weights (sampler-intent-redesign §2): the cross-class effort levers
+                // buildAnalysisConfig derived from --class-weight-*; undefined ⇒ byte-identical.
+                classWeights: setup.config.classWeights,
                 // Task #37 — Mode-2 warm-start pre-seed for every rung (undefined in Mode-1).
                 initialExtra: mode2InitialExtra,
                 subtreeExpansionProb: expansionProb, bandWidth, thinning, burnIn,

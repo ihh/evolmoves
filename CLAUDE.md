@@ -268,11 +268,34 @@ Recent landmarks (do **not** re-open these as if open — they are done):
 - **Landing pages** (`sites/`): evolmoves.org (the software) and the maintaining
   organization's page (Evolutionary Software Foundation / evoldoers.org).
 - **Sampler UX refactors**: a class×move product-weight model (effective weight
-  `w_i = C_class · m_i`, default 1 ⇒ byte-identical — `doc/proposals/sampler-intent-
+  `w_i = C_class · m_i`, default 1 ⇒ byte-identical — `doc/archive/proposals/sampler-intent-
   redesign.md`) and a `MoveDescriptor` registry (`doc/proposals/move-descriptor-
   schema.md`) that drives the web Moves panel, so a new kernel move surfaces in the UI
   with no hand-maintained list — BMTR (batched multiple-try reattachment), including its
   batched-GPU-Forward path, is surfaced there.
+- **Config-page sampler-panel intent-redesign — SHIPPED (2026-07-11, incs 1-3;
+  `doc/archive/proposals/sampler-intent-redesign.md`).** The MCMC-sampler section reorganised
+  around INTENT (Goals / Moves / Tuning). **(1) Data** — `MoveDescriptor` gains `policyDeps`
+  (which `GLOBAL_POLICIES` a move reads, optionally conditional via `activeWhen`) +
+  `canPreserveAlignment` (`'always'|'conditional'|'never'`); `ts/moves/move-registry.ts` adds the
+  `GLOBAL_POLICIES` registry (bandWidth / preserveAlignmentsWhenSafe / reattachAttach + β) + the
+  `visibleGlobalPolicies(activeMoves, settings)` derived-visibility (union over active moves, honouring
+  `activeWhen`) — the same descriptor-derived logic that drives compat grey-out. **(2) Class×move
+  weights** — the product model + within-class adaptation were ALREADY in the kernel
+  (`MCMCConfig.classWeights`, `class-move-weights.test.ts`); this wires the four `--class-weight-{alignment,
+  topology,branch-length,param}` levers (NO default ⇒ absent ⇒ `C_class=1` ⇒ byte-identical) through
+  `options-spec.ts` → `run-analysis.ts` (single-chain) + `cli/evolmoves.ts` (replica) →
+  `MCMCConfig.classWeights`, plus a web Goals tier (intent PRESETS → concrete `C_class` + an effort-lever
+  strip, `web/src/panels/MovesSection.tsx` + `model-helpers.ts`). **(3) Global-policy surfacing** — a shared
+  "Sampler tuning" area rendering only the policies an active move depends on + the headline "Preserve
+  alignments when DB-safe". **★ Load-bearing pin** (`web/src/__tests__/config-flags.test.ts`): the DEFAULT
+  config emits NO class-weight keys ⇒ byte-identical manifest; "Balanced" preset clears the levers (identical);
+  "Hard topology" resolves to `classWeightTopology=3`; derived-visibility (band-only for an alignment move,
+  +preserve/attach/β for SPRA, β hidden under uniform attachment). Also `ts/__tests__/move-policy-visibility.test.ts`.
+  **Deferred: inc 4** (per-class ESS-per-second dashboard guidance). **Known caveat:** the web serialises
+  `--no-…` negation booleans (incl. `realignOnlyWhenNecessary`) as `false` at manifest build, so the
+  "preserve alignments" toggle is currently reflective — the negation-boolean manifest-encoding fix is a
+  separate follow-up; the `--class-weight-*` levers + band/attachment policies are fully functional.
 
 ### MCMC kernel
 - **AlignSubtree augmented-MH** is derived, validated, and DB-correct (the old

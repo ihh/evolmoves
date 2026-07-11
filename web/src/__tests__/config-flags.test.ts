@@ -13,9 +13,20 @@
 import { describe, test, expect } from 'vitest';
 import { buildManifestOptions, type BuilderConfig } from '../../../ts/evolbrew/manifest-builder';
 import { allPlugins } from '../../../ts/plugin-registry-index';
-import { humanizeOptionLabel, OPTION_LABELS, SPEC_BY_KEY } from '../panels/model-helpers';
+import {
+    humanizeOptionLabel, OPTION_LABELS, SPEC_BY_KEY,
+    SAMPLER_PRESETS, applySamplerPreset, activeSamplerPresetName, classWeightValue,
+    CLASS_EFFORT_STRIP, activeGlobalPolicies, type OptValues,
+} from '../panels/model-helpers';
+import { visibleGlobalPolicies } from '../../../ts/moves/move-registry';
 
 const PLUGINS = allPlugins();
+
+/** A tiny optValues bag + setOpt closure, the same store the panels write through. */
+function makeStore(init: OptValues = {}): { optValues: OptValues; setOpt: (k: string, v: string | boolean | undefined) => void } {
+    const optValues: OptValues = { ...init };
+    return { optValues, setOpt: (k, v) => { if (v === undefined) delete optValues[k]; else optValues[k] = v; } };
+}
 
 describe('Strict-clock toggle emit wiring', () => {
     test('selecting strict-clock emits --strict-clock (strictClock: true) + implies time-tree', () => {
@@ -44,6 +55,89 @@ describe('Strict-clock toggle emit wiring', () => {
         expect(d).toBeDefined();
         expect(d!.cliFlag).toBe('--strict-clock');
         expect(SPEC_BY_KEY.get('strictClock')?.cliFlag).toBe('--strict-clock');
+    });
+});
+
+describe('Sampler intent redesign — class×move weights (increment 2)', () => {
+    const base: BuilderConfig = { activePlugins: ['constant-coalescent'], optionValues: {} };
+
+    test('LOAD-BEARING: the default config emits NO class-weight keys ⇒ byte-identical to before the redesign', () => {
+        const opts = buildManifestOptions(base, PLUGINS);
+        // The four `--class-weight-*` options carry no default, so an untouched config never seeds them.
+        for (const lever of CLASS_EFFORT_STRIP) {
+            expect(SPEC_BY_KEY.get(lever.key)?.default).toBeUndefined();   // no default ⇒ not seeded
+            expect(opts[lever.key]).toBeUndefined();                       // ⇒ absent from the manifest
+        }
+    });
+
+    test('the "Balanced" preset clears every lever ⇒ byte-identical manifest to the untouched default', () => {
+        const balanced = SAMPLER_PRESETS.find((p) => p.name === 'balanced')!;
+        const { optValues, setOpt } = makeStore({ classWeightTopology: '3' });   // start hand-tuned
+        applySamplerPreset(balanced, setOpt);
+        // Balanced writes `undefined` to every lever ⇒ the store has none of them.
+        for (const lever of CLASS_EFFORT_STRIP) expect(optValues[lever.key]).toBeUndefined();
+        const optsBalanced = buildManifestOptions({ ...base, optionValues: optValues }, PLUGINS);
+        const optsDefault = buildManifestOptions(base, PLUGINS);
+        expect(optsBalanced).toEqual(optsDefault);
+    });
+
+    test('preset → concrete C_class: "Hard topology" resolves to classWeightTopology=3 in the manifest', () => {
+        const hard = SAMPLER_PRESETS.find((p) => p.name === 'hard-topology')!;
+        const { optValues, setOpt } = makeStore();
+        applySamplerPreset(hard, setOpt);
+        expect(optValues.classWeightTopology).toBe('3');
+        expect(activeSamplerPresetName(optValues)).toBe('hard-topology');
+        const opts = buildManifestOptions({ ...base, optionValues: optValues }, PLUGINS);
+        expect(opts.classWeightTopology).toBe(3);                 // number (coerced) in the manifest
+        expect(opts.classWeightAlignment).toBeUndefined();        // omitted class ⇒ absent ⇒ C_class = 1
+    });
+
+    test('"Fixed tree — sample alignment" resolves all its levers; classWeightValue reads them back', () => {
+        const fixed = SAMPLER_PRESETS.find((p) => p.name === 'fixed-tree-align')!;
+        const { optValues, setOpt } = makeStore();
+        applySamplerPreset(fixed, setOpt);
+        expect(classWeightValue(optValues, 'classWeightAlignment')).toBe(3);
+        expect(classWeightValue(optValues, 'classWeightTopology')).toBe(0.25);
+        expect(classWeightValue(optValues, 'classWeightBranchLength')).toBe(0.5);
+        expect(classWeightValue(optValues, 'classWeightParam')).toBe(1);   // omitted ⇒ 1
+        expect(activeSamplerPresetName(optValues)).toBe('fixed-tree-align');
+    });
+
+    test('a hand-tuned lever reads as the "custom" preset', () => {
+        const { optValues, setOpt } = makeStore();
+        setOpt('classWeightParam', '2.5');
+        expect(activeSamplerPresetName(optValues)).toBe('custom');
+    });
+});
+
+describe('Sampler intent redesign — derived global-policy visibility (increments 1 + 3)', () => {
+    test('an active alignment move surfaces the band-width policy but nothing regraft-specific', () => {
+        const keys = visibleGlobalPolicies(['alignSubtree'], () => ({}));
+        expect(keys).toContain('bandWidth');
+        expect(keys).not.toContain('reattachAttach');
+        expect(keys).not.toContain('preserveAlignmentsWhenSafe');
+    });
+
+    test('an active SPRA surfaces preserve-alignments + band width + attachment rule + β (likelihood default)', () => {
+        const keys = visibleGlobalPolicies(['pruneGraftAlign'], () => ({}));
+        expect(keys).toEqual(expect.arrayContaining(['preserveAlignmentsWhenSafe', 'bandWidth', 'reattachAttach', 'reattachAttachBeta']));
+    });
+
+    test('the β knob HIDES under uniform attachment (activeWhen: only surfaces when likelihood-weighted)', () => {
+        const uniform = visibleGlobalPolicies(['pruneGraftAlign'], () => ({ reattachAttach: 'uniform' }));
+        expect(uniform).toContain('reattachAttach');
+        expect(uniform).not.toContain('reattachAttachBeta');
+    });
+
+    test('no active moves ⇒ no policies surfaced (obscure knobs stay hidden)', () => {
+        expect(visibleGlobalPolicies([], () => ({}))).toEqual([]);
+    });
+
+    test('activeGlobalPolicies returns full descriptors in stable order (headline preserve-alignments first)', () => {
+        const policies = activeGlobalPolicies(['pruneGraftAlign'], {});
+        expect(policies[0].key).toBe('preserveAlignmentsWhenSafe');
+        expect(policies[0].headline).toBe(true);
+        expect(policies.find((p) => p.key === 'bandWidth')?.optionKey).toBe('bandWidth');
     });
 });
 

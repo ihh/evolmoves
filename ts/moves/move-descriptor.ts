@@ -26,12 +26,27 @@ export interface MoveCost {
 }
 
 /** The effort-allocation bucket a move belongs to — the `C_class` axis of the class×move product weight model
- *  (`doc/proposals/sampler-intent-redesign.md` §2).  Deliberately the SAME taxonomy as the runtime
+ *  (`doc/archive/proposals/sampler-intent-redesign.md` §2).  Deliberately the SAME taxonomy as the runtime
  *  {@link import('../priors').EffectClass} (NOT a parallel one): a move's class is its PRIMARY effect,
  *  `samples[0]` — 'alignment' / 'topology' / 'branchLength' / 'param' (Parameters + Phylodynamics scalars) /
  *  'ordering' / 'partition'.  The user's class-effort levers (`MCMCConfig.classWeights`) key off this;
  *  within-class adaptation renormalises the `m_i` per class so those levers are never disturbed. */
 export type MoveClass = EffectClass;
+
+/** A global (cross-move) sampler policy — the shared tuning knobs SEVERAL moves read, that should live
+ *  ONCE and surface on demand (`doc/archive/proposals/sampler-intent-redesign.md` §3): the alignment band
+ *  width, the "preserve alignments when DB-safe" intent, and the regraft attachment rule (+ its sharpness
+ *  β).  Contrast a move's LOCAL tuning (BMTR's candidate-N / external), which lives under that move. */
+export type GlobalPolicyKey = 'bandWidth' | 'preserveAlignmentsWhenSafe' | 'reattachAttach' | 'reattachAttachBeta';
+
+/** One move→global-policy dependence.  `activeWhen` (optional) makes it CONDITIONAL on the move's OWN
+ *  settings — exactly "depends on band width in setting A but not B" (proposal §3).  Absent ⇒ the move
+ *  depends on the policy whenever it is enabled. */
+export interface PolicyDep {
+    policy: GlobalPolicyKey;
+    /** True ⇒ the dependence is live for these move settings.  Receives the move's own option values. */
+    activeWhen?: (moveSettings: Record<string, unknown>) => boolean;
+}
 
 export type MoveTier = 'core' | 'plugin';           // core state-space move vs plugin-owned parameter sampler
 export type MoveKind = 'gibbs' | 'mh';              // exact (100 % accept) vs Metropolis-Hastings
@@ -89,6 +104,18 @@ export interface MoveDescriptor {
     policy: string;                 // proposal mechanism, e.g. 'multiplicative log-space random walk'
     attachmentPolicy?: string;      // for regraft moves: the candidate policy (extends \secref{pluggableattach})
 
+    // --- global-policy dependence + the preserve-alignments intent (sampler-intent-redesign §3) ---
+    /** The global (cross-move) policies this move READS.  The UI surfaces a policy control iff some ACTIVE
+     *  move depends on it (union over active moves, honouring each dep's `activeWhen`) — so an obscure knob
+     *  appears only when an active move consumes it.  Absent ⇒ no global-policy dependence. */
+    policyDeps?: PolicyDep[];
+    /** Whether this move has a DB-safe alignment-PRESERVING (non-realigning) variant, for the "Preserve
+     *  alignments when DB-safe" intent (proposal §3): a detach-reattach move that can carry the current
+     *  alignment through unchanged where valid.  `'always'` = always safe to preserve; `'conditional'` =
+     *  per-reattachment (the SPRA/NNIA downgrade-when-necessary case); `'never'` = the move exists to
+     *  realign / has no preserving variant.  Absent ⇒ `'never'` (see {@link moveCanPreserveAlignment}). */
+    canPreserveAlignment?: 'always' | 'conditional' | 'never';
+
     // --- cost / performance ---
     cost: MoveCost;
     gpuKernel: boolean;             // has a WGSL kernel
@@ -118,6 +145,18 @@ export interface MoveDescriptor {
  *  still maps correctly (proposal §5: "reuse `samples[0]`'s bucket"). */
 export function moveClassOf(d: Pick<MoveDescriptor, 'class' | 'samples'>): MoveClass {
     return d.class ?? d.samples[0];
+}
+
+/** The global-policy dependences a descriptor declares (empty ⇒ none) — the single accessor consumers use
+ *  so a descriptor that omits `policyDeps` is treated as depending on nothing. */
+export function movePolicyDeps(d: Pick<MoveDescriptor, 'policyDeps'>): PolicyDep[] {
+    return d.policyDeps ?? [];
+}
+
+/** A move's alignment-preserving capability, defaulting to `'never'` when unset (the move has no DB-safe
+ *  non-realigning variant) — the accessor the "preserve alignments when DB-safe" intent reads. */
+export function moveCanPreserveAlignment(d: Pick<MoveDescriptor, 'canPreserveAlignment'>): 'always' | 'conditional' | 'never' {
+    return d.canPreserveAlignment ?? 'never';
 }
 
 /** Fields every descriptor must define (the well-formedness the drift guardrail checks). */

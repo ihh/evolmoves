@@ -331,7 +331,7 @@ tier.
 EvolBrew is three surfaces. Each has (or now has) a design doc; build from those.
 
 1. **Config / runner page** (exists; being polished):
-   - **Sampler panel reorganized around intent** — `doc/proposals/sampler-intent-redesign.md`: the goals/moves/
+   - **Sampler panel reorganized around intent** — `doc/archive/proposals/sampler-intent-redesign.md`: the goals/moves/
      tuning taxonomy, the class×move weight product model (+ presets + per-class ESS guidance), the global-policy
      registration mechanism, and "preserve alignments when DB-safe". The move-UI refactor lives here.
    - **Import manifest** — load an existing manifest to reproduce/continue a run (the reverse of the manifest
