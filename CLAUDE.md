@@ -865,9 +865,29 @@ See `doc/plugin-author-guide.md` for the one-page reference.  Briefly:
   2-type tree, ASYMMETRIC migration, 7 marginals TV<0.05; SMOKE-tunable `BDMM_SKYLINE_DB_ITERS`/
   `BDMM_SKYLINE_IS_N`). Prevalence/ancestral readouts run at L=1 (skyline versions deferred: prevalence
   uses the present-interval R_e; ancestral self-guards to empty at L>1).
+- **Skyline δ/s/migration — SHIPPED (2026-07-10, spec-first).** The named extension of the R_e-only
+  skyline: δ, s AND the forward migration matrix may ALSO be PIECEWISE-CONSTANT per interval, opt-in per
+  axis (`--bdmm-skyline-delta`/`--bdmm-skyline-s`/`--bdmm-skyline-mig`; default shared ⇒ byte-identical).
+  `bdmm.delta`/`bdmm.s` grow to length L; `bdmm.migration` to length L·K(K−1) (interval-major).
+  `bdmmEsystemSkyline`/`flowBranchSky`/`bdmmLogDensitySkyline` gained an optional per-interval
+  `migOffdiagSky` (undefined ⇒ the shared G reference is reused for every interval ⇒ Object.is-identical);
+  per-interval δ/s already flowed through the existing per-interval `muSky`/`psiSky`, so only the TERM's
+  slot shapes + the generalised δ/s slides (`len===1` ⇒ NO extra rng ⇒ byte-identical default) changed.
+  Reductions (`bdmm-skyline.test.ts`): per-interval mig=[m,m] Object.is shared; equal-per-interval δ/s
+  matches L=1; genuine per-interval δ/mig differ. DB gate `_stat_db_bdmm_skyline.test.ts` (2nd `it`, L=2,
+  the per-interval δ/s/mig + R_e slides — 12 params — DB-validated vs an independent IS reference;
+  SMOKE-tunable `BDMM_SKYD_DB_ITERS`/`BDMM_SKYD_IS_N`). LaTeX `\secref{bdmmskyline}` extended.
+- **Sampled origin-frequency vector π — SHIPPED (2026-07-10, spec-first).** The root/origin type-prior
+  can be a SAMPLED K-simplex (`bdmm.originFreq`, Dirichlet(α) prior, Dirichlet-RW MH `bdmm.originFreqSlide`
+  — the `cat.profileSlide` pattern) instead of fixed uniform 1/K, so the origin type-distribution is
+  inferred; enters `\eqref{eq:bdmmdensity}` in BOTH the root read-out and the survival conditioning. CLI
+  `--bdmm-origin-freq` / `--bdmm-origin-freq-alpha` (opt-in, K≥2; default uniform ⇒ density BIT-IDENTICAL,
+  Object.is-pinned). DB gate `_stat_bdmm_db.test.ts` (2nd `it`, asymmetric-leaf fixture: the slide recovers
+  a NON-uniform π posterior vs an independent IS reference; SMOKE-tunable `BDMM_OF_DB_ITERS`/`BDMM_OF_IS_N`).
+  LaTeX `\secref{bdmm}` extended.
 - **Deferred (named):** ancestral-type reconstruction (`node-label`, needs the outside pass + a
-  renderer); a sampled origin-frequency vector (v1 uniform π=1/K); skyline δ/s/migration + skyline
-  ancestral/prevalence readouts (v1 skylines R_e only).
+  renderer); skyline ancestral/prevalence readouts (the density is skyline-complete; the node-label /
+  prevalence readouts still run at L=1).
 
 ### F3/P3b EpiInf (exact stochastic-epidemic tree likelihood) — v1 SHIPPED (2026-07-10, spec-first)
 - **The stochastic-trajectory counterpart of the DETERMINISTIC-SIR mechanistic priors BDSIR/PhyDyn**
