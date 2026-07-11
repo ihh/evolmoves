@@ -24,9 +24,9 @@ import {
 import { mascotLogDensity } from '../phylogeo/mascot';
 import { constantCoalescentTerm } from '../timetree/coalescent';
 import {
-    bdmmEsystem, bdmmLogDensity, bdmmTerm, bdmmTermFixed, bdmmPrevalenceTrajectory,
+    bdmmEsystem, bdmmLogDensity, bdmmLogDensitySkyline, bdmmTerm, bdmmTermFixed, bdmmPrevalenceTrajectory,
     bdmmNodeTypePosteriors, bdmmAncestralTypePosteriorsFromState,
-    BDMM_RE_SLOT, BDMM_DELTA_SLOT, BDMM_S_SLOT, BDMM_MIG_SLOT,
+    BDMM_RE_SLOT, BDMM_DELTA_SLOT, BDMM_S_SLOT, BDMM_MIG_SLOT, BDMM_ORIGINFREQ_SLOT,
 } from '../timetree/bdmm';
 import { seededRNG } from '../rng';
 
@@ -414,6 +414,74 @@ describe('BDMM ancestral-type reconstruction (inside×outside per-node type post
         expect(rootBranch).toBeDefined();
         expect(pBranch![0] + pBranch![1]).toBeCloseTo(1, 12);
         expect(rootBranch![0] + rootBranch![1]).toBeCloseTo(1, 12);
+    });
+});
+
+// ---------------------------------------------------------------------------
+// (i) Sampled origin type-frequency vector π (Task 1)
+// ---------------------------------------------------------------------------
+
+describe('BDMM sampled origin-frequency vector', () => {
+    const dated: Map<Node, number> = new Map([[A, 0], [B, 0], [C, 0.3], [P, 0.5], [R, 1.0]]);
+    const lambda = [1.4, 0.9], mu = [0.4, 0.6], psi = [0.25, 0.35], mig = [0.6, 0.15];
+    const types = new Map<Node, number>([[A, 0], [B, 1], [C, 0]]);
+
+    test('REDUCTION: fixed uniform π (explicit 1/K) is BIT-IDENTICAL to the default (undefined)', () => {
+        const uniform = [0.5, 0.5];
+        const withUniform = bdmmLogDensity(smallTree, dated, types, 2, lambda, mu, psi, mig, [0, 0], true, uniform, 200);
+        const withDefault = bdmmLogDensity(smallTree, dated, types, 2, lambda, mu, psi, mig, [0, 0], true, undefined, 200);
+        expect(Number.isFinite(withUniform)).toBe(true);
+        expect(Object.is(withUniform, withDefault)).toBe(true);   // uniform explicit π == the built-in default, bit-for-bit
+    });
+
+    test('a NON-uniform π shifts the density (π enters the root read-out + survival conditioning)', () => {
+        const skewed = [0.9, 0.1];
+        const a = bdmmLogDensity(smallTree, dated, types, 2, lambda, mu, psi, mig, [0, 0], true, [0.5, 0.5], 200);
+        const b = bdmmLogDensity(smallTree, dated, types, 2, lambda, mu, psi, mig, [0, 0], true, skewed, 200);
+        expect(Number.isFinite(a)).toBe(true);
+        expect(Number.isFinite(b)).toBe(true);
+        expect(a).not.toBeCloseTo(b, 3);
+    });
+
+    test('wiring: --bdmm-origin-freq (K=2) adds the originFreq slot + the Dirichlet slide', () => {
+        const off = bdmmTerm({ types: ['t0', 't1'] });
+        expect(off.stateSchema.map((s) => s.slotName)).not.toContain(BDMM_ORIGINFREQ_SLOT);
+        expect(off.operators.map((o) => o.name)).not.toContain('bdmm.originFreqSlide');
+
+        const on = bdmmTerm({ types: ['t0', 't1'], sampleOriginFreq: true });
+        expect(on.stateSchema.map((s) => s.slotName)).toContain(BDMM_ORIGINFREQ_SLOT);
+        expect(on.operators.map((o) => o.name)).toContain('bdmm.originFreqSlide');
+        // sampleInitial draws a K-simplex.
+        const init = on.sampleInitial(seededRNG(4), { history: emptyHistory(smallTree, { 0: 't0', 1: 't1', 2: 't0' }), extra: new Map() });
+        const pi = init.get(BDMM_ORIGINFREQ_SLOT)!.value as number[];
+        expect(pi.length).toBe(2);
+        expect(pi[0] + pi[1]).toBeCloseTo(1, 12);
+    });
+
+    test('K=1 ignores --bdmm-origin-freq (π≡1, no freedom): no slot, no operator', () => {
+        const on = bdmmTerm({ types: ['t0'], sampleOriginFreq: true });
+        expect(on.stateSchema.map((s) => s.slotName)).not.toContain(BDMM_ORIGINFREQ_SLOT);
+        expect(on.operators.map((o) => o.name)).not.toContain('bdmm.originFreqSlide');
+    });
+
+    test('REDUCTION: term logProb at uniform π (α=1) equals the term with origin-freq OFF (Dir(1) at uniform ⇒ 0)', () => {
+        const off = bdmmTerm({ types: ['t0', 't1'], samplingFraction: [0, 0], subSteps: 200 });
+        const on = bdmmTerm({ types: ['t0', 't1'], samplingFraction: [0, 0], subSteps: 200, sampleOriginFreq: true, originFreqPriorAlpha: 1 });
+        const h = emptyHistory(smallTree, { 0: 't0', 1: 't1', 2: 't0' });
+        const baseExtra = mode2Extra(smallTree, smallRoot, dated, new Map<string, StateSlot>([
+            [BDMM_RE_SLOT, { kind: 'RealArray', value: [1.3, 0.8] }],
+            [BDMM_DELTA_SLOT, { kind: 'RealArray', value: [0.9] }],
+            [BDMM_S_SLOT, { kind: 'RealArray', value: [0.4] }],
+            [BDMM_MIG_SLOT, { kind: 'RealArray', value: [0.2, 0.5] }],
+        ]));
+        const lpOff = off.logProb({ history: h, extra: baseExtra });
+        const onExtra = new Map(baseExtra);
+        onExtra.set(BDMM_ORIGINFREQ_SLOT, { kind: 'RealArray', value: [0.5, 0.5] });
+        const lpOn = on.logProb({ history: h, extra: onExtra });
+        expect(Number.isFinite(lpOff)).toBe(true);
+        // The DENSITY at uniform π is bit-identical (pinned by the bdmmLogDensity Object.is test above);
+        // the only difference is the Dirichlet(α=1) prior CONSTANT, analytically 0 (≈1e-15 logΓ noise).
+        expect(lpOn - lpOff).toBeCloseTo(0, 9);
     });
 });
 
