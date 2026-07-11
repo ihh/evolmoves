@@ -9,7 +9,8 @@
  */
 import {
     parsePartition, categoryProportions, scaleBranchLengths, partitionedLogSub,
-    relativeRatesFromMass, partitionRatePrior, PARTITION_RATE_SLOT,
+    partitionedUnlinkedLogSub, relativeRatesFromMass, partitionRatePrior,
+    PARTITION_RATE_SLOT, PARTITION_FREQ_SLOT, PARTITION_EXCH_SLOT,
 } from '../substmodels/partition-rate';
 import { parseTreeAndMSA } from '../history';
 import { computeLogSub } from '../mcmc';
@@ -184,5 +185,101 @@ describe('partitionRatePrior term wiring', () => {
         // labels with a gap (category 1 unoccupied) must throw.
         expect(() => partitionRatePrior(base, { labels: [0, 0, 2, 2] })).toThrow();
         expect(() => partitionRatePrior(base, { labels: [] })).toThrow();
+    });
+});
+
+// ---------------------------------------------------------------------------
+// F2.6 UNLINKED-GTR (\secref{partitionunlinked}) — per-category own GTR model.
+// ---------------------------------------------------------------------------
+
+// A non-uniform GTR base so all-identical categories reduce to a real GTR (not JC).
+function gtrParamsNonUniform(): { base: TKF92Params; pi: number[]; exch: number[]; shared: DenseRateMatrix } {
+    const rep = denseRateMatrixFromJSON({
+        alphabet: 'acgt',
+        rootprob: { a: 0.3, c: 0.2, g: 0.2, t: 0.3 },
+        subrate: { a: { c: 1, g: 1, t: 1 }, c: { a: 1, g: 1, t: 1 }, g: { a: 1, c: 1, t: 1 }, t: { a: 1, c: 1, g: 1 } },
+    });
+    const pi = [0.3, 0.2, 0.2, 0.3];
+    const exch = [1, 3, 1, 1, 3, 1];                       // ts/tv-ish
+    const shared: DenseRateMatrix = buildGtrRateMatrix(exch, pi, rep, true);
+    return { base: { sub: shared, indel: { lambda: 0.02, mu: 0.025, r: 0.5 } }, pi, exch, shared };
+}
+
+describe('partitionRatePrior linked-rate default ⇒ BIT-IDENTICAL to v1 (\\secref{partitionrate})', () => {
+    const base = jcParams();
+
+    test('omitting model === model:linked-rate (schema, operators, override value)', async () => {
+        const h = dnaHistory();
+        const labels = parsePartition('codon', 9).labels;
+        const dflt = partitionRatePrior(base, { labels });
+        const lnkd = partitionRatePrior(base, { labels, model: 'linked-rate' });
+        // Same single slot + single operator (no per-category GTR slots/moves).
+        expect(dflt.stateSchema!.map(s => s.slotName)).toEqual([PARTITION_RATE_SLOT]);
+        expect(lnkd.stateSchema!.map(s => s.slotName)).toEqual([PARTITION_RATE_SLOT]);
+        expect(dflt.operators!.map(o => o.name)).toEqual(['partition.rateSlide']);
+        expect(lnkd.operators!.map(o => o.name)).toEqual(['partition.rateSlide']);
+        // Override value Object.is-identical at q=p (all rates 1) AND at a non-trivial q.
+        const state = chainStateFromHistory(h);
+        const ovD = dflt.likelihoodFactorOverrides!.get('substitution-felsenstein')!;
+        const ovL = lnkd.likelihoodFactorOverrides!.get('substitution-felsenstein')!;
+        for (const q of [[3 / 9, 3 / 9, 3 / 9], [0.2, 0.3, 0.5]]) {
+            const extra = new Map(state.extra);
+            extra.set(PARTITION_RATE_SLOT, { kind: 'RealArray', value: q });
+            const a = await ovD(h, base as any, extra);
+            const b = await ovL(h, base as any, extra);
+            expect(Object.is(a, b)).toBe(true);
+        }
+        // And the linked-rate override at q=p is bit-identical to base computeLogSub.
+        const extraP = new Map(state.extra);
+        extraP.set(PARTITION_RATE_SLOT, { kind: 'RealArray', value: [3 / 9, 3 / 9, 3 / 9] });
+        expect(Object.is(await ovL(h, base as any, extraP), computeLogSub(h, base.sub))).toBe(true);
+    });
+});
+
+describe('partitionedUnlinkedLogSub reduction (\\secref{partitionunlinked})', () => {
+    test('ALL categories sharing identical GTR (rates 1) ⇒ machine-precision = shared-GTR computeLogSub', () => {
+        const { base, pi, exch, shared } = gtrParamsNonUniform();
+        const h = dnaHistory();
+        const { labels } = parsePartition('codon', 9);   // K=3
+        const K = 3;
+        const freqs = Array.from({ length: K }, () => [...pi]);
+        const exchs = Array.from({ length: K }, () => [...exch]);
+        const got = partitionedUnlinkedLogSub(h, base.sub, labels, [1, 1, 1], freqs, exchs);
+        const ref = computeLogSub(h, shared);
+        expect(Math.abs(got - ref)).toBeLessThan(1e-10);
+    });
+
+    test('genuine per-category models differ from the shared-GTR likelihood', () => {
+        const { base, pi, exch, shared } = gtrParamsNonUniform();
+        const h = dnaHistory();
+        const { labels } = parsePartition('codon', 9);
+        const freqs = [[0.4, 0.1, 0.1, 0.4], [...pi], [0.1, 0.4, 0.4, 0.1]];
+        const exchs = [[1, 6, 1, 1, 6, 1], [...exch], [3, 1, 3, 3, 1, 3]];
+        const got = partitionedUnlinkedLogSub(h, base.sub, labels, [1, 1, 1], freqs, exchs);
+        expect(Math.abs(got - computeLogSub(h, shared))).toBeGreaterThan(1e-6);
+    });
+
+    test('column-count guard throws on a mismatched partition', () => {
+        const { base, pi, exch } = gtrParamsNonUniform();
+        const h = dnaHistory();
+        expect(() => partitionedUnlinkedLogSub(h, base.sub, new Array(5).fill(0), [1], [[...pi]], [[...exch]])).toThrow();
+    });
+});
+
+describe('partitionRatePrior unlinked-gtr term wiring', () => {
+    test('exposes the per-category freq + exch slots and 3 operators, seeded ≈ base', async () => {
+        const { base } = gtrParamsNonUniform();
+        const h = dnaHistory();
+        const labels = parsePartition('codon', 9).labels;
+        const term = partitionRatePrior(base, { labels, model: 'unlinked-gtr' });
+        expect(term.stateSchema!.map(s => s.slotName)).toEqual([PARTITION_RATE_SLOT, PARTITION_FREQ_SLOT, PARTITION_EXCH_SLOT]);
+        expect(term.operators!.map(o => o.name)).toEqual(['partition.rateSlide', 'partition.freqSlide', 'partition.exchSlide']);
+        // The seed (all categories = base GTR params, q=p) ⇒ override ≈ base computeLogSub.
+        const init = term.sampleInitial!(seededRNG(1), { history: h, extra: new Map() });
+        const state = chainStateFromHistory(h);
+        for (const [k, v] of init) state.extra.set(k, v);
+        const ov = term.likelihoodFactorOverrides!.get('substitution-felsenstein')!;
+        const got = await ov(h, base as any, state.extra);
+        expect(Math.abs(got - computeLogSub(h, base.sub))).toBeLessThan(1e-9);
     });
 });

@@ -31,8 +31,18 @@
  * `q` is NOT conjugate (it enters through the matrix exponential), so it is resampled by a
  * Dirichlet random-walk Metropolis move on the simplex (the per-class profile move of
  * `ts/cluster/cat.ts`, applied to the rate simplex); the runner adds the target + Dirichlet-prior
- * deltas.  v1 is FIXED-ALIGNMENT (the category label is column-keyed).  Per-category UNLINKED
- * generators (own GTR exchangeabilities/frequencies, own +Γ) are a named later increment.
+ * deltas.  FIXED-ALIGNMENT (the category label is column-keyed).
+ *
+ * ## UNLINKED-GTR mode (`\secref{partitionunlinked}`) — the per-category own model
+ * `--partition-model unlinked-gtr` gives each category k its OWN reversible GTR generator
+ * `Q_k = buildGtrRateMatrix(ρ_k, π_k)` (own exchangeabilities ρ_k + frequencies π_k, unit-rate
+ * normalised) ON TOP OF the per-category relative rate — a strict superset of the shared-base
+ * linked-rate model.  Per-column likelihood dispatches column c to `Q_{κ(c)}` scaled by `r_{κ(c)}`.
+ * ρ_k / π_k are sampled INDEPENDENTLY per category by Dirichlet random-walk Metropolis moves (the
+ * `ts/cluster/cat.ts` per-class profile / CAT-GTR shared-ρ pattern, one set per category), each
+ * carrying a symmetric Dirichlet base-measure prior.  At all categories identical (ρ_k, π_k) AND
+ * q = p the mode reduces to a single shared-GTR `computeLogSub` (machine precision).  Own per-category
+ * +Γ is a named later increment.  `--partition-model linked-rate` (default) is BIT-IDENTICAL to v1.
  *
  * ## Partition sources (parsed to a per-column category-index array by {@link parsePartition})
  *   - `codon` — codon position: column i → category `i mod 3` (3 categories).
@@ -41,7 +51,7 @@
  *     fall in an implicit trailing `"rest"` category.
  */
 import { Real, RandomNumberGenerator } from '../mathutil';
-import { TKF92Params } from '../tkf';
+import { TKF92Params, buildGtrRateMatrix } from '../tkf';
 import { RateMatrix } from '../submat';
 import { BranchLengthMap } from '../tree';
 import { History, BuildMSA } from '../history';
@@ -49,12 +59,54 @@ import { GetTreeNodes, Node } from '../tree';
 import { LogTargetTerm, ChainState, StateSlot, Operator, EffectClass, LikelihoodFactorOverride } from '../priors';
 import { precomputeFelsensteinParams, ColumnLogProb, PrecomputedFelsensteinParams } from '../felsenstein';
 import { ColumnResidues } from '../msa';
-import { sampleDirichlet, logDirichletDensity } from './gtr';
+import { sampleDirichlet, logDirichletDensity, gtrParamsFromRateMatrix } from './gtr';
 import { type Move } from '../moves/move';
 import { type MoveDescriptor } from '../moves/move-descriptor';
 
 /** The sampled rate-mass simplex `q` (length K, `q_k = p_k·r_k`, `Σ q_k = 1`). */
 export const PARTITION_RATE_SLOT = 'partition.rates';
+
+/** UNLINKED-GTR (`\secref{partitionunlinked}`): the per-category equilibrium frequencies, packed
+ *  `[K, A, π_0[0..A-1], …, π_{K-1}[0..A-1]]`.  Present ONLY under `--partition-model unlinked-gtr`;
+ *  absent ⇒ the shipped linked-rate model, bit-identical. */
+export const PARTITION_FREQ_SLOT = 'partition.freqs';
+/** UNLINKED-GTR: the per-category GTR exchangeabilities, each a scale-free simplex of length
+ *  A(A−1)/2 (unit-rate-normalised per category in the Q-fold), packed `[K, E, ρ_0[0..E-1], …]`.
+ *  Present ONLY under `--partition-model unlinked-gtr`. */
+export const PARTITION_EXCH_SLOT = 'partition.exch';
+
+/** The two per-partition parameterisations (`\secref{partitionrate}` / `\secref{partitionunlinked}`):
+ *  `linked-rate` (default, shipped v1) = a shared base generator scaled per category by a relative
+ *  rate; `unlinked-gtr` = each category ALSO gets its OWN reversible GTR generator (own
+ *  exchangeabilities ρ_k + frequencies π_k) — a strict superset that keeps the relative-rate axis. */
+export type PartitionModel = 'linked-rate' | 'unlinked-gtr';
+
+/** Normalise a positive vector to a simplex (Σ = 1); the identifiable form of the scale-free
+ *  exchangeabilities (the Q-fold unit-rate-rescales, so only the direction is identified). */
+function normaliseSimplex(v: Real[]): Real[] {
+    let s = 0;
+    for (const x of v) s += x;
+    return v.map((x) => x / s);
+}
+
+/** Pack per-category vectors (all the same length L) into the flat `[K, L, v_0…, v_{K-1}…]` slot. */
+function packPerCat(vecs: Real[][]): StateSlot {
+    const K = vecs.length;
+    const L = K > 0 ? vecs[0].length : 0;
+    const flat: number[] = [K, L];
+    for (const v of vecs) for (const x of v) flat.push(x);
+    return { kind: 'RealArray', value: flat };
+}
+
+/** Unpack the flat `[K, L, …]` per-category slot; missing/empty ⇒ `undefined`. */
+function unpackPerCat(slot: StateSlot | undefined): Real[][] | undefined {
+    const arr = slot?.value as number[] | undefined;
+    if (!arr || arr.length < 2) return undefined;
+    const K = arr[0], L = arr[1];
+    const out: Real[][] = [];
+    for (let k = 0; k < K; k++) out.push(arr.slice(2 + k * L, 2 + (k + 1) * L));
+    return out;
+}
 
 // ---------------------------------------------------------------------------
 // Partition parsing (the GIVEN per-column label ⇒ a contiguous category index)
@@ -172,6 +224,39 @@ export function partitionedLogSub(history: History, baseSub: RateMatrix, labels:
     return sum;
 }
 
+/**
+ * The UNLINKED-GTR partitioned substitution log-likelihood (`\secref{partitionunlinked}`): each
+ * column's Felsenstein pruning under its OWN category generator `Q_{κ(c)} = buildGtrRateMatrix(ρ_k,
+ * π_k)` (unit-rate normalised) with branch lengths scaled by the category's relative rate `r_k`.
+ * One prefels per DISTINCT category (built fresh from that category's own Q, like the branch-length
+ * per-cat cache in {@link partitionedLogSub}); the category's Q is cached alongside.  Columns are
+ * taken in MSA order, so `labels[j]` is the category of the j-th column (fixed-alignment ⇒ stable).
+ */
+export function partitionedUnlinkedLogSub(
+    history: History, baseSub: RateMatrix, labels: number[], rates: Real[], freqs: Real[][], exch: Real[][],
+): Real {
+    const msa = BuildMSA(history);
+    if (msa.length !== labels.length) {
+        throw new Error(`partitionedUnlinkedLogSub: partition covers ${labels.length} columns but the alignment has ${msa.length}`);
+    }
+    const rep = baseSub.getRepresentativeDense();
+    const nodes = Array.from(GetTreeNodes(history.tree));
+    const root: Node = nodes[nodes.length - 1];
+    const prefelsByCat = new Map<number, PrecomputedFelsensteinParams>();
+    let sum = 0;
+    for (let j = 0; j < msa.length; j++) {
+        const k = labels[j];
+        let pf = prefelsByCat.get(k);
+        if (pf === undefined) {
+            const Qk = buildGtrRateMatrix(exch[k], freqs[k], rep, true);
+            pf = precomputeFelsensteinParams(Qk, scaleBranchLengths(history.branchLength, rates[k]), history.tree, root);
+            prefelsByCat.set(k, pf);
+        }
+        sum += ColumnLogProb(ColumnResidues(msa[j], history.seqs), msa[j], history.tree, pf, root);
+    }
+    return sum;
+}
+
 // ---------------------------------------------------------------------------
 // The term
 // ---------------------------------------------------------------------------
@@ -188,6 +273,23 @@ export interface PartitionRateOpts {
     proposalKappa?: Real;
     /** Move-selection weight of the rate slide (default 1). */
     weight?: Real;
+    /** Parameterisation (`\secref{partitionunlinked}`): `linked-rate` (default, shipped v1 — bit-identical)
+     *  or `unlinked-gtr` (each category ALSO gets its own GTR generator). */
+    model?: PartitionModel;
+    /** With `unlinked-gtr`: symmetric Dirichlet base-measure concentration on each per-category
+     *  frequency vector π_k (default 1). */
+    freqConc?: Real;
+    /** With `unlinked-gtr`: symmetric Dirichlet base-measure concentration on each per-category
+     *  exchangeability simplex ρ_k (default 1). */
+    exchConc?: Real;
+    /** With `unlinked-gtr`: per-category frequency Dirichlet-RW move weight (default 1) + proposal
+     *  concentration κ_π (default 300). */
+    freqWeight?: Real;
+    freqKappa?: Real;
+    /** With `unlinked-gtr`: per-category exchangeability Dirichlet-RW move weight (default 1) +
+     *  proposal concentration κ_ρ (default 300). */
+    exchWeight?: Real;
+    exchKappa?: Real;
 }
 
 /** Read the rate-mass simplex `q` (length K); missing/wrong-length ⇒ `p` (all rates 1). */
@@ -215,24 +317,81 @@ export function partitionRatePrior(base: TKF92Params, opts: PartitionRateOpts): 
 
     const ratesOf = (q: Real[]): Real[] => q.map((qk, k) => qk / p[k]);
 
-    // 'substitution-felsenstein' override: the partitioned Felsenstein of \eqref{eq:partitionratelik}.
-    // UNTEMPERED (the runner applies 1/T_sub).
-    const subOverride: LikelihoodFactorOverride = async (history, _params, extra) =>
-        partitionedLogSub(history, base.sub, labels, ratesOf(readRateMass(extra, p)));
+    // UNLINKED-GTR (\secref{partitionunlinked}): each category gets its own reversible GTR generator
+    // built from its own (ρ_k, π_k).  The per-category seeds all start at the base model's GTR
+    // decomposition (so the initial state ≈ the base substitution factor, machine precision).
+    const unlinked = (opts.model ?? 'linked-rate') === 'unlinked-gtr';
+    const A = base.sub.getRepresentativeDense().getSize();
+    const nExch = (A * (A - 1)) / 2;
+    const aFreq = opts.freqConc ?? 1;
+    const aExch = opts.exchConc ?? 1;
+    if (!(aFreq > 0)) throw new Error(`partitionRatePrior: freqConc must be positive, got ${aFreq}`);
+    if (!(aExch > 0)) throw new Error(`partitionRatePrior: exchConc must be positive, got ${aExch}`);
+    const seedGtr = unlinked ? gtrParamsFromRateMatrix(base.sub) : undefined;
+    // Per-category seeds (all categories start identical = the base model's GTR params).
+    const seedFreqs: Real[][] = unlinked ? Array.from({ length: K }, () => [...seedGtr!.frequencies]) : [];
+    const seedExch: Real[][] = unlinked ? Array.from({ length: K }, () => [...seedGtr!.exchangeabilities]) : [];
+    const readFreqs = (extra: Map<string, StateSlot>): Real[][] => unpackPerCat(extra.get(PARTITION_FREQ_SLOT)) ?? seedFreqs;
+    const readExch = (extra: Map<string, StateSlot>): Real[][] => unpackPerCat(extra.get(PARTITION_EXCH_SLOT)) ?? seedExch;
 
-    // Prior: symmetric Dirichlet(δ) on the rate-mass simplex q.
-    const logProb = (state: ChainState): Real => logDirichletDensity(readRateMass(state.extra, p), dirichletPrior);
+    // 'substitution-felsenstein' override: the partitioned Felsenstein of \eqref{eq:partitionratelik}
+    // (linked-rate) or \eqref{eq:partitionunlinkedlik} (unlinked-gtr).  UNTEMPERED (runner applies 1/T_sub).
+    const subOverride: LikelihoodFactorOverride = async (history, _params, extra) => {
+        const rates = ratesOf(readRateMass(extra, p));
+        if (!unlinked) return partitionedLogSub(history, base.sub, labels, rates);
+        return partitionedUnlinkedLogSub(history, base.sub, labels, rates, readFreqs(extra), readExch(extra));
+    };
+
+    // Prior: symmetric Dirichlet(δ) on the rate-mass simplex q (both modes).  Under unlinked-gtr, add a
+    // symmetric Dirichlet base-measure prior on each per-category π_k and on each NORMALISED ρ_k simplex.
+    const freqPrior = new Array<Real>(A).fill(aFreq);
+    const exchPrior = new Array<Real>(nExch).fill(aExch);
+    const logProb = (state: ChainState): Real => {
+        let lp = logDirichletDensity(readRateMass(state.extra, p), dirichletPrior);
+        if (unlinked) {
+            const freqs = readFreqs(state.extra), exch = readExch(state.extra);
+            for (let k = 0; k < K; k++) {
+                lp += logDirichletDensity(freqs[k], freqPrior);
+                lp += logDirichletDensity(normaliseSimplex(exch[k]), exchPrior);
+            }
+        }
+        return lp;
+    };
+
+    const stateSchema = [
+        { slotName: PARTITION_RATE_SLOT, kind: 'RealArray' as const },
+        ...(unlinked ? [
+            { slotName: PARTITION_FREQ_SLOT, kind: 'RealArray' as const },
+            { slotName: PARTITION_EXCH_SLOT, kind: 'RealArray' as const },
+        ] : []),
+    ];
 
     return {
         name: 'partitionRate',
-        stateSchema: [{ slotName: PARTITION_RATE_SLOT, kind: 'RealArray' }],
+        stateSchema,
         requiredConstraints: {},
         logProb,
-        operators: [partitionRateSlideOperator(p, opts.proposalKappa ?? 500, opts.weight ?? 1)],
+        operators: [
+            partitionRateSlideOperator(p, opts.proposalKappa ?? 500, opts.weight ?? 1),
+            // UNLINKED-GTR: one per-category frequency slide + one per-category exchangeability slide.
+            ...(unlinked ? [
+                perCategorySimplexSlideOperator(PARTITION_FREQ_SLOT, 'partition.freqSlide',
+                    'per-partition GTR frequencies π_k', opts.freqKappa ?? 300, opts.freqWeight ?? 1),
+                perCategorySimplexSlideOperator(PARTITION_EXCH_SLOT, 'partition.exchSlide',
+                    'per-partition GTR exchangeabilities ρ_k', opts.exchKappa ?? 300, opts.exchWeight ?? 1),
+            ] : []),
+        ],
         likelihoodFactorOverrides: new Map([['substitution-felsenstein', subOverride]]),
-        // Seed q = p ⇒ every r_k = 1 ⇒ substitution-likelihood NO-OP (bit-identical to base Q).
-        sampleInitial: (): Map<string, StateSlot> =>
-            new Map<string, StateSlot>([[PARTITION_RATE_SLOT, { kind: 'RealArray', value: [...p] }]]),
+        // Seed q = p ⇒ every r_k = 1 (linked-rate ⇒ substitution-likelihood NO-OP, bit-identical to base
+        // Q).  Under unlinked-gtr additionally seed every category's (π_k, ρ_k) at the base GTR params.
+        sampleInitial: (): Map<string, StateSlot> => {
+            const m = new Map<string, StateSlot>([[PARTITION_RATE_SLOT, { kind: 'RealArray', value: [...p] }]]);
+            if (unlinked) {
+                m.set(PARTITION_FREQ_SLOT, packPerCat(seedFreqs));
+                m.set(PARTITION_EXCH_SLOT, packPerCat(seedExch));
+            }
+            return m;
+        },
     };
 }
 
@@ -295,6 +454,78 @@ class PartitionRateSlideOperator implements Move {
 
 export function partitionRateSlideOperator(p: Real[], kappa = 500, weight = 1): Operator {
     return new PartitionRateSlideOperator(p, kappa, weight);
+}
+
+// ---------------------------------------------------------------------------
+// UNLINKED-GTR: the per-category simplex Dirichlet-RW Metropolis move
+// ---------------------------------------------------------------------------
+
+/**
+ * Resample ONE per-category simplex vector (a category's own π_k or ρ_k) by a Dirichlet
+ * random-walk Metropolis move `v' ~ Dirichlet(κ·v)` (`\secref{partitionunlinked}`) — the
+ * `ts/cluster/cat-moves.ts` per-class profile / CAT-GTR shared-ρ move applied per PARTITION
+ * category.  Picks a category uniformly among the K stored vectors, resamples that vector,
+ * and writes it back into the flat per-category slot.  `kind:'mh'`: returns ONLY the proposal
+ * Hastings ratio `log q(v|v') − log q(v'|v)`; the runner adds the target delta (the override
+ * re-scores under the proposed category Q) and the Dirichlet-prior delta (the term's `logProb`).
+ * The step size κ is FIXED (no adapt ⇒ no checkpoint state).  DB inherits from the identical
+ * Dirichlet-RW machinery already validated for `partition.rateSlide` / `cat.profileSlide`.
+ */
+class PerCategorySimplexSlideOperator implements Move {
+    readonly name: string;
+    readonly constraints = { preserves: [] };
+    readonly effectClass: EffectClass[] = ['param'];
+    readonly kind = 'mh' as const;
+    readonly weight: Real;
+    readonly descriptor: MoveDescriptor;
+
+    constructor(
+        private readonly slotName: string, name: string, what: string,
+        private readonly kappa: Real, weight: Real,
+    ) {
+        this.name = name;
+        this.weight = weight;
+        this.descriptor = {
+            name, cliFlag: `--weight-${name}`, weightKey: `weight_${name}`, label: name,
+            tier: 'plugin', owner: 'partition',
+            summary: `Per-category Dirichlet random-walk Metropolis resample of one partition's ${what}.`,
+            samples: ['param'], preserves: [], kind: 'mh',
+            policy: 'Dirichlet(κ·v) random-walk proposal on one per-category GTR simplex',
+            cost: { total: 'N·L·A', span: 'log N', memory: 'N·L', class: 'moderate' },
+            gpuKernel: false, batchable: false,
+            db: 'db-validated', adapts: false, specRef: '\\secref{partitionunlinked}',
+            modes: ['free-branch-lengths', 'dated-time-tree'],
+            chainTypes: ['single', 'replica', 'multi-family'],
+            compat: [],
+            whenToEnable: 'auto-enabled under --partition-model unlinked-gtr',
+            fixes: `resamples the ${what}`,
+            defaultOn: true, defaultWeight: 1,
+        };
+    }
+
+    propose(state: ChainState, rng: RandomNumberGenerator): { proposed: ChainState; logHR: Real } {
+        const vecs = unpackPerCat(state.extra.get(this.slotName));
+        if (!vecs || vecs.length === 0) return { proposed: state, logHR: 0 };
+        const K = vecs.length;
+        const k = Math.min(K - 1, Math.floor(rng() * K));   // pick one category uniformly
+        const vOld = vecs[k];
+        if (vOld.length < 2) return { proposed: state, logHR: 0 };   // 1-component simplex ⇒ nothing to move
+        const alphaFwd = vOld.map(x => this.kappa * x);
+        const vNew = sampleDirichlet(alphaFwd, rng);
+        const alphaRev = vNew.map(x => this.kappa * x);
+        const logHR = logDirichletDensity(vOld, alphaRev) - logDirichletDensity(vNew, alphaFwd);
+        // A component underflowing toward 0 makes κ·v ~0 concentration whose log-density blows up ⇒ a
+        // non-finite HR is a clean self-reject (DB-safe), mirroring cat.profileSlide / partition.rateSlide.
+        if (!Number.isFinite(logHR)) return { proposed: state, logHR: -Infinity };
+        const vecsNew = vecs.map((v, i) => (i === k ? vNew : v));
+        const extra = new Map(state.extra);
+        extra.set(this.slotName, packPerCat(vecsNew));
+        return { proposed: { history: state.history, extra }, logHR };
+    }
+}
+
+export function perCategorySimplexSlideOperator(slotName: string, name: string, what: string, kappa = 300, weight = 1): Operator {
+    return new PerCategorySimplexSlideOperator(slotName, name, what, kappa, weight);
 }
 
 /** The per-partition relative rates `r_k = q_k/p_k` from a rate-mass simplex `q` and the

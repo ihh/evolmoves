@@ -663,13 +663,29 @@ export async function buildAnalysisConfig(
             const nCols = BuildMSA(initialHistory).length;
             const parsed = parsePartition(String(opts.partition), nCols);
             const K = Math.max(...parsed.labels) + 1;
+            const unlinked = String(opts.partitionModel ?? 'linked-rate') === 'unlinked-gtr';
+            if (opts.partitionModel !== undefined && !['linked-rate', 'unlinked-gtr'].includes(String(opts.partitionModel))) {
+                log(`Error: --partition-model must be 'linked-rate' or 'unlinked-gtr', got '${opts.partitionModel}'.\n`);
+                fail();
+            }
             pushTerm({ type: 'partitionRate', opts: {
                 labels: parsed.labels,
                 names: parsed.names,
                 dirichletConc: parseFloat(opts.partitionConc),
                 weight: parseFloat(opts.weightPartitionRate),
+                model: unlinked ? 'unlinked-gtr' : 'linked-rate',
+                freqConc: parseFloat(opts.partitionFreqConc),
+                exchConc: parseFloat(opts.partitionExchConc),
+                freqWeight: parseFloat(opts.weightPartitionFreq),
+                exchWeight: parseFloat(opts.weightPartitionExch),
             } });
-            if (!quiet) log(`Registered partitioned relative-rate substitution (\\secref{partitionrate}; ${K} categories [${parsed.names.join(', ')}] over ${nCols} columns, shared base Q scaled per category, Σ p_k r_k = 1, Dirichlet(${opts.partitionConc}) on the rate mass via a random-walk move; FIXED alignment).\n`);
+            if (!quiet) {
+                if (unlinked) {
+                    log(`Registered UNLINKED per-partition substitution models (\\secref{partitionunlinked}; ${K} categories [${parsed.names.join(', ')}] over ${nCols} columns, each with its OWN GTR generator [frequencies + exchangeabilities] on top of a per-category relative rate, Σ p_k r_k = 1; per-category Dirichlet(freq ${opts.partitionFreqConc}, exch ${opts.partitionExchConc}) base measures via random-walk moves; FIXED alignment).\n`);
+                } else {
+                    log(`Registered partitioned relative-rate substitution (\\secref{partitionrate}; ${K} categories [${parsed.names.join(', ')}] over ${nCols} columns, shared base Q scaled per category, Σ p_k r_k = 1, Dirichlet(${opts.partitionConc}) on the rate mass via a random-walk move; FIXED alignment).\n`);
+                }
+            }
         }
         if (opts.sampleRaser) {
             // RASER covarion / SSRV (\secref{raser}): the substitution factor is REPLACED by the
