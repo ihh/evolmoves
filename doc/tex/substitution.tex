@@ -350,10 +350,51 @@ of \secref{cat}, applied to the rate simplex), with proposal Hastings ratio
 $\log q(\mathbf q\mid\mathbf q') - \log q(\mathbf q'\mid\mathbf q)$; the runner adds the target
 delta $L_{\mathrm{part}}(\mathbf q') - L_{\mathrm{part}}(\mathbf q)$ and the Dirichlet-prior
 delta.  The partition $\kappa(\cdot)$ is fixed data, so there is no reassignment sweep (the model
-is strictly simpler than the CAT mixture of \secref{cat}); v1 is fixed-alignment (the category
-label is column-keyed).  Per-category {\em unlinked} generators (own GTR exchangeabilities /
-frequencies, own $+\Gamma$) are a named later increment; the shared-$\submat$ relative-rate model
-is the MVP. \cite{Yang1996,Yang1994}
+is strictly simpler than the CAT mixture of \secref{cat}); the model is fixed-alignment (the category
+label is column-keyed).  The shared-$\submat$ relative-rate model is the MVP; per-category {\em
+unlinked} generators (\secref{partitionunlinked}) generalise it. \cite{Yang1996,Yang1994}
+
+\subsection{Unlinked per-partition substitution models}
+\seclabel{partitionunlinked}
+
+The relative-rate model of \secref{partitionrate} lets categories differ only in {\em overall rate}
+(one shared generator $\submat$).  The {\em unlinked} partitioned analysis lets each category evolve
+under its own {\em substitution model} --- the standard practice for concatenated multi-locus /
+multi-partition data, where e.g.\ a first-codon-position partition and a third-position partition
+have genuinely different exchangeability and composition patterns \cite{Yang1996}.  Each of the $K$
+categories $k$ carries its own reversible GTR generator $\submat_k = \mathrm{GTR}(\boldsymbol\rho_k,
+\boldsymbol\pi_k)$, built from that category's own exchangeabilities $\boldsymbol\rho_k$ (a scale-free
+vector of length $A(A-1)/2$) and equilibrium frequencies $\boldsymbol\pi_k$ (an $A$-simplex) by the
+standard GTR fold $Q_{ij}=\rho_{ij}\pi_j$ ($i\neq j$), unit-rate normalised \cite{Tavare1986,Yang1994}.
+This is layered {\em on top of} the per-category relative rate $r_k$ of \secref{partitionrate} (a
+strict superset).  Writing $\kappa(c)$ for the given category of column $c$, the substitution
+likelihood is the per-column Felsenstein pruning under that category's own generator, with the branch
+lengths scaled by its relative rate,
+\begin{equation}
+L_{\mathrm{unpart}}(\history,\{\boldsymbol\rho_k,\boldsymbol\pi_k,r_k\})
+  = \sum_{c}\;\columnprob\!\bigl(c \,\big|\, \exp(r_{\kappa(c)}\,\submat_{\kappa(c)}\,b)\bigr),
+\eqnlabel{partitionunlinkedlik}
+\end{equation}
+evaluated with one precomputed per-branch transition set per distinct category (the per-class-prefels
+amortisation of \secref{cat}).  When every category shares the same $(\boldsymbol\rho,\boldsymbol\pi)$
+and $\mathbf q=\mathbf p$, every $\submat_k$ is the one shared unit-rate GTR generator and every
+$r_k=1$, so \eqref{eq:partitionunlinkedlik} reduces to the single-generator substitution factor
+$\Sigma_c\,\columnprob$ (the bit-checked reduction; at $K=1$ it is trivially so).
+
+\paragraph{Priors and inference.}  Each category's $\boldsymbol\pi_k$ carries a symmetric Dirichlet
+base measure $\mathrm{Dir}(a_\pi\mathbf 1_A)$ and each $\boldsymbol\rho_k$ (identified up to scale by
+the unit-rate normalisation, so the prior acts on the normalised simplex $\boldsymbol\rho_k/\!\sum
+\boldsymbol\rho_k$) a symmetric $\mathrm{Dir}(a_\rho\mathbf 1)$; the relative rate $\mathbf q$ keeps
+its \secref{partitionrate} Dirichlet prior.  None of these is conjugate (they enter through the matrix
+exponential), so each per-category vector is resampled {\em independently} by a Dirichlet random-walk
+Metropolis move $\mathbf v'\sim\mathrm{Dir}(\varkappa\mathbf v)$ --- the per-class profile / shared-$\rho$
+move of \secref{cat} applied once per partition category, one move for the frequency vectors and one
+for the exchangeability vectors, each picking a category uniformly.  The runner adds the target delta
+$L_{\mathrm{unpart}}(\mathbf v') - L_{\mathrm{unpart}}(\mathbf v)$ and the Dirichlet-prior delta; the
+proposal Hastings ratio $\log q(\mathbf v\mid\mathbf v') - \log q(\mathbf v'\mid\mathbf v)$ is the
+same Dirichlet-random-walk correction as \secref{partitionrate}, so detailed balance is inherited.
+The model is fixed-alignment (the category label is column-keyed); own per-category $+\Gamma$ shape
+$\alpha_k$ is a named later increment. \cite{Yang1996,Yang1994,Tavare1986}
 \subsection{CAT with a moving topology: the born-only repair across a tree change}
 \seclabel{cat-topology}
 

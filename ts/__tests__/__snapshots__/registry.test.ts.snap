@@ -1532,7 +1532,7 @@ exports[`EvolBrew plugin registry matches the snapshot (version-independent body
     {
       "category": "substitution",
       "cliFlag": "--partition",
-      "description": "Given-label category partition — the user supplies a per-column category (codon position, gene, structure) and each category gets its own relative substitution rate over a shared base model.",
+      "description": "Given-label category partition — the user supplies a per-column category (codon position, gene, structure) and each category gets its own relative substitution rate over a shared base model, OR (unlinked-gtr) its own full GTR model.",
       "displayName": "Partitioned relative rates",
       "doc": undefined,
       "exclusiveGroup": "substitution-factor",
@@ -1543,10 +1543,23 @@ exports[`EvolBrew plugin registry matches the snapshot (version-independent body
           "defaultWeight": 1,
           "name": "partition.rateSlide",
         },
+        {
+          "defaultWeight": 1,
+          "name": "partition.freqSlide",
+        },
+        {
+          "defaultWeight": 1,
+          "name": "partition.exchSlide",
+        },
       ],
       "optionKeys": [
         "partitionConc",
+        "partitionModel",
+        "partitionFreqConc",
+        "partitionExchConc",
         "weightPartitionRate",
+        "weightPartitionFreq",
+        "weightPartitionExch",
       ],
       "outputDocs": undefined,
       "outputs": [
@@ -1558,6 +1571,18 @@ exports[`EvolBrew plugin registry matches the snapshot (version-independent body
           "description": "Rate-mass simplex q (q_k = p_k·r_k); the per-category relative rate is r_k = q_k/p_k with Σ p_k r_k = 1.",
           "displayName": "Per-category rate mass",
           "name": "partition.rates",
+          "semanticType": "simplex",
+        },
+        {
+          "description": "Under unlinked-gtr: each category’s own equilibrium frequencies π_k.",
+          "displayName": "Per-category frequencies",
+          "name": "partition.freqs",
+          "semanticType": "simplex",
+        },
+        {
+          "description": "Under unlinked-gtr: each category’s own GTR exchangeabilities ρ_k.",
+          "displayName": "Per-category exchangeabilities",
+          "name": "partition.exch",
           "semanticType": "simplex",
         },
       ],
