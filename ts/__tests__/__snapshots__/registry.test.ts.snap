@@ -1417,6 +1417,7 @@ exports[`EvolBrew plugin registry matches the snapshot (version-independent body
         "mutselKappa",
         "mutselFitnessSd",
         "mutselNucFreqs",
+        "mutselFitness",
         "weightMutselFitness",
         "weightMutselKappa",
       ],
@@ -1430,8 +1431,8 @@ exports[`EvolBrew plugin registry matches the snapshot (version-independent body
       "ownsSubstitution": true,
       "parameters": [
         {
-          "description": "Per-amino-acid scaled selection coefficients (19 free, one reference pinned to 0).",
-          "displayName": "Amino-acid scaled fitnesses F",
+          "description": "Per-amino-acid (19 free) or per-codon (60 free) scaled selection coefficients, one reference pinned to 0.",
+          "displayName": "Amino-acid / codon scaled fitnesses F",
           "name": "mutsel.fitness",
           "semanticType": "real",
         },
@@ -1444,6 +1445,65 @@ exports[`EvolBrew plugin registry matches the snapshot (version-independent body
       ],
       "priority": 0,
       "specType": "mutSel",
+      "version": "1.0.0",
+    },
+    {
+      "alphabetKinds": [
+        "codon",
+      ],
+      "category": "substitution",
+      "cliFlag": "--sample-mutsel-sites",
+      "description": "Site-heterogeneous mutation-selection codon model — each alignment column carries its own amino-acid fitness profile drawn from a shared mixture of K sampled profiles (the MutSel analogue of CAT; Rodrigue-Philippe-Lartillot). Per-column class assignment + conjugate mixture weights + per-class fitness slides, with a per-site empirical-Bayes profile readout.",
+      "displayName": "MutSel-CAT (site-heterogeneous fitness)",
+      "doc": undefined,
+      "exclusiveGroup": "substitution-factor",
+      "flagKey": "sampleMutselSites",
+      "name": "mutsel-sites",
+      "operators": [
+        {
+          "defaultWeight": 1,
+          "name": "siteMutsel.reassignGibbs",
+        },
+        {
+          "defaultWeight": 1,
+          "name": "siteMutsel.weightGibbs",
+        },
+        {
+          "defaultWeight": 1,
+          "name": "siteMutsel.fitnessSlide",
+        },
+      ],
+      "optionKeys": [
+        "mutselSitesKappa",
+        "mutselSitesFitnessSd",
+        "mutselSitesConc",
+        "mutselSitesNucFreqs",
+        "weightMutselSitesFitness",
+        "weightMutselSitesReassign",
+        "weightMutselSitesWeights",
+      ],
+      "outputDocs": undefined,
+      "outputs": [
+        "site-quantity",
+        "scalar-posterior",
+      ],
+      "ownsSubstitution": true,
+      "parameters": [
+        {
+          "description": "K amino-acid scaled-fitness profiles (each 19 free, one reference pinned to 0).",
+          "displayName": "Per-class fitness profiles",
+          "name": "siteMutsel.fitness",
+          "semanticType": "real",
+        },
+        {
+          "description": "Mixture weights over the K fitness profiles (conjugate Dirichlet).",
+          "displayName": "Profile-class weights",
+          "name": "siteMutsel.weights",
+          "semanticType": "simplex",
+        },
+      ],
+      "priority": 0,
+      "specType": "mutSelSites",
       "version": "1.0.0",
     },
     {

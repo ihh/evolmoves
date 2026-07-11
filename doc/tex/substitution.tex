@@ -312,10 +312,24 @@ transition/transversion ratio (an HKY mutation model, $\mu$ reversible w.r.t.\ t
 $\pi^{\mathrm{mut}}_i \propto \phi_{i_1}\phi_{i_2}\phi_{i_3}$); $F_i$ is the SCALED fitness of codon
 $i$, and $S_{ij}$ is the Halpern--Bruno fixation term (the diffusion fixation-probability ratio for a
 scaled selection coefficient $F_j-F_i$), with the removable singularity $S_{ij}=1$ at $F_j=F_i$.  In
-this AMINO-ACID-level parameterisation (the swMutSel / Yang--Nielsen FMutSel family) every codon
+this AMINO-ACID-level parameterisation (the swMutSel / Yang--Nielsen FMutSel0 family) every codon
 inherits the fitness of the amino acid it translates to, so synonymous changes have $F_j=F_i$ and
 proceed at the neutral mutation rate; there are $20$ amino-acid fitnesses, of which $19$ are free (one
 amino acid is the fixed reference $F=0$, as only fitness DIFFERENCES are identifiable).
+
+\eqref{eq:mutselrate} is written with a fitness $F_i$ indexed by the CODON $i$; the amino-acid
+parameterisation above is the special case in which synonymous codons share their amino acid's
+fitness.  The general CODON-LEVEL parameterisation (the Yang--Nielsen FMutSel family
+\cite{YangNielsen2008}) instead frees all $61$ sense-codon fitnesses (of which $60$ are free, one
+codon the fixed reference $F=0$), so SYNONYMOUS codons may differ in fitness and \eqref{eq:mutselrate}
+then models codon-usage selection (a synonymous change $i\to j$ with $F_j\neq F_i$ is no longer
+neutral).  The rate law \eqref{eq:mutselrate}, the stationary \eqref{eq:mutselstationary}, and the
+reversibility argument are UNCHANGED in form --- only the indexing of $F$ changes --- so the two
+parameterisations coincide exactly when the codon fitnesses are constrained to be synonymous-constant
+(equal within each amino-acid group), a machine-precision reduction (the AA-level $\mathbf{Q}$ equals
+the codon-level $\mathbf{Q}$ built from the amino-acid-broadcast fitness vector).  The codon-level
+fitnesses carry the same $\mathcal{N}(0,\sigma_F^2)$ prior and additive random-walk slide, now with
+$60$ free coordinates.
 
 The process \eqref{eq:mutselrate} is reversible with respect to the mutation-selection stationary
 \begin{equation}
@@ -341,6 +355,51 @@ fitness, synonymous changes remain neutral while non-synonymous changes are up- 
 amino-acid fitness difference, so the estimated $\{F_i\}$ report per-residue selective preferences
 directly.  The alignment is FIXED in this version.
 \cite{HalpernBruno1998,YangNielsen2008,GoldmanYang1994}
+
+\subsection{Site-heterogeneous mutation-selection: the MutSel-CAT}
+\seclabel{mutselsites}
+
+The global MutSel model of \secref{mutsel} imposes a SINGLE scaled-fitness vector on every alignment
+column.  Amino-acid-level phylogenetic studies, however, show that selection on proteins is strongly
+site-specific: different columns favour different residues, so a single fitness profile is a poor fit
+\cite{LartillotPhilippe2004,RodriguePhilippeLartillot2010}.  The site-heterogeneous MutSel model
+(the mutation-selection analogue of CAT, \secref{cat}) equips each column $c$ with its own fitness
+profile $F^{(z_c)}$ drawn from a shared mixture, exactly as \secref{codonsiteomega} equips each column
+with its own $\omega$-class over a shared grid; the mixing axis is now a full fitness PROFILE rather
+than a scalar $dN/dS$.
+
+Concretely, we take a mixture of $K$ profiles $\{F^{(1)},\dots,F^{(K)}\}$, each an amino-acid
+scaled-fitness vector (one reference amino acid pinned to $0$).  A per-column latent class
+$z_c\in\{1,\dots,K\}$ selects the profile in force at column $c$, and the columns are exchangeable with
+class weights $w\sim\mathrm{Dir}(\delta\mathbf 1)$.  The substitution factor is the per-column
+Felsenstein mixture likelihood
+\begin{equation}
+\log P_{\mathrm{sub}}(\history\mid \{F^{(k)}\}, w)
+   = \sum_{c} \log \sum_{k=1}^{K} w_k\, f_c(k),
+\qquad
+f_c(k) = \exp\bigl[\columnprob\bigl(c \mid \mathbf{Q}(F^{(k)})\bigr)\bigr],
+\eqnlabel{mutselsitesmix}
+\end{equation}
+where $\mathbf{Q}(F^{(k)})$ is the MutSel generator \eqref{eq:mutselrate} built from profile $k$ (the
+shared mutation $\phi,\kappa$ common to all classes).  This is the finite-$K$ truncation of the
+Dirichlet-process MutSel-CAT of Rodrigue et al.\ \cite{RodriguePhilippeLartillot2010}.
+
+Sampling uses the three exact/standard kernels of the FUBAR/CAT mixtures.  The per-column class is
+resampled by its exact finite-mixture Gibbs full conditional
+$p(z_c=k) \propto w_k\, f_c(k)$; the weights are the CONJUGATE Dirichlet draw
+$w\mid z \sim \mathrm{Dir}(\delta + n)$ with $n_k=\#\{c:z_c=k\}$ (as in \secref{codonsiteomega}); and
+each profile's free fitnesses carry the $\mathcal{N}(0,\sigma_F^2)$ prior of \secref{mutsel} and are
+resampled by the same per-coordinate additive random-walk Metropolis slide (Hastings ratio $1$),
+the acceptance scored against the mixture likelihood \eqref{eq:mutselsitesmix}.  Each column reports
+its empirical-Bayes posterior class membership $p(z_c=k\mid\cdot)\propto w_k f_c(k)$, the per-site
+readout of which fitness regime governs it.
+
+At $K=1$ there is a single profile, every column is class $0$, and \eqref{eq:mutselsitesmix} reduces
+to the global MutSel substitution factor of \secref{mutsel} --- bit-identical to a single-$\mathbf{Q}$
+Felsenstein, the load-bearing reduction.  The alignment is FIXED in this version, and a full Dirichlet
+process over the profiles (an unbounded $K$ with a concentration prior, the exact
+\cite{RodriguePhilippeLartillot2010} model) is a named extension of the fixed-$K$ mixture shipped here.
+\cite{RodriguePhilippeLartillot2010,LartillotPhilippe2004,HalpernBruno1998}
 
 \subsection{CAT with a moving alignment: the born-only column repair}
 \seclabel{cat-moving-align}
