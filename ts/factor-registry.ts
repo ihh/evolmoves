@@ -131,6 +131,20 @@ export const factorPluginRegistry: FactorPluginDescriptor[] = [
         ],
     },
     {
+        name: 'mutsel', displayName: 'MutSel (mutation-selection codon model)', category: 'substitution',
+        description: 'Mechanistic codon model — a nucleotide mutation matrix × amino-acid scaled fitnesses (Halpern-Bruno / Yang-Nielsen FMutSel): the substitution rate is the mutation rate times the mutation-selection fixation term, estimating per-amino-acid selective preferences.',
+        flagKey: 'sampleMutsel', cliFlag: '--sample-mutsel', exclusiveGroup: 'substitution-factor', ownsSubstitution: true, specType: 'mutSel',
+        alphabetKinds: ['codon'],   // (M9) 61-codon MutSel — codon data only
+        outputs: ['scalar-posterior'],
+        optionKeys: ['sampleMutselKappa', 'mutselKappa', 'mutselFitnessSd', 'mutselNucFreqs', 'weightMutselFitness', 'weightMutselKappa'],
+        optionMasters: { weightMutselKappa: 'sampleMutselKappa' },
+        parameters: [
+            { name: 'mutsel.fitness', semanticType: 'real', displayName: 'Amino-acid scaled fitnesses F', description: 'Per-amino-acid scaled selection coefficients (19 free, one reference pinned to 0).' },
+            { name: 'mutsel.kappa', semanticType: 'positive-real', displayName: 'Mutation transition/transversion κ', description: 'Nucleotide-mutation transition/transversion rate ratio (optional).' },
+        ],
+        operators: [{ name: 'fitnessSlide', defaultWeight: 1 }, { name: 'kappaSlide', defaultWeight: 1 }],
+    },
+    {
         name: 'tkfdp', displayName: 'TKF-DP (Potts model)', category: 'substitution', description: 'Correlated-substitution model — alignment columns cluster into co-evolving groups, inferred jointly with the tree and alignment (pairwise column coupling).',
         flagKey: 'sampleTkfdp', cliFlag: '--sample-tkfdp', exclusiveGroup: 'substitution-factor', ownsSubstitution: true, specType: 'columnCRPCap2',
         intrinsicSampling: true,   // (M7) the reassign/Potts DP Gibbs sweeps are ALWAYS on — never "nothing sampled".
