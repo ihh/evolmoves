@@ -12,7 +12,8 @@
  * data-structure modules, and the fs-free BioNJ warm-init layer — so it runs in the browser AND under
  * Node, and unit-tests directly under jest.  STRING IN ONLY (no file reads); the caller reads the file.
  */
-import { parseAlphabet, ALPHABET_PRESETS, indexOfResidue, type Alphabet } from '../sequence';
+import { parseAlphabet, ALPHABET_PRESETS, indexOfResidue, tokenizeFixedWidth, type Alphabet } from '../sequence';
+import { isGapToken } from '../gap-config';
 import { codonAlphabet } from '../substmodels/codon';
 import { alphabetKind, autoPickProposalModel } from '../proposal-models';
 import { bionjHistoryFromAlignedMSA } from '../fsa/bionj-history';
@@ -125,12 +126,11 @@ export function tokenizerFor(alphabet: Alphabet): ((row: string) => string[]) | 
     const widths = new Set(alphabet.map((t) => t.length));
     if (widths.size !== 1) return undefined;       // single-char, or variable-width: default splitter
     const w = [...widths][0];
-    if (w === 1) return undefined;
-    return (row: string) => {
-        const out: string[] = [];
-        for (let i = 0; i < row.length; i += w) out.push(row.slice(i, i + w));
-        return out;
-    };
+    if (w === 1) return undefined;                 // single-char: default one-char-per-column (byte-identical)
+    // Width-N (N≥2): the general fixed-width column tokenizer — same '***'/'*'
+    // placeholder pass-through, dangling-column + mixed gap/non-gap errors as the
+    // codon path (they share `tokenizeFixedWidth`).
+    return (row: string) => tokenizeFixedWidth(row, w);
 }
 
 /** An aligned input reduced to the warm-init BioNJ inputs: leaf index-sequences (`sequences[i]`), the
@@ -143,13 +143,9 @@ export interface AlignedInputMSA {
     names: string[];
 }
 
-/** The gap tokens the warm-init encoder treats as "no residue" (matching the CLI's pre-aligned encode). */
-const GAP_CHARS = new Set(['-', '.', '~']);
-
-/** True iff every character of a per-column token is a gap character (`'-'`, a `'---'` codon gap, …). */
-function isGapToken(tok: string): boolean {
-    return tok.length > 0 && [...tok].every((ch) => GAP_CHARS.has(ch));
-}
+// The warm-init encoder treats an all-gap token as "no residue", matching the
+// CLI's pre-aligned encode.  `isGapToken` routes through the central gap-config
+// (gap-config.ts) so both paths honour the same (reconfigurable) gap-char set.
 
 /**
  * Extract ordered `{ name, row }` alignment rows from an aligned FASTA or a (tree-less) Stockholm body —

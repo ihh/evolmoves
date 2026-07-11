@@ -22,7 +22,7 @@
  *     (length a multiple of 3, no stop codon), the input-boundary adapter.
  */
 
-import { Alphabet, tokenizePrefixCode, validatePrefixCode } from '../sequence';
+import { Alphabet, tokenizePrefixCode, validatePrefixCode, tokenizeFixedWidth } from '../sequence';
 
 /**
  * Split an ALIGNED codon-sequence row (nucleotides, possibly with gaps) into an
@@ -44,25 +44,12 @@ import { Alphabet, tokenizePrefixCode, validatePrefixCode } from '../sequence';
  * @throws Error if a non-placeholder segment's length is not a multiple of 3.
  */
 export function tokenizeCodonRow(row: string, _gapChar: string = '-'): string[] {
-  const tokens: string[] = [];
-  let i = 0;
-  while (i < row.length) {
-    if (row[i] === '*') {
-      // A whole placeholder codon column is written as '***' (width 3); consume
-      // it as one token.  A lone/odd '*' (legacy single-char placeholder) is
-      // consumed one char at a time so the column scan still recognises it.
-      if (row.startsWith('***', i)) { tokens.push('***'); i += 3; continue; }
-      tokens.push('*'); i += 1; continue;
-    }
-    if (i + 3 > row.length) {
-      throw new Error(
-        `tokenizeCodonRow: row length ${row.length} is not a whole number of ` +
-        `3-character codon columns (dangling '${row.slice(i)}').`);
-    }
-    tokens.push(row.slice(i, i + 3));
-    i += 3;
-  }
-  return tokens;
+  // The codon (width-3) case of the general fixed-width column tokenizer
+  // (sequence.ts).  It handles the '***'/'*' placeholder pass-through, the
+  // dangling-partial-column error, AND (new, task #36) rejects a token column
+  // that mixes gap and non-gap characters (e.g. 'A-A').  Gap tests route through
+  // the central gap-config so the codon path honours a reconfigured gap set.
+  return tokenizeFixedWidth(row, 3);
 }
 
 /**

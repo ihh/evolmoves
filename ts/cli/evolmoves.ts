@@ -19,6 +19,7 @@ import * as os from 'os';
 import { execSync } from 'child_process';
 import { Alphabet, indexOfResidue } from '../sequence';
 import { tokenizeCodonRow } from '../substmodels/codon';
+import { isGapToken } from '../gap-config';
 import { History, parseStockholm, historyToStockholm, isValidHistory, suppressDegree2Nodes } from '../history';
 import { extendedObservedAlphabet, decodeResidue, InputTolerance, ExtendedAlphabet } from '../iupac';
 import { TKF92Params, tkf92ParamsFromState } from '../tkf';
@@ -1948,7 +1949,7 @@ function encodeCodonWithGaps(row: string, alphabet: Alphabet): {
     for (let col = 0; col < tokens.length; col++) {
         const tok = tokens[col];
         // Gap column ('---' etc.) or placeholder ('*'/'***') → no residue.
-        if ([...tok].every(ch => ch === '-' || ch === '.' || ch === '~')) continue;
+        if (isGapToken(tok)) continue;
         if (/^\*+$/.test(tok)) continue;
         const idx = indexOfResidue(alphabet, tok);
         if (idx < 0) throw new Error(`Codon token '${tok}' not in alphabet (61-codon sense set)`);

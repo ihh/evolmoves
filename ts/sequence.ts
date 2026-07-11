@@ -1,5 +1,6 @@
 import { Integer, Real } from './mathutil';
 import { Node } from './tree';
+import { getGapChars } from './gap-config';
 
 /**
  * Represents a single symbol in an alphabet (e.g., 'A', 'C', 'G', 'T').
@@ -232,6 +233,105 @@ export function tokenizePrefixCode(text: string, alphabet: Alphabet): AlphSym[] 
     }
     tokens.push(matched);
     pos += matched.length;
+  }
+  return tokens;
+}
+
+/**
+ * The common per-token width N of a FIXED-WIDTH alphabet: single-character
+ * alphabets are the N=1 case, codons the N=3 case, and any custom equal-length
+ * token set the N=k case.  This is the width the aligned-MSA per-column
+ * tokenizer ({@link tokenizeFixedWidth}) uses: an aligned row is a whole number
+ * of N-character columns.
+ *
+ * @throws Error on an empty alphabet, or if the tokens are NOT all the same
+ *   length (the aligned-MSA tokenizer requires a uniform token width — a
+ *   variable-length prefix-code alphabet must be decoded with the greedy
+ *   {@link tokenizePrefixCode} on an UNaligned stream, not column-tokenized).
+ */
+export function alphabetTokenWidth(alphabet: Alphabet): Integer {
+  if (alphabet.length === 0) throw new Error('alphabetTokenWidth: empty alphabet');
+  const w = alphabet[0].length;
+  for (const tok of alphabet) {
+    if (tok.length !== w) {
+      throw new Error(
+        `alphabetTokenWidth: alphabet is not fixed-width — token '${alphabet[0]}' has length ${w} ` +
+        `but token '${tok}' has length ${tok.length}. The aligned-MSA per-column tokenizer requires ` +
+        `all tokens to be the same length N (single characters = N=1, codons = N=3).`);
+    }
+  }
+  return w;
+}
+
+/**
+ * Split an ALIGNED row into an array of per-column tokens of a FIXED width N —
+ * the general (any-N) aligned-MSA column tokenizer.  Single-character alphabets
+ * are the N=1 case, codons the N=3 case; the codon `tokenizeCodonRow` and the
+ * warm-init `tokenizerFor` both delegate here so there is ONE column-tokenizer.
+ *
+ * Rules:
+ *   - The row must be a whole number of N-character columns; a dangling partial
+ *     final column throws (`/whole number/`) — no silent truncation.
+ *   - A column that is ALL gap characters (e.g. `'---'`) is a GAP column; a
+ *     column that is ALL non-gap is a residue token.  A column that MIXES gap
+ *     and non-gap characters (e.g. `'A-A'`) is malformed and throws an error
+ *     naming the row and column — a gap in one row of a token-column is a gap in
+ *     the whole column, so a partial gap is a data error, not a residue.
+ *   - The internal-node placeholder written by `historyToStockholm` is passed
+ *     through: a width-N run of `'*'` (e.g. `'***'`) is one placeholder token; a
+ *     lone/odd `'*'` is consumed singly (legacy single-char placeholder).  `'*'`
+ *     is not a gap character, so a placeholder column never trips the mixed
+ *     check.  (Downstream, `msa.ts` recognises any all-`'*'` token as the
+ *     placeholder.)
+ *
+ * @param row The aligned row string (e.g. `'TTT---GGG'`, `'TTT***'`).
+ * @param width The token width N (see {@link alphabetTokenWidth}).
+ * @param opts.gapChars Gap-char set (default: the central {@link getGapChars}).
+ * @param opts.rowLabel Optional row name, included in error messages.
+ * @throws Error on a dangling partial column or a mixed gap/non-gap column.
+ */
+export function tokenizeFixedWidth(
+  row: string,
+  width: Integer,
+  opts: { gapChars?: ReadonlySet<string>; rowLabel?: string } = {},
+): string[] {
+  if (!Number.isInteger(width) || width < 1) {
+    throw new Error(`tokenizeFixedWidth: width must be a positive integer, got ${width}`);
+  }
+  const gapChars = opts.gapChars ?? getGapChars();
+  const label = opts.rowLabel ? ` (row ${opts.rowLabel})` : '';
+  const placeholder = '*'.repeat(width);
+  const tokens: string[] = [];
+  let i = 0;
+  let col = 0;
+  while (i < row.length) {
+    // Internal-node placeholder: a width-N run of '*' is one placeholder column;
+    // a lone/odd '*' is consumed one character at a time (legacy single-char
+    // placeholder).  Never a gap or residue — passed straight through.
+    if (row[i] === '*') {
+      if (row.startsWith(placeholder, i)) { tokens.push(placeholder); i += width; }
+      else { tokens.push('*'); i += 1; }
+      col++;
+      continue;
+    }
+    if (i + width > row.length) {
+      throw new Error(
+        `tokenizeFixedWidth${label}: row length ${row.length} is not a whole number of ` +
+        `${width}-character columns (dangling '${row.slice(i)}' at column ${col}).`);
+    }
+    const tok = row.slice(i, i + width);
+    // A column is all-gap or all-residue; a mix of gap and non-gap characters
+    // within one token column is a data error (name the row + column).
+    let nGap = 0;
+    for (const ch of tok) if (gapChars.has(ch)) nGap++;
+    if (nGap > 0 && nGap < width) {
+      throw new Error(
+        `tokenizeFixedWidth${label}: token column ${col} '${tok}' mixes gap and non-gap characters — ` +
+        `a width-${width} column must be either all-gap (a gap column) or all-residue.`);
+    }
+    tokens.push(tok);
+    i += width;
+    col++;
   }
   return tokens;
 }

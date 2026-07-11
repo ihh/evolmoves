@@ -20,11 +20,18 @@
  */
 
 import { Alphabet, SymIndex, indexOfResidue } from './sequence';
+import { DEFAULT_GAP_CHARS, isGapChar } from './gap-config';
 
 export type InputTolerance = 'strict' | 'lenient';
 
-/** Characters treated as alignment gaps, normalised to a single gap symbol. */
-export const GAP_CHARS = new Set(['-', '.', '~']);
+/**
+ * Characters treated as alignment gaps.  Re-exported from the central
+ * {@link DEFAULT_GAP_CHARS} (gap-config.ts) — the ONE source of truth — for
+ * back-compatibility with existing importers.  The actual gap TEST in
+ * {@link decodeResidue} routes through the central {@link isGapChar} so a
+ * reconfigured gap set (via `setGapChars`) takes effect here too.
+ */
+export const GAP_CHARS: ReadonlySet<string> = DEFAULT_GAP_CHARS;
 
 /** IUPAC nucleotide ambiguity codes -> constituent bases (uppercase). */
 export const IUPAC_DNA: Record<string, string[]> = {
@@ -165,7 +172,7 @@ export function extendedObservedAlphabet(baseAlph: Alphabet): ExtendedAlphabet {
  * at ingest so gaps never enter the statistical-alignment path as wildcards.
  */
 export function decodeResidue(c: string, ext: ExtendedAlphabet, mode: InputTolerance, gapsAsMissing = false): SymIndex {
-  if (GAP_CHARS.has(c)) return gapsAsMissing ? ext.wildcardIndex : -1;
+  if (isGapChar(c)) return gapsAsMissing ? ext.wildcardIndex : -1;
   const idx = indexOfResidue(ext.alphabet, c);
   if (idx >= 0) return idx;
   if (mode === 'strict') {

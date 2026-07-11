@@ -31,9 +31,12 @@
  * the scores are meaningless.
  */
 
-/** Characters treated as gaps when reading a gapped alignment row. */
+import { isGapChar as isGapCharCentral } from './gap-config';
+
+/** Characters treated as gaps when reading a gapped alignment row.  Routes
+ *  through the central gap-config (gap-config.ts) — the ONE source of truth. */
 export function isGapChar(c: string): boolean {
-    return c === '-' || c === '.' || c === '~';
+    return isGapCharCentral(c);
 }
 
 /** Accuracy of a test MSA against a reference MSA. */
