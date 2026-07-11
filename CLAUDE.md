@@ -73,9 +73,25 @@ Recent landmarks (do **not** re-open these as if open — they are done):
   fitter, touches no MCMC kernel). Tests: `model-finder.test.ts` (IC arithmetic pins + alphabet
   detection + recovery: on κ=6 synthetic DNA a ts/tv-aware model beats JC69, κ recovered ≈6; +G/+I
   param-count) + `cli-model-finder.test.ts` (e2e: table/winner/tsv/emit-model + clean refusals).
-- **Deferred (named):** PER-PARTITION model+scheme selection (single-partition is the MVP; pairs
-  with F2.6); ML-optimised (vs empirical) base frequencies; a proper Nelder-Mead for the GTR 5-D fit
-  (coordinate-golden is adequate but slow on the full menu — restrict `--models`/`--schemes` for speed).
+- **PER-PARTITION selection SHIPPED (2026-07-10, unblocked by F2.6).** `evolmoves model-finder <msa>
+  --partition <spec>` reuses F2.6's `parsePartition` (`codon` or explicit 1-based ranges): each
+  partition category's columns are selected out of ONE shared BioNJ guide tree + guide MSA and the FULL
+  menu is fit + ranked INDEPENDENTLY on that category (à la IQ-TREE — per-partition model selection on a
+  SHARED tree). `modelFinderPartitioned`/`renderPartitionedModelFinder`/`partitionedWinnerModelHint`
+  (`ts/model-finder.ts`): the single-partition `modelFinder` + the per-partition path SHARE `prepareSweep`
+  + `runSweep`, and each guide-MSA column maps back to its input column via any leaf residue's
+  `colAssignments` (`msaColInputColumn` — homologous leaves share the column) ⇒ category subsets preserve
+  order. Combined score = Σ per-partition best IC (k = Σ per-partition params). CLI prints a per-partition
+  ranked table + winner + combined line (or `--tsv` with a leading partition column); `--emit-model` writes
+  a `partitions[]` array of winner hints + a `combined` block. **Reduction:** a single partition covering
+  the whole alignment reproduces `modelFinder` BIT-FOR-BIT (same guide, same `msaCols` order —
+  `toBe`-pinned). Recovery: a two-block MSA (κ=1 vs κ=8) picks JC69 for the neutral block, K80 (κ>2) for
+  the ts/tv-heavy one. Tests in `model-finder.test.ts` (reduction bit-check + codon/range column-assignment
+  + per-partition recovery) + `cli-model-finder.test.ts` (`--partition` table/tsv/emit-model e2e).
+- **Deferred (named):** per-partition GUIDE TREE (v1 shares one BioNJ tree — the IQ-TREE default) +
+  per-partition empirical base FREQUENCIES (v1 shares whole-alignment π, like the tree); ML-optimised
+  (vs empirical) base frequencies; a proper Nelder-Mead for the GTR 5-D fit (coordinate-golden is adequate
+  but slow on the full menu — restrict `--models`/`--schemes` for speed).
 ### F1.7 BEAST fast mode — Phase 1 MVP SHIPPED (2026-07-10, spec reuse — no new LaTeX)
 - **`--beast-mode`**: a fixed-alignment, gaps-as-missing-data, indel-OFF PROFILE (a config/manifest
   profile, NOT a forked code path) that runs the standard BEAST/RevBayes fixed-alignment analysis —
