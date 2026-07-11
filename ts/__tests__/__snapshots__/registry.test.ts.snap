@@ -463,6 +463,116 @@ exports[`EvolBrew plugin registry matches the snapshot (version-independent body
     },
     {
       "build": [Function],
+      "category": "phylogeography",
+      "cliFlag": "--seir-phydyn",
+      "description": "Multi-deme SIR-structured coalescent (the structured sibling of --phydyn, coalescent analog of --bdmm): a deterministic per-deme SIR pins each deme's Ne_i(t); lineages carry a deme, coalesce within-deme, and migrate (MASCO-style). Delivers per-deme R_0, recovery rate γ, prevalence.",
+      "displayName": "Structured PhyDyn (multi-deme SIR coalescent)",
+      "doc": undefined,
+      "exclusiveGroup": "tree-prior",
+      "exclusiveGroups": [
+        "phylogeography",
+      ],
+      "flagKey": "seirPhydyn",
+      "groupNotes": [
+        {
+          "always": "Mechanistic structured-coalescent phylogeography is under Trees (structured PhyDyn).",
+          "group": "phylogeography",
+          "whenActive": "Structured PhyDyn (multi-deme SIR coalescent) is selected under Trees.",
+        },
+      ],
+      "impliesTimeTree": true,
+      "impliesTimeTreeMessage": "--seir-phydyn implies --time-tree (Mode-2): the structured SIR coalescent scores node times (serial tip ages via --dates; per-leaf demes via --seir-phydyn-deme-data).",
+      "name": "seir-phydyn-tree-prior",
+      "operators": [
+        {
+          "defaultWeight": 1,
+          "name": "seirphydyn.R0Slide",
+        },
+        {
+          "defaultWeight": 1,
+          "name": "seirphydyn.gammaSlide",
+        },
+        {
+          "defaultWeight": 1,
+          "name": "seirphydyn.originSlide",
+        },
+        {
+          "defaultWeight": 1,
+          "name": "seirphydyn.migSlide",
+        },
+        {
+          "defaultWeight": 1,
+          "name": "seirphydyn.NSlide",
+        },
+      ],
+      "optionKeys": [
+        "seirPhydynDemeData",
+        "seirPhydynDemes",
+        "seirPhydynPopulation",
+        "seirPhydynSampleN",
+        "seirPhydynR0Mean",
+        "seirPhydynR0Sd",
+        "seirPhydynGammaPrior",
+        "seirPhydynOriginPrior",
+        "seirPhydynMigPrior",
+        "seirPhydynSubsteps",
+        "weightSeirPhydynR0",
+        "weightSeirPhydynGamma",
+        "weightSeirPhydynOrigin",
+        "weightSeirPhydynMig",
+        "weightSeirPhydynN",
+      ],
+      "outputDocs": undefined,
+      "outputs": [
+        "timed-tree",
+      ],
+      "parameters": [
+        {
+          "description": "Per-deme basic reproduction number (length-K vector).",
+          "displayName": "Per-deme R_0",
+          "name": "seirphydyn.R0",
+          "semanticType": "positive-real",
+        },
+        {
+          "description": "Shared pure recovery rate γ (no sampling removal in the coalescent).",
+          "displayName": "Recovery rate γ",
+          "name": "seirphydyn.gamma",
+          "semanticType": "rate",
+        },
+        {
+          "description": "Shared epidemic origin, sampled strictly above the root.",
+          "displayName": "Origin height above root",
+          "name": "seirphydyn.origin",
+          "semanticType": "positive-real",
+        },
+        {
+          "description": "Backward between-deme migration rates (K(K−1) off-diagonal).",
+          "displayName": "Between-deme migration",
+          "name": "seirphydyn.migration",
+          "semanticType": "rate",
+        },
+        {
+          "description": "Per-deme total (S+I) size — fixed unless --seir-phydyn-sample-n.",
+          "displayName": "Per-deme population N",
+          "name": "seirphydyn.N",
+          "semanticType": "positive-real",
+        },
+      ],
+      "priority": 0,
+      "requiredOptionKeys": [
+        "seirPhydynDemeData",
+      ],
+      "requiresBinaryTree": true,
+      "requiresInput": [
+        "dates",
+      ],
+      "requiresLeafAnnotations": [
+        "phylogeography.deme",
+      ],
+      "version": "1.0.0",
+    },
+    {
+      "build": [Function],
       "category": "tree-prior",
       "cliFlag": "--epiinf",
       "description": "Exact stochastic-epidemic tree likelihood (Vaughan et al.): the tractable linear birth-death limit, integrated by the EpiInf master-equation ODE scheme; delivers R_e, δ, sampling proportion.",
@@ -490,8 +600,8 @@ exports[`EvolBrew plugin registry matches the snapshot (version-independent body
       "optionKeys": [
         "epiinfRho",
         "epiinfSubsteps",
-        "epiinfR0Mean",
-        "epiinfR0Sd",
+        "epiinfReMean",
+        "epiinfReSd",
         "epiinfDeltaPrior",
         "epiinfRootPrior",
         "weightEpiinfRe",
@@ -737,6 +847,7 @@ exports[`EvolBrew plugin registry matches the snapshot (version-independent body
       "requiredOptionKeys": [
         "bdmmDemeData",
       ],
+      "requiresBinaryTree": true,
       "requiresInput": [
         "dates",
       ],
@@ -749,9 +860,6 @@ exports[`EvolBrew plugin registry matches the snapshot (version-independent body
       "build": [Function],
       "category": "phylogeography",
       "cliFlag": "--masco",
-      "conflictsWith": [
-        "trait-ctmc",
-      ],
       "description": "Structured (multi-deme) coalescent with migration.",
       "displayName": "MASCOT (structured coalescent)",
       "doc": "**MASCOT** — the structured (multi-deme) coalescent with migration, marginalised over lineage demes. [Müller et al. (2017)](https://pubmed.ncbi.nlm.nih.gov/28666382/).",
@@ -786,6 +894,8 @@ exports[`EvolBrew plugin registry matches the snapshot (version-independent body
         "mascoMigration",
         "mascoNePrior",
         "mascoMigPrior",
+        "mascoNeIntervals",
+        "mascoNeChangeTimes",
         "weightMascoNe",
         "weightMascoMigration",
       ],
@@ -814,6 +924,7 @@ exports[`EvolBrew plugin registry matches the snapshot (version-independent body
       "requiredOptionKeys": [
         "mascoDemeData",
       ],
+      "requiresBinaryTree": true,
       "requiresLeafAnnotations": [
         "phylogeography.deme",
       ],
@@ -1420,6 +1531,42 @@ exports[`EvolBrew plugin registry matches the snapshot (version-independent body
     },
     {
       "category": "substitution",
+      "cliFlag": "--partition",
+      "description": "Given-label category partition — the user supplies a per-column category (codon position, gene, structure) and each category gets its own relative substitution rate over a shared base model.",
+      "displayName": "Partitioned relative rates",
+      "doc": undefined,
+      "exclusiveGroup": "substitution-factor",
+      "flagKey": "partition",
+      "name": "partition-rate",
+      "operators": [
+        {
+          "defaultWeight": 1,
+          "name": "partition.rateSlide",
+        },
+      ],
+      "optionKeys": [
+        "partitionConc",
+        "weightPartitionRate",
+      ],
+      "outputDocs": undefined,
+      "outputs": [
+        "scalar-posterior",
+      ],
+      "ownsSubstitution": true,
+      "parameters": [
+        {
+          "description": "Rate-mass simplex q (q_k = p_k·r_k); the per-category relative rate is r_k = q_k/p_k with Σ p_k r_k = 1.",
+          "displayName": "Per-category rate mass",
+          "name": "partition.rates",
+          "semanticType": "simplex",
+        },
+      ],
+      "priority": 0,
+      "specType": "partitionRate",
+      "version": "1.0.0",
+    },
+    {
+      "category": "substitution",
       "cliFlag": "--sample-cat",
       "description": "Dirichlet-process site-profile mixture.",
       "displayName": "CAT (PhyloBayes DP)",
@@ -1776,9 +1923,6 @@ exports[`EvolBrew plugin registry matches the snapshot (version-independent body
       "category": "phylogeography",
       "cliFlag": "--trait-ctmc",
       "compositional": true,
-      "conflictsWith": [
-        "masco-tree-prior",
-      ],
       "description": "A discrete trait (e.g. sampling location) evolves down the tree under a reversible CTMC; ancestral-state reconstruction with optional BSSVS rate selection.",
       "displayName": "Lemey phylogeography trait CTMC",
       "doc": "**Bayesian phylogeography** — a discrete trait (e.g. location) evolves under a reversible CTMC; ancestral reconstruction + BSSVS. [Lemey et al. (2009)](https://pubmed.ncbi.nlm.nih.gov/19779555/).",

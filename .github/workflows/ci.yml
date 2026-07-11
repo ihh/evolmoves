@@ -1,0 +1,70 @@
+## Continuous integration: typecheck + the fast test suite on every push / PR to main & evolbrew.
+##
+## WHY THIS EXISTS.  The fast suite (`npm test`, ~2300 tests, excludes the long `_stat_*` suite)
+## already contains the guard/lint tests that catch cross-cutting regressions — the detmath seam
+## lint, the CLI↔manifest drift guard, the options-spec key↔flag consistency check, the kernel
+## reproducibility firewall, the WASM-parity drift catchers, etc.  Those guards only help if they
+## actually GATE merges: during heavy parallel-agent development, feature branches were merged after
+## running only their OWN targeted tests, so a handful of pre-existing RED guards accumulated on the
+## branch unnoticed.  This workflow makes the full fast suite a required signal — a red guard blocks
+## the merge instead of silently riding along.
+##
+## Runs the NODE-target WASM build first (rust/pkg is gitignored) so the WASM-parity tests compare
+## against a current binary, not a stale/missing one.  The long statistical suite (`npm run
+## test:stat`, ~30+ min) is deliberately NOT run here — it belongs in a nightly/dispatch job.
+name: CI
+
+on:
+  push:
+    branches: [main, evolbrew]
+    paths:
+      - 'ts/**'
+      - 'rust/**'
+      - 'package.json'
+      - 'package-lock.json'
+      - 'tsconfig*.json'
+      - 'jest.config*'
+      - '.github/workflows/ci.yml'
+  pull_request:
+    branches: [main, evolbrew]
+  workflow_dispatch:
+
+# Cancel a superseded in-flight run for the same ref (a newer push wins).
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: package-lock.json
+
+      # rustup + cargo are preinstalled on the runner; add the wasm target + the official wasm-pack
+      # so the node-target WASM the parity tests load is built from the current rust/src.
+      - name: Set up wasm toolchain
+        run: |
+          rustup target add wasm32-unknown-unknown
+          curl https://rustwasm.github.io/wasm-pack/installer/init.sh -sSf | sh
+
+      - name: Install deps
+        run: npm ci
+
+      - name: Build node-target WASM (rust/pkg)
+        run: npm run build:wasm:node
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Fast test suite (excludes _stat_*)
+        run: npm test
