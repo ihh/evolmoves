@@ -340,18 +340,29 @@ vs later where it helps.
 - **Indel back in Parameters** (remove separate panel; auto-appear in "what to sample");
   **substitution radio subdivided by alphabet**; **sub-param collapse transitions**
   (uniform across all containers) · *(S each)* · App.tsx, blocked on Trees-restructure merge.
-- **Value-flag plugin input labels** (human labels for `trait-ctmc`,
-  `exponential-branch-length`, `branch-omega`/`branch-site-omega`, MixFrag optional
-  `[file]`) · *(S)* · task #26.
-- **Round-2 UI feedback** (Ian 2026-07-03): clarify "Empirical model (from -m)"; add
+- ~~**Value-flag plugin input labels**~~ **SHIPPED** — human labels for the opaque value flags
+  (`branch-omega`/`branch-site-omega` → "Foreground taxa", `trait-ctmc` → "Trait states",
+  MASCO/BDMM deme-data → "Per-leaf types (TSV)", `exponential-branch-length` → "Prior rate",
+  MixFrag optional `[file]`) via `OPTION_LABELS` + `humanizeOptionLabel` in
+  `web/src/panels/model-helpers.ts`, consumed by every `OptionField` (`PluginOptions`) — wiring
+  gated by `web/src/__tests__/config-flags.test.ts` · web.
+- **Round-2 UI feedback** (Ian 2026-07-03): "Empirical model (from -m)" **RESOLVED** — the base
+  radio now names the RESOLVED base model ("Model file: X" / "Auto-detected …" / "Built-in
+  model" / "Substitution model"), never a generic "empirical model" (`SubstitutionPanel.tsx`).
+  Remaining round-2 items already landed in prior EvolBrew merges: add
   Jukes-Cantor/F81/GTR for ANY alphabet with data-warm-init π; GTR all-unchecked warning;
   Jukes-Cantor "no free parameters" message; sweep manifest-pane build errors + error-style
   empty required inputs; re-categorise "Summed-out MSA" as an indel scheme; lowercase
   "branch-site"; ungrey TKF-DP coupling-matrix output; drop alphabet spell-outs;
   cross-group hint text; aligned option grids; then naive-user QA · *(S each, one M sweep)*.
-- **Strict-clock UI toggle** — the kernel DB-validation has landed (below), so this web toggle
-  is now UNBLOCKED (add `--strict-clock` to the Trees/clock panel) · *(S)* · web.
-- **`-m` model-file semantics UX** (base/proposal vs plugin targets; FAQ) · *(S)*.
+- ~~**Strict-clock UI toggle**~~ **SHIPPED** — the Trees/clock panel's "Molecular clock" radio
+  offers UCLN (default) vs Strict; selecting Strict emits `--strict-clock` (`strictClock: true`,
+  implies `--time-tree`) via the `strict-clock` plugin descriptor (`TreesPanel.tsx`). Emit wiring
+  gated by `web/src/__tests__/config-flags.test.ts` · web.
+- ~~**`-m` model-file semantics UX**~~ **SHIPPED** — a helper line under the base-model radio
+  spells out that the base model (the `-m` file when loaded) is the FIXED starting + alignment-
+  proposal model, distinct from the sampled-model plugins (the factors below + the Parameters
+  sampling toggles for GTR/ω/…) (`SubstitutionPanel.tsx`) · web.
 
 **Near-term — deploy / CI**
 - ~~**★ Browser-parity CI** (Playwright build+run smoke on WebKit *and* Chromium)~~ **SHIPPED
