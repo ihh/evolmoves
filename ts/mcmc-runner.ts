@@ -1172,7 +1172,7 @@ export interface MCMCConfig {
          *  alignment.  Requires Mode 2 + a `uclnClockTerm`.  Default 0. */
         timeValidSlide?: number;
     };
-    /** Class×move product-weight model (`doc/proposals/sampler-intent-redesign.md` §2):
+    /** Class×move product-weight model (`doc/archive/proposals/sampler-intent-redesign.md` §2):
      *  the per-move EFFECTIVE selection weight is `w_i = C_{class(i)} · m_i`, where `m_i` is the
      *  {@link moveWeights} entry (the within-class mix) and `C_class` is the class's SHARE OF EFFORT
      *  set here — the user's cross-class lever ('alignment' / 'topology' / 'branchLength' / 'param' / …,

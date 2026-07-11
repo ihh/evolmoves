@@ -45,7 +45,7 @@ import { parseDateOrNumber } from './io/decimal-year';
 import type { MCMCConfig, MCMCResult, MCMCMoveWeights } from './mcmc-runner';
 import type { LogTargetTermSpec } from './term-codec';
 import type { MTState } from './rng';
-import type { StateSlot } from './priors';
+import type { StateSlot, EffectClass } from './priors';
 import type { CheckpointStore } from './checkpoint-store-memory';
 import { parseOptions } from './options-spec';
 
@@ -1474,11 +1474,28 @@ export async function buildAnalysisConfig(
                 log(`Running ${iterations} MCMC iterations (seed=${seed}, thinning=${thinning})...\n`);
             }
         }
+        // Class×move product weights (sampler-intent-redesign §2): the user's cross-class effort levers
+        // C_class.  Each `--class-weight-*` (no default) maps to an EffectClass; ABSENT or 1 ⇒ omit, so a
+        // default run leaves `classWeights` undefined ⇒ the runner's product is `w_i = 1·m_i = m_i` ⇒
+        // byte-identical.  A non-1 value scales that class's effective selection weight without touching
+        // the within-class mix or the other classes' balance (the runner owns the product + adaptation).
+        const classWeightPairs: [EffectClass, number | undefined][] = [
+            ['alignment', cfg.classWeightAlignment],
+            ['topology', cfg.classWeightTopology],
+            ['branchLength', cfg.classWeightBranchLength],
+            ['param', cfg.classWeightParam],
+        ];
+        const classWeights: Partial<Record<EffectClass, number>> = {};
+        for (const [cls, v] of classWeightPairs) {
+            if (typeof v === 'number' && Number.isFinite(v) && v !== 1) classWeights[cls] = v;
+        }
+        const classWeightsField = Object.keys(classWeights).length > 0 ? classWeights : undefined;
         const config: MCMCConfig = {
             seed,
             numIterations,
             params,
             moveWeights,
+            classWeights: classWeightsField,
             slideReach: cfg.slideReach,
             slideDecay: cfg.slideDecay,
             sliceWidth: cfg.sliceWidth,

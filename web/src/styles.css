@@ -222,6 +222,23 @@ input[type="radio"], input[type="checkbox"] { accent-color: var(--accent); width
 .opt-value.path input { width: 100%; }
 .opt-default { font-size: .74rem; color: var(--text-3); }
 
+/* ---- sampler goals: intent presets + class-effort strip (sampler-intent-redesign §2/§4) ---- */
+.sampler-goals { margin: .4rem 0 .7rem; }
+.preset-chips { display: flex; flex-wrap: wrap; gap: .4rem; margin: .35rem 0; }
+.preset-chip {
+    padding: .28rem .7rem; border: 1px solid var(--border, #ccc); border-radius: 999px;
+    background: transparent; cursor: pointer; font-size: .85rem; line-height: 1.1;
+}
+.preset-chip:hover { border-color: var(--accent, #4a7); }
+.preset-chip.preset-active { background: var(--accent, #4a7); color: #fff; border-color: var(--accent, #4a7); }
+.class-effort-strip { display: flex; flex-direction: column; gap: .35rem; margin-top: .3rem; }
+.class-effort-lever { display: grid; grid-template-columns: 8rem 1fr 3rem; align-items: center; gap: .5rem; }
+.class-effort-label { font-size: .85rem; }
+.class-effort-value { font-variant-numeric: tabular-nums; text-align: right; opacity: .8; font-size: .85rem; }
+
+/* ---- shared global-policy tuning (surfaced only when an active move consumes it) ---- */
+.global-policies { margin: .3rem 0 .7rem; padding: .4rem .6rem; border-left: 3px solid var(--accent, #4a7); }
+
 /* ---- aligned option grid (shared) ----
    A vertical list of `.opt` value-rows whose three parts — flag label, input, default hint — line up in
    columns instead of wrapping raggedly.  The container defines three tracks (auto-sized label / bounded

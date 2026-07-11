@@ -8,8 +8,8 @@
 import { MCMC_OPTION_SPECS } from '../../../ts/evolbrew/manifest-builder';
 import { exclusiveGroupsOf } from '../../../ts/plugin-registry';
 import { proposalModelRegistry } from '../../../ts/proposal-models';
-import { moveRegistry } from '../../../ts/moves/move-registry';
-import type { MoveDescriptor, MoveCompatContext } from '../../../ts/moves/move-descriptor';
+import { moveRegistry, GLOBAL_POLICIES, visibleGlobalPolicies, type GlobalPolicy } from '../../../ts/moves/move-registry';
+import type { MoveDescriptor, MoveCompatContext, MoveClass, GlobalPolicyKey } from '../../../ts/moves/move-descriptor';
 import type { OptionSpec } from '../../../ts/options-spec';
 import type { PluginDescriptor } from '../registry';
 import type { ModelSelection } from '../useModelSelection';
@@ -53,6 +53,87 @@ export function groupedMoves(): MoveGroup[] {
         { title: 'Alignment moves', note: 'Propose new alignments. SPRA and NNIA also rearrange the tree while realigning.', ...split(align) },
         { title: 'Tree & branch-length moves', note: 'Change topology, overall scale, and branch lengths (alignment held fixed).', ...split(tree) },
     ];
+}
+
+// ---------------------------------------------------------------------------
+// Class×move product weights — the "Goals" tier (sampler-intent-redesign §2/§4).  The user steers a small
+// strip of interpretable CLASS-effort levers (`C_class`) + a set of intent PRESETS that set them; the
+// within-class mix `m_i` (the individual move weights) is an expert/adaptive concern.  Each lever binds a
+// `--class-weight-*` option (no default ⇒ absent ⇒ C_class = 1 ⇒ byte-identical to today).
+// ---------------------------------------------------------------------------
+
+/** One class-effort lever: an {@link MoveClass} + its bound `--class-weight-*` option key + a plain label. */
+export interface ClassEffortLever { cls: MoveClass; key: string; label: string; }
+
+/** The class-effort strip shown as "Goals" — the four kinds a user meaningfully re-balances.  (The niche
+ *  `ordering`/`partition` classes have no lever; they stay at C=1.) */
+export const CLASS_EFFORT_STRIP: ClassEffortLever[] = [
+    { cls: 'alignment', key: 'classWeightAlignment', label: 'Alignment' },
+    { cls: 'topology', key: 'classWeightTopology', label: 'Topology' },
+    { cls: 'branchLength', key: 'classWeightBranchLength', label: 'Branch lengths' },
+    { cls: 'param', key: 'classWeightParam', label: 'Parameters' },
+];
+
+/** An intent PRESET — a named goal that SETS the class-effort levers.  Presets are UI sugar: they resolve
+ *  to concrete `C_class` values written into the manifest (a preset is NOT itself a binding option).  A
+ *  class absent from `classWeights` resolves to 1 (the lever is cleared). */
+export interface SamplerPreset { name: string; label: string; description: string; classWeights: Partial<Record<MoveClass, number>>; }
+
+/** The intent presets (proposal §2 "intent presets, not numbers").  "Balanced" clears every lever (all
+ *  C_class = 1) ⇒ the byte-identical default; the others emphasise one kind of exploration. */
+export const SAMPLER_PRESETS: SamplerPreset[] = [
+    { name: 'balanced', label: 'Balanced', description: 'Equal effort across move kinds (the default).', classWeights: {} },
+    { name: 'hard-topology', label: 'Hard topology', description: 'Spend more effort searching tree topologies.', classWeights: { topology: 3 } },
+    { name: 'fixed-tree-align', label: 'Fixed tree — sample alignment', description: 'Concentrate effort on the alignment; barely move the tree.', classWeights: { alignment: 3, topology: 0.25, branchLength: 0.5 } },
+    { name: 'refine-params', label: 'Refine parameters', description: 'Emphasise model-parameter mixing (substitution / indel / phylodynamic scalars).', classWeights: { param: 3 } },
+];
+
+/** The effective C_class for one lever from the current optValues (absent / blank / non-numeric ⇒ 1). */
+export function classWeightValue(optValues: OptValues, key: string): number {
+    const v = optValues[key];
+    if (v === undefined || v === '' || typeof v === 'boolean') return 1;
+    const n = parseFloat(String(v));
+    return Number.isFinite(n) ? n : 1;
+}
+
+/** Apply an intent preset: write each lever to its concrete `C_class` (clearing a lever the preset omits,
+ *  so it resolves to 1).  "Balanced" clears them all ⇒ the manifest carries no `--class-weight-*` ⇒
+ *  byte-identical.  This is the sole "preset → concrete C_class in the manifest" resolution. */
+export function applySamplerPreset(preset: SamplerPreset, setOpt: SetOpt): void {
+    for (const lever of CLASS_EFFORT_STRIP) {
+        const v = preset.classWeights[lever.cls];
+        setOpt(lever.key, v === undefined ? undefined : String(v));
+    }
+}
+
+/** The preset whose resolved levers match the current optValues, else `'custom'` (the user hand-tuned a
+ *  lever).  Used to highlight the active preset chip. */
+export function activeSamplerPresetName(optValues: OptValues): string {
+    for (const preset of SAMPLER_PRESETS) {
+        const match = CLASS_EFFORT_STRIP.every((lever) => {
+            const want = preset.classWeights[lever.cls] ?? 1;
+            return classWeightValue(optValues, lever.key) === want;
+        });
+        if (match) return preset.name;
+    }
+    return 'custom';
+}
+
+// ---------------------------------------------------------------------------
+// Global (cross-move) policies — the shared "Sampler tuning" area (sampler-intent-redesign §3).  A policy
+// control surfaces IFF some ACTIVE move depends on it (derived from `MoveDescriptor.policyDeps`, the same
+// descriptor-derived logic that drives compat grey-out) — obscure knobs appear only when consumed.
+// ---------------------------------------------------------------------------
+
+export { GLOBAL_POLICIES };
+export type { GlobalPolicy, GlobalPolicyKey };
+
+/** The global policies to surface for the current selection: the union over ACTIVE moves of the policies
+ *  each depends on, honouring each dep's `activeWhen` against the (global) optValues bag.  Returned as
+ *  full {@link GlobalPolicy} descriptors in the registry's stable order. */
+export function activeGlobalPolicies(activeMoveNames: Iterable<string>, optValues: OptValues): GlobalPolicy[] {
+    const keys = visibleGlobalPolicies(activeMoveNames, () => optValues as Record<string, unknown>);
+    return keys.map((k) => GLOBAL_POLICIES[k]);
 }
 
 /** Best-effort {@link MoveCompatContext} for the browser launcher, derived from the current selection:

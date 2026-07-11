@@ -1,5 +1,5 @@
 /**
- * Class×move product-weight model (`doc/proposals/sampler-intent-redesign.md` §2).
+ * Class×move product-weight model (`doc/archive/proposals/sampler-intent-redesign.md` §2).
  *
  * The effective per-move selection weight is `w_i = C_{class(i)} · m_i` — `C_class` = the user's
  * cross-class effort lever (`MCMCConfig.classWeights`), `m_i` = the within-class move weight
