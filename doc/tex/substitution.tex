@@ -304,6 +304,60 @@ with $\log H_{\mathrm{align}}$ the alignment kernel's own indel-and-proposal Has
 the move changes no columns \eqref{eq:catrepairhr} is $0$ and the behaviour is bit-identical to the
 fixed-alignment CAT of \secref{cat-scope}.  \cite{Neal2000,Ewens1972}
 
+\subsection{Branch-site $\omega$ with a moving alignment: the born-only class re-seat}
+\seclabel{branchsite-moving-align}
+
+\secref{branchsite} ships the branch-site model under a \emph{fixed} alignment: the per-column
+site-class $z_c$ is column-keyed, so an alignment-changing move that creates or destroys columns
+would leave the new columns without a class.  This section lifts that restriction with the
+branch-site specialisation of the CAT born-only column repair (\secref{cat-moving-align}), which is
+\emph{simpler} than CAT because the branch-site mixture is FINITE --- four fixed classes with an
+explicit weight vector $p=(p_0,p_1,p_{2a},p_{2b})$, not a Dirichlet process with a continuous
+per-class profile born from $G_0$.
+
+Write a realign move $\history\!\to\!\history'$ that changes the column set, and classify the columns
+by the lossless coordinate key of \secref{tkfdp} into \emph{persisting}, \emph{born}, and
+\emph{destroyed} exactly as in \secref{cat-moving-align}.  Persisting columns carry their site-class
+unchanged.  Each born column is seated from the categorical \emph{prior predictive} $z_{\mathrm{born}}
+\sim\mathrm{Cat}(p)$ --- the finite-mixture analogue of the CRP predictive of
+\eqref{eq:catbornseat}, but with NO $G_0$ profile draw (the three generators
+$\mathbf Q(\omega_0),\mathbf Q(1),\mathbf Q(\omega_2)$ are fixed by the current $(\omega_0,\omega_2)$).
+Because the classes are conditionally independent given $p$, the forward born-seat density is
+$\sum_{\mathrm{born}}\log p_{z'}$ and the reverse (un-birth of the destroyed columns) is
+$\sum_{\mathrm{destroyed}}\log p_{z}$.
+
+The move is scored with the {\tt substitution-felsenstein} override \emph{stripped}, so the realign
+kernel sees the ordinary base-model single-$\mathbf Q$ Felsenstein $\ell_{\mathrm{base}}$.  Writing
+$L_{\mathrm{bs}}$ for the assigned-class branch-masked substitution factor $\sum_c f_c(z_c)$ of
+\secref{branchsite}, the repair's Hastings contribution is
+\begin{equation}
+\log H_{\mathrm{repair}}
+ = \bigl[L_{\mathrm{bs}}(\history',z') - \ell_{\mathrm{base}}(\history')\bigr]
+ - \bigl[L_{\mathrm{bs}}(\history,z) - \ell_{\mathrm{base}}(\history)\bigr]
+ + \Bigl[\sum_{\mathrm{destroyed}}\log p_{z} - \sum_{\mathrm{born}}\log p_{z'}\Bigr].
+\eqnlabel{branchsiterepairhr}
+\end{equation}
+The runner takes the prior delta on the \emph{repaired} state.  The branch-site prior's multinomial
+allocation term $\sum_k n_k\log p_k$ changes across the move by exactly $\sum_{\mathrm{born}}\log
+p_{z'}-\sum_{\mathrm{destroyed}}\log p_{z}$ (the weight vector $p$ is unchanged by a column-changing
+move, and the Dirichlet and $\omega$ factors are column-independent), which the born-seat term of
+\eqref{eq:branchsiterepairhr} cancels, so the net acceptance reduces to the true joint ratio
+\begin{equation}
+\log H_{\mathrm{align}} \;+\; \bigl[L_{\mathrm{bs}}(\history',z') - L_{\mathrm{bs}}(\history,z)\bigr],
+\eqnlabel{branchsitemovingaccept}
+\end{equation}
+with $\log H_{\mathrm{align}}$ the alignment kernel's own Hastings ratio.  When the move changes no
+columns \eqref{eq:branchsiterepairhr} is $0$ and the behaviour is bit-identical to the
+fixed-alignment branch-site of \secref{branchsite}.  The seating from the \emph{prior} $\mathrm{Cat}(p)$
+(not the likelihood-informed reassignment conditional) makes the identity hold for {\em any} drawn
+$z'$, exactly as in \eqref{eq:catbornseat}.
+
+The topology remains FIXED here.  Unlike CAT (\secref{cat-topology}), the foreground clade
+$\mathcal{F}$ of \eqref{eq:branchsiteclasses} is a taxon set resolved to a branch set through the
+tree, and is only well-defined on topologies where the clade is monophyletic; a topology-changing
+move can break that monophyly, so co-sampling the topology requires an additional monophyly guard
+(a named later increment).  \cite{ZhangNielsenYang2005,Ewens1972}
+
 \subsection{Given-label category partitions: per-partition relative rates}
 \seclabel{partitionrate}
 
