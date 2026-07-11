@@ -93,7 +93,7 @@ Evidence cells are condensed to a status + a pointer; the full per-feature detai
 | F3.3 Calibration nodes + monophyly constraints | ✓ | `monophylyConstraintTerm` + `nodeAgeCalibrationTerm` (Extension I pluggable attach). **Recovery test + Heled-Drummond correction SHIPPED (2026-07-10):** `--calibrate-correction` divides out the tree prior's own node-age marginal (opt-in ⇒ default bit-identical); v2 = root-age calibration under the constant coalescent (`coalescentRootAgeMarginalLogDensity` hypoexponential), non-root deferred. Spec `\secref{calibratedtreeprior}` (phylodynamics appendix). Gated: `calibration-hd.test.ts` (marginal cross-check + corrected−naive=−marginal + default bit-identical pin) + `_stat_calibration_recovery.test.ts` (corrected recovers the density; naive = the product). |
 | F3.4 Relaxed clock (strict + UCLN) | ✓ | Strict up-down Jacobian κ↓=1 fix DB-gated. Strict is fixed-topology in Mode-2 v1. |
 | F3.5 Tip-dating (serial coalescent) | ✓ | `--dates` heterochronous coalescent + sampled tip-date UNCERTAINTY (`--date-uncertainty`: per-tip leaf-age prior + bounded slide move, DB-gated `_stat_db_tip_date`) shipped. Remaining: calendar-date string parsing (numeric decimal-year only). §3 Phylodynamics. |
-| F3.6 Phylogeography (Lemey trait CTMC + MASCO structured coalescent, serial) | ✓ | Both shipped (`--trait-ctmc`, `--masco`; serial MASCO); **skyline `Ne(t)` SHIPPED** (`mascot-skyline.test.ts`, `--masco-ne-intervals`/`--masco-ne-change-times`) + **`--trait-ctmc`×`--masco` compose SHIPPED** (distinct annotations; `trait-ctmc-masco-compose.test.ts`). Remaining: multi-chain; SBC gates. §3 Phylodynamics. |
+| F3.6 Phylogeography (Lemey trait CTMC + MASCO structured coalescent, serial) | ✓ | Both shipped (`--trait-ctmc`, `--masco`; serial MASCO); **skyline `Ne(t)` SHIPPED** (`mascot-skyline.test.ts`, `--masco-ne-intervals`/`--masco-ne-change-times`) + **`--trait-ctmc`×`--masco` compose SHIPPED** (distinct annotations; `trait-ctmc-masco-compose.test.ts`) + **generative SBC gate SHIPPED** (`_stat_masco_sbc.test.ts`; (Ne, migration) slides recover the prior posterior, ranks pool to Uniform, all χ² ≪ 16.27). **Multi-chain = general Mode-2 deferral** (see below), NOT MASCO-specific. §3 Phylodynamics. |
 | F3/P0 BDSKY (R_e(t) skyline) | ✓ | `ts/timetree/bdsky.ts`, DB-validated. |
 | F3/P1a BDSIR (mechanistic R_e(t)) | ✓ | `ts/timetree/bdsir.ts`, DB-validated. |
 | F3/P1b Parametric growth coalescent (exp + logistic) | ✓ | `ts/timetree/growth-coalescent.ts`, DB-validated. |
@@ -217,8 +217,31 @@ vs later where it helps.
   reduction (`bdmm-skyline.test.ts`) + `_stat_db_bdmm_skyline` (L=2, 7 marginals TV<0.05).
 - **BDMM increments (remaining)**: ancestral-type reconstruction (`node-label` + outside pass),
   sampled origin-frequency vector, skyline δ/s/migration + skyline ancestral/prevalence readouts · *(M)*.
-- **F3.6 skyline Ne(t)** for MASCO; `--trait-ctmc` × `--masco` compose; multi-chain +
-  SBC gates · *(M)*.
+- **F3.6 skyline Ne(t)** for MASCO; `--trait-ctmc` × `--masco` compose · **SHIPPED**.
+  **SBC gate SHIPPED (2026-07-10)**: `_stat_masco_sbc.test.ts` — the phylogeography sibling of the
+  Yule/crBD generative SBC. Draws truth `(Ne⁰, migration⁰, tree⁰)` from `T ∝ exp(mascotTerm.logProb)`
+  by the `tree-prior-sbc.ts` self-normalised-importance-resampling harness (valid even though MASCOT
+  is an *approximation* — truth and posterior come from the SAME `T`; the structured-coalescent density
+  is proper over the node ages so no root-age prior enters), then runs the `mascot.NeSlide` +
+  `mascot.migSlide` Metropolis moves against the fixed tree⁰ + fixed demes (the demes are data) and
+  ranks each Ne_k / M_kl. All χ² ≪ 16.27 (χ²_{3,0.999}) · *(S)*.
+- **F3.6 multi-chain (`--replica`) — GENERAL Mode-2 deferral, NOT MASCO-specific · *(M)***. All Mode-2
+  tree priors (yule/bd/fbd/bdsky/bdsir/phydyn/growth/bdmm/**masco**/seir-phydyn/epiinf) are single-chain:
+  the guard is `run-analysis.ts:1012` (`--time-tree is single-chain only (not --replica)`), which every
+  tree prior hits via `impliesTimeTree`. The MASCO-specific refusal (`cli/evolmoves.ts:588`) fires
+  earlier but is redundant with it. **Correctness is not the blocker** — MASCO's `logProb` is a standard
+  tempered term; the replica runner already tempers the target and falls back to serial rungs for
+  function-valued terms without a term-codec spec. **The blocker is state-seeding infrastructure**:
+  `ReplicaMCMCAsyncConfig` has no seam to inject the warm-start-derived initial Mode-2 tree-state
+  (`tree.nodeTimes` / `tree.clockRates` / `tree.root`). The single-chain path derives `resumeExtra`
+  (`run-analysis.ts:1089-1093`) and threads it into `config` (1364); every rung otherwise starts from
+  `emptyExtraState()` + each term's `sampleInitial` (which seeds only param slots like `mascot.Ne`, NOT
+  the node ages/root derived from the warm-start topology) ⇒ every Mode-2 tree-prior term throws
+  `requires Mode 2 (tree.nodeTimes)`. Lifting it needs a new initial-extra seam threaded through the
+  serial-rung setup AND the worker-pool boundary (cigar state-transport carries history + sampled param
+  extra, not a warm-start tree-state seed), plus term-codec specs for every Mode-2 tree prior for the
+  concurrent path — a general Mode-2-replica refactor, deliberately out of scope here (would touch all
+  eleven tree priors, not MASCO alone).
 - ~~**F3.3 calibration**: a calibration-density recovery/SBC test; the Heled-Drummond
   calibrated-tree-prior double-count correction (v2)~~ **SHIPPED (2026-07-10)** — `--calibrate-correction`
   (opt-in, default bit-identical) conditions the tree prior on the calibrated node age; v2 = root-age
