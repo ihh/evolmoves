@@ -129,8 +129,10 @@ the multiple alignment under the TKF92 indel model, and additionally supports:
 - **Runs in the browser** — the same MCMC kernel compiles to WASM and runs client-side, no
   server required. **EvolBrew** (evolbrew.org) is a web app built on this: a live run
   dashboard, a post-run results/analysis view (consensus MSA + consensus tree + diagnostics +
-  export), and an optional crowdsourcing **ledger** — contribute idle browser compute to a
-  shared chain and merge results with other contributors.
+  export), an **opt-in 3-D structure viewer** that live-fetches a reference structure from
+  AlphaFold / RCSB PDB / UniProt and colours it by per-site alignment confidence, and an optional
+  crowdsourcing **ledger** — contribute idle browser compute to a shared chain and merge results
+  with other contributors.
 
 New models are added as **plugins** (`LogTargetTerm`s); see `doc/plugin-author-guide.md`.
 

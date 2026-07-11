@@ -9,18 +9,9 @@
  * annotation the Results proposal calls for.  Pure: it takes the residue matrix + the reliabilities.
  */
 import { useEffect, useRef, useState } from 'react';
-import { buildColorTable, GAP_COLOR, UNKNOWN_COLOR } from './msa-palette';
+import { buildColorTable, GAP_COLOR, UNKNOWN_COLOR, supportColor } from './msa-palette';
 
 const TRACK_H = 30;   // support-track canvas height (px, unscaled)
-
-/** Green→amber→red for a reliability in [0,1] (1 = confident). */
-function supportColor(p: number): [number, number, number] {
-    const t = Math.max(0, Math.min(1, p));
-    // interpolate red(0)→amber(0.5)→green(1)
-    const r = t < 0.5 ? 210 : Math.round(210 - (t - 0.5) * 2 * 150);
-    const g = t < 0.5 ? Math.round(120 + t * 2 * 90) : 180;
-    return [r, g, 70];
-}
 
 export function ConfidenceMsa({ names, symbols, matrix, reliabilities, pxPerResidue = 5 }: {
     names: string[];

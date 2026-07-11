@@ -431,8 +431,20 @@ vs later where it helps.
 - **Stockholm codec → trace outputs**: connect the `#=GC/#=GS/#=GR` codec to plugin
   trace-averaging via `OutputType`→renderer; add a `site-node-*` OutputType cell for the
   per-(site,branch) `#=GR` grain · *(M)*.
-- **★ Integrated viewer → rate-colored structure pipeline** (react-msaview; Stockholm
-  `#=Gx`→PDB/UniProt→AlphaFold; sequences → alignment+tree → 3-D structure) · *(L)*.
+- **★ Integrated viewer → rate-colored 3-D structure pipeline — SHIPPED (2026-07-11).**
+  Opt-in "Load 3-D structure" affordance in the Results view (`web/src/structure/`):
+  resolves a PDB/UniProt accession from the input Stockholm `#=GS` (`resolveAccessionsFromStockholm`,
+  reuses the `decodeStockholmAnnotations` codec) or a UniProt sequence search
+  (`searchUniProtBySequence`), LIVE-FETCHES the reference mmCIF from **AlphaFold** (`AF-<acc>-F1-model_v4.cif`)
+  or **RCSB PDB**, and paints the structure by the per-column posterior support via a **lazy-loaded
+  NGL** viewer (`StructureViewer.tsx`, `React.lazy` ⇒ its OWN Vite chunk, ~1.3 MB, absent from the entry
+  bundle — verified). The column→reference-ungapped-residue→structure-residue map (`mapping.ts`) reuses
+  the SAME `supportColor` ramp as the MSA track (`color.ts`). Fetches fail gracefully (404/429/offline).
+  Vitest unit tests (`web/src/__tests__/structure-pipeline.test.ts`, 17, fetch mocked). CSP `connect-src`
+  allowlist documented (`STRUCTURE_CONNECT_SRC`); the app sets no CSP today so none was added. **Deferred:**
+  the full react-msaview MSA↔structure LINKED viewer (shipped the self-contained NGL panel as the first
+  cut — react-msaview's heavy JBrowse/mol* peer-dep graph made a clean lazy Vite integration higher-risk);
+  chain-offset auth-numbering from the mmCIF; a Playwright structure smoke · *(L)*.
 
 **Later — verifiable crowdsourcing ledger** (client crypto + firewall + server + block
 wiring SHIPPED this session — `ts/ledger/`; see `doc/archive/evolbrew-roadmap.md`

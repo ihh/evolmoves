@@ -47,7 +47,7 @@ Move a doc onward **as its status changes** (don't let completed work pile up in
 or applied amendments in `proposals/`), prefer `git mv`, and **fix its in-repo path
 references** (grep `doc/`, `CLAUDE.md`, `README.md`, code comments) when you move it.
 
-## Current state (last updated 2026-07-10)
+## Current state (last updated 2026-07-11)
 
 The MCMC kernel is validated and the fast suite is green (~2286 tests / 272 suites, ~4 min;
 the one `ledger-sqlite-store` failure is a pre-existing native-binding env issue, not kernel).
@@ -231,6 +231,34 @@ Recent landmarks (do **not** re-open these as if open — they are done):
   `trace-reports.test.ts` (2, E2E: `--sample-site-omega`→`.site-omega.tsv`, `--growth-coalescent-exp`
   →`.growth-ne-exp.tsv`). **Deferred:** `coupling-matrix` + `scalar-posterior` renderers (no
   trace-averaged plugin needs them yet).
+
+### EvolBrew §3.4 viewer → rate-coloured 3-D structure pipeline — SHIPPED (2026-07-11)
+- **An OPT-IN 3-D structure panel in the Results view** (`web/src/structure/`) that fetches a reference
+  structure from public services and PAINTS it by the per-site quantity the app already computes (v1 =
+  per-column posterior support / column confidence), using the SAME `supportColor` ramp as the MSA track
+  (`web/src/panels/msa-palette.ts` — `supportColor`/`rgbToInt` hoisted out of `ConfidenceMsa` so the two
+  surfaces share one source of truth).
+- **Accession = annotation-then-search** (`structure/accession.ts` `resolveAccessionsFromStockholm`,
+  reuses the browser-safe `ts/io/stockholm-annotations.ts:decodeStockholmAnnotations`): prefer a PDB `DR`
+  / UniProt `AC` from the input Stockholm `#=GS`; else a UniProt sequence search
+  (`structure/fetch-structure.ts:searchUniProtBySequence`). LIVE-FETCH URLs: AlphaFold
+  `AF-<acc>-F1-model_v4.cif`, RCSB `<id>.cif`; all fetches fail gracefully (404/429/offline → message,
+  no crash). CSP `connect-src` allowlist = `STRUCTURE_CONNECT_SRC` (alphafold.ebi.ac.uk / files.rcsb.org
+  / rest.uniprot.org / www.ebi.ac.uk); the app sets NO CSP today so none was added.
+- **Mapping** (`structure/mapping.ts`): alignment column → reference-row ungapped residue index →
+  structure residue number (`firstResno + i`, auth numbering; `mapColumnValuesToResidues`); gapped/NaN
+  columns contribute no residue.
+- **Viewer** (`structure/StructureViewer.tsx`): the 3-D renderer is **NGL**, imported ONLY here and
+  `React.lazy`-loaded (`StructurePanel.tsx`) so NGL (three.js + molecular viewer, ~1.3 MB) lands in its
+  OWN Vite chunk (`StructureViewer-*.js`) that downloads on demand — **verified absent from the entry
+  bundle** (NGL package signature 0× in `main-*.js`, 1× in the lazy chunk).
+- Tests: `web/src/__tests__/structure-pipeline.test.ts` (17, vitest, **fetch injected/mocked** — accession
+  resolution present/absent, the gapped column→residue map, palette↔MSA colour parity, graceful fetch
+  errors). **Deferred (named):** the full **react-msaview** MSA↔structure LINKED viewer (shipped the
+  self-contained NGL panel as the first cut — react-msaview's heavy JBrowse/mol* peer-dep graph made a
+  clean lazy Vite integration higher-risk); reading the chain-offset auth numbering from the mmCIF (v1
+  assumes auth from 1); painting a plugin `site-quantity` (per-site ω / RASER ν / Rate4Site) once those
+  surface in the browser results; a Playwright structure smoke.
 
 ### EvolBrew platform — SHIPPED + LIVE (2026-07-09)
 - **evolbrew.org is live**: a single-page React/TypeScript web app (`web/`) running the

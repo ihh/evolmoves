@@ -1,12 +1,18 @@
 import { defineConfig } from 'vitest/config';
 
-// Minimal vitest setup for the web app.  SCOPED to `src/agent/**` plus the node-safe
-// `config-flags` wiring spec: the other `web/src/__tests__` DOM/parsing suites are not yet on
-// vitest (a future increment can migrate the whole web test tree and widen this glob).  Root Jest
-// ignores `/web/`, so nothing double-runs.
+// Node-environment unit tests for the web app.  The full DOM/component suite runs under the
+// browser toolchain; here we run the pure-logic, node-safe specs.
 export default defineConfig({
     test: {
         environment: 'node',
-        include: ['src/agent/**/*.test.ts', 'src/__tests__/config-flags.test.ts'],
+        // `src/agent/**` (the in-browser assistant) + `config-flags` + the structure-pipeline pure-logic
+        // unit tests (§3.4 viewer→structure pipeline: accession resolution, column→structure mapping,
+        // palette colour — all with `fetch` injected/mocked, no network).  All node-safe (no DOM); the
+        // rest of the web tree still runs elsewhere (see jest.config.mjs, which excludes `/web/`).
+        include: [
+            'src/agent/**/*.test.ts',
+            'src/__tests__/config-flags.test.ts',
+            'src/__tests__/structure-pipeline.test.ts',
+        ],
     },
 });

@@ -17,6 +17,7 @@
     "test:determinism": "playwright test -c playwright.determinism.config.ts"
   },
   "dependencies": {
+    "ngl": "^2.4.0",
     "react": "^18.3.1",
     "react-dom": "^18.3.1"
   },
