@@ -837,7 +837,7 @@ import { NoTracebackPathError } from './smide';
 import { getForwardMemoryBudget, setForwardMemoryBudget } from './wasm/smide-wasm';
 import { GpuPolicy, getGpuPolicyRaw, setGpuPolicy } from './gpu-policy';
 import { resetTierUsage, getTierUsage, TierUsage } from './tier-usage';
-import { withCallCount, forkRng, ForkedRng, checkpointMTRNG, type CheckpointableRNG, type MTState } from './rng';
+import { withCallCount, forkRng, ForkedRng, checkpointMTRNG, mtStateToHex, mtStateFromHex, type CheckpointableRNG, type MTState } from './rng';
 import { historyToCigarTree, cigarTreeToHistory } from './cigartree';
 import { Alphabet } from './sequence';
 // Type-only import — erased at compile time, so this runner carries NO static
@@ -890,6 +890,24 @@ export interface MCMCSnapshot {
      *  `serializeExtra` / `deserializeExtra` (slot-codec registry in
      *  `ts/priors.ts`). */
     extra?: Record<string, { kind: string; value: unknown }>;
+    /** F4.6 — the EXACT MT19937 stream position at the snapshot (`mtStateToHex`),
+     *  the bit-exact resume anchor (`resumeRngState`).  When present it takes
+     *  precedence over the `rngSeed` + `rngCallCount` replay on resume; both agree,
+     *  but the exact state avoids re-drawing `rngCallCount` values.  Omitted on the
+     *  legacy replay-only path. */
+    rngState?: string;
+    /** F4.6 — per-move adaptation state at the snapshot (`serializeState` per op,
+     *  keyed `${termName}.${op.name}`), fed back as `resumeMoveState` so any
+     *  adapting move (step sizes, cursors, running stats) continues bit-for-bit
+     *  across a resume.  Empty `{}` when no move adapts. */
+    moveState?: Record<string, unknown>;
+    /** F4.6 — an opaque run-identity fingerprint (the model+data+run options hash).
+     *  `--resume` refuses a checkpoint whose stamp differs from the current run.
+     *  Omitted when the run set no `MCMCConfig.manifestHash`. */
+    manifestHash?: string;
+    /** F4.6 — the run's total `numIterations` at snapshot time (informational;
+     *  the CLI reports remaining iterations on resume). */
+    numIterations?: number;
 }
 
 export type MoveType =
@@ -1367,6 +1385,12 @@ export interface MCMCConfig {
      *  JSON to `snapshotPath` every `snapshotInterval` iterations. */
     snapshotPath?: string;
     snapshotInterval?: number;
+    /** F4.6 — an opaque run-identity fingerprint stamped into every periodic snapshot
+     *  (`MCMCSnapshot.manifestHash`).  On `--resume`, the CLI compares the checkpoint's
+     *  stamp against the current run's and refuses a mismatched manifest.  The kernel only
+     *  echoes it into the snapshot; the CLI computes it (a hash over the model+data+run
+     *  options).  Undefined ⇒ no stamp (legacy snapshots + the ledger epoch path). */
+    manifestHash?: string;
     /** Pluggable checkpoint sink (web-readiness §2-D/§3).  When supplied, the
      *  periodic + error snapshots go through this store instead of the `fs`
      *  default — the seam that lets the runner checkpoint in a browser / Web
@@ -4079,6 +4103,21 @@ export async function runMCMC(
                 }
                 return persisted.size > 0 ? serializeExtra(persisted) : undefined;
             })(),
+            // F4.6 — the EXACT MT stream position + every adapting move's state, so a
+            // `--resume` continuation is bit-identical even for adapting moves (the
+            // `rngCallCount` replay alone does not restore move-adaptation state).  The
+            // ledger epoch checkpoint captures the same trio (rngState/moveState/extra).
+            rngState: mtStateToHex(cp.saveState()),
+            moveState: (() => {
+                const ms: Record<string, unknown> = {};
+                for (const { termName, op } of termOps) {
+                    const m = op as unknown as { serializeState?: () => unknown };
+                    if (typeof m.serializeState === 'function') ms[`${termName}.${op.name}`] = m.serializeState();
+                }
+                return ms;
+            })(),
+            manifestHash: config.manifestHash,
+            numIterations: config.numIterations,
         };
         // Route through the injected store when present; otherwise fall back to
         // the Node fs store for `path` (byte-identical to the old inline write).
@@ -4588,6 +4627,15 @@ export async function runMCMC(
         if (config.gpuPolicy) setGpuPolicy(prevGpuPolicy);
     }
 
+    // F4.6 — always write a FINAL checkpoint at the end of the run (in addition to the
+    // periodic ones), so a resume continues from the exact stopping point regardless of
+    // whether the last iteration landed on a `snapshotInterval` boundary (or the run
+    // stopped early via `shouldStop`).  Captures the post-loop `current`/`currentExtra`/
+    // RNG state — identical in shape to a periodic snapshot at `currentIter`.
+    if ((config.snapshotPath || config.checkpointStore) && result.iterations > 0) {
+        writeSnapshotAsync(currentIter);
+    }
+
     result.finalHistory = current;
     result.finalExtra = currentExtra;   // #160: final sampled extra for replica continuity
     result.finalRngState = cp.saveState();   // ledger epoch seedOut (exact MT stream position)
@@ -4646,7 +4694,26 @@ export async function resumeMCMC(
     if (raw === null) {
         throw new Error(`resumeMCMC: no snapshot found at ${snapshotPath}`);
     }
-    const snapshot: MCMCSnapshot = JSON.parse(raw);
+    let snapshot: MCMCSnapshot;
+    try {
+        snapshot = JSON.parse(raw);
+    } catch (e) {
+        throw new Error(`resumeMCMC: checkpoint at ${snapshotPath} is corrupt (invalid JSON): ${(e as Error).message}`);
+    }
+    if (typeof snapshot.iter !== 'number' || snapshot.history === undefined) {
+        throw new Error(`resumeMCMC: checkpoint at ${snapshotPath} is not a valid MCMC snapshot (missing iter/history)`);
+    }
+    // F4.6 — refuse a checkpoint written for a DIFFERENT run.  Both stamps present
+    // and differing ⇒ the manifest (model/data/options) changed since the checkpoint,
+    // so continuing it would silently mix two runs.  Absent on either side ⇒ skip
+    // (legacy snapshots + the ledger epoch path carry no stamp).
+    if (config.manifestHash !== undefined && snapshot.manifestHash !== undefined
+        && config.manifestHash !== snapshot.manifestHash) {
+        throw new Error(
+            `resumeMCMC: checkpoint at ${snapshotPath} was written for a different run ` +
+            `(manifest ${snapshot.manifestHash.slice(0, 12)}… ≠ current ${config.manifestHash.slice(0, 12)}…). ` +
+            `Resume with the SAME model/data/options that produced the checkpoint.`);
+    }
     const alphabet = config.alphabet ?? snapshot.alphabet;
     if (!alphabet) {
         throw new Error('resumeMCMC: alphabet not provided and not present in snapshot');
@@ -4659,7 +4726,14 @@ export async function resumeMCMC(
         ...config,
         seed: snapshot.rngSeed,
         resumeIter: startIter,
+        // F4.6 — the EXACT MT stream position (bit-exact) when the snapshot carries it;
+        // else the legacy seed + callCount replay (bit-identical, but re-draws callCount
+        // values).  resumeRngState takes precedence in runMCMC.
+        resumeRngState: snapshot.rngState !== undefined ? mtStateFromHex(snapshot.rngState) : undefined,
         resumeRngCallCount: snapshot.rngCallCount,
+        // F4.6 — restore every adapting move's serialized state so adaptation continues
+        // bit-for-bit (undefined ⇒ moves rebuild at default adaptation, the legacy path).
+        resumeMoveState: snapshot.moveState,
         // F5.5 Stage 2: restore `ChainState.extra`.  Legacy snapshots without
         // an `extra` field fall through (runMCMC will re-walk `term.sampleInitial`
         // for the active terms, matching pre-Stage-2 behaviour).

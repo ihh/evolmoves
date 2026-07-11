@@ -26,6 +26,11 @@ import { BlockyRateMatrix } from '../submat';
 import { MCMCMoveWeights } from '../mcmc-runner';
 import { runMCMC, MCMCConfig, buildTargetConfig,
     MODE1_TOPOLOGY_MOVES, MODE1_BRANCH_LENGTH_MOVES, MODE2_NATIVE_TOPOLOGY_MOVES, ALIGNMENT_MOVES } from '../mcmc-runner';
+import type { MCMCSnapshot } from '../mcmc-runner';
+import { cigarTreeToHistory } from '../cigartree';
+import { deserializeExtra } from '../priors';
+import { manifestDigest } from '../ledger/transition';
+import { fsCheckpointStore } from '../checkpoint-store';
 import { makeTrajectoryLogger, TrajectoryLogger } from '../nn-trajectory-logger';
 import { runReplicaMCMC, ReplicaMCMCAsyncConfig } from '../replica-mcmc';
 import { LogTargetTermSpec, buildTerm } from '../term-codec';
@@ -59,7 +64,7 @@ import {
     posteriorPredictiveCheck, renderPosteriorPredictiveTSV,
     renderPosteriorPredictiveHTML,
 } from '../postproc/posterior-predictive';
-import { mersenneTwisterRNG, seededRNG } from '../rng';
+import { mersenneTwisterRNG, seededRNG, mtStateFromHex } from '../rng';
 import { CommandName, OptionSpec, optionSpecsFor, parseOptions } from '../options-spec';
 import { applyModelSelectors } from '../model-selectors';
 
@@ -1087,7 +1092,72 @@ async function executeMcmcRun(opts: any): Promise<void> {
         //   keeps its file reads and threads the fs-resolved inputs + host sinks in.
         const mixfragContent = typeof opts.mixfrag === 'string' ? fileResolver(opts.mixfrag) : undefined;
         const sampleMixfragContent = typeof opts.sampleMixfrag === 'string' ? fileResolver(opts.sampleMixfrag) : undefined;
-        const resolved: AnalysisResolvedInputs = { finalTarget, mascoDemes, bdmmTypes, seirPhydynDemes, mixfragContent, sampleMixfragContent };
+
+        // F4.6 checkpoint/resume.  The full resumable state (history + sampled params + move
+        // adaptation + exact RNG position) rides the existing MCMCSnapshot serialization
+        // (serializeExtra / mtStateToHex / cigartree).  v1 is single-chain, free-branch-length
+        // (no --time-tree), non-adaptive-weights — the regimes where the trajectory is
+        // iteration-index-independent, so a --resume continuation is bit-identical to one
+        // uninterrupted run.  Refuse the incompatible modes with a clear message.
+        let checkpointManifestHash: string | undefined;
+        let checkpointResumeState: AnalysisResolvedInputs['resumeState'];
+        if (opts.checkpoint || opts.resume) {
+            const refuse = (why: string): never => { process.stderr.write(`Error: ${why}\n`); process.exit(1); };
+            if (opts.replica) refuse('--checkpoint / --resume is single-chain only (not --replica).');
+            if (opts.families && (opts.families as string[]).length > 0) refuse('--checkpoint / --resume is single-chain only (not --families).');
+            if (opts.auto || opts.targetEss !== undefined) refuse('--checkpoint / --resume is not compatible with --auto / --target-ess (their early-stop makes the run length non-deterministic).');
+            if (opts.adaptWeights) refuse('--checkpoint / --resume is not compatible with --adapt-weights (move-weight adaptation is iteration-index-dependent, so a resumed run would not be bit-identical). This is a named deferred extension.');
+            if (opts.timeTree) refuse('--checkpoint / --resume does not yet support --time-tree / dated tree priors (Mode-2 state carry is a named deferred extension); free-branch-length runs are supported.');
+            // Run-identity fingerprint: a hash over the model + data + run options, EXCLUDING the
+            // per-invocation controls (checkpoint/resume paths, the iteration count, output sinks).
+            // --resume refuses a checkpoint whose fingerprint differs (a changed model/data/seed).
+            const DENY = new Set([
+                'checkpoint', 'resume', 'snapshotInterval', 'iterations', 'maxSeconds',
+                'output', 'trace', 'samples', 'manifest', 'diagnosticsJson', 'nnLogTrajectories',
+                'quiet', 'familyWorkers', 'rungConcurrency', 'targetEss', 'auto', 'version',
+            ]);
+            const fpObj: Record<string, unknown> = {};
+            for (const k of Object.keys(opts as Record<string, unknown>)) {
+                if (!DENY.has(k)) fpObj[k] = (opts as Record<string, unknown>)[k];
+            }
+            checkpointManifestHash = manifestDigest(fpObj);
+        }
+        if (opts.resume) {
+            const resumePath = String(opts.resume);
+            if (!fs.existsSync(resumePath)) { process.stderr.write(`Error: --resume checkpoint not found: ${resumePath}\n`); process.exit(1); }
+            let snap: MCMCSnapshot;
+            try {
+                snap = JSON.parse(fs.readFileSync(resumePath, 'utf-8')) as MCMCSnapshot;
+            } catch (e) {
+                process.stderr.write(`Error: --resume checkpoint at ${resumePath} is corrupt (invalid JSON): ${(e as Error).message}\n`);
+                process.exit(1);
+            }
+            if (typeof snap!.iter !== 'number' || snap!.history === undefined) {
+                process.stderr.write(`Error: --resume checkpoint at ${resumePath} is not a valid MCMC checkpoint (missing iter/history).\n`);
+                process.exit(1);
+            }
+            if (checkpointManifestHash !== undefined && snap!.manifestHash !== undefined
+                && checkpointManifestHash !== snap!.manifestHash) {
+                process.stderr.write(
+                    `Error: --resume checkpoint at ${resumePath} was written for a DIFFERENT run ` +
+                    `(model/data/options changed). Resume with the same options that produced it.\n`);
+                process.exit(1);
+            }
+            const resumeAlph = snap!.alphabet ?? [...alphabet];
+            const resumeHistory = cigarTreeToHistory(snap!.history as Record<string, unknown>, resumeAlph as Alphabet);
+            checkpointResumeState = {
+                history: resumeHistory,
+                extra: snap!.extra !== undefined ? deserializeExtra(snap!.extra) : new Map(),
+                rngState: snap!.rngState !== undefined ? mtStateFromHex(snap!.rngState) : undefined,
+                rngCallCount: snap!.rngCallCount,
+                moveState: snap!.moveState ?? {},
+                startIter: snap!.failedIter ? snap!.iter : snap!.iter + 1,
+            };
+            if (!quiet) process.stderr.write(`Resuming from checkpoint ${resumePath} at iteration ${checkpointResumeState.startIter} (+${cfg.iterations} more)\n`);
+        }
+
+        const checkpointStore = opts.checkpoint ? fsCheckpointStore(String(opts.checkpoint)) : undefined;
+        const resolved: AnalysisResolvedInputs = { finalTarget, mascoDemes, bdmmTypes, seirPhydynDemes, mixfragContent, sampleMixfragContent, manifestHash: checkpointManifestHash, resumeState: checkpointResumeState, checkpointStore };
         // Captured via onSetup so the post-run adapted-move-mix report can show initial → final %.
         let capturedMoveWeights: MCMCMoveWeights | undefined;
         const hooks: AnalysisHooks = {
