@@ -417,10 +417,15 @@ vs later where it helps.
   move depends on (band width / attachment rule / β + the headline "Preserve alignments when DB-safe").
   Gates: `web` vitest (`config-flags.test.ts`: default-byte-identical manifest + preset→C_class + derived-visibility),
   `ts/__tests__/move-policy-visibility.test.ts`, root tsc + guards green. **Deferred: inc 4** (per-class
-  ESS-per-second dashboard guidance) — needs the per-class structure-ESS on the live dashboard. **Known
-  caveat:** the web emits `--no-…` negation booleans (incl. `realignOnlyWhenNecessary`) as `false` at manifest
-  build, so the "preserve alignments" toggle is currently reflective (the deeper negation-boolean encoding fix
-  is a separate follow-up); `--class-weight-*` and the band/attachment policies are fully functional.
+  ESS-per-second dashboard guidance) — needs the per-class structure-ESS on the live dashboard.
+  **Negation-boolean encoding — FIXED (2026-07-11):** the web previously emitted `--no-…` negation booleans
+  (`realignOnlyWhenNecessary`, `minimalRealignEnvelope`, `gtrNormalize`, `cmixtureNormalize`) as literal `false`
+  (`!!undefined`), so the "preserve alignments" toggle was reflective and the DEFAULT manifest silently disabled
+  those default-on features on `launch` (`opts.x !== false`). Fix: `options-spec.ts:isNegationBoolean` +
+  `coerceOption` (absent negation ⇒ `true`) and `manifest-builder.ts` omits a negation boolean at its default,
+  emitting `false` only when flipped OFF ⇒ default omits the keys (default-on preserved) and the toggle now
+  changes the run. Gate: `config-flags.test.ts` negation-boolean block. `--class-weight-*` + band/attachment
+  policies were already fully functional.
 - **Config page (remaining)**: import-manifest (reproduce/continue a run); drag-and-drop input + model/param
   files with autodetect · *(M)*.
 - **✓ Results-analysis page — SHIPPED (this session)**: `web/src/panels/ResultsView.tsx`

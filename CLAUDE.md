@@ -363,10 +363,20 @@ Recent landmarks (do **not** re-open these as if open — they are done):
   config emits NO class-weight keys ⇒ byte-identical manifest; "Balanced" preset clears the levers (identical);
   "Hard topology" resolves to `classWeightTopology=3`; derived-visibility (band-only for an alignment move,
   +preserve/attach/β for SPRA, β hidden under uniform attachment). Also `ts/__tests__/move-policy-visibility.test.ts`.
-  **Deferred: inc 4** (per-class ESS-per-second dashboard guidance). **Known caveat:** the web serialises
-  `--no-…` negation booleans (incl. `realignOnlyWhenNecessary`) as `false` at manifest build, so the
-  "preserve alignments" toggle is currently reflective — the negation-boolean manifest-encoding fix is a
-  separate follow-up; the `--class-weight-*` levers + band/attachment policies are fully functional.
+  **Deferred: inc 4** (per-class ESS-per-second dashboard guidance). **Negation-boolean encoding — FIXED
+  (2026-07-11).** The web previously serialised every `--no-…` negation boolean (`realignOnlyWhenNecessary`,
+  `minimalRealignEnvelope`, `gtrNormalize`, `cmixtureNormalize`) as literal `false` at manifest build
+  (`parseOptions` coerced the absent flag via `!!undefined`), so the "Preserve alignments when DB-safe" toggle
+  was reflective AND — worse — the DEFAULT web manifest carried `realignOnlyWhenNecessary:false` etc., which
+  `launch` reads as "feature OFF" (`opts.x !== false`), silently DISABLING a default-on feature. Root-cause fix:
+  `options-spec.ts:isNegationBoolean` (keys off the `--no-` cliFlag prefix) makes `coerceOption` map an ABSENT
+  negation boolean to `true` (its commander default) — so an omitted key launches ON — and `manifest-builder.ts`
+  OMITS a negation boolean at its default (true), emitting `false` only when the user flips it OFF. Default
+  manifest now omits the four keys (was `false`) ⇒ default-on behaviour preserved; a flipped toggle now actually
+  changes the run. Positive booleans keep the `!!v` (absent⇒false) encoding — only `--no-…` flags changed.
+  Gates: `web/src/__tests__/config-flags.test.ts` (new negation-boolean block: default omits + launch-ON,
+  flip⇒false⇒launch-OFF, positive-bool unchanged); the `--class-weight-*` levers + band/attachment policies are
+  fully functional.
 
 ### MCMC kernel
 - **AlignSubtree augmented-MH** is derived, validated, and DB-correct (the old

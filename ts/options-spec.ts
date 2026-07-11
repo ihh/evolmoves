@@ -571,10 +571,32 @@ export function parseOptions(raw: ParsedOptions, command: CommandName = 'mcmc'):
   return out;
 }
 
+/**
+ * A `--no-…` NEGATION boolean: commander keys it off the POSITIVE name (`--no-gtr-normalize` →
+ * `gtrNormalize`) and DEFAULTS IT TO TRUE — the flag turns a default-ON feature OFF.  Distinct from a
+ * positive boolean (`--gtr`, default false).  Detected purely off the `--no-` cliFlag prefix (the
+ * trailing hyphen disambiguates `--no-x` from e.g. `--node-…`), so no per-option annotation is needed.
+ *
+ * This matters for round-tripping through a manifest: a manifest that OMITS the key must reproduce the
+ * default (feature ON), so {@link coerceOption} maps an absent negation boolean to `true`, and a
+ * builder emits the key only when the user flipped it OFF (`false`).
+ */
+export function isNegationBoolean(s: OptionSpec): boolean {
+  return s.kind === 'boolean' && s.cliFlag.startsWith('--no-');
+}
+
 function coerceOption(s: OptionSpec, v: unknown): unknown {
   // Booleans first so an absent flag is `false` (matches the old `!!opts.x`),
   // not `undefined`.
-  if (s.kind === 'boolean') return !!v;
+  if (s.kind === 'boolean') {
+    // A `--no-…` negation boolean defaults to TRUE when absent (commander registers it that way): a
+    // manifest that OMITS the key must launch with the feature ON.  `!!undefined` would wrongly give
+    // `false`, silently DISABLING a default-on feature through the manifest→launch path (the consumer
+    // reads `opts.x !== false`, so a stray `false` reads as "turned off").  A positive boolean stays
+    // `!!v` (absent ⇒ false, the old behaviour).
+    if (isNegationBoolean(s)) return v === undefined ? true : !!v;
+    return !!v;
+  }
   if (v === undefined) return undefined;   // absent value-flag without a default
   switch (s.kind) {
     case 'int': {
