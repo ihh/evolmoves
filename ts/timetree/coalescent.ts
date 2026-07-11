@@ -103,12 +103,10 @@ export function coalescentRootAgeMarginalLogDensity(N: number, Ne: Real, age: Re
  * SCOPE / approximation.  This is the marginal of the clade-MRCA age WITHOUT conditioning on the
  * clade being monophyletic (which the calibration term also imposes).  The two coincide at the root
  * (`cladeSize = N`, where monophyly is automatic — the correction is EXACT there); for a proper
- * internal clade the monophyly-conditioned marginal differs and needs the ranked-history counting of
- * the conditioned reconstructed tree (a named, deferred increment sharing the FBD conditioned-tree
- * machinery, `\secref{fbd}`).  This sampling-consistency form is the tractable hypoexponential the
- * correction uses; being an APPROXIMATION of the monophyly-conditioned marginal, it removes MOST of
- * the internal-clade double count and reduces to the exact naive form's target only in mixing, never
- * introducing bias beyond the (bounded) monophyly-conditioning term it omits.
+ * internal clade the monophyly-conditioned marginal differs.  The EXACT monophyly-conditioned
+ * marginal is now available as {@link coalescentMonophyleticCladeAgeMarginalLogDensity} (which the
+ * CLI `--calibrate-correction` uses for internal clades); this sampling-consistency form is retained
+ * as the cheaper `cladeSize`-only approximation (needs no `n`) and as the shared root-marginal core.
  */
 export function coalescentInternalAgeMarginalLogDensity(cladeSize: number, Ne: Real, age: Real): Real {
     if (!Number.isInteger(cladeSize) || cladeSize < 2) {
@@ -159,6 +157,106 @@ export function coalescentInternalAgeMarginalProvider(cladeSize: number, fixedNe
             Ne = (slot.value as number[])[0];
         }
         return coalescentInternalAgeMarginalLogDensity(cladeSize, Ne, age);
+    };
+}
+
+/**
+ * Heled-Drummond calibrated-tree-prior marginal for a NON-ROOT internal clade, EXACT under the
+ * monophyly conditioning (`\secref{calibratedtreeprior}`, `\eqref{eq:coalmonoclademarginal}`): the
+ * marginal log-density of the age of the MRCA of a monophyletic clade of `m` (2 ≤ m ≤ n) leaves
+ * within an `n`-leaf constant-size Kingman coalescent, CONDITIONED on that clade being monophyletic
+ * (which a `--calibrate` node-age prior also imposes).  Unlike
+ * {@link coalescentInternalAgeMarginalLogDensity} (the sampling-consistency sub-genealogy marginal,
+ * which IGNORES the monophyly conditioning), this is the exact conditioned marginal.
+ *
+ * Derivation (ranked-history / coalescent-interval combinatorics).  Track `(a, b)` = (# in-clade,
+ * # out-clade lineages), starting `(m, n−m)`.  Going back in time the next coalescence among the
+ * `k = a+b` lineages is IN-IN (`C(a,2)` pairs → `a−1`), OUT-OUT (`C(b,2)` → `b−1`) or IN-OUT
+ * (`a·b` pairs).  The clade is monophyletic iff the in-clade group reaches ONE lineage (`a → 1`) via
+ * in-in coalescences BEFORE any in-out coalescence; the clade-MRCA age is the time of that final
+ * in-in.  Crucially the sojourn at each level is `Exp(C(k,2)/Ne)` INDEPENDENT of the event TYPE
+ * (competing exponentials), and `k` drops by exactly one per event, so the age is always a sum of
+ * independent `Exp(C(k,2)/Ne)` over the visited levels — a mixture (over how many out-clade
+ * coalescences happen) of hypoexponentials with the DISTINCT rates `{C(k,2)/Ne}`.  A polynomial-size
+ * dynamic program over the `(a,b)` states accumulates the sub-density
+ *   `φ_sub(t) = Σ_k A_k e^{−(C(k,2)/Ne) t}`   (leaks probability into the in-out "fail" absorption),
+ * with monophyly probability `P_mono = ∫ φ_sub = Σ_k A_k·Ne/C(k,2)`; the conditioned density is
+ * `φ_sub / P_mono`.  Every coefficient stays a PURE exponential (no `t·e^{−ρt}` factor) because each
+ * DP convolution mixes a child rate `c < C` strictly (child levels have fewer lineages, hence a
+ * strictly smaller `C(k,2)`), so a repeated rate never builds a polynomial term.
+ *
+ * Reductions (all machine-precision): `m=2, n=3 ⇒ Exp(3/Ne)` (the conditioning inflates the
+ * lone-pair coalescence rate from `C(2,2)=1` to `C(3,2)=3`); `m=n ⇒` the whole clade IS the tree,
+ * monophyly automatic (`P_mono=1`) ⇒ {@link coalescentRootAgeMarginalLogDensity}(n) — in particular
+ * `m=n=2 ⇒ Exp(1/Ne)`.  EXACT for modest sizes (polynomial-time, no path enumeration); the
+ * alternating-sign coefficient sum loses precision for very large `n` (a documented limit shared
+ * with the root partial-fraction form).
+ */
+export function coalescentMonophyleticCladeAgeMarginalLogDensity(n: number, m: number, Ne: Real, age: Real): Real {
+    if (!Number.isInteger(n) || !Number.isInteger(m) || m < 2 || n < m) {
+        throw new Error(`coalescentMonophyleticCladeAgeMarginalLogDensity: need integers 2≤m≤n, got n=${n}, m=${m}`);
+    }
+    if (!(Ne > 0) || !Number.isFinite(Ne)) return -Infinity;
+    if (!Number.isFinite(age) || age < 0) return -Infinity;
+    const binom2 = (k: number): number => (k * (k - 1)) / 2;
+    // DP: sub-density coefficients keyed by the integer combinatorial rate c=C(k,2) (t-rate = c/Ne).
+    // recurse(a,b) → Map<c, coeff> for the sub-density in τ = t/Ne units from state (a,b).  Child
+    // rates are always < C (fewer lineages), so every convolution stays a pure exponential.
+    const memo = new Map<string, Map<number, number>>();
+    const recurse = (a: number, b: number): Map<number, number> => {
+        const key = `${a},${b}`;
+        const hit = memo.get(key);
+        if (hit) return hit;
+        const C = binom2(a + b);                       // total exit rate C(k,2)
+        const result = new Map<number, number>();
+        const add = (c: number, v: number): void => { result.set(c, (result.get(c) ?? 0) + v); };
+        // IN-IN: C(a,2) pairs.
+        const rii = binom2(a);
+        if (a === 2) {
+            add(C, rii);                               // reaches the clade MRCA: done term rii·e^{−Cτ}
+        } else {
+            for (const [c, A] of recurse(a - 1, b)) { const al = C - c; add(c, (rii * A) / al); add(C, -(rii * A) / al); }
+        }
+        // OUT-OUT: C(b,2) pairs (b≥2); does not affect monophyly, but changes the level rates.
+        const roo = binom2(b);
+        if (roo > 0) {
+            for (const [c, A] of recurse(a, b - 1)) { const al = C - c; add(c, (roo * A) / al); add(C, -(roo * A) / al); }
+        }
+        memo.set(key, result);
+        return result;
+    };
+    const coeffs = recurse(m, n - m);
+    let pMono = 0;                                      // ∫ φ_sub dτ = Σ_c A_c / c
+    for (const [c, A] of coeffs) pMono += A / c;
+    if (!(pMono > 0)) return -Infinity;
+    const tau = age / Ne;
+    let cMin = Infinity;
+    for (const c of coeffs.keys()) if (c < cMin) cMin = c;
+    let inner = 0;                                      // e^{cMin·τ}·φ_sub(τ) (smallest rate factored for range)
+    for (const [c, A] of coeffs) inner += A * Util.exp(-(c - cMin) * tau);
+    if (!(inner > 0)) return -Infinity;                 // tail underflow / out of support
+    // f_t(t) = (1/Ne)·φ_sub(t/Ne)/P_mono ⇒ log = −log Ne − cMin·τ + log(inner) − log P_mono.
+    return -Util.log(Ne) - cMin * tau + Util.log(inner) - Util.log(pMono);
+}
+
+/**
+ * A `treePriorMarginalLogDensity` provider (for {@link nodeAgeCalibrationTerm}'s Heled-Drummond
+ * opt-in) for a NON-ROOT internal-clade calibration under the constant-size coalescent, using the
+ * EXACT monophyly-conditioned marginal {@link coalescentMonophyleticCladeAgeMarginalLogDensity} for
+ * a clade of `m` leaves in an `n`-leaf tree.  Reads `Ne` from a fixed value (the
+ * `constantCoalescentTermFixedNe` case) or the sampled `coalescent.Ne` slot.  With `m = n` it is the
+ * whole-tree root provider (monophyly automatic); {@link coalescentRootAgeMarginalProvider} is the
+ * cheaper `n`-only sibling for that root case.
+ */
+export function coalescentMonophyleticCladeAgeMarginalProvider(n: number, m: number, fixedNe?: Real): (age: Real, state: ChainState) => Real {
+    return (age: Real, state: ChainState): Real => {
+        let Ne = fixedNe;
+        if (Ne === undefined) {
+            const slot = state.extra.get('coalescent.Ne');
+            if (slot === undefined) throw new Error('coalescentMonophyleticCladeAgeMarginalProvider: no fixed Ne and coalescent.Ne slot absent');
+            Ne = (slot.value as number[])[0];
+        }
+        return coalescentMonophyleticCladeAgeMarginalLogDensity(n, m, Ne, age);
     };
 }
 
