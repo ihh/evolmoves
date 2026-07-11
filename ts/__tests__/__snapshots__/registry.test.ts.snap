@@ -1391,6 +1391,62 @@ exports[`EvolBrew plugin registry matches the snapshot (version-independent body
       "version": "1.0.0",
     },
     {
+      "alphabetKinds": [
+        "codon",
+      ],
+      "category": "substitution",
+      "cliFlag": "--sample-mutsel",
+      "description": "Mechanistic codon model — a nucleotide mutation matrix × amino-acid scaled fitnesses (Halpern-Bruno / Yang-Nielsen FMutSel): the substitution rate is the mutation rate times the mutation-selection fixation term, estimating per-amino-acid selective preferences.",
+      "displayName": "MutSel (mutation-selection codon model)",
+      "doc": undefined,
+      "exclusiveGroup": "substitution-factor",
+      "flagKey": "sampleMutsel",
+      "name": "mutsel",
+      "operators": [
+        {
+          "defaultWeight": 1,
+          "name": "fitnessSlide",
+        },
+        {
+          "defaultWeight": 1,
+          "name": "kappaSlide",
+        },
+      ],
+      "optionKeys": [
+        "sampleMutselKappa",
+        "mutselKappa",
+        "mutselFitnessSd",
+        "mutselNucFreqs",
+        "weightMutselFitness",
+        "weightMutselKappa",
+      ],
+      "optionMasters": {
+        "weightMutselKappa": "sampleMutselKappa",
+      },
+      "outputDocs": undefined,
+      "outputs": [
+        "scalar-posterior",
+      ],
+      "ownsSubstitution": true,
+      "parameters": [
+        {
+          "description": "Per-amino-acid scaled selection coefficients (19 free, one reference pinned to 0).",
+          "displayName": "Amino-acid scaled fitnesses F",
+          "name": "mutsel.fitness",
+          "semanticType": "real",
+        },
+        {
+          "description": "Nucleotide-mutation transition/transversion rate ratio (optional).",
+          "displayName": "Mutation transition/transversion κ",
+          "name": "mutsel.kappa",
+          "semanticType": "positive-real",
+        },
+      ],
+      "priority": 0,
+      "specType": "mutSel",
+      "version": "1.0.0",
+    },
+    {
       "category": "substitution",
       "cliFlag": "--sample-tkfdp",
       "description": "Correlated-substitution model — alignment columns cluster into co-evolving groups, inferred jointly with the tree and alignment (pairwise column coupling).",
