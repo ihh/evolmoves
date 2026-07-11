@@ -23,6 +23,9 @@ import {
     alphafoldCifUrl, pdbCifUrl, structureSourceForAccession, searchUniProtBySequence, probeStructureUrl,
     STRUCTURE_CONNECT_SRC,
 } from '../structure/fetch-structure';
+import {
+    columnToResidueNumber, residueNumberToColumn, buildResidueToColumn, msaToFasta,
+} from '../structure/linked-selection';
 
 // ---- (a) accession resolution ---------------------------------------------------------------------
 
@@ -188,5 +191,77 @@ describe('structure fetch layer (fetch injected/mocked)', () => {
         const r = await probeStructureUrl('https://x/y.cif', offline as unknown as typeof fetch);
         expect(r.ok).toBe(false);
         expect(r.error).toMatch(/reach the structure service/i);
+    });
+});
+
+// ---- (d) linked MSA⟷structure selection mapping (react-msaview linked view core) ------------------
+//
+// The reference row (`-` = gap, letters = residue codes 0..): a leading gap, then 4 residues, an internal
+// gap, then 2 more.  Ungapped residues, in order, sit at columns [1,2,3,4, 6,7] → ungapped indices
+// 0..5 → structure residue numbers firstResno+0 .. firstResno+5.
+describe('linked MSA⟷structure selection mapping', () => {
+    // codes: col 0 gap(-1), cols 1-4 residues, col 5 gap, cols 6-7 residues
+    const row = [-1, 10, 11, 12, 13, -1, 14, 15];
+
+    it('columnToResidueNumber maps residue columns and returns null on gaps / out of range', () => {
+        expect(columnToResidueNumber(row, 0)).toBeNull();          // leading gap
+        expect(columnToResidueNumber(row, 1)).toBe(1);             // first residue → resno 1 (firstResno=1)
+        expect(columnToResidueNumber(row, 4)).toBe(4);             // 4th residue → resno 4
+        expect(columnToResidueNumber(row, 5)).toBeNull();          // internal gap
+        expect(columnToResidueNumber(row, 6)).toBe(5);             // gap does NOT advance the residue count
+        expect(columnToResidueNumber(row, 7)).toBe(6);
+        expect(columnToResidueNumber(row, 99)).toBeNull();         // out of range
+        expect(columnToResidueNumber(row, -1)).toBeNull();
+    });
+
+    it('firstResno offsets the residue numbering (auth start ≠ 1)', () => {
+        expect(columnToResidueNumber(row, 1, 100)).toBe(100);
+        expect(columnToResidueNumber(row, 7, 100)).toBe(105);
+    });
+
+    it('residueNumberToColumn is the exact inverse on residue columns', () => {
+        expect(residueNumberToColumn(row, 1)).toBe(1);
+        expect(residueNumberToColumn(row, 4)).toBe(4);
+        expect(residueNumberToColumn(row, 5)).toBe(6);   // skips the internal gap
+        expect(residueNumberToColumn(row, 6)).toBe(7);
+        expect(residueNumberToColumn(row, 0)).toBeNull(); // below firstResno
+        expect(residueNumberToColumn(row, 7)).toBeNull(); // past the last residue
+    });
+
+    it('column→residue→column round-trips for every residue column', () => {
+        for (let c = 0; c < row.length; c++) {
+            const resno = columnToResidueNumber(row, c, 5);
+            if (resno === null) continue;             // gap columns have no residue
+            expect(residueNumberToColumn(row, resno, 5)).toBe(c);
+        }
+    });
+
+    it('buildResidueToColumn is the dense form of residueNumberToColumn and agrees with the paint map', () => {
+        const r2c = buildResidueToColumn(row, 1);
+        expect([...r2c.entries()].sort((a, b) => a[0] - b[0])).toEqual([[1, 1], [2, 2], [3, 3], [4, 4], [5, 6], [6, 7]]);
+        // parity with the paint pipeline: mapColumnValuesToResidues keys the SAME residue numbers.
+        const values = row.map((_, c) => c); // one distinct value per column
+        const painted = mapColumnValuesToResidues(row, values, 1);
+        for (const [resno, col] of r2c) expect(painted.get(resno)).toBe(col);
+    });
+});
+
+// ---- (e) MSA → FASTA for react-msaview ------------------------------------------------------------
+describe('msaToFasta (consensus MSA → react-msaview input)', () => {
+    const symbols = ['A', 'C', 'G', 'T'];
+
+    it('renders rows with gaps as - and codes as their symbol', () => {
+        const fasta = msaToFasta(['s1', 's2'], symbols, [[0, -1, 2], [3, 1, -1]]);
+        expect(fasta).toBe('>s1\nA-G\n>s2\nTC-\n');
+    });
+
+    it('de-blanks and de-duplicates headers (react-msaview keys rows by name)', () => {
+        const fasta = msaToFasta(['', 'dup', 'dup'], symbols, [[0], [1], [2]]);
+        const headers = fasta.split('\n').filter((l) => l.startsWith('>'));
+        expect(headers).toEqual(['>seq1', '>dup', '>dup_1']);
+    });
+
+    it('emits X for an out-of-range residue code', () => {
+        expect(msaToFasta(['s'], symbols, [[0, 99]])).toBe('>s\nAX\n');
     });
 });

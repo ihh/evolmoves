@@ -133,9 +133,11 @@ the multiple alignment under the TKF92 indel model, and additionally supports:
   server required. **EvolBrew** (evolbrew.org) is a web app built on this: a live run
   dashboard, a post-run results/analysis view (consensus MSA + consensus tree + diagnostics +
   export), an **opt-in 3-D structure viewer** that live-fetches a reference structure from
-  AlphaFold / RCSB PDB / UniProt and colours it by per-site alignment confidence, and an optional
-  crowdsourcing **ledger** — contribute idle browser compute to a shared chain and merge results
-  with other contributors.
+  AlphaFold / RCSB PDB / UniProt and colours it by per-site alignment confidence — with a
+  **linked MSA↔structure view** (react-msaview) where hovering an alignment column spotlights the
+  mapped structure residue and vice-versa (lazy-loaded so its heavy JBrowse/MUI graph never touches
+  the entry bundle), and an optional crowdsourcing **ledger** — contribute idle browser compute to a
+  shared chain and merge results with other contributors.
 
 New models are added as **plugins** (`LogTargetTerm`s); see `doc/plugin-author-guide.md`.
 
