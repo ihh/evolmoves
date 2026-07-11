@@ -265,8 +265,8 @@ export const factorPluginRegistry: FactorPluginDescriptor[] = [
         ],
     },
     {
-        name: 'electric-monk', displayName: 'Electric Monk (fixed-alignment profile)', category: 'indel',
-        description: 'Take-the-alignment-on-faith: hold the input alignment fixed, treat gaps as missing data, and switch the indel model OFF so the likelihood is pure Felsenstein substitution over the fixed columns (a BEAST / RAxML / IQ-TREE-style fixed-alignment run). Composes with any substitution model.',
+        name: 'electric-monk', displayName: 'Fixed alignment', category: 'indel',
+        description: 'Hold the input alignment fixed and IGNORE the indel part of the likelihood: gaps are treated as missing data and the indel model is switched OFF, so the likelihood is pure Felsenstein substitution over the fixed columns (a BEAST / RAxML / IQ-TREE-style fixed-alignment run). The tree and substitution parameters are still sampled; the alignment is not. Composes with any substitution model.',
         flagKey: 'electricMonk', cliFlag: '--electric-monk', exclusiveGroup: 'indel-factor', ownsIndel: true, specType: 'electricMonk',
         // The two declarative descriptor seams (consumed generically — no per-plugin `if`):
         //  - ingest gaps as MISSING DATA (wildcard leaves) ⇒ gap-free rectangular alignment (build-run.ts);

@@ -52,6 +52,7 @@ function doneSummary(): WorkerRunSummary {
         acceptance: { alignSubtree: { accepted: 30, proposed: 100 }, pruneGraft: { accepted: 10, proposed: 100 } },
         stoppedReason: undefined,
         epochSize: 1000,
+        epochIter: 0,
         chainHeight: 1,
         blockHash: ['deadbeef'],
         chainId: 'chain-x',

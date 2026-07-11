@@ -120,7 +120,10 @@ export interface RunSummary {
     acceptance: Record<string, { accepted: number; proposed: number }>; // from MCMCResult.trace.acceptanceRates
     stoppedReason?: string;          // MCMCResult.stoppedReason if any
     // --- ledger / epoch chain (the resumable, verifiable checkpoint) ---
-    epochSize: number;               // N — iterations per epoch ("Run N more" runs exactly this many)
+    epochSize: number;               // N — the epoch size (a full epoch runs N iterations)
+    epochIter: number;               // iterations already done into the CURRENT (not-yet-complete) epoch; 0 at
+                                     // an N-boundary. The next "Run more" runs (epochSize - epochIter) to reach
+                                     // the boundary — so after a mid-epoch stop it is LESS than a full N.
     chainHeight: number;             // number of completed epochs (each a signed ledger block)
     blockHash: string[];             // per-epoch blockId, a hash chain (see ts/ledger/epoch.ts)
     chainId: string;                 // the chain's seed / identity

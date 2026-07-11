@@ -85,17 +85,18 @@ the multiple alignment under the TKF92 indel model, and additionally supports:
   fossil calibrations (`--calibrate`) and monophyly constraints
   (`--constraint`, enforced at proposal construction); structured coalescent (MASCO, with
   serial tips) and discrete-trait phylogeography (Lemey CTMC) terms.
-- **Electric Monk mode** (`--electric-monk`, aka *take the alignment on faith*; `--beast-mode` is a
-  back-compat alias) — a drop-in fixed-alignment run the way BEAST / RAxML / IQ-TREE do it: hold the
-  input alignment fixed, treat gaps as missing data, and turn the indel model off so the likelihood
-  is pure Felsenstein substitution over the fixed columns. Disables the re-aligning proposals but
-  keeps tree-topology (SPR/NNI), branch-length and substitution-parameter moves; several-fold faster
-  per iteration than the joint alignment+tree sampler (≈3× on a 10-sequence × 159-column protein set,
-  and the gap widens ~linearly with sequence length L — the joint sampler's re-aligning moves each run
-  a pairwise Forward DP that is O(L²) in sequence length, whereas a fixed-alignment run only ever pays
-  the O(L) column-wise Felsenstein likelihood), and composes with any substitution model (`--gtr`, `--gamma`,
-  `--invariable`, `--sample-cat`, the codon models, …). Named for Douglas Adams' Electric Monk —
-  a labour-saving device that believes things so you don't have to.
+- **Fixed alignment** (`--electric-monk`; `--beast-mode` is a back-compat alias) — a drop-in
+  fixed-alignment run the way BEAST / RAxML / IQ-TREE do it: hold the input alignment fixed and
+  **ignore the indel part of the likelihood** — gaps become missing data and the indel model is
+  switched off, so the likelihood is pure Felsenstein substitution over the fixed columns. Disables the
+  re-aligning proposals but keeps tree-topology (SPR/NNI), branch-length and substitution-parameter
+  moves; several-fold faster per iteration than the joint alignment+tree sampler (≈3× on a
+  10-sequence × 159-column protein set, and the gap widens ~linearly with sequence length L — the joint
+  sampler's re-aligning moves each run a pairwise Forward DP that is O(L²) in sequence length, whereas a
+  fixed-alignment run only ever pays the O(L) column-wise Felsenstein likelihood), and composes with any
+  substitution model (`--gtr`, `--gamma`, `--invariable`, `--sample-cat`, the codon models, …). The
+  `--electric-monk` flag name is a nod to Douglas Adams' Electric Monk — a labour-saving device that
+  believes things so you don't have to.
 - **Indel / alignment plugins** — MixFrag fragment-mixture indels (`--mixfrag`), MixDom
   domain-segmentation models (`--mixdom`), the TKF-DP column-covariation sampler
   (`--sample-tkfdp`) and its cap>2 dynamic latent field (`--sample-dynfield`, with optional

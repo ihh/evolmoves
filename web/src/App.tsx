@@ -295,13 +295,21 @@ export function App() {
                     // continues the SAME chain (bit-exactly) by another epoch of N; the muted secondary
                     // RESETS back to the editable config (does not re-run).
                     <div className="run-cta-group">
-                        <button
-                            className="run-cta"
-                            title="Run one more epoch from the retained checkpoint — the trace compounds (bit-exact resume)."
-                            onClick={sampler.runMore}
-                        >
-                            ▶ Run {sampler.epochSize.toLocaleString()} more
-                        </button>
+                        {/* "Run more" resumes to the NEXT epoch boundary: it runs (N − epochIter) iterations,
+                            which after a mid-epoch STOP is LESS than a full N (epoch.ts:runEpoch). Label the
+                            actual count so a stop-then-resume doesn't claim a full N when only the tail remains. */}
+                        {(() => {
+                            const more = Math.max(1, sampler.epochSize - (sampler.summary?.epochIter ?? 0));
+                            return (
+                                <button
+                                    className="run-cta"
+                                    title="Continue the retained checkpoint to the next epoch boundary — the trace compounds (bit-exact resume)."
+                                    onClick={sampler.runMore}
+                                >
+                                    ▶ Run {more.toLocaleString()} more
+                                </button>
+                            );
+                        })()}
                         <button
                             className="run-cta muted"
                             title="Clear this run and return to the configuration (unfreezes the inputs so you can reconfigure). Does not re-run."

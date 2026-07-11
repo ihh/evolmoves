@@ -112,7 +112,7 @@ function MoveRow({ m, sel, gpuActive, ctx }: { m: RunnableMove; sel: ModelSelect
                 {enabled && (
                     <input
                         className="move-weight" type="text" inputMode="decimal"
-                        aria-label={`${d.label} relative weight`} title="Relative weight — how often this move is attempted (not a probability). Tunes mixing speed, not the posterior."
+                        aria-label={`${d.label} relative weight`} title="Relative weight — how often this move is attempted (not a probability). Reweighting tunes mixing speed, not the posterior; but the checkbox turning it fully off can restrict which states the chain reaches."
                         placeholder={spec.default ?? '1'} value={weightStr}
                         onChange={(e) => sel.setOpt(d.weightKey, e.target.value === '' ? undefined : e.target.value)}
                     />
@@ -238,9 +238,11 @@ export function MovesSection({ sel, gpuActive }: { sel: ModelSelection; gpuActiv
             <details className="move-advanced" open={runnableMoves().some((m) => !m.d.defaultOn && sel.isSampled(m.d.weightKey))}>
                 <summary>Individual moves &amp; weights (advanced)</summary>
                 <p className="small muted">
-                    How often each move is attempted (relative weights, not probabilities). These tune how fast
-                    the chain mixes — they do not change your posterior. <span className="gpu-badge">GPU</span> marks
-                    moves with a WebGPU kernel.
+                    How often each move is attempted (relative weights, not probabilities). Reweighting an
+                    enabled move only tunes how fast the chain mixes — not your posterior. Turning a move
+                    <em>off</em> (weight 0) is different: it can stop the chain reaching part of the space,
+                    which restricts the posterior you sample (e.g. disabling every tree move holds the tree
+                    fixed). <span className="gpu-badge">GPU</span> marks moves with a WebGPU kernel.
                 </p>
                 <div className="param-panel">
                     {groups.map((g) => (

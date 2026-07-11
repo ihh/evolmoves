@@ -66,7 +66,7 @@ function assertRectangularFixedAlignment(h: History): void {
         if (expected === undefined) expected = seq.length;
         else if (seq.length !== expected) {
             throw new Error(
-                `Electric Monk (fixed-alignment) mode requires a rectangular alignment — every row the ` +
+                `Fixed-alignment mode requires a rectangular alignment — every row the ` +
                 `same length — but the input rows differ in length (${expected} vs ${seq.length}). ` +
                 `Provide a fixed MSA with all rows (including gaps) equal length, or drop --electric-monk ` +
                 `to co-sample the alignment.`);
