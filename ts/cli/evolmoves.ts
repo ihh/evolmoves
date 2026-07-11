@@ -585,7 +585,13 @@ async function executeMcmcRun(opts: any): Promise<void> {
         const { selectTreePrior } = await import('../timetree/tree-prior-registry');
         const activeTreePrior = selectTreePrior(opts);
         if (opts.masco) {
-            if (opts.replica) { process.stderr.write('Error: --masco is single-chain only (not --replica).\n'); process.exit(1); }
+            // Task #37 — MASCO (a Mode-2 tree prior) now runs under --replica (MC³) on the SERIAL rung
+            // path; the parallel-rung path is refused (below, in the Mode-2 block) because the tree
+            // priors are function-valued priorTerms without worker-boundary codec specs.
+            if (opts.replica && Math.max(1, parseInt(String(opts.rungConcurrency ?? '1'), 10) || 1) > 1) {
+                process.stderr.write('Error: --masco with --replica is supported only on the SERIAL rung path (--rung-concurrency 1, the default).\n');
+                process.exit(1);
+            }
             // MASCO (the structured-coalescent genealogy prior) COMPOSES with the Lemey trait-CTMC (a
             // separate trait-LIKELIHOOD factor): they own different factors and the runner seeds the
             // trait plugin's own slots even alongside MASCO's Mode-2 tree-state.  The ONE requirement is
@@ -1069,6 +1075,13 @@ async function executeMcmcRun(opts: any): Promise<void> {
             const setup = await buildAnalysisConfig(initialHistory, params, alphabet, opts, resolved, hooks);
             initialHistory = setup.initialHistory;
             const { moveWeights, priorTerms, priorTermSpecs } = setup;
+            // Task #37 — Mode-2 (time-tree) under MC³: the warm-start tree-state (nodeTimes/
+            // clockRates/root) `buildAnalysisConfig` derived once is threaded to EVERY rung via
+            // `initialExtra` so the tree-prior terms resolve dated-time-tree mode from block 0
+            // (each rung deep-clones it — no aliasing).  Undefined for free-branch-length runs
+            // ⇒ the rungs draw their initial state via `sampleInitial` as before.  The parallel
+            // path with Mode-2 was already refused upstream in buildAnalysisConfig.
+            const mode2InitialExtra = setup.resumeExtra;
             // Replica exchange: geometric temperature ladder 1 = T_0 < … < T_{K-1} = hotTemp.
             // The cold (T=1) chain's thinned trace is the posterior sample.  Rungs run
             // concurrently (rungConcurrency=K) unless priorTerms (function-valued) are set,
@@ -1131,6 +1144,8 @@ async function executeMcmcRun(opts: any): Promise<void> {
             }
             const replicaConfig: ReplicaMCMCAsyncConfig = {
                 seed, numIterations: iterations, params, moveWeights,
+                // Task #37 — Mode-2 warm-start pre-seed for every rung (undefined in Mode-1).
+                initialExtra: mode2InitialExtra,
                 subtreeExpansionProb: expansionProb, bandWidth, thinning, burnIn,
                 // F2.10 minimal-envelope features — DEFAULT-ON (2026-07-10), toggled off by --no-... flags.
                 realignOnlyWhenNecessary: cfg.realignOnlyWhenNecessary !== false,

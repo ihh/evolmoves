@@ -1053,7 +1053,22 @@ export async function buildAnalysisConfig(
         // Mode-2 extra-state.  This is what lets `--weight-timevalid-slide-mtm` run.
         let resumeExtra: Map<string, any> | undefined;
         if (opts.timeTree) {
-            if (opts.replica) { log('Error: --time-tree is single-chain only (not --replica)\n'); fail(); }
+            // Task #37 — Mode-2 (time-tree) under --replica (MC³): SUPPORTED on the SERIAL
+            // rung path (--rung-concurrency 1, the default).  The warm-start tree-state built
+            // below (`resumeExtra`) is threaded into every rung via `ReplicaMCMCAsyncConfig.
+            // initialExtra` (see the CLI replica dispatch).  The PARALLEL-rung path
+            // (--rung-concurrency > 1) needs term-codec specs for the Mode-2 tree priors to
+            // cross the worker boundary (the tree priors are function-valued priorTerms) — a
+            // named follow-up; refuse it explicitly rather than silently falling back.
+            if (opts.replica) {
+                const rcReq = Math.max(1, parseInt(String(opts.rungConcurrency ?? '1'), 10) || 1);
+                if (rcReq > 1) {
+                    log('Error: --time-tree with --replica is supported only on the SERIAL rung path '
+                        + '(--rung-concurrency 1, the default). The parallel-rung path needs term-codec '
+                        + 'specs for the Mode-2 tree priors to cross the worker boundary (a named follow-up).\n');
+                    fail();
+                }
+            }
             const { nodeTimesStateSlot, clockRatesStateSlot, rootStateSlot, deriveBranchLengths } = await import('./tree-state');
             const { constantCoalescentTermFixedNe, coalescentIntervals, coalescentRootAgeMarginalProvider, coalescentMonophyleticCladeAgeMarginalProvider } = await import('./timetree/coalescent');
             const { uclnClockTerm, strictClockTerm } = await import('./timetree/clocks');
