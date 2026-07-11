@@ -91,9 +91,9 @@ the multiple alignment under the TKF92 indel model, and additionally supports:
   is pure Felsenstein substitution over the fixed columns. Disables the re-aligning proposals but
   keeps tree-topology (SPR/NNI), branch-length and substitution-parameter moves; several-fold faster
   per iteration than the joint alignment+tree sampler (≈3× on a 10-sequence × 159-column protein set,
-  and the margin grows with alignment size and indel content — the joint sampler's per-iteration cost
-  scales with the re-aligning Forward DPs over its inflating alignment, while the fixed-alignment
-  Felsenstein likelihood does not), and composes with any substitution model (`--gtr`, `--gamma`,
+  and the gap widens ~linearly with sequence length L — the joint sampler's re-aligning moves each run
+  a pairwise Forward DP that is O(L²) in sequence length, whereas a fixed-alignment run only ever pays
+  the O(L) column-wise Felsenstein likelihood), and composes with any substitution model (`--gtr`, `--gamma`,
   `--invariable`, `--sample-cat`, the codon models, …). Named for Douglas Adams' Electric Monk —
   a labour-saving device that believes things so you don't have to.
 - **Indel / alignment plugins** — MixFrag fragment-mixture indels (`--mixfrag`), MixDom
