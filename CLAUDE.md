@@ -154,7 +154,12 @@ Recent landmarks (do **not** re-open these as if open — they are done):
   `electricMonkIndelTarget()` (`ts/substmodels/electric-monk.ts`) is a `factorOverrideTerm` registering an
   `indel-pairhmm` override returning CONSTANT `logIndel=0` — flows through the SAME override branch in
   `makeTargetLogLikelihood`/`makeTKFLogLikelihoodComponents` (`ts/mcmc.ts`) that MixFrag uses, so the
-  per-branch `TKF92JointPairHMM`+gap block is never BUILT (the perf win). As an `ownsIndel` owner it is
+  per-branch `TKF92JointPairHMM`+gap block is never BUILT, and the re-aligning moves are disabled, so no
+  Forward DP runs per iteration (the perf win — **measured ≈3.2× faster/iter**: 102 vs 327 ms/iter,
+  startup-amortised, on globins 10×159 protein @ n=3000; the margin GROWS with alignment size + indel
+  content since the joint sampler's per-iter cost scales with its inflating alignment while the
+  fixed-alignment Felsenstein cost does not — a naive small-n wall-clock is startup-dominated and shows
+  no gap). As an `ownsIndel` owner it is
   AUTO mutually-exclusive with `--mixfrag`/`--summed-out-msa`/MixDom via `checkFactorExclusivity` +
   `validateComposition` (the 'indel-factor' group), and `--sample-indel` is refused (the indel model is off
   ⇒ no rates to sample); COMPOSES with any substitution owner (GTR/CAT/+Γ/+I/codon — verified).
