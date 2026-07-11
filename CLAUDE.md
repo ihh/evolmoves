@@ -433,6 +433,26 @@ See `doc/plugin-author-guide.md` for the one-page reference.  Briefly:
   (the (z,w) Gibbs + ω slides reproduce the class-pair posterior, TV=0.00793). **Deferred (named):** SBC;
   moving-alignment/topology (v1 fixed); PAML's ω0∈(0,1) hard cap (one-line opt-in, deliberately not default).
 
+### F2.13 Rate4Site per-site evolutionary-rate estimation — SHIPPED (2026-07-10, spec-first)
+- **The classic per-site conservation score** (Pupko et al. 2002 / Mayrose et al. 2004) as a PURE
+  READOUT — no sampler, no state slot, DB-neutral. Under the discretised-Γ rate mixture
+  (`gamma.ts` `yangGammaRates`, uniform weights `w_k=1/K`) each column's empirical-Bayes posterior over
+  the K rate categories is `p(r_c=r_k|c) ∝ w_k·f_c(k)`, `f_c(k)=ColumnLogProb(c | Q·r_k)` (rate-scaling
+  = BRANCH-LENGTH scaling `t↦t·r_k`, exact since `e^{(r_kQ)t}=e^{Q(r_k t)}`); the Rate4Site score is the
+  posterior-mean RELATIVE rate `r̄_c=Σ_k r_k p(k|c)` (grid mean 1 ⇒ r̄<1 conserved, r̄>1 variable) + a
+  discrete central-95% band. LaTeX `\secref{rate4site}` (`\eqref{eq:rate4siteposterior}`/`rate4sitemean`,
+  substitution appendix). `\cite{PupkoEtAl2002,MayroseEtAl2004}` (both verified, `note=` supporting quotes).
+- `ts/substmodels/rate4site.ts` `buildRate4SiteConfig(base,{gammaK,gammaAlpha})` + `rate4SitePosterior`
+  (per-site `{rateMean,rateLo,rateHi}`, `Rate4SiteLLCache` keyed on (α,K,branch-lengths)). Three
+  `site-quantity` ReportSources in `plugin-reports.ts` (`--rate4site` → `<out>.rate4site{,-lo,-hi}.tsv`,
+  trace-averaged). When `--sample-gamma` is active the readout reads the sampled α off each sample
+  (`rates.gammaAlpha`), integrating the shape uncertainty out; else the fixed CLI α. FIXED-alignment.
+  CLI `--rate4site` / `--rate4site-classes` (K, default 4) / `--rate4site-alpha` (α, default 1).
+- **Gates** (`rate4site.test.ts`): K=1 ANCHOR — every site r̄=1 EXACTLY, band=[1,1]; UNIFORM data ⇒ flat
+  per-site rates; RECOVERY — a conserved block (all leaves equal) → r̄<1, a variable block (all leaves
+  differ) → r̄>1, every conserved site slower than every variable site; band brackets the mean; sampled-α
+  override. E2E CLI-verified (conserved cols 0.62<1, variable cols 1.30>1).
+
 ### F2.5b (TKF-DP column clustering) — SHIPPED (cap-2 Potts + cap>2 dynfield)
 - LaTeX Appendix B (`\secref{tkfdp}`) is the definitive cap-2 spec (marginalised over
   per-column class assignments; cap-2 approximation to the Large & Holmes (2026) TKF-DP).
@@ -1437,6 +1457,7 @@ The LaTeX document (`doc/tex/main.tex`) is the algorithmic specification. Sectio
 | **RASER per-site ν** (Appendix K, `\secref{raserpersite}`, `\eqref{eq:raserpersitemix}`) | per-column ν-grid mixture (FUBAR) + shift-branch report | `substmodels/raser-persite.ts`: `raserPerSitePrior`, `raserPerSiteNuPosterior`, `accumulateRaserShiftReport` (`--sample-raser-persite`) |
 | **Branch-site ω** (Appendix K, `\secref{branchmodel}`, `\eqref{eq:branchmodellik}`) | per-branch GY94 dispatch (PAML two-ratio), lineage selection | `substmodels/branch-omega.ts`: `branchOmegaPrior`, `computeLogSubBranchwise`, `foregroundBranchSet` (`--branch-omega`) |
 | **Partitioned models** (Appendix K, `\secref{partitionrate}` / `\secref{partitionunlinked}`, `\eqref{eq:partitionratelik}` / `partitionunlinkedlik`) | given-label per-column category → per-category relative rate (linked) or own GTR (unlinked) | `substmodels/partition-rate.ts`: `partitionRatePrior`, `partitionedLogSub`, `partitionedUnlinkedLogSub`, `perCategorySimplexSlideOperator` (`--partition` / `--partition-model unlinked-gtr`) |
+| **Rate4Site per-site rate** (Appendix K, `\secref{rate4site}`, `\eqref{eq:rate4siteposterior}`/`rate4sitemean`) | empirical-Bayes per-site relative-rate posterior over the +Γ grid (conservation score); pure trace readout | `substmodels/rate4site.ts`: `buildRate4SiteConfig`, `rate4SitePosterior` (`--rate4site`, `site-quantity` report) |
 | TKF91 joint pair HMM matrix (sec "The TKF91 joint pair HMM transition matrix") | `\tkfonejointpairmatrix` | `tkf.ts`: `buildTKF91JointMatrix(probs)` |
 | TKF91 conditional WFST matrix (sec "The TKF91 conditional WFST transition matrix") | `\tkfonecondpairmatrix` | `tkf.ts`: `buildTKF91CondMatrix(probs)` |
 | TKF91 triad HMM (sec "The TKF91 triad HMM") | `\tkfonetriadhmm` | `tkf.ts`: built internally by `TriadHMM` constructor at r=0 |

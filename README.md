@@ -59,7 +59,10 @@ the multiple alignment under the TKF92 indel model, and additionally supports:
   test (`--branch-site-omega "A,B"`, Yang-Nielsen model A) in which a *fraction of sites* on the
   foreground clade carry positive selection (ω₂≥1) while the background stays purifying/neutral,
   reporting a per-site posterior of foreground positive selection — each SBC- or
-  detailed-balance-gated.
+  detailed-balance-gated.  A per-site *evolutionary-rate* (conservation) score in the style of
+  Rate4Site (`--rate4site`) reports each column's empirical-Bayes posterior-mean relative rate
+  (below 1 = conserved, above 1 = variable) plus a credibility band, as a trace-averaged readout
+  over any fixed-alignment run.
 - **Tree & clock priors** — uniform (Mode 1) and dated time-tree (Mode 2, `--time-tree`)
   with constant-N_e coalescent (with serial/heterochronous tips) + UCLN relaxed clock;
   diversification priors — Yule pure-birth (`--yule`), constant-rate birth-death
