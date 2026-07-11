@@ -49,9 +49,40 @@ references** (grep `doc/`, `CLAUDE.md`, `README.md`, code comments) when you mov
 
 ## Current state (last updated 2026-07-10)
 
-The MCMC kernel is validated and the fast suite is green (~2280 tests / 271 suites, ~4 min;
+The MCMC kernel is validated and the fast suite is green (~2286 tests / 272 suites, ~4 min;
 the one `ledger-sqlite-store` failure is a pre-existing native-binding env issue, not kernel).
 Recent landmarks (do **not** re-open these as if open — they are done):
+
+### F4.6 checkpoint / resume CLI flags — SHIPPED (2026-07-10)
+- **`--checkpoint <file>` / `--resume <file>` / `--snapshot-interval <n>`** on `evolmoves mcmc`
+  (single-chain, free-branch-length). Exposes the EXISTING resumable-kernel machinery as CLI flags —
+  NO new checkpoint format. `--checkpoint` writes a full resumable `MCMCSnapshot` (`ts/mcmc-runner.ts`)
+  every `--snapshot-interval` iterations AND at the end of the run, through the injected
+  `fsCheckpointStore` (the pre-existing pluggable `checkpointStore` seam — the CLI constructs it, so
+  `run-analysis.ts` stays fs-free; the runner's lazy `require('./checkpoint-store')` is ESM-broken under
+  tsx, so injection is mandatory not incidental). `--resume` reloads the snapshot and continues for
+  `--iterations` MORE iterations (`numIterations = startIter + iterations`).
+- **The snapshot now captures EVERYTHING for bit-identical continuation** — the MCMCSnapshot was
+  extended (still the same serializers) with: the EXACT MT19937 stream position (`rngState`, `mtStateToHex`),
+  every adapting move's `serializeState()` (`moveState`, keyed `${termName}.${op.name}`), and a
+  run-identity fingerprint (`manifestHash`) — alongside the already-present cigartree `history` +
+  `serializeExtra`'d owned slots. Resume threads them into the runner as `resumeRngState` /
+  `resumeMoveState` / `resumeExtra` / `resumeIter` (the SAME trio the ledger epoch checkpoint,
+  `ts/ledger/epoch.ts`, restores) ⇒ a FULL resumeExtra re-seeds no term ⇒ consumes no RNG ⇒
+  bit-identical. `tree.*` mirror slots excluded (regenerated from `history.branchLength`).
+- **★ The make-or-break gate**: `cli-checkpoint-resume.test.ts` — a straight run of N iterations is
+  BYTE-IDENTICAL (final `-o` history Stockholm) to `N/2 --checkpoint` then `--resume` for N/2, for base
+  TKF92 AND with `--gtr` (sampled params + an adapting Metropolis slide — proves both `extra` and
+  `moveState` restore). Plus the clean-error contract: `--resume` on missing / corrupt / mismatched-run
+  (different seed ⇒ fingerprint mismatch) checkpoints fails with a clear message + exit 1; refused with
+  `--replica`/`--families` (single-chain only).
+- **The run-identity fingerprint** = `manifestDigest` over the raw commander opts MINUS the per-invocation
+  controls (checkpoint/resume paths, iteration count, output sinks, wall-clock), computed CLI-side and
+  stamped into the snapshot; `--resume` refuses a checkpoint whose fingerprint differs.
+- **Deferred (named, refused with a clear message):** resume under `--adapt-weights` (move-weight
+  adaptation is iteration-index-dependent — the adapted weights are not yet restored),
+  `--time-tree`/dated tree priors (Mode-2 state carry through the checkpoint), `--auto`/`--target-ess`
+  (non-deterministic run length), `--replica`/`--families` (multi-chain); the trace-dashboard HTML (task #26).
 
 ### F2.6 within-locus partitions — UNLINKED per-category GTR SHIPPED (2026-07-10, spec-first)
 - **The named deferred extension of the shipped `--partition` relative-rate v1**: `--partition-model

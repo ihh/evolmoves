@@ -145,6 +145,21 @@ npx evolmoves -i input.stk -m model.json -n 10000 -s 1 -o samples.stk
 Add `--gpu` to use the WebGPU compute backend (faster on large alignments; not bit-reproducible).
 The default CPU/WASM backend is bit-exact and reproducible.
 
+**Checkpoint / resume.** Add `--checkpoint run.ckpt.json` to save the full chain state (alignment +
+tree, sampled parameters, move-adaptation state, and the exact random-number-generator position)
+every `--snapshot-interval` iterations and again at the end of the run. Continue a saved run with
+`--resume run.ckpt.json`, which reloads that state and runs for `--iterations` more — a deterministic,
+bit-identical continuation given the same model, data, and seed:
+
+```bash
+npx evolmoves -i input.stk -m model.json -n 5000 -s 1 --checkpoint run.ckpt.json   # run, checkpointing
+npx evolmoves -i input.stk -m model.json -n 5000 -s 1 --resume run.ckpt.json -o out.stk   # 5000 more
+```
+
+Resuming fails with a clear message if the checkpoint is missing, corrupt, or was written for a
+different run. (Single-chain, free-branch-length runs; not yet `--replica`, `--time-tree`, or
+`--adapt-weights`.)
+
 `npx evolmoves --help` lists every flag (grouped by category). Subcommands `init`
 (build an initial alignment from unaligned FASTA), `import` (convert a BEAST2 XML
 into a runnable manifest + sidecars), `launch` (re-run a saved manifest),

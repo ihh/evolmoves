@@ -44,6 +44,9 @@ import { parseDateOrNumber } from './io/decimal-year';
 // only the erased TYPES come in statically here.
 import type { MCMCConfig, MCMCResult, MCMCMoveWeights } from './mcmc-runner';
 import type { LogTargetTermSpec } from './term-codec';
+import type { MTState } from './rng';
+import type { StateSlot } from './priors';
+import type { CheckpointStore } from './checkpoint-store-memory';
 import { parseOptions } from './options-spec';
 
 /**
@@ -65,6 +68,30 @@ export interface AnalysisResolvedInputs {
     mixfragContent?: string;
     /** Raw JSON text of a `--sample-mixfrag <file>` (only when the flag is a path). */
     sampleMixfragContent?: string;
+    /** F4.6 — an opaque run-identity fingerprint (the model+data+run options hash) the CLI
+     *  computes; stamped into `--checkpoint` snapshots so `--resume` can refuse a mismatched run. */
+    manifestHash?: string;
+    /** F4.6 — the fs checkpoint sink for `--checkpoint`, injected by the CLI (this module is
+     *  fs-free, so the concrete `fsCheckpointStore(path)` is constructed CLI-side and passed in). */
+    checkpointStore?: CheckpointStore;
+    /** F4.6 — resume state deserialized by the CLI from a `--resume <file>` checkpoint (fs read +
+     *  cigartree/extra/RNG decode happen in the CLI so this module stays fs-free).  When present,
+     *  {@link buildAnalysisConfig} continues the chain from this exact position for `--iterations`
+     *  MORE iterations, bit-identically. */
+    resumeState?: {
+        /** The checkpointed history (used as the run's initial state). */
+        history: History;
+        /** Restored `ChainState.extra` (owned slots; tree.* regenerated from branch lengths). */
+        extra: Map<string, StateSlot>;
+        /** Exact MT19937 stream position, when the checkpoint carried it (bit-exact resume). */
+        rngState?: MTState;
+        /** Legacy RNG replay count (used when `rngState` is absent). */
+        rngCallCount?: number;
+        /** Per-move adaptation state to restore. */
+        moveState: Record<string, unknown>;
+        /** Iteration index to resume AT (snapshot iter + 1). */
+        startIter: number;
+    };
 }
 
 /**
@@ -147,6 +174,13 @@ export async function buildAnalysisConfig(
     const quiet: boolean = cfg.quiet;
     const seed: number = cfg.seed;
     const iterations: number = cfg.iterations;
+    // F4.6 checkpoint/resume.  On resume, continue from the checkpointed position for
+    // `--iterations` MORE iterations: the run's total numIterations is startIter + iterations,
+    // and the checkpointed history/extra/RNG/move-state (decoded by the CLI) seed the run so the
+    // continuation is bit-identical to one uninterrupted run of the same total length.
+    const resumeState = resolved?.resumeState;
+    if (resumeState) initialHistory = resumeState.history;
+    const numIterations: number = resumeState ? resumeState.startIter + iterations : iterations;
     const thinning: number = cfg.thinning;
     const burnIn: number = cfg.burnIn;
     const maxSeconds: number | undefined = cfg.maxSeconds;
@@ -1415,7 +1449,11 @@ export async function buildAnalysisConfig(
         // `resumeExtra` (its derived branch lengths are likelihood-preserving).
         {
             let initExtra: Map<string, any>;
-            if (resumeExtra !== undefined) {
+            if (resumeState) {
+                // F4.6 resume: report the initial log-likelihood of the CHECKPOINTED state
+                // (its restored owned slots), not a freshly re-seeded one.
+                initExtra = resumeState.extra;
+            } else if (resumeExtra !== undefined) {
                 initExtra = resumeExtra;
             } else {
                 const initRng = seededRNG(seed);
@@ -1438,7 +1476,7 @@ export async function buildAnalysisConfig(
         }
         const config: MCMCConfig = {
             seed,
-            numIterations: iterations,
+            numIterations,
             params,
             moveWeights,
             slideReach: cfg.slideReach,
@@ -1492,7 +1530,21 @@ export async function buildAnalysisConfig(
             forwardMemoryBudget,
             priorTerms: priorTerms.length > 0 ? priorTerms : undefined,
             finalTarget,
-            resumeExtra,
+            // F4.6 checkpoint: write a resumable snapshot every --snapshot-interval iters
+            // (+ at the end) through the injected fs store (the CLI supplies it — this module
+            // stays fs-free).  The runner needs `alphabet` to cigartree-encode the history.
+            checkpointStore: opts.checkpoint ? resolved?.checkpointStore : undefined,
+            snapshotInterval: opts.checkpoint ? (cfg.snapshotInterval ?? 1000) : undefined,
+            alphabet: opts.checkpoint ? [...alphabet] : undefined,
+            manifestHash: resolved?.manifestHash,
+            // F4.6 resume: the checkpointed history is `initialHistory` (set above); these seed the
+            // exact RNG position, move-adaptation state, owned slots, and start iteration, so the
+            // continuation is bit-identical.  A full resumeExtra ⇒ no term re-seeded ⇒ no RNG drawn.
+            resumeExtra: resumeState ? resumeState.extra : resumeExtra,
+            resumeRngState: resumeState?.rngState,
+            resumeRngCallCount: resumeState && resumeState.rngState === undefined ? resumeState.rngCallCount : undefined,
+            resumeMoveState: resumeState?.moveState,
+            resumeIter: resumeState?.startIter,
             // Live trace: write + fsync each thinned row as it is sampled, so the
             // file is tailable while the chain runs.  Single-chain only; the
             // replica path batch-writes the cold chain's trace at the end (a
