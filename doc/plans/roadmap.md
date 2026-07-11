@@ -88,7 +88,7 @@ Evidence cells are condensed to a status + a pointer; the full per-feature detai
 |---|---|---|
 | F3 core: Mode-2 time-trees, coalescent, strict + UCLN clocks, calibration mandate, time-valid moves | ✓ | F3 increments 1–6, all DB-validated. |
 | F3.1 Tree priors: Yule, constant-rate birth-death, FBD | ✓ | `ts/timetree/{yule,birth-death,fbd}.ts`; generative SBC for Yule/crBD. |
-| F3.1 FBD sampled ancestors (r<1, degree-2 + SA moves) | ✓ | Density + RJMCMC toggle + **end-to-end degree-2-node substitution/alignment likelihood integration SHIPPED** (`ts/timetree/fbd.ts` `fbdLogDensitySA`/`makeSampledAncestorToggle`; `ts/history.ts` `observedInternalNodes`; `\secref{fbdsa}`, `_stat_db_fbd_sa`, `fbd-sa-likelihood.test.ts`; no-SA bit-identical + WASM parity). `--fbd-removal-prob`/`--weight-fbd-sa`. Deferred: the self-contained RJMCMC alignment integral for multi-residue full DB + a generative SA SBC. `\cite{Gavryushkina2014}`. |
+| F3.1 FBD sampled ancestors (r<1, degree-2 + SA moves) | ✓ | Density + RJMCMC toggle + **end-to-end degree-2-node substitution/alignment likelihood integration SHIPPED** (`ts/timetree/fbd.ts` `fbdLogDensitySA`/`makeSampledAncestorToggle`; `ts/history.ts` `observedInternalNodes`; `\secref{fbdsa}`, `_stat_db_fbd_sa`, `fbd-sa-likelihood.test.ts`; no-SA bit-identical + WASM parity) + **generative SA SBC** (`_stat_fbd_sa_sbc.test.ts`: the (d,ε,ψ) slides RUN WITH the SA toggle; truth drawn from the conditional posterior `p(θ,SA-status,t_p | sampling times)`; χ² d 4.29 / ε 0.83 / ψ 3.12, all ≪ 16.27). `--fbd-removal-prob`/`--weight-fbd-sa`. Deferred: the self-contained RJMCMC alignment integral for multi-residue full DB; a fully generative SBC over the SA-structured TREE (trans-dimensional IS — the SBC calibrates the params + toggle, the tree-structure prior is DB-gated). `\cite{Gavryushkina2014}`. |
 | F3.2 Time-tree representation + operators (Mode 2) | ✓ | `ts/tree-state.ts`; canonical `nodeTimes`/`clockRates`/`root` slots. |
 | F3.3 Calibration nodes + monophyly constraints | ✓ | `monophylyConstraintTerm` + `nodeAgeCalibrationTerm` (Extension I pluggable attach). **Recovery test + Heled-Drummond correction SHIPPED (2026-07-10):** `--calibrate-correction` divides out the tree prior's own node-age marginal (opt-in ⇒ default bit-identical); v2 = root-age calibration under the constant coalescent (`coalescentRootAgeMarginalLogDensity` hypoexponential), non-root deferred. Spec `\secref{calibratedtreeprior}` (phylodynamics appendix). Gated: `calibration-hd.test.ts` (marginal cross-check + corrected−naive=−marginal + default bit-identical pin) + `_stat_calibration_recovery.test.ts` (corrected recovers the density; naive = the product). |
 | F3.4 Relaxed clock (strict + UCLN) | ✓ | Strict up-down Jacobian κ↓=1 fix DB-gated. Strict is fixed-topology in Mode-2 v1. |
@@ -188,8 +188,15 @@ vs later where it helps.
   `\cite{Gavryushkina2014}`. **Tree-prior level SHIPPED** (`\secref{fbdsa}`: `fbdLogDensitySA`
   removal-probability density + the `makeSampledAncestorToggle` RJMCMC leaf↔SA move; r=1
   bit-reduces to `fbdLogDensity`; DB-gated `_stat_db_fbd_sa`; `--fbd-removal-prob`/`--weight-fbd-sa`).
-  **Remaining (deferred, CLI-guarded):** end-to-end integration of degree-2 sampled-ancestor
-  nodes with the substitution/alignment likelihood (leaf ⟺ degree 1 today); a generative SBC.
+  **Generative SA SBC SHIPPED (2026-07-10)** — `_stat_fbd_sa_sbc.test.ts`: the (d,ε,ψ) slides run
+  ALONGSIDE the SA toggle + a t_p resample; the truth (θ,SA-status,t_p) is drawn from the CONDITIONAL
+  posterior `p(θ,structure | sampling times)` (the dated tips are DATA ⇒ no θ-normaliser subtlety),
+  ranks pool to uniform (χ² d 4.29 / ε 0.83 / ψ 3.12 ≪ 16.27; `snisResample` added to
+  `__test_helpers__/tree-prior-sbc.ts`; truths retained under `test-results/`).
+  **Remaining (deferred, named):** the self-contained RJMCMC alignment integral for multi-residue full
+  DB; a fully generative SBC drawing the SA-structured TREE itself from the joint (trans-dimensional IS
+  over the SA/serial-sample counts + ages — the tree-structure prior is DB-gated by `_stat_db_fbd_sa`,
+  this SBC calibrates the parameters + the toggle).
 - ~~**F3/P3b EpiInf**~~ **v1 SHIPPED (2026-07-10)** — `ts/timetree/epiinf.ts` `epiinfTerm`
   (`\secref{epiinf}`): the EXACT stochastic-epidemic tree likelihood in its tractable LINEAR
   birth-death limit, computed by the EpiInf master-equation ODE integration (`integrateEpiinfEQ`
