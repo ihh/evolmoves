@@ -363,10 +363,19 @@ vs later where it helps.
   decide on a dedicated shared-rate move beyond `upDownOp` · *(M)*.
 - **F4.6 checkpoint/resume CLI flags** (`--checkpoint`/`--resume`/`--snapshot-interval`)
   + trace-dashboard HTML · *(M)* · task #26.
-- **CLI reframe**: Model-vs-Sampler help groups (#16); `--subst-model`/`--indel-model`
-  structure selectors (#18); data-fit proposal π via `warm-init.resolveProposalQ` in init;
-  scrub "Mode 1/2" from user-facing strings; restructure the `cli/evolmoves.ts` `mcmc`
-  monolith + extract `App.tsx` components · *(S–M)*.
+- **CLI reframe** — Model-vs-Sampler help groups (#16 ✓ SHIPPED 2026-07-10) +
+  `--subst-model`/`--indel-model` structure selectors (#18 ✓ SHIPPED 2026-07-10) +
+  "Mode 1/2" scrub (✓): `applyOptionSpecs` (`ts/cli/evolmoves.ts`) projects each options-spec
+  `group` to a `MODEL — … / SAMPLER — … / OUTPUT — …` help heading via `HELP_GROUP_TAXONOMY`
+  (commander `optionsGroup`, mcmc sorted so MODEL clusters first; help-only — the `group` data
+  field stays the web-form subheading). `ts/model-selectors.ts` `applyModelSelectors` translates
+  `--subst-model <name>` (fixed matrices jc69/hky85/… pass through; families gtr/cat/mutsel/m0/…
+  enable the plugin) and `--indel-model <name>` (tkf92/mixfrag/electric-monk) into plugin flags as
+  DEFAULTS (explicit flags win; idempotent). `--subst-model gtr` byte-identical to `--gtr`,
+  `--indel-model electric-monk` to `--electric-monk` (verified). Tests: `model-selectors.test.ts`
+  + cli.test group/jargon assertions. **Remaining:** data-fit proposal π via
+  `warm-init.resolveProposalQ` in init; restructure the `cli/evolmoves.ts` `mcmc` monolith +
+  extract `App.tsx` components · *(S)*.
 
 **Later — page suite (Ian 2026-07-08)**
 - **Config page**: Sampler-panel intent-redesign (`doc/proposals/sampler-intent-redesign.md`);
