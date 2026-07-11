@@ -152,3 +152,33 @@ export function drawTreePriorTruthSNIS<T>(opts: {
 export function normalisedRank(x: number, xs: number[]): number {
     return xs.length ? xs.filter((s) => s < x).length / xs.length : 0.5;
 }
+
+/**
+ * Self-normalised importance-resampling of a SINGLE index from an array of
+ * (unnormalised) log-weights, plus the effective sample size (an IS-health gauge).
+ *
+ * `drawTreePriorTruthSNIS` inlines this for the Yule/crBD joint draw; the FBD
+ * sampled-ancestor SBC (`_stat_fbd_sa_sbc`) uses it standalone to draw its
+ * `(θ, SA-status, t_p)` truth.  The SA case is CLEANER than the Yule/crBD joint
+ * draw: the FBD dated tips (sampling times) are held as DATA, so θ and the latent
+ * SA structure are drawn from the *conditional* posterior
+ * `p(θ, structure | sampling times) ∝ prior(θ)·q(structure)·exp(fbdLogDensitySA)`.
+ * At fixed sampling times `fbdLogDensitySA` is a proper likelihood in θ, so there is
+ * NO θ-dependent times-normaliser to fight (the subtlety that forced the Yule/crBD
+ * truth to be drawn from the full joint — see the module header) — the importance
+ * weight is simply `density − proposalLogDensity`.
+ */
+export function snisResample(
+    logWeights: number[], rng: RandomNumberGenerator,
+): { idx: number; ess: number } {
+    let mx = -Infinity;
+    for (const lw of logWeights) if (lw > mx) mx = lw;
+    if (!Number.isFinite(mx)) return { idx: 0, ess: 0 };
+    let sw = 0, sw2 = 0;
+    const w = logWeights.map((lw) => { const x = Math.exp(lw - mx); sw += x; sw2 += x * x; return x; });
+    const ess = sw > 0 ? (sw * sw) / sw2 : 0;
+    let u = rng() * sw, idx = 0;
+    for (; idx < w.length; idx++) { u -= w[idx]; if (u <= 0) break; }
+    if (idx >= w.length) idx = w.length - 1;
+    return { idx, ess };
+}
