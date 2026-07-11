@@ -97,7 +97,7 @@ Evidence cells are condensed to a status + a pointer; the full per-feature detai
 | F3/P0 BDSKY (R_e(t) skyline) | ✓ | `ts/timetree/bdsky.ts`, DB-validated. |
 | F3/P1a BDSIR (mechanistic R_e(t)) | ✓ | `ts/timetree/bdsir.ts`, DB-validated. |
 | F3/P1b Parametric growth coalescent (exp + logistic) | ✓ | `ts/timetree/growth-coalescent.ts`, DB-validated. |
-| F3/P2 BDMM (multi-type structured birth-death-migration) | ✓ | `ts/timetree/bdmm.ts`, DB-validated. Remaining increments: ancestral-type reconstruction, sampled origin-frequency vector, time-skyline per-type R_e(t). §3 Phylodynamics. |
+| F3/P2 BDMM (multi-type structured birth-death-migration) | ✓ | `ts/timetree/bdmm.ts`, DB-validated; per-type **time-skyline R_e(t)** SHIPPED (`\secref{bdmmskyline}`, `--bdmm-intervals`, L=1 Object.is-reduction + `_stat_db_bdmm_skyline`). Remaining increments: ancestral-type reconstruction, sampled origin-frequency vector, skyline δ/s/migration. §3 Phylodynamics. |
 | F3/P3a PhyDyn (ODE-structured SIR coalescent) | ✓ | `ts/timetree/phydyn.ts`, DB-validated; **I(t) trajectory rendering shipped** (trace-averaged `trajectory` report via the OutputType→renderer plumbing). **Structured/multi-deme SEIR PhyDyn SHIPPED** (`ts/timetree/seir-phydyn.ts`, `--seir-phydyn`; shares the structured-coalescent binary-tree requirement — see the tree-arity item in §3). §3 Phylodynamics. |
 | F3/P3b EpiInf | ~ | `ts/timetree/epiinf.ts` — the EXACT stochastic-epidemic tree likelihood, v1 the tractable LINEAR birth-death limit via the EpiInf master-equation ODE integration (`\secref{epiinf}`), reduces to `bdskyLogDensity`/`fbdLogDensity` (`epiinf.test.ts`), DB-gated (`_stat_db_epiinf`). `--epiinf` (registry-auto-wired). **Deferred:** the genuinely stochastic density-dependent SIS/SIR case (needs a particle-filter / pseudo-marginal likelihood). BDMM-Prime trajectories separate. §3 Phylodynamics. |
 
@@ -210,8 +210,12 @@ vs later where it helps.
 **Later**
 - **✓ Structured / multi-deme SEIR PhyDyn** (coalescent analog of BDMM) — SHIPPED: `ts/timetree/seir-phydyn.ts` (per-deme SIR pins Ne_i(t); MASCO structured coalescent; per-deme R_0, γ, prevalence), wired via `--seir-phydyn` / `--seir-phydyn-deme-data`. v1 = SIR (no exposed compartment), independent per-deme SIRs coupled only through the genealogy's migration; density-only. Shares the structured-coalescent **binary-tree requirement** with MASCO/BDMM — see the tree-arity compatibility item below.
 - **✓ Tree-shape (arity) plugin-compatibility declaration — SHIPPED**: `PluginDescriptor.requiresBinaryTree` (set on MASCO / SEIR-PhyDyn / BDMM) drives 3-layer framework enforcement — (L1) `ts/timetree/root-binary.ts` `insertBinaryRoot` root-normalises the unrooted BioNJ warm-start (inserts a genuine binary root via an identity-copy edge split) before the first density eval; (L2) the structured densities clean-reject a non-binary node with −∞ instead of throwing; (L3) arity-breaking moves are disabled for such priors. Arity-tolerant interval/age priors (coalescent/Yule/BD/BDSKY/…) leave it unset ⇒ byte-unchanged. Regression: `root-binary.test.ts`; MASCO/SEIR/BDMM now run end-to-end without crashing.
-- **BDMM increments**: ancestral-type reconstruction (`node-label` + outside pass),
-  sampled origin-frequency vector, per-type time-skyline R_e(t) · *(M)*.
+- **✓ BDMM per-type time-skyline R_e(t)** — SHIPPED: `bdmmLogDensitySkyline`/`bdmmEsystemSkyline`/
+  `flowBranchSky` (`\secref{bdmmskyline}`); `bdmm.Re` now length L·K (interval-major), δ/s/migration
+  shared. CLI `--bdmm-intervals`/`--bdmm-change-times` (default L=1 ⇒ byte-identical). L=1 Object.is
+  reduction (`bdmm-skyline.test.ts`) + `_stat_db_bdmm_skyline` (L=2, 7 marginals TV<0.05).
+- **BDMM increments (remaining)**: ancestral-type reconstruction (`node-label` + outside pass),
+  sampled origin-frequency vector, skyline δ/s/migration + skyline ancestral/prevalence readouts · *(M)*.
 - **F3.6 skyline Ne(t)** for MASCO; `--trait-ctmc` × `--masco` compose; multi-chain +
   SBC gates · *(M)*.
 - ~~**F3.3 calibration**: a calibration-density recovery/SBC test; the Heled-Drummond

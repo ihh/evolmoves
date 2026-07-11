@@ -409,6 +409,28 @@ $\yulerate_i I_i(\tau)$.  The trajectory is reported on the age axis $\nodeage=t
 $I(\nodeage)=\exp\!\bigl(\delta(R_e-1)(t_o-\nodeage)\bigr)$.  This is a pure post-hoc trace-averaged
 readout: the reconstructed-tree density \eqref{eq:bdmmdensity} and the sampler are unchanged.
 
+\paragraph{Per-type time-skyline $R_{e,i}(\nodeage)$.}
+\seclabel{bdmmskyline}
+The multi-type generalisation of the birth-death skyline (\secref{bdsky}): the constant per-type
+effective reproduction number is replaced by a PIECEWISE-CONSTANT-in-time one.  Backward time is
+partitioned into $L$ intervals $[\alpha_\ell,\alpha_{\ell+1}]$, $\ell=0,\dots,L-1$, with $\alpha_0=0$
+(the present) and $\alpha_L=\nodeage_\origin$ (the root age); the $L-1$ interior boundaries are $L$
+equidistant times $\alpha_\ell=\ell\,\nodeage_\origin/L$ or explicit change-times (calendar dates of
+interventions).  On interval $\ell$ each type carries its own $R_{e,i}^{(\ell)}$ (hence
+$\yulerate_i^{(\ell)}=R_{e,i}^{(\ell)}\delta$), while $\delta$, $s$ and the FORWARD migration matrix
+$m_{ij}$ are SHARED across intervals (only $R_e$ is skyline in v1).  The extinction system
+\eqref{eq:bdmmEsystem} and the propagator flow \eqref{eq:bdmmGsystem} are integrated
+interval-by-interval with the per-interval rates (the boundaries kept on the RK4 grid, exactly as the
+BDSKY boundary-matched $E$-recursion \eqref{eq:bdskyrecursion} does), and each event contributes the
+rate of the interval containing its OWN age --- a coalescence at $\nodeage_i$ weights
+$\yulerate^{(\ell(\nodeage_i))}$ and a serial sample at $y$ weights $\serialrate^{(\ell(y))}$, mirroring
+the per-interval rate lookups of the single-type skyline \eqref{eq:bdskydensity}.  The state carries
+the $L\!\cdot\!K$ skyline reproduction numbers $R_{e,i}^{(\ell)}$ (interval-major), each with an
+independent $\mathrm{LogNormal}$ prior and a shared multiplicative log-space random-walk slide.  At
+$L=1$ (empty change-time set) the density is IDENTICAL to the constant-$R_e$ BDMM
+\eqref{eq:bdmmdensity} --- the load-bearing reduction.  As with all skyline priors keep $L$ modest:
+too many intervals are unidentifiable \cite{LoucaPennell2020}.
+
 \subsection{ODE-structured SIR coalescent (PhyDyn)}
 \seclabel{phydyn}
 

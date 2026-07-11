@@ -336,7 +336,7 @@ export const treePriorRegistry: TreePriorDescriptor[] = [
         requiresBinaryTree: true,
         // (M10) structured serial (through-time-sampling) tree prior — requires dated tips via --dates.
         requiresInput: ['dates'],
-        optionKeys: ['bdmmDemeData', 'bdmmRho', 'bdmmReSd', 'bdmmDeltaPrior', 'bdmmMigPrior', 'bdmmRootPrior', 'weightBdmmRe', 'weightBdmmDelta', 'weightBdmmSamplingProportion', 'weightBdmmMigration'],
+        optionKeys: ['bdmmDemeData', 'bdmmIntervals', 'bdmmChangeTimes', 'bdmmRho', 'bdmmReSd', 'bdmmDeltaPrior', 'bdmmMigPrior', 'bdmmRootPrior', 'weightBdmmRe', 'weightBdmmDelta', 'weightBdmmSamplingProportion', 'weightBdmmMigration'],
         // (M8) --bdmm-deme-data (leaf→type TSV) is REQUIRED for the run (CLI refuses without it, cli:1313).
         requiredOptionKeys: ['bdmmDemeData'],
         // (M3) BDMM is a structured birth-death tree prior chosen under Trees — the Phylogeography panel
@@ -348,7 +348,7 @@ export const treePriorRegistry: TreePriorDescriptor[] = [
         }],
         impliesTimeTreeMessage: '--bdmm implies --time-tree (Mode-2): the multi-type birth-death scores node times (serial tip ages via --dates; per-leaf types via --bdmm-deme-data).',
         parameters: [
-            { name: 'bdmm.Re', semanticType: 'positive-real', displayName: 'Per-type R_e', description: 'Per-type effective reproduction number (length-K vector).' },
+            { name: 'bdmm.Re', semanticType: 'positive-real', displayName: 'Per-type R_e', description: 'Per-type (and, with --bdmm-intervals L>1, per-interval time-skyline) effective reproduction number (length-L·K vector, interval-major).' },
             { name: 'bdmm.delta', semanticType: 'rate', displayName: 'Becoming-uninfectious rate δ', description: 'Shared becoming-uninfectious rate.' },
             { name: 'bdmm.s', semanticType: 'probability', displayName: 'Sampling proportion s', description: 'Shared sampling proportion ∈ [0,1].' },
             { name: 'bdmm.migration', semanticType: 'rate', displayName: 'Between-type migration', description: 'Forward between-type migration rates (K(K−1) off-diagonal).' },
@@ -361,6 +361,8 @@ export const treePriorRegistry: TreePriorDescriptor[] = [
             return bdmmTerm({
                 types,
                 annotationKind: 'phylogeography.deme',
+                intervals: int(opts.bdmmIntervals),
+                changeTimes: opts.bdmmChangeTimes ? String(opts.bdmmChangeTimes).split(',').map((x: string) => parseFloat(x.trim())) : undefined,
                 samplingFraction: opts.bdmmRho !== undefined && opts.bdmmRho !== '' ? types.map(() => parseFloat(opts.bdmmRho)) : undefined,
                 rePriorLogSd: num(opts.bdmmReSd),
                 deltaPriorRate: num(opts.bdmmDeltaPrior),
