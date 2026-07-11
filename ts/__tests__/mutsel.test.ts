@@ -11,7 +11,8 @@
  *     the mutation composition π^mut ∝ ∏ φ.
  */
 import {
-    buildMutSelRateMatrix, mutSelPrior, fixationTerm, nucFreqsFromCodonEqm,
+    buildMutSelRateMatrix, buildMutSelRateMatrixCodon, codonFitnessFromAA, CODON_AA_INDEX,
+    mutSelPrior, fixationTerm, nucFreqsFromCodonEqm,
     AA_ORDER, N_AMINO_ACIDS, N_SENSE_CODONS,
 } from '../substmodels/mutsel';
 import { STANDARD_CODON_ORDER, STANDARD_GENETIC_CODE, codonAlphabet, tokenizeCodonRow } from '../substmodels/codon';
@@ -280,5 +281,84 @@ describe('mutSelPrior — plugin wiring', () => {
 
     test('every codon translates to one of the 20 standard amino acids (fitness map well-defined)', () => {
         for (const c of ORDER) expect(AA_ORDER.indexOf(STANDARD_GENETIC_CODE[c])).toBeGreaterThanOrEqual(0);
+    });
+});
+
+describe('MutSel codon-level fitness (\\secref{mutsel})', () => {
+    const nuc = [0.32, 0.18, 0.22, 0.28];
+
+    test('codon-fitness with synonymous-shared values == AA-fitness Q (bit-identical reduction)', () => {
+        // A general per-AA fitness vector; broadcast to the 61 codons ⇒ MUST give the identical Q.
+        const aaF = AA_ORDER.split('').map((_, k) => ((k % 7) - 3) * 0.6);
+        const codonF = codonFitnessFromAA(aaF);
+        // codonFitnessFromAA must reproduce exactly the internal broadcast (synonymous share).
+        for (let i = 0; i < N_SENSE_CODONS; i++) expect(codonF[i]).toBe(aaF[CODON_AA_INDEX[i]]);
+        const viaAA = buildMutSelRateMatrix(aaF, 2.7, nuc, true).getMatrix();
+        const viaCodon = buildMutSelRateMatrixCodon(codonF, 2.7, nuc, true).getMatrix();
+        for (let i = 0; i < 61; i++) for (let j = 0; j < 61; j++) {
+            expect(viaCodon.get([i, j]) as number).toBe(viaAA.get([i, j]) as number);   // Object.is-exact
+        }
+    });
+
+    test('codon-level Q is REVERSIBLE (π_iQ_ij=π_jQ_ji) with SYNONYMOUS-DIFFERING fitnesses', () => {
+        // A per-codon fitness where synonymous codons genuinely differ (codon-usage selection).
+        const codonF = ORDER.map((_, i) => Math.sin(i * 0.7) * 1.2);
+        const Q = buildMutSelRateMatrixCodon(codonF, 2.3, nuc);
+        const pi = Q.getEqmProbs();
+        const M = Q.getMatrix();
+        for (let i = 0; i < 61; i++) for (let j = i + 1; j < 61; j++) {
+            const lhs = pi[i] * (M.get([i, j]) as number);
+            const rhs = pi[j] * (M.get([j, i]) as number);
+            expect(Math.abs(lhs - rhs)).toBeLessThan(1e-12);
+        }
+    });
+
+    test('synonymous codons CAN differ under codon-level fitness (unlike AA-level)', () => {
+        // Two synonymous codons for Leucine differ in fitness ⇒ a synonymous change is no longer neutral.
+        const codonF = Array(N_SENSE_CODONS).fill(0);
+        const cttA = idx('CTT'), cttG = idx('CTC');   // both Leu
+        codonF[cttA] = 2;   // one Leu codon strongly preferred
+        const M = buildMutSelRateMatrixCodon(codonF, 2, [0.25, 0.25, 0.25, 0.25]).getMatrix();
+        // CTC → CTT (synonymous, single-nt) is up-weighted (F rises), CTT → CTC down-weighted.
+        expect(M.get([cttG, cttA]) as number).toBeGreaterThan(M.get([cttA, cttG]) as number);
+    });
+
+    test('rejects a wrong-length codon fitness vector', () => {
+        expect(() => buildMutSelRateMatrixCodon(Array(20).fill(0), 2, nuc)).toThrow(/codon fitnesses/);
+    });
+
+    test('mutSelPrior codon mode owns a length-61 fitness vector (60 free), reference pinned', () => {
+        const t = mutSelPrior({ fitnessMode: 'codon', nucFreqs: nuc });
+        expect(t.stateSchema.map(s => s.slotName)).toEqual(['mutsel.fitness']);
+        const m = t.sampleInitial(seededRNG(1), chainStateFromHistory(codonHistory()));
+        const F = m.get('mutsel.fitness')!.value as number[];
+        expect(F.length).toBe(N_SENSE_CODONS);
+        expect(F[0]).toBe(0);   // default reference = first sense codon
+    });
+
+    test('codon-mode substitution override matches computeLogSub with the codon-level Q', async () => {
+        const t = mutSelPrior({ fitnessMode: 'codon', nucFreqs: nuc, initialKappa: 2.4 });
+        const h = codonHistory();
+        const override = t.likelihoodFactorOverrides!.get('substitution-felsenstein')!;
+        const F = Array(N_SENSE_CODONS).fill(0);
+        F[idx('AAA')] = 1.1; F[idx('AAT')] = -0.5;
+        const extra = new Map([['mutsel.fitness', { kind: 'RealArray', value: F }]]);
+        const viaOverride = await override(h, {} as any, extra as any);
+        const direct = computeLogSub(h, buildMutSelRateMatrixCodon(F, 2.4, nuc, true));
+        expect(viaOverride).toBeCloseTo(direct, 12);
+    });
+
+    test('codon-mode fitness slide touches one free codon, leaves the reference fixed (logHR 0)', () => {
+        const t = mutSelPrior({ fitnessMode: 'codon', nucFreqs: nuc });
+        const op = t.operators[0];
+        expect(op.name).toBe('fitnessSlide');
+        const st = chainStateFromHistory(codonHistory());
+        st.extra.set('mutsel.fitness', { kind: 'RealArray', value: Array(N_SENSE_CODONS).fill(0) });
+        const { proposed, logHR } = op.propose(st, seededRNG(11));
+        expect(logHR).toBe(0);
+        const F = proposed.extra.get('mutsel.fitness')!.value as number[];
+        const moved = F.map((v, k) => (v !== 0 ? k : -1)).filter(k => k >= 0);
+        expect(moved.length).toBe(1);
+        expect(moved[0]).not.toBe(0);   // reference (codon 0) untouched
     });
 });
