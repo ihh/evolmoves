@@ -162,7 +162,7 @@ likelihood (\secref{likelihood}) treat it as an {\em observed-and-internal} node
 \item {\bf Felsenstein pruning.}  Because the residue at $f$ is known, the conditional
 likelihood at $f$ is the observed one-hot emission times the peeled message from the
 descendant subtree,
-$\felsmx_f(x)=\delta_{x,\,s_f}\cdot\bigl[\prod_{c\in\children(f)}\sum_{y}P_{fc}(x\!\to\!y)\,\felsmx_c(y)\bigr]$,
+$E_f(x)=\delta_{x,\,s_f}\cdot\bigl[\prod_{c\in\children(f)}\sum_{y}P_{fc}(x\!\to\!y)\,E_c(y)\bigr]$,
 where $s_f$ is the observed residue --- {\em not} the fully-summed internal-node
 recursion.  The observed $s_f$ $d$-separates the tree, so the whole-tree column likelihood
 factorises as $\bigl[\text{peel below }f\bigr]\times\bigl[\text{peel above }f\text{ with }f
@@ -557,7 +557,7 @@ $R_e(t)$ of \secref{bdsky}, and the multi-deme generalisation of the (unstructur
 skyline coalescent.  Backward time is partitioned into $L$ intervals by $L-1$ interior change-times
 $0<\tau_1<\dots<\tau_{L-1}$ (ages before the most recent tip), with interval $i\in\{0,\dots,L-1\}$
 spanning $[\tau_i,\tau_{i+1})$ ($\tau_0=0$, $\tau_L=\infty$); each interval carries its own per-deme
-vector $\demene^{(k)}_i$.  The change-times are either fixed explicitly or laid out equidistantly on
+vector ${\demene}^{(k)}_i$.  The change-times are either fixed explicitly or laid out equidistantly on
 $[0,\alpha_{\mathrm{root}}]$ and recomputed from the live root age at every evaluation (a dynamic
 grid, exactly as in \secref{bdsky}, so a time move never leaves a stale grid).
 
@@ -565,16 +565,16 @@ Only the deme size enters the backward walk of \secref{masco}; the migration gen
 unchanged.  Writing $i(t)$ for the interval containing age $t$, the no-coalescence penalty over an
 interval $[t_a,t_b)$ between events becomes
 \begin{equation}
-  -\int_{t_a}^{t_b} \sum_{k} \frac{1}{\demene^{(k)}_{i(t)}}
+  -\int_{t_a}^{t_b} \sum_{k} \frac{1}{{\demene}^{(k)}_{i(t)}}
     \sum_{a<b} p_{a,k}(t)\, p_{b,k}(t)\, dt ,
 \eqnlabel{mascoskylinepenalty}
 \end{equation}
 and a coalescence of lineages $a,b$ at age $t$ accrues
-$+\log \sum_{k} \big(\demene^{(k)}_{i(t)}\big)^{-1} p_{a,k}\, p_{b,k}$ with merged
-$p_k \propto \big(\demene^{(k)}_{i(t)}\big)^{-1} p_{a,k}\, p_{b,k}$ --- i.e.\ the constant-$\demene$
+$+\log \sum_{k} \big({\demene}^{(k)}_{i(t)}\big)^{-1} p_{a,k}\, p_{b,k}$ with merged
+$p_k \propto \big({\demene}^{(k)}_{i(t)}\big)^{-1} p_{a,k}\, p_{b,k}$ --- i.e.\ the constant-$\demene$
 expressions of \secref{masco} with $1/\demene^{(k)}$ replaced by the size active in the event's (or
 sub-step's) interval.  As there, the integral \eqref{eq:mascoskylinepenalty} is evaluated by
-sub-stepping each inter-event interval, reading $\demene^{(k)}_{i(t)}$ at each sub-step's left
+sub-stepping each inter-event interval, reading ${\demene}^{(k)}_{i(t)}$ at each sub-step's left
 endpoint; because $\demene^{(k)}(t)$ is piecewise-constant this handles change-times crossing an
 inter-event interval within the same left-point discretisation the constant-$\demene$ walk already
 uses.
@@ -587,7 +587,7 @@ Composed with $\ndeme=1$ this chains to the Kingman/serial coalescent reduction 
 
 \paragraph{Parameters, priors, moves.}
 The term owns $L\cdot\ndeme$ effective sizes (laid out interval-major) with the same
-$1/\demene^{(k)}_i \sim \mathrm{Exp}$ prior applied independently to each, plus the
+$1/{\demene}^{(k)}_i \sim \mathrm{Exp}$ prior applied independently to each, plus the
 $\ndeme(\ndeme-1)$ migration rates as before; a single log-scale random-walk slide resamples one
 $(\text{interval},\text{deme})$ size at a time, so the move pool is flat regardless of $L$.  As with
 BDSKY the rates are piecewise-constant only (a smooth $\demene(t)$ is unidentifiable), so $L$ is kept
