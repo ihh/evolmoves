@@ -655,6 +655,38 @@ export async function buildAnalysisConfig(
             const G = omegaGrid ? omegaGrid.length : parseInt(opts.siteOmegaClasses, 10);
             if (!quiet) log(`Registered codon site-ω selection mixture (\\secref{codonsiteomega}; ${G}-cell ω-grid${omegaGrid ? ` [${omegaGrid.join(',')}]` : ''}, GY94 Q per cell, Dirichlet(${opts.siteOmegaConc}) weights via conjugate Gibbs + per-site reassignment Gibbs; per-site P(ω>1) reported; FIXED alignment).\n`);
         }
+        if (opts.sampleMutsel) {
+            // MutSel mutation-selection codon model (\secref{mutsel}): a 61-codon Q built from a
+            // nucleotide mutation matrix × per-amino-acid scaled fitnesses (Halpern-Bruno /
+            // Yang-Nielsen FMutSel). Owns the substitution factor (single-ownership enforced
+            // centrally, ts/factor-registry.ts). Nucleotide mutation freqs default to the codon
+            // model's marginal composition; --mutsel-nuc-freqs overrides.
+            const codonFreqs = params.sub.getEqmProbs();
+            if (codonFreqs.length !== 61) {
+                log(`Error: --sample-mutsel requires a 61-codon substitution model (e.g. -m ecm-rest.json); the loaded model has ${codonFreqs.length} states.\n`);
+                fail();
+            }
+            const { nucFreqsFromCodonEqm } = await import('./substmodels/mutsel');
+            let nucFreqs: number[];
+            if (opts.mutselNucFreqs) {
+                nucFreqs = String(opts.mutselNucFreqs).split(',').map((x: string) => parseFloat(x.trim()));
+                if (nucFreqs.length !== 4 || nucFreqs.some(f => !(f >= 0))) {
+                    log(`Error: --mutsel-nuc-freqs must be 4 non-negative comma-separated values (A,C,G,T), got '${opts.mutselNucFreqs}'.\n`);
+                    fail();
+                }
+            } else {
+                nucFreqs = nucFreqsFromCodonEqm(codonFreqs);
+            }
+            pushTerm({ type: 'mutSel', opts: {
+                nucFreqs,
+                initialKappa: parseFloat(opts.mutselKappa),
+                sampleKappa: !!opts.sampleMutselKappa,
+                fitnessPriorSd: parseFloat(opts.mutselFitnessSd),
+                fitnessWeight: parseFloat(opts.weightMutselFitness),
+                kappaWeight: parseFloat(opts.weightMutselKappa),
+            } });
+            if (!quiet) log(`Registered MutSel mutation-selection codon model (\\secref{mutsel}; 61-codon Q = nucleotide mutation (κ=${opts.mutselKappa}${opts.sampleMutselKappa ? ', sampled' : ', fixed'}) × per-AA fitness (19 free, N(0,${opts.mutselFitnessSd}) prior); additive RW Metropolis, fitness weight ${opts.weightMutselFitness}; nucleotide freqs [${nucFreqs.map(f => f.toFixed(3)).join(',')}]; FIXED alignment).\n`);
+        }
         if (opts.partition) {
             // F2.6 given-label partition relative rates (\secref{partitionrate}): the user-supplied
             // per-column category → its own relative rate over the shared base model, Σ p_k r_k = 1.
