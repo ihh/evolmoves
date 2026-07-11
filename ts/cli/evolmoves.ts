@@ -2497,8 +2497,10 @@ modelFinderCommand
             process.stderr.write(`Error: alignment not found: ${inputPath}\n`);
             process.exit(1);
         }
-        const { modelFinder, renderModelFinderTable, winnerModelHint } =
-            await import('../model-finder');
+        const {
+            modelFinder, renderModelFinderTable, winnerModelHint,
+            modelFinderPartitioned, renderPartitionedModelFinder, partitionedWinnerModelHint,
+        } = await import('../model-finder');
         const rows = parseGappedMSA(fs.readFileSync(inputPath, 'utf-8'));
         if (rows.size < 3) {
             process.stderr.write(`Error: need at least 3 sequences to fit a tree (got ${rows.size}).\n`);
@@ -2518,11 +2520,45 @@ modelFinderCommand
         const seqType = opts.seqType as ('nucleotide' | 'amino-acid' | undefined);
         const gammaCategories = opts.gammaCategories !== undefined
             ? parseInt(String(opts.gammaCategories), 10) : undefined;
+        const sweepOpts = { ic, models, rateSchemes: schemes, seqType, gammaCategories };
+        const partitionSpec = opts.partition ? String(opts.partition) : undefined;
+
+        if (partitionSpec) {
+            // ---- Per-partition selection (F2.7 per-partition increment) ----
+            if (!quiet) process.stderr.write(`Fitting model menu PER partition on ${rows.size} sequences (this can take a while)...\n`);
+            let pres;
+            try {
+                pres = modelFinderPartitioned(rows, partitionSpec, sweepOpts);
+            } catch (e) {
+                process.stderr.write(`Error: ${e instanceof Error ? e.message : String(e)}\n`);
+                process.exit(1);
+                return;
+            }
+            if (opts.tsv) {
+                const icName = pres.ic.toUpperCase();
+                process.stdout.write(['partition', 'rank', 'model', 'k', 'lnL', icName, `d${icName}`].join('\t') + '\n');
+                for (const part of pres.partitions) {
+                    part.result.ranked.forEach((f, i) => {
+                        process.stdout.write([
+                            part.name, i + 1, f.name, f.k, f.logL.toFixed(3), f.ic.toFixed(3), f.deltaIC.toFixed(3),
+                        ].join('\t') + '\n');
+                    });
+                }
+            } else {
+                process.stdout.write(renderPartitionedModelFinder(pres));
+            }
+            if (opts.emitModel) {
+                fs.writeFileSync(String(opts.emitModel), JSON.stringify(partitionedWinnerModelHint(pres), null, 2) + '\n');
+                if (!quiet) process.stderr.write(`Per-partition winner hints written to ${opts.emitModel}\n`);
+            }
+            process.exitCode = 0;
+            return;
+        }
 
         if (!quiet) process.stderr.write(`Fitting model menu on ${rows.size} sequences (this can take a while)...\n`);
         let res;
         try {
-            res = modelFinder(rows, { ic, models, rateSchemes: schemes, seqType, gammaCategories });
+            res = modelFinder(rows, sweepOpts);
         } catch (e) {
             process.stderr.write(`Error: ${e instanceof Error ? e.message : String(e)}\n`);
             process.exit(1);
