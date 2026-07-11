@@ -11,6 +11,7 @@
 import type { RunManifest } from '../../ts/evolbrew/manifest-builder';
 import type { GpuPolicy } from '../../ts/gpu-policy';
 import type { BlockClaim } from '../../ts/ledger/block';
+import type { MoveClass } from '../../ts/moves/move-descriptor';
 
 // ---- main -> worker ----
 export type ToWorker =
@@ -125,4 +126,13 @@ export interface RunSummary {
     chainId: string;                 // the chain's seed / identity
     tier: string;                    // execution tier (wasm-f64 = bit-exact; gpu-f32 = statistical)
     latestBlock?: BlockClaim;        // the newest epoch's unsigned claim — the main thread signs + posts it to the ledger
+    /** Per-move-class mixing diagnostics (sampler-intent-redesign inc-4): the structure/scalar ESS and the
+     *  wall-clock spent in each move class's moves, computed on the compounding trace at epoch end.  The
+     *  dashboard turns this into an ESS-per-second strip + a "class is starving → raise its effort lever"
+     *  suggestion (`web/src/panels/ess-guidance.ts`).  ADDITIVE + DIAGNOSTIC-ONLY: absent on older runs and
+     *  never touches the sampler (the run is byte-identical whether or not this is computed). */
+    classEss?: {
+        ess: Partial<Record<MoveClass, number>>;
+        wallSeconds: Partial<Record<MoveClass, number>>;
+    };
 }

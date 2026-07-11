@@ -344,7 +344,7 @@ Recent landmarks (do **not** re-open these as if open — they are done):
   schema.md`) that drives the web Moves panel, so a new kernel move surfaces in the UI
   with no hand-maintained list — BMTR (batched multiple-try reattachment), including its
   batched-GPU-Forward path, is surfaced there.
-- **Config-page sampler-panel intent-redesign — SHIPPED (2026-07-11, incs 1-3;
+- **Config-page sampler-panel intent-redesign — SHIPPED (2026-07-11, incs 1-4;
   `doc/archive/proposals/sampler-intent-redesign.md`).** The MCMC-sampler section reorganised
   around INTENT (Goals / Moves / Tuning). **(1) Data** — `MoveDescriptor` gains `policyDeps`
   (which `GLOBAL_POLICIES` a move reads, optionally conditional via `activeWhen`) +
@@ -363,18 +363,29 @@ Recent landmarks (do **not** re-open these as if open — they are done):
   config emits NO class-weight keys ⇒ byte-identical manifest; "Balanced" preset clears the levers (identical);
   "Hard topology" resolves to `classWeightTopology=3`; derived-visibility (band-only for an alignment move,
   +preserve/attach/β for SPRA, β hidden under uniform attachment). Also `ts/__tests__/move-policy-visibility.test.ts`.
-  **Deferred: inc 4** (per-class ESS-per-second dashboard guidance). **Negation-boolean encoding — FIXED
-  (2026-07-11).** The web previously serialised every `--no-…` negation boolean (`realignOnlyWhenNecessary`,
-  `minimalRealignEnvelope`, `gtrNormalize`, `cmixtureNormalize`) as literal `false` at manifest build
-  (`parseOptions` coerced the absent flag via `!!undefined`), so the "Preserve alignments when DB-safe" toggle
-  was reflective AND — worse — the DEFAULT web manifest carried `realignOnlyWhenNecessary:false` etc., which
-  `launch` reads as "feature OFF" (`opts.x !== false`), silently DISABLING a default-on feature. Root-cause fix:
-  `options-spec.ts:isNegationBoolean` (keys off the `--no-` cliFlag prefix) makes `coerceOption` map an ABSENT
-  negation boolean to `true` (its commander default) — so an omitted key launches ON — and `manifest-builder.ts`
-  OMITS a negation boolean at its default (true), emitting `false` only when the user flips it OFF. Default
-  manifest now omits the four keys (was `false`) ⇒ default-on behaviour preserved; a flipped toggle now actually
-  changes the run. Positive booleans keep the `!!v` (absent⇒false) encoding — only `--no-…` flags changed.
-  Gates: `web/src/__tests__/config-flags.test.ts` (new negation-boolean block: default omits + launch-ON,
+  **(4) Per-class ESS guidance (SHIPPED 2026-07-11)** — a live-dashboard "Mixing efficiency" strip showing the
+  ALREADY-tracked structure/scalar ESS **per move class as ESS-per-second** + a plain-language "a class is
+  starving → raise its effort lever" line. DB-NEUTRAL diagnostics READOUT (the sampler is untouched; runs are
+  byte-identical). The worker (`web/src/sampler.worker.ts:computeClassEss`) combines, at each epoch end on the
+  COMPOUNDING trace, the per-class ESS (alignment/topology via `alignmentTraceESS`/`topologyTraceESSGuarded`,
+  guarded against frozen quantities; branch-length via the tree-length scalar `effectiveSampleSize`; param via
+  the BOTTLENECK/min ESS over the sampled model-param scalars) with the per-class wall-clock (compounded
+  `trace.wallClockByMoveType`, grouped by `moveClassOf(moveRegistry[name])`) into an additive
+  `RunSummary.classEss = {ess, wallSeconds}`. The pure derivation `web/src/panels/ess-guidance.ts`
+  (`buildClassEssRates` → ESS/s table; `deriveEssGuidance` → flags a class ≥`LAG_RATIO`(=2)× below the MEDIAN of
+  the others, names it + its `--class-weight-*` lever) is unit-tested (`web/src/__tests__/ess-guidance.test.ts`,
+  8 tests); rendered by `DashboardPanel.tsx:ClassEssPanel`. ONLY "Auto-balance classes" (off-by-default
+  cross-class adaptation) remains deferred.
+  **Negation-boolean encoding — FIXED (2026-07-11).** The web previously serialised every `--no-…` negation
+  boolean (`realignOnlyWhenNecessary`, `minimalRealignEnvelope`, `gtrNormalize`, `cmixtureNormalize`) as literal
+  `false` at manifest build (`parseOptions` coerced the absent flag via `!!undefined`), so the "Preserve
+  alignments when DB-safe" toggle was reflective AND — worse — the DEFAULT web manifest carried
+  `realignOnlyWhenNecessary:false` etc., which `launch` reads as "feature OFF" (`opts.x !== false`), silently
+  DISABLING a default-on feature. Root-cause fix: `options-spec.ts:isNegationBoolean` (keys off the `--no-`
+  cliFlag prefix) makes `coerceOption` map an ABSENT negation boolean to `true` (its commander default) — so an
+  omitted key launches ON — and `manifest-builder.ts` OMITS a negation boolean at its default (true), emitting
+  `false` only when the user flips it OFF. Positive booleans keep the `!!v` encoding — only `--no-…` flags
+  changed. Gates: `web/src/__tests__/config-flags.test.ts` (new negation block: default omits + launch-ON,
   flip⇒false⇒launch-OFF, positive-bool unchanged); the `--class-weight-*` levers + band/attachment policies are
   fully functional.
 

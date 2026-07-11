@@ -18,6 +18,9 @@ import { buildAnalysisConfig } from '../../ts/run-analysis';
 import { wallClockShouldStop, combineShouldStop } from '../../ts/run-controls';
 import { BuildMSA, type History } from '../../ts/history';
 import { GetTreeNodes } from '../../ts/tree';
+import { effectiveSampleSize, alignmentTraceESS, topologyTraceESSGuarded, distinctAlignmentCount } from '../../ts/diagnostics';
+import { moveRegistry } from '../../ts/moves/move-registry';
+import { moveClassOf, type MoveClass } from '../../ts/moves/move-descriptor';
 import { sampleAncestralSequences } from '../../ts/ancestral';
 import { seededRNG } from '../../ts/rng';
 import { setGpuPolicy, forwardGpuEnabled } from '../../ts/gpu-policy';
@@ -104,6 +107,11 @@ let epochSize = 0;
  *  posterior consensus, so "Run N more" refines the SAME consensus rather than resetting it. */
 let accumHistories: History[] = [];
 let accumScores: number[] = [];
+/** Compounding per-series scalar trace (tree length + sampled model params), for the per-class
+ *  ESS-per-second diagnostic (sampler-intent-redesign inc-4).  Parallel to `accumHistories`. */
+let accumScalars: Record<string, number[]> = {};
+/** Compounding wall-clock (ms) per move-type across epochs — the denominator of ESS-per-second. */
+let accumWallMsByMove: Map<string, number> = new Map();
 let latestExtra: Map<string, StateSlot> | undefined;
 let cumulativeIter = 0;
 let sampleCount = 0;
@@ -156,9 +164,52 @@ function onSampleState(h: History, extra: Map<string, StateSlot> | undefined): v
 /** Thinned samples feed the trace plots (recorded, statistically-thinned samples). */
 function onThinnedSample(h: History, logL: number, logPrior: number, iter: number): void {
     if (cancelled) return;
-    post({ type: 'sample', iter: cumulativeIter, logL, logPrior, params: scalarsFromExtra(latestExtra, h) });
+    const scalars = scalarsFromExtra(latestExtra, h);
+    post({ type: 'sample', iter: cumulativeIter, logL, logPrior, params: scalars });
+    // Compound the scalar trace for the per-class ESS-per-second diagnostic (inc-4).
+    for (const [name, v] of Object.entries(scalars)) (accumScalars[name] ??= []).push(v);
     sampleCount++;
     lastLogL = logL;
+}
+
+// Series that are NOT model parameters (they belong to other move classes / are structural).
+const NON_PARAM_SCALARS = new Set(['tree length', 'MSA width']);
+
+/**
+ * Per-move-class ESS-per-second diagnostic (sampler-intent-redesign inc-4).  Combines the ALREADY-tracked
+ * structure/scalar ESS on the compounding trace with the wall-clock spent per move class — purely a READOUT
+ * (the sampler is untouched; the run is byte-identical whether or not this runs).  Structure classes use the
+ * trace-ESS estimators; branch-length uses the tree-length scalar ESS; param uses the BOTTLENECK (min) ESS
+ * over the sampled model-param scalars.  A class with no measurable ESS (frozen / too few samples) or no
+ * wall-clock is simply omitted (the dashboard shows only the classes it can rate).
+ */
+function computeClassEss(): NonNullable<import('./sampler-protocol').RunSummary['classEss']> {
+    const ess: Partial<Record<MoveClass, number>> = {};
+    const wallSeconds: Partial<Record<MoveClass, number>> = {};
+    // --- structure ESS (needs enough samples + a non-frozen quantity) ---
+    if (accumHistories.length >= 4) {
+        if (distinctAlignmentCount(accumHistories) > 1) {
+            const a = alignmentTraceESS(accumHistories);
+            if (Number.isFinite(a)) ess.alignment = a;
+        }
+        const t = topologyTraceESSGuarded(accumHistories);
+        if (!t.frozen && Number.isFinite(t.ess)) ess.topology = t.ess;
+    }
+    // --- scalar ESS: branch-length (tree length) + param (bottleneck over sampled model params) ---
+    const tl = accumScalars['tree length'];
+    if (tl && tl.length >= 4) ess.branchLength = effectiveSampleSize(tl);
+    const paramEss = Object.entries(accumScalars)
+        .filter(([k, v]) => !NON_PARAM_SCALARS.has(k) && v.length >= 4)
+        .map(([, v]) => effectiveSampleSize(v));
+    if (paramEss.length > 0) ess.param = Math.min(...paramEss);
+    // --- wall-clock per class (sum every move's cost into its class) ---
+    for (const [move, ms] of accumWallMsByMove) {
+        const d = moveRegistry[move];
+        const cls: MoveClass | undefined = d ? moveClassOf(d) : (move === 'termOperator' ? 'param' : undefined);
+        if (cls === undefined) continue;
+        wallSeconds[cls] = (wallSeconds[cls] ?? 0) + ms / 1000;
+    }
+    return { ess, wallSeconds };
 }
 
 /** Decode + post the posterior consensus from the compounding trace (guarded: needs ≥ 2 samples). */
@@ -190,6 +241,10 @@ async function runOneEpoch(): Promise<void> {
     for (const s of result.sampledHistories) accumHistories.push(s);
     for (const s of result.logLikelihoodThinned) accumScores.push(s);
     if (result.logLikelihoods.length > 0) lastLogL = result.logLikelihoods[result.logLikelihoods.length - 1];
+    // Compound the per-move wall-clock (ms) across epochs — the ESS-per-second denominator (inc-4).
+    for (const [move, w] of result.trace.wallClockByMoveType) {
+        accumWallMsByMove.set(move, (accumWallMsByMove.get(move) ?? 0) + w.sumMs);
+    }
 
     postConsensus();
     post({
@@ -206,6 +261,7 @@ async function runOneEpoch(): Promise<void> {
             chainId: checkpoint.chainId,
             tier: checkpoint.tier,
             latestBlock: checkpoint.blocks[checkpoint.blocks.length - 1],   // newest epoch's claim → main thread signs + posts
+            classEss: computeClassEss(),                                    // per-class ESS-per-second diagnostic (inc-4)
         },
     });
 }
@@ -266,6 +322,7 @@ self.onmessage = async (e: MessageEvent<ToWorker>) => {
         // Fresh chain — reset the compounding state.
         cancelled = false;
         checkpoint = null; accumHistories = []; accumScores = [];
+        accumScalars = {}; accumWallMsByMove = new Map();
         cumulativeIter = 0; sampleCount = 0; lastLogL = Number.NaN;
         lastProgressMs = 0; lastSnapshotMs = 0; snapshotFloorMs = 700; runStartMs = 0; totalSnapMs = 0; lastPerfMs = 0;
 

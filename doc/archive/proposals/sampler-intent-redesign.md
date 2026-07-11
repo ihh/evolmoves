@@ -1,6 +1,11 @@
 # Sampler panel, reorganized around intent — design proposal
 
-**Status:** proposal (2026-07-08, Ian + Claude). Not yet built.
+**Status:** SHIPPED (incs 1-4, 2026-07-11). Increments 1-3 landed as commit `37584187`; increment 4
+(per-class ESS guidance, §6.4 / §2 layer 4 / §7) landed 2026-07-11 — the live dashboard now shows a per-move-class
+"Mixing efficiency" strip (ESS-per-second) with a plain-language "a class is starving → raise its effort lever"
+suggestion (`web/src/panels/ess-guidance.ts` pure derivation + `sampler.worker.ts:computeClassEss` + the
+`DashboardPanel.tsx:ClassEssPanel` render; DB-neutral diagnostics readout). The proposal's own only-deferred item,
+"Auto-balance classes" (§2 optional / §7), remains deliberately off-by-default and unbuilt.
 **Goal:** the MCMC-kernel section of the EvolBrew config page is the last part still organized around
 *obscurely-named settings buried in the UI* rather than *what the user is trying to accomplish*. This
 proposal reorganizes it so the default path expresses **intent**, not numbers, and obscure knobs surface

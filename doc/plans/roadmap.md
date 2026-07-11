@@ -406,7 +406,7 @@ vs later where it helps.
   extract `App.tsx` components · *(S)*.
 
 **Later — page suite (Ian 2026-07-08)**
-- **✓ Config page — Sampler-panel intent-redesign SHIPPED (2026-07-11, incs 1-3)** (`doc/archive/proposals/sampler-intent-redesign.md`):
+- **✓ Config page — Sampler-panel intent-redesign SHIPPED (2026-07-11, incs 1-4)** (`doc/archive/proposals/sampler-intent-redesign.md`):
   the MCMC-sampler section reorganised around INTENT (Goals / Moves / Tuning). **Inc 1** (data) —
   `MoveDescriptor.policyDeps` + `canPreserveAlignment` + the `GLOBAL_POLICIES` registry +
   `visibleGlobalPolicies` derived-visibility (`ts/moves/move-{descriptor,registry}.ts`). **Inc 2**
@@ -415,9 +415,18 @@ vs later where it helps.
   + a Goals tier (intent presets → concrete `C_class` + an effort-lever strip) in `web/src/panels/MovesSection.tsx`.
   **Inc 3** (global-policy surfacing) — a shared "Sampler tuning" area rendering only the policies an active
   move depends on (band width / attachment rule / β + the headline "Preserve alignments when DB-safe").
-  Gates: `web` vitest (`config-flags.test.ts`: default-byte-identical manifest + preset→C_class + derived-visibility),
-  `ts/__tests__/move-policy-visibility.test.ts`, root tsc + guards green. **Deferred: inc 4** (per-class
-  ESS-per-second dashboard guidance) — needs the per-class structure-ESS on the live dashboard.
+  **Inc 4** (per-class ESS guidance, SHIPPED 2026-07-11) — a live-dashboard "Mixing efficiency" strip: the
+  ALREADY-tracked structure/scalar ESS **per move class as ESS-per-second** + a plain-language "a class is
+  starving → raise its effort lever" line. DB-NEUTRAL diagnostics READOUT (byte-identical runs). The worker
+  (`sampler.worker.ts:computeClassEss`) combines per-class ESS (alignment/topology trace ESS guarded against
+  frozen quantities, branch-length tree-length ESS, param bottleneck ESS) with per-class wall-clock (grouped
+  `trace.wallClockByMoveType`) into an additive `RunSummary.classEss`; the pure `web/src/panels/ess-guidance.ts`
+  (`buildClassEssRates`/`deriveEssGuidance`, flags a class ≥2× below the median of the others + names its
+  `--class-weight-*` lever) renders via `DashboardPanel.tsx:ClassEssPanel`. ONLY "Auto-balance classes"
+  (off-by-default cross-class adaptation) remains deferred.
+  Gates: `web` vitest (`config-flags.test.ts`: default-byte-identical manifest + preset→C_class + derived-visibility;
+  `ess-guidance.test.ts`: 8 lag-derivation tests), `ts/__tests__/move-policy-visibility.test.ts`, root tsc +
+  web tsc + web build green.
   **Negation-boolean encoding — FIXED (2026-07-11):** the web previously emitted `--no-…` negation booleans
   (`realignOnlyWhenNecessary`, `minimalRealignEnvelope`, `gtrNormalize`, `cmixtureNormalize`) as literal `false`
   (`!!undefined`), so the "preserve alignments" toggle was reflective and the DEFAULT manifest silently disabled
