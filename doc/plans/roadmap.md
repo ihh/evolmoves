@@ -80,7 +80,7 @@ Evidence cells are condensed to a status + a pointer; the full per-feature detai
 | F2.10 Minimal envelopes for topology-change realignment | ✓ | Both parts WIRED into live SPRA/NNIA + **DEFAULT-ON (2026-07-10)**, toggle off with `--no-realign-only-when-necessary` / `--no-minimal-realign-envelope`. Part 1 (`realignOnlyWhenNecessary`) + Part 2 (`minimalRealignEnvelope`, frame-invariant symmetric pins). DB-validated: `_stat_db_realign_only_when_necessary` (maxDev 0.192), `_stat_db_minimal_envelope` NNIA + combined-both-flags + PGA 4-taxon flux gates (all maxZ<4). §3 Kernel. |
 | F2.11 Neural-guided MCMC proposals (RLOO) | ~ | Seam + trajectory logging shipped (always-off, bit-identical); offline REINFORCE+RLOO training unbuilt. `doc/plans/nn-kernel-kickoff.md`, `doc/proposals/nn-mcmc-proposal-plan.md`. §3 Kernel. |
 | F2.12 Branch-specific parameters (plugin machinery) | ✓ | Route-A prefels splice; branch-ω + branch-SITE ω shipped. |
-| F2.13 Substitution-axis selection / heterotachy (S0/S1) | ~ | Codon site-ω (FUBAR), RASER global-ν + per-site ν, branch-ω, branch-site-ω all shipped; **trace-averaged OutputType→renderer plumbing shipped** (`ts/output-renderers.ts` + `ts/plugin-reports.ts`; per-site/per-node reports render from the trace); **expected switch-count** (Van Loan `node-quantity`) shipped; **Rate4Site per-site rate posterior shipped** (`ts/substmodels/rate4site.ts`, `--rate4site`; empirical-Bayes per-site relative-rate `site-quantity` over the +Γ grid); **MutSel mutation-selection codon model shipped** (`ts/substmodels/mutsel.ts`, `\secref{mutsel}`, `--sample-mutsel`; HKY mutation × Halpern-Bruno fixation on per-AA fitness; flat-fitness→neutral bit-check + reversibility + `_stat_db_mutsel`). Remaining: branch-site SBC + moving-topology/alignment. §3 Substitution. |
+| F2.13 Substitution-axis selection / heterotachy (S0/S1) | ~ | Codon site-ω (FUBAR), RASER global-ν + per-site ν, branch-ω, branch-site-ω all shipped; **trace-averaged OutputType→renderer plumbing** + **expected switch-count** (Van Loan `node-quantity`) shipped; **Rate4Site per-site rate posterior** (`--rate4site`) + **MutSel mutation-selection codon model** (`--sample-mutsel`, `\secref{mutsel}`) shipped; **branch-site-ω generative SBC + moving-ALIGNMENT shipped** (`_stat_branch_site_omega_sbc` + born-only column repair `branch-site-omega-repair.ts` + `_stat_db_branch_site_omega_moving` + `--branch-site-omega-moving`). Remaining: branch-site moving-TOPOLOGY (⊘ documented deferral — foreground-clade monophyly across topology moves). §3 Substitution. |
 
 ### F3 — Tree priors, clocks, calibration, phylodynamics
 
@@ -293,8 +293,16 @@ vs later where it helps.
 
 **Later**
 - **F2.13**: ~~expected switch-count via full Nielsen-2002 stochastic mapping~~ **SHIPPED
-  (2026-07-10)** (Van Loan block-exponential expected count → `node-quantity` report); still open —
-  branch-site SBC + moving-topology/alignment (v1 fixed) · *(M–L)*.
+  (2026-07-10)** (Van Loan block-exponential expected count → `node-quantity` report).
+  ~~branch-site SBC + moving-alignment~~ **SHIPPED (2026-07-10)**: `_stat_branch_site_omega_sbc`
+  (rank-uniformity over ω0, ω2, the 4 class weights) + the born-only column repair
+  (`ts/substmodels/branch-site-omega-repair.ts`, `\secref{branchsite-moving-align}`, born columns
+  re-seated from the Cat(w) prior; DB-gated by `branch-site-omega-repair.test.ts` exact born-seat
+  identity + `_stat_db_branch_site_omega_moving` synthetic-toggle flux gate; `--branch-site-omega-moving`).
+  **Moving-TOPOLOGY is a ⊘ documented deferral**: the foreground clade is a taxon set resolved through
+  the tree and is only well-defined where it stays monophyletic, so a topology move can break it —
+  co-sampling topology needs an added monophyly guard on the regraft (a named later increment; the
+  `cat-topology` pattern does NOT transfer because CAT classes carry no topology dependence) · *(M–L)*.
 - **F2.13 Rate4Site per-site rate** — SHIPPED (2026-07-10): `--rate4site` (`ts/substmodels/rate4site.ts`)
   is an empirical-Bayes per-site relative-rate posterior over the +Γ discretised-rate grid (Pupko et al.
   2002 / Mayrose et al. 2004), rendered as a `site-quantity` trace report (posterior-mean rate + 95%
