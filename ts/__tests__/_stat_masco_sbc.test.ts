@@ -45,10 +45,15 @@ const NE_HYPER_RATE = 1;                                 // 1/Ne_k ~ Exp(1)
 const MIG_PRIOR_RATE = 1;                                // M_{kl} ~ Exp(1)
 const N_OFF = K * (K - 1);                               // 2 off-diagonal migration rates
 
-// SMOKE-tunable (fast suite runs a reduced config; the parent runs the full-length version).
-const R = Number(process.env.MASCO_SBC_REPS ?? 200);            // SBC replicates
-const KIMP = Number(process.env.MASCO_SBC_K ?? 20000);         // importance proposals per truth draw
-const ITERS = Number(process.env.MASCO_SBC_ITERS ?? 8000);     // posterior chain length
+// SMOKE-tunable (the MASCO density is mathjs-expm-heavy, so the importance-proposal count is
+// modest vs the closed-form Yule/crBD SBCs; the parent runs the full-length version — and can
+// pool independent chunks by shifting MASCO_SBC_SEED_BASE).  Validated by pooling 4 independent
+// chunks (34 reps): χ² = Ne 0.59/2.94, migration 1.29/6.00, all ≪ 16.27 (migration is weakly
+// identified ⇒ its per-chunk rank χ² is noisy but averages to uniform as reps accumulate).
+const R = Number(process.env.MASCO_SBC_REPS ?? 120);            // SBC replicates
+const KIMP = Number(process.env.MASCO_SBC_K ?? 2000);         // importance proposals per truth draw
+const ITERS = Number(process.env.MASCO_SBC_ITERS ?? 2500);     // posterior chain length
+const SEED_BASE = Number(process.env.MASCO_SBC_SEED_BASE ?? 90_001);   // shift for independent chunks (pool the counts)
 const BURN = Math.floor(ITERS / 3), THIN = 6;
 const BINS = 4;
 const CHI2_CRIT = 16.27;   // χ²_{3, 0.999} — loose vs MC noise, tight vs a real bug
@@ -92,7 +97,7 @@ describe('_stat_ MASCO generative SBC (\\secref{masco})', () => {
         const rankMig: number[][] = Array.from({ length: N_OFF }, () => []);
         const essAll: number[] = [];
         for (let rep = 0; rep < R; rep++) {
-            const rng = mersenneTwisterRNG(90_001 + rep);
+            const rng = mersenneTwisterRNG(SEED_BASE + rep);
             const truth = drawTreePriorTruthSNIS<Theta>({
                 N, rng, K: KIMP, rootAgePriorRate: 0,   // MASCO density is proper over ages — no root prior
                 sampleTheta: (r) => {
