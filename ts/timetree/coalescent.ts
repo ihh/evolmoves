@@ -74,17 +74,50 @@ export function coalescentLogDensity(internalAgesAsc: number[], N: number, Ne: R
  * induced marginal the PRODUCT of this density and the user's; conditioning the tree prior on the
  * root age (dividing by this marginal) leaves the user's density as the only prior on that node.
  *
- * At `N=2` it reduces to `Exp(1/Ne)`.  EXACT for modest `N`; the partial-fraction form suffers
- * catastrophic cancellation for very large `N` (a documented limit).  The general INTERNAL-node
- * marginal (non-root calibrated clade) needs ranked-history counts / conditional reconstructed
- * densities and is deferred (sharing the FBD conditioned-tree machinery, `\secref{fbd}`).
+ * At `cladeSize=2` it reduces to `Exp(1/Ne)`.  EXACT for modest sizes; the partial-fraction form
+ * suffers catastrophic cancellation for very large sizes (a documented limit).
+ *
+ * The SAME hypoexponential is the marginal age of the MRCA of ANY size-`cladeSize` monophyletic
+ * SUB-CLADE, by Kingman's sampling-consistency (the sub-genealogy of a subsample is itself a
+ * `cladeSize`-coalescent, so its root — the calibrated node — has this density);
+ * {@link coalescentInternalAgeMarginalLogDensity} is that shared core, with the whole-tree root the
+ * `cladeSize=N` case (see the internal-node docstring for the one approximation it makes).
  */
 export function coalescentRootAgeMarginalLogDensity(N: number, Ne: Real, age: Real): Real {
     if (!Number.isInteger(N) || N < 2) throw new Error(`coalescentRootAgeMarginalLogDensity: need N≥2 leaves, got ${N}`);
+    return coalescentInternalAgeMarginalLogDensity(N, Ne, age);
+}
+
+/**
+ * Heled-Drummond calibrated-tree-prior marginal for a NON-ROOT internal clade
+ * (`\secref{calibratedtreeprior}`, internal-node paragraph): the marginal log-density of the age of
+ * the MRCA of a monophyletic clade of `cladeSize` (≥2) leaves, under the constant-size Kingman
+ * coalescent.  By Kingman's sampling-consistency (the genealogy of any subsample is itself a Kingman
+ * coalescent on that subsample), the MRCA age of the clade is the hypoexponential
+ * `Σ_{k=2}^{cladeSize} X_k`, `X_k ~ Exp(C(k,2)/Ne)` — the SAME closed form as the root marginal with
+ * `N → cladeSize` (so `cladeSize = N` is bit-identical to {@link coalescentRootAgeMarginalLogDensity},
+ * and the two share this implementation).  Density via the distinct-rate partial-fraction mixture,
+ * evaluated with the smallest rate factored out for numerical range; at `cladeSize=2` it is
+ * `Exp(1/Ne)`.
+ *
+ * SCOPE / approximation.  This is the marginal of the clade-MRCA age WITHOUT conditioning on the
+ * clade being monophyletic (which the calibration term also imposes).  The two coincide at the root
+ * (`cladeSize = N`, where monophyly is automatic — the correction is EXACT there); for a proper
+ * internal clade the monophyly-conditioned marginal differs and needs the ranked-history counting of
+ * the conditioned reconstructed tree (a named, deferred increment sharing the FBD conditioned-tree
+ * machinery, `\secref{fbd}`).  This sampling-consistency form is the tractable hypoexponential the
+ * correction uses; being an APPROXIMATION of the monophyly-conditioned marginal, it removes MOST of
+ * the internal-clade double count and reduces to the exact naive form's target only in mixing, never
+ * introducing bias beyond the (bounded) monophyly-conditioning term it omits.
+ */
+export function coalescentInternalAgeMarginalLogDensity(cladeSize: number, Ne: Real, age: Real): Real {
+    if (!Number.isInteger(cladeSize) || cladeSize < 2) {
+        throw new Error(`coalescentInternalAgeMarginalLogDensity: need cladeSize≥2, got ${cladeSize}`);
+    }
     if (!(Ne > 0) || !Number.isFinite(Ne)) return -Infinity;
     if (!Number.isFinite(age) || age < 0) return -Infinity;
     const lam: Real[] = [];
-    for (let k = 2; k <= N; k++) lam.push((k * (k - 1)) / (2 * Ne));   // ascending; λ_2 = 1/Ne smallest
+    for (let k = 2; k <= cladeSize; k++) lam.push((k * (k - 1)) / (2 * Ne));   // ascending; λ_2 = 1/Ne smallest
     const lamMin = lam[0];
     // f(t) = e^{−λ_min t} · Σ_k C_k λ_k e^{−(λ_k−λ_min) t}  (factor the smallest rate for range).
     let sum = 0;
@@ -105,14 +138,27 @@ export function coalescentRootAgeMarginalLogDensity(N: number, Ne: Real, age: Re
  * `coalescent.Ne` slot (the `constantCoalescentTerm` case).
  */
 export function coalescentRootAgeMarginalProvider(N: number, fixedNe?: Real): (age: Real, state: ChainState) => Real {
+    return coalescentInternalAgeMarginalProvider(N, fixedNe);
+}
+
+/**
+ * A `treePriorMarginalLogDensity` provider for a NON-ROOT internal-clade calibration under the
+ * constant-size coalescent (`\secref{calibratedtreeprior}`, internal-node case): returns
+ * `log P_tree,marg(t_MRCA)` = {@link coalescentInternalAgeMarginalLogDensity} at the calibrated age
+ * for a clade of `cladeSize` leaves, reading `Ne` from a fixed value or the sampled `coalescent.Ne`
+ * slot.  With `cladeSize = N` this is the whole-tree root provider (they share one implementation;
+ * {@link coalescentRootAgeMarginalProvider} delegates here).  See the density docstring for the
+ * sampling-consistency approximation the internal case makes.
+ */
+export function coalescentInternalAgeMarginalProvider(cladeSize: number, fixedNe?: Real): (age: Real, state: ChainState) => Real {
     return (age: Real, state: ChainState): Real => {
         let Ne = fixedNe;
         if (Ne === undefined) {
             const slot = state.extra.get('coalescent.Ne');
-            if (slot === undefined) throw new Error('coalescentRootAgeMarginalProvider: no fixed Ne and coalescent.Ne slot absent');
+            if (slot === undefined) throw new Error('coalescentInternalAgeMarginalProvider: no fixed Ne and coalescent.Ne slot absent');
             Ne = (slot.value as number[])[0];
         }
-        return coalescentRootAgeMarginalLogDensity(N, Ne, age);
+        return coalescentInternalAgeMarginalLogDensity(cladeSize, Ne, age);
     };
 }
 

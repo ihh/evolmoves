@@ -29,6 +29,7 @@ import type { BeastTaxon } from './io/beast-xml';
 // dependency now lives entirely in `ts/io/file-resolver.ts`, so a browser/Worker
 // bundle that supplies a `mapFileResolver` never pulls a node builtin in here.
 import { FileResolver, fsFileResolver } from './io/file-resolver';
+import { parseSamplingDate } from './io/decimal-year';
 
 /** F1.6 registry entry: one declared annotation kind. */
 export interface LeafAnnotationSpec {
@@ -170,6 +171,13 @@ export function coerceLeafAnnotationValue(
         return { value: valueStr.trim() };
     }
     if (spec.valueType === 'number') {
+        // F3.5: the tip-date feature accepts a CALENDAR date string (YYYY-MM-DD / YYYY-MM / YYYY)
+        // in addition to a bare decimal year; a bare number stays byte-identical to `parseFloat`.
+        if (kind === 'sampling.date') {
+            const r = parseSamplingDate(valueStr);
+            if ('error' in r) return { error: `value '${valueStr}' for kind '${kind}': ${r.error}` };
+            return { value: r.value };
+        }
         const n = parseFloat(valueStr);
         if (Number.isNaN(n)) return { error: `value '${valueStr}' for kind '${kind}' is not a number` };
         return { value: n };

@@ -999,13 +999,20 @@ See `doc/plugin-author-guide.md` for the one-page reference.  Briefly:
   prior on the calibrated age ⇒ the calibration density is the ONLY prior there). Absent (default) ⇒
   naive, **bit-identical** (Object.is-pinned). `coalescent.ts` `coalescentRootAgeMarginalLogDensity`
   (the TMRCA hypoexponential `Σ Exp(C(k,2)/Ne)`, the "double-counted marginal") + `...MarginalProvider`.
-  CLI `--calibrate-correction`: v2 supports a **root-age** calibration (taxa = all leaves) under the
-  DEFAULT constant coalescent; non-root/non-coalescent refused (general internal-node marginal needs
-  ranked-history counts — deferred, shares FBD's conditioned-tree machinery). Spec: NEW
+  CLI `--calibrate-correction` under the DEFAULT constant coalescent: a **root-age** calibration (taxa =
+  all leaves, EXACT) AND — **NON-ROOT internal-clade SHIPPED 2026-07-10** —
+  `coalescentInternalAgeMarginalLogDensity(cladeSize,Ne,age)` (the SAME hypoexponential with N→cladeSize;
+  the root fn now delegates to it) + `coalescentInternalAgeMarginalProvider`, the SAMPLING-CONSISTENCY
+  (sub-genealogy) marginal on the clade-MRCA age — EXACT at the root, and for a proper internal clade it
+  omits only the bounded MONOPHYLY-CONDITIONING term (the exact ranked-history version stays deferred,
+  shares FBD's conditioned-tree machinery). Non-coalescent tree priors still refused. Spec: NEW
   `\secref{calibratedtreeprior}` in `doc/tex/phylodynamics.tex` (appendix waiver; references main-body
-  `\secref{nodecalibration}`, NOT edited). Tests: `calibration-hd.test.ts` (N=2/3/4 marginal cross-check
-  vs independent partial-fraction + integrate-to-1 + corrected−naive=−marginal to 12dp + default
-  bit-identical pin) + `_stat_calibration_recovery.test.ts` (prior-only: CORRECTED root age recovers the
+  `\secref{nodecalibration}`, NOT edited; the internal-node paragraph documents the sampling-consistency
+  sub-genealogy marginal `\eqref{eq:coalinternalmarginal}`). Tests: `calibration-hd.test.ts` (N=2/3/4
+  marginal cross-check vs independent partial-fraction + integrate-to-1 + corrected−naive=−marginal to
+  12dp + default bit-identical pin; PLUS the internal-clade block: cladeSize=N bit-reduces to the root
+  marginal, cladeSize 2/3 closed forms, integrate-to-1, corrected−naive=−internal-marginal on a non-root
+  node-3 clade) + `_stat_calibration_recovery.test.ts` (prior-only: CORRECTED root age recovers the
   lognormal mean 1.124/1.133 + var + quantiles; NAIVE reproduces the product-density mean 0.890/0.895,
   a real bias). `\cite{HeledDrummond2012}`.
 
@@ -1128,7 +1135,11 @@ See `doc/plugin-author-guide.md` for the one-page reference.  Briefly:
   (node-time moves sample the serial-coalescent internal-age law, MH-vs-grid mean+TV).
 - Deferred (named): **FBD** / birth-death-sampling (Stadler 2010 / Heath 2014 — SHIPPED, see
   `\secref{fbdsa}` above); sampled tip-date UNCERTAINTY (**SHIPPED 2026-07-10, see next section**);
-  calendar-date string parsing (numeric decimal-year only, still open).
+  calendar-date string parsing (**SHIPPED 2026-07-10:** `ts/io/decimal-year.ts` `parseSamplingDate` —
+  `--dates`/`--date-uncertainty` accept `YYYY-MM-DD`/`YYYY-MM`/`YYYY` [→decimal year via
+  `year+(dayOfYear−1)/daysInYear`, leap-aware, Jan1→year.0; coarser forms → interval midpoint], a bare
+  decimal year stays byte-identical; wired at `coerceLeafAnnotationValue('sampling.date')`. Tests
+  `decimal-year.test.ts` + `dates-calendar-equivalence.test.ts`).
 
 ### F3.5 sampled tip-date uncertainty (leaf-age prior + bounded move) — SHIPPED (2026-07-10, spec-first)
 - **The uncertain-date extension of the serial coalescent**: a tip's sampling date can be a RANDOM
@@ -1158,7 +1169,8 @@ See `doc/plugin-author-guide.md` for the one-page reference.  Briefly:
   requires-`--dates` error; determinism) + `_stat_db_tip_date.test.ts` (DB gate: the tip-date slide + node
   moves sample the correct (t_B,t_R) joint on a 2-leaf uniform-prior fixture vs a 2-D grid — the
   `_stat_db_serial_coalescent` methodology; meanB/meanR match, TV<0.05; SMOKE-tunable via `TIP_DATE_DB_ITERS`).
-- **Deferred (named):** calendar-date string parsing (numeric decimal-year only); FBD/BDSKY compose with
+- **Deferred (named):** calendar-date string parsing (**SHIPPED 2026-07-10** — `ts/io/decimal-year.ts`,
+  `--dates`/`--date-uncertainty` bounds accept `YYYY-MM-DD`/`YYYY-MM`/`YYYY`); FBD/BDSKY compose with
   uncertain ages but a leaf age crossing 0 (more recent than the reference tip) is untested there (the
   coalescent/MASCO family is the validated v1 target).
 
