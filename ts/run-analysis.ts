@@ -1353,8 +1353,8 @@ export async function buildAnalysisConfig(
             // from the WHOLE trace (not just the final state) for the active reporting plugins.
             // Off ⇒ sampledExtras undefined ⇒ byte-identical result path.
             recordSampledExtras: !!(opts.sampleSiteOmega || opts.sampleRaserPersite || opts.branchSiteOmega
-                || opts.bdsir || opts.phydyn || opts.growthCoalescentExp || opts.growthCoalescentLogistic
-                || opts.bdmm),
+                || opts.rate4site || opts.bdsir || opts.phydyn || opts.growthCoalescentExp
+                || opts.growthCoalescentLogistic || opts.bdmm),
             logScaleBound: scaleBound,
             forwardMemoryBudget,
             priorTerms: priorTerms.length > 0 ? priorTerms : undefined,
