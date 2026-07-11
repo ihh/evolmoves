@@ -796,6 +796,8 @@ exports[`EvolBrew plugin registry matches the snapshot (version-independent body
       ],
       "optionKeys": [
         "bdmmDemeData",
+        "bdmmIntervals",
+        "bdmmChangeTimes",
         "bdmmRho",
         "bdmmReSd",
         "bdmmDeltaPrior",
@@ -819,7 +821,7 @@ exports[`EvolBrew plugin registry matches the snapshot (version-independent body
       ],
       "parameters": [
         {
-          "description": "Per-type effective reproduction number (length-K vector).",
+          "description": "Per-type (and, with --bdmm-intervals L>1, per-interval time-skyline) effective reproduction number (length-L·K vector, interval-major).",
           "displayName": "Per-type R_e",
           "name": "bdmm.Re",
           "semanticType": "positive-real",
