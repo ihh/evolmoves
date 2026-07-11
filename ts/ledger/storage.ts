@@ -60,6 +60,12 @@ export interface BlockRecord {
 export interface KeyClaimRecord { claim: KeyClaim; createdAt: number; }
 export interface ReputationRecord { signerId: string; reputation: number; updatedAt: number; }
 
+/** A recorded BURN: a signer caught contributing an invalid/dishonest block forfeits accrued rank (see
+ *  `./rank`).  Append-only ledger state; the fraud-proof that JUSTIFIES a burn is the dispute/bisection
+ *  protocol (a separate, deferred piece) — this record is only its durable OUTCOME, consumed by the rank
+ *  formula (which keys on `signer` alone; `blockId`/`reason` are provenance). */
+export interface BurnRecord { signer: string; blockId?: string; reason?: string; at: number; }
+
 /**
  * The persistence port.  A handler receives one of these; it is the ONLY way a handler touches state.
  * Query shapes are chosen so each maps to a single-partition DynamoDB access:
@@ -86,6 +92,11 @@ export interface StoragePort {
 
     getReputation(signerId: string): Promise<number>;
     putReputations(rs: ReputationRecord[]): Promise<void>;
+
+    /** Record a burn (append-only). */
+    putBurn(b: BurnRecord): Promise<void>;
+    /** All recorded burns (the rank recompute reads these). */
+    listBurns(): Promise<BurnRecord[]>;
 }
 
 /** In-memory {@link StoragePort} — zero-dependency, for tests + local dev.  A SqliteStore (same interface,
@@ -95,6 +106,7 @@ export class InMemoryStore implements StoragePort {
     private blocks = new Map<string, BlockRecord>();
     private keyclaims: KeyClaimRecord[] = [];
     private reputation = new Map<string, number>();
+    private burns: BurnRecord[] = [];
 
     async putManifest(m: ManifestRecord) { this.manifests.set(m.manifestId, m); }
     async getManifest(id: string) { return this.manifests.get(id) ?? null; }
@@ -125,4 +137,7 @@ export class InMemoryStore implements StoragePort {
 
     async getReputation(signerId: string) { return this.reputation.get(signerId) ?? 0; }
     async putReputations(rs: ReputationRecord[]) { for (const r of rs) this.reputation.set(r.signerId, r.reputation); }
+
+    async putBurn(b: BurnRecord) { this.burns.push(b); }
+    async listBurns() { return [...this.burns]; }
 }

@@ -9,6 +9,7 @@ import { type SignedBlock, type KeyClaim, type LedgerTier, blockId, verifyBlock,
 import { verifyBytes } from './identity';
 import type { StoragePort, BlockRecord, ManifestRecord } from './storage';
 import { computeReputation, type Endorsement } from './reputation';
+import { verifyProofOfWork } from './antispam';
 
 // --- submitManifest: anyone who signs may post a problem ---
 
@@ -66,7 +67,19 @@ export async function getBoard(store: StoragePort, token: string): Promise<{ ok:
 
 export type PostResult = { status: 'discovery' | 'confirmation' | 'rejected'; reason?: string; blockId?: string };
 
-export async function postBlock(store: StoragePort, signed: SignedBlock, now: number): Promise<PostResult> {
+/** `postBlock` options.  `powBits` is the anti-spam proof-of-work difficulty (leading zero bits required on the
+ *  `(blockId, signer, nonce)` challenge — see `./antispam`); `0` (default) ⇒ PoW disabled ⇒ any/no nonce is
+ *  accepted (backward-compatible with pre-anti-spam callers). */
+export interface PostBlockOptions { powBits?: number; }
+
+export async function postBlock(store: StoragePort, signed: SignedBlock, now: number, opts: PostBlockOptions = {}): Promise<PostResult> {
+    // Anti-spam gate FIRST — a single hash, cheaper than the Ed25519 verify, so garbage sheds before the
+    // expensive checks.  Bound to (blockId, signer): a nonce is specific to this transition AND this signer,
+    // so it cannot be precomputed, reused across distinct blocks, or free-ridden off the feed by a copier.
+    const powBits = opts.powBits ?? 0;
+    if (powBits > 0 && !verifyProofOfWork(blockId(signed), signed.signer, signed.powNonce ?? '', powBits)) {
+        return { status: 'rejected', reason: 'insufficient proof-of-work' };
+    }
     if (!verifyBlock(signed)) return { status: 'rejected', reason: 'invalid signature' };
     const manifest = await store.getManifest(signed.manifestHash);
     if (!manifest) return { status: 'rejected', reason: 'unknown manifest' };

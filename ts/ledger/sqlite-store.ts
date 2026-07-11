@@ -7,7 +7,7 @@
  * CLI only).
  */
 import Database from 'better-sqlite3';
-import type { StoragePort, ManifestRecord, BlockRecord, KeyClaimRecord, ReputationRecord, PostAttestation } from './storage';
+import type { StoragePort, ManifestRecord, BlockRecord, KeyClaimRecord, ReputationRecord, PostAttestation, BurnRecord } from './storage';
 import type { SignedBlock, KeyClaim, LedgerTier } from './block';
 
 interface ManifestRow { manifestId: string; manifest: string; ownerPubkey: string; ownerSig: string; email: string | null; epochSize: number; tier: string; createdAt: number; dataToken: string; boardToken: string; admin: string | null; }
@@ -37,6 +37,7 @@ export class SqliteStore implements StoragePort {
             CREATE INDEX IF NOT EXISTS blocks_by_manifest ON blocks(manifestId);
             CREATE TABLE IF NOT EXISTS keyclaims (id INTEGER PRIMARY KEY AUTOINCREMENT, claim TEXT, createdAt INTEGER);
             CREATE TABLE IF NOT EXISTS reputation (signerId TEXT PRIMARY KEY, reputation REAL, updatedAt INTEGER);
+            CREATE TABLE IF NOT EXISTS burns (id INTEGER PRIMARY KEY AUTOINCREMENT, signer TEXT, blockId TEXT, reason TEXT, at INTEGER);
         `);
     }
 
@@ -97,6 +98,14 @@ export class SqliteStore implements StoragePort {
     async putReputations(rs: ReputationRecord[]): Promise<void> {
         const stmt = this.db.prepare('INSERT OR REPLACE INTO reputation VALUES (@signerId,@reputation,@updatedAt)');
         this.db.transaction((rows: ReputationRecord[]) => { for (const r of rows) stmt.run(r); })(rs);
+    }
+
+    async putBurn(b: BurnRecord): Promise<void> {
+        this.db.prepare('INSERT INTO burns (signer, blockId, reason, at) VALUES (?,?,?,?)').run(b.signer, b.blockId ?? null, b.reason ?? null, b.at);
+    }
+    async listBurns(): Promise<BurnRecord[]> {
+        return (this.db.prepare('SELECT signer, blockId, reason, at FROM burns').all() as { signer: string; blockId: string | null; reason: string | null; at: number }[])
+            .map((r) => ({ signer: r.signer, blockId: r.blockId ?? undefined, reason: r.reason ?? undefined, at: r.at }));
     }
 
     private toManifest(r: ManifestRow): ManifestRecord {

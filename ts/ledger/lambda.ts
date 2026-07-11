@@ -49,6 +49,8 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): LedgerDispa
             cooldownMs: Number(env.LEDGER_COOLDOWN_MS ?? 30_000),
         },
         alphaGpu: Number(env.LEDGER_GPU_ALPHA ?? 0.5),
+        powBits: Number(env.LEDGER_POW_BITS ?? 0),          // anti-spam PoW difficulty (0 ⇒ disabled)
+        burnPenalty: Number(env.LEDGER_BURN_PENALTY ?? 0),  // rank forfeit multiplier per burn (0 ⇒ total forfeit)
     };
 }
 
@@ -60,6 +62,7 @@ export function tableNamesFromEnv(env: NodeJS.ProcessEnv = process.env): DynamoT
         blocks: env.LEDGER_TABLE_BLOCKS ?? d.blocks,
         keyClaims: env.LEDGER_TABLE_KEYCLAIMS ?? d.keyClaims,
         reputation: env.LEDGER_TABLE_REPUTATION ?? d.reputation,
+        burns: env.LEDGER_TABLE_BURNS ?? d.burns,
     };
 }
 

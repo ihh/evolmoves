@@ -34,7 +34,7 @@ import {
     GetCommand, PutCommand, UpdateCommand, QueryCommand, ScanCommand, BatchWriteCommand,
 } from '@aws-sdk/lib-dynamodb';
 import { randomBytes, bytesToHex } from '@noble/hashes/utils.js';
-import type { StoragePort, ManifestRecord, BlockRecord, KeyClaimRecord, ReputationRecord, PostAttestation } from './storage';
+import type { StoragePort, ManifestRecord, BlockRecord, KeyClaimRecord, ReputationRecord, PostAttestation, BurnRecord } from './storage';
 import type { SignedBlock, KeyClaim } from './block';
 
 /** The four table names — injected so tests (DynamoDB Local) and prod (SAM-provisioned) name them freely. */
@@ -43,6 +43,7 @@ export interface DynamoTableNames {
     blocks: string;
     keyClaims: string;
     reputation: string;
+    burns: string;
 }
 
 /** GSI names — fixed (the SAM template creates them with these names); centralised so store + template agree. */
@@ -59,6 +60,7 @@ export function defaultTableNames(prefix: string): DynamoTableNames {
         blocks: `${prefix}-blocks`,
         keyClaims: `${prefix}-keyclaims`,
         reputation: `${prefix}-reputation`,
+        burns: `${prefix}-burns`,
     };
 }
 
@@ -189,6 +191,19 @@ export class DynamoDbStore implements StoragePort {
                 RequestItems: { [this.tables.reputation]: chunk.map((r) => ({ PutRequest: { Item: { ...r } } })) },
             }));
         }
+    }
+
+    // --- burns ---
+
+    async putBurn(b: BurnRecord): Promise<void> {
+        // Append-only; a generated id is the PK (like keyClaims — "just distinct").
+        const id = bytesToHex(randomBytes(16));
+        await this.doc.send(new PutCommand({ TableName: this.tables.burns, Item: { id, ...b } }));
+    }
+
+    async listBurns(): Promise<BurnRecord[]> {
+        const items = await this.scanAll<{ id: string } & BurnRecord>(this.tables.burns);
+        return items.map(({ signer, blockId, reason, at }) => ({ signer, blockId, reason, at }));
     }
 
     // --- helpers ---

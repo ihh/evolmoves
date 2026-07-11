@@ -111,6 +111,13 @@ export interface SignedBlock extends BlockClaim {
     code?: CodeProvenance;
     /** OPTIONAL provenance attestation: the coarse platform fingerprint (see {@link PlatformFingerprint}). */
     platform?: PlatformFingerprint;
+    /**
+     * OPTIONAL anti-spam proof-of-work nonce (see `./antispam`).  Like {@link code}/{@link platform} it rides
+     * ALONGSIDE the block: it is NOT part of {@link blockId} (the concordance invariant — the id stays a pure
+     * function of the transition) and NOT covered by the signature (it is a throwaway submission token, not a
+     * signed claim).  The server checks it against the (blockId, signer) PoW challenge when a difficulty is set.
+     */
+    powNonce?: string;
 }
 
 const BLOCK_DOMAIN = 'evolmoves-ledger-block/1';
@@ -201,7 +208,9 @@ export function signBlock(
  *  over {@link blockDigest}.  This makes the attestation NON-STRIPPABLE (dropping it flips the verify path so
  *  the signature no longer matches) and TAMPER-PROOF (mutating any field of code/platform changes the digest). */
 export function verifyBlock(block: SignedBlock): boolean {
-    const { signer, signature, code, platform, ...claim } = block;
+    // `powNonce` is destructured out (like code/platform) so the anti-spam token NEVER enters the signed
+    // digest — it rides alongside the block and is checked separately (see `./antispam`).
+    const { signer, signature, code, platform, powNonce: _pow, ...claim } = block;
     try {
         const digest = (code !== undefined && platform !== undefined)
             ? attestDigest(blockId(claim as BlockClaim), code, platform)

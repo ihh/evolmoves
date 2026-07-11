@@ -146,7 +146,7 @@ Evidence cells are condensed to a status + a pointer; the full per-feature detai
 | Agentic Layer 4 diagnose → propose-delta tuner (`propose_tuning`) | ✗ | Not started. Safe-delta-bounded. §3 Agentic. |
 | Agentic Layer 5 results narration (`summarize_results` reasoner) | ✗ | Tool wrapper exists; the narration reasoner is unbuilt. §3 Agentic. |
 | Autonomous mode (closed loop to convergence) | ✗ | Not started. §3 Agentic. |
-| Verifiable crowdsourcing ledger (client crypto + reproducibility firewall) | ~ | State-digest + Ed25519 + signed blocks + browser contributor identity + reproducibility firewall + **`buildBlock`/`runEpoch` wiring (`web/src/ledger/post-epoch.ts`) + L0/L1 server (`lambda`/`dispatch`/`storage`/`dynamodb-store`) + EigenTrust reputation** all SHIPPED (`ts/ledger/`); dispute/bisection game, rank formula, anti-spam, full audit-tier bit-exactness remain. §3 EvolBrew. |
+| Verifiable crowdsourcing ledger (client crypto + reproducibility firewall) | ~ | State-digest + Ed25519 + signed blocks + browser contributor identity + reproducibility firewall + **`buildBlock`/`runEpoch` wiring (`web/src/ledger/post-epoch.ts`) + L0/L1 server (`lambda`/`dispatch`/`storage`/`dynamodb-store`) + EigenTrust reputation + rank formula (forfeit-on-burn, `rank.ts`) + anti-spam (PoW-lite, `antispam.ts`)** all SHIPPED (`ts/ledger/`); dispute/bisection game + full audit-tier bit-exactness remain. §3 EvolBrew. |
 
 ---
 
@@ -401,8 +401,19 @@ wiring SHIPPED this session — `ts/ledger/`; see `doc/archive/evolbrew-roadmap.
   (`sampler.worker` submits each signed epoch); server (`lambda.ts`/`dispatch.ts`/`storage.ts`/
   `dynamodb-store.ts`) + EigenTrust reputation (`reputation.ts`) + capability URLs + mutual
   KeyClaim. DynamoDbStore is the remaining AWS deploy piece.
-- **Dispute/bisection fraud-proof protocol**; **rank formula** (forfeit-on-burn); **anti-spam**
-  (stake/PoW-lite); **log substrate** · *(L)* · *(remaining)*.
+- **✓ Rank formula (forfeit-on-burn) — SHIPPED**: `ts/ledger/rank.ts` `computeRanks` =
+  EigenTrust reputation × verified-work accrual × forfeit-on-burn, per consolidated key-cluster
+  (`rank = reputation·verifiedWork·burnPenalty^{#burns}`; verified work = `steps` credited to
+  confirmers + confirmed discoverers, wasm-f64 only). Burns are append-only ledger state
+  (`StoragePort.putBurn`/`listBurns`, all three stores + the SAM `BurnsTable`), written by the
+  deferred dispute/bisection protocol; read routes `GET /rankboard` + `/rank?signer=` (`dispatch.ts`;
+  `LEDGER_BURN_PENALTY`, default 0 = total forfeit). Tests `ledger-rank.test.ts`.
+- **✓ Anti-spam (PoW-lite) — SHIPPED**: `ts/ledger/antispam.ts` hashcash leading-zero-bits
+  challenge bound to `(blockId, signer)`, verified server-side in `postBlock` (`LEDGER_POW_BITS`,
+  default 0 = disabled ⇒ backward-compatible). Stateless, cheap to verify, no rank dependency (does
+  not gate zero-rep newcomers). `SignedBlock.powNonce` rides alongside (not in blockId/signature).
+  Tests `ledger-antispam.test.ts`.
+- **Dispute/bisection fraud-proof protocol** (the burn PRODUCER); **log substrate** · *(L)* · *(remaining)*.
 - **Audit tier** = the full Rust/WASM kernel + shared-libm (`ts/detmath.ts`) routing of all
   state-affecting exp/log/pow, for bit-exact cross-engine fraud proofs (mass tier ships
   first; measured V8-vs-JSC divergence documented in

@@ -3,8 +3,10 @@
  * `fetch`-based, so it runs unchanged in the browser (the web app posts each epoch's block) and in Node 18+
  * (the CLI, tests).  Thin typed wrappers over the server routes; `fetchImpl` is injectable for testing.
  */
-import { type SignedBlock, type KeyClaim, type BlockClaim, type PlatformFingerprint, type CodeProvenance, signBlock } from './block';
+import { type SignedBlock, type KeyClaim, type BlockClaim, type PlatformFingerprint, type CodeProvenance, signBlock, blockId } from './block';
+import { solveProofOfWork } from './antispam';
 import type { LedgerIdentity } from './identity';
+import type { RankRow } from './rank';
 import type { ManifestInput } from './ledger-handlers';
 import { gatherPlatform, kernelProvenance, type GpuAdapterInfo } from './platform';
 import { checkLedgerSafeManifest, tierForcingWarning, nonBindingWarning } from './ledger-safe';
@@ -36,6 +38,8 @@ export class LedgerClient {
     postKeyClaim(claim: KeyClaim) { return this.post<{ ok: boolean; reason?: string }>('/keyclaim', claim); }
     getWork(manifestId: string) { return this.get('/work?manifestId=' + encodeURIComponent(manifestId)); }
     getLeaderboard() { return this.get<{ signerId: string; repCpu: number; repGpu: number }[]>('/leaderboard'); }
+    getRankboard() { return this.get<RankRow[]>('/rankboard'); }
+    getRank(signer: string) { return this.get<RankRow>('/rank?signer=' + encodeURIComponent(signer)); }
     getData(token: string) { return this.get('/data/' + token); }
     getBoard(token: string) { return this.get('/board/' + token); }
 
@@ -68,10 +72,15 @@ export class LedgerClient {
         identity: LedgerIdentity,
         attest?: { code: CodeProvenance; platform: PlatformFingerprint },
         manifestOptions?: Record<string, unknown>,
+        powBits = 0,
     ) {
         const refusal = this.ledgerSafePreflight(manifestOptions);
         if (refusal) return Promise.resolve(refusal);
-        return this.postBlock(signBlock(identity, claim, attest));
+        const signed = signBlock(identity, claim, attest);
+        // Attach an anti-spam PoW nonce when the server requires one (bound to blockId+signer; rides alongside
+        // the block, not in the id or the signature — see `./antispam`).  0 ⇒ off (nothing to solve).
+        if (powBits > 0) signed.powNonce = solveProofOfWork(blockId(claim), signed.signer, powBits);
+        return this.postBlock(signed);
     }
 
     /** Convenience: post the block WITH a provenance attestation auto-filled from {@link kernelProvenance} +

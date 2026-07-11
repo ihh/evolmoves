@@ -214,6 +214,21 @@ Recent landmarks (do **not** re-open these as if open — they are done):
   (`StoragePort` → `DynamoDbStore`/`InMemoryStore`, EigenTrust reputation, mutual
   key-claims, capability URLs, a shared `dispatch.ts` route table used by both the
   node:http shell and the Lambda adapter); infra-as-code (AWS SAM) in `infra/ledger/`.
+  **Rank + anti-spam SHIPPED (2026-07-10):** `ts/ledger/rank.ts` `computeRanks` =
+  EigenTrust reputation × verified-work accrual × forfeit-on-burn per consolidated
+  key-cluster (`rank = reputation·verifiedWork·burnPenalty^{#burns}`; verified work =
+  block `steps` credited to confirmers + confirmed discoverers, wasm-f64 only; product
+  ⇒ trust-without-work and work-without-trust both rank ~0); burns are append-only ledger
+  state (`StoragePort.putBurn`/`listBurns`, all three stores + SAM `BurnsTable`), written
+  by the deferred dispute/bisection protocol (NOT built — out of scope); read routes
+  `GET /rankboard` + `/rank?signer=` (`LEDGER_BURN_PENALTY`, default 0 = total forfeit).
+  `ts/ledger/antispam.ts` = PoW-lite (hashcash leading-zero-bits) bound to `(blockId,
+  signer)`, verified in `postBlock` (`LEDGER_POW_BITS`, default 0 = disabled ⇒
+  backward-compatible; `SignedBlock.powNonce` rides alongside, not in blockId/signature);
+  stateless + cheap-to-verify + no rank gate on newcomers. The SERVER stays
+  plugin-agnostic (no burn-submission endpoint; a burn is a fraud-proof OUTCOME, not a
+  server judgement). Tests `ledger-{rank,antispam}.test.ts`. Still remaining:
+  dispute/bisection fraud-proof protocol + full audit-tier bit-exactness.
 - **Reproducibility firewall**: the kernel is a pure function of (manifest, checkpoint) —
   no env vars, wall-clock, filesystem, or ambient randomness reach kernel moves, enforced
   by `ts/__tests__/kernel-firewall-guard.test.ts`. Blocks are content-addressed; a block

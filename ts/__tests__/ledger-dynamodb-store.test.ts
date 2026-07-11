@@ -52,7 +52,7 @@ maybe('DynamoDbStore (against DynamoDB Local)', () => {
 
     beforeEach(async () => {
         const uniq = `t${Date.now()}${Math.floor(Math.random() * 1e6)}`;
-        tables = { manifests: `${uniq}-manifests`, blocks: `${uniq}-blocks`, keyClaims: `${uniq}-keyclaims`, reputation: `${uniq}-reputation` };
+        tables = { manifests: `${uniq}-manifests`, blocks: `${uniq}-blocks`, keyClaims: `${uniq}-keyclaims`, reputation: `${uniq}-reputation`, burns: `${uniq}-burns` };
         await createTables(base, tables);
         store = new DynamoDbStore(doc, tables);
     });
@@ -177,6 +177,12 @@ async function createTables(base: DynamoDBClient, t: DynamoTableNames): Promise<
         BillingMode: 'PAY_PER_REQUEST',
         AttributeDefinitions: [{ AttributeName: 'signerId', AttributeType: 'S' }],
         KeySchema: [{ AttributeName: 'signerId', KeyType: 'HASH' }],
+    }));
+    await base.send(new CreateTableCommand({
+        TableName: t.burns,
+        BillingMode: 'PAY_PER_REQUEST',
+        AttributeDefinitions: [{ AttributeName: 'id', AttributeType: 'S' }],
+        KeySchema: [{ AttributeName: 'id', KeyType: 'HASH' }],
     }));
     for (const name of Object.values(t)) await waitUntilTableExists({ client: base, maxWaitTime: 30 }, { TableName: name });
 }
