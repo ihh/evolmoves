@@ -18,7 +18,10 @@ import { PairwiseAlignmentMap } from '../pairalign';
 import { ChainState, StateSlot } from '../priors';
 import { nodeTimesStateSlot, clockRatesStateSlot, rootStateSlot } from '../tree-state';
 import { calibrationLogDensity, nodeAgeCalibrationTerm } from '../timetree/calibration';
-import { coalescentRootAgeMarginalLogDensity, coalescentRootAgeMarginalProvider } from '../timetree/coalescent';
+import {
+    coalescentRootAgeMarginalLogDensity, coalescentRootAgeMarginalProvider,
+    coalescentInternalAgeMarginalLogDensity, coalescentInternalAgeMarginalProvider,
+} from '../timetree/coalescent';
 
 // 3-leaf timed tree: leaves 0,1,2 (A,B,C) at 0; node 3=MRCA(A,B) at 0.5; root 4 at 1.0.
 const tree: Tree = new Set<BranchKey>([
@@ -88,6 +91,91 @@ describe('coalescentRootAgeMarginalLogDensity (the double-counted marginal)', ()
             }
             expect(integral).toBeCloseTo(1.0, 2);   // |.-1| < 0.005
         }
+    });
+});
+
+describe('coalescentInternalAgeMarginalLogDensity (non-root clade, sampling-consistency)', () => {
+    it('reduces to the root marginal exactly when cladeSize = N (shared implementation)', () => {
+        const Ne = 0.8;
+        for (const N of [2, 3, 4, 6]) {
+            for (const t of [0.1, 0.7, 2.0]) {
+                expect(Object.is(
+                    coalescentInternalAgeMarginalLogDensity(N, Ne, t),
+                    coalescentRootAgeMarginalLogDensity(N, Ne, t),
+                )).toBe(true);
+            }
+        }
+    });
+
+    it('cladeSize=2 is Exp(1/Ne); cladeSize=3 is the two-rate hypoexponential', () => {
+        const Ne = 1.3;
+        for (const t of [0.1, 0.7, 2.0, 5.0]) {
+            expect(coalescentInternalAgeMarginalLogDensity(2, Ne, t)).toBeCloseTo(Math.log(1 / Ne) - t / Ne, 12);
+        }
+        const Ne3 = 0.8;
+        for (const t of [0.05, 0.3, 1.0, 2.5]) {
+            const f = (3 / (2 * Ne3)) * (Math.exp(-t / Ne3) - Math.exp(-3 * t / Ne3));
+            expect(coalescentInternalAgeMarginalLogDensity(3, Ne3, t)).toBeCloseTo(Math.log(f), 10);
+        }
+    });
+
+    it('integrates to 1 (a proper density) for cladeSize 2,3,4,5', () => {
+        for (const m of [2, 3, 4, 5]) {
+            const Ne = 0.9;
+            let integral = 0;
+            const dt = 0.002, tMax = 60;
+            for (let t = dt / 2; t < tMax; t += dt) {
+                const lp = coalescentInternalAgeMarginalLogDensity(m, Ne, t);
+                if (Number.isFinite(lp)) integral += Math.exp(lp) * dt;
+            }
+            expect(integral).toBeCloseTo(1.0, 2);   // |.-1| < 0.005
+        }
+    });
+
+    it('rejects cladeSize<2', () => {
+        expect(() => coalescentInternalAgeMarginalLogDensity(1, 1.0, 0.5)).toThrow(/cladeSize/);
+    });
+});
+
+describe('nodeAgeCalibrationTerm — Heled-Drummond correction on an INTERNAL clade (opt-in)', () => {
+    // Calibrate MRCA(A,B) = node 3 (an internal, non-root node) of the 3-leaf fixture.
+    const family = { kind: 'lognormal' as const, logMean: -0.7, logSd: 0.5 };
+    const Ne = 0.8;
+    const node3Age = (rootAge: number): number => Math.min(0.5, rootAge / 2);
+
+    it('corrected − naive = −log P_tree,marg(t_MRCA) using the internal (sub-genealogy) marginal', () => {
+        const naive = nodeAgeCalibrationTerm({ taxa: ['A', 'B'], family });
+        const corrected = nodeAgeCalibrationTerm({
+            taxa: ['A', 'B'], family,
+            treePriorMarginalLogDensity: coalescentInternalAgeMarginalProvider(2, Ne),   // clade size 2
+        });
+        for (const rootAge of [0.4, 1.0, 2.2]) {
+            const st = stateWithRootAge(rootAge);
+            const age = node3Age(rootAge);
+            const marg = coalescentInternalAgeMarginalLogDensity(2, Ne, age);
+            expect(corrected.logProb(st) - naive.logProb(st)).toBeCloseTo(-marg, 12);
+        }
+    });
+
+    it('DEFAULT (no correction) on the internal clade is bit-identical to the naive density', () => {
+        const naive = nodeAgeCalibrationTerm({ taxa: ['A', 'B'], family });
+        for (const rootAge of [0.4, 1.0, 2.2]) {
+            const st = stateWithRootAge(rootAge);
+            expect(Object.is(naive.logProb(st), calibrationLogDensity(node3Age(rootAge), 0, family))).toBe(true);
+        }
+    });
+
+    it('provider reads Ne from the sampled coalescent.Ne slot for an internal clade', () => {
+        const corrected = nodeAgeCalibrationTerm({
+            taxa: ['A', 'B'], family,
+            treePriorMarginalLogDensity: coalescentInternalAgeMarginalProvider(2),   // no fixed Ne
+        });
+        const rootAge = 1.0;
+        const st = stateWithRootAge(rootAge);
+        st.extra.set('coalescent.Ne', { kind: 'RealArray', value: [Ne] });
+        const age = node3Age(rootAge);
+        const naive = calibrationLogDensity(age, 0, family);
+        expect(corrected.logProb(st)).toBeCloseTo(naive - coalescentInternalAgeMarginalLogDensity(2, Ne, age), 12);
     });
 });
 

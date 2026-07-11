@@ -646,6 +646,7 @@ leaves point-dated) collapses \eqref{eq:tipdateaccept} to the fixed-date serial 
 
 % --- macros local to this section -------------------------------------
 \providecommand{\treemarg}{p_{\mathrm{tree}}}   % tree prior's marginal on a node age
+\providecommand{\clsize}{n_{\calset}}           % number of leaves in a calibrated clade
 
 \subsection{Calibrated tree prior (Heled--Drummond node-age correction)}
 \seclabel{calibratedtreeprior}
@@ -694,8 +695,25 @@ a hypoexponential with the (all distinct, strictly increasing) rates $\{\lambda_
 density is the distinct-rate partial-fraction mixture
 $\treemarg(t)=\sum_{\nlin}C_{\nlin}\lambda_{\nlin}e^{-\lambda_{\nlin}t}$,
 $C_{\nlin}=\prod_{j\neq \nlin}\lambda_{j}/(\lambda_{j}-\lambda_{\nlin})$; at $N=2$ it is
-$\mathrm{Exp}(1/\popsize)$.  The general {\em internal}-node marginal (a non-root calibrated clade)
-needs the conditional reconstructed-tree densities and ranked-history counts and is a named
-increment (again sharing the conditioned-tree machinery of \secref{fbd}); the naive multiplicative
-form of \secref{nodecalibration} remains the default, its bias mildest under this coalescent prior.
+$\mathrm{Exp}(1/\popsize)$.
+
+\paragraph{Internal-node marginal (sampling-consistency sub-genealogy).}
+For a {\em non-root} calibrated clade $\calset$ of $\clsize=|\calset|$ leaves, Kingman's
+sampling-consistency property --- the genealogy induced on any subsample of an $N$-tip coalescent is
+itself a Kingman coalescent on that subsample --- gives the marginal age of the clade MRCA as the
+{\em same} hypoexponential with $N$ replaced by $\clsize$,
+\begin{equation}
+\treemarg(\nodeage_{\mrca(\calset)})=\sum_{\nlin=2}^{\clsize}C_{\nlin}\lambda_{\nlin}e^{-\lambda_{\nlin}\nodeage},
+\qquad \lambda_{\nlin}=\binom{\nlin}{2}\big/\popsize,
+\eqnlabel{coalinternalmarginal}
+\end{equation}
+so $\clsize=N$ recovers \eqref{eq:coalrootmarginal} exactly.  This is the marginal of the clade-MRCA
+age {\em without} conditioning on $\calset$ being monophyletic (which the calibration also imposes);
+the two coincide at the root, where monophyly is automatic and the correction is exact.  For a proper
+internal clade the monophyly-{\em conditioned} marginal differs and requires the conditional
+reconstructed-tree densities / ranked-history counts of the conditioned-tree machinery of
+\secref{fbd}; that conditioning term is a named, deferred increment.  The correction of
+\eqref{eq:calibratedtreeprior} therefore uses \eqref{eq:coalinternalmarginal} for internal clades ---
+removing the bulk of the double count --- while the naive multiplicative form of
+\secref{nodecalibration} remains the {\em opt-out} default.
 \cite{HeledDrummond2012,Kingman1982}
