@@ -509,10 +509,27 @@ See `doc/plugin-author-guide.md` for the one-page reference.  Briefly:
   reverse-density identity on born + destroyed fixtures; fixed-alignment fields-inert bit-identical) +
   `_stat_db_cat_moving_align.test.ts` (exact profile-marginalised (alignment⊕partition) oracle). Also
   hardened `cat.profileSlide` against the κ·π→0 Dirichlet-density blowup (non-finite HR ⇒ clean reject).
+- **Data-informed profile move SHIPPED (2026-07-10, spec-first, opt-in).** The uniformization/
+  expected-count-Dirichlet analogue of the blind `cat.profileSlide` (`\secref{cat-datainformed-profile}`
+  in `doc/tex/substitution.tex`, appendix waiver): `cat-moves.ts` `catProfileInformedOperator`
+  (`cat.profileInformed`, kind:'mh') proposes a class equilibrium from the DATA in that class's columns
+  — `π'~Dir(n(π))`, `n(π)_a = δ + Σ_col[observed-leaf votes + posterior root-marginal under Q^(π)]`
+  (`\eqref{eq:catoccupancy}`, exact Felsenstein `computeFelsensteinMatrix`) — for far faster profile
+  mixing at protein scale. **Exact DB by the reverse-E-step FIREWALL** (mirrors the dynfield
+  `PiArchBlockGibbs` discipline, minus the augmentation): the occupancy `n(·)` is DETERMINISTIC, so the
+  proposal Hastings ratio `logDir(π;n(π'))−logDir(π';n(π))` (`\eqref{eq:catinformedhr}`) recomputes the
+  SAME E-step at the proposed π' (the reverse E-step) ⇒ DB holds for ANY occupancy statistic — its
+  quality only affects mixing, never the stationary law (a wrong statistic would merely mix like the
+  blind walk, could NOT bias). CLI `--weight-cat-profile-informed` (default **0** = off ⇒ the operator
+  is not even registered ⇒ shipped CAT byte-identical). Gates: `cat-informed-profile.test.ts` (opt-in
+  registration + OFF trajectory bit-identical + MH-shape) + the decisive `_stat_db_cat_informed_profile.test.ts`
+  (single fixed class; the informed move ALONE reproduces the exact profile posterior
+  `p(π)∝Dir(a_π)Πf_c(π)` vs an INDEPENDENT importance sampler — per-component mean + π₀ marginal TV<0.05).
+  `\cite{HolmesRubin2002,LartillotPhilippe2004,Neal2000}`.
 - **Deferred** (`\secref{cat-scope}`): topology co-sampling (v1 realigns only), CAT-GTR
-  (shared sampled ρ over DP classes), the data-informed
-  uniformization-Dirichlet profile move (needs a column-restricted HR E-step), the
-  cross-eval per-(column,class) likelihood cache (F5.10).
+  (shared sampled ρ over DP classes), the cross-eval per-(column,class) likelihood cache (F5.10);
+  the informed move's occupancy could be enriched with all internal-node marginals via an outside pass
+  (a strictly-optional mixing refinement — DB is already exact for the leaf+root occupancy).
 
 ### F3.2 (time-tree representation) — Phase 1 migration complete (2026-06-11)
 - Branch lengths now flow through canonical `'tree.branchLengths'` slot in

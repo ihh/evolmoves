@@ -25,8 +25,9 @@
 import { Real, RandomNumberGenerator, logSumExp , Util } from '../mathutil';
 import { TKF92Params } from '../tkf';
 import { Operator, ChainState, EffectClass } from '../priors';
-import { precomputeFelsensteinParams, ColumnLogProb, PrecomputedFelsensteinParams } from '../felsenstein';
-import { ColumnResidues } from '../msa';
+import { precomputeFelsensteinParams, computeFelsensteinMatrix, ColumnLogProb, PrecomputedFelsensteinParams } from '../felsenstein';
+import { ColumnResidues, ColumnNodes, type MSAColumn } from '../msa';
+import { SubtreeRoot } from '../tree';
 import { buildClusterContext } from './cluster-likelihood';
 import { crpLogDensity } from './cap2-crp';
 import { sampleDirichlet, logDirichletDensity } from '../substmodels/gtr';
@@ -293,6 +294,138 @@ class CatProfileSlideOperator implements Move {
 /** The per-class profile resample (Dirichlet-RW MH). */
 export function catProfileSlideOperator(kappa = 500, weight = 1): Operator {
     return new CatProfileSlideOperator(kappa, weight);
+}
+
+export interface CatProfileInformedConfig {
+    /** Dirichlet base concentration δ added to the expected occupancy (default = the base
+     *  measure a_π ⇒ at zero data the proposal reduces to G_0 = Dir(a_π)). */
+    priorConc?: Real;
+    /** Move-selection weight (default 0 = off). */
+    weight?: Real;
+}
+
+/**
+ * The DATA-INFORMED per-class profile resample (`\secref{cat-datainformed-profile}`) — the
+ * uniformization/expected-count-Dirichlet analogue of {@link CatProfileSlideOperator}.  Instead
+ * of a blind random walk it proposes a class equilibrium from the DATA in that class's columns:
+ *
+ *   π' ~ Dir( n(π) ),   n(π)_a = δ + Σ_{c ∈ class}[ #{leaves observed = a in c}
+ *                                                   + P(root of c = a | column c, Q^(π)) ]
+ *
+ * i.e. the expected residue OCCUPANCY over the class's columns — the observed leaf residues
+ * (a π-independent one-hot vote, distributed uniformly over an ambiguous leaf's residues) plus
+ * the posterior root marginal under the CURRENT class generator `Q^(π) = buildCatClassQ(π,ρ)`
+ * (the π-DEPENDENT E-step, computed by exact Felsenstein pruning — {@link computeFelsensteinMatrix}
+ * + the root prior `logPi`).  Pooling the columns' composition makes the proposal land near the
+ * class's data-implied equilibrium ⇒ far better mixing at protein/large scale than the blind
+ * Dirichlet-RW.
+ *
+ * **`kind:'mh'` — exact detailed balance by the reverse-E-step FIREWALL.**  The occupancy `n(·)`
+ * is a DETERMINISTIC function of a profile, so the proposal is a genuine Metropolis-Hastings kernel
+ * with an exactly computable Hastings ratio:
+ *
+ *   logHR = log Dir(π | n(π'))  −  log Dir(π' | n(π))
+ *
+ * The forward density uses the E-step at π; the REVERSE density needs the SAME occupancy recomputed
+ * at the proposed π' — the reverse E-step.  Because `n` is deterministic, both directions are exact,
+ * so DB holds for ANY choice of the occupancy statistic (its quality only affects mixing, never
+ * correctness — the correctness rests entirely on evaluating the identical `n(·)` at π and π').  The
+ * kernel returns ONLY this proposal ratio; the runner adds the target-likelihood delta (the
+ * `'substitution-felsenstein'` override rescored under π') and the `Dir(a_π)` base-measure prior
+ * delta (the term's `logProb`), so the accepted chain targets the true CAT profile posterior.
+ *
+ * Stateless (a fresh per-history prefels rebuild recomputes identically) ⇒ no serializeState.
+ */
+class CatProfileInformedOperator implements Move {
+    readonly name = 'cat.profileInformed';
+    readonly constraints = { preserves: [] };
+    readonly effectClass: EffectClass[] = ['param'];
+    readonly kind = 'mh' as const;
+    readonly weight: Real;
+    readonly descriptor: MoveDescriptor;
+    private readonly delta: Real;
+    private readonly A: number;
+
+    constructor(private readonly base: TKF92Params, cfg: CatProfileInformedConfig = {}) {
+        this.delta = cfg.priorConc ?? 1;
+        this.A = base.sub.getRepresentativeDense().getSize();
+        this.weight = cfg.weight ?? 0;
+        this.descriptor = catDescriptor({
+            name: this.name, samples: ['param'], kind: 'mh',
+            summary: 'Data-informed (uniformization/expected-count Dirichlet) resample of one occupied class profile π^(c).',
+            policy: 'Dir(expected residue occupancy under the current class Q) proposal + reverse-E-step Hastings',
+            db: 'db-validated', fixes: 'resamples the per-class CAT profile from the columns assigned to the class',
+        });
+    }
+
+    /**
+     * The deterministic data-informed pseudo-count vector `n(π) = δ·1 + Σ_col[leaf-obs + root-marginal(π)]`.
+     * Evaluated at BOTH the current and the proposed profile (the reverse-E-step firewall).
+     */
+    private occupancy(state: ChainState, root: number, cols: MSAColumn[], pi: Real[], rho: Real[] | undefined): Real[] {
+        const A = this.A;
+        const occ = new Array<Real>(A).fill(this.delta);
+        const Qc = buildCatClassQ(pi, rho, this.base.sub);
+        const pf = precomputeFelsensteinParams(Qc, state.history.branchLength, state.history.tree, root);
+        for (const col of cols) {
+            const colRes = ColumnResidues(col, state.history.seqs);
+            // Observed leaf residues: one categorical vote each (an ambiguous leaf splits uniformly
+            // over its allowed residues via the felsenstein observation map).  π-INDEPENDENT.
+            for (const [, obsSym] of colRes) {
+                const augs = pf.invertedObservationMap.get(obsSym) ?? [];
+                if (augs.length === 0) continue;
+                const w = 1 / augs.length;
+                for (const a of augs) occ[a] += w;
+            }
+            // Posterior root marginal under Q^(π): the π-DEPENDENT E-step (exact Felsenstein pruning).
+            const fmat = computeFelsensteinMatrix(pf, col, colRes);
+            const subRoot = SubtreeRoot(ColumnNodes(col), root, state.history.tree);
+            const logPost = pf.logPi.map((lp, s) => lp + fmat[subRoot][s]);
+            const Z = logSumExp(logPost);
+            for (let a = 0; a < A; a++) occ[a] += Util.exp(logPost[a] - Z);
+        }
+        return occ;
+    }
+
+    propose(state: ChainState, rng: RandomNumberGenerator): { proposed: ChainState; logHR: Real } {
+        const ctx = buildClusterContext(state.history);
+        const catClass = readCatClass(state.extra);
+        const profiles = readProfiles(state.extra);
+        const rho = readRho(state.extra);
+        // Group the current columns by class (so the E-step pools only the class's own columns).
+        const colByClass = new Map<number, MSAColumn[]>();
+        for (const col of ctx.msa) {
+            const c = catClass.get(ctx.colHash.get(col)!) ?? 0;
+            let list = colByClass.get(c);
+            if (list === undefined) { list = []; colByClass.set(c, list); }
+            list.push(col);
+        }
+        const occupied = [...colByClass.keys()];
+        if (occupied.length === 0 || profiles.length === 0) return { proposed: state, logHR: 0 };
+        // Pick one occupied class uniformly.
+        const c = occupied[Math.min(occupied.length - 1, Math.floor(rng() * occupied.length))];
+        const cols = colByClass.get(c)!;
+        const piOld = profiles[c];
+        if (piOld === undefined) return { proposed: state, logHR: 0 };
+
+        const alphaFwd = this.occupancy(state, ctx.root, cols, piOld, rho);   // forward E-step at π
+        const piNew = sampleDirichlet(alphaFwd, rng);
+        const alphaRev = this.occupancy(state, ctx.root, cols, piNew, rho);   // REVERSE E-step at π' (firewall)
+        const logHR = logDirichletDensity(piOld, alphaRev) - logDirichletDensity(piNew, alphaFwd);
+        // Numerical guard (mirrors cat.profileSlide): a non-finite proposal Hastings ratio (an occupancy
+        // component underflowing toward 0) is a clean self-reject — DB-safe (state unchanged, no NaN).
+        if (!Number.isFinite(logHR)) return { proposed: state, logHR: -Infinity };
+
+        const newProfiles = profiles.map((p, i) => (i === c ? piNew : p));
+        const extra = new Map(state.extra);
+        extra.set(CAT_PROFILES_SLOT, writeProfiles(newProfiles));
+        return { proposed: { history: state.history, extra }, logHR };
+    }
+}
+
+/** The data-informed per-class profile resample (uniformization/expected-count Dirichlet MH). */
+export function catProfileInformedOperator(base: TKF92Params, cfg: CatProfileInformedConfig = {}): Operator {
+    return new CatProfileInformedOperator(base, cfg);
 }
 
 /**
