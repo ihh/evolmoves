@@ -517,7 +517,10 @@ describe('evolmoves CLI', () => {
         expect(stderr).toContain('--masco requires --masco-deme-data');
     }, 90000);
 
-    it('--masco rejects --trait-ctmc (the trait factor does not yet compose with Mode-2)', async () => {
+    it('--masco rejects --trait-ctmc when they share the default deme annotation (points to --trait-kind)', async () => {
+        // MASCO now COMPOSES with the trait CTMC when they read DISTINCT leaf annotations (see
+        // trait-ctmc-masco-compose.test.ts).  Here neither sets --trait-kind, so both default to
+        // 'phylogeography.deme' — a genuine collision that must be refused with a fix-it message.
         const demeTsv = tmpFile('.tsv');
         fs.writeFileSync(demeTsv, 'a\teurope\nb\teurope\nc\tasia\nd\tasia\n');
         const { stderr, status } = runCLI([
@@ -526,7 +529,7 @@ describe('evolmoves CLI', () => {
         ], { timeout: 60000 });
         fs.unlinkSync(demeTsv);
         expect(status).not.toBe(0);
-        expect(stderr).toContain('--masco is not combinable with --trait-ctmc');
+        expect(stderr).toContain('give the trait CTMC a DISTINCT annotation with --trait-kind');
     }, 90000);
 
     it('--sample-dynfield wires the cap>2 latent-field term and runs its partition/site-class/field moves', async () => {

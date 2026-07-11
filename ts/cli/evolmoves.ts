@@ -299,8 +299,31 @@ export function readManifest(manifestPath: string, fileResolver: FileResolver = 
  * Bit-identical to the previous hand-written chain — pinned by `cli.test.ts` and
  * `cli-manifest-drift.test.ts`.
  */
+/**
+ * The camelCase attribute name commander derives from a flag string, e.g.
+ * `"--epiinf-re-mean <m>"` → `epiinfReMean`, `"-i, --input <file>"` → `input`,
+ * `"--no-gtr-normalize"` → `gtrNormalize` (negation flags key off the positive name).
+ * Mirrors commander's own derivation so a spec `key` can be validated against its `cliFlag`.
+ */
+function commanderAttributeName(cliFlag: string): string | undefined {
+    const longTok = cliFlag.split(/[\s,|]+/).find(t => t.startsWith('--'));
+    if (longTok === undefined) return undefined;          // short-only flag: skip (rare)
+    let name = longTok.replace(/^--/, '');
+    if (name.startsWith('no-')) name = name.slice(3);      // --no-foo ⇒ attribute `foo`
+    return name.replace(/-([a-z0-9])/g, (_, c: string) => c.toUpperCase());
+}
+
 function applyOptionSpecs(cmd: Command, command: CommandName): Command {
     for (const s of optionSpecsFor(command)) {
+        // Enforce the options-spec contract: `key` MUST equal the attribute commander derives
+        // from `cliFlag` (options-spec.ts §"key").  A mismatch is a DEAD option — commander stores
+        // the parsed value under its derived name, so every `opts[s.key]` read returns undefined and
+        // the flag is silently ignored (the `epiinfR0Mean`/`--epiinf-re-mean` bug).  Fail loudly at
+        // CLI build time instead.
+        const derived = commanderAttributeName(s.cliFlag);
+        if (derived !== undefined && s.key !== derived) {
+            throw new Error(`options-spec: key '${s.key}' does not match the attribute commander derives from '${s.cliFlag}' ('${derived}'). This is a DEAD option — reads of opts.${s.key} are always undefined, so the flag is silently ignored. Rename the key to '${derived}'.`);
+        }
         if (s.mandatory) {
             cmd.requiredOption(s.cliFlag, s.help, s.default);
         } else if (s.parseArg) {
