@@ -371,7 +371,14 @@ age $\nodeage_\origin$ reads out
 \eqnlabel{bdmmdensity}
 \end{equation}
 the second term the survival conditioning on $\ge 1$ sampled lineage, with $\pi$ the origin-type
-prior (uniform $1/K$ in v1; a sampled origin-frequency vector is a later increment).  The $g$-vector
+frequency vector.  By default $\pi$ is uniform ($1/K$); optionally it is a SAMPLED $K$-simplex with a
+symmetric Dirichlet prior $\pi\sim\mathrm{Dirichlet}(\alpha\mathbf{1}_K)$ (concentration $\alpha$,
+default $1$ = flat over the simplex), so the origin type-distribution is inferred rather than fixed.
+It is resampled by a Dirichlet random-walk Metropolis proposal $\pi'\sim\mathrm{Dirichlet}(c\,\pi)$
+(the standard simplex move; Hastings ratio $q(\pi\mid\pi')/q(\pi'\mid\pi)$), and enters
+\eqref{eq:bdmmdensity} in BOTH the root read-out $\sum_i\pi_i g_i$ and the survival conditioning
+$\sum_i\pi_i E_i$.  Fixing $\pi$ uniform recovers the default density bit-for-bit ($K=1$ forces
+$\pi\equiv 1$).  The $g$-vector
 is an unnormalised density that underflows over long branches, so it is carried with a per-step
 max-rescale whose log offsets accumulate into $\log P$.
 
@@ -409,7 +416,7 @@ $\yulerate_i I_i(\tau)$.  The trajectory is reported on the age axis $\nodeage=t
 $I(\nodeage)=\exp\!\bigl(\delta(R_e-1)(t_o-\nodeage)\bigr)$.  This is a pure post-hoc trace-averaged
 readout: the reconstructed-tree density \eqref{eq:bdmmdensity} and the sampler are unchanged.
 
-\paragraph{Per-type time-skyline $R_{e,i}(\nodeage)$.}
+\paragraph{Per-type time-skyline $R_{e,i}(\nodeage)$ (and optional skyline $\delta$, $s$, migration).}
 \seclabel{bdmmskyline}
 The multi-type generalisation of the birth-death skyline (\secref{bdsky}): the constant per-type
 effective reproduction number is replaced by a PIECEWISE-CONSTANT-in-time one.  Backward time is
@@ -417,18 +424,28 @@ partitioned into $L$ intervals $[\alpha_\ell,\alpha_{\ell+1}]$, $\ell=0,\dots,L-
 (the present) and $\alpha_L=\nodeage_\origin$ (the root age); the $L-1$ interior boundaries are $L$
 equidistant times $\alpha_\ell=\ell\,\nodeage_\origin/L$ or explicit change-times (calendar dates of
 interventions).  On interval $\ell$ each type carries its own $R_{e,i}^{(\ell)}$ (hence
-$\yulerate_i^{(\ell)}=R_{e,i}^{(\ell)}\delta$), while $\delta$, $s$ and the FORWARD migration matrix
-$m_{ij}$ are SHARED across intervals (only $R_e$ is skyline in v1).  The extinction system
+$\yulerate_i^{(\ell)}=R_{e,i}^{(\ell)}\delta^{(\ell)}$).  By default the becoming-uninfectious rate
+$\delta$, the sampling proportion $s$ and the FORWARD migration matrix $m_{ij}$ are SHARED across
+intervals (only $R_e$ is skyline); each of these three axes may ALSO be made piecewise-constant
+independently, giving per-interval $\delta^{(\ell)}$, $s^{(\ell)}$ and $m_{ij}^{(\ell)}$ (so
+$\deathrate_i^{(\ell)}=\delta^{(\ell)}(1-s^{(\ell)})$, $\serialrate_i^{(\ell)}=s^{(\ell)}\delta^{(\ell)}$
+and the migration generator $G^{(\ell)}$ that couples \eqref{eq:bdmmEsystem}/\eqref{eq:bdmmGsystem} take
+the interval's values).  The extinction system
 \eqref{eq:bdmmEsystem} and the propagator flow \eqref{eq:bdmmGsystem} are integrated
-interval-by-interval with the per-interval rates (the boundaries kept on the RK4 grid, exactly as the
+interval-by-interval with the per-interval rates AND per-interval migration (the boundaries kept on the
+RK4 grid, exactly as the
 BDSKY boundary-matched $E$-recursion \eqref{eq:bdskyrecursion} does), and each event contributes the
 rate of the interval containing its OWN age --- a coalescence at $\nodeage_i$ weights
 $\yulerate^{(\ell(\nodeage_i))}$ and a serial sample at $y$ weights $\serialrate^{(\ell(y))}$, mirroring
 the per-interval rate lookups of the single-type skyline \eqref{eq:bdskydensity}.  The state carries
 the $L\!\cdot\!K$ skyline reproduction numbers $R_{e,i}^{(\ell)}$ (interval-major), each with an
-independent $\mathrm{LogNormal}$ prior and a shared multiplicative log-space random-walk slide.  At
-$L=1$ (empty change-time set) the density is IDENTICAL to the constant-$R_e$ BDMM
-\eqref{eq:bdmmdensity} --- the load-bearing reduction.  As with all skyline priors keep $L$ modest:
+independent $\mathrm{LogNormal}$ prior and a shared multiplicative log-space random-walk slide; when an
+optional axis is skyline its slot likewise grows to length $L$ (or $L\!\cdot\!K(K-1)$ for migration,
+interval-major) with the same per-interval prior and slide.  At
+$L=1$ --- or, for each shared axis, whenever that axis is not marked skyline --- the density is IDENTICAL
+to the constant-$R_e$ BDMM
+\eqref{eq:bdmmdensity} (a per-interval axis with equal values across intervals reproduces the shared
+value), the load-bearing reduction.  As with all skyline priors keep $L$ modest:
 too many intervals are unidentifiable \cite{LoucaPennell2020}.
 
 \subsection{ODE-structured SIR coalescent (PhyDyn)}

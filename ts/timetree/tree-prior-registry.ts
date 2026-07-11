@@ -336,7 +336,7 @@ export const treePriorRegistry: TreePriorDescriptor[] = [
         requiresBinaryTree: true,
         // (M10) structured serial (through-time-sampling) tree prior — requires dated tips via --dates.
         requiresInput: ['dates'],
-        optionKeys: ['bdmmDemeData', 'bdmmIntervals', 'bdmmChangeTimes', 'bdmmRho', 'bdmmReSd', 'bdmmDeltaPrior', 'bdmmMigPrior', 'bdmmRootPrior', 'weightBdmmRe', 'weightBdmmDelta', 'weightBdmmSamplingProportion', 'weightBdmmMigration'],
+        optionKeys: ['bdmmDemeData', 'bdmmIntervals', 'bdmmChangeTimes', 'bdmmRho', 'bdmmReSd', 'bdmmDeltaPrior', 'bdmmMigPrior', 'bdmmRootPrior', 'bdmmSkylineDelta', 'bdmmSkylineS', 'bdmmSkylineMig', 'bdmmOriginFreq', 'bdmmOriginFreqAlpha', 'weightBdmmRe', 'weightBdmmDelta', 'weightBdmmSamplingProportion', 'weightBdmmMigration', 'weightBdmmOriginFreq'],
         // (M8) --bdmm-deme-data (leaf→type TSV) is REQUIRED for the run (CLI refuses without it, cli:1313).
         requiredOptionKeys: ['bdmmDemeData'],
         // (M3) BDMM is a structured birth-death tree prior chosen under Trees — the Phylogeography panel
@@ -350,10 +350,11 @@ export const treePriorRegistry: TreePriorDescriptor[] = [
         parameters: [
             { name: 'bdmm.Re', semanticType: 'positive-real', displayName: 'Per-type R_e', description: 'Per-type (and, with --bdmm-intervals L>1, per-interval time-skyline) effective reproduction number (length-L·K vector, interval-major).' },
             { name: 'bdmm.delta', semanticType: 'rate', displayName: 'Becoming-uninfectious rate δ', description: 'Shared becoming-uninfectious rate.' },
-            { name: 'bdmm.s', semanticType: 'probability', displayName: 'Sampling proportion s', description: 'Shared sampling proportion ∈ [0,1].' },
-            { name: 'bdmm.migration', semanticType: 'rate', displayName: 'Between-type migration', description: 'Forward between-type migration rates (K(K−1) off-diagonal).' },
+            { name: 'bdmm.s', semanticType: 'probability', displayName: 'Sampling proportion s', description: 'Sampling proportion ∈ [0,1] (per-interval time-skyline with --bdmm-skyline-s).' },
+            { name: 'bdmm.migration', semanticType: 'rate', displayName: 'Between-type migration', description: 'Forward between-type migration rates (K(K−1) off-diagonal; per-interval time-skyline with --bdmm-skyline-mig).' },
+            { name: 'bdmm.originFreq', semanticType: 'probability', displayName: 'Origin type-frequency π', description: 'Sampled origin type-frequency simplex (K-vector; opt-in --bdmm-origin-freq, else fixed uniform 1/K).' },
         ],
-        operators: [{ name: 'bdmm.ReSlide', defaultWeight: 1 }, { name: 'bdmm.deltaSlide', defaultWeight: 1 }, { name: 'bdmm.sSlide', defaultWeight: 1 }, { name: 'bdmm.migSlide', defaultWeight: 1 }],
+        operators: [{ name: 'bdmm.ReSlide', defaultWeight: 1 }, { name: 'bdmm.deltaSlide', defaultWeight: 1 }, { name: 'bdmm.sSlide', defaultWeight: 1 }, { name: 'bdmm.migSlide', defaultWeight: 1 }, { name: 'bdmm.originFreqSlide', defaultWeight: 1 }],
         build: async (opts, ctx) => {
             const { bdmmTerm } = await import('./bdmm');
             const types = ctx.bdmmTypes ?? [];
@@ -368,10 +369,16 @@ export const treePriorRegistry: TreePriorDescriptor[] = [
                 deltaPriorRate: num(opts.bdmmDeltaPrior),
                 migPriorRate: num(opts.bdmmMigPrior),
                 rootAgePriorRate: num(opts.bdmmRootPrior),
+                skylineDelta: !!opts.bdmmSkylineDelta,
+                skylineS: !!opts.bdmmSkylineS,
+                skylineMig: !!opts.bdmmSkylineMig,
+                sampleOriginFreq: !!opts.bdmmOriginFreq,
+                originFreqPriorAlpha: num(opts.bdmmOriginFreqAlpha),
                 reWeight: num(opts.weightBdmmRe),
                 deltaWeight: num(opts.weightBdmmDelta),
                 sWeight: num(opts.weightBdmmSamplingProportion),
                 migWeight: num(opts.weightBdmmMigration),
+                originFreqWeight: num(opts.weightBdmmOriginFreq),
             });
         },
     },
