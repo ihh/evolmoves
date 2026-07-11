@@ -180,15 +180,20 @@ vs later where it helps.
   design record `doc/archive/proposals/bmtr-deferred-pendant-derivation.md`.
 - **DEG-exclusion productivity test** (`excludeDegRewindCuts`) · *(S)* · experimental,
   `doc/archive/post-webgpu-experimental-plan.md` §M4.
-- **Generalize MSA tokenization + central gap config** (Ian, 2026-07-10; task #36) · *(low-pri, M)*.
-  Alphabets are general sets of strings — stop special-casing codons in MSA ingest. (1) Sequence
-  tokens form a PREFIX CODE (exists: `validatePrefixCode`/`tokenizePrefixCode`). (2) MSA ingest
-  additionally requires all tokens the SAME length N ⇒ split each row into N-char "token columns"
-  deterministically (no codon branch). (3) A token that MIXES gap + non-gap chars ⇒ PARSE ERROR
-  (malformed partial-codon gap). (4) The gap character(s) must NOT be hardcoded (`GAP_CHARS` in
-  `build-run.ts`/`iupac.ts`) — CENTRALLY CONFIGURABLE, hyphen the default, single source of truth.
-  Removes the `tolerantInput` codon special-case; the fixed-width-N rule IS Electric Monk Mode's
-  same-char-length precondition (task #35).
+- **Generalize MSA tokenization + central gap config** (Ian, 2026-07-10; task #36) · **✓ SHIPPED
+  (2026-07-11)**. (1) ONE generic fixed-width column tokenizer `sequence.ts:tokenizeFixedWidth(row,N)`
+  + `alphabetTokenWidth(alphabet)` (throws unless all tokens same length): single-char = N=1, codon =
+  N=3, any custom set = N=k. The `tolerantInput` codon special-case is GONE — `build-run.ts` /
+  `warm-init-input.ts` (`tokenizerFor`) / `codon.ts` (`tokenizeCodonRow` now a 3-line delegate) all
+  route through it. (2) A token column mixing gap + non-gap chars (e.g. `'A-A'`) throws naming the row
+  + column; ragged final column throws (`/whole number/`); all-gap column = gap; `'***'`/`'*'`
+  placeholder pass-through preserved. (3) ONE central gap config `gap-config.ts` (`DEFAULT_GAP_CHARS`
+  = `{-,.,~}` default, `setGapChars`/`resetGapChars`/`isGapChar`/`isGapToken`); every hardcoded
+  `['-','.','~']` set / `=== '-'` gap test (iupac, build-run, warm-init, cli `encodeCodonWithGaps`,
+  msa-score, model-finder) now routes through it; `iupac.GAP_CHARS` re-exports the central default.
+  BYTE-IDENTICAL: single-char keeps the default `Array.from` splitter (tokenizeRow undefined), codon
+  ingest unchanged — pinned by `tokenize-gap-config.test.ts` (15 tests) + the full codon/warm-init
+  suites green. The fixed-width-N rule IS Electric Monk Mode's same-char-length precondition (task #35).
 
 ### 3.2 Phylodynamics
 

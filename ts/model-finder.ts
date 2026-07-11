@@ -44,6 +44,7 @@
 
 import { Real, Integer, Util } from './mathutil';
 import { Alphabet, createDummyAlphabetMapping } from './sequence';
+import { isGapChar } from './gap-config';
 import { DenseRateMatrix, RateMatrix, denseRateMatrixFromJSON } from './submat';
 import { buildNucleotideRateMatrix } from './substmodels/nucleotide';
 import { buildGtrRateMatrix } from './tkf';
@@ -141,7 +142,9 @@ function logSumExpArr(xs: Real[]): Real {
 const DNA_ALPHABET: Alphabet = ['A', 'C', 'G', 'T'];
 
 function isGap(ch: string): boolean {
-    return ch === '-' || ch === '.' || ch === '~' || ch === ' ' || ch === '?';
+    // Central gap chars ('-', '.', '~'), plus space and '?' which model-finder
+    // also skips as missing/blank cells when reading a guide-MSA column.
+    return isGapChar(ch) || ch === ' ' || ch === '?';
 }
 
 /** Detect nucleotide vs amino-acid from the residue content: if (nearly) all

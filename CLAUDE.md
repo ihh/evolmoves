@@ -53,6 +53,22 @@ The MCMC kernel is validated and the fast suite is green (~2286 tests / 272 suit
 the one `ledger-sqlite-store` failure is a pre-existing native-binding env issue, not kernel).
 Recent landmarks (do **not** re-open these as if open — they are done):
 
+### Task #36 — generic MSA tokenization + central gap config — SHIPPED (2026-07-11)
+- **ONE generic fixed-width column tokenizer** `sequence.ts:tokenizeFixedWidth(row, N)` +
+  `alphabetTokenWidth(alphabet)` (throws unless all tokens are the same length N): single-char = N=1,
+  codon = N=3, any custom set = N=k. The `tolerantInput` codon special-case is DELETED — `build-run.ts`,
+  `warm-init-input.ts` (`tokenizerFor`) and `codon.ts` (`tokenizeCodonRow` is now a 3-line delegate)
+  all route through it. A token column mixing gap + non-gap chars (`'A-A'`) THROWS naming row+column;
+  ragged final column throws (`/whole number/`); all-gap column = gap; `'***'`/`'*'` placeholder
+  pass-through preserved.
+- **ONE central gap config** `ts/gap-config.ts` (`DEFAULT_GAP_CHARS = {-,.,~}`; `setGapChars`/
+  `resetGapChars`/`isGapChar`/`isGapToken`) is the single source of truth — every hardcoded
+  `['-','.','~']` set / `=== '-'` gap test (iupac, build-run, warm-init, cli `encodeCodonWithGaps`,
+  msa-score, model-finder) routes through it; `iupac.GAP_CHARS` re-exports the central default.
+  BYTE-IDENTICAL: single-char keeps the default `Array.from` splitter (tokenizeRow undefined), codon
+  ingest unchanged. Gate: `tokenize-gap-config.test.ts` (15). (NB: unrelated to the factor-registry
+  "task #36" note below, which is options-in-descriptor — a numbering collision, not this work.)
+
 ### F4.6 checkpoint / resume CLI flags — SHIPPED (2026-07-10)
 - **`--checkpoint <file>` / `--resume <file>` / `--snapshot-interval <n>`** on `evolmoves mcmc`
   (single-chain, free-branch-length). Exposes the EXISTING resumable-kernel machinery as CLI flags —

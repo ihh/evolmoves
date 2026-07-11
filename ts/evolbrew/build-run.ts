@@ -34,8 +34,9 @@
  *     loading stays in the CLI wrapper.
  */
 
-import { Alphabet, parseAlphabet, ALPHABET_PRESETS } from '../sequence';
-import { tokenizeCodonRow, codonAlphabet } from '../substmodels/codon';
+import { Alphabet, parseAlphabet, ALPHABET_PRESETS, alphabetTokenWidth, tokenizeFixedWidth } from '../sequence';
+import { codonAlphabet } from '../substmodels/codon';
+import { isGapToken } from '../gap-config';
 import { alphabetKind, autoPickProposalModel, proposalModelByName, proposalModelRegistry } from '../proposal-models';
 import { History, parseStockholm, isValidHistory, suppressDegree2Nodes } from '../history';
 import { extendedObservedAlphabet, decodeResidue, InputTolerance, ExtendedAlphabet } from '../iupac';
@@ -240,13 +241,15 @@ export function isMultiCharAlphabet(alphabet: Alphabet): boolean {
  * wildcard in lenient mode / throw in strict); `tokenizeRow` is undefined so
  * parseMSA falls back to one-char-per-column (byte-identical legacy behaviour).
  *
- * MULTI-CHAR path (codons): `tokenizeRow` = {@link tokenizeCodonRow} splits a row
- * into whole-codon columns (`'TTT'`, a `'---'` gap column, a `'***'` placeholder
- * column).  `decodeChar` then decodes one whole TOKEN: an all-gap-char token
- * (e.g. `'---'`) → -1 (gap) — this fixes the footgun where the default
- * per-character `decodeResidue` would compare a 3-char token against a 1-char gap
- * char and never see the gap; otherwise the codon token is looked up in the
- * extended (codon) alphabet, with `'?'` as the lenient wildcard.
+ * MULTI-CHAR path (codons = N=3, any fixed-width alphabet = N=k): `tokenizeRow` =
+ * {@link tokenizeFixedWidth} at the alphabet's token width splits a row into
+ * whole-token columns (`'TTT'`, a `'---'` gap column, a `'***'` placeholder
+ * column) and rejects a column mixing gap + non-gap characters.  `decodeChar`
+ * then decodes one whole TOKEN: an all-gap-char token (e.g. `'---'`, via the
+ * central {@link isGapToken}) → -1 (gap) — this fixes the footgun where the
+ * default per-character `decodeResidue` would compare a 3-char token against a
+ * 1-char gap char and never see the gap; otherwise the token is looked up in the
+ * extended alphabet, with `'?'` as the lenient wildcard.
  */
 export function tolerantInput(baseAlph: Alphabet, strict: boolean, gapsAsMissing = false): {
     ext: ExtendedAlphabet; decodeChar: (c: string) => number;
@@ -257,21 +260,24 @@ export function tolerantInput(baseAlph: Alphabet, strict: boolean, gapsAsMissing
     if (!isMultiCharAlphabet(baseAlph)) {
         return { ext, decodeChar: (c: string) => decodeResidue(c, ext, mode, gapsAsMissing) };
     }
-    // Codon (multi-char-token) path: decode a whole per-column TOKEN.
-    const GAP_CHARS = new Set(['-', '.', '~']);
+    // Multi-char-token (codon = N=3, any fixed-width alphabet = N=k) path: decode
+    // a whole per-column TOKEN.  The general fixed-width tokenizer takes N from
+    // the alphabet (not hardcoded 3) and rejects a mixed gap/non-gap column; gap
+    // tests route through the central gap-config.
+    const width = alphabetTokenWidth(baseAlph);
     const decodeToken = (tok: string): number => {
         // A gap column is a run of gap characters (e.g. '---'); normally map to -1
         // so parseMSA drops it from the ungapped sequence but still lays a column.
         // F1.7 BEAST fast mode (gapsAsMissing): map it to the synthetic '?' codon
         // wildcard index (all-ones observation = missing data) so the leaf is
         // present in every column (gap-free/rectangular alignment).
-        if (tok.length > 0 && [...tok].every(ch => GAP_CHARS.has(ch))) return gapsAsMissing ? ext.wildcardIndex : -1;
-        // Otherwise a residue codon (or the synthetic '?' wildcard): index it in
+        if (isGapToken(tok)) return gapsAsMissing ? ext.wildcardIndex : -1;
+        // Otherwise a residue token (or the synthetic '?' wildcard): index it in
         // the extended alphabet.  decodeResidue's single-char gap short-circuit
-        // never fires for a >1-char codon token, so this is the codon lookup.
+        // never fires for a >1-char token, so this is the token lookup.
         return decodeResidue(tok, ext, mode, gapsAsMissing);
     };
-    return { ext, decodeChar: decodeToken, tokenizeRow: (row: string) => tokenizeCodonRow(row) };
+    return { ext, decodeChar: decodeToken, tokenizeRow: (row: string) => tokenizeFixedWidth(row, width) };
 }
 
 /**
