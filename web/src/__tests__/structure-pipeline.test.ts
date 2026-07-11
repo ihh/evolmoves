@@ -22,7 +22,7 @@ import { residueColorInt, UNMAPPED_RESIDUE_COLOR } from '../structure/color';
 import { supportColor, rgbToInt } from '../panels/msa-palette';
 import {
     alphafoldCifUrl, pdbCifUrl, structureSourceForAccession, searchUniProtBySequence,
-    searchUniProtByEntryName, probeStructureUrl, STRUCTURE_CONNECT_SRC,
+    searchUniProtByEntryName, resolveAlphafoldCifUrl, AF_DEFAULT_VERSION, probeStructureUrl, STRUCTURE_CONNECT_SRC,
 } from '../structure/fetch-structure';
 import {
     columnToResidueNumber, residueNumberToColumn, buildResidueToColumn, msaToFasta,
@@ -85,6 +85,30 @@ describe('accession resolution (annotation-then-search)', () => {
 
 // ---- (a2) UniProt entry-name (mnemonic) resolution — the globin-example fix ------------------------
 
+describe('AlphaFold CIF URL resolution (version-proof via the prediction API)', () => {
+    it('reads the live cifUrl from the prediction API (so a version bump v4→v6 does not 404)', async () => {
+        const fetchMock = vi.fn(async (u: string) => {
+            expect(u).toBe('https://alphafold.ebi.ac.uk/api/prediction/P02144');
+            return { ok: true, json: async () => [{ cifUrl: 'https://alphafold.ebi.ac.uk/files/AF-P02144-F1-model_v6.cif' }] } as Response;
+        });
+        const url = await resolveAlphafoldCifUrl('P02144', fetchMock as unknown as typeof fetch);
+        expect(url).toBe('https://alphafold.ebi.ac.uk/files/AF-P02144-F1-model_v6.cif');
+        expect(url).not.toContain('model_v4');   // the old hardcoded version must not resurface
+    });
+
+    it('falls back to the constructed latest-version URL when the API is unreachable', async () => {
+        const fetchMock = vi.fn(async () => { throw new Error('offline'); });
+        const url = await resolveAlphafoldCifUrl('P02144', fetchMock as unknown as typeof fetch);
+        expect(url).toBe(alphafoldCifUrl('P02144'));                       // constructed fallback
+        expect(url).toContain(`model_v${AF_DEFAULT_VERSION}`);            // at the current default version
+    });
+
+    it('the constructed URL default version is current (not the retired v4)', () => {
+        expect(AF_DEFAULT_VERSION).toBeGreaterThanOrEqual(6);
+        expect(alphafoldCifUrl('P02144')).not.toContain('model_v4');
+    });
+});
+
 describe('UniProt entry-name (mnemonic) resolution', () => {
     it('the entry-name regex accepts mnemonics and rejects accessions + species names', () => {
         // Globin-example headers are entry names, not accessions.
@@ -118,10 +142,11 @@ describe('UniProt entry-name (mnemonic) resolution', () => {
         expect(fetchMock).toHaveBeenCalledOnce();
         const url = String(fetchMock.mock.calls[0][0]);
         expect(url).toContain('rest.uniprot.org/uniprotkb/search');
-        expect(decodeURIComponent(url)).toContain('query=id:MYG_HUMAN');   // the `id:` field lookup
+        expect(decodeURIComponent(url)).toContain('id:MYG_HUMAN');         // the `id:` field lookup
+        expect(decodeURIComponent(url)).toContain('reviewed:true');        // pin the canonical (active) entry
         expect(url).toContain('fields=accession,id');
         // P02144 → AlphaFold model URL (what the globin example ultimately fetches).
-        expect(alphafoldCifUrl(r.accession!)).toBe('https://alphafold.ebi.ac.uk/files/AF-P02144-F1-model_v4.cif');
+        expect(alphafoldCifUrl(r.accession!)).toBe(`https://alphafold.ebi.ac.uk/files/AF-P02144-F1-model_v${AF_DEFAULT_VERSION}.cif`);
     });
 
     it('searchUniProtByEntryName fails gracefully (429 / no hit) without throwing', async () => {
@@ -229,7 +254,7 @@ describe('per-site value → structure colour (matches the MSA support ramp)', (
 
 describe('structure fetch layer (fetch injected/mocked)', () => {
     it('builds the documented AlphaFold / PDB URLs', () => {
-        expect(alphafoldCifUrl('P69905')).toBe('https://alphafold.ebi.ac.uk/files/AF-P69905-F1-model_v4.cif');
+        expect(alphafoldCifUrl('P69905')).toBe(`https://alphafold.ebi.ac.uk/files/AF-P69905-F1-model_v${AF_DEFAULT_VERSION}.cif`);
         expect(pdbCifUrl('4HHB')).toBe('https://files.rcsb.org/download/4hhb.cif');
         expect(structureSourceForAccession('uniprot', 'p69905').url).toContain('AF-P69905');
         expect(structureSourceForAccession('pdb', '4HHB').label).toBe('PDB 4HHB');

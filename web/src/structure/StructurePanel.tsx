@@ -20,7 +20,7 @@ import {
 } from './accession';
 import { mapColumnValuesToResidues, ungappedSequenceString, ungappedLength } from './mapping';
 import { msaToFasta } from './linked-selection';
-import { structureSourceForAccession, searchUniProtBySequence, searchUniProtByEntryName } from './fetch-structure';
+import { structureSourceForAccession, resolveAlphafoldCifUrl, searchUniProtBySequence, searchUniProtByEntryName } from './fetch-structure';
 
 const StructureViewer = lazy(() => import('./StructureViewer'));
 // react-msaview (+ its @jbrowse/@mui/mobx graph) is imported ONLY inside this lazy component ⇒ its own chunk.
@@ -124,10 +124,20 @@ export function StructurePanel({ consensusMsa, columnValues, quantityLabel = 'co
             setSearchMsg(`Resolved ${id.toUpperCase()}${r.entryName ? ` (${r.entryName})` : ''}`);
         }
         const src = structureSourceForAccession(source, id);
+        // AlphaFold retires old model versions, so the constructed `model_v4` URL 404s once they move to
+        // v6+.  Read the live CIF URL from the prediction API for the AlphaFold source.
+        let url = src.url;
+        if (src.source === 'alphafold') {
+            setSearching(true);
+            setSearchMsg(`Locating the AlphaFold model for ${id.toUpperCase()}…`);
+            url = await resolveAlphafoldCifUrl(id);
+            setSearching(false);
+            setSearchMsg('');
+        }
         const byResidue = mapColumnValuesToResidues(row, columnValues ?? [], 1);
         const fasta = msaToFasta(names, consensusMsa.symbols, consensusMsa.matrix);
         const refName = (names[refRow] ?? '').trim() || `seq${refRow + 1}`;
-        setShown({ url: src.url, label: src.label, byResidue, mode: viewMode, fasta, refRow, refName });
+        setShown({ url, label: src.label, byResidue, mode: viewMode, fasta, refRow, refName });
     };
 
     if (!open) {
