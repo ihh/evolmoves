@@ -265,6 +265,26 @@ export const factorPluginRegistry: FactorPluginDescriptor[] = [
         ],
     },
     {
+        name: 'electric-monk', displayName: 'Electric Monk (fixed-alignment profile)', category: 'indel',
+        description: 'Take-the-alignment-on-faith: hold the input alignment fixed, treat gaps as missing data, and switch the indel model OFF so the likelihood is pure Felsenstein substitution over the fixed columns (a BEAST / RAxML / IQ-TREE-style fixed-alignment run). Composes with any substitution model.',
+        flagKey: 'electricMonk', cliFlag: '--electric-monk', exclusiveGroup: 'indel-factor', ownsIndel: true, specType: 'electricMonk',
+        // The two declarative descriptor seams (consumed generically — no per-plugin `if`):
+        //  - ingest gaps as MISSING DATA (wildcard leaves) ⇒ gap-free rectangular alignment (build-run.ts);
+        //  - zero the re-aligning + realigning-topology moves, keep tree-search + branch-length + subst
+        //    moves (run-analysis.ts).  The list MUST equal `ELECTRIC_MONK_DISABLED_MOVES` (mcmc-runner.ts),
+        //    which is effect-class-derived so a new realigning move is auto-caught (pinned by the membership
+        //    test); it is spelled out here (declaratively, per the descriptor pattern) since factor-registry
+        //    is browser-safe and cannot import the heavy runner closure.
+        ingestGapsAsMissing: true,
+        disablesMoves: [
+            'alignSubtree', 'alignBranch', 'alignNode', 'alignBranchFull', 'alignNodeFull',
+            'pruneGraftAlign', 'nniAlign', 'slideNodeAlign', 'reattachMtm', 'batchReattach',
+            'tkfdpTopology', 'timeValidSlideMtm', 'sliceBranch',
+        ],
+        // A pure indel-factor override (constant logIndel=0); no own sampled parameters/operators.
+        parameters: [], operators: [],
+    },
+    {
         name: 'summed-out', displayName: 'Marginalise indels; sample ancestral sequences', category: 'indel',
         description: 'Experimental / reference indel scheme — marginalises over the alignment (indels), carrying ancestral sequences as a normalised nuisance. A research target, not a general ancestral-sequence reconstruction method.',
         experimental: true,   // (M11) a reference / research seam — surfaced behind the Advanced / experimental disclosure.
@@ -292,10 +312,31 @@ export const factorPluginRegistry: FactorPluginDescriptor[] = [
     },
 ];
 
+/**
+ * Back-compat alias: `--beast-mode` (the original name for the Electric Monk fixed-alignment
+ * profile — F1.7) selects the SAME plugin as `--electric-monk`.  Normalise the alias onto the
+ * canonical `electricMonk` opts key so the descriptor's `flagKey`, `checkFactorExclusivity`, and
+ * every declarative consumer (ingest, move-disable, term registration) see it — and so pre-refactor
+ * manifests that carry `beastMode: true` in their options keep working unchanged.  Idempotent; call
+ * it once, early, on any path (CLI, manifest launch, in-browser build-run) that reads these flags.
+ */
+export function normalizeElectricMonkAlias(opts: Record<string, unknown>): void {
+    if (opts.beastMode) opts.electricMonk = true;
+}
+
+/** Whether any ACTIVE plugin requests gaps-as-missing ingest (currently only Electric Monk).  The
+ *  ONE generic consumer of {@link PluginDescriptor.ingestGapsAsMissing} — no per-plugin `if`.
+ *  Alias-aware (normalises `--beast-mode` first). */
+export function ingestGapsAsMissingActive(opts: Record<string, unknown>): boolean {
+    normalizeElectricMonkAlias(opts);
+    return factorPluginRegistry.some((p) => p.ingestGapsAsMissing && (opts as Record<string, unknown>)[p.flagKey]);
+}
+
 /** Reject (exit 1) if two owners of the same likelihood factor are active — the single-owner
  *  contract for the 'substitution-felsenstein' / 'indel-pairhmm' factors.  A superset of the old
  *  scattered checks (it also closes their latent gaps, e.g. `--summed-out-msa --sample-cat`). */
 export function checkFactorExclusivity(opts: any): void {
+    normalizeElectricMonkAlias(opts);
     const subOwners = factorPluginRegistry.filter(p => p.ownsSubstitution && opts[p.flagKey]);
     if (subOwners.length > 1) {
         process.stderr.write(`Error: ${subOwners.map(p => p.cliFlag).join(' / ')} each own the substitution-felsenstein likelihood factor; choose one.\n`);
@@ -304,6 +345,15 @@ export function checkFactorExclusivity(opts: any): void {
     const indelOwners = factorPluginRegistry.filter(p => p.ownsIndel && opts[p.flagKey]);
     if (indelOwners.length > 1) {
         process.stderr.write(`Error: ${indelOwners.map(p => p.cliFlag).join(' / ')} each own the indel-pairhmm likelihood factor; choose one.\n`);
+        process.exit(1);
+    }
+    // F1.7 Electric Monk turns the indel model OFF (its `indel-pairhmm` override is a constant 0),
+    // so the base TKF92 indel RATES are irrelevant — refuse the contradictory `--sample-indel`.
+    // (This differs from MixFrag, which owns the indel factor but still USES λ/μ, so it composes
+    // with `--sample-indel`.  `--sample-indel` is a base-rate-sampling toggle, not a factor owner,
+    // so it is not caught by the single-owner check above.)
+    if (opts.electricMonk && opts.sampleIndel) {
+        process.stderr.write('Error: --electric-monk turns the indel model off, so there are no indel rates to sample; drop --sample-indel.\n');
         process.exit(1);
     }
 }

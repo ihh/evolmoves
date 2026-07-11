@@ -848,14 +848,6 @@ export interface TargetConfig {
    *  PROPOSED extra for an owned-state operator's proposed evaluation.  Absent ⇒
    *  the overrides receive an empty Map (back-compat; base TKF92 ignores it). */
   boundExtra?: Map<string, StateSlot>;
-  /** F1.7 BEAST fast mode.  When `true`, the entire indel likelihood factor is
-   *  DROPPED — neither the base TKF92 per-branch `TKF92JointPairHMM` + gap block
-   *  nor an `indel-pairhmm` override is scored (nor even BUILT, so the cost
-   *  vanishes).  The target reduces to the pure substitution (Felsenstein) factor,
-   *  which — on a fixed alignment with gaps ingested as missing data — is exactly
-   *  the BEAST/RevBayes fixed-alignment likelihood `Σ_columns ColumnLogProb`.  Off
-   *  (undefined/false) ⇒ byte-identical to the pre-F1.7 base TKF92 target. */
-  indelOff?: boolean;
 }
 
 /** #145B Stage 3b: a column-memoised substitution override for a
@@ -1027,13 +1019,12 @@ export function makeTargetLogLikelihood(
     // EvolMoves choice (diffuses alignments on hot rungs, at the cost of the
     // length-inflation runaway that needed length caps).  See
     // `memory/mixfrag-indel-scoring.md` and CLAUDE.md "Conventions".
-    // F1.7 BEAST fast mode (`config.indelOff`): DROP the indel factor entirely —
-    // neither the `indel-pairhmm` override nor the base TKF92 per-branch pair-HMM +
-    // marginal-length block is scored (nor even BUILT, so its cost vanishes).  The
-    // target reduces to the pure substitution factor below.
-    if (config?.indelOff) {
-      // no-op — indel likelihood contributes 0
-    } else {
+    // F1.7 Electric Monk (the "take-the-alignment-on-faith" fixed-alignment profile):
+    // its `electricMonkIndelTarget` registers an `indel-pairhmm` override returning a
+    // CONSTANT 0, so it flows through the override branch below — the base TKF92
+    // per-branch `TKF92JointPairHMM` + gap + marginal-length block is never BUILT (its
+    // cost vanishes) and the target reduces to the pure substitution factor.
+    {
       const indelOverride = factorOverrides?.get('indel-pairhmm');
       if (indelOverride !== undefined) {
         const T_ind = getTempIndel(params);
@@ -1324,12 +1315,12 @@ export function makeTargetLogLikelihoodComponents(
   const coupOverride = factorOverrides?.get('coupling-excess');
   return async (history: History): Promise<{ logIndel: Real, logSub: Real, logCoup: Real }> => {
     const extraArg = config?.boundExtra ?? new Map();
-    // F1.7 BEAST fast mode: the indel component is 0 (matches makeTargetLogLikelihood).
-    const logIndel = config?.indelOff
-      ? 0
-      : indelOverride !== undefined
-        ? await indelOverride(history, untempered, extraArg)
-        : computeLogIndel(history, untempered);
+    // F1.7 Electric Monk: the fixed-alignment/indel-off profile registers an
+    // `indel-pairhmm` override returning 0, so `logIndel = 0` flows through the override
+    // branch here (matching makeTargetLogLikelihood) with no bespoke config field.
+    const logIndel = indelOverride !== undefined
+      ? await indelOverride(history, untempered, extraArg)
+      : computeLogIndel(history, untempered);
     let logSub: Real;
     if (subOverride !== undefined) {
       logSub = await subOverride(history, untempered, extraArg);

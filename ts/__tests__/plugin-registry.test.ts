@@ -73,7 +73,7 @@ describe('factor registry — likelihood-factor exclusivity (\\secref{cat} et al
         const sub = factorPluginRegistry.filter(p => p.ownsSubstitution).map(p => p.flagKey);
         const indel = factorPluginRegistry.filter(p => p.ownsIndel).map(p => p.flagKey);
         expect(sub).toEqual(['gtr', 'sampleCmixture', 'sampleGyOmega', 'sampleSiteOmega', 'sampleRaser', 'sampleRaserPersite', 'branchOmega', 'branchSiteOmega', 'sampleMutsel', 'sampleMutselSites', 'sampleTkfdp', 'sampleDynfield', 'partition', 'sampleCat', 'mixdom', 'sampleMixdom']);
-        expect(indel).toEqual(['mixdom', 'sampleMixdom', 'summedOutMsa', 'mixfrag', 'sampleMixfrag']);
+        expect(indel).toEqual(['mixdom', 'sampleMixdom', 'electricMonk', 'summedOutMsa', 'mixfrag', 'sampleMixfrag']);
     });
 
     it('single owner (or none) is allowed; cross-factor owners compose', () => {
