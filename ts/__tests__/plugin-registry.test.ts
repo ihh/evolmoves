@@ -72,7 +72,7 @@ describe('factor registry — likelihood-factor exclusivity (\\secref{cat} et al
     it('registry lists the substitution owners + the indel owners; mixdom owns both, summed-out owns indel', () => {
         const sub = factorPluginRegistry.filter(p => p.ownsSubstitution).map(p => p.flagKey);
         const indel = factorPluginRegistry.filter(p => p.ownsIndel).map(p => p.flagKey);
-        expect(sub).toEqual(['gtr', 'sampleCmixture', 'sampleGyOmega', 'sampleSiteOmega', 'sampleRaser', 'sampleRaserPersite', 'branchOmega', 'branchSiteOmega', 'sampleMutsel', 'sampleTkfdp', 'sampleDynfield', 'partition', 'sampleCat', 'mixdom', 'sampleMixdom']);
+        expect(sub).toEqual(['gtr', 'sampleCmixture', 'sampleGyOmega', 'sampleSiteOmega', 'sampleRaser', 'sampleRaserPersite', 'branchOmega', 'branchSiteOmega', 'sampleMutsel', 'sampleMutselSites', 'sampleTkfdp', 'sampleDynfield', 'partition', 'sampleCat', 'mixdom', 'sampleMixdom']);
         expect(indel).toEqual(['mixdom', 'sampleMixdom', 'summedOutMsa', 'mixfrag', 'sampleMixfrag']);
     });
 

@@ -136,13 +136,29 @@ export const factorPluginRegistry: FactorPluginDescriptor[] = [
         flagKey: 'sampleMutsel', cliFlag: '--sample-mutsel', exclusiveGroup: 'substitution-factor', ownsSubstitution: true, specType: 'mutSel',
         alphabetKinds: ['codon'],   // (M9) 61-codon MutSel — codon data only
         outputs: ['scalar-posterior'],
-        optionKeys: ['sampleMutselKappa', 'mutselKappa', 'mutselFitnessSd', 'mutselNucFreqs', 'weightMutselFitness', 'weightMutselKappa'],
+        optionKeys: ['sampleMutselKappa', 'mutselKappa', 'mutselFitnessSd', 'mutselNucFreqs', 'mutselFitness', 'weightMutselFitness', 'weightMutselKappa'],
         optionMasters: { weightMutselKappa: 'sampleMutselKappa' },
         parameters: [
-            { name: 'mutsel.fitness', semanticType: 'real', displayName: 'Amino-acid scaled fitnesses F', description: 'Per-amino-acid scaled selection coefficients (19 free, one reference pinned to 0).' },
+            { name: 'mutsel.fitness', semanticType: 'real', displayName: 'Amino-acid / codon scaled fitnesses F', description: 'Per-amino-acid (19 free) or per-codon (60 free) scaled selection coefficients, one reference pinned to 0.' },
             { name: 'mutsel.kappa', semanticType: 'positive-real', displayName: 'Mutation transition/transversion κ', description: 'Nucleotide-mutation transition/transversion rate ratio (optional).' },
         ],
         operators: [{ name: 'fitnessSlide', defaultWeight: 1 }, { name: 'kappaSlide', defaultWeight: 1 }],
+    },
+    {
+        name: 'mutsel-sites', displayName: 'MutSel-CAT (site-heterogeneous fitness)', category: 'substitution',
+        description: 'Site-heterogeneous mutation-selection codon model — each alignment column carries its own amino-acid fitness profile drawn from a shared mixture of K sampled profiles (the MutSel analogue of CAT; Rodrigue-Philippe-Lartillot). Per-column class assignment + conjugate mixture weights + per-class fitness slides, with a per-site empirical-Bayes profile readout.',
+        flagKey: 'sampleMutselSites', cliFlag: '--sample-mutsel-sites', exclusiveGroup: 'substitution-factor', ownsSubstitution: true, specType: 'mutSelSites',
+        alphabetKinds: ['codon'],   // (M9) 61-codon MutSel — codon data only
+        outputs: ['site-quantity', 'scalar-posterior'],
+        optionKeys: ['mutselSitesKappa', 'mutselSitesFitnessSd', 'mutselSitesConc', 'mutselSitesNucFreqs', 'weightMutselSitesFitness', 'weightMutselSitesReassign', 'weightMutselSitesWeights'],
+        parameters: [
+            { name: 'siteMutsel.fitness', semanticType: 'real', displayName: 'Per-class fitness profiles', description: 'K amino-acid scaled-fitness profiles (each 19 free, one reference pinned to 0).' },
+            { name: 'siteMutsel.weights', semanticType: 'simplex', displayName: 'Profile-class weights', description: 'Mixture weights over the K fitness profiles (conjugate Dirichlet).' },
+        ],
+        operators: [
+            { name: 'siteMutsel.reassignGibbs', defaultWeight: 1 }, { name: 'siteMutsel.weightGibbs', defaultWeight: 1 },
+            { name: 'siteMutsel.fitnessSlide', defaultWeight: 1 },
+        ],
     },
     {
         name: 'tkfdp', displayName: 'TKF-DP (Potts model)', category: 'substitution', description: 'Correlated-substitution model — alignment columns cluster into co-evolving groups, inferred jointly with the tree and alignment (pairwise column coupling).',

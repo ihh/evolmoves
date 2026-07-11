@@ -31,6 +31,7 @@ import { partitionRatePrior, PartitionRateOpts } from './substmodels/partition-r
 import { branchOmegaPrior, BranchOmegaOpts } from './substmodels/branch-omega';
 import { branchSiteOmegaPrior, BranchSiteOmegaOpts } from './substmodels/branch-site-omega';
 import { mutSelPrior, MutSelOpts } from './substmodels/mutsel';
+import { mutSelSitesPrior, MutSelSitesOpts } from './substmodels/mutsel-sites';
 import { catPoissonPrior, CatPoissonOpts } from './cluster/cat';
 import { indelRatesPrior, IndelRatesPriorOpts } from './substmodels/indel-rates';
 import { gammaIidRateMixture, GammaIidRateMixtureOpts } from './substmodels/gamma';
@@ -73,6 +74,7 @@ export type LogTargetTermSpec =
   | { type: 'branchOmega'; opts: BranchOmegaOpts }
   | { type: 'branchSiteOmega'; opts: BranchSiteOmegaOpts }
   | { type: 'mutSel'; opts: MutSelOpts }
+  | { type: 'mutSelSites'; opts: MutSelSitesOpts }
   | { type: 'catPoisson'; opts: CatPoissonOpts }
   | { type: 'partitionRate'; opts: PartitionRateOpts }
   | { type: 'indelRates'; opts: IndelRatesPriorOpts }
@@ -162,6 +164,8 @@ const TERM_BUILDERS = {
   },
   // MutSel codon model: self-contained (nucleotide freqs carried in spec.opts), no ctx.base.
   mutSel: (spec) => mutSelPrior(spec.opts),
+  // Site-heterogeneous MutSel (MutSel-CAT): self-contained (nucleotide freqs + K in spec.opts), no ctx.base.
+  mutSelSites: (spec) => mutSelSitesPrior(spec.opts),
   // CAT-Poisson DP site-profile mixture: needs ctx.base for the alphabet + the
   // single-class-start base equilibrium.
   catPoisson: (spec, ctx) => {
