@@ -49,7 +49,7 @@ references** (grep `doc/`, `CLAUDE.md`, `README.md`, code comments) when you mov
 
 ## Current state (last updated 2026-07-11)
 
-The MCMC kernel is validated and the fast suite is green (~2286 tests / 272 suites, ~4 min;
+The MCMC kernel is validated and the fast suite is green (~2303 tests / 274 suites, ~4 min;
 the one `ledger-sqlite-store` failure is a pre-existing native-binding env issue, not kernel).
 Recent landmarks (do **not** re-open these as if open — they are done):
 
@@ -98,7 +98,28 @@ Recent landmarks (do **not** re-open these as if open — they are done):
 - **Deferred (named, refused with a clear message):** resume under `--adapt-weights` (move-weight
   adaptation is iteration-index-dependent — the adapted weights are not yet restored),
   `--time-tree`/dated tree priors (Mode-2 state carry through the checkpoint), `--auto`/`--target-ess`
-  (non-deterministic run length), `--replica`/`--families` (multi-chain); the trace-dashboard HTML (task #26).
+  (non-deterministic run length), `--replica`/`--families` (multi-chain).
+
+### F4.6 trace-dashboard HTML (task #26) — SHIPPED (2026-07-11)
+- **`--trace-dashboard <file.html>`** on `evolmoves mcmc`: emits ONE self-contained standalone HTML file
+  (inline CSS/JS + the trace embedded as a JSON blob; NO external CDN/network — matches the reproducibility
+  posture; opens offline). Renders the run's trace: per-iteration logL + logPosterior with the auto-burn-in
+  cut marked, ESS (logL/alignment/topology) + Vats-Knudson R-hat tiles (via `traceStopESS`), per-parameter
+  trace + running-mean plots for every sampled scalar (the generic `RealArray`-slot extractor — indel rates,
+  GTR exch/freqs, ω, +Γ α, tree-prior params; structural `RealMap`/`StringMap` slots skipped; wide arrays
+  capped), and per-move + per-term-operator acceptance-rate bars. Charts are drawn with vanilla `<canvas>`
+  (NO charting dependency).
+- **Browser-safe renderer** `ts/trace-dashboard.ts` (`renderTraceDashboardHTML(data)` + `extractScalarParamSeries`
+  + `TraceDashboardData`) — imports NO node builtins, so the web results view can reuse it. The CLI
+  (`ts/cli/evolmoves.ts`) assembles `TraceDashboardData` from the returned `MCMCResult` + `abCut`.
+- **DB-neutral**: a post-run READOUT. Per-parameter traces need `MCMCConfig.recordSampledExtras`, GATED on the
+  flag in `run-analysis.ts` (pure additive storage ⇒ kernel byte-identical when off). For `--replica`, `result`
+  is the cold (T=1) rung, so the dashboard summarises it (flagged as such; per-param panels appear only where
+  `sampledExtras` was recorded — single-chain).
+- Gates: `trace-dashboard.test.ts` (self-contained HTML, no `src=`/`href=`/`http(s)://`, data blob round-trips
+  the series, burn-in marker, `</script>` break-out escaped, empty-inputs safe; `extractScalarParamSeries`
+  fan-out + caps + skip-structural-slots) + `cli-trace-dashboard.test.ts` (e2e: file written + self-contained,
+  `--sample-indel` param traces captured, absent-flag writes nothing). NO LaTeX (post-run tooling).
 
 ### F2.6 within-locus partitions — UNLINKED per-category GTR SHIPPED (2026-07-10, spec-first)
 - **The named deferred extension of the shipped `--partition` relative-rate v1**: `--partition-model
