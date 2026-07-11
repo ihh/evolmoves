@@ -15,6 +15,7 @@ import { Panel } from './ui';
 import { ConfidenceMsa } from './ConfidenceMsa';
 import { ConsensusTreeView } from './ConsensusTreeView';
 import { DiagnosticsView } from './DiagnosticsView';
+import { StructurePanel } from '../structure/StructurePanel';
 import {
     traceToBeastLog, sampledTreesToNexus, consensusMsaToStockholm, consensusMsaToFasta, triggerDownload,
 } from '../results-export';
@@ -28,7 +29,7 @@ function DownloadBtn({ label, title, onClick, disabled }: { label: string; title
     );
 }
 
-export function ResultsView({ sampler }: { sampler: Sampler }) {
+export function ResultsView({ sampler, inputStockholm }: { sampler: Sampler; inputStockholm?: string }) {
     const { results, trace, traceTruncated, summary, status } = sampler;
 
     // Empty state: no completed run to analyse yet.
@@ -119,6 +120,21 @@ export function ResultsView({ sampler }: { sampler: Sampler }) {
                         symbols={consensusMsa.symbols}
                         matrix={consensusMsa.matrix}
                         reliabilities={results.columnReliabilities}
+                    />
+                </Panel>
+            )}
+
+            {results && consensusMsa && (
+                <Panel title="3-D structure — reference, coloured by per-site confidence">
+                    <div className="small muted">
+                        Fetch a reference structure and paint it by the per-column posterior support — the same
+                        palette as the alignment track above. Opt-in; contacts external services.
+                    </div>
+                    <StructurePanel
+                        consensusMsa={consensusMsa}
+                        columnValues={results.columnReliabilities}
+                        quantityLabel="column support"
+                        inputStockholm={inputStockholm}
                     />
                 </Panel>
             )}

@@ -280,7 +280,7 @@ export function App() {
 
             {view === 'results' && (
                 <div className="results-view">
-                    <ResultsView sampler={sampler} />
+                    <ResultsView sampler={sampler} inputStockholm={sources.alignment.primary} />
                 </div>
             )}
 

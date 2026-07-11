@@ -27,6 +27,25 @@ function hexToRgb(hex: string): [number, number, number] {
     return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
 }
 
+/**
+ * Green→amber→red for a per-site quantity in [0,1] (1 = confident / high) — the shared confidence ramp
+ * used by BOTH the MSA support track ({@link import('./ConfidenceMsa').ConfidenceMsa}) AND the linked
+ * 3-D structure view, so the alignment column colour and the painted residue MATCH.  Lives here (not
+ * inside ConfidenceMsa) precisely so the two surfaces read one source of truth.
+ */
+export function supportColor(p: number): [number, number, number] {
+    const t = Math.max(0, Math.min(1, p));
+    // interpolate red(0)→amber(0.5)→green(1)
+    const r = t < 0.5 ? 210 : Math.round(210 - (t - 0.5) * 2 * 150);
+    const g = t < 0.5 ? Math.round(120 + t * 2 * 90) : 180;
+    return [r, g, 70];
+}
+
+/** Pack an [r,g,b] tuple (0–255) into a 0xRRGGBB integer — the form NGL's colormaker `atomColor` wants. */
+export function rgbToInt(rgb: [number, number, number]): number {
+    return ((rgb[0] & 255) << 16) | ((rgb[1] & 255) << 8) | (rgb[2] & 255);
+}
+
 /** Precompute a residue-code → RGB lookup so the per-cell draw loop does no string work.  Nucleotide
  *  palette iff every symbol is an IUPAC nucleotide code, else the amino-acid palette (codons/other → grey). */
 export function buildColorTable(symbols: string[]): [number, number, number][] {

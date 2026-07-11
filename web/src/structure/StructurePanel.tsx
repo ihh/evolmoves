@@ -1,0 +1,153 @@
+/**
+ * StructurePanel — the OPT-IN "colour a 3-D structure by the per-site quantity" affordance in the Results
+ * view.  It stays in the app's MAIN bundle (small, no NGL): it resolves an accession, lets the user pick
+ * the reference row / source, and only when the user clicks "Show 3-D structure" does it
+ * `React.lazy`-load {@link StructureViewer} (→ NGL in its own chunk) and kick off the live fetch.
+ *
+ * PRIVACY: everything else in EvolBrew runs fully in-browser.  This panel is the one place that contacts
+ * external services (AlphaFold / PDB / UniProt), so it is off until the user clicks and it says so.
+ *
+ * Accession follows annotation-then-search: {@link resolveAccessionsFromStockholm} first (Stockholm
+ * `#=GS`), else a UniProt sequence search from the reference row.
+ */
+import { Suspense, lazy, useMemo, useState } from 'react';
+import type { MsaSnapshot } from '../sampler-protocol';
+import { resolveAccessionsFromStockholm, isPdbId, isUniProtAccession, type AccessionCandidate, type AccessionSource } from './accession';
+import { mapColumnValuesToResidues, ungappedSequenceString, ungappedLength } from './mapping';
+import { structureSourceForAccession, searchUniProtBySequence } from './fetch-structure';
+
+const StructureViewer = lazy(() => import('./StructureViewer'));
+
+export interface StructurePanelProps {
+    consensusMsa: MsaSnapshot;
+    /** the per-site quantity to paint (per-column, [0,1]) — column posterior support by default. */
+    columnValues?: number[];
+    /** name of that quantity (legend). */
+    quantityLabel?: string;
+    /** the raw input Stockholm text (for `#=GS` accession resolution); may be empty. */
+    inputStockholm?: string;
+}
+
+export function StructurePanel({ consensusMsa, columnValues, quantityLabel = 'column support', inputStockholm = '' }: StructurePanelProps) {
+    const [open, setOpen] = useState(false);
+    const names = consensusMsa.names;
+
+    const candidates = useMemo<AccessionCandidate[]>(
+        () => resolveAccessionsFromStockholm(inputStockholm, names),
+        [inputStockholm, names],
+    );
+
+    // Reference row: default to the top candidate's row (if any), else the longest (most-resolved) row.
+    const defaultRow = useMemo(() => {
+        if (candidates.length > 0) {
+            const base = candidates[0].seqName.replace(/\/\d+-\d+$/, '');
+            const i = names.findIndex((n) => n.replace(/\/\d+-\d+$/, '') === base);
+            if (i >= 0) return i;
+        }
+        let best = 0, bestLen = -1;
+        for (let r = 0; r < consensusMsa.matrix.length; r++) {
+            const len = ungappedLength(consensusMsa.matrix[r]);
+            if (len > bestLen) { bestLen = len; best = r; }
+        }
+        return best;
+    }, [candidates, names, consensusMsa.matrix]);
+
+    const [refRow, setRefRow] = useState(defaultRow);
+    const [source, setSource] = useState<AccessionSource>(candidates[0]?.source ?? 'uniprot');
+    const [accId, setAccId] = useState(candidates[0]?.id ?? '');
+    const [searchMsg, setSearchMsg] = useState('');
+    const [searching, setSearching] = useState(false);
+    const [shown, setShown] = useState<{ url: string; label: string; byResidue: Map<number, number> } | null>(null);
+
+    const row = consensusMsa.matrix[refRow] ?? [];
+    const validId = source === 'pdb' ? isPdbId(accId) : isUniProtAccession(accId);
+
+    const onSearch = async () => {
+        setSearching(true);
+        setSearchMsg('Searching UniProt…');
+        const seq = ungappedSequenceString(row, consensusMsa.symbols);
+        const r = await searchUniProtBySequence(seq);
+        setSearching(false);
+        if (r.accession) {
+            setSource('uniprot');
+            setAccId(r.accession);
+            setSearchMsg(`UniProt hit: ${r.accession}${r.name ? ` (${r.name})` : ''}`);
+        } else {
+            setSearchMsg(r.error ?? 'No UniProt match.');
+        }
+    };
+
+    const onShow = () => {
+        const src = structureSourceForAccession(source, accId);
+        const byResidue = mapColumnValuesToResidues(row, columnValues ?? [], 1);
+        setShown({ url: src.url, label: src.label, byResidue });
+    };
+
+    if (!open) {
+        return (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem' }}>
+                <button type="button" className="secondary" onClick={() => setOpen(true)}>
+                    🧬 Load 3-D structure (fetches from AlphaFold / PDB / UniProt)
+                </button>
+                <div className="small muted">
+                    Optional. This is the only feature that leaves your browser: it sends an accession or a
+                    representative sequence to <strong>AlphaFold, RCSB PDB and UniProt</strong> to fetch a
+                    reference structure, then paints it by <strong>{quantityLabel}</strong>. Off until you click.
+                </div>
+            </div>
+        );
+    }
+
+    return (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.6rem' }}>
+            <div className="small muted">
+                Fetches a reference structure from external services (AlphaFold / RCSB PDB / UniProt) and
+                colours it by <strong>{quantityLabel}</strong>, using the same palette as the alignment track.
+            </div>
+
+            <label className="small" style={{ display: 'flex', flexDirection: 'column', gap: '0.2rem' }}>
+                Reference sequence (its structure is fetched, its residues mapped to columns)
+                <select value={refRow} onChange={(e) => setRefRow(Number(e.target.value))}>
+                    {names.map((n, i) => (
+                        <option key={i} value={i}>{n || `seq ${i + 1}`} · {ungappedLength(consensusMsa.matrix[i] ?? [])} residues</option>
+                    ))}
+                </select>
+            </label>
+
+            {candidates.length > 0 && (
+                <div className="small muted">
+                    Accession from alignment annotation: {candidates.slice(0, 4).map((c) => `${c.source.toUpperCase()} ${c.id}`).join(', ')}
+                </div>
+            )}
+
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', alignItems: 'end' }}>
+                <label className="small" style={{ display: 'flex', flexDirection: 'column', gap: '0.2rem' }}>
+                    Source
+                    <select value={source} onChange={(e) => setSource(e.target.value as AccessionSource)}>
+                        <option value="uniprot">UniProt → AlphaFold</option>
+                        <option value="pdb">PDB (RCSB)</option>
+                    </select>
+                </label>
+                <label className="small" style={{ display: 'flex', flexDirection: 'column', gap: '0.2rem' }}>
+                    Accession {source === 'pdb' ? '(4-char PDB id)' : '(UniProt accession)'}
+                    <input value={accId} onChange={(e) => setAccId(e.target.value.trim())} placeholder={source === 'pdb' ? '4HHB' : 'P69905'} />
+                </label>
+                <button type="button" className="secondary" onClick={onSearch} disabled={searching || row.length === 0}
+                    title="Look up a UniProt accession from this row's sequence (best-effort keyword search)">
+                    Search UniProt from sequence
+                </button>
+                <button type="button" onClick={onShow} disabled={!validId}
+                    title={validId ? 'Fetch + render the structure' : 'Enter a valid accession first'}>
+                    ▶ Show 3-D structure
+                </button>
+            </div>
+            {searchMsg && <div className="small muted">{searchMsg}</div>}
+
+            {shown && (
+                <Suspense fallback={<div className="small muted">Loading 3-D viewer…</div>}>
+                    <StructureViewer url={shown.url} label={shown.label} byResidue={shown.byResidue} quantityLabel={quantityLabel} />
+                </Suspense>
+            )}
+        </div>
+    );
+}
