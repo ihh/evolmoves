@@ -1,6 +1,30 @@
 # NN move-type kernel — does state-dependence beat adaptive operator weighting?
 
-**Date:** 2026-07-11/12. **Status:** REOPENED (2026-07-12) — see the reward-window caveat below.
+**Date:** 2026-07-11/12. **Status:** PARKED (2026-07-12) — reopened to test the τ_corr-matched window,
+then parked again (see the PARKED note); the banked win is the fixed-policy `calibrate-weights`, shipped.
+
+## PARKED 2026-07-12 — final state
+
+Branch `nn-kernel` is parked again. Net of this round:
+- **The fixed-policy result is productized + shipped (main):** `calibrate-weights` + the `C_topology=3`
+  default that ~DOUBLES topology ESS — the durable outcome, NN or no NN.
+- **The earlier "MLP ≈ fixed" verdict was UNDER-POWERED** (topo-ESS at ~1000 iters on a window-8 reward).
+  `estimate-tau-corr.ts` measured **τ_corr ≈ 70–560 (fixture-variable, mean ~362)** ⇒ window was ~45× too
+  short and the eval unresolvable.
+- **A τ_corr-matched-window re-run was PROMISING but INCONCLUSIVE:** one 8-leaf rep gave MLP−fixed **+6.8**
+  (vs the ESJD-*trained* fixed, which stalls near uniform), but the definitive test — vs the *strong*
+  `C_topology=3` fixed, multi-rep, at adequate chain length — never completed. **The blocker is the MLP
+  featurizer's ~250–500 ms/move Felsenstein cost**, which makes long-chain MLP experiments impractically
+  slow on ≥12-leaf fixtures. (NOT a length blowup — the 2× `maxInternalSeqLenRatio` cap was on throughout;
+  NOT a mixing failure.)
+- **The energy-reservoir moveState is BUILT** (`nn-kernel:reservoir.ts`, DB-correct by Option-C
+  composition; K=0 vs K=4 isolates `u`) but not run to conclusion — same featurizer-cost obstacle. It is an
+  energy reservoir, NOT ballistic momentum.
+- **Lifted / non-reversible momentum: not pursued** (Ian — not worth the code).
+
+**To resume:** optimize the featurizer first (carried-CLV peel so long/large-fixture MLP chains are
+tractable), THEN run the τ_corr-matched-window MLP + reservoir vs the STRONG fixed baseline at scale.
+Everything is committed on `nn-kernel`; DB arguments in `doc/proposals/nn-aux-momentum-movestate.md`.
 
 ## UPDATE 2026-07-12 — the verdict is PROVISIONAL: the ESS eval (and reward) were UNDER-POWERED
 
