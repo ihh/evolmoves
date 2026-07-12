@@ -1,17 +1,40 @@
-# Auxiliary-momentum (Hamiltonian-style) moveState for the move-type NN kernel
+# Auxiliary energy-reservoir moveState for the move-type NN kernel (NOT ballistic momentum)
 
 **Status:** DESIGN (2026-07-12). Branch `nn-kernel`. Implements the `f564bee` sketch + Ian's
 2026-07-12 direction ("the energy idea"). DB argument first (project rule: reason for DB, don't
 experiment); implementation + gates after.
 
+## Honest framing (Ian, 2026-07-12) — this is an ENERGY RESERVOIR, not momentum
+
+Persistent directed momentum is INCOMPATIBLE with detailed balance. HMC evades that only by (a)
+proposing a whole ballistic leapfrog TRAJECTORY and MH-accepting the endpoint as a unit, and (b)
+NEGATING + REFRESHING the momentum between trajectories — neither reusable on discrete state (no
+integrator; no gradient). A SINGLE-STEP REVERSIBLE auxiliary update (what this design is) therefore
+CANNOT be ballistic: `u` random-walks, so the best it buys is a *disinclination to attempt hard moves
+until `u` has built up* — an energy reservoir / adaptive-deferral mechanism, not momentum. Build it
+as a cheap, DB-clean experiment with THAT expectation, not as HMC.
+
+**How BEAST does momentum:** gradient HMC (BEAST X / BEAGLE gradients) on the CONTINUOUS coordinates
+only — node heights, clock rates, skygrid/birth-death phylodynamic params; topology stays on discrete
+NNI/SPR operators. Doubly irrelevant to us: our bottleneck is discrete topology+alignment (no
+gradient), and our continuous coord (branch lengths) already mixes. Cross-topology ballistic motion
+exists only in Probabilistic Path HMC (Dinh et al. 2017; branch-length momentum crossing BHV orthant
+boundaries) — a different architecture, no alignment.
+
+**The real gradient-free momentum for discrete state is LIFTED / NON-REVERSIBLE MCMC** (a persistent
+direction variable, push-until-reject-then-flip, satisfying skew-detailed-balance instead of DB). That
+is the honest path to ballistic exploration on topology/alignment — see "Alternative" below. It
+DELIBERATELY gives up reversibility; this reversible aux-`u` does not, which is exactly why it's an
+energy reservoir and not momentum.
+
 ## Motivation
 
 Plain MCMC is diffusive and MEMORYLESS (Markov) — the worst case for RL's persistent-state,
 plan-ahead machinery, and the reason "play to win" leaks out as churn (see
-`[[mcmc-rl-tension-momentum-bridge]]`). HMC's momentum replaces diffusion with BALLISTIC motion and
-gives the sampler memory. This move gives the move-type policy its own auxiliary "momentum" state `u`
-so it can sustain a productive direction (e.g. keep firing topology moves) across steps, rather than
-re-deciding myopically each iteration — turning the RL framing from forced to natural.
+`[[mcmc-rl-tension-momentum-bridge]]`). This move gives the move-type policy an auxiliary state `u`
+that persists across steps so the policy can time/reserve effort for hard moves (an energy reservoir),
+rather than re-deciding myopically each iteration. It is a cheap DB-clean probe of whether ANY
+auxiliary state helps; the real momentum lever is the lifted non-reversible construction below.
 
 ## Augmented target
 
@@ -88,10 +111,34 @@ log-prob enters the score function exactly like the move-class log-prob (same `A
 5. Benchmark: augmented vs stateless MLP vs fixed calibrated policy on **topology ESS** at adequate
    chain length + the τ_corr-matched reward.
 
+## Alternative — LIFTED / NON-REVERSIBLE MCMC (the real discrete "momentum")
+
+The honest way to get ballistic-like exploration on our DISCRETE bottleneck, gradient-free: LIFT the
+state with a persistent DIRECTION variable `ν` (e.g. "currently pushing toward more topology moves")
+and satisfy **skew-detailed-balance** `Π(x,ν)T((x,ν)→(x',ν')) = Π(x',ν̄')T((x',ν̄')→(x,ν̄))` (ν̄ = flipped
+direction) instead of ordinary DB. Push in direction `ν` until a rejection, then FLIP `ν` — this
+sustains directed motion (Turitsyn–Chertkov–Vucelja lifted MH; Ma et al. irreversible samplers). Unlike
+the reversible aux-`u` above, this genuinely persists a direction ⇒ momentum-like, at the cost of
+reversibility (by design). A learned policy could pick/modulate the direction. This is the bigger
+conceptual step and the one worth taking IF the reversible energy-reservoir shows nothing — it is the
+only construction here that is actually ballistic on topology/alignment.
+
 ## Deferred / alternatives
 
 - Gaussian `u` (the direct momentum analog; deterministic leapfrog-like transform ⇒ a Jacobian in the
-  acceptance) — v1 is discrete + categorical (no Jacobian, easiest).
+  acceptance) — v1 is discrete + categorical (no Jacobian, easiest). Still an energy reservoir unless
+  paired with a multi-step trajectory proposal (which we lack an integrator for).
 - Larger K / structured `u` (a 4-vector of independent categoricals = K=2⁴ etc.).
+- **Gradient HMC on the continuous coords** (node heights / branch lengths), à la BEAST X — real
+  ballistic motion, but on the coordinate that ALREADY mixes for us; doesn't touch topology/alignment.
+- **Probabilistic Path HMC** (Dinh et al. 2017) — ballistic across topology via BHV orthant-crossing; a
+  different sampler architecture, no alignment.
 - The **SA-as-MLE** framing (`[[mcmc-rl-tension-momentum-bridge]]`): if mixing-RL keeps fighting churn,
   the momentum idea transfers cleanly to annealed optimization where "play to win" has no DB tension.
+
+## References
+
+- BEAST X (gradient HMC on continuous phylogenetic params): Nature Methods 2025,
+  https://www.nature.com/articles/s41592-025-02751-x
+- Scalable gradients / many-core (BEAGLE): Bioinformatics 2024, btae030.
+- Probabilistic Path HMC: Dinh, Bilge, Zhang, Matsen 2017, https://arxiv.org/abs/1702.07814
