@@ -31,6 +31,28 @@ global reweighting is near-optimal by construction) — it's the finer WHERE dec
 already came up empty, so the bar is high. **All infrastructure (63-feat extractor, verified MLP, 5 experiment
 modes) is built and reusable if the measurement/reward is fixed first.**
 
+### τ_corr MEASURED (2026-07-12) — and it's LARGE + fixture-variable
+
+`estimate-tau-corr.ts` (fixed policy C_topology=3, 15000-iter protein chains, 12000 samples each) measures
+the topology correlation time three consistent ways (ρ(t)=1−d̄(t)/d̄_∞ from mean-pairwise-RF; IAT = 1+2Σρ,
+τ_e = first lag ρ≤1/e, and N/ESS cross-check):
+
+| fixture | IAT | τ_e | topo-ESS (N=12000) |
+|---|---|---|---|
+| rep 0 | 70.5 | 28 | 169.9 |
+| rep 1 | 560.6 | 228 | 21.5 |
+| rep 2 | 455.2 | 121 | 27.2 |
+| **mean** | **362** | **126** | (N/ESS ≈ 357) |
+
+Two things. (1) **The window-8 reward was ~45× too short on average** (9× on the well-mixing fixture, 70× on
+the slow ones) — the mis-scaling is far worse than the 6-leaf smoke's ~5.6× suggested; hypothesis firmly
+confirmed. (2) **τ_corr is hugely fixture-variable (70 → 560)** and on the slow fixtures it is ~500 samples —
+which *exceeds a feasible training-chain length*. So the "simplest fix" (just lengthen the window) is more
+than a one-line change: to make windowed-MSD track ESS you also need training chains ≳ τ_corr, and on the
+slow-mixing fixtures no fixed window fits inside a practical chain. That is exactly the regime where the
+actor-critic fallback (long-horizon credit via bootstrapping, not a long window) earns its keep — so the
+finding raises the priority of the fallback while we first test the longer window on the faster fixtures.
+
 ---
 
 **Below: the chronological arc (kept for the record; note the noise caveat above supersedes the mid-doc confidence).**
