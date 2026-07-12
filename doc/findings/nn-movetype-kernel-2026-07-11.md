@@ -1,6 +1,51 @@
 # NN move-type kernel — does state-dependence beat adaptive operator weighting?
 
-**Date:** 2026-07-11/12 (autonomous session while Ian travelling). **Status:** COMPLETE.
+**Date:** 2026-07-11/12. **Status:** REOPENED (2026-07-12) — see the reward-window caveat below.
+
+## UPDATE 2026-07-12 — the verdict is PROVISIONAL: the ESS eval (and reward) were UNDER-POWERED
+
+Two measurement problems, both about chain length, undercut the move-type verdict:
+
+1. **The topo-ESS EVAL was too short.** The experiments measured topo-ESS at ~1000 iters, where it is
+   ~5–12 — a tiny, noisy statistic. At that length topology mixing looks flat/insensitive to the policy.
+
+2. **The reward window was short.** Training used the windowed-MSD reward with the default window = 8
+   (`computeWindowedMSD`, topology-only) — a multi-lag proxy, but short relative to topology's
+   autocorrelation time.
+
+The new `calibrate-weights` tool (topology **trace-ESS** on 3000-iter protein chains, 8+12 leaves)
+shows the flatness was an artifact of the short eval: **up-weighting topology roughly DOUBLES topology
+ESS** — 20.5 → 43.1 as C_topology goes 1 → 4, plateauing around C≈3. And at this adequate chain length,
+ESJD and ESS **rise together** (no divergence) — the "ESJD rises while ESS stays flat" appearance in the
+short-chain pilots was itself a too-short-chain artifact, NOT evidence that the reward rewards churn.
+(Increasing the sample count, as the ESS→short-chain discussion predicted, made the signal appear.)
+
+**Consequence:** the fixed baseline is STRONGER than the under-powered eval indicated — a plain constant
+topology up-weight already ~2×'s topology ESS — and "learned state-dependence doesn't beat a fixed
+policy" was measured where the objective couldn't be resolved. So the absolute conclusion is **reopened**,
+and the bar for the NN is higher: state-dependence must beat a fixed policy that is itself now known to be
+strong. The fair-comparison part still holds (the fixed policy matched the MLP *under the same reward*).
+
+**Resumed direction (Ian, 2026-07-12): simplest thing first.**
+1. **FIRST — keep windowed-MSD/ESJD, but LENGTHEN the window to the empirical τ_corr.** The reward
+   machinery is already built; only the window changes. Estimate topology's autocorrelation time (part
+   of the experiment — from the fixed-policy trace's RF autocorrelation) and set the reward window to
+   span it. If that recovers a state-dependent signal that beats the (now strong) fixed policy, we're
+   done — no critic needed.
+2. **ONLY IF (1) fails — actor-critic, targeting ESS directly.** You can't gradient-train on ESS with
+   plain REINFORCE (a single, noisy, long-horizon scalar per chain, no per-step credit ⇒ variance
+   explodes). An actor-critic fixes exactly that: a learned value function `V(s)` supplies per-step
+   advantage for the sparse long-horizon signal (TD bootstrapping), so the policy is trained toward ESS
+   without a hand-crafted surrogate. This is the heavier, principled fallback.
+
+Separately, the never-tried **auxiliary-momentum (Hamiltonian-style) moveState** — an
+extra discrete state `u` with an MLP-predicted categorical transition, augmenting π(x)→π(x)·p(u) with DB
+via the categorical ratio — is the one NN direction not handicapped by statelessness. Roadmap F2.11 is
+back to `~` (in progress).
+
+Everything below is the original write-up; read it through the caveat above.
+
+---
 
 ## SESSION SUMMARY (read this first)
 
