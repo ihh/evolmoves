@@ -47,11 +47,37 @@ Move a doc onward **as its status changes** (don't let completed work pile up in
 or applied amendments in `proposals/`), prefer `git mv`, and **fix its in-repo path
 references** (grep `doc/`, `CLAUDE.md`, `README.md`, code comments) when you move it.
 
-## Current state (last updated 2026-07-11)
+## Current state (last updated 2026-07-12)
 
-The MCMC kernel is validated and the fast suite is green (~2303 tests / 274 suites, ~4 min;
-the one `ledger-sqlite-store` failure is a pre-existing native-binding env issue, not kernel).
+The MCMC kernel is validated and the fast suite is green (~2758 tests / 315 suites, ~4 min; the two
+failing suites — `ledger-sqlite-store` native-binding + `mcp-server` missing `@modelcontextprotocol/sdk`
+dep — are pre-existing env issues, not kernel).
 Recent landmarks (do **not** re-open these as if open — they are done):
+
+### Move-weight calibration (`calibrate-weights`) — SHIPPED (2026-07-12)
+- **The fixed (state-independent) move-class weighting is the productized winner** from the
+  neural move-type study: a well-chosen adaptive-operator weighting matches the best learned
+  policy. `ts/calibrate-weights.ts` + CLI `evolmoves calibrate-weights` tunes the **cross-class
+  TOPOLOGY weight** (`C_topology` in `w_i = C_class·m_i`, the lever `--adapt-weights` leaves fixed)
+  by **topology trace-ESS** (long-term mixing), NOT ESJD. Objective choice is principled: ESS is
+  self-balancing (starving alignment tanks it ⇒ a real interior/plateau optimum), whereas ESJD can
+  keep rising with churn. On protein fixtures topology up-weighting ~2×'s topo-ESS (20.5→43.1 over
+  C_topology 1→4, plateau ~C≈3) — measurable only at adequate chain length (short pilots under-read
+  it). Fixtures from a **reference MSA**
+  (`--input`, BioNJ warm-start) or **model simulation** (`--simulate`, random tree →
+  `SimulateHistory` → BioNJ warm-start). Frozen-topology chains score ESS 0 (a stuck grid point
+  can't win). Emits a weights JSON (`--emit-weights`) loadable by `mcmc --weights`.
+- **Data-driven default**: `run-analysis.ts:DEFAULT_CLASS_WEIGHT_TOPOLOGY` sets the default
+  `--class-weight-topology`; `1` is byte-identical to the pre-calibration behaviour. Tests
+  `calibrate-weights.test.ts`.
+- **The F2.11 neural-kernel verdict is REOPENED** (`doc/findings/nn-movetype-kernel-2026-07-11.md`,
+  roadmap F2.11 `~`): the move-type study measured topo-ESS at ~1000 iters (too short to resolve it)
+  and trained on a short-window reward — both under-powered, as this calibration exposes (a plain fixed
+  topology up-weight ~2×'s topo-ESS once chains are long enough). So the fixed baseline is stronger than
+  the study indicated and the verdict doesn't settle the NN question. Resumed on `nn-kernel` as an
+  **actor-critic targeting ESS directly** (a critic supplies the per-step credit a terminal-ESS reward
+  lacks) + the never-tried **auxiliary-momentum moveState**. This calibrator is the fixed-policy
+  productization of that thread.
 
 ### Task #36 — generic MSA tokenization + central gap config — SHIPPED (2026-07-11)
 - **ONE generic fixed-width column tokenizer** `sequence.ts:tokenizeFixedWidth(row, N)` +

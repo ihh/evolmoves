@@ -184,7 +184,10 @@ npx evolmoves -i input.stk -m model.json -n 5000 -s 1 --gtr --sample-indel --tra
 into a runnable manifest + sidecars), `launch` (re-run a saved manifest),
 `model-finder` (rank a menu of substitution models + rate schemes for a fixed
 alignment by AIC/AICc/BIC, ModelFinder-style — or one best model per partition
-with `--partition codon|<ranges>`), `consensus-alignment`, and
+with `--partition codon|<ranges>`), `calibrate-weights` (tune how much sampling
+effort to spend on tree-topology moves by measuring topology mixing — effective
+sample size — on your alignment or on model-simulated data; `--emit-weights`
+writes a file you load with `mcmc --weights`), `consensus-alignment`, and
 `posterior-predictive` cover the surrounding workflow.
 
 No install needed to just try it out: **evolbrew.org** runs the kernel in-browser via WASM,

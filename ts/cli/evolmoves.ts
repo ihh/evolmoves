@@ -81,8 +81,9 @@ import { applyModelSelectors } from '../model-selectors';
 // build-run is not) and re-exported for the file-resolver seam test + other CLI
 // commands (init / consensus / launch).
 import {
-    loadModel, isMultiCharAlphabet, tolerantInput, noteDegenerate, buildRunFromConfig,
+    loadModel, isMultiCharAlphabet, tolerantInput, noteDegenerate, buildRunFromConfig, buildModellessParams,
 } from '../evolbrew/build-run';
+import type { CalibFixture } from '../calibrate-weights';
 export { loadModel };
 
 /** Lenient tolerant `parseStockholm` for read-only consumers of sample traces
@@ -623,6 +624,31 @@ async function executeMcmcRun(opts: any): Promise<void> {
         // single-option clamps stay here (§8.3).  `cfg` reproduces the previous
         // inline parseInt / parseFloat / enum-fallback / `!!` exactly.
         const cfg = parseOptions(opts) as unknown as McmcOptions;
+
+        // --weights: load calibrated cross-class weights (from `calibrate-weights --emit-weights`).
+        // Set the raw class-weight flags that were NOT explicitly passed, BEFORE buildAnalysisConfig
+        // re-parses `opts` — so the file provides the class shares and an explicit --class-weight-*
+        // still wins.  Within-class move weights are left as the run's own (the file records the mix
+        // it was calibrated under, informational).
+        if (opts.weights) {
+            let loaded: { classWeights?: Record<string, number> };
+            try {
+                loaded = JSON.parse(fs.readFileSync(String(opts.weights), 'utf-8'));
+            } catch (e) {
+                process.stderr.write(`Error: cannot read --weights file ${opts.weights}: ${e instanceof Error ? e.message : String(e)}\n`);
+                process.exit(1);
+                return;
+            }
+            const classToFlag: Record<string, string> = {
+                topology: 'classWeightTopology', alignment: 'classWeightAlignment',
+                branchLength: 'classWeightBranchLength', param: 'classWeightParam',
+            };
+            for (const [cls, v] of Object.entries(loaded.classWeights ?? {})) {
+                const flag = classToFlag[cls];
+                if (flag && opts[flag] === undefined && typeof v === 'number') opts[flag] = v;
+            }
+            if (!opts.quiet) process.stderr.write(`Loaded calibrated class weights from ${opts.weights}: ${JSON.stringify(loaded.classWeights ?? {})}\n`);
+        }
         // Compute backend (opt-in GPU). Default OFF ⇒ CPU/WASM (f64): bit-exact + reproducible, so a run is a
         // wasm-f64 (verifiable) ledger chain. --gpu selects WebGPU/WGSL (f32): faster on large alignments but
         // NOT bit-reproducible ⇒ a gpu-f32 (statistical) chain. The backend honestly determines the tier.
@@ -2790,6 +2816,83 @@ modelFinderCommand
         if (opts.emitModel) {
             fs.writeFileSync(String(opts.emitModel), JSON.stringify(winnerModelHint(res), null, 2) + '\n');
             if (!quiet) process.stderr.write(`Winner hint written to ${opts.emitModel}\n`);
+        }
+        process.exitCode = 0;
+    });
+
+const calibrateWeightsCommand = program.command('calibrate-weights')
+    .description('Tune a fixed move-class weighting by topology mixing (topology trace-ESS), from reference alignments or model simulation');
+applyOptionSpecs(calibrateWeightsCommand, 'calibrate-weights');
+calibrateWeightsCommand
+    .action(async (opts) => {
+        const quiet = !!opts.quiet;
+        const cfg = parseOptions(opts, 'calibrate-weights') as Record<string, unknown>;
+        const log = (m: string) => { if (!quiet) process.stderr.write(m); };
+        setGpuPolicy('neither');   // many short CPU chains; topology ESS is wall-clock-free
+
+        // Model: -m JSON, else a built-in model for --alphabet (protein ⇒ LG).
+        let params, alphabet;
+        try {
+            if (cfg.model) {
+                ({ params, alphabet } = loadModel(String(cfg.model), fsFileResolver, log));
+            } else {
+                ({ params, alphabet } = buildModellessParams(String(cfg.alphabet ?? 'protein')));
+            }
+        } catch (e) {
+            process.stderr.write(`Error building model: ${e instanceof Error ? e.message : String(e)}\n`);
+            process.exit(1); return;
+        }
+
+        const { calibrateWeights, referenceFixture, simulatedFixtureSet, calibratedWeightsArtifact } = await import('../calibrate-weights');
+        const fixtures: CalibFixture[] = [];
+
+        // Reference alignments (comma-separated) and/or simulated fixtures.
+        const inputList = cfg.input ? String(cfg.input).split(',').map(s => s.trim()).filter(Boolean) : [];
+        for (const path of inputList) {
+            if (!fs.existsSync(path)) { process.stderr.write(`Error: alignment not found: ${path}\n`); process.exit(1); return; }
+            const rows = parseGappedMSA(fs.readFileSync(path, 'utf-8'));
+            if (rows.size < 3) { process.stderr.write(`Error: ${path} has < 3 sequences.\n`); process.exit(1); return; }
+            try { fixtures.push(referenceFixture(path.replace(/^.*\//, ''), rows, params, alphabet)); }
+            catch (e) { process.stderr.write(`Error building fixture from ${path}: ${e instanceof Error ? e.message : String(e)}\n`); process.exit(1); return; }
+        }
+        if (cfg.simulate) {
+            const leafCounts = String(cfg.simLeaves ?? '8,12').split(',').map(s => parseInt(s.trim(), 10)).filter(n => n >= 3);
+            log(`Simulating ${leafCounts.length}×${cfg.simFixtures ?? 1} fixture(s) from the model (leaf counts ${leafCounts.join(',')})...\n`);
+            fixtures.push(...simulatedFixtureSet(params, alphabet, {
+                leafCounts, perCount: Number(cfg.simFixtures ?? 1),
+                seed: Number(cfg.seed ?? 20260712), branchScale: Number(cfg.simBranchScale ?? 0.4),
+            }));
+        }
+        if (fixtures.length === 0) {
+            process.stderr.write('Error: no fixtures — pass --input <msa>[,<msa>...] and/or --simulate.\n');
+            process.exit(1); return;
+        }
+
+        const grid = String(cfg.grid ?? '1,1.5,2,3,4,6').split(',').map(s => parseFloat(s.trim())).filter(x => Number.isFinite(x) && x > 0);
+        const iterations = Number(cfg.iterations ?? 20000);
+        const reps = Number(cfg.reps ?? 3);
+        log(`Calibrating topology weight over grid [${grid.join(', ')}] on ${fixtures.length} fixture(s), ${iterations} iters × ${reps} reps (objective: topology trace-ESS)...\n`);
+
+        let res;
+        try {
+            res = await calibrateWeights(fixtures, { topologyGrid: grid, iterations, reps, seed: Number(cfg.seed ?? 20260712), log });
+        } catch (e) {
+            process.stderr.write(`Error during calibration: ${e instanceof Error ? e.message : String(e)}\n`);
+            process.exit(1); return;
+        }
+
+        // Report (stdout): the objective is topoESS; esjd/accept are diagnostics.
+        process.stdout.write('\nC_topology   topoESS   (esjd)   accept%   frozen%\n');
+        for (const p of res.ranked) {
+            process.stdout.write(
+                `${p.topologyWeight.toFixed(2).padStart(9)}   ${p.topoESS.toFixed(1).padStart(6)}   ${p.topoESJD.toFixed(3).padStart(6)}   ${(p.topoAccept * 100).toFixed(1).padStart(6)}   ${(p.frozenFrac * 100).toFixed(0).padStart(6)}\n`);
+        }
+        process.stdout.write(`\nBest: C_topology = ${res.best.topologyWeight} (topology trace-ESS ${res.best.topoESS.toFixed(1)})\n`);
+        if (res.optimumAtEdge) process.stdout.write('WARNING: optimum at the grid edge — widen --grid to confirm the peak.\n');
+
+        if (cfg.emitWeights) {
+            fs.writeFileSync(String(cfg.emitWeights), JSON.stringify(calibratedWeightsArtifact(res), null, 2) + '\n');
+            log(`Calibrated weights written to ${cfg.emitWeights} (load with: mcmc --weights ${cfg.emitWeights})\n`);
         }
         process.exitCode = 0;
     });
