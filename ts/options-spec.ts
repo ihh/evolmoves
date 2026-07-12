@@ -24,7 +24,7 @@ export type OptionKind = 'int' | 'number' | 'string' | 'enum' | 'boolean' | 'fil
 export type CommandName =
   | 'mcmc' | 'init' | 'consensus-alignment' | 'consensus-tree'
   | 'score-msa' | 'posterior-predictive' | 'marginal-likelihood'
-  | 'model-finder';
+  | 'model-finder' | 'calibrate-weights';
 
 export interface OptionSpec {
   /** Which subcommand registers this option. */
@@ -141,6 +141,7 @@ export const OPTION_SPECS: OptionSpec[] = [
   { command: 'mcmc', key: "classWeightTopology", manifestRole: 'binding', cliFlag: "--class-weight-topology <c>", kind: 'number', group: "Move weights", help: "Share of sampling effort spent on TOPOLOGY moves relative to the other kinds (default 1). Higher = search tree topologies harder." },
   { command: 'mcmc', key: "classWeightBranchLength", manifestRole: 'binding', cliFlag: "--class-weight-branch-length <c>", kind: 'number', group: "Move weights", help: "Share of sampling effort spent on BRANCH-LENGTH moves relative to the other kinds (default 1)." },
   { command: 'mcmc', key: "classWeightParam", manifestRole: 'binding', cliFlag: "--class-weight-param <c>", kind: 'number', group: "Move weights", help: "Share of sampling effort spent on model-PARAMETER moves (substitution / indel / phylodynamic scalars) relative to the other kinds (default 1)." },
+  { command: 'mcmc', key: "weights", manifestRole: 'binding', cliFlag: "--weights <file>", kind: 'file', group: "Move weights", help: "Load calibrated cross-class weights from a JSON file produced by 'calibrate-weights --emit-weights'. Sets the class shares (topology / alignment / branch-length / param); any explicit --class-weight-* flag you also pass overrides the file. Within-class move weights are unchanged (the file records the mix it was calibrated under)." },
   { command: 'mcmc', key: "weightSlide", manifestRole: 'binding', cliFlag: "--weight-slide <w>", kind: 'number', group: "Move weights", default: "3", help: "Weight for branch-sliding moves" },
   { command: 'mcmc', key: "weightSliceBranch", manifestRole: 'binding', cliFlag: "--weight-slice-branch <w>", kind: 'number', group: "Move weights", default: "0", help: "Weight for SliceBranch moves — Gibbs slice-sample one branch length in log-space. Default 0 (off)" },
   { command: 'mcmc', key: "weightSlideNode", manifestRole: 'binding', cliFlag: "--weight-slide-node <w>", kind: 'number', group: "Move weights", default: "0", help: "Weight for SlideNode moves — local (distance-weighted) fixed-MSA prune-graft, single MH. Default 0 (off)" },
@@ -543,6 +544,21 @@ export const OPTION_SPECS: OptionSpec[] = [
   { command: 'model-finder', key: "emitModel", manifestRole: 'non-binding', cliFlag: "--emit-model <file>", kind: 'file', group: "Model selection", help: "Write the winning model as a JSON hint (base model + rate scheme + fitted parameters) that names what to run for final inference" },
   { command: 'model-finder', key: "tsv", manifestRole: 'non-binding', cliFlag: "--tsv", kind: 'boolean', group: "Model selection", help: "Emit the ranked table as tab-separated values (rank, model, k, lnL, IC, dIC) instead of the formatted report" },
   { command: 'model-finder', key: "quiet", manifestRole: 'non-binding', cliFlag: "-q, --quiet", kind: 'boolean', group: "Model selection", help: "Suppress progress output on stderr" },
+
+  // ---- calibrate-weights: tune a fixed move-class weighting by topology mixing ----
+  { command: 'calibrate-weights', key: "input", manifestRole: 'non-binding', cliFlag: "-i, --input <msa>", kind: 'string', group: "Weight calibration", help: "Reference alignment(s) to calibrate on (FASTA or Stockholm); comma-separate several. A BioNJ warm-start tree is built from each. Omit and use --simulate to calibrate on model-simulated data instead." },
+  { command: 'calibrate-weights', key: "simulate", manifestRole: 'non-binding', cliFlag: "--simulate", kind: 'boolean', group: "Weight calibration", help: "Calibrate on data forward-simulated from the model (instead of --input alignments), across a range of tree sizes" },
+  { command: 'calibrate-weights', key: "simLeaves", manifestRole: 'non-binding', cliFlag: "--sim-leaves <list>", kind: 'string', group: "Weight calibration", default: "8,12", help: "Comma-separated leaf counts to simulate when --simulate is set (default 8,12)" },
+  { command: 'calibrate-weights', key: "simFixtures", manifestRole: 'non-binding', cliFlag: "--sim-fixtures <k>", kind: 'int', group: "Weight calibration", default: "1", help: "How many simulated fixtures per leaf count (default 1)" },
+  { command: 'calibrate-weights', key: "simBranchScale", manifestRole: 'non-binding', cliFlag: "--sim-branch-scale <x>", kind: 'number', group: "Weight calibration", default: "0.4", help: "Mean branch length for simulated trees (higher = more divergent; default 0.4)" },
+  { command: 'calibrate-weights', key: "model", manifestRole: 'non-binding', cliFlag: "-m, --model <file>", kind: 'file', group: "Weight calibration", help: "Substitution+indel model JSON. If omitted, a built-in model is used for the --alphabet (protein defaults to LG)." },
+  { command: 'calibrate-weights', key: "alphabet", manifestRole: 'non-binding', cliFlag: "--alphabet <spec>", kind: 'string', group: "Weight calibration", default: "protein", help: "Alphabet for the built-in model when -m is omitted: 'protein' or 'dna' (default protein). Protein is recommended — topology mixing has little signal on DNA/JC." },
+  { command: 'calibrate-weights', key: "grid", manifestRole: 'non-binding', cliFlag: "--grid <list>", kind: 'string', group: "Weight calibration", default: "1,1.5,2,3,4,6", help: "Comma-separated topology up-weights to try (the cross-class topology weight). If the best lands at the top edge, widen it." },
+  { command: 'calibrate-weights', key: "iterations", manifestRole: 'non-binding', cliFlag: "-n, --iterations <n>", kind: 'int', group: "Weight calibration", default: "20000", help: "Pilot chain length per grid point (default 20000). Long enough that topology effective-sample-size is measurable; shorten for a quick look." },
+  { command: 'calibrate-weights', key: "reps", manifestRole: 'non-binding', cliFlag: "--reps <k>", kind: 'int', group: "Weight calibration", default: "3", help: "Paired-seed replicate chains per fixture (variance reduction; default 3)" },
+  { command: 'calibrate-weights', key: "seed", manifestRole: 'non-binding', cliFlag: "--seed <n>", kind: 'int', group: "Weight calibration", default: "20260712", help: "Base random seed (paired across grid points for a fair comparison)" },
+  { command: 'calibrate-weights', key: "emitWeights", manifestRole: 'non-binding', cliFlag: "--emit-weights <file>", kind: 'file', group: "Weight calibration", help: "Write the calibrated weights as JSON, loadable by a run with 'mcmc --weights <file>'" },
+  { command: 'calibrate-weights', key: "quiet", manifestRole: 'non-binding', cliFlag: "-q, --quiet", kind: 'boolean', group: "Weight calibration", help: "Suppress progress output on stderr" },
 ];
 
 /** All specs for one command, in registration order. */

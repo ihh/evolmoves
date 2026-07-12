@@ -50,6 +50,20 @@ import type { CheckpointStore } from './checkpoint-store-memory';
 import { parseOptions } from './options-spec';
 
 /**
+ * Default cross-class TOPOLOGY weight (`C_topology`) applied when `--class-weight-topology` is unset.
+ * Data-driven: `calibrate-weights` (topology trace-ESS on simulated protein fixtures, 8+12 leaves,
+ * 3000-iter chains) found topology up-weighting ~DOUBLES topology ESS with a plateau knee at ≈3 —
+ * `topoESS` 20.5→32.2→42.6→43.1 for `C_topology` 1→2→3→4, then flat (no further reliable gain and no
+ * collapse out to C=12).  3 sits at the knee: it captures the full reliable mixing gain without
+ * over-weighting topology (which could waste effort on hard, divergent alignments where topology moves
+ * reject).  A well-chosen fixed operator weighting matches the best learned move-type policy we could
+ * train (`doc/findings/nn-movetype-kernel-2026-07-11.md`), so this default hands users that calibrated
+ * policy with no per-run step; recalibrate for atypical data.  Set to `1` for byte-identical
+ * pre-calibration behaviour.
+ */
+export const DEFAULT_CLASS_WEIGHT_TOPOLOGY = 3;
+
+/**
  * Filesystem-resolved inputs the CLI reads and threads in (the module never
  * touches the disk itself).  All optional: a browser worker that uses none of
  * these features passes `{}` (or omits it).
@@ -1479,9 +1493,12 @@ export async function buildAnalysisConfig(
         // default run leaves `classWeights` undefined ⇒ the runner's product is `w_i = 1·m_i = m_i` ⇒
         // byte-identical.  A non-1 value scales that class's effective selection weight without touching
         // the within-class mix or the other classes' balance (the runner owns the product + adaptation).
+        // The topology share defaults to DEFAULT_CLASS_WEIGHT_TOPOLOGY (the data-driven value from
+        // `calibrate-weights`, topology-ESS calibration) when the user doesn't set
+        // --class-weight-topology; 1 is byte-identical to the pre-calibration default.
         const classWeightPairs: [EffectClass, number | undefined][] = [
             ['alignment', cfg.classWeightAlignment],
-            ['topology', cfg.classWeightTopology],
+            ['topology', cfg.classWeightTopology ?? DEFAULT_CLASS_WEIGHT_TOPOLOGY],
             ['branchLength', cfg.classWeightBranchLength],
             ['param', cfg.classWeightParam],
         ];
