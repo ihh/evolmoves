@@ -54,6 +54,9 @@ export interface CompositeLoopConfig {
     gradClip?: number;                   // per-step gradient-norm clip (default 1.0)
     chainsPerStep?: number;              // on-policy chains POOLED into one minibatch per Adam step (default 1)
     rewardWeights?: [number, number, number]; // windowed-MSD axis weights [topology, branch, alignment]
+    rewardWindow?: number;               // windowed-MSD backward window; default 8. Set ≈ τ_corr (the empirical
+                                         // topology correlation time, ~40-50) so the reward tracks long-range
+                                         // mixing, not short-lag churn (see estimate-tau-corr.ts + the findings).
 }
 
 interface LoggedMove { history: History; chosenClass: MoveClass; classLogProbs: Map<MoveClass, number>; }
@@ -98,7 +101,7 @@ async function loggedChain(
     // Reward = windowed MSD on the axes chosen by cfg.rewardWeights (default TOPOLOGY-ONLY [1,0,0]:
     // topology mixing is the bottleneck the policy must learn; equal-weighting the trivially-movable
     // branch-length axis lets the policy farm cheap displacement instead — see the branchLength collapse).
-    const rewards = computeWindowedMSD(result.trace.sampledHistories, { weights: cfg.rewardWeights ?? [1, 0, 0] }).reward;
+    const rewards = computeWindowedMSD(result.trace.sampledHistories, { weights: cfg.rewardWeights ?? [1, 0, 0], window: cfg.rewardWindow ?? 8 }).reward;
     const n = Math.min(moves.length, rewards.length);
     return { moves: moves.slice(0, n), adv: stdadv(rewards.slice(0, n)) };
 }
@@ -359,7 +362,7 @@ export async function fixedChainGradient(
             moves.push({ history: info.history!, chosenClass: info.chosenClass, classLogProbs: clp });
         },
     });
-    const rewards = computeWindowedMSD(result.trace.sampledHistories, { weights: cfg.rewardWeights ?? [1, 0, 0] }).reward;
+    const rewards = computeWindowedMSD(result.trace.sampledHistories, { weights: cfg.rewardWeights ?? [1, 0, 0], window: cfg.rewardWindow ?? 8 }).reward;
     const n = Math.min(moves.length, rewards.length);
     const adv = stdadv(rewards.slice(0, n));
     const grad = new Float64Array(nC); let used = 0;
@@ -450,7 +453,7 @@ export async function mlpChainGradient(
             moves.push({ history: info.history, chosenClass: info.chosenClass, classLogProbs: clp });
         },
     });
-    const rewards = computeWindowedMSD(result.trace.sampledHistories, { weights: cfg.rewardWeights ?? [1, 0, 0] }).reward;
+    const rewards = computeWindowedMSD(result.trace.sampledHistories, { weights: cfg.rewardWeights ?? [1, 0, 0], window: cfg.rewardWindow ?? 8 }).reward;
     const n = Math.min(moves.length, rewards.length);
     const adv = stdadv(rewards.slice(0, n));
     const acc: MlpParams = unflattenMlp(new Float64Array(flat.length), MLP_DIMS); // zeros
@@ -587,6 +590,7 @@ export async function variedProteinFixture(seed: number): Promise<CompositeLoopC
         config: { expansion_factor: 1, hidden_features: 4 },
         classOrder, iters: Number(process.env.MT_ITERS ?? 300), lr: 0.01, seed,
         chainsPerStep: Number(process.env.MT_CHAINS ?? 4), rewardWeights: [1, 0, 0],
+        rewardWindow: Number(process.env.MT_REWARD_WINDOW ?? 8),   // set ≈ τ_corr (~45) to reward long-range mixing
     };
 }
 
