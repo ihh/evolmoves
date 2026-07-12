@@ -31,6 +31,8 @@
     "ledger-server": "npx tsx ts/ledger/server.ts",
     "build:lambda": "esbuild ts/ledger/lambda.ts --bundle --platform=node --target=node20 --format=cjs --outfile=dist/lambda/index.js --external:@aws-sdk/* --minify && node -e \"require('fs').writeFileSync('dist/lambda/package.json', JSON.stringify({name:'evolmoves-ledger-lambda',version:'1.0.0',type:'commonjs',main:'index.js'}))\"",
     "emit-registry": "npx tsx scripts/emit-registry.ts",
+    "bench": "npx tsx ts/benchmarks/index.ts",
+    "bench:smoke": "RUN_BENCH_E2E=1 npx jest benchmarks.test",
     "doc": "npx typedoc --options typedoc.json",
     "test:webgpu": "node --import tsx ts/webgpu/scripts/run-smide-parity.ts && node --import tsx ts/webgpu/scripts/run-felsenstein-parity.ts && node --import tsx ts/webgpu/scripts/run-felsenstein-prod-parity.ts && node --import tsx ts/webgpu/scripts/run-prefix-scan-parity.ts && node --import tsx ts/webgpu/scripts/run-smide-async-parity.ts && node --import tsx ts/webgpu/scripts/run-smide-protein-parity.ts && node --import tsx ts/webgpu/scripts/run-fsa-pair-fb-parity.ts && node --import tsx ts/webgpu/scripts/run-fsa-viterbi-parity.ts && node --import tsx ts/webgpu/scripts/run-dynfield-parity.ts && node --import tsx ts/webgpu/scripts/run-smide-batched-parity.ts && node --import tsx ts/webgpu/scripts/run-batched-deferred-forward-parity.ts && node --import tsx ts/webgpu/scripts/run-bmtr-batched-weights-parity.ts && node --import tsx ts/webgpu/scripts/run-mcmc-async-smoke.ts",
     "test:webgpu:browser": "playwright test",
