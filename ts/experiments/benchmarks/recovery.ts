@@ -43,10 +43,12 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { fileURLToPath } from 'url';
 
-// @ts-expect-error — tsconfig is module=commonjs but the runtime
+// @ts-ignore — tsconfig is module=commonjs but the runtime
 // (`type: module` + tsx) actually evaluates this file as ESM, where
 // `import.meta.url` is the canonical source of the file URL.  The cast
 // at the host runtime succeeds; tsc's type-check sees the wrong module shape.
+// (@ts-ignore not @ts-expect-error: under tsconfig.typecheck.json the module
+// shape already matches, so the suppression would otherwise be flagged unused.)
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 const dnaAlphabet: Alphabet = ['A', 'C', 'G', 'T'];
@@ -372,7 +374,9 @@ export async function displaceHistory(
         // truth unchanged).  Await + destructure.
         let h_prime: History, logHastingsRatio: Real;
         try {
-            [h_prime, logHastingsRatio] = await PruneGraftAlign(rng, i, j, x, l, n, h, l_lm, l_mx, bandWidth, params);
+            // `rng` is a plain `() => Real` (used only as a scalar source at runtime); PruneGraftAlign's
+            // param is the branded ForkedRng, so cast (the brand is a compile-time tag, not a runtime shape).
+            [h_prime, logHastingsRatio] = await PruneGraftAlign(rng as unknown as Parameters<typeof PruneGraftAlign>[0], i, j, x, l, n, h, l_lm, l_mx, bandWidth, params);
         } catch {
             continue;
         }

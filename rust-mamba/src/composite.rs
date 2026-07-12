@@ -68,10 +68,59 @@ impl<B: Backend> MoveTypeComposite<B> {
     {
         let h = self.input_embed.forward(msa_input); // (nodes, cols, d_model)
         let y = self.block.forward(h); // (nodes, cols, d_model)
+        self.head(y)
+    }
+
+    /// BATCHED forward for GPU training throughput: `x = (B, nodes, cols, feat_dim)` → `(B, n_classes)`
+    /// logits, ONE per batch item.  Folds `B` into the block's leading (nodes) batch axis — exact because
+    /// every Mamba/Linear op is per-(batch-row) independent — then regroups by `B` before pooling so each
+    /// item's mean-pool stays PER-MOVE (never mixing items).  All `B` items share the same (nodes, cols).
+    /// At `B=1` this is algebraically identical to [`Self::forward`] on the single `(nodes,cols,feat)`.
+    pub fn forward_batched(&self, x: Tensor<B, 4>) -> Tensor<B, 2>
+    where
+        B: ScanBackend,
+    {
+        let [bsz, nodes, cols, feat] = x.dims();
+        // (B, nodes, cols, feat) -> (B*nodes, cols, feat): fold B into the block's batch axis.
+        let x3 = x.reshape([bsz * nodes, cols, feat]);
+        let h = self.input_embed.forward(x3); // (B*nodes, cols, d_model)
+        let y = self.block.forward(h); // (B*nodes, cols, d_model)
+        let d_model = y.dims()[2];
+        // Regroup by B, then mean-pool over (nodes, cols) per item.
+        let y4 = y.reshape([bsz, nodes, cols, d_model]);
+        // mean over nodes(1) then cols(2) -> (B, 1, 1, d_model) -> (B, 1, d_model).
+        // Keep a length-1 middle axis so the readout Linears (which take (B, L, in)) apply per item.
+        let pooled = y4.mean_dim(1).mean_dim(2).reshape([bsz, 1, d_model]); // (B, 1, d_model)
+        let z = relu(self.mlp1.forward(pooled)); // (B, 1, hidden)
+        let logits = self.mlp2.forward(z); // (B, 1, n_classes)
+        let n_classes = logits.dims()[2];
+        logits.reshape([bsz, n_classes]) // (B, n_classes)
+    }
+
+    /// The tail shared by [`Self::forward`] and the NdArray fast path: mean-pool → readout MLP →
+    /// class head.  (Factored out so the fused inference forward can reuse it verbatim.)
+    fn head(&self, y: Tensor<B, 3>) -> Tensor<B, 1> {
         let pooled = y.mean_dim(0).mean_dim(1); // (1, 1, d_model)
         let z = relu(self.mlp1.forward(pooled)); // (1, 1, hidden)
         let logits = self.mlp2.forward(z); // (1, 1, n_classes)
         let n = logits.dims()[2];
         logits.reshape([n]) // (n_classes,)
+    }
+}
+
+impl MoveTypeComposite<burn::backend::NdArray<f32>> {
+    /// Fused inference forward on the concrete `NdArray<f32>` backend: the Mamba block runs
+    /// through selectssm's fused host loop (`BidirectionalMamba::forward_fused`), eliminating the
+    /// generic block's per-op tensor allocations on CPU/wasm.  The `input_embed` linear and the
+    /// readout head are cheap per-op work already, so only the block is fused.  Algebraically
+    /// identical to [`Self::forward`] (fused block matches the generic block to f32 tolerance);
+    /// used only by the deterministic deploy entries, never by the Autodiff training path.
+    pub fn forward_fused(
+        &self,
+        msa_input: Tensor<burn::backend::NdArray<f32>, 3>,
+    ) -> Tensor<burn::backend::NdArray<f32>, 1> {
+        let h = self.input_embed.forward(msa_input); // (nodes, cols, d_model)
+        let y = self.block.forward_fused(h); // (nodes, cols, d_model)
+        self.head(y)
     }
 }

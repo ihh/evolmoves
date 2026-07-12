@@ -22,7 +22,7 @@ use selectssm::rng::Rng;
 use selectssm::BidirectionalMamba;
 use wasm_bindgen::prelude::*;
 
-mod composite;
+pub mod composite;
 use composite::{CompositeDims, MoveTypeComposite};
 
 /// Deterministic CPU backend (ndarray → software libm on wasm32).
@@ -112,7 +112,8 @@ pub fn bidir_forward(
         serde_json::from_str(config_json).expect("parse BidirectionalMambaConfig");
     let model = BidirectionalMamba::<B>::load(&store, prefix, cfg);
     let x = Tensor::<B, 3>::from_data(TensorData::new(input.to_vec(), [b, l, d]), &device);
-    let y = model.forward(x);
+    // Fused host forward (falls back to the generic forward for any out-of-envelope config).
+    let y = model.forward_fused(x);
     y.into_data().to_vec::<f32>().expect("f32 output")
 }
 
@@ -144,7 +145,7 @@ pub fn msa_embedding(
     let block = BidirectionalMamba::<B>::init(d_model, cfg, &mut rng, &device);
     let x = Tensor::<B, 3>::from_data(TensorData::new(input.to_vec(), [nodes, cols, feat_dim]), &device);
     let h = input_embed.forward(x); // (nodes, cols, d_model)
-    let y = block.forward(h); // (nodes, cols, d_model)
+    let y = block.forward_fused(h); // (nodes, cols, d_model) — fused host forward on NdArray
     // Mean-pool over rows (dim 0) then cols (dim 1) → (1, 1, d_model), symmetric over both axes.
     let pooled = y.mean_dim(0).mean_dim(1);
     pooled.into_data().to_vec::<f32>().expect("f32 embedding")
@@ -173,7 +174,7 @@ pub fn composite_forward_seed(
     let dims = CompositeDims { feat_dim, d_model, hidden, n_classes };
     let model = MoveTypeComposite::<B>::init(&dims, cfg, &mut rng, &device);
     let x = Tensor::<B, 3>::from_data(TensorData::new(input.to_vec(), [nodes, cols, feat_dim]), &device);
-    model.forward(x).into_data().to_vec::<f32>().expect("f32 logits")
+    model.forward_fused(x).into_data().to_vec::<f32>().expect("f32 logits")
 }
 
 /// The composite BACKWARD (T3 crux): `∂(Σ d_logits·logits)/∂input`, via burn autodiff compiled to wasm.
@@ -265,7 +266,7 @@ pub fn composite_forward_flat(
     let store = store_from_flat::<B>(flat, &layout, device);
     let model = MoveTypeComposite::<B>::load(&store, cfg);
     let x = Tensor::<B, 3>::from_data(TensorData::new(input.to_vec(), [nodes, cols, feat_dim]), &device);
-    model.forward(x).into_data().to_vec::<f32>().expect("f32 logits")
+    model.forward_fused(x).into_data().to_vec::<f32>().expect("f32 logits")
 }
 
 /// T2/T4: the composite WEIGHT gradient from FLAT weights — `∂(Σ dLogits·logits)/∂weights`, same flat layout as
