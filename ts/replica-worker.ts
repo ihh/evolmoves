@@ -187,7 +187,7 @@ function buildSubConfig(label: number, totalIterDone: number, block: number): MC
         // Boundary wall-clock cap (the kernel owns no clock): a fresh per-block budget, same
         // `?? 1800` default the old `maxWallClockSeconds` gave.  Global cap = the main-thread
         // swap loop's own elapsed check.
-        shouldStop: wallClockShouldStop(bc.maxWallClockSeconds ?? 1800),
+        shouldStop: wallClockShouldStop(bc.maxWallClockSeconds ?? Infinity),  // no default wall cap (Ian 2026-07-12)
         forwardMemoryBudget: bc.forwardMemoryBudget,
         gpuPolicy: 'neither',  // N rungs share cores; never the GPU
         reattachAttach: bc.reattachAttach,

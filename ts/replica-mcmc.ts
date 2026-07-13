@@ -534,7 +534,7 @@ function buildRungSubConfig(
         // The kernel owns no wall clock; hand each rung-block a fresh boundary cap (same
         // per-block `?? 1800` budget the old `maxWallClockSeconds` default gave via runMCMC).
         // The GLOBAL cap is the outer swap loop's own elapsed check below.
-        shouldStop: wallClockShouldStop(config.maxWallClockSeconds ?? 1800),
+        shouldStop: wallClockShouldStop(config.maxWallClockSeconds ?? Infinity),  // no default wall cap (Ian 2026-07-12)
         proposeEnvCoords: config.proposeEnvCoords,
         logEnvCoordsProposalProb: config.logEnvCoordsProposalProb,
         forwardMemoryBudget: config.forwardMemoryBudget,

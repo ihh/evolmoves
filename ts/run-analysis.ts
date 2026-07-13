@@ -1633,12 +1633,14 @@ export async function runSingleChainAnalysis(
     const setup = await buildAnalysisConfig(initialHistory, params, alphabet, opts, resolved, hooks);
     const { runMCMC } = await import('./mcmc-runner');
     const { wallClockShouldStop, combineShouldStop } = await import('./run-controls');
-    // The kernel owns no wall clock; the single-chain (CLI / batch) safety cap lives here at
-    // the boundary — same 1800s default as the old `maxWallClockSeconds ?? 1800`, AND-combined
-    // with any cooperative-cancel `shouldStop` the caller already supplied.  (The browser
-    // worker calls `buildAnalysisConfig` directly, NOT this, so it stays clock-free by default.)
+    // No default wall-clock cap (Ian, 2026-07-12): the chain is bounded by -n; a wall cap applies
+    // ONLY when the user explicitly passes --max-seconds.  The kernel owns no wall clock; when set,
+    // the cap lives here at the boundary, AND-combined with any cooperative-cancel `shouldStop` the
+    // caller already supplied.
     return runMCMC(setup.initialHistory, {
         ...setup.config,
-        shouldStop: combineShouldStop(setup.config.shouldStop, wallClockShouldStop(setup.maxSeconds ?? 1800)),
+        shouldStop: setup.maxSeconds !== undefined
+            ? combineShouldStop(setup.config.shouldStop, wallClockShouldStop(setup.maxSeconds))
+            : setup.config.shouldStop,
     });
 }

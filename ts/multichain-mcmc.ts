@@ -33,7 +33,7 @@ import { averageStdDevSplitFrequencies } from './diagnostics';
 import { wallClockShouldStop, combineShouldStop } from './run-controls';
 
 export interface MultiChainMCMCConfig extends MCMCConfig {
-    /** Wall-clock cap (seconds) for the WHOLE multi-chain run.  Default 1800.  The kernel owns
+    /** Wall-clock cap (seconds) for the WHOLE multi-chain run.  Default: NONE (unbounded).  The kernel owns
      *  no clock (see `ts/run-controls.ts`): this orchestrator checks elapsed time itself and
      *  hands each per-chain block a boundary `shouldStop` derived from the remaining budget. */
     maxWallClockSeconds?: number;
@@ -115,7 +115,7 @@ export async function runMultiChainMCMC(
     const burnFrac = config.asdsfBurnInFraction ?? 0.25;
     const minPost = config.asdsfMinPostBurnInSamples ?? 20;
     const maxIter = config.numIterations;
-    const maxWallMs = (config.maxWallClockSeconds ?? 1800) * 1000;
+    const maxWallMs = (config.maxWallClockSeconds ?? Infinity) * 1000;   // no default wall cap (Ian 2026-07-12); bounded by ASDSF convergence + numIterations
     const startMs = Date.now();
 
     const histories: History[] = new Array(K).fill(initialHistory);
