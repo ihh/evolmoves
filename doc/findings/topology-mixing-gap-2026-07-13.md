@@ -76,6 +76,27 @@ difference and is NOT clean evidence of a proposal defect).
 All eleven are frozen fixtures pinned by `ts/__tests__/attach-locus-ratchet.test.ts` (surrogate re-scored live),
 so these regime claims cannot be silently exaggerated: a change to the surrogate moves the pinned ranks/Spearman.
 
+## 5. Chain-level payoff of re-tempering (does the fixture prediction hold in a real chain?)
+Re-ran the 3-seed globins MCMC at `--reattach-attach-beta` ∈ {0.1, 0.3, 0.5} (β drives SPRA/SPR/reattachMTM
+selection; NNI/NNIA are symmetric and ignore it). Topology-move acceptance (3 seeds × 4000 iters pooled):
+
+| β | combined TOPO | SPRA | SPR | NNIA | NNI | sumRfJump |
+|---|---|---|---|---|---|---|
+| 0.1 (default) | 84/6374 = 1.32 % | 1.41 % | 1.59 % | 1.41 % | 1.05 % | 174 |
+| **0.3** | **105/6374 = 1.65 %** | **2.07 %** | **2.15 %** | 1.60 % | 1.24 % | 216 |
+| 0.5 | 93/6374 = 1.46 % | 1.69 % | 1.96 % | 1.51 % | 1.05 % | 192 |
+
+The fixtures PREDICTED this: the β-driven moves (SPRA, SPR) improve most (~40-50 % relative at β=0.3), combined
+acceptance rises 1.32→1.65 %, and **β=0.5 REGRESSES vs 0.3** — over-sharpening lets the miss-case tail (§4) bite,
+matching "median β\*≈0.5 for the TV-match but the tail hurts". Caveat: modest absolute counts (84 vs 105 accepts),
+but the pattern is consistent across the directly-affected move breakdown and the 0.3-optimum/0.5-regression is
+robust. **Verdict: re-tempering the surrogate to β≈0.3 is a real, fixture-predicted improvement but a SMALL one —
+it does not close the topology bottleneck. Closing it needs a better SCORE (full likelihood, §4) and/or a
+different topology-move mechanism, not just a temperature.**
+
+Reproduce: `for b in 0.1 0.3 0.5; do for s in 1 2 3; do evolmoves mcmc -i globins.sto -n 4000 -s $s
+--alphabet protein --subst-model lg --reattach-attach-beta $b --diagnostics-json diag-b$b-s$s.json; done; done`
+
 ## Reproduce
 ```
 # chain level
