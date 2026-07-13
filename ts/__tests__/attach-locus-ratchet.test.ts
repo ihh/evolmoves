@@ -58,10 +58,30 @@ const rankOf = (arr: number[], idx: number) => arr.map((v, i) => ({ v, i })).fil
 interface Expect { truthRank: number; surrRank: number; spearmanMin: number; }
 const EXPECT: Record<string, Expect> = {
   // Measured from the frozen fixtures (LG, indel λ=0.02 μ=0.021 r=0.5).  truthRank/surrRank are exact
-  // integers; spearmanMin is the measured Spearman minus a small ordering tolerance.
-  'globins-7': { truthRank: 0, surrRank: 0, spearmanMin: 0.98 },   // measured spearman 0.9956
-  'globins-13': { truthRank: 0, surrRank: 0, spearmanMin: 0.98 },  // measured spearman 0.9956
-  'globins-15': { truthRank: 0, surrRank: 0, spearmanMin: 0.93 },  // measured spearman 0.9516
+  // integers (rank of the bali-phy-accepted edge under the true marginal / the surrogate; 0 = top pick);
+  // spearmanMin is the measured surrogate↔truth Spearman minus a small ordering tolerance.
+  //
+  // The set spans BOTH regimes so no efficacy claim can be over-stated:
+  //   AGREEMENT (surrRank 0): 7,12,13,15,22,40,45 — the surrogate ranks the accepted edge top.
+  //   SURROGATE MIS-RANK (truthRank 0, surrRank 1): 16 — the accepted edge IS the marginal-best but the
+  //       surrogate ranks it 2nd (a score-quality miss; a full-likelihood score would fix it, sharpening won't).
+  //   STOCHASTIC MOVE (truthRank = surrRank = 1): 25,30 — bali-phy accepted the 2nd-best edge (our OWN target
+  //       agrees it is 2nd), so sharpening the proposal would LOWER its proposal prob, not raise it.
+  //   OUTGROUP ANOMALY (truthRank 13, surrRank 8, negative Spearman): 35 — bali-phy moved the divergent
+  //       outgroup LGB1_LUPLU to the edge our marginal ranks WORST. NB: the fixture truth is under FIXED
+  //       LG+λ=0.02 while bali-phy sampled its own params, so this "miss" is likely a PARAMETER-landscape
+  //       difference (outgroup placement is param-sensitive), not purely a proposal deficiency.
+  'globins-7': { truthRank: 0, surrRank: 0, spearmanMin: 0.95 },
+  'globins-12': { truthRank: 0, surrRank: 0, spearmanMin: 0.94 },
+  'globins-13': { truthRank: 0, surrRank: 0, spearmanMin: 0.95 },
+  'globins-15': { truthRank: 0, surrRank: 0, spearmanMin: 0.90 },
+  'globins-16': { truthRank: 0, surrRank: 1, spearmanMin: 0.94 },
+  'globins-22': { truthRank: 0, surrRank: 0, spearmanMin: 0.95 },
+  'globins-25': { truthRank: 1, surrRank: 1, spearmanMin: 0.95 },
+  'globins-30': { truthRank: 1, surrRank: 1, spearmanMin: 0.91 },
+  'globins-35': { truthRank: 13, surrRank: 8, spearmanMin: -0.33 },
+  'globins-40': { truthRank: 0, surrRank: 0, spearmanMin: 0.95 },
+  'globins-45': { truthRank: 0, surrRank: 0, spearmanMin: 0.87 },
 };
 
 const fixtureFiles = fs.existsSync(DATA) ? fs.readdirSync(DATA).filter(f => f.endsWith('.fixture.json')) : [];

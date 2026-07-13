@@ -50,13 +50,31 @@ BAli-Phy visits. This is the reproducible "moves BAli-Phy makes that we don't" a
   ~0.81-0.997. The surrogate over-separates the top edges ~3×, so it needs β≈0.3, not 0.1
   (`ts/experiments/analyze-tempering.ts`).
 
-**CAVEAT (open):** those three fixtures all already rank the accepted edge TOP under the surrogate (surrRank 0),
-so sharpening there only sharpens an already-correct pick. Whether sharpening HELPS overall depends on the MISS
-cases (moves where the surrogate mis-ranks the accepted edge) — under construction (a spread of globins fixtures
-+ SYFA). If the carried-logSub surrogate mis-ranks vs the full likelihood on those, sharpening would propose the
-wrong edge confidently and HURT — in which case the fix is to score with the full likelihood (BAli-Phy's choice),
-not just to re-temper. That distinction is exactly what the `--full` column of the surrogate-miss finder and the
-miss-case fixtures are being built to resolve.
+## 4. Does tempering the proposal help? Move-dependent — NOT a universal win (11 frozen globins fixtures)
+The `(surrRank, truthRank)` pair per BAli-Phy-accepted move (rank of the accepted edge under the
+carried-logSub SURROGATE vs the exact true MARGINAL; 0 = top) separates the regimes:
+
+| regime | moves | surrRank | truthRank | what sharpening (β↑) does |
+|---|---|---|---|---|
+| AGREEMENT | 7,12,13,15,22,40,45 | 0 | 0 | HELPS — β≈0.3-0.5 matches truth (TV 0.001) |
+| SURROGATE MIS-RANK | 16 | 1 | 0 | HURTS — accepted edge IS marginal-best, surrogate ranks it 2nd; sharpening concentrates on the surrogate's WRONG top pick |
+| STOCHASTIC MOVE | 25, 30 | 1 | 1 | HURTS — our OWN target agrees the accepted edge is 2nd-best; P_q(accepted) 0.43/0.21 at β=0.1 drops further as β↑ |
+| OUTGROUP ANOMALY | 35 | 8 | 13 | flat surrogate (spread 24 vs truth 102); accepted edge is our marginal's WORST |
+
+Aggregate (`analyze-tempering.ts`, 11 fixtures): median β\* = 0.5, median TV@β\*=0.001, median TV@β=0.1=0.235.
+
+**Conclusion:** the default β=0.1 is too flat for the COMMON (agreement) case — sharpening to β≈0.3-0.5 there
+matches the true edge posterior and would raise topology acceptance toward BAli-Phy's. But sharpening does NOT
+close the TAIL: on 4/11 moves the accepted edge is not the surrogate's (16,35) or even our marginal's (25,30,35)
+top pick, and a sharper proposal proposes those LESS. Two distinct tail fixes are implied, not one temperature:
+(a) SCORE with the full likelihood (BAli-Phy's choice) for the surrogate-mis-rank case 16 (the surrogate
+over/under-weights indel-vs-substitution there); (b) accept that some BAli-Phy moves are to edges our fixed-param
+model disfavours (25,30 stochastic; 35 an outgroup whose placement is param-sensitive — the fixture truth is under
+FIXED LG+λ=0.02 while BAli-Phy sampled its own params, so move 35's divergence is confounded with a parameter
+difference and is NOT clean evidence of a proposal defect).
+
+All eleven are frozen fixtures pinned by `ts/__tests__/attach-locus-ratchet.test.ts` (surrogate re-scored live),
+so these regime claims cannot be silently exaggerated: a change to the surrogate moves the pinned ranks/Spearman.
 
 ## Reproduce
 ```
