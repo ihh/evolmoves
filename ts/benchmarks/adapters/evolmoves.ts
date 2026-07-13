@@ -36,10 +36,6 @@ export const evolmovesAdapter: ToolAdapter = {
             '--alphabet', ALPHABET_FLAG[c.seqType],
             '--subst-model', SUBST_MODEL_FLAG[c.substModel],
             '-n', String(c.chainLength),
-            // EvolMoves has a default 30-min wall-clock cap (--max-seconds 1800); raise it so the case's
-            // fixed ITERATION budget is honored. EvolMoves is much slower per-iter than the compiled tools,
-            // so it would otherwise silently stop early (the ESS/second table then reflects the true gap).
-            '--max-seconds', '86400',
             '--thinning', String(c.sampleEvery),
             '--seed', String(c.seed),
             '--trace', q(logFile),

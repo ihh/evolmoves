@@ -114,7 +114,7 @@ function buildFamilyConfig(
         // Fresh per-family boundary wall-clock cap (the kernel owns no clock; the
         // main thread's serial path caps the same way).  Global run cap is the
         // pool caller's own elapsed check.
-        shouldStop: wallClockShouldStop(data.maxWallClockSeconds ?? 1800),
+        shouldStop: wallClockShouldStop(data.maxWallClockSeconds ?? Infinity),  // no default wall cap (Ian 2026-07-12)
         // Force CPU in every worker (exactly as the replica ladder's rung worker):
         // N families share cores and one GPU cannot serve them all — AND the native
         // WebGPU/Dawn addon fatally faults when workers spawn while it is loaded on

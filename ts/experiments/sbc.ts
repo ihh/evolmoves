@@ -694,7 +694,7 @@ export async function runSBC(
                 maxSeqLength: maxSeqLen,
                 // Kernel owns no clock; the wall-clock cap lives at this boundary (same 1800s
                 // default the old `maxWallClockSeconds` gave via runMCMC).
-                shouldStop: wallClockShouldStop(config.maxWallClockSeconds ?? 1800),
+                shouldStop: wallClockShouldStop(config.maxWallClockSeconds ?? Infinity),  // no default wall cap (Ian 2026-07-12)
                 forwardMemoryBudget: config.forwardMemoryBudget,
                 gpuPolicy: config.gpuPolicy,
             };
