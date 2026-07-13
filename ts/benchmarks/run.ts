@@ -44,8 +44,8 @@ export interface ToolRun {
     status: 'ran' | 'skipped-not-applicable' | 'skipped-not-installed' | 'error';
     message?: string;
     wallSeconds?: number;
-    /** per compared quantity: ESS/second + the post-burn-in stats. */
-    perQuantity?: Record<string, { essPerSecond: number; mean: number; ess: number; mcse: number; n: number }>;
+    /** per compared quantity: ESS/second + ESS/iteration (move quality) + the post-burn-in stats. */
+    perQuantity?: Record<string, { essPerSecond: number; essPerIteration: number; iterations: number; mean: number; ess: number; mcse: number; n: number }>;
     /** post-burn-in samples per compared quantity (kept for the cross-tool consistency pass). */
     samples?: Record<string, number[]>;
     emit: EmitResult;
@@ -102,6 +102,15 @@ export async function runBenchmark(
             const { wallSeconds } = await opts.runCmd(opts.runDir, emit.commands);
             const logText = fs.readFileSync(path.join(opts.runDir, emit.logFile), 'utf8');
             const log = parseTracerLog(logText);
+            // Post-burn-in MCMC-iteration span (from the trace's index column).  ESS/iteration (move
+            // quality) — unlike ESS/second — isolates statistical efficiency from code speed, and
+            // fairly handles a tool that ran fewer iterations (e.g. an early stop): it divides by the
+            // iterations ACTUALLY run, not the requested chain length.
+            const nAll = log.states.length;
+            const cut = Math.floor(nAll * c.burnInFraction);
+            const lastIt = nAll > 0 ? log.states[nAll - 1] : 0;
+            const cutIt = cut < nAll ? log.states[cut] : lastIt;
+            const iterSpan = Math.max(1, lastIt - cutIt);
             const perQuantity: NonNullable<ToolRun['perQuantity']> = {};
             const samples: NonNullable<ToolRun['samples']> = {};
             for (const qy of COMPARED_QUANTITIES) {
@@ -110,7 +119,7 @@ export async function runBenchmark(
                 const vals = burnedInValues(log, col, c.burnInFraction);
                 if (vals.length === 0) continue;
                 const st = columnStats(vals);
-                perQuantity[qy] = { essPerSecond: essPerSecond(vals, wallSeconds), mean: st.mean, ess: st.ess, mcse: st.mcse, n: st.n };
+                perQuantity[qy] = { essPerSecond: essPerSecond(vals, wallSeconds), essPerIteration: st.ess / iterSpan, iterations: iterSpan, mean: st.mean, ess: st.ess, mcse: st.mcse, n: st.n };
                 samples[qy] = vals;
             }
             tools.push({ tool: adapter.name, displayName: adapter.displayName, status: 'ran', wallSeconds, perQuantity, samples, emit });
