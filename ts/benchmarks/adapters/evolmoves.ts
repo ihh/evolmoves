@@ -45,6 +45,11 @@ export const evolmovesAdapter: ToolAdapter = {
         if (c.gammaCategories && c.gammaCategories > 0) args.push('--gamma', '--gamma-categories', String(c.gammaCategories));
         if (c.invariant) args.push('--invariable');
         if (c.fixedAlignment) args.push('--electric-monk');
+        // Topology: use reattachMTM (K-try MTM over (offset, pendant) with the likelihood-weighted
+        // attachment surrogate) as the PRIMARY global prune-regraft move — the default SPRA/SPR accept
+        // ~0.7% on divergent protein (the pendant length is the acceptance bottleneck), and reattachMtm
+        // is off by default (`--weight-spra-pendant-mtm 0`). Supersede the plain SPRA/SPR; keep NNIA/NNI.
+        args.push('--weight-spra-pendant-mtm', '4', '--weight-spra', '0', '--weight-spr', '0');
         // Dated-tree (clock) cases → Mode 2 with the matching tree prior.
         if (c.clock === 'strict') args.push('--strict-clock');
         if (c.treePrior === 'yule') args.push('--yule');

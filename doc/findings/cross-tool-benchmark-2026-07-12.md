@@ -33,23 +33,35 @@ adapter, not a real model difference. TODO: reconcile the baliphy adapter's colu
 Top JS self-time (of ~36% accounted; ~60% "unaccounted" = native/inlined/mathjs):
 | function | self | notes |
 |---|--:|---|
-| `computeFelsensteinMatrix` (felsenstein.ts) | **17.5%** | branch matrix-exp + pruning; 26% incl. callees. Driven BOTH by the likelihood eval AND (18.7%) by carried-CLV `scoreEdge`. |
-| `insideOutsideMessages` (carried-clv.ts) | 7.1% | carried-CLV inside-outside |
-| `pullUp` (carried-clv.ts) | 6.1% | carried-CLV pull-up |
+Top JS self-time (of ~36% accounted). **CORRECTION (2026-07-12):** the main sequence likelihood DOES
+use WASM (`wasmAvailable()` is true; the WASM path packs branch matrices for the WASM DP and never calls
+`computeFelsensteinMatrix`). So the TS `computeFelsensteinMatrix` is **NOT the likelihood eval** — it's
+the **carried-CLV attachment scoring**, which is **TS-only (no WASM tier)** and called per-candidate-edge
+by the default likelihood-weighted attachment (`--reattach-attach likelihood`). The `--prof` bottom-up
+mis-attributed 62% of it to `felsensteinMSALogLikelihood` (inlining/async artifact); the real driver is
+carried-CLV (`getUpDown`/`scoreEdge`/`getColProb`/`insideOutside`/`pullUp`).
+| function | self | notes |
+|---|--:|---|
+| `computeFelsensteinMatrix` (felsenstein.ts) | **17.5%** | TS Felsenstein DP — driven by **carried-CLV attachment scoring** (TS-only), NOT the likelihood (that's WASM) |
+| `insideOutsideMessages` (carried-clv.ts) | 7.1% | carried-CLV inside-outside (TS) |
+| `pullUp` (carried-clv.ts) | 6.1% | carried-CLV pull-up (TS) |
 | GC | 7.6% | allocation churn (mathjs DenseMatrix + per-move objects) |
 | `BuildMSA` (history.ts) | 1.4% | MSA rebuilt per move |
-| `scoreEdge`/`getUpDown`/`getColProb` (carried-clv.ts) | ~1% | attachment scoring |
-| mathjs DenseMatrix ops / `expMathjs` | ~1% | matrix-exp overhead |
 
 **Optimization targets, ranked:**
-1. **`computeFelsensteinMatrix` (17.5% self / 26% incl)** — the single biggest lever. It's the TS
-   branch-matrix + pruning; verify the eigendecomp `exp(Q·t)` cache actually hits under moving branch
-   lengths, and/or push more of it into the WASM tier (the DP is WASM but this precompute is TS).
-2. **Carried-CLV attachment scoring (~14%: insideOutside + pullUp + scoreEdge)** — the topology-move
-   attachment scoring, called per candidate edge in reattach-MTM. AMPLIFIED ~3× by the `C_topology=3`
-   calibration default (3× more topology moves). Better message reuse across candidates would cut it.
-3. **GC 7.6%** — cut allocation churn: mathjs matrices → typed arrays in the Felsenstein hot path.
-4. **`BuildMSA` per move (1.4%)** — incremental/cached MSA instead of a full rebuild each iteration.
+1. **Carried-CLV attachment scoring is TS-only (~30% incl., no WASM tier)** — `computeFelsensteinMatrix`
+   +`insideOutside`+`pullUp`+`scoreEdge`, called per candidate edge by the likelihood-weighted attachment.
+   The single biggest lever: give carried-CLV a WASM tier (as the main likelihood has), and/or reuse
+   messages across candidates. AMPLIFIED ~3× by the `C_topology=3` calibration default.
+2. **GC 7.6%** — cut allocation churn: mathjs matrices → typed arrays in the carried-CLV / Felsenstein
+   hot path.
+3. **`BuildMSA` per move (1.4%)** — incremental/cached MSA instead of a full rebuild each iteration.
+
+**Topology move: the benchmark ran the WEAK default moves.** reattachMtm (`--weight-spra-pendant-mtm`)
+and BMTR (`--weight-batch-reattach`) — the multiple-try + likelihood-surrogate moves that SHOULD be the
+main topology move — are **default 0 (off)**, so the run used plain SPRA/SPR/NNI (~0.7% accept). The
+pendant length is the acceptance bottleneck (`[[regraft-branchlen-bottleneck]]`: pendant lever +31). The
+adapter now enables reattachMtm as the primary global topology move.
 
 **The `C_topology=3` tradeoff is visible here:** it triples topology-move attachment scoring (carried-CLV)
 cost for the ~2× topo-ESS the calibration bought — a deliberate ESS/second-vs-mixing tradeoff to keep in
