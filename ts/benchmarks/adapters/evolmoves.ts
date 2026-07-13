@@ -41,9 +41,8 @@ export const evolmovesAdapter: ToolAdapter = {
             '--trace', q(logFile),
             '-o', q(`${ctx.runName}.evolmoves.stk`),
             '--quiet',
-            // A benchmark measures PERFORMANCE — a silent WASM->TS fallback (e.g. the tsx ESM load bug)
-            // would produce misleading timings.  Fail loudly instead.  (GPU cases override the tier anyway.)
-            '--require-wasm',
+            // (WASM is required by DEFAULT now — a benchmark that silently ran on the slow TS reference
+            //  would give misleading timings; no flag needed.  Pass --allow-ts-fallback only to opt out.)
         ];
         // Shared branch-length prior (audit H2): emit the iid Exp(1/mean) per-branch prior so EvolMoves,
         // RevBayes, and BAli-Phy share the same free-branch-length prior (rather than EvolMoves' implicit
