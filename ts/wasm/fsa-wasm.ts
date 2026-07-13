@@ -16,6 +16,7 @@
  * - Sparse posteriors come back as three parallel arrays.
  */
 import { getWasmModuleSync } from './wasm-loader';
+import { debugFlag, DEBUG_CHANNELS } from '../debug-flags';
 import { getBackend } from '../backend-policy';
 import { getGpuPolicy } from '../gpu-policy';
 import { Real } from '../mathutil';
@@ -718,7 +719,7 @@ export async function forwardBackwardLinearSpaceAuto(args: {
                 if (result) return result;
             }
         } catch (e) {
-            if (typeof process !== 'undefined' && process.env && process.env.EVOLMOVES_WEBGPU_DEBUG === '1') {
+            if (debugFlag(DEBUG_CHANNELS.wgsl)) {
                 console.error('[fsa-wasm auto] WGSL path failed; falling back:', e);
             }
         }
@@ -759,7 +760,7 @@ export async function pairViterbiAuto(
                 if (result) return result;
             }
         } catch (e) {
-            if (typeof process !== 'undefined' && process.env && process.env.EVOLMOVES_WEBGPU_DEBUG === '1') {
+            if (debugFlag(DEBUG_CHANNELS.wgsl)) {
                 console.error('[fsa-wasm viterbi auto] WGSL path failed; falling back:', e);
             }
         }

@@ -27,6 +27,7 @@ import {
     WebGPUHost,
 } from '../host';
 import { Real } from '../../mathutil';
+import { debugFlag, DEBUG_CHANNELS } from '../../debug-flags';
 import { History } from '../../history';
 import { Node, makeBranchKey } from '../../tree';
 import { MSAColumn, ColumnNodes, ColumnResidues } from '../../msa';
@@ -92,7 +93,7 @@ export async function felsensteinMSALogLikelihoodWebGPU(
     const nNodes = fels.maxNode + 1;
     const nCols = msa.length;
 
-    const debug = typeof process !== 'undefined' && process.env.EVOLMOVES_DEBUG_WGSL === '1';
+    const debug = debugFlag(DEBUG_CHANNELS.wgsl);
     if (!gpuWorthwhile(nNodes, nCols, alphabetSize)) {
         if (debug) console.error(`[wgpu felsenstein] skip: small workload (nNodes=${nNodes}, nCols=${nCols}, A=${alphabetSize})`);
         return null;
@@ -253,7 +254,7 @@ export async function felsensteinMSALogLikelihoodWebGPU(
 
         return logL;
     } catch (e) {
-        if (typeof process !== 'undefined' && process.env.EVOLMOVES_DEBUG_WGSL === '1') {
+        if (debugFlag(DEBUG_CHANNELS.wgsl)) {
             console.error('[wgpu felsenstein dispatch] failed:', e);
         }
         return null;

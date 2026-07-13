@@ -16,6 +16,7 @@
  * f64 throughout.  No precision loss vs. the TS reference.
  */
 import { getWasmModuleSync } from './wasm-loader';
+import { debugFlag, DEBUG_CHANNELS } from '../debug-flags';
 import { History } from '../history';
 import {
     PrecomputedFelsensteinParams,
@@ -207,7 +208,7 @@ export function felsensteinMSALogLikelihood(
         const branchKey = makeBranchKey(parentOf[c], c);
         const blocks = fels.branchMatrixLogExponentials.get(branchKey);
         if (!blocks) {
-            if (typeof process !== 'undefined' && process.env.EVOLMOVES_FELS_DEBUG === '1') {
+            if (debugFlag(DEBUG_CHANNELS.fels)) {
                 console.error(`FELS WASM: missing branch matrix for child ${c} (parent ${parentOf[c]}, branchKey ${branchKey})`);
             }
             continue;
@@ -551,6 +552,12 @@ export function felsensteinMSALogProfile(
  */
 const DEDUP_MIN_BLOCK_SIZE = 2;
 
+/** WASM column-dedup override — set-once at the CLI/host boundary (was the EVOLMOVES_DISABLE_WASM_DEDUP /
+ *  EVOLMOVES_FORCE_WASM_DEDUP env vars; library code must not read process.env — firewall-enforced).
+ *  'auto' (default) = the maxBlock ≥ DEDUP_MIN_BLOCK_SIZE heuristic. */
+let wasmDedupOverride: 'auto' | 'on' | 'off' = 'auto';
+export function setWasmDedupOverride(v: 'auto' | 'on' | 'off'): void { wasmDedupOverride = v; }
+
 export async function felsensteinMSALogLikelihoodAsync(
     history: History,
     rateMatrix: RateMatrix,
@@ -574,21 +581,18 @@ async function felsensteinMSALogLikelihoodAsyncImpl(
     // WGSL path reduces on-device and is left untouched.
     let kernelRepKeys: string[] | undefined = undefined;
     let memoInner: Map<string, number> | undefined = undefined;
-    const env = typeof process !== 'undefined' ? process.env : {} as NodeJS.ProcessEnv;
     let dedupEnabled = false;
-    if (env.EVOLMOVES_DISABLE_WASM_DEDUP !== '1') {
-        if (env.EVOLMOVES_FORCE_WASM_DEDUP === '1') {
-            dedupEnabled = true;
-        } else {
-            // Largest connected component = largest substitution block
-            // = inner-loop length in the WASM Felsenstein kernel.
-            let maxBlock = 0;
-            for (const comp of rateMatrix.getConnectedComponents()) {
-                if (comp.length > maxBlock) maxBlock = comp.length;
-            }
-            dedupEnabled = maxBlock >= DEDUP_MIN_BLOCK_SIZE;
+    if (wasmDedupOverride === 'on') {
+        dedupEnabled = true;
+    } else if (wasmDedupOverride === 'auto') {
+        // Largest connected component = largest substitution block
+        // = inner-loop length in the WASM Felsenstein kernel.
+        let maxBlock = 0;
+        for (const comp of rateMatrix.getConnectedComponents()) {
+            if (comp.length > maxBlock) maxBlock = comp.length;
         }
-    }
+        dedupEnabled = maxBlock >= DEDUP_MIN_BLOCK_SIZE;
+    }   // 'off' ⇒ stays false
     // The memo rides on the dedup grouping (it needs the per-rep residue keys),
     // so it is active only when dedup is.  Always ON in production (validated pure
     // memoization); a test can flip it off via setColumnMemoDisabledForTest.
@@ -641,7 +645,7 @@ async function felsensteinMSALogLikelihoodAsyncImpl(
             const wgslResult = await felsensteinMSALogLikelihoodWebGPU(history, rateMatrix, root, kernelMsa, fels, kernelMultipliers);
             if (wgslResult !== null) { recordTier('felsenstein', 'gpu'); return wgslResult; }
         } catch (e) {
-            if (typeof process !== 'undefined' && process.env.EVOLMOVES_DEBUG_WGSL === '1') {
+            if (debugFlag(DEBUG_CHANNELS.wgsl)) {
                 console.error('[felsenstein async] WGSL dispatch failed, falling through:', e);
             }
         }

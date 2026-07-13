@@ -39,6 +39,9 @@
  * that simply lacks WebGPU, which is exactly the environment where we still want
  * the browser WASM path.  Here we detect the JS HOST, not the GPU capability.
  */
+// tier-usage is browser-safe (pure JS + globalThis, no node builtins) — safe to import eagerly here.
+import { warnAccelFallback } from '../tier-usage';
+
 export function isBrowser(): boolean {
     // `window` on a main thread; `importScripts` inside a Web Worker.  Guard each
     // with `typeof` so a bare reference never throws in Node (where both are
@@ -67,10 +70,9 @@ let nodeTriedLoad = false;
 function loadNodeWasm(): WasmExports | null {
     if (nodeTriedLoad) return nodeModule;
     nodeTriedLoad = true;
+    let requireErr = '';
     try {
-        // Lazy, guarded ESM-compatible require.  `import('module')` etc. are
-        // NOT used (they'd be async); the synchronous builtin resolution below
-        // runs only in Node, where these specifiers exist.
+        // CJS path (jest via @swc): bare `require` exists here.
         // eslint-disable-next-line @typescript-eslint/no-var-requires, @typescript-eslint/no-require-imports
         const { createRequire } = require('module') as typeof import('module');
         // eslint-disable-next-line @typescript-eslint/no-var-requires, @typescript-eslint/no-require-imports
@@ -80,11 +82,19 @@ function loadNodeWasm(): WasmExports | null {
         const nodeRequire = createRequire(import.meta.url);
         const here = path.dirname(new URL(import.meta.url).pathname);
         const pkg = path.resolve(here, '../../rust/pkg/evolmoves.js');
-        if (!fs.existsSync(pkg)) { if (process.env.EVOLMOVES_WASM_DEBUG) console.error('[wasm-loader] pkg missing:', pkg); return null; }
-        nodeModule = nodeRequire(pkg) as WasmExports;
+        if (!fs.existsSync(pkg)) { nodeModule = null; requireErr = `pkg missing: ${pkg}`; }
+        else nodeModule = nodeRequire(pkg) as WasmExports;
     } catch (e) {
-        if (process.env.EVOLMOVES_WASM_DEBUG) console.error('[wasm-loader] require path threw:', (e as Error).message, '— trying ESM path');
-        nodeModule = loadNodeWasmESM();   // ESM (tsx) fallback: bare `require` is undefined there
+        // ESM path (tsx / node --import tsx): bare `require` is undefined; use process.getBuiltinModule.
+        requireErr = (e as Error).message;
+        nodeModule = loadNodeWasmESM();
+    }
+    // Ian's rule: a fallback must never be silent.  If BOTH paths failed, WASM is unavailable and the WHOLE
+    // run drops to the reference TypeScript kernel — announce it loudly (or throw under EVOLMOVES_REQUIRE_WASM).
+    if (nodeModule === null && !isBrowser()) {
+        warnAccelFallback('wasm-kernel (all DP engines)', 'ts',
+            `could not load rust/pkg/evolmoves.js (require: ${requireErr || 'n/a'}; ESM path also failed). `
+            + `Rebuild with 'npm run build:wasm'`);
     }
     return nodeModule;
 }
@@ -102,11 +112,9 @@ function loadNodeWasmESM(): WasmExports | null {
         const pkg = path.resolve(here, '../../rust/pkg/evolmoves.js');
         if (!fs.existsSync(pkg)) return null;
         return nodeRequire(pkg) as WasmExports;
-    } catch (e) {
-        if (process.env.EVOLMOVES_WASM_DEBUG) console.error('[wasm-loader] ESM-load threw:', (e as Error).message);
-        return null;
+    } catch {
+        return null;   // the caller (loadNodeWasm) warns loudly if BOTH paths ended null
     }
-    return nodeModule;
 }
 
 // ---------------------------------------------------------------------------

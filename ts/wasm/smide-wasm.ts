@@ -19,6 +19,7 @@
  * Opt out of WASM at runtime by setting `EVOLMOVES_DISABLE_WASM=1`.
  */
 import { getWasmModuleSync } from './wasm-loader';
+import { debugFlag, DEBUG_CHANNELS } from '../debug-flags';
 import { getBackend } from '../backend-policy';
 import { timedAsync, bumpPerf } from '../perf-counters';
 import { Integer, Real, RandomNumberGenerator } from '../mathutil';
@@ -664,7 +665,7 @@ async function makeSmideForwardAsyncImpl(
             const wgslResult = await dispatch(jointHMM, x, y, 0, scalarOnly);
             if (wgslResult !== null) { recordTier('forward', 'gpu'); return wgslResult; }
         } catch (e) {
-            if (typeof process !== 'undefined' && process.env.EVOLMOVES_WEBGPU_DEBUG === '1') {
+            if (debugFlag(DEBUG_CHANNELS.wgsl)) {
                 console.error('[smide-wasm] WGSL path failed; falling back:', e);
             }
         }
@@ -811,7 +812,7 @@ export function makeSmideForward(
 
     if (!wasm) {
         // WASM rejected the inputs (shape mismatch).  Fall back to TS.
-        if (typeof process !== 'undefined' && process.env.EVOLMOVES_FELS_DEBUG === '1') {
+        if (debugFlag(DEBUG_CHANNELS.fels)) {
             console.error('SMIDE WASM rejected inputs; falling back to TS.');
         }
         const env = MakeEnvelope(lx, ly, jointHMM, guidepair, K, envCoords);
