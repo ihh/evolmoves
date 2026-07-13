@@ -24,7 +24,8 @@ function siteModelXml(c: BenchmarkCase): string {
         case 'JC': subst = '<substModel id="JC" spec="JukesCantor"/>'; break;
         case 'HKY': subst = '<substModel id="HKY" spec="HKY" kappa="@kappa"><frequencies id="freqs" spec="Frequencies" data="@aln"/></substModel>'; break;
         case 'GTR': subst = '<substModel id="GTR" spec="GTR" rateAC="@rateAC" rateAG="@rateAG" rateAT="@rateAT" rateCG="@rateCG" rateGT="@rateGT"><frequencies id="freqs" spec="Frequencies" data="@aln"/></substModel>'; break;
-        case 'LG': subst = '<substModel spec="LG"/>'; break;
+        // LG is NOT in BEAST.base — it ships in the OBAMA package (install: `packagemanager -add OBAMA`).
+        case 'LG': subst = '<substModel spec="obama.substitutionmodel.OBAMA_LG"/>'; break;
         case 'WAG': subst = '<substModel spec="WAG"/>'; break;
         case 'JTT': subst = '<substModel spec="JTT"/>'; break;
         default: throw new Error(`beast adapter: substModel ${c.substModel} not supported (no codon template yet)`);
@@ -57,11 +58,13 @@ export const beastAdapter: ToolAdapter = {
         const gammaState = (c.gammaCategories && c.gammaCategories > 0) ? '    <parameter id="gammaShape" name="stateNode">1.0</parameter>\n' : '';
         const pInvState = c.invariant ? '    <parameter id="pInv" name="stateNode" lower="0" upper="1">0.1</parameter>\n' : '';
 
-        const treePriorXml = c.treePrior === 'yule'
-            ? '<distribution id="YuleModel" spec="beast.base.evolution.speciation.YuleModel" tree="@tree"><parameter name="birthDiffRate" id="birthRate">1.0</parameter></distribution>'
-            : c.treePrior === 'coalescent'
-                ? '<distribution id="Coalescent" spec="Coalescent" tree="@tree"><populationModel spec="ConstantPopulation" popSize="@popSize"/></distribution>'
-                : '<distribution id="UniformTreePrior" spec="beast.base.evolution.tree.coalescent.RandomTree" tree="@tree"/>';
+        // BEAST2 is a TIME-tree sampler and has no true uniform prior over unrooted free-branch trees; the
+        // operators below are node-height/topology operators, so we run a time tree with strict clock rate 1
+        // (branch length = height difference) under a WEAK Yule prior (fixed birth rate) as the closest
+        // comparable analog of the case's "uniform" tree prior.
+        const treePriorXml = c.treePrior === 'coalescent'
+            ? '<distribution id="Coalescent" spec="Coalescent" tree="@tree"><populationModel spec="beast.base.evolution.tree.coalescent.ConstantPopulation" popSize="@popSize"/></distribution>'
+            : '<distribution id="YuleModel" spec="beast.base.evolution.speciation.YuleModel" tree="@tree"><parameter name="birthDiffRate" id="birthRate" estimate="false">1.0</parameter></distribution>';
 
         const xml = [
             `<?xml version="1.0" encoding="UTF-8"?>`,
@@ -73,10 +76,10 @@ export const beastAdapter: ToolAdapter = {
             ``,
             `    <run id="mcmc" spec="MCMC" chainLength="${c.chainLength}">`,
             `      <state id="state">`,
-            `        <tree id="tree" spec="beast.base.evolution.tree.Tree" taxa="@aln"/>`,
+            `        <tree id="tree" spec="beast.base.evolution.tree.Tree" name="stateNode"><taxonset id="TaxonSet0" spec="beast.base.evolution.alignment.TaxonSet"><alignment idref="aln"/></taxonset></tree>`,
             kappaState + gtrState + gammaState + pInvState,
             `      </state>`,
-            `      <init spec="beast.base.evolution.tree.coalescent.RandomTree" id="rndTree" taxa="@aln" estimate="false"><populationModel spec="ConstantPopulation"><parameter name="popSize">1.0</parameter></populationModel></init>`,
+            `      <init spec="beast.base.evolution.tree.coalescent.RandomTree" id="rndTree" taxa="@aln" estimate="false"><populationModel spec="beast.base.evolution.tree.coalescent.ConstantPopulation"><parameter name="popSize">1.0</parameter></populationModel></init>`,
             `      <distribution id="posterior" spec="beast.base.inference.CompoundDistribution">`,
             `        <distribution id="prior" spec="beast.base.inference.CompoundDistribution">`,
             `          ${treePriorXml}`,
@@ -93,7 +96,7 @@ export const beastAdapter: ToolAdapter = {
             `      <operator spec="beast.base.evolution.operator.Exchange" tree="@tree" weight="3" isNarrow="false"/>`,
             `      <operator spec="beast.base.evolution.operator.WilsonBalding" tree="@tree" weight="3"/>`,
             `      <operator spec="beast.base.evolution.operator.ScaleOperator" tree="@tree" weight="3" scaleFactor="0.5"/>`,
-            `      <operator spec="beast.base.evolution.operator.UniformOperator" tree="@tree" weight="30"/>`,
+            `      <operator spec="beast.base.evolution.operator.Uniform" tree="@tree" weight="30"/>`,
             ``,
             `      <logger id="tracelog" fileName="${logFile}" logEvery="${c.sampleEvery}">`,
             `        <log idref="posterior"/>`,

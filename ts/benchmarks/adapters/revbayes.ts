@@ -41,8 +41,8 @@ export const revbayesAdapter: ToolAdapter = {
             : '';
         const seqReader = c.seqType === 'aa' ? 'readDiscreteCharacterData' : 'readDiscreteCharacterData';
         const phyloFn = gamma
-            ? `phyloCTMC(tree=psi, Q=Q, siteRates=siteRates, type="${c.seqType === 'aa' ? 'AA' : 'DNA'}")`
-            : `phyloCTMC(tree=psi, Q=Q, type="${c.seqType === 'aa' ? 'AA' : 'DNA'}")`;
+            ? `dnPhyloCTMC(tree=psi, Q=Q, siteRates=siteRates, type="${c.seqType === 'aa' ? 'AA' : 'DNA'}")`
+            : `dnPhyloCTMC(tree=psi, Q=Q, type="${c.seqType === 'aa' ? 'AA' : 'DNA'}")`;
 
         const script = [
             `# RevBayes benchmark script for case "${c.name}" (F4.5, v1 template)`,
