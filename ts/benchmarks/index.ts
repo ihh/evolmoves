@@ -64,7 +64,7 @@ async function main() {
     const outIdx = args.indexOf('--out');
     const outPath = outIdx >= 0 ? args[outIdx + 1] : undefined;
 
-    const repoRoot = path.resolve(__dirname, '../..');
+    const repoRoot = process.cwd();   // `npm run bench` / `tsx ts/benchmarks/index.ts` run from the repo root
     const c: BenchmarkCase = JSON.parse(fs.readFileSync(casePath, 'utf8'));
     const dataAbsPath = path.resolve(path.dirname(casePath), c.data);
     const runDir = path.resolve(repoRoot, 'benchmarks/results', c.name);
@@ -79,4 +79,6 @@ async function main() {
     else process.stdout.write(md);
 }
 
-if (require.main === module) main().catch((e) => { console.error(e); process.exit(1); });
+// Run main() only when executed as a script — CJS/ESM-agnostic (this file is also IMPORTED by
+// benchmarks.test.ts, so `require.main`/`import.meta` are unusable; key off argv[1] instead).
+if (/benchmarks[/\\]index\.[tj]s$/.test(process.argv[1] ?? '')) main().catch((e) => { console.error(e); process.exit(1); });

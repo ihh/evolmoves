@@ -1,0 +1,14 @@
+{
+    "name": "globins-smoke",
+    "description": "10 globins (159 aa), fixed alignment, LG substitution model, free branch lengths. The canonical fixed-alignment cross-tool case: EvolMoves (--electric-monk) vs BEAST2 / RevBayes / BAli-Phy (--imodel=none).",
+    "data": "../datasets/globins.fasta",
+    "seqType": "aa",
+    "substModel": "LG",
+    "clock": "none",
+    "treePrior": "uniform",
+    "chainLength": 3000,
+    "sampleEvery": 30,
+    "burnInFraction": 0.1,
+    "seed": 1,
+    "fixedAlignment": true
+}
