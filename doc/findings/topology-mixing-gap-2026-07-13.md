@@ -65,13 +65,19 @@ Aggregate (`analyze-tempering.ts`, 11 fixtures): median β\* = 0.5, median TV@β
 
 **Conclusion:** the default β=0.1 is too flat for the COMMON (agreement) case — sharpening to β≈0.3-0.5 there
 matches the true edge posterior and would raise topology acceptance toward BAli-Phy's. But sharpening does NOT
-close the TAIL: on 4/11 moves the accepted edge is not the surrogate's (16,35) or even our marginal's (25,30,35)
-top pick, and a sharper proposal proposes those LESS. Two distinct tail fixes are implied, not one temperature:
-(a) SCORE with the full likelihood (BAli-Phy's choice) for the surrogate-mis-rank case 16 (the surrogate
-over/under-weights indel-vs-substitution there); (b) accept that some BAli-Phy moves are to edges our fixed-param
-model disfavours (25,30 stochastic; 35 an outgroup whose placement is param-sensitive — the fixture truth is under
-FIXED LG+λ=0.02 while BAli-Phy sampled its own params, so move 35's divergence is confounded with a parameter
-difference and is NOT clean evidence of a proposal defect).
+close the TAIL: on 4/11 moves the accepted edge is not the point-substitution score's (16,35) or even our
+marginal's (25,30,35) top pick, and a sharper proposal proposes those LESS.
+
+**IMPORTANT (Ian, 2026-07-13):** the "surrogate" `scoreCarriedEdgeSub` is NOT an approximation of the
+substitution likelihood — it IS the full-tree Felsenstein substitution logSub of the carried regraft
+(`pruneGraftCarriedLogSub`), the SAME quantity BAli-Phy selects by. So the surrogate-vs-truth gap here is the
+gap between the point SUBSTITUTION logSub and the full MARGINAL (`truthEdge` = +indel +∫pendant-align +∫split),
+which BAli-Phy ALSO does not use at propose time. Thus the tail fixes are: (a) for the mis-rank case 16, propose
+by the MARGINAL `deferredWeight` (a lever EvolMoves has via the BMTR deferred-pendant weight, BAli-Phy lacks) —
+NOT "use the full likelihood", which both already do; (b) 25,30 are stochastic BAli-Phy moves to the 2nd-best
+edge (our target agrees); 35 is an outgroup whose placement is param-sensitive — the fixture truth is under FIXED
+LG+λ=0.02 while BAli-Phy sampled its own params, so move 35's divergence is confounded with a parameter difference
+and is NOT clean evidence of a proposal defect.
 
 All eleven are frozen fixtures pinned by `ts/__tests__/attach-locus-ratchet.test.ts` (surrogate re-scored live),
 so these regime claims cannot be silently exaggerated: a change to the surrogate moves the pinned ranks/Spearman.
@@ -90,9 +96,11 @@ The fixtures PREDICTED this: the β-driven moves (SPRA, SPR) improve most (~40-5
 acceptance rises 1.32→1.65 %, and **β=0.5 REGRESSES vs 0.3** — over-sharpening lets the miss-case tail (§4) bite,
 matching "median β\*≈0.5 for the TV-match but the tail hurts". Caveat: modest absolute counts (84 vs 105 accepts),
 but the pattern is consistent across the directly-affected move breakdown and the 0.3-optimum/0.5-regression is
-robust. **Verdict: re-tempering the surrogate to β≈0.3 is a real, fixture-predicted improvement but a SMALL one —
-it does not close the topology bottleneck. Closing it needs a better SCORE (full likelihood, §4) and/or a
-different topology-move mechanism, not just a temperature.**
+robust. **Verdict: re-tempering the edge-selection to β≈0.3 is a real, fixture-predicted improvement but a SMALL
+one — it does not close the topology bottleneck. Closing it needs either scoring by the full MARGINAL
+`deferredWeight` instead of the point substitution logSub (NOT "the full likelihood" — both proposals already
+use that; §4 correction), the edge-length weighting / U-vs-midpoint split BAli-Phy uses, and/or a different
+topology-move mechanism — not just a temperature.**
 
 Reproduce: `for b in 0.1 0.3 0.5; do for s in 1 2 3; do evolmoves mcmc -i globins.sto -n 4000 -s $s
 --alphabet protein --subst-model lg --reattach-attach-beta $b --diagnostics-json diag-b$b-s$s.json; done; done`
