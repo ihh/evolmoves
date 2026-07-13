@@ -80,10 +80,31 @@ function loadNodeWasm(): WasmExports | null {
         const nodeRequire = createRequire(import.meta.url);
         const here = path.dirname(new URL(import.meta.url).pathname);
         const pkg = path.resolve(here, '../../rust/pkg/evolmoves.js');
-        if (!fs.existsSync(pkg)) return null;
+        if (!fs.existsSync(pkg)) { if (process.env.EVOLMOVES_WASM_DEBUG) console.error('[wasm-loader] pkg missing:', pkg); return null; }
         nodeModule = nodeRequire(pkg) as WasmExports;
-    } catch {
-        nodeModule = null;
+    } catch (e) {
+        if (process.env.EVOLMOVES_WASM_DEBUG) console.error('[wasm-loader] require path threw:', (e as Error).message, '— trying ESM path');
+        nodeModule = loadNodeWasmESM();   // ESM (tsx) fallback: bare `require` is undefined there
+    }
+    return nodeModule;
+}
+
+// ESM-safe loader via process.getBuiltinModule (no bare `require`).
+function loadNodeWasmESM(): WasmExports | null {
+    try {
+        const gbm = (process as unknown as { getBuiltinModule?: (n: string) => unknown }).getBuiltinModule;
+        if (!gbm) return null;
+        const mod = gbm('module') as typeof import('module');
+        const path = gbm('path') as typeof import('path');
+        const fs = gbm('fs') as typeof import('fs');
+        const nodeRequire = mod.createRequire(import.meta.url);
+        const here = path.dirname(new URL(import.meta.url).pathname);
+        const pkg = path.resolve(here, '../../rust/pkg/evolmoves.js');
+        if (!fs.existsSync(pkg)) return null;
+        return nodeRequire(pkg) as WasmExports;
+    } catch (e) {
+        if (process.env.EVOLMOVES_WASM_DEBUG) console.error('[wasm-loader] ESM-load threw:', (e as Error).message);
+        return null;
     }
     return nodeModule;
 }
