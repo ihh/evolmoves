@@ -53,6 +53,7 @@ import { releaseHost } from '../webgpu/host';
 import { setGpuPolicy, setSubgroupsDisabled, setGpuExplicitlyRequested } from '../gpu-policy';
 import { setDebugFlags, DEBUG_CHANNELS } from '../debug-flags';
 import { summarizeTierUsage, setRequiredTier } from '../tier-usage';
+import { wasmAvailable } from '../wasm/smide-wasm';
 import { initialAlignmentPipelineAuto } from '../wasm/fsa-wasm';
 import { decodeMEA, ConsensusResult, MEAObjective } from '../consensus';
 import { fsaConsensusFromTrace } from '../fsa-consensus';
@@ -672,9 +673,20 @@ async function executeMcmcRun(opts: any): Promise<void> {
             setSubgroupsDisabled(process.env.EVOLMOVES_DISABLE_SUBGROUPS === '1');
             setGpuExplicitlyRequested(process.env.EVOLMOVES_GPU === '1');
         }
-        // --require-wasm: a perf/benchmark guard — make a WASM-unavailable fallback a HARD error instead of
-        // a (loud) warning, so a silent TS run can't produce misleading timings.  Off ⇒ warn + continue.
-        if (opts.requireWasm && !useGpu) setRequiredTier('wasm');
+        // WASM is REQUIRED BY DEFAULT (Ian, 2026-07-13): a WASM-unavailable run fails loudly rather than
+        // silently dropping to the ~2× slower TS reference (the tsx WASM-load bug ran everything on TS for
+        // ages, unnoticed).  `--allow-ts-fallback` opts into the TS reference (still warns loudly).
+        // Explicit, deterministic check here at the boundary (the lazy loader's warnAccelFallback may fire
+        // on a probe before this point, and only once); the floor is a belt-and-suspenders for later drops.
+        if (!opts.allowTsFallback) {
+            setRequiredTier('wasm');
+            if (!wasmAvailable()) {
+                process.stderr.write(
+                    `❌ EvolMoves: the WASM-accelerated kernel is unavailable — rebuild it with 'npm run build:wasm', `
+                    + `or pass --allow-ts-fallback to run on the ~2× slower (bit-identical) TypeScript reference.\n`);
+                process.exit(1);
+            }
+        }
         // F3.6(b) MASCO structured coalescent REQUIRES Mode-2 (it reads tree.nodeTimes) and is a
         // single-chain, single-family prior.  Force --time-tree on (and reject the incompatible
         // multi-chain/multi-family modes) before the Mode-2 block reads opts.timeTree.
