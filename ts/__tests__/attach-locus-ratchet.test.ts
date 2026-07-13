@@ -82,6 +82,19 @@ const EXPECT: Record<string, Expect> = {
   'globins-35': { truthRank: 13, surrRank: 8, spearmanMin: -0.33 },
   'globins-40': { truthRank: 0, surrRank: 0, spearmanMin: 0.95 },
   'globins-45': { truthRank: 0, surrRank: 0, spearmanMin: 0.87 },
+  // SYFA (BB11018-family, 12 taxa, ~485-residue DIVERGENT/gappy alignment) — the SECOND family, and a
+  // qualitatively different regime.  Here the surrogate (substitution logSub) ranks the accepted edge TOP
+  // (surrRank 0) but the true MARGINAL ranks it 6-14th, and surrogate↔marginal ANTI-CORRELATE
+  // (Spearman ~0 to -0.5): the marginal's INDEL term dominates (~3000-4000 nat spread across edges vs the
+  // surrogate's ~300) and favours minimal-displacement (indel-cheap) attachments, while bali-phy made a
+  // real displacement.  ⚠ HEAVILY PARAMETER-CONFOUNDED: the indel spread is under FIXED LG+λ=0.02 while
+  // bali-phy sampled its own indel params, so on this divergent family the fixed-param marginal is NOT a
+  // clean oracle for bali-phy's move quality — it cleanly shows only that substitution ≠ marginal here.
+  // See doc/findings/topology-mixing-gap-2026-07-13.md §6.
+  'syfa-0': { truthRank: 14, surrRank: 0, spearmanMin: -0.05 },
+  'syfa-5': { truthRank: 6, surrRank: 0, spearmanMin: -0.62 },
+  'syfa-10': { truthRank: 6, surrRank: 0, spearmanMin: -0.62 },
+  'syfa-15': { truthRank: 7, surrRank: 0, spearmanMin: -0.53 },
 };
 
 const fixtureFiles = fs.existsSync(DATA) ? fs.readdirSync(DATA).filter(f => f.endsWith('.fixture.json')) : [];
