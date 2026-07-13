@@ -105,6 +105,34 @@ topology-move mechanism — not just a temperature.**
 Reproduce: `for b in 0.1 0.3 0.5; do for s in 1 2 3; do evolmoves mcmc -i globins.sto -n 4000 -s $s
 --alphabet protein --subst-model lg --reattach-attach-beta $b --diagnostics-json diag-b$b-s$s.json; done; done`
 
+## 6. Second family (SYFA) — on DIVERGENT data the indel term dominates and the substitution proposal is
+##    nearly orthogonal to the marginal
+The 4 SYFA fixtures (BB11018 family, 12 taxa, ~485-residue divergent/gappy alignment; 76-84 % of sampled
+midpoints GAPPED vs globins' ~20 %) show a QUALITATIVELY DIFFERENT regime from globins:
+
+| move | surrRank (substitution) | truthRank (marginal) | Spearman surr↔truth | spread surr / truth (nats) |
+|---|---|---|---|---|
+| syfa-0 | 0 | 14/18 | +0.06 | 240 / 3032 |
+| syfa-5 | 0 | 6/18 | −0.52 | 376 / 3829 |
+| syfa-10 | 0 | 6/18 | −0.52 | 302 / 3284 |
+| syfa-15 | 0 | 7/18 | −0.43 | 317 / 3350 |
+
+The surrogate (= the full substitution logSub, = BAli-Phy's proposal score) ranks the accepted edge TOP on all
+four, but the true MARGINAL ranks it 6-14th, and the two ANTI-CORRELATE. The cause is in the spreads: the
+marginal varies ~3000-3800 nats across candidate edges vs the surrogate's ~300 — the **INDEL term dominates** the
+attachment preference on divergent data, and it is ABSENT from the substitution-only score that BOTH tools
+propose by. The marginal favours minimal-displacement (indel-cheap) attachments near the pruned subtree's origin;
+BAli-Phy made a real displacement (substitution-favoured, under its own params).
+
+**Two conclusions, one caveat.** (a) The "propose by the MARGINAL `deferredWeight`" lever (§4/§5) matters MOST on
+exactly this divergent regime, where substitution and marginal diverge — a place EvolMoves could beat BAli-Phy's
+substitution-only proposal. (b) BUT the fixed-param marginal is a CLEAN oracle for BAli-Phy's move quality only
+when the indel term does not dominate AND params match (globins); on divergent SYFA the ~3000-nat indel spread is
+under FIXED LG+λ=0.02 while BAli-Phy sampled its own indel params, so the SYFA truthRanks are HEAVILY confounded
+with a parameter difference — they cleanly show only that substitution ≠ marginal here, NOT that BAli-Phy's moves
+are marginal-bad. Pinned (surrRank, truthRank, Spearman) by `attach-locus-ratchet.test.ts` (15 fixtures, 2
+families). Follow-up to de-confound: recompute the SYFA marginal under BAli-Phy's sampled indel params.
+
 ## Reproduce
 ```
 # chain level
