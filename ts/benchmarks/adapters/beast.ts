@@ -11,7 +11,7 @@
  */
 
 import type { ToolAdapter, EmitResult, EmitContext } from '../adapter';
-import type { BenchmarkCase } from '../spec';
+import { type BenchmarkCase, resolvePriors } from '../spec';
 
 function dataType(c: BenchmarkCase): string {
     return c.seqType === 'aa' ? 'aminoacid' : c.seqType === 'codon' ? 'nucleotide' : 'nucleotide';
@@ -52,19 +52,24 @@ export const beastAdapter: ToolAdapter = {
         ).join('\n');
 
         // Minimal parameter state (only what the chosen model needs) + a couple of standard operators.
-        const kappaState = (c.substModel === 'HKY') ? '    <parameter id="kappa" name="stateNode">2.0</parameter>\n' : '';
+        // Shared prior hyperparameters (audit H2): BEAST fixes κ at the prior median exp(kappaLogMean)
+        // (no κ operator in this template — a documented residual vs RevBayes, which estimates it),
+        // and seeds gammaShape at the case's prior mean.
+        const pr = resolvePriors(c);
+        const kappaInit = Math.exp(pr.kappaLogMean);
+        const kappaState = (c.substModel === 'HKY') ? `    <parameter id="kappa" name="stateNode">${kappaInit}</parameter>\n` : '';
         const gtrState = (c.substModel === 'GTR')
             ? ['rateAC', 'rateAG', 'rateAT', 'rateCG', 'rateGT'].map((r) => `    <parameter id="${r}" name="stateNode">1.0</parameter>`).join('\n') + '\n' : '';
-        const gammaState = (c.gammaCategories && c.gammaCategories > 0) ? '    <parameter id="gammaShape" name="stateNode">1.0</parameter>\n' : '';
+        const gammaState = (c.gammaCategories && c.gammaCategories > 0) ? `    <parameter id="gammaShape" name="stateNode">${pr.gammaShapeMean}</parameter>\n` : '';
         const pInvState = c.invariant ? '    <parameter id="pInv" name="stateNode" lower="0" upper="1">0.1</parameter>\n' : '';
 
         // BEAST2 is a TIME-tree sampler and has no true uniform prior over unrooted free-branch trees; the
         // operators below are node-height/topology operators, so we run a time tree with strict clock rate 1
         // (branch length = height difference) under a WEAK Yule prior (fixed birth rate) as the closest
-        // comparable analog of the case's "uniform" tree prior.
+        // comparable analog of the case's "uniform" tree prior.  Birth rate / pop size from the shared priors.
         const treePriorXml = c.treePrior === 'coalescent'
-            ? '<distribution id="Coalescent" spec="Coalescent" tree="@tree"><populationModel spec="beast.base.evolution.tree.coalescent.ConstantPopulation" popSize="@popSize"/></distribution>'
-            : '<distribution id="YuleModel" spec="beast.base.evolution.speciation.YuleModel" tree="@tree"><parameter name="birthDiffRate" id="birthRate" estimate="false">1.0</parameter></distribution>';
+            ? `<distribution id="Coalescent" spec="Coalescent" tree="@tree"><populationModel spec="beast.base.evolution.tree.coalescent.ConstantPopulation"><parameter name="popSize" id="popSize" estimate="false">${pr.popSize}</parameter></populationModel></distribution>`
+            : `<distribution id="YuleModel" spec="beast.base.evolution.speciation.YuleModel" tree="@tree"><parameter name="birthDiffRate" id="birthRate" estimate="false">${pr.birthRate}</parameter></distribution>`;
 
         const xml = [
             `<?xml version="1.0" encoding="UTF-8"?>`,
@@ -79,7 +84,7 @@ export const beastAdapter: ToolAdapter = {
             `        <tree id="tree" spec="beast.base.evolution.tree.Tree" name="stateNode"><taxonset id="TaxonSet0" spec="beast.base.evolution.alignment.TaxonSet"><alignment idref="aln"/></taxonset></tree>`,
             kappaState + gtrState + gammaState + pInvState,
             `      </state>`,
-            `      <init spec="beast.base.evolution.tree.coalescent.RandomTree" id="rndTree" taxa="@aln" estimate="false"><populationModel spec="beast.base.evolution.tree.coalescent.ConstantPopulation"><parameter name="popSize">1.0</parameter></populationModel></init>`,
+            `      <init spec="beast.base.evolution.tree.coalescent.RandomTree" id="rndTree" taxa="@aln" estimate="false"><populationModel spec="beast.base.evolution.tree.coalescent.ConstantPopulation"><parameter name="popSize">${pr.popSize}</parameter></populationModel></init>`,
             `      <distribution id="posterior" spec="beast.base.inference.CompoundDistribution">`,
             `        <distribution id="prior" spec="beast.base.inference.CompoundDistribution">`,
             `          ${treePriorXml}`,

@@ -8,7 +8,7 @@
  */
 
 import type { ToolAdapter, EmitResult, EmitContext } from '../adapter';
-import type { BenchmarkCase, SubstModel, SeqType } from '../spec';
+import { type BenchmarkCase, type SubstModel, type SeqType, resolvePriors } from '../spec';
 
 const SUBST_MODEL_FLAG: Record<SubstModel, string> = {
     JC: 'jc69', K80: 'k80', HKY: 'hky85', GTR: 'gtr',
@@ -42,6 +42,12 @@ export const evolmovesAdapter: ToolAdapter = {
             '-o', q(`${ctx.runName}.evolmoves.stk`),
             '--quiet',
         ];
+        // Shared branch-length prior (audit H2): emit the iid Exp(1/mean) per-branch prior so EvolMoves,
+        // RevBayes, and BAli-Phy share the same free-branch-length prior (rather than EvolMoves' implicit
+        // default). Only for free-branch-length (clock:none) cases — a dated tree gets its length scale
+        // from the clock+tree prior instead.
+        const pr = resolvePriors(c);
+        if (c.clock === 'none') args.push('--bl-prior-rate', String(1 / pr.branchLengthMean));
         if (c.gammaCategories && c.gammaCategories > 0) args.push('--gamma', '--gamma-categories', String(c.gammaCategories));
         if (c.invariant) args.push('--invariable');
         if (c.fixedAlignment) {

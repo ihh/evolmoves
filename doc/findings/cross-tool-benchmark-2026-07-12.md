@@ -70,3 +70,22 @@ mind when reading the benchmark.
 ## Status
 ESS/second + ESS/move both reported; profiling done; the full `globins-fixed-lg` run is in progress
 (re-render its report with the ESS/move tables once BAli-Phy finishes, since it launched pre-ESS/move).
+
+## Fixed-alignment removed from the benchmark → JOINT rerun (2026-07-13, Ian)
+The fixed-alignment case (`--electric-monk`) was NOT a fair EvolMoves benchmark: it DISABLES every
+re-aligning move (alignSubtree/Branch/Node, nniAlign, SPRA, reattachMTM), leaving only topology-only
+SPR/NNI (~0.7% accept on divergent protein), so it never exercises EvolMoves' strength (joint
+alignment+tree via reattachMTM). Ian: "That shouldn't be part of the benchmark. Take it off. Rerun it."
+- New case `benchmarks/cases/globins-joint-lg.json` (`fixedAlignment:false`): EvolMoves (reattachMTM,
+  `--weight-spra-pendant-mtm 4`) vs BAli-Phy (RS07 indel). BEAST2 / RevBayes cannot co-sample the
+  alignment, so they are correctly SKIPPED (`appliesTo(c)=c.fixedAlignment` → `skipped-not-applicable`).
+- `chainLength` kept modest (20k, thin 50): joint reattachMTM+carried-CLV is ~0.75 s/iter (measured live —
+  the carried-CLV TS attachment scoring is the driver, per the profiling above), so the original 200k
+  would take ~40 h. 20k gives ~360 post-burn-in samples for a topology-ESS/move + ESS/second read.
+- Shared branch-length prior via the H2 `BenchmarkPriors` schema: `branchLengthMean 0.5` ⇒ EvolMoves
+  `--bl-prior-rate 2`, RevBayes `bl ~ dnExponential(2)` — the tools now emit the SAME free-branch-length
+  prior instead of each baking its own (RevBayes's old hardcoded `dnExponential(10)` = mean 0.1 was tight
+  for divergent globins). The joint rerun is EvolMoves-vs-BAli-Phy, so only EvolMoves's prior is directly
+  set here; BAli-Phy keeps its default (documented residual).
+- The EvolMoves joint run samples healthily (finite logL ~-2516, tree length ~5.2, no throws) — it is
+  slow, not broken.

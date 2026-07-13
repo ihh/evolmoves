@@ -1,0 +1,17 @@
+{
+    "name": "globins-joint-lg",
+    "description": "10 globins (159 aa), JOINT alignment+tree co-sampling, LG substitution model, free branch lengths, uniform tree prior. The joint cross-tool case: EvolMoves (reattachMTM as the primary global topology move) vs BAli-Phy (RS07 indel). BEAST2 / RevBayes do NOT co-sample the alignment, so they are skipped as not-applicable (see globins-fixed-lg for the all-four-tool substitution-likelihood comparison). chainLength kept modest (joint reattachMTM+carried-CLV is ~0.75 s/iter; 200k would take ~40 h) — enough post-burn-in samples for a topology-ESS-per-move + ESS-per-second read.",
+    "data": "../datasets/globins.fasta",
+    "seqType": "aa",
+    "substModel": "LG",
+    "clock": "none",
+    "treePrior": "uniform",
+    "chainLength": 20000,
+    "sampleEvery": 50,
+    "burnInFraction": 0.1,
+    "seed": 1,
+    "fixedAlignment": false,
+    "priors": {
+        "branchLengthMean": 0.5
+    }
+}

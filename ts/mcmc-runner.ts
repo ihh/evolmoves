@@ -3845,7 +3845,10 @@ export async function runMCMC(
     // weighted) keep their own policies and are unaffected.
     const cfgAttach: 'uniform' | LikelihoodWeightConfig =
         config.reattachAttach === 'likelihood'
-            ? { kind: 'likelihood', beta: config.reattachAttachBeta ?? 1 }
+            // Default β 0.1 = the documented CLI default (--reattach-attach-beta) and the sibling
+            // BMTR fallback (:3837).  A direct-API caller that omits beta gets the same default the
+            // CLI documents (the `?? 1` here was an API≠CLI drift — audit M2, 2026-07-13).
+            ? { kind: 'likelihood', beta: config.reattachAttachBeta ?? 0.1 }
             : 'uniform';
     // Fixed Exp pendant-proposal rate: a RUN CONSTANT (symmetric fwd/rev → DB-safe).
     // When not set (or ≤0) default to 1/mean-initial-branch-length so the proposed
@@ -3933,7 +3936,10 @@ export async function runMCMC(
     if (!(totalWeight > 0)) {
         throw new Error(`runMCMC: total move weight must be a positive finite number (got ${totalWeight}); at least one move weight must be > 0 and none may be NaN`);
     }
-    const logScaleBound = config.logScaleBound ?? 0.5;
+    // Default 0.1 = the documented CLI default (--scale-bound); the CLI always passes cfg.scaleBound,
+    // so this fallback only bites a direct-API caller that omits it (the `?? 0.5` was an API≠CLI drift
+    // — audit M2, 2026-07-13).
+    const logScaleBound = config.logScaleBound ?? 0.1;
 
     // #71 — auto-adjusting kernel (move-mix) weights state.  `mwActive` is the
     // set of BUILT-IN moves that start with positive weight; only these are
@@ -4445,7 +4451,9 @@ export async function runMCMC(
                     const cadence = config.essCheckIntervalSamples ?? 50;
                     const minN = config.essMinSamples ?? 50;
                     if (n >= minN && n % cadence === 0) {
-                        const metric = config.essMetric ?? 'logL';
+                        // Default 'alignment' = the documented CLI default (--ess-metric); the
+                        // `?? 'logL'` was an API≠CLI drift (audit M2, 2026-07-13).
+                        const metric = config.essMetric ?? 'alignment';
                         // Shared with the replica cold-chain stop (traceStopESS):
                         // auto-burn-in cut, lugsail logL ESS, maxLag-bounded
                         // alignment/topology trace ESS, frozen-topology guard.  The

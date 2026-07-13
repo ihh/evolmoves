@@ -1020,7 +1020,8 @@ export async function runReplicaMCMC(
             const cadence = config.essCheckIntervalSamples ?? 50;
             if (coldN >= minN && coldN - lastColdEssCheck >= cadence) {
                 lastColdEssCheck = coldN;
-                const metric = config.essMetric ?? 'logL';
+                // Default 'alignment' = the documented CLI default (--ess-metric); audit M2 (2026-07-13).
+                const metric = config.essMetric ?? 'alignment';
                 const ess = traceStopESS(
                     cold.logLikelihoodThinned, cold.sampledHistories, metric,
                     { maxLag: 200, alsoComputeAlignment: !!config.onColdEss },

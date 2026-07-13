@@ -465,6 +465,12 @@ export async function buildAnalysisConfig(
         const bandWidth = cfg.bandWidth;
         const scaleBound = cfg.scaleBound;
         const forwardMemoryBudget = cfg.forwardMemoryBudget;
+        // Length caps (audit H1, 2026-07-13): now documented CLI options with documented
+        // defaults, instead of a hidden `?? 2` inside the runner.  The relative cap (default 2×
+        // longest leaf) guards the indel length-runaway; the absolute caps default to Infinity.
+        const maxInternalSeqLenRatio = cfg.maxInternalSeqLenRatio;
+        const maxSeqLength = cfg.maxSeqLength;
+        const maxBranchLength = cfg.maxBranchLength;
         // --local-envelope (off by default): the subtree realignment move (--weight-align)
         // resamples within a LOCAL window — two anchor columns of the guide MSA, drawn
         // uniformly — instead of the whole subtree (\alignsubtree's `\proposal_\envcoords`).
@@ -600,12 +606,20 @@ export async function buildAnalysisConfig(
                 log(`Error: --indel-rate-prior-mean must be > 0\n`);
                 fail();
             }
+            const kappaMax = parseFloat(opts.indelKappaMax);
+            if (!(kappaMax > 0 && kappaMax <= 1)) {
+                log(`Error: --indel-kappa-max must be in (0, 1]\n`);
+                fail();
+            }
             const indelOpts = {
                 lambdaPriorRate: 1 / priorMean,
                 init: { lambda: params.indel.lambda, mu: params.indel.mu, r: params.indel.r },
                 kappaWeight: parseFloat(opts.weightIndelKappa),
                 rateWeight: parseFloat(opts.weightIndelRate),
                 rWeight: parseFloat(opts.weightIndelR),
+                // Audit M4 (2026-07-13): κ=λ/μ prior support, now a documented CLI flag
+                // (--indel-kappa-max) instead of the buried indelRatesPrior `?? [0,1]` default.
+                kappaRange: [0, kappaMax] as [number, number],
             };
             pushTerm({ type: 'indelRates', opts: indelOpts });
             if (!quiet) log(`Registered indel-parameter resampling (λ,μ,r); Exp(λ) prior mean ${priorMean.toFixed(4)}.\n`);
@@ -1057,6 +1071,10 @@ export async function buildAnalysisConfig(
             const siteRateWeight = parseFloat(opts.weightDynfieldSiteRate);
             const dynOpts = {
                 alphaZ: parseFloat(opts.dynfieldAlphaz),
+                // Audit M5 (2026-07-13): the archetype-DP base concentration α_prior, now a
+                // documented CLI flag (--dynfield-arch-conc, default 0.5 = deliberately sparse)
+                // instead of a buried `?? 0.5` inside column-dynfield.ts.
+                alphaPrior: parseFloat(opts.dynfieldArchConc),
                 reassignWeight: parseFloat(opts.weightDynfieldReassign),
                 reassignSubsample: parseFloat(opts.dynfieldReassignSubsample),
                 siteClassWeight: parseFloat(opts.weightDynfieldSiteclass),
@@ -1282,8 +1300,11 @@ export async function buildAnalysisConfig(
             priorTerms.push(
                 genealogyPrior,
                 opts.strictClock ? strictClockTerm({ logMean: M, logSd: sigma }) : uclnClockTerm({ logMean: M, logSd: sigma }),
-                timeTreeMovesTerm({ logScaleBound: 0.5 }),
-                timeTreeRateMovesTerm({ logScaleBound: 0.5, strict: !!opts.strictClock }),
+                // Honor the user's --scale-bound (spec default 0.1) for the Mode-2 node-time +
+                // clock-rate scaling moves too — it was hardcoded 0.5 here, silently ignoring the
+                // flag (audit M1, 2026-07-13). `scaleBound` = cfg.scaleBound (defined above).
+                timeTreeMovesTerm({ logScaleBound: scaleBound }),
+                timeTreeRateMovesTerm({ logScaleBound: scaleBound, strict: !!opts.strictClock }),
             );
             // F3.5 sampled tip-date uncertainty (\secref{coalescent}, tip-date uncertainty; proposed
             // spec doc/proposals/tip-date-uncertainty-latex-amendment.md).  When a tip's sampling date
@@ -1564,6 +1585,9 @@ export async function buildAnalysisConfig(
                 // (pure additive storage ⇒ DB-neutral; the kernel is byte-identical when off).
                 || opts.traceDashboard),
             logScaleBound: scaleBound,
+            maxInternalSeqLenRatio,
+            maxSeqLength,
+            maxBranchLength,
             forwardMemoryBudget,
             priorTerms: priorTerms.length > 0 ? priorTerms : undefined,
             finalTarget,
