@@ -52,7 +52,7 @@ import { renderTraceDashboardHTML, extractScalarParamSeries, TraceDashboardData 
 import { releaseHost } from '../webgpu/host';
 import { setGpuPolicy, setSubgroupsDisabled, setGpuExplicitlyRequested } from '../gpu-policy';
 import { setDebugFlags, DEBUG_CHANNELS } from '../debug-flags';
-import { summarizeTierUsage } from '../tier-usage';
+import { summarizeTierUsage, setRequiredTier } from '../tier-usage';
 import { initialAlignmentPipelineAuto } from '../wasm/fsa-wasm';
 import { decodeMEA, ConsensusResult, MEAObjective } from '../consensus';
 import { fsaConsensusFromTrace } from '../fsa-consensus';
@@ -672,6 +672,9 @@ async function executeMcmcRun(opts: any): Promise<void> {
             setSubgroupsDisabled(process.env.EVOLMOVES_DISABLE_SUBGROUPS === '1');
             setGpuExplicitlyRequested(process.env.EVOLMOVES_GPU === '1');
         }
+        // --require-wasm: a perf/benchmark guard — make a WASM-unavailable fallback a HARD error instead of
+        // a (loud) warning, so a silent TS run can't produce misleading timings.  Off ⇒ warn + continue.
+        if (opts.requireWasm && !useGpu) setRequiredTier('wasm');
         // F3.6(b) MASCO structured coalescent REQUIRES Mode-2 (it reads tree.nodeTimes) and is a
         // single-chain, single-family prior.  Force --time-tree on (and reject the incompatible
         // multi-chain/multi-family modes) before the Mode-2 block reads opts.timeTree.
