@@ -158,10 +158,6 @@ export function ForwardSampleBranch(
     const subBlockSize = expBlocks[0].length;
 
     const Lx = ancestor.length;
-    // Default descendant cap: generous geometric tail with a safety
-    // floor for the empty-ancestor case (Lx=0 with high β still allows
-    // long insert excursions).
-    const Ly = maxYLen ?? Math.max(50, Lx * 10 + 20);
 
     // 5-state SMIDE indices.
     const S = SmideStateIndex.SmideStateS;
@@ -169,18 +165,7 @@ export function ForwardSampleBranch(
     const I = SmideStateIndex.SmideStateI;
     const D = SmideStateIndex.SmideStateD;
     const E = SmideStateIndex.SmideStateE;
-
-    // logF[i][j][k] for k ∈ {S, M, I, D, E}.  E is computed separately
-    // at i=Lx so it stays at -Inf during the main fill.
     const NEG_INF = -Infinity;
-    const logF: Real[][][] = new Array(Lx + 1);
-    for (let i = 0; i <= Lx; i++) {
-        logF[i] = new Array(Ly + 1);
-        for (let j = 0; j <= Ly; j++) {
-            logF[i][j] = [NEG_INF, NEG_INF, NEG_INF, NEG_INF, NEG_INF];
-        }
-    }
-    logF[0][0][S] = 0;
 
     const lseAll = (...vals: Real[]): Real => {
         const m = Math.max(...vals);
@@ -190,68 +175,82 @@ export function ForwardSampleBranch(
         return m + Util.log(sum);
     };
 
-    for (let i = 0; i <= Lx; i++) {
+    // Marginal-over-residues Forward DP truncated at descendant length Ly.  logF[i][j][k] for
+    // k ∈ {S,M,I,D,E}; E computed separately at i=Lx (stays −∞ during the main fill).  Returns the
+    // matrix (kept for the traceback), the per-length E-weights logFE, their logSumExp logZ, and the
+    // boundary-cell mass (the tail that a Ly-truncated window drops).
+    const buildDP = (Ly: Integer): { logF: Real[][][]; logFE: Real[]; logZ: Real; boundaryProb: Real } => {
+        const logF: Real[][][] = new Array(Lx + 1);
+        for (let i = 0; i <= Lx; i++) {
+            logF[i] = new Array(Ly + 1);
+            for (let j = 0; j <= Ly; j++) logF[i][j] = [NEG_INF, NEG_INF, NEG_INF, NEG_INF, NEG_INF];
+        }
+        logF[0][0][S] = 0;
+        for (let i = 0; i <= Lx; i++) {
+            for (let j = 0; j <= Ly; j++) {
+                if (i === 0 && j === 0) continue; // S init only
+                // M: from (i-1, j-1), any predecessor in {S, M, I, D}.
+                if (i >= 1 && j >= 1) {
+                    const p = logF[i - 1][j - 1];
+                    logF[i][j][M] = lseAll(p[S] + logT[S][M], p[M] + logT[M][M], p[I] + logT[I][M], p[D] + logT[D][M]);
+                }
+                // I: from (i, j-1), any predecessor.
+                if (j >= 1) {
+                    const p = logF[i][j - 1];
+                    logF[i][j][I] = lseAll(p[S] + logT[S][I], p[M] + logT[M][I], p[I] + logT[I][I], p[D] + logT[D][I]);
+                }
+                // D: from (i-1, j), any predecessor.
+                if (i >= 1) {
+                    const p = logF[i - 1][j];
+                    logF[i][j][D] = lseAll(p[S] + logT[S][D], p[M] + logT[M][D], p[I] + logT[I][D], p[D] + logT[D][D]);
+                }
+            }
+        }
+        // E weight at (Lx, j) for every j.  At Lx=0 only S and I reach it; for Lx≥1 add M/D.
+        const logFE: Real[] = new Array(Ly + 1);
         for (let j = 0; j <= Ly; j++) {
-            if (i === 0 && j === 0) continue; // S init only
+            const p = logF[Lx][j];
+            logFE[j] = (Lx === 0)
+                ? lseAll(p[S] + logT[S][E], p[I] + logT[I][E])
+                : lseAll(p[M] + logT[M][E], p[I] + logT[I][E], p[D] + logT[D][E]);
+        }
+        const logZ = logSumExp(logFE);
+        const boundaryProb = (Number.isFinite(logFE[Ly]) && Number.isFinite(logZ))
+            ? Util.exp(logFE[Ly] - logZ) : 0;
+        return { logF, logFE, logZ, boundaryProb };
+    };
 
-            // M: from (i-1, j-1), any predecessor in {S, M, I, D}.
-            if (i >= 1 && j >= 1) {
-                const p = logF[i - 1][j - 1];
-                logF[i][j][M] = lseAll(
-                    p[S] + logT[S][M],
-                    p[M] + logT[M][M],
-                    p[I] + logT[I][M],
-                    p[D] + logT[D][M],
-                );
-            }
-            // I: from (i, j-1), any predecessor.
-            if (j >= 1) {
-                const p = logF[i][j - 1];
-                logF[i][j][I] = lseAll(
-                    p[S] + logT[S][I],
-                    p[M] + logT[M][I],
-                    p[I] + logT[I][I],
-                    p[D] + logT[D][I],
-                );
-            }
-            // D: from (i-1, j), any predecessor.
-            if (i >= 1) {
-                const p = logF[i - 1][j];
-                logF[i][j][D] = lseAll(
-                    p[S] + logT[S][D],
-                    p[M] + logT[M][D],
-                    p[I] + logT[I][D],
-                    p[D] + logT[D][D],
-                );
-            }
+    // E4 (audit, 2026-07-13): eliminate the SILENT truncation of the descendant-length tail.  The old
+    // fixed window Math.max(50, Lx*10+20) truncated the geometric tail on long branches, biasing SBC /
+    // synthetic ground truth toward shorter descendants (a hidden result-shaping default — the shape the
+    // audit set out to remove).  Instead GROW the window until the boundary-cell mass is numerically
+    // negligible (< 1e-12) — a self-sizing, genuinely generous maxYLen — and only THROW if even a huge
+    // window stays binding (a true κ→1 length-runaway, μ≤λ ⇒ no finite mean length; "a throw is a bug
+    // signal").  Growing only adds ~zero-mass tail cells, so the sampled draw is unchanged for any seed
+    // whose length quantile fell inside the old window (bit-neutral except in the far tail it now reaches).
+    // An explicit caller-supplied maxYLen is honored verbatim (the caller then owns the window).
+    const ABS_LY_CAP = 200000;
+    let Ly = maxYLen ?? Math.max(50, Lx * 10 + 20);
+    let dp = buildDP(Ly);
+    if (maxYLen === undefined) {
+        while (dp.boundaryProb > 1e-12 && Ly < ABS_LY_CAP) {
+            Ly = Math.min(ABS_LY_CAP, Ly * 2);
+            dp = buildDP(Ly);
         }
     }
-
-    // Compute E weight at (Lx, j) for every j.  At Lx=0 the only
-    // reachable predecessors are S and I; for Lx≥1 add M/D.
-    const logFE: Real[] = new Array(Ly + 1);
-    for (let j = 0; j <= Ly; j++) {
-        const p = logF[Lx][j];
-        if (Lx === 0) {
-            logFE[j] = lseAll(
-                p[S] + logT[S][E],
-                p[I] + logT[I][E],
-            );
-        } else {
-            logFE[j] = lseAll(
-                p[M] + logT[M][E],
-                p[I] + logT[I][E],
-                p[D] + logT[D][E],
-            );
-        }
-    }
-
-    // Sample Ly from P(Ly = j) ∝ exp(logFE[j]).
-    const logZ = logSumExp(logFE);
+    const { logF, logFE, logZ } = dp;
     if (!Number.isFinite(logZ)) {
         throw new Error(
             `ForwardSampleBranch: degenerate marginal (logZ=${logZ}) for `
             + `Lx=${Lx}, branchLength=${branchLength}; check parameters.`,
+        );
+    }
+    if (dp.boundaryProb > 1e-9) {
+        throw new Error(
+            `ForwardSampleBranch: descendant-length window Ly=${Ly} still binding (boundary mass `
+            + `${dp.boundaryProb.toExponential(2)}) after growth to the ${ABS_LY_CAP} cap for Lx=${Lx}, `
+            + `branchLength=${branchLength} — the TKF92 descendant-length distribution has no finite mean `
+            + `(κ=λ/μ→1 length-runaway regime). Check the indel parameters.`,
         );
     }
     const sampledLy = sampleLogCategorical(rng, logFE, logZ);

@@ -89,6 +89,9 @@ function isExempt(rel: string): boolean {
         || rel.startsWith('cli/')
         || rel.startsWith('io/')
         || rel.startsWith('experiments/')
+        // Cross-tool benchmark harness (F4.5): orchestration/IO that emits configs, runs external
+        // tools, and renders reports — a boundary tier like experiments/, never the kernel closure.
+        || rel.startsWith('benchmarks/')
         || rel.startsWith('webgpu/')
         || rel.startsWith('wasm/')          // the GPU/WASM shims + loader (host-detection boundary)
         || rel === 'browser.ts'

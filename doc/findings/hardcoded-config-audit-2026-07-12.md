@@ -17,6 +17,47 @@ exemplar. Now fixed (no default cap). This audit finds the rest.
 
 ---
 
+## APPLIED (2026-07-13)
+
+All items dispositioned per Ian's pattern ("documented CLI/manifest option with a documented default;
+API must match CLI"). Validated by the fast suite (no new failures beyond the pre-existing
+ledger-sqlite native-binding, mcp-SDK, spec.ts jest-match, and tracer-log-fixture reds).
+
+- **H1 — EXPOSED.** `--max-internal-seq-len-ratio <r>` (default 2) + `--max-seq-length <n>` (Infinity) +
+  `--max-branch-length <t>` (Infinity), all in `options-spec.ts`, wired through `run-analysis.ts` to the
+  existing `MCMCConfig` cap fields. The hidden `?? 2` is now a documented default.
+- **M2 — ALIGNED.** Runner fallbacks now match the documented CLI defaults: `essMetric ?? 'alignment'`
+  (mcmc-runner.ts:4448, replica-mcmc.ts:1023), `logScaleBound ?? 0.1` (mcmc-runner.ts:3936),
+  `reattachAttachBeta ?? 0.1` (mcmc-runner.ts:3848 — was `?? 1`, inconsistent with its own sibling at :3837).
+  CLI callers were already shielded (the CLI passes every value); this fixes direct-API callers.
+- **M1 — ALIGNED.** The Mode-2 node-time + clock-rate scaling moves now honor `--scale-bound`
+  (run-analysis.ts:1285-1286, was hardcoded 0.5). `--scale-bound` help updated to say it covers both modes.
+- **M4 — EXPOSED.** `--indel-kappa-max <k>` (default 1 = the full natural support U(0,1)); wired into
+  `indelRatesPrior`'s `kappaRange` (run-analysis.ts:603). Default preserves the current prior (no silent
+  reshaping); a user can lower it to avoid the κ→1 length-runaway tail. (The H1 length cap is the actual
+  runaway guard for MCMC.)
+- **M5 — EXPOSED.** `--dynfield-arch-conc <a>` (default 0.5, deliberately sparse) → `dynOpts.alphaPrior`
+  (run-analysis.ts:1059). The load-bearing 0.5 is no longer buried in column-dynfield.ts.
+- **E4 — THROW + self-sizing window.** `simulator.ts:ForwardSampleBranch` no longer silently truncates the
+  descendant-length tail. The window now GROWS until the boundary-cell mass < 1e-12 (a self-sizing generous
+  maxYLen), and only THROWS if even a 200k window stays binding (a true κ→1 runaway with no finite mean
+  length). Bit-neutral for any seed whose length quantile fell inside the old window.
+- **M3 — DOCUMENTED.** `--diagnostic-interval` help now states the minimum-8 clamp.
+- **H2 — EXPOSED (benchmark schema).** `BenchmarkPriors` + `resolvePriors(c)` added to
+  `ts/benchmarks/spec.ts`; `branchLengthMean`/`gammaShapeMean`/`kappaLog{Mean,Sd}`/`birthRate`/`popSize`,
+  all documented defaults. Threaded into the RevBayes (`bl`/`alpha`/`kappa` priors), BEAST (birth
+  rate/pop size/κ-median/γ-shape init), and EvolMoves (`--bl-prior-rate`) adapters; the BAli-Phy adapter
+  documents its branch-length-prior residual (its `--branch-prior` spelling is version-dependent + the
+  emitter is unvalidated) instead of diverging silently.
+- **E1–E3, E5 — LEFT INTERNAL** (as recommended): numerical floors, self-tuning adaptive-RW starts,
+  bit-identical kernel-dispatch crossovers, and hands-free convergence cadences. None buries a
+  user-relevant result; a CLI knob would be meaningless-to-dangerous.
+- **Bonus (pre-existing branch gap, fixed alongside):** the F4.5 benchmark harness (`ts/benchmarks/`) was
+  tripping `kernel-firewall-guard` (index.ts/run.ts import `fs`). Added `benchmarks/` to the firewall
+  exempt list — it's an orchestration/IO boundary tier like `experiments/`, not the kernel closure.
+
+---
+
 ## HIGH
 
 ### H1. `maxInternalSeqLenRatio ?? 2` — hidden 2× cap on ancestral sequence length

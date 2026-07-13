@@ -10,13 +10,15 @@
  */
 
 import type { ToolAdapter, EmitResult, EmitContext } from '../adapter';
-import type { BenchmarkCase } from '../spec';
+import { type BenchmarkCase, resolvePriors } from '../spec';
 
 function substModelBlock(c: BenchmarkCase): string {
+    const pr = resolvePriors(c);
+    const kappaPrior = `dnLognormal(${pr.kappaLogMean},${pr.kappaLogSd})`;
     switch (c.substModel) {
         case 'JC': return 'Q := fnJC(4)';
-        case 'K80': return 'kappa ~ dnLognormal(0,1)\nmoves.append( mvScale(kappa) )\nQ := fnK80(kappa)';
-        case 'HKY': return 'kappa ~ dnLognormal(0,1)\nmoves.append( mvScale(kappa) )\npi ~ dnDirichlet(v(1,1,1,1))\nmoves.append( mvSimplex(pi) )\nQ := fnHKY(kappa, pi)';
+        case 'K80': return `kappa ~ ${kappaPrior}\nmoves.append( mvScale(kappa) )\nQ := fnK80(kappa)`;
+        case 'HKY': return `kappa ~ ${kappaPrior}\nmoves.append( mvScale(kappa) )\npi ~ dnDirichlet(v(1,1,1,1))\nmoves.append( mvSimplex(pi) )\nQ := fnHKY(kappa, pi)`;
         case 'GTR': return 'er ~ dnDirichlet(v(1,1,1,1,1,1))\nmoves.append( mvSimplex(er) )\npi ~ dnDirichlet(v(1,1,1,1))\nmoves.append( mvSimplex(pi) )\nQ := fnGTR(er, pi)';
         case 'LG': return 'Q := fnLG()';
         case 'WAG': return 'Q := fnWAG()';
@@ -36,8 +38,9 @@ export const revbayesAdapter: ToolAdapter = {
     emit(c: BenchmarkCase, ctx: EmitContext): EmitResult {
         if (c.seqType === 'codon') throw new Error('revbayes adapter: codon GY94 template not implemented yet');
         const logFile = `${ctx.runName}.revbayes.log`;
+        const pr = resolvePriors(c);
         const gamma = c.gammaCategories && c.gammaCategories > 0
-            ? `alpha ~ dnExponential(1.0)\nmoves.append( mvScale(alpha) )\nsiteRates := fnDiscretizeGamma(alpha, alpha, ${c.gammaCategories})\n`
+            ? `alpha ~ dnExponential(${1 / pr.gammaShapeMean})\nmoves.append( mvScale(alpha) )\nsiteRates := fnDiscretizeGamma(alpha, alpha, ${c.gammaCategories})\n`
             : '';
         const seqReader = c.seqType === 'aa' ? 'readDiscreteCharacterData' : 'readDiscreteCharacterData';
         const phyloFn = gamma
@@ -56,12 +59,12 @@ export const revbayesAdapter: ToolAdapter = {
             substModelBlock(c),
             gamma.trimEnd(),
             ``,
-            `# --- tree (unrooted, exponential branch lengths) ---`,
+            `# --- tree (unrooted, exponential branch lengths; mean ${pr.branchLengthMean}) ---`,
             `topology ~ dnUniformTopology(taxa)`,
             `moves.append( mvNNI(topology, weight=taxa.size()) )`,
             `moves.append( mvSPR(topology, weight=taxa.size()/2) )`,
             `for (i in 1:(2*taxa.size()-3)) {`,
-            `    bl[i] ~ dnExponential(10.0)`,
+            `    bl[i] ~ dnExponential(${1 / pr.branchLengthMean})`,
             `    moves.append( mvScale(bl[i]) )`,
             `}`,
             `psi := treeAssembly(topology, bl)`,

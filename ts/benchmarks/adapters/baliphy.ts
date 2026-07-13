@@ -10,8 +10,8 @@
  * installed. See benchmarks/README.md "Adapter status".
  */
 
+import { type BenchmarkCase, type SubstModel, resolvePriors } from '../spec';
 import type { ToolAdapter, EmitResult, EmitContext } from '../adapter';
-import type { BenchmarkCase, SubstModel } from '../spec';
 
 // BAli-Phy `--smodel` spellings.
 const SMODEL: Record<SubstModel, string> = {
@@ -43,8 +43,14 @@ export const baliphyAdapter: ToolAdapter = {
         ];
         if (c.fixedAlignment) args.push('--imodel=none');   // hold the alignment fixed
 
+        const pr = resolvePriors(c);
         const notes = ['v1 emitter — not yet validated against a live BAli-Phy run'];
         if (!c.fixedAlignment) notes.push('joint run (RS07 indel model co-samples the alignment)');
+        // Shared prior residual (audit H2): BAli-Phy sets the branch-length prior through its own
+        // default (a gamma on tree length); this emitter does NOT override it to the case's
+        // branchLengthMean (the --branch-prior/T: spelling is version-dependent and this emitter is
+        // unvalidated). Documented so the residual is explicit, not hidden.
+        notes.push(`shared branch-length prior mean is ${pr.branchLengthMean} (RevBayes/EvolMoves); BAli-Phy uses its own default (residual — align manually if strict prior parity is needed)`);
 
         // BAli-Phy writes `<name>-1/C1.log`; columns: iter, prior, likelihood, posterior, |T| (tree length), …
         return {

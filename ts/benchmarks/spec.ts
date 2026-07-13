@@ -38,6 +38,46 @@ export type SharedQuantity =
     | 'gammaShape'     // +Γ shape α
     | 'omega';         // GY94 dN/dS
 
+/**
+ * Shared prior hyperparameters (audit H2, 2026-07-13).  Lifted here so every adapter emits the SAME
+ * prior instead of each baking its own divergent default (which is why the *likelihood* agreed across
+ * tools but the *prior/posterior* did not — the old comparison conflated the tool with its adapter's
+ * prior).  All fields optional; `resolvePriors` fills the documented defaults below.  Tools parameterise
+ * priors differently, so a field maps to each tool's nearest equivalent (documented per-field); where a
+ * tool cannot express a prior (e.g. BEAST is a time-tree sampler with no free-branch-length prior) the
+ * adapter notes the residual rather than silently diverging.
+ */
+export interface BenchmarkPriors {
+    /** Free-branch-length trees (clock:none): MEAN of the iid Exp per-branch-length prior.  Default 0.1.
+     *  RevBayes `bl ~ dnExponential(1/mean)`; EvolMoves `--bl-prior-rate 1/mean`.  BAli-Phy sets it via
+     *  its `--smodel` branch prior (default); BEAST (time-tree) has no free-branch prior. */
+    branchLengthMean?: number;
+    /** +Γ shape α: MEAN of the Exp prior on α.  Default 1.0.  RevBayes `alpha ~ dnExponential(1/mean)`;
+     *  BEAST initial `gammaShape`; EvolMoves +Γ. */
+    gammaShapeMean?: number;
+    /** HKY/K80 transition/transversion κ: LogNormal(logMean, logSd) prior.  Default (0, 1) ⇒ median 1.
+     *  RevBayes `kappa ~ dnLognormal(logMean, logSd)`; BEAST fixes κ at exp(logMean) (no operator). */
+    kappaLogMean?: number;
+    kappaLogSd?: number;
+    /** Dated-tree Yule birth rate (per lineage), used for the "uniform"-analog tree prior.  Default 1.0. */
+    birthRate?: number;
+    /** Coalescent constant population size (clock + coalescent).  Default 1.0. */
+    popSize?: number;
+}
+
+/** Fill the documented defaults for any unset prior field. */
+export function resolvePriors(c: BenchmarkCase): Required<BenchmarkPriors> {
+    const p = c.priors ?? {};
+    return {
+        branchLengthMean: p.branchLengthMean ?? 0.1,
+        gammaShapeMean: p.gammaShapeMean ?? 1.0,
+        kappaLogMean: p.kappaLogMean ?? 0,
+        kappaLogSd: p.kappaLogSd ?? 1,
+        birthRate: p.birthRate ?? 1.0,
+        popSize: p.popSize ?? 1.0,
+    };
+}
+
 export interface BenchmarkCase {
     /** Stable slug — names the output dir + report rows. */
     name: string;
@@ -68,6 +108,10 @@ export interface BenchmarkCase {
      *  Joint alignment+tree (false) ⇒ only BAli-Phy and EvolMoves apply; BEAST/RevBayes are skipped
      *  with a note (they cannot co-sample the alignment). */
     fixedAlignment: boolean;
+
+    /** Shared prior hyperparameters (audit H2).  Omit to use the documented defaults (`resolvePriors`);
+     *  set to force every applicable tool to emit the SAME prior for a fair posterior comparison. */
+    priors?: BenchmarkPriors;
 }
 
 /** Minimal validation — throws on a nonsensical case so the harness fails loudly, not mid-run. */
