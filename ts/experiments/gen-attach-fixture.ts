@@ -105,6 +105,12 @@ const rankOf = (arr: number[], idx: number) => arr.map((v, i) => ({ v, i })).fil
   const pend0 = Number.isFinite(bl(j, x)) ? bl(j, x) : 0.1;
   console.log(`# prune j=${j} x=${x} (${Ha.nodeName!.nodeToName.get(x)})  #candidateEdges=${cands.length}  correct=(${correct.l},${correct.n})  grid=${U_GRID.length}u×${T_FACS.length}l_mx×${N_SEEDS}seeds`);
 
+  // maxProposalSeqLen cap: must exceed the longest sequence or every proposal is rejected (SYFA is ~485
+  // residues, so the globins-era 500 cap binds).  Never binds for short families ⇒ byte-identical there.
+  let maxLeafLen = 0; for (const [, s] of Ha.seqs) maxLeafLen = Math.max(maxLeafLen, s.length);
+  const PROPOSAL_CAP = Math.max(600, 3 * maxLeafLen);
+  console.log(`# maxLeafLen=${maxLeafLen}  maxProposalSeqLen cap=${PROPOSAL_CAP}`);
+
   const surr: number[] = [], truth: number[] = []; const edges: any[] = [];
   for (const c of cands) {
     const s = await scoreCarriedEdgeSub(params, Ha, j, x, c.i, c.l, c.n, c.targetBranch);
@@ -116,7 +122,7 @@ const rankOf = (arr: number[], idx: number) => arr.map((v, i) => ({ v, i })).fil
       const l_mx = tf * pend0;
       for (let s2 = 0; s2 < N_SEEDS; s2++) {
         try {
-          const bd = await pruneGraftAlignForward(seededRNG(4000 + s2 * 97), c.i, j, x, c.l, c.n, Ha, u * edgeLen, l_mx, Infinity, params, 500);
+          const bd = await pruneGraftAlignForward(seededRNG(4000 + s2 * 97), c.i, j, x, c.l, c.n, Ha, u * edgeLen, l_mx, Infinity, params, PROPOSAL_CAP);
           if (!bd.valid) continue;
           const [h_m, hx] = DeleteBranch(j, x, bd.h_prime);   // m = j
           let mCols = 0; for (const col of BuildMSA(h_m)) if (ColumnNodes(col).has(j)) mCols++;
