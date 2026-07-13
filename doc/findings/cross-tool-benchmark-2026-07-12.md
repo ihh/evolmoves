@@ -1,0 +1,60 @@
+# Cross-tool benchmark (F4.5) — first live run + EvolMoves profiling
+
+**Date:** 2026-07-12. **Case:** `globins-fixed-lg` — 10 globins (159 aa), FIXED alignment, LG, free
+branch lengths, uniform tree prior. Tools: EvolMoves vs BEAST2 2.7.7 vs RevBayes 1.3.2 vs BAli-Phy 4.2.
+All four installed locally + on PATH (BAli-Phy reuses the existing `~/baliphy`; BEAST bundled-JRE +
+OBAMA-for-LG; RevBayes via bioconda/micromamba to dodge the box's glibc 2.31).
+
+## Harness was never validated live — fixed
+The F4.5 CLI + BEAST/RevBayes adapters had never run against live tools. Fixes (committed): ESM entry
+bug; RevBayes `phyloCTMC`→`dnPhyloCTMC`; BEAST tree `taxonset`/`name=stateNode`, `ConstantPopulation`
+FQN, invalid `RandomTree`-uniform-prior → weak fixed-rate Yule, LG→`obama.substitutionmodel.OBAMA_LG`,
+`UniformOperator`→tree `Uniform`. (Pre-existing, unrelated: 3 tracer-log parser unit tests fail on main.)
+
+## Correctness — the headline
+**EvolMoves ≈ BEAST2 ≈ RevBayes on likelihood** (−2435.6 / −2438.6 / −2438.9; pairwise z = 0.2–1.9) —
+a three-way check that EvolMoves' substitution likelihood matches two mature independent implementations.
+**BAli-Phy is the outlier** (likelihood −2396.5, treeLength 1.08 vs EvolMoves' 6.0 — shorter trees AND
+higher likelihood, internally contradictory) ⇒ likely a log-column/units parsing bug in the baliphy
+adapter, not a real model difference. TODO: reconcile the baliphy adapter's columnMap/units.
+
+## Performance — EvolMoves is ~250× slower per iteration
+- BEAST does 200k iters in ~1 s; **EvolMoves is ~0.1 s/iter** (interpreted tsx + heavy per-move work).
+- EvolMoves has a default **30-min wall-clock cap** (`--max-seconds 1800`), so it silently stopped at
+  ~21k of the requested 200k iters (8k on longer seqs). Fixed: the adapter now passes `--max-seconds
+  86400`, and the report's new **ESS/move (ESS per 1,000 iters)** table + "iters run" column surface any
+  shortfall. ESS/second = throughput (favours compiled tools); ESS/move = move quality independent of
+  code speed (the fair EvolMoves-vs-BAli-Phy comparison).
+- **Topology barely mixes:** SPR 0.9%, NNI 0.7%, SPRA 0.7%, NNIA 0.7% acceptance — only 5–10 topology
+  changes in ~21k iters. This is the known real-protein topology-mixing bottleneck
+  (`[[baliphy-topology-mixing]]`, `[[attachment-selection-bottleneck]]`), now quantified vs a live peer.
+
+## Profiling — what to optimize (V8 `--prof`, 3k-iter globins run)
+Top JS self-time (of ~36% accounted; ~60% "unaccounted" = native/inlined/mathjs):
+| function | self | notes |
+|---|--:|---|
+| `computeFelsensteinMatrix` (felsenstein.ts) | **17.5%** | branch matrix-exp + pruning; 26% incl. callees. Driven BOTH by the likelihood eval AND (18.7%) by carried-CLV `scoreEdge`. |
+| `insideOutsideMessages` (carried-clv.ts) | 7.1% | carried-CLV inside-outside |
+| `pullUp` (carried-clv.ts) | 6.1% | carried-CLV pull-up |
+| GC | 7.6% | allocation churn (mathjs DenseMatrix + per-move objects) |
+| `BuildMSA` (history.ts) | 1.4% | MSA rebuilt per move |
+| `scoreEdge`/`getUpDown`/`getColProb` (carried-clv.ts) | ~1% | attachment scoring |
+| mathjs DenseMatrix ops / `expMathjs` | ~1% | matrix-exp overhead |
+
+**Optimization targets, ranked:**
+1. **`computeFelsensteinMatrix` (17.5% self / 26% incl)** — the single biggest lever. It's the TS
+   branch-matrix + pruning; verify the eigendecomp `exp(Q·t)` cache actually hits under moving branch
+   lengths, and/or push more of it into the WASM tier (the DP is WASM but this precompute is TS).
+2. **Carried-CLV attachment scoring (~14%: insideOutside + pullUp + scoreEdge)** — the topology-move
+   attachment scoring, called per candidate edge in reattach-MTM. AMPLIFIED ~3× by the `C_topology=3`
+   calibration default (3× more topology moves). Better message reuse across candidates would cut it.
+3. **GC 7.6%** — cut allocation churn: mathjs matrices → typed arrays in the Felsenstein hot path.
+4. **`BuildMSA` per move (1.4%)** — incremental/cached MSA instead of a full rebuild each iteration.
+
+**The `C_topology=3` tradeoff is visible here:** it triples topology-move attachment scoring (carried-CLV)
+cost for the ~2× topo-ESS the calibration bought — a deliberate ESS/second-vs-mixing tradeoff to keep in
+mind when reading the benchmark.
+
+## Status
+ESS/second + ESS/move both reported; profiling done; the full `globins-fixed-lg` run is in progress
+(re-render its report with the ESS/move tables once BAli-Phy finishes, since it launched pre-ESS/move).
