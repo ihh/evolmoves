@@ -1,0 +1,130 @@
+/**
+ * Rescaled probability-space SMIDE Forward — the fast counterpart of the log-space
+ * {@link SmideForwardMatrix}.  The log-space DP spends ~36 transcendental (exp/ln) ops per cell
+ * (a per-cell `logSumExp` over the alphabet for the match emission + 3× `logSumExp(&[4])` for the
+ * M/I/D recurrence) — ~110 ns/cell, the dominant cost of an alignment move
+ * (doc/findings/kernel-perf-profile-2026-07-13.md).  This runs the SAME recurrence in LINEAR
+ * probability space: the profiles are exponentiated ONCE, so the per-cell match emission is a plain
+ * dot product and the M/I/D recurrence is mul-add — ZERO per-cell transcendentals — with a per-row
+ * rescale (a running `logScale`) for numerical range.  Result matches `getLogForward()` to ~1e-12.
+ *
+ * This is the TypeScript REFERENCE for the probspace kernels; the Rust/WASM + WGSL ports match it.
+ */
+import { Real, logSumExp } from './mathutil';
+import { LogProfile } from './felsenstein';
+import { AlignmentEnvelope } from './envelope';
+import { SmidePairHMM, SmideStateIndex } from './smide';
+
+const M = SmideStateIndex.SmideStateM, I = SmideStateIndex.SmideStateI, D = SmideStateIndex.SmideStateD;
+const S = SmideStateIndex.SmideStateS, E = SmideStateIndex.SmideStateE;
+
+/** Preprocessing shared with the log-space Forward — identical math (log-space precompute, exp'd once
+ *  for the DP).  Returns the exponentiated transition matrix + emission tables + the path-independent
+ *  del/ins totals (added to the internal forward, exactly as {@link SmideForwardMatrix.getLogForward}). */
+export function smideProbspacePrep(hmm: SmidePairHMM, x: LogProfile, y: LogProfile): {
+    trans: number[][]; pxOdds: number[][]; py: number[][]; exd: number[]; eyi: number[];
+    logDelTotal: Real; logInsTotal: Real;
+} {
+    const A = hmm.getAlphabet().length;
+    const bs = hmm.getSubBlockSize();
+    const logTrans = hmm.getLogTransitionMatrix();
+    const subLogBlocks = hmm.getSubLogBlocks();
+    const logEmit = hmm.getLogEmissionFunction();
+    const logIns = new Array<Real>(A), logDel = new Array<Real>(A);
+    for (let i = 0; i < A; i++) { logIns[i] = logEmit(I, null, i); logDel[i] = logEmit(D, i, null); }
+
+    const logExD = x.map(xi => logSumExp(xi.map((xik, k) => xik + logDel[k])));
+    const logEyI = y.map(yj => logSumExp(yj.map((yjk, k) => yjk + logIns[k])));
+    const logDelTotal = logExD.reduce((s, v) => s + v, 0);
+    const logInsTotal = logEyI.reduce((s, v) => s + v, 0);
+    // xOdds[i][k] = log Σ_{κ in k's class} x[i][κ] + subLogBlocks[blk][κ_local][k_local]
+    const logXOdds = x.map(xi => Array.from({ length: A }, (_, k) => {
+        const blk = Math.floor(k / bs), off = blk * bs, kl = k - off, bm = subLogBlocks[blk];
+        const terms: Real[] = [];
+        for (let a = 0; a < bs; a++) terms.push(xi[off + a] + bm[a][kl]);
+        return logSumExp(terms);
+    }));
+
+    // exponentiate for the linear-space DP
+    const trans = logTrans.map(row => row.map(v => Math.exp(v)));
+    const pxOdds = logXOdds.map(r => r.map(Math.exp));
+    const py = y.map(r => r.map(Math.exp));
+    const exd = logExD.map(Math.exp);
+    const eyi = logEyI.map(Math.exp);
+    return { trans, pxOdds, py, exd, eyi, logDelTotal, logInsTotal };
+}
+
+/**
+ * Full log-Forward (= {@link SmideForwardMatrix.getLogForward}) via a rescaled probability-space DP.
+ * Stores the whole (Lx+1)×(Ly+1)×3 matrix in linear space with a per-row scale (`cumScale[i]` = the
+ * cumulative log of the row-max divisors applied through row i).  Matches the log-space value to ~1e-12.
+ */
+export function smideProbspaceLogForward(hmm: SmidePairHMM, x: LogProfile, y: LogProfile, envelope: AlignmentEnvelope): Real {
+    const Lx = x.length, Ly = y.length;
+    const { trans, pxOdds, py, exd, eyi, logDelTotal, logInsTotal } = smideProbspacePrep(hmm, x, y);
+    const A = hmm.getAlphabet().length;
+
+    // F[i][j] = [pM, pI, pD] in linear space, scaled by exp(cumScale[i]).
+    const F: number[][][] = Array.from({ length: Lx + 1 }, () =>
+        Array.from({ length: Ly + 1 }, () => [0, 0, 0]));
+    const cumScale = new Array<number>(Lx + 1).fill(0);
+
+    for (let i = 0; i <= Lx; i++) {
+        const prevScale = i > 0 ? cumScale[i - 1] : 0;
+        // The Start terms S→{M,I,D} are raw probs (scale 0); the rest of row i is built in the incoming
+        // frame `exp(prevScale)` (M/D read row i-1 at that scale), so bring Start into that frame.
+        const startF = Math.exp(-prevScale);
+        let rowMax = 0;
+        for (let j = 0; j <= Ly; j++) {
+            const cell = F[i][j];
+            // Match
+            if (i > 0 && j > 0 && envelope.visits(i, j, M)) {
+                let emit = 0; const pxo = pxOdds[i - 1], pyj = py[j - 1];
+                for (let k = 0; k < A; k++) emit += pxo[k] * pyj[k];
+                const matchEmit = emit / (exd[i - 1] * eyi[j - 1]);
+                const p = F[i - 1][j - 1];
+                let prev = (i === 1 && j === 1) ? trans[S][M] * startF : 0;
+                prev += p[0] * trans[M][M] + p[1] * trans[I][M] + p[2] * trans[D][M];
+                cell[0] = prev * matchEmit;
+            }
+            // Insert
+            if (j > 0 && envelope.visits(i, j, I)) {
+                const p = F[i][j - 1];
+                let prev = (i === 0 && j === 1) ? trans[S][I] * startF : 0;
+                prev += p[0] * trans[M][I] + p[1] * trans[I][I] + p[2] * trans[D][I];
+                cell[1] = prev;
+            }
+            // Delete
+            if (i > 0 && envelope.visits(i, j, D)) {
+                const p = F[i - 1][j];
+                let prev = (i === 1 && j === 0) ? trans[S][D] * startF : 0;
+                prev += p[0] * trans[M][D] + p[1] * trans[I][D] + p[2] * trans[D][D];
+                cell[2] = prev;
+            }
+            if (cell[0] > rowMax) rowMax = cell[0];
+            if (cell[1] > rowMax) rowMax = cell[1];
+            if (cell[2] > rowMax) rowMax = cell[2];
+        }
+        // Rescale row i by its max (keeps values O(1)); accumulate the log-scale.
+        if (rowMax > 0 && Number.isFinite(rowMax)) {
+            const inv = 1 / rowMax;
+            for (let j = 0; j <= Ly; j++) { const c = F[i][j]; c[0] *= inv; c[1] *= inv; c[2] *= inv; }
+            cumScale[i] = prevScale + Math.log(rowMax);
+        } else {
+            cumScale[i] = prevScale;   // empty row
+        }
+    }
+
+    // Final E: log Σ_s F[Lx][Ly][s]·trans[s][E] + cumScale[Lx]  (+ empty-empty S→E shortcut).
+    const end = F[Lx][Ly];
+    let eSum = end[0] * trans[M][E] + end[1] * trans[I][E] + end[2] * trans[D][E];
+    let logForwardInternal: Real;
+    if (Lx === 0 && Ly === 0) {
+        // cumScale[0] = 0; the S→E shortcut is unscaled.
+        eSum += trans[S][E];
+        logForwardInternal = Math.log(eSum) + cumScale[Lx];
+    } else {
+        logForwardInternal = eSum > 0 ? Math.log(eSum) + cumScale[Lx] : -Infinity;
+    }
+    return logForwardInternal + logDelTotal + logInsTotal;
+}
