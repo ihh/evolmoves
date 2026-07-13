@@ -82,6 +82,27 @@ const BANNED: { name: string; re: RegExp }[] = [
  */
 const WIDENING_BACKLOG = new Set<string>([]);
 
+/**
+ * TIGHTER allow-list for `process.env` specifically: ONLY the true boundary tiers may read env directly
+ * (the CLI + IO + ledger server + orchestration scripts).  The wasm/ + webgpu/ shims are DELIBERATELY NOT
+ * here — env in a kernel shim is a web/CLI discrepancy (the browser has no process.env) and a ledger
+ * hazard, and it silently hid the tsx WASM-load failure (2026-07-13).  Debug/behaviour switches route
+ * through ts/debug-flags.ts (setDebugFlags/debugFlag) + ts/gpu-policy.ts (setSubgroupsDisabled/…) instead,
+ * set ONCE at the CLI boundary from a flag/manifest directive.
+ */
+function isEnvExempt(rel: string): boolean {
+    return rel.includes('__tests__/') || rel.includes('__test__/')
+        || rel.endsWith('.test.ts') || rel.endsWith('.d.ts')
+        || rel.startsWith('cli/')
+        || rel.startsWith('io/')
+        || rel.startsWith('ledger/')            // the ledger server/persistence boundary (LEDGER_*/PORT/AWS)
+        || rel.startsWith('experiments/')
+        || rel.startsWith('benchmarks/')
+        || rel.startsWith('webgpu/scripts/')    // standalone GPU profiling scripts (boundary, not the kernel)
+        || rel === 'run-controls.ts'            // wall-clock budget boundary
+        || rel === 'mcp/server.ts';             // the MCP server boundary
+}
+
 /** Directories / files that legitimately touch the process/time/IO boundary (see the header allow-list). */
 function isExempt(rel: string): boolean {
     return rel.includes('__tests__/') || rel.includes('__test__/')
@@ -184,8 +205,15 @@ describe('kernel firewall lint — the MCMC kernel reads no ambient input (env /
     test('no banned ambient-input pattern in the kernel closure (non-exempt, non-backlogged file)', () => {
         const offenders: string[] = [];
         for (const rel of walkTs(TS_ROOT)) {
-            if (isExempt(rel) || WIDENING_BACKLOG.has(rel)) continue;
+            if (WIDENING_BACKLOG.has(rel)) continue;
             for (const h of scanForBanned(fs.readFileSync(path.join(TS_ROOT, rel), 'utf8'))) {
+                // PER-PATTERN exemption: `process.env` gets a TIGHTER allow-list than the fs/time
+                // patterns.  The wasm/ + webgpu/ shims are a host-detection/IO boundary (they may load
+                // the module via fs) but they must NOT read process.env — env there is a web/CLI
+                // discrepancy + ledger hazard, and it silently hid the tsx WASM-load failure.  They
+                // route debug/behaviour switches through ts/debug-flags.ts + ts/gpu-policy.ts instead.
+                const exempt = h.pattern === 'process.env' ? isEnvExempt(rel) : isExempt(rel);
+                if (exempt) continue;
                 offenders.push(`  ${rel}:${h.line}  [${h.pattern}]  ${h.text}`);
             }
         }
@@ -242,5 +270,19 @@ describe('kernel firewall lint — the MCMC kernel reads no ambient input (env /
         expect(scanForBanned("// see Date.now() docs").length).toBe(0);
         expect(scanForBanned("/**\n * const rng = () => Math.random();\n */").length).toBe(0);
         expect(scanForBanned("x(); /* import fs from 'fs' */").length).toBe(0);
+    });
+
+    // 5. Per-pattern policy: process.env is FORBIDDEN in the wasm/webgpu shims (the 2026-07-13 fix — env
+    //    there silently hid the tsx WASM-load failure), even though fs/require stay exempt (the loader).
+    test('process.env is forbidden in the wasm/webgpu shims, but fs/require stay exempt there', () => {
+        for (const rel of ['wasm/smide-wasm.ts', 'wasm/felsenstein-wasm.ts', 'webgpu/host.ts', 'webgpu/dispatchers/smide.ts']) {
+            expect(isEnvExempt(rel)).toBe(false);   // an env read here now FAILS the lint
+            expect(isExempt(rel)).toBe(true);       // ...but the loader's fs/require is still allowed
+        }
+        // standalone GPU profiling scripts remain a boundary (may read env)
+        expect(isEnvExempt('webgpu/scripts/run-profile-forward.ts')).toBe(true);
+        // the CLI / IO / ledger boundary may read env
+        expect(isEnvExempt('cli/evolmoves.ts')).toBe(true);
+        expect(isEnvExempt('ledger/server.ts')).toBe(true);
     });
 });

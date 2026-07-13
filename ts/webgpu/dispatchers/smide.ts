@@ -19,6 +19,8 @@ import {
     WebGPUHost,
 } from '../host';
 import { Real, RandomNumberGenerator, Integer } from '../../mathutil';
+import { debugFlag, DEBUG_CHANNELS } from '../../debug-flags';
+import { subgroupsDisabled } from '../../gpu-policy';
 import { LogProfile, StatePath } from '../../hmm';
 import { TKF92JointPairHMM } from '../../tkf';
 import { SmideStateIndex, smideTraceback } from '../../smide';
@@ -51,7 +53,7 @@ const pipelineCache: WeakMap<GPUDevice, PipelineCacheEntry> = new WeakMap();
  *  env escape hatch EVOLMOVES_DISABLE_SUBGROUPS=1 forces the portable barrier
  *  kernel (debugging / hosts whose subgroup impl misbehaves). */
 function useSubgroupKernel(host: WebGPUHost): boolean {
-    if (typeof process !== 'undefined' && process.env.EVOLMOVES_DISABLE_SUBGROUPS === '1') return false;
+    if (subgroupsDisabled()) return false;
     return host.device.features.has('subgroups');
 }
 
@@ -303,7 +305,7 @@ async function smideForwardWebGPUCore(
     label: string,
     dpPass: SmideDPPass,
 ): Promise<SmideForwardLike | null> {
-    const debug = typeof process !== 'undefined' && process.env.EVOLMOVES_DEBUG_WGSL === '1';
+    const debug = debugFlag(DEBUG_CHANNELS.wgsl);
     if (debug) console.error(`[wgpu ${label}] entry Lx=${x.length} Ly=${y.length} (full envelope)`);
     // Workload-size heuristic: WGSL dispatch overhead amortises only
     // above ~64 cells per axis on the user's hardware.  Below that,
@@ -317,7 +319,7 @@ async function smideForwardWebGPUCore(
     if (!host) return null;
 
     // TEMP profiling (env SMIDE_PROF=1); revert after.
-    const _PROF = typeof process !== 'undefined' && process.env.SMIDE_PROF === '1';
+    const _PROF = debugFlag(DEBUG_CHANNELS.smideProf);
     const _pn = (): number => (globalThis as { performance?: { now(): number } }).performance?.now?.() ?? Date.now();
     const _ta = _PROF ? _pn() : 0;
 

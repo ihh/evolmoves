@@ -50,7 +50,9 @@ import {
 } from '../diagnostics';
 import { renderTraceDashboardHTML, extractScalarParamSeries, TraceDashboardData } from '../trace-dashboard';
 import { releaseHost } from '../webgpu/host';
-import { setGpuPolicy } from '../gpu-policy';
+import { setGpuPolicy, setSubgroupsDisabled, setGpuExplicitlyRequested } from '../gpu-policy';
+import { setDebugFlags, DEBUG_CHANNELS } from '../debug-flags';
+import { summarizeTierUsage } from '../tier-usage';
 import { initialAlignmentPipelineAuto } from '../wasm/fsa-wasm';
 import { decodeMEA, ConsensusResult, MEAObjective } from '../consensus';
 import { fsaConsensusFromTrace } from '../fsa-consensus';
@@ -658,6 +660,18 @@ async function executeMcmcRun(opts: any): Promise<void> {
             ? 'Compute backend: GPU (WebGPU/WGSL f32) — faster on large data, NOT bit-reproducible → ledger tier gpu-f32.\n'
             : 'Compute backend: CPU/WASM (f64) — bit-exact & reproducible → ledger tier wasm-f64.\n');
         if (useGpu && opts.ledgerTier === 'wasm-f64') process.stderr.write('Note: --gpu output is not bit-exact; its ledger tier is gpu-f32 regardless of --ledger-tier.\n');
+        // Boundary translation: env vars are read ONLY here (the CLI), never in kernel/shim code (a web/CLI
+        // + ledger hazard, enforced by kernel-firewall-guard).  Translate the developer debug/behaviour
+        // env vars into the run-scoped config setters (ts/debug-flags.ts, ts/gpu-policy.ts).
+        {
+            const ch: string[] = [];
+            if (process.env.EVOLMOVES_DEBUG_WGSL === '1' || process.env.EVOLMOVES_WEBGPU_DEBUG === '1') ch.push(DEBUG_CHANNELS.wgsl);
+            if (process.env.EVOLMOVES_FELS_DEBUG === '1') ch.push(DEBUG_CHANNELS.fels);
+            if (process.env.SMIDE_PROF === '1') ch.push(DEBUG_CHANNELS.smideProf);
+            setDebugFlags(ch);
+            setSubgroupsDisabled(process.env.EVOLMOVES_DISABLE_SUBGROUPS === '1');
+            setGpuExplicitlyRequested(process.env.EVOLMOVES_GPU === '1');
+        }
         // F3.6(b) MASCO structured coalescent REQUIRES Mode-2 (it reads tree.nodeTimes) and is a
         // single-chain, single-family prior.  Force --time-tree on (and reject the incompatible
         // multi-chain/multi-family modes) before the Mode-2 block reads opts.timeTree.
@@ -1562,6 +1576,17 @@ async function executeMcmcRun(opts: any): Promise<void> {
 
         if (!quiet) {
             process.stderr.write(`Done in ${(elapsed / 1000).toFixed(1)}s\n`);
+            // Surface which compute tier actually ran (WASM / GPU / TS).  If a WASM-eligible engine ran on
+            // 'ts', the fast tier was unavailable — this is the visibility that would have exposed the tsx
+            // WASM-load bug immediately.  (`⚠` is printed loudly by the loader; this is the per-run tally.)
+            if (result.tierUsage) {
+                const u = result.tierUsage;
+                // Warn only if an engine ran ENTIRELY on TS (wasm never worked) — a few TS calls alongside
+                // WASM are the minimal-envelope path (TS by design), not an acceleration failure.
+                const allTs = (c: { wasm: number; ts: number; gpu: number }) => c.wasm === 0 && c.gpu === 0 && c.ts > 0;
+                const stuck = allTs(u.forward) || allTs(u.felsenstein);
+                process.stderr.write(`Compute tier used: ${summarizeTierUsage(u)}${stuck ? '  ⚠ an engine ran ENTIRELY on the SLOW TS reference (acceleration unavailable — rebuild WASM)' : ''}\n`);
+            }
             const finalLL = result.logLikelihoods[result.logLikelihoods.length - 1];
             process.stderr.write(`Final log-likelihood: ${finalLL?.toFixed(4) ?? 'N/A'}\n`);
             if (result.stoppedReason === 'asdsf') {

@@ -97,3 +97,19 @@ export function felsensteinGpuEnabled(): boolean {
 export function triadGapGpuEnabled(): boolean {
     return getGpuPolicy() !== 'neither';
 }
+
+// --- GPU boundary settings (translated from the former EVOLMOVES_GPU / EVOLMOVES_DISABLE_SUBGROUPS
+//     env vars — set-once at the CLI/host boundary, never read from process.env in library code;
+//     enforced by ts/__tests__/kernel-firewall-guard.test.ts) --------------------------------------
+
+let subgroupsDisabledFlag = false;
+/** Disable the WGSL subgroup-optimised kernel variant (falls back to the portable variant).
+ *  Set at the boundary; was `EVOLMOVES_DISABLE_SUBGROUPS=1`. */
+export function setSubgroupsDisabled(v: boolean): void { subgroupsDisabledFlag = v; }
+export function subgroupsDisabled(): boolean { return subgroupsDisabledFlag; }
+
+let gpuExplicitlyRequestedFlag = false;
+/** Did the user EXPLICITLY request the GPU (so a failure to reach it should warn loudly)?  Set at the
+ *  boundary; was `EVOLMOVES_GPU=1`. */
+export function setGpuExplicitlyRequested(v: boolean): void { gpuExplicitlyRequestedFlag = v; }
+export function gpuExplicitlyRequested(): boolean { return gpuExplicitlyRequestedFlag; }

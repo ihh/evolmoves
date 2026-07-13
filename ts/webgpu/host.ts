@@ -13,6 +13,9 @@
  * resulting `{device, queue}` plus the buffer/dispatch helpers below.
  */
 
+import { debugFlag, DEBUG_CHANNELS } from '../debug-flags';
+import { gpuExplicitlyRequested } from '../gpu-policy';
+
 // Lazy ESM imports used only on the Node side.  Resolved in the Node
 // branch of loadShader().  Skipped at module-init in browser via the
 // `isBrowser()` guard inside the function.
@@ -109,7 +112,7 @@ function isBrowser(): boolean {
  */
 export async function tryGetHost(): Promise<WebGPUHost | null> {
     if (cachedHost !== undefined) return cachedHost;
-    const debug = typeof process !== 'undefined' && process.env && process.env.EVOLMOVES_WEBGPU_DEBUG === '1';
+    const debug = debugFlag(DEBUG_CHANNELS.wgsl);
     try {
         let gpu: GPU;
         if (isBrowser()) {
@@ -167,7 +170,7 @@ let _warnedNoGpu = false;
  *  adds no noise to jest/plain runs.  Browser never warns (navigator.gpu is the norm there). */
 function warnGpuUnavailable(reason: string): void {
     if (_warnedNoGpu || isBrowser()) return;
-    const requested = typeof process !== 'undefined' && process.env && process.env.EVOLMOVES_GPU === '1';
+    const requested = gpuExplicitlyRequested();
     if (!requested) return;
     _warnedNoGpu = true;
     console.error(
