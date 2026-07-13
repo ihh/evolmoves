@@ -130,7 +130,7 @@ test('deferredWeight upper-bounds any finite pendant-alignment sample (medium pr
         const fwd = new SmideForwardMatrix(hmm, seqm, seqx, FullEnvelope(seqm.length, seqx.length, nStates));
         const lt = makeTKFLogLikelihood(params); const rngT = forkRng(mkLCG((seed + 3) * 22695477));
         const seen = new Map<string, PairwiseAlignment>();
-        for (let k = 0; k < 80; k++) { try { const { path: pth } = fwd.traceback(rngT); const a = StatePathToPairAlign(hmm, pth); seen.set(a.pairs.map(pp => `${pp[0]},${pp[1]}`).join(';'), a); } catch { /* no path */ } }
+        for (let k = 0; k < 80; k++) { try { const { path: pth } = fwd.traceback(rngT); const a = StatePathToPairAlign(hmm, pth); seen.set(a.getPairs().map(pp => `${pp[0]},${pp[1]}`).join(';'), a); } catch { /* no path */ } }
         const per: number[] = [];
         for (const phi of seen.values()) { const v = await lt(AddBranch(j, x, h_m, hx, lJx, phi)); if (Number.isFinite(v)) per.push(v); }
         if (!per.length) continue;
