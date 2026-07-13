@@ -22,6 +22,17 @@ It re-scores the CHEAP, deterministic surrogate `scoreCarriedEdgeSub` (what reat
 policy selects by) live from `<name>.before`, and pins its fidelity to the frozen truth (correct-edge rank,
 Spearman edge rank-correlation). A surrogate change moves the numbers ⇒ pins break ⇒ re-pin intentionally.
 
+## The fixture set spans BOTH regimes (so no efficacy claim can be over-stated)
+The `(surrRank, truthRank)` pair per move (rank of the bali-phy-accepted edge under the surrogate / the true
+marginal; 0 = top) is pinned in the test's `EXPECT` map:
+- AGREEMENT (surrRank 0): globins-7,12,13,15,22,40,45 — the surrogate ranks the accepted edge top.
+- SURROGATE MIS-RANK (truthRank 0, surrRank 1): globins-16 — accepted edge is marginal-best but surrogate ranks
+  it 2nd (a score-quality miss).
+- STOCHASTIC MOVE (truthRank=surrRank=1): globins-25,30 — bali-phy accepted the 2nd-best edge (our target agrees).
+- OUTGROUP ANOMALY (truthRank 13, surrRank 8, negative Spearman): globins-35 — bali-phy moved the divergent
+  outgroup to our marginal's WORST edge; likely a parameter-landscape difference (fixture truth is under FIXED
+  LG+λ=0.02; bali-phy sampled its own params). See `doc/findings/topology-mixing-gap-2026-07-13.md`.
+
 ## Regenerate (one command per move)
 ```
 EVOLMOVES_DISABLE_WGSL=1 npx tsx ts/experiments/gen-attach-fixture.ts <dumpDir> <moveIdx> <family> \
