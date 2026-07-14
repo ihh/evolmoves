@@ -31,7 +31,7 @@ import { RateMatrix } from './submat';
 import { insideOutsideMessages, pullUp, logExpMatrixBlocks } from './carried-clv';
 import { TKF92Params, TKF92JointPairHMM, tkf92RootLengthLogProb } from './tkf';
 import { makeTKFLogLikelihoodComponents } from './mcmc';
-import { SmideForwardMatrix } from './smide';
+import { smideProbspaceLogForward } from './smide-probspace';
 import { FullEnvelope } from './envelope';
 import { PairwiseAlignment } from './pairalign';
 
@@ -228,8 +228,8 @@ export async function marginalReattachWeightsForEdge(
     const seqm = midpointPSWMFromPeel(peel, u, params.sub);
     const jointHMM = new TKF92JointPairHMM(params, l_mx);
     const nStates = jointHMM.getLogTransitionMatrix().length;
-    const getLogForward = new SmideForwardMatrix(
-      jointHMM, seqm, seqx, FullEnvelope(seqm.length, seqx.length, nStates)).getLogForward();
+    const getLogForward = smideProbspaceLogForward(
+      jointHMM, seqm, seqx, FullEnvelope(seqm.length, seqx.length, nStates));
     // non-pendant indel = logIndel of the contracted tree split at m (u-dependent split lengths).
     const { hm } = allMatchSplit(contracted, l, n, u);
     const logIndelRest = comp(hm).logIndel;
@@ -301,7 +301,7 @@ export type BatchForwardImpl = (seqms: LogProfile[], seqx: LogProfile, l_mxs: Re
 const tsBatchForward: BatchForwardImpl = async (seqms, seqx, l_mxs, params) => seqms.map((seqm, k) => {
   const hmm = new TKF92JointPairHMM(params, l_mxs[k]);
   const nStates = hmm.getLogTransitionMatrix().length;
-  return new SmideForwardMatrix(hmm, seqm, seqx, FullEnvelope(seqm.length, seqx.length, nStates)).getLogForward();
+  return smideProbspaceLogForward(hmm, seqm, seqx, FullEnvelope(seqm.length, seqx.length, nStates));
 });
 
 /**
