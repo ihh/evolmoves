@@ -50,7 +50,7 @@ import { History } from './history';
 import { parseBranch } from './tree';
 import { StateSlot } from './priors';
 import { logPairAlignProb } from './hmm';
-import { SmideForwardMatrix } from './smide';
+import { smideProbspaceLogForward } from './smide-probspace';
 import { FullEnvelope } from './envelope';
 import { TKF92Params, TKF92JointPairHMM } from './tkf';
 import type { LogProfile } from './felsenstein';
@@ -160,7 +160,14 @@ export function tkf92PairForward(
   const px = substitutionNeutral ? flatLogProfile(x.length, params) : deltaLogProfile(x, params);
   const py = substitutionNeutral ? flatLogProfile(y.length, params) : deltaLogProfile(y, params);
   const env = FullEnvelope(x.length, y.length, hmm.getNumStates());
-  return new SmideForwardMatrix(hmm, px, py, env).getLogForward();
+  // Rescaled probability-space full-matrix Forward (log→prob consolidation, Window 3 coordinated
+  // set).  Value-consistent with the log SmideForwardMatrix.getLogForward() to ~1e-12.  This single
+  // per-branch Forward backs BOTH the summed-out target B (tkf92SummedOutParts → this cache) AND the
+  // tkf92-conditional Service A (logTkf92AlignmentAux denominator), so the acceptance identity
+  // `summedOut_B + A_total == base_explicit` keeps its exact cancellation (the same Forward appears
+  // with + and −), and the `Σ_a q(a|x,y) == 1` normalizer stays ≤1e-12 (probspace ≈ true forward to
+  // ~1e-13).  RESULT-ONLY marginal — no traceback pairing — so DB-safe by the parity argument.
+  return smideProbspaceLogForward(hmm, px, py, env);
 }
 
 /**
