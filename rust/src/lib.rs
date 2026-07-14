@@ -36,6 +36,7 @@ pub mod matexp;
 pub mod mixdom;
 pub mod sequence;
 pub mod smide;
+pub mod smide_probspace;
 pub mod submat;
 pub mod tkf92;
 pub mod tree;
