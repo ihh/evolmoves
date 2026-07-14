@@ -32,6 +32,25 @@ function isFullCover(env: AlignmentEnvelope, Lx: number, Ly: number): boolean {
     return true;
 }
 
+/**
+ * Materialise the envelope's per-cell visited bits into a flat `Uint8Array` ONCE (bit0=M, bit1=I, bit2=D),
+ * so the DP hot loop reads a plain integer (`mask[i*(Ly+1)+j]`) instead of calling the `visits()` CLOSURE
+ * per cell.  The closure is called only here, in this prep pass — never in the DP.  (Only built for
+ * non-full envelopes; a full cover skips it and the DP guards on the constant `full` flag.)
+ */
+function buildVisitMask(env: AlignmentEnvelope, Lx: number, Ly: number): Uint8Array {
+    const mask = new Uint8Array((Lx + 1) * (Ly + 1));
+    const stride = Ly + 1;
+    for (let i = 0; i <= Lx; i++) for (let j = 0; j <= Ly; j++) {
+        let b = 0;
+        if (env.visits(i, j, M)) b |= 1;
+        if (env.visits(i, j, I)) b |= 2;
+        if (env.visits(i, j, D)) b |= 4;
+        mask[i * stride + j] = b;
+    }
+    return mask;
+}
+
 /** Preprocessing shared with the log-space Forward — identical math (log-space precompute, exp'd once
  *  for the DP).  Returns the exponentiated transition matrix + emission tables + the path-independent
  *  del/ins totals (added to the internal forward, exactly as {@link SmideForwardMatrix.getLogForward}). */
@@ -78,6 +97,8 @@ export function smideProbspaceLogForward(hmm: SmidePairHMM, x: LogProfile, y: Lo
     const { trans, pxOdds, py, exd, eyi, logDelTotal, logInsTotal } = smideProbspacePrep(hmm, x, y);
     const A = hmm.getAlphabet().length;
     const full = isFullCover(envelope, Lx, Ly);
+    const mask = full ? null : buildVisitMask(envelope, Lx, Ly);   // visits() called ONLY here, not in the DP
+    const stride = Ly + 1;
 
     // F[i][j] = [pM, pI, pD] in linear space, scaled by exp(cumScale[i]).
     const F: number[][][] = Array.from({ length: Lx + 1 }, () =>
@@ -93,7 +114,7 @@ export function smideProbspaceLogForward(hmm: SmidePairHMM, x: LogProfile, y: Lo
         for (let j = 0; j <= Ly; j++) {
             const cell = F[i][j];
             // Match
-            if (i > 0 && j > 0 && (full || envelope.visits(i, j, M))) {
+            if (i > 0 && j > 0 && (full || (mask![i * stride + j] & 1) !== 0)) {
                 let emit = 0; const pxo = pxOdds[i - 1], pyj = py[j - 1];
                 for (let k = 0; k < A; k++) emit += pxo[k] * pyj[k];
                 const matchEmit = emit / (exd[i - 1] * eyi[j - 1]);
@@ -103,14 +124,14 @@ export function smideProbspaceLogForward(hmm: SmidePairHMM, x: LogProfile, y: Lo
                 cell[0] = prev * matchEmit;
             }
             // Insert
-            if (j > 0 && (full || envelope.visits(i, j, I))) {
+            if (j > 0 && (full || (mask![i * stride + j] & 2) !== 0)) {
                 const p = F[i][j - 1];
                 let prev = (i === 0 && j === 1) ? trans[S][I] * startF : 0;
                 prev += p[0] * trans[M][I] + p[1] * trans[I][I] + p[2] * trans[D][I];
                 cell[1] = prev;
             }
             // Delete
-            if (i > 0 && (full || envelope.visits(i, j, D))) {
+            if (i > 0 && (full || (mask![i * stride + j] & 4) !== 0)) {
                 const p = F[i - 1][j];
                 let prev = (i === 1 && j === 0) ? trans[S][D] * startF : 0;
                 prev += p[0] * trans[M][D] + p[1] * trans[I][D] + p[2] * trans[D][D];
@@ -155,6 +176,8 @@ export function smideProbspaceLogForwardLinear(hmm: SmidePairHMM, x: LogProfile,
     const { trans, pxOdds, py, exd, eyi, logDelTotal, logInsTotal } = smideProbspacePrep(hmm, x, y);
     const A = hmm.getAlphabet().length;
     const full = isFullCover(envelope, Lx, Ly);
+    const mask = full ? null : buildVisitMask(envelope, Lx, Ly);   // visits() called ONLY here, not in the DP
+    const stride = Ly + 1;
 
     const newRow = (): number[][] => Array.from({ length: Ly + 1 }, () => [0, 0, 0]);
     let prev = newRow(), cur = newRow();
@@ -167,7 +190,7 @@ export function smideProbspaceLogForwardLinear(hmm: SmidePairHMM, x: LogProfile,
         let rowMax = 0;
         for (let j = 0; j <= Ly; j++) {
             const cell = cur[j];
-            if (i > 0 && j > 0 && (full || envelope.visits(i, j, M))) {
+            if (i > 0 && j > 0 && (full || (mask![i * stride + j] & 1) !== 0)) {
                 let emit = 0; const pxo = pxOdds[i - 1], pyj = py[j - 1];
                 for (let k = 0; k < A; k++) emit += pxo[k] * pyj[k];
                 const matchEmit = emit / (exd[i - 1] * eyi[j - 1]);
@@ -176,13 +199,13 @@ export function smideProbspaceLogForwardLinear(hmm: SmidePairHMM, x: LogProfile,
                 s += p[0] * trans[M][M] + p[1] * trans[I][M] + p[2] * trans[D][M];
                 cell[0] = s * matchEmit;
             }
-            if (i > 0 && (full || envelope.visits(i, j, D))) {
+            if (i > 0 && (full || (mask![i * stride + j] & 4) !== 0)) {
                 const p = prev[j];
                 let s = (i === 1 && j === 0) ? trans[S][D] * startF : 0;
                 s += p[0] * trans[M][D] + p[1] * trans[I][D] + p[2] * trans[D][D];
                 cell[2] = s;
             }
-            if (j > 0 && (full || envelope.visits(i, j, I))) {
+            if (j > 0 && (full || (mask![i * stride + j] & 2) !== 0)) {
                 const p = cur[j - 1];
                 let s = (i === 0 && j === 1) ? trans[S][I] * startF : 0;
                 s += p[0] * trans[M][I] + p[1] * trans[I][I] + p[2] * trans[D][I];
