@@ -23,7 +23,7 @@
 //! `envelope.visits()` call.  A genuinely banded envelope is the band-compact
 //! path (it loops the contiguous `xbegin[j]..xend[j]` band directly).
 
-use crate::envelope::{STATE_D, STATE_E, STATE_I, STATE_M, STATE_S};
+use crate::envelope::{Envelope, STATE_D, STATE_E, STATE_I, STATE_M, STATE_S};
 use crate::hmm::{LogProfile, LogTrans5};
 use crate::math::{log_sum_exp, NEG_INF};
 
@@ -320,6 +320,111 @@ pub fn build_probspace_forward_matrix(
     }
 }
 
+/// ENVELOPE-AWARE build + retain (the transcendental-free counterpart of the log-space
+/// [`crate::smide::SmideForwardMatrix`] for a NON-FULL envelope — banded / local / minimal-realign).
+/// Mirrors `build_probspace_forward_matrix` but gates each state on the CANONICAL
+/// `env.visits(i, j, state)` predicate (so it reproduces ANY envelope — including a disconnected
+/// minimal-realign band — bit-for-bit vs `SmideForwardMatrix`), retaining `f` + `cum_scale` for the
+/// `get_log_f` traceback backing.  Port of `ts/smide-probspace.ts:buildProbspaceForwardMatrixEnveloped`.
+#[allow(clippy::too_many_arguments)]
+pub fn build_probspace_forward_matrix_enveloped(
+    log_trans: &LogTrans5,
+    log_sub: &[f64],
+    log_ins: &[f64],
+    log_del: &[f64],
+    x_log_profile: &LogProfile,
+    y_log_profile: &LogProfile,
+    alphabet_size: usize,
+    block_size: usize,
+    env: &dyn Envelope,
+) -> ProbspaceForwardMatrix {
+    let lx = x_log_profile.len();
+    let ly = y_log_profile.len();
+    let p = probspace_prep(
+        log_trans, log_sub, log_ins, log_del, x_log_profile, y_log_profile, alphabet_size,
+        block_size,
+    );
+    let a = p.alphabet_size;
+    let trans = &p.trans;
+
+    let stride = (ly + 1) * 3;
+    let mut f = vec![0.0f64; (lx + 1) * stride];
+    let mut cum_scale = vec![0.0f64; lx + 1];
+
+    for i in 0..=lx {
+        let prev_scale = if i > 0 { cum_scale[i - 1] } else { 0.0 };
+        let start_f = (-prev_scale).exp();
+        let (iu, mut row_max) = (i as u32, 0.0f64);
+        for j in 0..=ly {
+            let base = (i * (ly + 1) + j) * 3;
+            let ju = j as u32;
+            // Match
+            if i > 0 && j > 0 && env.visits(iu, ju, STATE_M) {
+                let pxo = (i - 1) * a;
+                let pyj = (j - 1) * a;
+                let mut emit = 0.0f64;
+                for k in 0..a {
+                    emit += p.px_odds[pxo + k] * p.py[pyj + k];
+                }
+                let match_emit = emit / (p.exd[i - 1] * p.eyi[j - 1]);
+                let pb = ((i - 1) * (ly + 1) + (j - 1)) * 3;
+                let mut prev = if i == 1 && j == 1 { trans[S][M] * start_f } else { 0.0 };
+                prev += f[pb] * trans[M][M] + f[pb + 1] * trans[I][M] + f[pb + 2] * trans[D][M];
+                f[base] = prev * match_emit;
+            }
+            // Insert
+            if j > 0 && env.visits(iu, ju, STATE_I) {
+                let pb = (i * (ly + 1) + (j - 1)) * 3;
+                let mut prev = if i == 0 && j == 1 { trans[S][I] * start_f } else { 0.0 };
+                prev += f[pb] * trans[M][I] + f[pb + 1] * trans[I][I] + f[pb + 2] * trans[D][I];
+                f[base + 1] = prev;
+            }
+            // Delete
+            if i > 0 && env.visits(iu, ju, STATE_D) {
+                let pb = ((i - 1) * (ly + 1) + j) * 3;
+                let mut prev = if i == 1 && j == 0 { trans[S][D] * start_f } else { 0.0 };
+                prev += f[pb] * trans[M][D] + f[pb + 1] * trans[I][D] + f[pb + 2] * trans[D][D];
+                f[base + 2] = prev;
+            }
+            if f[base] > row_max { row_max = f[base]; }
+            if f[base + 1] > row_max { row_max = f[base + 1]; }
+            if f[base + 2] > row_max { row_max = f[base + 2]; }
+        }
+        if row_max > 0.0 && row_max.is_finite() {
+            let inv = 1.0 / row_max;
+            for j in 0..=ly {
+                let base = (i * (ly + 1) + j) * 3;
+                f[base] *= inv;
+                f[base + 1] *= inv;
+                f[base + 2] *= inv;
+            }
+            cum_scale[i] = prev_scale + row_max.ln();
+        } else {
+            cum_scale[i] = prev_scale;
+        }
+    }
+
+    let end = (lx * (ly + 1) + ly) * 3;
+    let mut e_sum = f[end] * trans[M][E] + f[end + 1] * trans[I][E] + f[end + 2] * trans[D][E];
+    let log_forward_internal: f64 = if lx == 0 && ly == 0 {
+        e_sum += trans[S][E];
+        e_sum.ln() + cum_scale[lx]
+    } else if e_sum > 0.0 {
+        e_sum.ln() + cum_scale[lx]
+    } else {
+        NEG_INF
+    };
+    ProbspaceForwardMatrix {
+        f,
+        cum_scale,
+        log_forward_internal,
+        log_del_total: p.log_del_total,
+        log_ins_total: p.log_ins_total,
+        lx,
+        ly,
+    }
+}
+
 /// Linear-space (O(Ly) memory) rescaled-probspace log-Forward — the fast
 /// counterpart of `smide_forward_likelihood_linear_space`, matching the TS
 /// `smideProbspaceLogForwardLinear`.  Two rolling rows in linear probability
@@ -446,7 +551,7 @@ pub fn probspace_log_forward_linear(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::envelope::FullEnvelope;
+    use crate::envelope::{make_alignment_banded_envelope, FullEnvelope};
     use crate::smide::SmideForwardMatrix;
     use std::time::Instant;
 
@@ -533,6 +638,61 @@ mod tests {
             &trans, &log_sub, &log_ins, &log_del, &x, &y, a, a, false,
         );
         (log_ref, full, lin)
+    }
+
+    /// `build_probspace_forward_matrix_enveloped` must reproduce `SmideForwardMatrix`
+    /// (canonical visits() convention) on a genuinely BANDED CoordEnvelope, in BOTH the
+    /// scalar log-Forward and the internal odds normalizer (`get_log_f(Lx,Ly,E)`).
+    #[test]
+    fn probspace_enveloped_matches_smide_matrix_banded() {
+        let mut max_d = 0.0f64;
+        for a in [4usize, 20usize] {
+            for (idx, &(lx, ly, bw)) in [
+                (20usize, 18usize, 4u32),
+                (40, 40, 8),
+                (30, 44, 6),
+                (60, 50, 12),
+            ]
+            .iter()
+            .enumerate()
+            {
+                let mut rng = Lcg(0xBAD_0000 + (a as u64) * 97 + idx as u64);
+                let trans = rand_trans(&mut rng);
+                let (log_sub, log_ins, log_del) = rand_sub_ins_del(a, &mut rng);
+                let x = rand_profile(lx, a, &mut rng);
+                let y = rand_profile(ly, a, &mut rng);
+                // main-diagonal guide → genuinely banded when bw < max(lx,ly).
+                let n = lx.min(ly) as u32;
+                let pxs: Vec<u32> = (0..n).collect();
+                let pys: Vec<u32> = (0..n).collect();
+                let env =
+                    make_alignment_banded_envelope(lx as u32, ly as u32, 5, STATE_D, &pxs, &pys, bw);
+
+                let oracle =
+                    SmideForwardMatrix::new(trans, &log_sub, &log_ins, &log_del, &x, &y, &env, a);
+                let ref_fwd = oracle.get_log_forward();
+                let ref_int = oracle.get_log_f(lx, ly, STATE_E); // internal odds normalizer
+
+                let m = build_probspace_forward_matrix_enveloped(
+                    &trans, &log_sub, &log_ins, &log_del, &x, &y, a, a, &env,
+                );
+                let ps_fwd = m.log_forward_internal + m.log_del_total + m.log_ins_total;
+                let ps_int = m.log_forward_internal;
+
+                let d_fwd = (ref_fwd - ps_fwd).abs();
+                let d_int = (ref_int - ps_int).abs();
+                assert!(
+                    ref_fwd.is_finite() && d_fwd < 1e-9,
+                    "banded fwd (a={a},{lx}x{ly},bw={bw}): ref={ref_fwd} ps={ps_fwd} d={d_fwd}"
+                );
+                assert!(
+                    d_int < 1e-9,
+                    "banded internal (a={a},{lx}x{ly},bw={bw}): ref={ref_int} ps={ps_int} d={d_int}"
+                );
+                max_d = max_d.max(d_fwd).max(d_int);
+            }
+        }
+        println!("probspace enveloped (banded) vs SmideForwardMatrix max|Δ|: {max_d:.3e}");
     }
 
     #[test]

@@ -149,6 +149,84 @@ export function buildProbspaceForwardMatrix(hmm: SmidePairHMM, x: LogProfile, y:
 }
 
 /**
+ * ENVELOPE-AWARE rescaled-probspace full Forward matrix — the transcendental-free counterpart of the
+ * log-space {@link SmideForwardMatrix} for a NON-FULL envelope (banded / local / minimal-realign).
+ * Mirrors `SmideForwardMatrix`'s DP EXACTLY: outer `i`, inner `j`, each state gated on the CANONICAL
+ * `envelope.visits(i,j,state)` predicate (so it reproduces ANY envelope — full, banded, local, or a
+ * disconnected minimal-realign band — bit-for-bit vs the log matrix), with the SAME odds-ratio match
+ * emission and a per-row rescale.  Unvisited cells stay 0 (= `−∞` log).  Retains `F` + `cumScale` so a
+ * caller can read `getLogF(i,j,s) = log(F[i][j][s]) + cumScale[i]` for the {@link smideTraceback} walk.
+ *
+ * The full-envelope {@link buildProbspaceForwardMatrix} is the faster path (plain integer bounds, no
+ * per-cell `visits()`); this one pays the `visits()` predicate exactly as `SmideForwardMatrix` does —
+ * the win over the log kernel is dropping the ~36 transcendentals/cell, not the envelope test.
+ */
+export function buildProbspaceForwardMatrixEnveloped(hmm: SmidePairHMM, x: LogProfile, y: LogProfile, envelope: AlignmentEnvelope): ProbspaceForwardMatrix {
+    const Lx = x.length, Ly = y.length;
+    const { trans, pxOdds, py, exd, eyi, logDelTotal, logInsTotal } = smideProbspacePrep(hmm, x, y);
+    const A = hmm.getAlphabet().length;
+    const vis = envelope.visits;
+
+    const F: number[][][] = Array.from({ length: Lx + 1 }, () =>
+        Array.from({ length: Ly + 1 }, () => [0, 0, 0]));
+    const cumScale = new Array<number>(Lx + 1).fill(0);
+
+    for (let i = 0; i <= Lx; i++) {
+        const prevScale = i > 0 ? cumScale[i - 1] : 0;
+        const startF = Util.exp(-prevScale);
+        let rowMax = 0;
+        for (let j = 0; j <= Ly; j++) {
+            const cell = F[i][j];
+            // Match
+            if (i > 0 && j > 0 && vis(i, j, M)) {
+                let emit = 0; const pxo = pxOdds[i - 1], pyj = py[j - 1];
+                for (let k = 0; k < A; k++) emit += pxo[k] * pyj[k];
+                const matchEmit = emit / (exd[i - 1] * eyi[j - 1]);
+                const p = F[i - 1][j - 1];
+                let prev = (i === 1 && j === 1) ? trans[S][M] * startF : 0;
+                prev += p[0] * trans[M][M] + p[1] * trans[I][M] + p[2] * trans[D][M];
+                cell[0] = prev * matchEmit;
+            }
+            // Insert
+            if (j > 0 && vis(i, j, I)) {
+                const p = F[i][j - 1];
+                let prev = (i === 0 && j === 1) ? trans[S][I] * startF : 0;
+                prev += p[0] * trans[M][I] + p[1] * trans[I][I] + p[2] * trans[D][I];
+                cell[1] = prev;
+            }
+            // Delete
+            if (i > 0 && vis(i, j, D)) {
+                const p = F[i - 1][j];
+                let prev = (i === 1 && j === 0) ? trans[S][D] * startF : 0;
+                prev += p[0] * trans[M][D] + p[1] * trans[I][D] + p[2] * trans[D][D];
+                cell[2] = prev;
+            }
+            if (cell[0] > rowMax) rowMax = cell[0];
+            if (cell[1] > rowMax) rowMax = cell[1];
+            if (cell[2] > rowMax) rowMax = cell[2];
+        }
+        if (rowMax > 0 && Number.isFinite(rowMax)) {
+            const inv = 1 / rowMax;
+            for (let j = 0; j <= Ly; j++) { const c = F[i][j]; c[0] *= inv; c[1] *= inv; c[2] *= inv; }
+            cumScale[i] = prevScale + Util.log(rowMax);
+        } else {
+            cumScale[i] = prevScale;
+        }
+    }
+
+    const end = F[Lx][Ly];
+    let eSum = end[0] * trans[M][E] + end[1] * trans[I][E] + end[2] * trans[D][E];
+    let logForwardInternal: Real;
+    if (Lx === 0 && Ly === 0) {
+        eSum += trans[S][E];
+        logForwardInternal = Util.log(eSum) + cumScale[Lx];
+    } else {
+        logForwardInternal = eSum > 0 ? Util.log(eSum) + cumScale[Lx] : -Infinity;
+    }
+    return { F, cumScale, logForwardInternal, logDelTotal, logInsTotal };
+}
+
+/**
  * Full log-Forward (= {@link SmideForwardMatrix.getLogForward}) via a rescaled probability-space DP.
  * Stores the whole (Lx+1)×(Ly+1)×3 matrix in linear space with a per-row scale (`cumScale[i]` = the
  * cumulative log of the row-max divisors applied through row i).  Matches the log-space value to ~1e-12.
