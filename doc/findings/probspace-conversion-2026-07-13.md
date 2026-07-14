@@ -94,15 +94,47 @@ the same kernel, so the target is perturbed only by ~1e-13), then re-baselines t
   `mcp-server` (missing SDK dep), `benchmarks` (missing `benchmarks/fixtures/*.log`), `ts/benchmarks/spec.ts`
   (a non-test file matched by the glob). NONE from the swap.
 
+**Window 2 — SMIDE result-only forward (reattach-marginal deferred-pendant weights) → probspace. DONE (2026-07-13).**
+- Swapped the THREE pure-marginal full-matrix result forwards in `reattach-marginal.ts` — `marginalReattachWeight`
+  (line 231, the deferred-pendant peel-reuse weight) and `tsBatchForward` (line 304, the batched deferred weights) —
+  from `new SmideForwardMatrix(...).getLogForward()` to `smideProbspaceLogForward(...)`. TS-only (these sites
+  construct the TS full-matrix class directly, bypassing the wasm shim), FullEnvelope, RESULT-ONLY (a pendant
+  marginal summed over paths, used symmetrically in the fwd + rev BMTR candidate sets — no traceback pairing).
+- DB-safe by the ~1e-13 argument (parity gate PROVES probspace == log): the deferred weight `getLogForward −
+  rootLengthProb` is perturbed ~1e-13, so BMTR selection/acceptance is perturbed ~1e-13. NO score/path coupling
+  (the marginal is not a sampled-path density; the winner's pendant is a SEPARATE AlignNodes Gibbs Forward).
+- Validation — NO golden needed re-baselining: `deferred-reattach-weight-identity` still 1.4e-14 vs reattachMTM
+  (1e-8 bar); `deferred-reattach-weight-gapped` marginal 2.84e-14; `batched-deferred-weights` `.toBe` bit-identity
+  holds (self-consistency — batched vs unbatched of the SAME now-probspace impl); **`deferred-reattach-batched`
+  fingerprint `f080dd86d7b80843` UNCHANGED** (the ~1e-13 shift is below the trace's `toFixed(10)` resolution and
+  flipped no selection/accept); `deferred-reattach-move`/`-protein` pass; both trajectory goldens
+  (`branch-length-migration`, `attachment-proposal`) pass unchanged (they don't exercise the deferred path);
+  Felsenstein parity 7e-15; detmath-seam-guard green (no new raw `Math.*`).
+- **DEFERRED with reasons (NOT dropped):** (a) `tkf92PairForward` (alignment-auxiliary) — it is algebraically
+  bound into the summed-out identity `summedOut_B(h) + tkf92Conditional_A_total(h) == base_explicit(h)` and the
+  `Σ_a q(a|x,y)==1` normalizer (`alignment-auxiliary.test.ts`, ≤1e-8 / ≤1e-12); swapping ONLY its forward while
+  `base_explicit`/`summedOut_B` stay log would degrade those below-1e-12 margins, so it moves TOGETHER with a
+  coordinated summed-out forward swap, not piecemeal — AND it unlocks no deletion (the traceback sites keep
+  `SmideForwardMatrix` alive until Window 3 regardless). (b) `forwardLikelihoodLinearSpace` — coupled to the
+  linear-space traceback (`LinearSpaceBackedForward`/`GpuLinSpaceBackedForward` pair `getLogF(E,internal)` with
+  `smideForwardTracebackLinearSpace`); the normalizer + the sampled-path density must come from ONE forward
+  (score/path self-consistency), so it swaps WITH the traceback in Window 3.
+- **The precise framing (an imprecision Ian caught):** "ported to probspace" ≠ "wired into production". The
+  linear-space DP `smideProbspaceLogForwardLinear` EXISTS + is parity-tested, but production `reattachWeight` →
+  `pruneGraftAlignForward` → AlignNodes still runs the LOG `forwardLikelihoodLinearSpace`/`SmideForwardMatrix`.
+  So the `batch-reattach-reduction` (sampled-pendant) tests are unaffected by Window 2 because Window 2 did not
+  touch `reattachWeight`'s (still-log, traceback-coupled) forward — NOT because `reattachWeight` avoids DP.
+
 **Remaining windows:**
-1. SMIDE result-only forward (`getLogForward` / `forwardLikelihoodLinearSpace`) → probspace, TS + Rust; measure.
-2. SMIDE traceback (D&C) → probspace — DB-critical (score + path must come from ONE forward; the probspace
-   traceback's same-seed-path-identity gate is the proof). TS + Rust + WASM linspace.
-3. Band-compact swap + resolve the transposed-banded convention gap (above).
-4. Delete the dead log-space CPU DP kernels; re-anchor any remaining log-oracle parity tests (as done for
+1. SMIDE traceback (D&C) + the coupled linear-space forward (`forwardLikelihoodLinearSpace` + `SmideForwardMatrix`
+   class) → probspace, together — DB-critical (score + path must come from ONE forward; the probspace
+   traceback's same-seed-path-identity gate is the proof). TS + Rust + WASM linspace. `tkf92PairForward` +
+   the summed-out `base_explicit`/`summedOut_B` forwards swap as a coordinated set here or alongside.
+2. Band-compact swap + resolve the transposed-banded convention gap (above).
+3. Delete the dead log-space CPU DP kernels; re-anchor any remaining log-oracle parity tests (as done for
    felsenstein) or re-anchor to cross-tier TS-vs-WASM parity; add a probspace Felsenstein PROFILE variant so the
    log `computeFelsensteinMatrix` can also go.
-5. **LIVE-LEDGER operational re-baseline (NOT a code change — flagged for the human).** The ledger content-addresses
+4. **LIVE-LEDGER operational re-baseline (NOT a code change — flagged for the human).** The ledger content-addresses
    the MANIFEST (`manifestDigest`), not a forward-likelihood value, so no LOCAL test hard-pins a kernel value
    beyond the 2 trajectory goldens (re-baselined here). BUT api.evolbrew.org is live: recomputing an EXISTING block
    from its manifest now yields a ~1e-13-divergent sampled state ⇒ the block's bit-exact re-verification fails.
