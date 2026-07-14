@@ -43,7 +43,7 @@ const TRANSCENDENTAL_RE = new RegExp(`\\bMath\\.(${ALL_TRANSCENDENTAL.join('|')}
  *  kernels as of the log→prob consolidation, so they are chain-affecting and seamed like their log-space
  *  originals — every one-time profile/branch exponentiation goes through `Util.exp`/`Util.log`. */
 const GUARDED_MODULES = ['mathutil.ts', 'tkf.ts', 'hmm.ts', 'felsenstein.ts', 'mcmc.ts', 'mcmc-runner.ts', 'envelope.ts',
-    'felsenstein-probspace.ts', 'smide-probspace.ts', 'smide-probspace-band.ts', 'smide-probspace-traceback.ts'];
+    'felsenstein-probspace.ts', 'smide-probspace.ts', 'smide-probspace-traceback.ts'];
 
 /**
  * Documented exceptions: an UN-SEAMED transcendental in a guarded module that is genuinely OFF the bit-exact

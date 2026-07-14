@@ -97,23 +97,8 @@ interface WasmModule {
         lx: number,
         ly: number,
     ): WasmSmideMatrix | undefined;
-    smide_forward_banded_wasm(
-        log_trans: Float64Array,
-        log_sub: Float64Array,
-        log_ins: Float64Array,
-        log_del: Float64Array,
-        x_log_profile: Float64Array,
-        y_log_profile: Float64Array,
-        alphabet_size: number,
-        block_size: number,
-        lx: number,
-        ly: number,
-        pair_xs: Uint32Array,
-        pair_ys: Uint32Array,
-        bandwidth: number,
-    ): WasmSmideMatrix | undefined;
-    /** Rescaled-probspace BANDED Forward (Window 3 band swap): same signature + TS surface as
-     *  smide_forward_banded_wasm; value-consistent to ~1e-12 (DB-safe). */
+    /** Rescaled-probspace BANDED Forward (Window 3 band swap): the transcendental-free banded
+     *  Forward (the log SmideForwardBandCompact factory was retired with the band swap). */
     smide_probspace_forward_banded_wasm(
         log_trans: Float64Array,
         log_sub: Float64Array,

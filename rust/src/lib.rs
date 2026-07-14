@@ -38,7 +38,6 @@ pub mod mixdom;
 pub mod sequence;
 pub mod smide;
 pub mod smide_probspace;
-pub mod smide_probspace_band;
 pub mod smide_probspace_traceback;
 pub mod submat;
 pub mod tkf92;

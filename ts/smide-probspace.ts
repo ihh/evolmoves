@@ -22,14 +22,14 @@ const S = SmideStateIndex.SmideStateS, E = SmideStateIndex.SmideStateE;
 /**
  * Assert the envelope is a FULL cover ([0,Lx]×[0,Ly]) — checked ONCE via `coordBounds`, so the DP hot
  * loop is just plain integer bounds (`i>0`, `j>0`) with NO per-cell `visits()` call and NO closure.
- * These two forwards are the FULL-envelope kernels; a genuinely banded envelope is the
- * `smideProbspaceBandLogForward` (band-compact) path, which loops the `xbegin[j]..xend[j]` band directly.
+ * These two forwards are the FULL-envelope kernels; a genuinely banded / local envelope is the
+ * `buildProbspaceForwardMatrixEnveloped` path (below), which gates each cell on `env.visits()`.
  */
 function requireFullEnvelope(env: AlignmentEnvelope, Lx: number, Ly: number): void {
     const cb = env.coordBounds;
     let ok = cb !== undefined && cb.xbegin.length > Ly && cb.xend.length > Ly;
     if (ok) for (let j = 0; j <= Ly; j++) if (cb!.xbegin[j] !== 0 || cb!.xend[j] !== Lx + 1) { ok = false; break; }
-    if (!ok) throw new Error('smideProbspaceLogForward{,Linear} is FULL-envelope only; use smideProbspaceBandLogForward for a banded/local envelope');
+    if (!ok) throw new Error('smideProbspaceLogForward{,Linear} is FULL-envelope only; use buildProbspaceForwardMatrixEnveloped for a banded/local envelope');
 }
 
 /** Preprocessing shared with the log-space Forward — identical math (log-space precompute, exp'd once

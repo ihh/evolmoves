@@ -42,8 +42,7 @@ use crate::hmm::{LogProfile, LogTrans5};
 use crate::math::NEG_INF;
 use crate::matexp::ReversibleExp;
 use crate::smide::{
-    smide_forward_likelihood_linear_space, smide_forward_traceback_linear_space,
-    SmideForwardBandCompact, SmideForwardMatrix,
+    smide_forward_likelihood_linear_space, smide_forward_traceback_linear_space, SmideForwardMatrix,
 };
 use crate::smide_probspace::{
     build_probspace_forward_matrix, build_probspace_forward_matrix_enveloped,
@@ -166,17 +165,14 @@ pub fn smide_log_forward_full(
 /// fully-computed Forward DP; TS callers read `get_log_forward()` and
 /// per-cell `get_log_f(i, j, state)` (for stochastic traceback) without
 /// re-marshalling the DP buffer.  Construction is via the
-/// envelope-specific factory functions
-/// (`smide_forward_full_wasm`, `smide_forward_banded_wasm`,
+/// envelope-specific factory functions (`smide_forward_full_wasm`,
 /// `smide_forward_local_wasm`).
-/// Backing for `SmideForwardMatrixWasm`: the materialize-everything
-/// `SmideForwardMatrix` (full / local envelopes), or the band-compact
-/// analytic-delete `SmideForwardBandCompact` (banded / coordinate envelopes).
-/// Both expose the same `get_log_forward` / `get_log_f` / lx / ly, so the TS
-/// boundary is identical regardless of which is used.
+/// Backing for `SmideForwardMatrixWasm`: the materialize-everything log-space
+/// `SmideForwardMatrix` (full / local envelopes — the definitive reference tier;
+/// production runs the probspace `SmideProbspaceForwardMatrixWasm`).  The
+/// band-compact analytic-delete variant was retired with the band swap.
 enum SmideFwdInner {
     Full(SmideForwardMatrix),
-    Band(SmideForwardBandCompact),
 }
 
 #[wasm_bindgen]
@@ -188,31 +184,23 @@ pub struct SmideForwardMatrixWasm {
 impl SmideForwardMatrixWasm {
     /// Total log-Forward likelihood (= internal + logDelTotal + logInsTotal).
     pub fn get_log_forward(&self) -> f64 {
-        match &self.inner {
-            SmideFwdInner::Full(m) => m.get_log_forward(),
-            SmideFwdInner::Band(m) => m.get_log_forward(),
-        }
+        let SmideFwdInner::Full(m) = &self.inner;
+        m.get_log_forward()
     }
 
     /// Log forward at `(i, j, state)` — bridge to TS `getLogF`.
     pub fn get_log_f(&self, i: u32, j: u32, state: u8) -> f64 {
-        match &self.inner {
-            SmideFwdInner::Full(m) => m.get_log_f(i as usize, j as usize, state),
-            SmideFwdInner::Band(m) => m.get_log_f(i as usize, j as usize, state),
-        }
+        let SmideFwdInner::Full(m) = &self.inner;
+        m.get_log_f(i as usize, j as usize, state)
     }
 
     pub fn lx(&self) -> u32 {
-        match &self.inner {
-            SmideFwdInner::Full(m) => m.lx as u32,
-            SmideFwdInner::Band(m) => m.lx as u32,
-        }
+        let SmideFwdInner::Full(m) = &self.inner;
+        m.lx as u32
     }
     pub fn ly(&self) -> u32 {
-        match &self.inner {
-            SmideFwdInner::Full(m) => m.ly as u32,
-            SmideFwdInner::Band(m) => m.ly as u32,
-        }
+        let SmideFwdInner::Full(m) = &self.inner;
+        m.ly as u32
     }
 }
 
@@ -432,45 +420,6 @@ pub fn smide_probspace_forward_full_wasm(
     Some(SmideProbspaceForwardMatrixWasm { inner })
 }
 
-/// Build a `SmideForwardMatrixWasm` over an
-/// `AlignmentBandedEnvelope(pair_xs, pair_ys, bandwidth)`.  `pair_xs` and
-/// `pair_ys` are the matched-pair positions of the guide alignment
-/// (0-indexed, ascending in both axes).  See `make_alignment_banded_envelope`.
-#[wasm_bindgen]
-#[allow(clippy::too_many_arguments)]
-pub fn smide_forward_banded_wasm(
-    log_trans: &[f64],
-    log_sub: &[f64],
-    log_ins: &[f64],
-    log_del: &[f64],
-    x_log_profile: &[f64],
-    y_log_profile: &[f64],
-    alphabet_size: usize,
-    block_size: usize,
-    lx: usize,
-    ly: usize,
-    pair_xs: &[u32],
-    pair_ys: &[u32],
-    bandwidth: u32,
-) -> Option<SmideForwardMatrixWasm> {
-    let t = unpack_log_trans(log_trans)?;
-    let x = unpack_log_profile(x_log_profile, lx, alphabet_size)?;
-    let y = unpack_log_profile(y_log_profile, ly, alphabet_size)?;
-    if pair_xs.len() != pair_ys.len() {
-        return None;
-    }
-    let env = make_alignment_banded_envelope(
-        lx as u32, ly as u32, 5, STATE_D, pair_xs, pair_ys, bandwidth,
-    );
-    // Banded ⇒ coordinate envelope ⇒ band-compact analytic-delete Forward
-    // (materializes only the band; value-identical to SmideForwardMatrix,
-    // validated cell-for-cell in rust/src/smide.rs tests).
-    let inner = SmideFwdInner::Band(SmideForwardBandCompact::new_blocky(
-        t, log_sub, log_ins, log_del, &x, &y, &env, alphabet_size, block_size,
-    ));
-    Some(SmideForwardMatrixWasm { inner })
-}
-
 /// Build a `SmideForwardMatrixWasm` over a `LocalAlignmentEnvelope`:
 /// inside `[x1, x2) × [y1, y2)`, a shifted `AlignmentBandedEnvelope`
 /// (with the LOCAL pairs); outside, a `StatePathEnvelope` over the
@@ -551,8 +500,9 @@ pub fn smide_forward_local_wasm(
 }
 
 /// Rescaled-probspace BANDED Forward (log→prob consolidation, Window 3 band swap): the
-/// transcendental-free counterpart of [`smide_forward_banded_wasm`].  Builds the SAME
-/// `AlignmentBandedEnvelope` (canonical `visits()` convention) but runs
+/// transcendental-free banded Forward (the log `smide_forward_banded_wasm` /
+/// `SmideForwardBandCompact` factory was retired with the band swap).  Builds the
+/// `AlignmentBandedEnvelope` (canonical `visits()` convention) and runs
 /// `build_probspace_forward_matrix_enveloped`, wrapping the retained matrix in
 /// [`SmideProbspaceForwardMatrixWasm`] (same TS surface: get_log_forward/get_log_f/lx/ly →
 /// the TS `smideTraceback` walk).  Value-consistent with the log kernel to ~1e-12 ⇒ DB-safe.
