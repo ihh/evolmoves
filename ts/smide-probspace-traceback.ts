@@ -36,7 +36,7 @@
  *   - NO per-cell `logSumExp`.  The match emission is a probspace dot product; the recurrence is
  *     mul-add.  The log is taken only at the (rare) cut/base choice steps, on ratios.
  */
-import { Integer, Real, RandomNumberGenerator, logSumExp } from './mathutil';
+import { Integer, Real, Util, RandomNumberGenerator, logSumExp } from './mathutil';
 import { LogProfile } from './felsenstein';
 import { AlignmentEnvelope } from './envelope';
 import { StatePath } from './hmm';
@@ -138,7 +138,7 @@ function probForwardSubrect(c: ProbCtx, i0: Integer, j0: Integer, s0: SmideState
         const ri = i - i0;
         const prevScale = ri > 0 ? rowScale[ri - 1] : 0;   // scale of row ri-1 (M/D read it)
         // Start-term seeds are raw probs at scale 0; bring them into the incoming frame.
-        const startF = Math.exp(-prevScale);
+        const startF = Util.exp(-prevScale);
         let rowMax = 0;
         for (let j = j0; j <= j1; j++) {
             const rj = j - j0;
@@ -177,7 +177,7 @@ function probForwardSubrect(c: ProbCtx, i0: Integer, j0: Integer, s0: SmideState
         if (rowMax > 0 && Number.isFinite(rowMax)) {
             const inv = 1 / rowMax;
             for (let rj = 0; rj < nC; rj++) { const cc = F[ri][rj]; cc[0] *= inv; cc[1] *= inv; cc[2] *= inv; }
-            rowScale[ri] = prevScale + Math.log(rowMax);
+            rowScale[ri] = prevScale + Util.log(rowMax);
         } else {
             rowScale[ri] = prevScale;
         }
@@ -199,7 +199,7 @@ function probForwardStripLastRow(c: ProbCtx, i0: Integer, j0: Integer, s0: Smide
     for (let i = i0; i <= iCut; i++) {
         for (let rj = 0; rj < Cn; rj++) { cur[rj][0] = 0; cur[rj][1] = 0; cur[rj][2] = 0; }
         const prevScale = i > i0 ? scale : 0;
-        const startF = Math.exp(-prevScale);
+        const startF = Util.exp(-prevScale);
         let rowMax = 0;
         for (let j = j0; j <= j1; j++) {
             const rj = j - j0;
@@ -230,7 +230,7 @@ function probForwardStripLastRow(c: ProbCtx, i0: Integer, j0: Integer, s0: Smide
         if (rowMax > 0 && Number.isFinite(rowMax)) {
             const inv = 1 / rowMax;
             for (let rj = 0; rj < Cn; rj++) { const cc = cur[rj]; cc[0] *= inv; cc[1] *= inv; cc[2] *= inv; }
-            scale = prevScale + Math.log(rowMax);
+            scale = prevScale + Util.log(rowMax);
         } else {
             scale = prevScale;
         }
@@ -266,7 +266,7 @@ function probReverseStripLastRow(c: ProbCtx, iCut: Integer, j0: Integer, i1: Int
     for (let i = i1; i >= iCut; i--) {
         for (let rj = 0; rj < Cn; rj++) { cur[rj][0] = 0; cur[rj][1] = 0; cur[rj][2] = 0; }
         const nextScale = i < i1 ? scale : 0;
-        const frameF = Math.exp(-nextScale);   // small; brings raw seed/E terms into `next`'s frame
+        const frameF = Util.exp(-nextScale);   // small; brings raw seed/E terms into `next`'s frame
         let rowMax = 0;
         // I depends on the SAME-row cell at (i,j+1) → iterate j high→low, like the log-space strip.
         for (let j = j1; j >= j0; j--) {
@@ -283,7 +283,7 @@ function probReverseStripLastRow(c: ProbCtx, iCut: Integer, j0: Integer, i1: Int
         if (rowMax > 0 && Number.isFinite(rowMax)) {
             const inv = 1 / rowMax;
             for (let rj = 0; rj < Cn; rj++) { const cc = cur[rj]; cc[0] *= inv; cc[1] *= inv; cc[2] *= inv; }
-            scale = nextScale + Math.log(rowMax);
+            scale = nextScale + Util.log(rowMax);
         } else {
             scale = nextScale;
         }
@@ -325,7 +325,7 @@ function probBaseSubrectTraceback(
             if (p === _S) { if (!(ni === i0 && nj === j0 && s0 === _S)) continue; lf = 0; }
             else {
                 const fv = F[ni - i0][nj - j0][p - 1];
-                lf = fv > 0 ? Math.log(fv) + rowScale[ni - i0] : -Infinity;
+                lf = fv > 0 ? Util.log(fv) + rowScale[ni - i0] : -Infinity;
             }
             const ltpk = logTrans[p][k];
             if (lf > -Infinity && ltpk > -Infinity) cands.push({ p, ni, nj, lp: lf + ltpk });
@@ -333,7 +333,7 @@ function probBaseSubrectTraceback(
         if (cands.length === 0) throw new NoTracebackPathError();
         const lz = logSumExp(cands.map((cd) => cd.lp));
         const r = rng(); let acc = 0; let chosen = cands[0];
-        for (const cd of cands) { acc += Math.exp(cd.lp - lz); if (r <= acc) { chosen = cd; break; } }
+        for (const cd of cands) { acc += Util.exp(cd.lp - lz); if (r <= acc) { chosen = cd; break; } }
         logProb += chosen.lp - lz;
         i = chosen.ni; j = chosen.nj; k = chosen.p; states.push(k);
     }
@@ -368,13 +368,13 @@ function probTracebackRec(
         for (const s of [_M, _D] as SmideStateIndex[]) {
             const fv = Fr.row[rj][s - 1], rv = Rr.row[rj][s - 1];
             const vis = s === _M ? visM(c, cut, j) : visD(c, cut, j);
-            if (fv > 0 && rv > 0 && vis) opts.push({ j, s, lp: Math.log(fv) + Fr.scale + Math.log(rv) + Rr.scale });
+            if (fv > 0 && rv > 0 && vis) opts.push({ j, s, lp: Util.log(fv) + Fr.scale + Util.log(rv) + Rr.scale });
         }
     }
     if (opts.length === 0) throw new NoTracebackPathError();
     const lz = logSumExp(opts.map((o) => o.lp));
     const r = rng(); let acc = 0; let chosen = opts[0];
-    for (const o of opts) { acc += Math.exp(o.lp - lz); if (r <= acc) { chosen = o; break; } }
+    for (const o of opts) { acc += Util.exp(o.lp - lz); if (r <= acc) { chosen = o; break; } }
     const cutLogProb = chosen.lp - lz;
     const upper = probTracebackRec(c, i0, j0, s0, cut, chosen.j, chosen.s, budget, rng);
     const lower = probTracebackRec(c, cut, chosen.j, chosen.s, i1, j1, s1, budget, rng);

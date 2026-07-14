@@ -19,6 +19,13 @@ use crate::envelope::{
     StatePathEnvelope, STATE_D,
 };
 use crate::felsenstein::{column_log_prob, column_log_profile_into, FelsensteinParams, FelsensteinScratch};
+// Rescaled probability-space column pruning — the production CPU kernel for the batch/single
+// column-log-prob WASM exports (log→prob consolidation, doc/findings/probspace-conversion-2026-07-13.md).
+// Matches `column_log_prob` to ~1e-12; the per-column log-profile path (`column_log_profile_into`,
+// the PSWM readout) stays log-space.
+use crate::felsenstein_probspace::{
+    column_log_prob_probspace, FelsensteinProbspaceScratch, ProbspaceBranchMatrices,
+};
 use crate::felsenstein_paired::pair_column_log_prob;
 use crate::fsa::amap::{sequence_annealing, AnnealingArgs, PairPosterior as FsaPairPost};
 use crate::fsa::bionj::bionj;
@@ -801,8 +808,9 @@ pub fn felsenstein_column_log_prob(
         .zip(leaf_residue_obs.iter())
         .map(|(&n, &s)| (n, s))
         .collect();
-    let mut scratch = FelsensteinScratch::new(n_nodes, alphabet_size);
-    column_log_prob(&params, column_nodes, &leaf_residues, root, &mut scratch)
+    let branch = ProbspaceBranchMatrices::from_params(&params);
+    let mut scratch = FelsensteinProbspaceScratch::new(n_nodes, alphabet_size);
+    column_log_prob_probspace(&params, &branch, column_nodes, &leaf_residues, root, &mut scratch)
 }
 
 /// Paired-column Felsenstein log-prob `P_pair` for the cap-2 TKF-DP
@@ -995,7 +1003,10 @@ pub fn felsenstein_batch_columns_log_prob(
         obs_to_aug_offsets: obs_to_aug_offsets.to_vec(),
         obs_to_aug_flat: obs_to_aug_flat.to_vec(),
     };
-    let mut scratch = FelsensteinScratch::new(n_nodes, alphabet_size);
+    // Rescaled probability-space pruning: exponentiate the per-branch log-matrices + π ONCE, then
+    // every column is a mul-add block reduction with a per-node rescale (zero per-cell transcendentals).
+    let branch = ProbspaceBranchMatrices::from_params(&params);
+    let mut scratch = FelsensteinProbspaceScratch::new(n_nodes, alphabet_size);
     let mut out = Vec::with_capacity(n_columns);
     for c in 0..n_columns {
         let n_start = column_offsets[c] as usize;
@@ -1009,7 +1020,14 @@ pub fn felsenstein_batch_columns_log_prob(
             .map(|(&n, &s)| (n, s))
             .collect();
         let subtree_root = column_subtree_roots[c];
-        out.push(column_log_prob(&params, &column_nodes, &leaf_residues, subtree_root, &mut scratch));
+        out.push(column_log_prob_probspace(
+            &params,
+            &branch,
+            &column_nodes,
+            &leaf_residues,
+            subtree_root,
+            &mut scratch,
+        ));
     }
     out
 }

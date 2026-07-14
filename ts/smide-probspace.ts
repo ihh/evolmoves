@@ -10,7 +10,7 @@
  *
  * This is the TypeScript REFERENCE for the probspace kernels; the Rust/WASM + WGSL ports match it.
  */
-import { Real, logSumExp } from './mathutil';
+import { Real, Util, logSumExp } from './mathutil';
 import { LogProfile } from './felsenstein';
 import { AlignmentEnvelope } from './envelope';
 import { SmidePairHMM, SmideStateIndex } from './smide';
@@ -59,11 +59,11 @@ export function smideProbspacePrep(hmm: SmidePairHMM, x: LogProfile, y: LogProfi
     }));
 
     // exponentiate for the linear-space DP
-    const trans = logTrans.map(row => row.map(v => Math.exp(v)));
-    const pxOdds = logXOdds.map(r => r.map(Math.exp));
-    const py = y.map(r => r.map(Math.exp));
-    const exd = logExD.map(Math.exp);
-    const eyi = logEyI.map(Math.exp);
+    const trans = logTrans.map(row => row.map(v => Util.exp(v)));
+    const pxOdds = logXOdds.map(r => r.map(Util.exp));
+    const py = y.map(r => r.map(Util.exp));
+    const exd = logExD.map(Util.exp);
+    const eyi = logEyI.map(Util.exp);
     return { trans, pxOdds, py, exd, eyi, logDelTotal, logInsTotal };
 }
 
@@ -87,7 +87,7 @@ export function smideProbspaceLogForward(hmm: SmidePairHMM, x: LogProfile, y: Lo
         const prevScale = i > 0 ? cumScale[i - 1] : 0;
         // The Start terms S→{M,I,D} are raw probs (scale 0); the rest of row i is built in the incoming
         // frame `exp(prevScale)` (M/D read row i-1 at that scale), so bring Start into that frame.
-        const startF = Math.exp(-prevScale);
+        const startF = Util.exp(-prevScale);
         let rowMax = 0;
         for (let j = 0; j <= Ly; j++) {
             const cell = F[i][j];
@@ -123,7 +123,7 @@ export function smideProbspaceLogForward(hmm: SmidePairHMM, x: LogProfile, y: Lo
         if (rowMax > 0 && Number.isFinite(rowMax)) {
             const inv = 1 / rowMax;
             for (let j = 0; j <= Ly; j++) { const c = F[i][j]; c[0] *= inv; c[1] *= inv; c[2] *= inv; }
-            cumScale[i] = prevScale + Math.log(rowMax);
+            cumScale[i] = prevScale + Util.log(rowMax);
         } else {
             cumScale[i] = prevScale;   // empty row
         }
@@ -136,9 +136,9 @@ export function smideProbspaceLogForward(hmm: SmidePairHMM, x: LogProfile, y: Lo
     if (Lx === 0 && Ly === 0) {
         // cumScale[0] = 0; the S→E shortcut is unscaled.
         eSum += trans[S][E];
-        logForwardInternal = Math.log(eSum) + cumScale[Lx];
+        logForwardInternal = Util.log(eSum) + cumScale[Lx];
     } else {
-        logForwardInternal = eSum > 0 ? Math.log(eSum) + cumScale[Lx] : -Infinity;
+        logForwardInternal = eSum > 0 ? Util.log(eSum) + cumScale[Lx] : -Infinity;
     }
     return logForwardInternal + logDelTotal + logInsTotal;
 }
@@ -162,7 +162,7 @@ export function smideProbspaceLogForwardLinear(hmm: SmidePairHMM, x: LogProfile,
     for (let i = 0; i <= Lx; i++) {
         for (let j = 0; j <= Ly; j++) { cur[j][0] = 0; cur[j][1] = 0; cur[j][2] = 0; }
         const prevScale = i > 0 ? cumScale : 0;
-        const startF = Math.exp(-prevScale);   // bring the scale-0 Start terms into the incoming frame
+        const startF = Util.exp(-prevScale);   // bring the scale-0 Start terms into the incoming frame
         let rowMax = 0;
         for (let j = 0; j <= Ly; j++) {
             const cell = cur[j];
@@ -194,7 +194,7 @@ export function smideProbspaceLogForwardLinear(hmm: SmidePairHMM, x: LogProfile,
         if (rowMax > 0 && Number.isFinite(rowMax)) {
             const inv = 1 / rowMax;
             for (let j = 0; j <= Ly; j++) { const c = cur[j]; c[0] *= inv; c[1] *= inv; c[2] *= inv; }
-            cumScale = prevScale + Math.log(rowMax);
+            cumScale = prevScale + Util.log(rowMax);
         } else {
             cumScale = prevScale;
         }
@@ -204,7 +204,7 @@ export function smideProbspaceLogForwardLinear(hmm: SmidePairHMM, x: LogProfile,
     const end = prev[Ly];
     let eSum = end[0] * trans[M][E] + end[1] * trans[I][E] + end[2] * trans[D][E];
     let logForwardInternal: Real;
-    if (Lx === 0 && Ly === 0) { eSum += trans[S][E]; logForwardInternal = Math.log(eSum) + cumScale; }
-    else logForwardInternal = eSum > 0 ? Math.log(eSum) + cumScale : -Infinity;
+    if (Lx === 0 && Ly === 0) { eSum += trans[S][E]; logForwardInternal = Util.log(eSum) + cumScale; }
+    else logForwardInternal = eSum > 0 ? Util.log(eSum) + cumScale : -Infinity;
     return opts?.internal ? logForwardInternal : logForwardInternal + logDelTotal + logInsTotal;
 }

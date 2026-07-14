@@ -40,6 +40,10 @@ import { logSumExp } from './mathutil';
 import * as math from 'mathjs';
 import { isBrowser } from './wasm/wasm-loader';
 import { getBackend } from './backend-policy';
+// Rescaled probability-space column pruning — the production CPU kernel for `ColumnLogProb`
+// (log→prob consolidation).  felsenstein-probspace.ts back-references ONLY the
+// `PrecomputedFelsensteinParams` TYPE from this file (`import type`), so this is not a runtime cycle.
+import { columnLogProbProbspace } from './felsenstein-probspace';
 
 // Shim type: the subset of `ts/wasm/felsenstein-wasm.ts` this file dispatches to.
 export type FelsWasmShim = {
@@ -373,10 +377,14 @@ export function ColumnLogProb(
   params: PrecomputedFelsensteinParams,
   root: Node
 ): Real {
-  const rootLogProfile = ColumnLogProfile(colResidues, msaColumn, tree, params, root);
-  return logSumExp(
-    params.logPi.map((logPrior, symIndex) => logPrior + rootLogProfile[symIndex])
-  );
+  // The column log-likelihood is computed by the rescaled probability-space pruning
+  // (`columnLogProbProbspace`) — the production CPU kernel as of the log→prob consolidation
+  // (doc/findings/probspace-conversion-2026-07-13.md).  It runs the SAME pruning recurrence in
+  // linear probability space (per-node CLV mul-add + a per-node rescale, ZERO per-cell
+  // transcendentals) and matches the old log-space `logSumExp(logPi + ColumnLogProfile)` to ~1e-12
+  // (parity-gated in felsenstein-probspace.test.ts).  `ColumnLogProfile` is retained for the
+  // per-symbol PSWM/root-profile path (`logRootProfile`), which still runs in log space.
+  return columnLogProbProbspace(colResidues, msaColumn, tree, params, root);
 }
 
 export type LogProfile = Real[][]; // 2D array of log-likelihoods indexed by column and symbol index
