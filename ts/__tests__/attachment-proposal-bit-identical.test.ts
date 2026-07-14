@@ -21,6 +21,14 @@
  *   EVOLMOVES_WRITE_ATTACH_GOLDEN=1 npx jest attachment-proposal-bit-identical
  * and committing ts/__tests__/__data__/attachment-proposal-golden.json.
  *
+ * RE-BASELINED 2026-07-14: the attachment enumeration now iterates the tree in CANONICAL
+ * (sorted node/BranchKey) order instead of Set-insertion order, so the same RNG draw picks a
+ * content-determined candidate (the checkpoint/resume bit-identicality fix — a reconstructed
+ * tree has the same branches in a different Set order).  That legitimately re-labels which RNG
+ * value maps to which candidate ⇒ a different (but equally valid, uniform-over-the-same-set)
+ * trajectory.  The prior golden pinned the Set-insertion-order artifact; this one pins the
+ * content-canonical behaviour.  (The pendant proposal also changed to a logNormal multiplier.)
+ *
  * Fast-suite regression (no underscore prefix): must run every commit.
  */
 import * as fs from 'fs';

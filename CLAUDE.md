@@ -49,7 +49,7 @@ references** (grep `doc/`, `CLAUDE.md`, `README.md`, code comments) when you mov
 
 ## Current state (last updated 2026-07-14)
 
-The MCMC kernel is validated and the fast suite (`npm test`) is fully green (~2872 tests / 319 suites, ~4 min).
+The MCMC kernel is validated and the fast suite (`npm test`) is fully green (~2879 tests / 320 suites, ~5 min).
 Four env-dependent suites are now EXCLUDED from the default run (they failed on optional setup, never on kernel
 changes — the chronic "4 failed suites" noise): `benchmarks.test` (needs fixtures on disk), `ledger-sqlite-store`
 (needs the `better-sqlite3` native binding), `mcp-server` (needs the `@modelcontextprotocol/sdk` dev-dep), and
@@ -128,6 +128,39 @@ Recent landmarks (do **not** re-open these as if open — they are done):
   adaptation is iteration-index-dependent — the adapted weights are not yet restored),
   `--time-tree`/dated tree priors (Mode-2 state carry through the checkpoint), `--auto`/`--target-ess`
   (non-deterministic run length), `--replica`/`--families` (multi-chain).
+
+### F4.6 checkpoint/resume BIT-IDENTICALITY — whole-class hardening (2026-07-14)
+- **A move must depend ONLY on current-state CONTENT, never on how the state was BUILT.** Two bug
+  mechanisms broke straight-vs-resume bit-identicality for the topology sampler (reattachMtm, now the
+  default) and were eliminated as a CLASS ([[checkpoint-resume-safety-class]]):
+  (1) **Set-ITERATION-ORDER.** Topology/alignment moves selected a candidate by `rng()`-indexing a list
+  built in `history.tree` (a `Set`) INSERTION order — an artifact of the move history, not the content.
+  The cigartree round-trip on resume rebuilds the same branches in a DIFFERENT Set order ⇒ the same RNG
+  draw picked a different branch. FIX: enumerate in CANONICAL (sorted BranchKey/node int) order at EVERY
+  rng-indexed selection — `enumerateAttachmentCandidates`/`proposeAttachmentPoint`/the distance- &
+  likelihood-weighted attach `sample`/`enumerateNNIMoves` (incl. its `x=find(≠b)` neighbour scan)/
+  `tryAlignNodeProposal` (internal + the {a,b,c} triple)/alignBranch/sliceBranch branch lists/the batched
+  & dated reattach j,x,kids picks/`timeValidEdges` (timetree/topology.ts)/`indel-ordering.ts`/
+  `multifamily-sharedtree.ts`. (mcmc.ts SampleSubtree/BranchSliding were ALREADY canonical — precedent.)
+  Uniform-over-a-set is order-invariant in distribution ⇒ sorting only re-labels rng→candidate ⇒
+  DB-preserving; re-baselined the attachment-proposal / branch-length-migration goldens + the
+  deferred-reattach-batched fingerprint (invariant preserved, only the absolute trace shifted).
+  (2) **RUN CONSTANT FROM THE INITIAL STATE.** reattachMtm's Exp pendant `rate` defaulted to
+  `1/mean-INITIAL-branch-length`, baked at start-of-run; on resume `initialHistory` is the EVOLVED
+  checkpoint ⇒ the rate drifted. FIX: a logNormal MULTIPLIER of the CURRENT pendant,
+  `ℓ_mx = ℓ_jx·exp(σ·N(0,1))`, σ data-independent (`DEFAULT_PENDANT_SIGMA=1.0`, CLI `--pendant-sigma`,
+  `MCMCConfig.pendantSigma`). Resume-stable (scale = restored current pendant; no baked constant) AND
+  DB-correct per direction (the home weight uses the PROPOSED-state pendant as source; the multiplier's
+  inversion symmetry leaves exactly the −log ℓ Jacobian). `PendantPolicy` is now `'inherited' | {sigma}`.
+  **The LaTeX (`\secref{timingwrapper}`, main body) still specs the source-independent `q(ℓ_mx)`** — an
+  amendment is PROPOSED (`doc/proposals/pendant-multiplier-proposal-latex-amendment.md`), awaiting approval.
+- **Guards**: `mcmc-resume-invariance.test.ts` (straight==resume, in-memory store, DEFAULT config, EVERY
+  move — fails if either mechanism returns) + `pendant-multiplier-proposal.test.ts` (density normalises,
+  inversion=Jacobian, Gamma-recovery DB). Validated: reattach DB gate no flux violation, exact 'inherited'
+  reduction, Mode-2 dated reattach reconstruction-invariant. **Also** disabled the MCP-server typecheck
+  false alarm (`tsconfig.typecheck.json` excludes `ts/mcp` — optional `@modelcontextprotocol/sdk` dev-dep,
+  not used in regular operation). NB Mode-2 single-chain checkpoint/resume stays DEFERRED (tree.* slots
+  excluded from the snapshot).
 
 ### F4.6 trace-dashboard HTML (task #26) — SHIPPED (2026-07-11)
 - **`--trace-dashboard <file.html>`** on `evolmoves mcmc`: emits ONE self-contained standalone HTML file

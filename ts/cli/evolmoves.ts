@@ -426,7 +426,7 @@ interface McmcOptions {
     adaptWeights: boolean; adaptWeightsInterval: number; adaptWeightsGain: number;
     adaptObjective: 'esjd' | 'mixed';
     slideReach: number; slideDecay: number; sliceWidth: number; sliceSteps: number;
-    pendantTries: number; pendantRate: number;
+    pendantTries: number; pendantSigma: number;
     reattachAttach: 'likelihood' | 'uniform'; reattachAttachBeta: number;
     weightBatchReattach: number; bmtrCandidates: number;
     bmtrExternal: 'carried' | 'uniform'; bmtrNoRealign: boolean; bmtrReach: number;
@@ -2692,7 +2692,7 @@ marginalLikelihoodCommand
             sliceWidth: parseFloat(opts.sliceWidth),
             sliceSteps: parseInt(opts.sliceSteps, 10),
             pendantTries: parseInt(opts.pendantTries, 10),
-            pendantRate: parseFloat(opts.pendantRate),
+            pendantSigma: parseFloat(opts.pendantSigma),
             // F2.10 minimal-envelope features — DEFAULT-ON (2026-07-10), toggled off by --no-... flags.
             realignOnlyWhenNecessary: opts.realignOnlyWhenNecessary !== false,
             minimalRealignEnvelope: opts.minimalRealignEnvelope !== false,

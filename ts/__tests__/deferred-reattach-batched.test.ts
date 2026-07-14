@@ -46,7 +46,12 @@ test('BIT-IDENTITY fingerprint: batched deferPendant trajectory (compare across 
     // eslint-disable-next-line no-console
     console.log(`FINGERPRINT ${fp.join(';').length}chars hash=${hash}`);
     expect(fp.length).toBe(61);
-    // Bit-identity regression: this fingerprint == the pre-wiring Phase A path (verified via git stash,
-    // both f080dd86d7b80843).  A change here means the batched wiring diverged from the DB-validated move.
-    expect(hash).toBe('f080dd86d7b80843');
+    // Bit-identity regression: this fingerprint == the pre-wiring Phase A path (originally verified
+    // via git stash, both f080dd86d7b80843).  A change here means the batched wiring diverged from the
+    // DB-validated move.  RE-BASELINED 2026-07-14 (f080dd86→20cfddb5): the candidate enumeration now
+    // iterates in CANONICAL (sorted-BranchKey) order — the checkpoint/resume bit-identicality fix — which
+    // re-labels the pickProportionalLog selection identically for BOTH the batched and Phase A paths (they
+    // share enumerateAttachmentCandidates/timeValidEdges), so the invariant holds; only the absolute value
+    // shifted.  Corroborated by batch-reattach-reduction (batched N=1 == reattachMTM K=1) still passing.
+    expect(hash).toBe('20cfddb59006ff42');
 });

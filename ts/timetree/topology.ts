@@ -72,6 +72,11 @@ export function timeValidEdges(
             out.push({ edge: makeBranchKey(p, n), parent: p, child: n, windowLo: lo, windowHi: tP, width: tP - lo });
         }
     }
+    // CANONICAL (sorted-edge) order: the dated reattach/slide moves rng-index this list
+    // (`fwdSet[floor(rng·len)]` / `pickProportionalLog`), so its order must be a pure function
+    // of tree CONTENT, not `GetTreeNodes` (Set) iteration order — otherwise a reconstruction of
+    // the same tree in a different insertion order selects a different edge (2026-07-14 class).
+    out.sort((a, b) => a.edge - b.edge);
     return out;
 }
 

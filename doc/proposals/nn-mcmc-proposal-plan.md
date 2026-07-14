@@ -403,10 +403,11 @@ the caller projects to width and stacks. So those two are *our* decisions:
   - softmax **temperature τ = 1** (β already scales the anchor); **single-head**
     attention (candidate set is O(N)).
 - **C5 — Continuous heads** (pendant length, split point) — **P3**. **Default:**
-  *residual on the existing `reattachMtm` proposal* (Exp(`pendantRate`) for
-  pendant; the existing offset proposal for split), zero-init so v1 == today.
-  When activated: pendant ~ **lognormal** (μ, logσ from MLP; carries the
-  log-Jacobian); split ∈ [0,1] ~ **logit-normal**. The topology+length
+  *residual on the existing `reattachMtm` proposal* (the pendant is now a
+  logNormal MULTIPLIER of the current pendant, `ℓ_mx = ℓ_jx·exp(σ·N(0,1))`,
+  `--pendant-sigma`; the existing offset proposal for split), zero-init so v1 ==
+  today.  When activated: the MLP supplies (μ, logσ) for the same lognormal
+  pendant family (carrying the log-Jacobian); split ∈ [0,1] ~ **logit-normal**. The topology+length
   change-of-variables term is already handled by `reattachMtm`'s
   (offset, pendant) Jacobian — inherit it.
 - **C6 — Autoregressive conditioning.** Later heads see earlier picks via

@@ -1539,7 +1539,7 @@ export async function buildAnalysisConfig(
             sliceWidth: cfg.sliceWidth,
             sliceSteps: cfg.sliceSteps,
             pendantTries: cfg.pendantTries,
-            pendantRate: cfg.pendantRate,
+            pendantSigma: cfg.pendantSigma,
             reattachAttach: cfg.reattachAttach,
             reattachAttachBeta: cfg.reattachAttachBeta,
             // BMTR (\secref{batchreattach}) tunables; reach 0 ⇒ ∞ (whole tree).

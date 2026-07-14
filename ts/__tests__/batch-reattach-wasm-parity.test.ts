@@ -57,7 +57,7 @@ describe('BMTR WASM-f64 ledger determinism (Increment 3)', () => {
         const configs: BmtrOpts[] = [
             { realign: true, N: 1000, pendant: 'inherited', external: 'uniform' },              // exhaustive
             { realign: true, N: 2, pendant: 'inherited', external: 'carried', beta: 0.1 },       // subsampled carried
-            { realign: true, N: 3, pendant: { rate: 3.0 }, external: 'carried', beta: 0.1 },     // + resampled pendant
+            { realign: true, N: 3, pendant: { sigma: 1.0 }, external: 'carried', beta: 0.1 },     // + resampled pendant
         ];
         for (const opts of configs) {
             for (let seed = 1; seed <= 12; seed++) {
