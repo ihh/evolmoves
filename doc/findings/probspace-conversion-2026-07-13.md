@@ -248,11 +248,25 @@ the same kernel, so the target is perturbed only by ~1e-13), then re-baselines t
      `probspace_enveloped_matches_smide_matrix_banded` (banded, DNA+protein); `smide-local-envelope-parity`
      (WASM local factory) + `smide-forward-shim` + `smide-wasm` + `_diag_wasm_getlogf_parity` green; `mcmc.test`
      drift catcher + both trajectory goldens byte-identical (default = full envelope, unchanged).
-3. Delete the dead log-space CPU DP kernels; re-anchor any remaining log-oracle parity tests (as done for
-   felsenstein) or re-anchor to cross-tier TS-vs-WASM parity; add a probspace Felsenstein PROFILE variant so the
-   log `computeFelsensteinMatrix` can also go. **DEFERRED (named)** — blocked on the band-compact swap (banded/
-   local still route through the log `SmideForwardBandCompact`/`SmideForwardMatrix`, which also serve as the
-   parity oracle), so no CPU log kernel is fully dead yet; do it together with the band swap.
+3. Delete the dead log-space CPU DP kernels — **PARTIALLY DONE (2026-07-14): the band-compact family is DELETED**;
+   `SmideForwardMatrix` + the log linear-space kernels are KEPT (Ian's scoping: "delete redundant, keep oracle").
+   - **Deleted (the retired band-compact family, TS + Rust + wasm):** the log `SmideForwardBandCompact`
+     (`ts/smide.ts` + `rust/src/smide.rs` struct/impl/tests), the never-wired probspace band-compact
+     `smideProbspaceBandLogForward` (`ts/smide-probspace-band.ts`, deleted file) + `probspace_band_log_forward`
+     (`rust/src/smide_probspace_band.rs`, deleted module + `lib.rs` entry), the retired log wasm factory
+     `smide_forward_banded_wasm` + the `SmideFwdInner::Band` variant (`rust/src/wasm_api.rs`), and the dedicated
+     tests (`smide-bandcompact.test.ts`, `smide-probspace-band.test.ts`, `experiments/smide-probspace-band-check.ts`,
+     the Rust band-compact tests). All retired by the band swap (production dispatch is 100% probspace). Rust lib
+     65 tests pass, wasm rebuilt, fast suite green.
+   - **KEPT as the definitive reference / oracle (per Ian):** `SmideForwardMatrix` (TS + Rust) — the LaTeX-faithful
+     full-matrix log DP that ~18 test files validate probspace against + one production CPU fallback (the GPU
+     batched-deferred-forward's `tsBatchDeferredForward` oracle/fallback). Cheap insurance; not dead. The log wasm
+     full/local factories (`smide_forward_full_wasm`/`smide_forward_local_wasm` → `SmideFwdInner::Full`) are kept to
+     exercise it via WASM.
+   - **DEFERRED (named, still load-bearing):** the log linear-space `forwardLikelihoodLinearSpace` /
+     `smideForwardTracebackLinearSpace` — still used by the banded/local FINITE-BUDGET linspace path (the probspace
+     linspace FORWARD `smideProbspaceLogForwardLinear` is full-envelope-only; a probspace ENVELOPED linspace forward
+     is the prerequisite). + a probspace Felsenstein PROFILE variant so the log `computeFelsensteinMatrix` can also go.
 4. **LIVE-LEDGER operational re-baseline (NOT a code change — flagged for the human).** The ledger content-addresses
    the MANIFEST (`manifestDigest`), not a forward-likelihood value, so no LOCAL test hard-pins a kernel value
    beyond the 2 trajectory goldens (re-baselined here). BUT api.evolbrew.org is live: recomputing an EXISTING block

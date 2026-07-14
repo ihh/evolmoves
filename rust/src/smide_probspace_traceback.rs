@@ -28,8 +28,8 @@
 //! makes the identical sequence of choices, samples the IDENTICAL path, and reports the same
 //! logProb (~1e-9) as the log-space version.  That seed-for-seed identity is the strict gate.
 //!
-//! HOT-LOOP DISCIPLINE (mirrors the probspace Forward kernels
-//! [`crate::smide_probspace`]/[`crate::smide_probspace_band`]):
+//! HOT-LOOP DISCIPLINE (mirrors the probspace Forward kernel
+//! [`crate::smide_probspace`]):
 //!   - NO per-cell `envelope.visits()`.  PER-LANE contiguous `[lo,hi)` row bounds per column are
 //!     derived ONCE (by scanning `visits` at ctx-build time — the same one-off cost as the
 //!     `x_odds` precompute) and used in the hot loop as plain integer comparisons.  A full envelope
