@@ -31,5 +31,23 @@ export default {
   // under `ts/webgpu/scripts/`, invoked from `npm run test:webgpu`.
   // `/web/` is excluded wholesale: the React app's tests run under vitest (`web/src/**`, e.g.
   // `web/src/agent/__tests__/`) or Playwright (`web/playwright/`), never root Jest (which lacks vitest).
-  testPathIgnorePatterns: ['/node_modules/', '/_stat_', '/_ultrastat_', '/\\.claude/', '/__test_helpers__/', '/ts/webgpu/', '/web/'],
+  //
+  // ENV-DEPENDENT suites — excluded from the default fast suite because they fail on optional
+  // setup that isn't part of the kernel, NOT on anything a code change here would break (they
+  // were the chronic "4 failed suites" noise; see the [[kill-recurring-false-alarms]] rule).
+  // Run them, WITH the relevant setup in place, when working on those areas:
+  //   `npm run test:env` runs all three at once, or target one by name, e.g.
+  //   `npx jest ledger-sqlite-store --testPathIgnorePatterns=/node_modules/`.
+  //   - benchmarks.test.ts       needs the benchmark fixtures on disk.
+  //   - ledger-sqlite-store      needs the `better-sqlite3` native binding built.
+  //   - mcp-server               needs the `@modelcontextprotocol/sdk` dev-dep installed.
+  // `ts/benchmarks/spec.ts` is a TYPE/data module (zero tests) that jest's `spec` glob mis-matches
+  // ("must contain at least one test") — excluded permanently, it will never hold tests.
+  testPathIgnorePatterns: [
+    '/node_modules/', '/_stat_', '/_ultrastat_', '/\\.claude/', '/__test_helpers__/', '/ts/webgpu/', '/web/',
+    '/ts/benchmarks/spec\\.ts$',
+    '/benchmarks\\.test\\.ts$',
+    '/ledger-sqlite-store\\.test\\.ts$',
+    '/mcp-server\\.test\\.ts$',
+  ],
 };
