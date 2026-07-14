@@ -10,10 +10,11 @@
  *
  * This is the TypeScript REFERENCE for the probspace kernels; the Rust/WASM + WGSL ports match it.
  */
-import { Real, Util, logSumExp } from './mathutil';
+import { Real, Util, logSumExp, RandomNumberGenerator } from './mathutil';
 import { LogProfile } from './felsenstein';
 import { AlignmentEnvelope } from './envelope';
-import { SmidePairHMM, SmideStateIndex } from './smide';
+import { SmidePairHMM, SmideStateIndex, smideTraceback } from './smide';
+import { StatePath } from './hmm';
 
 const M = SmideStateIndex.SmideStateM, I = SmideStateIndex.SmideStateI, D = SmideStateIndex.SmideStateD;
 const S = SmideStateIndex.SmideStateS, E = SmideStateIndex.SmideStateE;
@@ -67,12 +68,16 @@ export function smideProbspacePrep(hmm: SmidePairHMM, x: LogProfile, y: LogProfi
     return { trans, pxOdds, py, exd, eyi, logDelTotal, logInsTotal };
 }
 
-/**
- * Full log-Forward (= {@link SmideForwardMatrix.getLogForward}) via a rescaled probability-space DP.
- * Stores the whole (Lx+1)×(Ly+1)×3 matrix in linear space with a per-row scale (`cumScale[i]` = the
- * cumulative log of the row-max divisors applied through row i).  Matches the log-space value to ~1e-12.
- */
-export function smideProbspaceLogForward(hmm: SmidePairHMM, x: LogProfile, y: LogProfile, envelope: AlignmentEnvelope): Real {
+/** The retained rescaled-probspace full Forward matrix + its per-row cumulative log-scale, shared by the
+ *  result-only {@link smideProbspaceLogForward} and the {@link smideProbspaceForwardMatrixTraceback} walk.
+ *  `F[i][j]` = `[pM, pI, pD]` in linear probability space, scaled by `exp(cumScale[i])`; `logForwardInternal`
+ *  is the odds-convention absorbing Forward (the `SmideForwardMatrix.logForward` / internal `getLogF(Lx,Ly,E)`
+ *  — WITHOUT the del/ins totals).  FULL-envelope only. */
+interface ProbspaceForwardMatrix {
+    F: number[][][]; cumScale: number[]; logForwardInternal: Real; logDelTotal: Real; logInsTotal: Real;
+}
+
+function buildProbspaceForwardMatrix(hmm: SmidePairHMM, x: LogProfile, y: LogProfile, envelope: AlignmentEnvelope): ProbspaceForwardMatrix {
     const Lx = x.length, Ly = y.length;
     const { trans, pxOdds, py, exd, eyi, logDelTotal, logInsTotal } = smideProbspacePrep(hmm, x, y);
     const A = hmm.getAlphabet().length;
@@ -140,7 +145,45 @@ export function smideProbspaceLogForward(hmm: SmidePairHMM, x: LogProfile, y: Lo
     } else {
         logForwardInternal = eSum > 0 ? Util.log(eSum) + cumScale[Lx] : -Infinity;
     }
-    return logForwardInternal + logDelTotal + logInsTotal;
+    return { F, cumScale, logForwardInternal, logDelTotal, logInsTotal };
+}
+
+/**
+ * Full log-Forward (= {@link SmideForwardMatrix.getLogForward}) via a rescaled probability-space DP.
+ * Stores the whole (Lx+1)×(Ly+1)×3 matrix in linear space with a per-row scale (`cumScale[i]` = the
+ * cumulative log of the row-max divisors applied through row i).  Matches the log-space value to ~1e-12.
+ */
+export function smideProbspaceLogForward(hmm: SmidePairHMM, x: LogProfile, y: LogProfile, envelope: AlignmentEnvelope): Real {
+    const m = buildProbspaceForwardMatrix(hmm, x, y, envelope);
+    return m.logForwardInternal + m.logDelTotal + m.logInsTotal;
+}
+
+/**
+ * Full-matrix rescaled-probspace stochastic traceback — the fast, DB-grade counterpart of
+ * {@link SmideForwardMatrix.traceback} (budget `Infinity`), NOT the D&C linear-space
+ * {@link smideProbspaceForwardTraceback}.  It reuses the SAME log-space walk {@link smideTraceback} with a
+ * `getLogF` closure that reads `log(F[i][j][s]) + cumScale[i]` off the retained probspace matrix, so the
+ * control flow and RNG-draw order are IDENTICAL to the log full-matrix traceback: for the same seeded rng
+ * it samples the identical path (the per-cell Forward masses agree to ~1e-13, so the categorical draws
+ * coincide) and reports the same odds-convention conditional logProb to ~1e-13.  FULL-envelope only.
+ *
+ * This is the drop-in for the DEFAULT (`forwardMemoryBudget = Infinity`) production traceback — the
+ * materialised-matrix walk — whereas {@link smideProbspaceForwardTraceback} is the finite-budget
+ * linear-space (divide-and-conquer) sampler with a different cut/rng structure.
+ */
+export function smideProbspaceForwardMatrixTraceback(
+    hmm: SmidePairHMM, x: LogProfile, y: LogProfile, envelope: AlignmentEnvelope, rng: RandomNumberGenerator,
+): { path: StatePath; logProb: Real } {
+    const { F, cumScale } = buildProbspaceForwardMatrix(hmm, x, y, envelope);
+    const logTrans = hmm.getLogTransitionMatrix();
+    // Odds-convention internal Forward at cell (i,j,state), read off the retained probspace matrix.
+    // smideTraceback only queries M/I/D predecessors (S is special-cased at the origin; E is the walk
+    // start), so the closure need only serve those three states.  F index: M→0, I→1, D→2 (state−1).
+    const getLogF = (i: number, j: number, state: SmideStateIndex): Real => {
+        const p = F[i][j][state - 1];
+        return p > 0 ? Util.log(p) + cumScale[i] : -Infinity;
+    };
+    return smideTraceback(x.length, y.length, getLogF, logTrans, rng);
 }
 
 /**
