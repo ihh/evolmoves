@@ -837,6 +837,15 @@ export class SmideForwardBandCompact {
   private logForward: Real; // internal (odds-ratio) normaliser, sans del/ins totals
 
   constructor(hmm: SmidePairHMM, x: LogProfile, y: LogProfile, envelope: AlignmentEnvelope) {
+    // Convention contract: this coordBounds `(begin,end,reach)` staircase band-compact is a valid
+    // fast path for NON-TRANSPOSED envelopes only (its production contract — `MakeEnvelope` never
+    // transposes the forward envelope).  The canonical convention is `env.visits()` (used by
+    // `SmideForwardMatrix` + the D&C traceback's per-lane visits() scan), which alone can express a
+    // TRANSPOSED band's I↔D lane swap; a single coordBounds triple cannot, so on a manually-
+    // transposed band this kernel disagrees with the visits() reference by ~1e-3.  That is
+    // structurally UNREACHABLE here: the transpose path uses a pure visits() wrapper with no
+    // coordBounds, so it hits the guard below (throws) rather than silently mis-scoring.  See
+    // `ts/smide-probspace-band.ts` + doc/findings/probspace-conversion-2026-07-13.md.
     if (!envelope.coordBounds) {
       throw new Error('SmideForwardBandCompact requires envelope.coordBounds (CoordEnvelope/FullEnvelope/banded); use SmideForwardMatrix for path/local envelopes');
     }

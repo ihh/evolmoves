@@ -24,6 +24,25 @@
  * (and, since they agree, `new SmideForwardMatrix(...).getLogForward()`) to ~machine precision.
  * `opts.internal` returns the odds-convention internal Forward (without the del/ins totals),
  * matching the internal `logForward` of the log-space class.
+ *
+ * ENVELOPE-CONVENTION CONTRACT (the resolution of the "transposed-banded convention gap" flagged in
+ * doc/findings/probspace-conversion-2026-07-13.md).  The CANONICAL envelope convention is
+ * `env.visits(i,j,s)`: the full-matrix reference (`SmideForwardMatrix`) and the D&C sampling
+ * traceback (`smideProbspaceForwardTraceback` → `makeProbCtx`, which scans `visits` once into
+ * per-LANE `[lo,hi)` bounds) both use it, so it reproduces ANY envelope EXACTLY — including a
+ * TRANSPOSED band, where the I and D lanes SWAP their band/staircase roles.  This band-compact
+ * Forward instead reads the single `(begin,end,reach)` coordBounds staircase, which CANNOT express
+ * that lane swap, so on a manually-transposed band it disagrees with the visits() reference by
+ * ~1e-3.  That is not a reachable production bug: (1) `makeSmideForward` only ever feeds this kernel
+ * a non-transposed `MakeEnvelope` coordBounds envelope (on all of which it agrees with the full
+ * matrix to ~1e-13 — its committed parity gates), and (2) the traceback's internal transpose uses a
+ * pure visits() wrapper (`transposeEnvelopeVisits`) that carries NO coordBounds, so it can never
+ * reach this kernel — the guard below THROWS on a coordBounds-less envelope rather than silently
+ * returning a ~1e-3-wrong value.  So the contract is: this coordBounds band-compact is a valid fast
+ * path for non-transposed (coordBounds) envelopes ONLY; transposed handling is the traceback's
+ * visits()-scan.  (The probspace band-compact → retain-cell swap + deleting the surviving log CPU
+ * kernels are a NAMED DEFERRED follow-up: the banded path is discouraged in production — full
+ * envelopes are the default — so the swap buys only a rare-path perf win; see the findings doc.)
  */
 import { Real, Util } from './mathutil';
 import { LogProfile } from './felsenstein';
