@@ -136,7 +136,7 @@ function columnProbspaceRootCLV(
  * `ColumnLogProb` (same prefels, same column, same colResidues, same root); matches its value to
  * ~1e-12.
  */
-export function columnLogProbProbspace(
+export function columnLogProbRescaled(
   colResidues: NodeSymMap,
   msaColumn: MSAColumn,
   tree: Tree,
@@ -157,11 +157,11 @@ export function columnLogProbProbspace(
 
 /**
  * Whole-MSA log-likelihood via the rescaled probspace column pruning — the sum of
- * {@link columnLogProbProbspace} over every column whose induced subtree contains `root`.  The
+ * {@link columnLogProbRescaled} over every column whose induced subtree contains `root`.  The
  * probspace analogue of summing {@link ColumnLogProb} across the MSA (as `felsensteinMSALogLikelihood`
  * does in log space).
  */
-export function felsensteinMSALogLikelihoodProbspace(
+export function felsensteinMSALogLikelihoodRescaled(
   seqs: NodeSeqMap,
   msa: MSAColumn[],
   tree: Tree,
@@ -172,7 +172,7 @@ export function felsensteinMSALogLikelihoodProbspace(
   for (const col of msa) {
     if (!ColumnNodes(col).has(root)) continue;   // skip columns without the root (match logRootProfile)
     const colResidues = ColumnResidues(col, seqs);
-    total += columnLogProbProbspace(colResidues, col, tree, params, root);
+    total += columnLogProbRescaled(colResidues, col, tree, params, root);
   }
   return total;
 }
