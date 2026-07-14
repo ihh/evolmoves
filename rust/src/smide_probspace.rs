@@ -334,6 +334,10 @@ pub fn probspace_log_forward_linear(
     y_log_profile: &LogProfile,
     alphabet_size: usize,
     block_size: usize,
+    // `true` ⇒ return the odds-convention INTERNAL forward (without the logDel/logIns
+    // totals) — the normaliser the proposal kernels divide by (getLogF(Lx,Ly,E));
+    // `false` ⇒ the full log-Forward likelihood (getLogForward()).
+    internal: bool,
 ) -> f64 {
     let lx = x_log_profile.len();
     let ly = y_log_profile.len();
@@ -432,7 +436,11 @@ pub fn probspace_log_forward_linear(
     } else {
         NEG_INF
     };
-    log_forward_internal + p.log_del_total + p.log_ins_total
+    if internal {
+        log_forward_internal
+    } else {
+        log_forward_internal + p.log_del_total + p.log_ins_total
+    }
 }
 
 #[cfg(test)]
@@ -522,7 +530,7 @@ mod tests {
             &trans, &log_sub, &log_ins, &log_del, &x, &y, a, a,
         );
         let lin = probspace_log_forward_linear(
-            &trans, &log_sub, &log_ins, &log_del, &x, &y, a, a,
+            &trans, &log_sub, &log_ins, &log_del, &x, &y, a, a, false,
         );
         (log_ref, full, lin)
     }
@@ -626,7 +634,7 @@ mod tests {
         let t2 = Instant::now();
         for _ in 0..reps {
             acc += probspace_log_forward_linear(
-                &trans, &log_sub, &log_ins, &log_del, &x, &y, a, a,
+                &trans, &log_sub, &log_ins, &log_del, &x, &y, a, a, false,
             );
         }
         let lin_ns = t2.elapsed().as_nanos() as f64 / reps as f64;

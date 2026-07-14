@@ -33,7 +33,8 @@ import {
     forwardLikelihoodLinearSpace,
     smideForwardTracebackLinearSpace,
 } from '../smide';
-import { buildProbspaceForwardMatrix, ProbspaceForwardMatrix } from '../smide-probspace';
+import { buildProbspaceForwardMatrix, ProbspaceForwardMatrix, smideProbspaceLogForwardLinear } from '../smide-probspace';
+import { smideProbspaceForwardTraceback } from '../smide-probspace-traceback';
 import { LogProfile, StatePath } from '../hmm';
 import type { WebGPUHost } from '../webgpu/host';
 import { AlignmentEnvelope } from '../envelope';
@@ -133,6 +134,20 @@ interface WasmModule {
         outside_state_path: Uint8Array,
     ): WasmSmideMatrix | undefined;
     smide_linspace_forward_full_wasm(
+        log_trans: Float64Array,
+        log_sub: Float64Array,
+        log_ins: Float64Array,
+        log_del: Float64Array,
+        x_log_profile: Float64Array,
+        y_log_profile: Float64Array,
+        alphabet_size: number,
+        lx: number,
+        ly: number,
+        budget: number,
+    ): WasmLinSpaceMatrix | undefined;
+    // FULL-envelope probspace linear-space forward (transcendental-free); same TS
+    // surface as WasmLinSpaceMatrix (get_log_forward/get_internal_forward/traceback).
+    smide_probspace_linspace_forward_full_wasm(
         log_trans: Float64Array,
         log_sub: Float64Array,
         log_ins: Float64Array,
@@ -361,17 +376,27 @@ class LinearSpaceBackedForward implements SmideForwardLike {
         private y: LogProfile,
         private env: AlignmentEnvelope,
         private budget: number,
+        // FULL-envelope linear-space runs the transcendental-free rescaled
+        // probspace rolling-strip forward + D&C traceback (parity ~1e-12 vs log,
+        // DB-safe: fwd sampler + rev normalizer are both probspace here).  Banded/
+        // local stay on the log kernels until the band-compact conversion window
+        // (they carry the pre-existing transposed-banded convention gap).
+        private probspace: boolean,
     ) {}
 
     getLogForward(): Real {
-        return forwardLikelihoodLinearSpace(this.hmm, this.x, this.y, this.env);
+        return this.probspace
+            ? smideProbspaceLogForwardLinear(this.hmm, this.x, this.y, this.env)
+            : forwardLikelihoodLinearSpace(this.hmm, this.x, this.y, this.env);
     }
 
     getLogF(i: Integer, j: Integer, state: SmideStateIndex): Real {
         const Lx = this.x.length, Ly = this.y.length;
         if (state === SmideStateIndex.SmideStateE)
             return (i === Lx && j === Ly)
-                ? forwardLikelihoodLinearSpace(this.hmm, this.x, this.y, this.env, { internal: true })
+                ? (this.probspace
+                    ? smideProbspaceLogForwardLinear(this.hmm, this.x, this.y, this.env, { internal: true })
+                    : forwardLikelihoodLinearSpace(this.hmm, this.x, this.y, this.env, { internal: true }))
                 : -Infinity;
         if (state === SmideStateIndex.SmideStateS)
             return (i === 0 && j === 0) ? 0 : -Infinity;
@@ -383,7 +408,9 @@ class LinearSpaceBackedForward implements SmideForwardLike {
     }
 
     traceback(rng: RandomNumberGenerator): { path: StatePath; logProb: Real } {
-        return smideForwardTracebackLinearSpace(this.hmm, this.x, this.y, this.env, rng, this.budget);
+        return this.probspace
+            ? smideProbspaceForwardTraceback(this.hmm, this.x, this.y, this.env, rng, this.budget)
+            : smideForwardTracebackLinearSpace(this.hmm, this.x, this.y, this.env, rng, this.budget);
     }
 }
 
@@ -614,7 +641,10 @@ function buildWasmLinSpace(
             xFlat, yFlat, packed.alphabetSize, lx, ly, pairXs, pairYs, K, budget,
         );
     } else {
-        wasm = mod.smide_linspace_forward_full_wasm(
+        // FULL envelope ⇒ probspace rolling-strip forward + D&C traceback (parity
+        // ~1e-12 vs log; DB-safe — fwd sampler + rev normalizer both probspace).
+        // Banded/local above stay on the log kernels until the band-compact window.
+        wasm = mod.smide_probspace_linspace_forward_full_wasm(
             packed.logTransFlat, packed.logSubFlat, packed.logInsFlat, packed.logDelFlat,
             xFlat, yFlat, packed.alphabetSize, lx, ly, budget,
         );
@@ -635,7 +665,8 @@ function makeCpuLinSpaceForward(
     if (w) { recordTier('forward', 'wasm'); return w; }
     recordTier('forward', 'ts');
     const env = MakeEnvelope(x.length, y.length, jointHMM, guidepair, K, envCoords);
-    return new LinearSpaceBackedForward(jointHMM, x, y, env, budget);
+    const isFull = K === Infinity && envCoords === null;
+    return new LinearSpaceBackedForward(jointHMM, x, y, env, budget, isFull);
 }
 
 /** Select the linear-space SMIDE Forward backing for an async caller (#22): the

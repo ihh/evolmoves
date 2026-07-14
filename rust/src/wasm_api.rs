@@ -45,7 +45,10 @@ use crate::smide::{
     smide_forward_likelihood_linear_space, smide_forward_traceback_linear_space,
     SmideForwardBandCompact, SmideForwardMatrix,
 };
-use crate::smide_probspace::{build_probspace_forward_matrix, ProbspaceForwardMatrix};
+use crate::smide_probspace::{
+    build_probspace_forward_matrix, probspace_log_forward_linear, ProbspaceForwardMatrix,
+};
+use crate::smide_probspace_traceback::smide_probspace_forward_traceback_linear_space;
 use crate::tree::{parse_branch, Tree, make_branch_key};
 use rustc_hash::FxHashMap;
 
@@ -732,6 +735,126 @@ pub fn smide_linspace_forward_full_wasm(
     SmideLinSpaceForwardWasm::build(
         log_trans, log_sub, log_ins, log_del, x_log_profile, y_log_profile, alphabet_size, lx, ly,
         budget, env,
+    )
+}
+
+/// FULL-envelope linear-space SMIDE Forward in rescaled PROBABILITY space — the
+/// transcendental-free sibling of {@link SmideLinSpaceForwardWasm} for the default
+/// (unbanded) envelope.  `get_log_forward()` / `get_internal_forward()` run the
+/// probspace rolling-strip forward (`probspace_log_forward_linear`, parity ~1e-12
+/// vs the log kernel); `traceback(rng)` samples via the probspace divide-and-conquer
+/// recursion (`smide_probspace_forward_traceback_linear_space`) over a FullEnvelope,
+/// drawing the SAME RNG stream as the TS reference.  Banded/local linear-space stay
+/// on the log struct until the band-compact conversion window.
+#[wasm_bindgen]
+pub struct SmideLinSpaceProbspaceForwardWasm {
+    log_trans: LogTrans5,
+    log_sub: Vec<f64>,
+    log_ins: Vec<f64>,
+    log_del: Vec<f64>,
+    x: LogProfile,
+    y: LogProfile,
+    alphabet_size: usize,
+    budget: f64,
+}
+
+impl SmideLinSpaceProbspaceForwardWasm {
+    /// Validate + pack (dense single-class emission only, `log_sub.len() == A²`).
+    #[allow(clippy::too_many_arguments)]
+    fn build(
+        log_trans: &[f64],
+        log_sub: &[f64],
+        log_ins: &[f64],
+        log_del: &[f64],
+        x_log_profile: &[f64],
+        y_log_profile: &[f64],
+        alphabet_size: usize,
+        lx: usize,
+        ly: usize,
+        budget: f64,
+    ) -> Option<SmideLinSpaceProbspaceForwardWasm> {
+        let t = unpack_log_trans(log_trans)?;
+        if log_sub.len() != alphabet_size * alphabet_size {
+            return None;
+        }
+        if log_ins.len() != alphabet_size || log_del.len() != alphabet_size {
+            return None;
+        }
+        let x = unpack_log_profile(x_log_profile, lx, alphabet_size)?;
+        let y = unpack_log_profile(y_log_profile, ly, alphabet_size)?;
+        Some(SmideLinSpaceProbspaceForwardWasm {
+            log_trans: t,
+            log_sub: log_sub.to_vec(),
+            log_ins: log_ins.to_vec(),
+            log_del: log_del.to_vec(),
+            x,
+            y,
+            alphabet_size,
+            budget,
+        })
+    }
+}
+
+#[wasm_bindgen]
+impl SmideLinSpaceProbspaceForwardWasm {
+    /// Full log-Forward likelihood (= internal + logDelTotal + logInsTotal); bridges
+    /// to TS `getLogForward()`.  Dense emission ⇒ block_size == alphabet_size.
+    pub fn get_log_forward(&self) -> f64 {
+        probspace_log_forward_linear(
+            &self.log_trans, &self.log_sub, &self.log_ins, &self.log_del, &self.x, &self.y,
+            self.alphabet_size, self.alphabet_size, false,
+        )
+    }
+
+    /// Odds-convention internal Forward (= `getLogF(Lx,Ly,E)`); the normaliser the
+    /// proposal kernels divide by.
+    pub fn get_internal_forward(&self) -> f64 {
+        probspace_log_forward_linear(
+            &self.log_trans, &self.log_sub, &self.log_ins, &self.log_del, &self.x, &self.y,
+            self.alphabet_size, self.alphabet_size, true,
+        )
+    }
+
+    /// Stochastic probspace linear-space traceback over the FullEnvelope.  `rng` is a
+    /// JS `() => number` in `[0,1)`, invoked once per categorical decision, so the
+    /// sampler draws the same stream as the TS `smideProbspaceForwardTraceback`.
+    pub fn traceback(&self, rng: &js_sys::Function) -> SmideLinSpaceTracebackWasm {
+        let mut draw = || {
+            rng.call0(&JsValue::NULL)
+                .ok()
+                .and_then(|v| v.as_f64())
+                .expect("SmideLinSpaceProbspaceForwardWasm.traceback: rng() must return a JS number")
+        };
+        let lx = self.x.len();
+        let ly = self.y.len();
+        let env = FullEnvelope::new(lx as u32, ly as u32, 5);
+        let (path, log_prob) = smide_probspace_forward_traceback_linear_space(
+            &self.log_trans, &self.log_sub, &self.log_ins, &self.log_del, &self.x, &self.y,
+            &env, self.alphabet_size, self.budget, &mut draw,
+        );
+        SmideLinSpaceTracebackWasm { path, log_prob }
+    }
+}
+
+/// Build a FULL-envelope probspace linear-space SMIDE Forward.  `budget` is the
+/// base-case envelope-cell count (`f64::INFINITY` ⇒ a single base case).
+#[wasm_bindgen]
+#[allow(clippy::too_many_arguments)]
+pub fn smide_probspace_linspace_forward_full_wasm(
+    log_trans: &[f64],
+    log_sub: &[f64],
+    log_ins: &[f64],
+    log_del: &[f64],
+    x_log_profile: &[f64],
+    y_log_profile: &[f64],
+    alphabet_size: usize,
+    lx: usize,
+    ly: usize,
+    budget: f64,
+) -> Option<SmideLinSpaceProbspaceForwardWasm> {
+    SmideLinSpaceProbspaceForwardWasm::build(
+        log_trans, log_sub, log_ins, log_del, x_log_profile, y_log_profile, alphabet_size, lx, ly,
+        budget,
     )
 }
 
