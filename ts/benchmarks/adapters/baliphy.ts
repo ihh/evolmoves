@@ -61,7 +61,10 @@ export const baliphyAdapter: ToolAdapter = {
                 posterior: 'posterior',
                 likelihood: 'likelihood',
                 prior: 'prior',
-                treeLength: '|T|',
+                // BAli-Phy logs BOTH `|T|` (the UNSCALED topology length) and `scale*|T|` (the actual
+                // branch-length sum, in expected substitutions/site). Use the scaled one — `|T|` alone
+                // read ~1.07 vs the true ~5.4, which produced a false "treeLength DIFFERS" vs EvolMoves.
+                treeLength: 'scale*|T|',
             },
             notes,
         };
