@@ -129,7 +129,7 @@ export interface ReplicaMCMCAsyncConfig {
     realignOnlyWhenNecessary?: MCMCConfig['realignOnlyWhenNecessary'];
     minimalRealignEnvelope?: MCMCConfig['minimalRealignEnvelope'];
     pendantTries?: MCMCConfig['pendantTries'];
-    pendantRate?: MCMCConfig['pendantRate'];
+    pendantSigma?: MCMCConfig['pendantSigma'];
     slideReach?: MCMCConfig['slideReach'];
     slideDecay?: MCMCConfig['slideDecay'];
     sliceWidth?: MCMCConfig['sliceWidth'];
@@ -547,7 +547,7 @@ function buildRungSubConfig(
         realignOnlyWhenNecessary: config.realignOnlyWhenNecessary,
         minimalRealignEnvelope: config.minimalRealignEnvelope,
         pendantTries: config.pendantTries,
-        pendantRate: config.pendantRate,
+        pendantSigma: config.pendantSigma,
         slideReach: config.slideReach,
         slideDecay: config.slideDecay,
         sliceWidth: config.sliceWidth,
@@ -830,7 +830,7 @@ export async function runReplicaMCMC(
                 realignOnlyWhenNecessary: config.realignOnlyWhenNecessary,
                 minimalRealignEnvelope: config.minimalRealignEnvelope,
                 pendantTries: config.pendantTries,
-                pendantRate: config.pendantRate,
+                pendantSigma: config.pendantSigma,
                 slideReach: config.slideReach,
                 slideDecay: config.slideDecay,
                 sliceWidth: config.sliceWidth,

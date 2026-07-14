@@ -315,7 +315,15 @@ export function enumerateAttachmentCandidates(
     }
     const reachableFromJSansX = reachableFromExcludingEdge(tree, j, makeBranchKey(j, x));
     const out: OrientedCandidate[] = [];
-    for (const bk of tree) {
+    // Iterate the tree in CANONICAL (sorted-BranchKey) order, NOT Set-insertion order.
+    // The candidate list is rng-indexed downstream (`candidates[floor(rng·len)]`), so its
+    // order must be a pure function of the tree's CONTENT — otherwise the same RNG draw
+    // selects a different branch after a checkpoint/resume round trip (which rebuilds the
+    // Set in a different insertion order) or any other content-preserving reconstruction,
+    // breaking bit-identical continuation.  BranchKey is a packed integer ⇒ numeric sort
+    // is a total content order.  (2026-07-14 — the reattachMtm/batchReattach resume bug.)
+    const orderedBranches = Array.from(tree).sort((a, b) => a - b);
+    for (const bk of orderedBranches) {
         const [u, v] = parseBranch(bk);
         if (u === j || v === j) continue;
         if (!reachableFromJSansX.has(u) || !reachableFromJSansX.has(v)) continue;
@@ -333,16 +341,21 @@ export function proposeAttachmentPoint(
 ): AttachmentPoint | null {
     const nodes = GetTreeNodes(history.tree);
 
-    // Step 1: pick j uniformly from internal nodes (degree ≥ 3).
+    // Step 1: pick j uniformly from internal nodes (degree ≥ 3).  CANONICAL (sorted-node)
+    // order — the pick is rng-indexed, so the candidate list must be a pure function of the
+    // tree's CONTENT, not of Set/Map iteration (insertion) order; else a checkpoint/resume
+    // reconstruction of the same tree (different insertion order) selects a different j and
+    // breaks bit-identical continuation (2026-07-14).  Node is an integer ⇒ numeric sort.
     const internalNodes: Node[] = [];
     for (const n of nodes) {
         if (degree(n, history.tree) >= 3) internalNodes.push(n);
     }
+    internalNodes.sort((a, b) => a - b);
     if (internalNodes.length < 1) return null;
     const j = internalNodes[Math.floor(rng() * internalNodes.length)];
 
-    // j's neighbours.
-    const neighbours = neighboursOf(j, history.tree);
+    // j's neighbours — likewise canonical (sorted) before the rng-indexed x pick.
+    const neighbours = neighboursOf(j, history.tree).sort((a, b) => a - b);
     if (neighbours.length < 3) return null;
 
     // Step 2: pick x uniformly from j's three neighbours.
@@ -417,13 +430,21 @@ export const uniformAttachmentProposal: AttachmentProposal = {
  */
 export function enumerateNNIMoves(tree: Tree): AttachmentPoint[] {
     const out: AttachmentPoint[] = [];
-    for (const bk of tree) {
+    // CANONICAL (sorted) iteration throughout — the enumerated list is rng-indexed by the NNI
+    // policy, and the pruned-subtree pick `x` is `find(z !== b)` over the neighbour list, so
+    // BOTH the output order AND the internal neighbour scans must be a pure function of tree
+    // CONTENT, not Set/Map insertion order.  Otherwise a checkpoint/resume reconstruction of the
+    // same tree (rebuilt in a different insertion order) enumerates the interchanges in a
+    // different order (and even picks a different canonical `x`), selecting a different NNI and
+    // breaking bit-identical continuation (2026-07-14 resume bug).
+    const orderedBranches = Array.from(tree).sort((p, q) => p - q);
+    for (const bk of orderedBranches) {
         const [a, b] = parseBranch(bk);
         if (degree(a, tree) < 3 || degree(b, tree) < 3) continue;   // internal edge only
-        const aNbrs = neighboursOf(a, tree);
-        const x = aNbrs.find(z => z !== b);                          // canonical pruned subtree
+        const aNbrs = neighboursOf(a, tree).sort((p, q) => p - q);
+        const x = aNbrs.find(z => z !== b);                          // canonical pruned subtree (smallest ≠ b)
         if (x === undefined) continue;
-        for (const ntar of neighboursOf(b, tree)) {
+        for (const ntar of neighboursOf(b, tree).sort((p, q) => p - q)) {
             if (ntar === a) continue;                                // b's non-a neighbours
             const targetBranch = makeBranchKey(b, ntar);
             const o = orientGibbsTarget(tree, a, x, aNbrs, targetBranch);
@@ -557,14 +578,18 @@ export function distanceWeightedAttachmentProposal(
     return {
         sample(rng, history, nniOnly) {
             // j, x picked uniformly (identical to the uniform proposal — same two
-            // rng draws), then the target ∝ distance weight (third draw).
+            // rng draws), then the target ∝ distance weight (third draw).  CANONICAL
+            // (sorted) node/neighbour order — a pure function of tree CONTENT, not Set/Map
+            // insertion order, so a checkpoint/resume reconstruction selects the same j,x
+            // (2026-07-14 resume bug).
             const internalNodes: Node[] = [];
             for (const n of GetTreeNodes(history.tree)) {
                 if (degree(n, history.tree) >= 3) internalNodes.push(n);
             }
+            internalNodes.sort((p, q) => p - q);
             if (internalNodes.length < 1) return null;
             const j = internalNodes[Math.floor(rng() * internalNodes.length)];
-            const neighbours = neighboursOf(j, history.tree);
+            const neighbours = neighboursOf(j, history.tree).sort((p, q) => p - q);
             if (neighbours.length < 3) return null;
             const x = neighbours[Math.floor(rng() * neighbours.length)];
 
@@ -752,11 +777,14 @@ export function likelihoodWeightedAttachmentProposal(
 
     return {
         async sample(rng, history, nniOnly, sink) {
+            // CANONICAL (sorted) node/neighbour order — content-derived, NOT Set/Map insertion
+            // order — so a checkpoint/resume reconstruction selects the same j,x (2026-07-14).
             const internalNodes: Node[] = [];
             for (const v of GetTreeNodes(history.tree)) if (degree(v, history.tree) >= 3) internalNodes.push(v);
+            internalNodes.sort((p, q) => p - q);
             if (internalNodes.length < 1) return null;
             const j = internalNodes[Math.floor(rng() * internalNodes.length)];
-            const neighbours = neighboursOf(j, history.tree);
+            const neighbours = neighboursOf(j, history.tree).sort((p, q) => p - q);
             if (neighbours.length < 3) return null;
             const x = neighbours[Math.floor(rng() * neighbours.length)];
             const cands = enumerateAttachmentCandidates(history.tree, j, x, neighbours, nniOnly);
@@ -1191,11 +1219,14 @@ export interface MCMCConfig {
     slideDecay?: number;
     sliceWidth?: number;
     sliceSteps?: number;
-    /** reattachMtm (\secref{prunegraftalign}) tunables: `pendantTries` is K, the
-     *  number of (offset, pendant) MTM trials; `pendantRate` is the rate of the
-     *  fixed Exp pendant proposal q (must be a run constant — symmetric fwd/rev). */
+    /** reattachMtm (\secref{prunegraftalign}) tunables: `pendantTries` is K, the number of
+     *  (offset, pendant) MTM trials; `pendantSigma` is the log-space step of the logNormal
+     *  MULTIPLIER pendant proposal `ℓ_mx = ℓ_jx·exp(σ·N(0,1))` (see {@link PendantPolicy}).  σ is
+     *  DATA-INDEPENDENT and the proposal is DB-correct per direction, so — unlike the old
+     *  `pendantRate` run constant derived from the initial branch lengths — it does NOT drift on a
+     *  checkpoint/resume.  Default {@link DEFAULT_PENDANT_SIGMA}. */
     pendantTries?: number;
-    pendantRate?: number;
+    pendantSigma?: number;
     /** reattachMtm realign toggle: `true` (default) ⇒ \pgamtm (realigning, w_z weight);
      *  `false` ⇒ \pgmtm (non-realigning, carries the alignment through). */
     reattachRealign?: boolean;
@@ -2300,7 +2331,9 @@ export async function tryAlignBranchProposal(
      *  NO-OP (it must NOT realign full-envelope).  Absent ⇒ ordinary full-branch Holmes-Bruno. */
     anchorTerm?: LogTargetTerm,
 ): Promise<MoveProposal> {
-    const branches = Array.from(history.tree);
+    // CANONICAL (sorted-BranchKey) order — the branch is rng-selected, so the list must be a
+    // pure function of tree CONTENT, not Set insertion order (2026-07-14 resume bug).
+    const branches = Array.from(history.tree).sort((p, q) => p - q);
     if (branches.length === 0) return { proposed: history, acceptDraw: undefined };
     const [u, v] = parseBranch(branches[Math.floor(rng() * branches.length)]);
     const region = new Set<Node>([u, v]);
@@ -2350,10 +2383,16 @@ export async function tryAlignNodeProposal(
      *  match-pin pair); if not, the move is a NO-OP.  Absent ⇒ ordinary full 3-star. */
     anchorTerm?: LogTargetTerm,
 ): Promise<MoveProposal> {
+    // CANONICAL (sorted-node) order: `m` is rng-selected and the neighbour triple {a,b,c}
+    // drives the 3-star realign, so both lists must be a pure function of the tree's CONTENT,
+    // not of Set/Map iteration (insertion) order — otherwise a checkpoint/resume reconstruction
+    // of the same tree (rebuilt in a different insertion order) selects a different node / orders
+    // the 3-star differently and breaks bit-identical continuation (2026-07-14).
     const internal: Node[] = [];
     for (const n of GetTreeNodes(history.tree)) {
         if (degree(n, history.tree) === 3) internal.push(n);
     }
+    internal.sort((p, q) => p - q);
     if (internal.length === 0) return { proposed: history, acceptDraw: undefined };
     const m = internal[Math.floor(rng() * internal.length)];
     const nb: Node[] = [];
@@ -2362,6 +2401,7 @@ export async function tryAlignNodeProposal(
         if (a === m) nb.push(b); else if (b === m) nb.push(a);
     }
     if (nb.length !== 3) return { proposed: history, acceptDraw: undefined };
+    nb.sort((p, q) => p - q);
     const [a, b, c] = nb;
     const region = new Set([m, a, b, c]);
     let envProposers: RealignEnvProposers | undefined;
@@ -2459,7 +2499,9 @@ export function sliceBranchMoveProposal(
     currentExtra: Map<string, StateSlot> = emptyExtraState(),
     branch?: BranchKey,
 ): MoveProposal {
-    const branches = Array.from(history.tree);
+    // CANONICAL (sorted-BranchKey) order for the rng-selected branch — content-derived, not
+    // Set insertion order, so checkpoint/resume selects the same branch (2026-07-14).
+    const branches = Array.from(history.tree).sort((p, q) => p - q);
     if (branches.length === 0) return { proposed: history, acceptDraw: undefined };
     const bk = branch ?? branches[Math.floor(rng() * branches.length)];
     const ell0 = history.branchLength.get(bk);
@@ -2533,16 +2575,44 @@ export function orientGibbsTarget(
 }
 
 
-/** Fixed-rate Exp pendant proposal `q` for `\spraPendantMTM` — SYMMETRIC
- *  forward/reverse (the rate is a run constant), so its only Hastings imprint is
- *  the explicit `−log q` factors below; never tie the rate to the (direction-
- *  dependent) current pendant or it would break detailed balance. */
-function expProposalSample(rng: RandomNumberGenerator, rate: number): number { return -Util.log(rng()) / rate; }
-function expProposalLogDensity(ell: number, rate: number): number { return Util.log(rate) - rate * ell; }
+/** LogNormal-MULTIPLIER pendant proposal `q` for {@link reattachMTM} (\spraPendantMTM).
+ *  The resampled pendant is the CURRENT pendant length scaled by a logNormal multiplier
+ *  `ℓ' = ℓ · exp(σ·N(0,1))` — a STATE-DEPENDENT (scale-tracking) proposal.  This REPLACES the
+ *  old fixed-rate `Exp(rate)` draw whose `rate` had to be a run constant (`1/mean-branch-length`)
+ *  to stay symmetric; that run constant was derived from the INITIAL history and so DRIFTED on a
+ *  checkpoint/resume (the resumed "initial" history is the evolved checkpoint) — breaking
+ *  bit-identical continuation (2026-07-14).  The multiplier fixes BOTH concerns at once:
+ *   - Resume-stable: the scale is the CURRENT pendant (restored exactly on resume) and σ is a
+ *     data-INDEPENDENT constant, so NO run constant depends on the initial state — nothing to
+ *     persist, and a fresh vs resumed run is bit-identical.
+ *   - DB-correct per direction: the reverse move (at H′) scales the pendant present THERE, and
+ *     the reattachMTM home/reverse weight evaluates the density with THAT source
+ *     (`logNormalMultiplierLogDensity(ℓ_jx, ℓ_mx, σ)`), NOT the forward source.  The multiplier's
+ *     inversion symmetry (`log(1/m) = −log m` ⇒ the squared-log term is identical both ways)
+ *     leaves exactly the `−log ℓ` Jacobian as the net direction-dependent Hastings term. */
+export function logNormalMultiplierSample(rng: RandomNumberGenerator, source: number, sigma: number): number {
+    // Util.exp/Util.log (NOT raw Math.*): the pendant length feeds the chain's accept ratio, so it
+    // is on the bit-exact determinism seam (cross-platform / WASM parity) — detmath-seam-guard.
+    return source * Util.exp(sigma * standardNormal(rng));
+}
+/** `log q(target | source)` for the logNormal multiplier `target = source·exp(σ·N(0,1))` —
+ *  i.e. `log(target) ∼ N(log source, σ)`, so the density in target-space carries the `−log target`
+ *  Jacobian.  Returns `−∞` on a non-positive length (out of support). */
+export function logNormalMultiplierLogDensity(target: number, source: number, sigma: number): number {
+    if (!(target > 0) || !(source > 0)) return -Infinity;
+    const z = (Util.log(target) - Util.log(source)) / sigma;
+    return -Util.log(target) - Util.log(sigma) - 0.5 * Util.log(2 * Math.PI) - 0.5 * z * z;
+}
 
-/** Pendant-length policy for {@link reattachMTM}: inherit ℓ_jx (q degenerate, no
- *  Hastings term) or resample ℓ_mx ∼ Exp(rate). */
-export type PendantPolicy = 'inherited' | { rate: number };
+/** Default log-space step σ for the {@link reattachMTM} logNormal-multiplier pendant proposal —
+ *  DATA-INDEPENDENT (the proposal scale comes from the current pendant it multiplies).  σ=1 spans
+ *  ≈e^±1 = 0.37–2.7× at 1σ.  Tunable via `--pendant-sigma` (mixing only; never affects the target). */
+export const DEFAULT_PENDANT_SIGMA = 1.0;
+
+/** Pendant-length policy for {@link reattachMTM}: inherit ℓ_jx (q degenerate, no Hastings term)
+ *  or resample ℓ_mx as a logNormal MULTIPLIER of the current pendant (`ℓ_mx = ℓ_jx·exp(σ·N(0,1))`;
+ *  see {@link logNormalMultiplierSample}).  `sigma` is the log-space step (data-independent). */
+export type PendantPolicy = 'inherited' | { sigma: number };
 
 /** Options for {@link reattachMTM} — the unified reattachment move
  *  (\secref{prunegraftalign}: \pgmtm/\pgamtm). */
@@ -2681,8 +2751,12 @@ export async function reattachMTMProposal(
             `through a dated/Mode-2 move, or DB-validate the MTM+hook composition first.`,
         );
     }
-    const drawMx = (): number => pend === 'inherited' ? NaN : expProposalSample(rng, pend.rate);
-    const logQ = (ell: number): number => pend === 'inherited' ? 0 : expProposalLogDensity(ell, pend.rate);
+    // The logNormal-multiplier pendant proposal: draw ℓ_mx = source·exp(σ·N) scaling the CURRENT
+    // pendant `source`, and its `log q(target | source)` density (the reverse home weight uses
+    // `source = ℓ_mx`, the pendant present at H′ — DB-correct per direction; see PendantPolicy).
+    const pendSigma = pend === 'inherited' ? NaN : pend.sigma;
+    const drawMx = (source: number): number => pend === 'inherited' ? source : logNormalMultiplierSample(rng, source, pendSigma);
+    const logQ = (target: number, source: number): number => pend === 'inherited' ? 0 : logNormalMultiplierLogDensity(target, source, pendSigma);
 
     // Resolve the attachment policy (\secref{attachpolicy}).  `uniform` is symmetric
     // (no Hastings term); reach-d supplies the exact `log Z_fwd − log Z_rev` via
@@ -2752,14 +2826,17 @@ export async function reattachMTMProposal(
             if (nodeTimes === undefined || clockRates === undefined || root === undefined) {
                 throw new Error('reattachMTM batched dated: requires Mode 2 (tree.nodeTimes/clockRates/root).');
             }
+            // CANONICAL (sorted) node/child order — content-derived, not Set/Map insertion
+            // order — so checkpoint/resume selects the same j,x (2026-07-14 resume bug).
             const internal: Node[] = [];
             for (const v of GetTreeNodes(history.tree)) if (v !== root && degree(v, history.tree) >= 3) internal.push(v);
+            internal.sort((p, q) => p - q);
             if (internal.length === 0) return rejectP();
             j = internal[Math.floor(rng() * internal.length)];
             const iParent = Parent(j, history.tree, root);
             if (iParent === null) return rejectP();
             i = iParent;
-            const kids = Children(j, history.tree, root);
+            const kids = Children(j, history.tree, root).sort((p, q) => p - q);
             if (kids.length !== 2) return rejectP();
             x = kids[Math.floor(rng() * 2)];
             k = kids[0] === x ? kids[1] : kids[0];
@@ -2767,11 +2844,13 @@ export async function reattachMTMProposal(
             batchDatedState = { nodeTimes, clockRates, root, tX: nodeTimes.get(x)! };
             datedCtx = { nodeTimes, clockRates, root, M: opts.dated.ucln.logMean, S: opts.dated.ucln.logSd, fwdSet: [] };
         } else {
+            // CANONICAL (sorted) order — content-derived, not Set/Map insertion order (2026-07-14).
             const internalNodes: Node[] = [];
             for (const v of GetTreeNodes(history.tree)) if (degree(v, history.tree) >= 3) internalNodes.push(v);
+            internalNodes.sort((p, q) => p - q);
             if (internalNodes.length < 1) return rejectP();
             j = internalNodes[Math.floor(rng() * internalNodes.length)];
-            const neighbours = neighboursOf(j, history.tree);
+            const neighbours = neighboursOf(j, history.tree).sort((p, q) => p - q);
             if (neighbours.length < 3) return rejectP();
             x = neighbours[Math.floor(rng() * neighbours.length)];
             i = -1; k = -1; l = -1; n = -1;
@@ -2784,14 +2863,16 @@ export async function reattachMTMProposal(
             throw new Error('reattachMTM dated: requires Mode 2 (tree.nodeTimes/clockRates/root).');
         }
         if (hasHook) throw new Error('reattachMTM dated + onHistoryProposed hook is not DB-validated.');
+        // CANONICAL (sorted) node/child order — content-derived, not Set/Map insertion order (2026-07-14).
         const internal: Node[] = [];
         for (const v of GetTreeNodes(history.tree)) if (v !== root && degree(v, history.tree) >= 3) internal.push(v);
+        internal.sort((p, q) => p - q);
         if (internal.length === 0) return rejectP();
         j = internal[Math.floor(rng() * internal.length)];
         const iParent = Parent(j, history.tree, root);
         if (iParent === null) return rejectP();
         i = iParent;
-        const kids = Children(j, history.tree, root);
+        const kids = Children(j, history.tree, root).sort((p, q) => p - q);
         if (kids.length !== 2) return rejectP();
         x = kids[Math.floor(rng() * 2)];
         k = kids[0] === x ? kids[1] : kids[0];
@@ -2911,11 +2992,14 @@ export async function reattachMTMProposal(
         const lPend = base.branchLength.get(makeBranchKey(jj, xx))!;
         const lMerge = base.branchLength.get(makeBranchKey(ii, jj))! + base.branchLength.get(makeBranchKey(jj, kk))!;
         const l_lm = rng() * lTarget;
-        const l_mx = pend === 'inherited' ? lPend : drawMx();
+        // Forward: scale the CURRENT pendant `lPend` by the logNormal multiplier ⇒ ℓ_mx.
+        // Home/reverse density: proposing `lPend` back FROM source `l_mx` (the pendant at H′),
+        // so the multiplier's `−log ℓ` Jacobian appears (DB-correct per direction).
+        const l_mx = drawMx(lPend);
         return {
             l_lm, l_mx,
-            logQ: logQ(l_mx) - Util.log(lTarget),
-            logQTilde: logQ(lPend) - Util.log(lMerge),
+            logQ: logQ(l_mx, lPend) - Util.log(lTarget),
+            logQTilde: logQ(lPend, l_mx) - Util.log(lMerge),
         };
     };
 
@@ -3850,18 +3934,18 @@ export async function runMCMC(
             // CLI documents (the `?? 1` here was an API≠CLI drift — audit M2, 2026-07-13).
             ? { kind: 'likelihood', beta: config.reattachAttachBeta ?? 0.1 }
             : 'uniform';
-    // Fixed Exp pendant-proposal rate: a RUN CONSTANT (symmetric fwd/rev → DB-safe).
-    // When not set (or ≤0) default to 1/mean-initial-branch-length so the proposed
-    // pendant lengths match the data scale (protein ≈0.4, DNA ≈0.1) rather than a
-    // one-size constant; computed once from the initial history so it never drifts.
-    const pendantRate = (config.pendantRate !== undefined && config.pendantRate > 0)
-        ? config.pendantRate
-        : (() => {
-            let s = 0, c = 0;
-            for (const v of initialHistory.branchLength.values()) { s += v; c++; }
-            const mean = c > 0 ? s / c : 0.1;
-            return mean > 0 ? 1 / mean : 10;
-        })();
+    // logNormal-MULTIPLIER pendant proposal step σ (log-space): the resampled pendant is the
+    // CURRENT pendant scaled by exp(σ·N(0,1)) (see {@link logNormalMultiplierSample}).  σ is a
+    // DATA-INDEPENDENT constant — the proposal's data scale comes from the current pendant length
+    // it multiplies, NOT from a rate derived from the (initial) branch lengths.  This is the fix
+    // for the checkpoint/resume drift: the old `1/mean-initial-branch-length` rate was baked from
+    // the initial history and differed on resume (whose "initial" history is the evolved
+    // checkpoint), silently changing the proposal and breaking bit-identical continuation.  A
+    // multiplier of the (restored) current pendant carries no such run constant.  Default 1.0
+    // (multiplier spans ≈e^±1 = 0.37–2.7× at 1σ); tune via `--pendant-sigma` (mixing-only).
+    const pendantSigma = (config.pendantSigma !== undefined && config.pendantSigma > 0)
+        ? config.pendantSigma
+        : DEFAULT_PENDANT_SIGMA;
     // timeValidSlideMtm (\secref{timevalidspr}, #111): the created-rate marginal
     // (UCLN hyperparameters) the move draws reattachment rates from.  Sourced from
     // the single `priorTerms` entry that declares `clockHyper` (the uclnClockTerm).
@@ -4265,7 +4349,7 @@ export async function runMCMC(
             const ctx: MoveExecContext = {
                 rng, current, iterParams, config, priorLogProb, currentExtra, targetConfig,
                 proposalSeqCap, repairAccept, anchorTerm, cfgAttach, terms, repairFactorKeys, evalLL,
-                slideReach, slideDecay, sliceWidth, sliceSteps, pendantTries, pendantRate, uclnHyper,
+                slideReach, slideDecay, sliceWidth, sliceSteps, pendantTries, pendantSigma, uclnHyper,
                 bmtrN, bmtrExternal, bmtrRealign, bmtrReach, bmtrBeta, bmtrDeferPendant, logScaleBound,
                 currentLL, currentPrior,
                 forkRng, bindExtra, stripFactorOverrides, branchLengthsStateSlot,

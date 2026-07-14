@@ -114,7 +114,7 @@ describe('deferred-pendant reattachMTM detailed-balance (M3b involution)', () =>
     }, 1200000);
 
     test('subsampled carried β0.1 + resampled pendant + Exp prior + deferPendant: flux-balanced', async () => {
-        const opts: BmtrOpts = { realign: true, N: 2, pendant: { rate: 3.0 }, external: 'carried', beta: 0.1, deferPendant: true };
+        const opts: BmtrOpts = { realign: true, N: 2, pendant: { sigma: 1.0 }, external: 'carried', beta: 0.1, deferPendant: true };
         const res = await runDB(opts, expPrior, seed + 1, numIter);
         // eslint-disable-next-line no-console
         console.log(`\n=== DEFER subsampled carried resample: accept ${(res.acceptedTotal*100/Math.max(res.attempted,1)).toFixed(1)}% states=${res.distinctStates} pairs=${res.dbPairs} maxDev=${res.maxDev.toFixed(3)} ===`);

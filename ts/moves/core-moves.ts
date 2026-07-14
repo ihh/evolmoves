@@ -73,7 +73,7 @@ export interface MoveExecContext {
     sliceWidth: number;
     sliceSteps: number;
     pendantTries: number;
-    pendantRate: number;
+    pendantSigma: number;
     uclnHyper: { logMean: Real; logSd: Real } | undefined;
     bmtrN: number;
     bmtrExternal: 'carried' | 'uniform';
@@ -238,14 +238,14 @@ export const coreMoveRegistry: Record<Exclude<MoveType, 'termOperator'>, CoreMov
             // K-try (offset, pendant) MTM on ONE uniform-chosen target branch, scored by
             // the w_z augmented-target weight.  This is the engine that subsumes the
             // SPRA-with-pendant-resample move (the old spraPendantMtm): realign=true ⇒
-            // \pgamtm, resampled pendant ⇒ Exp(pendantRate), shared cfgAttach policy
+            // \pgamtm, resampled pendant ⇒ logNormal multiplier of the current pendant (σ=pendantSigma), shared cfgAttach policy
             // (likelihood-weighted when configured — same as SPRA/SPR now).  Its only
             // structural difference from SPRA is K>1 tries + the resampled pendant.
             // `reattachRealign=false` selects \pgmtm (non-realigning) instead.
             return await ctx.reattachMTMProposal(
                 ctx.forkRng(ctx.rng), ctx.current, ctx.iterParams, ctx.config.bandWidth, ctx.priorLogProb, ctx.proposalSeqCap,
                 {
-                    realign: ctx.config.reattachRealign ?? true, K: ctx.pendantTries, pendant: { rate: ctx.pendantRate },
+                    realign: ctx.config.reattachRealign ?? true, K: ctx.pendantTries, pendant: { sigma: ctx.pendantSigma },
                     attach: ctx.cfgAttach, logTrajectory: ctx.config.logTrajectory,
                 },
                 ctx.currentExtra, ctx.terms,
@@ -262,7 +262,7 @@ export const coreMoveRegistry: Record<Exclude<MoveType, 'termOperator'>, CoreMov
             return await ctx.batchReattachMTMProposal(
                 ctx.forkRng(ctx.rng), ctx.current, ctx.iterParams, ctx.config.bandWidth, ctx.priorLogProb, ctx.proposalSeqCap,
                 {
-                    realign: ctx.bmtrRealign, N: ctx.bmtrN, pendant: { rate: ctx.pendantRate },
+                    realign: ctx.bmtrRealign, N: ctx.bmtrN, pendant: { sigma: ctx.pendantSigma },
                     external: ctx.bmtrExternal, beta: ctx.bmtrBeta, reach: ctx.bmtrReach,
                     logTrajectory: ctx.config.logTrajectory,
                     // M3b: defer the pendant + route the batched marginal Forward to GPU (self-falls-back

@@ -211,7 +211,11 @@ export function indelOrderingTerm(params: TKF92Params, opts: { resampleWeight?: 
     effectClass: ['ordering'],
     weight: opts.resampleWeight ?? 1,
     propose(state: ChainState, rng: RandomNumberGenerator, liveParams?: TKF92Params) {
-      const branches = [...state.history.tree];
+      // CANONICAL (sorted-BranchKey) order: the resampled branch is rng-selected, so the list
+      // must be a pure function of the tree's CONTENT, not Set insertion order — otherwise a
+      // checkpoint/resume reconstruction of the same tree (rebuilt in a different insertion
+      // order) picks a different branch and breaks bit-identical continuation (2026-07-14 class).
+      const branches = [...state.history.tree].sort((p, q) => p - q);
       if (branches.length === 0 || orderingFromExtra(state.extra) === undefined) {
         return { proposed: state, logHR: 0 };   // nothing to resample
       }

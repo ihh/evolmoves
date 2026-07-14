@@ -575,10 +575,12 @@ async function drawSharedAttachment(
     tRng: () => number, refHist: History, matHists: History[], paramsPerFamily: TKF92Params[], dataGuidedBeta?: number,
 ): Promise<{ att: AttachmentPoint; logQfwd: Real; fwdJX: { jj: Node; xx: Node } | null } | null> {
     if (dataGuidedBeta !== undefined) {
-        const internal = [...GetTreeNodes(refHist.tree)].filter((v) => degree(v, refHist.tree) >= 3);
+        // CANONICAL (sorted) node/neighbour order — content-derived, not Set/Map insertion
+        // order — so the rng-indexed j,x picks are reproducible from state content (2026-07-14 class).
+        const internal = [...GetTreeNodes(refHist.tree)].filter((v) => degree(v, refHist.tree) >= 3).sort((p, q) => p - q);
         if (internal.length === 0) return null;
         const jj = internal[Math.floor(tRng() * internal.length)];          // uniform internal node
-        const nbrs = neighboursOf(jj, refHist.tree);
+        const nbrs = neighboursOf(jj, refHist.tree).sort((p, q) => p - q);
         if (nbrs.length < 3) return null;
         const xx = nbrs[Math.floor(tRng() * nbrs.length)];                  // uniform pruned neighbour
         const cands = enumerateAttachmentCandidates(refHist.tree, jj, xx, nbrs, false);

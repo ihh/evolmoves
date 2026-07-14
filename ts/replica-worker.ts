@@ -68,7 +68,7 @@ export interface ReplicaWorkerBlockConfig {
     realignOnlyWhenNecessary?: MCMCConfig['realignOnlyWhenNecessary'];
     minimalRealignEnvelope?: MCMCConfig['minimalRealignEnvelope'];
     pendantTries?: MCMCConfig['pendantTries'];
-    pendantRate?: MCMCConfig['pendantRate'];
+    pendantSigma?: MCMCConfig['pendantSigma'];
     slideReach?: MCMCConfig['slideReach'];
     slideDecay?: MCMCConfig['slideDecay'];
     sliceWidth?: MCMCConfig['sliceWidth'];
@@ -196,7 +196,7 @@ function buildSubConfig(label: number, totalIterDone: number, block: number): MC
         realignOnlyWhenNecessary: bc.realignOnlyWhenNecessary,
         minimalRealignEnvelope: bc.minimalRealignEnvelope,
         pendantTries: bc.pendantTries,
-        pendantRate: bc.pendantRate,
+        pendantSigma: bc.pendantSigma,
         slideReach: bc.slideReach,
         slideDecay: bc.slideDecay,
         sliceWidth: bc.sliceWidth,

@@ -3518,9 +3518,18 @@ the Mode-1 (free-length) and Mode-2 (time-valid) trees; each composes with \pgmt
 
 \paragraph{\undated\ (Mode 1).}  For each trial $k$ draw the offset $u^k\sim\uniform(0,1)$, set $\ell_{lm}^k=u^k\ell_{ln}$,
 $\ell_{mn}^k=(1-u^k)\ell_{ln}$ (preserving the $l$--$n$ total), and the pendant length either {\em inherited}
-($\ell_{mx}^k=\ell_{jx}$, $q$ degenerate) or {\em resampled} ($\ell_{mx}^k\sim q$, default the branch-length prior of
-\secref{treeprior} so the $\ell_{mx}$ prior cancels and selection is likelihood-driven).  The undated wrapper returns the merged length $\ell_{ik}=\ell_{ij}+\ell_{jk}$ and the tuple's proposal density
-$q_k=q(\ell_{mx}^k)/\ell_{ln}$ (pendant proposal over the offset Jacobian $\ell_{ln}=d\ell_{lm}/du$; $q$ degenerate $\Rightarrow q_k=1/\ell_{ln}$); the reverse-home density $\widetilde q$ is the same form at the present $(u_r,\ell_{jx})$.
+($\ell_{mx}^k=\ell_{jx}$, $q$ degenerate) or {\em resampled} by a {\em logNormal multiplier of the current pendant},
+$\ell_{mx}^k=\ell_{jx}\,e^{\sigma z_k}$ with $z_k\sim\mathcal{N}(0,1)$ --- a state-dependent scale move whose proposal
+density $q(\ell_{mx}^k\mid\ell_{jx})$ is $\mbox{lognormal}$ with $\log\ell_{mx}^k\sim\mathcal{N}(\log\ell_{jx},\sigma^2)$
+(carrying the multiplier Jacobian) and $\sigma$ a fixed, data-independent step.  The undated wrapper returns the merged
+length $\ell_{ik}=\ell_{ij}+\ell_{jk}$ and the tuple's proposal density $q_k=q(\ell_{mx}^k\mid\ell_{jx})/\ell_{ln}$
+(pendant proposal over the offset Jacobian $\ell_{ln}=d\ell_{lm}/du$; $q$ degenerate $\Rightarrow q_k=1/\ell_{ln}$); the
+reverse-home density $\widetilde q=q(\ell_{jx}\mid\ell_{mx}^k)/\ell_{ik}$ is the {\em same functional form evaluated in
+the reverse direction} --- proposing the present pendant $\ell_{jx}$ from the {\em proposed}-state pendant $\ell_{mx}^k$
+as source.  Because the multiplier is symmetric under inversion ($\log q(a\mid b)-\log q(b\mid a)=\log(b/a)$) the net
+pendant Hastings contribution is exactly the scale-move Jacobian and detailed balance holds; because the scale is the
+{\em current} pendant and $\sigma$ is a constant, the sub-proposal introduces no run constant derived from the initial
+state (so a checkpoint/resume continuation is bit-identical).
 \undatedpgamtm\ with $K=1$ and an inherited pendant is single-try SPRA (the offset Jacobian $\ell_{ln}/\ell_{ik}$ the only
 surviving length factor); with $K>1$ and a resampled pendant it resolves the mis-scaled-graft rejection that dominates at
 protein and tree scale --- a near-neighbour topology more probable under its own optimal pendant length is otherwise

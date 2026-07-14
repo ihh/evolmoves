@@ -22,6 +22,12 @@
  * the output into the file).  The golden is captured PRE-migration; the
  * refactor must reproduce it exactly.
  *
+ * RE-BASELINED 2026-07-14: topology-move candidate enumeration is now CANONICAL (sorted-node/
+ * BranchKey) order rather than Set-insertion order (the checkpoint/resume bit-identicality fix),
+ * and the reattach pendant proposal is now a logNormal MULTIPLIER of the current pendant.  Both
+ * legitimately change the trajectory (content-canonical selection + a state-scaled pendant); the
+ * prior golden pinned the Set-order/Exp-pendant behaviour.  This one pins the corrected behaviour.
+ *
  * REGENERATED 2026-06-12: the prefels-cache root-orientation bug (see
  * ts/__tests__/prefels-cache-consistency.test.ts and ts/mcmc.ts
  * `makeTKFLogLikelihood`) was corrupting the target likelihood on same-tree/

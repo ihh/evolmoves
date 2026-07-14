@@ -140,7 +140,7 @@ describe('batchReattachMTM detailed-balance gates (BMTR, w_z weight, \\pgamtm)',
             let s = 0; for (const bk of h.tree) s += Math.log(priorRate) - priorRate * h.branchLength.get(bk)!;
             return s;
         };
-        const opts: BmtrOpts = { realign: true, N: 2, pendant: { rate: 3.0 }, external: 'carried', beta: 0.1 };
+        const opts: BmtrOpts = { realign: true, N: 2, pendant: { sigma: 1.0 }, external: 'carried', beta: 0.1 };
         const res = await runDB(opts, prior, seed, numIter);
         // eslint-disable-next-line no-console
         console.log(`\n=== BMTR subsampled carried resample: accept ${(res.acceptedTotal*100/Math.max(res.attempted,1)).toFixed(1)}% states=${res.distinctStates} pairs=${res.dbPairs} maxDev=${res.maxDev.toFixed(3)} ===`);

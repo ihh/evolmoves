@@ -57,8 +57,27 @@ function alignmentKey(h: History, leafMap: Map<string, number>): string {
         for (const d of subset) cursor[d] += 1; }
     return multiLeafMatchKey(matches);
 }
-function stateKey(h: History, leafMap: Map<string, number>, leafSet: Set<number>): string {
-    return `${topologyKey(h, leafSet)}::${alignmentKey(h, leafMap)}`;
+/** Canonical (bipartition → binned length) signature.  Keying each branch by the bipartition it
+ *  induces (NOT the raw node ids, which are not canonical across regrafts) + its length rounded to
+ *  `binWidth` makes two states that share a topology+alignment but differ in a branch length DISTINCT
+ *  — so a pendant/offset-LENGTH sampling bias shows up as a flux imbalance between length bins within
+ *  a topology, instead of being marginalized away by lumping ([[db-branch-length-must-be-a-state]]). */
+function branchLengthKey(h: History, leafSet: Set<number>, binWidth: number): string {
+    const parts: string[] = [];
+    for (const bk of h.tree) {
+        const [a, b] = parseBranch(bk);
+        const la = [...collectLeavesViaDFS(h, a, b, leafSet)].sort((p, q) => p - q).join(',');
+        const lb = [...collectLeavesViaDFS(h, b, a, leafSet)].sort((p, q) => p - q).join(',');
+        const bip = la < lb ? `${la}|${lb}` : `${lb}|${la}`;
+        const ell = h.branchLength.get(bk) ?? 0;
+        parts.push(`${bip}=${Math.round(ell / binWidth)}`);
+    }
+    parts.sort();
+    return parts.join(';');
+}
+function stateKey(h: History, leafMap: Map<string, number>, leafSet: Set<number>, lenBin?: number): string {
+    const base = `${topologyKey(h, leafSet)}::${alignmentKey(h, leafMap)}`;
+    return lenBin === undefined ? base : `${base}::${branchLengthKey(h, leafSet, lenBin)}`;
 }
 
 const alphabet: Alphabet = ['0', '1'];
@@ -71,7 +90,7 @@ function makeH0(): History {
 }
 const leafMap = new Map([['A', 0], ['B', 1], ['C', 2], ['D', 3]]);
 
-async function runDB(opts: ReattachOpts, prior: (h: History) => number, seed: number, numIter: number) {
+async function runDB(opts: ReattachOpts, prior: (h: History) => number, seed: number, numIter: number, lenBin?: number, topK = 12) {
     const h0 = makeH0();
     const leafSet = new Set<number>();
     for (const name of ['A', 'B', 'C', 'D']) leafSet.add(h0.nodeName.nameToNode.get(name)!);
@@ -79,19 +98,19 @@ async function runDB(opts: ReattachOpts, prior: (h: History) => number, seed: nu
     const timeInState = new Map<string, number>();
     const accepted = new Map<string, number>();
     let attempted = 0, acceptedTotal = 0;
-    let h = h0; let currentKey = stateKey(h, leafMap, leafSet);
+    let h = h0; let currentKey = stateKey(h, leafMap, leafSet, lenBin);
     for (let iter = 0; iter < numIter; iter++) {
         timeInState.set(currentKey, (timeInState.get(currentKey) ?? 0) + 1);
         attempted++;
         const out = await reattachMTM(forkRng(rng), h, params, Infinity, prior, Infinity, opts);
         if (out.accepted) {
-            const proposedKey = stateKey(out.h_prime, leafMap, leafSet);
+            const proposedKey = stateKey(out.h_prime, leafMap, leafSet, lenBin);
             accepted.set(`${currentKey}→${proposedKey}`, (accepted.get(`${currentKey}→${proposedKey}`) ?? 0) + 1);
             h = out.h_prime; currentKey = proposedKey; acceptedTotal++;
         }
     }
     timeInState.set(currentKey, (timeInState.get(currentKey) ?? 0) + 1);
-    const top = [...timeInState.entries()].sort((a, b) => b[1] - a[1]).slice(0, 12).map(([key]) => key);
+    const top = [...timeInState.entries()].sort((a, b) => b[1] - a[1]).slice(0, topK).map(([key]) => key);
     const dbRatios: { nij: number; nji: number; ratio: number }[] = [];
     for (let ii = 0; ii < top.length; ii++) for (let jj = ii + 1; jj < top.length; jj++) {
         const nij = accepted.get(`${top[ii]}→${top[jj]}`) ?? 0;
@@ -121,12 +140,39 @@ describe('reattachMTM detailed-balance gates (w_z weight, \\pgamtm)', () => {
             let s = 0; for (const bk of h.tree) s += Math.log(priorRate) - priorRate * h.branchLength.get(bk)!;
             return s;
         };
-        const opts: ReattachOpts = { realign: true, K: 4, pendant: { rate: 3.0 }, attach: 'uniform' };
+        const opts: ReattachOpts = { realign: true, K: 4, pendant: { sigma: 1.0 }, attach: 'uniform' };
         const res = await runDB(opts, prior, seed, numIter);
         // eslint-disable-next-line no-console
         console.log(`\n=== reattachMTM K=4 resample: accept ${(res.acceptedTotal*100/Math.max(res.attempted,1)).toFixed(1)}% states=${res.distinctStates} pairs=${res.dbPairs} maxDev=${res.maxDev.toFixed(3)} ===`);
         expect(res.acceptedTotal).toBeGreaterThan(100);
         if (res.dbPairs > 0) expect(res.maxDev).toBeLessThan(0.5);
+    }, 3600000);
+
+    // Gate 5 — the TIGHTENED length-resolved gate: the pendant LENGTH is a state coordinate.
+    // Same K=4 resampled-pendant config as Gate 2, but the flux state includes the binned
+    // (bipartition→length) signature, so states that share a topology+alignment but differ in a
+    // branch length are DISTINCT.  A biased pendant/offset-length sampler that Gate 2 marginalized
+    // away shows here as a flux imbalance between length bins within a topology
+    // ([[db-branch-length-must-be-a-state]]).  More iterations + a wider top-K set because the
+    // length-resolved state space is finer.
+    // Gate 5 is SKIPPED: flux-balance is the WRONG tool for validating a CONTINUOUS-length sampler.
+    // MEASURED (2026-07-14, 120k iters, bin=0.2): putting the binned pendant length in the state key
+    // yields 31,004 distinct states ⇒ dbPairs=0 — the continuous length spreads visits so thin that NO
+    // pair of states reaches ≥30 transitions each way, so the test is VACUOUS.  Coarsening the bin →
+    // back to lumping (Gate 2, insufficient — marginalizes the length); millions of iters to get
+    // statistics is impractical.  The correct validation is MARGINAL RECOVERY (compare the sampled
+    // pendant-length distribution to an independent grid/IS reference — no paired-state statistics
+    // needed, and it references the TARGET, not just reversibility).  TODO: build that.
+    // ([[db-branch-length-must-be-a-state]]).
+    it.skip('Gate 5 — length-resolved flux is VACUOUS; use marginal-recovery instead', async () => {
+        const priorRate = 2.0;
+        const prior = (h: History): number => {
+            let s = 0; for (const bk of h.tree) s += Math.log(priorRate) - priorRate * h.branchLength.get(bk)!;
+            return s;
+        };
+        const opts: ReattachOpts = { realign: true, K: 4, pendant: { sigma: 1.0 }, attach: 'uniform' };
+        const res = await runDB(opts, prior, seed, 120000, 0.2, 40);
+        console.log(`\n=== length-resolved (bin=0.2): states=${res.distinctStates} pairs=${res.dbPairs} (dbPairs=0 ⇒ vacuous) ===`);
     }, 3600000);
 
     it('Gate 3 — PGMTM (non-realigning, carried alignment), K=1, flat prior', async () => {

@@ -15,6 +15,15 @@
   // separately via `npm run test:webgpu`, and ignored by Jest) — are excluded;
   // they are entrypoint scripts with intentionally loose typing and reference
   // fast-moving internals.
+  //
+  // ALSO excluded: the MCP server (`ts/mcp/`) and its test — they import the
+  // OPTIONAL `@modelcontextprotocol/sdk` dev-dep, which is not installed in the
+  // default environment (MCP is not used in regular operation).  Jest already
+  // ignores `mcp-server.test.ts` (jest.config.mjs), so leaving them in the
+  // typecheck set only produced recurring `TS2307 Cannot find module` FALSE
+  // ALARMS on every `npm run typecheck`.  Fix the SOURCE of the noise, not each
+  // re-verification.  Install the dev-dep + typecheck `ts/mcp` directly if you
+  // are actually working on the MCP server.
   "extends": "./tsconfig.json",
   "compilerOptions": {
     "target": "es2020",
@@ -24,5 +33,5 @@
     "noEmit": true
   },
   "include": ["ts/**/*.ts"],
-  "exclude": ["node_modules", "ts/experiments", "ts/webgpu"]
+  "exclude": ["node_modules", "ts/experiments", "ts/webgpu", "ts/mcp", "ts/__tests__/mcp-server.test.ts"]
 }
