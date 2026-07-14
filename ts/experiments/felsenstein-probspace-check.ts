@@ -1,13 +1,13 @@
 /**
  * Perf comparison: log-space Felsenstein `ColumnLogProb` vs the rescaled probability-space
- * `columnLogProbProbspace`, at protein scale (8 taxa × ~100-200 columns).  Confirms parity (max |Δ|)
+ * `columnLogProbRescaled`, at protein scale (8 taxa × ~100-200 columns).  Confirms parity (max |Δ|)
  * and reports the ms/call speedup — the probspace pruning removes the per-node, per-symbol
  * `logSumExp` over the substitution block (the transcendental cost of the log-space combine).
  *
  * Usage: EVOLMOVES_DISABLE_WGSL=1 npx tsx ts/experiments/felsenstein-probspace-check.ts
  */
 import { precomputeFelsensteinParams, ColumnLogProb } from '../felsenstein';
-import { columnLogProbProbspace } from '../felsenstein-probspace';
+import { columnLogProbRescaled } from '../felsenstein-probspace';
 import { denseRateMatrixFromJSON } from '../submat';
 import { BranchLengthMap, makeBranchKey, Node, Tree } from '../tree';
 import { NodeSymMap } from '../sequence';
@@ -58,7 +58,7 @@ for (let c = 0; c < NCOLS; c++) {
 let maxDelta = 0;
 for (let c = 0; c < NCOLS; c++) {
   const lr = ColumnLogProb(residueSets[c], columns[c], tree, params, root);
-  const lp = columnLogProbProbspace(residueSets[c], columns[c], tree, params, root);
+  const lp = columnLogProbRescaled(residueSets[c], columns[c], tree, params, root);
   maxDelta = Math.max(maxDelta, Math.abs(lr - lp));
 }
 console.log(`protein 8 taxa × ${NCOLS} cols, alphabet ${A}: max|Δ| = ${maxDelta.toExponential(3)}`);
@@ -71,7 +71,7 @@ function timeIt(fn: () => void, iters: number): number {
 }
 
 const runLog = () => { let s = 0; for (let c = 0; c < NCOLS; c++) s += ColumnLogProb(residueSets[c], columns[c], tree, params, root); return s; };
-const runPs = () => { let s = 0; for (let c = 0; c < NCOLS; c++) s += columnLogProbProbspace(residueSets[c], columns[c], tree, params, root); return s; };
+const runPs = () => { let s = 0; for (let c = 0; c < NCOLS; c++) s += columnLogProbRescaled(residueSets[c], columns[c], tree, params, root); return s; };
 
 // Warm up (JIT).
 for (let w = 0; w < 20; w++) { runLog(); runPs(); }
@@ -81,5 +81,5 @@ const msLog = timeIt(runLog, ITERS);
 const msPs = timeIt(runPs, ITERS);
 
 console.log(`log-space   ColumnLogProb        : ${msLog.toFixed(3)} ms / ${NCOLS}-col MSA  (${(msLog / NCOLS * 1000).toFixed(2)} µs/col)`);
-console.log(`probspace   columnLogProbProbspace: ${msPs.toFixed(3)} ms / ${NCOLS}-col MSA  (${(msPs / NCOLS * 1000).toFixed(2)} µs/col)`);
+console.log(`probspace   columnLogProbRescaled: ${msPs.toFixed(3)} ms / ${NCOLS}-col MSA  (${(msPs / NCOLS * 1000).toFixed(2)} µs/col)`);
 console.log(`speedup: ${(msLog / msPs).toFixed(2)}×`);

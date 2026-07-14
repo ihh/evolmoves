@@ -1,5 +1,5 @@
 import { precomputeFelsensteinParams, ColumnLogProfile, PrecomputedFelsensteinParams } from '../felsenstein';
-import { columnLogProbProbspace, felsensteinMSALogLikelihoodProbspace } from '../felsenstein-probspace';
+import { columnLogProbRescaled, felsensteinMSALogLikelihoodRescaled } from '../felsenstein-probspace';
 import { logSumExp } from '../mathutil';
 import { Tree as _Tree } from '../tree';
 
@@ -117,7 +117,7 @@ function assertColumnParity(
     const colResidues: NodeSymMap = new Map();
     for (const [n] of col) if (residues.has(n)) colResidues.set(n, residues.get(n)!);
     const logRef = logSpaceColumnLogProb(colResidues, col, fix.tree, params, fix.root);
-    const logPs = columnLogProbProbspace(colResidues, col, fix.tree, params, fix.root);
+    const logPs = columnLogProbRescaled(colResidues, col, fix.tree, params, fix.root);
     if (logRef === -Infinity && logPs === -Infinity) continue;
     expect(Number.isFinite(logRef)).toBe(Number.isFinite(logPs));
     const d = Math.abs(logRef - logPs);
@@ -179,7 +179,7 @@ describe('felsenstein-probspace: parity with log-space ColumnLogProb', () => {
     const col = partialColumn([fix.root]);
     const params = precomputeFelsensteinParams(Q, fix.bl, fix.tree, fix.root);
     const logRef = logSpaceColumnLogProb(new Map(), col, fix.tree, params, fix.root);
-    const logPs = columnLogProbProbspace(new Map(), col, fix.tree, params, fix.root);
+    const logPs = columnLogProbRescaled(new Map(), col, fix.tree, params, fix.root);
     expect(Math.abs(logRef - logPs)).toBeLessThan(TOL);
   });
 
@@ -236,7 +236,7 @@ describe('felsenstein-probspace: parity with log-space ColumnLogProb', () => {
     // Log-space reference: sum ColumnLogProb per column.
     let ref = 0;
     for (const col of msa) ref += logSpaceColumnLogProb(ColumnResidues(col, seqs), col, fix.tree, params, fix.root);
-    const ps = felsensteinMSALogLikelihoodProbspace(seqs, msa, fix.tree, params, fix.root);
+    const ps = felsensteinMSALogLikelihoodRescaled(seqs, msa, fix.tree, params, fix.root);
     // eslint-disable-next-line no-console
     console.log(`[probspace] whole-MSA log-L: ref=${ref.toFixed(6)} ps=${ps.toFixed(6)} Δ=${Math.abs(ref - ps).toExponential(3)}`);
     expect(Math.abs(ref - ps)).toBeLessThan(1e-8);
