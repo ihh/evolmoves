@@ -25,7 +25,7 @@
  * `opts.internal` returns the odds-convention internal Forward (without the del/ins totals),
  * matching the internal `logForward` of the log-space class.
  */
-import { Real } from './mathutil';
+import { Real, Util } from './mathutil';
 import { LogProfile } from './felsenstein';
 import { AlignmentEnvelope } from './envelope';
 import { SmidePairHMM, SmideStateIndex } from './smide';
@@ -89,7 +89,7 @@ export function smideProbspaceBandLogForward(
         // The Start terms S->{M,I,D} are raw probs at scale 0; bring them into the incoming
         // (previous-row) frame `exp(prevScale)` so they add coherently with the M/I reads (which
         // come from prevBand @ prevScale).  For j==0 there is no previous row and prevScale==0.
-        const startF = Math.exp(-prevScale);
+        const startF = Util.exp(-prevScale);
 
         // Helper: read previous-row cell (state) at absolute ancestor index i, in prevScale frame.
         // Band cell if xbegin[j-1] <= i < xend[j-1]; staircase D if xend[j-1] <= i < xreach[j-1].
@@ -111,7 +111,7 @@ export function smideProbspaceBandLogForward(
                     pmPrev = prevBand[b]; piPrev = prevBand[b + 1]; pdPrev = prevBand[b + 2];
                 } else if (ip >= prevXend && ip < prevXreach) {
                     // staircase D only
-                    pdPrev = prevDseed * Math.pow(tDD, ip - prevXend);
+                    pdPrev = prevDseed * Util.pow(tDD, ip - prevXend);
                 }
                 let s = (i === 1 && j === 1) ? tSM * startF : 0;
                 s += pmPrev * tMM + piPrev * tIM + pdPrev * tDM;
@@ -132,7 +132,7 @@ export function smideProbspaceBandLogForward(
                     const b = (i - prevXbegin) * 3;
                     pmPrev = prevBand[b]; piPrev = prevBand[b + 1]; pdPrev = prevBand[b + 2];
                 } else if (i >= prevXend && i < prevXreach) {
-                    pdPrev = prevDseed * Math.pow(tDD, i - prevXend);
+                    pdPrev = prevDseed * Util.pow(tDD, i - prevXend);
                 }
                 let s = (i === 0 && j === 1) ? tSI * startF : 0;
                 s += pmPrev * tMI + piPrev * tII + pdPrev * tDI;
@@ -182,7 +182,7 @@ export function smideProbspaceBandLogForward(
             const inv = 1 / rowMax;
             for (let t = 0; t < curBand.length; t++) curBand[t] *= inv;
             curDseed *= inv;
-            rowScale = prevScale + Math.log(rowMax);
+            rowScale = prevScale + Util.log(rowMax);
         }
 
         // Advance the rolling window.
@@ -199,7 +199,7 @@ export function smideProbspaceBandLogForward(
                 endCellM = curBand[b]; endCellI = curBand[b + 1]; endCellD = curBand[b + 2];
             } else if (Lx >= xe && Lx < xreach[j]) {
                 endCellM = 0; endCellI = 0;
-                endCellD = curDseed * Math.pow(tDD, Lx - xe);
+                endCellD = curDseed * Util.pow(tDD, Lx - xe);
             } else {
                 endCellM = 0; endCellI = 0; endCellD = 0;
             }
@@ -213,9 +213,9 @@ export function smideProbspaceBandLogForward(
     if (Lx === 0 && Ly === 0) {
         // finalRowScale == 0; the S->E shortcut is unscaled.
         eSum += tSE;
-        logForwardInternal = Math.log(eSum) + finalRowScale;
+        logForwardInternal = Util.log(eSum) + finalRowScale;
     } else {
-        logForwardInternal = eSum > 0 ? Math.log(eSum) + finalRowScale : -Infinity;
+        logForwardInternal = eSum > 0 ? Util.log(eSum) + finalRowScale : -Infinity;
     }
     return opts?.internal ? logForwardInternal : logForwardInternal + logDelTotal + logInsTotal;
 }

@@ -38,8 +38,12 @@ const UNSEAMED: readonly string[] = [];
 const ALL_TRANSCENDENTAL = [...SEAMED, ...UNSEAMED];
 const TRANSCENDENTAL_RE = new RegExp(`\\bMath\\.(${ALL_TRANSCENDENTAL.join('|')})\\s*\\(`);
 
-/** The migrated, bit-exact modules.  ZERO raw transcendentals — all route through the Util.* seam. */
-const GUARDED_MODULES = ['mathutil.ts', 'tkf.ts', 'hmm.ts', 'felsenstein.ts', 'mcmc.ts', 'mcmc-runner.ts', 'envelope.ts'];
+/** The migrated, bit-exact modules.  ZERO raw transcendentals — all route through the Util.* seam.
+ *  The rescaled probability-space DP kernels (`*-probspace*.ts`) are the production CPU forward/pruning
+ *  kernels as of the log→prob consolidation, so they are chain-affecting and seamed like their log-space
+ *  originals — every one-time profile/branch exponentiation goes through `Util.exp`/`Util.log`. */
+const GUARDED_MODULES = ['mathutil.ts', 'tkf.ts', 'hmm.ts', 'felsenstein.ts', 'mcmc.ts', 'mcmc-runner.ts', 'envelope.ts',
+    'felsenstein-probspace.ts', 'smide-probspace.ts', 'smide-probspace-band.ts', 'smide-probspace-traceback.ts'];
 
 /**
  * Documented exceptions: an UN-SEAMED transcendental in a guarded module that is genuinely OFF the bit-exact
@@ -69,6 +73,7 @@ function isExempt(rel: string): boolean {
     return rel.includes('__tests__/') || rel.endsWith('.test.ts') || rel.endsWith('.d.ts')
         || rel.startsWith('webgpu/')        // GPU/WGSL is f32 by definition — never a bit-exact path
         || rel.startsWith('experiments/')   // one-off benchmarks/diagnostics, not the chain
+        || rel.startsWith('benchmarks/')     // cross-tool benchmark harness (log parsers, adapters), not the chain
         || rel === 'detmath.ts';            // the seam's own Math.* FALLBACK (used only when wasm is absent)
 }
 

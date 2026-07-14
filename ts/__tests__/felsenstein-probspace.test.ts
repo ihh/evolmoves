@@ -1,5 +1,17 @@
-import { precomputeFelsensteinParams, ColumnLogProb, PrecomputedFelsensteinParams } from '../felsenstein';
+import { precomputeFelsensteinParams, ColumnLogProfile, PrecomputedFelsensteinParams } from '../felsenstein';
 import { columnLogProbProbspace, felsensteinMSALogLikelihoodProbspace } from '../felsenstein-probspace';
+import { logSumExp } from '../mathutil';
+import { Tree as _Tree } from '../tree';
+
+// The genuine LOG-SPACE column log-likelihood (the old `ColumnLogProb` body): `logSumExp(logPi + rootLogProfile)`.
+// `ColumnLogProb` itself now DELEGATES to the probspace kernel (log→prob consolidation), so it can no longer
+// serve as the parity oracle — we anchor against `ColumnLogProfile`, which is still the log-space pruning.
+function logSpaceColumnLogProb(
+  colResidues: NodeSymMap, col: MSAColumn, tree: _Tree, params: PrecomputedFelsensteinParams, root: Node,
+): number {
+  const prof = ColumnLogProfile(colResidues, col, tree, params, root);
+  return logSumExp(params.logPi.map((lp, i) => lp + prof[i]));
+}
 import { DenseRateMatrix, denseRateMatrixFromJSON, RateMatrix } from '../submat';
 import { BranchLengthMap, makeBranchKey, Node, Tree } from '../tree';
 import { createDummyAlphabetMapping, NodeSymMap, NodeSeqMap } from '../sequence';
@@ -104,7 +116,7 @@ function assertColumnParity(
   for (const residues of leafResidueSets) {
     const colResidues: NodeSymMap = new Map();
     for (const [n] of col) if (residues.has(n)) colResidues.set(n, residues.get(n)!);
-    const logRef = ColumnLogProb(colResidues, col, fix.tree, params, fix.root);
+    const logRef = logSpaceColumnLogProb(colResidues, col, fix.tree, params, fix.root);
     const logPs = columnLogProbProbspace(colResidues, col, fix.tree, params, fix.root);
     if (logRef === -Infinity && logPs === -Infinity) continue;
     expect(Number.isFinite(logRef)).toBe(Number.isFinite(logPs));
@@ -166,7 +178,7 @@ describe('felsenstein-probspace: parity with log-space ColumnLogProb', () => {
     // Column with only the root node present, no leaf residues: fully ambiguous.
     const col = partialColumn([fix.root]);
     const params = precomputeFelsensteinParams(Q, fix.bl, fix.tree, fix.root);
-    const logRef = ColumnLogProb(new Map(), col, fix.tree, params, fix.root);
+    const logRef = logSpaceColumnLogProb(new Map(), col, fix.tree, params, fix.root);
     const logPs = columnLogProbProbspace(new Map(), col, fix.tree, params, fix.root);
     expect(Math.abs(logRef - logPs)).toBeLessThan(TOL);
   });
@@ -223,7 +235,7 @@ describe('felsenstein-probspace: parity with log-space ColumnLogProb', () => {
     }
     // Log-space reference: sum ColumnLogProb per column.
     let ref = 0;
-    for (const col of msa) ref += ColumnLogProb(ColumnResidues(col, seqs), col, fix.tree, params, fix.root);
+    for (const col of msa) ref += logSpaceColumnLogProb(ColumnResidues(col, seqs), col, fix.tree, params, fix.root);
     const ps = felsensteinMSALogLikelihoodProbspace(seqs, msa, fix.tree, params, fix.root);
     // eslint-disable-next-line no-console
     console.log(`[probspace] whole-MSA log-L: ref=${ref.toFixed(6)} ps=${ps.toFixed(6)} Δ=${Math.abs(ref - ps).toExponential(3)}`);

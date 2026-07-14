@@ -21,12 +21,12 @@
  * is IDENTICAL to the log-space path — call {@link precomputeFelsensteinParams} exactly as the
  * log-space code does and pass the result in.  Only the CLV combine recurrence differs.
  */
-import { Real } from './mathutil';
+import { Real, Util } from './mathutil';
 import * as math from 'mathjs';
 import { Node, Tree, SubtreeRoot, makeBranchKey } from './tree';
 import { NodeSymMap, NodeSeqMap } from './sequence';
 import { MSAColumn, ColumnNodes, ColumnResidues } from './msa';
-import { PrecomputedFelsensteinParams } from './felsenstein';
+import type { PrecomputedFelsensteinParams } from './felsenstein';
 
 /**
  * Flatten a `blockSize × blockSize` mathjs log-exponential block to a row-major PROBABILITY-space
@@ -43,7 +43,7 @@ function flatProbExp(m: math.Matrix, blockSize: number): Float64Array {
     f = new Float64Array(blockSize * blockSize);
     for (let i = 0; i < blockSize; i++) {
       const ri = arr[i];
-      for (let j = 0; j < blockSize; j++) f[i * blockSize + j] = Math.exp(ri[j]);
+      for (let j = 0; j < blockSize; j++) f[i * blockSize + j] = Util.exp(ri[j]);
     }
     _flatProbExpCache.set(m, f);
   }
@@ -121,7 +121,7 @@ function columnProbspaceRootCLV(
     if (mx > 0 && Number.isFinite(mx)) {
       const inv = 1 / mx;
       for (let a = 0; a <= maxSymIndex; a++) nodeClv[a] *= inv;
-      logScale[node] = childLogScaleSum + Math.log(mx);
+      logScale[node] = childLogScaleSum + Util.log(mx);
     } else {
       logScale[node] = childLogScaleSum;
     }
@@ -149,10 +149,10 @@ export function columnLogProbProbspace(
   // Σ_a π_a · clv[a] in probability space (π_a = exp(logPi[a])), then log + the accumulated scale.
   let sum = 0;
   for (let a = 0; a < clv.length; a++) {
-    const pi = Math.exp(logPi[a]);
+    const pi = Util.exp(logPi[a]);
     sum += pi * clv[a];
   }
-  return sum > 0 ? Math.log(sum) + logScale : -Infinity;
+  return sum > 0 ? Util.log(sum) + logScale : -Infinity;
 }
 
 /**

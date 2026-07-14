@@ -64,3 +64,47 @@ retro-fixed to drop its per-cell `envelope.visits()` (the log-space `SmideForwar
 Also to resolve at consolidation (a PRE-EXISTING bug the traceback work surfaced, not introduced): the log-space
 band-compact Forward and the log-space full-matrix Forward disagree by ~1e-3 on a TRANSPOSED banded envelope
 (a staircase-vs-`visits` convention gap). Pick one convention when the winners are chosen.
+
+## Consolidation progress (Option A — staged, one kernel-family per window)
+
+Chosen: **A** (switch production CPU to probspace, re-baseline, delete log). Staged because it is DB-critical +
+re-baselines the live ledger; each window swaps ONE kernel-family end-to-end (TS + Rust/WASM), validated by the
+existing parity gates (which PROVE probspace == log to ~1e-12 ⇒ the swap is DB-safe: fwd + rev of every move use
+the same kernel, so the target is perturbed only by ~1e-13), then re-baselines the local trajectory goldens.
+
+**Window 1 — Felsenstein / `ColumnLogProb` → probspace. DONE (2026-07-13).**
+- TS: `ColumnLogProb` now delegates to `columnLogProbProbspace` (felsenstein.ts) — all ~36 TS callers + the
+  felsenstein-wasm TS fallback loop inherit it. The per-symbol PSWM profile path (`ColumnLogProfile` /
+  `logRootProfile`) stays log-space (it is an INPUT to the SMIDE forward, consistent fwd/rev; a probspace profile
+  variant is a later increment when the log Felsenstein is deleted).
+- Rust/WASM: `felsenstein_batch_columns_log_prob` + `felsenstein_column_log_prob` (wasm_api.rs) loop
+  `column_log_prob_probspace` (exp the per-branch log-matrices + π ONCE, per-node mul-add + rescale). Rebuilt.
+  This is the tier the default jest suite actually runs, so it is what moves the substitution likelihood.
+- Det-seam fix (a PRE-EXISTING red the earlier probspace commits left): the probspace kernels used raw `Math.exp`/
+  `Math.log`; now that `felsenstein-probspace.ts` is chain-affecting they route through the `Util.*` det seam
+  (Util.exp wraps Math.exp ⇒ ZERO value change; the seam is the cross-platform-determinism indirection point). All
+  four `*-probspace*.ts` seamed + added to `GUARDED_MODULES`; `benchmarks/` (harness tooling, like `experiments/`)
+  exempted in the detmath guard.
+- Parity re-anchor: `felsenstein-probspace.test.ts` used `ColumnLogProb` as its log oracle — now that ColumnLogProb
+  IS probspace, it anchors against `ColumnLogProfile` (still log-space) instead. Still green (protein max|Δ| 7e-15).
+- Re-baseline: the 2 trajectory goldens (`branch-length-migration`, `attachment-proposal`) regenerated. **Clean
+  signature**: only the `logHR_bits` shifted in their LOW byte (~1e-13); ZERO accept/reject flips ⇒ ZERO trajectory
+  divergence in these fixtures. Confirms the swap is a pure precision refinement with no behavioural impact.
+- Fast suite: 2859 pass; the only failures are pre-existing/env — `ledger-sqlite-store` (native binding),
+  `mcp-server` (missing SDK dep), `benchmarks` (missing `benchmarks/fixtures/*.log`), `ts/benchmarks/spec.ts`
+  (a non-test file matched by the glob). NONE from the swap.
+
+**Remaining windows:**
+1. SMIDE result-only forward (`getLogForward` / `forwardLikelihoodLinearSpace`) → probspace, TS + Rust; measure.
+2. SMIDE traceback (D&C) → probspace — DB-critical (score + path must come from ONE forward; the probspace
+   traceback's same-seed-path-identity gate is the proof). TS + Rust + WASM linspace.
+3. Band-compact swap + resolve the transposed-banded convention gap (above).
+4. Delete the dead log-space CPU DP kernels; re-anchor any remaining log-oracle parity tests (as done for
+   felsenstein) or re-anchor to cross-tier TS-vs-WASM parity; add a probspace Felsenstein PROFILE variant so the
+   log `computeFelsensteinMatrix` can also go.
+5. **LIVE-LEDGER operational re-baseline (NOT a code change — flagged for the human).** The ledger content-addresses
+   the MANIFEST (`manifestDigest`), not a forward-likelihood value, so no LOCAL test hard-pins a kernel value
+   beyond the 2 trajectory goldens (re-baselined here). BUT api.evolbrew.org is live: recomputing an EXISTING block
+   from its manifest now yields a ~1e-13-divergent sampled state ⇒ the block's bit-exact re-verification fails.
+   Deciding the migration (grandfather old blocks? version/code-hash bump? redeploy all clients atomically?) is an
+   operational decision on a live production system, not a blind autonomous step — surface it before executing.
