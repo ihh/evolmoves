@@ -16,7 +16,7 @@ use wasm_bindgen::prelude::*;
 
 use crate::envelope::{
     make_alignment_banded_envelope, CoordEnvelope, Envelope, FullEnvelope, LocalAlignmentEnvelope,
-    StatePathEnvelope, STATE_D,
+    StatePathEnvelope, STATE_D, STATE_E, STATE_I, STATE_M, STATE_S,
 };
 use crate::felsenstein::{column_log_prob, column_log_profile_into, FelsensteinParams, FelsensteinScratch};
 // Rescaled probability-space column pruning — the production CPU kernel for the batch/single
@@ -45,6 +45,7 @@ use crate::smide::{
     smide_forward_likelihood_linear_space, smide_forward_traceback_linear_space,
     SmideForwardBandCompact, SmideForwardMatrix,
 };
+use crate::smide_probspace::{build_probspace_forward_matrix, ProbspaceForwardMatrix};
 use crate::tree::{parse_branch, Tree, make_branch_key};
 use rustc_hash::FxHashMap;
 
@@ -211,6 +212,81 @@ impl SmideForwardMatrixWasm {
     }
 }
 
+/// Rescaled probability-space FULL-envelope `SmideForwardMatrix` exposed across
+/// the WASM boundary (log→prob consolidation, Window 3;
+/// doc/findings/probspace-conversion-2026-07-13.md).  The transcendental-free
+/// counterpart of [`SmideForwardMatrixWasm`]'s `Full` variant: the DP runs in
+/// linear probability space (per-row rescale), and the SAME TS callers read
+/// `get_log_forward()` + per-cell `get_log_f(i,j,state)` (for the TS
+/// `smideTraceback` walk) with an IDENTICAL interface.  `get_log_f` computes
+/// `ln(F)+cum_scale` lazily per query — only the O(path) cells the traceback
+/// visits pay a log, so the forward stays transcendental-free.  Value-consistent
+/// with the log matrix to ~1e-12, so the sampled path + its normalizer are
+/// DB-safe to ~1e-13.  FULL-envelope only.
+#[wasm_bindgen]
+pub struct SmideProbspaceForwardMatrixWasm {
+    inner: ProbspaceForwardMatrix,
+}
+
+#[wasm_bindgen]
+impl SmideProbspaceForwardMatrixWasm {
+    /// Total log-Forward likelihood (= internal + logDelTotal + logInsTotal).
+    pub fn get_log_forward(&self) -> f64 {
+        self.inner.log_forward_internal + self.inner.log_del_total + self.inner.log_ins_total
+    }
+
+    /// Log forward at `(i, j, state)` — bridge to TS `getLogF`, matching
+    /// `SmideForwardMatrix::get_log_f` exactly (E → internal; S → origin; M/I/D →
+    /// `ln(F)+cum_scale`; out-of-bounds / zero-mass → −∞).
+    pub fn get_log_f(&self, i: u32, j: u32, state: u8) -> f64 {
+        let m = &self.inner;
+        let (iu, ju) = (i as usize, j as usize);
+        if iu > m.lx || ju > m.ly {
+            return NEG_INF;
+        }
+        match state {
+            s if s == STATE_S => {
+                if iu == 0 && ju == 0 {
+                    0.0
+                } else {
+                    NEG_INF
+                }
+            }
+            s if s == STATE_E => {
+                if iu == m.lx && ju == m.ly {
+                    m.log_forward_internal
+                } else {
+                    NEG_INF
+                }
+            }
+            // F index: M→0, I→1, D→2 (mirroring the log SmideForwardMatrix::get_log_f).
+            s if s == STATE_M || s == STATE_I || s == STATE_D => {
+                let off = if s == STATE_M {
+                    0
+                } else if s == STATE_I {
+                    1
+                } else {
+                    2
+                };
+                let p = m.f[(iu * (m.ly + 1) + ju) * 3 + off];
+                if p > 0.0 {
+                    p.ln() + m.cum_scale[iu]
+                } else {
+                    NEG_INF
+                }
+            }
+            _ => NEG_INF,
+        }
+    }
+
+    pub fn lx(&self) -> u32 {
+        self.inner.lx as u32
+    }
+    pub fn ly(&self) -> u32 {
+        self.inner.ly as u32
+    }
+}
+
 /// Deterministic reversible matrix exponential `exp(Q·t)` exposed across the
 /// WASM boundary — the keystone of the bit-identical-ledger program
 /// (`doc/plans/wasm-everywhere.md` M1).  Owns the ONE-time symmetric
@@ -320,6 +396,36 @@ pub fn smide_forward_full_wasm(
         t, log_sub, log_ins, log_del, &x, &y, &env, alphabet_size, block_size,
     ));
     Some(SmideForwardMatrixWasm { inner })
+}
+
+/// Build a `SmideProbspaceForwardMatrixWasm` over a `FullEnvelope` — the
+/// transcendental-free rescaled-probability-space analog of
+/// `smide_forward_full_wasm` (log→prob consolidation, Window 3).  Returns the
+/// retained probspace matrix so the TS caller reads `get_log_forward()` +
+/// `get_log_f(i,j,state)` (for the `smideTraceback` walk) with the identical
+/// interface.  FULL-envelope only (the `FullEnvelope` is implicit in the DP —
+/// no `visits()` per cell).
+#[wasm_bindgen]
+#[allow(clippy::too_many_arguments)]
+pub fn smide_probspace_forward_full_wasm(
+    log_trans: &[f64],
+    log_sub: &[f64],
+    log_ins: &[f64],
+    log_del: &[f64],
+    x_log_profile: &[f64],
+    y_log_profile: &[f64],
+    alphabet_size: usize,
+    block_size: usize,
+    lx: usize,
+    ly: usize,
+) -> Option<SmideProbspaceForwardMatrixWasm> {
+    let t = unpack_log_trans(log_trans)?;
+    let x = unpack_log_profile(x_log_profile, lx, alphabet_size)?;
+    let y = unpack_log_profile(y_log_profile, ly, alphabet_size)?;
+    let inner = build_probspace_forward_matrix(
+        &t, log_sub, log_ins, log_del, &x, &y, alphabet_size, block_size,
+    );
+    Some(SmideProbspaceForwardMatrixWasm { inner })
 }
 
 /// Build a `SmideForwardMatrixWasm` over an

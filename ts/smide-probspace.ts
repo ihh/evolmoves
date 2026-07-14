@@ -73,11 +73,11 @@ export function smideProbspacePrep(hmm: SmidePairHMM, x: LogProfile, y: LogProfi
  *  `F[i][j]` = `[pM, pI, pD]` in linear probability space, scaled by `exp(cumScale[i])`; `logForwardInternal`
  *  is the odds-convention absorbing Forward (the `SmideForwardMatrix.logForward` / internal `getLogF(Lx,Ly,E)`
  *  — WITHOUT the del/ins totals).  FULL-envelope only. */
-interface ProbspaceForwardMatrix {
+export interface ProbspaceForwardMatrix {
     F: number[][][]; cumScale: number[]; logForwardInternal: Real; logDelTotal: Real; logInsTotal: Real;
 }
 
-function buildProbspaceForwardMatrix(hmm: SmidePairHMM, x: LogProfile, y: LogProfile, envelope: AlignmentEnvelope): ProbspaceForwardMatrix {
+export function buildProbspaceForwardMatrix(hmm: SmidePairHMM, x: LogProfile, y: LogProfile, envelope: AlignmentEnvelope): ProbspaceForwardMatrix {
     const Lx = x.length, Ly = y.length;
     const { trans, pxOdds, py, exd, eyi, logDelTotal, logInsTotal } = smideProbspacePrep(hmm, x, y);
     const A = hmm.getAlphabet().length;
