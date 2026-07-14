@@ -184,7 +184,7 @@
   {
     "iter": 13,
     "moveType": "alignSubtree",
-    "logHR_bits": "0000000000a0fb3c",
+    "logHR_bits": "0000000000a0f73c",
     "accepted": true,
     "branches": {
       "2": "e0ec3c5ca04caa3f",
@@ -408,7 +408,7 @@
   {
     "iter": 29,
     "moveType": "alignSubtree",
-    "logHR_bits": "000000000000f23c",
+    "logHR_bits": "000000000000f43c",
     "accepted": true,
     "branches": {
       "6": "283af73d4b99f13f",

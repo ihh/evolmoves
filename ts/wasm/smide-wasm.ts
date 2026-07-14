@@ -22,7 +22,7 @@ import { getWasmModuleSync } from './wasm-loader';
 import { debugFlag, DEBUG_CHANNELS } from '../debug-flags';
 import { getBackend } from '../backend-policy';
 import { timedAsync, bumpPerf } from '../perf-counters';
-import { Integer, Real, RandomNumberGenerator } from '../mathutil';
+import { Integer, Real, RandomNumberGenerator, Util } from '../mathutil';
 import { ForkedRng } from '../rng';
 import {
     SmideForwardMatrix,
@@ -33,6 +33,7 @@ import {
     forwardLikelihoodLinearSpace,
     smideForwardTracebackLinearSpace,
 } from '../smide';
+import { buildProbspaceForwardMatrix, ProbspaceForwardMatrix } from '../smide-probspace';
 import { LogProfile, StatePath } from '../hmm';
 import type { WebGPUHost } from '../webgpu/host';
 import { AlignmentEnvelope } from '../envelope';
@@ -70,6 +71,21 @@ interface WasmLinSpaceMatrix {
 
 interface WasmModule {
     smide_forward_full_wasm(
+        log_trans: Float64Array,
+        log_sub: Float64Array,
+        log_ins: Float64Array,
+        log_del: Float64Array,
+        x_log_profile: Float64Array,
+        y_log_profile: Float64Array,
+        alphabet_size: number,
+        block_size: number,
+        lx: number,
+        ly: number,
+    ): WasmSmideMatrix | undefined;
+    /** Rescaled-probspace FULL-envelope Forward (log→prob consolidation, Window 3): the
+     *  transcendental-free analog of `smide_forward_full_wasm`, exposing the same
+     *  get_log_forward/get_log_f/lx/ly (so it backs a WasmBackedForward unchanged). */
+    smide_probspace_forward_full_wasm(
         log_trans: Float64Array,
         log_sub: Float64Array,
         log_ins: Float64Array,
@@ -261,6 +277,66 @@ class WasmBackedForward implements SmideForwardLike {
      *  (wasm-bindgen `free()` nulls the ptr).  See SmideForwardLike.free. */
     free(): void {
         this.wasm.free?.();
+    }
+}
+
+/**
+ * FULL-envelope rescaled-probability-space SMIDE Forward — the TS drop-in for the
+ * log-space full-matrix {@link SmideForwardMatrix}, materializing the O(Lx·Ly)
+ * matrix ONCE in linear probability space (per-row rescale) instead of log space,
+ * so the DP hot loop is transcendental-free (~1.9–8.8× the log kernel;
+ * doc/findings/probspace-conversion-2026-07-13.md, "Window 3").
+ *
+ * The three externally-used reads all come from the single retained matrix, so the
+ * sampler (`traceback`) and its normalizer (`getLogForward` / the internal
+ * `getLogF(Lx,Ly,E)` that logAlignNodesProb divides by) are mutually consistent to
+ * ~1e-13 — detailed-balance-safe by the same-forward proof (the probspace value
+ * matches log to ~1e-12, and `traceback` reuses the identical {@link smideTraceback}
+ * walk on the probspace F, so for a given rng it samples the path the log full-matrix
+ * traceback would, to a ~1e-13 tie: {@link smideProbspaceForwardMatrixTraceback}'s
+ * gate `smide-probspace-matrix-traceback.test.ts`).
+ *
+ * FULL-envelope only (the probspace band-compact path is a separate kernel); the
+ * caller routes banded/local/minimal envelopes to {@link SmideForwardMatrix}.
+ */
+class ProbspaceBackedForward implements SmideForwardLike {
+    private m: ProbspaceForwardMatrix;
+    private logTrans: Real[][];
+    private lxVal: number;
+    private lyVal: number;
+
+    constructor(hmm: TKF92JointPairHMM, x: LogProfile, y: LogProfile, env: AlignmentEnvelope) {
+        this.m = buildProbspaceForwardMatrix(hmm, x, y, env);
+        this.logTrans = hmm.getLogTransitionMatrix();
+        this.lxVal = x.length;
+        this.lyVal = y.length;
+    }
+
+    /** Full log-Forward (odds-convention internal + the path-independent del/ins totals). */
+    getLogForward(): Real {
+        return this.m.logForwardInternal + this.m.logDelTotal + this.m.logInsTotal;
+    }
+
+    /** Odds-convention internal Forward at cell (i,j,state), read off the retained probspace
+     *  matrix.  Matches {@link SmideForwardMatrix.getLogF}: at E it returns the internal
+     *  absorbing Forward (what logAlignNodesProb divides by — NOT the del/ins-inclusive total);
+     *  at S the origin; interior M/I/D from `log(F)+cumScale`. */
+    getLogF(i: Integer, j: Integer, state: SmideStateIndex): Real {
+        if (state === SmideStateIndex.SmideStateE)
+            return (i === this.lxVal && j === this.lyVal) ? this.m.logForwardInternal : -Infinity;
+        if (state === SmideStateIndex.SmideStateS)
+            return (i === 0 && j === 0) ? 0 : -Infinity;
+        const p = this.m.F[i][j][state - 1];
+        return p > 0 ? Util.log(p) + this.m.cumScale[i] : -Infinity;
+    }
+
+    traceback(rng: RandomNumberGenerator): { path: StatePath; logProb: Real } {
+        const F = this.m.F, cumScale = this.m.cumScale;
+        const getLogF = (i: number, j: number, s: SmideStateIndex): Real => {
+            const p = F[i][j][s - 1];
+            return p > 0 ? Util.log(p) + cumScale[i] : -Infinity;
+        };
+        return smideTraceback(this.lxVal, this.lyVal, getLogF, this.logTrans, rng);
     }
 }
 
@@ -711,8 +787,14 @@ export function makeSmideForward(
     }
     if (!wasmAvailable()) {
         recordTier('forward', 'ts');
-        // TS fallback: identical to the existing call site.
         const env = MakeEnvelope(x.length, y.length, jointHMM, guidepair, K, envCoords);
+        // FULL envelope ⇒ the transcendental-free probspace full-matrix backing (its sampler +
+        // normalizer come from ONE matrix, DB-safe to ~1e-13 — see ProbspaceBackedForward).  A
+        // banded/local envelope stays on the log SmideForwardMatrix until the probspace band-compact
+        // path lands (the pre-existing transposed-banded convention gap, tracked separately).
+        if (K === Infinity && envCoords === null) {
+            return new ProbspaceBackedForward(jointHMM, x, y, env);
+        }
         return new SmideForwardMatrix(jointHMM, x, y, env);
     }
 
@@ -795,8 +877,13 @@ export function makeSmideForward(
             K,
         );
     } else {
-        // Full envelope.
-        wasm = mod.smide_forward_full_wasm(
+        // Full envelope — the transcendental-free rescaled-probspace kernel (log→prob
+        // consolidation, Window 3).  Value-consistent with the log kernel to ~1e-12; its
+        // matrix backs the SAME WasmBackedForward (get_log_forward/get_log_f/lx/ly + the TS
+        // smideTraceback walk), so sampler + normalizer stay mutually consistent to ~1e-13
+        // (DB-safe).  Multi-site-class block emissions (blockSize != A) are handled by the
+        // probspace prep identically; nothing special-cased.
+        wasm = mod.smide_probspace_forward_full_wasm(
             packed.logTransFlat,
             packed.logSubFlat,
             packed.logInsFlat,

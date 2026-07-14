@@ -125,7 +125,7 @@ the same kernel, so the target is perturbed only by ~1e-13), then re-baselines t
   So the `batch-reattach-reduction` (sampled-pendant) tests are unaffected by Window 2 because Window 2 did not
   touch `reattachWeight`'s (still-log, traceback-coupled) forward — NOT because `reattachWeight` avoids DP.
 
-**Window 3 — SMIDE traceback → probspace. IN PROGRESS (2026-07-13). The DB-critical window; NOT a wiring swap.**
+**Window 3 — SMIDE traceback → probspace. FULL-MATRIX PATH DONE (2026-07-14); linspace path + coordinated set remain. The DB-critical window; NOT a wiring swap.**
 - **The discovery that reshaped it:** the DEFAULT production forward path is the FULL MATRIX
   (`forwardMemoryBudget = Infinity`, `smide-wasm.ts:189`) — its traceback is a MATERIALISED-MATRIX backward
   walk (`SmideForwardMatrix.traceback` → `smideTraceback`), with its own RNG-draw order. The probspace
@@ -145,18 +145,33 @@ the same kernel, so the target is perturbed only by ~1e-13), then re-baselines t
   **path-bit-identical** (validated 0% mismatch DNA+protein, same seed) + logProb self-consistent to <1e-8
   (`smide-probspace-matrix-traceback.test.ts`). FULL-envelope only. NOT yet wired into production (pure
   reference-tier addition; no behaviour change).
-- **Remaining Part 2 (wire + Rust + validate):** wire the full-matrix backing (`SmideForwardMatrix` result-only
-  callers that also traceback — the AlignNodes/SplitAndAlign path via `makeSmideForward{,Async}`) to
-  `smideProbspaceForwardMatrixTraceback` + `smideProbspaceLogForward` TOGETHER; port the equivalent to the Rust
-  full-matrix wasm entry (the tier jest runs) + `npm run build:wasm`; re-baseline the 2 trajectory goldens
-  (expect only ~1e-13 logHR low-byte shifts / zero accept flips, like windows 1-2) + run the alignment-move DB
-  gates. The finite-budget LINSPACE path (`LinearSpaceBackedForward`/`WasmLinSpaceBackedForward` +
-  `forwardLikelihoodLinearSpace`) is the SEPARATE, already-approximate-to-~1e-10 pair — swap it to
-  `smideProbspaceForwardTraceback` + `smideProbspaceLogForwardLinear` in the same window. NOTE: the full-matrix
-  log self-consistency is currently BIT-EXACT (one matrix), so probspace makes it ~1e-8 — a real (negligible,
-  parity-proven) change to a currently-bit-exact DB path, which is why the goldens re-baseline.
-- **Also here:** `tkf92PairForward` + the summed-out `base_explicit`/`summedOut_B` forwards swap as a
-  coordinated set (deferred from window 2 — the ≤1e-8 identity + ≤1e-12 normalizer bind them together).
+- **Part 2 (full-matrix production path — both backings) DONE (2026-07-14).** The full-matrix SMIDE forward is
+  now probspace at BOTH of its `makeSmideForward` backings, sampler + normalizer swapped together per backing:
+  - **TS fallback** (`!wasmAvailable()`, FULL envelope): a new `ProbspaceBackedForward` (`ts/wasm/smide-wasm.ts`)
+    — builds `buildProbspaceForwardMatrix` ONCE; `getLogForward`/`getLogF(E)` read `logForwardInternal`,
+    `traceback` reuses `smideTraceback` over the probspace `F` (= `smideProbspaceForwardMatrixTraceback`'s
+    construction). Banded/local/minimal TS fallback stays on the log `SmideForwardMatrix` (probspace band-compact
+    is the next window). Wired only for `K === Infinity && envCoords === null`.
+  - **WASM full path** (the tier jest actually runs): a new Rust `build_probspace_forward_matrix` (retains
+    `f`+`cum_scale`; `probspace_log_forward_full` now delegates to it) + a wasm_bindgen struct
+    `SmideProbspaceForwardMatrixWasm` (lazy `get_log_f` = `ln(F)+cum_scale`, only the O(path) traceback cells pay
+    a log ⇒ forward stays transcendental-free; `get_log_forward`/`lx`/`ly` identical to the log struct) + the
+    factory `smide_probspace_forward_full_wasm`. `makeSmideForward`'s full-envelope branch calls it; the SAME
+    `WasmBackedForward` wraps it (traceback stays TS via `smideTraceback` reading `get_log_f`) — so no Rust
+    backward-walk was needed. `npm run build:wasm` done.
+  - **Validation (DB-safe):** Rust lib parity (`probspace_full_and_linear_match_logspace_{dna,protein}`) green;
+    `mcmc.test.ts` (the canonical WASM↔TS Forward drift catcher) + `_diag_wasm_getlogf_parity` (WASM-probspace vs
+    TS-probspace, 9 dp) green; fast suite 2872 pass (only the 4 pre-existing env fails). **Both trajectory
+    goldens re-baselined CLEAN**: over the full 30- and 40-move chains — moveType diffs 0, ACCEPT FLIPS 0, post-move
+    branch-length (state) diffs 0, new-NaN 0, max|ΔlogHR| = **8.9e-16 / 1.8e-15** (last ~1 ULP). I.e. the entire
+    trajectory is byte-identical except the insignificant bits of logHR — the currently-bit-exact-self-consistent
+    full-matrix path becomes ~1e-15 self-consistent, parity-proven DB-safe ([[reason-dont-experiment-for-db]]).
+- **Remaining in Window 3 (Part 2c + coordinated set):** the finite-budget LINSPACE path
+  (`LinearSpaceBackedForward`/`WasmLinSpaceBackedForward` + `forwardLikelihoodLinearSpace`) → `smideProbspaceForwardTraceback`
+  + `smideProbspaceLogForwardLinear` (the TS + Rust D&C probspace traceback already exist; check the Rust D&C is
+  wasm-exported). Plus `tkf92PairForward` + the summed-out `base_explicit`/`summedOut_B` forwards as a coordinated
+  set (deferred from window 2 — the ≤1e-8 identity + ≤1e-12 normalizer bind them together). NOTE the full-matrix
+  log self-consistency WAS bit-exact (one matrix) ⇒ probspace makes it ~1e-15 (why the goldens re-baselined).
 2. Band-compact swap + resolve the transposed-banded convention gap (above).
 3. Delete the dead log-space CPU DP kernels; re-anchor any remaining log-oracle parity tests (as done for
    felsenstein) or re-anchor to cross-tier TS-vs-WASM parity; add a probspace Felsenstein PROFILE variant so the

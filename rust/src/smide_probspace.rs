@@ -150,6 +150,26 @@ const I: usize = STATE_I as usize;
 const D: usize = STATE_D as usize;
 const E: usize = STATE_E as usize;
 
+/// The retained rescaled-probspace full Forward matrix + its per-row cumulative
+/// log-scale — the shared core of the result-only [`probspace_log_forward_full`]
+/// and the WASM-exposed [`crate::wasm_api::SmideProbspaceForwardMatrix`] (whose
+/// lazy `get_log_f` reads `ln(F[i][j][s]) + cum_scale[i]`, so the TS
+/// `smideTraceback` walk over it samples the SAME path the log full-matrix
+/// traceback would — DB-safe to ~1e-13).  Mirrors the TS `ProbspaceForwardMatrix`
+/// (`ts/smide-probspace.ts:buildProbspaceForwardMatrix`).  FULL-envelope only.
+pub struct ProbspaceForwardMatrix {
+    /// Flat row-major `F[(i*(ly+1) + j)*3 + s]`: linear-space cell mass, scaled by
+    /// `exp(cum_scale[i])`; `s ∈ {M=0, I=1, D=2}`.
+    pub f: Vec<f64>,
+    pub cum_scale: Vec<f64>,
+    /// Odds-convention absorbing Forward (the internal `get_log_f(Lx,Ly,E)` — WITHOUT del/ins totals).
+    pub log_forward_internal: f64,
+    pub log_del_total: f64,
+    pub log_ins_total: f64,
+    pub lx: usize,
+    pub ly: usize,
+}
+
 /// Full-matrix rescaled probability-space log-Forward — matches
 /// `SmideForwardMatrix::get_log_forward()` (and the TS
 /// `smideProbspaceLogForward`) to ~1e-12.
@@ -168,6 +188,27 @@ pub fn probspace_log_forward_full(
     alphabet_size: usize,
     block_size: usize,
 ) -> f64 {
+    let m = build_probspace_forward_matrix(
+        log_trans, log_sub, log_ins, log_del, x_log_profile, y_log_profile, alphabet_size,
+        block_size,
+    );
+    m.log_forward_internal + m.log_del_total + m.log_ins_total
+}
+
+/// Build + retain the rescaled-probspace full Forward matrix (see
+/// [`ProbspaceForwardMatrix`]).  The DP body is identical to the result-only
+/// forward; it just keeps `f` + `cum_scale` for the WASM traceback backing.
+#[allow(clippy::too_many_arguments)]
+pub fn build_probspace_forward_matrix(
+    log_trans: &LogTrans5,
+    log_sub: &[f64],
+    log_ins: &[f64],
+    log_del: &[f64],
+    x_log_profile: &LogProfile,
+    y_log_profile: &LogProfile,
+    alphabet_size: usize,
+    block_size: usize,
+) -> ProbspaceForwardMatrix {
     let lx = x_log_profile.len();
     let ly = y_log_profile.len();
     let p = probspace_prep(
@@ -268,7 +309,15 @@ pub fn probspace_log_forward_full(
     } else {
         NEG_INF
     };
-    log_forward_internal + p.log_del_total + p.log_ins_total
+    ProbspaceForwardMatrix {
+        f,
+        cum_scale,
+        log_forward_internal,
+        log_del_total: p.log_del_total,
+        log_ins_total: p.log_ins_total,
+        lx,
+        ly,
+    }
 }
 
 /// Linear-space (O(Ly) memory) rescaled-probspace log-Forward — the fast
