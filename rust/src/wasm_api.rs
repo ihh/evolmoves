@@ -46,7 +46,8 @@ use crate::smide::{
     SmideForwardBandCompact, SmideForwardMatrix,
 };
 use crate::smide_probspace::{
-    build_probspace_forward_matrix, probspace_log_forward_linear, ProbspaceForwardMatrix,
+    build_probspace_forward_matrix, build_probspace_forward_matrix_enveloped,
+    probspace_log_forward_linear, ProbspaceForwardMatrix,
 };
 use crate::smide_probspace_traceback::smide_probspace_forward_traceback_linear_space;
 use crate::tree::{parse_branch, Tree, make_branch_key};
@@ -547,6 +548,97 @@ pub fn smide_forward_local_wasm(
         t, log_sub, log_ins, log_del, &x, &y, &env, alphabet_size, block_size,
     ));
     Some(SmideForwardMatrixWasm { inner })
+}
+
+/// Rescaled-probspace BANDED Forward (log→prob consolidation, Window 3 band swap): the
+/// transcendental-free counterpart of [`smide_forward_banded_wasm`].  Builds the SAME
+/// `AlignmentBandedEnvelope` (canonical `visits()` convention) but runs
+/// `build_probspace_forward_matrix_enveloped`, wrapping the retained matrix in
+/// [`SmideProbspaceForwardMatrixWasm`] (same TS surface: get_log_forward/get_log_f/lx/ly →
+/// the TS `smideTraceback` walk).  Value-consistent with the log kernel to ~1e-12 ⇒ DB-safe.
+#[wasm_bindgen]
+#[allow(clippy::too_many_arguments)]
+pub fn smide_probspace_forward_banded_wasm(
+    log_trans: &[f64],
+    log_sub: &[f64],
+    log_ins: &[f64],
+    log_del: &[f64],
+    x_log_profile: &[f64],
+    y_log_profile: &[f64],
+    alphabet_size: usize,
+    block_size: usize,
+    lx: usize,
+    ly: usize,
+    pair_xs: &[u32],
+    pair_ys: &[u32],
+    bandwidth: u32,
+) -> Option<SmideProbspaceForwardMatrixWasm> {
+    let t = unpack_log_trans(log_trans)?;
+    let x = unpack_log_profile(x_log_profile, lx, alphabet_size)?;
+    let y = unpack_log_profile(y_log_profile, ly, alphabet_size)?;
+    if pair_xs.len() != pair_ys.len() {
+        return None;
+    }
+    let env = make_alignment_banded_envelope(
+        lx as u32, ly as u32, 5, STATE_D, pair_xs, pair_ys, bandwidth,
+    );
+    let inner = build_probspace_forward_matrix_enveloped(
+        &t, log_sub, log_ins, log_del, &x, &y, alphabet_size, block_size, &env,
+    );
+    Some(SmideProbspaceForwardMatrixWasm { inner })
+}
+
+/// Rescaled-probspace LOCAL Forward (Window 3 band swap): the transcendental-free counterpart of
+/// [`smide_forward_local_wasm`].  Builds the SAME `LocalAlignmentEnvelope` (inside box +
+/// `StatePathEnvelope` outside) but runs `build_probspace_forward_matrix_enveloped`, wrapping in
+/// [`SmideProbspaceForwardMatrixWasm`].  Value-consistent with the log kernel to ~1e-12 ⇒ DB-safe.
+#[wasm_bindgen]
+#[allow(clippy::too_many_arguments)]
+pub fn smide_probspace_forward_local_wasm(
+    log_trans: &[f64],
+    log_sub: &[f64],
+    log_ins: &[f64],
+    log_del: &[f64],
+    x_log_profile: &[f64],
+    y_log_profile: &[f64],
+    alphabet_size: usize,
+    block_size: usize,
+    lx: usize,
+    ly: usize,
+    x1: u32,
+    y1: u32,
+    x2: u32,
+    y2: u32,
+    inside_pair_xs: &[u32],
+    inside_pair_ys: &[u32],
+    bandwidth: u32,
+    outside_state_path: &[u8],
+) -> Option<SmideProbspaceForwardMatrixWasm> {
+    let t = unpack_log_trans(log_trans)?;
+    let x = unpack_log_profile(x_log_profile, lx, alphabet_size)?;
+    let y = unpack_log_profile(y_log_profile, ly, alphabet_size)?;
+    if inside_pair_xs.len() != inside_pair_ys.len() {
+        return None;
+    }
+    if x2 < x1 || y2 < y1 || x2 > lx as u32 || y2 > ly as u32 {
+        return None;
+    }
+    let banded = make_alignment_banded_envelope(
+        x2 - x1, y2 - y1, 5, STATE_D, inside_pair_xs, inside_pair_ys, bandwidth,
+    );
+    let is_match = [false, true, false, false, false];
+    let is_insert = [false, false, true, false, false];
+    let is_delete = [false, false, false, true, false];
+    let state_path_env = StatePathEnvelope::new(
+        lx as u32, ly as u32, 5, outside_state_path, &is_match, &is_insert, &is_delete,
+    );
+    let env = LocalAlignmentEnvelope::new(
+        lx as u32, ly as u32, 5, x1, y1, x2, y2, banded, state_path_env,
+    );
+    let inner = build_probspace_forward_matrix_enveloped(
+        &t, log_sub, log_ins, log_del, &x, &y, alphabet_size, block_size, &env,
+    );
+    Some(SmideProbspaceForwardMatrixWasm { inner })
 }
 
 // Suppress unused-import warning for CoordEnvelope when the helpers are

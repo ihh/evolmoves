@@ -218,8 +218,36 @@ the same kernel, so the target is perturbed only by ~1e-13), then re-baselines t
   (`new SmideForwardMatrix(...).getLogForward()`, a BMTR deferred-pendant descendant-marginal TS fallback) is a
   separate result-only Forward that could go probspace like window 2 — low-risk, deferred.
 2. Band-compact swap + the transposed-banded convention gap — **convention gap RESOLVED-AS-DOCUMENTED
-   (2026-07-14, above)**; the band-compact→probspace retain-cell swap is DEFERRED (named — rare-path perf, Ian
-   scoped this window to "document gap only").
+   (2026-07-14)**; the retain-cell probspace swap for banded/local/minimal is now **DONE (2026-07-14)** —
+   Ian un-deferred it to unblock deleting the log kernels.
+   - **The kernel:** ONE `visits()`-gated retain-cell probspace matrix (`buildProbspaceForwardMatrixEnveloped`,
+     TS `ts/smide-probspace.ts` + Rust `build_probspace_forward_matrix_enveloped`, `rust/src/smide_probspace.rs`)
+     mirrors `SmideForwardMatrix`'s DP EXACTLY (outer-i, inner-j, per-cell `env.visits(i,j,state)`, odds-ratio
+     match emission, per-row rescale), retaining `F`+`cumScale` so `getLogF(i,j,s)=log(F)+cumScale[i]` serves the
+     `smideTraceback` walk. Because it uses the CANONICAL `visits()` convention it reproduces ANY envelope —
+     full/banded/local/**disconnected minimal-realign** — bit-for-bit vs the log matrix (this is what makes it a
+     single kernel for all three non-full paths + resolves the transposed-band gap by construction).
+   - **Wiring:** the TS `ProbspaceBackedForward` gained a `full` flag (full → the faster no-`visits()`
+     `buildProbspaceForwardMatrix`; banded/local/minimal → the `visits()`-gated builder); ALL TS-fallback
+     dispatch sites in `ts/wasm/smide-wasm.ts` (full, banded, local, minimal-realign, wasm-rejected fallback) now
+     route through it — `SmideForwardMatrix` is no longer constructed anywhere in the TS forward dispatch. WASM:
+     new factories `smide_probspace_forward_banded_wasm` / `smide_probspace_forward_local_wasm` (wasm_api.rs) build
+     the SAME `AlignmentBandedEnvelope` / `LocalAlignmentEnvelope` and call the enveloped builder, wrapping the
+     retained matrix in the existing `SmideProbspaceForwardMatrixWasm` (identical `get_log_forward`/`get_log_f`/
+     `lx`/`ly` surface ⇒ the SAME `WasmBackedForward` + TS `smideTraceback`). `makeSmideForward`'s banded/local
+     branches call them. `npm run build:wasm` done.
+   - **Retirement / perf tradeoff (NAMED):** the analytic-delete `SmideForwardBandCompact` (O(band)) is OUT of the
+     production dispatch; a narrow banded envelope now pays the dense O(Lx·Ly) visits() DP (minus the ~36
+     transcendentals/cell — still a win over the log band-compact per-cell, but not O(band)). Acceptable because
+     banded is discouraged (full-envelope default, [[no-band-for-hard-alignments]]); the win the swap buys is
+     UNBLOCKING deletion + one convention. The local path was ALREADY dense (`SmideForwardMatrix`), so it is a
+     strict win there.
+   - **Validation (DB-safe by parity):** TS `smide-probspace-enveloped.test.ts` (enveloped builder vs
+     `SmideForwardMatrix` on banded+local: scalar + internal odds normalizer + **traceback PATH bit-identical**
+     same-seed; + the WASM banded production path vs the log oracle to 7 dp + finite traceback); Rust
+     `probspace_enveloped_matches_smide_matrix_banded` (banded, DNA+protein); `smide-local-envelope-parity`
+     (WASM local factory) + `smide-forward-shim` + `smide-wasm` + `_diag_wasm_getlogf_parity` green; `mcmc.test`
+     drift catcher + both trajectory goldens byte-identical (default = full envelope, unchanged).
 3. Delete the dead log-space CPU DP kernels; re-anchor any remaining log-oracle parity tests (as done for
    felsenstein) or re-anchor to cross-tier TS-vs-WASM parity; add a probspace Felsenstein PROFILE variant so the
    log `computeFelsensteinMatrix` can also go. **DEFERRED (named)** — blocked on the band-compact swap (banded/

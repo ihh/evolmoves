@@ -25,7 +25,6 @@ import { timedAsync, bumpPerf } from '../perf-counters';
 import { Integer, Real, RandomNumberGenerator, Util } from '../mathutil';
 import { ForkedRng } from '../rng';
 import {
-    SmideForwardMatrix,
     SmideStateIndex,
     SmideStatePath,
     smideTraceback,
@@ -33,7 +32,7 @@ import {
     forwardLikelihoodLinearSpace,
     smideForwardTracebackLinearSpace,
 } from '../smide';
-import { buildProbspaceForwardMatrix, ProbspaceForwardMatrix, smideProbspaceLogForwardLinear } from '../smide-probspace';
+import { buildProbspaceForwardMatrix, buildProbspaceForwardMatrixEnveloped, ProbspaceForwardMatrix, smideProbspaceLogForwardLinear } from '../smide-probspace';
 import { smideProbspaceForwardTraceback } from '../smide-probspace-traceback';
 import { LogProfile, StatePath } from '../hmm';
 import type { WebGPUHost } from '../webgpu/host';
@@ -113,7 +112,46 @@ interface WasmModule {
         pair_ys: Uint32Array,
         bandwidth: number,
     ): WasmSmideMatrix | undefined;
+    /** Rescaled-probspace BANDED Forward (Window 3 band swap): same signature + TS surface as
+     *  smide_forward_banded_wasm; value-consistent to ~1e-12 (DB-safe). */
+    smide_probspace_forward_banded_wasm(
+        log_trans: Float64Array,
+        log_sub: Float64Array,
+        log_ins: Float64Array,
+        log_del: Float64Array,
+        x_log_profile: Float64Array,
+        y_log_profile: Float64Array,
+        alphabet_size: number,
+        block_size: number,
+        lx: number,
+        ly: number,
+        pair_xs: Uint32Array,
+        pair_ys: Uint32Array,
+        bandwidth: number,
+    ): WasmSmideMatrix | undefined;
     smide_forward_local_wasm(
+        log_trans: Float64Array,
+        log_sub: Float64Array,
+        log_ins: Float64Array,
+        log_del: Float64Array,
+        x_log_profile: Float64Array,
+        y_log_profile: Float64Array,
+        alphabet_size: number,
+        block_size: number,
+        lx: number,
+        ly: number,
+        x1: number,
+        y1: number,
+        x2: number,
+        y2: number,
+        inside_pair_xs: Uint32Array,
+        inside_pair_ys: Uint32Array,
+        bandwidth: number,
+        outside_state_path: Uint8Array,
+    ): WasmSmideMatrix | undefined;
+    /** Rescaled-probspace LOCAL Forward (Window 3 band swap): same signature + TS surface as
+     *  smide_forward_local_wasm; value-consistent to ~1e-12 (DB-safe). */
+    smide_probspace_forward_local_wasm(
         log_trans: Float64Array,
         log_sub: Float64Array,
         log_ins: Float64Array,
@@ -311,8 +349,11 @@ class WasmBackedForward implements SmideForwardLike {
  * traceback would, to a ~1e-13 tie: {@link smideProbspaceForwardMatrixTraceback}'s
  * gate `smide-probspace-matrix-traceback.test.ts`).
  *
- * FULL-envelope only (the probspace band-compact path is a separate kernel); the
- * caller routes banded/local/minimal envelopes to {@link SmideForwardMatrix}.
+ * Serves ANY envelope: a FULL envelope uses the faster no-`visits()` builder
+ * {@link buildProbspaceForwardMatrix}; a banded / local / minimal-realign envelope uses the
+ * `visits()`-gated {@link buildProbspaceForwardMatrixEnveloped} (canonical convention, bit-parity
+ * vs {@link SmideForwardMatrix}).  Either way `getLogF`/`traceback` read the single retained matrix,
+ * so sampler + normalizer stay mutually consistent (DB-safe).
  */
 class ProbspaceBackedForward implements SmideForwardLike {
     private m: ProbspaceForwardMatrix;
@@ -320,8 +361,10 @@ class ProbspaceBackedForward implements SmideForwardLike {
     private lxVal: number;
     private lyVal: number;
 
-    constructor(hmm: TKF92JointPairHMM, x: LogProfile, y: LogProfile, env: AlignmentEnvelope) {
-        this.m = buildProbspaceForwardMatrix(hmm, x, y, env);
+    constructor(hmm: TKF92JointPairHMM, x: LogProfile, y: LogProfile, env: AlignmentEnvelope, full: boolean) {
+        this.m = full
+            ? buildProbspaceForwardMatrix(hmm, x, y, env)
+            : buildProbspaceForwardMatrixEnveloped(hmm, x, y, env);
         this.logTrans = hmm.getLogTransitionMatrix();
         this.lxVal = x.length;
         this.lyVal = y.length;
@@ -807,7 +850,10 @@ export function makeSmideForward(
     if (isMinimalPairwiseEnvelope(envCoords)) {
         recordTier('forward', 'ts');
         const env = MakeEnvelope(x.length, y.length, jointHMM, guidepair, K, envCoords);
-        return new SmideForwardMatrix(jointHMM, x, y, env);
+        // Disconnected (start,end,reach) band — the visits()-gated probspace matrix reproduces the
+        // reach staircase exactly (canonical convention), transcendental-free.  No WASM band kernel
+        // supports a disconnected band, so this stays on the CPU probspace path.
+        return new ProbspaceBackedForward(jointHMM, x, y, env, false);
     }
     if (Number.isFinite(memoryBudget)) {
         // Linear-space path: skip the full Lx·Ly matrix (WASM/WGSL/TS) entirely.
@@ -819,14 +865,12 @@ export function makeSmideForward(
     if (!wasmAvailable()) {
         recordTier('forward', 'ts');
         const env = MakeEnvelope(x.length, y.length, jointHMM, guidepair, K, envCoords);
-        // FULL envelope ⇒ the transcendental-free probspace full-matrix backing (its sampler +
-        // normalizer come from ONE matrix, DB-safe to ~1e-13 — see ProbspaceBackedForward).  A
-        // banded/local envelope stays on the log SmideForwardMatrix until the probspace band-compact
-        // path lands (the pre-existing transposed-banded convention gap, tracked separately).
-        if (K === Infinity && envCoords === null) {
-            return new ProbspaceBackedForward(jointHMM, x, y, env);
-        }
-        return new SmideForwardMatrix(jointHMM, x, y, env);
+        // The transcendental-free probspace backing for EVERY envelope: FULL uses the faster
+        // no-visits() builder; banded/local use the visits()-gated builder (canonical convention,
+        // bit-parity vs the log SmideForwardMatrix).  Sampler + normalizer come from ONE matrix ⇒
+        // DB-safe to ~1e-13.
+        const isFull = K === Infinity && envCoords === null;
+        return new ProbspaceBackedForward(jointHMM, x, y, env, isFull);
     }
 
     recordTier('forward', 'wasm');
@@ -863,7 +907,9 @@ export function makeSmideForward(
         // band to a width that spans the whole sub-region so the band is genuinely full.  Regression:
         // `smide-local-envelope-parity.test.ts`.
         const localBandwidth = Number.isFinite(K) ? K : (lx + ly);
-        wasm = mod.smide_forward_local_wasm(
+        // Rescaled-probspace LOCAL Forward (Window 3 band swap): transcendental-free, value-consistent
+        // to ~1e-12 with the log kernel.  Wraps the SAME WasmBackedForward (get_log_f + TS smideTraceback).
+        wasm = mod.smide_probspace_forward_local_wasm(
             packed.logTransFlat,
             packed.logSubFlat,
             packed.logInsFlat,
@@ -892,7 +938,9 @@ export function makeSmideForward(
             pairXs[i] = pairs[i][0];
             pairYs[i] = pairs[i][1];
         }
-        wasm = mod.smide_forward_banded_wasm(
+        // Rescaled-probspace BANDED Forward (Window 3 band swap): transcendental-free, value-consistent
+        // to ~1e-12 with the log band-compact.  Wraps the SAME WasmBackedForward (get_log_f + TS smideTraceback).
+        wasm = mod.smide_probspace_forward_banded_wasm(
             packed.logTransFlat,
             packed.logSubFlat,
             packed.logInsFlat,
@@ -929,12 +977,13 @@ export function makeSmideForward(
     }
 
     if (!wasm) {
-        // WASM rejected the inputs (shape mismatch).  Fall back to TS.
+        // WASM rejected the inputs (shape mismatch).  Fall back to the TS probspace backing.
         if (debugFlag(DEBUG_CHANNELS.fels)) {
             console.error('SMIDE WASM rejected inputs; falling back to TS.');
         }
         const env = MakeEnvelope(lx, ly, jointHMM, guidepair, K, envCoords);
-        return new SmideForwardMatrix(jointHMM, x, y, env);
+        const isFull = K === Infinity && envCoords === null;
+        return new ProbspaceBackedForward(jointHMM, x, y, env, isFull);
     }
     return new WasmBackedForward(wasm, packed.logTrans);
 }
