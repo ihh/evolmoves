@@ -18,10 +18,12 @@
 //!
 //! Input convention matches [`crate::smide::SmideForwardMatrix::new_blocky`]:
 //! log-space transitions, block-packed `log_sub`, `log_ins`/`log_del`, x/y log
-//! profiles, `alphabet_size`, `block_size`, and any `Envelope` (the DP consults
-//! `envelope.visits(i, j, state)` exactly as the log-space kernel does).
+//! profiles, `alphabet_size`, `block_size`.  These are the FULL-envelope kernels:
+//! the DP loops plain integer bounds (`i>0`, `j>0`) with NO per-cell
+//! `envelope.visits()` call.  A genuinely banded envelope is the band-compact
+//! path (it loops the contiguous `xbegin[j]..xend[j]` band directly).
 
-use crate::envelope::{Envelope, STATE_D, STATE_E, STATE_I, STATE_M, STATE_S};
+use crate::envelope::{STATE_D, STATE_E, STATE_I, STATE_M, STATE_S};
 use crate::hmm::{LogProfile, LogTrans5};
 use crate::math::{log_sum_exp, NEG_INF};
 
@@ -156,14 +158,13 @@ const E: usize = STATE_E as usize;
 /// per-row cumulative scale (`cum_scale[i]` = cumulative log of the row-max
 /// divisors applied through row i).
 #[allow(clippy::too_many_arguments)]
-pub fn probspace_log_forward_full<Env: Envelope>(
+pub fn probspace_log_forward_full(
     log_trans: &LogTrans5,
     log_sub: &[f64],
     log_ins: &[f64],
     log_del: &[f64],
     x_log_profile: &LogProfile,
     y_log_profile: &LogProfile,
-    envelope: &Env,
     alphabet_size: usize,
     block_size: usize,
 ) -> f64 {
@@ -191,7 +192,7 @@ pub fn probspace_log_forward_full<Env: Envelope>(
         for j in 0..=ly {
             let base = (i * (ly + 1) + j) * 3;
             // Match
-            if i > 0 && j > 0 && envelope.visits(i as u32, j as u32, STATE_M) {
+            if i > 0 && j > 0 {
                 let pxo = (i - 1) * a;
                 let pyj = (j - 1) * a;
                 let mut emit = 0.0f64;
@@ -209,7 +210,7 @@ pub fn probspace_log_forward_full<Env: Envelope>(
                 f[base] = prev * match_emit;
             }
             // Insert
-            if j > 0 && envelope.visits(i as u32, j as u32, STATE_I) {
+            if j > 0 {
                 let pb = (i * (ly + 1) + (j - 1)) * 3;
                 let mut prev = if i == 0 && j == 1 {
                     trans[S][I] * start_f
@@ -220,7 +221,7 @@ pub fn probspace_log_forward_full<Env: Envelope>(
                 f[base + 1] = prev;
             }
             // Delete
-            if i > 0 && envelope.visits(i as u32, j as u32, STATE_D) {
+            if i > 0 {
                 let pb = ((i - 1) * (ly + 1) + j) * 3;
                 let mut prev = if i == 1 && j == 0 {
                     trans[S][D] * start_f
@@ -275,14 +276,13 @@ pub fn probspace_log_forward_full<Env: Envelope>(
 /// `smideProbspaceLogForwardLinear`.  Two rolling rows in linear probability
 /// space, per-row rescale.  Matches the log-space value to ~machine precision.
 #[allow(clippy::too_many_arguments)]
-pub fn probspace_log_forward_linear<Env: Envelope>(
+pub fn probspace_log_forward_linear(
     log_trans: &LogTrans5,
     log_sub: &[f64],
     log_ins: &[f64],
     log_del: &[f64],
     x_log_profile: &LogProfile,
     y_log_profile: &LogProfile,
-    envelope: &Env,
     alphabet_size: usize,
     block_size: usize,
 ) -> f64 {
@@ -309,7 +309,7 @@ pub fn probspace_log_forward_linear<Env: Envelope>(
         let mut row_max = 0.0f64;
         for j in 0..=ly {
             // Match
-            if i > 0 && j > 0 && envelope.visits(i as u32, j as u32, STATE_M) {
+            if i > 0 && j > 0 {
                 let pxo = (i - 1) * a;
                 let pyj = (j - 1) * a;
                 let mut emit = 0.0f64;
@@ -327,7 +327,7 @@ pub fn probspace_log_forward_linear<Env: Envelope>(
                 cur[j][0] = s * match_emit;
             }
             // Delete
-            if i > 0 && envelope.visits(i as u32, j as u32, STATE_D) {
+            if i > 0 {
                 let pc = prev[j];
                 let mut s = if i == 1 && j == 0 {
                     trans[S][D] * start_f
@@ -338,7 +338,7 @@ pub fn probspace_log_forward_linear<Env: Envelope>(
                 cur[j][2] = s;
             }
             // Insert (reads the just-filled cur[j-1])
-            if j > 0 && envelope.visits(i as u32, j as u32, STATE_I) {
+            if j > 0 {
                 let pc = cur[j - 1];
                 let mut s = if i == 0 && j == 1 {
                     trans[S][I] * start_f
@@ -470,10 +470,10 @@ mod tests {
         let oracle = SmideForwardMatrix::new(trans, &log_sub, &log_ins, &log_del, &x, &y, &env, a);
         let log_ref = oracle.get_log_forward();
         let full = probspace_log_forward_full(
-            &trans, &log_sub, &log_ins, &log_del, &x, &y, &env, a, a,
+            &trans, &log_sub, &log_ins, &log_del, &x, &y, a, a,
         );
         let lin = probspace_log_forward_linear(
-            &trans, &log_sub, &log_ins, &log_del, &x, &y, &env, a, a,
+            &trans, &log_sub, &log_ins, &log_del, &x, &y, a, a,
         );
         (log_ref, full, lin)
     }
@@ -554,7 +554,7 @@ mod tests {
         // Warm up + correctness check.
         let log_ref = SmideForwardMatrix::new(trans, &log_sub, &log_ins, &log_del, &x, &y, &env, a)
             .get_log_forward();
-        let ps = probspace_log_forward_full(&trans, &log_sub, &log_ins, &log_del, &x, &y, &env, a, a);
+        let ps = probspace_log_forward_full(&trans, &log_sub, &log_ins, &log_del, &x, &y, a, a);
         assert!((log_ref - ps).abs() < 1e-9);
 
         let reps = 30u32;
@@ -569,7 +569,7 @@ mod tests {
         let t1 = Instant::now();
         for _ in 0..reps {
             acc += probspace_log_forward_full(
-                &trans, &log_sub, &log_ins, &log_del, &x, &y, &env, a, a,
+                &trans, &log_sub, &log_ins, &log_del, &x, &y, a, a,
             );
         }
         let full_ns = t1.elapsed().as_nanos() as f64 / reps as f64;
@@ -577,7 +577,7 @@ mod tests {
         let t2 = Instant::now();
         for _ in 0..reps {
             acc += probspace_log_forward_linear(
-                &trans, &log_sub, &log_ins, &log_del, &x, &y, &env, a, a,
+                &trans, &log_sub, &log_ins, &log_del, &x, &y, a, a,
             );
         }
         let lin_ns = t2.elapsed().as_nanos() as f64 / reps as f64;
