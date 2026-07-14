@@ -1,0 +1,13 @@
+/home/yam/evolmoves/rust-mamba/target/debug/deps/oneshot-ef99db5fc0af9539.d: /home/yam/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/oneshot-0.2.1/src/lib.rs /home/yam/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/oneshot-0.2.1/src/atomic.rs /home/yam/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/oneshot-0.2.1/src/channel.rs /home/yam/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/oneshot-0.2.1/src/sender.rs /home/yam/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/oneshot-0.2.1/src/receiver.rs /home/yam/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/oneshot-0.2.1/src/states.rs /home/yam/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/oneshot-0.2.1/src/thread.rs /home/yam/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/oneshot-0.2.1/src/waker.rs /home/yam/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/oneshot-0.2.1/src/errors.rs
+
+/home/yam/evolmoves/rust-mamba/target/debug/deps/liboneshot-ef99db5fc0af9539.rmeta: /home/yam/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/oneshot-0.2.1/src/lib.rs /home/yam/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/oneshot-0.2.1/src/atomic.rs /home/yam/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/oneshot-0.2.1/src/channel.rs /home/yam/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/oneshot-0.2.1/src/sender.rs /home/yam/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/oneshot-0.2.1/src/receiver.rs /home/yam/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/oneshot-0.2.1/src/states.rs /home/yam/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/oneshot-0.2.1/src/thread.rs /home/yam/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/oneshot-0.2.1/src/waker.rs /home/yam/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/oneshot-0.2.1/src/errors.rs
+
+/home/yam/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/oneshot-0.2.1/src/lib.rs:
+/home/yam/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/oneshot-0.2.1/src/atomic.rs:
+/home/yam/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/oneshot-0.2.1/src/channel.rs:
+/home/yam/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/oneshot-0.2.1/src/sender.rs:
+/home/yam/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/oneshot-0.2.1/src/receiver.rs:
+/home/yam/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/oneshot-0.2.1/src/states.rs:
+/home/yam/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/oneshot-0.2.1/src/thread.rs:
+/home/yam/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/oneshot-0.2.1/src/waker.rs:
+/home/yam/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/oneshot-0.2.1/src/errors.rs:

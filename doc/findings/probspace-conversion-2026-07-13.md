@@ -65,6 +65,21 @@ Also to resolve at consolidation (a PRE-EXISTING bug the traceback work surfaced
 band-compact Forward and the log-space full-matrix Forward disagree by ~1e-3 on a TRANSPOSED banded envelope
 (a staircase-vs-`visits` convention gap). Pick one convention when the winners are chosen.
 
+**RESOLVED-AS-DOCUMENTED (2026-07-14).** The convention decision: **`env.visits()` is canonical** (used by the
+full-matrix `SmideForwardMatrix` reference AND the D&C traceback `makeProbCtx`, which scans `visits` once into
+per-LANE `[lo,hi)` bounds — the only representation that expresses a transposed band's I↔D lane swap). The
+coordBounds `(begin,end,reach)` band-compact is a valid fast path for NON-TRANSPOSED (coordBounds) envelopes
+ONLY — its production contract. The ~1e-3 gap is DOUBLY LATENT / unreachable: (1) `makeSmideForward` only ever
+feeds the band-compact a non-transposed `MakeEnvelope` coordBounds envelope (on every one of which it agrees
+with the full matrix to ~1e-13 — the committed band parity gates), and (2) the traceback's internal transpose
+uses a pure `visits()` wrapper (`transposeEnvelopeVisits`) carrying NO coordBounds, so a transposed envelope
+can NEVER reach the band-compact — the `!coordBounds` guard THROWS rather than silently mis-scoring. Documented
+at the guard sites in `ts/smide-probspace-band.ts` + `ts/smide.ts` (`SmideForwardBandCompact`). No code fix
+needed (structurally guarded). The band-compact→probspace retain-cell SWAP + DELETING the surviving log CPU
+kernels are DEFERRED (named) — the banded path is discouraged in production (full envelopes are the default,
+[[no-band-for-hard-alignments]]), so the swap buys only a rare-path perf win; Ian scoped this window to
+"document gap only, defer band swap" (2026-07-14).
+
 ## Consolidation progress (Option A — staged, one kernel-family per window)
 
 Chosen: **A** (switch production CPU to probspace, re-baseline, delete log). Staged because it is DB-critical +
@@ -191,10 +206,14 @@ the same kernel, so the target is perturbed only by ~1e-13), then re-baselines t
 - **Remaining in Window 3 (coordinated set):** `tkf92PairForward` + the summed-out `base_explicit`/`summedOut_B`
   forwards (deferred from window 2 — the ≤1e-8 identity + ≤1e-12 normalizer bind them together). NOTE the full-matrix
   log self-consistency WAS bit-exact (one matrix) ⇒ probspace makes it ~1e-15 (why the goldens re-baselined).
-2. Band-compact swap + resolve the transposed-banded convention gap (above).
+2. Band-compact swap + the transposed-banded convention gap — **convention gap RESOLVED-AS-DOCUMENTED
+   (2026-07-14, above)**; the band-compact→probspace retain-cell swap is DEFERRED (named — rare-path perf, Ian
+   scoped this window to "document gap only").
 3. Delete the dead log-space CPU DP kernels; re-anchor any remaining log-oracle parity tests (as done for
    felsenstein) or re-anchor to cross-tier TS-vs-WASM parity; add a probspace Felsenstein PROFILE variant so the
-   log `computeFelsensteinMatrix` can also go.
+   log `computeFelsensteinMatrix` can also go. **DEFERRED (named)** — blocked on the band-compact swap (banded/
+   local still route through the log `SmideForwardBandCompact`/`SmideForwardMatrix`, which also serve as the
+   parity oracle), so no CPU log kernel is fully dead yet; do it together with the band swap.
 4. **LIVE-LEDGER operational re-baseline (NOT a code change — flagged for the human).** The ledger content-addresses
    the MANIFEST (`manifestDigest`), not a forward-likelihood value, so no LOCAL test hard-pins a kernel value
    beyond the 2 trajectory goldens (re-baselined here). BUT api.evolbrew.org is live: recomputing an EXISTING block
