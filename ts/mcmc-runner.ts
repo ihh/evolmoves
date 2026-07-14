@@ -2966,13 +2966,27 @@ export async function reattachMTMProposal(
         (opts.minimalRealignEnvelope && opts.realign && !opts.batch && !opts.dated && !deferPendant)
             ? crossTopologyPersistentPinColumns
             : undefined;
-    const forward = (h: History, ii: Node, ll: Node, nn: Node, llm: Real, lmx: Real,
-                     mode2?: { l_mn: Real; l_ik: Real }): Promise<PGAForwardBreakdown> =>
-        deferPendant
-            ? pruneGraftDeferredForward(rng, ii, j, x, ll, nn, h, llm, lmx, params, maxProposalSeqLen, mode2)
-            : opts.realign
-                ? pruneGraftAlignForward(rng, ii, j, x, ll, nn, h, llm, lmx, bandWidth, params, maxProposalSeqLen, mode2, reattachTargetConfig, buildMinimalEnv)
-                : pruneGraftForward(rng, ii, j, x, ll, nn, h, llm, lmx, params, maxProposalSeqLen, reattachTargetConfig);
+    // Perf: the base likelihood `logTarget(h)` is INDEPENDENT of a candidate's length tuple, so it
+    // is the SAME for every length-try on a given base (`history` for the forward stratum, `hPrime`
+    // for the reverse).  Memoise it by base-history identity and feed it to pruneGraftAlignForward as
+    // `precomputedLogLHistory`, replacing a redundant full-tree re-evaluation per candidate.
+    // BIT-IDENTICAL: `logTarget` consumes NO rng and this is the SAME value pruneGraftAlignForward
+    // would compute (same params/config/history) — it only skips the recompute.  (The batched path
+    // shares this `forward`, so it benefits too; the non-realign / deferred-pendant paths are
+    // untouched — they pass no precomputed value.)
+    const baseTargetLL = makeTargetLogLikelihood(params, reattachTargetConfig);
+    const baseLLMemo = new Map<History, Promise<Real>>();
+    const memoBaseLL = (h: History): Promise<Real> => {
+        let p = baseLLMemo.get(h);
+        if (p === undefined) { p = baseTargetLL(h); baseLLMemo.set(h, p); }
+        return p;
+    };
+    const forward = async (h: History, ii: Node, ll: Node, nn: Node, llm: Real, lmx: Real,
+                     mode2?: { l_mn: Real; l_ik: Real }): Promise<PGAForwardBreakdown> => {
+        if (deferPendant) return pruneGraftDeferredForward(rng, ii, j, x, ll, nn, h, llm, lmx, params, maxProposalSeqLen, mode2);
+        if (!opts.realign) return pruneGraftForward(rng, ii, j, x, ll, nn, h, llm, lmx, params, maxProposalSeqLen, reattachTargetConfig);
+        return pruneGraftAlignForward(rng, ii, j, x, ll, nn, h, llm, lmx, bandWidth, params, maxProposalSeqLen, mode2, reattachTargetConfig, buildMinimalEnv, await memoBaseLL(h));
+    };
 
     // A timing-wrapper candidate (\secref{timingwrapper}): the length tuple
     // (ℓ_lm,ℓ_mx,ℓ_mn,ℓ_ik) plus the wrapper's SCALAR proposal densities — `logQ`

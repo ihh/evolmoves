@@ -1855,22 +1855,35 @@ export class TriadForwardMatrix {
         // real → log round trip at extreme branch lengths.
         const logEmitFunc = model.getLogEmissionFunction();
         const logTrans = model.getLogTransitionMatrix();
-        const allStates : TriadStateIndex[] = Array.from({ length: this.nStates }, (_, i) => i as TriadStateIndex);
-        const allEmitStates : TriadStateIndex[] = allStates.filter(s => s !== TriadStateIndex.SS && s !== TriadStateIndex.EE && s !== TriadStateIndex.ID);
+        const n = this.nStates;
+        const allEmitStates : TriadStateIndex[] = [];
+        for (let s = 0; s < n; s++) if (s !== TriadStateIndex.SS && s !== TriadStateIndex.EE && s !== TriadStateIndex.ID) allEmitStates.push(s as TriadStateIndex);
+        // Hoist the per-cell work OUT of the inner loop (bit-identical — the `logSumExp` still sees the
+        // SAME values in the SAME order, so every result matches to the last bit; this is a pure
+        // strength-reduction, NOT the probspace change):
+        //  - the emission test was a per-cell CLOSURE call `logEmitFunc(j,null,sym)`; precompute an
+        //    emit MASK over the (few) distinct mid-alphabet symbols instead;
+        //  - the incoming column was a fresh `allStates.map(...)` ALLOCATION per cell; fill a reused
+        //    scratch array of identical contents/order.
+        const maxSym = this.pathLength > 0 ? Math.max(...this.output) : 0;
+        const emitMask : boolean[][] = Array.from({ length: maxSym + 1 }, (_, sym) =>
+            allEmitStates.map(j => logEmitFunc(j, null, sym as MidAlphabetSymIndex) === 0));
+        const incoming = new Array<Real>(n);
         for (let pos = 1; pos <= this.pathLength; pos++) {
-            allEmitStates.forEach((j) => {
-                const sym = this.output[pos - 1];
-                // log-form emit: 0 for emit, -Infinity for not emit.
-                if (logEmitFunc(j, null, sym) === 0)
-                    this.logF[pos][j] = logSumExp (allStates.map((i:Integer) =>
-                                         logTrans[i][j] + this.logF[pos - 1][i]));
-            });
+            const mask = emitMask[this.output[pos - 1]];
+            const prevRow = this.logF[pos - 1];
+            const curRow = this.logF[pos];
+            for (let e = 0; e < allEmitStates.length; e++) {
+                if (!mask[e]) continue;
+                const j = allEmitStates[e];
+                for (let i = 0; i < n; i++) incoming[i] = logTrans[i][j] + prevRow[i];
+                curRow[j] = logSumExp(incoming);
+            }
         }
-        this.logF[this.pathLength][TriadStateIndex.EE] = logSumExp(
-            allStates
-            .filter((i: TriadStateIndex) => i !== TriadStateIndex.EE) // all incoming except EE
-            .map((i: TriadStateIndex) =>
-                 this.logF[this.pathLength][i] + logTrans[i][TriadStateIndex.EE]));
+        const lastRow = this.logF[this.pathLength];
+        const incomingEE : Real[] = [];
+        for (let i = 0; i < n; i++) if (i !== TriadStateIndex.EE) incomingEE.push(lastRow[i] + logTrans[i][TriadStateIndex.EE]);
+        this.logF[this.pathLength][TriadStateIndex.EE] = logSumExp(incomingEE);
     }
 
     /**
