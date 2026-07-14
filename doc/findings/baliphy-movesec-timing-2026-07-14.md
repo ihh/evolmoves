@@ -53,5 +53,27 @@ scores candidates by CLV-cached full Felsenstein (cheap), not a per-candidate re
 
 ## Caveats
 - Single run (as requested — "just one run"); ESS/second is proxied by RF-jump/s (topology is the mixing
-  bottleneck).  Indel model differs (TKF92 vs RS07).  L≈159; the per-move O(L²) ratio widens with L (BB12029
-  at L≈445: reattachMtm 4.6 s/move, batchReattach 20 s/move — same story, more extreme).
+  bottleneck).  Indel model differs (TKF92 vs RS07).
+
+## ⚠ ROOT CAUSE of the per-move cost — a PERF BUG, not inherent O(L²) (Ian: "pathologically slow")
+The 0.9–2.1 s/topology-attempt is NOT the inherent realign cost — it is a specific un-optimised hot path.
+Profiled decomposition (globins, L≈150), each isolated:
+- `exp(Q·t)` (`logExpMatrixBlocks`): **0.2 ms** — fine.  Full-tree likelihood (`logTarget`): **7.7 ms** — fine.
+- reattachMtm cost is ~linear in K: K=1(inherited) 71 ms, K=2 193, K=4 447, K=8 946 ⇒ **~125 ms per candidate**.
+- Per candidate does **~6 `TriadForwardMatrix` DPs and ZERO `smideProbspaceLogForward`** ⇒ **~29 ms per triad
+  Forward** — for a 1-D 13-state HMM over ~300 path-length that should be **sub-millisecond** (~30–100× too slow).
+- **Cause:** `tkf.ts:TriadForwardMatrix` inner loop is
+  `logF[pos][j] = logSumExp(allStates.map(i => logTrans[i][j] + logF[pos-1][i]))` — it **allocates a fresh
+  13-element array (`.map`) AND runs `logSumExp` (13 `exp()` + a `log()`) PER CELL**, plus a per-cell
+  `logEmitFunc` closure call.  ~3000 cells × 13 `exp()` ≈ 39k transcendentals + 3000 allocations per Forward.
+  This is exactly the anti-pattern the probspace conversion eliminated everywhere else
+  (`probspace-dp-conversion`: "NO per-cell visits()/alloc/logSumExp") — but the TRIAD / realign DP was never
+  converted, so it runs in pure-TS log-space and never touches WASM.  It is the realign hot path (≈6×/move),
+  so it dominates every topology move — and IS the ~8× BAli-Phy gap (BAli-Phy's 3-way alignment DP is optimised).
+- **Fix (queued):** probspace-convert `TriadForwardMatrix` (+ its traceback) — rescaled multiply-add, no
+  per-cell exp/log/alloc — expected ~10–30× on the realign, closing most of the topology-mixing/s gap.  It
+  feeds stochastic traceback, so it changes bits ~1e-12 ⇒ re-validate the reattach DB gates + re-baseline the
+  trajectory goldens.  A smaller bit-identical micro-opt (hoist the alloc/emit-mask, keep log-space) gives only
+  ~1.5–2× because the per-cell `exp()` count is unchanged.
+- The earlier BB12029 numbers (reattachMtm 4.6 s, batchReattach 20 s at L≈445) are the SAME bug, worse at
+  larger L (the per-cell overhead × more cells) — NOT evidence that the algorithm is inherently that costly.
