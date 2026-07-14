@@ -2464,6 +2464,13 @@ export async function pruneGraftAlignForward(
    *  reverse attachment) builds its OWN correct env — never the forward's.  Absent ⇒
    *  `envcoords=null` exactly as before ⇒ BIT-IDENTICAL (default OFF). */
   buildMinimalEnv?: (history: History, att: { i: Node; j: Node; k: Node; l: Node; n: Node; x: Node }) => EnvelopeCoordinates,
+  /** Perf: the target log-likelihood of `history` (the base).  It is INDEPENDENT of this
+   *  candidate's length tuple — the same value for every length-try on the same base — so a
+   *  multiple-try caller (reattachMTM) computes it ONCE per stratum and passes it here to avoid the
+   *  redundant full-tree re-evaluation per candidate.  BIT-IDENTICAL: it must equal
+   *  `makeTargetLogLikelihood(params, config)(history)` (same params/config/history), so the only
+   *  effect is skipping the recompute.  Omitted ⇒ computed here as before. */
+  precomputedLogLHistory?: Real,
 ): Promise<PGAForwardBreakdown> {
   const { tree } = history;
   const guideMSA = BuildMSA(history);
@@ -2547,7 +2554,9 @@ export async function pruneGraftAlignForward(
   const logProbSampledPathsPrime = logSampledPathsProb(tempTreePrime, l, h_prime, proposedPaths, params);
   const logTarget = makeTargetLogLikelihood(params, config);
   const logLHPrime = await logTarget(h_prime);
-  const logLHistory = await logTarget(history);
+  // `logLHistory` is the base's likelihood — the SAME for every length-try on this base, so a
+  // multiple-try caller supplies it precomputed (see the param doc) to skip the redundant recompute.
+  const logLHistory = precomputedLogLHistory !== undefined ? precomputedLogLHistory : await logTarget(history);
   const valid = Number.isFinite(logProbSplit) && Number.isFinite(logProbSampledPaths);
   // w_z decomposition: strip the single pendant lift from each path-lift sum so the
   // destination/source SUMS are the augmented-target factors of the PGAMTM weight.
