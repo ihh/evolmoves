@@ -140,7 +140,7 @@ the same kernel, so the target is perturbed only by ~1e-13), then re-baselines t
   So the `batch-reattach-reduction` (sampled-pendant) tests are unaffected by Window 2 because Window 2 did not
   touch `reattachWeight`'s (still-log, traceback-coupled) forward — NOT because `reattachWeight` avoids DP.
 
-**Window 3 — SMIDE traceback → probspace. FULL-MATRIX + LINSPACE PATHS DONE (2026-07-14); coordinated set (`tkf92PairForward` + summed-out) remains. The DB-critical window; NOT a wiring swap.**
+**Window 3 — SMIDE traceback → probspace. FULL-MATRIX + LINSPACE PATHS + COORDINATED SET DONE (2026-07-14). The DB-critical window; NOT a wiring swap.** (Only the DEFERRED band-compact swap + log-kernel deletion remain — the banded/local paths stay on the log kernels by decision; see "Remaining" below.)
 - **The discovery that reshaped it:** the DEFAULT production forward path is the FULL MATRIX
   (`forwardMemoryBudget = Infinity`, `smide-wasm.ts:189`) — its traceback is a MATERIALISED-MATRIX backward
   walk (`SmideForwardMatrix.traceback` → `smideTraceback`), with its own RNG-draw order. The probspace
@@ -203,9 +203,20 @@ the same kernel, so the target is perturbed only by ~1e-13), then re-baselines t
     full-env) + the mcmc-runner `forwardMemoryBudget` block (WASM probspace end-to-end AlignSubtree chains, finite +
     deterministic) + `mcmc.test` drift catcher all green. Trajectory goldens byte-identical (default budget = ∞ ⇒
     full-matrix path, unchanged by the linspace swap). Parity-proven DB-safe ([[reason-dont-experiment-for-db]]).
-- **Remaining in Window 3 (coordinated set):** `tkf92PairForward` + the summed-out `base_explicit`/`summedOut_B`
-  forwards (deferred from window 2 — the ≤1e-8 identity + ≤1e-12 normalizer bind them together). NOTE the full-matrix
-  log self-consistency WAS bit-exact (one matrix) ⇒ probspace makes it ~1e-15 (why the goldens re-baselined).
+- **Window 3 coordinated set — `tkf92PairForward` → probspace: DONE (2026-07-14, 44bbc29e).** The last summed-out
+  result-only log Forward (`alignment-auxiliary.ts:tkf92PairForward`) now calls `smideProbspaceLogForward`. KEY
+  simplification vs the window-2 deferral framing: `summedOut_B`/Service B does NOT own a separate Forward — it
+  routes through `tkf92SummedOutParts → AlignmentAuxiliaryForwardCache.forward → tkf92PairForward`, the SAME
+  function the tkf92-conditional Service A denominator uses. So the acceptance identity
+  `summedOut_B + tkf92AlignmentAuxTotal == base_explicit` keeps EXACT cancellation (one Forward, appears +/−) and
+  `base_explicit` uses `logPairAlignProb` (not a DP Forward), untouched. Result-only marginal ⇒ DB-safe by the
+  ~1e-13 parity argument (no traceback pairing). Gates (`alignment-auxiliary.test`): ≤1e-8 identity 5.68e-14
+  (unchanged), ≤1e-12 normalizer 1.02e-14 (NOT degraded — the window-2 "would degrade below 1e-12" concern was
+  conservative; probspace ≈ true forward to ~1e-14 at these small L), `Σ_anc exp(base_explicit) ==
+  makeTKFLogLikelihood` 3.55e-15. Goldens byte-identical (default sampler doesn't use the summed-out target).
+  Fast suite 2872 pass. **Straggler (named, out of scope, result-only):** `webgpu/dispatchers/batched-deferred-forward.ts:37`
+  (`new SmideForwardMatrix(...).getLogForward()`, a BMTR deferred-pendant descendant-marginal TS fallback) is a
+  separate result-only Forward that could go probspace like window 2 — low-risk, deferred.
 2. Band-compact swap + the transposed-banded convention gap — **convention gap RESOLVED-AS-DOCUMENTED
    (2026-07-14, above)**; the band-compact→probspace retain-cell swap is DEFERRED (named — rare-path perf, Ian
    scoped this window to "document gap only").
