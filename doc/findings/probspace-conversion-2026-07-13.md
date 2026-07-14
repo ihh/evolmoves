@@ -26,10 +26,23 @@ a committed parity gate; the traceback's is the DB-safe one (same-seed path iden
 numerical change that leaves every sampling choice probability unchanged). Every DP hot loop is free of per-cell
 `envelope.visits()` (per-lane/`coordBounds` bounds read once), per-iteration allocation, and per-cell `logSumExp`.
 
-## Remaining: WGSL tier
-The GPU kernels (`smide_forward_strip`/`rowscan`/`antidiag`/`scalar_batched`, felsenstein) are f32 + log-rescale
-and NOT yet converted. The GPU path is a minority (large-data threshold), so this is lower ROI than the CPU
-tiers; it needs a dedicated GPU batch (f32 range ⇒ rescaling is even more load-bearing; parity to ~1e-3 f32).
+## WGSL tier — probspace REJECTED for f32 (keep log-space); already `visits()`-free
+Measured on the RTX 2080 Ti: a probspace-f32 SMIDE forward strip is **numerically unviable AND not faster**.
+- **Numerics:** a single forward-strip row spans **230–1158 nats** at protein scale (~2.3 nats/col); f32 holds
+  only ±88 nats from one exponent frame, so a per-row rescale (however computed — even carried in the scan)
+  anchors the row max while everything >88 nats below underflows to 0 → −∞, with genuine 28-nat mismatches at
+  L=300. Exact only for L≤12. The CPU probspace works solely because f64 has ~±700 nats. Carrying the scale
+  finely enough to hold the spread = a per-cell exponent = **log-space** — which the current WGSL already is. So
+  log-space IS the optimal f32 representation for this wide-dynamic-range DP.
+- **Perf:** the strip is a single 256-thread workgroup, barrier/scan-bound (Hillis-Steele I-scan), NOT
+  ALU-bound, so removing exp/log is cancelled by the added rescale reduction: **1.05–1.23× LOSS at L=200**,
+  wash at L=500, ~13% win only at L=1000.
+- **`visits()`:** the log-space WGSL forward kernels already do NOT consult a per-cell envelope predicate — they
+  use band-bound integer comparisons (`j0/j1/Ly`, read once); the `#158 envmask` anti-pattern was already
+  removed. GPU parity green (maxAbs 2.9e-6 strip, ≤1e-3 protein).
+
+**Decision: keep the log-space WGSL for the GPU tier unchanged** (correct f32 representation, already
+`visits()`-free). Only the CPU tiers move to probspace.
 
 ## The consolidation decision (Ian's "hard decision" — NOT made unilaterally)
 Probspace is machine-precision-equal to log-space but **NOT bit-identical** (~1e-13). The reproducibility
