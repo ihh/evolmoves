@@ -19,36 +19,16 @@ const M = SmideStateIndex.SmideStateM, I = SmideStateIndex.SmideStateI, D = Smid
 const S = SmideStateIndex.SmideStateS, E = SmideStateIndex.SmideStateE;
 
 /**
- * True iff the envelope is a FULL cover ([0,Lx]×[0,Ly], every cell visited) — read ONCE from the
- * `coordBounds` band (the envelope was designed so the hot loop reads the contiguous row/column
- * bounds, not a per-cell `visits()` call).  When true the DP skips the per-cell `visits()` entirely.
- * (Banded/local envelopes keep the per-cell `visits()` here; the dedicated band-compact probspace
- * forward is the efficient path for genuinely banded coordBounds.)
+ * Assert the envelope is a FULL cover ([0,Lx]×[0,Ly]) — checked ONCE via `coordBounds`, so the DP hot
+ * loop is just plain integer bounds (`i>0`, `j>0`) with NO per-cell `visits()` call and NO closure.
+ * These two forwards are the FULL-envelope kernels; a genuinely banded envelope is the
+ * `smideProbspaceBandLogForward` (band-compact) path, which loops the `xbegin[j]..xend[j]` band directly.
  */
-function isFullCover(env: AlignmentEnvelope, Lx: number, Ly: number): boolean {
+function requireFullEnvelope(env: AlignmentEnvelope, Lx: number, Ly: number): void {
     const cb = env.coordBounds;
-    if (!cb || cb.xbegin.length <= Ly || cb.xend.length <= Ly) return false;
-    for (let j = 0; j <= Ly; j++) if (cb.xbegin[j] !== 0 || cb.xend[j] !== Lx + 1) return false;
-    return true;
-}
-
-/**
- * Materialise the envelope's per-cell visited bits into a flat `Uint8Array` ONCE (bit0=M, bit1=I, bit2=D),
- * so the DP hot loop reads a plain integer (`mask[i*(Ly+1)+j]`) instead of calling the `visits()` CLOSURE
- * per cell.  The closure is called only here, in this prep pass — never in the DP.  (Only built for
- * non-full envelopes; a full cover skips it and the DP guards on the constant `full` flag.)
- */
-function buildVisitMask(env: AlignmentEnvelope, Lx: number, Ly: number): Uint8Array {
-    const mask = new Uint8Array((Lx + 1) * (Ly + 1));
-    const stride = Ly + 1;
-    for (let i = 0; i <= Lx; i++) for (let j = 0; j <= Ly; j++) {
-        let b = 0;
-        if (env.visits(i, j, M)) b |= 1;
-        if (env.visits(i, j, I)) b |= 2;
-        if (env.visits(i, j, D)) b |= 4;
-        mask[i * stride + j] = b;
-    }
-    return mask;
+    let ok = cb !== undefined && cb.xbegin.length > Ly && cb.xend.length > Ly;
+    if (ok) for (let j = 0; j <= Ly; j++) if (cb!.xbegin[j] !== 0 || cb!.xend[j] !== Lx + 1) { ok = false; break; }
+    if (!ok) throw new Error('smideProbspaceLogForward{,Linear} is FULL-envelope only; use smideProbspaceBandLogForward for a banded/local envelope');
 }
 
 /** Preprocessing shared with the log-space Forward — identical math (log-space precompute, exp'd once
@@ -96,9 +76,7 @@ export function smideProbspaceLogForward(hmm: SmidePairHMM, x: LogProfile, y: Lo
     const Lx = x.length, Ly = y.length;
     const { trans, pxOdds, py, exd, eyi, logDelTotal, logInsTotal } = smideProbspacePrep(hmm, x, y);
     const A = hmm.getAlphabet().length;
-    const full = isFullCover(envelope, Lx, Ly);
-    const mask = full ? null : buildVisitMask(envelope, Lx, Ly);   // visits() called ONLY here, not in the DP
-    const stride = Ly + 1;
+    requireFullEnvelope(envelope, Lx, Ly);
 
     // F[i][j] = [pM, pI, pD] in linear space, scaled by exp(cumScale[i]).
     const F: number[][][] = Array.from({ length: Lx + 1 }, () =>
@@ -114,7 +92,7 @@ export function smideProbspaceLogForward(hmm: SmidePairHMM, x: LogProfile, y: Lo
         for (let j = 0; j <= Ly; j++) {
             const cell = F[i][j];
             // Match
-            if (i > 0 && j > 0 && (full || (mask![i * stride + j] & 1) !== 0)) {
+            if (i > 0 && j > 0) {
                 let emit = 0; const pxo = pxOdds[i - 1], pyj = py[j - 1];
                 for (let k = 0; k < A; k++) emit += pxo[k] * pyj[k];
                 const matchEmit = emit / (exd[i - 1] * eyi[j - 1]);
@@ -124,14 +102,14 @@ export function smideProbspaceLogForward(hmm: SmidePairHMM, x: LogProfile, y: Lo
                 cell[0] = prev * matchEmit;
             }
             // Insert
-            if (j > 0 && (full || (mask![i * stride + j] & 2) !== 0)) {
+            if (j > 0) {
                 const p = F[i][j - 1];
                 let prev = (i === 0 && j === 1) ? trans[S][I] * startF : 0;
                 prev += p[0] * trans[M][I] + p[1] * trans[I][I] + p[2] * trans[D][I];
                 cell[1] = prev;
             }
             // Delete
-            if (i > 0 && (full || (mask![i * stride + j] & 4) !== 0)) {
+            if (i > 0) {
                 const p = F[i - 1][j];
                 let prev = (i === 1 && j === 0) ? trans[S][D] * startF : 0;
                 prev += p[0] * trans[M][D] + p[1] * trans[I][D] + p[2] * trans[D][D];
@@ -175,9 +153,7 @@ export function smideProbspaceLogForwardLinear(hmm: SmidePairHMM, x: LogProfile,
     const Lx = x.length, Ly = y.length;
     const { trans, pxOdds, py, exd, eyi, logDelTotal, logInsTotal } = smideProbspacePrep(hmm, x, y);
     const A = hmm.getAlphabet().length;
-    const full = isFullCover(envelope, Lx, Ly);
-    const mask = full ? null : buildVisitMask(envelope, Lx, Ly);   // visits() called ONLY here, not in the DP
-    const stride = Ly + 1;
+    requireFullEnvelope(envelope, Lx, Ly);
 
     const newRow = (): number[][] => Array.from({ length: Ly + 1 }, () => [0, 0, 0]);
     let prev = newRow(), cur = newRow();
@@ -190,7 +166,7 @@ export function smideProbspaceLogForwardLinear(hmm: SmidePairHMM, x: LogProfile,
         let rowMax = 0;
         for (let j = 0; j <= Ly; j++) {
             const cell = cur[j];
-            if (i > 0 && j > 0 && (full || (mask![i * stride + j] & 1) !== 0)) {
+            if (i > 0 && j > 0) {
                 let emit = 0; const pxo = pxOdds[i - 1], pyj = py[j - 1];
                 for (let k = 0; k < A; k++) emit += pxo[k] * pyj[k];
                 const matchEmit = emit / (exd[i - 1] * eyi[j - 1]);
@@ -199,13 +175,13 @@ export function smideProbspaceLogForwardLinear(hmm: SmidePairHMM, x: LogProfile,
                 s += p[0] * trans[M][M] + p[1] * trans[I][M] + p[2] * trans[D][M];
                 cell[0] = s * matchEmit;
             }
-            if (i > 0 && (full || (mask![i * stride + j] & 4) !== 0)) {
+            if (i > 0) {
                 const p = prev[j];
                 let s = (i === 1 && j === 0) ? trans[S][D] * startF : 0;
                 s += p[0] * trans[M][D] + p[1] * trans[I][D] + p[2] * trans[D][D];
                 cell[2] = s;
             }
-            if (j > 0 && (full || (mask![i * stride + j] & 2) !== 0)) {
+            if (j > 0) {
                 const p = cur[j - 1];
                 let s = (i === 0 && j === 1) ? trans[S][I] * startF : 0;
                 s += p[0] * trans[M][I] + p[1] * trans[I][I] + p[2] * trans[D][I];
