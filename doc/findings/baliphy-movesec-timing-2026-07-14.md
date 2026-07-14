@@ -55,25 +55,34 @@ scores candidates by CLV-cached full Felsenstein (cheap), not a per-candidate re
 - Single run (as requested — "just one run"); ESS/second is proxied by RF-jump/s (topology is the mixing
   bottleneck).  Indel model differs (TKF92 vs RS07).
 
-## ⚠ ROOT CAUSE of the per-move cost — a PERF BUG, not inherent O(L²) (Ian: "pathologically slow")
-The 0.9–2.1 s/topology-attempt is NOT the inherent realign cost — it is a specific un-optimised hot path.
-Profiled decomposition (globins, L≈150), each isolated:
-- `exp(Q·t)` (`logExpMatrixBlocks`): **0.2 ms** — fine.  Full-tree likelihood (`logTarget`): **7.7 ms** — fine.
-- reattachMtm cost is ~linear in K: K=1(inherited) 71 ms, K=2 193, K=4 447, K=8 946 ⇒ **~125 ms per candidate**.
-- Per candidate does **~6 `TriadForwardMatrix` DPs and ZERO `smideProbspaceLogForward`** ⇒ **~29 ms per triad
-  Forward** — for a 1-D 13-state HMM over ~300 path-length that should be **sub-millisecond** (~30–100× too slow).
-- **Cause:** `tkf.ts:TriadForwardMatrix` inner loop is
-  `logF[pos][j] = logSumExp(allStates.map(i => logTrans[i][j] + logF[pos-1][i]))` — it **allocates a fresh
-  13-element array (`.map`) AND runs `logSumExp` (13 `exp()` + a `log()`) PER CELL**, plus a per-cell
-  `logEmitFunc` closure call.  ~3000 cells × 13 `exp()` ≈ 39k transcendentals + 3000 allocations per Forward.
-  This is exactly the anti-pattern the probspace conversion eliminated everywhere else
-  (`probspace-dp-conversion`: "NO per-cell visits()/alloc/logSumExp") — but the TRIAD / realign DP was never
-  converted, so it runs in pure-TS log-space and never touches WASM.  It is the realign hot path (≈6×/move),
-  so it dominates every topology move — and IS the ~8× BAli-Phy gap (BAli-Phy's 3-way alignment DP is optimised).
-- **Fix (queued):** probspace-convert `TriadForwardMatrix` (+ its traceback) — rescaled multiply-add, no
-  per-cell exp/log/alloc — expected ~10–30× on the realign, closing most of the topology-mixing/s gap.  It
-  feeds stochastic traceback, so it changes bits ~1e-12 ⇒ re-validate the reattach DB gates + re-baseline the
-  trajectory goldens.  A smaller bit-identical micro-opt (hoist the alloc/emit-mask, keep log-space) gives only
-  ~1.5–2× because the per-cell `exp()` count is unchanged.
-- The earlier BB12029 numbers (reattachMtm 4.6 s, batchReattach 20 s at L≈445) are the SAME bug, worse at
-  larger L (the per-cell overhead × more cells) — NOT evidence that the algorithm is inherently that costly.
+## ROOT CAUSE of the per-move cost — REDUNDANT per-candidate recompute, not one hot DP (Ian: "pathologically slow")
+The 0.9–2.1 s/topology-attempt is NOT inherent — but (correcting a first wrong guess) it is NOT one pathological
+DP either.  Profiled decomposition (globins, L≈150), cumulative timers, K=4 move = 445 ms:
+| phase | ms/move | % | what |
+|---|---|---|---|
+| `logHistoryRootPSWM` (subtree Felsenstein PROFILE PEEL, ×2 in AlignNodes) | 116 | 27 | peel m's + x's subtree profile, PER CANDIDATE, fwd AND reverse |
+| `logSplitAndAlignProbDecomposed` (reverse density) rest | ~110 | 25 | its own `BuildMSA(h')` + `logAlignNodesProb` (another peel) |
+| `SplitAndAlign` rest | ~55 | 12 | SampleMidpoint triad + `StatePathToPairAlign` |
+| `logTarget` ×2 (full-tree likelihood) | 97 | 22 | logLHPrime + **logLHistory (REDUNDANT — same value every candidate)** |
+| WASM realign Forward (`makeSmideForwardAsync`) | 22 | 5 | this part is already WASM + fast |
+| single `exp(Q·t)` 0.2 ms; one full-tree likelihood 7.7 ms — both fine | | | |
+
+So the cost is **genuine work recomputed redundantly per candidate with no CLV caching**, spread across profile
+peels + the reverse density + the likelihood — NOT a single 10–30× hot loop.  (A first pass blamed
+`TriadForwardMatrix`'s per-cell `logSumExp`+alloc and probspace-converted it; measured win was only ~5%, so that
+change was REVERTED — the triad forward is a small slice, not the bottleneck.  Lesson: profile with cumulative
+timers before claiming a bottleneck.)
+
+**BAli-Phy is ~8× faster here because it CLV-caches** the Felsenstein/alignment DPs and scores candidates
+incrementally; we re-peel whole subtrees per candidate.  This is the same finding as `regraft-branchlen-bottleneck`
+and the `carried-clv-scorer` (an incremental peel that is ~3×, DB-safe, but NOT wired into the realign weight).
+
+**Realistic bit-IDENTICAL levers (no DB re-validation; ~ combined 25–35%):**
+- **Hoist `logLHistory`** out of the per-candidate `reattachWeight` — it is `logTarget(history)` (fwd trials) /
+  `logTarget(hPrime)` (reverse trials), the SAME value for every candidate in its stratum.  ~11%.
+- **Cache the x-side profile** `logHistoryRootPSWM(hx, x)` across a move's K length-tries — x (the pruned
+  subtree) is candidate-INVARIANT within a single-target move, so its profile is identical.  ~13%.
+- The m-side profile does change per candidate (depends on the split lengths l_lm/l_mn) — only a real CLV cache
+  (reuse the fixed l-/n-side CLVs, re-propagate only the split branch) removes it; that is the larger
+  `carried-clv`-style architecture change for full BAli-Phy parity.
+- BB12029 (reattachMtm 4.6 s, batchReattach 20 s at L≈445) is the SAME redundancy, worse at larger L.
