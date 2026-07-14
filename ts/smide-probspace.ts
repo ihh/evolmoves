@@ -128,3 +128,68 @@ export function smideProbspaceLogForward(hmm: SmidePairHMM, x: LogProfile, y: Lo
     }
     return logForwardInternal + logDelTotal + logInsTotal;
 }
+
+/**
+ * Linear-space (O(Ly) memory) rescaled-probspace log-Forward — the fast counterpart of the log-space
+ * {@link forwardLikelihoodLinearSpace}.  Two rolling rows in linear probability space, per-row rescale.
+ * `opts.internal` returns the odds-convention internal Forward (without the del/ins totals), matching
+ * `forwardLikelihoodLinearSpace(...,{internal:true})`.  Matches the log-space value to ~machine precision.
+ */
+export function smideProbspaceLogForwardLinear(hmm: SmidePairHMM, x: LogProfile, y: LogProfile, envelope: AlignmentEnvelope, opts?: { internal?: boolean }): Real {
+    const Lx = x.length, Ly = y.length;
+    const { trans, pxOdds, py, exd, eyi, logDelTotal, logInsTotal } = smideProbspacePrep(hmm, x, y);
+    const A = hmm.getAlphabet().length;
+
+    const newRow = (): number[][] => Array.from({ length: Ly + 1 }, () => [0, 0, 0]);
+    let prev = newRow(), cur = newRow();
+    let cumScale = 0;   // scale of `prev` (row i-1)
+
+    for (let i = 0; i <= Lx; i++) {
+        for (let j = 0; j <= Ly; j++) { cur[j][0] = 0; cur[j][1] = 0; cur[j][2] = 0; }
+        const prevScale = i > 0 ? cumScale : 0;
+        const startF = Math.exp(-prevScale);   // bring the scale-0 Start terms into the incoming frame
+        let rowMax = 0;
+        for (let j = 0; j <= Ly; j++) {
+            const cell = cur[j];
+            if (i > 0 && j > 0 && envelope.visits(i, j, M)) {
+                let emit = 0; const pxo = pxOdds[i - 1], pyj = py[j - 1];
+                for (let k = 0; k < A; k++) emit += pxo[k] * pyj[k];
+                const matchEmit = emit / (exd[i - 1] * eyi[j - 1]);
+                const p = prev[j - 1];
+                let s = (i === 1 && j === 1) ? trans[S][M] * startF : 0;
+                s += p[0] * trans[M][M] + p[1] * trans[I][M] + p[2] * trans[D][M];
+                cell[0] = s * matchEmit;
+            }
+            if (i > 0 && envelope.visits(i, j, D)) {
+                const p = prev[j];
+                let s = (i === 1 && j === 0) ? trans[S][D] * startF : 0;
+                s += p[0] * trans[M][D] + p[1] * trans[I][D] + p[2] * trans[D][D];
+                cell[2] = s;
+            }
+            if (j > 0 && envelope.visits(i, j, I)) {
+                const p = cur[j - 1];
+                let s = (i === 0 && j === 1) ? trans[S][I] * startF : 0;
+                s += p[0] * trans[M][I] + p[1] * trans[I][I] + p[2] * trans[D][I];
+                cell[1] = s;
+            }
+            if (cell[0] > rowMax) rowMax = cell[0];
+            if (cell[1] > rowMax) rowMax = cell[1];
+            if (cell[2] > rowMax) rowMax = cell[2];
+        }
+        if (rowMax > 0 && Number.isFinite(rowMax)) {
+            const inv = 1 / rowMax;
+            for (let j = 0; j <= Ly; j++) { const c = cur[j]; c[0] *= inv; c[1] *= inv; c[2] *= inv; }
+            cumScale = prevScale + Math.log(rowMax);
+        } else {
+            cumScale = prevScale;
+        }
+        const t = prev; prev = cur; cur = t;   // `prev` now holds row i (scale cumScale)
+    }
+
+    const end = prev[Ly];
+    let eSum = end[0] * trans[M][E] + end[1] * trans[I][E] + end[2] * trans[D][E];
+    let logForwardInternal: Real;
+    if (Lx === 0 && Ly === 0) { eSum += trans[S][E]; logForwardInternal = Math.log(eSum) + cumScale; }
+    else logForwardInternal = eSum > 0 ? Math.log(eSum) + cumScale : -Infinity;
+    return opts?.internal ? logForwardInternal : logForwardInternal + logDelTotal + logInsTotal;
+}

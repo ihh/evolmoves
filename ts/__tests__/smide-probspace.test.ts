@@ -5,8 +5,8 @@
  * is the fast path (3-8× fewer transcendentals — see doc/findings/kernel-perf-profile-2026-07-13.md);
  * this pins that it is numerically identical to the log-space golden.
  */
-import { SmideForwardMatrix } from '../smide';
-import { smideProbspaceLogForward } from '../smide-probspace';
+import { SmideForwardMatrix, forwardLikelihoodLinearSpace } from '../smide';
+import { smideProbspaceLogForward, smideProbspaceLogForwardLinear } from '../smide-probspace';
 import { TKF92JointPairHMM } from '../tkf';
 import { FullEnvelope } from '../envelope';
 import { denseRateMatrixFromJSON, DenseRateMatrix } from '../submat';
@@ -41,8 +41,11 @@ describe('probspace SMIDE Forward == log-space getLogForward (machine precision)
                     const x = randProfile(Lx, A, Lx * 7 + 1), y = randProfile(Ly, A, Ly * 13 + 2);
                     const env = FullEnvelope(Lx, Ly, hmm.getLogTransitionMatrix().length);
                     const ref = new SmideForwardMatrix(hmm, x, y, env).getLogForward();
-                    const prob = smideProbspaceLogForward(hmm, x, y, env);
-                    expect(Math.abs(ref - prob)).toBeLessThan(1e-9);
+                    expect(Math.abs(ref - smideProbspaceLogForward(hmm, x, y, env))).toBeLessThan(1e-9);          // full-matrix
+                    expect(Math.abs(ref - smideProbspaceLogForwardLinear(hmm, x, y, env))).toBeLessThan(1e-9);   // linear-space
+                    // internal (odds-convention) form matches too
+                    const refI = forwardLikelihoodLinearSpace(hmm, x, y, env, { internal: true });
+                    expect(Math.abs(refI - smideProbspaceLogForwardLinear(hmm, x, y, env, { internal: true }))).toBeLessThan(1e-9);
                 });
             }
             test(`${name} t=${t} one-hot (degenerate) + empty corner`, () => {
