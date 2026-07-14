@@ -125,11 +125,38 @@ the same kernel, so the target is perturbed only by ~1e-13), then re-baselines t
   So the `batch-reattach-reduction` (sampled-pendant) tests are unaffected by Window 2 because Window 2 did not
   touch `reattachWeight`'s (still-log, traceback-coupled) forward — NOT because `reattachWeight` avoids DP.
 
-**Remaining windows:**
-1. SMIDE traceback (D&C) + the coupled linear-space forward (`forwardLikelihoodLinearSpace` + `SmideForwardMatrix`
-   class) → probspace, together — DB-critical (score + path must come from ONE forward; the probspace
-   traceback's same-seed-path-identity gate is the proof). TS + Rust + WASM linspace. `tkf92PairForward` +
-   the summed-out `base_explicit`/`summedOut_B` forwards swap as a coordinated set here or alongside.
+**Window 3 — SMIDE traceback → probspace. IN PROGRESS (2026-07-13). The DB-critical window; NOT a wiring swap.**
+- **The discovery that reshaped it:** the DEFAULT production forward path is the FULL MATRIX
+  (`forwardMemoryBudget = Infinity`, `smide-wasm.ts:189`) — its traceback is a MATERIALISED-MATRIX backward
+  walk (`SmideForwardMatrix.traceback` → `smideTraceback`), with its own RNG-draw order. The probspace
+  traceback that already existed (`smideProbspaceForwardTraceback`) is the D&C LINEAR-SPACE sampler — a
+  DIFFERENT cut/RNG structure ⇒ it samples DIFFERENT paths ⇒ it is NOT a drop-in for the full-matrix walk.
+  So Window 3 is not a wiring swap; the default path needed a NEW probspace FULL-MATRIX traceback.
+- **The DB structure (why sampler + normalizer swap together, and no separate scorer is needed):** for the
+  sync/wasm path the REVERSE density (`logAlignNodesProb`, mcmc.ts:712+) is NOT a re-traceback — it is
+  `logPathProb(π) − getLogF(Lx,Ly,E,internal)`. So the only self-consistency to preserve is
+  `traceback().logProb == logPathProb(π) − forwardInternal`, with the traceback and the `getLogF(E,internal)`
+  normalizer read off the SAME forward. Swap the traceback AND the `getLogForward`/`getLogF(E)` normalizer
+  together per backing; the direct `logPathProb(π)` is backend-independent.
+- **Part 1 (TS reference kernel) DONE:** `smide-probspace.ts` `smideProbspaceForwardMatrixTraceback` — reuses
+  the retained probspace `F`/`cumScale` (the matrix build extracted to `buildProbspaceForwardMatrix`, shared
+  with `smideProbspaceLogForward`) and calls the IDENTICAL log-space walk `smideTraceback` with a `getLogF`
+  closure = `log(F[i][j][s]) + cumScale[i]`. Same control flow + rng-draw order as the log full-matrix walk ⇒
+  **path-bit-identical** (validated 0% mismatch DNA+protein, same seed) + logProb self-consistent to <1e-8
+  (`smide-probspace-matrix-traceback.test.ts`). FULL-envelope only. NOT yet wired into production (pure
+  reference-tier addition; no behaviour change).
+- **Remaining Part 2 (wire + Rust + validate):** wire the full-matrix backing (`SmideForwardMatrix` result-only
+  callers that also traceback — the AlignNodes/SplitAndAlign path via `makeSmideForward{,Async}`) to
+  `smideProbspaceForwardMatrixTraceback` + `smideProbspaceLogForward` TOGETHER; port the equivalent to the Rust
+  full-matrix wasm entry (the tier jest runs) + `npm run build:wasm`; re-baseline the 2 trajectory goldens
+  (expect only ~1e-13 logHR low-byte shifts / zero accept flips, like windows 1-2) + run the alignment-move DB
+  gates. The finite-budget LINSPACE path (`LinearSpaceBackedForward`/`WasmLinSpaceBackedForward` +
+  `forwardLikelihoodLinearSpace`) is the SEPARATE, already-approximate-to-~1e-10 pair — swap it to
+  `smideProbspaceForwardTraceback` + `smideProbspaceLogForwardLinear` in the same window. NOTE: the full-matrix
+  log self-consistency is currently BIT-EXACT (one matrix), so probspace makes it ~1e-8 — a real (negligible,
+  parity-proven) change to a currently-bit-exact DB path, which is why the goldens re-baseline.
+- **Also here:** `tkf92PairForward` + the summed-out `base_explicit`/`summedOut_B` forwards swap as a
+  coordinated set (deferred from window 2 — the ≤1e-8 identity + ≤1e-12 normalizer bind them together).
 2. Band-compact swap + resolve the transposed-banded convention gap (above).
 3. Delete the dead log-space CPU DP kernels; re-anchor any remaining log-oracle parity tests (as done for
    felsenstein) or re-anchor to cross-tier TS-vs-WASM parity; add a probspace Felsenstein PROFILE variant so the
