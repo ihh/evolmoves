@@ -37,6 +37,7 @@ import {
     forwardLikelihoodLinearSpace,
     smideForwardTracebackLinearSpace,
 } from '../../smide';
+import { smideProbspaceForwardTraceback } from '../../smide-probspace-traceback';
 import { PairwiseAlignment } from '../../pairalign';
 import { LogProfile } from '../../hmm';
 import { seededRNG } from '../../rng';
@@ -179,6 +180,75 @@ maybeDescribe('SMIDE linear-space WASM parity', () => {
             expect(maxPathVsTs).toBeLessThan(1e-9);
             expect(maxLpDiff).toBeLessThan(1e-9);
             // Coverage: the sampled paths' masses sum to ≤1 and account for most of it.
+            let total = 0;
+            for (const lp of distinct.values()) total += Math.exp(lp);
+            expect(total).toBeLessThanOrEqual(1 + 1e-9);
+            expect(total).toBeGreaterThan(0.85);
+        }
+    });
+
+    // PROBSPACE full-envelope linear-space (Part 2c): the transcendental-free WASM
+    // factory `smide_probspace_linspace_forward_full_wasm` is what makeSmideForward
+    // now routes a finite-budget FULL envelope to.  Its log-Z must match the TS LOG
+    // reference (definitive correctness tier) to ~1e-9 — probspace ≡ log to ~1e-12 —
+    // and its same-seed traceback must coincide bit-for-bit with the TS PROBSPACE
+    // D&C sampler (same representation ⇒ identical draw stream).  This is the DB
+    // pair the proposal kernels consume on this backing: fwd sampler + rev
+    // normalizer are both probspace, so Q_used == Q_actual.
+    test.each(fixtures)('PROBSPACE log-Z (both conventions) matches TS log on $name', ({ xs, ys, t }) => {
+        const hmm = makeHMM(t);
+        const xProf = delta(xs), yProf = delta(ys);
+        const env = FullEnvelope(xs.length, ys.length, 5);
+        const tsFull = forwardLikelihoodLinearSpace(hmm, xProf, yProf, env);
+        const tsInternal = forwardLikelihoodLinearSpace(hmm, xProf, yProf, env, { internal: true });
+        const f = packFlat(hmm, xProf, yProf);
+        for (const budget of [Infinity, 4]) {
+            const w = mod.smide_probspace_linspace_forward_full_wasm(
+                f.logTrans, f.logSub, f.logIns, f.logDel, f.x, f.y, A, xs.length, ys.length, budget,
+            );
+            expect(w).toBeDefined();
+            expect(Math.abs(w.get_log_forward() - tsFull)).toBeLessThan(1e-9);
+            expect(Math.abs(w.get_internal_forward() - tsInternal)).toBeLessThan(1e-9);
+            w.free?.();
+        }
+    });
+
+    test.each(fixtures)('PROBSPACE traceback matches TS-probspace path+logProb (same seed) + self-consistent on $name', ({ xs, ys, t }) => {
+        const hmm = makeHMM(t);
+        const xProf = delta(xs), yProf = delta(ys);
+        const env = FullEnvelope(xs.length, ys.length, 5);
+        const tsInternal = forwardLikelihoodLinearSpace(hmm, xProf, yProf, env, { internal: true });
+        const tLog = hmm.getLogTransitionMatrix();
+        const f = packFlat(hmm, xProf, yProf);
+
+        for (const budget of [Infinity, 4]) {
+            const w = mod.smide_probspace_linspace_forward_full_wasm(
+                f.logTrans, f.logSub, f.logIns, f.logDel, f.x, f.y, A, xs.length, ys.length, budget,
+            );
+            const rng = seededRNG(20260714);
+            const tsRng = seededRNG(20260714);
+            const distinct = new Map<string, number>();
+            let maxLpDiff = 0;
+            let maxPathVsTs = 0;
+            const N = 400;
+            for (let n = 0; n < N; n++) {
+                const res = w.traceback(rng);
+                const p = Array.from(res.path()) as number[];
+                const lp = res.log_prob();
+                res.free?.();
+                expect(p[0]).toBe(S);
+                expect(p[p.length - 1]).toBe(E);
+                // Same-seed parity vs the TS PROBSPACE D&C sampler (same representation).
+                const tsRes = smideProbspaceForwardTraceback(hmm, xProf, yProf, env, tsRng, budget);
+                expect(p.join('')).toBe((tsRes.path as SmideStatePath).join(''));
+                maxPathVsTs = Math.max(maxPathVsTs, Math.abs(lp - tsRes.logProb));
+                // Independent odds-convention recompute of the sampled path.
+                const recomputed = condLogProb(p, xs, ys, tLog, f.logSub, f.logDel, f.logIns, tsInternal);
+                maxLpDiff = Math.max(maxLpDiff, Math.abs(lp - recomputed));
+                distinct.set(p.join(''), lp);
+            }
+            expect(maxPathVsTs).toBeLessThan(1e-9);
+            expect(maxLpDiff).toBeLessThan(1e-9);
             let total = 0;
             for (const lp of distinct.values()) total += Math.exp(lp);
             expect(total).toBeLessThanOrEqual(1 + 1e-9);
