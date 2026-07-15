@@ -1329,8 +1329,8 @@ async function executeMcmcRun(opts: any): Promise<void> {
                 initialExtra: mode2InitialExtra,
                 subtreeExpansionProb: expansionProb, bandWidth, thinning, burnIn,
                 // F2.10 minimal-envelope features — DEFAULT-ON (2026-07-10), toggled off by --no-... flags.
-                realignOnlyWhenNecessary: cfg.realignOnlyWhenNecessary !== false,
-                minimalRealignEnvelope: cfg.minimalRealignEnvelope !== false,
+                realignOnlyWhenNecessary: cfg.realignOnlyWhenNecessary,
+                minimalRealignEnvelope: cfg.minimalRealignEnvelope,
                 // --local-envelope: windowed subtree realignment (off by default ⇒ both undefined).
                 proposeEnvCoords, logEnvCoordsProposalProb,
                 logScaleBound: scaleBound, forwardMemoryBudget, maxWallClockSeconds: maxSeconds,
@@ -2694,8 +2694,8 @@ marginalLikelihoodCommand
             pendantTries: parseInt(opts.pendantTries, 10),
             pendantSigma: parseFloat(opts.pendantSigma),
             // F2.10 minimal-envelope features — DEFAULT-ON (2026-07-10), toggled off by --no-... flags.
-            realignOnlyWhenNecessary: opts.realignOnlyWhenNecessary !== false,
-            minimalRealignEnvelope: opts.minimalRealignEnvelope !== false,
+            realignOnlyWhenNecessary: opts.realignOnlyWhenNecessary,
+            minimalRealignEnvelope: opts.minimalRealignEnvelope,
             reattachAttach: opts.reattachAttach === 'uniform' ? 'uniform' : 'likelihood',
             reattachAttachBeta: parseFloat(opts.reattachAttachBeta),
             // BMTR (\secref{batchreattach}) tunables; reach 0 ⇒ ∞ (whole tree).

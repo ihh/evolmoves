@@ -1550,8 +1550,11 @@ export async function buildAnalysisConfig(
             bmtrReach: cfg.bmtrReach > 0 ? cfg.bmtrReach : Infinity,
             // F2.10 minimal-envelope features — DEFAULT-ON (2026-07-10), toggled OFF by the
             // commander --no-... negation flags (property defaults true; false when passed).
-            realignOnlyWhenNecessary: cfg.realignOnlyWhenNecessary !== false,
-            minimalRealignEnvelope: cfg.minimalRealignEnvelope !== false,
+            // Defaults live in options-spec (applied once by parseOptions); read the coerced value,
+            // do NOT re-derive the default here.  realignOnlyWhenNecessary: negation flag ⇒ default true;
+            // minimalRealignEnvelope: opt-in `--minimal-realign-envelope` ⇒ default false.
+            realignOnlyWhenNecessary: cfg.realignOnlyWhenNecessary,
+            minimalRealignEnvelope: cfg.minimalRealignEnvelope,
             // EvolBrew 0D: capture the reattach attachment-selection trajectory into
             // MoveOutcome.reattachTrace and stream it to JSONL via onProposal.  Only the
             // likelihood-weighted policy fills the trace; off ⇒ both undefined ⇒ bit-identical.

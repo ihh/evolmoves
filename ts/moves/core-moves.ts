@@ -247,11 +247,16 @@ export const coreMoveRegistry: Record<Exclude<MoveType, 'termOperator'>, CoreMov
                 {
                     realign: ctx.config.reattachRealign ?? true, K: ctx.pendantTries, pendant: { sigma: ctx.pendantSigma },
                     attach: ctx.cfgAttach, logTrajectory: ctx.config.logTrajectory,
-                    // F2.10 minimal-realign envelope on the DEFAULT topology mover (single-target,
-                    // non-batch).  Direction-symmetric support restriction on the invariant attachment ⇒
-                    // DB-preserving (same lemma as SPRA/NNIA); the K-try pendant is a separate MTM stratum.
-                    realignOnlyWhenNecessary: ctx.config.realignOnlyWhenNecessary ?? true,
-                    minimalRealignEnvelope: ctx.config.minimalRealignEnvelope ?? true,
+                    // The minimal-realign envelope is CONFIGURABLE on reattachMtm (the default topology mover)
+                    // but defaults OFF (`?? false`, matching the opt-in `--minimal-realign-envelope` spec default):
+                    // full-envelope realign is the default.  It is DB-exact + ~18% cheaper/move, but an RFdist/sec
+                    // A/B (globins, 2026-07-15) showed it HALVES topology acceptance (3.2%→1.5%) AND biases toward
+                    // SMALLER regrafts (RF/accept 3.78→2.32) — the pin forbids re-aligning the persistent columns,
+                    // so a topology change that needs to shift them is rejected — net ≈ 0.34× RFdist/sec (3× WORSE
+                    // topology mixing) despite the moves/sec win.  reattachMtm does NOT use realignOnlyWhenNecessary
+                    // (it always realigns = full envelope).  Opt in via config for experiments (the discriminating-
+                    // pin follow-up).  See CLAUDE.md F2.10.
+                    minimalRealignEnvelope: ctx.config.minimalRealignEnvelope ?? false,
                 },
                 ctx.currentExtra, ctx.terms,
             );
