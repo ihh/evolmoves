@@ -24,7 +24,8 @@
 import { Real, logSumExp } from './mathutil';
 import { Node, BranchKey, makeBranchKey, GetTreeNodes } from './tree';
 import { History, BuildMSA, SplitBranch } from './history';
-import { ColumnResidues, ColumnNodes, GetPair } from './msa';
+import { ColumnResidues, ColumnNodes, GetPair, MSAColumn } from './msa';
+import { NodeSymMap } from './sequence';
 import { LogProfile } from './felsenstein';
 import { precomputeFelsensteinParams, computeFelsensteinMatrix, logHistoryRootPSWM, ColumnLogProb } from './felsenstein';
 import { RateMatrix } from './submat';
@@ -101,6 +102,166 @@ export function peelEdge(history: History, l: Node, n: Node, rateMatrix: RateMat
     });
   }
   return { ell, A, bs, blockMembers, cols };
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// P3 — the SAMPLED (possibly gapped) midpoint.
+//
+// The move samples the midpoint path (SampleMidpoint, mcmc.ts), which fixes m's ACTUAL
+// column set via a_lm/a_mn — NOT the all-match-to-l stub {@link peelEdge} assumes.  Under a
+// gapped midpoint, m occupies columns where l is present but n is not (`[lm-]`), or n is
+// present but l is not (`[-mn]`), as well as the all-match `[lmn]` columns.  We still want
+// m's per-column PSWM `logHistoryRootPSWM(h_m, m)` from ONE peel of the CONTRACTED tree.
+//
+// ★ The linchpin (verified over many random sampled midpoints, DNA+protein):  every m-column of
+// `h_m`, with m removed, is content-identical (same node set + same residues) to exactly ONE
+// contracted-tree column.  Splicing m onto edge (l,n) via a_lm/a_mn changes NO other node's
+// residues or column memberships — it only inserts m into columns.  So we can peel the contracted
+// tree ONCE, key the two directional edge messages (lSide,nSide) by contracted-column CONTENT, and
+// for each m-present column of `h_m` look up its (m-removed) content to get those messages.  Two
+// contracted columns of identical content have identical messages (the peel is a pure function of
+// column content + tree), so content-keying is exact.
+//
+// Per m-column, m's CLV (= `logHistoryRootPSWM`'s per-column profile, at SubtreeRoot=m, WITHOUT the
+// root prior logπ) is
+//     seqm[col][s] = pullUp(exp(Q·u·ℓ), lSide)[s] + pullUp(exp(Q·(1−u)·ℓ), nSide)[s]
+// where (lSide,nSide) are the l-side / n-side messages of the mapped contracted column:
+//   • `[lmn]` — both sides present: the all-match case (lSide carries l's observation, nSide n's).
+//   • `[lm-]` — n's WHOLE side absent in that contracted column ⇒ nSide = all-zeros (log 1) ⇒ the
+//     n-ward pullUp is all-zeros; m's CLV = the l-ward contribution only.  This is EXACTLY what
+//     `computeFelsensteinMatrix(h_m, m-col)` does — m's absent child contributes the neutral
+//     all-ones CLV (init 0), so the branch sum is 0.
+//   • `[-mn]` — l's WHOLE side absent ⇒ lSide = all-zeros ⇒ m's CLV = the n-ward contribution only.
+//   • `[-m-]` (pure m-insertion, both sides absent) — would give all-zeros; not produced by Mode-1
+//     midpoint sampling (an (l,n) indel becomes an indel on exactly one sub-branch), handled anyway.
+// The l-absent / n-absent contracted columns (which `peelEdge` skips) are peeled here too:
+// {@link contentKeyedEdgePeel} builds lSide/nSide for EVERY column whose edge component is present,
+// applying l's / n's residue mask only when that endpoint is present.
+
+/** A content-keyed peel of edge (l,n) of `history` — the P3 generalisation of {@link peelEdge}.
+ *  For EVERY MSA column whose edge-endpoint component reaches (l,n), stores the two u-independent
+ *  directional messages `lSide` (l-side, at l's position) / `nSide` (n-side inside, at n's position),
+ *  keyed by the column's CONTENT (sorted `node:sym`/`node:I`).  Columns where l is absent (but l's
+ *  side present) and where n is absent (but n's side present) are INCLUDED — the gapped-midpoint
+ *  m-columns map onto them.  Existing {@link peelEdge} is left untouched (its `.cols` list is the
+ *  all-match fast path); this is the alongside variant for the sampled midpoint. */
+export interface ContentKeyedEdgePeel {
+  ell: Real;
+  A: number;
+  bs: number;
+  blockMembers: number[][];
+  /** content-key → the two directional messages on edge (l,n) for that contracted column. */
+  byContent: Map<string, { lSide: Real[]; nSide: Real[] }>;
+}
+
+/** Content signature of a column: sorted `node:sym` (observed) / `node:I` (present, no residue).
+ *  Identical for two columns iff their peel messages agree (the peel is a pure function of content). */
+function columnContentKey(col: MSAColumn, res: NodeSymMap): string {
+  const parts: string[] = [];
+  for (const v of ColumnNodes(col)) parts.push(`${v}:${res.has(v) ? res.get(v) : 'I'}`);
+  parts.sort();
+  return parts.join('|');
+}
+
+export function contentKeyedEdgePeel(history: History, l: Node, n: Node, rateMatrix: RateMatrix): ContentKeyedEdgePeel {
+  const ell = history.branchLength.get(makeBranchKey(l, n));
+  if (ell === undefined) throw new Error(`contentKeyedEdgePeel: edge (${l},${n}) absent`);
+  const prefels = precomputeFelsensteinParams(rateMatrix, history.branchLength, history.tree, l);
+  const { blockMembers, blockSize: bs, postorderNodes, parentToChildrenMap, branchMatrixLogExponentials } = prefels;
+  const A = rateMatrix.getSize() - 1;
+  const logExpMap = new Map<BranchKey, number[][][]>();
+  for (const [p, kids] of parentToChildrenMap) for (const c of kids) {
+    const bk = makeBranchKey(p, c);
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    logExpMap.set(bk, (branchMatrixLogExponentials.get(bk) as any).map((mm: any) => mm.toArray() as number[][]));
+  }
+  const zeros = (): Real[] => new Array<Real>(A + 1).fill(0);
+  const byContent = new Map<string, { lSide: Real[]; nSide: Real[] }>();
+  for (const col of BuildMSA(history)) {
+    const nodes = ColumnNodes(col);
+    // Skip columns whose edge component is entirely absent (they produce no m-column): m sits on the
+    // (l,n) edge, so it is present in an m-column only if l's side and/or n's side reaches the edge.
+    // Concretely, m-columns map to contracted columns that contain l, n, or a descendant of l or n.
+    // A column with NEITHER endpoint present AND no descendant of either is off the edge entirely;
+    // but such a column is on some OTHER subtree hanging off l or n — its message still lands at l/n.
+    // We include every column here and let the content lookup (driven by the m-columns) pick the
+    // ones actually needed; harmless columns just never get looked up.
+    const res = ColumnResidues(col, history.seqs);
+    const alpha = computeFelsensteinMatrix(prefels, col, res);
+    const down = new Map<Node, Real[]>();
+    for (const vn of postorderNodes) down.set(vn, alpha[vn]);
+    // l's residue mask only when l is PRESENT in this column (else its side is summed out).
+    let rootMask: Real[] | undefined;
+    const lObs = res.get(l);
+    if (nodes.has(l) && lObs !== undefined) {
+      const allowed = new Set<number>(prefels.invertedObservationMap.get(lObs) ?? []);
+      rootMask = zeros();
+      for (let i = 0; i <= A; i++) if (!allowed.has(i)) rootMask[i] = -Infinity;
+    }
+    const { restAtP } = insideOutsideMessages(down, prefels, logExpMap, l, blockMembers, A, bs, rootMask);
+    const key = columnContentKey(col, res);   // full-column content (no restriction — no m present)
+    byContent.set(key, {
+      lSide: restAtP.get(n) ?? zeros(),   // l-side message at l's position (l's observation folded in if present)
+      nSide: down.get(n) ?? zeros(),      // n-side inside at n's position (n's observation folded in if present)
+    });
+  }
+  return { ell, A, bs, blockMembers, byContent };
+}
+
+/**
+ * P3 — the SAMPLED-midpoint per-column PSWM `seqm` for split history `h_m` (node `m` spliced onto
+ * edge (l,n) of `contracted` at fraction `u` from l), computed from ONE peel of the contracted tree.
+ *
+ * BIT-FOR-BIT equal to `logHistoryRootPSWM(h_m, m, rateMatrix)` — same #columns, SAME ORDER (that of
+ * `BuildMSA(h_m)` filtered to m-present, exactly as `logRootProfile` iterates), same per-column values
+ * (to ~1e-12; a peel-vs-repeel Felsenstein round-off residual, no algebraic difference).  Handles the
+ * gapped `[lm-]` / `[-mn]` and all-match `[lmn]` m-columns (see the block comment above).
+ *
+ * The peel is over the CONTRACTED tree, so it is done ONCE per edge and REUSED across split fractions
+ * u AND across sampled midpoints on the same edge; only the two u-dependent matrix propagations rerun.
+ */
+export function midpointColumnPSWMForSplit(
+  contracted: History, l: Node, n: Node, m: Node, h_m: History, u: Real, rateMatrix: RateMatrix,
+): LogProfile {
+  return midpointColumnPSWMForSplitFromPeel(contentKeyedEdgePeel(contracted, l, n, rateMatrix), m, h_m, u, rateMatrix);
+}
+
+/** As {@link midpointColumnPSWMForSplit} but from a pre-computed {@link contentKeyedEdgePeel} — the
+ *  edge peel is reused; only the u-dependent propagation + the m-column mapping run per split. */
+export function midpointColumnPSWMForSplitFromPeel(
+  peel: ContentKeyedEdgePeel, m: Node, h_m: History, u: Real, rateMatrix: RateMatrix,
+): LogProfile {
+  const { ell, A, bs, blockMembers, byContent } = peel;
+  const halfL = logExpMatrixBlocks(rateMatrix, u * ell);          // l-side: propagate u·ℓ
+  const halfN = logExpMatrixBlocks(rateMatrix, (1 - u) * ell);    // n-side: propagate (1−u)·ℓ
+  const zeros = (): Real[] => new Array<Real>(A + 1).fill(0);
+  const out: LogProfile = [];
+  for (const col of BuildMSA(h_m)) {
+    if (!ColumnNodes(col).has(m)) continue;   // logRootProfile skips columns without the root (=m)
+    // Content of this m-column with m REMOVED = the mapped contracted column's content (the linchpin).
+    const key = columnContentKeyExcluding(col, ColumnResidues(col, h_m.seqs), m);
+    const msgs = byContent.get(key);
+    // A pure m-insertion (both sides absent) has key '' — no contracted column; m's CLV = zeros.
+    const lSide = msgs?.lSide ?? zeros();
+    const nSide = msgs?.nSide ?? zeros();
+    const lAtM = pullUp(halfL, lSide, blockMembers, A, bs);
+    const nAtM = pullUp(halfN, nSide, blockMembers, A, bs);
+    const prof = new Array<Real>(A + 1);
+    for (let s = 0; s <= A; s++) prof[s] = lAtM[s] + nAtM[s];   // WITHOUT the root prior logπ (as logHistoryRootPSWM)
+    out.push(prof);
+  }
+  return out;
+}
+
+/** Content signature of a column EXCLUDING node `m` (m removed) — the key into {@link ContentKeyedEdgePeel}. */
+function columnContentKeyExcluding(col: MSAColumn, res: NodeSymMap, m: Node): string {
+  const parts: string[] = [];
+  for (const v of ColumnNodes(col)) {
+    if (v === m) continue;
+    parts.push(`${v}:${res.has(v) ? res.get(v) : 'I'}`);
+  }
+  parts.sort();
+  return parts.join('|');
 }
 
 /** Midpoint PSWM at split `u` from a reused {@link EdgePeel} — the cheap per-try step (two exps +
