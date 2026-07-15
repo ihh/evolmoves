@@ -12,11 +12,11 @@
  * own coord-key; a pair's two columns both map to `sorted(h_i, h_j).join(':')`.
  *
  * At an all-singleton partition this reduces EXACTLY to the production substitution
- * factor `Σ_col ColumnLogProb(col, blocky)` (same root = last `GetTreeNodes`, same
+ * factor `Σ_col ColumnLogProb(col, blocky)` (same root = `canonicalRoot`, same
  * per-column DP), so registering the term with no pairs is a no-op — the DP-2b gate.
  */
 import { Real } from './../mathutil';
-import { Node, GetTreeNodes } from '../tree';
+import { Node, canonicalRoot } from '../tree';
 import { History, BuildMSA } from '../history';
 import { MSAColumn } from '../msa';
 import { RateMatrix } from '../submat';
@@ -74,15 +74,14 @@ export interface ClusterContext {
   colHash: Map<MSAColumn, string>;
 }
 
-/** Build the {@link ClusterContext}: production root (last `GetTreeNodes`),
+/** Build the {@link ClusterContext}: production root (`canonicalRoot`),
  *  canonical ids, the MSA, and the coord-hash ↔ column maps.  `msaOverride` lets a caller
  *  build the context over an EXISTING MSA (e.g. `AlignSubtree`'s `guideMSA`) instead of a
  *  fresh `BuildMSA` — the `colHash` is keyed with the same canonical ids, so the returned
  *  columns are the SAME objects that MSA holds (used by the S-1 pinned-realign env-proposer
  *  to map a partition `columnCoordsKey` back to a column of the MSA being enveloped). */
 export function buildClusterContext(history: History, msaOverride?: MSAColumn[]): ClusterContext {
-  const nodes = Array.from(GetTreeNodes(history.tree));
-  const root = nodes[nodes.length - 1];
+  const root = canonicalRoot(history.tree);   // stable content-determined root (resume-safe)
   const canon = canonicalizeTree(history.tree, root, history.nodeName?.nodeToName);
   const msa = msaOverride ?? BuildMSA(history);
   const hashToCol = new Map<string, MSAColumn>();

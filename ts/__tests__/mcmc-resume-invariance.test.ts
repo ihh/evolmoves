@@ -32,7 +32,9 @@ import { parseTreeAndMSA, History } from '../history';
 import { Alphabet, createDummyAlphabetMapping } from '../sequence';
 import { DenseRateMatrix } from '../submat';
 import { TKF92Params } from '../tkf';
-import { historyToCigarTree } from '../cigartree';
+import { historyToCigarTree, cigarTreeToHistory } from '../cigartree';
+import { computeLogSub } from '../mcmc';
+import { canonicalRoot, makeBranchKey, BranchKey, Tree } from '../tree';
 
 const dna: Alphabet = ['A', 'C', 'G', 'T'];
 function params(): TKF92Params {
@@ -92,4 +94,52 @@ describe('checkpoint/resume is bit-identical for every move (default config)', (
             expect(await straightEqualsResume(mw)).toBe(true);
         }, 60000);
     }
+});
+
+/**
+ * Mechanism 3 (found + fixed 2026-07-15): the Felsenstein PEEL ROOT was selected POSITIONALLY from
+ * the tree-node Set (`GetTreeNodes(...)[last]`).  Reversibility makes the likelihood root-independent
+ * only in EXACT arithmetic; two rootings differ at the ULP, so a resume (which rebuilds the tree Set
+ * in a different insertion order) computed a ULP-different likelihood, and with a tight realignment
+ * envelope that ULP flipped an accept/reject and the trajectory diverged.  Fixed by rooting at
+ * `canonicalRoot` (max node id) everywhere.
+ *
+ * The straight-vs-resume tests above catch mechanism 1 (a HARD divergence — different branch picked)
+ * but the peel-root ULP only amplifies under a tight envelope + a triggering fixture, so it is a poor
+ * basis for a stat-style regression.  This is the DETERMINISTIC guard instead: the substitution
+ * likelihood is BIT-IDENTICAL across the EXACT cigartree round trip that a checkpoint/resume performs
+ * (and across an explicitly Set-order-permuted rebuild) — which holds iff the peel root is a pure
+ * function of content.  A positional root would make `computeLogSub` differ at the ULP here.
+ */
+describe('likelihood is bit-identical under tree-Set reordering (resume-safe peel root)', () => {
+    const Q = params().sub;
+    // A non-trivial fixture: enough taxa + indels that the peel visits several rootings-worth of nodes.
+    const h = (): History => parseTreeAndMSA(
+        '(((a:1,b:1)e:1,c:1)f:1,(d:1,h:1)i:1)g;',
+        new Map([
+            ['a', 'ACGTA'], ['b', 'ACG-A'], ['c', 'TCGAC'], ['d', 'TCG-T'], ['h', 'TGGTA'],
+            ['e', '****-'], ['f', '*****'], ['i', '****-'], ['g', '*****'],
+        ]),
+        dna,
+    ).history;
+
+    it('cigartree round trip (the resume codec) preserves computeLogSub bit-for-bit', () => {
+        const h0 = h();
+        const rt = cigarTreeToHistory(historyToCigarTree(h0, undefined, dna) as Record<string, unknown>, dna);
+        // The round trip must actually permute the Set (else the test is vacuous).
+        const order0 = [...h0.tree].join(',');
+        const orderRt = [...rt.tree].join(',');
+        expect(orderRt).not.toBe(order0);                       // non-vacuous: insertion order genuinely differs
+        expect(canonicalRoot(rt.tree)).toBe(canonicalRoot(h0.tree));   // content-determined root is invariant
+        expect(computeLogSub(rt, Q)).toBe(computeLogSub(h0, Q));       // ⇒ bit-identical likelihood (Object.is)
+    });
+
+    it('an explicitly reversed-insertion-order rebuild gives the identical computeLogSub', () => {
+        const h0 = h();
+        const reversed: Tree = new Set<BranchKey>([...h0.tree].reverse().map((b) => b as BranchKey));
+        const h2: History = { ...h0, tree: reversed };
+        expect([...h2.tree].join(',')).not.toBe([...h0.tree].join(','));
+        expect(canonicalRoot(h2.tree)).toBe(canonicalRoot(h0.tree));
+        expect(computeLogSub(h2, Q)).toBe(computeLogSub(h0, Q));
+    });
 });

@@ -138,7 +138,52 @@ export function GetTreeNodes(T: Tree): Set<Node> {
     nodes.add(i);
     nodes.add(j);
   }
-  return nodes;
+  // CANONICAL (ascending-id) iteration order — NOT tree-Set-insertion order.  A checkpoint→cigartree→
+  // History round trip rebuilds the tree Set in a DIFFERENT insertion order, so any consumer that reads
+  // `[...GetTreeNodes(t)][k]` / `.values().next()` (e.g. the Felsenstein root `nodes[last]`) or accumulates
+  // floats in this order gets a DIFFERENT result after resume — the checkpoint-resume-safety bug class
+  // ([[checkpoint-resume-safety-class]]).  Sorting here makes the order a pure function of CONTENT, so every
+  // such consumer is resume-safe by construction.  (2026-07-15.)  For a root, prefer `canonicalRoot(T)`.
+  return new Set([...nodes].sort((a, b) => a - b));
+}
+
+/**
+ * A STABLE, content-determined "arbitrary" root node for a tree.
+ *
+ * Felsenstein pruning is root-INDEPENDENT for a reversible rate matrix (the pulley
+ * principle), so any node may serve as the peel root — but the CHOICE must be a pure
+ * function of tree CONTENT, never of `Tree`-Set iteration order.  Selecting a root by
+ * position — `[...GetTreeNodes(T)][k]`, `nodes[nodes.length - 1]`, `set.values().next()` —
+ * reads Set INSERTION order, which a checkpoint→cigartree→History round trip permutes, so
+ * the SAME history picks a DIFFERENT root after resume.  Reversibility makes the likelihood
+ * VALUE root-independent only in exact arithmetic; in floating point the two rootings differ
+ * at the ULP, and with a tight realignment envelope that ULP amplifies into a divergent
+ * sampled trajectory — the checkpoint-resume-safety bug class ([[checkpoint-resume-safety-class]]).
+ *
+ * **Contract:** returns the maximum node id in `T` — deterministic, O(#branches), independent
+ * of how the `Tree` Set was built.  Throws on an empty tree (no nodes to root at).  Callers
+ * that want a degree≥2 (internal) root should still find one explicitly and fall back to this.
+ *
+ * Use this at EVERY "pick a root" site instead of a positional read; that makes the
+ * resume-safety invariant legible and greppable, and lets a guard flag positional roots.
+ */
+export function canonicalRoot(T: Tree): Node {
+  let root = -1;
+  for (const b of T) {
+    const [i, j] = parseBranch(b);
+    if (i > root) root = i;
+    if (j > root) root = j;
+  }
+  if (root < 0) throw new Error('canonicalRoot: empty tree has no nodes to root at');
+  return root;
+}
+
+/** `canonicalRoot` for a pre-computed node collection (same stable-maximum-id contract). */
+export function canonicalRootOf(nodes: Iterable<Node>): Node {
+  let root = -1;
+  for (const n of nodes) if (n > root) root = n;
+  if (root < 0) throw new Error('canonicalRootOf: no nodes to root at');
+  return root;
 }
 
 /**

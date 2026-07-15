@@ -29,6 +29,13 @@
  * trajectory.  The prior golden pinned the Set-insertion-order artifact; this one pins the
  * content-canonical behaviour.  (The pendant proposal also changed to a logNormal multiplier.)
  *
+ * RE-BASELINED 2026-07-15: a SECOND, distinct mechanism of the same bug class — the Felsenstein
+ * PEEL root was selected positionally (`GetTreeNodes(...)[last]`), which a checkpoint round trip
+ * permutes; it is now `canonicalRoot` (max node id).  Reversibility makes the likelihood
+ * root-independent only in exact arithmetic, so 8/40 records shifted at the ULP in `logHR_bits`
+ * ONLY — no `accepted` / `moveType` flipped (the sampled path is structurally identical).  The
+ * new golden pins the resume-safe rooting.  ([[checkpoint-resume-safety-class]].)
+ *
  * Fast-suite regression (no underscore prefix): must run every commit.
  */
 import * as fs from 'fs';

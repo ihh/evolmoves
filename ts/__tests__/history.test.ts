@@ -191,7 +191,7 @@ describe('historyToStockholm', () => {
     it('prints out a history back to Stockholm format after parsing it in', async () => {
         const { history } = parseTreeAndMSA ('(a:0.1,b:0.3)c;', new Map ([['a', 'acds'], ['b', 'a-ds'], ['c', '*-**']]), proteinAlphabet);
         const stock = historyToStockholm(history, proteinAlphabet);
-        expect(stock).toMatch("# STOCKHOLM 1.0\n#=GF NH (a:0.1,b:0.3)c;\na acds\nc *-**\nb a-ds\n//\n");
+        expect(stock).toMatch("# STOCKHOLM 1.0\n#=GF NH (a:0.1,b:0.3)c;\na acds\nb a-ds\nc *-**\n//\n");
     });
 });
 
@@ -209,8 +209,8 @@ describe('DeleteBranch', () => {
         const history = mockHistory();
         const [history_c, history_g, t_cg, a_cg] = DeleteBranch(2, 6, history);
 
-        expect(historyToStockholm(history_c, proteinAlphabet)).toMatch("# STOCKHOLM 1.0\n#=GF NH (a:0.1,b:0.3)c;\na acds\nc *-**\nb a-ds\n//\n");
-        expect(historyToStockholm(history_g, proteinAlphabet)).toMatch("# STOCKHOLM 1.0\n#=GF NH ((d:0.15,e:0.25)f:0.05)g;\nd hds\nf ***\ne mds\ng ***\n//\n");
+        expect(historyToStockholm(history_c, proteinAlphabet)).toMatch("# STOCKHOLM 1.0\n#=GF NH (a:0.1,b:0.3)c;\na acds\nb a-ds\nc *-**\n//\n");
+        expect(historyToStockholm(history_g, proteinAlphabet)).toMatch("# STOCKHOLM 1.0\n#=GF NH ((d:0.15,e:0.25)f:0.05)g;\nd hds\ne mds\nf ***\ng ***\n//\n");
     });
 });
 
@@ -221,7 +221,7 @@ describe('AddBranch', () => {
 
         const history_cg = AddBranch(2, 6, history_c, history_g, t_cg, a_cg);
 
-        expect(historyToStockholm(history_cg, proteinAlphabet)).toMatch("# STOCKHOLM 1.0\n#=GF NH ((d:0.15,e:0.25)f:0.05,(a:0.1,b:0.3)c:0.2)g;\na acds\nc *-**\nb a-ds\nd h-ds\nf *-**\ne m-ds\ng *-**\n//\n");
+        expect(historyToStockholm(history_cg, proteinAlphabet)).toMatch("# STOCKHOLM 1.0\n#=GF NH ((d:0.15,e:0.25)f:0.05,(a:0.1,b:0.3)c:0.2)g;\na acds\nb a-ds\nc *-**\nd h-ds\ne m-ds\nf *-**\ng *-**\n//\n");
     });
 });
 
@@ -235,7 +235,7 @@ describe('SplitBranch', () => {
         const amn = new PairwiseAlignment([[0, 0], [2, 1], [3, 2]], 4, 3);
         const history_m = SplitBranch(0, m, 2, history, 0.03, 0.07, 4, alm, amn);
 
-        expect(historyToStockholm(history_m, proteinAlphabet)).toMatch(`# STOCKHOLM 1.0\n#=GF NH (a:0.03,(b:0.3,((d:0.15,e:0.25)f:0.05)g:0.2)c:0.07)${m_name};\na acds\n${m_name} ****\nb a-ds\nc *-**\ng *-**\nd h-ds\nf *-**\ne m-ds\n//\n`);
+        expect(historyToStockholm(history_m, proteinAlphabet)).toMatch(`# STOCKHOLM 1.0\n#=GF NH (a:0.03,(b:0.3,((d:0.15,e:0.25)f:0.05)g:0.2)c:0.07)${m_name};\na acds\nb a-ds\nc *-**\nd h-ds\ne m-ds\nf *-**\ng *-**\n${m_name} ****\n//\n`);
     });
 });
 
@@ -250,7 +250,7 @@ describe('MergeBranches', () => {
         const history_lmn = SplitBranch(0, m, 2, history, 0.03, 0.07, 4, alm, amn);
 
         const [history_ln, t_lm, history_m] = MergeBranches(0, m, 2, history_lmn);
-        expect(historyToStockholm(history_ln, proteinAlphabet)).toMatch(`# STOCKHOLM 1.0\n#=GF NH ((b:0.3,a:0.1)c:0.2,(d:0.15,e:0.25)f:0.05)g;\nb a-ds\nc *-**\ng *-**\nd h-ds\nf *-**\ne m-ds\na acds\n//\n`);
+        expect(historyToStockholm(history_ln, proteinAlphabet)).toMatch(`# STOCKHOLM 1.0\n#=GF NH ((b:0.3,a:0.1)c:0.2,(d:0.15,e:0.25)f:0.05)g;\na acds\nb a-ds\nc *-**\nd h-ds\ne m-ds\nf *-**\ng *-**\n//\n`);
     });
 });
 

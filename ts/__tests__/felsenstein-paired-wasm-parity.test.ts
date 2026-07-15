@@ -84,13 +84,24 @@ describe('felsenstein-paired TS↔WASM parity on partial-presence (gapped) colum
   }
   const Q1 = rev2([0.7, 0.3], 1.2);
   const Q2 = rev2([0.3, 0.7], 2.5);
-  // A=0101 vs B=01--,C=01-- → cols 2,3 are A-only (present at {A,P,R}, NOT root C).
+  // A=0101 vs B=01--,C=01-- → cols 2,3 are A-only (present at {A,P,R}, NOT the gapped leaves B/C).
   const history = parseTreeAndMSA('((A:0.30,B:0.30)P:0.20,C:0.30)R;',
     new Map([['A', '0101'], ['B', '01--'], ['C', '01--'], ['P', '****'], ['R', '****']]) as never, bin).history;
-  const ctx = buildClusterContext(history);   // production root = last GetTreeNodes (the leaf C)
-  const root = ctx.root;
+  const ctx = buildClusterContext(history);
   const msa = ctx.msa;
   const presKey = (col: typeof msa[number]): string => Array.from(ColumnNodes(col)).sort((a, b) => a - b).join(',');
+  // Peel root: a node that ≥2 columns EXCLUDE (a shared present-set), to exercise the
+  // partial-presence-vs-root path.  This is chosen from the MSA — NOT `ctx.root` — deliberately:
+  // WASM==TS parity holds for ANY root (reversibility), and the PRODUCTION root is now the
+  // resume-safe `canonicalRoot` (max node id), which for this all-'****'-internal fixture is an
+  // always-present internal node ⇒ no column excludes it.  Partial-presence-vs-root needs a
+  // gapped node as root (a leaf here; in real data an internal absent from an indel column), so
+  // we pick one explicitly and pin the parity there.  ([[checkpoint-resume-safety-class]].)
+  const allNodes = [...new Set<number>(msa.flatMap((c) => [...ColumnNodes(c)]))].sort((a, b) => a - b);
+  const root = allNodes.find((r) => {
+    const excl = msa.filter((c) => !ColumnNodes(c).has(r));
+    return excl.length >= 2 && excl.every((c) => presKey(c) === presKey(excl[0]));
+  }) ?? ctx.root;
   const fullCols = msa.filter((c) => ColumnNodes(c).has(root));
   const gapCols = msa.filter((c) => !ColumnNodes(c).has(root));
 

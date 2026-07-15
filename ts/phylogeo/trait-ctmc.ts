@@ -22,7 +22,7 @@
  * likelihood-factor override if MC³ tempering of the trait factor is later wanted.
  */
 import { Real, RandomNumberGenerator , Util } from '../mathutil';
-import { Node, Tree, GetTreeNodes, BranchKey, BranchLengthMap } from '../tree';
+import { Node, Tree, GetTreeNodes, canonicalRoot, BranchKey, BranchLengthMap } from '../tree';
 import { History } from '../history';
 import { MSAColumn } from '../msa';
 import { NodeSymMap } from '../sequence';
@@ -111,8 +111,8 @@ function scaledBranchLengths(branchLength: BranchLengthMap, rate: Real): BranchL
   return m;
 }
 
-/** The production tree root (last `GetTreeNodes`, matching the rest of the kernel). */
-function treeRoot(tree: Tree): Node { const nodes = [...GetTreeNodes(tree)]; return nodes[nodes.length - 1]; }
+/** The production tree root (`canonicalRoot`, matching the rest of the kernel). */
+function treeRoot(tree: Tree): Node { return canonicalRoot(tree); }   // stable content-determined root (resume-safe)
 
 /** The trait "column" (all annotated leaves present, position 0) + per-leaf trait-state indices,
  *  from `history.leafAnnotations[kind]`.  Throws on an unknown trait value (a typo in the input is

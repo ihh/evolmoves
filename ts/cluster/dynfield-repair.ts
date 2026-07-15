@@ -39,7 +39,7 @@
  */
 import { Real, RandomNumberGenerator , Util } from './../mathutil';
 import { History, BuildMSA } from '../history';
-import { GetTreeNodes, Node } from '../tree';
+import { canonicalRoot, Node } from '../tree';
 import { ColumnResidues } from '../msa';
 import { RateMatrix } from '../submat';
 import { ChainState, StateSlot } from '../priors';
@@ -53,12 +53,11 @@ import { readSiteClass, writeSiteClass, readDynfieldParams, latentFieldParamsOf 
 
 /** The base TKF92 substitution log-likelihood `Σ columnLogProb` — bit-identical to the decoupled
  *  realign's stripped `substitution-felsenstein` factor (mcmc.ts:922-925) and to
- *  `makeTKFLogLikelihoodComponents(...).logSub` (mcmc.ts:1220-1230): same root (last `GetTreeNodes`),
+ *  `makeTKFLogLikelihoodComponents(...).logSub` (mcmc.ts:1220-1230): same root (`canonicalRoot`),
  *  same per-column `ColumnLogProb`.  Inlined here to avoid importing the kernel (`mcmc.ts`). */
 function baseLogSub(history: History, sub: RateMatrix): Real {
   const msa = BuildMSA(history);
-  const nodes = Array.from(GetTreeNodes(history.tree));
-  const root = nodes[nodes.length - 1];
+  const root = canonicalRoot(history.tree);   // stable content-determined root (resume-safe)
   const prefels = precomputeFelsensteinParams(sub, history.branchLength, history.tree, root);
   let s = 0;
   for (const col of msa) s += ColumnLogProb(ColumnResidues(col, history.seqs), col, history.tree, prefels, root);

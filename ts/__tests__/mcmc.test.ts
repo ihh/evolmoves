@@ -420,7 +420,7 @@ describe ('MCMC kernel moves', () => {
         expect(isValidHistory(H_abcdefg)).toBe(true);
         expect(historyToStockholm(H_abcdefg, dnaAlphabet))
         .toBe('# STOCKHOLM 1.0\n#=GF NH (a:1,(b:1,(c:1,d:1)e:1)f:1)g;\n'
-            + 'a ACGT-A\ng ****-*\nb AC-TA-\nf ****--\nc A-GT--\ne *-**--\nd A-GC--\n//\n');
+            + 'a ACGT-A\nb AC-TA-\nc A-GT--\nd A-GC--\ne *-**--\nf ****--\ng ****-*\n//\n');
     });
 
     // Alignment tests should use no envelope constraints, and a deterministic RNG that generates numbers close to (or just equal to) 0.5,
