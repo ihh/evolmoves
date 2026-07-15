@@ -849,7 +849,7 @@ import {
 } from './mcmc';
 import type { AlignSubtreeBreakdown, PGAForwardBreakdown, TargetConfig, PluggableFinalTarget } from './mcmc';
 import { makePeeledLogSub } from './felsenstein';
-import { makeCarriedCLVScorer } from './carried-clv';
+import { makeCarriedCLVScorer, type CarriedCLVScorer } from './carried-clv';
 import { deferredReattachWeightFromSplit, batchedDeferredWeights, BatchForwardImpl, contentKeyedEdgePeel, type ContentKeyedEdgePeel, contentKeyedWholeTreePeel, type ContentKeyedWholeTreePeel } from './reattach-marginal';
 import { gpuBatchDeferredForward } from './webgpu/dispatchers/batched-deferred-forward';
 import {
@@ -3051,11 +3051,36 @@ export async function reattachMTMProposal(
         peelMemo.set(h, built);
         return built ?? undefined;
     };
+    // Phase 1 (doc/proposals/incremental-subst-clv.md): the up-down-accelerated substitution `logSub(h_prime)` for the
+    // reattach WEIGHT `logLHPrime`, replacing the per-candidate full-tree Felsenstein re-peel.  Gated to
+    // the PLAIN-Q, UNTEMPERED, no-factor-override, Mode-1 realign path — where `logTarget = computeLogIndel
+    // + computeLogSub`, so `computeLogIndel(h') + scoreExternalHPrime(h')` is bit-parity (~1e-12) with the
+    // full peel (pinned by `pga-fast-logsub-parity.test.ts`).  Off ⇒ `substLogSubFastFor` returns undefined
+    // ⇒ full `logTarget` ⇒ BIT-IDENTICAL.  A `null` scorer (degenerate frame) ⇒ full peel fallback.
+    // Gated to where the up-down scorer PAYS — the same crossover as the peel (K or N ≥ kStar(b), with
+    // kStar=∞ for b≤4): small trees / few tries use the full peel (setup unamortized), so tiny goldens
+    // stay BIT-IDENTICAL; only enough-candidate moves take the fast path.
+    const enoughTriesFast = opts.batch ? (opts.batch.N ?? 1) >= kStar(history.tree.size) : K >= kStar(history.tree.size);
+    const useFastLogSub = opts.realign && !deferPendant && !opts.dated && enoughTriesFast
+        && !reattachTargetConfig?.finalTarget
+        && (reattachTargetConfig?.factorOverrides?.size ?? 0) === 0
+        && (params.temperature ?? 1) === 1 && (params.temperatureSub ?? 1) === 1 && (params.temperatureIndel ?? 1) === 1;
+    const scorerMemo = new Map<History, CarriedCLVScorer | null>();
+    const substLogSubFastFor = (h: History): ((hp: History, m: Node, ll: Node, nn: Node) => Real) | undefined => {
+        if (!useFastLogSub) return undefined;
+        if (!scorerMemo.has(h)) {
+            let sc: CarriedCLVScorer | null = null;
+            try { sc = makeCarriedCLVScorer(h, j, x, params); } catch { sc = null; }
+            scorerMemo.set(h, sc);
+        }
+        const scorer = scorerMemo.get(h) ?? null;
+        return scorer === null ? undefined : (hp, m, ll, nn) => scorer.scoreExternalHPrime(hp, m, ll, nn);
+    };
     const forward = async (h: History, ii: Node, ll: Node, nn: Node, llm: Real, lmx: Real,
                      mode2?: { l_mn: Real; l_ik: Real }): Promise<PGAForwardBreakdown> => {
         if (deferPendant) return pruneGraftDeferredForward(rng, ii, j, x, ll, nn, h, llm, lmx, params, maxProposalSeqLen, mode2);
         if (!opts.realign) return pruneGraftForward(rng, ii, j, x, ll, nn, h, llm, lmx, params, maxProposalSeqLen, reattachTargetConfig);
-        return pruneGraftAlignForward(rng, ii, j, x, ll, nn, h, llm, lmx, bandWidth, params, maxProposalSeqLen, mode2, reattachTargetConfig, buildMinimalEnv, await memoBaseLL(h), peelsFor(h, ii, ll, nn));
+        return pruneGraftAlignForward(rng, ii, j, x, ll, nn, h, llm, lmx, bandWidth, params, maxProposalSeqLen, mode2, reattachTargetConfig, buildMinimalEnv, await memoBaseLL(h), peelsFor(h, ii, ll, nn), substLogSubFastFor(h));
     };
 
     // A timing-wrapper candidate (\secref{timingwrapper}): the length tuple
