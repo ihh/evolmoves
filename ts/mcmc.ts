@@ -2497,6 +2497,13 @@ export async function pruneGraftAlignForward(
    *  Omitted ⇒ everything falls through to `logHistoryRootPSWM` ⇒ BIT-IDENTICAL (so all
    *  non-reattachMTM callers are unaffected). */
   peels?: { fwdPeel: ContentKeyedEdgePeel; revPeel: ContentKeyedEdgePeel },
+  /** Phase 1 (doc/proposals/incremental-subst-clv.md) — the up-down-accelerated substitution `logSub(h_prime)` for
+   *  the realigned h′ (`carried-clv.ts:scoreExternalHPrime`).  When present, `logLHPrime` is
+   *  `computeLogIndel(h_prime) + substLogSubFast(h_prime, m, l, n)` instead of the full-peel
+   *  `logTarget(h_prime)`.  The CALLER supplies it ONLY for the plain-Q, untempered, no-factor-override
+   *  base case (where `logTarget = logIndel + logSub` and `logSub = computeLogSub`), so the fast path is
+   *  bit-parity (~1e-12) with the full peel.  Omitted ⇒ full `logTarget` ⇒ BIT-IDENTICAL. */
+  substLogSubFast?: (hp: History, m: Node, l: Node, n: Node) => Real,
 ): Promise<PGAForwardBreakdown> {
   const { tree } = history;
   const guideMSA = BuildMSA(history);
@@ -2592,7 +2599,13 @@ export async function pruneGraftAlignForward(
   proposedPaths.set(i, k, phi_ik);
   const logProbSampledPathsPrime = logSampledPathsProb(tempTreePrime, l, h_prime, proposedPaths, params);
   const logTarget = makeTargetLogLikelihood(params, config);
-  const logLHPrime = await logTarget(h_prime);
+  // Phase 1: the fast substitution `logSub(h_prime)` via the up-down scorer + the base indel, in place
+  // of the full-tree `logTarget(h_prime)` re-peel — supplied by the caller ONLY when the target is the
+  // plain-Q, untempered, no-override base case (so `logTarget = computeLogIndel + computeLogSub`).
+  const logLHPrime = substLogSubFast !== undefined
+    ? computeLogIndel(h_prime, { ...params, temperature: 1, temperatureSub: 1, temperatureIndel: 1 })
+        + substLogSubFast(h_prime, m, l, n)
+    : await logTarget(h_prime);
   // `logLHistory` is the base's likelihood — the SAME for every length-try on this base, so a
   // multiple-try caller supplies it precomputed (see the param doc) to skip the redundant recompute.
   const logLHistory = precomputedLogLHistory !== undefined ? precomputedLogLHistory : await logTarget(history);

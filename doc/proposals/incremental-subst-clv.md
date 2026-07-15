@@ -160,6 +160,23 @@ per-candidate whole-tree peel with (one up-down sweep) + (O(1) combine) + (O(loc
   `h′`; its substitution part can read the same up-down messages. (Its `BuildMSA(h′)` bookkeeping is a
   separate, smaller target.)
 
+**Phase 1 SHIPPED (2026-07-15).** Two pieces, both committed:
+- **Primitive** `carried-clv.ts:scoreExternalHPrime(hp, m, l, n)` — `computeLogSub(hp)` for an EXTERNAL
+  (realigned) `hp` at hp's ACTUAL geometry (split lengths READ from `hp`, not passed — the near/far
+  endpoint convention in `buildCarriedHPrime` otherwise mirrors the split). Gate `carried-clv-external-hprime.test`:
+  7e-15 parity vs `computeLogSub` (subtree + leaf prunes, non-midpoint splits × pendants), exact reduction to
+  `scoreEdge` at the midpoint.
+- **Wiring** — `pruneGraftAlignForward` gains `substLogSubFast?`; when present, `logLHPrime =
+  computeLogIndel(h′) + substLogSubFast(h′, m, l, n)` instead of the full `logTarget(h′)`. The runner
+  (`reattachMTMProposal`) builds a per-base-history scorer (memoized) and passes it ONLY on the plain-Q,
+  untempered, no-factor-override, Mode-1 realign path AND above the peel's `kStar(b)` try-count crossover —
+  so `logTarget = computeLogIndel + computeLogSub` holds (bit-parity) and small trees / few tries keep the
+  full peel (tiny goldens BIT-IDENTICAL). Gates: `pga-fast-logsub-parity.test` (fast `logLHPrime` == full,
+  same forked rng, 1.4e-14); goldens (`attachment-proposal`/`branch-length-migration`/`deferred-reattach-batched`)
+  preserved by the kStar gate; DB gate `_stat_db_batch_reattach` (N=1000 exercises the fast path).
+  **Deferred:** the reverse density (`logSplitAndAlignProbDecomposed`, the other 22%) — same up-down treatment,
+  a separate wiring.
+
 ### 4.3 Phase 2 — carried-scored weight, realign winner only (DB-RELEVANT, optional, bigger win)
 
 Adopt BaliPhy's exact structure: score candidates by the **carried** likelihood (the fast Phase-0 scorer),
