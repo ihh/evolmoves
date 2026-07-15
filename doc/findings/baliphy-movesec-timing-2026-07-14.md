@@ -105,3 +105,24 @@ content-key the directional messages. This is the correct P2/P3 primitive Ian re
   That's the genuine lever, but it's the batched (non-default) move and needs the cheap-apply rewrite. Lesson
   (third failed perf premise this session): the peel-once idea only wins with MANY candidates per peel AND a
   genuinely cheap apply — verify both by measurement before wiring.
+
+## Crossover K — derived, then MEASURED (constants worse than idealized; 2026-07-14)
+Op-count model (L cols, b branches, A alphabet): C_repeel ≈ L·b·A²; C_peel ≈ 2·L·b·A² (inside+outside);
+C_apply ≈ 2·L·A² (no factor b, IF the per-column lookup is O(1)). ⟹ **crossover K > 2b/(b−2) ≈ 2–3,
+alphabet-INDEPENDENT** (A² cancels). The v1 apply's per-column SORTED-STRING key (O(N log N)) made
+C_apply ≈ C_repeel ⇒ no crossover; the O(1) packed leaf key (`columnLeafKeyPacked`, bit-parity kept)
+dropped C_apply to 0.35× C_repeel.
+- **MEASURED (globins b=17, L=159, A=20):** C_repeel **17.9 ms**, C_peel **133 ms (7.5×!)**, C_apply
+  **6.2 ms (0.35×)** ⟹ real crossover **K ≈ 11**, not 2–3.
+- **Why 7.5× not 2×:** outside `insideOutsideMessages` 81 ms + inside `computeFelsensteinMatrix` 39.5 ms
+  + precompute 2.3 ms. Two compounding factors: (1) inside+outside ≈ 2×; (2) the peel runs the SLOW TS/mathjs
+  Felsenstein while the `logHistoryRootPSWM` it replaces uses the FAST probspace/WASM path (~2× more: raw
+  `computeFelsensteinMatrix` 39.5 ms is itself 2× the 17.9 ms fast re-peel). The `.toArray()` conversion
+  (0.15 ms) is NOT the issue.
+- **Implication:** needs >11 candidates PER PEEL. Single-target reattachMtm (K=4 on ONE edge) LOSES; per-edge
+  peel for BMTR (1 candidate/edge) LOSES; only BMTR **whole-tree up-down** (N≈32 over ONE inside-outside pass)
+  crosses (32>11) — ~1.5× on seqm, and not built.
+- **Lever to make it broadly worthwhile (crossover→~3):** reimplement the inside-outside peel in the FAST
+  probspace path (the `probspace-dp-conversion` remaining work on the up-down cache) + drop the apply's
+  redundant `BuildMSA(h_m)`. Substantial, DB-critical. BANKED (committed): the validated gapped primitive +
+  the O(1) leaf key — not wired (would regress at any K<11).
