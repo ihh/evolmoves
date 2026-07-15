@@ -94,6 +94,11 @@ export interface CarriedCLVScorer {
   scoreEdge(l: Node, n: Node): Real;
   /** The two non-x neighbours of j (the contraction anchors). */
   readonly anchors: [Node, Node];
+  /** Phase 1: `computeLogSub(hp)` for an EXTERNAL history `hp` (x grafted at split node `m` on edge
+   *  (l,n)) via the shared T′ up-down peel — bit-parity with `computeLogSub(hp)`, reusing the same
+   *  candidate-invariant caches as {@link scoreEdge}.  Split lengths are read from `hp` (no convention
+   *  mismatch with how `hp` was built). */
+  scoreExternalHPrime(hp: History, m: Node, l: Node, n: Node): Real;
 }
 
 /**
@@ -140,6 +145,13 @@ export function makeCarriedCLVScorer(
   const xMsgCache = new Map<string, Real[]>();     // pendant message π-less, pre-pulled over l_jx
   const xColProbCache = new Map<string, Real>();   // x-only-insertion column prob (X subtree, own root)
   const halfCache = new Map<number, number[][][]>(); // per-block logExp(0.5·l_ln) by l_ln
+  const clvXCache = new Map<string, Real[]>();      // raw pendant CLV at x (BEFORE the pendant pull) — Phase-1 reuse
+  const matexpCache = new Map<number, number[][][]>(); // logExp(Q·len) by ARBITRARY len (Phase-1 actual splits)
+  const matexp = (len: number): number[][][] => {
+    let m = matexpCache.get(len);
+    if (m === undefined) { m = logExpMatrixBlocks(sub, len); matexpCache.set(len, m); }
+    return m;
+  };
 
   /** Content key over a node subset: sorted "node:sym" (leaf) / "node:I" (present). */
   function key(present: Set<Node>, res: NodeSymMap, nodeSet: Set<Node>): string {
@@ -191,6 +203,59 @@ export function makeCarriedCLVScorer(
       }
     }
     return Number.isFinite(total) ? total : NEG;
+  }
+
+  /**
+   * Phase 1 — `computeLogSub(hp)` via the SHARED T′ up-down peel, for an EXTERNALLY-supplied history
+   * `hp` (x grafted at split node `m` on edge (l,n)) at ARBITRARY split lengths.  Unlike {@link scoreEdge}
+   * (which builds the carried h′ at 0.5·ℓ / l_jx), this scores `hp`'s OWN columns — so it handles the
+   * REALIGNED h′ the reattach weight uses — at hp's ACTUAL geometry.  Bit-parity (~1e-12) with
+   * `computeLogSub(hp)`; the T′ up-down (`getUpDown`), x-absent (`getColProb`) and pure-x (`getXColProb`)
+   * caches are the SAME candidate-invariant ones {@link scoreEdge} fills, so a scan reuses them.
+   *
+   * The split lengths are READ FROM `hp` (the (l,m)/(m,n)/(m,x) branches), NOT passed — so there is no
+   * convention mismatch with however `hp` was built (e.g. `buildCarriedHPrime` places `m` relative to the
+   * NEAR endpoint, not `l`).  The two edge sides propagate by the m-to-endpoint distances: `down.get(v)`
+   * (the T′-child v's inside) by m-to-v, `restAtP.get(v)` (the other side) by m-to-other; x's CLV by
+   * `l_mx`.  Reduces to {@link scoreEdge} when hp is the midpoint carried split (both sides ½ℓ, x at l_jx).
+   */
+  function scoreExternalHPrime(hp: History, m: Node, l: Node, n: Node): Real {
+    const l_lm = hp.branchLength.get(makeBranchKey(l, m));
+    const l_mn = hp.branchLength.get(makeBranchKey(m, n));
+    const l_mx = hp.branchLength.get(makeBranchKey(m, x));
+    if (l_lm === undefined || l_mn === undefined || l_mx === undefined) return NEG;
+    const v = parentOf.get(l) === n ? l : n;             // T′-child endpoint of edge (l,n)
+    const downLen = (v === l) ? l_lm : l_mn;             // m-to-v distance (down.get(v) is v's inside at v)
+    const restLen = (v === l) ? l_mn : l_lm;             // m-to-other distance (restAtP.get(v) is at the other endpoint)
+    const halfDown = matexp(downLen), halfRest = matexp(restLen), xPend = matexp(l_mx);
+    let total = 0;
+    for (const col of BuildMSA(hp)) {
+      const present = ColumnNodes(col);
+      const res = ColumnResidues(col, hp.seqs);
+      const cKey = key(present, res, TpNodeSet);
+      if (!anyIn(present, xNodes)) {
+        if (cKey !== '') total += getColProb(cKey, col, res);
+      } else if (cKey === '') {
+        total += getXColProb(col, res);
+      } else {
+        const xMsg = pullUpLogViaProb(xPend, getClvX(col, res), blockMembers, A, bs);
+        const { down, restAtP } = getUpDown(cKey, col, res);
+        const downMsg = pullUpLogViaProb(halfDown, down.get(v) ?? zeros(A), blockMembers, A, bs);
+        const restMsg = pullUpLogViaProb(halfRest, restAtP.get(v) ?? zeros(A), blockMembers, A, bs);
+        const terms: Real[] = [];
+        for (let s = 0; s <= A; s++) terms.push(logPi[s] + downMsg[s] + restMsg[s] + xMsg[s]);
+        total += logSumExp(terms);
+      }
+    }
+    return Number.isFinite(total) ? total : NEG;
+  }
+  /** Raw pendant CLV at x (before the pendant pull), cached by x-content — the split-length-INDEPENDENT
+   *  half of {@link getXMsg}, reused by {@link scoreExternalHPrime} which pulls it over `l_mx`. */
+  function getClvX(col: MSAColumn, res: NodeSymMap): Real[] {
+    const xKey = key(ColumnNodes(col), res, xNodes);
+    let v = clvXCache.get(xKey);
+    if (v === undefined) { v = peelX(col, res, prefelsX, x, A, invMap); clvXCache.set(xKey, v); }
+    return v;
   }
 
   function combinePi(msg: Real[]): Real {
@@ -257,7 +322,7 @@ export function makeCarriedCLVScorer(
     return v;
   }
 
-  return { scoreEdge, anchors: [iAnchor, kAnchor] };
+  return { scoreEdge, anchors: [iAnchor, kAnchor], scoreExternalHPrime };
 }
 
 // ---------------------------------------------------------------------------- //
