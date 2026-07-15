@@ -1453,20 +1453,37 @@ See `doc/plugin-author-guide.md` for the one-page reference.  Briefly:
   optional); learned `f_θ` external proposal (seam wired, training = the NN-kernel program);
   pruned-subtree `x` batching.
 
-### F2.10 minimal envelopes for topology-change realignment — WIRED + DEFAULT-ON (2026-07-10; extended to reattachMtm 2026-07-15)
-- **Now DEFAULT-ON for `reattachMtm` too — the DEFAULT topology mover (2026-07-15).** F2.10 originally wired
-  the two flags on SPRA/NNIA (`pruneGraftAlign`/`nniAlign`), but those are default-weight-0 ("superseded by
-  reattachMtm"), so the move that actually runs (reattachMtm, weight 4) was NOT using minimal envelopes. The
-  `reattachMtm` dispatch (`ts/moves/core-moves.ts`) now passes both `realignOnlyWhenNecessary ?? true` +
-  `minimalRealignEnvelope ?? true` (mirroring SPRA/NNIA). DB-correct by the SAME support-restriction lemma —
-  the envelope is a direction-symmetric restriction on the INVARIANT attachment, orthogonal to reattachMtm's
-  K-try pendant + likelihood-attach MTM strata — validated by the shared code path's gates PLUS a new
-  `_stat_db_minimal_envelope` Deliverable-5 gate at reattachMtm's actual default config (K=4 σ-pendant +
-  likelihood attach + both flags, on the 4-taxon fixture for dense flux pairs). Resume-safe: the
-  `mcmc-resume-invariance` reattachMtm case now runs WITH minimal-env on (the amplifying condition that
-  exposed the mechanism-3 peel-root bug — [[checkpoint-resume-safety-class]]) and stays straight==resume.
-  (The `--no-minimal-realign-envelope` / `--no-realign-only-when-necessary` toggles now cover reattachMtm.)
-- **Both parts DEFAULT-ON** (LaTeX `\secref{minimalrealignenvelope}`), the DB-critical core-realign-path
+### F2.10 minimal envelopes for topology-change realignment — WIRED, DB-correct, but a topology-mixing LOSS ⇒ NOT the default for reattachMtm (2026-07-10; measured + reverted 2026-07-15)
+- **★ reattachMtm (the DEFAULT topology mover) uses the FULL-envelope realign — minimal envelopes are NOT
+  default there (2026-07-15).** Briefly enabled minimal-env on `reattachMtm`, then an **RFdist/sec A/B**
+  (globins, LG, CPU-isolated) REVERSED the call: minimal-env is DB-exact + ~1.18× cheaper/move (`moves/sec`),
+  but it HALVES topology acceptance (3.2%→1.5%) AND biases toward SMALLER regrafts (RF/accept 3.78→2.32) —
+  the pin forbids re-aligning the persistent columns, so a topology change that needs to shift them is
+  rejected. **Net RFdist/sec ≈ 0.34× — 3× WORSE topology mixing** (the moves/sec win is swamped; the naive
+  ms/iter metric mis-reported a "1.14× win"). So the `reattachMtm` dispatch (`ts/moves/core-moves.ts`) reads
+  `config.minimalRealignEnvelope ?? false` (CONFIGURABLE but default OFF) and does not use
+  realignOnlyWhenNecessary ⇒ full-envelope realign by default. The flag was converted from the negation
+  `--no-minimal-realign-envelope` (default-on) to the **opt-in `--minimal-realign-envelope` (default OFF,
+  `default:"false"` declared in options-spec)**; `coerceOption` now honours an explicit boolean `default` and
+  the consumers (run-analysis / cli / dispatch) READ the coerced value instead of re-deriving the default
+  with `!== false`/`?? true` (Ian: a CLI arg's registration + manifest-tie + default belong in ONE place — the
+  spec — with coercions downstream as guards only, never re-supplying the default). Lesson (Ian): quantify a
+  move-proposal change by
+  **ESS/sec or RFdist/sec** (moves/sec × ESS-or-RF/move), never moves/sec alone. `_stat_db_minimal_envelope`
+  Deliverable-5 (K=4 σ-pendant + likelihood attach + both flags, 4-taxon) is RETAINED — it proves the
+  reattachMtm+minimal-env path is DB-correct (maxZ 1.82, 32 flux pairs), for when the minimal env is used
+  deliberately (the machinery stays available via explicit config, e.g. the discriminating-pin follow-up).
+- **NEXT (Ian's idea): a more DISCRIMINATING pin** — pin only columns whose substitution log-odds ratio is
+  above a threshold (high-confidence homology), releasing the AMBIGUOUS persistent columns so the realign can
+  adjust them for the new topology. DB-safe by the SAME support-restriction lemma (any symmetric pin predicate
+  preserves DB; the threshold is a mixing knob, not correctness), and should recover the lost acceptance while
+  keeping most of the perf. Not yet built.
+- **SPRA/NNIA (`pruneGraftAlign`/`nniAlign`, default weight 0):** `minimalRealignEnvelope` is now default-OFF
+  for them too (the flag is a positive opt-in ⇒ config false by default ⇒ their `?? true` dispatch reads false)
+  — consistent with the RFdist/sec finding; `realignOnlyWhenNecessary` (Part 1, acceptance-neutral) stays
+  default-on. They are opt-in (weight 0) so the practical default chain is unaffected; folded into the
+  discriminating-pin follow-up.
+- **Both parts DEFAULT-ON for SPRA/NNIA** (LaTeX `\secref{minimalrealignenvelope}`), the DB-critical core-realign-path
   surgery finalised. The single-target Mode-1 realign (reattachMtm / SPRA / NNIA) now, by default: **Part 1
   `realignOnlyWhenNecessary`** — DOWNGRADES to the non-realigning PG/NNI whenever the sampled attachment's
   pendant homology is fully cross-topology-persistent (`allMatchesPersistent`, `mcmc-runner.ts`), i.e. carrying

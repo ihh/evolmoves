@@ -144,7 +144,10 @@ describe('Sampler intent redesign — derived global-policy visibility (incremen
 describe('Negation-boolean encoding (--no-… flags: "Preserve alignments when DB-safe" toggle)', () => {
     const base: BuilderConfig = { activePlugins: ['constant-coalescent'], optionValues: {} };
     // The commander keys are the POSITIVE names; the flag is `--no-…` and DEFAULTS TO TRUE (feature ON).
-    const NEGATION_KEYS = ['realignOnlyWhenNecessary', 'minimalRealignEnvelope', 'gtrNormalize', 'cmixtureNormalize'];
+    // NB `minimalRealignEnvelope` is NO LONGER here — it was converted to an OPT-IN positive flag
+    // (`--minimal-realign-envelope`, default OFF) after an RFdist/sec A/B showed the minimal envelope
+    // hurts topology mixing; see the dedicated opt-in test below.
+    const NEGATION_KEYS = ['realignOnlyWhenNecessary', 'gtrNormalize', 'cmixtureNormalize'];
 
     test('the spec identifies these as --no-… negation flags (sanity: the fix keys off the cliFlag)', () => {
         for (const k of NEGATION_KEYS) {
@@ -174,15 +177,19 @@ describe('Negation-boolean encoding (--no-… flags: "Preserve alignments when D
         const opts = buildManifestOptions({ ...base, optionValues: { realignOnlyWhenNecessary: false } }, PLUGINS);
         expect(opts.realignOnlyWhenNecessary).toBe(false);         // the flip IS encoded now (was reflective)
         expect(opts.realignOnlyWhenNecessary !== false).toBe(false); // launch reads it as DISABLED
-        // The untouched sibling stays at its default (omitted / ON).
-        expect('minimalRealignEnvelope' in opts).toBe(false);
     });
 
-    test('toggling "minimal realign envelope" OFF encodes minimalRealignEnvelope=false ⇒ launch DISABLES it', () => {
-        const opts = buildManifestOptions({ ...base, optionValues: { minimalRealignEnvelope: false } }, PLUGINS);
-        expect(opts.minimalRealignEnvelope).toBe(false);
-        expect(opts.minimalRealignEnvelope !== false).toBe(false);
-        expect('realignOnlyWhenNecessary' in opts).toBe(false);   // sibling untouched ⇒ omitted ⇒ ON
+    test('minimalRealignEnvelope is an OPT-IN positive flag (default OFF): default emits false, opt-in emits true', () => {
+        // Converted from a --no-… negation flag to `--minimal-realign-envelope` (default OFF) after the
+        // RFdist/sec A/B showed the minimal envelope hurts topology mixing.  As a positive boolean it emits
+        // its coerced value (false at default, like other positive booleans); launch reads it as `?? false`.
+        const specMin = SPEC_BY_KEY.get('minimalRealignEnvelope');
+        expect(specMin!.cliFlag).toBe('--minimal-realign-envelope');   // positive opt-in, not --no-…
+        expect(specMin!.default).toBe('false');                        // default declared AT the spec
+        const def = buildManifestOptions(base, PLUGINS);
+        expect(def.minimalRealignEnvelope).toBe(false);               // default OFF
+        const on = buildManifestOptions({ ...base, optionValues: { minimalRealignEnvelope: true } }, PLUGINS);
+        expect(on.minimalRealignEnvelope).toBe(true);                 // opt-in ON encoded
     });
 
     test('a positive boolean at its default STILL emits false (unchanged) — only --no-… flags are omitted', () => {
