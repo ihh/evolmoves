@@ -126,3 +126,15 @@ dropped C_apply to 0.35× C_repeel.
   probspace path (the `probspace-dp-conversion` remaining work on the up-down cache) + drop the apply's
   redundant `BuildMSA(h_m)`. Substantial, DB-critical. BANKED (committed): the validated gapped primitive +
   the O(1) leaf key — not wired (would regress at any K<11).
+
+## A: probspace peel + K-switch WIRED (single-target) — WASM note (2026-07-14)
+Probspace-converted the amortized peel (ts/reattach-peel-probspace.ts) ⇒ C_peel 7.5×→1.9× C_repeel,
+crossover 11→**2.3** (matches theory 2b/(b-2)=2.27). Wired into single-target reattachMtm gated by
+K≥kStar(b)=ceil(2b/(b-2)) (globins kStar=3). Net WIN vs the re-peel: K=4 482→438, K=8 1012→801,
+K=16 1998→1522 ms/move (grows with K). Bit-parity ~8e-15 (drop-in), reattach DB gate PASS,
+resume-invariance + goldens + full fast suite (2887) green.
+- **WASM:** the re-peel (`logHistoryRootPSWM→logRootProfile`) IS WASM (C_repeel 17.7 ms wasm vs 52.8 ms ts;
+  shim loads under tsx via the getBuiltinModule fix). The amortized peel/apply are pure TS probspace. The
+  amortization wins ANYWAY against the WASM re-peel (a 2.5 ms TS apply replaces a 17.7 ms WASM re-peel per
+  candidate). WASM-ing the peel would push crossover <1 — a follow-up lever, biggest for BMTR (one
+  whole-tree peel over N≈32 candidates ⇒ ~5× on seqm already in TS).
