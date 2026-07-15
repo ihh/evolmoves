@@ -57,6 +57,7 @@ import {
 } from './felsenstein';
 import { RateMatrix } from './submat';
 import { buildCarriedHPrime } from './mcmc';
+import { insideProbspace, outsideProbspaceRestAtP, scaledVecToLog, pullUpLogViaProb } from './reattach-peel-probspace';
 import * as math from 'mathjs';
 
 const NEG = -Infinity;
@@ -182,8 +183,8 @@ export function makeCarriedCLVScorer(
       } else {                                                   // x and contracted both present: combine at m
         const xMsg = getXMsg(col, res);
         const { down, restAtP } = getUpDown(cKey, col, res);
-        const downMsg = pullUp(half, down.get(v) ?? zeros(A), blockMembers, A, bs);
-        const restMsg = pullUp(half, restAtP.get(v) ?? zeros(A), blockMembers, A, bs);
+        const downMsg = pullUpLogViaProb(half, down.get(v) ?? zeros(A), blockMembers, A, bs);
+        const restMsg = pullUpLogViaProb(half, restAtP.get(v) ?? zeros(A), blockMembers, A, bs);
         const terms: Real[] = [];
         for (let s = 0; s <= A; s++) terms.push(logPi[s] + downMsg[s] + restMsg[s] + xMsg[s]);
         total += logSumExp(terms);
@@ -209,10 +210,16 @@ export function makeCarriedCLVScorer(
     let ud = upDownCache.get(cKey);
     if (ud === undefined) {
       const { col: cTp, res: rTp } = restrict(col, res, TpNodeSet);
-      const matrix = computeFelsensteinMatrix(prefelsTp, cTp, rTp);
+      // Probspace inside+outside — the FAST tier.  Replaces the log-space per-column sweep
+      // (`computeFelsensteinMatrix` + `upPass`), the measured 233 ms first-candidate bottleneck.
+      // Converted back to log-space so the combine below is unchanged; ~1e-12 parity with the
+      // log-space sweep (same primitives as the BMTR whole-tree peel).
+      const { down: downSV, probExpMap } = insideProbspace(prefelsTp, cTp, rTp, logExpByEdge, A, bs);
+      const restAtPSV = outsideProbspaceRestAtP(downSV, prefelsTp, probExpMap, logExpByEdge, rootTp, A, bs, undefined);
       const down = new Map<Node, Real[]>();
-      for (const node of prefelsTp.postorderNodes) down.set(node, matrix[node]);
-      const restAtP = upPass(down, prefelsTp, logExpByEdge, rootTp, blockMembers, A, bs);
+      for (const node of prefelsTp.postorderNodes) down.set(node, scaledVecToLog(downSV.get(node), A));
+      const restAtP = new Map<Node, Real[]>();
+      for (const [node, sv] of restAtPSV) restAtP.set(node, scaledVecToLog(sv, A));
       ud = { down, restAtP };
       upDownCache.set(cKey, ud);
     }
@@ -328,15 +335,6 @@ export function insideOutsideMessages(
     }
   }
   return { restAtP, aOut: A_out };
-}
-
-/** carried-clv surrogate combine consumes only the pre-edge `restAtP` — a thin wrapper over
- *  the shared {@link insideOutsideMessages} (bit-identical to the former inline pass). */
-function upPass(
-  down: Map<Node, Real[]>, prefels: PrecomputedFelsensteinParams,
-  logExpByEdge: Map<BranchKey, number[][][]>, root: Node, block: SymIndex[][], A: number, bs: number,
-): Map<Node, Real[]> {
-  return insideOutsideMessages(down, prefels, logExpByEdge, root, block, A, bs).restAtP;
 }
 
 /** clvX = CLV of pruned subtree X at the attachment point x (prefelsX rooted at x). */
