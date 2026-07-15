@@ -20,6 +20,7 @@ import { makeSmideForwardAsync } from "./wasm/smide-wasm";
 import { AlignmentAuxiliaryForwardCache } from "./alignment-auxiliary";
 import type { ChainState, StateSlot, Operator, TreeConstraints } from "./priors";
 import { getBackend } from "./backend-policy";
+import { midpointColumnPSWMForSplitFromPeel, type ContentKeyedEdgePeel } from "./reattach-marginal";
 
 /**
  * Samples a random subtree from a given tree using a stochastic expansion process.
@@ -627,9 +628,13 @@ export async function AlignNodes(
   guidepair: PairwiseAlignment,
   K: Integer,
   envcoords: PairwiseEnvelopeCoordinates,
-  params: TKF92Params
+  params: TKF92Params,
+  edgePeel?: ContentKeyedEdgePeel,
+  splitU?: number
 ): Promise<[SmideStatePath, History, Real, Real]> {
-  const seqm = logHistoryRootPSWM(hm, m, params.sub);
+  const seqm = (edgePeel !== undefined && splitU !== undefined)
+    ? midpointColumnPSWMForSplitFromPeel(edgePeel, m, hm, splitU, params.sub)
+    : logHistoryRootPSWM(hm, m, params.sub);
   const seqx = logHistoryRootPSWM(hx, x, params.sub);
   const jointHMM = new TKF92JointPairHMM(params, lmx);
   const forwardMatrix = await makeSmideForwardAsync(jointHMM, seqm, seqx, guidepair, K, envcoords);
@@ -663,11 +668,15 @@ export async function logAlignNodesProb(
   guidepair: PairwiseAlignment,
   K: Integer,
   envcoords: PairwiseEnvelopeCoordinates,
-  params: TKF92Params
+  params: TKF92Params,
+  edgePeel?: ContentKeyedEdgePeel,
+  splitU?: number
 ): Promise<Real> {
   const [history_m, history_x, l_mx, _a] = DeleteBranch(m, x, history);
   void _a;
-  const seqm = logHistoryRootPSWM(history_m, m, params.sub);
+  const seqm = (edgePeel !== undefined && splitU !== undefined)
+    ? midpointColumnPSWMForSplitFromPeel(edgePeel, m, history_m, splitU, params.sub)
+    : logHistoryRootPSWM(history_m, m, params.sub);
   const seqx = logHistoryRootPSWM(history_x, x, params.sub);
   const jointHMM = new TKF92JointPairHMM(params, l_mx);
   // Envelope-membership guard.  The spec (\secref{fwdtrace} / main.tex L1775-1777)
@@ -1966,13 +1975,19 @@ export async function SplitAndAlign(
    *  computes `nearFarEndpoints(pre-split tree, x, l, n)[0]` (pre-split tree has the (l,n)
    *  edge + x).  Threaded to MakePairGuide; absent ⇒ legacy branch-length relay. */
   relayK?: Node,
+  /** BMTR single-target amortized-peel seam: the pre-computed content-keyed peel of the
+   *  FORWARD target edge (l,n) + the split fraction u (l_lm/ℓ_ln).  When both provided,
+   *  m's `seqm` profile is read from the peel instead of a per-candidate re-peel; omitted
+   *  ⇒ BIT-IDENTICAL re-peel fall-through. */
+  edgePeel?: ContentKeyedEdgePeel,
+  splitU?: number,
 ): Promise<[SmideStatePath, SmideStatePath, SmideStatePath, History, Real, Real, Real, Real]> {
   const [phi_lm, phi_mn, h_m, logProbMid] = SampleMidpoint(rng, l, m, n, h_ln, phi_ln, l_lm, params, nameForM, t_mnOverride);
   const [guidepair, envcoords_mx] = MakePairGuide(l, m, n, x, h_m, guideMSA, envcoords, relayK);
   // #gibbsspr — 4th return `logAlignMarginal` is the x→m alignment-marginal
   // (Forward total); threaded out as SplitAndAlign's 8th return for the marginal
   // GibbsSPR scorer (\secref{gibbsspr}).  Other callers `_`-bind it.
-  const [phi_mx, h_mx, logProbAlign, logAlignMarginal] = await AlignNodes(rng, m, x, h_m, h_x, l_mx, guidepair, K, envcoords_mx, params);
+  const [phi_mx, h_mx, logProbAlign, logAlignMarginal] = await AlignNodes(rng, m, x, h_m, h_x, l_mx, guidepair, K, envcoords_mx, params, edgePeel, splitU);
   const logProb = logProbMid + logProbAlign;
   return [phi_lm, phi_mn, phi_mx, h_mx, logProb, logProbMid, logProbAlign, logAlignMarginal];
 }
@@ -2002,10 +2017,14 @@ export async function logSplitAndAlignProbDecomposed(
    *  — the caller computes it on the frame where the reverse split-edge is present + x is
    *  present.  Absent ⇒ legacy branch-length relay. */
   relayK?: Node,
+  /** BMTR single-target amortized-peel seam (reverse direction): the pre-computed content-keyed
+   *  peel of the REVERSE re-split edge (i,k) + the split fraction u; omitted ⇒ BIT-IDENTICAL. */
+  edgePeel?: ContentKeyedEdgePeel,
+  splitU?: number,
 ): Promise<[Real, Real, Real]> {
   const [guidepair, envcoords_mx] = MakePairGuide(l, m, n, x, history, guideMSA, envcoords, relayK);
   const logProbMid = logSampledMidpointPathProb(l, m, n, history, phi_ln, phi_lm, phi_mn, params);
-  const logProbAlign = await logAlignNodesProb(m, x, history, phi_mx, guidepair, K, envcoords_mx, params);
+  const logProbAlign = await logAlignNodesProb(m, x, history, phi_mx, guidepair, K, envcoords_mx, params, edgePeel, splitU);
   return [logProbMid + logProbAlign, logProbMid, logProbAlign];
 }
 
@@ -2471,6 +2490,13 @@ export async function pruneGraftAlignForward(
    *  `makeTargetLogLikelihood(params, config)(history)` (same params/config/history), so the only
    *  effect is skipping the recompute.  Omitted ⇒ computed here as before. */
   precomputedLogLHistory?: Real,
+  /** BMTR single-target amortized-peel seam: pre-computed content-keyed peels of the FORWARD target
+   *  edge (l,n) and the REVERSE re-split edge (i,k), both over the SAME contracted tree.  When
+   *  present, m's `seqm` profile is read from the peel (via the split-fraction u) in both the forward
+   *  `SplitAndAlign` and reverse `logSplitAndAlignProbDecomposed` instead of a per-candidate re-peel.
+   *  Omitted ⇒ everything falls through to `logHistoryRootPSWM` ⇒ BIT-IDENTICAL (so all
+   *  non-reattachMTM callers are unaffected). */
+  peels?: { fwdPeel: ContentKeyedEdgePeel; revPeel: ContentKeyedEdgePeel },
 ): Promise<PGAForwardBreakdown> {
   const { tree } = history;
   const guideMSA = BuildMSA(history);
@@ -2526,9 +2552,21 @@ export async function pruneGraftAlignForward(
   // F2.10 on-path relay (\makepairguide): forward uses the endpoint of (l,n) on x's side
   // computed on the ORIGINAL tree (where (l,n) is an edge and x is present).
   const relayFwd = nearFarEndpoints(history.tree, x, l, n)[0];
+  // BMTR amortized-peel split fractions (only used when `peels` supplied).  Forward: the FORWARD
+  // target edge is (l,n) on the contracted `history_ik`, m spliced at fraction l_lm/ℓ_ln from l.
+  // Reverse: the reverse re-split edge is (i,k) on the base `history`, m at l_ij/(l_ij+l_jk) from i.
+  let uFwd: number | undefined, uRev: number | undefined;
+  if (peels !== undefined) {
+    const ell_ln = history_ik.branchLength.get(makeBranchKey(l, n))!;
+    uFwd = l_lm / ell_ln;
+    const l_ij = history.branchLength.get(makeBranchKey(i, j))!;
+    const l_jk = history.branchLength.get(makeBranchKey(j, k))!;
+    uRev = l_ij / (l_ij + l_jk);
+  }
   const [phi_lm, phi_mn, phi_mx, h_prime, logProbSplit, logProbMidFwd, logProbAlignFwd, logAlignMarginalFwd] = await SplitAndAlign(
     rng, l, m, n, x, history_ik, history_x, phi_ln, l_lm, l_mx,
     guideMSA, bandWidth, envcoords, params, nameForM_pg, mode2?.l_mn, relayFwd,
+    peels?.fwdPeel, uFwd,
   );
   const phi_ik = ComposeSmideStatePaths(sampledPaths.get(i, j)!, sampledPaths.get(j, k)!);
   // Reverse uses the endpoint of the merged (i,k) edge on x's side computed on h_prime
@@ -2538,6 +2576,7 @@ export async function pruneGraftAlignForward(
     i, j, k, x, history, phi_ik,
     sampledPaths.get(i, j)!, sampledPaths.get(j, k)!, sampledPaths.get(j, x)!,
     BuildMSA(h_prime), bandWidth, envcoords, params, relayRev,
+    peels?.revPeel, uRev,
   );
   // Reverse auxiliary paths. (i,k) is included — with its path the composite
   // phi_ik = phi_ij ∘ phi_jk — so logSampledPathsProb returns the destination

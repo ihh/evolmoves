@@ -850,7 +850,7 @@ import {
 import type { AlignSubtreeBreakdown, PGAForwardBreakdown, TargetConfig, PluggableFinalTarget } from './mcmc';
 import { makePeeledLogSub } from './felsenstein';
 import { makeCarriedCLVScorer } from './carried-clv';
-import { deferredReattachWeightFromSplit, batchedDeferredWeights, BatchForwardImpl } from './reattach-marginal';
+import { deferredReattachWeightFromSplit, batchedDeferredWeights, BatchForwardImpl, contentKeyedEdgePeel, type ContentKeyedEdgePeel } from './reattach-marginal';
 import { gpuBatchDeferredForward } from './webgpu/dispatchers/batched-deferred-forward';
 import {
     LogTargetTerm, ChainState, StateSlot, Operator,
@@ -2981,11 +2981,43 @@ export async function reattachMTMProposal(
         if (p === undefined) { p = baseTargetLL(h); baseLLMemo.set(h, p); }
         return p;
     };
+    // BMTR single-target amortized peel (the FAST-peel wiring).  m's per-candidate PSWM re-peel is
+    // amortized into ONE content-keyed peel per (base-history, edge) that every length-try on that
+    // edge reuses.  Gated to the single-target realign Mode-1 non-batched non-dated non-deferred
+    // non-minimal-env path, AND above the measured crossover K* = ⌈2b/(b−2)⌉ (b = #branches): below
+    // it the up-front peels cost more than they save (the amortization has too few applies).  Off ⇒
+    // `peelsFor` returns undefined ⇒ `forward` passes no `peels` ⇒ BIT-IDENTICAL re-peel.
+    const kStar = (b: number): number => (b > 4 ? Math.ceil((2 * b) / (b - 2)) : Number.POSITIVE_INFINITY);
+    const usePeel = opts.realign && !opts.batch && !opts.dated && !deferPendant && buildMinimalEnv === undefined
+        && K >= kStar(history.tree.size);
+    // Memo of the two edge peels per base-history object identity.  The forward stratum uses
+    // base=history; the reverse trials use base=hPrime — 2 distinct bases per move ⇒ 2 memo entries
+    // ⇒ ~4 peels/move, each amortized over ~K applies.  Any throw (e.g. an absent edge on a
+    // degenerate frame) ⇒ cache `null` ⇒ fall back to the re-peel (never crash).
+    const peelMemo = new Map<History, { fwdPeel: ContentKeyedEdgePeel; revPeel: ContentKeyedEdgePeel } | null>();
+    const peelsFor = (h: History, ii: Node, ll: Node, nn: Node):
+            { fwdPeel: ContentKeyedEdgePeel; revPeel: ContentKeyedEdgePeel } | undefined => {
+        if (!usePeel) return undefined;
+        if (peelMemo.has(h)) return peelMemo.get(h) ?? undefined;
+        let built: { fwdPeel: ContentKeyedEdgePeel; revPeel: ContentKeyedEdgePeel } | null = null;
+        try {
+            const kk = Children(j, h.tree, ii).find(c => c !== x);
+            if (kk === undefined) throw new Error('peelsFor: sibling k not found');
+            const history_ik = MergeBranches(ii, j, kk, DeleteBranch(j, x, h)[0])[0];
+            const fwdPeel = contentKeyedEdgePeel(history_ik, ll, nn, params.sub);   // FORWARD target edge (l,n)
+            const revPeel = contentKeyedEdgePeel(history_ik, ii, kk, params.sub);   // REVERSE re-split edge (i,k)
+            built = { fwdPeel, revPeel };
+        } catch {
+            built = null;   // fall back to the re-peel for this base
+        }
+        peelMemo.set(h, built);
+        return built ?? undefined;
+    };
     const forward = async (h: History, ii: Node, ll: Node, nn: Node, llm: Real, lmx: Real,
                      mode2?: { l_mn: Real; l_ik: Real }): Promise<PGAForwardBreakdown> => {
         if (deferPendant) return pruneGraftDeferredForward(rng, ii, j, x, ll, nn, h, llm, lmx, params, maxProposalSeqLen, mode2);
         if (!opts.realign) return pruneGraftForward(rng, ii, j, x, ll, nn, h, llm, lmx, params, maxProposalSeqLen, reattachTargetConfig);
-        return pruneGraftAlignForward(rng, ii, j, x, ll, nn, h, llm, lmx, bandWidth, params, maxProposalSeqLen, mode2, reattachTargetConfig, buildMinimalEnv, await memoBaseLL(h));
+        return pruneGraftAlignForward(rng, ii, j, x, ll, nn, h, llm, lmx, bandWidth, params, maxProposalSeqLen, mode2, reattachTargetConfig, buildMinimalEnv, await memoBaseLL(h), peelsFor(h, ii, ll, nn));
     };
 
     // A timing-wrapper candidate (\secref{timingwrapper}): the length tuple
