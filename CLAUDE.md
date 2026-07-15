@@ -47,9 +47,9 @@ Move a doc onward **as its status changes** (don't let completed work pile up in
 or applied amendments in `proposals/`), prefer `git mv`, and **fix its in-repo path
 references** (grep `doc/`, `CLAUDE.md`, `README.md`, code comments) when you move it.
 
-## Current state (last updated 2026-07-14)
+## Current state (last updated 2026-07-15)
 
-The MCMC kernel is validated and the fast suite (`npm test`) is fully green (~2879 tests / 320 suites, ~5 min).
+The MCMC kernel is validated and the fast suite (`npm test`) is fully green (~2910 tests / 326 suites, ~5 min).
 Four env-dependent suites are now EXCLUDED from the default run (they failed on optional setup, never on kernel
 changes — the chronic "4 failed suites" noise): `benchmarks.test` (needs fixtures on disk), `ledger-sqlite-store`
 (needs the `better-sqlite3` native binding), `mcp-server` (needs the `@modelcontextprotocol/sdk` dev-dep), and
@@ -1453,9 +1453,21 @@ See `doc/plugin-author-guide.md` for the one-page reference.  Briefly:
   optional); learned `f_θ` external proposal (seam wired, training = the NN-kernel program);
   pruned-subtree `x` batching.
 
-### F2.10 minimal envelopes for topology-change realignment — WIRED + DEFAULT-ON (2026-07-10)
-- **Both parts now DEFAULT-ON** (LaTeX `\secref{minimalrealignenvelope}`), the DB-critical core-realign-path
-  surgery finalised. The single-target Mode-1 SPRA/NNIA realign now, by default: **Part 1
+### F2.10 minimal envelopes for topology-change realignment — WIRED + DEFAULT-ON (2026-07-10; extended to reattachMtm 2026-07-15)
+- **Now DEFAULT-ON for `reattachMtm` too — the DEFAULT topology mover (2026-07-15).** F2.10 originally wired
+  the two flags on SPRA/NNIA (`pruneGraftAlign`/`nniAlign`), but those are default-weight-0 ("superseded by
+  reattachMtm"), so the move that actually runs (reattachMtm, weight 4) was NOT using minimal envelopes. The
+  `reattachMtm` dispatch (`ts/moves/core-moves.ts`) now passes both `realignOnlyWhenNecessary ?? true` +
+  `minimalRealignEnvelope ?? true` (mirroring SPRA/NNIA). DB-correct by the SAME support-restriction lemma —
+  the envelope is a direction-symmetric restriction on the INVARIANT attachment, orthogonal to reattachMtm's
+  K-try pendant + likelihood-attach MTM strata — validated by the shared code path's gates PLUS a new
+  `_stat_db_minimal_envelope` Deliverable-5 gate at reattachMtm's actual default config (K=4 σ-pendant +
+  likelihood attach + both flags, on the 4-taxon fixture for dense flux pairs). Resume-safe: the
+  `mcmc-resume-invariance` reattachMtm case now runs WITH minimal-env on (the amplifying condition that
+  exposed the mechanism-3 peel-root bug — [[checkpoint-resume-safety-class]]) and stays straight==resume.
+  (The `--no-minimal-realign-envelope` / `--no-realign-only-when-necessary` toggles now cover reattachMtm.)
+- **Both parts DEFAULT-ON** (LaTeX `\secref{minimalrealignenvelope}`), the DB-critical core-realign-path
+  surgery finalised. The single-target Mode-1 realign (reattachMtm / SPRA / NNIA) now, by default: **Part 1
   `realignOnlyWhenNecessary`** — DOWNGRADES to the non-realigning PG/NNI whenever the sampled attachment's
   pendant homology is fully cross-topology-persistent (`allMatchesPersistent`, `mcmc-runner.ts`), i.e. carrying
   the alignment through reproduces the same MSA so the realign does no new work (DB-safe: PG/NNI are already

@@ -247,6 +247,11 @@ export const coreMoveRegistry: Record<Exclude<MoveType, 'termOperator'>, CoreMov
                 {
                     realign: ctx.config.reattachRealign ?? true, K: ctx.pendantTries, pendant: { sigma: ctx.pendantSigma },
                     attach: ctx.cfgAttach, logTrajectory: ctx.config.logTrajectory,
+                    // F2.10 minimal-realign envelope on the DEFAULT topology mover (single-target,
+                    // non-batch).  Direction-symmetric support restriction on the invariant attachment ⇒
+                    // DB-preserving (same lemma as SPRA/NNIA); the K-try pendant is a separate MTM stratum.
+                    realignOnlyWhenNecessary: ctx.config.realignOnlyWhenNecessary ?? true,
+                    minimalRealignEnvelope: ctx.config.minimalRealignEnvelope ?? true,
                 },
                 ctx.currentExtra, ctx.terms,
             );
