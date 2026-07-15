@@ -20,7 +20,7 @@ import { MSAColumn, ColumnResidues } from './msa';
 import { canonicalRoot, BranchLengthMap } from './tree';
 import { RateMatrix } from './submat';
 import { ColumnLogProb, precomputeFelsensteinParams } from './felsenstein';
-import { branchExpInner, boundBranchExp, memoParamsHash } from './cache/felsenstein-cache';
+import { branchExpInner, boundBranchExp, memoParamsHash, memoParamsKey } from './cache/felsenstein-cache';
 import type { PluggableFinalTarget } from './mcmc';
 
 type Prefels = ReturnType<typeof precomputeFelsensteinParams>;
@@ -34,7 +34,7 @@ type Prefels = ReturnType<typeof precomputeFelsensteinParams>;
  * memo-off paths agree exactly.
  */
 export function makeSubstitutionSwapTarget(swapSub: RateMatrix, label: string): PluggableFinalTarget {
-  const branchExp = branchExpInner(memoParamsHash(swapSub));
+  const branchExp = branchExpInner(memoParamsKey(swapSub));   // lossless cache key (no false-collision)
   // prefels (the per-branch exp(Q·t) scaffold) is per-history, not per-column, so
   // cache it by the history's branchLength Map identity — the per-column loop then
   // builds it once.  WeakMap ⇒ released when the proposed history is GC'd.

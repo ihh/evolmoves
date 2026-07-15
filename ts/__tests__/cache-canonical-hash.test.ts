@@ -7,6 +7,7 @@ import { Tree, BranchLength, BranchLengthMap, BranchKey, makeBranchKey, parseBra
 import { NodeSymMap, NodeSeqMap } from '../sequence';
 import {
     canonicalizeTree, columnDataHash, columnLeafKeyPacked, columnCoordsHash, columnCoordsKey, treeHash, paramsHash,
+    losslessParamsKey, losslessRawTreeKey,
 } from '../cache/canonical-hash';
 import { ColumnCache } from '../cache/column-cache';
 import { setBackend, resetBackend } from '../backend-policy';
@@ -509,4 +510,64 @@ describe('F5.10 intra-eval cache integration in makeTKFLogLikelihood (TS path)',
         // f64 numerical noise between TS and WASM tier f64 codepaths.
         expect(Math.abs(wasmLL - tsLL)).toBeLessThan(1e-9);
     }, 30000);
+});
+
+// The LOSSLESS keys are the cache keys for the always-on likelihood caches (exp(Q·ℓ) + column-logprob
+// memo).  Unlike the 64-bit FNV digests they must be INJECTIVE: distinct content ⇒ distinct key, so a
+// cache can NEVER false-share (a digest can, at ≈2⁻⁶⁴, silently returning a wrong likelihood).
+// ([[checkpoint-resume-safety-class]].)
+describe('losslessParamsKey / losslessRawTreeKey — injective cache keys', () => {
+    function dnaQ(rate = 1 / 4): DenseRateMatrix {
+        const mapping = createDummyAlphabetMapping(['A', 'C', 'G', 'T']);
+        const Q = new DenseRateMatrix(mapping);
+        for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) if (i !== j) Q.setRate(i, j, rate);
+        Q.setNegativeDiagonal();
+        return Q;
+    }
+
+    test('stable: same matrix content ⇒ same key', () => {
+        expect(losslessParamsKey(dnaQ())).toBe(losslessParamsKey(dnaQ()));
+    });
+
+    test('bit-sensitive: a single 1-ULP rate change ⇒ different key', () => {
+        const Q1 = dnaQ();
+        const Q2 = dnaQ();
+        Q2.setRate(0, 1, (Q1.getMatrix().get([0, 1]) as number) + Number.EPSILON * 0.25);
+        Q2.setNegativeDiagonal();
+        expect(losslessParamsKey(Q1)).not.toBe(losslessParamsKey(Q2));
+    });
+
+    test('different eqm frequencies ⇒ different key', () => {
+        const mapping = createDummyAlphabetMapping(['A', 'C', 'G', 'T']);
+        const Q1 = new DenseRateMatrix(mapping, [0.25, 0.25, 0.25, 0.25]);
+        const Q2 = new DenseRateMatrix(mapping, [0.30, 0.25, 0.25, 0.20]);
+        for (const Q of [Q1, Q2]) {
+            for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) if (i !== j) Q.setRate(i, j, 0.25);
+            Q.setNegativeDiagonal();
+        }
+        expect(losslessParamsKey(Q1)).not.toBe(losslessParamsKey(Q2));
+    });
+
+    test('Blocky partition + weights ⇒ distinct keys', () => {
+        const Q = dnaQ();
+        const b2 = new BlockyRateMatrix([Q, Q], [0.5, 0.5]);
+        const b4 = new BlockyRateMatrix([Q, Q, Q, Q], [0.25, 0.25, 0.25, 0.25]);
+        expect(losslessParamsKey(b2)).not.toBe(losslessParamsKey(b4));
+        expect(losslessParamsKey(b2)).not.toBe(losslessParamsKey(Q));
+    });
+
+    test('tree key: same tree+lengths ⇒ same; 1-ULP branch-length change ⇒ different', () => {
+        const { tree, bls } = makeTree4();
+        const bls2 = new Map(bls);
+        const bk = [...tree][0];
+        bls2.set(bk, (bls.get(bk) as number) + Number.EPSILON * (bls.get(bk) as number));
+        expect(losslessRawTreeKey(tree, bls)).toBe(losslessRawTreeKey(tree, new Map(bls)));
+        expect(losslessRawTreeKey(tree, bls)).not.toBe(losslessRawTreeKey(tree, bls2));
+    });
+
+    test('tree key: order-independent (built in a different branch-insertion order)', () => {
+        const { tree, bls } = makeTree4();
+        const reversed = new Set([...tree].reverse());
+        expect(losslessRawTreeKey(reversed, bls)).toBe(losslessRawTreeKey(tree, bls));
+    });
 });

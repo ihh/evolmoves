@@ -31,7 +31,8 @@
  */
 import { RateMatrix } from '../submat';
 import { BranchExpCache } from '../felsenstein';
-import { paramsHash } from './canonical-hash';
+import { paramsHash, losslessParamsKey } from './canonical-hash';
+import { registerKernelCache } from './cache-registry';
 
 // ---------------------------------------------------------------------------
 // paramsHash memo (RateMatrix object identity → hash)
@@ -39,7 +40,8 @@ import { paramsHash } from './canonical-hash';
 
 const _paramsHashMemo = new WeakMap<RateMatrix, string>();
 
-/** Memoised `paramsHash(q)`, keyed by object identity (immutability contract). */
+/** Memoised `paramsHash(q)`, keyed by object identity (immutability contract).  A 64-bit FNV digest —
+ *  fine for a NAME / within-eval dedup, but NOT a cache key (see `memoParamsKey`). */
 export function memoParamsHash(q: RateMatrix): string {
     let h = _paramsHashMemo.get(q);
     if (h === undefined) {
@@ -47,6 +49,22 @@ export function memoParamsHash(q: RateMatrix): string {
         _paramsHashMemo.set(q, h);
     }
     return h;
+}
+
+const _paramsKeyMemo = new WeakMap<RateMatrix, string>();
+
+/** Memoised LOSSLESS content key for `q` (`losslessParamsKey`), keyed by object identity.  This — not
+ *  `memoParamsHash` — is the correct key for the CACHES: a 64-bit digest can false-collide (≈2⁻⁶⁴),
+ *  which for a `exp(Q·ℓ)` / column-logprob cache would silently return a WRONG value for a different Q.
+ *  The lossless key can never false-share.  Computed once per Q object (params change slowly ⇒ this is
+ *  amortised to nothing).  ([[checkpoint-resume-safety-class]].) */
+export function memoParamsKey(q: RateMatrix): string {
+    let k = _paramsKeyMemo.get(q);
+    if (k === undefined) {
+        k = losslessParamsKey(q);
+        _paramsKeyMemo.set(q, k);
+    }
+    return k;
 }
 
 // ---------------------------------------------------------------------------
@@ -111,3 +129,10 @@ export function boundBranchExp(inner: BranchExpCache, alphabetSize: number, numB
 export function resetFelsensteinCaches(): void {
     _expByParams.clear();
 }
+
+// Register with the central cache registry (flush + trace + no-hidden-global guard).
+registerKernelCache({
+    name: 'felsenstein.expByParams',
+    reset: resetFelsensteinCaches,
+    size: () => _expByParams.size,
+});
