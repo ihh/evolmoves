@@ -86,3 +86,22 @@ and the `carried-clv-scorer` (an incremental peel that is ~3×, DB-safe, but NOT
   (reuse the fixed l-/n-side CLVs, re-propagate only the split branch) removes it; that is the larger
   `carried-clv`-style architecture change for full BAli-Phy parity.
 - BB12029 (reattachMtm 4.6 s, batchReattach 20 s at L≈445) is the SAME redundancy, worse at larger L.
+
+## P3 CLV amortization — primitive built + validated, single-target wiring REGRESSED (2026-07-14)
+Built the amortized peel (`reattach-marginal.ts`: `contentKeyedEdgePeel` + `midpointColumnPSWMForSplitFromPeel`)
+that produces m's PSWM `seqm` for a SAMPLED (gapped) midpoint from ONE peel of the contracted tree — bit-for-bit
+== `logHistoryRootPSWM(h_m, m)` (parity-pinned ~7e-15 incl. gapped columns, `reattach-marginal-gapped.test.ts`,
+COMMITTED). The linchpin: every m-column with m removed is content-identical to one contracted column, so
+content-key the directional messages. This is the correct P2/P3 primitive Ian remembered.
+- **Wiring it into the SINGLE-TARGET reattachMtm weight MEASURED a 2.4× REGRESSION** (476 → 1129 ms/move, K=4,
+  globins) — REVERTED. Two reasons: (1) single-target has only K candidates on ONE edge, but the wiring builds
+  **4 full peels/move** (fwd+rev edge × forward-stratum + reverse-stratum) — amortizing one peel over K=4 tries
+  can't pay for the extra up-front peels; (2) the `midpointColumnPSWMForSplitFromPeel` APPLY is NOT cheaper than
+  the re-peel it replaces — it does `BuildMSA(h_m)` + a per-column **sorted-string content key** + two
+  (uncached) `logExpMatrixBlocks` matrix-exps + `pullUp` per column. The string-keyed column lookup is the killer.
+- **Where amortization CAN pay (not built):** the BATCHED BMTR path (N≈32 candidates on N DIFFERENT edges) peeled
+  with the WHOLE-TREE up-down cache (`makeCarriedCLVScorer`'s `insideOutsideMessages`, already used for the
+  *selection* surrogate) — peel once, reuse for ALL edges — PLUS a cheap (integer-indexed, not string-keyed) apply.
+  That's the genuine lever, but it's the batched (non-default) move and needs the cheap-apply rewrite. Lesson
+  (third failed perf premise this session): the peel-once idea only wins with MANY candidates per peel AND a
+  genuinely cheap apply — verify both by measurement before wiring.
