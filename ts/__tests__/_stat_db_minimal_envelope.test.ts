@@ -215,4 +215,27 @@ describe('minimal realign envelope detailed-balance gate (F2.10 Part 2, \\secref
         expect(res.acceptedTotal).toBeGreaterThan(100);
         if (res.dbPairs > 0) { expect(res.maxZ).toBeLessThan(4); expect(res.maxDev).toBeLessThan(0.5); }
     }, 3600000);
+
+    // Deliverable 5 — reattachMtm's ACTUAL DEFAULT config with the minimal envelope ON (2026-07-15).
+    // The gates above validate the shared minimal-env code path for K=1 inherited-pendant PGA/NNIA;
+    // this covers the combination that actually runs by default: `reattachMtm` = K>1 pendant MTM
+    // (`pendant:{sigma}`) + likelihood-weighted attach + BOTH minimal-env flags.  The envelope is a
+    // direction-symmetric support restriction on the INVARIANT attachment, orthogonal to the pendant
+    // K-try + attach strata of the MTM weight, so DB is preserved by the same support-restriction
+    // lemma — this gate is the backstop for that reasoning on the default composition.
+    // The 4-taxon fixture (only 3 quartet topologies) is used deliberately: reattachMtm's K=4 sigma-
+    // pendant resamples branch lengths continuously, so on the 6-taxon fixture the (topo,align) state
+    // space is too sparse to form reciprocal flux pairs (pairs=0 ⇒ a vacuous gate).  On 4 taxa the
+    // chain revisits the few topologies from both directions ⇒ dense flux pairs ⇒ a real maxZ check.
+    it('Gate — reattachMtm default (K=4 sigma-pendant, likelihood attach), BOTH minimal-env features ON, 4-taxon, flat prior', async () => {
+        const opts: ReattachOpts = {
+            realign: true, K: 4, pendant: { sigma: 1.0 }, attach: { reach: Infinity, decay: 0.5 },
+            minimalRealignEnvelope: true, realignOnlyWhenNecessary: true,
+        };
+        const res = await runDB(opts, () => 0, seed + 4, numIter, makeH0_4, leafMap4);
+        // eslint-disable-next-line no-console
+        console.log(`\n=== default reattachMtm+minenv K=4 (4-taxon): accept ${(res.acceptedTotal*100/Math.max(res.attempted,1)).toFixed(1)}% states=${res.distinctStates} pairs=${res.dbPairs} maxZ=${res.maxZ.toFixed(2)} maxDev=${res.maxDev.toFixed(3)} ===`);
+        expect(res.acceptedTotal).toBeGreaterThan(100);
+        if (res.dbPairs > 0) { expect(res.maxZ).toBeLessThan(4); expect(res.maxDev).toBeLessThan(0.5); }
+    }, 3600000);
 });
