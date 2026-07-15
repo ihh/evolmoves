@@ -25,7 +25,8 @@ import { Real, logSumExp } from './mathutil';
 import { Node, BranchKey, makeBranchKey, GetTreeNodes } from './tree';
 import { History, BuildMSA, SplitBranch } from './history';
 import { ColumnResidues, ColumnNodes, GetPair, MSAColumn } from './msa';
-import { NodeSymMap } from './sequence';
+import { NodeSeqMap } from './sequence';
+import { columnLeafKeyPacked } from './cache/canonical-hash';
 import { LogProfile } from './felsenstein';
 import { precomputeFelsensteinParams, computeFelsensteinMatrix, logHistoryRootPSWM, ColumnLogProb } from './felsenstein';
 import { RateMatrix } from './submat';
@@ -152,15 +153,22 @@ export interface ContentKeyedEdgePeel {
   blockMembers: number[][];
   /** content-key → the two directional messages on edge (l,n) for that contracted column. */
   byContent: Map<string, { lSide: Real[]; nSide: Real[] }>;
+  /** Scratch length used for {@link columnLeafKeyPacked} — the apply MUST reuse the same length so
+   *  its packed keys match the peel's (the packed key is scratch-length-dependent).  Reserves a slot
+   *  for the future midpoint node m (a fresh id = maxContractedNode+1); m is internal ⇒ its byte is
+   *  always 0, so it never perturbs a key. */
+  scratchLen: number;
 }
 
-/** Content signature of a column: sorted `node:sym` (observed) / `node:I` (present, no residue).
- *  Identical for two columns iff their peel messages agree (the peel is a pure function of content). */
-function columnContentKey(col: MSAColumn, res: NodeSymMap): string {
-  const parts: string[] = [];
-  for (const v of ColumnNodes(col)) parts.push(`${v}:${res.has(v) ? res.get(v) : 'I'}`);
-  parts.sort();
-  return parts.join('|');
+/** O(1)-lookup content key: the LEAF-residue-and-presence packing {@link columnLeafKeyPacked} (the same
+ *  cheap key the per-column memo uses).  The peel messages are a pure function of the column's LEAF
+ *  observations (the tree + branch lengths are fixed), so two columns with equal leaf keys have equal
+ *  messages — a faithful key, and O(N) with NO sort (the sorted `node:sym` string was the apply's
+ *  killer, making it as costly as the re-peel it was meant to replace).  Internal nodes — including m —
+ *  carry no `seqs` entry, so they are auto-excluded; the same call keys a contracted column (no m) and
+ *  an m-column (m internal). */
+function leafKey(col: MSAColumn, seqs: NodeSeqMap, scratch: Uint8Array): string {
+  return columnLeafKeyPacked(col, seqs, scratch);
 }
 
 export function contentKeyedEdgePeel(history: History, l: Node, n: Node, rateMatrix: RateMatrix): ContentKeyedEdgePeel {
@@ -176,6 +184,12 @@ export function contentKeyedEdgePeel(history: History, l: Node, n: Node, rateMat
     logExpMap.set(bk, (branchMatrixLogExponentials.get(bk) as any).map((mm: any) => mm.toArray() as number[][]));
   }
   const zeros = (): Real[] => new Array<Real>(A + 1).fill(0);
+  // Scratch for the packed leaf key.  Length = maxContractedNode + 2: covers every current node AND
+  // reserves the slot for the future midpoint m (id = maxContractedNode + 1) so the apply's keys (over
+  // h_m, which has m) match these (over the contracted tree, no m) — the packed key is length-dependent.
+  let maxNode = 0; for (const v of GetTreeNodes(history.tree)) if (v > maxNode) maxNode = v;
+  const scratchLen = maxNode + 2;
+  const scratch = new Uint8Array(scratchLen);
   const byContent = new Map<string, { lSide: Real[]; nSide: Real[] }>();
   for (const col of BuildMSA(history)) {
     const nodes = ColumnNodes(col);
@@ -199,13 +213,13 @@ export function contentKeyedEdgePeel(history: History, l: Node, n: Node, rateMat
       for (let i = 0; i <= A; i++) if (!allowed.has(i)) rootMask[i] = -Infinity;
     }
     const { restAtP } = insideOutsideMessages(down, prefels, logExpMap, l, blockMembers, A, bs, rootMask);
-    const key = columnContentKey(col, res);   // full-column content (no restriction — no m present)
+    const key = leafKey(col, history.seqs, scratch);   // O(1) packed leaf key (no m present here)
     byContent.set(key, {
       lSide: restAtP.get(n) ?? zeros(),   // l-side message at l's position (l's observation folded in if present)
       nSide: down.get(n) ?? zeros(),      // n-side inside at n's position (n's observation folded in if present)
     });
   }
-  return { ell, A, bs, blockMembers, byContent };
+  return { ell, A, bs, blockMembers, byContent, scratchLen };
 }
 
 /**
@@ -231,17 +245,18 @@ export function midpointColumnPSWMForSplit(
 export function midpointColumnPSWMForSplitFromPeel(
   peel: ContentKeyedEdgePeel, m: Node, h_m: History, u: Real, rateMatrix: RateMatrix,
 ): LogProfile {
-  const { ell, A, bs, blockMembers, byContent } = peel;
+  const { ell, A, bs, blockMembers, byContent, scratchLen } = peel;
   const halfL = logExpMatrixBlocks(rateMatrix, u * ell);          // l-side: propagate u·ℓ
   const halfN = logExpMatrixBlocks(rateMatrix, (1 - u) * ell);    // n-side: propagate (1−u)·ℓ
   const zeros = (): Real[] => new Array<Real>(A + 1).fill(0);
+  const scratch = new Uint8Array(scratchLen);   // SAME length as the peel's ⇒ matching packed keys
   const out: LogProfile = [];
   for (const col of BuildMSA(h_m)) {
     if (!ColumnNodes(col).has(m)) continue;   // logRootProfile skips columns without the root (=m)
-    // Content of this m-column with m REMOVED = the mapped contracted column's content (the linchpin).
-    const key = columnContentKeyExcluding(col, ColumnResidues(col, h_m.seqs), m);
-    const msgs = byContent.get(key);
-    // A pure m-insertion (both sides absent) has key '' — no contracted column; m's CLV = zeros.
+    // m-column with m removed = the mapped contracted column (the linchpin); m is internal ⇒
+    // `leafKey` auto-excludes it, so the same packed key indexes the peel's messages.
+    const msgs = byContent.get(leafKey(col, h_m.seqs, scratch));
+    // A pure m-insertion (both sides absent) misses the map; m's CLV = zeros.
     const lSide = msgs?.lSide ?? zeros();
     const nSide = msgs?.nSide ?? zeros();
     const lAtM = pullUp(halfL, lSide, blockMembers, A, bs);
@@ -251,17 +266,6 @@ export function midpointColumnPSWMForSplitFromPeel(
     out.push(prof);
   }
   return out;
-}
-
-/** Content signature of a column EXCLUDING node `m` (m removed) — the key into {@link ContentKeyedEdgePeel}. */
-function columnContentKeyExcluding(col: MSAColumn, res: NodeSymMap, m: Node): string {
-  const parts: string[] = [];
-  for (const v of ColumnNodes(col)) {
-    if (v === m) continue;
-    parts.push(`${v}:${res.has(v) ? res.get(v) : 'I'}`);
-  }
-  parts.sort();
-  return parts.join('|');
 }
 
 /** Midpoint PSWM at split `u` from a reused {@link EdgePeel} — the cheap per-try step (two exps +
