@@ -22,7 +22,7 @@
  * per-column profiles — σ-invariance).
  */
 import { Real, logSumExp } from './mathutil';
-import { Node, BranchKey, makeBranchKey, GetTreeNodes } from './tree';
+import { Node, BranchKey, makeBranchKey, parseBranch, GetTreeNodes } from './tree';
 import { History, BuildMSA, SplitBranch } from './history';
 import { ColumnResidues, ColumnNodes, GetPair, MSAColumn } from './msa';
 import { NodeSeqMap } from './sequence';
@@ -222,6 +222,110 @@ export function contentKeyedEdgePeel(history: History, l: Node, n: Node, rateMat
     });
   }
   return { ell, A, bs, blockMembers, byContent, scratchLen };
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// BMTR whole-tree peel — the branch-axis amortisation of {@link contentKeyedEdgePeel}.
+//
+// A single BMTR move (\secref{batchreattach}) evaluates N reattachment candidates on N DIFFERENT
+// edges of the SAME contracted tree (x pruned, the (i,j,k) path merged).  {@link contentKeyedEdgePeel}
+// roots at one edge endpoint and runs a FULL inside+outside sweep per call, so N candidates cost N
+// sweeps.  But reversible-Q root invariance means ONE sweep, rooted anywhere, already carries every
+// edge's two directional messages: for a tree edge {p,c} (c the child in the fixed rooting),
+//   • the c-side message (at c, incl. c's emission)  = down[c]        (the inside CLV)
+//   • the p-side message (at p, incl. p's emission)  = restAtP[c] ⊙ emission(p)
+// where `restAtP[c]` is the outside message at c's parent p (which by construction EXCLUDES p's own
+// emission — a node's emission is only ever in its inside CLV), so p's emission is folded back in.
+// In the BMTR contracted tree only LEAVES are observed and a leaf is always a child (degree 1), so
+// the emission(p) fold is a no-op in practice; it is applied for completeness (observed-internal
+// endpoints).  `forEdge(l,n)` assigns the two messages to `lSide`/`nSide` by orientation, reproducing
+// {@link contentKeyedEdgePeel}(contracted,l,n) to prob-space parity (~1e-12) — pinned edge-by-edge by
+// `reattach-wholetree-peel.test.ts`, so the entire downstream (`pruneGraftAlignForward`'s `peels`
+// seam) is ALREADY validated.
+
+/** A whole-tree content-keyed peel: ONE inside+outside sweep of `history` per column, from which
+ *  `forEdge(l,n)` derives the per-edge {@link ContentKeyedEdgePeel} every BMTR candidate needs. */
+export interface ContentKeyedWholeTreePeel {
+  A: number;
+  bs: number;
+  blockMembers: number[][];
+  scratchLen: number;
+  /** The per-edge {@link ContentKeyedEdgePeel} for edge (l,n) — bit-parity with a direct
+   *  {@link contentKeyedEdgePeel}(history, l, n) call (so `pruneGraftAlignForward`'s `peels` seam is
+   *  unchanged).  Throws if (l,n) is not a tree edge of `history`. */
+  forEdge(l: Node, n: Node): ContentKeyedEdgePeel;
+}
+
+/** Peel the WHOLE contracted tree ONCE (rooted at the max-id node), storing every edge's two
+ *  directional messages content-keyed — the branch-axis amortisation for BMTR.  See the block comment
+ *  above.  `forEdge` reads them back into the per-edge {@link ContentKeyedEdgePeel} shape. */
+export function contentKeyedWholeTreePeel(history: History, rateMatrix: RateMatrix): ContentKeyedWholeTreePeel {
+  let root = 0; for (const v of GetTreeNodes(history.tree)) if (v > root) root = v;
+  const prefels = precomputeFelsensteinParams(rateMatrix, history.branchLength, history.tree, root);
+  const { blockMembers, blockSize: bs, parentToChildrenMap, branchMatrixLogExponentials } = prefels;
+  const A = rateMatrix.getSize() - 1;
+  const logExpMap = new Map<BranchKey, number[][][]>();
+  for (const [p, kids] of parentToChildrenMap) for (const c of kids) {
+    const bk = makeBranchKey(p, c);
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    logExpMap.set(bk, (branchMatrixLogExponentials.get(bk) as any).map((mm: any) => mm.toArray() as number[][]));
+  }
+  // R-rooted parent map (which endpoint of an edge is the child c).
+  const parentOf = new Map<Node, Node>();
+  for (const [p, kids] of parentToChildrenMap) for (const c of kids) parentOf.set(c, p);
+  const scratchLen = root + 2;   // same length rule as contentKeyedEdgePeel (reserves m's slot)
+  const scratch = new Uint8Array(scratchLen);
+  const zeros = (): Real[] => new Array<Real>(A + 1).fill(0);
+
+  // byEdge[branchKey][contentKey] = the two messages, tagged with the R-child so `forEdge` can orient.
+  const byEdge = new Map<BranchKey, Map<string, { childMsg: Real[]; parentMsg: Real[]; child: Node }>>();
+  for (const bk of history.tree) byEdge.set(bk, new Map());
+
+  for (const col of BuildMSA(history)) {
+    const nodes = ColumnNodes(col);
+    const res = ColumnResidues(col, history.seqs);
+    // ONE inside + ONE outside sweep (rooted at R).  rootMask undefined: R's own emission (if any) is
+    // folded back per-edge via emission(p), uniformly with every other endpoint — no double count.
+    const { down, probExpMap } = insideProbspace(prefels, col, res, logExpMap, A, bs);
+    const restAtP = outsideProbspaceRestAtP(down, prefels, probExpMap, logExpMap, root, A, bs, undefined);
+    const key = leafKey(col, history.seqs, scratch);
+    // Per-node emission mask (present & observed only) — a no-op (all-ones) for absent / unobserved.
+    const emissionMask = (v: Node): Real[] | undefined => {
+      if (!nodes.has(v)) return undefined;
+      const obs = res.get(v);
+      if (obs === undefined) return undefined;
+      const allowed = new Set<number>(prefels.invertedObservationMap.get(obs) ?? []);
+      const mask = zeros();
+      for (let i = 0; i <= A; i++) if (!allowed.has(i)) mask[i] = -Infinity;
+      return mask;
+    };
+    for (const bk of history.tree) {
+      const [a, b] = parseBranch(bk);
+      const c = parentOf.get(b) === a ? b : a;    // the R-child of this edge
+      const p = c === a ? b : a;                   // the R-parent
+      const childMsg = scaledVecToLog(down.get(c), A);   // at c, incl. c's emission (inside)
+      const parentMsg = scaledVecToLog(restAtP.get(c), A);   // at p, EXCLUDING p's own emission
+      const pMask = emissionMask(p);
+      if (pMask !== undefined) for (let s = 0; s <= A; s++) parentMsg[s] += pMask[s];   // fold p's emission
+      byEdge.get(bk)!.set(key, { childMsg, parentMsg, child: c });
+    }
+  }
+
+  const forEdge = (l: Node, n: Node): ContentKeyedEdgePeel => {
+    const bk = makeBranchKey(l, n);
+    const ell = history.branchLength.get(bk);
+    if (ell === undefined) throw new Error(`contentKeyedWholeTreePeel.forEdge: edge (${l},${n}) absent`);
+    const em = byEdge.get(bk)!;
+    const byContent = new Map<string, { lSide: Real[]; nSide: Real[] }>();
+    for (const [key, { childMsg, parentMsg, child }] of em) {
+      // lSide = the message at l's endpoint (incl. l's emission); nSide = at n's endpoint.
+      const lSide = l === child ? childMsg : parentMsg;
+      const nSide = n === child ? childMsg : parentMsg;
+      byContent.set(key, { lSide, nSide });
+    }
+    return { ell, A, bs, blockMembers, byContent, scratchLen };
+  };
+  return { A, bs, blockMembers, scratchLen, forEdge };
 }
 
 /**
