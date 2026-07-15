@@ -1,7 +1,7 @@
 import { Integer, Real, RandomNumberGenerator, fisherYatesShuffle, logSumExp, safeLogSub, Util } from "./mathutil";
 import { ForkedRng } from "./rng";
 import { PairwiseAlignment } from "./pairalign";
-import { Node, Tree, BranchKey, parseBranch, Parent, Children, SubtreeBranches, BranchLength, BranchLengthMap, GetTreeNodes, makeBranchKey, serializeBranchKey, degree  } from "./tree";
+import { Node, Tree, BranchKey, parseBranch, Parent, Children, SubtreeBranches, BranchLength, BranchLengthMap, GetTreeNodes, canonicalRootOf, makeBranchKey, serializeBranchKey, degree  } from "./tree";
 import { AlignTraceback, logPathTransProb, logPairAlignGapProb, StripPath, StatePathToPairAlign, DescendantLength } from "./hmm";
 import { MSA, MSAColumn, ColumnResidues, GetPair } from "./msa";
 import {
@@ -874,7 +874,7 @@ function makeColumnCachedSubOverride(
     const params = p as TKF92Params;
     const msa = BuildMSA(history);
     const nodes = Array.from(GetTreeNodes(history.tree));
-    const root = nodes[nodes.length - 1];
+    const root = canonicalRootOf(nodes);   // stable content-determined root (resume-safe)
     let maxNode = 0;
     for (const n of nodes) if (n > maxNode) maxNode = n;
     const ctx = `ft:${t.name}|` + columnMemoContextHashFor(params.sub, history.tree, history.branchLength, root);
@@ -1065,7 +1065,7 @@ export function makeTargetLogLikelihood(
     }
     const msa = BuildMSA(history);
     const nodes = Array.from(GetTreeNodes(history.tree));
-    const rootNode = nodes[nodes.length - 1];
+    const rootNode = canonicalRootOf(nodes);   // stable content-determined root (was Set-order-dependent nodes[last] — resume-unsafe)
     // Always rebuild the (cheap, ID-keyed) scaffolding against the live tree;
     // the (expensive, ID-free) branch exponentials come from the persistent
     // length-keyed `branchExpCache` resolved above.  Bit-identical to cache-off.
@@ -1265,7 +1265,7 @@ export function makeTKFLogLikelihoodComponents(
 export function computeLogSub(history: History, sub: RateMatrix): Real {
   const msa = BuildMSA(history);
   const nodes = Array.from(GetTreeNodes(history.tree));
-  const rootNode = nodes[nodes.length - 1];
+  const rootNode = canonicalRootOf(nodes);   // stable content-determined root (was Set-order-dependent nodes[last] — resume-unsafe)
   const prefels = precomputeFelsensteinParams(sub, history.branchLength, history.tree, rootNode);
   let logSub = 0;
   for (const col of msa)
@@ -1336,7 +1336,7 @@ export function makeTargetLogLikelihoodComponents(
     } else {
       const msa = BuildMSA(history);
       const nodes = Array.from(GetTreeNodes(history.tree));
-      const rootNode = nodes[nodes.length - 1];
+      const rootNode = canonicalRootOf(nodes);   // stable content-determined root (was Set-order-dependent nodes[last] — resume-unsafe)
       const prefels = precomputeFelsensteinParams(untempered.sub, history.branchLength, history.tree, rootNode);
       logSub = 0;
       for (const col of msa)

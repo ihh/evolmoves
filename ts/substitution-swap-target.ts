@@ -17,7 +17,7 @@
 import { Real } from './mathutil';
 import { History, BuildMSA } from './history';
 import { MSAColumn, ColumnResidues } from './msa';
-import { GetTreeNodes, BranchLengthMap } from './tree';
+import { canonicalRoot, BranchLengthMap } from './tree';
 import { RateMatrix } from './submat';
 import { ColumnLogProb, precomputeFelsensteinParams } from './felsenstein';
 import { branchExpInner, boundBranchExp, memoParamsHash } from './cache/felsenstein-cache';
@@ -42,8 +42,7 @@ export function makeSubstitutionSwapTarget(swapSub: RateMatrix, label: string): 
   const getPrefels = (history: History): { prefels: Prefels; root: number } => {
     let pf = prefelsByHistory.get(history.branchLength);
     if (pf === undefined) {
-      const nodes = Array.from(GetTreeNodes(history.tree));
-      const root = nodes[nodes.length - 1];
+      const root = canonicalRoot(history.tree);   // stable content-determined root (resume-safe)
       const prefels = precomputeFelsensteinParams(swapSub, history.branchLength, history.tree, root, branchExp);
       boundBranchExp(branchExp, swapSub.getSize(), swapSub.getConnectedComponents().length);
       pf = { prefels, root };

@@ -51,7 +51,7 @@ import { buildGtrRateMatrix } from './tkf';
 import { yangGammaRates } from './substmodels/gamma';
 import { buildBuiltInMatrix, BuiltInProteinMatrix } from './io/protein-matrices';
 import { History, BuildMSA } from './history';
-import { GetTreeNodes, BranchLengthMap, Node } from './tree';
+import { canonicalRoot, BranchLengthMap, Node } from './tree';
 import { ColumnResidues } from './msa';
 import { precomputeFelsensteinParams, ColumnLogProb } from './felsenstein';
 import { bionjHistoryFromAlignedMSA } from './fsa/bionj-history';
@@ -238,11 +238,10 @@ function buildGuideTree(p: ParsedAlignment, refQ: DenseRateMatrix): History {
 // Likelihood under a fixed guide tree with a rate mixture (+Γ) and +I
 // ============================================================================
 
-/** Root convention matching {@link computeLogSub}: the last node of
- *  `GetTreeNodes`. */
+/** Root convention matching {@link computeLogSub}: the stable content-determined
+ *  root ({@link canonicalRoot}). */
 function guideRoot(tree: History['tree']): Node {
-    const nodes = Array.from(GetTreeNodes(tree));
-    return nodes[nodes.length - 1];
+    return canonicalRoot(tree);
 }
 
 /** Per-column substitution log-likelihood at a scalar rate multiplier `rate`

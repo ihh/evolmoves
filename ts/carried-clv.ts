@@ -46,7 +46,7 @@
  * parity inexact; we hold it to ~1e-9 as a faithfulness bar.
  */
 import { Real, logSumExp, RandomNumberGenerator, Util } from './mathutil';
-import { Node, BranchKey, makeBranchKey, parseBranch, Children } from './tree';
+import { Node, BranchKey, makeBranchKey, parseBranch, Children, canonicalRootOf } from './tree';
 import { History, BuildMSA, DeleteBranch, MergeBranches } from './history';
 import { MSAColumn, ColumnNodes, ColumnResidues } from './msa';
 import { SymIndex, NodeSymMap } from './sequence';
@@ -118,12 +118,15 @@ export function makeCarriedCLVScorer(
   const [iAnchor, kAnchor] = nbrs;
   const [contracted] = MergeBranches(iAnchor, j, kAnchor, historyJ);
   const Tp = contracted.tree;
-  const TpNodeSet = new Set<Node>([...Tp].flatMap(parseBranch));
+  // CANONICAL (ascending-id) node order — NOT tree-Set-insertion order — so `rootTp` (and any iteration
+  // over these) is a pure function of CONTENT, resume-safe across a checkpoint round trip
+  // ([[checkpoint-resume-safety-class]]).  `[...Tp].flatMap(parseBranch)` alone is Set-insertion-ordered.
+  const TpNodeSet = new Set<Node>([...new Set<Node>([...Tp].flatMap(parseBranch))].sort((a, b) => a - b));
   const xNodes = new Set<Node>([...historyX.tree].flatMap(parseBranch));
   if (historyX.tree.size === 0) xNodes.add(x);
 
-  // Felsenstein precomputes (fixed rooting) for T′; X peeled rooted AT x.
-  const rootTp = [...TpNodeSet].find((v) => degreeIn(v, Tp) >= 2) ?? [...TpNodeSet][TpNodeSet.size - 1];
+  // Felsenstein precomputes (fixed rooting) for T′; X peeled rooted AT x.  Canonical (min-id degree≥2) root.
+  const rootTp = [...TpNodeSet].find((v) => degreeIn(v, Tp) >= 2) ?? canonicalRootOf(TpNodeSet);
   const prefelsTp = precomputeFelsensteinParams(sub, contracted.branchLength, Tp, rootTp);
   const { logPi, blockMembers, invertedObservationMap: invMap } = prefelsTp;
   const parentOf = buildParentMap(prefelsTp, rootTp);

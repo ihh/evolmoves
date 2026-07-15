@@ -55,7 +55,7 @@ import { TKF92Params, buildGtrRateMatrix } from '../tkf';
 import { RateMatrix } from '../submat';
 import { BranchLengthMap } from '../tree';
 import { History, BuildMSA } from '../history';
-import { GetTreeNodes, Node } from '../tree';
+import { canonicalRoot, Node } from '../tree';
 import { LogTargetTerm, ChainState, StateSlot, Operator, EffectClass, LikelihoodFactorOverride } from '../priors';
 import { precomputeFelsensteinParams, ColumnLogProb, PrecomputedFelsensteinParams } from '../felsenstein';
 import { ColumnResidues } from '../msa';
@@ -208,8 +208,7 @@ export function partitionedLogSub(history: History, baseSub: RateMatrix, labels:
     if (msa.length !== labels.length) {
         throw new Error(`partitionedLogSub: partition covers ${labels.length} columns but the alignment has ${msa.length}`);
     }
-    const nodes = Array.from(GetTreeNodes(history.tree));
-    const root: Node = nodes[nodes.length - 1];
+    const root: Node = canonicalRoot(history.tree);   // stable content-determined root (resume-safe)
     const prefelsByCat = new Map<number, PrecomputedFelsensteinParams>();
     let sum = 0;
     for (let j = 0; j < msa.length; j++) {
@@ -240,8 +239,7 @@ export function partitionedUnlinkedLogSub(
         throw new Error(`partitionedUnlinkedLogSub: partition covers ${labels.length} columns but the alignment has ${msa.length}`);
     }
     const rep = baseSub.getRepresentativeDense();
-    const nodes = Array.from(GetTreeNodes(history.tree));
-    const root: Node = nodes[nodes.length - 1];
+    const root: Node = canonicalRoot(history.tree);   // stable content-determined root (resume-safe)
     const prefelsByCat = new Map<number, PrecomputedFelsensteinParams>();
     let sum = 0;
     for (let j = 0; j < msa.length; j++) {

@@ -28,6 +28,12 @@
  * legitimately change the trajectory (content-canonical selection + a state-scaled pendant); the
  * prior golden pinned the Set-order/Exp-pendant behaviour.  This one pins the corrected behaviour.
  *
+ * RE-BASELINED 2026-07-15: a further mechanism of the same class — the Felsenstein PEEL root, once
+ * `GetTreeNodes(...)[last]` (Set-insertion-ordered ⇒ resume-permuted), is now `canonicalRoot` (max
+ * node id).  Root-independence holds only in exact arithmetic, so 8/30 records shifted at the ULP in
+ * `logHR_bits` ONLY (no `accepted`/`moveType` flip).  Pins the resume-safe rooting.
+ * ([[checkpoint-resume-safety-class]].)
+ *
  * REGENERATED 2026-06-12: the prefels-cache root-orientation bug (see
  * ts/__tests__/prefels-cache-consistency.test.ts and ts/mcmc.ts
  * `makeTKFLogLikelihood`) was corrupting the target likelihood on same-tree/

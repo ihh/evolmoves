@@ -38,7 +38,7 @@
  * double-count for the TKF92 target).
  */
 import { Real, RandomNumberGenerator } from './mathutil';
-import { Node, Tree, GetTreeNodes } from './tree';
+import { Node, Tree, GetTreeNodes, canonicalRoot } from './tree';
 import { History } from './history';
 import { Sequence, NodeSeqMap } from './sequence';
 import { RateMatrix } from './submat';
@@ -85,13 +85,11 @@ export function ancestralSeqsFromExtra(extra: Map<string, StateSlot>): NodeSeqMa
   return slot === undefined ? undefined : (slot.value as NodeSeqMap);
 }
 
-/** The canonical Mode-1 root (`max(node)`), matching `isValidHistory` and the
- *  summed-out target's `nodes[nodes.length-1]` convention. */
-export function canonicalRoot(tree: Tree): Node {
-  let root = -Infinity;
-  for (const n of GetTreeNodes(tree)) if (n > root) root = n;
-  return root as Node;
-}
+// The canonical Mode-1 root (`max(node)`) is now the single definition in `./tree`
+// (`canonicalRoot`); re-exported here for the historical import path.  Consolidating to
+// one definition is part of closing the checkpoint-resume-safety bug class
+// ([[checkpoint-resume-safety-class]]).
+export { canonicalRoot };
 
 /**
  * Build a shallow-cloned `History` whose `seqs` map = the leaf residues

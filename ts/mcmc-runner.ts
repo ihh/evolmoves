@@ -22,7 +22,7 @@ import {
     DeleteBranch, MergeBranches, SplitBranch, AddBranch,
 } from './history';
 import { GetPair, MSAColumn } from './msa';
-import { GetTreeNodes, Node, parseBranch, makeBranchKey, BranchKey, Tree, degree, Parent, Children, Descendants } from './tree';
+import { GetTreeNodes, canonicalRoot, Node, parseBranch, makeBranchKey, BranchKey, Tree, degree, Parent, Children, Descendants } from './tree';
 import { bumpPerf } from './perf-counters';
 import { sliceSample, sliceSampleMulti, SliceSheet } from './slice';
 import { ComposeSmideStatePaths } from './smide';
@@ -2518,8 +2518,7 @@ export function sliceBranchMoveProposal(
     // (`makePeeledLogSub`) and re-score only b's columns per length, bit-identical to
     // the full re-score (~1e-13).  Indel stays the exact untempered `computeLogIndel`.
     const untempered: TKF92Params = { ...params, temperature: 1, temperatureSub: 1, temperatureIndel: 1 };
-    const nodes = Array.from(GetTreeNodes(history.tree));
-    const rootNode = nodes[nodes.length - 1];
+    const rootNode = canonicalRoot(history.tree);   // stable content-determined root (resume-safe)
     const [bu, bv] = parseBranch(bk);
     const peel = makePeeledLogSub(history, params.sub, bu, bv, rootNode);
     // g̃(t) = logL(H | ℓ_b = eᵗ) + log prior + t, with the +t Jacobian for the
@@ -4536,8 +4535,8 @@ export async function runMCMC(
             // (`current` is still the old tree).  Skips when names are absent
             // (RF matches leaves by name); root choice is RF-invariant.
             if (TOPOLOGY_MOVES.has(moveType) && current.nodeName && outcome.h_prime.nodeName) {
-                const r1 = GetTreeNodes(current.tree).values().next().value as Node;
-                const r2 = GetTreeNodes(outcome.h_prime.tree).values().next().value as Node;
+                const r1 = canonicalRoot(current.tree);
+                const r2 = canonicalRoot(outcome.h_prime.tree);
                 const rf = robinsonFouldsDistance(
                     current.tree, r1, current.nodeName.nodeToName,
                     outcome.h_prime.tree, r2, outcome.h_prime.nodeName.nodeToName);
