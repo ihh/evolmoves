@@ -138,3 +138,29 @@ resume-invariance + goldens + full fast suite (2887) green.
   amortization wins ANYWAY against the WASM re-peel (a 2.5 ms TS apply replaces a 17.7 ms WASM re-peel per
   candidate). WASM-ing the peel would push crossover <1 — a follow-up lever, biggest for BMTR (one
   whole-tree peel over N≈32 candidates ⇒ ~5× on seqm already in TS).
+
+## A2: BMTR whole-tree peel WIRED — measured ~1.2× (seqm is ~20% of the move; 2026-07-15)
+The branch-axis amortization anticipated above. `contentKeyedWholeTreePeel` (reattach-marginal.ts) does
+ONE inside+outside probspace sweep of the contracted tree (rooted at the max-id node); `forEdge(l,n)`
+reads back the per-edge {@link ContentKeyedEdgePeel} — a **6e-15 drop-in** for a direct per-edge
+`contentKeyedEdgePeel` call, BOTH orientations, incl. gapped `[lm-]`/`[-mn]` m-columns
+(`reattach-wholetree-peel.test.ts`), so the downstream `pruneGraftAlignForward` `peels` seam is
+UNCHANGED and the whole batch inherits the single-target validation.
+- **The complementary-offset subtlety:** the raw lSide/nSide differ from the per-edge peel by a
+  per-column constant (the two rootings split the total log-scale differently between the edge's two
+  messages); it CANCELS in seqm = pullUp(lSide)+pullUp(nSide) (pullUp is log-linear), which is the only
+  thing the seam consumes. So the invariant is seqm-parity, not raw-message-parity.
+- **Correctness of the R-rooted extraction:** for a tree edge {p (R-parent), c (R-child)}, the c-side
+  message = down[c] (inside, incl. c's emission), the p-side = restAtP[c] ⊙ emission(p) (a node's
+  emission is only ever in its inside CLV, so p's is folded back). In the BMTR contracted tree only
+  LEAVES are observed and a leaf is always a child, so the emission(p) fold is a no-op in practice.
+- **Wired** into the batched non-defer path (`usePeelBatch`, gated realign/undated/non-deferred and
+  N≥kStar(b); memoized per base-history, reused across all N fwd candidates + the shared reverse (i,k)).
+  Small trees (b≤4 ⇒ kStar=∞) and N<kStar ⇒ re-peel ⇒ BIT-IDENTICAL (reductions/goldens preserved).
+- **MEASURED (globins b=17, L~159, protein/LG, N=8/16/32, idle box):**
+  peel-OFF (re-peel) 1468 / 1894 / 1900 ms/move ; peel-ON 1275 / 1529 / 1547 ms/move ⇒
+  **1.15× / 1.24× / 1.23×**. Modest, and HONEST about why: the seqm re-peel is only ~20% of a BMTR
+  move — each candidate STILL runs its own pendant Forward (the irreducible per-candidate cost the peel
+  does NOT touch). Batching those Forwards is the deferPendant + GPU path (separate). So the whole-tree
+  peel removes ~all of the seqm cost (2N re-peels → 2 peels + 2N cheap applies) but that cost is a
+  minority of the move. Gates: whole-tree parity (6e-15) + reductions + goldens + resume-invariance green.

@@ -850,7 +850,7 @@ import {
 import type { AlignSubtreeBreakdown, PGAForwardBreakdown, TargetConfig, PluggableFinalTarget } from './mcmc';
 import { makePeeledLogSub } from './felsenstein';
 import { makeCarriedCLVScorer } from './carried-clv';
-import { deferredReattachWeightFromSplit, batchedDeferredWeights, BatchForwardImpl, contentKeyedEdgePeel, type ContentKeyedEdgePeel } from './reattach-marginal';
+import { deferredReattachWeightFromSplit, batchedDeferredWeights, BatchForwardImpl, contentKeyedEdgePeel, type ContentKeyedEdgePeel, contentKeyedWholeTreePeel, type ContentKeyedWholeTreePeel } from './reattach-marginal';
 import { gpuBatchDeferredForward } from './webgpu/dispatchers/batched-deferred-forward';
 import {
     LogTargetTerm, ChainState, StateSlot, Operator,
@@ -2990,13 +2990,51 @@ export async function reattachMTMProposal(
     const kStar = (b: number): number => (b > 4 ? Math.ceil((2 * b) / (b - 2)) : Number.POSITIVE_INFINITY);
     const usePeel = opts.realign && !opts.batch && !opts.dated && !deferPendant && buildMinimalEnv === undefined
         && K >= kStar(history.tree.size);
+    // BMTR batched amortization (\secref{batchreattach}): the N candidates sit on N DIFFERENT edges of
+    // the SAME contracted tree, so ONE whole-tree inside+outside sweep (contentKeyedWholeTreePeel)
+    // carries every candidate's fwd edge PLUS the shared reverse (i,k) edge — vs the single-target
+    // path's per-edge peel.  Gated to the realign, undated, non-deferred batch path above the crossover
+    // K*(b) (b = #branches; N=opts.batch.N).  `forEdge(l,n)` is a bit-parity drop-in for the
+    // per-edge contentKeyedEdgePeel (reattach-wholetree-peel.test.ts), so the downstream (this same
+    // `peels` seam) is UNCHANGED.  Off / small tree ⇒ undefined ⇒ re-peel ⇒ BIT-IDENTICAL.
+    const usePeelBatch = !!opts.batch && opts.realign && !opts.dated && !deferPendant
+        && (opts.batch.N ?? 1) >= kStar(history.tree.size);
     // Memo of the two edge peels per base-history object identity.  The forward stratum uses
     // base=history; the reverse trials use base=hPrime — 2 distinct bases per move ⇒ 2 memo entries
     // ⇒ ~4 peels/move, each amortized over ~K applies.  Any throw (e.g. an absent edge on a
     // degenerate frame) ⇒ cache `null` ⇒ fall back to the re-peel (never crash).
     const peelMemo = new Map<History, { fwdPeel: ContentKeyedEdgePeel; revPeel: ContentKeyedEdgePeel } | null>();
+    // Whole-tree peel memo (BMTR): the contracted tree's ONE sweep, reused across all candidates of a
+    // base-history.  Cached `null` on any degenerate frame ⇒ per-candidate re-peel fallback.
+    const wholePeelMemo = new Map<History, ContentKeyedWholeTreePeel | null>();
+    const wholePeelFor = (h: History, ii: Node): ContentKeyedWholeTreePeel | null => {
+        if (wholePeelMemo.has(h)) return wholePeelMemo.get(h) ?? null;
+        let built: ContentKeyedWholeTreePeel | null = null;
+        try {
+            const kk = Children(j, h.tree, ii).find(c => c !== x);
+            if (kk === undefined) throw new Error('wholePeelFor: sibling k not found');
+            const history_ik = MergeBranches(ii, j, kk, DeleteBranch(j, x, h)[0])[0];   // SAME contracted tree ∀ candidates
+            built = contentKeyedWholeTreePeel(history_ik, params.sub);
+        } catch {
+            built = null;
+        }
+        wholePeelMemo.set(h, built);
+        return built;
+    };
     const peelsFor = (h: History, ii: Node, ll: Node, nn: Node):
             { fwdPeel: ContentKeyedEdgePeel; revPeel: ContentKeyedEdgePeel } | undefined => {
+        if (usePeelBatch) {
+            // Batched: forEdge off the shared whole-tree peel (target (l,n) + home re-split (i,k)).
+            const whole = wholePeelFor(h, ii);
+            if (whole === null) return undefined;
+            try {
+                const kk = Children(j, h.tree, ii).find(c => c !== x);
+                if (kk === undefined) return undefined;
+                return { fwdPeel: whole.forEdge(ll, nn), revPeel: whole.forEdge(ii, kk) };
+            } catch {
+                return undefined;   // an absent edge on this frame ⇒ re-peel fallback
+            }
+        }
         if (!usePeel) return undefined;
         if (peelMemo.has(h)) return peelMemo.get(h) ?? undefined;
         let built: { fwdPeel: ContentKeyedEdgePeel; revPeel: ContentKeyedEdgePeel } | null = null;
