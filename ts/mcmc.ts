@@ -14,7 +14,7 @@ import { TKF92Params, TKF92JointPairHMM, TriadHMM, TriadElim, TriadForwardMatrix
 import { ComposeSmideStatePaths, SmideStatePath, TransposeSmideStatePath, SmideStateIndex } from "./smide";
 import { BranchExpCache, ColumnLogProb, logHistoryRootPSWM, precomputeFelsensteinParams } from "./felsenstein";
 import type { RateMatrix } from "./submat";
-import { branchExpInner, boundBranchExp, memoParamsHash } from "./cache/felsenstein-cache";
+import { branchExpInner, boundBranchExp, memoParamsKey } from "./cache/felsenstein-cache";
 import { felsensteinMSALogLikelihoodAsync } from "./wasm/felsenstein-wasm";
 import { makeSmideForwardAsync } from "./wasm/smide-wasm";
 import { AlignmentAuxiliaryForwardCache } from "./alignment-auxiliary";
@@ -1006,7 +1006,7 @@ export function makeTargetLogLikelihood(
   // rebuilt every call, so there is no node-id-bearing value to mis-retrieve and
   // no validate-on-hit.  This exp cache is a validated pure memoization (a hit
   // returns the identical value a miss would compute), so it is always on.
-  const branchExpCache: BranchExpCache | undefined = branchExpInner(memoParamsHash(params.sub));
+  const branchExpCache: BranchExpCache | undefined = branchExpInner(memoParamsKey(params.sub));
   return async (history: History): Promise<Real> => {
     let logLikelihood = 0;
     // #145B: indel side.  A pluggable target with scope substitution+indel
@@ -1483,7 +1483,7 @@ export function summedOutMSATarget(): PluggableFinalTarget {
   // alignment/residue-stable evaluation reuses the per-branch Forwards).
   const caches = new Map<string, AlignmentAuxiliaryForwardCache>();
   const cacheFor = (params: TKF92Params): AlignmentAuxiliaryForwardCache => {
-    const key = memoParamsHash(params.sub);
+    const key = memoParamsKey(params.sub);
     let c = caches.get(key);
     if (c === undefined) { c = new AlignmentAuxiliaryForwardCache(params); caches.set(key, c); }
     return c;

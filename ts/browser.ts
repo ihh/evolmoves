@@ -81,6 +81,11 @@ export * from './plugin-registry';
 export * from './factor-registry';
 export * from './timetree/tree-prior-registry';
 
+// --- Kernel cache management: flush + trace the module-global content-addressed caches, so a caller
+//     (a reused web worker, a new family in a multi-family run, a resume boundary) can guarantee a
+//     clean slate or inspect cache state.  ([[checkpoint-resume-safety-class]].) ---
+export { resetAllKernelCaches, kernelCacheStats, listKernelCaches } from './cache/cache-registry';
+
 // --- Host-agnostic agent capability API (MCP increment 1, Layer 1) — the browser-safe tool
 //     functions + AGENT_TOOLS descriptors that BOTH the Node MCP server (ts/mcp/server.ts, NOT in
 //     this barrel) and a future browser agent call.  Its static closure (plugin-registry-index,

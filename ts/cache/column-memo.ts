@@ -11,10 +11,12 @@
  * kernel.
  *
  * **Two-level, same shape as the branch-exp cache** (`felsenstein-cache.ts`):
- *   OUTER key = `contextHash = (memoParamsHash(params.sub), rawTreeHash(tree,
- *               branchLengths))` — the substitution model + topology + ALL
- *               branch-length bits (bit-exact).  Resolved ONCE per eval.
- *   INNER key = `residueKey` from `columnLeafKeyPacked` (the cheap #98 key).
+ *   OUTER key = `contextHash = (memoParamsKey(params.sub), losslessRawTreeKey(tree,
+ *               branchLengths), root)` — the substitution model + topology + ALL
+ *               branch-length bits (bit-exact) + the traversal root.  Resolved ONCE per eval.
+ *               These are LOSSLESS content keys, NOT 64-bit digests: a digest could false-collide and
+ *               make a proposed history reuse a WRONG column value.  ([[checkpoint-resume-safety-class]].)
+ *   INNER key = `residueKey` from `columnLeafKeyPacked` (the cheap #98 key — also lossless).
  *   VALUE     = UNTEMPERED `ColumnLogProb` (== the WASM kernel's per-rep `out`).
  *
  * **Why the value is temperature-free** (so the memo is replica-safe): the
@@ -34,8 +36,9 @@
  */
 import { Tree, BranchLengthMap, Node } from '../tree';
 import { RateMatrix } from '../submat';
-import { memoParamsHash } from './felsenstein-cache';
-import { rawTreeHash } from './canonical-hash';
+import { memoParamsKey } from './felsenstein-cache';
+import { losslessRawTreeKey } from './canonical-hash';
+import { registerKernelCache } from './cache-registry';
 
 /** residueKey → untempered ColumnLogProb, for one `(params.sub, tree)` context. */
 export type ColumnValueMemo = Map<string, number>;
@@ -79,7 +82,9 @@ export function columnMemoContextHash(subHash: string, treeHash: string, root: N
 export function columnMemoContextHashFor(
     rateMatrix: RateMatrix, tree: Tree, branchLengths: BranchLengthMap, root: Node,
 ): string {
-    return columnMemoContextHash(memoParamsHash(rateMatrix), rawTreeHash(tree, branchLengths), root);
+    // LOSSLESS component keys — a 64-bit digest here could false-collide and make a proposed history
+    // reuse a WRONG column ColumnLogProb.  ([[checkpoint-resume-safety-class]].)
+    return columnMemoContextHash(memoParamsKey(rateMatrix), losslessRawTreeKey(tree, branchLengths), root);
 }
 
 /**
@@ -133,3 +138,11 @@ export function resetColumnMemo(): void {
     _misses = 0;
     _ctxMisses = 0;
 }
+
+// Register with the central cache registry (flush + trace + no-hidden-global guard).
+registerKernelCache({
+    name: 'columnMemo.byCtx',
+    reset: resetColumnMemo,
+    size: () => _memoByCtx.size,
+    stats: () => columnMemoStats(),
+});

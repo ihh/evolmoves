@@ -33,6 +33,7 @@ import { LogTargetTerm, LikelihoodFactorOverride, factorOverrideTerm, ChainState
 import { type Move } from "../moves/move";
 import { paramSlideDescriptor, type MoveDescriptor } from "../moves/move-descriptor";
 import { sampleDirichlet, logDirichletDensity } from "./gtr";
+import { registerKernelCache } from "../cache/cache-registry";
 
 const NINF = -Infinity;
 
@@ -398,6 +399,14 @@ export function clearMixfragCache(): void {
   mixfragMatrixCache.clear();
   mixfragMarginalCache.clear();
 }
+
+// Register with the central cache registry (flush + trace + no-hidden-global guard).  The three
+// paramsKey-keyed maps share one handle; `size` sums the outer (paramsKey) counts.
+registerKernelCache({
+  name: 'mixfrag.byParamsKey',
+  reset: clearMixfragCache,
+  size: () => mixfragScoreCache.size + mixfragMatrixCache.size + mixfragMarginalCache.size,
+});
 
 function mixfragParamsKey(lambda: number, mu: number, mixture: MixFragMixture): string {
   // JS number.toString() is shortest-round-trippable ⇒ distinct doubles ⇒ distinct keys.

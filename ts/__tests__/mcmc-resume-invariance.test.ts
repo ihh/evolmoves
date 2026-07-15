@@ -34,7 +34,8 @@ import { DenseRateMatrix } from '../submat';
 import { TKF92Params } from '../tkf';
 import { historyToCigarTree, cigarTreeToHistory } from '../cigartree';
 import { computeLogSub } from '../mcmc';
-import { canonicalRoot, makeBranchKey, BranchKey, Tree } from '../tree';
+import { canonicalRoot, BranchKey, Tree } from '../tree';
+import { resetAllKernelCaches } from '../cache/cache-registry';
 
 const dna: Alphabet = ['A', 'C', 'G', 'T'];
 function params(): TKF92Params {
@@ -65,6 +66,10 @@ async function straightEqualsResume(moveWeights: Partial<Record<MoveType, number
     const straight = await runMCMC(makeH(), cfg(moveWeights, { numIterations: N }));
     const store = memoryCheckpointStore();
     await runMCMC(makeH(), cfg(moveWeights, { numIterations: half, checkpointStore: store, snapshotPath: 'mem', snapshotInterval: 10000 }));
+    // A real (cross-process) resume starts with COLD kernel caches.  Flush them here so this in-memory
+    // test faithfully represents that boundary — a cache with a non-content key would then surface as a
+    // straight≠resume divergence instead of being masked by the warm cache.  ([[checkpoint-resume-safety-class]].)
+    resetAllKernelCaches();
     const resumed = await resumeMCMC('mem', cfg(moveWeights, { numIterations: N, checkpointStore: store, snapshotPath: 'mem' }));
     const cs = JSON.stringify(historyToCigarTree(straight.finalHistory, undefined, dna));
     const cr = JSON.stringify(historyToCigarTree(resumed.finalHistory, undefined, dna));

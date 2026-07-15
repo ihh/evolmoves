@@ -500,6 +500,63 @@ export function paramsHash(rateMatrix: RateMatrix): string {
     return fnvDigest(h);
 }
 
+// ============================================================================
+// LOSSLESS content keys (injective counterparts of the FNV hashes above)
+// ============================================================================
+//
+// A 64-bit FNV digest is collision-IMPROBABLE (≈ n²/2⁶⁵), not collision-IMPOSSIBLE.  For a NAME or a
+// within-eval dedup that is fine.  But for a CACHE whose value would be silently WRONG on a false
+// collision — the persistent `exp(Q·ℓ)` cache and the cross-eval column-logprob memo, both on the
+// always-on likelihood path — an improbable wrong answer is still a non-zero chance of a corrupted
+// chain (and a TS-vs-WASM audit mismatch, since the accelerated tiers don't share these caches).  The
+// keys below fold the SAME content as `paramsHash` / `rawTreeHash` but emit it as a delimited
+// bit-exact string, so two DISTINCT inputs can NEVER share a key — uniqueness is definitional.  The
+// distinct-key count on these caches is tiny (LRU-capped: ≤8 params, ≤4 contexts), so the longer keys
+// are cheap.  ([[checkpoint-resume-safety-class]].)
+
+/** Bit-exact `f64` → 16-hex-char string (big-endian: high word then low). */
+function f64ToHex(x: number): string {
+    const u = new Uint32Array(new Float64Array([x]).buffer);
+    return u[1].toString(16).padStart(8, '0') + u[0].toString(16).padStart(8, '0');
+}
+
+/** LOSSLESS content key for a rate matrix — the injective counterpart of {@link paramsHash}.  Same
+ *  content coverage (size, connected-components partition, eqm, within-block entries), emitted as a
+ *  delimited bit-exact string; distinct matrices can never share it. */
+export function losslessParamsKey(rateMatrix: RateMatrix): string {
+    const parts: string[] = ['P', String(rateMatrix.getSize())];
+    const components = rateMatrix.getConnectedComponents();
+    parts.push(String(components.length));
+    for (const c of components) {
+        const sorted = [...c].sort((a, b) => a - b);
+        parts.push(String(sorted.length), sorted.join('.'));
+    }
+    const eqm = rateMatrix.getEqmProbs();
+    parts.push('e', String(eqm.length));
+    for (const p of eqm) parts.push(f64ToHex(p));
+    const m = rateMatrix.getMatrix();
+    for (const block of components) {
+        const sorted = [...block].sort((a, b) => a - b);
+        for (const i of sorted) for (const j of sorted) parts.push(f64ToHex(m.get([i, j]) as number));
+    }
+    return parts.join('|');
+}
+
+/** LOSSLESS content key for a tree + branch lengths — the injective counterpart of {@link rawTreeHash}.
+ *  Same sorted `(minNode, maxNode, branchLengthBits)` triples, emitted bit-exact; distinct trees can
+ *  never share it. */
+export function losslessRawTreeKey(tree: Tree, branchLengths: BranchLengthMap): string {
+    const triples: { p: number; c: number; l: BranchLength }[] = [];
+    for (const bk of tree) {
+        const [u, v] = parseBranch(bk);
+        triples.push({ p: Math.min(u, v), c: Math.max(u, v), l: branchLengths.get(bk) ?? 0 });
+    }
+    triples.sort((a, b) => a.p - b.p || a.c - b.c);
+    const parts: string[] = ['T', String(triples.length)];
+    for (const t of triples) parts.push(`${t.p},${t.c},${f64ToHex(t.l)}`);
+    return parts.join('|');
+}
+
 /**
  * 64-bit FNV-1a hash of a symmetric Potts coupling matrix `H` (the cap-2 TKF-DP
  * coevolution field), bit-exact over the float64 entries.  Used as part of the
