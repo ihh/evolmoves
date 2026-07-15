@@ -31,6 +31,7 @@ import { LogProfile } from './felsenstein';
 import { precomputeFelsensteinParams, computeFelsensteinMatrix, logHistoryRootPSWM, ColumnLogProb } from './felsenstein';
 import { RateMatrix } from './submat';
 import { insideOutsideMessages, pullUp, logExpMatrixBlocks } from './carried-clv';
+import { insideProbspace, outsideProbspaceRestAtP, scaledVecToLog, pullUpLogViaProb } from './reattach-peel-probspace';
 import { TKF92Params, TKF92JointPairHMM, tkf92RootLengthLogProb } from './tkf';
 import { makeTKFLogLikelihoodComponents } from './mcmc';
 import { smideProbspaceLogForward } from './smide-probspace';
@@ -175,7 +176,7 @@ export function contentKeyedEdgePeel(history: History, l: Node, n: Node, rateMat
   const ell = history.branchLength.get(makeBranchKey(l, n));
   if (ell === undefined) throw new Error(`contentKeyedEdgePeel: edge (${l},${n}) absent`);
   const prefels = precomputeFelsensteinParams(rateMatrix, history.branchLength, history.tree, l);
-  const { blockMembers, blockSize: bs, postorderNodes, parentToChildrenMap, branchMatrixLogExponentials } = prefels;
+  const { blockMembers, blockSize: bs, parentToChildrenMap, branchMatrixLogExponentials } = prefels;
   const A = rateMatrix.getSize() - 1;
   const logExpMap = new Map<BranchKey, number[][][]>();
   for (const [p, kids] of parentToChildrenMap) for (const c of kids) {
@@ -201,9 +202,10 @@ export function contentKeyedEdgePeel(history: History, l: Node, n: Node, rateMat
     // We include every column here and let the content lookup (driven by the m-columns) pick the
     // ones actually needed; harmless columns just never get looked up.
     const res = ColumnResidues(col, history.seqs);
-    const alpha = computeFelsensteinMatrix(prefels, col, res);
-    const down = new Map<Node, Real[]>();
-    for (const vn of postorderNodes) down.set(vn, alpha[vn]);
+    // Prob-space inside + outside passes (rescaled linear space, ZERO per-cell logSumExp/exp/log) —
+    // the two stored messages are converted BACK to log space so the apply is unchanged and the
+    // result stays bit-parity (~1e-12) with the log-space peel (see reattach-peel-probspace.ts).
+    const { down, probExpMap } = insideProbspace(prefels, col, res, logExpMap, A, bs);
     // l's residue mask only when l is PRESENT in this column (else its side is summed out).
     let rootMask: Real[] | undefined;
     const lObs = res.get(l);
@@ -212,11 +214,11 @@ export function contentKeyedEdgePeel(history: History, l: Node, n: Node, rateMat
       rootMask = zeros();
       for (let i = 0; i <= A; i++) if (!allowed.has(i)) rootMask[i] = -Infinity;
     }
-    const { restAtP } = insideOutsideMessages(down, prefels, logExpMap, l, blockMembers, A, bs, rootMask);
+    const restAtP = outsideProbspaceRestAtP(down, prefels, probExpMap, logExpMap, l, A, bs, rootMask);
     const key = leafKey(col, history.seqs, scratch);   // O(1) packed leaf key (no m present here)
     byContent.set(key, {
-      lSide: restAtP.get(n) ?? zeros(),   // l-side message at l's position (l's observation folded in if present)
-      nSide: down.get(n) ?? zeros(),      // n-side inside at n's position (n's observation folded in if present)
+      lSide: scaledVecToLog(restAtP.get(n), A),   // l-side message at l's position (l's observation folded in if present)
+      nSide: scaledVecToLog(down.get(n), A),      // n-side inside at n's position (n's observation folded in if present)
     });
   }
   return { ell, A, bs, blockMembers, byContent, scratchLen };
@@ -259,8 +261,9 @@ export function midpointColumnPSWMForSplitFromPeel(
     // A pure m-insertion (both sides absent) misses the map; m's CLV = zeros.
     const lSide = msgs?.lSide ?? zeros();
     const nSide = msgs?.nSide ?? zeros();
-    const lAtM = pullUp(halfL, lSide, blockMembers, A, bs);
-    const nAtM = pullUp(halfN, nSide, blockMembers, A, bs);
+    // Prob-space pullUp of the two log messages (mul-add, no per-cell logSumExp) — bit-parity (~1e-12).
+    const lAtM = pullUpLogViaProb(halfL, lSide, blockMembers, A, bs);
+    const nAtM = pullUpLogViaProb(halfN, nSide, blockMembers, A, bs);
     const prof = new Array<Real>(A + 1);
     for (let s = 0; s <= A; s++) prof[s] = lAtM[s] + nAtM[s];   // WITHOUT the root prior logπ (as logHistoryRootPSWM)
     out.push(prof);
