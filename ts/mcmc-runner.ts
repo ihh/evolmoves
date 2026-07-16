@@ -315,6 +315,30 @@ export function neighboursOf(j: Node, tree: Tree): Node[] {
     return neighbours;
 }
 
+/** Stage 5 — build the shared per-candidate-batch context for a deferred move.  `homeSplit` is the
+ *  pruned tree with the degree-2 midpoint `m` still in place; merging m's two neighbours gives the
+ *  contracted tree that EVERY candidate (and the home) is a split of, so the two whole-tree quantities
+ *  `deferredWeightPrep` needs — `logIndel(contracted)` and the Felsenstein peel — are computed ONCE and
+ *  each candidate pays only its O(L) split delta + per-edge `forEdge`, not a whole-tree recompute/re-peel. */
+function makeDeferredShared(homeSplit: History, m: Node, params: TKF92Params): DeferredPrepShared {
+    const nbrs = neighboursOf(m, homeSplit.tree);
+    const contracted = MergeBranches(nbrs[0], m, nbrs[1], homeSplit)[0];
+    const untempered: TKF92Params = { ...params, temperature: 1, temperatureSub: 1, temperatureIndel: 1 };
+    // Shared contracted-tree Felsenstein precompute for the mInvisibleSub amortisation (the m-absent
+    // columns peel identically on the contracted tree — memoised by leaf content across the batch).
+    const contractedRoot = Math.max(...GetTreeNodes(contracted.tree));
+    const contractedPf = precomputeFelsensteinParams(params.sub, contracted.branchLength, contracted.tree, contractedRoot);
+    const scratchLen = Math.max(...GetTreeNodes(homeSplit.tree)) + 2;   // covers m + every leaf id
+    return {
+        contracted, baseIndel: computeLogIndel(contracted, untempered), untempered,
+        // ONE whole-tree inside+outside peel of the contracted tree ⇒ every candidate's seqm is an O(1)
+        // `forEdge(l,n)` read-back, so the deferred per-move cost no longer scales with the number of
+        // DISTINCT candidate edges (~N for a uniform trial set).  `forEdge` is reference-exact.
+        wholePeel: contentKeyedWholeTreePeel(contracted, params.sub), rateMatrix: params.sub,
+        contractedPf, contractedRoot, contractedColProb: new Map<string, Real>(), contractedScratch: new Uint8Array(scratchLen),
+    };
+}
+
 /**
  * Enumerate (and orient) every candidate target branch for an attachment at
  * internal node `j` with pruned-neighbour `x`: branches on `j`'s non-`x` side,
@@ -876,9 +900,9 @@ import {
     KNOWN_LIKELIHOOD_FACTORS,
 } from './mcmc';
 import type { AlignSubtreeBreakdown, PGAForwardBreakdown, TargetConfig, PluggableFinalTarget } from './mcmc';
-import { makePeeledLogSub } from './felsenstein';
+import { makePeeledLogSub, precomputeFelsensteinParams } from './felsenstein';
 import { makeCarriedCLVScorer, type CarriedCLVScorer } from './carried-clv';
-import { deferredReattachWeightFromSplit, batchedDeferredWeights, BatchForwardImpl, contentKeyedEdgePeel, type ContentKeyedEdgePeel, contentKeyedWholeTreePeel, type ContentKeyedWholeTreePeel } from './reattach-marginal';
+import { deferredReattachWeightFromSplit, batchedDeferredWeights, BatchForwardImpl, contentKeyedEdgePeel, type ContentKeyedEdgePeel, contentKeyedWholeTreePeel, type ContentKeyedWholeTreePeel, type DeferredPrepShared } from './reattach-marginal';
 import { gpuBatchDeferredForward } from './webgpu/dispatchers/batched-deferred-forward';
 import {
     LogTargetTerm, ChainState, StateSlot, Operator,
@@ -1301,6 +1325,10 @@ export interface MCMCConfig {
     bmtrDeferPendant?: boolean;
     bmtrReach?: number;
     bmtrBeta?: number;
+    /** Stage 3 (GPU trial-set enlargement): coordinates-per-edge OVERSAMPLE factor for BMTR.  `> 1`
+     *  ⇒ `ceil(factor·|edges|)` i.i.d. subsampled trials (multiple u/l_mx per edge) that fill a GPU
+     *  dispatch; undefined/≤1 ⇒ off (byte-identical).  Intended as a GPU-conditional default. */
+    bmtrOversample?: number;
     /** EvolBrew 0D (neural-proposal groundwork): when true, reattach moves capture
      *  their forward attachment-selection trajectory (candidates + logits + chosen
      *  index) into {@link MoveOutcome.reattachTrace}, surfaced via `onProposal` for the
@@ -2720,7 +2748,16 @@ export interface ReattachOpts {
               deferPendant?: boolean;
               /** M3b Phase B: the batched pendant-Forward impl for `deferPendant` (score N candidates'
                *  marginals in ONE dispatch).  Omitted ⇒ the TS-loop reference (bit-identical). */
-              deferBatchImpl?: BatchForwardImpl };
+              deferBatchImpl?: BatchForwardImpl;
+              /** Stage 3 (GPU trial-set enlargement): coordinates-per-edge OVERSAMPLE factor.  When
+               *  `> 1`, the trial set is `ceil(oversample · |candidate branches|)` i.i.d. draws
+               *  `(edge ∝ g, fresh u, fresh l_mx)` via the SUBSAMPLED path (never the exhaustive
+               *  short-circuit), so each edge gets multiple continuous-coordinate tries — the batched
+               *  work that fills a GPU dispatch (each extra try is ~free on-device, Stage 1/2).  The
+               *  MTM math is the SAME subsampled g-fold as `N < |cands|` (DB-validated at N=2), just at
+               *  a larger trial count.  Undefined / `≤ 1` ⇒ off ⇒ the exhaustive path is unchanged
+               *  (byte-identical) — this is a GPU-conditional default, never on for CPU/WASM. */
+              oversample?: number };
 }
 
 /** `reattachMTM` — the unified single-target × K-try reattachment MTM
@@ -3256,7 +3293,7 @@ export async function reattachMTMProposal(
     // Z_g(H')/Z_g(H) normaliser folded into logQ).  Both modes (undated + dated).
     if (opts.batch) {
         const batch = opts.batch;
-        const N = Math.max(1, Math.floor(batch.N));
+        const Nbase = Math.max(1, Math.floor(batch.N));
         const beta = batch.beta ?? 0.1;
         const reach = batch.reach ?? Infinity;
         const dated = opts.dated;
@@ -3315,9 +3352,17 @@ export async function reattachMTMProposal(
             fwdCands = enumerateUndated(history);
         }
         if (fwdCands.length === 0) return reject();
+        // Stage 3 (GPU trial-set enlargement): with an oversample factor > 1, take ceil(factor·|cands|)
+        // i.i.d. SUBSAMPLED trials (each edge sampled ∝ g, fresh u/l_mx) — multiple continuous-coordinate
+        // tries per edge, the batched work that fills a GPU dispatch — NEVER the exhaustive short-circuit.
+        // Off (factor ≤ 1) ⇒ the trial count and exhaustive path are exactly as before (byte-identical).
+        const oversampling = (batch.oversample ?? 0) > 1;
+        const N = oversampling
+            ? Math.min(BMTR_OVERSAMPLE_CAP, Math.max(Nbase, Math.ceil(batch.oversample! * fwdCands.length)))
+            : Nbase;
         const gFwd = await scoreG(history, fwdCands);
         const logZgFwd = logSumExp(gFwd);
-        const exhaustive = N >= fwdCands.length;
+        const exhaustive = N >= fwdCands.length && !oversampling;
         if (hasHook && (exhaustive || N > 1)) {
             throw new Error(`reattachMTM batched: onHistoryProposed hook + multiple-try (N=${N}, exhaustive=${exhaustive}) is not DB-validated.`);
         }
@@ -3343,10 +3388,14 @@ export async function reattachMTMProposal(
                 rows.push({ cand, bi, gFold, bd });
             }
             const [homeHm, hx, homeLmx] = DeleteBranch(j, x, history);   // shared home split + pruned subtree
-            const homeDw = (await batchedDeferredWeights([{ h_m: homeHm, l_mx: homeLmx }], hx, j, x, params, deferBatchImpl))[0].deferredWeight;
+            // Stage 5: every forward candidate (AND the home) is a degree-2-midpoint split of the SAME
+            // contracted tree (j's two non-x neighbours merged), so compute logIndel(contracted) ONCE and
+            // let each candidate pay only the O(L) split delta — the ~33% Phase-A logIndelRest amortisation.
+            const indelSharedFwd = makeDeferredShared(homeHm, j, params);
+            const homeDw = (await batchedDeferredWeights([{ h_m: homeHm, l_mx: homeLmx }], hx, j, x, params, deferBatchImpl, indelSharedFwd))[0].deferredWeight;
             const validIdx = rows.map((r, idx) => (r.bd && r.bd.valid && isValidHistory(r.bd.h_prime)) ? idx : -1).filter(idx => idx >= 0);
             const splits = validIdx.map(idx => ({ h_m: DeleteBranch(j, x, rows[idx].bd!.h_prime)[0], l_mx: rows[idx].cand.l_mx }));
-            const tgts = await batchedDeferredWeights(splits, hx, j, x, params, deferBatchImpl);
+            const tgts = await batchedDeferredWeights(splits, hx, j, x, params, deferBatchImpl, indelSharedFwd);
             const tgtByRow = new Map<number, Real>(); validIdx.forEach((idx, kk) => tgtByRow.set(idx, tgts[kk].deferredWeight));
             for (let idx = 0; idx < rows.length; idx++) {
                 const { cand, bi, gFold, bd } = rows[idx];
@@ -3408,21 +3457,52 @@ export async function reattachMTMProposal(
         const logZgRev = logSumExp(gRev);
         const homeGFold = exhaustive ? 0 : (gRev[homeIdx] - logZgRev);
         const refWs: Real[] = [star.logWHome - homeGFold];
+        // The non-home reference candidates + their g-folds — shared by the deferred (batched) and
+        // non-deferred (serial) reverse paths (exhaustive: every other rev edge once; subsampled:
+        // N−1 draws ∝ gRev).  A null spec is a failed subsample draw (⇒ −∞ reference).
+        const revSpecs: { c: Cand | null; gFold: Real }[] = [];
         if (exhaustive) {
-            for (let ci = 0; ci < revCands.length; ci++) {
-                if (ci === homeIdx) continue;
-                const c = revCands[ci];
-                const candR = revWrapper(hPrime, c.i, j, c.k, x, c.l, c.n);
-                refWs.push((await reattachWeight(hPrime, revBaseExtra, c.i, c.l, c.n, candR, bPriorOf)).logW);
-            }
+            for (let ci = 0; ci < revCands.length; ci++) { if (ci === homeIdx) continue; revSpecs.push({ c: revCands[ci], gFold: 0 }); }
         } else {
             for (let t = 0; t < N - 1; t++) {
                 const bi = pickProportionalLog(rng, gRev);
-                if (bi < 0) { refWs.push(-Infinity); continue; }
-                const c = revCands[bi];
-                const candR = revWrapper(hPrime, c.i, j, c.k, x, c.l, c.n);
-                const resR = await reattachWeight(hPrime, revBaseExtra, c.i, c.l, c.n, candR, bPriorOf);
-                refWs.push(resR.logW - (gRev[bi] - logZgRev));
+                revSpecs.push(bi < 0 ? { c: null, gFold: 0 } : { c: revCands[bi], gFold: gRev[bi] - logZgRev });
+            }
+        }
+        if (deferPendant) {
+            // Batched reverse (\secref{deferredpendant}): mirror the forward deferred block — cheap
+            // serial midpoint-only forwards, then ONE batched pendant-marginal dispatch across all
+            // references, then assemble w with reattachWeight's exact formula.  BIT-IDENTICAL to the
+            // serial `reattachWeight` loop (which for deferPendant already routes each reference to
+            // `deferredReattachWeightFromSplit`, one-at-a-time), only the pendant Forwards are batched
+            // ⇒ DB is preserved by construction (same numbers), flux-gate-confirmed.
+            const rrows: ({ candR: Candidate; bd: PGAForwardBreakdown | null; gFold: Real } | null)[] = [];
+            for (const spec of revSpecs) {
+                if (spec.c === null) { rrows.push(null); continue; }
+                const candR = revWrapper(hPrime, spec.c.i, j, spec.c.k, x, spec.c.l, spec.c.n);
+                let bd: PGAForwardBreakdown | null = null;
+                try { bd = await forward(hPrime, spec.c.i, spec.c.l, spec.c.n, candR.l_lm, candR.l_mx, candR.mode2); }
+                catch (e) { if (!(e instanceof NoTracebackPathError)) throw e; }
+                rrows.push({ candR, bd, gFold: spec.gFold });
+            }
+            const [homeHmRev, hxRev] = DeleteBranch(j, x, hPrime);   // pruned tree (j midpoint) + subtree x (shared across reverse refs)
+            const indelSharedRev = makeDeferredShared(homeHmRev, j, params);   // Stage 5: shared logIndel base for the reverse batch
+            const validRev = rrows.map((r, idx) => (r && r.bd && r.bd.valid && isValidHistory(r.bd.h_prime)) ? idx : -1).filter(idx => idx >= 0);
+            const splitsRev = validRev.map(idx => ({ h_m: DeleteBranch(j, x, rrows[idx]!.bd!.h_prime)[0], l_mx: rrows[idx]!.candR.l_mx }));
+            const tgtsRev = await batchedDeferredWeights(splitsRev, hxRev, j, x, params, deferBatchImpl, indelSharedRev);
+            const tgtByRowRev = new Map<number, Real>(); validRev.forEach((idx, kk) => tgtByRowRev.set(idx, tgtsRev[kk].deferredWeight));
+            for (let idx = 0; idx < rrows.length; idx++) {
+                const r = rrows[idx];
+                if (r === null || !tgtByRowRev.has(idx)) { refWs.push(-Infinity); continue; }
+                const w = tgtByRowRev.get(idx)! + bPriorOf(r.bd!.h_prime, r.candR.extra) + r.bd!.destLiftSum - r.bd!.logProbMidFwd - r.candR.logQ;
+                refWs.push((Number.isFinite(w) ? w : -Infinity) - r.gFold);
+            }
+        } else {
+            for (const spec of revSpecs) {
+                if (spec.c === null) { refWs.push(-Infinity); continue; }
+                const candR = revWrapper(hPrime, spec.c.i, j, spec.c.k, x, spec.c.l, spec.c.n);
+                const resR = await reattachWeight(hPrime, revBaseExtra, spec.c.i, spec.c.l, spec.c.n, candR, bPriorOf);
+                refWs.push(resR.logW - spec.gFold);
             }
         }
         const logZR = logSumExp(refWs);
@@ -3606,6 +3686,10 @@ export async function reattachMTM(
 //  pruneGraftAlignForward call in a host loop.
 // =====================================================================
 
+/** Stage 3 upper bound on the oversampled trial count (a runaway guard; the GPU dispatch chunks by
+ *  device capacity below this, and the per-candidate CPU midpoint forward bounds the practical N). */
+const BMTR_OVERSAMPLE_CAP = 2048;
+
 /** Options for {@link batchReattachMTM} (Mode 1; the dated Mode-2 branch is added
  *  in a later increment). */
 export interface BmtrOpts {
@@ -3638,6 +3722,10 @@ export interface BmtrOpts {
     /** M3b Phase B: the batched pendant-Forward impl (score the N marginals in ONE dispatch).
      *  Omitted ⇒ the TS-loop reference (bit-identical). */
     deferBatchImpl?: BatchForwardImpl;
+    /** Stage 3 (GPU trial-set enlargement): coordinates-per-edge OVERSAMPLE factor (> 1 ⇒
+     *  ceil(factor·|cands|) i.i.d. subsampled trials with multiple u/l_mx per edge; the batched
+     *  work that fills a GPU dispatch).  Undefined/≤1 ⇒ off (byte-identical).  GPU-conditional. */
+    oversample?: number;
     /** Mode-2 (dated) coordinate (\secref{timingwrapper}): the batched generalisation of
      *  the time-valid subtree-slide.  The candidate set is the time-valid target edges of
      *  the contracted tree; each candidate draws a node age t_m ∼ U(window) + created-edge
@@ -3688,7 +3776,7 @@ export async function batchReattachMTMProposal(
         realign: opts.realign, K: 1, pendant: opts.pendant, attach: 'uniform',
         dated: opts.dated ? { ucln: opts.dated.ucln, reach: opts.dated.reach } : undefined,
         logTrajectory: opts.logTrajectory,
-        batch: { N: opts.N, external: opts.external, beta: opts.beta, reach: opts.reach, deferPendant: opts.deferPendant, deferBatchImpl: opts.deferBatchImpl },
+        batch: { N: opts.N, external: opts.external, beta: opts.beta, reach: opts.reach, deferPendant: opts.deferPendant, deferBatchImpl: opts.deferBatchImpl, oversample: opts.oversample },
     }, currentExtra, terms);
 }
 
@@ -4067,8 +4155,12 @@ export async function runMCMC(
     const bmtrExternal = config.bmtrExternal ?? 'carried';
     const bmtrRealign = config.bmtrRealign ?? true;
     const bmtrReach = config.bmtrReach ?? Infinity;
-    const bmtrBeta = config.bmtrBeta ?? (config.reattachAttachBeta ?? 0.1);
+    // BMTR default β=1 (2026-07-16): sample/weight candidates ∝ the UNSCALED carried surrogate exp(s_sub)
+    // (the natural likelihood-proportional Gibbs weighting), decoupled from --reattach-attach-beta.  DB-exact
+    // for any β (the g-fold cancels it — MTM concordance diagnostic); β only reshapes WHICH candidates are tried.
+    const bmtrBeta = config.bmtrBeta ?? 1;
     const bmtrDeferPendant = config.bmtrDeferPendant ?? false;
+    const bmtrOversample = config.bmtrOversample ?? 0;
     // Attachment policy for the GLOBAL prune-regraft moves (SPRA/SPR + reattachMtm):
     // the likelihood-weighted bali-phy edge selection (\secref{attachpolicy},
     // \proposal_L) when configured, else uniform.  Loop-invariant; shared so SPRA/SPR
@@ -4499,7 +4591,7 @@ export async function runMCMC(
                 rng, current, iterParams, config, priorLogProb, currentExtra, targetConfig,
                 proposalSeqCap, repairAccept, anchorTerm, cfgAttach, terms, repairFactorKeys, evalLL,
                 slideReach, slideDecay, sliceWidth, sliceSteps, pendantTries, pendantSigma, uclnHyper,
-                bmtrN, bmtrExternal, bmtrRealign, bmtrReach, bmtrBeta, bmtrDeferPendant, logScaleBound,
+                bmtrN, bmtrExternal, bmtrRealign, bmtrReach, bmtrBeta, bmtrDeferPendant, bmtrOversample, logScaleBound,
                 currentLL, currentPrior,
                 forkRng, bindExtra, stripFactorOverrides, branchLengthsStateSlot,
                 TreeScaling, BranchSliding,

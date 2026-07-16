@@ -1547,6 +1547,7 @@ export async function buildAnalysisConfig(
             bmtrExternal: cfg.bmtrExternal,
             bmtrRealign: !cfg.bmtrNoRealign,
             bmtrDeferPendant: cfg.bmtrDeferPendant,
+            bmtrOversample: cfg.bmtrOversample,
             bmtrReach: cfg.bmtrReach > 0 ? cfg.bmtrReach : Infinity,
             // F2.10 minimal-envelope features — DEFAULT-ON (2026-07-10), toggled OFF by the
             // commander --no-... negation flags (property defaults true; false when passed).

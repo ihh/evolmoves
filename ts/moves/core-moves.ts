@@ -81,6 +81,7 @@ export interface MoveExecContext {
     bmtrReach: number;
     bmtrBeta: number;
     bmtrDeferPendant: boolean;
+    bmtrOversample: number;
     logScaleBound: number;
 
     // --- the runner's {LL, prior} caches (treeScale/branchSlide READ these to form logHR; the
@@ -280,6 +281,12 @@ export const coreMoveRegistry: Record<Exclude<MoveType, 'termOperator'>, CoreMov
                     // to the TS loop when no GPU host — the deferred move is bit-identical either tier at f64).
                     deferPendant: ctx.bmtrDeferPendant,
                     deferBatchImpl: ctx.bmtrDeferPendant ? gpuBatchDeferredForward : undefined,
+                    // Stage 3: oversample the trial set (multiple u/l_mx per edge).  EXPLICIT opt-in only
+                    // (`--bmtr-oversample`); NOT auto-enabled on GPU — a measured 6× RFdist/sec LOSS on
+                    // globins (acc 16%→9.5%, moves/s 3.1× slower), because the per-candidate MIDPOINT
+                    // forward (Phase A) is still CPU and scales with N — the GPU only offloads the pendant
+                    // Forward.  Enabling it as a GPU default awaits Phase-A-on-GPU (see [[bmtr-gpu-ctxbuild]]).
+                    oversample: ctx.bmtrOversample,
                 },
                 ctx.currentExtra, ctx.terms,
             );

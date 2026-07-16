@@ -28,12 +28,12 @@ import { ColumnResidues, ColumnNodes, GetPair, MSAColumn } from './msa';
 import { NodeSeqMap } from './sequence';
 import { columnLeafKeyPacked } from './cache/canonical-hash';
 import { LogProfile } from './felsenstein';
-import { precomputeFelsensteinParams, computeFelsensteinMatrix, logHistoryRootPSWM, ColumnLogProb } from './felsenstein';
+import { precomputeFelsensteinParams, computeFelsensteinMatrix, logHistoryRootPSWM, ColumnLogProb, PrecomputedFelsensteinParams } from './felsenstein';
 import { RateMatrix } from './submat';
 import { insideOutsideMessages, pullUp, logExpMatrixBlocks } from './carried-clv';
 import { insideProbspace, outsideProbspaceRestAtP, scaledVecToLog, pullUpLogViaProb } from './reattach-peel-probspace';
 import { TKF92Params, TKF92JointPairHMM, tkf92RootLengthLogProb } from './tkf';
-import { makeTKFLogLikelihoodComponents } from './mcmc';
+import { makeTKFLogLikelihoodComponents, computeLogIndel, computeLogIndelSplitDelta } from './mcmc';
 import { smideProbspaceLogForward } from './smide-probspace';
 import { FullEnvelope } from './envelope';
 import { PairwiseAlignment } from './pairalign';
@@ -284,11 +284,6 @@ export function contentKeyedWholeTreePeel(history: History, rateMatrix: RateMatr
   for (const col of BuildMSA(history)) {
     const nodes = ColumnNodes(col);
     const res = ColumnResidues(col, history.seqs);
-    // ONE inside + ONE outside sweep (rooted at R).  rootMask undefined: R's own emission (if any) is
-    // folded back per-edge via emission(p), uniformly with every other endpoint — no double count.
-    const { down, probExpMap } = insideProbspace(prefels, col, res, logExpMap, A, bs);
-    const restAtP = outsideProbspaceRestAtP(down, prefels, probExpMap, logExpMap, root, A, bs, undefined);
-    const key = leafKey(col, history.seqs, scratch);
     // Per-node emission mask (present & observed only) — a no-op (all-ones) for absent / unobserved.
     const emissionMask = (v: Node): Real[] | undefined => {
       if (!nodes.has(v)) return undefined;
@@ -299,6 +294,11 @@ export function contentKeyedWholeTreePeel(history: History, rateMatrix: RateMatr
       for (let i = 0; i <= A; i++) if (!allowed.has(i)) mask[i] = -Infinity;
       return mask;
     };
+    // ONE inside + ONE outside sweep (rooted at R).  rootMask undefined: R's own emission (if any) is
+    // folded back per-edge via emission(p).
+    const { down, probExpMap } = insideProbspace(prefels, col, res, logExpMap, A, bs);
+    const restAtP = outsideProbspaceRestAtP(down, prefels, probExpMap, logExpMap, root, A, bs, undefined);
+    const key = leafKey(col, history.seqs, scratch);
     for (const bk of history.tree) {
       const [a, b] = parseBranch(bk);
       const c = parentOf.get(b) === a ? b : a;    // the R-child of this edge
@@ -547,19 +547,85 @@ export async function deferredReattachWeightFromSplit(
  *  (the ancestor for the batched Forward), the m-invisible substitution, the non-pendant indel, and
  *  m's length `Lm`.  Cheap (a peel + a few column evals + the indel probs) — separated from the
  *  O(L·Ly) pendant Forward so the Forwards can be BATCHED across candidates (Phase B). */
+/** Shared per-candidate-batch context for the deferred move (Stage 5 amortisation): every candidate
+ *  (AND the home) is a degree-2 midpoint split of the SAME `contracted` tree, so `logIndel(contracted)`
+ *  (`baseIndel`) is computed ONCE and each candidate pays only the O(L) split delta
+ *  ({@link computeLogIndelSplitDelta}) instead of a whole-tree O(nodes·L) recompute (was ~33% of Phase A).
+ *  `untempered` MUST be the temp-1 params `makeTKFLogLikelihoodComponents` uses; `baseIndel =
+ *  computeLogIndel(contracted, untempered)`.  (seqm amortisation via a shared peel is a named follow-on.) */
+export interface DeferredPrepShared {
+  contracted: History; baseIndel: Real; untempered: TKF92Params;
+  // Stage-5 seqm amortisation: ONE whole-tree inside+outside peel of the shared contracted tree.  Each
+  // candidate's seqm = midpointColumnPSWMForSplitFromPeel(wholePeel.forEdge(l,n), …) is O(1) — the sweep
+  // is done ONCE per fwd/rev batch and `forEdge` just reads back the two directional messages, vs the old
+  // per-EDGE re-peel that cost O(distinct target edges) sweeps (⇒ per-move cost scaled with the number of
+  // DISTINCT candidate edges, i.e. ~linearly in N for a uniform trial set).  `forEdge` is reference-exact
+  // vs `logHistoryRootPSWM` — pinned by `reattach-wholetree-peel.test.ts` incl. the deep, non-uniform-π
+  // `DNA-deep-skewedπ` case (the earlier "forEdge outside message is buggy" note was a false alarm; the
+  // skip it blamed is a provably-correct perf optimisation — see that test's header).
+  wholePeel?: ContentKeyedWholeTreePeel; rateMatrix?: RateMatrix;
+  // mInvisibleSub amortisation: a shared Felsenstein precompute of the contracted tree + a leaf-content
+  // memo of per-column probs, so the m-absent (single-sided) columns are peeled ONCE across the batch
+  // rather than a per-candidate `precomputeFelsensteinParams` + peel (the residual per-N scaling).
+  contractedPf?: PrecomputedFelsensteinParams; contractedRoot?: Node;
+  contractedColProb?: Map<string, Real>; contractedScratch?: Uint8Array;
+}
+
 export function deferredWeightPrep(
-  h_m: History, m: Node, params: TKF92Params,
+  h_m: History, m: Node, params: TKF92Params, shared?: DeferredPrepShared,
 ): { seqm: LogProfile; mInvisibleSub: Real; logIndelRest: Real; Lm: number } {
-  const seqm = logHistoryRootPSWM(h_m, m, params.sub);
-  const root = Math.max(...GetTreeNodes(h_m.tree));
-  const pf = precomputeFelsensteinParams(params.sub, h_m.branchLength, h_m.tree, root);
-  let mInvisibleSub = 0;
-  for (const col of BuildMSA(h_m)) {
-    const nodes = ColumnNodes(col);
-    if (nodes.has(m) || !nodes.has(root)) continue;   // m present ⇒ scored by the pendant Forward
-    mInvisibleSub += ColumnLogProb(ColumnResidues(col, h_m.seqs), col, h_m.tree, pf, root);
+  // seqm: ONE shared whole-tree peel + O(1) per-candidate `forEdge` + sampled-midpoint combine (Stage 5),
+  // else a full per-candidate re-peel.  `forEdge(l,n)` is a bit-exact (~1e-9) drop-in for the single-edge
+  // `contentKeyedEdgePeel(contracted,l,n)` this used to build per edge — same seqm, O(1) instead of a sweep.
+  let seqm: LogProfile;
+  if (shared?.wholePeel && shared.rateMatrix) {
+    const nbrs: Node[] = [];
+    for (const bk of h_m.tree) { const [u, v] = parseBranch(bk); if (u === m) nbrs.push(v); else if (v === m) nbrs.push(u); }
+    if (nbrs.length === 2) {
+      const [l, n] = nbrs;
+      const ellLm = h_m.branchLength.get(makeBranchKey(l, m))!;
+      const ellMn = h_m.branchLength.get(makeBranchKey(m, n))!;
+      seqm = midpointColumnPSWMForSplitFromPeel(shared.wholePeel.forEdge(l, n), m, h_m, ellLm / (ellLm + ellMn), shared.rateMatrix);
+    } else {
+      seqm = logHistoryRootPSWM(h_m, m, params.sub);
+    }
+  } else {
+    seqm = logHistoryRootPSWM(h_m, m, params.sub);
   }
-  const logIndelRest = makeTKFLogLikelihoodComponents(params)(h_m).logIndel;
+  // mInvisibleSub = Σ substitution log-prob of the columns where m is ABSENT (m-present columns are
+  // scored by the pendant Forward).  An m-absent column is provably SINGLE-SIDED w.r.t. the (l,n)
+  // split edge — a residue present on both sides would have m as its MRCA ⇒ m present — so its
+  // Felsenstein peel never traverses m's sub-branches and equals the CONTRACTED-tree peel BIT-FOR-BIT.
+  // With `shared` we therefore precompute the contracted per-column probs ONCE (keyed by leaf content)
+  // and look each column up (O(L) per candidate), instead of a per-candidate `precomputeFelsensteinParams`
+  // + peel (the ~O(branches·A³) expm that made the deferred cost scale with N).
+  const root = Math.max(...GetTreeNodes(h_m.tree));
+  let mInvisibleSub = 0;
+  if (shared?.contractedPf && shared.contractedColProb && shared.contractedScratch && shared.contractedRoot !== undefined) {
+    for (const col of BuildMSA(h_m)) {
+      const nodes = ColumnNodes(col);
+      if (nodes.has(m) || !nodes.has(root)) continue;   // m present ⇒ pendant Forward; keep the EXACT m-filter
+      // A single-sided m-absent column ⇒ its peel is identical on the contracted tree; memoise by leaf
+      // content across the whole fwd/rev batch and compute (once) via the SHARED contracted precompute.
+      const key = columnLeafKeyPacked(col, h_m.seqs, shared.contractedScratch);
+      let v = shared.contractedColProb.get(key);
+      if (v === undefined) {
+        v = ColumnLogProb(ColumnResidues(col, h_m.seqs), col, shared.contracted.tree, shared.contractedPf, shared.contractedRoot);
+        shared.contractedColProb.set(key, v);
+      }
+      mInvisibleSub += v;
+    }
+  } else {
+    const pf = precomputeFelsensteinParams(params.sub, h_m.branchLength, h_m.tree, root);
+    for (const col of BuildMSA(h_m)) {
+      const nodes = ColumnNodes(col);
+      if (nodes.has(m) || !nodes.has(root)) continue;   // m present ⇒ scored by the pendant Forward
+      mInvisibleSub += ColumnLogProb(ColumnResidues(col, h_m.seqs), col, h_m.tree, pf, root);
+    }
+  }
+  const logIndelRest = shared
+    ? shared.baseIndel + computeLogIndelSplitDelta(shared.contracted, h_m, m, shared.untempered)
+    : makeTKFLogLikelihoodComponents(params)(h_m).logIndel;
   return { seqm, mInvisibleSub, logIndelRest, Lm: h_m.seqLen.get(m) ?? seqm.length };
 }
 
@@ -584,10 +650,10 @@ const tsBatchForward: BatchForwardImpl = async (seqms, seqx, l_mxs, params) => s
  */
 export async function batchedDeferredWeights(
   splits: { h_m: History; l_mx: Real }[], hx: History, m: Node, x: Node, params: TKF92Params,
-  batchImpl: BatchForwardImpl = tsBatchForward,
+  batchImpl: BatchForwardImpl = tsBatchForward, shared?: DeferredPrepShared,
 ): Promise<{ deferredWeight: Real; logW: Real; getLogForward: Real; logIndelRest: Real; mInvisibleSub: Real }[]> {
   const seqx = logHistoryRootPSWM(hx, x, params.sub);            // SHARED descendant — computed ONCE
-  const preps = splits.map(s => deferredWeightPrep(s.h_m, m, params));
+  const preps = splits.map(s => deferredWeightPrep(s.h_m, m, params, shared));
   const getLogForwards = await batchImpl(preps.map(p => p.seqm), seqx, splits.map(s => s.l_mx), params);
   return preps.map((p, k) => {
     const getLogForward = getLogForwards[k];

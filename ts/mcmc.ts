@@ -1232,6 +1232,35 @@ export function computeLogIndel(history: History, untempered: TKF92Params): Real
   return logIndel;
 }
 
+/**
+ * The EXACT indel-likelihood DELTA of splitting one edge `(a,b)` of `contracted` at a degree-2
+ * midpoint `m` (⇒ `h_m`): `computeLogIndel(h_m) − computeLogIndel(contracted)`.  Because
+ * {@link computeLogIndel} factorises over branches + degree>1 nodes, and the split changes ONLY the
+ * `(a,b)` branch (→ `(a,m)+(m,b)`) and adds the `m` node (a,b degrees + all other branches/nodes
+ * UNCHANGED), the delta is 3 gap-prob evals + one length term — O(L), vs the whole-tree O(nodes·L)
+ * recompute.  Lets the deferred move amortise the shared `logIndel(contracted)` across all candidates
+ * on the same pruned tree and pay only the per-candidate split cost.  Uses the SAME per-branch/per-node
+ * formulas as `computeLogIndel` ⇒ `computeLogIndel(contracted) + delta` is BIT-IDENTICAL to
+ * `computeLogIndel(h_m)` (pinned by `logindel-split-delta.test.ts`).
+ */
+export function computeLogIndelSplitDelta(
+  contracted: History, h_m: History, m: Node, untempered: TKF92Params,
+): Real {
+  const perBranchGap = (H: History, bk: BranchKey): Real => {
+    const [u, v] = parseBranch(bk);   // canonical [lo,hi] — matches computeLogIndel's iteration order
+    const jointHMM = new TKF92JointPairHMM(untempered, H.branchLength.get(bk)!, true);
+    return logPairAlignGapProb(jointHMM, H.pairwise.get(u, v)!, H.seqLen.get(u)!, H.seqLen.get(v)!);
+  };
+  const nbrs: Node[] = [];
+  for (const bk of h_m.tree) { const [u, v] = parseBranch(bk); if (u === m) nbrs.push(v); else if (v === m) nbrs.push(u); }
+  if (nbrs.length !== 2) throw new Error(`computeLogIndelSplitDelta: m=${m} has degree ${nbrs.length}, expected 2`);
+  const [a, b] = nbrs;
+  const added = perBranchGap(h_m, makeBranchKey(m, a)) + perBranchGap(h_m, makeBranchKey(m, b));
+  const removed = perBranchGap(contracted, makeBranchKey(a, b));
+  const nodeTerm = -(degree(m, h_m.tree) - 1) * tkf92MarginalLengthLogProb(h_m.seqLen.get(m)!, untempered.indel, 1);
+  return added - removed + nodeTerm;
+}
+
 export function makeTKFLogLikelihoodComponents(
   params: TKF92Params,
 ): (history: History) => { logIndel: Real, logSub: Real } {

@@ -47,7 +47,7 @@ Move a doc onward **as its status changes** (don't let completed work pile up in
 or applied amendments in `proposals/`), prefer `git mv`, and **fix its in-repo path
 references** (grep `doc/`, `CLAUDE.md`, `README.md`, code comments) when you move it.
 
-## Current state (last updated 2026-07-15)
+## Current state (last updated 2026-07-16)
 
 The MCMC kernel is validated and the fast suite (`npm test`) is fully green (~2910 tests / 326 suites, ~5 min).
 Four env-dependent suites are now EXCLUDED from the default run (they failed on optional setup, never on kernel
@@ -1445,6 +1445,82 @@ See `doc/plugin-author-guide.md` for the one-page reference.  Briefly:
   (`run-batched-deferred-forward-parity.ts` in `test:webgpu`). DB PASSED both flux gates both forwards:
   correctness-first 0.284/0.430, Phase A 0.333/0.341 (<0.5). LaTeX `\secref{deferredpendant}` (Appendix N).
   Design: `doc/archive/proposals/bmtr-deferred-pendant-derivation.md`.
+- **GPU ctxBuild + batched reverse — SHIPPED (2026-07-16, bit-identical + DB-preserved).** A breakdown of
+  the deferred forward dispatch (`_tmp_bmtr_breakdown`) found the GPU **dispatch is ~free and flat in N**
+  (5 ms for 64 candidates at L=169; 145 ms vs the TS loop's **245 s** at L=1455 — 1691×), and that the wall
+  is dominated by CPU-side per-candidate `makeSmideLinSpaceCtx` (the O(N·Lx·A²) substitution premultiply —
+  **94% of the GPU-path time at L=1455**). Two changes moved that off the CPU: **(1) ctxBuild on GPU** —
+  `webgpu/kernels/wgsl/smide_xodds_batched.wgsl` computes the folded `xOdds` strip + deletion background
+  on-device from RAW ancestor profiles + per-candidate `logEm` (= `exp(Q·ℓ_mx)` in log space), fused into
+  the scalar Forward kernel in ONE submission (`smideForwardScalarBatchedRawWebGPU`, `SHARED_Y` reads the
+  shared pruned-subtree descendant once); `gpuBatchDeferredForward` rewired to feed raw inputs instead of
+  CPU-built ctxs. Only the cheap O(A³) `exp(Q·ℓ_mx)` + 5×5 transitions stay on CPU. Parity: xOdds 1.5e-6,
+  fused Forward maxRel 1e-7, the existing deferred-forward gate 2.0e-6 (2× RTX 2080 Ti). **(2) reverse
+  batched** — the reverse reference loop (`mcmc-runner.ts`) was serial single-element
+  `deferredReattachWeightFromSplit` calls (each below the GPU-batch threshold ⇒ TS); it now mirrors the
+  forward deferred block (cheap serial midpoint-only forwards, then ONE batched pendant-marginal dispatch).
+  **Byte-identical** (the deferred trajectory fingerprint `f080dd86` is preserved) ⇒ DB inherited; the
+  `_stat_db_deferred_reattach` flux gate re-confirms (exhaustive 0.281, subsampled 0.268 < 0.5). Net: the
+  deferred move's ctxBuild + reverse are now GPU-resident; the CPU no longer rebuilds a `SmideLinSpaceCtx`
+  per candidate (measured ~1.25× faster/move on globins L=169; the win grows with L since ctxBuild was 94%
+  of the dispatch at L=1455).
+- **Trial-set OVERSAMPLE (`--bmtr-oversample`) — machinery SHIPPED + DB-validated, but OFF by default (a
+  measured LOSS; 2026-07-16).** The batched trial set is enumerated over target EDGES only, one split/pendant
+  per edge (the pendant *alignment* is RB-marginalised, but the continuous split `u` / pendant length `l_mx`
+  are a single draw per edge). `BmtrOpts.oversample`/`MCMCConfig.bmtrOversample`/`--bmtr-oversample <factor>`
+  takes `ceil(factor·|edges|)` i.i.d. SUBSAMPLED trials (fresh `u`/`l_mx` per trial, edges repeat) — the SAME
+  g-fold subsampled MTM validated at N=2, at a larger trial count (`_stat_db_deferred_reattach` oversample×3
+  flux gate PASS; default off ⇒ 9/9 BMTR reduction tests byte-identical). **But an A/B (globins,
+  batchReattach+deferPendant, GPU) shows it is a ~6× RFdist/sec LOSS** (oversample×4: moves/s 1.71→0.55,
+  acceptance 16.0%→9.5%, RF/acc 2.37→2.00): the per-candidate MIDPOINT forward (Phase A) is STILL CPU and
+  scales with the factor — the GPU only offloads the pendant Forward — so the extra tries are not free, and
+  on globins they didn't even help mixing. So the GPU-conditional AUTO-default was measured, disabled, and
+  the flag is EXPERIMENTAL opt-in only.
+- **Phase-A amortisation (indel) + the oversample-mixing answer — 2026-07-16.** A profile of the per-candidate
+  deferred cost showed Phase A is NOT forward-bound (the midpoint forward is 2.3%) — it is `deferredWeightPrep`
+  (**86%**: seqm whole-tree peel 43% + `logIndelRest` whole-tree indel 33% + mInvSub 10%), all recomputed per
+  candidate over a SHARED contracted tree. So the fix is CPU AMORTISATION, not a GPU forward. **INDEL (33%)
+  SHIPPED + DB-validated:** `mcmc.ts:computeLogIndelSplitDelta` = the EXACT O(L) indel delta of a degree-2
+  midpoint split (computeLogIndel factorises over branches + deg>1 nodes ⇒ only edge (a,b)→(a,m)+(m,b) + the m
+  node change); `deferredWeightPrep(…, shared?)` uses `baseIndel + delta` with `makeDeferredShared` computing
+  `logIndel(contracted)` ONCE per fwd/rev batch. Float-order change (transparent to the within-run pins);
+  gates `logindel-split-delta.test` (base+delta==full <1e-12) + per-split <1e-7 over a chain + `_stat_db_
+  deferred_reattach` flux PASS (0.281/0.268/0.154, == pre-amort). **seqm (43%): the "~10-nat divergence" was a
+  FALSE ALARM — CLOSED, not a bug (2026-07-16).** PROVEN from Felsenstein math + confirmed at 1e-15 that BOTH the
+  whole-tree `contentKeyedWholeTreePeel.forEdge` AND the single-edge `contentKeyedEdgePeel` == the reference
+  `logHistoryRootPSWM(h_m,m)` across a DEEP tree (8-taxon, root 3 levels up, R-absent columns) + NON-UNIFORM π +
+  gapped midpoints. The suspected `insideProbspace` `!msaColumn.has(node) continue` skip is PROVABLY CORRECT (a
+  perf optimization that declines to compute never-consumed CLVs): an absent node's raw CLV is wrong only when it
+  has an observed descendant, but `forEdge(l,n)` reads `down[c]` only where the midpoint m on that edge is PRESENT
+  ⇒ endpoints present ⇒ skipped nodes lie in genuinely-unobserved regions (all-ones IS correct there) ⇒ the wrong
+  value is never read. The 10-nat note was a WIRING artifact in the amortization attempt, already sidestepped by
+  the shipped `seqmEdgeMemo` (single-edge, reference-exact). Regression locked: `reattach-wholetree-peel.test.ts`
+  `DNA-deep-skewedπ` case (28 edges 3.55e-15, 168 midpoints/62 gapped 4.00e-15).
+  **seqm + mInvisibleSub amortisation WIRED + DB-validated (2026-07-16) ⇒ 9.6× faster/move at N=32, cost flat in N.**
+  The deferred per-move cost scaled with the number of DISTINCT candidate edges (~N for a uniform trial set) because
+  only the pendant Forward was GPU-batched while two CPU peels ran per candidate. Both are now amortised, BIT-EXACT
+  (deferredWeight − true marginal UNCHANGED at 2.84e-14 gapped / 4.26e-14 protein; DB flux gate PASS 0.305/0.321/0.368):
+  (1) **seqm** — `makeDeferredShared` builds ONE `contentKeyedWholeTreePeel(contracted)` and `deferredWeightPrep` reads
+  each candidate's seqm via O(1) `wholePeel.forEdge(l,n)` (replacing the per-DISTINCT-edge `contentKeyedEdgePeel`);
+  (2) **mInvisibleSub** — a shared contracted Felsenstein precompute + leaf-content memo (`contractedPf`/`contractedColProb`),
+  exploiting that an m-absent column is provably SINGLE-SIDED (a residue on both sides of edge (l,n) has m as its MRCA
+  ⇒ m present) so it peels IDENTICALLY on the contracted tree. Measured s/move (BBS30025, 74 taxa, uniform, GPU):
+  N=8 6.0→1.34s, N=16 11.7→1.57s, N=32 19.1→1.98s; scaling ×3.18→×1.48 for N×4. Residual scaling = the per-candidate
+  Phase-A midpoint forward (builds each h_m via RNG traceback — genuinely per-distinct-candidate; GPU-batching it is a
+  named smaller follow-on). **N-coverage + carried-vs-uniform findings (BMTR-only + full-mix, 30- & 74-taxa):** increasing
+  N does NOT raise acceptance or topology-change rate (the g-fold MTM Hastings cancels extra tries — confirmed both tree
+  sizes, both externals; N only lowers jump VARIANCE, per the MTM selection concentrating on the high-weight candidate);
+  and the default `carried` external stays the winner — a frozen-alignment sweep made `uniform` look better (5× bigger RF
+  jumps) but the FULL-mix confirmation shows uniform's big jumps go to WORSE posteriors (finalLL −200 vs carried +163 nats
+  from the warm-start), i.e. carried's local likelihood-guided regrafts climb while uniform wanders off (paired-seed
+  replicates in progress to firm this up). **The oversample-mixing question is ANSWERED (MTM concordance diagnostic):** sharpening the
+  external surrogate g (β 0.1→1.0) improves TRIAL QUALITY (best-W −2622→−2560, concentrates on good edges) but
+  NOT acceptance — `logZF` and `logZR` improve in LOCKSTEP (+62.7 vs +62.5) so `logA=logZF−logZR` is invariant
+  (−28.9→−28.7): the g-fold Hastings CANCELS the proposal exactly (textbook MTM), so surrogate sharpness (and N)
+  reshape only WHICH candidates are tried, never HOW OFTEN accepted. Empirical accept tracks E[min(1,e^logA)]
+  everywhere (no bug). Acceptance is the INTRINSIC `logA` gap (~−28, median −13 ⇒ ~90% of prunes have no good
+  regraft, always rejected) — move-intrinsic, not proposal-density-fixable ([[nn-kernel-signal-thesis]]). So
+  oversample cannot buy topology acceptance; it stays a cost with no return (opt-in only).
 - **Deferred (named, NOT dropped):** the candidate-batched Felsenstein combine kernel + the deep BMTR
   hot-loop INTEGRATION of the SAMPLED-pendant path (inc 6 — the deferred-pendant path IS now integrated;
   Felsenstein is already column-batched + carried-CLV-amortised so the combine's GPU-batching upside is

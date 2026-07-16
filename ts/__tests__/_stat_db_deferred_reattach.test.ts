@@ -121,4 +121,17 @@ describe('deferred-pendant reattachMTM detailed-balance (M3b involution)', () =>
         expect(res.dbPairs).toBeGreaterThan(0);
         expect(res.maxDev).toBeLessThan(0.5);
     }, 1200000);
+
+    // Stage 3 (GPU trial-set enlargement): the OVERSAMPLE path — ceil(factor·|edges|) i.i.d. subsampled
+    // trials (multiple u/l_mx per edge), the SAME g-fold subsampled MTM as N=2 above, at a larger trial
+    // count.  A pass confirms enlarging the trial set past the edge count (never the exhaustive
+    // short-circuit) stays flux-reversible, so the GPU-conditional default is DB-safe.
+    test('oversample×3 carried β0.1 + resampled pendant + deferPendant: flux-balanced', async () => {
+        const opts: BmtrOpts = { realign: true, N: 2, pendant: { sigma: 1.0 }, external: 'carried', beta: 0.1, deferPendant: true, oversample: 3 };
+        const res = await runDB(opts, expPrior, seed + 2, numIter);
+        // eslint-disable-next-line no-console
+        console.log(`\n=== DEFER oversample×3: accept ${(res.acceptedTotal*100/Math.max(res.attempted,1)).toFixed(1)}% states=${res.distinctStates} pairs=${res.dbPairs} maxDev=${res.maxDev.toFixed(3)} ===`);
+        expect(res.dbPairs).toBeGreaterThan(0);
+        expect(res.maxDev).toBeLessThan(0.5);
+    }, 1800000);
 });

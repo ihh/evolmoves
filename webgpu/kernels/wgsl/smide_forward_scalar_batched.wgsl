@@ -17,6 +17,9 @@
 override LX: u32;   // bin ancestor length (rows 0..LX; per-candidate Lx_b ≤ LX)
 override LY: u32;   // bin descendant length (cols 0..LY; per-candidate Ly_b ≤ LY)
 override A:  u32;   // alphabet size
+override SHARED_Y: u32 = 0u;  // 1 ⇒ all candidates read ONE shared y_prof (yBase=0), for the BMTR
+                              // deferred move whose pruned-subtree descendant is shared (Stage 1
+                              // ctxBuild-on-GPU); 0 (default) ⇒ per-candidate y (existing callers).
 
 const NEG_INF: f32 = -3.402823466e+38f;
 const CHUNK: u32 = 256u;
@@ -53,7 +56,7 @@ fn main(@builtin(local_invocation_id) lid: vec3u, @builtin(workgroup_id) wid: ve
     // Per-candidate strides.
     let ltBase   = b * 25u;
     let xBase    = b * LX * A;
-    let yBase    = b * LY * A;
+    let yBase    = select(b * LY * A, 0u, SHARED_Y == 1u);
     let rowsBase = b * 2u * (LY + 1u) * 3u;
 
     let nchunk = (LY + 1u + CHUNK - 1u) / CHUNK;
