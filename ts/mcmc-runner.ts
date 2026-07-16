@@ -213,15 +213,43 @@ function pendantPersistence(
 export function crossTopologyPersistentPinColumns(
     history: History,
     att: InvariantAttachment,
+    flankErodeN = 0,
 ): EnvelopeCoordinates {
     const { i, j, k, x, l, n } = att;
     const e = nearFarEndpoints(history.tree, x, l, n)[0];   // relayFwd (forward carry endpoint)
     const msa = BuildMSA(history);
-    const pins: MSAColumn[] = [];
-    for (const col of msa) {
-        if (col.has(j) && col.has(x) && col.has(e) && col.has(i) && col.has(k)) pins.push(col);
+    // A column is PINNABLE iff the pendant homology is fully present there (j,x,e,i,k all present) — the
+    // cross-topology-persistent matches.  `nonPin[p]` marks the DISTURBED columns (the rest of the MSA).
+    const nonPin = new Array<boolean>(msa.length);
+    let pinnableCount = 0;
+    for (let p = 0; p < msa.length; p++) {
+        const col = msa[p];
+        const pinnable = col.has(j) && col.has(x) && col.has(e) && col.has(i) && col.has(k);
+        nonPin[p] = !pinnable;
+        if (pinnable) pinnableCount++;
     }
-    if (pins.length === 0) return null;
+    if (pinnableCount === 0) return null;
+
+    // FLANK EROSION (N>0): a discriminating pin — release a pinnable column if a NON-persistent column
+    // lies within ±N columns of it (equivalently: keep it only if it is the interior of a run of ≥2N+1
+    // consecutive pinnable columns).  The acceptance loss from minimal envelopes comes from pinning at the
+    // disturbed-region BOUNDARY (where the realign wants to slide the transition); eroding run-edges frees
+    // exactly those while keeping the free deep-interior pins.  Alignment EDGES are not non-persistent, so
+    // they never trigger erosion (runs at the sequence ends stay pinned).  N=0 ⇒ no erosion ⇒ byte-identical.
+    // DB is inherited: the eroded set is still a deterministic per-frame function of the invariant
+    // attachment, so the reverse density (built from h') uses h''s eroded envelope automatically — the same
+    // per-frame threading the un-eroded pin already relies on.  (Ian, 2026-07-15.)
+    const pins: MSAColumn[] = [];
+    for (let p = 0; p < msa.length; p++) {
+        if (nonPin[p]) continue;                                  // not pinnable
+        let nearDisturbed = false;
+        if (flankErodeN > 0) {
+            const lo = Math.max(0, p - flankErodeN), hi = Math.min(msa.length - 1, p + flankErodeN);
+            for (let q = lo; q <= hi; q++) if (nonPin[q]) { nearDisturbed = true; break; }
+        }
+        if (!nearDisturbed) pins.push(msa[p]);
+    }
+    if (pins.length === 0) return null;                           // fully eroded ⇒ fall back to full realign
     // Ascending x-position: strictly increasing in both coords by construction (j↔x matches are
     // monotone).  `minimalRealignBand` re-validates strict monotonicity and demotes any violator.
     pins.sort((a, b) => (a.get(x)! - b.get(x)!));
@@ -1254,6 +1282,9 @@ export interface MCMCConfig {
      *  pass `false` (CLI `--no-minimal-realign-envelope`) to restore the whole-pendant realign.
      *  ({@link ReattachOpts.minimalRealignEnvelope}.) */
     minimalRealignEnvelope?: boolean;
+    /** Discriminating-pin erosion depth N for the minimal envelope ({@link ReattachOpts.minimalEnvFlankErode}).
+     *  Default 0 (un-eroded). */
+    minimalEnvFlankErode?: number;
     /** BMTR (\secref{batchreattach}) tunables.  `bmtrCandidates` is N, the trial-set
      *  size (N ≥ |candidate branches| ⇒ EXHAUSTIVE — every branch tried once, g inert;
      *  N < |cands| ⇒ SUBSAMPLED ∝ g).  `bmtrExternal` is the external proposal g
@@ -2635,6 +2666,12 @@ export interface ReattachOpts {
      *  Ignored in the batched (BMTR) / dated / deferred-pendant paths (v1 scope).  Default
      *  (unset) = OFF ⇒ `envcoords=null` ⇒ BIT-IDENTICAL to today. */
     minimalRealignEnvelope?: boolean;
+    /** DISCRIMINATING-PIN erosion depth (N).  With `minimalRealignEnvelope`, erode a pinnable column if a
+     *  non-persistent column lies within ±N of it — frees the disturbed-region boundary (where the realign
+     *  contends) while keeping the deep-interior pins.  A dial from minimal-env (N=0, un-eroded ⇒ bit-identical)
+     *  to full-env (N large ⇒ nothing survives).  DB inherited (deterministic per-frame ⇒ reverse env from h').
+     *  Default 0. */
+    minimalEnvFlankErode?: number;
     K: number;                     // length-tuple tries on the one target branch
     pendant: PendantPolicy;
     /** Attachment policy (\secref{attachpolicy}):
@@ -2961,9 +2998,13 @@ export async function reattachMTMProposal(
     // attachment) — the forward closure passes it into every `pruneGraftAlignForward` call, so
     // the FORWARD move (base=history, att) and the reverse-home weight (base=h', reverse att)
     // each build their OWN direction-symmetric env.  undefined ⇒ envcoords=null ⇒ bit-identical.
+    // `minimalEnvFlankErode` (N, default 0) is the DISCRIMINATING-PIN knob: erode a pinnable column if a
+    // non-persistent column is within ±N (frees the disturbed-region boundary, keeps deep-interior pins).
+    // N=0 ⇒ no erosion ⇒ the un-eroded pin (bit-identical).  DB inherits via the per-frame reverse env.
+    const flankErodeN = opts.minimalEnvFlankErode ?? 0;
     const buildMinimalEnv: ((h: History, att: InvariantAttachment) => EnvelopeCoordinates) | undefined =
         (opts.minimalRealignEnvelope && opts.realign && !opts.batch && !opts.dated && !deferPendant)
-            ? crossTopologyPersistentPinColumns
+            ? (h, att) => crossTopologyPersistentPinColumns(h, att, flankErodeN)
             : undefined;
     // Perf: the base likelihood `logTarget(h)` is INDEPENDENT of a candidate's length tuple, so it
     // is the SAME for every length-try on a given base (`history` for the forward stratum, `hPrime`

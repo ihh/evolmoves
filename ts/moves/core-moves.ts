@@ -257,6 +257,7 @@ export const coreMoveRegistry: Record<Exclude<MoveType, 'termOperator'>, CoreMov
                     // (it always realigns = full envelope).  Opt in via config for experiments (the discriminating-
                     // pin follow-up).  See CLAUDE.md F2.10.
                     minimalRealignEnvelope: ctx.config.minimalRealignEnvelope ?? false,
+                    minimalEnvFlankErode: ctx.config.minimalEnvFlankErode,
                 },
                 ctx.currentExtra, ctx.terms,
             );

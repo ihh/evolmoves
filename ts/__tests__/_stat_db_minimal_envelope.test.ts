@@ -238,4 +238,20 @@ describe('minimal realign envelope detailed-balance gate (F2.10 Part 2, \\secref
         expect(res.acceptedTotal).toBeGreaterThan(100);
         if (res.dbPairs > 0) { expect(res.maxZ).toBeLessThan(4); expect(res.maxDev).toBeLessThan(0.5); }
     }, 3600000);
+
+    // Deliverable-6 — the DISCRIMINATING PIN (flank erosion, N=2): the eroded pin is still a deterministic
+    // per-frame function of the invariant attachment, so the reverse density (built from h') uses h''s eroded
+    // envelope — DB inherits, empirically checked here.  (Some moves become non-reversible under erosion and
+    // are simply rejected; DB still holds.)  Same 4-taxon flux gate as Deliverable-5, erosion ON.
+    it('Gate — reattachMtm + minimal-env with FLANK EROSION (N=2), 4-taxon, flat prior', async () => {
+        const opts: ReattachOpts = {
+            realign: true, K: 4, pendant: { sigma: 1.0 }, attach: { reach: Infinity, decay: 0.5 },
+            minimalRealignEnvelope: true, realignOnlyWhenNecessary: true, minimalEnvFlankErode: 2,
+        };
+        const res = await runDB(opts, () => 0, seed + 5, numIter, makeH0_4, leafMap4);
+        // eslint-disable-next-line no-console
+        console.log(`\n=== reattachMtm+minenv EROSION N=2 (4-taxon): accept ${(res.acceptedTotal*100/Math.max(res.attempted,1)).toFixed(1)}% states=${res.distinctStates} pairs=${res.dbPairs} maxZ=${res.maxZ.toFixed(2)} maxDev=${res.maxDev.toFixed(3)} ===`);
+        expect(res.acceptedTotal).toBeGreaterThan(50);
+        if (res.dbPairs > 0) { expect(res.maxZ).toBeLessThan(4); expect(res.maxDev).toBeLessThan(0.5); }
+    }, 3600000);
 });
