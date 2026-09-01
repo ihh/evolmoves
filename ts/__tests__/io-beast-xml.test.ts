@@ -417,3 +417,50 @@ describe('beast-import output helpers', () => {
         expect(cli).toContain('--invariable');
     });
 });
+
+/**
+ * Regression: BEAST calendar dates must not be prefix-truncated to integer years.
+ *
+ * The reader used `parseFloat`, so `2011-05-03` became `2011` — silently corrupting the
+ * sampling times that drive tip ages, clock calibration and the time-tree prior, while still
+ * emitting a plausible runnable manifest.  Dates now route through the SAME
+ * `parseSamplingDate` the `--dates` sidecar uses (issue #42).
+ */
+describe('BEAST tip-date parsing (issue #42)', () => {
+    const dateOf = (xml: string, taxon: string) =>
+        parseBeastXML(xml).taxa.find(t => t.id === taxon)?.date;
+
+    const trait = (value: string) => `<beast version="2.6">
+  <data id="aln" dataType="nucleotide"><sequence taxon="A" value="ACGT"/></data>
+  <tree id="Tree" spec="Tree">
+    <trait id="dateTrait" spec="TraitSet" traitname="date" value="${value}"/>
+  </tree>
+</beast>`;
+
+    it('converts a BEAST2 YYYY-MM-DD date trait to a decimal year, not the truncated year', () => {
+        // 2011-05-03 is day-of-year 123 in a 365-day year => 2011 + 122/365.
+        expect(dateOf(trait('A=2011-05-03'), 'A')).toBeCloseTo(2011 + 122 / 365, 9);
+        expect(dateOf(trait('A=2011-05-03'), 'A')).not.toBe(2011);
+    });
+
+    it('converts a BEAST1 <date value="YYYY-MM-DD"> child the same way', () => {
+        const xml = `<beast version="1.10">
+  <taxa id="taxa"><taxon id="A"><date value="2012-06-15" units="years"/></taxon></taxa>
+</beast>`;
+        // 2012 is a leap year: Jun 15 is day-of-year 167 => 2012 + 166/366.
+        expect(dateOf(xml, 'A')).toBeCloseTo(2012 + 166 / 366, 9);
+    });
+
+    it('leaves a bare decimal year byte-identical (no calendar midpoint shift)', () => {
+        expect(dateOf(trait('A=2003.5'), 'A')).toBe(2003.5);
+        expect(dateOf(trait('A=2020'), 'A')).toBe(2020);
+    });
+
+    it('records a warning and drops the date rather than truncating a malformed value', () => {
+        const parsed = parseBeastXML(trait('A=not-a-date'));
+        expect(parsed.taxa.find(t => t.id === 'A')?.date).toBeUndefined();
+        expect(parsed.dateWarnings.join(' ')).toContain('A');
+        // and the converter surfaces it
+        expect(beastToEvolMoves(parsed).warnings.join(' ')).toContain('A');
+    });
+});

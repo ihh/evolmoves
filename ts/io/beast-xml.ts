@@ -34,6 +34,8 @@
  * instructions (`<? ... ?>`) are stripped first.
  */
 
+import { parseSamplingDate } from './decimal-year';
+
 export interface BeastTaxon {
     id: string;
     /** Sampling/birth dates if the XML has a `<date>` child; otherwise undefined. */
@@ -69,6 +71,10 @@ export interface ParsedBeastXML {
      *  that don't fit the flat taxa/alignment/model summary above.  Present
      *  for every parse; `undefined` only if the input was empty. */
     root?: BeastXmlNode;
+    /** Non-fatal date-parse problems (one per malformed `<date>` / date trait value).
+     *  The converter surfaces these; a malformed date leaves `BeastTaxon.date` undefined
+     *  rather than silently truncating it. */
+    dateWarnings: string[];
 }
 
 /** A parsed XML element (the converter inspects `spec=` attributes on these). */
@@ -223,6 +229,17 @@ export function parseTraitSetValue(value: string): Map<string, string> {
  *  (`<data>` / `<sequence taxon= value=>` / `<trait traitname="date">`).  The
  *  raw DOM `root` is returned for the converter to inspect `spec=` attributes. */
 export function parseBeastXML(s: string): ParsedBeastXML {
+    const dateWarnings: string[] = [];
+    /** Parse ONE date field.  Calendar `YYYY[-MM[-DD]]` converts to a decimal year via the same
+     *  `parseSamplingDate` the `--dates` sidecar uses; a bare decimal year is unchanged.  A
+     *  malformed value is recorded and yields `undefined` (never a `parseFloat` prefix truncation,
+     *  which silently turned `2011-05-03` into `2011`). */
+    const parseDateField = (taxonId: string, raw: string): number | undefined => {
+        const r = parseSamplingDate(raw);
+        if ('value' in r) return r.value;
+        dateWarnings.push(`taxon '${taxonId}': ${r.error} — date ignored`);
+        return undefined;
+    };
     const cleaned = stripComments(s);
     const root = parseXml(cleaned);
     // ---- Taxa (BEAST1 <taxa><taxon .../> with <date>/<attr> children) ----
@@ -243,7 +260,10 @@ export function parseBeastXML(s: string): ParsedBeastXML {
             for (const sub of child.children) {
                 if (sub.tag === 'date') {
                     const v = sub.attrs.get('value');
-                    if (v !== undefined) tx.date = parseFloat(v);
+                    if (v !== undefined) {
+                        const d = parseDateField(id, v);
+                        if (d !== undefined) tx.date = d;
+                    }
                 } else if (sub.tag === 'attr') {
                     // BEAST1 per-taxon annotation: <attr name="location" value="US"/>
                     // (value may be an attribute or the element's text content).
@@ -292,7 +312,7 @@ export function parseBeastXML(s: string): ParsedBeastXML {
         const parsed = parseTraitSetValue(value);
         for (const [name, v] of parsed) {
             const tx = ensureTaxon(name);
-            if (isDate) { const n = parseFloat(v); if (!Number.isNaN(n)) tx.date = n; }
+            if (isDate) { const d = parseDateField(name, v); if (d !== undefined) tx.date = d; }
             else tx.attrs.set(traitname || 'trait', v);
         }
     }
@@ -321,7 +341,7 @@ export function parseBeastXML(s: string): ParsedBeastXML {
             models.push(parseModelFragment(el, k.replace('Model', '').toLowerCase()));
         }
     }
-    return { taxa, alignments, newickTrees, models, root };
+    return { taxa, alignments, newickTrees, models, root, dateWarnings };
 }
 
 /** Recursively collect every element matching `tagPredicate` (exported for

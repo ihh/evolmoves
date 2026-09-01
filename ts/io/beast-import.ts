@@ -98,6 +98,9 @@ export function beastToEvolMoves(parsed: ParsedBeastXML): BeastConversion {
     const unsupported: UnsupportedConstruct[] = [];
     const flags: CliFlag[] = [];
     const root = parsed.root;
+    // Surface any malformed date field the parser skipped.  A calendar date that WAS parsed
+    // (e.g. 2011-05-03 -> 2011.3356…) produces no warning; only unparseable values appear here.
+    for (const w of parsed.dateWarnings ?? []) warnings.push(w);
 
     // ---- Alignment ----
     const aln = pickAlignment(parsed, warnings);
