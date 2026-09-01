@@ -172,6 +172,30 @@ function branchLengthSignature(branchLength: Map<number, number>): string {
  * perf follow-on.  At 61 codons this per-slide cost is the axis to watch at protein/codon scale
  * (cf. [[tkfdp-reassign-protein-cost]]).
  */
+/**
+ * Identity of the MSA's COLUMN SET, for cache invalidation.
+ *
+ * Combines the column count with a 64-bit FNV-1a rolling hash (two 32-bit lanes) over the coord
+ * keys in MSA order, so both a changed number of columns and a re-homologised same-size alignment
+ * invalidate.  A rolling hash avoids allocating a signature string proportional to the whole
+ * alignment on every likelihood evaluation; `BranchSiteColumnLLCache.get` additionally compares
+ * `table.size` against the column count, so a count change is caught exactly rather than by hash.
+ */
+function columnSetSignature(ctx: ClusterContext): string {
+    let h1 = 0x811c9dc5, h2 = 0x01000193;
+    for (const col of ctx.msa) {
+        const key = ctx.colHash.get(col)!;
+        for (let i = 0; i < key.length; i++) {
+            const c = key.charCodeAt(i);
+            h1 = Math.imul(h1 ^ c, 0x01000193) >>> 0;
+            h2 = Math.imul(h2 + c, 0x85ebca6b) >>> 0;
+        }
+        h1 = Math.imul(h1 ^ 0x2c, 0x01000193) >>> 0;   // separator, so ["ab","c"] != ["a","bc"]
+        h2 = Math.imul(h2 + 0x2c, 0x85ebca6b) >>> 0;
+    }
+    return `${ctx.msa.length}:${h1.toString(36)}${h2.toString(36)}`;
+}
+
 export class BranchSiteColumnLLCache {
     private sig: string | null = null;
     private table = new Map<string, number[]>();   // coord-key → [f_c(k) for k in 0..3]
@@ -182,10 +206,21 @@ export class BranchSiteColumnLLCache {
         private readonly foregroundOf: (history: History, root: Node) => Set<BranchKey>,
     ) {}
 
-    /** The `[#cols][4]` table under the given `(ω0, ω2)`.  Rebuilds on an `(ω0, ω2, branchSig)` miss. */
+    /**
+     * The `[#cols][4]` table under the given `(ω0, ω2)`.  Rebuilds on an
+     * `(ω0, ω2, branchSig, columnSig)` miss.
+     *
+     * The column signature is LOAD-BEARING under `--branch-site-omega-moving`: `alignBranch` /
+     * `alignNode` change the alignment's coordinate keys without necessarily changing ω or any
+     * branch length, so a signature over `(ω0, ω2, branchLengths)` alone went on serving a table
+     * built for the PREVIOUS column set.  The next target evaluation or site-class Gibbs sweep
+     * then looked up a coordinate key that table never had and dereferenced `undefined`,
+     * terminating the run after an accepted realignment (issue #43).
+     */
     get(history: ChainState['history'], ctx: ClusterContext, omega0: Real, omega2: Real): Map<string, number[]> {
-        const s = `${omega0}|${omega2}|${branchLengthSignature(history.branchLength)}`;
-        if (s !== this.sig) {
+        const s = `${omega0}|${omega2}|${branchLengthSignature(history.branchLength)}` +
+                  `|${columnSetSignature(ctx)}`;
+        if (s !== this.sig || this.table.size !== ctx.msa.length) {
             const gridQ: DenseRateMatrix[] = [
                 buildGY94RateMatrix(omega0, this.kappa, this.codonFreqs, this.normalize),   // Q(ω0)
                 buildGY94RateMatrix(1, this.kappa, this.codonFreqs, this.normalize),        // Q(1)

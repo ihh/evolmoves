@@ -302,3 +302,88 @@ describe('branch-site ω — term wiring', () => {
         for (const [, p] of pClass) { expect(p.length).toBe(N_SITE_CLASSES); expect(p.reduce((a, b) => a + b, 0)).toBeCloseTo(1, 10); }
     });
 });
+
+/**
+ * Regression for issue #43: the per-column likelihood cache is invalidated by a CHANGED COLUMN SET.
+ *
+ * Under `--branch-site-omega-moving`, `alignBranch`/`alignNode` change the alignment's coordinate
+ * keys without necessarily changing ω or any branch length. The cache signature covered only
+ * `(ω0, ω2, branchLengths)`, so it went on serving a table built for the previous alignment; the
+ * next lookup asked for a coordinate key that table never had and dereferenced `undefined`,
+ * terminating the run right after an accepted realignment.
+ */
+describe('BranchSiteColumnLLCache invalidates on a column-set change (issue #43)', () => {
+    /** Same taxa/tree/ω/branch lengths as `codonHistory`, but `nCodons` columns instead of 4. */
+    function codonHistoryWithColumns(nCodons: number) {
+        const newick = '((A:0.4,B:0.4)P:0.2,(C:0.5,D:0.5)Q:0.3)R;';
+        const base: Record<string, string[]> = {
+            A: ['TTT', 'AAA', 'GGG', 'CCC', 'ATG'], B: ['TTC', 'AAA', 'GGA', 'CCC', 'ATG'],
+            C: ['TTG', 'AAT', 'GGG', 'CCA', 'ATG'], D: ['CTT', 'AAA', 'GGG', 'CCC', 'ATG'],
+        };
+        const rows = new Map<string, string>();
+        for (const n of ['A', 'B', 'C', 'D']) rows.set(n, base[n].slice(0, nCodons).join(''));
+        for (const n of ['P', 'Q', 'R']) rows.set(n, '*'.repeat(3 * nCodons));
+        return parseTreeAndMSA(newick, rows, codonAlphabet(), '-', undefined,
+            (r) => tokenizeCodonRow(r)).history;
+    }
+
+    it('serves a table covering EVERY column after the column set grows', () => {
+        const hFg = codonHistoryWithColumns(3);
+        const fg = new Set<BranchKey>([makeBranchKey(nodeOf(hFg, 'P'), nodeOf(hFg, 'R'))]);
+        const cfg = buildBranchSiteOmegaConfig({
+            codonFreqs: uniform(), kappa: KAPPA, foregroundSetOverride: fg, initialOmegas: [0.2, 2.5],
+        });
+        // ONE cache instance, as the production term holds — this is what made the bug reachable.
+        const cache = new BranchSiteColumnLLCache(
+            cfg.kappa, cfg.codonFreqs, cfg.normalize, cfg.foregroundOf);
+
+        const h2 = codonHistoryWithColumns(2);
+        const ctx2 = buildClusterContext(h2);
+        const t2 = cache.get(h2, ctx2, 0.2, 2.5);
+        expect(t2.size).toBe(ctx2.msa.length);
+
+        // Same ω and same branch lengths — only the column set differs.
+        const h3 = codonHistoryWithColumns(3);
+        const ctx3 = buildClusterContext(h3);
+        const t3 = cache.get(h3, ctx3, 0.2, 2.5);
+
+        expect(t3.size).toBe(ctx3.msa.length);
+        for (const col of ctx3.msa) {
+            const key = ctx3.colHash.get(col)!;
+            expect(t3.get(key)).toBeDefined();       // the crash was `undefined` here
+            expect(t3.get(key)!).toHaveLength(4);    // one f_c(k) per site class
+        }
+    });
+
+    it('still reuses the table when nothing changed (the cache is not disabled)', () => {
+        const hFg = codonHistoryWithColumns(3);
+        const fg = new Set<BranchKey>([makeBranchKey(nodeOf(hFg, 'P'), nodeOf(hFg, 'R'))]);
+        const cfg = buildBranchSiteOmegaConfig({
+            codonFreqs: uniform(), kappa: KAPPA, foregroundSetOverride: fg, initialOmegas: [0.2, 2.5],
+        });
+        const cache = new BranchSiteColumnLLCache(
+            cfg.kappa, cfg.codonFreqs, cfg.normalize, cfg.foregroundOf);
+        const h = codonHistoryWithColumns(3);
+        const ctx = buildClusterContext(h);
+        const first = cache.get(h, ctx, 0.2, 2.5);
+        const second = cache.get(h, ctx, 0.2, 2.5);
+        expect(second).toBe(first);                  // same Map object ⇒ no rebuild
+    });
+
+    it('shrinking the column set also invalidates', () => {
+        const hFg = codonHistoryWithColumns(3);
+        const fg = new Set<BranchKey>([makeBranchKey(nodeOf(hFg, 'P'), nodeOf(hFg, 'R'))]);
+        const cfg = buildBranchSiteOmegaConfig({
+            codonFreqs: uniform(), kappa: KAPPA, foregroundSetOverride: fg, initialOmegas: [0.2, 2.5],
+        });
+        const cache = new BranchSiteColumnLLCache(
+            cfg.kappa, cfg.codonFreqs, cfg.normalize, cfg.foregroundOf);
+        const h4 = codonHistoryWithColumns(4);
+        cache.get(h4, buildClusterContext(h4), 0.2, 2.5);
+        const h2 = codonHistoryWithColumns(2);
+        const ctx2 = buildClusterContext(h2);
+        const t2 = cache.get(h2, ctx2, 0.2, 2.5);
+        expect(t2.size).toBe(ctx2.msa.length);
+        for (const col of ctx2.msa) expect(t2.get(ctx2.colHash.get(col)!)).toBeDefined();
+    });
+});
