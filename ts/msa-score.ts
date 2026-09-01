@@ -26,9 +26,10 @@
  *
  * The two alignments must be of the SAME underlying sequences for every common
  * taxon (in BAliBASE the test aligns exactly the reference's sequences); the
- * scorer verifies that the ungapped length of each common taxon agrees and
- * throws otherwise, because otherwise the residue indices do not correspond and
- * the scores are meaningless.
+ * scorer verifies that the ungapped residue SEQUENCE of each common taxon agrees
+ * (length and residues, compared case-insensitively so BAliBASE's lower-cased
+ * non-core columns still match) and throws otherwise, because otherwise the
+ * residue indices do not correspond and the scores are meaningless.
  */
 
 import { isGapChar as isGapCharCentral } from './gap-config';
@@ -170,6 +171,21 @@ export function scoreMSA(
                 `Taxon "${name}" has ${t.length} residues in the test alignment but ` +
                 `${r.length} in the reference; the two alignments must be of the same ` +
                 `sequences for residue indices to correspond.`);
+        }
+        // Equal ungapped LENGTH is not enough: residue index k must denote the SAME residue in
+        // both alignments, or every (taxon,k) pair is comparing different biology and the scores
+        // are meaningless while still looking perfect.  Compare the ungapped residue strings.
+        // Case is IGNORED deliberately — BAliBASE marks non-core columns by lower-casing them,
+        // so the same sequence legitimately differs in case between test and reference.
+        const tChars = residueChars(test.get(name)!);
+        const rChars = residueChars(reference.get(name)!);
+        for (let k = 0; k < tChars.length; k++) {
+            if (tChars[k].toUpperCase() !== rChars[k].toUpperCase()) {
+                throw new Error(
+                    `Taxon "${name}" residue ${k + 1} is '${tChars[k]}' in the test alignment but ` +
+                    `'${rChars[k]}' in the reference; the two alignments must be of the same ` +
+                    `sequences for residue indices to correspond.`);
+            }
         }
         testCols.set(name, t);
         refCols.set(name, r);

@@ -161,3 +161,42 @@ describe('scoreMSA — BAliBASE core blocks (coreBlocksOnly)', () => {
         expect(s.tcs).toBeCloseTo(1, 10);
     });
 });
+
+/**
+ * Regression: the scorer's documented contract is that both alignments hold the SAME underlying
+ * sequences, but it only verified equal ungapped LENGTH.  Two alignments of entirely different
+ * residues with matching lengths therefore scored a perfect 1.0000 on SPS, precision and TCS —
+ * silently producing invalid benchmark metrics (issue #47).
+ */
+describe('scoreMSA — verifies residue identity, not just length (issue #47)', () => {
+    it('throws when same-length taxa carry different residues', () => {
+        const test = parseGappedMSA('>A\nAAAA\n>B\nAAAA\n');
+        const ref = parseGappedMSA('>A\nTTTT\n>B\nTTTT\n');
+        expect(() => scoreMSA(test, ref)).toThrow(/residue 1 is 'A'.*but 'T'/);
+    });
+
+    it('names the first differing residue position', () => {
+        const test = parseGappedMSA('>A\nACGTA\n');
+        const ref = parseGappedMSA('>A\nACGTT\n');
+        expect(() => scoreMSA(test, ref)).toThrow(/residue 5/);
+    });
+
+    it('still accepts BAliBASE case differences (lower-cased non-core columns)', () => {
+        // Same sequence, reference lower-cases its non-core residues.
+        const test = parseGappedMSA('>A\nACDEF\n>B\nAC-EF\n');
+        const ref = parseGappedMSA('>A\nacdef\n>B\nac-ef\n');
+        expect(() => scoreMSA(test, ref)).not.toThrow();
+        expect(scoreMSA(test, ref).sps).toBeCloseTo(1, 12);
+    });
+
+    it('still accepts genuinely identical alignments', () => {
+        const a = parseGappedMSA('>A\nAC-DE\n>B\nACGDE\n');
+        expect(() => scoreMSA(a, a)).not.toThrow();
+    });
+
+    it('keeps reporting the length mismatch first when lengths differ', () => {
+        const test = parseGappedMSA('>A\nAAA\n');
+        const ref = parseGappedMSA('>A\nAAAA\n');
+        expect(() => scoreMSA(test, ref)).toThrow(/3 residues in the test alignment but 4/);
+    });
+});
