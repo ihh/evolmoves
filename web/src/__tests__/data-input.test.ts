@@ -3,6 +3,7 @@
  * alphabet auto-detection, and the client-side Stockholm / FASTA+Newick parse paths, including the
  * `needs`/`error` branches that route the user to the CLI instead of failing cryptically.
  */
+import { describe, test, expect } from 'vitest';
 import {
     detectFormat,
     detectAlphabet,
@@ -344,5 +345,56 @@ describe('BioNJ starting tree (tree-less aligned input)', () => {
         for (let i = 0; i < enc.names.length; i++) {
             expect(built.nodeNames.nodeToName.get(i)).toBe(enc.names[i]);
         }
+    });
+});
+
+/**
+ * Regression: auto-detection classified ordinary ambiguous DNA as protein (issue #50).
+ *
+ * `detectAlphabet` filtered out only `N` and then required every remaining letter to be a subset
+ * of `ACGT`, so a standard IUPAC code such as `R` or `Y` fell through to the 20-letter protein
+ * preset. The UI accepted the input with no warning and generated a manifest that ran nucleotide
+ * data under a protein alphabet and model.
+ *
+ * The discriminator cannot be set membership: every IUPAC nucleotide ambiguity code is also a
+ * valid amino-acid letter. Detection therefore requires ALL letters inside the IUPAC nucleotide
+ * set AND unambiguous ACGT(U) to dominate the informative residues.
+ */
+describe('detectAlphabet — IUPAC nucleotide ambiguity (issue #50)', () => {
+    const dna = ['A', 'C', 'G', 'T'];
+    const rna = ['A', 'C', 'G', 'U'];
+    const det = (s: string) => detectAlphabet(s, 'fasta');
+
+    test('DNA containing R and Y is DNA, not protein', () => {
+        expect(det('>A\nACGTRY\n>B\nACGTAC\n')).toEqual(dna);
+    });
+
+    test('each single IUPAC ambiguity code keeps ACGT-dominant data nucleotide', () => {
+        for (const code of 'RYSWKMBDHV') {
+            expect(det(`>A\nACGTACGTAC${code}\n`)).toEqual(dna);
+        }
+    });
+
+    test('ambiguous RNA is RNA (U outnumbers T)', () => {
+        expect(det('>A\nACGUACGUACR\n')).toEqual(rna);
+    });
+
+    test('unambiguous DNA/RNA detection is unchanged', () => {
+        expect(det('>A\nACGT\n>B\nACGA\n')).toEqual(dna);
+        expect(det('>A\nACGU\n>B\nACGU\n')).toEqual(rna);
+        expect(det('>x\nACGTN\n')).toEqual(dna);        // N still neutral
+        expect(det('>x\nACGTNNNN\n')).toEqual(dna);     // and stays neutral in bulk
+    });
+
+    test('real protein is still protein', () => {
+        // Myoglobin N-terminus: contains E/L/F, none of which are nucleotide codes.
+        expect(det('>A\nMKWVLSAADKGNVKAAWGKVGGHAAE\n').length).toBe(20);
+        expect(det('>A\nACDEF\n>B\nACDEF\n').length).toBe(20);
+    });
+
+    test('letters inside the nucleotide set but ACGT-poor stay protein', () => {
+        // M/A/G/V/K are all IUPAC codes, but only A,G are unambiguous ⇒ 2/5 < 0.8.
+        expect(det('>A\nMAGVK\n').length).toBe(20);
+        expect(det('>A\nRYRY\n').length).toBe(20);       // no unambiguous core at all
     });
 });

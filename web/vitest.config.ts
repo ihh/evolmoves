@@ -14,6 +14,11 @@ export default defineConfig({
             'src/__tests__/config-flags.test.ts',
             'src/__tests__/structure-pipeline.test.ts',
             'src/__tests__/ess-guidance.test.ts',
+            // Pure parser/detector logic (format sniffing, alphabet auto-detection, the
+            // FASTA+Newick split).  Node-safe, no DOM.  This file previously matched NEITHER
+            // runner — root Jest ignores `/web/` wholesale and it was missing from this list — so
+            // it silently never executed.
+            'src/__tests__/data-input.test.ts',
         ],
     },
 });

@@ -139,11 +139,66 @@ function residueLetters(text: string, format: DataFormat): Set<string> {
  * ambiguity code `N` is ignored when deciding (it is legal in nucleotide data and would otherwise
  * push a clean DNA set to protein).  An empty/degenerate residue set falls back to protein.
  */
+/** IUPAC nucleotide ambiguity codes other than `N`.  EVERY one of these is also a valid
+ *  amino-acid letter (R=Arg, Y=Tyr, S=Ser, W=Trp, K=Lys, M=Met, B=Asx, D=Asp, H=His, V=Val),
+ *  so set membership alone cannot separate nucleotide from protein data — hence the dominance
+ *  rule in {@link detectAlphabet}. */
+const IUPAC_NT_AMBIGUITY = 'RYSWKMBDHV';
+
+/** Fraction of informative residues that must be unambiguous A/C/G/T(U) before data whose letters
+ *  all lie inside the IUPAC nucleotide set is called nucleotide rather than protein.  Real
+ *  ambiguous DNA is normally >95% unambiguous, so 0.8 is generous; conversely a protein would
+ *  have to contain no E/F/I/L/P/Q/X/Z at all AND draw 80% of its residues from {A,C,G,T,U} to be
+ *  misread, which does not happen for real sequences of non-trivial length. */
+const NT_CORE_MIN_FRACTION = 0.8;
+
+/** Count each uppercase residue letter (A–Z) in the sequence rows of `text`; see
+ *  {@link residueLetters} for the markup/gap skipping rules. */
+function residueCounts(text: string, format: DataFormat): Map<string, number> {
+    const counts = new Map<string, number>();
+    for (const raw of text.split(/\r?\n/)) {
+        const line = raw.trim();
+        if (line.length === 0) continue;
+        let seqPart: string;
+        if (format === 'fasta') {
+            if (line.startsWith('>')) continue;
+            seqPart = line;
+        } else if (format === 'stockholm') {
+            if (line.startsWith('#') || line.startsWith('//')) continue;
+            const m = line.match(/^\S+\s+(\S+)/);   // "name  residues"
+            if (!m) continue;
+            seqPart = m[1];
+        } else {
+            continue;
+        }
+        for (const c of seqPart.toUpperCase()) {
+            if (c >= 'A' && c <= 'Z') counts.set(c, (counts.get(c) ?? 0) + 1);
+        }
+    }
+    return counts;
+}
+
 export function detectAlphabet(text: string, format: DataFormat): Alphabet {
-    const core = new Set([...residueLetters(text, format)].filter((c) => c !== 'N'));
-    const subsetOf = (allowed: string) => [...core].every((c) => allowed.includes(c));
-    if (core.size > 0 && subsetOf('ACGT')) return parseAlphabet(ALPHABET_PRESETS.dna);
-    if (core.size > 0 && subsetOf('ACGU')) return parseAlphabet(ALPHABET_PRESETS.rna);
+    // `N` is deliberately neutral (neither numerator nor denominator): it is both the universal
+    // unknown-nucleotide code — common in real masked sequence — and asparagine, so it carries no
+    // discriminating signal.  This matches the previous implementation, which filtered it out.
+    let core = 0;            // unambiguous A/C/G/T/U
+    let ambiguous = 0;       // IUPAC_NT_AMBIGUITY
+    let tCount = 0, uCount = 0;
+    let foreign = false;     // a letter outside the IUPAC nucleotide set ⇒ certainly not nucleotide
+    for (const [ch, n] of residueCounts(text, format)) {
+        if (ch === 'A' || ch === 'C' || ch === 'G') core += n;
+        else if (ch === 'T') { core += n; tCount += n; }
+        else if (ch === 'U') { core += n; uCount += n; }
+        else if (ch === 'N') continue;
+        else if (IUPAC_NT_AMBIGUITY.includes(ch)) ambiguous += n;
+        else { foreign = true; break; }
+    }
+    const informative = core + ambiguous;
+    if (!foreign && core > 0 && core >= NT_CORE_MIN_FRACTION * informative) {
+        const preset = uCount > tCount ? ALPHABET_PRESETS.rna : ALPHABET_PRESETS.dna;
+        return parseAlphabet(preset);
+    }
     return parseAlphabet(ALPHABET_PRESETS.protein);
 }
 
