@@ -63,3 +63,12 @@ target/
 # Additional LaTeX build output (siblings of the doc/tex/main.pdf rule above)
 doc/tex/experiments/main.pdf
 doc/main.pdf
+
+# Rust/wasm-pack build output. These live in the ROOT ignore list, not rust/.gitignore, ON PURPOSE:
+# npm's packlist applies a NESTED .gitignore with higher precedence than package.json "files", so a
+# rule in rust/.gitignore silently kept the prebuilt WASM out of the published tarball (and the
+# installed CLI then failed with "WASM-accelerated kernel is unavailable"). A ROOT rule is
+# overridable by "files", so git still ignores these while `npm publish` still ships them.
+rust/pkg/
+rust/pkg-web/
+rust/pkg-node/

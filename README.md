@@ -34,7 +34,39 @@ The reference implementation of EvolMoves is in TypeScript.
 
 ## Installation
 
-Do `npm install`.
+### From npm (recommended)
+
+```bash
+npm install evolmoves
+```
+
+The published package ships the prebuilt WebAssembly kernel, so this is all you need — no Rust
+toolchain required.
+
+### From a source checkout
+
+The compiled WASM is a build artifact and is **not** committed, so a clean clone has to build it
+before the CLI will run:
+
+```bash
+npm install
+npm run build:wasm      # requires the Rust toolchain + wasm-pack (see below)
+```
+
+`build:wasm` needs [Rust](https://rustup.rs) with the `wasm32-unknown-unknown` target and
+[wasm-pack](https://rustwasm.github.io/wasm-pack/):
+
+```bash
+rustup target add wasm32-unknown-unknown
+curl https://rustwasm.github.io/wasm-pack/installer/init.sh -sSf | sh
+```
+
+Skipping this step makes the first run fail with `WASM-accelerated kernel is unavailable`. If you
+just want to try the CLI and do not need speed, `--allow-ts-fallback` opts into the pure-TypeScript
+path instead — it is correct but much slower, and intended for development rather than real runs.
+
+Re-run `npm run build:wasm` after pulling any change under `rust/src/`: the WASM-backed Forward and
+Felsenstein paths would otherwise run a stale binary while the TypeScript reference is current.
 
 ## Capabilities
 

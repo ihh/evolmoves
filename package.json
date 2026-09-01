@@ -2,7 +2,7 @@
   "name": "evolmoves",
   "version": "1.0.0",
   "description": "",
-  "main": "index.js",
+  "main": "./ts/mcmc-runner.ts",
   "type": "module",
   "sideEffects": false,
   "exports": {
@@ -41,7 +41,9 @@
     "test:gpu": "bash scripts/test-gpu.sh",
     "test:replica-parallel": "node --import tsx ts/webgpu/scripts/run-replica-parallel-determinism.ts",
     "test:linspace-proposal": "node --import tsx ts/webgpu/scripts/run-linspace-proposal-parity.ts",
-    "profile:forward": "node --import tsx ts/webgpu/scripts/run-profile-forward.ts"
+    "profile:forward": "node --import tsx ts/webgpu/scripts/run-profile-forward.ts",
+    "prepublishOnly": "node scripts/check-publish-artifacts.mjs",
+    "prepack": "node scripts/prepack-wasm.mjs"
   },
   "author": "",
   "license": "ISC",
@@ -72,5 +74,17 @@
     "tsx": "^4.21.0",
     "typedoc": "^0.28.7",
     "webgpu": "^0.4.0"
-  }
+  },
+  "files": [
+    "ts",
+    "webgpu",
+    "rust/pkg",
+    "rust/pkg-web",
+    "scripts/prepack-wasm.mjs",
+    "scripts/check-publish-artifacts.mjs",
+    "tsconfig.json",
+    "README.md",
+    "LICENSE",
+    "CLAUDE.md"
+  ]
 }
