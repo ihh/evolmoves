@@ -69,6 +69,7 @@ import {
 } from '../postproc/posterior-predictive';
 import { mersenneTwisterRNG, seededRNG, mtStateFromHex } from '../rng';
 import { CommandName, OptionSpec, optionSpecsFor, parseOptions } from '../options-spec';
+import { findMcmcPathCollisions } from './path-collisions';
 import { applyModelSelectors } from '../model-selectors';
 
 // ============================================================
@@ -609,6 +610,14 @@ async function runFamiliesMode(
 // back the parsed-options object as `any`; the typed run config is `cfg`
 // (parseOptions), while `opts` stays `any` for the feature-block presence gates.
 async function executeMcmcRun(opts: any): Promise<void> {
+        // Refuse aliased paths BEFORE opening any sink: an output naming a read input would
+        // destroy the input (e.g. `--trace` pointed at the `-i` Stockholm rewrote it as TSV), and
+        // two outputs naming one file silently drop one of the requested artifacts.
+        const pathErrors = findMcmcPathCollisions(opts);
+        if (pathErrors.length > 0) {
+            for (const e of pathErrors) process.stderr.write(`Error: ${e}\n`);
+            process.exit(1);
+        }
         // High-level MODEL structure selectors (`--subst-model` / `--indel-model`, task #18): translate
         // a name into the concrete plugin flags BEFORE anything reads them, so every downstream gate
         // (`if (opts.gtr)` …), `validateComposition`, and `buildRunFromConfig` sees the resolved opts.
