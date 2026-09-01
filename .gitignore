@@ -52,3 +52,14 @@ samconfig.toml
 **/samconfig.toml
 .env
 .env.*
+
+# Rust/Cargo build output in ANY crate directory, at any depth.
+# The per-crate rust/.gitignore only anchors `/target` inside rust/, which left
+# rust-mamba/target/ uncovered — 906 MB of .rlib/.o was committed in Jul 2026 and
+# needed a full history rewrite + force push to remove (2026-09-01). Git keeps every
+# version forever, so a build dir committed once is in every clone for good.
+target/
+
+# Additional LaTeX build output (siblings of the doc/tex/main.pdf rule above)
+doc/tex/experiments/main.pdf
+doc/main.pdf
