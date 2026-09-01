@@ -28,7 +28,7 @@
  */
 
 import { Real, RandomNumberGenerator } from '../mathutil';
-import { Tree, Node, BranchLengthMap, GetTreeNodes, Children } from '../tree';
+import { Tree, Node, BranchLengthMap, GetTreeNodes, Children, degree } from '../tree';
 import { NodeNameMap, MSA, MSAColumn, MSALengths } from '../msa';
 import { NodeSeqMap, SeqLenMap, Sequence } from '../sequence';
 import { History, GetPairwiseAlignmentMap } from '../history';
@@ -145,13 +145,16 @@ function buildMSAFromColAssignments(
   nCols: number,
   internalNodes: Node[],
   internalPresence?: boolean[][],   // [col][nodeIdx] — nodeIdx indexes into internalNodes
+  leafNodeOf: (si: number) => Node = (si) => si as Node,
 ): MSA {
   const msa: MSA = Array.from({ length: nCols }, () => new Map<Node, number>());
-  // Leaves
+  // Leaves.  `leafNodeOf` maps an INPUT SEQUENCE index to its tree node; it is the identity for
+  // a BioNJ-built tree (leaves are 0..nSeqs-1 by construction) but NOT for a user-supplied tree,
+  // whose leaf ids depend on Newick parse order.
   for (let si = 0; si < colAssignments.length; si++) {
     for (let k = 0; k < colAssignments[si].length; k++) {
       const col = colAssignments[si][k];
-      msa[col].set(si as Node, k);
+      msa[col].set(leafNodeOf(si), k);
     }
   }
   // Internal nodes
@@ -297,7 +300,47 @@ export function initialAlignmentPipeline(input: FSAPipelineInput): FSAPipelineOu
   // ----- Step D: Fitch parsimony for internal-node presence -----
   // Determine internal nodes from the tree.
   const allNodes = GetTreeNodes(tree);
-  const leafNodes: Node[] = Array.from({ length: nSeqs }, (_, i) => i as Node);
+  // Map each INPUT SEQUENCE index to its tree leaf node.  A BioNJ tree is built from
+  // `input.names` in order, so leaves are 0..nSeqs-1 and this is the identity.  A USER-SUPPLIED
+  // Newick is not: `parseNewick` assigns ids in parse/COMPLETION order, so an internal node that
+  // closes before the last leaf is read takes a low id (in `((a,b)x,(c,d)y)z`, x=2 while c=3).
+  // Attaching sequence `si` to node `si` therefore put observations on the wrong taxa — and even
+  // on an internal node — with exit 0 and no warning.  Resolve BY NAME instead, and validate.
+  const leafNodeOf = ((): ((si: number) => Node) => {
+    if (!input.tree) return (si) => si as Node;
+    const byName = nodeName.nameToNode;
+    const resolved: Node[] = [];
+    const missing: string[] = [];
+    const seen = new Map<Node, string>();
+    for (const name of input.names) {
+      const node = byName.get(name);
+      if (node === undefined) { missing.push(name); continue; }
+      const dup = seen.get(node);
+      if (dup !== undefined) {
+        throw new Error(
+          `Supplied tree maps both input sequences '${dup}' and '${name}' to the same node.`);
+      }
+      if (degree(node, tree) !== 1) {
+        throw new Error(
+          `Input sequence '${name}' matches an INTERNAL node of the supplied tree ` +
+          `(degree ${degree(node, tree)}); it must be a leaf.`);
+      }
+      seen.set(node, name);
+      resolved.push(node);
+    }
+    if (missing.length > 0) {
+      throw new Error(
+        `Supplied tree is missing leaves for input sequence(s): ${missing.join(', ')}.`);
+    }
+    const treeLeaves = [...allNodes].filter(n => degree(n, tree) === 1);
+    const extra = treeLeaves.filter(n => !seen.has(n)).map(n => nodeName.nodeToName.get(n) ?? String(n));
+    if (extra.length > 0) {
+      throw new Error(
+        `Supplied tree has leaves with no matching input sequence: ${extra.join(', ')}.`);
+    }
+    return (si) => resolved[si];
+  })();
+  const leafNodes: Node[] = Array.from({ length: nSeqs }, (_, i) => leafNodeOf(i));
   const leafSet = new Set(leafNodes);
   // Root: by project convention, the max node ID.
   const root = Math.max(...Array.from(allNodes)) as Node;
@@ -323,6 +366,7 @@ export function initialAlignmentPipeline(input: FSAPipelineInput): FSAPipelineOu
     nCols,
     [...internalOrder, root],          // include the root
     fitchResult.presence,
+    leafNodeOf,
   );
 
   // Leaf sequences as Sequence (= number[]).  Internal-node sequences are
@@ -331,7 +375,7 @@ export function initialAlignmentPipeline(input: FSAPipelineInput): FSAPipelineOu
   // sequences are sampled by MCMC).
   const seqs: NodeSeqMap = new Map();
   for (let si = 0; si < nSeqs; si++) {
-    seqs.set(si as Node, input.sequences[si] as Sequence);
+    seqs.set(leafNodeOf(si), input.sequences[si] as Sequence);
   }
 
   const seqLen: SeqLenMap = MSALengths(msa);

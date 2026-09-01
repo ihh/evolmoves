@@ -2212,7 +2212,9 @@ initCommand
         const rng = mersenneTwisterRNG(seed);
 
         const startTime = Date.now();
-        const result = initialAlignmentPipelineAuto({
+        let result;
+        try {
+            result = initialAlignmentPipelineAuto({
             sequences,
             names: fasta.names,
             params: {
@@ -2232,7 +2234,13 @@ initCommand
             topKFactor,
             matchProbThreshold,
             rng,
-        });
+            });
+        } catch (e) {
+            // A supplied --newick that does not match the input sequences (missing / duplicate /
+            // extra / internal-node leaf names) is a user error, not a crash: report it cleanly.
+            process.stderr.write(`Error: ${e instanceof Error ? e.message : String(e)}\n`);
+            process.exit(1);
+        }
         const elapsed = Date.now() - startTime;
 
         if (!quiet) {
