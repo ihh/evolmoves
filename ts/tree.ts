@@ -480,15 +480,39 @@ export function parseNewick(newick: string): { tree: Tree, branchLengths: Branch
   let pos = 0;
   let unnamedInternal = 0;
 
+  // Set by every `nextToken()` call: whether the token just returned came from a QUOTED label
+  // (so `'('` is a taxon called "(" and not the structural paren), and the source offset the token
+  // began at (used for push-back, since a quoted token's source span is longer than its value).
+  let lastQuoted = false;
+  let lastStart = 0;
+
   function nextToken() {
-    let s = '';
     while (pos < newick.length && /[\s]/.test(newick[pos])) pos++;
+    lastStart = pos;
+    lastQuoted = false;
     if (pos >= newick.length) return null;
     const c = newick[pos];
     if (c === '(' || c === ')' || c === ',' || c === ':' || c === ';') {
       pos++;
       return c;
     }
+    if (c === "'") {
+      // Standard Newick quoted label: delimited by single quotes, an internal single quote
+      // written doubled ('').  Structural characters inside are literal.
+      pos++;
+      let q = '';
+      while (pos < newick.length) {
+        if (newick[pos] === "'") {
+          if (newick[pos + 1] === "'") { q += "'"; pos += 2; continue; }
+          pos++;                       // closing quote
+          lastQuoted = true;
+          return q;
+        }
+        q += newick[pos++];
+      }
+      throw new Error(`Unterminated quoted label in Newick string at offset ${lastStart}`);
+    }
+    let s = '';
     while (pos < newick.length && !/[\s():;,]/.test(newick[pos])) {
       s += newick[pos++];
     }
@@ -505,25 +529,28 @@ export function parseNewick(newick: string): { tree: Tree, branchLengths: Branch
 
   let token;
   while ((token = nextToken()) !== null) {
-    if (token === '(') {
+    const tokQuoted = lastQuoted;
+    if (!tokQuoted && token === '(') {
       // Start a new internal node (marker)
       stack.push({ id: -1, name: '', length: null });
-    } else if (token === ',') {
+    } else if (!tokQuoted && token === ',') {
       continue;
-    } else if (token === ')') {
+    } else if (!tokQuoted && token === ')') {
       // End of a subtree: may be followed by name and/or length
       let name: string | null = null;
       let length: Real | null = null;
       let peek = nextToken();
-      if (peek && peek !== ':' && peek !== ',' && peek !== ')' && peek !== ';') {
+      let peekQuoted = lastQuoted, peekStart = lastStart;
+      if (peek !== null && (peekQuoted || (peek !== ':' && peek !== ',' && peek !== ')' && peek !== ';'))) {
         name = peek;
         peek = nextToken();
+        peekQuoted = lastQuoted; peekStart = lastStart;
       }
-      if (peek === ':') {
+      if (!peekQuoted && peek === ':') {
         const lenStr = nextToken();
         length = lenStr ? parseFloat(lenStr) : null;
-      } else if (peek) {
-        pos -= peek.length;
+      } else if (peek !== null) {
+        pos = peekStart;   // push back the whole source span (a quoted token is longer than its value)
       }
       if (!name) name = `*${++unnamedInternal}`;
       const id = getNodeId(name);
@@ -546,21 +573,22 @@ export function parseNewick(newick: string): { tree: Tree, branchLengths: Branch
       }
       // Push this node onto the stack for possible parent
       stack.push({ id, name, length });
-    } else if (token === ':') {
+    } else if (!tokQuoted && token === ':') {
       // Should never occur here; skip
       continue;
-    } else if (token === ';') {
+    } else if (!tokQuoted && token === ';') {
       continue;
     } else {
       // token is a leaf name, may be followed by :length
       let name = token;
       let length: Real | null = null;
       let peek = nextToken();
-      if (peek === ':') {
+      const peekQuoted = lastQuoted, peekStart = lastStart;
+      if (!peekQuoted && peek === ':') {
         const lenStr = nextToken();
         length = lenStr ? parseFloat(lenStr) : null;
-      } else if (peek) {
-        pos -= peek.length;
+      } else if (peek !== null) {
+        pos = peekStart;
       }
       const id = getNodeId(name);
       nodes[id] = { id, name, parent: null, length };
@@ -599,6 +627,22 @@ export function parseNewick(newick: string): { tree: Tree, branchLengths: Branch
  * @param root The root node for the output
  * @returns A Newick-format string representation of the tree
  */
+/**
+ * Quote a node label for Newick output when it would otherwise be misparsed.
+ *
+ * Newick reserves whitespace and `( ) : ; ,`; a label containing any of them (or a single quote)
+ * is emitted single-quoted with internal single quotes doubled, per the standard convention that
+ * {@link parseNewick} reads back.  Labels needing no quoting are returned UNCHANGED, so ordinary
+ * trees serialise byte-identically.
+ *
+ * `[`/`]` deliberately do NOT trigger quoting: they delimit the Newick comment/metadata extension
+ * that `stripNewickMetadata` removes before parsing, and that stripping is not quote-aware.
+ */
+export function quoteNewickLabel(name: string): string {
+    if (name === '' || !/[\s():;,']/.test(name)) return name;
+    return "'" + name.replace(/'/g, "''") + "'";
+}
+
 export function treeToNewick(
   T: Tree,
   branchLengths: BranchLengthMap,
@@ -615,7 +659,7 @@ export function treeToNewick(
     if (childStrings.length > 0) {
       result += '(' + childStrings.join(',') + ')';
     }
-    result += nodeNames[node];
+    result += quoteNewickLabel(nodeNames[node]);
     const parent = Parent(node, T, root);
     if (parent !== null) {
       const length = branchLengths.get(makeBranchKey(node, parent));
