@@ -28,6 +28,7 @@
  */
 
 import { Util } from './mathutil';
+import { resampledSlotNames } from './sampled-params';
 import type { History } from './history';
 import { BuildMSA } from './history';
 import { parsePartition } from './substmodels/partition-rate';
@@ -159,6 +160,9 @@ export interface AnalysisSetup {
     moveWeights: MCMCMoveWeights;
     // eslint-disable-next-line @typescript-eslint/no-explicit-any -- StateSlot map, kept loose as in the CLI
     resumeExtra: Map<string, any> | undefined;
+    /** #46: `extra` slot names the kernel is RESAMPLING under this configuration — the set written
+     *  alongside each posterior sample. Empty when every model parameter is frozen at init. */
+    sampledParamSlots: string[];
 }
 
 /**
@@ -1562,7 +1566,12 @@ export async function buildAnalysisConfig(
                 || opts.growthCoalescentLogistic || opts.bdmm
                 // --trace-dashboard renders per-parameter scalar traces from the thinned `extra`s
                 // (pure additive storage ⇒ DB-neutral; the kernel is byte-identical when off).
-                || opts.traceDashboard),
+                || opts.traceDashboard
+                // #46: a `--samples` trace must carry the parameters the kernel is RESAMPLING,
+                // or a consumer has to assume the starting model for every posterior sample.
+                // Only enabled when something is actually being resampled, so a fixed-parameter
+                // run stores nothing extra and stays byte-identical.
+                || (!!opts.samples && resampledSlotNames(priorTerms).length > 0)),
             logScaleBound: scaleBound,
             forwardMemoryBudget,
             priorTerms: priorTerms.length > 0 ? priorTerms : undefined,
@@ -1609,7 +1618,8 @@ export async function buildAnalysisConfig(
             } : undefined,
         };
 
-    const setup: AnalysisSetup = { config, maxSeconds, initialHistory, priorTerms, priorTermSpecs, moveWeights, resumeExtra };
+    const setup: AnalysisSetup = { config, maxSeconds, initialHistory, priorTerms, priorTermSpecs, moveWeights, resumeExtra,
+        sampledParamSlots: resampledSlotNames(priorTerms) };
     hooks?.onSetup?.(setup);
     return setup;
 }
@@ -1637,8 +1647,12 @@ export async function runSingleChainAnalysis(
     // the boundary — same 1800s default as the old `maxWallClockSeconds ?? 1800`, AND-combined
     // with any cooperative-cancel `shouldStop` the caller already supplied.  (The browser
     // worker calls `buildAnalysisConfig` directly, NOT this, so it stays clock-free by default.)
-    return runMCMC(setup.initialHistory, {
+    const result = await runMCMC(setup.initialHistory, {
         ...setup.config,
         shouldStop: combineShouldStop(setup.config.shouldStop, wallClockShouldStop(setup.maxSeconds ?? 1800)),
     });
+    // #46: the trace's parameter SCHEMA travels with the trace, so a writer knows which slots of
+    // each `sampledExtras` entry to record without re-deriving the term list.
+    result.sampledParamSlots = setup.sampledParamSlots;
+    return result;
 }

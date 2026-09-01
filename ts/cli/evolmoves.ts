@@ -70,6 +70,7 @@ import {
 import { mersenneTwisterRNG, seededRNG, mtStateFromHex } from '../rng';
 import { CommandName, OptionSpec, optionSpecsFor, parseOptions } from '../options-spec';
 import { findMcmcPathCollisions } from './path-collisions';
+import { SAMPLED_PARAMS_GF, serializeSampledParams } from '../sampled-params';
 import { applyModelSelectors } from '../model-selectors';
 
 // ============================================================
@@ -1458,10 +1459,23 @@ async function executeMcmcRun(opts: any): Promise<void> {
         if (samplesPath) {
             const recs: string[] = [];
             const haveLL = result.logLikelihoodThinned.length === result.sampledHistories.length;
+            // #46: record the model parameters the kernel is RESAMPLING alongside each sample, so a
+            // consumer (posterior-predictive, the web results view) uses the posterior draw rather
+            // than assuming the starting `-m` model. Frozen parameters are omitted — they are
+            // recoverable from the manifest — so a fixed-parameter run writes exactly what it did
+            // before.
+            const paramSlots = result.sampledParamSlots ?? [];
+            const haveParams = paramSlots.length > 0
+                && result.sampledExtras !== undefined
+                && result.sampledExtras.length === result.sampledHistories.length;
             for (let i = abCut; i < result.sampledHistories.length; i++) {
                 const extraGF: Array<[string, string]> = haveLL
                     ? [['logL', result.logLikelihoodThinned[i].toString()]]
                     : [];
+                if (haveParams) {
+                    extraGF.push([SAMPLED_PARAMS_GF,
+                                  serializeSampledParams(result.sampledExtras![i], paramSlots)]);
+                }
                 recs.push(historyToStockholm(result.sampledHistories[i], ext.alphabet, '-', '*', extraGF));
             }
             fs.writeFileSync(samplesPath, recs.join(''));

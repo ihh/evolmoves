@@ -167,13 +167,9 @@ export function blockId(claim: BlockClaim): string {
  * never heard of still round-trips (the new field enters the signed digest transparently on both sides).
  * Insertion order is irrelevant — two objects with the same keys/values digest identically.
  */
-export function canonicalJson(value: unknown): string {
-    if (value === null || typeof value !== 'object') return JSON.stringify(value) ?? 'null';
-    if (Array.isArray(value)) return '[' + value.map((v) => canonicalJson(v)).join(',') + ']';
-    const obj = value as Record<string, unknown>;
-    const keys = Object.keys(obj).filter((k) => obj[k] !== undefined).sort();
-    return '{' + keys.map((k) => JSON.stringify(k) + ':' + canonicalJson(obj[k])).join(',') + '}';
-}
+import { canonicalJson } from '../canonical-json';
+// Re-exported so existing importers of `ledger/block` keep working unchanged.
+export { canonicalJson };
 
 /** The attestation digest: signs the transition's `blockId` TOGETHER with the (code, platform) provenance —
  *  domain-separated from {@link blockDigest}.  Both provenance objects are serialized by {@link canonicalJson}

@@ -1761,6 +1761,10 @@ export interface MCMCResult {
      *  undefined ⇒ byte-identical result path).  The trace-averaged OutputType→renderer plumbing
      *  reads it to render per-site / per-node / trajectory reports from the whole trace. */
     sampledExtras?: Map<string, StateSlot>[];
+    /** #46: the `extra` slot names the kernel was RESAMPLING for this run — the subset of each
+     *  {@link sampledExtras} entry that belongs in a posterior-trace record.  Set by
+     *  `runSingleChainAnalysis`; undefined for a direct `runMCMC` caller. */
+    sampledParamSlots?: string[];
     /** Log-likelihood at each thinned, post-burn-in record (parallel
      *  to `sampledHistories`). */
     logLikelihoodThinned: Real[];
