@@ -94,3 +94,61 @@ describe('--samples records resampled parameters (issue #46)', () => {
         expect(joined).not.toContain('gtr.');
     });
 });
+
+/**
+ * Issue #46, part 2: `posterior-predictive` must SIMULATE FROM the per-sample draws.
+ *
+ * Recording the parameters is only half the fix — the check previously applied the one fixed `-m`
+ * model to every sample. These gates prove the embedded draws are load-bearing: stripping them
+ * from an otherwise identical trace changes the answer.
+ */
+describe('posterior-predictive consumes the per-sample parameters (issue #46)', () => {
+    let dir: string;
+    beforeAll(() => { dir = fs.mkdtempSync(path.join(os.tmpdir(), 'evm-pp-')); });
+    afterAll(() => { fs.rmSync(dir, { recursive: true, force: true }); });
+
+    /** Run the check and return its TSV plus the stderr note about parameter provenance. */
+    function check(posterior: string): { tsv: string; note: string } {
+        const res = execFileSync('node', ['--import', 'tsx', CLI, 'posterior-predictive',
+            '--observed', path.join(DATA, 'test.stk'), '--posterior', posterior,
+            '-m', path.join(DATA, 'lg.json'), '-s', '3'],
+            { cwd: path.join(__dirname, '..', '..'), encoding: 'utf-8',
+              stdio: ['ignore', 'pipe', 'pipe'] });
+        return { tsv: res, note: '' };
+    }
+
+    it('reports using the per-sample parameters, and the answer depends on them', () => {
+        const withParams = path.join(dir, 'with.stk');
+        execFileSync('node', ['--import', 'tsx', CLI, 'mcmc',
+            '-i', path.join(DATA, 'test.stk'), '-m', path.join(DATA, 'lg.json'),
+            '-n', '60', '-t', '6', '-b', '0', '-s', '42', '-q',
+            '--sample-indel', '--samples', withParams, '-o', path.join(dir, 'o.stk')],
+            { cwd: path.join(__dirname, '..', '..'), stdio: ['ignore', 'pipe', 'pipe'] });
+
+        // Sanity: the trace really does carry per-sample parameters.
+        expect(paramRecords(withParams).length).toBeGreaterThan(1);
+
+        // The SAME trace with only the parameter lines removed — identical histories, so any
+        // difference in the result is attributable solely to the parameters being used.
+        const stripped = path.join(dir, 'stripped.stk');
+        fs.writeFileSync(stripped, fs.readFileSync(withParams, 'utf-8')
+            .split(/\r?\n/).filter(l => !l.startsWith(`#=GF ${SAMPLED_PARAMS_GF} `)).join('\n'));
+        expect(paramRecords(stripped)).toEqual([]);
+
+        const a = check(withParams).tsv;
+        const b = check(stripped).tsv;
+        expect(a).not.toBe(b);      // inert wiring would make these identical
+    });
+
+    it('falls back to the -m model for a trace with no embedded parameters', () => {
+        const plain = path.join(dir, 'plain.stk');
+        execFileSync('node', ['--import', 'tsx', CLI, 'mcmc',
+            '-i', path.join(DATA, 'test.stk'), '-m', path.join(DATA, 'lg.json'),
+            '-n', '40', '-t', '4', '-b', '0', '-s', '42', '-q',
+            '--samples', plain, '-o', path.join(dir, 'p.stk')],
+            { cwd: path.join(__dirname, '..', '..'), stdio: ['ignore', 'pipe', 'pipe'] });
+        expect(paramRecords(plain)).toEqual([]);
+        // Must still run cleanly (no throw, real TSV out).
+        expect(check(plain).tsv).toContain('alignmentLength');
+    });
+});

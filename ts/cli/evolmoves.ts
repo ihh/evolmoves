@@ -70,7 +70,7 @@ import {
 import { mersenneTwisterRNG, seededRNG, mtStateFromHex } from '../rng';
 import { CommandName, OptionSpec, optionSpecsFor, parseOptions } from '../options-spec';
 import { findMcmcPathCollisions } from './path-collisions';
-import { SAMPLED_PARAMS_GF, serializeSampledParams } from '../sampled-params';
+import { SAMPLED_PARAMS_GF, serializeSampledParams, parseSampledParams } from '../sampled-params';
 import { applyModelSelectors } from '../model-selectors';
 
 // ============================================================
@@ -2575,12 +2575,29 @@ posteriorPredictiveCommand
         const histories = records.map(r =>
             parseStockholmLenient(r + '\n//\n', alphabet).history,
         );
+        // #46: each record may carry the model parameters the chain was RESAMPLING at that sample
+        // (`#=GF EvolMovesParams`). Simulate each sample from ITS OWN draw rather than from the
+        // fixed `-m` model, which would silently use the starting model for the whole check.
+        // `tkf92ParamsFromState` is the kernel's own slot→params applier, so the simulation uses
+        // exactly the parameters that sample was scored under. A record without the field falls
+        // back to `-m` (an older trace, or a run with nothing sampled).
+        const perSample: TKF92Params[] = records.map((r) => {
+            const m = /^#=GF\s+EvolMovesParams\s+(.*)$/m.exec(r);
+            if (!m) return params;
+            return tkf92ParamsFromState(parseSampledParams(m[1].trim()), params);
+        });
+        const nWithParams = perSample.reduce((n, p2, i) => n + (p2 === params ? 0 : 1), 0);
         const K = Karg > 0 ? Math.min(Karg, histories.length) : histories.length;
         const subset = histories.slice(0, K);
-        if (!quiet) process.stderr.write(`Running posterior-predictive on ${K} samples (rng seed=${seed})\n`);
+        if (!quiet) {
+            process.stderr.write(`Running posterior-predictive on ${K} samples (rng seed=${seed})\n`);
+            process.stderr.write(nWithParams > 0
+                ? `Using per-sample posterior parameters from ${nWithParams}/${records.length} records\n`
+                : `No per-sample parameters in the trace; using the fixed -m model for every sample\n`);
+        }
         const summary = posteriorPredictiveCheck({
             observed, posteriorHistories: subset,
-            paramsPerSample: params,
+            paramsPerSample: perSample.slice(0, K),
             rng: mersenneTwisterRNG(seed),
             maxSeqLength: maxLen,
         });
