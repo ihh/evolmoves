@@ -353,6 +353,7 @@ export function logSampledPathsProb(
   params: TKF92Params
 ): Real {
   let logProb: Real = 0;
+  const terms: string[] = [];
 
   for (const branch of subtree) {
     const [m, n] = parseBranch(branch);
@@ -369,12 +370,52 @@ export function logSampledPathsProb(
     // safeLogSub: a path/alignment whose probabilities both underflow to log -inf
     // (very large/small branch lengths) yields -inf (zero-prob -> M-H rejects),
     // not (-inf)-(-inf)=NaN.  A genuine NaN summand still propagates to the guard.
-    logProb += safeLogSub(logPathTransProb(jointHMM, statePath),
-                          logPairAlignGapProb(jointHMM, alignment, seqLenAncestor, seqLenDescendant));
+    const lpt = logPathTransProb(jointHMM, statePath);
+    const lga = logPairAlignGapProb(jointHMM, alignment, seqLenAncestor, seqLenDescendant);
+    // This per-branch term is log P(path | alignment): a CONDITIONAL probability, because the
+    // alignment's gap probability sums over exactly the indel orderings that realize it, so
+    // P(alignment) >= P(path) and the term is <= 0 in exact arithmetic.
+    //
+    // At extreme branch lengths that invariant can break NUMERICALLY: the summed-over-orderings
+    // gap probability underflows to -inf while the single path's transition probability is still
+    // finite (observed at t~7.1e3: lpt=-788, lga=-inf), giving +inf.  A -inf from another branch
+    // then made the SUM NaN and aborted the run mid-chain (issue #48).
+    //
+    // Clamping to the mathematical upper bound repairs exactly that: on any numerically sound
+    // evaluation the term is already <= 0, so `Math.min` is a NO-OP and no correctly computed
+    // density — and therefore no Hastings ratio, and therefore detailed balance — is affected.
+    // It only replaces an impossible value with the nearest valid one, which leaves the -inf from
+    // the genuinely-underflowed branch to reject the proposal cleanly.
+    const term = Math.min(safeLogSub(lpt, lga), 0);
+    if (Number.isNaN(term)) {
+      // A genuine NaN (not the underflow above): report the offending branch, not just "somewhere
+      // in this subtree".
+      throw new Error(
+        `logSampledPathsProb: NaN on branch ${ancestor}->${descendant} (length ${branchLength}): ` +
+        `logPathTransProb=${lpt}, logPairAlignGapProb=${lga}, ` +
+        `seqLen ${seqLenAncestor}/${seqLenDescendant}, pathLen ${statePath.length}`);
+    }
+    logProb += term;
   }
 
   if (Number.isNaN(logProb)) {
-    throw new Error(`logSampledPathsProb returned NaN; ${[...subtree].length} branches in subtree`);
+    // Unreachable while the clamp above holds every term at <= 0 (so no +inf can pair with a
+    // -inf), but kept as a backstop.  The per-branch detail is recomputed HERE rather than
+    // accumulated in the loop, so diagnosing a failure costs nothing on the happy path.
+    const detail: string[] = [];
+    for (const branch of subtree) {
+      const [m2, n2] = parseBranch(branch);
+      const [a2, d2] = branchAncDesc(m2, n2, history.tree, rootNode);
+      const t2 = history.branchLength.get(makeBranchKey(a2, d2))!;
+      const hmm2 = new TKF92JointPairHMM(params, t2);
+      detail.push(`${a2}->${d2} t=${t2} ` +
+        `lpt=${logPathTransProb(hmm2, statePaths.get(a2, d2)!)} ` +
+        `lga=${logPairAlignGapProb(hmm2, history.pairwise.get(a2, d2)!,
+                                   history.seqLen.get(a2)!, history.seqLen.get(d2)!)}`);
+    }
+    throw new Error(
+      `logSampledPathsProb returned NaN summing ${[...subtree].length} branch terms:\n  ` +
+      detail.join('\n  '));
   }
   return logProb;
 }
