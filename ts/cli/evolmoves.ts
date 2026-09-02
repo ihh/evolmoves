@@ -71,6 +71,8 @@ import { mersenneTwisterRNG, seededRNG, mtStateFromHex } from '../rng';
 import { CommandName, OptionSpec, optionSpecsFor, parseOptions } from '../options-spec';
 import { findMcmcPathCollisions } from './path-collisions';
 import { SAMPLED_PARAMS_GF, serializeSampledParams, parseSampledParams } from '../sampled-params';
+import { fixedLeafRowsFromStockholm, restoreFixedLeafRows, restoreObservedAmbiguities } from '../io/fixed-alignment-rows';
+import { isGapChar } from '../gap-config';
 import { applyModelSelectors } from '../model-selectors';
 
 // ============================================================
@@ -893,6 +895,19 @@ async function executeMcmcRun(opts: any): Promise<void> {
         let initialHistory = built.initialHistory;
         const { params, alphabet, ext, decodeChar, stkContent, finalTarget } = built;
 
+        // #40: the fixed-alignment profile ingests gaps as MISSING data, so the in-memory history
+        // holds wildcards where the input had gaps and generic serialization rendered them as
+        // residues (`m--nld--a` came out `mXXnldXXa`).  The alignment is fixed, so capture the
+        // input leaf rows by taxon name and restore them on every serialized posterior sample and
+        // on the final history.  Empty (and therefore inert) unless the profile is active.
+        const fixedLeafRows = (opts.electricMonk || opts.beastMode) && stkContent
+            ? fixedLeafRowsFromStockholm(
+                stkContent,
+                new Set([...built.initialHistory.seqs.keys()]
+                    .map(n => built.initialHistory.nodeName?.nodeToName?.get(n))
+                    .filter((n): n is string => typeof n === 'string')))
+            : new Map<string, string>();
+
         // F1.6 — per-leaf annotation input data (static; consumed by downstream plugins such as the
         // phylogeography trait CTMC / MASCO, NOT part of the sequence likelihood).  Loaded HERE onto
         // the FINAL (degree-2-suppressed) history so leaf node ids match `nodeName.nameToNode`; the
@@ -1115,9 +1130,15 @@ async function executeMcmcRun(opts: any): Promise<void> {
         // Set up trace file (synchronous fd; written live during the run via
         // the runner's onThinnedSample hook, see below).
         let traceFd: number | null = null;
+        // #39: a resumed run CONTINUES an existing trace.  Opening 'w' truncated it, so the
+        // records from the run being resumed were destroyed and a gate extension looked like a
+        // fresh short chain even though the sampler state resumed correctly.  Append instead, and
+        // emit the header only for an initial run (appending it again mid-file would corrupt the
+        // TSV).  `resumeAppend` also suppresses the post-hoc rewrite below, which would truncate.
+        const resumeAppend = !!opts.resume && !!tracePath && fs.existsSync(tracePath!);
         if (tracePath) {
-            traceFd = fs.openSync(tracePath, 'w');
-            writeTraceHeader(traceFd);
+            traceFd = fs.openSync(tracePath, resumeAppend ? 'a' : 'w');
+            if (!resumeAppend) writeTraceHeader(traceFd);
         }
 
         // EvolBrew 0D: open the trajectory logger (single-chain only — guarded above).
@@ -1429,7 +1450,10 @@ async function executeMcmcRun(opts: any): Promise<void> {
         // Diagnostic fields (treeHeight, totalTreeLength, alignmentLength) are
         // computed at each thinned record; distance fields stay zero.
         if (traceFd !== null) {
-            const needRewrite = opts.replica || abCut > 0;
+            // #39: the rewrite path re-opens with 'w'.  On a resumed run that would erase the
+            // prefix written by the earlier run(s), so it is disabled there; the live rows the
+            // runner already appended stand.
+            const needRewrite = (opts.replica || abCut > 0) && !resumeAppend;
             if (needRewrite) {
                 fs.closeSync(traceFd);
                 const fd2 = fs.openSync(tracePath!, 'w');   // truncate + rewrite
@@ -1476,10 +1500,20 @@ async function executeMcmcRun(opts: any): Promise<void> {
                     extraGF.push([SAMPLED_PARAMS_GF,
                                   serializeSampledParams(result.sampledExtras![i], paramSlots)]);
                 }
-                recs.push(historyToStockholm(result.sampledHistories[i], ext.alphabet, '-', '*', extraGF));
+                recs.push(restoreFixedLeafRows(
+                    historyToStockholm(result.sampledHistories[i], ext.alphabet, '-', '*', extraGF),
+                    fixedLeafRows));
             }
-            fs.writeFileSync(samplesPath, recs.join(''));
-            if (!quiet) process.stderr.write(`Wrote ${recs.length} thinned samples to ${samplesPath}\n`);
+            // #39: same contract as the scalar trace — a resumed run APPENDS its records to the
+            // existing posterior trace instead of replacing the earlier run's.
+            const appendSamples = !!opts.resume && fs.existsSync(samplesPath);
+            if (appendSamples) fs.appendFileSync(samplesPath, recs.join(''));
+            else fs.writeFileSync(samplesPath, recs.join(''));
+            if (!quiet) {
+                process.stderr.write(
+                    `${appendSamples ? 'Appended' : 'Wrote'} ${recs.length} thinned samples ` +
+                    `${appendSamples ? 'to' : 'to'} ${samplesPath}\n`);
+            }
         }
 
         // Trace-averaged OutputType→renderer reports (ts/output-renderers.ts + ts/plugin-reports.ts):
@@ -1760,7 +1794,7 @@ async function executeMcmcRun(opts: any): Promise<void> {
         }
 
         // Output Stockholm
-        const outputStk = historyToStockholm(outputHistory, ext.alphabet);
+        const outputStk = restoreFixedLeafRows(historyToStockholm(outputHistory, ext.alphabet), fixedLeafRows);
         if (outputPath) {
             fs.writeFileSync(outputPath, outputStk);
             if (!quiet) process.stderr.write(`Output written to ${outputPath}\n`);
@@ -2263,7 +2297,23 @@ initCommand
                 `MSA has ${result.msa.length} columns\n`);
         }
 
-        const stk = historyToStockholm(result.history, alphabet);
+        // #41: the guide pipeline collapses IUPAC degenerate codes to a representative base so it
+        // can index the A×A substitution matrix, and those guide-only representatives were then
+        // serialized AS the observed leaf sequences — silently changing the data before inference
+        // (`MXLDA` came out `malda`). Guide distances still use the representatives; only the
+        // OUTPUT restores the observed symbols, at unchanged residue positions.
+        const observedRows = new Map<string, string>();
+        fasta.names.forEach((n, i) => {
+            observedRows.set(n, [...fasta.seqs[i]].filter(c => !isGapChar(c)).join(''));
+        });
+        const baseResidues = new Set<string>();
+        for (const sym of alphabet) { baseResidues.add(sym.toLowerCase()); baseResidues.add(sym.toUpperCase()); }
+        const stk = restoreObservedAmbiguities(
+            historyToStockholm(result.history, alphabet),
+            observedRows,
+            (ch) => baseResidues.has(ch),
+            (ch) => isGapChar(ch) || ch === '*',
+        );
         if (outputPath) {
             fs.writeFileSync(outputPath, stk);
             if (!quiet) process.stderr.write(`Output written to ${outputPath}\n`);
