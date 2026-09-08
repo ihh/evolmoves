@@ -47,15 +47,24 @@ Move a doc onward **as its status changes** (don't let completed work pile up in
 or applied amendments in `proposals/`), prefer `git mv`, and **fix its in-repo path
 references** (grep `doc/`, `CLAUDE.md`, `README.md`, code comments) when you move it.
 
-## Current state (last updated 2026-07-15)
+## Current state (last updated 2026-09-08)
 
-The MCMC kernel is validated and the fast suite (`npm test`) is fully green (~2910 tests / 326 suites, ~5 min).
+The MCMC kernel is validated and the fast suite (`npm test`) is fully green (2912 passing tests / 327 suites).
 Four env-dependent suites are now EXCLUDED from the default run (they failed on optional setup, never on kernel
 changes — the chronic "4 failed suites" noise): `benchmarks.test` (needs fixtures on disk), `ledger-sqlite-store`
 (needs the `better-sqlite3` native binding), `mcp-server` (needs the `@modelcontextprotocol/sdk` dev-dep), and
 `ts/benchmarks/spec.ts` (a type/data module with no tests, permanently excluded). Run the first three, with their
 setup in place, via **`npm run test:env`** (or target one by name); `npm run test:all` still runs everything.
 Recent landmarks (do **not** re-open these as if open — they are done):
+
+### Calibrated manifest replay — corrected (2026-09-08)
+
+CLI-written manifests record the calibrated weights file as an absolute path, like their primary inputs,
+so `launch` can replay from another working directory. Effective class weights and explicit overrides are
+preserved; only the serialized options copy is normalized. Regression coverage includes byte-identical
+replay with and without an explicit topology-weight override (2 tests), plus 15 passing manifest,
+calibration, and checkpoint tests. The complete fast suite and typecheck pass; two independent CLI
+audits verified cross-directory replay, all four class-weight overrides, and unchanged original trajectories.
 
 ### Move-weight calibration (`calibrate-weights`) — SHIPPED (2026-07-12)
 - **The fixed (state-independent) move-class weighting is the productized winner** from the

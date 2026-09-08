@@ -55,7 +55,7 @@ Evidence cells are condensed to a status + a pointer; the full per-feature detai
 |---|---|---|
 | F1.1 NEXUS / BEAST-XML / Newick-meta / FASTA readers | ✓ | `ts/io/{nexus,beast-xml,newick-meta}.ts`; `parseFasta`. |
 | F1.2 Output writers (Tracer `.log`, TreeAnnotator `.trees`, BAli-Phy MAP, MrBayes `.t`/`.p`) | ✓ | `ts/io/writers.ts`. Export round-trip hardening still open (§3 BEAST). |
-| F1.3 Silent-failure elimination + `manifest.json` + `launch` | ✓ | strict-moves + `errorCounts`; `RunManifest` + `evolmoves launch`. |
+| F1.3 Silent-failure elimination + `manifest.json` + `launch` | ✓ | strict-moves + `errorCounts`; `RunManifest` + `evolmoves launch`; calibrated weights paths are absolute for cross-directory replay (`cli-manifest-weights.test.ts`). |
 | F1.3 Seed-swept replicates as first-class CLI mode | ~ | multi-seed `--chains` (ASDSF autopilot) shipped; per-seed replicate-OUTPUT mode still in experiment harnesses. |
 | F1.4 ESS / R̂ / ASDSF / multivariate-R̂ / Geweke auto-burn-in / topology-trace ESS / autopilot | ✓ | `diagnostics.ts`; `mcmc --auto` / `--target-ess`. (Was the M1 experimental item — now shipped.) |
 | F1.5 TKF92 oracle harness + 4-leaf SBC | ✓ | bl-saturation + mixing closures. |

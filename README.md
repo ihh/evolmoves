@@ -188,7 +188,9 @@ with `--partition codon|<ranges>`), `calibrate-weights` (tune how much sampling
 effort to spend on tree-topology moves by measuring topology mixing — effective
 sample size — on your alignment or on model-simulated data; `--emit-weights`
 writes a file you load with `mcmc --weights`), `consensus-alignment`, and
-`posterior-predictive` cover the surrounding workflow.
+`posterior-predictive` cover the surrounding workflow. Manifests written by `mcmc --manifest`
+record the calibrated `--weights` file as an absolute path, so `launch` can find it
+from another working directory while the original input files remain available.
 
 No install needed to just try it out: **evolbrew.org** runs the kernel in-browser via WASM,
 with a live dashboard and results view, and lets you optionally contribute compute to a
