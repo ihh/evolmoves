@@ -17,7 +17,11 @@ Status legend:
 sequence alignment jointly with the tree**; BEAST takes a **fixed** alignment.
 Every conversion therefore carries a warning: to reproduce BEAST's
 fixed-alignment semantics, add
-`--weight-align 0 --weight-branch 0 --weight-node 0 --weight-spra 0 --weight-spr 0 --weight-nnia 0 --weight-nni 0`.
+`--electric-monk` to `evolmoves mcmc` (or set `options.electricMonk` to `true`
+in the imported manifest before `launch`). This holds the alignment fixed,
+treats gaps as missing data, and switches off the indel likelihood while
+retaining non-realigning tree and parameter moves.
+Original columns are preserved with a supplied tree or a tree-less BioNJ warm start.
 Conversely, EvolMoves's alignment uncertainty is a capability BEAST lacks.
 
 ---

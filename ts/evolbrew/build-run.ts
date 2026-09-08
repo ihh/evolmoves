@@ -38,14 +38,15 @@ import { Alphabet, parseAlphabet, ALPHABET_PRESETS, alphabetTokenWidth, tokenize
 import { codonAlphabet } from '../substmodels/codon';
 import { isGapToken } from '../gap-config';
 import { alphabetKind, autoPickProposalModel, proposalModelByName, proposalModelRegistry } from '../proposal-models';
-import { History, parseStockholm, isValidHistory, suppressDegree2Nodes } from '../history';
+import { History, parseStockholm, isValidHistory, suppressDegree2Nodes, GetPairwiseAlignmentMap } from '../history';
+import { parseMSA } from '../msa';
 import { extendedObservedAlphabet, decodeResidue, InputTolerance, ExtendedAlphabet } from '../iupac';
 import { TKF92Params, TKF92IndelParams } from '../tkf';
 import { DenseRateMatrix, denseRateMatrixFromJSON, blockyRateMatrixFromJSON, alphabetFromModelJSON } from '../submat';
-import { GetTreeNodes } from '../tree';
+import { GetTreeNodes, degree } from '../tree';
 import {
     detectFormat as detectInputFormat, stockholmHasTree, splitCombinedFastaNewick,
-    historyFromTreelessInput, type DataFormat, type WarmInitModelParams,
+    historyFromTreelessInput, alignmentRows, type DataFormat, type WarmInitModelParams,
 } from '../io/warm-init-input';
 import { FileResolver, fsFileResolver } from '../io/file-resolver';
 import { parseOptions } from '../options-spec';
@@ -72,6 +73,27 @@ function assertRectangularFixedAlignment(h: History): void {
                 `to co-sample the alignment.`);
         }
     }
+}
+
+/** In a fixed MSA each column spans the entire tree, including unobserved internal
+ * nodes. Leaf-only inputs do not carry the internal placeholder rows needed by the
+ * joint-history parser to connect homologous columns. Rebuild that connectivity
+ * from the gap-as-missing leaf coordinates, without inventing internal observations. */
+function fixedAlignmentHistory(h: History): History {
+    const nodes = [...GetTreeNodes(h.tree)];
+    for (const node of nodes) {
+        if (degree(node, h.tree) === 1 && !h.seqs.has(node)) {
+            throw new Error(`Fixed-alignment mode requires an observed row for leaf '${h.nodeName.nodeToName.get(node) ?? node}'.`);
+        }
+    }
+    assertRectangularFixedAlignment(h);
+    const width = h.seqs.values().next().value?.length ?? 0;
+    const msa = Array.from({ length: width }, (_, col) => new Map(nodes.map(node => [node, col])));
+    return {
+        ...h,
+        pairwise: GetPairwiseAlignmentMap(msa, h.tree),
+        seqLen: new Map(nodes.map(node => [node, width])),
+    };
 }
 
 /** Host sinks for the assembly: stderr writer + option-validation abort.  Both
@@ -416,11 +438,7 @@ export async function buildRunFromConfig(
     let initialHistory: History;
     if (inputFormat === 'stockholm' && stockholmHasTree(stkContent)) {
         ({ history: initialHistory } = parseStockholm(stkContent, ext.alphabet, '-', decodeChar, tokenizeRow));
-        // F1.7 Electric Monk precondition: gaps ingested as missing data require a TRUE rectangular
-        // fixed MSA — every row (incl. gaps) the same length — so the peel spans the whole tree at
-        // every column.  Under gaps-as-missing a gap is kept as a wildcard residue, so a rectangular
-        // MSA yields equal-length leaf sequences; ragged input would silently misalign the columns.
-        if (gapsAsMissing) assertRectangularFixedAlignment(initialHistory);
+        if (gapsAsMissing) initialHistory = fixedAlignmentHistory(initialHistory);
         noteDegenerate(initialHistory, ext, quiet, log);
     } else if (inputFormat === 'stockholm' || inputFormat === 'fasta') {
         // No tree in the input — build a BioNJ starting tree from the alignment.
@@ -460,6 +478,16 @@ export async function buildRunFromConfig(
         }
         if (!quiet) log('No tree in input — warm-initialising a BioNJ starting tree.\n');
         initialHistory = res.history;
+        if (gapsAsMissing) {
+            // BioNJ estimates the guide tree using biological (ungapped) sequences.
+            // For the fixed target, re-read the ORIGINAL columns with the tolerant
+            // missing-data decoder; gap coordinates cannot be recovered from seqs.
+            const nodeRows = new Map(alignmentRows(body, format).map(({ name, row }) =>
+                [initialHistory.nodeName.nameToNode.get(name)!, row]));
+            const { seqs } = parseMSA(nodeRows, ext.alphabet, '-', decodeChar, tokenizeRow);
+            initialHistory = fixedAlignmentHistory({ ...initialHistory, seqs });
+            noteDegenerate(initialHistory, ext, quiet, log);
+        }
     } else {
         log(
             `Error: unrecognised input format for '${inputPath}'. Provide a Stockholm alignment ` +

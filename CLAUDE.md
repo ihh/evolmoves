@@ -47,15 +47,26 @@ Move a doc onward **as its status changes** (don't let completed work pile up in
 or applied amendments in `proposals/`), prefer `git mv`, and **fix its in-repo path
 references** (grep `doc/`, `CLAUDE.md`, `README.md`, code comments) when you move it.
 
-## Current state (last updated 2026-07-15)
+## Current state (last updated 2026-09-08)
 
-The MCMC kernel is validated and the fast suite (`npm test`) is fully green (~2910 tests / 326 suites, ~5 min).
+The MCMC kernel is validated and the fast suite (`npm test`) is fully green (2916 passing tests / 327 suites).
 Four env-dependent suites are now EXCLUDED from the default run (they failed on optional setup, never on kernel
 changes — the chronic "4 failed suites" noise): `benchmarks.test` (needs fixtures on disk), `ledger-sqlite-store`
 (needs the `better-sqlite3` native binding), `mcp-server` (needs the `@modelcontextprotocol/sdk` dev-dep), and
 `ts/benchmarks/spec.ts` (a type/data module with no tests, permanently excluded). Run the first three, with their
 setup in place, via **`npm run test:env`** (or target one by name); `npm run test:all` still runs everything.
 Recent landmarks (do **not** re-open these as if open — they are done):
+
+### BEAST fixed-alignment import advice and ingest — corrected (2026-09-08)
+
+The import warning and BEAST reference docs now recommend `--electric-monk` (or `options.electricMonk:
+true` before launch), enabling the existing fixed-column, gaps-as-missing, indel-off profile. Import
+still defaults to joint alignment sampling. Fixed-mode ingest now connects leaf-only input columns
+through every internal node, and re-reads original gap observations after tree-less BioNJ initialization.
+`electric-monk-input.test.ts` compares production input assembly with an independent JC69 enumeration
+of the original columns, covering supplied-tree Stockholm, tree-less Stockholm/FASTA, and the legacy alias.
+The complete fast suite and typecheck pass. Two independent CLI audits confirm the reference likelihood,
+gap/codon handling, and byte-identical default joint histories and traces.
 
 ### Move-weight calibration (`calibrate-weights`) — SHIPPED (2026-07-12)
 - **The fixed (state-independent) move-class weighting is the productized winner** from the
@@ -288,9 +299,9 @@ Recent landmarks (do **not** re-open these as if open — they are done):
   `priorTerms:[electricMonkIndelTarget()]`).
 - **No new LaTeX** (the missing-data / Felsenstein math is already specced). **Deferred (named):** Phase 2
   incremental dirty-node CLV cache in `felsenstein.ts` (the real BEAST-parity speed lever — a SEPARATE
-  follow-up, NOT built here); gaps-as-missing on the tree-less BioNJ warm-start path (v1 wires it for the
-  Stockholm-with-tree fixed-alignment ingest — the canonical case; the BioNJ path still treats gaps as
-  absence). Design: `doc/proposals/beast-fast-mode.md`.
+  follow-up, NOT built here). **Tree-less gaps-as-missing ingest shipped 2026-09-08**, along with internal
+  column connectivity for leaf-only input with a tree; both paths have independent JC69 reference tests.
+  Design: `doc/proposals/beast-fast-mode.md`.
 
 ### F3.6 BEAST compatibility — `evolmoves import` CLI + S3 corpus SHIPPED (2026-07-10)
 - **`evolmoves import <xml> [-o dir]`** (`ts/cli/evolmoves.ts`, a thin fs wrapper over the
