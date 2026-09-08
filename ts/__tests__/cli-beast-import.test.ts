@@ -154,6 +154,7 @@ describe('evolmoves import — end to end', () => {
   <sequence taxon="A" value="ACGT"/><sequence taxon="B" value="ACGA"/>
 </data><distribution spec="StructuredCoalescent"/></beast>`);
             const imported = runCLI(['import', xmlPath, '-o', out]);
+            expect(imported.status).toBe(0);
             expect(imported.stderr).toMatch(/UNSUPPORTED.*Structured coalescent.*without a deme trait/i);
             expect(imported.stderr).not.toMatch(/Constant-coalescent/i);
         } finally {

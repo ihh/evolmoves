@@ -416,7 +416,7 @@ function mapTreePrior(
         return { impliesTimeTree: true };
     }
 
-    // --- Structured coalescent (Mascot / MultiTypeTree) ---
+    // --- Structured coalescent (Mascot / StructuredCoalescent distributions) ---
     // Match the specific model before the generic "coalescent" substring below.
     // Otherwise StructuredCoalescent silently selects a panmictic constant-Ne prior.
     const struct = has(l => l === 'mascot' || l === 'structuredcoalescent' ||
