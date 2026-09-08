@@ -47,15 +47,23 @@ Move a doc onward **as its status changes** (don't let completed work pile up in
 or applied amendments in `proposals/`), prefer `git mv`, and **fix its in-repo path
 references** (grep `doc/`, `CLAUDE.md`, `README.md`, code comments) when you move it.
 
-## Current state (last updated 2026-07-15)
+## Current state (last updated 2026-09-08)
 
-The MCMC kernel is validated and the fast suite (`npm test`) is fully green (~2910 tests / 326 suites, ~5 min).
+The MCMC kernel is validated and the fast suite (`npm test`) is fully green (2914 passing tests / 326 suites).
 Four env-dependent suites are now EXCLUDED from the default run (they failed on optional setup, never on kernel
 changes — the chronic "4 failed suites" noise): `benchmarks.test` (needs fixtures on disk), `ledger-sqlite-store`
 (needs the `better-sqlite3` native binding), `mcp-server` (needs the `@modelcontextprotocol/sdk` dev-dep), and
 `ts/benchmarks/spec.ts` (a type/data module with no tests, permanently excluded). Run the first three, with their
 setup in place, via **`npm run test:env`** (or target one by name); `npm run test:all` still runs everything.
 Recent landmarks (do **not** re-open these as if open — they are done):
+
+### Generic structured-coalescent import — corrected (2026-09-08)
+
+The specific structured-coalescent mapping now precedes the generic coalescent substring match. Generic
+and qualified `StructuredCoalescent` names select MASCO and wire the extracted deme TSV; missing demes
+receive the existing unsupported diagnostic. Import/launch regressions and the complete importer corpus
+pass: 92 tests in 4 suites. The complete fast suite and typecheck pass; two independent CLI audits
+reproduced the baseline failure and verified structured imports, launches, and ordinary-coalescent compatibility.
 
 ### Move-weight calibration (`calibrate-weights`) — SHIPPED (2026-07-12)
 - **The fixed (state-independent) move-class weighting is the productized winner** from the

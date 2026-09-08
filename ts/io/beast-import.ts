@@ -416,13 +416,9 @@ function mapTreePrior(
         return { impliesTimeTree: true };
     }
 
-    // --- Coalescent (constant / exponential / logistic) ---
-    const coal = has(l => l === 'coalescent' || l.includes('coalescent'));
-    if (coal) {
-        return mapCoalescent(coal.node, root, hasDates, flags, warnings, unsupported);
-    }
-
     // --- Structured coalescent (Mascot / MultiTypeTree) ---
+    // Match the specific model before the generic "coalescent" substring below.
+    // Otherwise StructuredCoalescent silently selects a panmictic constant-Ne prior.
     const struct = has(l => l === 'mascot' || l === 'structuredcoalescent' ||
         l.includes('structuredcoalescent') || l === 'mascotstructuredcoalescent');
     if (struct) {
@@ -436,6 +432,12 @@ function mapTreePrior(
             reason: 'EvolMoves --masco needs a per-leaf deme via --masco-deme-data; no discrete trait TSV could be built from the XML.',
         });
         return { impliesTimeTree: true };
+    }
+
+    // --- Coalescent (constant / exponential / logistic) ---
+    const coal = has(l => l === 'coalescent' || l.includes('coalescent'));
+    if (coal) {
+        return mapCoalescent(coal.node, root, hasDates, flags, warnings, unsupported);
     }
 
     // --- Non-parametric coalescent skyline (Bayesian Skyline / SkyGrid / EBSP) ---
