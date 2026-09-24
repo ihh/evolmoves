@@ -18,13 +18,14 @@ use crate::envelope::{
     make_alignment_banded_envelope, CoordEnvelope, Envelope, FullEnvelope, LocalAlignmentEnvelope,
     StatePathEnvelope, STATE_D, STATE_E, STATE_I, STATE_M, STATE_S,
 };
-use crate::felsenstein::{column_log_prob, column_log_profile_into, FelsensteinParams, FelsensteinScratch};
-// Rescaled probability-space column pruning — the production CPU kernel for the batch/single
-// column-log-prob WASM exports (log→prob consolidation, doc/findings/probspace-conversion-2026-07-13.md).
-// Matches `column_log_prob` to ~1e-12; the per-column log-profile path (`column_log_profile_into`,
-// the PSWM readout) stays log-space.
+use crate::felsenstein::FelsensteinParams;
+// Rescaled probability-space column pruning — the production CPU kernel for ALL Felsenstein
+// batch/single column WASM exports (log→prob consolidation, doc/findings/probspace-conversion-2026-07-13.md).
+// Matches the log-space `column_log_prob` / `column_log_profile_into` to ~1e-12; the per-column
+// log-profile PSWM readout (`column_log_profile_probspace_into`) is now probability space too.
 use crate::felsenstein_probspace::{
-    column_log_prob_probspace, FelsensteinProbspaceScratch, ProbspaceBranchMatrices,
+    column_log_prob_probspace, column_log_profile_probspace_into, FelsensteinProbspaceScratch,
+    ProbspaceBranchMatrices,
 };
 use crate::felsenstein_paired::pair_column_log_prob;
 use crate::fsa::amap::{sequence_annealing, AnnealingArgs, PairPosterior as FsaPairPost};
@@ -1371,7 +1372,12 @@ pub fn felsenstein_batch_columns_log_profile(
         obs_to_aug_offsets: obs_to_aug_offsets.to_vec(),
         obs_to_aug_flat: obs_to_aug_flat.to_vec(),
     };
-    let mut scratch = FelsensteinScratch::new(n_nodes, alphabet_size);
+    // Rescaled probability-space pruning: exponentiate the per-branch log-matrices + π ONCE, then
+    // every column is a mul-add block reduction with a per-node rescale (zero per-cell transcendentals);
+    // the per-symbol PSWM read-out is `ln(clv_root) + log_scale_root`.  Matches the log-space
+    // `column_log_profile_into` + `node_profile` to ~1e-12 (same tolerance the scalar path ships).
+    let branch = ProbspaceBranchMatrices::from_params(&params);
+    let mut scratch = FelsensteinProbspaceScratch::new(n_nodes, alphabet_size);
     let mut out = vec![0.0; n_columns * alphabet_size];
     for c in 0..n_columns {
         let n_start = column_offsets[c] as usize;
@@ -1385,9 +1391,15 @@ pub fn felsenstein_batch_columns_log_profile(
             .map(|(&n, &s)| (n, s))
             .collect();
         let subtree_root = column_subtree_roots[c];
-        column_log_profile_into(&params, &column_nodes, &leaf_residues, subtree_root, &mut scratch);
-        let prof = scratch.node_profile(subtree_root);
-        out[c * alphabet_size..(c + 1) * alphabet_size].copy_from_slice(prof);
+        column_log_profile_probspace_into(
+            &params,
+            &branch,
+            &column_nodes,
+            &leaf_residues,
+            subtree_root,
+            &mut scratch,
+            &mut out[c * alphabet_size..(c + 1) * alphabet_size],
+        );
     }
     out
 }

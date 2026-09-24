@@ -34,6 +34,14 @@
  * `logHR_bits` ONLY (no `accepted`/`moveType` flip).  Pins the resume-safe rooting.
  * ([[checkpoint-resume-safety-class]].)
  *
+ * RE-BASELINED 2026-09-24: the root-PSWM batch Felsenstein kernel
+ * (`felsenstein_batch_columns_log_profile`) moved from LOG space to rescaled PROBABILITY space
+ * (doc/plans/rust-port.md §5, P0.1).  `logHistoryRootPSWM` — the proposal-side per-column root profile
+ * that the alignment / attachment moves score — is machine-precision equal (~1e-12) but not
+ * byte-identical to the log-space profile, so 5/30 records shifted at the ULP in `logHR_bits` ONLY
+ * (max absΔ 3.6e-15; NO `accepted` / `moveType` / branch-length flip).  Pins the probspace-profile
+ * behaviour; the probspace scalar path was already the shipped default.
+ *
  * REGENERATED 2026-06-12: the prefels-cache root-orientation bug (see
  * ts/__tests__/prefels-cache-consistency.test.ts and ts/mcmc.ts
  * `makeTKFLogLikelihood`) was corrupting the target likelihood on same-tree/

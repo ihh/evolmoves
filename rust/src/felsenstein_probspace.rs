@@ -84,22 +84,22 @@ impl FelsensteinProbspaceScratch {
     }
 }
 
-/// Compute one column's Felsenstein log-likelihood via rescaled linear-space
-/// pruning — the probability-space equivalent of
-/// [`crate::felsenstein::column_log_prob`].  Same inputs (same params, same
-/// column nodes, same leaf residues, same root); matches its value to ~1e-12.
+/// Shared per-column probability-space prune: reset + postorder CLV combine with
+/// a per-node rescale-by-max.  Fills `scratch.clv` (normalised by the folded
+/// per-node divisors) and `scratch.log_scale` (the log of those divisors).
 ///
-/// `column_nodes` is the set of nodes present in this column (internal nodes not
-/// in the set are skipped, all-ones CLV); `leaf_residues` are the per-leaf
-/// observed residues; `root` is the root node.
-pub fn column_log_prob_probspace(
+/// ROOT-INDEPENDENT — the pruning recurrence never references a root; the
+/// read-out node is chosen by the caller.  Extracted so BOTH the scalar
+/// log-likelihood read-out ([`column_log_prob_probspace`]) and the per-symbol
+/// log-profile read-out ([`column_log_profile_probspace_into`]) share ONE
+/// pruning pass with byte-identical CLVs.
+fn prune_column_probspace_into(
     params: &FelsensteinParams,
     branch: &ProbspaceBranchMatrices,
     column_nodes: &[Node],
     leaf_residues: &[(Node, u8)],
-    root: Node,
     scratch: &mut FelsensteinProbspaceScratch,
-) -> f64 {
+) {
     let a = params.alphabet_size;
     debug_assert_eq!(a, branch.alphabet_size);
     debug_assert_eq!(params.block_size, branch.block_size);
@@ -210,8 +210,28 @@ pub fn column_log_prob_probspace(
             scratch.log_scale[node as usize] = child_log_scale_sum;
         }
     }
+}
+
+/// Compute one column's Felsenstein log-likelihood via rescaled linear-space
+/// pruning — the probability-space equivalent of
+/// [`crate::felsenstein::column_log_prob`].  Same inputs (same params, same
+/// column nodes, same leaf residues, same root); matches its value to ~1e-12.
+///
+/// `column_nodes` is the set of nodes present in this column (internal nodes not
+/// in the set are skipped, all-ones CLV); `leaf_residues` are the per-leaf
+/// observed residues; `root` is the root node.
+pub fn column_log_prob_probspace(
+    params: &FelsensteinParams,
+    branch: &ProbspaceBranchMatrices,
+    column_nodes: &[Node],
+    leaf_residues: &[(Node, u8)],
+    root: Node,
+    scratch: &mut FelsensteinProbspaceScratch,
+) -> f64 {
+    prune_column_probspace_into(params, branch, column_nodes, leaf_residues, scratch);
 
     // --- Root read-out: log(Σ_s π_s · clv_root[s]) + log_scale_root ---
+    let a = params.alphabet_size;
     let root_base = (root as usize) * a;
     let mut sum = 0.0f64;
     for s in 0..a {
@@ -221,6 +241,47 @@ pub fn column_log_prob_probspace(
         sum.ln() + scratch.log_scale[root as usize]
     } else {
         f64::NEG_INFINITY
+    }
+}
+
+/// Compute one column's per-symbol UN-priored log-profile at `subtree_root` via
+/// the rescaled probability-space prune — the probability-space equivalent of
+/// [`crate::felsenstein::column_log_profile_into`] followed by
+/// `node_profile(subtree_root)` (the "root PSWM" read-out).
+///
+/// Writes, for each state `s`, `out[s] = ln(clv_root[s]) + log_scale_root`
+/// (`−∞` where `clv_root[s] == 0`), i.e. `log P(leaves in subtree(subtree_root)
+/// | subtree_root = s)` — the same un-priored per-symbol log-likelihood the
+/// log-space `node_profile` returns, matched to ~1e-12.  `out.len()` must equal
+/// `alphabet_size`.
+///
+/// The reconstruction `ln(clv) + log_scale` is exact because the prune stores
+/// `clv` NORMALISED by the folded per-node divisors and `log_scale` the log of
+/// those divisors, so their combination is the un-normalised conditional
+/// likelihood; a structural zero (`clv == 0`) maps to `−∞`, matching the
+/// log-space `+ -∞`.
+pub fn column_log_profile_probspace_into(
+    params: &FelsensteinParams,
+    branch: &ProbspaceBranchMatrices,
+    column_nodes: &[Node],
+    leaf_residues: &[(Node, u8)],
+    subtree_root: Node,
+    scratch: &mut FelsensteinProbspaceScratch,
+    out: &mut [f64],
+) {
+    prune_column_probspace_into(params, branch, column_nodes, leaf_residues, scratch);
+
+    let a = params.alphabet_size;
+    debug_assert_eq!(out.len(), a);
+    let root_base = (subtree_root as usize) * a;
+    let log_scale_root = scratch.log_scale[subtree_root as usize];
+    for s in 0..a {
+        let v = scratch.clv[root_base + s];
+        out[s] = if v > 0.0 {
+            v.ln() + log_scale_root
+        } else {
+            f64::NEG_INFINITY
+        };
     }
 }
 
@@ -250,7 +311,7 @@ pub fn felsenstein_msa_log_likelihood_probspace(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::felsenstein::{column_log_prob, FelsensteinScratch};
+    use crate::felsenstein::{column_log_prob, column_log_profile_into, FelsensteinScratch};
     use std::time::Instant;
 
     /// Deterministic LCG (Numerical-Recipes style) — reproducible without an rng dep.
@@ -364,6 +425,83 @@ mod tests {
             }
         }
         max_d
+    }
+
+    /// Compare the per-symbol probspace log-PROFILE at the read-out node against
+    /// the log-space `column_log_profile_into` + `node_profile`, over a set of
+    /// columns; return max |Δ| across all (column, symbol) pairs.  This is the
+    /// per-state analogue of `parity_over_columns` and the make-or-break gate for
+    /// the probspace root-PSWM batch conversion.
+    fn profile_parity_over_columns(
+        params: &FelsensteinParams,
+        read_out: Node,
+        columns: &[(Vec<Node>, Vec<(Node, u8)>)],
+    ) -> f64 {
+        let a = params.alphabet_size;
+        let branch = ProbspaceBranchMatrices::from_params(params);
+        let mut ps_scratch = FelsensteinProbspaceScratch::new(params.n_nodes, a);
+        let mut log_scratch = FelsensteinScratch::new(params.n_nodes, a);
+        let mut out = vec![0.0f64; a];
+        let mut max_d = 0.0f64;
+        for (nodes, residues) in columns {
+            // Log-space reference profile at the read-out node.
+            column_log_profile_into(params, nodes, residues, read_out, &mut log_scratch);
+            let log_prof = log_scratch.node_profile(read_out).to_vec();
+            // Probspace profile.
+            column_log_profile_probspace_into(
+                params, &branch, nodes, residues, read_out, &mut ps_scratch, &mut out,
+            );
+            for s in 0..a {
+                let lv = log_prof[s];
+                let pv = out[s];
+                if lv.is_finite() {
+                    let d = (lv - pv).abs();
+                    assert!(d < 1e-9, "profile parity Δ={d} at s={s}: log={lv} ps={pv}");
+                    max_d = max_d.max(d);
+                } else {
+                    // structural −∞ must map to −∞ (or an underflowed 0-prob).
+                    assert!(
+                        !pv.is_finite() || pv == f64::NEG_INFINITY,
+                        "profile finiteness mismatch at s={s}: log={lv} ps={pv}"
+                    );
+                }
+            }
+        }
+        max_d
+    }
+
+    #[test]
+    fn profile_probspace_matches_logspace_cherry_dna() {
+        let a = 4;
+        let mut rng = Lcg(0x1111_2222);
+        let params = cherry_params(a, &mut rng);
+        let cols = vec![
+            (vec![0, 1, 2], vec![(0u32, 0u8), (1, 2)]),
+            (vec![0, 1, 2], vec![(0u32, 3u8), (1, 3)]),
+            (vec![1, 2], vec![(1u32, 1u8)]),   // leaf 0 gapped
+            (vec![2], vec![]),                  // all-gap (only read-out node in column)
+        ];
+        let md = profile_parity_over_columns(&params, 2, &cols);
+        println!("Felsenstein PROFILE cherry DNA (A=4) max|Δ|: {md:.3e}");
+    }
+
+    #[test]
+    fn profile_probspace_matches_logspace_balanced_protein() {
+        let a = 20;
+        let mut rng = Lcg(0x7777_8888);
+        let params = balanced_params(a, &mut rng);
+        let cols = vec![
+            (vec![0, 1, 4, 2, 3, 5, 6], vec![(0u32, 1u8), (1, 3), (2, 9), (3, 15)]),
+            (vec![0, 1, 4, 2, 3, 5, 6], vec![(0u32, 10u8), (1, 10), (2, 10), (3, 10)]),
+            (vec![0, 1, 4, 2, 5, 6], vec![(0u32, 4u8), (1, 4), (2, 8)]), // leaf 3 gapped
+        ];
+        // Read out at the root (6) and at an internal subtree root (4) — the batch
+        // kernel reads whichever node is the column's SubtreeRoot.
+        let md_root = profile_parity_over_columns(&params, 6, &cols);
+        let md_sub = profile_parity_over_columns(&params, 4, &cols);
+        println!(
+            "Felsenstein PROFILE balanced protein (A=20) max|Δ|: root={md_root:.3e} subtree(4)={md_sub:.3e}"
+        );
     }
 
     #[test]

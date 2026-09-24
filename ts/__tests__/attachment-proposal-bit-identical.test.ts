@@ -36,6 +36,13 @@
  * ONLY — no `accepted` / `moveType` flipped (the sampled path is structurally identical).  The
  * new golden pins the resume-safe rooting.  ([[checkpoint-resume-safety-class]].)
  *
+ * RE-BASELINED 2026-09-24: the root-PSWM batch Felsenstein kernel
+ * (`felsenstein_batch_columns_log_profile`) moved from LOG space to rescaled PROBABILITY space
+ * (doc/plans/rust-port.md §5, P0.1).  `logHistoryRootPSWM` (the proposal-side root profile these
+ * PGA/NNIA moves score) is machine-precision equal (~1e-12) but not byte-identical, so 4/40 records
+ * shifted at the ULP in `logHR_bits` ONLY (max absΔ 3.6e-15; no `accepted` / `moveType` flip).  Pins
+ * the probspace-profile behaviour.
+ *
  * Fast-suite regression (no underscore prefix): must run every commit.
  */
 import * as fs from 'fs';
