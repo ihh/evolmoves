@@ -24,6 +24,8 @@ import { getWasmModuleSync } from './wasm-loader';
 /** wasm-bindgen object returned by `dense_reversible_exp_wasm`. */
 interface DenseReversibleExpHandle {
   exp_at(t: number): Float64Array;
+  /** `ln(max(exp(Q·t)_ij, 0))` — the felsenstein log-transition matrix (row-major). */
+  log_exp_at(t: number): Float64Array;
   n(): number;
   /** wasm-bindgen finaliser (present on the Node/web glue objects). */
   free?(): void;
@@ -53,6 +55,10 @@ export function submatWasmAvailable(): boolean {
 export interface ReversibleExpWasm {
   /** `exp(Q·t)` as a dense `n×n` matrix (row `i` = "given ancestor `i`"). */
   expAt(t: number): number[][];
+  /** `ln(max(exp(Q·t)_ij, 0))` as a dense `n×n` LOG-transition matrix — the
+   *  felsenstein PSWM path's `Util.log(Math.max(exp_ij, 0))`, computed in Rust in
+   *  ONE crossing (bit-identical: same `exp` bytes, same wasm `libm` `ln`). */
+  logExpAt(t: number): number[][];
 }
 
 /**
@@ -78,16 +84,21 @@ export function reversibleExpWasm(matrix: number[][], pi: number[]): ReversibleE
   }
   const handle = mod.dense_reversible_exp_wasm(flat, n, Float64Array.from(pi));
   if (!handle) return null;
+  const unflatten = (flat: Float64Array): number[][] => {
+    const M: number[][] = new Array(n);
+    for (let i = 0; i < n; i++) {
+      const row = new Array<number>(n);
+      for (let j = 0; j < n; j++) row[j] = flat[i * n + j];
+      M[i] = row;
+    }
+    return M;
+  };
   return {
     expAt(t: number): number[][] {
-      const flatP = handle.exp_at(t);
-      const P: number[][] = new Array(n);
-      for (let i = 0; i < n; i++) {
-        const row = new Array<number>(n);
-        for (let j = 0; j < n; j++) row[j] = flatP[i * n + j];
-        P[i] = row;
-      }
-      return P;
+      return unflatten(handle.exp_at(t));
+    },
+    logExpAt(t: number): number[][] {
+      return unflatten(handle.log_exp_at(t));
     },
   };
 }

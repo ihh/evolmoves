@@ -178,14 +178,20 @@ export function precomputeFelsensteinParams(
   for (const [branchKey, length] of branchLengths.entries()) {
     let logBlocks = branchExpCache?.get(length);
     if (logBlocks === undefined) {
-      // Per-block exponentials — never assembles the (C·A)×(C·A) augmented
-      // matrix.  Single-class: one block = the whole A×A matrix.
-      const blocks = rateMatrix.expBlocks(length);
-      // max(value,0): at an extreme branch length the eigen reconstruction of a
-      // true-zero transition entry can round to a tiny NEGATIVE, where log(neg)=NaN
-      // would poison the Felsenstein logSumExp.  Clamp to 0 ⇒ log(0)=−∞ (the intended
-      // structural zero); positive entries are unchanged.
-      logBlocks = blocks.map((b) => math.map(b, (value) => Util.log(Math.max(value, 0))) as math.Matrix);
+      // Per-block LOG-transition matrices `ln(max(exp(Q·t), 0))` — never assembles
+      // the (C·A)×(C·A) augmented matrix.  Single-class: one block = the whole A×A
+      // matrix.  The `max(value,0)` clamp: at an extreme branch length the eigen
+      // reconstruction of a true-zero transition entry can round to a tiny NEGATIVE,
+      // where log(neg)=NaN would poison the Felsenstein logSumExp — clamp to 0 ⇒
+      // log(0)=−∞ (the intended structural zero); positive entries are unchanged.
+      //
+      // `logExpBlocks` (when the RateMatrix implements it) computes the element-wise
+      // log inside the reversible-Q WASM kernel in ONE boundary crossing (bit-identical
+      // — same exp bytes, same wasm libm ln, same clamp), skipping the blockSize² scalar
+      // `det_ln` calls + the mathjs `map` allocation the inline fallback pays.
+      logBlocks = rateMatrix.logExpBlocks
+        ? rateMatrix.logExpBlocks(length)
+        : rateMatrix.expBlocks(length).map((b) => math.map(b, (value) => Util.log(Math.max(value, 0))) as math.Matrix);
       branchExpCache?.set(length, logBlocks);
     }
     branchMatrixLogExponentials.set(branchKey, logBlocks);

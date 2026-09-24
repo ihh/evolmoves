@@ -310,6 +310,24 @@ impl DenseReversibleExpWasm {
         out
     }
 
+    /// `ln(max(exp(Q·t)_ij, 0))` as a row-major `n×n` `Float64Array` — the
+    /// Felsenstein log-transition matrix, computed in Rust so the TS caller
+    /// (`precomputeFelsensteinParams`) skips the per-cell `Util.log` boundary
+    /// crossings AND the mathjs `math.map` allocation.  Bit-identical to logging
+    /// `exp_at(t)` on the TS side (same `exp` bytes, same wasm `libm` `ln`); the
+    /// `max(·, 0)` clamp matches `Util.log(Math.max(v, 0))`.
+    pub fn log_exp_at(&self, t: f64) -> Vec<f64> {
+        let n = self.inner.size();
+        let p = self.inner.log_exp_at(t);
+        let mut out = vec![0.0_f64; n * n];
+        for i in 0..n {
+            for j in 0..n {
+                out[i * n + j] = p[(i, j)];
+            }
+        }
+        out
+    }
+
     /// Matrix dimension (number of states).
     pub fn n(&self) -> usize {
         self.inner.size()

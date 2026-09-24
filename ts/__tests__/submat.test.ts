@@ -413,4 +413,62 @@ describe('DenseRateMatrix exp(Q·t) — symmetric-eigendecomposition path', () =
     m.setRate(1, 0, 0.9); m.setNegativeDiagonal();
     expect(m.usesEigendecomp()).toBe(false);
   });
+
+  // P0.3 (rust-port §5): logExpBlocks computes ln(max(exp(Q·t),0)) — the Felsenstein
+  // log-transition matrix — in ONE boundary crossing (the reversible-Q WASM kernel's
+  // log_exp_at), replacing the per-cell Util.log(Math.max(v,0)) over expBlocks().  It
+  // MUST be equal to that inline expression (bit-identical on the WASM path: same exp
+  // bytes, same wasm libm ln, same max(·,0) clamp).
+  test('logExpBlocks(t) equals log(max(exp(t),0)) elementwise — LG08 (reversible/WASM path)', () => {
+    const lgJson = JSON.parse(fs.readFileSync(path.join(__dirname, '__data__', 'lg.json'), 'utf8'));
+    const dense = denseRateMatrixFromJSON(lgJson);
+    expect(dense.usesEigendecomp()).toBe(true);  // reversible ⇒ the WASM/eig fast path is eligible
+    for (const t of [0.02, 0.1, 0.5, 1.0, 2.0, 5.0]) {
+      const exp0 = (dense.expBlocks(t)[0].toArray() as number[][]);
+      const logBlk = (dense.logExpBlocks!(t)[0].toArray() as number[][]);
+      const n = exp0.length;
+      let maxD = 0;
+      for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) {
+        const want = Math.log(Math.max(exp0[i][j], 0));  // the inline fallback expression
+        const got = logBlk[i][j];
+        if (want === -Infinity) { expect(got).toBe(-Infinity); continue; }
+        maxD = Math.max(maxD, Math.abs(want - got));
+      }
+      expect(maxD).toBeLessThan(1e-12);
+    }
+  });
+
+  test('logExpBlocks: structural-zero entry → −∞ (clamp), no NaN (2-state near-degenerate)', () => {
+    // A reversible 2-state matrix; at t=0 the off-diagonal exp entry is exactly 0 ⇒
+    // its log-transition must be −∞ (the max(·,0) clamp), never NaN.
+    const mapping = createDummyAlphabetMapping(['A', 'C']);
+    const rev2 = new DenseRateMatrix(mapping, [0.7, 0.3]);
+    rev2.setRate(0, 1, 0.3); rev2.setRate(1, 0, 0.7); rev2.setNegativeDiagonal();
+    const logBlk = (rev2.logExpBlocks!(0)[0].toArray() as number[][]);
+    // exp(Q·0)=I ⇒ log I = 0 on the diagonal, −∞ off-diagonal.
+    expect(logBlk[0][0]).toBeCloseTo(0, 12);
+    expect(logBlk[1][1]).toBeCloseTo(0, 12);
+    expect(logBlk[0][1]).toBe(-Infinity);
+    expect(logBlk[1][0]).toBe(-Infinity);
+    expect(Number.isNaN(logBlk[0][1])).toBe(false);
+  });
+
+  test('logExpBlocks: non-reversible Q falls back, still equals log(max(exp,0))', () => {
+    const mapping = createDummyAlphabetMapping(['A', 'C', 'G', 'T']);
+    const nonRev = new DenseRateMatrix(mapping);
+    nonRev.setRate(0, 1, 0.30); nonRev.setRate(1, 0, 0.10);
+    nonRev.setRate(1, 2, 0.40); nonRev.setRate(2, 1, 0.10);
+    nonRev.setRate(2, 3, 0.20); nonRev.setRate(3, 2, 0.05);
+    nonRev.setRate(3, 0, 0.25); nonRev.setRate(0, 3, 0.05);
+    nonRev.setNegativeDiagonal();
+    expect(nonRev.usesEigendecomp()).toBe(false);   // fallback path
+    for (const t of [0.1, 1.0]) {
+      const exp0 = (nonRev.expBlocks(t)[0].toArray() as number[][]);
+      const logBlk = (nonRev.logExpBlocks!(t)[0].toArray() as number[][]);
+      for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) {
+        // fallback IS log(max(exp,0)) of the same exp ⇒ bit-identical.
+        expect(logBlk[i][j]).toBe(Math.log(Math.max(exp0[i][j], 0)));
+      }
+    }
+  });
 });

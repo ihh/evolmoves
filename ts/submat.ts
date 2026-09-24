@@ -85,6 +85,18 @@ export interface RateMatrix {
    * on {@link BlockyRateMatrix}.
    */
   expBlocks(time: Real): math.Matrix[];
+  /**
+   * OPTIONAL fast path: per-block `ln(max(exp(Q·t)_ij, 0))` — the LOG-transition
+   * matrices the Felsenstein pruning consumes directly, in the SAME block layout
+   * as {@link expBlocks}.  Equivalent to `expBlocks(time).map(b => map(b, v =>
+   * log(max(v, 0))))` but, where a reversible-`Q` WASM kernel is available,
+   * computes the element-wise log inside Rust in ONE boundary crossing instead
+   * of `blockSize²` scalar `det_ln` calls plus a mathjs `map` allocation.  The
+   * result is bit-identical to the mathjs path (same `exp` bytes, same wasm
+   * `libm` `ln`, same `max(·, 0)` clamp).  A `RateMatrix` that does not implement
+   * it falls back to the mathjs elementwise-log; callers MUST handle `undefined`.
+   */
+  logExpBlocks?(time: Real): math.Matrix[];
   getEqmProbs(): Real[];
   /**
    * A single representative dense rate matrix over the OBSERVED alphabet
@@ -243,6 +255,13 @@ export class DenseRateMatrix implements RateMatrix {
   private readonly expCache = new Map<Real, math.Matrix>();
   private static readonly EXP_CACHE_CAP = 8192;
 
+  /** Per-instance memoization of the LOG-transition matrix `ln(max(exp(Q·t), 0))`,
+   *  keyed by `t` (FIFO-bounded, same discipline + cap as {@link expCache}).  The
+   *  Felsenstein path reads log-transitions, not raw exponentials, so caching the
+   *  logged matrix directly avoids re-running the per-cell log (and, on the WASM
+   *  fast path, the whole exp+log) when the same branch length recurs. */
+  private readonly logExpCache = new Map<Real, math.Matrix>();
+
   /** Symmetric-eigendecomposition of a REVERSIBLE rate matrix, making the
    *  exp-cache MISSES cheap: `exp(Q·t) = V·diag(e^{λt})·Vinv` (n scalar exps +
    *  one raw n³ recombination) instead of a fresh `math.expm` (scaling-squaring +
@@ -263,7 +282,7 @@ export class DenseRateMatrix implements RateMatrix {
    *  a `{expAt}` = the built Rust object (eig done once, cheap per-`t`); `null` = permanently ineligible
    *  (non-reversible Q or non-positive π ⇒ the `math.expm` fallback owns it).  A reversible-but-WASM-
    *  unavailable state is left `undefined` so it retries once the browser kernel finishes init. */
-  private wasmExp: { expAt(t: number): number[][] } | null | undefined = undefined;
+  private wasmExp: { expAt(t: number): number[][]; logExpAt(t: number): number[][] } | null | undefined = undefined;
 
   /** Drop every exp-derived cache.  Called by all content mutators (`setRate`,
    *  `setProb`, `setProbs`, `setNegativeDiagonal`).  Both caches depend on the
@@ -271,6 +290,7 @@ export class DenseRateMatrix implements RateMatrix {
    *  so equilibrium-probability changes must invalidate it too. */
   private invalidateExpCaches(): void {
     this.expCache.clear();
+    this.logExpCache.clear();
     this.eig = null;
     this.eigReversible = false;
     this.eigBuilt = false;
@@ -282,7 +302,7 @@ export class DenseRateMatrix implements RateMatrix {
    *  a non-positive/non-finite entry, or Q is not reversible w.r.t. π (`S=D^½QD^{-½}` asymmetric > 1e-9 —
    *  the same gate as {@link ensureEig}).  Reversible-but-WASM-unavailable is NOT cached, so it retries
    *  after the browser kernel finishes initialising. */
-  private ensureWasmExp(): { expAt(t: number): number[][] } | null {
+  private ensureWasmExp(): { expAt(t: number): number[][]; logExpAt(t: number): number[][] } | null {
     if (this.wasmExp !== undefined) return this.wasmExp;
     const n = this.matrix.length;
     const pi = this.eqmProbs;
@@ -399,6 +419,26 @@ export class DenseRateMatrix implements RateMatrix {
   /** Single-class: the one block IS the whole matrix. */
   expBlocks(time: Real): math.Matrix[] {
     return [this.exp(time)];
+  }
+
+  /** Single-class LOG-transition block `ln(max(exp(Q·t), 0))`.  On the reversible
+   *  WASM fast path the element-wise log is computed inside Rust (one boundary
+   *  crossing); otherwise it falls back to the mathjs elementwise-log of
+   *  `exp(time)` — the SAME expression the Felsenstein path used inline, so the
+   *  result is bit-identical either way (the WASM path logs the same `exp` bytes
+   *  with the same wasm `libm` `ln`, clamped by `max(·, 0)`). */
+  logExpBlocks(time: Real): math.Matrix[] {
+    const hit = this.logExpCache.get(time);
+    if (hit !== undefined) return [hit];
+    const we = this.ensureWasmExp();
+    const result = we
+      ? math.matrix(we.logExpAt(time))
+      : (math.map(this.exp(time), (v) => Util.log(Math.max(v, 0))) as math.Matrix);
+    if (this.logExpCache.size >= DenseRateMatrix.EXP_CACHE_CAP) {
+      this.logExpCache.delete(this.logExpCache.keys().next().value as Real);  // FIFO evict oldest
+    }
+    this.logExpCache.set(time, result);
+    return [result];
   }
 
   /** Test/diagnostic accessor: does `exp(t)` use the symmetric-eigendecomposition
@@ -630,6 +670,13 @@ export class BlockyRateMatrix implements RateMatrix {
     return this.denseMatrices.map((matrix) => matrix.exp(time));
   }
 
+  /** Per-block LOG-transition matrices `ln(max(exp(Q_c·t), 0))` — delegates to
+   *  each class's {@link DenseRateMatrix.logExpBlocks} (its reversible-WASM fast
+   *  path or the mathjs fallback), one block per class in block order. */
+  logExpBlocks(time: Real): math.Matrix[] {
+    return this.denseMatrices.map((matrix) => matrix.logExpBlocks(time)[0]);
+  }
+
   // Return the size of the matrix
   getSize(): SymIndex {
     return this.denseMatrices.length * this.denseMatrices[0].getSize();
@@ -753,6 +800,16 @@ export class TabulatedRateMatrix implements RateMatrix {
       for (let i = 0; i < bs; i++) for (let j = 0; j < bs; j++) blk.set([i, j], full.get([b * bs + i, b * bs + j]));
       return blk;
     });
+  }
+
+  /** Per-block LOG-transition matrices.  The tabulated `exp(Q·t)` is an
+   *  interpolant (not an exact reversible exponential), so this takes the mathjs
+   *  elementwise `log(max(·, 0))` of {@link expBlocks} — bit-identical to the
+   *  Felsenstein path's inline log; no WASM fast path applies to the interpolant. */
+  logExpBlocks(time: Real): math.Matrix[] {
+    return this.expBlocks(time).map(
+      (b) => math.map(b, (v) => Util.log(Math.max(v, 0))) as math.Matrix,
+    );
   }
 
   /** Tabulated `exp(Q·t)` — nearest-neighbour or linear interpolation

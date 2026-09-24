@@ -91,6 +91,31 @@ impl ReversibleExp {
         p
     }
 
+    /// `ln(max(exp(Q·t)_ij, 0))` as a dense `n×n` matrix — the log-transition
+    /// matrix the Felsenstein pruning consumes directly.  The `max(·, 0)` clamp
+    /// matches the TS felsenstein path's `Util.log(Math.max(v, 0))`: a tiny
+    /// NEGATIVE entry from the eigen reconstruction of a structural zero maps to
+    /// `−∞` (the intended structural zero), not `NaN`; a genuine `NaN`
+    /// propagates as `NaN` (matching `Math.max(NaN, 0) = NaN`, `log(NaN) = NaN`).
+    ///
+    /// Because it logs the SAME `exp_at(t)` bytes with the same `libm` `ln` the
+    /// TS `detmath.log` uses (on the wasm target), the result is bit-identical to
+    /// the TS `exp_at(t)` → per-cell `Util.log(Math.max(·, 0))`, but computed in
+    /// ONE boundary crossing instead of `n²` scalar `det_ln` calls.
+    pub fn log_exp_at(&self, t: Real) -> DMatrix<Real> {
+        let mut p = self.exp_at(t);
+        for v in p.iter_mut() {
+            *v = if v.is_nan() {
+                Real::NAN
+            } else if *v > 0.0 {
+                v.ln()
+            } else {
+                Real::NEG_INFINITY
+            };
+        }
+        p
+    }
+
     /// Matrix dimension (number of states).
     pub fn size(&self) -> usize {
         self.n
