@@ -1536,6 +1536,17 @@ pub fn engine_log_sub(history_json: &str, q_row_major: &[f64], pi: &[f64]) -> f6
     }
 }
 
+/// P2 engine — the INDEL half `logIndel` of a whole History (base TKF92,
+/// `T_indel = 1`), the Rust port of `ts/mcmc.ts computeLogIndel`.  `lambda`/`mu`/`r`
+/// are the TKF92 indel parameters.  Returns `NaN` on a malformed payload.
+#[wasm_bindgen]
+pub fn engine_log_indel(history_json: &str, lambda: f64, mu: f64, r: f64) -> f64 {
+    match serde_json::from_str::<crate::engine::HistoryData>(history_json) {
+        Ok(d) => crate::engine::engine_log_indel(&d, lambda, mu, r),
+        Err(_) => f64::NAN,
+    }
+}
+
 // ============================================================================
 // FSA initial-alignment pipeline — WASM bindings
 // ============================================================================

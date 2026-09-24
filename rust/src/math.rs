@@ -62,9 +62,41 @@ pub fn log_1m_exp(x: Real) -> Real {
     }
 }
 
+/// `log 2F1(a, b; c; z)` for NON-POSITIVE-integer `a, b` (a terminating series) in
+/// log space.  Port of `ts/mathutil.ts logHypergeom2F1` — the gap-probability
+/// hypergeometric.  The caller guarantees `a ≤ 0`, `b ≤ 0`, `c ≥ 1`.
+#[inline]
+pub fn log_hypergeom_2f1(a: i64, b: i64, c: i64, z: Real) -> Real {
+    let max_k = (-a).min(-b);
+    let log_z = z.ln();
+    let (mut poch_a, mut poch_b, mut poch_c, mut kfact, mut powz) = (0.0f64, 0.0f64, 0.0f64, 0.0f64, 0.0f64);
+    let mut terms: Vec<Real> = Vec::with_capacity((max_k.max(0) + 1) as usize);
+    terms.push(0.0); // k = 0 term (all logs are 0)
+    let mut k = 1i64;
+    while k <= max_k {
+        poch_a += ((1 - a - k) as f64).ln();
+        poch_b += ((1 - k - b) as f64).ln();
+        poch_c += ((c + k - 1) as f64).ln();
+        kfact += (k as f64).ln();
+        powz += log_z;
+        terms.push(powz + poch_a + poch_b - poch_c - kfact);
+        k += 1;
+    }
+    log_sum_exp(&terms)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn log_hypergeom_2f1_basic() {
+        // 2F1(0,·;·;z) = 1 ⇒ log = 0.
+        assert!((log_hypergeom_2f1(0, -3, 2, 0.4)).abs() < 1e-15);
+        // 2F1(-1,-1;1;z) = 1 + z  (single non-trivial term).
+        let z = 0.37;
+        assert!((log_hypergeom_2f1(-1, -1, 1, z) - (1.0 + z).ln()).abs() < 1e-14);
+    }
 
     #[test]
     fn log_sum_exp_basic() {

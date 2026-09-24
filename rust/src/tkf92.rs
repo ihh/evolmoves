@@ -151,6 +151,52 @@ fn build_tkf91_joint_log(p: &TkfIndelLogs) -> [[f64; 5]; 5] {
     ]
 }
 
+/// TKF92 JOINT pair-HMM 5×5 log-transition matrix (SMIDE: S,M,I,D,E) at branch
+/// length `t`, with fragment-extension `r`.  Port of the `ts` `TKF92JointPairHMM`
+/// transition build at `T_indel = 1`: the TKF91 joint matrix with the
+/// boundary-preserving r-correction (self-loop on a non-terminal state i gets
+/// `logsumexp(log r, log(1−r)+logTKF91[i][i])`; every other entry gets
+/// `log(1−r)+logTKF91[i][j]`; the S-row is the raw TKF91 values).  Used by the
+/// indel-likelihood gap-probability path (`engine::log_pair_align_gap_prob`).
+pub fn tkf92_joint_log_transition(lambda: f64, mu: f64, r: f64, t: f64) -> [[f64; 5]; 5] {
+    let p = compute_tkf_indel_logs(lambda, mu, t);
+    let tkf91 = build_tkf91_joint_log(&p);
+    let log_r = if r == 0.0 { NEG_INF } else { r.ln() };
+    let log_1mr = (-r).ln_1p(); // log1p(-r)
+    let mut out = [[NEG_INF; 5]; 5];
+    for i in 0..5 {
+        let is_terminal = i == 0 || i == 4; // SmideState S or E
+        for j in 0..5 {
+            let off_diag = if tkf91[i][j] == NEG_INF { NEG_INF } else { log_1mr + tkf91[i][j] };
+            out[i][j] = if i == j && !is_terminal {
+                log_add_exp(log_r, off_diag)
+            } else {
+                off_diag
+            };
+        }
+    }
+    // S-row is the raw TKF91 (no r-correction).
+    out[0] = tkf91[0];
+    out
+}
+
+/// TKF92 marginal (root) sequence-length log-probability at `T = 1`.  Port of
+/// `ts/tkf.ts tkf92RootLengthLogProb` (= `tkf92MarginalLengthLogProb`): a geometric
+/// length law with `κ = λ/μ`, `ν = r + (1−r)κ`; returns `−∞` for a degenerate
+/// `(κ, ν)` (a clean zero-density reject), matching the TS guard.
+pub fn tkf92_root_length_log_prob(l: usize, lambda: f64, mu: f64, r: f64) -> f64 {
+    let kappa = if mu > 0.0 { lambda / mu } else { 2.0 };
+    let nu = r + (1.0 - r) * kappa;
+    if !(kappa > 0.0 && kappa < 1.0 && nu > 0.0 && nu < 1.0) {
+        return NEG_INF;
+    }
+    if l == 0 {
+        (1.0 - kappa).ln()
+    } else {
+        kappa.ln() + (l as f64 - 1.0) * nu.ln() + (1.0 - nu).ln()
+    }
+}
+
 /// 5×5 log-space TKF91 conditional WFST transition matrix (no κ factor).
 fn build_tkf91_cond_log(p: &TkfIndelLogs) -> [[f64; 5]; 5] {
     let mrow_m = p.log_1m_beta + p.log_alpha;

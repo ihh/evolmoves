@@ -13,10 +13,12 @@ use crate::felsenstein::FelsensteinParams;
 use crate::felsenstein_probspace::{
     column_log_prob_probspace, FelsensteinProbspaceScratch, ProbspaceBranchMatrices,
 };
+use crate::math::{log_hypergeom_2f1, log_sum_exp, NEG_INF};
 use crate::matexp::ReversibleExp;
+use crate::tkf92::{tkf92_joint_log_transition, tkf92_root_length_log_prob};
 use crate::tree::{
-    anc, canonical_root, desc, directed_topology, get_tree_nodes, make_branch_key, parse_branch,
-    postorder, BranchKey, Directed, Node, Tree,
+    anc, canonical_root, degree, desc, directed_topology, get_tree_nodes, make_branch_key,
+    parse_branch, postorder, BranchKey, Directed, Node, Tree,
 };
 use rustc_hash::{FxHashMap, FxHashSet};
 use serde::Deserialize;
@@ -29,10 +31,12 @@ const ST_I: u8 = 2;
 const ST_D: u8 = 3;
 const ST_E: u8 = 4;
 
-/// Serialized History from the TS loader.  `pairwise` is oriented
-/// ancestor→descendant with `pairs[k] = [ancPos, descPos]` sorted by `ancPos` —
-/// exactly what `most_probable_state_path` consumes (`history.pairwise.get(Anc,
-/// Desc).getPairs()` on the TS side).
+/// Serialized History from the TS loader.  `pairwise` is stored CANONICALLY, the
+/// same way `ts` `PairwiseAlignmentMap` stores it: keyed by branch `(lo, hi)` with
+/// `pairs[k] = [loPos, hiPos]` sorted by loPos (`history.pairwise.get(lo, hi)
+/// .getPairs()` on the TS side, `lo < hi`).  `build_msa` re-orients to ancestor→
+/// descendant per branch; `log_indel` consumes the canonical form directly (as TS
+/// `computeLogIndel` does, iterating `history.pairwise` with `[m,n]=parseBranch`).
 #[derive(Deserialize)]
 pub struct HistoryData {
     /// Undirected branch endpoints.
@@ -43,14 +47,14 @@ pub struct HistoryData {
     pub seq_len: Vec<(Node, usize)>,
     /// `(node, residue SymIndex per position)`.
     pub seqs: Vec<(Node, Vec<u32>)>,
-    /// Per branch: ancestor, descendant, `[[ancPos, descPos]]` sorted by ancPos.
+    /// Per branch: `lo`, `hi` (`lo < hi`), canonical `[[loPos, hiPos]]` sorted by loPos.
     pub pairwise: Vec<PairwiseData>,
 }
 
 #[derive(Deserialize)]
 pub struct PairwiseData {
-    pub anc: Node,
-    pub desc: Node,
+    pub lo: Node,
+    pub hi: Node,
     pub pairs: Vec<[usize; 2]>,
 }
 
@@ -82,7 +86,7 @@ impl History {
         }
         let mut pairwise = FxHashMap::default();
         for p in &d.pairwise {
-            pairwise.insert(make_branch_key(p.anc, p.desc), p.pairs.clone());
+            pairwise.insert(make_branch_key(p.lo, p.hi), p.pairs.clone());
         }
         History { tree, branch_length, seq_len, seqs, pairwise }
     }
@@ -137,13 +141,23 @@ fn build_msa(h: &History, root: Node, dir: &Directed, post: &[Node]) -> Vec<Vec<
     rp.push(ST_E);
     state_path.insert(root, rp);
     for &bk in h.tree.iter() {
-        let (i, j) = parse_branch(bk);
-        let m = anc(i, j, dir);
-        let n = desc(i, j, dir);
-        let pairs: &[[usize; 2]] = h.pairwise.get(&bk).map(|v| v.as_slice()).unwrap_or(&[]);
+        let (lo, hi) = parse_branch(bk); // lo < hi (canonical pairwise orientation x=lo, y=hi)
+        let m = anc(lo, hi, dir);
+        let n = desc(lo, hi, dir);
+        let canon: &[[usize; 2]] = h.pairwise.get(&bk).map(|v| v.as_slice()).unwrap_or(&[]);
+        // Orient canonical (x=lo, y=hi) → (ancPos, descPos) for MostProbableStatePath.
+        let oriented: Vec<[usize; 2]> = if m == lo {
+            canon.to_vec()
+        } else {
+            // ancestor is `hi`: transpose (swap) then re-sort by the new x (= hiPos),
+            // mirroring ts PairwiseAlignment.transpose() + the constructor's sort-by-x.
+            let mut t: Vec<[usize; 2]> = canon.iter().map(|p| [p[1], p[0]]).collect();
+            t.sort_unstable_by_key(|p| p[0]);
+            t
+        };
         let lx = *h.seq_len.get(&m).unwrap_or(&0);
         let ly = *h.seq_len.get(&n).unwrap_or(&0);
-        state_path.insert(n, most_probable_state_path(pairs, lx, ly));
+        state_path.insert(n, most_probable_state_path(&oriented, lx, ly));
     }
 
     let nodes = get_tree_nodes(&h.tree);
@@ -291,6 +305,107 @@ pub fn engine_log_sub(d: &HistoryData, q_row_major: &[f64], pi: &[f64]) -> f64 {
     total
 }
 
+// ---------------------------------------------------------------------------
+// Indel likelihood — port of ts/hmm.ts logGapProb/logPairAlignGapProb +
+// ts/mcmc.ts computeLogIndel (base TKF92, T_indel = 1).
+// ---------------------------------------------------------------------------
+
+/// `log` probability of `i` deletions + `j` insertions between pair-HMM states
+/// `xs → ys`, summed over indel orderings — port of `ts/hmm.ts logGapProb`.
+/// `logt` is the 5×5 SMIDE log-transition; `i_st`/`d_st` the insert/delete states.
+fn log_gap_prob(logt: &[[f64; 5]; 5], xs: usize, ys: usize, i_st: usize, d_st: usize, i: usize, j: usize) -> f64 {
+    let a = logt[xs][ys].exp();
+    let b = logt[xs][i_st].exp();
+    let c = logt[xs][d_st].exp();
+    let f = logt[i_st][ys].exp();
+    let g = logt[i_st][i_st].exp();
+    let h = logt[i_st][d_st].exp();
+    let p = logt[d_st][ys].exp();
+    let q = logt[d_st][i_st].exp();
+    let r = logt[d_st][d_st].exp();
+    let gr = g * r;
+    let z = if gr > 0.0 { h * q / gr } else { 0.0 };
+    if i == 0 {
+        return if j == 0 { a.ln() } else { (b * f).ln() + (j as f64 - 1.0) * g.ln() };
+    } else if j == 0 {
+        return (c * p).ln() + (i as f64 - 1.0) * r.ln();
+    }
+    let (ii, jj) = (i as i64, j as i64);
+    let t1 = if j > 1 {
+        log_hypergeom_2f1(1 - ii, 2 - jj, 2, z) + (z * (j as f64 - 1.0) * b * r * f).ln()
+    } else {
+        NEG_INF
+    };
+    let t2 = log_hypergeom_2f1(1 - ii, 1 - jj, 1, z) + (b * h * p + c * q * f).ln();
+    let t3 = if i > 1 {
+        log_hypergeom_2f1(2 - ii, 1 - jj, 2, z) + (z * (i as f64 - 1.0) * c * g * p).ln()
+    } else {
+        NEG_INF
+    };
+    (j as f64 - 1.0) * g.ln() + (i as f64 - 1.0) * r.ln() + log_sum_exp(&[t1, t2, t3])
+}
+
+/// `log P(gap pattern of a pairwise alignment)` under the pair-HMM — port of
+/// `ts/hmm.ts logPairAlignGapProb`.  `pairs` are `[xPos, yPos]` sorted by xPos
+/// (`lenX` = ancestor/x length, `lenY` = descendant/y length).
+fn log_pair_align_gap_prob(logt: &[[f64; 5]; 5], pairs: &[[usize; 2]], len_x: usize, len_y: usize) -> f64 {
+    const ST_S: usize = 0;
+    const ST_M: usize = 1;
+    const ST_I: usize = 2;
+    const ST_D: usize = 3;
+    const ST_E: usize = 4;
+    let mut log_prob = 0.0f64;
+    let mut prev_x: i64 = -1;
+    let mut prev_y: i64 = -1;
+    let mut prev_state = ST_S;
+    for pr in pairs {
+        let (x, y) = (pr[0] as i64, pr[1] as i64);
+        let gap_x = (x - (prev_x + 1)) as usize;
+        let gap_y = (y - (prev_y + 1)) as usize;
+        log_prob += log_gap_prob(logt, prev_state, ST_M, ST_I, ST_D, gap_x, gap_y);
+        prev_x = x;
+        prev_y = y;
+        prev_state = ST_M;
+    }
+    let fgx = (len_x as i64 - (prev_x + 1)) as usize;
+    let fgy = (len_y as i64 - (prev_y + 1)) as usize;
+    log_prob += log_gap_prob(logt, prev_state, ST_E, ST_I, ST_D, fgx, fgy);
+    log_prob
+}
+
+/// The indel half of the target log-likelihood — the Rust port of `ts/mcmc.ts`
+/// `computeLogIndel` for base TKF92 (`T_indel = 1`):
+///   `Σ_branch logPairAlignGapProb  −  Σ_node (degree(n)−1)·marginalLength(L_n)`.
+/// `lambda`/`mu`/`r` are the TKF92 indel parameters.  Matches `computeLogIndel`
+/// to ~1e-9 (same joint-transition build, same gap-prob 2F1, same libm).
+pub fn engine_log_indel(d: &HistoryData, lambda: f64, mu: f64, r: f64) -> f64 {
+    let h = History::from_data(d);
+    if h.tree.is_empty() {
+        return 0.0;
+    }
+    let mut log_indel = 0.0f64;
+    // Per-branch alignment gap probability (over the branches that carry an
+    // alignment — ts `computeLogIndel` iterates `history.pairwise`).
+    for (&bk, canon) in h.pairwise.iter() {
+        let (lo, hi) = parse_branch(bk);
+        let len = *h.branch_length.get(&bk).unwrap_or(&0.0);
+        let logt = tkf92_joint_log_transition(lambda, mu, r, len);
+        let lx = *h.seq_len.get(&lo).unwrap_or(&0);
+        let ly = *h.seq_len.get(&hi).unwrap_or(&0);
+        log_indel += log_pair_align_gap_prob(&logt, canon, lx, ly);
+    }
+    // Per-node marginal-length correction: −(degree−1)·marginalLength(L_n).
+    for &n in get_tree_nodes(&h.tree).iter() {
+        let deg = degree(n, &h.tree);
+        if deg <= 1 {
+            continue;
+        }
+        let ln = *h.seq_len.get(&n).unwrap_or(&0);
+        log_indel -= (deg as f64 - 1.0) * tkf92_root_length_log_prob(ln, lambda, mu, r);
+    }
+    log_indel
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -334,8 +449,8 @@ mod tests {
             seq_len: vec![(0, 1), (1, 1), (2, 1)],
             seqs: vec![(0, vec![0]), (1, vec![0])],
             pairwise: vec![
-                PairwiseData { anc: 2, desc: 0, pairs: vec![[0, 0]] },
-                PairwiseData { anc: 2, desc: 1, pairs: vec![[0, 0]] },
+                PairwiseData { lo: 0, hi: 2, pairs: vec![[0, 0]] },
+                PairwiseData { lo: 1, hi: 2, pairs: vec![[0, 0]] },
             ],
         };
         // JC69 4-state, uniform pi.

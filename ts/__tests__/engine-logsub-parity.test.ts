@@ -6,11 +6,14 @@
  * whole likelihood/move crosses the WASM boundary once.  Requires the WASM kernel.
  */
 import { parseTreeAndMSA, History } from '../history';
-import { GetTreeNodes, parseBranch, Anc, Desc, canonicalRootOf, Node } from '../tree';
+import { parseBranch } from '../tree';
 import { Alphabet, createDummyAlphabetMapping } from '../sequence';
 import { DenseRateMatrix } from '../submat';
-import { computeLogSub } from '../mcmc';
+import { TKF92Params, TKF92IndelParams } from '../tkf';
+import { computeLogSub, computeLogIndel } from '../mcmc';
 import { getWasmModuleSync } from '../wasm/wasm-loader';
+
+const INDEL: TKF92IndelParams = { lambda: 0.08, mu: 0.1, r: 0.4 };
 
 function dnaGtr(): DenseRateMatrix {
   const m = new DenseRateMatrix(createDummyAlphabetMapping(['A', 'C', 'G', 'T']), [0.3, 0.2, 0.25, 0.25]);
@@ -47,29 +50,24 @@ function gappedProt(): History {
   ]), protAlpha).history;
 }
 
-/** Serialize a History into the Rust `engine::HistoryData` JSON shape. */
+/** Serialize a History into the Rust `engine::HistoryData` JSON shape.  `pairwise`
+ *  is CANONICAL (keyed by `(lo, hi)`, `lo < hi`, `pairs = [[loPos, hiPos]]`) — the
+ *  same orientation `PairwiseAlignmentMap` stores + `computeLogIndel` consumes. */
 function serializeHistory(h: History): string {
-  const nodes = [...GetTreeNodes(h.tree)];
-  const root = canonicalRootOf(nodes);
   const edges: number[][] = [];
   const branchLength: [number, number, number][] = [];
+  const pairwise: { lo: number; hi: number; pairs: number[][] }[] = [];
   for (const bk of h.tree) {
-    const [a, b] = parseBranch(bk);
-    edges.push([a, b]);
-    branchLength.push([a, b, h.branchLength.get(bk)!]);
+    const [lo, hi] = parseBranch(bk);   // parseBranch → [min, max]
+    edges.push([lo, hi]);
+    branchLength.push([lo, hi, h.branchLength.get(bk)!]);
+    const al = h.pairwise.get(lo, hi);  // lo < hi ⇒ canonical stored alignment (x=lo, y=hi)
+    pairwise.push({ lo, hi, pairs: al ? al.getPairs().map(([x, y]) => [x, y]) : [] });
   }
   const seqLen: [number, number][] = [];
   for (const [n, l] of h.seqLen) seqLen.push([n, l]);
   const seqs: [number, number[]][] = [];
   for (const [n, s] of h.seqs) seqs.push([n, [...s]]);
-  const pairwise: { anc: number; desc: number; pairs: number[][] }[] = [];
-  for (const bk of h.tree) {
-    const [i, j] = parseBranch(bk);
-    const anc = Anc([i, j], root, h.tree);
-    const desc = Desc([i, j], root, h.tree);
-    const al = h.pairwise.get(anc, desc);
-    pairwise.push({ anc, desc, pairs: al ? al.getPairs().map(([x, y]) => [x, y]) : [] });
-  }
   return JSON.stringify({ edges, branch_length: branchLength, seq_len: seqLen, seqs, pairwise });
 }
 
@@ -86,23 +84,45 @@ const CASES: Array<{ name: string; hist: () => History; rm: () => DenseRateMatri
   { name: 'gapped protein (uniform pi)', hist: gappedProt, rm: protGtr },
 ];
 
-describe('P2 — Rust engine_log_sub == TS computeLogSub', () => {
-  const mod = getWasmModuleSync() as unknown as { engine_log_sub?: (j: string, q: Float64Array, pi: Float64Array) => number } | null;
-  if (!mod || typeof mod.engine_log_sub !== 'function') {
-    test.skip('WASM engine_log_sub unavailable — build with `npm run build:wasm`', () => {});
+interface EngineWasm {
+  engine_log_sub?: (j: string, q: Float64Array, pi: Float64Array) => number;
+  engine_log_indel?: (j: string, lambda: number, mu: number, r: number) => number;
+}
+
+describe('P2 — Rust engine target log-likelihood == TS (computeLogSub + computeLogIndel)', () => {
+  const mod = getWasmModuleSync() as unknown as EngineWasm | null;
+  if (!mod || typeof mod.engine_log_sub !== 'function' || typeof mod.engine_log_indel !== 'function') {
+    test.skip('WASM engine_* unavailable — build with `npm run build:wasm`', () => {});
     return;
   }
   for (const cse of CASES) {
-    test(`${cse.name}: full-history logSub matches to ~1e-9`, () => {
+    test(`${cse.name}: full-history logSub + logIndel + logTarget match to ~1e-9`, () => {
       const h = cse.hist();
       const rm = cse.rm();
+      const params: TKF92Params = { sub: rm, indel: INDEL };
+      const json = serializeHistory(h);
+
+      // logSub
       const tsLogSub = computeLogSub(h, rm);
       const { q, pi } = qFlatAndPi(rm);
-      const rustLogSub = mod.engine_log_sub!(serializeHistory(h), q, pi);
+      const rustLogSub = mod.engine_log_sub!(json, q, pi);
+
+      // logIndel (computeLogIndel forces T=1 internally via makeTKFLogLikelihoodComponents;
+      // it reads params.indel + the TKF92 joint transition — pass the untempered params).
+      const tsLogIndel = computeLogIndel(h, params);
+      const rustLogIndel = mod.engine_log_indel!(json, INDEL.lambda, INDEL.mu, INDEL.r);
+
+      const dSub = Math.abs(tsLogSub - rustLogSub);
+      const dIndel = Math.abs(tsLogIndel - rustLogIndel);
+      const dTarget = Math.abs((tsLogSub + tsLogIndel) - (rustLogSub + rustLogIndel));
       // eslint-disable-next-line no-console
-      console.log(`[engine-logsub ${cse.name}] TS=${tsLogSub.toFixed(10)} Rust=${rustLogSub.toFixed(10)} Δ=${Math.abs(tsLogSub - rustLogSub).toExponential(2)}`);
+      console.log(`[engine ${cse.name}] logSub Δ=${dSub.toExponential(2)} (TS=${tsLogSub.toFixed(6)}) ` +
+        `logIndel Δ=${dIndel.toExponential(2)} (TS=${tsLogIndel.toFixed(6)}) logTarget Δ=${dTarget.toExponential(2)}`);
       expect(Number.isFinite(rustLogSub)).toBe(true);
-      expect(Math.abs(tsLogSub - rustLogSub)).toBeLessThan(1e-9);
+      expect(Number.isFinite(rustLogIndel)).toBe(true);
+      expect(dSub).toBeLessThan(1e-9);
+      expect(dIndel).toBeLessThan(1e-9);
+      expect(dTarget).toBeLessThan(1e-9);
     });
   }
 });
