@@ -46,6 +46,98 @@ pub fn get_tree_nodes(t: &Tree) -> FxHashSet<Node> {
     nodes
 }
 
+/// Canonical root = the maximum node id (matches TS `canonicalRootOf` /
+/// `BuildMSA`'s `Math.max(...allNodes)`).  Panics on an empty tree — callers
+/// handle the empty case before rooting.
+pub fn canonical_root(t: &Tree) -> Node {
+    let mut root: Option<Node> = None;
+    for &b in t {
+        let (lo, hi) = parse_branch(b);
+        let m = lo.max(hi);
+        root = Some(root.map_or(m, |r| r.max(m)));
+    }
+    root.expect("canonical_root: empty tree")
+}
+
+/// Directed topology (per-node children + parent) rooted at `root`.  Children are
+/// in ASCENDING node-id (CONTENT-CANONICAL) order — NOT the TS `Set`-iteration
+/// order.  The likelihood is child-order-invariant (Felsenstein is commutative
+/// over children; `build_msa` columns are homology-determined), so a canonical
+/// order is used (resume-safe) and the per-node lists are deterministic.
+pub struct Directed {
+    pub children: rustc_hash::FxHashMap<Node, Vec<Node>>,
+    pub parent: rustc_hash::FxHashMap<Node, Node>,
+}
+
+pub fn directed_topology(t: &Tree, root: Node) -> Directed {
+    use rustc_hash::FxHashMap;
+    // Undirected adjacency, built in sorted-branch order + sorted per node, so the
+    // whole structure is a pure function of tree CONTENT (not Set-iteration order).
+    let mut branches: Vec<BranchKey> = t.iter().copied().collect();
+    branches.sort_unstable();
+    let mut adj: FxHashMap<Node, Vec<Node>> = FxHashMap::default();
+    for b in branches {
+        let (i, j) = parse_branch(b);
+        adj.entry(i).or_default().push(j);
+        adj.entry(j).or_default().push(i);
+    }
+    for v in adj.values_mut() {
+        v.sort_unstable();
+    }
+    let mut children: FxHashMap<Node, Vec<Node>> = FxHashMap::default();
+    let mut parent: FxHashMap<Node, Node> = FxHashMap::default();
+    let mut visited: FxHashSet<Node> = FxHashSet::default();
+    // DFS from the root; children[n] accumulate in ascending (adj-sorted) order.
+    let mut stack = vec![root];
+    visited.insert(root);
+    while let Some(n) = stack.pop() {
+        if let Some(neigh) = adj.get(&n) {
+            for &nb in neigh {
+                if !visited.contains(&nb) {
+                    visited.insert(nb);
+                    parent.insert(nb, n);
+                    children.entry(n).or_default().push(nb);
+                    stack.push(nb);
+                }
+            }
+        }
+    }
+    Directed { children, parent }
+}
+
+/// Postorder node ranking (children before parents), children in canonical order.
+/// Any valid postorder yields the same likelihood (the CLV combine is
+/// order-invariant); this one is content-canonical.
+pub fn postorder(t: &Tree, root: Node) -> Vec<Node> {
+    let d = directed_topology(t, root);
+    let mut out = Vec::new();
+    let mut visited: FxHashSet<Node> = FxHashSet::default();
+    fn dfs(n: Node, ch: &rustc_hash::FxHashMap<Node, Vec<Node>>, visited: &mut FxHashSet<Node>, out: &mut Vec<Node>) {
+        visited.insert(n);
+        if let Some(kids) = ch.get(&n) {
+            for &c in kids {
+                if !visited.contains(&c) {
+                    dfs(c, ch, visited, out);
+                }
+            }
+        }
+        out.push(n);
+    }
+    dfs(root, &d.children, &mut visited, &mut out);
+    out
+}
+
+/// The ancestor endpoint of branch `(i,j)` under `root` (the endpoint that is the
+/// parent of the other).  Mirrors TS `Anc`.
+pub fn anc(i: Node, j: Node, dir: &Directed) -> Node {
+    if dir.parent.get(&j) == Some(&i) { i } else { j }
+}
+
+/// The descendant endpoint of branch `(i,j)` under `root`.  Mirrors TS `Desc`.
+pub fn desc(i: Node, j: Node, dir: &Directed) -> Node {
+    if dir.parent.get(&j) == Some(&i) { j } else { i }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

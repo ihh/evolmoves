@@ -1521,6 +1521,21 @@ pub fn felsenstein_batch_updown(
     out
 }
 
+/// P2 engine (doc/plans/rust-port.md §5) — the substitution log-likelihood
+/// `logSub` of a WHOLE History, computed in Rust (`BuildMSA` + rescaled
+/// probability-space Felsenstein), the Rust port of `ts/mcmc.ts computeLogSub`.
+/// `history_json` is the serialized `engine::HistoryData`; `q_row_major` + `pi`
+/// are the single-class reversible rate matrix + equilibrium.  Returns `NaN` on a
+/// malformed payload.  This is the first step of moving the ENGINE (not just the
+/// leaf kernels) into Rust so a whole likelihood/move crosses the boundary once.
+#[wasm_bindgen]
+pub fn engine_log_sub(history_json: &str, q_row_major: &[f64], pi: &[f64]) -> f64 {
+    match serde_json::from_str::<crate::engine::HistoryData>(history_json) {
+        Ok(d) => crate::engine::engine_log_sub(&d, q_row_major, pi),
+        Err(_) => f64::NAN,
+    }
+}
+
 // ============================================================================
 // FSA initial-alignment pipeline — WASM bindings
 // ============================================================================
