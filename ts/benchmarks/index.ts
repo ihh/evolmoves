@@ -9,6 +9,7 @@
  * can be prepared here and run on a box that has BEAST/RevBayes/BAli-Phy.
  */
 
+import '../wasm/node-preload';  // FIRST: WASM loadable under ESM on any Node (ts/wasm/node-preload.ts)
 import * as fs from 'fs';
 import * as path from 'path';
 import { execSync, spawnSync } from 'child_process';

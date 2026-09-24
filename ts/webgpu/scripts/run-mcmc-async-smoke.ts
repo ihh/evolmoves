@@ -5,6 +5,7 @@
  *
  * Run with: `node --import tsx ts/webgpu/scripts/run-mcmc-async-smoke.ts`
  */
+import '../../wasm/node-preload';  // FIRST: WASM loadable under ESM on any Node (ts/wasm/node-preload.ts)
 import { parseNewick } from '../../tree';
 import { SimulateHistory } from '../../simulator';
 import { TKF92Params } from '../../tkf';

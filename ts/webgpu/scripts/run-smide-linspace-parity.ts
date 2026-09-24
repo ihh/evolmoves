@@ -15,6 +15,7 @@
  *
  * Run: node-gpu --import tsx ts/webgpu/scripts/run-smide-linspace-parity.ts
  */
+import '../../wasm/node-preload';  // FIRST: WASM loadable under ESM on any Node (ts/wasm/node-preload.ts)
 import { tryGetHost } from '../host';
 import { SmidePairHMM, SmideStateIndex, SmideStatePath, smideForwardTracebackLinearSpace } from '../../smide';
 import { smideForwardTracebackLinearSpaceWebGPU, smideLinearSpaceScoreWebGPU } from '../dispatchers/smide-linspace';

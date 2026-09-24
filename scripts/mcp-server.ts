@@ -12,6 +12,7 @@
  * check_composition, build_run) are all read-only / pure-build — no run is launched, nothing is
  * posted to the ledger (the human-in-the-loop rail; see ts/mcp/server.ts).
  */
+import '../ts/wasm/node-preload';  // FIRST: WASM loadable under ESM on any Node (ts/wasm/node-preload.ts)
 import { runStdioServer } from '../ts/mcp/server';
 
 runStdioServer().catch((err) => {

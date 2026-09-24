@@ -6,6 +6,7 @@
  * path (`felsensteinMSALogLikelihood`), confirms they match at
  * atol = 1e-3.
  */
+import '../../wasm/node-preload';  // FIRST: WASM loadable under ESM on any Node (ts/wasm/node-preload.ts)
 import { parseNewick } from '../../tree';
 import { SimulateHistory } from '../../simulator';
 import { TKF92Params } from '../../tkf';

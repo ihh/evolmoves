@@ -14,6 +14,7 @@
  * Run:  node --import tsx ts/webgpu/scripts/run-bmtr-batched-weights-parity.ts
  * SKIPs cleanly (exit 0) when no GPU host is present.  process.exit(0) sidesteps the Dawn teardown hang.
  */
+import '../../wasm/node-preload';  // FIRST: WASM loadable under ESM on any Node (ts/wasm/node-preload.ts)
 import { pruneGraftDeferredForward } from '../../mcmc';
 import { batchedDeferredWeights } from '../../reattach-marginal';
 import { enumerateAttachmentCandidates, neighboursOf } from '../../mcmc-runner';

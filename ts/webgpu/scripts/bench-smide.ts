@@ -7,6 +7,7 @@
  *
  * Run: node-gpu --import tsx ts/webgpu/scripts/bench-smide.ts
  */
+import '../../wasm/node-preload';  // FIRST: WASM loadable under ESM on any Node (ts/wasm/node-preload.ts)
 import { tryGetHost } from '../host';
 import { smideForwardWebGPU } from '../dispatchers/smide';
 import { makeSmideForward, setForceTsFallback } from '../../wasm/smide-wasm';

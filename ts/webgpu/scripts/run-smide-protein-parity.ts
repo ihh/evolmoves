@@ -12,6 +12,7 @@
  *
  * Exits 0 (PASS) or 1 (FAIL).
  */
+import '../../wasm/node-preload';  // FIRST: WASM loadable under ESM on any Node (ts/wasm/node-preload.ts)
 import { TKF92JointPairHMM, TKF92Params } from '../../tkf';
 import { DenseRateMatrix } from '../../submat';
 import { createDummyAlphabetMapping } from '../../sequence';

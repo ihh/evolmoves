@@ -13,6 +13,7 @@
  * site-classes Kc∈{1,2,3}, field size L∈{2,3,4}, alphabet A∈{2..5}, leaf counts 2..5, varying
  * eta/rhoChain).  Skips (exit 0) when no WebGPU adapter is present.
  */
+import '../../wasm/node-preload';  // FIRST: WASM loadable under ESM on any Node (ts/wasm/node-preload.ts)
 import {
     tryGetHost,
     storageBuffer,

@@ -13,6 +13,7 @@
  * Skip-on-no-GPU: prints "SKIP" and exits 0 if `tryGetHost()` is null.
  * Otherwise exits 0 on PASS, 1 on FAIL.
  */
+import '../../wasm/node-preload';  // FIRST: WASM loadable under ESM on any Node (ts/wasm/node-preload.ts)
 import {
     tryGetHost,
     storageBuffer,

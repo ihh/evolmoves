@@ -22,6 +22,7 @@
  * Run by scripts/test-gpu.sh (under tsx; the GPU sits idle).  Judge by the
  * printed PASS/FAIL sentinel.
  */
+import '../../wasm/node-preload';  // FIRST: WASM loadable under ESM on any Node (ts/wasm/node-preload.ts)
 import { seededRNG } from '../../rng';
 import { sampleUniformSimplex, Real } from '../../mathutil';
 import { BranchLengthMap } from '../../tree';

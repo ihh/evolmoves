@@ -13,6 +13,7 @@
  * Run: node-gpu --import tsx ts/webgpu/scripts/run-smide-scalar-parity.ts
  * Judge by the printed PASS/FAIL sentinel (teardown may SIGSEGV post-success).
  */
+import '../../wasm/node-preload';  // FIRST: WASM loadable under ESM on any Node (ts/wasm/node-preload.ts)
 import { tryGetHost } from '../host';
 import { smideForwardWebGPU } from '../dispatchers/smide';
 import { SmideForwardMatrix, SmideStateIndex } from '../../smide';

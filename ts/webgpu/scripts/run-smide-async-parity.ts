@@ -11,6 +11,7 @@
  *
  * Run: node-gpu --import tsx ts/webgpu/scripts/run-smide-async-parity.ts
  */
+import '../../wasm/node-preload';  // FIRST: WASM loadable under ESM on any Node (ts/wasm/node-preload.ts)
 import { TKF92JointPairHMM, TKF92Params } from '../../tkf';
 import { DenseRateMatrix } from '../../submat';
 import { createDummyAlphabetMapping } from '../../sequence';

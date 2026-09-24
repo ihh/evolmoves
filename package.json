@@ -4,7 +4,9 @@
   "description": "",
   "main": "index.js",
   "type": "module",
-  "sideEffects": false,
+  "sideEffects": [
+    "./ts/wasm/node-preload.ts"
+  ],
   "exports": {
     ".": {
       "browser": "./ts/browser.ts",

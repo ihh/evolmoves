@@ -11,6 +11,7 @@
  *
  * Run: node --import tsx ts/webgpu/scripts/run-fsa-viterbi-parity.ts
  */
+import '../../wasm/node-preload';  // FIRST: WASM loadable under ESM on any Node (ts/wasm/node-preload.ts)
 import { buildPairHMMParams, PairHMMParams } from '../../fsa/pair_fb';
 import { pairViterbi } from '../../fsa/viterbi_sl';
 import { pairViterbiLinearSpaceWgsl } from '../dispatchers/fsa-viterbi';

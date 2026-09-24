@@ -3,6 +3,7 @@
  * matrix prefix-scan.  Mirrors `rust/tests/wgpu_triad_prefix_scan_parity.rs`
  * with the 8×5×5 varying-matrix fixture.  atol = 1e-3.
  */
+import '../../wasm/node-preload';  // FIRST: WASM loadable under ESM on any Node (ts/wasm/node-preload.ts)
 import {
     tryGetHost,
     storageBuffer,

@@ -7,6 +7,7 @@
  *
  * Run: `tsx ts/ledger/server.ts` (PORT, LEDGER_ANCHORS="pubkeyHex:weight,..." env).
  */
+import '../wasm/node-preload';  // FIRST: WASM loadable under ESM on any Node (ts/wasm/node-preload.ts)
 import { createServer, type Server, type IncomingMessage, type ServerResponse } from 'node:http';
 import { InMemoryStore, type StoragePort } from './storage';
 import { SqliteStore } from './sqlite-store';

@@ -62,59 +62,61 @@ type WasmExports = Record<string, unknown>;
 let nodeModule: WasmExports | null = null;
 let nodeTriedLoad = false;
 
-/** Load the `--target nodejs` package synchronously (first call only), lazily
- *  constructing `createRequire` INSIDE this guarded body so no `module` /
- *  `fs` / `path` import fires at module-evaluation time (which would break a
- *  browser bundle).  Node-only; never reached in a browser (see
- *  {@link getWasmModuleSync}). */
+/** Obtain Node's `createRequire` synchronously, from whichever source this host offers:
+ *  1. a bare `require` (CJS — jest via @swc);
+ *  2. `process.getBuiltinModule` (ESM on Node ≥ 20.16 / 22.3);
+ *  3. the stash left by `ts/wasm/node-preload.ts` (ESM on OLDER Node — the entry point imports the
+ *     preload first).
+ *  Returns null with a reason when none is available.  Node-only; never reached in a browser. */
+type CreateRequire = typeof import('module').createRequire;
+function nodeCreateRequire(): { createRequire: CreateRequire | null; reason: string } {
+    try {
+        // eslint-disable-next-line @typescript-eslint/no-var-requires, @typescript-eslint/no-require-imports
+        return { createRequire: (require('module') as typeof import('module')).createRequire, reason: '' };
+    } catch { /* ESM: bare `require` is undefined */ }
+    const gbm = (process as unknown as { getBuiltinModule?: (n: string) => unknown }).getBuiltinModule;
+    if (typeof gbm === 'function') {
+        return { createRequire: (gbm('module') as typeof import('module')).createRequire, reason: '' };
+    }
+    const stashed = (globalThis as unknown as { __evolmovesNodeCreateRequire?: CreateRequire })
+        .__evolmovesNodeCreateRequire;
+    if (typeof stashed === 'function') return { createRequire: stashed, reason: '' };
+    return {
+        createRequire: null,
+        reason: `ESM entry point on Node ${process.versions.node} (< 20.16, no process.getBuiltinModule) `
+            + `did not import 'ts/wasm/node-preload' first — add it as the entry point's FIRST import, `
+            + `or run on Node >= 20.16`,
+    };
+}
+
+/** Load the `--target nodejs` package synchronously (first call only).  Node-only; never reached in a
+ *  browser (see {@link getWasmModuleSync}).  A failure is never silent (Ian's rule): it warns loudly
+ *  with the ACTUAL cause (unreachable `createRequire` vs a missing build), and the CLI refuses the run
+ *  unless `--allow-ts-fallback`. */
 function loadNodeWasm(): WasmExports | null {
     if (nodeTriedLoad) return nodeModule;
     nodeTriedLoad = true;
-    let requireErr = '';
-    try {
-        // CJS path (jest via @swc): bare `require` exists here.
-        // eslint-disable-next-line @typescript-eslint/no-var-requires, @typescript-eslint/no-require-imports
-        const { createRequire } = require('module') as typeof import('module');
-        // eslint-disable-next-line @typescript-eslint/no-var-requires, @typescript-eslint/no-require-imports
-        const path = require('path') as typeof import('path');
-        // eslint-disable-next-line @typescript-eslint/no-var-requires, @typescript-eslint/no-require-imports
-        const fs = require('fs') as typeof import('fs');
-        const nodeRequire = createRequire(import.meta.url);
-        const here = path.dirname(new URL(import.meta.url).pathname);
-        const pkg = path.resolve(here, '../../rust/pkg/evolmoves.js');
-        if (!fs.existsSync(pkg)) { nodeModule = null; requireErr = `pkg missing: ${pkg}`; }
-        else nodeModule = nodeRequire(pkg) as WasmExports;
-    } catch (e) {
-        // ESM path (tsx / node --import tsx): bare `require` is undefined; use process.getBuiltinModule.
-        requireErr = (e as Error).message;
-        nodeModule = loadNodeWasmESM();
+    let why = '';
+    const { createRequire, reason } = nodeCreateRequire();
+    if (createRequire === null) {
+        why = reason;
+    } else {
+        try {
+            const nodeRequire = createRequire(import.meta.url);
+            const path = nodeRequire('path') as typeof import('path');
+            const fs = nodeRequire('fs') as typeof import('fs');
+            const here = path.dirname(new URL(import.meta.url).pathname);
+            const pkg = path.resolve(here, '../../rust/pkg/evolmoves.js');
+            if (!fs.existsSync(pkg)) why = `${pkg} is missing — rebuild with 'npm run build:wasm'`;
+            else nodeModule = nodeRequire(pkg) as WasmExports;
+        } catch (e) {
+            why = `loading rust/pkg/evolmoves.js threw: ${(e as Error).message} — rebuild with 'npm run build:wasm'`;
+        }
     }
-    // Ian's rule: a fallback must never be silent.  If BOTH paths failed, WASM is unavailable and the WHOLE
-    // run drops to the reference TypeScript kernel — announce it loudly (or throw under EVOLMOVES_REQUIRE_WASM).
     if (nodeModule === null && !isBrowser()) {
-        warnAccelFallback('wasm-kernel (all DP engines)', 'ts',
-            `could not load rust/pkg/evolmoves.js (require: ${requireErr || 'n/a'}; ESM path also failed). `
-            + `Rebuild with 'npm run build:wasm'`);
+        warnAccelFallback('wasm-kernel (all DP engines)', 'ts', `could not load the WASM kernel: ${why}`);
     }
     return nodeModule;
-}
-
-// ESM-safe loader via process.getBuiltinModule (no bare `require`).
-function loadNodeWasmESM(): WasmExports | null {
-    try {
-        const gbm = (process as unknown as { getBuiltinModule?: (n: string) => unknown }).getBuiltinModule;
-        if (!gbm) return null;
-        const mod = gbm('module') as typeof import('module');
-        const path = gbm('path') as typeof import('path');
-        const fs = gbm('fs') as typeof import('fs');
-        const nodeRequire = mod.createRequire(import.meta.url);
-        const here = path.dirname(new URL(import.meta.url).pathname);
-        const pkg = path.resolve(here, '../../rust/pkg/evolmoves.js');
-        if (!fs.existsSync(pkg)) return null;
-        return nodeRequire(pkg) as WasmExports;
-    } catch {
-        return null;   // the caller (loadNodeWasm) warns loudly if BOTH paths ended null
-    }
 }
 
 // ---------------------------------------------------------------------------

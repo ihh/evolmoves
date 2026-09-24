@@ -10,6 +10,7 @@
  * NOT a parity/correctness check (timings vary by run + load) — it is a tool, so
  * it is intentionally NOT part of scripts/test-gpu.sh.
  */
+import '../../wasm/node-preload';  // FIRST: WASM loadable under ESM on any Node (ts/wasm/node-preload.ts)
 import { profileForwardThresholds } from '../profile-forward';
 
 function fmt(v: number | null): string {

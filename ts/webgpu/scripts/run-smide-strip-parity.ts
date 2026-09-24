@@ -11,6 +11,7 @@
  *
  * Run: node-gpu --import tsx ts/webgpu/scripts/run-smide-strip-parity.ts
  */
+import '../../wasm/node-preload';  // FIRST: WASM loadable under ESM on any Node (ts/wasm/node-preload.ts)
 import { tryGetHost, storageBuffer, emptyStorageBuffer, uniformBuffer, readBufferF32, loadShader, WebGPUHost } from '../host';
 import { SmidePairHMM, SmideForwardMatrix, SmideStateIndex } from '../../smide';
 import { FullEnvelope } from '../../envelope';

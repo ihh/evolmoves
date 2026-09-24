@@ -11,6 +11,9 @@
  *   npx ts-node ts/cli/evolmoves.ts -i input.stk -m model.json -n 5000 -o output.stk --trace trace.tsv
  */
 
+// MUST be the first import: makes the WASM kernel loadable under ESM on every Node version (before
+// `mathutil`/`detmath` bind their transcendentals at module load).  See ts/wasm/node-preload.ts.
+import '../wasm/node-preload';
 import { Util } from '../mathutil';
 import { Command } from 'commander';
 import * as fs from 'fs';
@@ -54,6 +57,7 @@ import { setGpuPolicy, setSubgroupsDisabled, setGpuExplicitlyRequested } from '.
 import { setDebugFlags, DEBUG_CHANNELS } from '../debug-flags';
 import { summarizeTierUsage, setRequiredTier } from '../tier-usage';
 import { wasmAvailable } from '../wasm/smide-wasm';
+import { detMathDeterministic } from '../detmath';
 import { initialAlignmentPipelineAuto } from '../wasm/fsa-wasm';
 import { decodeMEA, ConsensusResult, MEAObjective } from '../consensus';
 import { fsaConsensusFromTrace } from '../fsa-consensus';
@@ -682,8 +686,18 @@ async function executeMcmcRun(opts: any): Promise<void> {
             setRequiredTier('wasm');
             if (!wasmAvailable()) {
                 process.stderr.write(
-                    `❌ EvolMoves: the WASM-accelerated kernel is unavailable — rebuild it with 'npm run build:wasm', `
+                    `❌ EvolMoves: the WASM-accelerated kernel is unavailable (the ⚠ line above gives the cause), `
                     + `or pass --allow-ts-fallback to run on the ~2× slower (bit-identical) TypeScript reference.\n`);
+                process.exit(1);
+            }
+            // The det-math substrate binds ONCE, eagerly at module load: if WASM was not loadable at that
+            // moment (e.g. the entry point skipped ts/wasm/node-preload) it settles on native Math.* for good,
+            // even if the kernel loads later — and the run would NOT be bit-exact despite the wasm-f64 banner.
+            if (!detMathDeterministic()) {
+                process.stderr.write(
+                    `❌ EvolMoves: the deterministic transcendentals are on the native Math.* fallback (WASM was not `
+                    + `loadable when ts/detmath.ts initialised) — the run would not be bit-exact.  Pass `
+                    + `--allow-ts-fallback to run anyway.\n`);
                 process.exit(1);
             }
         }

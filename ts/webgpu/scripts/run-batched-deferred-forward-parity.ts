@@ -7,6 +7,7 @@
  *
  *   npx tsx ts/webgpu/scripts/run-batched-deferred-forward-parity.ts   (via node-gpu for the GPU path)
  */
+import '../../wasm/node-preload';  // FIRST: WASM loadable under ESM on any Node (ts/wasm/node-preload.ts)
 import { LogProfile } from '../../felsenstein';
 import { TKF92Params } from '../../tkf';
 import { DenseRateMatrix } from '../../submat';

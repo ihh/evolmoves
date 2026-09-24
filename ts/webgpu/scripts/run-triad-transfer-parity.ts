@@ -7,6 +7,7 @@
  * Run: node-gpu --import tsx ts/webgpu/scripts/run-triad-transfer-parity.ts
  * Judge by the printed PASS/FAIL sentinel.
  */
+import '../../wasm/node-preload';  // FIRST: WASM loadable under ESM on any Node (ts/wasm/node-preload.ts)
 import { tryGetHost, storageBuffer, emptyStorageBuffer, uniformBuffer, readBufferF32, loadShader } from '../host';
 import { triadTransferScanWebGPU } from '../dispatchers/triad';
 import { TriadHMM, TKF92Params } from '../../tkf';

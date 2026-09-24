@@ -13,6 +13,7 @@
  * Run: npm run test:webgpu:fsa-fb   (or:
  *      node --import tsx ts/webgpu/scripts/run-fsa-pair-fb-parity.ts )
  */
+import '../../wasm/node-preload';  // FIRST: WASM loadable under ESM on any Node (ts/wasm/node-preload.ts)
 import { buildPairHMMParams, forwardBackward } from '../../fsa/pair_fb';
 import {
     pairFbLogZWgsl, pairFbLogZWgslViaBackward,

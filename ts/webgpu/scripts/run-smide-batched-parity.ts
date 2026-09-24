@@ -7,6 +7,7 @@
  * SKIPs cleanly (exit 0) when no GPU host is available (bare node/tsx ⇒ WASM-only).
  * process.exit(0) at the end sidesteps the Dawn-Node teardown hang.
  */
+import '../../wasm/node-preload';  // FIRST: WASM loadable under ESM on any Node (ts/wasm/node-preload.ts)
 import { SmidePairHMM, SmideStateIndex, forwardLikelihoodLinearSpace, makeSmideLinSpaceCtx } from '../../smide';
 import { FullEnvelope } from '../../envelope';
 import { LogProfile } from '../../felsenstein';

@@ -9,6 +9,7 @@
  * class weights — exercises the block-confined inner loop + the observed→
  * all-classes leaf expansion (Phase 4).  Both at atol = 1e-3.
  */
+import '../../wasm/node-preload';  // FIRST: WASM loadable under ESM on any Node (ts/wasm/node-preload.ts)
 import {
     tryGetHost,
     storageBuffer,

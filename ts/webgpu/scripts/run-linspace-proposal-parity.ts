@@ -23,6 +23,7 @@
  *
  * Run: node-gpu --import tsx ts/webgpu/scripts/run-linspace-proposal-parity.ts
  */
+import '../../wasm/node-preload';  // FIRST: WASM loadable under ESM on any Node (ts/wasm/node-preload.ts)
 import { tryGetHost } from '../host';
 import { parseNewick, parseBranch } from '../../tree';
 import { SimulateHistory } from '../../simulator';
