@@ -49,13 +49,32 @@ references** (grep `doc/`, `CLAUDE.md`, `README.md`, code comments) when you mov
 
 ## Current state (last updated 2026-09-24)
 
-The MCMC kernel is validated and the fast suite (`npm test`) is fully green (~2910 tests / 327 suites, ~5 min; `ledger-dynamodb-store` skips all its tests and can keep jest from exiting — kill it if the summary never prints).
+The MCMC kernel is validated and the fast suite (`npm test`) is fully green (~2913 tests / 327 suites, ~5 min; `ledger-dynamodb-store` skips all its tests and can keep jest from exiting — kill it if the summary never prints).
 Four env-dependent suites are now EXCLUDED from the default run (they failed on optional setup, never on kernel
 changes — the chronic "4 failed suites" noise): `benchmarks.test` (needs fixtures on disk), `ledger-sqlite-store`
 (needs the `better-sqlite3` native binding), `mcp-server` (needs the `@modelcontextprotocol/sdk` dev-dep), and
 `ts/benchmarks/spec.ts` (a type/data module with no tests, permanently excluded). Run the first three, with their
 setup in place, via **`npm run test:env`** (or target one by name); `npm run test:all` still runs everything.
 Recent landmarks (do **not** re-open these as if open — they are done):
+
+### Rust-port P0 ("close the kernel gaps") — P0.1 + P0.3 SHIPPED, P0.2 measured-skip (2026-09-24)
+- Plan `doc/plans/rust-port.md` §5; outcome `doc/findings/rust-port-p0-2026-09-24.md`. Rust stays the production
+  ENGINE, TS the executable spec.
+- **P0.1** — `felsenstein_batch_columns_log_profile` (the last log-space Felsenstein WASM export, biggest single
+  WASM consumer; drives `logHistoryRootPSWM`) → **probability space**. Added `column_log_profile_probspace_into`
+  (shared prune extracted from `column_log_prob_probspace`; per-symbol read-out `ln(clv_root)+log_scale_root`).
+  WASM signature unchanged ⇒ drop-in. Machine-precision (~1e-12, NOT byte-identical to log-space), so the two
+  logHR goldens (branch-length-migration / attachment-proposal) were re-baselined at the ULP (logHR_bits only, no
+  accept/moveType flip). 2.73×/col at A=20.
+- **P0.3** — the reversible `exp(Q·t)` eigensolve was ALREADY Rust (d8de9501); shipped the residual mathjs-wrapper
+  strip: `ReversibleExp::log_exp_at` = `ln(max(exp(Q·t),0))` in one WASM crossing + `RateMatrix.logExpBlocks?`
+  (Dense via the WASM handle / mathjs fallback, memoised in `logExpCache`; Blocky per-class; Tabulated logs its
+  interpolant); `precomputeFelsensteinParams` routes to it. **BIT-IDENTICAL** (same exp bytes, same wasm libm ln,
+  same `max(·,0)` clamp) ⇒ goldens UNCHANGED; 3.61× on the log-transition build (LG08 A=20 cache-miss).
+- **P0.2** (batch `det_log_sum_exp`) — MEASURED 1.3–2.3× SLOWER (per-call `number[]`→`&[f64]` alloc/copy/free >
+  the fewer-crossings saving; per-scalar `det_exp` allocates nothing) ⇒ **skipped** (reverted the dead code). P0.3
+  already moved the biggest per-cell `det_ln` source (the `log(exp(Q·t))` loop) into Rust. NEXT is P1 (regraft
+  machinery in Rust) — a larger, separate effort, gated on building the incremental-CLV TS reference first.
 
 ### ⚠ The "EvolMoves mixes topology worse than BAli-Phy" claim is a FALSE ALARM — do NOT re-open (2026-09-24)
 - **Canonical:** `doc/findings/baliphy-mixing-gap-false-alarm-2026-09-24.md`. Every time this is traced, EvolMoves
