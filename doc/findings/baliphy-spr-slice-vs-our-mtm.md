@@ -1,5 +1,7 @@
 # bali-phy's SPR vs. our time-valid MTM — why ours froze on BB12029
 
+> **⚠ Superseded on the BAli-Phy comparison (2026-09-24).** Any reading here that EvolMoves' topology moves accept less often, or mix worse per attempt, than BAli-Phy's is a known false alarm: see `doc/findings/baliphy-mixing-gap-false-alarm-2026-09-24.md`. In short, BAli-Phy's SPR `X0` statistic is not a topology-change rate, per-sample lag-RF compares one full BAli-Phy sweep with single EvolMoves moves, and the only measured gap is runtime per attempt. The measurements below stand as recorded; the cross-tool interpretation does not.
+
 > **CORRECTION (2026-06-18, after reading the full SPR source).** My first pass
 > below called the *length slice* bali-phy's move. That is its **minority (25%)**
 > variant. bali-phy's **main** SPR (`sample_SPR_flat_one`→`sample_SPR`,

@@ -1,5 +1,7 @@
 # BAli-Phy's SPR proposer — authoritative source reference (for EvolMoves)
 
+> **⚠ Superseded on the BAli-Phy comparison (2026-09-24).** Any reading here that EvolMoves' topology moves accept less often, or mix worse per attempt, than BAli-Phy's is a known false alarm: see `doc/findings/baliphy-mixing-gap-false-alarm-2026-09-24.md`. In short, BAli-Phy's SPR `X0` statistic is not a topology-change rate, per-sample lag-RF compares one full BAli-Phy sweep with single EvolMoves moves, and the only measured gap is runtime per attempt. The measurements below stand as recorded; the cross-tool interpretation does not.
+
 _Author: investigation agent, 2026-06-20. Pure source read (no build/run) of the
 bali-phy fork at `~/baliphy/src` (files dated 2026-06-09; `sample-topology-SPR.cc`
 2026-06-18). All `file:line` citations are to that working copy. This supersedes

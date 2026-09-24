@@ -41,6 +41,8 @@ export type ResolveInvocation = (adapter: ToolAdapter) => string | null;
 export interface ToolRun {
     tool: string;
     displayName: string;
+    /** What one of this tool's iterations is (see ToolAdapter.iterationUnit). */
+    iterationUnit: string;
     status: 'ran' | 'skipped-not-applicable' | 'skipped-not-installed' | 'error';
     message?: string;
     wallSeconds?: number;
@@ -88,13 +90,13 @@ export async function runBenchmark(
 
     for (const adapter of adapters) {
         if (!adapter.appliesTo(c)) {
-            tools.push({ tool: adapter.name, displayName: adapter.displayName, status: 'skipped-not-applicable', emit: adapter.emit(c, ctx), message: c.fixedAlignment ? 'n/a' : 'cannot co-sample the alignment' });
+            tools.push({ tool: adapter.name, displayName: adapter.displayName, iterationUnit: adapter.iterationUnit, status: 'skipped-not-applicable', emit: adapter.emit(c, ctx), message: c.fixedAlignment ? 'n/a' : 'cannot co-sample the alignment' });
             continue;
         }
         const invocation = opts.resolve(adapter);
         if (invocation === null) {
             const emit = emitInto(adapter, c, ctx, opts.runDir, `{${adapter.name.toUpperCase()}}`);
-            tools.push({ tool: adapter.name, displayName: adapter.displayName, status: 'skipped-not-installed', emit, message: `not installed (tried: ${adapter.binaryCandidates().join(', ')}) — config emitted` });
+            tools.push({ tool: adapter.name, displayName: adapter.displayName, iterationUnit: adapter.iterationUnit, status: 'skipped-not-installed', emit, message: `not installed (tried: ${adapter.binaryCandidates().join(', ')}) — config emitted` });
             continue;
         }
         const emit = emitInto(adapter, c, ctx, opts.runDir, invocation);
@@ -122,9 +124,9 @@ export async function runBenchmark(
                 perQuantity[qy] = { essPerSecond: essPerSecond(vals, wallSeconds), essPerIteration: st.ess / iterSpan, iterations: iterSpan, mean: st.mean, ess: st.ess, mcse: st.mcse, n: st.n };
                 samples[qy] = vals;
             }
-            tools.push({ tool: adapter.name, displayName: adapter.displayName, status: 'ran', wallSeconds, perQuantity, samples, emit });
+            tools.push({ tool: adapter.name, displayName: adapter.displayName, iterationUnit: adapter.iterationUnit, status: 'ran', wallSeconds, perQuantity, samples, emit });
         } catch (e) {
-            tools.push({ tool: adapter.name, displayName: adapter.displayName, status: 'error', message: String((e as Error).message ?? e), emit });
+            tools.push({ tool: adapter.name, displayName: adapter.displayName, iterationUnit: adapter.iterationUnit, status: 'error', message: String((e as Error).message ?? e), emit });
         }
     }
 

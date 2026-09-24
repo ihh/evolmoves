@@ -30,6 +30,7 @@ function substModelBlock(c: BenchmarkCase): string {
 export const revbayesAdapter: ToolAdapter = {
     name: 'revbayes',
     displayName: 'RevBayes',
+    iterationUnit: 'ONE pass of the move schedule (Σ move weights proposals)',
 
     appliesTo(c: BenchmarkCase) { return c.fixedAlignment; },
 

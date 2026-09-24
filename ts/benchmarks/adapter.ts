@@ -28,6 +28,13 @@ export interface ToolAdapter {
     /** Display name for reports. */
     readonly displayName: string;
     /**
+     * What ONE of this tool's MCMC "iterations" is.  Tools disagree wildly (a single proposal vs a full
+     * sweep over every move), so per-iteration figures are NOT comparable across tools without this — the
+     * report prints it next to every per-iteration number.  See
+     * doc/findings/baliphy-mixing-gap-false-alarm-2026-09-24.md.
+     */
+    readonly iterationUnit: string;
+    /**
      * Whether this tool CAN run the case at all (independent of whether the binary is installed).
      * BEAST2/RevBayes cannot co-sample the alignment, so they return false for `fixedAlignment:false`.
      */

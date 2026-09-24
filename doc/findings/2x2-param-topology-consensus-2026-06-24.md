@@ -1,5 +1,7 @@
 # 2×2: does parameter and/or topology sampling improve consensus alignment accuracy?
 
+> **⚠ Superseded on the BAli-Phy comparison (2026-09-24).** Any reading here that EvolMoves' topology moves accept less often, or mix worse per attempt, than BAli-Phy's is a known false alarm: see `doc/findings/baliphy-mixing-gap-false-alarm-2026-09-24.md`. In short, BAli-Phy's SPR `X0` statistic is not a topology-change rate, per-sample lag-RF compares one full BAli-Phy sweep with single EvolMoves moves, and the only measured gap is runtime per attempt. The measurements below stand as recorded; the cross-tool interpretation does not.
+
 **Date:** 2026-06-24. **Harness:** `scripts/balibase-2x2-consensus.sh` (#177).
 **Design:** 4 BAliBASE families × {`none`, `tree`, `param`, `both`}, replica exchange
 (7 rungs, hot 5.66), **target cold-chain align-ESS 30**, MEA consensus, scored

@@ -23,6 +23,7 @@ function q(s: string): string { return `"${s}"`; }
 export const evolmovesAdapter: ToolAdapter = {
     name: 'evolmoves',
     displayName: 'EvolMoves',
+    iterationUnit: 'ONE proposal (a single move)',
 
     appliesTo() { return true; },   // fixed OR joint alignment — EvolMoves does both
 

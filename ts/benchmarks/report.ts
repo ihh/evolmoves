@@ -48,17 +48,19 @@ export function renderReport(r: BenchmarkResult, machine: MachineTag): string {
     // --- Move quality: ESS per 1000 MCMC iterations (speed-independent) ---
     L.push('## Move quality — effective samples per 1,000 MCMC iterations');
     L.push('');
-    L.push('ESS per 1,000 iterations ACTUALLY run (from each trace\'s index column) — isolates move / statistical efficiency from raw code speed (the ESS/second table above). A tool that ran fewer iterations (e.g. an early stop) is scored on the iterations it did, so this is the fair per-move comparison (e.g. EvolMoves vs BAli-Phy).');
+    L.push('ESS per 1,000 iterations ACTUALLY run (from each trace\'s index column), scored on the iterations each tool did (e.g. after an early stop).');
+    L.push('');
+    L.push('**⚠ Not comparable ACROSS tools as-is.** An "iteration" is a tool-defined unit (see the column): one proposal for EvolMoves/BEAST2, a whole move schedule for RevBayes, a full sweep over every move for BAli-Phy. Compare tools by ESS/second (above), or per iteration only WITHIN one tool. Mis-reading this table (and BAli-Phy\'s SPR `X0` statistic) is how the recurring "EvolMoves mixes topology worse than BAli-Phy" false alarm keeps returning — see `doc/findings/baliphy-mixing-gap-false-alarm-2026-09-24.md`.');
     L.push('');
     if (r.tools.some((t) => t.status === 'ran')) {
-        L.push(`| Tool | iters run | ${activeQ.join(' | ')} | **worst** |`);
-        L.push(`|---|--:|${activeQ.map(() => '--:').join('|')}|--:|`);
+        L.push(`| Tool | one iteration = | iters run | ${activeQ.join(' | ')} | **worst** |`);
+        L.push(`|---|---|--:|${activeQ.map(() => '--:').join('|')}|--:|`);
         for (const t of r.tools) {
             if (t.status !== 'ran') continue;
             const iters = activeQ.map((q) => t.perQuantity?.[q]?.iterations).find((x) => x != null) ?? NaN;
             const cells = activeQ.map((q) => (t.perQuantity?.[q] ? fmt(t.perQuantity[q].essPerIteration * 1000) : '—'));
             const worst = Math.min(...activeQ.map((q) => t.perQuantity?.[q]?.essPerIteration ?? Infinity).filter((x) => Number.isFinite(x))) * 1000;
-            L.push(`| ${t.displayName} | ${fmt(iters, 0)} | ${cells.join(' | ')} | **${fmt(worst)}** |`);
+            L.push(`| ${t.displayName} | ${t.iterationUnit ?? '?'} | ${fmt(iters, 0)} | ${cells.join(' | ')} | **${fmt(worst)}** |`);
         }
     }
     L.push('');

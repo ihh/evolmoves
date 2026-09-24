@@ -22,6 +22,7 @@ const SMODEL: Record<SubstModel, string> = {
 export const baliphyAdapter: ToolAdapter = {
     name: 'baliphy',
     displayName: 'BAli-Phy',
+    iterationUnit: 'ONE full sweep (every alignment/branch/parameter move + ~0.5·√#branches+1 SPR-all, SPR-path/flat and NNI attempts)',
 
     appliesTo() { return true; },   // BAli-Phy does both fixed (--imodel=none) and joint
 

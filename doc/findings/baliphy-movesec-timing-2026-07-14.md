@@ -1,5 +1,7 @@
 # Moves/sec + per-move-type timing vs BAli-Phy (globins, 2026-07-14)
 
+> **Canonical summary (2026-09-24):** `doc/findings/baliphy-mixing-gap-false-alarm-2026-09-24.md`, which confirms this finding's conclusion: the gap is runtime per attempt, not acceptance. The memories cited below are machine-local and may be missing; that file is the in-repo record.
+
 One matched, CPU-isolated run to (a) establish our mean wall-time per move type and (b) place our
 moves/sec + topology-mixing/sec against BAli-Phy.  After this, rely on **ESS/move + the per-move-type
 time calibration below** rather than re-timing (reattachMtm cost is ∝ K, batchReattach ∝ N).

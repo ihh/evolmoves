@@ -1,5 +1,7 @@
 # BB12029 topology-freeze — systematic DIAGNOSIS plan (2026-06-20)
 
+> **⚠ Superseded on the BAli-Phy comparison (2026-09-24).** Any reading here that EvolMoves' topology moves accept less often, or mix worse per attempt, than BAli-Phy's is a known false alarm: see `doc/findings/baliphy-mixing-gap-false-alarm-2026-09-24.md`. In short, BAli-Phy's SPR `X0` statistic is not a topology-change rate, per-sample lag-RF compares one full BAli-Phy sweep with single EvolMoves moves, and the only measured gap is runtime per attempt. The measurements below stand as recorded; the cross-tool interpretation does not.
+
 **Mode: DIAGNOSIS ONLY. No fixes proposed until a factor is rigorously isolated.**
 
 ## The anomaly to explain

@@ -47,15 +47,28 @@ Move a doc onward **as its status changes** (don't let completed work pile up in
 or applied amendments in `proposals/`), prefer `git mv`, and **fix its in-repo path
 references** (grep `doc/`, `CLAUDE.md`, `README.md`, code comments) when you move it.
 
-## Current state (last updated 2026-07-15)
+## Current state (last updated 2026-09-24)
 
-The MCMC kernel is validated and the fast suite (`npm test`) is fully green (~2910 tests / 326 suites, ~5 min).
+The MCMC kernel is validated and the fast suite (`npm test`) is fully green (~2910 tests / 327 suites, ~5 min; `ledger-dynamodb-store` skips all its tests and can keep jest from exiting — kill it if the summary never prints).
 Four env-dependent suites are now EXCLUDED from the default run (they failed on optional setup, never on kernel
 changes — the chronic "4 failed suites" noise): `benchmarks.test` (needs fixtures on disk), `ledger-sqlite-store`
 (needs the `better-sqlite3` native binding), `mcp-server` (needs the `@modelcontextprotocol/sdk` dev-dep), and
 `ts/benchmarks/spec.ts` (a type/data module with no tests, permanently excluded). Run the first three, with their
 setup in place, via **`npm run test:env`** (or target one by name); `npm run test:all` still runs everything.
 Recent landmarks (do **not** re-open these as if open — they are done):
+
+### ⚠ The "EvolMoves mixes topology worse than BAli-Phy" claim is a FALSE ALARM — do NOT re-open (2026-09-24)
+- **Canonical:** `doc/findings/baliphy-mixing-gap-false-alarm-2026-09-24.md`. Every time this is traced, EvolMoves
+  and BAli-Phy turn out to run the **same algorithm** (Gibbs-∝-likelihood SPR, scored by the same full-tree
+  substitution likelihood, alignment marginalized at accept) with **comparable per-attempt topology-change rates**.
+  The only measured gap is **runtime per attempt**: BAli-Phy caches per-branch CLVs (≈8× RF per wall-second on
+  globins) → `doc/proposals/incremental-subst-clv.md`, not a new move.
+- It keeps resurfacing through five traps: (1) BAli-Phy's SPR `X0` ("22–30% accept") counts no-op/adjacent
+  re-attachments and branch-length/alignment-only moves, and SPR (all) counts staying put — use the dist ≥ 1 bin
+  of `SPR_stats`; (2) a BAli-Phy iteration is a full sweep, ours is a single move, so per-sample lag-RF and the F4.5
+  "ESS per 1,000 iterations" are not comparable across tools; (3) a per-second gap misread as an acceptance gap;
+  (4) June-2026 BB12029 "0%" figures repeated as current facts; (5) the guard memories were machine-local and old
+  branches forked before the correction. Before claiming a gap, follow the comparison checklist in that file.
 
 ### Move-weight calibration (`calibrate-weights`) — SHIPPED (2026-07-12)
 - **The fixed (state-independent) move-class weighting is the productized winner** from the
@@ -541,6 +554,14 @@ See `doc/plugin-author-guide.md` for the one-page reference.  Briefly:
   browser throws pre-init), `initBrowserWasm()` (async `instantiateStreaming` of `rust/pkg-web`). All
   7 wasm shims (smide/felsenstein/felsenstein-paired/dynfield/holmes-rubin/mixdom/fsa) migrated to it;
   `felsenstein.ts`/`mcmc.ts` node-builtin uses guarded behind `isBrowser()`/`typeof process`.
+- **Node ESM load (fixed 2026-09-24):** `package.json` is `"type":"module"`, so under tsx a bare `require` is
+  undefined. The loader takes `createRequire` from (1) CJS `require` (jest), (2) `process.getBuiltinModule`
+  (Node ≥ 20.16), or (3) `ts/wasm/node-preload.ts`, a Node-only module every Node ENTRY POINT imports FIRST (CLI,
+  MCP server, benchmarks, ledger server, `ts/webgpu/scripts/*`; the worker boot `.mjs` files stash it inline).
+  It MUST be first, because `detmath.ts` binds its transcendentals eagerly at module load and would otherwise
+  settle permanently on `Math.*`. The CLI refuses to run (unless `--allow-ts-fallback`) if either the kernel or
+  det-math fell back. Gate: `cli-wasm-load.test.ts` (spawns the real ESM CLI, including with
+  `process.getBuiltinModule` deleted). A new Node entry point must import the preload first.
 - `package.json`: `build:wasm:node`/`build:wasm:web` (fixed the `--out-dir`-before-`--features` flag
   bug), an exports map (browser/node conditions), `sideEffects:false` (audited — registries are pure
   `export const`). `--target web` build produces `rust/pkg-web/` (gitignored, like `rust/pkg/`).
@@ -2023,6 +2044,11 @@ The LaTeX document (`doc/tex/main.tex`) is the algorithmic specification. Sectio
 
 No open kernel-correctness issues as of 2026-06-10.  The following were real and
 are fixed — listed so a stale note elsewhere doesn't send you chasing a zombie:
+
+- **"Topology-mixing gap vs BAli-Phy"** — NOT a real acceptance or move gap; a recurring misreading of BAli-Phy's
+  statistics and units. See the landmark at the top of "Current state" and
+  `doc/findings/baliphy-mixing-gap-false-alarm-2026-09-24.md`. Older findings asserting it carry a supersession
+  pointer.
 
 - **MH-acceptance convention.** The `logHastingsRatio` returned by AlignSubtree /
   PruneGraftAlign / PruneGraft is the FULL M-H log acceptance ratio (Q-ratio +

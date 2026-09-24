@@ -39,6 +39,7 @@ function siteModelXml(c: BenchmarkCase): string {
 export const beastAdapter: ToolAdapter = {
     name: 'beast2',
     displayName: 'BEAST2',
+    iterationUnit: 'ONE operator proposal',
 
     appliesTo(c: BenchmarkCase) { return c.fixedAlignment; },
 
