@@ -121,6 +121,15 @@ export function wasmAvailable(): boolean {
     return !forceTsFallback && tryLoadWasm() !== null;
 }
 
+/** Test-only escape hatch: force the TS probspace up-down sweep even when the Rust/WASM kernel
+ *  (`felsenstein_batch_updown`) is available.  Used by the A/B parity tests to prove the Rust sweep is
+ *  byte-identical to the TS sweep across BOTH consumers (`contentKeyedWholeTreePeel` + the carried-CLV
+ *  scorer).  Default: use Rust when WASM is present. */
+let rustUpDownDisabled = false;
+export function setRustUpDownDisabled(v: boolean): void { rustUpDownDisabled = v; }
+/** True when the Rust/WASM up-down sweep should be used (WASM present and not forced off). */
+export function rustUpDownEnabled(): boolean { return !rustUpDownDisabled && wasmAvailable(); }
+
 /** Build the IUPAC observation-expansion table (CSR) for the WASM Felsenstein
  *  kernels from the SAME `buildObservationMap` the TS reference uses, so all
  *  three tiers share one source of truth.  For observed symbol `o`,
@@ -567,7 +576,7 @@ export function felsensteinBatchUpDown(
     root: Node,
     columns: Array<{ nodes: Node[]; residues: Array<[Node, number]> }>,
 ): BatchUpDownResult | null {
-    if (!wasmAvailable()) return null;
+    if (!rustUpDownEnabled()) return null;
     const mod = tryLoadWasm()!;
 
     const alphabetSize = rateMatrix.getSize();

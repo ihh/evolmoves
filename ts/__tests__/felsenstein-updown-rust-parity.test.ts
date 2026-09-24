@@ -14,10 +14,11 @@ import { parseTreeAndMSA, History, BuildMSA } from '../history';
 import { ColumnResidues, ColumnNodes } from '../msa';
 import { Alphabet, createDummyAlphabetMapping } from '../sequence';
 import { DenseRateMatrix } from '../submat';
-import { makeBranchKey, GetTreeNodes, Node, BranchKey } from '../tree';
+import { makeBranchKey, parseBranch, GetTreeNodes, Node, BranchKey } from '../tree';
 import { precomputeFelsensteinParams } from '../felsenstein';
 import { insideProbspace, outsideProbspaceRestAtP, scaledVecToLog } from '../reattach-peel-probspace';
-import { felsensteinBatchUpDown, wasmAvailable } from '../wasm/felsenstein-wasm';
+import { felsensteinBatchUpDown, wasmAvailable, setRustUpDownDisabled } from '../wasm/felsenstein-wasm';
+import { contentKeyedWholeTreePeel } from '../reattach-marginal';
 import { Real } from '../mathutil';
 
 function dnaGtr(): DenseRateMatrix {
@@ -135,6 +136,47 @@ describe('Phase 0b — Rust up-down sweep == TS insideProbspace/outsideProbspace
       console.log(`[updown-rust-parity ${cse.name}] maxDown=${maxDown.toExponential(2)} maxRest=${maxRest.toExponential(2)}`);
       expect(maxDown).toBeLessThan(1e-9);
       expect(maxRest).toBeLessThan(1e-9);
+    });
+  }
+});
+
+// A/B on the actual consumer: contentKeyedWholeTreePeel (BMTR whole-tree peel) must give byte-identical
+// per-edge messages with the Rust sweep ON vs OFF — this gates the TS-fallback path (Object.is, not just
+// ~1e-9) and exercises the setRustUpDownDisabled toggle.
+describe('Phase 0b — contentKeyedWholeTreePeel Rust sweep ON == OFF (byte-identical fallback)', () => {
+  if (!wasmAvailable()) {
+    test.skip('WASM unavailable', () => {});
+    return;
+  }
+  for (const cse of CASES) {
+    test(`${cse.name}: forEdge lSide/nSide Object.is-identical rust ON vs OFF`, () => {
+      const history = cse.hist();
+      const rm = cse.rm();
+      const edges = [...history.tree].map((bk) => parseBranch(bk));
+
+      setRustUpDownDisabled(false);
+      const wRust = contentKeyedWholeTreePeel(history, rm);
+      const rust = edges.map(([l, n]) => wRust.forEdge(l, n).byContent);
+
+      setRustUpDownDisabled(true);
+      const wTs = contentKeyedWholeTreePeel(history, rm);
+      const ts = edges.map(([l, n]) => wTs.forEdge(l, n).byContent);
+      setRustUpDownDisabled(false);
+
+      let checks = 0;
+      for (let e = 0; e < edges.length; e++) {
+        const a = rust[e], b = ts[e];
+        expect([...a.keys()].sort()).toEqual([...b.keys()].sort());
+        for (const [k, av] of a) {
+          const bv = b.get(k)!;
+          for (let s = 0; s < av.lSide.length; s++) {
+            expect(Object.is(av.lSide[s], bv.lSide[s])).toBe(true);
+            expect(Object.is(av.nSide[s], bv.nSide[s])).toBe(true);
+            checks++;
+          }
+        }
+      }
+      expect(checks).toBeGreaterThan(20);
     });
   }
 });

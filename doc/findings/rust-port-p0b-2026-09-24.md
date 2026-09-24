@@ -51,9 +51,30 @@ Microbench, `contentKeyedWholeTreePeel`, 8-leaf protein, 150 columns, Rust vs TS
 bottleneck). This is the ~25% "regraft peel" hot spot; the sweep is amortised across all BMTR candidates,
 so the win lands per topology move.
 
+## carried-CLV scorer — the SAME Rust sweep was tried and MEASURED SLOWER → reverted
+
+The obvious next byte-identical win was to route the carried-CLV SELECTION scorer's T′ up-down
+(`makeCarriedCLVScorer` → `getUpDown`) through the same `felsenstein_batch_updown` kernel. It was
+implemented (eager batch precompute of every distinct contracted column, populating `upDownCache`), proven
+**byte-identical** (A/B `Object.is` on `scoreEdge`, protein + DNA), and MEASURED — **1.45× SLOWER**
+(build + score-all-edges, 8-leaf protein 150 cols: TS 16.4 ms → Rust 23.9 ms). Root cause:
+
+- The scorer sweeps the CONTRACTED tree T′ (x pruned, path merged) — SMALLER than the full tree, and its
+  columns dedup heavily by content key — so the per-column TS probspace sweep (`getUpDown`, already the fast
+  tier since incremental-subst-clv Phase 0) is cheap.
+- The eager batch sweeps ALL distinct contracted columns (the lazy `getUpDown` computes only the ones
+  actually queried), and adds the crossing + the per-column-per-node output copy. On a small contracted tree
+  that overhead exceeds the sweep saving.
+
+So the carried-CLV scorer STAYS on the TS probspace sweep; only `contentKeyedWholeTreePeel` (the full-tree
+BMTR peel, where the batch amortises over the whole tree) gets the Rust sweep. This is the plan's "measure
+before wiring — it's bitten three times" discipline (incremental-subst-clv §8 risk #1) doing its job. The
+`setRustUpDownDisabled`/`rustUpDownEnabled` toggle now lives in `felsenstein-wasm.ts` (with the kernel shim).
+
 ## Next
 
 - Wire the Rust sweep into `contentKeyedEdgePeel` too (the single-edge peel; a smaller, similar change) —
-  optional, and it would remove the current TS cross-reference, so keep one TS reference.
+  optional, and it would remove the current TS cross-reference, so keep one TS reference. (Likely to lose
+  for the same small-tree reason the carried-CLV batch did — measure first.)
 - Phase 1 reverse-density (the deferred `logSplitAndAlignProbDecomposed` acceleration) and Phase 2
-  (carried-scored weight, realign winner) remain — see `incremental-subst-clv.md` §9.
+  (carried-scored weight, realign winner — DB-relevant) remain — see `incremental-subst-clv.md` §9.

@@ -32,13 +32,7 @@ import { precomputeFelsensteinParams, computeFelsensteinMatrix, logHistoryRootPS
 import { RateMatrix } from './submat';
 import { insideOutsideMessages, pullUp, logExpMatrixBlocks } from './carried-clv';
 import { insideProbspace, outsideProbspaceRestAtP, scaledVecToLog, pullUpLogViaProb } from './reattach-peel-probspace';
-import { felsensteinBatchUpDown } from './wasm/felsenstein-wasm';
-
-/** Test-only escape hatch: force the TS probspace sweep in {@link contentKeyedWholeTreePeel}
- *  even when the Rust/WASM up-down kernel is available.  Used by the A/B parity test to prove
- *  the Rust sweep is byte-identical to the TS sweep.  Default: use Rust when WASM is present. */
-let rustUpDownDisabled = false;
-export function setRustUpDownDisabled(v: boolean): void { rustUpDownDisabled = v; }
+import { felsensteinBatchUpDown, rustUpDownEnabled } from './wasm/felsenstein-wasm';
 import { TKF92Params, TKF92JointPairHMM, tkf92RootLengthLogProb } from './tkf';
 import { makeTKFLogLikelihoodComponents } from './mcmc';
 import { smideProbspaceLogForward } from './smide-probspace';
@@ -302,10 +296,10 @@ export function contentKeyedWholeTreePeel(history: History, rateMatrix: RateMatr
   // and every BMTR/golden/DB downstream is unchanged.  Falls back to the per-column TS sweep when WASM
   // is unavailable or forced off (`setRustUpDownDisabled`).
   const msaCols = BuildMSA(history);
-  const columns = rustUpDownDisabled ? null : msaCols.map((col) => ({
+  const columns = rustUpDownEnabled() ? msaCols.map((col) => ({
     nodes: Array.from(ColumnNodes(col)) as Node[],
     residues: Array.from(ColumnResidues(col, history.seqs).entries()) as Array<[Node, number]>,
-  }));
+  })) : null;
   const rust = columns ? felsensteinBatchUpDown(prefels, rateMatrix, root, columns) : null;
 
   for (let ci = 0; ci < msaCols.length; ci++) {

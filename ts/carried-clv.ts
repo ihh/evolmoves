@@ -170,6 +170,13 @@ export function makeCarriedCLVScorer(
     return { col: c, res: r };
   }
 
+  // NOTE (2026-09-24, `doc/findings/rust-port-p0b-2026-09-24.md`): routing this scorer's T′ up-down sweep
+  // through the Rust `felsenstein_batch_updown` kernel (the win Phase 0b got for `contentKeyedWholeTreePeel`)
+  // was implemented, proven BYTE-IDENTICAL, and MEASURED — it REGRESSED 1.45× (contracted tree is small,
+  // its columns dedup heavily, and `getUpDown` is already on the fast TS probspace sweep [Phase 0], so the
+  // eager-all-columns batch + crossing/output-copy overhead exceeds the sweep saving).  So it stays on the
+  // TS probspace sweep (`getUpDown`).  "Measure before wiring" (incremental-subst-clv §8 risk #1).
+
   function scoreEdge(l: Node, n: Node): Real {
     const lnKey = makeBranchKey(l, n);
     const l_ln = base.branchLength.get(lnKey);
