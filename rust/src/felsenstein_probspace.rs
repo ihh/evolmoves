@@ -285,6 +285,201 @@ pub fn column_log_profile_probspace_into(
     }
 }
 
+// ============================================================================
+// Inside + OUTSIDE (up-down) sweep — the regraft-candidate peel core (rust-port
+// §5 P1 / doc/proposals/incremental-subst-clv.md §8b Phase 0b).
+//
+// The TS `reattach-peel-probspace.ts` runs an inside+outside sweep of the
+// contracted tree PER COLUMN to store two directional messages per edge — the
+// amortisation that lets ONE sweep serve every reattachment candidate.  Its
+// dense inner loop (`pullUpProb`) is the ~25% "regraft peel" hot spot in the
+// §2 profile.  This is the Rust port of that sweep: the INSIDE pass is exactly
+// [`prune_column_probspace_into`] (fills the per-node CLV = `down`); the OUTSIDE
+// pass below mirrors `outsideProbspaceRestAtP` node-for-node (preorder, rescaled
+// prob space, all-ones root mask — the contentKeyedWholeTreePeel convention),
+// yielding `restAtP` per node.  The two are read out in LOG space
+// (`ln(prob)+logScale`, −∞ for 0) so the TS side is a drop-in for the
+// `scaledVecToLog(down/restAtP)` it computes today.  Bit-parity ~1e-12 with the
+// TS sweep (same exp'd transitions, same left-to-right rescale order).
+// ============================================================================
+
+/// Prob-space upward (child→parent) message into `out`: `out[s] = Σ_{k in
+/// block(s)} mat[row(s)+k]·vec[block_start(s)+k]`.  Mirrors the TS `pullUpProb`
+/// and the inside prune's inner reduction (block-restricted mul-add, NO
+/// transcendentals).  `mat` is a child's exp'd block-packed transition matrix.
+fn pull_up_prob_into(mat: &[f64], vec: &[f64], a: usize, bs: usize, out: &mut [f64]) {
+    for s in 0..a {
+        let b = s / bs;
+        let block_start = b * bs;
+        let row_base = b * bs * bs + (s - block_start) * bs;
+        let mut msg = 0.0f64;
+        for k in 0..bs {
+            msg += mat[row_base + k] * vec[block_start + k];
+        }
+        out[s] = msg;
+    }
+}
+
+/// In-place rescale of `prob` by its max; returns `ln(max)` to fold into a
+/// logScale (0 if max ≤ 0 / non-finite).  Mirrors the TS `rescale`.
+fn rescale_prob(prob: &mut [f64]) -> f64 {
+    let mut mx = 0.0f64;
+    for &v in prob.iter() {
+        if v > mx {
+            mx = v;
+        }
+    }
+    if mx > 0.0 && mx.is_finite() {
+        let inv = 1.0 / mx;
+        for v in prob.iter_mut() {
+            *v *= inv;
+        }
+        mx.ln()
+    } else {
+        0.0
+    }
+}
+
+/// Reusable scratch for the inside+outside sweep: the inside CLV/logScale plus
+/// the outside `A_out` / `restAtP` / per-child-up buffers.  Allocate ONCE, reuse
+/// across columns.
+pub struct FelsensteinUpDownScratch {
+    inside: FelsensteinProbspaceScratch,
+    aout: Vec<f64>,          // [n*A] rescaled outside prob per node
+    aout_scale: Vec<f64>,    // [n]
+    restatp: Vec<f64>,       // [n*A] rescaled restAtP prob per node
+    restatp_scale: Vec<f64>, // [n]
+    childup: Vec<f64>,       // [n*A] per-child pulled-up inside message
+    childup_scale: Vec<f64>, // [n]
+    acc: Vec<f64>,           // [A] per-(p,c) accumulator
+    outp: Vec<f64>,          // [A] per-(p,c) pulled-up outside message
+}
+
+impl FelsensteinUpDownScratch {
+    pub fn new(n_nodes: usize, alphabet_size: usize) -> Self {
+        Self {
+            inside: FelsensteinProbspaceScratch::new(n_nodes, alphabet_size),
+            aout: vec![0.0; n_nodes * alphabet_size],
+            aout_scale: vec![0.0; n_nodes],
+            restatp: vec![1.0; n_nodes * alphabet_size],
+            restatp_scale: vec![0.0; n_nodes],
+            childup: vec![0.0; n_nodes * alphabet_size],
+            childup_scale: vec![0.0; n_nodes],
+            acc: vec![0.0; alphabet_size],
+            outp: vec![0.0; alphabet_size],
+        }
+    }
+}
+
+/// One column's inside + outside sweep, rooted at `root`, in rescaled probability
+/// space.  Writes, for EVERY node `v`, the LOG-space directional messages:
+///   `down_out[v*A + s]    = ln(inside_clv[v][s]) + inside_logScale[v]`   (the c-side / inside CLV)
+///   `restatp_out[v*A + s] = ln(restAtP[v][s])    + restAtP_logScale[v]`  (the p-side / outside msg,
+///        EXCLUDING v's own emission and the root prior — the `contentKeyedWholeTreePeel` convention)
+/// (`−∞` where the probability is exactly 0).  The root's `restatp_out` is left
+/// neutral (never read: the max-id root is never an edge's child).  Mirrors the
+/// TS `insideProbspace` + `outsideProbspaceRestAtP` (rootMask = all-ones).
+pub fn updown_column_probspace_into(
+    params: &FelsensteinParams,
+    branch: &ProbspaceBranchMatrices,
+    column_nodes: &[Node],
+    leaf_residues: &[(Node, u8)],
+    root: Node,
+    scratch: &mut FelsensteinUpDownScratch,
+    down_out: &mut [f64],
+    restatp_out: &mut [f64],
+) {
+    let a = params.alphabet_size;
+    let bs = params.block_size;
+
+    // --- INSIDE pass (the shared prune): fills scratch.inside.clv / log_scale. ---
+    prune_column_probspace_into(params, branch, column_nodes, leaf_residues, &mut scratch.inside);
+
+    // Destructure for disjoint field borrows in the outside loop.
+    let FelsensteinUpDownScratch {
+        inside,
+        aout,
+        aout_scale,
+        restatp,
+        restatp_scale,
+        childup,
+        childup_scale,
+        acc,
+        outp,
+    } = scratch;
+    let clv = &inside.clv;
+    let clv_scale = &inside.log_scale;
+
+    // --- OUTSIDE pass (preorder = reverse postorder) ---
+    // A_out[root] = all-ones (rootMask undefined ⇒ the contentKeyedWholeTreePeel case), logScale 0.
+    let rbase = (root as usize) * a;
+    for s in 0..a {
+        aout[rbase + s] = 1.0;
+    }
+    aout_scale[root as usize] = 0.0;
+
+    for &p in params.postorder.iter().rev() {
+        let children = &params.children_of[p as usize];
+        if children.is_empty() {
+            continue;
+        }
+        let pbase = (p as usize) * a;
+        // childUp[c] = pullUp(edge p→c, down[c].prob); logScale = down[c].logScale.  (down[c] for an
+        // absent node is all-ones ⇒ childUp all-ones ⇒ a no-op in the products below, matching TS.)
+        for &c in children {
+            let cbase = (c as usize) * a;
+            let mat = &branch.per_child[c as usize];
+            pull_up_prob_into(mat, &clv[cbase..cbase + a], a, bs, &mut childup[cbase..cbase + a]);
+            childup_scale[c as usize] = clv_scale[c as usize];
+        }
+        for &c in children {
+            let cbase = (c as usize) * a;
+            // acc = above ⊙ Π_{c2≠c} childUp[c2] ; scale = above.logScale + Σ logScale.
+            for s in 0..a {
+                acc[s] = aout[pbase + s];
+            }
+            let mut scale = aout_scale[p as usize];
+            for &c2 in children {
+                if c2 == c {
+                    continue;
+                }
+                let c2base = (c2 as usize) * a;
+                for s in 0..a {
+                    acc[s] *= childup[c2base + s];
+                }
+                scale += childup_scale[c2 as usize];
+            }
+            scale += rescale_prob(acc);
+            for s in 0..a {
+                restatp[cbase + s] = acc[s];
+            }
+            restatp_scale[c as usize] = scale;
+            // A_out[c] = pullUp(edge p→c, restAtP[c]) — for the recursion below c.
+            let mat = &branch.per_child[c as usize];
+            pull_up_prob_into(mat, acc, a, bs, outp);
+            let out_scale = scale + rescale_prob(outp);
+            for s in 0..a {
+                aout[cbase + s] = outp[s];
+            }
+            aout_scale[c as usize] = out_scale;
+        }
+    }
+
+    // --- Read out both messages in LOG space (ln(prob)+logScale; −∞ for 0). ---
+    let n = params.n_nodes;
+    for v in 0..n {
+        let vb = v * a;
+        let ds = clv_scale[v];
+        let rs = restatp_scale[v];
+        for s in 0..a {
+            let d = clv[vb + s];
+            down_out[vb + s] = if d > 0.0 { d.ln() + ds } else { f64::NEG_INFINITY };
+            let r = restatp[vb + s];
+            restatp_out[vb + s] = if r > 0.0 { r.ln() + rs } else { f64::NEG_INFINITY };
+        }
+    }
+}
+
 /// Whole-MSA log-likelihood via the rescaled probspace column pruning — the sum
 /// of [`column_log_prob_probspace`] over every column whose node set contains the
 /// root.  The probspace analogue of summing `column_log_prob` across the MSA.
@@ -561,6 +756,82 @@ mod tests {
         ];
         let md = parity_over_columns(&params, 6, &cols);
         println!("Felsenstein balanced protein (A=20) max|Δ|: {md:.3e}");
+    }
+
+    /// Numerically-stable logSumExp for the test.
+    fn log_sum_exp(xs: &[f64]) -> f64 {
+        let mut mx = f64::NEG_INFINITY;
+        for &x in xs {
+            if x > mx {
+                mx = x;
+            }
+        }
+        if mx == f64::NEG_INFINITY {
+            return f64::NEG_INFINITY;
+        }
+        let mut acc = 0.0;
+        for &x in xs {
+            acc += (x - mx).exp();
+        }
+        mx + acc.ln()
+    }
+
+    /// Rust-internal sanity for the up-down sweep: (1) the INSIDE read-out
+    /// `down_log[root]` equals the standalone probspace profile (the P0.1-validated
+    /// inside), and (2) the OUTSIDE messages are finite/structural where expected.
+    /// The AUTHORITATIVE outside-pass gate is the TS↔Rust bit-parity test
+    /// (`carried-clv` / `reattach-wholetree-peel` — the message convention is the
+    /// reversible-model directional peel, tailored to the midpoint-PSWM
+    /// reconstruction, so it is pinned against the validated TS sweep, not a
+    /// textbook inside-outside identity).
+    #[test]
+    fn updown_inside_matches_profile_and_outside_finite() {
+        for &a in &[4usize, 20usize] {
+            let mut rng = Lcg(0xC0FFEE ^ (a as u64));
+            let params = balanced_params(a, &mut rng);
+            let branch = ProbspaceBranchMatrices::from_params(&params);
+            let mut scratch = FelsensteinUpDownScratch::new(params.n_nodes, a);
+            let residues: Vec<(Node, u8)> = vec![
+                (0, (1 % a) as u8),
+                (1, (3 % a) as u8),
+                (2, (7 % a) as u8),
+                (3, (2 % a) as u8),
+            ];
+            let nodes: Vec<Node> = vec![0, 1, 4, 2, 3, 5, 6];
+            let root: Node = 6;
+            let mut down = vec![0.0f64; params.n_nodes * a];
+            let mut rest = vec![0.0f64; params.n_nodes * a];
+            updown_column_probspace_into(
+                &params, &branch, &nodes, &residues, root, &mut scratch, &mut down, &mut rest,
+            );
+            // (1) down_log[root] == the standalone probspace profile at root (inside parity).
+            let rb = (root as usize) * a;
+            let mut prof = vec![0.0f64; a];
+            let mut ps = FelsensteinProbspaceScratch::new(params.n_nodes, a);
+            column_log_profile_probspace_into(&params, &branch, &nodes, &residues, root, &mut ps, &mut prof);
+            for s in 0..a {
+                assert!((prof[s] - down[rb + s]).abs() < 1e-12, "down_log[root] != profile at s={s} (A={a})");
+            }
+            // (2) Every non-root node's restAtP has at least one finite (non −∞) entry
+            //     (the outside message is not degenerate), and no NaN anywhere.
+            for &c in &nodes {
+                if c == root {
+                    continue;
+                }
+                let cb = (c as usize) * a;
+                let mut any_finite = false;
+                for s in 0..a {
+                    assert!(!rest[cb + s].is_nan(), "restAtP NaN at node {c} s={s} (A={a})");
+                    if rest[cb + s].is_finite() {
+                        any_finite = true;
+                    }
+                }
+                assert!(any_finite, "restAtP all −∞ at node {c} (A={a})");
+            }
+            // sanity: the root evidence is finite.
+            assert!(log_sum_exp(&down[rb..rb + a]).is_finite(), "root evidence not finite (A={a})");
+            println!("up-down inside==profile + outside finite OK (A={a})");
+        }
     }
 
     #[test]

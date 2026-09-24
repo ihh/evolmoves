@@ -24,8 +24,8 @@ use crate::felsenstein::FelsensteinParams;
 // Matches the log-space `column_log_prob` / `column_log_profile_into` to ~1e-12; the per-column
 // log-profile PSWM readout (`column_log_profile_probspace_into`) is now probability space too.
 use crate::felsenstein_probspace::{
-    column_log_prob_probspace, column_log_profile_probspace_into, FelsensteinProbspaceScratch,
-    ProbspaceBranchMatrices,
+    column_log_prob_probspace, column_log_profile_probspace_into, updown_column_probspace_into,
+    FelsensteinProbspaceScratch, FelsensteinUpDownScratch, ProbspaceBranchMatrices,
 };
 use crate::felsenstein_paired::pair_column_log_prob;
 use crate::fsa::amap::{sequence_annealing, AnnealingArgs, PairPosterior as FsaPairPost};
@@ -1417,6 +1417,105 @@ pub fn felsenstein_batch_columns_log_profile(
             subtree_root,
             &mut scratch,
             &mut out[c * alphabet_size..(c + 1) * alphabet_size],
+        );
+    }
+    out
+}
+
+/// Batched Felsenstein inside+OUTSIDE (up-down) sweep — the Rust port of the TS
+/// `reattach-peel-probspace.ts` sweep (`insideProbspace` + `outsideProbspaceRestAtP`),
+/// the ~25% "regraft peel" hot spot (doc/plans/rust-port.md §5 P1 /
+/// incremental-subst-clv.md §8b Phase 0b).  ONE sweep per column, rooted at a
+/// single `root` (the `contentKeyedWholeTreePeel` convention: max-id root,
+/// all-ones root mask), returns per-column per-node BOTH directional messages in
+/// LOG space:
+///   - `down_log[c][v][s]`    = the inside CLV at v  (= TS `scaledVecToLog(down[v])`)
+///   - `restatp_log[c][v][s]` = the outside restAtP at v (= TS `scaledVecToLog(restAtP[v])`;
+///        the root's is neutral — never read, as the max-id root is never an edge child)
+///
+/// Output layout: a single `2 · n_columns · n_nodes · alphabet_size` buffer —
+/// the `down` block first (`out[c·n_nodes·A + v·A + s]`), then the `restatp`
+/// block at offset `n_columns·n_nodes·A`.  Inputs match
+/// `felsenstein_batch_columns_log_prob` except a single `root` replaces the
+/// per-column subtree roots.  Bit-parity ~1e-12 with the TS sweep (same exp'd
+/// transitions, same left-to-right rescale order).
+#[wasm_bindgen]
+#[allow(clippy::too_many_arguments)]
+pub fn felsenstein_batch_updown(
+    log_pi: &[f64],
+    log_branch_matrices: &[f64],
+    postorder: &[u32],
+    n_children: &[u32],
+    children_flat: &[u32],
+    column_offsets: &[u32],
+    column_nodes_flat: &[u32],
+    column_leaf_obs_offsets: &[u32],
+    column_leaf_residue_nodes_flat: &[u32],
+    column_leaf_residue_obs_flat: &[u8],
+    obs_to_aug_offsets: &[u32],
+    obs_to_aug_flat: &[u32],
+    alphabet_size: usize,
+    block_size: usize,
+    n_nodes: usize,
+    n_columns: usize,
+    root: usize,
+) -> Vec<f64> {
+    let per_col = n_nodes * alphabet_size;
+    let total = 2 * n_columns * per_col;
+    if log_pi.len() != alphabet_size
+        || log_branch_matrices.len() != n_nodes * alphabet_size * block_size
+        || n_children.len() != n_nodes
+        || postorder.len() > n_nodes
+        || column_offsets.len() != n_columns + 1
+        || column_leaf_obs_offsets.len() != n_columns + 1
+        || root >= n_nodes
+    {
+        return vec![f64::NAN; total.max(1)];
+    }
+    let mut children_of: Vec<Vec<u32>> = Vec::with_capacity(n_nodes);
+    let mut cur = 0usize;
+    for n in 0..n_nodes {
+        let cnt = n_children[n] as usize;
+        children_of.push(children_flat[cur..cur + cnt].to_vec());
+        cur += cnt;
+    }
+    let log_branch_matrix_per_child =
+        slice_branch_per_child(log_branch_matrices, n_nodes, alphabet_size * block_size);
+    let params = FelsensteinParams {
+        alphabet_size,
+        block_size,
+        postorder: postorder.to_vec(),
+        children_of,
+        log_branch_matrix_per_child,
+        log_pi: log_pi.to_vec(),
+        n_nodes,
+        obs_to_aug_offsets: obs_to_aug_offsets.to_vec(),
+        obs_to_aug_flat: obs_to_aug_flat.to_vec(),
+    };
+    let branch = ProbspaceBranchMatrices::from_params(&params);
+    let mut scratch = FelsensteinUpDownScratch::new(n_nodes, alphabet_size);
+    let mut out = vec![0.0; total];
+    let (down_region, restatp_region) = out.split_at_mut(n_columns * per_col);
+    for c in 0..n_columns {
+        let n_start = column_offsets[c] as usize;
+        let n_end = column_offsets[c + 1] as usize;
+        let l_start = column_leaf_obs_offsets[c] as usize;
+        let l_end = column_leaf_obs_offsets[c + 1] as usize;
+        let column_nodes: Vec<u32> = column_nodes_flat[n_start..n_end].to_vec();
+        let leaf_residues: Vec<(u32, u8)> = column_leaf_residue_nodes_flat[l_start..l_end]
+            .iter()
+            .zip(column_leaf_residue_obs_flat[l_start..l_end].iter())
+            .map(|(&n, &s)| (n, s))
+            .collect();
+        updown_column_probspace_into(
+            &params,
+            &branch,
+            &column_nodes,
+            &leaf_residues,
+            root as u32,
+            &mut scratch,
+            &mut down_region[c * per_col..(c + 1) * per_col],
+            &mut restatp_region[c * per_col..(c + 1) * per_col],
         );
     }
     out

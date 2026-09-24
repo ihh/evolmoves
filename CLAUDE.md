@@ -73,8 +73,24 @@ Recent landmarks (do **not** re-open these as if open — they are done):
   same `max(·,0)` clamp) ⇒ goldens UNCHANGED; 3.61× on the log-transition build (LG08 A=20 cache-miss).
 - **P0.2** (batch `det_log_sum_exp`) — MEASURED 1.3–2.3× SLOWER (per-call `number[]`→`&[f64]` alloc/copy/free >
   the fewer-crossings saving; per-scalar `det_exp` allocates nothing) ⇒ **skipped** (reverted the dead code). P0.3
-  already moved the biggest per-cell `det_ln` source (the `log(exp(Q·t))` loop) into Rust. NEXT is P1 (regraft
-  machinery in Rust) — a larger, separate effort, gated on building the incremental-CLV TS reference first.
+  already moved the biggest per-cell `det_ln` source (the `log(exp(Q·t))` loop) into Rust.
+
+### Rust-port P1 (regraft machinery in Rust) — the up-down SWEEP shipped (2026-09-24)
+- `doc/findings/rust-port-p0b-2026-09-24.md`; `doc/proposals/incremental-subst-clv.md` §8b (Phase 0b).
+  Incremental-CLV Phases 0+1 (fast up-down carried scorer + DB-neutral `logLHPrime`) were ALREADY shipped in
+  TS (2026-07-15); this ports the sweep's numeric core to the Rust crate.
+- The inside+OUTSIDE (up-down) sweep — the ~25% "regraft peel" hot spot (`reattach-peel-probspace.ts`
+  `insideProbspace`+`outsideProbspaceRestAtP`) — is now `felsenstein_batch_updown` in the Rust crate
+  (`felsenstein_probspace.rs` `updown_column_probspace_into`: the OUTSIDE pass on top of P0.1's shared inside
+  prune). ONE batched WASM dispatch over all columns → per-column per-node `down`/`restAtP` (log). Wired into
+  `contentKeyedWholeTreePeel` (BMTR whole-tree peel) via `felsensteinBatchUpDown`; TS-sweep fallback
+  (`setRustUpDownDisabled`). **BYTE-IDENTICAL** to the TS sweep (parity `felsenstein-updown-rust-parity` =
+  0.00e+0; `reattach-wholetree-peel` pins Rust whole-tree vs TS `contentKeyedEdgePeel` edge-by-edge; goldens/
+  BMTR/DB unchanged, NO re-baseline). **3.67×** on the peel (8-leaf protein, 150 cols: 128.6→35.0 ms/peel).
+  `contentKeyedEdgePeel` stays TS (the independent reference).
+- **Remaining P1:** the per-candidate carried-CLV combine + the reverse density
+  (`logSplitAndAlignProbDecomposed`) still TS; then Phase 2 (carried-scored weight, realign winner —
+  DB-relevant). See `incremental-subst-clv.md` §9.
 
 ### ⚠ The "EvolMoves mixes topology worse than BAli-Phy" claim is a FALSE ALARM — do NOT re-open (2026-09-24)
 - **Canonical:** `doc/findings/baliphy-mixing-gap-false-alarm-2026-09-24.md`. Every time this is traced, EvolMoves

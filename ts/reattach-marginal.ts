@@ -32,6 +32,13 @@ import { precomputeFelsensteinParams, computeFelsensteinMatrix, logHistoryRootPS
 import { RateMatrix } from './submat';
 import { insideOutsideMessages, pullUp, logExpMatrixBlocks } from './carried-clv';
 import { insideProbspace, outsideProbspaceRestAtP, scaledVecToLog, pullUpLogViaProb } from './reattach-peel-probspace';
+import { felsensteinBatchUpDown } from './wasm/felsenstein-wasm';
+
+/** Test-only escape hatch: force the TS probspace sweep in {@link contentKeyedWholeTreePeel}
+ *  even when the Rust/WASM up-down kernel is available.  Used by the A/B parity test to prove
+ *  the Rust sweep is byte-identical to the TS sweep.  Default: use Rust when WASM is present. */
+let rustUpDownDisabled = false;
+export function setRustUpDownDisabled(v: boolean): void { rustUpDownDisabled = v; }
 import { TKF92Params, TKF92JointPairHMM, tkf92RootLengthLogProb } from './tkf';
 import { makeTKFLogLikelihoodComponents } from './mcmc';
 import { smideProbspaceLogForward } from './smide-probspace';
@@ -264,12 +271,20 @@ export function contentKeyedWholeTreePeel(history: History, rateMatrix: RateMatr
   const prefels = precomputeFelsensteinParams(rateMatrix, history.branchLength, history.tree, root);
   const { blockMembers, blockSize: bs, parentToChildrenMap, branchMatrixLogExponentials } = prefels;
   const A = rateMatrix.getSize() - 1;
-  const logExpMap = new Map<BranchKey, number[][][]>();
-  for (const [p, kids] of parentToChildrenMap) for (const c of kids) {
-    const bk = makeBranchKey(p, c);
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    logExpMap.set(bk, (branchMatrixLogExponentials.get(bk) as any).map((mm: any) => mm.toArray() as number[][]));
-  }
+  // logExpMap is only needed by the TS-fallback sweep; build it LAZILY so the Rust/WASM path skips
+  // the per-branch mathjs `.toArray()` (O(nNodes·A²)).
+  let _logExpMap: Map<BranchKey, number[][][]> | null = null;
+  const getLogExpMap = (): Map<BranchKey, number[][][]> => {
+    if (_logExpMap) return _logExpMap;
+    const m = new Map<BranchKey, number[][][]>();
+    for (const [p, kids] of parentToChildrenMap) for (const c of kids) {
+      const bk = makeBranchKey(p, c);
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      m.set(bk, (branchMatrixLogExponentials.get(bk) as any).map((mm: any) => mm.toArray() as number[][]));
+    }
+    _logExpMap = m;
+    return m;
+  };
   // R-rooted parent map (which endpoint of an edge is the child c).
   const parentOf = new Map<Node, Node>();
   for (const [p, kids] of parentToChildrenMap) for (const c of kids) parentOf.set(c, p);
@@ -281,13 +296,22 @@ export function contentKeyedWholeTreePeel(history: History, rateMatrix: RateMatr
   const byEdge = new Map<BranchKey, Map<string, { childMsg: Real[]; parentMsg: Real[]; child: Node }>>();
   for (const bk of history.tree) byEdge.set(bk, new Map());
 
-  for (const col of BuildMSA(history)) {
+  // Phase 0b: the inside+outside sweep runs in the Rust/WASM kernel (`felsenstein_batch_updown`) —
+  // ONE batched dispatch over ALL columns instead of the per-column TS probspace sweep.  Byte-identical
+  // to the TS sweep (same exp'd transitions, same rescale order — parity test 0.00e+0), so `forEdge`
+  // and every BMTR/golden/DB downstream is unchanged.  Falls back to the per-column TS sweep when WASM
+  // is unavailable or forced off (`setRustUpDownDisabled`).
+  const msaCols = BuildMSA(history);
+  const columns = rustUpDownDisabled ? null : msaCols.map((col) => ({
+    nodes: Array.from(ColumnNodes(col)) as Node[],
+    residues: Array.from(ColumnResidues(col, history.seqs).entries()) as Array<[Node, number]>,
+  }));
+  const rust = columns ? felsensteinBatchUpDown(prefels, rateMatrix, root, columns) : null;
+
+  for (let ci = 0; ci < msaCols.length; ci++) {
+    const col = msaCols[ci];
     const nodes = ColumnNodes(col);
     const res = ColumnResidues(col, history.seqs);
-    // ONE inside + ONE outside sweep (rooted at R).  rootMask undefined: R's own emission (if any) is
-    // folded back per-edge via emission(p), uniformly with every other endpoint — no double count.
-    const { down, probExpMap } = insideProbspace(prefels, col, res, logExpMap, A, bs);
-    const restAtP = outsideProbspaceRestAtP(down, prefels, probExpMap, logExpMap, root, A, bs, undefined);
     const key = leafKey(col, history.seqs, scratch);
     // Per-node emission mask (present & observed only) — a no-op (all-ones) for absent / unobserved.
     const emissionMask = (v: Node): Real[] | undefined => {
@@ -299,12 +323,34 @@ export function contentKeyedWholeTreePeel(history: History, rateMatrix: RateMatr
       for (let i = 0; i <= A; i++) if (!allowed.has(i)) mask[i] = -Infinity;
       return mask;
     };
+    // Directional-message accessors (log space): Rust flat arrays, or the TS per-column sweep.
+    let downOf: (v: Node) => Real[];
+    let restOf: (v: Node) => Real[];
+    if (rust) {
+      const cbase = ci * rust.nNodes * rust.A;
+      downOf = (v: Node) => {
+        const b = cbase + v * rust.A; const r = new Array<Real>(rust.A);
+        for (let s = 0; s < rust.A; s++) r[s] = rust.downFlat[b + s];
+        return r;
+      };
+      restOf = (v: Node) => {
+        const b = cbase + v * rust.A; const r = new Array<Real>(rust.A);
+        for (let s = 0; s < rust.A; s++) r[s] = rust.restFlat[b + s];
+        return r;
+      };
+    } else {
+      const logExpMap = getLogExpMap();
+      const { down, probExpMap } = insideProbspace(prefels, col, res, logExpMap, A, bs);
+      const restAtP = outsideProbspaceRestAtP(down, prefels, probExpMap, logExpMap, root, A, bs, undefined);
+      downOf = (v: Node) => scaledVecToLog(down.get(v), A);
+      restOf = (v: Node) => scaledVecToLog(restAtP.get(v), A);
+    }
     for (const bk of history.tree) {
       const [a, b] = parseBranch(bk);
       const c = parentOf.get(b) === a ? b : a;    // the R-child of this edge
       const p = c === a ? b : a;                   // the R-parent
-      const childMsg = scaledVecToLog(down.get(c), A);   // at c, incl. c's emission (inside)
-      const parentMsg = scaledVecToLog(restAtP.get(c), A);   // at p, EXCLUDING p's own emission
+      const childMsg = downOf(c);                   // at c, incl. c's emission (inside)
+      const parentMsg = restOf(c);                  // at p, EXCLUDING p's own emission
       const pMask = emissionMask(p);
       if (pMask !== undefined) for (let s = 0; s <= A; s++) parentMsg[s] += pMask[s];   // fold p's emission
       byEdge.get(bk)!.set(key, { childMsg, parentMsg, child: c });

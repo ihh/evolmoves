@@ -73,6 +73,25 @@ interface WasmModule {
         n_nodes: number,
         n_columns: number,
     ): Float64Array;
+    felsenstein_batch_updown(
+        log_pi: Float64Array,
+        log_branch_matrices: Float64Array,
+        postorder: Uint32Array,
+        n_children: Uint32Array,
+        children_flat: Uint32Array,
+        column_offsets: Uint32Array,
+        column_nodes_flat: Uint32Array,
+        column_leaf_obs_offsets: Uint32Array,
+        column_leaf_residue_nodes_flat: Uint32Array,
+        column_leaf_residue_obs_flat: Uint8Array,
+        obs_to_aug_offsets: Uint32Array,
+        obs_to_aug_flat: Uint32Array,
+        alphabet_size: number,
+        block_size: number,
+        n_nodes: number,
+        n_columns: number,
+        root: number,
+    ): Float64Array;
 }
 
 /** The shared loader, narrowed to this shim's kernel surface.  Node: lazily
@@ -515,6 +534,118 @@ export function felsensteinMSALogProfile(
         result.push(row);
     }
     return result;
+}
+
+/** Result of {@link felsensteinBatchUpDown}: per-column, per-node LOG-space
+ *  directional messages, flat.  `downFlat[c*nNodes*A + v*A + s]` = the inside CLV
+ *  at node `v` (= TS `scaledVecToLog(down[v])`); `restFlat[...]` = the outside
+ *  `restAtP` at `v` (= TS `scaledVecToLog(restAtP[v])`).  Columns are in the SAME
+ *  order as the input `columns`. */
+export interface BatchUpDownResult {
+    downFlat: Float64Array;
+    restFlat: Float64Array;
+    nNodes: number;
+    A: number;           // alphabetSize
+    nCols: number;
+}
+
+/**
+ * Rust/WASM inside+OUTSIDE (up-down) sweep — the batched port of the TS
+ * `reattach-peel-probspace.ts` sweep (`insideProbspace` + `outsideProbspaceRestAtP`),
+ * rooted at `root` with the `contentKeyedWholeTreePeel` all-ones root-mask
+ * convention.  ONE WASM call for ALL `columns`; returns per-column per-node
+ * `down`/`restAtP` in LOG space (see {@link BatchUpDownResult}).  Returns `null`
+ * when WASM is unavailable (caller falls back to the TS sweep).  Bit-parity
+ * ~1e-12 with the TS sweep (same exp'd transitions, same rescale order).
+ *
+ * `columns` are the pre-extracted `{ nodes, residues }` for each MSA column (the
+ * caller already iterates `BuildMSA`), so this shim is decoupled from `MSAColumn`.
+ */
+export function felsensteinBatchUpDown(
+    fels: PrecomputedFelsensteinParams,
+    rateMatrix: RateMatrix,
+    root: Node,
+    columns: Array<{ nodes: Node[]; residues: Array<[Node, number]> }>,
+): BatchUpDownResult | null {
+    if (!wasmAvailable()) return null;
+    const mod = tryLoadWasm()!;
+
+    const alphabetSize = rateMatrix.getSize();
+    const blockSize = alphabetSize / rateMatrix.getConnectedComponents().length;
+    const nNodes = fels.maxNode + 1;
+
+    const logPi = new Float64Array(fels.logPi);
+    const numBlocks = alphabetSize / blockSize;
+    const perNode = numBlocks * blockSize * blockSize;
+    const logBranchMatrices = new Float64Array(nNodes * perNode);
+    const parentOf = new Array<number>(nNodes).fill(-1);
+    for (const [parent, children] of fels.parentToChildrenMap) {
+        for (const child of children) parentOf[child] = parent;
+    }
+    for (let c = 0; c < nNodes; c++) {
+        if (parentOf[c] < 0) continue;
+        const blocks = fels.branchMatrixLogExponentials.get(makeBranchKey(parentOf[c], c));
+        if (!blocks) continue;
+        const base = c * perNode;
+        for (let b = 0; b < numBlocks; b++) {
+            const bm = blocks[b];
+            const bb = base + b * blockSize * blockSize;
+            for (let i = 0; i < blockSize; i++) {
+                for (let j = 0; j < blockSize; j++) {
+                    logBranchMatrices[bb + i * blockSize + j] = (bm.get([i, j]) as number);
+                }
+            }
+        }
+    }
+
+    const postorder = new Uint32Array(fels.postorderNodes);
+    const nChildren = new Uint32Array(nNodes);
+    let childrenTotal = 0;
+    for (let n = 0; n < nNodes; n++) {
+        const ch = fels.parentToChildrenMap.get(n) ?? [];
+        nChildren[n] = ch.length;
+        childrenTotal += ch.length;
+    }
+    const childrenFlat = new Uint32Array(childrenTotal);
+    {
+        let cur = 0;
+        for (let n = 0; n < nNodes; n++) {
+            for (const c of (fels.parentToChildrenMap.get(n) ?? [])) childrenFlat[cur++] = c;
+        }
+    }
+
+    const nCols = columns.length;
+    const columnOffsets = new Uint32Array(nCols + 1);
+    const leafObsOffsets = new Uint32Array(nCols + 1);
+    let nodesTotal = 0, leafObsTotal = 0;
+    for (let c = 0; c < nCols; c++) {
+        columnOffsets[c] = nodesTotal;
+        leafObsOffsets[c] = leafObsTotal;
+        nodesTotal += columns[c].nodes.length;
+        leafObsTotal += columns[c].residues.length;
+    }
+    columnOffsets[nCols] = nodesTotal;
+    leafObsOffsets[nCols] = leafObsTotal;
+    const colNodesFlat = new Uint32Array(nodesTotal);
+    const leafNodesFlat = new Uint32Array(leafObsTotal);
+    const leafObsFlat = new Uint8Array(leafObsTotal);
+    let np = 0, lp = 0;
+    for (let c = 0; c < nCols; c++) {
+        for (const n of columns[c].nodes) colNodesFlat[np++] = n;
+        for (const [n, s] of columns[c].residues) { leafNodesFlat[lp] = n; leafObsFlat[lp] = s; lp++; }
+    }
+
+    const obsTable = obsExpansionTableCSR(rateMatrix);
+    const out = mod.felsenstein_batch_updown(
+        logPi, logBranchMatrices, postorder, nChildren, childrenFlat,
+        columnOffsets, colNodesFlat, leafObsOffsets, leafNodesFlat, leafObsFlat,
+        obsTable.offsets, obsTable.flat,
+        alphabetSize, blockSize, nNodes, nCols, root,
+    );
+    const perCol = nNodes * alphabetSize;
+    const downFlat = out.subarray(0, nCols * perCol);
+    const restFlat = out.subarray(nCols * perCol, 2 * nCols * perCol);
+    return { downFlat, restFlat, nNodes, A: alphabetSize, nCols };
 }
 
 // ============================================================

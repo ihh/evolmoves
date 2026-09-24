@@ -266,6 +266,19 @@ covers exactly the regime the BaliPhy comparison is about. Structured plugins ke
 
 ## 8b. Rust tier (yes — sequenced after the TS win, numeric core only)
 
+**PHASE 0b SHIPPED (2026-09-24, `doc/findings/rust-port-p0b-2026-09-24.md`).** The inside+outside sweep's
+numeric core is now in the Rust crate: `felsenstein_probspace.rs` `updown_column_probspace_into` (the
+OUTSIDE pass added on top of P0.1's shared inside prune, mirroring `outsideProbspaceRestAtP` node-for-node)
++ the batched WASM kernel `felsenstein_batch_updown` (one dispatch over ALL columns → per-column per-node
+`down`/`restAtP` in log space). `contentKeyedWholeTreePeel` (the BMTR whole-tree peel, the ~25% "regraft
+peel" hot spot) calls it via `felsensteinBatchUpDown`, TS-sweep fallback when WASM is off
+(`setRustUpDownDisabled`). It is **BYTE-IDENTICAL** to the TS sweep (parity 0.00e+0 on DNA + protein — same
+exp'd transitions, same rescale order), so `forEdge` and every BMTR/golden/DB downstream is unchanged (no
+re-baseline). Measured **3.67× faster** on the whole-tree peel (8-leaf protein, 150 cols: 128.6→35.0 ms),
+matching the estimate below. `contentKeyedEdgePeel` stays on the TS sweep — it is the independent reference
+the `reattach-wholetree-peel` gate pins the Rust whole-tree sweep against, edge by edge.
+
+
 The tier of truth for acceleration is the **Rust crate** (`rust/src`); WASM (via wasm-bindgen) is just the
 binding that lets TS-in-Node/browser call it, and the same crate runs natively in Rust. So this is a Rust
 port that happens to serve the WASM binding — not a "WASM port." The two speedups are independent axes and
