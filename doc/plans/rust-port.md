@@ -1,647 +1,379 @@
-# Rust port: WASM-first CPU acceleration tier
+# Rust port: from WASM hot kernels to a native engine
 
-Status: draft (revised 2026-06-04).  Companion docs:
-`experimental-plan.md`, `jax-port.md`, `webgpu-port.md`.
+Status: **revised 2026-09-24** (previous revision 2026-06-04). The June plan's immediate goal, WASM hot
+kernels called from TS, has shipped, and so has the probability-space kernel conversion
+(`doc/findings/probspace-conversion-2026-07-13.md`). This revision answers three questions: what it would
+take to port the rest of the TypeScript to Rust and ship a native binary alongside the WASM build; whether
+that would close the performance gap to BAli-Phy; and how a native build could make better use of the GPU
+than WebGPU allows without breaking the web version. Companion docs: `webgpu-port.md`, `wasm-everywhere.md`,
+`jax-port.md`, `roadmap.md` §3.7, `doc/proposals/incremental-subst-clv.md`.
 
-## 1. Goals and non-goals
+## 0. Summary
 
-**Tier in the reference-algorithm hierarchy.**  Per the project's
-reference-algorithm standard, four implementations coexist by design,
-each with a distinct role — they are complementary, not redundant:
+1. **What a full port would take.** About 75k lines of production TypeScript are in scope: the kernel,
+   the moves, the likelihood, the runner, and the plugins. Tooling, the ledger server, the web app and
+   experiments are not (§1). Writing all of it a second time is not the recommendation, because every new
+   plugin would then have to be built twice. Instead, **make Rust the production engine for both builds.**
+   The same crate would compile to WASM for the browser and Node, and to a native binary for the CLI.
+   TypeScript stays what `CLAUDE.md` already says it is: the definitive, spec-faithful reference that Rust is
+   checked against (§4). Porting happens one layer at a time, pushing the TS↔Rust boundary downward, and
+   each phase has to pay for itself in measured throughput before the next one starts (§5).
+2. **Would it close the gap to BAli-Phy?** It targets the gap we have actually measured. That gap is
+   **runtime per topology attempt**, not acceptance: on globins BAli-Phy produces about 8× more RF change
+   per wall-second, while the per-attempt topology-change rates are comparable
+   (`doc/findings/baliphy-movesec-timing-2026-07-14.md`). The recurring claim that we "mix worse" is a false
+   alarm (`doc/findings/baliphy-mixing-gap-false-alarm-2026-09-24.md`). The cost comes from recomputing
+   per-branch likelihoods (CLVs) for every candidate. Closing it needs **both** BAli-Phy-style incremental
+   CLV reuse (`doc/proposals/incremental-subst-clv.md`), which is algorithmic and independent of language,
+   **and** the move loop running natively rather than in TypeScript, which is this plan (§3).
+3. **A better GPU path on native without hurting the web.** Yes, as long as the WGSL kernels remain the
+   portable baseline and every native-only capability is added behind adapter feature detection. The
+   native-only extras are larger buffers, push constants, f64 on Vulkan/DX12, timestamp queries, a
+   GPU-resident engine state, and optionally a CUDA backend for the two hottest kernels. The web build never
+   compiles or depends on any of them (§7).
 
-| Tier | Role | Audience |
+## 1. Where we are (September 2026)
+
+### 1.1 What is already in Rust
+
+`rust/src/`, about 13k lines, one crate with `crate-type = ["cdylib","rlib"]`, plus the `wasm` feature for
+wasm-bindgen and the `gpu` feature for the wgpu host:
+
+| Area | Rust | Wired as |
 |---|---|---|
-| **TS** | Primary correctness reference; runs everywhere; the read-and-port-from source | JS ecosystem users, browser default, researchers |
-| **JAX** | Differentiable training, batch jobs on TPU / Apple Silicon, gradient-based analyses | Researchers running parameter learning |
-| **Rust → WASM + native CPU** (this plan) | Faster CPU than V8 from TS; **universal CPU fallback in browsers without WebGPU**; future native CLI / server / library | Web UIs that can't use GPU; production users; embedders |
-| **WGSL / WebGPU** (separate plan: `webgpu-port.md`) | GPU acceleration via the same shader source from TS, Node, **and Rust** (`wgpu` crate) | Browser GPU users, server GPU users, Rust host calling WGSL |
+| SMIDE Forward, **probability space** (full, linear-space, band), plus the log-space kernels and the divide-and-conquer traceback | `smide.rs`, `smide_probspace*.rs` | WASM production default |
+| Felsenstein, probability space and log space; root PSWM; paired; IUPAC expansion | `felsenstein*.rs` | WASM (the root-PSWM batch path is still **log space**, §2) |
+| Deterministic `exp(Qt)` and the det-math scalar transcendentals (`det_exp`, …) | `matexp.rs`, `wasm_api.rs` | the ledger's bit-exactness substrate (`ts/detmath.ts`) |
+| FSA pipeline, MixDom, dynfield, Holmes-Rubin, TKF92 probabilities | `fsa/`, … | WASM |
+| wgpu host running the **same** WGSL files as the browser | `wgpu_host.rs`, `wgpu/` | parity tests; native GPU probe |
 
-The global "reference algorithm" standard lists JAX first.  EvolMoves
-overrides that — see `CLAUDE.md` §"Implementation tier hierarchy".
-For this project the **TypeScript implementation is the definitive
-correctness reference**.  Rust validates against TS; WGSL validates
-against TS (and Rust); JAX is an optional research/extensibility
-port, not on the critical correctness path.
+The GPU tier deliberately stays in **log space**: probability space in f32 was measured to be numerically
+unusable (`probspace-conversion-2026-07-13.md`).
 
-**Immediate goal (this plan):** WASM-acceleration callable from TS so
-the same MCMC kernel runs faster everywhere — in-browser, in Node, in
-diagnostic / benchmark scripts — without any user-facing config
-change.  The hot inner kernels (Felsenstein pruning, SMIDE 2D
-Forward, Triad 1D Forward, Triad gap-block 2D Forward) replace their
-TS implementations with WASM calls; everything else stays TS.
+### 1.2 What is still TypeScript
 
-**Eventual goal:** native CLI / library, sharing the same crate.
-Subby's pattern (`~/subby/subby/wasm/`) shows this can be a single
-Cargo crate with `crate-type = ["cdylib", "rlib"]` — the same Rust
-source compiles to WASM and to native via different cargo invocations.
-**The CLI is a downstream consumer, not the headline.**
+Production TypeScript by area, in lines, excluding tests:
 
-**GPU.**  Rust does not implement its own GPU kernels.  Instead, the
-Rust crate **dispatches the same WGSL shaders** that the WebGPU port
-defines, via the `wgpu` crate, when running natively with GPU access.
-The "Rust doesn't play well with GPU" assumption is outdated: modern
-Rust+GPU means *Rust host calling WGSL shaders*, not Rust-native CUDA
-kernels.  See `webgpu-port.md` §3 for the cross-host story.
+| Area | Lines | Needed for a native binary? |
+|---|---:|---|
+| Core (`ts/*.ts`: mcmc, mcmc-runner, history, msa, tkf, carried-clv, reattach-peel-probspace, replica, run-analysis, options, …) | 39.3k | yes; this is the engine |
+| `substmodels/` | 9.2k | per plugin |
+| `timetree/` | 7.9k | per plugin |
+| `cluster/` (TKF-DP, dynfield, CAT) | 7.7k | per plugin |
+| `io/`, `fsa/`, `moves/`, `cache/`, `phylogeo/`, `posterior/`, `postproc/` | ~11k | mostly yes |
+| `cli/` | ~3k | replaced by a Rust CLI |
+| `ledger/`, `mcp/`, `agent/`, `evolbrew/`, `benchmarks/`, `experiments/`, `webgpu/` dispatchers | ~29k | no: these stay TS (host tooling), or their wgpu counterparts already exist |
 
-## 2. What to port first (kernel priorities)
+That makes about **75k lines of engine and plugin code** for a feature-complete native binary. There are
+also ~75k lines of tests, including 100+ `_stat_*` DB/SBC gates. §8 explains why those tests do **not**
+need rewriting: they can be pointed at the Rust engine through its WASM build.
 
-The four numerical inner loops dominate per-sample wall-clock once
-non-numerical overhead is removed (see §3 on the current TS profile).
-**Port these first**, in this order, before tackling the higher-level
-machinery (history bookkeeping, MCMC moves, simulators, CLI):
+## 2. Where the wall-clock goes now (2026-09-24 profile, `main`)
 
-1. **SMIDE Forward DP** — `SmideForwardMatrix` in `ts/smide.ts`.
-   Innermost 2D DP, `O(L_x · L_y · 5 states)` per call, invoked once
-   per branch by `AlignNodes`, `SplitAndAlign`, and by extension every
-   AS/PGA/PG move.  Inputs: padded log-profile pair (`x`, `y` in
-   log-space), a log-form transition matrix, an envelope mask, and the
-   precomputed log-emission helpers (`logSub`, `logIns`, `logDel`,
-   `logOdds`, `xOdds`, `logInsTotal`, `logDelTotal`).  Outputs: the
-   internal forward matrix `logF[Lx][Ly][3]` and the total
-   `getLogForward() = logF[Lx][Ly][E] + logDelTotal + logInsTotal`.
-   The internal matrix already uses the **odds-ratio emission
-   convention** (match cells store `e_M / (e_D · e_I)`; insert/delete
-   cells have no internal emission; the row/column totals are added
-   once at the end).  The Rust port must reproduce this convention
-   bit-for-bit.
-   - Companion port: `SmideForwardMatrix.traceback`.  Stochastic
-     traceback returns a `StatePath` and its `logProb`.  Follow-on
-     to the Forward fill; not strictly hotter, but needed to make
-     the kernel useful inside the MCMC moves.
-2. **Triad HMM transition-matrix construction** — `TriadHMM`
-   constructor in `ts/tkf.ts`.  Runs once per branch length pair
-   `(ellY, ellZ)` and feeds both the triad DP and the triad gap-block
-   DP.  **13 states** (`SS, sI, MM, mI, MD, IM, iI, ID, Ds, Dm, Di,
-   Dd, EE`).
-   The matrix is constructed **directly in log space**: build TKF91
-   joint matrix at `ellY` and TKF91 conditional WFST at `ellZ` via
-   `buildTKF91JointMatrixLog` and `buildTKF91CondMatrixLog`, take the
-   13×13 log-sum (`Rule 3`) / pass-through (`Rules 2 and 4`) product,
-   then apply the boundary-preserving `r`-correction: every non-zero
-   TKF91 self-loop on a non-terminal state `i` becomes
-   `logsumexp(log r, log(1-r) + logTKF91[i][i])`; every off-diagonal
-   transition is scaled by `(1-r)`.  Each construction does an
-   `O(N_states²) = O(169)` pass plus the r-correction; not a per-cell
-   inner loop but called once per branch length.
-3. **Triad gap-block 2D Forward** — `TriadGapBlockMatrix` in
-   `ts/tkf.ts`, built from `buildTriadGapHMM`.  Used by
-   `logSampledMidpointAlignProb` for two factors:
-   - numerator anchor set `{MM, MD, IM, ID}`: K=9 (7 gap states +
-     S^gap + E^gap; ID is itself an anchor so no Schur elimination);
-   - denominator anchor set `{MM}`: K=11 (9 gap states + S^gap +
-     E^gap; ID Schur-eliminated by `TriadElim`).
-   Same DP shape as SMIDE Forward but a smaller state set and a
-   dummy alphabet (no PSWM lookups).  Reusable per `(X, Y)` anchor
-   pair: fill once over the maximum `(d, s)` seen in that bucket,
-   then O(1) per-block lookup via `TriadGapBlockMatrix.getLogProb(d,
-   s)`.
-4. **Felsenstein pruning** — `ColumnLogProfile`, `ColumnLogProb`,
-   `logRootProfile`, `logHistoryRootPSWM` in `ts/felsenstein.ts`,
-   built on `computeFelsensteinMatrix` and
-   `precomputeFelsensteinParams`.  Tree-postorder DP per column;
-   vectorisable across MSA columns.  `precomputeFelsensteinParams`
-   currently caches `BranchMatrixLogExponentials` (elementwise
-   `log(expm(Q·ℓ))`) and the inverted observation map per call.
+**Workload:** `evolmoves mcmc`, the globins benchmark (10 sequences × ~150 aa, LG, tree-less input so a
+BioNJ warm start is used), default move mix (topology through the SPRA+pendant MTM), 400 iterations,
+seed 1. Intel Xeon W-3223, Node 20.8, `--cpu-prof`. Wall time: 89.7 s. WASM loads correctly, as of the
+Node-ESM loader fix `2650c1e1`.
 
-The remaining algorithms (`SamplePaths`, `AlignNodes`,
-`SplitAndAlign`, `AlignSubtree`, `PruneGraftAlign`, `PruneGraft`, the
-simulator, the runner, replica-MC³) sit on top of these four kernels
-and should be ported only after the kernels are parity-validated.
+| Bucket | Share | What it is |
+|---|---:|---|
+| **TypeScript** (total) | **~60%** | everything below that isn't WASM |
+| TS probability-space regraft peel (`reattach-peel-probspace.ts`: `insideProbspace`, `outsideProbspaceRestAtP`, `pullUp*`) | **25% self** | the amortized per-candidate peel for the reattach weight; TS-only |
+| Regraft candidate scoring (`scoreEdge`, carried-CLV) | 28% inclusive | likelihood-weighted attachment selection; TS-only |
+| `BuildMSA` + msa/pairalign bookkeeping | ~10% inclusive | history → MSA reconstruction, repeated per candidate |
+| mathjs `DenseMatrix` (matrix exponentials in TS) | ~5% | `precomputeFelsensteinParams` and friends |
+| **WASM** (total) | **~26%** | the shipped kernels |
+| `felsenstein_batch_columns_log_profile` (root PSWM, **log space**) | biggest single WASM consumer | root profile for AlignNodes; not yet probability space |
+| `det_exp` / `det_ln` called one scalar at a time from TS | ~9% | the det-math seam inside TS `logSumExp` |
+| GC | 3.5% | |
 
-## 3. Where the wall-clock actually is (June 2026 profile)
+**What this implies for the port:**
+- The WASM kernels are now about a quarter of the time. Making them faster again, including natively,
+  caps out around 1.3× end-to-end.
+- The dominant cost is **TypeScript code that does kernel-shaped work**: the regraft peel, candidate
+  scoring and BuildMSA. That is exactly the per-candidate recomputation that makes BAli-Phy about 8× faster
+  per attempt (§3). It is also where the JS↔WASM boundary costs accumulate.
+- So the first port target is not another kernel. It is **the regraft-candidate machinery**:
+  `reattach-peel-probspace.ts` + `carried-clv.ts` + the flat tree/MSA views they read (§5, phase P1).
+  Ideally it arrives together with the incremental-CLV design.
 
-A CPU profile of a 4-leaf workload (`/tmp/mcmc.cpuprofile`) showed
-that **roughly 40 % of MCMC wall-clock is in tree-traversal
-helpers**, not in the numerical DPs:
+## 3. Would a native build close the gap to BAli-Phy?
 
-| Helper | Approx. share | Cause |
+**Measured facts** (`doc/findings/baliphy-mixing-gap-false-alarm-2026-09-24.md` is the canonical summary):
+- Both samplers run the same algorithm: Gibbs-∝-likelihood SPR over all edges, scored by the same
+  full-tree substitution likelihood, with the alignment marginalized at accept.
+- Per topology *attempt*, the rates at which topology actually changes are comparable. The older "BAli-Phy
+  SPR accepts 22–30%, ours 0–1%" figure compared BAli-Phy's any-move-accepted statistic `X0` with our
+  topology-change rate, and per-sample lag-RF compared one full BAli-Phy sweep with single EvolMoves moves.
+  Neither is a like-for-like comparison.
+- The real gap is throughput: about 8× more RF per wall-second on globins. BAli-Phy caches per-branch CLVs,
+  so scoring a candidate costs an incremental delta, while we re-peel per candidate
+  (`baliphy-movesec-timing-2026-07-14.md` "ROOT CAUSE").
+
+**Assessment:**
+- The ~8× splits into two levers that multiply: **(a) doing less work per candidate** (incremental CLV
+  reuse, which is algorithmic and language-independent) and **(b) doing that work faster** (this plan).
+  §2 shows (b) matters: ~60% of the time is TS executing kernel-shaped loops.
+- **Estimate, not yet measured:** moving the move loop into Rust should give 2–4× over the current
+  WASM-plus-TS state for the Rust engine running in WASM, plus 1.2–2× for native over WASM (AVX2/NEON versus
+  `simd128`, no WASM bounds checks, native threads). The phased plan measures each step, so these estimates
+  get replaced by numbers as the work proceeds.
+- **Order of operations:** (1) build the incremental-CLV cache in TS first, because it's the reference and
+  the port carries it over; (2) port the regraft-candidate machinery (P1) and measure; (3) continue down the
+  phases only while each one pays off. Report progress with the F4.5 harness as **RF/s and ESS/s**, never
+  per-iteration numbers across tools.
+
+## 4. Strategy: Rust as the production engine, TS as the executable spec
+
+### 4.1 Options considered
+
+| Option | Result | Verdict |
 |---|---|---|
-| `parseBranch` | ~22 % | Splits the canonical-form `"min,max"` BranchKey string on every call.  Called from `Children`, `Parent`, `Descendants`, `SubtreeRoot`, `BuildMSA`, and the Felsenstein postorder. |
-| `buildDirectedMap` | ~16 % | Eager full-tree BFS rebuilt every call (no memoisation).  `Children` is `buildDirectedMap(...).get(n) ?? []`, so every `Children` call is `O(|T|)`. |
-| `Children` (excl. `buildDirectedMap`) | ~2 % | Map lookup overhead. |
+| **A. Two full implementations** (port all TS; keep both evolving) | Every plugin written twice, forever. The plugin cadence (dozens of plugins, several per week) makes that unaffordable. | No |
+| **B. Native Node addon** (napi-rs) under the existing TS runner | Native SIMD, threads, and full wgpu for the kernels. But the per-call FFI cost is about the same as WASM, so the §2 boundary costs remain, and the browser gains nothing. | Only a stopgap for Node-side GPU; not the plan |
+| **C. Rust engine, one source, two builds** (native binary + WASM for browser/Node); TS stays the reference; the boundary is pushed down step by step | The browser gets faster too. Native and WASM can be bit-identical because they compile from the same source (§6), which is exactly what the ledger audit tier needs (`wasm-everywhere.md`). New plugins stay spec-first in TS and are ported when they are used in production. | **Recommended** |
 
-The four numerical kernels above account for the remaining ~25 % of
-wall-clock at this small-tree workload (the balance is allocator
-churn, history bookkeeping, and small-array ops).
+### 4.2 What C means for the tier hierarchy
 
-The user is in the middle of a TS-only refactor to flatten this:
-`BranchKey: string` is being packed into `BranchKey: number` (a
-`u64`-encoded `(min, max)` pair via a 32-bit-shift packer), and
-`buildDirectedMap` is being memoised against a topology version
-counter.  These changes do **not affect the Rust/JAX port surface** —
-they change only the TS-internal representation of `Tree`,
-`BranchLengthMap`, and `History`, and they leave every
-function-public-API in the cross-reference index unchanged.
+`CLAUDE.md`'s hierarchy does not change. TS remains the **definitive correctness reference**;
+Rust becomes the **production engine** instead of only the production kernels. When they
+disagree, TS (and above it the LaTeX spec) wins. The native CLI row ("deferred") becomes
+phase P3 of this plan.
 
-**Implication for the Rust port.**  At small-tree workloads, a Rust
-SMIDE-Forward kernel by itself (with the TS overhead unchanged) saves
-only ~15 % of wall-clock.  Most of the win is on the TS side and
-happens before the Rust port lands.  But:
+### 4.3 How plugins cross the boundary during the transition
 
-- The TS tree-traversal overhead scales as `O(n_moves · |T|)`
-  regardless of sequence length, while the four numerical kernels
-  scale as `O(L²)` (SMIDE / gap-block) or `O(M · |T| · A²)`
-  (Felsenstein).  At protein-scale sequence lengths (`L ≳ 300`,
-  `M ≳ 500`, `|T| ≲ 30`), the numerical kernels become the dominant
-  cost and a Rust port becomes the dominant lever.
-- The Rust port doesn't have the TS string-keyed-BranchKey overhead
-  built in.  We pack BranchKey to `(u32, u32)` from day 1 (§4); no
-  intermediate "string BranchKey" generation is needed.
-- The user's tree-traversal TS fix and the Rust kernel ports are
-  independent and parallel-tractable.
+The plugin API is the `LogTargetTerm` / `Operator` / slot-codec / `FactorPluginDescriptor`
+surface. It becomes a Rust trait set, with a **JS-callback bridge** for the WASM build: a
+Rust runner hosted in Node or the browser can call a TS term's `logProb` / `propose` through
+wasm-bindgen. That is slow, but it works, so unported plugins keep running in the web app
+and the Node CLI. The **native binary** runs only Rust plugins. Its plugin registry uses a
+`nativeSupported` descriptor flag, checked in `validateComposition` the same way
+`exclusiveGroup` is, so an unported plugin gets a clear refusal: "not yet in the native
+engine; use `evolmoves` (Node)". Plugins get ported in order of production use: base TKF92,
+GTR/+Γ/+I, indel-rate sampling, the Mode-2 tree priors and clocks, and then the rest.
 
-## 4. Crate layout
+## 5. Phased plan
 
-**Single crate, dual target** — copying subby's pattern verbatim
-(`~/subby/subby/wasm/Cargo.toml`).  Avoid a workspace until split
-publication, split dependency graphs, or split GPU host code
-demands one.  The same `.rs` source compiles to WASM via
-`wasm-pack build --target nodejs` (the Node TS loader uses `require()`;
-see the build-commands section below) and to native via `cargo build
---release`.
+Each phase ends with a measured end-to-end number (RF/s and ESS/s from the F4.5 harness) on globins and
+BB12029, and the next phase starts only if the previous one paid off.
+
+| Phase | Scope | Gate | Expected gain |
+|---|---|---|---|
+| **P0 — close the kernel gaps** *(S)* | (1) Move the root-PSWM batch path (`felsenstein_batch_columns_log_profile`) to probability space; the Rust probability-space Felsenstein already exists. (2) A vectorized det-math entry point (`det_log_sum_exp(&[f64])`, batch `exp`/`log`), so TS `logSumExp` crosses the boundary once per array. (3) Replace the mathjs matrix exponentials on the hot path with the deterministic Rust `exp(Qt)`. | Parity at the probspace tolerance; bit-identity where the ledger requires it (§6) | ~1.2–1.3× (≈ the WASM + det-math + mathjs shares in §2) |
+| **P1 — regraft-candidate machinery in Rust** *(M)* | `reattach-peel-probspace.ts` + `carried-clv.ts` (`scoreEdge`, `insideOutsideMessages`, `pullUp`) together with the incremental-CLV reuse of `doc/proposals/incremental-subst-clv.md` (built first in TS as the reference). The flat tree/MSA views cross the boundary once per move. | Existing peel/whole-tree parity (≈6e-15) + `attach-locus-ratchet` + reattach DB gates | the 25–28% hot spot plus the ~8× per-attempt lever |
+| **P2 — History resident in Rust** *(L)* | `History` / BuildMSA / pairalign / msa / envelopes / AlignNodes / SplitAndAlign / SamplePaths / SampleMidpoint as a Rust object behind a **handle**. TS reads it through accessors. Core moves become single calls: `move(handle, rngState) → {logHR, proposedHandle}` | Per-move trajectory-hash parity versus TS; the DB stat gates re-run against the Rust backend (§8) | most of the remaining TS share |
+| **P3 — runner + native CLI (core)** *(L)* | `runMCMC`, replica MC³, checkpoint/resume (same `MCMCSnapshot` format), options/manifest parsing, Stockholm/FASTA/Newick I/O, writers; `evolmoves-native mcmc …` for the base model | Byte-identical output to `ts/cli/evolmoves.ts` for the same manifest and seed; `--resume` interoperates across builds | first native binary |
+| **P4 — plugin waves** *(XL, ongoing)* | Port plugins by production use (§4.3). Each port brings its own parity golden and re-runs its `_stat_*` gate against the Rust backend | per-plugin | coverage |
+| **P5 — native GPU extras** *(M–L)* | §7 | WGSL-baseline parity | workload-dependent |
+
+Rough size: P0 is days; P1 about two weeks, including the TS incremental-CLV reference; P2 and P3 together
+are the bulk of the engine, about 40k TS lines ported. P4 grows with the plugin catalogue (~25k lines today,
+and increasing).
+
+## 6. Determinism: native and WASM bit-identical, and TS parity
+
+The ledger's audit tier requires the whole state transition to be a pure function of
+(manifest, checkpoint), bit-identical on every engine (`wasm-everywhere.md`). A single Rust
+source makes this *achievable* for native and WASM, subject to these rules:
+
+- **Transcendentals: always `libm::*`, never `f64::exp` / `ln`.** On `wasm32` the std
+  functions resolve to the pure-software libm, which is deterministic. **On native they
+  call the platform libm** (glibc, Apple, MSVC), whose results differ in the last ulp. The
+  current `wasm_api.rs` `det_*` functions use `x.exp()`, which is only safe because they
+  are compiled to wasm; a native engine must call the `libm` crate explicitly. Enforce this
+  with a clippy `disallowed-methods` lint, the Rust counterpart of the TS
+  native-transcendental linter.
+- **No FMA contraction and no reassociation.** Rust does not contract `a*b+c` by default.
+  Keep `-C target-feature` from enabling `fma` implicitly on the audit build, and use no
+  `fast-math` intrinsics. SIMD may only be used where lane-wise results equal the scalar
+  results, so **no horizontal reductions that reorder a sum**. Log-sum-exp keeps the TS
+  left-to-right order on the audit build. A throughput build (`ExecMode` non-audit) may
+  reorder.
+- **One RNG and one call order.** MT19937 lives in Rust, and both TS and Rust draw from it
+  in the same order. The June plan's "fixture-based tests instead of RNG parity" is no
+  longer enough: the ledger needs genuine cross-engine trajectory identity, and trajectory
+  hashing is also the cheapest move-level parity oracle.
+- **Iteration order.** Wherever TS relies on `Map` insertion order, Rust uses `IndexMap`
+  or sorted `Vec`s, never `FxHashMap` iteration.
+- **Threads.** Parallel work (columns, replica rungs, BMTR candidates) must reduce in a
+  fixed order, for example per-thread partial results combined in index order, so that
+  thread count does not change results.
+
+TS↔Rust parity is **bit-exact** for the deterministic engine. The June plan's `< 1e-9`
+tolerances still apply only to non-audit kernels, such as GPU f32, which stays out of the
+audit tier.
+
+## 7. GPU: beyond what WebGPU allows, without harming the web
+
+### 7.1 What limits the current WGSL path
+
+These are all measured in `doc/findings/gpu-smide-forward-benchmarks-2026-06-07.tex`:
+- The **row-scan Forward is a single workgroup**, so it occupies at most about 12% of the
+  SMs on an RTX 2080 Ti. The anti-diagonal wavefront spreads across SMs but needs
+  `O(L_x+L_y)` dispatches, because WebGPU has no grid-wide barrier.
+- Per-dispatch and readback overhead is measured in milliseconds, because of `mapAsync`.
+  The GPU wins single-chain Forward only above √(LxLy) ≈ 64 for protein.
+- Under a 20-process swarm, one GPU serves contending streams at only about 2.2× its
+  single-process rate, so the CPU swarm wins below √(LxLy) ≈ 160.
+- WGSL has **no f64**, so the GPU is barred from the audit ledger and M-H acceptance stays
+  on the CPU.
+
+### 7.2 What the browser WebGPU spec rules out
+
+WebGPU as shipped in browsers has no f64; subgroup operations and f16 only as optional
+features whose availability varies by browser; no push constants; conservative default
+limits (storage-binding size, workgroup storage, invocations per workgroup) unless the page
+explicitly requests the adapter's higher limits; no forward-progress guarantee, so no
+persistent-thread or grid-sync kernels; a single queue with no concurrent streams; and
+readback only through async buffer mapping.
+
+### 7.3 Native options, in order of payoff per unit of effort
+
+1. **A GPU-resident engine.** This is the biggest lever, and most of it is API-neutral.
+   CLVs, profiles and DP scratch stay on the device across moves. Candidates, replica
+   rungs, chains and families are batched into single dispatches; BMTR's batched Forward
+   (6979-candidate batches sized by linear-space memory) shows the pattern. There is one
+   submit per move and scalars are read back only at the M-H decision. This is easier to do
+   well once the engine and its history are in Rust (P2), because the host bookkeeping and
+   the device buffers then live in one address space. The browser inherits most of the gain
+   through the same WGSL.
+2. **wgpu native with capability-gated variants of the *same* WGSL.** At adapter creation,
+   request the features that exist natively: `PUSH_CONSTANTS`, subgroups, `SHADER_F64` (on
+   Vulkan and DX12; Metal has no f64), `TIMESTAMP_QUERY` inside passes, higher buffer and
+   workgroup limits, a pipeline cache, and indirect dispatch for GPU-driven loops.
+   Variants are selected with WGSL `override` constants plus a small preprocessing step,
+   `#if NATIVE_F64` for example. **Every variant has a baseline twin**, and fixture-parity
+   packs check each against the other. Caveat: consumer GPUs run f64 at 1/32 to 1/64 of
+   f32 speed, so native f64 is for *precision-sensitive validation*, not throughput. It is
+   still not bit-identical to the CPU because GPU reductions don't have a fixed order, so
+   the GPU still cannot be audit tier.
+3. **A vendor backend for the two hottest kernels only** (SMIDE Forward, Felsenstein),
+   through `cudarc` (CUDA) and possibly Metal. This brings cooperative-groups grid sync (a
+   single-launch wavefront Forward), streams and CUDA graphs (low per-move overhead and
+   concurrent replica rungs), warp shuffles, and full-rate f64 on datacenter parts. The cost
+   is a second kernel source and a three-way parity set. **Do this only if** profiling after
+   (1) and (2) shows the WGSL ceiling is what limits us. A single-source alternative worth
+   evaluating is **CubeCL** (Rust kernels compiled to WGSL, CUDA, ROCm and Metal). If it
+   holds up, it would replace hand-written WGSL with one Rust kernel source for both web and
+   native. It is a larger bet, because the existing 20 shaders would need re-validating.
+
+### 7.4 Guardrails that keep the web build safe
+
+- **The WGSL baseline is the contract for the web.** Native-only code sits behind
+  `#[cfg(not(target_arch = "wasm32"))]` and the `gpu`/`cuda` features. The `wasm` build
+  never links it.
+- Any native kernel must match its WGSL-baseline twin, and the TS f64 reference, on the
+  shared fixture packs (`webgpu-port.md` §4) within the f32 tolerances.
+- GPU results never feed the audit ledger (`ExecMode`). M-H acceptance, the proposal
+  density's Hastings terms and the RNG stay on the deterministic CPU engine. The GPU
+  supplies Forward and Felsenstein values only in throughput mode, as it does today.
+- The dispatch policy (`ts/gpu-policy.ts`: `neither` / `felsenstein` / `both`) carries
+  over to the Rust engine unchanged, so swarm-mode runs can still pin the Forward to the CPU.
+
+## 8. Testing across implementations
+
+- **Point the existing suites at the Rust engine instead of rewriting them.** The engine's
+  WASM build exposes the same function signatures as the TS modules. A backend switch
+  (`EVOLMOVES_ENGINE=ts|rust`, test-only, outside the kernel firewall) runs the Jest suites,
+  including the 100+ `_stat_*` DB/SBC gates, against either backend. The DB proof then lives
+  in one place.
+- **Trajectory-hash parity per move and per plugin.** A fixed seed, N iterations, and a
+  hash of every move's `logHR` and resulting state, compared TS against Rust. This is how
+  BMTR Phase B was shown to inherit Phase A's DB.
+- Fixture parity for the kernels (the existing `rust/tests/*_parity.rs`) is kept.
+- **Bug propagation** (reference-algorithm standard): a bug fixed in either tier gets a
+  regression test in both. The June table (below, §12) still applies.
+- The native CLI gets end-to-end golden tests: the same manifest and seed must produce
+  byte-identical Stockholm and trace output, and cross-build `--checkpoint`/`--resume`.
+
+## 9. Crate layout
+
+The June plan's "single crate, no workspace" was right for a kernel library. A native
+binary with CLI dependencies (clap, file I/O) and an optional CUDA backend justifies a
+workspace **at P3**:
 
 ```
 rust/
-  Cargo.toml          # crate-type = ["cdylib", "rlib"]; wasm-bindgen behind a feature
-  README.md
-  src/
-    lib.rs            # High-level API + wasm_api module (#[wasm_bindgen]
-                      #   wrappers).  Contains both stateless free functions
-                      #   and stateful structs.  Subby's pattern: per-kernel
-                      #   functions for one-shot calls, EvolmovesSmideForward /
-                      #   EvolmovesFelsenstein structs for amortised multi-query
-                      #   workflows (e.g. AlignSubtree calls Forward.fill once
-                      #   then traces back many times from the same matrix).
-    math.rs           # log_sum_exp, log1mexp, expm, hypergeom2F1.
-                      # No third-party numerical dep (in-tree, per subby).
-    tree.rs           # Topology as a flat parent-index array; never a Tree<Node> object
-    sequence.rs       # Alphabet, AlphabetMapping
-    pairalign.rs
-    msa.rs
-    submat.rs         # RateMatrix trait, Dense, Blocky.  Eigendecomposition in-tree
-                      # (subby has a 200-line in-tree QR; the WASM-size argument
-                      # for in-tree numerics applies here too).
-    hmm.rs            # PairHMM trait, gap-prob helpers, alignment traceback
-    smide.rs          # SmideForwardMatrix (§2.1 hot kernel); SIMD via std::simd
-    tkf.rs            # ComputeTKFProbs, TKF92JointPairHMM, TriadHMM (13-state),
-                      # buildTKF91*MatrixLog, buildTriadGapHMM, TriadGapBlockMatrix
-    envelope.rs       # FullEnvelope, AlignmentBandedEnvelope, LocalAlignmentEnvelope
-    felsenstein.rs    # computeFelsensteinMatrix, ColumnLogProfile, ColumnLogProb,
-                      # logRootProfile, logHistoryRootPSWM
-    history.rs        # AddBranch / DeleteBranch / SplitBranch / MergeBranches /
-                      # MakeSubtree / MakePairGuide / BuildMSA
-    mcmc.rs           # SamplePaths, SampleMidpoint, AlignNodes, SplitAndAlign,
-                      # AlignSubtree, PruneGraftAlign, PruneGraft,
-                      # makeTKFLogLikelihood, makeTKFLogLikelihoodComponents
-    simulator.rs      # forward TKF92 transducer simulation (mirrors ts/simulator.ts)
-    replica.rs        # MC³ ladder + swap criterion (mirrors ts/replica-mcmc.ts)
-  examples/
-    check_smide.rs    # External test driver: parse JSON fixture from stdin,
-                      #   run a kernel, print result for diff against TS oracle.
-                      #   Pattern from ~/machineboss/t/rust/check_tkf92_triad.py.
-    cli.rs            # Native CLI binary (downstream consumer; see §9).
-  tests/              # cargo test: inline property tests (subby's pattern) +
-                      # JSON-fixture parity tests against TS reference.
-  benches/            # criterion benchmarks (§10).
+  Cargo.toml                 # workspace
+  evolmoves-core/            # engine: math (libm-only), tree, history, msa, hmm, smide, tkf,
+                             #   envelope, felsenstein, carried_clv, moves/, runner, replica,
+                             #   plugin traits + ported plugins.  no I/O, no threads required.
+  evolmoves-wasm/            # wasm-bindgen API + JS-callback plugin bridge (current wasm_api.rs)
+  evolmoves-gpu/             # wgpu host (current wgpu_host.rs + wgpu/), capability-gated variants;
+                             #   optional `cuda` feature
+  evolmoves-cli/             # native binary: options/manifest, io, writers, rayon, checkpoint
 ```
 
-```toml
-[package]
-name = "evolmoves"
-version = "0.1.0"
-edition = "2021"
+Until P3 the current single crate stays (P0 to P2 fit inside it). The WGSL sources remain
+in `webgpu/kernels/wgsl/`, shared by all three hosts. `wasm-pack build --target nodejs` for
+Node, `--target web` for the browser, as today.
 
-[lib]
-crate-type = ["cdylib", "rlib"]
-
-[features]
-default = []
-wasm = ["dep:wasm-bindgen", "dep:js-sys"]
-gpu  = ["dep:wgpu"]           # opt-in: enables Rust host dispatching WGSL kernels
-
-[dependencies]
-wasm-bindgen = { version = "0.2", optional = true }
-js-sys       = { version = "0.3", optional = true }
-wgpu         = { version = "*",   optional = true }
-serde        = { version = "1.0", features = ["derive"] }
-serde_json   = "1.0"           # only for fixture-driven equivalence tests
-
-[profile.release]
-opt-level = "s"   # size — matters for .wasm
-lto       = true
-```
-
-Builds:
-- WASM:    `wasm-pack build rust --target nodejs --features wasm`
-  (out-dir = `rust/pkg`, gitignored.  **Must be `--target nodejs`**, NOT
-  `--target web`: the TS loader `ts/wasm/*-wasm.ts` uses CommonJS `require()`
-  on `rust/pkg/evolmoves.js`; a `--target web` build emits an ESM module that
-  `require()` cannot load → silent "WASM module not available" + TS fallback.)
-- Native:  `cargo build --release` (no GPU)  /  `--features gpu` (with wgpu)
-- CLI:     `cargo build --release --example cli` (downstream of the lib)
-
-**No third-party numerical crate dependencies in the core.**  Subby
-gets by with zero (no `ndarray`, no `nalgebra`, no `rayon`); the
-Jacobi eigendecomposition and Lanczos gamma function are in-tree.
-This keeps `.wasm` small (subby ships at ~250 KB gzipped).  Add
-mature crates (`faer`, `nalgebra-lapack`) only when measured WASM
-size loss is acceptable for the speedup gained.
-
-**No `evolmoves-core` / `evolmoves-wasm` / `evolmoves-cli` split.**
-That's premature workspace plumbing.  Subby validates the single-crate
-form even at ~5.7k LOC with both WASM and native targets, multiple
-public APIs, and inline tests.
-
-## 5. Cross-implementation consistency tests
-
-EvolMoves's reference-algorithm standard demands a **three-way diff**
-across TS, Rust+WASM, and WGSL (see `webgpu-port.md`) for every kernel.
-The TS implementation is the correctness reference (it implements every
-algorithm in the LaTeX spec).  Rust validates against TS at f64
-precision; WGSL validates against both TS and Rust at f32 precision.
-
-Subby's Rust port has only inline property tests (no automated
-TS↔Rust diff).  Machineboss has codegen-emit + diff at `atol=1e-12`
-via `cargo build --example check` + parse stdout.  **EvolMoves
-should do better** — full three-way fixture parity, automated, in CI.
-
-### Test architecture
-
-Per kernel, one JSON fixture pack (e.g.
-`experiments/oracle/smide_forward_*.json`) is generated once from TS,
-frozen in the repo, and read by three runners:
-
-1. **TS Jest** — current `_stat_*.test.ts` framework.  Reads fixture,
-   runs the TS reference, asserts the recorded outputs.
-2. **Rust `cargo test`** — reads the same JSON via `serde_json`,
-   runs the Rust port, asserts against the recorded outputs at
-   `atol=1e-12` (f64 vs f64).  Also runs against the externally-driven
-   check pattern (`cargo build --example check_smide` + Node script
-   parses stdout + diffs) for end-to-end smoke.
-3. **WGSL runner** — Playwright in Chromium for browser dispatch and
-   `node --experimental-webgpu` for native; both read the same JSON,
-   dispatch WGSL, compare to fixture at f32-appropriate tolerance.
-   See `webgpu-port.md` §4.
-
-Reuse the existing `ts/__tests__/__data__/*.stk` fixtures and the
-`lg.json` rate matrix verbatim, plus the **Machine Boss-derived Rust
-oracle** under `experiments/oracle/rust-oracle/` (codegen'd exact-LSE
-Forward binaries for `tree_AB_unary_id`, `tree_AB_binary_jc`,
-`tree_AB_dna_jc`, `tree_ABC_binary_jc`) which already bind TS log-Z
-to ~1e-9.
-
-### Tolerances per kernel class
-
-| Kernel | TS↔Rust tol (f64) | TS↔WGSL tol (f32) | Notes |
-|---|---|---|---|
-| SMIDE Forward log-Z | `< 1e-9` | `< 1e-3` | LSE ordering ULPs vs f32 + log-rescale |
-| Triad transition matrix entry | `< 1e-9` | `< 1e-4` | Pure formula reads + log-sum-exp r-correction |
-| Triad gap-block log-Z | `< 1e-9` | `< 1e-3` | Same DP shape as SMIDE, smaller K |
-| Felsenstein column log-Prob | `< 1e-9` | `< 1e-3` | Postorder LSE accumulation; large MSAs amplify ULP drift |
-| Boss-oracle exact log-Z | `< 1e-9` | `< 1e-3` | Machine Boss codegen reference |
-| Deterministic helpers (parseBranch, postorder, BuildMSA) | bit-equal | n/a (no GPU port) | Integer logic |
-
-The f32 WGSL tolerance is realistic per machineboss
-`docs/webgpu.md:309` ("~0.5" for Forward with logsumexp accumulation
-in f32 over large state spaces).  For DB-sensitive M-H acceptance
-where 1e-4 errors compound across thousands of proposals, the
-**Rust+WASM CPU path is the production path; WGSL is the fast path
-for proposal-density evaluation only**.  Document this split.
-
-## 6. Type translations
+## 10. Type translations (updated)
 
 | TS | Rust |
 |---|---|
-| `Real` (= TS `number` = f64) | `f64` (alias `Real`) |
-| `Node = Integer` | `u32` (interned dense; see §7) |
-| `BranchKey = string` (canonical `"min,max"`) | `BranchKey` = `u64` packed as `((min as u64) << 32) \| (max as u64)`.  Free `Hash` and `Eq`; no string parsing. |
-| `Tree = Set<BranchKey>` | `FxHashSet<BranchKey>` (`rustc_hash::FxHashSet`) plus an eagerly-maintained directed adjacency cache `Vec<Vec<u32>>` indexed by parent node id |
-| `BranchLengthMap = Map<BranchKey, Real>` | `FxHashMap<BranchKey, f64>` |
-| `Map<Node, X>` | `Vec<X>` of size `n_nodes`, indexed by interned `u32` |
-| `Set<Node>` | `FxHashSet<u32>` or `BitSet<u32>` (chosen per use site) |
-| `History` | `struct History { tree: FxHashSet<u64>, branch_length: FxHashMap<u64, f64>, seq_len: FxHashMap<u32, u32>, seqs: FxHashMap<u32, Vec<u8>>, pairwise: FxHashMap<u64, PairwiseAlignment>, node_name: NodeNameMap, directed_cache: DirectedCache }` |
-| `TriadHMM` (13 states) | `struct TriadHMM { t_log: [[f64; 13]; 13] }` (stack-allocated; no heap) |
-| `TKF92Params` | `struct TKF92Params { sub: Box<dyn RateMatrix>, indel: TKF92IndelParams, temperature_sub: f64, temperature_indel: f64 }` |
-| `TKFProbs` | `struct TKFProbs { alpha, beta, gamma, kappa, nu: f64, log_alpha, log_1m_alpha, log_beta, log_1m_beta, log_gamma, log_1m_gamma: f64, alphabet, pi, exp_qt }` |
-| `RandomNumberGenerator` (`() => number`) | `rand::Rng` trait; `rand_xoshiro::Xoshiro256StarStar` is the production default; `rand_mt::Mt64` for parity with TS Mersenne-Twister fixtures (see §11) |
-| Throw + try/catch | `Result<T, MoveError>` — no exceptions; the MCMC runner explicitly handles each error variant (`NoTracebackPathError`, `InvalidHistoryError`, `NaN` guards) |
+| `Real` (f64) | `f64` |
+| `Node = Integer` | dense `u32` |
+| `BranchKey` (branded packed `min·2²⁶+max` number) | `u64` packed `(min<<32)\|max` internally; converted at the wasm boundary. **Do not persist the Rust packing**: snapshots and cigartrees use node pairs. |
+| `Tree = Set<BranchKey>` | parent-index array + child adjacency + cached postorder, versioned |
+| `Map<Node,X>` | `Vec<X>` indexed by node |
+| insertion-ordered `Map` / `Set` | `IndexMap` / `IndexSet` (never an unordered hash map where iteration order is observed) |
+| `History` | an owned struct behind a handle (P2); immutable-ish copy-on-write for proposed states |
+| `ChainState.extra` slots (`RealArray`, `RealMap`, `StringMap`, `IntegerArray`) | an enum `Slot` with the same serialization as `serializeExtra`, so checkpoints interoperate |
+| `RandomNumberGenerator` | MT19937 (32-bit, byte-compatible with the npm `mersennetwister`) owned by Rust |
+| throw / `strictMoves` / `errorCounts` | `Result<_, MoveError>`; the runner tallies errors per move type (never swallows them) |
+| async likelihood / proposals | synchronous in Rust; GPU calls are awaited at the WASM boundary only |
 
-Triad state counts (matching the current TS spec):
-- Triad HMM: 13 states (enum `TriadStateIndex { SS, sI, MM, mI, MD,
-  IM, iI, ID, Ds, Dm, Di, Dd, EE }`; `NUM_STATES = 13`).
-- `TriadGapHMM`: 9 states for the numerator anchor set (ID kept as
-  anchor) and 11 for the denominator anchor set (after `TriadElim`
-  removes ID).
-- The TS reference also used to ship a 14-state triad and a separate
-  6-state conditional pair HMM with a `J` pre-immortal-link state;
-  those forms were dropped in June 2026 and shouldn't appear in the
-  Rust port.
+## 11. Performance techniques (carried over, still valid)
 
-## 7. Performance: differences from the TS reference
+Intern nodes and branch keys; keep a versioned directed-adjacency cache and postorder; reuse
+DP buffers (a thread-local scratch sized by geometric bin); stack-allocate small alphabets
+(`[f64; 4]`, `[f64; 20]`; const-generic `A`); cache branch matrix exponentials keyed on
+(Q-version, branch length); use a bitset envelope; build every transition matrix in log
+space. **New:** do column-parallel Felsenstein and candidate-parallel BMTR scoring with
+rayon on native, with fixed-order reductions (§6). In the browser, WASM threads need
+cross-origin isolation (COOP/COEP headers) and are optional; the single-threaded build
+remains the default there.
 
-The TS code is correctness-first; the Rust port keeps correctness
-while removing allocations and indirections that are hot-path:
+## 12. Bug-propagation table (from June; still binding on the port)
 
-1. **Intern `Node` and `BranchKey`.**  `Node` is a dense `u32`;
-   `BranchKey` is a packed `u64`.  `Vec<X>` of size `n_nodes` replaces
-   `HashMap<Node, X>` everywhere in hot loops.  **The biggest single
-   win.**  Eliminates the `parseBranch`/`buildDirectedMap` hot path
-   that dominates the TS profile (§3).
-2. **Eager directed-adjacency cache.**  `History` holds a
-   `DirectedCache { adj: Vec<Vec<u32>>, parent: Vec<i64>, postorder:
-   Vec<u32>, version: u64 }` updated in-place by every history-
-   mutating operation (`AddBranch`, `DeleteBranch`, `SplitBranch`,
-   `MergeBranches`).  `Children(n)` becomes one array-of-Vec
-   dereference.  `Parent(n)`, `Descendants(n)`, `postorder()` all
-   read from the cache.
-3. **Reuse DP buffers.**  `SmideForwardMatrix` allocates
-   `Lx · Ly · 3` log-floats per call in TS.  In Rust, hold a thread-
-   local `Vec<f64>` resized to the geometric bin size and reused
-   across thousands of calls.  Same for `TriadGapBlockMatrix`: a
-   `(d_max+1) · (s_max+1) · K` 3D buffer (`K ∈ {9, 11}`) allocated
-   once per `(X, Y)` anchor pair per `logSampledMidpointAlignProb`
-   call, filled over the maximum `(d, s)` seen in that bucket, then
-   read back for each gap block.
-4. **SIMD log-sum-exp.**  AVX2/NEON 4-wide via `std::simd`; stream
-   over the inner `j` loop.  The TS code repeatedly builds
-   `Array(n).fill(-Infinity)`; in Rust we keep one buffer and
-   `slice.fill(f64::NEG_INFINITY)`.
-5. **Branch-matrix expm cache.**  `BranchMatrixLogExponentials` is
-   rebuilt on every likelihood call in TS
-   (`precomputeFelsensteinParams` allocates a fresh map).  Cache by
-   `(branch_id, branch_length_quantized)` with eviction on history
-   mutation.  Saves the dominant cost for small alphabets too.
-6. **Scratch envelope.**  `AlignmentBandedEnvelope` builds a closure
-   in TS; in Rust make it `struct Envelope { bx: u32, by: u32, mask:
-   BitVec }` with O(1) `visits()` and one contiguous bitset.  Reused
-   across calls.
-7. **Stack-allocated small alphabets.**  For DNA (`A=4`), use `[f64;
-   4]` everywhere instead of `Vec<f64>`.  Generic over `const A:
-   usize` where it helps; specialised to 4 and 20 for the public
-   API.  For the Felsenstein matrix exponential `expm(Q · ℓ)`,
-   binary/JC (A=2), DNA (A=4), and protein (A=20) all fit in
-   `[f64; A·A]` on the stack.
-8. **Specialised triad gap DP.**  Like the SMIDE kernel, the triad
-   gap-block 2D Forward (`tkf.rs: TriadGapBlockMatrix`) deserves a
-   dedicated implementation rather than reusing a generic Pair HMM
-   Forward.  Reasons: (a) the dummy alphabet eliminates emission
-   lookups and PSWM multiplications from the inner loop; (b) the
-   state set is small (`≤ 11`) and the state types are known
-   statically (no M-type, because MM is always an anchor), so the
-   per-cell update specialises to two cheap LSE-of-row-products plus
-   an E^gap collector; (c) the bucket-keyed reuse pattern (one DP
-   fill per `(X, Y)` per align-prob call, sized to the max `(d, s)`
-   in that bucket) is cleanly expressed when the kernel owns its own
-   scratch buffer.  The TS reference in `tkf.ts: TriadGapBlockMatrix`
-   already does the DP straightforwardly and is a faithful starting
-   point for the Rust port; the port should layer on the bucket
-   cache and the specialised inner loop.
-9. **Log-space construction throughout.**  Every Pair-HMM and Triad
-   HMM transition matrix is now stored in log space in TS (commit
-   `bfd13cf`, "Refactor all Pair-HMMs to log-space storage", May
-   2026).  The Rust port follows the same convention: `t_log:
-   [[f64; N]; N]`, never a real-space transition matrix in
-   production.  Critical for extreme branch lengths where individual
-   matrix entries underflow in real-space float64 but are
-   representable in log.  See `doc/tex/main.tex` §"Calculations in
-   log space" for the threshold analysis (`(μ - λ) · t < 1e-6`
-   triggers the two-term Taylor regime for γ, recently fixed in
-   commit `3113111`).
-
-## 8. Concurrency model
-
-- Single chain, single thread for the inner DP (CPU-bound and
-  contiguous; threading the inner loop costs more than it saves below
-  `L ≈ 10000`).
-- Multiple chains in parallel via `rayon::join` — one chain per OS
-  thread, no shared mutable state.  The runner orchestrates and joins
-  traces.
-- For Metropolis-coupled MCMC (replica-MC³, mirrors
-  `ts/replica-mcmc.ts`), use `crossbeam::channel` for swap proposals
-  between chain threads.  The two-component swap criterion needs the
-  untempered indel and substitution likelihood components computed
-  per-chain; cache them on each chain's `LikelihoodCache` keyed on
-  history version.
-
-## 9. Public API: WASM-callable + future native CLI
-
-### 9.1 WASM-callable API (immediate goal)
-
-The primary deliverable is a `#[wasm_bindgen]` module that TS can
-import and call.  Per subby's `~/subby/subby/wasm/src/lib.rs` pattern,
-there are two granularities:
-
-**Per-kernel stateless free functions** for one-shot calls.  Example:
-
-```rust
-#[wasm_bindgen]
-pub fn smide_log_forward(
-    x_log_profile: &[f64],   // (Lx * A) row-major
-    y_log_profile: &[f64],   // (Ly * A) row-major
-    trans_log:     &[f64],   // (5 * 5)
-    envelope_mask: &[u8],    // (Lx+1) * (Ly+1)
-    lx: usize, ly: usize, a: usize,
-) -> f64 { /* fill + return logZ */ }
-```
-
-**Stateful structs** for amortised multi-query workflows (AlignSubtree
-runs many tracebacks from one Forward fill; Felsenstein root-PSWM
-reuses column profiles across many AlignNodes calls).  Example:
-
-```rust
-#[wasm_bindgen]
-pub struct EvolmovesSmideForward { /* private */ }
-
-#[wasm_bindgen]
-impl EvolmovesSmideForward {
-    pub fn fill(
-        x_log_profile: &[f64], y_log_profile: &[f64],
-        trans_log: &[f64], envelope_mask: &[u8],
-        lx: usize, ly: usize, a: usize,
-    ) -> Self { /* ... */ }
-
-    pub fn get_log_forward(&self) -> f64 { /* ... */ }
-    pub fn traceback(&self, seed: u32) -> JsValue {
-        /* returns { path: Uint32Array, log_prob: f64 } */
-    }
-}
-```
-
-TS calls these via wasm-bindgen's automatic `Float64Array` /
-`Int32Array` / `Uint32Array` marshalling.  No NAPI, no Buffer
-protocol, no JSON for numerical data.  Subby's TS dispatcher
-(`~/subby/subby/webgpu/phylo_wasm.js:50-85`) is the template.
-
-### 9.2 Native CLI (follow-on, not headline)
-
-A `cargo build --release --example cli` binary is a downstream
-consumer of the same library API.  When the native CLI exists it
-should read the same `model.json` / Stockholm formats and produce
-byte-identical output to `ts/cli/evolmoves.ts` for deterministic
-seeds.  A `simulate` example binary (mirroring `ts/simulator.ts`)
-is similarly downstream.
-
-Until the immediate WASM-acceleration goal is met, the CLI is
-**deferred**.  TS already has a working CLI; duplicating it in Rust
-adds maintenance burden without speeding up the MCMC inner loop.
-
-## 10. Benchmarks (tagged by machine architecture)
-
-Per the reference-algorithm standard, benchmarks must be tagged by
-machine architecture and reported with tables and plots.
-
-`benches/` (Criterion benches in the single crate) covers:
-- Single-call kernel cost for each of the four §2 kernels at
-  geometric sequence/MSA bin sizes `8, 16, 32, 64, 128, 256, 512,
-  1024, 2048`.
-- One end-to-end MCMC sweep at the four protein/DNA, balanced/
-  unbalanced fixture sizes from `__tests__/__data__/`.
-
-Tagging:
-- `target.cpu` (e.g. `x86_64-v3`, `aarch64-apple-m`).
-- `git rev-parse HEAD`.
-- `RUSTFLAGS` (especially `-C target-cpu=...` and
-  `-C target-feature=+avx2`).
-
-Output format: a `criterion-cmp.json` per run, post-processed into a
-markdown table + a matplotlib plot.  Mirror the TS instrumentation
-output (`mcmc-runner.ts` already emits per-thinning sequence lengths
-and per-move wall-clock stats — see commit `96b47ea`).
-
-## 11. Risks
-
-- **`expm` for arbitrary rate matrices.**  The TS code uses `mathjs`
-  for matrix exponentiation.  Rust has `nalgebra`'s
-  eigendecomposition.  For symmetric reversible Q, eigendecomp is
-  stable.  For non-reversible models, use Padé scaling + squaring;
-  `nalgebra` doesn't ship this directly, so vendor a small
-  implementation (well-trodden — Higham 2005).  Validate against the
-  TS reference matrix exponent on the `lg.json` matrix in
-  `ts/__tests__/__data__/`.
-- **Mersenne-Twister parity with TS tests.**  TS uses the
-  `mersennetwister` npm package (Matsumoto–Nishimura MT19937) as the
-  default `seededRNG` (see `ts/rng.ts`).  `rand_mt::Mt64` is a
-  different MT variant (64-bit MT19937); it does **not** byte-match
-  by default.  Two options:
-  (a) Use `rand_mt::Mt19937GenRand32` for parity with the TS package.
-  (b) Fall back to fixture-based testing where the TS reference
-       produces a JSON of expected outputs and Rust consumes them
-       rather than re-rolling random numbers.
-  Option (b) is more robust against future RNG-library drift; prefer
-  it for the parity test infrastructure.
-- **`Map` iteration order.**  The TS code occasionally relies on
-  insertion order (e.g., iterating `history.pairwise`).  Use
-  `IndexMap` / `IndexSet`, not `HashMap` / `HashSet`, in any hot path
-  where insertion-order iteration matters.  `FxHashMap` is unordered;
-  audit each callsite.
-- **Mathematica-only bits.**  `doc/mathematica/` has analytical
-  derivations (e.g. `hypergeom2F1`, used by `mathutil.ts`) used by
-  the TS code.  The Rust port needs an audited port of
-  `hypergeom2F1` against the Mathematica reference values; pin known
-  test vectors.
-- **WASM-specific concerns.**  In the WASM build:
-  - `wasm-bindgen` boundaries copy data each call.  Pass entire
-    histories across the boundary in one call, not per-branch.
-  - `f64` arithmetic in WASM matches the IEEE 754 spec, but the
-    `expm` path may need to avoid `simd128`-specific intrinsics that
-    aren't yet stable in `wasm-bindgen`.
-  - No native threads; the multi-chain rayon strategy doesn't apply
-    in the browser.  WASM EvolMoves runs single-chain.
-
-## 12. Bug-propagation policy
-
-Per the reference-algorithm standard: when a bug is caught and fixed
-in one implementation, add a regression test for it in **all**
-implementations.
-
-Concretely, the Rust port must include regression tests for the bugs
-recently fixed in TS (and presumably for the equivalent bugs in
-JAX/WebGPU when they exist):
-
-| TS commit | Bug | Where to test in Rust |
+| TS commit | Bug | Rust regression |
 |---|---|---|
-| `3113111` | TKF92 γ catastrophic cancellation at small `(μ-λ)·t` (use two-term Taylor when `(μ-λ)·t < 1e-6`) | `tkf.rs: compute_tkf_probs`, with the same threshold and the same Taylor coefficients |
-| `bfd13cf` | Pair-HMMs stored in real-space underflowed transition entries at extreme branch lengths | `tkf.rs: TKF92JointPairHMM`, `TriadHMM`; assert every transition matrix entry is `f64::NEG_INFINITY` or in the representable log range |
-| `c25f524` | AlignmentBandedEnvelope connectivity violations | `envelope.rs: AlignmentBandedEnvelope`; reuse the TS regression fixture |
-| `16a5a59` | `ComposeTriadPath` J/I ambiguity (produced NaN logHR; auto-rejected silently) | `tkf.rs: compose_triad_path`; NaN guard returns `Result::Err`, not `f64::NAN` |
-| `b5a39b0` | NaN in logHR auto-rejected (NaN compares false), causing chain to stick at low-π states | All `*_log_hastings` returners assert `is_finite()` or return `Err` |
-| `19807f5` | PG/PGA topology-selection length-correction sign (RJMCMC Jacobian: `ℓ_ln / ℓ_ik`, not the inverse) | `mcmc.rs: prune_graft`, `prune_graft_align` |
-| `7a6db4d` | AS rewind passed peel-time composed `phi_ln` to `SplitAndAlign`; LaTeX wants the accumulating `\statepath_{ln}` | `mcmc.rs: align_subtree`, σ-invariance round-trip test |
-| `347b32a` | Simulator unary-exactness test was using marginal HMM where joint pair HMM was correct | `simulator.rs`, unary-alphabet exactness regression |
+| `3113111` | TKF92 γ cancellation at small `(μ−λ)t` (two-term Taylor below 1e-6) | `tkf92.rs` probs |
+| `bfd13cf` | Real-space transition underflow at extreme branch lengths | every transition matrix built in log space |
+| `c25f524` | Banded-envelope connectivity | `envelope.rs` |
+| `16a5a59` | `ComposeTriadPath` ambiguity → NaN logHR | NaN returns `Err`, never `f64::NAN` |
+| `b5a39b0` | NaN logHR auto-rejected silently | every `log_hr` asserted finite or `Err` |
+| `19807f5` | PG/PGA RJMCMC length-Jacobian sign | `prune_graft*` |
+| `7a6db4d` | AS rewind passed the wrong `phi_ln` | σ-invariance round trip |
+| `347b32a` | Simulator unary exactness (joint versus marginal HMM) | `simulator.rs` |
+| (2026-07) | Strict-clock up-down κ↓ = 1, not 2N−2 | Mode-2 up-down Jacobian |
+| (2026-07-05) | `bandWidth` Infinity → NaN through JSON | option coercion; `u32` band marshalling (`ToInt32(∞)=0`) |
+| `3719abc1`, `2650c1e1` | Node ESM loader silently fell back to TS (then failed on Node < 20.16) | a native-CLI test that asserts the engine tier actually used |
 
-## 13. Suggested order of execution
+## 13. Risks
 
-The order below mirrors the TS layering and prioritises the four §2
-kernels.
-
-1. **Math + types**: `math.rs` (with `hypergeom2F1` + parity test
-   against Mathematica), `tree.rs` (interned `Node`/`BranchKey` +
-   directed cache), `sequence.rs`, `pairalign.rs`, `msa.rs`,
-   `submat.rs`.  All structural; equivalence-tested against TS
-   fixtures.
-2. **Kernel 1 — SMIDE Forward**: `hmm.rs`, `smide.rs`,
-   `envelope.rs`.  Equivalence-tested on existing TS fixtures; also
-   tested against the Boss-derived Rust oracle for the four
-   committed topologies (`tree_AB_unary_id`, `tree_AB_binary_jc`,
-   `tree_AB_dna_jc`, `tree_ABC_binary_jc`).
-3. **Kernel 2 — TKF92 / Triad transition construction**:
-   `tkf.rs` (`ComputeTKFProbs`, `TKF92JointPairHMM`, `TriadHMM`,
-   `buildTKF91JointMatrixLog`, `buildTKF91CondMatrixLog`).
-4. **Kernel 3 — Triad gap-block 2D Forward**: `tkf.rs`
-   (`buildTriadGapHMM`, `TriadGapBlockMatrix`, `logTriadGapBlockProb`).
-   Parity-test against the TS reference on a randomly chosen set of
-   `(triad branch lengths, anchor set, X, Y, d, s)` tuples.
-5. **Kernel 4 — Felsenstein**: `felsenstein.rs`.  Validate against
-   the TS test outputs and (separately) against the JAX port if it
-   lands first.
-6. **History bookkeeping**: `history.rs`.  Mostly bookkeeping; the
-   `BuildMSA` order matters.  Test that every TS history-manipulation
-   call (`AddBranch`, `DeleteBranch`, `SplitBranch`, `MergeBranches`,
-   `MakeSubtree`, `MakePairGuide`, `BuildMSA`) returns a structurally
-   identical Rust `History` for the same input.
-7. **MCMC moves**: `mcmc.rs`.  Each move ported with a per-move
-   equivalence test that runs identical RNG draws against the TS
-   implementation (or, once JAX lands, against JAX).  Pay special
-   attention to the AS/PGA/PG full-MH log-acceptance ratio
-   convention: the move returns the full M-H ratio, and the runner
-   accepts directly via `log(u) < log_hr`.  Do **not** re-introduce
-   the double-count bug (see CLAUDE.md §"Open issues surfaced by the
-   new tests" for the resolved case).
-8. **Replica MC³**: `replica.rs` mirroring `ts/replica-mcmc.ts`.
-   Two-component swap criterion uses untempered indel and
-   substitution components separately, per LaTeX §"Tempered MCMC and
-   replica exchange".
-9. **Simulator**: `simulator.rs`.  Mirror of `ts/simulator.ts`.
-10. **WASM bindings**: `lib.rs` `#[wasm_bindgen]` wrappers.  Per
-    subby's pattern these live in the same crate, not a separate
-    one.  This is the **primary deliverable** — once the four hot
-    kernels are WASM-callable from TS, the immediate goal of the
-    port is met.
-11. **GPU host (optional)**: with `--features gpu`, add `wgpu`-based
-    dispatchers that call the same WGSL shaders defined in
-    `webgpu-port.md`.  This gives the native Rust crate a GPU path
-    too, sharing the kernel source with browser+Node TS users.
-12. **CLI** (downstream of all the above): `examples/cli.rs` and
-    `examples/simulate.rs`.  Native-only.  Parity with
-    `ts/cli/evolmoves.ts` is nice-to-have but not the headline.
+- **Two sources for everything that has been ported.** Mitigations: trajectory-hash CI parity; the
+  plugin-port wave stays gated on production use; new work stays spec-first in TS.
+- **The JS-callback plugin bridge could be slow enough** that mixed runs in the browser regress. Measure at
+  P2; if needed, keep the TS runner for plugin-heavy compositions until those plugins are ported.
+- **Platform libm and FMA leaking into the audit build** (§6). Enforce with lint and a cross-engine
+  determinism harness (`ts/ledger/determinism-harness.ts`, extended to native).
+- **Probability space versus log space bit-identity.** The CPU kernels moved to probability space, which is
+  machine-precision equal but not bit-identical to log space. The engine must pick **one** representation
+  per ledger tier and never mix them within a tier (`probspace-conversion-2026-07-13.md`, consolidation
+  decision).
+- **Browser WASM size.** Currently about 0.5 MB. The full engine will grow it; keep `opt-level="s"` for
+  `wasm-release`, and split plugin code into lazily loaded modules if the size is measured to matter.
+- **Mismeasuring the gap.** Cross-tool claims must use per-attempt or per-wall-second units
+  (`baliphy-mixing-gap-false-alarm-2026-09-24.md`). A port judged on per-iteration numbers could look like
+  a failure or a success for the wrong reasons.
 
 ## 14. Open questions
 
-- The TS `BranchKey: string → number` refactor landed 2026-06-04
-  (packed `u32 << 26 | u32`, 26 bits per node).  The Rust port should
-  use packed `u64` (`u32 << 32 | u32`, 32 bits per node) for
-  future-proofing — JS doesn't have native u64, so the FFI marshalling
-  converts via two `u32`s or via a `f64` carrying the lower 53 bits.
-- The simulator's "myopic" cursor renormalisation (see CLAUDE.md
-  §"Implementation Status") is sufficient for prior-predictive checks
-  but not for exact-marginal comparisons.  The Rust port should
-  replicate the myopic behaviour exactly for fixture parity; an
-  improved (path-density-aware) simulator is out of scope for the
-  port and tracked separately in `experimental-plan.md`.
-- The protein-alphabet TKF92 builder (commit `b33a61b`) adds a
-  protein-specific code path.  The Rust port should expose the same
-  builder API from `submat.rs`.
-- The replica-exchange machinery's true value at scale is still
-  open per `MEMORY.md` ("Replica-exchange value provisional pending
-  scale tests").  The Rust port carries the machinery for parity but
-  doesn't bet on its production importance.
+- BAli-Phy's per-attempt topology-change rate from the `SPR_stats` dist ≥ 1 bin (the open item in the
+  false-alarm finding), and matched RF/s + ESS/s on BB12029 and globins. These size the constant-factor
+  target.
+- CubeCL versus hand-written WGSL plus an optional CUDA backend (§7.3), to be decided after P2 profiling.
+- Should the native binary also expose a stable C ABI or a Python binding (PyO3) for embedding? It's cheap
+  once `evolmoves-core` exists, but out of scope until P3.

@@ -1753,7 +1753,7 @@ EvolMoves implements a Markov Chain Monte Carlo (MCMC) kernel for joint Bayesian
 | **Definitive correctness reference** | **TypeScript** | The LaTeX-spec-faithful implementation.  The arbiter when tiers disagree.  Runs everywhere via Node / browser. |
 | **Production acceleration (paired)** | **WebGPU/WGSL** + **Rust+WASM** | Together they cover all hardware/browser combinations: GPU when available, CPU fallback otherwise.  Both validated against TS.  One WGSL shader source runs from all three hosts (TS-in-browser, TS-in-Node, Rust+wgpu). |
 | **Research / batch / TPU port** | **JAX** | Optional.  For users who need autograd, TPU access, or to extend the model from a Python notebook.  Not on the critical path; not the definitive reference. |
-| **Native-Rust CLI** | (deferred) | A single-binary CLI is a downstream consumer of the Rust crate if a deployment niche demands it.  Currently deferred — the BEAST/RevBayes-competitiveness roadmap eats far more engineering effort than the CLI alone. |
+| **Native-Rust CLI** | (planned, not started) | The phased plan in `doc/plans/rust-port.md` (2026-09-24) makes Rust the production engine for both WASM and a native binary, with TS remaining the definitive reference; the native CLI is phase P3. |
 
 See `doc/plans/{rust-port.md, webgpu-port.md, jax-port.md, roadmap.md}` for the per-tier plans.  The project's correctness audit chain runs **TS → Rust (f64) → WGSL (f32 + log-rescale)**, not TS → JAX.
 

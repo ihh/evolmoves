@@ -609,9 +609,14 @@ declarative machinery:
 
 ### 3.7 Performance / ports
 
-- **Full Rust/WASM kernel** (the deferred native tier) — the whole state transition in one
-  deterministic binary; unblocks the ledger audit tier · *(XL)* · `doc/plans/rust-port.md`,
-  `doc/plans/wasm-everywhere.md`.
+- **Rust production engine + native binary** (the deferred native tier, re-planned 2026-09-24): one Rust
+  source → WASM (browser/Node) + a native CLI; TS stays the definitive reference. The boundary moves down in
+  phases, each gated on measured RF/s and ESS/s: P0 (root-PSWM probspace, batched det-math, mathjs off the hot
+  path) → P1 (regraft-candidate machinery + incremental CLV reuse; the TS peel/scorer is ~25–28% of wall-clock)
+  → P2 (History resident in Rust + core moves) → P3 (runner + native CLI) → P4 (plugin waves) → P5 (native-only
+  GPU extras behind the WGSL baseline). Targets the measured BAli-Phy gap, which is runtime per attempt, not
+  acceptance. Unblocks the ledger audit tier (native and WASM bit-identical via `libm`, no FMA) · *(XL)* ·
+  `doc/plans/rust-port.md`, `doc/plans/wasm-everywhere.md`, `doc/proposals/incremental-subst-clv.md`.
 - **WGSL gap-block GPU kernel** — currently an orphaned draft; triad gap-block runs TS-only ·
   *(M, low priority)* · `doc/plans/webgpu-port.md`.
 - **JAX port** — optional research/TPU tier, off the critical path · *(XL)* ·
