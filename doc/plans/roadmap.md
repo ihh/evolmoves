@@ -170,6 +170,20 @@ vs later where it helps.
   substitution/indel overrides (per-locus `--sample-gy-omega`, fixed `--mixdom`, per-family CAT)
   now compose with the shared tree (`ts/multifamily-sharedtree.ts`); POOLED overrides
   (`--sample-mixdom`/`--sample-tkfdp`) + override×`--shared-topology-moves` stay loud-guarded.
+- **Dollo option for warm-start ancestral presence** (Ian, 2026-09-25) · *(S)* · ✗ open. The
+  warm-start's step D (`ts/fsa/fitch.ts:fitchPresence`, used by `ts/fsa/pipeline.ts` and
+  `ts/fsa/bionj-history.ts`) imputes internal-node presence per MSA column with **Fitch**
+  parsimony. Fitch allows a character to be regained, so a column can come out as two
+  independent insertions: on `((A,B),(C,(D,E)))` with residues only in A and D, every
+  ancestor is absent. The history then treats the A and D residues as non-homologous,
+  silently disagreeing with the input MSA's column. **Dollo** (one gain per column: present
+  on the minimal connected subtree spanning the present leaves) keeps every column one
+  homology. Add a Dollo presence mode alongside Fitch (Fitch stays the default until the
+  comparison says otherwise; Rust/WASM `fitchPresenceWasm` backend needs the matching variant),
+  then (1) count how often Fitch splits columns on the standard fixtures and (2) compare the
+  two warm starts by initial TKF92 log-likelihood and burn-in length. Also relevant to a
+  fixed-MSA, TKF92-scored RAxML-style tree search, where the presence reconstruction
+  defines the objective.
 
 **Later**
 - **F2.8 hierarchical / global-parameter SBC** (Inc-5) · *(M)*.
