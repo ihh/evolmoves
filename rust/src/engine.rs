@@ -1136,6 +1136,35 @@ pub fn engine_triad_restore(
     triad_restore_null_state(&t, reduced, &mut || rng.random())
 }
 
+/// Port of `ts/mcmc.ts SampleMidpoint` (the stochastic core): insert a midpoint `m` on the `(l,n)`
+/// branch — given `phi_ln` (the current `(l,n)` SMIDE path), the branch lengths, and the model,
+/// sample the split `(phi_lm, phi_mn)` via the triad HMM so `phi_lm ∘ phi_mn` is σ-consistent with
+/// `phi_ln`.  `t_mn = t_ln − t_lm` (Mode-1).  EXACT rng order: ALL `triad_traceback` draws first,
+/// THEN all `triad_restore_null_state` draws.  Returns `(phi_lm, phi_mn, seqLen_m, logProb =
+/// logReduced + logRestored)`.  (The History `SplitBranch` step is deferred to the rebuild.)
+fn sample_midpoint_core<R: FnMut() -> f64>(
+    lambda: f64, mu: f64, r_frag: f64, t_ln: f64, t_lm: f64, phi_ln: &[u8], rng: &mut R,
+) -> (Vec<u8>, Vec<u8>, usize, f64) {
+    let t_mn = t_ln - t_lm;
+    let t_full = tkf92_triad_log_transition(lambda, mu, r_frag, t_lm, t_mn, 1.0);
+    let t_elim = triad_elim(t_full);
+    let stripped = strip_path(phi_ln);
+    let fwd = triad_forward(&t_elim, stripped);
+    let (reduced, log_reduced) = triad_traceback(&fwd, &t_elim, stripped.len(), rng);
+    let (restored, log_restored) = triad_restore_null_state(&t_full, &reduced, rng);
+    let (phi_lm, phi_mn) = split_triad_path(&restored);
+    let seq_len_m = phi_lm.iter().filter(|&&s| s == ST_M || s == ST_I).count();
+    (phi_lm, phi_mn, seq_len_m, log_reduced + log_restored)
+}
+
+/// Validation entry: `sample_midpoint_core` with a fresh MT19937 — vs TS `SampleMidpoint`.
+pub fn engine_sample_midpoint(
+    lambda: f64, mu: f64, r_frag: f64, t_ln: f64, t_lm: f64, phi_ln: &[u8], seed: u32,
+) -> (Vec<u8>, Vec<u8>, usize, f64) {
+    let mut rng = MersenneTwister::new(seed);
+    sample_midpoint_core(lambda, mu, r_frag, t_ln, t_lm, phi_ln, &mut || rng.random())
+}
+
 /// The alignBranch move (single-branch Holmes-Bruno realign) — port of the runner's
 /// `tryAlignBranchProposal` → `AlignSubtree` (region `{u,v}`, root `u`, one DEG rewind iter),
 /// the smallest end-to-end realign move.  `child` is the ALREADY-FORKED move rng (the caller

@@ -1693,6 +1693,27 @@ pub fn engine_triad_restore(
     serde_json::to_string(&Out { path, log_prob }).unwrap_or_default()
 }
 
+/// P2 (triad kernel) — `SampleMidpoint` stochastic core (split a branch's path at a new midpoint)
+/// with an MT19937 seed.  JSON `{phiLm:[u8], phiMn:[u8], seqLenM, logProb}` — vs TS `SampleMidpoint`.
+#[wasm_bindgen]
+pub fn engine_sample_midpoint(
+    lambda: f64, mu: f64, r_frag: f64, t_ln: f64, t_lm: f64, phi_ln: &[u8], seed: u32,
+) -> String {
+    let (phi_lm, phi_mn, seq_len_m, log_prob) = crate::engine::engine_sample_midpoint(lambda, mu, r_frag, t_ln, t_lm, phi_ln, seed);
+    #[derive(serde::Serialize)]
+    struct Out {
+        #[serde(rename = "phiLm")]
+        phi_lm: Vec<u8>,
+        #[serde(rename = "phiMn")]
+        phi_mn: Vec<u8>,
+        #[serde(rename = "seqLenM")]
+        seq_len_m: usize,
+        #[serde(rename = "logProb")]
+        log_prob: f64,
+    }
+    serde_json::to_string(&Out { phi_lm, phi_mn, seq_len_m, log_prob }).unwrap_or_default()
+}
+
 /// P2 (align-move) — `SamplePaths` over the whole tree (canonical order), MT19937 seed.
 /// Re-samples each branch's fixed-alignment I/D interleaving.  JSON `{paths:[{lo,hi,path}], logProb}`.
 #[wasm_bindgen]
