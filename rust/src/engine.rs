@@ -538,6 +538,98 @@ pub fn engine_branch_slide_chain(
     SlideChainOut { trace, final_branch_lengths: fbl }
 }
 
+/// Port of `ts/mcmc.ts TreeScaling`: scale ALL branch lengths by
+/// `alpha = exp((rng()*2 − 1)·bound)` (1 rng draw).  Returns the new `(bk, len)`
+/// for every branch + the proposal log-Hastings-ratio `nBranches·logAlpha`.
+fn tree_scale(h: &History, rng: &mut MersenneTwister, log_scale_bound: f64) -> (Vec<(BranchKey, f64)>, f64) {
+    let log_alpha = (rng.random() * 2.0 - 1.0) * log_scale_bound;
+    let alpha = log_alpha.exp();
+    let changes: Vec<(BranchKey, f64)> = h.branch_length.iter().map(|(&bk, &l)| (bk, l * alpha)).collect();
+    let n_branches = h.tree.len() as f64;
+    (changes, n_branches * log_alpha)
+}
+
+/// Apply a branch-length change set to `h`, score the full target logL, draw the
+/// accept `ln(rng())`, accept iff `ln(u) < hr + (newLL − curLL)` (prior held 0), and
+/// REVERT on reject.  Returns `(new_curLL, logAccept, accepted)`.  Shared by the
+/// move chain; mirrors the runner's `execute` accept exactly (the accept draw comes
+/// AFTER the move's own proposal draws).
+#[allow(clippy::too_many_arguments)]
+fn apply_score_accept(
+    h: &mut History, changes: &[(BranchKey, f64)], hr: f64, cur_ll: f64,
+    rng: &mut MersenneTwister, q: &[f64], pi: &[f64], lambda: f64, mu: f64, r: f64,
+) -> (f64, f64, bool) {
+    let old: Vec<(BranchKey, f64)> = changes.iter().map(|&(bk, _)| (bk, *h.branch_length.get(&bk).unwrap())).collect();
+    for &(bk, nl) in changes {
+        h.branch_length.insert(bk, nl);
+    }
+    let new_ll = log_sub_history(h, q, pi) + log_indel_history(h, lambda, mu, r);
+    let log_accept = hr + (new_ll - cur_ll);
+    let accept_draw = rng.random().ln();
+    let accepted = accept_draw < log_accept;
+    let new_cur = if accepted {
+        new_ll
+    } else {
+        for &(bk, ol) in &old {
+            h.branch_length.insert(bk, ol);
+        }
+        cur_ll
+    };
+    (new_cur, log_accept, accepted)
+}
+
+#[derive(Serialize)]
+pub struct MoveTraceRecord {
+    /// 0 = treeScale, 1 = branchSlide.
+    pub move_type: u8,
+    pub log_hr: f64,
+    pub accepted: bool,
+}
+
+#[derive(Serialize)]
+pub struct MoveChainOut {
+    pub trace: Vec<MoveTraceRecord>,
+    pub final_branch_lengths: Vec<(Node, Node, f64)>,
+}
+
+/// A REAL multi-move chain (treeScale + branchSlide) run entirely in the Rust
+/// engine, reproducing the ts runner's per-iteration rng flow: one move-SELECTION
+/// draw `rng()·(wTS+wBS)` (treeScale accumulates before branchSlide, per
+/// `selectMove`), then the selected move's proposal draws, then the accept draw.
+/// Prior held 0 (the base Mode-1 tree prior is constant ⇒ contributes 0 to the
+/// accept for a branch-length move).  Returns the per-move `(move_type, logHR,
+/// accepted)` trace + final branch lengths — the whole chain is ONE boundary crossing.
+#[allow(clippy::too_many_arguments)]
+pub fn engine_move_chain(
+    d: &HistoryData, q_row_major: &[f64], pi: &[f64], lambda: f64, mu: f64, r: f64,
+    seed: u32, n: usize, w_tree_scale: f64, w_branch_slide: f64, log_scale_bound: f64,
+) -> MoveChainOut {
+    let mut h = History::from_data(d);
+    let mut rng = MersenneTwister::new(seed);
+    let mut cur_ll = log_sub_history(&h, q_row_major, pi) + log_indel_history(&h, lambda, mu, r);
+    let total = w_tree_scale + w_branch_slide;
+    let mut trace = Vec::with_capacity(n);
+    for _ in 0..n {
+        let sel = rng.random() * total;
+        if sel < w_tree_scale {
+            let (changes, hr) = tree_scale(&h, &mut rng, log_scale_bound);
+            let (nc, la, acc) = apply_score_accept(&mut h, &changes, hr, cur_ll, &mut rng, q_row_major, pi, lambda, mu, r);
+            cur_ll = nc;
+            trace.push(MoveTraceRecord { move_type: 0, log_hr: la, accepted: acc });
+        } else if let Some((bk_ij, nv_ij, bk_jk, nv_jk)) = branch_slide(&h, &mut rng) {
+            let changes = [(bk_ij, nv_ij), (bk_jk, nv_jk)];
+            let (nc, la, acc) = apply_score_accept(&mut h, &changes, 0.0, cur_ll, &mut rng, q_row_major, pi, lambda, mu, r);
+            cur_ll = nc;
+            trace.push(MoveTraceRecord { move_type: 1, log_hr: la, accepted: acc });
+        } else {
+            trace.push(MoveTraceRecord { move_type: 1, log_hr: f64::NEG_INFINITY, accepted: false });
+        }
+    }
+    let mut fbl: Vec<(Node, Node, f64)> = h.branch_length.iter().map(|(&bk, &l)| { let (a, b) = parse_branch(bk); (a, b, l) }).collect();
+    fbl.sort_unstable_by_key(|&(a, b, _)| (a, b));
+    MoveChainOut { trace, final_branch_lengths: fbl }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

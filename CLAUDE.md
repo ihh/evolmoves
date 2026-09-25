@@ -104,12 +104,14 @@ Recent landmarks (do **not** re-open these as if open — they are done):
   `computeLogIndel`). Tree nav (`canonical_root`/`directed_topology`/`postorder`/`anc`/`desc`) in `tree.rs`.
   Pairwise stored CANONICAL (lo,hi) as `PairwiseAlignmentMap`; `build_msa` re-orients per branch.
 - `rust/src/rng.rs`: MT19937 **byte-compatible** with the npm `mersennetwister` (`ts/rng.ts seededRNG`) —
-  `to_bits()`-identical f64 stream. `branch_slide` (port of `BranchSliding`) + `engine_branch_slide_chain`
-  run an N-iter branch-slide chain ENTIRELY in Rust (RNG+move+full logL+accept), whole chain = one crossing.
+  `to_bits()`-identical f64 stream. `branch_slide`/`tree_scale` (ports of `BranchSliding`/`TreeScaling`) +
+  `engine_move_chain` run a REAL multi-move chain (treeScale + branchSlide, WITH the runner's move-SELECTION
+  draw) ENTIRELY in Rust (RNG+select+move+full logL+accept), whole chain = one boundary crossing.
 - Gates (`engine-logsub-parity.test.ts` + `rng` cargo tests): logSub/logTarget Δ=0.00e+0 vs TS
-  (logIndel ≤3.55e-15); MT19937 bit-exact; branch-slide N=40 trajectory vs a TS harness mirroring the
-  runner's `branchSlide` execute (prior=0) — 0 accept-mismatches, logHR Δ2.8e-14, final lengths Δ0.00e+0.
-  75 cargo tests + mcmc/goldens green; purely additive (`engine_*` exports are new, not on the prod path).
+  (logIndel ≤3.55e-15); MT19937 bit-exact; branch-slide N=40 vs a hand harness AND the multi-move N=60 chain
+  vs the **REAL `runMCMC`** (base Mode-1 prior is `()=>0`) — 0 move-selection mismatches, 0 accept mismatches,
+  logHR Δ≤5.7e-14, final branch lengths Δ0.00e+0.  75 cargo tests + mcmc/goldens green; purely additive
+  (`engine_*` exports are new, not on the prod path).
 - **Remaining P2:** the wasm HANDLE (History resident, TS accessors, `move(handle,rng)`); align/topology
   moves as Rust engine fns; the runner's move-selection draw + tree prior (→ P3, the runner in Rust);
   IUPAC/mixtures; a fixed shared summation order for byte-identical audit parity.

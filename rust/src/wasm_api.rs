@@ -1572,6 +1572,37 @@ pub fn engine_branch_slide_chain(
     }
 }
 
+/// P2 slice 2 — a REAL multi-move chain (treeScale + branchSlide) run entirely in
+/// the Rust engine, reproducing the ts runner's per-iteration rng flow (move
+/// selection + move + accept).  Returns the per-move `{move_type, log_hr, accepted}`
+/// trace + final branch lengths as JSON.  `w_tree_scale`/`w_branch_slide` are the
+/// two move weights; `log_scale_bound` the TreeScaling bound (runner default 0.1).
+#[wasm_bindgen]
+#[allow(clippy::too_many_arguments)]
+pub fn engine_move_chain(
+    history_json: &str,
+    q_row_major: &[f64],
+    pi: &[f64],
+    lambda: f64,
+    mu: f64,
+    r: f64,
+    seed: u32,
+    n: usize,
+    w_tree_scale: f64,
+    w_branch_slide: f64,
+    log_scale_bound: f64,
+) -> String {
+    match serde_json::from_str::<crate::engine::HistoryData>(history_json) {
+        Ok(d) => {
+            let out = crate::engine::engine_move_chain(
+                &d, q_row_major, pi, lambda, mu, r, seed, n, w_tree_scale, w_branch_slide, log_scale_bound,
+            );
+            serde_json::to_string(&out).unwrap_or_default()
+        }
+        Err(_) => String::new(),
+    }
+}
+
 // ============================================================================
 // FSA initial-alignment pipeline — WASM bindings
 // ============================================================================

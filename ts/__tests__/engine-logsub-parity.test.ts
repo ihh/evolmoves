@@ -11,6 +11,7 @@ import { Alphabet, createDummyAlphabetMapping } from '../sequence';
 import { DenseRateMatrix } from '../submat';
 import { TKF92Params, TKF92IndelParams } from '../tkf';
 import { computeLogSub, computeLogIndel, BranchSliding } from '../mcmc';
+import { runMCMC } from '../mcmc-runner';
 import { mersenneTwisterRNG } from '../rng';
 import { Util } from '../mathutil';
 import { getWasmModuleSync } from '../wasm/wasm-loader';
@@ -196,6 +197,82 @@ describe('P2 slice 1b — Rust engine branch-slide chain == TS branchSlide traje
       expect(maxBL).toBeLessThan(1e-9);        // resulting state matches
       expect(nAccepted).toBeGreaterThan(0);    // the chain actually moves
       expect(nAccepted).toBeLessThan(N);       // and actually rejects too (real trajectory)
+    });
+  }
+});
+
+// P2 slice 2 — the Rust engine multi-move chain (treeScale + branchSlide, with the
+// runner's move-SELECTION draw) must reproduce the REAL runMCMC trajectory.  The base
+// Mode-1 tree prior is `() => 0`, so the runner's accept reduces to hr + (newLL−curLL) —
+// exactly what the Rust chain computes.  This closes slice 1b's "no selection / prior 0"
+// gap by matching the ACTUAL production runner (not a hand harness).
+describe('P2 slice 2 — Rust engine move-chain == real runMCMC (treeScale + branchSlide)', () => {
+  const mod = getWasmModuleSync() as unknown as {
+    engine_move_chain?: (j: string, q: Float64Array, pi: Float64Array, l: number, m: number, r: number, seed: number, n: number, wts: number, wbs: number, bound: number) => string;
+  } | null;
+  if (!mod || typeof mod.engine_move_chain !== 'function') {
+    test.skip('WASM engine_move_chain unavailable — build with `npm run build:wasm`', () => {});
+    return;
+  }
+  const SEED = 777;
+  const N = 60;
+  for (const cse of CASES) {
+    test(`${cse.name}: ${N}-iter treeScale+branchSlide trajectory matches runMCMC`, async () => {
+      const h0 = cse.hist();
+      const rm = cse.rm();
+      const params: TKF92Params = { sub: rm, indel: INDEL };
+
+      const rec: { moveType: string; logHR: number; accepted: boolean }[] = [];
+      let finalH: History = h0;
+      await runMCMC(h0, {
+        seed: SEED,
+        numIterations: N,
+        params,
+        moveWeights: { treeScale: 1, branchSlide: 1 },
+        thinning: 1,
+        burnIn: 0,
+        logScaleBound: 0.1,
+        skipSampledHistoriesStorage: true,
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        onProposal: (_a: any, _b: any, _iter: number, moveType: string, accepted: boolean, _c: any, _d: any, logHR?: number) => {
+          rec.push({ moveType, logHR: logHR ?? -Infinity, accepted });
+        },
+        onSample: (h: History) => { finalH = h; },
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      } as any);
+      expect(rec.length).toBe(N);
+
+      const { q, pi } = qFlatAndPi(rm);
+      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1)) as {
+        trace: { move_type: number; log_hr: number; accepted: boolean }[];
+        final_branch_lengths: [number, number, number][];
+      };
+      expect(out.trace.length).toBe(N);
+
+      const mtName = (t: number) => (t === 0 ? 'treeScale' : 'branchSlide');
+      let maxHR = 0, mtMismatch = 0, accMismatch = 0, nTS = 0, nBS = 0, nAcc = 0;
+      for (let i = 0; i < N; i++) {
+        if (mtName(out.trace[i].move_type) !== rec[i].moveType) mtMismatch++;
+        if (out.trace[i].accepted !== rec[i].accepted) accMismatch++;
+        maxHR = Math.max(maxHR, Math.abs(out.trace[i].log_hr - rec[i].logHR));
+        if (out.trace[i].move_type === 0) nTS++; else nBS++;
+        if (out.trace[i].accepted) nAcc++;
+      }
+      // final branch lengths (runner state after the last iter) vs Rust.
+      const tsFinal = [...finalH.tree]
+        .map((bk) => { const [a, b] = parseBranch(bk); return [a, b, finalH.branchLength.get(bk)!] as [number, number, number]; })
+        .sort((x, y) => (x[0] - y[0]) || (x[1] - y[1]));
+      let maxBL = 0;
+      for (let i = 0; i < tsFinal.length; i++) maxBL = Math.max(maxBL, Math.abs(out.final_branch_lengths[i][2] - tsFinal[i][2]));
+
+      // eslint-disable-next-line no-console
+      console.log(`[engine-movechain ${cse.name}] N=${N} treeScale=${nTS} branchSlide=${nBS} accepted=${nAcc} mtMismatch=${mtMismatch} accMismatch=${accMismatch} maxHRΔ=${maxHR.toExponential(2)} maxBLΔ=${maxBL.toExponential(2)}`);
+      expect(mtMismatch).toBe(0);        // move SELECTION matches the runner exactly
+      expect(accMismatch).toBe(0);       // every accept decision matches
+      expect(maxHR).toBeLessThan(1e-9);  // logHR (incl. the Jacobian) matches
+      expect(maxBL).toBeLessThan(1e-9);  // final state matches
+      expect(nTS).toBeGreaterThan(0);    // both move types actually fired
+      expect(nBS).toBeGreaterThan(0);
     });
   }
 });
