@@ -928,6 +928,274 @@ pub fn engine_propose_attachment_point(d: &HistoryData, seed: u32) -> String {
     }
 }
 
+/// Port of `ts/smide.ts TransposeSmideStatePath`: swap I↔D (order preserved — a transposed
+/// alignment relabels insert↔delete but reads the same columns left→right).
+fn transpose_smide_state_path(path: &[u8]) -> Vec<u8> {
+    path.iter()
+        .map(|&s| match s {
+            ST_I => ST_D,
+            ST_D => ST_I,
+            _ => s, // S, M, E unchanged
+        })
+        .collect()
+}
+
+/// Port of `ts/msa.ts GetPair`: the implied `m→n` pairwise `[[mPos, nPos]]` read off the built
+/// MSA (both present in a column).  Sorted by mPos (the natural pairwise order; the built-MSA
+/// column SET is homology-determined so this equals TS's column-order list up to the sort, and
+/// downstream use — compose / size guards / canonicalized storage — is order-invariant).
+fn get_pair(msa: &[Vec<(Node, usize)>], m: Node, n: Node) -> Vec<[usize; 2]> {
+    let mut pairs = Vec::new();
+    for col in msa {
+        let mut pm = None;
+        let mut pn = None;
+        for &(node, pos) in col {
+            if node == m {
+                pm = Some(pos);
+            } else if node == n {
+                pn = Some(pos);
+            }
+        }
+        if let (Some(a), Some(b)) = (pm, pn) {
+            pairs.push([a, b]);
+        }
+    }
+    pairs.sort_unstable_by_key(|p| p[0]);
+    pairs
+}
+
+/// Transpose a pairwise (swap the two coordinates) — `ts/pairalign.ts PairwiseAlignment.transpose`.
+fn transpose_pairs(pairs: &[[usize; 2]]) -> Vec<[usize; 2]> {
+    pairs.iter().map(|&[a, b]| [b, a]).collect()
+}
+
+/// The pruneGraft(-align) forward breakdown — the pruneGraft-relevant subset of
+/// `ts/mcmc.ts PGAForwardBreakdown` (the w_z realign fields are computed by the reattach-align
+/// path, not this non-realigning move).  `srcLiftSum`/`destLiftSum` = the two SamplePaths
+/// densities; the two align densities are 0 for non-realigning pruneGraft.
+struct PgaBreakdown {
+    h_prime: History,
+    log_prob_sampled_paths: f64,       // srcLiftSum (reverse SamplePaths uses the FORWARD paths' density)
+    log_prob_sampled_paths_prime: f64, // destLiftSum
+    log_prob_mid_fwd: f64,             // logProbSplit / logProbMidFwd
+    log_prob_mid_rev: f64,             // log_h2 / logProbMidRev
+    log_lh_prime: f64,
+    log_lh_history: f64,
+    valid: bool,
+    len_ln: f64,
+    len_ik: f64,
+}
+
+/// Port of `ts/mcmc.ts pruneGraftForward` (\algoref{prunegraft}) — the NON-realigning SPR forward
+/// construction + the two target likelihoods.  Draws SamplePaths over `{(i,j),(j,k),(l,n)}` (rooted
+/// `i`, INSERTION order — rng-budget-critical) then SampleMidpoint on `(l,m=j,n)`; the pendant `x`
+/// carries its homology through `j→l→m` (`a_mx = ((a_jl∘a_lm)^T)∘a_jx`).  Reverse density: the
+/// merged `(i,k)` path `= compose(i→j, j→k)`, oriented anc→desc per root `l` (transpose when `k`
+/// is the ancestor).  `logTarget = logSub + logIndel` (no prior — the runner adds that).
+#[allow(clippy::too_many_arguments)]
+fn prune_graft_forward(
+    rng: &mut MersenneTwister,
+    i: Node, j: Node, x: Node, l: Node, n: Node,
+    history: &History, l_lm: f64, l_mx: f64,
+    q: &[f64], pi: &[f64], lambda: f64, mu: f64, r_frag: f64,
+) -> PgaBreakdown {
+    let m = j;
+    // k = j's neighbour other than i and x (binary tree ⇒ unique; = Children(j,tree,i).find(≠x)).
+    let k = *neighbours_of(j, &history.tree)
+        .iter()
+        .find(|&&c| c != i && c != x)
+        .expect("pruneGraft: sibling node k not found");
+
+    // BuildMSA → the transitive j→l homology a_jl.
+    let root = canonical_root(&history.tree);
+    let dir0 = directed_topology(&history.tree, root);
+    let post0 = postorder(&history.tree, root);
+    let msa = build_msa(history, root, &dir0, &post0);
+    let a_jl = get_pair(&msa, j, l);
+
+    // SamplePaths over {(i,j),(j,k),(l,n)} rooted at i (Set-INSERTION order).
+    let temp_tree = [
+        make_branch_key(i, j),
+        make_branch_key(j, k),
+        make_branch_key(l, n),
+    ];
+    let (sampled_vec, log_prob_sampled_paths) =
+        sample_paths(&mut || rng.random(), &temp_tree, i, history, lambda, mu, r_frag);
+    let sampled: FxHashMap<BranchKey, Vec<u8>> = sampled_vec.into_iter().collect();
+
+    let len_ln = *history.branch_length.get(&make_branch_key(l, n)).unwrap();
+    let len_ik = *history.branch_length.get(&make_branch_key(i, j)).unwrap()
+        + *history.branch_length.get(&make_branch_key(j, k)).unwrap();
+
+    let invalid = |lps: f64| PgaBreakdown {
+        h_prime: history.clone(),
+        log_prob_sampled_paths: lps,
+        log_prob_sampled_paths_prime: NEG_INF,
+        log_prob_mid_fwd: NEG_INF,
+        log_prob_mid_rev: NEG_INF,
+        log_lh_prime: f64::NAN,
+        log_lh_history: f64::NAN,
+        valid: false,
+        len_ln: f64::NAN,
+        len_ik: f64::NAN,
+    };
+
+    // a_jx = the (j→x) alignment (= DeleteBranch's returned pendant alignment).
+    let a_jx = oriented_pairs(history, make_branch_key(j, x), j);
+    if a_jl.len() != a_jx.len() {
+        return invalid(log_prob_sampled_paths); // guard 1: j-l matches j-x
+    }
+    let (history_j, history_x, _l_jx) = delete_branch(history, j, x);
+    let history_ik = merge_branches(i, j, k, &history_j);
+
+    // SampleMidpoint(l, m=j, n, history_ik, phi_ln, l_lm).
+    let t_ln = *history_ik.branch_length.get(&make_branch_key(l, n)).unwrap();
+    let phi_ln = sampled.get(&make_branch_key(l, n)).unwrap();
+    let (phi_lm, phi_mn, seq_len_m, log_prob_mid) =
+        sample_midpoint_core(lambda, mu, r_frag, t_ln, l_lm, phi_ln, &mut || rng.random());
+    let a_lm = state_path_to_pair_align(&phi_lm); // l→m
+    let a_mn = state_path_to_pair_align(&phi_mn); // m→n
+    let t_mn = t_ln - l_lm;
+    let h_m = split_branch(l, m, n, &history_ik, l_lm, t_mn, seq_len_m, a_lm.clone(), a_mn);
+
+    // a_mj = (a_jl ∘ a_lm)^T ; guard 2 ; a_mx = a_mj ∘ a_jx ; h' = AddBranch(m,x).
+    let a_jm = compose_pairwise(&a_jl, &a_lm); // j→m
+    let a_mj = transpose_pairs(&a_jm); // m→j
+    if a_mj.len() != a_jx.len() {
+        return invalid(log_prob_sampled_paths); // guard 2: m-j matches j-x
+    }
+    let a_mx = compose_pairwise(&a_mj, &a_jx); // m→x
+    let h_prime = add_branch(m, x, &h_m, &history_x, l_mx, a_mx);
+
+    // Reverse: phi_ik = compose(i→j, j→k); log_h2 = midpoint density of the (i,j,k) split.
+    let psi_ij = sampled.get(&make_branch_key(i, j)).unwrap(); // i→j
+    let psi_jk = sampled.get(&make_branch_key(j, k)).unwrap(); // j→k
+    let phi_ik = compose_smide_state_paths(psi_ij, psi_jk); // i→k
+    let t_ij = *history.branch_length.get(&make_branch_key(i, j)).unwrap();
+    let t_jk = *history.branch_length.get(&make_branch_key(j, k)).unwrap();
+    let log_h2 = log_sampled_midpoint_path_prob(lambda, mu, r_frag, t_ij, t_jk, psi_ij, psi_jk);
+
+    // Reverse SamplePaths density over {(l,m),(m,n),(i,k)} rooted at l — each path oriented
+    // anc→desc per root l (BranchPaths.get transposes to the query orientation).
+    let dir_l = directed_topology(&h_prime.tree, l);
+    let orient = |bk: BranchKey, src_anc: Node, path: &[u8]| -> (BranchKey, Vec<u8>) {
+        let (lo, hi) = parse_branch(bk);
+        if anc(lo, hi, &dir_l) == src_anc {
+            (bk, path.to_vec())
+        } else {
+            (bk, transpose_smide_state_path(path))
+        }
+    };
+    let temp_prime = [
+        make_branch_key(l, m),
+        make_branch_key(m, n),
+        make_branch_key(i, k),
+    ];
+    let proposed = vec![
+        orient(make_branch_key(l, m), l, &phi_lm),
+        orient(make_branch_key(m, n), m, &phi_mn),
+        orient(make_branch_key(i, k), i, &phi_ik),
+    ];
+    let log_prob_sampled_paths_prime =
+        log_sampled_paths_prob(&temp_prime, l, &h_prime, &proposed, lambda, mu, r_frag);
+
+    let log_lh_prime =
+        log_sub_history(&h_prime, q, pi) + log_indel_history(&h_prime, lambda, mu, r_frag);
+    let log_lh_history =
+        log_sub_history(history, q, pi) + log_indel_history(history, lambda, mu, r_frag);
+    let valid = log_prob_mid.is_finite() && log_prob_sampled_paths.is_finite();
+
+    PgaBreakdown {
+        h_prime,
+        log_prob_sampled_paths,
+        log_prob_sampled_paths_prime,
+        log_prob_mid_fwd: log_prob_mid,
+        log_prob_mid_rev: log_h2,
+        log_lh_prime,
+        log_lh_history,
+        valid,
+        len_ln,
+        len_ik,
+    }
+}
+
+/// Validation entry: run `prune_graft_forward` for a supplied attachment `(i,j,x,l,n)` +
+/// offsets `(l_lm,l_mx)` with a fresh MT19937.  Returns JSON of the breakdown log-fields +
+/// h′'s branch-length set + canonical pairwise (for a bit-check vs TS `pruneGraftForward`).
+#[allow(clippy::too_many_arguments)]
+pub fn engine_prune_graft_forward(
+    d: &HistoryData, i: Node, j: Node, x: Node, l: Node, n: Node, l_lm: f64, l_mx: f64,
+    q: &[f64], pi: &[f64], lambda: f64, mu: f64, r_frag: f64, seed: u32,
+) -> String {
+    let h = History::from_data(d);
+    let mut rng = MersenneTwister::new(seed);
+    let bd = prune_graft_forward(&mut rng, i, j, x, l, n, &h, l_lm, l_mx, q, pi, lambda, mu, r_frag);
+    #[derive(Serialize)]
+    struct Pw {
+        lo: Node,
+        hi: Node,
+        pairs: Vec<[usize; 2]>,
+    }
+    #[derive(Serialize)]
+    struct Out {
+        #[serde(rename = "logProbSampledPaths")]
+        log_prob_sampled_paths: f64,
+        #[serde(rename = "logProbSampledPathsPrime")]
+        log_prob_sampled_paths_prime: f64,
+        #[serde(rename = "logProbMidFwd")]
+        log_prob_mid_fwd: f64,
+        #[serde(rename = "logProbMidRev")]
+        log_prob_mid_rev: f64,
+        #[serde(rename = "logLHPrime")]
+        log_lh_prime: f64,
+        #[serde(rename = "logLHistory")]
+        log_lh_history: f64,
+        valid: bool,
+        #[serde(rename = "lenLn")]
+        len_ln: f64,
+        #[serde(rename = "lenIk")]
+        len_ik: f64,
+        branches: Vec<[f64; 3]>,
+        pairwise: Vec<Pw>,
+    }
+    let mut branches: Vec<[f64; 3]> = bd
+        .h_prime
+        .tree
+        .iter()
+        .map(|&bk| {
+            let (lo, hi) = parse_branch(bk);
+            [lo as f64, hi as f64, *bd.h_prime.branch_length.get(&bk).unwrap_or(&0.0)]
+        })
+        .collect();
+    branches.sort_by(|a, b| {
+        a[0].partial_cmp(&b[0]).unwrap().then(a[1].partial_cmp(&b[1]).unwrap())
+    });
+    let mut pairwise: Vec<Pw> = bd
+        .h_prime
+        .pairwise
+        .iter()
+        .map(|(&bk, p)| {
+            let (lo, hi) = parse_branch(bk);
+            Pw { lo, hi, pairs: p.clone() }
+        })
+        .collect();
+    pairwise.sort_by_key(|pw| (pw.lo, pw.hi));
+    serde_json::to_string(&Out {
+        log_prob_sampled_paths: bd.log_prob_sampled_paths,
+        log_prob_sampled_paths_prime: bd.log_prob_sampled_paths_prime,
+        log_prob_mid_fwd: bd.log_prob_mid_fwd,
+        log_prob_mid_rev: bd.log_prob_mid_rev,
+        log_lh_prime: bd.log_lh_prime,
+        log_lh_history: bd.log_lh_history,
+        valid: bd.valid,
+        len_ln: bd.len_ln,
+        len_ik: bd.len_ik,
+        branches,
+        pairwise,
+    })
+    .unwrap_or_default()
+}
+
 /// WASM/native entry: `SamplePaths` over the WHOLE tree (canonical order), MT19937 seed.
 /// Returns JSON `{paths:[{lo,hi,path:[u8]}], logProb}`.
 pub fn engine_sample_paths(d: &HistoryData, root: Node, lambda: f64, mu: f64, r_frag: f64, seed: u32) -> String {

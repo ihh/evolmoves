@@ -6,12 +6,12 @@
  * whole likelihood/move crosses the WASM boundary once.  Requires the WASM kernel.
  */
 import { parseTreeAndMSA, History } from '../history';
-import { parseBranch, GetTreeNodes } from '../tree';
+import { parseBranch, GetTreeNodes, makeBranchKey } from '../tree';
 import { logHistoryRootPSWM } from '../felsenstein';
 import { Alphabet, createDummyAlphabetMapping } from '../sequence';
 import { DenseRateMatrix } from '../submat';
 import { TKF92Params, TKF92IndelParams } from '../tkf';
-import { computeLogSub, computeLogIndel, BranchSliding, AlignNodes, logAlignNodesProb, SamplePaths, logSampledPathsProb, branchAncDesc, BranchPaths } from '../mcmc';
+import { computeLogSub, computeLogIndel, BranchSliding, AlignNodes, logAlignNodesProb, SamplePaths, logSampledPathsProb, branchAncDesc, BranchPaths, pruneGraftForward } from '../mcmc';
 import { DeleteBranch } from '../history';
 import { TriadHMM, TriadElim, TriadForwardMatrix, TriadRestoreNullState } from '../tkf';
 import { MostProbableStatePath } from '../smide';
@@ -1130,6 +1130,101 @@ describe('P2 — Rust engine_propose_attachment_point == TS proposeAttachmentPoi
       console.log(`[engine-attach ${cse.name}] N=${N} proposed=${nProposed} null=${nNull} mismatch=${mismatch}`);
       expect(mismatch).toBe(0);
       expect(nProposed).toBeGreaterThan(0);   // the enumeration actually produces candidates
+    });
+  }
+});
+
+describe('P2 — Rust prune_graft_forward == TS pruneGraftForward (SPR breakdown + h′)', () => {
+  const mod = getWasmModuleSync() as unknown as {
+    engine_prune_graft_forward?: (
+      j: string, i: number, jn: number, x: number, l: number, n: number,
+      lLm: number, lMx: number, q: Float64Array, pi: Float64Array,
+      lambda: number, mu: number, r: number, seed: number,
+    ) => string;
+    engine_propose_attachment_point?: (j: string, seed: number) => string;
+  } | null;
+  if (!mod || typeof mod.engine_prune_graft_forward !== 'function') {
+    test.skip('WASM engine_prune_graft_forward unavailable — build with `npm run build:wasm`', () => {});
+    return;
+  }
+  const pgCases: Array<{ name: string; hist: () => History; rm: () => DenseRateMatrix }> = [
+    { name: 'gapped DNA (4-taxon)', hist: gappedDna, rm: dnaGtr },
+    { name: 'gapped protein (6-taxon)', hist: gappedProt, rm: protGtr },
+    { name: 'gapped protein (8-taxon)', hist: gappedProt8, rm: protGtr },
+  ];
+  for (const cse of pgCases) {
+    test(`${cse.name}: forward breakdown + h′ bit-identical over many seeds`, async () => {
+      const h = cse.hist();
+      const rm = cse.rm();
+      const params: TKF92Params = { sub: rm, indel: INDEL };
+      const { q, pi } = qFlatAndPi(rm);
+      const N = 60;
+      let nValid = 0, nInvalid = 0, mismatch = 0;
+      let maxDensityD = 0, maxLLD = 0, maxLenD = 0, pwMismatch = 0, branchMismatch = 0;
+      for (let s = 1; s <= N; s++) {
+        const attSeed = (s * 2246822519) >>> 0;
+        const att = proposeAttachmentPoint(mersenneTwisterRNG(attSeed), h, false);
+        if (att === null) continue;
+        const { i, j, x, l, n } = att;
+        const lenLn = h.branchLength.get(makeBranchKey(l, n))!;
+        const lenJx = h.branchLength.get(makeBranchKey(j, x))!;
+        const l_lm = 0.37 * lenLn;
+        const l_mx = lenJx;                 // inherited pendant (deterministic, no rng)
+        const fwdSeed = (s * 40503 + 12345) >>> 0;
+        const ts = await pruneGraftForward(mersenneTwisterRNG(fwdSeed) as any, i, j, x, l, n, h, l_lm, l_mx, params);
+        const rustStr = mod.engine_prune_graft_forward!(serializeHistory(h), i, j, x, l, n, l_lm, l_mx, q, pi, INDEL.lambda, INDEL.mu, INDEL.r, fwdSeed);
+        const rust = JSON.parse(rustStr) as {
+          logProbSampledPaths: number; logProbSampledPathsPrime: number;
+          logProbMidFwd: number; logProbMidRev: number;
+          logLHPrime: number | null; logLHistory: number | null; valid: boolean;
+          lenLn: number; lenIk: number;
+          branches: [number, number, number][];
+          pairwise: { lo: number; hi: number; pairs: number[][] }[];
+        };
+        if (ts.valid !== rust.valid) { mismatch++; continue; }
+        if (!ts.valid) { nInvalid++; continue; }
+        nValid++;
+        // Density fields (tkf92 transitions + hypergeom) are bit-identical via detmath.
+        maxDensityD = Math.max(maxDensityD,
+          Math.abs(ts.logProbSampledPaths - rust.logProbSampledPaths),
+          Math.abs(ts.destLiftSum - rust.logProbSampledPathsPrime),
+          Math.abs(ts.logProbMidFwd - rust.logProbMidFwd),
+          Math.abs(ts.logProbMidRev - rust.logProbMidRev));
+        // Target logL (probspace Felsenstein) is machine-precise (~1e-9), not bit-identical.
+        maxLLD = Math.max(maxLLD,
+          Math.abs((ts.logLHPrime as number) - (rust.logLHPrime as number)),
+          Math.abs((ts.logLHistory as number) - (rust.logLHistory as number)));
+        maxLenD = Math.max(maxLenD, Math.abs(ts.lenLn - rust.lenLn), Math.abs(ts.lenIk - rust.lenIk));
+        // h′ topology + branch lengths.
+        const tsBr = new Map<string, number>();
+        for (const bk of ts.h_prime.tree) { const [lo, hi] = parseBranch(bk); tsBr.set(`${lo},${hi}`, ts.h_prime.branchLength.get(bk)!); }
+        const ruBr = new Map<string, number>();
+        for (const [lo, hi, len] of rust.branches) ruBr.set(`${lo},${hi}`, len);
+        if (tsBr.size !== ruBr.size) branchMismatch++;
+        else for (const [key, len] of tsBr) {
+          if (!ruBr.has(key) || Math.abs(ruBr.get(key)! - len) > 1e-12) { branchMismatch++; break; }
+        }
+        // h′ pairwise (canonical).
+        const ruPw = new Map<string, number[][]>();
+        for (const pw of rust.pairwise) ruPw.set(`${pw.lo},${pw.hi}`, pw.pairs);
+        for (const bk of ts.h_prime.tree) {
+          const [lo, hi] = parseBranch(bk);
+          const al = ts.h_prime.pairwise.get(lo, hi);
+          const tsPairs = al ? al.getPairs() : [];
+          const ruPairs = ruPw.get(`${lo},${hi}`) ?? [];
+          if (tsPairs.length !== ruPairs.length
+              || tsPairs.some((p, k) => p[0] !== ruPairs[k][0] || p[1] !== ruPairs[k][1])) { pwMismatch++; break; }
+        }
+      }
+      // eslint-disable-next-line no-console
+      console.log(`[engine-pgforward ${cse.name}] valid=${nValid} invalid=${nInvalid} mismatch=${mismatch} maxDensityΔ=${maxDensityD.toExponential(2)} maxLLΔ=${maxLLD.toExponential(2)} maxLenΔ=${maxLenD.toExponential(2)} branchMismatch=${branchMismatch} pwMismatch=${pwMismatch}`);
+      expect(mismatch).toBe(0);
+      expect(nValid).toBeGreaterThan(0);
+      expect(maxDensityD).toBeLessThan(1e-9);
+      expect(maxLLD).toBeLessThan(1e-6);
+      expect(maxLenD).toBeLessThan(1e-12);
+      expect(branchMismatch).toBe(0);
+      expect(pwMismatch).toBe(0);
     });
   }
 });

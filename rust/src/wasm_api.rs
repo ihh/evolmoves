@@ -1753,6 +1753,24 @@ pub fn engine_propose_attachment_point(history_json: &str, seed: u32) -> String 
     }
 }
 
+/// P2 (topology-move) — `pruneGraftForward` (non-realigning SPR) for a supplied attachment
+/// `(i,j,x,l,n)` + offsets `(l_lm,l_mx)`, fresh MT19937 `seed`.  JSON breakdown (log-fields +
+/// h′ branch set + canonical pairwise) for a bit-check vs TS.
+// history_json = serialized engine::HistoryData; q_row_major + pi = the rate matrix.
+#[wasm_bindgen]
+#[allow(clippy::too_many_arguments)]
+pub fn engine_prune_graft_forward(
+    history_json: &str, i: u32, j: u32, x: u32, l: u32, n: u32, l_lm: f64, l_mx: f64,
+    q_row_major: &[f64], pi: &[f64], lambda: f64, mu: f64, r_frag: f64, seed: u32,
+) -> String {
+    match serde_json::from_str::<crate::engine::HistoryData>(history_json) {
+        Ok(d) => crate::engine::engine_prune_graft_forward(
+            &d, i, j, x, l, n, l_lm, l_mx, q_row_major, pi, lambda, mu, r_frag, seed,
+        ),
+        Err(_) => String::new(),
+    }
+}
+
 /// P2 (align-move) — `SamplePaths` over the whole tree (canonical order), MT19937 seed.
 /// Re-samples each branch's fixed-alignment I/D interleaving.  JSON `{paths:[{lo,hi,path}], logProb}`.
 #[wasm_bindgen]
