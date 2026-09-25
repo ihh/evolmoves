@@ -549,6 +549,33 @@ fn tree_scale(h: &History, rng: &mut MersenneTwister, log_scale_bound: f64) -> (
     (changes, n_branches * log_alpha)
 }
 
+/// Port of `ts/priors.ts exponentialBranchLengthPrior`: the iid `Exp(rate)` per-branch
+/// length prior `Σ_b [ln(rate) − rate·ℓ_b]` (−∞ if any branch length is non-positive or
+/// non-finite).  `rate = None` ⇒ the prior is absent (contributes 0), so a run without
+/// `--bl-prior-rate` is byte-identical to the no-prior chain.
+fn log_bl_prior(h: &History, rate: Option<f64>) -> f64 {
+    let rate = match rate {
+        Some(x) => x,
+        None => return 0.0,
+    };
+    let log_rate = rate.ln();
+    let mut s = 0.0;
+    for &ell in h.branch_length.values() {
+        if !(ell > 0.0) || !ell.is_finite() {
+            return f64::NEG_INFINITY;
+        }
+        s += log_rate - rate * ell;
+    }
+    s
+}
+
+/// The full engine target = logSub + logIndel + the (optional) branch-length prior.
+fn engine_full_target(
+    h: &History, q: &[f64], pi: &[f64], lambda: f64, mu: f64, r: f64, bl_prior_rate: Option<f64>,
+) -> f64 {
+    log_sub_history(h, q, pi) + log_indel_history(h, lambda, mu, r) + log_bl_prior(h, bl_prior_rate)
+}
+
 /// Apply a branch-length change set to `h`, score the full target logL, draw the
 /// accept `ln(rng())`, accept iff `ln(u) < hr + (newLL − curLL)` (prior held 0), and
 /// REVERT on reject.  Returns `(new_curLL, logAccept, accepted)`.  Shared by the
@@ -558,12 +585,13 @@ fn tree_scale(h: &History, rng: &mut MersenneTwister, log_scale_bound: f64) -> (
 fn apply_score_accept(
     h: &mut History, changes: &[(BranchKey, f64)], hr: f64, cur_ll: f64,
     rng: &mut MersenneTwister, q: &[f64], pi: &[f64], lambda: f64, mu: f64, r: f64,
+    bl_prior_rate: Option<f64>,
 ) -> (f64, f64, bool) {
     let old: Vec<(BranchKey, f64)> = changes.iter().map(|&(bk, _)| (bk, *h.branch_length.get(&bk).unwrap())).collect();
     for &(bk, nl) in changes {
         h.branch_length.insert(bk, nl);
     }
-    let new_ll = log_sub_history(h, q, pi) + log_indel_history(h, lambda, mu, r);
+    let new_ll = engine_full_target(h, q, pi, lambda, mu, r, bl_prior_rate);
     let log_accept = hr + (new_ll - cur_ll);
     let accept_draw = rng.random().ln();
     let accepted = accept_draw < log_accept;
@@ -609,6 +637,8 @@ pub struct EngineState {
     log_scale_bound: f64,
     w_tree_scale: f64,
     w_branch_slide: f64,
+    /// iid Exp(rate) per-branch length prior (`--bl-prior-rate`); `None` ⇒ absent.
+    bl_prior_rate: Option<f64>,
 }
 
 impl EngineState {
@@ -616,9 +646,10 @@ impl EngineState {
     pub fn new(
         d: &HistoryData, q_row_major: &[f64], pi: &[f64], lambda: f64, mu: f64, r: f64,
         seed: u32, log_scale_bound: f64, w_tree_scale: f64, w_branch_slide: f64,
+        bl_prior_rate: Option<f64>,
     ) -> Self {
         let history = History::from_data(d);
-        let cur_ll = log_sub_history(&history, q_row_major, pi) + log_indel_history(&history, lambda, mu, r);
+        let cur_ll = engine_full_target(&history, q_row_major, pi, lambda, mu, r, bl_prior_rate);
         EngineState {
             history,
             rng: MersenneTwister::new(seed),
@@ -631,6 +662,7 @@ impl EngineState {
             log_scale_bound,
             w_tree_scale,
             w_branch_slide,
+            bl_prior_rate,
         }
     }
 
@@ -646,18 +678,18 @@ impl EngineState {
     /// `(move_type, logHR, accepted)`.
     pub fn step(&mut self) -> (u8, f64, bool) {
         let EngineState {
-            history, rng, q, pi, lambda, mu, r, cur_ll, log_scale_bound, w_tree_scale, w_branch_slide,
+            history, rng, q, pi, lambda, mu, r, cur_ll, log_scale_bound, w_tree_scale, w_branch_slide, bl_prior_rate,
         } = self;
         let total = *w_tree_scale + *w_branch_slide;
         let sel = rng.random() * total;
         if sel < *w_tree_scale {
             let (changes, hr) = tree_scale(history, rng, *log_scale_bound);
-            let (nc, la, acc) = apply_score_accept(history, &changes, hr, *cur_ll, rng, q, pi, *lambda, *mu, *r);
+            let (nc, la, acc) = apply_score_accept(history, &changes, hr, *cur_ll, rng, q, pi, *lambda, *mu, *r, *bl_prior_rate);
             *cur_ll = nc;
             (0, la, acc)
         } else if let Some((bk_ij, nv_ij, bk_jk, nv_jk)) = branch_slide(history, rng) {
             let changes = [(bk_ij, nv_ij), (bk_jk, nv_jk)];
-            let (nc, la, acc) = apply_score_accept(history, &changes, 0.0, *cur_ll, rng, q, pi, *lambda, *mu, *r);
+            let (nc, la, acc) = apply_score_accept(history, &changes, 0.0, *cur_ll, rng, q, pi, *lambda, *mu, *r, *bl_prior_rate);
             *cur_ll = nc;
             (1, la, acc)
         } else {
@@ -689,8 +721,9 @@ impl EngineState {
 pub fn engine_move_chain(
     d: &HistoryData, q_row_major: &[f64], pi: &[f64], lambda: f64, mu: f64, r: f64,
     seed: u32, n: usize, w_tree_scale: f64, w_branch_slide: f64, log_scale_bound: f64,
+    bl_prior_rate: Option<f64>,
 ) -> MoveChainOut {
-    let mut s = EngineState::new(d, q_row_major, pi, lambda, mu, r, seed, log_scale_bound, w_tree_scale, w_branch_slide);
+    let mut s = EngineState::new(d, q_row_major, pi, lambda, mu, r, seed, log_scale_bound, w_tree_scale, w_branch_slide, bl_prior_rate);
     let mut trace = Vec::with_capacity(n);
     for _ in 0..n {
         let (move_type, log_hr, accepted) = s.step();
@@ -758,5 +791,85 @@ mod tests {
         let v = engine_log_sub(&d, &q, &pi);
         assert!(v.is_finite(), "logSub not finite: {v}");
         assert!(v < 0.0, "logSub should be negative: {v}");
+    }
+
+    /// The whole engine runs a real multi-move MCMC chain NATIVELY — no WASM, no
+    /// JS↔WASM boundary at all — the endgame the port is toward.  A 4-leaf ungapped
+    /// history under a JC-like Q; `engine_move_chain` (treeScale + branchSlide) for
+    /// 200 iterations; assert a genuine trajectory (some accepts AND rejects, both
+    /// move types, finite logHR, positive-finite branch lengths).
+    #[test]
+    fn engine_move_chain_runs_natively() {
+        let ung = vec![[0usize, 0], [1, 1], [2, 2]]; // ungapped all-matched, both length 3
+        let d = HistoryData {
+            edges: vec![[0, 4], [1, 4], [2, 5], [3, 5], [4, 6], [5, 6]],
+            branch_length: vec![(0, 4, 0.3), (1, 4, 0.4), (2, 5, 0.3), (3, 5, 0.4), (4, 6, 0.2), (5, 6, 0.2)],
+            seq_len: vec![(0, 3), (1, 3), (2, 3), (3, 3), (4, 3), (5, 3), (6, 3)],
+            seqs: vec![(0, vec![0, 1, 2]), (1, vec![0, 1, 3]), (2, vec![1, 1, 2]), (3, vec![0, 2, 2])],
+            pairwise: vec![
+                PairwiseData { lo: 0, hi: 4, pairs: ung.clone() },
+                PairwiseData { lo: 1, hi: 4, pairs: ung.clone() },
+                PairwiseData { lo: 2, hi: 5, pairs: ung.clone() },
+                PairwiseData { lo: 3, hi: 5, pairs: ung.clone() },
+                PairwiseData { lo: 4, hi: 6, pairs: ung.clone() },
+                PairwiseData { lo: 5, hi: 6, pairs: ung },
+            ],
+        };
+        let a = 4usize;
+        let mut q = vec![0.0f64; a * a];
+        for i in 0..a {
+            for j in 0..a {
+                q[i * a + j] = if i == j { -1.0 } else { 1.0 / 3.0 };
+            }
+        }
+        let pi = vec![0.25; a];
+        let out = engine_move_chain(&d, &q, &pi, 0.05, 0.06, 0.4, 999, 200, 1.0, 1.0, 0.1, None);
+        assert_eq!(out.trace.len(), 200);
+        let n_acc = out.trace.iter().filter(|t| t.accepted).count();
+        assert!(n_acc > 0 && n_acc < 200, "trajectory should accept AND reject (got {n_acc}/200)");
+        assert!(out.trace.iter().any(|t| t.move_type == 0), "treeScale never fired");
+        assert!(out.trace.iter().any(|t| t.move_type == 1), "branchSlide never fired");
+        for &(_, _, l) in &out.final_branch_lengths {
+            assert!(l > 0.0 && l.is_finite(), "branch length not positive-finite: {l}");
+        }
+        println!("native engine chain: 200 moves, {n_acc} accepted");
+
+        // With an Exp(rate) per-branch length prior the chain still runs a valid native
+        // trajectory (the prior shortens branches ⇒ a different accept path), and the
+        // prior term is exactly `Σ_b [ln(rate) − rate·ℓ_b]`.
+        let out_bl = engine_move_chain(&d, &q, &pi, 0.05, 0.06, 0.4, 999, 200, 1.0, 1.0, 0.1, Some(10.0));
+        let n_acc_bl = out_bl.trace.iter().filter(|t| t.accepted).count();
+        assert!(n_acc_bl > 0 && n_acc_bl < 200, "bl-prior trajectory degenerate ({n_acc_bl}/200)");
+        for &(_, _, l) in &out_bl.final_branch_lengths {
+            assert!(l > 0.0 && l.is_finite());
+        }
+        assert!(out_bl.trace.iter().map(|t| t.accepted).ne(out.trace.iter().map(|t| t.accepted)),
+            "bl-prior should change the accept trajectory");
+    }
+
+    /// `log_bl_prior` matches the closed form `Σ_b [ln(rate) − rate·ℓ_b]` and rejects
+    /// non-positive branch lengths with −∞; `None` contributes exactly 0.
+    #[test]
+    fn log_bl_prior_matches_closed_form() {
+        let d = HistoryData {
+            edges: vec![[0, 2], [1, 2]],
+            branch_length: vec![(0, 2, 0.3), (1, 2, 0.7)],
+            seq_len: vec![(0, 1), (1, 1), (2, 1)],
+            seqs: vec![(0, vec![0]), (1, vec![0])],
+            pairwise: vec![
+                PairwiseData { lo: 0, hi: 2, pairs: vec![[0, 0]] },
+                PairwiseData { lo: 1, hi: 2, pairs: vec![[0, 0]] },
+            ],
+        };
+        let h = History::from_data(&d);
+        let rate: f64 = 2.5;
+        let expect = (rate.ln() - rate * 0.3) + (rate.ln() - rate * 0.7);
+        assert!((log_bl_prior(&h, Some(rate)) - expect).abs() < 1e-13);
+        assert_eq!(log_bl_prior(&h, None), 0.0);
+        // A non-positive branch length ⇒ −∞.
+        let mut h2 = h;
+        let bk = crate::tree::make_branch_key(0, 2);
+        h2.branch_length.insert(bk, 0.0);
+        assert_eq!(log_bl_prior(&h2, Some(rate)), f64::NEG_INFINITY);
     }
 }

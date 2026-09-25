@@ -1591,11 +1591,14 @@ pub fn engine_move_chain(
     w_tree_scale: f64,
     w_branch_slide: f64,
     log_scale_bound: f64,
+    // iid Exp(rate) per-branch length prior (`--bl-prior-rate`); `<= 0` => absent.
+    bl_prior_rate: f64,
 ) -> String {
     match serde_json::from_str::<crate::engine::HistoryData>(history_json) {
         Ok(d) => {
+            let blp = if bl_prior_rate > 0.0 { Some(bl_prior_rate) } else { None };
             let out = crate::engine::engine_move_chain(
-                &d, q_row_major, pi, lambda, mu, r, seed, n, w_tree_scale, w_branch_slide, log_scale_bound,
+                &d, q_row_major, pi, lambda, mu, r, seed, n, w_tree_scale, w_branch_slide, log_scale_bound, blp,
             );
             serde_json::to_string(&out).unwrap_or_default()
         }
@@ -1649,12 +1652,15 @@ pub fn engine_handle_new(
     log_scale_bound: f64,
     w_tree_scale: f64,
     w_branch_slide: f64,
+    // iid Exp(rate) per-branch length prior (`--bl-prior-rate`); `<= 0` => absent.
+    bl_prior_rate: f64,
 ) -> Option<EngineHandle> {
+    let blp = if bl_prior_rate > 0.0 { Some(bl_prior_rate) } else { None };
     serde_json::from_str::<crate::engine::HistoryData>(history_json)
         .ok()
         .map(|d| EngineHandle {
             state: crate::engine::EngineState::new(
-                &d, q_row_major, pi, lambda, mu, r, seed, log_scale_bound, w_tree_scale, w_branch_slide,
+                &d, q_row_major, pi, lambda, mu, r, seed, log_scale_bound, w_tree_scale, w_branch_slide, blp,
             ),
         })
 }

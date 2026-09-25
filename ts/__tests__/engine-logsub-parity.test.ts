@@ -12,6 +12,7 @@ import { DenseRateMatrix } from '../submat';
 import { TKF92Params, TKF92IndelParams } from '../tkf';
 import { computeLogSub, computeLogIndel, BranchSliding } from '../mcmc';
 import { runMCMC } from '../mcmc-runner';
+import { exponentialBranchLengthPrior } from '../priors';
 import { mersenneTwisterRNG } from '../rng';
 import { Util } from '../mathutil';
 import { getWasmModuleSync } from '../wasm/wasm-loader';
@@ -208,7 +209,7 @@ describe('P2 slice 1b — Rust engine branch-slide chain == TS branchSlide traje
 // gap by matching the ACTUAL production runner (not a hand harness).
 describe('P2 slice 2 — Rust engine move-chain == real runMCMC (treeScale + branchSlide)', () => {
   const mod = getWasmModuleSync() as unknown as {
-    engine_move_chain?: (j: string, q: Float64Array, pi: Float64Array, l: number, m: number, r: number, seed: number, n: number, wts: number, wbs: number, bound: number) => string;
+    engine_move_chain?: (j: string, q: Float64Array, pi: Float64Array, l: number, m: number, r: number, seed: number, n: number, wts: number, wbs: number, bound: number, blPrior: number) => string;
   } | null;
   if (!mod || typeof mod.engine_move_chain !== 'function') {
     test.skip('WASM engine_move_chain unavailable — build with `npm run build:wasm`', () => {});
@@ -243,7 +244,7 @@ describe('P2 slice 2 — Rust engine move-chain == real runMCMC (treeScale + bra
       expect(rec.length).toBe(N);
 
       const { q, pi } = qFlatAndPi(rm);
-      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1)) as {
+      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, 0)) as {
         trace: { move_type: number; log_hr: number; accepted: boolean }[];
         final_branch_lengths: [number, number, number][];
       };
@@ -284,9 +285,9 @@ describe('P2 slice 2 — Rust engine move-chain == real runMCMC (treeScale + bra
 // History never re-serialized.
 describe('P2 handle — EngineHandle step-by-step == engine_move_chain (resident state)', () => {
   const mod = getWasmModuleSync() as unknown as {
-    engine_move_chain?: (j: string, q: Float64Array, pi: Float64Array, l: number, m: number, r: number, seed: number, n: number, wts: number, wbs: number, bound: number) => string;
+    engine_move_chain?: (j: string, q: Float64Array, pi: Float64Array, l: number, m: number, r: number, seed: number, n: number, wts: number, wbs: number, bound: number, blPrior: number) => string;
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    engine_handle_new?: (j: string, q: Float64Array, pi: Float64Array, l: number, m: number, r: number, seed: number, bound: number, wts: number, wbs: number) => any;
+    engine_handle_new?: (j: string, q: Float64Array, pi: Float64Array, l: number, m: number, r: number, seed: number, bound: number, wts: number, wbs: number, blPrior: number) => any;
   } | null;
   if (!mod || typeof mod.engine_handle_new !== 'function' || typeof mod.engine_move_chain !== 'function') {
     test.skip('WASM EngineHandle unavailable — build with `npm run build:wasm`', () => {});
@@ -298,12 +299,12 @@ describe('P2 handle — EngineHandle step-by-step == engine_move_chain (resident
       const rm = cse.rm();
       const { q, pi } = qFlatAndPi(rm);
       const json = serializeHistory(cse.hist());
-      const batch = JSON.parse(mod.engine_move_chain!(json, q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, WTS, WBS, BOUND)) as {
+      const batch = JSON.parse(mod.engine_move_chain!(json, q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, WTS, WBS, BOUND, 0)) as {
         trace: { move_type: number; log_hr: number; accepted: boolean }[];
         final_branch_lengths: [number, number, number][];
       };
 
-      const handle = mod.engine_handle_new!(json, q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, BOUND, WTS, WBS);
+      const handle = mod.engine_handle_new!(json, q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, BOUND, WTS, WBS, 0);
       expect(handle).toBeTruthy();
       for (let i = 0; i < N; i++) {
         const s = handle.step() as Float64Array; // [move_type, log_hr, accepted]
@@ -321,6 +322,87 @@ describe('P2 handle — EngineHandle step-by-step == engine_move_chain (resident
       // the resident cached logL is exposed (updated on accept) — sanity: finite.
       expect(Number.isFinite(handle.current_log_target())).toBe(true);
       if (typeof handle.free === 'function') handle.free();
+    });
+  }
+});
+
+// P2 slice 3 — the Rust engine folds a REAL prior term into the accept.  With an iid
+// Exp(rate) per-branch length prior (`exponentialBranchLengthPrior` / `--bl-prior-rate`)
+// the runner adds `newPrior − curPrior` to every branch-length move's accept.  The prior
+// term has no operators + no slots, so it draws no rng ⇒ move SELECTION and proposal draws
+// are unchanged; only the accept THRESHOLD shifts.  The Rust chain (bl_prior_rate > 0) must
+// reproduce the runMCMC-with-priorTerm trajectory exactly — AND that trajectory must differ
+// from the no-prior one (else the test would be vacuous).
+describe('P2 slice 3 — Rust engine move-chain with Exp(rate) bl-prior == real runMCMC', () => {
+  const mod = getWasmModuleSync() as unknown as {
+    engine_move_chain?: (j: string, q: Float64Array, pi: Float64Array, l: number, m: number, r: number, seed: number, n: number, wts: number, wbs: number, bound: number, blPrior: number) => string;
+  } | null;
+  if (!mod || typeof mod.engine_move_chain !== 'function') {
+    test.skip('WASM engine_move_chain unavailable — build with `npm run build:wasm`', () => {});
+    return;
+  }
+  const SEED = 1234;
+  const N = 60;
+  const RATE = 10; // a strong Exp(10) prior ⇒ it materially changes the accept path
+  for (const cse of CASES) {
+    test(`${cse.name}: ${N}-iter chain with Exp(${RATE}) bl-prior matches runMCMC`, async () => {
+      const h0 = cse.hist();
+      const rm = cse.rm();
+      const params: TKF92Params = { sub: rm, indel: INDEL };
+
+      const rec: { moveType: string; logHR: number; accepted: boolean }[] = [];
+      let finalH: History = h0;
+      await runMCMC(h0, {
+        seed: SEED,
+        numIterations: N,
+        params,
+        moveWeights: { treeScale: 1, branchSlide: 1 },
+        priorTerms: [exponentialBranchLengthPrior(RATE)],
+        thinning: 1,
+        burnIn: 0,
+        logScaleBound: 0.1,
+        skipSampledHistoriesStorage: true,
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        onProposal: (_a: any, _b: any, _iter: number, moveType: string, accepted: boolean, _c: any, _d: any, logHR?: number) => {
+          rec.push({ moveType, logHR: logHR ?? -Infinity, accepted });
+        },
+        onSample: (h: History) => { finalH = h; },
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      } as any);
+      expect(rec.length).toBe(N);
+
+      const { q, pi } = qFlatAndPi(rm);
+      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, RATE)) as {
+        trace: { move_type: number; log_hr: number; accepted: boolean }[];
+        final_branch_lengths: [number, number, number][];
+      };
+      // The no-prior chain (same seed) — the trajectory the prior must DIVERGE from.
+      const noPrior = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, 0)) as {
+        trace: { move_type: number; log_hr: number; accepted: boolean }[];
+      };
+      expect(out.trace.length).toBe(N);
+
+      const mtName = (t: number) => (t === 0 ? 'treeScale' : 'branchSlide');
+      let maxHR = 0, mtMismatch = 0, accMismatch = 0, priorEffect = 0;
+      for (let i = 0; i < N; i++) {
+        if (mtName(out.trace[i].move_type) !== rec[i].moveType) mtMismatch++;
+        if (out.trace[i].accepted !== rec[i].accepted) accMismatch++;
+        maxHR = Math.max(maxHR, Math.abs(out.trace[i].log_hr - rec[i].logHR));
+        if (out.trace[i].accepted !== noPrior.trace[i].accepted) priorEffect++;
+      }
+      const tsFinal = [...finalH.tree]
+        .map((bk) => { const [a, b] = parseBranch(bk); return [a, b, finalH.branchLength.get(bk)!] as [number, number, number]; })
+        .sort((x, y) => (x[0] - y[0]) || (x[1] - y[1]));
+      let maxBL = 0;
+      for (let i = 0; i < tsFinal.length; i++) maxBL = Math.max(maxBL, Math.abs(out.final_branch_lengths[i][2] - tsFinal[i][2]));
+
+      // eslint-disable-next-line no-console
+      console.log(`[engine-blprior ${cse.name}] N=${N} rate=${RATE} mtMismatch=${mtMismatch} accMismatch=${accMismatch} priorChangedAccepts=${priorEffect} maxHRΔ=${maxHR.toExponential(2)} maxBLΔ=${maxBL.toExponential(2)}`);
+      expect(mtMismatch).toBe(0);        // prior draws no rng ⇒ selection unchanged
+      expect(accMismatch).toBe(0);       // Rust folds the prior exactly like the runner
+      expect(maxHR).toBeLessThan(1e-9);
+      expect(maxBL).toBeLessThan(1e-9);
+      expect(priorEffect).toBeGreaterThan(0); // the prior actually changed the trajectory
     });
   }
 });
