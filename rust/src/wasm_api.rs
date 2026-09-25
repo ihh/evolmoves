@@ -1636,9 +1636,12 @@ pub fn engine_move_chain(
     // Attachment policy for reattachMtm + pruneGraft (D3): ≤0 ⇒ uniform (config default); >0 ⇒
     // likelihood-weighted ∝exp(β·carried-logSub), β = attach_beta (the CLI default is 0.1).
     attach_beta: f64,
-    // NNI (non-realigning) + NNIA (realigning, full-envelope) selection weights (attach:'nn'); 0 ⇒ absent.
+    // NNI (non-realigning) + NNIA (realigning) selection weights (attach:'nn'); 0 ⇒ absent.
     w_nni: f64,
     w_nnia: f64,
+    // NNIA F2.10 Part-1 realignOnlyWhenNecessary (CLI default true): downgrade NNIA→NNI when the pendant
+    // homology is fully cross-topology-persistent.
+    realign_only_when_necessary: bool,
 ) -> String {
     match serde_json::from_str::<crate::engine::HistoryData>(history_json) {
         Ok(d) => {
@@ -1650,7 +1653,7 @@ pub fn engine_move_chain(
             };
             let attach_likelihood = if attach_beta > 0.0 { Some(attach_beta) } else { None };
             let out = crate::engine::engine_move_chain(
-                &d, q_row_major, pi, lambda, mu, r, seed, n, w_tree_scale, w_branch_slide, log_scale_bound, blp, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, max_internal_seq_len_ratio, max_seq_length, max_branch_length, w_reattach_mtm, reattach_k, pendant_sigma, attach_likelihood, w_nni, w_nnia,
+                &d, q_row_major, pi, lambda, mu, r, seed, n, w_tree_scale, w_branch_slide, log_scale_bound, blp, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, max_internal_seq_len_ratio, max_seq_length, max_branch_length, w_reattach_mtm, reattach_k, pendant_sigma, attach_likelihood, w_nni, w_nnia, realign_only_when_necessary,
             );
             serde_json::to_string(&out).unwrap_or_default()
         }
@@ -1951,9 +1954,11 @@ pub fn engine_handle_new(
     pendant_sigma: f64,
     // Attachment policy for reattachMtm + pruneGraft (D3): ≤0 ⇒ uniform; >0 ⇒ likelihood β=attach_beta.
     attach_beta: f64,
-    // NNI + NNIA (full-envelope, attach:'nn') selection weights; 0 ⇒ absent.
+    // NNI + NNIA (attach:'nn') selection weights; 0 ⇒ absent.
     w_nni: f64,
     w_nnia: f64,
+    // NNIA F2.10 Part-1 realignOnlyWhenNecessary (CLI default true).
+    realign_only_when_necessary: bool,
 ) -> Option<EngineHandle> {
     let blp = if bl_prior_rate > 0.0 { Some(bl_prior_rate) } else { None };
     let indel = if indel_prior_h > 0.0 {
@@ -1966,7 +1971,7 @@ pub fn engine_handle_new(
         .ok()
         .map(|d| EngineHandle {
             state: crate::engine::EngineState::new(
-                &d, q_row_major, pi, lambda, mu, r, seed, log_scale_bound, w_tree_scale, w_branch_slide, blp, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, max_internal_seq_len_ratio, max_seq_length, max_branch_length, w_reattach_mtm, reattach_k, pendant_sigma, attach_likelihood, w_nni, w_nnia,
+                &d, q_row_major, pi, lambda, mu, r, seed, log_scale_bound, w_tree_scale, w_branch_slide, blp, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, max_internal_seq_len_ratio, max_seq_length, max_branch_length, w_reattach_mtm, reattach_k, pendant_sigma, attach_likelihood, w_nni, w_nnia, realign_only_when_necessary,
             ),
         })
 }

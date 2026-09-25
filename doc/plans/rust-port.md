@@ -570,19 +570,30 @@ DIVERGENCE = a real input makes Rust ≠ runMCMC (must fix or defer-by-name). Or
   - Gate (`engine-logsub-parity.test.ts` 'P2 (NNI)'): nni + nniAlign vs runMCMC on DNA-4 + protein-6/8.
     DNA-4 (gappedDna's degree-2 root ⇒ 0 both-degree-3 edges ⇒ 0 interchanges) exercises the empty-set
     reject path in rng lockstep (0.00e+0); protein accepts (nni 27/21, nniAlign 11/19).
-  - **★ SCOPE HONESTY (moderate, reviewer-quantified): NNIA ports only the FULL-envelope corner
-    (`realignOnlyWhenNecessary=false`).** The LIVE CLI default is `realignOnlyWhenNecessary=TRUE`
-    (`options-spec.ts` `--no-realign-only-when-necessary`, default ON; `core-moves.ts:328` `?? true`) — the
-    F2.10 Part-1 downgrade that switches NNIA's forward to the non-realigning `pruneGraftForward` whenever
-    `allMatchesPersistent(history,att)` (common for local NNI). The Rust does NOT implement it, so a
-    default `--weight-nnia` run is NOT matched — DEMONSTRATED divergence with the flag left at default:
-    protein-6 accMismatch **28/60, maxHRΔ 17.1 nats**, protein-8 **32/60, 20.7 nats** (final MSA/BL
-    differ). DEFERRED-BY-NAME (a shared F2.10 mechanism — also SPRA; the next NNIA increment). The D3.NNI
-    gate PINS `realignOnlyWhenNecessary:false` + `minimalRealignEnvelope:false` so it matches the ported
-    scope, NOT silently. `minimalRealignEnvelope`'s CLI default IS `false` (options-spec) ⇒ matches Rust at
-    CLI default; only its reattach-config `?? true` (core-moves.ts:329, inert at CLI default) differs. NNI
-    (non-realigning) has NO such flag ⇒ fully CLI-default-faithful. Also deferred-by-name (unreachable):
-    the count-mismatch reject-vs-TS-throw (ROBUSTNESS), `nni_move_impl`'s `isValidHistory` gate (B7).
+  - **★ NNIA `realignOnlyWhenNecessary` (F2.10 Part-1) — SHIPPED 2026-09-25 ⇒ NNIA is now
+    CLI-default-faithful.** The CLI default is `realignOnlyWhenNecessary=TRUE` (`options-spec.ts`
+    `--no-realign-only-when-necessary`, default ON; `core-moves.ts:328` `?? true`): the DB-safe downgrade
+    that switches NNIA's forward to the non-realigning `prune_graft_forward` whenever the pendant homology
+    is fully cross-topology-persistent. Ported: `all_matches_persistent` (port of `allMatchesPersistent`
+    — a pure no-rng boolean over `build_msa`+`get_pair`: every pendant `j↔x` match's x-residue is also
+    matched to the near endpoint `e`; vacuously true for an empty pendant) + the `use_realign = realign &&
+    !(realign_only_when_necessary && all_matches_persistent(...))` downgrade in `nni_move_impl` (decided
+    with NO rng, after `att`, before the wrapper l_lm draw — matching TS :2971; `mt` stays 11). Threaded
+    through EngineState / step / engine_move_chain / wasm as a `realign_only_when_necessary: bool` (CLI
+    default true). Gate: the NNI 'P2 (NNI)' describe now runs **nniAlign realignOnly=true (CLI default)**
+    AND realignOnly=false — both bit-identical to runMCMC (0 selection/accept mismatches, final MSA/BL
+    bit-identical, maxHRΔ≤1.7e-13). NON-VACUOUS: the downgrade genuinely fires — realignOnly=true accepts
+    (protein-6/8 = 17/21) DIFFER from realignOnly=false (18/24), and BOTH match runMCMC. So NNIA is now
+    bit-identical to a DEFAULT `--weight-nnia` run. (`minimalRealignEnvelope` Part-2 stays DEFERRED-BY-NAME
+    — the pin-set surgery, not ported. **Precise scope:** faithful to the **CLI** default because
+    `options-spec.ts:179` forces `minimalRealignEnvelope=false` (full envelope, what the Rust runs), so a
+    real `evolmoves mcmc --weight-nnia` run IS matched. It is NOT faithful to a **bare programmatic**
+    `runMCMC({moveWeights:{nniAlign:1}})` that leaves the field UNDEFINED — the nniAlign dispatch
+    `ctx.config.minimalRealignEnvelope ?? true` (core-moves.ts:329, TRUE unlike reattachMtm's `?? false`)
+    would turn Part-2 on, which the Rust engine has no param for. The gate PINS `minimalRealignEnvelope:false`
+    so the tested config matches the ported scope. Also unblocks a future SPRA port — same shared mechanism.)
+    Also deferred-by-name (unreachable): the count-mismatch reject-vs-TS-throw (ROBUSTNESS),
+    `nni_move_impl`'s `isValidHistory` gate (B7). NNI (non-realigning) has no such flag.
 
 CONFIG-GATED (real, non-default; Rust silently full-envelopes / ignores rather than reproducing or
 rejecting — each must be reproduced or made a loud reject): `bandWidth` banding + the

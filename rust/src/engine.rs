@@ -3908,22 +3908,51 @@ fn propose_nni_point<R: FnMut() -> f64>(rng: &mut R, history: &History) -> Optio
     Some(moves[idx])
 }
 
+/// Port of `allMatchesPersistent` (ts/mcmc-runner.ts:152, F2.10 Part 1): is the realign UNNECESSARY?
+/// TRUE iff EVERY pendant `j↔x` match has its x-residue ALSO matched to the near endpoint `e` of the
+/// target edge (l,n) — i.e. x's homology carries through `e` unchanged, so the non-realigning forward
+/// reproduces the same MSA and a realign does no new work.  Vacuously true for an empty pendant.  A pure
+/// (no-rng) function of the INVARIANT attachment `{j,x,l,n}` — the direction-symmetry requirement.  A
+/// boolean count-equality over `build_msa`+`get_pair` (already validated) ⇒ matches TS regardless of any
+/// float ULP.  DB-safe to act on: PG/NNI are DB-validated ⇒ a downgrade adds no acceptance math (an
+/// over-eager predicate is at worst a mixing regression, never a correctness bug).
+fn all_matches_persistent(history: &History, j: Node, x: Node, l: Node, n: Node) -> bool {
+    let (e, _f) = near_far_endpoints(&history.tree, x, l, n);
+    let root = canonical_root(&history.tree);
+    let dir = directed_topology(&history.tree, root);
+    let post = postorder(&history.tree, root);
+    let msa = build_msa(history, root, &dir, &post);
+    let a_jx = get_pair(&msa, j, x); // pendant matches [p_j, p_x]
+    let a_ex = get_pair(&msa, e, x); // x's homology to the near endpoint [p_e, p_x]
+    let x_matched_to_e: FxHashSet<usize> = a_ex.iter().map(|p| p[1]).collect();
+    let persistent = a_jx.iter().filter(|p| x_matched_to_e.contains(&p[1])).count();
+    persistent == a_jx.len()
+}
+
 /// NNI (MT=10, realign=false) / NNIA (MT=11, realign=true): `prune_graft_move` with the 1-draw NNI
 /// attachment + count-invariant logAttach.  Child-rng order: NNI-index(1) → wrapper l_lm(1) →
 /// prune_graft[_align]_forward(internal) → MTM select(1) → accept(1).  Inherited pendant.
+/// `realign_only_when_necessary` (F2.10 Part 1, NNIA CLI default TRUE): when set + realigning + the
+/// pendant homology is fully cross-topology-persistent, DOWNGRADE this move's forward to the
+/// non-realigning `prune_graft_forward` (NNIA→NNI) — DB-safe (PG/NNI validated), rng-relevant (the two
+/// forwards consume different draws), decided with NO rng before the wrapper (matching TS :2971).
 #[allow(clippy::too_many_arguments)]
 fn nni_move_impl(
     history: &mut History, cur_ll: &mut f64, child: &mut MersenneTwister,
     q: &[f64], pi: &[f64], lambda: f64, mu: f64, r_frag: f64,
     bl_prior_rate: Option<f64>, indel_h: Option<f64>, caps: CapCfg, realign: bool,
+    realign_only_when_necessary: bool,
 ) -> (u8, f64, bool) {
-    let mt: u8 = if realign { 11 } else { 10 };
+    let mt: u8 = if realign { 11 } else { 10 }; // move identity (unchanged by any downgrade)
     // 1. NNI attachment — ONE child draw over the 2(n−3) interchanges (nnAttachmentProposal.sample).
     let att = match propose_nni_point(&mut || child.random(), history) {
         Some(a) => a,
         None => return (mt, NEG_INF, false), // no interchange ⇒ rejectP (no wrapper/forward/select/accept)
     };
     let (i, j, x, k, l, n) = (att.i, att.j, att.x, att.k, att.l, att.n);
+    // F2.10 Part 1 downgrade (no rng): NNIA→NNI when the realign is unnecessary.  `mt` stays 11.
+    let use_realign =
+        realign && !(realign_only_when_necessary && all_matches_persistent(history, j, x, l, n));
     // 2. undated wrapper, inherited pendant: l_lm = rng()·lenLn (1 draw), l_mx = lenJx (no draw).
     let len_ln = *history.branch_length.get(&make_branch_key(l, n)).unwrap();
     let len_jx = *history.branch_length.get(&make_branch_key(j, x)).unwrap();
@@ -3933,8 +3962,8 @@ fn nni_move_impl(
     let l_mx = len_jx;
     let log_q = -(len_ln.ln()); // inherited pendant ⇒ q(l_mx)=0
     let log_q_tilde = -(len_ik.ln());
-    // 3. forward breakdown — NNI: non-realigning; NNIA: realigning (full envelope).
-    let bd = if realign {
+    // 3. forward breakdown — realigning (NNIA, not downgraded) vs non-realigning (NNI, or NNIA downgraded).
+    let bd = if use_realign {
         prune_graft_align_forward(child, i, j, x, l, n, history, l_lm, l_mx, q, pi, lambda, mu, r_frag, caps)
     } else {
         prune_graft_forward(child, i, j, x, l, n, history, l_lm, l_mx, q, pi, lambda, mu, r_frag, caps)
@@ -4023,9 +4052,12 @@ pub struct EngineState {
     attach_likelihood: Option<f64>,
     /// NNI (non-realigning nearest-neighbour interchange, `attach:'nn'`) selection weight; 0 ⇒ absent.
     w_nni: f64,
-    /// NNIA (realigning NNI, `attach:'nn'`, FULL-envelope corner) selection weight; 0 ⇒ absent.
-    /// (realignOnlyWhenNecessary / minimalRealignEnvelope are DEFERRED-BY-NAME — §15 D3/NNI.)
+    /// NNIA (realigning NNI, `attach:'nn'`) selection weight; 0 ⇒ absent.
     w_nnia: f64,
+    /// NNIA F2.10 Part-1 `realignOnlyWhenNecessary` (CLI default TRUE): downgrade NNIA→NNI when the
+    /// pendant homology is fully cross-topology-persistent.  (minimalRealignEnvelope Part-2 is still
+    /// DEFERRED-BY-NAME — §15 NNI; its CLI default is false ⇒ full envelope, which is what we run.)
+    realign_only_when_necessary: bool,
     /// Proposal-length caps (forward `maxProposedNodeLen` guard + post-accept `respectsLengthCap`),
     /// derived once from the initial history — the runner's `maxInternalSeqLenRatio` / `maxSeqLength`
     /// / `maxBranchLength` machinery, applied to every move.
@@ -4042,7 +4074,7 @@ impl EngineState {
         w_align_subtree: f64, subtree_expansion_prob: f64, w_prune_graft: f64,
         max_internal_seq_len_ratio: f64, max_seq_length: f64, max_branch_length: f64,
         w_reattach_mtm: f64, reattach_k: usize, pendant_sigma: f64, attach_likelihood: Option<f64>,
-        w_nni: f64, w_nnia: f64,
+        w_nni: f64, w_nnia: f64, realign_only_when_necessary: bool,
     ) -> Self {
         let history = History::from_data(d);
         let indel_h = indel.map(|c| c.h);
@@ -4073,6 +4105,7 @@ impl EngineState {
             attach_likelihood,
             w_nni,
             w_nnia,
+            realign_only_when_necessary,
             caps,
         }
     }
@@ -4090,12 +4123,13 @@ impl EngineState {
     /// `(move_type, logHR, accepted)`.
     pub fn step(&mut self) -> (u8, f64, bool) {
         let EngineState {
-            history, rng, q, pi, lambda, mu, r, cur_ll, log_scale_bound, w_tree_scale, w_branch_slide, bl_prior_rate, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, w_reattach_mtm, reattach_k, pendant_sigma, attach_likelihood, w_nni, w_nnia, caps,
+            history, rng, q, pi, lambda, mu, r, cur_ll, log_scale_bound, w_tree_scale, w_branch_slide, bl_prior_rate, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, w_reattach_mtm, reattach_k, pendant_sigma, attach_likelihood, w_nni, w_nnia, realign_only_when_necessary, caps,
         } = self;
         let caps = *caps;
         let (reattach_k, pendant_sigma) = (*reattach_k, *pendant_sigma);
         let attach_likelihood = *attach_likelihood;
         let (w_nni, w_nnia) = (*w_nni, *w_nnia);
+        let realign_only_when_necessary = *realign_only_when_necessary;
         let indel_h = indel.map(|c| c.h);
         let (w_kappa, w_rate, w_r) = match indel {
             Some(c) => (c.w_kappa, c.w_rate, c.w_r),
@@ -4139,13 +4173,14 @@ impl EngineState {
         if sel < acc_w {
             let seed = (rng.random() * 4294967296.0).floor() as u32;
             let mut child = MersenneTwister::new(seed);
-            return nni_move_impl(history, cur_ll, &mut child, q, pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, caps, true);
+            return nni_move_impl(history, cur_ll, &mut child, q, pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, caps, true, realign_only_when_necessary);
         }
         acc_w += w_nni;
         if sel < acc_w {
             let seed = (rng.random() * 4294967296.0).floor() as u32;
             let mut child = MersenneTwister::new(seed);
-            return nni_move_impl(history, cur_ll, &mut child, q, pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, caps, false);
+            // NNI is non-realigning ⇒ realign_only_when_necessary is inert (use_realign=false regardless).
+            return nni_move_impl(history, cur_ll, &mut child, q, pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, caps, false, realign_only_when_necessary);
         }
         acc_w += *w_tree_scale;
         if sel < acc_w {
@@ -4240,9 +4275,9 @@ pub fn engine_move_chain(
     w_align_subtree: f64, subtree_expansion_prob: f64, w_prune_graft: f64,
     max_internal_seq_len_ratio: f64, max_seq_length: f64, max_branch_length: f64,
     w_reattach_mtm: f64, reattach_k: usize, pendant_sigma: f64, attach_likelihood: Option<f64>,
-    w_nni: f64, w_nnia: f64,
+    w_nni: f64, w_nnia: f64, realign_only_when_necessary: bool,
 ) -> MoveChainOut {
-    let mut s = EngineState::new(d, q_row_major, pi, lambda, mu, r, seed, log_scale_bound, w_tree_scale, w_branch_slide, bl_prior_rate, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, max_internal_seq_len_ratio, max_seq_length, max_branch_length, w_reattach_mtm, reattach_k, pendant_sigma, attach_likelihood, w_nni, w_nnia);
+    let mut s = EngineState::new(d, q_row_major, pi, lambda, mu, r, seed, log_scale_bound, w_tree_scale, w_branch_slide, bl_prior_rate, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, max_internal_seq_len_ratio, max_seq_length, max_branch_length, w_reattach_mtm, reattach_k, pendant_sigma, attach_likelihood, w_nni, w_nnia, realign_only_when_necessary);
     let mut trace = Vec::with_capacity(n);
     for _ in 0..n {
         let (move_type, log_hr, accepted) = s.step();
@@ -4352,7 +4387,7 @@ mod tests {
             }
         }
         let pi = vec![0.25; a];
-        let out = engine_move_chain(&d, &q, &pi, 0.05, 0.06, 0.4, 999, 200, 1.0, 1.0, 0.1, None, None, 0.0, 0.0, 0.0, 0.5, 0.0, f64::INFINITY, f64::INFINITY, f64::INFINITY, 0.0, 4, 1.0, None, 0.0, 0.0);
+        let out = engine_move_chain(&d, &q, &pi, 0.05, 0.06, 0.4, 999, 200, 1.0, 1.0, 0.1, None, None, 0.0, 0.0, 0.0, 0.5, 0.0, f64::INFINITY, f64::INFINITY, f64::INFINITY, 0.0, 4, 1.0, None, 0.0, 0.0, true);
         assert_eq!(out.trace.len(), 200);
         let n_acc = out.trace.iter().filter(|t| t.accepted).count();
         assert!(n_acc > 0 && n_acc < 200, "trajectory should accept AND reject (got {n_acc}/200)");
@@ -4366,7 +4401,7 @@ mod tests {
         // With an Exp(rate) per-branch length prior the chain still runs a valid native
         // trajectory (the prior shortens branches ⇒ a different accept path), and the
         // prior term is exactly `Σ_b [ln(rate) − rate·ℓ_b]`.
-        let out_bl = engine_move_chain(&d, &q, &pi, 0.05, 0.06, 0.4, 999, 200, 1.0, 1.0, 0.1, Some(10.0), None, 0.0, 0.0, 0.0, 0.5, 0.0, f64::INFINITY, f64::INFINITY, f64::INFINITY, 0.0, 4, 1.0, None, 0.0, 0.0);
+        let out_bl = engine_move_chain(&d, &q, &pi, 0.05, 0.06, 0.4, 999, 200, 1.0, 1.0, 0.1, Some(10.0), None, 0.0, 0.0, 0.0, 0.5, 0.0, f64::INFINITY, f64::INFINITY, f64::INFINITY, 0.0, 4, 1.0, None, 0.0, 0.0, true);
         let n_acc_bl = out_bl.trace.iter().filter(|t| t.accepted).count();
         assert!(n_acc_bl > 0 && n_acc_bl < 200, "bl-prior trajectory degenerate ({n_acc_bl}/200)");
         for &(_, _, l) in &out_bl.final_branch_lengths {
@@ -4406,7 +4441,7 @@ mod tests {
         let pi = vec![0.25; a];
         let indel = Some(IndelMoveCfg { h: 1.0, w_kappa: 1.0, w_rate: 1.0, w_r: 1.0 });
         // λ<μ start (κ=0.8), so the prior support is satisfied at init.
-        let out = engine_move_chain(&d, &q, &pi, 0.08, 0.10, 0.4, 314, 300, 1.0, 1.0, 0.1, None, indel, 0.0, 0.0, 0.0, 0.5, 0.0, f64::INFINITY, f64::INFINITY, f64::INFINITY, 0.0, 4, 1.0, None, 0.0, 0.0);
+        let out = engine_move_chain(&d, &q, &pi, 0.08, 0.10, 0.4, 314, 300, 1.0, 1.0, 0.1, None, indel, 0.0, 0.0, 0.0, 0.5, 0.0, f64::INFINITY, f64::INFINITY, f64::INFINITY, 0.0, 4, 1.0, None, 0.0, 0.0, true);
         assert_eq!(out.trace.len(), 300);
         // all five move types are reachable; the three indel axes actually fired.
         for mt in [2u8, 3, 4] {
@@ -4453,7 +4488,7 @@ mod tests {
         }
         let pi = vec![0.25; a];
         // w_align_branch = 1, all other move weights 0 ⇒ every step is alignBranch.
-        let out = engine_move_chain(&d, &q, &pi, 0.05, 0.06, 0.4, 424242, 150, 0.0, 0.0, 0.1, None, None, 1.0, 0.0, 0.0, 0.5, 0.0, f64::INFINITY, f64::INFINITY, f64::INFINITY, 0.0, 4, 1.0, None, 0.0, 0.0);
+        let out = engine_move_chain(&d, &q, &pi, 0.05, 0.06, 0.4, 424242, 150, 0.0, 0.0, 0.1, None, None, 1.0, 0.0, 0.0, 0.5, 0.0, f64::INFINITY, f64::INFINITY, f64::INFINITY, 0.0, 4, 1.0, None, 0.0, 0.0, true);
         assert_eq!(out.trace.len(), 150);
         assert!(out.trace.iter().all(|t| t.move_type == 5), "not all alignBranch");
         let n_acc = out.trace.iter().filter(|t| t.accepted).count();
