@@ -152,8 +152,21 @@ Recent landmarks (do **not** re-open these as if open — they are done):
   prior chain. Gate: a 40-iter alignBranch chain vs the REAL `runMCMC {alignBranch:1}`, full envelope, burnIn:0 —
   **0 selection/accept mismatches, logHR Δ≤1.4e-14 (protein bit-identical), and the FINAL MSA (every branch's
   pairwise) BIT-IDENTICAL** (gapped DNA + protein). alignBranch is Gibbs ⇒ ~100% accept at full envelope.
-- **Remaining P2:** alignNode / SplitAndAlign (need the 13-state Triad Forward — `TriadForwardMatrix` /
-  `TriadElim` / `TriadRestoreNullState` / Split-Compose, not yet ported); reattachMtm/NNI (topology); substitution
+- **The 13-state Triad Forward kernel + SampleMidpoint SHIPPED, all bit-identical vs TS (2026-09-24)** — the
+  numeric core that unblocks alignNode/SplitAndAlign (node realignment). A comprehension workflow extracted the
+  exact spec; ported piece by piece (`engine.rs` triad section), each validated bit-for-bit
+  (`engine-logsub-parity.test.ts`): `triad_elim` (Schur complement on the ID=7 null state) maxΔ **0.00e+0** vs
+  TS `TriadElim`; `triad_forward` + `triad_traceback` (the subtract-from-r STRICT-`<` rng convention, DISTINCT
+  from smide_traceback) — sampled path IDENTICAL + logProb Δ **0.00e+0** vs `TriadForwardMatrix.traceback`;
+  `triad_restore_null_state` (binary `rng()<pK0` geometric ID re-insertion) path IDENTICAL + logProb Δ **0.00e+0**
+  vs `TriadRestoreNullState`; `sample_midpoint_core` (triad-then-restore, the EXACT draw order) — phi_lm/phi_mn
+  BIT-IDENTICAL + logProb Δ **0.00e+0** vs `SampleMidpoint`; `log_sampled_midpoint_path_prob` (+ `compose_triad_path`)
+  Δ **0.00e+0** vs `logSampledMidpointPathProb` AND == the sampler density (inverse identity). Plus `split_triad_path`
+  (F_Y/F_Z tables), `strip_path`, `triad_mid_symbol`, `log_path_trans_prob_triad`, `triad_index` + the emit
+  mask/consts. The 13×13 triad TRANSITION matrix + state/YZ tables were already in-crate (`tkf92_triad_log_transition`).
+- **Remaining P2:** the alignNode MOVE assembly (SplitAndAlign = SampleMidpoint∘AlignNodes; the history surgery
+  SplitBranch/MergeBranches/AddBranch with node-index reuse; AlignSubtreeRecordSplits peel + the STD/DEG rewind +
+  the H-R; then the runMCMC parity — the "heaviest orchestration"); reattachMtm/NNI (topology); substitution
   PARAMETER moves (GTR block-Gibbs, +Γ, +I); indel-slide adaptation + non-default kappaRange; IUPAC/mixtures; a
   fixed shared summation order for byte-identical audit parity (→ P3,
   the runner + native CLI in Rust).
