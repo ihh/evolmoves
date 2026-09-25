@@ -11,7 +11,8 @@
 
 use crate::felsenstein::FelsensteinParams;
 use crate::felsenstein_probspace::{
-    column_log_prob_probspace, FelsensteinProbspaceScratch, ProbspaceBranchMatrices,
+    column_log_prob_probspace, column_log_profile_probspace_into, FelsensteinProbspaceScratch,
+    ProbspaceBranchMatrices,
 };
 use crate::math::{log_hypergeom_2f1, log_sum_exp, NEG_INF};
 use crate::matexp::ReversibleExp;
@@ -243,21 +244,18 @@ pub fn engine_log_sub(d: &HistoryData, q_row_major: &[f64], pi: &[f64]) -> f64 {
     log_sub_history(&History::from_data(d), q_row_major, pi)
 }
 
-/// `logSub` on an already-built `History` (the chain reuses this without
-/// re-deserializing each iteration).
-fn log_sub_history(h: &History, q_row_major: &[f64], pi: &[f64]) -> f64 {
-    if h.tree.is_empty() {
-        return 0.0;
-    }
+/// Build the single-class `FelsensteinParams` (block_size = A, no IUPAC table ⇒ legacy
+/// obs→{obs} block replication) + its exp'd `ProbspaceBranchMatrices`, for the tree ROOTED
+/// AT `root` (directed topology + postorder + per-child `ln(max(exp(Q·t),0))`).  Shared by
+/// `log_sub_history` (rooted at the canonical root) and `log_history_root_pswm` (rooted at
+/// the profile node), mirroring the TS `precomputeFelsensteinParams(rateMatrix, bl, tree, root)`.
+fn build_felsenstein_params(
+    h: &History, root: Node, q_row_major: &[f64], pi: &[f64],
+) -> (FelsensteinParams, ProbspaceBranchMatrices) {
     let a = pi.len();
-    let root = canonical_root(&h.tree);
     let dir = directed_topology(&h.tree, root);
     let post = postorder(&h.tree, root);
-    let msa = build_msa(&h, root, &dir, &post);
     let n_nodes = (get_tree_nodes(&h.tree).into_iter().max().unwrap() as usize) + 1;
-
-    // FelsensteinParams for a single class (block_size = A), no IUPAC table
-    // (canonical residues ⇒ legacy obs→{obs} block replication).
     let rev = ReversibleExp::new(&nalgebra::DMatrix::from_row_slice(a, a, q_row_major), pi);
     let mut children_of: Vec<Vec<Node>> = vec![Vec::new(); n_nodes];
     for (&p, kids) in &dir.children {
@@ -291,6 +289,22 @@ fn log_sub_history(h: &History, q_row_major: &[f64], pi: &[f64]) -> f64 {
         obs_to_aug_flat: vec![],
     };
     let branch = ProbspaceBranchMatrices::from_params(&params);
+    (params, branch)
+}
+
+/// `logSub` on an already-built `History` (the chain reuses this without
+/// re-deserializing each iteration).
+fn log_sub_history(h: &History, q_row_major: &[f64], pi: &[f64]) -> f64 {
+    if h.tree.is_empty() {
+        return 0.0;
+    }
+    let a = pi.len();
+    let root = canonical_root(&h.tree);
+    let dir = directed_topology(&h.tree, root);
+    let post = postorder(&h.tree, root);
+    let msa = build_msa(&h, root, &dir, &post);
+    let (params, branch) = build_felsenstein_params(h, root, q_row_major, pi);
+    let n_nodes = params.n_nodes;
     let mut scratch = FelsensteinProbspaceScratch::new(n_nodes, a);
     let mut total = 0.0f64;
     for col in &msa {
@@ -309,6 +323,71 @@ fn log_sub_history(h: &History, q_row_major: &[f64], pi: &[f64]) -> f64 {
         total += column_log_prob_probspace(&params, &branch, &column_nodes, &leaf_residues, sroot, &mut scratch);
     }
     total
+}
+
+/// Port of `ts/felsenstein.ts logHistoryRootPSWM` (via `logRootProfile` /
+/// `felsensteinMSALogProfile`): the "profile of a sequence in an MSA" — the un-priored
+/// per-symbol log-profile (PSWM) at `root`, one row per position of `root`'s sequence.
+/// The emission profile `AlignNodes`/`SplitAndAlign` feed to the SMIDE Forward.
+///
+/// Two cases, mirroring the TS:
+///  - **Single-node** (empty tree, `root` in `seqs`; e.g. a leaf after `DeleteBranch`):
+///    a one-hot per residue (single class ⇒ `row[sym]=0`, else `−∞`).
+///  - **General**: `build_msa` at the CANONICAL root (= TS `BuildMSA`'s `max` node, so the
+///    columns + order match), Felsenstein params ROOTED AT `root`, then for each column
+///    where `root` is present (in MSA order ⇒ `root`'s sequence order) the probspace column
+///    profile at `root` — the SAME `column_log_profile_probspace_into` the WASM
+///    `felsenstein_batch_columns_log_profile` calls, with the SAME per-column inputs
+///    (all column nodes, all present residues incl. `root`, subtree_root = `root`).
+fn log_history_root_pswm(h: &History, root: Node, q_row_major: &[f64], pi: &[f64]) -> Vec<Vec<f64>> {
+    let a = pi.len();
+    if h.tree.is_empty() {
+        // Single-node history: one-hot per observed residue (single class).
+        return match h.seqs.get(&root) {
+            Some(seq) => seq
+                .iter()
+                .map(|&s| {
+                    let mut row = vec![f64::NEG_INFINITY; a];
+                    row[s as usize] = 0.0; // log(1)
+                    row
+                })
+                .collect(),
+            None => vec![],
+        };
+    }
+    // MSA at the canonical (max-node) root — matches TS BuildMSA columns + order.
+    let msa_root = canonical_root(&h.tree);
+    let dir_msa = directed_topology(&h.tree, msa_root);
+    let post_msa = postorder(&h.tree, msa_root);
+    let msa = build_msa(h, msa_root, &dir_msa, &post_msa);
+    // Felsenstein params rooted at the PROFILE node `root`.
+    let (params, branch) = build_felsenstein_params(h, root, q_row_major, pi);
+    let mut scratch = FelsensteinProbspaceScratch::new(params.n_nodes, a);
+    let mut out: Vec<Vec<f64>> = Vec::new();
+    for col in &msa {
+        let column_nodes: Vec<Node> = col.iter().map(|&(n, _)| n).collect();
+        if !column_nodes.contains(&root) {
+            continue; // profile only over columns where `root` is present (its seq order)
+        }
+        let mut leaf_residues: Vec<(Node, u8)> = Vec::new();
+        for &(n, pos) in col {
+            if let Some(seq) = h.seqs.get(&n) {
+                if pos < seq.len() {
+                    leaf_residues.push((n, seq[pos] as u8));
+                }
+            }
+        }
+        let mut row = vec![0.0f64; a];
+        column_log_profile_probspace_into(&params, &branch, &column_nodes, &leaf_residues, root, &mut scratch, &mut row);
+        out.push(row);
+    }
+    out
+}
+
+/// WASM/native entry: the per-position log-profile (PSWM) at `root` for a serialized
+/// History, as a `Vec<Vec<f64>>` (row per `root` position, `A` symbols each).
+pub fn engine_log_history_root_pswm(d: &HistoryData, root: Node, q_row_major: &[f64], pi: &[f64]) -> Vec<Vec<f64>> {
+    log_history_root_pswm(&History::from_data(d), root, q_row_major, pi)
 }
 
 // ---------------------------------------------------------------------------
@@ -1018,6 +1097,34 @@ mod tests {
         // the params actually moved off the start.
         assert!((lam - 0.08).abs() + (mu - 0.10).abs() + (r - 0.4).abs() > 1e-6, "indel params never moved");
         println!("native indel chain: 300 moves, {n_acc} accepted, final [λ,μ,r]=[{lam:.4},{mu:.4},{r:.4}]");
+    }
+
+    /// `log_history_root_pswm` single-node case (empty tree, root in seqs) is a one-hot
+    /// per residue: `row[sym]=0`, else `−∞` — the leaf-after-DeleteBranch profile.
+    #[test]
+    fn log_history_root_pswm_single_node_one_hot() {
+        let d = HistoryData {
+            edges: vec![],
+            branch_length: vec![],
+            seq_len: vec![(5, 3)],
+            seqs: vec![(5, vec![2, 0, 3])], // residues D, A, E-ish (indices into A=4)
+            pairwise: vec![],
+        };
+        let pi = vec![0.25; 4];
+        let q = vec![0.0; 16];
+        let prof = engine_log_history_root_pswm(&d, 5, &q, &pi);
+        assert_eq!(prof.len(), 3);
+        for (pos, &sym) in [2usize, 0, 3].iter().enumerate() {
+            for a in 0..4 {
+                if a == sym {
+                    assert_eq!(prof[pos][a], 0.0);
+                } else {
+                    assert_eq!(prof[pos][a], f64::NEG_INFINITY);
+                }
+            }
+        }
+        // A node absent from `seqs` in an empty tree ⇒ empty profile.
+        assert!(engine_log_history_root_pswm(&d, 9, &q, &pi).is_empty());
     }
 
     /// `log_indel_rates_prior` matches the closed form `ln(h) − h·λ + ln(λ) − 2·ln(μ)` in

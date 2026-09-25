@@ -6,7 +6,8 @@
  * whole likelihood/move crosses the WASM boundary once.  Requires the WASM kernel.
  */
 import { parseTreeAndMSA, History } from '../history';
-import { parseBranch } from '../tree';
+import { parseBranch, GetTreeNodes } from '../tree';
+import { logHistoryRootPSWM } from '../felsenstein';
 import { Alphabet, createDummyAlphabetMapping } from '../sequence';
 import { DenseRateMatrix } from '../submat';
 import { TKF92Params, TKF92IndelParams } from '../tkf';
@@ -494,6 +495,59 @@ describe('P2 slice 4 — Rust engine indel-rate sampling == real runMCMC (--samp
       // the sampler actually moved the params off the fixed start (not a vacuous match).
       const moved = Math.abs(tsRates[0] - INDEL.lambda) + Math.abs(tsRates[1] - INDEL.mu) + Math.abs(tsRates[2] - INDEL.r);
       expect(moved).toBeGreaterThan(1e-6);
+    });
+  }
+});
+
+// P2 (align-move groundwork) — the per-position log-profile (PSWM) at a node, the
+// emission profile AlignNodes/SplitAndAlign feed to the SMIDE Forward.  gap B in the
+// port plan: the whole-sequence endpoint-profile assembly (logHistoryRootPSWM) — no Rust
+// equivalent existed.  The Rust `engine_log_history_root_pswm` must match TS
+// `logHistoryRootPSWM` (which routes through the WASM probspace `felsenstein_batch_columns_log_profile`)
+// per position, per symbol, INCLUDING the −∞ entries.  Tested at EVERY node (leaf + internal
+// + root) of each fixture — the general BuildMSA + per-column probspace-profile path.
+describe('P2 — Rust engine_log_history_root_pswm == TS logHistoryRootPSWM (per node)', () => {
+  const mod = getWasmModuleSync() as unknown as {
+    engine_log_history_root_pswm?: (j: string, root: number, q: Float64Array, pi: Float64Array) => string;
+  } | null;
+  if (!mod || typeof mod.engine_log_history_root_pswm !== 'function') {
+    test.skip('WASM engine_log_history_root_pswm unavailable — build with `npm run build:wasm`', () => {});
+    return;
+  }
+  for (const cse of CASES) {
+    test(`${cse.name}: per-node PSWM matches to ~1e-9 (incl. −∞ entries)`, () => {
+      const h = cse.hist();
+      const rm = cse.rm();
+      const { q, pi } = qFlatAndPi(rm);
+      const json = serializeHistory(h);
+      const nodes = [...GetTreeNodes(h.tree)].sort((a, b) => a - b);
+      let maxDelta = 0, checkedNodes = 0, checkedRows = 0;
+      for (const node of nodes) {
+        const tsProf = logHistoryRootPSWM(h, node, rm) as number[][];
+        // JSON has no ±Infinity ⇒ serde emits `null` for the structural-zero (−∞) entries.
+        const rustProf = (JSON.parse(mod.engine_log_history_root_pswm!(json, node, q, pi)) as (number | null)[][])
+          .map((row) => row.map((v) => (v === null ? -Infinity : v)));
+        expect(rustProf.length).toBe(tsProf.length); // one row per node-present column (node's seq order)
+        checkedNodes++;
+        for (let p = 0; p < tsProf.length; p++) {
+          expect(rustProf[p].length).toBe(tsProf[p].length);
+          checkedRows++;
+          for (let a = 0; a < tsProf[p].length; a++) {
+            const t = tsProf[p][a], r = rustProf[p][a];
+            if (t === -Infinity || r === -Infinity) {
+              // −∞ must appear in BOTH (a structural zero of the profile).
+              expect(r).toBe(t);
+            } else {
+              maxDelta = Math.max(maxDelta, Math.abs(t - r));
+            }
+          }
+        }
+      }
+      // eslint-disable-next-line no-console
+      console.log(`[engine-pswm ${cse.name}] nodes=${checkedNodes} rows=${checkedRows} maxΔ=${maxDelta.toExponential(2)}`);
+      expect(checkedNodes).toBeGreaterThan(0);
+      expect(checkedRows).toBeGreaterThan(0);
+      expect(maxDelta).toBeLessThan(1e-9);
     });
   }
 });

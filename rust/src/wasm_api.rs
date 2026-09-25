@@ -1617,6 +1617,26 @@ pub fn engine_move_chain(
     }
 }
 
+/// P2 (align-move groundwork) — the per-position log-profile (PSWM) at `root` for a
+/// serialized History, JSON `[[f64; A]; L]` (row per `root` sequence position).  Port of
+/// `ts/felsenstein.ts logHistoryRootPSWM` (the `AlignNodes`/`SplitAndAlign` emission
+/// profile `seqm`/`seqx`).  Empty string on a malformed payload.
+#[wasm_bindgen]
+pub fn engine_log_history_root_pswm(
+    history_json: &str,
+    root: u32,
+    q_row_major: &[f64],
+    pi: &[f64],
+) -> String {
+    match serde_json::from_str::<crate::engine::HistoryData>(history_json) {
+        Ok(d) => {
+            let prof = crate::engine::engine_log_history_root_pswm(&d, root, q_row_major, pi);
+            serde_json::to_string(&prof).unwrap_or_default()
+        }
+        Err(_) => String::new(),
+    }
+}
+
 /// P2 handle — a RESIDENT engine (History + RNG + model params + current logL) kept in
 /// Rust across calls, so TS drives the chain move-by-move without ever re-serializing
 /// the History (the plan's `move(handle, rng)` API).  Construct with
