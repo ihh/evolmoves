@@ -164,11 +164,20 @@ Recent landmarks (do **not** re-open these as if open — they are done):
   Δ **0.00e+0** vs `logSampledMidpointPathProb` AND == the sampler density (inverse identity). Plus `split_triad_path`
   (F_Y/F_Z tables), `strip_path`, `triad_mid_symbol`, `log_path_trans_prob_triad`, `triad_index` + the emit
   mask/consts. The 13×13 triad TRANSITION matrix + state/YZ tables were already in-crate (`tkf92_triad_log_transition`).
-- **Remaining P2:** the alignNode MOVE assembly (SplitAndAlign = SampleMidpoint∘AlignNodes; the history surgery
-  SplitBranch/MergeBranches/AddBranch with node-index reuse; AlignSubtreeRecordSplits peel + the STD/DEG rewind +
-  the H-R; then the runMCMC parity — the "heaviest orchestration"); reattachMtm/NNI (topology); substitution
-  PARAMETER moves (GTR block-Gibbs, +Γ, +I); indel-slide adaptation + non-default kappaRange; IUPAC/mixtures; a
-  fixed shared summation order for byte-identical audit parity (→ P3,
+- **★ The alignNode 3-star REALIGN MOVE SHIPPED — bit-identical to runMCMC (2026-09-24).** The Redelings-Suchard
+  node realignment (the heaviest orchestration), assembling the triad kernel + SampleMidpoint + AlignNodes +
+  SamplePaths + the history surgery. `engine.rs`: `add_branch`/`split_branch`(node-id reused)/`merge_branches`
+  (+`compose_pairwise`)/`compose_smide_state_paths`/`canonicalize_pairs`; `split_and_align` (=SampleMidpoint∘
+  AlignNodes) + `log_split_and_align_prob`; `align_node_move` — pick a degree-3 node (canonical) → SamplePaths on
+  the 3 region branches → peel (1 STD + 1 DEG, specialised for {m,a,b,c}) → rewind (DEG AlignNodes, STD
+  SplitAndAlign) → the augmented-MH logHR `Σ(log_h2−log_h1) + (log_rev−log_fwd) + Δtarget`. `w_align_node` step
+  arm (selectMove `wAN` after `wAB`; default 0 ⇒ byte-identical). Gate: 40-iter chain vs `runMCMC {alignNode:1}`,
+  full envelope, burnIn:0 — **0 selection/accept mismatches, logHR Δ≤7.8e-14, final MSA BIT-IDENTICAL** (DNA +
+  protein; protein accepts 14/40, DNA rejects 40/40 and TS agrees). Passed parity on the first run.
+- **Remaining P2:** reattachMtm/NNI (topology moves — a different machinery: reattach/MTM + attachment proposal +
+  the pruned-subtree peel); the general `alignSubtree` (random-subtree SampleSubtree + arbitrary-depth peel/rewind
+  — the 2-iter core is done); substitution PARAMETER moves (GTR block-Gibbs, +Γ, +I); indel-slide adaptation +
+  non-default kappaRange; IUPAC/mixtures; a fixed shared summation order for byte-identical audit parity (→ P3,
   the runner + native CLI in Rust).
 
 ### ⚠ The "EvolMoves mixes topology worse than BAli-Phy" claim is a FALSE ALARM — do NOT re-open (2026-09-24)
