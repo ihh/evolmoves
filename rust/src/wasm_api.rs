@@ -1714,6 +1714,14 @@ pub fn engine_sample_midpoint(
     serde_json::to_string(&Out { phi_lm, phi_mn, seq_len_m, log_prob }).unwrap_or_default()
 }
 
+/// P2 (triad kernel) — `logSampledMidpointPathProb` reverse density (deterministic) — vs TS.
+#[wasm_bindgen]
+pub fn engine_log_sampled_midpoint_path_prob(
+    lambda: f64, mu: f64, r_frag: f64, t_lm: f64, t_mn: f64, phi_lm: &[u8], phi_mn: &[u8],
+) -> f64 {
+    crate::engine::engine_log_sampled_midpoint_path_prob(lambda, mu, r_frag, t_lm, t_mn, phi_lm, phi_mn)
+}
+
 /// P2 (align-move) — `SamplePaths` over the whole tree (canonical order), MT19937 seed.
 /// Re-samples each branch's fixed-alignment I/D interleaving.  JSON `{paths:[{lo,hi,path}], logProb}`.
 #[wasm_bindgen]

@@ -1165,6 +1165,80 @@ pub fn engine_sample_midpoint(
     sample_midpoint_core(lambda, mu, r_frag, t_ln, t_lm, phi_ln, &mut || rng.random())
 }
 
+/// The mid-symbol a triad `state` emits (SMIDE code M=1/I=2/D=3), or None for SS/EE/ID.
+fn triad_mid_symbol(state: u8) -> Option<u8> {
+    match state {
+        2 => Some(1),                  // MM → M
+        1 | 3 | 5 | 6 => Some(2),      // sI/mI/IM/iI → I
+        4 | 8 | 9 | 10 | 11 => Some(3), // MD/Ds/Dm/Di/Dd → D
+        _ => None,                     // SS, ID, EE
+    }
+}
+
+/// `ts/tkf.ts ComposeTriadPath`: two SMIDE paths `(phi_lm, phi_mn)` → the composed triad path
+/// (via `triad_index`).  Consumes Z-inserts (path2 I) while Y stays put; Y-delete keeps Z; Y M/I
+/// advances Z (must be M/D).  Bookends `(S,S)→SS` / `(E,E)→EE`.
+fn compose_triad_path(path1: &[u8], path2: &[u8]) -> Vec<u8> {
+    let n2 = path2.len();
+    let mut result: Vec<u8> = Vec::new();
+    result.push(triad_index(path1[0], path2[0]));
+    let mut i = 0usize;
+    let mut j = 0usize;
+    while path1[i] != 4 {
+        // 4 = E
+        if path1[i] != 3 {
+            // 3 = D
+            while j + 1 < n2 && path2[j + 1] == 2 {
+                // 2 = I
+                j += 1;
+                result.push(triad_index(path1[i], path2[j]));
+            }
+        }
+        i += 1;
+        if path1[i] == 3 {
+            result.push(triad_index(path1[i], path2[j]));
+        } else if path1[i] == 1 || path1[i] == 2 {
+            j += 1;
+            if path2[j] == 1 || path2[j] == 3 {
+                result.push(triad_index(path1[i], path2[j]));
+            } else {
+                panic!("compose_triad_path: unaccepted token in path2");
+            }
+        }
+    }
+    result.push(triad_index(path1[i], path2[j + 1]));
+    result
+}
+
+/// `ts/mcmc.ts logSampledMidpointPathProb`: the reverse density of `sample_midpoint` — the log
+/// density that the midpoint split produces `(phi_lm, phi_mn)`.  Compose → σ (mid-symbols) →
+/// `triad_forward` on the ELIMINATED matrix (`logForward = logF[len][EE]`); `logPath1 =
+/// log_path_trans_prob_triad(FULL, phi_1)`; `result = safeLogSub(logPath1, logForward)`.
+fn log_sampled_midpoint_path_prob(
+    lambda: f64, mu: f64, r_frag: f64, t_lm: f64, t_mn: f64, phi_lm: &[u8], phi_mn: &[u8],
+) -> f64 {
+    let t_full = tkf92_triad_log_transition(lambda, mu, r_frag, t_lm, t_mn, 1.0);
+    let t_elim = triad_elim(t_full);
+    let phi_1 = compose_triad_path(phi_lm, phi_mn);
+    let mut sigma: Vec<u8> = Vec::with_capacity(phi_1.len());
+    for &s in &phi_1 {
+        if let Some(sym) = triad_mid_symbol(s) {
+            sigma.push(sym);
+        }
+    }
+    let fwd = triad_forward(&t_elim, &sigma);
+    let log_forward = fwd[sigma.len()][TRIAD_EE_S];
+    let log_path_1 = log_path_trans_prob_triad(&t_full, &phi_1);
+    safe_log_sub(log_path_1, log_forward)
+}
+
+/// Validation entry for `log_sampled_midpoint_path_prob` (deterministic).
+pub fn engine_log_sampled_midpoint_path_prob(
+    lambda: f64, mu: f64, r_frag: f64, t_lm: f64, t_mn: f64, phi_lm: &[u8], phi_mn: &[u8],
+) -> f64 {
+    log_sampled_midpoint_path_prob(lambda, mu, r_frag, t_lm, t_mn, phi_lm, phi_mn)
+}
+
 /// The alignBranch move (single-branch Holmes-Bruno realign) — port of the runner's
 /// `tryAlignBranchProposal` → `AlignSubtree` (region `{u,v}`, root `u`, one DEG rewind iter),
 /// the smallest end-to-end realign move.  `child` is the ALREADY-FORKED move rng (the caller

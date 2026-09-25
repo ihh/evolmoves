@@ -15,7 +15,7 @@ import { computeLogSub, computeLogIndel, BranchSliding, AlignNodes, logAlignNode
 import { DeleteBranch } from '../history';
 import { TriadHMM, TriadElim, TriadForwardMatrix, TriadRestoreNullState } from '../tkf';
 import { MostProbableStatePath } from '../smide';
-import { SampleMidpoint } from '../mcmc';
+import { SampleMidpoint, logSampledMidpointPathProb } from '../mcmc';
 import { runMCMC } from '../mcmc-runner';
 import { exponentialBranchLengthPrior } from '../priors';
 import { indelRatesPrior } from '../substmodels/indel-rates';
@@ -829,47 +829,57 @@ describe('P2 — Rust triad kernel == TS (TriadElim / Forward-traceback / Restor
 // a branch's SMIDE path at a new midpoint node.  Rust sample_midpoint_core must reproduce TS
 // SampleMidpoint bit-for-bit (same MT19937 seed → identical phi_lm, phi_mn, seqLen_m, logProb),
 // confirming the EXACT draw ordering (ALL triad_traceback draws, THEN all restore-null draws).
-describe('P2 — Rust sample_midpoint_core == TS SampleMidpoint (per branch)', () => {
+describe('P2 — Rust sample_midpoint_core == TS SampleMidpoint (per branch, + reverse density)', () => {
   const mod = getWasmModuleSync() as unknown as {
     engine_sample_midpoint?: (l: number, m: number, r: number, tln: number, tlm: number, phi: Uint8Array, seed: number) => string;
+    engine_log_sampled_midpoint_path_prob?: (l: number, m: number, r: number, tlm: number, tmn: number, phiLm: Uint8Array, phiMn: Uint8Array) => number;
   } | null;
-  if (!mod || typeof mod.engine_sample_midpoint !== 'function') {
+  if (!mod || typeof mod.engine_sample_midpoint !== 'function' || typeof mod.engine_log_sampled_midpoint_path_prob !== 'function') {
     test.skip('WASM engine_sample_midpoint unavailable — build with `npm run build:wasm`', () => {});
     return;
   }
   const SEED = 8675309;
   for (const cse of CASES) {
-    test(`${cse.name}: per-branch SampleMidpoint (phi_lm/phi_mn/seqLen/logProb) bit-identical`, () => {
+    test(`${cse.name}: per-branch SampleMidpoint (phi_lm/phi_mn/seqLen/logProb) bit-identical + reverse`, () => {
       const h = cse.hist();
       const params: TKF92Params = { sub: cse.rm(), indel: INDEL };
       const root = Math.max(...GetTreeNodes(h.tree));
-      let branches = 0, phiMismatch = 0, maxLogΔ = 0, seqMismatch = 0;
-      const m = root + 1; // fresh midpoint id (unused in the core comparison)
+      let branches = 0, phiMismatch = 0, maxLogΔ = 0, seqMismatch = 0, maxRevΔ = 0, maxSelfΔ = 0;
+      const m = root + 1; // fresh midpoint id
       for (const bk of h.tree) {
         const [lo, hi] = parseBranch(bk);
         const [l, n] = branchAncDesc(lo, hi, h.tree, root); // l ancestor, n descendant
         const tLn = h.branchLength.get(bk)!;
         const tLm = tLn * 0.4;
+        const tMn = tLn - tLm;
         const align = h.pairwise.get(l, n)!;
         const phiLn = MostProbableStatePath(align, h.seqLen.get(l)!, h.seqLen.get(n)!);
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        const [tsPhiLm, tsPhiMn, , tsLogProb] = SampleMidpoint(mersenneTwisterRNG(SEED) as any, l, m, n, h, phiLn, tLm, params);
+        const [tsPhiLm, tsPhiMn, hM, tsLogProb] = SampleMidpoint(mersenneTwisterRNG(SEED) as any, l, m, n, h, phiLn, tLm, params);
         const rust = JSON.parse(mod.engine_sample_midpoint!(INDEL.lambda, INDEL.mu, INDEL.r, tLn, tLm, Uint8Array.from(phiLn), SEED)) as {
           phiLm: number[]; phiMn: number[]; seqLenM: number; logProb: number;
         };
         branches++;
         if (JSON.stringify(rust.phiLm) !== JSON.stringify(tsPhiLm) || JSON.stringify(rust.phiMn) !== JSON.stringify(tsPhiMn)) phiMismatch++;
-        // seqLen_m = DescendantLength(phi_lm) = #M + #I in phi_lm.
         const tsSeqLenM = tsPhiLm.filter((s: number) => s === 1 || s === 2).length;
         if (rust.seqLenM !== tsSeqLenM) seqMismatch++;
         maxLogΔ = Math.max(maxLogΔ, Math.abs(rust.logProb - tsLogProb));
+        // Reverse density: Rust vs TS logSampledMidpointPathProb (on the split history h_m), and vs
+        // the sampler's own logProb (the algebraic inverse identity).
+        const rustRev = mod.engine_log_sampled_midpoint_path_prob!(INDEL.lambda, INDEL.mu, INDEL.r, tLm, tMn, Uint8Array.from(tsPhiLm), Uint8Array.from(tsPhiMn));
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        const tsRev = logSampledMidpointPathProb(l, m, n, hM, phiLn as any, tsPhiLm, tsPhiMn, params);
+        maxRevΔ = Math.max(maxRevΔ, Math.abs(rustRev - tsRev));
+        maxSelfΔ = Math.max(maxSelfΔ, Math.abs(rustRev - tsLogProb));
       }
       // eslint-disable-next-line no-console
-      console.log(`[sample-midpoint ${cse.name}] branches=${branches} phiMismatch=${phiMismatch} seqMismatch=${seqMismatch} maxLogΔ=${maxLogΔ.toExponential(2)}`);
+      console.log(`[sample-midpoint ${cse.name}] branches=${branches} phiMismatch=${phiMismatch} seqMismatch=${seqMismatch} maxLogΔ=${maxLogΔ.toExponential(2)} revΔ=${maxRevΔ.toExponential(2)} selfΔ=${maxSelfΔ.toExponential(2)}`);
       expect(branches).toBeGreaterThan(0);
       expect(phiMismatch).toBe(0);       // identical split paths (triad-then-restore draw order matches)
       expect(seqMismatch).toBe(0);
       expect(maxLogΔ).toBeLessThan(1e-9);
+      expect(maxRevΔ).toBeLessThan(1e-9); // reverse density matches TS logSampledMidpointPathProb
+      expect(maxSelfΔ).toBeLessThan(1e-9);// reverse density == sampler density (inverse identity)
     });
   }
 });
