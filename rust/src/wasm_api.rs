@@ -1599,6 +1599,8 @@ pub fn engine_move_chain(
     w_kappa: f64,
     w_rate: f64,
     w_r: f64,
+    // alignBranch (single-branch Holmes-Bruno realign) selection weight; 0 => absent.
+    w_align_branch: f64,
 ) -> String {
     match serde_json::from_str::<crate::engine::HistoryData>(history_json) {
         Ok(d) => {
@@ -1609,7 +1611,7 @@ pub fn engine_move_chain(
                 None
             };
             let out = crate::engine::engine_move_chain(
-                &d, q_row_major, pi, lambda, mu, r, seed, n, w_tree_scale, w_branch_slide, log_scale_bound, blp, indel,
+                &d, q_row_major, pi, lambda, mu, r, seed, n, w_tree_scale, w_branch_slide, log_scale_bound, blp, indel, w_align_branch,
             );
             serde_json::to_string(&out).unwrap_or_default()
         }
@@ -1761,6 +1763,8 @@ pub fn engine_handle_new(
     w_kappa: f64,
     w_rate: f64,
     w_r: f64,
+    // alignBranch (single-branch Holmes-Bruno realign) selection weight; 0 => absent.
+    w_align_branch: f64,
 ) -> Option<EngineHandle> {
     let blp = if bl_prior_rate > 0.0 { Some(bl_prior_rate) } else { None };
     let indel = if indel_prior_h > 0.0 {
@@ -1772,7 +1776,7 @@ pub fn engine_handle_new(
         .ok()
         .map(|d| EngineHandle {
             state: crate::engine::EngineState::new(
-                &d, q_row_major, pi, lambda, mu, r, seed, log_scale_bound, w_tree_scale, w_branch_slide, blp, indel,
+                &d, q_row_major, pi, lambda, mu, r, seed, log_scale_bound, w_tree_scale, w_branch_slide, blp, indel, w_align_branch,
             ),
         })
 }

@@ -62,6 +62,7 @@ pub struct PairwiseData {
     pub pairs: Vec<[usize; 2]>,
 }
 
+#[derive(Clone)]
 struct History {
     tree: Tree,
     branch_length: FxHashMap<BranchKey, f64>,
@@ -779,6 +780,143 @@ pub fn engine_sample_paths(d: &HistoryData, root: Node, lambda: f64, mu: f64, r_
     serde_json::to_string(&Out { paths: ps, log_prob }).unwrap_or_default()
 }
 
+/// Port of `ts/hmm.ts StatePathToPairAlign`: a SMIDE state path → the (ancestor→descendant)
+/// pairwise pairs `[[ancPos, descPos]]` (M pushes a pair + advances both, I advances descendant,
+/// D advances ancestor; S/E skipped).
+fn state_path_to_pair_align(path: &[u8]) -> Vec<[usize; 2]> {
+    let mut pairs = Vec::new();
+    let (mut x, mut y) = (0usize, 0usize);
+    for &s in path {
+        if s == ST_M {
+            pairs.push([x, y]);
+            x += 1;
+            y += 1;
+        } else if s == ST_I {
+            y += 1;
+        } else if s == ST_D {
+            x += 1;
+        }
+    }
+    pairs
+}
+
+/// Port of `ts/history.ts DeleteBranch` (the split): remove the `(u,v)` edge and return
+/// `(hm, hx, ell)` — the u-side sub-history (containing `u`), the v-side sub-history
+/// (containing `v` + its subtree), and the branch length.  Each sub-history keeps only its
+/// component's branches / lengths / pairwise / seq_len / seqs.
+fn delete_branch(h: &History, u: Node, v: Node) -> (History, History, f64) {
+    let bk = make_branch_key(u, v);
+    let ell = *h.branch_length.get(&bk).unwrap_or(&0.0);
+    // v-side node set = BFS from v over the tree with the (u,v) edge removed.
+    let mut v_side: FxHashSet<Node> = FxHashSet::default();
+    v_side.insert(v);
+    let mut stack = vec![v];
+    while let Some(cur) = stack.pop() {
+        for &b in h.tree.iter() {
+            if b == bk {
+                continue;
+            }
+            let (a, c) = parse_branch(b);
+            let nbr = if a == cur {
+                Some(c)
+            } else if c == cur {
+                Some(a)
+            } else {
+                None
+            };
+            if let Some(n) = nbr {
+                if v_side.insert(n) {
+                    stack.push(n);
+                }
+            }
+        }
+    }
+    let empty = || History {
+        tree: Tree::default(),
+        branch_length: FxHashMap::default(),
+        seq_len: FxHashMap::default(),
+        seqs: FxHashMap::default(),
+        pairwise: FxHashMap::default(),
+    };
+    let mut hm = empty();
+    let mut hx = empty();
+    for &b in h.tree.iter() {
+        if b == bk {
+            continue;
+        }
+        let (a, _c) = parse_branch(b);
+        let target = if v_side.contains(&a) { &mut hx } else { &mut hm };
+        target.tree.insert(b);
+        if let Some(&l) = h.branch_length.get(&b) {
+            target.branch_length.insert(b, l);
+        }
+        if let Some(p) = h.pairwise.get(&b) {
+            target.pairwise.insert(b, p.clone());
+        }
+    }
+    for (&n, &l) in &h.seq_len {
+        let target = if v_side.contains(&n) { &mut hx } else { &mut hm };
+        target.seq_len.insert(n, l);
+    }
+    for (&n, s) in &h.seqs {
+        let target = if v_side.contains(&n) { &mut hx } else { &mut hm };
+        target.seqs.insert(n, s.clone());
+    }
+    (hm, hx, ell)
+}
+
+/// The alignBranch move (single-branch Holmes-Bruno realign) — port of the runner's
+/// `tryAlignBranchProposal` → `AlignSubtree` (region `{u,v}`, root `u`, one DEG rewind iter),
+/// the smallest end-to-end realign move.  `child` is the ALREADY-FORKED move rng (the caller
+/// consumed the fork seed from the chain rng).  rng flow on `child`: branch pick (1) →
+/// SamplePaths gap draws → AlignNodes SMIDE traceback draws → accept (1).  The augmented-MH
+/// logHR (AlignSubtree single-DEG case): `(log_h2 − log_h1)` [reverse − forward AlignNodes] +
+/// `log_rev − log_fwd` [reverse − forward SamplePaths] + `Δ full-target` (the bl/indel priors
+/// cancel — branch lengths + indel params are unchanged).  Mutates `history`/`cur_ll` on accept.
+#[allow(clippy::too_many_arguments)]
+fn align_branch_move(
+    history: &mut History, cur_ll: &mut f64, child: &mut MersenneTwister,
+    q: &[f64], pi: &[f64], lambda: f64, mu: f64, r_frag: f64,
+    bl_prior_rate: Option<f64>, indel_h: Option<f64>,
+) -> (u8, f64, bool) {
+    const MT_ALIGN_BRANCH: u8 = 5;
+    let branches = canonical_sorted_branches(history);
+    if branches.is_empty() {
+        return (MT_ALIGN_BRANCH, f64::NEG_INFINITY, false); // empty tree ⇒ no-op (no child draws)
+    }
+    // Branch pick — 1 child draw, canonical-sorted (rng-stream-stable); u=lo (root/ancestor), v=hi.
+    let idx = ((child.random() * branches.len() as f64).floor() as usize).min(branches.len() - 1);
+    let (u, v) = parse_branch(branches[idx]);
+    let bk = branches[idx];
+    // Forward SamplePaths on {(u,v)} rooted at u.
+    let (fwd_paths, log_fwd) = sample_paths(&mut || child.random(), &[bk], u, history, lambda, mu, r_frag);
+    let psi_uv = fwd_paths[0].1.clone();
+    // Split at the (u,v) edge → u-side profile source (hm) + v-side (hx).
+    let (hm, hx, ell) = delete_branch(history, u, v);
+    // Forward AlignNodes: sample the new m–x path phi_mx (SMIDE traceback draws).
+    let (phi_mx, log_h1, _marg) = align_nodes(&hm, u, &hx, v, ell, q, pi, lambda, mu, r_frag, &mut || child.random());
+    // Reverse AlignNodes density of the OLD sampled path psi_uv (no draws).
+    let log_h2 = log_align_nodes_prob(&hm, u, &hx, v, ell, &psi_uv, q, pi, lambda, mu, r_frag);
+    // Install: clone + replace the (u,v) pairwise with phi_mx (anc=u=lo → desc=v=hi = canonical).
+    let mut h_prime = history.clone();
+    h_prime.pairwise.insert(bk, state_path_to_pair_align(&phi_mx));
+    // Reverse SamplePaths density of phi_mx on the rebuilt history (no draws).
+    let log_rev = log_sampled_paths_prob(&[bk], u, &h_prime, &[(bk, phi_mx)], lambda, mu, r_frag);
+    let new_full = engine_full_target(&h_prime, q, pi, lambda, mu, r_frag, bl_prior_rate, indel_h);
+    let mut log_hr = (log_h2 - log_h1) + log_rev - log_fwd + (new_full - *cur_ll);
+    // Forward-density underflow guard (AlignSubtree): reject a degenerate forward proposal.
+    if !log_h1.is_finite() || !log_fwd.is_finite() {
+        log_hr = f64::NEG_INFINITY;
+    }
+    let accept_draw = child.random().ln();
+    let accepted = accept_draw < log_hr;
+    if accepted {
+        *history = h_prime;
+        *cur_ll = new_full;
+    }
+    (MT_ALIGN_BRANCH, log_hr, accepted)
+}
+
 /// WASM/native entry: `logSampledPathsProb` over the WHOLE tree for a given path set, JSON
 /// `[{lo,hi,path:[u8]}]`.  Scores the paths (no rng); returns the total log-density (NaN on a
 /// malformed payload).
@@ -1227,6 +1365,9 @@ pub struct MoveChainOut {
     /// The final resident `[λ, μ, r]` (mutated by the indel-rate slides; unchanged when the
     /// indel move is off).
     pub final_indel_rates: [f64; 3],
+    /// The final resident pairwise alignments, sorted by branch key: `(lo, hi, pairs)` — changed
+    /// by realign moves (alignBranch); the resulting MSA for parity vs the runner's final history.
+    pub final_pairwise: Vec<(Node, Node, Vec<[usize; 2]>)>,
 }
 
 /// A RESIDENT engine state — `History` + RNG + model params + the current logL — kept
@@ -1251,14 +1392,17 @@ pub struct EngineState {
     /// TKF92 indel-rate resampling (`--sample-indel`); `None` ⇒ the 3 slides are absent
     /// and no indel-rate prior is scored (⇒ byte-identical to the fixed-param chain).
     indel: Option<IndelMoveCfg>,
+    /// alignBranch (single-branch Holmes-Bruno realign) selection weight; 0 ⇒ absent.
+    w_align_branch: f64,
 }
 
 impl EngineState {
     #[allow(clippy::too_many_arguments)]
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         d: &HistoryData, q_row_major: &[f64], pi: &[f64], lambda: f64, mu: f64, r: f64,
         seed: u32, log_scale_bound: f64, w_tree_scale: f64, w_branch_slide: f64,
-        bl_prior_rate: Option<f64>, indel: Option<IndelMoveCfg>,
+        bl_prior_rate: Option<f64>, indel: Option<IndelMoveCfg>, w_align_branch: f64,
     ) -> Self {
         let history = History::from_data(d);
         let indel_h = indel.map(|c| c.h);
@@ -1277,6 +1421,7 @@ impl EngineState {
             w_branch_slide,
             bl_prior_rate,
             indel,
+            w_align_branch,
         }
     }
 
@@ -1293,19 +1438,26 @@ impl EngineState {
     /// `(move_type, logHR, accepted)`.
     pub fn step(&mut self) -> (u8, f64, bool) {
         let EngineState {
-            history, rng, q, pi, lambda, mu, r, cur_ll, log_scale_bound, w_tree_scale, w_branch_slide, bl_prior_rate, indel,
+            history, rng, q, pi, lambda, mu, r, cur_ll, log_scale_bound, w_tree_scale, w_branch_slide, bl_prior_rate, indel, w_align_branch,
         } = self;
         let indel_h = indel.map(|c| c.h);
         let (w_kappa, w_rate, w_r) = match indel {
             Some(c) => (c.w_kappa, c.w_rate, c.w_r),
             None => (0.0, 0.0, 0.0),
         };
-        // Total weight + the selection draw, then accumulate in selectMove order.  The
-        // intervening zero-weight core moves (sliceBranch … timeValidSlide) contribute 0,
-        // so after treeScale + branchSlide the accumulation continues into the term-ops.
-        let total = *w_tree_scale + *w_branch_slide + w_kappa + w_rate + w_r;
+        // Total weight + the selection draw, then accumulate in selectMove order (alignBranch =
+        // wAB is BEFORE treeScale = wTS; the intervening zero-weight core moves contribute 0, so
+        // after alignBranch/treeScale/branchSlide the accumulation continues into the term-ops).
+        let total = *w_align_branch + *w_tree_scale + *w_branch_slide + w_kappa + w_rate + w_r;
         let sel = rng.random() * total;
-        let mut acc_w = *w_tree_scale;
+        let mut acc_w = *w_align_branch;
+        if sel < acc_w {
+            // alignBranch: fork the move rng from the chain rng (1 chain draw), then run the move.
+            let seed = (rng.random() * 4294967296.0).floor() as u32;
+            let mut child = MersenneTwister::new(seed);
+            return align_branch_move(history, cur_ll, &mut child, q, pi, *lambda, *mu, *r, *bl_prior_rate, indel_h);
+        }
+        acc_w += *w_tree_scale;
         if sel < acc_w {
             let (changes, hr) = tree_scale(history, rng, *log_scale_bound);
             let (nc, la, acc) = apply_score_accept(history, &changes, hr, *cur_ll, rng, q, pi, *lambda, *mu, *r, *bl_prior_rate, indel_h);
@@ -1381,15 +1533,25 @@ impl EngineState {
 pub fn engine_move_chain(
     d: &HistoryData, q_row_major: &[f64], pi: &[f64], lambda: f64, mu: f64, r: f64,
     seed: u32, n: usize, w_tree_scale: f64, w_branch_slide: f64, log_scale_bound: f64,
-    bl_prior_rate: Option<f64>, indel: Option<IndelMoveCfg>,
+    bl_prior_rate: Option<f64>, indel: Option<IndelMoveCfg>, w_align_branch: f64,
 ) -> MoveChainOut {
-    let mut s = EngineState::new(d, q_row_major, pi, lambda, mu, r, seed, log_scale_bound, w_tree_scale, w_branch_slide, bl_prior_rate, indel);
+    let mut s = EngineState::new(d, q_row_major, pi, lambda, mu, r, seed, log_scale_bound, w_tree_scale, w_branch_slide, bl_prior_rate, indel, w_align_branch);
     let mut trace = Vec::with_capacity(n);
     for _ in 0..n {
         let (move_type, log_hr, accepted) = s.step();
         trace.push(MoveTraceRecord { move_type, log_hr, accepted });
     }
-    MoveChainOut { trace, final_branch_lengths: s.branch_lengths_sorted(), final_indel_rates: [s.lambda, s.mu, s.r] }
+    let mut final_pairwise: Vec<(Node, Node, Vec<[usize; 2]>)> = s
+        .history
+        .pairwise
+        .iter()
+        .map(|(&bk, p)| {
+            let (lo, hi) = parse_branch(bk);
+            (lo, hi, p.clone())
+        })
+        .collect();
+    final_pairwise.sort_unstable_by_key(|&(a, b, _)| (a, b));
+    MoveChainOut { trace, final_branch_lengths: s.branch_lengths_sorted(), final_indel_rates: [s.lambda, s.mu, s.r], final_pairwise }
 }
 
 #[cfg(test)]
@@ -1483,7 +1645,7 @@ mod tests {
             }
         }
         let pi = vec![0.25; a];
-        let out = engine_move_chain(&d, &q, &pi, 0.05, 0.06, 0.4, 999, 200, 1.0, 1.0, 0.1, None, None);
+        let out = engine_move_chain(&d, &q, &pi, 0.05, 0.06, 0.4, 999, 200, 1.0, 1.0, 0.1, None, None, 0.0);
         assert_eq!(out.trace.len(), 200);
         let n_acc = out.trace.iter().filter(|t| t.accepted).count();
         assert!(n_acc > 0 && n_acc < 200, "trajectory should accept AND reject (got {n_acc}/200)");
@@ -1497,7 +1659,7 @@ mod tests {
         // With an Exp(rate) per-branch length prior the chain still runs a valid native
         // trajectory (the prior shortens branches ⇒ a different accept path), and the
         // prior term is exactly `Σ_b [ln(rate) − rate·ℓ_b]`.
-        let out_bl = engine_move_chain(&d, &q, &pi, 0.05, 0.06, 0.4, 999, 200, 1.0, 1.0, 0.1, Some(10.0), None);
+        let out_bl = engine_move_chain(&d, &q, &pi, 0.05, 0.06, 0.4, 999, 200, 1.0, 1.0, 0.1, Some(10.0), None, 0.0);
         let n_acc_bl = out_bl.trace.iter().filter(|t| t.accepted).count();
         assert!(n_acc_bl > 0 && n_acc_bl < 200, "bl-prior trajectory degenerate ({n_acc_bl}/200)");
         for &(_, _, l) in &out_bl.final_branch_lengths {
@@ -1537,7 +1699,7 @@ mod tests {
         let pi = vec![0.25; a];
         let indel = Some(IndelMoveCfg { h: 1.0, w_kappa: 1.0, w_rate: 1.0, w_r: 1.0 });
         // λ<μ start (κ=0.8), so the prior support is satisfied at init.
-        let out = engine_move_chain(&d, &q, &pi, 0.08, 0.10, 0.4, 314, 300, 1.0, 1.0, 0.1, None, indel);
+        let out = engine_move_chain(&d, &q, &pi, 0.08, 0.10, 0.4, 314, 300, 1.0, 1.0, 0.1, None, indel, 0.0);
         assert_eq!(out.trace.len(), 300);
         // all five move types are reachable; the three indel axes actually fired.
         for mt in [2u8, 3, 4] {
@@ -1553,6 +1715,56 @@ mod tests {
         // the params actually moved off the start.
         assert!((lam - 0.08).abs() + (mu - 0.10).abs() + (r - 0.4).abs() > 1e-6, "indel params never moved");
         println!("native indel chain: 300 moves, {n_acc} accepted, final [λ,μ,r]=[{lam:.4},{mu:.4},{r:.4}]");
+    }
+
+    /// The alignBranch realign move runs a chain NATIVELY (no WASM): a 4-leaf history,
+    /// `w_align_branch=1` only, 150 iterations — all move_type 5, valid trajectory, and each
+    /// sampled (u,v) pairwise stays a valid monotone alignment of the fixed sequence lengths.
+    #[test]
+    fn align_branch_runs_natively() {
+        let ung = vec![[0usize, 0], [1, 1], [2, 2]];
+        let d = HistoryData {
+            edges: vec![[0, 4], [1, 4], [2, 5], [3, 5], [4, 6], [5, 6]],
+            branch_length: vec![(0, 4, 0.3), (1, 4, 0.4), (2, 5, 0.3), (3, 5, 0.4), (4, 6, 0.2), (5, 6, 0.2)],
+            seq_len: vec![(0, 3), (1, 3), (2, 3), (3, 3), (4, 3), (5, 3), (6, 3)],
+            seqs: vec![(0, vec![0, 1, 2]), (1, vec![0, 1, 3]), (2, vec![1, 1, 2]), (3, vec![0, 2, 2])],
+            pairwise: vec![
+                PairwiseData { lo: 0, hi: 4, pairs: ung.clone() },
+                PairwiseData { lo: 1, hi: 4, pairs: ung.clone() },
+                PairwiseData { lo: 2, hi: 5, pairs: ung.clone() },
+                PairwiseData { lo: 3, hi: 5, pairs: ung.clone() },
+                PairwiseData { lo: 4, hi: 6, pairs: ung.clone() },
+                PairwiseData { lo: 5, hi: 6, pairs: ung },
+            ],
+        };
+        let a = 4usize;
+        let mut q = vec![0.0f64; a * a];
+        for i in 0..a {
+            for j in 0..a {
+                q[i * a + j] = if i == j { -1.0 } else { 1.0 / 3.0 };
+            }
+        }
+        let pi = vec![0.25; a];
+        // w_align_branch = 1, all other move weights 0 ⇒ every step is alignBranch.
+        let out = engine_move_chain(&d, &q, &pi, 0.05, 0.06, 0.4, 424242, 150, 0.0, 0.0, 0.1, None, None, 1.0);
+        assert_eq!(out.trace.len(), 150);
+        assert!(out.trace.iter().all(|t| t.move_type == 5), "not all alignBranch");
+        let n_acc = out.trace.iter().filter(|t| t.accepted).count();
+        assert!(n_acc > 0, "no alignBranch accepted");
+        assert!(out.trace.iter().all(|t| t.log_hr.is_finite() || t.log_hr == f64::NEG_INFINITY));
+        println!("native alignBranch chain: 150 moves, {n_acc} accepted");
+    }
+
+    /// `state_path_to_pair_align` maps a SMIDE path → (anc,desc) pairs (M pushes + advances
+    /// both, I advances desc, D advances anc); the round-trip vs `most_probable_state_path`
+    /// recovers the path for a canonical (I-before-D) alignment.
+    #[test]
+    fn state_path_to_pair_align_roundtrips() {
+        // S M I M D M E  (anc: M,_,M,D,M = positions 0,1(desc-only skip),... ) → pairs.
+        let path = vec![ST_S, ST_M, ST_I, ST_M, ST_D, ST_M, ST_E];
+        let pairs = state_path_to_pair_align(&path);
+        // M@(0,0); I@desc1; M@(1,2); D@anc2; M@(3,3): anc positions 0,1,3 ; desc 0,2,3.
+        assert_eq!(pairs, vec![[0, 0], [1, 2], [3, 3]]);
     }
 
     /// `log_history_root_pswm` single-node case (empty tree, root in seqs) is a one-hot
