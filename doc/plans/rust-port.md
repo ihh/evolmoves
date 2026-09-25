@@ -650,3 +650,12 @@ Faithful with no findings: the numeric kernels (sample_paths/log_sampled_paths_p
 sample_midpoint, triad, smide/align/gap traceback, log_sub/log_indel/root_pswm, BuildMSA + history
 surgery, the attachment machinery incl. the 0/1/2/3-draw reject budget), treeScale, branchSlide,
 the indel slides, and the move-selection order for the ported subset.
+
+PERF (the P2 thesis, measured 2026-09-25, CPU-isolated, median of 5 @ N=500, the full mixed move set):
+the Rust engine chain (`engine_move_chain`, whole chain = ONE WASM crossing) is **6.5× faster on
+protein-6** (TS `runMCMC` 9.84 → Rust 1.51 ms/it) and **4.1× on protein-8** (12.92 → 3.13 ms/it) than
+the TS reference — validating "move the ENGINE into Rust, not just the kernels" (cross the boundary
+once per chain, not per move + per kernel). Repeatable via `ts/experiments/engine-vs-ts-bench.ts`. This
+speedup is ALREADY without the deferred carried-CLV per-column memo (§ perf-deferred), so that memo is a
+further optimisation on an already-winning path, not urgent; profile before investing (the biggest
+per-move cost is still the Felsenstein peel, per §2).

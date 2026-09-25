@@ -245,9 +245,16 @@ Recent landmarks (do **not** re-open these as if open — they are done):
   both bit-identical to runMCMC (non-vacuous: the downgrade fires — accepts 17/21 vs 18/24). `minimalRealign
   Envelope` (Part-2) stays deferred but its CLI default is false ⇒ not a CLI-default gap; also unblocks
   SPRA. Adversarial-review-gated (rust-port.md §15 NNI).
-- **Remaining P2:** substitution PARAMETER moves (GTR block-Gibbs, +Γ, +I); indel-slide adaptation +
+- **★ PERF (the P2 thesis, measured 2026-09-25, CPU-isolated):** the Rust engine chain
+  (`engine_move_chain`, whole chain = ONE WASM crossing) is **6.5× faster on protein-6 / 4.1× on
+  protein-8** than TS `runMCMC` (per-move JS + per-kernel crossings) on the full mixed move set —
+  validating "move the ENGINE into Rust, not just the kernels." Already this fast WITHOUT the deferred
+  carried-CLV per-column memo. Repeatable: `ts/experiments/engine-vs-ts-bench.ts` (run CPU-isolated).
+- **Remaining P2:** substitution PARAMETER moves (GTR block-Gibbs, +Γ, +I — each has an adaptive slide
+  width, so port its adaptation + validate at N>99 in a mixed chain, per the σ-adaptation lesson);
   non-default kappaRange; IUPAC/mixtures; the `minimalRealignEnvelope` opt-in (Part-2, not a CLI-default);
-  a fixed shared summation order for byte-identical audit parity (→ P3, the runner + native CLI in Rust).
+  burnIn>0 adaptation; a fixed shared summation order for byte-identical audit parity (→ P3, the runner +
+  native CLI in Rust).
 
 ### ⚠ The "EvolMoves mixes topology worse than BAli-Phy" claim is a FALSE ALARM — do NOT re-open (2026-09-24)
 - **Canonical:** `doc/findings/baliphy-mixing-gap-false-alarm-2026-09-24.md`. Every time this is traced, EvolMoves
