@@ -15,11 +15,11 @@ use crate::felsenstein_probspace::{
     ProbspaceBranchMatrices,
 };
 use crate::envelope::{FullEnvelope, STATE_D, STATE_E, STATE_I, STATE_M, STATE_S};
-use crate::math::{log_hypergeom_2f1, log_sum_exp, NEG_INF};
+use crate::math::{log_1m_exp, log_add_exp, log_hypergeom_2f1, log_sum_exp, NEG_INF};
 use crate::matexp::ReversibleExp;
 use crate::rng::MersenneTwister;
 use crate::smide::SmideForwardMatrix;
-use crate::tkf92::{tkf92_joint_log_transition, tkf92_root_length_log_prob};
+use crate::tkf92::{tkf92_joint_log_transition, tkf92_root_length_log_prob, tkf92_triad_log_transition};
 use crate::tree::{
     anc, canonical_root, degree, desc, directed_topology, get_tree_nodes, make_branch_key,
     parse_branch, postorder, BranchKey, Directed, Node, Tree,
@@ -863,6 +863,277 @@ fn delete_branch(h: &History, u: Node, v: Node) -> (History, History, f64) {
         target.seqs.insert(n, s.clone());
     }
     (hm, hx, ell)
+}
+
+// ===========================================================================
+// Triad (13-state) kernel — the node-realign core (ts/tkf.ts).  States (indices
+// load-bearing): SS=0 sI=1 MM=2 mI=3 MD=4 IM=5 iI=6 ID=7 Ds=8 Dm=9 Di=10 Dd=11
+// EE=12.  ID=7 is the sole null state (TriadElim removes it).  SMIDE codes for the
+// (Y,Z) projection: S=0 M=1 I=2 D=3 E=4.  The 13×13 transition matrix is built by the
+// already-validated `tkf92::tkf92_triad_log_transition`.
+// ===========================================================================
+
+const TRIAD_ID: usize = 7;
+const TRIAD_EE_S: usize = 12;
+
+/// Triad state → (Y, Z) SMIDE projection (mirrors `tkf92.rs TRIAD_YZ`); used by
+/// `triad_index` (the ComposeTriadPath reverse lookup).
+const ENGINE_TRIAD_YZ: [(u8, u8); 13] = [
+    (0, 0), (0, 2), (1, 1), (1, 2), (1, 3), (2, 1), (2, 2), (2, 3), (3, 0), (3, 1), (3, 2), (3, 3), (4, 4),
+];
+/// f_y projection (Y / joint): SMIDE code, or 255 = None (dropped).  ts/tkf.ts SplitTriadPath f_y.
+const TRIAD_FY: [u8; 13] = [0, 255, 1, 255, 1, 2, 255, 2, 3, 3, 3, 3, 4];
+/// f_z projection (Z / conditional): SMIDE code, or 255 = None.  ts/tkf.ts SplitTriadPath f_z.
+const TRIAD_FZ: [u8; 13] = [0, 2, 1, 2, 3, 1, 2, 3, 255, 255, 255, 255, 4];
+/// The 10 emitting states (ascending): MM/sI/mI/MD/IM/iI/Ds/Dm/Di/Dd (SS, ID, EE never emit).
+const TRIAD_EMIT_STATES: [usize; 10] = [1, 2, 3, 4, 5, 6, 8, 9, 10, 11];
+
+/// Does triad `state` emit mid-symbol `sym` (SMIDE code M=1/I=2/D=3)?  M←MM(2);
+/// I←{sI,mI,IM,iI}; D←{MD,Ds,Dm,Di,Dd}.
+fn triad_emits(state: usize, sym: u8) -> bool {
+    match sym {
+        1 => state == 2,
+        2 => matches!(state, 1 | 3 | 5 | 6),
+        3 => matches!(state, 4 | 8 | 9 | 10 | 11),
+        _ => false,
+    }
+}
+
+/// The unique triad state with SMIDE projection `(y, z)` (ComposeTriadPath's `triadIndex`).
+fn triad_index(y: u8, z: u8) -> u8 {
+    for (i, &(yy, zz)) in ENGINE_TRIAD_YZ.iter().enumerate() {
+        if yy == y && zz == z {
+            return i as u8;
+        }
+    }
+    panic!("triad_index: no state for ({y},{z})");
+}
+
+/// `ts/hmm.ts StripPath`: drop the S and E sentinels → the interior states (= mid-symbols).
+fn strip_path(path: &[u8]) -> &[u8] {
+    assert!(path.len() >= 2, "strip_path: path must have S and E");
+    &path[1..path.len() - 1]
+}
+
+/// `ts/tkf.ts SplitTriadPath`: a triad path → the two SMIDE paths `(phi_lm=Y, phi_mn=Z)` via
+/// the f_y / f_z projection tables (None dropped).  NOT `TRIAD_YZ`.
+fn split_triad_path(path: &[u8]) -> (Vec<u8>, Vec<u8>) {
+    let mut y = Vec::with_capacity(path.len());
+    let mut z = Vec::with_capacity(path.len());
+    for &s in path {
+        let fy = TRIAD_FY[s as usize];
+        if fy != 255 {
+            y.push(fy);
+        }
+        let fz = TRIAD_FZ[s as usize];
+        if fz != 255 {
+            z.push(fz);
+        }
+    }
+    (y, z)
+}
+
+/// `Σ` over path transitions of the 13×13 `logT` (early −∞); the triad analog of
+/// `log_path_trans_prob`.
+fn log_path_trans_prob_triad(t: &[[f64; 13]; 13], path: &[u8]) -> f64 {
+    let mut s = 0.0f64;
+    for w in path.windows(2) {
+        let v = t[w[0] as usize][w[1] as usize];
+        if v == NEG_INF {
+            return NEG_INF;
+        }
+        s += v;
+    }
+    s
+}
+
+/// `ts/tkf.ts TriadElim`: eliminate the null state ID=7 by a scalar Schur complement.
+/// `t'[i][j] = logAddExp(t[i][j], t[i][ID] + logQSum + t[ID][j])` for `i,j ≠ ID` (reading the
+/// ORIGINAL ID row/col), then void the ID row+col to −∞.  `logQSum = ln(1/(1−q))`,
+/// `q = exp(t[ID][ID])`: `−∞ ⇒ 0`, `≥0 ⇒ −∞`, else `−log1mexp(−logQ)`.
+fn triad_elim(mut t: [[f64; 13]; 13]) -> [[f64; 13]; 13] {
+    let log_q = t[TRIAD_ID][TRIAD_ID];
+    let log_qsum = if log_q == NEG_INF {
+        0.0
+    } else if log_q >= 0.0 {
+        NEG_INF
+    } else {
+        -log_1m_exp(-log_q)
+    };
+    let orig = t; // read the pre-void ID row/col from this copy
+    if log_qsum != NEG_INF {
+        for i in 0..13 {
+            if i == TRIAD_ID {
+                continue;
+            }
+            let a = orig[i][TRIAD_ID];
+            if a == NEG_INF {
+                continue;
+            }
+            for j in 0..13 {
+                if j == TRIAD_ID {
+                    continue;
+                }
+                let b = orig[TRIAD_ID][j];
+                if b == NEG_INF {
+                    continue;
+                }
+                let log_via = (a + log_qsum) + b;
+                t[i][j] = log_add_exp(t[i][j], log_via);
+            }
+        }
+    }
+    for i in 0..13 {
+        t[i][TRIAD_ID] = NEG_INF;
+        t[TRIAD_ID][i] = NEG_INF;
+    }
+    t
+}
+
+/// `ts/tkf.ts TriadForwardMatrix` (constructor): the 1D Forward DP `log_f[pos][state]` over the
+/// mid-symbol `output` (= `strip_path(phi_ln)`), on the ELIMINATED transition `t`.  Seed
+/// `log_f[0][SS]=0`; per position fill each emitting state `j` (ascending) with `logSumExp_i(t[i][j]
+/// + prev[i])` over all 13 `i`; the final `log_f[len][EE] = logSumExp_{i≠EE}(last[i] + t[i][EE])`.
+fn triad_forward(t: &[[f64; 13]; 13], output: &[u8]) -> Vec<[f64; 13]> {
+    let path_len = output.len();
+    let mut log_f = vec![[NEG_INF; 13]; path_len + 1];
+    log_f[0][0] = 0.0; // SS
+    for pos in 1..=path_len {
+        let sym = output[pos - 1];
+        for &j in TRIAD_EMIT_STATES.iter() {
+            if !triad_emits(j, sym) {
+                continue;
+            }
+            let mut incoming = [NEG_INF; 13];
+            for i in 0..13 {
+                incoming[i] = t[i][j] + log_f[pos - 1][i];
+            }
+            log_f[pos][j] = log_sum_exp(&incoming);
+        }
+    }
+    let mut incoming_ee = [NEG_INF; 12];
+    for i in 0..12 {
+        incoming_ee[i] = log_f[path_len][i] + t[i][TRIAD_EE_S];
+    }
+    log_f[path_len][TRIAD_EE_S] = log_sum_exp(&incoming_ee);
+    log_f
+}
+
+/// `ts/tkf.ts TriadForwardMatrix.traceback(rng)`: stochastic backward sampling of the reduced
+/// triad path.  Its OWN rng rule (distinct from smide_traceback): all-13 index-order enumeration,
+/// max-shift + logSumExp of the SHIFTED array, then the SUBTRACT-FROM-r loop with STRICT `<`
+/// (`while prev<13 && p[prev]<r { r−=p[prev]; prev+=1 }`), `logProb += p[prev].ln()` (log of the
+/// exp'd probability).  ONE rng draw per step; `path_len + 1` draws total.
+fn triad_traceback<R: FnMut() -> f64>(
+    log_f: &[[f64; 13]], t: &[[f64; 13]; 13], path_len: usize, rng: &mut R,
+) -> (Vec<u8>, f64) {
+    let mut path: Vec<u8> = vec![TRIAD_EE_S as u8];
+    let mut pos = path_len;
+    let mut state = TRIAD_EE_S;
+    let mut log_prob = 0.0f64;
+    while pos > 0 || state != 0 {
+        let prev_pos = if state == TRIAD_EE_S { pos } else { pos - 1 };
+        let mut log_incoming = [NEG_INF; 13];
+        for i in 0..13 {
+            log_incoming[i] = log_f[prev_pos][i] + t[i][state];
+        }
+        let max = log_incoming.iter().cloned().fold(NEG_INF, f64::max);
+        let mut shifted = [0.0f64; 13];
+        for i in 0..13 {
+            shifted[i] = log_incoming[i] - max;
+        }
+        let norm = log_sum_exp(&shifted);
+        let mut p_incoming = [0.0f64; 13];
+        for i in 0..13 {
+            p_incoming[i] = (shifted[i] - norm).exp();
+        }
+        let mut r = rng();
+        let mut prev = 0usize;
+        while prev < 13 && p_incoming[prev] < r {
+            r -= p_incoming[prev];
+            prev += 1;
+        }
+        log_prob += p_incoming[prev].ln();
+        path.insert(0, prev as u8);
+        state = prev;
+        pos = prev_pos;
+    }
+    (path, log_prob)
+}
+
+/// `ts/tkf.ts TriadRestoreNullState`: stochastically re-insert ID null-state self-loops into a
+/// reduced path, on the FULL (un-eliminated) transition `t`.  Binary `rng()<pK0?direct:viaID`,
+/// STRICT `<`; `log_qsum = −log1mexp(−logQ)` (`logQ=t[ID][ID]`) computed once; outer p high→low,
+/// inner while until the direct step is taken; prepend each chosen predecessor.
+fn triad_restore_null_state<R: FnMut() -> f64>(
+    t: &[[f64; 13]; 13], path: &[u8], rng: &mut R,
+) -> (Vec<u8>, f64) {
+    let log_q = t[TRIAD_ID][TRIAD_ID];
+    let log_qsum = if log_q == NEG_INF { 0.0 } else { -log_1m_exp(-log_q) };
+    let n = path.len();
+    assert!(n >= 2, "triad_restore_null_state: path too short");
+    let mut restored: Vec<u8> = vec![path[n - 1]];
+    let mut log_prob = 0.0f64;
+    for p in (1..n).rev() {
+        let i = path[p - 1] as usize;
+        let mut k = path[p] as usize;
+        loop {
+            let log_p_direct = t[i][k];
+            let log_p_indirect = if t[i][TRIAD_ID] == NEG_INF || t[TRIAD_ID][k] == NEG_INF {
+                NEG_INF
+            } else {
+                t[i][TRIAD_ID] + log_qsum + t[TRIAD_ID][k]
+            };
+            let log_norm = log_add_exp(log_p_direct, log_p_indirect);
+            let log_pk0 = if log_p_direct == NEG_INF { NEG_INF } else { log_p_direct - log_norm };
+            let log_pk1 = if log_p_indirect == NEG_INF { NEG_INF } else { log_p_indirect - log_norm };
+            let pk0 = log_pk0.exp();
+            let idx = if rng() < pk0 { 0 } else { 1 };
+            k = if idx == 0 { i } else { TRIAD_ID };
+            log_prob += if idx == 0 { log_pk0 } else { log_pk1 };
+            restored.insert(0, k as u8);
+            if k == i {
+                break;
+            }
+        }
+    }
+    (restored, log_prob)
+}
+
+/// Validation entry: the ELIMINATED 13×13 triad log-transition (flat row-major, `−∞` intact)
+/// at `(ell_y, ell_z)` — vs TS `TriadElim(new TriadHMM(...)).tLog`.
+pub fn engine_triad_elim(lambda: f64, mu: f64, r: f64, ell_y: f64, ell_z: f64) -> Vec<f64> {
+    let t = tkf92_triad_log_transition(lambda, mu, r, ell_y, ell_z, 1.0);
+    let e = triad_elim(t);
+    let mut out = vec![0.0f64; 169];
+    for i in 0..13 {
+        for j in 0..13 {
+            out[i * 13 + j] = e[i][j];
+        }
+    }
+    out
+}
+
+/// Validation entry: `triad_forward` + `triad_traceback` over a mid-symbol `output` with a fresh
+/// MT19937 — vs TS `new TriadForwardMatrix(TriadElim(...), output).traceback(rng)`.  Returns the
+/// sampled reduced path + its logProb.
+pub fn engine_triad_forward_traceback(
+    lambda: f64, mu: f64, r: f64, ell_y: f64, ell_z: f64, output: &[u8], seed: u32,
+) -> (Vec<u8>, f64) {
+    let e = triad_elim(tkf92_triad_log_transition(lambda, mu, r, ell_y, ell_z, 1.0));
+    let fwd = triad_forward(&e, output);
+    let mut rng = MersenneTwister::new(seed);
+    triad_traceback(&fwd, &e, output.len(), &mut || rng.random())
+}
+
+/// Validation entry: `triad_restore_null_state` over a reduced path with a fresh MT19937 (on the
+/// FULL, un-eliminated transition) — vs TS `TriadRestoreNullState(new TriadHMM(...), reduced, rng)`.
+pub fn engine_triad_restore(
+    lambda: f64, mu: f64, r: f64, ell_y: f64, ell_z: f64, reduced: &[u8], seed: u32,
+) -> (Vec<u8>, f64) {
+    let t = tkf92_triad_log_transition(lambda, mu, r, ell_y, ell_z, 1.0);
+    let mut rng = MersenneTwister::new(seed);
+    triad_restore_null_state(&t, reduced, &mut || rng.random())
 }
 
 /// The alignBranch move (single-branch Holmes-Bruno realign) — port of the runner's

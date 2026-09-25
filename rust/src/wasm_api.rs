@@ -1662,6 +1662,37 @@ pub fn engine_align_nodes(
     crate::engine::engine_align_nodes(hm_json, m, hx_json, x, ell, q_row_major, pi, lambda, mu, r_frag, seed)
 }
 
+/// P2 (triad kernel) — the ELIMINATED 13×13 triad log-transition (flat row-major, length 169,
+/// `−∞` preserved as -Infinity) at branch lengths (ell_y, ell_z) — vs TS `TriadElim(new TriadHMM)`.
+#[wasm_bindgen]
+pub fn engine_triad_elim(lambda: f64, mu: f64, r: f64, ell_y: f64, ell_z: f64) -> Vec<f64> {
+    crate::engine::engine_triad_elim(lambda, mu, r, ell_y, ell_z)
+}
+
+/// P2 (triad kernel) — `triad_forward` + `triad_traceback` over a mid-symbol output (SMIDE codes
+/// M=1/I=2/D=3) with an MT19937 seed.  JSON `{path:[u8], logProb}`.
+#[wasm_bindgen]
+pub fn engine_triad_forward_traceback(
+    lambda: f64, mu: f64, r: f64, ell_y: f64, ell_z: f64, output: &[u8], seed: u32,
+) -> String {
+    let (path, log_prob) = crate::engine::engine_triad_forward_traceback(lambda, mu, r, ell_y, ell_z, output, seed);
+    #[derive(serde::Serialize)]
+    struct Out { path: Vec<u8>, #[serde(rename = "logProb")] log_prob: f64 }
+    serde_json::to_string(&Out { path, log_prob }).unwrap_or_default()
+}
+
+/// P2 (triad kernel) — `triad_restore_null_state` over a reduced triad path with an MT19937 seed.
+/// JSON `{path:[u8], logProb}`.
+#[wasm_bindgen]
+pub fn engine_triad_restore(
+    lambda: f64, mu: f64, r: f64, ell_y: f64, ell_z: f64, reduced: &[u8], seed: u32,
+) -> String {
+    let (path, log_prob) = crate::engine::engine_triad_restore(lambda, mu, r, ell_y, ell_z, reduced, seed);
+    #[derive(serde::Serialize)]
+    struct Out { path: Vec<u8>, #[serde(rename = "logProb")] log_prob: f64 }
+    serde_json::to_string(&Out { path, log_prob }).unwrap_or_default()
+}
+
 /// P2 (align-move) — `SamplePaths` over the whole tree (canonical order), MT19937 seed.
 /// Re-samples each branch's fixed-alignment I/D interleaving.  JSON `{paths:[{lo,hi,path}], logProb}`.
 #[wasm_bindgen]

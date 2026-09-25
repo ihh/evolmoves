@@ -13,6 +13,7 @@ import { DenseRateMatrix } from '../submat';
 import { TKF92Params, TKF92IndelParams } from '../tkf';
 import { computeLogSub, computeLogIndel, BranchSliding, AlignNodes, logAlignNodesProb, SamplePaths, logSampledPathsProb, branchAncDesc, BranchPaths } from '../mcmc';
 import { DeleteBranch } from '../history';
+import { TriadHMM, TriadElim, TriadForwardMatrix, TriadRestoreNullState } from '../tkf';
 import { runMCMC } from '../mcmc-runner';
 import { exponentialBranchLengthPrior } from '../priors';
 import { indelRatesPrior } from '../substmodels/indel-rates';
@@ -750,4 +751,74 @@ describe('P2 — Rust engine alignBranch chain == real runMCMC (--weight-branch)
       expect(nAcc).toBeGreaterThan(0);   // the Gibbs move actually fires + accepts
     });
   }
+});
+
+// P2 (triad kernel) — the 13-state Triad Forward pieces that unblock alignNode/SplitAndAlign.
+// Rust ports (triad_elim, triad_forward+triad_traceback, triad_restore_null_state) must match TS
+// (TriadElim / TriadForwardMatrix.traceback / TriadRestoreNullState) — the eliminated matrix
+// cell-exact, and the two DISTINCT stochastic tracebacks bit-identical (same MT19937 seed →
+// identical sampled path + logProb). The transition matrix (tkf92_triad_log_transition) is already
+// validated; this pins the elimination + the two triad-specific rng conventions.
+describe('P2 — Rust triad kernel == TS (TriadElim / Forward-traceback / RestoreNullState)', () => {
+  const mod = getWasmModuleSync() as unknown as {
+    engine_triad_elim?: (l: number, m: number, r: number, ey: number, ez: number) => Float64Array;
+    engine_triad_forward_traceback?: (l: number, m: number, r: number, ey: number, ez: number, out: Uint8Array, seed: number) => string;
+    engine_triad_restore?: (l: number, m: number, r: number, ey: number, ez: number, red: Uint8Array, seed: number) => string;
+  } | null;
+  if (!mod || typeof mod.engine_triad_elim !== 'function') {
+    test.skip('WASM triad kernel unavailable — build with `npm run build:wasm`', () => {});
+    return;
+  }
+  const L = INDEL.lambda, M = INDEL.mu, R = INDEL.r;
+  const EY = 0.3, EZ = 0.4;
+  const params: TKF92Params = { sub: dnaGtr(), indel: INDEL };
+
+  test('B: triad_elim matches TS TriadElim cell-exact (all 13×13, incl. −∞)', () => {
+    const hmm = new TriadHMM(params, EY, EZ);
+    const ts = TriadElim(hmm).getLogTransitionMatrix() as number[][];
+    const rust = mod.engine_triad_elim!(L, M, R, EY, EZ);
+    let maxΔ = 0, infMismatch = 0;
+    for (let i = 0; i < 13; i++) {
+      for (let j = 0; j < 13; j++) {
+        const t = ts[i][j], u = rust[i * 13 + j];
+        if (t === -Infinity || u === -Infinity) { if (t !== u) infMismatch++; }
+        else maxΔ = Math.max(maxΔ, Math.abs(t - u));
+      }
+    }
+    // eslint-disable-next-line no-console
+    console.log(`[triad-elim] maxΔ=${maxΔ.toExponential(2)} infMismatch=${infMismatch}`);
+    expect(infMismatch).toBe(0);
+    expect(maxΔ).toBeLessThan(1e-12);
+  });
+
+  test('C: triad_forward+traceback path + logProb bit-identical to TS (same seed)', () => {
+    const SEED = 24680;
+    // A phi_ln SMIDE path → strip to the mid-symbol output (M=1,I=2,D=3).
+    const phiLn = [0, 1, 1, 2, 3, 1, 4]; // S M M I D M E
+    const output = phiLn.slice(1, -1);   // [1,1,2,3,1]
+    const elim = TriadElim(new TriadHMM(params, EY, EZ));
+    const fwd = new TriadForwardMatrix(elim, output as number[]);
+    const rng = mersenneTwisterRNG(SEED);
+    const ts = fwd.traceback(rng);
+    const rust = JSON.parse(mod.engine_triad_forward_traceback!(L, M, R, EY, EZ, Uint8Array.from(output), SEED)) as { path: number[]; logProb: number };
+    // eslint-disable-next-line no-console
+    console.log(`[triad-fwd-tb] tsPath=[${ts.path}] rustPath=[${rust.path}] logProbΔ=${Math.abs(ts.logProb - rust.logProb).toExponential(2)}`);
+    expect(rust.path).toEqual(ts.path);                       // identical reduced triad path
+    expect(Math.abs(rust.logProb - ts.logProb)).toBeLessThan(1e-9);
+  });
+
+  test('D: triad_restore_null_state path + logProb bit-identical to TS (same seed)', () => {
+    const SEED = 13579;
+    // Use a reduced path produced by the forward traceback (a valid reduced triad path).
+    const output = [1, 1, 2, 3, 1];
+    const elim = TriadElim(new TriadHMM(params, EY, EZ));
+    const reduced = new TriadForwardMatrix(elim, output).traceback(mersenneTwisterRNG(24680)).path;
+    const hmm = new TriadHMM(params, EY, EZ);
+    const ts = TriadRestoreNullState(hmm, reduced, mersenneTwisterRNG(SEED));
+    const rust = JSON.parse(mod.engine_triad_restore!(L, M, R, EY, EZ, Uint8Array.from(reduced), SEED)) as { path: number[]; logProb: number };
+    // eslint-disable-next-line no-console
+    console.log(`[triad-restore] tsLen=${ts.path.length} rustLen=${rust.path.length} logProbΔ=${Math.abs(ts.logProb - rust.logProb).toExponential(2)}`);
+    expect(rust.path).toEqual(ts.path);
+    expect(Math.abs(rust.logProb - ts.logProb)).toBeLessThan(1e-9);
+  });
 });
