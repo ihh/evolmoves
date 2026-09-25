@@ -1603,6 +1603,62 @@ pub fn engine_move_chain(
     }
 }
 
+/// P2 handle — a RESIDENT engine (History + RNG + model params + current logL) kept in
+/// Rust across calls, so TS drives the chain move-by-move without ever re-serializing
+/// the History (the plan's `move(handle, rng)` API).  Construct with
+/// [`engine_handle_new`].  Wraps [`crate::engine::EngineState`], so it is
+/// trajectory-identical to `engine_move_chain`.
+#[wasm_bindgen]
+pub struct EngineHandle {
+    state: crate::engine::EngineState,
+}
+
+#[wasm_bindgen]
+impl EngineHandle {
+    /// The current resident state's target log-likelihood (updated on accept).
+    pub fn current_log_target(&self) -> f64 {
+        self.state.current_log_target()
+    }
+
+    /// Advance the resident chain by ONE move (one boundary crossing).  Returns
+    /// `[move_type (0=treeScale,1=branchSlide), log_hr, accepted (0/1)]`.
+    pub fn step(&mut self) -> Vec<f64> {
+        let (mt, hr, acc) = self.state.step();
+        vec![mt as f64, hr, if acc { 1.0 } else { 0.0 }]
+    }
+
+    /// The resident branch lengths, sorted by branch key, as JSON `[[lo, hi, len], …]`.
+    pub fn branch_lengths_json(&self) -> String {
+        serde_json::to_string(&self.state.branch_lengths_sorted()).unwrap_or_default()
+    }
+}
+
+/// Construct a resident [`EngineHandle`] from a serialized History + the single-class
+/// reversible rate matrix + TKF92 indel params + seed + move weights.  Returns
+/// `undefined` (JS) on a malformed payload.
+#[wasm_bindgen]
+#[allow(clippy::too_many_arguments)]
+pub fn engine_handle_new(
+    history_json: &str,
+    q_row_major: &[f64],
+    pi: &[f64],
+    lambda: f64,
+    mu: f64,
+    r: f64,
+    seed: u32,
+    log_scale_bound: f64,
+    w_tree_scale: f64,
+    w_branch_slide: f64,
+) -> Option<EngineHandle> {
+    serde_json::from_str::<crate::engine::HistoryData>(history_json)
+        .ok()
+        .map(|d| EngineHandle {
+            state: crate::engine::EngineState::new(
+                &d, q_row_major, pi, lambda, mu, r, seed, log_scale_bound, w_tree_scale, w_branch_slide,
+            ),
+        })
+}
+
 // ============================================================================
 // FSA initial-alignment pipeline — WASM bindings
 // ============================================================================

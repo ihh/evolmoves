@@ -276,3 +276,51 @@ describe('P2 slice 2 — Rust engine move-chain == real runMCMC (treeScale + bra
     });
   }
 });
+
+// P2 handle — the RESIDENT EngineHandle (History + RNG + logL kept in Rust across calls,
+// TS driving move-by-move via step()) must produce a trajectory bit-identical to the batch
+// engine_move_chain (same EngineState core, same seed) — and hence, transitively, to the
+// real runMCMC.  This is the plan's `move(handle, rng)` API: one boundary crossing per move,
+// History never re-serialized.
+describe('P2 handle — EngineHandle step-by-step == engine_move_chain (resident state)', () => {
+  const mod = getWasmModuleSync() as unknown as {
+    engine_move_chain?: (j: string, q: Float64Array, pi: Float64Array, l: number, m: number, r: number, seed: number, n: number, wts: number, wbs: number, bound: number) => string;
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    engine_handle_new?: (j: string, q: Float64Array, pi: Float64Array, l: number, m: number, r: number, seed: number, bound: number, wts: number, wbs: number) => any;
+  } | null;
+  if (!mod || typeof mod.engine_handle_new !== 'function' || typeof mod.engine_move_chain !== 'function') {
+    test.skip('WASM EngineHandle unavailable — build with `npm run build:wasm`', () => {});
+    return;
+  }
+  const SEED = 4242, N = 50, WTS = 1, WBS = 1, BOUND = 0.1;
+  for (const cse of CASES) {
+    test(`${cse.name}: handle-driven chain is bit-identical to the batch chain`, () => {
+      const rm = cse.rm();
+      const { q, pi } = qFlatAndPi(rm);
+      const json = serializeHistory(cse.hist());
+      const batch = JSON.parse(mod.engine_move_chain!(json, q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, WTS, WBS, BOUND)) as {
+        trace: { move_type: number; log_hr: number; accepted: boolean }[];
+        final_branch_lengths: [number, number, number][];
+      };
+
+      const handle = mod.engine_handle_new!(json, q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, BOUND, WTS, WBS);
+      expect(handle).toBeTruthy();
+      for (let i = 0; i < N; i++) {
+        const s = handle.step() as Float64Array; // [move_type, log_hr, accepted]
+        expect(s[0]).toBe(batch.trace[i].move_type);
+        expect(s[1]).toBe(batch.trace[i].log_hr);         // bit-identical (Object.is-level)
+        expect(s[2] === 1).toBe(batch.trace[i].accepted);
+      }
+      const hbl = JSON.parse(handle.branch_lengths_json()) as [number, number, number][];
+      expect(hbl.length).toBe(batch.final_branch_lengths.length);
+      for (let i = 0; i < hbl.length; i++) {
+        expect(hbl[i][0]).toBe(batch.final_branch_lengths[i][0]);
+        expect(hbl[i][1]).toBe(batch.final_branch_lengths[i][1]);
+        expect(hbl[i][2]).toBe(batch.final_branch_lengths[i][2]);
+      }
+      // the resident cached logL is exposed (updated on accept) — sanity: finite.
+      expect(Number.isFinite(handle.current_log_target())).toBe(true);
+      if (typeof handle.free === 'function') handle.free();
+    });
+  }
+});
