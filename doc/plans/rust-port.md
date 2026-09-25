@@ -594,11 +594,30 @@ DIVERGENCE = a real input makes Rust ≠ runMCMC (must fix or defer-by-name). Or
     so the tested config matches the ported scope. Also unblocks a future SPRA port — same shared mechanism.)
     Also deferred-by-name (unreachable): the count-mismatch reject-vs-TS-throw (ROBUSTNESS),
     `nni_move_impl`'s `isValidHistory` gate (B7). NNI (non-realigning) has no such flag.
+- **[MIXED] Full-move-set interleaving gate + the indel-slide σ ADAPTATION fix — SHIPPED 2026-09-25.** A
+  mixed-move chain (all of alignSubtree/alignBranch/alignNode + pruneGraft/nniAlign/nni/reattachMtm +
+  treeScale/branchSlide + the 3 indel slides, likelihood attach, realignOnlyWhenNecessary=true) vs runMCMC
+  on the 4/6/8×DNA/protein matrix — the FIRST cross-move interleaving gate (every move above was validated
+  only in ISOLATION). The selectMove cumulative-order was already bit-identical (mtMismatch=0), but the
+  gate CAUGHT a latent bug the isolated tests couldn't: the indel-slide **σ adaptation was unported**. Even
+  at burnIn=0 the runner fires ONE `op.adapt` at iter 99 (the `isFirstPostBurnIn` branch,
+  mcmc-runner.ts:4746) — `σ = clamp(σ·exp(accepted/proposed−0.44), 1e-3, 5)` per axis. The engine
+  hard-coded σ=0.3 ⇒ first divergence at the first indel slide after iter 99, compounding (DNA-4 flipped 2
+  accepts). It was invisible to treeScale/branchSlide (their logHR cancels the indel σ since rates don't
+  change) and to the isolated indel test (N=80 < 99 ⇒ adaptation never fired). FIX: `EngineState` gains
+  `iter`/`indel_sigma[3]`/`indel_window[3]`; `step` is now a wrapper (over `run_move`) doing the
+  per-iteration window accumulation + the hundred-boundary adapt (exact port of the gate + `clampSigma` +
+  `IndelSlideOperator.adapt`). Gates: the mixed chain is now bit-identical (mtMismatch=accMismatch=0, final
+  MSA+BL+**rates** bit-identical, maxHRΔ≤8.2e-14) AND the isolated indel test bumped to **N=130** so it
+  exercises the adaptation directly (maxRateΔ=0.00e+0). DEFERRED-BY-NAME: `burnIn>0`'s MULTIPLE
+  hundred-boundary adaptations (the engine has no burnIn param — hardcoded 0). LESSON: a per-move
+  isolation gate is insufficient — cross-move chains expose adaptation/state-carry bugs.
 
 CONFIG-GATED (real, non-default; Rust silently full-envelopes / ignores rather than reproducing or
 rejecting — each must be reproduced or made a loud reject): `bandWidth` banding + the
 `logAlignNodesProb` envelope-membership guard; `proposeEnvCoords`/local-envelope proposal;
-indel σ-adaptation (`burnIn>0`); non-default `kappaRange`; `classWeights` + `adaptMoveWeights` +
+indel σ-adaptation for `burnIn>0` ONLY (the `burnIn=0` finalise at iter 99 IS ported — see [MIXED]);
+non-default `kappaRange`; `classWeights` + `adaptMoveWeights` +
 the axis-A move-selection ratio; general term operators (only the 3 indel slides are ported);
 `checkAllTermsValidHistory`; `targetConfig`/factor overrides; Mode-2/dated; tempering/replica.
 

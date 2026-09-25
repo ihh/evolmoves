@@ -3142,9 +3142,10 @@ pub fn engine_log_normal_multiplier(source: f64, sigma: f64, target: f64, seed: 
     format!("{{\"sampled\":{sampled:?},\"density\":{density:?}}}")
 }
 
-/// The default log-space slide width for every indel axis (`ts/substmodels/indel-rates.ts`
-/// `kappaSigma`/`rateSigma`/`rSigma` default 0.3).  Adaptation (burn-in only) is not ported;
-/// with `burnIn = 0` the TS width stays 0.3 throughout, so this is exact for that regime.
+/// The INITIAL log-space slide width for every indel axis (`ts/substmodels/indel-rates.ts`
+/// `kappaSigma`/`rateSigma`/`rSigma` default 0.3).  σ is ADAPTED per axis by [`EngineState::step`]
+/// (the iter-99 finalise, even at burnIn=0 — see that method); `EngineState.indel_sigma` holds the
+/// live per-axis widths.  `burnIn>0`'s multiple adaptations are DEFERRED (no burnIn param).
 const SIGMA_INDEL: f64 = 0.3;
 
 /// One decorrelated indel-parameter slide (axis 2 = κ=λ/μ holding μ; 3 = scale λ,μ by
@@ -3212,8 +3213,9 @@ pub struct MoveTraceRecord {
 
 /// The indel-rate move config (`ts/substmodels/indel-rates.ts indelRatesPrior`): the λ-prior
 /// rate `h` (the term is scored + its 3 slides join the selection pool iff present) + the
-/// per-axis selection weights.  Slide widths fixed at [`SIGMA_INDEL`] (adaptation is burn-in
-/// only and not ported).  `kappaRange` fixed to the default `[0,1]` in v1.
+/// per-axis selection weights.  Slide widths START at [`SIGMA_INDEL`] and ADAPT per axis (the
+/// iter-99 finalise in [`EngineState::step`], even at burnIn=0).  `kappaRange` fixed to the
+/// default `[0,1]` in v1.
 #[derive(Clone, Copy)]
 pub struct IndelMoveCfg {
     pub h: f64,
@@ -4062,6 +4064,16 @@ pub struct EngineState {
     /// derived once from the initial history — the runner's `maxInternalSeqLenRatio` / `maxSeqLength`
     /// / `maxBranchLength` machinery, applied to every move.
     caps: CapCfg,
+    /// 0-based iteration counter (incremented once per `step`) — drives the indel-slide σ adaptation
+    /// schedule (F5.5 extension F, `ts/mcmc-runner.ts:4746`).
+    iter: usize,
+    /// Per-indel-axis (κ, rate, r) adaptive slide width σ (init 0.3 = the TS `kappaSigma`/`rateSigma`/
+    /// `rSigma` default).  Adapted at the hundred-boundaries `(iter+1)%100==0 && iter < burnIn+100`
+    /// (`IndelSlideOperator.adapt`); burnIn is 0 for the engine ⇒ ONE adaptation at iter 99.
+    indel_sigma: [f64; 3],
+    /// Per-axis acceptance window `(proposed, accepted)` since the last adaptation — the `adaptWindow`
+    /// (`ts/mcmc-runner.ts:4753`); reset after each adapt.  `acceptanceRate = accepted/proposed`.
+    indel_window: [(u32, u32); 3],
 }
 
 impl EngineState {
@@ -4107,6 +4119,9 @@ impl EngineState {
             w_nnia,
             realign_only_when_necessary,
             caps,
+            iter: 0,
+            indel_sigma: [SIGMA_INDEL; 3],
+            indel_window: [(0, 0); 3],
         }
     }
 
@@ -4115,15 +4130,50 @@ impl EngineState {
         self.cur_ll
     }
 
-    /// One MCMC step on the resident state, reproducing the ts runner's per-iteration
-    /// rng flow: one move-SELECTION draw `rng()·total` accumulated in `selectMove` order
-    /// (core moves — here treeScale before branchSlide — THEN term-ops in declaration order:
-    /// the 3 indel slides κ, rate, r), the selected move's proposal draws, then the accept
-    /// draw.  Mutates the resident state in place (accept) or reverts.  Returns
-    /// `(move_type, logHR, accepted)`.
+    /// One MCMC step on the resident state.  Runs the move dispatch ([`Self::run_move`]), then the
+    /// per-iteration bookkeeping the runner does at the END of each iteration: accumulate the indel-slide
+    /// acceptance window and, at the hundred-boundaries (`(iter+1)%100==0 && iter < burnIn+100`, burnIn=0
+    /// for the engine ⇒ ONE adaptation at iter 99), adapt each indel axis's σ
+    /// (`sigma = clamp(sigma·exp(accepted/proposed − 0.44), 1e-3, 5)`) and reset its window — the F5.5
+    /// extension-F adaptation of `ts/mcmc-runner.ts:4746-4770` + `IndelSlideOperator.adapt`.  Detailed
+    /// balance is preserved because adaptation is frozen after this finalise (burn-in-only).
     pub fn step(&mut self) -> (u8, f64, bool) {
+        let iter = self.iter;
+        let out = self.run_move();
+        // Accumulate the per-axis acceptance window (κ=2, rate=3, r=4 ⇒ index 0/1/2).
+        if out.0 == 2 || out.0 == 3 || out.0 == 4 {
+            let ax = (out.0 - 2) as usize;
+            self.indel_window[ax].0 += 1;
+            if out.2 {
+                self.indel_window[ax].1 += 1;
+            }
+        }
+        // Adapt σ at the hundred-boundary (burnIn=0 ⇒ the single isFirstPostBurnIn finalise at iter 99).
+        // burnIn>0 (multiple adaptations) is DEFERRED-BY-NAME — the engine has no burnIn param (§15).
+        const BURN_IN: usize = 0;
+        if (iter + 1) % 100 == 0 && iter < BURN_IN + 100 {
+            for ax in 0..3 {
+                let (proposed, accepted) = self.indel_window[ax];
+                if proposed == 0 {
+                    continue; // ts: `if (w.proposed === 0) continue;`
+                }
+                let rate = accepted as f64 / proposed as f64;
+                self.indel_sigma[ax] = (self.indel_sigma[ax] * (rate - 0.44).exp()).clamp(1e-3, 5.0);
+                self.indel_window[ax] = (0, 0);
+            }
+        }
+        self.iter += 1;
+        out
+    }
+
+    /// The move dispatch: one move-SELECTION draw `rng()·total` accumulated in `selectMove` order
+    /// (core moves — treeScale before branchSlide — THEN term-ops in declaration order: the 3 indel
+    /// slides κ, rate, r), the selected move's proposal draws, then the accept draw.  Mutates the
+    /// resident state in place (accept) or reverts.  Returns `(move_type, logHR, accepted)`.  The
+    /// indel slides read the per-axis adaptive `indel_sigma`; [`Self::step`] does the window/adapt.
+    fn run_move(&mut self) -> (u8, f64, bool) {
         let EngineState {
-            history, rng, q, pi, lambda, mu, r, cur_ll, log_scale_bound, w_tree_scale, w_branch_slide, bl_prior_rate, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, w_reattach_mtm, reattach_k, pendant_sigma, attach_likelihood, w_nni, w_nnia, realign_only_when_necessary, caps,
+            history, rng, q, pi, lambda, mu, r, cur_ll, log_scale_bound, w_tree_scale, w_branch_slide, bl_prior_rate, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, w_reattach_mtm, reattach_k, pendant_sigma, attach_likelihood, w_nni, w_nnia, realign_only_when_necessary, caps, indel_sigma, iter: _, indel_window: _,
         } = self;
         let caps = *caps;
         let (reattach_k, pendant_sigma) = (*reattach_k, *pendant_sigma);
@@ -4218,9 +4268,11 @@ impl EngineState {
             acc_w += w_rate;
             if sel < acc_w { 3 } else { 4 }
         };
-        // The proposal: one `sample_normal` draw (2 rng), then the axis transform.
+        // The proposal: one `sample_normal` draw (2 rng), then the axis transform, using the axis's
+        // ADAPTIVE slide width (init SIGMA_INDEL; adapted once at iter 99 by `step`).
         let z = sample_normal(rng);
-        let ([nlam, nmu, nr], op_log_hr) = indel_axis_step(axis, *lambda, *mu, *r, z, SIGMA_INDEL);
+        let sigma_axis = indel_sigma[(axis - 2) as usize];
+        let ([nlam, nmu, nr], op_log_hr) = indel_axis_step(axis, *lambda, *mu, *r, z, sigma_axis);
         // Score the proposed params against the full target (logSub + bl_prior cancel — they
         // don't depend on λ,μ,r; only logIndel + the indel-rate prior move), then the accept
         // draw (ALWAYS drawn, matching the runner's term-op MH path even at −∞).

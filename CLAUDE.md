@@ -119,7 +119,12 @@ Recent landmarks (do **not** re-open these as if open — they are done):
   `[λ,μ,r]` (κ=λ/μ holding μ; scale λ,μ; r), ports of `IndelSlideOperator` — each one Box-Muller `sample_normal`
   (2 rng) + accept; join the selection as TERM-OPS after the core moves (`selectMove` order), so the rng flow
   stays synced ⇒ selection bit-identical. `log_indel_rates_prior`=`ln(h)−h·λ+ln(λ)−2·ln(μ)` folds into the
-  target; `IndelMoveCfg` (`h`≤0 ⇒ absent). σ fixed 0.3 (adaptation is burn-in-only, exact for `burnIn=0`).
+  target; `IndelMoveCfg` (`h`≤0 ⇒ absent). Per-axis σ init 0.3 with the runner's **σ ADAPTATION ported**
+  (2026-09-25): even at `burnIn=0` the runner fires ONE `op.adapt` finalise at iter 99 (the
+  `isFirstPostBurnIn` branch) — `σ = clamp(σ·exp(accepted/proposed−0.44), 1e-3, 5)` per axis — so the
+  slides at iter ≥100 use the adapted width. (The earlier "σ fixed 0.3, exact for burnIn=0" claim was
+  WRONG — exact only for `N ≤ 99`; the mixed-move chain test caught the drift. `burnIn>0`'s multiple
+  hundred-boundary adaptations remain DEFERRED — the engine has no burnIn param.)
   **The Box-Muller cos/exp/ln are the SAME wasm `libm` `detmath` binds to** (det-math exports are std
   `.cos()`/`.exp()`/`.ln()` ⇒ same libm on wasm) ⇒ bit-identical under WASM.
 - Gates (`engine-logsub-parity.test.ts` + `rng`/`engine` cargo tests): logSub/logTarget Δ=0.00e+0 vs TS

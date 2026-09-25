@@ -441,10 +441,14 @@ describe('P2 slice 4 — Rust engine indel-rate sampling == real runMCMC (--samp
     return;
   }
   const SEED = 2718;
-  const N = 80;
+  // N > 99 so the indel-slide σ ADAPTATION fires (the runner's one isFirstPostBurnIn finalise at iter 99,
+  // even at burnIn=0 — ts/mcmc-runner.ts:4746) is exercised in isolation: each axis's σ is adapted
+  // `σ·exp(accepted/proposed − 0.44)` at 99, so the slides at 100+ use the adapted width.  (At N≤99 the
+  // adaptation never fires — the earlier N=80 masked the missing-adaptation bug the mixed chain caught.)
+  const N = 130;
   const H = 1; // λ-prior rate (indelRatesPrior default lambdaPriorRate = 1)
   for (const cse of CASES) {
-    test(`${cse.name}: ${N}-iter treeScale+branchSlide+3×indel-slide trajectory matches runMCMC`, async () => {
+    test(`${cse.name}: ${N}-iter treeScale+branchSlide+3×indel-slide trajectory matches runMCMC (incl. σ adaptation at iter 99)`, async () => {
       const h0 = cse.hist();
       const rm = cse.rm();
       const params: TKF92Params = { sub: rm, indel: INDEL };
@@ -458,7 +462,7 @@ describe('P2 slice 4 — Rust engine indel-rate sampling == real runMCMC (--samp
         // init fixes the starting [λ,μ,r] = INDEL (κ=0.8 ∈ (0,1)); h=1; kappaRange default [0,1].
         priorTerms: [indelRatesPrior({ init: { lambda: INDEL.lambda, mu: INDEL.mu, r: INDEL.r }, lambdaPriorRate: H })],
         thinning: 1,
-        burnIn: 0, // ⇒ no adaptation ⇒ slide widths stay 0.3 (matches the Rust fixed σ)
+        burnIn: 0, // the runner still fires ONE σ adaptation at iter 99 (isFirstPostBurnIn) — ported
         logScaleBound: 0.1,
         skipSampledHistoriesStorage: true,
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -1955,5 +1959,106 @@ describe('P2 (NNI) — Rust nni / nniAlign chains == real runMCMC (attach:nn, K=
         if (cse.name.includes('protein')) expect(nAcc).toBeGreaterThan(0);   // real interchanges accept
       });
     }
+  }
+});
+
+// P2 (MIXED) — the WHOLE ported move set interleaved in ONE chain == real runMCMC.  Every move above is
+// validated in ISOLATION (moveWeights {oneMove:1}); this exercises the selectMove CUMULATIVE-ORDER + the
+// rng-budget interleaving across move types — a single move-selection draw per iter must pick the SAME
+// move in Rust step() as in the runner, and each move's draws must leave the next iter's selection in
+// sync.  Mix: alignSubtree/alignBranch/alignNode (align) + pruneGraft/nniAlign/nni/reattachMtm (topology,
+// likelihood attach for PG/reattachMtm, nn for NNI) + treeScale/branchSlide (continuous) + the 3 indel
+// slides (term-ops).  A single desync would cascade into moveType/accept/MSA mismatches.
+describe('P2 (MIXED) — full ported move set interleaved == real runMCMC (selectMove interleaving)', () => {
+  const mod = getWasmModuleSync() as unknown as {
+    engine_move_chain?: (j: string, q: Float64Array, pi: Float64Array, l: number, m: number, r: number, seed: number, n: number, wts: number, wbs: number, bound: number, blPrior: number, indelH: number, wKappa: number, wRate: number, wR: number, wAlignBranch: number, wAlignNode: number, wAlignSubtree: number, subtreeExpansionProb: number, wPruneGraft: number, maxRatio: number, maxSeqLen: number, maxBranchLen: number, wReattach: number, reattachK: number, pendantSigma: number, attachBeta: number, wNni: number, wNnia: number, realignOnlyWhenNecessary: boolean) => string;
+  } | null;
+  if (!mod || typeof mod.engine_move_chain !== 'function') {
+    test.skip('WASM engine_move_chain unavailable — build with `npm run build:wasm`', () => {});
+    return;
+  }
+  const SEED = 20260925, N = 120, H = 1, BETA = 0.1;
+  const mtName = (t: number): string =>
+    t === 0 ? 'treeScale' : t === 1 ? 'branchSlide' : (t === 2 || t === 3 || t === 4) ? 'termOperator'
+      : t === 5 ? 'alignBranch' : t === 6 ? 'alignNode' : t === 7 ? 'alignSubtree'
+        : t === 8 ? 'pruneGraft' : t === 9 ? 'reattachMtm' : t === 10 ? 'nni' : t === 11 ? 'nniAlign' : `?${t}`;
+  const mixCases: Array<{ name: string; hist: () => History; rm: () => DenseRateMatrix }> = [
+    { name: 'gapped DNA (4-taxon)', hist: gappedDna, rm: dnaGtr },
+    { name: 'gapped protein (6-taxon)', hist: gappedProt, rm: protGtr },
+    { name: 'gapped protein (8-taxon)', hist: gappedProt8, rm: protGtr },
+  ];
+  for (const cse of mixCases) {
+    test(`${cse.name}: ${N}-iter mixed chain matches runMCMC (moveType + accept + final MSA/BL/rates)`, async () => {
+      const h0 = cse.hist();
+      const rm = cse.rm();
+      const params: TKF92Params = { sub: rm, indel: INDEL };
+      const rec: { moveType: string; logHR: number; accepted: boolean }[] = [];
+      let finalH: History = h0;
+      const result = await runMCMC(h0, {
+        seed: SEED, numIterations: N, params,
+        moveWeights: { alignSubtree: 1, alignBranch: 1, alignNode: 1, pruneGraft: 1, nniAlign: 1, nni: 1, treeScale: 1, branchSlide: 1, reattachMtm: 1 },
+        reattachAttach: 'likelihood', reattachAttachBeta: BETA,   // PG + reattachMtm; nni/nniAlign use 'nn'
+        realignOnlyWhenNecessary: true, minimalRealignEnvelope: false,   // NNIA CLI default
+        subtreeExpansionProb: 0.5,
+        priorTerms: [indelRatesPrior({ init: { lambda: INDEL.lambda, mu: INDEL.mu, r: INDEL.r }, lambdaPriorRate: H })],
+        maxInternalSeqLenRatio: 2,
+        bandWidth: Infinity, thinning: 1, burnIn: 0, logScaleBound: 0.1,
+        skipSampledHistoriesStorage: true,
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        onProposal: (_a: any, _b: any, _iter: number, moveType: string, accepted: boolean, _c: any, _d: any, logHR?: number) => {
+          rec.push({ moveType, logHR: logHR ?? -Infinity, accepted });
+        },
+        onSample: (h: History) => { finalH = h; },
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      } as any);
+      expect(rec.length).toBe(N);
+      const { q, pi } = qFlatAndPi(rm);
+      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, 0, H, 1, 1, 1, 1, 1, 1, 0.5, 1, 2, Infinity, Infinity, 1, 4, 1, BETA, 1, 1, true)) as {
+        trace: { move_type: number; log_hr: number; accepted: boolean }[];
+        final_branch_lengths: [number, number, number][];
+        final_indel_rates: [number, number, number];
+        final_pairwise: [number, number, number[][]][];
+      };
+      expect(out.trace.length).toBe(N);
+      let mtMismatch = 0, accMismatch = 0, maxHRΔ = 0, nAcc = 0;
+      const seen = new Set<string>();
+      let firstDiv = -1, firstDivInfo = '';
+      for (let i = 0; i < N; i++) {
+        const rustMt = mtName(out.trace[i].move_type);
+        seen.add(rustMt);
+        if (rustMt !== rec[i].moveType) mtMismatch++;
+        if (out.trace[i].accepted !== rec[i].accepted) accMismatch++;
+        if (Number.isFinite(out.trace[i].log_hr) && Number.isFinite(rec[i].logHR)) maxHRΔ = Math.max(maxHRΔ, Math.abs(out.trace[i].log_hr - rec[i].logHR));
+        else if (Number.isFinite(out.trace[i].log_hr) !== Number.isFinite(rec[i].logHR)) accMismatch++;
+        if (out.trace[i].accepted) nAcc++;
+        if (firstDiv < 0 && Number.isFinite(out.trace[i].log_hr) && Number.isFinite(rec[i].logHR) && Math.abs(out.trace[i].log_hr - rec[i].logHR) > 1e-11) {
+          firstDiv = i;
+          firstDivInfo = `iter=${i} move=${rustMt}(ts:${rec[i].moveType}) rustHR=${out.trace[i].log_hr.toExponential(9)} tsHR=${rec[i].logHR.toExponential(9)} Δ=${Math.abs(out.trace[i].log_hr - rec[i].logHR).toExponential(3)} rustAcc=${out.trace[i].accepted} tsAcc=${rec[i].accepted}`;
+        }
+      }
+      // eslint-disable-next-line no-console
+      if (firstDiv >= 0) console.log(`[engine-mixed ${cse.name}] FIRST DIVERGENCE: ${firstDivInfo}`);
+      const rustBL = new Map<string, number>();
+      for (const [a, b, val] of out.final_branch_lengths) rustBL.set(`${a},${b}`, val);
+      let branchMismatch = 0, maxBL = 0;
+      for (const bk of finalH.tree) { const [a, b] = parseBranch(bk); const rv = rustBL.get(`${a},${b}`); if (rv === undefined) branchMismatch++; else maxBL = Math.max(maxBL, Math.abs(rv - finalH.branchLength.get(bk)!)); }
+      const rustPW = new Map<string, string>();
+      for (const [a, b, pairs] of out.final_pairwise) rustPW.set(`${a},${b}`, JSON.stringify(pairs));
+      let pwMismatch = 0;
+      for (const bk of finalH.tree) { const [lo, hi] = parseBranch(bk); const al = finalH.pairwise.get(lo, hi); const tsPairs = JSON.stringify(al ? al.getPairs().map(([x, y]) => [x, y]) : []); if (rustPW.get(`${lo},${hi}`) !== tsPairs) pwMismatch++; }
+      const tsRates = result.finalExtra.get('indel.rates')!.value as number[];
+      const maxRate = Math.max(Math.abs(out.final_indel_rates[0] - tsRates[0]), Math.abs(out.final_indel_rates[1] - tsRates[1]), Math.abs(out.final_indel_rates[2] - tsRates[2]));
+      // eslint-disable-next-line no-console
+      console.log(`[engine-mixed ${cse.name}] N=${N} accepted=${nAcc} distinctMoves=${seen.size} [${[...seen].sort().join(',')}] mtMismatch=${mtMismatch} accMismatch=${accMismatch} maxHRΔ=${maxHRΔ.toExponential(2)} branchMismatch=${branchMismatch} maxBLΔ=${maxBL.toExponential(2)} maxRateΔ=${maxRate.toExponential(2)} pwMismatch=${pwMismatch}`);
+      expect(mtMismatch).toBe(0);        // ★ selectMove interleaving bit-identical: SAME move each iter
+      expect(accMismatch).toBe(0);
+      expect(maxHRΔ).toBeLessThan(1e-6);
+      expect(branchMismatch).toBe(0);
+      expect(maxBL).toBeLessThan(1e-9);
+      expect(maxRate).toBeLessThan(1e-9); // indel [λ,μ,r] bit-identical (term-ops interleaved)
+      expect(pwMismatch).toBe(0);        // final MSA bit-identical
+      expect(seen.size).toBeGreaterThanOrEqual(5);   // non-vacuity: many move types actually fired
+      expect(nAcc).toBeGreaterThan(0);
+    });
   }
 });
