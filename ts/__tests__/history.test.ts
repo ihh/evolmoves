@@ -221,7 +221,10 @@ describe('AddBranch', () => {
 
         const history_cg = AddBranch(2, 6, history_c, history_g, t_cg, a_cg);
 
-        expect(historyToStockholm(history_cg, proteinAlphabet)).toMatch("# STOCKHOLM 1.0\n#=GF NH ((d:0.15,e:0.25)f:0.05,(a:0.1,b:0.3)c:0.2)g;\na acds\nb a-ds\nc *-**\nd h-ds\ne m-ds\nf *-**\ng *-**\n//\n");
+        // Newick child order is now CANONICAL (ascending node-id) — computeDirectedTopology sorts
+        // adjacency ascending (the determinism fix matching Rust), so root g's children print
+        // c-clade (node 2) before f-clade, and c's children a(0) before b(1).  Same topology/homology.
+        expect(historyToStockholm(history_cg, proteinAlphabet)).toMatch("# STOCKHOLM 1.0\n#=GF NH ((a:0.1,b:0.3)c:0.2,(d:0.15,e:0.25)f:0.05)g;\na acds\nb a-ds\nc *-**\nd h-ds\ne m-ds\nf *-**\ng *-**\n//\n");
     });
 });
 
@@ -250,7 +253,8 @@ describe('MergeBranches', () => {
         const history_lmn = SplitBranch(0, m, 2, history, 0.03, 0.07, 4, alm, amn);
 
         const [history_ln, t_lm, history_m] = MergeBranches(0, m, 2, history_lmn);
-        expect(historyToStockholm(history_ln, proteinAlphabet)).toMatch(`# STOCKHOLM 1.0\n#=GF NH ((b:0.3,a:0.1)c:0.2,(d:0.15,e:0.25)f:0.05)g;\na acds\nb a-ds\nc *-**\nd h-ds\ne m-ds\nf *-**\ng *-**\n//\n`);
+        // Canonical child order (ascending node-id) — c's children now a(0) before b(1); see AddBranch note.
+        expect(historyToStockholm(history_ln, proteinAlphabet)).toMatch(`# STOCKHOLM 1.0\n#=GF NH ((a:0.1,b:0.3)c:0.2,(d:0.15,e:0.25)f:0.05)g;\na acds\nb a-ds\nc *-**\nd h-ds\ne m-ds\nf *-**\ng *-**\n//\n`);
     });
 });
 

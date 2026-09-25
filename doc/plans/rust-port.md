@@ -485,16 +485,20 @@ DIVERGENCE = a real input makes Rust ≠ runMCMC (must fix or defer-by-name). Or
     accept mismatches (incl. finite-XOR), final MSA + branch lengths BIT-IDENTICAL, maxHRΔ ≤ 5.4e-13**.
     (3) pruneGraft {likelihood} same — **0/0, bit-identical MSA/BL, maxHRΔ ≤ 1.14e-13**. The DNA-4 7e-15
     scoreEdge residual does NOT flip `pickProportionalLog` (selection bit-identical on the matrix).
-  - **★ SCOPE HONESTY (A): `score_edge` is MACHINE-PRECISION, not byte-identical — the first P2 increment
-    to break byte-identity.** The parity bar is <1e-9, not 0. Cause: T′ is rooted at `tp_root` (first
-    degree≥2 node ⇒ **3 children**), and the 3-way root CLV product order differs (TS
-    `computeDirectedTopology` uses tree-Set-insertion order; Rust `directed_topology` canonical ascending)
-    ⇒ ~1e-15 at the root; commutative (byte-identical) for ≤2-child nodes, which is why protein happens to
-    hit 0 and the whole-tree `engine_log_sub` (root ≤2 children) is byte-identical. So the CHAIN bit-identity
-    is EMPIRICAL on the tested fixtures (the score feeds `pick_proportional_log` + `selection_log_q`), NOT
-    structural — a pathologically near-tied fixture could in principle flip a pick (measure-zero on real
-    data; none observed on the matrix). Aligning the degree-3 root child order to TS Set-order would close
-    it but conflicts with the resume-safe canonical-order invariant every other engine primitive uses.
+  - **★ `score_edge` is now BYTE-IDENTICAL (0.00e+0) on the whole matrix — the child-order determinism fix
+    (2026-09-25) closed the DNA-4 7e-15 residual.** Originally `score_edge` was machine-precision (7.11e-15
+    on DNA-4, 0 on protein): T′ roots at a degree-3 node whose 3-way CLV product order differed because TS
+    `computeDirectedTopology` (ts/tree.ts) built children in tree-Set-insertion (build-history-dependent)
+    order while Rust `directed_topology` sorts canonical-ascending. That TS order was ALSO a latent
+    resume/platform-nondeterminism (a checkpoint rebuild in a different Set order could reorder the product
+    and — for the likelihood attach score — flip a selection). FIX: `computeDirectedTopology` now sorts its
+    adjacency lists ascending (one line), so TS child order is content-derived + matches Rust byte-for-byte.
+    Result: `score_edge` parity is now **0.00e+0 on DNA-4 + protein-6/8**, so the D3 selection is
+    **structurally** bit-identical (no ULP flip possible), not empirical. (The whole fast suite stays green:
+    only 2 `history.test.ts` Newick-string pins shifted — the canonical child order reorders the Newick
+    serialization, decision-preserving — and were re-baselined.) The residual ≤5.4e-13 in the CHAIN logHR is
+    the pre-existing align/indel-density machine-precision (the SplitAndAlign/Forward, same as every realign
+    move), NOT `score_edge`.
   - DEFERRED-BY-NAME (genuine narrowings, UNREACHABLE in the P2 single-class binary-Mode-1 scope): (1) the
     `peel_x` LEAF path sets `vv[obs]=0` (identity observation map) where TS `peelX` fills `invMap.get(obs)`
     (a list) — differs ONLY under IUPAC / mixture / covarion substitution (all excluded by the

@@ -208,14 +208,21 @@ Recent landmarks (do **not** re-open these as if open — they are done):
   `reattach_mtm_move`+`prune_graft_move` via `attach_likelihood: Option<f64>` (None ⇒ uniform ⇒
   byte-identical; wasm `attach_beta ≤0 ⇒ None`). Gate: reattachMtm + pruneGraft `{reattachAttach:
   'likelihood', β=0.1}` vs runMCMC on DNA-4 + protein-6/8 — **0 selection/accept mismatches, final MSA +
-  branch lengths bit-identical, maxHRΔ≤5.4e-13**. **★ SCOPE HONESTY:** `score_edge` is MACHINE-PRECISION,
-  NOT byte-identical — the first P2 increment to break byte-identity: **0.00e+0 protein, 7.11e-15 DNA-4**
-  (the degree-3 contracted-root 3-way CLV product order differs — TS Set-insertion vs Rust
-  canonical-ascending; ≤2-child nodes stay commutative/byte-identical, which is why whole-tree
-  `engine_log_sub` is byte-identical). Chain bit-identity is EMPIRICAL on the tested fixtures (the 7e-15
-  doesn't flip `pickProportionalLog`), not structural. Deferred-by-name (unreachable in the single-class
-  binary scope): the degree>3-j per-edge fallback, the leaf-peel IUPAC/mixture invMap, the `candidateScorer`
-  residual seam (D4), `attach:'nn'` (rust-port.md §15 D3). Adversarial-review-gated.
+  branch lengths bit-identical, maxHRΔ≤5.4e-13**. `score_edge` vs TS scoreEdge is **BYTE-IDENTICAL
+  (0.00e+0) on DNA-4 + protein-6/8** after the child-order fix (below), so the D3 selection is STRUCTURALLY
+  bit-identical; the residual ≤5.4e-13 in the chain logHR is the pre-existing align/indel-density
+  machine-precision (same as every realign move), not `score_edge`. Deferred-by-name (unreachable in the
+  single-class binary scope): the degree>3-j per-edge fallback, the leaf-peel IUPAC/mixture invMap, the
+  `candidateScorer` residual seam (D4), `attach:'nn'` (rust-port.md §15 D3). Adversarial-review-gated.
+- **★ Child-order determinism fix (2026-09-25) — TS `computeDirectedTopology` now sorts adjacency ascending
+  (canonical, content-derived), matching Rust `directed_topology`.** TS previously built child order from
+  tree-Set-insertion (build-history-dependent) order — a latent resume/platform nondeterminism, and the
+  cause of D3's DNA-4 7e-15 (a degree-3-rooted peel's 3-way CLV product reordered). One-line fix in
+  `ts/tree.ts`; every Felsenstein/CLV peel routes through it (Children → parentToChildrenMap → all peels;
+  BuildMSA + Newick via Children too). DB-neutral (likelihood is child-order-invariant — only the summation
+  order re-labels). Full fast suite green (0 failures); the only shift was 2 `history.test.ts` Newick-string
+  pins (canonical child order reorders the serialization — decision-preserving) which were re-baselined.
+  Makes the ported engine's internal-rooted peels bit-identical (not machine-precision), e.g. D3 score_edge.
 - **Remaining P2:** NNI (the other topology move); substitution PARAMETER moves (GTR block-Gibbs, +Γ, +I);
   indel-slide adaptation + non-default kappaRange; IUPAC/mixtures; a fixed shared summation order for
   byte-identical audit parity (→ P3, the runner + native CLI in Rust).

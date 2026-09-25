@@ -226,6 +226,18 @@ function computeDirectedTopology(T: Tree, root: Node): DirectedTopology {
       adj.get(i)!.push(j);
       adj.get(j)!.push(i);
     }
+    // CANONICAL (ascending node-id) adjacency — a CONTENT-derived order, NOT the tree-Set
+    // (branch-insertion) order.  The DFS below emits each node's `children` in this adjacency
+    // order, so the Felsenstein/CLV child-iteration order (via Children → parentToChildrenMap)
+    // becomes a pure function of tree CONTENT, not build history.  This (a) removes a latent
+    // resume/platform-nondeterminism (a checkpoint round-trip or a different JS Set order could
+    // otherwise reorder a ≥3-child node's CLV product, shifting the f64 by ~1e-15 and — for the
+    // likelihood-weighted attachment score — potentially flipping a selection), and (b) matches
+    // the Rust `directed_topology` (rust/src/tree.rs) child order BYTE-FOR-BYTE, so the ported
+    // engine's peels are bit-identical (not merely machine-precision) at internal-rooted trees
+    // (e.g. the carried-CLV scorer's degree-3 T′ root).  Likelihood is child-order-invariant, so
+    // this only re-labels the summation order (DB-neutral; decision-preserving).
+    for (const list of adj.values()) list.sort((a, b) => a - b);
 
     const stack: Node[] = [root];
     const visited = new Set<Node>([root]);
