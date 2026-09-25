@@ -223,9 +223,23 @@ Recent landmarks (do **not** re-open these as if open — they are done):
   order re-labels). Full fast suite green (0 failures); the only shift was 2 `history.test.ts` Newick-string
   pins (canonical child order reorders the serialization — decision-preserving) which were re-baselined.
   Makes the ported engine's internal-rooted peels bit-identical (not machine-precision), e.g. D3 score_edge.
-- **Remaining P2:** NNI (the other topology move); substitution PARAMETER moves (GTR block-Gibbs, +Γ, +I);
-  indel-slide adaptation + non-default kappaRange; IUPAC/mixtures; a fixed shared summation order for
-  byte-identical audit parity (→ P3, the runner + native CLI in Rust).
+- **★ NNI + nniAlign topology moves — SHIPPED (2026-09-25), bit-identical to runMCMC.** The two
+  nearest-neighbour-interchange moves = `reattachMTMProposal {K:1, pendant:'inherited', attach:'nn'}`
+  (the symmetric NNI policy). `engine.rs` `enumerate_nni_moves` (port of `enumerateNNIMoves`: edge-first,
+  the 2(n−3) interchanges) + `propose_nni_point` (1-draw `nnAttachmentProposal.sample`) + `nni_move_impl`
+  (MT=10 nni / MT=11 nniAlign) = the `prune_graft_move` structure with the 1-draw nn attachment +
+  count-invariant `logAttach=0`, forward = `prune_graft_forward`/`prune_graft_align_forward`. Wired into
+  `EngineState::step` (`w_nni`/`w_nnia`, selectMove order) + `engine_move_chain` + wasm. Gate: nni +
+  nniAlign vs runMCMC on DNA-4 + protein-6/8 — **0 selection/accept mismatches, final MSA + branch
+  lengths bit-identical, maxHRΔ≤8.5e-14** (DNA-4's degree-2 root ⇒ 0 interchanges ⇒ empty-set reject path
+  in rng lockstep; protein accepts). **★ SCOPE:** NNI (non-realigning) is fully CLI-default-faithful; NNIA
+  is the FULL-envelope corner — its CLI default `realignOnlyWhenNecessary=true` (the F2.10 Part-1
+  downgrade, a SHARED mechanism with SPRA) is DEFERRED-BY-NAME (a default `--weight-nnia` run diverges:
+  ~28/60 accepts, ~17 nats; the gate pins the flag false to match). Adversarial-review-gated (rust-port.md §15 NNI).
+- **Remaining P2:** NNIA `realignOnlyWhenNecessary` (F2.10 Part-1 downgrade — makes NNIA CLI-default-faithful,
+  also unblocks SPRA); substitution PARAMETER moves (GTR block-Gibbs, +Γ, +I); indel-slide adaptation +
+  non-default kappaRange; IUPAC/mixtures; a fixed shared summation order for byte-identical audit parity
+  (→ P3, the runner + native CLI in Rust).
 
 ### ⚠ The "EvolMoves mixes topology worse than BAli-Phy" claim is a FALSE ALARM — do NOT re-open (2026-09-24)
 - **Canonical:** `doc/findings/baliphy-mixing-gap-false-alarm-2026-09-24.md`. Every time this is traced, EvolMoves

@@ -3843,6 +3843,131 @@ fn reattach_mtm_move(
     (MT, log_a, accepted)
 }
 
+// ============================================================================
+// NNI / NNIA — nearest-neighbour interchange (the symmetric `attach:'nn'` policy).
+// Port of `enumerateNNIMoves` + `nnAttachmentProposal` (ts/mcmc-runner.ts:459-515) driving
+// `reattachMTMProposal {K:1, pendant:'inherited', attach:'nn'}` (ts/moves/core-moves.ts:318-342).
+// NNI (MT=10) = the non-realigning forward (prune_graft_forward); NNIA (MT=11) = the realigning
+// forward (prune_graft_align_forward).  Both are the `prune_graft_move` structure (K=1, inherited
+// pendant, logZR = the reattach_weight home stratum) with the 3-draw uniform attachment REPLACED by
+// the ONE-draw NNI-index pick, and logAttach = 0 by the 2(n−3) count invariance (reject on a count
+// mismatch — TS `nnAttachmentProposal.logHRContribution` THROWS there, unreachable on a valid binary
+// tree).  Distinct from SPR: an edge-first enumeration, NOT a distance-1 filter of the SPR candidate
+// set (the `nniOnly` path was removed upstream).
+//
+// SCOPE (rust-port.md §15): NNIA is ported at the FULL-envelope corner
+// (realignOnlyWhenNecessary=false, minimalRealignEnvelope=false).  The NNIA CLI defaults
+// (`realignOnlyWhenNecessary ?? true`, F2.10) are a SHARED mechanism (also SPRA) — DEFERRED-BY-NAME,
+// like reattachMtm's own non-default options.  NNI (non-realigning) has no such flag ⇒ fully
+// CLI-default-faithful.
+
+/// Port of `enumerateNNIMoves` (ts/mcmc-runner.ts:459): the 2(n−3) nearest-neighbour interchanges of
+/// a binary tree — edge-first, CANONICAL.  For each INTERNAL edge (a,b) (BOTH endpoints degree≥3),
+/// prune a's smallest non-b neighbour `x`, and graft onto each of b's non-a neighbours, oriented via
+/// the shared `orient_gibbs_target`.  Canonical sorts (branch key; a's + b's neighbour lists) make
+/// the output + the `x` pick a pure function of tree CONTENT (resume-safe; [[checkpoint-resume-safety-class]]).
+fn enumerate_nni_moves(tree: &Tree) -> Vec<AttachmentPoint> {
+    let mut ordered: Vec<BranchKey> = tree.iter().copied().collect();
+    ordered.sort_unstable();
+    let mut out = Vec::new();
+    for bk in ordered {
+        let (a, b) = parse_branch(bk);
+        if degree(a, tree) < 3 || degree(b, tree) < 3 {
+            continue; // internal edge only (both endpoints internal)
+        }
+        let mut a_nbrs = neighbours_of(a, tree);
+        a_nbrs.sort_unstable();
+        let x = match a_nbrs.iter().copied().find(|&z| z != b) {
+            Some(x) => x, // canonical smallest neighbour of a other than b
+            None => continue,
+        };
+        let mut b_nbrs = neighbours_of(b, tree);
+        b_nbrs.sort_unstable();
+        for ntar in b_nbrs {
+            if ntar == a {
+                continue; // b's two non-a neighbours = the two interchanges
+            }
+            let target = make_branch_key(b, ntar);
+            if let Some((i, k, l, n)) = orient_gibbs_target(tree, a, x, &a_nbrs, target) {
+                out.push(AttachmentPoint { j: a, x, i, k, l, n, target_branch: target });
+            }
+        }
+    }
+    out
+}
+
+/// Port of `nnAttachmentProposal.sample` (ts/mcmc-runner.ts:498): draw ONE of the enumerated
+/// interchanges uniformly — a SINGLE rng draw (vs uniform SPR's 3).  `None` (no draw) when the tree
+/// has no interchange (e.g. a degree-2 root separates the internal nodes ⇒ no both-degree-3 edge).
+fn propose_nni_point<R: FnMut() -> f64>(rng: &mut R, history: &History) -> Option<AttachmentPoint> {
+    let moves = enumerate_nni_moves(&history.tree);
+    if moves.is_empty() {
+        return None;
+    }
+    let idx = (rng() * moves.len() as f64).floor() as usize;
+    Some(moves[idx])
+}
+
+/// NNI (MT=10, realign=false) / NNIA (MT=11, realign=true): `prune_graft_move` with the 1-draw NNI
+/// attachment + count-invariant logAttach.  Child-rng order: NNI-index(1) → wrapper l_lm(1) →
+/// prune_graft[_align]_forward(internal) → MTM select(1) → accept(1).  Inherited pendant.
+#[allow(clippy::too_many_arguments)]
+fn nni_move_impl(
+    history: &mut History, cur_ll: &mut f64, child: &mut MersenneTwister,
+    q: &[f64], pi: &[f64], lambda: f64, mu: f64, r_frag: f64,
+    bl_prior_rate: Option<f64>, indel_h: Option<f64>, caps: CapCfg, realign: bool,
+) -> (u8, f64, bool) {
+    let mt: u8 = if realign { 11 } else { 10 };
+    // 1. NNI attachment — ONE child draw over the 2(n−3) interchanges (nnAttachmentProposal.sample).
+    let att = match propose_nni_point(&mut || child.random(), history) {
+        Some(a) => a,
+        None => return (mt, NEG_INF, false), // no interchange ⇒ rejectP (no wrapper/forward/select/accept)
+    };
+    let (i, j, x, k, l, n) = (att.i, att.j, att.x, att.k, att.l, att.n);
+    // 2. undated wrapper, inherited pendant: l_lm = rng()·lenLn (1 draw), l_mx = lenJx (no draw).
+    let len_ln = *history.branch_length.get(&make_branch_key(l, n)).unwrap();
+    let len_jx = *history.branch_length.get(&make_branch_key(j, x)).unwrap();
+    let len_ik = *history.branch_length.get(&make_branch_key(i, j)).unwrap()
+        + *history.branch_length.get(&make_branch_key(j, k)).unwrap();
+    let l_lm = child.random() * len_ln;
+    let l_mx = len_jx;
+    let log_q = -(len_ln.ln()); // inherited pendant ⇒ q(l_mx)=0
+    let log_q_tilde = -(len_ik.ln());
+    // 3. forward breakdown — NNI: non-realigning; NNIA: realigning (full envelope).
+    let bd = if realign {
+        prune_graft_align_forward(child, i, j, x, l, n, history, l_lm, l_mx, q, pi, lambda, mu, r_frag, caps)
+    } else {
+        prune_graft_forward(child, i, j, x, l, n, history, l_lm, l_mx, q, pi, lambda, mu, r_frag, caps)
+    };
+    let prior_prime = if bd.valid { log_bl_prior(&bd.h_prime, bl_prior_rate) } else { 0.0 };
+    let prior_hist = log_bl_prior(history, bl_prior_rate);
+    let (log_w, log_w_home) = reattach_weight(&bd, prior_prime, prior_hist, log_q, log_q_tilde);
+    let log_zf = log_w;
+    if !log_zf.is_finite() {
+        return (mt, NEG_INF, false); // no select/accept draw
+    }
+    // 4. MTM select k* ∝ W (K=1 ⇒ index 0) — 1 draw (consumed even though forced).
+    let _target_sel = child.random().ln() + log_zf;
+    let log_zr = log_w_home;
+    if !log_zr.is_finite() {
+        return (mt, NEG_INF, false); // select consumed, no accept draw
+    }
+    // 4b. logAttach = 0 by the 2(n−3) count invariance; reject on a count mismatch (no rng) — TS
+    //     nnAttachmentProposal.logHRContribution THROWS there (unreachable on a valid binary NNI).
+    if enumerate_nni_moves(&history.tree).len() != enumerate_nni_moves(&bd.h_prime.tree).len() {
+        return (mt, NEG_INF, false);
+    }
+    let log_a = log_zf - log_zr; // + logAttach(=0) + hook(=0)
+    // 5. accept — 1 draw, then the post-accept length-cap flip.
+    let accept_draw = child.random().ln();
+    let accepted = accept_draw < log_a && respects_length_cap(&bd.h_prime, &caps);
+    if accepted {
+        *history = bd.h_prime;
+        *cur_ll = engine_full_target(history, q, pi, lambda, mu, r_frag, bl_prior_rate, indel_h);
+    }
+    (mt, log_a, accepted)
+}
+
 #[derive(Serialize)]
 pub struct MoveChainOut {
     pub trace: Vec<MoveTraceRecord>,
@@ -3896,6 +4021,11 @@ pub struct EngineState {
     /// `Some(β)` ⇒ likelihood-weighted ∝exp(β·carried-logSub) (`--reattach-attach likelihood`, β
     /// default 0.1 — the CLI/production default).
     attach_likelihood: Option<f64>,
+    /// NNI (non-realigning nearest-neighbour interchange, `attach:'nn'`) selection weight; 0 ⇒ absent.
+    w_nni: f64,
+    /// NNIA (realigning NNI, `attach:'nn'`, FULL-envelope corner) selection weight; 0 ⇒ absent.
+    /// (realignOnlyWhenNecessary / minimalRealignEnvelope are DEFERRED-BY-NAME — §15 D3/NNI.)
+    w_nnia: f64,
     /// Proposal-length caps (forward `maxProposedNodeLen` guard + post-accept `respectsLengthCap`),
     /// derived once from the initial history — the runner's `maxInternalSeqLenRatio` / `maxSeqLength`
     /// / `maxBranchLength` machinery, applied to every move.
@@ -3912,6 +4042,7 @@ impl EngineState {
         w_align_subtree: f64, subtree_expansion_prob: f64, w_prune_graft: f64,
         max_internal_seq_len_ratio: f64, max_seq_length: f64, max_branch_length: f64,
         w_reattach_mtm: f64, reattach_k: usize, pendant_sigma: f64, attach_likelihood: Option<f64>,
+        w_nni: f64, w_nnia: f64,
     ) -> Self {
         let history = History::from_data(d);
         let indel_h = indel.map(|c| c.h);
@@ -3940,6 +4071,8 @@ impl EngineState {
             reattach_k,
             pendant_sigma,
             attach_likelihood,
+            w_nni,
+            w_nnia,
             caps,
         }
     }
@@ -3957,11 +4090,12 @@ impl EngineState {
     /// `(move_type, logHR, accepted)`.
     pub fn step(&mut self) -> (u8, f64, bool) {
         let EngineState {
-            history, rng, q, pi, lambda, mu, r, cur_ll, log_scale_bound, w_tree_scale, w_branch_slide, bl_prior_rate, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, w_reattach_mtm, reattach_k, pendant_sigma, attach_likelihood, caps,
+            history, rng, q, pi, lambda, mu, r, cur_ll, log_scale_bound, w_tree_scale, w_branch_slide, bl_prior_rate, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, w_reattach_mtm, reattach_k, pendant_sigma, attach_likelihood, w_nni, w_nnia, caps,
         } = self;
         let caps = *caps;
         let (reattach_k, pendant_sigma) = (*reattach_k, *pendant_sigma);
         let attach_likelihood = *attach_likelihood;
+        let (w_nni, w_nnia) = (*w_nni, *w_nnia);
         let indel_h = indel.map(|c| c.h);
         let (w_kappa, w_rate, w_r) = match indel {
             Some(c) => (c.w_kappa, c.w_rate, c.w_r),
@@ -3970,7 +4104,7 @@ impl EngineState {
         // Total weight + the selection draw, then accumulate in selectMove order: alignSubtree (wAS)
         // first, then alignBranch (wAB), alignNode (wAN), pruneGraft (wPG), treeScale (wTS), branchSlide
         // (wBS), reattachMtm (wSPM — after wBS per the runner's selectMove), term-ops.
-        let total = *w_align_subtree + *w_align_branch + *w_align_node + *w_prune_graft + *w_tree_scale + *w_branch_slide + *w_reattach_mtm + w_kappa + w_rate + w_r;
+        let total = *w_align_subtree + *w_align_branch + *w_align_node + *w_prune_graft + w_nnia + w_nni + *w_tree_scale + *w_branch_slide + *w_reattach_mtm + w_kappa + w_rate + w_r;
         let sel = rng.random() * total;
         let mut acc_w = *w_align_subtree;
         if sel < acc_w {
@@ -3998,6 +4132,20 @@ impl EngineState {
             let seed = (rng.random() * 4294967296.0).floor() as u32;
             let mut child = MersenneTwister::new(seed);
             return prune_graft_move(history, cur_ll, &mut child, q, pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, caps, attach_likelihood);
+        }
+        // NNIA (wNNIA) then NNI (wNNI) — selectMove order: after pruneGraft, before treeScale.  Both fork
+        // a child rng (1 chain draw) then run the K=1 inherited-pendant nn-attach move (realign=true/false).
+        acc_w += w_nnia;
+        if sel < acc_w {
+            let seed = (rng.random() * 4294967296.0).floor() as u32;
+            let mut child = MersenneTwister::new(seed);
+            return nni_move_impl(history, cur_ll, &mut child, q, pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, caps, true);
+        }
+        acc_w += w_nni;
+        if sel < acc_w {
+            let seed = (rng.random() * 4294967296.0).floor() as u32;
+            let mut child = MersenneTwister::new(seed);
+            return nni_move_impl(history, cur_ll, &mut child, q, pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, caps, false);
         }
         acc_w += *w_tree_scale;
         if sel < acc_w {
@@ -4092,8 +4240,9 @@ pub fn engine_move_chain(
     w_align_subtree: f64, subtree_expansion_prob: f64, w_prune_graft: f64,
     max_internal_seq_len_ratio: f64, max_seq_length: f64, max_branch_length: f64,
     w_reattach_mtm: f64, reattach_k: usize, pendant_sigma: f64, attach_likelihood: Option<f64>,
+    w_nni: f64, w_nnia: f64,
 ) -> MoveChainOut {
-    let mut s = EngineState::new(d, q_row_major, pi, lambda, mu, r, seed, log_scale_bound, w_tree_scale, w_branch_slide, bl_prior_rate, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, max_internal_seq_len_ratio, max_seq_length, max_branch_length, w_reattach_mtm, reattach_k, pendant_sigma, attach_likelihood);
+    let mut s = EngineState::new(d, q_row_major, pi, lambda, mu, r, seed, log_scale_bound, w_tree_scale, w_branch_slide, bl_prior_rate, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, max_internal_seq_len_ratio, max_seq_length, max_branch_length, w_reattach_mtm, reattach_k, pendant_sigma, attach_likelihood, w_nni, w_nnia);
     let mut trace = Vec::with_capacity(n);
     for _ in 0..n {
         let (move_type, log_hr, accepted) = s.step();
@@ -4203,7 +4352,7 @@ mod tests {
             }
         }
         let pi = vec![0.25; a];
-        let out = engine_move_chain(&d, &q, &pi, 0.05, 0.06, 0.4, 999, 200, 1.0, 1.0, 0.1, None, None, 0.0, 0.0, 0.0, 0.5, 0.0, f64::INFINITY, f64::INFINITY, f64::INFINITY, 0.0, 4, 1.0, None);
+        let out = engine_move_chain(&d, &q, &pi, 0.05, 0.06, 0.4, 999, 200, 1.0, 1.0, 0.1, None, None, 0.0, 0.0, 0.0, 0.5, 0.0, f64::INFINITY, f64::INFINITY, f64::INFINITY, 0.0, 4, 1.0, None, 0.0, 0.0);
         assert_eq!(out.trace.len(), 200);
         let n_acc = out.trace.iter().filter(|t| t.accepted).count();
         assert!(n_acc > 0 && n_acc < 200, "trajectory should accept AND reject (got {n_acc}/200)");
@@ -4217,7 +4366,7 @@ mod tests {
         // With an Exp(rate) per-branch length prior the chain still runs a valid native
         // trajectory (the prior shortens branches ⇒ a different accept path), and the
         // prior term is exactly `Σ_b [ln(rate) − rate·ℓ_b]`.
-        let out_bl = engine_move_chain(&d, &q, &pi, 0.05, 0.06, 0.4, 999, 200, 1.0, 1.0, 0.1, Some(10.0), None, 0.0, 0.0, 0.0, 0.5, 0.0, f64::INFINITY, f64::INFINITY, f64::INFINITY, 0.0, 4, 1.0, None);
+        let out_bl = engine_move_chain(&d, &q, &pi, 0.05, 0.06, 0.4, 999, 200, 1.0, 1.0, 0.1, Some(10.0), None, 0.0, 0.0, 0.0, 0.5, 0.0, f64::INFINITY, f64::INFINITY, f64::INFINITY, 0.0, 4, 1.0, None, 0.0, 0.0);
         let n_acc_bl = out_bl.trace.iter().filter(|t| t.accepted).count();
         assert!(n_acc_bl > 0 && n_acc_bl < 200, "bl-prior trajectory degenerate ({n_acc_bl}/200)");
         for &(_, _, l) in &out_bl.final_branch_lengths {
@@ -4257,7 +4406,7 @@ mod tests {
         let pi = vec![0.25; a];
         let indel = Some(IndelMoveCfg { h: 1.0, w_kappa: 1.0, w_rate: 1.0, w_r: 1.0 });
         // λ<μ start (κ=0.8), so the prior support is satisfied at init.
-        let out = engine_move_chain(&d, &q, &pi, 0.08, 0.10, 0.4, 314, 300, 1.0, 1.0, 0.1, None, indel, 0.0, 0.0, 0.0, 0.5, 0.0, f64::INFINITY, f64::INFINITY, f64::INFINITY, 0.0, 4, 1.0, None);
+        let out = engine_move_chain(&d, &q, &pi, 0.08, 0.10, 0.4, 314, 300, 1.0, 1.0, 0.1, None, indel, 0.0, 0.0, 0.0, 0.5, 0.0, f64::INFINITY, f64::INFINITY, f64::INFINITY, 0.0, 4, 1.0, None, 0.0, 0.0);
         assert_eq!(out.trace.len(), 300);
         // all five move types are reachable; the three indel axes actually fired.
         for mt in [2u8, 3, 4] {
@@ -4304,7 +4453,7 @@ mod tests {
         }
         let pi = vec![0.25; a];
         // w_align_branch = 1, all other move weights 0 ⇒ every step is alignBranch.
-        let out = engine_move_chain(&d, &q, &pi, 0.05, 0.06, 0.4, 424242, 150, 0.0, 0.0, 0.1, None, None, 1.0, 0.0, 0.0, 0.5, 0.0, f64::INFINITY, f64::INFINITY, f64::INFINITY, 0.0, 4, 1.0, None);
+        let out = engine_move_chain(&d, &q, &pi, 0.05, 0.06, 0.4, 424242, 150, 0.0, 0.0, 0.1, None, None, 1.0, 0.0, 0.0, 0.5, 0.0, f64::INFINITY, f64::INFINITY, f64::INFINITY, 0.0, 4, 1.0, None, 0.0, 0.0);
         assert_eq!(out.trace.len(), 150);
         assert!(out.trace.iter().all(|t| t.move_type == 5), "not all alignBranch");
         let n_acc = out.trace.iter().filter(|t| t.accepted).count();

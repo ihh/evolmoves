@@ -546,11 +546,43 @@ DIVERGENCE = a real input makes Rust ≠ runMCMC (must fix or defer-by-name). Or
     host-side coercion (`options-spec.ts` `--pendant-sigma` default) lives at the CLI boundary; the Rust
     engine takes σ as a plain arg (σ≤0 would need the coercion) — deferred to the P3 native runner/CLI
     (the WASM path takes the already-coerced σ from TS).  **C** — the `isValidHistory` post-accept-check
-    gap (B7 below) also applies to `reattach_weight`/`reattach_mtm_move` (they gate on `bd.valid`, not
-    `!isValidHistory(h_prime)`); unreachable on valid binary-tree SPR, name-deferred with B7.
-  - DEFERRED-BY-NAME (the non-default reattachMtm options): attach='nn' (distance-weighted, D3 defers it);
+    gap (B7 below) also applies to `reattach_weight`/`reattach_mtm_move`/`nni_move_impl` (they gate on
+    `bd.valid`, not `!isValidHistory(h_prime)`); unreachable on valid binary-tree SPR/NNI, name-deferred with B7.
+  - DEFERRED-BY-NAME (the non-default reattachMtm options): attach='nn' (the SEPARATE NNI policy — now
+    SHIPPED, see the NNI entry below); attach='likelihood' is SHIPPED (D3); attach distance-weighted
+    (`{reach,decay}` — the slideNode/slideNodeAlign policy, not ported — those moves aren't ported);
     minimalRealignEnvelope/flankErode; opts.dated (Mode-2); opts.batch (BMTR); deferPendant; terms/hook
-    (D4); realignOnlyWhenNecessary; non-default pendant='inherited'. (attach='likelihood' is now SHIPPED — D3.)
+    (D4); realignOnlyWhenNecessary; non-default pendant='inherited'.
+- **[NNI] `nni` + `nniAlign` — SHIPPED 2026-09-25.** The two nearest-neighbour-interchange moves =
+  `reattachMTMProposal {K:1, pendant:'inherited', attach:'nn'}` (`core-moves.ts:318-342`). NNI (MT=10,
+  non-realigning) + NNIA (MT=11, realigning). Bit-identical to runMCMC on the 4/6/8-taxon × DNA/protein
+  matrix (0 selection/accept mismatches, final MSA + branch lengths BIT-IDENTICAL, maxHRΔ≤8.5e-14).
+  - `enumerate_nni_moves` (port of `enumerateNNIMoves`): edge-first, canonical — each INTERNAL edge (a,b)
+    (both degree≥3) → prune a's smallest non-b neighbour `x`, graft onto b's two non-a neighbours via
+    `orient_gibbs_target` ⇒ the 2(n−3) interchanges (NOT a distance-1 filter of the SPR set — `nniOnly` is
+    dead). `propose_nni_point` (port of `nnAttachmentProposal.sample`): ONE rng draw (vs uniform SPR's 3);
+    empty set ⇒ None, no draw. `nni_move_impl` (MT 10/11) = the `prune_graft_move` structure (K=1,
+    inherited pendant, `log_zr = log_w_home`, no reverse trials/orient) with the 1-draw nn attachment; the
+    forward is `prune_graft_forward` (nni) / `prune_graft_align_forward` (nniAlign); `logAttach = 0` with
+    the 2(n−3) count-invariant reject (TS `nnAttachmentProposal.logHRContribution` THROWS on a count
+    mismatch — unreachable on a valid binary NNI). Reuses `reattach_weight` verbatim. selectMove: `w_nnia`
+    then `w_nni`, after `w_prune_graft`, before `w_tree_scale`.
+  - Gate (`engine-logsub-parity.test.ts` 'P2 (NNI)'): nni + nniAlign vs runMCMC on DNA-4 + protein-6/8.
+    DNA-4 (gappedDna's degree-2 root ⇒ 0 both-degree-3 edges ⇒ 0 interchanges) exercises the empty-set
+    reject path in rng lockstep (0.00e+0); protein accepts (nni 27/21, nniAlign 11/19).
+  - **★ SCOPE HONESTY (moderate, reviewer-quantified): NNIA ports only the FULL-envelope corner
+    (`realignOnlyWhenNecessary=false`).** The LIVE CLI default is `realignOnlyWhenNecessary=TRUE`
+    (`options-spec.ts` `--no-realign-only-when-necessary`, default ON; `core-moves.ts:328` `?? true`) — the
+    F2.10 Part-1 downgrade that switches NNIA's forward to the non-realigning `pruneGraftForward` whenever
+    `allMatchesPersistent(history,att)` (common for local NNI). The Rust does NOT implement it, so a
+    default `--weight-nnia` run is NOT matched — DEMONSTRATED divergence with the flag left at default:
+    protein-6 accMismatch **28/60, maxHRΔ 17.1 nats**, protein-8 **32/60, 20.7 nats** (final MSA/BL
+    differ). DEFERRED-BY-NAME (a shared F2.10 mechanism — also SPRA; the next NNIA increment). The D3.NNI
+    gate PINS `realignOnlyWhenNecessary:false` + `minimalRealignEnvelope:false` so it matches the ported
+    scope, NOT silently. `minimalRealignEnvelope`'s CLI default IS `false` (options-spec) ⇒ matches Rust at
+    CLI default; only its reattach-config `?? true` (core-moves.ts:329, inert at CLI default) differs. NNI
+    (non-realigning) has NO such flag ⇒ fully CLI-default-faithful. Also deferred-by-name (unreachable):
+    the count-mismatch reject-vs-TS-throw (ROBUSTNESS), `nni_move_impl`'s `isValidHistory` gate (B7).
 
 CONFIG-GATED (real, non-default; Rust silently full-envelopes / ignores rather than reproducing or
 rejecting — each must be reproduced or made a loud reject): `bandWidth` banding + the
@@ -571,7 +603,10 @@ returns `−∞` (⇒ reject) when the forward or reverse target is absent from 
 `logHRContribution` THROWS (mcmc-runner.ts:3840/:3848); the reverse `orient_gibbs_target === None` also
 rejects where TS's non-orientable-reverse path throws. Both UNREACHABLE on a valid binary SPR (the
 selected `(l,n)` is in the forward set by construction; the merged `(i,k)` is always an orientable
-candidate around `(m,x)` in `h′`), but they are loud-error→silent-reject divergences.
+candidate around `(m,x)` in `h′`), but they are loud-error→silent-reject divergences. **NNI addition:**
+`nni_move_impl` returns `−∞` (reject) on a fwd≠rev NNI-count mismatch where TS
+`nnAttachmentProposal.logHRContribution` THROWS (mcmc-runner.ts:506) — UNREACHABLE (NNI preserves node
+degrees ⇒ the 2(n−3) count is invariant on a valid binary tree).
 
 SUBSTITUTION SCOPE (P2-excluded, but the Rust API cannot represent them AND does not reject them —
 must become explicit rejects): mixtures / +Γ / +I / IUPAC-augmented / codon-blocky / non-reversible Q
