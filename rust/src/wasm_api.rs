@@ -1613,6 +1613,11 @@ pub fn engine_move_chain(
     max_internal_seq_len_ratio: f64,
     max_seq_length: f64,
     max_branch_length: f64,
+    // reattachMtm (the default topology mover): selection weight; K (pendantTries, runner default 4);
+    // logNormal-multiplier pendant σ (runner default 1).  0 weight => absent.
+    w_reattach_mtm: f64,
+    reattach_k: usize,
+    pendant_sigma: f64,
 ) -> String {
     match serde_json::from_str::<crate::engine::HistoryData>(history_json) {
         Ok(d) => {
@@ -1623,7 +1628,7 @@ pub fn engine_move_chain(
                 None
             };
             let out = crate::engine::engine_move_chain(
-                &d, q_row_major, pi, lambda, mu, r, seed, n, w_tree_scale, w_branch_slide, log_scale_bound, blp, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, max_internal_seq_len_ratio, max_seq_length, max_branch_length,
+                &d, q_row_major, pi, lambda, mu, r, seed, n, w_tree_scale, w_branch_slide, log_scale_bound, blp, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, max_internal_seq_len_ratio, max_seq_length, max_branch_length, w_reattach_mtm, reattach_k, pendant_sigma,
             );
             serde_json::to_string(&out).unwrap_or_default()
         }
@@ -1918,6 +1923,10 @@ pub fn engine_handle_new(
     max_internal_seq_len_ratio: f64,
     max_seq_length: f64,
     max_branch_length: f64,
+    // reattachMtm: selection weight; K (pendantTries, default 4); logNormal pendant σ (default 1).
+    w_reattach_mtm: f64,
+    reattach_k: usize,
+    pendant_sigma: f64,
 ) -> Option<EngineHandle> {
     let blp = if bl_prior_rate > 0.0 { Some(bl_prior_rate) } else { None };
     let indel = if indel_prior_h > 0.0 {
@@ -1929,7 +1938,7 @@ pub fn engine_handle_new(
         .ok()
         .map(|d| EngineHandle {
             state: crate::engine::EngineState::new(
-                &d, q_row_major, pi, lambda, mu, r, seed, log_scale_bound, w_tree_scale, w_branch_slide, blp, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, max_internal_seq_len_ratio, max_seq_length, max_branch_length,
+                &d, q_row_major, pi, lambda, mu, r, seed, log_scale_bound, w_tree_scale, w_branch_slide, blp, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, max_internal_seq_len_ratio, max_seq_length, max_branch_length, w_reattach_mtm, reattach_k, pendant_sigma,
             ),
         })
 }

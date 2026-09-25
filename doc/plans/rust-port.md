@@ -467,9 +467,42 @@ DIVERGENCE = a real input makes Rust ≠ runMCMC (must fix or defer-by-name). Or
 - **[D4] `terms` / `onHistoryProposed` / Extension-I `candidateFilter`/`candidateScorer`** dropped
   from `prune_graft_move` (no `terms` param) — hook folds a logHR + patches extra on accept
   (rng-budget- and DB-relevant). DEFER-BY-NAME (no production term uses it for the ported moves).
-- **[D5] `reattachMtm` (the DEFAULT topology mover: realign=true w_z weight, K>1 LLW, logNormal-
-  multiplier resampled pendant, minimal-realign envelope) NOT ported** — only the non-realigning
-  K=1/uniform/inherited corner exists. The largest remaining move-layer chunk.
+- **[D5] `reattachMtm` — the UNIFORM-attach corner SHIPPED 2026-09-25 (D5.1+D5.2+D5.3); NOT the CLI
+  default.** ⚠ **Scope-honesty (A′):** `reattachMtm` is the default topology *move* (`--weight-spra-
+  pendant-mtm` default 4), but its ATTACH POLICY has two defaults that differ.  The runMCMC **config**
+  default (`reattachAttach` unset) is `'uniform'` — that is the corner ported + bit-validated here.  The
+  **CLI/production** default is `'likelihood'` (`options-spec.ts` `--reattach-attach default:"likelihood"`,
+  resolved to `cfgAttach='uniform'` in mcmc-runner.ts ONLY when `reattachAttach !== 'likelihood'`).  So
+  **there is NO claim of bit-identity to a default CLI `reattachMtm` run** — the likelihood attach policy
+  (`likelihoodWeightedAttachmentProposal`: ∝exp(β·carried-logSub) selection + a nonzero `logAttach`
+  Hastings term) is **D3-deferred** and unported.  The D5.3 test pins `reattachAttach:'uniform'`
+  explicitly so it can't silently drift onto the unported likelihood path.
+  - The ported corner: realign=true, K=4, logNormal-multiplier-pendant (σ=1), **uniform** attach, full
+    envelope, Mode-1 — bit-identical to runMCMC at that corner.  D5.1 `standard_normal` (resample-loop,
+    distinct from indel `sample_normal`) + `log_normal_multiplier_sample`/`_log_density` (pendant Δ=0
+    over 450 cases).  D5.2 `prune_graft_align_forward` (SplitAndAlign realign + the w_z weight: align
+    densities + pendant-lift-stripped dest/src sums) — breakdown Δ≤1.78e-15, h′ exact, 139 valid moves ×
+    4/6/8-taxon.  D5.3 `reattach_mtm_move` (K=4 MTM select + 3 reverse trials + accept, shared
+    `reattach_weight`) vs runMCMC {reattachMtm, attach:'uniform'} — **DNA-4 + protein-6/8**, 0
+    selection/accept mismatches, final topology + branch lengths + MSA bit-identical, accepts 16/21/16,
+    maxHRΔ≤2.6e-13 (first-run pass).
+  - **reattachMtm review-gate resolutions (2026-09-25, 3-lens audit):** **A′** — the relabel above (the
+    blocker: no false "default CLI" bit-identity claim).  **B1** — D5.3 pins `maxInternalSeqLenRatio:2`
+    (was relying on the runner's `?? 2` default — masking risk).  **B2** — added the DNA-4 rung; the
+    `nAcc>0` guard is protein-gated (DNA-4 rejects heavily — it exercises the reject path).  **B3** —
+    added `nAcc<N` (reject non-vacuity) so accMismatch=0 pins BOTH decisions.  **B4** — added a
+    reattachMtm-specific cap-binding test (maxSeqLength=5 < the 8-taxon seqLen ⇒ the forward guard
+    `max_proposed_node_len > proposal_seq_cap` fires inside `prune_graft_align_forward`; accepts 16→0,
+    accMismatch=0 — the cap machinery inside the realign path is exercised, not just the
+    treeScale/branchSlide/indel arms).  **B5 (NAME-DEFERRED)** — the CLI's `pendantSigma` "0"→1.0
+    host-side coercion (`options-spec.ts` `--pendant-sigma` default) lives at the CLI boundary; the Rust
+    engine takes σ as a plain arg (σ≤0 would need the coercion) — deferred to the P3 native runner/CLI
+    (the WASM path takes the already-coerced σ from TS).  **C** — the `isValidHistory` post-accept-check
+    gap (B7 below) also applies to `reattach_weight`/`reattach_mtm_move` (they gate on `bd.valid`, not
+    `!isValidHistory(h_prime)`); unreachable on valid binary-tree SPR, name-deferred with B7.
+  - DEFERRED-BY-NAME (the non-default reattachMtm options, unchanged from D3/D4/config-gated): attach=
+    'likelihood'/'nn' (**D3** — the CLI default); minimalRealignEnvelope/flankErode; opts.dated (Mode-2);
+    opts.batch (BMTR); deferPendant; terms/hook; realignOnlyWhenNecessary; non-default pendant='inherited'.
 
 CONFIG-GATED (real, non-default; Rust silently full-envelopes / ignores rather than reproducing or
 rejecting — each must be reproduced or made a loud reject): `bandWidth` banding + the

@@ -24,6 +24,12 @@
 //! - TKF92 / Triad transition construction.
 //! - History bookkeeping, MCMC moves, simulator, replica MC³, CLI.
 
+// The entire crate is SAFE Rust — no raw pointers/transmutes/`unsafe` blocks.  Enforce it at
+// compile time so a future edit can't silently introduce `unsafe` (any `unsafe` is now an error).
+// `deny` (not `forbid`) so a scoped `#[allow(unsafe_code)]` remains possible if a generated binding
+// ever needs it.
+#![deny(unsafe_code)]
+
 pub mod dynfield;
 pub mod engine;
 pub mod envelope;

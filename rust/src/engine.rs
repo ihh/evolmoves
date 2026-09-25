@@ -3157,6 +3157,106 @@ fn prune_graft_move(
     (MT, log_a, accepted)
 }
 
+/// reattachMtm — the DEFAULT topology mover (§15 D5): the realign=true, K-try, logNormal-multiplier-
+/// pendant, uniform-attachment corner of `reattachMTMProposal` (ts/mcmc-runner.ts).  Child-rng order:
+/// attachment (3) → K forward trials [each wrapper `l_lm`(1)+pendant `standard_normal` → the realign
+/// forward SamplePaths(4-branch)+SplitAndAlign] → MTM select (1) → K−1 reverse trials [each on H′,
+/// same shape] → accept (1).  W̃(home) of the selected trial seeds the reverse reference set.  logA =
+/// logZF − logZR (+ logAttach=0 uniform).  Reject budget matches TS: logZF non-finite ⇒ reject with
+/// no select/accept draw; select consumed then star-invalid / non-orientable-reverse / logZR
+/// non-finite ⇒ reject with no accept draw.
+#[allow(clippy::too_many_arguments)]
+fn reattach_mtm_move(
+    history: &mut History, cur_ll: &mut f64, child: &mut MersenneTwister,
+    q: &[f64], pi: &[f64], lambda: f64, mu: f64, r_frag: f64,
+    bl_prior_rate: Option<f64>, indel_h: Option<f64>, caps: CapCfg,
+    k_tries: usize, pendant_sigma: f64,
+) -> (u8, f64, bool) {
+    const MT: u8 = 9; // reattachMtm move-type code
+    let att = match propose_attachment_point(&mut || child.random(), history) {
+        Some(a) => a,
+        None => return (MT, NEG_INF, false), // rejectP (no forward/select/accept)
+    };
+    let (i, j, x, k, l, n) = (att.i, att.j, att.x, att.k, att.l, att.n);
+    let prior_hist = log_bl_prior(history, bl_prior_rate);
+
+    // ── K forward trials: undated wrapper (l_lm + logNormal-multiplier pendant) → realign forward.
+    let mut fwd: Vec<(f64, f64, PgaBreakdown)> = Vec::with_capacity(k_tries);
+    for _ in 0..k_tries {
+        let len_ln = *history.branch_length.get(&make_branch_key(l, n)).unwrap();
+        let len_pend = *history.branch_length.get(&make_branch_key(j, x)).unwrap();
+        let len_merge = *history.branch_length.get(&make_branch_key(i, j)).unwrap()
+            + *history.branch_length.get(&make_branch_key(j, k)).unwrap();
+        let l_lm = child.random() * len_ln;
+        let l_mx = log_normal_multiplier_sample(&mut || child.random(), len_pend, pendant_sigma);
+        let log_q = log_normal_multiplier_log_density(l_mx, len_pend, pendant_sigma) - len_ln.ln();
+        let log_q_tilde = log_normal_multiplier_log_density(len_pend, l_mx, pendant_sigma) - len_merge.ln();
+        let bd = prune_graft_align_forward(child, i, j, x, l, n, history, l_lm, l_mx, q, pi, lambda, mu, r_frag, caps);
+        let prior_prime = if bd.valid { log_bl_prior(&bd.h_prime, bl_prior_rate) } else { 0.0 };
+        let (log_w, log_w_home) = reattach_weight(&bd, prior_prime, prior_hist, log_q, log_q_tilde);
+        fwd.push((log_w, log_w_home, bd));
+    }
+    let log_ws: Vec<f64> = fwd.iter().map(|f| f.0).collect();
+    let log_zf = log_sum_exp(&log_ws);
+    if !log_zf.is_finite() {
+        return (MT, NEG_INF, false); // rejectP (no select/accept draw)
+    }
+    // ── MTM select k* ∝ W (1 draw).
+    let target_sel = child.random().ln() + log_zf;
+    let mut acc = NEG_INF;
+    let mut star_idx = fwd.len() - 1;
+    for t in 0..fwd.len() {
+        acc = log_sum_exp(&[acc, log_ws[t]]);
+        if acc >= target_sel {
+            star_idx = t;
+            break;
+        }
+    }
+    if !fwd[star_idx].2.valid {
+        return (MT, NEG_INF, false); // star invalid: select consumed, no accept draw
+    }
+    let star_log_w_home = fwd[star_idx].1;
+    let h_prime = fwd[star_idx].2.h_prime.clone();
+
+    // ── Reverse reference set: home stratum (selected W̃) + K−1 reverse trials grafting x onto (i,k).
+    let ik_key = make_branch_key(i, k);
+    let mut neigh_r = neighbours_of(j, &h_prime.tree);
+    neigh_r.sort_unstable();
+    let oriented_r = match orient_gibbs_target(&h_prime.tree, j, x, &neigh_r, ik_key) {
+        Some(o) => o,
+        None => return (MT, NEG_INF, false), // non-orientable reverse (TS throws→reject): no accept draw
+    };
+    let (ir, kr, lr, nr) = oriented_r;
+    let prior_hist_hp = log_bl_prior(&h_prime, bl_prior_rate);
+    let mut ref_ws = vec![star_log_w_home];
+    for _ in 0..k_tries.saturating_sub(1) {
+        let len_ln_r = *h_prime.branch_length.get(&make_branch_key(lr, nr)).unwrap();
+        let len_pend_r = *h_prime.branch_length.get(&make_branch_key(j, x)).unwrap();
+        let len_merge_r = *h_prime.branch_length.get(&make_branch_key(ir, j)).unwrap()
+            + *h_prime.branch_length.get(&make_branch_key(j, kr)).unwrap();
+        let l_lm_r = child.random() * len_ln_r;
+        let l_mx_r = log_normal_multiplier_sample(&mut || child.random(), len_pend_r, pendant_sigma);
+        let log_q_r = log_normal_multiplier_log_density(l_mx_r, len_pend_r, pendant_sigma) - len_ln_r.ln();
+        let log_q_tilde_r = log_normal_multiplier_log_density(len_pend_r, l_mx_r, pendant_sigma) - len_merge_r.ln();
+        let bd_r = prune_graft_align_forward(child, ir, j, x, lr, nr, &h_prime, l_lm_r, l_mx_r, q, pi, lambda, mu, r_frag, caps);
+        let prior_prime_r = if bd_r.valid { log_bl_prior(&bd_r.h_prime, bl_prior_rate) } else { 0.0 };
+        let (log_w_r, _) = reattach_weight(&bd_r, prior_prime_r, prior_hist_hp, log_q_r, log_q_tilde_r);
+        ref_ws.push(log_w_r);
+    }
+    let log_zr = log_sum_exp(&ref_ws);
+    if !log_zr.is_finite() {
+        return (MT, NEG_INF, false); // select consumed, no accept draw
+    }
+    let log_a = log_zf - log_zr; // + logAttach(=0 uniform) + hook(=0)
+    let accept_draw = child.random().ln();
+    let accepted = accept_draw < log_a && respects_length_cap(&h_prime, &caps);
+    if accepted {
+        *history = h_prime;
+        *cur_ll = engine_full_target(history, q, pi, lambda, mu, r_frag, bl_prior_rate, indel_h);
+    }
+    (MT, log_a, accepted)
+}
+
 #[derive(Serialize)]
 pub struct MoveChainOut {
     pub trace: Vec<MoveTraceRecord>,
@@ -3201,6 +3301,11 @@ pub struct EngineState {
     subtree_expansion_prob: f64,
     /// pruneGraft (non-realigning SPR) selection weight; 0 ⇒ absent.
     w_prune_graft: f64,
+    /// reattachMtm (realign K-try MTM, the DEFAULT topology mover) selection weight; 0 ⇒ absent.
+    w_reattach_mtm: f64,
+    /// reattachMtm K (pendantTries, runner default 4) + the logNormal-multiplier pendant σ (default 1).
+    reattach_k: usize,
+    pendant_sigma: f64,
     /// Proposal-length caps (forward `maxProposedNodeLen` guard + post-accept `respectsLengthCap`),
     /// derived once from the initial history — the runner's `maxInternalSeqLenRatio` / `maxSeqLength`
     /// / `maxBranchLength` machinery, applied to every move.
@@ -3216,6 +3321,7 @@ impl EngineState {
         bl_prior_rate: Option<f64>, indel: Option<IndelMoveCfg>, w_align_branch: f64, w_align_node: f64,
         w_align_subtree: f64, subtree_expansion_prob: f64, w_prune_graft: f64,
         max_internal_seq_len_ratio: f64, max_seq_length: f64, max_branch_length: f64,
+        w_reattach_mtm: f64, reattach_k: usize, pendant_sigma: f64,
     ) -> Self {
         let history = History::from_data(d);
         let indel_h = indel.map(|c| c.h);
@@ -3240,6 +3346,9 @@ impl EngineState {
             w_align_subtree,
             subtree_expansion_prob,
             w_prune_graft,
+            w_reattach_mtm,
+            reattach_k,
+            pendant_sigma,
             caps,
         }
     }
@@ -3257,17 +3366,19 @@ impl EngineState {
     /// `(move_type, logHR, accepted)`.
     pub fn step(&mut self) -> (u8, f64, bool) {
         let EngineState {
-            history, rng, q, pi, lambda, mu, r, cur_ll, log_scale_bound, w_tree_scale, w_branch_slide, bl_prior_rate, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, caps,
+            history, rng, q, pi, lambda, mu, r, cur_ll, log_scale_bound, w_tree_scale, w_branch_slide, bl_prior_rate, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, w_reattach_mtm, reattach_k, pendant_sigma, caps,
         } = self;
         let caps = *caps;
+        let (reattach_k, pendant_sigma) = (*reattach_k, *pendant_sigma);
         let indel_h = indel.map(|c| c.h);
         let (w_kappa, w_rate, w_r) = match indel {
             Some(c) => (c.w_kappa, c.w_rate, c.w_r),
             None => (0.0, 0.0, 0.0),
         };
         // Total weight + the selection draw, then accumulate in selectMove order: alignSubtree (wAS)
-        // first, then alignBranch (wAB), alignNode (wAN), …, treeScale (wTS), branchSlide, term-ops.
-        let total = *w_align_subtree + *w_align_branch + *w_align_node + *w_prune_graft + *w_tree_scale + *w_branch_slide + w_kappa + w_rate + w_r;
+        // first, then alignBranch (wAB), alignNode (wAN), pruneGraft (wPG), treeScale (wTS), branchSlide
+        // (wBS), reattachMtm (wSPM — after wBS per the runner's selectMove), term-ops.
+        let total = *w_align_subtree + *w_align_branch + *w_align_node + *w_prune_graft + *w_tree_scale + *w_branch_slide + *w_reattach_mtm + w_kappa + w_rate + w_r;
         let sel = rng.random() * total;
         let mut acc_w = *w_align_subtree;
         if sel < acc_w {
@@ -3314,6 +3425,14 @@ impl EngineState {
                 }
                 None => (1, f64::NEG_INFINITY, false),
             };
+        }
+        // reattachMtm (wSPM) — the DEFAULT topology mover; selectMove order places it AFTER branchSlide
+        // (the intervening sliceBranch/slideNode weights are 0 here).  Forks a child rng (1 chain draw).
+        acc_w += *w_reattach_mtm;
+        if sel < acc_w {
+            let seed = (rng.random() * 4294967296.0).floor() as u32;
+            let mut child = MersenneTwister::new(seed);
+            return reattach_mtm_move(history, cur_ll, &mut child, q, pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, caps, reattach_k, pendant_sigma);
         }
         // Term-ops (indel slides), in declaration order κ (2), rate (3), r (4).  The
         // runner falls into the LAST term-op on a right-edge rounding, so `r` is the tail.
@@ -3380,8 +3499,9 @@ pub fn engine_move_chain(
     bl_prior_rate: Option<f64>, indel: Option<IndelMoveCfg>, w_align_branch: f64, w_align_node: f64,
     w_align_subtree: f64, subtree_expansion_prob: f64, w_prune_graft: f64,
     max_internal_seq_len_ratio: f64, max_seq_length: f64, max_branch_length: f64,
+    w_reattach_mtm: f64, reattach_k: usize, pendant_sigma: f64,
 ) -> MoveChainOut {
-    let mut s = EngineState::new(d, q_row_major, pi, lambda, mu, r, seed, log_scale_bound, w_tree_scale, w_branch_slide, bl_prior_rate, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, max_internal_seq_len_ratio, max_seq_length, max_branch_length);
+    let mut s = EngineState::new(d, q_row_major, pi, lambda, mu, r, seed, log_scale_bound, w_tree_scale, w_branch_slide, bl_prior_rate, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, max_internal_seq_len_ratio, max_seq_length, max_branch_length, w_reattach_mtm, reattach_k, pendant_sigma);
     let mut trace = Vec::with_capacity(n);
     for _ in 0..n {
         let (move_type, log_hr, accepted) = s.step();
@@ -3491,7 +3611,7 @@ mod tests {
             }
         }
         let pi = vec![0.25; a];
-        let out = engine_move_chain(&d, &q, &pi, 0.05, 0.06, 0.4, 999, 200, 1.0, 1.0, 0.1, None, None, 0.0, 0.0, 0.0, 0.5, 0.0, f64::INFINITY, f64::INFINITY, f64::INFINITY);
+        let out = engine_move_chain(&d, &q, &pi, 0.05, 0.06, 0.4, 999, 200, 1.0, 1.0, 0.1, None, None, 0.0, 0.0, 0.0, 0.5, 0.0, f64::INFINITY, f64::INFINITY, f64::INFINITY, 0.0, 4, 1.0);
         assert_eq!(out.trace.len(), 200);
         let n_acc = out.trace.iter().filter(|t| t.accepted).count();
         assert!(n_acc > 0 && n_acc < 200, "trajectory should accept AND reject (got {n_acc}/200)");
@@ -3505,7 +3625,7 @@ mod tests {
         // With an Exp(rate) per-branch length prior the chain still runs a valid native
         // trajectory (the prior shortens branches ⇒ a different accept path), and the
         // prior term is exactly `Σ_b [ln(rate) − rate·ℓ_b]`.
-        let out_bl = engine_move_chain(&d, &q, &pi, 0.05, 0.06, 0.4, 999, 200, 1.0, 1.0, 0.1, Some(10.0), None, 0.0, 0.0, 0.0, 0.5, 0.0, f64::INFINITY, f64::INFINITY, f64::INFINITY);
+        let out_bl = engine_move_chain(&d, &q, &pi, 0.05, 0.06, 0.4, 999, 200, 1.0, 1.0, 0.1, Some(10.0), None, 0.0, 0.0, 0.0, 0.5, 0.0, f64::INFINITY, f64::INFINITY, f64::INFINITY, 0.0, 4, 1.0);
         let n_acc_bl = out_bl.trace.iter().filter(|t| t.accepted).count();
         assert!(n_acc_bl > 0 && n_acc_bl < 200, "bl-prior trajectory degenerate ({n_acc_bl}/200)");
         for &(_, _, l) in &out_bl.final_branch_lengths {
@@ -3545,7 +3665,7 @@ mod tests {
         let pi = vec![0.25; a];
         let indel = Some(IndelMoveCfg { h: 1.0, w_kappa: 1.0, w_rate: 1.0, w_r: 1.0 });
         // λ<μ start (κ=0.8), so the prior support is satisfied at init.
-        let out = engine_move_chain(&d, &q, &pi, 0.08, 0.10, 0.4, 314, 300, 1.0, 1.0, 0.1, None, indel, 0.0, 0.0, 0.0, 0.5, 0.0, f64::INFINITY, f64::INFINITY, f64::INFINITY);
+        let out = engine_move_chain(&d, &q, &pi, 0.08, 0.10, 0.4, 314, 300, 1.0, 1.0, 0.1, None, indel, 0.0, 0.0, 0.0, 0.5, 0.0, f64::INFINITY, f64::INFINITY, f64::INFINITY, 0.0, 4, 1.0);
         assert_eq!(out.trace.len(), 300);
         // all five move types are reachable; the three indel axes actually fired.
         for mt in [2u8, 3, 4] {
@@ -3592,7 +3712,7 @@ mod tests {
         }
         let pi = vec![0.25; a];
         // w_align_branch = 1, all other move weights 0 ⇒ every step is alignBranch.
-        let out = engine_move_chain(&d, &q, &pi, 0.05, 0.06, 0.4, 424242, 150, 0.0, 0.0, 0.1, None, None, 1.0, 0.0, 0.0, 0.5, 0.0, f64::INFINITY, f64::INFINITY, f64::INFINITY);
+        let out = engine_move_chain(&d, &q, &pi, 0.05, 0.06, 0.4, 424242, 150, 0.0, 0.0, 0.1, None, None, 1.0, 0.0, 0.0, 0.5, 0.0, f64::INFINITY, f64::INFINITY, f64::INFINITY, 0.0, 4, 1.0);
         assert_eq!(out.trace.len(), 150);
         assert!(out.trace.iter().all(|t| t.move_type == 5), "not all alignBranch");
         let n_acc = out.trace.iter().filter(|t| t.accepted).count();
