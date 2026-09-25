@@ -612,6 +612,21 @@ DIVERGENCE = a real input makes Rust ≠ runMCMC (must fix or defer-by-name). Or
   exercises the adaptation directly (maxRateΔ=0.00e+0). DEFERRED-BY-NAME: `burnIn>0`'s MULTIPLE
   hundred-boundary adaptations (the engine has no burnIn param — hardcoded 0). LESSON: a per-move
   isolation gate is insufficient — cross-move chains expose adaptation/state-carry bugs.
+- **[+I likelihood, increment 1a] rate-MIXTURE Felsenstein — the +I 2-class likelihood SHIPPED
+  byte-identical 2026-09-25.** The first lift of the single-Q SUBSTITUTION-SCOPE contract (below): the
+  probspace kernel `column_log_prob_probspace` was ALREADY block-diagonal/augmented-alphabet capable, so
+  the only gap was `build_felsenstein_params` (single class). Added `build_felsenstein_params_mixture`
+  (C-block augmented `C·A` params: `Scaled(s)` blocks build `ReversibleExp` on the scaled generator
+  constructed EXACTLY as TS `scaleDenseRateMatrix` — off-diag ×s + `diag=−Σ_{j≠i}`, so byte-identical +
+  the P0.3 scale-then-exp discipline holds; the `Invariant` block is the identity log-transition
+  special-case, NOT the degenerate zero-matrix eigensolve; `log_pi[c·A+i]=ln(w_c·π_i)`, invariant-FIRST
+  ordering) + `log_sub_history_mixture` + `engine_log_sub_invariable(h,q,pi,p_inv)`. Gate: vs TS
+  `computeLogSub` on the `tkf92ParamsFromState` +I BlockyRateMatrix over p_inv ∈ {0,0.05,0.2,0.5,0.8},
+  **0.00e+0 on 4/6/8-taxon × DNA/protein** (byte-identical, incl. the invScale=1/(1−p_inv) MrBayes
+  rescale). A single `Scaled(1.0)` block ≡ `build_felsenstein_params` (single-class path UNTOUCHED,
+  byte-identical). NEXT: the `pInvSlide` MOVE (1b — thread p_inv into engine state + engine_full_target +
+  the accept-path mixture rebuild + Beta-init) and +Γ (the K-block mixture reuses this builder + adds
+  `yangGammaRates`/incomplete-Γ + the `alphaSlide`).
 
 CONFIG-GATED (real, non-default; Rust silently full-envelopes / ignores rather than reproducing or
 rejecting — each must be reproduced or made a loud reject): `bandWidth` banding + the

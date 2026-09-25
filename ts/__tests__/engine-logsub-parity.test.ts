@@ -11,7 +11,7 @@ import { makeCarriedCLVScorer } from '../carried-clv';
 import { logHistoryRootPSWM } from '../felsenstein';
 import { Alphabet, createDummyAlphabetMapping } from '../sequence';
 import { DenseRateMatrix } from '../submat';
-import { TKF92Params, TKF92IndelParams } from '../tkf';
+import { TKF92Params, TKF92IndelParams, tkf92ParamsFromState } from '../tkf';
 import { computeLogSub, computeLogIndel, BranchSliding, AlignNodes, logAlignNodesProb, SamplePaths, logSampledPathsProb, branchAncDesc, BranchPaths, pruneGraftForward, pruneGraftAlignForward } from '../mcmc';
 import { DeleteBranch } from '../history';
 import { TriadHMM, TriadElim, TriadForwardMatrix, TriadRestoreNullState } from '../tkf';
@@ -2059,6 +2059,45 @@ describe('P2 (MIXED) — full ported move set interleaved == real runMCMC (selec
       expect(pwMismatch).toBe(0);        // final MSA bit-identical
       expect(seen.size).toBeGreaterThanOrEqual(5);   // non-vacuity: many move types actually fired
       expect(nAcc).toBeGreaterThan(0);
+    });
+  }
+});
+
+// P2 (+I likelihood, increment 1a) — the invariable-sites rate-mixture logSub in Rust ==
+// TS computeLogSub over the +I blocky matrix, at a range of FIXED p_inv.  This is the first step of
+// the +Γ/+I rate-mixture likelihood extension: engine_log_sub_invariable builds the 2-class augmented
+// (2·A) Felsenstein [Invariant(p_inv), Scaled(1/(1−p_inv), 1−p_inv)] and peels it via the (already
+// block-aware) column_log_prob_probspace.  The TS reference is the production fold
+// (tkf92ParamsFromState with rates.invariantFraction) → BlockyRateMatrix → computeLogSub.  Byte-identity
+// hinges on the scale-then-exp discipline (build ReversibleExp on Q·invScale, not base-Q at length
+// invScale·t).  p_inv=0 is the single-class anchor (== engine_log_sub).
+describe('P2 (+I) — engine_log_sub_invariable == TS computeLogSub with +I (fixed p_inv)', () => {
+  const mod = getWasmModuleSync() as unknown as {
+    engine_log_sub_invariable?: (j: string, q: Float64Array, pi: Float64Array, pInv: number) => number;
+  } | null;
+  if (!mod || typeof mod.engine_log_sub_invariable !== 'function') {
+    test.skip('WASM engine_log_sub_invariable unavailable — build with `npm run build:wasm`', () => {});
+    return;
+  }
+  for (const cse of CASES) {
+    test(`${cse.name}: +I logSub matches TS over p_inv ∈ {0,0.05,0.2,0.5,0.8}`, () => {
+      const h0 = cse.hist();
+      const rm = cse.rm();
+      const { q, pi } = qFlatAndPi(rm);
+      const hjson = serializeHistory(h0);
+      let maxErr = 0;
+      for (const pInv of [0, 0.05, 0.2, 0.5, 0.8]) {
+        const extra = new Map<string, { kind: string; value: unknown }>();
+        if (pInv > 0) extra.set('rates.invariantFraction', { kind: 'RealArray', value: [pInv] });
+        const mix = tkf92ParamsFromState(extra, { sub: rm, indel: INDEL } as TKF92Params);
+        const ts = computeLogSub(h0, mix.sub);
+        const rs = mod.engine_log_sub_invariable!(hjson, q, pi, pInv);
+        if (Number.isFinite(ts) && Number.isFinite(rs)) maxErr = Math.max(maxErr, Math.abs(ts - rs));
+        else expect(Number.isFinite(ts)).toBe(Number.isFinite(rs));
+      }
+      // eslint-disable-next-line no-console
+      console.log(`[engine-invariable ${cse.name}] maxErr=${maxErr.toExponential(2)}`);
+      expect(maxErr).toBeLessThan(1e-9);
     });
   }
 });
