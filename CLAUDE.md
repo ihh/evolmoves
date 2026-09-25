@@ -174,10 +174,19 @@ Recent landmarks (do **not** re-open these as if open — they are done):
   arm (selectMove `wAN` after `wAB`; default 0 ⇒ byte-identical). Gate: 40-iter chain vs `runMCMC {alignNode:1}`,
   full envelope, burnIn:0 — **0 selection/accept mismatches, logHR Δ≤7.8e-14, final MSA BIT-IDENTICAL** (DNA +
   protein; protein accepts 14/40, DNA rejects 40/40 and TS agrees). Passed parity on the first run.
+- **★ The general alignSubtree MOVE SHIPPED — the align-move family COMPLETE, all bit-identical to runMCMC
+  (2026-09-24).** `sample_subtree` (+ `fisher_yates_shuffle`) — random connected subtree, validated bit-identical
+  over 120 seed×p×fixture cases; `align_subtree_record_splits` (general N-iter peel) + `align_subtree_rewind_splits`
+  (general reverse replay) + `align_subtree_move` (SampleSubtree → SamplePaths → peel → rewind → augmented-MH H-R).
+  `w_align_subtree`/`subtree_expansion_prob` step arm (selectMove `wAS` first). Gate: 40-iter chain vs
+  `runMCMC {alignSubtree:1}`, expansionProb 0.5, full envelope, burnIn:0 — **0 selection/accept mismatches (incl.
+  structural rejects), logHR Δ≤8.9e-14, final MSA BIT-IDENTICAL** (DNA 8/40 + protein 12/40 accept). First-run pass.
+  So all THREE realign moves (**alignBranch, alignNode, alignSubtree**) are in the Rust engine, bit-identical to
+  production — the entire SMIDE + triad + history-surgery + augmented-MH machinery.
 - **Remaining P2:** reattachMtm/NNI (topology moves — a different machinery: reattach/MTM + attachment proposal +
-  the pruned-subtree peel); the general `alignSubtree` (random-subtree SampleSubtree + arbitrary-depth peel/rewind
-  — the 2-iter core is done); substitution PARAMETER moves (GTR block-Gibbs, +Γ, +I); indel-slide adaptation +
-  non-default kappaRange; IUPAC/mixtures; a fixed shared summation order for byte-identical audit parity (→ P3,
+  the pruned-subtree peel + carried-CLV); substitution PARAMETER moves (GTR block-Gibbs, +Γ, +I); indel-slide
+  adaptation + non-default kappaRange; IUPAC/mixtures; a fixed shared summation order for byte-identical audit
+  parity (→ P3,
   the runner + native CLI in Rust).
 
 ### ⚠ The "EvolMoves mixes topology worse than BAli-Phy" claim is a FALSE ALARM — do NOT re-open (2026-09-24)
