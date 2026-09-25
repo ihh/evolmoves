@@ -49,7 +49,7 @@ references** (grep `doc/`, `CLAUDE.md`, `README.md`, code comments) when you mov
 
 ## Current state (last updated 2026-09-25)
 
-The MCMC kernel is validated and the fast suite (`npm test`) is fully green (~2913 tests / 327 suites, ~5 min; `ledger-dynamodb-store` skips all its tests and can keep jest from exiting — kill it if the summary never prints).
+The MCMC kernel is validated and the fast suite (`npm test`) is fully green (~2916 tests / 327 suites, ~5 min; `ledger-dynamodb-store` skips all its tests and can keep jest from exiting — kill it if the summary never prints).
 Four env-dependent suites are now EXCLUDED from the default run (they failed on optional setup, never on kernel
 changes — the chronic "4 failed suites" noise): `benchmarks.test` (needs fixtures on disk), `ledger-sqlite-store`
 (needs the `better-sqlite3` native binding), `mcp-server` (needs the `@modelcontextprotocol/sdk` dev-dep), and
@@ -250,11 +250,24 @@ Recent landmarks (do **not** re-open these as if open — they are done):
   protein-8** than TS `runMCMC` (per-move JS + per-kernel crossings) on the full mixed move set —
   validating "move the ENGINE into Rust, not just the kernels." Already this fast WITHOUT the deferred
   carried-CLV per-column memo. Repeatable: `ts/experiments/engine-vs-ts-bench.ts` (run CPU-isolated).
-- **Remaining P2:** substitution PARAMETER moves (GTR block-Gibbs, +Γ, +I — each has an adaptive slide
-  width, so port its adaptation + validate at N>99 in a mixed chain, per the σ-adaptation lesson);
-  non-default kappaRange; IUPAC/mixtures; the `minimalRealignEnvelope` opt-in (Part-2, not a CLI-default);
-  burnIn>0 adaptation; a fixed shared summation order for byte-identical audit parity (→ P3, the runner +
-  native CLI in Rust).
+- **★ +I / +Γ likelihood + moves SHIPPED (2026-09-25).** The rate-MIXTURE (+I invariant-sites, +Γ
+  discretised-Γ, +I+G) substitution likelihood is byte-identical (`engine_log_sub_invariable` /
+  `engine_log_sub_gamma` vs TS `computeLogSub` = **0.00e+0** on 4/6/8-taxon × DNA/protein; `rust/src/gamma.rs`
+  ports the Yang rates + Lanczos logΓ + NR incomplete-Γ; the byte-identity hinged on `log_pi=ln(w·π)`,
+  the product-then-ln, matching TS `eqmProbs.map(ln)`). The two moves — `pInvSlide` (logit-RW) +
+  `alphaSlide` (log-RW) — are ported as TERM operators (a Copy `SubModel` threaded through every move +
+  `engine_full_target`, which folds the +I Beta / +Γ Exp(α) priors): a treeScale+branchSlide+pInvSlide+
+  alphaSlide chain vs the REAL runMCMC is **0 selection/accept mismatches, final (p_inv, α) + branch
+  lengths BIT-IDENTICAL**, logHR Δ~1e-14 (the trace grouping, same as every P2 move). Non-adapting slides
+  ⇒ no σ-adaptation needed (unlike indel). rust-port.md §15 [1b/2b]. Adversarial-review-gated.
+- **Remaining P2:** the **GTR block-Gibbs** substitution sampler (freq default + exch — Holmes-Rubin
+  data-informed: reuse `holmes_rubin.rs` E-step + net-new Marsaglia-Tsang gamma/Dirichlet + uniformization
+  α + K/S adaptation, so validate at N>99 in a mixed chain per the σ-adaptation lesson); **mixture ×
+  align/topology co-sampling** (DEFERRED-BY-NAME — the +I/+Γ accept is mixture-correct but the realign
+  PROPOSAL scoring still uses single-Q, so `--sample-gamma`+align, a CLI default combo, is not yet
+  bit-identical — needs the mixture-aware emission profile / carried-CLV scorer); non-default kappaRange;
+  IUPAC/mixtures; the `minimalRealignEnvelope` opt-in (Part-2, not a CLI-default); burnIn>0 adaptation; a
+  fixed shared summation order for byte-identical audit parity (→ P3, the runner + native CLI in Rust).
 
 ### ⚠ The "EvolMoves mixes topology worse than BAli-Phy" claim is a FALSE ALARM — do NOT re-open (2026-09-24)
 - **Canonical:** `doc/findings/baliphy-mixing-gap-false-alarm-2026-09-24.md`. Every time this is traced, EvolMoves

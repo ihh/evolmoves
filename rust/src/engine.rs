@@ -343,8 +343,8 @@ struct MixtureBlock {
 /// — the P0.3 scale-then-exp discipline (NOT base-Q at length s·t, which forms the eigen-product in a
 /// different order ⇒ last-ULP drift).  The `Invariant` block is the identity log-transition (0 on the
 /// diagonal, −∞ off) — NOT fed through `ReversibleExp` (the zero-matrix eigensolve is degenerate).
-/// `log_pi[c·A+i] = ln(weight_c) + ln(π_i)`.  A single `Scaled(1.0)` block at weight 1 is byte-identical
-/// to [`build_felsenstein_params`] (Q·1 ≡ Q, ln(1·π) = ln π).
+/// `log_pi[c·A+i] = ln(weight_c · π_i)` (the PRODUCT then ln, per TS — see the body).  A single
+/// `Scaled(1.0)` block at weight 1 is byte-identical to [`build_felsenstein_params`] (Q·1 ≡ Q, ln(1·π) = ln π).
 fn build_felsenstein_params_mixture(
     h: &History, root: Node, q_row_major: &[f64], pi: &[f64], blocks: &[MixtureBlock],
 ) -> (FelsensteinParams, ProbspaceBranchMatrices) {
@@ -476,15 +476,8 @@ fn log_sub_history_mixture(h: &History, q_row_major: &[f64], pi: &[f64], blocks:
 /// blocky matrix with `rates.invariantFraction = p_inv`.  `p_inv=0` ⇒ single-class (== engine_log_sub).
 pub fn engine_log_sub_invariable(d: &HistoryData, q_row_major: &[f64], pi: &[f64], p_inv: f64) -> f64 {
     let h = History::from_data(d);
-    if p_inv <= 0.0 {
-        return log_sub_history(&h, q_row_major, pi);
-    }
-    let inv_scale = 1.0 / (1.0 - p_inv);
-    let blocks = [
-        MixtureBlock { kind: RateBlockKind::Invariant, weight: p_inv },
-        MixtureBlock { kind: RateBlockKind::Scaled(inv_scale), weight: 1.0 - p_inv },
-    ];
-    log_sub_history_mixture(&h, q_row_major, pi, &blocks)
+    // +I alone == the k=1 gamma case: MixtureCfg::blocks gives [Invariant(p_inv), Scaled(1/(1−p_inv), 1−p_inv)].
+    log_sub_history_mix(&h, q_row_major, pi, MixtureCfg { p_inv, gamma_alpha: 0.0, gamma_k: 1 })
 }
 
 /// WASM/test entry: `logSub` under the discretised-Γ (+Γ) rate mixture — K classes with Yang-median
@@ -496,21 +489,155 @@ pub fn engine_log_sub_invariable(d: &HistoryData, q_row_major: &[f64], pi: &[f64
 /// (/`rates.invariantFraction`).
 pub fn engine_log_sub_gamma(d: &HistoryData, q_row_major: &[f64], pi: &[f64], alpha: f64, k: usize, p_inv: f64) -> f64 {
     let h = History::from_data(d);
-    if k <= 1 && p_inv <= 0.0 {
-        return log_sub_history(&h, q_row_major, pi); // K==1 && !pInv ⇒ single-class
+    log_sub_history_mix(&h, q_row_major, pi, MixtureCfg { p_inv, gamma_alpha: alpha, gamma_k: k })
+}
+
+// ============================================================================
+// Rate-mixture STATE + substitution-parameter MOVE config (P2 1b/2b: +I pInvSlide, +Γ alphaSlide).
+// ============================================================================
+
+/// The MUTABLE rate-mixture state read by every move's `logSub`.  `p_inv` (+I invariant fraction; ≤0
+/// ⇒ no +I) + `gamma_alpha`/`gamma_k` (discretised-Γ shape + category count; `gamma_k ≤ 1` ⇒ no +Γ).
+/// `pInvSlide` mutates `p_inv`, `alphaSlide` mutates `gamma_alpha`; `gamma_k` is fixed for the run.
+#[derive(Clone, Copy)]
+pub struct MixtureCfg {
+    pub p_inv: f64,
+    pub gamma_alpha: f64,
+    pub gamma_k: usize,
+}
+impl MixtureCfg {
+    /// No mixture (single-class Q) — the DEFAULT; `log_sub_history_mix` routes it to `log_sub_history`.
+    pub fn trivial() -> Self {
+        MixtureCfg { p_inv: 0.0, gamma_alpha: 0.0, gamma_k: 0 }
     }
-    let pv = if p_inv > 0.0 { p_inv } else { 0.0 };
-    let inv_scale = if pv > 0.0 { 1.0 / (1.0 - pv) } else { 1.0 };
-    let w = (1.0 - pv) / k as f64; // per-gamma weight (1−pInv)/K
-    let rates = crate::gamma::yang_gamma_rates(k, alpha);
-    let mut blocks: Vec<MixtureBlock> = Vec::with_capacity(k + 1);
-    if pv > 0.0 {
-        blocks.push(MixtureBlock { kind: RateBlockKind::Invariant, weight: pv }); // invariant FIRST
+    fn is_trivial(&self) -> bool {
+        self.p_inv <= 0.0 && self.gamma_k <= 1
     }
-    for &rk in &rates {
-        blocks.push(MixtureBlock { kind: RateBlockKind::Scaled(rk * inv_scale), weight: w });
+    /// The ordered mixture blocks — invariant FIRST (if `p_inv>0`), then `K = max(1, gamma_k)` scaled
+    /// blocks `Scaled(r_k · invScale)` at weight `(1−p_inv)/K`.  EXACTLY the `engine_log_sub_gamma`
+    /// assembly (so the +Γ/+I byte-identity gate validates the runtime path); the +I-alone case is `K=1`.
+    fn blocks(&self) -> Vec<MixtureBlock> {
+        let pv = if self.p_inv > 0.0 { self.p_inv } else { 0.0 };
+        let k = self.gamma_k.max(1);
+        let inv_scale = if pv > 0.0 { 1.0 / (1.0 - pv) } else { 1.0 };
+        let w = (1.0 - pv) / k as f64;
+        let rates = crate::gamma::yang_gamma_rates(k, self.gamma_alpha);
+        let mut blocks: Vec<MixtureBlock> = Vec::with_capacity(k + 1);
+        if pv > 0.0 {
+            blocks.push(MixtureBlock { kind: RateBlockKind::Invariant, weight: pv });
+        }
+        for &rk in &rates {
+            blocks.push(MixtureBlock { kind: RateBlockKind::Scaled(rk * inv_scale), weight: w });
+        }
+        blocks
     }
-    log_sub_history_mixture(&h, q_row_major, pi, &blocks)
+}
+
+/// `logSub` under the current mixture STATE: single-Q when trivial (byte-identical to the default
+/// chain), else the C-block augmented Felsenstein.
+fn log_sub_history_mix(h: &History, q_row_major: &[f64], pi: &[f64], mix: MixtureCfg) -> f64 {
+    if mix.is_trivial() {
+        log_sub_history(h, q_row_major, pi)
+    } else {
+        log_sub_history_mixture(h, q_row_major, pi, &mix.blocks())
+    }
+}
+
+/// IMMUTABLE +I/+Γ move config (weights, slide σ, prior params, term-presence flags).  `Copy` so it
+/// rides in [`SubModel`] through every move without borrow-threading.  `has_invariable`/`has_gamma`
+/// mirror the TS `terms[]` presence (a term contributes its op to the pool even at weight 0), so the
+/// term-op selection order + tail fall-through match the runner.
+#[derive(Clone, Copy)]
+pub struct SubMoveCfg {
+    pub has_invariable: bool,
+    pub w_pinv: f64,
+    pub p_inv_sigma: f64, // logit-RW σ (TS default 0.5)
+    pub beta_a: f64,      // Beta(a,b) prior on p_inv (TS default 1,1 ⇒ uniform ⇒ logProb 0)
+    pub beta_b: f64,
+    pub has_gamma: bool,
+    pub w_alpha: f64,
+    pub alpha_sigma: f64,      // log-RW σ (TS default 0.3)
+    pub alpha_prior_rate: f64, // Exp(rate) prior on α (TS default rate 1); lognormal prior is DEFERRED
+}
+
+/// The substitution model threaded through every move: mutable mixture STATE + immutable MOVE config.
+/// `Copy` (all scalars/bools) so it passes by value; the moves read it for scoring, only `run_move`'s
+/// param arms mutate the resident copy.  Default = `{ trivial, None }` ⇒ byte-identical to the pre-1b engine.
+#[derive(Clone, Copy)]
+pub struct SubModel {
+    pub mix: MixtureCfg,
+    pub moves: Option<SubMoveCfg>,
+}
+impl SubModel {
+    pub fn none() -> Self {
+        SubModel { mix: MixtureCfg::trivial(), moves: None }
+    }
+}
+
+/// JSON wire form of the substitution-model config at the wasm boundary (the initial mixture STATE +
+/// the +I/+Γ move config).  An empty JSON string ⇒ [`SubModel::none`] (the default, byte-identical).
+#[derive(serde::Deserialize)]
+pub struct SubModelWire {
+    pub p_inv: f64,
+    pub gamma_alpha: f64,
+    pub gamma_k: usize,
+    pub has_invariable: bool,
+    pub w_pinv: f64,
+    pub p_inv_sigma: f64,
+    pub beta_a: f64,
+    pub beta_b: f64,
+    pub has_gamma: bool,
+    pub w_alpha: f64,
+    pub alpha_sigma: f64,
+    pub alpha_prior_rate: f64,
+}
+impl SubModelWire {
+    pub fn to_sub_model(&self) -> SubModel {
+        SubModel {
+            mix: MixtureCfg { p_inv: self.p_inv, gamma_alpha: self.gamma_alpha, gamma_k: self.gamma_k },
+            moves: Some(SubMoveCfg {
+                has_invariable: self.has_invariable,
+                w_pinv: self.w_pinv,
+                p_inv_sigma: self.p_inv_sigma,
+                beta_a: self.beta_a,
+                beta_b: self.beta_b,
+                has_gamma: self.has_gamma,
+                w_alpha: self.w_alpha,
+                alpha_sigma: self.alpha_sigma,
+                alpha_prior_rate: self.alpha_prior_rate,
+            }),
+        }
+    }
+}
+
+/// Parse the wasm sub-model JSON (`""` ⇒ [`SubModel::none`]; malformed ⇒ also none).
+pub fn parse_sub_model_json(s: &str) -> SubModel {
+    if s.is_empty() {
+        return SubModel::none();
+    }
+    match serde_json::from_str::<SubModelWire>(s) {
+        Ok(w) => w.to_sub_model(),
+        Err(_) => SubModel::none(),
+    }
+}
+
+/// Log density of `Beta(a,b)` at `x∈(0,1)` — port of `ts/substmodels/invariable.ts logBetaDensity`
+/// (boundary ⇒ −∞).  `Beta(1,1)` ⇒ 0 (uniform).
+fn log_beta_density(x: f64, a: f64, b: f64) -> f64 {
+    if !(x > 0.0) || !(x < 1.0) {
+        return NEG_INF;
+    }
+    let log_b = crate::gamma::log_gamma(a) + crate::gamma::log_gamma(b) - crate::gamma::log_gamma(a + b);
+    -log_b + (a - 1.0) * x.ln() + (b - 1.0) * (1.0 - x).ln()
+}
+
+/// Log density of the Γ-shape α under the Exp(rate) prior — port of `ts/substmodels/gamma.ts
+/// logAlphaPrior` (`'exp'` kind): `ln(rate) − rate·α`; `α≤0` ⇒ −∞.  (The `lognormal` prior is DEFERRED.)
+fn log_alpha_prior_exp(alpha: f64, rate: f64) -> f64 {
+    if !(alpha > 0.0) {
+        return NEG_INF;
+    }
+    rate.ln() - rate * alpha
 }
 
 /// `logSub` on an already-built `History` (the chain reuses this without
@@ -2498,7 +2625,7 @@ fn respects_length_cap(h: &History, caps: &CapCfg) -> bool {
 fn align_branch_move(
     history: &mut History, cur_ll: &mut f64, child: &mut MersenneTwister,
     q: &[f64], pi: &[f64], lambda: f64, mu: f64, r_frag: f64,
-    bl_prior_rate: Option<f64>, indel_h: Option<f64>, caps: CapCfg,
+    bl_prior_rate: Option<f64>, indel_h: Option<f64>, sub: SubModel, caps: CapCfg,
 ) -> (u8, f64, bool) {
     const MT_ALIGN_BRANCH: u8 = 5;
     let branches = canonical_sorted_branches(history);
@@ -2535,7 +2662,7 @@ fn align_branch_move(
     h_prime.pairwise.insert(bk, state_path_to_pair_align(&phi_mx));
     // Reverse SamplePaths density of phi_mx on the rebuilt history (no draws).
     let log_rev = log_sampled_paths_prob(&[bk], u, &h_prime, &[(bk, phi_mx)], lambda, mu, r_frag);
-    let new_full = engine_full_target(&h_prime, q, pi, lambda, mu, r_frag, bl_prior_rate, indel_h);
+    let new_full = engine_full_target(&h_prime, q, pi, lambda, mu, r_frag, bl_prior_rate, indel_h, sub);
     let mut log_hr = (log_h2 - log_h1) + log_rev - log_fwd + (new_full - *cur_ll);
     // Forward-density underflow guard (AlignSubtree): reject a degenerate forward proposal.
     if !log_h1.is_finite() || !log_fwd.is_finite() {
@@ -2562,7 +2689,7 @@ fn align_branch_move(
 fn align_node_move(
     history: &mut History, cur_ll: &mut f64, child: &mut MersenneTwister,
     q: &[f64], pi: &[f64], lambda: f64, mu: f64, r_frag: f64,
-    bl_prior_rate: Option<f64>, indel_h: Option<f64>, caps: CapCfg,
+    bl_prior_rate: Option<f64>, indel_h: Option<f64>, sub: SubModel, caps: CapCfg,
 ) -> (u8, f64, bool) {
     const MT_ALIGN_NODE: u8 = 6;
     // 1. Pick a degree-3 node m (canonical ascending), 1 child draw.
@@ -2625,7 +2752,7 @@ fn align_node_move(
         (make_branch_key(cn, m), _phi_mc_new),
     ];
     let log_rev = log_sampled_paths_prob(&subtree, a, &h_mx, &post_rebuild, lambda, mu, r_frag);
-    let new_full = engine_full_target(&h_mx, q, pi, lambda, mu, r_frag, bl_prior_rate, indel_h);
+    let new_full = engine_full_target(&h_mx, q, pi, lambda, mu, r_frag, bl_prior_rate, indel_h, sub);
     let log_proposal_ratio = (log_h2_deg - log_h1_deg) + (log_h2_std - log_h1_std);
     let mut log_hr = log_proposal_ratio + log_rev - log_fwd + (new_full - *cur_ll);
     // Forward-underflow guard (AlignSubtree): reject if any forward density is non-finite.
@@ -2765,7 +2892,7 @@ fn align_subtree_rewind_splits(
 #[allow(clippy::too_many_arguments)]
 fn align_subtree_move(
     history: &mut History, cur_ll: &mut f64, child: &mut MersenneTwister, expansion_prob: f64,
-    q: &[f64], pi: &[f64], lambda: f64, mu: f64, r_frag: f64, bl_prior_rate: Option<f64>, indel_h: Option<f64>, caps: CapCfg,
+    q: &[f64], pi: &[f64], lambda: f64, mu: f64, r_frag: f64, bl_prior_rate: Option<f64>, indel_h: Option<f64>, sub: SubModel, caps: CapCfg,
 ) -> (u8, f64, bool) {
     const MT_ALIGN_SUBTREE: u8 = 7;
     let (subtree, root, leaves) = sample_subtree(child, &history.tree, expansion_prob);
@@ -2801,7 +2928,7 @@ fn align_subtree_move(
     let post_vec: Vec<(BranchKey, Vec<u8>)> =
         subtree_sorted.iter().map(|&bk| (bk, post_rebuild.get(&bk).cloned().unwrap_or_default())).collect();
     let log_rev = log_sampled_paths_prob(&subtree_sorted, root, &history_prime, &post_vec, lambda, mu, r_frag);
-    let new_full = engine_full_target(&history_prime, q, pi, lambda, mu, r_frag, bl_prior_rate, indel_h);
+    let new_full = engine_full_target(&history_prime, q, pi, lambda, mu, r_frag, bl_prior_rate, indel_h, sub);
     let mut log_hr = log_proposal_ratio + log_rev - log_fwd + (new_full - *cur_ll);
     if !sum_log_h1.is_finite() || !log_fwd.is_finite() {
         log_hr = f64::NEG_INFINITY;
@@ -3280,12 +3407,23 @@ fn log_indel_rates_prior(lam: f64, mu: f64, r: f64, h: Option<f64>) -> f64 {
 #[allow(clippy::too_many_arguments)]
 fn engine_full_target(
     h: &History, q: &[f64], pi: &[f64], lambda: f64, mu: f64, r: f64,
-    bl_prior_rate: Option<f64>, indel_prior_h: Option<f64>,
+    bl_prior_rate: Option<f64>, indel_prior_h: Option<f64>, sub: SubModel,
 ) -> f64 {
-    log_sub_history(h, q, pi)
+    // The +I Beta prior + +Γ Exp(α) prior are LogTargetTerm.logProb's — part of the target (like
+    // log_indel_rates_prior).  Constant across non-param moves ⇒ they cancel there; the pInv/alpha
+    // slides pick up the delta.  `sub.moves = None` (default) ⇒ +0 ⇒ byte-identical.
+    let sub_prior = match sub.moves {
+        None => 0.0,
+        Some(sm) => {
+            (if sm.has_invariable { log_beta_density(sub.mix.p_inv, sm.beta_a, sm.beta_b) } else { 0.0 })
+                + (if sm.has_gamma { log_alpha_prior_exp(sub.mix.gamma_alpha, sm.alpha_prior_rate) } else { 0.0 })
+        }
+    };
+    log_sub_history_mix(h, q, pi, sub.mix)
         + log_indel_history(h, lambda, mu, r)
         + log_bl_prior(h, bl_prior_rate)
         + log_indel_rates_prior(lambda, mu, r, indel_prior_h)
+        + sub_prior
 }
 
 /// Standard-normal variate by Box-Muller, byte-identical to `ts/substmodels/indel-rates.ts
@@ -3374,13 +3512,13 @@ fn indel_axis_step(axis: u8, lam: f64, mu: f64, r: f64, z: f64, sigma: f64) -> (
 fn apply_score_accept(
     h: &mut History, changes: &[(BranchKey, f64)], hr: f64, cur_ll: f64,
     rng: &mut MersenneTwister, q: &[f64], pi: &[f64], lambda: f64, mu: f64, r: f64,
-    bl_prior_rate: Option<f64>, indel_prior_h: Option<f64>, caps: CapCfg,
+    bl_prior_rate: Option<f64>, indel_prior_h: Option<f64>, sub: SubModel, caps: CapCfg,
 ) -> (f64, f64, bool) {
     let old: Vec<(BranchKey, f64)> = changes.iter().map(|&(bk, _)| (bk, *h.branch_length.get(&bk).unwrap())).collect();
     for &(bk, nl) in changes {
         h.branch_length.insert(bk, nl);
     }
-    let new_ll = engine_full_target(h, q, pi, lambda, mu, r, bl_prior_rate, indel_prior_h);
+    let new_ll = engine_full_target(h, q, pi, lambda, mu, r, bl_prior_rate, indel_prior_h, sub);
     let log_accept = hr + (new_ll - cur_ll);
     let accept_draw = rng.random().ln();
     // treeScale/branchSlide change only branch lengths ⇒ respectsLengthCap can trip only on the
@@ -3852,7 +3990,7 @@ pub fn engine_carried_clv_score_edge(
 fn prune_graft_move(
     history: &mut History, cur_ll: &mut f64, child: &mut MersenneTwister,
     q: &[f64], pi: &[f64], lambda: f64, mu: f64, r_frag: f64,
-    bl_prior_rate: Option<f64>, indel_h: Option<f64>, caps: CapCfg, attach_likelihood: Option<f64>,
+    bl_prior_rate: Option<f64>, indel_h: Option<f64>, sub: SubModel, caps: CapCfg, attach_likelihood: Option<f64>,
 ) -> (u8, f64, bool) {
     const MT: u8 = 8; // pruneGraft move-type code
     // 1. attachment — 3 child draws (j, x, candidate) on the reachable path.  Uniform (config default)
@@ -3913,7 +4051,7 @@ fn prune_graft_move(
     let accepted = accept_draw < log_a && respects_length_cap(&bd.h_prime, &caps);
     if accepted {
         *history = bd.h_prime;
-        *cur_ll = engine_full_target(history, q, pi, lambda, mu, r_frag, bl_prior_rate, indel_h);
+        *cur_ll = engine_full_target(history, q, pi, lambda, mu, r_frag, bl_prior_rate, indel_h, sub);
     }
     (MT, log_a, accepted)
 }
@@ -3930,7 +4068,7 @@ fn prune_graft_move(
 fn reattach_mtm_move(
     history: &mut History, cur_ll: &mut f64, child: &mut MersenneTwister,
     q: &[f64], pi: &[f64], lambda: f64, mu: f64, r_frag: f64,
-    bl_prior_rate: Option<f64>, indel_h: Option<f64>, caps: CapCfg,
+    bl_prior_rate: Option<f64>, indel_h: Option<f64>, sub: SubModel, caps: CapCfg,
     k_tries: usize, pendant_sigma: f64, attach_likelihood: Option<f64>,
 ) -> (u8, f64, bool) {
     const MT: u8 = 9; // reattachMtm move-type code
@@ -4034,7 +4172,7 @@ fn reattach_mtm_move(
     let accepted = accept_draw < log_a && respects_length_cap(&h_prime, &caps);
     if accepted {
         *history = h_prime;
-        *cur_ll = engine_full_target(history, q, pi, lambda, mu, r_frag, bl_prior_rate, indel_h);
+        *cur_ll = engine_full_target(history, q, pi, lambda, mu, r_frag, bl_prior_rate, indel_h, sub);
     }
     (MT, log_a, accepted)
 }
@@ -4136,7 +4274,7 @@ fn all_matches_persistent(history: &History, j: Node, x: Node, l: Node, n: Node)
 fn nni_move_impl(
     history: &mut History, cur_ll: &mut f64, child: &mut MersenneTwister,
     q: &[f64], pi: &[f64], lambda: f64, mu: f64, r_frag: f64,
-    bl_prior_rate: Option<f64>, indel_h: Option<f64>, caps: CapCfg, realign: bool,
+    bl_prior_rate: Option<f64>, indel_h: Option<f64>, sub: SubModel, caps: CapCfg, realign: bool,
     realign_only_when_necessary: bool,
 ) -> (u8, f64, bool) {
     let mt: u8 = if realign { 11 } else { 10 }; // move identity (unchanged by any downgrade)
@@ -4188,7 +4326,7 @@ fn nni_move_impl(
     let accepted = accept_draw < log_a && respects_length_cap(&bd.h_prime, &caps);
     if accepted {
         *history = bd.h_prime;
-        *cur_ll = engine_full_target(history, q, pi, lambda, mu, r_frag, bl_prior_rate, indel_h);
+        *cur_ll = engine_full_target(history, q, pi, lambda, mu, r_frag, bl_prior_rate, indel_h, sub);
     }
     (mt, log_a, accepted)
 }
@@ -4203,6 +4341,10 @@ pub struct MoveChainOut {
     /// The final resident pairwise alignments, sorted by branch key: `(lo, hi, pairs)` — changed
     /// by realign moves (alignBranch); the resulting MSA for parity vs the runner's final history.
     pub final_pairwise: Vec<(Node, Node, Vec<[usize; 2]>)>,
+    /// The final resident rate-mixture state `[p_inv, gamma_alpha]` (mutated by pInvSlide/alphaSlide;
+    /// unchanged when those moves are off) — for parity vs the runner's `rates.invariantFraction` /
+    /// `rates.gammaAlpha` slots.
+    pub final_sub_mix: [f64; 2],
 }
 
 /// A RESIDENT engine state — `History` + RNG + model params + the current logL — kept
@@ -4268,6 +4410,10 @@ pub struct EngineState {
     /// Per-axis acceptance window `(proposed, accepted)` since the last adaptation — the `adaptWindow`
     /// (`ts/mcmc-runner.ts:4753`); reset after each adapt.  `acceptanceRate = accepted/proposed`.
     indel_window: [(u32, u32); 3],
+    /// Substitution model: the mutable rate-mixture STATE (+I p_inv, +Γ α/K) + the immutable +I/+Γ MOVE
+    /// config.  `SubModel::none()` ⇒ single-class Q, no param moves ⇒ byte-identical to the pre-1b engine.
+    /// `pInvSlide`/`alphaSlide` mutate `sub.mix`; every move's `logSub`/prior reads the current `sub`.
+    sub: SubModel,
 }
 
 impl EngineState {
@@ -4280,11 +4426,11 @@ impl EngineState {
         w_align_subtree: f64, subtree_expansion_prob: f64, w_prune_graft: f64,
         max_internal_seq_len_ratio: f64, max_seq_length: f64, max_branch_length: f64,
         w_reattach_mtm: f64, reattach_k: usize, pendant_sigma: f64, attach_likelihood: Option<f64>,
-        w_nni: f64, w_nnia: f64, realign_only_when_necessary: bool,
+        w_nni: f64, w_nnia: f64, realign_only_when_necessary: bool, sub: SubModel,
     ) -> Self {
         let history = History::from_data(d);
         let indel_h = indel.map(|c| c.h);
-        let cur_ll = engine_full_target(&history, q_row_major, pi, lambda, mu, r, bl_prior_rate, indel_h);
+        let cur_ll = engine_full_target(&history, q_row_major, pi, lambda, mu, r, bl_prior_rate, indel_h, sub);
         let caps = CapCfg::from_initial(&history, max_internal_seq_len_ratio, max_seq_length, max_branch_length);
         EngineState {
             history,
@@ -4316,6 +4462,7 @@ impl EngineState {
             iter: 0,
             indel_sigma: [SIGMA_INDEL; 3],
             indel_window: [(0, 0); 3],
+            sub,
         }
     }
 
@@ -4367,7 +4514,7 @@ impl EngineState {
     /// indel slides read the per-axis adaptive `indel_sigma`; [`Self::step`] does the window/adapt.
     fn run_move(&mut self) -> (u8, f64, bool) {
         let EngineState {
-            history, rng, q, pi, lambda, mu, r, cur_ll, log_scale_bound, w_tree_scale, w_branch_slide, bl_prior_rate, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, w_reattach_mtm, reattach_k, pendant_sigma, attach_likelihood, w_nni, w_nnia, realign_only_when_necessary, caps, indel_sigma, iter: _, indel_window: _,
+            history, rng, q, pi, lambda, mu, r, cur_ll, log_scale_bound, w_tree_scale, w_branch_slide, bl_prior_rate, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, w_reattach_mtm, reattach_k, pendant_sigma, attach_likelihood, w_nni, w_nnia, realign_only_when_necessary, caps, indel_sigma, iter: _, indel_window: _, sub,
         } = self;
         let caps = *caps;
         let (reattach_k, pendant_sigma) = (*reattach_k, *pendant_sigma);
@@ -4379,29 +4526,39 @@ impl EngineState {
             Some(c) => (c.w_kappa, c.w_rate, c.w_r),
             None => (0.0, 0.0, 0.0),
         };
+        // Substitution model: `sub_snap` (Copy) is the CURRENT mixture state (read by every move's logSub +
+        // the folded +I/+Γ priors); the param arms below mutate the resident `sub` (&mut) on accept.  The
+        // +I/+Γ term-ops (pInvSlide/alphaSlide) contribute to the pool by term PRESENCE (like the indel
+        // slides), regardless of weight — matching the TS `terms[]`→`termOps` pooling.
+        let sub_snap = *sub;
+        let (has_pinv, has_alpha, w_pinv, w_alpha) = match sub_snap.moves {
+            Some(sm) => (sm.has_invariable, sm.has_gamma, sm.w_pinv, sm.w_alpha),
+            None => (false, false, 0.0, 0.0),
+        };
         // Total weight + the selection draw, then accumulate in selectMove order: alignSubtree (wAS)
         // first, then alignBranch (wAB), alignNode (wAN), pruneGraft (wPG), treeScale (wTS), branchSlide
-        // (wBS), reattachMtm (wSPM — after wBS per the runner's selectMove), term-ops.
-        let total = *w_align_subtree + *w_align_branch + *w_align_node + *w_prune_graft + w_nnia + w_nni + *w_tree_scale + *w_branch_slide + *w_reattach_mtm + w_kappa + w_rate + w_r;
+        // (wBS), reattachMtm (wSPM — after wBS per the runner's selectMove), term-ops (indel κ/rate/r,
+        // then the +I pInvSlide + +Γ alphaSlide, in term-declaration order).
+        let total = *w_align_subtree + *w_align_branch + *w_align_node + *w_prune_graft + w_nnia + w_nni + *w_tree_scale + *w_branch_slide + *w_reattach_mtm + w_kappa + w_rate + w_r + w_pinv + w_alpha;
         let sel = rng.random() * total;
         let mut acc_w = *w_align_subtree;
         if sel < acc_w {
             let seed = (rng.random() * 4294967296.0).floor() as u32;
             let mut child = MersenneTwister::new(seed);
-            return align_subtree_move(history, cur_ll, &mut child, *subtree_expansion_prob, q, pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, caps);
+            return align_subtree_move(history, cur_ll, &mut child, *subtree_expansion_prob, q, pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, caps);
         }
         acc_w += *w_align_branch;
         if sel < acc_w {
             // alignBranch: fork the move rng from the chain rng (1 chain draw), then run the move.
             let seed = (rng.random() * 4294967296.0).floor() as u32;
             let mut child = MersenneTwister::new(seed);
-            return align_branch_move(history, cur_ll, &mut child, q, pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, caps);
+            return align_branch_move(history, cur_ll, &mut child, q, pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, caps);
         }
         acc_w += *w_align_node;
         if sel < acc_w {
             let seed = (rng.random() * 4294967296.0).floor() as u32;
             let mut child = MersenneTwister::new(seed);
-            return align_node_move(history, cur_ll, &mut child, q, pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, caps);
+            return align_node_move(history, cur_ll, &mut child, q, pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, caps);
         }
         // pruneGraft (wPG) — selectMove order: after the align moves (wABF/wANF/wPGA are 0 here),
         // before treeScale.  Forks a child rng (1 chain draw), then runs the K=1 non-realigning SPR.
@@ -4409,7 +4566,7 @@ impl EngineState {
         if sel < acc_w {
             let seed = (rng.random() * 4294967296.0).floor() as u32;
             let mut child = MersenneTwister::new(seed);
-            return prune_graft_move(history, cur_ll, &mut child, q, pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, caps, attach_likelihood);
+            return prune_graft_move(history, cur_ll, &mut child, q, pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, caps, attach_likelihood);
         }
         // NNIA (wNNIA) then NNI (wNNI) — selectMove order: after pruneGraft, before treeScale.  Both fork
         // a child rng (1 chain draw) then run the K=1 inherited-pendant nn-attach move (realign=true/false).
@@ -4417,19 +4574,19 @@ impl EngineState {
         if sel < acc_w {
             let seed = (rng.random() * 4294967296.0).floor() as u32;
             let mut child = MersenneTwister::new(seed);
-            return nni_move_impl(history, cur_ll, &mut child, q, pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, caps, true, realign_only_when_necessary);
+            return nni_move_impl(history, cur_ll, &mut child, q, pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, caps, true, realign_only_when_necessary);
         }
         acc_w += w_nni;
         if sel < acc_w {
             let seed = (rng.random() * 4294967296.0).floor() as u32;
             let mut child = MersenneTwister::new(seed);
             // NNI is non-realigning ⇒ realign_only_when_necessary is inert (use_realign=false regardless).
-            return nni_move_impl(history, cur_ll, &mut child, q, pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, caps, false, realign_only_when_necessary);
+            return nni_move_impl(history, cur_ll, &mut child, q, pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, caps, false, realign_only_when_necessary);
         }
         acc_w += *w_tree_scale;
         if sel < acc_w {
             let (changes, hr) = tree_scale(history, rng, *log_scale_bound);
-            let (nc, la, acc) = apply_score_accept(history, &changes, hr, *cur_ll, rng, q, pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, caps);
+            let (nc, la, acc) = apply_score_accept(history, &changes, hr, *cur_ll, rng, q, pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, caps);
             *cur_ll = nc;
             return (0, la, acc);
         }
@@ -4438,7 +4595,7 @@ impl EngineState {
             return match branch_slide(history, rng) {
                 Some((bk_ij, nv_ij, bk_jk, nv_jk)) => {
                     let changes = [(bk_ij, nv_ij), (bk_jk, nv_jk)];
-                    let (nc, la, a) = apply_score_accept(history, &changes, 0.0, *cur_ll, rng, q, pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, caps);
+                    let (nc, la, a) = apply_score_accept(history, &changes, 0.0, *cur_ll, rng, q, pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, caps);
                     *cur_ll = nc;
                     (1, la, a)
                 }
@@ -4451,41 +4608,107 @@ impl EngineState {
         if sel < acc_w {
             let seed = (rng.random() * 4294967296.0).floor() as u32;
             let mut child = MersenneTwister::new(seed);
-            return reattach_mtm_move(history, cur_ll, &mut child, q, pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, caps, reattach_k, pendant_sigma, attach_likelihood);
+            return reattach_mtm_move(history, cur_ll, &mut child, q, pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, caps, reattach_k, pendant_sigma, attach_likelihood);
         }
-        // Term-ops (indel slides), in declaration order κ (2), rate (3), r (4).  The
-        // runner falls into the LAST term-op on a right-edge rounding, so `r` is the tail.
-        acc_w += w_kappa;
-        let axis: u8 = if sel < acc_w {
-            2
-        } else {
-            acc_w += w_rate;
-            if sel < acc_w { 3 } else { 4 }
-        };
-        // The proposal: one `sample_normal` draw (2 rng), then the axis transform, using the axis's
-        // ADAPTIVE slide width (init SIGMA_INDEL; adapted once at iter 99 by `step`).
-        let z = sample_normal(rng);
-        let sigma_axis = indel_sigma[(axis - 2) as usize];
-        let ([nlam, nmu, nr], op_log_hr) = indel_axis_step(axis, *lambda, *mu, *r, z, sigma_axis);
-        // Score the proposed params against the full target (logSub + bl_prior cancel — they
-        // don't depend on λ,μ,r; only logIndel + the indel-rate prior move), then the accept
-        // draw (ALWAYS drawn, matching the runner's term-op MH path even at −∞).
-        let new_full = engine_full_target(history, q, pi, nlam, nmu, nr, *bl_prior_rate, indel_h);
-        let log_accept = op_log_hr + (new_full - *cur_ll);
-        let accept_draw = rng.random().ln();
-        // Post-accept length-cap flip (runner's respectsLengthCap on h_prime, applied to EVERY
-        // accepted move incl. term-ops — ts/mcmc-runner.ts:4551).  The indel slide changes only
-        // λ/μ/r, so h_prime IS the (structurally unchanged) current history; the check therefore
-        // matters only when that history already VIOLATES a cap (e.g. --max-seq-length below an
-        // existing sequence), where TS freezes λ/μ/r (rejects) — reproduce that here.
-        let accepted = accept_draw < log_accept && respects_length_cap(history, &caps);
-        if accepted {
-            *lambda = nlam;
-            *mu = nmu;
-            *r = nr;
-            *cur_ll = new_full;
+        // Term-ops, in term-declaration (pool) order: indel slides κ(2)/rate(3)/r(4) [if the indel term
+        // is present], then +I pInvSlide(12) [if the invariable term is present], then +Γ alphaSlide(13).
+        // Mirror TS `selectMove`'s term-op pass EXACTLY: accumulate + first `sel < acc` wins, and a
+        // right-edge rounding falls into the LAST pooled term-op (`termOps[termOps.length−1]`).
+        let mut term_axes: Vec<(u8, f64)> = Vec::new();
+        if indel.is_some() {
+            term_axes.push((2, w_kappa));
+            term_axes.push((3, w_rate));
+            term_axes.push((4, w_r));
         }
-        (axis, log_accept, accepted)
+        if has_pinv {
+            term_axes.push((12, w_pinv));
+        }
+        if has_alpha {
+            term_axes.push((13, w_alpha));
+        }
+        // Fall-through default = the last pooled term-op (reached only when term-op mass is nonzero,
+        // so `term_axes` is non-empty).
+        let mut axis = term_axes.last().map(|&(a, _)| a).unwrap();
+        for &(a, w) in &term_axes {
+            acc_w += w;
+            if sel < acc_w {
+                axis = a;
+                break;
+            }
+        }
+        // The proposal + accept.  All three families draw ONE `sample_normal` (2 rng) then an axis
+        // transform, score the changed full target, and take the accept draw (ALWAYS drawn — the
+        // runner's term-op MH path, even at −∞).  The folded +I/+Γ priors + the mixture logSub ride in
+        // `engine_full_target` (`sub_prior` + `log_sub_history_mix`), so the accept delta carries them.
+        match axis {
+            2 | 3 | 4 => {
+                // Indel slide: mix UNCHANGED (logSub uses the current `sub_snap`); adaptive per-axis σ.
+                let z = sample_normal(rng);
+                let sigma_axis = indel_sigma[(axis - 2) as usize];
+                let ([nlam, nmu, nr], op_log_hr) = indel_axis_step(axis, *lambda, *mu, *r, z, sigma_axis);
+                let new_full = engine_full_target(history, q, pi, nlam, nmu, nr, *bl_prior_rate, indel_h, sub_snap);
+                let log_accept = op_log_hr + (new_full - *cur_ll);
+                let accept_draw = rng.random().ln();
+                // Post-accept length-cap flip (runner's respectsLengthCap on the structurally-unchanged
+                // history — matters only if the current history already violates a cap).
+                let accepted = accept_draw < log_accept && respects_length_cap(history, &caps);
+                if accepted {
+                    *lambda = nlam;
+                    *mu = nmu;
+                    *r = nr;
+                    *cur_ll = new_full;
+                }
+                (axis, log_accept, accepted)
+            }
+            12 => {
+                // pInvSlide (port of invariable.ts PInvSlideOperator): logit-space symmetric Gaussian RW
+                // `logit(p') = logit(p) + σ·z`; Jacobian logHR `ln[p'(1−p')/(p(1−p))]`.  Only logSub +
+                // the Beta prior change (both fold into engine_full_target via the proposed mix).
+                let sm = sub_snap.moves.unwrap();
+                let cur_p = sub_snap.mix.p_inv;
+                let z = sample_normal(rng);
+                let u = (cur_p / (1.0 - cur_p)).ln() + sm.p_inv_sigma * z;
+                let new_p = 1.0 / (1.0 + (-u).exp());
+                let op_log_hr =
+                    new_p.ln() + (1.0 - new_p).ln() - cur_p.ln() - (1.0 - cur_p).ln();
+                let new_sub = SubModel {
+                    mix: MixtureCfg { p_inv: new_p, ..sub_snap.mix },
+                    moves: sub_snap.moves,
+                };
+                let new_full = engine_full_target(history, q, pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, new_sub);
+                let log_accept = op_log_hr + (new_full - *cur_ll);
+                let accept_draw = rng.random().ln();
+                let accepted = accept_draw < log_accept && respects_length_cap(history, &caps);
+                if accepted {
+                    sub.mix.p_inv = new_p;
+                    *cur_ll = new_full;
+                }
+                (12, log_accept, accepted)
+            }
+            13 => {
+                // alphaSlide (port of gamma.ts GammaAlphaSlideOperator): log-scale symmetric Gaussian RW
+                // `log α' = log α + σ·z`; Jacobian logHR `ln(α'/α)`.  Only logSub + the Exp(α) prior change.
+                let sm = sub_snap.moves.unwrap();
+                let cur_alpha = sub_snap.mix.gamma_alpha;
+                let z = sample_normal(rng);
+                let new_alpha = cur_alpha * (sm.alpha_sigma * z).exp();
+                let op_log_hr = (new_alpha / cur_alpha).ln();
+                let new_sub = SubModel {
+                    mix: MixtureCfg { gamma_alpha: new_alpha, ..sub_snap.mix },
+                    moves: sub_snap.moves,
+                };
+                let new_full = engine_full_target(history, q, pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, new_sub);
+                let log_accept = op_log_hr + (new_full - *cur_ll);
+                let accept_draw = rng.random().ln();
+                let accepted = accept_draw < log_accept && respects_length_cap(history, &caps);
+                if accepted {
+                    sub.mix.gamma_alpha = new_alpha;
+                    *cur_ll = new_full;
+                }
+                (13, log_accept, accepted)
+            }
+            _ => unreachable!("term-op axis must be 2/3/4 (indel), 12 (pInv), or 13 (alpha)"),
+        }
     }
 
     /// The resident branch lengths, sorted by branch key: `(lo, hi, length)`.
@@ -4521,9 +4744,9 @@ pub fn engine_move_chain(
     w_align_subtree: f64, subtree_expansion_prob: f64, w_prune_graft: f64,
     max_internal_seq_len_ratio: f64, max_seq_length: f64, max_branch_length: f64,
     w_reattach_mtm: f64, reattach_k: usize, pendant_sigma: f64, attach_likelihood: Option<f64>,
-    w_nni: f64, w_nnia: f64, realign_only_when_necessary: bool,
+    w_nni: f64, w_nnia: f64, realign_only_when_necessary: bool, sub: SubModel,
 ) -> MoveChainOut {
-    let mut s = EngineState::new(d, q_row_major, pi, lambda, mu, r, seed, log_scale_bound, w_tree_scale, w_branch_slide, bl_prior_rate, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, max_internal_seq_len_ratio, max_seq_length, max_branch_length, w_reattach_mtm, reattach_k, pendant_sigma, attach_likelihood, w_nni, w_nnia, realign_only_when_necessary);
+    let mut s = EngineState::new(d, q_row_major, pi, lambda, mu, r, seed, log_scale_bound, w_tree_scale, w_branch_slide, bl_prior_rate, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, max_internal_seq_len_ratio, max_seq_length, max_branch_length, w_reattach_mtm, reattach_k, pendant_sigma, attach_likelihood, w_nni, w_nnia, realign_only_when_necessary, sub);
     let mut trace = Vec::with_capacity(n);
     for _ in 0..n {
         let (move_type, log_hr, accepted) = s.step();
@@ -4539,7 +4762,7 @@ pub fn engine_move_chain(
         })
         .collect();
     final_pairwise.sort_unstable_by_key(|&(a, b, _)| (a, b));
-    MoveChainOut { trace, final_branch_lengths: s.branch_lengths_sorted(), final_indel_rates: [s.lambda, s.mu, s.r], final_pairwise }
+    MoveChainOut { trace, final_branch_lengths: s.branch_lengths_sorted(), final_indel_rates: [s.lambda, s.mu, s.r], final_pairwise, final_sub_mix: [s.sub.mix.p_inv, s.sub.mix.gamma_alpha] }
 }
 
 #[cfg(test)]
@@ -4633,7 +4856,7 @@ mod tests {
             }
         }
         let pi = vec![0.25; a];
-        let out = engine_move_chain(&d, &q, &pi, 0.05, 0.06, 0.4, 999, 200, 1.0, 1.0, 0.1, None, None, 0.0, 0.0, 0.0, 0.5, 0.0, f64::INFINITY, f64::INFINITY, f64::INFINITY, 0.0, 4, 1.0, None, 0.0, 0.0, true);
+        let out = engine_move_chain(&d, &q, &pi, 0.05, 0.06, 0.4, 999, 200, 1.0, 1.0, 0.1, None, None, 0.0, 0.0, 0.0, 0.5, 0.0, f64::INFINITY, f64::INFINITY, f64::INFINITY, 0.0, 4, 1.0, None, 0.0, 0.0, true, SubModel::none());
         assert_eq!(out.trace.len(), 200);
         let n_acc = out.trace.iter().filter(|t| t.accepted).count();
         assert!(n_acc > 0 && n_acc < 200, "trajectory should accept AND reject (got {n_acc}/200)");
@@ -4647,7 +4870,7 @@ mod tests {
         // With an Exp(rate) per-branch length prior the chain still runs a valid native
         // trajectory (the prior shortens branches ⇒ a different accept path), and the
         // prior term is exactly `Σ_b [ln(rate) − rate·ℓ_b]`.
-        let out_bl = engine_move_chain(&d, &q, &pi, 0.05, 0.06, 0.4, 999, 200, 1.0, 1.0, 0.1, Some(10.0), None, 0.0, 0.0, 0.0, 0.5, 0.0, f64::INFINITY, f64::INFINITY, f64::INFINITY, 0.0, 4, 1.0, None, 0.0, 0.0, true);
+        let out_bl = engine_move_chain(&d, &q, &pi, 0.05, 0.06, 0.4, 999, 200, 1.0, 1.0, 0.1, Some(10.0), None, 0.0, 0.0, 0.0, 0.5, 0.0, f64::INFINITY, f64::INFINITY, f64::INFINITY, 0.0, 4, 1.0, None, 0.0, 0.0, true, SubModel::none());
         let n_acc_bl = out_bl.trace.iter().filter(|t| t.accepted).count();
         assert!(n_acc_bl > 0 && n_acc_bl < 200, "bl-prior trajectory degenerate ({n_acc_bl}/200)");
         for &(_, _, l) in &out_bl.final_branch_lengths {
@@ -4687,7 +4910,7 @@ mod tests {
         let pi = vec![0.25; a];
         let indel = Some(IndelMoveCfg { h: 1.0, w_kappa: 1.0, w_rate: 1.0, w_r: 1.0 });
         // λ<μ start (κ=0.8), so the prior support is satisfied at init.
-        let out = engine_move_chain(&d, &q, &pi, 0.08, 0.10, 0.4, 314, 300, 1.0, 1.0, 0.1, None, indel, 0.0, 0.0, 0.0, 0.5, 0.0, f64::INFINITY, f64::INFINITY, f64::INFINITY, 0.0, 4, 1.0, None, 0.0, 0.0, true);
+        let out = engine_move_chain(&d, &q, &pi, 0.08, 0.10, 0.4, 314, 300, 1.0, 1.0, 0.1, None, indel, 0.0, 0.0, 0.0, 0.5, 0.0, f64::INFINITY, f64::INFINITY, f64::INFINITY, 0.0, 4, 1.0, None, 0.0, 0.0, true, SubModel::none());
         assert_eq!(out.trace.len(), 300);
         // all five move types are reachable; the three indel axes actually fired.
         for mt in [2u8, 3, 4] {
@@ -4734,7 +4957,7 @@ mod tests {
         }
         let pi = vec![0.25; a];
         // w_align_branch = 1, all other move weights 0 ⇒ every step is alignBranch.
-        let out = engine_move_chain(&d, &q, &pi, 0.05, 0.06, 0.4, 424242, 150, 0.0, 0.0, 0.1, None, None, 1.0, 0.0, 0.0, 0.5, 0.0, f64::INFINITY, f64::INFINITY, f64::INFINITY, 0.0, 4, 1.0, None, 0.0, 0.0, true);
+        let out = engine_move_chain(&d, &q, &pi, 0.05, 0.06, 0.4, 424242, 150, 0.0, 0.0, 0.1, None, None, 1.0, 0.0, 0.0, 0.5, 0.0, f64::INFINITY, f64::INFINITY, f64::INFINITY, 0.0, 4, 1.0, None, 0.0, 0.0, true, SubModel::none());
         assert_eq!(out.trace.len(), 150);
         assert!(out.trace.iter().all(|t| t.move_type == 5), "not all alignBranch");
         let n_acc = out.trace.iter().filter(|t| t.accepted).count();

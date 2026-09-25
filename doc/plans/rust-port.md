@@ -638,9 +638,38 @@ DIVERGENCE = a real input makes Rust ≠ runMCMC (must fix or defer-by-name). Or
   port is bit-faithful under wasm libm, AND the mixture assembly matches TS exactly). The byte-identity
   hinged on `log_pi[c·A+i]=ln(w_c·π_i)` (the PRODUCT then ln, per TS `eqmProbs.map(ln)`) — NOT
   `ln(w_c)+ln(π_i)`, which drifts a ULP on the non-uniform-π DNA-4 fixture (fixed in the shared 1a builder,
-  so 1a stayed 0.00e+0). NEXT: the `pInvSlide`/`alphaSlide` MOVES (1b/2b — thread the mixture config into
-  `EngineState` + `engine_full_target` + the accept-path rebuild; init pinned via `resumeExtra`, Beta/α
-  init deferred to P3) and the GTR Holmes-Rubin block-Gibbs track (freq default, then exch).
+  so 1a stayed 0.00e+0).
+- **[+I/+Γ MOVES, increment 1b/2b] pInvSlide + alphaSlide SHIPPED — final state bit-identical to
+  runMCMC 2026-09-25.** The +I invariant-fraction slide (`pInvSlide`, logit-space symmetric RW, port
+  of `invariable.ts PInvSlideOperator`) + the +Γ shape slide (`alphaSlide`, log-space RW, port of
+  `gamma.ts GammaAlphaSlideOperator`) are TERM operators in the Rust engine. `engine.rs`: a Copy
+  `SubModel { mix: MixtureCfg, moves: Option<SubMoveCfg> }` — the mutable rate-mixture STATE (p_inv/α/K)
+  + immutable move config (weights, σ, Beta(a,b)+Exp(rate) prior params, `has_invariable`/`has_gamma`
+  presence flags) — threaded through EVERY move fn + `engine_full_target` (which routes logSub via
+  `log_sub_history_mix` + folds the +I Beta prior + +Γ Exp(α) prior; `moves=None` ⇒ `sub_prior=0` +
+  `log_sub_history` ⇒ DEFAULT byte-identical). `MixtureCfg::blocks()` refactors the 1a/2a assembly (so
+  the +Γ/+I byte-identity gate validates the runtime path). `run_move` term-op tail mirrors TS
+  `selectMove` EXACTLY (pool order indel κ/rate/r → pInv(12) → alpha(13); first `sel<acc` wins;
+  right-edge rounding falls into the last pooled op). Two arms: pInvSlide (one `sample_normal`; Jacobian
+  logHR `ln[p'(1−p')/(p(1−p))]`) + alphaSlide (`ln(α'/α)`). wasm `sub_model_json` (`""` ⇒
+  `SubModel::none`). Gate ('P2 1b/2b'): an 80-iter treeScale+branchSlide+pInvSlide+alphaSlide chain vs
+  the REAL runMCMC (`invariableSitesPrior` + `gammaIidRateMixture`, init seeded via `resumeExtra` ⇒
+  both terms' `sampleInitial` SKIPPED, no rng ⇒ streams synced) — **0 selection/accept mismatches, final
+  (p_inv, α) AND branch lengths BIT-IDENTICAL (0.00e+0) on 4/6/8-taxon × DNA/protein**; logHR Δ
+  2.8e-14–1.1e-13 (the trace diagnostic — the lumped `(new_full−cur_ll)` vs TS's split
+  `(newLL−curLL)+(newPrior−curPrior)` grouping, machine-precision, same basis as every other P2 move,
+  incl. indel's 5.7e-14; the ledger-relevant STATE is bit-identical). Non-vacuous: p_inv 0.2→0.06,
+  α 0.5→1.18, both slides fired. Adversarial-review-gated (no blockers). **DEFERRED-BY-NAME** (the
+  review's substantive finding — NOT silently narrowed): (1) **mixture × align/topology co-sampling** —
+  the align/topology moves' ACCEPT is mixture-correct (via `engine_full_target(sub)`), but their
+  PROPOSAL scoring (`engine_log_history_root_pswm`, carried-CLV `score_edge`) still uses the SINGLE-class
+  Q, whereas TS under an active mixture builds the emission profile / scorer from the augmented
+  `BlockyRateMatrix` ⇒ a `--sample-gamma`/`--sample-invariable` run with align moves ON (the CLI default)
+  would NOT be bit-identical and is UNTESTED — the mixture-aware realign proposal is the named next
+  gap; (2) the term-op pool order is HARDCODED indel→invariable→gamma — bit-identity assumes the (native)
+  runner declares `terms[]` in that order; (3) the α-prior is Exp only (lognormal DEFERRED); init pinned
+  via `resumeExtra` (Beta/α draw-from-prior init is P3). NEXT: the GTR Holmes-Rubin block-Gibbs track
+  (freq default, then exch).
 
 CONFIG-GATED (real, non-default; Rust silently full-envelopes / ignores rather than reproducing or
 rejecting — each must be reproduced or made a loud reject): `bandWidth` banding + the

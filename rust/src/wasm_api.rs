@@ -1667,6 +1667,9 @@ pub fn engine_move_chain(
     // NNIA F2.10 Part-1 realignOnlyWhenNecessary (CLI default true): downgrade NNIA→NNI when the pendant
     // homology is fully cross-topology-persistent.
     realign_only_when_necessary: bool,
+    // Substitution model (P2 1b/2b): the +I/+Γ rate-mixture STATE + the pInvSlide/alphaSlide move config,
+    // as a JSON `SubModelWire`.  `""` ⇒ single-class Q, no param moves (byte-identical to the pre-1b engine).
+    sub_model_json: &str,
 ) -> String {
     match serde_json::from_str::<crate::engine::HistoryData>(history_json) {
         Ok(d) => {
@@ -1677,8 +1680,9 @@ pub fn engine_move_chain(
                 None
             };
             let attach_likelihood = if attach_beta > 0.0 { Some(attach_beta) } else { None };
+            let sub = crate::engine::parse_sub_model_json(sub_model_json);
             let out = crate::engine::engine_move_chain(
-                &d, q_row_major, pi, lambda, mu, r, seed, n, w_tree_scale, w_branch_slide, log_scale_bound, blp, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, max_internal_seq_len_ratio, max_seq_length, max_branch_length, w_reattach_mtm, reattach_k, pendant_sigma, attach_likelihood, w_nni, w_nnia, realign_only_when_necessary,
+                &d, q_row_major, pi, lambda, mu, r, seed, n, w_tree_scale, w_branch_slide, log_scale_bound, blp, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, max_internal_seq_len_ratio, max_seq_length, max_branch_length, w_reattach_mtm, reattach_k, pendant_sigma, attach_likelihood, w_nni, w_nnia, realign_only_when_necessary, sub,
             );
             serde_json::to_string(&out).unwrap_or_default()
         }
@@ -1984,6 +1988,9 @@ pub fn engine_handle_new(
     w_nnia: f64,
     // NNIA F2.10 Part-1 realignOnlyWhenNecessary (CLI default true).
     realign_only_when_necessary: bool,
+    // Substitution model (P2 1b/2b): +I/+Γ rate-mixture STATE + pInvSlide/alphaSlide move config, as a
+    // JSON `SubModelWire`.  `""` ⇒ single-class Q, no param moves (byte-identical to the pre-1b engine).
+    sub_model_json: &str,
 ) -> Option<EngineHandle> {
     let blp = if bl_prior_rate > 0.0 { Some(bl_prior_rate) } else { None };
     let indel = if indel_prior_h > 0.0 {
@@ -1992,11 +1999,12 @@ pub fn engine_handle_new(
         None
     };
     let attach_likelihood = if attach_beta > 0.0 { Some(attach_beta) } else { None };
+    let sub = crate::engine::parse_sub_model_json(sub_model_json);
     serde_json::from_str::<crate::engine::HistoryData>(history_json)
         .ok()
         .map(|d| EngineHandle {
             state: crate::engine::EngineState::new(
-                &d, q_row_major, pi, lambda, mu, r, seed, log_scale_bound, w_tree_scale, w_branch_slide, blp, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, max_internal_seq_len_ratio, max_seq_length, max_branch_length, w_reattach_mtm, reattach_k, pendant_sigma, attach_likelihood, w_nni, w_nnia, realign_only_when_necessary,
+                &d, q_row_major, pi, lambda, mu, r, seed, log_scale_bound, w_tree_scale, w_branch_slide, blp, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, max_internal_seq_len_ratio, max_seq_length, max_branch_length, w_reattach_mtm, reattach_k, pendant_sigma, attach_likelihood, w_nni, w_nnia, realign_only_when_necessary, sub,
             ),
         })
 }
