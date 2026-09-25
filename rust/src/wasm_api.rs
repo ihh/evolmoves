@@ -1536,6 +1536,21 @@ pub fn engine_log_sub(history_json: &str, q_row_major: &[f64], pi: &[f64]) -> f6
     }
 }
 
+/// P2 engine (D3) — the carried-CLV attachment SCORE for pruning `(j,x)` and regrafting
+/// onto edge `(l,n)`: `scoreEdge(l,n)` (β-less carried-homology substitution logSub).  The
+/// Rust port of `ts/carried-clv.ts makeCarriedCLVScorer(base,j,x,params).scoreEdge(l,n)`
+/// — the selection score `likelihoodWeightedAttachmentProposal` uses under
+/// `--reattach-attach likelihood`.  Returns `NaN` on a malformed payload.
+#[wasm_bindgen]
+pub fn engine_carried_clv_score_edge(
+    history_json: &str, j: u32, x: u32, l: u32, n: u32, q_row_major: &[f64], pi: &[f64],
+) -> f64 {
+    match serde_json::from_str::<crate::engine::HistoryData>(history_json) {
+        Ok(d) => crate::engine::engine_carried_clv_score_edge(&d, j, x, l, n, q_row_major, pi),
+        Err(_) => f64::NAN,
+    }
+}
+
 /// P2 engine — the INDEL half `logIndel` of a whole History (base TKF92,
 /// `T_indel = 1`), the Rust port of `ts/mcmc.ts computeLogIndel`.  `lambda`/`mu`/`r`
 /// are the TKF92 indel parameters.  Returns `NaN` on a malformed payload.
@@ -1618,6 +1633,9 @@ pub fn engine_move_chain(
     w_reattach_mtm: f64,
     reattach_k: usize,
     pendant_sigma: f64,
+    // Attachment policy for reattachMtm + pruneGraft (D3): ≤0 ⇒ uniform (config default); >0 ⇒
+    // likelihood-weighted ∝exp(β·carried-logSub), β = attach_beta (the CLI default is 0.1).
+    attach_beta: f64,
 ) -> String {
     match serde_json::from_str::<crate::engine::HistoryData>(history_json) {
         Ok(d) => {
@@ -1627,8 +1645,9 @@ pub fn engine_move_chain(
             } else {
                 None
             };
+            let attach_likelihood = if attach_beta > 0.0 { Some(attach_beta) } else { None };
             let out = crate::engine::engine_move_chain(
-                &d, q_row_major, pi, lambda, mu, r, seed, n, w_tree_scale, w_branch_slide, log_scale_bound, blp, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, max_internal_seq_len_ratio, max_seq_length, max_branch_length, w_reattach_mtm, reattach_k, pendant_sigma,
+                &d, q_row_major, pi, lambda, mu, r, seed, n, w_tree_scale, w_branch_slide, log_scale_bound, blp, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, max_internal_seq_len_ratio, max_seq_length, max_branch_length, w_reattach_mtm, reattach_k, pendant_sigma, attach_likelihood,
             );
             serde_json::to_string(&out).unwrap_or_default()
         }
@@ -1927,6 +1946,8 @@ pub fn engine_handle_new(
     w_reattach_mtm: f64,
     reattach_k: usize,
     pendant_sigma: f64,
+    // Attachment policy for reattachMtm + pruneGraft (D3): ≤0 ⇒ uniform; >0 ⇒ likelihood β=attach_beta.
+    attach_beta: f64,
 ) -> Option<EngineHandle> {
     let blp = if bl_prior_rate > 0.0 { Some(bl_prior_rate) } else { None };
     let indel = if indel_prior_h > 0.0 {
@@ -1934,11 +1955,12 @@ pub fn engine_handle_new(
     } else {
         None
     };
+    let attach_likelihood = if attach_beta > 0.0 { Some(attach_beta) } else { None };
     serde_json::from_str::<crate::engine::HistoryData>(history_json)
         .ok()
         .map(|d| EngineHandle {
             state: crate::engine::EngineState::new(
-                &d, q_row_major, pi, lambda, mu, r, seed, log_scale_bound, w_tree_scale, w_branch_slide, blp, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, max_internal_seq_len_ratio, max_seq_length, max_branch_length, w_reattach_mtm, reattach_k, pendant_sigma,
+                &d, q_row_major, pi, lambda, mu, r, seed, log_scale_bound, w_tree_scale, w_branch_slide, blp, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, max_internal_seq_len_ratio, max_seq_length, max_branch_length, w_reattach_mtm, reattach_k, pendant_sigma, attach_likelihood,
             ),
         })
 }

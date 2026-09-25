@@ -11,8 +11,8 @@
 
 use crate::felsenstein::FelsensteinParams;
 use crate::felsenstein_probspace::{
-    column_log_prob_probspace, column_log_profile_probspace_into, FelsensteinProbspaceScratch,
-    ProbspaceBranchMatrices,
+    column_log_prob_probspace, column_log_profile_probspace_into, updown_column_probspace_into,
+    FelsensteinProbspaceScratch, ProbspaceBranchMatrices,
 };
 use crate::envelope::{FullEnvelope, STATE_D, STATE_E, STATE_I, STATE_M, STATE_S};
 use crate::math::{log_1m_exp, log_add_exp, log_hypergeom_2f1, log_sum_exp, NEG_INF};
@@ -956,6 +956,134 @@ pub fn engine_propose_attachment_point(d: &HistoryData, seed: u32) -> String {
         Some(a) => serde_json::to_string(&a).unwrap_or_else(|_| "null".to_string()),
         None => "null".to_string(),
     }
+}
+
+// ── D3 likelihood-weighted attachment selection (ts/mcmc-runner.ts:736-854) ──────────
+// `pickProportionalLog` / `selectionLogQ` + the likelihood proposer/Hastings.  The
+// selection score is `β · CarriedClvScorer::score_edge(l,n)` (empty candidate-scorers,
+// as in production).  Consumes exactly ONE rng draw (matching uniform's candidate pick),
+// so the forward rng budget is j(1)+x(1)+pick(1)=3 — identical to the uniform policy.
+
+/// Port of `pickProportionalLog` (ts/mcmc-runner.ts:738): cumulative ∝exp(logW) pick.
+/// Returns −1 (no draw consumed) if the total weight is non-finite; else consumes ONE draw.
+fn pick_proportional_log<R: FnMut() -> f64>(rng: &mut R, log_w: &[f64]) -> i64 {
+    let z = log_sum_exp(log_w);
+    if !z.is_finite() {
+        return -1;
+    }
+    let target = rng().ln() + z;
+    let mut acc = f64::NEG_INFINITY;
+    for (t, &w) in log_w.iter().enumerate() {
+        acc = log_sum_exp(&[acc, w]);
+        if acc >= target {
+            return t as i64;
+        }
+    }
+    (log_w.len() - 1) as i64
+}
+
+/// Port of `selectionLogQ` (ts/mcmc-runner.ts:747): `logW[idx] − logSumExp(logW)`.
+fn selection_log_q(log_w: &[f64], idx: usize) -> f64 {
+    let z = log_sum_exp(log_w);
+    if log_w[idx].is_finite() && z.is_finite() {
+        log_w[idx] - z
+    } else {
+        f64::NEG_INFINITY
+    }
+}
+
+/// A candidate's selection logit `β·scoreEdge(l,n)` (empty residual scorers ⇒ exactly `β·s`,
+/// −∞ if the score is non-finite; `withResidual` in ts/mcmc-runner.ts:775).  `scorer` is
+/// `None` only if `j` is not degree-3 (the batch-path precondition; TS falls back per-edge —
+/// UNREACHABLE for binary Mode-1 trees, DEFERRED-BY-NAME in rust-port.md §15 D3).
+fn candidate_logit(scorer: &Option<CarriedClvScorer>, c: &OrientedCandidate, beta: f64) -> f64 {
+    match scorer {
+        Some(s) => {
+            let sc = s.score_edge(c.l, c.n);
+            if sc.is_finite() {
+                beta * sc
+            } else {
+                f64::NEG_INFINITY
+            }
+        }
+        None => f64::NEG_INFINITY,
+    }
+}
+
+/// Port of `likelihoodWeightedAttachmentProposal.sample` (ts/mcmc-runner.ts:807): SAME canonical
+/// `j` (1 draw) + `x` (1 draw) picks as the uniform policy, then select the target edge
+/// `∝ exp(β·scoreEdge)` (1 draw).  Returns `None` (with the matching partial rng budget) on a
+/// degenerate tree or when no candidate is scorable.
+fn propose_attachment_point_likelihood<R: FnMut() -> f64>(
+    rng: &mut R, history: &History, beta: f64, q: &[f64], pi: &[f64],
+) -> Option<AttachmentPoint> {
+    let nodes = get_tree_nodes(&history.tree);
+    let mut internal_nodes: Vec<Node> =
+        nodes.iter().copied().filter(|&n| degree(n, &history.tree) >= 3).collect();
+    internal_nodes.sort_unstable();
+    if internal_nodes.is_empty() {
+        return None;
+    }
+    let j = internal_nodes[(rng() * internal_nodes.len() as f64).floor() as usize];
+    let mut neighbours = neighbours_of(j, &history.tree);
+    neighbours.sort_unstable();
+    if neighbours.len() < 3 {
+        return None;
+    }
+    let x = neighbours[(rng() * neighbours.len() as f64).floor() as usize];
+    let candidates = enumerate_attachment_candidates(&history.tree, j, x, &neighbours);
+    if candidates.is_empty() {
+        return None;
+    }
+    let scorer = CarriedClvScorer::new(history, j, x, q, pi);
+    let log_ws: Vec<f64> = candidates.iter().map(|c| candidate_logit(&scorer, c, beta)).collect();
+    let idx = pick_proportional_log(rng, &log_ws);
+    if idx < 0 {
+        return None; // no scorable candidate
+    }
+    let c = candidates[idx as usize];
+    Some(AttachmentPoint { j, x, i: c.i, k: c.k, l: c.l, n: c.n, target_branch: c.target_branch })
+}
+
+/// Port of `likelihoodWeightedAttachmentProposal.logHRContribution` (ts/mcmc-runner.ts:832):
+/// `log q(rev) − log q(fwd)` — forward over `history`'s candidates around `(j,x)` at the chosen
+/// `(l,n)`, reverse over `h_prime`'s candidates around `(m=j,x)` at the return target `(i,k)`.
+/// Returns `−∞` (⇒ reject) when either target is absent from its candidate set (TS throws there)
+/// or a selection density is non-finite.  Deterministic (no rng).
+#[allow(clippy::too_many_arguments)]
+fn attach_log_hr_likelihood(
+    history: &History, h_prime: &History, i: Node, j: Node, x: Node, k: Node, l: Node, n: Node,
+    beta: f64, q: &[f64], pi: &[f64],
+) -> f64 {
+    let m = j; // the slid node reuses j's index in h'
+    // forward q over history's candidate set around (j,x).
+    let mut neigh_f = neighbours_of(j, &history.tree);
+    neigh_f.sort_unstable();
+    let fwd_cands = enumerate_attachment_candidates(&history.tree, j, x, &neigh_f);
+    let scorer_f = CarriedClvScorer::new(history, j, x, q, pi);
+    let fwd_ls: Vec<f64> = fwd_cands.iter().map(|c| candidate_logit(&scorer_f, c, beta)).collect();
+    let ln_key = make_branch_key(l, n);
+    let fwd_idx = match fwd_cands.iter().position(|c| c.target_branch == ln_key) {
+        Some(ix) => ix,
+        None => return f64::NEG_INFINITY, // TS throws → reject
+    };
+    let log_q_fwd = selection_log_q(&fwd_ls, fwd_idx);
+    // reverse q over h_prime's candidate set around (m,x); return target is the merged (i,k) edge.
+    let mut neigh_r = neighbours_of(m, &h_prime.tree);
+    neigh_r.sort_unstable();
+    let rev_cands = enumerate_attachment_candidates(&h_prime.tree, m, x, &neigh_r);
+    let scorer_r = CarriedClvScorer::new(h_prime, m, x, q, pi);
+    let rev_ls: Vec<f64> = rev_cands.iter().map(|c| candidate_logit(&scorer_r, c, beta)).collect();
+    let ik_key = make_branch_key(i, k);
+    let rev_idx = match rev_cands.iter().position(|c| c.target_branch == ik_key) {
+        Some(ix) => ix,
+        None => return f64::NEG_INFINITY, // TS throws → reject
+    };
+    let log_q_rev = selection_log_q(&rev_ls, rev_idx);
+    if !log_q_fwd.is_finite() || !log_q_rev.is_finite() {
+        return f64::NEG_INFINITY;
+    }
+    log_q_rev - log_q_fwd
 }
 
 /// Port of `ts/smide.ts TransposeSmideStatePath`: swap I↔D (order preserved — a transposed
@@ -3101,15 +3229,443 @@ pub struct IndelMoveCfg {
 /// attachment consumes only the attachment's partial draws; `logZF`/`logZR` non-finite reject
 /// with NO accept draw (select is consumed before the `logZR` check).  On accept, adopts H′ and
 /// re-evaluates the full target (= runner's `evalLL + priorLogProb`).
+// ============================================================================
+// D3 — likelihood-guided attachment: the carried-CLV edge scorer.
+// Port of `ts/carried-clv.ts` `makeCarriedCLVScorer(base,j,x,params).scoreEdge(l,n)`
+// (the batch path `likelihoodWeightedAttachmentProposal.scoreAll` uses; the per-edge
+// `pruneGraftCarriedLogSub` fallback agrees to ~1e-9).  The β-LESS carried-homology
+// SUBSTITUTION log-likelihood of the pruneGraft-no-realign regraft of x onto (l,n),
+// m at the geometric midpoint of (l,n), x carried through the NEAR endpoint.
+//
+// MIXED numeric space (each matched to the TS primitive `scoreEdge` calls, so the
+// assembly is byte-identical, not merely machine-precision):
+//   • x-absent / x-subtree columns → `column_log_prob_probspace` (TS `ColumnLogProb`
+//     = `columnLogProbRescaled`, PROBSPACE).
+//   • the both-present combine at m → the T′ up-down `updown_column_probspace_into`
+//     (TS `insideProbspace`+`outsideProbspaceRestAtP`, PROBSPACE, byte-identical per
+//     the P1 up-down parity gate) + `pull_up_log_via_prob` for the two half-edge
+//     messages (TS `pullUpLogViaProb`) + the pendant `pull_up_log(peel_x)` (TS
+//     `pullUp`∘`computeFelsensteinMatrix`, LOG-space) + a LOG `logSumExp` combine.
+//   • the leaf-x pure-insertion column → `combinePi(peel_x)` (LOG).
+// `half`/`logP_pendant` = `ReversibleExp::log_exp_at` (= TS `logExpMatrixBlocks`,
+// bit-identical exp bytes per P0.3).
+//
+// RESIDUAL bit-identity risk (rust-port.md §15 D3): TS `computeDirectedTopology`
+// orders children in tree-Set-INSERTION order; Rust `directed_topology` uses
+// canonical ascending.  For a node with ≤2 children the CLV product is
+// IEEE-commutative ⇒ byte-identical (every Mode-1 binary node except a
+// self-rooted degree-3 root).  T′ is rooted at `tp_root` (first degree≥2 node ⇒
+// 3 children), so the 3-way root product CAN differ by ~1e-15 — measured per the
+// parity gate; a 1e-15 score difference could in principle flip `pickProportionalLog`
+// (measure-zero on real data).
+
+/// Port of `nearFarEndpoints` (ts/mcmc.ts): DFS from `x` over the tree WITHOUT crossing
+/// `(l,n)`; whichever of `{l,n}` is reachable is NEAR.  Deterministic (the (l,n) edge is
+/// the unique path between the two sides ⇒ exactly one endpoint is reachable), so the
+/// FxHashSet iteration order is irrelevant.
+fn near_far_endpoints(tree: &Tree, x: Node, l: Node, n: Node) -> (Node, Node) {
+    let blocked = make_branch_key(l, n);
+    let mut seen: FxHashSet<Node> = FxHashSet::default();
+    seen.insert(x);
+    let mut stack = vec![x];
+    while let Some(v) = stack.pop() {
+        for &bk in tree.iter() {
+            if bk == blocked {
+                continue;
+            }
+            let (a, b) = parse_branch(bk);
+            let w = if a == v {
+                b
+            } else if b == v {
+                a
+            } else {
+                continue;
+            };
+            if w == l {
+                return (l, n);
+            }
+            if w == n {
+                return (n, l);
+            }
+            if seen.insert(w) {
+                stack.push(w);
+            }
+        }
+    }
+    (l, n)
+}
+
+/// Port of `buildCarriedHPrime` (ts/mcmc.ts): the DETERMINISTIC carried regraft of `x`
+/// onto edge `(l,n)` — `m=j` re-inserted at the geometric midpoint (offset `l_em` from
+/// the near endpoint `e`), x carried through `e`.  No rng.  `None` if `k` (j's non-{i,x}
+/// neighbour) or `l_ln` is missing.
+fn build_carried_hprime(
+    i: Node, j: Node, x: Node, l: Node, n: Node, history: &History, l_em: f64, l_mx: f64,
+) -> Option<History> {
+    let k = neighbours_of(j, &history.tree).into_iter().find(|&c| c != i && c != x)?;
+    let l_ef = *history.branch_length.get(&make_branch_key(l, n))?;
+    let m = j;
+    let (e, f) = near_far_endpoints(&history.tree, x, l, n);
+    let root = canonical_root(&history.tree);
+    let dir = directed_topology(&history.tree, root);
+    let post = postorder(&history.tree, root);
+    let msa = build_msa(history, root, &dir, &post);
+    let a_ex = get_pair(&msa, e, x); // m→x (m duplicates e)
+    let a_ef = get_pair(&msa, e, f); // m→f (m's positions = e's positions)
+    let seq_len_e = *history.seq_len.get(&e).unwrap_or(&0);
+    let a_em: Vec<[usize; 2]> = (0..seq_len_e).map(|p| [p, p]).collect(); // e→m all-match
+    let (history_j, history_x, _l_jx) = delete_branch(history, j, x);
+    let history_ik = merge_branches(i, j, k, &history_j);
+    let h_m = split_branch(e, m, f, &history_ik, l_em, l_ef - l_em, seq_len_e, a_em, a_ef);
+    Some(add_branch(m, x, &h_m, &history_x, l_mx, a_ex))
+}
+
+/// Port of `pullUp` (ts/carried-clv.ts:79): LOG-space child→parent message,
+/// `out[s] = logSumExp_t (log_mat[s][t] + vec[t])`.  Single-class (bs=A), `log_mat`
+/// flat row-major (`log_mat[s*a+t] = ln P(s→t)`).
+fn pull_up_log(log_mat: &[f64], vec: &[f64], a: usize) -> Vec<f64> {
+    let mut out = vec![0.0f64; a];
+    let mut terms = vec![0.0f64; a];
+    for s in 0..a {
+        for t in 0..a {
+            terms[t] = log_mat[s * a + t] + vec[t];
+        }
+        out[s] = log_sum_exp(&terms);
+    }
+    out
+}
+
+/// Port of `pullUpLogViaProb` (ts/reattach-peel-probspace.ts:226): propagate a LOG-space
+/// message over a branch via the prob-space transition, with a max-shift for range.
+/// `vecProb[t]=exp(log_vec[t]−vmax)` (0 at −∞); `msg[s]=Σ_t exp(log_mat[s][t])·vecProb[t]`;
+/// `out[s]=ln(msg[s])+vmax` (−∞ if msg≤0).  The exp of `log_mat` matches TS `flatProbExp`.
+fn pull_up_log_via_prob(log_mat: &[f64], log_vec: &[f64], a: usize) -> Vec<f64> {
+    let mut vmax = f64::NEG_INFINITY;
+    for &v in log_vec.iter() {
+        if v > vmax {
+            vmax = v;
+        }
+    }
+    if vmax == f64::NEG_INFINITY {
+        return vec![f64::NEG_INFINITY; a];
+    }
+    let mut vec_prob = vec![0.0f64; a];
+    for t in 0..a {
+        vec_prob[t] = if log_vec[t] == f64::NEG_INFINITY {
+            0.0
+        } else {
+            (log_vec[t] - vmax).exp()
+        };
+    }
+    let mut out = vec![0.0f64; a];
+    for s in 0..a {
+        let mut msg = 0.0f64;
+        for t in 0..a {
+            msg += log_mat[s * a + t].exp() * vec_prob[t];
+        }
+        out[s] = if msg > 0.0 { msg.ln() + vmax } else { f64::NEG_INFINITY };
+    }
+    out
+}
+
+/// Flatten a `DMatrix` (from `ReversibleExp`) to a row-major `a·a` Vec.
+fn flatten_amat(m: &nalgebra::DMatrix<f64>, a: usize) -> Vec<f64> {
+    let mut f = vec![0.0f64; a * a];
+    for i in 0..a {
+        for jj in 0..a {
+            f[i * a + jj] = m[(i, jj)];
+        }
+    }
+    f
+}
+
+/// The reusable carried-CLV scorer for pruning `x` off `j` in `base` — shared setup
+/// (contracted T′ + pendant X + `logP_pendant`) computed once; `score_edge(l,n)` scores
+/// each candidate.  Mirrors `makeCarriedCLVScorer` (ts/carried-clv.ts:109).  `None` if `j`
+/// is not degree-3 after removing `x` (the batch-path precondition; TS falls back per-edge).
+struct CarriedClvScorer {
+    base: History,
+    j: Node,
+    x: Node,
+    i_anchor: Node,
+    l_jx: f64,
+    a: usize,
+    rev: ReversibleExp,
+    tp_root: Node,
+    tp_params: FelsensteinParams,
+    tp_branch: ProbspaceBranchMatrices,
+    tp_dir: Directed,
+    tp_node_set: FxHashSet<Node>,
+    tp_parent: FxHashMap<Node, Node>,
+    log_pi: Vec<f64>,
+    x_nodes: FxHashSet<Node>,
+    x_params: Option<FelsensteinParams>,
+    x_branch: Option<ProbspaceBranchMatrices>,
+    x_dir: Option<Directed>,
+    x_postorder_set: Option<FxHashSet<Node>>,
+    logp_pendant: Vec<f64>, // flat a·a = log_exp_at(l_jx)
+}
+
+impl CarriedClvScorer {
+    fn new(base: &History, j: Node, x: Node, q: &[f64], pi: &[f64]) -> Option<CarriedClvScorer> {
+        let a = pi.len();
+        let rev = ReversibleExp::new(&nalgebra::DMatrix::from_row_slice(a, a, q), pi);
+        let (history_j, history_x, l_jx) = delete_branch(base, j, x);
+        let nbrs: Vec<Node> =
+            neighbours_of(j, &base.tree).into_iter().filter(|&v| v != x).collect();
+        if nbrs.len() != 2 {
+            return None; // scorer valid only for degree-3 j (batch-path precondition)
+        }
+        let (i_anchor, k_anchor) = (nbrs[0], nbrs[1]);
+        let contracted = merge_branches(i_anchor, j, k_anchor, &history_j);
+        let tp = &contracted.tree;
+        let mut tp_nodes: Vec<Node> = get_tree_nodes(tp).into_iter().collect();
+        tp_nodes.sort_unstable();
+        let tp_node_set: FxHashSet<Node> = tp_nodes.iter().copied().collect();
+        // rootTp = first ascending degree≥2 node, else canonical (max) — matches TS :129.
+        let tp_root = tp_nodes
+            .iter()
+            .copied()
+            .find(|&v| degree(v, tp) >= 2)
+            .unwrap_or_else(|| canonical_root(tp));
+        let (tp_params, tp_branch) = build_felsenstein_params(&contracted, tp_root, q, pi);
+        let tp_dir = directed_topology(tp, tp_root);
+        let tp_parent = tp_dir.parent.clone();
+        let log_pi = tp_params.log_pi.clone();
+        let mut x_nodes: FxHashSet<Node> = get_tree_nodes(&history_x.tree);
+        if history_x.tree.is_empty() {
+            x_nodes.insert(x);
+        }
+        let (x_params, x_branch, x_dir, x_postorder_set) = if history_x.tree.is_empty() {
+            (None, None, None, None)
+        } else {
+            let (xp, xb) = build_felsenstein_params(&history_x, x, q, pi);
+            let xd = directed_topology(&history_x.tree, x);
+            let xset: FxHashSet<Node> = xp.postorder.iter().copied().collect();
+            (Some(xp), Some(xb), Some(xd), Some(xset))
+        };
+        let logp_pendant = flatten_amat(&rev.log_exp_at(l_jx), a);
+        Some(CarriedClvScorer {
+            base: base.clone(),
+            j,
+            x,
+            i_anchor,
+            l_jx,
+            a,
+            rev,
+            tp_root,
+            tp_params,
+            tp_branch,
+            tp_dir,
+            tp_node_set,
+            tp_parent,
+            log_pi,
+            x_nodes,
+            x_params,
+            x_branch,
+            x_dir,
+            x_postorder_set,
+            logp_pendant,
+        })
+    }
+
+    /// LOG-space CLV at x over the pendant X subtree (`peelX`, ts/carried-clv.ts:416).
+    /// The leaf case (`x_params == None`) needs no scratch (`log_scratch` may be `None`).
+    fn peel_x(&self, res: &FxHashMap<Node, u32>, col: &[(Node, usize)], log_scratch: Option<&mut crate::felsenstein::FelsensteinScratch>) -> Vec<f64> {
+        match &self.x_params {
+            None => {
+                // leaf: one-hot log over the observed symbol (single-class invMap = {obs}); gap → zeros.
+                let mut vv = vec![f64::NEG_INFINITY; self.a];
+                match res.get(&self.x) {
+                    Some(&obs) => vv[obs as usize] = 0.0,
+                    None => vv.iter_mut().for_each(|e| *e = 0.0),
+                }
+                vv
+            }
+            Some(xp) => {
+                let scratch = log_scratch.expect("subtree peelX requires a log-space scratch");
+                let xset = self.x_postorder_set.as_ref().unwrap();
+                let mut xnodes = Vec::new();
+                for &(nn, _) in col {
+                    if xset.contains(&nn) {
+                        xnodes.push(nn);
+                    }
+                }
+                let mut xlr = Vec::new();
+                for (&nn, &s) in res {
+                    if xset.contains(&nn) {
+                        xlr.push((nn, s as u8));
+                    }
+                }
+                crate::felsenstein::column_log_profile_into(xp, &xnodes, &xlr, self.x, scratch);
+                scratch.node_profile(self.x).to_vec()
+            }
+        }
+    }
+
+    fn score_edge(&self, l: Node, n: Node) -> f64 {
+        let a = self.a;
+        let l_ln = match self.base.branch_length.get(&make_branch_key(l, n)) {
+            Some(&v) => v,
+            None => return NEG_INF,
+        };
+        let hp = match build_carried_hprime(self.i_anchor, self.j, self.x, l, n, &self.base, 0.5 * l_ln, self.l_jx) {
+            Some(h) => h,
+            None => return NEG_INF,
+        };
+        let half = flatten_amat(&self.rev.log_exp_at(0.5 * l_ln), a);
+        // v = child (deeper) endpoint of (l,n) in T′ rooting: parentOf[l]==n ? l : n.
+        let v = if self.tp_parent.get(&l) == Some(&n) { l } else { n };
+
+        let n_tp = self.tp_params.n_nodes;
+        let mut tp_ps = FelsensteinProbspaceScratch::new(n_tp, a);
+        let mut ud = crate::felsenstein_probspace::FelsensteinUpDownScratch::new(n_tp, a);
+        let mut down_out = vec![0.0f64; n_tp * a];
+        let mut restatp_out = vec![0.0f64; n_tp * a];
+        let mut x_log = self
+            .x_params
+            .as_ref()
+            .map(|xp| crate::felsenstein::FelsensteinScratch::new(xp.n_nodes, a));
+        let mut x_ps = self
+            .x_params
+            .as_ref()
+            .map(|xp| FelsensteinProbspaceScratch::new(xp.n_nodes, a));
+
+        let root = canonical_root(&hp.tree);
+        let dir = directed_topology(&hp.tree, root);
+        let post = postorder(&hp.tree, root);
+        let msa = build_msa(&hp, root, &dir, &post);
+        let mut total = 0.0f64;
+        for col in &msa {
+            let present: FxHashSet<Node> = col.iter().map(|&(nn, _)| nn).collect();
+            let mut res: FxHashMap<Node, u32> = FxHashMap::default();
+            for &(nn, pos) in col {
+                if let Some(seq) = hp.seqs.get(&nn) {
+                    if pos < seq.len() {
+                        res.insert(nn, seq[pos]);
+                    }
+                }
+            }
+            let has_tp = present.iter().any(|nn| self.tp_node_set.contains(nn));
+            let has_x = present.iter().any(|nn| self.x_nodes.contains(nn));
+            if !has_x {
+                // x-absent: T′ column prob (m marginalises exactly by CK).
+                if has_tp {
+                    let (nodes, lr) = self.tp_restrict(col, &res);
+                    let present_tp: FxHashSet<Node> = nodes.iter().copied().collect();
+                    let sroot = subtree_root(&present_tp, self.tp_root, &self.tp_dir);
+                    total += column_log_prob_probspace(&self.tp_params, &self.tp_branch, &nodes, &lr, sroot, &mut tp_ps);
+                }
+            } else if !has_tp {
+                // pure x-insertion column.
+                total += self.get_x_col_prob(col, &res, x_ps.as_mut(), x_log.as_mut());
+            } else {
+                // both present: combine at m.
+                let clv_x = self.peel_x(&res, col, x_log.as_mut());
+                let x_msg = pull_up_log(&self.logp_pendant, &clv_x, a);
+                let (nodes, lr) = self.tp_restrict(col, &res);
+                updown_column_probspace_into(&self.tp_params, &self.tp_branch, &nodes, &lr, self.tp_root, &mut ud, &mut down_out, &mut restatp_out);
+                let vb = (v as usize) * a;
+                let down_msg = pull_up_log_via_prob(&half, &down_out[vb..vb + a], a);
+                let rest_msg = pull_up_log_via_prob(&half, &restatp_out[vb..vb + a], a);
+                let mut terms = vec![0.0f64; a];
+                for s in 0..a {
+                    terms[s] = self.log_pi[s] + down_msg[s] + rest_msg[s] + x_msg[s];
+                }
+                total += log_sum_exp(&terms);
+            }
+        }
+        if total.is_finite() {
+            total
+        } else {
+            NEG_INF
+        }
+    }
+
+    /// Restrict a column to the T′ node set: `(column_nodes, leaf_residues)`.
+    fn tp_restrict(&self, col: &[(Node, usize)], res: &FxHashMap<Node, u32>) -> (Vec<Node>, Vec<(Node, u8)>) {
+        let mut nodes = Vec::new();
+        for &(nn, _) in col {
+            if self.tp_node_set.contains(&nn) {
+                nodes.push(nn);
+            }
+        }
+        let mut lr = Vec::new();
+        for (&nn, &s) in res {
+            if self.tp_node_set.contains(&nn) {
+                lr.push((nn, s as u8));
+            }
+        }
+        (nodes, lr)
+    }
+
+    fn get_x_col_prob(
+        &self, col: &[(Node, usize)], res: &FxHashMap<Node, u32>,
+        x_ps: Option<&mut FelsensteinProbspaceScratch>,
+        x_log: Option<&mut crate::felsenstein::FelsensteinScratch>,
+    ) -> f64 {
+        match &self.x_params {
+            None => {
+                // leaf: combinePi(peelX) = logSumExp_s(logPi[s] + oneHot) = log π(obs).
+                let _ = x_ps; // unused on the leaf path
+                let clv = self.peel_x(res, col, x_log); // leaf peelX ignores the scratch
+                let mut terms = vec![0.0f64; self.a];
+                for s in 0..self.a {
+                    terms[s] = self.log_pi[s] + clv[s];
+                }
+                log_sum_exp(&terms)
+            }
+            Some(xp) => {
+                let xb = self.x_branch.as_ref().unwrap();
+                let xd = self.x_dir.as_ref().unwrap();
+                let xset = self.x_postorder_set.as_ref().unwrap();
+                let mut xnodes = Vec::new();
+                for &(nn, _) in col {
+                    if xset.contains(&nn) {
+                        xnodes.push(nn);
+                    }
+                }
+                let mut xlr = Vec::new();
+                for (&nn, &s) in res {
+                    if xset.contains(&nn) {
+                        xlr.push((nn, s as u8));
+                    }
+                }
+                let present_x: FxHashSet<Node> = xnodes.iter().copied().collect();
+                let sroot = subtree_root(&present_x, self.x, xd);
+                column_log_prob_probspace(xp, xb, &xnodes, &xlr, sroot, x_ps.expect("subtree x needs a probspace scratch"))
+            }
+        }
+    }
+}
+
+/// WASM/test entry: build the carried-CLV scorer for pruning `(j,x)` in the serialized
+/// history and return `scoreEdge(l,n)` (β-less carried substitution logSub).  Parity
+/// target: TS `makeCarriedCLVScorer(base,j,x,params).scoreEdge(l,n)`.
+pub fn engine_carried_clv_score_edge(
+    d: &HistoryData, j: Node, x: Node, l: Node, n: Node, q: &[f64], pi: &[f64],
+) -> f64 {
+    let base = History::from_data(d);
+    match CarriedClvScorer::new(&base, j, x, q, pi) {
+        Some(scorer) => scorer.score_edge(l, n),
+        None => NEG_INF,
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn prune_graft_move(
     history: &mut History, cur_ll: &mut f64, child: &mut MersenneTwister,
     q: &[f64], pi: &[f64], lambda: f64, mu: f64, r_frag: f64,
-    bl_prior_rate: Option<f64>, indel_h: Option<f64>, caps: CapCfg,
+    bl_prior_rate: Option<f64>, indel_h: Option<f64>, caps: CapCfg, attach_likelihood: Option<f64>,
 ) -> (u8, f64, bool) {
     const MT: u8 = 8; // pruneGraft move-type code
-    // 1. attachment (uniform) — 3 child draws (or fewer, then reject, on a degenerate tree).
-    let att = match propose_attachment_point(&mut || child.random(), history) {
+    // 1. attachment — 3 child draws (j, x, candidate) on the reachable path.  Uniform (config default)
+    //    or likelihood-weighted ∝exp(β·carried-logSub) (`--reattach-attach likelihood`, CLI default —
+    //    D3); likelihood consumes only 2 + rejects when no candidate is scorable (Z non-finite), per TS.
+    let att = match match attach_likelihood {
+        Some(beta) => propose_attachment_point_likelihood(&mut || child.random(), history, beta, q, pi),
+        None => propose_attachment_point(&mut || child.random(), history),
+    } {
         Some(a) => a,
         None => return (MT, NEG_INF, false), // rejectP (no wrapper/forward/select/accept draws)
     };
@@ -3145,7 +3701,16 @@ fn prune_graft_move(
     if !log_zr.is_finite() {
         return (MT, NEG_INF, false); // rejectP (select consumed, no accept draw)
     }
-    let log_a = log_zf - log_zr; // + logAttach(=0) + hook(=0)
+    // logAttach: 0 for uniform; `log q(rev) − log q(fwd)` for likelihood (D3).  No rng; a −∞
+    // (fwd/rev target absent — TS throws → reject) rejects before the accept draw.
+    let log_attach = match attach_likelihood {
+        Some(beta) => attach_log_hr_likelihood(history, &bd.h_prime, i, j, x, k, l, n, beta, q, pi),
+        None => 0.0,
+    };
+    if log_attach == f64::NEG_INFINITY {
+        return (MT, NEG_INF, false);
+    }
+    let log_a = log_zf - log_zr + log_attach; // + hook(=0)
     // 5. accept — 1 draw (kernelAccept: acceptDraw < logA), then the post-accept length-cap flip
     //    (runner's respectsLengthCap on h_prime; the accept draw is consumed regardless).
     let accept_draw = child.random().ln();
@@ -3170,10 +3735,18 @@ fn reattach_mtm_move(
     history: &mut History, cur_ll: &mut f64, child: &mut MersenneTwister,
     q: &[f64], pi: &[f64], lambda: f64, mu: f64, r_frag: f64,
     bl_prior_rate: Option<f64>, indel_h: Option<f64>, caps: CapCfg,
-    k_tries: usize, pendant_sigma: f64,
+    k_tries: usize, pendant_sigma: f64, attach_likelihood: Option<f64>,
 ) -> (u8, f64, bool) {
     const MT: u8 = 9; // reattachMtm move-type code
-    let att = match propose_attachment_point(&mut || child.random(), history) {
+    // Attachment selection: uniform (config default) or likelihood-weighted ∝exp(β·carried-logSub)
+    // (`--reattach-attach likelihood`, the CLI/production default — D3).  On the reachable path both
+    // consume 3 child draws (j, x, candidate) ⇒ identical downstream rng; likelihood consumes only 2
+    // and rejects when NO candidate is scorable (all-−∞ logits ⇒ Z non-finite ⇒ pick returns −1 with
+    // no draw), matching TS `pickProportionalLog` (ts/mcmc-runner.ts:740).
+    let att = match match attach_likelihood {
+        Some(beta) => propose_attachment_point_likelihood(&mut || child.random(), history, beta, q, pi),
+        None => propose_attachment_point(&mut || child.random(), history),
+    } {
         Some(a) => a,
         None => return (MT, NEG_INF, false), // rejectP (no forward/select/accept)
     };
@@ -3218,6 +3791,19 @@ fn reattach_mtm_move(
     let star_log_w_home = fwd[star_idx].1;
     let h_prime = fwd[star_idx].2.h_prime.clone();
 
+    // ── logAttach (attachment-selection Hastings) — computed HERE, before the reverse trials, to match
+    // TS `logHRContribution` (ts/mcmc-runner.ts:3529, before the reverse-trials loop at :3531).  It
+    // consumes NO rng.  0 for uniform (config default); `log q(rev) − log q(fwd)` for likelihood (D3,
+    // the CLI default).  A −∞ (a fwd/rev target absent from its candidate set — TS THROWS there, and
+    // its throw fires before the reverse trials) ⇒ reject with no reverse-trial / accept draws.
+    let log_attach = match attach_likelihood {
+        Some(beta) => attach_log_hr_likelihood(history, &h_prime, i, j, x, k, l, n, beta, q, pi),
+        None => 0.0,
+    };
+    if log_attach == f64::NEG_INFINITY {
+        return (MT, NEG_INF, false);
+    }
+
     // ── Reverse reference set: home stratum (selected W̃) + K−1 reverse trials grafting x onto (i,k).
     let ik_key = make_branch_key(i, k);
     let mut neigh_r = neighbours_of(j, &h_prime.tree);
@@ -3247,7 +3833,7 @@ fn reattach_mtm_move(
     if !log_zr.is_finite() {
         return (MT, NEG_INF, false); // select consumed, no accept draw
     }
-    let log_a = log_zf - log_zr; // + logAttach(=0 uniform) + hook(=0)
+    let log_a = log_zf - log_zr + log_attach; // + hook(=0)
     let accept_draw = child.random().ln();
     let accepted = accept_draw < log_a && respects_length_cap(&h_prime, &caps);
     if accepted {
@@ -3306,6 +3892,10 @@ pub struct EngineState {
     /// reattachMtm K (pendantTries, runner default 4) + the logNormal-multiplier pendant σ (default 1).
     reattach_k: usize,
     pendant_sigma: f64,
+    /// Attachment policy for reattachMtm + pruneGraft (D3): `None` ⇒ uniform (config default);
+    /// `Some(β)` ⇒ likelihood-weighted ∝exp(β·carried-logSub) (`--reattach-attach likelihood`, β
+    /// default 0.1 — the CLI/production default).
+    attach_likelihood: Option<f64>,
     /// Proposal-length caps (forward `maxProposedNodeLen` guard + post-accept `respectsLengthCap`),
     /// derived once from the initial history — the runner's `maxInternalSeqLenRatio` / `maxSeqLength`
     /// / `maxBranchLength` machinery, applied to every move.
@@ -3321,7 +3911,7 @@ impl EngineState {
         bl_prior_rate: Option<f64>, indel: Option<IndelMoveCfg>, w_align_branch: f64, w_align_node: f64,
         w_align_subtree: f64, subtree_expansion_prob: f64, w_prune_graft: f64,
         max_internal_seq_len_ratio: f64, max_seq_length: f64, max_branch_length: f64,
-        w_reattach_mtm: f64, reattach_k: usize, pendant_sigma: f64,
+        w_reattach_mtm: f64, reattach_k: usize, pendant_sigma: f64, attach_likelihood: Option<f64>,
     ) -> Self {
         let history = History::from_data(d);
         let indel_h = indel.map(|c| c.h);
@@ -3349,6 +3939,7 @@ impl EngineState {
             w_reattach_mtm,
             reattach_k,
             pendant_sigma,
+            attach_likelihood,
             caps,
         }
     }
@@ -3366,10 +3957,11 @@ impl EngineState {
     /// `(move_type, logHR, accepted)`.
     pub fn step(&mut self) -> (u8, f64, bool) {
         let EngineState {
-            history, rng, q, pi, lambda, mu, r, cur_ll, log_scale_bound, w_tree_scale, w_branch_slide, bl_prior_rate, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, w_reattach_mtm, reattach_k, pendant_sigma, caps,
+            history, rng, q, pi, lambda, mu, r, cur_ll, log_scale_bound, w_tree_scale, w_branch_slide, bl_prior_rate, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, w_reattach_mtm, reattach_k, pendant_sigma, attach_likelihood, caps,
         } = self;
         let caps = *caps;
         let (reattach_k, pendant_sigma) = (*reattach_k, *pendant_sigma);
+        let attach_likelihood = *attach_likelihood;
         let indel_h = indel.map(|c| c.h);
         let (w_kappa, w_rate, w_r) = match indel {
             Some(c) => (c.w_kappa, c.w_rate, c.w_r),
@@ -3405,7 +3997,7 @@ impl EngineState {
         if sel < acc_w {
             let seed = (rng.random() * 4294967296.0).floor() as u32;
             let mut child = MersenneTwister::new(seed);
-            return prune_graft_move(history, cur_ll, &mut child, q, pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, caps);
+            return prune_graft_move(history, cur_ll, &mut child, q, pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, caps, attach_likelihood);
         }
         acc_w += *w_tree_scale;
         if sel < acc_w {
@@ -3432,7 +4024,7 @@ impl EngineState {
         if sel < acc_w {
             let seed = (rng.random() * 4294967296.0).floor() as u32;
             let mut child = MersenneTwister::new(seed);
-            return reattach_mtm_move(history, cur_ll, &mut child, q, pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, caps, reattach_k, pendant_sigma);
+            return reattach_mtm_move(history, cur_ll, &mut child, q, pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, caps, reattach_k, pendant_sigma, attach_likelihood);
         }
         // Term-ops (indel slides), in declaration order κ (2), rate (3), r (4).  The
         // runner falls into the LAST term-op on a right-edge rounding, so `r` is the tail.
@@ -3499,9 +4091,9 @@ pub fn engine_move_chain(
     bl_prior_rate: Option<f64>, indel: Option<IndelMoveCfg>, w_align_branch: f64, w_align_node: f64,
     w_align_subtree: f64, subtree_expansion_prob: f64, w_prune_graft: f64,
     max_internal_seq_len_ratio: f64, max_seq_length: f64, max_branch_length: f64,
-    w_reattach_mtm: f64, reattach_k: usize, pendant_sigma: f64,
+    w_reattach_mtm: f64, reattach_k: usize, pendant_sigma: f64, attach_likelihood: Option<f64>,
 ) -> MoveChainOut {
-    let mut s = EngineState::new(d, q_row_major, pi, lambda, mu, r, seed, log_scale_bound, w_tree_scale, w_branch_slide, bl_prior_rate, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, max_internal_seq_len_ratio, max_seq_length, max_branch_length, w_reattach_mtm, reattach_k, pendant_sigma);
+    let mut s = EngineState::new(d, q_row_major, pi, lambda, mu, r, seed, log_scale_bound, w_tree_scale, w_branch_slide, bl_prior_rate, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, max_internal_seq_len_ratio, max_seq_length, max_branch_length, w_reattach_mtm, reattach_k, pendant_sigma, attach_likelihood);
     let mut trace = Vec::with_capacity(n);
     for _ in 0..n {
         let (move_type, log_hr, accepted) = s.step();
@@ -3611,7 +4203,7 @@ mod tests {
             }
         }
         let pi = vec![0.25; a];
-        let out = engine_move_chain(&d, &q, &pi, 0.05, 0.06, 0.4, 999, 200, 1.0, 1.0, 0.1, None, None, 0.0, 0.0, 0.0, 0.5, 0.0, f64::INFINITY, f64::INFINITY, f64::INFINITY, 0.0, 4, 1.0);
+        let out = engine_move_chain(&d, &q, &pi, 0.05, 0.06, 0.4, 999, 200, 1.0, 1.0, 0.1, None, None, 0.0, 0.0, 0.0, 0.5, 0.0, f64::INFINITY, f64::INFINITY, f64::INFINITY, 0.0, 4, 1.0, None);
         assert_eq!(out.trace.len(), 200);
         let n_acc = out.trace.iter().filter(|t| t.accepted).count();
         assert!(n_acc > 0 && n_acc < 200, "trajectory should accept AND reject (got {n_acc}/200)");
@@ -3625,7 +4217,7 @@ mod tests {
         // With an Exp(rate) per-branch length prior the chain still runs a valid native
         // trajectory (the prior shortens branches ⇒ a different accept path), and the
         // prior term is exactly `Σ_b [ln(rate) − rate·ℓ_b]`.
-        let out_bl = engine_move_chain(&d, &q, &pi, 0.05, 0.06, 0.4, 999, 200, 1.0, 1.0, 0.1, Some(10.0), None, 0.0, 0.0, 0.0, 0.5, 0.0, f64::INFINITY, f64::INFINITY, f64::INFINITY, 0.0, 4, 1.0);
+        let out_bl = engine_move_chain(&d, &q, &pi, 0.05, 0.06, 0.4, 999, 200, 1.0, 1.0, 0.1, Some(10.0), None, 0.0, 0.0, 0.0, 0.5, 0.0, f64::INFINITY, f64::INFINITY, f64::INFINITY, 0.0, 4, 1.0, None);
         let n_acc_bl = out_bl.trace.iter().filter(|t| t.accepted).count();
         assert!(n_acc_bl > 0 && n_acc_bl < 200, "bl-prior trajectory degenerate ({n_acc_bl}/200)");
         for &(_, _, l) in &out_bl.final_branch_lengths {
@@ -3665,7 +4257,7 @@ mod tests {
         let pi = vec![0.25; a];
         let indel = Some(IndelMoveCfg { h: 1.0, w_kappa: 1.0, w_rate: 1.0, w_r: 1.0 });
         // λ<μ start (κ=0.8), so the prior support is satisfied at init.
-        let out = engine_move_chain(&d, &q, &pi, 0.08, 0.10, 0.4, 314, 300, 1.0, 1.0, 0.1, None, indel, 0.0, 0.0, 0.0, 0.5, 0.0, f64::INFINITY, f64::INFINITY, f64::INFINITY, 0.0, 4, 1.0);
+        let out = engine_move_chain(&d, &q, &pi, 0.08, 0.10, 0.4, 314, 300, 1.0, 1.0, 0.1, None, indel, 0.0, 0.0, 0.0, 0.5, 0.0, f64::INFINITY, f64::INFINITY, f64::INFINITY, 0.0, 4, 1.0, None);
         assert_eq!(out.trace.len(), 300);
         // all five move types are reachable; the three indel axes actually fired.
         for mt in [2u8, 3, 4] {
@@ -3712,7 +4304,7 @@ mod tests {
         }
         let pi = vec![0.25; a];
         // w_align_branch = 1, all other move weights 0 ⇒ every step is alignBranch.
-        let out = engine_move_chain(&d, &q, &pi, 0.05, 0.06, 0.4, 424242, 150, 0.0, 0.0, 0.1, None, None, 1.0, 0.0, 0.0, 0.5, 0.0, f64::INFINITY, f64::INFINITY, f64::INFINITY, 0.0, 4, 1.0);
+        let out = engine_move_chain(&d, &q, &pi, 0.05, 0.06, 0.4, 424242, 150, 0.0, 0.0, 0.1, None, None, 1.0, 0.0, 0.0, 0.5, 0.0, f64::INFINITY, f64::INFINITY, f64::INFINITY, 0.0, 4, 1.0, None);
         assert_eq!(out.trace.len(), 150);
         assert!(out.trace.iter().all(|t| t.move_type == 5), "not all alignBranch");
         let n_acc = out.trace.iter().filter(|t| t.accepted).count();

@@ -47,7 +47,7 @@ Move a doc onward **as its status changes** (don't let completed work pile up in
 or applied amendments in `proposals/`), prefer `git mv`, and **fix its in-repo path
 references** (grep `doc/`, `CLAUDE.md`, `README.md`, code comments) when you move it.
 
-## Current state (last updated 2026-09-24)
+## Current state (last updated 2026-09-25)
 
 The MCMC kernel is validated and the fast suite (`npm test`) is fully green (~2913 tests / 327 suites, ~5 min; `ledger-dynamodb-store` skips all its tests and can keep jest from exiting — kill it if the summary never prints).
 Four env-dependent suites are now EXCLUDED from the default run (they failed on optional setup, never on kernel
@@ -195,16 +195,30 @@ Recent landmarks (do **not** re-open these as if open — they are done):
   exposed via `engine_move_chain`/`engine_handle_new`. Gates in `engine-logsub-parity.test.ts`: pruneGraft
   chain + D5.1/D5.2 breakdowns + D5.3 reattachMtm chain (0 selection/accept mismatches, final topology +
   branch lengths + MSA bit-identical, maxHRΔ≤2.6e-13) + cap-binding tests (the forward guard fires inside the
-  realign path). **★ SCOPE HONESTY:** reattachMtm is ported at its **uniform-attach corner** = the runMCMC
-  CONFIG default (`reattachAttach` unset ⇒ 'uniform'), **NOT** the CLI/production default `'likelihood'`
-  (`options-spec --reattach-attach default:"likelihood"`). The likelihood attach policy
-  (`likelihoodWeightedAttachmentProposal`: carried-CLV ∝exp(β·s_sub) selection + a nonzero logAttach) is
-  **D3-deferred** (needs the carried-CLV scorer ported — a P1-remaining item); there is NO bit-identity claim
-  to a default CLI reattachMtm run yet. Every increment is adversarial-review-gated (rust-port.md §15).
-- **Remaining P2:** the CLI-default likelihood attach policy (D3 — carried-CLV scorer + logAttach Hastings);
-  NNI (the other topology move); substitution PARAMETER moves (GTR block-Gibbs, +Γ, +I); indel-slide
-  adaptation + non-default kappaRange; IUPAC/mixtures; a fixed shared summation order for byte-identical audit
-  parity (→ P3, the runner + native CLI in Rust).
+  realign path). D5.3 ports the **uniform-attach corner** (the runMCMC CONFIG default); the CLI/production
+  default `'likelihood'` is D3 (next bullet).
+- **★ The likelihood-weighted attach policy — the CLI/production default — SHIPPED (D3, 2026-09-25), so
+  reattachMtm + pruneGraft are now bit-identical to a DEFAULT CLI run.** `engine.rs` `CarriedClvScorer`+
+  `score_edge` (port of `makeCarriedCLVScorer.scoreEdge` — the carried-CLV ∝exp(β·s_sub) edge score, a
+  MIXED probspace/log assembly of `column_log_prob_probspace` + `updown_column_probspace_into` +
+  `pull_up_log`/`pull_up_log_via_prob` + `column_log_profile_into`, each matched to its TS primitive's
+  numeric space) + the selection machinery `pick_proportional_log`/`selection_log_q`/
+  `propose_attachment_point_likelihood`/`attach_log_hr_likelihood` (port of
+  `likelihoodWeightedAttachmentProposal`; `logAttach = log q(rev) − log q(fwd)`), wired into
+  `reattach_mtm_move`+`prune_graft_move` via `attach_likelihood: Option<f64>` (None ⇒ uniform ⇒
+  byte-identical; wasm `attach_beta ≤0 ⇒ None`). Gate: reattachMtm + pruneGraft `{reattachAttach:
+  'likelihood', β=0.1}` vs runMCMC on DNA-4 + protein-6/8 — **0 selection/accept mismatches, final MSA +
+  branch lengths bit-identical, maxHRΔ≤5.4e-13**. **★ SCOPE HONESTY:** `score_edge` is MACHINE-PRECISION,
+  NOT byte-identical — the first P2 increment to break byte-identity: **0.00e+0 protein, 7.11e-15 DNA-4**
+  (the degree-3 contracted-root 3-way CLV product order differs — TS Set-insertion vs Rust
+  canonical-ascending; ≤2-child nodes stay commutative/byte-identical, which is why whole-tree
+  `engine_log_sub` is byte-identical). Chain bit-identity is EMPIRICAL on the tested fixtures (the 7e-15
+  doesn't flip `pickProportionalLog`), not structural. Deferred-by-name (unreachable in the single-class
+  binary scope): the degree>3-j per-edge fallback, the leaf-peel IUPAC/mixture invMap, the `candidateScorer`
+  residual seam (D4), `attach:'nn'` (rust-port.md §15 D3). Adversarial-review-gated.
+- **Remaining P2:** NNI (the other topology move); substitution PARAMETER moves (GTR block-Gibbs, +Γ, +I);
+  indel-slide adaptation + non-default kappaRange; IUPAC/mixtures; a fixed shared summation order for
+  byte-identical audit parity (→ P3, the runner + native CLI in Rust).
 
 ### ⚠ The "EvolMoves mixes topology worse than BAli-Phy" claim is a FALSE ALARM — do NOT re-open (2026-09-24)
 - **Canonical:** `doc/findings/baliphy-mixing-gap-false-alarm-2026-09-24.md`. Every time this is traced, EvolMoves

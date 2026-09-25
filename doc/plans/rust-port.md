@@ -460,23 +460,67 @@ DIVERGENCE = a real input makes Rust ≠ runMCMC (must fix or defer-by-name). Or
   through align×3 / pruneGraft / treeScale / branchSlide + the wasm boundary, validated at the live
   default ratio=2 (41 parity tests green). Remaining: a test that FORCES the cap to fire on a
   fixture that actually grows internals (the ratio=1 attempt didn't trigger it).
-- **[D3] Attachment policy default.** `prune_graft_move` ports only `attach:'uniform'`. Production
-  `--reattach-attach` default is **`likelihood`** (β=0.1) — `likelihoodWeightedAttachmentProposal`
-  (carried-CLV edge selection + a `log Z_fwd − log Z_rev` Hastings term). `'nn'`/distance-weighted
-  also unported. DEFER-BY-NAME until the carried-CLV scorer (P1-remaining) is ported.
-- **[D4] `terms` / `onHistoryProposed` / Extension-I `candidateFilter`/`candidateScorer`** dropped
-  from `prune_graft_move` (no `terms` param) — hook folds a logHR + patches extra on accept
-  (rng-budget- and DB-relevant). DEFER-BY-NAME (no production term uses it for the ported moves).
-- **[D5] `reattachMtm` — the UNIFORM-attach corner SHIPPED 2026-09-25 (D5.1+D5.2+D5.3); NOT the CLI
-  default.** ⚠ **Scope-honesty (A′):** `reattachMtm` is the default topology *move* (`--weight-spra-
-  pendant-mtm` default 4), but its ATTACH POLICY has two defaults that differ.  The runMCMC **config**
-  default (`reattachAttach` unset) is `'uniform'` — that is the corner ported + bit-validated here.  The
-  **CLI/production** default is `'likelihood'` (`options-spec.ts` `--reattach-attach default:"likelihood"`,
-  resolved to `cfgAttach='uniform'` in mcmc-runner.ts ONLY when `reattachAttach !== 'likelihood'`).  So
-  **there is NO claim of bit-identity to a default CLI `reattachMtm` run** — the likelihood attach policy
-  (`likelihoodWeightedAttachmentProposal`: ∝exp(β·carried-logSub) selection + a nonzero `logAttach`
-  Hastings term) is **D3-deferred** and unported.  The D5.3 test pins `reattachAttach:'uniform'`
-  explicitly so it can't silently drift onto the unported likelihood path.
+- **[D3] Likelihood-weighted attachment — SHIPPED 2026-09-25.** The CLI/production default
+  `--reattach-attach likelihood` (β default 0.1) for the two ported topology moves that consume
+  `cfgAttach` (`core-moves.ts` reattachMtm :249, pruneGraft :198): `likelihoodWeightedAttachmentProposal`
+  — carried-CLV ∝exp(β·s_sub) edge SELECTION + a `log q(rev) − log q(fwd)` `logAttach` Hastings.
+  Bit-identical to runMCMC on the 4/6/8-taxon × DNA/protein matrix.
+  - **`CarriedClvScorer` + `score_edge(l,n)`** (engine.rs) = port of `makeCarriedCLVScorer.scoreEdge`
+    (ts/carried-clv.ts). MIXED-space, each piece matched to the TS primitive: getColProb / getXColProb-
+    subtree = `column_log_prob_probspace` (TS `ColumnLogProb`=`columnLogProbRescaled`, PROBSPACE); the
+    both-present combine = `updown_column_probspace_into` (byte-id per P1) + `pull_up_log_via_prob` (the
+    two half-edge messages) + `pull_up_log`∘`column_log_profile_into` (LOG pendant `peel_x`); leaf-x =
+    `combinePi` (LOG). `half`/`logP_pendant` = `log_exp_at` (bit-id exp bytes per P0.3). Plus
+    `build_carried_hprime` (port of `buildCarriedHPrime`) + `near_far_endpoints`. **Selection:**
+    `pick_proportional_log` / `selection_log_q` / `candidate_logit` / `propose_attachment_point_likelihood`
+    / `attach_log_hr_likelihood` (ports of `pickProportionalLog` / `selectionLogQ` /
+    `likelihoodWeightedAttachmentProposal.sample`+`.logHRContribution`). rng budget j(1)+x(1)+pick(1) = 3,
+    identical to uniform on the reachable path (pick returns −1 with NO draw when all logits −∞ ⇒ Z
+    non-finite, per TS :740). `logAttach` computed BEFORE the reverse trials (rng-neutral; matches TS
+    :3529 before :3531). Threaded via `attach_likelihood: Option<f64>` (None ⇒ uniform ⇒ byte-identical;
+    the wasm `attach_beta ≤0 ⇒ None`).
+  - **Gates** (`engine-logsub-parity.test.ts`): (1) `engine_carried_clv_score_edge == scoreEdge` over
+    every prune × T′ candidate edge — **0.00e+0 protein-6/8; 7.11e-15 DNA-4**. (2) reattachMtm
+    {reattachAttach:'likelihood', β=0.1} vs runMCMC — DNA-4 + protein-6/8, **0 selection mismatches, 0
+    accept mismatches (incl. finite-XOR), final MSA + branch lengths BIT-IDENTICAL, maxHRΔ ≤ 5.4e-13**.
+    (3) pruneGraft {likelihood} same — **0/0, bit-identical MSA/BL, maxHRΔ ≤ 1.14e-13**. The DNA-4 7e-15
+    scoreEdge residual does NOT flip `pickProportionalLog` (selection bit-identical on the matrix).
+  - **★ SCOPE HONESTY (A): `score_edge` is MACHINE-PRECISION, not byte-identical — the first P2 increment
+    to break byte-identity.** The parity bar is <1e-9, not 0. Cause: T′ is rooted at `tp_root` (first
+    degree≥2 node ⇒ **3 children**), and the 3-way root CLV product order differs (TS
+    `computeDirectedTopology` uses tree-Set-insertion order; Rust `directed_topology` canonical ascending)
+    ⇒ ~1e-15 at the root; commutative (byte-identical) for ≤2-child nodes, which is why protein happens to
+    hit 0 and the whole-tree `engine_log_sub` (root ≤2 children) is byte-identical. So the CHAIN bit-identity
+    is EMPIRICAL on the tested fixtures (the score feeds `pick_proportional_log` + `selection_log_q`), NOT
+    structural — a pathologically near-tied fixture could in principle flip a pick (measure-zero on real
+    data; none observed on the matrix). Aligning the degree-3 root child order to TS Set-order would close
+    it but conflicts with the resume-safe canonical-order invariant every other engine primitive uses.
+  - DEFERRED-BY-NAME (genuine narrowings, UNREACHABLE in the P2 single-class binary-Mode-1 scope): (1) the
+    `peel_x` LEAF path sets `vv[obs]=0` (identity observation map) where TS `peelX` fills `invMap.get(obs)`
+    (a list) — differs ONLY under IUPAC / mixture / covarion substitution (all excluded by the
+    SUBSTITUTION-SCOPE contract below). (2) the **degree>3-j** fallback: TS `makeCarriedCLVScorer` throws →
+    `scoreAll` falls back to per-edge `scoreCarriedEdgeSub` (a ~1e-9 path); Rust `CarriedClvScorer::new`
+    returns None ⇒ all-−∞ logits ⇒ reject. Unreachable (binary trees ⇒ internal nodes degree exactly 3;
+    every ported move preserves binariness). (3) `attach:'nn'` / distance-weighted (`{reach,decay}`) — the
+    slideNode policies, not `cfgAttach`. (4) nniOnly — always false for reattachMtm/pruneGraft (SPR, not
+    NNI-restricted); `enumerate_attachment_candidates` omits it (= false). See also the ROBUSTNESS entries
+    for `attach_log_hr_likelihood` (missing fwd/rev target → −∞ reject where TS throws).
+- **[D4] `terms` / `onHistoryProposed` / Extension-I `candidateFilter` — deferred; `candidateScorer` seam
+  now rides the shipped D3 path.** The `candidateScorers` additive residual `f_θ` (`withResidual`,
+  mcmc-runner.ts:775) reduces to exactly `β·s` for the empty production list ⇒ `candidate_logit` hardcoding
+  `β·s` is a faithful reduction; the `AttachScorerCtx` seam is UNPORTED (D3 ships the base likelihood path
+  it would ride on). `terms` / `onHistoryProposed` hook (folds a logHR + patches extra on accept — rng- and
+  DB-relevant) still dropped from `prune_graft_move`/`reattach_mtm_move`. DEFER-BY-NAME (no production term
+  uses either for the ported moves).
+- **[D5] `reattachMtm` — SHIPPED 2026-09-25 (D5.1+D5.2+D5.3, uniform corner) + D3 (likelihood attach).**
+  `reattachMtm` is the default topology *move* (`--weight-spra-pendant-mtm` default 4). Its ATTACH POLICY
+  has two defaults: the runMCMC **config** default (`reattachAttach` unset) is `'uniform'` — the corner
+  D5.3 ports + pins; the **CLI/production** default is `'likelihood'` (`options-spec.ts`
+  `--reattach-attach default:"likelihood"`). **Both are now ported + bit-validated: the uniform corner
+  here (D5.3), and the likelihood attach policy in D3 above (SHIPPED 2026-09-25) — so reattachMtm IS
+  bit-identical to a default CLI run** (D3 gate: 0 selection/accept mismatches, final MSA/BL bit-identical,
+  maxHRΔ≤5.4e-13). The D5.3 test still pins `reattachAttach:'uniform'` so the uniform-corner gate can't
+  silently drift onto the (separately-gated) likelihood path.
   - The ported corner: realign=true, K=4, logNormal-multiplier-pendant (σ=1), **uniform** attach, full
     envelope, Mode-1 — bit-identical to runMCMC at that corner.  D5.1 `standard_normal` (resample-loop,
     distinct from indel `sample_normal`) + `log_normal_multiplier_sample`/`_log_density` (pendant Δ=0
@@ -500,9 +544,9 @@ DIVERGENCE = a real input makes Rust ≠ runMCMC (must fix or defer-by-name). Or
     (the WASM path takes the already-coerced σ from TS).  **C** — the `isValidHistory` post-accept-check
     gap (B7 below) also applies to `reattach_weight`/`reattach_mtm_move` (they gate on `bd.valid`, not
     `!isValidHistory(h_prime)`); unreachable on valid binary-tree SPR, name-deferred with B7.
-  - DEFERRED-BY-NAME (the non-default reattachMtm options, unchanged from D3/D4/config-gated): attach=
-    'likelihood'/'nn' (**D3** — the CLI default); minimalRealignEnvelope/flankErode; opts.dated (Mode-2);
-    opts.batch (BMTR); deferPendant; terms/hook; realignOnlyWhenNecessary; non-default pendant='inherited'.
+  - DEFERRED-BY-NAME (the non-default reattachMtm options): attach='nn' (distance-weighted, D3 defers it);
+    minimalRealignEnvelope/flankErode; opts.dated (Mode-2); opts.batch (BMTR); deferPendant; terms/hook
+    (D4); realignOnlyWhenNecessary; non-default pendant='inherited'. (attach='likelihood' is now SHIPPED — D3.)
 
 CONFIG-GATED (real, non-default; Rust silently full-envelopes / ignores rather than reproducing or
 rejecting — each must be reproduced or made a loud reject): `bandWidth` banding + the
@@ -518,12 +562,20 @@ root entry guard; `isValidHistory` post-accept checks; NaN-logHR/logAccept centr
 rejects); `BranchSliding` null → TS throw vs Rust silent reject; `compose_triad_path` /
 `compose_smide_state_paths` consistency throws; `triad_traceback` panic vs TS NaN; `triad_restore_null_state`
 / `log_gap_prob` / `delete_branch` guard throws; `smide_traceback` `-Inf` vs TS `NoTracebackPathError`
-(counted in `errorCounts` / rethrown under `strictMoves`).
+(counted in `errorCounts` / rethrown under `strictMoves`). **D3 additions:** `attach_log_hr_likelihood`
+returns `−∞` (⇒ reject) when the forward or reverse target is absent from its candidate set, where TS
+`logHRContribution` THROWS (mcmc-runner.ts:3840/:3848); the reverse `orient_gibbs_target === None` also
+rejects where TS's non-orientable-reverse path throws. Both UNREACHABLE on a valid binary SPR (the
+selected `(l,n)` is in the forward set by construction; the merged `(i,k)` is always an orientable
+candidate around `(m,x)` in `h′`), but they are loud-error→silent-reject divergences.
 
 SUBSTITUTION SCOPE (P2-excluded, but the Rust API cannot represent them AND does not reject them —
 must become explicit rejects): mixtures / +Γ / +I / IUPAC-augmented / codon-blocky / non-reversible Q
 (`engine_log_sub`/`logHistoryRootPSWM` assume a single dense reversible class; the single-node PSWM
-branch actively mis-encodes an augmented alphabet).
+branch actively mis-encodes an augmented alphabet). **D3 addition:** the carried-CLV scorer's leaf
+`peel_x` also assumes the IDENTITY observation map (`vv[obs]=0` for the single observed state) where TS
+`peelX` fills `invMap.get(obs)` (a list) — silently omits the extra latent states under IUPAC / mixture
+/ covarion, all already in this excluded set.
 
 Faithful with no findings: the numeric kernels (sample_paths/log_sampled_paths_prob,
 sample_midpoint, triad, smide/align/gap traceback, log_sub/log_indel/root_pswm, BuildMSA + history
