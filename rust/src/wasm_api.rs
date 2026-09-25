@@ -1593,12 +1593,23 @@ pub fn engine_move_chain(
     log_scale_bound: f64,
     // iid Exp(rate) per-branch length prior (`--bl-prior-rate`); `<= 0` => absent.
     bl_prior_rate: f64,
+    // TKF92 indel-rate resampling (`--sample-indel`): the lambda-prior rate h (`<= 0` =>
+    // the whole indel move is absent) + the three per-axis selection weights (kappa/rate/r).
+    indel_prior_h: f64,
+    w_kappa: f64,
+    w_rate: f64,
+    w_r: f64,
 ) -> String {
     match serde_json::from_str::<crate::engine::HistoryData>(history_json) {
         Ok(d) => {
             let blp = if bl_prior_rate > 0.0 { Some(bl_prior_rate) } else { None };
+            let indel = if indel_prior_h > 0.0 {
+                Some(crate::engine::IndelMoveCfg { h: indel_prior_h, w_kappa, w_rate, w_r })
+            } else {
+                None
+            };
             let out = crate::engine::engine_move_chain(
-                &d, q_row_major, pi, lambda, mu, r, seed, n, w_tree_scale, w_branch_slide, log_scale_bound, blp,
+                &d, q_row_major, pi, lambda, mu, r, seed, n, w_tree_scale, w_branch_slide, log_scale_bound, blp, indel,
             );
             serde_json::to_string(&out).unwrap_or_default()
         }
@@ -1624,7 +1635,8 @@ impl EngineHandle {
     }
 
     /// Advance the resident chain by ONE move (one boundary crossing).  Returns
-    /// `[move_type (0=treeScale,1=branchSlide), log_hr, accepted (0/1)]`.
+    /// `[move_type, log_hr, accepted (0/1)]` (move_type: 0=treeScale, 1=branchSlide,
+    /// 2=indelKappaSlide, 3=indelRateScale, 4=indelRSlide).
     pub fn step(&mut self) -> Vec<f64> {
         let (mt, hr, acc) = self.state.step();
         vec![mt as f64, hr, if acc { 1.0 } else { 0.0 }]
@@ -1633,6 +1645,11 @@ impl EngineHandle {
     /// The resident branch lengths, sorted by branch key, as JSON `[[lo, hi, len], …]`.
     pub fn branch_lengths_json(&self) -> String {
         serde_json::to_string(&self.state.branch_lengths_sorted()).unwrap_or_default()
+    }
+
+    /// The resident TKF92 indel params `[λ, μ, r]` (mutated by the indel-rate slides).
+    pub fn indel_rates(&self) -> Vec<f64> {
+        self.state.current_indel_rates().to_vec()
     }
 }
 
@@ -1654,13 +1671,24 @@ pub fn engine_handle_new(
     w_branch_slide: f64,
     // iid Exp(rate) per-branch length prior (`--bl-prior-rate`); `<= 0` => absent.
     bl_prior_rate: f64,
+    // TKF92 indel-rate resampling (`--sample-indel`): lambda-prior rate h (`<= 0` => absent)
+    // + the three per-axis selection weights.
+    indel_prior_h: f64,
+    w_kappa: f64,
+    w_rate: f64,
+    w_r: f64,
 ) -> Option<EngineHandle> {
     let blp = if bl_prior_rate > 0.0 { Some(bl_prior_rate) } else { None };
+    let indel = if indel_prior_h > 0.0 {
+        Some(crate::engine::IndelMoveCfg { h: indel_prior_h, w_kappa, w_rate, w_r })
+    } else {
+        None
+    };
     serde_json::from_str::<crate::engine::HistoryData>(history_json)
         .ok()
         .map(|d| EngineHandle {
             state: crate::engine::EngineState::new(
-                &d, q_row_major, pi, lambda, mu, r, seed, log_scale_bound, w_tree_scale, w_branch_slide, blp,
+                &d, q_row_major, pi, lambda, mu, r, seed, log_scale_bound, w_tree_scale, w_branch_slide, blp, indel,
             ),
         })
 }

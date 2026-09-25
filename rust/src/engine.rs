@@ -569,11 +569,70 @@ fn log_bl_prior(h: &History, rate: Option<f64>) -> f64 {
     s
 }
 
-/// The full engine target = logSub + logIndel + the (optional) branch-length prior.
+/// Port of `ts/substmodels/indel-rates.ts indelRatesPrior` log-density in stored (λ,μ,r)
+/// coords, with the DEFAULT `kappaRange = [0,1]` (⇒ `logKNorm = 0`): `ln(h) − h·λ + ln(λ)
+/// − 2·ln(μ)` (the λ/μ² Jacobian from (λ,λ/μ,r)→(λ,μ,r)), `−∞` out of support
+/// (λ>0, μ>0, 0<κ=λ/μ<1, 0<r<1).  `h = None` ⇒ the term is absent (contributes 0).
+fn log_indel_rates_prior(lam: f64, mu: f64, r: f64, h: Option<f64>) -> f64 {
+    let h = match h {
+        Some(x) => x,
+        None => return 0.0,
+    };
+    let kappa = if mu > 0.0 { lam / mu } else { -1.0 };
+    if !(lam > 0.0 && mu > 0.0 && kappa > 0.0 && kappa < 1.0 && r > 0.0 && r < 1.0) {
+        return f64::NEG_INFINITY;
+    }
+    h.ln() - h * lam + lam.ln() - 2.0 * mu.ln()
+}
+
+/// The full engine target = logSub + logIndel + the (optional) branch-length prior + the
+/// (optional) indel-rate prior.  Both priors default to absent (`None`) ⇒ byte-identical.
+#[allow(clippy::too_many_arguments)]
 fn engine_full_target(
-    h: &History, q: &[f64], pi: &[f64], lambda: f64, mu: f64, r: f64, bl_prior_rate: Option<f64>,
+    h: &History, q: &[f64], pi: &[f64], lambda: f64, mu: f64, r: f64,
+    bl_prior_rate: Option<f64>, indel_prior_h: Option<f64>,
 ) -> f64 {
-    log_sub_history(h, q, pi) + log_indel_history(h, lambda, mu, r) + log_bl_prior(h, bl_prior_rate)
+    log_sub_history(h, q, pi)
+        + log_indel_history(h, lambda, mu, r)
+        + log_bl_prior(h, bl_prior_rate)
+        + log_indel_rates_prior(lambda, mu, r, indel_prior_h)
+}
+
+/// Standard-normal variate by Box-Muller, byte-identical to `ts/substmodels/indel-rates.ts
+/// sampleNormal`: `u1 = max(1e-300, rng())`, `u2 = rng()`, `√(−2 ln u1)·cos(2π u2)` (the
+/// `ln`/`cos` are the same wasm `libm` `detmath` binds to ⇒ bit-identical under WASM).
+fn sample_normal(rng: &mut MersenneTwister) -> f64 {
+    let u1 = rng.random().max(1e-300);
+    let u2 = rng.random();
+    (-2.0 * u1.ln()).sqrt() * (2.0 * std::f64::consts::PI * u2).cos()
+}
+
+/// The default log-space slide width for every indel axis (`ts/substmodels/indel-rates.ts`
+/// `kappaSigma`/`rateSigma`/`rSigma` default 0.3).  Adaptation (burn-in only) is not ported;
+/// with `burnIn = 0` the TS width stays 0.3 throughout, so this is exact for that regime.
+const SIGMA_INDEL: f64 = 0.3;
+
+/// One decorrelated indel-parameter slide (axis 2 = κ=λ/μ holding μ; 3 = scale λ,μ by
+/// `s=e^{σz}`; 4 = r), a port of the three `IndelSlideOperator` `step` strategies.  Returns
+/// the proposed `[λ,μ,r]` and the proposal Hastings ratio (the transform Jacobian).
+fn indel_axis_step(axis: u8, lam: f64, mu: f64, r: f64, z: f64, sigma: f64) -> ([f64; 3], f64) {
+    let lg = |x: f64| (x / (1.0 - x)).ln();
+    let expit = |y: f64| 1.0 / (1.0 + (-y).exp());
+    match axis {
+        2 => {
+            let kappa = lam / mu;
+            let kn = expit(lg(kappa) + sigma * z);
+            ([kn * mu, mu, r], ((kn * (1.0 - kn)) / (kappa * (1.0 - kappa))).ln())
+        }
+        3 => {
+            let s = (sigma * z).exp();
+            ([lam * s, mu * s, r], 2.0 * s.ln())
+        }
+        _ => {
+            let rn = expit(lg(r) + sigma * z);
+            ([lam, mu, rn], ((rn * (1.0 - rn)) / (r * (1.0 - r))).ln())
+        }
+    }
 }
 
 /// Apply a branch-length change set to `h`, score the full target logL, draw the
@@ -585,13 +644,13 @@ fn engine_full_target(
 fn apply_score_accept(
     h: &mut History, changes: &[(BranchKey, f64)], hr: f64, cur_ll: f64,
     rng: &mut MersenneTwister, q: &[f64], pi: &[f64], lambda: f64, mu: f64, r: f64,
-    bl_prior_rate: Option<f64>,
+    bl_prior_rate: Option<f64>, indel_prior_h: Option<f64>,
 ) -> (f64, f64, bool) {
     let old: Vec<(BranchKey, f64)> = changes.iter().map(|&(bk, _)| (bk, *h.branch_length.get(&bk).unwrap())).collect();
     for &(bk, nl) in changes {
         h.branch_length.insert(bk, nl);
     }
-    let new_ll = engine_full_target(h, q, pi, lambda, mu, r, bl_prior_rate);
+    let new_ll = engine_full_target(h, q, pi, lambda, mu, r, bl_prior_rate, indel_prior_h);
     let log_accept = hr + (new_ll - cur_ll);
     let accept_draw = rng.random().ln();
     let accepted = accept_draw < log_accept;
@@ -608,16 +667,31 @@ fn apply_score_accept(
 
 #[derive(Serialize)]
 pub struct MoveTraceRecord {
-    /// 0 = treeScale, 1 = branchSlide.
+    /// 0 = treeScale, 1 = branchSlide, 2 = indelKappaSlide, 3 = indelRateScale, 4 = indelRSlide.
     pub move_type: u8,
     pub log_hr: f64,
     pub accepted: bool,
+}
+
+/// The indel-rate move config (`ts/substmodels/indel-rates.ts indelRatesPrior`): the λ-prior
+/// rate `h` (the term is scored + its 3 slides join the selection pool iff present) + the
+/// per-axis selection weights.  Slide widths fixed at [`SIGMA_INDEL`] (adaptation is burn-in
+/// only and not ported).  `kappaRange` fixed to the default `[0,1]` in v1.
+#[derive(Clone, Copy)]
+pub struct IndelMoveCfg {
+    pub h: f64,
+    pub w_kappa: f64,
+    pub w_rate: f64,
+    pub w_r: f64,
 }
 
 #[derive(Serialize)]
 pub struct MoveChainOut {
     pub trace: Vec<MoveTraceRecord>,
     pub final_branch_lengths: Vec<(Node, Node, f64)>,
+    /// The final resident `[λ, μ, r]` (mutated by the indel-rate slides; unchanged when the
+    /// indel move is off).
+    pub final_indel_rates: [f64; 3],
 }
 
 /// A RESIDENT engine state — `History` + RNG + model params + the current logL — kept
@@ -639,6 +713,9 @@ pub struct EngineState {
     w_branch_slide: f64,
     /// iid Exp(rate) per-branch length prior (`--bl-prior-rate`); `None` ⇒ absent.
     bl_prior_rate: Option<f64>,
+    /// TKF92 indel-rate resampling (`--sample-indel`); `None` ⇒ the 3 slides are absent
+    /// and no indel-rate prior is scored (⇒ byte-identical to the fixed-param chain).
+    indel: Option<IndelMoveCfg>,
 }
 
 impl EngineState {
@@ -646,10 +723,11 @@ impl EngineState {
     pub fn new(
         d: &HistoryData, q_row_major: &[f64], pi: &[f64], lambda: f64, mu: f64, r: f64,
         seed: u32, log_scale_bound: f64, w_tree_scale: f64, w_branch_slide: f64,
-        bl_prior_rate: Option<f64>,
+        bl_prior_rate: Option<f64>, indel: Option<IndelMoveCfg>,
     ) -> Self {
         let history = History::from_data(d);
-        let cur_ll = engine_full_target(&history, q_row_major, pi, lambda, mu, r, bl_prior_rate);
+        let indel_h = indel.map(|c| c.h);
+        let cur_ll = engine_full_target(&history, q_row_major, pi, lambda, mu, r, bl_prior_rate, indel_h);
         EngineState {
             history,
             rng: MersenneTwister::new(seed),
@@ -663,6 +741,7 @@ impl EngineState {
             w_tree_scale,
             w_branch_slide,
             bl_prior_rate,
+            indel,
         }
     }
 
@@ -672,29 +751,70 @@ impl EngineState {
     }
 
     /// One MCMC step on the resident state, reproducing the ts runner's per-iteration
-    /// rng flow: one move-SELECTION draw `rng()·(wTS+wBS)` (treeScale accumulates before
-    /// branchSlide, per `selectMove`), the selected move's proposal draws, then the
-    /// accept draw.  Mutates the resident History in place (accept) or reverts.  Returns
+    /// rng flow: one move-SELECTION draw `rng()·total` accumulated in `selectMove` order
+    /// (core moves — here treeScale before branchSlide — THEN term-ops in declaration order:
+    /// the 3 indel slides κ, rate, r), the selected move's proposal draws, then the accept
+    /// draw.  Mutates the resident state in place (accept) or reverts.  Returns
     /// `(move_type, logHR, accepted)`.
     pub fn step(&mut self) -> (u8, f64, bool) {
         let EngineState {
-            history, rng, q, pi, lambda, mu, r, cur_ll, log_scale_bound, w_tree_scale, w_branch_slide, bl_prior_rate,
+            history, rng, q, pi, lambda, mu, r, cur_ll, log_scale_bound, w_tree_scale, w_branch_slide, bl_prior_rate, indel,
         } = self;
-        let total = *w_tree_scale + *w_branch_slide;
+        let indel_h = indel.map(|c| c.h);
+        let (w_kappa, w_rate, w_r) = match indel {
+            Some(c) => (c.w_kappa, c.w_rate, c.w_r),
+            None => (0.0, 0.0, 0.0),
+        };
+        // Total weight + the selection draw, then accumulate in selectMove order.  The
+        // intervening zero-weight core moves (sliceBranch … timeValidSlide) contribute 0,
+        // so after treeScale + branchSlide the accumulation continues into the term-ops.
+        let total = *w_tree_scale + *w_branch_slide + w_kappa + w_rate + w_r;
         let sel = rng.random() * total;
-        if sel < *w_tree_scale {
+        let mut acc_w = *w_tree_scale;
+        if sel < acc_w {
             let (changes, hr) = tree_scale(history, rng, *log_scale_bound);
-            let (nc, la, acc) = apply_score_accept(history, &changes, hr, *cur_ll, rng, q, pi, *lambda, *mu, *r, *bl_prior_rate);
+            let (nc, la, acc) = apply_score_accept(history, &changes, hr, *cur_ll, rng, q, pi, *lambda, *mu, *r, *bl_prior_rate, indel_h);
             *cur_ll = nc;
-            (0, la, acc)
-        } else if let Some((bk_ij, nv_ij, bk_jk, nv_jk)) = branch_slide(history, rng) {
-            let changes = [(bk_ij, nv_ij), (bk_jk, nv_jk)];
-            let (nc, la, acc) = apply_score_accept(history, &changes, 0.0, *cur_ll, rng, q, pi, *lambda, *mu, *r, *bl_prior_rate);
-            *cur_ll = nc;
-            (1, la, acc)
-        } else {
-            (1, f64::NEG_INFINITY, false)
+            return (0, la, acc);
         }
+        acc_w += *w_branch_slide;
+        if sel < acc_w {
+            return match branch_slide(history, rng) {
+                Some((bk_ij, nv_ij, bk_jk, nv_jk)) => {
+                    let changes = [(bk_ij, nv_ij), (bk_jk, nv_jk)];
+                    let (nc, la, a) = apply_score_accept(history, &changes, 0.0, *cur_ll, rng, q, pi, *lambda, *mu, *r, *bl_prior_rate, indel_h);
+                    *cur_ll = nc;
+                    (1, la, a)
+                }
+                None => (1, f64::NEG_INFINITY, false),
+            };
+        }
+        // Term-ops (indel slides), in declaration order κ (2), rate (3), r (4).  The
+        // runner falls into the LAST term-op on a right-edge rounding, so `r` is the tail.
+        acc_w += w_kappa;
+        let axis: u8 = if sel < acc_w {
+            2
+        } else {
+            acc_w += w_rate;
+            if sel < acc_w { 3 } else { 4 }
+        };
+        // The proposal: one `sample_normal` draw (2 rng), then the axis transform.
+        let z = sample_normal(rng);
+        let ([nlam, nmu, nr], op_log_hr) = indel_axis_step(axis, *lambda, *mu, *r, z, SIGMA_INDEL);
+        // Score the proposed params against the full target (logSub + bl_prior cancel — they
+        // don't depend on λ,μ,r; only logIndel + the indel-rate prior move), then the accept
+        // draw (ALWAYS drawn, matching the runner's term-op MH path even at −∞).
+        let new_full = engine_full_target(history, q, pi, nlam, nmu, nr, *bl_prior_rate, indel_h);
+        let log_accept = op_log_hr + (new_full - *cur_ll);
+        let accept_draw = rng.random().ln();
+        let accepted = accept_draw < log_accept;
+        if accepted {
+            *lambda = nlam;
+            *mu = nmu;
+            *r = nr;
+            *cur_ll = new_full;
+        }
+        (axis, log_accept, accepted)
     }
 
     /// The resident branch lengths, sorted by branch key: `(lo, hi, length)`.
@@ -711,6 +831,11 @@ impl EngineState {
         fbl.sort_unstable_by_key(|&(a, b, _)| (a, b));
         fbl
     }
+
+    /// The current resident TKF92 indel params `[λ, μ, r]` (mutated by the indel-rate slides).
+    pub fn current_indel_rates(&self) -> [f64; 3] {
+        [self.lambda, self.mu, self.r]
+    }
 }
 
 /// A REAL multi-move chain (treeScale + branchSlide) run entirely in the Rust engine
@@ -721,15 +846,15 @@ impl EngineState {
 pub fn engine_move_chain(
     d: &HistoryData, q_row_major: &[f64], pi: &[f64], lambda: f64, mu: f64, r: f64,
     seed: u32, n: usize, w_tree_scale: f64, w_branch_slide: f64, log_scale_bound: f64,
-    bl_prior_rate: Option<f64>,
+    bl_prior_rate: Option<f64>, indel: Option<IndelMoveCfg>,
 ) -> MoveChainOut {
-    let mut s = EngineState::new(d, q_row_major, pi, lambda, mu, r, seed, log_scale_bound, w_tree_scale, w_branch_slide, bl_prior_rate);
+    let mut s = EngineState::new(d, q_row_major, pi, lambda, mu, r, seed, log_scale_bound, w_tree_scale, w_branch_slide, bl_prior_rate, indel);
     let mut trace = Vec::with_capacity(n);
     for _ in 0..n {
         let (move_type, log_hr, accepted) = s.step();
         trace.push(MoveTraceRecord { move_type, log_hr, accepted });
     }
-    MoveChainOut { trace, final_branch_lengths: s.branch_lengths_sorted() }
+    MoveChainOut { trace, final_branch_lengths: s.branch_lengths_sorted(), final_indel_rates: [s.lambda, s.mu, s.r] }
 }
 
 #[cfg(test)]
@@ -823,7 +948,7 @@ mod tests {
             }
         }
         let pi = vec![0.25; a];
-        let out = engine_move_chain(&d, &q, &pi, 0.05, 0.06, 0.4, 999, 200, 1.0, 1.0, 0.1, None);
+        let out = engine_move_chain(&d, &q, &pi, 0.05, 0.06, 0.4, 999, 200, 1.0, 1.0, 0.1, None, None);
         assert_eq!(out.trace.len(), 200);
         let n_acc = out.trace.iter().filter(|t| t.accepted).count();
         assert!(n_acc > 0 && n_acc < 200, "trajectory should accept AND reject (got {n_acc}/200)");
@@ -837,7 +962,7 @@ mod tests {
         // With an Exp(rate) per-branch length prior the chain still runs a valid native
         // trajectory (the prior shortens branches ⇒ a different accept path), and the
         // prior term is exactly `Σ_b [ln(rate) − rate·ℓ_b]`.
-        let out_bl = engine_move_chain(&d, &q, &pi, 0.05, 0.06, 0.4, 999, 200, 1.0, 1.0, 0.1, Some(10.0));
+        let out_bl = engine_move_chain(&d, &q, &pi, 0.05, 0.06, 0.4, 999, 200, 1.0, 1.0, 0.1, Some(10.0), None);
         let n_acc_bl = out_bl.trace.iter().filter(|t| t.accepted).count();
         assert!(n_acc_bl > 0 && n_acc_bl < 200, "bl-prior trajectory degenerate ({n_acc_bl}/200)");
         for &(_, _, l) in &out_bl.final_branch_lengths {
@@ -845,6 +970,66 @@ mod tests {
         }
         assert!(out_bl.trace.iter().map(|t| t.accepted).ne(out.trace.iter().map(|t| t.accepted)),
             "bl-prior should change the accept trajectory");
+    }
+
+    /// The engine also SAMPLES the TKF92 indel parameters natively (`--sample-indel`): three
+    /// scalar slides on `[λ,μ,r]` join the selection, `[λ,μ,r]` evolves, and the run stays a
+    /// valid trajectory that respects the prior support (λ<μ, r∈(0,1)) at every step.
+    #[test]
+    fn engine_indel_move_runs_natively() {
+        let ung = vec![[0usize, 0], [1, 1], [2, 2]];
+        let d = HistoryData {
+            edges: vec![[0, 4], [1, 4], [2, 5], [3, 5], [4, 6], [5, 6]],
+            branch_length: vec![(0, 4, 0.3), (1, 4, 0.4), (2, 5, 0.3), (3, 5, 0.4), (4, 6, 0.2), (5, 6, 0.2)],
+            seq_len: vec![(0, 3), (1, 3), (2, 3), (3, 3), (4, 3), (5, 3), (6, 3)],
+            seqs: vec![(0, vec![0, 1, 2]), (1, vec![0, 1, 3]), (2, vec![1, 1, 2]), (3, vec![0, 2, 2])],
+            pairwise: vec![
+                PairwiseData { lo: 0, hi: 4, pairs: ung.clone() },
+                PairwiseData { lo: 1, hi: 4, pairs: ung.clone() },
+                PairwiseData { lo: 2, hi: 5, pairs: ung.clone() },
+                PairwiseData { lo: 3, hi: 5, pairs: ung.clone() },
+                PairwiseData { lo: 4, hi: 6, pairs: ung.clone() },
+                PairwiseData { lo: 5, hi: 6, pairs: ung },
+            ],
+        };
+        let a = 4usize;
+        let mut q = vec![0.0f64; a * a];
+        for i in 0..a {
+            for j in 0..a {
+                q[i * a + j] = if i == j { -1.0 } else { 1.0 / 3.0 };
+            }
+        }
+        let pi = vec![0.25; a];
+        let indel = Some(IndelMoveCfg { h: 1.0, w_kappa: 1.0, w_rate: 1.0, w_r: 1.0 });
+        // λ<μ start (κ=0.8), so the prior support is satisfied at init.
+        let out = engine_move_chain(&d, &q, &pi, 0.08, 0.10, 0.4, 314, 300, 1.0, 1.0, 0.1, None, indel);
+        assert_eq!(out.trace.len(), 300);
+        // all five move types are reachable; the three indel axes actually fired.
+        for mt in [2u8, 3, 4] {
+            assert!(out.trace.iter().any(|t| t.move_type == mt), "indel axis {mt} never fired");
+        }
+        let n_acc = out.trace.iter().filter(|t| t.accepted).count();
+        assert!(n_acc > 0 && n_acc < 300);
+        // final [λ,μ,r] respects the prior support (λ<μ i.e. κ∈(0,1); r∈(0,1)); all finite.
+        let [lam, mu, r] = out.final_indel_rates;
+        assert!(lam > 0.0 && mu > 0.0 && lam < mu, "λ<μ violated: λ={lam} μ={mu}");
+        assert!(r > 0.0 && r < 1.0, "r out of (0,1): {r}");
+        assert!(log_indel_rates_prior(lam, mu, r, Some(1.0)).is_finite());
+        // the params actually moved off the start.
+        assert!((lam - 0.08).abs() + (mu - 0.10).abs() + (r - 0.4).abs() > 1e-6, "indel params never moved");
+        println!("native indel chain: 300 moves, {n_acc} accepted, final [λ,μ,r]=[{lam:.4},{mu:.4},{r:.4}]");
+    }
+
+    /// `log_indel_rates_prior` matches the closed form `ln(h) − h·λ + ln(λ) − 2·ln(μ)` in
+    /// support and is `−∞` outside it (κ=λ/μ ∉ (0,1) or r ∉ (0,1)); `None` ⇒ 0.
+    #[test]
+    fn log_indel_rates_prior_matches_closed_form() {
+        let (lam, mu, r, h): (f64, f64, f64, f64) = (0.08, 0.10, 0.4, 1.5);
+        let expect = h.ln() - h * lam + lam.ln() - 2.0 * mu.ln();
+        assert!((log_indel_rates_prior(lam, mu, r, Some(h)) - expect).abs() < 1e-13);
+        assert_eq!(log_indel_rates_prior(lam, mu, r, None), 0.0);
+        assert_eq!(log_indel_rates_prior(0.12, 0.10, r, Some(h)), f64::NEG_INFINITY); // κ>1
+        assert_eq!(log_indel_rates_prior(lam, mu, 1.5, Some(h)), f64::NEG_INFINITY);  // r>1
     }
 
     /// `log_bl_prior` matches the closed form `Σ_b [ln(rate) − rate·ℓ_b]` and rejects

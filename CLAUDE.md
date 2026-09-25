@@ -111,22 +111,29 @@ Recent landmarks (do **not** re-open these as if open — they are done):
   History RESIDENT so TS drives move-by-move (one crossing PER MOVE) — the plan's `move(handle,rng)` API.
 - **Slice 3 — a REAL prior term folds into the accept (`--bl-prior-rate`).** `engine.rs log_bl_prior` = iid
   `Exp(rate)` per-branch `Σ_b[ln(rate)−rate·ℓ_b]` (port of `exponentialBranchLengthPrior`); `engine_full_target
-  = logSub+logIndel+log_bl_prior`; threaded as `bl_prior_rate` through `EngineState`/`engine_move_chain`/both
-  wasm exports (`≤0` ⇒ absent ⇒ byte-identical, so slices 1b/2 untouched). The term has no operators/slots ⇒
-  draws no rng ⇒ only the accept THRESHOLD shifts by `newPrior−curPrior` — exactly the runner's branch-length
-  path. **The whole engine also runs a real chain NATIVELY** (`engine_move_chain_runs_natively` cargo test: no
-  WASM, no boundary — 200 moves, 174 accepted).
+  = logSub+logIndel+log_bl_prior`; threaded as `bl_prior_rate` (`≤0` ⇒ absent ⇒ byte-identical). No
+  operators/slots ⇒ no rng ⇒ only the accept THRESHOLD shifts by `newPrior−curPrior` — the runner's
+  branch-length path. **The whole engine also runs a real chain NATIVELY** (`engine_move_chain_runs_natively`
+  cargo test: no WASM, no boundary — 200 moves, 174 accepted).
+- **Slice 4 — the engine SAMPLES the TKF92 indel params (`--sample-indel`).** Three scalar Metropolis slides on
+  `[λ,μ,r]` (κ=λ/μ holding μ; scale λ,μ; r), ports of `IndelSlideOperator` — each one Box-Muller `sample_normal`
+  (2 rng) + accept; join the selection as TERM-OPS after the core moves (`selectMove` order), so the rng flow
+  stays synced ⇒ selection bit-identical. `log_indel_rates_prior`=`ln(h)−h·λ+ln(λ)−2·ln(μ)` folds into the
+  target; `IndelMoveCfg` (`h`≤0 ⇒ absent). σ fixed 0.3 (adaptation is burn-in-only, exact for `burnIn=0`).
+  **The Box-Muller cos/exp/ln are the SAME wasm `libm` `detmath` binds to** (det-math exports are std
+  `.cos()`/`.exp()`/`.ln()` ⇒ same libm on wasm) ⇒ bit-identical under WASM.
 - Gates (`engine-logsub-parity.test.ts` + `rng`/`engine` cargo tests): logSub/logTarget Δ=0.00e+0 vs TS
-  (logIndel ≤3.55e-15); MT19937 bit-exact; branch-slide N=40 vs a hand harness; the multi-move N=60 chain vs
-  the **REAL `runMCMC`** (base Mode-1 prior `()=>0`); AND slice 3 vs `runMCMC` with `priorTerms:
-  [exponentialBranchLengthPrior(10)]` — all with **0 move-selection mismatches, 0 accept mismatches**, logHR
-  Δ≤5.3e-14, final branch lengths Δ0.00e+0, and the prior materially changed 17–18/60 accepts (not vacuous).
-  77 cargo tests + mcmc/goldens/up-down parity green; purely additive (`engine_*` exports new, not on the prod
-  path; `bl_prior_rate` defaults disabled).
-- **Remaining P2:** align/topology moves as Rust engine fns (AlignNodes/SplitAndAlign/NNI/reattachMtm — the
-  intricate bulk, needing the pair-HMM Forward+traceback orchestration in Rust); substitution/indel PARAMETER
-  moves (each a plugin term — reparam + priors + adapting slides); IUPAC/mixtures; a fixed shared summation
-  order for byte-identical audit parity (→ P3, the runner + native CLI in Rust).
+  (logIndel ≤3.55e-15); MT19937 bit-exact; branch-slide N=40 vs a hand harness; multi-move N=60 vs the **REAL
+  `runMCMC`** (prior `()=>0`); slice 3 vs `runMCMC`+`exponentialBranchLengthPrior(10)`; slice 4 vs
+  `runMCMC`+`indelRatesPrior({init},burnIn:0)` — ALL with **0 move-selection mismatches, 0 accept mismatches**,
+  logHR Δ≤5.7e-14, **final branch lengths AND final `[λ,μ,r]` Δ=0.00e+0 (bit-identical)**; the bl-prior changed
+  17–18/60 accepts and the indel sampler moved `[λ,μ,r]` off the start substantially (both non-vacuous). 79
+  cargo tests + mcmc/goldens/up-down parity green; purely additive (`bl_prior_rate`/`indel` default disabled).
+- **Remaining P2:** the align/topology moves as Rust engine fns (AlignNodes/SplitAndAlign/NNI/reattachMtm — the
+  intricate bulk; the leaf kernels [SMIDE Forward+traceback, tkf92] already exist in-crate, so it's
+  engine-level orchestration); substitution PARAMETER moves (GTR block-Gibbs, +Γ, +I); indel-slide adaptation +
+  non-default kappaRange; IUPAC/mixtures; a fixed shared summation order for byte-identical audit parity (→ P3,
+  the runner + native CLI in Rust).
 
 ### ⚠ The "EvolMoves mixes topology worse than BAli-Phy" claim is a FALSE ALARM — do NOT re-open (2026-09-24)
 - **Canonical:** `doc/findings/baliphy-mixing-gap-false-alarm-2026-09-24.md`. Every time this is traced, EvolMoves
