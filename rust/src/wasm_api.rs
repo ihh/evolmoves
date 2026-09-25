@@ -1660,6 +1660,26 @@ pub fn engine_align_nodes(
     crate::engine::engine_align_nodes(hm_json, m, hx_json, x, ell, q_row_major, pi, lambda, mu, r_frag, seed)
 }
 
+/// P2 (align-move) — `SamplePaths` over the whole tree (canonical order), MT19937 seed.
+/// Re-samples each branch's fixed-alignment I/D interleaving.  JSON `{paths:[{lo,hi,path}], logProb}`.
+#[wasm_bindgen]
+pub fn engine_sample_paths(history_json: &str, root: u32, lambda: f64, mu: f64, r_frag: f64, seed: u32) -> String {
+    match serde_json::from_str::<crate::engine::HistoryData>(history_json) {
+        Ok(d) => crate::engine::engine_sample_paths(&d, root, lambda, mu, r_frag, seed),
+        Err(_) => String::new(),
+    }
+}
+
+/// P2 (align-move) — `logSampledPathsProb` reverse density for a given path set (JSON
+/// `[{lo,hi,path}]`).  Returns the total log-density (NaN on a malformed payload).
+#[wasm_bindgen]
+pub fn engine_log_sampled_paths_prob(history_json: &str, root: u32, paths_json: &str, lambda: f64, mu: f64, r_frag: f64) -> f64 {
+    match serde_json::from_str::<crate::engine::HistoryData>(history_json) {
+        Ok(d) => crate::engine::engine_log_sampled_paths_prob(&d, root, paths_json, lambda, mu, r_frag),
+        Err(_) => f64::NAN,
+    }
+}
+
 /// P2 (align-move) — the `logAlignNodesProb` reverse-density scorer (pairs bit-for-bit with
 /// `engine_align_nodes`; the DB firewall).  Scores a given m–x path (`phi_mx`, SMIDE codes)
 /// under the same profiles + Forward.  Returns the log-density (NaN on a malformed payload).

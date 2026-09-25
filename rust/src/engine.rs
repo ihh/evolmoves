@@ -607,6 +607,198 @@ fn log_align_nodes_prob(
     safe_log_sub(log_trans_prob + log_odds_emit, internal_log_fwd)
 }
 
+// ---------------------------------------------------------------------------
+// SamplePaths — the peel-time path sampler (ts/mcmc.ts SamplePaths / hmm.ts
+// AlignTraceback / GapTraceback): re-sample the I/D interleaving of each branch's
+// FIXED pairwise alignment (the match columns are fixed).  Its OWN rng convention.
+// ---------------------------------------------------------------------------
+
+/// Orient the canonical `(lo,hi)` pairwise pairs to `(ancestor → descendant)` for the
+/// branch — the same transpose+re-sort `build_msa` inlines (ts PairwiseAlignment.get(anc,desc)).
+fn oriented_pairs(h: &History, bk: BranchKey, anc_node: Node) -> Vec<[usize; 2]> {
+    let (lo, _hi) = parse_branch(bk);
+    let canon: &[[usize; 2]] = h.pairwise.get(&bk).map(|v| v.as_slice()).unwrap_or(&[]);
+    if anc_node == lo {
+        canon.to_vec()
+    } else {
+        let mut t: Vec<[usize; 2]> = canon.iter().map(|p| [p[1], p[0]]).collect();
+        t.sort_unstable_by_key(|p| p[0]);
+        t
+    }
+}
+
+/// Backward-sample the I/D interleaving of ONE gap block — port of `ts/hmm.ts GapTraceback`
+/// + `initGapTracebackState`.  `x_st`/`i_st`/`d_st` are SMIDE state indices; `i` deletes, `j`
+/// inserts remain; `current` starts at `y_st`.  ONE `rng()` draw per while-iteration (even on
+/// the deterministic `i==0`/`j==0` legs); STRICT `rng() < pDelete ? D : I`.  The transition
+/// factor is the exp-THEN-ln round-trip `ln(exp(logT[·][current]))` the TS uses (bit-parity).
+#[allow(clippy::too_many_arguments)]
+fn gap_traceback<R: FnMut() -> f64>(
+    rng: &mut R, logt: &[[f64; 5]; 5], x_st: u8, i_st: u8, d_st: u8, mut i: usize, mut j: usize,
+) -> Vec<u8> {
+    let mut current = x_st; // y_st == x_st (== M) for every AlignTraceback gap block
+    let mut path: Vec<u8> = Vec::new();
+    while !(i == 0 && j == 0) {
+        let p_delete = if i == 0 {
+            0.0
+        } else if j == 0 {
+            1.0
+        } else {
+            let lqd = log_gap_prob(logt, x_st as usize, d_st as usize, i_st as usize, d_st as usize, i - 1, j)
+                + logt[d_st as usize][current as usize].exp().ln();
+            let lqi = log_gap_prob(logt, x_st as usize, i_st as usize, i_st as usize, d_st as usize, i, j - 1)
+                + logt[i_st as usize][current as usize].exp().ln();
+            (lqd - log_sum_exp(&[lqd, lqi])).exp()
+        };
+        let prev = if rng() < p_delete { d_st } else { i_st };
+        if prev == d_st {
+            i -= 1;
+        } else {
+            j -= 1;
+        }
+        current = prev;
+        path.insert(0, prev);
+    }
+    path
+}
+
+/// Port of `ts/hmm.ts AlignTraceback`: walk the stored (oriented) pairs, sampling each gap
+/// block's I/D interleaving via `gap_traceback` and pushing an M per matched pair, then the
+/// trailing gap block + E.  `S M … E`.
+fn align_traceback<R: FnMut() -> f64>(
+    rng: &mut R, logt: &[[f64; 5]; 5], len_x: usize, len_y: usize, pairs: &[[usize; 2]],
+) -> Vec<u8> {
+    let mut path: Vec<u8> = vec![ST_S];
+    let mut prev_x: isize = -1;
+    let mut prev_y: isize = -1;
+    for &[x, y] in pairs {
+        let gap_x = (x as isize - (prev_x + 1)) as usize;
+        let gap_y = (y as isize - (prev_y + 1)) as usize;
+        path.extend(gap_traceback(rng, logt, ST_M, ST_I, ST_D, gap_x, gap_y));
+        path.push(ST_M);
+        prev_x = x as isize;
+        prev_y = y as isize;
+    }
+    let fgx = (len_x as isize - (prev_x + 1)) as usize;
+    let fgy = (len_y as isize - (prev_y + 1)) as usize;
+    path.extend(gap_traceback(rng, logt, ST_M, ST_I, ST_D, fgx, fgy));
+    path.push(ST_E);
+    path
+}
+
+/// Port of `ts/mcmc.ts SamplePaths`: for each branch in `subtree` (iterated in the given
+/// order — CANONICAL sorted for rng-stream parity), orient (anc,desc), sample a state path
+/// on the branch's FIXED alignment, and accumulate the density `safeLogSub(logPathTransProb,
+/// logPairAlignGapProb)`.  Returns `[(branchKey, path)]` + the total log-density.
+#[allow(clippy::too_many_arguments)]
+fn sample_paths<R: FnMut() -> f64>(
+    rng: &mut R, subtree: &[BranchKey], root: Node, h: &History, lambda: f64, mu: f64, r_frag: f64,
+) -> (Vec<(BranchKey, Vec<u8>)>, f64) {
+    let dir = directed_topology(&h.tree, root);
+    let mut paths = Vec::with_capacity(subtree.len());
+    let mut log_prob = 0.0f64;
+    for &bk in subtree {
+        let (lo, hi) = parse_branch(bk);
+        let anc_node = anc(lo, hi, &dir);
+        let desc_node = desc(lo, hi, &dir);
+        let ell = *h.branch_length.get(&bk).unwrap_or(&0.0);
+        let logt = tkf92_joint_log_transition(lambda, mu, r_frag, ell);
+        let pairs = oriented_pairs(h, bk, anc_node);
+        let len_anc = *h.seq_len.get(&anc_node).unwrap_or(&0);
+        let len_desc = *h.seq_len.get(&desc_node).unwrap_or(&0);
+        let path = align_traceback(rng, &logt, len_anc, len_desc, &pairs);
+        let density = safe_log_sub(
+            log_path_trans_prob(&logt, &path),
+            log_pair_align_gap_prob(&logt, &pairs, len_anc, len_desc),
+        );
+        paths.push((bk, path));
+        log_prob += density;
+    }
+    (paths, log_prob)
+}
+
+/// Port of `ts/mcmc.ts logSampledPathsProb`: the reverse density of a given path set (no rng).
+fn log_sampled_paths_prob(
+    subtree: &[BranchKey], root: Node, h: &History, paths: &[(BranchKey, Vec<u8>)],
+    lambda: f64, mu: f64, r_frag: f64,
+) -> f64 {
+    let dir = directed_topology(&h.tree, root);
+    let mut log_prob = 0.0f64;
+    for &bk in subtree {
+        let (lo, hi) = parse_branch(bk);
+        let anc_node = anc(lo, hi, &dir);
+        let desc_node = desc(lo, hi, &dir);
+        let ell = *h.branch_length.get(&bk).unwrap_or(&0.0);
+        let logt = tkf92_joint_log_transition(lambda, mu, r_frag, ell);
+        let path = &paths.iter().find(|(b, _)| *b == bk).expect("path for branch").1;
+        let pairs = oriented_pairs(h, bk, anc_node);
+        let len_anc = *h.seq_len.get(&anc_node).unwrap_or(&0);
+        let len_desc = *h.seq_len.get(&desc_node).unwrap_or(&0);
+        log_prob += safe_log_sub(
+            log_path_trans_prob(&logt, path),
+            log_pair_align_gap_prob(&logt, &pairs, len_anc, len_desc),
+        );
+    }
+    log_prob
+}
+
+/// The tree's branch keys in CANONICAL sorted order (ascending u64 = (lo,hi) lexicographic =
+/// TS `[...tree].sort((a,b)=>a-b)`), the rng-stream-stable subtree iteration order.
+fn canonical_sorted_branches(h: &History) -> Vec<BranchKey> {
+    let mut bks: Vec<BranchKey> = h.tree.iter().copied().collect();
+    bks.sort_unstable();
+    bks
+}
+
+/// WASM/native entry: `SamplePaths` over the WHOLE tree (canonical order), MT19937 seed.
+/// Returns JSON `{paths:[{lo,hi,path:[u8]}], logProb}`.
+pub fn engine_sample_paths(d: &HistoryData, root: Node, lambda: f64, mu: f64, r_frag: f64, seed: u32) -> String {
+    let h = History::from_data(d);
+    let subtree = canonical_sorted_branches(&h);
+    let mut rng = MersenneTwister::new(seed);
+    let (paths, log_prob) = sample_paths(&mut || rng.random(), &subtree, root, &h, lambda, mu, r_frag);
+    #[derive(Serialize)]
+    struct P {
+        lo: Node,
+        hi: Node,
+        path: Vec<u8>,
+    }
+    #[derive(Serialize)]
+    struct Out {
+        paths: Vec<P>,
+        #[serde(rename = "logProb")]
+        log_prob: f64,
+    }
+    let ps: Vec<P> = paths
+        .into_iter()
+        .map(|(bk, path)| {
+            let (lo, hi) = parse_branch(bk);
+            P { lo, hi, path }
+        })
+        .collect();
+    serde_json::to_string(&Out { paths: ps, log_prob }).unwrap_or_default()
+}
+
+/// WASM/native entry: `logSampledPathsProb` over the WHOLE tree for a given path set, JSON
+/// `[{lo,hi,path:[u8]}]`.  Scores the paths (no rng); returns the total log-density (NaN on a
+/// malformed payload).
+pub fn engine_log_sampled_paths_prob(d: &HistoryData, root: Node, paths_json: &str, lambda: f64, mu: f64, r_frag: f64) -> f64 {
+    #[derive(serde::Deserialize)]
+    struct P {
+        lo: Node,
+        hi: Node,
+        path: Vec<u8>,
+    }
+    let raw: Vec<P> = match serde_json::from_str(paths_json) {
+        Ok(v) => v,
+        Err(_) => return f64::NAN,
+    };
+    let h = History::from_data(d);
+    let paths: Vec<(BranchKey, Vec<u8>)> = raw.into_iter().map(|p| (make_branch_key(p.lo, p.hi), p.path)).collect();
+    let subtree = canonical_sorted_branches(&h);
+    log_sampled_paths_prob(&subtree, root, &h, &paths, lambda, mu, r_frag)
+}
+
 /// WASM/native entry: score a given m–x path under `log_align_nodes_prob`.
 #[allow(clippy::too_many_arguments)]
 pub fn engine_log_align_nodes_prob(

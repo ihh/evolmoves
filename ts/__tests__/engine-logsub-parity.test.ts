@@ -11,7 +11,7 @@ import { logHistoryRootPSWM } from '../felsenstein';
 import { Alphabet, createDummyAlphabetMapping } from '../sequence';
 import { DenseRateMatrix } from '../submat';
 import { TKF92Params, TKF92IndelParams } from '../tkf';
-import { computeLogSub, computeLogIndel, BranchSliding, AlignNodes, logAlignNodesProb } from '../mcmc';
+import { computeLogSub, computeLogIndel, BranchSliding, AlignNodes, logAlignNodesProb, SamplePaths, logSampledPathsProb, branchAncDesc, BranchPaths } from '../mcmc';
 import { DeleteBranch } from '../history';
 import { runMCMC } from '../mcmc-runner';
 import { exponentialBranchLengthPrior } from '../priors';
@@ -618,6 +618,64 @@ describe('P2 — Rust engine_align_nodes == TS AlignNodes (per branch, both orie
       expect(maxFwdΔ).toBeLessThan(1e-9);    // identical Forward marginal
       expect(maxRevΔ).toBeLessThan(1e-9);    // reverse density matches TS logAlignNodesProb
       expect(maxSelfΔ).toBeLessThan(1e-9);   // reverse density == sampler density (DB firewall)
+    });
+  }
+});
+
+// P2 (align-move) — SamplePaths parity: the peel-time path sampler that re-samples each
+// branch's fixed-alignment I/D interleaving (GapTraceback's OWN rng convention: one draw per
+// gap cell even on the deterministic i==0/j==0 legs, strict rng()<pDelete, the exp-then-ln
+// transition round-trip).  Rust engine_sample_paths must reproduce TS SamplePaths given the
+// SAME MT19937 stream over the SAME canonical-sorted subtree: identical per-branch state paths
+// AND identical total log-density; and the reverse density engine_log_sampled_paths_prob must
+// match TS logSampledPathsProb AND equal the sampler's own logProb (self-consistency).
+describe('P2 — Rust engine_sample_paths == TS SamplePaths (+ reverse density)', () => {
+  const mod = getWasmModuleSync() as unknown as {
+    engine_sample_paths?: (j: string, root: number, l: number, mu: number, r: number, seed: number) => string;
+    engine_log_sampled_paths_prob?: (j: string, root: number, pathsJ: string, l: number, mu: number, r: number) => number;
+  } | null;
+  if (!mod || typeof mod.engine_sample_paths !== 'function' || typeof mod.engine_log_sampled_paths_prob !== 'function') {
+    test.skip('WASM engine_sample_paths unavailable — build with `npm run build:wasm`', () => {});
+    return;
+  }
+  const SEED = 5566;
+  for (const cse of CASES) {
+    test(`${cse.name}: per-branch SamplePaths path + logProb + reverse density bit-identical`, () => {
+      const h = cse.hist();
+      const params: TKF92Params = { sub: cse.rm(), indel: INDEL };
+      const root = Math.max(...GetTreeNodes(h.tree));
+      // Canonical-sorted subtree (= TS [...tree].sort((a,b)=>a-b)), the rng-stream-stable order.
+      const subtree = new Set([...h.tree].sort((a, b) => a - b));
+
+      const rng = mersenneTwisterRNG(SEED);
+      const [tsPaths, tsLogProb] = SamplePaths(rng, subtree, root, h, params);
+      const out = JSON.parse(mod.engine_sample_paths!(serializeHistory(h), root, INDEL.lambda, INDEL.mu, INDEL.r, SEED)) as {
+        paths: { lo: number; hi: number; path: number[] }[]; logProb: number;
+      };
+
+      // Per-branch: match the Rust (lo,hi)-keyed path (oriented anc→desc) to the TS BranchPaths.
+      let pathMismatch = 0;
+      const rustBp = new BranchPaths();
+      for (const { lo, hi, path } of out.paths) {
+        const [anc, desc] = branchAncDesc(lo, hi, h.tree, root);
+        const tsPath = tsPaths.get(anc, desc)!;
+        if (!tsPath || tsPath.length !== path.length || path.some((v, i) => v !== tsPath[i])) pathMismatch++;
+        rustBp.set(anc, desc, path);
+      }
+      const logProbΔ = Math.abs(out.logProb - tsLogProb);
+      // Reverse density on the Rust paths: Rust vs TS logSampledPathsProb, and vs the sampler's logProb.
+      const rustRev = mod.engine_log_sampled_paths_prob!(serializeHistory(h), root, JSON.stringify(out.paths), INDEL.lambda, INDEL.mu, INDEL.r);
+      const tsRev = logSampledPathsProb(subtree, root, h, rustBp, params);
+      const revΔ = Math.abs(rustRev - tsRev);
+      const selfΔ = Math.abs(rustRev - out.logProb);
+
+      // eslint-disable-next-line no-console
+      console.log(`[engine-samplepaths ${cse.name}] branches=${out.paths.length} pathMismatch=${pathMismatch} logProbΔ=${logProbΔ.toExponential(2)} revΔ(vsTS)=${revΔ.toExponential(2)} selfΔ=${selfΔ.toExponential(2)}`);
+      expect(out.paths.length).toBe(subtree.size);
+      expect(pathMismatch).toBe(0);        // identical sampled state paths (GapTraceback rng convention)
+      expect(logProbΔ).toBeLessThan(1e-9); // identical total sampler density
+      expect(revΔ).toBeLessThan(1e-9);     // reverse density matches TS logSampledPathsProb
+      expect(selfΔ).toBeLessThan(1e-9);    // reverse density == sampler density
     });
   }
 });

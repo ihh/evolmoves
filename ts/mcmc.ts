@@ -295,7 +295,7 @@ export function isBranchPathsConsistentWithSeqLen(branchPaths: BranchPaths, tree
  * regardless of tree topology — diverging from the LaTeX spec.  See task
  * #50.
  */
-function branchAncDesc(m: Node, n: Node, tree: Tree, rootNode: Node): [Node, Node] {
+export function branchAncDesc(m: Node, n: Node, tree: Tree, rootNode: Node): [Node, Node] {
   if (m === rootNode) return [m, n];
   if (n === rootNode) return [n, m];
   const parentOfM = Parent(m, tree, rootNode);
