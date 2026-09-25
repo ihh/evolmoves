@@ -1724,6 +1724,22 @@ pub fn engine_log_sampled_midpoint_path_prob(
     crate::engine::engine_log_sampled_midpoint_path_prob(lambda, mu, r_frag, t_lm, t_mn, phi_lm, phi_mn)
 }
 
+/// P2 (align-move) — `SampleSubtree` (random connected subtree) with an MT19937 seed.  JSON
+/// `{subtree:[[lo,hi]], root, leaves:[...]}` — vs TS `SampleSubtree`.
+#[wasm_bindgen]
+pub fn engine_sample_subtree(history_json: &str, p: f64, seed: u32) -> String {
+    match serde_json::from_str::<crate::engine::HistoryData>(history_json) {
+        Ok(d) => {
+            let (pairs, root, leaves) = crate::engine::engine_sample_subtree(&d, p, seed);
+            #[derive(serde::Serialize)]
+            struct Out { subtree: Vec<[u32; 2]>, root: u32, leaves: Vec<u32> }
+            let subtree: Vec<[u32; 2]> = pairs.iter().map(|&(a, b)| [a, b]).collect();
+            serde_json::to_string(&Out { subtree, root, leaves }).unwrap_or_default()
+        }
+        Err(_) => String::new(),
+    }
+}
+
 /// P2 (align-move) — `SamplePaths` over the whole tree (canonical order), MT19937 seed.
 /// Re-samples each branch's fixed-alignment I/D interleaving.  JSON `{paths:[{lo,hi,path}], logProb}`.
 #[wasm_bindgen]

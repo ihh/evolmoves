@@ -1239,6 +1239,76 @@ pub fn engine_log_sampled_midpoint_path_prob(
     log_sampled_midpoint_path_prob(lambda, mu, r_frag, t_lm, t_mn, phi_lm, phi_mn)
 }
 
+/// Port of `ts/mathutil.ts fisherYatesShuffle`: in-place Fisher-Yates over `arr` — `i` from
+/// `len-1` down to 1, `j = floor(rng()*(i+1))`, swap `i`/`j`.  One rng draw per `i`.
+fn fisher_yates_shuffle<T: Copy>(rng: &mut MersenneTwister, arr: &mut [T]) {
+    let mut i = arr.len();
+    while i > 1 {
+        i -= 1;
+        let j = (rng.random() * (i as f64 + 1.0)).floor() as usize;
+        arr.swap(i, j);
+    }
+}
+
+/// Port of `ts/mcmc.ts SampleSubtree`: grow a random connected subtree — pick a uniform branch
+/// (canonical order), then expand each unvisited node's neighbours with prob `p` (canonical order),
+/// then Fisher-Yates the peripheral node set for the root + ordered leaves.  Returns
+/// `(subtree_branches, root, leaves)`.  rng: 1 (branch) + per growth-iter [1 pick + 1 expand] +
+/// the shuffle draws.
+fn sample_subtree(rng: &mut MersenneTwister, tree: &Tree, p: f64) -> (Vec<BranchKey>, Node, Vec<Node>) {
+    let mut branches: Vec<BranchKey> = tree.iter().copied().collect();
+    branches.sort_unstable();
+    let rb = branches[((rng.random() * branches.len() as f64).floor() as usize).min(branches.len() - 1)];
+    let (i0, j0) = parse_branch(rb);
+    let mut sampled: FxHashSet<Node> = FxHashSet::default();
+    let mut peripheral: FxHashSet<Node> = FxHashSet::default();
+    let mut unvisited: FxHashSet<Node> = FxHashSet::default();
+    for &n in &[i0, j0] {
+        sampled.insert(n);
+        peripheral.insert(n);
+        unvisited.insert(n);
+    }
+    while !unvisited.is_empty() {
+        let mut uv: Vec<Node> = unvisited.iter().copied().collect();
+        uv.sort_unstable();
+        let current = uv[((rng.random() * uv.len() as f64).floor() as usize).min(uv.len() - 1)];
+        if rng.random() < p {
+            let mut neighbors: Vec<Node> = Vec::new();
+            for &bk in tree.iter() {
+                let (u, v) = parse_branch(bk);
+                if u == current && !sampled.contains(&v) {
+                    neighbors.push(v);
+                } else if v == current && !sampled.contains(&u) {
+                    neighbors.push(u);
+                }
+            }
+            neighbors.sort_unstable();
+            for &nb in &neighbors {
+                sampled.insert(nb);
+                unvisited.insert(nb);
+                peripheral.insert(nb);
+            }
+            if !neighbors.is_empty() {
+                peripheral.remove(&current);
+            }
+        }
+        unvisited.remove(&current);
+    }
+    let mut subtree: Vec<BranchKey> = Vec::new();
+    for &bk in tree.iter() {
+        let (u, v) = parse_branch(bk);
+        if sampled.contains(&u) && sampled.contains(&v) {
+            subtree.push(bk);
+        }
+    }
+    let mut periph: Vec<Node> = peripheral.iter().copied().collect();
+    periph.sort_unstable();
+    fisher_yates_shuffle(rng, &mut periph);
+    let root = periph[0];
+    let leaves = periph[1..].to_vec();
+    (subtree, root, leaves)
+}
+
 /// Port of `ts/mcmc.ts SplitAndAlign` (full envelope): insert a midpoint `m` on `(l,n)` via
 /// `sample_midpoint_core`, then attach the pendant `x` to `m` via `align_nodes`.  Returns
 /// `(phi_lm, phi_mn, phi_mx, h_mx, logProb, logMid, logAlign)`.  rng: SampleMidpoint draws first
@@ -1275,6 +1345,17 @@ fn log_split_and_align_prob(
     let (hm, hx, l_mx) = delete_branch(history_0, m, x);
     let log_align = log_align_nodes_prob(&hm, m, &hx, x, l_mx, psi_mx, q, pi, lambda, mu, r_frag);
     (log_mid + log_align, log_mid, log_align)
+}
+
+/// Validation entry: `sample_subtree` with a fresh MT19937 — vs TS `SampleSubtree`.  Returns
+/// `(subtree branch (lo,hi) pairs, root, leaves)`.
+pub fn engine_sample_subtree(d: &HistoryData, p: f64, seed: u32) -> (Vec<(Node, Node)>, Node, Vec<Node>) {
+    let h = History::from_data(d);
+    let mut rng = MersenneTwister::new(seed);
+    let (subtree, root, leaves) = sample_subtree(&mut rng, &h.tree, p);
+    let mut pairs: Vec<(Node, Node)> = subtree.iter().map(|&bk| parse_branch(bk)).collect();
+    pairs.sort_unstable();
+    (pairs, root, leaves)
 }
 
 /// The alignBranch move (single-branch Holmes-Bruno realign) — port of the runner's

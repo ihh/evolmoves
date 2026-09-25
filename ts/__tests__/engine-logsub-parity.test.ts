@@ -15,7 +15,7 @@ import { computeLogSub, computeLogIndel, BranchSliding, AlignNodes, logAlignNode
 import { DeleteBranch } from '../history';
 import { TriadHMM, TriadElim, TriadForwardMatrix, TriadRestoreNullState } from '../tkf';
 import { MostProbableStatePath } from '../smide';
-import { SampleMidpoint, logSampledMidpointPathProb } from '../mcmc';
+import { SampleMidpoint, logSampledMidpointPathProb, SampleSubtree } from '../mcmc';
 import { runMCMC } from '../mcmc-runner';
 import { exponentialBranchLengthPrior } from '../priors';
 import { indelRatesPrior } from '../substmodels/indel-rates';
@@ -956,5 +956,45 @@ describe('P2 — Rust engine alignNode chain == real runMCMC (--weight-node)', (
       // accept path (SplitAndAlign install + rebuild) is exercised bit-identically.
       if (cse.name.includes('protein')) expect(nAcc).toBeGreaterThan(0);
     });
+  }
+});
+
+// P2 (align-move) — SampleSubtree: the random connected-subtree sampler that alignSubtree uses to
+// pick the realign region.  Its rng (branch pick + a variable-length growth loop + a Fisher-Yates
+// shuffle) must match TS bit-for-bit so alignSubtree stays synchronized.  Over many seeds × p,
+// Rust engine_sample_subtree must reproduce TS SampleSubtree exactly (subtree branches, root, and
+// the leaf ORDER — the shuffle is load-bearing).
+describe('P2 — Rust sample_subtree == TS SampleSubtree (many seeds)', () => {
+  const mod = getWasmModuleSync() as unknown as {
+    engine_sample_subtree?: (j: string, p: number, seed: number) => string;
+  } | null;
+  if (!mod || typeof mod.engine_sample_subtree !== 'function') {
+    test.skip('WASM engine_sample_subtree unavailable — build with `npm run build:wasm`', () => {});
+    return;
+  }
+  for (const cse of CASES) {
+    for (const p of [0.3, 0.6]) {
+      test(`${cse.name} p=${p}: sample_subtree matches TS over 30 seeds`, () => {
+        const h = cse.hist();
+        const json = serializeHistory(h);
+        let checked = 0, subtreeMismatch = 0, rootMismatch = 0, leafMismatch = 0;
+        for (let seed = 1; seed <= 30; seed++) {
+          const [tsSub, tsRoot, tsLeaves] = SampleSubtree(mersenneTwisterRNG(seed), h.tree, p);
+          const rust = JSON.parse(mod.engine_sample_subtree!(json, p, seed)) as { subtree: [number, number][]; root: number; leaves: number[] };
+          checked++;
+          // subtree: compare as sorted (lo,hi) pair sets.
+          const tsPairs = [...tsSub].map((bk) => parseBranch(bk)).sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+          const rustPairs = [...rust.subtree].sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+          if (JSON.stringify(tsPairs) !== JSON.stringify(rustPairs)) subtreeMismatch++;
+          if (rust.root !== tsRoot) rootMismatch++;
+          if (JSON.stringify(rust.leaves) !== JSON.stringify(tsLeaves)) leafMismatch++;
+        }
+        // eslint-disable-next-line no-console
+        console.log(`[sample-subtree ${cse.name} p=${p}] seeds=${checked} subtreeMismatch=${subtreeMismatch} rootMismatch=${rootMismatch} leafMismatch=${leafMismatch}`);
+        expect(subtreeMismatch).toBe(0);
+        expect(rootMismatch).toBe(0);
+        expect(leafMismatch).toBe(0);
+      });
+    }
   }
 });
