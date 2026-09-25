@@ -183,11 +183,28 @@ Recent landmarks (do **not** re-open these as if open — they are done):
   structural rejects), logHR Δ≤8.9e-14, final MSA BIT-IDENTICAL** (DNA 8/40 + protein 12/40 accept). First-run pass.
   So all THREE realign moves (**alignBranch, alignNode, alignSubtree**) are in the Rust engine, bit-identical to
   production — the entire SMIDE + triad + history-surgery + augmented-MH machinery.
-- **Remaining P2:** reattachMtm/NNI (topology moves — a different machinery: reattach/MTM + attachment proposal +
-  the pruned-subtree peel + carried-CLV); substitution PARAMETER moves (GTR block-Gibbs, +Γ, +I); indel-slide
+- **★ The topology-move family — pruneGraft (SPR) + reattachMtm — SHIPPED, bit-identical to runMCMC on the
+  4/6/8-taxon × DNA/protein matrix (2026-09-25).** The MTM regraft is a DIFFERENT machinery from the align
+  moves (attachment proposal + realign forward + augmented-MH weight + length caps): `engine.rs`
+  `enumerate_attachment_candidates`/`propose_attachment_point` (uniform), `prune_graft_forward` (non-realigning
+  SPR breakdown) + `prune_graft_align_forward` (SplitAndAlign realign + the w_z weight), the shared
+  `reattach_weight`, `standard_normal` + `log_normal_multiplier_sample`/`_log_density` (the σ-pendant
+  multiplier), `CapCfg`/`max_proposed_node_len`/`respects_length_cap` (the length-cap machinery threaded
+  through EVERY move + the wasm boundary, validated at the live default ratio=2), and the two moves
+  `prune_graft_move` (MT=8) + `reattach_mtm_move` (MT=9, the K=4 MTM). Wired into `EngineState::step` +
+  exposed via `engine_move_chain`/`engine_handle_new`. Gates in `engine-logsub-parity.test.ts`: pruneGraft
+  chain + D5.1/D5.2 breakdowns + D5.3 reattachMtm chain (0 selection/accept mismatches, final topology +
+  branch lengths + MSA bit-identical, maxHRΔ≤2.6e-13) + cap-binding tests (the forward guard fires inside the
+  realign path). **★ SCOPE HONESTY:** reattachMtm is ported at its **uniform-attach corner** = the runMCMC
+  CONFIG default (`reattachAttach` unset ⇒ 'uniform'), **NOT** the CLI/production default `'likelihood'`
+  (`options-spec --reattach-attach default:"likelihood"`). The likelihood attach policy
+  (`likelihoodWeightedAttachmentProposal`: carried-CLV ∝exp(β·s_sub) selection + a nonzero logAttach) is
+  **D3-deferred** (needs the carried-CLV scorer ported — a P1-remaining item); there is NO bit-identity claim
+  to a default CLI reattachMtm run yet. Every increment is adversarial-review-gated (rust-port.md §15).
+- **Remaining P2:** the CLI-default likelihood attach policy (D3 — carried-CLV scorer + logAttach Hastings);
+  NNI (the other topology move); substitution PARAMETER moves (GTR block-Gibbs, +Γ, +I); indel-slide
   adaptation + non-default kappaRange; IUPAC/mixtures; a fixed shared summation order for byte-identical audit
-  parity (→ P3,
-  the runner + native CLI in Rust).
+  parity (→ P3, the runner + native CLI in Rust).
 
 ### ⚠ The "EvolMoves mixes topology worse than BAli-Phy" claim is a FALSE ALARM — do NOT re-open (2026-09-24)
 - **Canonical:** `doc/findings/baliphy-mixing-gap-false-alarm-2026-09-24.md`. Every time this is traced, EvolMoves
