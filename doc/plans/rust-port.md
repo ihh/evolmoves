@@ -670,6 +670,23 @@ DIVERGENCE = a real input makes Rust ≠ runMCMC (must fix or defer-by-name). Or
   runner declares `terms[]` in that order; (3) the α-prior is Exp only (lognormal DEFERRED); init pinned
   via `resumeExtra` (Beta/α draw-from-prior init is P3). NEXT: the GTR Holmes-Rubin block-Gibbs track
   (freq default, then exch).
+- **[GTR foundation] the three net-new numeric pieces of the Holmes-Rubin GTR block-Gibbs move —
+  byte-identical vs TS 2026-09-25.** De-risking the move BEFORE wiring it (the +I/+Γ likelihood
+  pattern): `rust/src/block_gibbs.rs` ports `ts/substmodels/{gtr,block-gibbs}.ts` — `build_gtr_q`
+  (the GTR generator from exch+freq, `Q_ij=exch·π_j`, meanRate normalise, neg-diagonal — port of
+  `ts/tkf.ts buildGtrRateMatrix`), the TWO distinct Marsaglia-Tsang samplers (`sample_gamma_dirichlet`,
+  scale=1 CLAMPED, for `sample_dirichlet` [the FREQ move]; `sample_gamma_block`, rate UNCLAMPED, for the
+  EXCH move — conflating their rng conventions desyncs the stream), `log_dirichlet_density`/
+  `log_gamma_pdf`/`pick_block` (K rng draws)/`uniformization_alpha`/`sub_simplex_block_alpha`/
+  `propose_freq_sub_simplex`/`freq_sub_simplex_log_q`. `engine.rs` `engine_holmes_rubin_estep` — the
+  History→CSR adapter that packs the E-step inputs EXACTLY as the TS shim (`choose_root_hr` = TS
+  `chooseRoot`, the HIGHEST-degree node ties-smallest-id, DISTINCT from `canonical_root`; parentOf +
+  branchLen from that orientation; columns from `build_msa` [canonical root, byte-matched to TS
+  `BuildMSA`]) then calls the shared `holmes_rubin_estep` (⇒ byte-identical by construction). Gates
+  (3 isolated wasm exports): `build_gtr_q` vs `buildGtrRateMatrix` (normalize on/off), `sample_dirichlet`
+  vs TS (3 seeds, incl. the α<1 boost path), `engine_holmes_rubin_estep_flat` vs `holmesRubinEStepAuto`
+  (Ti/rootOcc/Nij) — **ALL 0.00e+0 on 4/6/8-taxon × DNA/protein**. NEXT: wire the freqBlockGibbs move
+  (uniformization sub-simplex Dirichlet, the CLI default) + its K/S adaptation, then exchBlockGibbs.
 
 CONFIG-GATED (real, non-default; Rust silently full-envelopes / ignores rather than reproducing or
 rejecting — each must be reproduced or made a loud reject): `bandWidth` banding + the

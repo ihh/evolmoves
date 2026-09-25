@@ -23,6 +23,9 @@ import { indelRatesPrior } from '../substmodels/indel-rates';
 import { invariableSitesPrior } from '../substmodels/invariable';
 import { gammaIidRateMixture } from '../substmodels/gamma';
 import { StateSlot } from '../priors';
+import { buildGtrRateMatrix } from '../tkf';
+import { sampleDirichlet } from '../substmodels/gtr';
+import { holmesRubinEStepAuto } from '../wasm/holmes-rubin-wasm';
 import { mersenneTwisterRNG } from '../rng';
 import { Util } from '../mathutil';
 import { getWasmModuleSync } from '../wasm/wasm-loader';
@@ -634,6 +637,93 @@ describe('P2 1b/2b — Rust engine +I/+Γ param sampling == real runMCMC (pInvSl
       // the sampler actually moved (p_inv, α) off the fixed start (not a vacuous match).
       const moved = Math.abs(tsPInv - P_INV) + Math.abs(tsAlpha - ALPHA);
       expect(moved).toBeGreaterThan(1e-6);
+    });
+  }
+});
+
+// P2 (GTR foundation) — the three net-new numeric pieces the Holmes-Rubin GTR block-Gibbs move
+// is built from, each validated in ISOLATION vs its TS reference (the de-risking pattern used for
+// the +I/+Γ likelihood before wiring the move): (1) `build_gtr_q` (the GTR generator from
+// exch+freq), (2) `sample_dirichlet` (the Marsaglia-Tsang→Dirichlet draw the frequency move draws
+// through — the exact MT19937 rng convention), (3) the engine-side Holmes-Rubin E-step packing
+// (the expected sufficient stats the block conditionals read).
+describe('P2 (GTR foundation) — build_gtr_q / sample_dirichlet / Holmes-Rubin E-step == TS', () => {
+  const mod = getWasmModuleSync() as unknown as {
+    engine_build_gtr_q?: (exch: Float64Array, freq: Float64Array, normalize: boolean) => Float64Array;
+    engine_sample_dirichlet?: (alpha: Float64Array, seed: number) => Float64Array;
+    engine_holmes_rubin_estep_flat?: (j: string, q: Float64Array, pi: Float64Array) => Float64Array;
+  } | null;
+  if (!mod || typeof mod.engine_build_gtr_q !== 'function' || typeof mod.engine_holmes_rubin_estep_flat !== 'function') {
+    test.skip('WASM GTR-foundation exports unavailable — build with `npm run build:wasm`', () => {});
+    return;
+  }
+  // A deterministic exchangeability vector (length k(k-1)/2) + frequency simplex for a fixture.
+  const gtrParams = (rm: DenseRateMatrix) => {
+    const k = rm.getSize();
+    const numExch = (k * (k - 1)) / 2;
+    const exch = Array.from({ length: numExch }, (_, i) => 0.4 + ((i * 7) % 11) * 0.21); // varied, all > 0
+    // a valid simplex: perturb the base eqm, renormalise.
+    const base = rm.getEqmProbs();
+    const raw = base.map((p, i) => Math.max(1e-6, p * (0.7 + ((i * 3) % 5) * 0.15)));
+    const s = raw.reduce((a, b) => a + b, 0);
+    const freq = raw.map((v) => v / s);
+    return { k, exch, freq };
+  };
+
+  for (const cse of CASES) {
+    test(`${cse.name}: build_gtr_q matches TS buildGtrRateMatrix (normalize on+off)`, () => {
+      const rm = cse.rm();
+      const { exch, freq } = gtrParams(rm);
+      for (const normalize of [false, true]) {
+        const engineQ = Array.from(mod.engine_build_gtr_q!(Float64Array.from(exch), Float64Array.from(freq), normalize));
+        const tsQ = buildGtrRateMatrix(exch, freq, rm, normalize).getMatrix();
+        const k = freq.length;
+        let maxD = 0;
+        for (let i = 0; i < k; i++) for (let j = 0; j < k; j++) maxD = Math.max(maxD, Math.abs(engineQ[i * k + j] - (tsQ.get([i, j]) as number)));
+        // eslint-disable-next-line no-console
+        console.log(`[gtr-buildq ${cse.name}] normalize=${normalize} maxΔ=${maxD.toExponential(2)}`);
+        expect(maxD).toBe(0); // byte-identical (deterministic construction)
+      }
+    });
+  }
+
+  test('sample_dirichlet matches TS sampleDirichlet (exact MT19937 draw, boost path α<1)', () => {
+    if (typeof mod.engine_sample_dirichlet !== 'function') { expect(true).toBe(true); return; }
+    // α mixes >1 and <1 components to exercise the Marsaglia-Tsang boost branch (shape<1 recursion).
+    const alpha = [2.5, 1.0, 0.5, 3.0, 0.8];
+    for (const seed of [1, 12345, 987654]) {
+      const engineDraw = Array.from(mod.engine_sample_dirichlet!(Float64Array.from(alpha), seed));
+      const tsDraw = sampleDirichlet(alpha, mersenneTwisterRNG(seed));
+      let maxD = 0;
+      for (let i = 0; i < alpha.length; i++) maxD = Math.max(maxD, Math.abs(engineDraw[i] - tsDraw[i]));
+      // eslint-disable-next-line no-console
+      console.log(`[gtr-dirichlet seed=${seed}] maxΔ=${maxD.toExponential(2)} sum=${engineDraw.reduce((a, b) => a + b, 0).toFixed(6)}`);
+      expect(maxD).toBe(0); // byte-identical (same MT19937 + same libm transcendentals)
+    }
+  });
+
+  for (const cse of CASES) {
+    test(`${cse.name}: Holmes-Rubin E-step (Ti/rootOcc/Nij) matches TS holmesRubinEStepAuto`, () => {
+      const h = cse.hist();
+      const rm = cse.rm();
+      const { k, exch, freq } = gtrParams(rm);
+      const Q = buildGtrRateMatrix(exch, freq, rm, true);   // unit-normalised GTR generator
+      const q = new Float64Array(k * k);
+      const M = Q.getMatrix();
+      for (let i = 0; i < k; i++) for (let j = 0; j < k; j++) q[i * k + j] = M.get([i, j]) as number;
+      const pi = Float64Array.from(Q.getEqmProbs());
+      const flat = Array.from(mod.engine_holmes_rubin_estep_flat!(serializeHistory(h), q, pi));
+      const ts = holmesRubinEStepAuto(h, Q);
+      // flat = [Ti(k) ‖ rootOcc(k) ‖ Nij(k*k)].
+      let maxTi = 0, maxRoot = 0, maxNij = 0;
+      for (let i = 0; i < k; i++) maxTi = Math.max(maxTi, Math.abs(flat[i] - ts.Ti[i]));
+      for (let i = 0; i < k; i++) maxRoot = Math.max(maxRoot, Math.abs(flat[k + i] - ts.rootOcc[i]));
+      for (let i = 0; i < k; i++) for (let j = 0; j < k; j++) maxNij = Math.max(maxNij, Math.abs(flat[2 * k + i * k + j] - ts.Nij[i][j]));
+      // eslint-disable-next-line no-console
+      console.log(`[gtr-estep ${cse.name}] maxTiΔ=${maxTi.toExponential(2)} maxRootΔ=${maxRoot.toExponential(2)} maxNijΔ=${maxNij.toExponential(2)}`);
+      expect(maxTi).toBe(0);   // same wasm holmes_rubin_estep + identical CSR packing ⇒ byte-identical
+      expect(maxRoot).toBe(0);
+      expect(maxNij).toBe(0);
     });
   }
 });

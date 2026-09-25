@@ -1,0 +1,243 @@
+//! Data-informed block-Gibbs primitives for the GTR Holmes-Rubin substitution sampler
+//! (`\secref{subparamgibbs}`) — bit-faithful ports of `ts/substmodels/gtr.ts` +
+//! `ts/substmodels/block-gibbs.ts` + the `buildGtrRateMatrix` fold of `ts/tkf.ts`.
+//!
+//! ⚠ TWO distinct `sampleGamma` rng conventions live here, and the freq vs exch moves use
+//! DIFFERENT ones — conflating them desyncs the rng stream:
+//! - [`sample_gamma_dirichlet`] (gtr.ts, scale=1, `u1`/`shape<1` CLAMPED to `max(1e-300, rng())`)
+//!   — used by [`sample_dirichlet`], which the FREQUENCY block move draws through.
+//! - [`sample_gamma_block`] (block-gibbs.ts, rate param, UNCLAMPED `rng()`) — used by the
+//!   EXCHANGEABILITY block move.
+//! All transcendentals (`ln`/`exp`/`cos`/`sin`) are the same wasm `libm` `detmath` binds ⇒ the
+//! draws are byte-identical to the TS reference under WASM.
+
+use crate::gamma::log_gamma;
+use crate::rng::MersenneTwister;
+use std::f64::consts::PI;
+
+/// Marsaglia-Tsang `Gamma(shape, scale=1)` — port of `ts/substmodels/gtr.ts sampleGamma`
+/// (the CLAMPED Box-Muller: `u1 = max(1e-300, rng())`, `shape<1` boost `u = max(1e-300, rng())`).
+/// The frequency move's `sample_dirichlet` draws through this.
+pub fn sample_gamma_dirichlet(shape: f64, rng: &mut MersenneTwister) -> f64 {
+    if shape < 1.0 {
+        let u = rng.random().max(1e-300);
+        return sample_gamma_dirichlet(shape + 1.0, rng) * u.powf(1.0 / shape);
+    }
+    let d = shape - 1.0 / 3.0;
+    let c = 1.0 / (9.0 * d).sqrt();
+    loop {
+        let mut x;
+        let mut v;
+        loop {
+            let u1 = rng.random().max(1e-300);
+            let u2 = rng.random();
+            x = (-2.0 * u1.ln()).sqrt() * (2.0 * PI * u2).cos();
+            v = 1.0 + c * x;
+            if v > 0.0 {
+                break;
+            }
+        }
+        v = v * v * v;
+        let u = rng.random();
+        if u < 1.0 - 0.0331 * x * x * x * x {
+            return d * v;
+        }
+        if u.ln() < 0.5 * x * x + d * (1.0 - v + v.ln()) {
+            return d * v;
+        }
+    }
+}
+
+/// Marsaglia-Tsang `Gamma(shape, rate)` — port of `ts/substmodels/block-gibbs.ts sampleGamma`
+/// (UNCLAMPED `rng()`, divides by `rate`).  The exchangeability block move draws through this.
+pub fn sample_gamma_block(shape: f64, rate: f64, rng: &mut MersenneTwister) -> f64 {
+    if shape < 1.0 {
+        return sample_gamma_block(shape + 1.0, rate, rng) * rng.random().powf(1.0 / shape);
+    }
+    let d = shape - 1.0 / 3.0;
+    let c = 1.0 / (9.0 * d).sqrt();
+    loop {
+        let mut x;
+        let mut v;
+        loop {
+            let u1 = rng.random();
+            let u2 = rng.random();
+            x = (-2.0 * u1.ln()).sqrt() * (2.0 * PI * u2).cos();
+            v = 1.0 + c * x;
+            if v > 0.0 {
+                break;
+            }
+        }
+        v = v * v * v;
+        let u = rng.random();
+        if u < 1.0 - 0.0331 * x * x * x * x {
+            return d * v / rate;
+        }
+        if u.ln() < 0.5 * x * x + d * (1.0 - v + v.ln()) {
+            return d * v / rate;
+        }
+    }
+}
+
+/// `Dirichlet(alpha)` on the length-k simplex — port of `ts/substmodels/gtr.ts sampleDirichlet`
+/// (k `sample_gamma_dirichlet(a_i)` draws / their sum).
+pub fn sample_dirichlet(alpha: &[f64], rng: &mut MersenneTwister) -> Vec<f64> {
+    let draws: Vec<f64> = alpha.iter().map(|&a| sample_gamma_dirichlet(a, rng)).collect();
+    let s: f64 = draws.iter().sum();
+    draws.iter().map(|&v| v / s).collect()
+}
+
+/// `log Dirichlet(x | alpha)` — port of `ts/substmodels/gtr.ts logDirichletDensity` (the α<1
+/// `max(x, 1e-12)` clamp on the integrable boundary singularity; `x_i ≤ 0` ⇒ −∞).
+pub fn log_dirichlet_density(x: &[f64], alpha: &[f64]) -> f64 {
+    debug_assert_eq!(x.len(), alpha.len());
+    let sum_alpha: f64 = alpha.iter().sum();
+    let mut log_b = -log_gamma(sum_alpha);
+    for &a in alpha {
+        log_b += log_gamma(a);
+    }
+    let mut s = -log_b;
+    for i in 0..x.len() {
+        if x[i] <= 0.0 {
+            return f64::NEG_INFINITY;
+        }
+        let xi = if alpha[i] < 1.0 { x[i].max(1e-12) } else { x[i] };
+        s += (alpha[i] - 1.0) * xi.ln();
+    }
+    s
+}
+
+/// `log Gamma(x | shape, rate)` (rate parameterisation) — port of `ts/substmodels/block-gibbs.ts logGammaPdf`.
+pub fn log_gamma_pdf(x: f64, sh: f64, rt: f64) -> f64 {
+    sh * rt.ln() - log_gamma(sh) + (sh - 1.0) * x.ln() - rt * x
+}
+
+/// Pick `K` distinct indices in `[0, n)` by a partial Fisher-Yates shuffle — port of
+/// `ts/substmodels/block-gibbs.ts pickBlock`.  Consumes EXACTLY `K` `rng()` draws (the sequence
+/// the TS operators relied on), so the rng stream stays synced.
+pub fn pick_block(n: usize, k: usize, rng: &mut MersenneTwister) -> Vec<usize> {
+    let mut idx: Vec<usize> = (0..n).collect();
+    for s in 0..k {
+        let r = s + (rng.random() * (n - s) as f64).floor() as usize;
+        idx.swap(s, r);
+    }
+    idx[..k].to_vec()
+}
+
+/// Uniformization pseudocounts `α_x = a_π + rootOcc_x + N_·x + π_x(M − G_x)`, with `ρ_ij = Q_ij/π_j`,
+/// `G_x = Σ_i T_i ρ_ix`, `M = Σ_i T_i Σ_j ρ_ij` — port of `ts/substmodels/block-gibbs.ts
+/// uniformizationAlpha`.  `π_j` floored to `1e-300` in the ρ-division ONLY (DB-safe: forward AND
+/// reverse use the floored ρ).  `q_get(i,j)` = `Q_ij` (row-major); `nij` is the flat `A·A` E-step count.
+pub fn uniformization_alpha(
+    a: usize,
+    a_pi: f64,
+    ti: &[f64],
+    root_occ: &[f64],
+    nij: &[f64],
+    q: &[f64],
+    pi: &[f64],
+) -> Vec<f64> {
+    let mut g = vec![0.0f64; a];
+    let mut m = 0.0f64;
+    for i in 0..a {
+        for j in 0..a {
+            if j != i {
+                let rho = q[i * a + j] / pi[j].max(1e-300);
+                g[j] += ti[i] * rho;
+                m += ti[i] * rho;
+            }
+        }
+    }
+    let mut al = vec![0.0f64; a];
+    for x in 0..a {
+        let mut nd = 0.0f64;
+        for i in 0..a {
+            nd += nij[i * a + x];
+        }
+        al[x] = a_pi + root_occ[x] + nd + pi[x] * (m - g[x]);
+    }
+    al
+}
+
+/// Block restriction of `full` over `b`, renormalised to unit sum and scaled by `S` — port of
+/// `subSimplexBlockAlpha` (each effective concentration floored at `1e-300`, applied IDENTICALLY
+/// forward + reverse ⇒ DB-preserving).
+pub fn sub_simplex_block_alpha(full: &[f64], b: &[usize], s: f64) -> Vec<f64> {
+    const EPS: f64 = 1e-300;
+    let mut z = 0.0f64;
+    for &x in b {
+        z += full[x].max(EPS);
+    }
+    b.iter().map(|&x| (s * full[x].max(EPS)) / z).collect()
+}
+
+/// Propose a sub-simplex frequency block — port of `proposeFreqSubSimplex`.  Resamples the
+/// within-block proportions `q ~ Dirichlet(S·α̂_B)` and rebuilds the full vector preserving the
+/// block total (so the `s^{K−1}` Jacobians cancel).  Consumes exactly ONE `sample_dirichlet` draw.
+/// Returns `(pi_new, q_cur, q_new)`.
+pub fn propose_freq_sub_simplex(
+    pi_cur: &[f64],
+    b: &[usize],
+    s: f64,
+    alpha_full: &[f64],
+    rng: &mut MersenneTwister,
+) -> (Vec<f64>, Vec<f64>, Vec<f64>) {
+    let s_mass: f64 = b.iter().map(|&x| pi_cur[x]).sum();
+    let q_cur: Vec<f64> = b.iter().map(|&x| pi_cur[x] / s_mass).collect();
+    let a_f = sub_simplex_block_alpha(alpha_full, b, s);
+    let q_new = sample_dirichlet(&a_f, rng);
+    let mut pi_new = pi_cur.to_vec();
+    for (k, &x) in b.iter().enumerate() {
+        pi_new[x] = s_mass * q_new[k];
+    }
+    (pi_new, q_cur, q_new)
+}
+
+/// `log Dirichlet(q | S·α̂_B(alpha_full))` — port of `freqSubSimplexLogQ`.
+pub fn freq_sub_simplex_log_q(q: &[f64], b: &[usize], s: f64, alpha_full: &[f64]) -> f64 {
+    log_dirichlet_density(q, &sub_simplex_block_alpha(alpha_full, b, s))
+}
+
+/// Build the GTR generator (row-major `A·A`) from exchangeabilities (upper-tri i<j lex order) +
+/// frequencies — port of `ts/tkf.ts buildGtrRateMatrix`.  `Q[i][j]=exch·π_j`, `Q[j][i]=exch·π_i`
+/// (i<j); if `normalize`, divide the off-diagonals by `meanRate = 2·Σ_{i<j} exch·π_i·π_j` (unit
+/// expected rate, MrBayes/BAli-Phy convention); then `Q[i][i] = −Σ_{j≠i} Q[i][j]`.  π = frequencies.
+pub fn build_gtr_q(exch: &[f64], freq: &[f64], normalize: bool) -> Vec<f64> {
+    let k = freq.len();
+    let mut q = vec![0.0f64; k * k];
+    let mut idx = 0usize;
+    let mut mean_rate = 0.0f64;
+    for i in 0..k {
+        for j in (i + 1)..k {
+            let e = exch[idx];
+            idx += 1;
+            q[i * k + j] = e * freq[j];
+            q[j * k + i] = e * freq[i];
+            mean_rate += e * freq[i] * freq[j];
+        }
+    }
+    mean_rate *= 2.0;
+    if normalize && mean_rate > 0.0 {
+        let inv = 1.0 / mean_rate;
+        idx = 0;
+        for i in 0..k {
+            for j in (i + 1)..k {
+                let e = exch[idx];
+                idx += 1;
+                q[i * k + j] = e * freq[j] * inv;
+                q[j * k + i] = e * freq[i] * inv;
+            }
+        }
+    }
+    // setNegativeDiagonal: Q[i][i] = −Σ_{j≠i} Q[i][j] (j ascending, matching TS DenseRateMatrix).
+    for i in 0..k {
+        let mut diag = 0.0f64;
+        for j in 0..k {
+            if j != i {
+                diag -= q[i * k + j];
+            }
+        }
+        q[i * k + i] = diag;
+    }
+    q
+}

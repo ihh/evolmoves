@@ -543,6 +543,98 @@ fn log_sub_history_mix(h: &History, q_row_major: &[f64], pi: &[f64], mix: Mixtur
     }
 }
 
+/// The Holmes-Rubin E-step root — port of `ts/substmodels/holmes-rubin.ts chooseRoot`: the
+/// HIGHEST-degree node (degree ≥ 2), ties broken by SMALLEST node id.  DISTINCT from
+/// [`canonical_root`] (max id); the E-step's `rootOcc` + its numerical scaling path key off it, so
+/// it must match TS for byte-identity.  (No degree-≥2 node — a lone edge — is not a real fixture;
+/// falls back to the smallest id, deterministically.)
+fn choose_root_hr(t: &Tree) -> Node {
+    let mut nodes: Vec<Node> = get_tree_nodes(t).into_iter().collect();
+    nodes.sort_unstable();
+    let mut best = nodes[0];
+    let mut best_deg: i64 = -1;
+    for &n in &nodes {
+        let d = degree(n, t) as i64;
+        if d >= 2 && d > best_deg {
+            best = n;
+            best_deg = d;
+        }
+        // ties: nodes ascending ⇒ the first (smallest id) at the max degree already wins (no `<` needed).
+    }
+    best
+}
+
+/// Engine-side Holmes-Rubin E-step from a resident `History` + the current generator — the adapter
+/// that packs the CSR inputs EXACTLY as `ts/wasm/holmes-rubin-wasm.ts holmesRubinEStepAuto` does (so
+/// the shared `holmes_rubin_estep` returns byte-identical stats): the tree orientation from
+/// [`choose_root_hr`] (parentOf + branchLen), the columns from [`build_msa`] (canonical root —
+/// byte-matched to TS `BuildMSA`/`computeLogSub`), present nodes per column + leaf residues (nodes in
+/// `seqs`).  Returns the expected sufficient stats `{ti, root_occ, nij}` the GTR block conditionals read.
+fn engine_holmes_rubin_estep(
+    h: &History, q: &[f64], pi: &[f64],
+) -> crate::holmes_rubin::HrResult {
+    let a = pi.len();
+    let nodes = get_tree_nodes(&h.tree);
+    let n_nodes = (nodes.iter().copied().max().unwrap_or(0) as usize) + 1;
+    // Tree orientation: the chooseRoot DFS (parentOf/branchLen).
+    let root_hr = choose_root_hr(&h.tree);
+    let dir_hr = directed_topology(&h.tree, root_hr);
+    let mut parent_of = vec![-1i32; n_nodes];
+    for (&c, &p) in &dir_hr.parent {
+        parent_of[c as usize] = p as i32;
+    }
+    let mut branch_len = vec![0.0f64; n_nodes];
+    for c in 0..n_nodes {
+        if parent_of[c] >= 0 {
+            let bk = make_branch_key(parent_of[c] as Node, c as Node);
+            branch_len[c] = *h.branch_length.get(&bk).unwrap_or(&0.0);
+        }
+    }
+    // Columns via BuildMSA (canonical root — the construction byte-matched to TS BuildMSA in log_sub).
+    let root_c = canonical_root(&h.tree);
+    let dir_c = directed_topology(&h.tree, root_c);
+    let post_c = postorder(&h.tree, root_c);
+    let msa = build_msa(h, root_c, &dir_c, &post_c);
+    let mut col_offsets = vec![0u32];
+    let mut col_nodes: Vec<u32> = Vec::new();
+    let mut res_offsets = vec![0u32];
+    let mut res_nodes: Vec<u32> = Vec::new();
+    let mut res_obs: Vec<i32> = Vec::new();
+    for col in &msa {
+        for &(n, _pos) in col {
+            col_nodes.push(n as u32);
+        }
+        col_offsets.push(col_nodes.len() as u32);
+        for &(n, pos) in col {
+            if let Some(seq) = h.seqs.get(&n) {
+                if pos < seq.len() {
+                    res_nodes.push(n as u32);
+                    res_obs.push(seq[pos] as i32);
+                }
+            }
+        }
+        res_offsets.push(res_nodes.len() as u32);
+    }
+    let n_columns = msa.len();
+    crate::holmes_rubin::holmes_rubin_estep(
+        a, q, pi, n_nodes, &parent_of, &branch_len, &col_offsets, &col_nodes, &res_offsets,
+        &res_nodes, &res_obs, n_columns,
+    )
+}
+
+/// WASM/test entry: the engine-side Holmes-Rubin E-step from a serialized History + generator, as
+/// `[Ti(A) ‖ rootOcc(A) ‖ Nij(A·A row-major)]` (length `A·(A+2)`).  Parity target: TS
+/// `holmesRubinEStepAuto(h, buildGtrRateMatrix(...))`.  Empty on a malformed payload.
+pub fn engine_holmes_rubin_estep_flat(d: &HistoryData, q: &[f64], pi: &[f64]) -> Vec<f64> {
+    let h = History::from_data(d);
+    let r = engine_holmes_rubin_estep(&h, q, pi);
+    let mut out = Vec::with_capacity(pi.len() * (pi.len() + 2));
+    out.extend_from_slice(&r.ti);
+    out.extend_from_slice(&r.root_occ);
+    out.extend_from_slice(&r.nij);
+    out
+}
+
 /// IMMUTABLE +I/+Γ move config (weights, slide σ, prior params, term-presence flags).  `Copy` so it
 /// rides in [`SubModel`] through every move without borrow-threading.  `has_invariable`/`has_gamma`
 /// mirror the TS `terms[]` presence (a term contributes its op to the pool even at weight 0), so the

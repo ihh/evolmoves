@@ -30,6 +30,7 @@
 // ever needs it.
 #![deny(unsafe_code)]
 
+pub mod block_gibbs;
 pub mod dynfield;
 pub mod engine;
 pub mod envelope;

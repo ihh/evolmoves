@@ -1561,6 +1561,32 @@ pub fn engine_log_sub_gamma(history_json: &str, q_row_major: &[f64], pi: &[f64],
     }
 }
 
+/// P2 (GTR) — the GTR generator (row-major A·A) from exchangeabilities (upper-tri i<j lex) +
+/// frequencies.  Parity target: TS `buildGtrRateMatrix(exch, freq, base, normalize).getMatrix()`.
+#[wasm_bindgen]
+pub fn engine_build_gtr_q(exch: &[f64], freq: &[f64], normalize: bool) -> Vec<f64> {
+    crate::block_gibbs::build_gtr_q(exch, freq, normalize)
+}
+
+/// P2 (GTR) — ONE `Dirichlet(alpha)` draw from a fresh MT19937(seed) — the sampler the frequency
+/// block move draws through.  Parity target: TS `sampleDirichlet(alpha, mersenneTwisterRNG(seed))`.
+#[wasm_bindgen]
+pub fn engine_sample_dirichlet(alpha: &[f64], seed: u32) -> Vec<f64> {
+    let mut rng = crate::rng::MersenneTwister::new(seed);
+    crate::block_gibbs::sample_dirichlet(alpha, &mut rng)
+}
+
+/// P2 (GTR) — the engine-side Holmes-Rubin E-step from a serialized History + generator, flat
+/// `[Ti(A) ‖ rootOcc(A) ‖ Nij(A·A row-major)]`.  Parity target: TS `holmesRubinEStepAuto`.  Empty on
+/// a malformed payload.
+#[wasm_bindgen]
+pub fn engine_holmes_rubin_estep_flat(history_json: &str, q_row_major: &[f64], pi: &[f64]) -> Vec<f64> {
+    match serde_json::from_str::<crate::engine::HistoryData>(history_json) {
+        Ok(d) => crate::engine::engine_holmes_rubin_estep_flat(&d, q_row_major, pi),
+        Err(_) => vec![],
+    }
+}
+
 /// P2 engine (D3) — the carried-CLV attachment SCORE for pruning `(j,x)` and regrafting
 /// onto edge `(l,n)`: `scoreEdge(l,n)` (β-less carried-homology substitution logSub).  The
 /// Rust port of `ts/carried-clv.ts makeCarriedCLVScorer(base,j,x,params).scoreEdge(l,n)`
