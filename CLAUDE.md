@@ -141,14 +141,21 @@ Recent landmarks (do **not** re-open these as if open — they are done):
   `log_sampled_paths_prob` (GapTraceback's own rng convention) — per-branch paths BIT-IDENTICAL, logProb/rev/
   self all Δ=0.00e+0. Plus `smide_traceback` (full-matrix port of `smideTraceback`: [M,I,D,S] order, feasibility
   filter, `r<=acc`), `gap_traceback` (one draw/gap cell incl. deterministic legs, exp-then-ln round-trip), the
-  TKF92 emission tables (M-emission `logπ_i+ln(exp(Q·ell)_ij)`), `state`-less helpers. **Remaining for the
-  alignBranch MOVE:** state_path→pairwise install + the `AlignSubtree` augmented-MH H-R (`logProposalRatio` +
-  `logSampledPathsProbRev − logProbSampledPathsFwd` + target ratio, single-branch DEG case) + the runner's
-  `tryAlignBranchProposal` dispatch (forkRng, canonical branch pick, buildAlignProposal) + runMCMC parity.
-- **Remaining P2:** the align/topology MOVE bodies (alignBranch first, then alignNode/SplitAndAlign — the latter
-  need the 13-state Triad Forward, not yet ported; reattachMtm/NNI); substitution PARAMETER moves (GTR
-  block-Gibbs, +Γ, +I); indel-slide adaptation + non-default kappaRange; IUPAC/mixtures; a fixed shared
-  summation order for byte-identical audit parity (→ P3,
+  TKF92 emission tables (M-emission `logπ_i+ln(exp(Q·ell)_ij)`), `state`-less helpers.
+- **★ The alignBranch REALIGN MOVE SHIPPED — the first move over the ALIGNMENT space in Rust, bit-identical to
+  runMCMC end-to-end (2026-09-24).** `align_branch_move` (port of `tryAlignBranchProposal` → `AlignSubtree`
+  region `{u,v}` root `u`, one DEG rewind iter) + `state_path_to_pair_align` + `delete_branch` (split the History
+  at the edge) + `History:Clone`. Forks the move rng from the chain rng (1 chain draw); child rng flow = canonical
+  branch pick (1) → SamplePaths gap draws → AlignNodes SMIDE traceback → accept (1). Augmented-MH logHR =
+  `(log_h2−log_h1)` + `(log_rev−log_fwd)` + `Δ full-target` (bl/indel priors cancel). `EngineState.step` gains an
+  alignBranch arm accumulated FIRST (selectMove `wAB` before `wTS`); `w_align_branch=0` ⇒ byte-identical to the
+  prior chain. Gate: a 40-iter alignBranch chain vs the REAL `runMCMC {alignBranch:1}`, full envelope, burnIn:0 —
+  **0 selection/accept mismatches, logHR Δ≤1.4e-14 (protein bit-identical), and the FINAL MSA (every branch's
+  pairwise) BIT-IDENTICAL** (gapped DNA + protein). alignBranch is Gibbs ⇒ ~100% accept at full envelope.
+- **Remaining P2:** alignNode / SplitAndAlign (need the 13-state Triad Forward — `TriadForwardMatrix` /
+  `TriadElim` / `TriadRestoreNullState` / Split-Compose, not yet ported); reattachMtm/NNI (topology); substitution
+  PARAMETER moves (GTR block-Gibbs, +Γ, +I); indel-slide adaptation + non-default kappaRange; IUPAC/mixtures; a
+  fixed shared summation order for byte-identical audit parity (→ P3,
   the runner + native CLI in Rust).
 
 ### ⚠ The "EvolMoves mixes topology worse than BAli-Phy" claim is a FALSE ALARM — do NOT re-open (2026-09-24)
