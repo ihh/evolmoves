@@ -37,6 +37,7 @@ pub mod felsenstein;
 pub mod felsenstein_paired;
 pub mod felsenstein_probspace;
 pub mod fsa;
+pub mod gamma;
 pub mod hmm;
 pub mod holmes_rubin;
 pub mod math;

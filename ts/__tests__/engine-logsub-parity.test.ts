@@ -2101,3 +2101,46 @@ describe('P2 (+I) — engine_log_sub_invariable == TS computeLogSub with +I (fix
     });
   }
 });
+
+// P2 (+Γ / +I+G likelihood, increment 2a) — the discretised-Γ rate-mixture logSub in Rust ==
+// TS computeLogSub over the +Γ (and +I+G) BlockyRateMatrix, at a range of FIXED (α, K, p_inv).  Reuses
+// build_felsenstein_params_mixture (K Scaled(r_k·invScale) blocks, invariant-first if p_inv>0) with the
+// Rust-ported yangGammaRates + Lanczos logGamma + NR incomplete-Γ.  Byte-identity hinges on those
+// special functions matching TS under wasm libm + the scale-then-exp discipline.
+describe('P2 (+Γ) — engine_log_sub_gamma == TS computeLogSub with +Γ / +I+G (fixed α,K,p_inv)', () => {
+  const mod = getWasmModuleSync() as unknown as {
+    engine_log_sub_gamma?: (j: string, q: Float64Array, pi: Float64Array, alpha: number, k: number, pInv: number) => number;
+  } | null;
+  if (!mod || typeof mod.engine_log_sub_gamma !== 'function') {
+    test.skip('WASM engine_log_sub_gamma unavailable — build with `npm run build:wasm`', () => {});
+    return;
+  }
+  // (α, K, p_inv): +Γ alone (p_inv=0) at K∈{2,4}, α spanning the phylo range; then +I+G (p_inv>0).
+  const combos: Array<[number, number, number]> = [
+    [0.1, 2, 0], [0.5, 2, 0], [1.0, 4, 0], [2.5, 4, 0], [0.5, 4, 0],
+    [0.5, 4, 0.2], [1.0, 4, 0.5], [2.5, 2, 0.3],
+  ];
+  for (const cse of CASES) {
+    test(`${cse.name}: +Γ/+I+G logSub matches TS over (α,K,p_inv) combos`, () => {
+      const h0 = cse.hist();
+      const rm = cse.rm();
+      const { q, pi } = qFlatAndPi(rm);
+      const hjson = serializeHistory(h0);
+      let maxErr = 0;
+      for (const [alpha, K, pInv] of combos) {
+        const extra = new Map<string, { kind: string; value: unknown }>();
+        extra.set('rates.gammaK', { kind: 'RealArray', value: [K] });
+        extra.set('rates.gammaAlpha', { kind: 'RealArray', value: [alpha] });
+        if (pInv > 0) extra.set('rates.invariantFraction', { kind: 'RealArray', value: [pInv] });
+        const mix = tkf92ParamsFromState(extra, { sub: rm, indel: INDEL } as TKF92Params);
+        const ts = computeLogSub(h0, mix.sub);
+        const rs = mod.engine_log_sub_gamma!(hjson, q, pi, alpha, K, pInv);
+        if (Number.isFinite(ts) && Number.isFinite(rs)) maxErr = Math.max(maxErr, Math.abs(ts - rs));
+        else expect(Number.isFinite(ts)).toBe(Number.isFinite(rs));
+      }
+      // eslint-disable-next-line no-console
+      console.log(`[engine-gamma ${cse.name}] maxErr=${maxErr.toExponential(2)}`);
+      expect(maxErr).toBeLessThan(1e-9);
+    });
+  }
+});

@@ -624,9 +624,23 @@ DIVERGENCE = a real input makes Rust ≠ runMCMC (must fix or defer-by-name). Or
   `computeLogSub` on the `tkf92ParamsFromState` +I BlockyRateMatrix over p_inv ∈ {0,0.05,0.2,0.5,0.8},
   **0.00e+0 on 4/6/8-taxon × DNA/protein** (byte-identical, incl. the invScale=1/(1−p_inv) MrBayes
   rescale). A single `Scaled(1.0)` block ≡ `build_felsenstein_params` (single-class path UNTOUCHED,
-  byte-identical). NEXT: the `pInvSlide` MOVE (1b — thread p_inv into engine state + engine_full_target +
-  the accept-path mixture rebuild + Beta-init) and +Γ (the K-block mixture reuses this builder + adds
-  `yangGammaRates`/incomplete-Γ + the `alphaSlide`).
+  byte-identical).
+- **[+Γ / +I+G likelihood, increment 2a] discretised-Γ rate-MIXTURE Felsenstein SHIPPED byte-identical
+  2026-09-25.** Reuses 1a's `build_felsenstein_params_mixture` with `K` `Scaled(r_k·invScale)` blocks
+  (+ optional leading `Invariant(p_inv)` block for +I+G); the ONLY net-new piece is the special functions
+  — `rust/src/gamma.rs` = bit-faithful ports of `ts/substmodels/gamma.ts` (`log_gamma` Lanczos g=7 with
+  the z<0.5 reflection, `reg_lower_inc_gamma` NR §6.2 `gammp` [series x<a+1 / Lentz CF x≥a+1], its inverse
+  by geometric-bracket + 80-iter bisection, `yang_gamma_rates(K,α)` = equal-area median quantiles of
+  Γ(α,1/α) renormalised to mean 1). `engine_log_sub_gamma(h,q,pi,α,K,p_inv)` assembles the blocks
+  (weight `(1−p_inv)/K` each; invariant-first). Gate: vs TS `computeLogSub` on the `tkf92ParamsFromState`
+  +Γ/+I+G BlockyRateMatrix over (α,K,p_inv) ∈ {[0.1,2,0],[0.5,2,0],[1,4,0],[2.5,4,0],[0.5,4,0.2],
+  [1,4,0.5],[2.5,2,0.3]}, **0.00e+0 on 4/6/8-taxon × DNA/protein** (byte-identical — the special-function
+  port is bit-faithful under wasm libm, AND the mixture assembly matches TS exactly). The byte-identity
+  hinged on `log_pi[c·A+i]=ln(w_c·π_i)` (the PRODUCT then ln, per TS `eqmProbs.map(ln)`) — NOT
+  `ln(w_c)+ln(π_i)`, which drifts a ULP on the non-uniform-π DNA-4 fixture (fixed in the shared 1a builder,
+  so 1a stayed 0.00e+0). NEXT: the `pInvSlide`/`alphaSlide` MOVES (1b/2b — thread the mixture config into
+  `EngineState` + `engine_full_target` + the accept-path rebuild; init pinned via `resumeExtra`, Beta/α
+  init deferred to P3) and the GTR Holmes-Rubin block-Gibbs track (freq default, then exch).
 
 CONFIG-GATED (real, non-default; Rust silently full-envelopes / ignores rather than reproducing or
 rejecting — each must be reproduced or made a loud reject): `bandWidth` banding + the

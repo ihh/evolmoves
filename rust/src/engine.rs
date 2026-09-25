@@ -411,11 +411,13 @@ fn build_felsenstein_params_mixture(
             log_branch[cn] = flat;
         }
     }
+    // log_pi[c·A+i] = ln(w_c · π_i) — the PRODUCT then ln, matching TS BlockyRateMatrix
+    // `eqmProbs[c·A+i] = weights[c]·blockEqm_c[i]` then `logPi = eqmProbs.map(ln)` (submat.ts:558 +
+    // felsenstein.ts:214).  NOT ln(w_c)+ln(π_i) — that differs by a ULP (the +Γ DNA-4 divergence).
     let mut log_pi = vec![0.0f64; aug];
     for (bi, blk) in blocks.iter().enumerate() {
-        let lw = blk.weight.ln();
         for i in 0..a {
-            log_pi[bi * a + i] = lw + pi[i].ln();
+            log_pi[bi * a + i] = (blk.weight * pi[i]).ln();
         }
     }
     let params = FelsensteinParams {
@@ -482,6 +484,32 @@ pub fn engine_log_sub_invariable(d: &HistoryData, q_row_major: &[f64], pi: &[f64
         MixtureBlock { kind: RateBlockKind::Invariant, weight: p_inv },
         MixtureBlock { kind: RateBlockKind::Scaled(inv_scale), weight: 1.0 - p_inv },
     ];
+    log_sub_history_mixture(&h, q_row_major, pi, &blocks)
+}
+
+/// WASM/test entry: `logSub` under the discretised-Γ (+Γ) rate mixture — K classes with Yang-median
+/// rates `r_k = yang_gamma_rates(K, α)` (mean 1), optionally with a +I invariant class (`p_inv>0`).
+/// Blocks (invariant-FIRST if present): `Scaled(r_k · invScale)` at weight `(1−p_inv)/K`, `invScale =
+/// 1/(1−p_inv)` (the MrBayes rescale ⇒ mixture-mean rate 1).  `K==1 && p_inv≤0` ⇒ single-class (== the
+/// TS `tkf92ParamsFromState` K==1-&&-!pInv bail).  Parity target: TS `computeLogSub` on the +Γ (/+I+G)
+/// BlockyRateMatrix from `tkf92ParamsFromState` with `rates.gammaAlpha`/`rates.gammaK`
+/// (/`rates.invariantFraction`).
+pub fn engine_log_sub_gamma(d: &HistoryData, q_row_major: &[f64], pi: &[f64], alpha: f64, k: usize, p_inv: f64) -> f64 {
+    let h = History::from_data(d);
+    if k <= 1 && p_inv <= 0.0 {
+        return log_sub_history(&h, q_row_major, pi); // K==1 && !pInv ⇒ single-class
+    }
+    let pv = if p_inv > 0.0 { p_inv } else { 0.0 };
+    let inv_scale = if pv > 0.0 { 1.0 / (1.0 - pv) } else { 1.0 };
+    let w = (1.0 - pv) / k as f64; // per-gamma weight (1−pInv)/K
+    let rates = crate::gamma::yang_gamma_rates(k, alpha);
+    let mut blocks: Vec<MixtureBlock> = Vec::with_capacity(k + 1);
+    if pv > 0.0 {
+        blocks.push(MixtureBlock { kind: RateBlockKind::Invariant, weight: pv }); // invariant FIRST
+    }
+    for &rk in &rates {
+        blocks.push(MixtureBlock { kind: RateBlockKind::Scaled(rk * inv_scale), weight: w });
+    }
     log_sub_history_mixture(&h, q_row_major, pi, &blocks)
 }
 

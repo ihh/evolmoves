@@ -1549,6 +1549,18 @@ pub fn engine_log_sub_invariable(history_json: &str, q_row_major: &[f64], pi: &[
     }
 }
 
+/// P2 (+Γ / +I+G) — `logSub` under the discretised-Γ rate mixture (K Yang-median classes, α), optionally
+/// with a +I invariant class (`p_inv>0`).  `K==1 && p_inv≤0` ⇒ single-class.  Parity target: TS
+/// `computeLogSub` on the `tkf92ParamsFromState` +Γ (/+I+G) BlockyRateMatrix.  Returns `NaN` on a
+/// malformed payload.
+#[wasm_bindgen]
+pub fn engine_log_sub_gamma(history_json: &str, q_row_major: &[f64], pi: &[f64], alpha: f64, k: usize, p_inv: f64) -> f64 {
+    match serde_json::from_str::<crate::engine::HistoryData>(history_json) {
+        Ok(d) => crate::engine::engine_log_sub_gamma(&d, q_row_major, pi, alpha, k, p_inv),
+        Err(_) => f64::NAN,
+    }
+}
+
 /// P2 engine (D3) — the carried-CLV attachment SCORE for pruning `(j,x)` and regrafting
 /// onto edge `(l,n)`: `scoreEdge(l,n)` (β-less carried-homology substitution logSub).  The
 /// Rust port of `ts/carried-clv.ts makeCarriedCLVScorer(base,j,x,params).scoreEdge(l,n)`
