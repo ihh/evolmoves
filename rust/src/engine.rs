@@ -1494,6 +1494,173 @@ fn align_node_move(
     (MT_ALIGN_NODE, log_hr, accepted)
 }
 
+/// BOT sentinel for a DEG split entry's `l`/`n` (ts BOT).
+const AS_BOT: Node = u32::MAX;
+
+/// One recorded peel split (ts `AlignSubtreeSplitEntry`): STD carries `(l,m,n,x)`, DEG carries
+/// `(l=BOT, m, n=BOT, x)`.  `history_0` = the history AT the split; `history_x` = the peeled x-side.
+struct AsSplit {
+    l: Node,
+    m: Node,
+    n: Node,
+    x: Node,
+    history_0: History,
+    history_x: History,
+    l_lm: f64,
+    l_mx: f64,
+}
+
+/// Port of `ts/mcmc.ts AlignSubtreeRecordSplits` (general N-iter peel): pop each ordered leaf `x`,
+/// find its parent `m` (rooted at `root`) + in-region siblings; |sibs|=1 ⇒ STD (MergeBranches
+/// `(l,m)+(m,n)→(l,n)`, compose the two sampled paths into `phi_ln`); |sibs|=0 ⇒ DEG (m dangles).
+/// Mutates `sampled` (adds merged `(l,n)` paths).  Returns `(splits, historyFlat)`.
+fn align_subtree_record_splits(
+    region: &FxHashSet<Node>, mut ordered_leaves: Vec<Node>, root: Node, history: &History,
+    sampled: &mut FxHashMap<BranchKey, Vec<u8>>,
+) -> (Vec<AsSplit>, History) {
+    let mut splits = Vec::new();
+    let mut cur = history.clone();
+    while let Some(x) = ordered_leaves.pop() {
+        let dir = directed_topology(&cur.tree, root);
+        let m = match dir.parent.get(&x) {
+            Some(&p) => p,
+            None => return (splits, cur), // Parent(x) null — malformed; bail
+        };
+        let sibs: Vec<Node> = dir
+            .children
+            .get(&m)
+            .cloned()
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|&c| c != x && region.contains(&c))
+            .collect();
+        let (h_post_del, hx, l_mx) = delete_branch(&cur, m, x);
+        if sibs.len() == 1 {
+            let n = sibs[0];
+            let l = match dir.parent.get(&m) {
+                Some(&p) => p,
+                None => return (splits, cur),
+            };
+            let llm = *cur.branch_length.get(&make_branch_key(l, m)).unwrap_or(&0.0);
+            let history_ln = merge_branches(l, m, n, &h_post_del);
+            let phi_lm = sampled.get(&make_branch_key(l, m)).cloned().unwrap_or_default();
+            let phi_mn = sampled.get(&make_branch_key(m, n)).cloned().unwrap_or_default();
+            let phi_ln = compose_smide_state_paths(&phi_lm, &phi_mn);
+            sampled.insert(make_branch_key(l, n), phi_ln);
+            splits.push(AsSplit { l, m, n, x, history_0: cur.clone(), history_x: hx, l_lm: llm, l_mx });
+            cur = history_ln;
+        } else if sibs.is_empty() {
+            splits.push(AsSplit { l: AS_BOT, m, n: AS_BOT, x, history_0: cur.clone(), history_x: hx, l_lm: 0.0, l_mx });
+            cur = h_post_del;
+        } else {
+            return (splits, cur); // non-peripheral root — unsupported (SampleSubtree never does this)
+        }
+    }
+    (splits, cur)
+}
+
+/// Port of `ts/mcmc.ts AlignSubtreeRewindSplits` (general): replay `splits` in reverse — STD drives
+/// `split_and_align` (fwd) + `log_split_and_align_prob` (rev, from `history_0`); DEG drives
+/// `align_nodes` (fwd, on the accumulating `history_prime`) + `log_align_nodes_prob` (rev, from
+/// DeleteBranch of `history_0`).  Returns `(history_prime, logProposalRatio, sumLog_h1, postRebuild)`.
+#[allow(clippy::too_many_arguments)]
+fn align_subtree_rewind_splits(
+    splits: &[AsSplit], history_flat: History, sampled: &FxHashMap<BranchKey, Vec<u8>>, _root: Node,
+    q: &[f64], pi: &[f64], lambda: f64, mu: f64, r_frag: f64, child: &mut MersenneTwister,
+) -> (History, f64, f64, FxHashMap<BranchKey, Vec<u8>>) {
+    let mut history_prime = history_flat;
+    let mut post_rebuild: FxHashMap<BranchKey, Vec<u8>> = sampled.clone();
+    let mut log_hr = 0.0f64;
+    let mut sum_log_h1 = 0.0f64;
+    for split in splits.iter().rev() {
+        if split.n != AS_BOT {
+            // STD
+            let phi_ln_acc = post_rebuild.get(&make_branch_key(split.l, split.n)).cloned().unwrap_or_default();
+            let (phi_lm, phi_mn, phi_mx, h_mx, log_h1, _, _) = split_and_align(
+                &mut || child.random(), split.l, split.m, split.n, split.x, &history_prime, &split.history_x,
+                &phi_ln_acc, split.l_lm, split.l_mx, q, pi, lambda, mu, r_frag,
+            );
+            let psi_lm = sampled.get(&make_branch_key(split.l, split.m)).cloned().unwrap_or_default();
+            let psi_mn = sampled.get(&make_branch_key(split.m, split.n)).cloned().unwrap_or_default();
+            let psi_mx = sampled.get(&make_branch_key(split.m, split.x)).cloned().unwrap_or_default();
+            let (log_h2, _, _) = log_split_and_align_prob(
+                split.l, split.m, split.n, split.x, &split.history_0, &psi_lm, &psi_mn, &psi_mx, q, pi, lambda, mu, r_frag,
+            );
+            log_hr += log_h2 - log_h1;
+            sum_log_h1 += log_h1;
+            post_rebuild.insert(make_branch_key(split.l, split.m), phi_lm);
+            post_rebuild.insert(make_branch_key(split.m, split.n), phi_mn);
+            post_rebuild.insert(make_branch_key(split.m, split.x), phi_mx);
+            history_prime = h_mx;
+        } else {
+            // DEG
+            let psi_mx = sampled.get(&make_branch_key(split.m, split.x)).cloned().unwrap_or_default();
+            let (phi_mx, log_h1, _) = align_nodes(
+                &history_prime, split.m, &split.history_x, split.x, split.l_mx, q, pi, lambda, mu, r_frag,
+                &mut || child.random(),
+            );
+            let (hm0, hx0, _) = delete_branch(&split.history_0, split.m, split.x);
+            let log_h2 = log_align_nodes_prob(&hm0, split.m, &hx0, split.x, split.l_mx, &psi_mx, q, pi, lambda, mu, r_frag);
+            log_hr += log_h2 - log_h1;
+            sum_log_h1 += log_h1;
+            let a_mx = state_path_to_pair_align(&phi_mx);
+            post_rebuild.insert(make_branch_key(split.m, split.x), phi_mx);
+            history_prime = add_branch(split.m, split.x, &history_prime, &split.history_x, split.l_mx, a_mx);
+        }
+    }
+    (history_prime, log_hr, sum_log_h1, post_rebuild)
+}
+
+/// The alignSubtree move (random-subtree realign) — port of the runner's `tryAlignSubtreeProposal`
+/// → `AlignSubtree` (general).  SampleSubtree → SamplePaths(region) → the N-iter peel/rewind → the
+/// augmented-MH logHR.  `child` = the forked move rng.
+#[allow(clippy::too_many_arguments)]
+fn align_subtree_move(
+    history: &mut History, cur_ll: &mut f64, child: &mut MersenneTwister, expansion_prob: f64,
+    q: &[f64], pi: &[f64], lambda: f64, mu: f64, r_frag: f64, bl_prior_rate: Option<f64>, indel_h: Option<f64>,
+) -> (u8, f64, bool) {
+    const MT_ALIGN_SUBTREE: u8 = 7;
+    let (subtree, root, leaves) = sample_subtree(child, &history.tree, expansion_prob);
+    if leaves.len() < 2 {
+        return (MT_ALIGN_SUBTREE, f64::NEG_INFINITY, false);
+    }
+    let filtered: Vec<Node> = leaves.iter().copied().filter(|&l| l != root).collect();
+    if filtered.len() < 2 {
+        return (MT_ALIGN_SUBTREE, f64::NEG_INFINITY, false);
+    }
+    let mut region: FxHashSet<Node> = FxHashSet::default();
+    for &bk in &subtree {
+        let (u, v) = parse_branch(bk);
+        region.insert(u);
+        region.insert(v);
+    }
+    region.insert(root);
+    // SamplePaths over the region branches (canonical order), root.
+    let mut subtree_sorted = subtree.clone();
+    subtree_sorted.sort_unstable();
+    let (sampled_vec, log_fwd) = sample_paths(&mut || child.random(), &subtree_sorted, root, history, lambda, mu, r_frag);
+    let mut sampled: FxHashMap<BranchKey, Vec<u8>> = sampled_vec.into_iter().collect();
+    let (splits, history_flat) = align_subtree_record_splits(&region, filtered, root, history, &mut sampled);
+    let (history_prime, log_proposal_ratio, sum_log_h1, post_rebuild) =
+        align_subtree_rewind_splits(&splits, history_flat, &sampled, root, q, pi, lambda, mu, r_frag, child);
+    // Reverse SamplePaths density on the rebuilt history for the region branches.
+    let post_vec: Vec<(BranchKey, Vec<u8>)> =
+        subtree_sorted.iter().map(|&bk| (bk, post_rebuild.get(&bk).cloned().unwrap_or_default())).collect();
+    let log_rev = log_sampled_paths_prob(&subtree_sorted, root, &history_prime, &post_vec, lambda, mu, r_frag);
+    let new_full = engine_full_target(&history_prime, q, pi, lambda, mu, r_frag, bl_prior_rate, indel_h);
+    let mut log_hr = log_proposal_ratio + log_rev - log_fwd + (new_full - *cur_ll);
+    if !sum_log_h1.is_finite() || !log_fwd.is_finite() {
+        log_hr = f64::NEG_INFINITY;
+    }
+    let accept_draw = child.random().ln();
+    let accepted = accept_draw < log_hr;
+    if accepted {
+        *history = history_prime;
+        *cur_ll = new_full;
+    }
+    (MT_ALIGN_SUBTREE, log_hr, accepted)
+}
+
 /// Store an (m→x)-oriented alignment canonically: as-is if `m < x` (m = lo), else transpose.
 fn canonicalize_pairs(m: Node, x: Node, oriented: Vec<[usize; 2]>) -> Vec<[usize; 2]> {
     if m < x {
@@ -2091,6 +2258,10 @@ pub struct EngineState {
     w_align_branch: f64,
     /// alignNode (Redelings-Suchard 3-star realign) selection weight; 0 ⇒ absent.
     w_align_node: f64,
+    /// alignSubtree (random-subtree realign) selection weight; 0 ⇒ absent.
+    w_align_subtree: f64,
+    /// subtree-expansion probability for SampleSubtree (alignSubtree only).
+    subtree_expansion_prob: f64,
 }
 
 impl EngineState {
@@ -2100,6 +2271,7 @@ impl EngineState {
         d: &HistoryData, q_row_major: &[f64], pi: &[f64], lambda: f64, mu: f64, r: f64,
         seed: u32, log_scale_bound: f64, w_tree_scale: f64, w_branch_slide: f64,
         bl_prior_rate: Option<f64>, indel: Option<IndelMoveCfg>, w_align_branch: f64, w_align_node: f64,
+        w_align_subtree: f64, subtree_expansion_prob: f64,
     ) -> Self {
         let history = History::from_data(d);
         let indel_h = indel.map(|c| c.h);
@@ -2120,6 +2292,8 @@ impl EngineState {
             indel,
             w_align_branch,
             w_align_node,
+            w_align_subtree,
+            subtree_expansion_prob,
         }
     }
 
@@ -2136,19 +2310,24 @@ impl EngineState {
     /// `(move_type, logHR, accepted)`.
     pub fn step(&mut self) -> (u8, f64, bool) {
         let EngineState {
-            history, rng, q, pi, lambda, mu, r, cur_ll, log_scale_bound, w_tree_scale, w_branch_slide, bl_prior_rate, indel, w_align_branch, w_align_node,
+            history, rng, q, pi, lambda, mu, r, cur_ll, log_scale_bound, w_tree_scale, w_branch_slide, bl_prior_rate, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob,
         } = self;
         let indel_h = indel.map(|c| c.h);
         let (w_kappa, w_rate, w_r) = match indel {
             Some(c) => (c.w_kappa, c.w_rate, c.w_r),
             None => (0.0, 0.0, 0.0),
         };
-        // Total weight + the selection draw, then accumulate in selectMove order (alignBranch = wAB
-        // then alignNode = wAN, both BEFORE treeScale = wTS; the intervening zero-weight core moves
-        // contribute 0, so the accumulation continues into treeScale/branchSlide then the term-ops).
-        let total = *w_align_branch + *w_align_node + *w_tree_scale + *w_branch_slide + w_kappa + w_rate + w_r;
+        // Total weight + the selection draw, then accumulate in selectMove order: alignSubtree (wAS)
+        // first, then alignBranch (wAB), alignNode (wAN), …, treeScale (wTS), branchSlide, term-ops.
+        let total = *w_align_subtree + *w_align_branch + *w_align_node + *w_tree_scale + *w_branch_slide + w_kappa + w_rate + w_r;
         let sel = rng.random() * total;
-        let mut acc_w = *w_align_branch;
+        let mut acc_w = *w_align_subtree;
+        if sel < acc_w {
+            let seed = (rng.random() * 4294967296.0).floor() as u32;
+            let mut child = MersenneTwister::new(seed);
+            return align_subtree_move(history, cur_ll, &mut child, *subtree_expansion_prob, q, pi, *lambda, *mu, *r, *bl_prior_rate, indel_h);
+        }
+        acc_w += *w_align_branch;
         if sel < acc_w {
             // alignBranch: fork the move rng from the chain rng (1 chain draw), then run the move.
             let seed = (rng.random() * 4294967296.0).floor() as u32;
@@ -2238,8 +2417,9 @@ pub fn engine_move_chain(
     d: &HistoryData, q_row_major: &[f64], pi: &[f64], lambda: f64, mu: f64, r: f64,
     seed: u32, n: usize, w_tree_scale: f64, w_branch_slide: f64, log_scale_bound: f64,
     bl_prior_rate: Option<f64>, indel: Option<IndelMoveCfg>, w_align_branch: f64, w_align_node: f64,
+    w_align_subtree: f64, subtree_expansion_prob: f64,
 ) -> MoveChainOut {
-    let mut s = EngineState::new(d, q_row_major, pi, lambda, mu, r, seed, log_scale_bound, w_tree_scale, w_branch_slide, bl_prior_rate, indel, w_align_branch, w_align_node);
+    let mut s = EngineState::new(d, q_row_major, pi, lambda, mu, r, seed, log_scale_bound, w_tree_scale, w_branch_slide, bl_prior_rate, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob);
     let mut trace = Vec::with_capacity(n);
     for _ in 0..n {
         let (move_type, log_hr, accepted) = s.step();
@@ -2349,7 +2529,7 @@ mod tests {
             }
         }
         let pi = vec![0.25; a];
-        let out = engine_move_chain(&d, &q, &pi, 0.05, 0.06, 0.4, 999, 200, 1.0, 1.0, 0.1, None, None, 0.0, 0.0);
+        let out = engine_move_chain(&d, &q, &pi, 0.05, 0.06, 0.4, 999, 200, 1.0, 1.0, 0.1, None, None, 0.0, 0.0, 0.0, 0.5);
         assert_eq!(out.trace.len(), 200);
         let n_acc = out.trace.iter().filter(|t| t.accepted).count();
         assert!(n_acc > 0 && n_acc < 200, "trajectory should accept AND reject (got {n_acc}/200)");
@@ -2363,7 +2543,7 @@ mod tests {
         // With an Exp(rate) per-branch length prior the chain still runs a valid native
         // trajectory (the prior shortens branches ⇒ a different accept path), and the
         // prior term is exactly `Σ_b [ln(rate) − rate·ℓ_b]`.
-        let out_bl = engine_move_chain(&d, &q, &pi, 0.05, 0.06, 0.4, 999, 200, 1.0, 1.0, 0.1, Some(10.0), None, 0.0, 0.0);
+        let out_bl = engine_move_chain(&d, &q, &pi, 0.05, 0.06, 0.4, 999, 200, 1.0, 1.0, 0.1, Some(10.0), None, 0.0, 0.0, 0.0, 0.5);
         let n_acc_bl = out_bl.trace.iter().filter(|t| t.accepted).count();
         assert!(n_acc_bl > 0 && n_acc_bl < 200, "bl-prior trajectory degenerate ({n_acc_bl}/200)");
         for &(_, _, l) in &out_bl.final_branch_lengths {
@@ -2403,7 +2583,7 @@ mod tests {
         let pi = vec![0.25; a];
         let indel = Some(IndelMoveCfg { h: 1.0, w_kappa: 1.0, w_rate: 1.0, w_r: 1.0 });
         // λ<μ start (κ=0.8), so the prior support is satisfied at init.
-        let out = engine_move_chain(&d, &q, &pi, 0.08, 0.10, 0.4, 314, 300, 1.0, 1.0, 0.1, None, indel, 0.0, 0.0);
+        let out = engine_move_chain(&d, &q, &pi, 0.08, 0.10, 0.4, 314, 300, 1.0, 1.0, 0.1, None, indel, 0.0, 0.0, 0.0, 0.5);
         assert_eq!(out.trace.len(), 300);
         // all five move types are reachable; the three indel axes actually fired.
         for mt in [2u8, 3, 4] {
@@ -2450,7 +2630,7 @@ mod tests {
         }
         let pi = vec![0.25; a];
         // w_align_branch = 1, all other move weights 0 ⇒ every step is alignBranch.
-        let out = engine_move_chain(&d, &q, &pi, 0.05, 0.06, 0.4, 424242, 150, 0.0, 0.0, 0.1, None, None, 1.0, 0.0);
+        let out = engine_move_chain(&d, &q, &pi, 0.05, 0.06, 0.4, 424242, 150, 0.0, 0.0, 0.1, None, None, 1.0, 0.0, 0.0, 0.5);
         assert_eq!(out.trace.len(), 150);
         assert!(out.trace.iter().all(|t| t.move_type == 5), "not all alignBranch");
         let n_acc = out.trace.iter().filter(|t| t.accepted).count();

@@ -1603,6 +1603,9 @@ pub fn engine_move_chain(
     w_align_branch: f64,
     // alignNode (Redelings-Suchard 3-star realign) selection weight; 0 => absent.
     w_align_node: f64,
+    // alignSubtree (random-subtree realign) selection weight (0 => absent) + expansion prob.
+    w_align_subtree: f64,
+    subtree_expansion_prob: f64,
 ) -> String {
     match serde_json::from_str::<crate::engine::HistoryData>(history_json) {
         Ok(d) => {
@@ -1613,7 +1616,7 @@ pub fn engine_move_chain(
                 None
             };
             let out = crate::engine::engine_move_chain(
-                &d, q_row_major, pi, lambda, mu, r, seed, n, w_tree_scale, w_branch_slide, log_scale_bound, blp, indel, w_align_branch, w_align_node,
+                &d, q_row_major, pi, lambda, mu, r, seed, n, w_tree_scale, w_branch_slide, log_scale_bound, blp, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob,
             );
             serde_json::to_string(&out).unwrap_or_default()
         }
@@ -1845,6 +1848,9 @@ pub fn engine_handle_new(
     w_align_branch: f64,
     // alignNode (Redelings-Suchard 3-star realign) selection weight; 0 => absent.
     w_align_node: f64,
+    // alignSubtree (random-subtree realign) selection weight (0 => absent) + expansion prob.
+    w_align_subtree: f64,
+    subtree_expansion_prob: f64,
 ) -> Option<EngineHandle> {
     let blp = if bl_prior_rate > 0.0 { Some(bl_prior_rate) } else { None };
     let indel = if indel_prior_h > 0.0 {
@@ -1856,7 +1862,7 @@ pub fn engine_handle_new(
         .ok()
         .map(|d| EngineHandle {
             state: crate::engine::EngineState::new(
-                &d, q_row_major, pi, lambda, mu, r, seed, log_scale_bound, w_tree_scale, w_branch_slide, blp, indel, w_align_branch, w_align_node,
+                &d, q_row_major, pi, lambda, mu, r, seed, log_scale_bound, w_tree_scale, w_branch_slide, blp, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob,
             ),
         })
 }
