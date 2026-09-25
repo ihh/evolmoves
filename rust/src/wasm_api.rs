@@ -1750,6 +1750,13 @@ pub fn engine_sample_subtree(history_json: &str, p: f64, seed: u32) -> String {
     }
 }
 
+/// P2 (reattachMTM pendant) — the logNormal-multiplier pendant sample (fresh MT19937 `seed`) + its
+/// reverse log-density, JSON `{sampled, density}`, for a bit-check vs TS.
+#[wasm_bindgen]
+pub fn engine_log_normal_multiplier(source: f64, sigma: f64, target: f64, seed: u32) -> String {
+    crate::engine::engine_log_normal_multiplier(source, sigma, target, seed)
+}
+
 /// P2 (topology-move) — `proposeAttachmentPoint` (uniform policy) with a fresh MT19937.  JSON of
 /// the AttachmentPoint `{j,x,i,k,l,n,targetBranch}`, or `"null"` for a degenerate tree.
 #[wasm_bindgen]
@@ -1772,6 +1779,24 @@ pub fn engine_prune_graft_forward(
 ) -> String {
     match serde_json::from_str::<crate::engine::HistoryData>(history_json) {
         Ok(d) => crate::engine::engine_prune_graft_forward(
+            &d, i, j, x, l, n, l_lm, l_mx, q_row_major, pi, lambda, mu, r_frag, seed,
+        ),
+        Err(_) => String::new(),
+    }
+}
+
+/// P2 (topology-move) — `pruneGraftAlignForward` (REALIGNING SPR) for a supplied attachment
+/// `(i,j,x,l,n)` + offsets, fresh MT19937.  JSON breakdown (incl. w_z align/lift fields) for a
+/// bit-check vs TS.
+// history_json = serialized engine::HistoryData; q_row_major + pi = the rate matrix.
+#[wasm_bindgen]
+#[allow(clippy::too_many_arguments)]
+pub fn engine_prune_graft_align_forward(
+    history_json: &str, i: u32, j: u32, x: u32, l: u32, n: u32, l_lm: f64, l_mx: f64,
+    q_row_major: &[f64], pi: &[f64], lambda: f64, mu: f64, r_frag: f64, seed: u32,
+) -> String {
+    match serde_json::from_str::<crate::engine::HistoryData>(history_json) {
+        Ok(d) => crate::engine::engine_prune_graft_align_forward(
             &d, i, j, x, l, n, l_lm, l_mx, q_row_major, pi, lambda, mu, r_frag, seed,
         ),
         Err(_) => String::new(),

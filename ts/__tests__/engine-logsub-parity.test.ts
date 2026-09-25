@@ -11,7 +11,7 @@ import { logHistoryRootPSWM } from '../felsenstein';
 import { Alphabet, createDummyAlphabetMapping } from '../sequence';
 import { DenseRateMatrix } from '../submat';
 import { TKF92Params, TKF92IndelParams } from '../tkf';
-import { computeLogSub, computeLogIndel, BranchSliding, AlignNodes, logAlignNodesProb, SamplePaths, logSampledPathsProb, branchAncDesc, BranchPaths, pruneGraftForward } from '../mcmc';
+import { computeLogSub, computeLogIndel, BranchSliding, AlignNodes, logAlignNodesProb, SamplePaths, logSampledPathsProb, branchAncDesc, BranchPaths, pruneGraftForward, pruneGraftAlignForward } from '../mcmc';
 import { DeleteBranch } from '../history';
 import { TriadHMM, TriadElim, TriadForwardMatrix, TriadRestoreNullState } from '../tkf';
 import { MostProbableStatePath } from '../smide';
@@ -1385,5 +1385,128 @@ describe('P2 — length cap BINDS: Rust freezes == runMCMC (regression guard for
     expect(result.lengthCapRejections).toBeGreaterThan(0);  // the cap ACTUALLY bound in runMCMC
     expect(accMismatch).toBe(0);                            // Rust freezes the SAME moves (incl. indel — A1)
     expect(maxRate).toBeLessThan(1e-9);                     // A1: [λ,μ,r] frozen on BOTH (not just TS)
+  });
+});
+
+describe('P2 (D5.2) — Rust prune_graft_align_forward == TS pruneGraftAlignForward (realign w_z breakdown + h′)', () => {
+  const mod = getWasmModuleSync() as unknown as {
+    engine_prune_graft_align_forward?: (
+      j: string, i: number, jn: number, x: number, l: number, n: number,
+      lLm: number, lMx: number, q: Float64Array, pi: Float64Array,
+      lambda: number, mu: number, r: number, seed: number,
+    ) => string;
+  } | null;
+  if (!mod || typeof mod.engine_prune_graft_align_forward !== 'function') {
+    test.skip('WASM engine_prune_graft_align_forward unavailable — build with `npm run build:wasm`', () => {});
+    return;
+  }
+  const pgaCases: Array<{ name: string; hist: () => History; rm: () => DenseRateMatrix }> = [
+    { name: 'gapped DNA (4-taxon)', hist: gappedDna, rm: dnaGtr },
+    { name: 'gapped protein (6-taxon)', hist: gappedProt, rm: protGtr },
+    { name: 'gapped protein (8-taxon)', hist: gappedProt8, rm: protGtr },
+  ];
+  for (const cse of pgaCases) {
+    test(`${cse.name}: realign forward breakdown + h′ bit-identical over many seeds`, async () => {
+      const h = cse.hist();
+      const rm = cse.rm();
+      const params: TKF92Params = { sub: rm, indel: INDEL };
+      const { q, pi } = qFlatAndPi(rm);
+      const N = 60;
+      let nValid = 0, nInvalid = 0, mismatch = 0;
+      let maxDensityD = 0, maxLLD = 0, maxLenD = 0, pwMismatch = 0, branchMismatch = 0;
+      for (let s = 1; s <= N; s++) {
+        const attSeed = (s * 2246822519) >>> 0;
+        const att = proposeAttachmentPoint(mersenneTwisterRNG(attSeed), h, false);
+        if (att === null) continue;
+        const { i, j, x, l, n } = att;
+        const lenLn = h.branchLength.get(makeBranchKey(l, n))!;
+        const lenJx = h.branchLength.get(makeBranchKey(j, x))!;
+        const l_lm = 0.37 * lenLn;
+        const l_mx = lenJx;
+        const fwdSeed = (s * 40503 + 12345) >>> 0;
+        // TS realign forward (full envelope, no peels/mode2/fast-path — the base case).
+        const ts = await pruneGraftAlignForward(mersenneTwisterRNG(fwdSeed) as any, i, j, x, l, n, h, l_lm, l_mx, Infinity, params);
+        const rust = JSON.parse(mod.engine_prune_graft_align_forward!(serializeHistory(h), i, j, x, l, n, l_lm, l_mx, q, pi, INDEL.lambda, INDEL.mu, INDEL.r, fwdSeed)) as {
+          logProbSampledPaths: number; logProbSampledPathsPrime: number;
+          logProbMidFwd: number; logProbMidRev: number; logProbAlignFwd: number; logProbAlignRev: number;
+          destLiftSum: number; srcLiftSum: number;
+          logLHPrime: number; logLHistory: number; valid: boolean; lenLn: number; lenIk: number;
+          branches: [number, number, number][]; pairwise: { lo: number; hi: number; pairs: number[][] }[];
+        };
+        if (ts.valid !== rust.valid) { mismatch++; continue; }
+        if (!ts.valid) { nInvalid++; continue; }
+        nValid++;
+        // The w_z density fields (tkf92 + SMIDE + hypergeom via detmath) are bit-identical.
+        maxDensityD = Math.max(maxDensityD,
+          Math.abs(ts.logProbSampledPaths - rust.logProbSampledPaths),
+          Math.abs(ts.logProbSampledPathsPrime - rust.logProbSampledPathsPrime),
+          Math.abs(ts.logProbMidFwd - rust.logProbMidFwd),
+          Math.abs(ts.logProbMidRev - rust.logProbMidRev),
+          Math.abs(ts.logProbAlignFwd - rust.logProbAlignFwd),
+          Math.abs(ts.logProbAlignRev - rust.logProbAlignRev),
+          Math.abs(ts.destLiftSum - rust.destLiftSum),
+          Math.abs(ts.srcLiftSum - rust.srcLiftSum));
+        maxLLD = Math.max(maxLLD,
+          Math.abs(ts.logLHPrime - rust.logLHPrime), Math.abs(ts.logLHistory - rust.logLHistory));
+        maxLenD = Math.max(maxLenD, Math.abs(ts.lenLn - rust.lenLn), Math.abs(ts.lenIk - rust.lenIk));
+        const tsBr = new Map<string, number>();
+        for (const bk of ts.h_prime.tree) { const [lo, hi] = parseBranch(bk); tsBr.set(`${lo},${hi}`, ts.h_prime.branchLength.get(bk)!); }
+        const ruBr = new Map<string, number>();
+        for (const [lo, hi, len] of rust.branches) ruBr.set(`${lo},${hi}`, len);
+        if (tsBr.size !== ruBr.size) branchMismatch++;
+        else for (const [key, len] of tsBr) { if (!ruBr.has(key) || Math.abs(ruBr.get(key)! - len) > 1e-12) { branchMismatch++; break; } }
+        const ruPw = new Map<string, number[][]>();
+        for (const pw of rust.pairwise) ruPw.set(`${pw.lo},${pw.hi}`, pw.pairs);
+        for (const bk of ts.h_prime.tree) {
+          const [lo, hi] = parseBranch(bk);
+          const al = ts.h_prime.pairwise.get(lo, hi);
+          const tsPairs = al ? al.getPairs() : [];
+          const ruPairs = ruPw.get(`${lo},${hi}`) ?? [];
+          if (tsPairs.length !== ruPairs.length || tsPairs.some((p, k) => p[0] !== ruPairs[k][0] || p[1] !== ruPairs[k][1])) { pwMismatch++; break; }
+        }
+      }
+      // eslint-disable-next-line no-console
+      console.log(`[engine-pgaforward ${cse.name}] valid=${nValid} invalid=${nInvalid} mismatch=${mismatch} maxDensityΔ=${maxDensityD.toExponential(2)} maxLLΔ=${maxLLD.toExponential(2)} maxLenΔ=${maxLenD.toExponential(2)} branchMismatch=${branchMismatch} pwMismatch=${pwMismatch}`);
+      expect(mismatch).toBe(0);
+      expect(nValid).toBeGreaterThan(0);
+      expect(maxDensityD).toBeLessThan(1e-9);
+      expect(maxLLD).toBeLessThan(1e-6);
+      expect(maxLenD).toBeLessThan(1e-12);
+      expect(branchMismatch).toBe(0);
+      expect(pwMismatch).toBe(0);
+    });
+  }
+});
+
+describe('P2 (D5.1) — Rust logNormal-multiplier pendant == TS (reattachMtm resampled pendant)', () => {
+  const mod = getWasmModuleSync() as unknown as {
+    engine_log_normal_multiplier?: (source: number, sigma: number, target: number, seed: number) => string;
+  } | null;
+  if (!mod || typeof mod.engine_log_normal_multiplier !== 'function') {
+    test.skip('WASM engine_log_normal_multiplier unavailable — build with `npm run build:wasm`', () => {});
+    return;
+  }
+  test('sample + reverse density bit-identical over many (source,sigma,target,seed)', async () => {
+    // Import lazily to keep the top of the file lean; these are the reattachMtm pendant helpers.
+    const { logNormalMultiplierSample, logNormalMultiplierLogDensity } = await import('../mcmc-runner');
+    let maxS = 0, maxD = 0, n = 0;
+    for (const source of [0.1, 0.8, 1.0, 3.5, 12.0]) {
+      for (const sigma of [0.3, 1.0, 2.0]) {
+        for (let s = 1; s <= 30; s++) {
+          const seed = (s * 2654435761) >>> 0;
+          const target = 0.05 + (s % 7) * 0.9;
+          const tsSample = logNormalMultiplierSample(mersenneTwisterRNG(seed), source, sigma);
+          const tsDensity = logNormalMultiplierLogDensity(target, source, sigma);
+          const rust = JSON.parse(mod.engine_log_normal_multiplier!(source, sigma, target, seed)) as { sampled: number; density: number };
+          maxS = Math.max(maxS, Math.abs(rust.sampled - tsSample));
+          maxD = Math.max(maxD, Math.abs(rust.density - tsDensity));
+          n++;
+        }
+      }
+    }
+    // eslint-disable-next-line no-console
+    console.log(`[engine-lnm] n=${n} maxSampleΔ=${maxS.toExponential(2)} maxDensityΔ=${maxD.toExponential(2)}`);
+    expect(maxS).toBeLessThan(1e-12);   // standard_normal (resample loop) + exp via detmath ⇒ bit-identical
+    expect(maxD).toBeLessThan(1e-12);
   });
 });
