@@ -516,6 +516,114 @@ fn align_nodes<R: FnMut() -> f64>(
     (path, log_prob, log_fwd)
 }
 
+/// `logPathTransProb` — Σ over path transitions `logT[path[i]][path[i+1]]`, `−∞` if any is
+/// `−∞` (early return).  Port of `ts/hmm.ts logPathTransProb`.
+fn log_path_trans_prob(log_trans: &[[f64; 5]; 5], path: &[u8]) -> f64 {
+    let mut s = 0.0f64;
+    for w in path.windows(2) {
+        let t = log_trans[w[0] as usize][w[1] as usize];
+        if t == NEG_INF {
+            return NEG_INF;
+        }
+        s += t;
+    }
+    s
+}
+
+/// `safeLogSub(a,b)` — `a − b`, but `−∞` when BOTH are `−∞` (avoids `(−∞)−(−∞)=NaN`);
+/// a genuine NaN still surfaces.  Port of `ts/mathutil.ts safeLogSub`.
+fn safe_log_sub(a: f64, b: f64) -> f64 {
+    if a == NEG_INF && b == NEG_INF {
+        NEG_INF
+    } else {
+        a - b
+    }
+}
+
+/// Port of `ts/mcmc.ts logAlignNodesProb` (the reverse-density scorer for `align_nodes`; the
+/// FULL-envelope path ⇒ no membership guard).  Rebuilds the SAME profiles + emission tables +
+/// SMIDE Forward as `align_nodes` (the DB firewall: proposal density == sampler density to the
+/// last bit), then scores a GIVEN path `phi_mx` as `safeLogSub(logTransProb + logOddsEmit,
+/// internalLogForward)`, where `internalLogForward = getLogF(Lm,Lx,E)` (the odds-convention
+/// internal cell, NOT `getLogForward`) and `logOddsEmit` is the profile-level odds
+/// decomposition per M state (`logSumExp_k(xOdds[ix][k]+seqx[iy][k]) − logExD[ix] − logEyI[iy]`).
+#[allow(clippy::too_many_arguments)]
+fn log_align_nodes_prob(
+    hm: &History, m: Node, hx: &History, x: Node, ell: f64, phi_mx: &[u8],
+    q_row_major: &[f64], pi: &[f64], lambda: f64, mu: f64, r_frag: f64,
+) -> f64 {
+    let a = pi.len();
+    let seqm = log_history_root_pswm(hm, m, q_row_major, pi);
+    let seqx = log_history_root_pswm(hx, x, q_row_major, pi);
+    let log_trans = tkf92_joint_log_transition(lambda, mu, r_frag, ell);
+    let (log_sub, log_ins, log_del) = build_smide_emission_tables(q_row_major, pi, ell);
+    let lm = seqm.len();
+    let lxx = seqx.len();
+    let env = FullEnvelope::new(lm as u32, lxx as u32, 5);
+    let matrix = SmideForwardMatrix::new(log_trans, &log_sub, &log_ins, &log_del, &seqm, &seqx, &env, a);
+    let internal_log_fwd = matrix.get_log_f(lm, lxx, STATE_E);
+
+    let log_trans_prob = log_path_trans_prob(&log_trans, phi_mx);
+    // xOdds[i][j] = logSumExp_k(seqm[i][k] + log_sub[k][j]); logExD[i] = logSumExp_k(seqm[i][k]
+    // + log_del[k]); logEyI[j] = logSumExp_k(seqx[j][k] + log_ins[k]).
+    let mut x_odds = vec![vec![0.0f64; a]; lm];
+    let mut log_exd = vec![0.0f64; lm];
+    let mut tmp = vec![0.0f64; a];
+    for i in 0..lm {
+        for (j, xo) in x_odds[i].iter_mut().enumerate() {
+            for k in 0..a {
+                tmp[k] = seqm[i][k] + log_sub[k * a + j];
+            }
+            *xo = log_sum_exp(&tmp);
+        }
+        for k in 0..a {
+            tmp[k] = seqm[i][k] + log_del[k];
+        }
+        log_exd[i] = log_sum_exp(&tmp);
+    }
+    let mut log_eyi = vec![0.0f64; lxx];
+    for (j, le) in log_eyi.iter_mut().enumerate() {
+        for k in 0..a {
+            tmp[k] = seqx[j][k] + log_ins[k];
+        }
+        *le = log_sum_exp(&tmp);
+    }
+    let mut log_odds_emit = 0.0f64;
+    let (mut ix, mut iy) = (0usize, 0usize);
+    for &st in phi_mx {
+        if st == STATE_M {
+            for k in 0..a {
+                tmp[k] = x_odds[ix][k] + seqx[iy][k];
+            }
+            log_odds_emit += log_sum_exp(&tmp) - log_exd[ix] - log_eyi[iy];
+            ix += 1;
+            iy += 1;
+        } else if st == STATE_I {
+            iy += 1;
+        } else if st == STATE_D {
+            ix += 1;
+        }
+    }
+    safe_log_sub(log_trans_prob + log_odds_emit, internal_log_fwd)
+}
+
+/// WASM/native entry: score a given m–x path under `log_align_nodes_prob`.
+#[allow(clippy::too_many_arguments)]
+pub fn engine_log_align_nodes_prob(
+    hm_json: &str, m: Node, hx_json: &str, x: Node, ell: f64, phi_mx: &[u8],
+    q_row_major: &[f64], pi: &[f64], lambda: f64, mu: f64, r_frag: f64,
+) -> f64 {
+    let hm = match serde_json::from_str::<HistoryData>(hm_json) {
+        Ok(d) => History::from_data(&d),
+        Err(_) => return f64::NAN,
+    };
+    let hx = match serde_json::from_str::<HistoryData>(hx_json) {
+        Ok(d) => History::from_data(&d),
+        Err(_) => return f64::NAN,
+    };
+    log_align_nodes_prob(&hm, m, &hx, x, ell, phi_mx, q_row_major, pi, lambda, mu, r_frag)
+}
+
 /// WASM/native entry: run `align_nodes` on two serialized sub-histories with a fresh
 /// MT19937 seeded by `seed`.  Returns JSON `{path:[u8], logProb, logFwdMarginal}` (empty
 /// string on a malformed payload).

@@ -11,7 +11,7 @@ import { logHistoryRootPSWM } from '../felsenstein';
 import { Alphabet, createDummyAlphabetMapping } from '../sequence';
 import { DenseRateMatrix } from '../submat';
 import { TKF92Params, TKF92IndelParams } from '../tkf';
-import { computeLogSub, computeLogIndel, BranchSliding, AlignNodes } from '../mcmc';
+import { computeLogSub, computeLogIndel, BranchSliding, AlignNodes, logAlignNodesProb } from '../mcmc';
 import { DeleteBranch } from '../history';
 import { runMCMC } from '../mcmc-runner';
 import { exponentialBranchLengthPrior } from '../priors';
@@ -566,14 +566,15 @@ describe('P2 — Rust engine_log_history_root_pswm == TS logHistoryRootPSWM (per
 describe('P2 — Rust engine_align_nodes == TS AlignNodes (per branch, both orientations)', () => {
   const mod = getWasmModuleSync() as unknown as {
     engine_align_nodes?: (hmJ: string, m: number, hxJ: string, x: number, ell: number, q: Float64Array, pi: Float64Array, l: number, mu: number, r: number, seed: number) => string;
+    engine_log_align_nodes_prob?: (hmJ: string, m: number, hxJ: string, x: number, ell: number, phi: Uint8Array, q: Float64Array, pi: Float64Array, l: number, mu: number, r: number) => number;
   } | null;
-  if (!mod || typeof mod.engine_align_nodes !== 'function') {
+  if (!mod || typeof mod.engine_align_nodes !== 'function' || typeof mod.engine_log_align_nodes_prob !== 'function') {
     test.skip('WASM engine_align_nodes unavailable — build with `npm run build:wasm`', () => {});
     return;
   }
   const SEED = 90210;
   for (const cse of CASES) {
-    test(`${cse.name}: per-branch AlignNodes path + logProb + logFwd bit-identical`, async () => {
+    test(`${cse.name}: per-branch AlignNodes path + logProb + logFwd bit-identical (+ reverse density)`, async () => {
       const rm = cse.rm();
       const { q, pi } = qFlatAndPi(rm);
       const params: TKF92Params = { sub: rm, indel: INDEL };
@@ -584,29 +585,39 @@ describe('P2 — Rust engine_align_nodes == TS AlignNodes (per branch, both orie
         const [lo, hi] = parseBranch(bk);
         orientations.push([lo, hi], [hi, lo]);
       }
-      let checked = 0, pathMismatch = 0, maxProbΔ = 0, maxFwdΔ = 0;
+      let checked = 0, pathMismatch = 0, maxProbΔ = 0, maxFwdΔ = 0, maxRevΔ = 0, maxSelfΔ = 0;
       for (const [m, x] of orientations) {
         const [hm, hx, lMx, aMx] = DeleteBranch(m, x, h); // aMx = the original pairwise = the guide
+        const hmJ = serializeHistory(hm), hxJ = serializeHistory(hx);
         // TS AlignNodes (full envelope: K=Infinity, envcoords=null ⇒ no membership guard).
         const rng = mersenneTwisterRNG(SEED);
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         const [tsPath, , tsLogProb, tsLogFwd] = await AlignNodes(rng as any, m, x, hm, hx, lMx, aMx, Infinity, null as any, params);
-        // Rust engine_align_nodes with the same seed.
-        const out = JSON.parse(mod.engine_align_nodes!(serializeHistory(hm), m, serializeHistory(hx), x, lMx, q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED)) as {
+        // Rust engine_align_nodes with the same seed (forward sampler).
+        const out = JSON.parse(mod.engine_align_nodes!(hmJ, m, hxJ, x, lMx, q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED)) as {
           path: number[]; logProb: number; logFwdMarginal: number;
         };
         checked++;
-        // path: identical array of SMIDE codes.
         if (out.path.length !== tsPath.length || out.path.some((v, i) => v !== tsPath[i])) pathMismatch++;
         maxProbΔ = Math.max(maxProbΔ, Math.abs(out.logProb - tsLogProb));
         maxFwdΔ = Math.max(maxFwdΔ, Math.abs(out.logFwdMarginal - tsLogFwd));
+        // Reverse density on the sampled path: Rust vs TS logAlignNodesProb (parity), and vs the
+        // sampler's own logProb (the DB firewall: reverse density == sampler density at that path).
+        const phi = Uint8Array.from(out.path);
+        const rustRev = mod.engine_log_align_nodes_prob!(hmJ, m, hxJ, x, lMx, phi, q, pi, INDEL.lambda, INDEL.mu, INDEL.r);
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        const tsRev = await logAlignNodesProb(m, x, h, tsPath as any, aMx, Infinity, null as any, params);
+        maxRevΔ = Math.max(maxRevΔ, Math.abs(rustRev - tsRev));
+        maxSelfΔ = Math.max(maxSelfΔ, Math.abs(rustRev - out.logProb));
       }
       // eslint-disable-next-line no-console
-      console.log(`[engine-alignnodes ${cse.name}] branches×2=${checked} pathMismatch=${pathMismatch} maxProbΔ=${maxProbΔ.toExponential(2)} maxFwdΔ=${maxFwdΔ.toExponential(2)}`);
+      console.log(`[engine-alignnodes ${cse.name}] branches×2=${checked} pathMismatch=${pathMismatch} maxProbΔ=${maxProbΔ.toExponential(2)} maxFwdΔ=${maxFwdΔ.toExponential(2)} revΔ(vsTS)=${maxRevΔ.toExponential(2)} selfΔ(rev==sampler)=${maxSelfΔ.toExponential(2)}`);
       expect(checked).toBeGreaterThan(0);
       expect(pathMismatch).toBe(0);          // identical sampled state path (rng convention matches)
       expect(maxProbΔ).toBeLessThan(1e-9);   // identical sampler density
       expect(maxFwdΔ).toBeLessThan(1e-9);    // identical Forward marginal
+      expect(maxRevΔ).toBeLessThan(1e-9);    // reverse density matches TS logAlignNodesProb
+      expect(maxSelfΔ).toBeLessThan(1e-9);   // reverse density == sampler density (DB firewall)
     });
   }
 });

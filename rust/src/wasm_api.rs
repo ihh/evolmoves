@@ -1660,6 +1660,27 @@ pub fn engine_align_nodes(
     crate::engine::engine_align_nodes(hm_json, m, hx_json, x, ell, q_row_major, pi, lambda, mu, r_frag, seed)
 }
 
+/// P2 (align-move) — the `logAlignNodesProb` reverse-density scorer (pairs bit-for-bit with
+/// `engine_align_nodes`; the DB firewall).  Scores a given m–x path (`phi_mx`, SMIDE codes)
+/// under the same profiles + Forward.  Returns the log-density (NaN on a malformed payload).
+#[wasm_bindgen]
+#[allow(clippy::too_many_arguments)]
+pub fn engine_log_align_nodes_prob(
+    hm_json: &str,
+    m: u32,
+    hx_json: &str,
+    x: u32,
+    ell: f64,
+    phi_mx: &[u8],
+    q_row_major: &[f64],
+    pi: &[f64],
+    lambda: f64,
+    mu: f64,
+    r_frag: f64,
+) -> f64 {
+    crate::engine::engine_log_align_nodes_prob(hm_json, m, hx_json, x, ell, phi_mx, q_row_major, pi, lambda, mu, r_frag)
+}
+
 /// P2 handle — a RESIDENT engine (History + RNG + model params + current logL) kept in
 /// Rust across calls, so TS drives the chain move-by-move without ever re-serializing
 /// the History (the plan's `move(handle, rng)` API).  Construct with
