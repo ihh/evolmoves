@@ -36,6 +36,7 @@ pub mod holmes_rubin;
 pub mod math;
 pub mod matexp;
 pub mod mixdom;
+pub mod rng;
 pub mod sequence;
 pub mod smide;
 pub mod smide_probspace;

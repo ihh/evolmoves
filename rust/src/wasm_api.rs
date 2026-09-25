@@ -1547,6 +1547,31 @@ pub fn engine_log_indel(history_json: &str, lambda: f64, mu: f64, r: f64) -> f64
     }
 }
 
+/// P2 slice 1b — run an N-iteration branch-length-slide chain ENTIRELY in the Rust
+/// engine (MT19937 + the move + the full target logL + the accept), the whole chain
+/// crossing the WASM boundary ONCE.  Returns the per-move `{log_hr, accepted}` trace
+/// + final branch lengths as JSON (empty string on a malformed payload).
+#[wasm_bindgen]
+#[allow(clippy::too_many_arguments)]
+pub fn engine_branch_slide_chain(
+    history_json: &str,
+    q_row_major: &[f64],
+    pi: &[f64],
+    lambda: f64,
+    mu: f64,
+    r: f64,
+    seed: u32,
+    n: usize,
+) -> String {
+    match serde_json::from_str::<crate::engine::HistoryData>(history_json) {
+        Ok(d) => {
+            let out = crate::engine::engine_branch_slide_chain(&d, q_row_major, pi, lambda, mu, r, seed, n);
+            serde_json::to_string(&out).unwrap_or_default()
+        }
+        Err(_) => String::new(),
+    }
+}
+
 // ============================================================================
 // FSA initial-alignment pipeline — WASM bindings
 // ============================================================================

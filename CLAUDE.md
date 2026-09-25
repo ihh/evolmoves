@@ -92,6 +92,28 @@ Recent landmarks (do **not** re-open these as if open — they are done):
   (`logSplitAndAlignProbDecomposed`) still TS; then Phase 2 (carried-scored weight, realign winner —
   DB-relevant). See `incremental-subst-clv.md` §9.
 
+### Rust-port P2 (the ENGINE, not just kernels, in Rust) — foundation SHIPPED (2026-09-24)
+- `doc/findings/rust-port-p2-2026-09-24.md`; plan `rust-port.md` §5 P2. This is the answer to "is it a real
+  port": the engine layer now exists in Rust, validated bit-for-bit vs the TS spec, so a whole likelihood /
+  move crosses the WASM boundary ONCE (P0/P1's per-kernel boundary tax is why those could be slower +
+  revertible; P2 is past it).
+- `rust/src/engine.rs` (~700 lines): a Rust `History` (from serialized `HistoryData`) + `most_probable_state_path`
+  + `BuildMSA` + `SubtreeRoot` + `engine_log_sub` (port of `computeLogSub`) + the indel half —
+  `tkf92_joint_log_transition` (5×5 TKF92 joint = TKF91 joint + r-correction) + `tkf92_root_length_log_prob`
+  + `math::log_hypergeom_2f1` + `log_gap_prob`/`log_pair_align_gap_prob` + `engine_log_indel` (port of
+  `computeLogIndel`). Tree nav (`canonical_root`/`directed_topology`/`postorder`/`anc`/`desc`) in `tree.rs`.
+  Pairwise stored CANONICAL (lo,hi) as `PairwiseAlignmentMap`; `build_msa` re-orients per branch.
+- `rust/src/rng.rs`: MT19937 **byte-compatible** with the npm `mersennetwister` (`ts/rng.ts seededRNG`) —
+  `to_bits()`-identical f64 stream. `branch_slide` (port of `BranchSliding`) + `engine_branch_slide_chain`
+  run an N-iter branch-slide chain ENTIRELY in Rust (RNG+move+full logL+accept), whole chain = one crossing.
+- Gates (`engine-logsub-parity.test.ts` + `rng` cargo tests): logSub/logTarget Δ=0.00e+0 vs TS
+  (logIndel ≤3.55e-15); MT19937 bit-exact; branch-slide N=40 trajectory vs a TS harness mirroring the
+  runner's `branchSlide` execute (prior=0) — 0 accept-mismatches, logHR Δ2.8e-14, final lengths Δ0.00e+0.
+  75 cargo tests + mcmc/goldens green; purely additive (`engine_*` exports are new, not on the prod path).
+- **Remaining P2:** the wasm HANDLE (History resident, TS accessors, `move(handle,rng)`); align/topology
+  moves as Rust engine fns; the runner's move-selection draw + tree prior (→ P3, the runner in Rust);
+  IUPAC/mixtures; a fixed shared summation order for byte-identical audit parity.
+
 ### ⚠ The "EvolMoves mixes topology worse than BAli-Phy" claim is a FALSE ALARM — do NOT re-open (2026-09-24)
 - **Canonical:** `doc/findings/baliphy-mixing-gap-false-alarm-2026-09-24.md`. Every time this is traced, EvolMoves
   and BAli-Phy turn out to run the **same algorithm** (Gibbs-∝-likelihood SPR, scored by the same full-tree

@@ -10,7 +10,9 @@ import { parseBranch } from '../tree';
 import { Alphabet, createDummyAlphabetMapping } from '../sequence';
 import { DenseRateMatrix } from '../submat';
 import { TKF92Params, TKF92IndelParams } from '../tkf';
-import { computeLogSub, computeLogIndel } from '../mcmc';
+import { computeLogSub, computeLogIndel, BranchSliding } from '../mcmc';
+import { mersenneTwisterRNG } from '../rng';
+import { Util } from '../mathutil';
 import { getWasmModuleSync } from '../wasm/wasm-loader';
 
 const INDEL: TKF92IndelParams = { lambda: 0.08, mu: 0.1, r: 0.4 };
@@ -123,6 +125,77 @@ describe('P2 — Rust engine target log-likelihood == TS (computeLogSub + comput
       expect(dSub).toBeLessThan(1e-9);
       expect(dIndel).toBeLessThan(1e-9);
       expect(dTarget).toBeLessThan(1e-9);
+    });
+  }
+});
+
+// P2 slice 1b — the Rust engine runs an N-iteration branch-length-slide chain
+// (MT19937 + the move + the full target logL + the accept), all in Rust, the whole
+// chain crossing the WASM boundary ONCE.  It must reproduce the trajectory of a TS
+// harness mirroring the runner's `branchSlide` execute path exactly (BranchSliding's
+// 4 rng draws + `Util.log(rng())` accept; prior held 0 — the move-selection draw +
+// tree prior are runner/P3 concerns, not this move).
+describe('P2 slice 1b — Rust engine branch-slide chain == TS branchSlide trajectory', () => {
+  const mod = getWasmModuleSync() as unknown as {
+    engine_branch_slide_chain?: (j: string, q: Float64Array, pi: Float64Array, l: number, m: number, r: number, seed: number, n: number) => string;
+  } | null;
+  if (!mod || typeof mod.engine_branch_slide_chain !== 'function') {
+    test.skip('WASM engine_branch_slide_chain unavailable — build with `npm run build:wasm`', () => {});
+    return;
+  }
+  const SEED = 12345;
+  const N = 40;
+  for (const cse of CASES) {
+    test(`${cse.name}: ${N}-iter branch-slide trajectory (logHR + accept + final lengths) matches`, () => {
+      const h0 = cse.hist();
+      const rm = cse.rm();
+      const params: TKF92Params = { sub: rm, indel: INDEL };
+
+      // TS reference harness — mirrors ts/moves/core-moves.ts branchSlide execute (prior=0).
+      const rng = mersenneTwisterRNG(SEED);
+      let h = h0;
+      let curLL = computeLogSub(h, rm) + computeLogIndel(h, params);
+      const tsTrace: { logHR: number; accepted: boolean }[] = [];
+      for (let i = 0; i < N; i++) {
+        const bs = BranchSliding(rng, h);
+        if (!bs) throw new Error('BranchSliding returned null');
+        const newLL = computeLogSub(bs.h_prime, rm) + computeLogIndel(bs.h_prime, params);
+        const logAccept = bs.logHastingsRatio + (newLL - curLL);
+        const acceptDraw = Util.log(rng());
+        const accepted = acceptDraw < logAccept;
+        if (accepted) { h = bs.h_prime; curLL = newLL; }
+        tsTrace.push({ logHR: logAccept, accepted });
+      }
+      const tsFinal = [...h.tree]
+        .map((bk) => { const [a, b] = parseBranch(bk); return [a, b, h.branchLength.get(bk)!] as [number, number, number]; })
+        .sort((x, y) => (x[0] - y[0]) || (x[1] - y[1]));
+
+      // Rust engine chain from the SAME initial history + seed.
+      const { q, pi } = qFlatAndPi(rm);
+      const outJson = mod.engine_branch_slide_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N);
+      const out = JSON.parse(outJson) as { trace: { log_hr: number; accepted: boolean }[]; final_branch_lengths: [number, number, number][] };
+
+      expect(out.trace.length).toBe(N);
+      let maxHR = 0, acceptMismatch = 0, nAccepted = 0;
+      for (let i = 0; i < N; i++) {
+        maxHR = Math.max(maxHR, Math.abs(tsTrace[i].logHR - out.trace[i].log_hr));
+        if (tsTrace[i].accepted !== out.trace[i].accepted) acceptMismatch++;
+        if (tsTrace[i].accepted) nAccepted++;
+      }
+      let maxBL = 0;
+      expect(out.final_branch_lengths.length).toBe(tsFinal.length);
+      for (let i = 0; i < tsFinal.length; i++) {
+        expect(out.final_branch_lengths[i][0]).toBe(tsFinal[i][0]);
+        expect(out.final_branch_lengths[i][1]).toBe(tsFinal[i][1]);
+        maxBL = Math.max(maxBL, Math.abs(out.final_branch_lengths[i][2] - tsFinal[i][2]));
+      }
+      // eslint-disable-next-line no-console
+      console.log(`[engine-chain ${cse.name}] N=${N} accepted=${nAccepted} maxHRΔ=${maxHR.toExponential(2)} acceptMismatch=${acceptMismatch} maxBLΔ=${maxBL.toExponential(2)}`);
+      expect(acceptMismatch).toBe(0);          // every accept decision matches
+      expect(maxHR).toBeLessThan(1e-9);        // logHR matches to machine precision
+      expect(maxBL).toBeLessThan(1e-9);        // resulting state matches
+      expect(nAccepted).toBeGreaterThan(0);    // the chain actually moves
+      expect(nAccepted).toBeLessThan(N);       // and actually rejects too (real trajectory)
     });
   }
 });
