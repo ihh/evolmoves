@@ -1637,6 +1637,29 @@ pub fn engine_log_history_root_pswm(
     }
 }
 
+/// P2 (align-move) — the `AlignNodes` SMIDE Forward + stochastic traceback atom.  Given two
+/// serialized sub-histories (`hm` rooted at `m`, `hx` rooted at `x`), a new branch length
+/// `ell`, the single-class reversible Q + π and the TKF92 indel params, plus an MT19937 seed,
+/// samples a new m–x state path.  Returns JSON `{path:[u8], logProb, logFwdMarginal}` (empty
+/// on a malformed payload).  Port of `ts/mcmc.ts AlignNodes` (CPU/WASM full-matrix tier).
+#[wasm_bindgen]
+#[allow(clippy::too_many_arguments)]
+pub fn engine_align_nodes(
+    hm_json: &str,
+    m: u32,
+    hx_json: &str,
+    x: u32,
+    ell: f64,
+    q_row_major: &[f64],
+    pi: &[f64],
+    lambda: f64,
+    mu: f64,
+    r_frag: f64,
+    seed: u32,
+) -> String {
+    crate::engine::engine_align_nodes(hm_json, m, hx_json, x, ell, q_row_major, pi, lambda, mu, r_frag, seed)
+}
+
 /// P2 handle — a RESIDENT engine (History + RNG + model params + current logL) kept in
 /// Rust across calls, so TS drives the chain move-by-move without ever re-serializing
 /// the History (the plan's `move(handle, rng)` API).  Construct with

@@ -11,7 +11,8 @@ import { logHistoryRootPSWM } from '../felsenstein';
 import { Alphabet, createDummyAlphabetMapping } from '../sequence';
 import { DenseRateMatrix } from '../submat';
 import { TKF92Params, TKF92IndelParams } from '../tkf';
-import { computeLogSub, computeLogIndel, BranchSliding } from '../mcmc';
+import { computeLogSub, computeLogIndel, BranchSliding, AlignNodes } from '../mcmc';
+import { DeleteBranch } from '../history';
 import { runMCMC } from '../mcmc-runner';
 import { exponentialBranchLengthPrior } from '../priors';
 import { indelRatesPrior } from '../substmodels/indel-rates';
@@ -548,6 +549,64 @@ describe('P2 — Rust engine_log_history_root_pswm == TS logHistoryRootPSWM (per
       expect(checkedNodes).toBeGreaterThan(0);
       expect(checkedRows).toBeGreaterThan(0);
       expect(maxDelta).toBeLessThan(1e-9);
+    });
+  }
+});
+
+// P2 (align-move) — AlignNodes isolation golden: the SMIDE Forward + stochastic traceback
+// atom of every realign move.  Rust `engine_align_nodes` (build gap-B endpoint profiles →
+// TKF92 joint transition + emission tables → SMIDE Forward → smideTraceback) must reproduce
+// TS `AlignNodes` (CPU/WASM full-matrix tier: makeSmideForwardAsync → traceback = the
+// full-matrix smideTraceback) BIT-for-bit given the SAME MT19937 stream: identical sampled
+// state path, identical logProb (sampler density), identical logFwdMarginal.  Exercised at
+// EVERY branch of the gapped fixtures, BOTH orientations (m→x and x→m) — internal branches
+// (both endpoints multi-node) AND leaf branches (x a single-node history, the DeleteBranch
+// leaf case).  This validates the whole chain: gap-B profiles + emission tables + Forward +
+// the ported traceback rng convention ([M,I,D,S] order, feasibility filter, r<=acc).
+describe('P2 — Rust engine_align_nodes == TS AlignNodes (per branch, both orientations)', () => {
+  const mod = getWasmModuleSync() as unknown as {
+    engine_align_nodes?: (hmJ: string, m: number, hxJ: string, x: number, ell: number, q: Float64Array, pi: Float64Array, l: number, mu: number, r: number, seed: number) => string;
+  } | null;
+  if (!mod || typeof mod.engine_align_nodes !== 'function') {
+    test.skip('WASM engine_align_nodes unavailable — build with `npm run build:wasm`', () => {});
+    return;
+  }
+  const SEED = 90210;
+  for (const cse of CASES) {
+    test(`${cse.name}: per-branch AlignNodes path + logProb + logFwd bit-identical`, async () => {
+      const rm = cse.rm();
+      const { q, pi } = qFlatAndPi(rm);
+      const params: TKF92Params = { sub: rm, indel: INDEL };
+      const h = cse.hist();
+      // Every branch, both orientations (m,x): m keeps hm's side, x keeps hx's side.
+      const orientations: Array<[number, number]> = [];
+      for (const bk of h.tree) {
+        const [lo, hi] = parseBranch(bk);
+        orientations.push([lo, hi], [hi, lo]);
+      }
+      let checked = 0, pathMismatch = 0, maxProbΔ = 0, maxFwdΔ = 0;
+      for (const [m, x] of orientations) {
+        const [hm, hx, lMx, aMx] = DeleteBranch(m, x, h); // aMx = the original pairwise = the guide
+        // TS AlignNodes (full envelope: K=Infinity, envcoords=null ⇒ no membership guard).
+        const rng = mersenneTwisterRNG(SEED);
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        const [tsPath, , tsLogProb, tsLogFwd] = await AlignNodes(rng as any, m, x, hm, hx, lMx, aMx, Infinity, null as any, params);
+        // Rust engine_align_nodes with the same seed.
+        const out = JSON.parse(mod.engine_align_nodes!(serializeHistory(hm), m, serializeHistory(hx), x, lMx, q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED)) as {
+          path: number[]; logProb: number; logFwdMarginal: number;
+        };
+        checked++;
+        // path: identical array of SMIDE codes.
+        if (out.path.length !== tsPath.length || out.path.some((v, i) => v !== tsPath[i])) pathMismatch++;
+        maxProbΔ = Math.max(maxProbΔ, Math.abs(out.logProb - tsLogProb));
+        maxFwdΔ = Math.max(maxFwdΔ, Math.abs(out.logFwdMarginal - tsLogFwd));
+      }
+      // eslint-disable-next-line no-console
+      console.log(`[engine-alignnodes ${cse.name}] branches×2=${checked} pathMismatch=${pathMismatch} maxProbΔ=${maxProbΔ.toExponential(2)} maxFwdΔ=${maxFwdΔ.toExponential(2)}`);
+      expect(checked).toBeGreaterThan(0);
+      expect(pathMismatch).toBe(0);          // identical sampled state path (rng convention matches)
+      expect(maxProbΔ).toBeLessThan(1e-9);   // identical sampler density
+      expect(maxFwdΔ).toBeLessThan(1e-9);    // identical Forward marginal
     });
   }
 });

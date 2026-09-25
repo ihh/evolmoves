@@ -14,9 +14,11 @@ use crate::felsenstein_probspace::{
     column_log_prob_probspace, column_log_profile_probspace_into, FelsensteinProbspaceScratch,
     ProbspaceBranchMatrices,
 };
+use crate::envelope::{FullEnvelope, STATE_D, STATE_E, STATE_I, STATE_M, STATE_S};
 use crate::math::{log_hypergeom_2f1, log_sum_exp, NEG_INF};
 use crate::matexp::ReversibleExp;
 use crate::rng::MersenneTwister;
+use crate::smide::SmideForwardMatrix;
 use crate::tkf92::{tkf92_joint_log_transition, tkf92_root_length_log_prob};
 use crate::tree::{
     anc, canonical_root, degree, desc, directed_topology, get_tree_nodes, make_branch_key,
@@ -388,6 +390,160 @@ fn log_history_root_pswm(h: &History, root: Node, q_row_major: &[f64], pi: &[f64
 /// History, as a `Vec<Vec<f64>>` (row per `root` position, `A` symbols each).
 pub fn engine_log_history_root_pswm(d: &HistoryData, root: Node, q_row_major: &[f64], pi: &[f64]) -> Vec<Vec<f64>> {
     log_history_root_pswm(&History::from_data(d), root, q_row_major, pi)
+}
+
+// ---------------------------------------------------------------------------
+// AlignNodes — the SMIDE Forward + stochastic traceback atom of every pairwise
+// realign move (ts/mcmc.ts AlignNodes).  Reuses the existing Rust SMIDE Forward
+// (`SmideForwardMatrix`) + tkf92 joint transition + the gap-B profile assembler.
+// ---------------------------------------------------------------------------
+
+/// Build the SMIDE Forward emission tables for a branch of length `ell`, matching the
+/// TKF92 joint pair HMM (`ts/tkf.ts` TKF92JointPairHMM, `T_sub=T_ind=1`):
+///  - M-emission `log_sub[i][j] = logπ_i + ln(exp(Q·ell)_ij)` (the ancestor equilibrium
+///    times the substitution transition — the odds-emission convention's M block);
+///  - `log_ins[i] = log_del[i] = logπ_i` (insert/delete emit the equilibrium).
+/// `log_sub` is row-major `A×A` (single class ⇒ one block).
+fn build_smide_emission_tables(q_row_major: &[f64], pi: &[f64], ell: f64) -> (Vec<f64>, Vec<f64>, Vec<f64>) {
+    let a = pi.len();
+    let rev = ReversibleExp::new(&nalgebra::DMatrix::from_row_slice(a, a, q_row_major), pi);
+    let le = rev.log_exp_at(ell); // ln(max(exp(Q·ell), 0)), A×A
+    let log_pi: Vec<f64> = pi.iter().map(|&p| if p > 0.0 { p.ln() } else { NEG_INF }).collect();
+    let mut log_sub = vec![0.0f64; a * a];
+    for i in 0..a {
+        for j in 0..a {
+            let v = le[(i, j)];
+            log_sub[i * a + j] = if log_pi[i] == NEG_INF || v == NEG_INF { NEG_INF } else { log_pi[i] + v };
+        }
+    }
+    (log_sub, log_pi.clone(), log_pi)
+}
+
+/// Stochastic Forward traceback over a full SMIDE matrix — the Rust port of
+/// `ts/smide.ts smideTraceback` (the walk `SmideForwardMatrix.traceback(rng)` runs at the
+/// default `forwardMemoryBudget = Infinity`, i.e. the production CPU/WASM AlignNodes path).
+/// Bit-parity rules reproduced EXACTLY: predecessor order `[M, I, D, S]`; `S` only at the
+/// origin `(0,0)`; the feasibility filter drops candidates with `logF = −∞` or `logTrans =
+/// −∞` (shifting indices); one `rng()` draw per step; selection `r <= acc` (INCLUSIVE),
+/// first match wins, `acc` accumulated via `exp` in candidate order; `chosen` defaults to 0.
+/// Returns `(path, logProb)`; an empty candidate set (no traceback path) ⇒ `logProb = −∞`.
+fn smide_traceback<R: FnMut() -> f64>(
+    m: &SmideForwardMatrix, lx: usize, ly: usize, log_trans: &[[f64; 5]; 5], rng: &mut R,
+) -> (Vec<u8>, f64) {
+    // (prev, di, dj) predecessors of a state, in the canonical order [M, I, D, S].
+    let prev_states = |state: u8| -> [(u8, isize, isize); 4] {
+        match state {
+            s if s == STATE_M => [(STATE_M, -1, -1), (STATE_I, -1, -1), (STATE_D, -1, -1), (STATE_S, -1, -1)],
+            s if s == STATE_I => [(STATE_M, 0, -1), (STATE_I, 0, -1), (STATE_D, 0, -1), (STATE_S, 0, -1)],
+            s if s == STATE_D => [(STATE_M, -1, 0), (STATE_I, -1, 0), (STATE_D, -1, 0), (STATE_S, -1, 0)],
+            s if s == STATE_E => [(STATE_M, 0, 0), (STATE_I, 0, 0), (STATE_D, 0, 0), (STATE_S, 0, 0)],
+            _ => [(0, 0, 0), (0, 0, 0), (0, 0, 0), (0, 0, 0)],
+        }
+    };
+    let mut path: Vec<u8> = vec![STATE_E];
+    let mut i = lx as isize;
+    let mut j = ly as isize;
+    let mut k = STATE_E;
+    let mut log_path_prob = 0.0f64;
+    while k != STATE_S {
+        // (prev, di, dj, logF, logTrans)
+        let mut cand: Vec<(u8, isize, isize, f64, f64)> = Vec::with_capacity(4);
+        for &(prev, di, dj) in prev_states(k).iter() {
+            let ni = i + di;
+            let nj = j + dj;
+            if ni < 0 || nj < 0 {
+                continue;
+            }
+            let log_f = if prev == STATE_S {
+                if ni != 0 || nj != 0 {
+                    continue;
+                }
+                0.0
+            } else {
+                m.get_log_f(ni as usize, nj as usize, prev)
+            };
+            let lt = log_trans[prev as usize][k as usize];
+            if log_f > NEG_INF && lt > NEG_INF {
+                cand.push((prev, di, dj, log_f, lt));
+            }
+        }
+        if cand.is_empty() {
+            return (path, f64::NEG_INFINITY); // NoTracebackPathError ⇒ caller rejects
+        }
+        let log_probs: Vec<f64> = cand.iter().map(|c| c.3 + c.4).collect();
+        let log_sum = log_sum_exp(&log_probs);
+        let r = rng();
+        let mut acc = 0.0f64;
+        let mut chosen = 0usize;
+        for (idx, &lp) in log_probs.iter().enumerate() {
+            acc += (lp - log_sum).exp();
+            if r <= acc {
+                chosen = idx;
+                break;
+            }
+        }
+        log_path_prob += log_probs[chosen] - log_sum;
+        i += cand[chosen].1;
+        j += cand[chosen].2;
+        k = cand[chosen].0;
+        path.insert(0, k);
+    }
+    (path, log_path_prob)
+}
+
+/// Port of `ts/mcmc.ts AlignNodes` (the forward sampler; CPU/WASM full-matrix tier): given
+/// the ancestor sub-history `hm` rooted at `m` and the pendant sub-history `hx` rooted at
+/// `x`, a new branch length `ell`, and the model, build the m-side + x-side emission profiles
+/// (gap-B `log_history_root_pswm`), the TKF92 joint transition + emission tables at `ell`, run
+/// the SMIDE Forward (FULL envelope) and stochastically traceback a new m–x state path.
+/// Returns `(state_path, logProb = sampler density, logFwdMarginal = Forward total)`.
+#[allow(clippy::too_many_arguments)]
+fn align_nodes<R: FnMut() -> f64>(
+    hm: &History, m: Node, hx: &History, x: Node, ell: f64,
+    q_row_major: &[f64], pi: &[f64], lambda: f64, mu: f64, r_frag: f64, rng: &mut R,
+) -> (Vec<u8>, f64, f64) {
+    let a = pi.len();
+    let seqm = log_history_root_pswm(hm, m, q_row_major, pi); // Lm × A
+    let seqx = log_history_root_pswm(hx, x, q_row_major, pi); // Lx × A
+    let log_trans = tkf92_joint_log_transition(lambda, mu, r_frag, ell);
+    let (log_sub, log_ins, log_del) = build_smide_emission_tables(q_row_major, pi, ell);
+    let lm = seqm.len();
+    let lxx = seqx.len();
+    let env = FullEnvelope::new(lm as u32, lxx as u32, 5);
+    let matrix = SmideForwardMatrix::new(log_trans, &log_sub, &log_ins, &log_del, &seqm, &seqx, &env, a);
+    let (path, log_prob) = smide_traceback(&matrix, lm, lxx, &log_trans, rng);
+    let log_fwd = matrix.get_log_forward();
+    (path, log_prob, log_fwd)
+}
+
+/// WASM/native entry: run `align_nodes` on two serialized sub-histories with a fresh
+/// MT19937 seeded by `seed`.  Returns JSON `{path:[u8], logProb, logFwdMarginal}` (empty
+/// string on a malformed payload).
+#[allow(clippy::too_many_arguments)]
+pub fn engine_align_nodes(
+    hm_json: &str, m: Node, hx_json: &str, x: Node, ell: f64,
+    q_row_major: &[f64], pi: &[f64], lambda: f64, mu: f64, r_frag: f64, seed: u32,
+) -> String {
+    let hm = match serde_json::from_str::<HistoryData>(hm_json) {
+        Ok(d) => History::from_data(&d),
+        Err(_) => return String::new(),
+    };
+    let hx = match serde_json::from_str::<HistoryData>(hx_json) {
+        Ok(d) => History::from_data(&d),
+        Err(_) => return String::new(),
+    };
+    let mut rng = MersenneTwister::new(seed);
+    let (path, log_prob, log_fwd) =
+        align_nodes(&hm, m, &hx, x, ell, q_row_major, pi, lambda, mu, r_frag, &mut || rng.random());
+    #[derive(Serialize)]
+    struct Out {
+        path: Vec<u8>,
+        #[serde(rename = "logProb")]
+        log_prob: f64,
+        #[serde(rename = "logFwdMarginal")]
+        log_fwd_marginal: f64,
+    }
+    serde_json::to_string(&Out { path, log_prob, log_fwd_marginal: log_fwd }).unwrap_or_default()
 }
 
 // ---------------------------------------------------------------------------
