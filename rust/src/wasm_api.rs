@@ -1743,6 +1743,16 @@ pub fn engine_sample_subtree(history_json: &str, p: f64, seed: u32) -> String {
     }
 }
 
+/// P2 (topology-move) — `proposeAttachmentPoint` (uniform policy) with a fresh MT19937.  JSON of
+/// the AttachmentPoint `{j,x,i,k,l,n,targetBranch}`, or `"null"` for a degenerate tree.
+#[wasm_bindgen]
+pub fn engine_propose_attachment_point(history_json: &str, seed: u32) -> String {
+    match serde_json::from_str::<crate::engine::HistoryData>(history_json) {
+        Ok(d) => crate::engine::engine_propose_attachment_point(&d, seed),
+        Err(_) => "null".to_string(),
+    }
+}
+
 /// P2 (align-move) — `SamplePaths` over the whole tree (canonical order), MT19937 seed.
 /// Re-samples each branch's fixed-alignment I/D interleaving.  JSON `{paths:[{lo,hi,path}], logProb}`.
 #[wasm_bindgen]

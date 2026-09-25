@@ -16,7 +16,7 @@ import { DeleteBranch } from '../history';
 import { TriadHMM, TriadElim, TriadForwardMatrix, TriadRestoreNullState } from '../tkf';
 import { MostProbableStatePath } from '../smide';
 import { SampleMidpoint, logSampledMidpointPathProb, SampleSubtree } from '../mcmc';
-import { runMCMC } from '../mcmc-runner';
+import { runMCMC, proposeAttachmentPoint } from '../mcmc-runner';
 import { exponentialBranchLengthPrior } from '../priors';
 import { indelRatesPrior } from '../substmodels/indel-rates';
 import { mersenneTwisterRNG } from '../rng';
@@ -1075,6 +1075,61 @@ describe('P2 — Rust engine alignSubtree chain == real runMCMC (--weight-subtre
       expect(accMismatch).toBe(0);
       expect(maxHR).toBeLessThan(1e-9);
       expect(pwMismatch).toBe(0);
+    });
+  }
+});
+
+// An 8-taxon protein fixture — richer internal-node / candidate structure to stress the
+// attachment enumeration + orientation (Increment A of the pruneGraft topology-move port).
+function gappedProt8(): History {
+  return parseTreeAndMSA(
+    '(((A:0.6,B:0.5)P:0.4,(C:0.9,D:0.3)Q:0.3)U:0.4,((E:0.5,F:0.6)R2:0.4,(G:0.8,H:0.7)S2:0.3)V:0.4)W;',
+    new Map([
+      ['A', 'MKV-LSTIC'], ['B', 'M-VALSTIC'], ['C', 'MKVALST-C'], ['D', 'MKVAL-TIC'],
+      ['E', '-KVALSTIC'], ['F', 'MKVA-STIC'], ['G', 'MKVALSTI-'], ['H', 'MK-ALSTIC'],
+    ]), protAlpha).history;
+}
+
+describe('P2 — Rust engine_propose_attachment_point == TS proposeAttachmentPoint (uniform)', () => {
+  const mod = getWasmModuleSync() as unknown as {
+    engine_propose_attachment_point?: (j: string, seed: number) => string;
+  } | null;
+  if (!mod || typeof mod.engine_propose_attachment_point !== 'function') {
+    test.skip('WASM engine_propose_attachment_point unavailable — build with `npm run build:wasm`', () => {});
+    return;
+  }
+  const attCases: Array<{ name: string; hist: () => History }> = [
+    { name: 'gapped DNA', hist: gappedDna },
+    { name: 'gapped protein (6-taxon)', hist: gappedProt },
+    { name: 'gapped protein (8-taxon)', hist: gappedProt8 },
+  ];
+  for (const cse of attCases) {
+    test(`${cse.name}: (j,x,i,k,l,n) bit-identical over many seeds`, () => {
+      const h = cse.hist();
+      const N = 200;
+      let nNull = 0, mismatch = 0, nProposed = 0;
+      for (let s = 1; s <= N; s++) {
+        const seed = s * 2654435761 >>> 0;   // spread seeds over the u32 range
+        const ts = proposeAttachmentPoint(mersenneTwisterRNG(seed), h, false);
+        const rustStr = mod.engine_propose_attachment_point!(serializeHistory(h), seed);
+        const rust = rustStr === 'null' ? null : JSON.parse(rustStr) as
+          { j: number; x: number; i: number; k: number; l: number; n: number };
+        if (ts === null) {
+          nNull++;
+          if (rust !== null) mismatch++;   // TS None but Rust Some
+          continue;
+        }
+        nProposed++;
+        if (rust === null) { mismatch++; continue; }
+        if (rust.j !== ts.j || rust.x !== ts.x || rust.i !== ts.i
+            || rust.k !== ts.k || rust.l !== ts.l || rust.n !== ts.n) {
+          mismatch++;
+        }
+      }
+      // eslint-disable-next-line no-console
+      console.log(`[engine-attach ${cse.name}] N=${N} proposed=${nProposed} null=${nNull} mismatch=${mismatch}`);
+      expect(mismatch).toBe(0);
+      expect(nProposed).toBeGreaterThan(0);   // the enumeration actually produces candidates
     });
   }
 });

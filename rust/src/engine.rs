@@ -751,6 +751,183 @@ fn canonical_sorted_branches(h: &History) -> Vec<BranchKey> {
     bks
 }
 
+// ── Attachment machinery (\secref{prunegraftalign}) — the uniform prune/graft attachment
+//    proposal shared by pruneGraft / pruneGraftAlign / reattachMtm.  Ports of
+//    `ts/mcmc-runner.ts` neighboursOf / reachableFromExcludingEdge / orientGibbsTarget /
+//    enumerateAttachmentCandidates / proposeAttachmentPoint (the `nniOnly` branch was removed
+//    upstream — NNI uses nnAttachmentProposal — so it is absent here too).
+
+/// A candidate target branch, oriented for the graft: `i` = j's neighbour on the target side,
+/// `k` = j's other (kept-sibling) neighbour, `(l,n)` = the target edge with `l` on the j-side.
+#[derive(Clone, Copy)]
+struct OrientedCandidate {
+    target_branch: BranchKey,
+    i: Node,
+    k: Node,
+    l: Node,
+    n: Node,
+}
+
+/// The sampled attachment `(j,x,i,k,l,n,targetBranch)` — port of `ts/mcmc-runner.ts AttachmentPoint`.
+#[derive(Clone, Copy, Serialize)]
+pub struct AttachmentPoint {
+    j: Node,
+    x: Node,
+    i: Node,
+    k: Node,
+    l: Node,
+    n: Node,
+    #[serde(rename = "targetBranch")]
+    target_branch: BranchKey,
+}
+
+/// Port of `neighboursOf`: nodes sharing an edge with `j` (tree-Set order; callers CANONICAL-sort
+/// before any rng-indexed pick).
+fn neighbours_of(j: Node, tree: &Tree) -> Vec<Node> {
+    let mut out = Vec::new();
+    for &bk in tree.iter() {
+        let (u, v) = parse_branch(bk);
+        if u == j {
+            out.push(v);
+        } else if v == j {
+            out.push(u);
+        }
+    }
+    out
+}
+
+/// Port of `reachableFromExcludingEdge`: node set reachable from `start` without crossing
+/// `excluded_edge` (BFS; the visited SET is iteration-order-independent).
+fn reachable_from_excluding_edge(tree: &Tree, start: Node, excluded_edge: BranchKey) -> FxHashSet<Node> {
+    let mut visited = FxHashSet::default();
+    visited.insert(start);
+    let mut queue = VecDeque::new();
+    queue.push_back(start);
+    while let Some(u) = queue.pop_front() {
+        for &bk in tree.iter() {
+            if bk == excluded_edge {
+                continue;
+            }
+            let (a, b) = parse_branch(bk);
+            let v = if a == u {
+                Some(b)
+            } else if b == u {
+                Some(a)
+            } else {
+                None
+            };
+            if let Some(v) = v {
+                if visited.insert(v) {
+                    queue.push_back(v);
+                }
+            }
+        }
+    }
+    visited
+}
+
+/// Port of `orientGibbsTarget`: given the pruned node `j`, pruned neighbour `x`, j's (sorted)
+/// neighbours, and a target branch, return `(i,k,l,n)` — or None if the branch is not a valid
+/// non-x-side candidate.  `i` is unique (the neighbour whose subtree contains the target).
+fn orient_gibbs_target(
+    tree: &Tree, j: Node, x: Node, neighbours: &[Node], target_branch: BranchKey,
+) -> Option<(Node, Node, Node, Node)> {
+    let (t_a, t_b) = parse_branch(target_branch);
+    let mut i: Option<Node> = None;
+    for &nb in neighbours {
+        if nb == x {
+            continue;
+        }
+        let reach = reachable_from_excluding_edge(tree, nb, make_branch_key(j, nb));
+        if reach.contains(&t_a) || reach.contains(&t_b) {
+            i = Some(nb);
+            break;
+        }
+    }
+    let i = i?;
+    let k = *neighbours.iter().find(|&&nb| nb != i && nb != x)?;
+    let reach_from_j = reachable_from_excluding_edge(tree, j, target_branch);
+    if reach_from_j.contains(&t_a) {
+        return Some((i, k, t_a, t_b));
+    }
+    if reach_from_j.contains(&t_b) {
+        return Some((i, k, t_b, t_a));
+    }
+    None
+}
+
+/// Port of `enumerateAttachmentCandidates`: every branch not incident to `j`, both endpoints
+/// reachable from `j` without crossing `(j,x)`, oriented via `orient_gibbs_target`.  Iterated in
+/// CANONICAL sorted-BranchKey order (rng-indexed downstream ⇒ content-determined order).
+fn enumerate_attachment_candidates(tree: &Tree, j: Node, x: Node, neighbours: &[Node]) -> Vec<OrientedCandidate> {
+    let reachable_from_j_sans_x = reachable_from_excluding_edge(tree, j, make_branch_key(j, x));
+    let mut ordered: Vec<BranchKey> = tree.iter().copied().collect();
+    ordered.sort_unstable();
+    let mut out = Vec::new();
+    for bk in ordered {
+        let (u, v) = parse_branch(bk);
+        if u == j || v == j {
+            continue;
+        }
+        if !reachable_from_j_sans_x.contains(&u) || !reachable_from_j_sans_x.contains(&v) {
+            continue;
+        }
+        if let Some((i, k, l, n)) = orient_gibbs_target(tree, j, x, neighbours, bk) {
+            out.push(OrientedCandidate { target_branch: bk, i, k, l, n });
+        }
+    }
+    out
+}
+
+/// Port of `proposeAttachmentPoint` (uniform policy): draw `j` over internal (degree≥3) nodes,
+/// `x` over j's neighbours, and a candidate over the enumerated set — each `floor(rng()*len)`,
+/// CANONICAL-sorted before the pick.  Returns None (with the exact partial rng budget: 0 draws if
+/// no internal node, 1 if `<3` neighbours, 2 if no candidate) on a degenerate tree.
+fn propose_attachment_point<R: FnMut() -> f64>(rng: &mut R, history: &History) -> Option<AttachmentPoint> {
+    let nodes = get_tree_nodes(&history.tree);
+    let mut internal_nodes: Vec<Node> = nodes
+        .iter()
+        .copied()
+        .filter(|&n| degree(n, &history.tree) >= 3)
+        .collect();
+    internal_nodes.sort_unstable();
+    if internal_nodes.is_empty() {
+        return None;
+    }
+    let j = internal_nodes[(rng() * internal_nodes.len() as f64).floor() as usize];
+    let mut neighbours = neighbours_of(j, &history.tree);
+    neighbours.sort_unstable();
+    if neighbours.len() < 3 {
+        return None;
+    }
+    let x = neighbours[(rng() * neighbours.len() as f64).floor() as usize];
+    let candidates = enumerate_attachment_candidates(&history.tree, j, x, &neighbours);
+    if candidates.is_empty() {
+        return None;
+    }
+    let chosen = candidates[(rng() * candidates.len() as f64).floor() as usize];
+    Some(AttachmentPoint {
+        j,
+        x,
+        i: chosen.i,
+        k: chosen.k,
+        l: chosen.l,
+        n: chosen.n,
+        target_branch: chosen.target_branch,
+    })
+}
+
+/// Validation entry: `proposeAttachmentPoint` with a fresh MT19937 — JSON of the AttachmentPoint,
+/// or `"null"` for a degenerate tree.  (`targetBranch` is the packed BranchKey integer.)
+pub fn engine_propose_attachment_point(d: &HistoryData, seed: u32) -> String {
+    let h = History::from_data(d);
+    let mut rng = MersenneTwister::new(seed);
+    match propose_attachment_point(&mut || rng.random(), &h) {
+        Some(a) => serde_json::to_string(&a).unwrap_or_else(|_| "null".to_string()),
+        None => "null".to_string(),
+    }
+}
+
 /// WASM/native entry: `SamplePaths` over the WHOLE tree (canonical order), MT19937 seed.
 /// Returns JSON `{paths:[{lo,hi,path:[u8]}], logProb}`.
 pub fn engine_sample_paths(d: &HistoryData, root: Node, lambda: f64, mu: f64, r_frag: f64, seed: u32) -> String {
