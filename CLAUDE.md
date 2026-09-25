@@ -129,10 +129,26 @@ Recent landmarks (do **not** re-open these as if open — they are done):
   logHR Δ≤5.7e-14, **final branch lengths AND final `[λ,μ,r]` Δ=0.00e+0 (bit-identical)**; the bl-prior changed
   17–18/60 accepts and the indel sampler moved `[λ,μ,r]` off the start substantially (both non-vacuous). 79
   cargo tests + mcmc/goldens/up-down parity green; purely additive (`bl_prior_rate`/`indel` default disabled).
-- **Remaining P2:** the align/topology moves as Rust engine fns (AlignNodes/SplitAndAlign/NNI/reattachMtm — the
-  intricate bulk; the leaf kernels [SMIDE Forward+traceback, tkf92] already exist in-crate, so it's
-  engine-level orchestration); substitution PARAMETER moves (GTR block-Gibbs, +Γ, +I); indel-slide adaptation +
-  non-default kappaRange; IUPAC/mixtures; a fixed shared summation order for byte-identical audit parity (→ P3,
+- **Align-move groundwork — the AlignNodes atom + SamplePaths ALL bit-identical (2026-09-24).** A parallel
+  comprehension workflow mapped the align subsystem (`doc/findings/rust-port-p2-2026-09-24.md` "align" section):
+  the smallest self-contained realign move is **alignBranch** (numeric core = AlignNodes), whose CPU/WASM
+  traceback tier is the FULL-matrix `smideTraceback` (default `forwardMemoryBudget=Infinity`), and whose one
+  swing risk was gap B (`logHistoryRootPSWM`, no Rust equivalent). All kernel pieces are now ported +
+  bit-validated vs TS (`engine-logsub-parity.test.ts`): (1) `log_history_root_pswm` (gap B) — profile at every
+  node maxΔ=**0.00e+0** incl. −∞ zeros; (2) `align_nodes` (fwd) — sampled path BIT-IDENTICAL, logProb
+  Δ=0.00e+0, logFwd ≤7e-15 vs TS AlignNodes over every branch × both orientations; (3) `log_align_nodes_prob`
+  (rev) — vs TS 1.8e-15 AND == the sampler density Δ=**0.00e+0** (the DB firewall); (4) `sample_paths` +
+  `log_sampled_paths_prob` (GapTraceback's own rng convention) — per-branch paths BIT-IDENTICAL, logProb/rev/
+  self all Δ=0.00e+0. Plus `smide_traceback` (full-matrix port of `smideTraceback`: [M,I,D,S] order, feasibility
+  filter, `r<=acc`), `gap_traceback` (one draw/gap cell incl. deterministic legs, exp-then-ln round-trip), the
+  TKF92 emission tables (M-emission `logπ_i+ln(exp(Q·ell)_ij)`), `state`-less helpers. **Remaining for the
+  alignBranch MOVE:** state_path→pairwise install + the `AlignSubtree` augmented-MH H-R (`logProposalRatio` +
+  `logSampledPathsProbRev − logProbSampledPathsFwd` + target ratio, single-branch DEG case) + the runner's
+  `tryAlignBranchProposal` dispatch (forkRng, canonical branch pick, buildAlignProposal) + runMCMC parity.
+- **Remaining P2:** the align/topology MOVE bodies (alignBranch first, then alignNode/SplitAndAlign — the latter
+  need the 13-state Triad Forward, not yet ported; reattachMtm/NNI); substitution PARAMETER moves (GTR
+  block-Gibbs, +Γ, +I); indel-slide adaptation + non-default kappaRange; IUPAC/mixtures; a fixed shared
+  summation order for byte-identical audit parity (→ P3,
   the runner + native CLI in Rust).
 
 ### ⚠ The "EvolMoves mixes topology worse than BAli-Phy" claim is a FALSE ALARM — do NOT re-open (2026-09-24)
