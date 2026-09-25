@@ -256,6 +256,30 @@ fn build_felsenstein_params(
     h: &History, root: Node, q_row_major: &[f64], pi: &[f64],
 ) -> (FelsensteinParams, ProbspaceBranchMatrices) {
     let a = pi.len();
+    // SUBSTITUTION-SCOPE contract (P2): this engine supports ONLY a single-class dense REVERSIBLE
+    // generator (`ReversibleExp` symmetrises `Q` via `pi` and assumes detailed balance `π_i Q_ij =
+    // π_j Q_ji`).  Mixtures / +Γ / +I / IUPAC-augmented / codon-blocky / NON-reversible `Q` are out of
+    // scope and CANNOT be represented in this flat-`Q` API (the caller must route them to the TS
+    // fallback, not flatten them here).  A non-reversible `Q` would give SILENTLY WRONG results, so
+    // assert the contract in debug/tests (zero release cost; the TS shim's model-support gate is the
+    // production enforcement point).  (rust-port.md §15 substitution-scope.)
+    debug_assert!(
+        {
+            let mut ok = true;
+            for i in 0..a {
+                for j in 0..a {
+                    let lhs = pi[i] * q_row_major[i * a + j];
+                    let rhs = pi[j] * q_row_major[j * a + i];
+                    if (lhs - rhs).abs() > 1e-9 * (1.0 + lhs.abs() + rhs.abs()) {
+                        ok = false;
+                    }
+                }
+            }
+            ok
+        },
+        "engine substitution factor requires a REVERSIBLE single-class Q (π_i Q_ij = π_j Q_ji); \
+         mixtures/IUPAC/non-reversible models are out of P2 scope — route them to the TS fallback."
+    );
     let dir = directed_topology(&h.tree, root);
     let post = postorder(&h.tree, root);
     let n_nodes = (get_tree_nodes(&h.tree).into_iter().max().unwrap() as usize) + 1;
@@ -731,7 +755,13 @@ fn log_sampled_paths_prob(
         let desc_node = desc(lo, hi, &dir);
         let ell = *h.branch_length.get(&bk).unwrap_or(&0.0);
         let logt = tkf92_joint_log_transition(lambda, mu, r_frag, ell);
-        let path = &paths.iter().find(|(b, _)| *b == bk).expect("path for branch").1;
+        // A missing branch path is a malformed-input invariant violation (TS `logSampledPathsProb`
+        // hits `statePaths.get(...)!` and throws → runner catches → reject).  Return NaN gracefully
+        // (propagates to the move's logHR ⇒ error-reject; NO wasm abort) rather than panicking.
+        let path = match paths.iter().find(|(b, _)| *b == bk) {
+            Some(p) => &p.1,
+            None => return f64::NAN,
+        };
         let pairs = oriented_pairs(h, bk, anc_node);
         let len_anc = *h.seq_len.get(&anc_node).unwrap_or(&0);
         let len_desc = *h.seq_len.get(&desc_node).unwrap_or(&0);
@@ -997,14 +1027,30 @@ fn prune_graft_forward(
     rng: &mut MersenneTwister,
     i: Node, j: Node, x: Node, l: Node, n: Node,
     history: &History, l_lm: f64, l_mx: f64,
-    q: &[f64], pi: &[f64], lambda: f64, mu: f64, r_frag: f64,
+    q: &[f64], pi: &[f64], lambda: f64, mu: f64, r_frag: f64, caps: CapCfg,
 ) -> PgaBreakdown {
     let m = j;
     // k = j's neighbour other than i and x (binary tree ⇒ unique; = Children(j,tree,i).find(≠x)).
-    let k = *neighbours_of(j, &history.tree)
-        .iter()
-        .find(|&&c| c != i && c != x)
-        .expect("pruneGraft: sibling node k not found");
+    // propose_attachment_point guarantees j has 3 neighbours {i,x,k}, so this is unreachable for the
+    // ported move; on malformed input (TS `Children(...).find` → undefined → throws → runner rejects)
+    // return an invalid breakdown gracefully (move rejects; NO wasm abort) rather than panicking.
+    let k = match neighbours_of(j, &history.tree).iter().find(|&&c| c != i && c != x) {
+        Some(&k) => k,
+        None => {
+            return PgaBreakdown {
+                h_prime: history.clone(),
+                log_prob_sampled_paths: NEG_INF,
+                log_prob_sampled_paths_prime: NEG_INF,
+                log_prob_mid_fwd: NEG_INF,
+                log_prob_mid_rev: NEG_INF,
+                log_lh_prime: f64::NAN,
+                log_lh_history: f64::NAN,
+                valid: false,
+                len_ln: f64::NAN,
+                len_ik: f64::NAN,
+            };
+        }
+    };
 
     // BuildMSA → the transitive j→l homology a_jl.
     let root = canonical_root(&history.tree);
@@ -1040,6 +1086,12 @@ fn prune_graft_forward(
         len_ik: f64::NAN,
     };
 
+    // Forward over-length guard (ts/mcmc.ts:2754): reject BEFORE the surgery + SampleMidpoint.
+    if caps.proposal_seq_cap.is_finite()
+        && max_proposed_node_len(sampled.values().map(|p| p.as_slice())) as f64 > caps.proposal_seq_cap
+    {
+        return invalid(log_prob_sampled_paths);
+    }
     // a_jx = the (j→x) alignment (= DeleteBranch's returned pendant alignment).
     let a_jx = oriented_pairs(history, make_branch_key(j, x), j);
     if a_jl.len() != a_jx.len() {
@@ -1129,7 +1181,9 @@ pub fn engine_prune_graft_forward(
 ) -> String {
     let h = History::from_data(d);
     let mut rng = MersenneTwister::new(seed);
-    let bd = prune_graft_forward(&mut rng, i, j, x, l, n, &h, l_lm, l_mx, q, pi, lambda, mu, r_frag);
+    // The isolation entry validates the forward algebra uncapped; the length cap is exercised
+    // end-to-end through the full move at the default ratio (engine_move_chain).
+    let bd = prune_graft_forward(&mut rng, i, j, x, l, n, &h, l_lm, l_mx, q, pi, lambda, mu, r_frag, CapCfg::UNCAPPED);
     #[derive(Serialize)]
     struct Pw {
         lo: Node,
@@ -1356,7 +1410,13 @@ fn triad_index(y: u8, z: u8) -> u8 {
 
 /// `ts/hmm.ts StripPath`: drop the S and E sentinels → the interior states (= mid-symbols).
 fn strip_path(path: &[u8]) -> &[u8] {
-    assert!(path.len() >= 2, "strip_path: path must have S and E");
+    // TS StripPath slices gracefully; a too-short path is an unreachable invariant (valid paths carry
+    // S+E).  debug_assert (not release assert!) so a malformed path can't ABORT wasm — consistent with
+    // the other name-deferred fail-fast invariants (rust-port.md §15).
+    debug_assert!(path.len() >= 2, "strip_path: path must have S and E");
+    if path.len() < 2 {
+        return &[];
+    }
     &path[1..path.len() - 1]
 }
 
@@ -1803,6 +1863,107 @@ pub fn engine_sample_subtree(d: &HistoryData, p: f64, seed: u32) -> (Vec<(Node, 
     (pairs, root, leaves)
 }
 
+/// The proposal-length caps the runner applies to every move (ts/mcmc-runner.ts): the
+/// `maxProposedNodeLen` FORWARD guard (`proposal_seq_cap = min(ratio·maxLeafLen, maxSeqLength)`;
+/// rejects an over-length realign proposal before the O(L²) DP) and the POST-ACCEPT
+/// `respectsLengthCap` (internal-node seqLen ≤ `length_cap = ratio·maxLeafLen`, all seqLen ≤
+/// `abs_seq_cap = maxSeqLength`, all branch lengths ≤ `branch_length_cap = maxBranchLength`).
+/// Derived ONCE from the INITIAL history's max leaf length (a chain constant), exactly as the
+/// runner does.  `UNCAPPED` (all `Inf`) is the inert config for direct callers/tests.
+#[derive(Clone, Copy)]
+struct CapCfg {
+    proposal_seq_cap: f64,
+    length_cap: f64,
+    abs_seq_cap: f64,
+    branch_length_cap: f64,
+}
+
+impl CapCfg {
+    const UNCAPPED: CapCfg = CapCfg {
+        proposal_seq_cap: f64::INFINITY,
+        length_cap: f64::INFINITY,
+        abs_seq_cap: f64::INFINITY,
+        branch_length_cap: f64::INFINITY,
+    };
+    /// Port of the runner's cap derivation (ts/mcmc-runner.ts): `lengthCap = ratio·maxLeafLen`
+    /// over the INITIAL history's degree-1 (leaf) nodes; `proposalSeqCap = min(lengthCap, absSeqCap)`.
+    fn from_initial(h: &History, ratio: f64, abs_seq_cap: f64, branch_length_cap: f64) -> CapCfg {
+        // Config-validation reject paths (runner throws at setup — ts/mcmc-runner.ts:4241/4253/4258).
+        // Setup-time (not hot-path); a bad cap config is a user error ⇒ fail loudly like TS.
+        assert!(ratio >= 1.0, "maxInternalSeqLenRatio must be >= 1; got {ratio}");
+        assert!(
+            !abs_seq_cap.is_finite() || abs_seq_cap >= 1.0,
+            "maxSeqLength must be >= 1; got {abs_seq_cap}"
+        );
+        assert!(branch_length_cap > 0.0, "maxBranchLength must be > 0; got {branch_length_cap}");
+        let mut max_leaf = 0usize;
+        for (&n, &len) in &h.seq_len {
+            if degree(n, &h.tree) == 1 && len > max_leaf {
+                max_leaf = len;
+            }
+        }
+        let length_cap = ratio * max_leaf as f64;
+        CapCfg {
+            proposal_seq_cap: length_cap.min(abs_seq_cap),
+            length_cap,
+            abs_seq_cap,
+            branch_length_cap,
+        }
+    }
+}
+
+/// Port of `ts/mcmc.ts maxProposedNodeLen`: max over the SAMPLED branch paths of the ancestor /
+/// descendant lengths (M→both, D→ancestor, I→descendant).  Feeds the forward over-length guard.
+fn max_proposed_node_len<'a>(paths: impl Iterator<Item = &'a [u8]>) -> usize {
+    let mut max_len = 0usize;
+    for path in paths {
+        let (mut anc, mut desc) = (0usize, 0usize);
+        for &s in path {
+            match s {
+                ST_M => {
+                    anc += 1;
+                    desc += 1;
+                }
+                ST_D => anc += 1,
+                ST_I => desc += 1,
+                _ => {}
+            }
+        }
+        max_len = max_len.max(anc).max(desc);
+    }
+    max_len
+}
+
+/// Port of the runner's `respectsLengthCap`: `false` if any node's seqLen exceeds `abs_seq_cap`,
+/// any branch length exceeds `branch_length_cap`, or any INTERNAL (degree≠1) node's seqLen
+/// exceeds `length_cap`.  Applied post-accept to `h_prime` (a violating accept is flipped to
+/// reject, the accept-draw already consumed — the runner keeps `outcome.logHR`).
+fn respects_length_cap(h: &History, caps: &CapCfg) -> bool {
+    if caps.abs_seq_cap.is_finite() {
+        for &l in h.seq_len.values() {
+            if l as f64 > caps.abs_seq_cap {
+                return false;
+            }
+        }
+    }
+    if caps.branch_length_cap.is_finite() {
+        for &t in h.branch_length.values() {
+            if t > caps.branch_length_cap {
+                return false;
+            }
+        }
+    }
+    if !caps.length_cap.is_finite() {
+        return true;
+    }
+    for (&n, &len) in &h.seq_len {
+        if len as f64 > caps.length_cap && degree(n, &h.tree) != 1 {
+            return false;
+        }
+    }
+    true
+}
+
 /// The alignBranch move (single-branch Holmes-Bruno realign) — port of the runner's
 /// `tryAlignBranchProposal` → `AlignSubtree` (region `{u,v}`, root `u`, one DEG rewind iter),
 /// the smallest end-to-end realign move.  `child` is the ALREADY-FORKED move rng (the caller
@@ -1815,7 +1976,7 @@ pub fn engine_sample_subtree(d: &HistoryData, p: f64, seed: u32) -> (Vec<(Node, 
 fn align_branch_move(
     history: &mut History, cur_ll: &mut f64, child: &mut MersenneTwister,
     q: &[f64], pi: &[f64], lambda: f64, mu: f64, r_frag: f64,
-    bl_prior_rate: Option<f64>, indel_h: Option<f64>,
+    bl_prior_rate: Option<f64>, indel_h: Option<f64>, caps: CapCfg,
 ) -> (u8, f64, bool) {
     const MT_ALIGN_BRANCH: u8 = 5;
     let branches = canonical_sorted_branches(history);
@@ -1829,6 +1990,18 @@ fn align_branch_move(
     // Forward SamplePaths on {(u,v)} rooted at u.
     let (fwd_paths, log_fwd) = sample_paths(&mut || child.random(), &[bk], u, history, lambda, mu, r_frag);
     let psi_uv = fwd_paths[0].1.clone();
+    // Forward over-length guard (AlignSubtree, ts/mcmc.ts:2293): reject BEFORE the rewind.
+    // RNG-INVARIANT (also holds for align_node/align_subtree/prune_graft guards): early-return here
+    // skips the move's remaining CHILD-rng draws that TS would consume post-guard, but (1) `child` is
+    // a per-move FORK that is DISCARDED after the move (the chain rng advanced only by selectMove+fork),
+    // and (2) guard-fire forces logHR=−∞ ⇒ a GUARANTEED reject ⇒ state unchanged.  So the observable
+    // outcome (accepted, h_prime, cur_ll, chain-rng position) is identical to TS's caught reject.  If
+    // this move is ever un-forked (drawn from the chain rng directly), this early-return WOULD desync.
+    if caps.proposal_seq_cap.is_finite()
+        && max_proposed_node_len(fwd_paths.iter().map(|(_, p)| p.as_slice())) as f64 > caps.proposal_seq_cap
+    {
+        return (MT_ALIGN_BRANCH, f64::NEG_INFINITY, false);
+    }
     // Split at the (u,v) edge → u-side profile source (hm) + v-side (hx).
     let (hm, hx, ell) = delete_branch(history, u, v);
     // Forward AlignNodes: sample the new m–x path phi_mx (SMIDE traceback draws).
@@ -1847,7 +2020,8 @@ fn align_branch_move(
         log_hr = f64::NEG_INFINITY;
     }
     let accept_draw = child.random().ln();
-    let accepted = accept_draw < log_hr;
+    // Post-accept length-cap flip (runner's respectsLengthCap on h_prime); draw consumed regardless.
+    let accepted = accept_draw < log_hr && respects_length_cap(&h_prime, &caps);
     if accepted {
         *history = h_prime;
         *cur_ll = new_full;
@@ -1866,7 +2040,7 @@ fn align_branch_move(
 fn align_node_move(
     history: &mut History, cur_ll: &mut f64, child: &mut MersenneTwister,
     q: &[f64], pi: &[f64], lambda: f64, mu: f64, r_frag: f64,
-    bl_prior_rate: Option<f64>, indel_h: Option<f64>,
+    bl_prior_rate: Option<f64>, indel_h: Option<f64>, caps: CapCfg,
 ) -> (u8, f64, bool) {
     const MT_ALIGN_NODE: u8 = 6;
     // 1. Pick a degree-3 node m (canonical ascending), 1 child draw.
@@ -1899,6 +2073,12 @@ fn align_node_move(
     let mut subtree = vec![make_branch_key(a, m), make_branch_key(bn, m), make_branch_key(cn, m)];
     subtree.sort_unstable();
     let (sampled, log_fwd) = sample_paths(&mut || child.random(), &subtree, a, history, lambda, mu, r_frag);
+    // Forward over-length guard (AlignSubtree, ts/mcmc.ts:2293): reject BEFORE the rewind.
+    if caps.proposal_seq_cap.is_finite()
+        && max_proposed_node_len(sampled.iter().map(|(_, p)| p.as_slice())) as f64 > caps.proposal_seq_cap
+    {
+        return (MT_ALIGN_NODE, f64::NEG_INFINITY, false);
+    }
     let psi: FxHashMap<BranchKey, Vec<u8>> = sampled.into_iter().collect();
     let psi_am = psi.get(&make_branch_key(a, m)).cloned().unwrap_or_default(); // a→m
     let psi_mb = psi.get(&make_branch_key(bn, m)).cloned().unwrap_or_default(); // m→b
@@ -1931,7 +2111,8 @@ fn align_node_move(
         log_hr = f64::NEG_INFINITY;
     }
     let accept_draw = child.random().ln();
-    let accepted = accept_draw < log_hr;
+    // Post-accept length-cap flip (runner's respectsLengthCap on h_prime); draw consumed regardless.
+    let accepted = accept_draw < log_hr && respects_length_cap(&h_mx, &caps);
     if accepted {
         *history = h_mx;
         *cur_ll = new_full;
@@ -2062,7 +2243,7 @@ fn align_subtree_rewind_splits(
 #[allow(clippy::too_many_arguments)]
 fn align_subtree_move(
     history: &mut History, cur_ll: &mut f64, child: &mut MersenneTwister, expansion_prob: f64,
-    q: &[f64], pi: &[f64], lambda: f64, mu: f64, r_frag: f64, bl_prior_rate: Option<f64>, indel_h: Option<f64>,
+    q: &[f64], pi: &[f64], lambda: f64, mu: f64, r_frag: f64, bl_prior_rate: Option<f64>, indel_h: Option<f64>, caps: CapCfg,
 ) -> (u8, f64, bool) {
     const MT_ALIGN_SUBTREE: u8 = 7;
     let (subtree, root, leaves) = sample_subtree(child, &history.tree, expansion_prob);
@@ -2084,6 +2265,12 @@ fn align_subtree_move(
     let mut subtree_sorted = subtree.clone();
     subtree_sorted.sort_unstable();
     let (sampled_vec, log_fwd) = sample_paths(&mut || child.random(), &subtree_sorted, root, history, lambda, mu, r_frag);
+    // Forward over-length guard (AlignSubtree, ts/mcmc.ts:2293): reject BEFORE the rewind.
+    if caps.proposal_seq_cap.is_finite()
+        && max_proposed_node_len(sampled_vec.iter().map(|(_, p)| p.as_slice())) as f64 > caps.proposal_seq_cap
+    {
+        return (MT_ALIGN_SUBTREE, f64::NEG_INFINITY, false);
+    }
     let mut sampled: FxHashMap<BranchKey, Vec<u8>> = sampled_vec.into_iter().collect();
     let (splits, history_flat) = align_subtree_record_splits(&region, filtered, root, history, &mut sampled);
     let (history_prime, log_proposal_ratio, sum_log_h1, post_rebuild) =
@@ -2098,7 +2285,8 @@ fn align_subtree_move(
         log_hr = f64::NEG_INFINITY;
     }
     let accept_draw = child.random().ln();
-    let accepted = accept_draw < log_hr;
+    // Post-accept length-cap flip (runner's respectsLengthCap on h_prime); draw consumed regardless.
+    let accepted = accept_draw < log_hr && respects_length_cap(&history_prime, &caps);
     if accepted {
         *history = history_prime;
         *cur_ll = new_full;
@@ -2624,7 +2812,7 @@ fn indel_axis_step(axis: u8, lam: f64, mu: f64, r: f64, z: f64, sigma: f64) -> (
 fn apply_score_accept(
     h: &mut History, changes: &[(BranchKey, f64)], hr: f64, cur_ll: f64,
     rng: &mut MersenneTwister, q: &[f64], pi: &[f64], lambda: f64, mu: f64, r: f64,
-    bl_prior_rate: Option<f64>, indel_prior_h: Option<f64>,
+    bl_prior_rate: Option<f64>, indel_prior_h: Option<f64>, caps: CapCfg,
 ) -> (f64, f64, bool) {
     let old: Vec<(BranchKey, f64)> = changes.iter().map(|&(bk, _)| (bk, *h.branch_length.get(&bk).unwrap())).collect();
     for &(bk, nl) in changes {
@@ -2633,7 +2821,9 @@ fn apply_score_accept(
     let new_ll = engine_full_target(h, q, pi, lambda, mu, r, bl_prior_rate, indel_prior_h);
     let log_accept = hr + (new_ll - cur_ll);
     let accept_draw = rng.random().ln();
-    let accepted = accept_draw < log_accept;
+    // treeScale/branchSlide change only branch lengths ⇒ respectsLengthCap can trip only on the
+    // branch-length cap (seqLen unchanged); applied post-accept exactly as the runner does.
+    let accepted = accept_draw < log_accept && respects_length_cap(h, &caps);
     let new_cur = if accepted {
         new_ll
     } else {
@@ -2663,6 +2853,79 @@ pub struct IndelMoveCfg {
     pub w_kappa: f64,
     pub w_rate: f64,
     pub w_r: f64,
+}
+
+/// pruneGraft (non-realigning SPR) as a resident-state move — the K=1, `realign:false`,
+/// `pendant:'inherited'`, uniform-attachment corner of `reattachMTMProposal` (ts/mcmc-runner.ts).
+/// Child-rng order (matched exactly): attachment (3) → wrapper `l_lm` (1) → pruneGraftForward
+/// (SamplePaths + SampleMidpoint) → MTM select (1) → accept (1).  Reject budget: a `None`
+/// attachment consumes only the attachment's partial draws; `logZF`/`logZR` non-finite reject
+/// with NO accept draw (select is consumed before the `logZR` check).  On accept, adopts H′ and
+/// re-evaluates the full target (= runner's `evalLL + priorLogProb`).
+#[allow(clippy::too_many_arguments)]
+fn prune_graft_move(
+    history: &mut History, cur_ll: &mut f64, child: &mut MersenneTwister,
+    q: &[f64], pi: &[f64], lambda: f64, mu: f64, r_frag: f64,
+    bl_prior_rate: Option<f64>, indel_h: Option<f64>, caps: CapCfg,
+) -> (u8, f64, bool) {
+    const MT: u8 = 8; // pruneGraft move-type code
+    // 1. attachment (uniform) — 3 child draws (or fewer, then reject, on a degenerate tree).
+    let att = match propose_attachment_point(&mut || child.random(), history) {
+        Some(a) => a,
+        None => return (MT, NEG_INF, false), // rejectP (no wrapper/forward/select/accept draws)
+    };
+    let (i, j, x, k, l, n) = (att.i, att.j, att.x, att.k, att.l, att.n);
+    // 2. undated wrapper, inherited pendant: l_lm = rng()·lenLn (1 draw), l_mx = lenJx (no draw).
+    let len_ln = *history.branch_length.get(&make_branch_key(l, n)).unwrap();
+    let len_jx = *history.branch_length.get(&make_branch_key(j, x)).unwrap();
+    let len_ik = *history.branch_length.get(&make_branch_key(i, j)).unwrap()
+        + *history.branch_length.get(&make_branch_key(j, k)).unwrap();
+    let l_lm = child.random() * len_ln;
+    let l_mx = len_jx;
+    // inherited-pendant scalar densities: logQ = q(l_mx|lPend)/lenLn = −ln(lenLn) (q=0 inherited).
+    let log_q = -(len_ln.ln());
+    let log_q_tilde = -(len_ik.ln());
+    // 3. forward breakdown (SamplePaths + SampleMidpoint draws; includes the over-length guard).
+    let bd = prune_graft_forward(child, i, j, x, l, n, history, l_lm, l_mx, q, pi, lambda, mu, r_frag, caps);
+    // reattachWeight: W = (logLHPrime − alignFwd=0) + prior(H') + destLiftSum − midFwd − logQ;
+    //                 W̃ = (logLHistory − alignRev=0) + prior(H) + srcLiftSum − midRev − logQTilde.
+    let (log_w, log_w_home) = if !bd.valid {
+        (NEG_INF, NEG_INF)
+    } else {
+        let prior_prime = log_bl_prior(&bd.h_prime, bl_prior_rate);
+        let prior_hist = log_bl_prior(history, bl_prior_rate);
+        let w = bd.log_lh_prime + prior_prime + bd.log_prob_sampled_paths_prime
+            - bd.log_prob_mid_fwd - log_q;
+        let w_home = bd.log_lh_history + prior_hist + bd.log_prob_sampled_paths
+            - bd.log_prob_mid_rev - log_q_tilde;
+        (
+            if w.is_finite() { w } else { NEG_INF },
+            if w_home.is_finite() { w_home } else { NEG_INF },
+        )
+    };
+    // logZF = logSumExp([logW]) (K=1).  Non-finite ⇒ reject with NO select/accept draw.
+    let log_zf = log_w; // single-element logSumExp = the element
+    if !log_zf.is_finite() {
+        return (MT, NEG_INF, false);
+    }
+    // 4. select k* ∝ W (K=1 ⇒ always index 0) — 1 draw (consumed even though the pick is forced).
+    let _target_sel = child.random().ln() + log_zf;
+    // star = the single candidate; bd.valid ⇒ (logZF finite already implies it).
+    // reverse reference set (K−1=0 trials): refWs = [logWHome]; uniform ⇒ logAttach = 0.
+    let log_zr = log_w_home;
+    if !log_zr.is_finite() {
+        return (MT, NEG_INF, false); // rejectP (select consumed, no accept draw)
+    }
+    let log_a = log_zf - log_zr; // + logAttach(=0) + hook(=0)
+    // 5. accept — 1 draw (kernelAccept: acceptDraw < logA), then the post-accept length-cap flip
+    //    (runner's respectsLengthCap on h_prime; the accept draw is consumed regardless).
+    let accept_draw = child.random().ln();
+    let accepted = accept_draw < log_a && respects_length_cap(&bd.h_prime, &caps);
+    if accepted {
+        *history = bd.h_prime;
+        *cur_ll = engine_full_target(history, q, pi, lambda, mu, r_frag, bl_prior_rate, indel_h);
+    }
+    (MT, log_a, accepted)
 }
 
 #[derive(Serialize)]
@@ -2707,6 +2970,12 @@ pub struct EngineState {
     w_align_subtree: f64,
     /// subtree-expansion probability for SampleSubtree (alignSubtree only).
     subtree_expansion_prob: f64,
+    /// pruneGraft (non-realigning SPR) selection weight; 0 ⇒ absent.
+    w_prune_graft: f64,
+    /// Proposal-length caps (forward `maxProposedNodeLen` guard + post-accept `respectsLengthCap`),
+    /// derived once from the initial history — the runner's `maxInternalSeqLenRatio` / `maxSeqLength`
+    /// / `maxBranchLength` machinery, applied to every move.
+    caps: CapCfg,
 }
 
 impl EngineState {
@@ -2716,11 +2985,13 @@ impl EngineState {
         d: &HistoryData, q_row_major: &[f64], pi: &[f64], lambda: f64, mu: f64, r: f64,
         seed: u32, log_scale_bound: f64, w_tree_scale: f64, w_branch_slide: f64,
         bl_prior_rate: Option<f64>, indel: Option<IndelMoveCfg>, w_align_branch: f64, w_align_node: f64,
-        w_align_subtree: f64, subtree_expansion_prob: f64,
+        w_align_subtree: f64, subtree_expansion_prob: f64, w_prune_graft: f64,
+        max_internal_seq_len_ratio: f64, max_seq_length: f64, max_branch_length: f64,
     ) -> Self {
         let history = History::from_data(d);
         let indel_h = indel.map(|c| c.h);
         let cur_ll = engine_full_target(&history, q_row_major, pi, lambda, mu, r, bl_prior_rate, indel_h);
+        let caps = CapCfg::from_initial(&history, max_internal_seq_len_ratio, max_seq_length, max_branch_length);
         EngineState {
             history,
             rng: MersenneTwister::new(seed),
@@ -2739,6 +3010,8 @@ impl EngineState {
             w_align_node,
             w_align_subtree,
             subtree_expansion_prob,
+            w_prune_graft,
+            caps,
         }
     }
 
@@ -2755,8 +3028,9 @@ impl EngineState {
     /// `(move_type, logHR, accepted)`.
     pub fn step(&mut self) -> (u8, f64, bool) {
         let EngineState {
-            history, rng, q, pi, lambda, mu, r, cur_ll, log_scale_bound, w_tree_scale, w_branch_slide, bl_prior_rate, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob,
+            history, rng, q, pi, lambda, mu, r, cur_ll, log_scale_bound, w_tree_scale, w_branch_slide, bl_prior_rate, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, caps,
         } = self;
+        let caps = *caps;
         let indel_h = indel.map(|c| c.h);
         let (w_kappa, w_rate, w_r) = match indel {
             Some(c) => (c.w_kappa, c.w_rate, c.w_r),
@@ -2764,31 +3038,39 @@ impl EngineState {
         };
         // Total weight + the selection draw, then accumulate in selectMove order: alignSubtree (wAS)
         // first, then alignBranch (wAB), alignNode (wAN), …, treeScale (wTS), branchSlide, term-ops.
-        let total = *w_align_subtree + *w_align_branch + *w_align_node + *w_tree_scale + *w_branch_slide + w_kappa + w_rate + w_r;
+        let total = *w_align_subtree + *w_align_branch + *w_align_node + *w_prune_graft + *w_tree_scale + *w_branch_slide + w_kappa + w_rate + w_r;
         let sel = rng.random() * total;
         let mut acc_w = *w_align_subtree;
         if sel < acc_w {
             let seed = (rng.random() * 4294967296.0).floor() as u32;
             let mut child = MersenneTwister::new(seed);
-            return align_subtree_move(history, cur_ll, &mut child, *subtree_expansion_prob, q, pi, *lambda, *mu, *r, *bl_prior_rate, indel_h);
+            return align_subtree_move(history, cur_ll, &mut child, *subtree_expansion_prob, q, pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, caps);
         }
         acc_w += *w_align_branch;
         if sel < acc_w {
             // alignBranch: fork the move rng from the chain rng (1 chain draw), then run the move.
             let seed = (rng.random() * 4294967296.0).floor() as u32;
             let mut child = MersenneTwister::new(seed);
-            return align_branch_move(history, cur_ll, &mut child, q, pi, *lambda, *mu, *r, *bl_prior_rate, indel_h);
+            return align_branch_move(history, cur_ll, &mut child, q, pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, caps);
         }
         acc_w += *w_align_node;
         if sel < acc_w {
             let seed = (rng.random() * 4294967296.0).floor() as u32;
             let mut child = MersenneTwister::new(seed);
-            return align_node_move(history, cur_ll, &mut child, q, pi, *lambda, *mu, *r, *bl_prior_rate, indel_h);
+            return align_node_move(history, cur_ll, &mut child, q, pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, caps);
+        }
+        // pruneGraft (wPG) — selectMove order: after the align moves (wABF/wANF/wPGA are 0 here),
+        // before treeScale.  Forks a child rng (1 chain draw), then runs the K=1 non-realigning SPR.
+        acc_w += *w_prune_graft;
+        if sel < acc_w {
+            let seed = (rng.random() * 4294967296.0).floor() as u32;
+            let mut child = MersenneTwister::new(seed);
+            return prune_graft_move(history, cur_ll, &mut child, q, pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, caps);
         }
         acc_w += *w_tree_scale;
         if sel < acc_w {
             let (changes, hr) = tree_scale(history, rng, *log_scale_bound);
-            let (nc, la, acc) = apply_score_accept(history, &changes, hr, *cur_ll, rng, q, pi, *lambda, *mu, *r, *bl_prior_rate, indel_h);
+            let (nc, la, acc) = apply_score_accept(history, &changes, hr, *cur_ll, rng, q, pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, caps);
             *cur_ll = nc;
             return (0, la, acc);
         }
@@ -2797,7 +3079,7 @@ impl EngineState {
             return match branch_slide(history, rng) {
                 Some((bk_ij, nv_ij, bk_jk, nv_jk)) => {
                     let changes = [(bk_ij, nv_ij), (bk_jk, nv_jk)];
-                    let (nc, la, a) = apply_score_accept(history, &changes, 0.0, *cur_ll, rng, q, pi, *lambda, *mu, *r, *bl_prior_rate, indel_h);
+                    let (nc, la, a) = apply_score_accept(history, &changes, 0.0, *cur_ll, rng, q, pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, caps);
                     *cur_ll = nc;
                     (1, la, a)
                 }
@@ -2822,7 +3104,12 @@ impl EngineState {
         let new_full = engine_full_target(history, q, pi, nlam, nmu, nr, *bl_prior_rate, indel_h);
         let log_accept = op_log_hr + (new_full - *cur_ll);
         let accept_draw = rng.random().ln();
-        let accepted = accept_draw < log_accept;
+        // Post-accept length-cap flip (runner's respectsLengthCap on h_prime, applied to EVERY
+        // accepted move incl. term-ops — ts/mcmc-runner.ts:4551).  The indel slide changes only
+        // λ/μ/r, so h_prime IS the (structurally unchanged) current history; the check therefore
+        // matters only when that history already VIOLATES a cap (e.g. --max-seq-length below an
+        // existing sequence), where TS freezes λ/μ/r (rejects) — reproduce that here.
+        let accepted = accept_draw < log_accept && respects_length_cap(history, &caps);
         if accepted {
             *lambda = nlam;
             *mu = nmu;
@@ -2862,9 +3149,10 @@ pub fn engine_move_chain(
     d: &HistoryData, q_row_major: &[f64], pi: &[f64], lambda: f64, mu: f64, r: f64,
     seed: u32, n: usize, w_tree_scale: f64, w_branch_slide: f64, log_scale_bound: f64,
     bl_prior_rate: Option<f64>, indel: Option<IndelMoveCfg>, w_align_branch: f64, w_align_node: f64,
-    w_align_subtree: f64, subtree_expansion_prob: f64,
+    w_align_subtree: f64, subtree_expansion_prob: f64, w_prune_graft: f64,
+    max_internal_seq_len_ratio: f64, max_seq_length: f64, max_branch_length: f64,
 ) -> MoveChainOut {
-    let mut s = EngineState::new(d, q_row_major, pi, lambda, mu, r, seed, log_scale_bound, w_tree_scale, w_branch_slide, bl_prior_rate, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob);
+    let mut s = EngineState::new(d, q_row_major, pi, lambda, mu, r, seed, log_scale_bound, w_tree_scale, w_branch_slide, bl_prior_rate, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, max_internal_seq_len_ratio, max_seq_length, max_branch_length);
     let mut trace = Vec::with_capacity(n);
     for _ in 0..n {
         let (move_type, log_hr, accepted) = s.step();
@@ -2974,7 +3262,7 @@ mod tests {
             }
         }
         let pi = vec![0.25; a];
-        let out = engine_move_chain(&d, &q, &pi, 0.05, 0.06, 0.4, 999, 200, 1.0, 1.0, 0.1, None, None, 0.0, 0.0, 0.0, 0.5);
+        let out = engine_move_chain(&d, &q, &pi, 0.05, 0.06, 0.4, 999, 200, 1.0, 1.0, 0.1, None, None, 0.0, 0.0, 0.0, 0.5, 0.0, f64::INFINITY, f64::INFINITY, f64::INFINITY);
         assert_eq!(out.trace.len(), 200);
         let n_acc = out.trace.iter().filter(|t| t.accepted).count();
         assert!(n_acc > 0 && n_acc < 200, "trajectory should accept AND reject (got {n_acc}/200)");
@@ -2988,7 +3276,7 @@ mod tests {
         // With an Exp(rate) per-branch length prior the chain still runs a valid native
         // trajectory (the prior shortens branches ⇒ a different accept path), and the
         // prior term is exactly `Σ_b [ln(rate) − rate·ℓ_b]`.
-        let out_bl = engine_move_chain(&d, &q, &pi, 0.05, 0.06, 0.4, 999, 200, 1.0, 1.0, 0.1, Some(10.0), None, 0.0, 0.0, 0.0, 0.5);
+        let out_bl = engine_move_chain(&d, &q, &pi, 0.05, 0.06, 0.4, 999, 200, 1.0, 1.0, 0.1, Some(10.0), None, 0.0, 0.0, 0.0, 0.5, 0.0, f64::INFINITY, f64::INFINITY, f64::INFINITY);
         let n_acc_bl = out_bl.trace.iter().filter(|t| t.accepted).count();
         assert!(n_acc_bl > 0 && n_acc_bl < 200, "bl-prior trajectory degenerate ({n_acc_bl}/200)");
         for &(_, _, l) in &out_bl.final_branch_lengths {
@@ -3028,7 +3316,7 @@ mod tests {
         let pi = vec![0.25; a];
         let indel = Some(IndelMoveCfg { h: 1.0, w_kappa: 1.0, w_rate: 1.0, w_r: 1.0 });
         // λ<μ start (κ=0.8), so the prior support is satisfied at init.
-        let out = engine_move_chain(&d, &q, &pi, 0.08, 0.10, 0.4, 314, 300, 1.0, 1.0, 0.1, None, indel, 0.0, 0.0, 0.0, 0.5);
+        let out = engine_move_chain(&d, &q, &pi, 0.08, 0.10, 0.4, 314, 300, 1.0, 1.0, 0.1, None, indel, 0.0, 0.0, 0.0, 0.5, 0.0, f64::INFINITY, f64::INFINITY, f64::INFINITY);
         assert_eq!(out.trace.len(), 300);
         // all five move types are reachable; the three indel axes actually fired.
         for mt in [2u8, 3, 4] {
@@ -3075,7 +3363,7 @@ mod tests {
         }
         let pi = vec![0.25; a];
         // w_align_branch = 1, all other move weights 0 ⇒ every step is alignBranch.
-        let out = engine_move_chain(&d, &q, &pi, 0.05, 0.06, 0.4, 424242, 150, 0.0, 0.0, 0.1, None, None, 1.0, 0.0, 0.0, 0.5);
+        let out = engine_move_chain(&d, &q, &pi, 0.05, 0.06, 0.4, 424242, 150, 0.0, 0.0, 0.1, None, None, 1.0, 0.0, 0.0, 0.5, 0.0, f64::INFINITY, f64::INFINITY, f64::INFINITY);
         assert_eq!(out.trace.len(), 150);
         assert!(out.trace.iter().all(|t| t.move_type == 5), "not all alignBranch");
         let n_acc = out.trace.iter().filter(|t| t.accepted).count();

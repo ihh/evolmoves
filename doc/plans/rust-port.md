@@ -379,3 +379,120 @@ remains the default there.
 - CubeCL versus hand-written WGSL plus an optional CUDA backend (§7.3), to be decided after P2 profiling.
 - Should the native binary also expose a stable C ABI or a Python binding (PyO3) for embedding? It's cheap
   once `evolmoves-core` exists, but out of scope until P3.
+
+## 15. P2 faithfulness gap ledger + review-gate rule (2026-09-25)
+
+**Rule (Ian, 2026-09-25): a port reproduces the WHOLE API-level behavior of the TS
+reference — every guard, cap, config-dependent branch, reject/throw path, and edge case —
+not just the parts needed for detailed balance. No increment is "done" until an ADVERSARIAL
+arg-level + test-level completeness review has run against it and every finding is either
+resolved or explicitly DEFERRED-BY-NAME here. Never rig a test (e.g. `ratio=100`) to hide a
+gap; validate with LIVE defaults (`maxInternalSeqLenRatio=2`, etc.). See
+[[faithful-port-no-narrowed-scope]] + [[adversarial-review-gates-increments]].**
+
+**Validation fixture matrix (minimum before any move is called validated):** ≥ 4-, 6-, AND
+8-taxon trees × {DNA, protein} × the live-default config. The align-move "bit-identical"
+claims were made on 4/6-taxon only, which HID the alignSubtree 8-taxon divergence below.
+
+### Ledger of gaps found by the 2026-09-25 adversarial audit (3 agents)
+
+DIVERGENCE = a real input makes Rust ≠ runMCMC (must fix or defer-by-name). Ordered by severity.
+
+- **[D1] alignSubtree "8-taxon divergence" — FALSE ALARM, my diagnostic bug (2026-09-25, RESOLVED).**
+  The reported 8-taxon alignSubtree divergence (TS rejects / Rust accepts) was NOT a port bug: my ad-hoc
+  diagnostics forgot to set `subtreeExpansionProb` in the runMCMC config, so runMCMC used the default
+  (single-branch subtrees → structural reject → 0 accepts) while `engine_move_chain` was passed `0.5` →
+  a fabricated mismatch. With `subtreeExpansionProb=0.5` set consistently in BOTH, the 8-taxon
+  alignSubtree parity is **bit-identical: accMismatch=0, tsAccepted=25 (non-vacuous), maxFiniteHRΔ≈2e-13,
+  final MSA identical.** (The `SamplePaths` Set-order (#5) hypothesis + the TS canonicalization it
+  prompted were also a dead end — reverted; not a resume bug either.) The one REAL residual is
+  test-robustness, not correctness: **(a)** the align-move parity tests only used 4/6-taxon (add the
+  8-taxon fixture to the matrix), and **(b)** the alignSubtree block computes `nAcc` but never asserts
+  `nAcc>0` (add the guard, as alignBranch/alignNode already do), so a future regression to vacuity would
+  slip through. With EXP=0.5, alignSubtree accepts DNA4 34/200, PROT6 50/200, PROT8 71/200 — genuinely
+  non-vacuous. **Lesson: replicate the runMCMC config FAITHFULLY in every diagnostic — a config default
+  divergence masqueraded as a port divergence for many iterations.**
+- **[D-nonbit] Throw-guards + substitution-scope — RESOLVED / named-deferred 2026-09-25.** The audit's
+  robustness findings (TS throws where Rust panics/silently-proceeds).  Analysis: ALL such sites are
+  UNREACHABLE on VALID input (the 56-test 4/6/8-taxon matrix exercises real moves + never hits them),
+  and most are fail-fast INVARIANTS that TS ALSO throws on (caught by the runner → reject+errorCounts in
+  non-strict; rethrown in strict).  Resolution:
+  - **Graceful (no wasm abort) on the reachable-ish paths:** `log_sampled_paths_prob` missing-branch-path
+    → returns NaN (→ move logHR NaN ⇒ error-reject) instead of `.expect` panic; `prune_graft_forward`
+    missing sibling-k → returns an invalid breakdown (move rejects) instead of `.expect` panic.
+  - **Substitution-scope:** a `debug_assert` reversibility check (`π_i Q_ij = π_j Q_ji`) in
+    `build_felsenstein_params` documents + enforces the single-class-reversible-dense-Q contract in
+    debug/tests (zero release cost).  Mixtures/+Γ/+I/IUPAC/codon-blocky/non-reversible are out of P2
+    scope and CANNOT be represented in the flat-Q API; production enforcement is the TS shim's
+    model-support gate (route unsupported models to the TS fallback), NOT the engine hot path.
+  - **NAME-DEFERRED (unreachable fail-fast invariants; TS throws too; Rust panic ≈ TS-strict rethrow):**
+    `triad_index` no-state (a fixed YZ-table invariant, never fails for valid triad states — TS's
+    `TriadStateToYZ` table can't either); `compose_triad_path` / `compose_smide_state_paths`
+    path-consistency panics (TS `ComposeTriadPath`/`ComposeSmideStatePaths` throw on the same). These
+    stay LOUD panics (diagnosable like TS's `Error` messages); converting the deep Vec-returning kernels
+    to graceful error-signals would risk the working hot path for zero valid-input benefit.  A full
+    `errorCounts`/`strictMoves` error-channel (to reproduce the non-strict catch→reject+count vs the
+    Rust abort, observable only on malformed/buggy input) is DEFERRED — untestable without constructing
+    malformed input; the fail-fast panics are the ≈`strictMoves` behavior.
+- **[D-review] Adversarial review-gate outcome (2026-09-25, 3-lens workflow).** One must-fix DIVERGENCE
+  + robustness gaps, ALL resolved:
+  - **A1 (DIVERGENCE, FIXED):** the indel-slide arm bypassed the post-accept `respects_length_cap` flip
+    that the runner applies to EVERY accepted move incl. term-ops (ts/mcmc-runner.ts:4551).  Reachable
+    when the initial history violates a cap (e.g. `--max-seq-length` below an existing sequence): TS
+    freezes λ/μ/r, Rust evolved them.  Fixed (one line) + regression-guarded by the cap-binding test
+    (maxSeqLength=5 < the 8-taxon fixture ⇒ lengthCapRejections=47, both freeze, final [λ,μ,r] Δ=0).
+  - **B1/B2/B3 (test non-vacuity, FIXED):** added `nAcc>0` guards to the pruneGraft chain (protein),
+    the treeScale+branchSlide slice, and the bl-prior slice's WITH-prior trajectory — so accMismatch=0
+    can't pass by both sides rejecting all.
+  - **B4 (FIXED):** added the cap-BINDING parity test above (caps were previously only value-matched at
+    ratio=2, never exercised binding).  **B5 (FIXED):** added the 4-taxon DNA rung to the pruneGraft
+    chain (pgAccepted=6 — non-vacuous).  **B6 (FIXED):** `CapCfg::from_initial` now reproduces the
+    runner's config-validation throws (ratio≥1, maxSeqLength≥1, maxBranchLength>0).
+  - **B7 / cosmetic (handled):** `strip_path` release `assert!`→`debug_assert!` (no wasm abort on the
+    unreachable invariant); a code comment pins the align-move guard-fire rng invariant (forked+discarded
+    child ⇒ early-return can't desync).  NAME-DEFERRED: `prune_graft_move` gates its weight only on
+    `bd.valid`, not also `!isValidHistory(bd.h_prime)` (ts/mcmc-runner.ts:3171) — unreachable on valid
+    binary-tree SPR (the two size guards + compose construction keep coords in range), failure mode is an
+    accept-flip not an error; the handle step-vs-batch test doesn't assert an accept occurred (low).
+- **[D2] Length caps — FIXED 2026-09-25.** `maxProposedNodeLen` forward guard + post-accept
+  `respectsLengthCap` (seqLen `> ratio·maxLeafLen` internal, `> maxSeqLength` any, branch `>
+  maxBranchLength`) were absent from every move; now threaded (`CapCfg`, from the initial history)
+  through align×3 / pruneGraft / treeScale / branchSlide + the wasm boundary, validated at the live
+  default ratio=2 (41 parity tests green). Remaining: a test that FORCES the cap to fire on a
+  fixture that actually grows internals (the ratio=1 attempt didn't trigger it).
+- **[D3] Attachment policy default.** `prune_graft_move` ports only `attach:'uniform'`. Production
+  `--reattach-attach` default is **`likelihood`** (β=0.1) — `likelihoodWeightedAttachmentProposal`
+  (carried-CLV edge selection + a `log Z_fwd − log Z_rev` Hastings term). `'nn'`/distance-weighted
+  also unported. DEFER-BY-NAME until the carried-CLV scorer (P1-remaining) is ported.
+- **[D4] `terms` / `onHistoryProposed` / Extension-I `candidateFilter`/`candidateScorer`** dropped
+  from `prune_graft_move` (no `terms` param) — hook folds a logHR + patches extra on accept
+  (rng-budget- and DB-relevant). DEFER-BY-NAME (no production term uses it for the ported moves).
+- **[D5] `reattachMtm` (the DEFAULT topology mover: realign=true w_z weight, K>1 LLW, logNormal-
+  multiplier resampled pendant, minimal-realign envelope) NOT ported** — only the non-realigning
+  K=1/uniform/inherited corner exists. The largest remaining move-layer chunk.
+
+CONFIG-GATED (real, non-default; Rust silently full-envelopes / ignores rather than reproducing or
+rejecting — each must be reproduced or made a loud reject): `bandWidth` banding + the
+`logAlignNodesProb` envelope-membership guard; `proposeEnvCoords`/local-envelope proposal;
+indel σ-adaptation (`burnIn>0`); non-default `kappaRange`; `classWeights` + `adaptMoveWeights` +
+the axis-A move-selection ratio; general term operators (only the 3 indel slides are ported);
+`checkAllTermsValidHistory`; `targetConfig`/factor overrides; Mode-2/dated; tempering/replica.
+
+ROBUSTNESS (Rust drops a TS "abort loudly" throw → silent reject/bail/panic; fires only on
+malformed/measure-zero input, but a faithful port reproduces the throw): `align_subtree_record_splits`
+silently bails where TS throws (malformed peel: null Parent, |sibs|≥2); `AlignSubtree` non-peripheral-
+root entry guard; `isValidHistory` post-accept checks; NaN-logHR/logAccept central throw (Rust silently
+rejects); `BranchSliding` null → TS throw vs Rust silent reject; `compose_triad_path` /
+`compose_smide_state_paths` consistency throws; `triad_traceback` panic vs TS NaN; `triad_restore_null_state`
+/ `log_gap_prob` / `delete_branch` guard throws; `smide_traceback` `-Inf` vs TS `NoTracebackPathError`
+(counted in `errorCounts` / rethrown under `strictMoves`).
+
+SUBSTITUTION SCOPE (P2-excluded, but the Rust API cannot represent them AND does not reject them —
+must become explicit rejects): mixtures / +Γ / +I / IUPAC-augmented / codon-blocky / non-reversible Q
+(`engine_log_sub`/`logHistoryRootPSWM` assume a single dense reversible class; the single-node PSWM
+branch actively mis-encodes an augmented alphabet).
+
+Faithful with no findings: the numeric kernels (sample_paths/log_sampled_paths_prob,
+sample_midpoint, triad, smide/align/gap traceback, log_sub/log_indel/root_pswm, BuildMSA + history
+surgery, the attachment machinery incl. the 0/1/2/3-draw reject budget), treeScale, branchSlide,
+the indel slides, and the move-selection order for the ported subset.
