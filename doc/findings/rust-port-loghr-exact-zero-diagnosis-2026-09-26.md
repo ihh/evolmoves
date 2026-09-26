@@ -1,0 +1,78 @@
+# GTR block-Gibbs logHR ~1e-14 — exact-source diagnosis (2026-09-26)
+
+**Question:** why is the engine-vs-`runMCMC` per-move logHR ~1e-14 (not 0) on the GTR block-Gibbs
+moves — and, since the same floor appears on single-class GTR (shipped) and every substitution-param /
+align / topology gate, on essentially every move?
+
+**Answer (fully pinned + empirically confirmed):** two sources, **both pure floating-point
+summation association** — no algorithmic, transcendental, or model difference. The per-term values
+(logSub, gap probs, transition matrices, 2F1, logGammaPdf, the Holmes-Rubin E-step) are all
+byte-identical between the tiers.
+
+## Method
+
+Instrumented both tiers to decompose each term-op's logHR into `op_log_hr / target_delta /
+prior_delta` (+ the raw `new_full` / `cur_ll`), on a single-class GTR exch+freq chain with **no
+branch-length moves** (so logIndel is constant and cannot enter via a BL change) and byte-identical
+sampled params. Then compared `logSub` / `logIndel` directly, and swept `logSub` over 30 random
+(exch, freq).
+
+## Findings
+
+| component | Δ | exact cause |
+|---|---|---|
+| `op_log_hr` (gammaBlockLogQ / freqSubSimplexLogQ / uniformizationAlpha) | **0.00e+0** | byte-identical |
+| samplers (Gamma, Dirichlet), Holmes-Rubin E-step, `lgamma` | **0.00e+0** | byte-identical |
+| `logSub` | **0.00e+0** | byte-identical — **swept 30 random (exch,freq), all 0** |
+| **`logIndel`** | **3.553e-15** | **summation ORDER** |
+| **GTR prior delta** | **2.22e-15** | **summation STRATEGY** |
+
+### logIndel — summation ORDER (the dominant source)
+
+`log_indel_history` (`rust/src/engine.rs`) iterates `h.pairwise.iter()` (an **`FxHashMap`** →
+deterministic-but-arbitrary hash order) for the per-branch gap-prob sum, and
+`get_tree_nodes(...).iter()` (an **`FxHashSet`** → hash order) for the per-node marginal-length sum.
+TS `computeLogIndel` (`ts/mcmc.ts:1214`) iterates `history.pairwise` (an insertion-ordered `Map`) and
+`GetTreeNodes` (an insertion-ordered `Set`). `logIndel += …` is order-dependent in f64.
+
+**Confirmed:** summing the 6 per-branch gap-probs (DNA-4 fixture) in sorted-forward vs sorted-reverse
+order differs by **7.105e-15** — larger than the observed logIndelΔ of 3.553e-15, so summation order
+*alone* fully accounts for it.
+
+Neither order is canonical: TS's insertion order is **build-history-dependent** (a latent
+resume-safety defect, same class as `[[rust-port-child-order-byte-identity]]`), and `FxHashMap` order
+is **not stable across hashbrown/rustc versions**.
+
+### How 3.55e-15 becomes ~1.4e-14 in the logHR (catastrophic cancellation)
+
+Every move's target is `logSub + logIndel ≈ −69` (dominated by the two ≈ −31 / −37 terms). The
+logHR's likelihood term is computed as `new_full − cur_ll` — a **(big − big)** subtraction. When the
+delta is **small** (|Δ| ≲ 1, e.g. a freq move at 0.97), the sub-ULP logIndel-order difference (which
+rounds `logSub+logIndel` to *adjacent doubles* on the two tiers) surfaces as ~1 ULP-of-69 ≈ 1.4e-14
+and fails to cancel; when the delta is **large** (move 6, −18.8), it's absorbed → dTgt = 0. That
+size-dependence is the proof.
+
+### GTR prior — summation STRATEGY
+
+Appears only on **exch** moves (0 on freq). Engine (`engine.rs` exch arm):
+`prior_delta = Σ_block [ log_gamma_pdf(new_e) − log_gamma_pdf(old_e) ]` (per-element delta). TS
+(`mcmc-runner.ts:4503`): `newPrior − currentPrior = sumPrior(proposed) − sumPrior(current) =
+(Σ_all log_gamma_pdf(new)) − (Σ_all log_gamma_pdf(old))` (sum-then-subtract; the freq/Dirichlet part
+cancels exactly). Same math, different f64 association. The engine's per-element form is both more
+natural *and* more numerically stable (avoids near-equal-sum cancellation).
+
+## Fix (scheduled after the safe re-baseline wins)
+
+Impose a **canonical, content-derived summation order** (sorted branch-key for the gap sum, sorted
+node-id for the marginal sum, sorted index for the exch prior) on **both** tiers, and unify the prior
+delta to the per-element `Σ(new−old)` form. This is *correct*, not a parity hack: deterministic,
+version-stable, resume-safe, and byte-identical. Decision-preserving golden re-baseline (same math,
+different f64). Sequenced (per the 2026-09-26 plan) AFTER the audit's Theme F hygiene + the
+align→probspace switch. See `doc/findings/rust-parity-awkwardness-audit-2026-09-26.md`.
+
+## Note
+
+The ~1e-14 floor on *all* the parity gates is the same phenomenon (non-canonical summation order in
+the shared indel/target path). Canonicalizing it should collapse the logIndel-dominated gates toward
+exact 0. The align/topology moves also carry the align-density machine-precision (~1e-13, the
+ReversibleExp eigensolve), a separate item.
