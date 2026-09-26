@@ -1152,3 +1152,112 @@ first). (5) Warm-start orchestration (+ the shared BioNJ guide). (6) Consensus: 
 reliabilities. (7) Chain-driving subcommands (calibrate-weights, marginal-likelihood, posterior-predictive
 + the forward simulator); model-finder independently/early. (8) Plugin trace-reports (long tail, after
 retention). (9) Peripheral glue last: score-msa, BEAST import, the dashboard HTML template.
+
+## 18. Run-path port: architecture + robust sequence (2026-09-26, workflow + adversarial verify)
+
+The unported run-path surface (~25 KLOC: the substitution plugins, Mode-2 dated time-tree + 11 tree
+priors + phylodynamics, phylogeography, the extra moves) is what "complete the CLI in Rust" (§17) needs.
+Sequenced for ROBUSTNESS (Ian: correctness + a robust order are the only priorities), via a comprehension
+workflow + an adversarial verify.
+
+### ★ IMMEDIATE Phase-1 prerequisite — 5 confirmed asymptotic regressions to fix FIRST (2026-09-26 audit)
+A complexity-class audit (code-structure, not wall-clock — the protein-6/8 bench HID these: they're
+dominated at small N/L and bite at scale) + adversarial verify found **5 genuine O(N)/O(L)→quadratic
+regressions**, all the same root cause (a Vec linear-scan / nested loop / dropped cache where TS uses a
+Map/array-index / cached adjacency / content-keyed cache), all on the CORE likelihood + hot-move path that
+every future plugin inherits. All are BIT-NEUTRAL (identical results, different data structure) ⇒ Phase-1
+fixes per the governing "asymptotic regression = Phase-1 fix" principle; gated by the parity suite staying
+byte-identical. Fix BEFORE the port sequence below.
+1. **`felsenstein_probspace.rs:prune_column_probspace_into` membership** (line ~165 `column_nodes.contains(&node)`
+   linear scan, per postorder node + per child) → **O(N²)/column**; TS uses `msaColumn.has` (Map O(1)). ROOT
+   CAUSE — cascades into `column_log_prob_probspace`, `column_log_profile_probspace_into`, the `updown` inside
+   pass, `felsenstein_msa_log_likelihood_probspace`, the wasm batch drivers, and `log_sub_history_mix` — the
+   whole substitution-likelihood path. (The LOG-space `felsenstein.rs` sibling already uses a HashSet — the
+   probspace port dropped it "to stay allocation-free".) FIX: a reusable per-node bool-marker buffer in the
+   scratch (keeps allocation-freeness) or an FxHashSet. Dominates when N>A² (DNA >~9 taxa).
+2. **`engine.rs:CarriedClvScorer::score_edge`** — lost cross-candidate amortization → **O(N²·C·A²)**; TS
+   caches the up-down sweep per column-content across all N candidates (O(N·C·A²)). The DEFAULT CLI
+   likelihood-attach path. FIX: add the content-keyed result caches (upDown/colProb/xMsg/clvX) to the scorer
+   struct. (This subsumes the old "PERF-DEFERRED carried-CLV memo" — it is an ASYMPTOTIC regression, so
+   Phase-1, not Phase-2.)
+3. **`engine.rs:delete_branch`** — O(N²) tree partition (BFS re-scans ALL edges per popped node); TS
+   `Descendants` reads cached adjacency (O(N)). Pervasive primitive (every align/topology move, merge_branches
+   ×2, prune_graft, align_subtree, scorer). FIX: build adjacency once, BFS O(N).
+4. **`engine.rs:compose_pairwise`** — O(L²) nested scan; TS `compose` uses an `xToY` array index (O(L)).
+   Align/topology hot path (merge_branches, prune_graft). FIX: a y-index map / two-pointer.
+5. **`engine.rs:log_sampled_paths_prob`** (line ~1523) — `paths.iter().find` linear scan inside the
+   per-branch loop → O(|subtree|²); TS `statePaths.get` Map O(1). Lower severity (masked when L>√N) but a real
+   class change on the alignSubtree reverse density. FIX: a HashMap path lookup.
+Excluded as NON-regressions (shared both-tier inefficiencies, or constant-factor ⇒ Phase-2): the both-tier
+O(N³) `enumerate_attachment_candidates`/`reachableFromExcludingEdge`, the both-tier O(N²) `computeLogIndel`/
+`degree`, and `reattach_mtm_move` recomputing `log_lh_history` per trial (constant in K — TS memoizes; Phase-2).
+
+### Architecture — STAGED three abstractions, each at its first consumer (NOT big-bang, NOT pure-bespoke)
+The Rust engine today has NO general term/operator trait — every param term is a bespoke `run_move` arm +
+a field on `EngineState`; `engine_likelihood` hardwires the substitution factor. Resolution:
+1. **Likelihood-FACTOR seam** (`engine_likelihood` dispatches a `SubstitutionFactor` — and, for MixFrag/
+   electric-monk, an INDEL-factor — instead of the hardwired `log_sub_history_mix`). The ~12 substitution
+   plugins REPLACE logSub, so a param-op trait doesn't cover them. Build ONCE with the first consumer
+   (GY94), reuse ~12×.
+2. **Term-op + prior-sum abstraction** (a `TermOp` trait returning proposed STATE — mirroring TS
+   `Operator.propose → {proposed, logHR}`, NOT a narrow model-delta, so the Mode-2 structural-move accept
+   arm reuses it — collected into a registration-ordered `Vec`, replacing the manual `term_axes` cascade +
+   the 4 duplicated param arms; and a `Vec<PriorTerm>` summed in registration order). This makes the two
+   bit-identity-critical invariants — selectMove-order (incl. tail-rounding into the last op) + prior-sum
+   float-association — STRUCTURAL. **But it is HYGIENE (Phase-2 theme), not coverage:** the parity gate,
+   not the trait, guarantees bit-identity. So DEMOTED from "first" to a **fast-follow**, extracted once
+   2–3 param-style terms (GY94 κ + a MutSel/RASER scalar) make the duplication + the required trait shape
+   concrete. Do NOT build speculatively at zero consumers.
+3. **`onHistoryProposed` hook** (threaded through the already-ported align/topology kernels;
+   realignDecoupledFactors + reconcile-density folded into move H-R). Only ~5 consumers (CAT-moving,
+   branch-site-ω-moving, ancestral-target, indel-ordering). Build with the FIRST moving-align consumer.
+   (Fixed-align CAT-Poisson does NOT need it — only CAT-MOVING does.)
+Refuse the big-bang full-`LogTargetTerm` port: attachmentPolicy / collectionOperators / logProbDecomposed
+each have too few consumers to justify speculative generality. The per-arm runMCMC parity gate
+(`engine-logsub-parity.test.ts` pattern) stays the validation spine; each NEW plugin needs a fresh
+Rust==TS parity gate (the existing `_stat_db_*` are TS-correctness gates, not Rust-parity).
+
+### ★ FIRST CHUNK — GY94-M0 (Goldman-Yang codon) + the SubstitutionFactor seam + codon tables
+`ts/substmodels/goldman-yang.ts` (+ `codon.ts`): port the codon alphabet (61 sense codons KGH07 order +
+standard genetic code + single-nt-neighbour/synonymy tables), `buildGY94RateMatrix`
+(`Q_ij = π_j·(ts?κ:1)·(syn?1:ω)`, unit-rate-normalised), the `SubstitutionFactor` seam behind
+`engine_likelihood`, and the ω/κ multiplicative log-slides (shape-identical to the existing indel-κ arm ⇒
+one more bespoke arm, no term-op refactor needed). Gate: a NEW `engine-logsub-parity` codon case,
+bit-identical vs `runMCMC {omegaSlide,kappaSlide}+treeScale+branchSlide`. Why first: advances real Phase-1
+coverage AND builds the unavoidable ~12×-reused factor abstraction, with ~zero plumbing risk.
+
+### Robust sequence (dependency-first; each chunk bit-identical-gated + asymptotic-checked)
+1. **GY94-M0 + factor seam + codon tables** (above). 2. Partitions linked-rate (Dirichlet-RW simplex slide
++ per-category branch-length-scaled Felsenstein). 3. Codon-site-ω / FUBAR — the **mixture-over-grid
+template** (per-column latent Vec over BuildMSA cols, per-(col,cell) LL cache, finite-mixture Gibbs
+reassign + conjugate Dirichlet weights). 4. MutSel global (Halpern-Bruno fixation Q + additive-coordinate
+RW slide). 5. RASER global-ν (compound rate×residue dense tensor + leaf-broadcast `observedSym=sym%A`;
+also co-samples align/topology). 6. Branch-omega (per-BRANCH dispatch seam + branch→clade map; needs NEW
+`mrca`/`subtree_branches` in tree.rs). 7. **The four compositions** (assembly of ported halves):
+RASER-per-site = compound∩grid; MutSel-sites = MutSel∩grid (cache-invalidates on profile moves);
+branch-site-ω fixed-align (per-branch∩4-class-grid, the 2b→Q(1) routing landmine); partitions
+unlinked-GTR. 8. **Ancestral column sampling** (`drawAncestralSeqs`/`sampleAncestralColumn` +
+`logAncestralSequencesProb` residue-marginal density) — its own step (gates ancestral-target + the
+trait-ctmc readout). 9. `onHistoryProposed` hook, proved on **indel-ordering** (Mode-1, all its kernels
+already bit-identical). 10. CAT-Poisson (fixed-align; CRP/Ewens + Neal Alg-8 growable-class reassign + α
+slice) + CAT-GTR shared-ρ; defer data-informed/moving/topology by name. 11. Extra Mode-1 move arms:
+slideNode/slideNodeAlign → BMTR (N=1 bit-REDUCES to reattachMtm{K:1,likelihood} → batched → deferred-
+pendant) → sliceBranch (variable-rng slice + peel-vs-full ~1e-13 care). 12. ancestral-target /
+summed-out-MSA (owned-auxiliary; reuses the hook + ancestral sampling). 13. Orthogonal remainders:
+trait-ctmc (Lemey, Mode-agnostic, discrete-trait Felsenstein + BSSVS), MixFrag (indel-factor seam:
+3F+2 pair-HMM + per-gap 2D forward), electric-monk (indel-factor→0 + zero realign-move weights), Rate4Site
+(readout — only if the native CLI needs it). 14. **Mode-2 CORE** (the crux): `EngineState` time-state
+(nodeTimes/clockRates/root as an EXPLICIT oldest-node, NOT canonical-max) + `deriveBranchLengths` +
+calibration-mandate + a Mode-2 runMCMC parity harness; every ported move must tolerate the derived-bl
+path. 15. Coalescent interval backbone + constant Kingman (contemporaneous + serial) + strict/UCLN clocks
++ the 6 time/rate moves (nodeHeightSlide/timesScaling/rootHeightSlide/upDown [κ↓=1 strict vs 2N−2 UCLN
+Jacobian]/clockRateSlide/clockRateSwap). 16. Closed-form diversification: yule → crBD → base FBD (the
+(d,ε,s) reparam + closed forms as shared machinery). 17. Shared RK4 solver (validated on bdsir) → phydyn →
+epiinf → BDSKY (continuity-matched E-recursion) → growth-coalescent (present-anchored landmine). 18. Node
+calibration + monophyly (candidateFilter attach-policy seam; reuses `mrca`/`subtree_branches`;
+Heled-Drummond coalescent-marginal DP). 19. Phylogeo heavies: mascot (non-reversible K×K matexp WIRED into
+the term path — engine.rs:282 currently routes non-reversible Q to TS fallback; K=1→Kingman load-bearing)
+→ bdmm (FORWARD-migration-WITHOUT-transpose + `+Σm_ij·g_j` sign landmines) → seir-phydyn (mascot∘phydyn).
+20. **LAST** (very-hard, highest coupling): dated topology moves (timeValidSlide/-MTM/dated-reattachMTM
+thread age/rate/root re-keying through the whole reattachMTM machinery) + FBD sampled-ancestor RJMCMC
+toggle (degree-2 observed-internal-node likelihood the engine has never handled) + BMTR-dated.
