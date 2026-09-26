@@ -3242,7 +3242,9 @@ fn align_node_move(
     let log_rev = log_sampled_paths_prob(&subtree, a, &h_mx, &post_rebuild, lambda, mu, r_frag);
     let new_ll = engine_likelihood(&h_mx, q, pi, lambda, mu, r_frag, sub.mix);
     let log_proposal_ratio = (log_h2_deg - log_h1_deg) + (log_h2_std - log_h1_std);
-    let mut log_hr = log_proposal_ratio + log_rev - log_fwd + (new_ll - *cur_ll);
+    // logHR ASSOCIATION matched to TS AlignSubtree (see align_branch_move): TS assembles
+    // `logProposalRatio + (((logRev − logFwd) + logTargetPrime) − logTargetHistory)`.
+    let mut log_hr = log_proposal_ratio + (((log_rev - log_fwd) + new_ll) - *cur_ll);
     // Forward-underflow guard (AlignSubtree): reject if any forward density is non-finite.
     if !log_h1_deg.is_finite() || !log_h1_std.is_finite() || !log_fwd.is_finite() {
         log_hr = f64::NEG_INFINITY;
@@ -3418,7 +3420,8 @@ fn align_subtree_move(
         subtree_sorted.iter().map(|&bk| (bk, post_rebuild.get(&bk).cloned().unwrap_or_default())).collect();
     let log_rev = log_sampled_paths_prob(&subtree_sorted, root, &history_prime, &post_vec, lambda, mu, r_frag);
     let new_ll = engine_likelihood(&history_prime, q, pi, lambda, mu, r_frag, sub.mix);
-    let mut log_hr = log_proposal_ratio + log_rev - log_fwd + (new_ll - *cur_ll);
+    // logHR ASSOCIATION matched to TS AlignSubtree (see align_branch_move).
+    let mut log_hr = log_proposal_ratio + (((log_rev - log_fwd) + new_ll) - *cur_ll);
     if !sum_log_h1.is_finite() || !log_fwd.is_finite() {
         log_hr = f64::NEG_INFINITY;
     }

@@ -151,10 +151,19 @@ accept mismatch, 6 logHR_bits shifted) + attachment-proposal (40 records, 0/0, 4
 
 **Result** (`engine-logsub-parity` 185/185, full fast suite green): the SINGLE-CLASS chains
 (treeScale/branchSlide/alignBranch/gtr-align protein) → `0.00e+0`; the +Γ align/topology protein chains
-(alignBranch/reattachMtm/pruneGraft/nni) → `0.00e+0` (were 2.8–8.5e-14). **Residuals that REMAIN**
-(all pass <1e-9, task #36 class): alignNode/alignSubtree +Γ (3.5e-15–1.07e-14 — the SplitAndAlign midpoint
-density has its OWN association layer, not the LL); the full engine-mixed chain (5.7–8.2e-14, dominated by
-those); and DNA-4 small-tree logSub/logIndel (1.4–4.3e-14, item 2 below). Full record: rust-port.md §18.
+(alignBranch/reattachMtm/pruneGraft/nni) → `0.00e+0` (were 2.8–8.5e-14).
+
+**Follow-on (same commit family): alignNode + alignSubtree logHR re-association.** After the LL fix,
+alignNode/alignSubtree +Γ still showed 3.5e-15–1.07e-14 — NOT the SplitAndAlign midpoint density (my first
+guess) but the SAME logHR-assembly association alignBranch had: the engine used
+`log_proposal_ratio + log_rev − log_fwd + (new_ll − cur_ll)` while TS's AlignSubtree assembles
+`log_proposal_ratio + (((log_rev − log_fwd) + new_ll) − cur_ll)`. Re-associating both (engine.rs) drove
+alignNode + alignSubtree **+Γ AND +I+Γ protein → `0.00e+0`** (and alignSubtree +Γ DNA → `0.00e+0`).
+
+**Residual that REMAINS** (all pass <1e-9, task #36 / item 2): the **DNA-4 small-tree logSub/logIndel ULP**
+(1.4–4.3e-14) — a per-fixture logSumExp/summation-association boundary on the 4-taxon tree, present
+single-class (gtr-align DNA) AND under mixtures. It does NOT mask the align machinery (which is now
+bit-identical). Full record: rust-port.md §18.
 2. **DNA-4 small-tree, mixture-logSub gates (~1.4–2.8e-14):** the mixture `logSumExp` reduction hits a ULP
    boundary on that one fixture where protein does not — possibly an association-order match, possibly
    irreducible. Lower priority. Tracked in `doc/plans/rust-port.md` §15 [D-ulp], not as a GitHub issue.

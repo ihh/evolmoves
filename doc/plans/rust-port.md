@@ -983,11 +983,15 @@ per-move cost is still the Felsenstein peel, per §2).
   return `logSub + logIndel + logTrait` ⇒ at T=1 EXACTLY `computeLogSub + computeLogIndel` (Δ=0), so the
   engine is bit-identical to the runner; hot-rung per-transition tempering preserved. Decision-preserving
   golden re-baseline (branch-length-migration 0 moveType/0 accept mismatch, 6/30 logHR_bits shifted;
-  attachment-proposal 0/0, 4/40). **Result:** single-class chains (treeScale/branchSlide/alignBranch/gtr-align
-  protein) → `0.00e+0`; +Γ align/topology protein (alignBranch/reattachMtm/pruneGraft/nni) → `0.00e+0` (were
-  2.8–8.5e-14). Gates: `engine-logsub-parity` 185/185 + full fast suite green. **Residual (task #36 class,
-  all <1e-9):** alignNode/alignSubtree +Γ (3.5e-15–1.07e-14 — the SplitAndAlign MIDPOINT density has its OWN
-  association layer, a further chunk); engine-mixed chain (5.7–8.2e-14, dominated by those); DNA-4 logSub (2).
+  attachment-proposal 0/0, 4/40). PLUS alignBranch/alignNode/alignSubtree `log_hr` re-associated in
+  `engine.rs` to TS's AlignSubtree grouping `log_proposal_ratio + (((log_rev − log_fwd) + new_ll) − cur_ll)`
+  (the residual after the LL fix was the SAME association mismatch, NOT the SplitAndAlign midpoint density —
+  my first guess). **Result:** single-class chains (treeScale/branchSlide/alignBranch/gtr-align protein) →
+  `0.00e+0`; ALL +Γ AND +I+Γ align/topology PROTEIN chains (alignBranch/alignNode/alignSubtree/reattachMtm/
+  pruneGraft/nni) → `0.00e+0` (were 2.8–8.5e-14). Gates: `engine-logsub-parity` 185/185 + full fast suite
+  green. **Residual (task #36 class, all <1e-9):** only the **DNA-4 small-tree logSub/logIndel ULP** (2), a
+  per-fixture logSumExp boundary present single-class (gtr-align DNA 4.26e-14) AND under mixtures; the
+  engine-mixed chain floor (5.7–8.2e-14) is now dominated by it. Does NOT mask the align machinery.
   (2) **DNA-4 small-tree, mixture-logSub (~1.4–2.8e-14):**
   the mixture `logSumExp` reduction hits a ULP boundary on that one fixture — possibly an association-order
   match, possibly irreducible. Diagnosis: `doc/findings/rust-port-loghr-exact-zero-diagnosis-2026-09-26.md`.
