@@ -39,7 +39,27 @@ The port proceeds in FOUR ordered phases. Do NOT interleave a later phase's work
   re-baseline themes (`doc/findings/rust-parity-awkwardness-audit-2026-09-26.md`): alloc/loop hygiene,
   align→probspace, vectorized reductions, incremental carried-CLV, etc.
 - **Phase 3 — Catch up to `main`.** Bring the port up to date with recent commits to `main` plus incoming
-  PRs to `main`.
+  PRs to `main`. **Moving-target assessment (2026-09-26):** the port mirrors the MOVE-KERNEL surface
+  (`mcmc.ts` move logic, `mcmc-runner.ts` runner, `felsenstein.ts`/`tkf.ts`, `priors.ts` prior TERMS,
+  `substmodels/*`, `timetree/*`). A PR is only a moving target if it touches that surface.
+  - **PRs #55 / #56 / #57 — NOT moving targets; safe to merge anytime.** #55 (MASCO import naming) +
+    #57 (fixed-alignment semantics for BEAST import) touch `io/beast-import.ts`/`evolbrew/build-run.ts`/
+    `io/warm-init-input.ts` — INGEST + warm-start, not the move kernel; #56 (calibrated-weight manifest
+    replay) touches `cli/evolmoves.ts` — CLI path resolution. None touch any file the Rust engine mirrors.
+    The only overlap is docs (`CLAUDE.md`/`roadmap.md`/`README.md`) — resolvable text conflicts, not engine
+    conflicts. They also don't collide with this branch's Phase-1 TS canonicalizations (`tree.ts`
+    `computeDirectedTopology`, `mcmc.ts` `computeLogIndel`, `priors.ts` `exponentialBranchLengthPrior`).
+    Recommendation: merge them; then merge `main` into the port branch to keep docs in sync (cheap now,
+    a bigger doc conflict if left).
+  - **PR #58 — IN FLUX, do NOT merge; CHECK WITH IAN FIRST (2026-09-26).** It IS a moving target: +1384/−475
+    touching `mcmc-runner.ts` + `wasm/felsenstein-wasm.ts` + `cache/column-memo.ts` (the runner + felsenstein
+    shim + column memo — all engine surface), plus many `_stat_`/web tests. **Ian has sent #58 back to the
+    contributor to be SPLIT into two PRs — one for CLI/UI, one for the ENGINE (the latter requiring closer
+    review).** So by the time Phase 3 reaches it, #58 may no longer exist, or may exist in reduced form with a
+    second PR carrying the rest. **Do not merge the engine PR without checking with Ian first** — treat any
+    current #58 diff as non-final and re-scope against whatever the split produces.
+  - **Merge cadence:** #55/#56/#57 merged to `main` 2026-09-26; `main` merged into the port branch the same
+    day to keep docs in sync (they collided only in `CLAUDE.md`/`roadmap.md`/`README.md`, resolved as text).
 - **Phase 4 — Switch over.** Make Rust the main version, including porting evolbrew.org to use Rust. Retire
   the TypeScript version (perhaps maintained a while solely to debug further discrepancies).
 
@@ -912,3 +932,47 @@ once per chain, not per move + per kernel). Repeatable via `ts/experiments/engin
 speedup is ALREADY without the deferred carried-CLV per-column memo (§ perf-deferred), so that memo is a
 further optimisation on an already-winning path, not urgent; profile before investing (the biggest
 per-move cost is still the Felsenstein peel, per §2).
+
+## 16. Desktop-native forward-compat requirements (downstream consumer, 2026-09-26)
+
+`doc/plans/desktop-native-engine-requirements.md` (on `main`) is a downstream consumer — a planned
+desktop build (Electron/Tauri, undecided) that packages the EvolBrew renderer and runs the **P3 native
+binary as a sidecar**, crossing the FFI boundary **once per run** (the manifest + `evolmoves launch`
+contract is the IPC — no new protocol). It amends nothing here; it states four requests for THIS plan to
+accept/defer/reject. Each is cheap to honour while P3 is built, awkward to retrofit. Recorded so the port
+does not silently box them out:
+
+1. **Capabilities query** (`evolmoves-native capabilities --json`): the plugin set the native engine
+   supports (`nativeSupported`), version, build fingerprint, available exec modes, and — if GPU compiled
+   in — the detected adapter + optional caps; plus "runs with no GPU present". **Forward-compat action
+   (adopt during Phase 1):** as each plugin is ported, register it in ONE central "native-supported" list
+   so the future query is truthful and cannot drift. Cheap now; a hardcoded UI list that silently drifts
+   is the failure mode.
+2. **Streaming progress sink**: a **generic per-recorded-sample callback** (JSONL on stdout), not
+   outputs-only-at-completion — precedent is `--nn-log-trajectories`. **Forward-compat:** when the native
+   run loop is written (P3), thread a per-sample hook through it from the start (invasive to add later).
+   `engine_move_chain` already returns per-move records — the raw material is there.
+3. **Exec mode recorded in output AND checkpoint**: so audit-tier eligibility is a property of the
+   artifact, not a UI assumption (throughput mode = threads/reordered reductions, forbidden on the audit
+   tier by §6). **Forward-compat:** when the Rust snapshot/output format is defined, include an
+   exec-mode/`ExecMode` tag field. Format decisions are the expensive kind to revisit (item is about
+   output/snapshot CONTENTS).
+4. **Keep `MCMCSnapshot` engine-agnostic** (no native-only fields) ⇒ cross-engine resume (a browser-WASM
+   run finishes natively and vice-versa). **Forward-compat (§8/§10):** when porting checkpoint/resume,
+   serialize **node pairs**, never the internal Rust `BranchKey` packing (`u64 (min<<32)|max`, ≠ TS's
+   `min·2²⁶+max`), and add a Rust↔TS snapshot round-trip parity test the moment the first slot is ported.
+
+The doc EXPLICITLY asks for **no change to §6 determinism** — it notes §6 already covers the one hazard the
+desktop build would raise: **native transcendentals (`x.exp()`/`x.ln()`) resolving to platform libm and
+diverging from wasm-std libm in the last ULP**, which the accept test amplifies to a structural flip within
+~10 iters. Today everything is bit-identical only *because* it compiles to wasm; the instant `engine.rs`
+compiles native (P3) this breaks. **Forward-compat action (Phase-1-safe, BIT-NEUTRAL to wasm today):** add
+the `libm` crate + a thin `detm::{exp,ln,ln_1p,exp_m1,powf,cos,sin}` seam and route the engine's
+transcendentals through it (on wasm32, Rust std and the `libm` crate are the same fdlibm ⇒ 0.00e+0, no
+golden churn) + a clippy `disallowed-methods` lint banning bare `f64::{exp,ln,…}` in the engine (the Rust
+twin of the TS `detmath-seam-guard`). This is the single concrete design decision that would otherwise
+silently box out the desktop path; doing it in Phase 1 costs nothing in bit-identity. The FxHashMap
+iteration-order canonicalization (§6, [[rust-port-child-order-byte-identity]]) is the second such item and
+becomes load-bearing (not cosmetic) the moment native rayon threads land — keep canonicalizing rng-indexed
+/ numeric-reduction iteration sites as they surface. Assessment source:
+`doc/findings/rust-parity-awkwardness-audit-2026-09-26.md` companion review (2026-09-26).
