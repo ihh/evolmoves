@@ -348,6 +348,47 @@ export function holmesRubinMixtureEStep(history: History, blocky: BlockyRateMatr
   return { logL, perClass, classMass };
 }
 
+/** Expected substitution rate of a generator at its equilibrium: `Σ_i π_i·(−M_ii)`. */
+function equilibriumRate(dense: DenseRateMatrix, pi: Real[]): Real {
+  const M = dense.getMatrix();
+  let s = 0;
+  for (let i = 0; i < pi.length; i++) s += pi[i] * (-(M.get([i, i]) as number));
+  return s;
+}
+
+/** Pooled Holmes–Rubin sufficient statistics for a SHARED-ρ/π GTR generator under a rate
+ *  MIXTURE (+Γ / +I / +I+Γ) — the aggregation of `\secref{gtrmixgibbs}` (`\eqref{eq:gtrmixpool}`).
+ *  Every mixture class shares one base generator `Q_base` and differs only by a scalar rate
+ *  `s_c` (class generator `s_c·Q_base`); the shared-parameter conditionals therefore POOL the
+ *  per-class responsibility-weighted statistics of {@link holmesRubinMixtureEStep} as
+ *    N_ij = Σ_c N^(c)_ij  (plain count sum),
+ *    T̃_i = Σ_c s_c·T^(c)_i  (RATE-weighted dwell — the exposure of the shared ρ),
+ *    r_x = Σ_c r^(c)_x  (root occupancy sum),
+ *  where `s_c` is recovered as the class generator's equilibrium-flux ratio (0 for the invariant
+ *  class ⇒ it drops out of the substitution statistics).  Returns a base-alphabet
+ *  {@link HolmesRubinStats} the GTR block conditionals consume unchanged (with the BASE Q/π,
+ *  not the block-diagonal augmented matrix).  At C=1 this is the single-class statistics. */
+export function holmesRubinGtrMixtureEStep(history: History, blocky: BlockyRateMatrix, baseDense: DenseRateMatrix): HolmesRubinStats {
+  const A = baseDense.getSize();
+  const pi = baseDense.getEqmProbs();
+  const rateBase = equilibriumRate(baseDense, pi);
+  const C = blocky.getNumClasses();
+  const scale = Array.from({ length: C }, (_, c) => equilibriumRate(blocky.getClassDense(c), pi) / rateBase);
+  const mix = holmesRubinMixtureEStep(history, blocky);
+  const Nij = Array.from({ length: A }, () => new Array(A).fill(0));
+  const Ti = new Array(A).fill(0);
+  const rootOcc = new Array(A).fill(0);
+  for (let c = 0; c < C; c++) {
+    const pc = mix.perClass[c], sc = scale[c];
+    for (let i = 0; i < A; i++) {
+      Ti[i] += sc * pc.Ti[i];
+      rootOcc[i] += pc.rootOcc[i];
+      for (let j = 0; j < A; j++) Nij[i][j] += pc.Nij[i][j];
+    }
+  }
+  return { logL: mix.logL, Nij, Ti, rootOcc };
+}
+
 /** Per-domain responsibility-weighted Holmes–Rubin statistics for MixDom parameter training
  *  (LaTeX `\secref{mixdomtrain}`, #240).  Structurally identical to {@link holmesRubinMixtureEStep}
  *  but the per-column-per-class weight is the SEGMENTATION responsibility `γ_d(j)` (supplied

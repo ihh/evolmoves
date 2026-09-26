@@ -739,3 +739,80 @@ only the acceptance rate (mixing), never the stationary distribution --- a data-
 {\em wrong} would merely mix like (or worse than) the blind walk, and could never bias the sampler.  The
 move is opt-in and composes with the blind walk of \secref{cat} (both may run); at zero weight the chain
 is bit-identical to the shipped CAT.  \cite{HolmesRubin2002,LartillotPhilippe2004,Neal2000}
+
+\subsection{Data-informed block-Gibbs for GTR under a rate mixture ($+\Gamma$ / $+I$)}
+\seclabel{gtrmixgibbs}
+
+The block-Gibbs GTR sampler of \secref{subparamgibbs} resamples the exchangeabilities
+$\rho=(\rho_{ij})_{i<j}$ and equilibrium $\eqm$ of a single dense reversible generator
+$\qsingleclass{}_{ij}=\rho_{ij}\eqm_j$ from Holmes--Rubin sufficient statistics.  When that GTR
+generator is composed with an across-site {\em rate} mixture ($+\Gamma$, $+I$, or $+I+\Gamma$ ---
+\secref{felsenstein}), the model is {\em not} the profile mixture of \secref{subparamgibbsmix} (which
+gives each class its own $\rho^{(\siteclass)},\eqm^{(\siteclass)}$): here every class shares the {\em
+same} $\rho$ and $\eqm$, and the classes differ only by a scalar {\em rate} $s_\siteclass\ge 0$, so the
+class generator is
+\begin{equation}
+  \submat^{(\siteclass)} \;=\; s_\siteclass\,\qsingleclass{}, \qquad
+  \qsingleclass{}_{ij}=\rho_{ij}\eqm_j\ (i\neq j),
+\eqnlabel{gtrmixq}
+\end{equation}
+with mixing weights $w_\siteclass$ and rates $\{s_\siteclass\}$ the discretised-$\Gamma$ quantile means
+of \cite{Yang1994} ($+\Gamma$), an extra $s=0$ invariant class of weight $p_{\mathrm{inv}}$ ($+I$), or
+both.  A rate scaling leaves the equilibrium unchanged, so every class --- including the invariant one,
+whose sites are drawn from $\eqm$ and never move --- is reversible with respect to the {\em shared}
+$\eqm$, and branch lengths stay class-independent (each $\qsingleclass{}$ is unit-rate normalised at
+$\eqm$).  The rate of a class is recovered from its generator as the equilibrium-flux ratio
+$s_\siteclass = \bigl[\sum_i \eqm_i(-\submat^{(\siteclass)}_{ii})\bigr]\big/\bigl[\sum_i
+\eqm_i(-\qsingleclass{}_{ii})\bigr]$, which is $0$ for the invariant class ($\submat^{(\siteclass)}\equiv
+0$) and needs no separate bookkeeping.
+
+\paragraph{Pooled sufficient statistics.}  Run the per-class responsibility-weighted E-step of
+\secref{subparamgibbsmix} to obtain, for each class, $N^{(\siteclass)}_{ij}$ (expected $i\!\to\!j$
+transitions), $T^{(\siteclass)}_i$ (expected dwell in $i$, in branch-length units under
+$\submat^{(\siteclass)}$), and root occupancy $r^{(\siteclass)}_x$.  Because $\rho$ and $\eqm$ are shared,
+the complete-data log-likelihood as a function of a single exchangeability $\rho_{ij}$, summed over
+classes, is
+\[
+   \sum_\siteclass\Bigl[\bigl(N^{(\siteclass)}_{ij}+N^{(\siteclass)}_{ji}\bigr)\log\rho_{ij}
+   \;-\;\rho_{ij}\bigl(\eqm_j\,s_\siteclass T^{(\siteclass)}_i+\eqm_i\,s_\siteclass T^{(\siteclass)}_j\bigr)\Bigr]+\text{const},
+\]
+since the class-$\siteclass$ rate of $i\!\to\!j$ is $\submat^{(\siteclass)}_{ij}=s_\siteclass\rho_{ij}\eqm_j$
+and its expected exposure is $s_\siteclass T^{(\siteclass)}_i$.  The statistics therefore {\em pool}
+across classes as a plain count sum and a {\em rate-weighted} dwell,
+\begin{equation}
+  N_{ij}=\sum_\siteclass N^{(\siteclass)}_{ij}, \qquad
+  \widetilde T_i=\sum_\siteclass s_\siteclass\,T^{(\siteclass)}_i, \qquad
+  r_x=\sum_\siteclass r^{(\siteclass)}_x,
+\eqnlabel{gtrmixpool}
+\end{equation}
+and the invariant class contributes $N^{(\mathrm{inv})}_{ij}=0$ and $s_{\mathrm{inv}}T^{(\mathrm{inv})}_i=0$
+--- it drops out of the substitution statistics entirely, entering only through the responsibilities that
+down-weight the variable classes on constant columns.
+
+\paragraph{Block conditionals.}  With the pooled statistics \eqref{eq:gtrmixpool} the shared-parameter
+conditionals are exactly those of \secref{subparamgibbs} with $(N,\widetilde T,r)$ in place of the
+single-class $(N,T,r)$ and the base generator $\qsingleclass{}$ of \eqref{eq:gtrmixq}: the
+exchangeability block draws
+\begin{equation}
+  \rho_{ij}\ \sim\ \mathrm{Gamma}\!\bigl(a_\rho+N_{ij}+N_{ji},\ \,b_\rho+\eqm_j\widetilde T_i+\eqm_i\widetilde T_j\bigr),
+\eqnlabel{gtrmixexch}
+\end{equation}
+and the frequency block draws its sub-simplex from the uniformization pseudocounts of
+\secref{subparamgibbs},
+\begin{equation}
+  \alpha_x \;=\; a_\pi + r_x + N_{\cdot x} + \eqm_x\bigl(M-G_x\bigr), \quad
+  G_x=\sum_i \widetilde T_i\,\rho_{ix}, \quad M=\sum_i \widetilde T_i\sum_j \rho_{ij},
+\eqnlabel{gtrmixfreq}
+\end{equation}
+with $\rho=\qsingleclass{}/\eqm$ read from the {\em base} generator, not the block-diagonal augmented
+matrix.  At $\nclasses=1$ (no rate mixture) the single class has $s_1=1$, $\gamma_1=1$, so
+\eqref{eq:gtrmixpool} reduces to the single-class statistics and \eqref{eq:gtrmixexch}--\eqref{eq:gtrmixfreq}
+to the moves of \secref{subparamgibbs} bit-for-bit.
+
+Both conditionals are {\em data-informed} functions of the current state, so --- exactly as for
+\secref{subparamgibbs} and the shared-$\rho$ CAT-GTR move of \secref{cat-gtr} --- each move is an ordinary
+Metropolis--Hastings kernel whose reverse density recomputes the identical pooled E-step at the proposed
+state (the {\em reverse E-step firewall}).  Detailed balance rests only on evaluating the same statistic in
+both directions; the pooling formula \eqref{eq:gtrmixpool} affects the acceptance rate (mixing), never the
+stationary law, and at zero rate-mixture the chain is bit-identical to the single-class GTR sampler.
+\cite{HolmesRubin2002,Yang1994,Yang1996}

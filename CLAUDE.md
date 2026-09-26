@@ -49,7 +49,7 @@ references** (grep `doc/`, `CLAUDE.md`, `README.md`, code comments) when you mov
 
 ## Current state (last updated 2026-09-26)
 
-The MCMC kernel is validated and the fast suite (`npm test`) is fully green (~3083 tests / 329 suites, ~5 min; `ledger-dynamodb-store` skips all its tests and can keep jest from exiting — kill it if the summary never prints).
+The MCMC kernel is validated and the fast suite (`npm test`) is fully green (~3091 tests / 329 suites, ~5 min; `ledger-dynamodb-store` skips all its tests and can keep jest from exiting — kill it if the summary never prints).
 Four env-dependent suites are now EXCLUDED from the default run (they failed on optional setup, never on kernel
 changes — the chronic "4 failed suites" noise): `benchmarks.test` (needs fixtures on disk), `ledger-sqlite-store`
 (needs the `better-sqlite3` native binding), `mcp-server` (needs the `@modelcontextprotocol/sdk` dev-dep), and
@@ -269,6 +269,25 @@ Recent landmarks (do **not** re-open these as if open — they are done):
   runMCMC: **0 selection/accept mismatches, final exch/freq + branch lengths BIT-IDENTICAL, GTR ×
   alignBranch co-sampling final MSA BIT-IDENTICAL** (GTR's single-class Q drives the align profile
   correctly — the mixture-profile gap does NOT apply to GTR). Adversarial-review-gated. rust-port.md §15.
+- **★ GTR block-Gibbs × +I/+Γ rate MIXTURE — SHIPPED (2026-09-26, spec-first); a coherent NEW capability
+  the reference lacked (it silently ran an incoherent single-class E-step on a blocky matrix).** When a
+  GTR generator is composed with a rate mixture, `tkf92ParamsFromState` folds it into a BLOCKY `params.sub`;
+  the Holmes-Rubin E-step must POOL the shared-ρ/π sufficient statistics across rate classes — `N_ij=Σ_c
+  N^(c)_ij` (summed counts), `T̃_i=Σ_c s_c·T^(c)_i` (RATE-weighted dwell), `r_x=Σ_c r^(c)_x` (summed root
+  occupancy), with the invariant class (`s=0`) dropping out of the substitution stats — and the freq/exch
+  conditionals read the BASE Q/π, not the augmented block-diagonal. LaTeX `\secref{gtrmixgibbs}` (substitution
+  appendix; `\eqref{eq:gtrmixpool}`; the rate scale `s_c` recovered as the equilibrium-flux ratio, matching
+  both tiers bit-for-bit). TS: `holmesRubinGtrMixtureEStep` + `gtr-blockgibbs.ts` `foldedStats` (single-class
+  ⇒ the ordinary `holmesRubinEStepAuto`, byte-identical; mixture ⇒ the pooled E-step). Rust:
+  `holmes_rubin.rs` `holmes_rubin_mixture_estep` (port of `holmesRubinMixtureEStep`, per-class responsibility
+  weighting, branch-accumulation in TS `columnEigContribs` order) + `engine.rs`
+  `engine_holmes_rubin_estep_gtrmix` (pooling) + `hr_estep_gated` (gates the 4 GTR-arm E-step calls on
+  `sub.mix.is_trivial()`). DB by the reverse-E-step firewall (the pooling affects mixing, not the stationary
+  law — like the single-class GTR + CAT-GTR moves). Gates: pooled-aggregation reduction (identical rate-1
+  classes → single-class; s_c recovery + rate-weighted dwell vs a manual reference); **GTR freq+exch chain
+  under {+Γ, +I+Γ} × 4/6/8-taxon × DNA/protein vs runMCMC = 0 selection/accept mismatches, final exch/freq +
+  branch lengths BIT-IDENTICAL, maxHRΔ≤7.82e-14** (N=120 ⇒ the K/S adaptation fires). Single-class 185/185
+  parity + 84 GTR/holmes + mcmc.test byte-identical. rust-port.md §15.
 - **★ serde_json `float_roundtrip` — whole-class wasm-boundary bit-identity fix (2026-09-25).** The
   DEFAULT serde_json f64 parser is ≤1 ULP lossy; `features=["float_roundtrip"]` (rust/Cargo.toml) makes
   every float crossing the wasm boundary as JSON (HistoryData branch lengths, `*_json` configs, GTR
@@ -324,8 +343,7 @@ Recent landmarks (do **not** re-open these as if open — they are done):
   +pInvSlide+alphaSlide under +I+Γ, N=100, 4/6/8×DNA/protein) — the mixture is SAMPLED (p_inv 0.2→~0.7,
   α 0.5→1.86) so reattachMtm's weight + attach track a CHANGING `params.sub`: final (p_inv,α)+branch
   lengths+MSA all Δ=0.00e+0, maxHRΔ≤8.53e-14. `doc/findings/rust-port-reattachmtm-invariant-class-loghr-2026-09-25.md`; rust-port.md §15.
-- **Remaining P2:** GTR × +I/+Γ mixture (a separate deferred combination — GTR block-Gibbs interacting with
-  a +I/+Γ rate mixture); the carried-CLV peel's degree-2 invariant-block ROOT-CAUSE repair (a
+- **Remaining P2:** the carried-CLV peel's degree-2 invariant-block ROOT-CAUSE repair (a
   perf-recovery — the fix disables the peel where it's wrong, doesn't repair it); non-default kappaRange;
   IUPAC/mixtures; the `minimalRealignEnvelope` opt-in (Part-2, not a CLI-default); burnIn>0 adaptation; a
   fixed shared summation order for byte-identical audit parity (→ P3, the runner + native CLI in Rust).
@@ -2185,6 +2203,7 @@ The LaTeX document (`doc/tex/main.tex`) is the algorithmic specification. Sectio
 | **Partitioned models** (Appendix K, `\secref{partitionrate}` / `\secref{partitionunlinked}`, `\eqref{eq:partitionratelik}` / `partitionunlinkedlik`) | given-label per-column category → per-category relative rate (linked) or own GTR (unlinked) | `substmodels/partition-rate.ts`: `partitionRatePrior`, `partitionedLogSub`, `partitionedUnlinkedLogSub`, `perCategorySimplexSlideOperator` (`--partition` / `--partition-model unlinked-gtr`) |
 | **Rate4Site per-site rate** (Appendix K, `\secref{rate4site}`, `\eqref{eq:rate4siteposterior}`/`rate4sitemean`) | empirical-Bayes per-site relative-rate posterior over the +Γ grid (conservation score); pure trace readout | `substmodels/rate4site.ts`: `buildRate4SiteConfig`, `rate4SitePosterior` (`--rate4site`, `site-quantity` report) |
 | **MutSel codon model** (Appendix K, `\secref{mutsel}`, `\eqref{eq:mutselrate}`/`mutselstationary`) | mutation × selection: `Q_ij = μ_ij·S_ij`, HKY mutation × Halpern-Bruno fixation on per-AA fitness; π ∝ π^mut·e^F | `substmodels/mutsel.ts`: `buildMutSelRateMatrix`, `fixationTerm`, `mutSelPrior` (`'substitution-felsenstein'` override; `--sample-mutsel`) |
+| **GTR block-Gibbs under a rate mixture** (Appendix K, `\secref{gtrmixgibbs}`, `\eqref{eq:gtrmixpool}`/`gtrmixexch`/`gtrmixfreq`) | shared-ρ/π GTR under +Γ/+I: pool Holmes-Rubin stats across rate classes (N summed, T̃ rate-weighted, r summed) into the freq/exch conditionals; invariant class (s=0) drops out | `substmodels/holmes-rubin.ts`: `holmesRubinGtrMixtureEStep`; `substmodels/gtr-blockgibbs.ts`: `foldedStats` (mixture-aware `freqBlockGibbs`/`exchBlockGibbs`); Rust `holmes_rubin.rs`: `holmes_rubin_mixture_estep`, `engine.rs`: `engine_holmes_rubin_estep_gtrmix`/`hr_estep_gated` |
 | TKF91 joint pair HMM matrix (sec "The TKF91 joint pair HMM transition matrix") | `\tkfonejointpairmatrix` | `tkf.ts`: `buildTKF91JointMatrix(probs)` |
 | TKF91 conditional WFST matrix (sec "The TKF91 conditional WFST transition matrix") | `\tkfonecondpairmatrix` | `tkf.ts`: `buildTKF91CondMatrix(probs)` |
 | TKF91 triad HMM (sec "The TKF91 triad HMM") | `\tkfonetriadhmm` | `tkf.ts`: built internally by `TriadHMM` constructor at r=0 |

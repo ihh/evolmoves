@@ -1042,6 +1042,115 @@ describe('P2 (GTR exchBlockGibbs) — Rust engine GTR exchangeability sampling =
   }
 });
 
+// P2 (GTR × +Γ/+I+Γ mixture) — the GTR block-Gibbs freq + exch moves under a rate MIXTURE
+// (\secref{gtrmixgibbs}).  A GTR generator composed with +Γ/+I folds into a BLOCKY params.sub; the
+// Holmes–Rubin E-step must POOL the per-class stats (N summed, T̃ rate-weighted, r summed) and the
+// conditionals read the BASE Q/π.  Engine: hr_estep_gated → engine_holmes_rubin_estep_gtrmix when
+// sub.mix is non-trivial.  Mixture FIXED (pInv/alpha weight 0) to isolate the GTR-mixture E-step;
+// mix slots seeded via resumeExtra (no rng), gtr slots via the term's init (no rng) ⇒ streams synced.
+describe('P2 (GTR × mixture) — GTR freq+exch block-Gibbs under +Γ / +I+Γ == real runMCMC', () => {
+  const mod = getWasmModuleSync() as unknown as { engine_move_chain?: (...a: unknown[]) => string } | null;
+  if (!mod || typeof mod.engine_move_chain !== 'function') {
+    test.skip('WASM engine_move_chain unavailable — build with `npm run build:wasm`', () => {});
+    return;
+  }
+  const SEED = 33127, N = 120, ALPHA = 0.5, K = 4, P_INV = 0.2;
+  const A_PI = 1, A_RHO = 1, B_RHO = 1, FREQ_K = 4, FREQ_S = 4, EXCH_K = 8;
+  const gtrInit = (rm: DenseRateMatrix) => {
+    const k = rm.getSize();
+    const numExch = (k * (k - 1)) / 2;
+    const exch = Array.from({ length: numExch }, (_, i) => 0.5 + ((i * 5) % 9) * 0.2);
+    const raw = Array.from({ length: k }, (_, i) => 1 + ((i * 3) % 7) * 0.4);
+    const s = raw.reduce((a, b) => a + b, 0);
+    return { k, exch, freq: raw.map((v) => v / s) };
+  };
+  const MIXES: Array<{ tag: string; pInv: number }> = [{ tag: '+Γ', pInv: 0 }, { tag: '+I+Γ', pInv: P_INV }];
+  for (const mix of MIXES) {
+    for (const cse of CASES) {
+      test(`${cse.name} × ${mix.tag}: ${N}-iter treeScale+branchSlide+exch+freq block-Gibbs matches runMCMC`, async () => {
+        const h0 = cse.hist();
+        const rm = cse.rm();
+        const { k, exch, freq } = gtrInit(rm);
+        const base: TKF92Params = { sub: rm, indel: INDEL };
+        const resumeExtra = new Map<string, StateSlot>([
+          ['rates.gammaAlpha', { kind: 'RealArray', value: [ALPHA] }],
+          ['rates.gammaK', { kind: 'RealArray', value: [K] }],
+        ]);
+        if (mix.pInv > 0) resumeExtra.set('rates.invariantFraction', { kind: 'RealArray', value: [mix.pInv] });
+        // priorTerms in the engine's term-op order (pinv, alpha, then gtr exch/freq); mixture moves weight 0 (fixed).
+        const priorTerms = mix.pInv > 0
+          ? [invariableSitesPrior({ pInvOpWeight: 0 }), gammaIidRateMixture({ K, alphaOpWeight: 0 }), gtrBlockGibbsPrior(base, { init: { exchangeabilities: exch, frequencies: freq }, normalize: true, freqWeight: 1, exchWeight: 1, aPi: A_PI, aRho: A_RHO, bRho: B_RHO, freqBlockSize: FREQ_K, freqConc: FREQ_S, blockSize: EXCH_K })]
+          : [gammaIidRateMixture({ K, alphaOpWeight: 0 }), gtrBlockGibbsPrior(base, { init: { exchangeabilities: exch, frequencies: freq }, normalize: true, freqWeight: 1, exchWeight: 1, aPi: A_PI, aRho: A_RHO, bRho: B_RHO, freqBlockSize: FREQ_K, freqConc: FREQ_S, blockSize: EXCH_K })];
+        const rec: { moveType: string; logHR: number; accepted: boolean }[] = [];
+        const result = await runMCMC(h0, {
+          seed: SEED, numIterations: N, params: base,
+          moveWeights: { treeScale: 1, branchSlide: 1 },
+          priorTerms, resumeExtra,
+          thinning: 1, burnIn: 0, logScaleBound: 0.1, skipSampledHistoriesStorage: true,
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+          onProposal: (_a: any, _b: any, _iter: number, moveType: string, accepted: boolean, _c: any, _d: any, logHR?: number) => {
+            rec.push({ moveType, logHR: logHR ?? -Infinity, accepted });
+          },
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        } as any);
+        expect(rec.length).toBe(N);
+        const subModelJson = JSON.stringify({
+          p_inv: mix.pInv, gamma_alpha: ALPHA, gamma_k: K,
+          has_invariable: mix.pInv > 0, w_pinv: 0, p_inv_sigma: 0.5, beta_a: 1, beta_b: 1,
+          has_gamma: true, w_alpha: 0, alpha_sigma: 0.3, alpha_prior_rate: 1,
+        });
+        const gtrModelJson = JSON.stringify({
+          exch, freq, normalize: true,
+          w_freq: 1, freq_k: FREQ_K, freq_s: FREQ_S, a_pi: A_PI,
+          w_exch: 1, exch_k: EXCH_K, a_rho: A_RHO, b_rho: B_RHO,
+        });
+        const { q, pi } = qFlatAndPi(rm);
+        const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, subModelJson, gtrModelJson)) as {
+          trace: { move_type: number; log_hr: number; accepted: boolean }[];
+          final_branch_lengths: [number, number, number][];
+          final_gtr: [number[], number[]] | null;
+        };
+        expect(out.trace.length).toBe(N);
+        const mtName = (t: number) => (t === 0 ? 'treeScale' : t === 1 ? 'branchSlide' : 'termOperator');
+        let maxHR = 0, mtMismatch = 0, accMismatch = 0, nExch = 0, nFreq = 0, nAcc = 0;
+        for (let i = 0; i < N; i++) {
+          if (mtName(out.trace[i].move_type) !== rec[i].moveType) mtMismatch++;
+          if (out.trace[i].accepted !== rec[i].accepted) accMismatch++;
+          if (Number.isFinite(out.trace[i].log_hr) && Number.isFinite(rec[i].logHR)) maxHR = Math.max(maxHR, Math.abs(out.trace[i].log_hr - rec[i].logHR));
+          else if (Number.isFinite(out.trace[i].log_hr) !== Number.isFinite(rec[i].logHR)) accMismatch++;
+          if (out.trace[i].move_type === 14) nExch++;
+          else if (out.trace[i].move_type === 15) nFreq++;
+          if (out.trace[i].accepted) nAcc++;
+        }
+        const tsExch = result.finalExtra.get('gtr.exchangeabilities')!.value as number[];
+        const tsFreq = result.finalExtra.get('gtr.frequencies')!.value as number[];
+        let maxExch = 0, maxFreq = 0;
+        for (let i = 0; i < exch.length; i++) maxExch = Math.max(maxExch, Math.abs(out.final_gtr![0][i] - tsExch[i]));
+        for (let i = 0; i < k; i++) maxFreq = Math.max(maxFreq, Math.abs(out.final_gtr![1][i] - tsFreq[i]));
+        const rustBL = new Map<string, number>();
+        for (const [a, b, val] of out.final_branch_lengths) rustBL.set(`${a},${b}`, val);
+        let maxBL = 0;
+        for (const bk of result.finalHistory.tree) { const [a, b] = parseBranch(bk); maxBL = Math.max(maxBL, Math.abs((rustBL.get(`${a},${b}`) ?? NaN) - result.finalHistory.branchLength.get(bk)!)); }
+        // eslint-disable-next-line no-console
+        console.log(`[engine-gtr-mix ${mix.tag} ${cse.name}] N=${N} exch=${nExch} freq=${nFreq} accepted=${nAcc} mtMismatch=${mtMismatch} accMismatch=${accMismatch} maxHRΔ=${maxHR.toExponential(2)} maxExchΔ=${maxExch.toExponential(2)} maxFreqΔ=${maxFreq.toExponential(2)} maxBLΔ=${maxBL.toExponential(2)}`);
+        expect(mtMismatch).toBe(0);
+        expect(accMismatch).toBe(0);
+        expect(maxHR).toBeLessThan(1e-9);   // per-move logHR (pooled mixture E-step + reverse-E-step firewall) matches
+        expect(maxExch).toBeLessThan(1e-9); // final sampled exchangeabilities bit-identical
+        expect(maxFreq).toBeLessThan(1e-9); // final sampled frequencies bit-identical
+        expect(maxBL).toBeLessThan(1e-9);
+        expect(nExch).toBeGreaterThan(0);
+        expect(nFreq).toBeGreaterThan(0);
+        // non-vacuity: the sampler moved the GTR params off the fixed start under the mixture.
+        let moved = 0;
+        for (let i = 0; i < k; i++) moved += Math.abs(tsFreq[i] - freq[i]);
+        for (let i = 0; i < exch.length; i++) moved += Math.abs(tsExch[i] - exch[i]);
+        expect(moved).toBeGreaterThan(1e-6);
+      });
+    }
+  }
+});
+
 // P2 (mixture × align/topology) — every align + topology move's PROPOSAL scoring under an ACTIVE +Γ
 // mixture, on a MIXED chain (treeScale + branchSlide + the move) reaching EVOLVED histories.  The
 // emission profile (logHistoryRootPSWM) + emission tables run over the C·A AUGMENTED alphabet (matching

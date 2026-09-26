@@ -791,6 +791,29 @@ DIVERGENCE = a real input makes Rust ≠ runMCMC (must fix or defer-by-name). Or
   repair of the carried-CLV up-down peel's degree-2 invariant-block handling (a perf-recovery task — the fix
   disables the peel where it is wrong, it does not repair the peel); degree>3 multifurcation under +I is not
   exercised (`degree-2 ∨ empty-seq` is the characterised trigger).
+- **[GTR × mixture] GTR block-Gibbs under a +I/+Γ rate mixture — SHIPPED bit-identical (2026-09-26,
+  spec-first); a coherent NEW capability, not a port (the TS reference silently ran an incoherent
+  single-class E-step on a blocky matrix).** GTR composed with +Γ/+I folds into a BLOCKY `params.sub`; the
+  Holmes-Rubin E-step must POOL the shared-ρ/π sufficient statistics across rate classes — `N_ij=Σ_c
+  N^(c)_ij`, `T̃_i=Σ_c s_c·T^(c)_i` (RATE-weighted dwell), `r_x=Σ_c r^(c)_x` — with the invariant class
+  (`s=0`) dropping out, and the freq/exch conditionals reading the BASE Q/π (LaTeX `\secref{gtrmixgibbs}`,
+  `\eqref{eq:gtrmixpool}`; `s_c` recovered as the equilibrium-flux ratio, identical on both tiers).  **TS**
+  (the reference, made coherent): `holmesRubinGtrMixtureEStep` (`holmes-rubin.ts`) + `gtr-blockgibbs.ts`
+  `foldedStats` — single-class ⇒ the ordinary `holmesRubinEStepAuto` (byte-identical to the pre-mixture
+  path), mixture ⇒ the pooled E-step over the base Q.  **Rust**: `holmes_rubin.rs`
+  `holmes_rubin_mixture_estep` (port of TS `holmesRubinMixtureEStep` — per-class prep + `columnEigContribs`
+  with the branch-accumulation in `outInto`-insertion order, responsibility weighting `γ_c=exp(logW_c+logZ_c
+  −logZmix)`) + `engine.rs` `engine_holmes_rubin_estep_gtrmix` (builds the per-class scaled generators the
+  `build_felsenstein_params_mixture` way, recovers `s_c`, pools) + `hr_estep_gated` (gates the 4 GTR-arm
+  E-step calls on `sub.mix.is_trivial()`).  DB by the reverse-E-step firewall (the pooling affects mixing,
+  not the stationary law — like the single-class GTR + CAT-GTR moves).  **Gates:** pooled-aggregation
+  reduction (`substmodels-holmes-rubin-mixture.test.ts`: identical rate-1 classes → single-class; `s_c`
+  recovery + rate-weighted-dwell vs a manual `{Q,2Q}` reference); a `P2 (GTR × mixture)` gate — GTR freq+exch
+  chain under `{+Γ, +I+Γ}` × 4/6/8-taxon × DNA/protein vs runMCMC = 0 selection/accept mismatches, final
+  exch/freq + branch lengths bit-identical, maxHRΔ ≤ 7.82e-14 (N=120 ⇒ the K/S adaptation fires).  Full
+  `engine-logsub-parity` 185/185; 84 GTR/holmes + `mcmc.test` + 82 cargo byte-identical.  **Deferred
+  (named):** GTR × mixture combined with the C-mixture profile sampler (a distinct model); mixture-aware GTR
+  under Mode-2 dated trees (→ task #29).
 - **[realign −∞ divergence] RETRACTED (2026-09-25) — was two test-config omissions, NOT an engine bug.**
   The earlier "pre-existing single-class realign −∞ divergence" (finite engine logHR vs TS −∞ on evolved
   histories) was a REPRO ARTIFACT: the repro/gate omitted (1) `bandWidth: Infinity` — a required

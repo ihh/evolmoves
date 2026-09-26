@@ -632,6 +632,130 @@ fn engine_holmes_rubin_estep(
     )
 }
 
+/// Expected substitution rate of a generator at equilibrium: `Σ_i π_i·(−M_ii)` (i ascending — the
+/// summation order matched to TS `equilibriumRate` in `holmes-rubin.ts` for bit-identity).
+fn equilibrium_rate(m: &[f64], pi: &[f64], a: usize) -> f64 {
+    let mut s = 0.0;
+    for i in 0..a {
+        s += pi[i] * (-m[i * a + i]);
+    }
+    s
+}
+
+/// Mixture-aware GTR Holmes–Rubin E-step: the SHARED-ρ/π pooled statistics of `\secref{gtrmixgibbs}`
+/// (`\eqref{eq:gtrmixpool}`).  Base generator `base_q` + equilibrium `pi`; the rate mixture `mix`
+/// supplies per-class weights + scales.  Builds each class generator `s_c·Q_base` the SAME way as
+/// [`build_felsenstein_params_mixture`] (off-diagonals ×s, `setNegativeDiagonal`; invariant ⇒ zero),
+/// recovers `s_c` as the equilibrium-flux ratio (matching TS `holmesRubinGtrMixtureEStep` bit-for-bit,
+/// 0 for the invariant class), runs [`holmes_rubin_mixture_estep`], and pools: `N_ij=Σ_c N^(c)_ij`,
+/// `T̃_i=Σ_c s_c·T^(c)_i`, `r_x=Σ_c r^(c)_x`.  Returns the base-alphabet `HrResult` the GTR conditionals
+/// consume with the BASE Q/π.  Only reached when the mixture is non-trivial (`sub.mix.is_trivial()`
+/// ⇒ the single-class [`engine_holmes_rubin_estep`] path, byte-identical to the pre-mixture code).
+/// The GTR block-Gibbs E-step, mixture-gated: a trivial mixture uses the single-class
+/// [`engine_holmes_rubin_estep`] (byte-identical to the pre-mixture path); a +I/+Γ mixture uses the
+/// pooled [`engine_holmes_rubin_estep_gtrmix`] (`\secref{gtrmixgibbs}`).
+fn hr_estep_gated(h: &History, q: &[f64], pi: &[f64], mix: &MixtureCfg) -> crate::holmes_rubin::HrResult {
+    if mix.is_trivial() {
+        engine_holmes_rubin_estep(h, q, pi)
+    } else {
+        engine_holmes_rubin_estep_gtrmix(h, q, pi, mix)
+    }
+}
+
+fn engine_holmes_rubin_estep_gtrmix(h: &History, base_q: &[f64], pi: &[f64], mix: &MixtureCfg) -> crate::holmes_rubin::HrResult {
+    let a = pi.len();
+    let blocks = mix.blocks();
+    let rate_base = equilibrium_rate(base_q, pi, a);
+    let mut class_q: Vec<Vec<f64>> = Vec::with_capacity(blocks.len());
+    let mut class_w: Vec<f64> = Vec::with_capacity(blocks.len());
+    let mut scale: Vec<f64> = Vec::with_capacity(blocks.len());
+    for b in &blocks {
+        class_w.push(b.weight);
+        match b.kind {
+            RateBlockKind::Invariant => {
+                class_q.push(vec![0.0f64; a * a]); // exp(0·t)=I ⇒ no substitutions; rate 0 ⇒ drops out
+                scale.push(0.0);
+            }
+            RateBlockKind::Scaled(s) => {
+                let mut sq = vec![0.0f64; a * a];
+                for i in 0..a {
+                    let mut diag = 0.0f64;
+                    for jj in 0..a {
+                        if i != jj {
+                            let v = base_q[i * a + jj] * s;
+                            sq[i * a + jj] = v;
+                            diag -= v;
+                        }
+                    }
+                    sq[i * a + i] = diag;
+                }
+                scale.push(equilibrium_rate(&sq, pi, a) / rate_base); // == s (recovered identically to TS)
+                class_q.push(sq);
+            }
+        }
+    }
+    // CSR pack (identical to `engine_holmes_rubin_estep`): tree orientation + BuildMSA columns/residues.
+    let nodes = get_tree_nodes(&h.tree);
+    let n_nodes = (nodes.iter().copied().max().unwrap_or(0) as usize) + 1;
+    let root_hr = choose_root_hr(&h.tree);
+    let dir_hr = directed_topology(&h.tree, root_hr);
+    let mut parent_of = vec![-1i32; n_nodes];
+    for (&c, &p) in &dir_hr.parent {
+        parent_of[c as usize] = p as i32;
+    }
+    let mut branch_len = vec![0.0f64; n_nodes];
+    for c in 0..n_nodes {
+        if parent_of[c] >= 0 {
+            let bk = make_branch_key(parent_of[c] as Node, c as Node);
+            branch_len[c] = *h.branch_length.get(&bk).unwrap_or(&0.0);
+        }
+    }
+    let root_c = canonical_root(&h.tree);
+    let dir_c = directed_topology(&h.tree, root_c);
+    let post_c = postorder(&h.tree, root_c);
+    let msa = build_msa(h, root_c, &dir_c, &post_c);
+    let mut col_offsets = vec![0u32];
+    let mut col_nodes: Vec<u32> = Vec::new();
+    let mut res_offsets = vec![0u32];
+    let mut res_nodes: Vec<u32> = Vec::new();
+    let mut res_obs: Vec<i32> = Vec::new();
+    for col in &msa {
+        for &(n, _pos) in col {
+            col_nodes.push(n as u32);
+        }
+        col_offsets.push(col_nodes.len() as u32);
+        for &(n, pos) in col {
+            if let Some(seq) = h.seqs.get(&n) {
+                if pos < seq.len() {
+                    res_nodes.push(n as u32);
+                    res_obs.push(seq[pos] as i32);
+                }
+            }
+        }
+        res_offsets.push(res_nodes.len() as u32);
+    }
+    let n_columns = msa.len();
+    let (log_l, per_class) = crate::holmes_rubin::holmes_rubin_mixture_estep(
+        a, &class_q, &class_w, pi, n_nodes, &parent_of, &branch_len, &col_offsets, &col_nodes,
+        &res_offsets, &res_nodes, &res_obs, n_columns,
+    );
+    // Pool: N_ij summed, T̃_i RATE-weighted, r_x summed (`\eqref{eq:gtrmixpool}`).
+    let mut ti = vec![0.0f64; a];
+    let mut root_occ = vec![0.0f64; a];
+    let mut nij = vec![0.0f64; a * a];
+    for (c, pc) in per_class.iter().enumerate() {
+        let sc = scale[c];
+        for i in 0..a {
+            ti[i] += sc * pc.ti[i];
+            root_occ[i] += pc.root_occ[i];
+            for jj in 0..a {
+                nij[i * a + jj] += pc.nij[i * a + jj];
+            }
+        }
+    }
+    crate::holmes_rubin::HrResult { log_l, ti, root_occ, nij }
+}
+
 /// WASM/test entry: the engine-side Holmes-Rubin E-step from a serialized History + generator, as
 /// `[Ti(A) ‖ rootOcc(A) ‖ Nij(A·A row-major)]` (length `A·(A+2)`).  Parity target: TS
 /// `holmesRubinEStepAuto(h, buildGtrRateMatrix(...))`.  Empty on a malformed payload.
@@ -5217,7 +5341,7 @@ impl EngineState {
                 let a = pi.len();
                 let (a_rho, b_rho) = (gm.a_rho, gm.b_rho);
                 let pairs = crate::block_gibbs::exch_pairs(a);
-                let st = engine_holmes_rubin_estep(history, q, pi);
+                let st = hr_estep_gated(history, q, pi, &sub_snap.mix);
                 let blk = crate::block_gibbs::pick_block(pairs.len(), gm.exch_k, rng);
                 // exch cond given E-step stats + frequencies π (freq unchanged by an exch move ⇒ π'=π).
                 let cond = |e: usize, ti: &[f64], nij: &[f64], pv: &[f64]| -> (f64, f64) {
@@ -5227,7 +5351,7 @@ impl EngineState {
                 let mut exch_new = gm.exch.clone();
                 crate::block_gibbs::sample_gamma_block_into(&mut exch_new, &blk, |e| cond(e, &st.ti, &st.nij, pi), rng);
                 let q_prime = crate::block_gibbs::build_gtr_q(&exch_new, &gm.freq, gm.normalize);
-                let st_new = engine_holmes_rubin_estep(history, &q_prime, pi);
+                let st_new = hr_estep_gated(history, &q_prime, pi, &sub_snap.mix);
                 let log_q_fwd = crate::block_gibbs::gamma_block_log_q(&blk, &exch_new, |e| cond(e, &st.ti, &st.nij, pi));
                 let log_q_rev = crate::block_gibbs::gamma_block_log_q(&blk, &gm.exch, |e| cond(e, &st_new.ti, &st_new.nij, pi));
                 let raw_hr = log_q_rev - log_q_fwd;
@@ -5257,14 +5381,14 @@ impl EngineState {
                 let a = pi.len();
                 let a_pi = gm.a_pi;
                 let s_conc = gm.freq_s;
-                let st = engine_holmes_rubin_estep(history, q, pi);
+                let st = hr_estep_gated(history, q, pi, &sub_snap.mix);
                 let blk = crate::block_gibbs::pick_block(a, gm.freq_k, rng);
                 let alpha_fwd =
                     crate::block_gibbs::uniformization_alpha(a, a_pi, &st.ti, &st.root_occ, &st.nij, q, pi);
                 let (pi_new, q_cur_prop, q_new_prop) =
                     crate::block_gibbs::propose_freq_sub_simplex(pi, &blk, s_conc, &alpha_fwd, rng);
                 let q_prime = crate::block_gibbs::build_gtr_q(&gm.exch, &pi_new, gm.normalize);
-                let st_new = engine_holmes_rubin_estep(history, &q_prime, &pi_new);
+                let st_new = hr_estep_gated(history, &q_prime, &pi_new, &sub_snap.mix);
                 let alpha_rev = crate::block_gibbs::uniformization_alpha(
                     a, a_pi, &st_new.ti, &st_new.root_occ, &st_new.nij, &q_prime, &pi_new,
                 );

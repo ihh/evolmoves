@@ -19,7 +19,8 @@ import { type Move } from '../moves/move';
 import { type MoveDescriptor } from '../moves/move-descriptor';
 import { Real , Util } from '../mathutil';
 import { holmesRubinEStepAuto } from '../wasm/holmes-rubin-wasm';
-import { HolmesRubinStats } from './holmes-rubin';
+import { HolmesRubinStats, holmesRubinGtrMixtureEStep } from './holmes-rubin';
+import { DenseRateMatrix, BlockyRateMatrix, RateMatrix } from '../submat';
 import { History } from '../history';
 import { logDirichletDensity } from './gtr';
 import {
@@ -32,20 +33,44 @@ import {
 function exchPairs(A: number): [number, number][] { const P: [number, number][] = []; for (let i = 0; i < A; i++) for (let j = i + 1; j < A; j++) P.push([i, j]); return P; }
 
 const NO_SLOT: Real[] = [];
-type EStepCache = (h: History, exKey: Real[], frKey: Real[], sub: any) => HolmesRubinStats;
-/**
- * The block move's dominant per-move cost is the Holmes–Rubin E-step; memoise it
- * by the OBJECT IDENTITY of (history, exchangeabilities array, frequencies array)
- * — all three replaced (never mutated in place) on any accepted move, so a hit
- * means the E-step inputs are byte-identical and the cached stats exact.  Keeping
- * a few entries lets BOTH the current and just-proposed state survive into the
- * next `propose()`, so a run of param-only moves pays ~1 fresh E-step/move.
- * Byte-identical to calling the E-step directly (the {@link makeRefKeyedCache}
- * facility primitive); the operators stay DB-exact.
- */
+/** Rate-MIXTURE (+Γ / +I) slots folded ON TOP of the GTR generator by `tkf92ParamsFromState`.
+ *  Stripping them yields the DENSE base GTR Q the shared-ρ/π conditionals of `\secref{gtrmixgibbs}`
+ *  use (the block-diagonal augmented matrix is NOT what the base conditionals index). */
+const RATE_MIX_SLOTS = ['rates.gammaAlpha', 'rates.gammaK', 'rates.invariantFraction'];
+
+/** The cache is the {@link makeRefKeyedCache} primitive: `(keyParts, compute) → stats`, keyed by the
+ *  OBJECT IDENTITY of the key parts (all slot arrays are replaced, never mutated, on an accepted move,
+ *  so a hit means byte-identical inputs and exact cached stats).  Shared by both operators. */
+type EStepCache = (keys: unknown[], compute: () => HolmesRubinStats) => HolmesRubinStats;
 function makeEStepCache(): EStepCache {
   const cache = makeRefKeyedCache<HolmesRubinStats>();
-  return (h, ex, fr, sub) => cache([h, ex, fr], () => holmesRubinEStepAuto(h, sub));
+  return (keys, compute) => cache(keys, compute);
+}
+
+/** Fold the state to `{ base GTR Q, Holmes–Rubin stats }` — mixture-aware (`\secref{gtrmixgibbs}`).
+ *  Single class ⇒ the folded `params.sub` IS the dense base Q and the E-step is the ordinary
+ *  single-class {@link holmesRubinEStepAuto} (byte-identical to the pre-mixture code path).  Under a
+ *  rate MIXTURE (`params.sub` blocky, C>1) the base Q is recovered by stripping the rate-mixture slots
+ *  and the stats are the POOLED per-class statistics of {@link holmesRubinGtrMixtureEStep}.  The
+ *  conditionals always read π/Q off the returned `subBase` (the base generator), never the augmented
+ *  block-diagonal matrix.  The E-step cache key includes the mixture slots so an interleaved
+ *  pInvSlide/alphaSlide (which changes the mixture but not exch/freq) never returns stale stats. */
+function foldedStats(h: History, extra: Map<string, StateSlot>, base: TKF92Params, eStep: EStepCache): { subBase: DenseRateMatrix; stats: HolmesRubinStats } {
+  const subCur = tkf92ParamsFromState(extra, base).sub as RateMatrix;
+  const exArr = (extra.get('gtr.exchangeabilities')?.value as Real[]) ?? NO_SLOT;
+  const frArr = (extra.get('gtr.frequencies')?.value as Real[]) ?? NO_SLOT;
+  if (subCur.getNumClasses() <= 1) {
+    const subBase = subCur as DenseRateMatrix;
+    return { subBase, stats: eStep([h, exArr, frArr], () => holmesRubinEStepAuto(h, subBase)) };
+  }
+  const stripped = new Map(extra);
+  for (const k of RATE_MIX_SLOTS) stripped.delete(k);
+  const subBase = tkf92ParamsFromState(stripped, base).sub as DenseRateMatrix;
+  const ga = (extra.get('rates.gammaAlpha')?.value as Real[]) ?? NO_SLOT;
+  const iv = (extra.get('rates.invariantFraction')?.value as Real[]) ?? NO_SLOT;
+  const gk = (extra.get('rates.gammaK')?.value as Real[]) ?? NO_SLOT;
+  const stats = eStep([h, exArr, frArr, ga, iv, gk], () => holmesRubinGtrMixtureEStep(h, subCur as BlockyRateMatrix, subBase));
+  return { subBase, stats };
 }
 
 export interface GtrBlockGibbsOpts {
@@ -104,24 +129,21 @@ class ExchBlockOperator implements Move {
   propose(state: ChainState, rng: () => number): { proposed: ChainState; logHR: Real } {
     const slot = state.extra.get('gtr.exchangeabilities');
     if (!slot) throw new Error('exchBlockGibbs: gtr.exchangeabilities slot absent');
-    const exKey = slot.value as Real[];                                  // stored array = cache key (replaced on accept)
-    const frKey = (state.extra.get('gtr.frequencies')?.value as Real[]) ?? NO_SLOT;
-    const exch = exKey.slice();
-    const subCur = tkf92ParamsFromState(state.extra, this.base).sub as any;   // folded Q (normalised iff slot set)
-    const pi = subCur.getEqmProbs() as Real[];
-    const stats = this.eStep(state.history, exKey, frKey, subCur);
+    const exch = (slot.value as Real[]).slice();
+    // Fold to the BASE GTR Q + (mixture-pooled, if a rate mixture is active) Holmes–Rubin stats.
+    const cur = foldedStats(state.history, state.extra, this.base, this.eStep);
+    const pi = cur.subBase.getEqmProbs() as Real[];                          // base π (never the augmented C·A)
     // pick K distinct pairs; sample each from its forward Gamma conditional
     const blk = pickBlock(this.PAIRS.length, this.K, rng);
     const exchNew = exch.slice();
-    sampleGammaBlockInto(exchNew, blk, e => this.cond(e, stats, pi), rng);
+    sampleGammaBlockInto(exchNew, blk, e => this.cond(e, cur.stats, pi), rng);
     const patched = new Map(state.extra);
     patched.set('gtr.exchangeabilities', { kind: 'RealArray', value: exchNew });
     const proposed: ChainState = { history: state.history, extra: patched };
-    const subNew = tkf92ParamsFromState(patched, this.base).sub as any;
-    const piNew = subNew.getEqmProbs() as Real[];
-    const statsNew = this.eStep(state.history, exchNew, frKey, subNew);       // proposed exch; freq unchanged → hit next move if accepted
-    const logQfwd = gammaBlockLogQ(blk, exchNew, e => this.cond(e, stats, pi));
-    const logQrev = gammaBlockLogQ(blk, exch, e => this.cond(e, statsNew, piNew));
+    const nxt = foldedStats(state.history, patched, this.base, this.eStep);   // proposed exch; freq/mixture unchanged → hit next move if accepted
+    const piNew = nxt.subBase.getEqmProbs() as Real[];
+    const logQfwd = gammaBlockLogQ(blk, exchNew, e => this.cond(e, cur.stats, pi));
+    const logQrev = gammaBlockLogQ(blk, exch, e => this.cond(e, nxt.stats, piNew));
     // Mirror FreqBlockOperator: a sampleGamma underflow to exactly 0 makes
     // logGammaPdf's (sh−1)·log(0) = ±∞, and (+∞)−(+∞) = NaN — reject the un-scoreable
     // proposal (−∞) rather than emit NaN into the M-H test.
@@ -192,23 +214,22 @@ class FreqBlockOperator implements Move {
   propose(state: ChainState, rng: () => number): { proposed: ChainState; logHR: Real } {
     const frSlot = state.extra.get('gtr.frequencies');
     if (!frSlot) throw new Error('freqBlockGibbs: gtr.frequencies slot absent');
-    const exKey = (state.extra.get('gtr.exchangeabilities')?.value as Real[]) ?? NO_SLOT;
     const piCur = (frSlot.value as Real[]).slice();
-    const subCur = tkf92ParamsFromState(state.extra, this.base).sub as any;
-    const stCur = this.eStep(state.history, exKey, frSlot.value as Real[], subCur);
+    // Fold to the BASE GTR Q + (mixture-pooled, if a rate mixture is active) Holmes–Rubin stats;
+    // the uniformization reads the base generator M and base π (`\secref{gtrmixgibbs}`).
+    const cur = foldedStats(state.history, state.extra, this.base, this.eStep);
     // pick K distinct frequency components (partial Fisher-Yates), then resample
     // their within-block proportions from the uniformization-Dirichlet conditional
     const B = pickBlock(this.A, this.K, rng);
-    const Mcur = subCur.getMatrix();
-    const alphaFwd = uniformizationAlpha(this.A, this.aPi, stCur, (i, j) => Mcur.get([i, j]) as number, piCur);
+    const Mcur = cur.subBase.getMatrix();
+    const alphaFwd = uniformizationAlpha(this.A, this.aPi, cur.stats, (i, j) => Mcur.get([i, j]) as number, piCur);
     const { piNew, qCur, qNew } = proposeFreqSubSimplex(piCur, B, this.S, alphaFwd, rng);   // block total preserved
     const patched = new Map(state.extra);
     patched.set('gtr.frequencies', { kind: 'RealArray', value: piNew });
     const proposed: ChainState = { history: state.history, extra: patched };
-    const subNew = tkf92ParamsFromState(patched, this.base).sub as any;
-    const stNew = this.eStep(state.history, exKey, piNew, subNew);
-    const Mnew = subNew.getMatrix();
-    const alphaRev = uniformizationAlpha(this.A, this.aPi, stNew, (i, j) => Mnew.get([i, j]) as number, piNew);
+    const nxt = foldedStats(state.history, patched, this.base, this.eStep);
+    const Mnew = nxt.subBase.getMatrix();
+    const alphaRev = uniformizationAlpha(this.A, this.aPi, nxt.stats, (i, j) => Mnew.get([i, j]) as number, piNew);
     const logHR = freqSubSimplexLogQ(qCur, B, this.S, alphaRev) - freqSubSimplexLogQ(qNew, B, this.S, alphaFwd);
     // Belt-and-suspenders: a residual non-finite proposal density (e.g. a Dirichlet
     // sample component underflowing to exactly 0) is an un-scoreable proposal, not a

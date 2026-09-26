@@ -394,3 +394,403 @@ pub fn holmes_rubin_estep(
         nij,
     }
 }
+
+/// Per-class precomputation (eigenbasis + per-branch `P(t)`/`J(t)`), mirroring the head of
+/// [`holmes_rubin_estep`] / TS `prepClass`.  `pi` is SHARED across classes (a rate mixture scales
+/// the generator, not the equilibrium), so only the generator `q` differs per class.
+struct ClassPrep {
+    u: Vec<f64>,
+    sq: Vec<f64>,
+    q: Vec<f64>,
+    pb: Vec<Vec<f64>>, // keyed by child node
+    jb: Vec<Vec<f64>>,
+    log_w: f64,
+}
+fn prep_class(q: &[f64], pi: &[f64], a: usize, weight: f64, n_nodes: usize, parent_of: &[i32], branch_len: &[f64]) -> ClassPrep {
+    let (lam, u, sq) = sym_eig(q, pi, a);
+    let mut pb: Vec<Vec<f64>> = vec![Vec::new(); n_nodes];
+    let mut jb: Vec<Vec<f64>> = vec![Vec::new(); n_nodes];
+    let mut elt = vec![0.0f64; a];
+    for c in 0..n_nodes {
+        if parent_of[c] < 0 {
+            continue;
+        }
+        let t = branch_len[c];
+        for k in 0..a {
+            elt[k] = (lam[k] * t).exp();
+        }
+        let mut p = vec![0.0f64; a * a];
+        for ai in 0..a {
+            for b in 0..a {
+                let mut s = 0.0;
+                for k in 0..a {
+                    s += u[ai * a + k] * u[b * a + k] * elt[k];
+                }
+                p[ai * a + b] = (pi[b] / pi[ai]).sqrt() * s;
+            }
+        }
+        let mut j = vec![0.0f64; a * a];
+        for k in 0..a {
+            for l in 0..a {
+                j[k * a + l] = if (lam[k] - lam[l]).abs() < 1e-9 {
+                    t * elt[k]
+                } else {
+                    (elt[k] - elt[l]) / (lam[k] - lam[l])
+                };
+            }
+        }
+        pb[c] = p;
+        jb[c] = j;
+    }
+    ClassPrep { u, sq, q: q.to_vec(), pb, jb, log_w: weight.ln() }
+}
+
+/// A single induced branch's eigenbasis contribution for one class/column.
+struct BranchContrib {
+    node: usize,
+    ot: Vec<f64>,
+    it: Vec<f64>,
+    scale: f64,
+}
+/// One class's contribution for one column — the Rust port of TS `columnEigContribs`: the column
+/// log-likelihood `log_z`, the normalised root posterior, and per induced branch `(Ot, It, node,
+/// scale)` in `outInto`-insertion order (the branch-accumulation order the mixture main loop sums in,
+/// which must match TS bit-for-bit).  `log_z = −∞` ⇒ empty branches (the column is skipped upstream).
+#[allow(clippy::too_many_arguments)]
+fn column_eig_contribs(
+    prep: &ClassPrep, a: usize, pi: &[f64], ind_root: usize, post: &[u32],
+    ind_children: &[Vec<u32>], node_obs: &[i32],
+) -> (f64, Vec<f64>, Vec<BranchContrib>) {
+    let mut in_v: Vec<Vec<f64>> = vec![Vec::new(); node_obs.len()];
+    let mut log_scale_in = vec![0.0f64; node_obs.len()];
+    for &n in post {
+        let nn = n as usize;
+        let mut v = vec![1.0f64; a];
+        if ind_children[nn].is_empty() {
+            let r = node_obs[nn];
+            if r >= 0 && (r as usize) < a {
+                for x in v.iter_mut() {
+                    *x = 0.0;
+                }
+                v[r as usize] = 1.0;
+            }
+        } else {
+            for &c in &ind_children[nn] {
+                let cc = c as usize;
+                let p = &prep.pb[cc];
+                let ic = &in_v[cc];
+                for ai in 0..a {
+                    let mut s = 0.0;
+                    for b in 0..a {
+                        s += p[ai * a + b] * ic[b];
+                    }
+                    v[ai] *= s;
+                }
+            }
+        }
+        let mut sum = 0.0;
+        for ai in 0..a {
+            sum += v[ai];
+        }
+        let mut ls = 0.0;
+        if sum > 0.0 {
+            for x in v.iter_mut() {
+                *x /= sum;
+            }
+            ls = sum.ln();
+        }
+        let mut child_scale = 0.0;
+        for &c in &ind_children[nn] {
+            child_scale += log_scale_in[c as usize];
+        }
+        in_v[nn] = v;
+        log_scale_in[nn] = ls + child_scale;
+    }
+    let mut z_root = 0.0;
+    for ai in 0..a {
+        z_root += pi[ai] * in_v[ind_root][ai];
+    }
+    let log_z = z_root.ln() + log_scale_in[ind_root];
+    if !log_z.is_finite() {
+        return (log_z, vec![0.0; a], Vec::new());
+    }
+    let norm_root: Vec<f64> = (0..a).map(|ai| pi[ai] * in_v[ind_root][ai] / z_root).collect();
+
+    let mut out_into: Vec<Vec<f64>> = vec![Vec::new(); node_obs.len()];
+    let mut log_scale_into = vec![0.0f64; node_obs.len()];
+    let mut out_v: Vec<Vec<f64>> = vec![Vec::new(); node_obs.len()];
+    let mut log_scale_out = vec![0.0f64; node_obs.len()];
+    let mut msg: Vec<Vec<f64>> = vec![Vec::new(); node_obs.len()];
+    out_v[ind_root] = pi.to_vec();
+    log_scale_out[ind_root] = 0.0;
+    let mut order: Vec<usize> = Vec::new(); // branch nodes in outInto-insertion order (== TS)
+    for &n in post.iter().rev() {
+        let nn = n as usize;
+        let kids = ind_children[nn].clone();
+        for &c in &kids {
+            let cc = c as usize;
+            let p = &prep.pb[cc];
+            let ic = &in_v[cc];
+            let mut m = vec![0.0f64; a];
+            for ai in 0..a {
+                let mut s = 0.0;
+                for b in 0..a {
+                    s += p[ai * a + b] * ic[b];
+                }
+                m[ai] = s;
+            }
+            msg[cc] = m;
+        }
+        let ov = out_v[nn].clone();
+        let lso = log_scale_out[nn];
+        for &c in &kids {
+            let cc = c as usize;
+            let mut oi = vec![0.0f64; a];
+            let mut sib = 0.0;
+            for &s in &kids {
+                if s != c {
+                    sib += log_scale_in[s as usize];
+                }
+            }
+            for ai in 0..a {
+                let mut prod = ov[ai];
+                for &s in &kids {
+                    if s != c {
+                        prod *= msg[s as usize][ai];
+                    }
+                }
+                oi[ai] = prod;
+            }
+            let mut sum = 0.0;
+            for ai in 0..a {
+                sum += oi[ai];
+            }
+            let mut ls = 0.0;
+            if sum > 0.0 {
+                for x in oi.iter_mut() {
+                    *x /= sum;
+                }
+                ls = sum.ln();
+            }
+            log_scale_into[cc] = lso + sib + ls;
+            let p = &prep.pb[cc];
+            let mut ovc = vec![0.0f64; a];
+            for b in 0..a {
+                let mut s = 0.0;
+                for ai in 0..a {
+                    s += oi[ai] * p[ai * a + b];
+                }
+                ovc[b] = s;
+            }
+            let mut sum2 = 0.0;
+            for b in 0..a {
+                sum2 += ovc[b];
+            }
+            let mut ls2 = 0.0;
+            if sum2 > 0.0 {
+                for x in ovc.iter_mut() {
+                    *x /= sum2;
+                }
+                ls2 = sum2.ln();
+            }
+            out_into[cc] = oi;
+            out_v[cc] = ovc;
+            log_scale_out[cc] = log_scale_into[cc] + ls2;
+            order.push(cc);
+        }
+    }
+    let mut branches: Vec<BranchContrib> = Vec::with_capacity(order.len());
+    for &cc in &order {
+        let o = &out_into[cc];
+        let inn = &in_v[cc];
+        let scale = log_scale_into[cc] + log_scale_in[cc];
+        let mut ot = vec![0.0f64; a];
+        let mut it = vec![0.0f64; a];
+        for k in 0..a {
+            let mut so = 0.0;
+            let mut si = 0.0;
+            for ai in 0..a {
+                so += o[ai] * prep.u[ai * a + k] / prep.sq[ai].max(1e-150);
+                si += inn[ai] * prep.u[ai * a + k] * prep.sq[ai];
+            }
+            ot[k] = so;
+            it[k] = si;
+        }
+        branches.push(BranchContrib { node: cc, ot, it, scale });
+    }
+    (log_z, norm_root, branches)
+}
+
+/// Mixture-aware Holmes–Rubin E-step (Rust port of TS `holmesRubinMixtureEStep`,
+/// `\secref{subparamgibbsmix}`): per class the responsibility-weighted `{ti, nij, root_occ}`.  The
+/// per-column class responsibility `γ_c = exp(log w_c + logZ_c − logZ_mix)` weights the branch
+/// accumulation; classes share `pi`.  Returns the per-class stats (index `c`) + the mixture `log_l`.
+/// The GTR shared-ρ/π pooling of `\secref{gtrmixgibbs}` aggregates these (rate-weighted dwell, summed
+/// counts/root) — done by the caller so it can recover the rate scales identically to TS.
+#[allow(clippy::too_many_arguments)]
+pub fn holmes_rubin_mixture_estep(
+    a: usize,
+    class_q: &[Vec<f64>],
+    class_w: &[f64],
+    pi: &[f64],
+    n_nodes: usize,
+    parent_of: &[i32],
+    branch_len: &[f64],
+    col_offsets: &[u32],
+    col_nodes_flat: &[u32],
+    col_res_offsets: &[u32],
+    col_res_nodes_flat: &[u32],
+    col_res_obs_flat: &[i32],
+    n_columns: usize,
+) -> (f64, Vec<HrResult>) {
+    let c = class_q.len();
+    let preps: Vec<ClassPrep> = (0..c)
+        .map(|k| prep_class(&class_q[k], pi, a, class_w[k], n_nodes, parent_of, branch_len))
+        .collect();
+    let mut gtot: Vec<Vec<f64>> = vec![vec![0.0f64; a * a]; c];
+    let mut root_occ: Vec<Vec<f64>> = vec![vec![0.0f64; a]; c];
+    let mut log_l = 0.0f64;
+
+    let mut present = vec![false; n_nodes];
+    let mut node_obs = vec![-1i32; n_nodes];
+    let mut ind_children: Vec<Vec<u32>> = vec![Vec::new(); n_nodes];
+
+    for col in 0..n_columns {
+        let ns = col_offsets[col] as usize;
+        let ne = col_offsets[col + 1] as usize;
+        if ne == ns {
+            continue;
+        }
+        for &n in &col_nodes_flat[ns..ne] {
+            let nn = n as usize;
+            present[nn] = true;
+            ind_children[nn].clear();
+            node_obs[nn] = -1;
+        }
+        let rs = col_res_offsets[col] as usize;
+        let re = col_res_offsets[col + 1] as usize;
+        for idx in rs..re {
+            node_obs[col_res_nodes_flat[idx] as usize] = col_res_obs_flat[idx];
+        }
+        let mut ind_root: i64 = -1;
+        for &n in &col_nodes_flat[ns..ne] {
+            let nn = n as usize;
+            let p = parent_of[nn];
+            if p < 0 || !present[p as usize] {
+                if ind_root < 0 || (n as i64) < ind_root {
+                    ind_root = n as i64;
+                }
+            } else {
+                ind_children[p as usize].push(n);
+            }
+        }
+        if ind_root < 0 {
+            for &n in &col_nodes_flat[ns..ne] {
+                present[n as usize] = false;
+            }
+            continue;
+        }
+        let ind_root = ind_root as usize;
+        let mut post: Vec<u32> = Vec::new();
+        let mut stack: Vec<(u32, bool)> = vec![(ind_root as u32, false)];
+        while let Some((n, done)) = stack.pop() {
+            if done {
+                post.push(n);
+                continue;
+            }
+            stack.push((n, true));
+            for &cc in &ind_children[n as usize] {
+                stack.push((cc, false));
+            }
+        }
+        // per-class column contributions
+        let contribs: Vec<(f64, Vec<f64>, Vec<BranchContrib>)> = (0..c)
+            .map(|k| column_eig_contribs(&preps[k], a, pi, ind_root, &post, &ind_children, &node_obs))
+            .collect();
+        // logZ_mix = logsumexp_c (log w_c + logZ_c); −∞ classes drop out.
+        let terms: Vec<f64> = (0..c)
+            .map(|k| if contribs[k].0.is_finite() { preps[k].log_w + contribs[k].0 } else { f64::NEG_INFINITY })
+            .collect();
+        let log_z_mix = logsumexp(&terms);
+        if !log_z_mix.is_finite() {
+            for &n in &col_nodes_flat[ns..ne] {
+                present[n as usize] = false;
+            }
+            continue;
+        }
+        log_l += log_z_mix;
+        for k in 0..c {
+            if !terms[k].is_finite() {
+                continue;
+            }
+            let gamma = (terms[k] - log_z_mix).exp();
+            for ai in 0..a {
+                root_occ[k][ai] += gamma * contribs[k].1[ai];
+            }
+            let gc = &mut gtot[k];
+            for br in &contribs[k].2 {
+                let w_b = (br.scale + preps[k].log_w - log_z_mix).exp();
+                let j = &preps[k].jb[br.node];
+                for kk in 0..a {
+                    for l in 0..a {
+                        gc[kk * a + l] += j[kk * a + l] * br.ot[kk] * br.it[l] * w_b;
+                    }
+                }
+            }
+        }
+        for &n in &col_nodes_flat[ns..ne] {
+            present[n as usize] = false;
+        }
+    }
+
+    let per_class: Vec<HrResult> = (0..c)
+        .map(|k| {
+            let prep = &preps[k];
+            let (u, sq, q) = (&prep.u, &prep.sq, &prep.q);
+            let gc = &gtot[k];
+            let mut vgv = vec![0.0f64; a * a];
+            for i in 0..a {
+                for jj in 0..a {
+                    let mut s = 0.0;
+                    for kk in 0..a {
+                        for l in 0..a {
+                            s += u[i * a + kk] * u[jj * a + l] * gc[kk * a + l];
+                        }
+                    }
+                    vgv[i * a + jj] = s;
+                }
+            }
+            let ti: Vec<f64> = (0..a).map(|i| vgv[i * a + i]).collect();
+            let mut nij = vec![0.0f64; a * a];
+            for i in 0..a {
+                for jj in 0..a {
+                    nij[i * a + jj] = if i == jj {
+                        0.0
+                    } else {
+                        q[i * a + jj] * (sq[i] / sq[jj].max(1e-150)) * vgv[i * a + jj]
+                    };
+                }
+            }
+            HrResult { log_l: 0.0, ti, root_occ: root_occ[k].clone(), nij }
+        })
+        .collect();
+    (log_l, per_class)
+}
+
+/// Numerically stable `log(Σ exp(x))` (matches TS `logSumExp`: max-shift, `−∞` entries contribute 0). */
+fn logsumexp(xs: &[f64]) -> f64 {
+    let mut m = f64::NEG_INFINITY;
+    for &x in xs {
+        if x > m {
+            m = x;
+        }
+    }
+    if !m.is_finite() {
+        return m;
+    }
+    let mut s = 0.0;
+    for &x in xs {
+        s += (x - m).exp();
+    }
+    m + s.ln()
+}
