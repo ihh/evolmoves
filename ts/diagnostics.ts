@@ -481,8 +481,11 @@ export function treeHeight(history: History): number {
  * Extract total tree length (sum of all branch lengths) from a history.
  */
 export function totalTreeLength(history: History): number {
+    // Sum in canonical (sorted BranchKey) order so the value depends only on the tree's CONTENT,
+    // not on the Map's insertion order (which differs after a checkpoint round-trip, #39).
     let total = 0;
-    for (const len of history.branchLength.values()) total += len;
+    const keys = Array.from(history.branchLength.keys()).sort((a, b) => a - b);
+    for (const k of keys) total += history.branchLength.get(k)!;
     return total;
 }
 
