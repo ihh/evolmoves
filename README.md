@@ -34,7 +34,17 @@ The reference implementation of EvolMoves is in TypeScript.
 
 ## Installation
 
-Do `npm install`.
+The CLI runs its kernel as WebAssembly compiled from `rust/`. The compiled module is not
+checked in, so building it is part of installation:
+
+1. Install Node.js (≥ 20) and a Rust toolchain via [rustup](https://rustup.rs), then
+   `rustup target add wasm32-unknown-unknown` and `cargo install wasm-pack`.
+2. `npm install`
+3. `npm run build:wasm` — builds `rust/pkg/` (Node) and `rust/pkg-web/` (browser).
+   `npm run build:wasm:node` is enough for the CLI alone. Rerun it after any change under `rust/src/`.
+
+Without the WASM build, `evolmoves` refuses to run. Pass `--allow-ts-fallback` to run on the
+TypeScript reference instead: it gives the same results, about 2× more slowly.
 
 ## Capabilities
 

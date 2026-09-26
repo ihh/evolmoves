@@ -26,15 +26,22 @@ import { isGapToken } from '../gap-config';
 import { History, parseStockholm, historyToStockholm, isValidHistory, suppressDegree2Nodes } from '../history';
 import { extendedObservedAlphabet, decodeResidue, InputTolerance, ExtendedAlphabet } from '../iupac';
 import { TKF92Params, tkf92ParamsFromState } from '../tkf';
+import {
+    sampleParamGFFields, parseSampleParamGF, SIMULABLE_FACTOR_PLUGINS,
+    PARAM_UNSIMULABLE_TAG, PARAM_UNRECORDED_TAG,
+} from '../postproc/sample-params';
 import { BlockyRateMatrix } from '../submat';
 import { MCMCMoveWeights } from '../mcmc-runner';
 import { runMCMC, MCMCConfig, buildTargetConfig,
     MODE1_TOPOLOGY_MOVES, MODE1_BRANCH_LENGTH_MOVES, MODE2_NATIVE_TOPOLOGY_MOVES, ALIGNMENT_MOVES } from '../mcmc-runner';
-import type { MCMCSnapshot } from '../mcmc-runner';
+import type { MCMCSnapshot, CheckpointTraceRecord } from '../mcmc-runner';
+import { applyHistoryKeyOrder } from '../mcmc-runner';
+import { findPathCollision, PathArg } from './path-collisions';
+import { OUTPUT_RENDERERS } from '../output-renderers';
 import { cigarTreeToHistory } from '../cigartree';
-import { deserializeExtra } from '../priors';
+import { deserializeExtra, type StateSlot } from '../priors';
 import { manifestDigest } from '../ledger/transition';
-import { fsCheckpointStore } from '../checkpoint-store';
+import { fsCheckpointStore, CheckpointStore } from '../checkpoint-store';
 import { makeTrajectoryLogger, TrajectoryLogger } from '../nn-trajectory-logger';
 import { runReplicaMCMC, ReplicaMCMCAsyncConfig } from '../replica-mcmc';
 import { LogTargetTermSpec, buildTerm } from '../term-codec';
@@ -59,6 +66,7 @@ import { summarizeTierUsage, setRequiredTier } from '../tier-usage';
 import { wasmAvailable } from '../wasm/smide-wasm';
 import { detMathDeterministic } from '../detmath';
 import { initialAlignmentPipelineAuto } from '../wasm/fsa-wasm';
+import { relabelTreeToInputOrder } from '../fsa/pipeline';
 import { decodeMEA, ConsensusResult, MEAObjective } from '../consensus';
 import { fsaConsensusFromTrace } from '../fsa-consensus';
 import { maxCladeCredibilityTree, cladeSupportTSV } from '../tree-consensus';
@@ -88,7 +96,7 @@ import { applyModelSelectors } from '../model-selectors';
 // build-run is not) and re-exported for the file-resolver seam test + other CLI
 // commands (init / consensus / launch).
 import {
-    loadModel, isMultiCharAlphabet, tolerantInput, noteDegenerate, buildRunFromConfig, buildModellessParams,
+    loadModel, isMultiCharAlphabet, tolerantInput, noteDegenerate, buildRunFromConfig, buildModellessParams, restoreFixedLeafRows,
 } from '../evolbrew/build-run';
 import type { CalibFixture } from '../calibrate-weights';
 export { loadModel };
@@ -136,6 +144,110 @@ function writeTraceRow(
     ms: number
 ): void {
     fs.writeSync(fd, [iter, ll, th, ttl, al, td, ad, ms].join('\t') + '\n');
+}
+
+/** #39 — legacy-checkpoint resume: recover the pre-checkpoint rows (iteration ≤ `maxIter`)
+ *  from an existing trace TSV written by {@link writeTraceRow}.  Numbers round-trip exactly
+ *  (JS number → string → number). */
+function readTraceRecordsFromFile(tracePath: string, maxIter: number): CheckpointTraceRecord[] {
+    const out: CheckpointTraceRecord[] = [];
+    const lines = fs.readFileSync(tracePath, 'utf-8').split('\n');
+    for (const line of lines.slice(1)) {
+        if (line.trim().length === 0) continue;
+        const f = line.split('\t').map(Number);
+        if (!(f[0] <= maxIter)) continue;
+        out.push({ iter: f[0], logL: f[1], stats: [f[2], f[3], f[4]] });
+    }
+    return out;
+}
+
+/** #45 — every file the `mcmc` run READS and every file it WRITES (known before the run), labelled
+ *  with the user-facing flag, for {@link findPathCollision}.  Per-plugin `<output>.<name>.tsv`
+ *  sidecars are checked separately once the active report sources are known. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- raw commander opts
+function mcmcPathArgs(opts: any): { inputs: PathArg[]; outputs: PathArg[] } {
+    const str = (v: unknown): string | undefined => (typeof v === 'string' && v.length > 0 ? v : undefined);
+    const list = (v: unknown): string[] => (Array.isArray(v) ? v.map(String) : (str(v) ? [String(v)] : []));
+    const inputs: PathArg[] = [];
+    const addIn = (label: string, v: unknown) => { const x = str(v); if (x) inputs.push({ label, path: x }); };
+    addIn('-i/--input', opts.input);
+    addIn('-m/--model', opts.model);
+    for (const f of list(opts.families)) inputs.push({ label: '--families', path: f });
+    addIn('--final-target', opts.finalTarget);
+    for (const e of list(opts.leafAnnotations)) {
+        const eq = e.indexOf('=');
+        if (eq >= 0) inputs.push({ label: `--leaf-annotations ${e.slice(0, eq).trim()}`, path: e.slice(eq + 1).trim() });
+    }
+    addIn('--dates', opts.dates);
+    addIn('--weights', opts.weights);
+    addIn('--seir-phydyn-deme-data', opts.seirPhydynDemeData);
+    addIn('--bdmm-deme-data', opts.bdmmDemeData);
+    addIn('--mixfrag', opts.mixfrag);
+    addIn('--sample-mixfrag', opts.sampleMixfrag);
+    addIn('--trait-data', opts.traitData);
+    addIn('--masco-deme-data', opts.mascoDemeData);
+    addIn('--resume', opts.resume);
+    const outputs: PathArg[] = [];
+    const addOut = (label: string, v: unknown) => { const x = str(v); if (x) outputs.push({ label, path: x }); };
+    addOut('-o/--output', opts.output);
+    addOut('--trace', opts.trace);
+    addOut('--samples', opts.samples);
+    addOut('--manifest', opts.manifest);
+    addOut('--diagnostics-json', opts.diagnosticsJson);
+    addOut('--trace-dashboard', opts.traceDashboard);
+    addOut('--nn-log-trajectories', opts.nnLogTrajectories);
+    addOut('--checkpoint', opts.checkpoint);
+    // Multi-family mode writes one `<output-stem>.fam<N>.sto` per family (primary + --families).
+    const fam = list(opts.families);
+    const out = str(opts.output);
+    if (fam.length > 0 && out) {
+        const stem = out.replace(/\.(sto|stk|stockholm)$/i, '');
+        for (let f = 0; f <= fam.length; f++) outputs.push({ label: `-o/--output (family ${f})`, path: `${stem}.fam${f}.sto` });
+    }
+    return { inputs, outputs };
+}
+
+/** #45 — the `<output>.<name>.<ext>` sidecar paths the trace-report sources will write. */
+function sidecarPathArgs(sources: Array<{ name: string; outputType: string }>, output: string): PathArg[] {
+    const out: PathArg[] = [];
+    for (const src of sources) {
+        const r = OUTPUT_RENDERERS.get(src.outputType as Parameters<typeof OUTPUT_RENDERERS.get>[0]);
+        if (!r) continue;
+        out.push({ label: `the ${src.name} report`, path: `${output}.${src.name}.${r.ext}` });
+    }
+    return out;
+}
+
+/** #45 — build the active report sources (names only matter) and return their sidecar paths. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- raw commander opts
+async function reportSidecarPathArgs(opts: any, params: TKF92Params, output: string): Promise<PathArg[]> {
+    const { buildTraceReportSources } = await import('../plugin-reports');
+    const sources = await buildTraceReportSources(opts, params, parseInt(opts.seed, 10), { bdmmTypes: [] });
+    return sidecarPathArgs(sources, output);
+}
+
+/** #45 — `--checkpoint` and `--resume` naming the same file is intentional (resume, keep checkpointing). */
+const MCMC_ALLOWED_SAME_PATH: Array<[string, string]> = [['--resume', '--checkpoint']];
+
+/** #45 — exit(1) with a clear message if any output collides with an input or another output. */
+function refusePathCollision(inputs: PathArg[], outputs: PathArg[]): void {
+    const msg = findPathCollision(inputs, outputs, MCMC_ALLOWED_SAME_PATH);
+    if (msg !== null) {
+        process.stderr.write(`Error: ${msg}\n`);
+        process.exit(1);
+    }
+}
+
+/** #39 — split a multi-record Stockholm sample trace into its records (each ending `//\n`). */
+function splitStockholmRecords(text: string): string[] {
+    const recs: string[] = [];
+    let cur = '';
+    for (const line of text.split('\n')) {
+        if (cur.length === 0 && line.length === 0) continue;
+        cur += line + '\n';
+        if (line === '//') { recs.push(cur); cur = ''; }
+    }
+    return recs;
 }
 
 // ============================================================
@@ -686,7 +798,8 @@ async function executeMcmcRun(opts: any): Promise<void> {
             setRequiredTier('wasm');
             if (!wasmAvailable()) {
                 process.stderr.write(
-                    `❌ EvolMoves: the WASM-accelerated kernel is unavailable (the ⚠ line above gives the cause), `
+                    `❌ EvolMoves: the WASM-accelerated kernel is unavailable (the ⚠ line above gives the cause).  `
+                    + `Build it with \`npm run build:wasm\` (needs a Rust toolchain and wasm-pack; see README "Installation"), `
                     + `or pass --allow-ts-fallback to run on the ~2× slower (bit-identical) TypeScript reference.\n`);
                 process.exit(1);
             }
@@ -749,16 +862,18 @@ async function executeMcmcRun(opts: any): Promise<void> {
             process.stderr.write('Error: --strict-clock does not support the time-valid subtree-slide topology moves (--weight-timevalid-slide / --weight-timevalid-slide-mtm): they resample per-branch clock rates, which a single shared rate forbids. Drop those weights (a strict clock is fixed-topology here), or use the per-branch relaxed clock (omit --strict-clock).\n');
             process.exit(1);
         }
-        // FBD sampled-ancestor toggle (--weight-fbd-sa): the move flips a serial sample to a
-        // DEGREE-2 sampled ancestor — an OBSERVED-internal node (one parent + one child, its
-        // sequence pinned like a leaf's).  The substitution likelihood peels it as
-        // (observed emission) × (peel from the descendant), the indel likelihood scores its
-        // sequence on BOTH incident edges, and the toggle carries the alignment through the
-        // topology change (`\secref{fbdsa}`; fbd-sa-likelihood.test + the end-to-end
-        // _stat_db_fbd_sa gate).  End-to-end supported; no longer refused.  (For multi-residue
-        // sequences with genuine indel DOF the toggle carries the alignment deterministically
-        // and relies on the companion realign moves to explore the reinserted node's alignment;
-        // a full RJMCMC alignment integral for the toggle itself is a named deferred increment.)
+        // FBD sampled-ancestor toggle (--weight-fbd-sa): REFUSED upfront (issue #54 item 5).  The
+        // degree-2 likelihood works (fbd-sa-likelihood.test), but the toggle itself is exact only on
+        // its library DB fixtures (clock rates fixed at 1, no clock prior, single-column alignment).
+        // A dated-tree CLI run always has a clock prior + multi-residue alignments, where the toggle
+        // adds/removes a clock-rate dimension without a proposal density and is not an alignment
+        // involution — and the runner's dated-tree compatibility check rejects it at the first move.
+        // See fbdSampledAncestorUnsupportedReason (ts/timetree/tree-prior-registry.ts).
+        {
+            const { fbdSampledAncestorUnsupportedReason } = await import('../timetree/tree-prior-registry');
+            const saReason = fbdSampledAncestorUnsupportedReason(opts);
+            if (saReason) { process.stderr.write(saReason); process.exit(1); }
+        }
         // Likelihood-factor single-ownership (substitution-felsenstein / indel-pairhmm): at most
         // one owner of each factor may be active.  The registry (ts/factor-registry.ts) drives
         // this centrally, replacing the ~8 scattered per-plugin "mutually exclusive with X / Y / Z"
@@ -881,6 +996,12 @@ async function executeMcmcRun(opts: any): Promise<void> {
             process.exit(1);
         }
 
+        // #45 — refuse input/output and output/output path collisions BEFORE any sink (the manifest
+        // below is the first) is opened: an output aliasing an input would destroy it, and two
+        // outputs sharing a file would silently lose one of the requested artifacts.
+        const pathArgs = mcmcPathArgs(opts);
+        refusePathCollision(pathArgs.inputs, pathArgs.outputs);
+
         // F1.3 run manifest.  Written BEFORE the chain starts so an
         // interrupted run still leaves a re-runnable record.
         if (manifestPath) {
@@ -926,7 +1047,34 @@ async function executeMcmcRun(opts: any): Promise<void> {
             fail: (): never => process.exit(1),
         });
         let initialHistory = built.initialHistory;
-        const { params, alphabet, ext, decodeChar, stkContent, finalTarget } = built;
+        const { params, alphabet, ext, decodeChar, stkContent, finalTarget, fixedLeafRows } = built;
+        // #45 — the per-plugin `<output>.<name>.<ext>` trace-report sidecars are known once the model
+        // is loaded; check them too, before the run opens its trace/sample sinks.  (Best-effort here —
+        // a builder needing run-time context is re-checked just before the sidecars are written.)
+        if (opts.output) {
+            let sidecars: PathArg[] = [];
+            try { sidecars = await reportSidecarPathArgs(opts, params, String(opts.output)); } catch { /* re-checked before writing */ }
+            refusePathCollision(pathArgs.inputs, [...pathArgs.outputs, ...sidecars]);
+        }
+        // Fixed-alignment profile (--electric-monk): write each leaf's ORIGINAL input row back out
+        // (its gaps are wildcard observations internally and would otherwise print as residues).
+        const writeStockholm = (stk: string): string =>
+            fixedLeafRows ? restoreFixedLeafRows(stk, fixedLeafRows) : stk;
+        // Issue #46: the `#=GF` fields of one --samples record — logL, the draw's sampled model
+        // parameters (`param.<slot>`, ts/postproc/sample-params.ts) and the unsimulable-plugin marker.
+        // Shared by the final writer and the auto-burn-in checkpoint's persisted sample text (#39), so
+        // a resumed samples file is byte-identical to a straight run's.
+        const { factorPluginRegistry } = await import('../factor-registry');
+        const unsimulable = factorPluginRegistry
+            .filter(p => (opts as Record<string, unknown>)[p.flagKey] && !SIMULABLE_FACTOR_PLUGINS.has(p.name))
+            .map(p => p.cliFlag);
+        const sampleRecordGF = (ll: number | undefined, extra: Map<string, StateSlot> | undefined, paramsSampled: boolean): Array<[string, string]> => {
+            const gf: Array<[string, string]> = ll !== undefined ? [['logL', ll.toString()]] : [];
+            if (extra) gf.push(...sampleParamGFFields(extra));
+            else if (paramsSampled) gf.push([PARAM_UNRECORDED_TAG, '1']);
+            if (unsimulable.length > 0) gf.push([PARAM_UNSIMULABLE_TAG, unsimulable.join(',')]);
+            return gf;
+        };
 
         // F1.6 — per-leaf annotation input data (static; consumed by downstream plugins such as the
         // phylogeography trait CTMC / MASCO, NOT part of the sequence likelihood).  Loaded HERE onto
@@ -1147,14 +1295,6 @@ async function executeMcmcRun(opts: any): Promise<void> {
             process.stderr.write(`Input: ${nNodes} nodes, ${nBranches} branches\n`);
         }
 
-        // Set up trace file (synchronous fd; written live during the run via
-        // the runner's onThinnedSample hook, see below).
-        let traceFd: number | null = null;
-        if (tracePath) {
-            traceFd = fs.openSync(tracePath, 'w');
-            writeTraceHeader(traceFd);
-        }
-
         // EvolBrew 0D: open the trajectory logger (single-chain only — guarded above).
         // A pure JSONL sink filled from the reattach move's already-computed logits; the
         // config wires its `onProposal` + `logTrajectory` below and closes it at teardown.
@@ -1175,6 +1315,11 @@ async function executeMcmcRun(opts: any): Promise<void> {
         // uninterrupted run.  Refuse the incompatible modes with a clear message.
         let checkpointManifestHash: string | undefined;
         let checkpointResumeState: AnalysisResolvedInputs['resumeState'];
+        // #39 — trace/sample continuity across --resume.  `prevRecords` = the pre-checkpoint
+        // thinned records (from the checkpoint's host-stamped `traceRecords`, or — legacy
+        // checkpoints — the existing trace file); null ⇒ the prefix is unknown.
+        let resumeStartIter: number | undefined;
+        let prevRecords: CheckpointTraceRecord[] | null = null;
         if (opts.checkpoint || opts.resume) {
             const refuse = (why: string): never => { process.stderr.write(`Error: ${why}\n`); process.exit(1); };
             if (opts.replica) refuse('--checkpoint / --resume is single-chain only (not --replica).');
@@ -1217,20 +1362,89 @@ async function executeMcmcRun(opts: any): Promise<void> {
                     `(model/data/options changed). Resume with the same options that produced it.\n`);
                 process.exit(1);
             }
+            // #39 — burn-in is judged on the ABSOLUTE iteration index, so the resumed run discards
+            // exactly the burn-in iterations still remaining (none if burn-in already finished).
+            // That only makes sense under the SAME burn-in/thinning the checkpoint was taken with
+            // (the fingerprint already covers them; this also guards fingerprint-less checkpoints).
+            if (snap!.burnIn !== undefined && snap!.burnIn !== burnIn) {
+                process.stderr.write(`Error: --resume checkpoint at ${resumePath} was taken with --burn-in ${snap!.burnIn}; resume with the same --burn-in (got ${burnIn}).\n`);
+                process.exit(1);
+            }
+            if (snap!.thinning !== undefined && snap!.thinning !== thinning) {
+                process.stderr.write(`Error: --resume checkpoint at ${resumePath} was taken with --thinning ${snap!.thinning}; resume with the same --thinning (got ${thinning}).\n`);
+                process.exit(1);
+            }
+            const snapStartIter = snap!.failedIter ? snap!.iter : snap!.iter + 1;
+            resumeStartIter = snapStartIter;
+            if (snap!.traceRecords !== undefined) {
+                // Drop any record past the checkpoint (the resumed run regenerates those).
+                prevRecords = snap!.traceRecords.filter((r) => r.iter <= snapStartIter);
+            } else if (autoBurn) {
+                process.stderr.write(
+                    `Error: --resume checkpoint at ${resumePath} predates trace-record persistence, so the ` +
+                    `--auto-burn-in cut cannot be computed over the whole (pre- + post-checkpoint) trace. ` +
+                    `Re-run from the start, or resume without --auto-burn-in.\n`);
+                process.exit(1);
+            } else if (tracePath && fs.existsSync(tracePath)) {
+                // Legacy checkpoint: recover the pre-checkpoint prefix from the trace file itself.
+                prevRecords = readTraceRecordsFromFile(tracePath, snapStartIter);
+            }
             const resumeAlph = snap!.alphabet ?? [...alphabet];
-            const resumeHistory = cigarTreeToHistory(snap!.history as Record<string, unknown>, resumeAlph as Alphabet);
+            const resumeHistory = applyHistoryKeyOrder(
+                cigarTreeToHistory(snap!.history as Record<string, unknown>, resumeAlph as Alphabet), snap!.historyKeyOrder);
             checkpointResumeState = {
                 history: resumeHistory,
                 extra: snap!.extra !== undefined ? deserializeExtra(snap!.extra) : new Map(),
                 rngState: snap!.rngState !== undefined ? mtStateFromHex(snap!.rngState) : undefined,
                 rngCallCount: snap!.rngCallCount,
                 moveState: snap!.moveState ?? {},
-                startIter: snap!.failedIter ? snap!.iter : snap!.iter + 1,
+                adaptWindow: snap!.adaptWindow,
+                logLikelihood: typeof snap!.currentLogLikelihood === 'number' ? snap!.currentLogLikelihood : undefined,
+                startIter: snapStartIter,
             };
             if (!quiet) process.stderr.write(`Resuming from checkpoint ${resumePath} at iteration ${checkpointResumeState.startIter} (+${cfg.iterations} more)\n`);
         }
 
-        const checkpointStore = opts.checkpoint ? fsCheckpointStore(String(opts.checkpoint)) : undefined;
+        // #39 — set up the trace file (synchronous fd; written live during the run via the
+        // runner's onThinnedSample hook, see below).  On --resume the file is rebuilt as
+        // header + the pre-checkpoint rows + (live) the continuation rows, so the observation
+        // history is preserved with a single header and no duplicated (post-checkpoint) rows.
+        let traceFd: number | null = null;
+        if (tracePath) {
+            traceFd = fs.openSync(tracePath, 'w');
+            writeTraceHeader(traceFd);
+            if (resumeStartIter !== undefined) {
+                const withStats = (prevRecords ?? []).filter((r) => r.stats !== undefined);
+                if (prevRecords !== null && withStats.length === prevRecords.length) {
+                    for (const r of prevRecords) writeTraceRow(traceFd, r.iter, r.logL, r.stats![0], r.stats![1], r.stats![2], 0, 0, 0);
+                } else if (!quiet) {
+                    process.stderr.write(`Warning: no pre-checkpoint trace rows are available (no --trace before the checkpoint?); ${tracePath} holds only the resumed iterations.\n`);
+                }
+            }
+        }
+        // #39 — every recorded thinned sample (single-chain).  The checkpoint store wrapper
+        // below stamps these into each snapshot (`traceRecords`) so a later --resume can rebuild
+        // the whole trace, and the end-of-run auto-burn-in cut is computed over prev ++ new.
+        const newRecords: CheckpointTraceRecord[] = [];
+        const persistSampleText = !!(samplesPath && autoBurn && opts.checkpoint);
+        let checkpointStore: CheckpointStore | undefined;
+        if (opts.checkpoint) {
+            const base = fsCheckpointStore(String(opts.checkpoint));
+            // Unknown prefix (legacy resume with no trace file) ⇒ stamp nothing, so a later resume
+            // falls back to the legacy path instead of trusting an incomplete record list.
+            const prefixKnown = resumeStartIter === undefined || prevRecords !== null;
+            checkpointStore = {
+                save(snapshot: unknown): void {
+                    const sn = snapshot as MCMCSnapshot;
+                    if (prefixKnown) {
+                        const lim = sn.failedIter ? sn.iter : sn.iter + 1;
+                        sn.traceRecords = [...(prevRecords ?? []), ...newRecords.filter((r) => r.iter <= lim)];
+                    }
+                    base.save(sn);
+                },
+                load: () => base.load(),
+            };
+        }
         const resolved: AnalysisResolvedInputs = { finalTarget, mascoDemes, bdmmTypes, seirPhydynDemes, mixfragContent, sampleMixfragContent, manifestHash: checkpointManifestHash, resumeState: checkpointResumeState, checkpointStore };
         // Captured via onSetup so the post-run adapted-move-mix report can show initial → final %.
         let capturedMoveWeights: MCMCMoveWeights | undefined;
@@ -1238,9 +1452,16 @@ async function executeMcmcRun(opts: any): Promise<void> {
             log: (m) => process.stderr.write(m),
             fail: (): never => process.exit(1),
             onSetup: (s) => { capturedMoveWeights = s.moveWeights; },
-            onThinnedSample: (traceFd !== null && !opts.replica)
-                ? (h: History, ll: number, _lp: number, it: number) =>
-                    writeTraceRow(traceFd!, it + 1, ll, treeHeight(h), totalTreeLength(h), totalAlignmentLength(h), 0, 0, 0)
+            onThinnedSample: !opts.replica
+                ? (h: History, ll: number, _lp: number, it: number, extra: Map<string, StateSlot>) => {
+                    const rec: CheckpointTraceRecord = { iter: it + 1, logL: ll };
+                    if (tracePath) {
+                        rec.stats = [treeHeight(h), totalTreeLength(h), totalAlignmentLength(h)];
+                        if (traceFd !== null) writeTraceRow(traceFd, it + 1, ll, rec.stats[0], rec.stats[1], rec.stats[2], 0, 0, 0);
+                    }
+                    if (persistSampleText) rec.sto = writeStockholm(historyToStockholm(h, ext.alphabet, '-', '*', sampleRecordGF(ll, extra, false)));
+                    newRecords.push(rec);
+                }
                 : undefined,
             onProposal: nnTrajLogger ? nnTrajLogger.onProposal : undefined,
             logTrajectory: nnTrajLogger ? true : undefined,
@@ -1437,15 +1658,30 @@ async function executeMcmcRun(opts: any): Promise<void> {
         // output + diagnostics.  Operates purely on the returned trace, so it
         // adds no runner coupling; `abCut` is a record index into the thinned
         // arrays (0 = keep everything).  Stacks on top of any fixed --burn-in.
+        //
+        // #39 — on --resume the cut is computed over the WHOLE combined trace (the checkpoint's
+        // pre-checkpoint records ++ this segment's), so a checkpointed-then-resumed run cuts
+        // exactly where one uninterrupted run would.  `abCutTotal` indexes the combined record
+        // list; `abCut` stays an index into THIS segment's result arrays.
+        const prevRecs = prevRecords ?? [];
+        // The recorded iteration of each of this segment's thinned records (single-chain: the
+        // hook saw them; replica/multi-chain: the legacy arithmetic).
+        const segIters: number[] = newRecords.length === result.logLikelihoodThinned.length
+            ? newRecords.map((r) => r.iter)
+            : result.logLikelihoodThinned.map((_, i) => (i + 1) * thinning + burnIn);
         let abCut = 0;
+        let abCutTotal = 0;
         if (autoBurn) {
-            const ab = autoBurnIn(result.logLikelihoodThinned);
-            abCut = Math.min(ab.burnIn, result.logLikelihoodThinned.length);
+            const allLL = [...prevRecs.map((r) => r.logL), ...result.logLikelihoodThinned];
+            const ab = autoBurnIn(allLL);
+            abCutTotal = Math.min(ab.burnIn, allLL.length);
+            abCut = Math.max(0, abCutTotal - prevRecs.length);
             if (!quiet) {
-                const iterAtCut = (abCut + 1) * thinning + burnIn;
+                const allIters = [...prevRecs.map((r) => r.iter), ...segIters];
+                const iterAtCut = allIters[abCutTotal] ?? ((abCutTotal + 1) * thinning + burnIn);
                 process.stderr.write(
-                    `Auto burn-in: discarding first ${abCut} of ` +
-                    `${result.logLikelihoodThinned.length} thinned records ` +
+                    `Auto burn-in: discarding first ${abCutTotal} of ` +
+                    `${allLL.length} thinned records ` +
                     `(post-cut chain starts at iteration ${iterAtCut}); ` +
                     `Geweke z=${ab.z.toFixed(3)}, stationary=${ab.stationary}` +
                     `${ab.stationary ? '' : ' (no stationary cut found — used 10% fallback)'}\n`
@@ -1464,8 +1700,21 @@ async function executeMcmcRun(opts: any): Promise<void> {
         // Diagnostic fields (treeHeight, totalTreeLength, alignmentLength) are
         // computed at each thinned record; distance fields stay zero.
         if (traceFd !== null) {
-            const needRewrite = opts.replica || abCut > 0;
-            if (needRewrite) {
+            const needRewrite = opts.replica || abCutTotal > 0;
+            if (needRewrite && !opts.replica) {
+                // Single-chain auto-burn-in: rewrite from the recorded rows (prev ++ this segment),
+                // keeping each row's TRUE iteration number.
+                fs.closeSync(traceFd);
+                const fd2 = fs.openSync(tracePath!, 'w');   // truncate + rewrite
+                writeTraceHeader(fd2);
+                const all = [...prevRecs, ...newRecords];
+                for (let i = abCutTotal; i < all.length; i++) {
+                    const r = all[i];
+                    if (r.stats === undefined) continue;
+                    writeTraceRow(fd2, r.iter, r.logL, r.stats[0], r.stats[1], r.stats[2], 0, 0, 0);
+                }
+                fs.closeSync(fd2);
+            } else if (needRewrite) {
                 fs.closeSync(traceFd);
                 const fd2 = fs.openSync(tracePath!, 'w');   // truncate + rewrite
                 writeTraceHeader(fd2);
@@ -1493,12 +1742,41 @@ async function executeMcmcRun(opts: any): Promise<void> {
         // posterior-predictive.  Honours --burn-in / --auto-burn-in (abCut).
         if (samplesPath) {
             const recs: string[] = [];
+            // #39 — on --resume, keep the pre-checkpoint records.  Under --auto-burn-in they come
+            // from the checkpoint (the previous segment's file was itself cut, and the combined
+            // cut may be earlier); otherwise the existing file's first K records, K = the number
+            // of post-burn-in thinned iterations before the checkpoint (drops any rows written
+            // after it, which this run regenerates).
+            if (resumeStartIter !== undefined) {
+                if (autoBurn) {
+                    const kept = prevRecs.slice(abCutTotal);
+                    const texts = kept.filter((r) => r.sto !== undefined).map((r) => r.sto!);
+                    if (texts.length !== kept.length && !quiet) {
+                        process.stderr.write(`Warning: the checkpoint holds no pre-checkpoint sample records (no --samples before the checkpoint?); ${samplesPath} holds only the resumed iterations.\n`);
+                    }
+                    recs.push(...texts);
+                } else {
+                    const k = resumeStartIter > burnIn
+                        ? Math.floor(resumeStartIter / thinning) - Math.floor(burnIn / thinning) : 0;
+                    const existing = fs.existsSync(samplesPath) ? splitStockholmRecords(fs.readFileSync(samplesPath, 'utf-8')) : [];
+                    if (existing.length < k && !quiet) {
+                        process.stderr.write(`Warning: ${samplesPath} holds ${existing.length} of the ${k} expected pre-checkpoint sample records; keeping what is there.\n`);
+                    }
+                    recs.push(...existing.slice(0, k));
+                }
+            }
             const haveLL = result.logLikelihoodThinned.length === result.sampledHistories.length;
+            // Issue #46: each record also carries its draw's sampled model parameters
+            // (`#=GF param.<slot> ...`, ts/postproc/sample-params.ts) so posterior-predictive can
+            // simulate from the posterior draw rather than the fixed -m model; plus refusal markers
+            // for an unsimulable plugin model / parameters sampled but not recorded.  A fixed-
+            // parameter base-model run carries no such slot ⇒ its records are unchanged.
+            const paramsSampled = sampleParamGFFields(result.finalExtra).length > 0;
+            const haveExtras = result.sampledExtras?.length === result.sampledHistories.length;
             for (let i = abCut; i < result.sampledHistories.length; i++) {
-                const extraGF: Array<[string, string]> = haveLL
-                    ? [['logL', result.logLikelihoodThinned[i].toString()]]
-                    : [];
-                recs.push(historyToStockholm(result.sampledHistories[i], ext.alphabet, '-', '*', extraGF));
+                const extraGF = sampleRecordGF(haveLL ? result.logLikelihoodThinned[i] : undefined,
+                    haveExtras ? result.sampledExtras![i] : undefined, paramsSampled);
+                recs.push(writeStockholm(historyToStockholm(result.sampledHistories[i], ext.alphabet, '-', '*', extraGF)));
             }
             fs.writeFileSync(samplesPath, recs.join(''));
             if (!quiet) process.stderr.write(`Wrote ${recs.length} thinned samples to ${samplesPath}\n`);
@@ -1520,6 +1798,8 @@ async function executeMcmcRun(opts: any): Promise<void> {
             const { renderReport } = await import('../output-renderers');
             const reportSources = await buildTraceReportSources(opts, params, parseInt(opts.seed, 10), { bdmmTypes });
             if (reportSources.length > 0) {
+                // #45 — never let a sidecar overwrite an input or another output.
+                refusePathCollision(pathArgs.inputs, [...pathArgs.outputs, ...sidecarPathArgs(reportSources, reportOut)]);
                 const traceSamples = [];
                 for (let i = abCut; i < result.sampledHistories.length; i++) {
                     traceSamples.push({ history: result.sampledHistories[i], extra: result.sampledExtras[i] });
@@ -1793,7 +2073,7 @@ async function executeMcmcRun(opts: any): Promise<void> {
         }
 
         // Output Stockholm
-        const outputStk = historyToStockholm(outputHistory, ext.alphabet);
+        const outputStk = writeStockholm(historyToStockholm(outputHistory, ext.alphabet));
         if (outputPath) {
             fs.writeFileSync(outputPath, outputStk);
             if (!quiet) process.stderr.write(`Output written to ${outputPath}\n`);
@@ -1936,6 +2216,20 @@ program.command('import')
             conv = beastToBuilderConfig(parseBeastXML(xml));
         } catch (e) {
             process.stderr.write(`Error: failed to parse/convert the BEAST XML: ${(e as Error).message}\n`);
+            process.exit(1);
+            return;
+        }
+
+        // Refuse cleanly (no files written) if the alignment's dataType has no EvolMoves alphabet
+        // mapping (issue #54 item 3): a `standard`/`binary` import used to exit 0 and write a manifest
+        // that then failed at launch (the DNA default silently mis-read the user-defined states).
+        const { isImportableBeastDataType } = await import('../io/beast-import');
+        if (conv.config.inputData && !isImportableBeastDataType(conv.dataType)) {
+            process.stderr.write(`Error: the BEAST alignment has dataType="${conv.dataType}", which EvolMoves cannot import `
+                + 'automatically (supported: nucleotide, aminoacid, codon). Its user-defined states have no alphabet or '
+                + 'substitution-model mapping, so no runnable manifest was written. Convert the alignment yourself and run '
+                + '`evolmoves mcmc` with an explicit --alphabet and a matching substitution model (--subst-model or -m).\n');
+            for (const u of conv.unsupported) process.stderr.write(`  unsupported: ${u.construct} — ${u.reason}\n`);
             process.exit(1);
             return;
         }
@@ -2147,17 +2441,23 @@ initCommand
         // Tolerant decoder for the warm-start: uppercase + gap normalisation
         // (handled in decodeResidue), and COLLAPSE any IUPAC degenerate / unknown
         // code to a representative base index so the FSA pipeline (which indexes
-        // an A×A substitution matrix) never sees an out-of-range symbol.  Run
-        // `mcmc` on the original alignment for ambiguity-aware likelihood.
+        // an A×A substitution matrix) never sees an out-of-range symbol.  The
+        // collapse is GUIDE-ONLY: `initDecodeObserved` keeps the extended-alphabet
+        // index, and the observed leaf symbols are restored before the warm start
+        // is written (issue #41), so ambiguity codes reach the `mcmc` likelihood.
         const initExt = extendedObservedAlphabet(alphabet);
         const initMode: InputTolerance = strictInput ? 'strict' : 'lenient';
+        const initDecodeObserved = (c: string): number =>
+            c === '*' ? -1 : decodeResidue(c, initExt, initMode);   // '*' internal placeholder -> skip
         const initDecode = (c: string): number => {
-            if (c === '*') return -1;                              // internal placeholder -> skip
-            const idx = decodeResidue(c, initExt, initMode);
+            const idx = initDecodeObserved(c);
             if (idx < 0 || idx < initExt.baseSize) return idx;     // gap or base residue
             const bases = initExt.expansion.get(idx);              // degenerate/wildcard -> 1st base
             return bases && bases.length > 0 ? bases[0] : 0;
         };
+        // Leaf i's observed (extended-alphabet) residues, parallel to `sequences`;
+        // single-char alphabets only (the codon extension has no degenerate codes).
+        const observedSeqs: number[][] = [];
 
         if (!quiet) process.stderr.write('Parsing input FASTA...\n');
         const fasta = parseFasta(fs.readFileSync(inputPath, 'utf-8'));
@@ -2182,6 +2482,7 @@ initCommand
                     : encodeWithGaps(s, alphabet, '-', initDecode);
                 sequences.push(residues);
                 colAssignments.push(colMap);
+                if (!codonModel) observedSeqs.push(encodeWithGaps(s, alphabet, '-', initDecodeObserved).residues);
                 const cols = codonModel ? Math.floor(s.length / 3) : s.length;
                 if (cols > nCols) nCols = cols;
             }
@@ -2194,6 +2495,7 @@ initCommand
                     ? encodeCodonWithGaps(s, alphabet)
                     : encodeWithGaps(s, alphabet, '-', initDecode);
                 sequences.push(residues);
+                if (!codonModel) observedSeqs.push(encodeWithGaps(s, alphabet, '-', initDecodeObserved).residues);
             }
         }
 
@@ -2218,18 +2520,15 @@ initCommand
         if (newickPath !== undefined) {
             if (!quiet) process.stderr.write('Loading tree (skipping BioNJ)\n');
             const newick = fs.readFileSync(newickPath, 'utf-8');
-            const { tree, branchLengths, nodeNames } = (await import('../tree')).parseNewick(newick);
-            const nodeToName = new Map<number, string>();
-            const nameToNode = new Map<string, number>();
-            nodeNames.forEach((nm, idx) => {
-                nodeToName.set(idx, nm);
-                nameToNode.set(nm, idx);
-            });
-            presupTree = {
-                tree,
-                branchLength: branchLengths,
-                nodeName: { nodeToName, nameToNode },
-            };
+            const parsed = (await import('../tree')).parseNewick(newick);
+            // parseNewick numbers nodes in parse order; the pipeline needs the leaf
+            // named fasta.names[i] to be node i (issue #38), so relabel by name.
+            try {
+                presupTree = relabelTreeToInputOrder(parsed, fasta.names);
+            } catch (e) {
+                process.stderr.write(`Error: --newick ${newickPath}: ${(e as Error).message}\n`);
+                process.exit(1);
+            }
         }
 
         const seed = parseInt(opts.seed, 10);
@@ -2288,7 +2587,21 @@ initCommand
                 `MSA has ${result.msa.length} columns\n`);
         }
 
-        const stk = historyToStockholm(result.history, alphabet);
+        // Restore the observed leaf symbols (same positions, so the inferred
+        // homology is unchanged) and render against the extended alphabet, whose
+        // base prefix equals `alphabet` — degenerate codes follow the base
+        // alphabet's case so a lowercase model writes e.g. `mxlda`, not `mXlda`.
+        let outHistory = result.history;
+        let outAlphabet: Alphabet = alphabet;
+        if (!codonModel && observedSeqs.some(seq => seq.some(idx => idx >= initExt.baseSize))) {
+            const seqs = new Map(result.history.seqs);
+            observedSeqs.forEach((seq, si) => seqs.set(si, seq));
+            outHistory = { ...result.history, seqs };
+            const lowerBase = alphabet.every(c => c === c.toLowerCase());
+            outAlphabet = initExt.alphabet.map((c, i) =>
+                i >= initExt.baseSize && lowerBase ? c.toLowerCase() : c);
+        }
+        const stk = historyToStockholm(outHistory, outAlphabet);
         if (outputPath) {
             fs.writeFileSync(outputPath, stk);
             if (!quiet) process.stderr.write(`Output written to ${outputPath}\n`);
@@ -2602,10 +2915,47 @@ posteriorPredictiveCommand
         );
         const K = Karg > 0 ? Math.min(Karg, histories.length) : histories.length;
         const subset = histories.slice(0, K);
-        if (!quiet) process.stderr.write(`Running posterior-predictive on ${K} samples (rng seed=${seed})\n`);
+        // Issue #46: simulate each replicate from ITS posterior draw's model parameters (the
+        // `#=GF param.<slot>` lines the mcmc --samples writer records), folded onto the -m base
+        // model via the same extra→params resolution the sampler uses.  Refuse a trace we cannot
+        // honour rather than silently substituting the fixed -m model.
+        const paramsPerSample: TKF92Params[] = [];
+        let nWithParams = 0;
+        for (let i = 0; i < K; i++) {
+            let parsed: ReturnType<typeof parseSampleParamGF>;
+            try { parsed = parseSampleParamGF(records[i]); } catch (e) {
+                process.stderr.write(`Error: posterior sample ${i + 1}: ${(e as Error).message}\n`);
+                process.exit(1);
+            }
+            if (parsed.unsimulable !== undefined) {
+                process.stderr.write(`Error: the posterior trace was produced with a model the forward simulator cannot reproduce (${parsed.unsimulable}); posterior-predictive supports the base TKF92 model with sampled indel rates, GTR, site-class mixture, +G and +I only.\n`);
+                process.exit(1);
+            }
+            if (parsed.unrecorded) {
+                process.stderr.write(`Error: posterior sample ${i + 1} was drawn with sampled model parameters, but their values were not recorded in the trace; re-run mcmc with --samples as a single-chain run.\n`);
+                process.exit(1);
+            }
+            if (parsed.extra.size > 0) nWithParams++;
+            try {
+                paramsPerSample.push(parsed.extra.size > 0 ? tkf92ParamsFromState(parsed.extra, params) : params);
+            } catch (e) {
+                process.stderr.write(`Error: posterior sample ${i + 1}: cannot rebuild model parameters: ${(e as Error).message}\n`);
+                process.exit(1);
+            }
+        }
+        if (nWithParams > 0 && nWithParams < K) {
+            process.stderr.write(`Error: only ${nWithParams} of ${K} posterior samples carry sampled model parameters; the trace is inconsistent.\n`);
+            process.exit(1);
+        }
+        if (!quiet) {
+            process.stderr.write(`Running posterior-predictive on ${K} samples (rng seed=${seed})\n`);
+            process.stderr.write(nWithParams > 0
+                ? 'Using each sample\'s recorded model parameters (-m supplies the base model).\n'
+                : 'No sampled model parameters in the trace; using the -m model for every sample.\n');
+        }
         const summary = posteriorPredictiveCheck({
             observed, posteriorHistories: subset,
-            paramsPerSample: params,
+            paramsPerSample,
             rng: mersenneTwisterRNG(seed),
             maxSeqLength: maxLen,
         });

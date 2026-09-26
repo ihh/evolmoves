@@ -45,6 +45,7 @@
 import { Real, Integer, Util } from './mathutil';
 import { Alphabet, createDummyAlphabetMapping } from './sequence';
 import { isGapChar } from './gap-config';
+import { classifyResidues } from './alphabet-detect';
 import { DenseRateMatrix, RateMatrix, denseRateMatrixFromJSON } from './submat';
 import { buildNucleotideRateMatrix } from './substmodels/nucleotide';
 import { buildGtrRateMatrix } from './tkf';
@@ -147,21 +148,11 @@ function isGap(ch: string): boolean {
     return isGapChar(ch) || ch === ' ' || ch === '?';
 }
 
-/** Detect nucleotide vs amino-acid from the residue content: if (nearly) all
- *  non-gap residues are in the DNA/RNA set, call it nucleotide. */
+/** Detect nucleotide vs amino-acid from the residue content, via the shared
+ *  {@link classifyResidues} rule (nucleotide iff every residue letter is `ACGTU` or an IUPAC
+ *  nucleotide ambiguity code AND ≥75% are `ACGTUN`).  No residues ⇒ nucleotide. */
 export function detectSeqType(rows: Map<string, string>): SeqType {
-    const nuc = new Set(['A', 'C', 'G', 'T', 'U', 'N']);
-    let total = 0, nucCount = 0;
-    for (const row of rows.values()) {
-        for (const raw of row) {
-            if (isGap(raw)) continue;
-            const c = raw.toUpperCase();
-            total++;
-            if (nuc.has(c)) nucCount++;
-        }
-    }
-    if (total === 0) return 'nucleotide';
-    return nucCount / total >= 0.95 ? 'nucleotide' : 'amino-acid';
+    return classifyResidues(rows.values()) === 'protein' ? 'amino-acid' : 'nucleotide';
 }
 
 /** Encode one gapped row into (ungapped residue indices, per-residue column

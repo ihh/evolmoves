@@ -22,6 +22,7 @@ import {
     DeleteBranch, MergeBranches, SplitBranch, AddBranch,
 } from './history';
 import { GetPair, MSAColumn } from './msa';
+import { PairwiseAlignmentMap } from './pairalign';
 import { GetTreeNodes, canonicalRoot, Node, parseBranch, makeBranchKey, BranchKey, Tree, degree, Parent, Children, Descendants } from './tree';
 import { bumpPerf } from './perf-counters';
 import { sliceSample, sliceSampleMulti, SliceSheet } from './slice';
@@ -964,6 +965,89 @@ export interface MCMCSnapshot {
     /** F4.6 — the run's total `numIterations` at snapshot time (informational;
      *  the CLI reports remaining iterations on resume). */
     numIterations?: number;
+    /** F4.6 (#39) — the run's configured burn-in (`MCMCConfig.burnIn`, an ITERATION count) at
+     *  snapshot time.  Burn-in is judged on the ABSOLUTE iteration index (`iter < burnIn`), so a
+     *  resumed chain discards exactly the burn-in iterations still remaining (none once
+     *  `iter ≥ burnIn`) — one seamless run.  Recorded so a host can refuse a resume under a
+     *  different burn-in; absent on legacy snapshots (⇒ the resuming run's own burn-in). */
+    burnIn?: number;
+    /** F4.6 (#39) — the run's thinning stride at snapshot time (informational / consistency). */
+    thinning?: number;
+    /** F4.6 (#39) — the per-adaptive-op acceptance window accumulated since the last
+     *  burn-in `adapt` call (keyed `${termName}.${op.name}`).  Restored via
+     *  `MCMCConfig.resumeAdaptWindow` so a checkpoint taken MID-window (e.g. part-way through
+     *  burn-in) feeds the next `adapt` the same rate an uninterrupted run would.  Omitted when
+     *  no op adapts; absent on legacy snapshots (⇒ an empty window, the old behaviour). */
+    adaptWindow?: Record<string, { accepted: number; proposed: number }>;
+    /** F4.6 (#39) — HOST-owned per-thinned-record payloads (the runner never writes this).
+     *  The CLI stamps its scalar trace rows (and, under `--auto-burn-in --samples`, the
+     *  sample Stockholm records) here via a wrapping checkpoint store, so a `--resume`
+     *  can rebuild the WHOLE combined trace (and recompute the auto-burn-in cut over it). */
+    traceRecords?: CheckpointTraceRecord[];
+    /** F4.6 (#39) — the ITERATION ORDER of the history's Map/Set fields at snapshot time
+     *  ({@link historyKeyOrderOf}).  The cigartree round-trip rebuilds the same CONTENT in a
+     *  different insertion order, and float sums over those containers (the likelihood, tree
+     *  length) then differ in the last ulp from an uninterrupted run's; restoring the order
+     *  ({@link applyHistoryKeyOrder}) makes the resumed chain float-identical.  Absent on legacy
+     *  snapshots (⇒ the cigartree order, the old behaviour). */
+    historyKeyOrder?: Record<string, Array<number | string>>;
+}
+
+/** The {@link History} Map/Set fields whose iteration order {@link historyKeyOrderOf} records. */
+const HISTORY_ORDERED_FIELDS = ['pairwise', 'tree', 'branchLength', 'nodeName', 'seqs', 'seqLen'] as const;
+
+/** F4.6 (#39) — record the iteration order of a history's Map/Set fields (keys only; JSON-safe). */
+export function historyKeyOrderOf(h: History): Record<string, Array<number | string>> {
+    const out: Record<string, Array<number | string>> = {};
+    for (const f of HISTORY_ORDERED_FIELDS) {
+        const c = (h as unknown as Record<string, unknown>)[f];
+        if (c instanceof Map || c instanceof PairwiseAlignmentMap) out[f] = Array.from(c.keys()) as Array<number | string>;
+        else if (c instanceof Set) out[f] = Array.from(c) as Array<number | string>;
+    }
+    return out;
+}
+
+/** F4.6 (#39) — rebuild a history's Map/Set fields in a recorded iteration order (content is
+ *  unchanged: keys present in the order come first, in that order, then any others as found). */
+export function applyHistoryKeyOrder(h: History, order: Record<string, Array<number | string>> | undefined): History {
+    if (order === undefined) return h;
+    const out = { ...h } as unknown as Record<string, unknown>;
+    for (const f of HISTORY_ORDERED_FIELDS) {
+        const keys = order[f];
+        const c = out[f];
+        if (keys === undefined) continue;
+        if (c instanceof Map) {
+            const m = new Map();
+            for (const k of keys) if (c.has(k)) m.set(k, c.get(k));
+            for (const [k, v] of c) if (!m.has(k)) m.set(k, v);
+            out[f] = m;
+        } else if (c instanceof PairwiseAlignmentMap) {
+            // Stored canonically (lo < hi), so re-setting (lo, hi) keeps each value untransposed.
+            const m = new PairwiseAlignmentMap();
+            const byKey = new Map(c.entries());
+            const put = (k: BranchKey) => { const [lo, hi] = parseBranch(k); m.set(lo, hi, byKey.get(k)!); };
+            for (const k of keys) if (byKey.has(k as BranchKey)) put(k as BranchKey);
+            for (const k of byKey.keys()) if (!m.has(...parseBranch(k))) put(k);
+            out[f] = m;
+        } else if (c instanceof Set) {
+            const s = new Set();
+            for (const k of keys) if (c.has(k)) s.add(k);
+            for (const k of c) s.add(k);
+            out[f] = s;
+        }
+    }
+    return out as unknown as History;
+}
+
+/** F4.6 (#39) — one host-written thinned-sample record persisted in an {@link MCMCSnapshot}.
+ *  `iter` is the 1-based iteration number the trace file prints (`loop iter + 1`). */
+export interface CheckpointTraceRecord {
+    iter: number;
+    logL: number;
+    /** `[tree_height, total_tree_length, alignment_length]` when a trace file was requested. */
+    stats?: [number, number, number];
+    /** The sample's Stockholm record (only under `--auto-burn-in --samples`). */
+    sto?: string;
 }
 
 export type MoveType =
@@ -1484,6 +1568,13 @@ export interface MCMCConfig {
      *  non-bit-identical for any chain that adapted; with it, adaptation continues bit-for-bit.  Undefined ⇒
      *  default adaptation (bit-identical to before the ledger wired this).  See `ts/ledger/epoch.ts`. */
     resumeMoveState?: Record<string, unknown>;
+    /** F4.6 (#39) — the adaptive-op acceptance windows (`MCMCSnapshot.adaptWindow`) to restore on
+     *  resume, keyed `${termName}.${op.name}`.  Undefined ⇒ empty windows (bit-identical to before). */
+    resumeAdaptWindow?: Record<string, { accepted: number; proposed: number }>;
+    /** F4.6 (#39) — the checkpoint's cached log-target (`MCMCSnapshot.currentLogLikelihood`), adopted
+     *  on resume in place of the fresh evaluation when the two agree to rounding.  Undefined ⇒ the
+     *  fresh evaluation (bit-identical to before). */
+    resumeLogLikelihood?: Real;
     /** F5.5 Stage 2 — `ChainState.extra` to restore on resume.  When set,
      *  skips the initial `term.sampleInitial` walk and adopts this map
      *  verbatim.  Populated by `resumeMCMC` from the snapshot.  Not
@@ -1534,7 +1625,7 @@ export interface MCMCConfig {
      *  CLI/harness uses to stream a trace to disk incrementally (the result
      *  arrays are otherwise only available once `runMCMC` returns).  Unset ⇒
      *  no cost. */
-    onThinnedSample?: (h: History, logLikelihood: Real, logPrior: Real, iter: Integer) => void;
+    onThinnedSample?: (h: History, logLikelihood: Real, logPrior: Real, iter: Integer, extra: Map<string, StateSlot>) => void;
     /** Per-iteration callback called AFTER each proposal is drawn,
      *  before any post-kernel bookkeeping.  Receives the pre-move
      *  history, the proposed history, and the move outcome. */
@@ -3922,6 +4013,16 @@ export async function runMCMC(
 
     let current = initialHistory;
     let currentLL = await evalLL(current);
+    // F4.6 (#39): on resume, adopt the checkpoint's cached log-target when it agrees with the fresh
+    // evaluation to rounding.  The fresh value can differ in the last ulp (the cigartree round-trip
+    // rebuilds the history's Maps/Sets in a different iteration order ⇒ a different float
+    // summation order), which would make the resumed trace — and any MH comparison against the
+    // current state — differ from an uninterrupted run's.  A materially different value (stale /
+    // mismatched checkpoint) is ignored in favour of the fresh evaluation.
+    if (config.resumeLogLikelihood !== undefined && Number.isFinite(currentLL)
+        && Math.abs(config.resumeLogLikelihood - currentLL) <= 1e-9 * Math.max(1, Math.abs(currentLL))) {
+        currentLL = config.resumeLogLikelihood;
+    }
     let currentPrior = priorLogProb(current);
     const recordPerIter = config.recordPerIter ?? false;
     const recordSampled = config.recordSampledHistories ?? !(config.skipSampledHistoriesStorage ?? false);
@@ -4155,7 +4256,11 @@ export async function runMCMC(
     if (adaptiveOps.length > 0) {
         for (let i = 0; i < termOps.length; i++) {
             if (termOps[i].op.adapt !== undefined) {
-                adaptWindow.set(i, { accepted: 0, proposed: 0 });
+                // F4.6 (#39): a checkpoint taken mid-window restores the partial counts.
+                const saved = config.resumeAdaptWindow?.[`${termOps[i].termName}.${termOps[i].op.name}`];
+                adaptWindow.set(i, saved !== undefined
+                    ? { accepted: saved.accepted, proposed: saved.proposed }
+                    : { accepted: 0, proposed: 0 });
             }
         }
     }
@@ -4357,6 +4462,18 @@ export async function runMCMC(
             })(),
             manifestHash: config.manifestHash,
             numIterations: config.numIterations,
+            // F4.6 (#39): burn-in config + the mid-window adaptation counters, so a resume
+            // continues burn-in (and its step-size adaptation) as one seamless run.
+            burnIn,
+            thinning,
+            historyKeyOrder: historyKeyOrderOf(current),
+            adaptWindow: adaptWindow.size > 0 ? (() => {
+                const aw: Record<string, { accepted: number; proposed: number }> = {};
+                for (const [i, w] of adaptWindow) {
+                    aw[`${termOps[i].termName}.${termOps[i].op.name}`] = { accepted: w.accepted, proposed: w.proposed };
+                }
+                return aw;
+            })() : undefined,
         };
         // Route through the injected store when present; otherwise fall back to
         // the Node fs store for `path` (byte-identical to the old inline write).
@@ -4672,7 +4789,7 @@ export async function runMCMC(
                 // Trace-averaged report plumbing: snapshot the current `extra` REFERENCE
                 // (term ops return fresh Maps on accept ⇒ no aliasing) parallel to the history.
                 if (recordExtras) result.sampledExtras!.push(currentExtra);
-                if (config.onThinnedSample) config.onThinnedSample(current, currentLL, currentPrior, iter);
+                if (config.onThinnedSample) config.onThinnedSample(current, currentLL, currentPrior, iter, currentExtra);
 
                 // Hands-free: live auto-burn-in + ESS check on a coarse cadence
                 // so the per-iter overhead is negligible.  The `targetESS` stop
@@ -4959,7 +5076,8 @@ export async function resumeMCMC(
     if (!alphabet) {
         throw new Error('resumeMCMC: alphabet not provided and not present in snapshot');
     }
-    const history = cigarTreeToHistory(snapshot.history as Record<string, any>, alphabet);
+    const history = applyHistoryKeyOrder(
+        cigarTreeToHistory(snapshot.history as Record<string, any>, alphabet), snapshot.historyKeyOrder);
     // On error snapshot, resume AT the failing iter; on periodic
     // checkpoint, resume at iter+1.
     const startIter = snapshot.failedIter ? snapshot.iter : snapshot.iter + 1;
@@ -4975,6 +5093,8 @@ export async function resumeMCMC(
         // F4.6 — restore every adapting move's serialized state so adaptation continues
         // bit-for-bit (undefined ⇒ moves rebuild at default adaptation, the legacy path).
         resumeMoveState: snapshot.moveState,
+        resumeAdaptWindow: snapshot.adaptWindow,
+        resumeLogLikelihood: snapshot.currentLogLikelihood,
         // F5.5 Stage 2: restore `ChainState.extra`.  Legacy snapshots without
         // an `extra` field fall through (runMCMC will re-walk `term.sampleInitial`
         // for the active terms, matching pre-Stage-2 behaviour).

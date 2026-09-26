@@ -212,6 +212,36 @@ describe('evolmoves CLI', () => {
         }
     });
 
+    // Issue #40 — Electric Monk ingests fixed gaps as wildcard observations; the written
+    // posterior trace and final alignment must still show the ORIGINAL leaf rows (gaps, not X).
+    it('--electric-monk writes the input leaf rows (with gaps) to --samples and -o', async () => {
+        const outFile = tmpFile('.stk');
+        const samplesFile = tmpFile('.trace.stk');
+        try {
+            const { status, stderr } = runCLI([
+                'mcmc', '-i', STK_FILE, '-m', MODEL_FILE, '--electric-monk',
+                '-n', '5', '-t', '1', '--samples', samplesFile, '-o', outFile, '-q',
+            ]);
+            expect({ status, stderr }).toMatchObject({ status: 0 });
+            const inputLeafRows = new Map<string, string>();
+            for (const line of fs.readFileSync(STK_FILE, 'utf-8').split('\n')) {
+                const m = line.match(/^([abcd])\s+(\S+)$/);
+                if (m) inputLeafRows.set(m[1], m[2]);
+            }
+            expect(inputLeafRows.get('a')).toBe('m--nld--a');
+            for (const file of [samplesFile, outFile]) {
+                const leafLines = fs.readFileSync(file, 'utf-8').split('\n').filter(l => /^[abcd] /.test(l));
+                expect(leafLines.length).toBeGreaterThanOrEqual(4);
+                for (const line of leafLines) {
+                    const [name, row] = line.split(' ');
+                    expect(row).toBe(inputLeafRows.get(name));
+                }
+            }
+        } finally {
+            for (const f of [outFile, samplesFile]) if (fs.existsSync(f)) fs.unlinkSync(f);
+        }
+    });
+
     it('writes trace TSV with --trace', async () => {
         const traceFile = tmpFile('.tsv');
         try {

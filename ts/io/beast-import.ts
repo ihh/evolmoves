@@ -164,6 +164,19 @@ export interface BeastBuilderConversion {
     traitTSV?: string;
     /** The trait's name (`location`, `deme`, …), when a trait TSV is emitted. */
     traitName?: string;
+    /** The alignment's normalised dataType (see {@link BeastConversion.dataType}); an unmapped
+     *  BEAST dataType (e.g. `standard`, `binary`) is passed through verbatim (lower-cased). */
+    dataType: string;
+}
+
+/**
+ * The normalised BEAST alignment dataTypes the importer can map onto an EvolMoves alphabet:
+ * `nucleotide`, `aminoacid`, `codon`, and `''` (no dataType attribute — BEAST's default for a
+ * `<data>` block is nucleotide).  Anything else (`standard` user-defined/morphological states,
+ * `binary`, …) has no automatic mapping, and a manifest built from it cannot launch.
+ */
+export function isImportableBeastDataType(dataType: string): boolean {
+    return dataType === '' || dataType === 'nucleotide' || dataType === 'aminoacid' || dataType === 'codon';
 }
 
 /** Extract the long flag token (`--foo`) from a commander cliFlag string or a plugin's cliFlag.
@@ -245,6 +258,7 @@ export function beastToBuilderConfig(parsed: ParsedBeastXML): BeastBuilderConver
         datesTSV: conv.datesTSV,
         traitTSV: conv.traitTSV,
         traitName: conv.traitName,
+        dataType: conv.dataType,
     };
 }
 
@@ -321,6 +335,7 @@ function extractTipData(parsed: ParsedBeastXML, warnings: string[]):
         }
     }
     const datesTSV = dateRows.length > 0 ? dateRows.join('\n') + '\n' : undefined;
+    if (datesTSV !== undefined) for (const note of parsed.dateNotes ?? []) warnings.push(note);
 
     let traitTSV: string | undefined;
     let traitName: string | undefined;
