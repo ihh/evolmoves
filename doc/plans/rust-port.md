@@ -61,7 +61,12 @@ The port proceeds in FOUR ordered phases. Do NOT interleave a later phase's work
   - **Merge cadence:** #55/#56/#57 merged to `main` 2026-09-26; `main` merged into the port branch the same
     day to keep docs in sync (they collided only in `CLAUDE.md`/`roadmap.md`/`README.md`, resolved as text).
 - **Phase 4 — Switch over.** Make Rust the main version, including porting evolbrew.org to use Rust. Retire
-  the TypeScript version (perhaps maintained a while solely to debug further discrepancies).
+  the TypeScript version (perhaps maintained a while solely to debug further discrepancies). **Scope note
+  (2026-09-26, §16):** "port evolbrew.org" is an iceberg — under the all-Rust decision the engine also
+  becomes the public STREAMING API (`sampler-protocol.ts`), which requires the full **runner** port (P3:
+  burn-in/thinning/ESS-stopping/adaptive-weights/replica/checkpoint/epoch — 0 % Rust today) PLUS three
+  derived-payload subsystems (ResultsMsg consensus = MEA/MCC/Newick; LiveSnapshot boil; classEss) and
+  generated protocol types (`ts-rs`). See §16's Phase-4 scope-expansion + the §14 boundary fork.
 
 **Current position: Phase 1.** The logHR exact-0 diagnosis
 (`doc/findings/rust-port-loghr-exact-zero-diagnosis-2026-09-26.md`) is Phase-1 work; the audit's
@@ -438,6 +443,13 @@ remains the default there.
 - CubeCL versus hand-written WGSL plus an optional CUDA backend (§7.3), to be decided after P2 profiling.
 - Should the native binary also expose a stable C ABI or a Python binding (PyO3) for embedding? It's cheap
   once `evolmoves-core` exists, but out of scope until P3.
+- **Derived-payload boundary fork (§16, 2026-09-26).** Under the all-Rust engine, does the engine EMIT the
+  three UI-derived payloads (consensus MSA/tree + scores + per-column reliabilities; the LiveSnapshot boil +
+  tree layout; the classEss ESS/sec guidance), or emit the raw + RETAINED thinned trace and let a THIN TS
+  renderer derive the presentational bits (ess-guidance "raise this lever" text, consensus leaf-name
+  canonicalisation, tree x-layout for rendering)? The numeric cores (MEA/MCC/ESS) are ts/-core and port
+  either way; the fork is only about where the *presentational* glue lives, and it sets how much of `web/src`
+  actually ports. Requests 1 and 2 (§16) pre-commit this if adopted blindly — decide it explicitly before P3.
 
 ## 15. P2 faithfulness gap ledger + review-gate rule (2026-09-25)
 
@@ -933,46 +945,102 @@ speedup is ALREADY without the deferred carried-CLV per-column memo (§ perf-def
 further optimisation on an already-winning path, not urgent; profile before investing (the biggest
 per-move cost is still the Felsenstein peel, per §2).
 
-## 16. Desktop-native forward-compat requirements (downstream consumer, 2026-09-26)
+## 16. Desktop-native forward-compat + the engine as public streaming API (revised 2026-09-26)
 
-`doc/plans/desktop-native-engine-requirements.md` (on `main`) is a downstream consumer — a planned
-desktop build (Electron/Tauri, undecided) that packages the EvolBrew renderer and runs the **P3 native
-binary as a sidecar**, crossing the FFI boundary **once per run** (the manifest + `evolmoves launch`
-contract is the IPC — no new protocol). It amends nothing here; it states four requests for THIS plan to
-accept/defer/reject. Each is cheap to honour while P3 is built, awkward to retrofit. Recorded so the port
-does not silently box them out:
+`doc/plans/desktop-native-engine-requirements.md` (on `main`, **revised 2026-09-26 for the all-Rust
+engine**) is a downstream consumer stating requests for THIS plan to accept/defer/reject. **The revision
+changes the premise.** The first version assumed a desktop SIDECAR crossing the FFI boundary ONCE per run
+with the `RunManifest`/`evolmoves launch` contract as the IPC ("no new protocol"). Ian's clarification —
+*the entire engine moves to Rust, ALL MCMC orchestration included; only the web UI stays TypeScript; native
+GPU on the backend* — supersedes that for the streaming case: **`web/src/sampler-protocol.ts` stops being a
+browser detail and becomes the engine's fine-grained public STREAMING API.** (The `RunManifest` still
+starts a run; what is new is the per-sample/per-epoch message stream.)
 
-1. **Capabilities query** (`evolmoves-native capabilities --json`): the plugin set the native engine
-   supports (`nativeSupported`), version, build fingerprint, available exec modes, and — if GPU compiled
-   in — the detected adapter + optional caps; plus "runs with no GPU present". **Forward-compat action
-   (adopt during Phase 1):** as each plugin is ported, register it in ONE central "native-supported" list
-   so the future query is truthful and cannot drift. Cheap now; a hardcoded UI list that silently drifts
-   is the failure mode.
-2. **Streaming progress sink**: a **generic per-recorded-sample callback** (JSONL on stdout), not
-   outputs-only-at-completion — precedent is `--nn-log-trajectories`. **Forward-compat:** when the native
-   run loop is written (P3), thread a per-sample hook through it from the start (invasive to add later).
-   `engine_move_chain` already returns per-move records — the raw material is there.
-3. **Exec mode recorded in output AND checkpoint**: so audit-tier eligibility is a property of the
-   artifact, not a UI assumption (throughput mode = threads/reordered reductions, forbidden on the audit
-   tier by §6). **Forward-compat:** when the Rust snapshot/output format is defined, include an
-   exec-mode/`ExecMode` tag field. Format decisions are the expensive kind to revisit (item is about
-   output/snapshot CONTENTS).
-4. **Keep `MCMCSnapshot` engine-agnostic** (no native-only fields) ⇒ cross-engine resume (a browser-WASM
-   run finishes natively and vice-versa). **Forward-compat (§8/§10):** when porting checkpoint/resume,
-   serialize **node pairs**, never the internal Rust `BranchKey` packing (`u64 (min<<32)|max`, ≠ TS's
-   `min·2²⁶+max`), and add a Rust↔TS snapshot round-trip parity test the moment the first slot is ported.
+Assessed via a comprehension workflow (2026-09-26) + an adversarial verify. Facts that shaped the verdicts:
+`sampler-protocol.ts` is an **8-variant hand-maintained** `FromWorker` union (no codegen); the Rust boundary
+today emits only a **raw per-move trace + final state** (`MoveChainOut`/`MoveTraceRecord{move_type:u8,
+log_hr,accepted}`) with NO derived payloads; and the **RUNNER is 0 % Rust** — `engine_move_chain` is a flat
+`for step()`, while all of `runMCMC` orchestration is TS (see the scope note below). Verdicts (all
+ACCEPTED — the argument is PHASING + scope, not merit):
 
-The doc EXPLICITLY asks for **no change to §6 determinism** — it notes §6 already covers the one hazard the
-desktop build would raise: **native transcendentals (`x.exp()`/`x.ln()`) resolving to platform libm and
-diverging from wasm-std libm in the last ULP**, which the accept test amplifies to a structural flip within
-~10 iters. Today everything is bit-identical only *because* it compiles to wasm; the instant `engine.rs`
-compiles native (P3) this breaks. **Forward-compat action (Phase-1-safe, BIT-NEUTRAL to wasm today):** add
-the `libm` crate + a thin `detm::{exp,ln,ln_1p,exp_m1,powf,cos,sin}` seam and route the engine's
-transcendentals through it (on wasm32, Rust std and the `libm` crate are the same fdlibm ⇒ 0.00e+0, no
-golden churn) + a clippy `disallowed-methods` lint banning bare `f64::{exp,ln,…}` in the engine (the Rust
-twin of the TS `detmath-seam-guard`). This is the single concrete design decision that would otherwise
-silently box out the desktop path; doing it in Phase 1 costs nothing in bit-identity. The FxHashMap
-iteration-order canonicalization (§6, [[rust-port-child-order-byte-identity]]) is the second such item and
-becomes load-bearing (not cosmetic) the moment native rayon threads land — keep canonicalizing rng-indexed
-/ numeric-reduction iteration sites as they surface. Assessment source:
-`doc/findings/rust-parity-awkwardness-audit-2026-09-26.md` companion review (2026-09-26).
+1. **Generate the protocol types from Rust (NEW top item).** ACCEPT the direction; DEFER the deliverable.
+   `sampler-protocol.ts` is hand-maintained (its own header claims "one source of truth" for the two TS
+   sides — the all-Rust decision adds a THIRD copy in Rust that WILL drift, surfacing as a silently blank
+   panel, not a compile error). When the Rust message types exist (Phase 4), define them ONCE as serde
+   structs and generate the TS via **`ts-rs` behind a `bindings` cargo feature** (host-side codegen, never
+   in the wasm cdylib ⇒ wasm-compat is a non-issue; `#[derive(TS)]` rides the SAME types serde serializes so
+   the `.ts` matches the wire bytes and honours tag/rename/skip; `float_roundtrip` is orthogonal — codegen
+   is types-only, so preserving the f64 wire format is a human-discipline rule, not something the tool
+   touches). Closes the [[wasm-api-handwritten-interface]] drift gap. **Not a Phase-1 action:** the
+   derived-payload structs don't exist in Rust yet, and the enabling refactor (collapse
+   `engine_move_chain`'s **34 positional args** into one serde config struct) is a P3 boundary redesign —
+   flag it for Ian at P3, do NOT start it under Phase-1 discipline.
+2. **Emit the full `FromWorker` set, streaming.** ACCEPT, split by phase. The RAW stream
+   (setup/progress/sample/done/diag/error) needs NEW per-SAMPLE field emission — `EngineHandle.step()` emits
+   only `[move_type,log_hr,accepted]` + a COMBINED `current_log_target`; the `sample` payload needs
+   logL+logPrior split + a params map, `setup` needs seriesNames/seedInfo/initialLogL (so "the raw material
+   is there" was per-MOVE, not per-SAMPLE — real work). Thread the SEAM (a per-recorded-sample hook + a
+   serde-tagged `SamplerEvent` enum + OPTIONAL per-move-ns timing + OPTIONAL thinned-history retention
+   accumulators) into the P3 native run loop FROM THE START (retrofitting is the expensive-if-late risk).
+   The THREE DERIVED payloads are Phase-4 (scope note). ⚠ retention + per-move timing directly fight the P2
+   one-crossing thesis (`MoveChainOut` emits only final state; `MoveTraceRecord` has no timing) ⇒ gate them
+   behind a feature/flag, never always-on.
+3. **Capabilities query incl. GPU adapter.** ACCEPT. Phase-1 CHEAP action: a central `nativeSupported`
+   registry populated as each plugin ports, so the query cannot drift. The native readout
+   (`evolmoves-native capabilities --json`) + GPU-adapter/optional-cap enumeration (f64, push constants,
+   timestamps, subgroups, buffer limits; "runs with no GPU present") land at P3 once §7.3 native wgpu lands.
+   Native and WASM run DIFFERENT GPU capability sets — the query lets the app report which tier produced a run.
+4. **Exec mode in output AND checkpoint.** ACCEPT; decide the SEMANTICS now, do the FORMAT work at P3.
+   `ExecMode` = a **semantic mode** (`audit | throughput | gpu-f32`), NOT an engine identity — reconciled
+   with the existing `RunSummary.tier` (`wasm-f64` bit-exact / `gpu-f32` statistical) into ONE semantics
+   across output + checkpoint. §6 ties audit-tier eligibility to mode. (Engine-identity would violate
+   request 5 + break cross-engine resume. Note: format work itself is a P3 concern, not Phase-1.)
+5. **Keep `MCMCSnapshot` engine-agnostic.** ACCEPT. Serialize node PAIRS, never the internal Rust
+   `BranchKey` packing (`u64 (min<<32)|max` ≠ TS `min·2²⁶+max`); Rust↔TS round-trip parity test with the
+   first ported slot. SCOPE cross-engine resume to slots that actually serialize — Mode-2 `tree.*` slots,
+   `--adapt-weights`, `--time-tree`, `--auto`, `--replica` resume are refused even within TS today (F4.6),
+   so do not over-promise cross-engine resume for them.
+
+### Phase-1-safe forward-compat actions (unchanged — DO NOT drop)
+
+Independent of the streaming-API revision, these remain the concrete Phase-1 actions:
+- **Native transcendental determinism.** Add the `libm` crate + a `detm::{exp,ln,ln_1p,exp_m1,powf,cos,sin}`
+  seam, route the engine's transcendentals through it (on wasm32 Rust std and the `libm` crate are the same
+  fdlibm ⇒ 0.00e+0, no golden churn) + a clippy `disallowed-methods` lint banning bare `f64::{exp,ln,…}`.
+  THE decision that would otherwise silently box out the native path: platform libm diverges from wasm-std
+  libm in the last ULP and the accept test amplifies it to a structural flip within ~10 iters the instant
+  `engine.rs` compiles native (P3). Bit-neutral to wasm today. (The desktop doc explicitly asks for **no
+  change to §6 determinism** and names this as the hazard §6 already covers.)
+- **FxHashMap iteration-order canonicalization** (§6, [[rust-port-child-order-byte-identity]]) — keep
+  canonicalizing rng-indexed / numeric-reduction sites as they surface (logIndel + bl-prior done);
+  load-bearing the moment native rayon threads land.
+- **Central `nativeSupported` registry** (request 3) — register each plugin as it ports.
+
+### Phase-4 scope expansion: the runner + three derived payloads are ENGINE work
+
+The revision's real cost is that the streaming API pulls into the engine three payloads the TS worker
+assembles today. **Correcting the naive reading:** the heavy code is ts/ CORE (already "the engine" per
+§1.2) — so these are Phase-1-STYLE faithful ports (bit-identical, parity-gated), NOT out-of-scope web work
+(§1's "web app not in scope" still holds; only thin assembly is in `web/src`). What IS genuinely new/large:
+- **The RUNNER (0 % Rust today) — the iceberg under "port evolbrew.org".** `engine_move_chain` is a flat
+  `for step()`; the whole of `runMCMC` orchestration is TS-only — burn-in, thinning + sampled-history/scalar
+  recording, ESS/R-hat + target-ESS/auto stopping, adaptive move-WEIGHT (`--adapt-weights`; only per-op σ is
+  ported), replica MC³, checkpoint/resume, epoch snapshots, onSample hooks. The engine has NO `burnIn` param
+  (adaptation is hardcoded to the iter-99 finalise). This is the P3 deliverable.
+- **ResultsMsg consensus** (Phase 4): the MEA lattice DP (`ts/consensus.ts` — beam pruning, degradation
+  escalation, candidate caps, backbone fallback: a faithful control-flow port + a parity golden vs
+  `decodeMEA`) + MCC (`ts/tree-consensus.ts`, easy) + Newick writers. Needs FULL thinned-trace retention +
+  node NAMES across the boundary (`HistoryData` carries none). Zero Rust today.
+- **LiveSnapshot boil** (Phase 4): ladderize + tree-x + parent-row are trivial (`rust/src/tree.rs` has the
+  primitives); the K-draw boil needs a NEW downward stochastic ancestral-residue traceback + a categorical
+  `drawCatLog` + the **`ts/rng.ts` LCG ported** (the boil seeds the LCG, not MT19937) + BuildMSA
+  column-order parity + the `localeCompare` ladderize determinism trap. Inside CLV pass already ported.
+- **classEss — a P3 seam, NOT a new subsystem.** Its ESS estimators already live in portable
+  `ts/diagnostics.ts` (trivial to port; History/MSA structs exist in Rust). Its only real cost is engine-loop
+  plumbing — the **SHARED** thinned-history retention accumulator (one accumulator also feeds consensus + the
+  live-snapshot cadence) + an optional per-move-ns timing accumulator.
+
+So the plumbing is ONE shared thinned-history accumulator + one optional timing accumulator threaded into the
+P3 runner; node-names + a second (LCG) RNG on the boundary; and the consensus/boil numeric ports at Phase 4.
+The Phase-4 governing line is amended to name these; the derived-payload BOUNDARY fork is logged in §14.
+Assessment + adversarial verify: the 2026-09-26 comprehension workflow.
