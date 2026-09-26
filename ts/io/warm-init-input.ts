@@ -18,6 +18,8 @@ import { codonAlphabet } from '../substmodels/codon';
 import { alphabetKind, autoPickProposalModel } from '../proposal-models';
 import { bionjHistoryFromAlignedMSA } from '../fsa/bionj-history';
 import type { History } from '../history';
+import { classifyResidues } from '../alphabet-detect';
+import { assertNewickSafeTaxonNames } from './taxon-names';
 
 export type DataFormat = 'stockholm' | 'fasta' | 'newick' | 'unknown';
 
@@ -69,8 +71,8 @@ export function stockholmHasTree(text: string): boolean {
 
 /** Collect the uppercase residue letters (A–Z) from the sequence rows of `text`, skipping format
  *  markup (FASTA `>` headers; Stockholm `#`/`//` lines and the leading name column) and gaps. */
-function residueLetters(text: string, format: DataFormat): Set<string> {
-    const chars = new Set<string>();
+function residueLetters(text: string, format: DataFormat): string[] {
+    const chars: string[] = [];
     for (const raw of text.split(/\r?\n/)) {
         const line = raw.trim();
         if (line.length === 0) continue;
@@ -86,22 +88,21 @@ function residueLetters(text: string, format: DataFormat): Set<string> {
         } else {
             continue;
         }
-        for (const c of seqPart.toUpperCase()) if (c >= 'A' && c <= 'Z') chars.add(c);
+        for (const c of seqPart.toUpperCase()) if (c >= 'A' && c <= 'Z') chars.push(c);
     }
     return chars;
 }
 
 /**
- * Auto-detect a reasonable alphabet from the sequence characters: residues ⊆ {A,C,G,T} ⇒ DNA;
- * ⊆ {A,C,G,U} ⇒ RNA; anything else ⇒ protein.  The ambiguity code `N` is ignored when deciding (it is
- * legal in nucleotide data and would otherwise push a clean DNA set to protein).  An empty/degenerate
- * residue set falls back to protein.
+ * Auto-detect a reasonable alphabet (DNA / RNA / protein) from the sequence characters, via the
+ * shared {@link classifyResidues} rule (`ts/alphabet-detect.ts`): nucleotide iff every residue is
+ * `ACGTU` or an IUPAC nucleotide ambiguity code AND ≥75% are `ACGTUN`; `U` without `T` ⇒ RNA.
+ * Anything else — and an empty residue set — falls back to protein.
  */
 export function detectAlphabet(text: string, format: DataFormat): Alphabet {
-    const core = new Set([...residueLetters(text, format)].filter((c) => c !== 'N'));
-    const subsetOf = (allowed: string) => [...core].every((c) => allowed.includes(c));
-    if (core.size > 0 && subsetOf('ACGT')) return parseAlphabet(ALPHABET_PRESETS.dna);
-    if (core.size > 0 && subsetOf('ACGU')) return parseAlphabet(ALPHABET_PRESETS.rna);
+    const kind = classifyResidues(residueLetters(text, format));
+    if (kind === 'dna') return parseAlphabet(ALPHABET_PRESETS.dna);
+    if (kind === 'rna') return parseAlphabet(ALPHABET_PRESETS.rna);
     return parseAlphabet(ALPHABET_PRESETS.protein);
 }
 
@@ -185,10 +186,11 @@ export function alignmentRows(text: string, format: DataFormat): { name: string;
  *
  * Returns `undefined` when the input is NOT a usable alignment: fewer than 2 sequences, or unequal row
  * widths (genuinely unaligned — that needs the FSA annealing step).  Throws (caught by the caller) on an
- * out-of-alphabet residue.
+ * out-of-alphabet residue, or on a taxon identifier containing Newick syntax characters.
  */
 export function alignedInputToMSA(text: string, format: DataFormat, alphabet: Alphabet): AlignedInputMSA | undefined {
     const rows = alignmentRows(text, format);
+    assertNewickSafeTaxonNames(rows.map((r) => r.name));   // names go into the BioNJ Newick tree
     if (rows.length < 2) return undefined;
     const tokenize = tokenizerFor(alphabet) ?? ((row: string) => [...row]);
     const tokenRows = rows.map((r) => tokenize(r.row));

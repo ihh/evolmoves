@@ -14,6 +14,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { parseBeastXML, specLeaf, parseTraitSetValue } from '../io/beast-xml';
 import { beastToEvolMoves, cliString, rowsToFasta, toStockholm, BeastConversion } from '../io/beast-import';
+import { parseDateOrNumber } from '../io/decimal-year';
 
 const EXAMPLE_DIR = path.join(__dirname, '..', '..', 'doc', 'examples', 'beast');
 
@@ -189,6 +190,66 @@ describe('parseBeastXML — BEAST2 shape', () => {
         const byId = new Map(out.taxa.map(t => [t.id, t] as const));
         expect(byId.get('X')!.date).toBeCloseTo(2011.5);
         expect(byId.get('Y')!.date).toBeCloseTo(2012.0);
+    });
+
+    // Issue #42 — calendar dates must be converted, never truncated to the integer year.
+    describe('calendar / directional tip dates (issue #42)', () => {
+        const traitXml = (attrs: string, value: string) => `<beast version="2.6">
+  <data id="aln" dataType="nucleotide">
+    <sequence taxon="A" value="ACGT"/><sequence taxon="B" value="ACGA"/>
+  </data>
+  <tree id="Tree" spec="Tree"><trait id="dateTrait" spec="TraitSet" ${attrs} value="${value}"/></tree>
+</beast>`;
+        const dates = (src: string) => new Map(parseBeastXML(src).taxa.map(t => [t.id, t.date] as const));
+
+        it('ISO TraitSet dates use the --dates calendar conversion (not parseFloat truncation)', () => {
+            const d = dates(traitXml('traitname="date"', 'A=2011-05-03,B=2012-06'));
+            expect(d.get('A')).toBeCloseTo(parseDateOrNumber('2011-05-03'), 12);
+            expect(d.get('A')).toBeGreaterThan(2011.3);            // not 2011
+            expect(d.get('B')).toBeCloseTo(parseDateOrNumber('2012-06'), 12);
+        });
+        it('the issue repro writes non-integer decimal years to dates.tsv', () => {
+            const conv = beastToEvolMoves(parseBeastXML(traitXml('traitname="date"',
+                'A=2011-05-03,B=2012-06-15')));
+            expect(conv.datesTSV).not.toMatch(/^A\t2011$/m);
+            expect(conv.datesTSV).toContain(`A\t${parseDateOrNumber('2011-05-03')}`);
+        });
+        it('honours a TraitSet dateFormat', () => {
+            const d = dates(traitXml('traitname="date" dateFormat="dd/MM/yyyy"', 'A=03/05/2011,B=15/06/2012'));
+            expect(d.get('A')).toBeCloseTo(parseDateOrNumber('2011-05-03'), 12);
+            expect(d.get('B')).toBeCloseTo(parseDateOrNumber('2012-06-15'), 12);
+            const n = dates(traitXml('traitname="date" dateFormat="d MMM yyyy"', 'A=3 May 2011,B=15 Jun 2012'));
+            expect(n.get('A')).toBeCloseTo(parseDateOrNumber('2011-05-03'), 12);
+        });
+        it('numeric dates with a (BEAUti-default) dateFormat stay numeric', () => {
+            const d = dates(traitXml('traitname="date" dateFormat="dd/M/yyyy"', 'A=2011.5,B=2012'));
+            expect(d.get('A')).toBe(2011.5);
+            expect(d.get('B')).toBe(2012);
+        });
+        it('date-backward ages are negated (relative ages preserved), with a warning', () => {
+            const src = traitXml('traitname="date-backward"', 'A=0,B=2.5');
+            const d = dates(src);
+            expect(d.get('A')).toBeCloseTo(0, 12);
+            expect(d.get('B')).toBe(-2.5);                          // older tip ⇒ earlier date
+            const conv = beastToEvolMoves(parseBeastXML(src));
+            expect(conv.warnings.join('\n')).toMatch(/BACKWARD/);
+        });
+        it('BEAST1 <date units direction> is honoured', () => {
+            const src = `<beast><taxa id="taxa">
+  <taxon id="A"><date value="12" direction="backwards" units="months"/></taxon>
+  <taxon id="B"><date value="0" direction="backwards" units="years"/></taxon>
+</taxa></beast>`;
+            const d = dates(src);
+            expect(d.get('A')).toBeCloseTo(-1, 12);
+            expect(d.get('B')).toBeCloseTo(0, 12);
+        });
+        it('unparseable / contradictory dates throw instead of truncating', () => {
+            expect(() => parseBeastXML(traitXml('traitname="date"', 'A=2011-13-03,B=2012'))).toThrow(/cannot parse date/);
+            expect(() => parseBeastXML(traitXml('traitname="date"', 'A=May 2011,B=2012'))).toThrow(/cannot parse date/);
+            expect(() => parseBeastXML(traitXml('traitname="date-backward"', 'A=2011-05-03,B=1'))).toThrow(/backward/);
+            expect(() => parseBeastXML(traitXml('traitname="date" dateFormat="dd/MM/yyyy"', 'A=3.5.2011,B=2012-01-01'))).toThrow(/does not match dateFormat/);
+            expect(() => parseBeastXML(traitXml('traitname="date" units="weeks"', 'A=1,B=2'))).toThrow(/units/);
+        });
     });
 
     it('reads a non-date <trait> TraitSet into per-taxon attrs', () => {

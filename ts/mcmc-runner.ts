@@ -1625,7 +1625,7 @@ export interface MCMCConfig {
      *  CLI/harness uses to stream a trace to disk incrementally (the result
      *  arrays are otherwise only available once `runMCMC` returns).  Unset ⇒
      *  no cost. */
-    onThinnedSample?: (h: History, logLikelihood: Real, logPrior: Real, iter: Integer) => void;
+    onThinnedSample?: (h: History, logLikelihood: Real, logPrior: Real, iter: Integer, extra: Map<string, StateSlot>) => void;
     /** Per-iteration callback called AFTER each proposal is drawn,
      *  before any post-kernel bookkeeping.  Receives the pre-move
      *  history, the proposed history, and the move outcome. */
@@ -4789,7 +4789,7 @@ export async function runMCMC(
                 // Trace-averaged report plumbing: snapshot the current `extra` REFERENCE
                 // (term ops return fresh Maps on accept ⇒ no aliasing) parallel to the history.
                 if (recordExtras) result.sampledExtras!.push(currentExtra);
-                if (config.onThinnedSample) config.onThinnedSample(current, currentLL, currentPrior, iter);
+                if (config.onThinnedSample) config.onThinnedSample(current, currentLL, currentPrior, iter, currentExtra);
 
                 // Hands-free: live auto-burn-in + ESS check on a coarse cadence
                 // so the per-iter overhead is negligible.  The `targetESS` stop

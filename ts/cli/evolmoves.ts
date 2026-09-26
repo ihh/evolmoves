@@ -39,7 +39,7 @@ import { applyHistoryKeyOrder } from '../mcmc-runner';
 import { findPathCollision, PathArg } from './path-collisions';
 import { OUTPUT_RENDERERS } from '../output-renderers';
 import { cigarTreeToHistory } from '../cigartree';
-import { deserializeExtra } from '../priors';
+import { deserializeExtra, type StateSlot } from '../priors';
 import { manifestDigest } from '../ledger/transition';
 import { fsCheckpointStore, CheckpointStore } from '../checkpoint-store';
 import { makeTrajectoryLogger, TrajectoryLogger } from '../nn-trajectory-logger';
@@ -96,7 +96,7 @@ import { applyModelSelectors } from '../model-selectors';
 // build-run is not) and re-exported for the file-resolver seam test + other CLI
 // commands (init / consensus / launch).
 import {
-    loadModel, isMultiCharAlphabet, tolerantInput, noteDegenerate, buildRunFromConfig, buildModellessParams,
+    loadModel, isMultiCharAlphabet, tolerantInput, noteDegenerate, buildRunFromConfig, buildModellessParams, restoreFixedLeafRows,
 } from '../evolbrew/build-run';
 import type { CalibFixture } from '../calibrate-weights';
 export { loadModel };
@@ -1047,7 +1047,7 @@ async function executeMcmcRun(opts: any): Promise<void> {
             fail: (): never => process.exit(1),
         });
         let initialHistory = built.initialHistory;
-        const { params, alphabet, ext, decodeChar, stkContent, finalTarget } = built;
+        const { params, alphabet, ext, decodeChar, stkContent, finalTarget, fixedLeafRows } = built;
         // #45 — the per-plugin `<output>.<name>.<ext>` trace-report sidecars are known once the model
         // is loaded; check them too, before the run opens its trace/sample sinks.  (Best-effort here —
         // a builder needing run-time context is re-checked just before the sidecars are written.)
@@ -1056,6 +1056,25 @@ async function executeMcmcRun(opts: any): Promise<void> {
             try { sidecars = await reportSidecarPathArgs(opts, params, String(opts.output)); } catch { /* re-checked before writing */ }
             refusePathCollision(pathArgs.inputs, [...pathArgs.outputs, ...sidecars]);
         }
+        // Fixed-alignment profile (--electric-monk): write each leaf's ORIGINAL input row back out
+        // (its gaps are wildcard observations internally and would otherwise print as residues).
+        const writeStockholm = (stk: string): string =>
+            fixedLeafRows ? restoreFixedLeafRows(stk, fixedLeafRows) : stk;
+        // Issue #46: the `#=GF` fields of one --samples record — logL, the draw's sampled model
+        // parameters (`param.<slot>`, ts/postproc/sample-params.ts) and the unsimulable-plugin marker.
+        // Shared by the final writer and the auto-burn-in checkpoint's persisted sample text (#39), so
+        // a resumed samples file is byte-identical to a straight run's.
+        const { factorPluginRegistry } = await import('../factor-registry');
+        const unsimulable = factorPluginRegistry
+            .filter(p => (opts as Record<string, unknown>)[p.flagKey] && !SIMULABLE_FACTOR_PLUGINS.has(p.name))
+            .map(p => p.cliFlag);
+        const sampleRecordGF = (ll: number | undefined, extra: Map<string, StateSlot> | undefined, paramsSampled: boolean): Array<[string, string]> => {
+            const gf: Array<[string, string]> = ll !== undefined ? [['logL', ll.toString()]] : [];
+            if (extra) gf.push(...sampleParamGFFields(extra));
+            else if (paramsSampled) gf.push([PARAM_UNRECORDED_TAG, '1']);
+            if (unsimulable.length > 0) gf.push([PARAM_UNSIMULABLE_TAG, unsimulable.join(',')]);
+            return gf;
+        };
 
         // F1.6 — per-leaf annotation input data (static; consumed by downstream plugins such as the
         // phylogeography trait CTMC / MASCO, NOT part of the sequence likelihood).  Loaded HERE onto
@@ -1434,13 +1453,13 @@ async function executeMcmcRun(opts: any): Promise<void> {
             fail: (): never => process.exit(1),
             onSetup: (s) => { capturedMoveWeights = s.moveWeights; },
             onThinnedSample: !opts.replica
-                ? (h: History, ll: number, _lp: number, it: number) => {
+                ? (h: History, ll: number, _lp: number, it: number, extra: Map<string, StateSlot>) => {
                     const rec: CheckpointTraceRecord = { iter: it + 1, logL: ll };
                     if (tracePath) {
                         rec.stats = [treeHeight(h), totalTreeLength(h), totalAlignmentLength(h)];
                         if (traceFd !== null) writeTraceRow(traceFd, it + 1, ll, rec.stats[0], rec.stats[1], rec.stats[2], 0, 0, 0);
                     }
-                    if (persistSampleText) rec.sto = historyToStockholm(h, ext.alphabet, '-', '*', [['logL', ll.toString()]]);
+                    if (persistSampleText) rec.sto = writeStockholm(historyToStockholm(h, ext.alphabet, '-', '*', sampleRecordGF(ll, extra, false)));
                     newRecords.push(rec);
                 }
                 : undefined,
@@ -1752,20 +1771,12 @@ async function executeMcmcRun(opts: any): Promise<void> {
             // simulate from the posterior draw rather than the fixed -m model; plus refusal markers
             // for an unsimulable plugin model / parameters sampled but not recorded.  A fixed-
             // parameter base-model run carries no such slot ⇒ its records are unchanged.
-            const { factorPluginRegistry } = await import('../factor-registry');
-            const unsimulable = factorPluginRegistry
-                .filter(p => (opts as Record<string, unknown>)[p.flagKey] && !SIMULABLE_FACTOR_PLUGINS.has(p.name))
-                .map(p => p.cliFlag);
             const paramsSampled = sampleParamGFFields(result.finalExtra).length > 0;
             const haveExtras = result.sampledExtras?.length === result.sampledHistories.length;
             for (let i = abCut; i < result.sampledHistories.length; i++) {
-                const extraGF: Array<[string, string]> = haveLL
-                    ? [['logL', result.logLikelihoodThinned[i].toString()]]
-                    : [];
-                if (haveExtras) extraGF.push(...sampleParamGFFields(result.sampledExtras![i]));
-                else if (paramsSampled) extraGF.push([PARAM_UNRECORDED_TAG, '1']);
-                if (unsimulable.length > 0) extraGF.push([PARAM_UNSIMULABLE_TAG, unsimulable.join(',')]);
-                recs.push(historyToStockholm(result.sampledHistories[i], ext.alphabet, '-', '*', extraGF));
+                const extraGF = sampleRecordGF(haveLL ? result.logLikelihoodThinned[i] : undefined,
+                    haveExtras ? result.sampledExtras![i] : undefined, paramsSampled);
+                recs.push(writeStockholm(historyToStockholm(result.sampledHistories[i], ext.alphabet, '-', '*', extraGF)));
             }
             fs.writeFileSync(samplesPath, recs.join(''));
             if (!quiet) process.stderr.write(`Wrote ${recs.length} thinned samples to ${samplesPath}\n`);
@@ -2062,7 +2073,7 @@ async function executeMcmcRun(opts: any): Promise<void> {
         }
 
         // Output Stockholm
-        const outputStk = historyToStockholm(outputHistory, ext.alphabet);
+        const outputStk = writeStockholm(historyToStockholm(outputHistory, ext.alphabet));
         if (outputPath) {
             fs.writeFileSync(outputPath, outputStk);
             if (!quiet) process.stderr.write(`Output written to ${outputPath}\n`);
