@@ -734,14 +734,18 @@ DIVERGENCE = a real input makes Rust ≠ runMCMC (must fix or defer-by-name). Or
   **alignBranch × +Γ is bit-identical to runMCMC** (0 selection/accept mismatches, final MSA
   byte-identical, logHR Δ≤5.7e-14 on 4/6/8-taxon × DNA/protein — `align_nodes` aligns two nodes DIRECTLY,
   and the mixture emission profile at those endpoints is correct).  **DEFERRED-BY-NAME:** the
-  split_and_align-based moves (alignNode, alignSubtree, reattachMtm-realign) read the mixture PROFILE
-  (`logHistoryRootPSWM`, the augmented `column_log_profile_probspace_into`) at ARBITRARY nodes
-  (leaf/midpoint/internal), where it DIVERGES from TS (a +∞/NaN in the augmented profile peel — the
-  profile kernels were only ever validated for the LIKELIHOOD at the canonical root; the augmented
-  mixture profile at other node types + its leaf emission-vs-peel semantics does NOT yet match TS's
-  `logHistoryRootPSWM`).  Closing it needs the mixture-profile-at-every-node kernel work (make the
-  augmented `logHistoryRootPSWM` byte-match TS at every node type — a separate, deeper kernel task than
-  the align-move threading).  The mix threading is in place + inert for the trivial/single-class path.
+  split_and_align-based moves (alignNode, alignSubtree, reattachMtm-realign) do NOT yet match under +Γ —
+  but the blocker is NOT the mixture: it is a **PRE-EXISTING single-class divergence** (identical with
+  or without +Γ) where, on certain EVOLVED histories (post treeScale/branchSlide), the engine computes
+  a finite (very-negative) realign logHR while TS structurally REJECTS with −∞ (an infeasible 3-star/
+  subtree realign).  Benign for alignNode (both reject ⇒ MSA byte-identical), but flips accepts for
+  alignSubtree/reattach ⇒ MSA divergence.  The earlier single-class align gates used pure-move/initial-
+  history configs that never reached those histories, masking it.  (The initial "mixture-profile-at-
+  arbitrary-nodes" hypothesis was WRONG — prob-space vs log-space profile gave identical move results.)
+  Closing the mixture×align gap for these moves requires FIRST fixing that pre-existing realign −∞
+  reproduction (find TS's −∞-producing term + a mixed-chain regression gate); the mix threading is in
+  place + inert for the trivial/single-class path.  Full write-up:
+  `doc/findings/rust-port-realign-loghr-inf-divergence-2026-09-25.md`.
 
 CONFIG-GATED (real, non-default; Rust silently full-envelopes / ignores rather than reproducing or
 rejecting — each must be reproduced or made a loud reject): `bandWidth` banding + the

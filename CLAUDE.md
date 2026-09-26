@@ -278,13 +278,19 @@ Recent landmarks (do **not** re-open these as if open — they are done):
   PROPOSAL scoring is threaded to run over the C·A augmented alphabet under a mixture (block-diagonal
   `new_blocky` + block-confined odds); **alignBranch × +Γ is bit-identical to runMCMC** (final MSA
   byte-identical). rust-port.md §15 [mixture × align].
-- **Remaining P2:** **mixture × alignNode/alignSubtree/reattach-realign** (DEFERRED-BY-NAME — these read
-  the mixture PROFILE `logHistoryRootPSWM` at ARBITRARY nodes, where the augmented profile kernel diverges
-  from TS with a +∞/NaN; the profile kernels were only validated for the LIKELIHOOD at the canonical root
-  — needs the mixture-profile-at-every-node kernel fix, a deeper task than the align-move threading which
-  IS done); GTR × +I/+Γ mixture (a separate deferred combination); non-default kappaRange; IUPAC/mixtures;
-  the `minimalRealignEnvelope` opt-in (Part-2, not a CLI-default); burnIn>0 adaptation; a fixed shared
-  summation order for byte-identical audit parity (→ P3, the runner + native CLI in Rust).
+- **⚠ OPEN (paused for review, 2026-09-25): the realign-move −∞ divergence.** alignNode/alignSubtree/
+  reattachMtm-realign are NOT bit-identical to runMCMC on certain EVOLVED histories (post treeScale/
+  branchSlide): the engine computes a finite realign logHR where TS structurally REJECTS with −∞ (an
+  infeasible 3-star/subtree realign). **PRE-EXISTING + single-class** (identical with/without +Γ ⇒ the
+  mixture is orthogonal; the mixture×align "gap" is gated by THIS). Benign for alignNode (both reject ⇒
+  MSA byte-identical); flips accepts for alignSubtree/reattach ⇒ MSA divergence. The earlier gates'
+  pure-move/initial-history configs masked it. Full write-up + repro + next steps:
+  `doc/findings/rust-port-realign-loghr-inf-divergence-2026-09-25.md`.
+- **Remaining P2:** the realign −∞ divergence above (fix TS's −∞ reproduction + a mixed-chain regression
+  gate; unblocks mixture×align for those moves); GTR × +I/+Γ mixture (a separate deferred combination);
+  non-default kappaRange; IUPAC/mixtures; the `minimalRealignEnvelope` opt-in (Part-2, not a CLI-default);
+  burnIn>0 adaptation; a fixed shared summation order for byte-identical audit parity (→ P3, the runner
+  + native CLI in Rust).
 
 ### ⚠ The "EvolMoves mixes topology worse than BAli-Phy" claim is a FALSE ALARM — do NOT re-open (2026-09-24)
 - **Canonical:** `doc/findings/baliphy-mixing-gap-false-alarm-2026-09-24.md`. Every time this is traced, EvolMoves
