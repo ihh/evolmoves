@@ -3083,7 +3083,10 @@ fn respects_length_cap(h: &History, caps: &CapCfg) -> bool {
 fn align_branch_move(
     history: &mut History, cur_ll: &mut f64, child: &mut MersenneTwister,
     q: &[f64], pi: &[f64], lambda: f64, mu: f64, r_frag: f64,
-    bl_prior_rate: Option<f64>, indel_h: Option<f64>, sub: SubModel, caps: CapCfg,
+    // An align move changes ONLY one branch's pairwise alignment — no branch length, no indel rate,
+    // no substitution param — so every prior term is unchanged ⇒ `newPrior − curPrior = 0` exactly;
+    // the prior args are inert (kept for a uniform move-fn signature).  cur_ll is the LIKELIHOOD.
+    _bl_prior_rate: Option<f64>, _indel_h: Option<f64>, sub: SubModel, caps: CapCfg,
 ) -> (u8, f64, bool) {
     const MT_ALIGN_BRANCH: u8 = 5;
     let branches = canonical_sorted_branches(history);
@@ -3120,8 +3123,8 @@ fn align_branch_move(
     h_prime.pairwise.insert(bk, state_path_to_pair_align(&phi_mx));
     // Reverse SamplePaths density of phi_mx on the rebuilt history (no draws).
     let log_rev = log_sampled_paths_prob(&[bk], u, &h_prime, &[(bk, phi_mx)], lambda, mu, r_frag);
-    let new_full = engine_full_target(&h_prime, q, pi, lambda, mu, r_frag, bl_prior_rate, indel_h, sub);
-    let mut log_hr = (log_h2 - log_h1) + log_rev - log_fwd + (new_full - *cur_ll);
+    let new_ll = engine_likelihood(&h_prime, q, pi, lambda, mu, r_frag, sub.mix);
+    let mut log_hr = (log_h2 - log_h1) + log_rev - log_fwd + (new_ll - *cur_ll);
     // Forward-density underflow guard (AlignSubtree): reject a degenerate forward proposal.
     if !log_h1.is_finite() || !log_fwd.is_finite() {
         log_hr = f64::NEG_INFINITY;
@@ -3131,7 +3134,7 @@ fn align_branch_move(
     let accepted = accept_draw < log_hr && respects_length_cap(&h_prime, &caps);
     if accepted {
         *history = h_prime;
-        *cur_ll = new_full;
+        *cur_ll = new_ll;
     }
     (MT_ALIGN_BRANCH, log_hr, accepted)
 }
@@ -3147,7 +3150,9 @@ fn align_branch_move(
 fn align_node_move(
     history: &mut History, cur_ll: &mut f64, child: &mut MersenneTwister,
     q: &[f64], pi: &[f64], lambda: f64, mu: f64, r_frag: f64,
-    bl_prior_rate: Option<f64>, indel_h: Option<f64>, sub: SubModel, caps: CapCfg,
+    // Realign preserves the tree topology + all branch lengths + all params ⇒ every prior term is
+    // unchanged ⇒ `newPrior − curPrior = 0` exactly; the prior args are inert.  cur_ll = LIKELIHOOD.
+    _bl_prior_rate: Option<f64>, _indel_h: Option<f64>, sub: SubModel, caps: CapCfg,
 ) -> (u8, f64, bool) {
     const MT_ALIGN_NODE: u8 = 6;
     // 1. Pick a degree-3 node m (canonical ascending), 1 child draw.
@@ -3210,9 +3215,9 @@ fn align_node_move(
         (make_branch_key(cn, m), _phi_mc_new),
     ];
     let log_rev = log_sampled_paths_prob(&subtree, a, &h_mx, &post_rebuild, lambda, mu, r_frag);
-    let new_full = engine_full_target(&h_mx, q, pi, lambda, mu, r_frag, bl_prior_rate, indel_h, sub);
+    let new_ll = engine_likelihood(&h_mx, q, pi, lambda, mu, r_frag, sub.mix);
     let log_proposal_ratio = (log_h2_deg - log_h1_deg) + (log_h2_std - log_h1_std);
-    let mut log_hr = log_proposal_ratio + log_rev - log_fwd + (new_full - *cur_ll);
+    let mut log_hr = log_proposal_ratio + log_rev - log_fwd + (new_ll - *cur_ll);
     // Forward-underflow guard (AlignSubtree): reject if any forward density is non-finite.
     if !log_h1_deg.is_finite() || !log_h1_std.is_finite() || !log_fwd.is_finite() {
         log_hr = f64::NEG_INFINITY;
@@ -3222,7 +3227,7 @@ fn align_node_move(
     let accepted = accept_draw < log_hr && respects_length_cap(&h_mx, &caps);
     if accepted {
         *history = h_mx;
-        *cur_ll = new_full;
+        *cur_ll = new_ll;
     }
     (MT_ALIGN_NODE, log_hr, accepted)
 }
@@ -3350,7 +3355,8 @@ fn align_subtree_rewind_splits(
 #[allow(clippy::too_many_arguments)]
 fn align_subtree_move(
     history: &mut History, cur_ll: &mut f64, child: &mut MersenneTwister, expansion_prob: f64,
-    q: &[f64], pi: &[f64], lambda: f64, mu: f64, r_frag: f64, bl_prior_rate: Option<f64>, indel_h: Option<f64>, sub: SubModel, caps: CapCfg,
+    // Realign preserves tree/branch-lengths/params ⇒ `newPrior − curPrior = 0` exactly; prior args inert.
+    q: &[f64], pi: &[f64], lambda: f64, mu: f64, r_frag: f64, _bl_prior_rate: Option<f64>, _indel_h: Option<f64>, sub: SubModel, caps: CapCfg,
 ) -> (u8, f64, bool) {
     const MT_ALIGN_SUBTREE: u8 = 7;
     let (subtree, root, leaves) = sample_subtree(child, &history.tree, expansion_prob);
@@ -3386,8 +3392,8 @@ fn align_subtree_move(
     let post_vec: Vec<(BranchKey, Vec<u8>)> =
         subtree_sorted.iter().map(|&bk| (bk, post_rebuild.get(&bk).cloned().unwrap_or_default())).collect();
     let log_rev = log_sampled_paths_prob(&subtree_sorted, root, &history_prime, &post_vec, lambda, mu, r_frag);
-    let new_full = engine_full_target(&history_prime, q, pi, lambda, mu, r_frag, bl_prior_rate, indel_h, sub);
-    let mut log_hr = log_proposal_ratio + log_rev - log_fwd + (new_full - *cur_ll);
+    let new_ll = engine_likelihood(&history_prime, q, pi, lambda, mu, r_frag, sub.mix);
+    let mut log_hr = log_proposal_ratio + log_rev - log_fwd + (new_ll - *cur_ll);
     if !sum_log_h1.is_finite() || !log_fwd.is_finite() {
         log_hr = f64::NEG_INFINITY;
     }
@@ -3396,7 +3402,7 @@ fn align_subtree_move(
     let accepted = accept_draw < log_hr && respects_length_cap(&history_prime, &caps);
     if accepted {
         *history = history_prime;
-        *cur_ll = new_full;
+        *cur_ll = new_ll;
     }
     (MT_ALIGN_SUBTREE, log_hr, accepted)
 }
@@ -3843,7 +3849,14 @@ fn log_bl_prior(h: &History, rate: Option<f64>) -> f64 {
     };
     let log_rate = rate.ln();
     let mut s = 0.0;
-    for &ell in h.branch_length.values() {
+    // Sum in CANONICAL sorted-BranchKey order (NOT FxHashMap iteration order) so the sum is
+    // content-determined + bit-identical to the TS `exponentialBranchLengthPrior` (canonicalized to
+    // match) — the same non-canonical-order fix as `log_indel_history` (a840f559).  Rust `BranchKey`
+    // (min<<32|max) and TS (min·2²⁶+max) both sort min-major/max-minor, so the ordering agrees.
+    let mut keys: Vec<BranchKey> = h.branch_length.keys().copied().collect();
+    keys.sort_unstable();
+    for bk in keys {
+        let ell = h.branch_length[&bk];
         if !(ell > 0.0) || !ell.is_finite() {
             return f64::NEG_INFINITY;
         }
@@ -3868,16 +3881,33 @@ fn log_indel_rates_prior(lam: f64, mu: f64, r: f64, h: Option<f64>) -> f64 {
     h.ln() - h * lam + lam.ln() - 2.0 * mu.ln()
 }
 
-/// The full engine target = logSub + logIndel + the (optional) branch-length prior + the
-/// (optional) indel-rate prior.  Both priors default to absent (`None`) ⇒ byte-identical.
-#[allow(clippy::too_many_arguments)]
-fn engine_full_target(
-    h: &History, q: &[f64], pi: &[f64], lambda: f64, mu: f64, r: f64,
-    bl_prior_rate: Option<f64>, indel_prior_h: Option<f64>, sub: SubModel,
+/// The LIKELIHOOD only (`logSub + logIndel`) — the quantity the runner CARRIES as `currentLL`
+/// (`ts/mcmc-runner.ts:3967` `evalLL`), SEPARATE from the prior.  This separation is load-bearing
+/// for bit-identity: the runner computes `logHR = op + (newLL − currentLL) + (newPrior − currentPrior)`
+/// so the prior terms cancel to EXACTLY 0 when unchanged (align/topology) and the sampled prior enters
+/// as its own clean delta (param moves).  Folding the prior into the likelihood target — as the old
+/// `engine_full_target` did — loses ~1e-14 in the `(L+P)−(L+P)` catastrophic cancellation.
+fn engine_likelihood(
+    h: &History, q: &[f64], pi: &[f64], lambda: f64, mu: f64, r: f64, mix: MixtureCfg,
 ) -> f64 {
-    // The +I Beta prior + +Γ Exp(α) prior are LogTargetTerm.logProb's — part of the target (like
-    // log_indel_rates_prior).  Constant across non-param moves ⇒ they cancel there; the pInv/alpha
-    // slides pick up the delta.  `sub.moves = None` (default) ⇒ +0 ⇒ byte-identical.
+    log_sub_history_mix(h, q, pi, mix) + log_indel_history(h, lambda, mu, r)
+}
+
+/// GTR prior arguments `(exch, freq, a_rho, b_rho, a_pi)` for [`engine_prior`]; `None` ⇒ no GTR term
+/// (contributes +0 exactly).  A borrowed view so a GTR arm can pass the PROPOSED exch/freq for `newPrior`
+/// and the resident ones for `curPrior` without a clone of the model.
+type GtrPriorArgs<'a> = Option<(&'a [f64], &'a [f64], f64, f64, f64)>;
+
+/// The FULL prior = the runner's `sumPrior` (`ts/mcmc-runner.ts` `priorLogProb`): the sum of every
+/// prior term's `logProb` in a fixed CANONICAL order — sub(+I Beta, then +Γ Exp(α)), then GTR
+/// (Gamma exchangeabilities + Dirichlet freq), then indel-rates, then branch-length.  Each absent term
+/// is +0 (exact).  The gates' `priorTerms` arrays are ordered to match this so `newPrior − curPrior` is
+/// bit-identical to the runner's `newPrior − currentPrior`.  Does NOT depend on the generator q/π (the
+/// prior is over the raw params), only on the history (bl) + the params.
+fn engine_prior(
+    h: &History, lambda: f64, mu: f64, r: f64,
+    bl_prior_rate: Option<f64>, indel_prior_h: Option<f64>, sub: SubModel, gtr: GtrPriorArgs,
+) -> f64 {
     let sub_prior = match sub.moves {
         None => 0.0,
         Some(sm) => {
@@ -3885,11 +3915,11 @@ fn engine_full_target(
                 + (if sm.has_gamma { log_alpha_prior_exp(sub.mix.gamma_alpha, sm.alpha_prior_rate) } else { 0.0 })
         }
     };
-    log_sub_history_mix(h, q, pi, sub.mix)
-        + log_indel_history(h, lambda, mu, r)
-        + log_bl_prior(h, bl_prior_rate)
-        + log_indel_rates_prior(lambda, mu, r, indel_prior_h)
-        + sub_prior
+    let gtr_prior = match gtr {
+        None => 0.0,
+        Some((e, f, ar, br, ap)) => gtr_full_prior(e, f, ar, br, ap),
+    };
+    sub_prior + gtr_prior + log_indel_rates_prior(lambda, mu, r, indel_prior_h) + log_bl_prior(h, bl_prior_rate)
 }
 
 /// Standard-normal variate by Box-Muller, byte-identical to `ts/substmodels/indel-rates.ts
@@ -3969,23 +3999,27 @@ fn indel_axis_step(axis: u8, lam: f64, mu: f64, r: f64, z: f64, sigma: f64) -> (
     }
 }
 
-/// Apply a branch-length change set to `h`, score the full target logL, draw the
-/// accept `ln(rng())`, accept iff `ln(u) < hr + (newLL − curLL)` (prior held 0), and
-/// REVERT on reject.  Returns `(new_curLL, logAccept, accepted)`.  Shared by the
-/// move chain; mirrors the runner's `execute` accept exactly (the accept draw comes
-/// AFTER the move's own proposal draws).
+/// Apply a branch-length change set to `h`, score the LIKELIHOOD (+ the prior DELTA), draw the
+/// accept `ln(rng())`, accept iff `ln(u) < hr + (newLL − curLL) + (newPrior − curPrior)`, and
+/// REVERT on reject.  Returns `(new_curLL [likelihood], logAccept, accepted)`.  `cur_ll` is the
+/// CARRIED likelihood.  Mirrors the runner's `execute` accept exactly (the accept draw comes AFTER
+/// the move's own proposal draws).  For treeScale/branchSlide only the branch-length prior differs
+/// (others cancel), so `newPrior − curPrior = 0` when `--bl-prior-rate` is absent.
 #[allow(clippy::too_many_arguments)]
 fn apply_score_accept(
     h: &mut History, changes: &[(BranchKey, f64)], hr: f64, cur_ll: f64,
     rng: &mut MersenneTwister, q: &[f64], pi: &[f64], lambda: f64, mu: f64, r: f64,
-    bl_prior_rate: Option<f64>, indel_prior_h: Option<f64>, sub: SubModel, caps: CapCfg,
+    bl_prior_rate: Option<f64>, indel_prior_h: Option<f64>, sub: SubModel, gtr: GtrPriorArgs, caps: CapCfg,
 ) -> (f64, f64, bool) {
     let old: Vec<(BranchKey, f64)> = changes.iter().map(|&(bk, _)| (bk, *h.branch_length.get(&bk).unwrap())).collect();
+    // curPrior BEFORE applying the change (reads the resident branch lengths).
+    let cur_prior = engine_prior(h, lambda, mu, r, bl_prior_rate, indel_prior_h, sub, gtr);
     for &(bk, nl) in changes {
         h.branch_length.insert(bk, nl);
     }
-    let new_ll = engine_full_target(h, q, pi, lambda, mu, r, bl_prior_rate, indel_prior_h, sub);
-    let log_accept = hr + (new_ll - cur_ll);
+    let new_ll = engine_likelihood(h, q, pi, lambda, mu, r, sub.mix);
+    let new_prior = engine_prior(h, lambda, mu, r, bl_prior_rate, indel_prior_h, sub, gtr);
+    let log_accept = hr + (new_ll - cur_ll) + (new_prior - cur_prior);
     let accept_draw = rng.random().ln();
     // treeScale/branchSlide change only branch lengths ⇒ respectsLengthCap can trip only on the
     // branch-length cap (seqLen unchanged); applied post-accept exactly as the runner does.
@@ -4564,7 +4598,9 @@ pub fn engine_carried_clv_score_edge_mix(
 fn prune_graft_move(
     history: &mut History, cur_ll: &mut f64, child: &mut MersenneTwister,
     q: &[f64], pi: &[f64], lambda: f64, mu: f64, r_frag: f64,
-    bl_prior_rate: Option<f64>, indel_h: Option<f64>, sub: SubModel, caps: CapCfg, attach_likelihood: Option<f64>,
+    // bl_prior rides in the reattach_weight (prior_prime/prior_hist); indel-rates/sub/gtr priors are
+    // unchanged by a topology move ⇒ they cancel ⇒ _indel_h is inert (cur_ll carries the LIKELIHOOD).
+    bl_prior_rate: Option<f64>, _indel_h: Option<f64>, sub: SubModel, caps: CapCfg, attach_likelihood: Option<f64>,
 ) -> (u8, f64, bool) {
     const MT: u8 = 8; // pruneGraft move-type code
     // 1. attachment — 3 child draws (j, x, candidate) on the reachable path.  Uniform (config default)
@@ -4625,7 +4661,8 @@ fn prune_graft_move(
     let accepted = accept_draw < log_a && respects_length_cap(&bd.h_prime, &caps);
     if accepted {
         *history = bd.h_prime;
-        *cur_ll = engine_full_target(history, q, pi, lambda, mu, r_frag, bl_prior_rate, indel_h, sub);
+        // cur_ll carries the LIKELIHOOD only; the topology logHR already scored bl_prior via reattach_weight.
+        *cur_ll = engine_likelihood(history, q, pi, lambda, mu, r_frag, sub.mix);
     }
     (MT, log_a, accepted)
 }
@@ -4642,7 +4679,7 @@ fn prune_graft_move(
 fn reattach_mtm_move(
     history: &mut History, cur_ll: &mut f64, child: &mut MersenneTwister,
     q: &[f64], pi: &[f64], lambda: f64, mu: f64, r_frag: f64,
-    bl_prior_rate: Option<f64>, indel_h: Option<f64>, sub: SubModel, caps: CapCfg,
+    bl_prior_rate: Option<f64>, _indel_h: Option<f64>, sub: SubModel, caps: CapCfg,
     k_tries: usize, pendant_sigma: f64, attach_likelihood: Option<f64>,
 ) -> (u8, f64, bool) {
     const MT: u8 = 9; // reattachMtm move-type code
@@ -4746,7 +4783,8 @@ fn reattach_mtm_move(
     let accepted = accept_draw < log_a && respects_length_cap(&h_prime, &caps);
     if accepted {
         *history = h_prime;
-        *cur_ll = engine_full_target(history, q, pi, lambda, mu, r_frag, bl_prior_rate, indel_h, sub);
+        // cur_ll carries the LIKELIHOOD only; the topology logHR already scored bl_prior via reattach_weight.
+        *cur_ll = engine_likelihood(history, q, pi, lambda, mu, r_frag, sub.mix);
     }
     (MT, log_a, accepted)
 }
@@ -4848,7 +4886,7 @@ fn all_matches_persistent(history: &History, j: Node, x: Node, l: Node, n: Node)
 fn nni_move_impl(
     history: &mut History, cur_ll: &mut f64, child: &mut MersenneTwister,
     q: &[f64], pi: &[f64], lambda: f64, mu: f64, r_frag: f64,
-    bl_prior_rate: Option<f64>, indel_h: Option<f64>, sub: SubModel, caps: CapCfg, realign: bool,
+    bl_prior_rate: Option<f64>, _indel_h: Option<f64>, sub: SubModel, caps: CapCfg, realign: bool,
     realign_only_when_necessary: bool,
 ) -> (u8, f64, bool) {
     let mt: u8 = if realign { 11 } else { 10 }; // move identity (unchanged by any downgrade)
@@ -4900,7 +4938,8 @@ fn nni_move_impl(
     let accepted = accept_draw < log_a && respects_length_cap(&bd.h_prime, &caps);
     if accepted {
         *history = bd.h_prime;
-        *cur_ll = engine_full_target(history, q, pi, lambda, mu, r_frag, bl_prior_rate, indel_h, sub);
+        // cur_ll carries the LIKELIHOOD only; the topology logHR already scored bl_prior via reattach_weight.
+        *cur_ll = engine_likelihood(history, q, pi, lambda, mu, r_frag, sub.mix);
     }
     (mt, log_a, accepted)
 }
@@ -5011,14 +5050,14 @@ impl EngineState {
         gtr: Option<GtrModel>,
     ) -> Self {
         let history = History::from_data(d);
-        let indel_h = indel.map(|c| c.h);
         // A GTR chain OWNS the substitution model: the resident q/pi are DERIVED from the initial
         // exch/freq (the fixed input q/pi are ignored), rebuilt on every accepted freq/exch move.
         let (q_res, pi_res): (Vec<f64>, Vec<f64>) = match &gtr {
             Some(gm) => (crate::block_gibbs::build_gtr_q(&gm.exch, &gm.freq, gm.normalize), gm.freq.clone()),
             None => (q_row_major.to_vec(), pi.to_vec()),
         };
-        let cur_ll = engine_full_target(&history, &q_res, &pi_res, lambda, mu, r, bl_prior_rate, indel_h, sub);
+        // cur_ll carries the LIKELIHOOD only (the runner's `currentLL`); the prior is recomputed per move.
+        let cur_ll = engine_likelihood(&history, &q_res, &pi_res, lambda, mu, r, sub.mix);
         let caps = CapCfg::from_initial(&history, max_internal_seq_len_ratio, max_seq_length, max_branch_length);
         EngineState {
             history,
@@ -5055,12 +5094,19 @@ impl EngineState {
         }
     }
 
-    /// The current resident state's target log-likelihood (cached, updated on accept).  NOTE: for a
-    /// GTR chain this OMITS the constant GTR Gamma+Dirichlet prior (which is folded per-move as a DELTA
-    /// in the freq/exch arms, not into `engine_full_target`) — harmless for accepts (they use deltas),
-    /// but this absolute value is short by that constant.  The +I/+Γ priors ARE in `engine_full_target`.
+    /// The current resident state's full target log-density = the carried LIKELIHOOD (`cur_ll`) plus the
+    /// full prior recomputed from the resident params (`engine_prior`, incl. the GTR Gamma+Dirichlet term
+    /// — the readout is now complete, unlike the pre-restructure value which omitted the GTR constant).
+    /// The prior recompute is O(params) (a few scalars + O(A²) GTR terms + O(#branches) bl) — dominated by
+    /// the O(data) likelihood, so this is not an asymptotic regression.
     pub fn current_log_target(&self) -> f64 {
+        let indel_h = self.indel.map(|c| c.h);
+        let gtr_args = self
+            .gtr
+            .as_ref()
+            .map(|gm| (gm.exch.as_slice(), gm.freq.as_slice(), gm.a_rho, gm.b_rho, gm.a_pi));
         self.cur_ll
+            + engine_prior(&self.history, self.lambda, self.mu, self.r, self.bl_prior_rate, indel_h, self.sub, gtr_args)
     }
 
     /// One MCMC step on the resident state.  Runs the move dispatch ([`Self::run_move`]), then the
@@ -5231,7 +5277,8 @@ impl EngineState {
         acc_w += *w_tree_scale;
         if sel < acc_w {
             let (changes, hr) = tree_scale(history, rng, *log_scale_bound);
-            let (nc, la, acc) = apply_score_accept(history, &changes, hr, *cur_ll, rng, q, pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, caps);
+            let ga = gtr.as_ref().map(|gm| (gm.exch.as_slice(), gm.freq.as_slice(), gm.a_rho, gm.b_rho, gm.a_pi));
+            let (nc, la, acc) = apply_score_accept(history, &changes, hr, *cur_ll, rng, q, pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, ga, caps);
             *cur_ll = nc;
             return (0, la, acc);
         }
@@ -5240,7 +5287,8 @@ impl EngineState {
             return match branch_slide(history, rng) {
                 Some((bk_ij, nv_ij, bk_jk, nv_jk)) => {
                     let changes = [(bk_ij, nv_ij), (bk_jk, nv_jk)];
-                    let (nc, la, a) = apply_score_accept(history, &changes, 0.0, *cur_ll, rng, q, pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, caps);
+                    let ga = gtr.as_ref().map(|gm| (gm.exch.as_slice(), gm.freq.as_slice(), gm.a_rho, gm.b_rho, gm.a_pi));
+                    let (nc, la, a) = apply_score_accept(history, &changes, 0.0, *cur_ll, rng, q, pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, ga, caps);
                     *cur_ll = nc;
                     (1, la, a)
                 }
@@ -5286,18 +5334,27 @@ impl EngineState {
                 break;
             }
         }
-        // The proposal + accept.  All three families draw ONE `sample_normal` (2 rng) then an axis
-        // transform, score the changed full target, and take the accept draw (ALWAYS drawn — the
-        // runner's term-op MH path, even at −∞).  The folded +I/+Γ priors + the mixture logSub ride in
-        // `engine_full_target` (`sub_prior` + `log_sub_history_mix`), so the accept delta carries them.
+        // The proposal + accept.  Every term-op family draws its proposal then takes the accept draw
+        // (ALWAYS drawn — the runner's term-op MH path, even at −∞).  The accept follows the runner's
+        // grouping EXACTLY: `logHR = op + (newLL − curLL) + (newPrior − curPrior)`, where `cur_ll` carries
+        // the LIKELIHOOD (logSub+logIndel) and the prior is recomputed per move (engine_prior).  This keeps
+        // the sampled prior a clean delta instead of folding it into the likelihood target (the old
+        // `engine_full_target` (L+P)−(L+P), which lost ~1e-14 to catastrophic cancellation).
         match axis {
             2 | 3 | 4 => {
                 // Indel slide: mix UNCHANGED (logSub uses the current `sub_snap`); adaptive per-axis σ.
                 let z = sample_normal(rng);
                 let sigma_axis = indel_sigma[(axis - 2) as usize];
                 let ([nlam, nmu, nr], op_log_hr) = indel_axis_step(axis, *lambda, *mu, *r, z, sigma_axis);
-                let new_full = engine_full_target(history, q, pi, nlam, nmu, nr, *bl_prior_rate, indel_h, sub_snap);
-                let log_accept = op_log_hr + (new_full - *cur_ll);
+                // logHR = op + (newLL − curLL) + (newPrior − curPrior).  An indel slide changes logIndel
+                // (in newLL) + the indel-rates prior (in newPrior); logSub, sub/gtr/bl priors are unchanged
+                // ⇒ cancel.  Recomputing the (cheap) prior on the RESIDENT state matches the runner's carried
+                // `currentPrior` bit-for-bit.  gtr rides in the prior when a GTR chain co-samples indel.
+                let ga = gtr.as_ref().map(|gm| (gm.exch.as_slice(), gm.freq.as_slice(), gm.a_rho, gm.b_rho, gm.a_pi));
+                let new_ll = engine_likelihood(history, q, pi, nlam, nmu, nr, sub_snap.mix);
+                let cur_prior = engine_prior(history, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, ga);
+                let new_prior = engine_prior(history, nlam, nmu, nr, *bl_prior_rate, indel_h, sub_snap, ga);
+                let log_accept = op_log_hr + (new_ll - *cur_ll) + (new_prior - cur_prior);
                 let accept_draw = rng.random().ln();
                 // Post-accept length-cap flip (runner's respectsLengthCap on the structurally-unchanged
                 // history — matters only if the current history already violates a cap).
@@ -5306,7 +5363,7 @@ impl EngineState {
                     *lambda = nlam;
                     *mu = nmu;
                     *r = nr;
-                    *cur_ll = new_full;
+                    *cur_ll = new_ll;
                 }
                 (axis, log_accept, accepted)
             }
@@ -5325,13 +5382,18 @@ impl EngineState {
                     mix: MixtureCfg { p_inv: new_p, ..sub_snap.mix },
                     moves: sub_snap.moves,
                 };
-                let new_full = engine_full_target(history, q, pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, new_sub);
-                let log_accept = op_log_hr + (new_full - *cur_ll);
+                // logHR = op + (newLL − curLL) + (newPrior − curPrior): a +I slide changes logSub (via the
+                // proposed mix, in newLL) + the Beta prior (in newPrior); gtr/indel/bl cancel.
+                let ga = gtr.as_ref().map(|gm| (gm.exch.as_slice(), gm.freq.as_slice(), gm.a_rho, gm.b_rho, gm.a_pi));
+                let new_ll = engine_likelihood(history, q, pi, *lambda, *mu, *r, new_sub.mix);
+                let cur_prior = engine_prior(history, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, ga);
+                let new_prior = engine_prior(history, *lambda, *mu, *r, *bl_prior_rate, indel_h, new_sub, ga);
+                let log_accept = op_log_hr + (new_ll - *cur_ll) + (new_prior - cur_prior);
                 let accept_draw = rng.random().ln();
                 let accepted = accept_draw < log_accept && respects_length_cap(history, &caps);
                 if accepted {
                     sub.mix.p_inv = new_p;
-                    *cur_ll = new_full;
+                    *cur_ll = new_ll;
                 }
                 (12, log_accept, accepted)
             }
@@ -5347,13 +5409,18 @@ impl EngineState {
                     mix: MixtureCfg { gamma_alpha: new_alpha, ..sub_snap.mix },
                     moves: sub_snap.moves,
                 };
-                let new_full = engine_full_target(history, q, pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, new_sub);
-                let log_accept = op_log_hr + (new_full - *cur_ll);
+                // logHR = op + (newLL − curLL) + (newPrior − curPrior): a +Γ slide changes logSub (via the
+                // proposed mix) + the Exp(α) prior; gtr/indel/bl cancel.
+                let ga = gtr.as_ref().map(|gm| (gm.exch.as_slice(), gm.freq.as_slice(), gm.a_rho, gm.b_rho, gm.a_pi));
+                let new_ll = engine_likelihood(history, q, pi, *lambda, *mu, *r, new_sub.mix);
+                let cur_prior = engine_prior(history, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, ga);
+                let new_prior = engine_prior(history, *lambda, *mu, *r, *bl_prior_rate, indel_h, new_sub, ga);
+                let log_accept = op_log_hr + (new_ll - *cur_ll) + (new_prior - cur_prior);
                 let accept_draw = rng.random().ln();
                 let accepted = accept_draw < log_accept && respects_length_cap(history, &caps);
                 if accepted {
                     sub.mix.gamma_alpha = new_alpha;
-                    *cur_ll = new_full;
+                    *cur_ll = new_ll;
                 }
                 (13, log_accept, accepted)
             }
@@ -5380,18 +5447,21 @@ impl EngineState {
                 let log_q_rev = crate::block_gibbs::gamma_block_log_q(&blk, &gm.exch, |e| cond(e, &st_new.ti, &st_new.nij, pi));
                 let raw_hr = log_q_rev - log_q_fwd;
                 let op_log_hr = if raw_hr.is_finite() { raw_hr } else { f64::NEG_INFINITY };
-                // GTR-exch prior delta = full-term-prior(new) − full-term-prior(old), matching the
-                // runner's sumPrior differencing bit-for-bit (freq unchanged; Dirichlet part rides in both).
-                let prior_delta = gtr_full_prior(&exch_new, &gm.freq, a_rho, b_rho, gm.a_pi)
-                    - gtr_full_prior(&gm.exch, &gm.freq, a_rho, b_rho, gm.a_pi);
-                let new_full = engine_full_target(history, &q_prime, pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap);
-                let log_accept = op_log_hr + (new_full - *cur_ll) + prior_delta;
+                // logHR = op + (newLL − curLL) + (newPrior − curPrior).  newLL uses Q' (new exch); the GTR
+                // Gamma+Dirichlet prior now rides in engine_prior (freq unchanged ⇒ its Dirichlet part
+                // cancels, the exch Gamma part is the delta) — the same value the old separate prior_delta
+                // gave, now grouped exactly like the runner's sumPrior differencing (+I/+Γ sub-prior, if the
+                // GTR chain co-samples a mixture, cancels too — but is summed into both to match TS rounding).
+                let new_ll = engine_likelihood(history, &q_prime, pi, *lambda, *mu, *r, sub_snap.mix);
+                let cur_prior = engine_prior(history, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, Some((&gm.exch, &gm.freq, a_rho, b_rho, gm.a_pi)));
+                let new_prior = engine_prior(history, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, Some((&exch_new, &gm.freq, a_rho, b_rho, gm.a_pi)));
+                let log_accept = op_log_hr + (new_ll - *cur_ll) + (new_prior - cur_prior);
                 let accept_draw = rng.random().ln();
                 let accepted = accept_draw < log_accept && respects_length_cap(history, &caps);
                 if accepted {
                     gm.exch = exch_new;
                     *q = q_prime; // resident generator := Q' (freq/π unchanged)
-                    *cur_ll = new_full;
+                    *cur_ll = new_ll;
                 }
                 (14, log_accept, accepted)
             }
@@ -5417,19 +5487,20 @@ impl EngineState {
                 let raw_hr = crate::block_gibbs::freq_sub_simplex_log_q(&q_cur_prop, &blk, s_conc, &alpha_rev)
                     - crate::block_gibbs::freq_sub_simplex_log_q(&q_new_prop, &blk, s_conc, &alpha_fwd);
                 let op_log_hr = if raw_hr.is_finite() { raw_hr } else { f64::NEG_INFINITY };
-                // GTR-freq prior delta = full-term-prior(new) − full-term-prior(old), matching the
-                // runner's sumPrior differencing bit-for-bit (exch unchanged; Gamma part rides in both).
-                let prior_delta = gtr_full_prior(&gm.exch, &pi_new, gm.a_rho, gm.b_rho, a_pi)
-                    - gtr_full_prior(&gm.exch, pi, gm.a_rho, gm.b_rho, a_pi);
-                let new_full = engine_full_target(history, &q_prime, &pi_new, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap);
-                let log_accept = op_log_hr + (new_full - *cur_ll) + prior_delta;
+                // logHR = op + (newLL − curLL) + (newPrior − curPrior).  newLL uses Q'/π' (new freq); the GTR
+                // Gamma+Dirichlet prior rides in engine_prior (exch unchanged ⇒ its Gamma part cancels, the
+                // freq Dirichlet part is the delta) — grouped exactly like the runner's sumPrior differencing.
+                let new_ll = engine_likelihood(history, &q_prime, &pi_new, *lambda, *mu, *r, sub_snap.mix);
+                let cur_prior = engine_prior(history, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, Some((gm.exch.as_slice(), pi.as_slice(), gm.a_rho, gm.b_rho, a_pi)));
+                let new_prior = engine_prior(history, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, Some((gm.exch.as_slice(), pi_new.as_slice(), gm.a_rho, gm.b_rho, a_pi)));
+                let log_accept = op_log_hr + (new_ll - *cur_ll) + (new_prior - cur_prior);
                 let accept_draw = rng.random().ln();
                 let accepted = accept_draw < log_accept && respects_length_cap(history, &caps);
                 if accepted {
                     gm.freq = pi_new.clone();
                     *q = q_prime; // resident generator := Q'
                     *pi = pi_new; // resident eqm := freq'
-                    *cur_ll = new_full;
+                    *cur_ll = new_ll;
                 }
                 (15, log_accept, accepted)
             }

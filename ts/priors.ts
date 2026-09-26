@@ -1301,7 +1301,13 @@ export function exponentialBranchLengthPrior(rate: Real): LogTargetTerm {
         requiredConstraints: {},
         logProb: (state: ChainState): Real => {
             let s = 0;
-            for (const ell of state.history.branchLength.values()) {
+            // Sum in CANONICAL sorted-BranchKey order (packed BranchKey is a number; ascending sort is
+            // min-major/max-minor), NOT the branchLength Map's build-history-dependent insertion order.
+            // A content-determined order makes the sum resume-stable AND bit-identical to the Rust engine's
+            // `log_bl_prior` — the same non-canonical-order fix applied to computeLogIndel (a840f559).
+            const keys = [...state.history.branchLength.keys()].sort((a, b) => a - b);
+            for (const bk of keys) {
+                const ell = state.history.branchLength.get(bk)!;
                 if (!(ell > 0) || !Number.isFinite(ell)) return -Infinity;
                 s += logRate - rate * ell;
             }
