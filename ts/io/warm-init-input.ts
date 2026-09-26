@@ -152,7 +152,7 @@ export interface AlignedInputMSA {
  * the parser-free counterparts of `parseFasta` / the Stockholm row scan in `parseStockholm`.  Rows
  * sharing a name are concatenated (interleaved Stockholm blocks); order follows first appearance.
  */
-function alignmentRows(text: string, format: DataFormat): { name: string; row: string }[] {
+export function alignmentRows(text: string, format: DataFormat): { name: string; row: string }[] {
     const order: string[] = [];
     const rowByName = new Map<string, string>();
     const append = (name: string, seq: string) => {

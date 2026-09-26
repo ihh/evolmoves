@@ -24,8 +24,7 @@
  * Design note — EvolMoves CO-SAMPLES THE ALIGNMENT, which BEAST does not.  A
  * BEAST run takes a FIXED alignment; the converted EvolMoves run treats that
  * alignment as a warm-start and jointly samples it with the tree.  To
- * reproduce BEAST's fixed-alignment semantics, add `--weight-align 0
- * --weight-branch 0 --weight-node 0 --weight-spra 0 --weight-nnia 0` (the
+ * reproduce BEAST's fixed-alignment semantics, add `--electric-monk` (the
  * converter notes this in `warnings`).
  */
 
@@ -133,8 +132,8 @@ export function beastToEvolMoves(parsed: ParsedBeastXML): BeastConversion {
     warnings.push(
         'EvolMoves CO-SAMPLES the alignment (BEAST does not): the converted run treats the BEAST ' +
         'alignment as a warm-start and jointly samples it. To reproduce BEAST\'s FIXED-alignment ' +
-        'semantics add: --weight-align 0 --weight-branch 0 --weight-node 0 --weight-spra 0 ' +
-        '--weight-spr 0 --weight-nnia 0 --weight-nni 0.',
+        'semantics add: --electric-monk. This holds the alignment fixed, treats gaps as missing data, ' +
+        'and switches off the indel likelihood while retaining non-realigning tree and parameter moves.',
     );
 
     return {

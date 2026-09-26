@@ -87,6 +87,58 @@ describe('evolmoves import — end to end', () => {
         expect(stdout.trim()).toBe(manifestPath);
     });
 
+    it('the printed fixed-alignment recipe disables the indel target and realigning moves', () => {
+        const out = tmpDir();
+        try {
+            const imported = runCLI(['import', path.join(EXAMPLE_DIR, 'a-constant-coalescent-hky.xml'), '-o', out]);
+            expect(imported.status).toBe(0);
+            const recipe = imported.stderr.match(/FIXED-alignment semantics add: ([^.]+)\./)?.[1];
+            expect(recipe).toBe('--electric-monk');
+            const manifest = JSON.parse(fs.readFileSync(path.join(out, 'manifest.json'), 'utf8'));
+            // Import still offers a joint run; changing its target remains the user's choice.
+            expect(manifest.options.electricMonk).toBe(false);
+            const run = runCLI(['mcmc', '-i', path.join(out, 'input.sto'), '--alphabet', 'dna',
+                '-n', '20', '-t', '1', '-b', '0', '-s', '42', '-v',
+                ...recipe!.split(/\s+/), '-o', path.join(out, 'fixed.sto')]);
+            expect(run.status).toBe(0);
+            expect(run.stderr).toContain('Registered Electric Monk fixed-alignment profile');
+            expect(run.stderr).toContain('indel model off');
+            expect(run.stderr).toMatch(/DISABLED re-aligning move\(s\).*reattachMtm/);
+            expect(run.stderr).not.toContain('SPRA+pendant resample (MTM)');
+        } finally {
+            fs.rmSync(out, { recursive: true, force: true });
+        }
+    });
+
+    it('the printed recipe scores imported leaf-only columns as a fixed JC69 alignment', () => {
+        const out = tmpDir();
+        try {
+            const xmlPath = path.join(out, 'fixed.xml');
+            fs.writeFileSync(xmlPath, `<beast><data dataType="nucleotide">
+  <sequence taxon="cedar" value="ACGTACGTACGT"/><sequence taxon="elm" value="ACGT-CGTACGA"/>
+  <sequence taxon="fir" value="ACGTTCGTACGA"/><sequence taxon="oak" value="ACGTTCGCACGA"/>
+</data><newick>((cedar:0.11,elm:0.12):0.16,(fir:0.13,oak:0.14):0.17);</newick></beast>`);
+            const imported = runCLI(['import', xmlPath, '-o', out]);
+            expect(imported.status).toBe(0);
+            const recipe = imported.stderr.match(/FIXED-alignment semantics add: ([^.]+)\./)?.[1];
+            expect(recipe).toBe('--electric-monk');
+            const run = runCLI(['mcmc', '-i', path.join(out, 'input.sto'), '--alphabet', 'dna',
+                '--subst-model', 'jc69', '-n', '1', '-t', '1', '-b', '0', '-s', '71', '-v',
+                ...recipe!.split(/\s+/), '-o', path.join(out, 'fixed.sto')]);
+            expect(run.status).toBe(0);
+            // Independent closed-form enumeration over the original leaf columns;
+            // see electric-monk-input.test.ts. The old singleton score was -65.1558.
+            const initial = Number(run.stderr.match(/Initial log-likelihood: (-?[\d.]+)/)?.[1]);
+            expect(initial).toBeCloseTo(-33.900079164040505, 3);
+            const leafRows = fs.readFileSync(path.join(out, 'fixed.sto'), 'utf8')
+                .split('\n').filter(line => /^(cedar|elm|fir|oak)\s/.test(line));
+            expect(leafRows.length).toBeGreaterThanOrEqual(4);
+            for (const row of leafRows) expect(row.trim().split(/\s+/)[1]).toHaveLength(12);
+        } finally {
+            fs.rmSync(out, { recursive: true, force: true });
+        }
+    });
+
     it('writes a dates.tsv sidecar for a dated analysis and repoints the manifest at it', () => {
         const out = tmpDir();
         const { status } = runCLI(['import', path.join(EXAMPLE_DIR, 'b-exponential-growth-coalescent.xml'), '-o', out, '-q']);

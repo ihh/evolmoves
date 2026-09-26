@@ -73,11 +73,16 @@ The returned `BeastConversion` carries:
 
 BEAST runs on a **fixed** alignment. EvolMoves **jointly samples the alignment
 and the tree**. The converter warns about this on every conversion. To
-reproduce BEAST's fixed-alignment behaviour, append:
+reproduce BEAST's fixed-alignment behaviour, append to `evolmoves mcmc`:
 
 ```
---weight-align 0 --weight-branch 0 --weight-node 0 --weight-spra 0 --weight-spr 0 --weight-nnia 0 --weight-nni 0
+--electric-monk
 ```
+
+For an imported manifest, set `options.electricMonk` to `true` before `launch`.
+This holds the alignment fixed, treats gaps as missing data, and switches off
+the indel likelihood while retaining non-realigning tree and parameter moves.
+Original columns are preserved with a supplied tree or a tree-less BioNJ warm start.
 
 See `doc/beast-compatibility-matrix.md` for the full construct-by-construct
 status table (full / partial / unsupported).
