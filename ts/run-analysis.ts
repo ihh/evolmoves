@@ -211,6 +211,13 @@ export async function buildAnalysisConfig(
     // drive its opts normalisation.
     const { selectTreePrior } = await import('./timetree/tree-prior-registry');
     const activeTreePrior = selectTreePrior(opts);
+    // Issue #54 item 5: the FBD sampled-ancestor toggle is not yet an exact move on a dated-tree run
+    // (see fbdSampledAncestorUnsupportedReason) — refuse here too so manifest/web launches fail cleanly.
+    {
+        const { fbdSampledAncestorUnsupportedReason } = await import('./timetree/tree-prior-registry');
+        const saReason = fbdSampledAncestorUnsupportedReason(opts);
+        if (saReason) { log(saReason); fail(); }
+    }
     // buildTerm reaches fs-tainted factories (trait-ctmc → leaf-annotations) — load
     // it lazily so this module's STATIC import closure stays fs-free.
     const { buildTerm } = await import('./term-codec');

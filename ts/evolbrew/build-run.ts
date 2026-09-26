@@ -36,7 +36,7 @@
 
 import { Alphabet, parseAlphabet, ALPHABET_PRESETS, alphabetTokenWidth, tokenizeFixedWidth } from '../sequence';
 import { codonAlphabet } from '../substmodels/codon';
-import { isGapToken } from '../gap-config';
+import { isGapToken, isGapChar } from '../gap-config';
 import { alphabetKind, autoPickProposalModel, proposalModelByName, proposalModelRegistry } from '../proposal-models';
 import { History, parseStockholm, isValidHistory, suppressDegree2Nodes, GetPairwiseAlignmentMap } from '../history';
 import { parseMSA } from '../msa';
@@ -73,6 +73,37 @@ function assertRectangularFixedAlignment(h: History): void {
                 `to co-sample the alignment.`);
         }
     }
+}
+
+/**
+ * Issue #54 item 8: true when NO leaf row of the input carries a single residue (every leaf row is
+ * empty or all gap characters).  Such an input has nothing to align or infer from — the run used to
+ * succeed and write an empty, prior-only history (a star tree with branch lengths ~5 and no columns).
+ * Rows are the RAW input rows, so the check is independent of the gaps-as-missing decoder.  Only rows
+ * named as leaves of `h` are considered (a joint-history Stockholm also carries internal-node
+ * placeholder rows); if no row matches a leaf name the check abstains (returns false).
+ *
+ * An INDIVIDUAL empty/all-gap row is deliberately NOT refused: a zero-length sequence is a legitimate
+ * TKF92 observation (e.g. a taxon that deleted the whole aligned region), and the resulting history
+ * is valid.
+ */
+export function inputHasNoResidues(rows: { name: string; row: string }[], h: History): boolean {
+    const leafNames = new Set<string>();
+    for (const node of GetTreeNodes(h.tree)) {
+        if (degree(node, h.tree) <= 1) {
+            const name = h.nodeName.nodeToName.get(node);
+            if (name !== undefined) leafNames.add(name);
+        }
+    }
+    const leafRows = rows.filter(r => leafNames.has(r.name));
+    if (leafRows.length === 0) {
+        // No raw row matched (e.g. every FASTA record had no sequence line at all): fall back to the
+        // parsed leaf sequences — refuse only if there are leaves and every one is empty.
+        const leafSeqLens: number[] = [];
+        for (const [node, seq] of h.seqs) if (leafNames.has(h.nodeName.nodeToName.get(node) ?? '')) leafSeqLens.push(seq.length);
+        return leafSeqLens.length > 0 && leafSeqLens.every(n => n === 0);
+    }
+    return leafRows.every(r => Array.from(r.row).every(c => isGapChar(c) || /\s/.test(c)));
 }
 
 /** In a fixed MSA each column spans the entire tree, including unobserved internal
@@ -494,6 +525,19 @@ export async function buildRunFromConfig(
             '(optionally with a #=GF NH tree) or an aligned FASTA. A bare Newick tree needs a companion ' +
             'alignment; unaligned sequences need `evolmoves init` first.\n');
         return fail();
+    }
+
+    // Issue #54 item 8: refuse an input whose leaf rows carry no residues at all (every row empty or
+    // all gaps) — there is nothing to align or infer, and the run would write an empty history.
+    {
+        const rawRows = inputFormat === 'fasta'
+            ? alignmentRows(splitCombinedFastaNewick(stkContent).fasta, 'fasta')
+            : alignmentRows(stkContent, 'stockholm');
+        if (inputHasNoResidues(rawRows, initialHistory)) {
+            log(`Error: the input alignment '${inputPath}' contains no residues — every sequence is empty or ` +
+                'all gaps — so there is nothing to align or infer. Provide sequences with at least one residue.\n');
+            return fail();
+        }
     }
 
     // Mode-1 un-rooting: merge out the bifurcating (degree-2) root so topology
