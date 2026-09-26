@@ -101,12 +101,15 @@ Two Phase-1 fixes landed, both bit-neutral to accepts (185/185 parity + full fas
    `exp(Q·t)` is already bit-identical (TS routes it through the same Rust nalgebra via WASM, P0.3): the
    components that USE it — `log_history_root_pswm` and `log_sub_history` — are exactly `0.00e+0`. By
    elimination the only non-zero components are the align-density SMIDE forward marginal (`align_nodes`
-   logFwd ≤7e-15, `log_align_nodes_prob` ~1.8e-15). ROOT CAUSE: **TS's align/realign forward is PROBSPACE**
-   (`smide_probspace_forward_full_wasm`, the production default, `ts/wasm/smide-wasm.ts:950`) **while the
-   Rust engine's `align_nodes`/`log_align_nodes_prob` are still LOG-space** (`SmideForwardMatrix::new_blocky`,
-   `smide.rs`) — a probspace-vs-log arithmetic difference (~1e-12 per P0.1, ~5e-14 in the assembled align
-   logHR). **FIXABLE (task #33):** route the engine's align/realign forward through the Rust probspace kernel
-   (`smide_probspace.rs`, already the WASM backing) so both tiers are probspace ⇒ exact-0. Priority raised:
+   logFwd ≤7e-15, `log_align_nodes_prob` ~1.8e-15, measured single-class). The engine's align forward is
+   LOG-space (`new_blocky`) vs TS's PROBSPACE (`smide_probspace_forward_full_wasm`) — a real tier difference,
+   BUT **converting it was TESTED and REFUTED (2026-09-26):** swapping `align_nodes`'s `get_log_forward` +
+   `log_align_nodes_prob`'s `get_log_f` to probspace left the +Γ mix-align gates at exactly 5.68e-14
+   (unchanged) ⇒ not the source; reverted. The exact source is STILL OPEN — the floor is present single-class
+   (~1.4e-14) + larger under +Γ (~5e-14), in an align-density component the swap didn't touch. NEXT (no more
+   guessing): instrument ONE diverging align move's logHR components (log_h1/log_h2/log_rev/log_fwd/newLL−curLL)
+   engine-vs-TS, isolate the ~e-14 component, drill in. Two hypotheses refuted: eigensolve + align-forward
+   log-vs-probspace. Full record: rust-port.md §18 [D-ulp]. Priority raised:
    a floor this size masks any sub-5e-14 bug in a future align/topology chunk.
 2. **DNA-4 small-tree, mixture-logSub gates (~1.4–2.8e-14):** the mixture `logSumExp` reduction hits a ULP
    boundary on that one fixture where protein does not — possibly an association-order match, possibly

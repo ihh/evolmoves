@@ -953,13 +953,23 @@ per-move cost is still the Felsenstein peel, per §2).
   (1) **★ The align/topology floor (~2–5.7e-14) — DIAGNOSED 2026-09-26, NOT the eigensolve (that earlier
   label was WRONG).** The eigensolve/`exp(Q·t)` is already bit-identical: `log_history_root_pswm` +
   `log_sub_history` (which use it) are exactly `0.00e+0`. By elimination the only non-zero components are the
-  align-density SMIDE forward marginal (`align_nodes` logFwd ≤7e-15, `log_align_nodes_prob` ~1.8e-15). ROOT
-  CAUSE: **TS's align/realign forward is PROBSPACE** (`smide_probspace_forward_full_wasm`, the production
-  default — `ts/wasm/smide-wasm.ts:950`) **while the engine's `align_nodes`/`log_align_nodes_prob` are still
-  LOG-space** (`SmideForwardMatrix::new_blocky`) — probspace-vs-log arithmetic. FIXABLE = **task #33**:
-  convert the engine's align/realign forward to the Rust probspace kernel (`smide_probspace.rs`, already the
-  WASM backing) so both tiers are probspace ⇒ exact-0. Priority raised: a floor this size MASKS any
-  sub-5e-14 bug in future align/topology chunks. (2) **DNA-4 small-tree, mixture-logSub (~1.4–2.8e-14):**
+  align-density SMIDE forward marginal (`align_nodes` logFwd ≤7e-15, `log_align_nodes_prob` ~1.8e-15 — those
+  were measured SINGLE-CLASS). The eigensolve is NOT the cause. **BUT the "log-vs-probspace align forward"
+  hypothesis (task #33) was TESTED under +Γ and REFUTED (2026-09-26):** converting `align_nodes`'s
+  `get_log_forward` marginal + `log_align_nodes_prob`'s `get_log_f` from the log-space `new_blocky` to the
+  probspace kernel left the +Γ mix-align gates at EXACTLY 5.68e-14 (unchanged) — so those two reads are not
+  the floor's source (changing them had zero effect; the swap was reverted). **The exact source is STILL
+  OPEN** — the align floor is present single-class too (~1.4e-14 historically, CLAUDE.md alignBranch) and
+  larger under +Γ (~5e-14), so it is in the align DENSITY generally, in a component the forward-tier swap did
+  not touch (candidates NOT yet ruled out: `log_history_root_pswm` profile assembly, `build_smide_emission_tables`,
+  the `x_odds`/emission accumulation order, `log_path_trans_prob`, or a probspace-vs-log difference in a
+  component I mis-identified). **Method for next time — do NOT guess again:** instrument ONE diverging align
+  move to emit its logHR components (log_h1, log_h2, log_rev, log_fwd, newLL−curLL) engine-vs-TS, isolate the
+  ~e-14 component, then drill into that component's arithmetic. Priority stays raised (a floor this size masks
+  sub-5e-14 bugs in future align/topology chunks). Two hypotheses already REFUTED: eigensolve (the
+  eigensolve-using components are 0.00e+0) and the align-forward log-vs-probspace tier (tested above). (Task
+  #33 [forward LOG→probspace] stays a valid tier-alignment/constant-factor item, just not this floor's lever.)
+  (2) **DNA-4 small-tree, mixture-logSub (~1.4–2.8e-14):**
   the mixture `logSumExp` reduction hits a ULP boundary on that one fixture — possibly an association-order
   match, possibly irreducible. Diagnosis: `doc/findings/rust-port-loghr-exact-zero-diagnosis-2026-09-26.md`.
 
