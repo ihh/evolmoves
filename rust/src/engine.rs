@@ -1797,7 +1797,7 @@ fn prune_graft_forward(
     rng: &mut MersenneTwister,
     i: Node, j: Node, x: Node, l: Node, n: Node,
     history: &History, l_lm: f64, l_mx: f64,
-    q: &[f64], pi: &[f64], lambda: f64, mu: f64, r_frag: f64, caps: CapCfg,
+    q: &[f64], pi: &[f64], lambda: f64, mu: f64, r_frag: f64, mix: MixtureCfg, caps: CapCfg,
 ) -> PgaBreakdown {
     let m = j;
     // k = j's neighbour other than i and x (binary tree ⇒ unique; = Children(j,tree,i).find(≠x)).
@@ -1929,10 +1929,12 @@ fn prune_graft_forward(
     let log_prob_sampled_paths_prime =
         log_sampled_paths_prob(&temp_prime, l, &h_prime, &proposed, lambda, mu, r_frag);
 
+    // Mixture-aware weight likelihood (see the note in prune_graft_align_forward): the non-realigning
+    // SPR / NNI weight must use the SAME +Γ/+I mixture as the accept target.  Trivial mix ⇒ log_sub_history.
     let log_lh_prime =
-        log_sub_history(&h_prime, q, pi) + log_indel_history(&h_prime, lambda, mu, r_frag);
+        log_sub_history_mix(&h_prime, q, pi, mix) + log_indel_history(&h_prime, lambda, mu, r_frag);
     let log_lh_history =
-        log_sub_history(history, q, pi) + log_indel_history(history, lambda, mu, r_frag);
+        log_sub_history_mix(history, q, pi, mix) + log_indel_history(history, lambda, mu, r_frag);
     let valid = log_prob_mid.is_finite() && log_prob_sampled_paths.is_finite();
 
     PgaBreakdown {
@@ -2061,10 +2063,16 @@ fn prune_graft_align_forward(
     let dest_lift_sum = log_prob_sampled_paths_prime - l_mx_lift;
     let src_lift_sum = log_prob_sampled_paths - l_jx_lift;
 
+    // The MTM reattach weight's target likelihood MUST use the SAME mixture as the accept target
+    // (TS `logLHPrime` routes through `computeLogSub` over the +Γ/+I blocky matrix).  Single-class
+    // `log_sub_history` here would drop the mixture correction from the weight ⇒ the weight (hence
+    // logHR) diverges by exactly the +Γ mixture term (the alignNode/alignSubtree moves score their
+    // target via `engine_full_target`, which is already mixture-aware — that is why only reattachMtm
+    // showed the divergence).  `log_sub_history_mix` reduces to `log_sub_history` for the trivial mix.
     let log_lh_prime =
-        log_sub_history(&h_prime, q, pi) + log_indel_history(&h_prime, lambda, mu, r_frag);
+        log_sub_history_mix(&h_prime, q, pi, mix) + log_indel_history(&h_prime, lambda, mu, r_frag);
     let log_lh_history =
-        log_sub_history(history, q, pi) + log_indel_history(history, lambda, mu, r_frag);
+        log_sub_history_mix(history, q, pi, mix) + log_indel_history(history, lambda, mu, r_frag);
     let valid = log_prob_split.is_finite() && log_prob_sampled_paths.is_finite();
 
     PgaBreakdown {
@@ -2176,7 +2184,7 @@ pub fn engine_prune_graft_forward(
     let mut rng = MersenneTwister::new(seed);
     // The isolation entry validates the forward algebra uncapped; the length cap is exercised
     // end-to-end through the full move at the default ratio (engine_move_chain).
-    let bd = prune_graft_forward(&mut rng, i, j, x, l, n, &h, l_lm, l_mx, q, pi, lambda, mu, r_frag, CapCfg::UNCAPPED);
+    let bd = prune_graft_forward(&mut rng, i, j, x, l, n, &h, l_lm, l_mx, q, pi, lambda, mu, r_frag, MixtureCfg::trivial(), CapCfg::UNCAPPED);
     pga_breakdown_json(&bd)
 }
 
@@ -4309,7 +4317,7 @@ fn prune_graft_move(
     let log_q = -(len_ln.ln());
     let log_q_tilde = -(len_ik.ln());
     // 3. forward breakdown (SamplePaths + SampleMidpoint draws; includes the over-length guard).
-    let bd = prune_graft_forward(child, i, j, x, l, n, history, l_lm, l_mx, q, pi, lambda, mu, r_frag, caps);
+    let bd = prune_graft_forward(child, i, j, x, l, n, history, l_lm, l_mx, q, pi, lambda, mu, r_frag, sub.mix, caps);
     // reattachWeight (shared with reattachMtm): W = (logLHPrime − alignFwd) + prior(H') + destLiftSum
     // − midFwd − logQ; W̃ = (logLHistory − alignRev) + prior(H) + srcLiftSum − midRev − logQTilde.
     // For PG alignFwd/Rev=0 and destLift/srcLift = the raw SamplePaths densities.
@@ -4594,7 +4602,7 @@ fn nni_move_impl(
     let bd = if use_realign {
         prune_graft_align_forward(child, i, j, x, l, n, history, l_lm, l_mx, q, pi, lambda, mu, r_frag, sub.mix, caps)
     } else {
-        prune_graft_forward(child, i, j, x, l, n, history, l_lm, l_mx, q, pi, lambda, mu, r_frag, caps)
+        prune_graft_forward(child, i, j, x, l, n, history, l_lm, l_mx, q, pi, lambda, mu, r_frag, sub.mix, caps)
     };
     let prior_prime = if bd.valid { log_bl_prior(&bd.h_prime, bl_prior_rate) } else { 0.0 };
     let prior_hist = log_bl_prior(history, bl_prior_rate);

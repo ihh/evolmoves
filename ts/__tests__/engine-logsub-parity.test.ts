@@ -1042,14 +1042,24 @@ describe('P2 (GTR exchBlockGibbs) — Rust engine GTR exchangeability sampling =
   }
 });
 
-// P2 (mixture × align) — the realign moves' PROPOSAL scoring under an ACTIVE +Γ mixture.  The
+// P2 (mixture × align/topology) — every align + topology move's PROPOSAL scoring under an ACTIVE +Γ
+// mixture, on a MIXED chain (treeScale + branchSlide + the move) reaching EVOLVED histories.  The
 // emission profile (logHistoryRootPSWM) + emission tables run over the C·A AUGMENTED alphabet (matching
 // TS's BlockyRateMatrix), via the block-diagonal `new_blocky` Forward + the block-confined odds
-// decomposition in log_align_nodes_prob (the DB firewall: scorer density == sampler density).  Every
-// realign move funnels through the align_nodes/split_and_align chokepoint, so one threading of `mix`
-// covers alignBranch, alignNode, alignSubtree, AND reattachMtm's realign forward.  The mixture is FIXED
-// (alphaSlide weight 0) to isolate the align-under-mixture path; init seeded via resumeExtra (no rng).
-describe('P2 (mixture × align) — align/topology realign under +Γ == real runMCMC', () => {
+// decomposition in log_align_nodes_prob (the DB firewall: scorer density == sampler density); and the
+// MTM/SPR weight likelihood (`logLHPrime` in prune_graft{,_align}_forward) is mixture-aware
+// (`log_sub_history_mix`, not single-class — the reattachMtm/pruneGraft/nni fix).  Every align move
+// funnels through the align_nodes/split_and_align chokepoint; every topology move through
+// prune_graft{,_align}_forward.  Mixture FIXED (alphaSlide weight 0) to isolate the path; init via
+// resumeExtra (no rng).
+//
+// ★ This gate also PINS the two config knobs whose omission produced the (retracted) "realign −∞
+// divergence" finding: `bandWidth: Infinity` (the production full envelope — the engine's hardcoded
+// FullEnvelope; a finite/undefined band makes TS's logAlignNodesProb envelope-membership guard reject
+// out-of-band reverse paths with −∞) and `subtreeExpansionProb` (a REQUIRED field — omitting it ⇒
+// `rng() < undefined` ⇒ TS never grows the subtree ⇒ every alignSubtree structurally rejects while the
+// engine grows).  See doc/findings/rust-port-realign-loghr-inf-divergence-2026-09-25.md.
+describe('P2 (mixture × align/topology) — every align+topology move under +Γ == real runMCMC', () => {
   const mod = getWasmModuleSync() as unknown as { engine_move_chain?: (...a: unknown[]) => string } | null;
   if (!mod || typeof mod.engine_move_chain !== 'function') {
     test.skip('WASM engine_move_chain unavailable — build with `npm run build:wasm`', () => {});
@@ -1067,17 +1077,29 @@ describe('P2 (mixture × align) — align/topology realign under +Γ == real run
     ['rates.gammaK', { kind: 'RealArray', value: [K] }],
   ]);
   // per move: TS moveWeights, engine flat weights (wAB/wAN/wAS/wSPM + subtreeExp), and the move_type code.
-  // ONLY alignBranch is gated here: it aligns two nodes DIRECTLY (align_nodes), and the mixture emission
-  // profile at those nodes is correct.  The split_and_align-based moves (alignNode, alignSubtree,
-  // reattachMtm-realign) are DEFERRED-BY-NAME — they read the mixture PROFILE (logHistoryRootPSWM) at
-  // ARBITRARY nodes (leaf/midpoint), and the profile kernels (`column_log_profile_probspace_into` /
-  // `column_log_profile_into`) diverge from TS there: those kernels were only ever validated for the
-  // LIKELIHOOD at the canonical root, and the augmented mixture profile at other node types (leaf
-  // emission-vs-peel semantics + prob-space overflow) does NOT yet match TS.  The mix threading through
-  // split_and_align IS in place (byte-identical for the trivial/single-class path — 113 gates green);
-  // only the mixture-profile-at-every-node kernel work remains.  See rust-port.md §15.
-  const MOVES = [
-    { name: 'alignBranch', tsW: { alignBranch: 1 }, wAB: 1, wAN: 0, wAS: 0, exp: 0, wSPM: 0, mt: 5 },
+  // ALL FOUR realign moves are gated: they funnel through the align_nodes / split_and_align chokepoint,
+  // and the block-diagonal `new_blocky` Forward + block-confined odds decomposition + the mixture-aware
+  // profile (`logHistoryRootPSWM` over the C·A augmented alphabet) make each one bit-identical under +Γ.
+  // (An earlier revision gated only alignBranch and DEFERRED the split_and_align-based moves — that
+  // deferral was a REPRO ARTIFACT: the divergence traced to `bandWidth` being omitted from this gate's
+  // runMCMC config [defaulting to a CONFINING envelope], NOT to any mixture-profile-at-arbitrary-nodes
+  // kernel gap.  With the production default `bandWidth: Infinity` [full envelope — the engine's
+  // hardcoded FullEnvelope], every realign move is bit-identical single-class AND under +Γ.  alignBranch
+  // was insensitive [its reverse path stays in-envelope]; alignNode/alignSubtree/reattachMtm exit the
+  // confining envelope, so TS scored their reverse density −∞ where the engine [FullEnvelope] stayed
+  // finite.  See rust-port.md §15 + doc/findings/rust-port-realign-loghr-inf-divergence-2026-09-25.md.)
+  // wSPM/wPG/wNni/wNnia default 0 when a field is omitted (`?? 0` in the args below).  reattachMtm +
+  // pruneGraft score their MTM weight via prune_graft_align_forward / prune_graft_forward (both now
+  // mixture-aware — the `log_sub_history_mix` fix); nni / nniAlign hit the SAME two functions via the
+  // 'nn' attach, so all four topology movers exercise the fixed weight-likelihood under +Γ.
+  const MOVES: Array<{ name: string; tsW: Record<string, number>; tsExtra?: Record<string, unknown>; wAB: number; wAN: number; wAS: number; exp: number; wSPM?: number; wPG?: number; wNni?: number; wNnia?: number; mt: number }> = [
+    { name: 'alignBranch',  tsW: { alignBranch: 1 },  wAB: 1, wAN: 0, wAS: 0, exp: 0,   wSPM: 0, mt: 5 },
+    { name: 'alignNode',    tsW: { alignNode: 1 },    wAB: 0, wAN: 1, wAS: 0, exp: 0,   wSPM: 0, mt: 6 },
+    { name: 'alignSubtree', tsW: { alignSubtree: 1 }, wAB: 0, wAN: 0, wAS: 1, exp: 0.5, wSPM: 0, mt: 7 },
+    { name: 'reattachMtm',  tsW: { reattachMtm: 1 },  tsExtra: { reattachAttach: 'uniform', maxInternalSeqLenRatio: 2 }, wAB: 0, wAN: 0, wAS: 0, exp: 0, wSPM: 1, mt: 9 },
+    { name: 'pruneGraft',   tsW: { pruneGraft: 1 },   tsExtra: { reattachAttach: 'uniform', maxInternalSeqLenRatio: 2 }, wAB: 0, wAN: 0, wAS: 0, exp: 0, wPG: 1, mt: 8 },
+    { name: 'nni',          tsW: { nni: 1 },          tsExtra: { maxInternalSeqLenRatio: 2 }, wAB: 0, wAN: 0, wAS: 0, exp: 0, wNni: 1, mt: 10 },
+    { name: 'nniAlign',     tsW: { nniAlign: 1 },     tsExtra: { maxInternalSeqLenRatio: 2, realignOnlyWhenNecessary: true }, wAB: 0, wAN: 0, wAS: 0, exp: 0, wNnia: 1, mt: 11 },
   ];
   for (const mv of MOVES) {
     for (const cse of CASES) {
@@ -1093,6 +1115,10 @@ describe('P2 (mixture × align) — align/topology realign under +Γ == real run
           moveWeights: { treeScale: 1, branchSlide: 1, ...mv.tsW },
           priorTerms: [gammaIidRateMixture({ K, alphaOpWeight: 0 })], // alphaSlide OFF ⇒ mixture fixed
           resumeExtra: resumeExtra(),
+          bandWidth: Infinity,          // ★ production default (full envelope) — the engine's hardcoded FullEnvelope
+          subtreeExpansionProb: mv.exp, // ★ MUST match the engine's subtree_expansion_prob (alignSubtree grows the region);
+                                        //   omitting it ⇒ undefined ⇒ `rng() < undefined` always false ⇒ TS never grows ⇒ nLeaves=1 ⇒ every alignSubtree rejects
+          ...(mv.tsExtra ?? {}),        // reattachMtm: reattachAttach uniform + cap ratio 2
           thinning: 1, burnIn: 0, logScaleBound: 0.1, skipSampledHistoriesStorage: true,
           // eslint-disable-next-line @typescript-eslint/no-explicit-any
           onProposal: (_a: any, _b: any, _iter: number, moveType: string, accepted: boolean, _c: any, _d: any, logHR?: number) => {
@@ -1105,9 +1131,9 @@ describe('P2 (mixture × align) — align/topology realign under +Γ == real run
         const args = [serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N,
           1, 1, 0.1, 0, 0, 0, 0, 0,                          // wts,wbs,bound,blPrior,indelH,wKappa,wRate,wR
           mv.wAB, mv.wAN, mv.wAS, mv.exp,                    // wAlignBranch,wAlignNode,wAlignSubtree,subtreeExp
-          0, 2, Infinity, Infinity,                          // wPruneGraft,maxRatio,maxSeqLen,maxBranchLen
-          mv.wSPM, 4, 1, 0,                                  // wReattach,reattachK,pendantSigma,attachBeta(uniform)
-          0, 0, true,                                        // wNni,wNnia,realignOnly
+          mv.wPG ?? 0, 2, Infinity, Infinity,                // wPruneGraft,maxRatio,maxSeqLen,maxBranchLen
+          mv.wSPM ?? 0, 4, 1, 0,                             // wReattach,reattachK,pendantSigma,attachBeta(uniform)
+          mv.wNni ?? 0, mv.wNnia ?? 0, true,                 // wNni,wNnia,realignOnly
           subModelJson, ''];
         const out = JSON.parse(mod.engine_move_chain!(...args)) as {
           trace: { move_type: number; log_hr: number; accepted: boolean }[];
@@ -1116,12 +1142,16 @@ describe('P2 (mixture × align) — align/topology realign under +Γ == real run
         expect(out.trace.length).toBe(N);
         const mtName = (t: number) => (t === 0 ? 'treeScale' : t === 1 ? 'branchSlide'
           : t === 5 ? 'alignBranch' : t === 6 ? 'alignNode' : t === 7 ? 'alignSubtree'
-          : t === 9 ? 'reattachMtm' : 'termOperator');
+          : t === 8 ? 'pruneGraft' : t === 9 ? 'reattachMtm' : t === 10 ? 'nni' : t === 11 ? 'nniAlign' : 'termOperator');
         let maxHR = 0, mtMismatch = 0, accMismatch = 0, nMove = 0, nAcc = 0;
         for (let i = 0; i < N; i++) {
           if (mtName(out.trace[i].move_type) !== rec[i].moveType) mtMismatch++;
           if (out.trace[i].accepted !== rec[i].accepted) accMismatch++;
-          maxHR = Math.max(maxHR, Math.abs(out.trace[i].log_hr - rec[i].logHR));
+          // Finite-guarded logHR compare (the MIXED gate's convention): a structural reject reports
+          // logHR −∞ on both sides (the engine's −∞ serializes to JSON `null`), so compare only where
+          // BOTH are finite; a finite-vs-infinite split is a genuine mismatch (counted as an accMismatch).
+          if (Number.isFinite(out.trace[i].log_hr) && Number.isFinite(rec[i].logHR)) maxHR = Math.max(maxHR, Math.abs(out.trace[i].log_hr - rec[i].logHR));
+          else if (Number.isFinite(out.trace[i].log_hr) !== Number.isFinite(rec[i].logHR)) accMismatch++;
           if (out.trace[i].move_type === mv.mt) nMove++;
           if (out.trace[i].accepted) nAcc++;
         }

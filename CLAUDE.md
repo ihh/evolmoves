@@ -49,7 +49,7 @@ references** (grep `doc/`, `CLAUDE.md`, `README.md`, code comments) when you mov
 
 ## Current state (last updated 2026-09-25)
 
-The MCMC kernel is validated and the fast suite (`npm test`) is fully green (~3029 tests / 329 suites, ~5 min; `ledger-dynamodb-store` skips all its tests and can keep jest from exiting — kill it if the summary never prints).
+The MCMC kernel is validated and the fast suite (`npm test`) is fully green (~3047 tests / 329 suites, ~5 min; `ledger-dynamodb-store` skips all its tests and can keep jest from exiting — kill it if the summary never prints).
 Four env-dependent suites are now EXCLUDED from the default run (they failed on optional setup, never on kernel
 changes — the chronic "4 failed suites" noise): `benchmarks.test` (needs fixtures on disk), `ledger-sqlite-store`
 (needs the `better-sqlite3` native binding), `mcp-server` (needs the `@modelcontextprotocol/sdk` dev-dep), and
@@ -274,23 +274,33 @@ Recent landmarks (do **not** re-open these as if open — they are done):
   every float crossing the wasm boundary as JSON (HistoryData branch lengths, `*_json` configs, GTR
   exch/freq) parse to the SAME bits TS holds. Latent + masked by "nice" decimals; exposed by GTR exch
   `1.9000000000000001`→`1.9`. Full suite (3029) + cargo + parity green after. [[serde-json-float-roundtrip]].
-- **★ mixture × align — alignBranch under +Γ/+I SHIPPED bit-identical (2026-09-25).** The realign
-  PROPOSAL scoring is threaded to run over the C·A augmented alphabet under a mixture (block-diagonal
-  `new_blocky` + block-confined odds); **alignBranch × +Γ is bit-identical to runMCMC** (final MSA
-  byte-identical). rust-port.md §15 [mixture × align].
-- **⚠ OPEN (paused for review, 2026-09-25): the realign-move −∞ divergence.** alignNode/alignSubtree/
-  reattachMtm-realign are NOT bit-identical to runMCMC on certain EVOLVED histories (post treeScale/
-  branchSlide): the engine computes a finite realign logHR where TS structurally REJECTS with −∞ (an
-  infeasible 3-star/subtree realign). **PRE-EXISTING + single-class** (identical with/without +Γ ⇒ the
-  mixture is orthogonal; the mixture×align "gap" is gated by THIS). Benign for alignNode (both reject ⇒
-  MSA byte-identical); flips accepts for alignSubtree/reattach ⇒ MSA divergence. The earlier gates'
-  pure-move/initial-history configs masked it. Full write-up + repro + next steps:
-  `doc/findings/rust-port-realign-loghr-inf-divergence-2026-09-25.md`.
-- **Remaining P2:** the realign −∞ divergence above (fix TS's −∞ reproduction + a mixed-chain regression
-  gate; unblocks mixture×align for those moves); GTR × +I/+Γ mixture (a separate deferred combination);
-  non-default kappaRange; IUPAC/mixtures; the `minimalRealignEnvelope` opt-in (Part-2, not a CLI-default);
-  burnIn>0 adaptation; a fixed shared summation order for byte-identical audit parity (→ P3, the runner
-  + native CLI in Rust).
+- **★ mixture × align/topology — ALL SEVEN align+topology moves under +Γ bit-identical to runMCMC —
+  COMPLETE (2026-09-25).** The realign PROPOSAL scoring runs over the C·A augmented alphabet under a
+  mixture (block-diagonal `new_blocky` + block-confined odds), AND the MTM/SPR weight likelihood
+  (`logLHPrime` in `prune_graft{,_align}_forward`) is now mixture-aware (`log_sub_history_mix`, not
+  single-class — that single-class `log_sub_history` in the reattach/pruneGraft/nni weight was the ONE
+  genuine +Γ bug: the align moves score via the already-mixture-aware `engine_full_target`, so only the
+  topology movers diverged, by ~0.7 nats DNA-4 / ~22 nats protein). Gate: a 60-iter MIXED chain
+  (treeScale+branchSlide+move) under fixed +Γ (K=4, α=0.5) vs runMCMC over **7 moves** (alignBranch,
+  alignNode, alignSubtree, reattachMtm, pruneGraft, nni, nniAlign) × DNA-4/protein-6/8 (21 tests):
+  0 selection/accept mismatches, final MSA byte-identical, maxHRΔ≤1.14e-13. Single-class stays byte-identical
+  (134/134 parity gates green). rust-port.md §15 [mixture × align/topology].
+- **★ The "realign-move −∞ divergence" was RETRACTED (2026-09-25) — NOT an engine bug, two test-config
+  omissions.** The reported finite-engine-vs-TS-−∞ on evolved histories was a REPRO ARTIFACT of the gate
+  omitting two REQUIRED `MCMCConfig` fields: (1) `bandWidth: Infinity` (omitted ⇒ `undefined` ⇒
+  `logAlignNodesProb`'s envelope-membership guard fires on `K !== Infinity` ⇒ TS scores the out-of-envelope
+  reverse path −∞ where the engine's hardcoded FullEnvelope — the production default — stays finite ⇒ the
+  alignNode "divergence"); (2) `subtreeExpansionProb` (omitted ⇒ `rng() < undefined` = false ⇒ TS never
+  grows the subtree ⇒ every alignSubtree structurally rejects while the engine grows ⇒ the alignSubtree
+  "divergence"). With both pinned (as the passing MIXED gate always did), single-class align/topology is
+  bit-identical. Write-up: `doc/findings/rust-port-realign-loghr-inf-divergence-2026-09-25.md`.
+- **Remaining P2:** the substitution PARAMETER moves' interaction with a mixture (each param move × +Γ/+I
+  in a mixed chain); **the likelihood-weighted attach (D3, CLI default) × mixture** — `CarriedClvScorer` is
+  single-class, so D3 attach SELECTION under +Γ diverges from TS (DB-preserved by the Extension-I firewall,
+  not bit-identical; the mix gate pins UNIFORM attach); GTR × +I/+Γ mixture (a separate deferred combination);
+  non-default kappaRange;
+  IUPAC/mixtures; the `minimalRealignEnvelope` opt-in (Part-2, not a CLI-default); burnIn>0 adaptation; a
+  fixed shared summation order for byte-identical audit parity (→ P3, the runner + native CLI in Rust).
 
 ### ⚠ The "EvolMoves mixes topology worse than BAli-Phy" claim is a FALSE ALARM — do NOT re-open (2026-09-24)
 - **Canonical:** `doc/findings/baliphy-mixing-gap-false-alarm-2026-09-24.md`. Every time this is traced, EvolMoves

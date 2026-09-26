@@ -1,86 +1,68 @@
-# Rust-engine realign moves: finite logHR where TS gives −∞ on evolved histories (2026-09-25)
+# Rust-engine realign moves under +Γ: RESOLVED — two test-config omissions + one real mix-threading bug (2026-09-25)
 
-**Status:** OPEN finding (pre-existing single-class divergence; paused for review).
+**Status:** RESOLVED. The originally-reported "pre-existing single-class realign −∞ divergence" was
+**NOT an engine correctness bug in the single-class kernel.** It decomposed into three distinct causes,
+all now fixed; every align + topology move is bit-identical to `runMCMC` single-class AND under +Γ.
 **Where:** the Rust P2 engine (`rust/src/engine.rs`) `align_node_move` / `align_subtree_move` /
-`reattach_mtm_move` — the split-and-align-based realign moves. NOT `align_branch_move` (bit-identical).
-**Uncovered by:** the mixture×align increment (task #22, `doc/plans/rust-port.md` §15 [mixture × align]),
-while gating alignNode/alignSubtree/reattachMtm under a +Γ mixture on a MIXED chain
-(treeScale+branchSlide+realign). The mixture turned out to be a red herring (see below).
+`reattach_mtm_move` / `prune_graft_move` / `nni_move_impl`, and the mixture×align gate in
+`ts/__tests__/engine-logsub-parity.test.ts`.
 
-## The finding
+## What actually happened
 
-On certain EVOLVED histories (reached after `treeScale`/`branchSlide` have moved the branch lengths),
-the Rust engine's `alignNode` / `alignSubtree` / `reattachMtm` (its realign forward) compute a **finite,
-very-negative** augmented-MH logHR, whereas TS `runMCMC` computes **−∞** (a structural reject — the
-3-star / subtree realign is infeasible on that history). Same rng, same move selection (0 mtMismatch).
+The finding was uncovered by a `runMCMC`-vs-engine repro (`treeScale`+`branchSlide`+a realign move,
+seed 7777) that **omitted two required/production config knobs**, so the TS side ran in a
+non-production regime the engine deliberately doesn't implement, and by a genuine but NARROW
+mixture bug in the topology-move weight. In order of discovery:
 
-- **Single-class vs mixture: IDENTICAL.** The divergence appears in a plain single-class chain (no +Γ/+I)
-  and is byte-for-byte the same with a +Γ mixture active. **The mixture is ORTHOGONAL** — it neither
-  causes nor changes the divergence. (The initial hypothesis — a mixture-profile-at-arbitrary-nodes bug —
-  was WRONG; the log-space vs prob-space profile choice gave identical move results.)
-- **Benign for `alignNode`:** both sides reject (engine's finite logHR is negative enough that
-  `accept_draw < logHR` ~never holds), so the accept DECISION matches and the final MSA is byte-identical
-  (`pwMismatch=0`). Only the logHR TRACE differs (finite vs −∞).
-- **State-diverging for `alignSubtree` / `reattachMtm`:** the finite logHR occasionally exceeds the
-  accept draw where TS's −∞ never would ⇒ the engine ACCEPTS a move TS REJECTS ⇒ the sampled MSA
-  diverges (`accMismatch` 6–20, `pwMismatch` 3–12 over 60 iters on the CASES DNA-4 / protein-6/8 fixtures).
-- **`alignBranch` is UNAFFECTED** — fully bit-identical to `runMCMC` both single-class and under +Γ/+I
-  (it aligns two nodes DIRECTLY via `align_nodes`, no midpoint/subtree realign; shipped in a20526a8).
+1. **Test-config: `bandWidth` omitted (⇒ confining envelope).** `bandWidth` is a required `MCMCConfig`
+   field. The repro/gate omitted it ⇒ `undefined`. TS `logAlignNodesProb` has an **envelope-membership
+   guard** (`ts/mcmc.ts` ~693): when `envcoords !== null || K !== Infinity` it returns **−∞** for a
+   scored (matched-reverse) path that leaves the confining envelope. With `K = undefined`,
+   `undefined !== Infinity` is `true` ⇒ the guard fires ⇒ TS scored the all-gap reverse path −∞ where
+   the engine (hardcoded `FullEnvelope`, matching the PRODUCTION default `bandWidth: Infinity`) stayed
+   finite. This is why `alignNode` "diverged". **FIX:** the gate now pins `bandWidth: Infinity` (the
+   production full envelope — the "no band for hard alignments" default). No engine change.
 
-## Repro
+2. **Test-config: `subtreeExpansionProb` omitted (⇒ TS never grows the subtree).** Also a required
+   `MCMCConfig` field. Omitted ⇒ `undefined`; `SampleSubtree` does `rng() < undefined`, which is **always
+   false** ⇒ TS never expands the subtree ⇒ every `SampleSubtree` returns `nLeaves = 1` ⇒ every
+   `alignSubtree` structurally rejects (`leaves.length < 2` → `{acceptDraw: undefined}` → logHR −∞). The
+   engine used `subtree_expansion_prob = 0.5` ⇒ grew the region ⇒ realigned ⇒ finite logHR (and
+   sometimes accepted where TS "rejected"). **FIX:** the gate now sets `subtreeExpansionProb: mv.exp`
+   matching the engine. No engine change. (The `SampleSubtree` port itself is bit-identical — the
+   30-seed parity gate always passed.)
 
-`ts/__tests__/engine-logsub-parity.test.ts` fixtures (`gappedDna` = `((A:0.9,B:1.1)P:0.8,(C:0.7,D:1.0)Q:0.6)R`,
-seqs `ACG-TAC/A-GTTAC/ACGT-AC/-CGTAAC`, `dnaGtr`). A `runMCMC` with
-`moveWeights:{treeScale:1,branchSlide:1,alignNode:1}`, `seed:7777`, `burnIn:0`, full envelope, vs the Rust
-`engine_move_chain` with the same weights. On alignNode iters (e.g. i=4,8,9,11 at N=14), TS logHR = −∞,
-engine logHR = −5.68 / −6.90 / −7.40 (finite), both `accepted=false`. IDENTICAL with `w_alpha=0` +Γ
-(gamma_k=4, α=0.5 via resumeExtra) active. (Scratch repro:
-`.../scratchpad/mixalign-cases.ts`.)
+3. **Real engine bug: the MTM/SPR weight likelihood was single-class under +Γ.** `prune_graft_align_forward`
+   (used by `reattachMtm`) and `prune_graft_forward` (used by `pruneGraft`/non-realigning `nni`/`nniAlign`)
+   computed the reattach-weight likelihood `logLHPrime`/`logLHHistory` via single-class `log_sub_history`,
+   even under an active +Γ/+I mixture. TS's `logLHPrime` routes through `computeLogSub` over the blocky
+   (mixture) matrix, so the weight — hence the augmented-MH logHR — diverged by exactly the +Γ mixture
+   correction (≈0.7 nats on DNA-4, up to ~22 nats on protein ⇒ accept flips). The align moves
+   (`alignNode`/`alignSubtree`/`alignBranch`) were UNAFFECTED because they score their target via
+   `engine_full_target`, which was already mixture-aware — that is why only `reattachMtm`/`pruneGraft`/
+   `nni`/`nniAlign` showed the +Γ divergence. **FIX:** route `logLHPrime`/`logLHHistory` through
+   `log_sub_history_mix` (threaded `mix: MixtureCfg` into `prune_graft_forward`; `prune_graft_align_forward`
+   already received it); `log_sub_history_mix` reduces to `log_sub_history` for the trivial mix, so every
+   single-class gate stays byte-identical.
 
-Note the earlier single-class alignNode/alignSubtree/reattach gates PASS — they use pure-move / initial-
-history configs whose evolved histories stay feasible (TS and the engine AGREE on −∞ where they occur, or
-both stay finite). The MIXED chain (treeScale/branchSlide interleaved) is what reaches the divergent
-histories. So this is a **coverage gap in the earlier gates**, not a regression.
+## Gate (the resolution's proof)
 
-## Mechanism (hypothesis — needs TS instrumentation to confirm)
+`ts/__tests__/engine-logsub-parity.test.ts` `describe('P2 (mixture × align/topology) …')`: a 60-iter
+mixed chain (`treeScale`+`branchSlide`+the move) under a FIXED +Γ (K=4, α=0.5, alphaSlide weight 0) vs
+`runMCMC`, over **7 moves** (`alignBranch`, `alignNode`, `alignSubtree`, `reattachMtm`, `pruneGraft`,
+`nni`, `nniAlign`) × the **DNA-4 / protein-6 / protein-8** fixture matrix (21 tests). All:
+**0 selection mismatches, 0 accept mismatches, final MSA bit-identical, maxHRΔ ≤ 1.14e-13** (the
+pre-existing align/indel-density machine-precision, identical to the single-class realign gates). The
+gate PINS `bandWidth: Infinity` + `subtreeExpansionProb: mv.exp` (guarding against the two config
+omissions re-appearing) and uses the finite-guarded logHR compare (a structural reject reports −∞ on
+both sides; the engine's −∞ serializes to JSON `null`).
 
-TS's realign logHR = Σ(log_h2 − log_h1) + (log_rev − log_fwd) + Δtarget. One term is −∞ on the infeasible
-history; the engine's corresponding term is finite. Under a FULL envelope every alignment is reachable, so
-the SMIDE Forward MARGINAL should be finite on both sides — which points AWAY from the marginal and TOWARD:
-(a) a reverse-density term (`log_split_and_align_prob` / `log_sampled_midpoint_path_prob` /
-`log_sampled_paths_prob`) scoring a path with a −∞ transition/emission that the engine's port does not
-reproduce as −∞; or (b) a length/degree/feasibility guard in TS's `tryAlignNodeProposal` /
-`AlignSubtree` that hard-rejects (−∞) a configuration the engine's port accepts as finite. The
-`safe_log_sub(a,b)` convention (−∞ only when BOTH −∞) is a candidate site — if TS gets `(−∞)−(finite)`
-where the engine gets `(finite)−(finite)`. **Not yet localized.**
+## Corrected scope (supersedes the earlier OPEN framing)
 
-## Impact / scope
-
-- A genuine **single-class bit-identity gap** in `alignSubtree` / `reattachMtm` on evolved histories —
-  the ported moves are NOT bit-identical to `runMCMC` on all reachable states (they were validated only
-  on histories their gate configs reach). `alignNode` is benign (decision + MSA match; logHR trace only).
-- Blocks the mixture×align closure for these moves (the mixture can't be validated until the underlying
-  single-class realign matches).
-- Does NOT affect: `alignBranch` (any model), the substitution likelihood / +I/+Γ / GTR moves, the
-  topology moves' NON-realign path, or any chain that does not evolve into an infeasible-realign history.
-
-## Next steps (when resumed)
-
-1. Instrument TS (`tryAlignNodeProposal` / `logSplitAndAlignProbDecomposed` / the SamplePaths reverse
-   density) to print the −∞-producing term on a divergent iter; identify which term the engine's port
-   under-rejects.
-2. Reproduce the −∞ in the engine port (match TS's guard / density exactly).
-3. Add MIXED-chain regression gates (treeScale+branchSlide+realign) to the single-class
-   alignNode/alignSubtree/reattach parity so the divergent evolved histories are covered.
-4. Then the mixture×align closure for these moves follows (the mix threading is already in place +
-   inert for the trivial path).
-
-## P2 state at pause (2026-09-25)
-
-Bit-identical to `runMCMC` (0 selection/accept mismatches, final state byte-identical, logHR Δ≲1e-13):
-all substitution likelihoods; the +I `pInvSlide` / +Γ `alphaSlide` moves; GTR `freqBlockGibbs` /
-`exchBlockGibbs` (incl. K/S adaptation); every align/topology move on the histories their gates reach;
-**alignBranch under +Γ/+I**. Whole-class hardening: `serde_json float_roundtrip`
-([[serde-json-float-roundtrip]]). Deferred-by-name (rust-port.md §15): this realign −∞ divergence;
-GTR×mixture; the mixture profile at arbitrary nodes (only relevant once the realign −∞ is fixed);
-non-default kappaRange; IUPAC; burnIn>0 adaptation; the P3 runner/native-CLI + fixed summation order.
+- There was **no single-class realign kernel bug.** The single-class MIXED gate (all moves interleaved)
+  was already bit-identical; the "single-class divergence" was entirely causes (1)+(2) — TS config.
+- The one genuine engine defect was the mixture-unaware topology-move weight (cause 3), fixed and now
+  gated. `alignBranch`/`alignNode`/`alignSubtree` needed NO engine change (already mixture-aware via
+  `split_and_align` + `engine_full_target`) — only the two config pins.
+- Deferred-by-name (rust-port.md §15): mixture × the substitution PARAMETER moves' interaction, GTR ×
+  mixture, non-default kappaRange, IUPAC, burnIn>0 adaptation — unchanged by this resolution.
