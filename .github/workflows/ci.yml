@@ -40,7 +40,9 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # The fast suite alone took ~28 min on the 2-core runner by 2026-09 (~3000 tests, many spawning
+    # the CLI), so 30 left no headroom; 60 keeps the timeout a hang-catcher, not a suite-size limit.
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
 
