@@ -47,7 +47,7 @@ Move a doc onward **as its status changes** (don't let completed work pile up in
 or applied amendments in `proposals/`), prefer `git mv`, and **fix its in-repo path
 references** (grep `doc/`, `CLAUDE.md`, `README.md`, code comments) when you move it.
 
-## Current state (last updated 2026-09-24)
+## Current state (last updated 2026-09-26)
 
 The MCMC kernel is validated and the fast suite (`npm test`) is fully green (~2910 tests / 327 suites, ~5 min; `ledger-dynamodb-store` skips all its tests and can keep jest from exiting — kill it if the summary never prints).
 Four env-dependent suites are now EXCLUDED from the default run (they failed on optional setup, never on kernel
@@ -69,6 +69,14 @@ Recent landmarks (do **not** re-open these as if open — they are done):
   "ESS per 1,000 iterations" are not comparable across tools; (3) a per-second gap misread as an acceptance gap;
   (4) June-2026 BB12029 "0%" figures repeated as current facts; (5) the guard memories were machine-local and old
   branches forked before the correction. Before claiming a gap, follow the comparison checklist in that file.
+
+### Generic structured-coalescent import — corrected (2026-09-08)
+
+The specific structured-coalescent mapping now precedes the generic coalescent substring match. Generic
+and qualified `StructuredCoalescent` names select MASCO and wire the extracted deme TSV; missing demes
+receive the existing unsupported diagnostic. Import/launch regressions and the complete importer corpus
+pass: 92 tests in 4 suites. The complete fast suite and typecheck pass; two independent CLI audits
+reproduced the baseline failure and verified structured imports, launches, and ordinary-coalescent compatibility.
 
 ### Move-weight calibration (`calibrate-weights`) — SHIPPED (2026-07-12)
 - **The fixed (state-independent) move-class weighting is the productized winner** from the

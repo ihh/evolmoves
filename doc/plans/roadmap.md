@@ -125,7 +125,7 @@ Evidence cells are condensed to a status + a pointer; the full per-feature detai
 | F5.3 JAX port | ⊘ | Dropped from critical path. `doc/plans/jax-port.md` retained for the optional research tier. |
 | F5.4 BEAGLE integration | ⊘ | Dropped. |
 | F5.5 Plugin system (`LogTargetTerm`, `ChainState`, canonical slots, extensions A–G, author guide) | ✓ | `ts/priors.ts` + `doc/plugin-author-guide.md`. |
-| F5.5 BEAST XML → plugin importer | ~ | `beastToBuilderConfig` + `import_beast` tool + strict-clock/branch-site code-gap fixes SHIPPED this session. Remaining: `evolmoves import` CLI subcommand, wider XML coverage, export round-trip. §3 BEAST. |
+| F5.5 BEAST XML → plugin importer | ~ | `beastToBuilderConfig`, `import_beast`, and `evolmoves import` CLI shipped; manifest round-trip corpus and launch covered by `beast-roundtrip-corpus.test.ts` / `cli-beast-import.test.ts`. Generic `StructuredCoalescent` maps to MASCO before the broad coalescent match, with deme-sidecar import/launch coverage. Remaining: wider XML coverage (see the compatibility matrix). §3 BEAST. |
 | F5.5 Worked third-party plugin (Ka/Ks) | ✓ | `goldmanYangKaKsPrior`. |
 | F5.6 Adaptive operator scaling | ⊘/~ | ext-F `Operator.adapt` hook self-tunes every param-move slide. treeScale/branchSlide adaptive versions wontfix (not a bottleneck). |
 | F5.7 Auto-tune operator weights | ✓ | M3 PB-12 screen; production config documented. |

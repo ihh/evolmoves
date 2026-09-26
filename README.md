@@ -125,7 +125,7 @@ the multiple alignment under the TKF92 indel model, and additionally supports:
 - **BEAST2 interoperability** — the `evolmoves import <xml>` subcommand converts a BEAST2 XML
   analysis into a runnable EvolMoves run-manifest + sidecars (wrapping `ts/io/beast-import.ts`),
   mapping BEAST tree priors (coalescent / exponential- & logistic-growth / Yule / birth-death /
-  FBD / BDSKY / Mascot), substitution + site models (GTR/HKY/JC, +Γ, +I, codon GY94, FUBAR,
+  FBD / BDSKY / Mascot, including generic `StructuredCoalescent` with an extracted deme trait), substitution + site models (GTR/HKY/JC, +Γ, +I, codon GY94, FUBAR,
   branch-site), clocks and MRCA calibrations to the corresponding CLI flags; warnings and
   unsupported constructs are always surfaced (never silently dropped). A library of worked example
   configs (`doc/examples/beast/`) and an honest compatibility matrix

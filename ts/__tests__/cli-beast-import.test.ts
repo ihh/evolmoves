@@ -110,6 +110,58 @@ describe('evolmoves import — end to end', () => {
         expect(m.options.mascoDemeData).toBe(traitPath);
     });
 
+    it.each(['StructuredCoalescent', 'example.StructuredCoalescent', 'MascotStructuredCoalescent'])(
+        'maps %s to MASCO and wires the extracted deme sidecar', (spec) => {
+            const out = tmpDir();
+            try {
+                const xmlPath = path.join(out, 'structured.xml');
+                fs.writeFileSync(xmlPath, `<beast version="2.6">
+  <data id="alignment" dataType="nucleotide">
+    <sequence taxon="A" value="ACGT"/><sequence taxon="B" value="ACGA"/>
+    <sequence taxon="C" value="ACGG"/><sequence taxon="D" value="ACGC"/>
+  </data>
+  <tree id="Tree" spec="Tree">
+    <trait spec="TraitSet" traitname="location" value="A=X,B=X,C=Y,D=Y"/>
+  </tree>
+  <run spec="MCMC"><distribution spec="${spec}" tree="@Tree"/></run>
+</beast>`);
+                const imported = runCLI(['import', xmlPath, '-o', out]);
+                expect(imported.status).toBe(0);
+                const manifestPath = path.join(out, 'manifest.json');
+                const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+                expect(manifest.options.masco).toBe(true);
+                expect(manifest.options.mascoDemeData).toBe(path.join(out, 'trait.tsv'));
+                expect(fs.readFileSync(manifest.options.mascoDemeData, 'utf8')).toContain('C\tY');
+                expect(imported.stderr).not.toMatch(/Constant-coalescent|UNSUPPORTED/i);
+                manifest.options.iterations = 2;
+                manifest.options.thinning = 1;
+                manifest.options.burnIn = 0;
+                manifest.options.seed = 42;
+                fs.writeFileSync(manifestPath, JSON.stringify(manifest));
+                const replay = runCLI(['launch', manifestPath]);
+                expect(replay.status).toBe(0);
+                expect(replay.stderr).toContain('MASCO structured coalescent');
+            } finally {
+                fs.rmSync(out, { recursive: true, force: true });
+            }
+        });
+
+    it('reports a generic structured coalescent without demes as unsupported', () => {
+        const out = tmpDir();
+        try {
+            const xmlPath = path.join(out, 'missing-demes.xml');
+            fs.writeFileSync(xmlPath, `<beast><data dataType="nucleotide">
+  <sequence taxon="A" value="ACGT"/><sequence taxon="B" value="ACGA"/>
+</data><distribution spec="StructuredCoalescent"/></beast>`);
+            const imported = runCLI(['import', xmlPath, '-o', out]);
+            expect(imported.status).toBe(0);
+            expect(imported.stderr).toMatch(/UNSUPPORTED.*Structured coalescent.*without a deme trait/i);
+            expect(imported.stderr).not.toMatch(/Constant-coalescent/i);
+        } finally {
+            fs.rmSync(out, { recursive: true, force: true });
+        }
+    });
+
     it('refuses cleanly (exit 1) on a missing XML file', () => {
         const { stderr, status } = runCLI(['import', path.join(EXAMPLE_DIR, 'does-not-exist.xml')]);
         expect(status).toBe(1);
