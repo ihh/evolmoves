@@ -749,16 +749,18 @@ async function executeMcmcRun(opts: any): Promise<void> {
             process.stderr.write('Error: --strict-clock does not support the time-valid subtree-slide topology moves (--weight-timevalid-slide / --weight-timevalid-slide-mtm): they resample per-branch clock rates, which a single shared rate forbids. Drop those weights (a strict clock is fixed-topology here), or use the per-branch relaxed clock (omit --strict-clock).\n');
             process.exit(1);
         }
-        // FBD sampled-ancestor toggle (--weight-fbd-sa): the move flips a serial sample to a
-        // DEGREE-2 sampled ancestor — an OBSERVED-internal node (one parent + one child, its
-        // sequence pinned like a leaf's).  The substitution likelihood peels it as
-        // (observed emission) × (peel from the descendant), the indel likelihood scores its
-        // sequence on BOTH incident edges, and the toggle carries the alignment through the
-        // topology change (`\secref{fbdsa}`; fbd-sa-likelihood.test + the end-to-end
-        // _stat_db_fbd_sa gate).  End-to-end supported; no longer refused.  (For multi-residue
-        // sequences with genuine indel DOF the toggle carries the alignment deterministically
-        // and relies on the companion realign moves to explore the reinserted node's alignment;
-        // a full RJMCMC alignment integral for the toggle itself is a named deferred increment.)
+        // FBD sampled-ancestor toggle (--weight-fbd-sa): REFUSED upfront (issue #54 item 5).  The
+        // degree-2 likelihood works (fbd-sa-likelihood.test), but the toggle itself is exact only on
+        // its library DB fixtures (clock rates fixed at 1, no clock prior, single-column alignment).
+        // A dated-tree CLI run always has a clock prior + multi-residue alignments, where the toggle
+        // adds/removes a clock-rate dimension without a proposal density and is not an alignment
+        // involution — and the runner's dated-tree compatibility check rejects it at the first move.
+        // See fbdSampledAncestorUnsupportedReason (ts/timetree/tree-prior-registry.ts).
+        {
+            const { fbdSampledAncestorUnsupportedReason } = await import('../timetree/tree-prior-registry');
+            const saReason = fbdSampledAncestorUnsupportedReason(opts);
+            if (saReason) { process.stderr.write(saReason); process.exit(1); }
+        }
         // Likelihood-factor single-ownership (substitution-felsenstein / indel-pairhmm): at most
         // one owner of each factor may be active.  The registry (ts/factor-registry.ts) drives
         // this centrally, replacing the ~8 scattered per-plugin "mutually exclusive with X / Y / Z"
