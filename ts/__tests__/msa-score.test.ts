@@ -128,6 +128,20 @@ describe('scoreMSA — guards', () => {
         expect(() => scoreMSA(test, ref)).toThrow(/different|same sequences|residues/i);
     });
 
+    it('throws when a common taxon has the same length but different residues (issue #47)', () => {
+        const test = rows({ A: 'AAAA', B: 'AAAA' });
+        const ref = rows({ A: 'TTTT', B: 'TTTT' });
+        expect(() => scoreMSA(test, ref)).toThrow(/Taxon "A" differs.*residue 1 \('A' vs 'T'\)/);
+        // A single substituted residue mid-sequence is caught too.
+        expect(() => scoreMSA(rows({ A: 'AC-G', B: 'ACG' }), rows({ A: 'ACT', B: 'ACG' })))
+            .toThrow(/Taxon "A" differs.*residue 3/);
+    });
+
+    it('compares residues case-insensitively (BAliBASE lower-cases non-core columns)', () => {
+        const s = scoreMSA(rows({ s1: 'MKTT', s2: 'MK.tt' }), rows({ s1: 'MKtt', s2: 'mk-TT' }));
+        expect(s.commonTaxa).toEqual(['s1', 's2']);
+    });
+
     it('reports NaN scores when there are no common scorable pairs', () => {
         const test = rows({ s1: 'A', s2: 'A' });
         const ref = rows({ s1: 'A', s2: 'A' });
