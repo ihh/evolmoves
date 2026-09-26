@@ -1648,6 +1648,15 @@ pub fn engine_log_indel(history_json: &str, lambda: f64, mu: f64, r: f64) -> f64
     }
 }
 
+/// Validation entry (issue #48 / PR #61): `log_gap_prob` on a flat row-major 5×5 log-transition matrix,
+/// for a TS↔Rust bit-check in the underflow regime.  `logt_flat` = 25 f64 (S,M,I,D,E × S,M,I,D,E).
+#[wasm_bindgen]
+pub fn engine_log_gap_prob(
+    logt_flat: &[f64], xs: usize, ys: usize, i_st: usize, d_st: usize, i: usize, j: usize,
+) -> f64 {
+    crate::engine::engine_log_gap_prob(logt_flat, xs, ys, i_st, d_st, i, j)
+}
+
 /// P2 slice 1b — run an N-iteration branch-length-slide chain ENTIRELY in the Rust
 /// engine (MT19937 + the move + the full target logL + the accept), the whole chain
 /// crossing the WASM boundary ONCE.  Returns the per-move `{log_hr, accepted}` trace

@@ -1424,10 +1424,16 @@ fn gap_traceback<R: FnMut() -> f64>(
         } else if j == 0 {
             1.0
         } else {
+            // Fall back to the log matrix when the linear transition underflowed (issue #48 / PR #61):
+            // ln(exp(logT)) round-trips a normal value but gives −∞ if exp(logT) underflowed to 0.
+            let ln_or_logt = |st: usize| -> f64 {
+                let lin = logt[st][current as usize].exp();
+                if lin > 0.0 { lin.ln() } else { logt[st][current as usize] }
+            };
             let lqd = log_gap_prob(logt, x_st as usize, d_st as usize, i_st as usize, d_st as usize, i - 1, j)
-                + logt[d_st as usize][current as usize].exp().ln();
+                + ln_or_logt(d_st as usize);
             let lqi = log_gap_prob(logt, x_st as usize, i_st as usize, i_st as usize, d_st as usize, i, j - 1)
-                + logt[i_st as usize][current as usize].exp().ln();
+                + ln_or_logt(i_st as usize);
             (lqd - log_sum_exp(&[lqd, lqi])).exp()
         };
         let prev = if rng() < p_delete { d_st } else { i_st };
@@ -3612,24 +3618,65 @@ fn log_gap_prob(logt: &[[f64; 5]; 5], xs: usize, ys: usize, i_st: usize, d_st: u
     let r = logt[d_st][d_st].exp();
     let gr = g * r;
     let z = if gr > 0.0 { h * q / gr } else { 0.0 };
+    // Underflow guard (issue #48 / PR #61), ported bit-identically from ts/hmm.ts logGapProb.  The
+    // prefactors are products of transition probabilities formed in LINEAR space; at extreme branch
+    // lengths a product can underflow to 0 (log → −∞) though every factor's log is finite — then the
+    // gap prob reads −∞ while a single path is finite, and the caller's H-R goes finite−(−∞)=+∞→NaN.
+    // Each product is logged directly while it is a NORMAL float (bit-identical to the old code on
+    // every non-degenerate input); otherwise assembled as the left-to-right sum of its factors' logs,
+    // read from the log matrix wherever the linear value underflowed.  f64::MIN_POSITIVE == the TS
+    // MIN_NORMAL_DOUBLE 2.2250738585072014e-308 — subnormal products take the log-sum path too.
+    let l_t = |u: usize, v: usize, lin: f64| -> f64 { if lin > 0.0 { lin.ln() } else { logt[u][v] } };
+    let la = l_t(xs, ys, a);
+    let lb = l_t(xs, i_st, b);
+    let lc = l_t(xs, d_st, c);
+    let lf = l_t(i_st, ys, f);
+    let lg = l_t(i_st, i_st, g);
+    let lh = l_t(i_st, d_st, h);
+    let lp = l_t(d_st, ys, p);
+    let lq = l_t(d_st, i_st, q);
+    let lr = l_t(d_st, d_st, r);
+    // Each product P: ln(P) while P >= MIN_POSITIVE, else the sum of its factor logs (left-to-right).
+    let log_prod = |prod: f64, logs: &[f64]| -> f64 {
+        if prod >= f64::MIN_POSITIVE { prod.ln() } else { logs.iter().sum() }
+    };
+    // k·log(x) is exactly 0 when k == 0 — never 0·(−∞) = NaN when x underflowed.
+    let pow = |k: i64, logx: f64| -> f64 { if k == 0 { 0.0 } else { k as f64 * logx } };
     if i == 0 {
-        return if j == 0 { a.ln() } else { (b * f).ln() + (j as f64 - 1.0) * g.ln() };
+        return if j == 0 { la } else { log_prod(b * f, &[lb, lf]) + pow(j as i64 - 1, lg) };
     } else if j == 0 {
-        return (c * p).ln() + (i as f64 - 1.0) * r.ln();
+        return log_prod(c * p, &[lc, lp]) + pow(i as i64 - 1, lr);
     }
     let (ii, jj) = (i as i64, j as i64);
+    let log_z = z.ln();
+    let cross = b * h * p + c * q * f;
+    let log_cross = if cross >= f64::MIN_POSITIVE { cross.ln() } else { log_sum_exp(&[lb + lh + lp, lc + lq + lf]) };
     let t1 = if j > 1 {
-        log_hypergeom_2f1(1 - ii, 2 - jj, 2, z) + (z * (j as f64 - 1.0) * b * r * f).ln()
+        log_hypergeom_2f1(1 - ii, 2 - jj, 2, z)
+            + log_prod(z * (j as f64 - 1.0) * b * r * f, &[log_z, (j as f64 - 1.0).ln(), lb, lr, lf])
     } else {
         NEG_INF
     };
-    let t2 = log_hypergeom_2f1(1 - ii, 1 - jj, 1, z) + (b * h * p + c * q * f).ln();
+    let t2 = log_hypergeom_2f1(1 - ii, 1 - jj, 1, z) + log_cross;
     let t3 = if i > 1 {
-        log_hypergeom_2f1(2 - ii, 1 - jj, 2, z) + (z * (i as f64 - 1.0) * c * g * p).ln()
+        log_hypergeom_2f1(2 - ii, 1 - jj, 2, z)
+            + log_prod(z * (i as f64 - 1.0) * c * g * p, &[log_z, (i as f64 - 1.0).ln(), lc, lg, lp])
     } else {
         NEG_INF
     };
-    (j as f64 - 1.0) * g.ln() + (i as f64 - 1.0) * r.ln() + log_sum_exp(&[t1, t2, t3])
+    pow(jj - 1, lg) + pow(ii - 1, lr) + log_sum_exp(&[t1, t2, t3])
+}
+
+/// Validation entry (issue #48 / PR #61 parity): `log_gap_prob` on a caller-supplied 5×5 log-transition
+/// matrix (row-major flat, 25 f64), for a bit-check vs TS `logGapProb` in the underflow regime.
+pub fn engine_log_gap_prob(logt_flat: &[f64], xs: usize, ys: usize, i_st: usize, d_st: usize, i: usize, j: usize) -> f64 {
+    let mut logt = [[0.0f64; 5]; 5];
+    for (u, row) in logt.iter_mut().enumerate() {
+        for (v, cell) in row.iter_mut().enumerate() {
+            *cell = logt_flat.get(u * 5 + v).copied().unwrap_or(NEG_INF);
+        }
+    }
+    log_gap_prob(&logt, xs, ys, i_st, d_st, i, j)
 }
 
 /// `log P(gap pattern of a pairwise alignment)` under the pair-HMM — port of
@@ -5566,6 +5613,96 @@ pub fn engine_move_chain(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // --- issue #48 / PR #61: logGapProb underflow (port of ts/__tests__/gap-prob-underflow.test.ts) ---
+
+    /// Independent log-space DP over (deletions, insertions, last state) — no 2F1 closed form.
+    fn log_gap_dp(logt: &[[f64; 5]; 5], i: usize, j: usize) -> f64 {
+        let (x, y, ist, dst) = (ST_M as usize, ST_M as usize, ST_I as usize, ST_D as usize);
+        let mut mx = vec![vec![[NEG_INF; 5]; j + 1]; i + 1];
+        mx[0][0][x] = 0.0;
+        for m in 0..=i {
+            for n in 0..=j {
+                if m > 0 {
+                    mx[m][n][dst] = log_sum_exp(&[x, ist, dst].map(|s| mx[m - 1][n][s] + logt[s][dst]));
+                }
+                if n > 0 {
+                    mx[m][n][ist] = log_sum_exp(&[x, ist, dst].map(|s| mx[m][n - 1][s] + logt[s][ist]));
+                }
+            }
+        }
+        log_sum_exp(&[x, ist, dst].map(|s| mx[i][j][s] + logt[s][y]))
+    }
+
+    /// Transitions whose linear products underflow: each ~e^-250, so a 3-factor product is ~e^-750 <
+    /// f64::MIN_POSITIVE (≈ e^-708), while the gap probability itself is finite.
+    fn extreme_logt() -> [[f64; 5]; 5] {
+        let mut t = [[NEG_INF; 5]; 5];
+        for u in [ST_M as usize, ST_I as usize, ST_D as usize] {
+            for v in [ST_M as usize, ST_I as usize, ST_D as usize] {
+                t[u][v] = -250.0 - 3.0 * u as f64 - v as f64;
+            }
+        }
+        t[ST_I as usize][ST_I as usize] = -0.01;
+        t[ST_D as usize][ST_D as usize] = -0.02;
+        t
+    }
+
+    fn moderate_logt() -> [[f64; 5]; 5] {
+        let lin: [[f64; 5]; 5] = [
+            [0.0; 5],
+            [0.0, 0.8, 0.1, 0.1, 0.0],
+            [0.0, 0.3, 0.5, 0.2, 0.0],
+            [0.0, 0.35, 0.15, 0.5, 0.0],
+            [0.0; 5],
+        ];
+        let mut t = [[NEG_INF; 5]; 5];
+        for u in [ST_M as usize, ST_I as usize, ST_D as usize] {
+            for v in [ST_M as usize, ST_I as usize, ST_D as usize] {
+                t[u][v] = lin[u][v].ln();
+            }
+        }
+        t
+    }
+
+    #[test]
+    fn log_gap_prob_underflow_stays_finite_and_matches_dp() {
+        let logt = extreme_logt();
+        for (i, j) in [(0usize, 3usize), (3, 0), (1, 1), (2, 5), (5, 2), (4, 4)] {
+            let got = log_gap_prob(&logt, ST_M as usize, ST_M as usize, ST_I as usize, ST_D as usize, i, j);
+            let want = log_gap_dp(&logt, i, j);
+            assert!(want.is_finite(), "DP not finite at ({i},{j})");
+            assert!(got.is_finite(), "log_gap_prob not finite at ({i},{j}): {got}");
+            assert!((got - want).abs() < 1e-8, "({i},{j}): got {got} want {want}");
+        }
+    }
+
+    #[test]
+    fn log_gap_prob_moderate_matches_dp() {
+        let logt = moderate_logt();
+        for (i, j) in [(0usize, 0usize), (0, 2), (2, 0), (1, 1), (3, 4)] {
+            let got = log_gap_prob(&logt, ST_M as usize, ST_M as usize, ST_I as usize, ST_D as usize, i, j);
+            let want = log_gap_dp(&logt, i, j);
+            assert!((got - want).abs() < 1e-10, "({i},{j}): got {got} want {want}");
+        }
+    }
+
+    #[test]
+    fn gap_traceback_pdelete_finite_in_underflow() {
+        // Mirror initGapTracebackState.pDelete() at (i=3,j=3,current=M) — the underflow regime.
+        let logt = extreme_logt();
+        let (i, j, current) = (3usize, 3usize, ST_M as usize);
+        let ln_or_logt = |st: usize| {
+            let lin = logt[st][current].exp();
+            if lin > 0.0 { lin.ln() } else { logt[st][current] }
+        };
+        let lqd = log_gap_prob(&logt, ST_M as usize, ST_D as usize, ST_I as usize, ST_D as usize, i - 1, j)
+            + ln_or_logt(ST_D as usize);
+        let lqi = log_gap_prob(&logt, ST_M as usize, ST_I as usize, ST_I as usize, ST_D as usize, i, j - 1)
+            + ln_or_logt(ST_I as usize);
+        let p = (lqd - log_sum_exp(&[lqd, lqi])).exp();
+        assert!(p.is_finite() && p > 0.0 && p < 1.0, "pDelete not in (0,1): {p}");
+    }
 
     #[test]
     fn most_probable_state_path_ungapped_match() {
