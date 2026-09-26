@@ -950,25 +950,35 @@ per-move cost is still the Felsenstein peel, per §2).
   After the summation-order canonicalization + the prior-grouping restructure drove the param-move gates to
   exactly `0.00e+0`, two residual classes remain (they PASS every gate at `< 1e-9` but log a nonzero
   `maxHRΔ`):
-  (1) **★ The align/topology floor (~2–5.7e-14) — DIAGNOSED 2026-09-26, NOT the eigensolve (that earlier
-  label was WRONG).** The eigensolve/`exp(Q·t)` is already bit-identical: `log_history_root_pswm` +
-  `log_sub_history` (which use it) are exactly `0.00e+0`. By elimination the only non-zero components are the
-  align-density SMIDE forward marginal (`align_nodes` logFwd ≤7e-15, `log_align_nodes_prob` ~1.8e-15 — those
-  were measured SINGLE-CLASS). The eigensolve is NOT the cause. **BUT the "log-vs-probspace align forward"
-  hypothesis (task #33) was TESTED under +Γ and REFUTED (2026-09-26):** converting `align_nodes`'s
-  `get_log_forward` marginal + `log_align_nodes_prob`'s `get_log_f` from the log-space `new_blocky` to the
-  probspace kernel left the +Γ mix-align gates at EXACTLY 5.68e-14 (unchanged) — so those two reads are not
-  the floor's source (changing them had zero effect; the swap was reverted). **The exact source is STILL
-  OPEN** — the align floor is present single-class too (~1.4e-14 historically, CLAUDE.md alignBranch) and
-  larger under +Γ (~5e-14), so it is in the align DENSITY generally, in a component the forward-tier swap did
-  not touch (candidates NOT yet ruled out: `log_history_root_pswm` profile assembly, `build_smide_emission_tables`,
-  the `x_odds`/emission accumulation order, `log_path_trans_prob`, or a probspace-vs-log difference in a
-  component I mis-identified). **Method for next time — do NOT guess again:** instrument ONE diverging align
-  move to emit its logHR components (log_h1, log_h2, log_rev, log_fwd, newLL−curLL) engine-vs-TS, isolate the
-  ~e-14 component, then drill into that component's arithmetic. Priority stays raised (a floor this size masks
-  sub-5e-14 bugs in future align/topology chunks). Two hypotheses already REFUTED: eigensolve (the
-  eigensolve-using components are 0.00e+0) and the align-forward log-vs-probspace tier (tested above). (Task
-  #33 [forward LOG→probspace] stays a valid tier-alignment/constant-factor item, just not this floor's lever.)
+  (1a) **★ `align_nodes` probspace conversion — SHIPPED 2026-09-26 (task #33; Ian's probspace-vs-log
+  hypothesis was right); NOT the eigensolve.** The eigensolve/`exp(Q·t)` is bit-identical
+  (`log_history_root_pswm` + `log_sub_history` = `0.00e+0`). The non-zero components were the align-density
+  SMIDE forward reads. **SINGLE-CLASS COMPONENT gate** (`engine_align_nodes == TS AlignNodes`, per branch ×
+  both orientations): the OLD log-space `new_blocky` gave `maxFwdΔ` (marginal) 3.55–7.11e-15 and `revΔ`
+  (`log_align_nodes_prob`) 1.78e-15 vs TS's PROBSPACE forward (`smide_probspace_forward_full_wasm`, the
+  production default). **FIX:** `align_nodes` + `log_align_nodes_prob` build `build_probspace_forward_matrix`
+  and read its `get_log_f`/`get_log_forward`; `smide_traceback` is now parameterized by a `get_log_f` closure
+  so it walks the probspace cells — the SAME traceback algorithm (NO new Hirschberg-convention traceback
+  needed; my earlier worry was unfounded — the traceback is cell-source-agnostic). Added a shared
+  `ProbspaceForwardMatrix::{get_log_f,get_log_forward}` (lifted from the WASM wrapper, which now DELEGATES —
+  one source of truth). **Result:** component gate `pathMismatch=0, maxProbΔ=0.00e+0, maxFwdΔ=0.00e+0,
+  revΔ=0.00e+0` (bit-identical to TS, DNA-4/protein-6/8). The `selfΔ(rev==sampler)=1.78e-15` is NOT an engine
+  inconsistency — it's **TS's OWN** rev-vs-sampler difference (odds-emission decomposition vs traceback
+  accumulation), now faithfully reproduced (`engine_selfΔ = |tsRev − tsLogProb|`, since the engine matches TS
+  on both); the OLD log-space engine's `selfΔ=0` was a self-consistency TS lacks, at the cost of a 1e-15
+  offset from TS — strictly *less* faithful. Gates: `engine-logsub-parity` 185/185; probspace-WASM-traceback
+  + `mcmc.test` 126/126 (the WASM `get_log_f` delegation is byte-identical ⇒ TS production align unchanged).
+  My interim "REFUTED" was reading the +Γ *chain* gate not the *component* gate.
+  (1b) **REMAINING — the align-move CHAIN floor (~2–11e-14), CONFIRMED SEPARATE (not `align_nodes`).** The
+  `gtr-align` single-class chain (5.68e-14) + the mix-align chains are UNCHANGED by (1a). In `gtr-align`,
+  `freq` alone is exact (`gtr-freq`=0), `treeScale`/`branchSlide` exact (`movechain`=0) ⇒ the residual is
+  **alignBranch's** logHR; and since `align_nodes` (its rewind density) is now bit-exact, the floor is in
+  alignBranch's OTHER components — the **SamplePaths** peel density (`engine_sample_paths` /
+  `log_sampled_paths_prob`) OR the **newLL−curLL target-delta cancellation** on the REALIGNED column structure
+  (a logSub/logIndel bit-identity on evolved histories, same class as (2); branch-length moves keep the
+  alignment FIXED so their newLL−curLL cancels, but an align move re-associates the two `≈−69` sums). NEXT:
+  instrument one alignBranch move's logHR components (SamplePaths fwd/rev, AlignNodes fwd/rev, newLL−curLL)
+  engine-vs-TS to localize the ~e-14 term.
   (2) **DNA-4 small-tree, mixture-logSub (~1.4–2.8e-14):**
   the mixture `logSumExp` reduction hits a ULP boundary on that one fixture — possibly an association-order
   match, possibly irreducible. Diagnosis: `doc/findings/rust-port-loghr-exact-zero-diagnosis-2026-09-26.md`.

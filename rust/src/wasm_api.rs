@@ -225,52 +225,18 @@ pub struct SmideProbspaceForwardMatrixWasm {
 #[wasm_bindgen]
 impl SmideProbspaceForwardMatrixWasm {
     /// Total log-Forward likelihood (= internal + logDelTotal + logInsTotal).
+    /// Delegates to the shared [`ProbspaceForwardMatrix::get_log_forward`].
     pub fn get_log_forward(&self) -> f64 {
-        self.inner.log_forward_internal + self.inner.log_del_total + self.inner.log_ins_total
+        self.inner.get_log_forward()
     }
 
     /// Log forward at `(i, j, state)` — bridge to TS `getLogF`, matching
     /// `SmideForwardMatrix::get_log_f` exactly (E → internal; S → origin; M/I/D →
-    /// `ln(F)+cum_scale`; out-of-bounds / zero-mass → −∞).
+    /// `ln(F)+cum_scale`; out-of-bounds / zero-mass → −∞).  Delegates to the shared
+    /// [`ProbspaceForwardMatrix::get_log_f`] (also used by the engine's
+    /// `smide_traceback` probspace walk — one source of truth).
     pub fn get_log_f(&self, i: u32, j: u32, state: u8) -> f64 {
-        let m = &self.inner;
-        let (iu, ju) = (i as usize, j as usize);
-        if iu > m.lx || ju > m.ly {
-            return NEG_INF;
-        }
-        match state {
-            s if s == STATE_S => {
-                if iu == 0 && ju == 0 {
-                    0.0
-                } else {
-                    NEG_INF
-                }
-            }
-            s if s == STATE_E => {
-                if iu == m.lx && ju == m.ly {
-                    m.log_forward_internal
-                } else {
-                    NEG_INF
-                }
-            }
-            // F index: M→0, I→1, D→2 (mirroring the log SmideForwardMatrix::get_log_f).
-            s if s == STATE_M || s == STATE_I || s == STATE_D => {
-                let off = if s == STATE_M {
-                    0
-                } else if s == STATE_I {
-                    1
-                } else {
-                    2
-                };
-                let p = m.f[(iu * (m.ly + 1) + ju) * 3 + off];
-                if p > 0.0 {
-                    p.dln() + m.cum_scale[iu]
-                } else {
-                    NEG_INF
-                }
-            }
-            _ => NEG_INF,
-        }
+        self.inner.get_log_f(i as usize, j as usize, state)
     }
 
     pub fn lx(&self) -> u32 {

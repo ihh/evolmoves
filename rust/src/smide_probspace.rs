@@ -171,6 +171,62 @@ pub struct ProbspaceForwardMatrix {
     pub ly: usize,
 }
 
+impl ProbspaceForwardMatrix {
+    /// Total log-Forward likelihood (= internal + logDelTotal + logInsTotal) —
+    /// matches `SmideForwardMatrix::get_log_forward()` to ~1e-12.
+    #[inline]
+    pub fn get_log_forward(&self) -> f64 {
+        self.log_forward_internal + self.log_del_total + self.log_ins_total
+    }
+
+    /// Log forward at `(i, j, state)` — matches `SmideForwardMatrix::get_log_f`
+    /// exactly (E → internal; S → origin; M/I/D → `ln(F)+cum_scale`; out-of-bounds
+    /// / zero mass → −∞).  The `f` state index is M→0, I→1, D→2.  This is the cell
+    /// read that lets `smide_traceback` walk the probspace matrix and sample the
+    /// SAME path (+ accumulate the SAME conditional density) TS's probspace
+    /// `smideTraceback` does — the DB-safe probspace-vs-log alignment.  (The WASM
+    /// wrapper [`crate::wasm_api::SmideProbspaceForwardMatrixWasm`] delegates here.)
+    #[inline]
+    pub fn get_log_f(&self, i: usize, j: usize, state: u8) -> f64 {
+        if i > self.lx || j > self.ly {
+            return NEG_INF;
+        }
+        match state {
+            s if s == STATE_S => {
+                if i == 0 && j == 0 {
+                    0.0
+                } else {
+                    NEG_INF
+                }
+            }
+            s if s == STATE_E => {
+                if i == self.lx && j == self.ly {
+                    self.log_forward_internal
+                } else {
+                    NEG_INF
+                }
+            }
+            // F index: M→0, I→1, D→2 (mirroring the log SmideForwardMatrix::get_log_f).
+            s if s == STATE_M || s == STATE_I || s == STATE_D => {
+                let off = if s == STATE_M {
+                    0
+                } else if s == STATE_I {
+                    1
+                } else {
+                    2
+                };
+                let p = self.f[(i * (self.ly + 1) + j) * 3 + off];
+                if p > 0.0 {
+                    p.dln() + self.cum_scale[i]
+                } else {
+                    NEG_INF
+                }
+            }
+            _ => NEG_INF,
+        }
+    }
+}
+
 /// Full-matrix rescaled probability-space log-Forward — matches
 /// `SmideForwardMatrix::get_log_forward()` (and the TS
 /// `smideProbspaceLogForward`) to ~1e-12.

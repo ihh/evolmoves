@@ -15,11 +15,11 @@ use crate::felsenstein_probspace::{
     column_log_prob_probspace, column_log_profile_probspace_into, updown_column_probspace_into,
     FelsensteinProbspaceScratch, ProbspaceBranchMatrices,
 };
-use crate::envelope::{FullEnvelope, STATE_D, STATE_E, STATE_I, STATE_M, STATE_S};
+use crate::envelope::{STATE_D, STATE_E, STATE_I, STATE_M, STATE_S};
 use crate::math::{log_1m_exp, log_add_exp, log_hypergeom_2f1, log_sum_exp, NEG_INF};
 use crate::matexp::ReversibleExp;
 use crate::rng::MersenneTwister;
-use crate::smide::SmideForwardMatrix;
+use crate::smide_probspace::build_probspace_forward_matrix;
 use crate::tkf92::{tkf92_joint_log_transition, tkf92_root_length_log_prob, tkf92_triad_log_transition};
 use crate::tree::{
     anc, canonical_root, degree, desc, directed_topology, get_tree_nodes, make_branch_key,
@@ -1190,13 +1190,16 @@ fn block_log_exp_at(blk: &MixtureBlock, q_row_major: &[f64], pi: &[f64], a: usiz
 /// Stochastic Forward traceback over a full SMIDE matrix — the Rust port of
 /// `ts/smide.ts smideTraceback` (the walk `SmideForwardMatrix.traceback(rng)` runs at the
 /// default `forwardMemoryBudget = Infinity`, i.e. the production CPU/WASM AlignNodes path).
+/// Matrix-agnostic via a `get_log_f(i,j,state)` closure: production passes the PROBSPACE
+/// matrix's `get_log_f` (matching TS's `smideProbspaceForwardFull` walk to the bit); a
+/// log-space `SmideForwardMatrix::get_log_f` closure would sample the same path to ~1e-13.
 /// Bit-parity rules reproduced EXACTLY: predecessor order `[M, I, D, S]`; `S` only at the
 /// origin `(0,0)`; the feasibility filter drops candidates with `logF = −∞` or `logTrans =
 /// −∞` (shifting indices); one `rng()` draw per step; selection `r <= acc` (INCLUSIVE),
 /// first match wins, `acc` accumulated via `exp` in candidate order; `chosen` defaults to 0.
 /// Returns `(path, logProb)`; an empty candidate set (no traceback path) ⇒ `logProb = −∞`.
-fn smide_traceback<R: FnMut() -> f64>(
-    m: &SmideForwardMatrix, lx: usize, ly: usize, log_trans: &[[f64; 5]; 5], rng: &mut R,
+fn smide_traceback<R: FnMut() -> f64, F: Fn(usize, usize, u8) -> f64>(
+    get_log_f: F, lx: usize, ly: usize, log_trans: &[[f64; 5]; 5], rng: &mut R,
 ) -> (Vec<u8>, f64) {
     // (prev, di, dj) predecessors of a state, in the canonical order [M, I, D, S].
     let prev_states = |state: u8| -> [(u8, isize, isize); 4] {
@@ -1228,7 +1231,7 @@ fn smide_traceback<R: FnMut() -> f64>(
                 }
                 0.0
             } else {
-                m.get_log_f(ni as usize, nj as usize, prev)
+                get_log_f(ni as usize, nj as usize, prev)
             };
             let lt = log_trans[prev as usize][k as usize];
             if log_f > NEG_INF && lt > NEG_INF {
@@ -1281,9 +1284,12 @@ fn align_nodes<R: FnMut() -> f64>(
     let (log_sub, log_ins, log_del) = build_smide_emission_tables(q_row_major, pi, ell, mix);
     let lm = seqm.len();
     let lxx = seqx.len();
-    let env = FullEnvelope::new(lm as u32, lxx as u32, 5);
-    let matrix = SmideForwardMatrix::new_blocky(log_trans, &log_sub, &log_ins, &log_del, &seqm, &seqx, &env, aug, a);
-    let (path, log_prob) = smide_traceback(&matrix, lm, lxx, &log_trans, rng);
+    // PROBSPACE Forward (rescaled, no per-cell logSumExp) — the production TS default
+    // (`smideProbspaceForwardFull`).  The traceback walks it via `get_log_f`, so the sampled
+    // path AND its conditional density are bit-identical to TS (was the log-space `new_blocky`,
+    // ~1.8e-15 off).  FULL envelope (no `env` needed).  bs=A (single) / bs=A per class (mix).
+    let matrix = build_probspace_forward_matrix(&log_trans, &log_sub, &log_ins, &log_del, &seqm, &seqx, aug, a);
+    let (path, log_prob) = smide_traceback(|i, j, s| matrix.get_log_f(i, j, s), lm, lxx, &log_trans, rng);
     let log_fwd = matrix.get_log_forward();
     (path, log_prob, log_fwd)
 }
@@ -1336,8 +1342,10 @@ fn log_align_nodes_prob(
     let (log_sub, log_ins, log_del) = build_smide_emission_tables(q_row_major, pi, ell, mix);
     let lm = seqm.len();
     let lxx = seqx.len();
-    let env = FullEnvelope::new(lm as u32, lxx as u32, 5);
-    let matrix = SmideForwardMatrix::new_blocky(log_trans, &log_sub, &log_ins, &log_del, &seqm, &seqx, &env, aug, bs);
+    // PROBSPACE internal Forward (`get_log_f(Lm,Lx,E)` = log_forward_internal) — matches TS's
+    // probspace `getLogF(Lm,Lx,E)` bit-for-bit, keeping this reverse-density scorer == the
+    // `align_nodes` sampler (the DB firewall) now that BOTH read the probspace matrix.
+    let matrix = build_probspace_forward_matrix(&log_trans, &log_sub, &log_ins, &log_del, &seqm, &seqx, aug, bs);
     let internal_log_fwd = matrix.get_log_f(lm, lxx, STATE_E);
 
     let log_trans_prob = log_path_trans_prob(&log_trans, phi_mx);
