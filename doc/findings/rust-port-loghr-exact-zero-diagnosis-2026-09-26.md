@@ -94,8 +94,11 @@ Two Phase-1 fixes landed, both bit-neutral to accepts (185/185 parity + full fas
    logIndel fix (a840f559). Canonicalized both to sorted-BranchKey order → **engine-blprior
    1.4e-14→0.00e+0 on all fixtures**. (Also resume-stable, per the checkpoint-resume-safety class.)
 
-**Remaining (the per-fixture ULP class, #36, NOT order bugs):** DNA-4 small-tree residuals on the
+**Remaining (the per-fixture ULP class, NOT order bugs):** DNA-4 small-tree residuals on the
 mixture-logSub gates (~1.4–2.8e-14 — the mixture `logSumExp` reduction hits the ULP boundary on that
 one fixture where protein does not) + the align eigensolve (~2–5.7e-14, the `ReversibleExp`
-symmetric-eigensolve, mathjs vs nalgebra). These are genuine fixed-algorithm float reductions, batched
-for a later pass; every gate still passes at <1e-9.
+symmetric-eigensolve, mathjs [TS] vs nalgebra [Rust], which agree only to f64 round-off). These are
+genuine fixed-algorithm float reductions, not summation-order bugs; every gate still passes at <1e-9.
+Driving them to exact-0 would need, respectively, an association-order match in the mixture `logSumExp`
+(maybe) and both tiers running the SAME eigensolver (hard). Lower priority than the whole-surface port;
+tracked in `doc/plans/rust-port.md` §15 (P2 gap ledger), not as a GitHub issue.

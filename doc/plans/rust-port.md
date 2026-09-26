@@ -946,6 +946,19 @@ speedup is ALREADY without the deferred carried-CLV per-column memo (§ perf-def
 further optimisation on an already-winning path, not urgent; profile before investing (the biggest
 per-move cost is still the Felsenstein peel, per §2).
 
+- **[D-ulp] Exact-0 logHR remainder — the per-fixture ULP class (open, low priority).** After the
+  summation-order canonicalization (logIndel + bl-prior + child-order) and the prior-grouping accept
+  restructure (§ the 2026-09-26 commits) drove the param-move gates to exactly `0.00e+0`, two residual
+  classes remain — they PASS every gate (`< 1e-9`) but log a nonzero `maxHRΔ` rather than exact `0`, and
+  are genuine fixed-algorithm float reductions, NOT summation-order bugs:
+  (1) **DNA-4 small-tree, mixture-logSub gates (~1.4–2.8e-14):** the mixture `logSumExp` reduction hits a
+  ULP boundary on that one fixture where protein does not — possibly closeable by an association-order
+  match, possibly irreducible. (2) **The align/topology eigensolve (~2–5.7e-14):** the `ReversibleExp`
+  symmetric eigendecomposition — mathjs (TS) vs nalgebra (Rust) — which agree only to f64 round-off;
+  exact-0 would need both tiers to run the SAME eigensolver (hard). Diagnosis:
+  `doc/findings/rust-port-loghr-exact-zero-diagnosis-2026-09-26.md`. Lower priority than the whole-surface
+  Phase-1 port; batch when convenient.
+
 ## 16. Desktop-native forward-compat + the engine as public streaming API (revised 2026-09-26)
 
 `doc/plans/desktop-native-engine-requirements.md` (on `main`, **revised 2026-09-26 for the all-Rust
