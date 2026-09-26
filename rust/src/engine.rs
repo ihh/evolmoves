@@ -905,6 +905,22 @@ fn gtr_freq_prior_alpha(a: usize, a_pi: f64) -> Vec<f64> {
     vec![a_pi; a]
 }
 
+/// The FULL GTR term prior `Σ_index logGammaPdf(exch_i; a_ρ,b_ρ) + logDirichletDensity(freq; a_π)`,
+/// summed in index order EXACTLY as TS `gtrBlockGibbsPrior.logProb`.  A GTR move's prior delta is the
+/// difference of this over the proposed vs current (exch, freq), matching the runner's
+/// `sumPrior(proposed) − sumPrior(current)` bit-for-bit — including the f64 association of adding the
+/// (unchanged) other block to BOTH sums before subtracting.  This replaced the per-block Gamma delta
+/// (`Σ_block(new−old)`), which is the same math in a different association (~2e-15 off — a Phase-1
+/// summation-STRATEGY discrepancy).
+fn gtr_full_prior(exch: &[f64], freq: &[f64], a_rho: f64, b_rho: f64, a_pi: f64) -> f64 {
+    let mut lp = 0.0f64;
+    for &x in exch {
+        lp += crate::block_gibbs::log_gamma_pdf(x, a_rho, b_rho);
+    }
+    lp += crate::block_gibbs::log_dirichlet_density(freq, &gtr_freq_prior_alpha(freq.len(), a_pi));
+    lp
+}
+
 /// JSON wire form of the GTR block-Gibbs config at the wasm boundary.  Empty string ⇒ `None`.
 #[derive(serde::Deserialize)]
 pub struct GtrModelWire {
@@ -3653,9 +3669,14 @@ fn log_indel_history(h: &History, lambda: f64, mu: f64, r: f64) -> f64 {
         return 0.0;
     }
     let mut log_indel = 0.0f64;
-    // Per-branch alignment gap probability (over the branches that carry an
-    // alignment — ts `computeLogIndel` iterates `history.pairwise`).
-    for (&bk, canon) in h.pairwise.iter() {
+    // Per-branch alignment gap probability, in CANONICAL branch-key order (content-derived,
+    // resume-safe, tier-matched) — NOT `FxHashMap` iteration order, which is arbitrary (and not
+    // stable across hashbrown/rustc), so the order-dependent `logIndel` sum would diverge from TS
+    // by ~f64 round-off.  TS `computeLogIndel` sorts the same packed BranchKeys.
+    let mut branch_keys: Vec<BranchKey> = h.pairwise.keys().copied().collect();
+    branch_keys.sort_unstable();
+    for bk in branch_keys {
+        let canon = &h.pairwise[&bk];
         let (lo, hi) = parse_branch(bk);
         let len = *h.branch_length.get(&bk).unwrap_or(&0.0);
         let logt = tkf92_joint_log_transition(lambda, mu, r, len);
@@ -3663,8 +3684,11 @@ fn log_indel_history(h: &History, lambda: f64, mu: f64, r: f64) -> f64 {
         let ly = *h.seq_len.get(&hi).unwrap_or(&0);
         log_indel += log_pair_align_gap_prob(&logt, canon, lx, ly);
     }
-    // Per-node marginal-length correction: −(degree−1)·marginalLength(L_n).
-    for &n in get_tree_nodes(&h.tree).iter() {
+    // Per-node marginal-length correction: −(degree−1)·marginalLength(L_n), in CANONICAL
+    // node-id order (same rationale — `FxHashSet` order is arbitrary).
+    let mut nodes: Vec<Node> = get_tree_nodes(&h.tree).into_iter().collect();
+    nodes.sort_unstable();
+    for n in nodes {
         let deg = degree(n, &h.tree);
         if deg <= 1 {
             continue;
@@ -5356,12 +5380,10 @@ impl EngineState {
                 let log_q_rev = crate::block_gibbs::gamma_block_log_q(&blk, &gm.exch, |e| cond(e, &st_new.ti, &st_new.nij, pi));
                 let raw_hr = log_q_rev - log_q_fwd;
                 let op_log_hr = if raw_hr.is_finite() { raw_hr } else { f64::NEG_INFINITY };
-                // GTR-exch prior delta (Gamma(a_ρ,b_ρ) per changed pair; freq/Dirichlet part unchanged).
-                let mut prior_delta = 0.0f64;
-                for &e in &blk {
-                    prior_delta += crate::block_gibbs::log_gamma_pdf(exch_new[e], a_rho, b_rho)
-                        - crate::block_gibbs::log_gamma_pdf(gm.exch[e], a_rho, b_rho);
-                }
+                // GTR-exch prior delta = full-term-prior(new) − full-term-prior(old), matching the
+                // runner's sumPrior differencing bit-for-bit (freq unchanged; Dirichlet part rides in both).
+                let prior_delta = gtr_full_prior(&exch_new, &gm.freq, a_rho, b_rho, gm.a_pi)
+                    - gtr_full_prior(&gm.exch, &gm.freq, a_rho, b_rho, gm.a_pi);
                 let new_full = engine_full_target(history, &q_prime, pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap);
                 let log_accept = op_log_hr + (new_full - *cur_ll) + prior_delta;
                 let accept_draw = rng.random().ln();
@@ -5395,10 +5417,10 @@ impl EngineState {
                 let raw_hr = crate::block_gibbs::freq_sub_simplex_log_q(&q_cur_prop, &blk, s_conc, &alpha_rev)
                     - crate::block_gibbs::freq_sub_simplex_log_q(&q_new_prop, &blk, s_conc, &alpha_fwd);
                 let op_log_hr = if raw_hr.is_finite() { raw_hr } else { f64::NEG_INFINITY };
-                // GTR-freq prior delta (Dirichlet(a_π); exch/Gamma part unchanged).
-                let fpa = gtr_freq_prior_alpha(a, a_pi);
-                let prior_delta = crate::block_gibbs::log_dirichlet_density(&pi_new, &fpa)
-                    - crate::block_gibbs::log_dirichlet_density(pi, &fpa);
+                // GTR-freq prior delta = full-term-prior(new) − full-term-prior(old), matching the
+                // runner's sumPrior differencing bit-for-bit (exch unchanged; Gamma part rides in both).
+                let prior_delta = gtr_full_prior(&gm.exch, &pi_new, gm.a_rho, gm.b_rho, a_pi)
+                    - gtr_full_prior(&gm.exch, pi, gm.a_rho, gm.b_rho, a_pi);
                 let new_full = engine_full_target(history, &q_prime, &pi_new, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap);
                 let log_accept = op_log_hr + (new_full - *cur_ll) + prior_delta;
                 let accept_draw = rng.random().ln();

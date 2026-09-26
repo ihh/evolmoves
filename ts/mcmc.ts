@@ -1213,8 +1213,15 @@ export const makeTKFLogLikelihood = makeTargetLogLikelihood;
  */
 export function computeLogIndel(history: History, untempered: TKF92Params): Real {
   let logIndel = 0;
-  for (const [branch, alignment] of history.pairwise) {
+  // CANONICAL branch-key order (content-derived, resume-safe, tier-matched) — NOT the
+  // `pairwise` Map's insertion order, which is build-history-dependent (a latent
+  // resume-safety defect) and differs from the Rust engine's FxHashMap iteration order,
+  // making the order-dependent `logIndel` sum diverge by ~f64 round-off between tiers.
+  // Sorting the packed BranchKey integers is deterministic + identical on both sides.
+  const branches = [...history.pairwise.keys()].sort((a, b) => a - b);
+  for (const branch of branches) {
     const [m, n] = parseBranch(branch);
+    const alignment = history.pairwise.get(m, n)!;
     // transitionsOnly: gap probs need only the transition matrix (see the
     // matching note in makeTKFLogLikelihood) — skip the emission build.
     const jointHMM = new TKF92JointPairHMM(untempered, history.branchLength.get(branch)!, true);
@@ -1222,7 +1229,9 @@ export function computeLogIndel(history: History, untempered: TKF92Params): Real
     const seqLen_n = history.seqLen.get(n)!;
     logIndel += logPairAlignGapProb(jointHMM, alignment, seqLen_m, seqLen_n);
   }
-  for (const n of GetTreeNodes(history.tree)) {
+  // CANONICAL node-id order (same rationale) for the marginal-length correction sum.
+  const nodes = [...GetTreeNodes(history.tree)].sort((a, b) => a - b);
+  for (const n of nodes) {
     const deg = degree(n, history.tree);
     if (deg <= 1) continue;
     logIndel -= (deg - 1) * tkf92MarginalLengthLogProb(
