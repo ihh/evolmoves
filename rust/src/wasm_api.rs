@@ -1585,6 +1585,16 @@ pub fn engine_sample_gamma_block(shape: f64, rate: f64, seed: u32, n: usize) -> 
     (0..n).map(|_| crate::block_gibbs::sample_gamma_block(shape, rate, &mut rng)).collect()
 }
 
+/// P2 (mixture×align debug) — the C·A augmented per-position PSWM at `root` under a +Γ/+I mixture.
+/// Parity target: TS `logHistoryRootPSWM(h, root, tkf92ParamsFromState({gamma},base).sub)`.  JSON `[[f64]]`.
+#[wasm_bindgen]
+pub fn engine_log_history_root_pswm_mix(history_json: &str, root: u32, q_row_major: &[f64], pi: &[f64], alpha: f64, k: usize, p_inv: f64) -> String {
+    match serde_json::from_str::<crate::engine::HistoryData>(history_json) {
+        Ok(d) => serde_json::to_string(&crate::engine::engine_log_history_root_pswm_mix(&d, root, q_row_major, pi, alpha, k, p_inv)).unwrap_or_default(),
+        Err(_) => String::new(),
+    }
+}
+
 /// P2 (GTR) — the engine-side Holmes-Rubin E-step from a serialized History + generator, flat
 /// `[Ti(A) ‖ rootOcc(A) ‖ Nij(A·A row-major)]`.  Parity target: TS `holmesRubinEStepAuto`.  Empty on
 /// a malformed payload.

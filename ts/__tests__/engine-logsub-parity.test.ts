@@ -1042,6 +1042,108 @@ describe('P2 (GTR exchBlockGibbs) — Rust engine GTR exchangeability sampling =
   }
 });
 
+// P2 (mixture × align) — the realign moves' PROPOSAL scoring under an ACTIVE +Γ mixture.  The
+// emission profile (logHistoryRootPSWM) + emission tables run over the C·A AUGMENTED alphabet (matching
+// TS's BlockyRateMatrix), via the block-diagonal `new_blocky` Forward + the block-confined odds
+// decomposition in log_align_nodes_prob (the DB firewall: scorer density == sampler density).  Every
+// realign move funnels through the align_nodes/split_and_align chokepoint, so one threading of `mix`
+// covers alignBranch, alignNode, alignSubtree, AND reattachMtm's realign forward.  The mixture is FIXED
+// (alphaSlide weight 0) to isolate the align-under-mixture path; init seeded via resumeExtra (no rng).
+describe('P2 (mixture × align) — align/topology realign under +Γ == real runMCMC', () => {
+  const mod = getWasmModuleSync() as unknown as { engine_move_chain?: (...a: unknown[]) => string } | null;
+  if (!mod || typeof mod.engine_move_chain !== 'function') {
+    test.skip('WASM engine_move_chain unavailable — build with `npm run build:wasm`', () => {});
+    return;
+  }
+  const SEED = 7777, N = 60, ALPHA = 0.5, K = 4;
+  // mixture ACTIVE (+Γ, K=4, α=0.5), no param moves (alphaSlide weight 0 ⇒ the mixture is fixed).
+  const subModelJson = JSON.stringify({
+    p_inv: 0, gamma_alpha: ALPHA, gamma_k: K,
+    has_invariable: false, w_pinv: 0, p_inv_sigma: 0.5, beta_a: 1, beta_b: 1,
+    has_gamma: true, w_alpha: 0, alpha_sigma: 0.3, alpha_prior_rate: 1,
+  });
+  const resumeExtra = () => new Map<string, StateSlot>([
+    ['rates.gammaAlpha', { kind: 'RealArray', value: [ALPHA] }],
+    ['rates.gammaK', { kind: 'RealArray', value: [K] }],
+  ]);
+  // per move: TS moveWeights, engine flat weights (wAB/wAN/wAS/wSPM + subtreeExp), and the move_type code.
+  // ONLY alignBranch is gated here: it aligns two nodes DIRECTLY (align_nodes), and the mixture emission
+  // profile at those nodes is correct.  The split_and_align-based moves (alignNode, alignSubtree,
+  // reattachMtm-realign) are DEFERRED-BY-NAME — they read the mixture PROFILE (logHistoryRootPSWM) at
+  // ARBITRARY nodes (leaf/midpoint), and the profile kernels (`column_log_profile_probspace_into` /
+  // `column_log_profile_into`) diverge from TS there: those kernels were only ever validated for the
+  // LIKELIHOOD at the canonical root, and the augmented mixture profile at other node types (leaf
+  // emission-vs-peel semantics + prob-space overflow) does NOT yet match TS.  The mix threading through
+  // split_and_align IS in place (byte-identical for the trivial/single-class path — 113 gates green);
+  // only the mixture-profile-at-every-node kernel work remains.  See rust-port.md §15.
+  const MOVES = [
+    { name: 'alignBranch', tsW: { alignBranch: 1 }, wAB: 1, wAN: 0, wAS: 0, exp: 0, wSPM: 0, mt: 5 },
+  ];
+  for (const mv of MOVES) {
+    for (const cse of CASES) {
+      test(`${mv.name} × +Γ: ${cse.name} matches runMCMC (final MSA bit-identical)`, async () => {
+        const h0 = cse.hist();
+        const rm = cse.rm();
+        const params: TKF92Params = { sub: rm, indel: INDEL };
+        const rec: { moveType: string; logHR: number; accepted: boolean }[] = [];
+        const result = await runMCMC(h0, {
+          seed: SEED,
+          numIterations: N,
+          params,
+          moveWeights: { treeScale: 1, branchSlide: 1, ...mv.tsW },
+          priorTerms: [gammaIidRateMixture({ K, alphaOpWeight: 0 })], // alphaSlide OFF ⇒ mixture fixed
+          resumeExtra: resumeExtra(),
+          thinning: 1, burnIn: 0, logScaleBound: 0.1, skipSampledHistoriesStorage: true,
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+          onProposal: (_a: any, _b: any, _iter: number, moveType: string, accepted: boolean, _c: any, _d: any, logHR?: number) => {
+            rec.push({ moveType, logHR: logHR ?? -Infinity, accepted });
+          },
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        } as any);
+        expect(rec.length).toBe(N);
+        const { q, pi } = qFlatAndPi(rm);
+        const args = [serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N,
+          1, 1, 0.1, 0, 0, 0, 0, 0,                          // wts,wbs,bound,blPrior,indelH,wKappa,wRate,wR
+          mv.wAB, mv.wAN, mv.wAS, mv.exp,                    // wAlignBranch,wAlignNode,wAlignSubtree,subtreeExp
+          0, 2, Infinity, Infinity,                          // wPruneGraft,maxRatio,maxSeqLen,maxBranchLen
+          mv.wSPM, 4, 1, 0,                                  // wReattach,reattachK,pendantSigma,attachBeta(uniform)
+          0, 0, true,                                        // wNni,wNnia,realignOnly
+          subModelJson, ''];
+        const out = JSON.parse(mod.engine_move_chain!(...args)) as {
+          trace: { move_type: number; log_hr: number; accepted: boolean }[];
+          final_pairwise: [number, number, number[][]][];
+        };
+        expect(out.trace.length).toBe(N);
+        const mtName = (t: number) => (t === 0 ? 'treeScale' : t === 1 ? 'branchSlide'
+          : t === 5 ? 'alignBranch' : t === 6 ? 'alignNode' : t === 7 ? 'alignSubtree'
+          : t === 9 ? 'reattachMtm' : 'termOperator');
+        let maxHR = 0, mtMismatch = 0, accMismatch = 0, nMove = 0, nAcc = 0;
+        for (let i = 0; i < N; i++) {
+          if (mtName(out.trace[i].move_type) !== rec[i].moveType) mtMismatch++;
+          if (out.trace[i].accepted !== rec[i].accepted) accMismatch++;
+          maxHR = Math.max(maxHR, Math.abs(out.trace[i].log_hr - rec[i].logHR));
+          if (out.trace[i].move_type === mv.mt) nMove++;
+          if (out.trace[i].accepted) nAcc++;
+        }
+        // final MSA (every branch's pairwise) vs the runner.
+        let pwMismatch = 0;
+        for (const [lo, hi, pairs] of out.final_pairwise) {
+          const al = result.finalHistory.pairwise.get(lo, hi);
+          const tsPairs = al ? al.getPairs() : [];
+          if (tsPairs.length !== pairs.length || pairs.some((p, i) => p[0] !== tsPairs[i][0] || p[1] !== tsPairs[i][1])) pwMismatch++;
+        }
+        // eslint-disable-next-line no-console
+        console.log(`[mix-align ${mv.name} ${cse.name}] N=${N} ${mv.name}=${nMove} accepted=${nAcc} mtMismatch=${mtMismatch} accMismatch=${accMismatch} maxHRΔ=${maxHR.toExponential(2)} pwMismatch=${pwMismatch}`);
+        expect(mtMismatch).toBe(0);        // rng stream synced ⇒ selection bit-identical
+        expect(accMismatch).toBe(0);       // every accept decision matches (mixture-aware proposal)
+        expect(maxHR).toBeLessThan(1e-9);  // per-move logHR (block-confined odds firewall) matches
+        expect(pwMismatch).toBe(0);        // final MSA bit-identical under the mixture
+        expect(nMove).toBeGreaterThan(0);  // the realign move actually fired
+      });
+    }
+  }
+});
+
 // P2 (align-move groundwork) — the per-position log-profile (PSWM) at a node, the
 // emission profile AlignNodes/SplitAndAlign feed to the SMIDE Forward.  gap B in the
 // port plan: the whole-sequence endpoint-profile assembly (logHistoryRootPSWM) — no Rust

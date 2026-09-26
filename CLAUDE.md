@@ -274,13 +274,17 @@ Recent landmarks (do **not** re-open these as if open — they are done):
   every float crossing the wasm boundary as JSON (HistoryData branch lengths, `*_json` configs, GTR
   exch/freq) parse to the SAME bits TS holds. Latent + masked by "nice" decimals; exposed by GTR exch
   `1.9000000000000001`→`1.9`. Full suite (3029) + cargo + parity green after. [[serde-json-float-roundtrip]].
-- **Remaining P2:** **mixture × align/topology co-sampling** (DEFERRED-BY-NAME — the +I/+Γ accept is
-  mixture-correct but the realign PROPOSAL scoring uses single-Q, so `--sample-gamma`+align isn't yet
-  bit-identical — needs the mixture-aware emission profile / carried-CLV scorer; GTR × align IS validated
-  since GTR's Q is single-class; GTR × +I/+Γ mixture is a separate deferred combination); non-default
-  kappaRange; IUPAC/mixtures; the `minimalRealignEnvelope` opt-in (Part-2, not a CLI-default); burnIn>0
-  adaptation; a fixed shared summation order for byte-identical audit parity (→ P3, the runner + native
-  CLI in Rust).
+- **★ mixture × align — alignBranch under +Γ/+I SHIPPED bit-identical (2026-09-25).** The realign
+  PROPOSAL scoring is threaded to run over the C·A augmented alphabet under a mixture (block-diagonal
+  `new_blocky` + block-confined odds); **alignBranch × +Γ is bit-identical to runMCMC** (final MSA
+  byte-identical). rust-port.md §15 [mixture × align].
+- **Remaining P2:** **mixture × alignNode/alignSubtree/reattach-realign** (DEFERRED-BY-NAME — these read
+  the mixture PROFILE `logHistoryRootPSWM` at ARBITRARY nodes, where the augmented profile kernel diverges
+  from TS with a +∞/NaN; the profile kernels were only validated for the LIKELIHOOD at the canonical root
+  — needs the mixture-profile-at-every-node kernel fix, a deeper task than the align-move threading which
+  IS done); GTR × +I/+Γ mixture (a separate deferred combination); non-default kappaRange; IUPAC/mixtures;
+  the `minimalRealignEnvelope` opt-in (Part-2, not a CLI-default); burnIn>0 adaptation; a fixed shared
+  summation order for byte-identical audit parity (→ P3, the runner + native CLI in Rust).
 
 ### ⚠ The "EvolMoves mixes topology worse than BAli-Phy" claim is a FALSE ALARM — do NOT re-open (2026-09-24)
 - **Canonical:** `doc/findings/baliphy-mixing-gap-false-alarm-2026-09-24.md`. Every time this is traced, EvolMoves
