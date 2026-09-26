@@ -240,23 +240,39 @@ worth the megabytes — but the decision should be made deliberately, and Tauri'
 enough that it deserves a spike before Electron is locked in. Note the sidecar design of §4.2 works
 under *either* shell, so this choice can be deferred without blocking anything.
 
+**Does the ambition for better native GPU move this decision? Essentially no — and that is the useful
+part of the answer.** The two GPU paths are in different processes:
+
+| Path | Where it runs | Constrained by the shell? |
+|---|---|---|
+| **Heavy compute** — large buffers, push constants, f64 on Vulkan/DX12, timestamp queries, subgroups (`rust-port.md` §7.3) | The **sidecar**, an ordinary native process using wgpu against Vulkan / Metal / DX12 | **No.** Identical under Electron and Tauri. |
+| **Renderer-side WebGPU** — visualisation, plus the browser's own compute dispatcher | The webview | **Yes.** Electron ships one Chromium everywhere; Tauri inherits WKWebView / WebView2 / WebKitGTK, whose WebGPU support is uneven (WebKitGTK weakest). |
+
+So the sidecar is what buys the native GPU, and it buys the same thing either way. WebGPU being a
+lowest-common-denominator is precisely a constraint *of the JS engine*, and moving the heavy compute out
+of the renderer is what escapes it — which the sidecar already does for reasons that had nothing to do
+with graphics.
+
+If anything this **mildly favours Electron**: once the heavy compute has left the renderer, the
+webview's remaining job is visualisation (NGL/three.js, the trace canvases, any residual WebGPU
+rendering), and that is exactly where a single consistent engine pays. The one argument that could have
+favoured Tauri on GPU grounds — a same-process design enabling *zero-copy* sharing between compute
+buffers and the viewer — does not cash out: cross-API GPU resource sharing into a webview's WebGPU
+context is not a supported path in either shell, so the theoretical advantage is not reachable today.
+
+**Recommendation:** decide the shell on webview consistency and packaging, not on GPU. The GPU ambition
+argues for the sidecar, and the sidecar is already the plan.
+
 ### 4.7 What this asks of the Rust work (to be negotiated, not assumed)
 
-Four items, each cheap if considered while P3 is being built and awkward to retrofit afterwards. They
-are listed here as the desktop build's requirements; the Rust plan owns whether and how to meet them.
+Four items — a capabilities query, a streaming per-sample progress sink, execution mode recorded in the
+output and checkpoint, and an engine-agnostic `MCMCSnapshot` — each cheap if considered while P3 is
+being built and awkward to retrofit afterwards.
 
-1. **A capabilities query** — something like `evolmoves-native capabilities --json`, reporting the
-   supported plugin set (`nativeSupported`), version, build fingerprint and execution mode. Without it
-   the desktop app must hardcode a list of what the native engine supports, which will drift.
-2. **A streaming progress sink** — per recorded sample on stdout (JSONL), so the desktop dashboard can
-   show the live trace the browser Worker already shows, instead of waiting for completion. There is
-   precedent in the existing per-move JSONL trajectory logger; the ask is that the native runner keep a
-   generic per-sample callback rather than only writing outputs at the end.
-3. **Execution mode recorded in the output and the checkpoint**, so audit-tier eligibility is a property
-   of the artifact rather than a UI-side assumption (§4.5).
-4. **An engine-agnostic `MCMCSnapshot`** — P3 already targets `--resume` interoperating across builds;
-   keeping the snapshot free of native-only fields extends that to *cross-engine* resume, so a run
-   started in the browser can be finished on the desktop and vice versa.
+**They live in `doc/plans/desktop-native-engine-requirements.md`, which owns them**, so the Rust work
+can be handed one short path instead of this proposal, and so there is a single source of truth to keep
+in sync. That file states, as this one does, that it amends nothing in `doc/plans/rust-port.md`: each
+item is for that plan to accept, defer or reject.
 
 ## 5. Why MEGA is still the right UX comparator
 

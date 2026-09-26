@@ -205,8 +205,12 @@ vs later where it helps.
   Rust port and could ship over the WASM engine first**. Electron-vs-Tauri is an open trade-off
   (§4.6: Tauri's host is Rust so it could link the crate as an `rlib` with no FFI at all, but uses the
   per-platform system webview, which matters for the WebGPU and 3-D surfaces; Electron bundles one
-  Chromium). The four things the desktop build would need FROM the Rust work are listed in §4.7 and
-  are for that plan to accept or reject; nothing here amends `rust-port.md`.
+  Chromium) — but the native-GPU ambition does NOT bear on that choice: heavy compute runs in the
+  sidecar (an ordinary native process, full wgpu) under either shell, and only renderer-side WebGPU is
+  webview-constrained. The four things the desktop build would need FROM the Rust work live in
+  **`doc/plans/desktop-native-engine-requirements.md`** (capabilities query · streaming per-sample
+  sink · exec mode recorded in output+checkpoint · engine-agnostic `MCMCSnapshot`); they are for that
+  plan to accept, defer or reject. Nothing in either file amends `rust-port.md`.
 
 **Later**
 - **F2.8 hierarchical / global-parameter SBC** (Inc-5) · *(M)*.
