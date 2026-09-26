@@ -27,6 +27,7 @@
 //! pre-allocated in [`FelsensteinProbspaceScratch`] / built ONCE up front.  The
 //! inner reduction is mul-add only; the block bounds come from `block_size`.
 
+use crate::detm::DetMath;
 use crate::felsenstein::FelsensteinParams;
 use crate::tree::Node;
 
@@ -53,9 +54,9 @@ impl ProbspaceBranchMatrices {
         let per_child: Vec<Vec<f64>> = params
             .log_branch_matrix_per_child
             .iter()
-            .map(|lbm| lbm.iter().map(|&v| v.exp()).collect())
+            .map(|lbm| lbm.iter().map(|&v| v.dexp()).collect())
             .collect();
-        let pi: Vec<f64> = params.log_pi.iter().map(|&v| v.exp()).collect();
+        let pi: Vec<f64> = params.log_pi.iter().map(|&v| v.dexp()).collect();
         Self {
             per_child,
             pi,
@@ -205,7 +206,7 @@ fn prune_column_probspace_into(
             for s in 0..a {
                 scratch.clv[node_base + s] *= inv;
             }
-            scratch.log_scale[node as usize] = child_log_scale_sum + mx.ln();
+            scratch.log_scale[node as usize] = child_log_scale_sum + mx.dln();
         } else {
             scratch.log_scale[node as usize] = child_log_scale_sum;
         }
@@ -238,7 +239,7 @@ pub fn column_log_prob_probspace(
         sum += branch.pi[s] * scratch.clv[root_base + s];
     }
     if sum > 0.0 {
-        sum.ln() + scratch.log_scale[root as usize]
+        sum.dln() + scratch.log_scale[root as usize]
     } else {
         f64::NEG_INFINITY
     }
@@ -278,7 +279,7 @@ pub fn column_log_profile_probspace_into(
     for s in 0..a {
         let v = scratch.clv[root_base + s];
         out[s] = if v > 0.0 {
-            v.ln() + log_scale_root
+            v.dln() + log_scale_root
         } else {
             f64::NEG_INFINITY
         };
@@ -334,7 +335,7 @@ fn rescale_prob(prob: &mut [f64]) -> f64 {
         for v in prob.iter_mut() {
             *v *= inv;
         }
-        mx.ln()
+        mx.dln()
     } else {
         0.0
     }
@@ -473,9 +474,9 @@ pub fn updown_column_probspace_into(
         let rs = restatp_scale[v];
         for s in 0..a {
             let d = clv[vb + s];
-            down_out[vb + s] = if d > 0.0 { d.ln() + ds } else { f64::NEG_INFINITY };
+            down_out[vb + s] = if d > 0.0 { d.dln() + ds } else { f64::NEG_INFINITY };
             let r = restatp[vb + s];
-            restatp_out[vb + s] = if r > 0.0 { r.ln() + rs } else { f64::NEG_INFINITY };
+            restatp_out[vb + s] = if r > 0.0 { r.dln() + rs } else { f64::NEG_INFINITY };
         }
     }
 }
@@ -532,7 +533,7 @@ mod tests {
                 sum += *x;
             }
             for j in 0..a {
-                m[i * a + j] = (w[j] / sum).ln();
+                m[i * a + j] = (w[j] / sum).dln();
             }
         }
         m
@@ -545,7 +546,7 @@ mod tests {
             *x = 0.1 + rng.next_f64();
             sum += *x;
         }
-        w.iter().map(|&v| (v / sum).ln()).collect()
+        w.iter().map(|&v| (v / sum).dln()).collect()
     }
 
     /// Build a cherry: leaves 0,1; root 2.  children_of[2] = [0,1].
@@ -771,9 +772,9 @@ mod tests {
         }
         let mut acc = 0.0;
         for &x in xs {
-            acc += (x - mx).exp();
+            acc += (x - mx).dexp();
         }
-        mx + acc.ln()
+        mx + acc.dln()
     }
 
     /// Rust-internal sanity for the up-down sweep: (1) the INSIDE read-out

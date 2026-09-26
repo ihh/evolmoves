@@ -84,8 +84,8 @@ impl DenseRateMatrix {
 
 impl RateMatrix for DenseRateMatrix {
     fn exp(&self, time: Real) -> DMatrix<Real> {
-        // exp(Q · t).  nalgebra's exp() uses Padé with scaling and
-        // squaring; sufficient for all matrices we care about.
+        // exp(Q · t).  nalgebra's MATRIX exp() (Padé + scaling/squaring) — a matrix method,
+        // NOT the scalar transcendental, so it is deliberately NOT routed through detm.
         (&self.matrix * time).exp()
     }
 
@@ -101,6 +101,7 @@ impl RateMatrix for DenseRateMatrix {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::detm::DetMath;
 
     /// Jukes-Cantor on 4 letters: row-sums are zero, off-diagonal
     /// rates are all 1/3, diagonal -1.  At `t = ln 2`, the off-diagonal
@@ -117,9 +118,9 @@ mod tests {
             }
         }
         q.set_negative_diagonal();
-        let p = q.exp(2.0_f64.ln());
+        let p = q.exp(2.0_f64.dln());
         // Off-diagonal = (1 - exp(-4t/3)) / 4
-        let expected_off = (1.0 - (-4.0 * 2.0_f64.ln() / 3.0).exp()) / 4.0;
+        let expected_off = (1.0 - (-4.0 * 2.0_f64.dln() / 3.0).dexp()) / 4.0;
         for i in 0..4 {
             for j in 0..4 {
                 if i != j {

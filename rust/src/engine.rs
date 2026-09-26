@@ -9,6 +9,7 @@
 //! against the TS reference (`engine-logsub-parity.test.ts`).  The indel half
 //! `logIndel` and the moves follow in later slices.
 
+use crate::detm::DetMath;
 use crate::felsenstein::FelsensteinParams;
 use crate::felsenstein_probspace::{
     column_log_prob_probspace, column_log_profile_probspace_into, updown_column_probspace_into,
@@ -303,7 +304,7 @@ fn build_felsenstein_params(
             log_branch[c] = flat;
         }
     }
-    let log_pi: Vec<f64> = pi.iter().map(|&p| p.ln()).collect();
+    let log_pi: Vec<f64> = pi.iter().map(|&p| p.dln()).collect();
     let params = FelsensteinParams {
         alphabet_size: a,
         block_size: a,
@@ -417,7 +418,7 @@ fn build_felsenstein_params_mixture(
     let mut log_pi = vec![0.0f64; aug];
     for (bi, blk) in blocks.iter().enumerate() {
         for i in 0..a {
-            log_pi[bi * a + i] = (blk.weight * pi[i]).ln();
+            log_pi[bi * a + i] = (blk.weight * pi[i]).dln();
         }
     }
     let params = FelsensteinParams {
@@ -854,7 +855,7 @@ fn log_beta_density(x: f64, a: f64, b: f64) -> f64 {
         return NEG_INF;
     }
     let log_b = crate::gamma::log_gamma(a) + crate::gamma::log_gamma(b) - crate::gamma::log_gamma(a + b);
-    -log_b + (a - 1.0) * x.ln() + (b - 1.0) * (1.0 - x).ln()
+    -log_b + (a - 1.0) * x.dln() + (b - 1.0) * (1.0 - x).dln()
 }
 
 /// Log density of the Γ-shape α under the Exp(rate) prior — port of `ts/substmodels/gamma.ts
@@ -863,7 +864,7 @@ fn log_alpha_prior_exp(alpha: f64, rate: f64) -> f64 {
     if !(alpha > 0.0) {
         return NEG_INF;
     }
-    rate.ln() - rate * alpha
+    rate.dln() - rate * alpha
 }
 
 // ============================================================================
@@ -1113,7 +1114,7 @@ fn build_smide_emission_tables(q_row_major: &[f64], pi: &[f64], ell: f64, mix: M
     if mix.is_trivial() {
         let rev = ReversibleExp::new(&nalgebra::DMatrix::from_row_slice(a, a, q_row_major), pi);
         let le = rev.log_exp_at(ell); // ln(max(exp(Q·ell), 0)), A×A
-        let log_pi: Vec<f64> = pi.iter().map(|&p| if p > 0.0 { p.ln() } else { NEG_INF }).collect();
+        let log_pi: Vec<f64> = pi.iter().map(|&p| if p > 0.0 { p.dln() } else { NEG_INF }).collect();
         let mut log_sub = vec![0.0f64; a * a];
         for i in 0..a {
             for j in 0..a {
@@ -1134,7 +1135,7 @@ fn build_smide_emission_tables(q_row_major: &[f64], pi: &[f64], ell: f64, mix: M
     for (bi, blk) in blocks.iter().enumerate() {
         let le = block_log_exp_at(blk, q_row_major, pi, a, ell); // a×a row-major
         for i in 0..a {
-            let lpi = (blk.weight * pi[i]).ln();
+            let lpi = (blk.weight * pi[i]).dln();
             log_ins[bi * a + i] = lpi;
             for j in 0..a {
                 let v = le[i * a + j];
@@ -1242,7 +1243,7 @@ fn smide_traceback<R: FnMut() -> f64>(
         let mut acc = 0.0f64;
         let mut chosen = 0usize;
         for (idx, &lp) in log_probs.iter().enumerate() {
-            acc += (lp - log_sum).exp();
+            acc += (lp - log_sum).dexp();
             if r <= acc {
                 chosen = idx;
                 break;
@@ -1427,14 +1428,14 @@ fn gap_traceback<R: FnMut() -> f64>(
             // Fall back to the log matrix when the linear transition underflowed (issue #48 / PR #61):
             // ln(exp(logT)) round-trips a normal value but gives −∞ if exp(logT) underflowed to 0.
             let ln_or_logt = |st: usize| -> f64 {
-                let lin = logt[st][current as usize].exp();
-                if lin > 0.0 { lin.ln() } else { logt[st][current as usize] }
+                let lin = logt[st][current as usize].dexp();
+                if lin > 0.0 { lin.dln() } else { logt[st][current as usize] }
             };
             let lqd = log_gap_prob(logt, x_st as usize, d_st as usize, i_st as usize, d_st as usize, i - 1, j)
                 + ln_or_logt(d_st as usize);
             let lqi = log_gap_prob(logt, x_st as usize, i_st as usize, i_st as usize, d_st as usize, i, j - 1)
                 + ln_or_logt(i_st as usize);
-            (lqd - log_sum_exp(&[lqd, lqi])).exp()
+            (lqd - log_sum_exp(&[lqd, lqi])).dexp()
         };
         let prev = if rng() < p_delete { d_st } else { i_st };
         if prev == d_st {
@@ -1732,7 +1733,7 @@ fn pick_proportional_log<R: FnMut() -> f64>(rng: &mut R, log_w: &[f64]) -> i64 {
     if !z.is_finite() {
         return -1;
     }
-    let target = rng().ln() + z;
+    let target = rng().dln() + z;
     let mut acc = f64::NEG_INFINITY;
     for (t, &w) in log_w.iter().enumerate() {
         acc = log_sum_exp(&[acc, w]);
@@ -2640,7 +2641,7 @@ fn triad_forward(t: &[[f64; 13]; 13], output: &[u8]) -> Vec<[f64; 13]> {
 /// `ts/tkf.ts TriadForwardMatrix.traceback(rng)`: stochastic backward sampling of the reduced
 /// triad path.  Its OWN rng rule (distinct from smide_traceback): all-13 index-order enumeration,
 /// max-shift + logSumExp of the SHIFTED array, then the SUBTRACT-FROM-r loop with STRICT `<`
-/// (`while prev<13 && p[prev]<r { r−=p[prev]; prev+=1 }`), `logProb += p[prev].ln()` (log of the
+/// (`while prev<13 && p[prev]<r { r−=p[prev]; prev+=1 }`), `logProb += p[prev].dln()` (log of the
 /// exp'd probability).  ONE rng draw per step; `path_len + 1` draws total.
 fn triad_traceback<R: FnMut() -> f64>(
     log_f: &[[f64; 13]], t: &[[f64; 13]; 13], path_len: usize, rng: &mut R,
@@ -2663,7 +2664,7 @@ fn triad_traceback<R: FnMut() -> f64>(
         let norm = log_sum_exp(&shifted);
         let mut p_incoming = [0.0f64; 13];
         for i in 0..13 {
-            p_incoming[i] = (shifted[i] - norm).exp();
+            p_incoming[i] = (shifted[i] - norm).dexp();
         }
         let mut r = rng();
         let mut prev = 0usize;
@@ -2671,7 +2672,7 @@ fn triad_traceback<R: FnMut() -> f64>(
             r -= p_incoming[prev];
             prev += 1;
         }
-        log_prob += p_incoming[prev].ln();
+        log_prob += p_incoming[prev].dln();
         path.insert(0, prev as u8);
         state = prev;
         pos = prev_pos;
@@ -2705,7 +2706,7 @@ fn triad_restore_null_state<R: FnMut() -> f64>(
             let log_norm = log_add_exp(log_p_direct, log_p_indirect);
             let log_pk0 = if log_p_direct == NEG_INF { NEG_INF } else { log_p_direct - log_norm };
             let log_pk1 = if log_p_indirect == NEG_INF { NEG_INF } else { log_p_indirect - log_norm };
-            let pk0 = log_pk0.exp();
+            let pk0 = log_pk0.dexp();
             let idx = if rng() < pk0 { 0 } else { 1 };
             k = if idx == 0 { i } else { TRIAD_ID };
             log_prob += if idx == 0 { log_pk0 } else { log_pk1 };
@@ -3135,7 +3136,7 @@ fn align_branch_move(
     if !log_h1.is_finite() || !log_fwd.is_finite() {
         log_hr = f64::NEG_INFINITY;
     }
-    let accept_draw = child.random().ln();
+    let accept_draw = child.random().dln();
     // Post-accept length-cap flip (runner's respectsLengthCap on h_prime); draw consumed regardless.
     let accepted = accept_draw < log_hr && respects_length_cap(&h_prime, &caps);
     if accepted {
@@ -3228,7 +3229,7 @@ fn align_node_move(
     if !log_h1_deg.is_finite() || !log_h1_std.is_finite() || !log_fwd.is_finite() {
         log_hr = f64::NEG_INFINITY;
     }
-    let accept_draw = child.random().ln();
+    let accept_draw = child.random().dln();
     // Post-accept length-cap flip (runner's respectsLengthCap on h_prime); draw consumed regardless.
     let accepted = accept_draw < log_hr && respects_length_cap(&h_mx, &caps);
     if accepted {
@@ -3403,7 +3404,7 @@ fn align_subtree_move(
     if !sum_log_h1.is_finite() || !log_fwd.is_finite() {
         log_hr = f64::NEG_INFINITY;
     }
-    let accept_draw = child.random().ln();
+    let accept_draw = child.random().dln();
     // Post-accept length-cap flip (runner's respectsLengthCap on h_prime); draw consumed regardless.
     let accepted = accept_draw < log_hr && respects_length_cap(&history_prime, &caps);
     if accepted {
@@ -3607,15 +3608,15 @@ pub fn engine_align_nodes(
 /// `xs → ys`, summed over indel orderings — port of `ts/hmm.ts logGapProb`.
 /// `logt` is the 5×5 SMIDE log-transition; `i_st`/`d_st` the insert/delete states.
 fn log_gap_prob(logt: &[[f64; 5]; 5], xs: usize, ys: usize, i_st: usize, d_st: usize, i: usize, j: usize) -> f64 {
-    let a = logt[xs][ys].exp();
-    let b = logt[xs][i_st].exp();
-    let c = logt[xs][d_st].exp();
-    let f = logt[i_st][ys].exp();
-    let g = logt[i_st][i_st].exp();
-    let h = logt[i_st][d_st].exp();
-    let p = logt[d_st][ys].exp();
-    let q = logt[d_st][i_st].exp();
-    let r = logt[d_st][d_st].exp();
+    let a = logt[xs][ys].dexp();
+    let b = logt[xs][i_st].dexp();
+    let c = logt[xs][d_st].dexp();
+    let f = logt[i_st][ys].dexp();
+    let g = logt[i_st][i_st].dexp();
+    let h = logt[i_st][d_st].dexp();
+    let p = logt[d_st][ys].dexp();
+    let q = logt[d_st][i_st].dexp();
+    let r = logt[d_st][d_st].dexp();
     let gr = g * r;
     let z = if gr > 0.0 { h * q / gr } else { 0.0 };
     // Underflow guard (issue #48 / PR #61), ported bit-identically from ts/hmm.ts logGapProb.  The
@@ -3626,7 +3627,7 @@ fn log_gap_prob(logt: &[[f64; 5]; 5], xs: usize, ys: usize, i_st: usize, d_st: u
     // every non-degenerate input); otherwise assembled as the left-to-right sum of its factors' logs,
     // read from the log matrix wherever the linear value underflowed.  f64::MIN_POSITIVE == the TS
     // MIN_NORMAL_DOUBLE 2.2250738585072014e-308 — subnormal products take the log-sum path too.
-    let l_t = |u: usize, v: usize, lin: f64| -> f64 { if lin > 0.0 { lin.ln() } else { logt[u][v] } };
+    let l_t = |u: usize, v: usize, lin: f64| -> f64 { if lin > 0.0 { lin.dln() } else { logt[u][v] } };
     let la = l_t(xs, ys, a);
     let lb = l_t(xs, i_st, b);
     let lc = l_t(xs, d_st, c);
@@ -3638,7 +3639,7 @@ fn log_gap_prob(logt: &[[f64; 5]; 5], xs: usize, ys: usize, i_st: usize, d_st: u
     let lr = l_t(d_st, d_st, r);
     // Each product P: ln(P) while P >= MIN_POSITIVE, else the sum of its factor logs (left-to-right).
     let log_prod = |prod: f64, logs: &[f64]| -> f64 {
-        if prod >= f64::MIN_POSITIVE { prod.ln() } else { logs.iter().sum() }
+        if prod >= f64::MIN_POSITIVE { prod.dln() } else { logs.iter().sum() }
     };
     // k·log(x) is exactly 0 when k == 0 — never 0·(−∞) = NaN when x underflowed.
     let pow = |k: i64, logx: f64| -> f64 { if k == 0 { 0.0 } else { k as f64 * logx } };
@@ -3648,19 +3649,19 @@ fn log_gap_prob(logt: &[[f64; 5]; 5], xs: usize, ys: usize, i_st: usize, d_st: u
         return log_prod(c * p, &[lc, lp]) + pow(i as i64 - 1, lr);
     }
     let (ii, jj) = (i as i64, j as i64);
-    let log_z = z.ln();
+    let log_z = z.dln();
     let cross = b * h * p + c * q * f;
-    let log_cross = if cross >= f64::MIN_POSITIVE { cross.ln() } else { log_sum_exp(&[lb + lh + lp, lc + lq + lf]) };
+    let log_cross = if cross >= f64::MIN_POSITIVE { cross.dln() } else { log_sum_exp(&[lb + lh + lp, lc + lq + lf]) };
     let t1 = if j > 1 {
         log_hypergeom_2f1(1 - ii, 2 - jj, 2, z)
-            + log_prod(z * (j as f64 - 1.0) * b * r * f, &[log_z, (j as f64 - 1.0).ln(), lb, lr, lf])
+            + log_prod(z * (j as f64 - 1.0) * b * r * f, &[log_z, (j as f64 - 1.0).dln(), lb, lr, lf])
     } else {
         NEG_INF
     };
     let t2 = log_hypergeom_2f1(1 - ii, 1 - jj, 1, z) + log_cross;
     let t3 = if i > 1 {
         log_hypergeom_2f1(2 - ii, 1 - jj, 2, z)
-            + log_prod(z * (i as f64 - 1.0) * c * g * p, &[log_z, (i as f64 - 1.0).ln(), lc, lg, lp])
+            + log_prod(z * (i as f64 - 1.0) * c * g * p, &[log_z, (i as f64 - 1.0).dln(), lc, lg, lp])
     } else {
         NEG_INF
     };
@@ -3849,7 +3850,7 @@ pub fn engine_branch_slide_chain(
             let new_ll =
                 log_sub_history(&h, q_row_major, pi) + log_indel_history(&h, lambda, mu, r);
             let log_accept = new_ll - cur_ll; // logHR(0) + (newLL − curLL) + prior(0)
-            let accept_draw = rng.random().ln();
+            let accept_draw = rng.random().dln();
             let accepted = accept_draw < log_accept;
             if accepted {
                 cur_ll = new_ll;
@@ -3879,7 +3880,7 @@ pub fn engine_branch_slide_chain(
 /// for every branch + the proposal log-Hastings-ratio `nBranches·logAlpha`.
 fn tree_scale(h: &History, rng: &mut MersenneTwister, log_scale_bound: f64) -> (Vec<(BranchKey, f64)>, f64) {
     let log_alpha = (rng.random() * 2.0 - 1.0) * log_scale_bound;
-    let alpha = log_alpha.exp();
+    let alpha = log_alpha.dexp();
     let changes: Vec<(BranchKey, f64)> = h.branch_length.iter().map(|(&bk, &l)| (bk, l * alpha)).collect();
     let n_branches = h.tree.len() as f64;
     (changes, n_branches * log_alpha)
@@ -3894,7 +3895,7 @@ fn log_bl_prior(h: &History, rate: Option<f64>) -> f64 {
         Some(x) => x,
         None => return 0.0,
     };
-    let log_rate = rate.ln();
+    let log_rate = rate.dln();
     let mut s = 0.0;
     // Sum in CANONICAL sorted-BranchKey order (NOT FxHashMap iteration order) so the sum is
     // content-determined + bit-identical to the TS `exponentialBranchLengthPrior` (canonicalized to
@@ -3925,7 +3926,7 @@ fn log_indel_rates_prior(lam: f64, mu: f64, r: f64, h: Option<f64>) -> f64 {
     if !(lam > 0.0 && mu > 0.0 && kappa > 0.0 && kappa < 1.0 && r > 0.0 && r < 1.0) {
         return f64::NEG_INFINITY;
     }
-    h.ln() - h * lam + lam.ln() - 2.0 * mu.ln()
+    h.dln() - h * lam + lam.dln() - 2.0 * mu.dln()
 }
 
 /// The LIKELIHOOD only (`logSub + logIndel`) — the quantity the runner CARRIES as `currentLL`
@@ -3975,7 +3976,7 @@ fn engine_prior(
 fn sample_normal(rng: &mut MersenneTwister) -> f64 {
     let u1 = rng.random().max(1e-300);
     let u2 = rng.random();
-    (-2.0 * u1.ln()).sqrt() * (2.0 * std::f64::consts::PI * u2).cos()
+    (-2.0 * u1.dln()).sqrt() * (2.0 * std::f64::consts::PI * u2).dcos()
 }
 
 /// Standard-normal by Box-Muller, byte-identical to `ts/mcmc-runner.ts standardNormal` — the
@@ -3988,13 +3989,13 @@ fn standard_normal<R: FnMut() -> f64>(rng: &mut R) -> f64 {
     while u <= 0.0 {
         u = rng();
     }
-    (-2.0 * u.ln()).sqrt() * (2.0 * std::f64::consts::PI * rng()).cos()
+    (-2.0 * u.dln()).sqrt() * (2.0 * std::f64::consts::PI * rng()).dcos()
 }
 
 /// Port of `ts/mcmc-runner.ts logNormalMultiplierSample`: `source·exp(σ·standard_normal())` — the
 /// reattachMTM resampled-pendant proposal (`ℓ_mx = ℓ_jx·exp(σ·N)`).  1 pendant draw (via standard_normal).
 fn log_normal_multiplier_sample<R: FnMut() -> f64>(rng: &mut R, source: f64, sigma: f64) -> f64 {
-    source * (sigma * standard_normal(rng)).exp()
+    source * (sigma * standard_normal(rng)).dexp()
 }
 
 /// Port of `ts/mcmc-runner.ts logNormalMultiplierLogDensity`: `log q(target | source)` for
@@ -4004,8 +4005,8 @@ fn log_normal_multiplier_log_density(target: f64, source: f64, sigma: f64) -> f6
     if !(target > 0.0) || !(source > 0.0) {
         return NEG_INF;
     }
-    let z = (target.ln() - source.ln()) / sigma;
-    -target.ln() - sigma.ln() - 0.5 * (2.0 * std::f64::consts::PI).ln() - 0.5 * z * z
+    let z = (target.dln() - source.dln()) / sigma;
+    -target.dln() - sigma.dln() - 0.5 * (2.0 * std::f64::consts::PI).dln() - 0.5 * z * z
 }
 
 /// Validation entry: the logNormal-multiplier pendant sample (fresh MT19937 `seed`) + its reverse
@@ -4027,21 +4028,21 @@ const SIGMA_INDEL: f64 = 0.3;
 /// `s=e^{σz}`; 4 = r), a port of the three `IndelSlideOperator` `step` strategies.  Returns
 /// the proposed `[λ,μ,r]` and the proposal Hastings ratio (the transform Jacobian).
 fn indel_axis_step(axis: u8, lam: f64, mu: f64, r: f64, z: f64, sigma: f64) -> ([f64; 3], f64) {
-    let lg = |x: f64| (x / (1.0 - x)).ln();
-    let expit = |y: f64| 1.0 / (1.0 + (-y).exp());
+    let lg = |x: f64| (x / (1.0 - x)).dln();
+    let expit = |y: f64| 1.0 / (1.0 + (-y).dexp());
     match axis {
         2 => {
             let kappa = lam / mu;
             let kn = expit(lg(kappa) + sigma * z);
-            ([kn * mu, mu, r], ((kn * (1.0 - kn)) / (kappa * (1.0 - kappa))).ln())
+            ([kn * mu, mu, r], ((kn * (1.0 - kn)) / (kappa * (1.0 - kappa))).dln())
         }
         3 => {
-            let s = (sigma * z).exp();
-            ([lam * s, mu * s, r], 2.0 * s.ln())
+            let s = (sigma * z).dexp();
+            ([lam * s, mu * s, r], 2.0 * s.dln())
         }
         _ => {
             let rn = expit(lg(r) + sigma * z);
-            ([lam, mu, rn], ((rn * (1.0 - rn)) / (r * (1.0 - r))).ln())
+            ([lam, mu, rn], ((rn * (1.0 - rn)) / (r * (1.0 - r))).dln())
         }
     }
 }
@@ -4067,7 +4068,7 @@ fn apply_score_accept(
     let new_ll = engine_likelihood(h, q, pi, lambda, mu, r, sub.mix);
     let new_prior = engine_prior(h, lambda, mu, r, bl_prior_rate, indel_prior_h, sub, gtr);
     let log_accept = hr + (new_ll - cur_ll) + (new_prior - cur_prior);
-    let accept_draw = rng.random().ln();
+    let accept_draw = rng.random().dln();
     // treeScale/branchSlide change only branch lengths ⇒ respectsLengthCap can trip only on the
     // branch-length cap (seqLen unchanged); applied post-accept exactly as the runner does.
     let accepted = accept_draw < log_accept && respects_length_cap(h, &caps);
@@ -4235,16 +4236,16 @@ fn pull_up_log_via_prob(log_mat: &[f64], log_vec: &[f64], a: usize) -> Vec<f64> 
         vec_prob[t] = if log_vec[t] == f64::NEG_INFINITY {
             0.0
         } else {
-            (log_vec[t] - vmax).exp()
+            (log_vec[t] - vmax).dexp()
         };
     }
     let mut out = vec![0.0f64; a];
     for s in 0..a {
         let mut msg = 0.0f64;
         for t in 0..a {
-            msg += log_mat[s * a + t].exp() * vec_prob[t];
+            msg += log_mat[s * a + t].dexp() * vec_prob[t];
         }
-        out[s] = if msg > 0.0 { msg.ln() + vmax } else { f64::NEG_INFINITY };
+        out[s] = if msg > 0.0 { msg.dln() + vmax } else { f64::NEG_INFINITY };
     }
     out
 }
@@ -4669,8 +4670,8 @@ fn prune_graft_move(
     let l_lm = child.random() * len_ln;
     let l_mx = len_jx;
     // inherited-pendant scalar densities: logQ = q(l_mx|lPend)/lenLn = −ln(lenLn) (q=0 inherited).
-    let log_q = -(len_ln.ln());
-    let log_q_tilde = -(len_ik.ln());
+    let log_q = -(len_ln.dln());
+    let log_q_tilde = -(len_ik.dln());
     // 3. forward breakdown (SamplePaths + SampleMidpoint draws; includes the over-length guard).
     let bd = prune_graft_forward(child, i, j, x, l, n, history, l_lm, l_mx, q, pi, lambda, mu, r_frag, sub.mix, caps);
     // reattachWeight (shared with reattachMtm): W = (logLHPrime − alignFwd) + prior(H') + destLiftSum
@@ -4685,7 +4686,7 @@ fn prune_graft_move(
         return (MT, NEG_INF, false);
     }
     // 4. select k* ∝ W (K=1 ⇒ always index 0) — 1 draw (consumed even though the pick is forced).
-    let _target_sel = child.random().ln() + log_zf;
+    let _target_sel = child.random().dln() + log_zf;
     // star = the single candidate; bd.valid ⇒ (logZF finite already implies it).
     // reverse reference set (K−1=0 trials): refWs = [logWHome]; uniform ⇒ logAttach = 0.
     let log_zr = log_w_home;
@@ -4704,7 +4705,7 @@ fn prune_graft_move(
     let log_a = log_zf - log_zr + log_attach; // + hook(=0)
     // 5. accept — 1 draw (kernelAccept: acceptDraw < logA), then the post-accept length-cap flip
     //    (runner's respectsLengthCap on h_prime; the accept draw is consumed regardless).
-    let accept_draw = child.random().ln();
+    let accept_draw = child.random().dln();
     let accepted = accept_draw < log_a && respects_length_cap(&bd.h_prime, &caps);
     if accepted {
         *history = bd.h_prime;
@@ -4754,8 +4755,8 @@ fn reattach_mtm_move(
             + *history.branch_length.get(&make_branch_key(j, k)).unwrap();
         let l_lm = child.random() * len_ln;
         let l_mx = log_normal_multiplier_sample(&mut || child.random(), len_pend, pendant_sigma);
-        let log_q = log_normal_multiplier_log_density(l_mx, len_pend, pendant_sigma) - len_ln.ln();
-        let log_q_tilde = log_normal_multiplier_log_density(len_pend, l_mx, pendant_sigma) - len_merge.ln();
+        let log_q = log_normal_multiplier_log_density(l_mx, len_pend, pendant_sigma) - len_ln.dln();
+        let log_q_tilde = log_normal_multiplier_log_density(len_pend, l_mx, pendant_sigma) - len_merge.dln();
         let bd = prune_graft_align_forward(child, i, j, x, l, n, history, l_lm, l_mx, q, pi, lambda, mu, r_frag, sub.mix, caps);
         let prior_prime = if bd.valid { log_bl_prior(&bd.h_prime, bl_prior_rate) } else { 0.0 };
         let (log_w, log_w_home) = reattach_weight(&bd, prior_prime, prior_hist, log_q, log_q_tilde);
@@ -4767,7 +4768,7 @@ fn reattach_mtm_move(
         return (MT, NEG_INF, false); // rejectP (no select/accept draw)
     }
     // ── MTM select k* ∝ W (1 draw).
-    let target_sel = child.random().ln() + log_zf;
+    let target_sel = child.random().dln() + log_zf;
     let mut acc = NEG_INF;
     let mut star_idx = fwd.len() - 1;
     for t in 0..fwd.len() {
@@ -4814,8 +4815,8 @@ fn reattach_mtm_move(
             + *h_prime.branch_length.get(&make_branch_key(j, kr)).unwrap();
         let l_lm_r = child.random() * len_ln_r;
         let l_mx_r = log_normal_multiplier_sample(&mut || child.random(), len_pend_r, pendant_sigma);
-        let log_q_r = log_normal_multiplier_log_density(l_mx_r, len_pend_r, pendant_sigma) - len_ln_r.ln();
-        let log_q_tilde_r = log_normal_multiplier_log_density(len_pend_r, l_mx_r, pendant_sigma) - len_merge_r.ln();
+        let log_q_r = log_normal_multiplier_log_density(l_mx_r, len_pend_r, pendant_sigma) - len_ln_r.dln();
+        let log_q_tilde_r = log_normal_multiplier_log_density(len_pend_r, l_mx_r, pendant_sigma) - len_merge_r.dln();
         let bd_r = prune_graft_align_forward(child, ir, j, x, lr, nr, &h_prime, l_lm_r, l_mx_r, q, pi, lambda, mu, r_frag, sub.mix, caps);
         let prior_prime_r = if bd_r.valid { log_bl_prior(&bd_r.h_prime, bl_prior_rate) } else { 0.0 };
         let (log_w_r, _) = reattach_weight(&bd_r, prior_prime_r, prior_hist_hp, log_q_r, log_q_tilde_r);
@@ -4826,7 +4827,7 @@ fn reattach_mtm_move(
         return (MT, NEG_INF, false); // select consumed, no accept draw
     }
     let log_a = log_zf - log_zr + log_attach; // + hook(=0)
-    let accept_draw = child.random().ln();
+    let accept_draw = child.random().dln();
     let accepted = accept_draw < log_a && respects_length_cap(&h_prime, &caps);
     if accepted {
         *history = h_prime;
@@ -4953,8 +4954,8 @@ fn nni_move_impl(
         + *history.branch_length.get(&make_branch_key(j, k)).unwrap();
     let l_lm = child.random() * len_ln;
     let l_mx = len_jx;
-    let log_q = -(len_ln.ln()); // inherited pendant ⇒ q(l_mx)=0
-    let log_q_tilde = -(len_ik.ln());
+    let log_q = -(len_ln.dln()); // inherited pendant ⇒ q(l_mx)=0
+    let log_q_tilde = -(len_ik.dln());
     // 3. forward breakdown — realigning (NNIA, not downgraded) vs non-realigning (NNI, or NNIA downgraded).
     let bd = if use_realign {
         prune_graft_align_forward(child, i, j, x, l, n, history, l_lm, l_mx, q, pi, lambda, mu, r_frag, sub.mix, caps)
@@ -4969,7 +4970,7 @@ fn nni_move_impl(
         return (mt, NEG_INF, false); // no select/accept draw
     }
     // 4. MTM select k* ∝ W (K=1 ⇒ index 0) — 1 draw (consumed even though forced).
-    let _target_sel = child.random().ln() + log_zf;
+    let _target_sel = child.random().dln() + log_zf;
     let log_zr = log_w_home;
     if !log_zr.is_finite() {
         return (mt, NEG_INF, false); // select consumed, no accept draw
@@ -4981,7 +4982,7 @@ fn nni_move_impl(
     }
     let log_a = log_zf - log_zr; // + logAttach(=0) + hook(=0)
     // 5. accept — 1 draw, then the post-accept length-cap flip.
-    let accept_draw = child.random().ln();
+    let accept_draw = child.random().dln();
     let accepted = accept_draw < log_a && respects_length_cap(&bd.h_prime, &caps);
     if accepted {
         *history = bd.h_prime;
@@ -5198,7 +5199,7 @@ impl EngineState {
                     continue; // ts: `if (w.proposed === 0) continue;`
                 }
                 let rate = accepted as f64 / proposed as f64;
-                self.indel_sigma[ax] = (self.indel_sigma[ax] * (rate - 0.44).exp()).clamp(1e-3, 5.0);
+                self.indel_sigma[ax] = (self.indel_sigma[ax] * (rate - 0.44).dexp()).clamp(1e-3, 5.0);
                 self.indel_window[ax] = (0, 0);
             }
             // GTR freq/exch adaptation (ports of gtr-blockgibbs.ts FreqBlockOperator.adapt /
@@ -5208,7 +5209,7 @@ impl EngineState {
                 let (fp, fa) = gm.freq_win;
                 if fp > 0 {
                     let rate = fa as f64 / fp as f64;
-                    gm.freq_s = (gm.freq_s * (0.4 * (0.30 - rate)).exp()).clamp(2.0, 5000.0);
+                    gm.freq_s = (gm.freq_s * (0.4 * (0.30 - rate)).dexp()).clamp(2.0, 5000.0);
                     gm.freq_n_adapt += 1;
                     if gm.freq_n_adapt % 4 == 0 {
                         let tput = gm.freq_k as f64 * rate;
@@ -5229,7 +5230,7 @@ impl EngineState {
                     let rate = ea as f64 / ep as f64;
                     let a = gm.freq.len();
                     let num_pairs = (a * (a - 1) / 2) as i64;
-                    gm.exch_k = ((gm.exch_k as f64 * (0.5 * (rate - 0.30)).exp()).round() as i64)
+                    gm.exch_k = ((gm.exch_k as f64 * (0.5 * (rate - 0.30)).dexp()).round() as i64)
                         .clamp(1, num_pairs.max(1)) as usize;
                     gm.exch_win = (0, 0);
                 }
@@ -5402,7 +5403,7 @@ impl EngineState {
                 let cur_prior = engine_prior(history, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, ga);
                 let new_prior = engine_prior(history, nlam, nmu, nr, *bl_prior_rate, indel_h, sub_snap, ga);
                 let log_accept = op_log_hr + (new_ll - *cur_ll) + (new_prior - cur_prior);
-                let accept_draw = rng.random().ln();
+                let accept_draw = rng.random().dln();
                 // Post-accept length-cap flip (runner's respectsLengthCap on the structurally-unchanged
                 // history — matters only if the current history already violates a cap).
                 let accepted = accept_draw < log_accept && respects_length_cap(history, &caps);
@@ -5421,10 +5422,10 @@ impl EngineState {
                 let sm = sub_snap.moves.unwrap();
                 let cur_p = sub_snap.mix.p_inv;
                 let z = sample_normal(rng);
-                let u = (cur_p / (1.0 - cur_p)).ln() + sm.p_inv_sigma * z;
-                let new_p = 1.0 / (1.0 + (-u).exp());
+                let u = (cur_p / (1.0 - cur_p)).dln() + sm.p_inv_sigma * z;
+                let new_p = 1.0 / (1.0 + (-u).dexp());
                 let op_log_hr =
-                    new_p.ln() + (1.0 - new_p).ln() - cur_p.ln() - (1.0 - cur_p).ln();
+                    new_p.dln() + (1.0 - new_p).dln() - cur_p.dln() - (1.0 - cur_p).dln();
                 let new_sub = SubModel {
                     mix: MixtureCfg { p_inv: new_p, ..sub_snap.mix },
                     moves: sub_snap.moves,
@@ -5436,7 +5437,7 @@ impl EngineState {
                 let cur_prior = engine_prior(history, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, ga);
                 let new_prior = engine_prior(history, *lambda, *mu, *r, *bl_prior_rate, indel_h, new_sub, ga);
                 let log_accept = op_log_hr + (new_ll - *cur_ll) + (new_prior - cur_prior);
-                let accept_draw = rng.random().ln();
+                let accept_draw = rng.random().dln();
                 let accepted = accept_draw < log_accept && respects_length_cap(history, &caps);
                 if accepted {
                     sub.mix.p_inv = new_p;
@@ -5450,8 +5451,8 @@ impl EngineState {
                 let sm = sub_snap.moves.unwrap();
                 let cur_alpha = sub_snap.mix.gamma_alpha;
                 let z = sample_normal(rng);
-                let new_alpha = cur_alpha * (sm.alpha_sigma * z).exp();
-                let op_log_hr = (new_alpha / cur_alpha).ln();
+                let new_alpha = cur_alpha * (sm.alpha_sigma * z).dexp();
+                let op_log_hr = (new_alpha / cur_alpha).dln();
                 let new_sub = SubModel {
                     mix: MixtureCfg { gamma_alpha: new_alpha, ..sub_snap.mix },
                     moves: sub_snap.moves,
@@ -5463,7 +5464,7 @@ impl EngineState {
                 let cur_prior = engine_prior(history, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, ga);
                 let new_prior = engine_prior(history, *lambda, *mu, *r, *bl_prior_rate, indel_h, new_sub, ga);
                 let log_accept = op_log_hr + (new_ll - *cur_ll) + (new_prior - cur_prior);
-                let accept_draw = rng.random().ln();
+                let accept_draw = rng.random().dln();
                 let accepted = accept_draw < log_accept && respects_length_cap(history, &caps);
                 if accepted {
                     sub.mix.gamma_alpha = new_alpha;
@@ -5503,7 +5504,7 @@ impl EngineState {
                 let cur_prior = engine_prior(history, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, Some((&gm.exch, &gm.freq, a_rho, b_rho, gm.a_pi)));
                 let new_prior = engine_prior(history, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, Some((&exch_new, &gm.freq, a_rho, b_rho, gm.a_pi)));
                 let log_accept = op_log_hr + (new_ll - *cur_ll) + (new_prior - cur_prior);
-                let accept_draw = rng.random().ln();
+                let accept_draw = rng.random().dln();
                 let accepted = accept_draw < log_accept && respects_length_cap(history, &caps);
                 if accepted {
                     gm.exch = exch_new;
@@ -5541,7 +5542,7 @@ impl EngineState {
                 let cur_prior = engine_prior(history, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, Some((gm.exch.as_slice(), pi.as_slice(), gm.a_rho, gm.b_rho, a_pi)));
                 let new_prior = engine_prior(history, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, Some((gm.exch.as_slice(), pi_new.as_slice(), gm.a_rho, gm.b_rho, a_pi)));
                 let log_accept = op_log_hr + (new_ll - *cur_ll) + (new_prior - cur_prior);
-                let accept_draw = rng.random().ln();
+                let accept_draw = rng.random().dln();
                 let accepted = accept_draw < log_accept && respects_length_cap(history, &caps);
                 if accepted {
                     gm.freq = pi_new.clone();
@@ -5659,7 +5660,7 @@ mod tests {
         let mut t = [[NEG_INF; 5]; 5];
         for u in [ST_M as usize, ST_I as usize, ST_D as usize] {
             for v in [ST_M as usize, ST_I as usize, ST_D as usize] {
-                t[u][v] = lin[u][v].ln();
+                t[u][v] = lin[u][v].dln();
             }
         }
         t
@@ -5693,14 +5694,14 @@ mod tests {
         let logt = extreme_logt();
         let (i, j, current) = (3usize, 3usize, ST_M as usize);
         let ln_or_logt = |st: usize| {
-            let lin = logt[st][current].exp();
-            if lin > 0.0 { lin.ln() } else { logt[st][current] }
+            let lin = logt[st][current].dexp();
+            if lin > 0.0 { lin.dln() } else { logt[st][current] }
         };
         let lqd = log_gap_prob(&logt, ST_M as usize, ST_D as usize, ST_I as usize, ST_D as usize, i - 1, j)
             + ln_or_logt(ST_D as usize);
         let lqi = log_gap_prob(&logt, ST_M as usize, ST_I as usize, ST_I as usize, ST_D as usize, i, j - 1)
             + ln_or_logt(ST_I as usize);
-        let p = (lqd - log_sum_exp(&[lqd, lqi])).exp();
+        let p = (lqd - log_sum_exp(&[lqd, lqi])).dexp();
         assert!(p.is_finite() && p > 0.0 && p < 1.0, "pDelete not in (0,1): {p}");
     }
 
@@ -5946,7 +5947,7 @@ mod tests {
     #[test]
     fn log_indel_rates_prior_matches_closed_form() {
         let (lam, mu, r, h): (f64, f64, f64, f64) = (0.08, 0.10, 0.4, 1.5);
-        let expect = h.ln() - h * lam + lam.ln() - 2.0 * mu.ln();
+        let expect = h.dln() - h * lam + lam.dln() - 2.0 * mu.dln();
         assert!((log_indel_rates_prior(lam, mu, r, Some(h)) - expect).abs() < 1e-13);
         assert_eq!(log_indel_rates_prior(lam, mu, r, None), 0.0);
         assert_eq!(log_indel_rates_prior(0.12, 0.10, r, Some(h)), f64::NEG_INFINITY); // κ>1
@@ -5969,7 +5970,7 @@ mod tests {
         };
         let h = History::from_data(&d);
         let rate: f64 = 2.5;
-        let expect = (rate.ln() - rate * 0.3) + (rate.ln() - rate * 0.7);
+        let expect = (rate.dln() - rate * 0.3) + (rate.dln() - rate * 0.7);
         assert!((log_bl_prior(&h, Some(rate)) - expect).abs() < 1e-13);
         assert_eq!(log_bl_prior(&h, None), 0.0);
         // A non-positive branch length ⇒ −∞.

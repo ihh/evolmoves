@@ -18,6 +18,7 @@
 //!
 //! Bit-for-bit parity with TS at f64 precision is required.
 
+use crate::detm::DetMath;
 use crate::envelope::{Envelope, STATE_D, STATE_E, STATE_I, STATE_M, STATE_S};
 use crate::hmm::{LogProfile, LogTrans5};
 use crate::math::{log_add_exp, log_sum_exp, NEG_INF};
@@ -603,7 +604,7 @@ fn sample_categorical<R: FnMut() -> f64>(log_weights: &[f64], rng: &mut R) -> (u
     let mut acc = 0.0;
     let mut chosen = 0;
     for (idx, &lw) in log_weights.iter().enumerate() {
-        acc += (lw - lz).exp();
+        acc += (lw - lz).dexp();
         chosen = idx;
         if r <= acc {
             break;
@@ -938,12 +939,12 @@ mod tests {
     fn empty_descendant_path_is_S_to_Dx_to_E() {
         let alphabet_size = 2;
         let mut log_trans = [[NEG_INF; 5]; 5];
-        log_trans[STATE_S as usize][STATE_D as usize] = (0.1_f64).ln();
-        log_trans[STATE_D as usize][STATE_D as usize] = (0.3_f64).ln();
-        log_trans[STATE_D as usize][STATE_E as usize] = (0.1_f64).ln();
-        let log_sub = vec![(0.5_f64).ln(); alphabet_size * alphabet_size];
-        let log_ins = vec![(0.5_f64).ln(); alphabet_size];
-        let log_del = vec![(0.5_f64).ln(); alphabet_size];
+        log_trans[STATE_S as usize][STATE_D as usize] = (0.1_f64).dln();
+        log_trans[STATE_D as usize][STATE_D as usize] = (0.3_f64).dln();
+        log_trans[STATE_D as usize][STATE_E as usize] = (0.1_f64).dln();
+        let log_sub = vec![(0.5_f64).dln(); alphabet_size * alphabet_size];
+        let log_ins = vec![(0.5_f64).dln(); alphabet_size];
+        let log_del = vec![(0.5_f64).dln(); alphabet_size];
         let x: LogProfile = vec![
             vec![0.0, NEG_INF], // sym 0
             vec![NEG_INF, 0.0], // sym 1
@@ -962,9 +963,9 @@ mod tests {
             alphabet_size,
         );
         // Internal: log(0.1) + 2·log(0.3) + log(0.1).
-        let expected_internal = (0.1_f64).ln() + 2.0 * (0.3_f64).ln() + (0.1_f64).ln();
+        let expected_internal = (0.1_f64).dln() + 2.0 * (0.3_f64).dln() + (0.1_f64).dln();
         // logDelTotal: 3 × log(0.5).
-        let expected_log_del_total = 3.0 * (0.5_f64).ln();
+        let expected_log_del_total = 3.0 * (0.5_f64).dln();
         let expected = expected_internal + expected_log_del_total;
         let got = fwd.get_log_forward();
         assert!(
@@ -983,12 +984,12 @@ mod tests {
     fn empty_ancestor_path_is_S_to_Iy_to_E() {
         let alphabet_size = 2;
         let mut log_trans = [[NEG_INF; 5]; 5];
-        log_trans[STATE_S as usize][STATE_I as usize] = (0.1_f64).ln();
-        log_trans[STATE_I as usize][STATE_I as usize] = (0.3_f64).ln();
-        log_trans[STATE_I as usize][STATE_E as usize] = (0.1_f64).ln();
-        let log_sub = vec![(0.5_f64).ln(); alphabet_size * alphabet_size];
-        let log_ins = vec![(0.5_f64).ln(); alphabet_size];
-        let log_del = vec![(0.5_f64).ln(); alphabet_size];
+        log_trans[STATE_S as usize][STATE_I as usize] = (0.1_f64).dln();
+        log_trans[STATE_I as usize][STATE_I as usize] = (0.3_f64).dln();
+        log_trans[STATE_I as usize][STATE_E as usize] = (0.1_f64).dln();
+        let log_sub = vec![(0.5_f64).dln(); alphabet_size * alphabet_size];
+        let log_ins = vec![(0.5_f64).dln(); alphabet_size];
+        let log_del = vec![(0.5_f64).dln(); alphabet_size];
         let x: LogProfile = Vec::new();
         let y: LogProfile = vec![
             vec![0.0, NEG_INF], // sym 0
@@ -1006,9 +1007,9 @@ mod tests {
             alphabet_size,
         );
         // Internal: log(0.1) + log(0.3) + log(0.1) (= S→I + I→I + I→E).
-        let expected_internal = (0.1_f64).ln() + (0.3_f64).ln() + (0.1_f64).ln();
+        let expected_internal = (0.1_f64).dln() + (0.3_f64).dln() + (0.1_f64).dln();
         // logInsTotal: 2 × log(0.5).
-        let expected_log_ins_total = 2.0 * (0.5_f64).ln();
+        let expected_log_ins_total = 2.0 * (0.5_f64).dln();
         let expected = expected_internal + expected_log_ins_total;
         let got = fwd.get_log_forward();
         assert!(
@@ -1031,9 +1032,9 @@ mod tests {
         log_trans[STATE_S as usize][STATE_M as usize] = 0.0;
         log_trans[STATE_M as usize][STATE_E as usize] = 0.0;
         // Emission: M emits any pair with prob 0.5, ins/del = 0.5 too.
-        let log_sub = vec![(0.5_f64).ln(); alphabet_size * alphabet_size];
-        let log_ins = vec![(0.5_f64).ln(); alphabet_size];
-        let log_del = vec![(0.5_f64).ln(); alphabet_size];
+        let log_sub = vec![(0.5_f64).dln(); alphabet_size * alphabet_size];
+        let log_ins = vec![(0.5_f64).dln(); alphabet_size];
+        let log_del = vec![(0.5_f64).dln(); alphabet_size];
         // x = [point mass on symbol 0], y = [point mass on symbol 0].
         let x = vec![vec![0.0, NEG_INF]];
         let y = vec![vec![0.0, NEG_INF]];
@@ -1054,7 +1055,7 @@ mod tests {
         //   odds = sub(0,0) / (del(0) * ins(0)) = 0.5 / (0.5 * 0.5) = 2
         // internal forward = log(2) + log(1) = log(2)
         // total = log(2) + log(0.5) + log(0.5) = log(0.5)
-        let expected = (0.5_f64).ln();
+        let expected = (0.5_f64).dln();
         let got = fwd.get_log_forward();
         assert!(
             (got - expected).abs() < 1e-12,
@@ -1088,21 +1089,21 @@ mod tests {
             STATE_D as usize,
             STATE_E as usize,
         );
-        lt[s][m] = stay.ln();
-        lt[s][ii] = tp.ln();
-        lt[s][d] = tp.ln();
-        lt[s][e] = tp.ln();
-        lt[m][m] = stay.ln();
-        lt[m][ii] = tp.ln();
-        lt[m][d] = tp.ln();
-        lt[m][e] = tp.ln();
-        lt[ii][m] = tp.ln();
-        lt[ii][ii] = stay.ln();
-        lt[ii][d] = tp.ln();
-        lt[ii][e] = tp.ln();
-        lt[d][m] = tp.ln();
-        lt[d][d] = (stay + tp).ln(); // D→I disallowed
-        lt[d][e] = tp.ln();
+        lt[s][m] = stay.dln();
+        lt[s][ii] = tp.dln();
+        lt[s][d] = tp.dln();
+        lt[s][e] = tp.dln();
+        lt[m][m] = stay.dln();
+        lt[m][ii] = tp.dln();
+        lt[m][d] = tp.dln();
+        lt[m][e] = tp.dln();
+        lt[ii][m] = tp.dln();
+        lt[ii][ii] = stay.dln();
+        lt[ii][d] = tp.dln();
+        lt[ii][e] = tp.dln();
+        lt[d][m] = tp.dln();
+        lt[d][d] = (stay + tp).dln(); // D→I disallowed
+        lt[d][e] = tp.dln();
         let sub: [f64; 16] = [
             0.1, 0.0, 0.15, 0.0, //
             0.0, 0.175, 0.0, 0.075, //
@@ -1111,10 +1112,10 @@ mod tests {
         ];
         let log_sub: Vec<f64> = sub
             .iter()
-            .map(|&v| if v > 0.0 { v.ln() } else { NEG_INF })
+            .map(|&v| if v > 0.0 { v.dln() } else { NEG_INF })
             .collect();
-        let log_ins = vec![(0.25_f64).ln(); 4];
-        let log_del = vec![(0.25_f64).ln(); 4];
+        let log_ins = vec![(0.25_f64).dln(); 4];
+        let log_del = vec![(0.25_f64).dln(); 4];
         (lt, log_sub, log_ins, log_del)
     }
 
@@ -1231,14 +1232,14 @@ mod tests {
             *counts.entry(path.clone()).or_insert(0) += 1;
             lps.insert(path, lp);
         }
-        let total: f64 = lps.values().map(|lp| lp.exp()).sum();
+        let total: f64 = lps.values().map(|lp| lp.dexp()).sum();
         assert!(total <= 1.0 + 1e-9, "Σ exp(logProb) = {total} > 1");
         assert!(total > 0.9, "Σ exp(logProb) = {total} too small (coverage)");
         for (p, &cnt) in counts.iter() {
             if cnt < 100 {
                 continue;
             }
-            let prob = lps[p].exp();
+            let prob = lps[p].dexp();
             let freq = cnt as f64 / n as f64;
             let se = (prob * (1.0 - prob) / n as f64).sqrt();
             assert!(

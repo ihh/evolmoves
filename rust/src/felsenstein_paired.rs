@@ -23,6 +23,7 @@
 //! observations and
 //!   log p_pair(c_i, c_j) = log p_single(c_i; Q₁) + log p_single(c_j; Q₂).
 
+use crate::detm::DetMath;
 use crate::math::{log_sum_exp, Real};
 use crate::matexp::ReversibleExp;
 use crate::submat::{DenseRateMatrix, RateMatrix};
@@ -75,7 +76,7 @@ pub fn build_pair_rate_matrix(
     let mut kern = vec![0.0_f64; k2];
     for a in 0..k {
         for b in 0..k {
-            kern[a * k + b] = pi1[a] * pi2[b] * (-h[a * k + b]).exp();
+            kern[a * k + b] = pi1[a] * pi2[b] * (-h[a * k + b]).dexp();
         }
     }
     let mut r = vec![1.0_f64; k];
@@ -154,14 +155,14 @@ pub fn build_pair_rate_matrix(
             // the bare π₁[a'] destination, so multiply by r[a'] for π₁^eff ∝ π₁ e^{-h₁}.
             for ap in 0..k {
                 if ap != a {
-                    let rate = q1[a * k + ap] * r[ap] * (-0.5 * (h[ap * k + b] - hab)).exp();
+                    let rate = q1[a * k + ap] * r[ap] * (-0.5 * (h[ap * k + b] - hab)).dexp();
                     q.set_rate(src, ap * k + b, rate);
                 }
             }
             // (a,b) → (a,b'): M₂[b,b'] · c[b'] · exp(-½(H[a,b'] - H[a,b]))
             for bp in 0..k {
                 if bp != b {
-                    let rate = q2[b * k + bp] * c[bp] * (-0.5 * (h[a * k + bp] - hab)).exp();
+                    let rate = q2[b * k + bp] * c[bp] * (-0.5 * (h[a * k + bp] - hab)).dexp();
                     q.set_rate(src, a * k + bp, rate);
                 }
             }
@@ -241,14 +242,14 @@ fn pair_branch_matrices(
             for parent in 0..k2 {
                 for cs in 0..k2 {
                     let v = p[(parent, cs)];
-                    lbm[parent * k2 + cs] = v.max(0.0).ln();
+                    lbm[parent * k2 + cs] = v.max(0.0).dln();
                 }
             }
             log_branch_matrix_per_child[c] = lbm;
         }
     }
 
-    let log_pi: Vec<Real> = (0..k2).map(|s| qpair.eqm()[s].ln()).collect();
+    let log_pi: Vec<Real> = (0..k2).map(|s| qpair.eqm()[s].dln()).collect();
     PairBranchMatrices { log_branch_matrix_per_child, log_pi }
 }
 
@@ -627,13 +628,13 @@ mod tests {
                 let mut lbm = vec![f64::NEG_INFINITY; k * k];
                 for parent in 0..k {
                     for cs in 0..k {
-                        lbm[parent * k + cs] = p[(parent, cs)].max(0.0).ln();
+                        lbm[parent * k + cs] = p[(parent, cs)].max(0.0).dln();
                     }
                 }
                 lbm_per_child[c] = lbm;
             }
         }
-        let log_pi: Vec<Real> = (0..k).map(|s| qm.eqm()[s].ln()).collect();
+        let log_pi: Vec<Real> = (0..k).map(|s| qm.eqm()[s].dln()).collect();
         let params = FelsensteinParams {
             alphabet_size: k,
             block_size: k,

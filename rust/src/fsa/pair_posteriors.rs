@@ -3,6 +3,7 @@
 //! Mirrors `ts/fsa/pair_posteriors.ts`.  Per the FSA paper / porting notes,
 //! exactly two FB passes per pair — no third "verification" pass.
 
+use crate::detm::DetMath;
 use crate::math::Real;
 use crate::fsa::pair_fb::{build_pair_hmm_params, forward_backward};
 use crate::fsa::newton::newton_on_log_tau;
@@ -44,7 +45,7 @@ pub fn pair_posteriors(
     let params2 = build_pair_hmm_params(lambda, mu, r, nr.tau, qsub_rows, pi);
     let top_k = top_k_factor.map(|k| {
         let l = x.len().max(y.len()).max(2) as Real;
-        (k * l * l.ln()).ceil() as usize
+        (k * l * l.dln()).ceil() as usize
     });
     let fb2 = forward_backward(x, y, &params2, threshold, top_k);
 

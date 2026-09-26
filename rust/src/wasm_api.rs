@@ -12,6 +12,7 @@
 //! reusable Forward matrices) are added in a follow-on as the TS
 //! shim's caller API requires.
 
+use crate::detm::DetMath;
 use wasm_bindgen::prelude::*;
 
 use crate::envelope::{
@@ -67,41 +68,41 @@ use rustc_hash::FxHashMap;
 // bit-identical across engines and needs no such wrapper.
 // -----------------------------------------------------------------------------
 #[wasm_bindgen]
-pub fn det_exp(x: f64) -> f64 { x.exp() }
+pub fn det_exp(x: f64) -> f64 { x.dexp() }
 #[wasm_bindgen]
-pub fn det_ln(x: f64) -> f64 { x.ln() }
+pub fn det_ln(x: f64) -> f64 { x.dln() }
 #[wasm_bindgen]
-pub fn det_ln_1p(x: f64) -> f64 { x.ln_1p() }
+pub fn det_ln_1p(x: f64) -> f64 { x.dln_1p() }
 #[wasm_bindgen]
-pub fn det_exp_m1(x: f64) -> f64 { x.exp_m1() }
+pub fn det_exp_m1(x: f64) -> f64 { x.dexp_m1() }
 #[wasm_bindgen]
-pub fn det_powf(x: f64, y: f64) -> f64 { x.powf(y) }
+pub fn det_powf(x: f64, y: f64) -> f64 { x.dpowf(y) }
 // The remaining non-deterministic transcendentals — so the Util.* seam covers the FULL set (Box-Muller cos,
 // log2/log10, inverse/hyperbolic trig, hypot, cbrt) and every chain module can route through it.
 #[wasm_bindgen]
-pub fn det_log2(x: f64) -> f64 { x.log2() }
+pub fn det_log2(x: f64) -> f64 { x.dlog2() }
 #[wasm_bindgen]
-pub fn det_log10(x: f64) -> f64 { x.log10() }
+pub fn det_log10(x: f64) -> f64 { x.dlog10() }
 #[wasm_bindgen]
-pub fn det_sin(x: f64) -> f64 { x.sin() }
+pub fn det_sin(x: f64) -> f64 { x.dsin() }
 #[wasm_bindgen]
-pub fn det_cos(x: f64) -> f64 { x.cos() }
+pub fn det_cos(x: f64) -> f64 { x.dcos() }
 #[wasm_bindgen]
-pub fn det_tan(x: f64) -> f64 { x.tan() }
+pub fn det_tan(x: f64) -> f64 { x.dtan() }
 #[wasm_bindgen]
-pub fn det_asin(x: f64) -> f64 { x.asin() }
+pub fn det_asin(x: f64) -> f64 { x.dasin() }
 #[wasm_bindgen]
-pub fn det_acos(x: f64) -> f64 { x.acos() }
+pub fn det_acos(x: f64) -> f64 { x.dacos() }
 #[wasm_bindgen]
-pub fn det_atan(x: f64) -> f64 { x.atan() }
+pub fn det_atan(x: f64) -> f64 { x.datan() }
 #[wasm_bindgen]
 pub fn det_atan2(y: f64, x: f64) -> f64 { y.atan2(x) }
 #[wasm_bindgen]
-pub fn det_sinh(x: f64) -> f64 { x.sinh() }
+pub fn det_sinh(x: f64) -> f64 { x.dsinh() }
 #[wasm_bindgen]
-pub fn det_cosh(x: f64) -> f64 { x.cosh() }
+pub fn det_cosh(x: f64) -> f64 { x.dcosh() }
 #[wasm_bindgen]
-pub fn det_tanh(x: f64) -> f64 { x.tanh() }
+pub fn det_tanh(x: f64) -> f64 { x.dtanh() }
 #[wasm_bindgen]
 pub fn det_asinh(x: f64) -> f64 { x.asinh() }
 #[wasm_bindgen]
@@ -109,9 +110,9 @@ pub fn det_acosh(x: f64) -> f64 { x.acosh() }
 #[wasm_bindgen]
 pub fn det_atanh(x: f64) -> f64 { x.atanh() }
 #[wasm_bindgen]
-pub fn det_cbrt(x: f64) -> f64 { x.cbrt() }
+pub fn det_cbrt(x: f64) -> f64 { x.dcbrt() }
 #[wasm_bindgen]
-pub fn det_hypot(x: f64, y: f64) -> f64 { x.hypot(y) }
+pub fn det_hypot(x: f64, y: f64) -> f64 { x.dhypot(y) }
 
 /// SMIDE log-Forward likelihood over a full (unbanded) envelope.
 ///
@@ -263,7 +264,7 @@ impl SmideProbspaceForwardMatrixWasm {
                 };
                 let p = m.f[(iu * (m.ly + 1) + ju) * 3 + off];
                 if p > 0.0 {
-                    p.ln() + m.cum_scale[iu]
+                    p.dln() + m.cum_scale[iu]
                 } else {
                     NEG_INF
                 }
@@ -315,7 +316,7 @@ impl DenseReversibleExpWasm {
     /// (`precomputeFelsensteinParams`) skips the per-cell `Util.log` boundary
     /// crossings AND the mathjs `math.map` allocation.  Bit-identical to logging
     /// `exp_at(t)` on the TS side (same `exp` bytes, same wasm `libm` `ln`); the
-    /// `max(·, 0)` clamp matches `Util.log(Math.max(v, 0))`.
+    /// `max(·, 0)` clamp matches `Util.dlog(Math.max(v, 0))`.
     pub fn log_exp_at(&self, t: f64) -> Vec<f64> {
         let n = self.inner.size();
         let p = self.inner.log_exp_at(t);

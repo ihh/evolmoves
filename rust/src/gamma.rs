@@ -4,6 +4,7 @@
 //! wasm `libm` `detmath` binds on the TS side, so under WASM these are byte-identical to the TS values;
 //! the +Γ likelihood parity gate confirms it.
 
+use crate::detm::DetMath;
 use std::f64::consts::PI;
 
 /// Port of `logGamma` (ts/substmodels/gamma.ts:41): Lanczos approximation (g=7), reflection for z<0.5.
@@ -22,7 +23,7 @@ pub fn log_gamma(z: f64) -> f64 {
     const G: f64 = 7.0;
     if z < 0.5 {
         // Reflection: Γ(z)Γ(1−z) = π / sin(πz).
-        return (PI / (PI * z).sin()).ln() - log_gamma(1.0 - z);
+        return (PI / (PI * z).dsin()).dln() - log_gamma(1.0 - z);
     }
     let z = z - 1.0;
     let mut x = P[0];
@@ -30,7 +31,7 @@ pub fn log_gamma(z: f64) -> f64 {
         x += P[i] / (z + i as f64);
     }
     let t = z + G + 0.5;
-    0.5 * (2.0 * PI).ln() + (z + 0.5) * t.ln() - t + x.ln()
+    0.5 * (2.0 * PI).dln() + (z + 0.5) * t.dln() - t + x.dln()
 }
 
 /// Port of `regularizedLowerIncompleteGamma` (gamma.ts:62): `P(a,x)=γ(a,x)/Γ(a)`, series for `x<a+1`,
@@ -50,10 +51,10 @@ pub fn reg_lower_inc_gamma(a: f64, x: f64) -> f64 {
             term *= x / ap;
             sum += term;
             if term.abs() < sum.abs() * 1e-15 {
-                return sum * (-x + a * x.ln() - gln).exp();
+                return sum * (-x + a * x.dln() - gln).dexp();
             }
         }
-        sum * (-x + a * x.ln() - gln).exp()
+        sum * (-x + a * x.dln() - gln).dexp()
     } else {
         // Continued fraction (Lentz's method).
         const FPMIN: f64 = 1e-300;
@@ -79,7 +80,7 @@ pub fn reg_lower_inc_gamma(a: f64, x: f64) -> f64 {
                 break;
             }
         }
-        1.0 - h * (-x + a * x.ln() - gln).exp()
+        1.0 - h * (-x + a * x.dln() - gln).dexp()
     }
 }
 

@@ -21,6 +21,7 @@
 //! Only leaves carry observations; a valid MSA column's present nodes form a
 //! CONNECTED induced subtree, run directly with per-node log-rescaling.
 
+use crate::detm::DetMath;
 use nalgebra::{DMatrix, SymmetricEigen};
 
 /// Sufficient statistics returned by the E-step.  `nij` is `A×A` row-major.
@@ -91,7 +92,7 @@ pub fn holmes_rubin_estep(
         }
         let t = branch_len[c];
         for k in 0..a {
-            elt[k] = (lam[k] * t).exp();
+            elt[k] = (lam[k] * t).dexp();
         }
         let mut p = vec![0.0f64; a * a];
         for ai in 0..a {
@@ -223,7 +224,7 @@ pub fn holmes_rubin_estep(
                 for x in v.iter_mut() {
                     *x /= sum;
                 }
-                ls = sum.ln();
+                ls = sum.dln();
             }
             let mut child_scale = 0.0;
             for &c in &ind_children[nn] {
@@ -237,7 +238,7 @@ pub fn holmes_rubin_estep(
         for ai in 0..a {
             z_root += pi[ai] * in_v[ind_root][ai];
         }
-        let log_z = z_root.ln() + log_scale_in[ind_root];
+        let log_z = z_root.dln() + log_scale_in[ind_root];
         log_l += log_z;
         // A zero-root-likelihood column (z_root underflows to 0 at extreme branch
         // length / a near-incompatible column) contributes −∞ to logL and ZERO to the
@@ -299,7 +300,7 @@ pub fn holmes_rubin_estep(
                     for x in oi.iter_mut() {
                         *x /= sum;
                     }
-                    ls = sum.ln();
+                    ls = sum.dln();
                 }
                 log_scale_into[cc] = lso + sib + ls;
                 let p = &pb[cc];
@@ -320,7 +321,7 @@ pub fn holmes_rubin_estep(
                     for x in ovc.iter_mut() {
                         *x /= sum2;
                     }
-                    ls2 = sum2.ln();
+                    ls2 = sum2.dln();
                 }
                 out_into[cc] = oi;
                 out_v[cc] = ovc;
@@ -334,7 +335,7 @@ pub fn holmes_rubin_estep(
             if nn == ind_root {
                 continue;
             }
-            let w = (log_scale_into[nn] + log_scale_in[nn] - log_z).exp();
+            let w = (log_scale_into[nn] + log_scale_in[nn] - log_z).dexp();
             let o = &out_into[nn];
             let inn = &in_v[nn];
             let mut ot = vec![0.0f64; a];
@@ -417,7 +418,7 @@ fn prep_class(q: &[f64], pi: &[f64], a: usize, weight: f64, n_nodes: usize, pare
         }
         let t = branch_len[c];
         for k in 0..a {
-            elt[k] = (lam[k] * t).exp();
+            elt[k] = (lam[k] * t).dexp();
         }
         let mut p = vec![0.0f64; a * a];
         for ai in 0..a {
@@ -442,7 +443,7 @@ fn prep_class(q: &[f64], pi: &[f64], a: usize, weight: f64, n_nodes: usize, pare
         pb[c] = p;
         jb[c] = j;
     }
-    ClassPrep { u, sq, q: q.to_vec(), pb, jb, log_w: weight.ln() }
+    ClassPrep { u, sq, q: q.to_vec(), pb, jb, log_w: weight.dln() }
 }
 
 /// A single induced branch's eigenbasis contribution for one class/column.
@@ -497,7 +498,7 @@ fn column_eig_contribs(
             for x in v.iter_mut() {
                 *x /= sum;
             }
-            ls = sum.ln();
+            ls = sum.dln();
         }
         let mut child_scale = 0.0;
         for &c in &ind_children[nn] {
@@ -510,7 +511,7 @@ fn column_eig_contribs(
     for ai in 0..a {
         z_root += pi[ai] * in_v[ind_root][ai];
     }
-    let log_z = z_root.ln() + log_scale_in[ind_root];
+    let log_z = z_root.dln() + log_scale_in[ind_root];
     if !log_z.is_finite() {
         return (log_z, vec![0.0; a], Vec::new());
     }
@@ -570,7 +571,7 @@ fn column_eig_contribs(
                 for x in oi.iter_mut() {
                     *x /= sum;
                 }
-                ls = sum.ln();
+                ls = sum.dln();
             }
             log_scale_into[cc] = lso + sib + ls;
             let p = &prep.pb[cc];
@@ -591,7 +592,7 @@ fn column_eig_contribs(
                 for x in ovc.iter_mut() {
                     *x /= sum2;
                 }
-                ls2 = sum2.ln();
+                ls2 = sum2.dln();
             }
             out_into[cc] = oi;
             out_v[cc] = ovc;
@@ -723,13 +724,13 @@ pub fn holmes_rubin_mixture_estep(
             if !terms[k].is_finite() {
                 continue;
             }
-            let gamma = (terms[k] - log_z_mix).exp();
+            let gamma = (terms[k] - log_z_mix).dexp();
             for ai in 0..a {
                 root_occ[k][ai] += gamma * contribs[k].1[ai];
             }
             let gc = &mut gtot[k];
             for br in &contribs[k].2 {
-                let w_b = (br.scale + preps[k].log_w - log_z_mix).exp();
+                let w_b = (br.scale + preps[k].log_w - log_z_mix).dexp();
                 let j = &preps[k].jb[br.node];
                 for kk in 0..a {
                     for l in 0..a {
@@ -790,7 +791,7 @@ fn logsumexp(xs: &[f64]) -> f64 {
     }
     let mut s = 0.0;
     for &x in xs {
-        s += (x - m).exp();
+        s += (x - m).dexp();
     }
-    m + s.ln()
+    m + s.dln()
 }

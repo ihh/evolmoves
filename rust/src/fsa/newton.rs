@@ -4,6 +4,7 @@
 //! floor guard, step clip ±1 in log-τ space, output τ clipped to [TAU_MIN,
 //! TAU_MAX].  These constants matter for cross-tier parity.
 
+use crate::detm::DetMath;
 use crate::math::Real;
 use crate::fsa::derivatives::tau_objective_derivs;
 
@@ -27,10 +28,10 @@ pub fn newton_on_log_tau(
     w_rows: &[Vec<Real>],
     n_iters: usize,
 ) -> NewtonResult {
-    let mut u = tau_init.ln();
+    let mut u = tau_init.dln();
     let mut steps = Vec::with_capacity(n_iters);
     for _ in 0..n_iters {
-        let tau = u.exp();
+        let tau = u.dexp();
         let (_q1, _q2, g_log, h_log) = tau_objective_derivs(
             lambda, mu, r, tau, qsub_rows, n, w_rows,
         );
@@ -41,7 +42,7 @@ pub fn newton_on_log_tau(
         u += step;
         steps.push(step);
     }
-    let tau = TAU_MAX.min(TAU_MIN.max(u.exp()));
+    let tau = TAU_MAX.min(TAU_MIN.max(u.dexp()));
     NewtonResult { tau, iters: n_iters, steps }
 }
 

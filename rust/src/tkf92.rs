@@ -9,6 +9,7 @@
 //! alphabet symbols), so no rate-matrix exponentiation is needed here.
 //! This is the f64 reference for the #162 WGSL triad transfer-build kernel.
 
+use crate::detm::DetMath;
 use crate::math::{log_1m_exp, log_add_exp, NEG_INF};
 
 pub const NUM_TRIAD_STATES: usize = 13;
@@ -58,8 +59,8 @@ fn clamp01(x: f64) -> f64 {
 }
 
 fn compute_tkf_indel_logs(lambda: f64, mu: f64, t: f64) -> TkfIndelLogs {
-    let exp_neg_mu_t = (-mu * t).exp();
-    let exp_neg_lambda_t = (-lambda * t).exp();
+    let exp_neg_mu_t = (-mu * t).dexp();
+    let exp_neg_lambda_t = (-lambda * t).dexp();
     let kappa = lambda / mu;
     let alpha = exp_neg_mu_t;
 
@@ -93,12 +94,12 @@ fn compute_tkf_indel_logs(lambda: f64, mu: f64, t: f64) -> TkfIndelLogs {
         log_1m_exp(mu * t)
     };
     let mu_minus_lam = mu - lambda;
-    let e1 = -((-mu_minus_lam * t).exp_m1());
+    let e1 = -((-mu_minus_lam * t).dexp_m1());
     let denom_mix = mu_minus_lam + lambda * e1;
-    let log_e1 = if e1 == 0.0 { NEG_INF } else { e1.ln() };
-    let log_denom_mix = denom_mix.ln();
-    let log_beta = lambda.ln() + log_e1 - log_denom_mix;
-    let log_1m_beta = mu_minus_lam.ln() - log_denom_mix;
+    let log_e1 = if e1 == 0.0 { NEG_INF } else { e1.dln() };
+    let log_denom_mix = denom_mix.dln();
+    let log_beta = lambda.dln() + log_e1 - log_denom_mix;
+    let log_1m_beta = mu_minus_lam.dln() - log_denom_mix;
 
     let log_gamma;
     let log_1m_gamma;
@@ -107,7 +108,7 @@ fn compute_tkf_indel_logs(lambda: f64, mu: f64, t: f64) -> TkfIndelLogs {
         log_gamma = if t == 0.0 {
             NEG_INF
         } else {
-            lambda.ln() + t.ln() - std::f64::consts::LN_2 + (-correction).ln_1p()
+            lambda.dln() + t.dln() - std::f64::consts::LN_2 + (-correction).dln_1p()
         };
         log_1m_gamma = if log_gamma == NEG_INF {
             0.0
@@ -115,8 +116,8 @@ fn compute_tkf_indel_logs(lambda: f64, mu: f64, t: f64) -> TkfIndelLogs {
             log_1m_exp(-log_gamma)
         };
     } else {
-        log_gamma = if gamma == 0.0 { NEG_INF } else { gamma.ln() };
-        log_1m_gamma = (-gamma).ln_1p();
+        log_gamma = if gamma == 0.0 { NEG_INF } else { gamma.dln() };
+        log_1m_gamma = (-gamma).dln_1p();
     }
 
     TkfIndelLogs {
@@ -132,8 +133,8 @@ fn compute_tkf_indel_logs(lambda: f64, mu: f64, t: f64) -> TkfIndelLogs {
 
 /// 5×5 log-space TKF91 joint pair HMM transition matrix (rows/cols = SMIDE).
 fn build_tkf91_joint_log(p: &TkfIndelLogs) -> [[f64; 5]; 5] {
-    let log_kappa = p.kappa.ln();
-    let log_1m_kappa = (-p.kappa).ln_1p();
+    let log_kappa = p.kappa.dln();
+    let log_1m_kappa = (-p.kappa).dln_1p();
     let mrow_m = p.log_1m_beta + log_kappa + p.log_alpha;
     let mrow_i = p.log_beta;
     let mrow_d = p.log_1m_beta + log_kappa + p.log_1m_alpha;
@@ -161,8 +162,8 @@ fn build_tkf91_joint_log(p: &TkfIndelLogs) -> [[f64; 5]; 5] {
 pub fn tkf92_joint_log_transition(lambda: f64, mu: f64, r: f64, t: f64) -> [[f64; 5]; 5] {
     let p = compute_tkf_indel_logs(lambda, mu, t);
     let tkf91 = build_tkf91_joint_log(&p);
-    let log_r = if r == 0.0 { NEG_INF } else { r.ln() };
-    let log_1mr = (-r).ln_1p(); // log1p(-r)
+    let log_r = if r == 0.0 { NEG_INF } else { r.dln() };
+    let log_1mr = (-r).dln_1p(); // log1p(-r)
     let mut out = [[NEG_INF; 5]; 5];
     for i in 0..5 {
         let is_terminal = i == 0 || i == 4; // SmideState S or E
@@ -191,9 +192,9 @@ pub fn tkf92_root_length_log_prob(l: usize, lambda: f64, mu: f64, r: f64) -> f64
         return NEG_INF;
     }
     if l == 0 {
-        (1.0 - kappa).ln()
+        (1.0 - kappa).dln()
     } else {
-        kappa.ln() + (l as f64 - 1.0) * nu.ln() + (1.0 - nu).ln()
+        kappa.dln() + (l as f64 - 1.0) * nu.dln() + (1.0 - nu).dln()
     }
 }
 
@@ -262,8 +263,8 @@ pub fn tkf92_triad_log_transition(
 
     // Boundary-preserving r-correction: non-terminal self-loop becomes
     // logsumexp(log r, log(1-r)+logTKF91); everything else scales by (1-r).
-    let log_r = if r == 0.0 { NEG_INF } else { r.ln() };
-    let log_1mr = (-r).ln_1p();
+    let log_r = if r == 0.0 { NEG_INF } else { r.dln() };
+    let log_1mr = (-r).dln_1p();
     let mut t_log = [[NEG_INF; NUM_TRIAD_STATES]; NUM_TRIAD_STATES];
     for i in 0..NUM_TRIAD_STATES {
         let is_terminal = i == SS || i == EE;

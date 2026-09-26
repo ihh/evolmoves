@@ -1005,13 +1005,18 @@ ACCEPTED — the argument is PHASING + scope, not merit):
 ### Phase-1-safe forward-compat actions (unchanged — DO NOT drop)
 
 Independent of the streaming-API revision, these remain the concrete Phase-1 actions:
-- **Native transcendental determinism.** Add the `libm` crate + a `detm::{exp,ln,ln_1p,exp_m1,powf,cos,sin}`
-  seam, route the engine's transcendentals through it (on wasm32 Rust std and the `libm` crate are the same
-  fdlibm ⇒ 0.00e+0, no golden churn) + a clippy `disallowed-methods` lint banning bare `f64::{exp,ln,…}`.
-  THE decision that would otherwise silently box out the native path: platform libm diverges from wasm-std
-  libm in the last ULP and the accept test amplifies it to a structural flip within ~10 iters the instant
-  `engine.rs` compiles native (P3). Bit-neutral to wasm today. (The desktop doc explicitly asks for **no
-  change to §6 determinism** and names this as the hazard §6 already covers.)
+- **Native transcendental determinism — ✓ SHIPPED (2026-09-26).** `libm = "0.2"` + `src/detm.rs` (the
+  `DetMath` trait: `.dexp()`/`.dln()`/… → `libm::*`) + `clippy.toml` `disallowed-methods` banning bare
+  `f64::{exp,ln,cos,sin,powf,…}` (the Rust twin of the TS `detmath-seam-guard`). ALL ~390 scalar
+  transcendentals in the engine core + `fsa/` warm-start routed through `detm` (the nalgebra MATRIX `.exp()`
+  in `submat.rs`/`fsa/derivatives.rs` + the `RateMatrix::exp(time)` trait method are different def-paths —
+  correctly left alone; `sqrt`/`powi`/`floor`/… are IEEE-correctly-rounded, not routed). BIT-NEUTRAL on
+  wasm — on wasm32 std already lowers to this exact `libm` crate, so `detm::exp = libm::exp` is the SAME
+  fdlibm: full fast suite + mcmc.test + both trajectory goldens + all move-parity gates UNCHANGED (0.00e+0),
+  no golden re-baseline; 86 cargo tests green. This is what makes the future NATIVE binary bit-identical to
+  wasm/TS (§17 decision 1, resolved: pin fdlibm on both sides) — platform libm would otherwise diverge in
+  the last ULP and the accept test would flip within ~10 iters. (The desktop doc asks for **no change to §6
+  determinism**; this IS the §6 hazard, now closed on the engine + warm-start path.)
 - **FxHashMap iteration-order canonicalization** (§6, [[rust-port-child-order-byte-identity]]) — keep
   canonicalizing rng-indexed / numeric-reduction sites as they surface (logIndel + bl-prior done);
   load-bearing the moment native rayon threads land.
@@ -1118,12 +1123,11 @@ Phase 1's whole-surface scope + a native runner + I/O + the arg layer — not a 
   template that would drift.
 
 ### Two decisions to make explicit before committing
-1. **Native bit-identity (libm).** ALL existing bit-identity is validated UNDER WASM (det-math binds the
-   wasm libm; the native cargo test only asserts the chain RUNS). A native binary lowers `cos/exp/ln`
-   (Box-Muller in indel/GTR sampling + det-math everywhere) to the SYSTEM libm, which is not ULP-identical
-   to wasm libm. So Phase-1 "bit-identical everywhere" for the NATIVE target is currently UNPROVEN. Either
-   pin the pure-Rust `libm` crate on BOTH sides (the §16 seam — now MANDATORY, not just forward-compat) or
-   accept native = machine-precision-close, not byte-identical. **Decide before the native runner lands.**
+1. **Native bit-identity (libm) — ✓ RESOLVED + SHIPPED (2026-09-26, Ian: "proceed").** Pin the pure-Rust
+   `libm` crate on BOTH targets via the `src/detm.rs` seam (§16) — DONE: the engine core + `fsa/`
+   transcendentals route through `detm` (fdlibm on native AND wasm), so the native binary will be
+   bit-identical to wasm/TS, not merely machine-precision-close. Bit-neutral to wasm today (goldens +
+   parity unchanged, 0.00e+0). The clippy `disallowed-methods` lint prevents regressions.
 2. **Derived-payload boundary** — see the §14 fork (engine-emits-derived vs raw+retained-trace + thin TS
    renderer). For the CLI the numeric outputs MUST be Rust regardless; the fork only governs the WEB.
 

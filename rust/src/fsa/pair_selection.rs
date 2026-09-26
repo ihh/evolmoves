@@ -6,6 +6,7 @@
 //!     connectivity patch (every isolated node gets a random edge).
 //!   - `select_pairs(...)`           : auto-dispatcher.
 
+use crate::detm::DetMath;
 use crate::math::Real;
 
 pub type Pair = (u32, u32);
@@ -38,7 +39,7 @@ pub fn select_pairs_erdos_renyi<R: FsaRng>(
 ) -> Vec<Pair> {
     if n_seqs <= 3 { return select_pairs_full(n_seqs); }
     let n = n_seqs as Real;
-    let p = (c * n.ln() / n).min(1.0);
+    let p = (c * n.dln() / n).min(1.0);
     let mut pairs: Vec<Pair> = Vec::new();
     let mut pair_set: std::collections::HashSet<Pair> = std::collections::HashSet::new();
     for i in 0..n_seqs {

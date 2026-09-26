@@ -10,6 +10,7 @@
 //! D emits π_a), matching the TS reference, which is the definitive arbiter.
 //! State order (S, M, I, D, E) = (0, 1, 2, 3, 4).
 
+use crate::detm::DetMath;
 use crate::math::{Real, NEG_INF};
 use crate::fsa::{S, M, I, D, E};
 use crate::fsa::pair_fb::PairHMMParams;
@@ -28,7 +29,7 @@ fn log_chi_of(params: &PairHMMParams) -> [[Real; 5]; 5] {
     let mut lc = [[NEG_INF; 5]; 5];
     for s in 0..5 {
         for t in 0..5 {
-            lc[s][t] = if params.chi[s][t] > 0.0 { params.chi[s][t].ln() } else { NEG_INF };
+            lc[s][t] = if params.chi[s][t] > 0.0 { params.chi[s][t].dln() } else { NEG_INF };
         }
     }
     lc
@@ -42,12 +43,12 @@ fn log_chi_of(params: &PairHMMParams) -> [[Real; 5]; 5] {
 pub fn pair_viterbi(x: &[u32], y: &[u32], params: &PairHMMParams) -> ViterbiResult {
     let lx = x.len();
     let ly = y.len();
-    let log_pi: Vec<Real> = params.pi.iter().map(|&p| p.ln()).collect();
+    let log_pi: Vec<Real> = params.pi.iter().map(|&p| p.dln()).collect();
     let log_emit_i: Vec<Real> = y.iter().map(|&yj| log_pi[yj as usize]).collect();
     let log_emit_d: Vec<Real> = x.iter().map(|&xi| log_pi[xi as usize]).collect();
     let log_chi = log_chi_of(params);
     let lm = |i: usize, j: usize| -> Real {
-        log_pi[x[i] as usize] + params.p[(x[i] as usize, y[j] as usize)].ln()
+        log_pi[x[i] as usize] + params.p[(x[i] as usize, y[j] as usize)].dln()
     };
 
     let stride_j = 5usize;
@@ -117,8 +118,8 @@ impl ViterbiLinCtx<'_> {
 
 fn make_lin_ctx<'a>(x: &'a [u32], y: &'a [u32], params: &PairHMMParams) -> ViterbiLinCtx<'a> {
     let a = params.pi.len();
-    let log_pi: Vec<Real> = params.pi.iter().map(|&p| p.ln()).collect();
-    let log_p: Vec<Vec<Real>> = (0..a).map(|i| (0..a).map(|j| params.p[(i, j)].ln()).collect()).collect();
+    let log_pi: Vec<Real> = params.pi.iter().map(|&p| p.dln()).collect();
+    let log_p: Vec<Vec<Real>> = (0..a).map(|i| (0..a).map(|j| params.p[(i, j)].dln()).collect()).collect();
     let log_emit_i: Vec<Real> = y.iter().map(|&yj| log_pi[yj as usize]).collect();
     let log_emit_d: Vec<Real> = x.iter().map(|&xi| log_pi[xi as usize]).collect();
     ViterbiLinCtx {

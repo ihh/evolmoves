@@ -6,6 +6,7 @@
 //! probabilities un-divided makes the expected match-emission counts W
 //! convenient to read off.
 
+use crate::detm::DetMath;
 use crate::math::{Real, NEG_INF};
 use crate::fsa::{S, M, I, D, E};
 use crate::fsa::derivatives::{chi_and_derivs, expm_q_tau};
@@ -48,7 +49,7 @@ fn lse_2(a: Real, b: Real) -> Real {
     if a == NEG_INF { return b; }
     if b == NEG_INF { return a; }
     let m = a.max(b);
-    m + ((a - m).exp() + (b - m).exp()).ln()
+    m + ((a - m).dexp() + (b - m).dexp()).dln()
 }
 
 #[inline]
@@ -57,8 +58,8 @@ fn lse_arr(xs: &[Real]) -> Real {
     for &x in xs { if x > m { m = x; } }
     if m == NEG_INF { return NEG_INF; }
     let mut s = 0.0;
-    for &x in xs { s += (x - m).exp(); }
-    m + s.ln()
+    for &x in xs { s += (x - m).dexp(); }
+    m + s.dln()
 }
 
 /// Forward-Backward on the TKF92 joint pair HMM.
@@ -77,19 +78,19 @@ pub fn forward_backward(
     let a_size = params.pi.len();
 
     // Pre-compute log-emission tables (1-indexed; entry [i-1] / [j-1]).
-    let log_emit_i: Vec<Real> = y.iter().map(|&yj| params.pi[yj as usize].ln()).collect();
-    let log_emit_d: Vec<Real> = x.iter().map(|&xi| params.pi[xi as usize].ln()).collect();
+    let log_emit_i: Vec<Real> = y.iter().map(|&yj| params.pi[yj as usize].dln()).collect();
+    let log_emit_d: Vec<Real> = x.iter().map(|&xi| params.pi[xi as usize].dln()).collect();
     let log_emit_m: Vec<Vec<Real>> = x.iter().map(|&xi| {
         let xi_u = xi as usize;
         y.iter().map(|&yj| {
             let yj_u = yj as usize;
-            (params.pi[xi_u] * params.p[(xi_u, yj_u)]).ln()
+            (params.pi[xi_u] * params.p[(xi_u, yj_u)]).dln()
         }).collect()
     }).collect();
     let mut log_chi = [[NEG_INF; 5]; 5];
     for i in 0..5 {
         for j in 0..5 {
-            log_chi[i][j] = if params.chi[i][j] > 0.0 { params.chi[i][j].ln() } else { NEG_INF };
+            log_chi[i][j] = if params.chi[i][j] > 0.0 { params.chi[i][j].dln() } else { NEG_INF };
         }
     }
 
@@ -194,22 +195,22 @@ pub fn forward_backward(
                 // s → M (consume X[i], Y[j])
                 if i + 1 <= lx && j + 1 <= ly {
                     let c = fsij + log_chi[s][M] + log_emit_m[i][j] + b[idx(i + 1, j + 1, M)] - log_z;
-                    if c > NEG_INF { n[s][M] += c.exp(); }
+                    if c > NEG_INF { n[s][M] += c.dexp(); }
                 }
                 // s → I (consume Y[j])
                 if j + 1 <= ly {
                     let c = fsij + log_chi[s][I] + log_emit_i[j] + b[idx(i, j + 1, I)] - log_z;
-                    if c > NEG_INF { n[s][I] += c.exp(); }
+                    if c > NEG_INF { n[s][I] += c.dexp(); }
                 }
                 // s → D (consume X[i])
                 if i + 1 <= lx {
                     let c = fsij + log_chi[s][D] + log_emit_d[i] + b[idx(i + 1, j, D)] - log_z;
-                    if c > NEG_INF { n[s][D] += c.exp(); }
+                    if c > NEG_INF { n[s][D] += c.dexp(); }
                 }
                 // s → E only at corner
                 if i == lx && j == ly {
                     let c = fsij + log_chi[s][E] + b[idx(i, j, E)] - log_z;
-                    if c > NEG_INF { n[s][E] += c.exp(); }
+                    if c > NEG_INF { n[s][E] += c.dexp(); }
                 }
             }
         }
@@ -228,7 +229,7 @@ pub fn forward_backward(
         for j in 1..=ly {
             let lp = f[idx(i, j, M)] + b[idx(i, j, M)] - log_z;
             if lp == NEG_INF { continue; }
-            let p = lp.exp();
+            let p = lp.dexp();
             if p < 1e-15 { continue; }
             let xi = x[i - 1] as usize;
             let yj = y[j - 1] as usize;
@@ -511,15 +512,15 @@ fn fb_base_case(
                 if fsij == NEG_INF { continue; }
                 if i + 1 <= lx && j + 1 <= ly {
                     let c = fsij + ctx.log_chi[s][M] + ctx.log_emit_m[i][j] + b[ri + 1][j + 1][M] - log_z;
-                    if c > NEG_INF { n[s][M] += c.exp(); }
+                    if c > NEG_INF { n[s][M] += c.dexp(); }
                 }
                 if j + 1 <= ly {
                     let c = fsij + ctx.log_chi[s][I] + ctx.log_emit_i[j] + b[ri][j + 1][I] - log_z;
-                    if c > NEG_INF { n[s][I] += c.exp(); }
+                    if c > NEG_INF { n[s][I] += c.dexp(); }
                 }
                 if i + 1 <= lx {
                     let c = fsij + ctx.log_chi[s][D] + ctx.log_emit_d[i] + b[ri + 1][j][D] - log_z;
-                    if c > NEG_INF { n[s][D] += c.exp(); }
+                    if c > NEG_INF { n[s][D] += c.dexp(); }
                 }
             }
         }
@@ -533,11 +534,11 @@ fn fb_base_case(
                 if fsij == NEG_INF { continue; }
                 if j + 1 <= ly {
                     let c = fsij + ctx.log_chi[s][I] + ctx.log_emit_i[j] + b[ri][j + 1][I] - log_z;
-                    if c > NEG_INF { n[s][I] += c.exp(); }
+                    if c > NEG_INF { n[s][I] += c.dexp(); }
                 }
                 if j == ly {
                     let c = fsij + ctx.log_chi[s][E] - log_z;
-                    if c > NEG_INF { n[s][E] += c.exp(); }
+                    if c > NEG_INF { n[s][E] += c.dexp(); }
                 }
             }
         }
@@ -548,7 +549,7 @@ fn fb_base_case(
         for j in 1..=ly {
             let lp = f[ri][j][M] + b[ri][j][M] - log_z;
             if lp == NEG_INF { continue; }
-            let p = lp.exp();
+            let p = lp.dexp();
             if p < 1e-15 { continue; }
             let xi = ctx.x[i - 1] as usize;
             let yj = ctx.y[j - 1] as usize;
@@ -667,19 +668,19 @@ pub fn forward_backward_linear_space(
     let a_size = params.pi.len();
     let budget_cells = opts.budget_cells.unwrap_or_else(|| 256.max(8 * (ly + 1)));
 
-    let log_emit_i: Vec<Real> = y.iter().map(|&yj| params.pi[yj as usize].ln()).collect();
-    let log_emit_d: Vec<Real> = x.iter().map(|&xi| params.pi[xi as usize].ln()).collect();
+    let log_emit_i: Vec<Real> = y.iter().map(|&yj| params.pi[yj as usize].dln()).collect();
+    let log_emit_d: Vec<Real> = x.iter().map(|&xi| params.pi[xi as usize].dln()).collect();
     let log_emit_m: Vec<Vec<Real>> = x.iter().map(|&xi| {
         let xi_u = xi as usize;
         y.iter().map(|&yj| {
             let yj_u = yj as usize;
-            (params.pi[xi_u] * params.p[(xi_u, yj_u)]).ln()
+            (params.pi[xi_u] * params.p[(xi_u, yj_u)]).dln()
         }).collect()
     }).collect();
     let mut log_chi = [[NEG_INF; 5]; 5];
     for i in 0..5 {
         for j in 0..5 {
-            log_chi[i][j] = if params.chi[i][j] > 0.0 { params.chi[i][j].ln() } else { NEG_INF };
+            log_chi[i][j] = if params.chi[i][j] > 0.0 { params.chi[i][j].dln() } else { NEG_INF };
         }
     }
 

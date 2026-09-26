@@ -40,6 +40,7 @@
 //!   - NO per-cell `log_sum_exp`.  The match emission is a probspace dot product; the recurrence is
 //!     mul-add.  The log is taken only at the (rare) cut/base choice steps, on ratios.
 
+use crate::detm::DetMath;
 use crate::envelope::{Envelope, STATE_D, STATE_E, STATE_I, STATE_M, STATE_S};
 use crate::hmm::{LogProfile, LogTrans5};
 use crate::math::{log_sum_exp, NEG_INF};
@@ -161,18 +162,18 @@ impl ProbCtx {
         let mut trans = [[0.0f64; 5]; 5];
         for s in 0..5 {
             for t in 0..5 {
-                trans[s][t] = log_trans[s][t].exp();
+                trans[s][t] = log_trans[s][t].dexp();
             }
         }
-        let px_odds: Vec<f64> = log_x_odds.iter().map(|v| v.exp()).collect();
+        let px_odds: Vec<f64> = log_x_odds.iter().map(|v| v.dexp()).collect();
         let mut py = vec![0.0f64; ly * a];
         for j in 0..ly {
             for k in 0..a {
-                py[j * a + k] = y_log_profile[j][k].exp();
+                py[j * a + k] = y_log_profile[j][k].dexp();
             }
         }
-        let exd: Vec<f64> = log_ex_d.iter().map(|v| v.exp()).collect();
-        let eyi: Vec<f64> = log_ey_i.iter().map(|v| v.exp()).collect();
+        let exd: Vec<f64> = log_ex_d.iter().map(|v| v.dexp()).collect();
+        let eyi: Vec<f64> = log_ey_i.iter().map(|v| v.dexp()).collect();
 
         // Per-lane contiguous [lo,hi) row bounds per column, scanning `visits` ONCE.  This is
         // O(lx·ly) at build time (the same one-off cost as the `x_odds` precompute), NOT in the DP
@@ -291,7 +292,7 @@ fn prob_forward_subrect(
     for i in i0..=i1 {
         let ri = i - i0;
         let prev_scale = if ri > 0 { row_scale[ri - 1] } else { 0.0 };
-        let start_f = (-prev_scale).exp();
+        let start_f = (-prev_scale).dexp();
         let mut row_max = 0.0f64;
         for j in j0..=j1 {
             let rj = j - j0;
@@ -365,7 +366,7 @@ fn prob_forward_subrect(
                 cell[1] *= inv;
                 cell[2] *= inv;
             }
-            row_scale[ri] = prev_scale + row_max.ln();
+            row_scale[ri] = prev_scale + row_max.dln();
         } else {
             row_scale[ri] = prev_scale;
         }
@@ -406,7 +407,7 @@ fn prob_forward_strip_last_row(
             *cell = [0.0; 3];
         }
         let prev_scale = if i > i0 { scale } else { 0.0 };
-        let start_f = (-prev_scale).exp();
+        let start_f = (-prev_scale).dexp();
         let mut row_max = 0.0f64;
         for j in j0..=j1 {
             let rj = j - j0;
@@ -473,7 +474,7 @@ fn prob_forward_strip_last_row(
                 cell[1] *= inv;
                 cell[2] *= inv;
             }
-            scale = prev_scale + row_max.ln();
+            scale = prev_scale + row_max.dln();
         } else {
             scale = prev_scale;
         }
@@ -543,7 +544,7 @@ fn prob_reverse_strip_last_row(
             *cell = [0.0; 3];
         }
         let next_scale = if i < i1 { scale } else { 0.0 };
-        let frame_f = (-next_scale).exp();
+        let frame_f = (-next_scale).dexp();
         let mut row_max = 0.0f64;
         // I depends on the SAME-row cell at (i,j+1) → iterate j high→low, like the log-space strip.
         for j in (j0..=j1).rev() {
@@ -569,7 +570,7 @@ fn prob_reverse_strip_last_row(
                 cell[1] *= inv;
                 cell[2] *= inv;
             }
-            scale = next_scale + row_max.ln();
+            scale = next_scale + row_max.dln();
         } else {
             scale = next_scale;
         }
@@ -590,7 +591,7 @@ fn sample_categorical<R: FnMut() -> f64>(log_weights: &[f64], rng: &mut R) -> (u
     let mut acc = 0.0;
     let mut chosen = 0;
     for (idx, &lw) in log_weights.iter().enumerate() {
-        acc += (lw - lz).exp();
+        acc += (lw - lz).dexp();
         chosen = idx;
         if r <= acc {
             break;
@@ -669,7 +670,7 @@ fn prob_base_subrect_traceback<R: FnMut() -> f64>(
             } else {
                 let fv = f[ni - i0][nj - j0][(p - 1) as usize];
                 if fv > 0.0 {
-                    fv.ln() + row_scale[ni - i0]
+                    fv.dln() + row_scale[ni - i0]
                 } else {
                     NEG_INF
                 }
@@ -736,7 +737,7 @@ fn prob_traceback_rec<R: FnMut() -> f64>(
                 c.vis_d(cut, j)
             };
             if fv > 0.0 && rv > 0.0 && vis {
-                opts.push((j, s, fv.ln() + fr.scale + rv.ln() + rr.scale));
+                opts.push((j, s, fv.dln() + fr.scale + rv.dln() + rr.scale));
             }
         }
     }
@@ -897,21 +898,21 @@ mod tests {
             STATE_D as usize,
             STATE_E as usize,
         );
-        lt[s][m] = stay.ln();
-        lt[s][ii] = tp.ln();
-        lt[s][d] = tp.ln();
-        lt[s][e] = tp.ln();
-        lt[m][m] = stay.ln();
-        lt[m][ii] = tp.ln();
-        lt[m][d] = tp.ln();
-        lt[m][e] = tp.ln();
-        lt[ii][m] = tp.ln();
-        lt[ii][ii] = stay.ln();
-        lt[ii][d] = tp.ln();
-        lt[ii][e] = tp.ln();
-        lt[d][m] = tp.ln();
-        lt[d][d] = (stay + tp).ln();
-        lt[d][e] = tp.ln();
+        lt[s][m] = stay.dln();
+        lt[s][ii] = tp.dln();
+        lt[s][d] = tp.dln();
+        lt[s][e] = tp.dln();
+        lt[m][m] = stay.dln();
+        lt[m][ii] = tp.dln();
+        lt[m][d] = tp.dln();
+        lt[m][e] = tp.dln();
+        lt[ii][m] = tp.dln();
+        lt[ii][ii] = stay.dln();
+        lt[ii][d] = tp.dln();
+        lt[ii][e] = tp.dln();
+        lt[d][m] = tp.dln();
+        lt[d][d] = (stay + tp).dln();
+        lt[d][e] = tp.dln();
         let sub: [f64; 16] = [
             0.1, 0.0, 0.15, 0.0, //
             0.0, 0.175, 0.0, 0.075, //
@@ -920,10 +921,10 @@ mod tests {
         ];
         let log_sub: Vec<f64> = sub
             .iter()
-            .map(|&v| if v > 0.0 { v.ln() } else { NEG_INF })
+            .map(|&v| if v > 0.0 { v.dln() } else { NEG_INF })
             .collect();
-        let log_ins = vec![(0.25_f64).ln(); 4];
-        let log_del = vec![(0.25_f64).ln(); 4];
+        let log_ins = vec![(0.25_f64).dln(); 4];
+        let log_del = vec![(0.25_f64).dln(); 4];
         (lt, log_sub, log_ins, log_del)
     }
 
@@ -941,21 +942,21 @@ mod tests {
             STATE_D as usize,
             STATE_E as usize,
         );
-        lt[s][m] = stay.ln();
-        lt[s][ii] = tp.ln();
-        lt[s][d] = tp.ln();
-        lt[s][e] = tp.ln();
-        lt[m][m] = stay.ln();
-        lt[m][ii] = tp.ln();
-        lt[m][d] = tp.ln();
-        lt[m][e] = tp.ln();
-        lt[ii][m] = tp.ln();
-        lt[ii][ii] = stay.ln();
-        lt[ii][d] = tp.ln();
-        lt[ii][e] = tp.ln();
-        lt[d][m] = tp.ln();
-        lt[d][d] = (stay + tp).ln();
-        lt[d][e] = tp.ln();
+        lt[s][m] = stay.dln();
+        lt[s][ii] = tp.dln();
+        lt[s][d] = tp.dln();
+        lt[s][e] = tp.dln();
+        lt[m][m] = stay.dln();
+        lt[m][ii] = tp.dln();
+        lt[m][d] = tp.dln();
+        lt[m][e] = tp.dln();
+        lt[ii][m] = tp.dln();
+        lt[ii][ii] = stay.dln();
+        lt[ii][d] = tp.dln();
+        lt[ii][e] = tp.dln();
+        lt[d][m] = tp.dln();
+        lt[d][d] = (stay + tp).dln();
+        lt[d][e] = tp.dln();
         // Q_ij: diagonal 0.6, off-diagonal spread of the remaining 0.4 over 19 letters.
         let mut sub = vec![0.0f64; a * a];
         for i in 0..a {
@@ -963,9 +964,9 @@ mod tests {
                 sub[i * a + j] = if i == j { 0.6 } else { 0.4 / 19.0 };
             }
         }
-        let log_sub: Vec<f64> = sub.iter().map(|&v| v.ln()).collect();
-        let log_ins = vec![(1.0 / a as f64).ln(); a];
-        let log_del = vec![(1.0 / a as f64).ln(); a];
+        let log_sub: Vec<f64> = sub.iter().map(|&v| v.dln()).collect();
+        let log_ins = vec![(1.0 / a as f64).dln(); a];
+        let log_del = vec![(1.0 / a as f64).dln(); a];
         (lt, log_sub, log_ins, log_del, a)
     }
 
@@ -1195,7 +1196,7 @@ mod tests {
                     i += 1;
                 }
             }
-            (s - internal).exp()
+            (s - internal).dexp()
         };
 
         let n = 20000usize;

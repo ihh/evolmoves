@@ -4,6 +4,7 @@
 //! `g(x) = (e^x − 1)/x` Taylor branch (|x| < 1e-2) avoids the catastrophic
 //! cancellation that hits the closed form at the λ = μ regime.
 
+use crate::detm::DetMath;
 use crate::math::Real;
 use crate::fsa::{S, M, I, D, E};
 use nalgebra::DMatrix;
@@ -28,7 +29,7 @@ pub fn g_and_derivs(x: Real) -> GDerivs {
         let g2 = 1.0 / 3.0     + x / 4.0 + x2 / 10.0  + x3 / 36.0   + x4 / 168.0;
         return GDerivs { g, g1, g2 };
     }
-    let ex = x.exp();
+    let ex = x.dexp();
     let x2 = x * x;
     let x3 = x2 * x;
     let g  = (ex - 1.0) / x;
@@ -48,7 +49,7 @@ pub struct ChiAtoms {
 
 pub fn chi_atoms(lambda: Real, mu: Real, tau: Real) -> ChiAtoms {
     // α (survival) and Φ = 1 − α
-    let alpha  = (-mu * tau).exp();
+    let alpha  = (-mu * tau).dexp();
     let alpha1 = -mu * alpha;
     let alpha2 = mu * mu * alpha;
     let phi    = 1.0 - alpha;
@@ -189,7 +190,7 @@ fn copy_as_dmatrix(rows: &[Vec<Real>]) -> DMatrix<Real> {
 /// same routine that backs `submat::DenseRateMatrix::exp`).
 pub fn expm_q_tau(q_rows: &[Vec<Real>], tau: Real) -> DMatrix<Real> {
     let q = copy_as_dmatrix(q_rows);
-    (&q * tau).exp()
+    (&q * tau).exp() // nalgebra MATRIX exp (Padé), not the scalar transcendental — NOT routed through detm
 }
 
 /// FSA τ-objective derivatives in u = log τ space (the Newton variable).
@@ -262,7 +263,7 @@ pub fn tau_objective_value(
             if nij == 0.0 { continue; }
             let cij = cm.chi[i][j];
             if cij <= 0.0 { continue; }
-            t_term += nij * cij.ln();
+            t_term += nij * cij.dln();
         }
     }
     let p = expm_q_tau(qsub_rows, tau);
@@ -274,7 +275,7 @@ pub fn tau_objective_value(
             if wab == 0.0 { continue; }
             let pab = p[(a, b)];
             if pab <= 0.0 { continue; }
-            e_term += wab * (pi[a].ln() + pab.ln());
+            e_term += wab * (pi[a].dln() + pab.dln());
         }
     }
     t_term + e_term
@@ -297,7 +298,7 @@ mod tests {
     #[test]
     fn g_at_half() {
         let r = g_and_derivs(0.5);
-        let ex = 0.5_f64.exp();
+        let ex = 0.5_f64.dexp();
         let g_exact  = (ex - 1.0) / 0.5;
         let g1_exact = ((0.5 - 1.0) * ex + 1.0) / 0.25;
         let g2_exact = ((0.25 - 1.0 + 2.0) * ex - 2.0) / 0.125;

@@ -24,6 +24,7 @@
 //! promoted here so `wasm_api.rs` can expose it as a general capability and
 //! `felsenstein_paired.rs` re-imports it unchanged.
 
+use crate::detm::DetMath;
 use crate::math::Real;
 use nalgebra::{DMatrix, DVector};
 
@@ -75,7 +76,7 @@ impl ReversibleExp {
         // W = U · diag(exp(λ·t)) — scale each eigenvector column.
         let mut w = self.u.clone();
         for m in 0..n {
-            let e = (self.lambda[m] * t).exp();
+            let e = (self.lambda[m] * t).dexp();
             for i in 0..n {
                 w[(i, m)] *= e;
             }
@@ -93,14 +94,14 @@ impl ReversibleExp {
 
     /// `ln(max(exp(Q·t)_ij, 0))` as a dense `n×n` matrix — the log-transition
     /// matrix the Felsenstein pruning consumes directly.  The `max(·, 0)` clamp
-    /// matches the TS felsenstein path's `Util.log(Math.max(v, 0))`: a tiny
+    /// matches the TS felsenstein path's `Util.dlog(Math.max(v, 0))`: a tiny
     /// NEGATIVE entry from the eigen reconstruction of a structural zero maps to
     /// `−∞` (the intended structural zero), not `NaN`; a genuine `NaN`
     /// propagates as `NaN` (matching `Math.max(NaN, 0) = NaN`, `log(NaN) = NaN`).
     ///
     /// Because it logs the SAME `exp_at(t)` bytes with the same `libm` `ln` the
     /// TS `detmath.log` uses (on the wasm target), the result is bit-identical to
-    /// the TS `exp_at(t)` → per-cell `Util.log(Math.max(·, 0))`, but computed in
+    /// the TS `exp_at(t)` → per-cell `Util.dlog(Math.max(·, 0))`, but computed in
     /// ONE boundary crossing instead of `n²` scalar `det_ln` calls.
     pub fn log_exp_at(&self, t: Real) -> DMatrix<Real> {
         let mut p = self.exp_at(t);
@@ -108,7 +109,7 @@ impl ReversibleExp {
             *v = if v.is_nan() {
                 Real::NAN
             } else if *v > 0.0 {
-                v.ln()
+                v.dln()
             } else {
                 Real::NEG_INFINITY
             };

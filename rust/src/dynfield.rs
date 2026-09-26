@@ -28,6 +28,7 @@
 //!       `pf_row[(e*L + thv)*L + thu]` = P_F(θv→θu; t_e).
 //!   - model: `rho[L]`, `pi_field[(c*L + th)*A + a]`, `classes[si]`.
 
+use crate::detm::DetMath;
 use crate::math::Real;
 
 /// One node's moment-matched CLV: rank-1 amplitude `rho1[θ]`, per-column per-field normalised axes
@@ -190,7 +191,7 @@ fn mm_rescale(clv: &mut KClv) {
         clv.rho1[th] /= mx;
         clv.s[th] /= mx;
     }
-    clv.log_scale += mx.ln();
+    clv.log_scale += mx.dln();
 }
 
 /// EXACT mass of the product of two edge-messages against `ρ·∏π` (the ROOT combine, no projection).
@@ -261,7 +262,7 @@ pub fn dynfield_mm_kernel(inp: &DynfieldInputs) -> Real {
             }
             if msgs.len() == 1 {
                 let (mass, log_scale) = mm_mass_one(inp, &msgs[0]);
-                answer = mass.ln() + log_scale;
+                answer = mass.dln() + log_scale;
                 break;
             }
             let mut acc = msgs.remove(0);
@@ -273,7 +274,7 @@ pub fn dynfield_mm_kernel(inp: &DynfieldInputs) -> Real {
                 acc = combined;
             }
             let (mass, log_scale) = mm_mass_two(inp, &acc, &last);
-            answer = mass.ln() + log_scale;
+            answer = mass.dln() + log_scale;
             break;
         }
         if cnt == 0 {
@@ -393,7 +394,7 @@ mod tests {
         };
         let v = dynfield_mm_kernel(&inp);
         // mm_mass_one: Σ_θ ρ_θ·(rho1_θ·⟨π,A⟩ + s_θ) with rho1=π(x), A=e_x/π(x), s=0 ⇒ Σ_θ ρ_θ·π_θ(x).
-        let expected = (rho[0] * pi_field[0] + rho[1] * pi_field[2]).ln();
+        let expected = (rho[0] * pi_field[0] + rho[1] * pi_field[2]).dln();
         assert!(v.is_finite(), "single-node block log-lik must be finite, got {v}");
         assert!((v - expected).abs() < 1e-12, "single-node mass mismatch: {v} vs {expected}");
     }

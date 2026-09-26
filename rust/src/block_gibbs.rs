@@ -11,6 +11,7 @@
 //! All transcendentals (`ln`/`exp`/`cos`/`sin`) are the same wasm `libm` `detmath` binds ⇒ the
 //! draws are byte-identical to the TS reference under WASM.
 
+use crate::detm::DetMath;
 use crate::gamma::log_gamma;
 use crate::rng::MersenneTwister;
 use std::f64::consts::PI;
@@ -21,7 +22,7 @@ use std::f64::consts::PI;
 pub fn sample_gamma_dirichlet(shape: f64, rng: &mut MersenneTwister) -> f64 {
     if shape < 1.0 {
         let u = rng.random().max(1e-300);
-        return sample_gamma_dirichlet(shape + 1.0, rng) * u.powf(1.0 / shape);
+        return sample_gamma_dirichlet(shape + 1.0, rng) * u.dpowf(1.0 / shape);
     }
     let d = shape - 1.0 / 3.0;
     let c = 1.0 / (9.0 * d).sqrt();
@@ -31,7 +32,7 @@ pub fn sample_gamma_dirichlet(shape: f64, rng: &mut MersenneTwister) -> f64 {
         loop {
             let u1 = rng.random().max(1e-300);
             let u2 = rng.random();
-            x = (-2.0 * u1.ln()).sqrt() * (2.0 * PI * u2).cos();
+            x = (-2.0 * u1.dln()).sqrt() * (2.0 * PI * u2).dcos();
             v = 1.0 + c * x;
             if v > 0.0 {
                 break;
@@ -42,7 +43,7 @@ pub fn sample_gamma_dirichlet(shape: f64, rng: &mut MersenneTwister) -> f64 {
         if u < 1.0 - 0.0331 * x * x * x * x {
             return d * v;
         }
-        if u.ln() < 0.5 * x * x + d * (1.0 - v + v.ln()) {
+        if u.dln() < 0.5 * x * x + d * (1.0 - v + v.dln()) {
             return d * v;
         }
     }
@@ -52,7 +53,7 @@ pub fn sample_gamma_dirichlet(shape: f64, rng: &mut MersenneTwister) -> f64 {
 /// (UNCLAMPED `rng()`, divides by `rate`).  The exchangeability block move draws through this.
 pub fn sample_gamma_block(shape: f64, rate: f64, rng: &mut MersenneTwister) -> f64 {
     if shape < 1.0 {
-        return sample_gamma_block(shape + 1.0, rate, rng) * rng.random().powf(1.0 / shape);
+        return sample_gamma_block(shape + 1.0, rate, rng) * rng.random().dpowf(1.0 / shape);
     }
     let d = shape - 1.0 / 3.0;
     let c = 1.0 / (9.0 * d).sqrt();
@@ -62,7 +63,7 @@ pub fn sample_gamma_block(shape: f64, rate: f64, rng: &mut MersenneTwister) -> f
         loop {
             let u1 = rng.random();
             let u2 = rng.random();
-            x = (-2.0 * u1.ln()).sqrt() * (2.0 * PI * u2).cos();
+            x = (-2.0 * u1.dln()).sqrt() * (2.0 * PI * u2).dcos();
             v = 1.0 + c * x;
             if v > 0.0 {
                 break;
@@ -73,7 +74,7 @@ pub fn sample_gamma_block(shape: f64, rate: f64, rng: &mut MersenneTwister) -> f
         if u < 1.0 - 0.0331 * x * x * x * x {
             return d * v / rate;
         }
-        if u.ln() < 0.5 * x * x + d * (1.0 - v + v.ln()) {
+        if u.dln() < 0.5 * x * x + d * (1.0 - v + v.dln()) {
             return d * v / rate;
         }
     }
@@ -102,14 +103,14 @@ pub fn log_dirichlet_density(x: &[f64], alpha: &[f64]) -> f64 {
             return f64::NEG_INFINITY;
         }
         let xi = if alpha[i] < 1.0 { x[i].max(1e-12) } else { x[i] };
-        s += (alpha[i] - 1.0) * xi.ln();
+        s += (alpha[i] - 1.0) * xi.dln();
     }
     s
 }
 
 /// `log Gamma(x | shape, rate)` (rate parameterisation) — port of `ts/substmodels/block-gibbs.ts logGammaPdf`.
 pub fn log_gamma_pdf(x: f64, sh: f64, rt: f64) -> f64 {
-    sh * rt.ln() - log_gamma(sh) + (sh - 1.0) * x.ln() - rt * x
+    sh * rt.dln() - log_gamma(sh) + (sh - 1.0) * x.dln() - rt * x
 }
 
 /// Upper-triangular (i<j lexicographic) exchangeability pairs — matches the GTR slot order.

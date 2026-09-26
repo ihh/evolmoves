@@ -5,6 +5,8 @@
 //! `log_sum_exp`.  Match the TS implementations bit-for-bit at f64
 //! precision (the `NaN` and `±∞` edge cases matter for parity tests).
 
+use crate::detm::DetMath;
+
 pub type Real = f64;
 
 pub const NEG_INF: Real = f64::NEG_INFINITY;
@@ -25,9 +27,9 @@ pub fn log_sum_exp(arr: &[Real]) -> Real {
     }
     let mut acc = 0.0;
     for &x in arr {
-        acc += (x - max).exp();
+        acc += (x - max).dexp();
     }
-    max + acc.ln()
+    max + acc.dln()
 }
 
 /// `log(exp(a) + exp(b))` without allocating an array.
@@ -41,7 +43,7 @@ pub fn log_add_exp(a: Real, b: Real) -> Real {
         return a;
     }
     let (max, min) = if a > b { (a, b) } else { (b, a) };
-    max + (min - max).exp().ln_1p()
+    max + (min - max).dexp().dln_1p()
 }
 
 /// Numerically stable `log(1 - exp(-x))` for `x > 0`.  Two-branch
@@ -56,9 +58,9 @@ pub fn log_1m_exp(x: Real) -> Real {
         return NEG_INF;
     }
     if x < std::f64::consts::LN_2 {
-        (-(-x).exp_m1()).ln()
+        (-(-x).dexp_m1()).dln()
     } else {
-        (-(-x).exp()).ln_1p()
+        (-(-x).dexp()).dln_1p()
     }
 }
 
@@ -68,16 +70,16 @@ pub fn log_1m_exp(x: Real) -> Real {
 #[inline]
 pub fn log_hypergeom_2f1(a: i64, b: i64, c: i64, z: Real) -> Real {
     let max_k = (-a).min(-b);
-    let log_z = z.ln();
+    let log_z = z.dln();
     let (mut poch_a, mut poch_b, mut poch_c, mut kfact, mut powz) = (0.0f64, 0.0f64, 0.0f64, 0.0f64, 0.0f64);
     let mut terms: Vec<Real> = Vec::with_capacity((max_k.max(0) + 1) as usize);
     terms.push(0.0); // k = 0 term (all logs are 0)
     let mut k = 1i64;
     while k <= max_k {
-        poch_a += ((1 - a - k) as f64).ln();
-        poch_b += ((1 - k - b) as f64).ln();
-        poch_c += ((c + k - 1) as f64).ln();
-        kfact += (k as f64).ln();
+        poch_a += ((1 - a - k) as f64).dln();
+        poch_b += ((1 - k - b) as f64).dln();
+        poch_c += ((c + k - 1) as f64).dln();
+        kfact += (k as f64).dln();
         powz += log_z;
         terms.push(powz + poch_a + poch_b - poch_c - kfact);
         k += 1;
@@ -95,7 +97,7 @@ mod tests {
         assert!((log_hypergeom_2f1(0, -3, 2, 0.4)).abs() < 1e-15);
         // 2F1(-1,-1;1;z) = 1 + z  (single non-trivial term).
         let z = 0.37;
-        assert!((log_hypergeom_2f1(-1, -1, 1, z) - (1.0 + z).ln()).abs() < 1e-14);
+        assert!((log_hypergeom_2f1(-1, -1, 1, z) - (1.0 + z).dln()).abs() < 1e-14);
     }
 
     #[test]
@@ -115,7 +117,7 @@ mod tests {
 
     #[test]
     fn log_1m_exp_basic() {
-        assert!((log_1m_exp(1.0) - (1.0_f64 - (-1.0_f64).exp()).ln()).abs() < 1e-15);
+        assert!((log_1m_exp(1.0) - (1.0_f64 - (-1.0_f64).dexp()).dln()).abs() < 1e-15);
         assert!(log_1m_exp(0.0).is_infinite() && log_1m_exp(0.0) < 0.0);
         assert!(log_1m_exp(-1.0).is_nan());
     }

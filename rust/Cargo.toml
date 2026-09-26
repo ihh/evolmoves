@@ -30,6 +30,13 @@ serde        = { version = "1.0", features = ["derive"] }
 serde_json   = { version = "1.0", features = ["float_roundtrip"] }
 nalgebra     = "0.33"
 rustc-hash   = "2.0"
+# `libm`: the pure-Rust fdlibm implementation of the transcendentals.  LOAD-BEARING for native⇔wasm
+# bit-identity — on wasm32 Rust std ALREADY lowers exp/ln/cos/sin/… to this exact crate, but a NATIVE
+# build lowers them to the platform system libm, which is not ULP-identical.  Routing the engine's
+# transcendentals through `detm::*` (which calls `libm::*`) makes them the SAME fdlibm on both targets,
+# so the accept test can't amplify a last-ULP native-vs-wasm divergence into a structural flip.  See
+# `src/detm.rs` + `doc/plans/rust-port.md` §6/§16/§17.
+libm         = "0.2"
 # `gpu` feature — wgpu's spec moves; pin a known-good version per
 # webgpu-port.md §9.3.
 wgpu      = { version = "22.1", optional = true }

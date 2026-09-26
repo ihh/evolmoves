@@ -23,6 +23,7 @@
 //! `envelope.visits()` call.  A genuinely banded envelope is the band-compact
 //! path (it loops the contiguous `xbegin[j]..xend[j]` band directly).
 
+use crate::detm::DetMath;
 use crate::envelope::{Envelope, STATE_D, STATE_E, STATE_I, STATE_M, STATE_S};
 use crate::hmm::{LogProfile, LogTrans5};
 use crate::math::{log_sum_exp, NEG_INF};
@@ -118,18 +119,18 @@ fn probspace_prep(
     let mut trans = [[0.0f64; 5]; 5];
     for s in 0..5 {
         for t in 0..5 {
-            trans[s][t] = log_trans[s][t].exp();
+            trans[s][t] = log_trans[s][t].dexp();
         }
     }
-    let px_odds: Vec<f64> = log_x_odds.iter().map(|v| v.exp()).collect();
+    let px_odds: Vec<f64> = log_x_odds.iter().map(|v| v.dexp()).collect();
     let mut py = vec![0.0f64; ly * a];
     for j in 0..ly {
         for k in 0..a {
-            py[j * a + k] = y_log_profile[j][k].exp();
+            py[j * a + k] = y_log_profile[j][k].dexp();
         }
     }
-    let exd: Vec<f64> = log_ex_d.iter().map(|v| v.exp()).collect();
-    let eyi: Vec<f64> = log_ey_i.iter().map(|v| v.exp()).collect();
+    let exd: Vec<f64> = log_ex_d.iter().map(|v| v.dexp()).collect();
+    let eyi: Vec<f64> = log_ey_i.iter().map(|v| v.dexp()).collect();
 
     ProbspacePrep {
         trans,
@@ -228,7 +229,7 @@ pub fn build_probspace_forward_matrix(
         let prev_scale = if i > 0 { cum_scale[i - 1] } else { 0.0 };
         // Start terms S→{M,I,D} are scale-0 raw probs; bring them into the
         // incoming frame `exp(prev_scale)` that M/D read row i-1 at.
-        let start_f = (-prev_scale).exp();
+        let start_f = (-prev_scale).dexp();
         let mut row_max = 0.0f64;
         for j in 0..=ly {
             let base = (i * (ly + 1) + j) * 3;
@@ -291,7 +292,7 @@ pub fn build_probspace_forward_matrix(
                 f[base + 1] *= inv;
                 f[base + 2] *= inv;
             }
-            cum_scale[i] = prev_scale + row_max.ln();
+            cum_scale[i] = prev_scale + row_max.dln();
         } else {
             cum_scale[i] = prev_scale; // empty row
         }
@@ -303,9 +304,9 @@ pub fn build_probspace_forward_matrix(
     let log_forward_internal: f64 = if lx == 0 && ly == 0 {
         // cum_scale[0] = 0; the S→E shortcut is unscaled.
         e_sum += trans[S][E];
-        e_sum.ln() + cum_scale[lx]
+        e_sum.dln() + cum_scale[lx]
     } else if e_sum > 0.0 {
-        e_sum.ln() + cum_scale[lx]
+        e_sum.dln() + cum_scale[lx]
     } else {
         NEG_INF
     };
@@ -353,7 +354,7 @@ pub fn build_probspace_forward_matrix_enveloped(
 
     for i in 0..=lx {
         let prev_scale = if i > 0 { cum_scale[i - 1] } else { 0.0 };
-        let start_f = (-prev_scale).exp();
+        let start_f = (-prev_scale).dexp();
         let (iu, mut row_max) = (i as u32, 0.0f64);
         for j in 0..=ly {
             let base = (i * (ly + 1) + j) * 3;
@@ -398,7 +399,7 @@ pub fn build_probspace_forward_matrix_enveloped(
                 f[base + 1] *= inv;
                 f[base + 2] *= inv;
             }
-            cum_scale[i] = prev_scale + row_max.ln();
+            cum_scale[i] = prev_scale + row_max.dln();
         } else {
             cum_scale[i] = prev_scale;
         }
@@ -408,9 +409,9 @@ pub fn build_probspace_forward_matrix_enveloped(
     let mut e_sum = f[end] * trans[M][E] + f[end + 1] * trans[I][E] + f[end + 2] * trans[D][E];
     let log_forward_internal: f64 = if lx == 0 && ly == 0 {
         e_sum += trans[S][E];
-        e_sum.ln() + cum_scale[lx]
+        e_sum.dln() + cum_scale[lx]
     } else if e_sum > 0.0 {
-        e_sum.ln() + cum_scale[lx]
+        e_sum.dln() + cum_scale[lx]
     } else {
         NEG_INF
     };
@@ -463,7 +464,7 @@ pub fn probspace_log_forward_linear(
             *cell = [0.0; 3];
         }
         let prev_scale = if i > 0 { cum_scale } else { 0.0 };
-        let start_f = (-prev_scale).exp(); // bring scale-0 Start into the incoming frame
+        let start_f = (-prev_scale).dexp(); // bring scale-0 Start into the incoming frame
         let mut row_max = 0.0f64;
         for j in 0..=ly {
             // Match
@@ -524,7 +525,7 @@ pub fn probspace_log_forward_linear(
                 cell[1] *= inv;
                 cell[2] *= inv;
             }
-            cum_scale = prev_scale + row_max.ln();
+            cum_scale = prev_scale + row_max.dln();
         } else {
             cum_scale = prev_scale;
         }
@@ -535,9 +536,9 @@ pub fn probspace_log_forward_linear(
     let mut e_sum = end[0] * trans[M][E] + end[1] * trans[I][E] + end[2] * trans[D][E];
     let log_forward_internal: f64 = if lx == 0 && ly == 0 {
         e_sum += trans[S][E];
-        e_sum.ln() + cum_scale
+        e_sum.dln() + cum_scale
     } else if e_sum > 0.0 {
-        e_sum.ln() + cum_scale
+        e_sum.dln() + cum_scale
     } else {
         NEG_INF
     };
@@ -579,7 +580,7 @@ mod tests {
             }
             let to = [M, I, D, E];
             for (k, &tt) in to.iter().enumerate() {
-                t[from][tt] = (w[k] / sum).ln();
+                t[from][tt] = (w[k] / sum).dln();
             }
         }
         t
@@ -597,12 +598,12 @@ mod tests {
                 sum += *x;
             }
             for j in 0..a {
-                log_sub[i * a + j] = (w[j] / sum).ln();
+                log_sub[i * a + j] = (w[j] / sum).dln();
             }
         }
         // Uniform-ish emission backgrounds (log-space).
-        let li = vec![(1.0 / a as f64).ln(); a];
-        let ld = vec![(1.0 / a as f64).ln(); a];
+        let li = vec![(1.0 / a as f64).dln(); a];
+        let ld = vec![(1.0 / a as f64).dln(); a];
         (log_sub, li, ld)
     }
 
@@ -616,7 +617,7 @@ mod tests {
                     *x = 0.01 + rng.next_f64();
                     sum += *x;
                 }
-                w.iter().map(|&v| (v / sum).ln()).collect()
+                w.iter().map(|&v| (v / sum).dln()).collect()
             })
             .collect()
     }

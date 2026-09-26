@@ -228,6 +228,7 @@ pub fn column_log_profile_into(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::detm::DetMath;
 
     /// Trivial 1-leaf "tree": just a leaf, no branches.  The column
     /// log-prob with observation `s` should be `log π_s`.
@@ -240,14 +241,14 @@ mod tests {
             postorder: vec![0],
             children_of: vec![vec![]],
             log_branch_matrix_per_child: vec![vec![]],
-            log_pi: (0..a).map(|_| (1.0_f64 / a as f64).ln()).collect(),
+            log_pi: (0..a).map(|_| (1.0_f64 / a as f64).dln()).collect(),
             n_nodes: 1,
             obs_to_aug_offsets: vec![],
             obs_to_aug_flat: vec![],
         };
         let mut scratch = FelsensteinScratch::new(1, a);
         let col_log_prob = column_log_prob(&params, &[0], &[(0, 2)], 0, &mut scratch);
-        let expected = (0.25_f64).ln();
+        let expected = (0.25_f64).dln();
         assert!(
             (col_log_prob - expected).abs() < 1e-15,
             "got {col_log_prob}, expected {expected}"
@@ -290,7 +291,7 @@ mod tests {
             postorder: vec![0, 1, 2],
             children_of: vec![vec![], vec![], vec![0, 1]],
             log_branch_matrix_per_child: vec![log_id.clone(), log_id, vec![]],
-            log_pi: (0..a).map(|_| (1.0_f64 / a as f64).ln()).collect(),
+            log_pi: (0..a).map(|_| (1.0_f64 / a as f64).dln()).collect(),
             n_nodes: 3,
             obs_to_aug_offsets: vec![],
             obs_to_aug_flat: vec![],
@@ -299,7 +300,7 @@ mod tests {
         // Both leaves observe symbol 2.  Under identity branches, root MUST
         // also be 2 → contributes log π[2] = log(0.25) once.
         let col_log_prob = column_log_prob(&params, &[0, 1, 2], &[(0, 2), (1, 2)], 2, &mut scratch);
-        let expected = (0.25_f64).ln();
+        let expected = (0.25_f64).dln();
         assert!(
             (col_log_prob - expected).abs() < 1e-12,
             "got {col_log_prob}, expected {expected}"
