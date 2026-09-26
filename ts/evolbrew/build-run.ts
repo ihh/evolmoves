@@ -50,6 +50,7 @@ import {
 } from '../io/warm-init-input';
 import { FileResolver, fsFileResolver } from '../io/file-resolver';
 import { classifyResidues } from '../alphabet-detect';
+import { assertNewickSafeTaxonNames } from '../io/taxon-names';
 import { parseOptions } from '../options-spec';
 import { ingestGapsAsMissingActive } from '../factor-registry';
 // mcmc-runner statically imports `fs`; pull the finalTarget TYPE only (erased).
@@ -444,6 +445,18 @@ export async function buildRunFromConfig(
     const gapsAsMissing = ingestGapsAsMissingActive(opts);
     const { ext, decodeChar, tokenizeRow } = tolerantInput(alphabet, strictInput, gapsAsMissing);
     let initialHistory: History;
+    if (inputFormat === 'stockholm' || inputFormat === 'fasta') {
+        // Taxon identifiers are written into Newick trees (samples, final output, manifests); a name
+        // containing Newick syntax would be re-read as tree structure, so reject it up front.
+        try {
+            assertNewickSafeTaxonNames(alignmentRows(
+                inputFormat === 'fasta' ? splitCombinedFastaNewick(stkContent).fasta : stkContent, inputFormat,
+            ).map((r) => r.name));
+        } catch (e) {
+            log(`Error: ${(e as Error).message}\n`);
+            return fail();
+        }
+    }
     if (inputFormat === 'stockholm' && stockholmHasTree(stkContent)) {
         ({ history: initialHistory } = parseStockholm(stkContent, ext.alphabet, '-', decodeChar, tokenizeRow));
         if (gapsAsMissing) initialHistory = fixedAlignmentHistory(initialHistory);

@@ -19,6 +19,7 @@ import { alphabetKind, autoPickProposalModel } from '../proposal-models';
 import { bionjHistoryFromAlignedMSA } from '../fsa/bionj-history';
 import type { History } from '../history';
 import { classifyResidues } from '../alphabet-detect';
+import { assertNewickSafeTaxonNames } from './taxon-names';
 
 export type DataFormat = 'stockholm' | 'fasta' | 'newick' | 'unknown';
 
@@ -185,10 +186,11 @@ export function alignmentRows(text: string, format: DataFormat): { name: string;
  *
  * Returns `undefined` when the input is NOT a usable alignment: fewer than 2 sequences, or unequal row
  * widths (genuinely unaligned — that needs the FSA annealing step).  Throws (caught by the caller) on an
- * out-of-alphabet residue.
+ * out-of-alphabet residue, or on a taxon identifier containing Newick syntax characters.
  */
 export function alignedInputToMSA(text: string, format: DataFormat, alphabet: Alphabet): AlignedInputMSA | undefined {
     const rows = alignmentRows(text, format);
+    assertNewickSafeTaxonNames(rows.map((r) => r.name));   // names go into the BioNJ Newick tree
     if (rows.length < 2) return undefined;
     const tokenize = tokenizerFor(alphabet) ?? ((row: string) => [...row]);
     const tokenRows = rows.map((r) => tokenize(r.row));

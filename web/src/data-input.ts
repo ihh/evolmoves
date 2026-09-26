@@ -34,6 +34,7 @@ import { bionjHistoryFromAlignedMSA } from '../../ts/fsa/bionj-history';
 import { alphabetKind, autoPickProposalModel } from '../../ts/proposal-models';
 import { codonAlphabet } from '../../ts/substmodels/codon';
 import { classifyResidues } from '../../ts/alphabet-detect';
+import { assertNewickSafeTaxonNames } from '../../ts/io/taxon-names';
 
 export type DataFormat = 'stockholm' | 'fasta' | 'newick' | 'unknown';
 
@@ -528,6 +529,7 @@ function alignmentRows(text: string, format: DataFormat): { name: string; row: s
  */
 export function alignedInputToMSA(text: string, format: DataFormat, alphabet: Alphabet): AlignedInputMSA | undefined {
     const rows = alignmentRows(text, format);
+    assertNewickSafeTaxonNames(rows.map((r) => r.name));   // names go into the BioNJ Newick tree
     if (rows.length < 2) return undefined;
     const tokenize = tokenizerFor(alphabet) ?? ((row: string) => [...row]);
     const tokenRows = rows.map((r) => tokenize(r.row));
@@ -610,6 +612,9 @@ export function parseData(primary: string, treeText: string | undefined, alphabe
     const fmt = detectFormat(primaryText);
     const tokenizeRow = tokenizerFor(alphabet);
     try {
+        // Taxon identifiers are embedded in the prepared analysis's Newick tree; reject any that
+        // contain Newick syntax characters instead of letting them corrupt the round-trip.
+        if (fmt === 'stockholm' || fmt === 'fasta') assertNewickSafeTaxonNames(alignmentRows(primaryText, fmt).map((r) => r.name));
         if (fmt === 'stockholm') {
             // Tree optional: with an embedded #=GF NH tree, parseStockholm; without, build a BioNJ tree.
             if (!stockholmHasTree(primaryText)) return bionjParseResult(primaryText, 'stockholm', alphabet);

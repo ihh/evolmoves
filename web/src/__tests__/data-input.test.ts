@@ -107,6 +107,19 @@ describe('alphabet detection', () => {
     test('detectAlphabet: ambiguity N ignored, still DNA', () => {
         expect(detectAlphabet('>x\nACGTN\n', 'fasta')).toEqual(['A', 'C', 'G', 'T']);
     });
+    test('parseData rejects taxon identifiers with Newick syntax characters — issue #49', () => {
+        const alph = detectAlphabet('>A\nACGT', 'fasta');
+        for (const bad of ['A:one', 'A,x', 'A(1)', 'A;', "A'"]) {
+            const r = parseData(`>${bad}\nACGT\n>B\nACGT`, undefined, alph);
+            expect('error' in r && r.error).toContain(`'${bad}'`);
+            expect('history' in r).toBe(false);
+        }
+        // With a companion tree, and in Stockholm, too.
+        const withTree = parseData('>A:one\nACGT\n>B\nACGT', '(A,B);', alph);
+        expect('error' in withTree && withTree.error).toContain("'A:one'");
+        const stk = parseData('# STOCKHOLM 1.0\nA:one ACGT\nB ACGT\n//\n', undefined, alph);
+        expect('error' in stk && stk.error).toContain("'A:one'");
+    });
     test('detectAlphabet: IUPAC ambiguity codes (R, Y, …) still DNA — issue #50', () => {
         expect(detectAlphabet('>A\nACGTRY\n>B\nACGTAC', 'fasta')).toEqual(['A', 'C', 'G', 'T']);
         expect(detectAlphabet('>A\n' + 'ACGT'.repeat(10) + 'RYSWKMBDHVN\n', 'fasta')).toEqual(['A', 'C', 'G', 'T']);
