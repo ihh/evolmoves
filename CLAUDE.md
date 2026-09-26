@@ -49,7 +49,7 @@ references** (grep `doc/`, `CLAUDE.md`, `README.md`, code comments) when you mov
 
 ## Current state (last updated 2026-09-25)
 
-The MCMC kernel is validated and the fast suite (`npm test`) is fully green (~3047 tests / 329 suites, ~5 min; `ledger-dynamodb-store` skips all its tests and can keep jest from exiting — kill it if the summary never prints).
+The MCMC kernel is validated and the fast suite (`npm test`) is fully green (~3056 tests / 329 suites, ~5 min; `ledger-dynamodb-store` skips all its tests and can keep jest from exiting — kill it if the summary never prints).
 Four env-dependent suites are now EXCLUDED from the default run (they failed on optional setup, never on kernel
 changes — the chronic "4 failed suites" noise): `benchmarks.test` (needs fixtures on disk), `ledger-sqlite-store`
 (needs the `better-sqlite3` native binding), `mcp-server` (needs the `@modelcontextprotocol/sdk` dev-dep), and
@@ -294,11 +294,15 @@ Recent landmarks (do **not** re-open these as if open — they are done):
   grows the subtree ⇒ every alignSubtree structurally rejects while the engine grows ⇒ the alignSubtree
   "divergence"). With both pinned (as the passing MIXED gate always did), single-class align/topology is
   bit-identical. Write-up: `doc/findings/rust-port-realign-loghr-inf-divergence-2026-09-25.md`.
+- **★ The likelihood-weighted attach (D3, CLI default) × mixture — SHIPPED bit-identical (2026-09-25).**
+  Under +Γ, TS folds the mixture into `params.sub` (BlockyRateMatrix), so its attach-selection scorer
+  (`makeCarriedCLVScorer.scoreEdge`) peels block-aware. Ported: `CarriedClvScorer` takes `mix` (aug=C·A,
+  block-diagonal pendant/half via `mixture_logexp_blockdiag`, block-broadcast leaf); the two ULP-sensitive
+  builds gated on `mix.is_trivial()` so single-class stays byte-identical. Gates: `engine_carried_clv_score_edge_mix`
+  vs TS `scoreEdge` under +Γ = **0.00e+0** (4/6/8×DNA/protein); mix-align `reattachMtm-L`/`pruneGraft-L`
+  (likelihood attach, +Γ) vs runMCMC bit-identical (maxHRΔ≤8.53e-14). 143/143 single-class parity green.
 - **Remaining P2:** the substitution PARAMETER moves' interaction with a mixture (each param move × +Γ/+I
-  in a mixed chain); **the likelihood-weighted attach (D3, CLI default) × mixture** — `CarriedClvScorer` is
-  single-class, so D3 attach SELECTION under +Γ diverges from TS (DB-preserved by the Extension-I firewall,
-  not bit-identical; the mix gate pins UNIFORM attach); GTR × +I/+Γ mixture (a separate deferred combination);
-  non-default kappaRange;
+  in a mixed chain); GTR × +I/+Γ mixture (a separate deferred combination); non-default kappaRange;
   IUPAC/mixtures; the `minimalRealignEnvelope` opt-in (Part-2, not a CLI-default); burnIn>0 adaptation; a
   fixed shared summation order for byte-identical audit parity (→ P3, the runner + native CLI in Rust).
 

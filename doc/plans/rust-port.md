@@ -740,13 +740,24 @@ DIVERGENCE = a real input makes Rust ≠ runMCMC (must fix or defer-by-name). Or
   change (they score their target via the already-mixture-aware `engine_full_target`).  **Gate:** a 60-iter
   MIXED chain (treeScale+branchSlide+move) under fixed +Γ (K=4, α=0.5) vs runMCMC over **7 moves**
   (alignBranch, alignNode, alignSubtree, reattachMtm, pruneGraft, nni, nniAlign) × DNA-4/protein-6/8 (21
-  tests): 0 selection/accept mismatches, final MSA byte-identical, maxHRΔ ≤ 1.14e-13.  **DEFERRED-BY-NAME:**
-  the LIKELIHOOD-weighted attach (D3, the CLI default `--reattach-attach likelihood`) × mixture — the gate
-  pins UNIFORM attach (`attachBeta=0`); `CarriedClvScorer::new(…, q, pi)` scores edges single-class (no
-  `mix`), so under +Γ the D3 attach SELECTION weights (⇒ `logAttach = logq_rev − logq_fwd`) would diverge
-  from TS's mixture-scored heuristic (DB-preserved by the Extension-I firewall — arbitrary attach weights
-  affect mixing not correctness — but NOT bit-identical).  Threading `mix` into `CarriedClvScorer`/`score_edge`
-  is the named follow-up.
+  tests): 0 selection/accept mismatches, final MSA byte-identical, maxHRΔ ≤ 1.14e-13.
+- **[mixture × D3 attach] The LIKELIHOOD-weighted attach (D3, the CLI default `--reattach-attach likelihood`)
+  × mixture — SHIPPED bit-identical (2026-09-25).** Under +Γ, TS `tkf92ParamsFromState` folds the mixture
+  into `params.sub` (a BlockyRateMatrix), so `makeCarriedCLVScorer(base,j,x,params).scoreEdge` peels
+  block-aware over the C·A augmented alphabet — the attach SELECTION heuristic IS mixture-aware (empirically:
+  a 0.087-nat attach-logHR divergence on identical DNA-4 histories with the old single-class scorer, before
+  any accept flip — so NOT a downstream artifact).  Ported: `CarriedClvScorer` now takes `mix: MixtureCfg`
+  — `aug = C·A`, params via `build_felsenstein_params_mixture`, the pendant/half exp matrices are
+  BLOCK-DIAGONAL (`mixture_logexp_blockdiag`: block c = `log exp(scaled_c·Q·len)`, off-block −∞ ⇒ the flat
+  `pull_up_log[_via_prob]` confine each pull-up within its rate class), and the leaf peel BROADCASTS the
+  observed residue to every class block (the blocky invMap `{c·A+obs}`).  Two ULP-sensitive builds (the
+  params + the per-class pendant `revs`) are GATED on `mix.is_trivial()` so the single-class path is
+  UNTOUCHED (byte-identical; for one block `mixture_logexp_blockdiag` reduces exactly to the former
+  `flatten_amat(rev.log_exp_at(len))`).  Threaded `sub.mix` through `propose_attachment_point_likelihood` +
+  `attach_log_hr_likelihood` (⇒ reattachMtm/pruneGraft).  Gates: `engine_carried_clv_score_edge_mix` vs TS
+  `scoreEdge` under +Γ = **0.00e+0** on 4/6/8-taxon × DNA/protein (12/56/132 edges); the mix-align
+  `reattachMtm-L` / `pruneGraft-L` chains (likelihood attach β=0.1, +Γ) vs runMCMC = 0 selection/accept
+  mismatches, final MSA byte-identical, maxHRΔ ≤ 8.53e-14.  Single-class 143/143 parity gates green.
 - **[realign −∞ divergence] RETRACTED (2026-09-25) — was two test-config omissions, NOT an engine bug.**
   The earlier "pre-existing single-class realign −∞ divergence" (finite engine logHR vs TS −∞ on evolved
   histories) was a REPRO ARTIFACT: the repro/gate omitted (1) `bandWidth: Infinity` — a required

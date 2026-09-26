@@ -1092,14 +1092,23 @@ describe('P2 (mixture × align/topology) — every align+topology move under +Γ
   // pruneGraft score their MTM weight via prune_graft_align_forward / prune_graft_forward (both now
   // mixture-aware — the `log_sub_history_mix` fix); nni / nniAlign hit the SAME two functions via the
   // 'nn' attach, so all four topology movers exercise the fixed weight-likelihood under +Γ.
-  const MOVES: Array<{ name: string; tsW: Record<string, number>; tsExtra?: Record<string, unknown>; wAB: number; wAN: number; wAS: number; exp: number; wSPM?: number; wPG?: number; wNni?: number; wNnia?: number; mt: number }> = [
-    { name: 'alignBranch',  tsW: { alignBranch: 1 },  wAB: 1, wAN: 0, wAS: 0, exp: 0,   wSPM: 0, mt: 5 },
-    { name: 'alignNode',    tsW: { alignNode: 1 },    wAB: 0, wAN: 1, wAS: 0, exp: 0,   wSPM: 0, mt: 6 },
-    { name: 'alignSubtree', tsW: { alignSubtree: 1 }, wAB: 0, wAN: 0, wAS: 1, exp: 0.5, wSPM: 0, mt: 7 },
-    { name: 'reattachMtm',  tsW: { reattachMtm: 1 },  tsExtra: { reattachAttach: 'uniform', maxInternalSeqLenRatio: 2 }, wAB: 0, wAN: 0, wAS: 0, exp: 0, wSPM: 1, mt: 9 },
-    { name: 'pruneGraft',   tsW: { pruneGraft: 1 },   tsExtra: { reattachAttach: 'uniform', maxInternalSeqLenRatio: 2 }, wAB: 0, wAN: 0, wAS: 0, exp: 0, wPG: 1, mt: 8 },
-    { name: 'nni',          tsW: { nni: 1 },          tsExtra: { maxInternalSeqLenRatio: 2 }, wAB: 0, wAN: 0, wAS: 0, exp: 0, wNni: 1, mt: 10 },
-    { name: 'nniAlign',     tsW: { nniAlign: 1 },     tsExtra: { maxInternalSeqLenRatio: 2, realignOnlyWhenNecessary: true }, wAB: 0, wAN: 0, wAS: 0, exp: 0, wNnia: 1, mt: 11 },
+  // reattachMtm-L / pruneGraft-L use the CLI-DEFAULT likelihood-weighted attach (β>0): the attach
+  // SELECTION reads makeCarriedCLVScorer/score_edge.  TS's scorer uses `params.sub` DIRECTLY — the
+  // single-class rm here (the +Γ mixture lives in the gammaIidRateMixture PRIOR-TERM factor override,
+  // applied only at LIKELIHOOD time, NOT folded into params.sub) — so the scorer BYPASSES the mixture,
+  // matching the engine's single-class CarriedClvScorer.  These cases prove the D3 attach heuristic is
+  // bit-identical to runMCMC under +Γ despite being single-class (the mixture cancels out of BOTH sides).
+  const BETA = 0.1;
+  const MOVES: Array<{ name: string; tsW: Record<string, number>; tsExtra?: Record<string, unknown>; wAB: number; wAN: number; wAS: number; exp: number; wSPM?: number; wPG?: number; wNni?: number; wNnia?: number; attachBeta?: number; mt: number }> = [
+    { name: 'alignBranch',    tsW: { alignBranch: 1 },  wAB: 1, wAN: 0, wAS: 0, exp: 0,   wSPM: 0, mt: 5 },
+    { name: 'alignNode',      tsW: { alignNode: 1 },    wAB: 0, wAN: 1, wAS: 0, exp: 0,   wSPM: 0, mt: 6 },
+    { name: 'alignSubtree',   tsW: { alignSubtree: 1 }, wAB: 0, wAN: 0, wAS: 1, exp: 0.5, wSPM: 0, mt: 7 },
+    { name: 'reattachMtm',    tsW: { reattachMtm: 1 },  tsExtra: { reattachAttach: 'uniform', maxInternalSeqLenRatio: 2 }, wAB: 0, wAN: 0, wAS: 0, exp: 0, wSPM: 1, mt: 9 },
+    { name: 'reattachMtm-L',  tsW: { reattachMtm: 1 },  tsExtra: { reattachAttach: 'likelihood', reattachAttachBeta: BETA, maxInternalSeqLenRatio: 2 }, wAB: 0, wAN: 0, wAS: 0, exp: 0, wSPM: 1, attachBeta: BETA, mt: 9 },
+    { name: 'pruneGraft',     tsW: { pruneGraft: 1 },   tsExtra: { reattachAttach: 'uniform', maxInternalSeqLenRatio: 2 }, wAB: 0, wAN: 0, wAS: 0, exp: 0, wPG: 1, mt: 8 },
+    { name: 'pruneGraft-L',   tsW: { pruneGraft: 1 },   tsExtra: { reattachAttach: 'likelihood', reattachAttachBeta: BETA, maxInternalSeqLenRatio: 2 }, wAB: 0, wAN: 0, wAS: 0, exp: 0, wPG: 1, attachBeta: BETA, mt: 8 },
+    { name: 'nni',            tsW: { nni: 1 },          tsExtra: { maxInternalSeqLenRatio: 2 }, wAB: 0, wAN: 0, wAS: 0, exp: 0, wNni: 1, mt: 10 },
+    { name: 'nniAlign',       tsW: { nniAlign: 1 },     tsExtra: { maxInternalSeqLenRatio: 2, realignOnlyWhenNecessary: true }, wAB: 0, wAN: 0, wAS: 0, exp: 0, wNnia: 1, mt: 11 },
   ];
   for (const mv of MOVES) {
     for (const cse of CASES) {
@@ -1132,7 +1141,7 @@ describe('P2 (mixture × align/topology) — every align+topology move under +Γ
           1, 1, 0.1, 0, 0, 0, 0, 0,                          // wts,wbs,bound,blPrior,indelH,wKappa,wRate,wR
           mv.wAB, mv.wAN, mv.wAS, mv.exp,                    // wAlignBranch,wAlignNode,wAlignSubtree,subtreeExp
           mv.wPG ?? 0, 2, Infinity, Infinity,                // wPruneGraft,maxRatio,maxSeqLen,maxBranchLen
-          mv.wSPM ?? 0, 4, 1, 0,                             // wReattach,reattachK,pendantSigma,attachBeta(uniform)
+          mv.wSPM ?? 0, 4, 1, mv.attachBeta ?? 0,            // wReattach,reattachK,pendantSigma,attachBeta (>0 ⇒ likelihood attach)
           mv.wNni ?? 0, mv.wNnia ?? 0, true,                 // wNni,wNnia,realignOnly
           subModelJson, ''];
         const out = JSON.parse(mod.engine_move_chain!(...args)) as {
@@ -2366,6 +2375,87 @@ describe('P2 (D3) — Rust engine_carried_clv_score_edge == TS scoreEdge (likeli
       expect(nFinite).toBeGreaterThan(5);      // the fixture actually exercises the scorer
       expect(maxAbsErr).toBeLessThan(1e-9);    // exact peel; 0 where all rooted nodes ≤2 children
     });
+  }
+});
+
+// P2 (D3 × mixture) — the carried-CLV attachment SCORE under an ACTIVE +Γ mixture: engine
+// engine_carried_clv_score_edge_mix == TS makeCarriedCLVScorer.scoreEdge where params.sub is the +Γ
+// BlockyRateMatrix (tkf92ParamsFromState folds rates.gammaAlpha/gammaK into a blocky sub, EXACTLY as a
+// default `--gtr --gamma` run does).  TS's scorer peels block-aware over the C·A augmented alphabet; the
+// engine's CarriedClvScorer now matches via build_felsenstein_params_mixture + block-diagonal pendant/
+// half + block-broadcast leaf.  Bit-identity here is what makes the reattachMtm/pruneGraft LIKELIHOOD-
+// attach chain bit-identical to runMCMC UNDER +Γ (the mix-align reattachMtm-L / pruneGraft-L cases).
+describe('P2 (D3 × mixture) — Rust engine_carried_clv_score_edge_mix == TS scoreEdge under +Γ', () => {
+  const mod = getWasmModuleSync() as unknown as {
+    engine_carried_clv_score_edge_mix?: (j: string, jn: number, x: number, l: number, n: number, q: Float64Array, pi: Float64Array, pInv: number, gammaAlpha: number, gammaK: number) => number;
+  } | null;
+  if (!mod || typeof mod.engine_carried_clv_score_edge_mix !== 'function') {
+    test.skip('WASM engine_carried_clv_score_edge_mix unavailable — build with `npm run build:wasm`', () => {});
+    return;
+  }
+  const neighboursOf = (h: History, v: number): number[] => {
+    const o: number[] = [];
+    for (const bk of h.tree) { const [a, b] = parseBranch(bk); if (a === v) o.push(b); else if (b === v) o.push(a); }
+    return o;
+  };
+  const subtreeNodes = (h: History, x: number, j: number): Set<number> => {
+    const seen = new Set<number>([j]); const out = new Set<number>(); const st = [x];
+    while (st.length) { const v = st.pop()!; if (seen.has(v)) continue; seen.add(v); out.add(v); for (const nb of neighboursOf(h, v)) if (!seen.has(nb)) st.push(nb); }
+    return out;
+  };
+  // Cover +Γ, +I, AND +I+Γ so the INVARIANT-block path (build_scorer_revs → None, the
+  // mixture_logexp_blockdiag None arm, build_felsenstein_params_mixture's identity block) is exercised,
+  // not just the all-Scaled +Γ case.
+  const mixConfigs: Array<{ label: string; pInv: number; alpha: number; k: number }> = [
+    { label: '+Γ',   pInv: 0,   alpha: 0.5, k: 4 },
+    { label: '+I',   pInv: 0.2, alpha: 0.5, k: 1 },
+    { label: '+I+Γ', pInv: 0.2, alpha: 0.5, k: 4 },
+  ];
+  const scoreCases: Array<{ name: string; hist: () => History; rm: () => DenseRateMatrix }> = [
+    { name: 'gapped DNA (4-taxon)', hist: gappedDna, rm: dnaGtr },
+    { name: 'gapped protein (6-taxon)', hist: gappedProt, rm: protGtr },
+    { name: 'gapped protein (8-taxon)', hist: gappedProt8, rm: protGtr },
+  ];
+  for (const mc of mixConfigs) {
+    for (const cse of scoreCases) {
+      test(`${cse.name} ${mc.label}: scoreEdge over every prune × T′ candidate edge matches Rust`, () => {
+        const h0 = cse.hist();
+        const rm = cse.rm();
+        // TS mixture scorer: fold the mixture into params.sub via tkf92ParamsFromState (the BlockyRateMatrix).
+        const extra = new Map<string, StateSlot>();
+        if (mc.pInv > 0) extra.set('rates.invariantFraction', { kind: 'RealArray', value: [mc.pInv] });
+        if (mc.k > 1) {
+          extra.set('rates.gammaAlpha', { kind: 'RealArray', value: [mc.alpha] });
+          extra.set('rates.gammaK', { kind: 'RealArray', value: [mc.k] });
+        }
+        const mixParams = tkf92ParamsFromState(extra, { sub: rm, indel: INDEL } as TKF92Params);
+        const { q, pi } = qFlatAndPi(rm);
+        const hjson = serializeHistory(h0);
+        let maxAbsErr = 0, nFinite = 0, nBothInf = 0;
+        const internals = [...GetTreeNodes(h0.tree)].filter((v) => degree(v, h0.tree) >= 3);
+        for (const j of internals) {
+          const nbrs = neighboursOf(h0, j);
+          for (const x of nbrs) {
+            if (nbrs.filter((v) => v !== x).length !== 2) continue;
+            const X = subtreeNodes(h0, x, j);
+            const scorer = makeCarriedCLVScorer(h0, j, x, mixParams);
+            for (const bk of h0.tree) {
+              const [a, b] = parseBranch(bk);
+              if (a === j || b === j || X.has(a) || X.has(b)) continue;
+              const ts = scorer.scoreEdge(a, b);
+              const rs = mod.engine_carried_clv_score_edge_mix!(hjson, j, x, a, b, q, pi, mc.pInv, mc.alpha, mc.k);
+              if (!Number.isFinite(ts) && !Number.isFinite(rs)) { nBothInf++; continue; }
+              nFinite++;
+              maxAbsErr = Math.max(maxAbsErr, Math.abs(ts - rs));
+            }
+          }
+        }
+        // eslint-disable-next-line no-console
+        console.log(`[engine-carried-clv-mix ${mc.label} ${cse.name}] nFinite=${nFinite} nBothInf=${nBothInf} maxAbsErr=${maxAbsErr.toExponential(2)}`);
+        expect(nFinite).toBeGreaterThan(5);
+        expect(maxAbsErr).toBeLessThan(1e-9);    // block-aware carried peel matches TS's blocky scoreEdge
+      });
+    }
   }
 });
 

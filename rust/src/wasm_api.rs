@@ -1621,6 +1621,22 @@ pub fn engine_carried_clv_score_edge(
     }
 }
 
+/// P2 engine (D3 × mixture) — the carried-CLV `scoreEdge(l,n)` under a +Γ/+I rate MIXTURE.
+/// Parity target: TS `makeCarriedCLVScorer(base,j,x,params).scoreEdge(l,n)` with `params.sub` the
+/// BlockyRateMatrix that `tkf92ParamsFromState` folds `rates.gammaAlpha`/`gammaK`/`invariantFraction`
+/// into.  `p_inv≤0 ∧ gamma_k≤1` ⇒ trivial ⇒ byte-identical to `engine_carried_clv_score_edge`.
+#[wasm_bindgen]
+#[allow(clippy::too_many_arguments)]
+pub fn engine_carried_clv_score_edge_mix(
+    history_json: &str, j: u32, x: u32, l: u32, n: u32, q_row_major: &[f64], pi: &[f64],
+    p_inv: f64, gamma_alpha: f64, gamma_k: usize,
+) -> f64 {
+    match serde_json::from_str::<crate::engine::HistoryData>(history_json) {
+        Ok(d) => crate::engine::engine_carried_clv_score_edge_mix(&d, j, x, l, n, q_row_major, pi, p_inv, gamma_alpha, gamma_k),
+        Err(_) => f64::NAN,
+    }
+}
+
 /// P2 engine — the INDEL half `logIndel` of a whole History (base TKF92,
 /// `T_indel = 1`), the Rust port of `ts/mcmc.ts computeLogIndel`.  `lambda`/`mu`/`r`
 /// are the TKF92 indel parameters.  Returns `NaN` on a malformed payload.

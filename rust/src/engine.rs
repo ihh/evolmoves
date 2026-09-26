@@ -1630,7 +1630,7 @@ fn candidate_logit(scorer: &Option<CarriedClvScorer>, c: &OrientedCandidate, bet
 /// `∝ exp(β·scoreEdge)` (1 draw).  Returns `None` (with the matching partial rng budget) on a
 /// degenerate tree or when no candidate is scorable.
 fn propose_attachment_point_likelihood<R: FnMut() -> f64>(
-    rng: &mut R, history: &History, beta: f64, q: &[f64], pi: &[f64],
+    rng: &mut R, history: &History, beta: f64, q: &[f64], pi: &[f64], mix: MixtureCfg,
 ) -> Option<AttachmentPoint> {
     let nodes = get_tree_nodes(&history.tree);
     let mut internal_nodes: Vec<Node> =
@@ -1650,7 +1650,7 @@ fn propose_attachment_point_likelihood<R: FnMut() -> f64>(
     if candidates.is_empty() {
         return None;
     }
-    let scorer = CarriedClvScorer::new(history, j, x, q, pi);
+    let scorer = CarriedClvScorer::new(history, j, x, q, pi, mix);
     let log_ws: Vec<f64> = candidates.iter().map(|c| candidate_logit(&scorer, c, beta)).collect();
     let idx = pick_proportional_log(rng, &log_ws);
     if idx < 0 {
@@ -1668,14 +1668,14 @@ fn propose_attachment_point_likelihood<R: FnMut() -> f64>(
 #[allow(clippy::too_many_arguments)]
 fn attach_log_hr_likelihood(
     history: &History, h_prime: &History, i: Node, j: Node, x: Node, k: Node, l: Node, n: Node,
-    beta: f64, q: &[f64], pi: &[f64],
+    beta: f64, q: &[f64], pi: &[f64], mix: MixtureCfg,
 ) -> f64 {
     let m = j; // the slid node reuses j's index in h'
     // forward q over history's candidate set around (j,x).
     let mut neigh_f = neighbours_of(j, &history.tree);
     neigh_f.sort_unstable();
     let fwd_cands = enumerate_attachment_candidates(&history.tree, j, x, &neigh_f);
-    let scorer_f = CarriedClvScorer::new(history, j, x, q, pi);
+    let scorer_f = CarriedClvScorer::new(history, j, x, q, pi, mix);
     let fwd_ls: Vec<f64> = fwd_cands.iter().map(|c| candidate_logit(&scorer_f, c, beta)).collect();
     let ln_key = make_branch_key(l, n);
     let fwd_idx = match fwd_cands.iter().position(|c| c.target_branch == ln_key) {
@@ -1687,7 +1687,7 @@ fn attach_log_hr_likelihood(
     let mut neigh_r = neighbours_of(m, &h_prime.tree);
     neigh_r.sort_unstable();
     let rev_cands = enumerate_attachment_candidates(&h_prime.tree, m, x, &neigh_r);
-    let scorer_r = CarriedClvScorer::new(h_prime, m, x, q, pi);
+    let scorer_r = CarriedClvScorer::new(h_prime, m, x, q, pi, mix);
     let rev_ls: Vec<f64> = rev_cands.iter().map(|c| candidate_logit(&scorer_r, c, beta)).collect();
     let ik_key = make_branch_key(i, k);
     let rev_idx = match rev_cands.iter().position(|c| c.target_branch == ik_key) {
@@ -4015,6 +4015,74 @@ fn flatten_amat(m: &nalgebra::DMatrix<f64>, a: usize) -> Vec<f64> {
     f
 }
 
+/// `ReversibleExp` on the SCALED generator `s·Q` (off-diagonals ×s, `diag_i = −Σ_{j≠i} s·Q_ij`
+/// with j ascending — byte-identical to TS `scaleDenseRateMatrix`/`setNegativeDiagonal`, the P0.3
+/// scale-then-exp discipline).  Shared by `build_felsenstein_params_mixture` and the carried-CLV
+/// scorer's per-class pendant/half matrices.
+fn scaled_rev(q_row_major: &[f64], pi: &[f64], s: f64, a: usize) -> ReversibleExp {
+    let mut scaled = vec![0.0f64; a * a];
+    for i in 0..a {
+        let mut diag = 0.0f64;
+        for jj in 0..a {
+            if i != jj {
+                let v = q_row_major[i * a + jj] * s;
+                scaled[i * a + jj] = v;
+                diag -= v;
+            }
+        }
+        scaled[i * a + i] = diag;
+    }
+    ReversibleExp::new(&nalgebra::DMatrix::from_row_slice(a, a, &scaled), pi)
+}
+
+/// The per-class pendant/half branch matrix as a BLOCK-DIAGONAL `aug×aug` (row-major) LOG matrix:
+/// block `c` = `log exp(scaled_c·Q·len)` on `[c·A, c·A+A)`, off-block = −∞.  The block-diagonal −∞
+/// makes the flat `pull_up_log`/`pull_up_log_via_prob` (which logSumExp over the from-index) confine
+/// each pull-up WITHIN its rate class — i.e. the mixture never mixes classes across the pendant edge
+/// (matching TS `logExpMatrixBlocks` + per-block `pullUp`).  For a single block this is EXACTLY
+/// `flatten_amat(rev.log_exp_at(len), A)` (aug=A, no off-block) ⇒ the single-class path is byte-identical.
+fn mixture_logexp_blockdiag(revs: &[Option<ReversibleExp>], len: f64, block_a: usize, aug: usize) -> Vec<f64> {
+    let mut out = vec![NEG_INF; aug * aug];
+    for (bi, rev) in revs.iter().enumerate() {
+        let base_r = bi * block_a;
+        match rev {
+            Some(r) => {
+                let le = r.log_exp_at(len);
+                for i in 0..block_a {
+                    for jj in 0..block_a {
+                        out[(base_r + i) * aug + (base_r + jj)] = le[(i, jj)];
+                    }
+                }
+            }
+            None => {
+                // invariant class: exp(0·t) = I ⇒ 0 on the (block) diagonal, −∞ off (already set).
+                for i in 0..block_a {
+                    out[(base_r + i) * aug + (base_r + i)] = 0.0;
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Per-class `ReversibleExp` for the carried-CLV pendant/half matrices.  Gated so the SINGLE-CLASS
+/// (trivial-mix) path is byte-identical: it uses the RAW `q` (the exact matrix `build_felsenstein_params`
+/// / the former `self.rev` used), NOT the `scaled_rev(…, 1.0)` rebuild (whose recomputed diagonal could
+/// drift by a ULP).  The mixture path builds one `scaled_rev` per `Scaled` block (Invariant ⇒ None).
+fn build_scorer_revs(q_row_major: &[f64], pi: &[f64], mix: MixtureCfg, a: usize) -> Vec<Option<ReversibleExp>> {
+    if mix.is_trivial() {
+        vec![Some(ReversibleExp::new(&nalgebra::DMatrix::from_row_slice(a, a, q_row_major), pi))]
+    } else {
+        mix.blocks()
+            .iter()
+            .map(|b| match b.kind {
+                RateBlockKind::Invariant => None,
+                RateBlockKind::Scaled(s) => Some(scaled_rev(q_row_major, pi, s, a)),
+            })
+            .collect()
+    }
+}
+
 /// The reusable carried-CLV scorer for pruning `x` off `j` in `base` — shared setup
 /// (contracted T′ + pendant X + `logP_pendant`) computed once; `score_edge(l,n)` scores
 /// each candidate.  Mirrors `makeCarriedCLVScorer` (ts/carried-clv.ts:109).  `None` if `j`
@@ -4025,8 +4093,10 @@ struct CarriedClvScorer {
     x: Node,
     i_anchor: Node,
     l_jx: f64,
-    a: usize,
-    rev: ReversibleExp,
+    a: usize,        // CLV dimension = aug = n_blocks·block_a (= block_a for the trivial single class)
+    block_a: usize,  // per-class alphabet size (A)
+    n_blocks: usize, // rate-mixture class count (C); 1 for single-class
+    revs: Vec<Option<ReversibleExp>>, // per-class scaled generators (pendant/half exp); [Some(raw-q)] when trivial
     tp_root: Node,
     tp_params: FelsensteinParams,
     tp_branch: ProbspaceBranchMatrices,
@@ -4043,9 +4113,13 @@ struct CarriedClvScorer {
 }
 
 impl CarriedClvScorer {
-    fn new(base: &History, j: Node, x: Node, q: &[f64], pi: &[f64]) -> Option<CarriedClvScorer> {
-        let a = pi.len();
-        let rev = ReversibleExp::new(&nalgebra::DMatrix::from_row_slice(a, a, q), pi);
+    fn new(base: &History, j: Node, x: Node, q: &[f64], pi: &[f64], mix: MixtureCfg) -> Option<CarriedClvScorer> {
+        let block_a = pi.len();
+        let n_blocks = mix.block_count();
+        let a = n_blocks * block_a; // CLV dimension (augmented under a mixture)
+        let blocks = mix.blocks();
+        // Per-class scaled generators for the pendant/half block-diagonal exp matrices (raw-q when trivial).
+        let revs = build_scorer_revs(q, pi, mix, block_a);
         let (history_j, history_x, l_jx) = delete_branch(base, j, x);
         let nbrs: Vec<Node> =
             neighbours_of(j, &base.tree).into_iter().filter(|&v| v != x).collect();
@@ -4064,7 +4138,13 @@ impl CarriedClvScorer {
             .copied()
             .find(|&v| degree(v, tp) >= 2)
             .unwrap_or_else(|| canonical_root(tp));
-        let (tp_params, tp_branch) = build_felsenstein_params(&contracted, tp_root, q, pi);
+        // Params: single-class build for the trivial mix (UNTOUCHED ⇒ byte-identical); the C-block
+        // augmented build otherwise (block_size stays A, alphabet C·A, block-diagonal transitions).
+        let (tp_params, tp_branch) = if mix.is_trivial() {
+            build_felsenstein_params(&contracted, tp_root, q, pi)
+        } else {
+            build_felsenstein_params_mixture(&contracted, tp_root, q, pi, &blocks)
+        };
         let tp_dir = directed_topology(tp, tp_root);
         let tp_parent = tp_dir.parent.clone();
         let log_pi = tp_params.log_pi.clone();
@@ -4075,12 +4155,16 @@ impl CarriedClvScorer {
         let (x_params, x_branch, x_dir, x_postorder_set) = if history_x.tree.is_empty() {
             (None, None, None, None)
         } else {
-            let (xp, xb) = build_felsenstein_params(&history_x, x, q, pi);
+            let (xp, xb) = if mix.is_trivial() {
+                build_felsenstein_params(&history_x, x, q, pi)
+            } else {
+                build_felsenstein_params_mixture(&history_x, x, q, pi, &blocks)
+            };
             let xd = directed_topology(&history_x.tree, x);
             let xset: FxHashSet<Node> = xp.postorder.iter().copied().collect();
             (Some(xp), Some(xb), Some(xd), Some(xset))
         };
-        let logp_pendant = flatten_amat(&rev.log_exp_at(l_jx), a);
+        let logp_pendant = mixture_logexp_blockdiag(&revs, l_jx, block_a, a);
         Some(CarriedClvScorer {
             base: base.clone(),
             j,
@@ -4088,7 +4172,9 @@ impl CarriedClvScorer {
             i_anchor,
             l_jx,
             a,
-            rev,
+            block_a,
+            n_blocks,
+            revs,
             tp_root,
             tp_params,
             tp_branch,
@@ -4110,10 +4196,15 @@ impl CarriedClvScorer {
     fn peel_x(&self, res: &FxHashMap<Node, u32>, col: &[(Node, usize)], log_scratch: Option<&mut crate::felsenstein::FelsensteinScratch>) -> Vec<f64> {
         match &self.x_params {
             None => {
-                // leaf: one-hot log over the observed symbol (single-class invMap = {obs}); gap → zeros.
+                // leaf: one-hot log over the observed symbol, BROADCAST to every rate class (the blocky
+                // invMap = {c·A+obs : c} — the leaf residue appears in each class block); gap → all zeros.
                 let mut vv = vec![f64::NEG_INFINITY; self.a];
                 match res.get(&self.x) {
-                    Some(&obs) => vv[obs as usize] = 0.0,
+                    Some(&obs) => {
+                        for c in 0..self.n_blocks {
+                            vv[c * self.block_a + obs as usize] = 0.0;
+                        }
+                    }
                     None => vv.iter_mut().for_each(|e| *e = 0.0),
                 }
                 vv
@@ -4149,7 +4240,7 @@ impl CarriedClvScorer {
             Some(h) => h,
             None => return NEG_INF,
         };
-        let half = flatten_amat(&self.rev.log_exp_at(0.5 * l_ln), a);
+        let half = mixture_logexp_blockdiag(&self.revs, 0.5 * l_ln, self.block_a, a);
         // v = child (deeper) endpoint of (l,n) in T′ rooting: parentOf[l]==n ? l : n.
         let v = if self.tp_parent.get(&l) == Some(&n) { l } else { n };
 
@@ -4282,7 +4373,24 @@ pub fn engine_carried_clv_score_edge(
     d: &HistoryData, j: Node, x: Node, l: Node, n: Node, q: &[f64], pi: &[f64],
 ) -> f64 {
     let base = History::from_data(d);
-    match CarriedClvScorer::new(&base, j, x, q, pi) {
+    match CarriedClvScorer::new(&base, j, x, q, pi, MixtureCfg::trivial()) {
+        Some(scorer) => scorer.score_edge(l, n),
+        None => NEG_INF,
+    }
+}
+
+/// MIXTURE variant of the carried-CLV score_edge validation entry: score under a +Γ/+I rate mixture
+/// (`gamma_alpha`/`gamma_k`/`p_inv`).  Parity target: TS `makeCarriedCLVScorer(base,j,x,params)` with
+/// `params.sub` a BlockyRateMatrix (the +Γ/+I fold in `tkf92ParamsFromState`).  `p_inv≤0 ∧ gamma_k≤1`
+/// ⇒ trivial mix ⇒ byte-identical to `engine_carried_clv_score_edge`.
+#[allow(clippy::too_many_arguments)]
+pub fn engine_carried_clv_score_edge_mix(
+    d: &HistoryData, j: Node, x: Node, l: Node, n: Node, q: &[f64], pi: &[f64],
+    p_inv: f64, gamma_alpha: f64, gamma_k: usize,
+) -> f64 {
+    let base = History::from_data(d);
+    let mix = MixtureCfg { p_inv, gamma_alpha, gamma_k };
+    match CarriedClvScorer::new(&base, j, x, q, pi, mix) {
         Some(scorer) => scorer.score_edge(l, n),
         None => NEG_INF,
     }
@@ -4299,7 +4407,7 @@ fn prune_graft_move(
     //    or likelihood-weighted ∝exp(β·carried-logSub) (`--reattach-attach likelihood`, CLI default —
     //    D3); likelihood consumes only 2 + rejects when no candidate is scorable (Z non-finite), per TS.
     let att = match match attach_likelihood {
-        Some(beta) => propose_attachment_point_likelihood(&mut || child.random(), history, beta, q, pi),
+        Some(beta) => propose_attachment_point_likelihood(&mut || child.random(), history, beta, q, pi, sub.mix),
         None => propose_attachment_point(&mut || child.random(), history),
     } {
         Some(a) => a,
@@ -4340,7 +4448,7 @@ fn prune_graft_move(
     // logAttach: 0 for uniform; `log q(rev) − log q(fwd)` for likelihood (D3).  No rng; a −∞
     // (fwd/rev target absent — TS throws → reject) rejects before the accept draw.
     let log_attach = match attach_likelihood {
-        Some(beta) => attach_log_hr_likelihood(history, &bd.h_prime, i, j, x, k, l, n, beta, q, pi),
+        Some(beta) => attach_log_hr_likelihood(history, &bd.h_prime, i, j, x, k, l, n, beta, q, pi, sub.mix),
         None => 0.0,
     };
     if log_attach == f64::NEG_INFINITY {
@@ -4380,7 +4488,7 @@ fn reattach_mtm_move(
     // and rejects when NO candidate is scorable (all-−∞ logits ⇒ Z non-finite ⇒ pick returns −1 with
     // no draw), matching TS `pickProportionalLog` (ts/mcmc-runner.ts:740).
     let att = match match attach_likelihood {
-        Some(beta) => propose_attachment_point_likelihood(&mut || child.random(), history, beta, q, pi),
+        Some(beta) => propose_attachment_point_likelihood(&mut || child.random(), history, beta, q, pi, sub.mix),
         None => propose_attachment_point(&mut || child.random(), history),
     } {
         Some(a) => a,
@@ -4433,7 +4541,7 @@ fn reattach_mtm_move(
     // the CLI default).  A −∞ (a fwd/rev target absent from its candidate set — TS THROWS there, and
     // its throw fires before the reverse trials) ⇒ reject with no reverse-trial / accept draws.
     let log_attach = match attach_likelihood {
-        Some(beta) => attach_log_hr_likelihood(history, &h_prime, i, j, x, k, l, n, beta, q, pi),
+        Some(beta) => attach_log_hr_likelihood(history, &h_prime, i, j, x, k, l, n, beta, q, pi, sub.mix),
         None => 0.0,
     };
     if log_attach == f64::NEG_INFINITY {
