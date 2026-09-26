@@ -171,15 +171,24 @@ granularity the addon implies.
 The objection above dissolves if the boundary is crossed **once per run** instead of once per kernel
 call. Electron spawns the P3 native binary as a child process, and:
 
-- **The IPC protocol already exists.** EvolBrew's UI→kernel contract is *"emit `manifest.json`, run
-  `evolmoves launch manifest.json`"*. That is the reproducibility unit, it is already the CLI's input,
-  and the desktop app would be using it exactly as intended rather than inventing a second path.
+- **Both halves of the protocol already exist.** The *run* contract is
+  *"emit `manifest.json`, run `evolmoves launch manifest.json`"* — the reproducibility unit, already
+  the CLI's input. The *runtime* contract is `web/src/sampler-protocol.ts`, the typed
+  `ToWorker`/`FromWorker` message union the UI has always used to talk to its Web Worker. The UI has
+  never called the kernel directly, so web and desktop differ only in what sits behind that boundary:
+  a Worker running WASM, or IPC to the native sidecar. Every panel above `useSampler` is untouched.
+  **Under the all-Rust engine (Ian, 2026-09-26 — all MCMC orchestration in Rust, only the web UI stays
+  TypeScript) that protocol becomes the engine's public API**, which is why
+  `doc/plans/desktop-native-engine-requirements.md` asks for it to be generated from the Rust types
+  rather than hand-maintained on both sides.
 - **Nothing couples to Electron's ABI.** No rebuild per Electron upgrade, no V8/Node version matrix —
   a plain executable.
 - **Crash and memory isolation.** A long run that panics or exhausts memory does not take the window
   with it. For overnight L4 runs this is not a nicety.
 - **Threads and native GPU come for free**, since the sidecar is an ordinary native process and is not
-  confined by the renderer's sandbox.
+  confined by the renderer's sandbox — so `rust-port.md` §7.3's native-only GPU capabilities (larger
+  buffers, push constants, f64 on Vulkan/DX12, timestamp queries, subgroups) are reachable on the
+  desktop while the renderer's own WebGPU is left to do visualisation only.
 - **It is not new work.** The binary is already P3's deliverable; the desktop app is its first GUI
   consumer.
 
