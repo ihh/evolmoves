@@ -25,7 +25,14 @@ The port proceeds in FOUR ordered phases. Do NOT interleave a later phase's work
   principle here, with the full guarantee delivered in Phase 2), but any ASYMPTOTIC regression vs TS
   introduced by the port is a Phase-1 concern to fix (they are bit-neutral); pure CONSTANT-FACTOR perf
   (scratch pooling, alloc churn, redundant same-complexity rebuilds) is deferred to Phase 2.
-  **Exit criterion: every existing TypeScript test passes in Rust, bit-identical.**
+  **Exit criterion: every existing TypeScript test passes in Rust, bit-identical.** This is LARGE — it
+  is the whole TS surface, not just the core moves already in the engine: ALL plugins (codon site-ω,
+  RASER, branch-site ω, MutSel, CAT/CAT-GTR, MixDom, MixFrag, TKF-DP/dynfield, Rate4Site, partitions),
+  ALL tree priors + phylodynamics (Yule, crBD, FBD/FBD-SA, BDSKY, BDSIR, PhyDyn, EpiInf, growth-coalescent,
+  BDMM, MASCO), Mode-2 dated time-tree (clocks, calibration, tip-dating, dated moves), the trait CTMC, the
+  replica/multi-family runners, warm-start, and I/O — each ported and driven to bit-identical. The
+  engine today covers only the core kernel + moves + substitution params + GTR/+I/+Γ; the rest is the bulk
+  of Phase 1.
 - **Phase 2 — Re-baseline on Rust.** Keep everything bit-identical but now favour PERFORMANCE, then
   NATIVE-RUST STYLE, over keeping the TypeScript untouched (TS follows Rust). Tiny golden/test changes are
   acceptable ONLY when their origin is precisely understood and verified harmless. This is the audit's
