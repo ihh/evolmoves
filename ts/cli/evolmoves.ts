@@ -32,6 +32,8 @@ import { runMCMC, MCMCConfig, buildTargetConfig,
     MODE1_TOPOLOGY_MOVES, MODE1_BRANCH_LENGTH_MOVES, MODE2_NATIVE_TOPOLOGY_MOVES, ALIGNMENT_MOVES } from '../mcmc-runner';
 import type { MCMCSnapshot, CheckpointTraceRecord } from '../mcmc-runner';
 import { applyHistoryKeyOrder } from '../mcmc-runner';
+import { findPathCollision, PathArg } from './path-collisions';
+import { OUTPUT_RENDERERS } from '../output-renderers';
 import { cigarTreeToHistory } from '../cigartree';
 import { deserializeExtra } from '../priors';
 import { manifestDigest } from '../ledger/transition';
@@ -152,6 +154,83 @@ function readTraceRecordsFromFile(tracePath: string, maxIter: number): Checkpoin
         out.push({ iter: f[0], logL: f[1], stats: [f[2], f[3], f[4]] });
     }
     return out;
+}
+
+/** #45 — every file the `mcmc` run READS and every file it WRITES (known before the run), labelled
+ *  with the user-facing flag, for {@link findPathCollision}.  Per-plugin `<output>.<name>.tsv`
+ *  sidecars are checked separately once the active report sources are known. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- raw commander opts
+function mcmcPathArgs(opts: any): { inputs: PathArg[]; outputs: PathArg[] } {
+    const str = (v: unknown): string | undefined => (typeof v === 'string' && v.length > 0 ? v : undefined);
+    const list = (v: unknown): string[] => (Array.isArray(v) ? v.map(String) : (str(v) ? [String(v)] : []));
+    const inputs: PathArg[] = [];
+    const addIn = (label: string, v: unknown) => { const x = str(v); if (x) inputs.push({ label, path: x }); };
+    addIn('-i/--input', opts.input);
+    addIn('-m/--model', opts.model);
+    for (const f of list(opts.families)) inputs.push({ label: '--families', path: f });
+    addIn('--final-target', opts.finalTarget);
+    for (const e of list(opts.leafAnnotations)) {
+        const eq = e.indexOf('=');
+        if (eq >= 0) inputs.push({ label: `--leaf-annotations ${e.slice(0, eq).trim()}`, path: e.slice(eq + 1).trim() });
+    }
+    addIn('--dates', opts.dates);
+    addIn('--weights', opts.weights);
+    addIn('--seir-phydyn-deme-data', opts.seirPhydynDemeData);
+    addIn('--bdmm-deme-data', opts.bdmmDemeData);
+    addIn('--mixfrag', opts.mixfrag);
+    addIn('--sample-mixfrag', opts.sampleMixfrag);
+    addIn('--trait-data', opts.traitData);
+    addIn('--masco-deme-data', opts.mascoDemeData);
+    addIn('--resume', opts.resume);
+    const outputs: PathArg[] = [];
+    const addOut = (label: string, v: unknown) => { const x = str(v); if (x) outputs.push({ label, path: x }); };
+    addOut('-o/--output', opts.output);
+    addOut('--trace', opts.trace);
+    addOut('--samples', opts.samples);
+    addOut('--manifest', opts.manifest);
+    addOut('--diagnostics-json', opts.diagnosticsJson);
+    addOut('--trace-dashboard', opts.traceDashboard);
+    addOut('--nn-log-trajectories', opts.nnLogTrajectories);
+    addOut('--checkpoint', opts.checkpoint);
+    // Multi-family mode writes one `<output-stem>.fam<N>.sto` per family (primary + --families).
+    const fam = list(opts.families);
+    const out = str(opts.output);
+    if (fam.length > 0 && out) {
+        const stem = out.replace(/\.(sto|stk|stockholm)$/i, '');
+        for (let f = 0; f <= fam.length; f++) outputs.push({ label: `-o/--output (family ${f})`, path: `${stem}.fam${f}.sto` });
+    }
+    return { inputs, outputs };
+}
+
+/** #45 — the `<output>.<name>.<ext>` sidecar paths the trace-report sources will write. */
+function sidecarPathArgs(sources: Array<{ name: string; outputType: string }>, output: string): PathArg[] {
+    const out: PathArg[] = [];
+    for (const src of sources) {
+        const r = OUTPUT_RENDERERS.get(src.outputType as Parameters<typeof OUTPUT_RENDERERS.get>[0]);
+        if (!r) continue;
+        out.push({ label: `the ${src.name} report`, path: `${output}.${src.name}.${r.ext}` });
+    }
+    return out;
+}
+
+/** #45 — build the active report sources (names only matter) and return their sidecar paths. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- raw commander opts
+async function reportSidecarPathArgs(opts: any, params: TKF92Params, output: string): Promise<PathArg[]> {
+    const { buildTraceReportSources } = await import('../plugin-reports');
+    const sources = await buildTraceReportSources(opts, params, parseInt(opts.seed, 10), { bdmmTypes: [] });
+    return sidecarPathArgs(sources, output);
+}
+
+/** #45 — `--checkpoint` and `--resume` naming the same file is intentional (resume, keep checkpointing). */
+const MCMC_ALLOWED_SAME_PATH: Array<[string, string]> = [['--resume', '--checkpoint']];
+
+/** #45 — exit(1) with a clear message if any output collides with an input or another output. */
+function refusePathCollision(inputs: PathArg[], outputs: PathArg[]): void {
+    const msg = findPathCollision(inputs, outputs, MCMC_ALLOWED_SAME_PATH);
+    if (msg !== null) {
+        process.stderr.write(`Error: ${msg}\n`);
+        process.exit(1);
+    }
 }
 
 /** #39 — split a multi-record Stockholm sample trace into its records (each ending `//\n`). */
@@ -909,6 +988,12 @@ async function executeMcmcRun(opts: any): Promise<void> {
             process.exit(1);
         }
 
+        // #45 — refuse input/output and output/output path collisions BEFORE any sink (the manifest
+        // below is the first) is opened: an output aliasing an input would destroy it, and two
+        // outputs sharing a file would silently lose one of the requested artifacts.
+        const pathArgs = mcmcPathArgs(opts);
+        refusePathCollision(pathArgs.inputs, pathArgs.outputs);
+
         // F1.3 run manifest.  Written BEFORE the chain starts so an
         // interrupted run still leaves a re-runnable record.
         if (manifestPath) {
@@ -955,6 +1040,14 @@ async function executeMcmcRun(opts: any): Promise<void> {
         });
         let initialHistory = built.initialHistory;
         const { params, alphabet, ext, decodeChar, stkContent, finalTarget } = built;
+        // #45 — the per-plugin `<output>.<name>.<ext>` trace-report sidecars are known once the model
+        // is loaded; check them too, before the run opens its trace/sample sinks.  (Best-effort here —
+        // a builder needing run-time context is re-checked just before the sidecars are written.)
+        if (opts.output) {
+            let sidecars: PathArg[] = [];
+            try { sidecars = await reportSidecarPathArgs(opts, params, String(opts.output)); } catch { /* re-checked before writing */ }
+            refusePathCollision(pathArgs.inputs, [...pathArgs.outputs, ...sidecars]);
+        }
 
         // F1.6 — per-leaf annotation input data (static; consumed by downstream plugins such as the
         // phylogeography trait CTMC / MASCO, NOT part of the sequence likelihood).  Loaded HERE onto
@@ -1672,6 +1765,8 @@ async function executeMcmcRun(opts: any): Promise<void> {
             const { renderReport } = await import('../output-renderers');
             const reportSources = await buildTraceReportSources(opts, params, parseInt(opts.seed, 10), { bdmmTypes });
             if (reportSources.length > 0) {
+                // #45 — never let a sidecar overwrite an input or another output.
+                refusePathCollision(pathArgs.inputs, [...pathArgs.outputs, ...sidecarPathArgs(reportSources, reportOut)]);
                 const traceSamples = [];
                 for (let i = abCut; i < result.sampledHistories.length; i++) {
                     traceSamples.push({ history: result.sampledHistories[i], extra: result.sampledExtras[i] });
