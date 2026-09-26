@@ -145,7 +145,120 @@ instead of arguing about it.
 
 ---
 
-## 4. Why MEGA is still the right UX comparator
+## 4. Desktop: EvolBrew offline, on the native engine
+
+**Ian, 2026-09-26:** *"EvolBrew should be runnable offline with Electron. We are currently porting all
+the TypeScript to Rust; it would be great if the desktop version could run the Rust natively rather
+than via WASM, for performance, though I do not know if that is possible."*
+
+**Yes, it is possible, and the cleanest route needs no new engine work** — only a packaging step on
+top of a rung the Rust port is already committed to delivering.
+
+> **Scope note.** This section deliberately adds nothing to `doc/plans/rust-port.md`, which is being
+> executed on another branch. It states what the desktop build would *consume* from that plan, and
+> nothing about how the plan should be carried out. Where it names a constraint the engine would have
+> to satisfy, that is a request to be negotiated with that work, not a decision taken here.
+
+### 4.1 Don't use an in-process native addon
+
+`rust-port.md` §4.1 already considered a **napi-rs Node addon** (its option B) and rejected it: the
+per-call FFI cost is about the same as WASM, so the kernel-boundary costs remain, and the browser gains
+nothing. That reasoning holds for Electron too, and the objection is decisive at the *per-kernel-call*
+granularity the addon implies.
+
+### 4.2 Use the native binary as a sidecar process
+
+The objection above dissolves if the boundary is crossed **once per run** instead of once per kernel
+call. Electron spawns the P3 native binary as a child process, and:
+
+- **The IPC protocol already exists.** EvolBrew's UI→kernel contract is *"emit `manifest.json`, run
+  `evolmoves launch manifest.json`"*. That is the reproducibility unit, it is already the CLI's input,
+  and the desktop app would be using it exactly as intended rather than inventing a second path.
+- **Nothing couples to Electron's ABI.** No rebuild per Electron upgrade, no V8/Node version matrix —
+  a plain executable.
+- **Crash and memory isolation.** A long run that panics or exhausts memory does not take the window
+  with it. For overnight L4 runs this is not a nicety.
+- **Threads and native GPU come for free**, since the sidecar is an ordinary native process and is not
+  confined by the renderer's sandbox.
+- **It is not new work.** The binary is already P3's deliverable; the desktop app is its first GUI
+  consumer.
+
+The **bundled WASM engine stays shipped as the fallback**, selected per run: `rust-port.md` §4.3's
+`nativeSupported` plugin flag gives the clean refusal, which the desktop can turn into a graceful
+degrade — *"this model isn't in the native engine yet; running on the portable engine (slower)"*. The
+answer does not change, only the speed, because the two builds are held bit-identical.
+
+### 4.3 What "native" is actually worth here
+
+`rust-port.md` §3 estimates **1.2–2×** for native over WASM (AVX2/NEON versus `simd128`, no WASM bounds
+checks, native threads), *on top of* the larger win from moving the move loop out of TypeScript. Both
+multiply against the ladder: the rung a user can afford shifts down, so L4 on a real dataset becomes an
+overnight desktop job rather than something they never attempt.
+
+### 4.4 Offline is nearly free today — the audit
+
+Every runtime asset is already local: `registry.json` and the PhyloPic assets load from `BASE_URL`, the
+worked examples are embedded verbatim in `examples.ts`, and the WASM is bundled. The only network
+dependencies are **already opt-in**:
+
+| Dependency | Used by | Offline behaviour needed |
+|---|---|---|
+| `alphafold.ebi.ac.uk`, `files.rcsb.org`, `rest.uniprot.org`, `www.ebi.ac.uk` | Structure panel (opt-in) | Already fails gracefully; the panel should say "offline" rather than "not found" |
+| `api.evolbrew.org` | Ledger contribution (opt-in) | Disable the contribute toggle with a reason; queue-and-post-later is a possible later nicety |
+| `api.anthropic.com` | Assistant panel (bring-your-own-key, opt-in) | Hide or disable with a reason |
+| `en.wikipedia.org`, `raw.githubusercontent.com` | Hyperlinks in hint text and example provenance | Inert — dead links, not failed loads |
+
+So "offline" is a packaging task plus four graceful-degrade messages, not an architectural change.
+
+**One concrete gotcha:** the WASM loader uses `instantiateStreaming`, which fails over `file://` on MIME
+grounds. Serve the renderer from a registered custom protocol (or a loopback server) inside the app
+rather than `file://`, and the existing loader works unchanged.
+
+### 4.5 The ledger needs an explicit audit/throughput switch on the desktop
+
+A desktop user wants throughput: threads, reordered reductions. The ledger's audit tier forbids exactly
+that. The web app already has the shape of the answer — `contributeBackendOk(gpuPolicy)` disables the
+contribute toggle on the non-reproducible backend — and the desktop needs the same gate against
+whichever execution mode the run used. The one thing that makes it enforceable is that **the run's
+output must say which mode produced it**, so the check does not live only in UI code. Flagged in §4.7
+as a request to the Rust work, since it touches output/checkpoint contents rather than the GUI.
+
+### 4.6 Electron vs Tauri — a genuine trade-off, not a foregone conclusion
+
+**Tauri** is the option that makes "run the Rust natively" trivially true: its host process *is* Rust,
+so it could link the crate directly as an `rlib` — no FFI, no sidecar, no second process. The crate
+already builds `rlib` alongside `cdylib`, so nothing would need restructuring.
+
+The cost is the webview. Tauri uses the **system** webview — WKWebView on macOS, WebView2 on Windows,
+WebKitGTK on Linux — so rendering and, critically, **WebGPU support vary per platform**. EvolBrew ships
+a WebGPU dispatcher with a user-facing GPU/CPU A/B toggle, plus NGL/three.js in the structure panel.
+**Electron bundles Chromium**, giving one engine and one WebGPU implementation everywhere, at the cost
+of bundle size.
+
+Given how much of this app's value is in the GPU and 3-D surfaces, Electron's consistency is probably
+worth the megabytes — but the decision should be made deliberately, and Tauri's zero-FFI story is real
+enough that it deserves a spike before Electron is locked in. Note the sidecar design of §4.2 works
+under *either* shell, so this choice can be deferred without blocking anything.
+
+### 4.7 What this asks of the Rust work (to be negotiated, not assumed)
+
+Four items, each cheap if considered while P3 is being built and awkward to retrofit afterwards. They
+are listed here as the desktop build's requirements; the Rust plan owns whether and how to meet them.
+
+1. **A capabilities query** — something like `evolmoves-native capabilities --json`, reporting the
+   supported plugin set (`nativeSupported`), version, build fingerprint and execution mode. Without it
+   the desktop app must hardcode a list of what the native engine supports, which will drift.
+2. **A streaming progress sink** — per recorded sample on stdout (JSONL), so the desktop dashboard can
+   show the live trace the browser Worker already shows, instead of waiting for completion. There is
+   precedent in the existing per-move JSONL trajectory logger; the ask is that the native runner keep a
+   generic per-sample callback rather than only writing outputs at the end.
+3. **Execution mode recorded in the output and the checkpoint**, so audit-tier eligibility is a property
+   of the artifact rather than a UI-side assumption (§4.5).
+4. **An engine-agnostic `MCMCSnapshot`** — P3 already targets `--resume` interoperating across builds;
+   keeping the snapshot free of native-only fields extends that to *cross-engine* resume, so a run
+   started in the browser can be finished on the desktop and vice versa.
+
+## 5. Why MEGA is still the right UX comparator
 
 MEGA makes eight design moves; stripped of Windows-era chrome:
 
@@ -170,7 +283,7 @@ and the tool configures itself. MEGA just never offers the rigorous rungs.
 
 ---
 
-## 5. Where EvolBrew stands today
+## 6. Where EvolBrew stands today
 
 | MEGA move | EvolBrew today | Gap |
 |---|---|---|
@@ -186,7 +299,7 @@ and the tool configures itself. MEGA just never offers the rigorous rungs.
 
 ---
 
-## 6. Recommendations, in priority order
+## 7. Recommendations, in priority order
 
 ### M0 — Surface the ladder: a rigor selector · **S/M** · now the top item
 A **"How thorough?"** control beside the data panel, orthogonal to the model panels:
@@ -269,6 +382,13 @@ Within a tier, replace raw "Chain length (iterations)" with named modes mapped t
 kernel's existing `--target-ess`, with the raw fields under "Advanced". Show a live ETA from measured
 ms/iter and let `ess-guidance.ts` answer "is it done?" in words.
 
+### M12 — Desktop build: offline EvolBrew on the native engine · **M**
+See §4. Electron (or Tauri — §4.6) packaging the existing renderer, spawning the Rust port's P3 native
+binary as a sidecar, with the bundled WASM engine as the per-run fallback. Offline is four
+graceful-degrade messages plus packaging (§4.4). Blocked on P3, and on the four requests in §4.7 being
+agreed with the Rust work — but the **offline Electron build over the existing WASM engine is not
+blocked on anything** and could ship first, with the native sidecar dropped in later as a speed upgrade.
+
 ### M11 — Lead with the reproducibility story · **S**
 A receipt card in Results: manifest hash, EvolMoves version + git SHA, seed, backend, the one-line CLI
 that reproduces the run byte-for-byte, and the ledger block if contributed. No other tool in this space
@@ -276,7 +396,7 @@ has an equivalent, and the UI currently never says so.
 
 ---
 
-## 7. What NOT to copy from MEGA
+## 8. What NOT to copy from MEGA
 
 - **Modal, blocking preference dialogs.** EvolBrew's live panels + live manifest preview are better.
 - **A bespoke explorer window per output type.** The registry-driven `OutputType` → renderer plumbing
@@ -291,7 +411,7 @@ has an equivalent, and the UI currently never says so.
 
 ---
 
-## 8. Suggested sequencing
+## 9. Suggested sequencing
 
 1. **M1** (L1 in the browser) — biggest ratio; the code exists and is validated.
 2. **M0** (rigor selector) — makes the ladder visible using rungs that already ship.
@@ -300,6 +420,10 @@ has an equivalent, and the UI currently never says so.
    L2b after the Dollo presence mode, which is its prerequisite.
 5. **M3** (ladder report) — the differentiator. The L3-vs-L4 arm can ship before L2 exists.
 6. **M6**–**M11** as capacity allows.
+7. **M12** (desktop) is on its own track: the offline Electron build over the bundled WASM engine can
+   start now and is independent of everything above; the native sidecar lands when P3 does. An offline
+   desktop build is also the thing that unblocks users who will not paste unpublished or sensitive data
+   into a website — a real adoption ceiling on the web-only version, and not one the UI work can lift.
 
 M1, M4, M5 and M7 are each a few hundred lines and independently shippable. M2 is the only item needing
 a kernel-adjacent refactor (the browser-safe NNI enumeration), and it carries a bit-identicality gate.

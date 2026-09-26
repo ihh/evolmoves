@@ -194,6 +194,19 @@ vs later where it helps.
   rung's TKF92-scored variant is the fixed-MSA RAxML-style search named in the Dollo entry above, and
   shares its presence-reconstruction prerequisite. Also proposes the cross-rung comparison report
   (where the ML estimate sits in the posterior; how much alignment uncertainty moved the answer).
+- **Offline desktop EvolBrew (Electron), on the native engine** (Ian, 2026-09-26) · *(M)* · ✗ open.
+  Design: `doc/proposals/evolbrew-mega-lessons-ui.md` §4. Package the existing renderer as a desktop
+  app and run the Rust port's native binary as a **sidecar process** — the boundary is crossed once per
+  RUN (the existing `manifest.json` + `launch` contract is already the IPC protocol), which sidesteps
+  the per-call FFI cost that ruled out an in-process napi-rs addon in `rust-port.md` §4.1. Bundled WASM
+  stays the per-run fallback via the `nativeSupported` flag. Offline is already nearly free: every
+  runtime asset is local and the only network dependencies (structure services, ledger, assistant) are
+  opt-in, so it is four graceful-degrade messages plus packaging — **that part is not blocked on the
+  Rust port and could ship over the WASM engine first**. Electron-vs-Tauri is an open trade-off
+  (§4.6: Tauri's host is Rust so it could link the crate as an `rlib` with no FFI at all, but uses the
+  per-platform system webview, which matters for the WebGPU and 3-D surfaces; Electron bundles one
+  Chromium). The four things the desktop build would need FROM the Rust work are listed in §4.7 and
+  are for that plan to accept or reject; nothing here amends `rust-port.md`.
 
 **Later**
 - **F2.8 hierarchical / global-parameter SBC** (Inc-5) · *(M)*.
