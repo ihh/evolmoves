@@ -946,18 +946,22 @@ speedup is ALREADY without the deferred carried-CLV per-column memo (§ perf-def
 further optimisation on an already-winning path, not urgent; profile before investing (the biggest
 per-move cost is still the Felsenstein peel, per §2).
 
-- **[D-ulp] Exact-0 logHR remainder — the per-fixture ULP class (open, low priority).** After the
-  summation-order canonicalization (logIndel + bl-prior + child-order) and the prior-grouping accept
-  restructure (§ the 2026-09-26 commits) drove the param-move gates to exactly `0.00e+0`, two residual
-  classes remain — they PASS every gate (`< 1e-9`) but log a nonzero `maxHRΔ` rather than exact `0`, and
-  are genuine fixed-algorithm float reductions, NOT summation-order bugs:
-  (1) **DNA-4 small-tree, mixture-logSub gates (~1.4–2.8e-14):** the mixture `logSumExp` reduction hits a
-  ULP boundary on that one fixture where protein does not — possibly closeable by an association-order
-  match, possibly irreducible. (2) **The align/topology eigensolve (~2–5.7e-14):** the `ReversibleExp`
-  symmetric eigendecomposition — mathjs (TS) vs nalgebra (Rust) — which agree only to f64 round-off;
-  exact-0 would need both tiers to run the SAME eigensolver (hard). Diagnosis:
-  `doc/findings/rust-port-loghr-exact-zero-diagnosis-2026-09-26.md`. Lower priority than the whole-surface
-  Phase-1 port; batch when convenient.
+- **[D-ulp] Exact-0 logHR remainder — the align-forward probspace mismatch + a per-fixture ULP (open).**
+  After the summation-order canonicalization + the prior-grouping restructure drove the param-move gates to
+  exactly `0.00e+0`, two residual classes remain (they PASS every gate at `< 1e-9` but log a nonzero
+  `maxHRΔ`):
+  (1) **★ The align/topology floor (~2–5.7e-14) — DIAGNOSED 2026-09-26, NOT the eigensolve (that earlier
+  label was WRONG).** The eigensolve/`exp(Q·t)` is already bit-identical: `log_history_root_pswm` +
+  `log_sub_history` (which use it) are exactly `0.00e+0`. By elimination the only non-zero components are the
+  align-density SMIDE forward marginal (`align_nodes` logFwd ≤7e-15, `log_align_nodes_prob` ~1.8e-15). ROOT
+  CAUSE: **TS's align/realign forward is PROBSPACE** (`smide_probspace_forward_full_wasm`, the production
+  default — `ts/wasm/smide-wasm.ts:950`) **while the engine's `align_nodes`/`log_align_nodes_prob` are still
+  LOG-space** (`SmideForwardMatrix::new_blocky`) — probspace-vs-log arithmetic. FIXABLE = **task #33**:
+  convert the engine's align/realign forward to the Rust probspace kernel (`smide_probspace.rs`, already the
+  WASM backing) so both tiers are probspace ⇒ exact-0. Priority raised: a floor this size MASKS any
+  sub-5e-14 bug in future align/topology chunks. (2) **DNA-4 small-tree, mixture-logSub (~1.4–2.8e-14):**
+  the mixture `logSumExp` reduction hits a ULP boundary on that one fixture — possibly an association-order
+  match, possibly irreducible. Diagnosis: `doc/findings/rust-port-loghr-exact-zero-diagnosis-2026-09-26.md`.
 
 ## 16. Desktop-native forward-compat + the engine as public streaming API (revised 2026-09-26)
 

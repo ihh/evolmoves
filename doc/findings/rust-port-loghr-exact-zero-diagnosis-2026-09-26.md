@@ -94,11 +94,20 @@ Two Phase-1 fixes landed, both bit-neutral to accepts (185/185 parity + full fas
    logIndel fix (a840f559). Canonicalized both to sorted-BranchKey order → **engine-blprior
    1.4e-14→0.00e+0 on all fixtures**. (Also resume-stable, per the checkpoint-resume-safety class.)
 
-**Remaining (the per-fixture ULP class, NOT order bugs):** DNA-4 small-tree residuals on the
-mixture-logSub gates (~1.4–2.8e-14 — the mixture `logSumExp` reduction hits the ULP boundary on that
-one fixture where protein does not) + the align eigensolve (~2–5.7e-14, the `ReversibleExp`
-symmetric-eigensolve, mathjs [TS] vs nalgebra [Rust], which agree only to f64 round-off). These are
-genuine fixed-algorithm float reductions, not summation-order bugs; every gate still passes at <1e-9.
-Driving them to exact-0 would need, respectively, an association-order match in the mixture `logSumExp`
-(maybe) and both tiers running the SAME eigensolver (hard). Lower priority than the whole-surface port;
-tracked in `doc/plans/rust-port.md` §15 (P2 gap ledger), not as a GitHub issue.
+**Remaining residuals (every gate still passes at <1e-9):**
+
+1. **★ The align/topology floor (~2–5.7e-14) — CORRECTED DIAGNOSIS 2026-09-26.** This was earlier
+   mislabeled "the ReversibleExp eigensolve, mathjs vs nalgebra" — **that was WRONG.** The eigensolve /
+   `exp(Q·t)` is already bit-identical (TS routes it through the same Rust nalgebra via WASM, P0.3): the
+   components that USE it — `log_history_root_pswm` and `log_sub_history` — are exactly `0.00e+0`. By
+   elimination the only non-zero components are the align-density SMIDE forward marginal (`align_nodes`
+   logFwd ≤7e-15, `log_align_nodes_prob` ~1.8e-15). ROOT CAUSE: **TS's align/realign forward is PROBSPACE**
+   (`smide_probspace_forward_full_wasm`, the production default, `ts/wasm/smide-wasm.ts:950`) **while the
+   Rust engine's `align_nodes`/`log_align_nodes_prob` are still LOG-space** (`SmideForwardMatrix::new_blocky`,
+   `smide.rs`) — a probspace-vs-log arithmetic difference (~1e-12 per P0.1, ~5e-14 in the assembled align
+   logHR). **FIXABLE (task #33):** route the engine's align/realign forward through the Rust probspace kernel
+   (`smide_probspace.rs`, already the WASM backing) so both tiers are probspace ⇒ exact-0. Priority raised:
+   a floor this size masks any sub-5e-14 bug in a future align/topology chunk.
+2. **DNA-4 small-tree, mixture-logSub gates (~1.4–2.8e-14):** the mixture `logSumExp` reduction hits a ULP
+   boundary on that one fixture where protein does not — possibly an association-order match, possibly
+   irreducible. Lower priority. Tracked in `doc/plans/rust-port.md` §15 [D-ulp], not as a GitHub issue.
