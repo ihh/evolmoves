@@ -78,6 +78,15 @@ receive the existing unsupported diagnostic. Import/launch regressions and the c
 pass: 92 tests in 4 suites. The complete fast suite and typecheck pass; two independent CLI audits
 reproduced the baseline failure and verified structured imports, launches, and ordinary-coalescent compatibility.
 
+### Calibrated manifest replay — corrected (2026-09-08)
+
+CLI-written manifests record the calibrated weights file as an absolute path, like their primary inputs,
+so `launch` can replay from another working directory. Effective class weights and explicit overrides are
+preserved; only the serialized options copy is normalized. Regression coverage includes byte-identical
+replay with and without an explicit topology-weight override (2 tests), plus 15 passing manifest,
+calibration, and checkpoint tests. The complete fast suite and typecheck pass; two independent CLI
+audits verified cross-directory replay, all four class-weight overrides, and unchanged original trajectories.
+
 ### Move-weight calibration (`calibrate-weights`) — SHIPPED (2026-07-12)
 - **The fixed (state-independent) move-class weighting is the productized winner** from the
   neural move-type study: a well-chosen adaptive-operator weighting matches the best learned
