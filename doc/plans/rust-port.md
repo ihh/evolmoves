@@ -687,6 +687,42 @@ DIVERGENCE = a real input makes Rust ≠ runMCMC (must fix or defer-by-name). Or
   vs TS (3 seeds, incl. the α<1 boost path), `engine_holmes_rubin_estep_flat` vs `holmesRubinEStepAuto`
   (Ti/rootOcc/Nij) — **ALL 0.00e+0 on 4/6/8-taxon × DNA/protein**. NEXT: wire the freqBlockGibbs move
   (uniformization sub-simplex Dirichlet, the CLI default) + its K/S adaptation, then exchBlockGibbs.
+- **[GTR moves] freqBlockGibbs + exchBlockGibbs SHIPPED — byte-identical to runMCMC 2026-09-25.** The
+  GTR Holmes-Rubin block-Gibbs sampler: frequencies (`freqBlockGibbs`, CLI DEFAULT weight 1 —
+  uniformization sub-simplex Dirichlet) + exchangeabilities (`exchBlockGibbs`, opt-in weight 0 —
+  Gamma-conditional block), both data-informed with the reverse-E-step firewall. `engine.rs` `GtrModel`
+  (mutable exch/freq — a GTR chain OWNS the generator: the resident q/pi are DERIVED via `build_gtr_q`,
+  rebuilt on an accepted freq/exch move; a freq accept updates q+pi, an exch accept updates q only [the
+  GTR Q's eqm = freq, exch-independent] — + the move config + the K/S ADAPTATION state); two `run_move`
+  arms (14=exch, 15=freq; pooled after +I/+Γ, exch-before-freq per the gtr term's operator order); the
+  GTR Gamma+Dirichlet prior is folded per-move as a DELTA (NOT in `engine_full_target`, so `cur_ll`
+  consistently omits its constant). `step()` ports the K/S adaptation (freq S→30%-target every adapt +
+  K throughput hill-climb every 4th; exch K→30%-target) firing at iter 99 (the isFirstPostBurnIn
+  finalise, like the indel σ). Gates ('P2 (GTR freqBlockGibbs)'/'(GTR exchBlockGibbs)', **N=120 > 99 ⇒
+  the adaptation FIRES + is validated**): vs the REAL runMCMC (treeScale+branchSlide+the GTR move,
+  gtrBlockGibbsPrior init via `opts.init` ⇒ sampleInitial draws no rng) — **0 selection/accept
+  mismatches, final (exch OR freq) + branch lengths BIT-IDENTICAL (0.00e+0) on 4/6/8-taxon ×
+  DNA/protein**, logHR Δ≤1.1e-13, non-vacuous. The freq gate uses concentration S=4 (the runner's init
+  80 is designed to adapt down + rejects ~100% at short N — vacuous) so the move accepts; the S
+  adaptation at iter 99 still fires + is validated by the N=120 bit-identity. **GTR × alignBranch
+  co-sampling VALIDATED** ('...co-sampling matches runMCMC', N=120, freq+alignBranch): final MSA +
+  frequencies BIT-IDENTICAL — a GTR chain's SINGLE-class Q makes the align emission profile correct, so
+  the +I/+Γ mixture-augmented-profile gap does NOT apply to GTR. Adversarial-review-gated (no blockers).
+  **DEFERRED-BY-NAME:** (1) GTR combined with the +I/+Γ MIXTURE — the freq/exch E-step uses the
+  single-class GTR Q, but under a mixture TS's `tkf92ParamsFromState().sub` is a BlockyRateMatrix; the
+  ACCEPT is mixture-aware (`sub_snap` in engine_full_target) but the E-step PROPOSAL is not ⇒ divergence
+  (and likely TS-invalid — `holmesRubinEStepAuto` takes a DenseRateMatrix); (2) the term-op pool order is
+  HARDCODED indel→pInv→alpha→exch→freq (bit-identity assumes the native runner declares `terms[]` in
+  that order — the SAME assumption as +I/+Γ, now extended to GTR); (3) non-default kappaRange; IUPAC.
+- **[serde_json float_roundtrip] WHOLE-CLASS wasm-boundary bit-identity fix 2026-09-25.** serde_json's
+  DEFAULT f64 parser is a fast path up to 1 ULP off the correctly-rounded value; `features=
+  ["float_roundtrip"]` (rust/Cargo.toml) makes it round-trip-exact. LOAD-BEARING — EVERY float crossing
+  the wasm boundary as JSON (HistoryData branch lengths, sub_model_json, the GTR exch/freq) must parse
+  to the SAME bits TS holds. Latent since the engine's first JSON crossing; "nice" decimals
+  (0.2/0.5/0.4) parsed exactly + MASKED it — the GTR exch value 1.9000000000000001 (fast parser gave
+  1.9) exposed it (exch move 2.22e-16 → 0.00e+0 on protein). Full fast suite (3029) + 82 cargo + all
+  parity green after the change (strictly-more-correct parsing ⇒ no regression). See
+  [[serde-json-float-roundtrip]].
 
 CONFIG-GATED (real, non-default; Rust silently full-envelopes / ignores rather than reproducing or
 rejecting — each must be reproduced or made a loud reject): `bandWidth` banding + the

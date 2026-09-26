@@ -49,7 +49,7 @@ references** (grep `doc/`, `CLAUDE.md`, `README.md`, code comments) when you mov
 
 ## Current state (last updated 2026-09-25)
 
-The MCMC kernel is validated and the fast suite (`npm test`) is fully green (~2916 tests / 327 suites, ~5 min; `ledger-dynamodb-store` skips all its tests and can keep jest from exiting — kill it if the summary never prints).
+The MCMC kernel is validated and the fast suite (`npm test`) is fully green (~3029 tests / 329 suites, ~5 min; `ledger-dynamodb-store` skips all its tests and can keep jest from exiting — kill it if the summary never prints).
 Four env-dependent suites are now EXCLUDED from the default run (they failed on optional setup, never on kernel
 changes — the chronic "4 failed suites" noise): `benchmarks.test` (needs fixtures on disk), `ledger-sqlite-store`
 (needs the `better-sqlite3` native binding), `mcp-server` (needs the `@modelcontextprotocol/sdk` dev-dep), and
@@ -260,14 +260,27 @@ Recent landmarks (do **not** re-open these as if open — they are done):
   alphaSlide chain vs the REAL runMCMC is **0 selection/accept mismatches, final (p_inv, α) + branch
   lengths BIT-IDENTICAL**, logHR Δ~1e-14 (the trace grouping, same as every P2 move). Non-adapting slides
   ⇒ no σ-adaptation needed (unlike indel). rust-port.md §15 [1b/2b]. Adversarial-review-gated.
-- **Remaining P2:** the **GTR block-Gibbs** substitution sampler (freq default + exch — Holmes-Rubin
-  data-informed: reuse `holmes_rubin.rs` E-step + net-new Marsaglia-Tsang gamma/Dirichlet + uniformization
-  α + K/S adaptation, so validate at N>99 in a mixed chain per the σ-adaptation lesson); **mixture ×
-  align/topology co-sampling** (DEFERRED-BY-NAME — the +I/+Γ accept is mixture-correct but the realign
-  PROPOSAL scoring still uses single-Q, so `--sample-gamma`+align, a CLI default combo, is not yet
-  bit-identical — needs the mixture-aware emission profile / carried-CLV scorer); non-default kappaRange;
-  IUPAC/mixtures; the `minimalRealignEnvelope` opt-in (Part-2, not a CLI-default); burnIn>0 adaptation; a
-  fixed shared summation order for byte-identical audit parity (→ P3, the runner + native CLI in Rust).
+- **★ GTR Holmes-Rubin block-Gibbs SHIPPED (2026-09-25) — the substitution-PARAMETER move track is now
+  COMPLETE (+I, +Γ, GTR freq+exch).** `freqBlockGibbs` (CLI default, uniformization sub-simplex Dirichlet)
+  + `exchBlockGibbs` (opt-in, Gamma-conditional block), data-informed with the reverse-E-step firewall.
+  A GTR chain OWNS the generator (resident q/pi DERIVED from exch/freq via `build_gtr_q`, rebuilt on
+  accept); `block_gibbs.rs` ports the samplers/uniformization/Dirichlet, `engine.rs` `GtrModel` + two
+  arms + the K/S adaptation (ported like the indel σ). Gates at **N=120 (>99 ⇒ adaptation fires)** vs
+  runMCMC: **0 selection/accept mismatches, final exch/freq + branch lengths BIT-IDENTICAL, GTR ×
+  alignBranch co-sampling final MSA BIT-IDENTICAL** (GTR's single-class Q drives the align profile
+  correctly — the mixture-profile gap does NOT apply to GTR). Adversarial-review-gated. rust-port.md §15.
+- **★ serde_json `float_roundtrip` — whole-class wasm-boundary bit-identity fix (2026-09-25).** The
+  DEFAULT serde_json f64 parser is ≤1 ULP lossy; `features=["float_roundtrip"]` (rust/Cargo.toml) makes
+  every float crossing the wasm boundary as JSON (HistoryData branch lengths, `*_json` configs, GTR
+  exch/freq) parse to the SAME bits TS holds. Latent + masked by "nice" decimals; exposed by GTR exch
+  `1.9000000000000001`→`1.9`. Full suite (3029) + cargo + parity green after. [[serde-json-float-roundtrip]].
+- **Remaining P2:** **mixture × align/topology co-sampling** (DEFERRED-BY-NAME — the +I/+Γ accept is
+  mixture-correct but the realign PROPOSAL scoring uses single-Q, so `--sample-gamma`+align isn't yet
+  bit-identical — needs the mixture-aware emission profile / carried-CLV scorer; GTR × align IS validated
+  since GTR's Q is single-class; GTR × +I/+Γ mixture is a separate deferred combination); non-default
+  kappaRange; IUPAC/mixtures; the `minimalRealignEnvelope` opt-in (Part-2, not a CLI-default); burnIn>0
+  adaptation; a fixed shared summation order for byte-identical audit parity (→ P3, the runner + native
+  CLI in Rust).
 
 ### ⚠ The "EvolMoves mixes topology worse than BAli-Phy" claim is a FALSE ALARM — do NOT re-open (2026-09-24)
 - **Canonical:** `doc/findings/baliphy-mixing-gap-false-alarm-2026-09-24.md`. Every time this is traced, EvolMoves

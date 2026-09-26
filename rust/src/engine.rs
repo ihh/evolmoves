@@ -732,6 +732,96 @@ fn log_alpha_prior_exp(alpha: f64, rate: f64) -> f64 {
     rate.ln() - rate * alpha
 }
 
+// ============================================================================
+// GTR Holmes-Rubin block-Gibbs substitution sampler (P2 GTR — freq default + exch).
+// ============================================================================
+
+/// The GTR substitution model when the chain SAMPLES the generator (`gtrBlockGibbsPrior`): the
+/// mutable exchangeabilities + frequencies (the resident `q`/`pi` are DERIVED from them via
+/// `build_gtr_q`, rebuilt on an accepted freq/exch move) + the two block-Gibbs moves' config +
+/// their K/S ADAPTATION state.  A GTR chain's `q`/`pi` are STATE-derived (not a fixed input);
+/// every move's `logSub` uses the current GTR Q, and freq/exch resample it.  NOT `Copy` (Vec
+/// fields); lives only in [`EngineState`] and is touched only by `run_move`'s freq/exch arms.
+#[derive(Clone)]
+pub struct GtrModel {
+    pub exch: Vec<f64>, // upper-tri i<j lex, length A(A−1)/2
+    pub freq: Vec<f64>, // length A (= the GTR Q's eqm)
+    pub normalize: bool,
+    // frequency block move (`freqBlockGibbs`, CLI default weight 1) + Dirichlet(a_pi) prior.
+    pub w_freq: f64,
+    pub freq_k: usize, // adaptive block size (init clamp(round(K0),2,A))
+    pub freq_s: f64,   // adaptive concentration (init max(2,S0))
+    pub a_pi: f64,
+    // freq K-throughput hill-climb + S acceptance-target adaptation state.
+    pub freq_n_adapt: usize,
+    pub freq_last_tput: f64,
+    pub freq_k_dir: i64,
+    pub freq_win: (u32, u32), // (proposed, accepted) since last adapt
+    // exchangeability block move (`exchBlockGibbs`, CLI default weight 0) + Gamma(a_rho,b_rho) prior.
+    pub w_exch: f64,
+    pub exch_k: usize, // adaptive block size (init clamp(round(K0),1,numPairs))
+    pub a_rho: f64,
+    pub b_rho: f64,
+    pub exch_win: (u32, u32),
+}
+
+/// The GTR-frequency conditional pseudocount vector `Dirichlet(a_pi,…,a_pi)` (length A) — the term's
+/// frequency prior (`gtrBlockGibbsPrior.logProb`'s Dirichlet part).
+fn gtr_freq_prior_alpha(a: usize, a_pi: f64) -> Vec<f64> {
+    vec![a_pi; a]
+}
+
+/// JSON wire form of the GTR block-Gibbs config at the wasm boundary.  Empty string ⇒ `None`.
+#[derive(serde::Deserialize)]
+pub struct GtrModelWire {
+    pub exch: Vec<f64>,
+    pub freq: Vec<f64>,
+    pub normalize: bool,
+    pub w_freq: f64,
+    pub freq_k: usize,
+    pub freq_s: f64,
+    pub a_pi: f64,
+    pub w_exch: f64,
+    pub exch_k: usize,
+    pub a_rho: f64,
+    pub b_rho: f64,
+}
+impl GtrModelWire {
+    pub fn to_gtr_model(self) -> GtrModel {
+        let a = self.freq.len();
+        let num_pairs = a * (a.saturating_sub(1)) / 2;
+        // TS FreqBlockOperator / ExchBlockOperator constructor clamps (freq K∈[2,A], S≥2; exch K∈[1,numPairs]).
+        let freq_k = self.freq_k.clamp(2, a.max(2));
+        let exch_k = self.exch_k.clamp(1, num_pairs.max(1));
+        GtrModel {
+            exch: self.exch,
+            freq: self.freq,
+            normalize: self.normalize,
+            w_freq: self.w_freq,
+            freq_k,
+            freq_s: self.freq_s.max(2.0),
+            a_pi: self.a_pi,
+            freq_n_adapt: 0,
+            freq_last_tput: -1.0,
+            freq_k_dir: 1,
+            freq_win: (0, 0),
+            w_exch: self.w_exch,
+            exch_k,
+            a_rho: self.a_rho,
+            b_rho: self.b_rho,
+            exch_win: (0, 0),
+        }
+    }
+}
+
+/// Parse the wasm GTR JSON (`""` ⇒ `None`; malformed ⇒ also `None`).
+pub fn parse_gtr_model_json(s: &str) -> Option<GtrModel> {
+    if s.is_empty() {
+        return None;
+    }
+    serde_json::from_str::<GtrModelWire>(s).ok().map(|w| w.to_gtr_model())
+}
+
 /// `logSub` on an already-built `History` (the chain reuses this without
 /// re-deserializing each iteration).
 fn log_sub_history(h: &History, q_row_major: &[f64], pi: &[f64]) -> f64 {
@@ -4437,6 +4527,9 @@ pub struct MoveChainOut {
     /// unchanged when those moves are off) — for parity vs the runner's `rates.invariantFraction` /
     /// `rates.gammaAlpha` slots.
     pub final_sub_mix: [f64; 2],
+    /// The final resident GTR `(exch, freq)` (mutated by freqBlockGibbs/exchBlockGibbs; `None` when the
+    /// GTR sampler is off) — for parity vs the runner's `gtr.exchangeabilities` / `gtr.frequencies` slots.
+    pub final_gtr: Option<(Vec<f64>, Vec<f64>)>,
 }
 
 /// A RESIDENT engine state — `History` + RNG + model params + the current logL — kept
@@ -4506,6 +4599,10 @@ pub struct EngineState {
     /// config.  `SubModel::none()` ⇒ single-class Q, no param moves ⇒ byte-identical to the pre-1b engine.
     /// `pInvSlide`/`alphaSlide` mutate `sub.mix`; every move's `logSub`/prior reads the current `sub`.
     sub: SubModel,
+    /// GTR block-Gibbs substitution sampler (`--gtr`).  `Some` ⇒ the resident `q`/`pi` are DERIVED from
+    /// `gtr.exch`/`gtr.freq` (rebuilt on an accepted freq/exch move); `None` ⇒ `q`/`pi` are the fixed
+    /// input generator (byte-identical to the pre-GTR engine).
+    gtr: Option<GtrModel>,
 }
 
 impl EngineState {
@@ -4519,16 +4616,23 @@ impl EngineState {
         max_internal_seq_len_ratio: f64, max_seq_length: f64, max_branch_length: f64,
         w_reattach_mtm: f64, reattach_k: usize, pendant_sigma: f64, attach_likelihood: Option<f64>,
         w_nni: f64, w_nnia: f64, realign_only_when_necessary: bool, sub: SubModel,
+        gtr: Option<GtrModel>,
     ) -> Self {
         let history = History::from_data(d);
         let indel_h = indel.map(|c| c.h);
-        let cur_ll = engine_full_target(&history, q_row_major, pi, lambda, mu, r, bl_prior_rate, indel_h, sub);
+        // A GTR chain OWNS the substitution model: the resident q/pi are DERIVED from the initial
+        // exch/freq (the fixed input q/pi are ignored), rebuilt on every accepted freq/exch move.
+        let (q_res, pi_res): (Vec<f64>, Vec<f64>) = match &gtr {
+            Some(gm) => (crate::block_gibbs::build_gtr_q(&gm.exch, &gm.freq, gm.normalize), gm.freq.clone()),
+            None => (q_row_major.to_vec(), pi.to_vec()),
+        };
+        let cur_ll = engine_full_target(&history, &q_res, &pi_res, lambda, mu, r, bl_prior_rate, indel_h, sub);
         let caps = CapCfg::from_initial(&history, max_internal_seq_len_ratio, max_seq_length, max_branch_length);
         EngineState {
             history,
             rng: MersenneTwister::new(seed),
-            q: q_row_major.to_vec(),
-            pi: pi.to_vec(),
+            q: q_res,
+            pi: pi_res,
             lambda,
             mu,
             r,
@@ -4555,10 +4659,14 @@ impl EngineState {
             indel_sigma: [SIGMA_INDEL; 3],
             indel_window: [(0, 0); 3],
             sub,
+            gtr,
         }
     }
 
-    /// The current resident state's target log-likelihood (cached, updated on accept).
+    /// The current resident state's target log-likelihood (cached, updated on accept).  NOTE: for a
+    /// GTR chain this OMITS the constant GTR Gamma+Dirichlet prior (which is folded per-move as a DELTA
+    /// in the freq/exch arms, not into `engine_full_target`) — harmless for accepts (they use deltas),
+    /// but this absolute value is short by that constant.  The +I/+Γ priors ARE in `engine_full_target`.
     pub fn current_log_target(&self) -> f64 {
         self.cur_ll
     }
@@ -4581,8 +4689,22 @@ impl EngineState {
                 self.indel_window[ax].1 += 1;
             }
         }
-        // Adapt σ at the hundred-boundary (burnIn=0 ⇒ the single isFirstPostBurnIn finalise at iter 99).
-        // burnIn>0 (multiple adaptations) is DEFERRED-BY-NAME — the engine has no burnIn param (§15).
+        // Accumulate the GTR freq(15)/exch(14) acceptance windows.
+        if let Some(gm) = self.gtr.as_mut() {
+            if out.0 == 15 {
+                gm.freq_win.0 += 1;
+                if out.2 {
+                    gm.freq_win.1 += 1;
+                }
+            } else if out.0 == 14 {
+                gm.exch_win.0 += 1;
+                if out.2 {
+                    gm.exch_win.1 += 1;
+                }
+            }
+        }
+        // Adapt σ / K / S at the hundred-boundary (burnIn=0 ⇒ the single isFirstPostBurnIn finalise at
+        // iter 99).  burnIn>0 (multiple adaptations) is DEFERRED-BY-NAME — the engine has no burnIn param (§15).
         const BURN_IN: usize = 0;
         if (iter + 1) % 100 == 0 && iter < BURN_IN + 100 {
             for ax in 0..3 {
@@ -4593,6 +4715,39 @@ impl EngineState {
                 let rate = accepted as f64 / proposed as f64;
                 self.indel_sigma[ax] = (self.indel_sigma[ax] * (rate - 0.44).exp()).clamp(1e-3, 5.0);
                 self.indel_window[ax] = (0, 0);
+            }
+            // GTR freq/exch adaptation (ports of gtr-blockgibbs.ts FreqBlockOperator.adapt /
+            // ExchBlockOperator.adapt).  Independent of the indel adapt (each op adapts its own state).
+            if let Some(gm) = self.gtr.as_mut() {
+                // freqBlockGibbs: S → target 30% accept EVERY adapt; K → throughput hill-climb every 4th.
+                let (fp, fa) = gm.freq_win;
+                if fp > 0 {
+                    let rate = fa as f64 / fp as f64;
+                    gm.freq_s = (gm.freq_s * (0.4 * (0.30 - rate)).exp()).clamp(2.0, 5000.0);
+                    gm.freq_n_adapt += 1;
+                    if gm.freq_n_adapt % 4 == 0 {
+                        let tput = gm.freq_k as f64 * rate;
+                        if tput < gm.freq_last_tput {
+                            gm.freq_k_dir = -gm.freq_k_dir;
+                        }
+                        let a = gm.freq.len() as i64;
+                        gm.freq_k = (gm.freq_k as i64 + gm.freq_k_dir).clamp(2, a) as usize;
+                        gm.freq_last_tput = tput;
+                    }
+                    gm.freq_win = (0, 0);
+                }
+                // exchBlockGibbs: K → target 30% accept EVERY adapt.  `f64::round` here matches JS
+                // `Math.round` (the arg `K·exp(·)` is strictly positive, and both round half up for
+                // positive values — the only case where they'd diverge, negative halves, never arises).
+                let (ep, ea) = gm.exch_win;
+                if ep > 0 {
+                    let rate = ea as f64 / ep as f64;
+                    let a = gm.freq.len();
+                    let num_pairs = (a * (a - 1) / 2) as i64;
+                    gm.exch_k = ((gm.exch_k as f64 * (0.5 * (rate - 0.30)).exp()).round() as i64)
+                        .clamp(1, num_pairs.max(1)) as usize;
+                    gm.exch_win = (0, 0);
+                }
             }
         }
         self.iter += 1;
@@ -4606,7 +4761,7 @@ impl EngineState {
     /// indel slides read the per-axis adaptive `indel_sigma`; [`Self::step`] does the window/adapt.
     fn run_move(&mut self) -> (u8, f64, bool) {
         let EngineState {
-            history, rng, q, pi, lambda, mu, r, cur_ll, log_scale_bound, w_tree_scale, w_branch_slide, bl_prior_rate, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, w_reattach_mtm, reattach_k, pendant_sigma, attach_likelihood, w_nni, w_nnia, realign_only_when_necessary, caps, indel_sigma, iter: _, indel_window: _, sub,
+            history, rng, q, pi, lambda, mu, r, cur_ll, log_scale_bound, w_tree_scale, w_branch_slide, bl_prior_rate, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, w_reattach_mtm, reattach_k, pendant_sigma, attach_likelihood, w_nni, w_nnia, realign_only_when_necessary, caps, indel_sigma, iter: _, indel_window: _, sub, gtr,
         } = self;
         let caps = *caps;
         let (reattach_k, pendant_sigma) = (*reattach_k, *pendant_sigma);
@@ -4627,11 +4782,17 @@ impl EngineState {
             Some(sm) => (sm.has_invariable, sm.has_gamma, sm.w_pinv, sm.w_alpha),
             None => (false, false, 0.0, 0.0),
         };
+        // GTR term-ops: exchBlockGibbs (pool order FIRST — the gtr term's operator[0]) then freqBlockGibbs.
+        // Present ⟺ the gtr term is in `terms[]` (both ops pooled regardless of weight).
+        let (has_gtr, w_exch, w_freq) = match gtr {
+            Some(gm) => (true, gm.w_exch, gm.w_freq),
+            None => (false, 0.0, 0.0),
+        };
         // Total weight + the selection draw, then accumulate in selectMove order: alignSubtree (wAS)
         // first, then alignBranch (wAB), alignNode (wAN), pruneGraft (wPG), treeScale (wTS), branchSlide
         // (wBS), reattachMtm (wSPM — after wBS per the runner's selectMove), term-ops (indel κ/rate/r,
         // then the +I pInvSlide + +Γ alphaSlide, in term-declaration order).
-        let total = *w_align_subtree + *w_align_branch + *w_align_node + *w_prune_graft + w_nnia + w_nni + *w_tree_scale + *w_branch_slide + *w_reattach_mtm + w_kappa + w_rate + w_r + w_pinv + w_alpha;
+        let total = *w_align_subtree + *w_align_branch + *w_align_node + *w_prune_graft + w_nnia + w_nni + *w_tree_scale + *w_branch_slide + *w_reattach_mtm + w_kappa + w_rate + w_r + w_pinv + w_alpha + w_exch + w_freq;
         let sel = rng.random() * total;
         let mut acc_w = *w_align_subtree;
         if sel < acc_w {
@@ -4718,6 +4879,11 @@ impl EngineState {
         if has_alpha {
             term_axes.push((13, w_alpha));
         }
+        if has_gtr {
+            // exchBlockGibbs(14) BEFORE freqBlockGibbs(15) — the gtr term's operator[0]/[1] order.
+            term_axes.push((14, w_exch));
+            term_axes.push((15, w_freq));
+        }
         // Fall-through default = the last pooled term-op (reached only when term-op mass is nonzero,
         // so `term_axes` is non-empty).
         let mut axis = term_axes.last().map(|&(a, _)| a).unwrap();
@@ -4799,7 +4965,85 @@ impl EngineState {
                 }
                 (13, log_accept, accepted)
             }
-            _ => unreachable!("term-op axis must be 2/3/4 (indel), 12 (pInv), or 13 (alpha)"),
+            14 => {
+                // exchBlockGibbs (port of gtr-blockgibbs.ts ExchBlockOperator): resample a K-block of
+                // exchangeabilities from their Gamma conditionals `[a_ρ+N_ij+N_ji, b_ρ+T_i π_j+T_j π_i]`,
+                // Hastings = the reverse-E-step firewall `logQ_rev(cur; stats')−logQ_fwd(new; stats)`.
+                let gm = gtr.as_mut().unwrap();
+                let a = pi.len();
+                let (a_rho, b_rho) = (gm.a_rho, gm.b_rho);
+                let pairs = crate::block_gibbs::exch_pairs(a);
+                let st = engine_holmes_rubin_estep(history, q, pi);
+                let blk = crate::block_gibbs::pick_block(pairs.len(), gm.exch_k, rng);
+                // exch cond given E-step stats + frequencies π (freq unchanged by an exch move ⇒ π'=π).
+                let cond = |e: usize, ti: &[f64], nij: &[f64], pv: &[f64]| -> (f64, f64) {
+                    let (i, j) = pairs[e];
+                    (a_rho + nij[i * a + j] + nij[j * a + i], b_rho + ti[i] * pv[j] + ti[j] * pv[i])
+                };
+                let mut exch_new = gm.exch.clone();
+                crate::block_gibbs::sample_gamma_block_into(&mut exch_new, &blk, |e| cond(e, &st.ti, &st.nij, pi), rng);
+                let q_prime = crate::block_gibbs::build_gtr_q(&exch_new, &gm.freq, gm.normalize);
+                let st_new = engine_holmes_rubin_estep(history, &q_prime, pi);
+                let log_q_fwd = crate::block_gibbs::gamma_block_log_q(&blk, &exch_new, |e| cond(e, &st.ti, &st.nij, pi));
+                let log_q_rev = crate::block_gibbs::gamma_block_log_q(&blk, &gm.exch, |e| cond(e, &st_new.ti, &st_new.nij, pi));
+                let raw_hr = log_q_rev - log_q_fwd;
+                let op_log_hr = if raw_hr.is_finite() { raw_hr } else { f64::NEG_INFINITY };
+                // GTR-exch prior delta (Gamma(a_ρ,b_ρ) per changed pair; freq/Dirichlet part unchanged).
+                let mut prior_delta = 0.0f64;
+                for &e in &blk {
+                    prior_delta += crate::block_gibbs::log_gamma_pdf(exch_new[e], a_rho, b_rho)
+                        - crate::block_gibbs::log_gamma_pdf(gm.exch[e], a_rho, b_rho);
+                }
+                let new_full = engine_full_target(history, &q_prime, pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap);
+                let log_accept = op_log_hr + (new_full - *cur_ll) + prior_delta;
+                let accept_draw = rng.random().ln();
+                let accepted = accept_draw < log_accept && respects_length_cap(history, &caps);
+                if accepted {
+                    gm.exch = exch_new;
+                    *q = q_prime; // resident generator := Q' (freq/π unchanged)
+                    *cur_ll = new_full;
+                }
+                (14, log_accept, accepted)
+            }
+            15 => {
+                // freqBlockGibbs (port of gtr-blockgibbs.ts FreqBlockOperator): resample a K-block of
+                // frequencies on their SUB-SIMPLEX from the uniformization-Dirichlet conditional
+                // `Dirichlet(S·α̂_B)`; Hastings = the reverse-E-step firewall (α̂ from the proposed stats).
+                let gm = gtr.as_mut().unwrap();
+                let a = pi.len();
+                let a_pi = gm.a_pi;
+                let s_conc = gm.freq_s;
+                let st = engine_holmes_rubin_estep(history, q, pi);
+                let blk = crate::block_gibbs::pick_block(a, gm.freq_k, rng);
+                let alpha_fwd =
+                    crate::block_gibbs::uniformization_alpha(a, a_pi, &st.ti, &st.root_occ, &st.nij, q, pi);
+                let (pi_new, q_cur_prop, q_new_prop) =
+                    crate::block_gibbs::propose_freq_sub_simplex(pi, &blk, s_conc, &alpha_fwd, rng);
+                let q_prime = crate::block_gibbs::build_gtr_q(&gm.exch, &pi_new, gm.normalize);
+                let st_new = engine_holmes_rubin_estep(history, &q_prime, &pi_new);
+                let alpha_rev = crate::block_gibbs::uniformization_alpha(
+                    a, a_pi, &st_new.ti, &st_new.root_occ, &st_new.nij, &q_prime, &pi_new,
+                );
+                let raw_hr = crate::block_gibbs::freq_sub_simplex_log_q(&q_cur_prop, &blk, s_conc, &alpha_rev)
+                    - crate::block_gibbs::freq_sub_simplex_log_q(&q_new_prop, &blk, s_conc, &alpha_fwd);
+                let op_log_hr = if raw_hr.is_finite() { raw_hr } else { f64::NEG_INFINITY };
+                // GTR-freq prior delta (Dirichlet(a_π); exch/Gamma part unchanged).
+                let fpa = gtr_freq_prior_alpha(a, a_pi);
+                let prior_delta = crate::block_gibbs::log_dirichlet_density(&pi_new, &fpa)
+                    - crate::block_gibbs::log_dirichlet_density(pi, &fpa);
+                let new_full = engine_full_target(history, &q_prime, &pi_new, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap);
+                let log_accept = op_log_hr + (new_full - *cur_ll) + prior_delta;
+                let accept_draw = rng.random().ln();
+                let accepted = accept_draw < log_accept && respects_length_cap(history, &caps);
+                if accepted {
+                    gm.freq = pi_new.clone();
+                    *q = q_prime; // resident generator := Q'
+                    *pi = pi_new; // resident eqm := freq'
+                    *cur_ll = new_full;
+                }
+                (15, log_accept, accepted)
+            }
+            _ => unreachable!("term-op axis must be 2/3/4 (indel), 12/13 (+I/+Γ), or 14/15 (GTR exch/freq)"),
         }
     }
 
@@ -4836,9 +5080,9 @@ pub fn engine_move_chain(
     w_align_subtree: f64, subtree_expansion_prob: f64, w_prune_graft: f64,
     max_internal_seq_len_ratio: f64, max_seq_length: f64, max_branch_length: f64,
     w_reattach_mtm: f64, reattach_k: usize, pendant_sigma: f64, attach_likelihood: Option<f64>,
-    w_nni: f64, w_nnia: f64, realign_only_when_necessary: bool, sub: SubModel,
+    w_nni: f64, w_nnia: f64, realign_only_when_necessary: bool, sub: SubModel, gtr: Option<GtrModel>,
 ) -> MoveChainOut {
-    let mut s = EngineState::new(d, q_row_major, pi, lambda, mu, r, seed, log_scale_bound, w_tree_scale, w_branch_slide, bl_prior_rate, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, max_internal_seq_len_ratio, max_seq_length, max_branch_length, w_reattach_mtm, reattach_k, pendant_sigma, attach_likelihood, w_nni, w_nnia, realign_only_when_necessary, sub);
+    let mut s = EngineState::new(d, q_row_major, pi, lambda, mu, r, seed, log_scale_bound, w_tree_scale, w_branch_slide, bl_prior_rate, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, max_internal_seq_len_ratio, max_seq_length, max_branch_length, w_reattach_mtm, reattach_k, pendant_sigma, attach_likelihood, w_nni, w_nnia, realign_only_when_necessary, sub, gtr);
     let mut trace = Vec::with_capacity(n);
     for _ in 0..n {
         let (move_type, log_hr, accepted) = s.step();
@@ -4854,7 +5098,8 @@ pub fn engine_move_chain(
         })
         .collect();
     final_pairwise.sort_unstable_by_key(|&(a, b, _)| (a, b));
-    MoveChainOut { trace, final_branch_lengths: s.branch_lengths_sorted(), final_indel_rates: [s.lambda, s.mu, s.r], final_pairwise, final_sub_mix: [s.sub.mix.p_inv, s.sub.mix.gamma_alpha] }
+    let final_gtr = s.gtr.as_ref().map(|gm| (gm.exch.clone(), gm.freq.clone()));
+    MoveChainOut { trace, final_branch_lengths: s.branch_lengths_sorted(), final_indel_rates: [s.lambda, s.mu, s.r], final_pairwise, final_sub_mix: [s.sub.mix.p_inv, s.sub.mix.gamma_alpha], final_gtr }
 }
 
 #[cfg(test)]
@@ -4948,7 +5193,7 @@ mod tests {
             }
         }
         let pi = vec![0.25; a];
-        let out = engine_move_chain(&d, &q, &pi, 0.05, 0.06, 0.4, 999, 200, 1.0, 1.0, 0.1, None, None, 0.0, 0.0, 0.0, 0.5, 0.0, f64::INFINITY, f64::INFINITY, f64::INFINITY, 0.0, 4, 1.0, None, 0.0, 0.0, true, SubModel::none());
+        let out = engine_move_chain(&d, &q, &pi, 0.05, 0.06, 0.4, 999, 200, 1.0, 1.0, 0.1, None, None, 0.0, 0.0, 0.0, 0.5, 0.0, f64::INFINITY, f64::INFINITY, f64::INFINITY, 0.0, 4, 1.0, None, 0.0, 0.0, true, SubModel::none(), None);
         assert_eq!(out.trace.len(), 200);
         let n_acc = out.trace.iter().filter(|t| t.accepted).count();
         assert!(n_acc > 0 && n_acc < 200, "trajectory should accept AND reject (got {n_acc}/200)");
@@ -4962,7 +5207,7 @@ mod tests {
         // With an Exp(rate) per-branch length prior the chain still runs a valid native
         // trajectory (the prior shortens branches ⇒ a different accept path), and the
         // prior term is exactly `Σ_b [ln(rate) − rate·ℓ_b]`.
-        let out_bl = engine_move_chain(&d, &q, &pi, 0.05, 0.06, 0.4, 999, 200, 1.0, 1.0, 0.1, Some(10.0), None, 0.0, 0.0, 0.0, 0.5, 0.0, f64::INFINITY, f64::INFINITY, f64::INFINITY, 0.0, 4, 1.0, None, 0.0, 0.0, true, SubModel::none());
+        let out_bl = engine_move_chain(&d, &q, &pi, 0.05, 0.06, 0.4, 999, 200, 1.0, 1.0, 0.1, Some(10.0), None, 0.0, 0.0, 0.0, 0.5, 0.0, f64::INFINITY, f64::INFINITY, f64::INFINITY, 0.0, 4, 1.0, None, 0.0, 0.0, true, SubModel::none(), None);
         let n_acc_bl = out_bl.trace.iter().filter(|t| t.accepted).count();
         assert!(n_acc_bl > 0 && n_acc_bl < 200, "bl-prior trajectory degenerate ({n_acc_bl}/200)");
         for &(_, _, l) in &out_bl.final_branch_lengths {
@@ -5002,7 +5247,7 @@ mod tests {
         let pi = vec![0.25; a];
         let indel = Some(IndelMoveCfg { h: 1.0, w_kappa: 1.0, w_rate: 1.0, w_r: 1.0 });
         // λ<μ start (κ=0.8), so the prior support is satisfied at init.
-        let out = engine_move_chain(&d, &q, &pi, 0.08, 0.10, 0.4, 314, 300, 1.0, 1.0, 0.1, None, indel, 0.0, 0.0, 0.0, 0.5, 0.0, f64::INFINITY, f64::INFINITY, f64::INFINITY, 0.0, 4, 1.0, None, 0.0, 0.0, true, SubModel::none());
+        let out = engine_move_chain(&d, &q, &pi, 0.08, 0.10, 0.4, 314, 300, 1.0, 1.0, 0.1, None, indel, 0.0, 0.0, 0.0, 0.5, 0.0, f64::INFINITY, f64::INFINITY, f64::INFINITY, 0.0, 4, 1.0, None, 0.0, 0.0, true, SubModel::none(), None);
         assert_eq!(out.trace.len(), 300);
         // all five move types are reachable; the three indel axes actually fired.
         for mt in [2u8, 3, 4] {
@@ -5049,7 +5294,7 @@ mod tests {
         }
         let pi = vec![0.25; a];
         // w_align_branch = 1, all other move weights 0 ⇒ every step is alignBranch.
-        let out = engine_move_chain(&d, &q, &pi, 0.05, 0.06, 0.4, 424242, 150, 0.0, 0.0, 0.1, None, None, 1.0, 0.0, 0.0, 0.5, 0.0, f64::INFINITY, f64::INFINITY, f64::INFINITY, 0.0, 4, 1.0, None, 0.0, 0.0, true, SubModel::none());
+        let out = engine_move_chain(&d, &q, &pi, 0.05, 0.06, 0.4, 424242, 150, 0.0, 0.0, 0.1, None, None, 1.0, 0.0, 0.0, 0.5, 0.0, f64::INFINITY, f64::INFINITY, f64::INFINITY, 0.0, 4, 1.0, None, 0.0, 0.0, true, SubModel::none(), None);
         assert_eq!(out.trace.len(), 150);
         assert!(out.trace.iter().all(|t| t.move_type == 5), "not all alignBranch");
         let n_acc = out.trace.iter().filter(|t| t.accepted).count();

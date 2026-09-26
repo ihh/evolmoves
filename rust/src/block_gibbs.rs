@@ -112,6 +112,43 @@ pub fn log_gamma_pdf(x: f64, sh: f64, rt: f64) -> f64 {
     sh * rt.ln() - log_gamma(sh) + (sh - 1.0) * x.ln() - rt * x
 }
 
+/// Upper-triangular (i<j lexicographic) exchangeability pairs — matches the GTR slot order.
+pub fn exch_pairs(a: usize) -> Vec<(usize, usize)> {
+    let mut p = Vec::with_capacity(a * (a - 1) / 2);
+    for i in 0..a {
+        for j in (i + 1)..a {
+            p.push((i, j));
+        }
+    }
+    p
+}
+
+/// Sample each block element from its forward `Gamma(shape, rate)` conditional (one
+/// `sample_gamma_block` per element, in `blk` order) — port of `sampleGammaBlockInto`.  The EXCH
+/// move draws through this (the UNCLAMPED sampler).
+pub fn sample_gamma_block_into(
+    target: &mut [f64],
+    blk: &[usize],
+    cond_fwd: impl Fn(usize) -> (f64, f64),
+    rng: &mut MersenneTwister,
+) {
+    for &e in blk {
+        let (sh, rt) = cond_fwd(e);
+        target[e] = sample_gamma_block(sh, rt, rng);
+    }
+}
+
+/// `Σ_{e∈blk} log Gamma(values[e] | cond(e))` — the forward/reverse Gamma-block proposal density,
+/// port of `gammaBlockLogQ`.
+pub fn gamma_block_log_q(blk: &[usize], values: &[f64], cond: impl Fn(usize) -> (f64, f64)) -> f64 {
+    let mut s = 0.0f64;
+    for &e in blk {
+        let (sh, rt) = cond(e);
+        s += log_gamma_pdf(values[e], sh, rt);
+    }
+    s
+}
+
 /// Pick `K` distinct indices in `[0, n)` by a partial Fisher-Yates shuffle — port of
 /// `ts/substmodels/block-gibbs.ts pickBlock`.  Consumes EXACTLY `K` `rng()` draws (the sequence
 /// the TS operators relied on), so the rng stream stays synced.
