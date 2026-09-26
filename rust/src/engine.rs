@@ -27,6 +27,7 @@ use crate::tree::{
 };
 use rustc_hash::{FxHashMap, FxHashSet};
 use serde::{Deserialize, Serialize};
+use std::cell::RefCell;
 use std::collections::VecDeque;
 
 // SMIDE states — match `ts` `SmideStateIndex` / `envelope.rs` `STATE_*`.
@@ -4364,9 +4365,42 @@ struct CarriedClvScorer {
     x_dir: Option<Directed>,
     x_postorder_set: Option<FxHashSet<Node>>,
     logp_pendant: Vec<f64>, // flat a·a = log_exp_at(l_jx)
+    // Candidate-invariant CONTENT caches (the amortization TS's makeCarriedCLVScorer has via
+    // upDownCache / colProbCache / clvXCache / xColProbCache): T′ is FIXED across candidate edges, so the
+    // per-column T′ up-down sweep + x-subtree peel are a pure function of the column's CONTENT — memoise by
+    // content ⇒ the per-column O(A²) DP is paid ONCE across all N candidates, not per candidate (was
+    // O(N²·C·A²), an asymptotic regression vs TS's O(N·C·A²); §18 fix 2).  Pure memoization ⇒ bit-neutral
+    // (a hit returns the value a recompute would); a canonical sorted key hits at least as often as TS's
+    // order-dependent string key.  RefCell ⇒ score_edge stays &self.
+    up_down_cache: RefCell<FxHashMap<Vec<(Node, i32)>, (Vec<f64>, Vec<f64>)>>,
+    col_prob_cache: RefCell<FxHashMap<Vec<(Node, i32)>, f64>>,
+    clv_x_cache: RefCell<FxHashMap<Vec<(Node, i32)>, Vec<f64>>>,
+    x_col_prob_cache: RefCell<FxHashMap<Vec<(Node, i32)>, f64>>,
 }
 
 impl CarriedClvScorer {
+    /// Canonical content key for the T′-restricted column: sorted `(node, residue|−1)` over the column's
+    /// nodes that are in T′ (−1 = present-without-residue = internal, TS's `'I'`).  Fully determines the
+    /// `(nodes, leaf_residues)` the sweep/col-prob depend on, so it is a sound memo key.
+    fn tp_content_key(&self, col: &[(Node, usize)], res: &FxHashMap<Node, u32>) -> Vec<(Node, i32)> {
+        let mut k: Vec<(Node, i32)> = col
+            .iter()
+            .filter(|&&(nn, _)| self.tp_node_set.contains(&nn))
+            .map(|&(nn, _)| (nn, res.get(&nn).map(|&s| s as i32).unwrap_or(-1)))
+            .collect();
+        k.sort_unstable();
+        k
+    }
+    /// Canonical content key for the x-subtree-restricted column (same shape, over `x_nodes`).
+    fn x_content_key(&self, col: &[(Node, usize)], res: &FxHashMap<Node, u32>) -> Vec<(Node, i32)> {
+        let mut k: Vec<(Node, i32)> = col
+            .iter()
+            .filter(|&&(nn, _)| self.x_nodes.contains(&nn))
+            .map(|&(nn, _)| (nn, res.get(&nn).map(|&s| s as i32).unwrap_or(-1)))
+            .collect();
+        k.sort_unstable();
+        k
+    }
     fn new(base: &History, j: Node, x: Node, q: &[f64], pi: &[f64], mix: MixtureCfg) -> Option<CarriedClvScorer> {
         let block_a = pi.len();
         let n_blocks = mix.block_count();
@@ -4442,6 +4476,10 @@ impl CarriedClvScorer {
             x_dir,
             x_postorder_set,
             logp_pendant,
+            up_down_cache: RefCell::new(FxHashMap::default()),
+            col_prob_cache: RefCell::new(FxHashMap::default()),
+            clv_x_cache: RefCell::new(FxHashMap::default()),
+            x_col_prob_cache: RefCell::new(FxHashMap::default()),
         })
     }
 
@@ -4530,25 +4568,59 @@ impl CarriedClvScorer {
             let has_tp = present.iter().any(|nn| self.tp_node_set.contains(nn));
             let has_x = present.iter().any(|nn| self.x_nodes.contains(nn));
             if !has_x {
-                // x-absent: T′ column prob (m marginalises exactly by CK).
+                // x-absent: T′ column prob (m marginalises exactly by CK).  Cached by T′-content
+                // (candidate-invariant): the col-prob is a pure function of the T′-restricted content.
                 if has_tp {
-                    let (nodes, lr) = self.tp_restrict(col, &res);
-                    let present_tp: FxHashSet<Node> = nodes.iter().copied().collect();
-                    let sroot = subtree_root(&present_tp, self.tp_root, &self.tp_dir);
-                    total += column_log_prob_probspace(&self.tp_params, &self.tp_branch, &nodes, &lr, sroot, &mut tp_ps);
+                    let key = self.tp_content_key(col, &res);
+                    let cached = self.col_prob_cache.borrow().get(&key).copied();
+                    let v = cached.unwrap_or_else(|| {
+                        let (nodes, lr) = self.tp_restrict(col, &res);
+                        let present_tp: FxHashSet<Node> = nodes.iter().copied().collect();
+                        let sroot = subtree_root(&present_tp, self.tp_root, &self.tp_dir);
+                        let v = column_log_prob_probspace(&self.tp_params, &self.tp_branch, &nodes, &lr, sroot, &mut tp_ps);
+                        self.col_prob_cache.borrow_mut().insert(key, v);
+                        v
+                    });
+                    total += v;
                 }
             } else if !has_tp {
-                // pure x-insertion column.
-                total += self.get_x_col_prob(col, &res, x_ps.as_mut(), x_log.as_mut());
+                // pure x-insertion column.  Cached by x-content (candidate-invariant).
+                let key = self.x_content_key(col, &res);
+                let cached = self.x_col_prob_cache.borrow().get(&key).copied();
+                let v = cached.unwrap_or_else(|| {
+                    let v = self.get_x_col_prob(col, &res, x_ps.as_mut(), x_log.as_mut());
+                    self.x_col_prob_cache.borrow_mut().insert(key, v);
+                    v
+                });
+                total += v;
             } else {
-                // both present: combine at m.
-                let clv_x = self.peel_x(&res, col, x_log.as_mut());
+                // both present: combine at m.  The x-subtree peel (clv_x) is cached by x-content, and the
+                // T′ up-down sweep by T′-content — both candidate-invariant, so each is paid ONCE across
+                // all N candidate edges instead of per edge (§18 fix 2).  Only the edge-specific v-slice
+                // read + the half-exp pull differ per candidate.
+                let xkey = self.x_content_key(col, &res);
+                let cached_clv = self.clv_x_cache.borrow().get(&xkey).cloned();
+                let clv_x = cached_clv.unwrap_or_else(|| {
+                    let v = self.peel_x(&res, col, x_log.as_mut());
+                    self.clv_x_cache.borrow_mut().insert(xkey, v.clone());
+                    v
+                });
                 let x_msg = pull_up_log(&self.logp_pendant, &clv_x, a);
-                let (nodes, lr) = self.tp_restrict(col, &res);
-                updown_column_probspace_into(&self.tp_params, &self.tp_branch, &nodes, &lr, self.tp_root, &mut ud, &mut down_out, &mut restatp_out);
+                let tkey = self.tp_content_key(col, &res);
+                if !self.up_down_cache.borrow().contains_key(&tkey) {
+                    let (nodes, lr) = self.tp_restrict(col, &res);
+                    updown_column_probspace_into(&self.tp_params, &self.tp_branch, &nodes, &lr, self.tp_root, &mut ud, &mut down_out, &mut restatp_out);
+                    self.up_down_cache.borrow_mut().insert(tkey.clone(), (down_out.clone(), restatp_out.clone()));
+                }
                 let vb = (v as usize) * a;
-                let down_msg = pull_up_log_via_prob(&half, &down_out[vb..vb + a], a);
-                let rest_msg = pull_up_log_via_prob(&half, &restatp_out[vb..vb + a], a);
+                let (down_msg, rest_msg) = {
+                    let cache = self.up_down_cache.borrow();
+                    let (down_arr, restatp_arr) = cache.get(&tkey).unwrap();
+                    (
+                        pull_up_log_via_prob(&half, &down_arr[vb..vb + a], a),
+                        pull_up_log_via_prob(&half, &restatp_arr[vb..vb + a], a),
+                    )
+                };
                 let mut terms = vec![0.0f64; a];
                 for s in 0..a {
                     terms[s] = self.log_pi[s] + down_msg[s] + rest_msg[s] + x_msg[s];
