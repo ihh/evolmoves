@@ -74,6 +74,13 @@ pub struct FelsensteinProbspaceScratch {
     clv: Vec<f64>,
     /// `log_scale[n]` — the log of the divisors folded through node `n`.
     log_scale: Vec<f64>,
+    /// Reusable per-node column-membership marker (`in_col[n]` = node `n` is in the current
+    /// column).  Set from `column_nodes` at the top of each prune + cleared at the bottom
+    /// (both O(|col|)), giving O(1) membership — vs the old `column_nodes.contains(&node)`
+    /// linear scan invoked per postorder node + per child, which was O(N²)/column (asymptotic
+    /// regression vs TS's `msaColumn.has` Map O(1); rust-port.md §18 fix 1).  Allocation-free
+    /// across columns (this buffer is reused).
+    in_col: Vec<bool>,
 }
 
 impl FelsensteinProbspaceScratch {
@@ -81,6 +88,7 @@ impl FelsensteinProbspaceScratch {
         Self {
             clv: vec![0.0; n_nodes * alphabet_size],
             log_scale: vec![0.0; n_nodes],
+            in_col: vec![false; n_nodes],
         }
     }
 }
@@ -145,27 +153,15 @@ fn prune_column_probspace_into(
     }
 
     // --- Postorder pruning ---
-    // `column_nodes` is the membership set.  It is small (≤ n_nodes) and the
-    // membership test is done with a pre-cleared boolean buffer reused via the
-    // clv indices — but to avoid a per-call allocation we test membership by a
-    // linear precompute into log_scale's sign is unsafe; instead use a small
-    // stack-free membership by marking.  We reuse a dedicated marker in
-    // `log_scale`?  No — keep correctness simple & allocation-free by encoding
-    // membership in a reused bitset built ONCE per column into a scratch we own.
-    //
-    // The postorder is short; we test membership against `column_nodes` via a
-    // membership buffer packed into the first `n_nodes` of a reused vector.  To
-    // stay allocation-free in the DP we mark membership in the (already-cleared)
-    // log_scale-adjacent `in_col` — but we don't have one.  So we test with a
-    // linear scan ONLY at the (few) node visits, NOT per cell: this is O(N) per
-    // node-visit membership at worst O(N²) node-visits total, which is off the
-    // hot per-cell path (the per-cell work is the A×bs reduction).  For the
-    // child-membership test we do the same.  No per-cell allocation, no per-cell
-    // visits().
-    let in_col = |node: Node| -> bool { column_nodes.contains(&node) };
+    // Mark column membership in the reusable `scratch.in_col` buffer (O(|col|) set here + O(|col|)
+    // clear at the end), giving O(1) membership tests.  Replaces the old `column_nodes.contains(&node)`
+    // linear scan (O(N²)/column — an asymptotic regression vs TS's `msaColumn.has` Map; §18 fix 1).
+    for &node in column_nodes {
+        scratch.in_col[node as usize] = true;
+    }
 
     for &node in params.postorder.iter() {
-        if !in_col(node) {
+        if !scratch.in_col[node as usize] {
             continue;
         }
         let children = &params.children_of[node as usize];
@@ -175,7 +171,7 @@ fn prune_column_probspace_into(
         let node_base = (node as usize) * a;
         let mut child_log_scale_sum = 0.0f64;
         for &child in children {
-            if !in_col(child) {
+            if !scratch.in_col[child as usize] {
                 continue;
             }
             let mat = &branch.per_child[child as usize];
@@ -210,6 +206,11 @@ fn prune_column_probspace_into(
         } else {
             scratch.log_scale[node as usize] = child_log_scale_sum;
         }
+    }
+
+    // Clear the membership marker for reuse (O(|col|), not O(n_nodes)).
+    for &node in column_nodes {
+        scratch.in_col[node as usize] = false;
     }
 }
 

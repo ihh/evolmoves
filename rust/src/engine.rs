@@ -1510,6 +1510,9 @@ fn log_sampled_paths_prob(
     lambda: f64, mu: f64, r_frag: f64,
 ) -> f64 {
     let dir = directed_topology(&h.tree, root);
+    // Index the paths by branch ONCE (O(|paths|)) — the old `paths.iter().find` per subtree branch
+    // was O(|subtree|²) (asymptotic regression vs TS's `statePaths.get` Map O(1); §18 fix 5).
+    let path_map: FxHashMap<BranchKey, &Vec<u8>> = paths.iter().map(|(b, p)| (*b, p)).collect();
     let mut log_prob = 0.0f64;
     for &bk in subtree {
         let (lo, hi) = parse_branch(bk);
@@ -1520,8 +1523,8 @@ fn log_sampled_paths_prob(
         // A missing branch path is a malformed-input invariant violation (TS `logSampledPathsProb`
         // hits `statePaths.get(...)!` and throws → runner catches → reject).  Return NaN gracefully
         // (propagates to the move's logHR ⇒ error-reject; NO wasm abort) rather than panicking.
-        let path = match paths.iter().find(|(b, _)| *b == bk) {
-            Some(p) => &p.1,
+        let path = match path_map.get(&bk) {
+            Some(p) => *p,
             None => return f64::NAN,
         };
         let pairs = oriented_pairs(h, bk, anc_node);
@@ -2420,24 +2423,25 @@ fn state_path_to_pair_align(path: &[u8]) -> Vec<[usize; 2]> {
 fn delete_branch(h: &History, u: Node, v: Node) -> (History, History, f64) {
     let bk = make_branch_key(u, v);
     let ell = *h.branch_length.get(&bk).unwrap_or(&0.0);
-    // v-side node set = BFS from v over the tree with the (u,v) edge removed.
+    // v-side node set = BFS from v over the tree with the (u,v) edge removed.  Build the
+    // adjacency ONCE (O(N)) then BFS over it (O(N)) — the old form re-scanned ALL tree edges
+    // per popped node, which was O(N²) (asymptotic regression vs TS's cached-adjacency
+    // Descendants; §18 fix 3).
+    let mut adj: FxHashMap<Node, Vec<Node>> = FxHashMap::default();
+    for &b in h.tree.iter() {
+        if b == bk {
+            continue;
+        }
+        let (a, c) = parse_branch(b);
+        adj.entry(a).or_default().push(c);
+        adj.entry(c).or_default().push(a);
+    }
     let mut v_side: FxHashSet<Node> = FxHashSet::default();
     v_side.insert(v);
     let mut stack = vec![v];
     while let Some(cur) = stack.pop() {
-        for &b in h.tree.iter() {
-            if b == bk {
-                continue;
-            }
-            let (a, c) = parse_branch(b);
-            let nbr = if a == cur {
-                Some(c)
-            } else if c == cur {
-                Some(a)
-            } else {
-                None
-            };
-            if let Some(n) = nbr {
+        if let Some(nbrs) = adj.get(&cur) {
+            for &n in nbrs {
                 if v_side.insert(n) {
                     stack.push(n);
                 }
@@ -3474,13 +3478,17 @@ fn split_branch(
 /// Port of `ts/pairalign.ts PairwiseAlignment.compose`: `A(l→m) ∘ B(m→n) = (l→n)` — for each
 /// `(lPos, mPos)` in A, the `nPos` aligned to `mPos` in B (join on the m position).
 fn compose_pairwise(a_lm: &[[usize; 2]], a_mn: &[[usize; 2]]) -> Vec<[usize; 2]> {
-    let mut out = Vec::new();
+    // Map m-position → n-position once (first occurrence, matching the old inner `break`), then O(1)
+    // join per a_lm pair — the old nested loop restarted the a_mn scan from 0 for every a_lm pair,
+    // O(L²) (asymptotic regression vs TS's `xToY` array index O(1); §18 fix 4).
+    let mut m_to_n: FxHashMap<usize, usize> = FxHashMap::default();
+    for &[my, nz] in a_mn {
+        m_to_n.entry(my).or_insert(nz);
+    }
+    let mut out = Vec::with_capacity(a_lm.len());
     for &[x, y] in a_lm {
-        for &[my, nz] in a_mn {
-            if my == y {
-                out.push([x, nz]);
-                break;
-            }
+        if let Some(&nz) = m_to_n.get(&y) {
+            out.push([x, nz]);
         }
     }
     out
