@@ -76,3 +76,26 @@ The ~1e-14 floor on *all* the parity gates is the same phenomenon (non-canonical
 the shared indel/target path). Canonicalizing it should collapse the logIndel-dominated gates toward
 exact 0. The align/topology moves also carry the align-density machine-precision (~1e-13, the
 ReversibleExp eigensolve), a separate item.
+
+## UPDATE 2026-09-26 — RESOLVED for the param-move class (commit 561a9256)
+
+Two Phase-1 fixes landed, both bit-neutral to accepts (185/185 parity + full fast suite 3106 green):
+
+1. **Prior-grouping accept restructure.** `engine_full_target` folded the prior into the likelihood
+   target, so a param move computed `(L+P)_new − (L+P)_cur` and lost ~1e-14 to catastrophic
+   cancellation. Split into `engine_likelihood` (carried as `cur_ll`) + `engine_prior` (recomputed per
+   move); every move now assembles `logHR = op + (newLL − curLL) + (newPrior − curPrior)` exactly like
+   the runner (`mcmc-runner.ts:4503`). Align moves skip the prior delta (provably 0), topology moves
+   already scored bl_prior via `reattach_weight`. Drove **engine-indel 5.7e-14→0.00e+0**,
+   **engine-subparam/gtr-exch/gtr-freq/gtr-mix ~1e-14→0.00e+0 on protein-6/8**.
+
+2. **bl-prior summation order.** `log_bl_prior` / `exponentialBranchLengthPrior` summed in map-iteration
+   order (Rust FxHashMap arbitrary, TS Map insertion-order — neither canonical), the same class as the
+   logIndel fix (a840f559). Canonicalized both to sorted-BranchKey order → **engine-blprior
+   1.4e-14→0.00e+0 on all fixtures**. (Also resume-stable, per the checkpoint-resume-safety class.)
+
+**Remaining (the per-fixture ULP class, #36, NOT order bugs):** DNA-4 small-tree residuals on the
+mixture-logSub gates (~1.4–2.8e-14 — the mixture `logSumExp` reduction hits the ULP boundary on that
+one fixture where protein does not) + the align eigensolve (~2–5.7e-14, the `ReversibleExp`
+symmetric-eigensolve, mathjs vs nalgebra). These are genuine fixed-algorithm float reductions, batched
+for a later pass; every gate still passes at <1e-9.
