@@ -8,6 +8,38 @@ that would close the performance gap to BAli-Phy; and how a native build could m
 than WebGPU allows without breaking the web version. Companion docs: `webgpu-port.md`, `wasm-everywhere.md`,
 `jax-port.md`, `roadmap.md` §3.7, `doc/proposals/incremental-subst-clv.md`.
 
+## Governing phase plan (Ian, 2026-09-26 — the sequence of record)
+
+The port proceeds in FOUR ordered phases. Do NOT interleave a later phase's work into an earlier one
+(e.g. no perf/native-style changes while Phase 1 is incomplete).
+
+- **Phase 1 — Rust bit-identical to TypeScript in ALL cases.** Make every ported path byte-identical to
+  `runMCMC`/the TS reference. **No discrepancy is too small to investigate** — zero-or-nonzero is the only
+  distinction; magnitude only sets priority. As discrepancies surface, **canonicalize non-canonical orders
+  (sort/summation) and fix other silent/hidden issues** (the child-order fix and the logIndel/prior
+  summation-order fix are of this kind). Golden re-baselines that arise HERE come from correctness fixes
+  (canonicalization) and are allowed when their origin is precisely understood and verified harmless.
+  **Also a Phase-1 guiding principle: be asymptotically performance-identical to TS** — never port an O(L)
+  algorithm to O(L²) (or O(V)→O(V²), etc.); the whole point of the port is to improve performance, so a
+  complexity-class regression defeats it. This is harder to enforce than bit-identity (it is a guiding
+  principle here, with the full guarantee delivered in Phase 2), but any ASYMPTOTIC regression vs TS
+  introduced by the port is a Phase-1 concern to fix (they are bit-neutral); pure CONSTANT-FACTOR perf
+  (scratch pooling, alloc churn, redundant same-complexity rebuilds) is deferred to Phase 2.
+  **Exit criterion: every existing TypeScript test passes in Rust, bit-identical.**
+- **Phase 2 — Re-baseline on Rust.** Keep everything bit-identical but now favour PERFORMANCE, then
+  NATIVE-RUST STYLE, over keeping the TypeScript untouched (TS follows Rust). Tiny golden/test changes are
+  acceptable ONLY when their origin is precisely understood and verified harmless. This is the audit's
+  re-baseline themes (`doc/findings/rust-parity-awkwardness-audit-2026-09-26.md`): alloc/loop hygiene,
+  align→probspace, vectorized reductions, incremental carried-CLV, etc.
+- **Phase 3 — Catch up to `main`.** Bring the port up to date with recent commits to `main` plus incoming
+  PRs to `main`.
+- **Phase 4 — Switch over.** Make Rust the main version, including porting evolbrew.org to use Rust. Retire
+  the TypeScript version (perhaps maintained a while solely to debug further discrepancies).
+
+**Current position: Phase 1.** The logHR exact-0 diagnosis
+(`doc/findings/rust-port-loghr-exact-zero-diagnosis-2026-09-26.md`) is Phase-1 work; the audit's
+performance themes are Phase-2 and are DEFERRED until Phase 1's exit criterion is met.
+
 ## 0. Summary
 
 1. **What a full port would take.** About 75k lines of production TypeScript are in scope: the kernel,
