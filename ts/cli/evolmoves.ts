@@ -59,6 +59,7 @@ import { summarizeTierUsage, setRequiredTier } from '../tier-usage';
 import { wasmAvailable } from '../wasm/smide-wasm';
 import { detMathDeterministic } from '../detmath';
 import { initialAlignmentPipelineAuto } from '../wasm/fsa-wasm';
+import { relabelTreeToInputOrder } from '../fsa/pipeline';
 import { decodeMEA, ConsensusResult, MEAObjective } from '../consensus';
 import { fsaConsensusFromTrace } from '../fsa-consensus';
 import { maxCladeCredibilityTree, cladeSupportTSV } from '../tree-consensus';
@@ -2218,18 +2219,15 @@ initCommand
         if (newickPath !== undefined) {
             if (!quiet) process.stderr.write('Loading tree (skipping BioNJ)\n');
             const newick = fs.readFileSync(newickPath, 'utf-8');
-            const { tree, branchLengths, nodeNames } = (await import('../tree')).parseNewick(newick);
-            const nodeToName = new Map<number, string>();
-            const nameToNode = new Map<string, number>();
-            nodeNames.forEach((nm, idx) => {
-                nodeToName.set(idx, nm);
-                nameToNode.set(nm, idx);
-            });
-            presupTree = {
-                tree,
-                branchLength: branchLengths,
-                nodeName: { nodeToName, nameToNode },
-            };
+            const parsed = (await import('../tree')).parseNewick(newick);
+            // parseNewick numbers nodes in parse order; the pipeline needs the leaf
+            // named fasta.names[i] to be node i (issue #38), so relabel by name.
+            try {
+                presupTree = relabelTreeToInputOrder(parsed, fasta.names);
+            } catch (e) {
+                process.stderr.write(`Error: --newick ${newickPath}: ${(e as Error).message}\n`);
+                process.exit(1);
+            }
         }
 
         const seed = parseInt(opts.seed, 10);
