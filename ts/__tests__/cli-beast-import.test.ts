@@ -87,6 +87,58 @@ describe('evolmoves import — end to end', () => {
         expect(stdout.trim()).toBe(manifestPath);
     });
 
+    it('the printed fixed-alignment recipe disables the indel target and realigning moves', () => {
+        const out = tmpDir();
+        try {
+            const imported = runCLI(['import', path.join(EXAMPLE_DIR, 'a-constant-coalescent-hky.xml'), '-o', out]);
+            expect(imported.status).toBe(0);
+            const recipe = imported.stderr.match(/FIXED-alignment semantics add: ([^.]+)\./)?.[1];
+            expect(recipe).toBe('--electric-monk');
+            const manifest = JSON.parse(fs.readFileSync(path.join(out, 'manifest.json'), 'utf8'));
+            // Import still offers a joint run; changing its target remains the user's choice.
+            expect(manifest.options.electricMonk).toBe(false);
+            const run = runCLI(['mcmc', '-i', path.join(out, 'input.sto'), '--alphabet', 'dna',
+                '-n', '20', '-t', '1', '-b', '0', '-s', '42', '-v',
+                ...recipe!.split(/\s+/), '-o', path.join(out, 'fixed.sto')]);
+            expect(run.status).toBe(0);
+            expect(run.stderr).toContain('Registered Electric Monk fixed-alignment profile');
+            expect(run.stderr).toContain('indel model off');
+            expect(run.stderr).toMatch(/DISABLED re-aligning move\(s\).*reattachMtm/);
+            expect(run.stderr).not.toContain('SPRA+pendant resample (MTM)');
+        } finally {
+            fs.rmSync(out, { recursive: true, force: true });
+        }
+    });
+
+    it('the printed recipe scores imported leaf-only columns as a fixed JC69 alignment', () => {
+        const out = tmpDir();
+        try {
+            const xmlPath = path.join(out, 'fixed.xml');
+            fs.writeFileSync(xmlPath, `<beast><data dataType="nucleotide">
+  <sequence taxon="cedar" value="ACGTACGTACGT"/><sequence taxon="elm" value="ACGT-CGTACGA"/>
+  <sequence taxon="fir" value="ACGTTCGTACGA"/><sequence taxon="oak" value="ACGTTCGCACGA"/>
+</data><newick>((cedar:0.11,elm:0.12):0.16,(fir:0.13,oak:0.14):0.17);</newick></beast>`);
+            const imported = runCLI(['import', xmlPath, '-o', out]);
+            expect(imported.status).toBe(0);
+            const recipe = imported.stderr.match(/FIXED-alignment semantics add: ([^.]+)\./)?.[1];
+            expect(recipe).toBe('--electric-monk');
+            const run = runCLI(['mcmc', '-i', path.join(out, 'input.sto'), '--alphabet', 'dna',
+                '--subst-model', 'jc69', '-n', '1', '-t', '1', '-b', '0', '-s', '71', '-v',
+                ...recipe!.split(/\s+/), '-o', path.join(out, 'fixed.sto')]);
+            expect(run.status).toBe(0);
+            // Independent closed-form enumeration over the original leaf columns;
+            // see electric-monk-input.test.ts. The old singleton score was -65.1558.
+            const initial = Number(run.stderr.match(/Initial log-likelihood: (-?[\d.]+)/)?.[1]);
+            expect(initial).toBeCloseTo(-33.900079164040505, 3);
+            const leafRows = fs.readFileSync(path.join(out, 'fixed.sto'), 'utf8')
+                .split('\n').filter(line => /^(cedar|elm|fir|oak)\s/.test(line));
+            expect(leafRows.length).toBeGreaterThanOrEqual(4);
+            for (const row of leafRows) expect(row.trim().split(/\s+/)[1]).toHaveLength(12);
+        } finally {
+            fs.rmSync(out, { recursive: true, force: true });
+        }
+    });
+
     it('writes a dates.tsv sidecar for a dated analysis and repoints the manifest at it', () => {
         const out = tmpDir();
         const { status } = runCLI(['import', path.join(EXAMPLE_DIR, 'b-exponential-growth-coalescent.xml'), '-o', out, '-q']);
@@ -108,6 +160,58 @@ describe('evolmoves import — end to end', () => {
         const m = JSON.parse(fs.readFileSync(path.join(out, 'manifest.json'), 'utf8'));
         expect(m.options.masco).toBe(true);
         expect(m.options.mascoDemeData).toBe(traitPath);
+    });
+
+    it.each(['StructuredCoalescent', 'example.StructuredCoalescent', 'MascotStructuredCoalescent'])(
+        'maps %s to MASCO and wires the extracted deme sidecar', (spec) => {
+            const out = tmpDir();
+            try {
+                const xmlPath = path.join(out, 'structured.xml');
+                fs.writeFileSync(xmlPath, `<beast version="2.6">
+  <data id="alignment" dataType="nucleotide">
+    <sequence taxon="A" value="ACGT"/><sequence taxon="B" value="ACGA"/>
+    <sequence taxon="C" value="ACGG"/><sequence taxon="D" value="ACGC"/>
+  </data>
+  <tree id="Tree" spec="Tree">
+    <trait spec="TraitSet" traitname="location" value="A=X,B=X,C=Y,D=Y"/>
+  </tree>
+  <run spec="MCMC"><distribution spec="${spec}" tree="@Tree"/></run>
+</beast>`);
+                const imported = runCLI(['import', xmlPath, '-o', out]);
+                expect(imported.status).toBe(0);
+                const manifestPath = path.join(out, 'manifest.json');
+                const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+                expect(manifest.options.masco).toBe(true);
+                expect(manifest.options.mascoDemeData).toBe(path.join(out, 'trait.tsv'));
+                expect(fs.readFileSync(manifest.options.mascoDemeData, 'utf8')).toContain('C\tY');
+                expect(imported.stderr).not.toMatch(/Constant-coalescent|UNSUPPORTED/i);
+                manifest.options.iterations = 2;
+                manifest.options.thinning = 1;
+                manifest.options.burnIn = 0;
+                manifest.options.seed = 42;
+                fs.writeFileSync(manifestPath, JSON.stringify(manifest));
+                const replay = runCLI(['launch', manifestPath]);
+                expect(replay.status).toBe(0);
+                expect(replay.stderr).toContain('MASCO structured coalescent');
+            } finally {
+                fs.rmSync(out, { recursive: true, force: true });
+            }
+        });
+
+    it('reports a generic structured coalescent without demes as unsupported', () => {
+        const out = tmpDir();
+        try {
+            const xmlPath = path.join(out, 'missing-demes.xml');
+            fs.writeFileSync(xmlPath, `<beast><data dataType="nucleotide">
+  <sequence taxon="A" value="ACGT"/><sequence taxon="B" value="ACGA"/>
+</data><distribution spec="StructuredCoalescent"/></beast>`);
+            const imported = runCLI(['import', xmlPath, '-o', out]);
+            expect(imported.status).toBe(0);
+            expect(imported.stderr).toMatch(/UNSUPPORTED.*Structured coalescent.*without a deme trait/i);
+            expect(imported.stderr).not.toMatch(/Constant-coalescent/i);
+        } finally {
+            fs.rmSync(out, { recursive: true, force: true });
+        }
     });
 
     it('refuses cleanly (exit 1) on a missing XML file', () => {

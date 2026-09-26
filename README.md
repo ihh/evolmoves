@@ -125,9 +125,13 @@ the multiple alignment under the TKF92 indel model, and additionally supports:
 - **BEAST2 interoperability** — the `evolmoves import <xml>` subcommand converts a BEAST2 XML
   analysis into a runnable EvolMoves run-manifest + sidecars (wrapping `ts/io/beast-import.ts`),
   mapping BEAST tree priors (coalescent / exponential- & logistic-growth / Yule / birth-death /
-  FBD / BDSKY / Mascot), substitution + site models (GTR/HKY/JC, +Γ, +I, codon GY94, FUBAR,
+  FBD / BDSKY / Mascot, including generic `StructuredCoalescent` with an extracted deme trait), substitution + site models (GTR/HKY/JC, +Γ, +I, codon GY94, FUBAR,
   branch-site), clocks and MRCA calibrations to the corresponding CLI flags; warnings and
-  unsupported constructs are always surfaced (never silently dropped). A library of worked example
+  unsupported constructs are always surfaced (never silently dropped). Imports retain joint alignment
+  sampling; use `--electric-monk` with `mcmc`, or set `options.electricMonk` to `true` in
+  the imported manifest before `launch`, for fixed alignment with the indel likelihood off.
+  Fixed columns are preserved with a supplied tree or a tree-less BioNJ warm start.
+  A library of worked example
   configs (`doc/examples/beast/`) and an honest compatibility matrix
   (`doc/beast-compatibility-matrix.md`).
 - **Runs in the browser** — the same MCMC kernel compiles to WASM and runs client-side, no
@@ -188,7 +192,9 @@ with `--partition codon|<ranges>`), `calibrate-weights` (tune how much sampling
 effort to spend on tree-topology moves by measuring topology mixing — effective
 sample size — on your alignment or on model-simulated data; `--emit-weights`
 writes a file you load with `mcmc --weights`), `consensus-alignment`, and
-`posterior-predictive` cover the surrounding workflow.
+`posterior-predictive` cover the surrounding workflow. Manifests written by `mcmc --manifest`
+record the calibrated `--weights` file as an absolute path, so `launch` can find it
+from another working directory while the original input files remain available.
 
 No install needed to just try it out: **evolbrew.org** runs the kernel in-browser via WASM,
 with a live dashboard and results view, and lets you optionally contribute compute to a

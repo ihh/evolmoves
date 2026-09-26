@@ -55,13 +55,13 @@ Evidence cells are condensed to a status + a pointer; the full per-feature detai
 |---|---|---|
 | F1.1 NEXUS / BEAST-XML / Newick-meta / FASTA readers | ✓ | `ts/io/{nexus,beast-xml,newick-meta}.ts`; `parseFasta`. |
 | F1.2 Output writers (Tracer `.log`, TreeAnnotator `.trees`, BAli-Phy MAP, MrBayes `.t`/`.p`) | ✓ | `ts/io/writers.ts`. Export round-trip hardening still open (§3 BEAST). |
-| F1.3 Silent-failure elimination + `manifest.json` + `launch` | ✓ | strict-moves + `errorCounts`; `RunManifest` + `evolmoves launch`. |
+| F1.3 Silent-failure elimination + `manifest.json` + `launch` | ✓ | strict-moves + `errorCounts`; `RunManifest` + `evolmoves launch`; calibrated weights paths are absolute for cross-directory replay (`cli-manifest-weights.test.ts`). |
 | F1.3 Seed-swept replicates as first-class CLI mode | ~ | multi-seed `--chains` (ASDSF autopilot) shipped; per-seed replicate-OUTPUT mode still in experiment harnesses. |
 | F1.4 ESS / R̂ / ASDSF / multivariate-R̂ / Geweke auto-burn-in / topology-trace ESS / autopilot | ✓ | `diagnostics.ts`; `mcmc --auto` / `--target-ess`. (Was the M1 experimental item — now shipped.) |
 | F1.5 TKF92 oracle harness + 4-leaf SBC | ✓ | bl-saturation + mixing closures. |
 | F1.5 GTR oracle case | ~ | GTR term DB-validated; a dedicated `*gtr*` oracle fixture + (ρ,π) SBC still TODO. |
 | F1.6 Per-leaf annotation data plumbing | ✓ | `History.leafAnnotations` + `--leaf-annotations`/`--dates`; survives History ops. |
-| **F1.7 Electric Monk Mode** (fixed-alignment / take-the-alignment-on-faith profile — gaps-as-missing-data + indel-off; NOT BEAST-specific) | ✓ | **PLUGIN RE-ARCHITECTURE SHIPPED (2026-07-10, task #35).** Name (Ian, 2026-07-10): Douglas Adams' Electric Monk was built to believe things so you didn't have to — a phylo program that fixes the MSA believes it on faith, so BEAST is just the most famous believer. The old 3 ad-hoc core seams are REPLACED by composable declarative machinery: (1) an `ownsIndel` `FactorPluginDescriptor` `electric-monk` (`ts/factor-registry.ts`) whose `electricMonkIndelTarget()` (`ts/substmodels/electric-monk.ts`) registers an `indel-pairhmm` override → constant `logIndel=0` (base TKF92 pair-HMM never built; auto mutually-exclusive with `--mixfrag`/`--sample-indel`/`--summed-out-msa`/MixDom via `checkFactorExclusivity` + `validateComposition`; composes with any substitution owner GTR/CAT/+Γ/+I/codon); (2) declarative `PluginDescriptor.ingestGapsAsMissing?` (gaps→wildcard; consumed in `ts/evolbrew/build-run.ts`); (3) declarative `PluginDescriptor.disablesMoves?` (= `ELECTRIC_MONK_DISABLED_MOVES`; applied in `ts/run-analysis.ts`); (4) a rectangular-alignment precondition (ingest-time, `assertRectangularFixedAlignment`). Owns `--electric-monk` (primary); `--beast-mode` kept as a documented back-compat alias (`normalizeElectricMonkAlias`, old manifests unchanged). ★ bit-exact Felsenstein-only gate (`electric-monk-felsenstein.test.ts`) + descriptor-driven move-disable membership pin (`electric-monk-moves.test.ts`) + tree-sampler DB gate (`_stat_db_electric_monk_topology.test.ts`). **Remaining:** Phase 2 incremental dirty-node CLV cache in `felsenstein.ts` (the real BEAST-parity speed lever; a SEPARATE follow-up); gaps-as-missing on the tree-less BioNJ warm-start path. §3.7. |
+| **F1.7 Electric Monk Mode** (fixed-alignment / take-the-alignment-on-faith profile — gaps-as-missing-data + indel-off; NOT BEAST-specific) | ✓ | **PLUGIN RE-ARCHITECTURE SHIPPED (2026-07-10, task #35).** Name (Ian, 2026-07-10): Douglas Adams' Electric Monk was built to believe things so you didn't have to — a phylo program that fixes the MSA believes it on faith, so BEAST is just the most famous believer. The old 3 ad-hoc core seams are REPLACED by composable declarative machinery: (1) an `ownsIndel` `FactorPluginDescriptor` `electric-monk` (`ts/factor-registry.ts`) whose `electricMonkIndelTarget()` (`ts/substmodels/electric-monk.ts`) registers an `indel-pairhmm` override → constant `logIndel=0` (base TKF92 pair-HMM never built; auto mutually-exclusive with `--mixfrag`/`--sample-indel`/`--summed-out-msa`/MixDom via `checkFactorExclusivity` + `validateComposition`; composes with any substitution owner GTR/CAT/+Γ/+I/codon); (2) declarative `PluginDescriptor.ingestGapsAsMissing?` (gaps→wildcard; consumed in `ts/evolbrew/build-run.ts`); (3) declarative `PluginDescriptor.disablesMoves?` (= `ELECTRIC_MONK_DISABLED_MOVES`; applied in `ts/run-analysis.ts`); (4) a rectangular-alignment precondition (ingest-time, `assertRectangularFixedAlignment`). Owns `--electric-monk` (primary); `--beast-mode` kept as a documented back-compat alias (`normalizeElectricMonkAlias`, old manifests unchanged). ★ bit-exact Felsenstein-only gate (`electric-monk-felsenstein.test.ts`) + descriptor-driven move-disable membership pin (`electric-monk-moves.test.ts`) + tree-sampler DB gate (`_stat_db_electric_monk_topology.test.ts`). **Remaining:** Phase 2 incremental dirty-node CLV cache in `felsenstein.ts` (the real BEAST-parity speed lever; a SEPARATE follow-up). Fixed-input connectivity and tree-less gaps-as-missing are covered by the independent JC69 oracle in `electric-monk-input.test.ts` (2026-09-08). §3.7. |
 
 ### F2 — Model breadth: substitution, indel, site classes
 
@@ -125,7 +125,7 @@ Evidence cells are condensed to a status + a pointer; the full per-feature detai
 | F5.3 JAX port | ⊘ | Dropped from critical path. `doc/plans/jax-port.md` retained for the optional research tier. |
 | F5.4 BEAGLE integration | ⊘ | Dropped. |
 | F5.5 Plugin system (`LogTargetTerm`, `ChainState`, canonical slots, extensions A–G, author guide) | ✓ | `ts/priors.ts` + `doc/plugin-author-guide.md`. |
-| F5.5 BEAST XML → plugin importer | ~ | `beastToBuilderConfig` + `import_beast` tool + strict-clock/branch-site code-gap fixes SHIPPED this session. Remaining: `evolmoves import` CLI subcommand, wider XML coverage, export round-trip. §3 BEAST. |
+| F5.5 BEAST XML → plugin importer | ~ | `beastToBuilderConfig`, `import_beast`, and `evolmoves import` CLI shipped; manifest round-trip corpus and launch covered by `beast-roundtrip-corpus.test.ts` / `cli-beast-import.test.ts`. Generic `StructuredCoalescent` maps to MASCO before the broad coalescent match, with deme-sidecar import/launch coverage. Import guidance uses `--electric-monk` for fixed alignment with the indel likelihood off. Remaining: wider XML coverage (see the compatibility matrix). §3 BEAST. |
 | F5.5 Worked third-party plugin (Ka/Ks) | ✓ | `goldmanYangKaKsPrior`. |
 | F5.6 Adaptive operator scaling | ⊘/~ | ext-F `Operator.adapt` hook self-tunes every param-move slide. treeScale/branchSlide adaptive versions wontfix (not a bottleneck). |
 | F5.7 Auto-tune operator weights | ✓ | M3 PB-12 screen; production config documented. |
@@ -170,6 +170,47 @@ vs later where it helps.
   substitution/indel overrides (per-locus `--sample-gy-omega`, fixed `--mixdom`, per-family CAT)
   now compose with the shared tree (`ts/multifamily-sharedtree.ts`); POOLED overrides
   (`--sample-mixdom`/`--sample-tkfdp`) + override×`--shared-topology-moves` stay loud-guarded.
+- **Dollo option for warm-start ancestral presence** (Ian, 2026-09-25) · *(S)* · ✗ open. The
+  warm-start's step D (`ts/fsa/fitch.ts:fitchPresence`, used by `ts/fsa/pipeline.ts` and
+  `ts/fsa/bionj-history.ts`) imputes internal-node presence per MSA column with **Fitch**
+  parsimony. Fitch allows a character to be regained, so a column can come out as two
+  independent insertions: on `((A,B),(C,(D,E)))` with residues only in A and D, every
+  ancestor is absent. The history then treats the A and D residues as non-homologous,
+  silently disagreeing with the input MSA's column. **Dollo** (one gain per column: present
+  on the minimal connected subtree spanning the present leaves) keeps every column one
+  homology. Add a Dollo presence mode alongside Fitch (Fitch stays the default until the
+  comparison says otherwise; Rust/WASM `fitchPresenceWasm` backend needs the matching variant),
+  then (1) count how often Fitch splits columns on the standard fixtures and (2) compare the
+  two warm starts by initial TKF92 log-likelihood and burn-in length. Also relevant to a
+  fixed-MSA, TKF92-scored RAxML-style tree search, where the presence reconstruction
+  defines the objective.
+- **The quick→rigorous analysis ladder** (Ian, 2026-09-26) · *(M)* · ✗ open. Design proposal:
+  `doc/proposals/evolbrew-mega-lessons-ui.md`. The product framing is a continuum of methods sharing
+  ONE modeling framework — align (`ts/fsa/pipeline.ts`) → model selection (`ts/model-finder.ts`) →
+  **ML point estimate (the one missing rung)** → substitution-only MCMC (`--electric-monk`) → joint
+  MCMC — so a quick answer can be compared systematically to a rigorous one on the user's own data.
+  Four of the five rungs already ship; three are unsurfaced (L0 is an internal warm-start step, L1 is
+  CLI-only, `--electric-monk` is filed as an indel model rather than as the fast mode). The missing
+  rung's TKF92-scored variant is the fixed-MSA RAxML-style search named in the Dollo entry above, and
+  shares its presence-reconstruction prerequisite. Also proposes the cross-rung comparison report
+  (where the ML estimate sits in the posterior; how much alignment uncertainty moved the answer).
+- **Offline desktop EvolBrew (Electron), on the native engine** (Ian, 2026-09-26) · *(M)* · ✗ open.
+  Design: `doc/proposals/evolbrew-mega-lessons-ui.md` §4. Package the existing renderer as a desktop
+  app and run the Rust port's native binary as a **sidecar process** — the boundary is crossed once per
+  RUN (the existing `manifest.json` + `launch` contract is already the IPC protocol), which sidesteps
+  the per-call FFI cost that ruled out an in-process napi-rs addon in `rust-port.md` §4.1. Bundled WASM
+  stays the per-run fallback via the `nativeSupported` flag. Offline is already nearly free: every
+  runtime asset is local and the only network dependencies (structure services, ledger, assistant) are
+  opt-in, so it is four graceful-degrade messages plus packaging — **that part is not blocked on the
+  Rust port and could ship over the WASM engine first**. Electron-vs-Tauri is an open trade-off
+  (§4.6: Tauri's host is Rust so it could link the crate as an `rlib` with no FFI at all, but uses the
+  per-platform system webview, which matters for the WebGPU and 3-D surfaces; Electron bundles one
+  Chromium) — but the native-GPU ambition does NOT bear on that choice: heavy compute runs in the
+  sidecar (an ordinary native process, full wgpu) under either shell, and only renderer-side WebGPU is
+  webview-constrained. The four things the desktop build would need FROM the Rust work live in
+  **`doc/plans/desktop-native-engine-requirements.md`** (capabilities query · streaming per-sample
+  sink · exec mode recorded in output+checkpoint · engine-agnostic `MCMCSnapshot`); they are for that
+  plan to accept, defer or reject. Nothing in either file amends `rust-port.md`.
 
 **Later**
 - **F2.8 hierarchical / global-parameter SBC** (Inc-5) · *(M)*.
@@ -605,7 +646,9 @@ declarative machinery:
   (descriptor-driven disable + override), `_stat_db_electric_monk_topology.test.ts` (tree-sampler DB).
 - **Phase 2 (REMAINING)** · *(M)*: incremental dirty-node CLV cache in `felsenstein.ts` (the real
   BEAST-parity speed lever) + a per-move CLV-reuse equivalence check.
-- **Deferred (named):** gaps-as-missing on the BioNJ warm-start path (the tree-less ingest).
+- **Fixed-input ingest corrected (2026-09-08):** tree-less BioNJ warm starts re-read the original
+  columns with gaps as missing data; leaf-only inputs with a tree get complete internal-node column
+  connectivity. Production ingest matches an independent JC69 oracle (`electric-monk-input.test.ts`).
 
 ### 3.7 Performance / ports
 

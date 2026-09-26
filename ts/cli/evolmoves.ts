@@ -906,7 +906,9 @@ async function executeMcmcRun(opts: any): Promise<void> {
             }
             writeManifest(
                 path.resolve(process.cwd(), manifestPath),
-                opts,
+                // Like the primary inputs, calibrated weights must resolve from the original cwd.
+                // Copy only for serialization: the live options also define checkpoint identity.
+                { ...opts, ...(opts.weights ? { weights: path.resolve(process.cwd(), String(opts.weights)) } : {}) },
                 { inputAbsPath, modelAbsPath, ...(leafAnnotationAbsPaths.length > 0 ? { leafAnnotationAbsPaths } : {}) },
                 { outputAbsPath, traceAbsPath },
             );

@@ -24,8 +24,7 @@
  * Design note — EvolMoves CO-SAMPLES THE ALIGNMENT, which BEAST does not.  A
  * BEAST run takes a FIXED alignment; the converted EvolMoves run treats that
  * alignment as a warm-start and jointly samples it with the tree.  To
- * reproduce BEAST's fixed-alignment semantics, add `--weight-align 0
- * --weight-branch 0 --weight-node 0 --weight-spra 0 --weight-nnia 0` (the
+ * reproduce BEAST's fixed-alignment semantics, add `--electric-monk` (the
  * converter notes this in `warnings`).
  */
 
@@ -133,8 +132,8 @@ export function beastToEvolMoves(parsed: ParsedBeastXML): BeastConversion {
     warnings.push(
         'EvolMoves CO-SAMPLES the alignment (BEAST does not): the converted run treats the BEAST ' +
         'alignment as a warm-start and jointly samples it. To reproduce BEAST\'s FIXED-alignment ' +
-        'semantics add: --weight-align 0 --weight-branch 0 --weight-node 0 --weight-spra 0 ' +
-        '--weight-spr 0 --weight-nnia 0 --weight-nni 0.',
+        'semantics add: --electric-monk. This holds the alignment fixed, treats gaps as missing data, ' +
+        'and switches off the indel likelihood while retaining non-realigning tree and parameter moves.',
     );
 
     return {
@@ -416,13 +415,9 @@ function mapTreePrior(
         return { impliesTimeTree: true };
     }
 
-    // --- Coalescent (constant / exponential / logistic) ---
-    const coal = has(l => l === 'coalescent' || l.includes('coalescent'));
-    if (coal) {
-        return mapCoalescent(coal.node, root, hasDates, flags, warnings, unsupported);
-    }
-
-    // --- Structured coalescent (Mascot / MultiTypeTree) ---
+    // --- Structured coalescent (Mascot / StructuredCoalescent distributions) ---
+    // Match the specific model before the generic "coalescent" substring below.
+    // Otherwise StructuredCoalescent silently selects a panmictic constant-Ne prior.
     const struct = has(l => l === 'mascot' || l === 'structuredcoalescent' ||
         l.includes('structuredcoalescent') || l === 'mascotstructuredcoalescent');
     if (struct) {
@@ -436,6 +431,12 @@ function mapTreePrior(
             reason: 'EvolMoves --masco needs a per-leaf deme via --masco-deme-data; no discrete trait TSV could be built from the XML.',
         });
         return { impliesTimeTree: true };
+    }
+
+    // --- Coalescent (constant / exponential / logistic) ---
+    const coal = has(l => l === 'coalescent' || l.includes('coalescent'));
+    if (coal) {
+        return mapCoalescent(coal.node, root, hasDates, flags, warnings, unsupported);
     }
 
     // --- Non-parametric coalescent skyline (Bayesian Skyline / SkyGrid / EBSP) ---
