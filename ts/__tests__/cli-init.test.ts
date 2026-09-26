@@ -11,6 +11,7 @@ const CLI = path.resolve(__dirname, '..', 'cli', 'evolmoves.ts');
 const TEST_DATA = path.resolve(__dirname, '__data__');
 const PROT_MODEL = path.join(TEST_DATA, 'prot1-4.json');
 const NEWICK = path.join(TEST_DATA, 'test.newick');   // ((a,b)x,(c,d)y)z;
+const LG_MODEL = path.join(TEST_DATA, 'lg.json');
 
 let tmpDir: string;
 beforeAll(() => { tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'evolmoves-init-')); });
@@ -82,5 +83,25 @@ describe('init --newick maps sequences to leaves by name (issue #38)', () => {
         const r2 = runInit(['-i', threeFa, '-m', PROT_MODEL, '--newick', dupTree, '-q']);
         expect(r2.status).toBe(1);
         expect(r2.stderr).toMatch(/single child/);
+    });
+});
+
+describe('init preserves observed ambiguity codes (issue #41)', () => {
+    it('keeps X / B in the written leaf rows (unaligned and pre-aligned input)', () => {
+        const unaligned = writeTmp('amb.fa', '>A\nMXLDA\n>B\nMALDH\n>C\nMQLDE\n>D\nMKLDK\n');
+        const aligned = writeTmp('amb-aln.fa', '>A\nMX-LDA\n>B\nMA-LDH\n>C\nMQ-LDE\n>D\nMKBLDK\n');
+        const cases: Array<[string, Record<string, string>]> = [
+            [unaligned, { A: 'mxlda', B: 'maldh', C: 'mqlde', D: 'mkldk' }],
+            [aligned, { A: 'mxlda', B: 'maldh', C: 'mqlde', D: 'mkbldk' }],
+        ];
+        for (const [inFile, expected] of cases) {
+            const outFile = `${inFile}.stk`;
+            const { status } = runInit(['-i', inFile, '-m', LG_MODEL, '-s', '23', '-o', outFile, '-q']);
+            expect(status).toBe(0);
+            const rows = stockholmRows(fs.readFileSync(outFile, 'utf-8'));
+            for (const [name, seq] of Object.entries(expected)) {
+                expect(ungap(rows.get(name)!)).toBe(seq);
+            }
+        }
     });
 });

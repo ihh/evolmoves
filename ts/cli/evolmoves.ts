@@ -2148,17 +2148,23 @@ initCommand
         // Tolerant decoder for the warm-start: uppercase + gap normalisation
         // (handled in decodeResidue), and COLLAPSE any IUPAC degenerate / unknown
         // code to a representative base index so the FSA pipeline (which indexes
-        // an A×A substitution matrix) never sees an out-of-range symbol.  Run
-        // `mcmc` on the original alignment for ambiguity-aware likelihood.
+        // an A×A substitution matrix) never sees an out-of-range symbol.  The
+        // collapse is GUIDE-ONLY: `initDecodeObserved` keeps the extended-alphabet
+        // index, and the observed leaf symbols are restored before the warm start
+        // is written (issue #41), so ambiguity codes reach the `mcmc` likelihood.
         const initExt = extendedObservedAlphabet(alphabet);
         const initMode: InputTolerance = strictInput ? 'strict' : 'lenient';
+        const initDecodeObserved = (c: string): number =>
+            c === '*' ? -1 : decodeResidue(c, initExt, initMode);   // '*' internal placeholder -> skip
         const initDecode = (c: string): number => {
-            if (c === '*') return -1;                              // internal placeholder -> skip
-            const idx = decodeResidue(c, initExt, initMode);
+            const idx = initDecodeObserved(c);
             if (idx < 0 || idx < initExt.baseSize) return idx;     // gap or base residue
             const bases = initExt.expansion.get(idx);              // degenerate/wildcard -> 1st base
             return bases && bases.length > 0 ? bases[0] : 0;
         };
+        // Leaf i's observed (extended-alphabet) residues, parallel to `sequences`;
+        // single-char alphabets only (the codon extension has no degenerate codes).
+        const observedSeqs: number[][] = [];
 
         if (!quiet) process.stderr.write('Parsing input FASTA...\n');
         const fasta = parseFasta(fs.readFileSync(inputPath, 'utf-8'));
@@ -2183,6 +2189,7 @@ initCommand
                     : encodeWithGaps(s, alphabet, '-', initDecode);
                 sequences.push(residues);
                 colAssignments.push(colMap);
+                if (!codonModel) observedSeqs.push(encodeWithGaps(s, alphabet, '-', initDecodeObserved).residues);
                 const cols = codonModel ? Math.floor(s.length / 3) : s.length;
                 if (cols > nCols) nCols = cols;
             }
@@ -2195,6 +2202,7 @@ initCommand
                     ? encodeCodonWithGaps(s, alphabet)
                     : encodeWithGaps(s, alphabet, '-', initDecode);
                 sequences.push(residues);
+                if (!codonModel) observedSeqs.push(encodeWithGaps(s, alphabet, '-', initDecodeObserved).residues);
             }
         }
 
@@ -2286,7 +2294,21 @@ initCommand
                 `MSA has ${result.msa.length} columns\n`);
         }
 
-        const stk = historyToStockholm(result.history, alphabet);
+        // Restore the observed leaf symbols (same positions, so the inferred
+        // homology is unchanged) and render against the extended alphabet, whose
+        // base prefix equals `alphabet` — degenerate codes follow the base
+        // alphabet's case so a lowercase model writes e.g. `mxlda`, not `mXlda`.
+        let outHistory = result.history;
+        let outAlphabet: Alphabet = alphabet;
+        if (!codonModel && observedSeqs.some(seq => seq.some(idx => idx >= initExt.baseSize))) {
+            const seqs = new Map(result.history.seqs);
+            observedSeqs.forEach((seq, si) => seqs.set(si, seq));
+            outHistory = { ...result.history, seqs };
+            const lowerBase = alphabet.every(c => c === c.toLowerCase());
+            outAlphabet = initExt.alphabet.map((c, i) =>
+                i >= initExt.baseSize && lowerBase ? c.toLowerCase() : c);
+        }
+        const stk = historyToStockholm(outHistory, outAlphabet);
         if (outputPath) {
             fs.writeFileSync(outputPath, stk);
             if (!quiet) process.stderr.write(`Output written to ${outputPath}\n`);
