@@ -1942,6 +1942,20 @@ program.command('import')
             return;
         }
 
+        // Refuse cleanly (no files written) if the alignment's dataType has no EvolMoves alphabet
+        // mapping (issue #54 item 3): a `standard`/`binary` import used to exit 0 and write a manifest
+        // that then failed at launch (the DNA default silently mis-read the user-defined states).
+        const { isImportableBeastDataType } = await import('../io/beast-import');
+        if (conv.config.inputData && !isImportableBeastDataType(conv.dataType)) {
+            process.stderr.write(`Error: the BEAST alignment has dataType="${conv.dataType}", which EvolMoves cannot import `
+                + 'automatically (supported: nucleotide, aminoacid, codon). Its user-defined states have no alphabet or '
+                + 'substitution-model mapping, so no runnable manifest was written. Convert the alignment yourself and run '
+                + '`evolmoves mcmc` with an explicit --alphabet and a matching substitution model (--subst-model or -m).\n');
+            for (const u of conv.unsupported) process.stderr.write(`  unsupported: ${u.construct} — ${u.reason}\n`);
+            process.exit(1);
+            return;
+        }
+
         const plugins = allPlugins();
         // Refuse cleanly (no files written) if the imported config does not compose legally.
         const gate = validateComposition(conv.config, plugins);
