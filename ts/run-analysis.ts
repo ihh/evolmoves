@@ -103,6 +103,10 @@ export interface AnalysisResolvedInputs {
         rngCallCount?: number;
         /** Per-move adaptation state to restore. */
         moveState: Record<string, unknown>;
+        /** F4.6 (#39) — the mid-window adaptive-op acceptance counters (absent on legacy checkpoints). */
+        adaptWindow?: Record<string, { accepted: number; proposed: number }>;
+        /** F4.6 (#39) — the checkpoint's cached log-target (adopted when it matches to rounding). */
+        logLikelihood?: number;
         /** Iteration index to resume AT (snapshot iter + 1). */
         startIter: number;
     };
@@ -1608,6 +1612,8 @@ export async function buildAnalysisConfig(
             resumeRngState: resumeState?.rngState,
             resumeRngCallCount: resumeState && resumeState.rngState === undefined ? resumeState.rngCallCount : undefined,
             resumeMoveState: resumeState?.moveState,
+            resumeAdaptWindow: resumeState?.adaptWindow,
+            resumeLogLikelihood: resumeState?.logLikelihood,
             resumeIter: resumeState?.startIter,
             // Live trace: write + fsync each thinned row as it is sampled, so the
             // file is tailable while the chain runs.  Single-chain only; the

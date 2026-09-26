@@ -30,11 +30,12 @@ import { BlockyRateMatrix } from '../submat';
 import { MCMCMoveWeights } from '../mcmc-runner';
 import { runMCMC, MCMCConfig, buildTargetConfig,
     MODE1_TOPOLOGY_MOVES, MODE1_BRANCH_LENGTH_MOVES, MODE2_NATIVE_TOPOLOGY_MOVES, ALIGNMENT_MOVES } from '../mcmc-runner';
-import type { MCMCSnapshot } from '../mcmc-runner';
+import type { MCMCSnapshot, CheckpointTraceRecord } from '../mcmc-runner';
+import { applyHistoryKeyOrder } from '../mcmc-runner';
 import { cigarTreeToHistory } from '../cigartree';
 import { deserializeExtra } from '../priors';
 import { manifestDigest } from '../ledger/transition';
-import { fsCheckpointStore } from '../checkpoint-store';
+import { fsCheckpointStore, CheckpointStore } from '../checkpoint-store';
 import { makeTrajectoryLogger, TrajectoryLogger } from '../nn-trajectory-logger';
 import { runReplicaMCMC, ReplicaMCMCAsyncConfig } from '../replica-mcmc';
 import { LogTargetTermSpec, buildTerm } from '../term-codec';
@@ -136,6 +137,33 @@ function writeTraceRow(
     ms: number
 ): void {
     fs.writeSync(fd, [iter, ll, th, ttl, al, td, ad, ms].join('\t') + '\n');
+}
+
+/** #39 — legacy-checkpoint resume: recover the pre-checkpoint rows (iteration ≤ `maxIter`)
+ *  from an existing trace TSV written by {@link writeTraceRow}.  Numbers round-trip exactly
+ *  (JS number → string → number). */
+function readTraceRecordsFromFile(tracePath: string, maxIter: number): CheckpointTraceRecord[] {
+    const out: CheckpointTraceRecord[] = [];
+    const lines = fs.readFileSync(tracePath, 'utf-8').split('\n');
+    for (const line of lines.slice(1)) {
+        if (line.trim().length === 0) continue;
+        const f = line.split('\t').map(Number);
+        if (!(f[0] <= maxIter)) continue;
+        out.push({ iter: f[0], logL: f[1], stats: [f[2], f[3], f[4]] });
+    }
+    return out;
+}
+
+/** #39 — split a multi-record Stockholm sample trace into its records (each ending `//\n`). */
+function splitStockholmRecords(text: string): string[] {
+    const recs: string[] = [];
+    let cur = '';
+    for (const line of text.split('\n')) {
+        if (cur.length === 0 && line.length === 0) continue;
+        cur += line + '\n';
+        if (line === '//') { recs.push(cur); cur = ''; }
+    }
+    return recs;
 }
 
 // ============================================================
@@ -1147,14 +1175,6 @@ async function executeMcmcRun(opts: any): Promise<void> {
             process.stderr.write(`Input: ${nNodes} nodes, ${nBranches} branches\n`);
         }
 
-        // Set up trace file (synchronous fd; written live during the run via
-        // the runner's onThinnedSample hook, see below).
-        let traceFd: number | null = null;
-        if (tracePath) {
-            traceFd = fs.openSync(tracePath, 'w');
-            writeTraceHeader(traceFd);
-        }
-
         // EvolBrew 0D: open the trajectory logger (single-chain only — guarded above).
         // A pure JSONL sink filled from the reattach move's already-computed logits; the
         // config wires its `onProposal` + `logTrajectory` below and closes it at teardown.
@@ -1175,6 +1195,11 @@ async function executeMcmcRun(opts: any): Promise<void> {
         // uninterrupted run.  Refuse the incompatible modes with a clear message.
         let checkpointManifestHash: string | undefined;
         let checkpointResumeState: AnalysisResolvedInputs['resumeState'];
+        // #39 — trace/sample continuity across --resume.  `prevRecords` = the pre-checkpoint
+        // thinned records (from the checkpoint's host-stamped `traceRecords`, or — legacy
+        // checkpoints — the existing trace file); null ⇒ the prefix is unknown.
+        let resumeStartIter: number | undefined;
+        let prevRecords: CheckpointTraceRecord[] | null = null;
         if (opts.checkpoint || opts.resume) {
             const refuse = (why: string): never => { process.stderr.write(`Error: ${why}\n`); process.exit(1); };
             if (opts.replica) refuse('--checkpoint / --resume is single-chain only (not --replica).');
@@ -1217,20 +1242,89 @@ async function executeMcmcRun(opts: any): Promise<void> {
                     `(model/data/options changed). Resume with the same options that produced it.\n`);
                 process.exit(1);
             }
+            // #39 — burn-in is judged on the ABSOLUTE iteration index, so the resumed run discards
+            // exactly the burn-in iterations still remaining (none if burn-in already finished).
+            // That only makes sense under the SAME burn-in/thinning the checkpoint was taken with
+            // (the fingerprint already covers them; this also guards fingerprint-less checkpoints).
+            if (snap!.burnIn !== undefined && snap!.burnIn !== burnIn) {
+                process.stderr.write(`Error: --resume checkpoint at ${resumePath} was taken with --burn-in ${snap!.burnIn}; resume with the same --burn-in (got ${burnIn}).\n`);
+                process.exit(1);
+            }
+            if (snap!.thinning !== undefined && snap!.thinning !== thinning) {
+                process.stderr.write(`Error: --resume checkpoint at ${resumePath} was taken with --thinning ${snap!.thinning}; resume with the same --thinning (got ${thinning}).\n`);
+                process.exit(1);
+            }
+            const snapStartIter = snap!.failedIter ? snap!.iter : snap!.iter + 1;
+            resumeStartIter = snapStartIter;
+            if (snap!.traceRecords !== undefined) {
+                // Drop any record past the checkpoint (the resumed run regenerates those).
+                prevRecords = snap!.traceRecords.filter((r) => r.iter <= snapStartIter);
+            } else if (autoBurn) {
+                process.stderr.write(
+                    `Error: --resume checkpoint at ${resumePath} predates trace-record persistence, so the ` +
+                    `--auto-burn-in cut cannot be computed over the whole (pre- + post-checkpoint) trace. ` +
+                    `Re-run from the start, or resume without --auto-burn-in.\n`);
+                process.exit(1);
+            } else if (tracePath && fs.existsSync(tracePath)) {
+                // Legacy checkpoint: recover the pre-checkpoint prefix from the trace file itself.
+                prevRecords = readTraceRecordsFromFile(tracePath, snapStartIter);
+            }
             const resumeAlph = snap!.alphabet ?? [...alphabet];
-            const resumeHistory = cigarTreeToHistory(snap!.history as Record<string, unknown>, resumeAlph as Alphabet);
+            const resumeHistory = applyHistoryKeyOrder(
+                cigarTreeToHistory(snap!.history as Record<string, unknown>, resumeAlph as Alphabet), snap!.historyKeyOrder);
             checkpointResumeState = {
                 history: resumeHistory,
                 extra: snap!.extra !== undefined ? deserializeExtra(snap!.extra) : new Map(),
                 rngState: snap!.rngState !== undefined ? mtStateFromHex(snap!.rngState) : undefined,
                 rngCallCount: snap!.rngCallCount,
                 moveState: snap!.moveState ?? {},
-                startIter: snap!.failedIter ? snap!.iter : snap!.iter + 1,
+                adaptWindow: snap!.adaptWindow,
+                logLikelihood: typeof snap!.currentLogLikelihood === 'number' ? snap!.currentLogLikelihood : undefined,
+                startIter: snapStartIter,
             };
             if (!quiet) process.stderr.write(`Resuming from checkpoint ${resumePath} at iteration ${checkpointResumeState.startIter} (+${cfg.iterations} more)\n`);
         }
 
-        const checkpointStore = opts.checkpoint ? fsCheckpointStore(String(opts.checkpoint)) : undefined;
+        // #39 — set up the trace file (synchronous fd; written live during the run via the
+        // runner's onThinnedSample hook, see below).  On --resume the file is rebuilt as
+        // header + the pre-checkpoint rows + (live) the continuation rows, so the observation
+        // history is preserved with a single header and no duplicated (post-checkpoint) rows.
+        let traceFd: number | null = null;
+        if (tracePath) {
+            traceFd = fs.openSync(tracePath, 'w');
+            writeTraceHeader(traceFd);
+            if (resumeStartIter !== undefined) {
+                const withStats = (prevRecords ?? []).filter((r) => r.stats !== undefined);
+                if (prevRecords !== null && withStats.length === prevRecords.length) {
+                    for (const r of prevRecords) writeTraceRow(traceFd, r.iter, r.logL, r.stats![0], r.stats![1], r.stats![2], 0, 0, 0);
+                } else if (!quiet) {
+                    process.stderr.write(`Warning: no pre-checkpoint trace rows are available (no --trace before the checkpoint?); ${tracePath} holds only the resumed iterations.\n`);
+                }
+            }
+        }
+        // #39 — every recorded thinned sample (single-chain).  The checkpoint store wrapper
+        // below stamps these into each snapshot (`traceRecords`) so a later --resume can rebuild
+        // the whole trace, and the end-of-run auto-burn-in cut is computed over prev ++ new.
+        const newRecords: CheckpointTraceRecord[] = [];
+        const persistSampleText = !!(samplesPath && autoBurn && opts.checkpoint);
+        let checkpointStore: CheckpointStore | undefined;
+        if (opts.checkpoint) {
+            const base = fsCheckpointStore(String(opts.checkpoint));
+            // Unknown prefix (legacy resume with no trace file) ⇒ stamp nothing, so a later resume
+            // falls back to the legacy path instead of trusting an incomplete record list.
+            const prefixKnown = resumeStartIter === undefined || prevRecords !== null;
+            checkpointStore = {
+                save(snapshot: unknown): void {
+                    const sn = snapshot as MCMCSnapshot;
+                    if (prefixKnown) {
+                        const lim = sn.failedIter ? sn.iter : sn.iter + 1;
+                        sn.traceRecords = [...(prevRecords ?? []), ...newRecords.filter((r) => r.iter <= lim)];
+                    }
+                    base.save(sn);
+                },
+                load: () => base.load(),
+            };
+        }
         const resolved: AnalysisResolvedInputs = { finalTarget, mascoDemes, bdmmTypes, seirPhydynDemes, mixfragContent, sampleMixfragContent, manifestHash: checkpointManifestHash, resumeState: checkpointResumeState, checkpointStore };
         // Captured via onSetup so the post-run adapted-move-mix report can show initial → final %.
         let capturedMoveWeights: MCMCMoveWeights | undefined;
@@ -1238,9 +1332,16 @@ async function executeMcmcRun(opts: any): Promise<void> {
             log: (m) => process.stderr.write(m),
             fail: (): never => process.exit(1),
             onSetup: (s) => { capturedMoveWeights = s.moveWeights; },
-            onThinnedSample: (traceFd !== null && !opts.replica)
-                ? (h: History, ll: number, _lp: number, it: number) =>
-                    writeTraceRow(traceFd!, it + 1, ll, treeHeight(h), totalTreeLength(h), totalAlignmentLength(h), 0, 0, 0)
+            onThinnedSample: !opts.replica
+                ? (h: History, ll: number, _lp: number, it: number) => {
+                    const rec: CheckpointTraceRecord = { iter: it + 1, logL: ll };
+                    if (tracePath) {
+                        rec.stats = [treeHeight(h), totalTreeLength(h), totalAlignmentLength(h)];
+                        if (traceFd !== null) writeTraceRow(traceFd, it + 1, ll, rec.stats[0], rec.stats[1], rec.stats[2], 0, 0, 0);
+                    }
+                    if (persistSampleText) rec.sto = historyToStockholm(h, ext.alphabet, '-', '*', [['logL', ll.toString()]]);
+                    newRecords.push(rec);
+                }
                 : undefined,
             onProposal: nnTrajLogger ? nnTrajLogger.onProposal : undefined,
             logTrajectory: nnTrajLogger ? true : undefined,
@@ -1437,15 +1538,30 @@ async function executeMcmcRun(opts: any): Promise<void> {
         // output + diagnostics.  Operates purely on the returned trace, so it
         // adds no runner coupling; `abCut` is a record index into the thinned
         // arrays (0 = keep everything).  Stacks on top of any fixed --burn-in.
+        //
+        // #39 — on --resume the cut is computed over the WHOLE combined trace (the checkpoint's
+        // pre-checkpoint records ++ this segment's), so a checkpointed-then-resumed run cuts
+        // exactly where one uninterrupted run would.  `abCutTotal` indexes the combined record
+        // list; `abCut` stays an index into THIS segment's result arrays.
+        const prevRecs = prevRecords ?? [];
+        // The recorded iteration of each of this segment's thinned records (single-chain: the
+        // hook saw them; replica/multi-chain: the legacy arithmetic).
+        const segIters: number[] = newRecords.length === result.logLikelihoodThinned.length
+            ? newRecords.map((r) => r.iter)
+            : result.logLikelihoodThinned.map((_, i) => (i + 1) * thinning + burnIn);
         let abCut = 0;
+        let abCutTotal = 0;
         if (autoBurn) {
-            const ab = autoBurnIn(result.logLikelihoodThinned);
-            abCut = Math.min(ab.burnIn, result.logLikelihoodThinned.length);
+            const allLL = [...prevRecs.map((r) => r.logL), ...result.logLikelihoodThinned];
+            const ab = autoBurnIn(allLL);
+            abCutTotal = Math.min(ab.burnIn, allLL.length);
+            abCut = Math.max(0, abCutTotal - prevRecs.length);
             if (!quiet) {
-                const iterAtCut = (abCut + 1) * thinning + burnIn;
+                const allIters = [...prevRecs.map((r) => r.iter), ...segIters];
+                const iterAtCut = allIters[abCutTotal] ?? ((abCutTotal + 1) * thinning + burnIn);
                 process.stderr.write(
-                    `Auto burn-in: discarding first ${abCut} of ` +
-                    `${result.logLikelihoodThinned.length} thinned records ` +
+                    `Auto burn-in: discarding first ${abCutTotal} of ` +
+                    `${allLL.length} thinned records ` +
                     `(post-cut chain starts at iteration ${iterAtCut}); ` +
                     `Geweke z=${ab.z.toFixed(3)}, stationary=${ab.stationary}` +
                     `${ab.stationary ? '' : ' (no stationary cut found — used 10% fallback)'}\n`
@@ -1464,8 +1580,21 @@ async function executeMcmcRun(opts: any): Promise<void> {
         // Diagnostic fields (treeHeight, totalTreeLength, alignmentLength) are
         // computed at each thinned record; distance fields stay zero.
         if (traceFd !== null) {
-            const needRewrite = opts.replica || abCut > 0;
-            if (needRewrite) {
+            const needRewrite = opts.replica || abCutTotal > 0;
+            if (needRewrite && !opts.replica) {
+                // Single-chain auto-burn-in: rewrite from the recorded rows (prev ++ this segment),
+                // keeping each row's TRUE iteration number.
+                fs.closeSync(traceFd);
+                const fd2 = fs.openSync(tracePath!, 'w');   // truncate + rewrite
+                writeTraceHeader(fd2);
+                const all = [...prevRecs, ...newRecords];
+                for (let i = abCutTotal; i < all.length; i++) {
+                    const r = all[i];
+                    if (r.stats === undefined) continue;
+                    writeTraceRow(fd2, r.iter, r.logL, r.stats[0], r.stats[1], r.stats[2], 0, 0, 0);
+                }
+                fs.closeSync(fd2);
+            } else if (needRewrite) {
                 fs.closeSync(traceFd);
                 const fd2 = fs.openSync(tracePath!, 'w');   // truncate + rewrite
                 writeTraceHeader(fd2);
@@ -1493,6 +1622,29 @@ async function executeMcmcRun(opts: any): Promise<void> {
         // posterior-predictive.  Honours --burn-in / --auto-burn-in (abCut).
         if (samplesPath) {
             const recs: string[] = [];
+            // #39 — on --resume, keep the pre-checkpoint records.  Under --auto-burn-in they come
+            // from the checkpoint (the previous segment's file was itself cut, and the combined
+            // cut may be earlier); otherwise the existing file's first K records, K = the number
+            // of post-burn-in thinned iterations before the checkpoint (drops any rows written
+            // after it, which this run regenerates).
+            if (resumeStartIter !== undefined) {
+                if (autoBurn) {
+                    const kept = prevRecs.slice(abCutTotal);
+                    const texts = kept.filter((r) => r.sto !== undefined).map((r) => r.sto!);
+                    if (texts.length !== kept.length && !quiet) {
+                        process.stderr.write(`Warning: the checkpoint holds no pre-checkpoint sample records (no --samples before the checkpoint?); ${samplesPath} holds only the resumed iterations.\n`);
+                    }
+                    recs.push(...texts);
+                } else {
+                    const k = resumeStartIter > burnIn
+                        ? Math.floor(resumeStartIter / thinning) - Math.floor(burnIn / thinning) : 0;
+                    const existing = fs.existsSync(samplesPath) ? splitStockholmRecords(fs.readFileSync(samplesPath, 'utf-8')) : [];
+                    if (existing.length < k && !quiet) {
+                        process.stderr.write(`Warning: ${samplesPath} holds ${existing.length} of the ${k} expected pre-checkpoint sample records; keeping what is there.\n`);
+                    }
+                    recs.push(...existing.slice(0, k));
+                }
+            }
             const haveLL = result.logLikelihoodThinned.length === result.sampledHistories.length;
             for (let i = abCut; i < result.sampledHistories.length; i++) {
                 const extraGF: Array<[string, string]> = haveLL
