@@ -47,9 +47,9 @@ Move a doc onward **as its status changes** (don't let completed work pile up in
 or applied amendments in `proposals/`), prefer `git mv`, and **fix its in-repo path
 references** (grep `doc/`, `CLAUDE.md`, `README.md`, code comments) when you move it.
 
-## Current state (last updated 2026-09-25)
+## Current state (last updated 2026-09-26)
 
-The MCMC kernel is validated and the fast suite (`npm test`) is fully green (~3056 tests / 329 suites, ~5 min; `ledger-dynamodb-store` skips all its tests and can keep jest from exiting — kill it if the summary never prints).
+The MCMC kernel is validated and the fast suite (`npm test`) is fully green (~3083 tests / 329 suites, ~5 min; `ledger-dynamodb-store` skips all its tests and can keep jest from exiting — kill it if the summary never prints).
 Four env-dependent suites are now EXCLUDED from the default run (they failed on optional setup, never on kernel
 changes — the chronic "4 failed suites" noise): `benchmarks.test` (needs fixtures on disk), `ledger-sqlite-store`
 (needs the `better-sqlite3` native binding), `mcp-server` (needs the `@modelcontextprotocol/sdk` dev-dep), and
@@ -301,8 +301,30 @@ Recent landmarks (do **not** re-open these as if open — they are done):
   builds gated on `mix.is_trivial()` so single-class stays byte-identical. Gates: `engine_carried_clv_score_edge_mix`
   vs TS `scoreEdge` under +Γ = **0.00e+0** (4/6/8×DNA/protein); mix-align `reattachMtm-L`/`pruneGraft-L`
   (likelihood attach, +Γ) vs runMCMC bit-identical (maxHRΔ≤8.53e-14). 143/143 single-class parity green.
+- **★ mixture × align/topology under +I+Γ — ALL SEVEN moves (uniform AND likelihood attach) bit-identical
+  too — COMPLETE (2026-09-26); the divergence was TWO TS reference bugs, the ENGINE was CORRECT.** Extending
+  the mix-align gate to +I+Γ (an INVARIANT class) exposed a reattachMtm/pruneGraft/nni logHR divergence
+  (~3–5 nats) from two pre-existing `ts/mcmc-runner.ts` bugs, both the SAME class: a single-class
+  substitution FAST-PATH silently ran under a mixture (which `tkf92ParamsFromState` folds into a BLOCKY
+  `params.sub`, NOT a `factorOverride`) and mis-scored the invariant/identity block; the engine's full
+  `column_log_prob_probspace` peel was correct throughout (~1e-14 vs exact). **Bug 1 (DB-affecting):** the
+  reattach WEIGHT `logLHPrime` peeled/up-down fast-paths (`usePeel`/`usePeelBatch`/`useFastLogSub`;
+  `useFastLogSub` guarded only on `factorOverrides.size===0`) mis-scored the weight by ~4 nats under +I —
+  FIX `subIsSingleClass = params.sub.getConnectedComponents().length===1` gates all three ⇒ any mixture uses
+  the exact full `computeLogSub`. **Bug 2 (proposal-only):** the D3 likelihood-attach SELECTION scorer
+  `makeCarriedCLVScorer.scoreEdge` mis-combines a mixture's invariant block through a DEGENERATE node
+  (degree-2 / empty-seq) — decisive 3-way (protein-8, +I+Γ, degree-2 host): `engine==exact` (Δ2.8e-14),
+  `TS-peel` off 4.306; under +Γ the SAME host gives peel−exact 0.000 ⇒ it's the invariant class not the
+  topology — FIX `scoreAll`/`scoreG` fall back to the exact per-edge score when `params.sub` is multi-class
+  AND the history is degenerate (`historyIsAttachDegenerate`); single-class/+Γ/non-degenerate keep the fast
+  path (peel==exact ⇒ bit-identical, no common-run perf cost). BOTH fixes TS-side; the engine is UNCHANGED.
+  Gate: mix-align now loops `{+Γ, +I+Γ}` — 7 moves × 3 fixtures × 2 mixtures = 54 tests, 0 selection/accept
+  mismatches, final MSA bit-identical, maxHRΔ≤5.68e-14; full parity 176/176, goldens+mcmc.test+resume+BMTR
+  byte-identical. `doc/findings/rust-port-reattachmtm-invariant-class-loghr-2026-09-25.md`; rust-port.md §15.
 - **Remaining P2:** the substitution PARAMETER moves' interaction with a mixture (each param move × +Γ/+I
-  in a mixed chain); GTR × +I/+Γ mixture (a separate deferred combination); non-default kappaRange;
+  in a mixed chain WITH topology moves — the param-only mixed chain [1b/2b] is shipped); GTR × +I/+Γ mixture
+  (a separate deferred combination); the carried-CLV peel's degree-2 invariant-block ROOT-CAUSE repair (a
+  perf-recovery — the fix disables the peel where it's wrong, doesn't repair it); non-default kappaRange;
   IUPAC/mixtures; the `minimalRealignEnvelope` opt-in (Part-2, not a CLI-default); burnIn>0 adaptation; a
   fixed shared summation order for byte-identical audit parity (→ P3, the runner + native CLI in Rust).
 

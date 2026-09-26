@@ -1059,23 +1059,42 @@ describe('P2 (GTR exchBlockGibbs) — Rust engine GTR exchangeability sampling =
 // out-of-band reverse paths with −∞) and `subtreeExpansionProb` (a REQUIRED field — omitting it ⇒
 // `rng() < undefined` ⇒ TS never grows the subtree ⇒ every alignSubtree structurally rejects while the
 // engine grows).  See doc/findings/rust-port-realign-loghr-inf-divergence-2026-09-25.md.
-describe('P2 (mixture × align/topology) — every align+topology move under +Γ == real runMCMC', () => {
+describe('P2 (mixture × align/topology) — every align+topology move under +Γ / +I+Γ == real runMCMC', () => {
   const mod = getWasmModuleSync() as unknown as { engine_move_chain?: (...a: unknown[]) => string } | null;
   if (!mod || typeof mod.engine_move_chain !== 'function') {
     test.skip('WASM engine_move_chain unavailable — build with `npm run build:wasm`', () => {});
     return;
   }
   const SEED = 7777, N = 60, ALPHA = 0.5, K = 4;
-  // mixture ACTIVE (+Γ, K=4, α=0.5), no param moves (alphaSlide weight 0 ⇒ the mixture is fixed).
-  const subModelJson = JSON.stringify({
-    p_inv: 0, gamma_alpha: ALPHA, gamma_k: K,
-    has_invariable: false, w_pinv: 0, p_inv_sigma: 0.5, beta_a: 1, beta_b: 1,
+  // Two FIXED mixtures (no param moves ⇒ the mixture stays pinned at its seed): +Γ alone, and +I+Γ
+  // (an INVARIANT class present).  The +I+Γ regime is the REGRESSION for the reattachMtm/pruneGraft/nni
+  // weight-likelihood bug: the TS `logLHPrime` peeled/up-down fast-path (usePeel/usePeelBatch/
+  // useFastLogSub in reattachMTMProposal) was valid ONLY for a single reversible class, but a mixture is
+  // folded into a BLOCKY `params.sub` (not a factorOverride), so the fast-path silently ran and
+  // mis-scored the invariant block (a DB-breaking `logLHPrime` under +I).  The `subIsSingleClass` gate
+  // (mcmc-runner.ts) now forces the exact full peel under any mixture; this gate proves all 7
+  // align+topology moves are bit-identical to runMCMC under BOTH mixtures.
+  const P_INV = 0.2;
+  const MIXES: Array<{ tag: string; pInv: number }> = [
+    { tag: '+Γ', pInv: 0 },
+    { tag: '+I+Γ', pInv: P_INV },
+  ];
+  const subModelJsonFor = (pInv: number) => JSON.stringify({
+    p_inv: pInv, gamma_alpha: ALPHA, gamma_k: K,
+    has_invariable: pInv > 0, w_pinv: 0, p_inv_sigma: 0.5, beta_a: 1, beta_b: 1,
     has_gamma: true, w_alpha: 0, alpha_sigma: 0.3, alpha_prior_rate: 1,
   });
-  const resumeExtra = () => new Map<string, StateSlot>([
-    ['rates.gammaAlpha', { kind: 'RealArray', value: [ALPHA] }],
-    ['rates.gammaK', { kind: 'RealArray', value: [K] }],
-  ]);
+  const resumeExtraFor = (pInv: number) => {
+    const e = new Map<string, StateSlot>([
+      ['rates.gammaAlpha', { kind: 'RealArray', value: [ALPHA] }],
+      ['rates.gammaK', { kind: 'RealArray', value: [K] }],
+    ]);
+    if (pInv > 0) e.set('rates.invariantFraction', { kind: 'RealArray', value: [pInv] });
+    return e;
+  };
+  const priorTermsFor = (pInv: number) => (pInv > 0
+    ? [invariableSitesPrior({ pInvOpWeight: 0 }), gammaIidRateMixture({ K, alphaOpWeight: 0 })] // both slides OFF ⇒ mixture fixed
+    : [gammaIidRateMixture({ K, alphaOpWeight: 0 })]);
   // per move: TS moveWeights, engine flat weights (wAB/wAN/wAS/wSPM + subtreeExp), and the move_type code.
   // ALL FOUR realign moves are gated: they funnel through the align_nodes / split_and_align chokepoint,
   // and the block-diagonal `new_blocky` Forward + block-confined odds decomposition + the mixture-aware
@@ -1110,9 +1129,10 @@ describe('P2 (mixture × align/topology) — every align+topology move under +Γ
     { name: 'nni',            tsW: { nni: 1 },          tsExtra: { maxInternalSeqLenRatio: 2 }, wAB: 0, wAN: 0, wAS: 0, exp: 0, wNni: 1, mt: 10 },
     { name: 'nniAlign',       tsW: { nniAlign: 1 },     tsExtra: { maxInternalSeqLenRatio: 2, realignOnlyWhenNecessary: true }, wAB: 0, wAN: 0, wAS: 0, exp: 0, wNnia: 1, mt: 11 },
   ];
+  for (const mix of MIXES) {
   for (const mv of MOVES) {
     for (const cse of CASES) {
-      test(`${mv.name} × +Γ: ${cse.name} matches runMCMC (final MSA bit-identical)`, async () => {
+      test(`${mv.name} × ${mix.tag}: ${cse.name} matches runMCMC (final MSA bit-identical)`, async () => {
         const h0 = cse.hist();
         const rm = cse.rm();
         const params: TKF92Params = { sub: rm, indel: INDEL };
@@ -1122,8 +1142,8 @@ describe('P2 (mixture × align/topology) — every align+topology move under +Γ
           numIterations: N,
           params,
           moveWeights: { treeScale: 1, branchSlide: 1, ...mv.tsW },
-          priorTerms: [gammaIidRateMixture({ K, alphaOpWeight: 0 })], // alphaSlide OFF ⇒ mixture fixed
-          resumeExtra: resumeExtra(),
+          priorTerms: priorTermsFor(mix.pInv), // pInvSlide/alphaSlide OFF ⇒ mixture fixed
+          resumeExtra: resumeExtraFor(mix.pInv),
           bandWidth: Infinity,          // ★ production default (full envelope) — the engine's hardcoded FullEnvelope
           subtreeExpansionProb: mv.exp, // ★ MUST match the engine's subtree_expansion_prob (alignSubtree grows the region);
                                         //   omitting it ⇒ undefined ⇒ `rng() < undefined` always false ⇒ TS never grows ⇒ nLeaves=1 ⇒ every alignSubtree rejects
@@ -1143,7 +1163,7 @@ describe('P2 (mixture × align/topology) — every align+topology move under +Γ
           mv.wPG ?? 0, 2, Infinity, Infinity,                // wPruneGraft,maxRatio,maxSeqLen,maxBranchLen
           mv.wSPM ?? 0, 4, 1, mv.attachBeta ?? 0,            // wReattach,reattachK,pendantSigma,attachBeta (>0 ⇒ likelihood attach)
           mv.wNni ?? 0, mv.wNnia ?? 0, true,                 // wNni,wNnia,realignOnly
-          subModelJson, ''];
+          subModelJsonFor(mix.pInv), ''];
         const out = JSON.parse(mod.engine_move_chain!(...args)) as {
           trace: { move_type: number; log_hr: number; accepted: boolean }[];
           final_pairwise: [number, number, number[][]][];
@@ -1172,7 +1192,7 @@ describe('P2 (mixture × align/topology) — every align+topology move under +Γ
           if (tsPairs.length !== pairs.length || pairs.some((p, i) => p[0] !== tsPairs[i][0] || p[1] !== tsPairs[i][1])) pwMismatch++;
         }
         // eslint-disable-next-line no-console
-        console.log(`[mix-align ${mv.name} ${cse.name}] N=${N} ${mv.name}=${nMove} accepted=${nAcc} mtMismatch=${mtMismatch} accMismatch=${accMismatch} maxHRΔ=${maxHR.toExponential(2)} pwMismatch=${pwMismatch}`);
+        console.log(`[mix-align ${mv.name} ${mix.tag} ${cse.name}] N=${N} ${mv.name}=${nMove} accepted=${nAcc} mtMismatch=${mtMismatch} accMismatch=${accMismatch} maxHRΔ=${maxHR.toExponential(2)} pwMismatch=${pwMismatch}`);
         expect(mtMismatch).toBe(0);        // rng stream synced ⇒ selection bit-identical
         expect(accMismatch).toBe(0);       // every accept decision matches (mixture-aware proposal)
         expect(maxHR).toBeLessThan(1e-9);  // per-move logHR (block-confined odds firewall) matches
@@ -1180,6 +1200,7 @@ describe('P2 (mixture × align/topology) — every align+topology move under +Γ
         expect(nMove).toBeGreaterThan(0);  // the realign move actually fired
       });
     }
+  }
   }
 });
 

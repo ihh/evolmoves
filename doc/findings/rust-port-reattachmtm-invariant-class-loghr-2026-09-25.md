@@ -1,67 +1,79 @@
-# Rust-engine reattachMtm logHR trace divergence under an invariant class (+I) — OPEN, benign, under investigation (2026-09-25)
+# reattachMtm/pruneGraft/nni logHR divergence under an invariant class (+I) — RESOLVED: TWO TS reference bugs, the engine was correct (2026-09-26)
 
-**Status:** OPEN (actively drilling). **Benign / DB-preserved:** the divergence is a logHR *trace*
-difference on **rejected** reattachMtm moves — the sampled state (final MSA, branch lengths, sampled
-mixture) is bit-identical, `accMismatch=0`, `pwMismatch=0`. It is NOT a sampling-correctness bug; it is
-a bit-identity ledger gap (the trace value differs by a non-machine-precision amount, up to ~3–5 nats).
+**Status:** RESOLVED. The divergence was NOT an engine bug. It was **two pre-existing bugs in the
+TypeScript reference** (`ts/mcmc-runner.ts`), both of the SAME class: a single-class substitution
+**fast-path** silently ran under a `+I`/`+Γ` **rate mixture** (which is folded into a BLOCKY
+`params.sub` by `tkf92ParamsFromState`, NOT registered as a `factorOverride`), and mis-scored the
+**invariant/identity block**. The Rust engine's full `column_log_prob_probspace` peel was correct
+throughout (it matches the exact score to ~1e-14). Fix: make TS fall back to the exact/full
+computation under a mixture; the engine is unchanged. All 7 align+topology moves are now
+bit-identical to `runMCMC` under +Γ AND +I+Γ on the 4/6/8-taxon × DNA/protein matrix.
 
-## What it is
+## The two TS bugs
 
-In a SAMPLED-mixture chain (treeScale+branchSlide+pInvSlide+alphaSlide+alignBranch+reattachMtm) under
-**+I+Γ** (invariant class present, `p_inv>0`), the engine's `reattachMtm` computes a logHR that differs
-from `runMCMC` by ~0.1 nat (protein-6, iter 57) up to ~3.14 (DNA-4) / ~5.12 (protein-8) at a FIXED
-+I+Γ mixture (`p_inv=0.3976, α=0.2603`). The move REJECTS on both sides, so nothing downstream diverges.
+### Bug 1 — the reattach WEIGHT `logLHPrime` peeled/up-down fast-path (DB-affecting)
 
-- **+Γ ONLY (no invariant class): bit-identical.** `reattachMtm` (uniform AND likelihood attach) at
-  fixed α=0.5 and α=0.4197 is byte-identical to runMCMC.  So the trigger is the **invariant class**.
-- **Both uniform AND likelihood attach diverge** ⇒ NOT the D3 attach scorer (`score_edge` is
-  byte-identical under +Γ/+I/+I+Γ — the `engine_carried_clv_score_edge_mix` gate = 0.00e+0).
-- **alignBranch / alignNode / alignSubtree under +I+Γ: byte-identical** — even though alignNode/Subtree
-  share `split_and_align` (SampleMidpoint + AlignNodes) with reattachMtm.  So it is NOT split_and_align.
+`reattachMTMProposal` (used by reattachMtm, pruneGraft, nni, nniAlign) computes the MTM candidate
+weight likelihood `logLHPrime` via three incremental-CLV fast-paths — `usePeel` / `usePeelBatch`
+(the `contentKeyedWholeTreePeel` up-down sweep) and `useFastLogSub` (`makeCarriedCLVScorer.
+scoreExternalHPrime`). These are the substitution optimisation for the weight and are valid ONLY
+for a single dense reversible class ("PLAIN-Q"). `useFastLogSub` guards on
+`factorOverrides.size === 0`, but a +I/+Γ mixture is NOT a factorOverride here — it is a blocky
+`params.sub` — so the guard did not catch it, and the up-down peel mis-scored the invariant class.
 
-## Localization so far (all byte-identical — the divergence is NOT here)
+- **Symptom:** `logLHPrime` (peeled) ≠ full `computeLogSub` by up to ~4 nats under +I on histories
+  large enough to cross the `kStar(b)` fast-path threshold.
+- **Impact:** DB-affecting — a wrong weight is a wrong accept ratio (masked in the repro chain
+  because the specific moves rejected on both sides, but a general run could flip an accept).
+- **Fix:** `const subIsSingleClass = params.sub.getConnectedComponents().length === 1;` now gates
+  `usePeel`/`usePeelBatch`/`useFastLogSub`. Under any mixture the weight falls back to the exact
+  full `computeLogSub` — bit-identical for single-class/+Γ (where fast == full), correct for +I.
 
-Using `engine_prune_graft_align_forward_mix` (a mix variant of the D5.2 breakdown export, added as
-scaffolding) vs TS `pruneGraftAlignForward` with a +I+Γ BlockyRateMatrix `params.sub`
-(`tkf92ParamsFromState`):
+### Bug 2 — the D3 likelihood-attach SELECTION scorer's up-down peel (proposal-only)
 
-- The full per-candidate breakdown under +I+Γ is **byte-identical** over 40–60 attachments on BOTH the
-  original fixtures AND a pre-reattached history AND the captured degenerate iter-57 history:
-  `logLHPrime` ≤ 2.84e-14, `logProbAlignFwd/Rev`, `logProbMidFwd/Rev`, `logProbSampledPaths[Prime]`,
-  `destLiftSum`, `srcLiftSum`, `lenLn/lenIk`, `valid` — ALL match.
-- So `log_sub_history_mix` (the weight likelihood), the realign align/mid/lift densities, and validity
-  are all correct under +I on the reattach path.
+The likelihood-weighted attach (`likelihoodWeightedAttachmentProposal`, the CLI-default
+`reattachAttach:'likelihood'`) scores each candidate edge with `makeCarriedCLVScorer.scoreEdge`
+(an amortised inside+outside CLV sweep over the CONTRACTED tree). On a **degenerate** host — a
+degree-2 pass-through node, or a zero-length sequence — the sweep mis-combines a mixture's
+invariant/identity block, so `scoreEdge` diverges from the exact per-edge `scoreCarriedEdgeSub`.
 
-The iter-57 triggering history is DEGENERATE: two **empty-sequence internal nodes** (`seq_len=0`) and a
-**degree-2 node** — features the standard fixtures never have (produced by the evolving chain).
+- **Localisation (the decisive 3-way, protein-8, +I+Γ, a degree-2-node history):**
+  `TS-exact = −135.21593733615242`, **`engine = −135.2159373361524` (Δ 2.8e-14 — CORRECT)**,
+  `TS-peel = −139.522` (Δ **4.306** — WRONG). Under +Γ alone (no invariant class) the same
+  degree-2 history gives `peel − exact = 0.000e+0` (bit-identical) — so it is the INVARIANT class
+  that breaks the peel, not the degree-2 topology per se.
+- **Impact:** proposal-only (DB-safe by the MH/Extension-I firewall — it mis-ranks attachment edges
+  and reports a wrong attach `q`, but the accept uses the correct weight), yet it breaks
+  bit-identity of the likelihood-attach `logHR` (~0.3 nat on protein-8 +I+Γ).
+- **Fix:** `scoreAll` (and the BMTR batch `scoreG`) fall back to the exact `scoreCarriedEdgeSub`
+  when `params.sub` is multi-class AND the scored history is degenerate
+  (`historyIsAttachDegenerate` = any degree-2 node or zero-length sequence). Single-class / +Γ /
+  non-degenerate keep the amortised fast path (peel == exact there ⇒ bit-identical, no perf cost on
+  the common run). The perf fall-back only fires on rare degenerate mixture histories.
 
-## The remaining suspect (next step)
+## Why the earlier localisation missed it
 
-Since every breakdown COMPONENT is byte-identical, the residual must be in `reattach_mtm_move`'s MTM
-ASSEMBLY under +I: `log_a = log_zf − log_zr + log_attach`, where `log_zf = logSumExp(K fwd weights)`,
-`log_zr = logSumExp(star_home + K−1 reverse weights)`.  All the weights are `reattach_weight(bd, …)` of
-byte-identical breakdowns, so on paper `log_zf`/`log_zr` should be byte-identical too — yet the assembled
-`log_a` diverges.  The gap must therefore be a **selection (`star_idx`) or rng-draw-count difference**
-inside the MTM loop that is +I-triggered (indirectly — e.g. +I shifts a candidate's weight enough that
-the engine and TS pick a different MTM winner ⇒ different `star_home` in `log_zr`), OR a subtle
-combination difference on the degenerate (empty-seq / degree-2) history.
+The scaffolding `engine_prune_graft_align_forward_mix` / `engine_carried_clv_score_edge_mix` gates
+proved the engine byte-identical to TS on the STARTING fixtures (non-degenerate) and to the full
+`computeLogSub` breakdown — so every COMPONENT looked correct. But `runMCMC`'s reattach path uses
+the peeled/up-down FAST-PATHS (weight + attach scorer), and the divergence only appears on the
+DEGENERATE histories the evolving chain produces (empty-seq / degree-2 nodes), which the pristine
+fixtures never have. The original hypothesis (an `isValidHistory` rejection cloaking a bug) was a
+red herring — empty nodes do not invalidate a history — but the instinct that the rejection cloaked
+a bug was correct: two fast-paths were silently wrong under +I.
 
-**Next step:** instrument the engine `reattach_mtm_move` to expose `log_zf`, `log_zr`, `log_attach`,
-`star_idx`, and the per-try weight vectors in the move trace (or a debug export), run the +I+Γ chain to
-the divergent iter, and compare each against a TS `reattachMTMProposal` decomposition at the SAME state
-(capture the live `h_pre` History + matched fork seed).  That pinpoints whether it is the winner
-selection, a reverse-trial weight, or the `log_attach`/assembly — then fix + gate on 4/6/8 × DNA/protein
-under +I / +I+Γ.
+## Regression gate
 
-## Scaffolding in place
+`ts/__tests__/engine-logsub-parity.test.ts` — the "P2 (mixture × align/topology)" gate now loops
+over `{+Γ, +I+Γ}`: all 7 align+topology moves (alignBranch, alignNode, alignSubtree, reattachMtm,
+pruneGraft, nni, nniAlign) × 3 fixtures × 2 mixtures = 54 tests, uniform AND likelihood attach,
+0 selection/accept mismatches, final MSA bit-identical, maxHRΔ ≤ 5.7e-14. The +I+Γ half is the
+regression for both bugs.
 
-`engine_prune_graft_align_forward_mix` (engine.rs + wasm_api.rs) — the +Γ/+I breakdown export used above;
-`engine_carried_clv_score_edge_mix` (shipped in 2f466026) — the score_edge-under-mixture export.  Both
-reduce to their single-class counterparts for the trivial mix.
+## Deferred (named)
 
-## Scope note
-
-The default CLI runs `--gtr --gamma` (+Γ) commonly and `--gtr --invariant` (+I) less so; +I+Γ combined
-is the affected regime.  Because the divergence is on REJECTED moves and DB is preserved (Extension-I
-firewall), a run under +I still samples the correct posterior — this is a strict bit-identity gap, not a
-correctness gap.  Tracking to full bit-identity per the ledger rule.
+- Root-cause repair of the carried-CLV up-down peel's invariant-block handling on degree-2 nodes
+  (a perf-recovery task — recover the fast path on degenerate mixture histories, which are rare).
+  The current fix disables the peel where it is wrong; it does not fix the peel itself.
+- A degree>3 multifurcation under +I is not exercised by the current fixtures; `degree-2 ∨
+  empty-seq` is the characterised trigger.

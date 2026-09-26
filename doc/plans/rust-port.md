@@ -758,6 +758,34 @@ DIVERGENCE = a real input makes Rust ≠ runMCMC (must fix or defer-by-name). Or
   `scoreEdge` under +Γ = **0.00e+0** on 4/6/8-taxon × DNA/protein (12/56/132 edges); the mix-align
   `reattachMtm-L` / `pruneGraft-L` chains (likelihood attach β=0.1, +Γ) vs runMCMC = 0 selection/accept
   mismatches, final MSA byte-identical, maxHRΔ ≤ 8.53e-14.  Single-class 143/143 parity gates green.
+- **[mixture × align/topology under +I+Γ] ALL SEVEN moves bit-identical under an INVARIANT class too —
+  COMPLETE (2026-09-26); the divergence was TWO TS reference bugs, the engine was CORRECT.** Extending the
+  mix-align gate to +I+Γ (an invariant class present) exposed a reattachMtm/pruneGraft/nni logHR divergence
+  (~3–5 nats DNA-4/protein-8) that traced to TWO pre-existing bugs in `ts/mcmc-runner.ts`, both the SAME
+  class — a single-class substitution FAST-PATH silently running under a mixture (a +I/+Γ mixture is folded
+  into a BLOCKY `params.sub` by `tkf92ParamsFromState`, NOT a `factorOverride`) and mis-scoring the
+  invariant/identity block; the engine's full `column_log_prob_probspace` peel was correct throughout
+  (matches the exact score to ~1e-14).  **Bug 1 (DB-affecting):** the reattach WEIGHT `logLHPrime`
+  peeled/up-down fast-paths (`usePeel`/`usePeelBatch`/`useFastLogSub`) — `useFastLogSub` guarded on
+  `factorOverrides.size===0` but the mixture is not an override — mis-scored the weight (⇒ wrong accept
+  ratio) by up to ~4 nats under +I.  FIX: `subIsSingleClass = params.sub.getConnectedComponents().length===1`
+  gates all three ⇒ any mixture falls back to the exact full `computeLogSub`.  **Bug 2 (proposal-only):**
+  the D3 likelihood-attach SELECTION scorer `makeCarriedCLVScorer.scoreEdge` (up-down CLV over the contracted
+  tree) mis-combines a mixture's invariant block through a DEGENERATE node (degree-2 / empty-seq), diverging
+  from the exact `scoreCarriedEdgeSub` by ~4.3 nats — a **decisive 3-way** (protein-8, +I+Γ, degree-2 host):
+  `engine == exact` (Δ 2.8e-14, CORRECT), `TS-peel` off by 4.306; under +Γ the SAME degree-2 host gives
+  `peel−exact = 0.000` ⇒ it is the invariant class, not the degree-2 topology.  FIX: `scoreAll` (and the BMTR
+  `scoreG`) fall back to the exact per-edge score when `params.sub` is multi-class AND the scored history is
+  degenerate (`historyIsAttachDegenerate` = any degree-2 node or zero-length seq); single-class / +Γ /
+  non-degenerate keep the fast path (peel==exact ⇒ bit-identical, no perf cost on the common run).  Both
+  fixes are TS-side (the reference/spec tier); the engine is UNCHANGED.  **Gate:** the mix-align gate now
+  loops `{+Γ, +I+Γ}` — 7 moves × 3 fixtures × 2 mixtures = 54 tests, uniform AND likelihood attach, 0
+  selection/accept mismatches, final MSA bit-identical, maxHRΔ ≤ 5.68e-14.  Full `engine-logsub-parity`
+  176/176; goldens + `mcmc.test` + resume-invariance + BMTR byte-identical.  Write-up:
+  `doc/findings/rust-port-reattachmtm-invariant-class-loghr-2026-09-25.md`.  **Deferred (named):** root-cause
+  repair of the carried-CLV up-down peel's degree-2 invariant-block handling (a perf-recovery task — the fix
+  disables the peel where it is wrong, it does not repair the peel); degree>3 multifurcation under +I is not
+  exercised (`degree-2 ∨ empty-seq` is the characterised trigger).
 - **[realign −∞ divergence] RETRACTED (2026-09-25) — was two test-config omissions, NOT an engine bug.**
   The earlier "pre-existing single-class realign −∞ divergence" (finite engine logHR vs TS −∞ on evolved
   histories) was a REPRO ARTIFACT: the repro/gate omitted (1) `bandWidth: Infinity` — a required
