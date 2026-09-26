@@ -70,6 +70,14 @@ pruneGraft, nni, nniAlign) × 3 fixtures × 2 mixtures = 54 tests, uniform AND l
 0 selection/accept mismatches, final MSA bit-identical, maxHRΔ ≤ 5.7e-14. The +I+Γ half is the
 regression for both bugs.
 
+**Plus the ultimate combination** (`P2 (sampled +I+Γ × reattachMtm)`): a chain that SAMPLES the
+mixture (pInvSlide + alphaSlide active) WHILE reattachMtm (likelihood attach) uses the EVOLVING
+`params.sub` each iteration — so both fixes track a mixture that CHANGES on every accepted param
+move (the realistic +I+Γ run). N=100, 4/6/8-taxon × DNA/protein: final (p_inv, α) + branch lengths
++ MSA all Δ=0.00e+0, maxHRΔ ≤ 8.53e-14, non-vacuous (p_inv 0.2→~0.7, α 0.5→1.86, 19 reattach
+accepts each). This is the align-free param-sampling gate (1b/2b) and the fixed-mixture mix-align
+gate combined — the piece each covered only half of.
+
 ## Deferred (named)
 
 - Root-cause repair of the carried-CLV up-down peel's invariant-block handling on degree-2 nodes

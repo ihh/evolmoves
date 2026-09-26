@@ -319,11 +319,13 @@ Recent landmarks (do **not** re-open these as if open — they are done):
   AND the history is degenerate (`historyIsAttachDegenerate`); single-class/+Γ/non-degenerate keep the fast
   path (peel==exact ⇒ bit-identical, no common-run perf cost). BOTH fixes TS-side; the engine is UNCHANGED.
   Gate: mix-align now loops `{+Γ, +I+Γ}` — 7 moves × 3 fixtures × 2 mixtures = 54 tests, 0 selection/accept
-  mismatches, final MSA bit-identical, maxHRΔ≤5.68e-14; full parity 176/176, goldens+mcmc.test+resume+BMTR
-  byte-identical. `doc/findings/rust-port-reattachmtm-invariant-class-loghr-2026-09-25.md`; rust-port.md §15.
-- **Remaining P2:** the substitution PARAMETER moves' interaction with a mixture (each param move × +Γ/+I
-  in a mixed chain WITH topology moves — the param-only mixed chain [1b/2b] is shipped); GTR × +I/+Γ mixture
-  (a separate deferred combination); the carried-CLV peel's degree-2 invariant-block ROOT-CAUSE repair (a
+  mismatches, final MSA bit-identical, maxHRΔ≤5.68e-14; full parity 179/179, goldens+mcmc.test+resume+BMTR
+  byte-identical. **PLUS a SAMPLED-mixture × topology gate** (treeScale+branchSlide+reattachMtm[likelihood]
+  +pInvSlide+alphaSlide under +I+Γ, N=100, 4/6/8×DNA/protein) — the mixture is SAMPLED (p_inv 0.2→~0.7,
+  α 0.5→1.86) so reattachMtm's weight + attach track a CHANGING `params.sub`: final (p_inv,α)+branch
+  lengths+MSA all Δ=0.00e+0, maxHRΔ≤8.53e-14. `doc/findings/rust-port-reattachmtm-invariant-class-loghr-2026-09-25.md`; rust-port.md §15.
+- **Remaining P2:** GTR × +I/+Γ mixture (a separate deferred combination — GTR block-Gibbs interacting with
+  a +I/+Γ rate mixture); the carried-CLV peel's degree-2 invariant-block ROOT-CAUSE repair (a
   perf-recovery — the fix disables the peel where it's wrong, doesn't repair it); non-default kappaRange;
   IUPAC/mixtures; the `minimalRealignEnvelope` opt-in (Part-2, not a CLI-default); burnIn>0 adaptation; a
   fixed shared summation order for byte-identical audit parity (→ P3, the runner + native CLI in Rust).

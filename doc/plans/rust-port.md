@@ -780,8 +780,13 @@ DIVERGENCE = a real input makes Rust ≠ runMCMC (must fix or defer-by-name). Or
   non-degenerate keep the fast path (peel==exact ⇒ bit-identical, no perf cost on the common run).  Both
   fixes are TS-side (the reference/spec tier); the engine is UNCHANGED.  **Gate:** the mix-align gate now
   loops `{+Γ, +I+Γ}` — 7 moves × 3 fixtures × 2 mixtures = 54 tests, uniform AND likelihood attach, 0
-  selection/accept mismatches, final MSA bit-identical, maxHRΔ ≤ 5.68e-14.  Full `engine-logsub-parity`
-  176/176; goldens + `mcmc.test` + resume-invariance + BMTR byte-identical.  Write-up:
+  selection/accept mismatches, final MSA bit-identical, maxHRΔ ≤ 5.68e-14.  **PLUS** a `P2 (sampled +I+Γ ×
+  reattachMtm)` gate — the ultimate combination: a chain that SAMPLES the mixture (pInvSlide + alphaSlide
+  active) WHILE reattachMtm (likelihood attach) uses the EVOLVING `params.sub` each iteration (both fixes
+  track a mixture that CHANGES on every accepted param move); N=100 × 4/6/8-taxon × DNA/protein: final
+  (p_inv, α) + branch lengths + MSA all Δ=0.00e+0, maxHRΔ ≤ 8.53e-14, non-vacuous (p_inv 0.2→~0.7, α
+  0.5→1.86, 19 reattach accepts each).  Full `engine-logsub-parity` 179/179; goldens + `mcmc.test` +
+  resume-invariance + BMTR byte-identical.  Write-up:
   `doc/findings/rust-port-reattachmtm-invariant-class-loghr-2026-09-25.md`.  **Deferred (named):** root-cause
   repair of the carried-CLV up-down peel's degree-2 invariant-block handling (a perf-recovery task — the fix
   disables the peel where it is wrong, it does not repair the peel); degree>3 multifurcation under +I is not

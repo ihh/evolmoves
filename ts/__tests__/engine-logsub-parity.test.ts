@@ -2831,6 +2831,103 @@ describe('P2 (MIXED) — full ported move set interleaved == real runMCMC (selec
   }
 });
 
+// P2 (SAMPLED mixture × topology) — the ultimate task-#25 stress test: a chain that SAMPLES the +I+Γ
+// mixture (pInvSlide + alphaSlide active) WHILE a topology move (reattachMtm, likelihood attach) uses
+// the EVOLVING `params.sub` each iteration.  This is the combination the fixed-mixture mix-align gate and
+// the align-free param-sampling gate (1b/2b) each cover only half of: here the reattach WEIGHT logLHPrime
+// (subIsSingleClass fix) AND the D3 attach SELECTION scorer (degenerate-history exact fallback) must both
+// track a params.sub that CHANGES on every accepted pInvSlide/alphaSlide — the realistic +I+Γ regime.
+describe('P2 (sampled +I+Γ × reattachMtm) — sample the mixture WHILE topology uses it == runMCMC', () => {
+  const mod = getWasmModuleSync() as unknown as { engine_move_chain?: (...a: unknown[]) => string } | null;
+  if (!mod || typeof mod.engine_move_chain !== 'function') {
+    test.skip('WASM engine_move_chain unavailable — build with `npm run build:wasm`', () => {});
+    return;
+  }
+  const SEED = 51423, N = 100, P_INV = 0.2, ALPHA = 0.5, K = 4, P_SIGMA = 0.5, A_SIGMA = 0.3, BETA = 0.1;
+  const subModelJson = JSON.stringify({
+    p_inv: P_INV, gamma_alpha: ALPHA, gamma_k: K,
+    has_invariable: true, w_pinv: 1, p_inv_sigma: P_SIGMA, beta_a: 1, beta_b: 1,
+    has_gamma: true, w_alpha: 1, alpha_sigma: A_SIGMA, alpha_prior_rate: 1,
+  });
+  for (const cse of CASES) {
+    test(`${cse.name}: ${N}-iter treeScale+branchSlide+reattachMtm(likelihood)+pInvSlide+alphaSlide matches runMCMC`, async () => {
+      const h0 = cse.hist();
+      const rm = cse.rm();
+      const params: TKF92Params = { sub: rm, indel: INDEL };
+      const resumeExtra = new Map<string, StateSlot>([
+        ['rates.invariantFraction', { kind: 'RealArray', value: [P_INV] }],
+        ['rates.gammaAlpha', { kind: 'RealArray', value: [ALPHA] }],
+        ['rates.gammaK', { kind: 'RealArray', value: [K] }],
+      ]);
+      const rec: { moveType: string; logHR: number; accepted: boolean }[] = [];
+      const result = await runMCMC(h0, {
+        seed: SEED, numIterations: N, params,
+        moveWeights: { treeScale: 1, branchSlide: 1, reattachMtm: 1 },
+        reattachAttach: 'likelihood', reattachAttachBeta: BETA,
+        // term-op pool order = declaration order: pInvSlide (invariable) THEN alphaSlide (gamma).
+        priorTerms: [invariableSitesPrior({ pInvSlideSigma: P_SIGMA }), gammaIidRateMixture({ K, alphaSlideSigma: A_SIGMA })],
+        resumeExtra, bandWidth: Infinity, maxInternalSeqLenRatio: 2,
+        thinning: 1, burnIn: 0, logScaleBound: 0.1, skipSampledHistoriesStorage: true,
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        onProposal: (_a: any, _b: any, _iter: number, moveType: string, accepted: boolean, _c: any, _d: any, logHR?: number) => {
+          rec.push({ moveType, logHR: logHR ?? -Infinity, accepted });
+        },
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      } as any);
+      expect(rec.length).toBe(N);
+      const { q, pi } = qFlatAndPi(rm);
+      // wts,wbs,bound,blPrior,indelH,wKappa,wRate,wR, wAB,wAN,wAS,exp, wPG,maxRatio,maxSeqLen,maxBL,
+      // wReattach,reattachK,pendantSigma,attachBeta, wNni,wNnia,realignOnly, subModelJson, gtr
+      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N,
+        1, 1, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, Infinity, Infinity, 1, 4, 1, BETA, 0, 0, true, subModelJson, '')) as {
+        trace: { move_type: number; log_hr: number; accepted: boolean }[];
+        final_branch_lengths: [number, number, number][];
+        final_sub_mix: [number, number];
+        final_pairwise: [number, number, number[][]][];
+      };
+      expect(out.trace.length).toBe(N);
+      const mtName = (t: number) => (t === 0 ? 'treeScale' : t === 1 ? 'branchSlide' : t === 9 ? 'reattachMtm' : 'termOperator');
+      let maxHR = 0, mtMismatch = 0, accMismatch = 0, nReattach = 0, nPInv = 0, nAlpha = 0, nAcc = 0;
+      for (let i = 0; i < N; i++) {
+        if (mtName(out.trace[i].move_type) !== rec[i].moveType) mtMismatch++;
+        if (out.trace[i].accepted !== rec[i].accepted) accMismatch++;
+        if (Number.isFinite(out.trace[i].log_hr) && Number.isFinite(rec[i].logHR)) maxHR = Math.max(maxHR, Math.abs(out.trace[i].log_hr - rec[i].logHR));
+        else if (Number.isFinite(out.trace[i].log_hr) !== Number.isFinite(rec[i].logHR)) accMismatch++;
+        if (out.trace[i].move_type === 9) nReattach++;
+        else if (out.trace[i].move_type === 12) nPInv++;
+        else if (out.trace[i].move_type === 13) nAlpha++;
+        if (out.trace[i].accepted) nAcc++;
+      }
+      const tsPInv = (result.finalExtra.get('rates.invariantFraction')!.value as number[])[0];
+      const tsAlpha = (result.finalExtra.get('rates.gammaAlpha')!.value as number[])[0];
+      const maxMix = Math.max(Math.abs(out.final_sub_mix[0] - tsPInv), Math.abs(out.final_sub_mix[1] - tsAlpha));
+      const rustBL = new Map<string, number>();
+      for (const [a, b, val] of out.final_branch_lengths) rustBL.set(`${a},${b}`, val);
+      let maxBL = 0;
+      for (const bk of result.finalHistory.tree) { const [a, b] = parseBranch(bk); const rv = rustBL.get(`${a},${b}`); maxBL = Math.max(maxBL, Math.abs((rv ?? NaN) - result.finalHistory.branchLength.get(bk)!)); }
+      let pwMismatch = 0;
+      for (const [lo, hi, pairs] of out.final_pairwise) {
+        const al = result.finalHistory.pairwise.get(lo, hi);
+        const tsPairs = al ? al.getPairs() : [];
+        if (tsPairs.length !== pairs.length || pairs.some((p, i) => p[0] !== tsPairs[i][0] || p[1] !== tsPairs[i][1])) pwMismatch++;
+      }
+      // eslint-disable-next-line no-console
+      console.log(`[engine-sampled-mix-topo ${cse.name}] N=${N} reattach=${nReattach} pInv=${nPInv} alpha=${nAlpha} accepted=${nAcc} mtMismatch=${mtMismatch} accMismatch=${accMismatch} maxHRΔ=${maxHR.toExponential(2)} maxMixΔ=${maxMix.toExponential(2)} maxBLΔ=${maxBL.toExponential(2)} pwMismatch=${pwMismatch} TS[p_inv,α]=[${tsPInv.toFixed(4)},${tsAlpha.toFixed(4)}]`);
+      expect(mtMismatch).toBe(0);
+      expect(accMismatch).toBe(0);
+      expect(maxHR).toBeLessThan(1e-9);
+      expect(maxMix).toBeLessThan(1e-9);   // final sampled (p_inv, α) bit-identical
+      expect(maxBL).toBeLessThan(1e-9);    // final branch lengths bit-identical
+      expect(pwMismatch).toBe(0);          // final MSA bit-identical
+      expect(nReattach).toBeGreaterThan(0);
+      expect(nPInv).toBeGreaterThan(0);
+      expect(nAlpha).toBeGreaterThan(0);
+      // non-vacuity: the sampler moved the mixture off its fixed start (so reattachMtm saw a CHANGING params.sub).
+      expect(Math.abs(tsPInv - P_INV) + Math.abs(tsAlpha - ALPHA)).toBeGreaterThan(1e-6);
+    });
+  }
+});
+
 // P2 (+I likelihood, increment 1a) — the invariable-sites rate-mixture logSub in Rust ==
 // TS computeLogSub over the +I blocky matrix, at a range of FIXED p_inv.  This is the first step of
 // the +Γ/+I rate-mixture likelihood extension: engine_log_sub_invariable builds the 2-class augmented
