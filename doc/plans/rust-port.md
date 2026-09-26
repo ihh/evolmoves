@@ -416,6 +416,7 @@ remains the default there.
 | (2026-07) | Strict-clock up-down κ↓ = 1, not 2N−2 | Mode-2 up-down Jacobian |
 | (2026-07-05) | `bandWidth` Infinity → NaN through JSON | option coercion; `u32` band marshalling (`ToInt32(∞)=0`) |
 | `3719abc1`, `2650c1e1` | Node ESM loader silently fell back to TS (then failed on Node < 20.16) | a native-CLI test that asserts the engine tier actually used |
+| PR #61 (issue #48) | `logGapProb` prefactors formed in LINEAR space underflowed to 0 at extreme branch lengths → gap `−∞` vs a finite path → SPR/SPRA H-R = finite−(−∞) = +∞ → NaN; also `(j−1)·log g` = `0·(−∞)` = NaN at `j=1`, `g` underflowed | `engine.rs log_gap_prob` per-factor log fallback (read `logT` when the linear value < `f64::MIN_POSITIVE`; `k·log x`≡0 at k=0; cross term via `logSumExp`) + `gap_traceback` pDelete `ln_or_logt` fallback; cargo `log_gap_prob_*` (independent log-space DP), TS↔Rust parity `gap-prob-rust-parity.test.ts` (maxΔ=0 extreme+moderate), e2e #48 (seed 20260523, 1200 iters, strictMoves, 0 errorCounts) |
 
 ## 13. Risks
 
@@ -1044,3 +1045,93 @@ So the plumbing is ONE shared thinned-history accumulator + one optional timing 
 P3 runner; node-names + a second (LCG) RNG on the boundary; and the consensus/boil numeric ports at Phase 4.
 The Phase-4 governing line is amended to name these; the derived-payload BOUNDARY fork is logged in §14.
 Assessment + adversarial verify: the 2026-09-26 comprehension workflow.
+
+## 17. CLI-in-Rust cost/benefit: what must port vs what stays TS (2026-09-26)
+
+Refined intent (Ian, 2026-09-26): **the entire `evolmoves` CLI becomes a single native Rust binary** —
+a user builds/runs it without node. UI analytics may stay TS (a JS engine is present at UI time and they
+are not compute-hot), BUT analytics that are standalone CLI outputs (MEA consensus, reliabilities, MCC)
+belong in Rust. Assessed via a comprehension workflow + adversarial verify over the CLI surface.
+
+**The governing constraint:** a single binary cannot shell out to node, so it must contain EVERYTHING on
+the run path + EVERY on-disk CLI output. Only UI-exclusive, non-hot readouts that are NEVER a CLI output
+may stay TS.
+
+**★ Headline correction (the verify's decisive catch).** "Everything compute-hot is already in Rust, so
+the rest is just orchestration + readouts" is TRUE ONLY for the DEFAULT Mode-1 TKF92 + GTR/+I/+Γ
+composition. For a FAITHFUL CLI ([[faithful-port-no-narrowed-scope]]) it is FALSE: the Rust engine is
+**Mode-1-only** and lacks ~25 KLOC of RUN-PATH numerics the CLI's flags compose — the entire **Mode-2
+time-tree** subsystem (node times, clocks, dated moves, 11 tree priors + phylodynamics RK4 ODEs),
+**phylogeography** (mascot / trait-CTMC), and **~all substitution-axis + cluster plugins** (only GTR/+I/+Γ
++ mixdom + dynfield are ported; missing codon/GY/branch-{ω,site}/mutsel/raser/cat/partition/rate4site/
+cmixture/mixfrag/electric-monk), plus MoveTypes BMTR/sliceBranch/slideNode/timeValidSlide(-MTM) and the
+summed-out-MSA / ancestral-target / indel-ordering owned-auxiliary targets. **So "CLI in Rust" ≈ finishing
+Phase 1's whole-surface scope + a native runner + I/O + the arg layer — not a thin orchestration wrapper.**
+
+### Must port to Rust (CLI binary can't shell out)
+- **Already done (the compute-hot core):** Felsenstein + TKF92 indel + all Mode-1 moves (`engine_move_chain`),
+  MT19937 RNG. `seededRNG === mersenneTwisterRNG`, so warm-start/init already ride the ported MT stream
+  (only the display boil uses the separate `ts/rng.ts` LCG).
+- **The RUNNER (HARD++, the linchpin, 0 % today):** `runMCMC` orchestration — burn-in, thinning,
+  thinned-history retention + per-move ns timing (the seams consensus/diagnostics/classEss depend on),
+  adaptive move-WEIGHT, the iteration loop; + checkpoint/resume + epoch snapshots (exact MT position,
+  per-op `serializeState`, `manifestHash`); + replica MC³ (serial-rung first). **It cannot run
+  bit-identically until the ~25 KLOC of Mode-2 + plugin run-path TERMS + moves above are ported** — treat
+  those as a distinct run-path work-item feeding the runner, NOT the "report tail."
+- **The LIVE arg/config layer (missed by the first pass):** a clap parser reproducing `options-spec`
+  coercion/defaults/negation-booleans + `validateComposition` + the factor/plugin/tree-prior registries
+  (~1.7 KLOC) — it determines the exact config and thus bit-identity. Plus `manifestDigest`
+  (`ts/ledger/transition` canonical-JSON hash) byte-reproduced for resume-refusal parity.
+- **I/O (moderate, port EARLY — nothing runs without it):** Newick/FASTA/Stockholm(+`#=GS`/`#=GF`)/NEXUS
+  read+write, decimal-year dates. Carries ancestral sequences inside history records for free.
+- **Warm-start (`init`, lighter than it looks):** viterbi-sl + BioNJ + derivatives already in `fsa/`;
+  remaining = the annealing/distance-τ/Fitch orchestration (deterministic-seeded, MT).
+- **ESS/R-hat estimators (`ts/diagnostics.ts`, ~1 KLOC, run-CONTROL not DB-path):** gate `--auto`/
+  `--target-ess` stop + `convergenceReport` + `--diagnostics-json` + the calibrate-weights objective.
+  Port ONCE in Rust; the web later consumes via WASM. (+ RF/ESJD calculators for `--diagnostics-json`.)
+- **Standalone-analytics CLI outputs:** MCC tree + clade support + Newick/NEXUS (`consensus-tree`,
+  moderate — `tree.rs` has the primitives); **MEA consensus + per-column reliabilities**
+  (`consensus-alignment`, HARD — beam-limited lattice DP + degradation escalation + backbone fallback over
+  the full retained trace + node NAMES); the plugin trace-reports (the report renderers are the cheap tail;
+  their underlying model TERMS+moves are the run-path prerequisite counted under the runner).
+- **Chain-driving subcommands (thin once the runner lands):** calibrate-weights, marginal-likelihood
+  (Xie-2011 stepping-stone, shares tempering with replica), posterior-predictive (needs the forward TKF92
+  simulator `ts/simulator.ts`, ~482 lines, NOT yet in Rust). **model-finder has NO runner dependency**
+  (no MCMC) — port it independently/early (needs the coordinate-golden ML fitter + the model menu).
+- **CLI-only glue (any time / last):** `score-msa` (trivial), BEAST `import` (~1.2 KLOC XML→manifest, the
+  most de-scopable "must" — pure glue off every numeric/DB path).
+
+### Legitimately stays TS (UI-exclusive, non-hot, NEVER a CLI output)
+- **ess-guidance TEXT** (`buildClassEssRates`/`deriveEssGuidance`) — the "a class is starving → raise
+  `--class-weight-*`" string.
+- **LiveSnapshot presentational layout** — tree x-coords / ladderize (`localeCompare`) / parent-row /
+  the UI-side leaf-name canonicalisation. (The name-HANDLING that MEA/MCC need for their CLI files DOES go
+  to Rust with those ports.)
+- **LiveSnapshot ancestral BOIL** (K-draw display animation, off the DB path — uses the LCG). Its numeric
+  cores (inside CLV) are already Rust; porting the draw pays off only once the WEB runs the Rust-WASM
+  engine (Phase 4).
+- **classEss NUMERIC assembly** — corrected to Phase-4 (same tier as the boil): there is NO CLI consumer
+  today, so producing it in Rust only pays off once the web runs the Rust engine. (The earlier
+  "should-port-now" was inconsistent with keeping the boil in TS.)
+- **trace-dashboard HTML** — dual-source: source the numeric `TraceDashboardData` from Rust, but embed the
+  TS `renderTraceDashboardHTML` shell as a build asset (`include_str!`) rather than duplicating a Rust
+  template that would drift.
+
+### Two decisions to make explicit before committing
+1. **Native bit-identity (libm).** ALL existing bit-identity is validated UNDER WASM (det-math binds the
+   wasm libm; the native cargo test only asserts the chain RUNS). A native binary lowers `cos/exp/ln`
+   (Box-Muller in indel/GTR sampling + det-math everywhere) to the SYSTEM libm, which is not ULP-identical
+   to wasm libm. So Phase-1 "bit-identical everywhere" for the NATIVE target is currently UNPROVEN. Either
+   pin the pure-Rust `libm` crate on BOTH sides (the §16 seam — now MANDATORY, not just forward-compat) or
+   accept native = machine-precision-close, not byte-identical. **Decide before the native runner lands.**
+2. **Derived-payload boundary** — see the §14 fork (engine-emits-derived vs raw+retained-trace + thin TS
+   renderer). For the CLI the numeric outputs MUST be Rust regardless; the fork only governs the WEB.
+
+### Sequencing (given the single-binary goal, after Phase-1's whole-surface completion)
+(1) I/O + arg-layer + manifest — nothing runs without them. (2) The full run-path TERMS+moves (Mode-2 +
+all plugins) — the big Phase-1 remainder. (3) The RUNNER bit-identical (retention + timing + adaptive
+weights), folding in checkpoint/resume + epoch. (4) ESS estimators + `--auto`/ASDSF + replica (serial
+first). (5) Warm-start orchestration (+ the shared BioNJ guide). (6) Consensus: MCC first, then MEA +
+reliabilities. (7) Chain-driving subcommands (calibrate-weights, marginal-likelihood, posterior-predictive
++ the forward simulator); model-finder independently/early. (8) Plugin trace-reports (long tail, after
+retention). (9) Peripheral glue last: score-msa, BEAST import, the dashboard HTML template.
