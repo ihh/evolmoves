@@ -184,6 +184,33 @@ vs later where it helps.
   two warm starts by initial TKF92 log-likelihood and burn-in length. Also relevant to a
   fixed-MSA, TKF92-scored RAxML-style tree search, where the presence reconstruction
   defines the objective.
+- **The quick→rigorous analysis ladder** (Ian, 2026-09-26) · *(M)* · ✗ open. Design proposal:
+  `doc/proposals/evolbrew-mega-lessons-ui.md`. The product framing is a continuum of methods sharing
+  ONE modeling framework — align (`ts/fsa/pipeline.ts`) → model selection (`ts/model-finder.ts`) →
+  **ML point estimate (the one missing rung)** → substitution-only MCMC (`--electric-monk`) → joint
+  MCMC — so a quick answer can be compared systematically to a rigorous one on the user's own data.
+  Four of the five rungs already ship; three are unsurfaced (L0 is an internal warm-start step, L1 is
+  CLI-only, `--electric-monk` is filed as an indel model rather than as the fast mode). The missing
+  rung's TKF92-scored variant is the fixed-MSA RAxML-style search named in the Dollo entry above, and
+  shares its presence-reconstruction prerequisite. Also proposes the cross-rung comparison report
+  (where the ML estimate sits in the posterior; how much alignment uncertainty moved the answer).
+- **Offline desktop EvolBrew (Electron), on the native engine** (Ian, 2026-09-26) · *(M)* · ✗ open.
+  Design: `doc/proposals/evolbrew-mega-lessons-ui.md` §4. Package the existing renderer as a desktop
+  app and run the Rust port's native binary as a **sidecar process** — the boundary is crossed once per
+  RUN (the existing `manifest.json` + `launch` contract is already the IPC protocol), which sidesteps
+  the per-call FFI cost that ruled out an in-process napi-rs addon in `rust-port.md` §4.1. Bundled WASM
+  stays the per-run fallback via the `nativeSupported` flag. Offline is already nearly free: every
+  runtime asset is local and the only network dependencies (structure services, ledger, assistant) are
+  opt-in, so it is four graceful-degrade messages plus packaging — **that part is not blocked on the
+  Rust port and could ship over the WASM engine first**. Electron-vs-Tauri is an open trade-off
+  (§4.6: Tauri's host is Rust so it could link the crate as an `rlib` with no FFI at all, but uses the
+  per-platform system webview, which matters for the WebGPU and 3-D surfaces; Electron bundles one
+  Chromium) — but the native-GPU ambition does NOT bear on that choice: heavy compute runs in the
+  sidecar (an ordinary native process, full wgpu) under either shell, and only renderer-side WebGPU is
+  webview-constrained. The four things the desktop build would need FROM the Rust work live in
+  **`doc/plans/desktop-native-engine-requirements.md`** (capabilities query · streaming per-sample
+  sink · exec mode recorded in output+checkpoint · engine-agnostic `MCMCSnapshot`); they are for that
+  plan to accept, defer or reject. Nothing in either file amends `rust-port.md`.
 
 **Later**
 - **F2.8 hierarchical / global-parameter SBC** (Inc-5) · *(M)*.
