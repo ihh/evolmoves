@@ -88,7 +88,7 @@ import { applyModelSelectors } from '../model-selectors';
 // build-run is not) and re-exported for the file-resolver seam test + other CLI
 // commands (init / consensus / launch).
 import {
-    loadModel, isMultiCharAlphabet, tolerantInput, noteDegenerate, buildRunFromConfig, buildModellessParams,
+    loadModel, isMultiCharAlphabet, tolerantInput, noteDegenerate, buildRunFromConfig, buildModellessParams, restoreFixedLeafRows,
 } from '../evolbrew/build-run';
 import type { CalibFixture } from '../calibrate-weights';
 export { loadModel };
@@ -926,7 +926,11 @@ async function executeMcmcRun(opts: any): Promise<void> {
             fail: (): never => process.exit(1),
         });
         let initialHistory = built.initialHistory;
-        const { params, alphabet, ext, decodeChar, stkContent, finalTarget } = built;
+        const { params, alphabet, ext, decodeChar, stkContent, finalTarget, fixedLeafRows } = built;
+        // Fixed-alignment profile (--electric-monk): write each leaf's ORIGINAL input row back out
+        // (its gaps are wildcard observations internally and would otherwise print as residues).
+        const writeStockholm = (stk: string): string =>
+            fixedLeafRows ? restoreFixedLeafRows(stk, fixedLeafRows) : stk;
 
         // F1.6 — per-leaf annotation input data (static; consumed by downstream plugins such as the
         // phylogeography trait CTMC / MASCO, NOT part of the sequence likelihood).  Loaded HERE onto
@@ -1498,7 +1502,7 @@ async function executeMcmcRun(opts: any): Promise<void> {
                 const extraGF: Array<[string, string]> = haveLL
                     ? [['logL', result.logLikelihoodThinned[i].toString()]]
                     : [];
-                recs.push(historyToStockholm(result.sampledHistories[i], ext.alphabet, '-', '*', extraGF));
+                recs.push(writeStockholm(historyToStockholm(result.sampledHistories[i], ext.alphabet, '-', '*', extraGF)));
             }
             fs.writeFileSync(samplesPath, recs.join(''));
             if (!quiet) process.stderr.write(`Wrote ${recs.length} thinned samples to ${samplesPath}\n`);
@@ -1793,7 +1797,7 @@ async function executeMcmcRun(opts: any): Promise<void> {
         }
 
         // Output Stockholm
-        const outputStk = historyToStockholm(outputHistory, ext.alphabet);
+        const outputStk = writeStockholm(historyToStockholm(outputHistory, ext.alphabet));
         if (outputPath) {
             fs.writeFileSync(outputPath, outputStk);
             if (!quiet) process.stderr.write(`Output written to ${outputPath}\n`);

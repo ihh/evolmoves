@@ -98,6 +98,37 @@ function fixedAlignmentHistory(h: History): History {
     };
 }
 
+/** The input rows of the history's LEAVES (degree 1), keyed by taxon name — the immutable
+ *  fixed alignment that output must reproduce (see {@link restoreFixedLeafRows}). */
+function leafInputRows(h: History, rows: { name: string; row: string }[]): Map<string, string> {
+    const out = new Map<string, string>();
+    for (const { name, row } of rows) {
+        const node = h.nodeName.nameToNode.get(name);
+        if (node !== undefined && degree(node, h.tree) === 1) out.set(name, row);
+    }
+    return out;
+}
+
+/**
+ * Fixed-alignment output fix-up: replace each LEAF row of a Stockholm record (as written by
+ * `historyToStockholm`, one `name row` line per node) with that taxon's original input row.
+ * Under gaps-as-missing ingest a fixed gap is stored as a wildcard observation, which the generic
+ * writer cannot tell apart from a genuine ambiguity code and would print as a residue (`X`/`N`);
+ * the leaf alignment is immutable in this profile, so the input row IS the correct output.
+ * Tree, internal-node rows and `#=` markup are untouched.  A row whose width differs from the
+ * input (which the fixed profile never produces) is left as written.
+ */
+export function restoreFixedLeafRows(stk: string, fixedLeafRows: ReadonlyMap<string, string>): string {
+    return stk.split('\n').map((line) => {
+        if (line === '' || line.startsWith('#') || line.startsWith('//')) return line;
+        const sp = line.indexOf(' ');
+        if (sp <= 0) return line;
+        const input = fixedLeafRows.get(line.slice(0, sp));
+        return input !== undefined && input.length === line.length - sp - 1
+            ? `${line.slice(0, sp)} ${input}` : line;
+    }).join('\n');
+}
+
 /** Host sinks for the assembly: stderr writer + option-validation abort.  Both
  *  optional (defaults: no-op log, throwing fail) so a browser caller can omit
  *  them.  The CLI wires `{ log: process.stderr.write, fail: () => process.exit(1) }`. */
@@ -354,6 +385,11 @@ export interface BuiltRunInputs {
     stkContent: string;
     /** `--final-target` substitution-only swap target, or undefined. */
     finalTarget?: MCMCConfig['finalTarget'];
+    /** Fixed-alignment (gaps-as-missing, e.g. `--electric-monk`) runs only: each leaf's ORIGINAL
+     *  input row (gaps included) keyed by taxon name.  Internally those gaps are wildcard
+     *  observations, which the generic Stockholm writer would print as residues (`X`/`N`), so the
+     *  CLI restores these rows on output via {@link restoreFixedLeafRows}. */
+    fixedLeafRows?: Map<string, string>;
 }
 
 /**
@@ -445,6 +481,7 @@ export async function buildRunFromConfig(
     const gapsAsMissing = ingestGapsAsMissingActive(opts);
     const { ext, decodeChar, tokenizeRow } = tolerantInput(alphabet, strictInput, gapsAsMissing);
     let initialHistory: History;
+    let fixedLeafRows: Map<string, string> | undefined;
     if (inputFormat === 'stockholm' || inputFormat === 'fasta') {
         // Taxon identifiers are written into Newick trees (samples, final output, manifests); a name
         // containing Newick syntax would be re-read as tree structure, so reject it up front.
@@ -459,7 +496,10 @@ export async function buildRunFromConfig(
     }
     if (inputFormat === 'stockholm' && stockholmHasTree(stkContent)) {
         ({ history: initialHistory } = parseStockholm(stkContent, ext.alphabet, '-', decodeChar, tokenizeRow));
-        if (gapsAsMissing) initialHistory = fixedAlignmentHistory(initialHistory);
+        if (gapsAsMissing) {
+            initialHistory = fixedAlignmentHistory(initialHistory);
+            fixedLeafRows = leafInputRows(initialHistory, alignmentRows(stkContent, 'stockholm'));
+        }
         noteDegenerate(initialHistory, ext, quiet, log);
     } else if (inputFormat === 'stockholm' || inputFormat === 'fasta') {
         // No tree in the input — build a BioNJ starting tree from the alignment.
@@ -503,10 +543,12 @@ export async function buildRunFromConfig(
             // BioNJ estimates the guide tree using biological (ungapped) sequences.
             // For the fixed target, re-read the ORIGINAL columns with the tolerant
             // missing-data decoder; gap coordinates cannot be recovered from seqs.
-            const nodeRows = new Map(alignmentRows(body, format).map(({ name, row }) =>
+            const inputRows = alignmentRows(body, format);
+            const nodeRows = new Map(inputRows.map(({ name, row }) =>
                 [initialHistory.nodeName.nameToNode.get(name)!, row]));
             const { seqs } = parseMSA(nodeRows, ext.alphabet, '-', decodeChar, tokenizeRow);
             initialHistory = fixedAlignmentHistory({ ...initialHistory, seqs });
+            fixedLeafRows = leafInputRows(initialHistory, inputRows);
             noteDegenerate(initialHistory, ext, quiet, log);
         }
     } else {
@@ -536,5 +578,5 @@ export async function buildRunFromConfig(
         log('Warning: Input history failed validation\n');
     }
 
-    return { initialHistory, params, alphabet, ext, decodeChar, tokenizeRow, stkContent, finalTarget };
+    return { initialHistory, params, alphabet, ext, decodeChar, tokenizeRow, stkContent, finalTarget, fixedLeafRows };
 }
