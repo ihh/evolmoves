@@ -321,6 +321,7 @@ function extractTipData(parsed: ParsedBeastXML, warnings: string[]):
         }
     }
     const datesTSV = dateRows.length > 0 ? dateRows.join('\n') + '\n' : undefined;
+    if (datesTSV !== undefined) for (const note of parsed.dateNotes ?? []) warnings.push(note);
 
     let traitTSV: string | undefined;
     let traitName: string | undefined;
