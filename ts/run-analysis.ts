@@ -1586,7 +1586,10 @@ export async function buildAnalysisConfig(
                 || opts.growthCoalescentLogistic || opts.bdmm
                 // --trace-dashboard renders per-parameter scalar traces from the thinned `extra`s
                 // (pure additive storage ⇒ DB-neutral; the kernel is byte-identical when off).
-                || opts.traceDashboard),
+                || opts.traceDashboard
+                // --samples writes each draw's sampled model parameters into the posterior trace
+                // (issue #46, consumed by posterior-predictive) — the same pure additive storage.
+                || opts.samples),
             logScaleBound: scaleBound,
             maxInternalSeqLenRatio,
             maxSeqLength,

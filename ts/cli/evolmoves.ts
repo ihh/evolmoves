@@ -26,6 +26,10 @@ import { isGapToken } from '../gap-config';
 import { History, parseStockholm, historyToStockholm, isValidHistory, suppressDegree2Nodes } from '../history';
 import { extendedObservedAlphabet, decodeResidue, InputTolerance, ExtendedAlphabet } from '../iupac';
 import { TKF92Params, tkf92ParamsFromState } from '../tkf';
+import {
+    sampleParamGFFields, parseSampleParamGF, SIMULABLE_FACTOR_PLUGINS,
+    PARAM_UNSIMULABLE_TAG, PARAM_UNRECORDED_TAG,
+} from '../postproc/sample-params';
 import { BlockyRateMatrix } from '../submat';
 import { MCMCMoveWeights } from '../mcmc-runner';
 import { runMCMC, MCMCConfig, buildTargetConfig,
@@ -1494,10 +1498,24 @@ async function executeMcmcRun(opts: any): Promise<void> {
         if (samplesPath) {
             const recs: string[] = [];
             const haveLL = result.logLikelihoodThinned.length === result.sampledHistories.length;
+            // Issue #46: each record also carries its draw's sampled model parameters
+            // (`#=GF param.<slot> ...`, ts/postproc/sample-params.ts) so posterior-predictive can
+            // simulate from the posterior draw rather than the fixed -m model; plus refusal markers
+            // for an unsimulable plugin model / parameters sampled but not recorded.  A fixed-
+            // parameter base-model run carries no such slot ⇒ its records are unchanged.
+            const { factorPluginRegistry } = await import('../factor-registry');
+            const unsimulable = factorPluginRegistry
+                .filter(p => (opts as Record<string, unknown>)[p.flagKey] && !SIMULABLE_FACTOR_PLUGINS.has(p.name))
+                .map(p => p.cliFlag);
+            const paramsSampled = sampleParamGFFields(result.finalExtra).length > 0;
+            const haveExtras = result.sampledExtras?.length === result.sampledHistories.length;
             for (let i = abCut; i < result.sampledHistories.length; i++) {
                 const extraGF: Array<[string, string]> = haveLL
                     ? [['logL', result.logLikelihoodThinned[i].toString()]]
                     : [];
+                if (haveExtras) extraGF.push(...sampleParamGFFields(result.sampledExtras![i]));
+                else if (paramsSampled) extraGF.push([PARAM_UNRECORDED_TAG, '1']);
+                if (unsimulable.length > 0) extraGF.push([PARAM_UNSIMULABLE_TAG, unsimulable.join(',')]);
                 recs.push(historyToStockholm(result.sampledHistories[i], ext.alphabet, '-', '*', extraGF));
             }
             fs.writeFileSync(samplesPath, recs.join(''));
@@ -2602,10 +2620,47 @@ posteriorPredictiveCommand
         );
         const K = Karg > 0 ? Math.min(Karg, histories.length) : histories.length;
         const subset = histories.slice(0, K);
-        if (!quiet) process.stderr.write(`Running posterior-predictive on ${K} samples (rng seed=${seed})\n`);
+        // Issue #46: simulate each replicate from ITS posterior draw's model parameters (the
+        // `#=GF param.<slot>` lines the mcmc --samples writer records), folded onto the -m base
+        // model via the same extra→params resolution the sampler uses.  Refuse a trace we cannot
+        // honour rather than silently substituting the fixed -m model.
+        const paramsPerSample: TKF92Params[] = [];
+        let nWithParams = 0;
+        for (let i = 0; i < K; i++) {
+            let parsed: ReturnType<typeof parseSampleParamGF>;
+            try { parsed = parseSampleParamGF(records[i]); } catch (e) {
+                process.stderr.write(`Error: posterior sample ${i + 1}: ${(e as Error).message}\n`);
+                process.exit(1);
+            }
+            if (parsed.unsimulable !== undefined) {
+                process.stderr.write(`Error: the posterior trace was produced with a model the forward simulator cannot reproduce (${parsed.unsimulable}); posterior-predictive supports the base TKF92 model with sampled indel rates, GTR, site-class mixture, +G and +I only.\n`);
+                process.exit(1);
+            }
+            if (parsed.unrecorded) {
+                process.stderr.write(`Error: posterior sample ${i + 1} was drawn with sampled model parameters, but their values were not recorded in the trace; re-run mcmc with --samples as a single-chain run.\n`);
+                process.exit(1);
+            }
+            if (parsed.extra.size > 0) nWithParams++;
+            try {
+                paramsPerSample.push(parsed.extra.size > 0 ? tkf92ParamsFromState(parsed.extra, params) : params);
+            } catch (e) {
+                process.stderr.write(`Error: posterior sample ${i + 1}: cannot rebuild model parameters: ${(e as Error).message}\n`);
+                process.exit(1);
+            }
+        }
+        if (nWithParams > 0 && nWithParams < K) {
+            process.stderr.write(`Error: only ${nWithParams} of ${K} posterior samples carry sampled model parameters; the trace is inconsistent.\n`);
+            process.exit(1);
+        }
+        if (!quiet) {
+            process.stderr.write(`Running posterior-predictive on ${K} samples (rng seed=${seed})\n`);
+            process.stderr.write(nWithParams > 0
+                ? 'Using each sample\'s recorded model parameters (-m supplies the base model).\n'
+                : 'No sampled model parameters in the trace; using the -m model for every sample.\n');
+        }
         const summary = posteriorPredictiveCheck({
             observed, posteriorHistories: subset,
-            paramsPerSample: params,
+            paramsPerSample,
             rng: mersenneTwisterRNG(seed),
             maxSeqLength: maxLen,
         });
