@@ -252,16 +252,39 @@ export function logGapProb (
   const r = Util.exp(logT[D][D]);
   const gr = g*r;
   const z = gr > 0 ? h*q/(gr) : 0;   // self-loops g=t_II/r=t_DD underflow to 0 at extreme branch lengths → 0/0; z=0 ⇒ 2F1(·,0)=1 (no I/D interleaving), the correct limit
+  // Underflow guard (issue #48).  The prefactors below are products of transition
+  // probabilities formed in LINEAR space; at extreme branch lengths such a product
+  // can underflow to 0 (log → −∞) although every factor has a finite log.  The gap
+  // probability then reads −∞ while a single path through the same gap is finite —
+  // impossible, since the gap sum dominates each of its paths — and the caller's
+  // H-R becomes finite − (−∞) = +∞, then NaN.  So each product is logged directly
+  // only while it is a normal float (bit-identical to the previous code on every
+  // non-degenerate input); otherwise it is assembled as a sum of its factors' logs,
+  // read from the log-transition matrix itself wherever the linear value underflowed.
+  const lT = (u: StateIndex, v: StateIndex, lin: Real): Real => lin > 0 ? Util.log(lin) : logT[u][v];
+  const la = lT(X, Y, a), lb = lT(X, I, b), lc = lT(X, D, c);
+  const lf = lT(I, Y, f), lg = lT(I, I, g), lh = lT(I, D, h);
+  const lp = lT(D, Y, p), lq = lT(D, I, q), lr = lT(D, D, r);
+  const logProd = (prod: Real, logs: Real[]): Real =>
+    prod >= MIN_NORMAL_DOUBLE ? Util.log(prod) : logs.reduce((acc, x) => acc + x, 0);
+  // k·log(x) with k = 0 is exactly 0 — never 0·(−∞) = NaN when x underflowed.
+  const pow = (k: Integer, logx: Real): Real => k === 0 ? 0 : k * logx;
   if (i === 0) {
-    return j === 0 ? Util.log(a) : Util.log(b*f) + (j-1) * Util.log(g);
+    return j === 0 ? la : logProd(b*f, [lb, lf]) + pow(j-1, lg);
   } else if (j === 0)
-    return Util.log(c*p) + (i-1) * Util.log(r);
+    return logProd(c*p, [lc, lp]) + pow(i-1, lr);
 
-  return (j-1) * Util.log(g) + (i-1) * Util.log(r) + logSumExp(
-              [(j > 1 ? logHypergeom2F1(1-i,2-j,2,z) + Util.log(z*(j-1)*b*r*f) : -Infinity),
-               (logHypergeom2F1(1-i,1-j,1,z) + Util.log (b*h*p + c*q*f)),
-               (i > 1 ? logHypergeom2F1(2-i,1-j,2,z) + Util.log(z*(i-1)*c*g*p) : -Infinity)]);
+  const logZ = Util.log(z);
+  const cross = b*h*p + c*q*f;
+  const logCross = cross >= MIN_NORMAL_DOUBLE ? Util.log(cross) : logSumExp([lb + lh + lp, lc + lq + lf]);
+  return pow(j-1, lg) + pow(i-1, lr) + logSumExp(
+              [(j > 1 ? logHypergeom2F1(1-i,2-j,2,z) + logProd(z*(j-1)*b*r*f, [logZ, Util.log(j-1), lb, lr, lf]) : -Infinity),
+               (logHypergeom2F1(1-i,1-j,1,z) + logCross),
+               (i > 1 ? logHypergeom2F1(2-i,1-j,2,z) + logProd(z*(i-1)*c*g*p, [logZ, Util.log(i-1), lc, lg, lp]) : -Infinity)]);
 }
+
+/** Smallest positive normal IEEE-754 double; a product below it has lost precision (or is 0). */
+const MIN_NORMAL_DOUBLE = 2.2250738585072014e-308;
 
 /**
  * Samples a path from state X to state Y via a specified number of deletions and insertions.
@@ -331,8 +354,8 @@ export function initGapTracebackState(
     if (j === 0)
       return 1;
     // Compute probabilities for choosing delete or insert
-    const log_qDelete = logGapProb(hmm, X, D, I, D, i - 1, j) + Util.log(transitionMatrix[D][currentState]);
-    const log_qInsert = logGapProb(hmm, X, I, I, D, i, j - 1) + Util.log(transitionMatrix[I][currentState]);
+    const log_qDelete = logGapProb(hmm, X, D, I, D, i - 1, j) + (transitionMatrix[D][currentState] > 0 ? Util.log(transitionMatrix[D][currentState]) : logT[D][currentState]);
+    const log_qInsert = logGapProb(hmm, X, I, I, D, i, j - 1) + (transitionMatrix[I][currentState] > 0 ? Util.log(transitionMatrix[I][currentState]) : logT[I][currentState]);
     return Util.exp (log_qDelete - logSumExp ([log_qDelete, log_qInsert]));
   };
 

@@ -49,7 +49,7 @@ references** (grep `doc/`, `CLAUDE.md`, `README.md`, code comments) when you mov
 
 ## Current state (last updated 2026-09-26)
 
-The MCMC kernel is validated and the fast suite (`npm test`) is fully green (~2910 tests / 327 suites, ~5 min; `ledger-dynamodb-store` skips all its tests and can keep jest from exiting — kill it if the summary never prints).
+The MCMC kernel is validated and the fast suite (`npm test`) is fully green (~2930 tests / 330 suites, ~5 min; `ledger-dynamodb-store` skips all its tests and can keep jest from exiting — kill it if the summary never prints).
 Four env-dependent suites are now EXCLUDED from the default run (they failed on optional setup, never on kernel
 changes — the chronic "4 failed suites" noise): `benchmarks.test` (needs fixtures on disk), `ledger-sqlite-store`
 (needs the `better-sqlite3` native binding), `mcp-server` (needs the `@modelcontextprotocol/sdk` dev-dep), and
@@ -2087,6 +2087,11 @@ are fixed — listed so a stale note elsewhere doesn't send you chasing a zombie
   simplex), not a kernel bug; fixed by `sampleBranchLengthsPerReplicate` on `SBCConfig`.
 - **PruneGraft / AlignSubtree NaN H-R** — forward-density underflow; fixed by
   `safeLogSub` + forward-only guards (see "Complete and Tested" above).
+- **`logGapProb` linear-product underflow (issue #48, 2026-09-26)** — at extreme branch lengths the
+  transition-probability prefactors of `hmm.ts:logGapProb` underflowed to 0 in linear space, so a gap read
+  −∞ against a finite path density and the SPR/SPRA H-R became NaN. Products are now assembled from logs
+  when (and only when) the linear value is sub-normal — bit-identical otherwise. Gate `gap-prob-underflow.test.ts`.
+  (Chains with no branch-length prior can still drift to huge lengths; that is an improper target, not a bug.)
 - **displaceHistory no-op** — the recovery harness silently applied ZERO displacement
   after the async rollup (called async/tuple `PruneGraftAlign` as sync/object); fixed
   2026-06-10.  Any recovery / topology-mixing conclusion drawn from displaced-init runs
