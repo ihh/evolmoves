@@ -37,7 +37,7 @@ Most of it. Auditing the repo, only one rung is actually missing:
 |---|---|---|---|
 | **L0 · Align** | Sequence annealing → MSA, then BioNJ tree, then Fitch ancestral presence. `ts/fsa/pipeline.ts` (+ `bionj.ts`, `profile_nj.ts`, `amap.ts`, `fitch.ts`). | ms–s | **SHIPPED** — but only as an *internal warm-start step* for unaligned input. Not offered as a product. |
 | **L1 · Choose a model** | ML model selection: JC/K80/HKY/GTR + LG/WAG/JTT/Dayhoff × {base,+G,+I,+I+G}, ranked by AIC/AICc/BIC. Continuous params (κ, 5 GTR exchangeabilities, Γ α, p_inv, a global tree-length scale) maximised by coordinate-wise golden-section on one shared BioNJ tree. `ts/model-finder.ts`. | s | **SHIPPED** — pure/browser-safe, but **CLI-only** (not exported from `ts/browser.ts`). |
-| **L2 · ML point estimate** | Per-branch ML branch lengths + NNI hill-climbing on a fixed alignment. The RAxML/IQ-TREE rung. | s–min | **THE ONE REAL GAP.** See §2. |
+| **L2 · ML point estimate** | Per-branch ML branch lengths + NNI hill-climbing on a fixed MSA. The RAxML/IQ-TREE rung — and, in the variant that matters most here, **scored under TKF92 rather than Felsenstein alone**. | s–min | **THE ONE REAL GAP.** Already anticipated on the roadmap (the Dollo entry's closing line). See §2. |
 | **L3 · Substitution-only MCMC** | Fixed alignment, gaps as missing data, indel likelihood off ⇒ pure Felsenstein; tree topology, branch lengths and substitution parameters still sampled. The BEAST/MrBayes rung. `--electric-monk` (`ts/substmodels/electric-monk.ts`). | min | **SHIPPED.** Measured **≈3.2× faster per iteration** at L=159 (102 vs 327 ms/iter), and it is a **complexity-class** win — O(L) column-wise Felsenstein per iteration vs the joint sampler's O(L²) pairwise Forward DP — so the ratio grows ~O(L) with sequence length. |
 | **L4 · Joint MCMC** | Alignment and tree co-sampled; indel model on. The default, and the thing only EvolMoves does. | min–hr | **SHIPPED.** |
 
@@ -62,30 +62,54 @@ a modelling choice, so no user encounters it as *"the fast mode"*.
 
 Scope it tightly. This is not a competitor to RAxML; it is the warm-start-and-quick-answer rung.
 
-**v1 scope:** fixed alignment, fixed substitution model (whatever L1 chose), maximise lnL over
-(a) per-branch lengths by coordinate ascent, (b) topology by NNI hill-climbing until no NNI improves lnL.
-Report the ML tree, its lnL, and the per-branch optimised lengths.
+**Two variants, and the second is the one that matters for the ladder.**
 
-**What it reuses:** `precomputeFelsensteinParams` / `ColumnLogProb` (the same likelihood L3/L4 score),
-the `goldenMin` 1-D optimiser already in `model-finder.ts` (currently private — export it), and the
-canonical-order `enumerateNNIMoves`.
+- **L2a · Felsenstein-scored.** Fixed alignment, gaps as missing data, maximise lnL over per-branch
+  lengths (coordinate ascent) and topology (NNI hill-climbing until no NNI improves lnL). This is the
+  classic RAxML/IQ-TREE rung, and it is the exact point estimate corresponding to **L3** — same
+  likelihood, same treatment of gaps, so L2a → L3 is a clean "point estimate vs posterior" pair.
+- **L2b · TKF92-scored.** The same search, but each candidate tree scored under the **full TKF92
+  target** — the indel likelihood on, the MSA held fixed. *(Ian already anticipated this: the Dollo
+  roadmap entry, `doc/plans/roadmap.md`, closes with "also relevant to a fixed-MSA, TKF92-scored
+  RAxML-style tree search, where the presence reconstruction defines the objective.")*
+
+**L2b is what makes the ladder's central comparison exact rather than approximate.** L2a and L4
+maximise/sample *different* objectives, so "where does the ML tree sit in the posterior?" is a
+cross-model statement needing care. L2b and L4 share **one objective** — the same
+`makeTKFLogLikelihoodComponents`, the same `History` — so the ML point estimate and the posterior mode
+are estimates of the same thing, and the comparison in §3 becomes a statement about *Monte-Carlo and
+search error*, not about model mismatch. That is precisely the "same common modeling framework" claim,
+made cashable. It is also, as far as I can tell, a method no other tool implements.
+
+**The Dollo dependency is load-bearing for L2b, not incidental.** With the MSA fixed, TKF92 scores a
+*history*, which requires internal-node residue presence per column. The warm start currently imputes
+that with Fitch (`ts/fsa/fitch.ts:fitchPresence`), and Fitch permits regain — so a column with residues
+in two distant leaves can come back as two independent insertions, making the objective disagree with
+the input MSA's own homology statement. **For L2b the presence rule *is* part of the objective**, so
+the Dollo work is a prerequisite, not a nicety: the tree search would otherwise be optimising a
+quantity that silently re-interprets the user's alignment. Sequencing follows: Dollo first, then L2b.
+
+**What L2 reuses:** `precomputeFelsensteinParams` / `ColumnLogProb` (L2a) and
+`makeTKFLogLikelihoodComponents` (L2b) — the same likelihoods L3/L4 score; the `goldenMin` 1-D
+optimiser already in `model-finder.ts` (currently private — export it); and the canonical-order
+`enumerateNNIMoves`.
 
 **One real constraint, worth naming now:** `enumerateNNIMoves` lives in `ts/mcmc-runner.ts`, which is
-**not** browser-safe (it is explicitly excluded from the `ts/browser.ts` import closure). For L2 to run
-in EvolBrew, factor the pure enumeration into a browser-safe module and have `mcmc-runner` re-export it.
+**not** browser-safe (explicitly excluded from the `ts/browser.ts` import closure). For L2 to run in
+EvolBrew, factor the pure enumeration into a browser-safe module and have `mcmc-runner` re-export it.
 The canonical sorted order must be preserved exactly — it is load-bearing for checkpoint/resume
 bit-identicality ([[checkpoint-resume-safety-class]]) — so the gate is the existing trajectory goldens
 (`attachment-proposal-bit-identical`) staying byte-identical across the move.
 
-**Gates:** (i) on simulated data with a known tree, the ML topology recovers truth at high branch
-support; (ii) hill-climbing is monotone — lnL never decreases across an accepted NNI (a cheap, strong
-invariant); (iii) the ML lnL, scored through the *same* `computeLogSub`, is ≥ the lnL of the BioNJ
-starting tree; (iv) exported goldens pin the optimiser's output on a fixed fixture.
+**Gates:** (i) on simulated data with a known tree, the ML topology recovers truth; (ii) hill-climbing
+is monotone — the objective never decreases across an accepted NNI (cheap, strong); (iii) the ML score,
+computed through the *same* likelihood function the MCMC uses, is ≥ that of the BioNJ starting tree;
+(iv) for L2b specifically, the score of a given (tree, fixed MSA, presence) triple is **bit-identical**
+to what L4 reports for that same history — the pin that keeps "one objective" true rather than
+aspirational; (v) goldens pinning the optimiser's output on a fixed fixture.
 
-**Deferred, named:** SPR-level search, ML branch-length optimisation *with* the indel model on (an L2.5
-that has no counterpart in any other tool), bootstrap support, and ML-optimised base frequencies.
-
----
+**Deferred, named:** SPR-level search; ML optimisation of the indel parameters themselves (λ, μ, r)
+alongside the tree; bootstrap support; ML-optimised base frequencies.
 
 ## 3. The payoff: the ladder report
 
@@ -100,6 +124,9 @@ two or more rungs on **one manifest** and report what changed:
 - **Where the point estimate sits.** Score the L2 ML tree *under the L4 target density* and report its
   position in the posterior — is it inside the 95% credible set, and with what posterior probability?
   This is the direct, quantitative answer to *"was the quick answer good enough?"*, on this dataset.
+  With **L2b** (§2) this is exact: the ML search and the MCMC optimise and sample the *same* objective,
+  so the gap between them is search-and-Monte-Carlo error, not model mismatch. With L2a it is still
+  informative but must be read as a cross-model comparison.
 - **How much the alignment mattered.** Fraction of the fixed input alignment's columns recovered in the
   L4 MEA consensus, and the per-column support of those that were not. This measures EvolMoves' central
   scientific claim on the user's own data rather than asserting it.
@@ -185,7 +212,10 @@ AIC/BIC · ΔIC) with an **Apply winner** button that *drives the panel controls
 model, +Γ/+I toggles. The MEGA workflow, with code we already have and have already validated.
 
 ### M2 — L2, the ML point estimate · **M**
-See §2. The one genuinely missing rung; also the best warm start for L3/L4.
+See §2. The one genuinely missing rung, and the best warm start for L3/L4. Ship **L2a**
+(Felsenstein-scored) first — it is the point estimate matching L3 and needs no new machinery — then
+**L2b** (TKF92-scored) once the Dollo presence mode lands, since L2b is what makes the §3 comparison
+exact. Prerequisite: the Dollo warm-start entry in `doc/plans/roadmap.md`.
 
 ### M3 — The ladder report · **M** · the actual selling point
 See §3. Needs L2 to be interesting, but the L3-vs-L4 arm works today and could ship first as a
@@ -266,7 +296,8 @@ has an equivalent, and the UI currently never says so.
 1. **M1** (L1 in the browser) — biggest ratio; the code exists and is validated.
 2. **M0** (rigor selector) — makes the ladder visible using rungs that already ship.
 3. **M4** (Caption Expert) and **M5** (data-first) — make the first five minutes work.
-4. **M2** (L2 ML) — the one missing rung; unblocks the full ladder and the best warm start.
+4. **M2** (L2 ML) — the one missing rung; unblocks the full ladder and the best warm start. L2a first;
+   L2b after the Dollo presence mode, which is its prerequisite.
 5. **M3** (ladder report) — the differentiator. The L3-vs-L4 arm can ship before L2 exists.
 6. **M6**–**M11** as capacity allows.
 

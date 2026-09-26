@@ -184,6 +184,16 @@ vs later where it helps.
   two warm starts by initial TKF92 log-likelihood and burn-in length. Also relevant to a
   fixed-MSA, TKF92-scored RAxML-style tree search, where the presence reconstruction
   defines the objective.
+- **The quick→rigorous analysis ladder** (Ian, 2026-09-26) · *(M)* · ✗ open. Design proposal:
+  `doc/proposals/evolbrew-mega-lessons-ui.md`. The product framing is a continuum of methods sharing
+  ONE modeling framework — align (`ts/fsa/pipeline.ts`) → model selection (`ts/model-finder.ts`) →
+  **ML point estimate (the one missing rung)** → substitution-only MCMC (`--electric-monk`) → joint
+  MCMC — so a quick answer can be compared systematically to a rigorous one on the user's own data.
+  Four of the five rungs already ship; three are unsurfaced (L0 is an internal warm-start step, L1 is
+  CLI-only, `--electric-monk` is filed as an indel model rather than as the fast mode). The missing
+  rung's TKF92-scored variant is the fixed-MSA RAxML-style search named in the Dollo entry above, and
+  shares its presence-reconstruction prerequisite. Also proposes the cross-rung comparison report
+  (where the ML estimate sits in the posterior; how much alignment uncertainty moved the answer).
 
 **Later**
 - **F2.8 hierarchical / global-parameter SBC** (Inc-5) · *(M)*.
