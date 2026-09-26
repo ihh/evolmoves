@@ -107,6 +107,10 @@ describe('alphabet detection', () => {
     test('detectAlphabet: ambiguity N ignored, still DNA', () => {
         expect(detectAlphabet('>x\nACGTN\n', 'fasta')).toEqual(['A', 'C', 'G', 'T']);
     });
+    test('detectAlphabet: IUPAC ambiguity codes (R, Y, …) still DNA — issue #50', () => {
+        expect(detectAlphabet('>A\nACGTRY\n>B\nACGTAC', 'fasta')).toEqual(['A', 'C', 'G', 'T']);
+        expect(detectAlphabet('>A\n' + 'ACGT'.repeat(10) + 'RYSWKMBDHVN\n', 'fasta')).toEqual(['A', 'C', 'G', 'T']);
+    });
     test('detectAlphabet: U present → RNA', () => {
         expect(detectAlphabet('>x\nACGU\n', 'fasta')).toEqual(['A', 'C', 'G', 'U']);
     });

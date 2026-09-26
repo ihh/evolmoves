@@ -33,6 +33,7 @@ import { fitchPresence } from '../../ts/fsa/fitch';
 import { bionjHistoryFromAlignedMSA } from '../../ts/fsa/bionj-history';
 import { alphabetKind, autoPickProposalModel } from '../../ts/proposal-models';
 import { codonAlphabet } from '../../ts/substmodels/codon';
+import { classifyResidues } from '../../ts/alphabet-detect';
 
 export type DataFormat = 'stockholm' | 'fasta' | 'newick' | 'unknown';
 
@@ -111,8 +112,8 @@ export function splitCombinedFastaNewick(text: string): { fasta: string; newick?
 
 /** Collect the uppercase residue letters (A–Z) from the sequence rows of `text`, skipping format
  *  markup (FASTA `>` headers; Stockholm `#`/`//` lines and the leading name column) and gaps. */
-function residueLetters(text: string, format: DataFormat): Set<string> {
-    const chars = new Set<string>();
+function residueLetters(text: string, format: DataFormat): string[] {
+    const chars: string[] = [];
     for (const raw of text.split(/\r?\n/)) {
         const line = raw.trim();
         if (line.length === 0) continue;
@@ -128,22 +129,21 @@ function residueLetters(text: string, format: DataFormat): Set<string> {
         } else {
             continue;
         }
-        for (const c of seqPart.toUpperCase()) if (c >= 'A' && c <= 'Z') chars.add(c);
+        for (const c of seqPart.toUpperCase()) if (c >= 'A' && c <= 'Z') chars.push(c);
     }
     return chars;
 }
 
 /**
- * Auto-detect a reasonable alphabet from the sequence characters, used when the app is in
- * 'auto' mode: residues ⊆ {A,C,G,T} ⇒ DNA; ⊆ {A,C,G,U} ⇒ RNA; anything else ⇒ protein.  The
- * ambiguity code `N` is ignored when deciding (it is legal in nucleotide data and would otherwise
- * push a clean DNA set to protein).  An empty/degenerate residue set falls back to protein.
+ * Auto-detect a reasonable alphabet (DNA / RNA / protein) from the sequence characters, via the
+ * shared {@link classifyResidues} rule (`ts/alphabet-detect.ts`): nucleotide iff every residue is
+ * `ACGTU` or an IUPAC nucleotide ambiguity code AND ≥75% are `ACGTUN`; `U` without `T` ⇒ RNA.
+ * Anything else — and an empty residue set — falls back to protein.
  */
 export function detectAlphabet(text: string, format: DataFormat): Alphabet {
-    const core = new Set([...residueLetters(text, format)].filter((c) => c !== 'N'));
-    const subsetOf = (allowed: string) => [...core].every((c) => allowed.includes(c));
-    if (core.size > 0 && subsetOf('ACGT')) return parseAlphabet(ALPHABET_PRESETS.dna);
-    if (core.size > 0 && subsetOf('ACGU')) return parseAlphabet(ALPHABET_PRESETS.rna);
+    const kind = classifyResidues(residueLetters(text, format));
+    if (kind === 'dna') return parseAlphabet(ALPHABET_PRESETS.dna);
+    if (kind === 'rna') return parseAlphabet(ALPHABET_PRESETS.rna);
     return parseAlphabet(ALPHABET_PRESETS.protein);
 }
 

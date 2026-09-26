@@ -49,6 +49,7 @@ import {
     historyFromTreelessInput, alignmentRows, type DataFormat, type WarmInitModelParams,
 } from '../io/warm-init-input';
 import { FileResolver, fsFileResolver } from '../io/file-resolver';
+import { classifyResidues } from '../alphabet-detect';
 import { parseOptions } from '../options-spec';
 import { ingestGapsAsMissingActive } from '../factor-registry';
 // mcmc-runner statically imports `fs`; pull the finalTarget TYPE only (erased).
@@ -202,20 +203,27 @@ export function resolveAlphabet(spec: string): Alphabet {
     return parseAlphabet(spec);
 }
 
-/** Guess a single-character alphabet (dna | rna | protein) from a Stockholm alignment's residues, for
- *  the no-`-m`, no-`--alphabet` case. Any amino-acid-only letter ⇒ protein; U-without-T ⇒ rna; else dna.
- *  (Codon/token alphabets can't be told from DNA by residue set, so they need an explicit --alphabet.) */
+/** Guess a single-character alphabet (dna | rna | protein) from a Stockholm (or aligned FASTA)
+ *  alignment's residues, for the no-`-m`, no-`--alphabet` case, via the shared {@link classifyResidues}
+ *  rule (nucleotide iff every residue is `ACGTU`/IUPAC-nucleotide and ≥75% are `ACGTUN`; `U` without
+ *  `T` ⇒ rna).  An alignment with no residue letters defaults to dna.  (Codon/token alphabets can't be
+ *  told from DNA by residue set, so they need an explicit --alphabet.) */
 export function detectAlphabet(stkContent: string): string {
-    const letters = new Set<string>();
-    for (const line of stkContent.split(/\r?\n/)) {
-        if (!line || line.startsWith('#') || line.startsWith('//')) continue;
+    const rows: string[] = [];
+    const isFasta = detectInputFormat(stkContent) === 'fasta';
+    for (const raw of stkContent.split(/\r?\n/)) {
+        const line = raw.trim();
+        if (!line) continue;
+        if (isFasta) {
+            if (line.startsWith('>') || line.startsWith('(')) continue;   // header / pasted Newick
+            rows.push(line);
+            continue;
+        }
+        if (line.startsWith('#') || line.startsWith('//')) continue;
         const m = line.match(/^\S+\s+(.+)$/);   // "name   SEQ"
-        if (!m) continue;
-        for (const c of m[1].toUpperCase()) if (c >= 'A' && c <= 'Z') letters.add(c);
+        if (m) rows.push(m[1]);
     }
-    if ('DEFHIKLMPQRSVWY'.split('').some((c) => letters.has(c))) return 'protein';
-    if (letters.has('U') && !letters.has('T')) return 'rna';
-    return 'dna';
+    return classifyResidues(rows) ?? 'dna';
 }
 
 /** Build model parameters WITHOUT a -m file: the alphabet from `--alphabet`, the substitution matrix
