@@ -691,7 +691,8 @@ async function executeMcmcRun(opts: any): Promise<void> {
             setRequiredTier('wasm');
             if (!wasmAvailable()) {
                 process.stderr.write(
-                    `❌ EvolMoves: the WASM-accelerated kernel is unavailable (the ⚠ line above gives the cause), `
+                    `❌ EvolMoves: the WASM-accelerated kernel is unavailable (the ⚠ line above gives the cause).  `
+                    + `Build it with \`npm run build:wasm\` (needs a Rust toolchain and wasm-pack; see README "Installation"), `
                     + `or pass --allow-ts-fallback to run on the ~2× slower (bit-identical) TypeScript reference.\n`);
                 process.exit(1);
             }
