@@ -969,16 +969,25 @@ per-move cost is still the Felsenstein peel, per §2).
   offset from TS — strictly *less* faithful. Gates: `engine-logsub-parity` 185/185; probspace-WASM-traceback
   + `mcmc.test` 126/126 (the WASM `get_log_f` delegation is byte-identical ⇒ TS production align unchanged).
   My interim "REFUTED" was reading the +Γ *chain* gate not the *component* gate.
-  (1b) **REMAINING — the align-move CHAIN floor (~2–11e-14), CONFIRMED SEPARATE (not `align_nodes`).** The
-  `gtr-align` single-class chain (5.68e-14) + the mix-align chains are UNCHANGED by (1a). In `gtr-align`,
-  `freq` alone is exact (`gtr-freq`=0), `treeScale`/`branchSlide` exact (`movechain`=0) ⇒ the residual is
-  **alignBranch's** logHR; and since `align_nodes` (its rewind density) is now bit-exact, the floor is in
-  alignBranch's OTHER components — the **SamplePaths** peel density (`engine_sample_paths` /
-  `log_sampled_paths_prob`) OR the **newLL−curLL target-delta cancellation** on the REALIGNED column structure
-  (a logSub/logIndel bit-identity on evolved histories, same class as (2); branch-length moves keep the
-  alignment FIXED so their newLL−curLL cancels, but an align move re-associates the two `≈−69` sums). NEXT:
-  instrument one alignBranch move's logHR components (SamplePaths fwd/rev, AlignNodes fwd/rev, newLL−curLL)
-  engine-vs-TS to localize the ~e-14 term.
+  (1b) **★ The align/topology/treeScale/branchSlide CHAIN floor — ROOT CAUSE FOUND + FIXED 2026-09-26
+  (Ian-approved).** It was NOT the align proposal machinery: it was the TS runner's `evalLL =
+  makeTargetLogLikelihood` accumulating indel gap/marginal + substitution column terms into ONE INTERLEAVED
+  running sum, whose association differed from `computeLogSub + computeLogIndel` (the engine's
+  `engine_likelihood` form) by ~1e-14 on evolved histories. Systematic decomposition (after two wrong
+  guesses — align-logHR reassociation [no effect] and an exp(logAlpha) mismatch [refuted: treeScale-only
+  final BL bit-identical, maxULP=0]): the floor hit treeScale AND branchSlide (not only align moves) on
+  realigned histories, with all summands (`engine_log_sub/indel`, `align_nodes`, `SamplePaths`, the
+  Jacobian) bit-identical — decided by `makeTargetLogLikelihood(h) − (computeLogSub(h)+computeLogIndel(h)) =
+  2.842e-14`. **FIX** (`ts/mcmc.ts makeTargetLogLikelihood`): split into separate `logSub`/`logIndel`/
+  `logTrait` sums, canonicalize the base indel gap/marginal loops to SORTED order (matching `computeLogIndel`),
+  return `logSub + logIndel + logTrait` ⇒ at T=1 EXACTLY `computeLogSub + computeLogIndel` (Δ=0), so the
+  engine is bit-identical to the runner; hot-rung per-transition tempering preserved. Decision-preserving
+  golden re-baseline (branch-length-migration 0 moveType/0 accept mismatch, 6/30 logHR_bits shifted;
+  attachment-proposal 0/0, 4/40). **Result:** single-class chains (treeScale/branchSlide/alignBranch/gtr-align
+  protein) → `0.00e+0`; +Γ align/topology protein (alignBranch/reattachMtm/pruneGraft/nni) → `0.00e+0` (were
+  2.8–8.5e-14). Gates: `engine-logsub-parity` 185/185 + full fast suite green. **Residual (task #36 class,
+  all <1e-9):** alignNode/alignSubtree +Γ (3.5e-15–1.07e-14 — the SplitAndAlign MIDPOINT density has its OWN
+  association layer, a further chunk); engine-mixed chain (5.7–8.2e-14, dominated by those); DNA-4 logSub (2).
   (2) **DNA-4 small-tree, mixture-logSub (~1.4–2.8e-14):**
   the mixture `logSumExp` reduction hits a ULP boundary on that one fixture — possibly an association-order
   match, possibly irreducible. Diagnosis: `doc/findings/rust-port-loghr-exact-zero-diagnosis-2026-09-26.md`.

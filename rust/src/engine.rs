@@ -3144,7 +3144,12 @@ fn align_branch_move(
     // Reverse SamplePaths density of phi_mx on the rebuilt history (no draws).
     let log_rev = log_sampled_paths_prob(&[bk], u, &h_prime, &[(bk, phi_mx)], lambda, mu, r_frag);
     let new_ll = engine_likelihood(&h_prime, q, pi, lambda, mu, r_frag, sub.mix);
-    let mut log_hr = (log_h2 - log_h1) + log_rev - log_fwd + (new_ll - *cur_ll);
+    // logHR ASSOCIATION matched to TS `ts/mcmc.ts` AlignSubtree (line ~2349): TS does
+    // `logHR = logProposalRatio;  logHR += logRev − logFwd + logTargetPrime − logTargetHistory;`
+    // i.e. `(log_h2 − log_h1) + (((log_rev − log_fwd) + new_ll) − cur_ll)`.  All summands are already
+    // bit-identical to TS (align_nodes / SamplePaths / likelihood); matching the GROUPING removes the
+    // last-ULP summation-association floor (Phase-1: no discrepancy too small).
+    let mut log_hr = (log_h2 - log_h1) + (((log_rev - log_fwd) + new_ll) - *cur_ll);
     // Forward-density underflow guard (AlignSubtree): reject a degenerate forward proposal.
     if !log_h1.is_finite() || !log_fwd.is_finite() {
         log_hr = f64::NEG_INFINITY;

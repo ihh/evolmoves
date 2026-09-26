@@ -1008,7 +1008,15 @@ export function makeTargetLogLikelihood(
   // returns the identical value a miss would compute), so it is always on.
   const branchExpCache: BranchExpCache | undefined = branchExpInner(memoParamsKey(params.sub));
   return async (history: History): Promise<Real> => {
-    let logLikelihood = 0;
+    // logSub / logIndel / logTrait are accumulated in SEPARATE canonical-order sums and combined
+    // as `logSub + logIndel + logTrait` at the very end.  This is BIT-IDENTICAL to
+    // `computeLogSub + computeLogIndel` (which the Rust engine's `engine_likelihood` matches) at
+    // T=1.  A single INTERLEAVED accumulator (the pre-2026-09-26 form) mixed indel and substitution
+    // terms into one running total whose summation ASSOCIATION differed from `computeLogSub +
+    // computeLogIndel` by ~1e-14 on evolved histories — the align/topology/treeScale chain-logHR
+    // floor (all move targets flow through this evalLL).  Separating the two sums removes it AND
+    // the within-TS inconsistency (evalLL had disagreed with computeLogSub+computeLogIndel).
+    let logIndel = 0;
     // #145B: indel side.  A pluggable target with scope substitution+indel
     // overrides the whole pair-HMM + marginal-length block; it returns the
     // UNTEMPERED indel log-L and we apply 1/T_indel outside (same convention as
@@ -1038,31 +1046,41 @@ export function makeTargetLogLikelihood(
       if (indelOverride !== undefined) {
         const T_ind = getTempIndel(params);
         const invT_indel = T_ind === 1 ? 1 : 1 / T_ind;
-        logLikelihood += invT_indel * await indelOverride(history, params, config?.boundExtra ?? new Map());
-        if (Number.isNaN(logLikelihood)) {
+        logIndel += invT_indel * await indelOverride(history, params, config?.boundExtra ?? new Map());
+        if (Number.isNaN(logIndel)) {
           throw new Error(`makeTargetLogLikelihood indel-pairhmm override returned NaN for a history with ${[...history.tree].length} branches`);
         }
       } else {
-        for (const [branch, alignment] of history.pairwise) {
+        // CANONICAL branch-key order (content-derived, resume-safe, tier-matched) — the SAME sort as
+        // computeLogIndel; NOT the `pairwise` Map's insertion order (build-history-dependent, and it
+        // diverges from the Rust engine's canonical order).
+        const branchesSorted = [...history.pairwise.keys()].sort((a, b) => a - b);
+        for (const branch of branchesSorted) {
           const [m, n] = parseBranch(branch);
+          const alignment = history.pairwise.get(m, n)!;
           // transitionsOnly: logPairAlignGapProb reads only the transition matrix
           // (gap probs); skip the substitution emission build (exp_Qt → logMatch),
           // the per-branch bottleneck for site-class mixtures (C60: ~30 ms/branch).
           const jointHMM = new TKF92JointPairHMM(params, history.branchLength.get(branch)!, true);
           const seqLen_m = history.seqLen.get(m)!;
           const seqLen_n = history.seqLen.get(n)!;
-          logLikelihood += logPairAlignGapProb(jointHMM, alignment, seqLen_m, seqLen_n);
+          logIndel += logPairAlignGapProb(jointHMM, alignment, seqLen_m, seqLen_n);
         }
         const T_indel = getTempIndel(params);
-        for (const n of GetTreeNodes(history.tree)) {
+        // CANONICAL node-id order (same rationale) for the marginal-length correction sum.
+        const nodesSorted = [...GetTreeNodes(history.tree)].sort((a, b) => a - b);
+        for (const n of nodesSorted) {
           const deg = degree(n, history.tree);
           if (deg <= 1) continue;
-          logLikelihood -= (deg - 1) * tkf92MarginalLengthLogProb(
+          logIndel -= (deg - 1) * tkf92MarginalLengthLogProb(
             history.seqLen.get(n)!, params.indel, T_indel,
           );
         }
       }
     }
+    // Substitution + trait accumulate in their OWN sums; combined with logIndel at the end.
+    let logSub = 0;
+    let logTrait = 0;
     const msa = BuildMSA(history);
     const nodes = Array.from(GetTreeNodes(history.tree));
     const rootNode = canonicalRootOf(nodes);   // stable content-determined root (was Set-order-dependent nodes[last] — resume-unsafe)
@@ -1086,7 +1104,7 @@ export function makeTargetLogLikelihood(
     if (traitOverride !== undefined) {
       const T_trait = params.temperatures?.get('trait') ?? params.temperature ?? 1;
       const invT_trait = T_trait === 1 ? 1 : 1 / T_trait;
-      logLikelihood += invT_trait * await traitOverride(history, params, config?.boundExtra ?? new Map());
+      logTrait += invT_trait * await traitOverride(history, params, config?.boundExtra ?? new Map());
     }
     // F5.5 framework extension C (likelihood-factor override registry):
     // if a term has registered an override for the substitution
@@ -1111,23 +1129,24 @@ export function makeTargetLogLikelihood(
     if (subOverride !== undefined || coupOverride !== undefined) {
       const extraArg = config?.boundExtra ?? new Map();
       if (subOverride !== undefined) {
-        logLikelihood += invT_sub * await subOverride(history, params, extraArg);
+        logSub += invT_sub * await subOverride(history, params, extraArg);
       } else {
         // Defensive: a coupling-excess override without a sub override would mean
         // the base substitution factor was not overridden — score it the default way.
-        logLikelihood += invT_sub * await felsensteinMSALogLikelihoodAsync(history, params.sub, rootNode, msa, prefels);
+        logSub += invT_sub * await felsensteinMSALogLikelihoodAsync(history, params.sub, rootNode, msa, prefels);
       }
       if (coupOverride !== undefined) {
         const T_coup = getTempCoup(params);
         const invT_coup = T_coup === 1 ? 1 : 1 / T_coup;
         if (invT_coup !== invT_sub) {
-          logLikelihood += (invT_coup - invT_sub) * await coupOverride(history, params, extraArg);
+          logSub += (invT_coup - invT_sub) * await coupOverride(history, params, extraArg);
         }
       }
-      if (Number.isNaN(logLikelihood)) {
+      const total = logSub + logIndel + logTrait;
+      if (Number.isNaN(total)) {
         throw new Error(`makeTKFLogLikelihood substitution-felsenstein/coupling-excess override returned NaN for a history with ${[...history.tree].length} branches`);
       }
-      return logLikelihood;
+      return total;
     }
     // FBD sampled ancestors (`\secref{fbdsa}`): a degree-2 observed-internal node
     // is peeled as `(observed emission) × (peel from descendant)`.  The TS
@@ -1164,15 +1183,19 @@ export function makeTargetLogLikelihood(
           v = ColumnLogProb(ColumnResidues(col, history.seqs), col, history.tree, prefels, rootNode);
           colCache.store(key, v);
         }
-        logLikelihood += invT_sub * v;
+        logSub += invT_sub * v;
       }
     } else {
-      logLikelihood += invT_sub * await felsensteinMSALogLikelihoodAsync(history, params.sub, rootNode, msa, prefels);
+      logSub += invT_sub * await felsensteinMSALogLikelihoodAsync(history, params.sub, rootNode, msa, prefels);
     }
-    if (Number.isNaN(logLikelihood)) {
+    // Combine the SEPARATE sums as (logSub + logIndel + logTrait).  At T=1, no override, no trait
+    // this is EXACTLY computeLogSub + computeLogIndel (same canonical orders, same 2-term association)
+    // ⇒ bit-identical to the Rust engine's engine_likelihood.
+    const total = logSub + logIndel + logTrait;
+    if (Number.isNaN(total)) {
       throw new Error(`makeTKFLogLikelihood returned NaN for a history with ${[...history.tree].length} branches`);
     }
-    return logLikelihood;
+    return total;
   };
 }
 

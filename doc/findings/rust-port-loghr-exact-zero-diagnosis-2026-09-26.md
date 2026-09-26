@@ -119,17 +119,42 @@ Two Phase-1 fixes landed, both bit-neutral to accepts (185/185 parity + full fas
    126/126 (the WASM `get_log_f` delegation is byte-identical ⇒ TS production align unchanged). **My interim
    "REFUTED" was a MEASUREMENT ERROR** — I'd read only the +Γ *chain* gate (dominated by the separate floor
    below), not the single-class *component* gate.
-   **REMAINING — the align-move CHAIN floor (~2–11e-14), CONFIRMED SEPARATE (not `align_nodes`):** the
-   `gtr-align` single-class chain (5.68e-14) and the mix-align chains are UNCHANGED by this conversion. In
-   `gtr-align`, `freq` alone is exact (`gtr-freq`=0) and `treeScale`/`branchSlide` are exact (`movechain`=0),
-   so the residual is **alignBranch's** logHR — and since `align_nodes` (its rewind density) is now bit-exact,
-   the floor is in alignBranch's OTHER components: the **SamplePaths** peel density (`engine_sample_paths` /
-   `log_sampled_paths_prob`) OR the **newLL−curLL target-delta catastrophic cancellation** on the REALIGNED
-   column structure (a logSub/logIndel bit-identity on evolved histories — the same class as the DNA-4
-   mixture-logSub item below; note branch-length moves keep the alignment FIXED so their newLL−curLL cancels
-   exactly, but an align move changes the column structure so the two `≈−69` sums associate differently).
-   NEXT: instrument one alignBranch move's logHR components (SamplePaths fwd/rev, AlignNodes fwd/rev,
-   newLL−curLL) engine-vs-TS to localize which carries the ~e-14. Full record: rust-port.md §18 [D-ulp].
+## The align/topology/treeScale/branchSlide CHAIN floor — ROOT CAUSE FOUND + FIXED (2026-09-26)
+
+**The chain-logHR floor was NOT in the align proposal machinery at all — it was the TS runner's `evalLL`
+using a different summation ASSOCIATION than the engine's likelihood.** A systematic per-move decomposition
+(after two wrong guesses — the align-logHR-assembly association [changed, no effect] and an `exp(logAlpha)`
+transcendental mismatch [refuted: treeScale-only final branch lengths were bit-identical, maxULP=0]):
+
+- The floor appeared on **treeScale AND branchSlide** (not just align moves) when the chain started from an
+  evolved/realigned history — but the pure movechain from the INITIAL history was `0.00e+0`.
+- `engine_log_sub`, `engine_log_indel`, `align_nodes`, `SamplePaths`, and the treeScale Jacobian `hr` were
+  ALL bit-identical per history. Yet the move's `logHR = hr + (newLL − curLL)` differed by 2.842e-14 —
+  impossible unless a summand differed.
+- **The decisive measurement:** `makeTargetLogLikelihood(h) − (computeLogSub(h) + computeLogIndel(h)) =
+  2.842e-14` on evolved histories. TS's runner uses `evalLL = makeTargetLogLikelihood`, which accumulated
+  indel gap terms (per branch), marginal terms (per node), AND substitution column terms into ONE
+  interleaved running accumulator. `computeLogSub + computeLogIndel` (and the engine's `engine_likelihood =
+  log_sub_history + log_indel_history`) accumulate two SEPARATE sums added at the end. Same summands,
+  different association ⇒ ~1e-14 on evolved histories where the two `≈−69` partial sums round differently.
+  Within TS this meant `evalLL` disagreed with `computeLogSub+computeLogIndel` by ~1e-14 — a latent
+  inconsistency; the interleaved indel loops were ALSO non-canonical (Map/Set insertion order, a
+  resume-safety smell the `computeLogIndel` fix had already addressed in ITS copy but not here).
+
+**FIX (`ts/mcmc.ts makeTargetLogLikelihood`, Ian-approved 2026-09-26):** split the single accumulator into
+separate `logSub` / `logIndel` / `logTrait` sums, canonicalize the base indel gap/marginal loops to sorted
+order (matching `computeLogIndel`), and return `logSub + logIndel + logTrait`. At T=1/no-override/no-trait
+this is EXACTLY `computeLogSub + computeLogIndel` (`makeTargetLogLikelihood − (computeLogSub+computeLogIndel)
+= 0.00e+0`), so the engine is now bit-identical to the runner. Hot-rung tempering (per-transition indel)
+is preserved. Decision-preserving golden re-baseline: branch-length-migration (30 records, 0 moveType/0
+accept mismatch, 6 logHR_bits shifted) + attachment-proposal (40 records, 0/0, 4 shifted).
+
+**Result** (`engine-logsub-parity` 185/185, full fast suite green): the SINGLE-CLASS chains
+(treeScale/branchSlide/alignBranch/gtr-align protein) → `0.00e+0`; the +Γ align/topology protein chains
+(alignBranch/reattachMtm/pruneGraft/nni) → `0.00e+0` (were 2.8–8.5e-14). **Residuals that REMAIN**
+(all pass <1e-9, task #36 class): alignNode/alignSubtree +Γ (3.5e-15–1.07e-14 — the SplitAndAlign midpoint
+density has its OWN association layer, not the LL); the full engine-mixed chain (5.7–8.2e-14, dominated by
+those); and DNA-4 small-tree logSub/logIndel (1.4–4.3e-14, item 2 below). Full record: rust-port.md §18.
 2. **DNA-4 small-tree, mixture-logSub gates (~1.4–2.8e-14):** the mixture `logSumExp` reduction hits a ULP
    boundary on that one fixture where protein does not — possibly an association-order match, possibly
    irreducible. Lower priority. Tracked in `doc/plans/rust-port.md` §15 [D-ulp], not as a GitHub issue.
