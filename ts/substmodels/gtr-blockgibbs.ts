@@ -18,8 +18,8 @@ import { LogTargetTerm, Operator, ChainState, StateSlot, EffectClass } from '../
 import { type Move } from '../moves/move';
 import { type MoveDescriptor } from '../moves/move-descriptor';
 import { Real , Util } from '../mathutil';
-import { holmesRubinEStepAuto } from '../wasm/holmes-rubin-wasm';
-import { HolmesRubinStats, holmesRubinGtrMixtureEStep } from './holmes-rubin';
+import { holmesRubinEStepAuto, holmesRubinGtrMixtureEStepAuto } from '../wasm/holmes-rubin-wasm';
+import { HolmesRubinStats } from './holmes-rubin';
 import { DenseRateMatrix, BlockyRateMatrix, RateMatrix } from '../submat';
 import { History } from '../history';
 import { logDirichletDensity } from './gtr';
@@ -69,7 +69,10 @@ function foldedStats(h: History, extra: Map<string, StateSlot>, base: TKF92Param
   const ga = (extra.get('rates.gammaAlpha')?.value as Real[]) ?? NO_SLOT;
   const iv = (extra.get('rates.invariantFraction')?.value as Real[]) ?? NO_SLOT;
   const gk = (extra.get('rates.gammaK')?.value as Real[]) ?? NO_SLOT;
-  const stats = eStep([h, exArr, frArr, ga, iv, gk], () => holmesRubinGtrMixtureEStep(h, subCur as BlockyRateMatrix, subBase));
+  // Route the mixture E-step to the WASM engine (bit-identical to the engine's move-time E-step; the TS-JS
+  // orchestration differs by ~1e-14 — task #42 Class C).  Falls back to the TS reference when WASM absent.
+  const alpha = ga.length ? ga[0] : 0, kClasses = gk.length ? gk[0] : 1, pInv = iv.length ? iv[0] : 0;
+  const stats = eStep([h, exArr, frArr, ga, iv, gk], () => holmesRubinGtrMixtureEStepAuto(h, subCur as BlockyRateMatrix, subBase, alpha, kClasses, pInv));
   return { subBase, stats };
 }
 

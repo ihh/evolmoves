@@ -1603,6 +1603,21 @@ pub fn engine_holmes_rubin_estep_flat(history_json: &str, q_row_major: &[f64], p
     }
 }
 
+/// P2 (GTR × +Γ/+I mixture) — the engine-side POOLED Holmes-Rubin E-step from a serialized History + BASE
+/// generator + mixture params, flat `[Ti(A) ‖ rootOcc(A) ‖ Nij(A·A row-major)]` (length `A·(A+2)`) — the
+/// mixture analogue of [`engine_holmes_rubin_estep_flat`].  TS `gtr-blockgibbs.ts foldedStats` routes the
+/// MIXTURE E-step here (instead of the TS-JS `holmesRubinGtrMixtureEStep`) so the freqBlockGibbs proposal
+/// is bit-identical to the engine — the TS-JS orchestration (columnEigContribs peel + pooling) differs by
+/// f64 round-off (~1e-14) from the Rust one even with an identical eigenbasis (task #42 Class C).  The
+/// single-class E-step already runs entirely in the WASM kernel; this closes the mixture gap.
+#[wasm_bindgen]
+pub fn engine_holmes_rubin_estep_gtrmix(history_json: &str, q_row_major: &[f64], pi: &[f64], alpha: f64, k: usize, p_inv: f64) -> Vec<f64> {
+    match serde_json::from_str::<crate::engine::HistoryData>(history_json) {
+        Ok(d) => crate::engine::engine_holmes_rubin_estep_gtrmix_flat(&d, q_row_major, pi, alpha, k, p_inv),
+        Err(_) => vec![],
+    }
+}
+
 /// P2 engine (D3) — the carried-CLV attachment SCORE for pruning `(j,x)` and regrafting
 /// onto edge `(l,n)`: `scoreEdge(l,n)` (β-less carried-homology substitution logSub).  The
 /// Rust port of `ts/carried-clv.ts makeCarriedCLVScorer(base,j,x,params).scoreEdge(l,n)`

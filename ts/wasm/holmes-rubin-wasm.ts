@@ -16,11 +16,11 @@
  * differences do not perturb the result.  f64 throughout: parity ~1e-9.
  */
 import { getWasmModuleSync } from './wasm-loader';
-import { History, BuildMSA } from '../history';
+import { History, BuildMSA, serializeHistoryData } from '../history';
 import { ColumnNodes, ColumnResidues } from '../msa';
 import { Node, Children, makeBranchKey, GetTreeNodes } from '../tree';
-import { DenseRateMatrix } from '../submat';
-import { holmesRubinEStep, HolmesRubinStats, chooseRoot } from '../substmodels/holmes-rubin';
+import { DenseRateMatrix, BlockyRateMatrix } from '../submat';
+import { holmesRubinEStep, holmesRubinGtrMixtureEStep, HolmesRubinStats, chooseRoot } from '../substmodels/holmes-rubin';
 import { recordTier } from '../tier-usage';
 
 interface WasmModule {
@@ -135,4 +135,49 @@ export function holmesRubinEStepAuto(history: History, sub: DenseRateMatrix): Ho
     const rootOcc = Array.from({ length: A }, () => out[p++]);
     const Nij = Array.from({ length: A }, () => Array.from({ length: A }, () => out[p++]));
     return { logL, Nij, Ti, rootOcc };
+}
+
+interface WasmMixModule {
+    engine_holmes_rubin_estep_gtrmix(j: string, q: Float64Array, pi: Float64Array, alpha: number, k: number, p_inv: number): Float64Array;
+}
+function tryLoadWasmMix(): WasmMixModule | null {
+    const mod = getWasmModuleSync() as unknown as Partial<WasmMixModule> | null;
+    return mod && typeof mod.engine_holmes_rubin_estep_gtrmix === 'function' ? (mod as WasmMixModule) : null;
+}
+
+/**
+ * MIXTURE (+Γ / +I) Holmes-Rubin E-step, WASM-accelerated when available, else the TS reference
+ * {@link holmesRubinGtrMixtureEStep}.  Routes the WHOLE pooled E-step (per-class eigenbasis peel +
+ * responsibility-weighted accumulation + pooling) into the SAME Rust kernel the engine's move-time E-step
+ * uses — so `gtr-blockgibbs.ts foldedStats` (and thus the freqBlockGibbs proposal) is BIT-IDENTICAL to the
+ * engine.  The TS-JS orchestration (`columnEigContribs`) and the Rust one differ by f64 round-off (~1e-14)
+ * even with an identical eigenbasis (mathjs eig / accumulation order), which surfaced as the gtr-mix
+ * freqBlockGibbs residual (task #42 Class C: rootOcc → alpha_fwd → pi_new → new_ll).  The single-class
+ * E-step already routes to WASM; this closes the mixture gap.  `baseDense` = the BASE (unscaled) GTR
+ * generator; `(alpha, k, pInv)` = the rate-mixture params (from the `rates.*` slots).
+ */
+export function holmesRubinGtrMixtureEStepAuto(
+    history: History, blocky: BlockyRateMatrix, baseDense: DenseRateMatrix, alpha: number, k: number, pInv: number,
+): HolmesRubinStats {
+    const mod = forceTsFallback ? null : tryLoadWasmMix();
+    if (!mod) {
+        recordTier('felsenstein', 'ts');
+        return holmesRubinGtrMixtureEStep(history, blocky, baseDense);
+    }
+    recordTier('felsenstein', 'wasm');
+    const A = baseDense.getSize();
+    const pi = baseDense.getEqmProbs();
+    const Mq = baseDense.getMatrix();
+    const q = new Float64Array(A * A);
+    for (let i = 0; i < A; i++) for (let j = 0; j < A; j++) q[i * A + j] = Mq.get([i, j]) as number;
+    const out = mod.engine_holmes_rubin_estep_gtrmix(serializeHistoryData(history), q, Float64Array.from(pi), alpha, k, pInv);
+    if (!out || out.length < A * (A + 2)) {   // malformed ⇒ fall back to the TS reference
+        return holmesRubinGtrMixtureEStep(history, blocky, baseDense);
+    }
+    // unpack [Ti(A), rootOcc(A), Nij(A*A row-major)] (no logL — the pooled stats don't need it here)
+    let p = 0;
+    const Ti = Array.from({ length: A }, () => out[p++]);
+    const rootOcc = Array.from({ length: A }, () => out[p++]);
+    const Nij = Array.from({ length: A }, () => Array.from({ length: A }, () => out[p++]));
+    return { logL: 0, Nij, Ti, rootOcc };
 }

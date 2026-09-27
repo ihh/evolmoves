@@ -1160,3 +1160,26 @@ export function MakeEnvelope(
     return FullEnvelope(Lx, Ly, hmm.getNumStates());
   }
 }
+
+/** Serialize a {@link History} to the JSON the Rust engine's `HistoryData` deserializes (via serde) —
+ *  `{edges, branch_length, seq_len, seqs, pairwise}`, each keyed by the CANONICAL (lo,hi) branch order.
+ *  Used to route a whole-history kernel (e.g. the mixture Holmes-Rubin E-step) into the WASM engine so it
+ *  is bit-identical to the engine's own move-time computation.  `serde_json` (float_roundtrip) parses the
+ *  branch-length f64s to the same bits TS holds. */
+export function serializeHistoryData(h: History): string {
+  const edges: number[][] = [];
+  const branchLength: [number, number, number][] = [];
+  const pairwise: { lo: number; hi: number; pairs: number[][] }[] = [];
+  for (const bk of h.tree) {
+    const [lo, hi] = parseBranch(bk);
+    edges.push([lo, hi]);
+    branchLength.push([lo, hi, h.branchLength.get(bk)!]);
+    const al = h.pairwise.get(lo, hi);
+    pairwise.push({ lo, hi, pairs: al ? al.getPairs().map(([x, y]) => [x, y]) : [] });
+  }
+  const seqLen: [number, number][] = [];
+  for (const [n, l] of h.seqLen) seqLen.push([n, l]);
+  const seqs: [number, number[]][] = [];
+  for (const [n, s] of h.seqs) seqs.push([n, [...s]]);
+  return JSON.stringify({ edges, branch_length: branchLength, seq_len: seqLen, seqs, pairwise });
+}

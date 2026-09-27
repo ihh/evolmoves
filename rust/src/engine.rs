@@ -771,6 +771,20 @@ pub fn engine_holmes_rubin_estep_flat(d: &HistoryData, q: &[f64], pi: &[f64]) ->
     out
 }
 
+/// The POOLED mixture Holmes-Rubin E-step as flat `[Ti(A) ‖ rootOcc(A) ‖ Nij(A·A row-major)]` — the
+/// production entry TS `foldedStats` routes the mixture E-step to (so it is bit-identical to the engine's
+/// own move-time E-step).  Mirrors [`engine_holmes_rubin_estep_flat`] for the mixture.
+pub fn engine_holmes_rubin_estep_gtrmix_flat(d: &HistoryData, q: &[f64], pi: &[f64], alpha: f64, k: usize, p_inv: f64) -> Vec<f64> {
+    let h = History::from_data(d);
+    let mix = MixtureCfg { p_inv, gamma_alpha: alpha, gamma_k: k };
+    let r = engine_holmes_rubin_estep_gtrmix(&h, q, pi, &mix);
+    let mut out = Vec::with_capacity(pi.len() * (pi.len() + 2));
+    out.extend_from_slice(&r.ti);
+    out.extend_from_slice(&r.root_occ);
+    out.extend_from_slice(&r.nij);
+    out
+}
+
 /// IMMUTABLE +I/+Γ move config (weights, slide σ, prior params, term-presence flags).  `Copy` so it
 /// rides in [`SubModel`] through every move without borrow-threading.  `has_invariable`/`has_gamma`
 /// mirror the TS `terms[]` presence (a term contributes its op to the pool even at weight 0), so the

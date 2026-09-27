@@ -67,8 +67,56 @@ find the divergent sub-sum, canonicalize THAT order on both tiers (gated C>1 ⇒
 firewalled by the reverse-E-step ⇒ no accept-decision change, DB preserved). Do NOT "reuse holmesRubinEStep"
 (it is column-summed with the per-class normalizer and cannot carry the per-column γ_c responsibility).
 
-## Execution order
-A first (highest leverage — one lossless-key change kills all DNA-4 target-logSub manifestations; TS + engine
-key in lockstep; rebuild; re-baseline goldens). Then B + C (each: add export, pin sub-sum on evolved history,
-canonicalize both tiers, rebuild, validate). Probe files: `ts/__tests__/_diag_res{A,B,C}_*.test.ts` +
-`_diag_verify{A,C}_*.test.ts`.
+## Class C — RESOLVED (2026-09-27): the mixture Holmes-Rubin E-step ORCHESTRATION ran in TS-JS, not Rust
+
+**The earlier "FULLY TRACED — augmented-peel per-column association ULP" conclusion in this file was WRONG**
+(it even recommended a fix — canonicalize the augmented-root logSumExp on both tiers — that would NOT have
+worked). It is a textbook instance of [[machine-precision-residual-is-a-canary]]: a probe that reported a
+component "matches (0.000e+0)" had the WRONG inputs, so the real divergence was mis-attributed. Recording the
+correction so the wrong root cause does not mislead later.
+
+**What the misleading probe got wrong.** The "mixture Holmes-Rubin E-step pooled stats: 0.000e+0 over 60
+histories" probe compared TS-orchestration vs the engine on `baseQ` — where they happen to agree. But the
+freqBlockGibbs E-step at move #23 runs on the move's PROPOSED generator, and there the TS-JS orchestration
+(`columnEigContribs` peel + responsibility-weighted eigenbasis accumulation + pooling in `holmes-rubin.ts`)
+diverged ~1 ULP from the engine's Rust orchestration (same eigenbasis; different accumulation
+implementation). That ~1e-15 in `alphaFwd = uniformizationAlpha(stats)` propagated through the Dirichlet
+draw `proposeFreqSubSimplex(piCur, B, S, alphaFwd, rng)` → a ~1e-15-different `pi_new` → a ~1e-14-different
+`new_ll` (the mixture logSub under the proposed generator). The dual-tier probe correctly localized the
+divergence to `new_ll`, but wrongly blamed the shared augmented peel — `new_ll` diverged because its INPUT
+`pi_new` had already diverged upstream in the E-step, not because the peel associates differently.
+
+**Actual root (the canary pattern, same class as Class A):** the SINGLE-CLASS Holmes-Rubin E-step already
+ran entirely in the Rust WASM kernel (`holmesRubinEStepAuto`), but the MIXTURE E-step orchestration ran in
+TS-JS (`holmesRubinGtrMixtureEStep`) while the engine ran it in Rust (`hr_estep_gated →
+engine_holmes_rubin_estep_gtrmix`) — two numerically-different implementations of the same quantity, the ULP
+floor between them the residual.
+
+**Fix (VERIFIED 0.00e+0 by the gate, not asserted):** route the whole mixture E-step to the SAME Rust kernel
+the engine uses. `engine_holmes_rubin_estep_gtrmix_flat` (engine.rs) + a `#[wasm_bindgen]`
+`engine_holmes_rubin_estep_gtrmix(history_json, q, pi, alpha, k, p_inv)` (wasm_api.rs) — reconstructs the
+History from `serializeHistoryData` (ts/history.ts) and calls the IDENTICAL internal
+`engine_holmes_rubin_estep_gtrmix(&h, q, pi, &mix)` the move-time `hr_estep_gated` calls. TS
+`holmesRubinGtrMixtureEStepAuto` (ts/wasm/holmes-rubin-wasm.ts) routes `foldedStats` (gtr-blockgibbs.ts) to
+it, falling back to the TS reference when WASM is absent. Bit-identical by construction (same code, same
+inputs — q/pi already bit-identical, proven by the single-class E-step already achieving 0). **Result: all 6
+`engine-gtr-mix` cases (`+Γ`/`+I+Γ` × DNA-4/protein-6/protein-8) now maxHRΔ = 0.00e+0**; full
+`engine-logsub-parity` 185/185; goldens unchanged (no mixture-golden touches the sampled-GTR path). The
+engine's own move-time E-step is UNCHANGED ⇒ engine perf preserved; TS's mixture E-step gets faster (Rust
+kernel instead of JS orchestration). The rejected "canonicalize the augmented peel" fix would have
+re-baselined every mixture golden AND not addressed the true (E-step orchestration) source.
+
+## Class B — alignSubtree protein-8 rewind proposal-density (OPEN, 2.13e-14)
+
+Still open after A + C. `engine-alignsubtree protein-8` = 2.13e-14 (DNA + protein-6 = 0); target ratio Δ=0,
+so the residual is entirely in the alignSubtree PROPOSAL ratio at move 11. Same family as the now-closed
+classes: a TS-vs-Rust numerical floor in the realign proposal density (`SplitAndAlign`/`AlignNodes` reverse
+density). Also visible on the mix-align topology movers (`reattachMtm +Γ` protein-8 2.84e-14, `pruneGraft +Γ`
+1.42e-14). Correct next step (learning from Class C): do NOT guess the sub-op from a probe that matches on
+convenient inputs — capture the EXACT move-11 proposal state and diff the reverse-density orchestration
+(likely another TS-JS-vs-Rust orchestration seam, not an association-order in a shared kernel), then fix at
+the source and VERIFY the gate hits 0.00e+0 before claiming.
+
+## Execution order (updated)
+A DONE (lossless key, committed). C DONE (route mixture E-step to WASM, verified 0.00e+0). B next.
+Diagnostic probe still on disk: `ts/__tests__/_diag_resB_alignsubtree.test.ts`.
