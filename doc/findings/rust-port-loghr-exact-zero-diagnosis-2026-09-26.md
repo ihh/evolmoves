@@ -209,8 +209,21 @@ protein-6 2.84e-14 > DNA-4 7.11e-15 — magnitude-scaling, the FP-association si
   the per-trial proposal densities (logProbAlignFwd / logProbMidFwd / logQ pendant-multiplier) evaluated on
   the specific reattach trials — none of which feeds the accept DECISION (0 mismatches).
 
-**Next step (needs a WASM-rebuild diagnostic cycle):** a Rust breakdown export returning
-reattach_weight's sub-terms per trial, compared to TS on identical trials, to pin whether it's the
-`log_sum_exp` reduction (engine `log_sum_exp` vs TS `logSumExp`: max-selection + Σ association on K terms of
-magnitude ~−69) or a per-trial proposal density. Given logLHPrime is proven bit-identical (non-masking), this
-is a pure FP-association tail on the auxiliary-MH proposal weight. Tracked in `doc/plans/rust-port.md` §15/§18.
+**Cheap code-inspection leads — ALL EXHAUSTED (each bit-identical between tiers):**
+- `log_sum_exp` (engine) vs `logSumExp` (TS): STRUCTURALLY identical — same max, same left-fold `Σ exp(x−max)`
+  in array order from 0, same `max + log(Σ)`, same fdlibm exp/ln. Trial weights arrive in the same
+  (rng-determined) order ⇒ not the source.
+- `reattach_weight` assembly == TS `reattachWeight` (same `(logLHPrime − logProbAlignFwd) + prior +
+  destLiftSum − logProbMidFwd − logQ` left-to-right).
+- `log_a` assembly == TS `logA = logZF − logZR + logAttach + hook` (hook=0 both).
+- `log_bl_prior` (both tiers sum in sorted-BranchKey order — canonicalized to match).
+- `logLHPrime` = logSub+logIndel: `0.00e+0` on 120 evolved+realigned histories.
+
+**⇒ Residual isolated to a per-trial ALIGN-DENSITY value** (logProbAlignFwd = SamplePaths, logProbMidFwd =
+SampleMidpoint, or destLiftSum = AlignNodes-lift) on the SPECIFIC reattach-trial inputs — the same densities
+that are `0.00e+0` on their static-fixture component gates but may hit an association boundary on a
+particular trial's sampled path/midpoint. **Next step needs a WASM-rebuild diagnostic cycle:** a Rust
+breakdown export returning reattach_weight's per-trial sub-terms, compared to TS on identical trials, to pin
+which density (and whether — like `align_nodes` — a log→probspace conversion closes it). Given logLHPrime is
+proven bit-identical, this is a pure FP-association tail on the auxiliary-MH proposal weight with 0 accept
+impact. Tracked in `doc/plans/rust-port.md` §15/§18 (task #36).
