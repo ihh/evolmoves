@@ -14,6 +14,8 @@
 // MUST be the first import: makes the WASM kernel loadable under ESM on every Node version (before
 // `mathutil`/`detmath` bind their transcendentals at module load).  See ts/wasm/node-preload.ts.
 import '../wasm/node-preload';
+// Informational invocations select a non-probing backend before any compute imports evaluate.
+import './informational';
 import { Util } from '../mathutil';
 import { Command } from 'commander';
 import * as fs from 'fs';
@@ -392,6 +394,9 @@ export function readManifest(manifestPath: string, fileResolver: FileResolver = 
     }
     const raw = fileResolver(manifestPath);
     const parsed = JSON.parse(raw);
+    const isRecord = (value: unknown): value is Record<string, unknown> =>
+        value !== null && typeof value === 'object' && !Array.isArray(value);
+    if (!isRecord(parsed)) throw new Error(`Invalid manifest at ${manifestPath}: expected an object.`);
     if (parsed.manifestVersion !== 1) {
         throw new Error(
             `Manifest at ${manifestPath} has manifestVersion=${parsed.manifestVersion}, expected 1`,
@@ -401,6 +406,37 @@ export function readManifest(manifestPath: string, fileResolver: FileResolver = 
         throw new Error(
             `Manifest at ${manifestPath} has command='${parsed.command}', only 'mcmc' supported`,
         );
+    }
+    for (const field of ['options', 'inputs', 'outputs'] as const) {
+        if (!isRecord(parsed[field])) {
+            throw new Error(`Invalid manifest at ${manifestPath}: required field '${field}' must be an object.`);
+        }
+    }
+    const inputs = parsed.inputs as Record<string, unknown>;
+    const outputs = parsed.outputs as Record<string, unknown>;
+    for (const [field, value, nullable] of [
+        ['inputs.inputAbsPath', inputs.inputAbsPath, false],
+        ['inputs.modelAbsPath', inputs.modelAbsPath, true],
+        ['outputs.outputAbsPath', outputs.outputAbsPath, true],
+        ['outputs.traceAbsPath', outputs.traceAbsPath, true],
+    ] as const) {
+        if (typeof value !== 'string' && !(nullable && value === null)) {
+            throw new Error(`Invalid manifest at ${manifestPath}: '${field}' must be a string${nullable ? ' or null' : ''}.`);
+        }
+    }
+    for (const field of ['inputData', 'modelData'] as const) {
+        if (inputs[field] !== undefined && typeof inputs[field] !== 'string') {
+            throw new Error(`Invalid manifest at ${manifestPath}: 'inputs.${field}' must be a string.`);
+        }
+    }
+    for (const [field, contentKey] of [['leafAnnotationAbsPaths', 'path'], ['leafAnnotationData', 'content']] as const) {
+        const entries = inputs[field];
+        if (entries === undefined) continue;
+        if (!Array.isArray(entries) || entries.some((entry) => !isRecord(entry)
+            || typeof entry.feature !== 'string' || entry.feature.trim() === ''
+            || typeof entry[contentKey] !== 'string')) {
+            throw new Error(`Invalid manifest at ${manifestPath}: 'inputs.${field}' must be an array of objects with a nonempty string 'feature' and string '${contentKey}'.`);
+        }
     }
     // #159: reject option keys the `mcmc` command does not register, so a stale /
     // hand-authored manifest can't silently no-op a misspelled flag.
@@ -414,7 +450,7 @@ export function readManifest(manifestPath: string, fileResolver: FileResolver = 
             `Valid keys: ${[...valid].sort().join(', ')}.`,
         );
     }
-    return parsed as RunManifest;
+    return parsed as unknown as RunManifest;
 }
 
 // ============================================================
@@ -743,6 +779,14 @@ async function executeMcmcRun(opts: any): Promise<void> {
         // single-option clamps stay here (§8.3).  `cfg` reproduces the previous
         // inline parseInt / parseFloat / enum-fallback / `!!` exactly.
         const cfg = parseOptions(opts) as unknown as McmcOptions;
+        // parseInt accepts partial strings and returns NaN for other invalid inputs.
+        // Validate the original value as well, before any run or output side effects.
+        if (!Number.isSafeInteger(cfg.iterations) || cfg.iterations <= 0 ||
+            Number(opts.iterations ?? cfg.iterations) !== cfg.iterations) {
+            process.stderr.write('Error: --iterations must be a positive finite integer.\n');
+            process.exit(1);
+            return;
+        }
 
         // --weights: load calibrated cross-class weights (from `calibrate-weights --emit-weights`).
         // Set the raw class-weight flags that were NOT explicitly passed, BEFORE buildAnalysisConfig
@@ -985,10 +1029,6 @@ async function executeMcmcRun(opts: any): Promise<void> {
         }
         if (modelPath && !fs.existsSync(modelPath)) {
             process.stderr.write(`Error: Model file not found: ${modelPath}\n`);
-            process.exit(1);
-        }
-        if (iterations <= 0) {
-            process.stderr.write(`Error: --iterations must be positive\n`);
             process.exit(1);
         }
         if (thinning <= 0) {

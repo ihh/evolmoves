@@ -81,6 +81,7 @@ export const treePriorRegistry: TreePriorDescriptor[] = [
         // (M10) serial/dated tree prior — needs dated (fossil / through-time) tips via --dates, else every
         // tip is age 0 and the through-time-sampling model is degenerate at launch.
         requiresInput: ['dates'],
+        inputLeafAnnotations: { dates: 'sampling.date' },
         optionKeys: ['fbdDiversificationPrior', 'fbdSerialRatePrior', 'fbdSamplingFraction', 'fbdRootPrior', 'fbdRemovalProb', 'weightFbdDiversification', 'weightFbdTurnover', 'weightFbdSerialRate', 'weightFbdSa'],
         impliesTimeTreeMessage: '--fbd implies --time-tree (Mode-2): the fossilised birth-death prior scores node times (serial tip ages via --dates).',
         parameters: [
@@ -111,6 +112,7 @@ export const treePriorRegistry: TreePriorDescriptor[] = [
         outputs: ['timed-tree', 'trajectory'],
         // (M10) serial (through-time-sampling) tree prior — requires dated tips via --dates.
         requiresInput: ['dates'],
+        inputLeafAnnotations: { dates: 'sampling.date' },
         optionKeys: ['bdskyIntervals', 'bdskyChangeTimes', 'bdskyRho', 'bdskyReSd', 'bdskyDeltaPrior', 'bdskyRootPrior', 'weightBdskyRe', 'weightBdskyDelta', 'weightBdskySamplingProportion'],
         impliesTimeTreeMessage: '--bdsky implies --time-tree (Mode-2): the birth-death skyline scores node times (serial tip ages via --dates).',
         parameters: [
@@ -141,6 +143,7 @@ export const treePriorRegistry: TreePriorDescriptor[] = [
         outputs: ['timed-tree', 'trajectory'],
         // (M10) serial (through-time-sampling) tree prior — requires dated tips via --dates.
         requiresInput: ['dates'],
+        inputLeafAnnotations: { dates: 'sampling.date' },
         optionKeys: ['bdsirIntervals', 'bdsirPopulation', 'bdsirSampleN', 'bdsirR0Mean', 'bdsirR0Sd', 'bdsirDeltaPrior', 'bdsirRho', 'bdsirRootPrior', 'weightBdsirR0', 'weightBdsirDelta', 'weightBdsirSamplingProportion', 'weightBdsirN'],
         impliesTimeTreeMessage: '--bdsir implies --time-tree (Mode-2): the birth-death-SIR prior scores node times (serial tip ages via --dates).',
         parameters: [
@@ -175,6 +178,7 @@ export const treePriorRegistry: TreePriorDescriptor[] = [
         outputs: ['timed-tree', 'trajectory'],
         // (M10) serial (through-time-sampling) tree prior — requires dated tips via --dates.
         requiresInput: ['dates'],
+        inputLeafAnnotations: { dates: 'sampling.date' },
         optionKeys: ['phydynPopulation', 'phydynSampleN', 'phydynR0Mean', 'phydynR0Sd', 'phydynGammaPrior', 'phydynOriginPrior', 'phydynSubsteps', 'weightPhydynR0', 'weightPhydynGamma', 'weightPhydynOrigin', 'weightPhydynN'],
         impliesTimeTreeMessage: '--phydyn implies --time-tree (Mode-2): the PhyDyn SIR coalescent scores node times (serial tip ages via --dates).',
         parameters: [
@@ -210,6 +214,7 @@ export const treePriorRegistry: TreePriorDescriptor[] = [
         requiresLeafAnnotations: ['phylogeography.deme'],
         requiresBinaryTree: true,
         requiresInput: ['dates'],
+        inputLeafAnnotations: { dates: 'sampling.date' },
         requiredOptionKeys: ['seirPhydynDemeData'],
         optionKeys: ['seirPhydynDemeData', 'seirPhydynDemes', 'seirPhydynPopulation', 'seirPhydynSampleN', 'seirPhydynR0Mean', 'seirPhydynR0Sd', 'seirPhydynGammaPrior', 'seirPhydynOriginPrior', 'seirPhydynMigPrior', 'seirPhydynSubsteps', 'weightSeirPhydynR0', 'weightSeirPhydynGamma', 'weightSeirPhydynOrigin', 'weightSeirPhydynMig', 'weightSeirPhydynN'],
         groupNotes: [{
@@ -257,6 +262,7 @@ export const treePriorRegistry: TreePriorDescriptor[] = [
         outputs: ['timed-tree'],
         // (M10) serial (through-time-sampling) tree prior — requires dated tips via --dates.
         requiresInput: ['dates'],
+        inputLeafAnnotations: { dates: 'sampling.date' },
         optionKeys: ['epiinfRho', 'epiinfSubsteps', 'epiinfReMean', 'epiinfReSd', 'epiinfDeltaPrior', 'epiinfRootPrior', 'weightEpiinfRe', 'weightEpiinfDelta', 'weightEpiinfSamplingProportion'],
         impliesTimeTreeMessage: '--epiinf implies --time-tree (Mode-2): the EpiInf stochastic-epidemic prior scores node times (serial tip ages via --dates).',
         parameters: [
@@ -336,6 +342,7 @@ export const treePriorRegistry: TreePriorDescriptor[] = [
         requiresBinaryTree: true,
         // (M10) structured serial (through-time-sampling) tree prior — requires dated tips via --dates.
         requiresInput: ['dates'],
+        inputLeafAnnotations: { dates: 'sampling.date' },
         optionKeys: ['bdmmDemeData', 'bdmmIntervals', 'bdmmChangeTimes', 'bdmmRho', 'bdmmReSd', 'bdmmDeltaPrior', 'bdmmMigPrior', 'bdmmRootPrior', 'bdmmSkylineDelta', 'bdmmSkylineS', 'bdmmSkylineMig', 'bdmmOriginFreq', 'bdmmOriginFreqAlpha', 'weightBdmmRe', 'weightBdmmDelta', 'weightBdmmSamplingProportion', 'weightBdmmMigration', 'weightBdmmOriginFreq'],
         // (M8) --bdmm-deme-data (leaf→type TSV) is REQUIRED for the run (CLI refuses without it, cli:1313).
         requiredOptionKeys: ['bdmmDemeData'],

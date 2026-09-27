@@ -17,7 +17,7 @@ const INFERRED_OUTPUTS = new Set(['scalar-posterior', 'site-quantity', 'node-qua
 
 export function SelectedModelPanel({
     registry, substClaimed, indelClaimed, activeDescriptors, sel,
-    usingModelFile, autoDetect, substModel, modelPath, alphaKind,
+    usingModel, autoDetect, substModel, modelPath, alphaKind,
     gpuPolicy, setGpuPolicy,
 }: {
     registry: RegistryFile;
@@ -25,7 +25,7 @@ export function SelectedModelPanel({
     indelClaimed: boolean;
     activeDescriptors: PluginDescriptor[];
     sel: ModelSelection;
-    usingModelFile: boolean;
+    usingModel: boolean;
     autoDetect: boolean;
     substModel: string;
     modelPath: string;
@@ -38,7 +38,7 @@ export function SelectedModelPanel({
     // Name the ACTUAL base substitution model that will run (mirrors the Substitution panel), so the
     // summary is concrete — a `-m` file basename, "auto-detected", or the chosen/default built-in.
     const resolvedSubstName = (() => {
-        if (usingModelFile) return `model file ${modelPath.trim().split(/[/\\]/).pop() || '(-m)'}`;
+        if (usingModel) return modelPath.trim() ? `model file ${modelPath.trim().split(/[/\\]/).pop()}` : `inline model JSON (${alphaKind})`;
         if (autoDetect) return 'auto-detected from your data';
         const m = (substModel ? proposalModelByName(substModel) : undefined) ?? autoPickProposalModel(alphaKind);
         return m ? m.displayName : 'built-in';

@@ -378,8 +378,15 @@ interface PluginDescriptor {
                                         //   "the branches on which a site's rate shifts").  Falls back to
                                         //   the generic OUTPUT_TYPE_TABLE description when omitted.
   operators?: { name: string; defaultWeight: number }[];
+  requiresInput?: string[];             // shared option inputs, e.g. ['dates']
+  inputLeafAnnotations?: Record<string, string>; // alternatives, e.g. { dates: 'sampling.date' }
   requiresLeafAnnotations?: string[];   // e.g. ['phylogeography.deme']
 }
+
+// A required shared input accepts either a nonblank option value or nonblank inline
+// leafAnnotationData matching inputLeafAnnotations[key]. Without that optional mapping,
+// the option remains required. The run's annotation loader validates the content later;
+// this metadata only declares how to satisfy composition.
 
 interface ParameterDescriptor {         // a sampled parameter's STATISTICAL type
   name: string;                         // canonical slot name

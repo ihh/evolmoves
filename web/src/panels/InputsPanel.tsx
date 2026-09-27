@@ -45,19 +45,20 @@ function ExampleLoader({ onLoad }: { onLoad: (ex: WorkedExample) => void }) {
 
 /** Manual-entry body for a prepared file (model JSON / tip dates): a content textarea whose content is
  *  embedded INLINE in the manifest — no file to download, and no path needed on the run machine. */
-function PreparedFileEntry({ file, placeholder }: { file: PreparedFile; placeholder: string }) {
+function PreparedFileEntry({ file, placeholder, label, active }: { file: PreparedFile; placeholder: string; label: string; active: boolean }) {
     return (
         <div className="prepared-entry">
             <div className="dropzone">
                 <textarea
                     className="data-textarea prepared-textarea"
+                    aria-label={label}
                     value={file.content}
                     spellCheck={false}
                     onChange={(e) => file.setContent(e.target.value)}
                     placeholder={placeholder}
                 />
             </div>
-            {file.hasContent && (
+            {file.hasContent && active && (
                 <p className="run-hint">Embedded directly in <code>manifest.json</code> — no file to ship.</p>
             )}
         </div>
@@ -81,6 +82,7 @@ export function InputsPanel({ sources, datesPath, setDatesPath, datesRequired, s
     const [exampleNonce, setExampleNonce] = useState(0);
     const loadExample = (ex: WorkedExample) => {
         alignment.setPrimary(ex.fasta);
+        setInputPath('');
         setAlphabet(ex.alphabet);
         setExampleNonce((n) => n + 1);
     };
@@ -106,6 +108,7 @@ export function InputsPanel({ sources, datesPath, setDatesPath, datesRequired, s
                     treeText={alignment.treeText} setTreeText={alignment.setTreeText}
                     showTree={alignment.showTree}
                     result={alignment.result}
+                    active={inputPath.trim() === ''}
                 />
             </SourceInput>
 
@@ -114,12 +117,12 @@ export function InputsPanel({ sources, datesPath, setDatesPath, datesRequired, s
                 path={datesPath} onPath={setDatesPath}
                 onFile={dates.onFile}
                 accept=".tsv,.txt,.csv"
-                error={datesRequired && datesPath.trim() === ''}
+                error={datesRequired && datesPath.trim() === '' && !dates.hasContent}
                 hint={datesRequired
                     ? 'Required by the selected dated/serial tree prior — without it every tip is age 0 and the run is degenerate. TSV: leaf name → decimal-year date.'
                     : 'TSV: leaf name → decimal-year sampling date. Needed for dated / serially-sampled tree priors.'}
             >
-                <PreparedFileEntry file={dates} placeholder={'Paste TSV rows — one per line:\nleafA\t2019.5\nleafB\t2020.1'} />
+                <PreparedFileEntry file={dates} label="Tip dates TSV" active={datesPath.trim() === ''} placeholder={'Paste TSV rows — one per line:\nleafA\t2019.5\nleafB\t2020.1'} />
             </SourceInput>
 
             <SourceInput
@@ -129,7 +132,7 @@ export function InputsPanel({ sources, datesPath, setDatesPath, datesRequired, s
                 accept=".json"
                 hint="You can safely leave this blank if you are using one of the preset models, which is the default if your alphabet is set to auto-detect (see under Substitution Model, below)."
             >
-                <PreparedFileEntry file={model} placeholder={'Paste model JSON — the alphabet, substitution matrix, and indel rates…'} />
+                <PreparedFileEntry file={model} label="Model parameters JSON" active={modelPath.trim() === ''} placeholder={'Paste model JSON — the alphabet, substitution matrix, and indel rates…'} />
             </SourceInput>
 
             <PathField label="Output (optional)" value={outputPath} onChange={setOutputPath} placeholder="/path/to/out.stk" />

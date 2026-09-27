@@ -135,15 +135,17 @@ the multiple alignment under the TKF92 indel model, and additionally supports:
 - **BEAST2 interoperability** — the `evolmoves import <xml>` subcommand converts a BEAST2 XML
   analysis into a runnable EvolMoves run-manifest + sidecars (wrapping `ts/io/beast-import.ts`),
   mapping BEAST tree priors (coalescent / exponential- & logistic-growth / Yule / birth-death /
-  FBD / BDSKY / Mascot, including generic `StructuredCoalescent` with an extracted deme trait), substitution + site models (GTR/HKY/JC, +Γ, +I, codon GY94, FUBAR,
-  branch-site), clocks and MRCA calibrations to the corresponding CLI flags; warnings and
+  FBD / BDSKY / BDMM / Mascot, including generic `StructuredCoalescent` with an extracted deme trait), substitution + site models (GTR/HKY, +Γ, +I, codon GY94,
+  identifiable foreground branch/branch-site models), clocks and MRCA calibrations to the corresponding CLI flags; warnings and
   unsupported constructs are always surfaced (never silently dropped). Imports retain joint alignment
   sampling; use `--electric-monk` with `mcmc`, or set `options.electricMonk` to `true` in
   the imported manifest before `launch`, for fixed alignment with the indel likelihood off.
   Fixed columns are preserved with a supplied tree or a tree-less BioNJ warm start.
   A library of worked example
   configs (`doc/examples/beast/`) and an honest compatibility matrix
-  (`doc/beast-compatibility-matrix.md`).
+  (`doc/beast-compatibility-matrix.md`). BDMM imports wire extracted leaf types;
+  BDSIR/PhyDyn and custom datatypes carry explicit unsupported-conversion guidance.
+  Fixed JC69/protein selectors and per-site selection still require manual review.
 - **Runs in the browser** — the same MCMC kernel compiles to WASM and runs client-side, no
   server required. **EvolBrew** (evolbrew.org) is a web app built on this: a live run
   dashboard, a post-run results/analysis view (consensus MSA + consensus tree + diagnostics +
@@ -152,7 +154,10 @@ the multiple alignment under the TKF92 indel model, and additionally supports:
   **linked MSA↔structure view** (react-msaview) where hovering an alignment column spotlights the
   mapped structure residue and vice-versa (lazy-loaded so its heavy JBrowse/MUI graph never touches
   the entry bundle), and an optional crowdsourcing **ledger** — contribute idle browser compute to a
-  shared chain and merge results with other contributors.
+  shared chain and merge results with other contributors. Inline tip-date TSV and
+  model JSON are validated and used by the browser run. An active file path takes
+  precedence over retained pasted content and requires a CLI launch. Configuration
+  stays locked until Reset; results survive optional viewer loading failures.
 
 New models are added as **plugins** (`LogTargetTerm`s); see `doc/plugin-author-guide.md`.
 

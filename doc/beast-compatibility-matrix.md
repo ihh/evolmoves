@@ -3,15 +3,18 @@
 Which BEAST2 XML constructs the converter (`ts/io/beast-import.ts`,
 `beastToEvolMoves`) maps onto EvolMoves CLI flags, and what it can't map.
 
-Status legend:
+Last checked against the converter and option registry: **2026-09-27**.
+
+Status legend (automatic conversion, not the entire library surface):
 
 - **✓ full** — a faithful, shipped EvolMoves equivalent.
 - **~ partial** — mapped to a close-but-not-identical EvolMoves model, or
   mapped with a caveat (a superset, a re-parameterisation, a default the user
   should review). The converter emits a **warning**.
-- **✗ unsupported** — no EvolMoves equivalent; the converter records it in
-  `conversion.unsupported` (**never silently dropped**) and, where a sensible
-  fallback exists, uses it with a warning.
+- **✗ unsupported** — automatic conversion cannot reproduce the construct.
+  A manual EvolMoves equivalent may exist; the notes distinguish it from the
+  converter's output. Recognized unsupported models are recorded in
+  `conversion.unsupported`; a fallback does not make the conversion faithful.
 
 **A structural difference, stated once:** EvolMoves **co-samples the multiple
 sequence alignment jointly with the tree**; BEAST takes a **fixed** alignment.
@@ -35,7 +38,7 @@ Conversely, EvolMoves's alignment uncertainty is a capability BEAST lacks.
 | `dataType="nucleotide" / "aminoacid" / "codon"` | alphabet family | ✓ | Normalised; drives substitution mapping. |
 | Multiple `<data>` partitions | one partition per run | ~ | Uses the first; warns. Run the converter per partition, or `--families` for a joint fit. |
 | `<data idref=…>` reference (no sequences) | — | ✓ | Correctly ignored (not treated as a second alignment). |
-| `dataType="standard"` / binary / morphological | — | ✗ | EvolMoves is sequence-only (nucleotide/protein/codon). |
+| `dataType="standard"` / binary / morphological | manual alphabet + model | ✗ | Explicitly reported as unsupported conversion. EvolMoves supports custom alphabets, but the converter cannot infer a faithful alphabet and substitution model for these data. |
 
 ## Tip metadata
 
@@ -43,10 +46,10 @@ Conversely, EvolMoves's alignment uncertainty is a capability BEAST lacks.
 |---|---|---|---|
 | `<trait traitname="date" value="A=x,B=y">` (TraitSet) | `--dates <tsv>` | ✓ | Decimal-year values written to a dates TSV. `traitname="date-backward"` (ages before present) is written as negated ages (`-age`), preserving relative tip ages, with an import warning; mixing forward and backward dates is refused. Numeric values honour `units` (`year`, `month`, `day`). |
 | `<date value=>` per-taxon child (BEAST1) | `--dates <tsv>` | ✓ | Same path, including `direction="backwards"` and `units` (`years`, `months`, `days`). |
-| `<trait traitname="location">` / typeTrait | `--masco-deme-data` (under `--masco`) / trait TSV | ~ | The discrete-trait TSV is always written, but a phylogeography *flag* is auto-emitted only as `--masco-deme-data` when the tree prior is Mascot. A plain Lemey trait-CTMC run (`--trait-ctmc` / `--trait-data`) is not auto-wired — pass the emitted TSV manually. |
+| `<trait traitname="location">` / typeTrait | `--masco-deme-data` or `--bdmm-deme-data` / trait TSV | ~ | Writes the discrete-trait TSV and wires it for recognized Mascot and BDMM priors. Plain trait-CTMC analyses still require manual `--trait-ctmc` / `--trait-data`. Missing BDMM types produce an explicit unsupported entry. |
 | `<attr name= value=>` per-taxon (BEAST1) | trait TSV | ✓ | Same path. |
 | Calendar-date STRINGS (`2011-05-03`, `2011-05`) | `--dates <tsv>` | ✓ | Converted to decimal years with the same leap-aware rule as `--dates` sidecars (`2011-05-03` → 2011.334…). A TraitSet `dateFormat` built from `y`/`M`/`d` fields (e.g. `dd/MM/yyyy`, `d MMM yyyy`) is honoured; two-digit years and time-of-day fields are refused. An unparseable date fails the import instead of being truncated. |
-| Sampled tip-date UNCERTAINTY (date prior + move) | — | ✗ | EvolMoves fixes dated leaf ages; no tip-date sampling. |
+| Sampled tip-date UNCERTAINTY (date prior + move) | manual `--date-uncertainty` | ✗ | EvolMoves samples uncertain tip dates with uniform or normal priors. The converter does not map those date priors or emit this flag; reconstruct the uncertainty specifications manually. |
 
 ## Tree priors (genealogy)
 
@@ -58,13 +61,13 @@ Conversely, EvolMoves's alignment uncertainty is a capability BEAST lacks.
 | `YuleModel` | `--yule` | ✓ | Pure-birth diversification. |
 | `CalibratedYuleModel` | `--yule` + `--calibrate` | ~ | Yule + the node calibration(s) map separately (MRCAPrior rows). |
 | `BirthDeathGernhard08Model` / `BirthDeathModel` | `--birth-death` | ✓ | Constant-rate birth-death (net diversification + turnover). |
-| `FossilizedBirthDeath` | `--fbd` | ✓ | Serial sampling through time at rate ψ (dated tips). |
-| `SABirthDeathModel` (sampled ancestors) | `--fbd` | ~ | EvolMoves `--fbd` has NO sampled-ancestor moves (each sample is a terminal tip); warns. |
+| `FossilizedBirthDeath` | `--fbd` | ✓ | Serial sampling through time at rate ψ (dated tips). Requires a rooted binary genealogy; supply one explicitly rather than an unrooted BioNJ starting tree. |
+| `SABirthDeathModel` (sampled ancestors) | terminal-tip `--fbd` approximation | ~ | Conversion emits `--fbd` with a warning. Experimental sampled-ancestor operators exist, but general alignment/rate-preserving sampled-ancestor sampling is still deferred; this import is not an equivalent sampled-ancestor analysis. |
 | `BirthDeathSkylineModel` / `…Serial` (bdsky) | `--bdsky` (+ `--bdsky-intervals`, `--bdsky-rho`) | ~ | R_e(t) skyline. EvolMoves reparam: R_e, δ=becomeUninfectious, s=samplingProportion. Interval count read from `reproductiveNumber` dimension; explicit priors/change-times need manual review. |
-| `BDSIR` (mechanistic SIR birth-death, bdsky package) | `--bdsir` *(opt-in)* | ✗ | EvolMoves ships `--bdsir` (mechanistic SIR birth-death → R₀, susceptible population, prevalence — the birth-death analog of `--phydyn`), but the **converter does not detect it**; enable manually. Recorded as unsupported auto-detection. |
-| `BDMM` / `BDMM-Prime` (multi-type BD) | `--bdmm` | ✓ | Multi-type / structured birth-death-migration (per-type R_e + between-type migration). Per-leaf types via `--bdmm-deme-data` (a leaf→type TSV; use the emitted trait TSV if the XML carries a type trait). v1 is density-only (ancestral-type reconstruction + sampled origin-frequency deferred). |
-| `Mascot` / structured coalescent (MultiTypeTree) | `--masco` + `--masco-deme-data` | ✓ | First-order structured coalescent; needs a per-leaf deme trait. Serial tips supported. |
-| `PhyDyn` (SIR/SEIR ODE coalescent) | `--phydyn` *(opt-in)* | ✗ | EvolMoves ships `--phydyn` (ODE-structured SIR coalescent → R₀, recovery rate γ, prevalence — the coalescent analog of `--bdsir`), but the **converter does not detect PhyDyn** (its XML encodes an arbitrary ODE); a PhyDyn model falls through to the default coalescent. Enable `--phydyn` manually for the single-population SIR case. Structured/SEIR PhyDyn is a later increment. |
+| `BDSIR` (mechanistic SIR birth-death, bdsky package) | manual `--bdsir` | ✗ | Detected by its spec and explicitly reported as unsupported automatic conversion. EvolMoves has a mechanistic SIR birth-death model, but epidemic parameters and priors need manual configuration; the fallback tree prior does not reproduce BDSIR. |
+| `BDMM` / `BDMM-Prime` (multi-type BD) | `--bdmm` + `--bdmm-deme-data` | ~ | Auto-wires extracted leaf types. Per-type R_e, migration, ancestral-type reports and optional `--bdmm-origin-freq` sampling are shipped. Review parameterization, priors and skyline settings; the converter does not reconstruct all BDMM/BDMM-Prime settings. |
+| `Mascot` distribution | `--masco` + `--masco-deme-data` | ~ | First-order structured coalescent; needs a per-leaf deme trait. Serial tips supported. A `MultiTypeTree` state object alone does not identify a structured-coalescent distribution; generic distribution detection is covered separately by issue #52. |
+| `PhyDyn` (SIR/SEIR ODE coalescent) | manual `--phydyn` / `--seir-phydyn` | ✗ | `phydyn.*` specs are explicitly reported as unsupported automatic conversion. Single-population SIR and multi-deme SIR structured-coalescent modes are shipped; arbitrary XML ODE systems are not translated. Review the equations before choosing a manual model. |
 | `BayesianSkyline` / `SkyGrid` / `ExtendedBayesianSkyline` | *(fallback)* | ✗ | No non-parametric coalescent skyline in EvolMoves. Fallback: parametric growth (`--growth-coalescent-*`) or `--bdsky` (piecewise-constant BD). Recorded as unsupported. |
 
 ## Substitution models
@@ -73,13 +76,13 @@ Conversely, EvolMoves's alignment uncertainty is a capability BEAST lacks.
 |---|---|---|---|
 | `GTR` | `--gtr` | ✓ | General time-reversible; exch/freq sampled (freq on by default). |
 | `HKY` / `TN93` / `K80` / `TrN` | `--gtr` | ~ | No HKY/TN93-CONSTRAINED sampler in EvolMoves; `--gtr` is a superset. For the exact single-κ constraint, fix the model matrix. Warns. |
-| `JC69` / JukesCantor | *(fixed -m matrix)* | ✓ | Equal-rate default; run the fixed model matrix (no sampler needed). |
-| Empirical protein (LG / WAG / JTT / Dayhoff / cpREV / mtREV / Blosum62) | *(-m model JSON)* | ~ | Supplied via `-m` (e.g. the bundled LG/WAG JSON), not a flag; no substitution-parameter sampling. Warns. |
+| `JC69` / JukesCantor | manual `--alphabet dna --subst-model jc69` | ~ | Fixed JC69 is built in. The converter emits a warning but no selector; explicitly select JC69 or provide its matrix with `-m`. No substitution-parameter sampling is needed. |
+| Empirical protein (LG / WAG / JTT / Dayhoff / cpREV / mtREV / Blosum62) | manual `--subst-model` or `-m` | ~ | Built-in fixed selectors include `lg`, `wag`, `jtt`, `dayhoff`, `mtrev` and `hivb` with `--alphabet protein`. cpREV and Blosum62 require an explicit model JSON. The converter currently warns and emits no empirical-model selector; choose the matching model manually. |
 | Protein +C profile mixture (CAT-like) | `--sample-cmixture` / `--sample-cat` | ~ | Not auto-detected from BEAST (BEAST rarely runs these); available in EvolMoves if the user opts in. Not mapped automatically. |
 | Codon GY94 / MG94 (single ω, M0) | `--sample-gy-omega` | ✓ | Goldman-Yang dN/dS. Requires a 61-codon model (`-m ecm-rest.json`); κ fixed at 2 unless `--sample-gy-kappa`. |
-| Per-site selection (FUBAR / M8 / RenaissanceCounting) | `--sample-site-omega` | ~ | Per-site ω mixture. FIXED-ALIGNMENT (alignment + topology moves disabled). Detected heuristically from spec/id; converter DOES emit the flag. |
-| Two-ratio branch model (foreground clade) | `--branch-omega <taxa>` | ~ | Per-branch ω (PAML two-ratio). The **converter emits no flag** (warning only — the XML clade isn't auto-resolved to leaf names); supply the foreground taxa manually. FIXED topology. |
-| Branch-SITE model A (`BranchSiteModel`) | `--branch-site-omega <taxa>` | ~ | The full PAML branch-site test (a fraction of foreground sites under ω₂≥1 vs purifying/neutral background). Converter emits no flag (warning only); supply taxa manually. FIXED alignment + topology. |
+| Per-site selection (FUBAR / M8 / RenaissanceCounting) | `--sample-site-omega` | ~ | Per-site ω mixture. Fixed alignment and topology. Configure per-site selection manually: the current codon conversion returns the M0 `--sample-gy-omega` fallback before reaching the FUBAR detector. |
+| Two-ratio branch model (foreground clade) | `--branch-omega <taxa>` | ~ | The converter resolves an identifiable foreground taxon set and emits the flag (plus mode when recognized). Ambiguous or missing foregrounds produce guidance instead; review the resolved taxa. Fixed topology. |
+| Branch-SITE model A (`BranchSiteModel`) | `--branch-site-omega <taxa>` | ~ | Resolves foreground taxa and emits the flag when identifiable, plus recognized `stem`/`clade` foreground scope. Missing or ambiguous foregrounds need manual specification. Fixed alignment and topology. |
 
 ## Site model (rate heterogeneity)
 
@@ -93,7 +96,7 @@ Conversely, EvolMoves's alignment uncertainty is a capability BEAST lacks.
 
 | BEAST2 construct | EvolMoves target | Status | Notes |
 |---|---|---|---|
-| `StrictClockModel` | `--strict-clock` | ~ | One shared clock rate. **Converter caveat:** the dated-time-tree default is the UCLN *relaxed* clock, so a faithful strict run needs `--strict-clock` — but the converter currently emits only `--time-tree` (⇒ UCLN semantics) with a warning. Add `--strict-clock` manually. |
+| `StrictClockModel` | `--strict-clock` | ✓ | The converter emits `--strict-clock`, which implies `--time-tree` and selects one shared substitution rate. Plain `--time-tree` instead selects the default UCLN relaxed clock. |
 | `UCRelaxedClockModel` (UCLN, lognormal) | `--time-tree` UCLN relaxed clock | ✓ | The default dated-time-tree relaxed clock; tune with `--clock-mean` / `--clock-sd`. |
 | `UCRelaxedClockModelExponential` (UCED) | `--time-tree` UCLN | ✗ | EvolMoves ships the LOGNORMAL relaxed clock only; UCLN used as the closest. Recorded as unsupported. |
 | Random Local Clock (RLC) | `--time-tree` UCLN | ✗ | No random-local-clock; UCLN fallback. Recorded as unsupported. |
@@ -106,7 +109,7 @@ Conversely, EvolMoves's alignment uncertainty is a capability BEAST lacks.
 | `MRCAPrior` + Exponential / Gamma / Normal / Uniform | `--calibrate` (matching family) | ✓ | All five `--calibrate` families mapped. |
 | `MRCAPrior monophyletic="true"` with no density | `--constraint "taxa"` | ✓ | Pure monophyly constraint. |
 | Multiple calibrations | multiple `--calibrate` / `--constraint` | ✓ | Emitted per MRCAPrior. |
-| Heled-Drummond calibrated-tree-prior correction | — | ~ | EvolMoves uses naive multiplicative composition (documented v1 approximation), matching BEAST's older behaviour but not the corrected calibrated tree prior. |
+| Heled-Drummond calibrated-tree-prior correction | manual `--calibrate-correction` | ~ | Naive multiplicative composition remains the default. The opt-in correction is shipped for whole-tree root and internal-clade age calibrations under the constant-size coalescent; other tree priors are refused. The converter maps calibration densities but does not infer this correction. |
 
 ## Things EvolMoves has that BEAST does not (for context)
 
@@ -122,19 +125,21 @@ Conversely, EvolMoves's alignment uncertainty is a capability BEAST lacks.
 
 ## How the converter behaves on an unmapped construct
 
-It NEVER silently drops. Each unmapped construct is pushed onto
-`conversion.unsupported` with a `construct` + a `reason` (the closest EvolMoves
-alternative), and — where a defensible fallback exists (skyline→constant-Ne,
-UCED→UCLN) — that fallback is emitted with a `warning`.
-The caller (the `evolmoves import` subcommand, or the test harness) prints
-`warnings` + `unsupported` to stderr so nothing is lost.
+**Conversion contract:** unsupported constructs must be reported, never silently
+dropped; a fallback is not an equivalent analysis.
 
-Roll-up over the current matrix (the seven construct tables above, excluding
-the "things EvolMoves has that BEAST does not" table):
-**~47 distinct BEAST constructs catalogued** — roughly **25 full (✓)**,
-**14 partial (~)**, **8 unsupported / opt-in-only (✗, with fallbacks)**.
+Recognized unsupported tree priors, clock models, substitution models and input
+datatypes are listed in `conversion.unsupported` with a construct and reason.
+Where a fallback exists (for example UCED→UCLN), warnings describe it. The CLI
+prints both lists to stderr. These are model-specific recognizers, not a complete
+validator for every BEAST XML element: review the input XML, emitted flags and
+warnings, especially manual-only features listed above.
 
-Two known **converter gaps** (code, not doc): `StrictClockModel` emits only
-`--time-tree` rather than `--strict-clock` (`ts/io/beast-import.ts`, `mapClockModel`),
-and branch-site / two-ratio detection emits a warning but no `--branch-omega` /
-`--branch-site-omega` flag. Fixing either in code would upgrade its row's status.
+Roll-up counts the **rows** in the seven construct tables above (some rows group
+multiple XML variants), excluding the comparison of EvolMoves-only capabilities:
+**47 rows: 24 full (✓), 16 partial (~), 7 unsupported automatic conversions (✗)**.
+
+Remaining manual conversion work includes fixed empirical/JC69 model selection,
+tip-date uncertainty, calibrated-prior correction,
+arbitrary epidemic ODEs, and custom input alphabets. Strict-clock and identifiable
+foreground-clade selection flags are already emitted automatically.

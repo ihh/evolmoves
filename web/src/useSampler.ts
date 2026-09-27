@@ -36,6 +36,8 @@ const MAX_TRACE_RECORDS = 200_000;
 
 export interface SamplerState {
     status: SamplerStatus;
+    /** True when the worker had to be terminated without returning a checkpoint. */
+    hardStopped?: boolean;
     /** series name -> recorded values (logL, logPrior, tree length, MSA width, sampled params…),
      *  strided-downsampled to ≤ MAX_POINTS points. */
     series: Record<string, number[]>;
@@ -83,6 +85,7 @@ export function useSampler() {
     const progressRef = useRef<{ iter: number; total: number }>({ iter: 0, total: 0 });
     const snapshotRef = useRef<LiveSnapshot | null>(null);
     const stopFallbackRef = useRef<number | null>(null);
+    const hardStoppedRef = useRef(false);
     const diagRef = useRef<string[]>([]);
     // Optional ledger posting: when a ledger URL is configured, each completed epoch's block is signed +
     // posted to the crowdsourcing ledger (fire-and-forget; failures never touch the local trace).
@@ -114,6 +117,7 @@ export function useSampler() {
         progressRef.current = { iter: 0, total: 0 };
         snapshotRef.current = null;
         diagRef.current = [];
+        hardStoppedRef.current = false;
     }, []);
 
     // Stop (do NOT discard): a partially-completed run is still a valid, shorter sample.  Ask the worker to
@@ -130,6 +134,7 @@ export function useSampler() {
             stopFallbackRef.current = window.setTimeout(() => {
                 stopFallbackRef.current = null;
                 if (workerRef.current === w) {
+                    hardStoppedRef.current = true;
                     teardown();
                     setMeta((m) => (m.status === 'running' ? { ...m, status: 'done' } : m));
                     setTick((t) => t + 1);
@@ -287,6 +292,8 @@ export function useSampler() {
         // Configured chain length N (captured at setup) — the "Run N more" label reads this so it is
         // always correct, even on the hard-stop fallback (which posts no summary).
         epochSize: meta.summary?.epochSize ?? meta.epochSize,
+        canContinue: meta.status === 'done' && workerRef.current !== null,
+        hardStopped: hardStoppedRef.current,
         start, stop, runMore, reset,
     };
 }

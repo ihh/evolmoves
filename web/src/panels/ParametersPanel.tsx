@@ -16,11 +16,11 @@ import type { PluginDescriptor } from '../registry';
 import type { ModelSelection } from '../useModelSelection';
 
 export function ParametersPanel({
-    activeDescriptors, sel, usingModelFile, autoDetect, substModel,
+    activeDescriptors, sel, usingModel, autoDetect, substModel,
 }: {
     activeDescriptors: PluginDescriptor[];
     sel: ModelSelection;
-    usingModelFile: boolean;
+    usingModel: boolean;
     autoDetect: boolean;
     substModel: string;
 }) {
@@ -43,7 +43,7 @@ export function ParametersPanel({
 
     const substPromote: { target: string; label: string } | 'none' | null = (() => {
         if (activeSubstFactor !== '' && !PROMOTE_TARGETS.includes(activeSubstFactor)) return null;  // a distinct target is chosen
-        if (usingModelFile) return { target: 'gtr', label: "Sample the substitution model's parameters (promote to GTR)" };
+        if (usingModel) return { target: 'gtr', label: "Sample the substitution model's parameters (promote to GTR)" };
         if (autoDetect) return { target: 'gtr', label: 'Sample the substitution model assigned by alphabet auto-detection' };
         const pm = proposalModelByName(substModel)?.promote;
         return pm ? { target: pm.targetPlugin, label: pm.label } : 'none';
@@ -53,7 +53,7 @@ export function ParametersPanel({
     const substNoParamsNote = substPromote === 'none' ? proposalModelByName(substModel)?.noParamsNote : undefined;
     // Distinguish "no built-in model covers this alphabet" (a custom/'other' alphabet — substModel snapped
     // to '') from an unpromotable-but-chosen model: the former is a dead-end unless a model file is given.
-    const noModelForAlphabet = substModel === '' && !usingModelFile && !autoDetect;
+    const noModelForAlphabet = substModel === '' && !usingModel && !autoDetect;
     const substPromoteActive = substPromote !== null && substPromote !== 'none' && activeSubstFactor === substPromote.target;
     // The promote target's per-parameter toggles + the "nothing checked" warning (round-2: GTR's
     // π + exchangeabilities can both be off).  Shared "all weight toggles off" test with the groups below.

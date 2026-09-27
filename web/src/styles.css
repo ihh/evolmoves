@@ -44,7 +44,7 @@ body {
     gap: 1.5rem;
     margin-bottom: 1.75rem;
 }
-.titles { display: flex; flex-direction: column; }
+.titles { display: flex; flex-direction: column; min-width: 0; }
 header h1 {
     margin: 0 0 .35rem;
     font-size: 2rem;
@@ -101,6 +101,9 @@ header h1 {
    and the fleur-de-lis spreads too wide.  Instead: a fixed, compact logo with the three critters
    stacked in a column, tumbling straight DOWN into the pot. */
 @media (max-width: 560px) {
+    .site-header { gap: .75rem; }
+    .titles { flex: 1; overflow-wrap: anywhere; }
+    .logo { overflow: clip; }
     /* Bottom-align the fixed-height logo so the cauldron sits at the header's base, near-flush with
        the columns below (as the stretched desktop logo does) rather than floating mid-header. */
     .logo { align-self: flex-end; width: 84px; height: 168px; }
@@ -118,7 +121,7 @@ header .sub { margin: 0; color: var(--text-2); font-size: 1.02rem; }
 header .meta { display: block; font-size: .8rem; margin-top: .5rem; color: var(--text-3); }
 
 /* ---- layout ---- */
-.columns { display: grid; grid-template-columns: 1fr 1fr; gap: 1.5rem; align-items: start; }
+.columns { display: grid; grid-template-columns: 1fr 1fr; gap: 1.5rem; align-items: start; min-width: 0; margin: 0; padding: 0; border: 0; }
 /* Grid/flex items default to `min-width: auto` (= min-content), so a wide child — the manifest JSON,
    a long panel heading — refuses to shrink and pushes the column past the viewport on narrow screens.
    `min-width: 0` lets them shrink; the manifest scrolls inside its own `overflow` box instead. */
@@ -617,7 +620,7 @@ code {
 .ledger-error { color: var(--error); }
 
 /* Header view nav (Build / Admin) */
-.app-nav { display: inline-flex; gap: .3rem; margin-top: .55rem; }
+.app-nav { display: inline-flex; flex-wrap: wrap; gap: .3rem; margin-top: .55rem; }
 .app-nav-tab {
     background: transparent; color: var(--text-2); border: 1px solid var(--border-strong);
     border-radius: 980px; padding: .28rem .95rem; font-size: .84rem; font-weight: 500; box-shadow: none;

@@ -18,13 +18,13 @@ import type { PluginDescriptor } from '../registry';
 import type { ModelSelection } from '../useModelSelection';
 
 export function SubstitutionPanel({
-    substFactors, siteRateFactors, sel, usingModelFile, autoDetect, substModel, setSubstModel, substModelOptions, modelPath, alphaKind,
+    substFactors, siteRateFactors, sel, usingModel, autoDetect, substModel, setSubstModel, substModelOptions, modelPath, alphaKind,
     alphabet, setAlphabet, customAlphabet, setCustomAlphabet,
 }: {
     substFactors: PluginDescriptor[];
     siteRateFactors: PluginDescriptor[];
     sel: ModelSelection;
-    usingModelFile: boolean;
+    usingModel: boolean;
     autoDetect: boolean;
     substModel: string;
     setSubstModel: (v: string) => void;
@@ -40,14 +40,14 @@ export function SubstitutionPanel({
 }) {
     const activeSubstFactor = sel.selectedInGroup('substitution-factor');
     const renderSub = (d: PluginDescriptor) => pluginSub(d, sel.optValues, sel.setOpt);
-    const customEmpty = alphabet === 'custom' && !usingModelFile && customAlphabet.trim() === '';
+    const customEmpty = alphabet === 'custom' && !usingModel && customAlphabet.trim() === '';
 
     // The point substitution model = the target (when no override below is chosen) AND the fixed alignment
     // proposal.  For an explicit alphabet it's a DROPDOWN (the models serving that alphabet); for a `-m`
     // file or auto-detect there is nothing to pick, so we just name it.
-    const explicitAlphabet = !usingModelFile && !autoDetect;
-    const baseModelLabel = usingModelFile
-        ? `Model file: ${modelPath.trim().split(/[/\\]/).pop() || 'your model'}`
+    const explicitAlphabet = !usingModel && !autoDetect;
+    const baseModelLabel = usingModel
+        ? (modelPath.trim() ? `Model file: ${modelPath.trim().split(/[/\\]/).pop()}` : `Inline model JSON (${alphaKind})`)
         : autoDetect
             ? 'Auto-detected (HKY85, LG08, Goldman-Yang M0, or GTR)'
             : 'Built-in model';
@@ -56,7 +56,7 @@ export function SubstitutionPanel({
     // data — selecting one would build a clean manifest that crashes at launch).  ONE generic rule,
     // `pluginServesAlphabet` — NO per-factor "if codon" test.  Unknown alphabet (a model file or
     // auto-detect ⇒ effectiveAlpha undefined) shows everything; the builder validates once it resolves.
-    const effectiveAlpha = explicitAlphabet ? alphaKind : undefined;
+    const effectiveAlpha = explicitAlphabet || (usingModel && modelPath.trim() === '') ? alphaKind : undefined;
     const served = substFactors.filter((d) => pluginServesAlphabet(d, effectiveAlpha));
     // The substitution-factor radio, bucketed by alphabet (mirrors the Trees panel).  Any factor not
     // named in SUBST_FACTOR_SUBGROUPS lands in a trailing "Other" bucket; each bucket keeps the
@@ -71,10 +71,10 @@ export function SubstitutionPanel({
 
     return (
         <Panel title="Substitution model">
-            <div className={`alphabet-picker${usingModelFile ? ' ap-disabled' : ''}`}>
+            <div className={`alphabet-picker${usingModel ? ' ap-disabled' : ''}`}>
                 <label className="ap-field">
                     <span className="ap-label">Alphabet</span>
-                    <select value={alphabet} disabled={usingModelFile} onChange={(e) => setAlphabet(e.target.value)}>
+                    <select value={alphabet} disabled={usingModel} onChange={(e) => setAlphabet(e.target.value)}>
                         <option value="auto">Auto-detect (from the alignment)</option>
                         <option value="dna">DNA</option>
                         <option value="rna">RNA</option>
@@ -83,18 +83,18 @@ export function SubstitutionPanel({
                         <option value="custom">Custom…</option>
                     </select>
                 </label>
-                <Collapse open={alphabet === 'custom' && !usingModelFile}>
+                <Collapse open={alphabet === 'custom' && !usingModel}>
                     <label className={`ap-field${customEmpty ? ' ap-error' : ''}`}>
                         <span className="ap-label">Custom alphabet</span>
-                        <input type="text" value={customAlphabet} disabled={usingModelFile} onChange={(e) => setCustomAlphabet(e.target.value)}
+                        <input type="text" value={customAlphabet} disabled={usingModel} onChange={(e) => setCustomAlphabet(e.target.value)}
                             placeholder="e.g. ACGT  —  or comma-separated tokens (AAA,AAC,…) for codons" />
                     </label>
                     <Collapse open={customEmpty}>
                         <p className="param-warning">⚠ Enter an alphabet, or the run falls back to auto-detect.</p>
                     </Collapse>
                 </Collapse>
-                <p className="ap-hint">{usingModelFile
-                    ? 'Overridden by the model file.'
+                <p className="ap-hint">{usingModel
+                    ? (modelPath.trim() ? 'Overridden by the model file.' : `Alphabet and base model come from the inline model JSON (${alphaKind}).`)
                     : autoDetect
                         ? 'The alphabet is detected from the alignment; a built-in substitution model + default indel rates are used — no model file needed.'
                         : 'A built-in substitution model (chosen below) + default indel rates are used — no model file needed.'}</p>
@@ -116,7 +116,7 @@ export function SubstitutionPanel({
                     {/* Round-2 / -m semantics UX: name what the base model IS and how it differs from the
                         sampled-model plugins (the factors below + the Parameters sampling toggles). */}
                     <p className="small muted subst-base-hint">
-                        This is the <strong>base</strong> substitution model{usingModelFile ? ' (from your model file)' : ''} — the
+                        This is the <strong>base</strong> substitution model{usingModel ? ' (from your model JSON)' : ''} — the
                         fixed starting model that is also used to <em>propose</em> alignments. To turn it into a mixture,
                         codon-selection, or covariation model, pick a <strong>factor below</strong>; to <em>co-sample</em> its own
                         parameters (e.g. GTR exchangeabilities, Goldman-Yang ω), enable sampling under <strong>Parameters</strong>.

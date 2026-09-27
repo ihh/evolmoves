@@ -12,6 +12,8 @@ export default defineConfig({
         include: [
             'src/agent/**/*.test.ts',
             'src/__tests__/config-flags.test.ts',
+            'src/__tests__/interface-inputs.test.ts',
+            'src/__tests__/manifest-options.test.ts',
             'src/__tests__/structure-pipeline.test.ts',
             'src/__tests__/ess-guidance.test.ts',
         ],
