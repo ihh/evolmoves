@@ -21,7 +21,6 @@ import { AlignmentAuxiliaryForwardCache } from "./alignment-auxiliary";
 import type { ChainState, StateSlot, Operator, TreeConstraints } from "./priors";
 import { getBackend } from "./backend-policy";
 import { midpointColumnPSWMForSplitFromPeel, type ContentKeyedEdgePeel } from "./reattach-marginal";
-import type { Node } from "./tree";
 
 /** DIAGNOSTIC (task #36): per-AlignNodes-call hook to compare seqm/seqx (the logHistoryRootPSWM node
  *  profiles) against the engine on the ACTUAL transient midpoint history — gated OFF (zero cost). */
