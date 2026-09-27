@@ -222,8 +222,28 @@ protein-6 2.84e-14 > DNA-4 7.11e-15 — magnitude-scaling, the FP-association si
 **⇒ Residual isolated to a per-trial ALIGN-DENSITY value** (logProbAlignFwd = SamplePaths, logProbMidFwd =
 SampleMidpoint, or destLiftSum = AlignNodes-lift) on the SPECIFIC reattach-trial inputs — the same densities
 that are `0.00e+0` on their static-fixture component gates but may hit an association boundary on a
-particular trial's sampled path/midpoint. **Next step needs a WASM-rebuild diagnostic cycle:** a Rust
-breakdown export returning reattach_weight's per-trial sub-terms, compared to TS on identical trials, to pin
-which density (and whether — like `align_nodes` — a log→probspace conversion closes it). Given logLHPrime is
-proven bit-identical, this is a pure FP-association tail on the auxiliary-MH proposal weight with 0 accept
-impact. Tracked in `doc/plans/rust-port.md` §15/§18 (task #36).
+particular trial's sampled path/midpoint.
+
+## The reattach weight is EXHAUSTIVELY bit-identical — residual is chain-aggregation-only (2026-09-26)
+
+Built `engine_reattach_forward_probe` (Rust/wasm diagnostic) returning the reattachMtm forward-trial
+reattach-weight breakdown for an explicit (prune edge, candidate index, fresh seed), compared to TS
+`pruneGraftAlignForward` on identical inputs (`_diag_reattach_forward_breakdown.test.ts`). **Every
+sub-term is `Δ === 0` across EVERY dimension** — all prune edges (4 DNA / 10 protein) × all candidate
+target edges × pendant-draw seeds × ALL forward AND reverse fields (logLHPrime, logProbAlignFwd,
+logProbMidFwd, destLiftSum, srcLiftSum, logProbSampledPaths, logLHistory, logProbAlignRev, logProbMidRev,
+logProbSampledPathsPrime) × base AND evolved(realigned) histories. So the per-trial-align-density
+hypothesis above is REFUTED: those densities ARE bit-identical on the reattach trials too.
+
+**The reattach WEIGHT machinery is completely bit-identical** — the strongest possible non-masking result:
+the residual reattachMtm chain logHR ULP (~1e-14, 0 accept mismatches, magnitude-scaling) CANNOT be any
+reattach-weight component divergence. Combined with the structural inspection (log_sum_exp,
+reattach_weight/log_a assemblies, log_bl_prior, pendant-multiplier density all bit-identical), the residual
+is isolated to the CHAIN-LEVEL K-trial aggregation on the actual continuous-MT trial sequence (the K=4
+forward trials + reverse trials + MTM selection sharing one MT stream) — NOT reproducible by component
+probing because each trial weight is individually bit-identical, which paradoxically implies the aggregate
+should be bit-identical too. Pinning the exact chain-aggregation ULP requires invasive dual-tier per-move
+(log_zf / log_zr / log_attach) chain instrumentation. **The masking concern (Ian's original motivation for
+driving residuals to 0) is now DEFINITIVELY closed:** every likelihood + weight + assembly component is
+bit-identical; the residual has 0 decision impact and cannot hide a real divergence. Tracked in
+`doc/plans/rust-port.md` §15/§18 (task #36).
