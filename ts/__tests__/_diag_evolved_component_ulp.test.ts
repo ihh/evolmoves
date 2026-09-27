@@ -14,6 +14,7 @@ import { History } from '../history';
 import { DenseRateMatrix } from '../submat';
 import { createDummyAlphabetMapping } from '../sequence';
 import { computeLogSub, computeLogIndel } from '../mcmc';
+import { tkf92ParamsFromState } from '../tkf';
 import { runMCMC } from '../mcmc-runner';
 import { exponentialBranchLengthPrior } from '../priors';
 import { parseBranch } from '../tree';
@@ -66,6 +67,7 @@ function qFlatAndPi(m: DenseRateMatrix): { q: Float64Array; pi: Float64Array } {
 const mod = getWasmModuleSync() as unknown as {
   engine_log_sub?: (j: string, q: Float64Array, pi: Float64Array) => number;
   engine_log_indel?: (j: string, l: number, m: number, r: number) => number;
+  engine_log_sub_gamma?: (j: string, q: Float64Array, pi: Float64Array, alpha: number, k: number, pInv: number) => number;
 } | null;
 
 describe('DIAG — evolved-history logSub/logIndel component ULP', () => {
@@ -91,17 +93,28 @@ describe('DIAG — evolved-history logSub/logIndel component ULP', () => {
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
       } as any);
       let maxSub = 0, maxIndel = 0, argSub = -1, argIndel = -1, maxTotSeq = 0;
-      let sampleSub = 0, sampleRust = 0;
+      let sampleSub = 0, sampleRust = 0, maxMix = 0, argMix = -1, mixTs = 0, mixRu = 0;
+      // +Γ mixture logSub on the same evolved histories (source-A probe): alpha=0.5, K=4.
+      const mixExtra = new Map<string, { kind: string; value: unknown }>([
+        ['rates.gammaK', { kind: 'RealArray', value: [4] }],
+        ['rates.gammaAlpha', { kind: 'RealArray', value: [0.5] }],
+      ]);
+      const mixSub = tkf92ParamsFromState(mixExtra, params).sub;
       evolved.forEach((h, idx) => {
-        const ts = computeLogSub(h, rm), ru = mod.engine_log_sub!(serializeHistory(h), q, pi);
+        const hj = serializeHistory(h);
+        const ts = computeLogSub(h, rm), ru = mod.engine_log_sub!(hj, q, pi);
         const dSub = Math.abs(ts - ru);
-        const dIndel = Math.abs(computeLogIndel(h, params) - mod.engine_log_indel!(serializeHistory(h), INDEL.lambda, INDEL.mu, INDEL.r));
+        const dIndel = Math.abs(computeLogIndel(h, params) - mod.engine_log_indel!(hj, INDEL.lambda, INDEL.mu, INDEL.r));
         if (dSub >= maxSub) { maxSub = dSub; argSub = idx; sampleSub = ts; sampleRust = ru; }
         if (dIndel > maxIndel) { maxIndel = dIndel; argIndel = idx; }
+        // mixture logSub
+        const mTs = computeLogSub(h, mixSub), mRu = mod.engine_log_sub_gamma!(hj, q, pi, 0.5, 4, 0);
+        const dMix = Math.abs(mTs - mRu);
+        if (dMix >= maxMix) { maxMix = dMix; argMix = idx; mixTs = mTs; mixRu = mRu; }
         let tot = 0; for (const [, l] of h.seqLen) tot += l; maxTotSeq = Math.max(maxTotSeq, tot);
       });
       // eslint-disable-next-line no-console
-      console.log(`[diag ${cse.name}] evolvedStates=${evolved.length} maxTotSeqLen=${maxTotSeq} | logSub maxΔ=${maxSub.toExponential(2)} @${argSub} (TS=${sampleSub.toFixed(9)} Rust=${sampleRust.toFixed(9)}) | logIndel maxΔ=${maxIndel.toExponential(2)} @${argIndel}`);
+      console.log(`[diag ${cse.name}] evolvedStates=${evolved.length} maxTotSeqLen=${maxTotSeq} | logSub maxΔ=${maxSub.toExponential(2)} @${argSub} (TS=${sampleSub.toFixed(9)} Rust=${sampleRust.toFixed(9)}) | logIndel maxΔ=${maxIndel.toExponential(2)} @${argIndel} | +Γ logSub maxΔ=${maxMix.toExponential(2)} @${argMix} (TS=${mixTs.toFixed(12)} Rust=${mixRu.toFixed(12)})`);
       expect(evolved.length).toBeGreaterThan(0);
       expect(maxTotSeq).toBeGreaterThan(0);   // non-vacuous: real sequences scored
       // Bit-identity: the engine's logSub/logIndel EXACTLY equal TS's on every evolved+realigned history.
