@@ -17,6 +17,13 @@
  * Correctness levers (same as `felsenstein-probspace.ts`): reversible-Q root invariance +
  * per-node/per-message rescale; a structural log-0 transition maps to an exact 0 factor.  Gaps /
  * absent nodes keep the neutral all-ones CLV (logScale 0), exactly as the log-space code does.
+ *
+ * Absent-child handling MIRRORS the engine's `updown_column_probspace_*_into` bit-for-bit, and it is
+ * ASYMMETRIC between the two passes (deliberately — this is what the engine does): the INSIDE pass
+ * ({@link insideProbspace}) SKIPS an absent child (`!msaColumn.has(child)`) so a present parent's
+ * `down` CLV gets an EXACT factor of 1 (not the ×row-sum≈1±1 ULP a full combine would inject); the
+ * OUTSIDE pass ({@link outsideProbspaceRestAtP}) INCLUDES every child's `childUp` (an absent child's
+ * `down` is all-ones ⇒ `childUp` = the transition row-sum ≈ 1), matching the engine's outside loop.
  */
 import { Real, Util } from './mathutil';
 import { Node, BranchKey, makeBranchKey } from './tree';
@@ -128,6 +135,9 @@ export function insideProbspace(
     const nodeClv = prob[node];                         // starts all-ones (present internal node)
     let childScaleSum = 0;
     for (const child of children) {
+      // Absent child (subtree all-gap) ⇒ exact factor 1: SKIP (do not multiply by its row-sum≈1±1 ULP).
+      // Mirrors the engine's inside pass `prune_column_probspace_into` (`if !in_col[child] continue`).
+      if (!msaColumn.has(child)) continue;
       const pb = getProbBlocks(makeBranchKey(node, child));
       if (pb === undefined) continue;
       childScaleSum += logScale[child];

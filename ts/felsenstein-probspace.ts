@@ -11,11 +11,13 @@
  * `mm_rescale` pattern: factor the max into `logScale`, keep the axes normalised), and the log is
  * taken only ONCE at the root: `log(Σ π·clv_root) + logScaleRoot`.  Matches `ColumnLogProb` to ~1e-12.
  *
- * Gaps / missing residues are handled EXACTLY as the log-space code does — fully ambiguous: a node
- * absent from the column (a gap) keeps its all-ones CLV (`log 0` in log space) and is skipped by the
- * pruning, so it contributes a transition row-sum of 1 (no factor).  This is byte-for-byte the same
- * treatment as {@link computeFelsensteinMatrix}'s `colResidues.has(node) ? -Infinity : 0` init +
- * `if (!msaColumn.has(node)) continue`.
+ * Gaps / missing residues are fully ambiguous and contribute EXACTLY a factor of 1: a node absent
+ * from the column (a gap) is SKIPPED by the pruning — both at the node level (`!msaColumn.has(node)`)
+ * AND, crucially, as a CHILD of a present node (`!msaColumn.has(child)`).  We do NOT multiply a present
+ * parent's CLV by an absent child's transition row-sum: that row-sum is 1 mathematically but ≈1±1 ULP
+ * numerically, so including it injected ULP noise on gapped alignments.  This matches the Rust engine's
+ * `prune_column_probspace_into` (`if !in_col[child] { continue; }`) bit-for-bit, and the log-space
+ * {@link computeFelsensteinMatrix} (which skips absent children the same way).
  *
  * The prefels (`branchMatrixLogExponentials`, `blockMembers`, `blockSize`, `logPi`, tree postorder)
  * is IDENTICAL to the log-space path — call {@link precomputeFelsensteinParams} exactly as the
@@ -89,6 +91,13 @@ function columnProbspaceRootCLV(
     const nodeClv = clv[node];                          // starts all-ones (present internal node)
     let childLogScaleSum = 0;
     for (const child of children) {
+      // A child ABSENT from the column (its whole subtree is a gap) contributes EXACTLY a factor of 1
+      // (fully ambiguous, marginalised).  Skip it — do NOT multiply the node CLV by the child's
+      // transition row-sum (which is 1 mathematically but ≈1±1 ULP numerically) and do NOT fold its
+      // (zero) log-scale in.  Mirrors the engine's `if !in_col[child] { continue; }`
+      // (rust/src/felsenstein_probspace.rs `prune_column_probspace_into`) EXACTLY, so the two tiers are
+      // bit-identical on gapped alignments (was a spurious ×row-sum≈1 ULP-noise multiply here).
+      if (!msaColumn.has(child)) continue;
       const branchKey = makeBranchKey(node, child);
       const logBlocks = branchMatrixLogExponentials.get(branchKey);
       if (!logBlocks) continue;

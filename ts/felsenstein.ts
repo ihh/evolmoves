@@ -315,6 +315,12 @@ export function computeFelsensteinMatrix(
       let logLikelihood = 0;
 
       for (const child of children) {
+        // Absent child (subtree all-gap) ⇒ exact factor 1 (log 0): SKIP.  Do NOT add its
+        // `logSumExp` over the block (which is `log(row-sum) ≈ 0` but ≈±1 ULP for a numerically
+        // non-exact stochastic row) to the parent.  Mirrors the engine's log-space
+        // `column_log_profile_into` (`if !column_set.contains(&child) { continue; }`,
+        // rust/src/felsenstein.rs) EXACTLY, keeping the log-space + probspace TS peels consistent.
+        if (!msaColumn.has(child)) continue;
         const branchKey = makeBranchKey(node, child);
         const logBlocks = branchMatrixLogExponentials.get(branchKey);
 
