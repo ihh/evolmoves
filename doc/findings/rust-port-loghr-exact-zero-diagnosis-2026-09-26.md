@@ -352,6 +352,29 @@ fast path is faster). Audit of the align/reattach/likelihood proposal paths:
   (probspace), the carried-CLV `score_edge`/`score_external_hprime`, the up-down sweep
   (`felsenstein_batch_updown`), plain-node `logHistoryRootPSWM`. All proven `0.00e+0`.
 
+### ★ PORT SHIPPED (2026-09-27) — reattach/pruneGraft/align chain logHR → exactly 0.00e+0
+
+`midpoint_seqm_edge_peel` (engine.rs) ports `contentKeyedEdgePeel` + `midpointColumnPSWMForSplitFromPeel`:
+peel edge `(l,n)` of the contracted history ROOTED AT `l` via `updown_column_probspace_into` (with a new
+`root_mask` param folding l's observation into the l-side outside message), giving per-content
+`(lSide=restatp@n, nSide=down@n)`, then per m-column `pull_up_log_via_prob(logExp(u·ℓ), lSide) +
+pull_up_log_via_prob(logExp((1−u)·ℓ), nSide)`. Threaded as `seqm_override` into `align_nodes` +
+`log_align_nodes_prob`, gated by `use_edge_peel` (= the `use_fast` = usePeel gate: single-class +
+K≥kStar(b)) in `split_and_align` (fwd, u=l_lm/ℓ_ln) + `log_split_and_align_prob` (rev, contract m out +
+u=t_lm/(t_lm+t_mn)) from `prune_graft_align_forward`. SINGLE-CLASS only (usePeel requires it); every other
+caller passes `false`/`None` ⇒ byte-identical exact peel.
+
+**Result (engine-logsub-parity, N=60/120, DNA-4/protein-6/protein-8):** reattachMtm, reattach-likelihood
+(D3, CLI default), pruneGraft chain, nni, nniAlign ALL **maxHRΔ=0.00e+0** with final topology + branch
+lengths + MSA bit-identical (was 2.72e-13 DNA / 8.26e-11 protein seqm-cell → attenuated ~2.6e-13 logHR).
+Peel-parity catchers (reattach-wholetree-peel, batch-reattach-wasm-parity, reattach-marginal — 33 tests),
+mcmc.test + both bit-identical goldens (45 tests) all green (the `updown` `root_mask=None` default is
+byte-identical for the whole-tree/carried-CLV callers). PERF WIN (the fast path replaces the exact per-node
+peel + reuses across candidates) — NOT the `[[alert-when-bit-match-forces-perf-regression]]` case.
+Remaining tiny residuals in paths this port does NOT touch: `pg-likelihood DNA-4 2.84e-14` (pruneGraft is
+non-realigning ⇒ no edge peel; the SPR attach/weight summation) + `alignSubtree protein-8 2.13e-14` (rewind,
+use_edge_peel=false) — pre-existing, task #36.
+
 **Port plan (bit-identity):** add an engine `content_keyed_edge_peel` (via the existing
 `updown_column_probspace_into` → per-column `down`/`restAtP`; `lSide = restAtP@n`, `nSide = down@n`) +
 `midpoint_column_pswm_for_split` (`pull_up_log_via_prob(logExp(l_lm), lSide) + pull_up_log_via_prob(logExp(

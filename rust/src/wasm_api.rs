@@ -1483,6 +1483,7 @@ pub fn felsenstein_batch_updown(
             &mut scratch,
             &mut down_region[c * per_col..(c + 1) * per_col],
             &mut restatp_region[c * per_col..(c + 1) * per_col],
+            None,
         );
     }
     out

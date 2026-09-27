@@ -390,6 +390,12 @@ pub fn updown_column_probspace_into(
     scratch: &mut FelsensteinUpDownScratch,
     down_out: &mut [f64],
     restatp_out: &mut [f64],
+    // Prob-space root mask (0/1 per augmented state) folded into `A_out[root]` — the outside
+    // pass's `rootMask` (ts/reattach-peel-probspace.ts outsideProbspaceRestAtP): used by the
+    // edge-peel midpoint (`content_keyed_edge_peel`, rooted at `l`) to fold l's own observation
+    // into the l-side message.  `None` ⇒ all-ones root (the contentKeyedWholeTreePeel case) ⇒
+    // byte-identical to the pre-mask callers.
+    root_mask: Option<&[f64]>,
 ) {
     let a = params.alphabet_size;
     let bs = params.block_size;
@@ -413,10 +419,20 @@ pub fn updown_column_probspace_into(
     let clv_scale = &inside.log_scale;
 
     // --- OUTSIDE pass (preorder = reverse postorder) ---
-    // A_out[root] = all-ones (rootMask undefined ⇒ the contentKeyedWholeTreePeel case), logScale 0.
+    // A_out[root] = rootMask (0/1 per aug state), or all-ones when absent (the
+    // contentKeyedWholeTreePeel case), logScale 0.
     let rbase = (root as usize) * a;
-    for s in 0..a {
-        aout[rbase + s] = 1.0;
+    match root_mask {
+        Some(mask) => {
+            for s in 0..a {
+                aout[rbase + s] = mask[s];
+            }
+        }
+        None => {
+            for s in 0..a {
+                aout[rbase + s] = 1.0;
+            }
+        }
     }
     aout_scale[root as usize] = 0.0;
 
@@ -804,7 +820,7 @@ mod tests {
             let mut down = vec![0.0f64; params.n_nodes * a];
             let mut rest = vec![0.0f64; params.n_nodes * a];
             updown_column_probspace_into(
-                &params, &branch, &nodes, &residues, root, &mut scratch, &mut down, &mut rest,
+                &params, &branch, &nodes, &residues, root, &mut scratch, &mut down, &mut rest, None,
             );
             // (1) down_log[root] == the standalone probspace profile at root (inside parity).
             let rb = (root as usize) * a;

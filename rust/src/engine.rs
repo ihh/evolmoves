@@ -1098,6 +1098,123 @@ pub fn engine_log_history_root_pswm_mix(d: &HistoryData, root: Node, q_row_major
     log_history_root_pswm(&History::from_data(d), root, q_row_major, pi, mix)
 }
 
+/// The observed-residue content key of a column, over the OBSERVED (`h.seqs`) nodes only — the
+/// engine analogue of ts/reattach-marginal.ts `leafKey` (internal/midpoint nodes auto-excluded,
+/// since they are not in `seqs`).  Two columns with the same present-leaf residues share the key,
+/// so an m-column of `h_m` (m internal ⇒ absent from the key) indexes the SAME edge-peel messages
+/// as its mapped contracted column.  Sorted ⇒ canonical / order-independent.
+fn column_content_key(col: &[(Node, usize)], h: &History) -> Vec<(Node, u8)> {
+    let mut key: Vec<(Node, u8)> = Vec::new();
+    for &(nn, pos) in col {
+        if let Some(seq) = h.seqs.get(&nn) {
+            if pos < seq.len() {
+                key.push((nn, seq[pos] as u8));
+            }
+        }
+    }
+    key.sort_unstable();
+    key
+}
+
+/// Port of ts/reattach-marginal.ts `{contentKeyedEdgePeel, midpointColumnPSWMForSplitFromPeel}` —
+/// the reattach `usePeel` fast path.  m's per-column PSWM `seqm` computed by PEELING edge `(l,n)` of
+/// the CONTRACTED history `contracted` ROOTED AT `l` (l's own observation folded via the outside
+/// root mask) — giving per-content `(lSide = restAtP@n, nSide = down@n)` in log space — then, per
+/// m-column of `h_m`:
+///   `seqm[col][s] = pull_up_log_via_prob(logExp(u·ℓ), lSide)[s] + pull_up_log_via_prob(logExp((1−u)·ℓ), nSide)[s]`
+/// WITHOUT the root prior `logπ` (exactly as `log_history_root_pswm`), where `u = l_lm/ℓ_ln`.
+///
+/// BIT-IDENTICAL to TS's `SplitAndAlign(...,edgePeel,u)` midpoint (the ~1e-12 difference from the
+/// exact `log_history_root_pswm(h_m, m)` is the peel-vs-repeel summation-ORDER residual — precisely
+/// the residual this closes vs runMCMC).  SINGLE-CLASS ONLY (the `use_fast`/usePeel gate requires
+/// `mix.is_trivial()`); a mixture never reaches here.  Returns `None` on a degenerate frame (edge
+/// absent) ⇒ the caller falls back to the exact `log_history_root_pswm` (matching TS's re-peel).
+fn midpoint_seqm_edge_peel(
+    contracted: &History, l: Node, n: Node, m: Node, h_m: &History, u: f64,
+    q_row_major: &[f64], pi: &[f64],
+) -> Option<Vec<Vec<f64>>> {
+    let a = pi.len();
+    let ell = *contracted.branch_length.get(&make_branch_key(l, n))?;
+    // The two u-dependent half-edge log-transition matrices (l→m over u·ℓ, m→n over (1−u)·ℓ).
+    let rev = ReversibleExp::new(&nalgebra::DMatrix::from_row_slice(a, a, q_row_major), pi);
+    let half_l = flatten_amat(&rev.log_exp_at(u * ell), a); // l-side propagation
+    let half_n = flatten_amat(&rev.log_exp_at((1.0 - u) * ell), a); // n-side propagation
+
+    // Edge peel rooted at `l` (matches TS contentKeyedEdgePeel: precomputeFelsensteinParams(...,l)).
+    let (params, branch) = build_felsenstein_params(contracted, l, q_row_major, pi);
+    let n_nodes = params.n_nodes;
+    let mut ud = crate::felsenstein_probspace::FelsensteinUpDownScratch::new(n_nodes, a);
+    let mut down_out = vec![0.0f64; n_nodes * a];
+    let mut restatp_out = vec![0.0f64; n_nodes * a];
+    let l_observed = contracted.seqs.contains_key(&l);
+    let nb = (n as usize) * a;
+
+    // Build content → (lSide, nSide) over EVERY contracted column (as TS iterates BuildMSA(contracted)).
+    let c_root = canonical_root(&contracted.tree);
+    let c_dir = directed_topology(&contracted.tree, c_root);
+    let c_post = postorder(&contracted.tree, c_root);
+    let c_msa = build_msa(contracted, c_root, &c_dir, &c_post);
+    let mut by_content: FxHashMap<Vec<(Node, u8)>, (Vec<f64>, Vec<f64>)> = FxHashMap::default();
+    for col in &c_msa {
+        let col_nodes: Vec<Node> = col.iter().map(|&(nn, _)| nn).collect();
+        let mut leaf_res: Vec<(Node, u8)> = Vec::new();
+        let mut l_obs: Option<u8> = None;
+        for &(nn, pos) in col {
+            if let Some(seq) = contracted.seqs.get(&nn) {
+                if pos < seq.len() {
+                    let s = seq[pos] as u8;
+                    leaf_res.push((nn, s));
+                    if nn == l {
+                        l_obs = Some(s);
+                    }
+                }
+            }
+        }
+        // Root mask = l's one-hot observation, ONLY when l is an observed leaf present in this column
+        // (ts: `nodes.has(l) && lObs !== undefined`); else all-ones (None).
+        let mask_vec: Option<Vec<f64>> = if l_observed && l_obs.is_some() {
+            let mut mk = vec![0.0f64; a];
+            mk[l_obs.unwrap() as usize] = 1.0;
+            Some(mk)
+        } else {
+            None
+        };
+        updown_column_probspace_into(
+            &params, &branch, &col_nodes, &leaf_res, l, &mut ud, &mut down_out, &mut restatp_out,
+            mask_vec.as_deref(),
+        );
+        let l_side = restatp_out[nb..nb + a].to_vec(); // l-side message at n (incl. l's obs via mask)
+        let n_side = down_out[nb..nb + a].to_vec(); // n-side inside CLV at n
+        by_content.insert(column_content_key(col, contracted), (l_side, n_side));
+    }
+
+    // Apply per m-column of h_m (m present) — the mapped contracted column shares the content key.
+    let m_root = canonical_root(&h_m.tree);
+    let m_dir = directed_topology(&h_m.tree, m_root);
+    let m_post = postorder(&h_m.tree, m_root);
+    let m_msa = build_msa(h_m, m_root, &m_dir, &m_post);
+    let zeros = vec![0.0f64; a];
+    let mut out: Vec<Vec<f64>> = Vec::new();
+    for col in &m_msa {
+        if !col.iter().any(|&(nn, _)| nn == m) {
+            continue; // logRootProfile skips columns without the root (=m)
+        }
+        let key = column_content_key(col, h_m);
+        let (l_side, n_side) = match by_content.get(&key) {
+            Some((ls, ns)) => (ls.as_slice(), ns.as_slice()),
+            None => (zeros.as_slice(), zeros.as_slice()), // pure m-insertion (both sides absent) ⇒ zeros
+        };
+        let l_at_m = pull_up_log_via_prob(&half_l, l_side, a);
+        let n_at_m = pull_up_log_via_prob(&half_n, n_side, a);
+        let mut prof = vec![0.0f64; a];
+        for s in 0..a {
+            prof[s] = l_at_m[s] + n_at_m[s]; // WITHOUT the root prior logπ (as log_history_root_pswm)
+        }
+        out.push(prof);
+    }
+    Some(out)
+}
+
 // ---------------------------------------------------------------------------
 // AlignNodes — the SMIDE Forward + stochastic traceback atom of every pairwise
 // realign move (ts/mcmc.ts AlignNodes).  Reuses the existing Rust SMIDE Forward
@@ -1269,16 +1386,25 @@ fn smide_traceback<R: FnMut() -> f64, F: Fn(usize, usize, u8) -> f64>(
 /// the SMIDE Forward (FULL envelope) and stochastically traceback a new m–x state path.
 /// Returns `(state_path, logProb = sampler density, logFwdMarginal = Forward total)`.
 #[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments)]
 fn align_nodes<R: FnMut() -> f64>(
     hm: &History, m: Node, hx: &History, x: Node, ell: f64,
-    q_row_major: &[f64], pi: &[f64], lambda: f64, mu: f64, r_frag: f64, mix: MixtureCfg, rng: &mut R,
+    q_row_major: &[f64], pi: &[f64], lambda: f64, mu: f64, r_frag: f64, mix: MixtureCfg,
+    // The reattach usePeel fast path: m's precomputed edge-peel `seqm` (SINGLE-CLASS only).  `Some`
+    // ⇒ use it instead of the exact `log_history_root_pswm(hm, m)` — bit-identical to TS
+    // `AlignNodes(...,edgePeel,u)`.  `None` ⇒ the exact peel (every non-reattach caller ⇒ byte-identical).
+    seqm_override: Option<&[Vec<f64>]>,
+    rng: &mut R,
 ) -> (Vec<u8>, f64, f64) {
     let a = pi.len();
     // Under a +I/+Γ mixture the profiles + emission tables are over the C·A AUGMENTED alphabet, run
     // through the block-diagonal `new_blocky` Forward (block_size=A); trivial ⇒ aug=A ⇒ `new_blocky`
     // == `new` (single block) ⇒ byte-identical to the pre-mixture align path.
     let aug = if mix.is_trivial() { a } else { mix.block_count() * a };
-    let seqm = log_history_root_pswm(hm, m, q_row_major, pi, mix); // Lm × aug
+    let seqm = match seqm_override {
+        Some(s) => s.to_vec(),
+        None => log_history_root_pswm(hm, m, q_row_major, pi, mix), // Lm × aug
+    };
     let seqx = log_history_root_pswm(hx, x, q_row_major, pi, mix); // Lx × aug
     let log_trans = tkf92_joint_log_transition(lambda, mu, r_frag, ell);
     let (log_sub, log_ins, log_del) = build_smide_emission_tables(q_row_major, pi, ell, mix);
@@ -1329,6 +1455,10 @@ fn safe_log_sub(a: f64, b: f64) -> f64 {
 fn log_align_nodes_prob(
     hm: &History, m: Node, hx: &History, x: Node, ell: f64, phi_mx: &[u8],
     q_row_major: &[f64], pi: &[f64], lambda: f64, mu: f64, r_frag: f64, mix: MixtureCfg,
+    // The reattach usePeel fast path (reverse direction): m's precomputed edge-peel `seqm`
+    // (SINGLE-CLASS only); `Some` ⇒ use it instead of the exact peel (bit-identical to TS
+    // `logAlignNodesProb(...,edgePeel,u)`); `None` ⇒ exact peel (byte-identical).
+    seqm_override: Option<&[Vec<f64>]>,
 ) -> f64 {
     let a = pi.len();
     // Aug alphabet + block size (trivial ⇒ aug=A, bs=A ⇒ the dense single-class path).  The x_odds
@@ -1336,7 +1466,10 @@ fn log_align_nodes_prob(
     // the DB firewall: this reverse-density scorer's per-M emission must equal the sampler's to the bit.
     let aug = if mix.is_trivial() { a } else { mix.block_count() * a };
     let bs = a;
-    let seqm = log_history_root_pswm(hm, m, q_row_major, pi, mix);
+    let seqm = match seqm_override {
+        Some(s) => s.to_vec(),
+        None => log_history_root_pswm(hm, m, q_row_major, pi, mix),
+    };
     let seqx = log_history_root_pswm(hx, x, q_row_major, pi, mix);
     let log_trans = tkf92_joint_log_transition(lambda, mu, r_frag, ell);
     let (log_sub, log_ins, log_del) = build_smide_emission_tables(q_row_major, pi, ell, mix);
@@ -2147,6 +2280,11 @@ fn prune_graft_align_forward(
     // exact full peel; the scorer is built ONCE per (j,x) prune (candidate-invariant) by the caller.
     // `None` ⇒ exact full peel (`log_sub_history_mix`), byte-identical to the pre-fast-path forward.
     scorer: Option<&CarriedClvScorer>,
+    // The reattach `usePeel` gate (ts/mcmc-runner.ts:3068): single-class + K≥kStar(b).  When true, the
+    // ALIGNMENT-proposal midpoint `seqm` (BOTH forward `split_and_align` and reverse
+    // `log_split_and_align_prob`) is read from the edge peel of `(l,n)`/`(i,k)` at the split fraction —
+    // matching runMCMC's `peelsFor` seam bit-for-bit.  false ⇒ exact `log_history_root_pswm` ⇒ byte-identical.
+    use_edge_peel: bool,
 ) -> PgaBreakdown {
     let m = j;
     let k = match neighbours_of(j, &history.tree).iter().find(|&&c| c != i && c != x) {
@@ -2195,7 +2333,7 @@ fn prune_graft_align_forward(
     // SplitAndAlign: insert m on (l,n) + re-sample the pendant (m,x).  Returns the two midpoint paths,
     // the pendant path, h', and (logProbSplit=mid+align, logProbMidFwd=mid, logProbAlignFwd=align).
     let (phi_lm, phi_mn, phi_mx, h_prime, log_prob_split, log_prob_mid_fwd, log_prob_align_fwd) =
-        split_and_align(&mut || rng.random(), l, m, n, x, &history_ik, &history_x, &phi_ln, l_lm, l_mx, q, pi, lambda, mu, r_frag, mix);
+        split_and_align(&mut || rng.random(), l, m, n, x, &history_ik, &history_x, &phi_ln, l_lm, l_mx, q, pi, lambda, mu, r_frag, mix, use_edge_peel);
 
     // Reverse: phi_ik = compose(i→j, j→k); logSplitAndAlignProbDecomposed on the base history.
     let psi_ij = sampled.get(&make_branch_key(i, j)).unwrap();
@@ -2203,7 +2341,7 @@ fn prune_graft_align_forward(
     let psi_jx = sampled.get(&make_branch_key(j, x)).unwrap();
     let phi_ik = compose_smide_state_paths(psi_ij, psi_jk);
     let (_log_prob_split_prime, log_prob_mid_rev, log_prob_align_rev) =
-        log_split_and_align_prob(i, j, k, x, history, psi_ij, psi_jk, psi_jx, q, pi, lambda, mu, r_frag, mix);
+        log_split_and_align_prob(i, j, k, x, history, psi_ij, psi_jk, psi_jx, q, pi, lambda, mu, r_frag, mix, use_edge_peel);
 
     // Reverse SamplePaths density over {(l,m),(m,n),(m,x),(i,k)} rooted l, oriented anc→desc.
     let dir_l = directed_topology(&h_prime.tree, l);
@@ -2379,7 +2517,7 @@ pub fn engine_prune_graft_align_forward(
 ) -> String {
     let h = History::from_data(d);
     let mut rng = MersenneTwister::new(seed);
-    let bd = prune_graft_align_forward(&mut rng, i, j, x, l, n, &h, l_lm, l_mx, q, pi, lambda, mu, r_frag, MixtureCfg::trivial(), CapCfg::UNCAPPED, None);
+    let bd = prune_graft_align_forward(&mut rng, i, j, x, l, n, &h, l_lm, l_mx, q, pi, lambda, mu, r_frag, MixtureCfg::trivial(), CapCfg::UNCAPPED, None, false);
     pga_breakdown_json(&bd)
 }
 
@@ -2395,7 +2533,7 @@ pub fn engine_prune_graft_align_forward_mix(
     let h = History::from_data(d);
     let mut rng = MersenneTwister::new(seed);
     let mix = MixtureCfg { p_inv, gamma_alpha, gamma_k };
-    let bd = prune_graft_align_forward(&mut rng, i, j, x, l, n, &h, l_lm, l_mx, q, pi, lambda, mu, r_frag, mix, CapCfg::UNCAPPED, None);
+    let bd = prune_graft_align_forward(&mut rng, i, j, x, l, n, &h, l_lm, l_mx, q, pi, lambda, mu, r_frag, mix, CapCfg::UNCAPPED, None, false);
     pga_breakdown_json(&bd)
 }
 
@@ -2972,6 +3110,11 @@ fn sample_subtree(rng: &mut MersenneTwister, tree: &Tree, p: f64) -> (Vec<Branch
 fn split_and_align<R: FnMut() -> f64>(
     rng: &mut R, l: Node, m: Node, n: Node, x: Node, h_ln: &History, h_x: &History, phi_ln: &[u8],
     l_lm: f64, l_mx: f64, q: &[f64], pi: &[f64], lambda: f64, mu: f64, r_frag: f64, mix: MixtureCfg,
+    // The reattach usePeel fast path (ts/mcmc-runner.ts `peelsFor` → SplitAndAlign `edgePeel`/`uFwd`):
+    // when true (single-class + K≥kStar), m's `seqm` is read from the edge peel of `(l,n)` on `h_ln`
+    // (the contracted tree) at split `u = l_lm/ℓ_ln`, instead of the exact `log_history_root_pswm`.
+    // false (align_node / align_subtree / small trees) ⇒ exact peel ⇒ byte-identical.
+    use_edge_peel: bool,
 ) -> (Vec<u8>, Vec<u8>, Vec<u8>, History, f64, f64, f64) {
     let t_ln = *h_ln.branch_length.get(&make_branch_key(l, n)).unwrap_or(&0.0);
     let (phi_lm, phi_mn, seq_len_m, log_mid) = sample_midpoint_core(lambda, mu, r_frag, t_ln, l_lm, phi_ln, rng);
@@ -2979,7 +3122,14 @@ fn split_and_align<R: FnMut() -> f64>(
     let a_lm = state_path_to_pair_align(&phi_lm); // l→m
     let a_mn = state_path_to_pair_align(&phi_mn); // m→n
     let h_m = split_branch(l, m, n, h_ln, l_lm, t_mn, seq_len_m, a_lm, a_mn);
-    let (phi_mx, log_align, _marg) = align_nodes(&h_m, m, h_x, x, l_mx, q, pi, lambda, mu, r_frag, mix, rng);
+    // usePeel fast path: m's seqm from the edge peel of (l,n) on the contracted `h_ln` at u=l_lm/ℓ_ln.
+    // Degenerate frame (edge absent / t_ln=0) ⇒ None ⇒ align_nodes falls back to the exact peel.
+    let seqm_fast = if use_edge_peel && mix.is_trivial() && t_ln > 0.0 {
+        midpoint_seqm_edge_peel(h_ln, l, n, m, &h_m, l_lm / t_ln, q, pi)
+    } else {
+        None
+    };
+    let (phi_mx, log_align, _marg) = align_nodes(&h_m, m, h_x, x, l_mx, q, pi, lambda, mu, r_frag, mix, seqm_fast.as_deref(), rng);
     let a_mx = state_path_to_pair_align(&phi_mx); // m→x
     let h_mx = add_branch(m, x, &h_m, h_x, l_mx, a_mx);
     (phi_lm, phi_mn, phi_mx, h_mx, log_mid + log_align, log_mid, log_align)
@@ -2990,15 +3140,35 @@ fn split_and_align<R: FnMut() -> f64>(
 /// lengths) + `logAlign = log_align_nodes_prob` (DeleteBranch `(m,x)` from `history_0`).  Returns
 /// `(total, logMid, logAlign)`.
 #[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments)]
 fn log_split_and_align_prob(
     l: Node, m: Node, n: Node, x: Node, history_0: &History, psi_lm: &[u8], psi_mn: &[u8],
     psi_mx: &[u8], q: &[f64], pi: &[f64], lambda: f64, mu: f64, r_frag: f64, mix: MixtureCfg,
+    // The reattach usePeel fast path (reverse direction): when true, m's `seqm` for the reverse
+    // density is read from the edge peel of the RE-SPLIT edge (l,n) on the contracted tree
+    // (m merged out of `history_m`) at `u = t_lm/(t_lm+t_mn)` — matching TS
+    // `logSplitAndAlignProbDecomposed(...,revPeel,uRev)`.  false ⇒ exact peel ⇒ byte-identical.
+    use_edge_peel: bool,
 ) -> (f64, f64, f64) {
     let t_lm = *history_0.branch_length.get(&make_branch_key(l, m)).unwrap_or(&0.0);
     let t_mn = *history_0.branch_length.get(&make_branch_key(m, n)).unwrap_or(&0.0);
     let log_mid = log_sampled_midpoint_path_prob(lambda, mu, r_frag, t_lm, t_mn, psi_lm, psi_mn);
     let (hm, hx, l_mx) = delete_branch(history_0, m, x);
-    let log_align = log_align_nodes_prob(&hm, m, &hx, x, l_mx, psi_mx, q, pi, lambda, mu, r_frag, mix);
+    // usePeel: m's seqm from the edge peel of (l,n) on the contracted tree (m merged out of `hm`), at
+    // u = t_lm/(t_lm+t_mn).  Applied to `hm` (the pendant-deleted history) exactly as TS applies
+    // midpointColumnPSWMForSplitFromPeel to `history_m` (DeleteBranch(m,x,history)).
+    let seqm_fast = if use_edge_peel && mix.is_trivial() {
+        let t_ln = t_lm + t_mn;
+        if t_ln > 0.0 {
+            let contracted = merge_branches(l, m, n, &hm); // merge m out ⇒ edge (l,n), length t_lm+t_mn
+            midpoint_seqm_edge_peel(&contracted, l, n, m, &hm, t_lm / t_ln, q, pi)
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+    let log_align = log_align_nodes_prob(&hm, m, &hx, x, l_mx, psi_mx, q, pi, lambda, mu, r_frag, mix, seqm_fast.as_deref());
     (log_mid + log_align, log_mid, log_align)
 }
 
@@ -3158,9 +3328,9 @@ fn align_branch_move(
     // Split at the (u,v) edge → u-side profile source (hm) + v-side (hx).
     let (hm, hx, ell) = delete_branch(history, u, v);
     // Forward AlignNodes: sample the new m–x path phi_mx (SMIDE traceback draws).
-    let (phi_mx, log_h1, _marg) = align_nodes(&hm, u, &hx, v, ell, q, pi, lambda, mu, r_frag, sub.mix, &mut || child.random());
+    let (phi_mx, log_h1, _marg) = align_nodes(&hm, u, &hx, v, ell, q, pi, lambda, mu, r_frag, sub.mix, None, &mut || child.random());
     // Reverse AlignNodes density of the OLD sampled path psi_uv (no draws).
-    let log_h2 = log_align_nodes_prob(&hm, u, &hx, v, ell, &psi_uv, q, pi, lambda, mu, r_frag, sub.mix);
+    let log_h2 = log_align_nodes_prob(&hm, u, &hx, v, ell, &psi_uv, q, pi, lambda, mu, r_frag, sub.mix, None);
     // Install: clone + replace the (u,v) pairwise with phi_mx (anc=u=lo → desc=v=hi = canonical).
     let mut h_prime = history.clone();
     h_prime.pairwise.insert(bk, state_path_to_pair_align(&phi_mx));
@@ -3249,13 +3419,13 @@ fn align_node_move(
     let history_ln = merge_branches(a, m, bn, &h_after_del_mc); // (a,m)+(m,b) → (a,b)
     let (history_flat, hx_b, l_ab) = delete_branch(&history_ln, a, bn); // a-side + b-side
     // 4a. Rewind DEG (x=b, m'=a): AlignNodes(a, b) on the flat history.
-    let (phi_ab_new, log_h1_deg, _) = align_nodes(&history_flat, a, &hx_b, bn, l_ab, q, pi, lambda, mu, r_frag, sub.mix, &mut || child.random());
-    let log_h2_deg = log_align_nodes_prob(&history_flat, a, &hx_b, bn, l_ab, &phi_ab, q, pi, lambda, mu, r_frag, sub.mix);
+    let (phi_ab_new, log_h1_deg, _) = align_nodes(&history_flat, a, &hx_b, bn, l_ab, q, pi, lambda, mu, r_frag, sub.mix, None, &mut || child.random());
+    let log_h2_deg = log_align_nodes_prob(&history_flat, a, &hx_b, bn, l_ab, &phi_ab, q, pi, lambda, mu, r_frag, sub.mix, None);
     let history_prime1 = add_branch(a, bn, &history_flat, &hx_b, l_ab, state_path_to_pair_align(&phi_ab_new));
     // 4b. Rewind STD (x=c, l=a,m,n=b): SplitAndAlign inserts m on (a,b), attaches c.
     let (_phi_am_new, _phi_mb_new, _phi_mc_new, h_mx, log_h1_std, _, _) =
-        split_and_align(&mut || child.random(), a, m, bn, cn, &history_prime1, &hx_c, &phi_ab_new, l_am, l_mc, q, pi, lambda, mu, r_frag, sub.mix);
-    let (log_h2_std, _, _) = log_split_and_align_prob(a, m, bn, cn, history, &psi_am, &psi_mb, &psi_mc, q, pi, lambda, mu, r_frag, sub.mix);
+        split_and_align(&mut || child.random(), a, m, bn, cn, &history_prime1, &hx_c, &phi_ab_new, l_am, l_mc, q, pi, lambda, mu, r_frag, sub.mix, false);
+    let (log_h2_std, _, _) = log_split_and_align_prob(a, m, bn, cn, history, &psi_am, &psi_mb, &psi_mc, q, pi, lambda, mu, r_frag, sub.mix, false);
     // 5. Reverse SamplePaths density on the rebuilt history, using the post-rebuild paths.
     let post_rebuild: Vec<(BranchKey, Vec<u8>)> = vec![
         (make_branch_key(a, m), _phi_am_new),
@@ -3366,13 +3536,13 @@ fn align_subtree_rewind_splits(
             let phi_ln_acc = post_rebuild.get(&make_branch_key(split.l, split.n)).cloned().unwrap_or_default();
             let (phi_lm, phi_mn, phi_mx, h_mx, log_h1, _, _) = split_and_align(
                 &mut || child.random(), split.l, split.m, split.n, split.x, &history_prime, &split.history_x,
-                &phi_ln_acc, split.l_lm, split.l_mx, q, pi, lambda, mu, r_frag, mix,
+                &phi_ln_acc, split.l_lm, split.l_mx, q, pi, lambda, mu, r_frag, mix, false,
             );
             let psi_lm = sampled.get(&make_branch_key(split.l, split.m)).cloned().unwrap_or_default();
             let psi_mn = sampled.get(&make_branch_key(split.m, split.n)).cloned().unwrap_or_default();
             let psi_mx = sampled.get(&make_branch_key(split.m, split.x)).cloned().unwrap_or_default();
             let (log_h2, _, _) = log_split_and_align_prob(
-                split.l, split.m, split.n, split.x, &split.history_0, &psi_lm, &psi_mn, &psi_mx, q, pi, lambda, mu, r_frag, mix,
+                split.l, split.m, split.n, split.x, &split.history_0, &psi_lm, &psi_mn, &psi_mx, q, pi, lambda, mu, r_frag, mix, false,
             );
             log_hr += log_h2 - log_h1;
             sum_log_h1 += log_h1;
@@ -3385,10 +3555,10 @@ fn align_subtree_rewind_splits(
             let psi_mx = sampled.get(&make_branch_key(split.m, split.x)).cloned().unwrap_or_default();
             let (phi_mx, log_h1, _) = align_nodes(
                 &history_prime, split.m, &split.history_x, split.x, split.l_mx, q, pi, lambda, mu, r_frag, mix,
-                &mut || child.random(),
+                None, &mut || child.random(),
             );
             let (hm0, hx0, _) = delete_branch(&split.history_0, split.m, split.x);
-            let log_h2 = log_align_nodes_prob(&hm0, split.m, &hx0, split.x, split.l_mx, &psi_mx, q, pi, lambda, mu, r_frag, mix);
+            let log_h2 = log_align_nodes_prob(&hm0, split.m, &hx0, split.x, split.l_mx, &psi_mx, q, pi, lambda, mu, r_frag, mix, None);
             log_hr += log_h2 - log_h1;
             sum_log_h1 += log_h1;
             let a_mx = state_path_to_pair_align(&phi_mx);
@@ -3614,7 +3784,7 @@ pub fn engine_log_align_nodes_prob(
         Ok(d) => History::from_data(&d),
         Err(_) => return f64::NAN,
     };
-    log_align_nodes_prob(&hm, m, &hx, x, ell, phi_mx, q_row_major, pi, lambda, mu, r_frag, MixtureCfg::trivial())
+    log_align_nodes_prob(&hm, m, &hx, x, ell, phi_mx, q_row_major, pi, lambda, mu, r_frag, MixtureCfg::trivial(), None)
 }
 
 /// WASM/native entry: run `align_nodes` on two serialized sub-histories with a fresh
@@ -3635,7 +3805,7 @@ pub fn engine_align_nodes(
     };
     let mut rng = MersenneTwister::new(seed);
     let (path, log_prob, log_fwd) =
-        align_nodes(&hm, m, &hx, x, ell, q_row_major, pi, lambda, mu, r_frag, MixtureCfg::trivial(), &mut || rng.random());
+        align_nodes(&hm, m, &hx, x, ell, q_row_major, pi, lambda, mu, r_frag, MixtureCfg::trivial(), None, &mut || rng.random());
     #[derive(Serialize)]
     struct Out {
         path: Vec<u8>,
@@ -4648,7 +4818,7 @@ impl CarriedClvScorer {
                 let tkey = self.tp_content_key(col, &res);
                 if !self.up_down_cache.borrow().contains_key(&tkey) {
                     let (nodes, lr) = self.tp_restrict(col, &res);
-                    updown_column_probspace_into(&self.tp_params, &self.tp_branch, &nodes, &lr, self.tp_root, &mut ud, &mut down_out, &mut restatp_out);
+                    updown_column_probspace_into(&self.tp_params, &self.tp_branch, &nodes, &lr, self.tp_root, &mut ud, &mut down_out, &mut restatp_out, None);
                     self.up_down_cache.borrow_mut().insert(tkey.clone(), (down_out.clone(), restatp_out.clone()));
                 }
                 let vb = (v as usize) * a;
@@ -4769,7 +4939,7 @@ impl CarriedClvScorer {
                 let tkey = self.tp_content_key(col, &res);
                 if !self.up_down_cache.borrow().contains_key(&tkey) {
                     let (nodes, lr) = self.tp_restrict(col, &res);
-                    updown_column_probspace_into(&self.tp_params, &self.tp_branch, &nodes, &lr, self.tp_root, &mut ud, &mut down_out, &mut restatp_out);
+                    updown_column_probspace_into(&self.tp_params, &self.tp_branch, &nodes, &lr, self.tp_root, &mut ud, &mut down_out, &mut restatp_out, None);
                     self.up_down_cache.borrow_mut().insert(tkey.clone(), (down_out.clone(), restatp_out.clone()));
                 }
                 let vb = (v as usize) * a;
@@ -5006,7 +5176,7 @@ fn reattach_mtm_move(
         let l_mx = log_normal_multiplier_sample(&mut || child.random(), len_pend, pendant_sigma);
         let log_q = log_normal_multiplier_log_density(l_mx, len_pend, pendant_sigma) - len_ln.dln();
         let log_q_tilde = log_normal_multiplier_log_density(len_pend, l_mx, pendant_sigma) - len_merge.dln();
-        let bd = prune_graft_align_forward(child, i, j, x, l, n, history, l_lm, l_mx, q, pi, lambda, mu, r_frag, sub.mix, caps, fwd_scorer.as_ref());
+        let bd = prune_graft_align_forward(child, i, j, x, l, n, history, l_lm, l_mx, q, pi, lambda, mu, r_frag, sub.mix, caps, fwd_scorer.as_ref(), use_fast);
         let prior_prime = if bd.valid { log_bl_prior(&bd.h_prime, bl_prior_rate) } else { 0.0 };
         let (log_w, log_w_home) = reattach_weight(&bd, prior_prime, prior_hist, log_q, log_q_tilde);
         fwd.push((log_w, log_w_home, bd));
@@ -5069,7 +5239,7 @@ fn reattach_mtm_move(
         let l_mx_r = log_normal_multiplier_sample(&mut || child.random(), len_pend_r, pendant_sigma);
         let log_q_r = log_normal_multiplier_log_density(l_mx_r, len_pend_r, pendant_sigma) - len_ln_r.dln();
         let log_q_tilde_r = log_normal_multiplier_log_density(len_pend_r, l_mx_r, pendant_sigma) - len_merge_r.dln();
-        let bd_r = prune_graft_align_forward(child, ir, j, x, lr, nr, &h_prime, l_lm_r, l_mx_r, q, pi, lambda, mu, r_frag, sub.mix, caps, rev_scorer.as_ref());
+        let bd_r = prune_graft_align_forward(child, ir, j, x, lr, nr, &h_prime, l_lm_r, l_mx_r, q, pi, lambda, mu, r_frag, sub.mix, caps, rev_scorer.as_ref(), use_fast);
         let prior_prime_r = if bd_r.valid { log_bl_prior(&bd_r.h_prime, bl_prior_rate) } else { 0.0 };
         let (log_w_r, _) = reattach_weight(&bd_r, prior_prime_r, prior_hist_hp, log_q_r, log_q_tilde_r);
         ref_ws.push(log_w_r);
@@ -5148,7 +5318,7 @@ pub fn engine_reattach_forward_probe(
     let l_lm = rng.random() * len_ln;
     let l_mx = log_normal_multiplier_sample(&mut || rng.random(), len_pend, pendant_sigma);
     let log_q = log_normal_multiplier_log_density(l_mx, len_pend, pendant_sigma) - len_ln.dln();
-    let bd = prune_graft_align_forward(&mut rng, i, j, x, l, n, &history, l_lm, l_mx, q, pi, lambda, mu, r_frag, mix, caps, None);
+    let bd = prune_graft_align_forward(&mut rng, i, j, x, l, n, &history, l_lm, l_mx, q, pi, lambda, mu, r_frag, mix, caps, None, false);
     let prior_prime = if bd.valid { log_bl_prior(&bd.h_prime, blp) } else { 0.0 };
     format!(
         "{{\"i\":{},\"l\":{},\"n\":{},\"l_lm\":{},\"l_mx\":{},\"log_q\":{},\"valid\":{},\"logLHPrime\":{},\"logProbAlignFwd\":{},\"logProbMidFwd\":{},\"destLiftSum\":{},\"srcLiftSum\":{},\"logProbSampledPaths\":{},\"priorPrime\":{},\"priorHist\":{},\"logLHistory\":{},\"logProbAlignRev\":{},\"logProbMidRev\":{},\"logProbSampledPathsPrime\":{}}}",
@@ -5281,7 +5451,7 @@ fn nni_move_impl(
     // 3. forward breakdown — realigning (NNIA, not downgraded) vs non-realigning (NNI, or NNIA downgraded).
     let bd = if use_realign {
         // NNIA is K=1 ⇒ never K≥kStar ⇒ the runner's useFastLogSub is off ⇒ exact peel (None).
-        prune_graft_align_forward(child, i, j, x, l, n, history, l_lm, l_mx, q, pi, lambda, mu, r_frag, sub.mix, caps, None)
+        prune_graft_align_forward(child, i, j, x, l, n, history, l_lm, l_mx, q, pi, lambda, mu, r_frag, sub.mix, caps, None, false)
     } else {
         prune_graft_forward(child, i, j, x, l, n, history, l_lm, l_mx, q, pi, lambda, mu, r_frag, sub.mix, caps)
     };
