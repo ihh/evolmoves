@@ -2116,6 +2116,19 @@ fn prune_graft_forward(
     }
 }
 
+/// `kStar(b)` (ts/mcmc-runner.ts:3057): the K-or-N crossover above which the carried-CLV up-down peel
+/// (`useFastLogSub`) beats the full re-peel — `ceil(2b/(b−2))` for `b>4`, `∞` (never) for `b≤4`, where
+/// `b` = the CURRENT history's branch count (`history.tree.size`).  `useFastLogSub` fires iff
+/// single-class + realign + `K ≥ kStar(b)`; the engine builds the carried scorer + routes `logLHPrime`
+/// through it in EXACTLY those cases so the reattach weight matches the runner bit-for-bit.
+fn k_star(b: usize) -> usize {
+    if b > 4 {
+        (3 * b - 3) / (b - 2) // = ceil(2b/(b−2)); child rate < parent ⇒ exact integer ceil
+    } else {
+        usize::MAX
+    }
+}
+
 /// Port of `ts/mcmc.ts pruneGraftAlignForward` (the REALIGNING SPR forward + the w_z augmented-target
 /// weight) — the realign=true path reattachMtm uses.  Full-envelope, no peels/mode2/fast-path (the
 /// base case).  vs `prune_graft_forward`: (1) the tempTree carries (j,x) too ⇒ SamplePaths lifts the
@@ -2129,6 +2142,11 @@ fn prune_graft_align_forward(
     i: Node, j: Node, x: Node, l: Node, n: Node,
     history: &History, l_lm: f64, l_mx: f64,
     q: &[f64], pi: &[f64], lambda: f64, mu: f64, r_frag: f64, mix: MixtureCfg, caps: CapCfg,
+    // When `Some`, the reattach WEIGHT's substitution term `logLHPrime` is scored via the carried-CLV
+    // up-down peel (`score_external_hprime`) — the runner's `useFastLogSub` fast path — instead of the
+    // exact full peel; the scorer is built ONCE per (j,x) prune (candidate-invariant) by the caller.
+    // `None` ⇒ exact full peel (`log_sub_history_mix`), byte-identical to the pre-fast-path forward.
+    scorer: Option<&CarriedClvScorer>,
 ) -> PgaBreakdown {
     let m = j;
     let k = match neighbours_of(j, &history.tree).iter().find(|&&c| c != i && c != x) {
@@ -2228,8 +2246,13 @@ fn prune_graft_align_forward(
     // logHR) diverges by exactly the +Γ mixture term (the alignNode/alignSubtree moves score their
     // target via `engine_full_target`, which is already mixture-aware — that is why only reattachMtm
     // showed the divergence).  `log_sub_history_mix` reduces to `log_sub_history` for the trivial mix.
-    let log_lh_prime =
-        log_sub_history_mix(&h_prime, q, pi, mix) + log_indel_history(&h_prime, lambda, mu, r_frag);
+    // logLHPrime: the fast carried-CLV weight (matching the runner's `substLogSubFast`) when a scorer is
+    // supplied, else the exact full peel.  logLHistory (the base's weight) is ALWAYS the exact peel —
+    // matching TS `logTarget(history)` (ts/mcmc.ts:2643), which does NOT use the fast path.
+    let log_lh_prime = match scorer {
+        Some(sc) => sc.score_external_hprime(&h_prime, m, l, n) + log_indel_history(&h_prime, lambda, mu, r_frag),
+        None => log_sub_history_mix(&h_prime, q, pi, mix) + log_indel_history(&h_prime, lambda, mu, r_frag),
+    };
     let log_lh_history =
         log_sub_history_mix(history, q, pi, mix) + log_indel_history(history, lambda, mu, r_frag);
     let valid = log_prob_split.is_finite() && log_prob_sampled_paths.is_finite();
@@ -2356,7 +2379,7 @@ pub fn engine_prune_graft_align_forward(
 ) -> String {
     let h = History::from_data(d);
     let mut rng = MersenneTwister::new(seed);
-    let bd = prune_graft_align_forward(&mut rng, i, j, x, l, n, &h, l_lm, l_mx, q, pi, lambda, mu, r_frag, MixtureCfg::trivial(), CapCfg::UNCAPPED);
+    let bd = prune_graft_align_forward(&mut rng, i, j, x, l, n, &h, l_lm, l_mx, q, pi, lambda, mu, r_frag, MixtureCfg::trivial(), CapCfg::UNCAPPED, None);
     pga_breakdown_json(&bd)
 }
 
@@ -2372,7 +2395,7 @@ pub fn engine_prune_graft_align_forward_mix(
     let h = History::from_data(d);
     let mut rng = MersenneTwister::new(seed);
     let mix = MixtureCfg { p_inv, gamma_alpha, gamma_k };
-    let bd = prune_graft_align_forward(&mut rng, i, j, x, l, n, &h, l_lm, l_mx, q, pi, lambda, mu, r_frag, mix, CapCfg::UNCAPPED);
+    let bd = prune_graft_align_forward(&mut rng, i, j, x, l, n, &h, l_lm, l_mx, q, pi, lambda, mu, r_frag, mix, CapCfg::UNCAPPED, None);
     pga_breakdown_json(&bd)
 }
 
@@ -4651,6 +4674,127 @@ impl CarriedClvScorer {
         }
     }
 
+    /// Port of TS `makeCarriedCLVScorer.scoreExternalHPrime` (ts/carried-clv.ts:232-260): the reattach
+    /// WEIGHT substitution term `logSub(hp)` for an EXTERNALLY-supplied realigned history `hp` (x grafted
+    /// at split node `m` on edge (l,n)), scored via the SHARED T′ up-down peel at hp's OWN geometry.  This
+    /// is the runner's `substLogSubFast` (useFastLogSub) — the engine mirrors it (instead of the exact
+    /// full peel `log_sub_history_mix`) so the reattachMtm/pruneGraft weight `logLHPrime` is BIT-IDENTICAL
+    /// to runMCMC.  Reuses the same candidate-invariant caches as [`score_edge`]; DIFFERS from it in: the
+    /// split lengths are READ FROM `hp` (the (l,m)/(m,n)/(m,x) branches, NOT the midpoint ½ℓ / l_jx), so the
+    /// down/rest/pendant pulls use three SEPARATE exp matrices; and — matching TS — ALL THREE pulls use
+    /// `pull_up_log_via_prob` (the probspace pull), including x (score_edge used `pull_up_log` + the fixed
+    /// `logp_pendant`).
+    fn score_external_hprime(&self, hp: &History, m: Node, l: Node, n: Node) -> f64 {
+        let a = self.a;
+        let l_lm = hp.branch_length.get(&make_branch_key(l, m)).copied();
+        let l_mn = hp.branch_length.get(&make_branch_key(m, n)).copied();
+        let l_mx = hp.branch_length.get(&make_branch_key(m, self.x)).copied();
+        let (l_lm, l_mn, l_mx) = match (l_lm, l_mn, l_mx) {
+            (Some(a), Some(b), Some(c)) => (a, b, c),
+            _ => return NEG_INF,
+        };
+        // v = the T′-child (deeper) endpoint of edge (l,n) in T′ rooting: parentOf[l]==n ? l : n.
+        let v = if self.tp_parent.get(&l) == Some(&n) { l } else { n };
+        let down_len = if v == l { l_lm } else { l_mn }; // m-to-v distance (down.get(v) is v's inside)
+        let rest_len = if v == l { l_mn } else { l_lm }; // m-to-other distance (restAtP.get(v))
+        let half_down = mixture_logexp_blockdiag(&self.revs, down_len, self.block_a, a);
+        let half_rest = mixture_logexp_blockdiag(&self.revs, rest_len, self.block_a, a);
+        let x_pend = mixture_logexp_blockdiag(&self.revs, l_mx, self.block_a, a);
+
+        let n_tp = self.tp_params.n_nodes;
+        let mut tp_ps = FelsensteinProbspaceScratch::new(n_tp, a);
+        let mut ud = crate::felsenstein_probspace::FelsensteinUpDownScratch::new(n_tp, a);
+        let mut down_out = vec![0.0f64; n_tp * a];
+        let mut restatp_out = vec![0.0f64; n_tp * a];
+        let mut x_log = self
+            .x_params
+            .as_ref()
+            .map(|xp| crate::felsenstein::FelsensteinScratch::new(xp.n_nodes, a));
+        let mut x_ps = self
+            .x_params
+            .as_ref()
+            .map(|xp| FelsensteinProbspaceScratch::new(xp.n_nodes, a));
+
+        let root = canonical_root(&hp.tree);
+        let dir = directed_topology(&hp.tree, root);
+        let post = postorder(&hp.tree, root);
+        let msa = build_msa(hp, root, &dir, &post);
+        let mut total = 0.0f64;
+        for col in &msa {
+            let present: FxHashSet<Node> = col.iter().map(|&(nn, _)| nn).collect();
+            let mut res: FxHashMap<Node, u32> = FxHashMap::default();
+            for &(nn, pos) in col {
+                if let Some(seq) = hp.seqs.get(&nn) {
+                    if pos < seq.len() {
+                        res.insert(nn, seq[pos]);
+                    }
+                }
+            }
+            let has_tp = present.iter().any(|nn| self.tp_node_set.contains(nn));
+            let has_x = present.iter().any(|nn| self.x_nodes.contains(nn));
+            if !has_x {
+                if has_tp {
+                    let key = self.tp_content_key(col, &res);
+                    let cached = self.col_prob_cache.borrow().get(&key).copied();
+                    let vv = cached.unwrap_or_else(|| {
+                        let (nodes, lr) = self.tp_restrict(col, &res);
+                        let present_tp: FxHashSet<Node> = nodes.iter().copied().collect();
+                        let sroot = subtree_root(&present_tp, self.tp_root, &self.tp_dir);
+                        let vv = column_log_prob_probspace(&self.tp_params, &self.tp_branch, &nodes, &lr, sroot, &mut tp_ps);
+                        self.col_prob_cache.borrow_mut().insert(key, vv);
+                        vv
+                    });
+                    total += vv;
+                }
+            } else if !has_tp {
+                let key = self.x_content_key(col, &res);
+                let cached = self.x_col_prob_cache.borrow().get(&key).copied();
+                let vv = cached.unwrap_or_else(|| {
+                    let vv = self.get_x_col_prob(col, &res, x_ps.as_mut(), x_log.as_mut());
+                    self.x_col_prob_cache.borrow_mut().insert(key, vv);
+                    vv
+                });
+                total += vv;
+            } else {
+                // both present: combine at m.  x-msg, down-msg, rest-msg ALL via the probspace pull
+                // (`pullUpLogViaProb`), matching TS scoreExternalHPrime (NOT score_edge's `pull_up_log` for x).
+                let xkey = self.x_content_key(col, &res);
+                let cached_clv = self.clv_x_cache.borrow().get(&xkey).cloned();
+                let clv_x = cached_clv.unwrap_or_else(|| {
+                    let vv = self.peel_x(&res, col, x_log.as_mut());
+                    self.clv_x_cache.borrow_mut().insert(xkey, vv.clone());
+                    vv
+                });
+                let x_msg = pull_up_log_via_prob(&x_pend, &clv_x, a);
+                let tkey = self.tp_content_key(col, &res);
+                if !self.up_down_cache.borrow().contains_key(&tkey) {
+                    let (nodes, lr) = self.tp_restrict(col, &res);
+                    updown_column_probspace_into(&self.tp_params, &self.tp_branch, &nodes, &lr, self.tp_root, &mut ud, &mut down_out, &mut restatp_out);
+                    self.up_down_cache.borrow_mut().insert(tkey.clone(), (down_out.clone(), restatp_out.clone()));
+                }
+                let vb = (v as usize) * a;
+                let (down_msg, rest_msg) = {
+                    let cache = self.up_down_cache.borrow();
+                    let (down_arr, restatp_arr) = cache.get(&tkey).unwrap();
+                    (
+                        pull_up_log_via_prob(&half_down, &down_arr[vb..vb + a], a),
+                        pull_up_log_via_prob(&half_rest, &restatp_arr[vb..vb + a], a),
+                    )
+                };
+                let mut terms = vec![0.0f64; a];
+                for s in 0..a {
+                    terms[s] = self.log_pi[s] + down_msg[s] + rest_msg[s] + x_msg[s];
+                }
+                total += log_sum_exp(&terms);
+            }
+        }
+        if total.is_finite() {
+            total
+        } else {
+            NEG_INF
+        }
+    }
+
     /// Restrict a column to the T′ node set: `(column_nodes, leaf_residues)`.
     fn tp_restrict(&self, col: &[(Node, usize)], res: &FxHashMap<Node, u32>) -> (Vec<Node>, Vec<(Node, u8)>) {
         let mut nodes = Vec::new();
@@ -4842,6 +4986,15 @@ fn reattach_mtm_move(
     let (i, j, x, k, l, n) = (att.i, att.j, att.x, att.k, att.l, att.n);
     let prior_hist = log_bl_prior(history, bl_prior_rate);
 
+    // useFastLogSub (ts/mcmc-runner.ts): single-class + realign (always here) + K≥kStar(b), b=branch
+    // count.  When on, the reattach WEIGHT logLHPrime is scored via the carried-CLV up-down peel — built
+    // ONCE for the (j,x) prune (candidate-invariant across the K tries) — matching the runner bit-for-bit.
+    // Off (mixture, or K<kStar) ⇒ None ⇒ the exact full peel (byte-identical to before).  A None scorer
+    // (j not degree-3 ⇒ new() fails) also falls back to the exact peel, matching TS's null-scorer path.
+    let use_fast = sub.mix.is_trivial() && k_tries >= k_star(history.tree.len());
+    let fwd_scorer: Option<CarriedClvScorer> =
+        if use_fast { CarriedClvScorer::new(history, j, x, q, pi, sub.mix) } else { None };
+
     // ── K forward trials: undated wrapper (l_lm + logNormal-multiplier pendant) → realign forward.
     let mut fwd: Vec<(f64, f64, PgaBreakdown)> = Vec::with_capacity(k_tries);
     for _ in 0..k_tries {
@@ -4853,7 +5006,7 @@ fn reattach_mtm_move(
         let l_mx = log_normal_multiplier_sample(&mut || child.random(), len_pend, pendant_sigma);
         let log_q = log_normal_multiplier_log_density(l_mx, len_pend, pendant_sigma) - len_ln.dln();
         let log_q_tilde = log_normal_multiplier_log_density(len_pend, l_mx, pendant_sigma) - len_merge.dln();
-        let bd = prune_graft_align_forward(child, i, j, x, l, n, history, l_lm, l_mx, q, pi, lambda, mu, r_frag, sub.mix, caps);
+        let bd = prune_graft_align_forward(child, i, j, x, l, n, history, l_lm, l_mx, q, pi, lambda, mu, r_frag, sub.mix, caps, fwd_scorer.as_ref());
         let prior_prime = if bd.valid { log_bl_prior(&bd.h_prime, bl_prior_rate) } else { 0.0 };
         let (log_w, log_w_home) = reattach_weight(&bd, prior_prime, prior_hist, log_q, log_q_tilde);
         fwd.push((log_w, log_w_home, bd));
@@ -4903,6 +5056,9 @@ fn reattach_mtm_move(
     };
     let (ir, kr, lr, nr) = oriented_r;
     let prior_hist_hp = log_bl_prior(&h_prime, bl_prior_rate);
+    // Reverse scorer: same gate, but the (j,x) prune is on h_prime (j is now the split node m, degree-3).
+    let rev_scorer: Option<CarriedClvScorer> =
+        if use_fast { CarriedClvScorer::new(&h_prime, j, x, q, pi, sub.mix) } else { None };
     let mut ref_ws = vec![star_log_w_home];
     for _ in 0..k_tries.saturating_sub(1) {
         let len_ln_r = *h_prime.branch_length.get(&make_branch_key(lr, nr)).unwrap();
@@ -4913,7 +5069,7 @@ fn reattach_mtm_move(
         let l_mx_r = log_normal_multiplier_sample(&mut || child.random(), len_pend_r, pendant_sigma);
         let log_q_r = log_normal_multiplier_log_density(l_mx_r, len_pend_r, pendant_sigma) - len_ln_r.dln();
         let log_q_tilde_r = log_normal_multiplier_log_density(len_pend_r, l_mx_r, pendant_sigma) - len_merge_r.dln();
-        let bd_r = prune_graft_align_forward(child, ir, j, x, lr, nr, &h_prime, l_lm_r, l_mx_r, q, pi, lambda, mu, r_frag, sub.mix, caps);
+        let bd_r = prune_graft_align_forward(child, ir, j, x, lr, nr, &h_prime, l_lm_r, l_mx_r, q, pi, lambda, mu, r_frag, sub.mix, caps, rev_scorer.as_ref());
         let prior_prime_r = if bd_r.valid { log_bl_prior(&bd_r.h_prime, bl_prior_rate) } else { 0.0 };
         let (log_w_r, _) = reattach_weight(&bd_r, prior_prime_r, prior_hist_hp, log_q_r, log_q_tilde_r);
         ref_ws.push(log_w_r);
@@ -5054,7 +5210,8 @@ fn nni_move_impl(
     let log_q_tilde = -(len_ik.dln());
     // 3. forward breakdown — realigning (NNIA, not downgraded) vs non-realigning (NNI, or NNIA downgraded).
     let bd = if use_realign {
-        prune_graft_align_forward(child, i, j, x, l, n, history, l_lm, l_mx, q, pi, lambda, mu, r_frag, sub.mix, caps)
+        // NNIA is K=1 ⇒ never K≥kStar ⇒ the runner's useFastLogSub is off ⇒ exact peel (None).
+        prune_graft_align_forward(child, i, j, x, l, n, history, l_lm, l_mx, q, pi, lambda, mu, r_frag, sub.mix, caps, None)
     } else {
         prune_graft_forward(child, i, j, x, l, n, history, l_lm, l_mx, q, pi, lambda, mu, r_frag, sub.mix, caps)
     };
