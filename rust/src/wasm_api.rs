@@ -1528,6 +1528,17 @@ pub fn engine_log_sub_gamma(history_json: &str, q_row_major: &[f64], pi: &[f64],
     }
 }
 
+/// DIAGNOSTIC (task #36): the reattachMtm forward-trial reattach-weight breakdown for an explicit prune
+/// edge (j,x), candidate [0], fresh-seed rng — for TS parity comparison of the per-trial sub-terms.
+#[wasm_bindgen]
+#[allow(clippy::too_many_arguments)]
+pub fn engine_reattach_forward_probe(history_json: &str, q_row_major: &[f64], pi: &[f64], j: u32, x: u32, cand_idx: u32, lambda: f64, mu: f64, r_frag: f64, seed: u32, pendant_sigma: f64, bl_prior_rate: f64) -> String {
+    match serde_json::from_str::<crate::engine::HistoryData>(history_json) {
+        Ok(d) => crate::engine::engine_reattach_forward_probe(&d, q_row_major, pi, j, x, cand_idx as usize, lambda, mu, r_frag, seed, pendant_sigma, bl_prior_rate),
+        Err(_) => "{\"error\":\"parse\"}".to_string(),
+    }
+}
+
 /// P2 (GTR) — the GTR generator (row-major A·A) from exchangeabilities (upper-tri i<j lex) +
 /// frequencies.  Parity target: TS `buildGtrRateMatrix(exch, freq, base, normalize).getMatrix()`.
 #[wasm_bindgen]

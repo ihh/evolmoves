@@ -5089,6 +5089,46 @@ fn reattach_mtm_move(
     (MT, log_a, accepted)
 }
 
+/// DIAGNOSTIC probe (task #36): run ONE reattachMtm FORWARD trial for an explicit prune edge (j,x),
+/// deterministically using attachment candidate [0] (both tiers sort candidates canonically), with a
+/// FRESH-seed rng (the SamplePaths gate proves engine MT(seed) == TS mersenneTwisterRNG(seed)).  Returns
+/// the reattach-weight breakdown so a TS harness can compare each sub-term on identical inputs — isolating
+/// the per-fixture ~1e-14 reattachMtm logHR residual to a specific pga-forward align density.  Not a
+/// production path (no accept, single-class, uncapped).
+#[allow(clippy::too_many_arguments)]
+pub fn engine_reattach_forward_probe(
+    d: &HistoryData, q: &[f64], pi: &[f64], j: Node, x: Node, cand_idx: usize,
+    lambda: f64, mu: f64, r_frag: f64, seed: u32, pendant_sigma: f64, bl_prior_rate: f64,
+) -> String {
+    fn jf(x: f64) -> String { if x.is_finite() { format!("{}", x) } else { "null".to_string() } }
+    let history = History::from_data(d);
+    let mix = MixtureCfg::trivial();
+    let caps = CapCfg::UNCAPPED;
+    let blp = if bl_prior_rate > 0.0 { Some(bl_prior_rate) } else { None };
+    let mut neigh = neighbours_of(j, &history.tree);
+    neigh.sort_unstable();
+    let cands = enumerate_attachment_candidates(&history.tree, j, x, &neigh);
+    if cand_idx >= cands.len() { return "{\"error\":\"no candidates\"}".to_string(); }
+    let c = &cands[cand_idx];
+    let (i, l, n) = (c.i, c.l, c.n);
+    let prior_hist = log_bl_prior(&history, blp);
+    let mut rng = MersenneTwister::new(seed);
+    let len_ln = *history.branch_length.get(&make_branch_key(l, n)).unwrap();
+    let len_pend = *history.branch_length.get(&make_branch_key(j, x)).unwrap();
+    let l_lm = rng.random() * len_ln;
+    let l_mx = log_normal_multiplier_sample(&mut || rng.random(), len_pend, pendant_sigma);
+    let log_q = log_normal_multiplier_log_density(l_mx, len_pend, pendant_sigma) - len_ln.dln();
+    let bd = prune_graft_align_forward(&mut rng, i, j, x, l, n, &history, l_lm, l_mx, q, pi, lambda, mu, r_frag, mix, caps, None);
+    let prior_prime = if bd.valid { log_bl_prior(&bd.h_prime, blp) } else { 0.0 };
+    format!(
+        "{{\"i\":{},\"l\":{},\"n\":{},\"l_lm\":{},\"l_mx\":{},\"log_q\":{},\"valid\":{},\"logLHPrime\":{},\"logProbAlignFwd\":{},\"logProbMidFwd\":{},\"destLiftSum\":{},\"srcLiftSum\":{},\"logProbSampledPaths\":{},\"priorPrime\":{},\"priorHist\":{},\"logLHistory\":{},\"logProbAlignRev\":{},\"logProbMidRev\":{},\"logProbSampledPathsPrime\":{}}}",
+        i, l, n, jf(l_lm), jf(l_mx), jf(log_q), bd.valid, jf(bd.log_lh_prime), jf(bd.log_prob_align_fwd),
+        jf(bd.log_prob_mid_fwd), jf(bd.dest_lift_sum), jf(bd.src_lift_sum), jf(bd.log_prob_sampled_paths),
+        jf(prior_prime), jf(prior_hist),
+        jf(bd.log_lh_history), jf(bd.log_prob_align_rev), jf(bd.log_prob_mid_rev), jf(bd.log_prob_sampled_paths_prime)
+    )
+}
+
 // ============================================================================
 // NNI / NNIA — nearest-neighbour interchange (the symmetric `attach:'nn'` policy).
 // Port of `enumerateNNIMoves` + `nnAttachmentProposal` (ts/mcmc-runner.ts:459-515) driving
