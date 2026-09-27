@@ -151,7 +151,9 @@ export function catColumnChangingRepair(
         // CRP PRIOR predictive over the currently-seated NEW columns: ∝ n_c (join) or α_c (open).
         const cand: (number | null)[] = [];
         const w: number[] = [];
-        for (const [c, n] of occ) { if (n <= 0) continue; cand.push(c); w.push(n); }
+        // CANONICAL ascending class-id order (ledger reproducibility): rng-selected candidate list ⇒
+        // content-derived order, not `occ` insertion order.
+        for (const c of [...occ.keys()].sort((a, b) => a - b)) { const n = occ.get(c)!; if (n <= 0) continue; cand.push(c); w.push(n); }
         cand.push(null); w.push(alphaZ);
         const chosen = cand[drawByWeights(w, rng)];
         if (chosen !== null) {
@@ -184,8 +186,10 @@ export function catColumnChangingRepair(
     const lBaseOld = baseSubLogL(oldState.history, ctxOld, base);
 
     // CRP projectivity ratio: crp(z over old) − crp(z' over new) (cancels the runner's Ewens priorDelta).
-    const crpOld = crpLogDensity([...occOld.values()].filter((n) => n > 0), alphaZ);
-    const crpNew = crpLogDensity([...occ.values()].filter((n) => n > 0), alphaZ);
+    // CANONICAL ascending-count order (ledger reproducibility): the CRP density is a symmetric function
+    // of the count multiset, so sorting the counts fixes the f64 summation order content-derivedly.
+    const crpOld = crpLogDensity([...occOld.values()].filter((n) => n > 0).sort((a, b) => a - b), alphaZ);
+    const crpNew = crpLogDensity([...occ.values()].filter((n) => n > 0).sort((a, b) => a - b), alphaZ);
     const repairRatio = crpOld - crpNew;
 
     const logHR = (lCatNew - lBaseNew) - (lCatOld - lBaseOld)

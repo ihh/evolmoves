@@ -236,7 +236,10 @@ registerSlotCodec('StringMap', {
     serialize: (v) => {
         const m = v as Map<string, string>;
         const out: Record<string, string> = {};
-        for (const [k, val] of m) out[k] = val;
+        // CANONICAL sorted key order (ledger reproducibility): build the object in sorted-key order so
+        // the serialized JSON is a pure function of content, not Map insertion order (non-numeric string
+        // keys otherwise emit in insertion order ⇒ build-history-dependent block-hash bytes).
+        for (const k of [...m.keys()].sort()) out[k] = m.get(k)!;
         return out;
     },
     deserialize: (s) => {
@@ -261,7 +264,10 @@ registerSlotCodec('RealMap', {
     serialize: (v) => {
         const m = v as Map<string, Real>;
         const out: Record<string, Real> = {};
-        for (const [k, val] of m) out[k] = val;
+        // CANONICAL sorted key order (ledger reproducibility): see the StringMap codec above.  (For the
+        // usual numeric BranchKey keys V8 already forces ascending-numeric JSON emission, so this is a
+        // no-op there; it makes any non-numeric-keyed RealMap slot canonical too.)
+        for (const k of [...m.keys()].sort()) out[k] = m.get(k)!;
         return out;
     },
     deserialize: (s) => {
@@ -275,7 +281,13 @@ registerSlotCodec('RealMap', {
 /** Serialize a whole `ChainState.extra` map to a JSON-safe object. */
 export function serializeExtra(extra: Map<string, StateSlot>): Record<string, { kind: string; value: unknown }> {
     const out: Record<string, { kind: string; value: unknown }> = {};
-    for (const [slotName, slot] of extra) {
+    // CANONICAL sorted slot-name order (ledger reproducibility): the serialized snapshot/checkpoint
+    // JSON — and any block content-address / digest over it — must be a pure function of CONTENT, not
+    // of slot INSERTION order (build-history-dependent).  Two nodes serializing the same state would
+    // otherwise emit byte-different (hence hash-different) checkpoints.  (This also makes the intermediate
+    // `persisted` Map order in the snapshot builder irrelevant.)
+    for (const slotName of [...extra.keys()].sort()) {
+        const slot = extra.get(slotName)!;
         out[slotName] = { kind: slot.kind, value: getSlotCodec(slot.kind).serialize(slot.value) };
     }
     return out;
@@ -865,7 +877,11 @@ export function sumTermLogProbsTempered(
     let s = 0;
     for (const term of terms) {
         if (term.logProbDecomposed) {
-            for (const [axis, val] of term.logProbDecomposed(state)) {
+            // CANONICAL axis order (ledger reproducibility): sum the per-axis tempered contributions in a
+            // content-derived (alphabetical) axis order, not the decomposition Map's insertion order.
+            // (Vacuous today — the sole decomposed term sits entirely on the 'default' axis — but this keeps
+            // the separable-tempering seam reproducible for any future multi-axis tempered prior.)
+            for (const [axis, val] of [...term.logProbDecomposed(state)].sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))) {
                 s += val / tempLookup(axis);
             }
         } else {

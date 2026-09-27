@@ -256,9 +256,12 @@ export function catPoissonPrior(base: TKF92Params, opts: CatPoissonOpts = {}): L
         const catClass = readCatClass(state.extra);
         const profiles = readProfiles(state.extra);
         const alphaZ = readAlphaZ(state.extra);
-        let lp = crpLogDensity(catBlockSizes(catClass, ctx), alphaZ);
+        // CANONICAL order (ledger reproducibility): crpLogDensity is a symmetric function of the block-size
+        // multiset (sort ascending fixes its f64 summation order); the per-class Dirichlet sum runs over
+        // occupied class-ids in ascending order (content-derived), not Set-iteration order.
+        let lp = crpLogDensity([...catBlockSizes(catClass, ctx)].sort((a, b) => a - b), alphaZ);
         const aVec = new Array(A).fill(aPi);
-        for (const cid of occupiedClasses(catClass, ctx)) {
+        for (const cid of [...occupiedClasses(catClass, ctx)].sort((a, b) => a - b)) {
             lp += logDirichletDensity(profiles[cid] ?? baseEqm, aVec);
         }
         lp += logGammaDensity(alphaZ, alphaPrior);

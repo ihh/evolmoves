@@ -173,7 +173,11 @@ class CatReassignGibbsOperator implements Move {
             const logW: Real[] = [];
             const candId: (number | null)[] = [];   // existing class-id, or null = fresh
             const candPi: Real[][] = [];
-            for (const [c, n] of occ) {
+            // CANONICAL ascending class-id order (ledger reproducibility): the candidate list is
+            // rng-selected (drawCategoricalLog maps the draw to a candidate by cumulative order), so its
+            // order must be content-derived, NOT the `occ` Map's mutate-during-sweep insertion order.
+            for (const c of [...occ.keys()].sort((a, b) => a - b)) {
+                const n = occ.get(c)!;
                 if (n <= 0) continue;                // ci may now be 0-occupancy (skip)
                 logW.push(Util.log(n) + colLL(colI, prefelsFor(c)));
                 candId.push(c); candPi.push(profiles.get(c)!);
@@ -207,8 +211,10 @@ class CatReassignGibbsOperator implements Move {
             }
         }
 
-        // Renumber occupied classes to contiguous 0..K-1 and serialize.
-        const occupied = [...occ.entries()].filter(([, n]) => n > 0).map(([c]) => c);
+        // Renumber occupied classes to contiguous 0..K-1 and serialize.  CANONICAL ascending old-id order
+        // (ledger reproducibility): the old→new relabel — and hence the stored class-ids + profile order —
+        // is a pure function of content, not the `occ` Map's mutate-during-sweep insertion order.
+        const occupied = [...occ.entries()].filter(([, n]) => n > 0).map(([c]) => c).sort((a, b) => a - b);
         const relabel = new Map<number, number>();
         occupied.forEach((c, idx) => relabel.set(c, idx));
         const newAssign = new Map<string, string>();

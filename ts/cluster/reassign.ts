@@ -456,6 +456,16 @@ export function reduceToCred(oldState: ChainState, proposedHistory: History, k: 
     else openHashes.push(survivors[0]);                            // shrank to 1 ⇒ orphan singleton
   }
   openHashes.sort();
+  // CANONICAL block order (ledger reproducibility): `survivingBlocks` is built from `persisting`-Set
+  // iteration order (build-history-dependent), and its order feeds `existing` ⇒ the CRP-conditional size
+  // array + the rng→group seating.  Sort by each block's lexicographically-smallest member (a unique key
+  // per block).  `reduceBlocks` is shared by the forward AND reverse pass, so both sort identically ⇒ the
+  // forward/reverse cancellation the shrink-block construction relies on is preserved.
+  survivingBlocks.sort((a, b) => {
+    const ka = a.reduce((m, h) => (h < m ? h : m), a[0]);
+    const kb = b.reduce((m, h) => (h < m ? h : m), b[0]);
+    return ka < kb ? -1 : ka > kb ? 1 : 0;
+  });
   return { ctxOld, ctxNew, rawC, potts, wHashes, destroyedHashes, openHashes, survivingBlocks };
 }
 

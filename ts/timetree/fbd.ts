@@ -693,7 +693,9 @@ function rebuildExtra(
 ): Map<string, StateSlot> {
     const out = new Map(extra);
     out.set('tree.nodeTimes', { kind: 'RealMap', value: new Map(newTimes) });
-    out.set(SAMPLED_ANCESTOR_SLOT, { kind: 'IntegerArray', value: [...newSA] });
+    // CANONICAL ascending node-id order (ledger reproducibility): the serialized IntegerArray must be a
+    // pure function of the sampled-ancestor node SET, not its insertion order.
+    out.set(SAMPLED_ANCESTOR_SLOT, { kind: 'IntegerArray', value: [...newSA].sort((a, b) => a - b) });
     const clockSlot = extra.get('tree.clockRates');
     if (clockSlot) {
         const rates = new Map(clockSlot.value as Map<BranchKey, Real>);
