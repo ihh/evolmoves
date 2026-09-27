@@ -13,11 +13,11 @@
  */
 import { parseTreeAndMSA, BuildMSA, History } from '../history';
 import { precomputeFelsensteinParams } from '../felsenstein';
-import { felsensteinMSALogLikelihoodAsync, setColumnMemoDisabledForTest } from '../wasm/felsenstein-wasm';
+import { felsensteinMSALogLikelihoodAsync, setColumnMemoDisabledForTest, setForceTsFallback, wasmAvailable } from '../wasm/felsenstein-wasm';
 import { setGpuPolicy, resetGpuPolicy } from '../gpu-policy';
 import { rawTreeHash } from '../cache/canonical-hash';
 import {
-    columnMemoInner, columnMemoContextHash, columnMemoStats, resetColumnMemo,
+    columnMemoInner, columnMemoContextHash, columnMemoContextHashFor, columnMemoStats, resetColumnMemo,
 } from '../cache/column-memo';
 import { TKF92Params } from '../tkf';
 import { DenseRateMatrix } from '../submat';
@@ -107,7 +107,7 @@ describe('columnMemo store', () => {
 describe('felsensteinMSALogLikelihoodAsync column memo (#35)', () => {
     beforeAll(() => { setGpuPolicy('neither'); });   // f64 determinism (GPU off)
     afterAll(() => { resetGpuPolicy(); });
-    afterEach(() => { setColumnMemoDisabledForTest(false); resetColumnMemo(); });
+    afterEach(() => { setForceTsFallback(false); setColumnMemoDisabledForTest(false); resetColumnMemo(); });
 
     async function llMemoOff(h: History, p: TKF92Params): Promise<number> {
         setColumnMemoDisabledForTest(true);
@@ -219,7 +219,8 @@ describe('felsensteinMSALogLikelihoodAsync column memo (#35)', () => {
         expect(columnMemoStats().hits).toBe(1);
     });
 
-    test('tree insertion order is part of the pruning context', async () => {
+    test.each([false, true])('tree insertion order is part of the pruning context (force TS: %s)', async (forceTs) => {
+        setForceTsFallback(forceTs);
         const h = parseTreeAndMSA('(A:0.1,B:0.2,C:0.3)R;',
             new Map([['A', 'AA'], ['B', 'CC'], ['C', 'GG'], ['R', '**']]) as never, DNA).history;
         const reversed: History = { ...h, tree: new Set([...h.tree].reverse()) };
@@ -234,7 +235,11 @@ describe('felsensteinMSALogLikelihoodAsync column memo (#35)', () => {
             BuildMSA(state), precomputeFelsensteinParams(p.sub, state.branchLength, state.tree, root));
         setColumnMemoDisabledForTest(true);
         const expected = await evaluate(h), expectedReversed = await evaluate(reversed);
-        expect(expected).not.toBe(expectedReversed); // Three child terms round in a different order.
+        // WASM's three child terms round in a different order. The TS fallback
+        // need not differ numerically, but must still use the right memo context.
+        if (wasmAvailable()) expect(expected).not.toBe(expectedReversed);
+        expect(columnMemoContextHashFor(p.sub, h.tree, h.branchLength, root))
+            .not.toBe(columnMemoContextHashFor(p.sub, reversed.tree, reversed.branchLength, root));
         setColumnMemoDisabledForTest(false);
         resetColumnMemo();
         expect(await evaluate(h)).toBe(expected);
