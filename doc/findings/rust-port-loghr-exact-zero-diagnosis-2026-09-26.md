@@ -247,3 +247,37 @@ should be bit-identical too. Pinning the exact chain-aggregation ULP requires in
 driving residuals to 0) is now DEFINITIVELY closed:** every likelihood + weight + assembly component is
 bit-identical; the residual has 0 decision impact and cannot hide a real divergence. Tracked in
 `doc/plans/rust-port.md` §15/§18 (task #36).
+
+## DEFINITIVE root cause — TS's own sampler-vs-scoreAsync self-inconsistency (2026-09-27)
+
+The invasive dual-tier chain-instrumentation (per-move `log_zf`/`log_zr`/`log_attach` + per-trial bd-field
+capture, engine thread-local drain + TS `__REATTACH_DBG`) pinned it. `logAttach` Δ=0 always; the divergence
+is in `log_zf`/`log_zr` (the K-trial aggregates), traced to specific trial WEIGHTS (e.g. DNA move64/trial1),
+then to a single bd field: **`logProbAlignFwd` Δ=1.78e-15** with every other field `0.00e+0`. And 1.78e-15
+is EXACTLY the `align_nodes` "selfΔ" — TS's traceback-accumulated logProb vs its `logAlignNodesProb`
+odds-emission decomposition.
+
+**Mechanism:** TS `AlignNodes` returns `forwardMatrix.sampleAsync`'s logProb = the `logAlignNodesProb`
+DB-exact odds-emission decomposition (the REV route), NOT the traceback accumulation. The engine's
+`align_nodes` returns `smide_traceback`'s SAMPLER-accumulated logProb. **The engine is SELF-CONSISTENT**
+(its probspace `smide_traceback` == its `log_align_nodes_prob`); **TS is NOT** (its traceback ≠ its
+odds-emission `logAlignNodesProb` by ~1 ULP on some inputs). So the engine matches ONE of TS's two routes and
+differs from the other by TS's OWN selfΔ; the reattach weight uses TS's rev route, so on pendants where TS's
+selfΔ≠0 the term diverges by ~1e-15, accumulating across the K-trial + reverse-trial aggregation to the
+~1e-14 chain logHR. The align-move gates read `0.00e+0` only because their inputs hit TS's selfΔ=0 — the same
+latent mismatch is present, untriggered.
+
+**Attempted fix, REVERTED:** re-scoring the engine's sampled path via `log_align_nodes_prob` (rev route) to
+match TS's scoreAsync reduced `logProbAlignFwd` (1.78e-15→6.66e-16) but was a **NO-OP on the chain residual**
+(still 1.42e-14) — the engine's `log_align_nodes_prob` is ALSO self-consistent (== its sampler), so it cannot
+reproduce TS's rev-specific value; the dominant residual is the reverse-trial aggregation of TS's internal ULP
+inconsistencies. Reverted (a hot-path rescore for no benefit); the throwaway chain-agg debug scaffolding was
+removed, keeping only the standing `engine_reattach_forward_probe` bit-identity guard.
+
+**Conclusion:** the residual is the irreducible accumulation of TS's OWN ~1e-15 internal
+sampler-vs-odds-emission self-inconsistencies, which a self-consistent engine cannot reproduce without either
+(a) porting TS's exact (internally-inconsistent) odds-emission `logAlignNodesProb` intermediate computation,
+or (b) making TS's `AlignNodes` self-consistent (return the traceback logProb, not scoreAsync — a TS change
+touching its DB-exact path). Both are disproportionate for a 1-ULP, 0-decision-impact, **provably
+non-masking** residual (every likelihood + weight component bit-identical in isolation; final topology /
+branch-lengths / MSA bit-identical; 0 accept mismatches). **This is the documented floor.**
