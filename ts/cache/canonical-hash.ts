@@ -249,6 +249,12 @@ export function columnPairDataHash(
 // whole array, so a single shared instance is reused across all columns.
 const PACK_DECODER = new TextDecoder('latin1');
 
+/** Marker byte in {@link columnLeafKeyPacked} for a node PRESENT in the column but with no observed
+ *  residue (an internal node the column passes through, or a present-gap leaf).  Distinct from 0
+ *  (absent) and from every `residue+1` (1..254), so the packed key losslessly encodes the present-node
+ *  set.  Observed residue indices must be `< 254` (DNA 4 / protein 20 / codon 61 all fit). */
+export const COLKEY_PRESENT_NO_RESIDUE = 255;
+
 /**
  * Cheap, lossless **within-eval** column-dedup key (#98).
  *
@@ -288,15 +294,28 @@ export function columnLeafKeyPacked(
     seqs: NodeSeqMap,
     scratch: Uint8Array,
 ): string {
-    scratch.fill(0);
+    scratch.fill(0);                              // 0 = absent (node not present in this column)
     for (const [node, pos] of col) {
         const s = seqs.get(node);
         if (s !== undefined && pos < s.length) {
             const sym = s[pos];
-            if (sym >= 255) {
-                throw new Error(`columnLeafKeyPacked: residue index ${sym} ≥ 255 exceeds byte packing`);
+            if (sym + 1 >= COLKEY_PRESENT_NO_RESIDUE) {
+                throw new Error(`columnLeafKeyPacked: residue index ${sym} (packed ${sym + 1}) collides with the present-no-residue marker ${COLKEY_PRESENT_NO_RESIDUE}`);
             }
-            scratch[node] = sym + 1;
+            scratch[node] = sym + 1;              // present + observed: 1 .. COLKEY_PRESENT_NO_RESIDUE-1
+        } else {
+            // Present in the column but WITHOUT an observed residue — an internal node the column
+            // passes through, OR a present-gap leaf.  It is NOT absent: `ColumnLogProb`
+            // (`columnLogProbRescaled`) peels over the full present-node set (`msaColumn.has(node)`
+            // sets the node restriction + rescale order), so it depends on this node's presence.
+            // Marking it distinctly (NOT 0=absent) keeps the key a LOSSLESS encoding of the
+            // (present-node-set, residues) pair, so the column-dedup collapses two columns ONLY when
+            // their ColumnLogProb is provably bit-identical.  A residues-only key wrongly deduped
+            // same-observed-residue columns with different present-node sets, whose ColumnLogProb
+            // differ by ~1 ULP — the DNA-4 target-logSub ~1e-14 residual (and a ledger-repro bug:
+            // the reused value depended on the first-seen representative ⇒ column-order-dependent).
+            // See doc/findings/rust-port-residual-elimination-2026-09-27.md Class A.
+            scratch[node] = COLKEY_PRESENT_NO_RESIDUE;
         }
     }
     return PACK_DECODER.decode(scratch);

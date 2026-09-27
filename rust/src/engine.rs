@@ -1106,15 +1106,25 @@ pub fn engine_log_history_root_pswm_mix(d: &HistoryData, root: Node, q_row_major
 fn column_content_key(col: &[(Node, usize)], h: &History) -> Vec<(Node, u8)> {
     let mut key: Vec<(Node, u8)> = Vec::new();
     for &(nn, pos) in col {
-        if let Some(seq) = h.seqs.get(&nn) {
-            if pos < seq.len() {
-                key.push((nn, seq[pos] as u8));
-            }
+        match h.seqs.get(&nn) {
+            // Present + observed residue.
+            Some(seq) if pos < seq.len() => key.push((nn, seq[pos] as u8)),
+            // Present in the column but NO observed residue (internal node the column passes through,
+            // or a present-gap leaf) — marked distinctly (255), NOT dropped, so the key is a LOSSLESS
+            // encoding of the (present-node-set, residues) pair, matching the TS `columnLeafKeyPacked`
+            // COLKEY_PRESENT_NO_RESIDUE marker.  Keeps the edge-peel dedup bit-identical to TS after the
+            // Class-A lossless-key fix (rust-port-residual-elimination-2026-09-27.md).
+            _ => key.push((nn, COLKEY_PRESENT_NO_RESIDUE)),
         }
     }
     key.sort_unstable();
     key
 }
+
+/// Marker for a node present in an MSA column without an observed residue — mirrors the TS
+/// `COLKEY_PRESENT_NO_RESIDUE` (ts/cache/canonical-hash.ts).  Residue indices (DNA/protein/codon) are
+/// all `< 254`, so 255 never collides with a real `residue`.
+const COLKEY_PRESENT_NO_RESIDUE: u8 = 255;
 
 /// Port of ts/reattach-marginal.ts `{contentKeyedEdgePeel, midpointColumnPSWMForSplitFromPeel}` —
 /// the reattach `usePeel` fast path.  m's per-column PSWM `seqm` computed by PEELING edge `(l,n)` of

@@ -1174,12 +1174,16 @@ export function makeTargetLogLikelihood(
       const { ColumnCache } = await import('./cache/column-cache');
       const { columnLeafKeyPacked } = await import('./cache/canonical-hash');
       const colCache = new ColumnCache<Real>(msa.length);
-      // Cache key is the cheap lossless leaf-residue packing (#98): column
-      // position in the MSA is irrelevant to the Felsenstein column
-      // likelihood — only the residue pattern at each leaf matters, so two
-      // columns with the same pattern (the typical regime for conserved
-      // sites) hit the cache regardless of where they sit.  ColumnResidues is
-      // built only on a miss (the DP needs it; the key does not).
+      // Cache key is the cheap lossless packing (#98) of the column's
+      // (present-node set, residues): column POSITION in the MSA is irrelevant
+      // to the Felsenstein column likelihood, but the present-node set is NOT
+      // (ColumnLogProb peels over it), so the key encodes both — two columns hit
+      // the cache only when their ColumnLogProb is provably bit-identical (same
+      // residues AND same present-node set), the typical regime for conserved
+      // sites.  (A residues-only key wrongly deduped same-residue columns with
+      // different present-node sets to a ~1-ULP-different value — the Class-A
+      // DNA-4 target-logSub residual; rust-port-residual-elimination-2026-09-27.md.)
+      // ColumnResidues is built only on a miss (the DP needs it; the key does not).
       const scratch = new Uint8Array(prefels.maxNode + 1);
       for (const col of msa) {
         const key = columnLeafKeyPacked(col, history.seqs, scratch);

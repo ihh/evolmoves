@@ -146,14 +146,30 @@ describe('columnLeafKeyPacked (#98 cheap within-eval dedup key)', () => {
         expect(columnLeafKeyPacked(col, seqs, dirty)).toBe(columnLeafKeyPacked(col, seqs, fresh));
     });
 
-    test('internal nodes (no sequence) are skipped, matching ColumnResidues', () => {
+    test('a present internal node (no residue) CHANGES the key (lossless present-node set)', () => {
+        // ColumnLogProb depends on the full present-node set (the peel's node restriction/rescale),
+        // not just observed residues, so a present internal node MUST alter the dedup key — else two
+        // same-residue/different-present-node columns wrongly dedup to a ~1-ULP-different value (the
+        // Class-A DNA-4 target-logSub residual + a ledger-repro bug).  See
+        // doc/findings/rust-port-residual-elimination-2026-09-27.md.
         const scratch = new Uint8Array(16);
-        // node 1 is internal (no entry in seqs); it must not affect the key.
         const withInternal = colseq([[3, 0], [4, 1]]);
-        withInternal.col.set(1, 0); // present in the column but absent from seqs
+        withInternal.col.set(1, 0); // node 1 present in the column but absent from seqs
         const without = colseq([[3, 0], [4, 1]]);
         expect(columnLeafKeyPacked(withInternal.col, withInternal.seqs, scratch))
-            .toBe(columnLeafKeyPacked(without.col, without.seqs, scratch));
+            .not.toBe(columnLeafKeyPacked(without.col, without.seqs, scratch));
+    });
+
+    test('a present-gap leaf (in the column, position past its sequence) CHANGES the key', () => {
+        // A leaf present in the column but with no residue at this position is present-but-uninformative
+        // — same lossless requirement as a present internal node.
+        const scratch = new Uint8Array(16);
+        const withGapLeaf = colseq([[3, 0], [4, 1]]);
+        withGapLeaf.col.set(5, 7);            // node 5 present at position 7...
+        withGapLeaf.seqs.set(5, [2]);         // ...but its sequence has length 1 ⇒ no residue at pos 7
+        const without = colseq([[3, 0], [4, 1]]);
+        expect(columnLeafKeyPacked(withGapLeaf.col, withGapLeaf.seqs, scratch))
+            .not.toBe(columnLeafKeyPacked(without.col, without.seqs, scratch));
     });
 
     test('residue index ≥ 255 throws rather than silently collide', () => {
