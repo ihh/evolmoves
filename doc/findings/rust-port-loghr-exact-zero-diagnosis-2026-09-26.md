@@ -329,6 +329,37 @@ TS-only) into the engine's `split_and_align`, so the midpoint seqm matches TS's 
 is bit-identical. This SUPERSEDES the earlier "logHistoryRootPSWM probspace-vs-log" framing above (wrong —
 logHistoryRootPSWM is bit-identical; the divergence is the separate midpoint edge-peel path).
 
+### AUDIT — dropped TS optimizations in the engine's proposal path (Ian's directive, 2026-09-27)
+
+Ian: the porting plan must explicitly AUDIT for OTHER places the engine silently dropped a TS perf
+optimization (using a full/exact computation where TS uses a fast path) — each is both a perf loss AND a
+potential bit-divergence (a fast path is typically ~1e-12-approximate to the exact peel). It is a WIN to
+port them: faster AND bit-identical (NOT the `[[alert-when-bit-match-forces-perf-regression]]` case — the
+fast path is faster). Audit of the align/reattach/likelihood proposal paths:
+
+- **`midpointColumnPSWMForSplitFromPeel`** (edge-peel midpoint seqm) — **BIT-DIVERGENT GAP**, the cause of
+  the residual. Used in BOTH the forward `AlignNodes` (`ts/mcmc.ts:640`, via SplitAndAlign) AND the reverse
+  `logAlignNodesProb` (`ts/mcmc.ts:683`, via logSplitAndAlignProbDecomposed). Engine uses the exact
+  `log_history_root_pswm` in `split_and_align` + `log_split_and_align_prob`. → PORT (this task).
+- **`contentKeyedEdgePeel` fwd/revPeel for the reattach WEIGHT** (`ts/mcmc-runner.ts:3102`) — PERF-ONLY gap:
+  the engine uses the whole-tree peel (`contentKeyedWholeTreePeel`) for the weight, proven bit-identical
+  (reattach-weight components `0.00e+0` except the midpoint). Faster to reuse the edge-peel; no bit impact.
+  → Phase-2 perf, not bit-identity.
+- **`midpointPSWMFromPeel` in `marginalReattachWeight`** (`ts/reattach-marginal.ts:540`) — the GibbsSPR
+  marginal-scorer midpoint; the engine's carried-CLV `score_edge` is byte-identical, so no bit impact here.
+  → Phase-2 perf.
+- Bit-identical (NOT dropped): whole-tree likelihood (`felsenstein_batch` probspace), the SMIDE Forward
+  (probspace), the carried-CLV `score_edge`/`score_external_hprime`, the up-down sweep
+  (`felsenstein_batch_updown`), plain-node `logHistoryRootPSWM`. All proven `0.00e+0`.
+
+**Port plan (bit-identity):** add an engine `content_keyed_edge_peel` (via the existing
+`updown_column_probspace_into` → per-column `down`/`restAtP`; `lSide = restAtP@n`, `nSide = down@n`) +
+`midpoint_column_pswm_for_split` (`pull_up_log_via_prob(logExp(l_lm), lSide) + pull_up_log_via_prob(logExp(
+t_mn), nSide)` per m-column; the engine already has `pull_up_log_via_prob` + `log_exp_at`). Thread a
+precomputed midpoint-seqm into `align_nodes` + `log_align_nodes_prob`; wire from `split_and_align` (forward)
++ `log_split_and_align_prob` (reverse). Content-keying is a perf optimization — compute per-column for
+bit-identity first (same values), add keying in Phase 2.
+
 ## Engine-side probspace-impl dive — every layer structurally identical; residual is conditional probspace ULP (2026-09-27)
 
 Traced the ~1.78e-15 `logProbAlignFwd` residual through the engine's vs TS's probspace align path, layer by
