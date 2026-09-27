@@ -302,3 +302,38 @@ is a near-faithful-but-not-bit-for-bit port). The fix, if pursued, is ENGINE-sid
 `smideTraceback` (find the 1-ULP-different op). NOT a TS change (TS is already self-consistent). Still
 provably non-masking + 0-decision-impact; the documented floor stands unless the engine-side probspace-impl
 alignment is pursued.
+
+## Engine-side probspace-impl dive — every layer structurally identical; residual is conditional probspace ULP (2026-09-27)
+
+Traced the ~1.78e-15 `logProbAlignFwd` residual through the engine's vs TS's probspace align path, layer by
+layer (code comparison, no more instrumentation needed once the mechanism was clear):
+- `smide_traceback` (engine) vs `smideTraceback` (TS `smide.ts`): IDENTICAL logProb accumulation —
+  `logProb += logProbs[chosen] − logSumExp(logProbs)`, `logProbs[c] = logF_c + logTrans_c`.
+- Candidate/predecessor order: IDENTICAL (both `[M, I, D, S]`, same `ni/nj<0` + `−∞` filters).
+- Probspace forward recurrence (`build_probspace_forward_matrix` vs `buildProbspaceForwardMatrix`): IDENTICAL
+  — same `emit = Σ_k pxOdds[k]·py[k]`, `matchEmit = emit/(exd·eyi)`, `prev` order (start→M→I→D), `prev·matchEmit`.
+- Row rescale: IDENTICAL (`inv = 1/rowMax`; `cumScale[i] = prevScale + log(rowMax)`).
+- Prep (`smideProbspacePrep`): IDENTICAL (`logExD[i] = logSumExp_k(x[i][k]+logDel[k])`, block `logXOdds`,
+  then `exp`; the engine `log_sum_exp` is structurally identical to TS `logSumExp`).
+
+**The decisive localization:** in the field capture, `logLHPrime Δ=0` (that's the WHOLE-TREE `computeLogSub`
+peel) but `logProbAlignFwd Δ=1.78e-15` (that uses `seqm = logHistoryRootPSWM(h_m, m)` — the node-m PROFILE
+peel). So the source is specifically **`logHistoryRootPSWM`**, which is EXACTLY the P0.1 probspace consumer:
+P0.1 converted `felsenstein_batch_columns_log_profile` (which drives `logHistoryRootPSWM`) to probability
+space and explicitly documented it as *"Machine-precision (~1e-12, NOT byte-identical to log-space), so the
+two logHR goldens were re-baselined at the ULP."* The reattach/align residual is that SAME known P0.1
+probspace machine-precision, surfacing through the align-proposal density on specific evolved node profiles —
+not a new divergence.
+
+Every operation, order, and transcendental (via the shared libm) matches, so the divergence is an
+INPUT-VALUE 1-ULP propagating from the probspace `logHistoryRootPSWM` node-profile peel on the SPECIFIC evolved state.
+It is highly state-specific: the breakdown probe's reattachMtm-evolved states show `Δ=0` on ALL fields; only
+the chain's exact move64 `h_m` triggers it. This is exactly P0.1's flagged behaviour — the probspace
+conversion is machine-precision (~1e-12 / 1-ULP), NOT byte-identical to the log-space reference, and coincides
+byte-for-byte on most inputs but rounds 1 ULP differently on specific ones. It is a CONDITIONAL
+probspace-arithmetic ULP, not a discrete fixable op at the traceback/forward/prep level. Pinning it further
+would require capturing move64's exact `h_m` and descending into the PSWM peel, with the expected outcome
+being an inherent probspace rounding boundary. **Recommendation: this is the documented floor** — non-masking,
+0-decision-impact, and inherent to the (deliberately chosen, faster) probspace port. Closing it to literal 0
+would mean reverting the align path to log-space (giving up the probspace perf win) or an open-ended
+peel-level ULP hunt.
