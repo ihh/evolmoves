@@ -130,8 +130,12 @@ export function uclnClockTerm(opts: { logMean?: Real; logSd?: Real } = {}): LogT
             const rates = clockRatesFromState(state.extra);
             if (rates === undefined) throw new Error('uclnClock requires Mode 2 (tree.clockRates)');
             let s = 0;
-            for (const r of rates.values()) {
-                s += lognormalLogDensity(r, M, sigma);
+            // CANONICAL ascending-BranchKey order (ledger reproducibility): sum the per-branch
+            // lognormal densities in a content-derived order, NOT the clockRates Map insertion order
+            // (build-history-dependent ⇒ the f64 sum, hence the clock-prior logProb → logHR, would not
+            // be reproducible across builds/resume/platform).
+            for (const bk of [...rates.keys()].sort((a, b) => a - b)) {
+                s += lognormalLogDensity(rates.get(bk)!, M, sigma);
                 if (!Number.isFinite(s)) return s; // a non-positive rate ⇒ −∞
             }
             return s;

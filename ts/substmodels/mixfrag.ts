@@ -500,8 +500,11 @@ function mixfragIndelScore(history: History, params: TKF92Params, mixture: MixFr
   const { lambda, mu } = params.indel;
   const paramsKey = mixfragParamsKey(lambda, mu, mixture);
   let logIndel = 0;
-  for (const [branch, alignment] of history.pairwise) {
+  // CANONICAL ascending-BranchKey order (ledger reproducibility): the per-branch indel score sum is
+  // order-dependent in f64, so iterate a content-derived order, NOT the `pairwise` Map insertion order.
+  for (const branch of [...history.pairwise.keys()].sort((a, b) => a - b)) {
     const [m, n] = parseBranch(branch);
+    const alignment = history.pairwise.get(m, n)!;
     const t = history.branchLength.get(branch)!;
     logIndel += mixfragBranchScoreCached(
       params, paramsKey, mixture, t, alignment, history.seqLen.get(m)!, history.seqLen.get(n)!,

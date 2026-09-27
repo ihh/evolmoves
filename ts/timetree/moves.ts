@@ -378,7 +378,10 @@ class ClockRateSlideMove implements Move {
         const D = this.D;
         const rates = clockRatesFromState(state.extra);
         if (rates === undefined) throw new Error('clockRateSlide requires Mode 2 (tree.clockRates)');
-        const keys = [...rates.keys()];
+        // CANONICAL ascending-BranchKey order (ledger reproducibility): the rng draw indexes this
+        // list, so a build-history-dependent Map order would map the SAME rng draw to a DIFFERENT
+        // branch (divergent trajectory / resume-unsafe).  Sort by content-derived key first.
+        const keys = [...rates.keys()].sort((a, b) => a - b);
         const bk = keys[Math.floor(rng() * keys.length)];
         const delta = (rng() * 2 - 1) * D;
         const newRates = new Map(rates);
@@ -414,7 +417,9 @@ class ClockRateSwapMove implements Move {
     propose(state: ChainState, rng: RandomNumberGenerator): { proposed: ChainState; logHR: Real } {
         const rates = clockRatesFromState(state.extra);
         if (rates === undefined) throw new Error('clockRateSwap requires Mode 2 (tree.clockRates)');
-        const keys = [...rates.keys()];
+        // CANONICAL ascending-BranchKey order (ledger reproducibility): the two rng draws index this
+        // list; a non-canonical order would map the same draws to different branches.
+        const keys = [...rates.keys()].sort((a, b) => a - b);
         if (keys.length < 2) return { proposed: state, logHR: 0 };
         const i = Math.floor(rng() * keys.length);
         let j = Math.floor(rng() * (keys.length - 1));

@@ -114,8 +114,11 @@ function logServiceA(
 ): Real {
   if (mode === 'tkf92') return tkf92AlignmentAuxTotal(full, params, cache);
   let total = 0;
-  for (const [branch, alignment] of full.pairwise) {
+  // CANONICAL ascending-BranchKey order (ledger reproducibility): the per-branch aux sum is
+  // order-dependent in f64, so iterate a content-derived order, NOT the `pairwise` Map insertion order.
+  for (const branch of [...full.pairwise.keys()].sort((a, b) => a - b)) {
     const [m, n] = parseBranch(branch);
+    const alignment = full.pairwise.get(m, n)!;
     total += logUniformMatchesAuxForAlignment(alignment, full.seqLen.get(m)!, full.seqLen.get(n)!);
   }
   return total;

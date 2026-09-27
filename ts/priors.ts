@@ -1317,7 +1317,11 @@ export function exponentialBranchLengthPrior(rate: Real): LogTargetTerm {
         sampleInitial: (_rng, _partial) => new Map(),
         sampleHistoryComponents: (rng, tree, _extra) => {
             const branchLength: BranchLengthMap = new Map();
-            for (const bk of tree) {
+            // CANONICAL ascending-BranchKey order (ledger reproducibility): each branch consumes one
+            // rng draw, so a build-history-dependent tree-Set order would assign DIFFERENT sampled
+            // lengths from the same MT stream (resume-unsafe / non-reproducible initial state).  The
+            // term's `logProb` sibling already sorts; this was the missed match.
+            for (const bk of [...tree].sort((a, b) => a - b)) {
                 let u = rng();
                 while (u <= 0) u = rng();
                 branchLength.set(bk as BranchKey, -Util.log(u) / rate);

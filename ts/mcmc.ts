@@ -1459,7 +1459,10 @@ export function tkf92SummedOutParts(
     indel -= (deg - 1) * tkf92MarginalLengthLogProb(history.seqLen.get(n)!, params.indel, 1);
   }
   let sub = 0;
-  for (const branch of history.pairwise.keys()) {
+  // CANONICAL ascending-BranchKey order (ledger reproducibility) — NOT `pairwise` Map insertion
+  // order, which is build-history-dependent; f64 addition is non-associative, so an insertion-order
+  // sum is not reproducible across builds/resume/platform.  (Same fix as computeLogIndel.)
+  for (const branch of [...history.pairwise.keys()].sort((a, b) => a - b)) {
     const [m, n] = parseBranch(branch);
     sub += cache.forward(history.seqs.get(m)!, history.seqs.get(n)!, history.branchLength.get(branch)!);
   }

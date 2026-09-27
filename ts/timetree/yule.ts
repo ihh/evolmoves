@@ -49,7 +49,9 @@ export function yuleTreeStats(tree: Tree, nodeTimes: Map<Node, Real>): { N: numb
         if (t > rootAge) rootAge = t;                     // root = oldest node
     }
     let treeLen = 0;
-    for (const branch of tree) {
+    // CANONICAL ascending-BranchKey order (ledger reproducibility): the tree-length sum is
+    // order-dependent in f64, so iterate a content-derived order, NOT the tree Set's insertion order.
+    for (const branch of [...tree].sort((a, b) => a - b)) {
         const [i, j] = parseBranch(branch);
         const ti = nodeTimes.get(i)!, tj = nodeTimes.get(j)!;
         treeLen += Math.abs(ti - tj);
