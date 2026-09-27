@@ -106,17 +106,53 @@ engine's own move-time E-step is UNCHANGED ⇒ engine perf preserved; TS's mixtu
 kernel instead of JS orchestration). The rejected "canonicalize the augmented peel" fix would have
 re-baselined every mixture golden AND not addressed the true (E-step orchestration) source.
 
-## Class B — alignSubtree protein-8 rewind proposal-density (OPEN, 2.13e-14)
+## Class B — RESOLVED (2026-09-27): TS `SamplePaths` iterated the subtree in Set-insertion order
 
-Still open after A + C. `engine-alignsubtree protein-8` = 2.13e-14 (DNA + protein-6 = 0); target ratio Δ=0,
-so the residual is entirely in the alignSubtree PROPOSAL ratio at move 11. Same family as the now-closed
-classes: a TS-vs-Rust numerical floor in the realign proposal density (`SplitAndAlign`/`AlignNodes` reverse
-density). Also visible on the mix-align topology movers (`reattachMtm +Γ` protein-8 2.84e-14, `pruneGraft +Γ`
-1.42e-14). Correct next step (learning from Class C): do NOT guess the sub-op from a probe that matches on
-convenient inputs — capture the EXACT move-11 proposal state and diff the reverse-density orchestration
-(likely another TS-JS-vs-Rust orchestration seam, not an association-order in a shared kernel), then fix at
-the source and VERIFY the gate hits 0.00e+0 before claiming.
+`engine-alignsubtree protein-8` = 2.13e-14 (DNA + protein-6 = 0); target ratio Δ=0, so it was entirely in
+the alignSubtree PROPOSAL ratio. This was chased WITHOUT the premature-guess mistakes — every hypothesis was
+measured and REJECTED before the real one was found (the discipline that Class C's wrong "augmented-peel"
+conclusion taught):
+- SampleMidpoint / triad density: **0.00e+0** over 5040 sweep cases (NOT the source).
+- AlignNodes PSWM: **0.00e+0** cell-by-cell (NOT the source).
+- SamplePaths density function, given the SAME paths+root: **0.00e+0** (a first sweep showed 2.13e-14 but was
+  a PROBE orientation bug — BranchPaths.set with an anc→desc path treated as canonical; fixed ⇒ 0).
+- `align_traceback` under a MATCHED MT19937 stream: **ψ bit-identical**, all branches, 80 seeds.
+- `SampleSubtree → SamplePaths` on ONE MT stream: **ψ bit-identical**, 120 seeds (draw-count parity holds).
+- anc/desc orientation (TS `branchAncDesc` vs engine `anc`/`directed_topology`): **matches** all 7 branches.
+- The decisive artifact-free probe: TS's density function scoring the ENGINE's clean ψ gave the ENGINE's
+  value (−0.4926), while TS's own ψ gave −1.2217 ⇒ the density function AGREES; **the ψ itself differed**.
+
+**Root cause:** TS `SamplePaths` (and `logSampledPathsProb`) iterated the subtree with `for (const branch of
+subtree)` — **Set-insertion order**. `SamplePaths` assigns the rng-draw stream to branches in ITERATION
+order, so the sampled ψ depended on how `SubtreeBranches` happened to build the Set. The Rust engine's
+`sample_paths` iterates `canonical_sorted_branches` (sorted). Same branches, same rng, but a different
+draw→branch assignment ⇒ a different (valid) ψ ⇒ logFwd −0.4926 vs −1.2217 (Δ 0.729), which CANCELS against
+the rewind (also ψ-derived) leaving the ≤2.13e-14 total. This is ALSO a latent TS **ledger-reproducibility**
+bug (the [[checkpoint-resume-safety-class]] / canonical-enumeration invariant the other rng-indexed
+enumerations were already fixed for — `SampleSubtree`/attachment/etc.; **SamplePaths-in-AlignSubtree was
+missed**): a cigartree round-trip on resume rebuilds the Set in a different order ⇒ a different ψ ⇒ broken
+bit-exact replay.
+
+**Fix (VERIFIED 0.00e+0):** sort the subtree at its source in `AlignSubtree` —
+`subtreeToRealign = new Set([...SubtreeBranches(...)].sort((a,b)=>a-b))` — so SamplePaths + logSampledPathsProb
+iterate canonically, matching the engine. SURGICAL: only AlignSubtree's subtree is sorted (a first attempt
+that sorted `SamplePaths` universally desynced alignBranch/alignNode/pruneGraft — their engine counterparts
+pass their own non-sorted region order — and failed 16 gates; reverted). Result: all 3 `engine-alignsubtree`
+(DNA-4/protein-6/protein-8) maxHRΔ = **0.00e+0**; full `engine-logsub-parity` 185/185; mcmc.test +
+attachment-proposal + branch-length-migration + deferred-reattach + history + resume goldens all green (98/98,
+**no re-baseline** — the golden fixtures don't hit a Set-order≠sorted subtree); typecheck + cargo check clean.
+The engine was already correct; this is a TS-side canonicalization (correctness + resume-safety) fix.
+
+## Remaining engine-vs-TS residuals (pre-existing, NOT from A/B/C; the next targets)
+After A+B+C, `engine-logsub-parity` is 185/185 with these nonzero (all decision-neutral — final state
+bit-identical, no accept flip):
+- `engine-reattach-likelihood` protein-8 (D3 β=0.1): **1.75e-8** — the carried-CLV attach scorer
+  (`score_edge`) on protein-8; final topology/branch-lengths/MSA all bit-identical. Pre-existing (present
+  before A/B/C). The largest remaining; next to investigate.
+- mix-align `reattachMtm`/`pruneGraft` under +Γ / +I+Γ: up to **2.84e-14** — the SplitAndAlign-midpoint /
+  reattach-weight density association under a mixture (task #36).
+- assorted align/topology ≤ **1.42e-14** — the realign-density float-association floor.
 
 ## Execution order (updated)
-A DONE (lossless key, committed). C DONE (route mixture E-step to WASM, verified 0.00e+0). B next.
-Diagnostic probe still on disk: `ts/__tests__/_diag_resB_alignsubtree.test.ts`.
+A DONE (lossless key, committed 83c94c80). C DONE (route mixture E-step to WASM, a511715e). B DONE (canonical
+SamplePaths subtree order). Next: the 1.75e-8 D3 carried-CLV residual, then the ≤2.84e-14 mix-align floor.

@@ -317,6 +317,9 @@ export function SamplePaths(
   const branchPaths: BranchPaths = new BranchPaths();
   let logProb: Real = 0;
 
+  // NOTE: iterate in the caller-provided `subtree` order.  Callers that need a resume-stable / cross-tier
+  // canonical rng→branch assignment (AlignSubtree) pass an ALREADY-sorted branch list; other callers
+  // (single-branch alignBranch, the pruneGraft region) pass their own order which the Rust engine matches.
   for (const branch of subtree) {
     const [m, n] = parseBranch(branch);
     const [ancestor, descendant] = branchAncDesc(m, n, history.tree, rootNode);
@@ -359,6 +362,9 @@ export function logSampledPathsProb(
 ): Real {
   let logProb: Real = 0;
 
+  // Iterate in the caller-provided `subtree` order (see {@link SamplePaths}).  The density is a sum
+  // (order-invariant in exact arithmetic); callers needing cross-tier / resume-stable bit-identity pass a
+  // canonical (sorted) branch list, which the Rust engine's `canonical_sorted_branches` matches.
   for (const branch of subtree) {
     const [m, n] = parseBranch(branch);
     const [ancestor, descendant] = branchAncDesc(m, n, history.tree, rootNode);
@@ -2330,7 +2336,15 @@ export async function AlignSubtree(
   // the breakdown's `orderedLeaves` field.
   const orderedLeavesSnapshot = [...orderedLeavesOfRealignedSubtree];
 
-  const subtreeToRealign = SubtreeBranches(nodesToRealign, history.tree);
+  // CANONICAL (sorted) branch order for SamplePaths/logSampledPathsProb.  SamplePaths assigns the rng-draw
+  // stream to branches in ITERATION order, so a Set-insertion order (an artifact of how SubtreeBranches
+  // built the set) makes the sampled ψ depend on build history — a cigartree round-trip on resume rebuilds
+  // the same branches in a different Set order and the same rng would then produce a different ψ (breaking
+  // bit-exact replay; the [[checkpoint-resume-safety-class]] / canonical-enumeration invariant that the
+  // other rng-indexed enumerations were already fixed for — SamplePaths in AlignSubtree was missed).
+  // Sorting pins rng→branch (uniform-in-distribution ⇒ DB-preserving) and makes the Rust engine's
+  // `sample_paths(canonical_sorted_branches)` bit-identical here.
+  const subtreeToRealign = new Set([...SubtreeBranches(nodesToRealign, history.tree)].sort((a, b) => a - b));
   const [sampledPaths, logProbSampledPathsFwd] = SamplePaths(rng, subtreeToRealign, rootNode, history, params);
   // #76 — early-reject an over-length proposal before the O(L²) rewind +
   // likelihood (the runner's post-acceptance cap would revert it anyway).
