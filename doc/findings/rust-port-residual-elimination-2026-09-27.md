@@ -143,14 +143,25 @@ attachment-proposal + branch-length-migration + deferred-reattach + history + re
 **no re-baseline** — the golden fixtures don't hit a Set-order≠sorted subtree); typecheck + cargo check clean.
 The engine was already correct; this is a TS-side canonicalization (correctness + resume-safety) fix.
 
-## Remaining engine-vs-TS residuals (pre-existing, NOT from A/B/C; the next targets)
-After A+B+C, `engine-logsub-parity` is 185/185 with these nonzero (all decision-neutral — final state
-bit-identical, no accept flip):
-- `engine-reattach-likelihood` protein-8 (D3 β=0.1): **1.75e-8** — the carried-CLV attach scorer
-  (`score_edge`) on protein-8; final topology/branch-lengths/MSA all bit-identical. Pre-existing (present
-  before A/B/C). The largest remaining; next to investigate.
-- mix-align `reattachMtm`/`pruneGraft` under +Γ / +I+Γ: up to **2.84e-14** — the SplitAndAlign-midpoint /
-  reattach-weight density association under a mixture (task #36).
+## Remaining engine-vs-TS residuals (pre-existing, NOT from A/B/C) — DIAGNOSED 2026-09-27
+After A+B+C, `engine-logsub-parity` is 185/185 with these nonzero (all decision-neutral — final
+topology/branch-lengths/MSA bit-identical, no accept flip ⇒ the LEDGER is already reproducible):
+
+- **`engine-reattach-likelihood` protein-8 (D3 β=0.1): 1.75e-8.** DIAGNOSED, disciplined (every wrong
+  hypothesis measured + rejected): NOT `score_edge` (bit-identical for all 264 candidates, hPre+h′), NOT
+  `logAttach` (selection density — score_edge + `selection_log_q` both bit-identical), NOT the mixture/single
+  `logSub` (0.00e+0 on evolved histories), NOT `SampleMidpoint`/AlignNodes-PSWM/forward-selection. Uniform-
+  attach reattachMtm on the SAME fixture = **0.00e+0**, so the divergence is on the specific high-score edges
+  only the LIKELIHOOD policy reaches. `use_fast` (=`sub.mix.is_trivial() && K≥kStar`) is the SAME for uniform
+  and likelihood, so both take the reattach-WEIGHT carried-CLV fast peel — the residual is in the engine's
+  **`score_external_hprime`** (port of TS `makeCarriedCLVScorer.scoreExternalHPrime`, the `useFastLogSub`
+  `logLHPrime` at ARBITRARY split lengths — DISTINCT from the midpoint `score_edge`). Both tiers use probspace
+  up-down + `pull_up_log_via_prob`, which are deterministic ⇒ SHOULD be bit-identical (like `align_nodes`
+  was), so the ~1e-8 (~10⁵ ULPs — a "different route", not float noise) is a port imperfection on a
+  near-degenerate column of the move-27 edge (probspace-vs-log amplification, or a primitive/order mismatch).
+  A tractable task-#40-style port-parity fix. Task #41 (reattach edge-peel reuse) / #14.
+- **mix-align `reattachMtm`/`pruneGraft` under +Γ / +I+Γ: ≤2.84e-14** — the same reattach-WEIGHT K-trial
+  assembly under a mixture (the mixture `logSub` itself is bit-identical). Task #36.
 - assorted align/topology ≤ **1.42e-14** — the realign-density float-association floor.
 
 ## Execution order (updated)
