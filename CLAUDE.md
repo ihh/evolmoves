@@ -47,7 +47,7 @@ Move a doc onward **as its status changes** (don't let completed work pile up in
 or applied amendments in `proposals/`), prefer `git mv`, and **fix its in-repo path
 references** (grep `doc/`, `CLAUDE.md`, `README.md`, code comments) when you move it.
 
-## Current state (last updated 2026-09-26)
+## Current state (last updated 2026-09-27)
 
 The MCMC kernel is validated and the fast suite (`npm test`) is fully green (~3000 tests / 339 suites, ~5 min; `ledger-dynamodb-store` skips all its tests and can keep jest from exiting — kill it if the summary never prints).
 Four env-dependent suites are now EXCLUDED from the default run (they failed on optional setup, never on kernel
@@ -542,6 +542,22 @@ gap/codon handling, and byte-identical default joint histories and traces.
   changed. Gates: `web/src/__tests__/config-flags.test.ts` (new negation block: default omits + launch-ON,
   flip⇒false⇒launch-OFF, positive-bool unchanged); the `--class-weight-*` levers + band/attachment policies are
   fully functional.
+
+### Engine/GPU and statistical validation changes (#54, separate review)
+
+Pinned node realignment rejects zero reverse-support proposals before partition
+relabeling, preserving the final acceptance RNG draw. Felsenstein cross-evaluation
+memo keys include the representative column's ancestral node presence and ordered
+tree traversal: mathematically equal pruning paths can differ by an f64 bit, so
+leaf residues/topology alone were insufficient for exact serial/parallel parity.
+`column-memo` and `pinned-realign-move` pin the reproduced failures.
+
+GPU/statistical harnesses use current APIs and release their hosts. The CAT gate
+measures adjacent topology transitions, excluding nonreversible ordered Gibbs
+sweeps; visit-ratio gates account for each ratio's serial variance and reference
+covariance. See `ts/__tests__/STAT_TESTS.md` for pilot selection, multiplicity,
+full-support partition-rate integration, statistical limitations and the retired
+multi-report wrapper.
 
 ### MCMC kernel
 - **AlignSubtree augmented-MH** is derived, validated, and DB-correct (the old

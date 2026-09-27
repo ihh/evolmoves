@@ -7,16 +7,16 @@
  * evaluations whenever `(substitution params, tree, branch lengths)` are
  * unchanged.  For an ALIGNMENT move (tree + branch lengths fixed), the proposed
  * history's evaluation reuses every column whose residue pattern already
- * appeared at the current state; only genuinely-changed columns reach the
+ * appeared with the same representative node presence; other columns reach the
  * kernel.
  *
  * **Two-level, same shape as the branch-exp cache** (`felsenstein-cache.ts`):
  *   OUTER key = `contextHash = (memoParamsKey(params.sub), losslessRawTreeKey(tree,
- *               branchLengths), root)` — the substitution model + topology + ALL
- *               branch-length bits (bit-exact) + the traversal root.  Resolved ONCE per eval.
+ *               branchLengths), ordered edges, root)` — the substitution model + topology + ALL
+ *               branch-length bits (bit-exact) + traversal order and root.  Resolved ONCE per eval.
  *               These are LOSSLESS content keys, NOT 64-bit digests: a digest could false-collide and
  *               make a proposed history reuse a WRONG column value.  ([[checkpoint-resume-safety-class]].)
- *   INNER key = `residueKey` from `columnLeafKeyPacked` (the cheap #98 key — also lossless).
+ *   INNER key = length-prefixed `columnLeafKeyPacked` + representative node presence (lossless).
  *   VALUE     = UNTEMPERED `ColumnLogProb` (== the WASM kernel's per-rep `out`).
  *
  * **Why the value is temperature-free** (so the memo is replica-safe): the
@@ -25,11 +25,11 @@
  * entries — a free win, never a hazard.  The context key deliberately omits
  * temperature.
  *
- * **Correctness is inherited, not new.**  "leaf-residue-pattern ⇒ ColumnLogProb,
- * given fixed (params.sub, tree, branches)" is EXACTLY the assumption the shipped
- * within-eval dedup already relies on (it runs the kernel on one representative
- * per residue-pattern group and reuses that value for every member).  The memo
- * adds only the cross-eval `contextHash` gate.
+ * Within-eval dedup scores the first representative of each leaf-pattern group.
+ * Across evaluations that representative can have different ancestral node
+ * presence, changing the pruning path and floating-point rounding even when
+ * the mathematical leaf likelihood is equal. The inner key includes that
+ * presence so memo hits preserve the exact value the current kernel would use.
  *
  * All bounded by an outer context LRU + a per-context entry cap; correctness
  * never depends on cache state.  `resetColumnMemo()` clears it.
@@ -40,7 +40,7 @@ import { memoParamsKey } from './felsenstein-cache';
 import { losslessRawTreeKey } from './canonical-hash';
 import { registerKernelCache } from './cache-registry';
 
-/** residueKey → untempered ColumnLogProb, for one `(params.sub, tree)` context. */
+/** representative column key → untempered ColumnLogProb, for one `(params.sub, tree)` context. */
 export type ColumnValueMemo = Map<string, number>;
 
 const _memoByCtx = new Map<string, ColumnValueMemo>();
@@ -62,7 +62,7 @@ let _hits = 0;
 let _misses = 0;
 let _ctxMisses = 0;
 
-/** Compose the outer context key from its component digests + the traversal root. */
+/** Compose the outer context key from its lossless component keys + the traversal root. */
 export function columnMemoContextHash(subHash: string, treeHash: string, root: Node): string {
     return subHash + '|' + treeHash + '|r' + root;
 }
@@ -84,11 +84,15 @@ export function columnMemoContextHashFor(
 ): string {
     // LOSSLESS component keys — a 64-bit digest here could false-collide and make a proposed history
     // reuse a WRONG column ColumnLogProb.  ([[checkpoint-resume-safety-class]].)
-    return columnMemoContextHash(memoParamsKey(rateMatrix), losslessRawTreeKey(tree, branchLengths), root);
+    // Child traversal follows Tree insertion order. A degree-3 root sums three
+    // child terms, so changing that order can change the final f64 bit. Keep
+    // the ordered edge sequence as well as the lossless topology/length key.
+    const orderedTreeKey = losslessRawTreeKey(tree, branchLengths) + '|order' + JSON.stringify([...tree]);
+    return columnMemoContextHash(memoParamsKey(rateMatrix), orderedTreeKey, root);
 }
 
 /**
- * Inner `residueKey → value` memo for one context.  Resolve ONCE per eval, then
+ * Inner `representative column key → value` memo for one context.  Resolve ONCE per eval, then
  * drive the per-column loop against it.  Outer LRU over distinct contexts so a
  * parameter-sampling / structural-move chain can't accumulate contexts without
  * bound.

@@ -10,7 +10,9 @@
  * the method that DB-validated PG/NNI: bin the trajectory by a deterministic CANONICAL joint state key
  * (topology bipartitions ⊕ canonical column set ⊕ CAT class partition; branch lengths excluded — a
  * lumping, under which detailed balance is preserved) and check per-pair flux balance
- * `N(i→j) ≈ N(j→i)`.  A wrong cross-topology accept ratio (a born-seat that mishandles the re-keying,
+ * `N(i→j) ≈ N(j→i)` for adjacent topology-move transitions only. Other
+ * operators remain active for mixing, but ordered CAT Gibbs sweeps are
+ * invariant without being reversible, so their transitions must be excluded. A wrong cross-topology accept ratio (a born-seat that mishandles the re-keying,
  * or a broken reverse density) breaks reversibility and pins a well-sampled pair's |log(N_ij/N_ji)|
  * far from 0.  The exact reverse-density identity (`cat-repair.test.ts`, the topology cases) is the
  * PRIMARY proof; this is the statistical backstop.
@@ -28,6 +30,7 @@ import { catPoissonPrior, readCatClass } from '../cluster/cat';
 import { buildClusterContext } from '../cluster/cluster-likelihood';
 import { parseBranch } from '../tree';
 import { watchParent } from './parent-watchdog';
+import { releaseHost } from '../webgpu/host';
 
 watchParent();
 
@@ -87,13 +90,17 @@ async function main() {
   // 4-leaf fixture with a real internal NNI edge and a length-varying indel (B is shorter) so both the
   // topology AND the born/destroyed columns exercise the repair.  Short DNA leaves keep the joint
   // (topology, alignment, partition) support small enough for reliable flux counts.
-  const newick = '((A:0.4,B:0.5)P:0.3,(C:0.6,D:0.5)Q:0.2)R;';
-  const leaves: Record<string, string> = { A: 'acg', B: 'ac', C: 'acg', D: 'agg', P: '***', Q: '***', R: '***' };
+  // Mode-1 NNI enumerates degree-3 endpoints: suppress the degree-2 display
+  // root, joining its 0.3 + 0.2 edges, so this fixture has an actual NNI edge.
+  const newick = '((A:0.4,B:0.5)P:0.5,C:0.6,D:0.5)Q;';
+  const leaves: Record<string, string> = { A: 'acg', B: 'ac-', C: 'acg', D: 'agg', P: '***', Q: '***' };
   const h0 = parseTreeAndMSA(newick, new Map(Object.entries(leaves)), dna).history;
   // α held FIXED so the (topology⊕alignment⊕partition) lumping is a clean discrete target; the class
   // reassignment + profile moves keep the partition + profiles mixing.
   const term = catPoissonPrior(base, { alphaZ: 0.9, dirichletConc: 1, alphaWeight: 0, profileKappa: 300 });
 
+  const pilotSamples = Math.floor((NUM_ITER - BURN_IN) / 10);
+  const pilotPairs = new Map<string, number>();
   const trans = new Map<string, number>();
   const visits = new Map<string, number>();
   let prevKey: string | null = null;
@@ -104,7 +111,19 @@ async function main() {
     const key = canonStateKey(h, extra);
     visits.set(key, (visits.get(key) ?? 0) + 1);
     samples++;
-    if (prevKey !== null && prevKey !== key) trans.set(`${prevKey}→${key}`, (trans.get(`${prevKey}→${key}`) ?? 0) + 1);
+    // The full fixed-order CAT Gibbs sweep is invariant but need not be
+    // reversible. Measure only the topology kernel this gate is testing.
+    // Always refresh prevKey, including after other operators: these must be
+    // adjacent before/after states, not a chain thinned to topology events.
+    if (mt === 'tkfdpTopology' && prevKey !== null && prevKey !== key) {
+      if (samples <= pilotSamples) {
+        const pair = prevKey < key ? `${prevKey}→${key}` : `${key}→${prevKey}`;
+        pilotPairs.set(pair, (pilotPairs.get(pair) ?? 0) + 1);
+      } else if (samples > pilotSamples + 1) {
+        // Drop the pilot/validation boundary transition.
+        trans.set(`${prevKey}→${key}`, (trans.get(`${prevKey}→${key}`) ?? 0) + 1);
+      }
+    }
     prevKey = key;
   };
 
@@ -121,37 +140,39 @@ async function main() {
   const totalMs = Date.now() - startMs;
 
   const MIN_PAIR = parseInt(process.env.STAT_MIN_PAIR ?? '100', 10);
-  const seenPair = new Set<string>();
-  let maxDev = 0, reliablePairs = 0, nPairsTested = 0;
-  const devs: Array<{ a: string; b: string; nab: number; nba: number; dev: number; noiseSd: number }> = [];
-  for (const [k] of trans) {
+  // Fix at most 20 pairs using pilot activity only. Assess their signed
+  // topology flux on the remaining trajectory; retain zero reverse counts.
+  const selected = [...pilotPairs].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0)).slice(0, 20);
+  let maxDev = 0;
+  const devs: Array<{ a: string; b: string; nab: number; nba: number; dev: number; signedZ: number }> = [];
+  for (const [k] of selected) {
     const [a, b] = k.split('→');
-    const pk = a < b ? `${a}→${b}` : `${b}→${a}`;
-    if (seenPair.has(pk)) continue;
-    seenPair.add(pk);
-    const nab = trans.get(`${a}→${b}`) ?? 0;
-    const nba = trans.get(`${b}→${a}`) ?? 0;
-    nPairsTested++;
-    if (nab + nba < MIN_PAIR || nab === 0 || nba === 0) continue;
-    reliablePairs++;
-    const dev = Math.abs(Math.log(nab / nba));
-    devs.push({ a, b, nab, nba, dev, noiseSd: Math.sqrt(1 / nab + 1 / nba) });
+    const nab = trans.get(`${a}→${b}`) ?? 0, nba = trans.get(`${b}→${a}`) ?? 0;
+    if (nab + nba < MIN_PAIR) continue;
+    const dev = nab && nba ? Math.abs(Math.log(nab / nba)) : Infinity;
+    // Under stationary reversible topology moves, signed-current variance is
+    // bounded above by transition activity (see STAT_TESTS.md). Ordered invariant
+    // Gibbs sweeps can mix between these events without requiring reversibility.
+    const signedZ = (nab - nba) / Math.sqrt(nab + nba);
+    devs.push({ a, b, nab, nba, dev, signedZ });
     maxDev = Math.max(maxDev, dev);
   }
-  devs.sort((x, y) => y.dev - x.dev);
-  const maxZ = Math.max(0, ...devs.map(d => d.dev / Math.max(d.noiseSd, 1e-9)));
+  devs.sort((x, y) => Math.abs(y.signedZ) - Math.abs(x.signedZ));
+  const reliablePairs = devs.length, nPairsTested = selected.length;
+  const maxZ = Math.max(0, ...devs.map(d => Math.abs(d.signedZ)));
 
   process.stderr.write(`[cat-topo-flux seed=${SEED}] done ${totalMs}ms, samples=${samples}, |states|=${visits.size}, ` +
     `topoAccept=${(topoAccepted * 100 / NUM_ITER).toFixed(2)}%, reliablePairs=${reliablePairs}, maxDev=${maxDev.toFixed(3)}, maxZ=${maxZ.toFixed(2)}\n`);
-  for (const d of devs.slice(0, 12)) process.stderr.write(`  |log| ${d.dev.toFixed(3)} (z=${(d.dev / d.noiseSd).toFixed(2)})  N(i→j)=${d.nab} N(j→i)=${d.nba}\n`);
+  for (const d of devs.slice(0, 12)) process.stderr.write(`  |log| ${d.dev.toFixed(3)} (z=${Math.abs(d.signedZ).toFixed(2)})  N(i→j)=${d.nab} N(j→i)=${d.nba}\n`);
 
   const out = JSON.stringify({
     seed: SEED, numIter: NUM_ITER, burnIn: BURN_IN,
     samples, statesVisited: visits.size, topoAcceptPct: topoAccepted * 100 / NUM_ITER,
-    nPairsTested, reliablePairs, minPair: MIN_PAIR, maxDev, maxZ, totalMs,
+    nPairsTested, reliablePairs, minPair: MIN_PAIR, pilotSamples, validationSamples: samples - pilotSamples,
+    maxDev: Number.isFinite(maxDev) ? maxDev : null, maxZ, totalMs,
     topDevs: devs.slice(0, 12),
   });
   if (OUT) fs.writeFileSync(OUT, out);
   else process.stdout.write('---CAT-TOPO-FLUX-RESULT--- ' + out + '\n');
 }
-main().catch((e) => { console.error(e); process.exit(1); });
+main().catch((e) => { console.error(e); process.exitCode = 1; }).finally(releaseHost);

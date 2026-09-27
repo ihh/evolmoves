@@ -142,3 +142,46 @@ describe('pinned-realign end-to-end (partition invariance)', () => {
     expect(partitionSummaryFromSlot(finalPartition, ctxFinal).P).toBe(1);
   });
 });
+
+
+test('zero reverse-support pinned node realign rejects before relabeling coupled columns', async () => {
+  const alphabet = ['0', '1'];
+  const matrix = (pi: number[], rate: number) => {
+    const q = new DenseRateMatrix(createDummyAlphabetMapping(alphabet), pi);
+    q.setRate(0, 1, rate * pi[1]); q.setRate(1, 0, rate * pi[0]); q.setNegativeDiagonal();
+    return q;
+  };
+  const params: TKF92Params = {
+    sub: new BlockyRateMatrix([matrix([0.55, 0.45], 1.3), matrix([0.4, 0.6], 2.1)], [0.5, 0.5]),
+    indel: { lambda: 0.35, mu: 0.4, r: 0.5 },
+  };
+  const h = parseTreeAndMSA('((A:0.5,B:0.5)P:0.3,C:0.5)R;',
+    new Map([['A', '011110'], ['B', '011--0'], ['C', '011--0'], ['P', '******'], ['R', '******']]) as never, alphabet).history;
+  const term = columnCRPCap2Prior(params, { initH: [[0.5, -0.7], [-0.7, 0.5]],
+    alphaZ: 1.4, pinnedRealign: true, reassignWeight: 0, pottsSlideWeight: 0, alphaZWeight: 0 });
+  const extra = term.sampleInitial(seededRNG(1), { history: h, extra: new Map() });
+  const ctx = buildClusterContext(h);
+  const first = ctx.colHash.get(ctx.msa[0])!, last = ctx.colHash.get(ctx.msa[ctx.msa.length - 1])!;
+  const cid = pairClusterId(first, last);
+  const partition = new Map([[first, cid], [last, cid]]);
+  extra.set('column.partition', { kind: 'StringMap', value: partition });
+  let samples = 0, accepted = 0;
+  const result = await runMCMC(h, { seed: 4242, params, numIterations: 100,
+    subtreeExpansionProb: 0.5, bandWidth: Infinity, strictMoves: true,
+    priorTerms: [term], resumeExtra: extra, moveWeights: { alignNode: 1 } as MCMCConfig['moveWeights'],
+    onSampleState: (current, currentExtra, _iter, _move, acc) => {
+      samples++; if (acc) accepted++;
+      const currentCtx = buildClusterContext(current);
+      const keys = new Set(currentCtx.msa.map(c => currentCtx.colHash.get(c)!));
+      const currentPartition = currentExtra.get('column.partition')!.value as Map<string, string>;
+      expect(currentPartition.size).toBe(2);
+      for (const k of currentPartition.keys()) expect(keys.has(k)).toBe(true);
+    },
+  });
+  expect(samples).toBe(100);
+  expect(accepted).toBeGreaterThan(0);
+  expect(accepted).toBeLessThan(100);
+  expect(result.logLikelihoods.length).toBeGreaterThan(0);
+  expect(result.logLikelihoods.every(Number.isFinite)).toBe(true);
+  expect([...partition]).toEqual([[first, cid], [last, cid]]);
+});

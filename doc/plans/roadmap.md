@@ -704,3 +704,10 @@ work ships — flip §2 rows to ✓ with evidence, and move §3 items out as the
 "keep the project in sync" checklist in `CLAUDE.md`. When a *detailed* plan it links fully
 ships, archive that plan and repoint the link here; this roadmap itself only ever grows and
 gets edited, never moves.
+
+### Engine/GPU and statistical validation review (#54)
+
+The separate engine change carries findings 6–7, 15–16 and 20: pinned realignment
+certain-reject handling, complete column-memo keys, current GPU harness APIs and
+host cleanup, and the statistical methodology documented in `ts/__tests__/STAT_TESTS.md`.
+These changes require bit-identity, resume-invariance, hook-RNG and methodology review.

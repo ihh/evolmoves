@@ -13,6 +13,7 @@ import { DenseRateMatrix } from '../../submat';
 import { createDummyAlphabetMapping } from '../../sequence';
 import { seededRNG } from '../../rng';
 import { runMCMC, resumeMCMC } from '../../mcmc-runner';
+import { fsCheckpointStore } from '../../checkpoint-store';
 import { wallClockShouldStop } from '../../run-controls';
 import { runReplicaMCMC } from '../../replica-mcmc';
 import { isValidHistory } from '../../history';
@@ -67,7 +68,7 @@ async function main(): Promise<void> {
     const startMs = Date.now();
     const result = await runMCMC(initialHistory, {
         seed: 100,
-        numIter: 100,
+        numIterations: 100,
         // Exercise all seven move types: AS/PGA/PG (#146), NNI/NNIAlign
         // (#148), TS/BS (#147).
         moveWeights: {
@@ -75,7 +76,7 @@ async function main(): Promise<void> {
             nniAlign: 0.15, nni: 0.05,
             treeScale: 0.15, branchSlide: 0.15,
         },
-        asExpansionProb: 0.6,
+        subtreeExpansionProb: 0.6,
         bandWidth: 12,
         logScaleBound: 0.3,
         params,
@@ -128,8 +129,8 @@ async function main(): Promise<void> {
     }
 
     // Validation: at least one move proposed; chain produced valid trajectories.
-    if (totalProposed === 0) {
-        console.error('FAIL: no moves proposed');
+    if (totalProposed === 0 || totalAccepted === 0) {
+        console.error('FAIL: no moves proposed or accepted');
         process.exit(1);
     }
     // logLikelihoods should be finite throughout.
@@ -189,30 +190,28 @@ async function main(): Promise<void> {
     }
     console.log(`  trace: thinned=${result.sampledHistories.length} (burnIn=${result.burnInRecords}), perIter=${result.perIterMoveType.length}`);
 
-    // #150 snapshot/resume exercise.  Bit-identical resume requires
-    // topology-preserving moves only (AS), because cigartree round-trip
-    // may permute node IDs when topology changes via PG/PGA, which then
-    // shifts which node `internalNodes[Math.floor(rng() * len)]` selects
-    // on the resumed leg.  This is the same limitation the sync
-    // checkpoint test (mcmc-checkpoint.test.ts) operates under.
+    // Exercise an AS-only checkpoint split here. CIGAR checkpoints preserve
+    // node IDs; the full checkpoint suite also covers topology-changing runs.
     const snapshotPath = path.join(os.tmpdir(), `runMCMC-smoke-${Date.now()}.snap`);
+    const checkpointStore = fsCheckpointStore(snapshotPath);
     const asOnlyWeights = { alignSubtree: 1.0, pruneGraftAlign: 0, pruneGraft: 0 };
     const refRun = await runMCMC(initialHistory, {
-        seed: 500, numIter: 30, moveWeights: asOnlyWeights,
-        asExpansionProb: 0.6, bandWidth: 12, params, maxInternalSeqLenRatio: 4,
+        seed: 500, numIterations: 30, moveWeights: asOnlyWeights,
+        subtreeExpansionProb: 0.6, bandWidth: 12, params, maxInternalSeqLenRatio: 4,
     });
     const split1 = await runMCMC(initialHistory, {
-        seed: 500, numIter: 15, moveWeights: asOnlyWeights,
-        asExpansionProb: 0.6, bandWidth: 12, params, maxInternalSeqLenRatio: 4,
-        snapshotPath, snapshotInterval: 10, alphabet: ['A', 'C', 'G', 'T'],
+        seed: 500, numIterations: 15, moveWeights: asOnlyWeights,
+        subtreeExpansionProb: 0.6, bandWidth: 12, params, maxInternalSeqLenRatio: 4,
+        checkpointStore, snapshotInterval: 10, alphabet: ['A', 'C', 'G', 'T'],
     });
     if (!fs.existsSync(snapshotPath)) {
         console.error(`FAIL: snapshot was not written to ${snapshotPath}`);
         process.exit(1);
     }
     const split2 = await resumeMCMC(snapshotPath, {
-        seed: 500, numIter: 30, moveWeights: asOnlyWeights,
-        asExpansionProb: 0.6, bandWidth: 12, params, maxInternalSeqLenRatio: 4,
+        checkpointStore,
+        seed: 500, numIterations: 30, moveWeights: asOnlyWeights,
+        subtreeExpansionProb: 0.6, bandWidth: 12, params, maxInternalSeqLenRatio: 4,
         alphabet: ['A', 'C', 'G', 'T'],
     });
     fs.unlinkSync(snapshotPath);
@@ -230,11 +229,11 @@ async function main(): Promise<void> {
     // #155 runReplicaMCMC smoke: 3 chains, T_sub = [1, 1.5, 2.25],
     // swap every 10 iters, 30 iters total.
     const replicaResult = await runReplicaMCMC(initialHistory, {
-        seed: 200, numIter: 30,
+        seed: 200, numIterations: 30,
         temperatures: { sub: [1, 1.5, 2.25], indel: [1, 1, 1] },
         swapInterval: 10,
         moveWeights: { alignSubtree: 1.0, pruneGraftAlign: 0, pruneGraft: 0 },
-        asExpansionProb: 0.6,
+        subtreeExpansionProb: 0.6,
         bandWidth: 12,
         params,
         thinning: 5,
@@ -270,8 +269,8 @@ async function main(): Promise<void> {
     // alive + leak-free.
     const policyBefore = getGpuPolicyRaw();
     const cpuForced = await runMCMC(initialHistory, {
-        seed: 700, numIter: 20, moveWeights: asOnlyWeights,
-        asExpansionProb: 0.6, bandWidth: 12, params, maxInternalSeqLenRatio: 4,
+        seed: 700, numIterations: 20, moveWeights: asOnlyWeights,
+        subtreeExpansionProb: 0.6, bandWidth: 12, params, maxInternalSeqLenRatio: 4,
         gpuPolicy: 'neither',
     });
     const policyAfter = getGpuPolicyRaw();
@@ -279,7 +278,7 @@ async function main(): Promise<void> {
         console.error(`FAIL: gpuPolicy not restored (${policyBefore} → ${policyAfter})`);
         process.exit(1);
     }
-    if (!isValidHistory(cpuForced.finalHistory)) {
+    if (!isValidHistory(cpuForced.finalHistory) || cpuForced.logLikelihoods.length !== 20) {
         console.error('FAIL: gpuPolicy:neither run produced invalid final history');
         process.exit(1);
     }

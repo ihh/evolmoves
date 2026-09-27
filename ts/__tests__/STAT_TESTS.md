@@ -21,6 +21,67 @@ tier (`_ultrastat_sbc_long_mixed`, `_ultrastat_sbc_long`,
 `_ultrastat_db_multichain`, `_ultrastat_db_mixed_labeled`) are
 intended for weekly / pre-release runs.
 
+## Interface audit harness corrections (2026-09-08, issue #54)
+
+The AS visit-ratio regression, its duplicated AS case in `_ultrastat_per_state_db`,
+and the pinned realign gate use `__test_helpers__/visit-ratio.ts`. The first 10% of the
+post-burn trajectory selects up to 20 states with at least 30 pilot visits. The
+remaining 90% estimates each log visit ratio using its own influence series
+`I_state/p_state - I_reference/p_reference` and the existing lugsail batch-means
+variance. This includes serial dependence and covariance with the shared reference.
+A fixed two-sided Bonferroni critical value 3.023341439739154 gives approximate
+simultaneous 95% intervals for at most 20 comparisons. Selected states must have
+at least 30 validation visits; at least two non-reference states must be checked.
+These are asymptotic Monte Carlo checks, not proofs of detailed balance. The two
+AS files repeat the same fixture/seed and are not independent replications.
+
+The pinned regression also exercises node realignment with nonzero indels. A
+zero reverse-envelope probability must reject before coupled-column relabeling:
+relabeling an unsupported proposal can construct invalid partition keys even
+though the proposal must ultimately be rejected. The fast regression checks
+partition membership throughout a seed-4242 run; the long test checks the target
+against plain TKF92 plus the closed-form CRP prior.
+
+`_stat_db_partition_rate` integrates the whole simplex interval [0,1], including
+its boundary mode. The numerical oracle and comparison chain use the same
+piecewise-linear density; exact segment integrals give moments and quantiles.
+A 2000-to-4000 interval refinement check guards reference accuracy. The old
+[.02,.98] grid discarded substantial posterior mass.
+
+`_stat_db_cat_topology` uses a rectangular four-tip alignment and an unrooted
+binary tree with an actual NNI edge. It counts **adjacent topology-move
+transitions only**, refreshing the predecessor after every iteration. CAT's
+ordered Gibbs sweep is invariant but need not be reversible, so including its
+transitions in a topology reversibility assertion was invalid. The first 10%
+post-burn pilot selects at most 20 undirected pairs; the boundary transition is
+dropped and the remaining 90% supplies validation counts. Pairs with at least
+100 transitions are checked with signed flux `(N_ab-N_ba)/sqrt(N_ab+N_ba)`, including
+zero reverse counts, against the same Bonferroni critical value. At least three
+reliable pairs, more than ten states and topology acceptance above 1% are required.
+Raw log flux deviations remain descriptive, not a fixed count-insensitive bound.
+
+Why the activity denominator is conservative under the null: let `g_t` be +1/-1
+for the selected reversible move crossing a fixed bin pair, zero otherwise;
+`b(x)=E[g_t | X_t=x]`, `A=E[g_t²]`. Under stationarity and state-independent move
+selection, reversibility of this channel gives `E[g_t | X_(t+1)=x]=-b(x)`, hence
+`Cov(g_0,g_k)=-<b,P^(k-1)b>_π`, even if the full invariant mixture `P` is not
+reversible. For N steps and m=N-1,
+`Var(sum g_t)=N*A-Var(sum_(t=0)^(m-1) b(X_t))-m*E[b²] <= N*A`.
+Thus transition activity bounds the variance of signed flux. Estimated activity,
+burn-in, pilot selection and the normal approximation still require mixing;
+this is an approximate asymptotic family-wise check, not exact finite-sample
+coverage. In contrast, state visit-ratio errors above require serial variance
+estimation; they are not antisymmetric transition currents.
+
+The retired `_stat_db_report_multi` wrapper is removed with its already-deleted
+driver; it is not a new disabled correctness test. The live TKF-DP and MixDom
+standalone drivers release the GPU host on both success and failure. The GPU
+aggregate runs only existing native and Dawn targets; updated smoke/parity
+scripts assert actual iteration counts, finite traces, samples and swaps.
+Cross-evaluation Felsenstein memo keys include the representative ancestral node
+presence and ordered tree traversal so serial and parallel replicas retain
+bit-identical f64 results without relaxing the parity assertion.
+
 ## Linear-space traceback — 3-tier distributional parity (#173)
 
 Unlike everything else in this document these are **fast** tests (part of each
@@ -161,7 +222,7 @@ documented at the top of the file. **PASS** means the assertion holds.
 | `_stat_db_prunegraft.test.ts` | PASS | PruneGraft alone (alignment-free SPR), ratios at 1.000/1.000 after `tryPruneGraftMove` was patched to enforce the LaTeX root-side / j-side convention. |
 | `_stat_db_beast_mode_topology.test.ts` | PASS | **F1.7 BEAST fast mode** tree sampler DETAILED BALANCE. A `--beast-mode` NNI chain (indelOff, fixed alignment, gaps-as-missing) on a 4-taxon unrooted tree with conflicting signal (spread ~0.94/0.03/0.02 topology posterior) is LUMPED by topology (branch lengths, a continuous within-lump coordinate, excluded — DB preserved under any lumping; the `_stat_db_tkfdp_topology` idiom) and checked for per-pair flux `N(i→j)≈N(j→i)`. GOLD @120k: all 3 topologies visited, 3 reliable pairs, maxDev **0.035** (<0.5). The second, DB half of the F1.7 make-or-break gate; the FIRST (that the target IS the pure-Felsenstein posterior) is the bit-exact `beast-mode-felsenstein.test.ts`. Together ⇒ the beast-mode chain samples the pure-substitution posterior correctly. ~8 min. |
 | `_stat_chain_vs_oracle_3leaf.test.ts` | PASS | AlignSubtree alone, direct-chain π_emp matches target oracle on top cells (relErr ~1.5%); DB at top pair (ratio 1.004) on 01v10v1, seed 20260522, 200k iter. |
-| `_stat_alignsubtree_db_visit_ratio.test.ts` | PASS (2026-05-30) | AlignSubtree-only 200k-iter free chain on bimodal direct-repeat fixture `marginal_3leaf_lam008_mu011_r037_tA025_tB055_tP012_tC080_0101v01v01.json`. Compares visit ratios (top state vs each of top 20) to `exp(Δlogπ)` with **autocorrelation-adjusted** 95% CIs (Geyer IMSE; τ ≈ 5–15 for this fixture). Visit-ratio comparison is **Z-invariant**: cancels the chain-incomplete-support normalization gotcha that surfaced during the 2026-05-30 bimodal-bias investigation. Guards commit 7a6db4d. Runtime ~40 min (jest VM overhead on 200k iter; could shell out to halve). |
+| `_stat_alignsubtree_db_visit_ratio.test.ts` | PASS (2026-05-30) | AlignSubtree-only 200k-iter free chain on bimodal direct-repeat fixture `marginal_3leaf_lam008_mu011_r037_tA025_tB055_tP012_tC080_0101v01v01.json`. Compares visit ratios (top state vs each of top 20) to `exp(Δlogπ)` with **simultaneous approximate 95%** CIs using pilot selection and each held-out log-ratio's lugsail variance (see the 2026-09-08 corrections above). Visit-ratio comparison is **Z-invariant**: cancels the chain-incomplete-support normalization gotcha that surfaced during the 2026-05-30 bimodal-bias investigation. Guards commit 7a6db4d. Runtime ~40 min (jest VM overhead on 200k iter; could shell out to halve). |
 | `_stat_column_crp_gibbs_invariance.test.ts` | PASS (2026-06-25) | **DP-3 TKF-DP** gold DB check: the `cluster.reassignColumns` Gibbs sweep (`\algoref{tkfdp-reassign}`, deterministic-accept Extension-E op) vs the EXACT enumerable cap-2 partition posterior on a fixed gap-free 5-column DNA MSA (26 partitions). GOLD (H≠0, α_z=1.4, 80k full sweeps): empirical-vs-exact maxDev = 0.0014 (≪ 0.015), 0 invalid partitions. Coupling-off (H≡0): likelihood exactly partition-invariant (dev = 0), sweep → renormalised CRP-cap2 prior, maxDev = 0.0027. Shell-out around `ts/experiments/stat-column-crp-gibbs-invariance.ts` (~28s tsx vs ~120s in-jest). Fast-suite mechanism + bookkeeping checks in `column-crp-reassign.test.ts`. |
 | `_stat_cluster_moves.test.ts` | PASS (2026-06-25) | **DP-4 TKF-DP** Potts entry slide + CRP-concentration slice (`\secref{tkfdp-other-moves}`). (1) **α_z slice** (Gibbs, log-α_z slice on the closed-form Ewens×Gamma conditional): empirical α_z vs a 1-D exact grid, maxDev = 0.0010 (≪ 0.02). (2) **Potts slide** (per-entry symmetric-MH): INDEPENDENT-SAMPLER agreement — the `cluster.pottsSlide` operator chain and an independent all-3-entry reference RW (k=2, C=1, fixed 1-pair partition; both M-H on `exp(LL+N(0,σ²))`, different proposals) share a stationary: binned-marginal maxDev = 0.004, mean dev ≤ 0.009, std dev ≤ 0.006 (all ≪ 0.025/0.03). **NB the cap-2 Potts posterior is identifiable only up to an additive constant (a (1,1,1) ridge), so a brute-force 3-D Riemann grid is a resolution-unstable reference (per-entry mean −0.33@G=31 vs ~0@G=41 while both MCMC = −0.53) — independent-sampler agreement is used instead; the generative joint SBC is DP-4b.** Shell-out `ts/experiments/stat-cluster-moves.ts` (~150s). Fast mechanics in `column-crp-moves.test.ts`. |
 

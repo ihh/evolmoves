@@ -2421,6 +2421,14 @@ async function proposeAlignSubtree(
     if (Number.isNaN(logHR)) {
         throw new Error(`AlignSubtree returned NaN logHR (kernel bug).`);
     }
+    // Pinned S-1 proposals with zero reverse-envelope support are already certain
+    // rejections. Their midpoint can extend outside the pinned span, where the
+    // span-only partition relabel is undefined. Do not score that unreachable
+    // state. Keep the usual final accept draw (the pinned relabel draws no RNG),
+    // and leave every finite-support proposal on the existing path.
+    if (envProposers?.relabelPartition && logHR === -Infinity) {
+        return { proposed: history, acceptDraw: Util.log(rng()), logHR, breakdown };
+    }
     // `nodes` is non-empty for any realign — forward it as the born-only repair's PRESENCE gate so
     // the TKF-DP repair runs (re-draw the CREATED columns' keys, recovered by diffing the histories;
     // `\secref{tkfdp-column-changing}`).  S-1 EXCEPTION: a PINNED realign (`envProposers` present)

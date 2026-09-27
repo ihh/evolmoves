@@ -22,6 +22,7 @@ import {
 import { TKF92Params } from '../tkf';
 import { DenseRateMatrix } from '../submat';
 import { createDummyAlphabetMapping, Alphabet } from '../sequence';
+import { cigarTreeToHistory } from '../cigartree';
 import { GetTreeNodes, Tree, BranchLengthMap, makeBranchKey } from '../tree';
 
 function makeUniformQ(alphabet: Alphabet, off = 1): TKF92Params {
@@ -128,6 +129,118 @@ describe('felsensteinMSALogLikelihoodAsync column memo (#35)', () => {
             expect(Object.is(onWarm, off)).toBe(true);
             expect(columnMemoStats().hits).toBeGreaterThan(0); // warm eval reused columns
         });
+
+
+    test('a different ancestral extent cannot reuse the previous representative column value', async () => {
+        // Two columns from the serial/parallel replica gate have the same leaf A
+        // observation, but different pruning paths. Their f64 answers differ.
+        const h = cigarTreeToHistory({
+    "node": 8,
+    "id": "I3",
+    "cigar": "8I",
+    "child": [
+        {
+            "node": 1,
+            "id": "L1",
+            "distance": 0.0339424180785135,
+            "cigar": "8M",
+            "sequence": "TCCCATTC"
+        },
+        {
+            "node": 7,
+            "id": "I2",
+            "distance": 0.0001537685290650126,
+            "cigar": "8M",
+            "child": [
+                {
+                    "node": 5,
+                    "id": "I0",
+                    "distance": 0.863248933179351,
+                    "cigar": "1M1D2M2I4M",
+                    "child": [
+                        {
+                            "node": 2,
+                            "id": "L2",
+                            "distance": 0.16902326748935936,
+                            "cigar": "1I2M2I1M1D1M4D",
+                            "sequence": "CTCCATG"
+                        },
+                        {
+                            "node": 0,
+                            "id": "L0",
+                            "distance": 0.07636530674298281,
+                            "cigar": "1D8M",
+                            "sequence": "CTTCATGC"
+                        }
+                    ]
+                },
+                {
+                    "node": 6,
+                    "id": "I1",
+                    "distance": 0.02549465739319237,
+                    "cigar": "8M",
+                    "child": [
+                        {
+                            "node": 4,
+                            "id": "L4",
+                            "distance": 0.019461287024094644,
+                            "cigar": "8M",
+                            "sequence": "TCTCATTC"
+                        },
+                        {
+                            "node": 3,
+                            "id": "L3",
+                            "distance": 0.012310361563441403,
+                            "cigar": "8M",
+                            "sequence": "TCTCATTC"
+                        }
+                    ]
+                }
+            ]
+        }
+    ]
+}, DNA);
+        const p = makeUniformQ(DNA, 4 / 3);
+        const root = 8;
+        const fels = precomputeFelsensteinParams(p.sub, h.branchLength, h.tree, root);
+        const leafOnly = new Map([[2, 4]]);
+        const ancestral = new Map([[5, 3], [2, 4]]);
+        const evaluate = (col: Map<number, number>) =>
+            felsensteinMSALogLikelihoodAsync(h, p.sub, root, [col, col], fels);
+        setColumnMemoDisabledForTest(true);
+        const expectedLeaf = await evaluate(leafOnly);
+        const expectedAncestral = await evaluate(ancestral);
+        expect(expectedLeaf).not.toBe(expectedAncestral);
+        setColumnMemoDisabledForTest(false);
+        resetColumnMemo();
+        expect(await evaluate(leafOnly)).toBe(expectedLeaf);
+        expect(await evaluate(ancestral)).toBe(expectedAncestral);
+        expect(await evaluate(leafOnly)).toBe(expectedLeaf);
+        expect(columnMemoStats().hits).toBe(1);
+    });
+
+    test('tree insertion order is part of the pruning context', async () => {
+        const h = parseTreeAndMSA('(A:0.1,B:0.2,C:0.3)R;',
+            new Map([['A', 'AA'], ['B', 'CC'], ['C', 'GG'], ['R', '**']]) as never, DNA).history;
+        const reversed: History = { ...h, tree: new Set([...h.tree].reverse()) };
+        const q = new DenseRateMatrix(createDummyAlphabetMapping(DNA));
+        const p: TKF92Params = { sub: q, indel: { lambda: 0.03, mu: 0.035, r: 0.6 } };
+        for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) {
+            if (i !== j) q.setRate(i, j, Math.abs(i - j) === 2 ? 0.3 : 0.1);
+        }
+        q.setNegativeDiagonal();
+        const root = Math.max(...GetTreeNodes(h.tree));
+        const evaluate = (state: History) => felsensteinMSALogLikelihoodAsync(state, p.sub, root,
+            BuildMSA(state), precomputeFelsensteinParams(p.sub, state.branchLength, state.tree, root));
+        setColumnMemoDisabledForTest(true);
+        const expected = await evaluate(h), expectedReversed = await evaluate(reversed);
+        expect(expected).not.toBe(expectedReversed); // Three child terms round in a different order.
+        setColumnMemoDisabledForTest(false);
+        resetColumnMemo();
+        expect(await evaluate(h)).toBe(expected);
+        expect(await evaluate(reversed)).toBe(expectedReversed);
+        expect(await evaluate(h)).toBe(expected);
+    });
 
     test('warm re-eval of the same state reuses every unique column (no new kernel work)', async () => {
         const h = makeFixture(8, PROTEIN, 200, 0.4);

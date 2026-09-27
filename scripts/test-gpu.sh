@@ -49,7 +49,6 @@ for s in \
     run-smide-protein-parity.ts \
     run-felsenstein-parity.ts \
     run-felsenstein-prod-parity.ts \
-    run-gap-block-parity.ts \
     run-prefix-scan-parity.ts \
     run-triad-transfer-parity.ts \
     run-smide-strip-parity.ts \
@@ -63,10 +62,10 @@ done
 # --- wgpu native (Rust) parity tests -------------------------------------
 if command -v "$CARGO" >/dev/null 2>&1 || [ -x "$HOME/.cargo/bin/cargo" ]; then
     command -v "$CARGO" >/dev/null 2>&1 || CARGO="$HOME/.cargo/bin/cargo"
-    # One cargo invocation runs all four wgpu_*_parity integration tests.
+    # One cargo invocation runs the three current wgpu_*_parity integration tests.
     out=$("$CARGO" test --features gpu --manifest-path rust/Cargo.toml \
         --test wgpu_smide_parity --test wgpu_felsenstein_parity \
-        --test wgpu_triad_gap_block_parity --test wgpu_triad_prefix_scan_parity 2>&1)
+        --test wgpu_triad_prefix_scan_parity 2>&1)
     if grep -qE "test result: ok" <<<"$out" && ! grep -qE "test result: FAILED|error\[" <<<"$out"; then
         ntests=$(grep -oE "[0-9]+ passed" <<<"$out" | grep -oE "[0-9]+" | awk '{s+=$1} END{print s}')
         printf '%-34s %-8s %s\n' "wgpu_*_parity ($ntests tests)" "wgpu" "PASS"
