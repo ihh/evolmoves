@@ -721,6 +721,11 @@ async function felsensteinMSALogLikelihoodAsyncImpl(
     // WGSL path reduces on-device and is left untouched.
     let kernelRepKeys: string[] | undefined = undefined;
     let memoInner: Map<string, number> | undefined = undefined;
+    // Per-ORIGINAL-column key (MSA order) — lets the final reduction sum Σ value per column in MSA
+    // order (bit-identical to computeLogSub + the Rust engine's log_sub_history) instead of the
+    // deduped Σ(multiplier·value) over reps, whose f64 association differs (~1e-14 on fixtures with
+    // duplicate columns, e.g. DNA-4).  Set only when dedup+memo is active.
+    let origColKeys: string[] | undefined = undefined;
     let dedupEnabled = false;
     if (wasmDedupOverride === 'on') {
         dedupEnabled = true;
@@ -746,8 +751,10 @@ async function felsensteinMSALogLikelihoodAsyncImpl(
         // DEDUP_MIN_BLOCK_SIZE).  fels.maxNode is the largest node id.
         const scratch = new Uint8Array(fels.maxNode + 1);
         const groups = new Map<string, { rep: MSAColumn; count: number }>();
+        const keysInOrder: string[] = [];   // key per column, in MSA order (for the MSA-order reduction)
         for (const col of msa) {
             const key = columnLeafKeyPacked(col, history.seqs, scratch);
+            keysInOrder.push(key);
             const g = groups.get(key);
             if (g) { g.count++; }
             else { groups.set(key, { rep: col, count: 1 }); }
@@ -762,10 +769,16 @@ async function felsensteinMSALogLikelihoodAsyncImpl(
             for (const [key, g] of groups) { reps.push(g.rep); mults.push(g.count); keys.push(key); }
             kernelMsa = reps;
             kernelMultipliers = mults;
+            // ALWAYS provide a per-key value map + rep-keys + the MSA-order key list, whenever we collapse
+            // to reps — so the FINAL reduction sums Σ value per column in MSA order (bit-identical to
+            // computeLogSub + the Rust engine's log_sub_history), using the dedup ONLY as a value cache.
+            // Cross-eval memo when active; else a per-eval LOCAL map (the persistent memo is toggled off
+            // by a test) so BOTH paths reduce identically (the memo-ON == memo-OFF invariant).
+            kernelRepKeys = keys;
+            origColKeys = keysInOrder;
             if (memoActive) {
                 const { columnMemoInner, columnMemoContextHashFor, recordColumnMemoHit, recordColumnMemoMiss } = await import('../cache/column-memo');
                 memoInner = columnMemoInner(columnMemoContextHashFor(rateMatrix, history.tree, history.branchLength, root));
-                kernelRepKeys = keys;
                 // Telemetry (tests/benchmarks): count hits/misses at lookup time,
                 // before the kernel call populates the memo.  Accurate on the
                 // WASM/TS path (the only place the memo is consulted); WGSL, if it
@@ -775,6 +788,8 @@ async function felsensteinMSALogLikelihoodAsyncImpl(
                 for (const k of keys) if (memoInner.has(k)) h += 1;
                 recordColumnMemoHit(h);
                 recordColumnMemoMiss(keys.length - h);
+            } else {
+                memoInner = new Map<string, number>();   // per-eval value cache (not bound cross-eval)
             }
         }
     }
@@ -791,9 +806,24 @@ async function felsensteinMSALogLikelihoodAsyncImpl(
         }
     }
     const result = felsensteinMSALogLikelihood(history, rateMatrix, root, kernelMsa, fels, kernelMultipliers, memoInner, kernelRepKeys);
-    if (memoInner !== undefined) {
-        const { boundColumnMemo } = await import('../cache/column-memo');
-        boundColumnMemo(memoInner);
+    // BIT-IDENTITY (2026-09-26): when we deduped, `felsensteinMSALogLikelihood` populated `memoInner`
+    // (real cross-eval memo OR a per-eval local map) with each unique column's value — compute-reuse
+    // preserved.  Return the sum in ORIGINAL MSA order (Σ value once per column) rather than its
+    // Σ(multiplier·value) over deduped reps: the two are equal in exact arithmetic, but the deduped
+    // multiplier reduction has a different f64 summation order/association than the definitive
+    // `computeLogSub` (ts/mcmc.ts) and the Rust engine's `log_sub_history`, surfacing (~1e-14) on
+    // fixtures with duplicate columns (e.g. DNA-4).  Per-column values are bit-identical, so this ==
+    // computeLogSub exactly; on fixtures with no duplicate columns (protein) reps == msa in MSA order so
+    // it is byte-identical to `result`.  Applies to BOTH the memo-ON and memo-OFF(local-map) dedup paths,
+    // preserving the memo-ON == memo-OFF invariant.
+    if (origColKeys !== undefined && memoInner !== undefined) {
+        if (memoActive) {
+            const { boundColumnMemo } = await import('../cache/column-memo');
+            boundColumnMemo(memoInner);   // bind ONLY the persistent cross-eval memo, not the local map
+        }
+        let logL = 0;
+        for (const k of origColKeys) logL += memoInner.get(k)!;
+        return logL;
     }
     return result;
 }
