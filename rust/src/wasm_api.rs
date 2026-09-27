@@ -1528,6 +1528,24 @@ pub fn engine_log_sub_gamma(history_json: &str, q_row_major: &[f64], pi: &[f64],
     }
 }
 
+/// DIAGNOSTIC (task #36): dump build_felsenstein_params (postorder/children/log-branch) for TS comparison.
+#[wasm_bindgen]
+pub fn engine_felsenstein_params_dbg(history_json: &str, root: u32, q_row_major: &[f64], pi: &[f64]) -> String {
+    match serde_json::from_str::<crate::engine::HistoryData>(history_json) {
+        Ok(d) => crate::engine::engine_felsenstein_params_dbg(&d, root, q_row_major, pi),
+        Err(_) => "{\"error\":\"parse\"}".to_string(),
+    }
+}
+
+/// DIAGNOSTIC (task #36): node-profile peel JSON with -inf→null (serde-safe) for cell-by-cell TS parity.
+#[wasm_bindgen]
+pub fn engine_log_history_root_pswm_dbg(history_json: &str, root: u32, q_row_major: &[f64], pi: &[f64]) -> String {
+    match serde_json::from_str::<crate::engine::HistoryData>(history_json) {
+        Ok(d) => crate::engine::engine_log_history_root_pswm_dbg(&d, root, q_row_major, pi),
+        Err(_) => "{\"error\":\"parse\"}".to_string(),
+    }
+}
+
 /// DIAGNOSTIC (task #36): the reattachMtm forward-trial reattach-weight breakdown for an explicit prune
 /// edge (j,x), candidate [0], fresh-seed rng — for TS parity comparison of the per-trial sub-terms.
 #[wasm_bindgen]

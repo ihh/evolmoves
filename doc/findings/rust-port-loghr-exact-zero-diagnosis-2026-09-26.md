@@ -303,6 +303,32 @@ is a near-faithful-but-not-bit-for-bit port). The fix, if pursued, is ENGINE-sid
 provably non-masking + 0-decision-impact; the documented floor stands unless the engine-side probspace-impl
 alignment is pursued.
 
+## DEFINITIVE ROOT CAUSE (2026-09-27) — the midpoint edge-peel fast path, NOT logHistoryRootPSWM
+
+Systematic cell-by-cell isolation (`_diag_pswm_isolation.test.ts`, hooking AlignNodes' seqm over a real
+reattachMtm chain + comparing against engine exports `engine_log_history_root_pswm_dbg` /
+`engine_felsenstein_params_dbg`) pinned it precisely — no guessing:
+- The engine's `log_history_root_pswm` is BIT-IDENTICAL to TS `logHistoryRootPSWM` (`live-vs-eng = 0.00e+0`),
+  and their `build_felsenstein_params` / `precomputeFelsensteinParams` agree on postorder, children, AND the
+  log-branch matrices (`maxΔ=0.00e+0`). So the whole plain-profile peel is bit-identical.
+- BUT the seqm actually used by the reattach/align realign is NOT `logHistoryRootPSWM`. TS's `AlignNodes`
+  (`ts/mcmc.ts:635`) uses **`midpointColumnPSWMForSplitFromPeel`** (`ts/reattach-marginal.ts:391`) for the
+  midpoint node `m` when SplitAndAlign supplies `edgePeel`/`splitU` (it always does): an EDGE-PEEL FAST PATH
+  — peel the contracted `(l,n)` edge once, then per column propagate the two half-branches `logExp(u·ℓ)` /
+  `logExp((1−u)·ℓ)` and `pullUpLogViaProb` the l-side + n-side messages (its own comment: "bit-parity ~1e-12"
+  with the exact peel). The engine's `split_and_align → align_nodes` instead uses the EXACT
+  `log_history_root_pswm(h_m, m)`. The fast-path-vs-exact difference (2.72e-13 DNA / 8.26e-11 protein on
+  long-branch midpoints) IS the entire reattachMtm/pruneGraft/align chain-logHR residual.
+
+So the residual is a TS PROPOSAL-DENSITY OPTIMIZATION (`midpointColumnPSWMForSplitFromPeel`, DB-neutral,
+~1e-12-approximate to the exact peel) that the engine does not replicate — it computes the midpoint profile
+exactly. The fix is to port `midpointColumnPSWMForSplitFromPeel` (+ its `contentKeyedEdgePeel`, currently
+TS-only) into the engine's `split_and_align`, so the midpoint seqm matches TS's fast path bit-for-bit.
+(The engine's exact peel is arguably MORE accurate; matching TS here is a bit-identity-vs-accuracy call —
+[[alert-when-bit-match-forces-perf-regression]] adjacent.) seqx (node x) already uses the plain profile and
+is bit-identical. This SUPERSEDES the earlier "logHistoryRootPSWM probspace-vs-log" framing above (wrong —
+logHistoryRootPSWM is bit-identical; the divergence is the separate midpoint edge-peel path).
+
 ## Engine-side probspace-impl dive — every layer structurally identical; residual is conditional probspace ULP (2026-09-27)
 
 Traced the ~1.78e-15 `logProbAlignFwd` residual through the engine's vs TS's probspace align path, layer by

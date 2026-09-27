@@ -21,6 +21,11 @@ import { AlignmentAuxiliaryForwardCache } from "./alignment-auxiliary";
 import type { ChainState, StateSlot, Operator, TreeConstraints } from "./priors";
 import { getBackend } from "./backend-policy";
 import { midpointColumnPSWMForSplitFromPeel, type ContentKeyedEdgePeel } from "./reattach-marginal";
+import type { Node } from "./tree";
+
+/** DIAGNOSTIC (task #36): per-AlignNodes-call hook to compare seqm/seqx (the logHistoryRootPSWM node
+ *  profiles) against the engine on the ACTUAL transient midpoint history — gated OFF (zero cost). */
+export const __ALIGN_PSWM_DBG: { on: boolean; onSeqm?: (hm: History, m: Node, seqm: Real[][], hx: History, x: Node, seqx: Real[][]) => void } = { on: false };
 
 /**
  * Samples a random subtree from a given tree using a stochastic expansion process.
@@ -636,6 +641,7 @@ export async function AlignNodes(
     ? midpointColumnPSWMForSplitFromPeel(edgePeel, m, hm, splitU, params.sub)
     : logHistoryRootPSWM(hm, m, params.sub);
   const seqx = logHistoryRootPSWM(hx, x, params.sub);
+  if (__ALIGN_PSWM_DBG.on) __ALIGN_PSWM_DBG.onSeqm?.(hm, m, seqm, hx, x, seqx); // task #36 PSWM isolation
   const jointHMM = new TKF92JointPairHMM(params, lmx);
   const forwardMatrix = await makeSmideForwardAsync(jointHMM, seqm, seqx, guidepair, K, envcoords);
   // #22: on the GPU linear-space backing the true sampler is async (it awaits GPU

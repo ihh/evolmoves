@@ -1058,7 +1058,7 @@ fn log_history_root_pswm(h: &History, root: Node, q_row_major: &[f64], pi: &[f64
     // Felsenstein params rooted at the PROFILE node `root` — single-class or the C-block augmented peel
     // (the SAME `build_felsenstein_params_mixture` the mixture likelihood uses; the leaf-broadcast kernel
     // handles the observed→augmented mapping).
-    let (params, branch) = match &blocks {
+    let (params, _branch) = match &blocks {
         None => build_felsenstein_params(h, root, q_row_major, pi),
         Some(b) => build_felsenstein_params_mixture(h, root, q_row_major, pi, b),
     };
@@ -1078,7 +1078,7 @@ fn log_history_root_pswm(h: &History, root: Node, q_row_major: &[f64], pi: &[f64
             }
         }
         let mut row = vec![0.0f64; aug];
-        column_log_profile_probspace_into(&params, &branch, &column_nodes, &leaf_residues, root, &mut scratch, &mut row);
+        column_log_profile_probspace_into(&params, &_branch, &column_nodes, &leaf_residues, root, &mut scratch, &mut row);
         out.push(row);
     }
     out
@@ -5087,6 +5087,36 @@ fn reattach_mtm_move(
         *cur_ll = engine_likelihood(history, q, pi, lambda, mu, r_frag, sub.mix);
     }
     (MT, log_a, accepted)
+}
+
+/// DIAGNOSTIC (task #36): dump build_felsenstein_params for cell-by-cell comparison vs TS
+/// precomputeFelsensteinParams — postorder, per-node children, and the log-branch matrix per child.
+pub fn engine_felsenstein_params_dbg(d: &HistoryData, root: Node, q_row_major: &[f64], pi: &[f64]) -> String {
+    fn jf(x: f64) -> String { if x.is_finite() { format!("{}", x) } else { "null".to_string() } }
+    let h = History::from_data(d);
+    let (params, _) = build_felsenstein_params(&h, root, q_row_major, pi);
+    let post: Vec<String> = params.postorder.iter().map(|n| n.to_string()).collect();
+    let children: Vec<String> = params.children_of.iter().enumerate()
+        .filter(|(_, kids)| !kids.is_empty())
+        .map(|(n, kids)| format!("[{},[{}]]", n, kids.iter().map(|k| k.to_string()).collect::<Vec<_>>().join(",")))
+        .collect();
+    // log-branch matrix per child node (flat a*a), only for nodes that have one.
+    let lbm: Vec<String> = params.log_branch_matrix_per_child.iter().enumerate()
+        .filter(|(_, m)| !m.is_empty())
+        .map(|(c, m)| format!("[{},[{}]]", c, m.iter().map(|&x| jf(x)).collect::<Vec<_>>().join(",")))
+        .collect();
+    format!("{{\"postorder\":[{}],\"children\":[{}],\"logbranch\":[{}]}}",
+        post.join(","), children.join(","), lbm.join(","))
+}
+
+/// DIAGNOSTIC (task #36): node-profile peel `log_history_root_pswm` as JSON `[[row..]..]` with `-inf`→`null`
+/// (the pre-existing `engine_log_history_root_pswm` uses serde which can't serialize non-finite floats).
+/// Single-class; for cell-by-cell parity vs TS `logHistoryRootPSWM`.
+pub fn engine_log_history_root_pswm_dbg(d: &HistoryData, root: Node, q_row_major: &[f64], pi: &[f64]) -> String {
+    fn jf(x: f64) -> String { if x.is_finite() { format!("{}", x) } else { "null".to_string() } }
+    let prof = log_history_root_pswm(&History::from_data(d), root, q_row_major, pi, MixtureCfg::trivial());
+    let rows: Vec<String> = prof.iter().map(|r| format!("[{}]", r.iter().map(|&x| jf(x)).collect::<Vec<_>>().join(","))).collect();
+    format!("[{}]", rows.join(","))
 }
 
 /// DIAGNOSTIC probe (task #36): run ONE reattachMtm FORWARD trial for an explicit prune edge (j,x),
