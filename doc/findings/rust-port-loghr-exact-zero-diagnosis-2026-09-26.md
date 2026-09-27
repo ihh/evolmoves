@@ -167,3 +167,50 @@ bit-identical). Full record: rust-port.md §18.
 2. **DNA-4 small-tree, mixture-logSub gates (~1.4–2.8e-14):** the mixture `logSumExp` reduction hits a ULP
    boundary on that one fixture where protein does not — possibly an association-order match, possibly
    irreducible. Lower priority. Tracked in `doc/plans/rust-port.md` §15 [D-ulp], not as a GitHub issue.
+
+## Ledger-reproducibility canonicalization sweep (2026-09-26)
+
+The LL-association fix above (a build-history-dependent interleaved accumulator whose f64 result was not a
+pure function of state) exposed a WHOLE CLASS: **any non-canonical Map/Set/`Object.keys` enumeration that
+reaches a reproducible output** (an f64 sum → likelihood/logHR → accept, an rng-indexed selection →
+trajectory, or a serialization → block-hash) breaks LEDGER reproducibility in the TS ITSELF (the kernel must
+be a pure fn of (manifest, checkpoint)), independent of the Rust port. A codebase-wide audit + fix
+(`[[canonical-enumeration-ledger-reproducibility]]`), full fast suite green with NO golden re-baseline (the
+test fixtures happen to build these Maps in ascending order so the sorts are no-ops there — the value is
+other build orders / resume / cross-node):
+- **Critical** (`9808b8c4`): numeric sums (`tkf92SummedOutParts`, `uclnClockTerm`, `yuleTreeStats`,
+  `mixfragIndelScore`, `ancestral-target logServiceA`) + rng-selection (`ClockRateSlide`/`Swap`,
+  `exponentialBranchLengthPrior.sampleInitial`), all → ascending packed-`BranchKey`.
+- **Moderate/low + GUARD** (`9a1d8fe7`): `serializeExtra` + StringMap/RealMap codecs (canonical
+  checkpoint/block-hash JSON); CAT reassign candidate/relabel/crp; dynfield `survivingBlocks`; fbd
+  sampled-ancestor slot; tempered-axis. `ts/__tests__/ledger-repro-canonical-enumeration.test.ts` asserts
+  serializeExtra byte-identity + uclnClock/yuleTreeStats `Object.is` under PERMUTED insertion order (verified
+  non-tautological: the two orders' raw sums differ by 2 ULP).
+- **Reputation** (`225cf972`): the server-side PageRank recompute (nodes/edges/anchor sums) — a ranking, not
+  a block-hash, but part of "eliminate ALL". `io/stockholm-annotations` is DELIBERATELY insertion-preserving
+  (round-trip fidelity, not a block-hash surface) — intentionally left.
+
+## CORRECTED residual map + reattachMtm decomposition (2026-09-26)
+
+**The "Result" paragraphs above OVERSTATED the topology movers as `0.00e+0`.** A full parity-suite Δ sweep
+shows the align/treeScale/branchSlide moves + the plain single-class pruneGraft chain ARE `0.00e+0`, but the
+**reattachMtm MTM machinery + the mixture-pruneGraft** still carry ~1e-15 → 5.68e-14 (protein-8 5.68e-14 >
+protein-6 2.84e-14 > DNA-4 7.11e-15 — magnitude-scaling, the FP-association signature), with **0 moveType /
+0 accept mismatches everywhere** (decisions identical; only the last 1–2 ULP of a ~−69 nat logHR differs).
+
+**Decomposition (code inspection + a decisive evolved-history component test):**
+- `reattach_weight` ASSEMBLY is byte-identical to TS `reattachWeight` (both `(logLHPrime − logProbAlignFwd)
+  + prior + destLiftSum − logProbMidFwd − logQ`, same left-to-right association) — NOT the source.
+- `logLHPrime` (= logSub + logIndel on the realigned h_prime): **`0.00e+0` on 120 evolved+realigned
+  histories** (`_diag_evolved_component_ulp.test.ts`, non-trivial values e.g. −143.795149131 both tiers) — the
+  substantive likelihood term is bit-identical, so **the residual cannot mask a likelihood divergence**.
+- SamplePaths / AlignNodes-lift / SampleMidpoint components each `0.00e+0` on their own gates.
+- ⇒ residual isolated to the **MTM-specific machinery**: the `log_sum_exp` over the K trial weights and/or
+  the per-trial proposal densities (logProbAlignFwd / logProbMidFwd / logQ pendant-multiplier) evaluated on
+  the specific reattach trials — none of which feeds the accept DECISION (0 mismatches).
+
+**Next step (needs a WASM-rebuild diagnostic cycle):** a Rust breakdown export returning
+reattach_weight's sub-terms per trial, compared to TS on identical trials, to pin whether it's the
+`log_sum_exp` reduction (engine `log_sum_exp` vs TS `logSumExp`: max-selection + Σ association on K terms of
+magnitude ~−69) or a per-trial proposal density. Given logLHPrime is proven bit-identical (non-masking), this
+is a pure FP-association tail on the auxiliary-MH proposal weight. Tracked in `doc/plans/rust-port.md` §15/§18.
