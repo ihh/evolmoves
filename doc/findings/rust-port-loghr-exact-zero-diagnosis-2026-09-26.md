@@ -281,3 +281,24 @@ or (b) making TS's `AlignNodes` self-consistent (return the traceback logProb, n
 touching its DB-exact path). Both are disproportionate for a 1-ULP, 0-decision-impact, **provably
 non-masking** residual (every likelihood + weight component bit-identical in isolation; final topology /
 branch-lengths / MSA bit-identical; 0 accept mismatches). **This is the documented floor.**
+
+## CORRECTION (2026-09-27) — it is an ENGINE-side probspace-traceback impl ULP, NOT TS self-inconsistency
+
+The "TS sampler-vs-scoreAsync self-inconsistency" framing above is WRONG and is retracted. Careful reading
+of `ts/wasm/smide-wasm.ts`:
+- `sampleAsync`/`scoreAsync` (the odds-emission "rev" route) exists ONLY on `GpuLinSpaceBackedForward`
+  (the GPU linear-space backing). There is no GPU in the parity/production path here.
+- The production reattach (full envelope, `forwardMemoryBudget=Infinity`) routes
+  `makeSmideForwardAsync → makeSmideForward → ProbspaceBackedForward`, whose `traceback()` calls the SYNC
+  `smideTraceback(lx, ly, getLogF, logTrans, rng)` with `getLogF = ln(F[i][j][s]) + cumScale[i]`. That is the
+  SAME sampler-traceback route the engine's `align_nodes` uses (`smide_traceback` over `matrix.get_log_f`).
+  So TS is ALREADY self-consistent on this path — no scoreAsync, no rev decomposition.
+
+Therefore `logProbAlignFwd`'s ~1.78e-15 is the difference between the engine's probspace forward/traceback
+and TS's `ProbspaceBackedForward` — two probspace implementations that are byte-identical on the align_nodes
+gate inputs but differ by 1 ULP on move64's specific pendant (the F-matrix / cumScale / traceback accumulation
+is a near-faithful-but-not-bit-for-bit port). The fix, if pursued, is ENGINE-side: align the engine's
+`build_probspace_forward_matrix` + `smide_traceback` bit-for-bit with TS's `buildProbspaceForwardMatrix` +
+`smideTraceback` (find the 1-ULP-different op). NOT a TS change (TS is already self-consistent). Still
+provably non-masking + 0-decision-impact; the documented floor stands unless the engine-side probspace-impl
+alignment is pursued.
