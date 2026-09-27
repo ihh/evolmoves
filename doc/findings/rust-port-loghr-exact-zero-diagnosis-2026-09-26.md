@@ -282,6 +282,16 @@ touching its DB-exact path). Both are disproportionate for a 1-ULP, 0-decision-i
 non-masking** residual (every likelihood + weight component bit-identical in isolation; final topology /
 branch-lengths / MSA bit-identical; 0 accept mismatches). **This is the documented floor.**
 
+> ⚠ **SUPERSEDED (2026-09-27) — this "irreducible / documented floor" conclusion was WRONG.** It was NOT
+> the accumulation of TS's internal ULP, NOT a probspace-impl 1-ULP, NOT irreducible. It was the engine
+> using the EXACT `log_history_root_pswm` for the SplitAndAlign midpoint where TS's usePeel fast path uses
+> the edge peel of `(l,n)` — a DROPPED PERFORMANCE OPTIMIZATION. Porting it (`midpoint_seqm_edge_peel`,
+> see the "★ PORT SHIPPED" section above) drove the reattach/pruneGraft/align chain logHR to EXACTLY
+> 0.00e+0. Lesson: [[machine-precision-residual-is-a-canary]] — a residual that resists canonical-order
+> fixes is a canary for an unported fast path, not an irreducible floor. Every dismissal in the sections
+> above ("irreducible", "documented floor", "0-decision-impact", "disproportionate to chase") was a
+> mislabel of that canary.
+
 ## CORRECTION (2026-09-27) — it is an ENGINE-side probspace-traceback impl ULP, NOT TS self-inconsistency
 
 The "TS sampler-vs-scoreAsync self-inconsistency" framing above is WRONG and is retracted. Careful reading
