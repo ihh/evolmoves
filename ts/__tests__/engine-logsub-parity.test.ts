@@ -3541,3 +3541,76 @@ describe('§27 (IUPAC single-class) — engine_log_sub with the real CSR == TS c
     expect(mod.engine_log_sub!(serializeHistory(hRes), q, pi, csr.offsets, csr.flat)).toBe(computeLogSub(hRes, rm));
   });
 });
+
+// ============================================================================
+// §27 (IUPAC × rate mixture) — the CSR expansion under a +Γ / +I / +I+G mixture.  The engine builds
+// the C-block augmented generator INTERNALLY (from the single-class base q/pi + MixtureCfg); the CSR
+// must therefore encode the FULL C·A expansion (a degenerate base lights up its constituent states in
+// EVERY rate class) — `light_up` iterates a non-empty table verbatim (no per-block broadcast).  That
+// C·A CSR is exactly what `obsExpansionTableCSR(mix.sub)` produces on the blocky matrix from
+// `tkf92ParamsFromState` (observed base → {constituent states} × all C blocks), and the engine's block
+// layout matches `tkf92ParamsFromState` bit-for-bit (the +Γ/+I gates above pass at 0.00e+0).
+describe('§27 (IUPAC × mixture) — engine_log_sub_gamma/_invariable with the C·A CSR == TS computeLogSub', () => {
+  const mod = getWasmModuleSync() as unknown as {
+    engine_log_sub_gamma?: (j: string, q: Float64Array, pi: Float64Array, alpha: number, k: number, pInv: number, obsOff: Uint32Array, obsFlat: Uint32Array) => number;
+    engine_log_sub_invariable?: (j: string, q: Float64Array, pi: Float64Array, pInv: number, obsOff: Uint32Array, obsFlat: Uint32Array) => number;
+  } | null;
+  if (!mod || typeof mod.engine_log_sub_gamma !== 'function' || typeof mod.engine_log_sub_invariable !== 'function') {
+    test.skip('WASM engine_log_sub_gamma/_invariable unavailable — build with `npm run build:wasm`', () => {});
+    return;
+  }
+  const ext = extendedObservedAlphabet(['A', 'C', 'G', 'T']);
+  const decode = (c: string) => decodeResidue(c, ext, 'lenient');
+  const iupacHist = () => parseTreeAndMSA('((A:0.9,B:1.1)P:0.8,(C:0.7,D:1.0)Q:0.6)R;',
+    new Map([['A', 'ACGRTAC'], ['B', 'ANGYTAC'], ['C', 'RCGTSAC'], ['D', 'YCGWAAN']]),
+    ['A', 'C', 'G', 'T'], '-', decode).history;
+  const gammaCombos: Array<[number, number, number]> = [
+    [0.5, 4, 0], [1.0, 4, 0], [2.5, 4, 0], [0.5, 4, 0.2], [1.0, 4, 0.5],
+  ];
+
+  test('IUPAC × +Γ / +I+G: C·A blocky logSub matches TS bit-for-bit', () => {
+    const rm = dnaGtr();
+    const h = iupacHist();
+    const { q, pi } = qFlatAndPi(rm);
+    const hjson = serializeHistory(h);
+    let maxErr = 0;
+    for (const [alpha, K, pInv] of gammaCombos) {
+      const extra = new Map<string, { kind: string; value: unknown }>();
+      extra.set('rates.gammaK', { kind: 'RealArray', value: [K] });
+      extra.set('rates.gammaAlpha', { kind: 'RealArray', value: [alpha] });
+      if (pInv > 0) extra.set('rates.invariantFraction', { kind: 'RealArray', value: [pInv] });
+      const mix = tkf92ParamsFromState(extra, { sub: rm, indel: INDEL } as TKF92Params);
+      const csr = obsExpansionTableCSR(mix.sub);   // C·A expansion off the blocky matrix
+      const ts = computeLogSub(h, mix.sub);
+      const rs = mod.engine_log_sub_gamma!(hjson, q, pi, alpha, K, pInv, csr.offsets, csr.flat);
+      expect(Number.isFinite(ts)).toBe(true);
+      if (Number.isFinite(ts) && Number.isFinite(rs)) maxErr = Math.max(maxErr, Math.abs(ts - rs));
+      expect(rs).toBe(ts);
+    }
+    // eslint-disable-next-line no-console
+    console.log(`[IUPAC×+Γ] maxErr=${maxErr.toExponential(2)}`);
+    expect(maxErr).toBe(0);
+  });
+
+  test('IUPAC × +I: 2-class blocky logSub matches TS bit-for-bit', () => {
+    const rm = dnaGtr();
+    const h = iupacHist();
+    const { q, pi } = qFlatAndPi(rm);
+    const hjson = serializeHistory(h);
+    let maxErr = 0;
+    for (const pInv of [0.2, 0.5]) {
+      const extra = new Map<string, { kind: string; value: unknown }>();
+      extra.set('rates.invariantFraction', { kind: 'RealArray', value: [pInv] });
+      const mix = tkf92ParamsFromState(extra, { sub: rm, indel: INDEL } as TKF92Params);
+      const csr = obsExpansionTableCSR(mix.sub);
+      const ts = computeLogSub(h, mix.sub);
+      const rs = mod.engine_log_sub_invariable!(hjson, q, pi, pInv, csr.offsets, csr.flat);
+      expect(Number.isFinite(ts)).toBe(true);
+      if (Number.isFinite(ts) && Number.isFinite(rs)) maxErr = Math.max(maxErr, Math.abs(ts - rs));
+      expect(rs).toBe(ts);
+    }
+    // eslint-disable-next-line no-console
+    console.log(`[IUPAC×+I] maxErr=${maxErr.toExponential(2)}`);
+    expect(maxErr).toBe(0);
+  });
+});
