@@ -1750,6 +1750,11 @@ pub fn engine_move_chain(
     // GY94 codon sampler (`--sample-gy-omega`): ω/κ + codon_freqs + omegaSlide/kappaSlide config, as a
     // JSON `Gy94ModelWire`.  `""` ⇒ no GY94 sampler.  Mutually exclusive with a non-empty gtr_model_json.
     gy94_model_json: &str,
+    // §27 IUPAC observed→augmented CSR (`obsExpansionTableCSR`): a degenerate leaf symbol lights up the
+    // SET of its constituent augmented states in every peel the moves run.  EMPTY ⇒ the legacy per-block
+    // broadcast (canonical residues) ⇒ byte-identical to the pre-IUPAC engine.
+    obs_offsets: &[u32],
+    obs_flat: &[u32],
 ) -> String {
     match serde_json::from_str::<crate::engine::HistoryData>(history_json) {
         Ok(d) => {
@@ -1763,8 +1768,9 @@ pub fn engine_move_chain(
             let sub = crate::engine::parse_sub_model_json(sub_model_json);
             let gtr = crate::engine::parse_gtr_model_json(gtr_model_json);
             let gy94 = crate::engine::parse_gy94_model_json(gy94_model_json);
+            let obs_table = crate::engine::ObsTable { offsets: obs_offsets.to_vec(), flat: obs_flat.to_vec() };
             let out = crate::engine::engine_move_chain(
-                &d, q_row_major, pi, lambda, mu, r, seed, n, w_tree_scale, w_branch_slide, log_scale_bound, blp, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, max_internal_seq_len_ratio, max_seq_length, max_branch_length, w_reattach_mtm, reattach_k, pendant_sigma, attach_likelihood, w_nni, w_nnia, realign_only_when_necessary, sub, gtr, gy94,
+                &d, q_row_major, pi, lambda, mu, r, seed, n, w_tree_scale, w_branch_slide, log_scale_bound, blp, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, max_internal_seq_len_ratio, max_seq_length, max_branch_length, w_reattach_mtm, reattach_k, pendant_sigma, attach_likelihood, w_nni, w_nnia, realign_only_when_necessary, sub, gtr, gy94, obs_table,
             );
             serde_json::to_string(&out).unwrap_or_default()
         }
@@ -2092,6 +2098,9 @@ pub fn engine_handle_new(
     // GY94 codon sampler (`--sample-gy-omega`): ω/κ + codon_freqs + omegaSlide/kappaSlide config, as a
     // JSON `Gy94ModelWire`.  `""` ⇒ no GY94 sampler.  Mutually exclusive with a non-empty gtr_model_json.
     gy94_model_json: &str,
+    // §27 IUPAC observed→augmented CSR (`obsExpansionTableCSR`); EMPTY ⇒ legacy per-block broadcast.
+    obs_offsets: &[u32],
+    obs_flat: &[u32],
 ) -> Option<EngineHandle> {
     let blp = if bl_prior_rate > 0.0 { Some(bl_prior_rate) } else { None };
     let indel = if indel_prior_h > 0.0 {
@@ -2103,11 +2112,12 @@ pub fn engine_handle_new(
     let sub = crate::engine::parse_sub_model_json(sub_model_json);
     let gtr = crate::engine::parse_gtr_model_json(gtr_model_json);
     let gy94 = crate::engine::parse_gy94_model_json(gy94_model_json);
+    let obs_table = crate::engine::ObsTable { offsets: obs_offsets.to_vec(), flat: obs_flat.to_vec() };
     serde_json::from_str::<crate::engine::HistoryData>(history_json)
         .ok()
         .map(|d| EngineHandle {
             state: crate::engine::EngineState::new(
-                &d, q_row_major, pi, lambda, mu, r, seed, log_scale_bound, w_tree_scale, w_branch_slide, blp, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, max_internal_seq_len_ratio, max_seq_length, max_branch_length, w_reattach_mtm, reattach_k, pendant_sigma, attach_likelihood, w_nni, w_nnia, realign_only_when_necessary, sub, gtr, gy94,
+                &d, q_row_major, pi, lambda, mu, r, seed, log_scale_bound, w_tree_scale, w_branch_slide, blp, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, max_internal_seq_len_ratio, max_seq_length, max_branch_length, w_reattach_mtm, reattach_k, pendant_sigma, attach_likelihood, w_nni, w_nnia, realign_only_when_necessary, sub, gtr, gy94, obs_table,
             ),
         })
 }
