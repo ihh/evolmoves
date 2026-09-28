@@ -1176,6 +1176,18 @@ pub struct Mode2Wire {
     pub time_log_scale_bound: f64,
     /// logScaleBound D for upDown (the timeTreeRateMovesTerm opts).
     pub ud_log_scale_bound: f64,
+    /// true ⇒ UCLN relaxed clock (per-branch i.i.d. lognormal rates; the clock prior sums per-branch,
+    /// upDown κ↓=nRates, + clockRateSlide/Swap moves).  false ⇒ strict clock (one shared rate; κ↓=1).
+    #[serde(default)]
+    pub ucln: bool,
+    /// logScaleBound D for clockRateSlide (the timeTreeRateMovesTerm opts; UCLN only).
+    #[serde(default)]
+    pub clock_rate_log_scale_bound: f64,
+    /// clockRateSlide / clockRateSwap selection weights (UCLN only; 0 ⇒ absent).
+    #[serde(default)]
+    pub w_clock_rate_slide: f64,
+    #[serde(default)]
+    pub w_clock_rate_swap: f64,
 }
 
 /// Resident Mode-2 state (the source of truth; `history.branch_length` is derived from it).
@@ -1196,6 +1208,10 @@ pub struct Mode2State {
     pub w_ne_gibbs: f64,
     pub time_log_scale_bound: f64,
     pub ud_log_scale_bound: f64,
+    pub ucln: bool,
+    pub clock_rate_log_scale_bound: f64,
+    pub w_clock_rate_slide: f64,
+    pub w_clock_rate_swap: f64,
 }
 
 pub fn parse_mode2_json(s: &str) -> Option<Mode2State> {
@@ -1227,6 +1243,10 @@ pub fn parse_mode2_json(s: &str) -> Option<Mode2State> {
         w_ne_gibbs: w.w_ne_gibbs,
         time_log_scale_bound: w.time_log_scale_bound,
         ud_log_scale_bound: w.ud_log_scale_bound,
+        ucln: w.ucln,
+        clock_rate_log_scale_bound: w.clock_rate_log_scale_bound,
+        w_clock_rate_slide: w.w_clock_rate_slide,
+        w_clock_rate_swap: w.w_clock_rate_swap,
     })
 }
 
@@ -1364,14 +1384,33 @@ fn non_root_internal_nodes(tree: &Tree, root: Node) -> Vec<Node> {
 /// `coalescentLogDensityFromS(S,N,Ne) + [neHyperLogPrior(Ne) if sampled] + lognormal(ρ,M,σ)`.
 /// (timeTreeMovesTerm.logProb = 0.) Order matches TS priorTerms = [coalescent, strictClock, moves].
 fn mode2_log_prior(m2: &Mode2State, tree: &Tree) -> f64 {
+    // Match TS `sumPrior` EXACTLY (`Σ_t term.logProb`, over priorTerms = [coalescent, clock, moves]): each
+    // term's logProb is computed INDEPENDENTLY (0-seeded), then the terms are summed — so the float
+    // association is `coalescent_term + clock_term`, NOT the clock lognormals accumulated into the
+    // coalescent-seeded running sum (which diverges ~1e-14 for the multi-term UCLN clock).
     let (n, s) = coalescent_intervals(tree, &m2.node_times);
-    let mut p = coalescent_log_density(n, m2.ne, s);
+    // constantCoalescentTerm.logProb = coalescentLogDensityFromS + (neHyperLogPrior if sampled Ne).
+    let mut coal = coalescent_log_density(n, m2.ne, s);
     if m2.sample_ne {
-        p += ne_hyper_log_prior(m2.ne, m2.ne_hyper_rate);
+        coal += ne_hyper_log_prior(m2.ne, m2.ne_hyper_rate);
     }
-    let rho = common_clock_rate(&m2.clock_rates);
-    p += lognormal_log_density(rho, m2.clock_log_mean, m2.clock_log_sd);
-    p
+    // clock term.logProb: STRICT = one lognormal on the shared rate; UCLN = Σ per-branch lognormal in
+    // ascending-BranchKey order (0-seeded, matching TS uclnClockTerm; early −∞ on a non-positive rate).
+    let clock = if m2.ucln {
+        let mut keys: Vec<BranchKey> = m2.clock_rates.keys().copied().collect();
+        keys.sort_unstable();
+        let mut c = 0.0f64;
+        for bk in keys {
+            c += lognormal_log_density(*m2.clock_rates.get(&bk).unwrap(), m2.clock_log_mean, m2.clock_log_sd);
+            if !c.is_finite() {
+                break;
+            }
+        }
+        c
+    } else {
+        lognormal_log_density(common_clock_rate(&m2.clock_rates), m2.clock_log_mean, m2.clock_log_sd)
+    };
+    coal + clock
 }
 
 /// `logSub` on an already-built `History` (the chain reuses this without
@@ -6299,15 +6338,15 @@ impl EngineState {
         // priorTerms = [coalescent, strictClock, timeTreeMovesTerm, timeTreeRateMovesTerm]):
         // coalescent.NeGibbs(18, only when sample_ne) FIRST, then nodeHeightSlide(19) / timesScaling(20)
         // / rootHeightSlide(21) (timeTreeMovesTerm), then upDown(22) (timeTreeRateMovesTerm).
-        let (m2_ne_gibbs, m2_node_height, m2_times_scaling, m2_root_height, m2_up_down): (f64, f64, f64, f64, f64) = match mode2.as_ref() {
-            Some(m2) => (if m2.sample_ne { m2.w_ne_gibbs } else { 0.0 }, m2.w_node_height, m2.w_times_scaling, m2.w_root_height, m2.w_up_down),
-            None => (0.0, 0.0, 0.0, 0.0, 0.0),
+        let (m2_ne_gibbs, m2_node_height, m2_times_scaling, m2_root_height, m2_up_down, m2_clock_slide, m2_clock_swap): (f64, f64, f64, f64, f64, f64, f64) = match mode2.as_ref() {
+            Some(m2) => (if m2.sample_ne { m2.w_ne_gibbs } else { 0.0 }, m2.w_node_height, m2.w_times_scaling, m2.w_root_height, m2.w_up_down, m2.w_clock_rate_slide, m2.w_clock_rate_swap),
+            None => (0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0),
         };
         // Total weight + the selection draw, then accumulate in selectMove order: alignSubtree (wAS)
         // first, then alignBranch (wAB), alignNode (wAN), pruneGraft (wPG), treeScale (wTS), branchSlide
         // (wBS), reattachMtm (wSPM — after wBS per the runner's selectMove), term-ops (indel κ/rate/r,
         // then the +I pInvSlide + +Γ alphaSlide, then GTR exch/freq, then GY94 ω/κ, in term-declaration order).
-        let total = *w_align_subtree + *w_align_branch + *w_align_node + *w_prune_graft + w_nnia + w_nni + *w_tree_scale + *w_branch_slide + *w_reattach_mtm + w_kappa + w_rate + w_r + w_pinv + w_alpha + w_exch + w_freq + w_omega + w_kappa_gy + m2_ne_gibbs + m2_node_height + m2_times_scaling + m2_root_height + m2_up_down;
+        let total = *w_align_subtree + *w_align_branch + *w_align_node + *w_prune_graft + w_nnia + w_nni + *w_tree_scale + *w_branch_slide + *w_reattach_mtm + w_kappa + w_rate + w_r + w_pinv + w_alpha + w_exch + w_freq + w_omega + w_kappa_gy + m2_ne_gibbs + m2_node_height + m2_times_scaling + m2_root_height + m2_up_down + m2_clock_slide + m2_clock_swap;
         let sel = rng.random() * total;
         let mut acc_w = *w_align_subtree;
         if sel < acc_w {
@@ -6430,6 +6469,14 @@ impl EngineState {
             }
             if m2.w_up_down > 0.0 {
                 term_axes.push((22, m2.w_up_down));
+            }
+            // UCLN per-branch rate moves (timeTreeRateMovesTerm ops after upDown): clockRateSlide(23),
+            // clockRateSwap(24).
+            if m2.w_clock_rate_slide > 0.0 {
+                term_axes.push((23, m2.w_clock_rate_slide));
+            }
+            if m2.w_clock_rate_swap > 0.0 {
+                term_axes.push((24, m2.w_clock_rate_swap));
             }
         }
         // Fall-through default = the last pooled term-op (reached only when term-op mass is nonzero,
@@ -6705,7 +6752,7 @@ impl EngineState {
                 let new_prior = mode2_log_prior(mode2.as_ref().unwrap(), &history.tree);
                 (18, new_prior - cur_prior, true) // gibbs: deterministic accept; report the prior-change logHR
             }
-            19 | 20 | 21 | 22 => {
+            19 | 20 | 21 | 22 | 23 | 24 => {
                 // Mode-2 dated MH structural moves (ts/timetree/moves.ts).  Each: draw the proposal (in
                 // the EXACT TS rng order), build proposed node_times (+ rates for upDown), re-derive the
                 // branch lengths, then the runner's term-op accept: logHR = op + (newLL − curLL) +
@@ -6786,9 +6833,9 @@ impl EngineState {
                             }
                         }
                     }
-                    _ => {
-                        // upDown (strict): δ=(rng·2−1)·D (1 draw); internal ages ×s, ALL rates ÷s;
-                        // kDown = 1 (strict) ⇒ logHR = (kUp − 1)·δ; out-of-support ⇒ −∞.
+                    22 => {
+                        // upDown: δ=(rng·2−1)·D (1 draw); internal ages ×s, ALL rates ÷s;
+                        // kDown = 1 (strict) / nRates (UCLN) ⇒ logHR = (kUp − kDown)·δ; out-of-support ⇒ −∞.
                         let d = m2.ud_log_scale_bound;
                         let delta = (rng.random() * 2.0 - 1.0) * d;
                         let s = delta.dexp();
@@ -6804,11 +6851,47 @@ impl EngineState {
                         if !time_order_valid(&m2_new.node_times, &dir, tree_root, &history.tree) {
                             op_log_hr = f64::NEG_INFINITY;
                         } else {
+                            let mut n_rates = 0.0f64;
                             for (_bk, rate) in m2_new.clock_rates.iter_mut() {
                                 *rate /= s;
+                                n_rates += 1.0;
                             }
-                            let k_down = 1.0; // strict clock: the shared rate is ONE coordinate (κ↓=1)
+                            // κ↓: STRICT clock ⇒ 1 (the shared rate is ONE coordinate); UCLN ⇒ nRates
+                            // (each per-branch rate is a free coordinate), so logHR = (kUp − κ↓)·δ.
+                            let k_down = if m2.ucln { n_rates } else { 1.0 };
                             op_log_hr = (k_up - k_down) * delta;
+                        }
+                    }
+                    23 => {
+                        // clockRateSlide (UCLN): pick a branch (canonical ascending), ρ' = ρ·e^δ,
+                        // δ~U(−D,D); Jacobian e^δ ⇒ logHR = δ.  Only that branch length changes.
+                        let mut keys: Vec<BranchKey> = m2.clock_rates.keys().copied().collect();
+                        keys.sort_unstable();
+                        let bk = keys[(rng.random() * keys.len() as f64).floor() as usize];
+                        let delta = (rng.random() * 2.0 - 1.0) * m2.clock_rate_log_scale_bound;
+                        let cur = *m2.clock_rates.get(&bk).unwrap();
+                        m2_new.clock_rates.insert(bk, cur * delta.dexp());
+                        op_log_hr = delta;
+                    }
+                    _ => {
+                        // clockRateSwap (UCLN, axis 24): swap two distinct branches' rates (canonical
+                        // ascending); symmetric ⇒ logHR = 0 (the exchangeable UCLN rate multiset is
+                        // unchanged ⇒ the clock prior cancels; a likelihood-only relocation).  < 2 ⇒ no-op.
+                        let mut keys: Vec<BranchKey> = m2.clock_rates.keys().copied().collect();
+                        keys.sort_unstable();
+                        if keys.len() < 2 {
+                            is_noop = true;
+                        } else {
+                            let i = (rng.random() * keys.len() as f64).floor() as usize;
+                            let mut j = (rng.random() * (keys.len() - 1) as f64).floor() as usize;
+                            if j >= i {
+                                j += 1;
+                            }
+                            let ri = *m2.clock_rates.get(&keys[i]).unwrap();
+                            let rj = *m2.clock_rates.get(&keys[j]).unwrap();
+                            m2_new.clock_rates.insert(keys[i], rj);
+                            m2_new.clock_rates.insert(keys[j], ri);
+                            op_log_hr = 0.0;
                         }
                     }
                 }

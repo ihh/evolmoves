@@ -976,9 +976,20 @@ iterated `get_tree_nodes` in FxHashSet (hash) order, not the ascending order TS 
 (via sorted `GetTreeNodes`) — so `candidates[floor(rng·len)]` picked a DIFFERENT node on any tree with > 2
 candidates (protein-6/8; DNA-4's [2,5] coincidentally matched).  Fixed by sorting the candidate list
 ascending (the canonical-enumeration discipline [[canonical-enumeration-ledger-reproducibility]]).
+**UCLN relaxed clock SHIPPED (2026-09-28, next increment after the foundation):** the per-branch
+uncorrelated-lognormal clock — `mode2.ucln` switches the clock prior to Σ per-branch `lognormal(ρ_n,M,σ)`
+(ascending BranchKey, 0-seeded to match TS `uclnClockTerm`), the up-down to κ↓=nRates (not the strict κ↓=1),
+and adds `clockRateSlide`(23, multiplicative per-branch, logHR=δ) + `clockRateSwap`(24, exchangeable swap,
+logHR=0) as term-ops.  Gate `§29 (Mode-2 × UCLN)` (coalescent×UCLN chain, all 7 dated term-ops incl.
+rootHeightSlide, over 4/6/8-taxon × DNA/protein) vs runMCMC = 0 selection/accept mismatches, **maxHRΔ 0.00e+0,
+final ages+rates+Ne+branch-lengths bit-identical**, rates genuinely diverged (distinctRates 4/6/8, non-vacuous).
+★ Caught + fixed a ~1e-14 residual (canary): `mode2_log_prior` accumulated the clock lognormals INTO the
+coalescent-seeded running sum, but TS `sumPrior` computes each term (coalescent, clock) independently then
+adds — restructured to `coal + clock` (0-seeded clock) ⇒ exact 0.
 DEFERRED (per the spec, named): the other 10 tree priors (Yule/BD/FBD±SA/BDSKY/BDSIR/PhyDyn/EpiInf/growth×2/
-BDMM/MASCO, each with its RK4 ODEs); UCLN relaxed clock + `clockRateSlide`/`Swap`; the Mode-2 topology moves
-`timeValidSlide`/`-MTM`; tip-dating + node-age calibration + monophyly; Mode-2 under `--replica`.
+BDMM/MASCO, each with its RK4 ODEs) — needs the generalized pluggable tree-prior seam (the foundation
+hardcodes the coalescent); the Mode-2 topology moves `timeValidSlide`/`-MTM`; tip-dating + node-age
+calibration + monophyly; Mode-2 under `--replica`.
 
 Faithful with no findings: the numeric kernels (sample_paths/log_sampled_paths_prob,
 sample_midpoint, triad, smide/align/gap traceback, log_sub/log_indel/root_pswm, BuildMSA + history
