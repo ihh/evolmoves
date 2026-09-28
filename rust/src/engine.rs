@@ -1241,6 +1241,145 @@ fn leaf_age_family_scale(family: &LeafAgeFamily) -> f64 {
     }
 }
 
+/// A node-age calibration family (`ts/timetree/calibration.ts CalibrationFamily`).
+#[derive(Clone, Copy)]
+pub enum CalibrationFamily {
+    Lognormal { log_mean: f64, log_sd: f64 },
+    Exponential { mean: f64 },
+    Gamma { shape: f64, rate: f64 },
+    Uniform { width: f64 },
+    Normal { mean: f64, sd: f64 },
+}
+
+/// A resident node-age calibration: the taxon set (its MRCA is scored), the hard-minimum offset, family.
+#[derive(Clone)]
+pub struct CalibrationSpec {
+    pub taxa: Vec<Node>,
+    pub offset: f64,
+    pub family: CalibrationFamily,
+}
+
+/// Flat wire form of a calibration (kind selects the family; unused fields default).
+#[derive(Clone, serde::Deserialize)]
+pub struct CalibrationSpecWire {
+    pub taxa: Vec<Node>,
+    #[serde(default)]
+    pub offset: f64,
+    pub kind: String, // "lognormal" | "exponential" | "gamma" | "uniform" | "normal"
+    #[serde(default)]
+    pub log_mean: f64,
+    #[serde(default)]
+    pub log_sd: f64,
+    #[serde(default)]
+    pub mean: f64,
+    #[serde(default)]
+    pub sd: f64,
+    #[serde(default)]
+    pub shape: f64,
+    #[serde(default)]
+    pub rate: f64,
+    #[serde(default)]
+    pub width: f64,
+}
+
+/// Port of `calibrationLogDensity` (`\eqref{eq:nodeagecalibration}`): normal scores the age directly
+/// (offset absorbed into the mean); every other family shifts the base onto `y = age − offset ≥ 0`
+/// (below offset ⇒ −∞).  ln2π = (2π).dln(); gamma reuses the shared Lanczos `gamma::log_gamma`.
+fn calibration_log_density(age: f64, offset: f64, family: &CalibrationFamily) -> f64 {
+    if let CalibrationFamily::Normal { mean, sd } = *family {
+        let log_2pi = (2.0 * std::f64::consts::PI).dln();
+        let z = (age - mean) / sd;
+        return -0.5 * log_2pi - sd.dln() - 0.5 * z * z;
+    }
+    let y = age - offset;
+    match *family {
+        CalibrationFamily::Lognormal { log_mean, log_sd } => {
+            if !(y > 0.0) {
+                return f64::NEG_INFINITY;
+            }
+            let log_2pi = (2.0 * std::f64::consts::PI).dln();
+            let z = (y.dln() - log_mean) / log_sd;
+            -0.5 * log_2pi - y.dln() - log_sd.dln() - 0.5 * z * z
+        }
+        CalibrationFamily::Exponential { mean } => {
+            if !(y >= 0.0) {
+                return f64::NEG_INFINITY;
+            }
+            -mean.dln() - y / mean
+        }
+        CalibrationFamily::Gamma { shape, rate } => {
+            if !(y > 0.0) {
+                return f64::NEG_INFINITY;
+            }
+            shape * rate.dln() - crate::gamma::log_gamma(shape) + (shape - 1.0) * y.dln() - rate * y
+        }
+        CalibrationFamily::Uniform { width } => {
+            if !(y >= 0.0) || !(y <= width) {
+                return f64::NEG_INFINITY;
+            }
+            -width.dln()
+        }
+        CalibrationFamily::Normal { .. } => unreachable!("normal handled above"),
+    }
+}
+
+/// Collect the leaf-descendants (degree ≤ 1) of `node` in the directed topology into `out`.
+fn subtree_leaves_into(node: Node, dir: &Directed, tree: &Tree, out: &mut FxHashSet<Node>) {
+    match dir.children.get(&node) {
+        Some(kids) if !kids.is_empty() => {
+            for &c in kids {
+                subtree_leaves_into(c, dir, tree, out);
+            }
+        }
+        _ => {
+            if degree(node, tree) <= 1 {
+                out.insert(node);
+            }
+        }
+    }
+}
+
+/// Port of `mrca(S, T, root)`: climb from `taxa[0]` via parent until the subtree covers all taxa.
+/// The MRCA is start-independent, so `taxa[0]` (vs TS's Set-first element) gives the SAME node.
+fn mrca_of(taxa: &[Node], dir: &Directed) -> Node {
+    let mut node = taxa[0];
+    loop {
+        let mut sub = FxHashSet::default();
+        // Whole subtree node-set (not just leaves) — the taxa are leaves, but a general Descendants ⊇ S check.
+        collect_subtree_nodes(node, dir, &mut sub);
+        if taxa.iter().all(|t| sub.contains(t)) {
+            return node;
+        }
+        match dir.parent.get(&node) {
+            Some(&p) => node = p,
+            None => return node, // reached the root
+        }
+    }
+}
+
+fn collect_subtree_nodes(node: Node, dir: &Directed, out: &mut FxHashSet<Node>) {
+    out.insert(node);
+    if let Some(kids) = dir.children.get(&node) {
+        for &c in kids {
+            collect_subtree_nodes(c, dir, out);
+        }
+    }
+}
+
+/// Port of `isMonophyletic(S, T, root)`: the MRCA's leaf-descendant set equals `taxa` exactly.
+fn is_monophyletic_clade(taxa: &[Node], dir: &Directed, tree: &Tree) -> bool {
+    if taxa.is_empty() {
+        return true;
+    }
+    let m = mrca_of(taxa, dir);
+    let mut leaves = FxHashSet::default();
+    subtree_leaves_into(m, dir, tree, &mut leaves);
+    if leaves.len() != taxa.len() {
+        return false;
+    }
+    taxa.iter().all(|t| leaves.contains(t))
+}
+
 /// Wire form of the Mode-2 config + initial state (JSON across the wasm boundary).
 #[derive(Clone, serde::Deserialize)]
 pub struct Mode2Wire {
@@ -1403,6 +1542,10 @@ pub struct Mode2Wire {
     /// tipDateSlide selection weight (0 ⇒ absent).
     #[serde(default)]
     pub w_tip_date_slide: f64,
+    /// Node-age calibrations (scoring-only additive terms; no move — the node-height moves sample the
+    /// MRCA age).  Empty ⇒ inert.  NAIVE (Heled-Drummond correction is Inc 10).
+    #[serde(default)]
+    pub calibration_specs: Vec<CalibrationSpecWire>,
 }
 
 /// Resident Mode-2 state (the source of truth; `history.branch_length` is derived from it).
@@ -1465,6 +1608,7 @@ pub struct Mode2State {
     pub tip_date_specs: Vec<TipDateSpec>,
     pub tip_date_window_scale: f64,
     pub w_tip_date_slide: f64,
+    pub calibration_specs: Vec<CalibrationSpec>,
 }
 
 pub fn parse_mode2_json(s: &str) -> Option<Mode2State> {
@@ -1549,6 +1693,21 @@ pub fn parse_mode2_json(s: &str) -> Option<Mode2State> {
             .collect(),
         tip_date_window_scale: w.tip_date_window_scale,
         w_tip_date_slide: w.w_tip_date_slide,
+        calibration_specs: w
+            .calibration_specs
+            .iter()
+            .map(|c| CalibrationSpec {
+                taxa: c.taxa.clone(),
+                offset: c.offset,
+                family: match c.kind.as_str() {
+                    "lognormal" => CalibrationFamily::Lognormal { log_mean: c.log_mean, log_sd: c.log_sd },
+                    "exponential" => CalibrationFamily::Exponential { mean: c.mean },
+                    "gamma" => CalibrationFamily::Gamma { shape: c.shape, rate: c.rate },
+                    "uniform" => CalibrationFamily::Uniform { width: c.width },
+                    _ => CalibrationFamily::Normal { mean: c.mean, sd: c.sd },
+                },
+            })
+            .collect(),
     })
 }
 
@@ -2347,23 +2506,41 @@ fn mode2_log_prior(m2: &Mode2State, tree: &Tree) -> f64 {
     } else {
         lognormal_log_density(common_clock_rate(&m2.clock_rates), m2.clock_log_mean, m2.clock_log_sd)
     };
-    // tipDatePriorTerm.logProb (an ADDITIVE priorTerms entry after the clock): Σ over uncertain leaves
-    // of leafAgeLogDensity, −∞ if any is out of support (TS returns −∞ on the first out-of-support tip).
-    // Empty specs ⇒ 0 (inert) ⇒ byte-identical to the pre-tip-date prior.  Sum order = spec order.
-    if m2.tip_date_specs.is_empty() {
-        return tree_prior + clock;
-    }
-    let mut tip = 0.0f64;
-    for spec in &m2.tip_date_specs {
-        let age = *m2.node_times.get(&spec.node).expect("tipDatePrior: missing age for uncertain leaf");
-        let d = leaf_age_log_density(&spec.family, age);
-        if d == f64::NEG_INFINITY {
-            tip = f64::NEG_INFINITY;
-            break;
+    // ADDITIVE priorTerms after the clock, in run-analysis push order [tipDatePrior, calibration…].
+    // Each empty ⇒ inert (its block is skipped) ⇒ byte-identical to the pre-term prior.
+    let mut lp = tree_prior + clock;
+    // tipDatePriorTerm.logProb: Σ over uncertain leaves of leafAgeLogDensity (ONE addend), −∞ on the
+    // first out-of-support tip (TS returns −∞ then).  Sum order = spec order.
+    if !m2.tip_date_specs.is_empty() {
+        let mut tip = 0.0f64;
+        for spec in &m2.tip_date_specs {
+            let age = *m2.node_times.get(&spec.node).expect("tipDatePrior: missing age for uncertain leaf");
+            let d = leaf_age_log_density(&spec.family, age);
+            if d == f64::NEG_INFINITY {
+                tip = f64::NEG_INFINITY;
+                break;
+            }
+            tip += d;
         }
-        tip += d;
+        lp += tip;
     }
-    tree_prior + clock + tip
+    // nodeAgeCalibrationTerm.logProb (NAIVE, no Heled-Drummond correction — Inc 10): each calibration is
+    // a SEPARATE priorTerm ⇒ its own addend.  −∞ if the clade is not monophyletic, else score t_MRCA(S)
+    // under the offset+family density.  directed_topology built once (only when calibrations present).
+    if !m2.calibration_specs.is_empty() {
+        let dir = directed_topology(tree, m2.root);
+        for spec in &m2.calibration_specs {
+            let c = if !is_monophyletic_clade(&spec.taxa, &dir, tree) {
+                f64::NEG_INFINITY
+            } else {
+                let node_m = mrca_of(&spec.taxa, &dir);
+                let age = *m2.node_times.get(&node_m).expect("calibration: missing age for MRCA node");
+                calibration_log_density(age, spec.offset, &spec.family)
+            };
+            lp += c;
+        }
+    }
+    lp
 }
 
 /// `logSub` on an already-built `History` (the chain reuses this without
