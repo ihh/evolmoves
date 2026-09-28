@@ -6,7 +6,7 @@
 import { Tree, BranchLength, BranchLengthMap, BranchKey, makeBranchKey, parseBranch, Node } from '../tree';
 import { NodeSymMap, NodeSeqMap } from '../sequence';
 import {
-    canonicalizeTree, columnDataHash, columnLeafKeyPacked, columnCoordsHash, columnCoordsKey, treeHash, paramsHash,
+    canonicalizeTree, columnDataHash, columnLeafKeyPacked, columnObservedResidueKeyPacked, columnCoordsHash, columnCoordsKey, treeHash, paramsHash,
     losslessParamsKey, losslessRawTreeKey,
 } from '../cache/canonical-hash';
 import { ColumnCache } from '../cache/column-cache';
@@ -202,6 +202,67 @@ describe('columnLeafKeyPacked (#98 cheap within-eval dedup key)', () => {
         expect(sigPacked).toBe(sigHash);
         // sanity: #0,#1,#4 share a group; #2,#3,#5 are each distinct
         expect(sigPacked).toBe('0,0,1,2,0,3');
+    });
+});
+
+describe('columnObservedResidueKeyPacked (reattach edge-peel key — Class D)', () => {
+    // The edge-peel maps an m-column of the SPLIT history h_m onto a column of the CONTRACTED tree; the
+    // two are DIFFERENT trees (m spliced on (l,n)) with DIFFERENT internal-node sets, so the key MUST be
+    // a pure function of the OBSERVED LEAVES (the peel message is leaf-driven).  A present-no-residue
+    // INTERNAL node must NOT change the key (unlike the lossless columnLeafKeyPacked, whose ColumnLogProb
+    // dedup needs it).  Regressing this back to the lossless key reintroduced the reattach
+    // engine-vs-TS 1.75e-8 (build_msa annotates internals differently between the two trees).
+    // See doc/findings/rust-port-residual-elimination-2026-09-27.md Class D.
+    function colseq(pattern: Array<[Node, number]>): { col: Map<Node, number>; seqs: NodeSeqMap } {
+        const col = new Map<Node, number>(); const seqs: NodeSeqMap = new Map();
+        for (const [node, sym] of pattern) { col.set(node, 0); seqs.set(node, [sym]); }
+        return { col, seqs };
+    }
+
+    test('a present internal node (no seqs entry) does NOT change the key', () => {
+        const scratch = new Uint8Array(16);
+        const withInternal = colseq([[3, 0], [4, 1]]);
+        withInternal.col.set(1, 0);            // node 1 present in the column but absent from seqs (internal)
+        const without = colseq([[3, 0], [4, 1]]);
+        expect(columnObservedResidueKeyPacked(withInternal.col, withInternal.seqs, scratch))
+            .toBe(columnObservedResidueKeyPacked(without.col, without.seqs, scratch));
+    });
+
+    test('a present-gap leaf (position past its sequence) does NOT change the key', () => {
+        const scratch = new Uint8Array(16);
+        const withGapLeaf = colseq([[3, 0], [4, 1]]);
+        withGapLeaf.col.set(5, 7); withGapLeaf.seqs.set(5, [2]);   // node 5 present at pos 7 but seq len 1 ⇒ no residue
+        const without = colseq([[3, 0], [4, 1]]);
+        expect(columnObservedResidueKeyPacked(withGapLeaf.col, withGapLeaf.seqs, scratch))
+            .toBe(columnObservedResidueKeyPacked(without.col, without.seqs, scratch));
+    });
+
+    test('DISTINCT from the lossless key exactly on the present-internal case', () => {
+        const scratch = new Uint8Array(16);
+        const withInternal = colseq([[3, 0], [4, 1]]);
+        withInternal.col.set(1, 0);
+        const without = colseq([[3, 0], [4, 1]]);
+        // lossless: internal CHANGES key; observed-leaf-only: does NOT.
+        expect(columnLeafKeyPacked(withInternal.col, withInternal.seqs, new Uint8Array(16)))
+            .not.toBe(columnLeafKeyPacked(without.col, without.seqs, new Uint8Array(16)));
+        expect(columnObservedResidueKeyPacked(withInternal.col, withInternal.seqs, scratch))
+            .toBe(columnObservedResidueKeyPacked(without.col, without.seqs, scratch));
+    });
+
+    test('different observed residues / different observed leaves DO change the key', () => {
+        const scratch = new Uint8Array(16);
+        const a = colseq([[3, 0], [4, 1]]);
+        const bRes = colseq([[3, 0], [4, 2]]);   // different residue at 4
+        const bLeaf = colseq([[3, 0], [5, 1]]);  // different leaf present (4→5)
+        expect(columnObservedResidueKeyPacked(a.col, a.seqs, scratch)).not.toBe(columnObservedResidueKeyPacked(bRes.col, bRes.seqs, scratch));
+        expect(columnObservedResidueKeyPacked(a.col, a.seqs, scratch)).not.toBe(columnObservedResidueKeyPacked(bLeaf.col, bLeaf.seqs, scratch));
+    });
+
+    test('order-invariant + deterministic', () => {
+        const scratch = new Uint8Array(16);
+        const a = colseq([[3, 0], [4, 1], [5, 2]]);
+        const b = colseq([[5, 2], [3, 0], [4, 1]]);
+        expect(columnObservedResidueKeyPacked(a.col, a.seqs, scratch)).toBe(columnObservedResidueKeyPacked(b.col, b.seqs, scratch));
     });
 });
 

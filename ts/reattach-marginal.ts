@@ -26,7 +26,7 @@ import { Node, BranchKey, makeBranchKey, parseBranch, GetTreeNodes } from './tre
 import { History, BuildMSA, SplitBranch } from './history';
 import { ColumnResidues, ColumnNodes, GetPair, MSAColumn } from './msa';
 import { NodeSeqMap } from './sequence';
-import { columnLeafKeyPacked } from './cache/canonical-hash';
+import { columnObservedResidueKeyPacked } from './cache/canonical-hash';
 import { LogProfile } from './felsenstein';
 import { precomputeFelsensteinParams, computeFelsensteinMatrix, logHistoryRootPSWM, ColumnLogProb } from './felsenstein';
 import { RateMatrix } from './submat';
@@ -162,15 +162,17 @@ export interface ContentKeyedEdgePeel {
   scratchLen: number;
 }
 
-/** O(1)-lookup content key: the LEAF-residue-and-presence packing {@link columnLeafKeyPacked} (the same
- *  cheap key the per-column memo uses).  The peel messages are a pure function of the column's LEAF
- *  observations (the tree + branch lengths are fixed), so two columns with equal leaf keys have equal
- *  messages — a faithful key, and O(N) with NO sort (the sorted `node:sym` string was the apply's
- *  killer, making it as costly as the re-peel it was meant to replace).  Internal nodes — including m —
- *  carry no `seqs` entry, so they are auto-excluded; the same call keys a contracted column (no m) and
- *  an m-column (m internal). */
+/** O(1)-lookup content key: the OBSERVED-LEAF-residue packing {@link columnObservedResidueKeyPacked}.
+ *  The peel messages are a pure function of the column's OBSERVED-LEAF observations (the tree + branch
+ *  lengths are fixed), so two columns with equal observed-leaf keys have equal messages — a faithful key,
+ *  and O(N) with NO sort.  The key MUST drop present-no-residue INTERNAL nodes: this key maps an m-column
+ *  of the SPLIT history `h_m` onto a column of the CONTRACTED tree, and the two are DIFFERENT trees (m
+ *  spliced on (l,n)) with different internal-node sets — a key that included internal nodes could not map
+ *  between them (see Class D, doc/findings/rust-port-residual-elimination-2026-09-27.md).  The lossless
+ *  {@link columnLeafKeyPacked} (present-no-residue = 255) is for the felsenstein ColumnLogProb dedup, a
+ *  DIFFERENT single-tree use.  m itself is internal (no `seqs` entry) ⇒ also dropped. */
 function leafKey(col: MSAColumn, seqs: NodeSeqMap, scratch: Uint8Array): string {
-  return columnLeafKeyPacked(col, seqs, scratch);
+  return columnObservedResidueKeyPacked(col, seqs, scratch);
 }
 
 export function contentKeyedEdgePeel(history: History, l: Node, n: Node, rateMatrix: RateMatrix): ContentKeyedEdgePeel {

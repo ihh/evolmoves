@@ -143,27 +143,53 @@ attachment-proposal + branch-length-migration + deferred-reattach + history + re
 **no re-baseline** — the golden fixtures don't hit a Set-order≠sorted subtree); typecheck + cargo check clean.
 The engine was already correct; this is a TS-side canonicalization (correctness + resume-safety) fix.
 
-## Remaining engine-vs-TS residuals (pre-existing, NOT from A/B/C) — DIAGNOSED 2026-09-27
-After A+B+C, `engine-logsub-parity` is 185/185 with these nonzero (all decision-neutral — final
-topology/branch-lengths/MSA bit-identical, no accept flip ⇒ the LEDGER is already reproducible):
+## Class D — the reattach edge-peel content-key MAPPING (the 1.75e-8) — RESOLVED 2026-09-27
+`engine-reattach-likelihood` protein-8 (D3 β=0.1) = **1.75e-8** → **0.00e+0** (DNA-4/protein-6/protein-8).
+This was a REAL ledger-reproducibility bug (the reattach WEIGHT is a pure function of state and must be
+bit-identical across the two implementations of the kernel), not float noise: ~10⁵ ULPs.
 
-- **`engine-reattach-likelihood` protein-8 (D3 β=0.1): 1.75e-8.** DIAGNOSED, disciplined (every wrong
-  hypothesis measured + rejected): NOT `score_edge` (bit-identical for all 264 candidates, hPre+h′), NOT
-  `logAttach` (selection density — score_edge + `selection_log_q` both bit-identical), NOT the mixture/single
-  `logSub` (0.00e+0 on evolved histories), NOT `SampleMidpoint`/AlignNodes-PSWM/forward-selection. Uniform-
-  attach reattachMtm on the SAME fixture = **0.00e+0**, so the divergence is on the specific high-score edges
-  only the LIKELIHOOD policy reaches. `use_fast` (=`sub.mix.is_trivial() && K≥kStar`) is the SAME for uniform
-  and likelihood, so both take the reattach-WEIGHT carried-CLV fast peel — the residual is in the engine's
-  **`score_external_hprime`** (port of TS `makeCarriedCLVScorer.scoreExternalHPrime`, the `useFastLogSub`
-  `logLHPrime` at ARBITRARY split lengths — DISTINCT from the midpoint `score_edge`). Both tiers use probspace
-  up-down + `pull_up_log_via_prob`, which are deterministic ⇒ SHOULD be bit-identical (like `align_nodes`
-  was), so the ~1e-8 (~10⁵ ULPs — a "different route", not float noise) is a port imperfection on a
-  near-degenerate column of the move-27 edge (probspace-vs-log amplification, or a primitive/order mismatch).
-  A tractable task-#40-style port-parity fix. Task #41 (reattach edge-peel reuse) / #14.
-- **mix-align `reattachMtm`/`pruneGraft` under +Γ / +I+Γ: ≤2.84e-14** — the same reattach-WEIGHT K-trial
-  assembly under a mixture (the mixture `logSub` itself is bit-identical). Task #36.
+**The earlier `score_external_hprime` diagnosis (above) was WRONG** — a mis-diagnosis, exactly the
+"residual you keep mis-labelling is NOT understood" trap. A parallel comprehension workflow verified
+`score_external_hprime` is **BIT-IDENTICAL (0.00e+0) over all 336 calls of the exact gate** (+ 1188 carried-
+hprime + 2400 asymmetric-split cases). The residual was UPSTREAM, in `logProbAlignFwd` (the realign
+SplitAndAlign density), reached ONLY via the `usePeel` **edge-peel** path (`use_fast` true) — which the
+uniform-attach corner also takes, but whose divergent trials the likelihood policy's high-score edges select.
+
+**Localization (dual-tier drains, each step driven to 0):** the edge-peel `seqm` (`midpoint_seqm_edge_peel`
+vs `midpointColumnPSWMForSplitFromPeel`) diverged, and it tracked SHORT `u` (l_lm≈0.01·ℓ, the near-identity
+pull where any latent message error passes through undiluted — worst per-column seqmΔ 2.9e+2). Ruled out in
+turn (all 0.00e+0): the raw peel messages (l_side/n_side, 461210 columns), the u-pulled halves
+(l_at_m/n_at_m), the full seqm on an all-match h_m, and the contracted history (`merge_branches` ==
+`MergeBranches`, 738 cases). The decisive drain showed the h_m apply key and the contracted peel key were
+**textually identical** yet the engine's `by_content` MISSED where TS's `byContent` HIT.
+
+**Root cause:** the edge-peel content key included present-no-residue **INTERNAL** nodes (marker 255). But the
+peel maps an m-column of the SPLIT history `h_m` onto a column of the CONTRACTED tree — two DIFFERENT trees
+(m spliced on (l,n)) whose internal-node sets differ, and `build_msa` (engine) vs `BuildMSA` (TS) do not
+annotate internal-node presence identically per column. So a lossless (internal-inclusive) key could not map
+between the two trees; the engine fell through to the zeros fallback on a column TS resolved to a real message.
+The edge-peel MESSAGE is provably a pure function of the OBSERVED-LEAF residues (fixed tree + branch lengths ⇒
+internal nodes summed out identically — the documented `leafKey` intent), so an **observed-leaf-only key** is
+the correct, tree-independent grouping. The lossless `columnLeafKeyPacked` (Class A) is for the felsenstein
+ColumnLogProb dedup — a DIFFERENT, single-tree use where the present-node-set DOES change the value; conflating
+the two (`leafKey` calling `columnLeafKeyPacked`) is what broke the edge peel.
+
+**Fix (both tiers):** engine `column_content_key` → observed-leaf residues only; TS new
+`columnObservedResidueKeyPacked` (canonical-hash.ts) used by the edge-peel `leafKey`. TS-behavior-NEUTRAL
+(goldens unchanged, no re-baseline — same-observed-leaf columns share a message, so leaf-only == lossless in
+RESULT, per the Steiner argument). Gates: single-class `engine-reattach-likelihood` 0.00e+0 (was 1.75e-8);
++I+Γ mix-align reattachMtm-L/pruneGraft-L 0.00e+0; +Γ mix-align 1.75e-8 → 2.84e-14 (now the mixture float-
+association floor, below). Regression guard: `cache-canonical-hash.test.ts` `columnObservedResidueKeyPacked`
+(present-internal / gap-leaf do NOT change the key; DISTINCT from the lossless key exactly there). Full fast
+suite 3143 green; parity 185/185.
+
+## Remaining engine-vs-TS residuals (machine-precision float-association, NOT a route difference)
+- **mix-align `reattachMtm`/`pruneGraft` under +Γ: ≤2.84e-14** — the reattach-WEIGHT K-trial assembly's
+  SplitAndAlign-midpoint density own FP-association under a mixture (the mixture `logSub` itself is
+  bit-identical; +I+Γ is 0.00e+0). Same class as the align-move chain floor. Task #36.
 - assorted align/topology ≤ **1.42e-14** — the realign-density float-association floor.
 
 ## Execution order (updated)
-A DONE (lossless key, committed 83c94c80). C DONE (route mixture E-step to WASM, a511715e). B DONE (canonical
-SamplePaths subtree order). Next: the 1.75e-8 D3 carried-CLV residual, then the ≤2.84e-14 mix-align floor.
+A DONE (lossless key, 83c94c80). C DONE (route mixture E-step to WASM, a511715e). B DONE (canonical
+SamplePaths subtree order, 5ece1d41). **D DONE (observed-leaf-only edge-peel key — the 1.75e-8 → 0.00e+0).**
+Next: the ≤2.84e-14 mix-align float-association floor (task #36).

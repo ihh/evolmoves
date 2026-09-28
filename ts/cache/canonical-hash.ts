@@ -322,6 +322,41 @@ export function columnLeafKeyPacked(
 }
 
 /**
+ * OBSERVED-LEAF-ONLY column key — like {@link columnLeafKeyPacked} but DROPS present-no-residue nodes
+ * (internal nodes the column passes through, present-gap leaves) instead of marking them 255.
+ *
+ * Used ONLY by the reattach EDGE PEEL (`reattach-marginal.ts` `leafKey`), which maps an m-column of the
+ * SPLIT history `h_m` onto a column of the CONTRACTED tree.  `h_m` and the contracted tree are DIFFERENT
+ * trees (m spliced on edge (l,n)), so their internal-node sets differ; a key that included present-no-
+ * residue INTERNAL nodes could not map between them (the internal annotation is a per-tree build artifact,
+ * and TS `BuildMSA` vs the Rust engine `build_msa` do not annotate it identically).  The edge-peel MESSAGE
+ * is a pure function of the column's OBSERVED-LEAF residues (fixed tree + branch lengths ⇒ internal nodes
+ * are summed out identically), so keying on the observed leaves is the CORRECT tree-independent grouping.
+ * This is the documented `leafKey` intent; the lossless {@link columnLeafKeyPacked} is for the felsenstein
+ * ColumnLogProb dedup (a DIFFERENT, single-tree use where present-node-set DOES change the value).
+ * See doc/findings/rust-port-residual-elimination-2026-09-27.md Class D.
+ */
+export function columnObservedResidueKeyPacked(
+    col: Map<Node, number>,
+    seqs: NodeSeqMap,
+    scratch: Uint8Array,
+): string {
+    scratch.fill(0);                              // 0 = absent OR present-no-residue (both dropped here)
+    for (const [node, pos] of col) {
+        const s = seqs.get(node);
+        if (s !== undefined && pos < s.length) {
+            const sym = s[pos];
+            if (sym + 1 >= COLKEY_PRESENT_NO_RESIDUE) {
+                throw new Error(`columnObservedResidueKeyPacked: residue index ${sym} (packed ${sym + 1}) collides with the marker ${COLKEY_PRESENT_NO_RESIDUE}`);
+            }
+            scratch[node] = sym + 1;              // observed residue only
+        }
+        // present-no-residue (internal / gap-leaf): left at 0 — dropped
+    }
+    return PACK_DECODER.decode(scratch);
+}
+
+/**
  * Hash a column's coordinate map (`Map<Node, SeqPos>` — which nodes
  * have a residue at which sequence position).  Two columns with the
  * same node-set and matching positions hash identically.  Gaps are
