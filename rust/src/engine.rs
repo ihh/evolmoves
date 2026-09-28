@@ -1162,6 +1162,9 @@ pub enum TreePriorKind {
     Coalescent,
     /// Yule pure-birth diversification prior (`ts/timetree/yule.ts`, `\secref{yuleprior}`).
     Yule,
+    /// Exponential-growth coalescent (`ts/timetree/growth-coalescent.ts`, `\secref{growthcoalescent}`):
+    /// `Ne(t) = Ne0·e^{−g·t}`.
+    GrowthExp,
 }
 
 /// Wire form of the Mode-2 config + initial state (JSON across the wasm boundary).
@@ -1223,6 +1226,33 @@ pub struct Mode2Wire {
     /// yule.lambdaGibbs selection weight (0 ⇒ absent from the pool).
     #[serde(default)]
     pub w_yule_lambda_gibbs: f64,
+    // --- Exponential-growth coalescent (tree_prior_kind = "growth_exp"); flat params. ---
+    /// Resident present size Ne0 (resampled by growth.Ne0Gibbs).
+    #[serde(default)]
+    pub growth_ne0: f64,
+    /// Resident SIGNED growth rate g (resampled by growth.growthRateSlide).  SHARED with the
+    /// logistic growth coalescent (Inc 5).
+    #[serde(default)]
+    pub growth_rate: f64,
+    /// true ⇒ growthCoalescentExpTerm (sampled Ne0/g + hyperpriors + the two moves); false ⇒
+    /// growthCoalescentExpTermFixed (density only, no hyperpriors, no moves).
+    #[serde(default)]
+    pub sample_growth: bool,
+    /// `1/Ne0 ~ Exp(growth_ne_hyper_rate)` present-size hyperprior rate.
+    #[serde(default)]
+    pub growth_ne_hyper_rate: f64,
+    /// SD σ_g of the signed growth-rate prior `g ~ Normal(0, σ_g)`.  SHARED with the logistic.
+    #[serde(default)]
+    pub growth_rate_sd: f64,
+    /// Initial RW step σ for the growth-rate slide (default 0.3; FIXED at burnIn=0 — the slide's
+    /// adapt guards `if(!isBurnIn) return`, so it never fires for the engine).  SHARED with the logistic.
+    #[serde(default)]
+    pub growth_slide_sigma: f64,
+    /// growth.Ne0Gibbs / growth.growthRateSlide selection weights (0 ⇒ absent).
+    #[serde(default)]
+    pub w_growth_ne0_gibbs: f64,
+    #[serde(default)]
+    pub w_growth_rate_slide: f64,
 }
 
 /// Resident Mode-2 state (the source of truth; `history.branch_length` is derived from it).
@@ -1253,6 +1283,14 @@ pub struct Mode2State {
     pub yule_lambda_prior_rate: f64,
     pub yule_root_age_prior_rate: f64,
     pub w_yule_lambda_gibbs: f64,
+    pub growth_ne0: f64,
+    pub growth_rate: f64,
+    pub sample_growth: bool,
+    pub growth_ne_hyper_rate: f64,
+    pub growth_rate_sd: f64,
+    pub growth_slide_sigma: f64,
+    pub w_growth_ne0_gibbs: f64,
+    pub w_growth_rate_slide: f64,
 }
 
 pub fn parse_mode2_json(s: &str) -> Option<Mode2State> {
@@ -1294,6 +1332,14 @@ pub fn parse_mode2_json(s: &str) -> Option<Mode2State> {
         yule_lambda_prior_rate: w.yule_lambda_prior_rate,
         yule_root_age_prior_rate: w.yule_root_age_prior_rate,
         w_yule_lambda_gibbs: w.w_yule_lambda_gibbs,
+        growth_ne0: w.growth_ne0,
+        growth_rate: w.growth_rate,
+        sample_growth: w.sample_growth,
+        growth_ne_hyper_rate: w.growth_ne_hyper_rate,
+        growth_rate_sd: w.growth_rate_sd,
+        growth_slide_sigma: w.growth_slide_sigma,
+        w_growth_ne0_gibbs: w.w_growth_ne0_gibbs,
+        w_growth_rate_slide: w.w_growth_rate_slide,
     })
 }
 
@@ -1322,38 +1368,67 @@ fn derive_branch_lengths_into(
     }
 }
 
-/// Port of `ts/timetree/coalescent.ts coalescentIntervals` — the heterochronous merged
-/// sampling+coalescence timeline. Returns `(N leaves, S = Σ_i C(k_i,2)·w_i)` accumulated
-/// in EVENT order (bit-identity-critical). Leaf (degree ≤ 1) = sampling(+1), internal =
-/// coalescence(−1); sort by (age asc, then delta desc); `prev = events[0].age`; over
-/// `[prev, e.age]` add `C(k,2)·w` only if `e.age > prev`; then `k += delta`, `prev = e.age`.
-fn coalescent_intervals(tree: &Tree, node_times: &FxHashMap<Node, f64>) -> (usize, f64) {
+/// One merged-coalescent interval: `k` lineages coexist over `[a, b]`, width `w = b − a ≥ 0`.
+struct CoalIv {
+    k: i64,
+    a: f64,
+    b: f64,
+    w: f64,
+}
+
+/// Port of `ts/timetree/coalescent.ts coalescentIntervalList` — the heterochronous merged
+/// sampling+coalescence timeline as a per-interval list, in EXACT event order (bit-identity-
+/// critical). Leaf (degree ≤ 1) = sampling(+1), internal = coalescence(−1); sort by (age asc,
+/// then delta desc); `prev = events[0].age`; push `{k,a=prev,b=age,w}` only when `age > prev`;
+/// then `k += delta`, `prev = age`. Returns `(N leaves, internal ages ASCENDING, intervals)`.
+/// The SHARED backbone of the constant-Ne coalescent (`S = Σ C(k,2)·w`) AND the growth coalescent
+/// (`Σ C(k,2)·∫dt/Ne`) — both walk the SAME intervals in the SAME order, so the growth `g → 0`
+/// reduction is bit-identical to constant-Ne.
+fn coalescent_interval_list(
+    tree: &Tree,
+    node_times: &FxHashMap<Node, f64>,
+) -> (usize, Vec<f64>, Vec<CoalIv>) {
     let mut n_leaves = 0usize;
+    let mut internal_ages: Vec<f64> = Vec::new();
     let mut events: Vec<(f64, i32)> = Vec::new();
     for &node in get_tree_nodes(tree).iter() {
         let t = *node_times.get(&node).expect("coalescent: missing age for node");
         if degree(node, tree) <= 1 {
             n_leaves += 1;
-            events.push((t, 1)); // sampling
+            events.push((t, 1)); // leaf = sampling
         } else {
-            events.push((t, -1)); // coalescence
+            internal_ages.push(t);
+            events.push((t, -1)); // internal = coalescence
         }
     }
+    internal_ages.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
     // Stable sort (JS Array.sort is stable) by age asc, then delta desc (+1 before −1 at ties).
     events.sort_by(|a, b| {
         a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal).then(b.1.cmp(&a.1))
     });
+    let mut intervals: Vec<CoalIv> = Vec::new();
     let mut k: i64 = 0;
     let mut prev = if events.is_empty() { 0.0 } else { events[0].0 };
-    let mut s = 0.0f64;
     for &(age, delta) in &events {
         if age > prev {
-            let w = age - prev;
-            let kk = k as f64;
-            s += kk * (kk - 1.0) / 2.0 * w; // C(k,2)·w
+            intervals.push(CoalIv { k, a: prev, b: age, w: age - prev });
         }
         k += delta as i64;
         prev = age;
+    }
+    (n_leaves, internal_ages, intervals)
+}
+
+/// Port of `coalescentIntervals`: `(N leaves, S = Σ_i C(k_i,2)·w_i)`. Delegates to
+/// `coalescent_interval_list` and sums `S` over the returned intervals in event order — the SAME
+/// `+= C(k,2)·w` sequence as the prior inline walk, so `S` is bit-identical (matching TS's own
+/// delegation refactor, which kept `S` Object.is-identical).
+fn coalescent_intervals(tree: &Tree, node_times: &FxHashMap<Node, f64>) -> (usize, f64) {
+    let (n_leaves, _internal, intervals) = coalescent_interval_list(tree, node_times);
+    let mut s = 0.0f64;
+    for iv in &intervals {
+        let kk = iv.k as f64;
+        s += kk * (kk - 1.0) / 2.0 * iv.w; // C(k,2)·w
     }
     (n_leaves, s)
 }
@@ -1432,6 +1507,59 @@ fn yule_lambda_log_prior(lambda: f64, rate: f64) -> f64 {
         return f64::NEG_INFINITY;
     }
     rate.dln() - rate * lambda
+}
+
+/// `|g|` below this uses the exact `g → 0` limit — port of `ts/timetree/growth-coalescent.ts G_EPS`.
+const GROWTH_G_EPS: f64 = 1e-8;
+
+/// Port of `expGrowthB`: `B(g) = Σ_i C(k_i,2)·(e^{g·b_i} − e^{g·a_i})/g` over the merged-coalescent
+/// intervals (the `1/Ne0` factor pulled out).  At `g = 0` (⇒ term = w_i), `B(0) = Σ C(k_i,2)·w_i = S`
+/// walked in the SAME order as `coalescent_intervals`'s S ⇒ the `g → 0` density is bit-identical.
+fn exp_growth_b(intervals: &[CoalIv], g: f64) -> f64 {
+    let mut b = 0.0f64;
+    let small_g = g.abs() < GROWTH_G_EPS;
+    for iv in intervals {
+        let kk = iv.k as f64;
+        let c_choose_2 = kk * (kk - 1.0) / 2.0;
+        let term = if small_g { iv.w } else { ((g * iv.b).dexp() - (g * iv.a).dexp()) / g };
+        b += c_choose_2 * term;
+    }
+    b
+}
+
+/// Port of `growthCoalescentExpLogDensity` (data part, no hyperpriors): `−B(g)/Ne0 − (N−1)·ln(Ne0)
+/// + g·Σ_j internalAge_j` (internal ages ASCENDING).  Terminal non-finite → −∞ clamp.
+fn growth_coalescent_exp_log_density(
+    intervals: &[CoalIv],
+    internal_ages_asc: &[f64],
+    n: usize,
+    ne0: f64,
+    g: f64,
+) -> f64 {
+    if !(ne0 > 0.0) || !ne0.is_finite() {
+        return f64::NEG_INFINITY;
+    }
+    if !g.is_finite() {
+        return f64::NEG_INFINITY;
+    }
+    let b = exp_growth_b(intervals, g);
+    let mut sum_internal_ages = 0.0f64;
+    for &t in internal_ages_asc {
+        sum_internal_ages += t;
+    }
+    let lp = -b / ne0 - (n as f64 - 1.0) * ne0.dln() + g * sum_internal_ages;
+    if !lp.is_finite() {
+        return f64::NEG_INFINITY;
+    }
+    lp
+}
+
+/// Port of `growthRateLogPrior`: `g ~ Normal(0, σ_g)` = `−0.5·ln(2π·σ_g²) − g²/(2σ_g²)`.
+fn growth_rate_log_prior(g: f64, sigma_g: f64) -> f64 {
+    if !g.is_finite() {
+        return f64::NEG_INFINITY;
+    }
+    -0.5 * (2.0 * std::f64::consts::PI * sigma_g * sigma_g).dln() - (g * g) / (2.0 * sigma_g * sigma_g)
 }
 
 /// Port of `ts/timetree/clocks.ts lognormalLogDensity`: `log x ~ N(M, σ²)` ⇒
@@ -1513,6 +1641,19 @@ fn tree_prior_log_density(m2: &Mode2State, tree: &Tree) -> f64 {
                 yule_log_density(n, tree_len, m2.yule_lambda) + root_age_log_prior(root_age, m2.yule_root_age_prior_rate)
             }
         }
+        TreePriorKind::GrowthExp => {
+            let (n, internal_ages, intervals) = coalescent_interval_list(tree, &m2.node_times);
+            let density = growth_coalescent_exp_log_density(&intervals, &internal_ages, n, m2.growth_ne0, m2.growth_rate);
+            if m2.sample_growth {
+                // growthCoalescentExpTerm.logProb = density + neHyperLogPrior + growthRateLogPrior.
+                density
+                    + ne_hyper_log_prior(m2.growth_ne0, m2.growth_ne_hyper_rate)
+                    + growth_rate_log_prior(m2.growth_rate, m2.growth_rate_sd)
+            } else {
+                // growthCoalescentExpTermFixed.logProb = density only (no hyperpriors, no moves).
+                density
+            }
+        }
     }
 }
 
@@ -1531,6 +1672,14 @@ fn tree_prior_op_weight(m2: &Mode2State) -> f64 {
         TreePriorKind::Yule => {
             if m2.sample_yule_lambda {
                 m2.w_yule_lambda_gibbs
+            } else {
+                0.0
+            }
+        }
+        TreePriorKind::GrowthExp => {
+            // Two ops (Ne0Gibbs + growthRateSlide); their pooled weight (only when the sampled term).
+            if m2.sample_growth {
+                m2.w_growth_ne0_gibbs + m2.w_growth_rate_slide
             } else {
                 0.0
             }
@@ -1554,6 +1703,18 @@ fn push_tree_prior_ops(m2: &Mode2State, axes: &mut Vec<(u8, f64)>) {
                 axes.push((25, m2.w_yule_lambda_gibbs));
             }
         }
+        TreePriorKind::GrowthExp => {
+            // growthCoalescentExpTerm.operators = [Ne0Gibbs, growthRateSlide] — push in THAT order
+            // (operators[0] before operators[1]), only when the sampled variant.
+            if m2.sample_growth {
+                if m2.w_growth_ne0_gibbs > 0.0 {
+                    axes.push((27, m2.w_growth_ne0_gibbs)); // growth.Ne0Gibbs
+                }
+                if m2.w_growth_rate_slide > 0.0 {
+                    axes.push((28, m2.w_growth_rate_slide)); // growth.growthRateSlide
+                }
+            }
+        }
     }
 }
 
@@ -1563,6 +1724,7 @@ fn tree_prior_sampled_params(m2: &Mode2State) -> Vec<f64> {
     match m2.tree_prior_kind {
         TreePriorKind::Coalescent => vec![m2.ne],
         TreePriorKind::Yule => vec![m2.yule_lambda],
+        TreePriorKind::GrowthExp => vec![m2.growth_ne0, m2.growth_rate],
     }
 }
 
@@ -6961,6 +7123,51 @@ impl EngineState {
                 let new_prior = mode2_log_prior(mode2.as_ref().unwrap(), &history.tree);
                 (25, new_prior - cur_prior, true) // gibbs: deterministic accept; prior-change logHR
             }
+            27 => {
+                // growth.Ne0Gibbs (ts/timetree/growth-coalescent.ts Ne0GibbsOperator): kind:'gibbs' —
+                // draws x = 1/Ne0 ~ Gamma(N, B(g)+neHyperRate) (Erlang shape N, WITH reciprocal — like
+                // the coalescent neGibbs, but conditioning on the exp-growth kernel B(g) not S).  N
+                // propose draws.  Ne0 is prior-only ⇒ ΔLL=0; report the growth-density prior change.
+                let cur_prior = mode2_log_prior(mode2.as_ref().unwrap(), &history.tree);
+                let (n_leaves, beta) = {
+                    let m2 = mode2.as_ref().unwrap();
+                    let (n, _internal, intervals) = coalescent_interval_list(&history.tree, &m2.node_times);
+                    (n, exp_growth_b(&intervals, m2.growth_rate) + m2.growth_ne_hyper_rate)
+                };
+                let mut logprod = 0.0f64;
+                for _ in 0..n_leaves {
+                    let mut u = rng.random();
+                    while u <= 0.0 {
+                        u = rng.random();
+                    }
+                    logprod += u.dln();
+                }
+                let x = -logprod / beta;
+                mode2.as_mut().unwrap().growth_ne0 = 1.0 / x;
+                let new_prior = mode2_log_prior(mode2.as_ref().unwrap(), &history.tree);
+                (27, new_prior - cur_prior, true)
+            }
+            28 => {
+                // growth.growthRateSlide (ts/timetree/growth-coalescent.ts GrowthRateSlideOperator):
+                // kind:'mh', ADDITIVE symmetric RW on the SIGNED g: g' = g + exp(logSigma)·Z (Z =
+                // sample_normal, the max-clamp Box-Muller matching TS stdNormal).  σ FIXED at
+                // exp(ln(initialSigma)) (the ln→exp round-trip TS does every propose) — the slide's
+                // adapt guards `if(!isBurnIn) return`, so it never fires at the engine's burnIn=0.  g
+                // is tree-prior-only ⇒ ΔLL=0, op_log_hr=0 (symmetric) ⇒ logAccept = Δ mode2_log_prior.
+                let cur_prior = mode2_log_prior(mode2.as_ref().unwrap(), &history.tree);
+                let sigma = mode2.as_ref().unwrap().growth_slide_sigma.dln().dexp();
+                let g_old = mode2.as_ref().unwrap().growth_rate;
+                let z = sample_normal(rng);
+                mode2.as_mut().unwrap().growth_rate = g_old + sigma * z;
+                let new_prior = mode2_log_prior(mode2.as_ref().unwrap(), &history.tree);
+                let log_accept = new_prior - cur_prior; // op(0) + ΔLL(0) + Δprior
+                let accept_draw = rng.random().dln();
+                let accepted = accept_draw < log_accept && respects_length_cap(history, &caps);
+                if !accepted {
+                    mode2.as_mut().unwrap().growth_rate = g_old; // revert
+                }
+                (28, log_accept, accepted)
+            }
             19 | 20 | 21 | 22 | 23 | 24 => {
                 // Mode-2 dated MH structural moves (ts/timetree/moves.ts).  Each: draw the proposal (in
                 // the EXACT TS rng order), build proposed node_times (+ rates for upDown), re-derive the
@@ -7130,7 +7337,7 @@ impl EngineState {
                     (axis, log_accept, accepted)
                 }
             }
-            _ => unreachable!("term-op axis must be 2/3/4 (indel), 12/13 (+I/+Γ), 14/15 (GTR exch/freq), 16/17 (GY94 ω/κ), or 18-22 (Mode-2 dated)"),
+            _ => unreachable!("term-op axis must be 2/3/4 (indel), 12/13 (+I/+Γ), 14/15 (GTR exch/freq), 16/17 (GY94 ω/κ), 18-24 (Mode-2 dated coalescent/UCLN), 25 (Yule λ), or 27/28 (growth Ne0/g)"),
         }
     }
 
