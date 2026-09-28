@@ -1293,6 +1293,36 @@ pub struct CalibrationSpecWire {
     pub is_root: bool,
 }
 
+/// Port of `ts/timetree/calibration.ts logGamma` — its OWN Lanczos copy, which differs from
+/// `ts/substmodels/gamma.ts` (and thus `gamma::log_gamma`) by ONE f64 op: `t = x + 7.5` (a single add)
+/// vs `z + g + 0.5` (two adds).  Bit-identical to `gamma::log_gamma` at power-of-two-friendly shapes,
+/// but ≤1 ULP different otherwise — so the gamma CALIBRATION family MUST use this form, not
+/// `gamma::log_gamma`, to be bit-identical to `calibrationLogDensity`.  (The divergence cancels in the
+/// chain — `logΓ(shape)` is a shape-only constant — but a faithful port matches the fn exactly.)
+fn calibration_log_gamma(x: f64) -> f64 {
+    const C: [f64; 9] = [
+        0.999_999_999_999_809_93,
+        676.520_368_121_885_1,
+        -1259.139_216_722_402_8,
+        771.323_428_777_653_13,
+        -176.615_029_162_140_59,
+        12.507_343_278_686_905,
+        -0.138_571_095_265_720_12,
+        9.984_369_578_019_571_6e-6,
+        1.505_632_735_149_311_6e-7,
+    ];
+    if x < 0.5 {
+        return (std::f64::consts::PI / (std::f64::consts::PI * x).dsin()).dln() - calibration_log_gamma(1.0 - x);
+    }
+    let x = x - 1.0;
+    let mut a = C[0];
+    let t = x + 7.5; // ← calibration.ts's single-add form (the whole point of this copy)
+    for i in 1..9 {
+        a += C[i] / (x + i as f64);
+    }
+    0.5 * (2.0 * std::f64::consts::PI).dln() + (x + 0.5) * t.dln() - t + a.dln()
+}
+
 /// Port of `calibrationLogDensity` (`\eqref{eq:nodeagecalibration}`): normal scores the age directly
 /// (offset absorbed into the mean); every other family shifts the base onto `y = age − offset ≥ 0`
 /// (below offset ⇒ −∞).  ln2π = (2π).dln(); gamma reuses the shared Lanczos `gamma::log_gamma`.
@@ -1322,7 +1352,7 @@ fn calibration_log_density(age: f64, offset: f64, family: &CalibrationFamily) ->
             if !(y > 0.0) {
                 return f64::NEG_INFINITY;
             }
-            shape * rate.dln() - crate::gamma::log_gamma(shape) + (shape - 1.0) * y.dln() - rate * y
+            shape * rate.dln() - calibration_log_gamma(shape) + (shape - 1.0) * y.dln() - rate * y
         }
         CalibrationFamily::Uniform { width } => {
             if !(y >= 0.0) || !(y <= width) {
@@ -8992,5 +9022,40 @@ mod tests {
             let z = riemann(&|t| coalescent_monophyletic_clade_age_marginal_log_density(n, m, ne, t));
             assert!((z - 1.0).abs() < 0.005, "dp integrate n={n} m={m}: {z}");
         }
+    }
+
+    /// The calibration gamma family uses `calibration_log_gamma` (calibration.ts's `t=x+7.5` Lanczos),
+    /// NOT `gamma::log_gamma` (substmodels' `z+g+0.5`).  Validate: (1) correct logΓ at nice shapes;
+    /// (2) it GENUINELY diverges from gamma::log_gamma somewhere (else reusing gamma::log_gamma would be
+    /// fine and the separate copy is dead) — the adversarial-review canary.
+    #[test]
+    fn calibration_log_gamma_is_calibration_ts_form() {
+        // Analytic logΓ at nice shapes (Lanczos correctness; tolerance absorbs det-vs-native-libm ULP).
+        let pins: [(f64, f64); 6] = [
+            (1.0, 0.0),
+            (2.0, 0.0),
+            (3.0, 2.0_f64.ln()),
+            (4.0, 6.0_f64.ln()),
+            (5.0, 24.0_f64.ln()),
+            (0.5, std::f64::consts::PI.sqrt().ln()),
+        ];
+        for &(x, expect) in &pins {
+            assert!((calibration_log_gamma(x) - expect).abs() < 1e-11, "logGamma({x})");
+        }
+        // The t-grouping (x+7.5 vs z+7.0+0.5) diverges from gamma::log_gamma at full-mantissa shapes
+        // (both use the same det-math ln/sin, so any difference is purely the t reassociation).  Scan
+        // realistic decimal shapes (step 0.01 = a non-dyadic, full-mantissa increment); this confirms
+        // the separate copy is NOT dead — the adversarial-review canary is reachable.
+        let mut diverges = false;
+        let mut i = 51i64;
+        while i < 3000 {
+            let x = i as f64 * 0.01;
+            if calibration_log_gamma(x) != crate::gamma::log_gamma(x) {
+                diverges = true;
+                break;
+            }
+            i += 1;
+        }
+        assert!(diverges, "calibration_log_gamma must differ from gamma::log_gamma at some shape (the t-grouping canary)");
     }
 }
