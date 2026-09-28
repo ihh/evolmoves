@@ -1939,6 +1939,58 @@ fn candidate_logit(scorer: &Option<CarriedClvScorer>, c: &OrientedCandidate, bet
     }
 }
 
+/// A DEGENERATE attachment host for the carried-CLV up-down peel scorer (ts/mcmc-runner.ts
+/// `historyIsAttachDegenerate`): a degree-2 node (a pass-through the contracted-tree peel mis-handles
+/// for a mixture's identity/invariant block) OR a zero-length sequence.  On such a host under a MULTI-class
+/// `sub`, `score_edge`'s peel diverges from the exact per-edge score, so TS `scoreAll` (and the engine
+/// here) fall back to the exact carried logSub.
+fn history_is_attach_degenerate(h: &History) -> bool {
+    for v in get_tree_nodes(&h.tree) {
+        if degree(v, &h.tree) == 2 {
+            return true;
+        }
+    }
+    h.seq_len.values().any(|&l| l == 0)
+}
+
+/// The per-candidate selection logits for a host, matching TS `scoreAll` (ts/mcmc-runner.ts:802):
+/// `β·score_edge` (the carried-CLV peel) UNLESS the sub is multi-class AND the host is degenerate, in which
+/// case the EXACT per-edge carried logSub `β·log_sub_history_mix(build_carried_hprime(...,0.5·ℓ,l_jx))`
+/// (= TS `scoreCarriedEdgeSub` / `pruneGraftCarriedLogSub`).  Single-class / non-degenerate ⇒ the peel ⇒
+/// byte-identical to the pre-fallback path.  Fixes the likelihood-attach +Γ logAttach ~1e-14 (Class F): the
+/// peel-vs-exact gap on a degenerate mixture host that only the LIKELIHOOD selection reaches.
+fn candidate_logits_for_host(
+    host: &History, j: Node, x: Node, cands: &[OrientedCandidate], beta: f64,
+    q: &[f64], pi: &[f64], mix: MixtureCfg,
+) -> Vec<f64> {
+    if !mix.is_trivial() && history_is_attach_degenerate(host) {
+        let l_jx = host.branch_length.get(&make_branch_key(j, x)).copied();
+        cands
+            .iter()
+            .map(|c| {
+                let l_ln = match host.branch_length.get(&make_branch_key(c.l, c.n)) {
+                    Some(&v) => v,
+                    None => return f64::NEG_INFINITY,
+                };
+                let ljx = match l_jx {
+                    Some(v) => v,
+                    None => return f64::NEG_INFINITY,
+                };
+                match build_carried_hprime(c.i, j, x, c.l, c.n, host, 0.5 * l_ln, ljx) {
+                    Some(hp) => {
+                        let s = log_sub_history_mix(&hp, q, pi, mix);
+                        if s.is_finite() { beta * s } else { f64::NEG_INFINITY }
+                    }
+                    None => f64::NEG_INFINITY,
+                }
+            })
+            .collect()
+    } else {
+        let scorer = CarriedClvScorer::new(host, j, x, q, pi, mix);
+        cands.iter().map(|c| candidate_logit(&scorer, c, beta)).collect()
+    }
+}
+
 /// Port of `likelihoodWeightedAttachmentProposal.sample` (ts/mcmc-runner.ts:807): SAME canonical
 /// `j` (1 draw) + `x` (1 draw) picks as the uniform policy, then select the target edge
 /// `∝ exp(β·scoreEdge)` (1 draw).  Returns `None` (with the matching partial rng budget) on a
@@ -1964,8 +2016,7 @@ fn propose_attachment_point_likelihood<R: FnMut() -> f64>(
     if candidates.is_empty() {
         return None;
     }
-    let scorer = CarriedClvScorer::new(history, j, x, q, pi, mix);
-    let log_ws: Vec<f64> = candidates.iter().map(|c| candidate_logit(&scorer, c, beta)).collect();
+    let log_ws: Vec<f64> = candidate_logits_for_host(history, j, x, &candidates, beta, q, pi, mix);
     let idx = pick_proportional_log(rng, &log_ws);
     if idx < 0 {
         return None; // no scorable candidate
@@ -1989,8 +2040,7 @@ fn attach_log_hr_likelihood(
     let mut neigh_f = neighbours_of(j, &history.tree);
     neigh_f.sort_unstable();
     let fwd_cands = enumerate_attachment_candidates(&history.tree, j, x, &neigh_f);
-    let scorer_f = CarriedClvScorer::new(history, j, x, q, pi, mix);
-    let fwd_ls: Vec<f64> = fwd_cands.iter().map(|c| candidate_logit(&scorer_f, c, beta)).collect();
+    let fwd_ls: Vec<f64> = candidate_logits_for_host(history, j, x, &fwd_cands, beta, q, pi, mix);
     let ln_key = make_branch_key(l, n);
     let fwd_idx = match fwd_cands.iter().position(|c| c.target_branch == ln_key) {
         Some(ix) => ix,
@@ -2001,8 +2051,7 @@ fn attach_log_hr_likelihood(
     let mut neigh_r = neighbours_of(m, &h_prime.tree);
     neigh_r.sort_unstable();
     let rev_cands = enumerate_attachment_candidates(&h_prime.tree, m, x, &neigh_r);
-    let scorer_r = CarriedClvScorer::new(h_prime, m, x, q, pi, mix);
-    let rev_ls: Vec<f64> = rev_cands.iter().map(|c| candidate_logit(&scorer_r, c, beta)).collect();
+    let rev_ls: Vec<f64> = candidate_logits_for_host(h_prime, m, x, &rev_cands, beta, q, pi, mix);
     let ik_key = make_branch_key(i, k);
     let rev_idx = match rev_cands.iter().position(|c| c.target_branch == ik_key) {
         Some(ix) => ix,
