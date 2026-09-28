@@ -47,7 +47,7 @@ Move a doc onward **as its status changes** (don't let completed work pile up in
 or applied amendments in `proposals/`), prefer `git mv`, and **fix its in-repo path
 references** (grep `doc/`, `CLAUDE.md`, `README.md`, code comments) when you move it.
 
-## Current state (last updated 2026-09-26)
+## Current state (last updated 2026-09-28)
 
 The MCMC kernel is validated and the fast suite (`npm test`) is fully green (~3091 tests / 329 suites, ~5 min; `ledger-dynamodb-store` skips all its tests and can keep jest from exiting — kill it if the summary never prints).
 Four env-dependent suites are now EXCLUDED from the default run (they failed on optional setup, never on kernel
@@ -355,6 +355,20 @@ Recent landmarks (do **not** re-open these as if open — they are done):
   `engine_prior`; F (1.07e-14, cf332cf3) the likelihood-attach carried-CLV `score_edge` used the peel on
   DEGENERATE multi-class hosts where TS `scoreAll` falls back to the EXACT carried logSub — fixed by
   porting `history_is_attach_degenerate` + the exact fallback into the selection + logAttach.
+- **★ GY94-M0 (Goldman-Yang codon) engine ω/κ sampling — SHIPPED bit-identical (2026-09-28, commit
+  40963eb0, rust-port.md §18.1).** `rust/src/codon.rs` (61 sense codons KGH07 + genetic code + single-nt
+  connectivity + `build_gy94_rate_matrix`, reversible/unit-rate; 3 cargo tests) + `engine.rs` `Gy94Model`
+  (q derived from ω/κ rebuilt on accept, pi=codon_freqs fixed) + ω/κ multiplicative log-slides (TERM ops,
+  σ round-tripped via detm ⇒ matches TS `ScalarLogSlideOperator`). Gates (`engine-logsub-parity`):
+  gy94-matrix / gy94-basic (N=120>iter-99) / gy94-fastpath (reattachMtm-L+alignBranch+ω) — **all
+  0.00e+0**, final ω/BL/MSA bit-identical. **Two real bugs fixed en route:** (1) `carried-clv.ts
+  logExpMatrixBlocks` bare `log(v)`→NaN for tiny-negative reversible-eigensolve exp off-diagonals (61-codon
+  Q at t~1e-4) ⇒ spurious NoTracebackPath in the reattach edge-peel; now `log(max(v,0))` (bit-identical for
+  positive v ⇒ +Γ unchanged). (2) the align/reattach PROPOSAL emission is scored at `params.sub` — BASE for
+  a factor-override (GY94 ω not folded) but CURRENT for a folded model (GTR/+Γ via `tkf92ParamsFromState`);
+  engine `prop_q = gy94.is_some()?scorer_q(base):q(current)` for the proposal, current `q` for the target.
+  Phase-2 (Ian-approved, deferred): unify on sampled-params proposals via `override.proposalSub`
+  ([[align-proposal-base-vs-current-sub]]; `doc/findings/align-proposal-emission-matrix-override-vs-folded-2026-09-28.md`).
 - **Remaining P2:** the carried-CLV peel's degree-2 invariant-block ROOT-CAUSE repair (a
   perf-recovery — Class F makes the ENGINE bit-identical by ALSO disabling the peel on degenerate hosts,
   matching TS; the peel-repair-so-the-fallback-isn't-needed is the deferred perf item); non-default

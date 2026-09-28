@@ -1254,8 +1254,24 @@ each have too few consumers to justify speculative generality. The per-arm runMC
 (`engine-logsub-parity.test.ts` pattern) stays the validation spine; each NEW plugin needs a fresh
 Rust==TS parity gate (the existing `_stat_db_*` are TS-correctness gates, not Rust-parity).
 
-### ★ FIRST CHUNK — GY94-M0 (Goldman-Yang codon) + the SubstitutionFactor seam + codon tables
-`ts/substmodels/goldman-yang.ts` (+ `codon.ts`): port the codon alphabet (61 sense codons KGH07 order +
+### ★ FIRST CHUNK — GY94-M0 (Goldman-Yang codon) + the SubstitutionFactor seam + codon tables — SHIPPED (2026-09-28, commit 40963eb0)
+`rust/src/codon.rs` (61 codons KGH07 + genetic code + single-nt connectivity + `build_gy94_rate_matrix`,
+reversible/unit-rate, 3 cargo tests) + `engine.rs` `Gy94Model` (q derived from ω/κ rebuilt on accept, pi
+fixed) + ω/κ multiplicative log-slides as TERM ops (σ round-tripped via detm ⇒ matches TS
+`ScalarLogSlideOperator`). Gates (`engine-logsub-parity`): gy94-matrix / gy94-basic (N=120>iter-99) /
+gy94-fastpath (reattach-L+alignBranch+ω) — **all 0.00e+0**, final ω/BL/MSA bit-identical. ω/κ σ-adapt is a
+no-op at burnIn=0 (guarded, matches engine); burnIn>0 deferred. **Two real bugs found + fixed en route:**
+(1) `carried-clv.ts logExpMatrixBlocks` bare `log(v)`→NaN for tiny-negative reversible-eigensolve exp
+off-diagonals (61-codon Q at t~1e-4) ⇒ spurious NoTracebackPath in the reattach edge-peel; now
+`log(max(v,0))` (bit-identical to old for positive v ⇒ +Γ unchanged; NOT rerouted through `logExpBlocks` —
+its in-Rust `ln` flips +Γ decisions). (2) the align/reattach PROPOSAL emission must be scored at
+`params.sub` — BASE for a factor-override (GY94 ω not folded), CURRENT for a folded model (GTR/+Γ via
+`tkf92ParamsFromState`); engine now uses `prop_q = gy94.is_some()?scorer_q(base):q(current)` for the
+proposal while the TARGET uses current `q`. The ω-gap cancels in `log_h2−log_h1` to a ~1e-14 last-ULP.
+**Phase-2 (Ian-approved, deferred):** unify on sampled-params proposals via an optional `override.proposalSub`
+hook (see `doc/findings/align-proposal-emission-matrix-override-vs-folded-2026-09-28.md`).
+
+Original plan (kept for the sequence): `ts/substmodels/goldman-yang.ts` (+ `codon.ts`): port the codon alphabet (61 sense codons KGH07 order +
 standard genetic code + single-nt-neighbour/synonymy tables), `buildGY94RateMatrix`
 (`Q_ij = π_j·(ts?κ:1)·(syn?1:ω)`, unit-rate-normalised), the `SubstitutionFactor` seam behind
 `engine_likelihood`, and the ω/κ multiplicative log-slides (shape-identical to the existing indel-κ arm ⇒
