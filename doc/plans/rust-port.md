@@ -946,7 +946,15 @@ every move's leaf CLVs correctly (empty CSR ⇒ canonical broadcast ⇒ byte-ide
 NOT silent-wrong): (1) a BlockyRateMatrix whose C blocks are DIFFERENT generators (`mix.*` C-mixture /
 CAT-GTR, per-class π_c) — future step 10; (2) NON-reversible Q — bit-identity to TS `math.expm`
 (mathjs LU-inverse partial-pivoting) is infeasible AND no production model triggers it, so it is a
-release GATE (the reversibility assert promoted to a boundary reject / TS route), not a port.
+release GATE, not a port (§27c, SHIPPED): `ReversibleExp::new` (matexp.rs) computes the
+pre-symmetrisation asymmetry `max|S_ij − S_ji|` and `assert!`s (RELEASE-active, not `debug_assert`)
+it is `≤ 1e-6·(max|S|+1)`, so a genuinely non-reversible Q PANICS loudly instead of being silently
+force-symmetrised into a wrong `exp(Q·t)`.  A reversible Q (detailed balance) is symmetric to ~1e-14
+relative, so the gate is INERT for every supported generator (JC/GTR/protein/GY94/ECM/MutSel + their
++Γ/+I/+I+Γ rate-scaled block copies).  Non-reversible generators (mascot / Lemey trait CTMC) route to
+the TS fallback BEFORE the engine peel (engine.rs), so they never reach here in a correct run — the
+assert is the backstop for that invariant.  Cargo gates: `matexp::tests::reversible_q_accepted_and_stochastic`
+(inert + stochastic rows) + `matexp::tests::non_reversible_q_rejected` (`#[should_panic]`).
 
 Faithful with no findings: the numeric kernels (sample_paths/log_sampled_paths_prob,
 sample_midpoint, triad, smide/align/gap traceback, log_sub/log_indel/root_pswm, BuildMSA + history

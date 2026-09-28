@@ -59,6 +59,35 @@ impl ReversibleExp {
                 s[(i, j)] = d_half[i] * q[(i, j)] * d_inv_half[j];
             }
         }
+        // §27c RELEASE GATE — reject a genuinely NON-reversible Q loudly instead of silently
+        // force-symmetrising it (below) into a WRONG exp.  For a reversible Q (detailed balance
+        // π_i Q_ij = π_j Q_ji) `S = D^{½} Q D^{-½}` is symmetric to rounding (~1e-14 relative);
+        // a non-reversible Q leaves an O(1) asymmetry.  A 1e-6 relative threshold cleanly separates
+        // the two, so this is INERT for every supported generator (JC/GTR/protein/GY94/ECM/MutSel +
+        // their +Γ/+I/+I+Γ rate-scaled block copies — all reversible w.r.t. π by construction) yet
+        // catches a mis-wire.  Non-reversible generators (mascot / Lemey trait CTMC) are routed to the
+        // TS fallback BEFORE the engine peel (engine.rs), so they never reach here in a correct run;
+        // this assert is the backstop for that invariant (bit-identity to TS `math.expm` on a
+        // non-reversible Q is infeasible + no production model triggers it — a GATE, not a port).
+        {
+            let mut max_asym = 0.0_f64;
+            let mut max_abs = 0.0_f64;
+            for i in 0..n {
+                for j in 0..n {
+                    let a = s[(i, j)].abs();
+                    if a > max_abs { max_abs = a; }
+                    let d = (s[(i, j)] - s[(j, i)]).abs();
+                    if d > max_asym { max_asym = d; }
+                }
+            }
+            assert!(
+                max_asym <= 1e-6 * (max_abs + 1.0),
+                "ReversibleExp: Q is not reversible w.r.t. pi (max |S_ij - S_ji| = {max_asym:.3e}, \
+                 scale = {max_abs:.3e}); the reversible eigensolver would silently force-symmetrise it \
+                 into a WRONG exp(Q*t). Non-reversible generators (mascot / trait CTMC) must route to \
+                 the TS fallback, not the Rust engine peel."
+            );
+        }
         for i in 0..n {
             for j in (i + 1)..n {
                 let m = 0.5 * (s[(i, j)] + s[(j, i)]);
@@ -120,5 +149,39 @@ impl ReversibleExp {
     /// Matrix dimension (number of states).
     pub fn size(&self) -> usize {
         self.n
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A reversible 2-state Q (detailed balance π_i Q_ij = π_j Q_ji) is ACCEPTED — the §27c gate is
+    /// inert for a legitimate generator, and `exp_at` is a stochastic matrix (rows sum to 1).
+    #[test]
+    fn reversible_q_accepted_and_stochastic() {
+        // π = [0.3, 0.7]; pick Q so that π_0·Q_01 = π_1·Q_10: Q_01 = 0.7·c, Q_10 = 0.3·c (c = rate).
+        let c = 2.0;
+        let q = DMatrix::from_row_slice(2, 2, &[-(0.7 * c), 0.7 * c, 0.3 * c, -(0.3 * c)]);
+        let pi = [0.3_f64, 0.7];
+        let re = ReversibleExp::new(&q, &pi);
+        for &t in &[0.0_f64, 0.1, 0.7, 3.0] {
+            let p = re.exp_at(t);
+            for i in 0..2 {
+                let row: f64 = (0..2).map(|j| p[(i, j)]).sum();
+                assert!((row - 1.0).abs() < 1e-12, "row {i} sum {row} at t={t}");
+            }
+        }
+    }
+
+    /// §27c RELEASE GATE — a genuinely NON-reversible Q must PANIC in `ReversibleExp::new`, not be
+    /// silently force-symmetrised into a wrong exp.  Here π = [0.5, 0.5] but Q_01 ≠ Q_10, so
+    /// π_0·Q_01 = 0.5 ≠ 1.0 = π_1·Q_10 (S has an O(1) asymmetry, |S_01 − S_10| = 1).
+    #[test]
+    #[should_panic(expected = "not reversible")]
+    fn non_reversible_q_rejected() {
+        let q = DMatrix::from_row_slice(2, 2, &[-1.0, 1.0, 2.0, -2.0]);
+        let pi = [0.5_f64, 0.5];
+        let _ = ReversibleExp::new(&q, &pi); // must panic before the eigensolve
     }
 }
