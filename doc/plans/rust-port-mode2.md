@@ -28,8 +28,8 @@ moves query, and (ii) the leading term-op slots in selectMove order.
 
 ## Increments (each a bit-identically-gateable commit; reduction anchors land before consumers)
 1. **UCLN gate** — DONE (0cb8c2f0).
-2. **Tree-prior seam** (CHEAP refactor, the crux) — `TreePriorWire` enum + `tree_prior_log_density` dispatch + generalized term-op scheduling. Gate: coalescent+strict / coalescent+UCLN byte-IDENTICAL after refactor.
-3. **Yule** (CHEAP) — `(N−2)logλ − λ·treeLen` (ascending-BranchKey sum) + λ Erlang-Gibbs (shape N−1, no reciprocal).
+2. **Tree-prior seam** (CHEAP refactor, the crux) — DONE (19cd792a). `TreePriorKind` discriminant + `tree_prior_log_density` / `tree_prior_op_weight` / `push_tree_prior_ops` dispatch (Coalescent arm = pre-seam body verbatim; `#[serde(default)]` ⇒ Coalescent). Full parity 212/212 byte-identical.
+3. **Yule** (CHEAP) — DONE. `TreePriorKind::Yule` + flat `yule_*` wire/state; `yule_tree_stats` (ascending-BranchKey treeLen) / `yule_log_density` `(N−2)lnλ−λL` / `yule_lambda_log_prior` / `root_age_log_prior` (all `.dln()`); `tree_prior_log_density` branches sampled (density+λ-prior+rootAge-prior) vs fixed-λ (density+rootAge-prior, no λ-prior — mirrors `constantCoalescentTermFixedNe`); run_move arm 25 `yule.lambdaGibbs` (Erlang shape max(1,N−1), rate treeLen+λrate, NO reciprocal); `MoveChainOut.final_tree_prior_params` (Coalescent=[Ne], Yule=[λ]). Gate: dated Yule×strict over 4/6/8×DNA/protein vs runMCMC, maxHRΔ=0.00e+0, final λ bit-identical (code 25 fires 5–7×/chain).
 4. **Growth-coalescent exp** (CHEAP, strongest anchor: g=0 ⇒ bit-identical to shipped coalescent) — `expGrowthB`, Ne0 Erlang-Gibbs (shape N, reciprocal), additive g-slide (adapts, N=120 gate).
 5. **Growth-coalescent logistic** (CHEAP) — `expm1`-stable interval integral; N0/K mult slides + g additive.
 6. **crBD** (CHEAP-MED, introduces mult+logit slides + adaptation) — reparam (d,ε), `bdP0/bdLogP1`; anchor μ=0,ρ=1,survival=false ⇒ origin-Yule.

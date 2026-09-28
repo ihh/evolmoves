@@ -1160,6 +1160,8 @@ pub fn parse_gy94_model_json(s: &str) -> Option<Gy94Model> {
 pub enum TreePriorKind {
     #[default]
     Coalescent,
+    /// Yule pure-birth diversification prior (`ts/timetree/yule.ts`, `\secref{yuleprior}`).
+    Yule,
 }
 
 /// Wire form of the Mode-2 config + initial state (JSON across the wasm boundary).
@@ -1205,6 +1207,22 @@ pub struct Mode2Wire {
     pub w_clock_rate_slide: f64,
     #[serde(default)]
     pub w_clock_rate_swap: f64,
+    // --- Yule tree prior (tree_prior_kind = "yule"); flat params, read only by the Yule arm. ---
+    /// Resident birth rate λ (resampled by yule.lambdaGibbs when sample_yule_lambda).
+    #[serde(default)]
+    pub yule_lambda: f64,
+    /// true ⇒ yuleTerm (sampled λ + λ~Exp hyperprior + the lambdaGibbs op); false ⇒ fixed λ.
+    #[serde(default)]
+    pub sample_yule_lambda: bool,
+    /// `λ ~ Exp(yule_lambda_prior_rate)` hyperprior rate (also the Erlang-Gibbs prior rate).
+    #[serde(default)]
+    pub yule_lambda_prior_rate: f64,
+    /// `t_root ~ Exp(yule_root_age_prior_rate)` root-age hyperprior rate (fixes the height scale).
+    #[serde(default)]
+    pub yule_root_age_prior_rate: f64,
+    /// yule.lambdaGibbs selection weight (0 ⇒ absent from the pool).
+    #[serde(default)]
+    pub w_yule_lambda_gibbs: f64,
 }
 
 /// Resident Mode-2 state (the source of truth; `history.branch_length` is derived from it).
@@ -1230,6 +1248,11 @@ pub struct Mode2State {
     pub clock_rate_log_scale_bound: f64,
     pub w_clock_rate_slide: f64,
     pub w_clock_rate_swap: f64,
+    pub yule_lambda: f64,
+    pub sample_yule_lambda: bool,
+    pub yule_lambda_prior_rate: f64,
+    pub yule_root_age_prior_rate: f64,
+    pub w_yule_lambda_gibbs: f64,
 }
 
 pub fn parse_mode2_json(s: &str) -> Option<Mode2State> {
@@ -1266,6 +1289,11 @@ pub fn parse_mode2_json(s: &str) -> Option<Mode2State> {
         clock_rate_log_scale_bound: w.clock_rate_log_scale_bound,
         w_clock_rate_slide: w.w_clock_rate_slide,
         w_clock_rate_swap: w.w_clock_rate_swap,
+        yule_lambda: w.yule_lambda,
+        sample_yule_lambda: w.sample_yule_lambda,
+        yule_lambda_prior_rate: w.yule_lambda_prior_rate,
+        yule_root_age_prior_rate: w.yule_root_age_prior_rate,
+        w_yule_lambda_gibbs: w.w_yule_lambda_gibbs,
     })
 }
 
@@ -1349,6 +1377,63 @@ fn ne_hyper_log_prior(ne: f64, rate: f64) -> f64 {
     rate.dln() - rate / ne - 2.0 * ne.dln()
 }
 
+/// Port of `ts/timetree/yule.ts yuleTreeStats`: N = #leaves (degree ≤ 1), treeLen = Σ_branches
+/// |t_i − t_j| summed in ASCENDING BranchKey order (ledger reproducibility — the f64 sum is
+/// order-dependent), rootAge = max node time.  A negative branch duration surfaces via the abs()
+/// (still ≥ 0); TS's NaN-guard is subsumed by `yule_log_density`'s finiteness checks.
+fn yule_tree_stats(tree: &Tree, node_times: &FxHashMap<Node, f64>) -> (usize, f64, f64) {
+    let mut n = 0usize;
+    let mut root_age = 0.0f64;
+    // Leaf count + root age: membership/max only ⇒ enumeration order irrelevant.
+    for &node in get_tree_nodes(tree).iter() {
+        if degree(node, tree) <= 1 {
+            n += 1;
+        }
+        let t = *node_times.get(&node).expect("yule: missing age for node");
+        if t > root_age {
+            root_age = t;
+        }
+    }
+    // treeLen: ascending-BranchKey sum, matching TS `[...tree].sort((a,b)=>a−b)`.
+    let mut keys: Vec<BranchKey> = tree.iter().copied().collect();
+    keys.sort_unstable();
+    let mut tree_len = 0.0f64;
+    for bk in keys {
+        let (i, j) = parse_branch(bk);
+        let ti = *node_times.get(&i).expect("yule: missing age for node");
+        let tj = *node_times.get(&j).expect("yule: missing age for node");
+        tree_len += (ti - tj).abs();
+    }
+    (n, tree_len, root_age)
+}
+
+/// Port of `yuleLogDensity`: `(N−2)·ln(λ) − λ·treeLen` (data part, no hyperpriors).
+fn yule_log_density(n: usize, tree_len: f64, lambda: f64) -> f64 {
+    if !(lambda > 0.0) || !lambda.is_finite() {
+        return f64::NEG_INFINITY;
+    }
+    if !(tree_len >= 0.0) || !tree_len.is_finite() {
+        return f64::NEG_INFINITY;
+    }
+    (n as f64 - 2.0) * lambda.dln() - lambda * tree_len
+}
+
+/// Port of `rootAgeLogPrior`: `t_root ~ Exp(rate)` = `ln(rate) − rate·rootAge`.
+fn root_age_log_prior(root_age: f64, rate: f64) -> f64 {
+    if !(root_age >= 0.0) || !root_age.is_finite() {
+        return f64::NEG_INFINITY;
+    }
+    rate.dln() - rate * root_age
+}
+
+/// Port of `lambdaLogPrior`: `λ ~ Exp(rate)` = `ln(rate) − rate·λ`.
+fn yule_lambda_log_prior(lambda: f64, rate: f64) -> f64 {
+    if !(lambda > 0.0) || !lambda.is_finite() {
+        return f64::NEG_INFINITY;
+    }
+    rate.dln() - rate * lambda
+}
+
 /// Port of `ts/timetree/clocks.ts lognormalLogDensity`: `log x ~ N(M, σ²)` ⇒
 /// `−ln(x) − ln(σ) − ½ln(2π) − ½·((ln x − M)/σ)²`. Exact TS op order.
 fn lognormal_log_density(x: f64, m: f64, sigma: f64) -> f64 {
@@ -1415,6 +1500,19 @@ fn tree_prior_log_density(m2: &Mode2State, tree: &Tree) -> f64 {
             }
             coal
         }
+        TreePriorKind::Yule => {
+            let (n, tree_len, root_age) = yule_tree_stats(tree, &m2.node_times);
+            if m2.sample_yule_lambda {
+                // yuleTerm.logProb = yuleLogDensity + lambdaLogPrior + rootAgeLogPrior (this sum order).
+                yule_log_density(n, tree_len, m2.yule_lambda)
+                    + yule_lambda_log_prior(m2.yule_lambda, m2.yule_lambda_prior_rate)
+                    + root_age_log_prior(root_age, m2.yule_root_age_prior_rate)
+            } else {
+                // yuleTermFixedLambda.logProb = yuleLogDensity + rootAgeLogPrior — NO λ-prior (λ is a
+                // FIXED constant, not a random variable), mirroring constantCoalescentTermFixedNe.
+                yule_log_density(n, tree_len, m2.yule_lambda) + root_age_log_prior(root_age, m2.yule_root_age_prior_rate)
+            }
+        }
     }
 }
 
@@ -1426,6 +1524,13 @@ fn tree_prior_op_weight(m2: &Mode2State) -> f64 {
         TreePriorKind::Coalescent => {
             if m2.sample_ne {
                 m2.w_ne_gibbs
+            } else {
+                0.0
+            }
+        }
+        TreePriorKind::Yule => {
+            if m2.sample_yule_lambda {
+                m2.w_yule_lambda_gibbs
             } else {
                 0.0
             }
@@ -1443,6 +1548,21 @@ fn push_tree_prior_ops(m2: &Mode2State, axes: &mut Vec<(u8, f64)>) {
                 axes.push((18, m2.w_ne_gibbs));
             }
         }
+        TreePriorKind::Yule => {
+            // yule.lambdaGibbs(25) — only when the sampled-λ variant AND weight>0.
+            if m2.sample_yule_lambda && m2.w_yule_lambda_gibbs > 0.0 {
+                axes.push((25, m2.w_yule_lambda_gibbs));
+            }
+        }
+    }
+}
+
+/// The active tree prior's resident sampled scalar param(s), for the `final_tree_prior_params`
+/// parity read-out — dispatched.  Coalescent = [Ne], Yule = [λ].
+fn tree_prior_sampled_params(m2: &Mode2State) -> Vec<f64> {
+    match m2.tree_prior_kind {
+        TreePriorKind::Coalescent => vec![m2.ne],
+        TreePriorKind::Yule => vec![m2.yule_lambda],
     }
 }
 
@@ -6064,6 +6184,10 @@ pub struct MoveChainOut {
     pub final_node_times: Option<Vec<(Node, f64)>>,
     pub final_clock_rates: Option<Vec<(Node, Node, f64)>>,
     pub final_ne: Option<f64>,
+    /// The active tree prior's sampled scalar param(s) (Mode-2 only; empty in Mode-1) — Coalescent
+    /// = [Ne], Yule = [λ], future priors their sampled vector.  Reported for parity vs the runner's
+    /// tree-prior slot (e.g. `yule.lambda`).  (final_ne stays for the coalescent-specific gates.)
+    pub final_tree_prior_params: Vec<f64>,
 }
 
 /// A RESIDENT engine state — `History` + RNG + model params + the current logL — kept
@@ -6811,6 +6935,32 @@ impl EngineState {
                 let new_prior = mode2_log_prior(mode2.as_ref().unwrap(), &history.tree);
                 (18, new_prior - cur_prior, true) // gibbs: deterministic accept; report the prior-change logHR
             }
+            25 => {
+                // yule.lambdaGibbs (ts/timetree/yule.ts LambdaGibbsOperator): kind:'gibbs' — draws
+                // λ ~ Gamma(max(1, N−1), treeLen + lambdaPriorRate) as an Erlang (NO reciprocal — unlike
+                // neGibbs which draws 1/Ne then inverts).  max(1, N−1) propose draws (+ rare u≤0 retries),
+                // matching TS `drawErlang(Math.max(1, N−1), treeLen + rate)` EXACTLY.  λ is a prior-only
+                // param ⇒ ΔLL = 0 (history unchanged); report the (yule + λ-prior) prior change.
+                let cur_prior = mode2_log_prior(mode2.as_ref().unwrap(), &history.tree);
+                let (n_leaves, beta) = {
+                    let m2 = mode2.as_ref().unwrap();
+                    let (n, tl, _) = yule_tree_stats(&history.tree, &m2.node_times);
+                    (n, tl + m2.yule_lambda_prior_rate) // Erlang rate = treeLen + lambdaPriorRate
+                };
+                let k = ((n_leaves as i64) - 1).max(1) as usize;
+                let mut logprod = 0.0f64;
+                for _ in 0..k {
+                    let mut u = rng.random();
+                    while u <= 0.0 {
+                        u = rng.random();
+                    }
+                    logprod += u.dln();
+                }
+                let lambda = -logprod / beta;
+                mode2.as_mut().unwrap().yule_lambda = lambda;
+                let new_prior = mode2_log_prior(mode2.as_ref().unwrap(), &history.tree);
+                (25, new_prior - cur_prior, true) // gibbs: deterministic accept; prior-change logHR
+            }
             19 | 20 | 21 | 22 | 23 | 24 => {
                 // Mode-2 dated MH structural moves (ts/timetree/moves.ts).  Each: draw the proposal (in
                 // the EXACT TS rng order), build proposed node_times (+ rates for upDown), re-derive the
@@ -7042,17 +7192,17 @@ pub fn engine_move_chain(
     final_seqs.sort_unstable_by_key(|&(n, _)| n);
     let mut final_edges: Vec<[Node; 2]> = s.history.tree.iter().map(|&bk| { let (a, b) = parse_branch(bk); [a, b] }).collect();
     final_edges.sort_unstable();
-    let (final_node_times, final_clock_rates, final_ne) = match &s.mode2 {
+    let (final_node_times, final_clock_rates, final_ne, final_tree_prior_params) = match &s.mode2 {
         Some(m2) => {
             let mut nt: Vec<(Node, f64)> = m2.node_times.iter().map(|(&n, &t)| (n, t)).collect();
             nt.sort_unstable_by_key(|&(n, _)| n);
             let mut cr: Vec<(Node, Node, f64)> = m2.clock_rates.iter().map(|(&bk, &rate)| { let (lo, hi) = parse_branch(bk); (lo, hi, rate) }).collect();
             cr.sort_unstable_by_key(|&(a, b, _)| (a, b));
-            (Some(nt), Some(cr), Some(m2.ne))
+            (Some(nt), Some(cr), Some(m2.ne), tree_prior_sampled_params(m2))
         }
-        None => (None, None, None),
+        None => (None, None, None, Vec::new()),
     };
-    MoveChainOut { trace, final_branch_lengths: s.branch_lengths_sorted(), final_indel_rates: [s.lambda, s.mu, s.r], final_pairwise, final_sub_mix: [s.sub.mix.p_inv, s.sub.mix.gamma_alpha], final_gtr, final_gy94, final_seqs, final_edges, final_node_times, final_clock_rates, final_ne }
+    MoveChainOut { trace, final_branch_lengths: s.branch_lengths_sorted(), final_indel_rates: [s.lambda, s.mu, s.r], final_pairwise, final_sub_mix: [s.sub.mix.p_inv, s.sub.mix.gamma_alpha], final_gtr, final_gy94, final_seqs, final_edges, final_node_times, final_clock_rates, final_ne, final_tree_prior_params }
 }
 
 #[cfg(test)]
