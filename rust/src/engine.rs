@@ -1180,11 +1180,19 @@ pub enum TreePriorKind {
     /// Birth-death SIR (`ts/timetree/bdsir.ts`, `\secref{bdsir}`): the skyline with per-interval R_e
     /// PINNED by a deterministic SIR RK4 solve; free scalars R_0, δ, s, N (I0=1 fixed).
     Bdsir,
+    /// PhyDyn (`ts/timetree/phydyn.ts`, `\secref{phydyn}`): the SIR COALESCENT (Volz) — a deterministic
+    /// SIR pins Ne(age)=N·I/(2β·S); δ≡γ PURE RECOVERY (no ψ, no sampling s); origin SAMPLED above the root.
+    Phydyn,
 }
 
 /// serde default for `bdsir_substeps`: −1 ⇒ None (TS `undefined` ⇒ `20·L`); any ≥0 ⇒ Some(v).  A plain
 /// `#[serde(default)]` would give 0, mapping "omitted" → `max(200,0)=200` (wrong for L>10) — the sentinel canary.
 fn bdsir_substeps_default() -> i64 {
+    -1
+}
+
+/// serde default for `phydyn_substeps`: −1 ⇒ None ⇒ `phydyn_substeps_for` (TS `undefined` ⇒ `subStepsFor`).
+fn phydyn_substeps_default() -> i64 {
     -1
 }
 
@@ -1802,6 +1810,43 @@ pub struct Mode2Wire {
     pub w_bdsir_s_slide: f64,
     #[serde(default)]
     pub w_bdsir_n_slide: f64,
+    // --- PhyDyn (tree_prior_kind = "phydyn"); SIR-coalescent Ne pinned by RK4 + hazard accumulator. ---
+    #[serde(default)]
+    pub phydyn_r0: f64,
+    #[serde(default)]
+    pub phydyn_gamma: f64,
+    #[serde(default)]
+    pub phydyn_origin: f64, // SAMPLED scalar strictly above the root
+    #[serde(default)]
+    pub phydyn_n: f64,
+    #[serde(default)]
+    pub sample_phydyn: bool,
+    #[serde(default)]
+    pub sample_phydyn_n: bool,
+    #[serde(default = "phydyn_substeps_default")]
+    pub phydyn_substeps: i64, // −1 ⇒ None ⇒ phydyn_substeps_for
+    #[serde(default)]
+    pub phydyn_r0_log_mean: f64,
+    #[serde(default)]
+    pub phydyn_r0_log_sd: f64,
+    #[serde(default)]
+    pub phydyn_gamma_prior_rate: f64,
+    #[serde(default)]
+    pub phydyn_origin_prior_rate: f64,
+    #[serde(default)]
+    pub phydyn_n_log_mean: f64,
+    #[serde(default)]
+    pub phydyn_n_log_sd: f64,
+    #[serde(default)]
+    pub phydyn_slide_sigma: f64,
+    #[serde(default)]
+    pub w_phydyn_r0_slide: f64,
+    #[serde(default)]
+    pub w_phydyn_gamma_slide: f64,
+    #[serde(default)]
+    pub w_phydyn_origin_slide: f64,
+    #[serde(default)]
+    pub w_phydyn_n_slide: f64,
 }
 
 /// Resident Mode-2 state (the source of truth; `history.branch_length` is derived from it).
@@ -1901,6 +1946,24 @@ pub struct Mode2State {
     pub w_bdsir_delta_slide: f64,
     pub w_bdsir_s_slide: f64,
     pub w_bdsir_n_slide: f64,
+    pub phydyn_r0: f64,
+    pub phydyn_gamma: f64,
+    pub phydyn_origin: f64,
+    pub phydyn_n: f64,
+    pub sample_phydyn: bool,
+    pub sample_phydyn_n: bool,
+    pub phydyn_substeps: i64,
+    pub phydyn_r0_log_mean: f64,
+    pub phydyn_r0_log_sd: f64,
+    pub phydyn_gamma_prior_rate: f64,
+    pub phydyn_origin_prior_rate: f64,
+    pub phydyn_n_log_mean: f64,
+    pub phydyn_n_log_sd: f64,
+    pub phydyn_slide_sigma: f64,
+    pub w_phydyn_r0_slide: f64,
+    pub w_phydyn_gamma_slide: f64,
+    pub w_phydyn_origin_slide: f64,
+    pub w_phydyn_n_slide: f64,
 }
 
 pub fn parse_mode2_json(s: &str) -> Option<Mode2State> {
@@ -2038,6 +2101,24 @@ pub fn parse_mode2_json(s: &str) -> Option<Mode2State> {
         w_bdsir_delta_slide: w.w_bdsir_delta_slide,
         w_bdsir_s_slide: w.w_bdsir_s_slide,
         w_bdsir_n_slide: w.w_bdsir_n_slide,
+        phydyn_r0: w.phydyn_r0,
+        phydyn_gamma: w.phydyn_gamma,
+        phydyn_origin: w.phydyn_origin,
+        phydyn_n: w.phydyn_n,
+        sample_phydyn: w.sample_phydyn,
+        sample_phydyn_n: w.sample_phydyn_n,
+        phydyn_substeps: w.phydyn_substeps,
+        phydyn_r0_log_mean: w.phydyn_r0_log_mean,
+        phydyn_r0_log_sd: w.phydyn_r0_log_sd,
+        phydyn_gamma_prior_rate: w.phydyn_gamma_prior_rate,
+        phydyn_origin_prior_rate: w.phydyn_origin_prior_rate,
+        phydyn_n_log_mean: w.phydyn_n_log_mean,
+        phydyn_n_log_sd: w.phydyn_n_log_sd,
+        phydyn_slide_sigma: w.phydyn_slide_sigma,
+        w_phydyn_r0_slide: w.w_phydyn_r0_slide,
+        w_phydyn_gamma_slide: w.w_phydyn_gamma_slide,
+        w_phydyn_origin_slide: w.w_phydyn_origin_slide,
+        w_phydyn_n_slide: w.w_phydyn_n_slide,
     })
 }
 
@@ -2882,6 +2963,163 @@ fn bdsir_log_density(r0: f64, delta: f64, s_prop: f64, n: f64, i0: f64, change_t
     }
 }
 
+// --- PhyDyn (SIR COALESCENT, Volz; `ts/timetree/phydyn.ts`, `\secref{phydyn}`) --------------------
+// The coalescent analog of BDSIR: a deterministic SIR pins Ne(age)=N·I(origin−age)/(2β·S(origin−age));
+// δ≡γ is PURE RECOVERY (no ψ, no sampling proportion s), origin is a SAMPLED scalar strictly above the
+// root, and the tree density is the variable-Ne coalescent evaluated via a route-A hazard accumulator A.
+// The whole RK4/interp/substep path is pure f64 arithmetic — the ONLY transcendental is `ln(Ne(age))`.
+
+const PHYDYN_EPS_S: f64 = 1e-12; // phydyn.ts:72 EPS_S — the strict I>EPS·N floor (d_a NaN below it)
+
+/// The SIR trajectory (S, I) plus the route-A hazard accumulator A(t)=∫₀ᵗ 2βS/(N·I) dτ, all on ONE
+/// shared RK4 grid (port of `ts/timetree/phydyn.ts sirTrajectory`, lines 87-117).  Zero det-math (pure
+/// `+ − × ÷`, `floor`, `max`).  Returns None (⇒ density −∞) on any invalid trajectory.
+#[derive(Debug)]
+struct PhydynTraj {
+    s_grid: Vec<f64>,
+    i_grid: Vec<f64>,
+    a_grid: Vec<f64>,
+    h: f64,
+    m: usize,
+}
+
+fn sir_phydyn_trajectory(r0: f64, gamma: f64, n: f64, i0: f64, origin: f64, sub_steps: usize) -> Option<PhydynTraj> {
+    if !(r0 > 0.0) || !(gamma > 0.0) || !(n > 0.0) || !(i0 >= 0.0) || !(n - i0 > 0.0) || !(origin > 0.0) {
+        return None;
+    }
+    let beta = r0 * gamma;
+    if !beta.is_finite() {
+        return None;
+    }
+    let m = std::cmp::max(2usize, (sub_steps as f64).floor() as usize); // NOTE max(2, floor), NOT BDSIR's max(200,·)
+    let h = origin / (m as f64);
+    let mut s_grid = vec![0.0f64; m + 1];
+    let mut i_grid = vec![0.0f64; m + 1];
+    let mut a_grid = vec![0.0f64; m + 1];
+    let mut s = n - i0;
+    let mut i = i0;
+    let mut a = 0.0f64;
+    s_grid[0] = s;
+    i_grid[0] = i;
+    a_grid[0] = 0.0;
+    let d_s = |s: f64, i: f64| -beta * s * i / n;
+    let d_i = |s: f64, i: f64| beta * s * i / n - gamma * i;
+    // d_a: the coalescent hazard integrand 2βS/(N·I); NaN below the strict I floor (load-bearing — a
+    // NaN A propagates to !a.is_finite() ⇒ None, matching TS's `I > EPS_S*N ? … : NaN`).
+    let d_a = |s: f64, i: f64| if i > PHYDYN_EPS_S * n { 2.0 * beta * s / (n * i) } else { f64::NAN };
+    for k in 0..m {
+        let k1s = d_s(s, i);
+        let k1i = d_i(s, i);
+        let k1a = d_a(s, i);
+        let s2 = s + h / 2.0 * k1s;
+        let i2 = i + h / 2.0 * k1i;
+        let k2s = d_s(s2, i2);
+        let k2i = d_i(s2, i2);
+        let k2a = d_a(s2, i2);
+        let s3 = s + h / 2.0 * k2s;
+        let i3 = i + h / 2.0 * k2i;
+        let k3s = d_s(s3, i3);
+        let k3i = d_i(s3, i3);
+        let k3a = d_a(s3, i3);
+        let s4 = s + h * k3s;
+        let i4 = i + h * k3i;
+        let k4s = d_s(s4, i4);
+        let k4i = d_i(s4, i4);
+        let k4a = d_a(s4, i4);
+        s += h / 6.0 * (k1s + 2.0 * k2s + 2.0 * k3s + k4s);
+        i += h / 6.0 * (k1i + 2.0 * k2i + 2.0 * k3i + k4i);
+        a += h / 6.0 * (k1a + 2.0 * k2a + 2.0 * k3a + k4a);
+        // STRICTER than BDSIR: strict I>EPS·N in the loop + !finite(A). All six clauses, this order.
+        if !(s >= 0.0) || !(s <= n) || !(i > PHYDYN_EPS_S * n) || !s.is_finite() || !i.is_finite() || !a.is_finite() {
+            return None;
+        }
+        s_grid[k + 1] = s;
+        i_grid[k + 1] = i;
+        a_grid[k + 1] = a;
+    }
+    Some(PhydynTraj { s_grid, i_grid, a_grid, h, m })
+}
+
+/// Two-product linear interpolation of a grid value at forward-time `f` (port of `phydyn.ts interpGrid`,
+/// byte-identical to the BDSIR readout interp).  `grid[kk]*(1−frac)+grid[kk+1]*frac`, NOT the Horner form.
+fn interp_grid(grid: &[f64], f: f64, h: f64, m: usize) -> f64 {
+    let x = f / h;
+    let kk = x.floor();
+    if kk >= m as f64 {
+        return grid[m];
+    }
+    if kk < 0.0 {
+        return grid[0];
+    }
+    let frac = x - kk;
+    let kku = kk as usize;
+    grid[kku] * (1.0 - frac) + grid[kku + 1] * frac
+}
+
+/// Port of `phydyn.ts subStepsFor`: `max(400, ceil(200·max(1, |g|·origin)))`, `|g|·origin = |(R0−1)γ|·origin`
+/// e-foldings.  DIFFERENT from BDSIR's `max(200, 20·L)` (keyed on the trajectory, not intervals).
+fn phydyn_substeps_for(r0: f64, gamma: f64, origin: f64) -> usize {
+    let efoldings = ((r0 - 1.0) * gamma * origin).abs();
+    std::cmp::max(400usize, (200.0 * efoldings.max(1.0)).ceil() as usize)
+}
+
+/// The PhyDyn SIR-coalescent log-density (port of `phydyn.ts phydynLogDensity`, lines 157-198): the
+/// variable-Ne coalescent with Ne(age)=N·I/(2β·S), evaluated via the route-A accumulator over intervals
+/// then −Σ ln Ne(age_j) over coalescences.  origin = a SAMPLED scalar (passed in, NOT the root age).
+#[allow(clippy::too_many_arguments)]
+fn phydyn_log_density(r0: f64, gamma: f64, n: f64, i0: f64, origin: f64, intervals: &[CoalIv], internal_ages_asc: &[f64], _n_leaves: usize, sub_steps: usize) -> f64 {
+    if !(origin > 0.0) || !origin.is_finite() {
+        return f64::NEG_INFINITY;
+    }
+    let root_age = internal_ages_asc.last().copied().unwrap_or(0.0);
+    if !(origin > root_age) {
+        return f64::NEG_INFINITY;
+    }
+    let traj = match sir_phydyn_trajectory(r0, gamma, n, i0, origin, sub_steps) {
+        Some(t) => t,
+        None => return f64::NEG_INFINITY,
+    };
+    let beta = r0 * gamma;
+    let mut lp = 0.0f64;
+    // (1) interval loop FIRST (f64 sum bit-order): −C(k,2)·[A(origin−a) − A(origin−b)].
+    for iv in intervals {
+        if iv.k <= 1 {
+            continue; // C(k,2)=0 (integer test == TS `cChoose2 === 0`)
+        }
+        let kk = iv.k as f64;
+        let c_choose2 = kk * (kk - 1.0) / 2.0;
+        let i_old = interp_grid(&traj.i_grid, origin - iv.b, traj.h, traj.m); // older edge b
+        if !(i_old >= kk) {
+            return f64::NEG_INFINITY; // I≥k modeling guard
+        }
+        let a_new = interp_grid(&traj.a_grid, origin - iv.a, traj.h, traj.m); // younger edge a
+        let a_old = interp_grid(&traj.a_grid, origin - iv.b, traj.h, traj.m);
+        let integral = a_new - a_old;
+        if !(integral >= 0.0) || !integral.is_finite() {
+            return f64::NEG_INFINITY;
+        }
+        lp -= c_choose2 * integral;
+    }
+    // (2) coalescence loop SECOND: −Σ ln Ne(age_j), Ne(age)=N·I/(2β·S).
+    for &age in internal_ages_asc {
+        let f = origin - age;
+        let s = interp_grid(&traj.s_grid, f, traj.h, traj.m);
+        let i = interp_grid(&traj.i_grid, f, traj.h, traj.m);
+        if !(s > 0.0) || !(i > 0.0) {
+            return f64::NEG_INFINITY;
+        }
+        let ne_age = n * i / (2.0 * beta * s);
+        if !(ne_age > 0.0) || !ne_age.is_finite() {
+            return f64::NEG_INFINITY;
+        }
+        lp -= ne_age.dln(); // the ONLY transcendental
+    }
+    if !lp.is_finite() {
+        return f64::NEG_INFINITY;
+    }
+    lp
+}
+
 /// Port of `ts/timetree/clocks.ts lognormalLogDensity`: `log x ~ N(M, σ²)` ⇒
 /// `−ln(x) − ln(σ) − ½ln(2π) − ½·((ln x − M)/σ)²`. Exact TS op order.
 fn lognormal_log_density(x: f64, m: f64, sigma: f64) -> f64 {
@@ -3131,6 +3369,45 @@ fn tree_prior_log_density(m2: &Mode2State, tree: &Tree) -> f64 {
                 density + root_age_log_prior(root_age, m2.bdsir_root_age_prior_rate)
             }
         }
+        TreePriorKind::Phydyn => {
+            // phydynTerm.logProb: guards R0>0/γ>0/origin>0/N>0/N>#leaves (SAMPLED term only), then the
+            // SIR-coalescent density + R0~LogNormal + γ~Exp + origin~Exp + [N~LogNormal if sampled].
+            // Fixed variant (phydynTermFixed) = density + origin~Exp (no N>#leaves guard, no R0/γ priors).
+            // origin = a SAMPLED scalar (NOT the root age); I0 = 1.
+            let r0 = m2.phydyn_r0;
+            let gamma = m2.phydyn_gamma;
+            let origin = m2.phydyn_origin;
+            let n = m2.phydyn_n;
+            let (n_leaves, internal_ages, intervals) = coalescent_interval_list(tree, &m2.node_times);
+            let sub = if m2.phydyn_substeps < 0 { phydyn_substeps_for(r0, gamma, origin) } else { m2.phydyn_substeps as usize };
+            if m2.sample_phydyn {
+                if !(r0 > 0.0) || !r0.is_finite() {
+                    return f64::NEG_INFINITY;
+                }
+                if !(gamma > 0.0) || !gamma.is_finite() {
+                    return f64::NEG_INFINITY;
+                }
+                if !(origin > 0.0) || !origin.is_finite() {
+                    return f64::NEG_INFINITY;
+                }
+                if !(n > 0.0) || !n.is_finite() {
+                    return f64::NEG_INFINITY;
+                }
+                if !(n > n_leaves as f64) {
+                    return f64::NEG_INFINITY; // N > #leaves (sampled term only)
+                }
+            }
+            let density = phydyn_log_density(r0, gamma, n, 1.0, origin, &intervals, &internal_ages, n_leaves, sub);
+            if m2.sample_phydyn {
+                density
+                    + bdsky_log_normal_log_pdf(r0, m2.phydyn_r0_log_mean, m2.phydyn_r0_log_sd)
+                    + (m2.phydyn_gamma_prior_rate.dln() - m2.phydyn_gamma_prior_rate * gamma)
+                    + root_age_log_prior(origin, m2.phydyn_origin_prior_rate)
+                    + (if m2.sample_phydyn_n { bdsky_log_normal_log_pdf(n, m2.phydyn_n_log_mean, m2.phydyn_n_log_sd) } else { 0.0 })
+            } else {
+                density + root_age_log_prior(origin, m2.phydyn_origin_prior_rate)
+            }
+        }
     }
 }
 
@@ -3200,6 +3477,17 @@ fn tree_prior_op_weight(m2: &Mode2State) -> f64 {
                     + m2.w_bdsir_delta_slide
                     + m2.w_bdsir_s_slide
                     + (if m2.sample_bdsir_n { m2.w_bdsir_n_slide } else { 0.0 })
+            } else {
+                0.0
+            }
+        }
+        TreePriorKind::Phydyn => {
+            // R0/γ/origin slides (+ N slide when sampled); pooled weight (sampled term only).
+            if m2.sample_phydyn {
+                m2.w_phydyn_r0_slide
+                    + m2.w_phydyn_gamma_slide
+                    + m2.w_phydyn_origin_slide
+                    + (if m2.sample_phydyn_n { m2.w_phydyn_n_slide } else { 0.0 })
             } else {
                 0.0
             }
@@ -3307,6 +3595,23 @@ fn push_tree_prior_ops(m2: &Mode2State, axes: &mut Vec<(u8, f64)>) {
                 }
             }
         }
+        TreePriorKind::Phydyn => {
+            // phydynTerm.operators = [R0Slide, gammaSlide, originSlide, (NSlide if sampleN)] — arms 42/43/44/45.
+            if m2.sample_phydyn {
+                if m2.w_phydyn_r0_slide > 0.0 {
+                    axes.push((42, m2.w_phydyn_r0_slide));
+                }
+                if m2.w_phydyn_gamma_slide > 0.0 {
+                    axes.push((43, m2.w_phydyn_gamma_slide));
+                }
+                if m2.w_phydyn_origin_slide > 0.0 {
+                    axes.push((44, m2.w_phydyn_origin_slide));
+                }
+                if m2.sample_phydyn_n && m2.w_phydyn_n_slide > 0.0 {
+                    axes.push((45, m2.w_phydyn_n_slide));
+                }
+            }
+        }
     }
 }
 
@@ -3330,6 +3635,13 @@ fn tree_prior_sampled_params(m2: &Mode2State) -> Vec<f64> {
             let mut v = vec![m2.bdsir_r0, m2.bdsir_delta, m2.bdsir_s];
             if m2.sample_bdsir_n {
                 v.push(m2.bdsir_n);
+            }
+            v
+        }
+        TreePriorKind::Phydyn => {
+            let mut v = vec![m2.phydyn_r0, m2.phydyn_gamma, m2.phydyn_origin];
+            if m2.sample_phydyn_n {
+                v.push(m2.phydyn_n);
             }
             v
         }
@@ -9128,6 +9440,79 @@ impl EngineState {
                 }
                 (41, log_accept, accepted)
             }
+            42 => {
+                // phydyn.R0Slide: multiplicative log-space on phydyn_r0; σ FIXED (adapt guards !isBurnIn).
+                let cur_prior = mode2_log_prior(mode2.as_ref().unwrap(), &history.tree);
+                let sigma = mode2.as_ref().unwrap().phydyn_slide_sigma.dln().dexp();
+                let x_old = mode2.as_ref().unwrap().phydyn_r0;
+                let z = sample_normal(rng);
+                let x_new = x_old * (sigma * z).dexp();
+                let op_log_hr = x_new.dln() - x_old.dln();
+                mode2.as_mut().unwrap().phydyn_r0 = x_new;
+                let new_prior = mode2_log_prior(mode2.as_ref().unwrap(), &history.tree);
+                let log_accept = op_log_hr + (new_prior - cur_prior);
+                let accept_draw = rng.random().dln();
+                let accepted = accept_draw < log_accept && respects_length_cap(history, &caps);
+                if !accepted {
+                    mode2.as_mut().unwrap().phydyn_r0 = x_old;
+                }
+                (42, log_accept, accepted)
+            }
+            43 => {
+                // phydyn.gammaSlide: multiplicative log-space on phydyn_gamma (recovery rate γ≡δ).
+                let cur_prior = mode2_log_prior(mode2.as_ref().unwrap(), &history.tree);
+                let sigma = mode2.as_ref().unwrap().phydyn_slide_sigma.dln().dexp();
+                let x_old = mode2.as_ref().unwrap().phydyn_gamma;
+                let z = sample_normal(rng);
+                let x_new = x_old * (sigma * z).dexp();
+                let op_log_hr = x_new.dln() - x_old.dln();
+                mode2.as_mut().unwrap().phydyn_gamma = x_new;
+                let new_prior = mode2_log_prior(mode2.as_ref().unwrap(), &history.tree);
+                let log_accept = op_log_hr + (new_prior - cur_prior);
+                let accept_draw = rng.random().dln();
+                let accepted = accept_draw < log_accept && respects_length_cap(history, &caps);
+                if !accepted {
+                    mode2.as_mut().unwrap().phydyn_gamma = x_old;
+                }
+                (43, log_accept, accepted)
+            }
+            44 => {
+                // phydyn.originSlide: multiplicative log-space on phydyn_origin (the origin>rootAge
+                // constraint enters ONLY through new_prior=−∞, not the proposal — matching TS).
+                let cur_prior = mode2_log_prior(mode2.as_ref().unwrap(), &history.tree);
+                let sigma = mode2.as_ref().unwrap().phydyn_slide_sigma.dln().dexp();
+                let x_old = mode2.as_ref().unwrap().phydyn_origin;
+                let z = sample_normal(rng);
+                let x_new = x_old * (sigma * z).dexp();
+                let op_log_hr = x_new.dln() - x_old.dln();
+                mode2.as_mut().unwrap().phydyn_origin = x_new;
+                let new_prior = mode2_log_prior(mode2.as_ref().unwrap(), &history.tree);
+                let log_accept = op_log_hr + (new_prior - cur_prior);
+                let accept_draw = rng.random().dln();
+                let accepted = accept_draw < log_accept && respects_length_cap(history, &caps);
+                if !accepted {
+                    mode2.as_mut().unwrap().phydyn_origin = x_old;
+                }
+                (44, log_accept, accepted)
+            }
+            45 => {
+                // phydyn.NSlide: multiplicative log-space on phydyn_n (only pushed when sample_phydyn_n).
+                let cur_prior = mode2_log_prior(mode2.as_ref().unwrap(), &history.tree);
+                let sigma = mode2.as_ref().unwrap().phydyn_slide_sigma.dln().dexp();
+                let x_old = mode2.as_ref().unwrap().phydyn_n;
+                let z = sample_normal(rng);
+                let x_new = x_old * (sigma * z).dexp();
+                let op_log_hr = x_new.dln() - x_old.dln();
+                mode2.as_mut().unwrap().phydyn_n = x_new;
+                let new_prior = mode2_log_prior(mode2.as_ref().unwrap(), &history.tree);
+                let log_accept = op_log_hr + (new_prior - cur_prior);
+                let accept_draw = rng.random().dln();
+                let accepted = accept_draw < log_accept && respects_length_cap(history, &caps);
+                if !accepted {
+                    mode2.as_mut().unwrap().phydyn_n = x_old;
+                }
+                (45, log_accept, accepted)
+            }
             19 | 20 | 21 | 22 | 23 | 24 => {
                 // Mode-2 dated MH structural moves (ts/timetree/moves.ts).  Each: draw the proposal (in
                 // the EXACT TS rng order), build proposed node_times (+ rates for upDown), re-derive the
@@ -9297,7 +9682,7 @@ impl EngineState {
                     (axis, log_accept, accepted)
                 }
             }
-            _ => unreachable!("term-op axis must be 2/3/4 (indel), 12/13 (+I/+Γ), 14/15 (GTR exch/freq), 16/17 (GY94 ω/κ), 18-24 (Mode-2 dated coalescent/UCLN), 25 (Yule λ), 27/28 (growth-exp Ne0/g), 29/30 (growth-logistic N0/K), 31/32 (crBD/FBD d/ε), 33 (FBD ψ), 34 (tip-date), 35/36/37 (BDSKY R_e/δ/s), or 38/39/40/41 (BDSIR R0/δ/s/N)"),
+            _ => unreachable!("term-op axis must be 2/3/4 (indel), 12/13 (+I/+Γ), 14/15 (GTR exch/freq), 16/17 (GY94 ω/κ), 18-24 (Mode-2 dated coalescent/UCLN), 25 (Yule λ), 27/28 (growth-exp Ne0/g), 29/30 (growth-logistic N0/K), 31/32 (crBD/FBD d/ε), 33 (FBD ψ), 34 (tip-date), 35/36/37 (BDSKY R_e/δ/s), 38/39/40/41 (BDSIR R0/δ/s/N), or 42/43/44/45 (PhyDyn R0/γ/origin/N)"),
         }
     }
 
@@ -10006,5 +10391,75 @@ mod tests {
         let serial_burn = [0.0f64, 5.0, 8.0];
         let dens_burn = bdsir_log_density(40.0, 1.0, 0.3, 15.0, 1.0, &ct_burn, &internal_burn, &serial_burn, 0, 0.0, true, Some(8000));
         assert!(dens_burn == f64::NEG_INFINITY, "burnt-out SIR density must be −∞, got {dens_burn}");
+    }
+
+    /// PhyDyn (Inc 13): the SIR-coalescent RK4 + route-A hazard accumulator + density, validated
+    /// INDEPENDENTLY of the chain gate — frozen-S analytic (S,I,A), RK4 self-convergence, the density's
+    /// frozen-S→exponential-growth-coalescent reduction (R1) + R0=1→constant-Ne (R2), substeps formula,
+    /// and the blowup→None floor.
+    #[test]
+    fn phydyn_sir_coalescent_reductions() {
+        // P1 — frozen S (N huge): I(t_fwd)=I0·e^{(β−γ)·t_fwd}, and A(t)=(2β/I0)·(1−e^{−g·t})/g, g=β−γ.
+        //      Read via interp_grid on the SAME grids the density uses (RELATIVE error — I spans ~e^{2.6}×).
+        let (r0, gamma, i0, origin) = (2.0f64, 1.3f64, 10.0f64, 2.0f64);
+        let n = 1e12f64;
+        let beta = r0 * gamma;
+        let g = beta - gamma; // = γ(R0−1)
+        let traj = sir_phydyn_trajectory(r0, gamma, n, i0, origin, 8000).expect("frozen-S traj finite");
+        for &tf in &[0.25f64, 0.75, 1.4, 1.95] {
+            let i_num = interp_grid(&traj.i_grid, tf, traj.h, traj.m);
+            let i_ana = i0 * (g * tf).exp();
+            assert!(((i_num - i_ana) / i_ana).abs() < 1e-4, "frozen-S I(t) at {tf}: num={i_num} ana={i_ana}");
+            let a_num = interp_grid(&traj.a_grid, tf, traj.h, traj.m);
+            let a_ana = (2.0 * beta / i0) * (1.0 - (-g * tf).exp()) / g;
+            assert!(((a_num - a_ana) / a_ana).abs() < 1e-4, "frozen-S A(t) at {tf}: num={a_num} ana={a_ana}");
+        }
+        // P2 — RK4 self-convergence (real N, growing epidemic): 2000 vs 8000 sub-steps agree on (S,I,A).
+        let n2 = 500.0f64;
+        let t2000 = sir_phydyn_trajectory(3.0, 1.0, n2, 1.0, 2.0, 2000).unwrap();
+        let t8000 = sir_phydyn_trajectory(3.0, 1.0, n2, 1.0, 2.0, 8000).unwrap();
+        for &tf in &[0.5f64, 1.0, 1.5, 1.9] {
+            let s_c = (interp_grid(&t2000.s_grid, tf, t2000.h, t2000.m) - interp_grid(&t8000.s_grid, tf, t8000.h, t8000.m)).abs();
+            let i_c = (interp_grid(&t2000.i_grid, tf, t2000.h, t2000.m) - interp_grid(&t8000.i_grid, tf, t8000.h, t8000.m)).abs();
+            let a_c = (interp_grid(&t2000.a_grid, tf, t2000.h, t2000.m) - interp_grid(&t8000.a_grid, tf, t8000.h, t8000.m)).abs();
+            assert!(s_c / n2 < 1e-6 && i_c / n2 < 1e-6 && a_c < 1e-6, "RK4 self-convergence at {tf}: dS={s_c} dI={i_c} dA={a_c}");
+        }
+        // Build a 3-leaf ultrametric coalescent tree: leaves {0,1,2} at age 0, node 3 (0,1-coalescence) at
+        // 0.5, root 4 at 1.0.  intervals: [0,0.5] k=3, [0.5,1.0] k=2.  origin=2.0 (>rootAge=1.0).
+        let mut tree = Tree::default();
+        tree.insert(make_branch_key(0, 3));
+        tree.insert(make_branch_key(1, 3));
+        tree.insert(make_branch_key(2, 4));
+        tree.insert(make_branch_key(3, 4));
+        let mut node_times = FxHashMap::default();
+        node_times.insert(0u32, 0.0f64);
+        node_times.insert(1u32, 0.0);
+        node_times.insert(2u32, 0.0);
+        node_times.insert(3u32, 0.5);
+        node_times.insert(4u32, 1.0);
+        let (n_leaves, internal_ages, intervals) = coalescent_interval_list(&tree, &node_times);
+        assert_eq!(n_leaves, 3);
+        // P3 (R1) — frozen S (N→∞) ⇒ the exponential-growth coalescent; Ne0 = I0·e^{g·origin}/(2β)
+        //          COMPUTED at t_fwd=origin (the anchoring landmine — NOT I0/(2β)).
+        let ne0 = i0 * (g * origin).exp() / (2.0 * beta);
+        let ld_growth = growth_coalescent_exp_log_density(&intervals, &internal_ages, n_leaves, ne0, g);
+        let ld_phy = phydyn_log_density(r0, gamma, 1e10, i0, origin, &intervals, &internal_ages, n_leaves, 8000);
+        assert!((ld_phy - ld_growth).abs() < 1e-6, "R1 frozen-S→growth-exp: phy={ld_phy} growth={ld_growth}");
+        // P4 (R2) — R0=1 ⇒ g=0 ⇒ constant Ne = I0/(2β) ⇒ the g=0 growth coalescent (== constant-Ne serial).
+        let (r0b, gb) = (1.0f64, 1.5f64);
+        let betab = r0b * gb;
+        let ne_const = i0 / (2.0 * betab);
+        let ld_const = growth_coalescent_exp_log_density(&intervals, &internal_ages, n_leaves, ne_const, 0.0);
+        let ld_phy_r2 = phydyn_log_density(r0b, gb, 1e9, i0, origin, &intervals, &internal_ages, n_leaves, 40000);
+        assert!((ld_phy_r2 - ld_const).abs() < 1e-5, "R2 R0=1→const-Ne: phy={ld_phy_r2} const={ld_const}");
+        // P5 — subStepsFor = max(400, ceil(200·max(1,|g|·origin))): floor 400 for small e-foldings; scales else.
+        assert_eq!(phydyn_substeps_for(1.01, 1.0, 0.5), 400); // |g|·origin=0.005 → max(1,·)=1 → 200 → max(400,·)
+        assert_eq!(phydyn_substeps_for(3.0, 1.0, 5.0), (200.0f64 * (2.0 * 1.0 * 5.0)).ceil() as usize); // |g|·origin=10 → 2000
+        // P6 — the strict I-floor forces None: a burnt-out epidemic (high R0·γ, tiny N, long origin) drives
+        //      I below EPS·N mid-integration ⇒ d_a NaN / !finite ⇒ None ⇒ density −∞.
+        let burn = sir_phydyn_trajectory(30.0, 2.0, 8.0, 1.0, 40.0, 8000);
+        assert!(burn.is_none(), "burnt-out PhyDyn SIR must trip the I-floor → None, got {burn:?}");
+        let dburn = phydyn_log_density(30.0, 2.0, 8.0, 1.0, 40.0, &intervals, &internal_ages, n_leaves, 8000);
+        assert!(dburn == f64::NEG_INFINITY, "burnt-out PhyDyn density must be −∞, got {dburn}");
     }
 }

@@ -51,7 +51,25 @@ moves query, and (ii) the leading term-op slots in selectMove order.
     into the term opts. **DEFERRED-BY-NAME** (no active divergence, coverage holes only): finding 5 chain-parity WITH
     a −∞ reject mid-chain (delicate fixture); finding 7 the N>#tips guard firing (needs N driven near #tips, risks
     init −∞; the Rust n_tips derivation already matches TS bit-for-bit per the reviewer).
-13. **PhyDyn** (HEAVY, SIR-coalescent RK4) — `sirTrajectory` + hazard accumulator A; anchor R0=1 ⇒ serial coalescent, N→∞ ⇒ growth-exp.
+13. **PhyDyn** (HEAVY, SIR-coalescent RK4) — DONE. The Volz SIR COALESCENT: δ≡γ PURE RECOVERY (no ψ, no
+    sampling s), origin a SAMPLED scalar strictly ABOVE the root, Ne(age)=N·I/(2β·S). `sir_phydyn_trajectory`
+    (RK4 for S, I AND the route-A hazard accumulator A=∫2βS/(N·I) — the d_a stage-closure with the load-bearing
+    NaN when I≤EPS·N; `M=max(2,floor(subSteps))`, DIFFERENT from BDSIR's max(200,·)) + `interp_grid` (shared
+    two-product helper) + `phydyn_substeps_for` (`max(400,ceil(200·max(1,|g|·origin)))`, keyed on the trajectory
+    not intervals; `-1` sentinel ⇒ auto) + `phydyn_log_density` (interval loop = route-A accumulator diffs FIRST,
+    coalescence loop = −Σ ln Ne SECOND; ONLY transcendental = ln(Ne)). `TreePriorKind::Phydyn` + wire/state/parse
+    (phydyn_r0/γ/origin/N/substeps/priors/σ/weights + sample_phydyn/_n; origin prior = Exp ON ORIGIN via
+    `root_age_log_prior`; sum order density+R0+γ+origin+N). run_move arms 42 R0Slide / 43 gammaSlide /
+    44 originSlide (the origin>rootAge constraint enters ONLY via new_prior=−∞) / 45 NSlide, all mult-log, σ FIXED.
+    **Cargo pins** (`phydyn_sir_coalescent_reductions`): frozen-S analytic I(t)=I0·e^{gt} + A(t) (rel<1e-4); RK4
+    self-convergence 2000-vs-8000 (<1e-6/N); R1 frozen-S(N→∞)⇒growth-exp coalescent, Ne0=I0·e^{g·origin}/(2β)
+    computed at t_fwd=origin (anchoring landmine); R2 R0=1⇒const-Ne (g=0 growth); substeps_for floor/scale;
+    burnout⇒None⇒−∞. **Chain gate** at N=120: dated PhyDyn×strict, contemporaneous coalescent, over 4/6/8×DNA/
+    protein vs runMCMC in TWO variants — (a) fixed-N + AUTO substeps (the CLI default, M varies with origin as
+    the origin slide moves it), (b) sampled-N + explicit subSteps=1500 — **maxHRΔ=0.00e+0 first run**, final
+    R0/γ/origin(/N) + ages/rates/branch-lengths bit-identical, R0/origin slides moved (arms 42/44 + 45 fired).
+    origin pre-seeded valid-by-construction (rootAge·1.5+2); subSteps threaded to BOTH wire+term (the BDSIR
+    lesson). Comprehension workflow w7wvdhzx1.
 14. **EpiInf** (HEAVY, master-eq RK4) — `integrateEpiinfEQ`; anchor L=1,ρ=0⇒BDSKY, ρ=1⇒FBD. (Density-dependent SIS/SIR particle-filter DEFERRED.)
 15. **BDMM** (HEAVY, coupled E+g RK4 — hardest ODE) — cubic interp, log-rescale, forward `+Σm_ij g_j`, `PositiveVectorSlide`, leaf-deme. Anchor L=1 ⇒ const-Re, K=1 ⇒ BDSKY. **Asymmetric migration in the gate.**
 16. **Dated topology `timeValidSlide`/`-MTM`** (HEAVY, reuses align engine) — BUILTIN CoreMoves; requires UCLN (clockHyper); `timeValidEdges` ascending-BranchKey; dated fwd/rev blocks (5 draws/candidate), reverse-reachability guard; fast paths disabled. Anchor K=1 MTM ≡ slide.

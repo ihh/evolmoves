@@ -42,6 +42,7 @@ import { birthDeathTerm } from '../timetree/birth-death';
 import { fbdTerm } from '../timetree/fbd';
 import { bdskyTerm } from '../timetree/bdsky';
 import { bdsirTerm } from '../timetree/bdsir';
+import { phydynTerm } from '../timetree/phydyn';
 import { tipDatePriorTerm } from '../timetree/tip-dates';
 import { nodeAgeCalibrationTerm } from '../timetree/calibration';
 import { strictClockTerm, uclnClockTerm } from '../timetree/clocks';
@@ -5620,6 +5621,140 @@ describe('§29 (Mode-2 × BDSIR) — dated birth-death-SIR×strict chain (L=5, R
       expect(ntMismatch).toBe(0); expect(crMismatch).toBe(0); expect(paramMismatch).toBe(0); expect(blMismatch).toBe(0);
       expect(nAcc).toBeGreaterThan(0); expect(r0Moved).toBe(true);
       if (V.sampleN) { expect(code41).toBe(true); expect(nMoved).toBe(true); }
+    });
+  }
+  }
+});
+
+// ============================================================================
+// §29 (Mode-2 × PhyDyn) — the SIR COALESCENT (Volz): a deterministic SIR (δ≡γ pure recovery, no ψ, no
+// sampling s) pins Ne(age)=N·I(origin−age)/(2β·S(origin−age)), evaluated via a route-A hazard accumulator.
+// origin is a SAMPLED scalar strictly ABOVE the root.  Contemporaneous coalescent (all leaves age 0).
+// Two variants: (a) fixed-N with AUTO substeps (subStepsFor, the CLI default — M varies with origin as
+// the origin slide moves it); (b) sampled-N + an explicit non-default subSteps=1500 (a fixed grid).
+// Slides R0Slide(42)/gammaSlide(43)/originSlide(44)/[NSlide(45)], all multiplicative log-space, σ FIXED.
+// origin pre-seeded valid-by-construction (rootAge·1.5+2 ⇒ origin>rootAge AND I(origin−rootAge)≥#leaves).
+// N=120.  Same dated chain vs runMCMC over 4/6/8-taxon × DNA/protein.  ASSERTS maxHRΔ EXACTLY 0.
+// ============================================================================
+describe('§29 (Mode-2 × PhyDyn) — dated SIR-coalescent×strict chain (RK4-pinned Ne, sampled origin) over 4/6/8-taxon × DNA/protein == runMCMC', () => {
+  const mod = getWasmModuleSync() as unknown as { engine_move_chain?: (...a: unknown[]) => string } | null;
+  if (!mod || typeof mod.engine_move_chain !== 'function') {
+    test.skip('WASM engine_move_chain unavailable — build with `npm run build:wasm`', () => {});
+    return;
+  }
+  const SEED = 727476, N = 120, M = 0.15, SIGMA = 0.6, D = 0.6, GAP = 0.5;
+  const R0_0 = 2.5, GAMMA0 = 1.0, NPOP = 1000;
+  const R0_LM = Math.log(2), R0_LSD = 0.5, GAMMA_RATE = 1.0, ORIGIN_RATE = 1.0, N_LSD = 1, SLIDE_SIGMA = 0.3;
+  function datedSlots(h: History): { root: number; times: Map<number, number>; rates: Map<import('../tree').BranchKey, number> } {
+    const root = canonicalRoot(h.tree);
+    const shared = Math.exp(M);
+    const times = new Map<number, number>();
+    const assign = (n: number): number => {
+      const c = times.get(n);
+      if (c !== undefined) return c;
+      if (degree(n, h.tree) <= 1) { times.set(n, 0); return 0; } // contemporaneous coalescent
+      let mx = 0; for (const ch of Children(n, h.tree, root)) mx = Math.max(mx, assign(ch));
+      const t = mx + GAP; times.set(n, t); return t;
+    };
+    assign(root);
+    for (const n of GetTreeNodes(h.tree)) if (!times.has(n)) times.set(n, 0);
+    const rates = new Map([...h.tree].map(bk => [bk, shared] as const));
+    return { root, times, rates };
+  }
+  const VARIANTS = [
+    { label: 'fixed-N + auto-substeps', sampleN: false, subSteps: -1 },
+    { label: 'sampled-N + subSteps=1500', sampleN: true, subSteps: 1500 },
+  ];
+  for (const V of VARIANTS) {
+  for (const cse of CASES) {
+    test(`${cse.name} [${V.label}]: dated PhyDyn chain matches runMCMC (final R0/γ/origin${V.sampleN ? '/N' : ''} + ages/rates + branch lengths bit-identical)`, async () => {
+      const h0 = cse.hist();
+      const rm = cse.rm();
+      const { root, times, rates } = datedSlots(h0);
+      const rootAge = Math.max(...[...times.values()]);
+      const origin = rootAge * 1.5 + 2.0; // valid-by-construction: origin>rootAge AND I(origin−rootAge)≥#leaves
+      const slots = new Map<string, StateSlot>([
+        ['tree.nodeTimes', nodeTimesStateSlot(times)],
+        ['tree.clockRates', clockRatesStateSlot(rates)],
+        ['tree.root', rootStateSlot(root)],
+        ['phydyn.R0', { kind: 'RealArray', value: [R0_0] }],
+        ['phydyn.gamma', { kind: 'RealArray', value: [GAMMA0] }],
+        ['phydyn.origin', { kind: 'RealArray', value: [origin] }],
+      ]);
+      if (V.sampleN) slots.set('phydyn.N', { kind: 'RealArray', value: [NPOP] });
+      const moves: LogTargetTerm = {
+        name: 'm2moves', stateSchema: [], requiredConstraints: {}, logProb: () => 0,
+        operators: [nodeHeightSlideOp(), timesScalingOp({ logScaleBound: D }), rootHeightSlideOp({ logScaleBound: D }), upDownOp({ logScaleBound: D, strict: true })],
+        sampleInitial: () => new Map<string, StateSlot>(),
+      };
+      const rec: { moveType: string; logHR: number; accepted: boolean }[] = [];
+      const result = await runMCMC(h0, {
+        seed: SEED, numIterations: N, params: { sub: rm, indel: INDEL },
+        betaPower: 1, bandWidth: Infinity, thinning: 1, burnIn: 0, skipSampledHistoriesStorage: true,
+        moveWeights: { treeScale: 0, branchSlide: 0, alignSubtree: 0, alignBranch: 0, alignNode: 0, pruneGraft: 0, pruneGraftAlign: 0, nni: 0, nniAlign: 0, reattachMtm: 0, sliceBranch: 0, slideNode: 0 } as Record<string, number>,
+        resumeExtra: slots,
+        priorTerms: [
+          phydynTerm({ initialR0: R0_0, initialGamma: GAMMA0, initialOrigin: origin, populationSize: NPOP, sampleN: V.sampleN, r0PriorLogMean: R0_LM, r0PriorLogSd: R0_LSD, gammaPriorRate: GAMMA_RATE, originPriorRate: ORIGIN_RATE, r0Weight: 1, gammaWeight: 1, originWeight: 1, initialSigma: SLIDE_SIGMA, subSteps: V.subSteps === -1 ? undefined : V.subSteps, ...(V.sampleN ? { nWeight: 1, nPriorLogSd: N_LSD } : {}) }),
+          strictClockTerm({ logMean: M, logSd: SIGMA }), moves,
+        ],
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        onProposal: (_a: any, _b: any, _iter: number, moveType: string, accepted: boolean, _c: any, _d: any, logHR?: number) => { rec.push({ moveType, logHR: logHR ?? -Infinity, accepted }); },
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      } as any);
+      expect(rec.length).toBe(N);
+      const { q, pi } = qFlatAndPi(rm);
+      const ntArr = [...times.entries()].map(([n, t]) => [n, t]);
+      const crArr = [...rates.entries()].map(([bk, r]) => { const [lo, hi] = parseBranch(bk); return [lo, hi, r]; });
+      const mode2Json = JSON.stringify({
+        root, node_times: ntArr, clock_rates: crArr, ne: 1.0, sample_ne: false, ne_hyper_rate: 1.0,
+        clock_log_mean: M, clock_log_sd: SIGMA, w_node_height: 1, w_times_scaling: 1, w_root_height: 1, w_up_down: 1, w_ne_gibbs: 0,
+        time_log_scale_bound: D, ud_log_scale_bound: D, ucln: false,
+        tree_prior_kind: 'phydyn',
+        phydyn_r0: R0_0, phydyn_gamma: GAMMA0, phydyn_origin: origin, phydyn_n: NPOP,
+        sample_phydyn: true, sample_phydyn_n: V.sampleN, phydyn_substeps: V.subSteps,
+        phydyn_r0_log_mean: R0_LM, phydyn_r0_log_sd: R0_LSD, phydyn_gamma_prior_rate: GAMMA_RATE,
+        phydyn_origin_prior_rate: ORIGIN_RATE, phydyn_n_log_mean: Math.log(NPOP), phydyn_n_log_sd: N_LSD, phydyn_slide_sigma: SLIDE_SIGMA,
+        w_phydyn_r0_slide: 1, w_phydyn_gamma_slide: 1, w_phydyn_origin_slide: 1, w_phydyn_n_slide: V.sampleN ? 1 : 0,
+      });
+      const args = [serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 0, 0, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), mode2Json];
+      const out = JSON.parse(mod.engine_move_chain!(...args)) as { trace: { move_type: number; log_hr: number; accepted: boolean }[]; final_branch_lengths: [number, number, number][]; final_node_times: [number, number][] | null; final_clock_rates: [number, number, number][] | null; final_tree_prior_params: number[] };
+      expect(out.trace.length).toBe(N);
+      const mtName = (t: number) => (t === 0 ? 'treeScale' : t === 1 ? 'branchSlide' : 'termOperator');
+      let maxHR = 0, mtMismatch = 0, accMismatch = 0, nAcc = 0;
+      const codeCounts: Record<number, number> = {};
+      for (let i = 0; i < N; i++) {
+        codeCounts[out.trace[i].move_type] = (codeCounts[out.trace[i].move_type] ?? 0) + 1;
+        if (mtName(out.trace[i].move_type) !== rec[i].moveType) mtMismatch++;
+        if (out.trace[i].accepted !== rec[i].accepted) accMismatch++;
+        if (Number.isFinite(out.trace[i].log_hr) && Number.isFinite(rec[i].logHR)) maxHR = Math.max(maxHR, Math.abs(out.trace[i].log_hr - rec[i].logHR));
+        else if (Number.isFinite(out.trace[i].log_hr) !== Number.isFinite(rec[i].logHR)) accMismatch++;
+        if (out.trace[i].accepted) nAcc++;
+      }
+      const tsNodeTimes = nodeTimesFromState(result.finalExtra)!;
+      const tsClockRates = clockRatesFromState(result.finalExtra)!;
+      const tsR0 = (result.finalExtra.get('phydyn.R0') as { value: number[] }).value[0];
+      const tsGamma = (result.finalExtra.get('phydyn.gamma') as { value: number[] }).value[0];
+      const tsOrigin = (result.finalExtra.get('phydyn.origin') as { value: number[] }).value[0];
+      let ntMismatch = 0; for (const [n, t] of out.final_node_times!) if (tsNodeTimes.get(n) !== t) ntMismatch++;
+      let crMismatch = 0; for (const [lo, hi, r] of out.final_clock_rates!) if (tsClockRates.get(makeBranchKey(lo, hi)) !== r) crMismatch++;
+      let paramMismatch = 0;
+      if (out.final_tree_prior_params[0] !== tsR0) paramMismatch++;
+      if (out.final_tree_prior_params[1] !== tsGamma) paramMismatch++;
+      if (out.final_tree_prior_params[2] !== tsOrigin) paramMismatch++;
+      let tsN = NPOP, nMoved = false; const code45 = (codeCounts[45] ?? 0) > 0;
+      if (V.sampleN) {
+        tsN = (result.finalExtra.get('phydyn.N') as { value: number[] }).value[0];
+        if (out.final_tree_prior_params[3] !== tsN) paramMismatch++;
+        nMoved = tsN !== NPOP;
+      }
+      let blMismatch = 0; for (const [lo, hi, len] of out.final_branch_lengths) if (result.finalHistory.branchLength.get(makeBranchKey(lo, hi)) !== len) blMismatch++;
+      const r0Moved = tsR0 !== R0_0, originMoved = tsOrigin !== origin; const code42 = (codeCounts[42] ?? 0) > 0, code44 = (codeCounts[44] ?? 0) > 0;
+      // eslint-disable-next-line no-console
+      console.log(`[Mode2 PhyDyn ${cse.name} ${V.label}] N=${N} accepted=${nAcc} codes=${JSON.stringify(codeCounts)} mtMismatch=${mtMismatch} accMismatch=${accMismatch} maxHRΔ=${maxHR.toExponential(2)} ntMismatch=${ntMismatch} crMismatch=${crMismatch} paramMismatch=${paramMismatch} blMismatch=${blMismatch} r0Moved=${r0Moved} originMoved=${originMoved} code42=${code42} code44=${code44}${V.sampleN ? ` code45=${code45} nMoved=${nMoved} tsN=${tsN.toFixed(2)}` : ''} tsR0=${tsR0.toFixed(4)} tsGamma=${tsGamma.toFixed(4)} tsOrigin=${tsOrigin.toFixed(4)}`);
+      expect(mtMismatch).toBe(0); expect(accMismatch).toBe(0); expect(maxHR).toBe(0);
+      expect(ntMismatch).toBe(0); expect(crMismatch).toBe(0); expect(paramMismatch).toBe(0); expect(blMismatch).toBe(0);
+      expect(nAcc).toBeGreaterThan(0); expect(code42).toBe(true); expect(code44).toBe(true); expect(r0Moved).toBe(true); expect(originMoved).toBe(true);
+      if (V.sampleN) { expect(code45).toBe(true); expect(nMoved).toBe(true); }
     });
   }
   }
