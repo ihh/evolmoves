@@ -343,10 +343,23 @@ Recent landmarks (do **not** re-open these as if open — they are done):
   +pInvSlide+alphaSlide under +I+Γ, N=100, 4/6/8×DNA/protein) — the mixture is SAMPLED (p_inv 0.2→~0.7,
   α 0.5→1.86) so reattachMtm's weight + attach track a CHANGING `params.sub`: final (p_inv,α)+branch
   lengths+MSA all Δ=0.00e+0, maxHRΔ≤8.53e-14. `doc/findings/rust-port-reattachmtm-invariant-class-loghr-2026-09-25.md`; rust-port.md §15.
+- **★ ALL engine-vs-TS parity residuals ELIMINATED to 0.00e+0 (Classes A–F, 2026-09-27).** The entire
+  `engine-logsub-parity` suite (185/185) now has EVERY maxHRΔ = 0.00e+0 — no machine-precision floor
+  remains. Each residual was a REAL structural omission / order divergence (a canary), never irreducible
+  float noise. Detail: `doc/findings/rust-port-residual-elimination-2026-09-27.md`. D (1.75e-8, c1410f2f)
+  the reattach edge-peel content key wrongly included INTERNAL nodes so it couldn't map across the
+  contracted-vs-m-spliced trees — fixed to observed-leaf-only (`columnObservedResidueKeyPacked`,
+  guard `cache-canonical-hash.test.ts`); E (2.84e-14, 9fa078c1) the reattach/pruneGraft/nni WEIGHT prior
+  omitted the sub-mixture (+I/+Γ) + indel priors TS's `priorLogProb` includes (they cancel in exact
+  arithmetic but not through the K-trial `logSumExp`) — fixed by routing the weight prior through the full
+  `engine_prior`; F (1.07e-14, cf332cf3) the likelihood-attach carried-CLV `score_edge` used the peel on
+  DEGENERATE multi-class hosts where TS `scoreAll` falls back to the EXACT carried logSub — fixed by
+  porting `history_is_attach_degenerate` + the exact fallback into the selection + logAttach.
 - **Remaining P2:** the carried-CLV peel's degree-2 invariant-block ROOT-CAUSE repair (a
-  perf-recovery — the fix disables the peel where it's wrong, doesn't repair it); non-default kappaRange;
-  IUPAC/mixtures; the `minimalRealignEnvelope` opt-in (Part-2, not a CLI-default); burnIn>0 adaptation; a
-  fixed shared summation order for byte-identical audit parity (→ P3, the runner + native CLI in Rust).
+  perf-recovery — Class F makes the ENGINE bit-identical by ALSO disabling the peel on degenerate hosts,
+  matching TS; the peel-repair-so-the-fallback-isn't-needed is the deferred perf item); non-default
+  kappaRange; IUPAC/mixtures; the `minimalRealignEnvelope` opt-in (Part-2, not a CLI-default); burnIn>0
+  adaptation; a fixed shared summation order for byte-identical audit parity (→ P3, the runner + native CLI in Rust).
 
 ### ⚠ The "EvolMoves mixes topology worse than BAli-Phy" claim is a FALSE ALARM — do NOT re-open (2026-09-24)
 - **Canonical:** `doc/findings/baliphy-mixing-gap-false-alarm-2026-09-24.md`. Every time this is traced, EvolMoves
