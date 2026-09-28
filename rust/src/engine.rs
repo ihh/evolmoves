@@ -245,9 +245,8 @@ fn subtree_root(present: &FxHashSet<Node>, root: Node, dir: &Directed) -> Node {
 /// `q_row_major`, equilibrium `pi`).  `BuildMSA`, then per column the rescaled
 /// probability-space Felsenstein at the column's subtree root, summed.  Matches
 /// `computeLogSub` to ~1e-9 (probspace machine precision + summation-order ULP).
-pub fn engine_log_sub(d: &HistoryData, q_row_major: &[f64], pi: &[f64]) -> f64 {
-    // §27b: empty table for now; the real CSR is wired at the wasm boundary in a later step.
-    log_sub_history(&History::from_data(d), q_row_major, pi, &ObsTable::default())
+pub fn engine_log_sub(d: &HistoryData, q_row_major: &[f64], pi: &[f64], table: &ObsTable) -> f64 {
+    log_sub_history(&History::from_data(d), q_row_major, pi, table)
 }
 
 /// The CSR observed→augmented expansion table (§27 IUPAC): `flat[offsets[o]..offsets[o+1]]` is the set
@@ -530,10 +529,10 @@ fn log_sub_history_mixture(h: &History, q_row_major: &[f64], pi: &[f64], blocks:
 /// mixture `[Invariant(w=p_inv), Scaled(1/(1−p_inv), w=1−p_inv)]` (invariant-first, MrBayes rescale
 /// so the mixture-mean rate stays 1).  Parity target: TS `computeLogSub` on the `tkf92ParamsFromState`
 /// blocky matrix with `rates.invariantFraction = p_inv`.  `p_inv=0` ⇒ single-class (== engine_log_sub).
-pub fn engine_log_sub_invariable(d: &HistoryData, q_row_major: &[f64], pi: &[f64], p_inv: f64) -> f64 {
+pub fn engine_log_sub_invariable(d: &HistoryData, q_row_major: &[f64], pi: &[f64], p_inv: f64, table: &ObsTable) -> f64 {
     let h = History::from_data(d);
     // +I alone == the k=1 gamma case: MixtureCfg::blocks gives [Invariant(p_inv), Scaled(1/(1−p_inv), 1−p_inv)].
-    log_sub_history_mix(&h, q_row_major, pi, MixtureCfg { p_inv, gamma_alpha: 0.0, gamma_k: 1 }, &ObsTable::default())
+    log_sub_history_mix(&h, q_row_major, pi, MixtureCfg { p_inv, gamma_alpha: 0.0, gamma_k: 1 }, table)
 }
 
 /// WASM/test entry: `logSub` under the discretised-Γ (+Γ) rate mixture — K classes with Yang-median
@@ -543,9 +542,9 @@ pub fn engine_log_sub_invariable(d: &HistoryData, q_row_major: &[f64], pi: &[f64
 /// TS `tkf92ParamsFromState` K==1-&&-!pInv bail).  Parity target: TS `computeLogSub` on the +Γ (/+I+G)
 /// BlockyRateMatrix from `tkf92ParamsFromState` with `rates.gammaAlpha`/`rates.gammaK`
 /// (/`rates.invariantFraction`).
-pub fn engine_log_sub_gamma(d: &HistoryData, q_row_major: &[f64], pi: &[f64], alpha: f64, k: usize, p_inv: f64) -> f64 {
+pub fn engine_log_sub_gamma(d: &HistoryData, q_row_major: &[f64], pi: &[f64], alpha: f64, k: usize, p_inv: f64, table: &ObsTable) -> f64 {
     let h = History::from_data(d);
-    log_sub_history_mix(&h, q_row_major, pi, MixtureCfg { p_inv, gamma_alpha: alpha, gamma_k: k }, &ObsTable::default())
+    log_sub_history_mix(&h, q_row_major, pi, MixtureCfg { p_inv, gamma_alpha: alpha, gamma_k: k }, table)
 }
 
 // ============================================================================
