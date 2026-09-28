@@ -1257,6 +1257,13 @@ pub struct CalibrationSpec {
     pub taxa: Vec<Node>,
     pub offset: f64,
     pub family: CalibrationFamily,
+    /// Heled-Drummond correction (`--calibrate-correction`): subtract the coalescent's own marginal on
+    /// t_MRCA.  false ⇒ naive (density alone).  Only valid under the constant coalescent (fixed Ne).
+    pub hd_correction: bool,
+    /// Which marginal: true ⇒ root partial-fraction hypoexponential (S = all leaves); false ⇒ the
+    /// monophyly-conditioned clade DP.  Stored EXPLICITLY (the two agree only to ~d=9, NOT bit-for-bit —
+    /// mirrors TS's taxa-set-equality check, NOT inferred from m==n).
+    pub is_root: bool,
 }
 
 /// Flat wire form of a calibration (kind selects the family; unused fields default).
@@ -1280,6 +1287,10 @@ pub struct CalibrationSpecWire {
     pub rate: f64,
     #[serde(default)]
     pub width: f64,
+    #[serde(default)]
+    pub hd_correction: bool,
+    #[serde(default)]
+    pub is_root: bool,
 }
 
 /// Port of `calibrationLogDensity` (`\eqref{eq:nodeagecalibration}`): normal scores the age directly
@@ -1321,6 +1332,135 @@ fn calibration_log_density(age: f64, offset: f64, family: &CalibrationFamily) ->
         }
         CalibrationFamily::Normal { .. } => unreachable!("normal handled above"),
     }
+}
+
+/// Port of `coalescentInternalAgeMarginalLogDensity` (ts/timetree/coalescent.ts) — the constant-Ne
+/// Kingman TMRCA marginal of a `clade_size`-tip contemporaneous coalescent = Σ_{k=2..clade_size} Exp(λ_k),
+/// λ_k = k(k−1)/(2Ne) (all distinct ⇒ hypoexponential, distinct-rate partial-fraction mixture).  The
+/// Heled-Drummond correction's own marginal.  det-math; EXACT f64 order preserved (canary — see comments).
+fn coalescent_internal_age_marginal_log_density(clade_size: u32, ne: f64, age: f64) -> f64 {
+    // clade_size ≥ 2 is a construction invariant (TS throws); NaN-safe guards (mirror `!(x>0)`).
+    if !(ne > 0.0) || !ne.is_finite() {
+        return f64::NEG_INFINITY;
+    }
+    if !age.is_finite() || age < 0.0 {
+        return f64::NEG_INFINITY;
+    }
+    // lam[k−2] = (k*(k−1))/(2*Ne), k ASCENDING 2..=clade_size; numerator k*(k−1) first, denom 2*Ne first,
+    // ONE division (NOT (k*(k−1)/2)/Ne).  lam[0] = λ_2 = 1/Ne = the smallest rate.
+    let mut lam: Vec<f64> = Vec::new();
+    for k in 2..=clade_size {
+        lam.push(((k as f64) * ((k - 1) as f64)) / (2.0 * ne));
+    }
+    let lam_min = lam[0];
+    let mut sum = 0.0f64;
+    for k in 0..lam.len() {
+        // Ck = ∏_{j≠k} lam[j]/(lam[j]−lam[k]): subtraction first, division, left-to-right accumulate.
+        let mut ck = 1.0f64;
+        for j in 0..lam.len() {
+            if j != k {
+                ck *= lam[j] / (lam[j] - lam[k]);
+            }
+        }
+        // addend = (Ck·lam[k])·exp(−(lam[k]−lamMin)·age); JS left-to-right (Ck·lam[k] first).
+        sum += (ck * lam[k]) * (-(lam[k] - lam_min) * age).dexp();
+    }
+    if !(sum > 0.0) {
+        return f64::NEG_INFINITY;
+    }
+    -lam_min * age + sum.dln()
+}
+
+/// Port of `coalescentRootAgeMarginalLogDensity` — a THIN DELEGATE to the internal core with cladeSize=N
+/// (bit-identical to the internal marginal at cladeSize=N; only the error-message string differs in TS).
+fn coalescent_root_age_marginal_log_density(n: u32, ne: f64, age: f64) -> f64 {
+    coalescent_internal_age_marginal_log_density(n, ne, age)
+}
+
+/// Insertion-ordered coefficient accumulate — replicates JS `Map.set(c,(get(c)??0)+v)` EXACTLY: a new key
+/// APPENDS (preserving first-insertion order), an existing key updates in place.  A `Vec` (not HashMap /
+/// BTreeMap) is REQUIRED — the DP coeffs alternate sign, so the summation order is bit-identity-critical.
+fn hd_coeff_add(coeffs: &mut Vec<(i64, f64)>, c: i64, v: f64) {
+    if let Some(e) = coeffs.iter_mut().find(|(k, _)| *k == c) {
+        e.1 += v;
+    } else {
+        coeffs.push((c, v));
+    }
+}
+
+/// The (a,b) DP of `coalescentMonophyleticCladeAgeMarginalLogDensity`: returns φ_sub^{(a,b)} coeffs
+/// {C(k,2) → A} (τ=t/Ne units), memoised.  IN-IN (rii=C(a,2)) phase FIRST, then OUT-OUT (roo=C(b,2), b≥2)
+/// — the exact insertion + accumulation order of the TS `recurse`.  In-out is the absorbing FAIL (never
+/// added) ⇒ φ_sub is defective (integrates to P_mono ≤ 1).
+fn hd_clade_recurse(a: u32, b: u32, memo: &mut FxHashMap<(u32, u32), Vec<(i64, f64)>>) -> Vec<(i64, f64)> {
+    if let Some(hit) = memo.get(&(a, b)) {
+        return hit.clone();
+    }
+    let ab = (a + b) as i64;
+    let cc = (ab * (ab - 1)) / 2; // binom2(a+b) = C, the total pairwise-coalescence rate index
+    let mut result: Vec<(i64, f64)> = Vec::new();
+    let rii = (a as i64) * (a as i64 - 1) / 2; // binom2(a)
+    if a == 2 {
+        hd_coeff_add(&mut result, cc, rii as f64);
+    } else {
+        let child = hd_clade_recurse(a - 1, b, memo);
+        for &(c, a_coef) in &child {
+            let al = (cc - c) as f64;
+            let t = (rii as f64 * a_coef) / al;
+            hd_coeff_add(&mut result, c, t);
+            hd_coeff_add(&mut result, cc, -t);
+        }
+    }
+    let roo = (b as i64) * (b as i64 - 1) / 2; // binom2(b)
+    if roo > 0 {
+        let child = hd_clade_recurse(a, b - 1, memo);
+        for &(c, a_coef) in &child {
+            let al = (cc - c) as f64;
+            let t = (roo as f64 * a_coef) / al;
+            hd_coeff_add(&mut result, c, t);
+            hd_coeff_add(&mut result, cc, -t);
+        }
+    }
+    memo.insert((a, b), result.clone());
+    result
+}
+
+/// Port of `coalescentMonophyleticCladeAgeMarginalLogDensity(n, m, Ne, age)` — the EXACT
+/// monophyly-conditioned clade-MRCA age marginal (the (a,b) DP; \eqref{eq:coalmonoclademarginal}).
+/// `2 ≤ m ≤ n` is a construction invariant (TS throws).  det-math; sums in coeff insertion order.
+fn coalescent_monophyletic_clade_age_marginal_log_density(n: u32, m: u32, ne: f64, age: f64) -> f64 {
+    if !(ne > 0.0) || !ne.is_finite() {
+        return f64::NEG_INFINITY;
+    }
+    if !age.is_finite() || age < 0.0 {
+        return f64::NEG_INFINITY;
+    }
+    let mut memo: FxHashMap<(u32, u32), Vec<(i64, f64)>> = FxHashMap::default();
+    let coeffs = hd_clade_recurse(m, n - m, &mut memo);
+    // P_mono = Σ A/c (in coeff insertion order); the Ne factors cancel so this is in τ-units.
+    let mut p_mono = 0.0f64;
+    for &(c, a_coef) in &coeffs {
+        p_mono += a_coef / (c as f64);
+    }
+    if !(p_mono > 0.0) {
+        return f64::NEG_INFINITY;
+    }
+    let tau = age / ne;
+    let mut c_min = i64::MAX;
+    for &(c, _) in &coeffs {
+        if c < c_min {
+            c_min = c;
+        }
+    }
+    let mut inner = 0.0f64;
+    for &(c, a_coef) in &coeffs {
+        inner += a_coef * (-((c - c_min) as f64) * tau).dexp();
+    }
+    if !(inner > 0.0) {
+        return f64::NEG_INFINITY;
+    }
+    // −ln Ne (the t↦τ Jacobian) − cMin·τ + ln(inner) − ln(P_mono); left-assoc, matching TS.
+    -ne.dln() - (c_min as f64) * tau + inner.dln() - p_mono.dln()
 }
 
 /// Collect the leaf-descendants (degree ≤ 1) of `node` in the directed topology into `out`.
@@ -1706,6 +1846,8 @@ pub fn parse_mode2_json(s: &str) -> Option<Mode2State> {
                     "uniform" => CalibrationFamily::Uniform { width: c.width },
                     _ => CalibrationFamily::Normal { mean: c.mean, sd: c.sd },
                 },
+                hd_correction: c.hd_correction,
+                is_root: c.is_root,
             })
             .collect(),
     })
@@ -2529,13 +2671,32 @@ fn mode2_log_prior(m2: &Mode2State, tree: &Tree) -> f64 {
     // under the offset+family density.  directed_topology built once (only when calibrations present).
     if !m2.calibration_specs.is_empty() {
         let dir = directed_topology(tree, m2.root);
+        // Total leaf count N (for the HD marginal); computed once, only when calibrations are present.
+        let n_leaves = get_tree_nodes(tree).iter().filter(|&&nd| degree(nd, tree) <= 1).count() as u32;
         for spec in &m2.calibration_specs {
             let c = if !is_monophyletic_clade(&spec.taxa, &dir, tree) {
                 f64::NEG_INFINITY
             } else {
                 let node_m = mrca_of(&spec.taxa, &dir);
                 let age = *m2.node_times.get(&node_m).expect("calibration: missing age for MRCA node");
-                calibration_log_density(age, spec.offset, &spec.family)
+                let cal_log = calibration_log_density(age, spec.offset, &spec.family);
+                // Heled-Drummond: if the correction is on AND calLog is finite, subtract the coalescent's
+                // OWN marginal on t_MRCA (else the naive density; matches nodeAgeCalibrationTerm's guards).
+                // Ne = m2.ne (the FIXED coalescent Ne — HD is only valid under constantCoalescentTermFixedNe).
+                if !spec.hd_correction || !cal_log.is_finite() {
+                    cal_log
+                } else {
+                    let marg = if spec.is_root {
+                        coalescent_root_age_marginal_log_density(n_leaves, m2.ne, age)
+                    } else {
+                        coalescent_monophyletic_clade_age_marginal_log_density(n_leaves, spec.taxa.len() as u32, m2.ne, age)
+                    };
+                    if !marg.is_finite() {
+                        f64::NEG_INFINITY
+                    } else {
+                        cal_log - marg
+                    }
+                }
             };
             lp += c;
         }
@@ -8718,5 +8879,118 @@ mod tests {
         let bk = crate::tree::make_branch_key(0, 2);
         h2.branch_length.insert(bk, 0.0);
         assert_eq!(log_bl_prior(&h2, Some(rate)), f64::NEG_INFINITY);
+    }
+
+    // ── Heled-Drummond calibration marginals (Inc 10): the coalescent TMRCA/clade-age marginals vs
+    //    their analytic closed forms (the comprehension-workflow pins).  These validate the intricate
+    //    DP arithmetic against known densities (independent of TS); the chain gate proves bit-identity
+    //    to runMCMC. ──
+    #[test]
+    fn hd_root_marginal_matches_closed_form() {
+        // N=2 ⇒ Exp(1/Ne): log(1/Ne) − t/Ne  (d=12).
+        let ne: f64 = 1.3;
+        for &t in &[0.1f64, 0.7, 2.0, 5.0] {
+            let expect = (1.0f64 / ne).ln() - t / ne;
+            assert!((coalescent_root_age_marginal_log_density(2, ne, t) - expect).abs() < 0.5e-12, "root N=2 t={t}");
+        }
+        // N=3 ⇒ log( (3/(2Ne))·(e^{−t/Ne} − e^{−3t/Ne}) )  (d=10).
+        let ne3: f64 = 0.8;
+        for &t in &[0.05f64, 0.3, 1.0, 2.5, 6.0] {
+            let expect = ((3.0 / (2.0 * ne3)) * ((-t / ne3).exp() - (-3.0 * t / ne3).exp())).ln();
+            assert!((coalescent_root_age_marginal_log_density(3, ne3, t) - expect).abs() < 0.5e-10, "root N=3 t={t}");
+        }
+        // N=4: lam=[1,3,6]/Ne, log Σ_k C_k λ_k e^{−λ_k t}  (d=9).
+        let ne4: f64 = 1.1;
+        for &t in &[0.1f64, 0.5, 1.5, 4.0] {
+            let lam = [1.0 / ne4, 3.0 / ne4, 6.0 / ne4];
+            let mut s = 0.0;
+            for k in 0..3 {
+                let mut ck = 1.0;
+                for j in 0..3 {
+                    if j != k {
+                        ck *= lam[j] / (lam[j] - lam[k]);
+                    }
+                }
+                s += ck * lam[k] * (-lam[k] * t).exp();
+            }
+            let expect = s.ln();
+            assert!((coalescent_root_age_marginal_log_density(4, ne4, t) - expect).abs() < 0.5e-9, "root N=4 t={t}");
+        }
+        // root delegates to the internal core bit-for-bit at cladeSize=N.
+        for &n in &[2u32, 3, 4, 6] {
+            for &t in &[0.1f64, 0.7, 2.0] {
+                assert_eq!(
+                    coalescent_root_age_marginal_log_density(n, 0.8, t),
+                    coalescent_internal_age_marginal_log_density(n, 0.8, t)
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn hd_clade_dp_marginal_matches_closed_form() {
+        // n=2,m=2 ⇒ Exp(1/Ne).
+        let ne: f64 = 1.3;
+        for &t in &[0.1f64, 0.7, 2.0, 5.0] {
+            let expect = (1.0f64 / ne).ln() - t / ne;
+            assert!((coalescent_monophyletic_clade_age_marginal_log_density(2, 2, ne, t) - expect).abs() < 0.5e-12, "dp n=2 m=2 t={t}");
+        }
+        // n=3,m=2 ⇒ Exp(3/Ne): log(3/Ne) − 3t/Ne  (d=12); genuinely ≠ Exp(1/Ne).
+        let ne3: f64 = 0.8;
+        for &t in &[0.05f64, 0.3, 1.0, 2.5, 6.0] {
+            let expect = (3.0 / ne3).ln() - 3.0 * t / ne3;
+            assert!((coalescent_monophyletic_clade_age_marginal_log_density(3, 2, ne3, t) - expect).abs() < 0.5e-12, "dp n=3 m=2 t={t}");
+        }
+        assert!((coalescent_monophyletic_clade_age_marginal_log_density(3, 2, ne3, 1.0)
+            - coalescent_internal_age_marginal_log_density(2, ne3, 1.0)).abs() > 1e-3);
+        // n=4,m=2 ⇒ f_t = (3/Ne)e^{−6t/Ne} + (3/(2Ne))e^{−3t/Ne}  (d=11).
+        let ne42: f64 = 1.1;
+        for &t in &[0.1f64, 0.5, 1.5, 4.0] {
+            let expect = ((3.0 / ne42) * (-6.0 * t / ne42).exp() + (3.0 / (2.0 * ne42)) * (-3.0 * t / ne42).exp()).ln();
+            assert!((coalescent_monophyletic_clade_age_marginal_log_density(4, 2, ne42, t) - expect).abs() < 0.5e-11, "dp n=4 m=2 t={t}");
+        }
+        // n=4,m=3 ⇒ f_t = (6/Ne)(e^{−3t/Ne} − e^{−6t/Ne})  (d=11).
+        let ne43: f64 = 0.7;
+        for &t in &[0.1f64, 0.5, 1.5, 3.0] {
+            let expect = ((6.0 / ne43) * ((-3.0 * t / ne43).exp() - (-6.0 * t / ne43).exp())).ln();
+            assert!((coalescent_monophyletic_clade_age_marginal_log_density(4, 3, ne43, t) - expect).abs() < 0.5e-11, "dp n=4 m=3 t={t}");
+        }
+        // m=n ⇒ reduces to the root marginal (different arithmetic ⇒ only ~d=9, NOT bit-identical).
+        for &n in &[2u32, 3, 4, 5, 6] {
+            for &t in &[0.1f64, 0.6, 1.8, 4.0] {
+                assert!((coalescent_monophyletic_clade_age_marginal_log_density(n, n, 0.9, t)
+                    - coalescent_root_age_marginal_log_density(n, 0.9, t)).abs() < 0.5e-9, "dp m=n n={n} t={t}");
+            }
+        }
+    }
+
+    /// Integrate-to-1: the marginals are proper densities.  A closed-form-FREE check that also covers
+    /// DEEP clades (n=6/m=4, n=7/m=3) the closed-form pins + the cherry chain-gate never reach — the
+    /// (a,b) DP recursion + the alternating-sign summation must still yield a density integrating to 1.
+    #[test]
+    fn hd_marginals_integrate_to_one() {
+        let ne: f64 = 0.9;
+        let dt: f64 = 0.002;
+        let t_max: f64 = 60.0;
+        let steps = (t_max / dt) as usize;
+        let riemann = |f: &dyn Fn(f64) -> f64| -> f64 {
+            let mut s = 0.0;
+            for i in 0..steps {
+                let t = (i as f64 + 0.5) * dt;
+                let lp = f(t);
+                if lp.is_finite() {
+                    s += lp.exp() * dt;
+                }
+            }
+            s
+        };
+        for &n in &[2u32, 3, 4, 6] {
+            let z = riemann(&|t| coalescent_root_age_marginal_log_density(n, ne, t));
+            assert!((z - 1.0).abs() < 0.005, "root integrate N={n}: {z}");
+        }
+        for &(n, m) in &[(3u32, 2u32), (4, 2), (5, 2), (4, 3), (5, 3), (6, 4), (7, 3)] {
+            let z = riemann(&|t| coalescent_monophyletic_clade_age_marginal_log_density(n, m, ne, t));
+            assert!((z - 1.0).abs() < 0.005, "dp integrate n={n} m={m}: {z}");
+        }
     }
 }

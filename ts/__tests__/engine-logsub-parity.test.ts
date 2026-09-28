@@ -35,7 +35,7 @@ import { Util } from '../mathutil';
 import { getWasmModuleSync } from '../wasm/wasm-loader';
 import { LogTargetTerm } from '../priors';
 import { nodeTimesStateSlot, clockRatesStateSlot, rootStateSlot, nodeTimesFromState, clockRatesFromState } from '../tree-state';
-import { constantCoalescentTerm } from '../timetree/coalescent';
+import { constantCoalescentTerm, constantCoalescentTermFixedNe, coalescentRootAgeMarginalProvider, coalescentMonophyleticCladeAgeMarginalProvider } from '../timetree/coalescent';
 import { yuleTerm } from '../timetree/yule';
 import { growthCoalescentExpTerm, growthCoalescentLogisticTerm } from '../timetree/growth-coalescent';
 import { birthDeathTerm } from '../timetree/birth-death';
@@ -5070,6 +5070,151 @@ describe('§29 (Mode-2 × calibration) — dated coalescent×strict + node-age c
       expect(blMismatch).toBe(0);
       expect(nAcc).toBeGreaterThan(0);
       expect(rootFinal !== rootInit).toBe(true); // the calibrated root age actually moved (calibration non-vacuous)
+    });
+  }
+});
+
+// ============================================================================
+// §29 (Mode-2 × Heled-Drummond calibration correction) — the calibration density DIVIDES OUT the
+// coalescent's OWN marginal on t_MRCA (calLog − marg).  Two HD-corrected calibrations in ONE chain: a
+// ROOT calibration (all leaves ⇒ MRCA=root, GAMMA family, coalescent_root_age_marginal) + a CLADE
+// calibration (a cherry ⇒ MRCA=an internal node, LOGNORMAL family, the monophyly-conditioned DP
+// coalescent_monophyletic_clade_age_marginal) — exercising BOTH marginals + the multi-term additive sum.
+// FIXED-Ne coalescent (HD is only valid there — no neGibbs).  Exercised via the node moves that change
+// the root / cherry-MRCA ages.  N=120, 4/6/8×DNA/protein.  betaPower:1.
+// ============================================================================
+describe('§29 (Mode-2 × HD calibration) — fixed-Ne coalescent×strict + root+clade HD calibrations over 4/6/8-taxon × DNA/protein == runMCMC', () => {
+  const mod = getWasmModuleSync() as unknown as { engine_move_chain?: (...a: unknown[]) => string } | null;
+  if (!mod || typeof mod.engine_move_chain !== 'function') {
+    test.skip('WASM engine_move_chain unavailable — build with `npm run build:wasm`', () => {});
+    return;
+  }
+  const SEED = 969798, N = 120, NE = 0.9, M = 0.15, SIGMA = 0.6, D = 0.6, GAP = 0.3;
+  const CAL_SHAPE = 2.0, CAL_RATE = 1.5, CLADE_LOGMEAN = -1.2, CLADE_LOGSD = 0.5;
+  function datedSlots(h: History): { root: number; times: Map<number, number>; rates: Map<import('../tree').BranchKey, number> } {
+    const root = canonicalRoot(h.tree);
+    const shared = Math.exp(M);
+    const times = new Map<number, number>();
+    const assign = (n: number): number => {
+      const cached = times.get(n);
+      if (cached !== undefined) return cached;
+      if (degree(n, h.tree) <= 1) { times.set(n, 0); return 0; }
+      let mx = 0;
+      for (const c of Children(n, h.tree, root)) mx = Math.max(mx, assign(c));
+      const t = mx + GAP; times.set(n, t); return t;
+    };
+    assign(root);
+    for (const n of GetTreeNodes(h.tree)) if (!times.has(n)) times.set(n, 0);
+    const rates = new Map([...h.tree].map(bk => [bk, shared] as const));
+    return { root, times, rates };
+  }
+
+  for (const cse of CASES) {
+    test(`${cse.name}: fixed-Ne coalescent + HD root+clade calibrations match runMCMC (final ages/rates + branch lengths bit-identical)`, async () => {
+      const h0 = cse.hist();
+      const rm = cse.rm();
+      const { root, times, rates } = datedSlots(h0);
+      const nodesAsc = [...GetTreeNodes(h0.tree)].sort((a, b) => a - b);
+      const leafNodes = nodesAsc.filter(n => degree(n, h0.tree) <= 1);
+      const leafNames = leafNodes.map(n => h0.nodeName.nodeToName.get(n)!);
+      const Nleaf = leafNodes.length;
+      // Find a CHERRY: an internal node whose children are all leaves ⇒ a monophyletic size-2 clade.
+      let cherry: number[] | null = null;
+      for (const n of nodesAsc) {
+        if (degree(n, h0.tree) <= 1) continue;
+        const kids = Children(n, h0.tree, root).filter(c => degree(c, h0.tree) <= 1);
+        if (kids.length >= 2) { cherry = kids.slice(0, 2).sort((a, b) => a - b); break; }
+      }
+      if (!cherry) throw new Error('no cherry found');
+      const cherryNames = cherry.map(n => h0.nodeName.nodeToName.get(n)!);
+
+      const slots = new Map<string, StateSlot>([
+        ['tree.nodeTimes', nodeTimesStateSlot(times)],
+        ['tree.clockRates', clockRatesStateSlot(rates)],
+        ['tree.root', rootStateSlot(root)],
+      ]);
+      const moves: LogTargetTerm = {
+        name: 'm2moves', stateSchema: [], requiredConstraints: {}, logProb: () => 0,
+        operators: [nodeHeightSlideOp(), timesScalingOp({ logScaleBound: D }), rootHeightSlideOp({ logScaleBound: D }), upDownOp({ logScaleBound: D, strict: true })],
+        sampleInitial: () => new Map<string, StateSlot>(),
+      };
+      const rec: { moveType: string; logHR: number; accepted: boolean }[] = [];
+      const result = await runMCMC(h0, {
+        seed: SEED, numIterations: N, params: { sub: rm, indel: INDEL },
+        betaPower: 1, bandWidth: Infinity, thinning: 1, burnIn: 0, skipSampledHistoriesStorage: true,
+        moveWeights: {
+          treeScale: 0, branchSlide: 0, alignSubtree: 0, alignBranch: 0, alignNode: 0, pruneGraft: 0,
+          pruneGraftAlign: 0, nni: 0, nniAlign: 0, reattachMtm: 0, sliceBranch: 0, slideNode: 0,
+        } as Record<string, number>,
+        resumeExtra: slots,
+        priorTerms: [
+          constantCoalescentTermFixedNe(NE), strictClockTerm({ logMean: M, logSd: SIGMA }), moves,
+          nodeAgeCalibrationTerm({ taxa: leafNames, family: { kind: 'gamma', shape: CAL_SHAPE, rate: CAL_RATE }, offset: 0, treePriorMarginalLogDensity: coalescentRootAgeMarginalProvider(Nleaf, NE) }),
+          nodeAgeCalibrationTerm({ taxa: cherryNames, family: { kind: 'lognormal', logMean: CLADE_LOGMEAN, logSd: CLADE_LOGSD }, offset: 0, treePriorMarginalLogDensity: coalescentMonophyleticCladeAgeMarginalProvider(Nleaf, 2, NE) }),
+        ],
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        onProposal: (_a: any, _b: any, _iter: number, moveType: string, accepted: boolean, _c: any, _d: any, logHR?: number) => {
+          rec.push({ moveType, logHR: logHR ?? -Infinity, accepted });
+        },
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      } as any);
+      expect(rec.length).toBe(N);
+
+      const { q, pi } = qFlatAndPi(rm);
+      const ntArr = [...times.entries()].map(([n, t]) => [n, t]);
+      const crArr = [...rates.entries()].map(([bk, r]) => { const [lo, hi] = parseBranch(bk); return [lo, hi, r]; });
+      const wireCal = [
+        { taxa: leafNodes, offset: 0, kind: 'gamma', shape: CAL_SHAPE, rate: CAL_RATE, hd_correction: true, is_root: true },
+        { taxa: cherry, offset: 0, kind: 'lognormal', log_mean: CLADE_LOGMEAN, log_sd: CLADE_LOGSD, hd_correction: true, is_root: false },
+      ];
+      const mode2Json = JSON.stringify({
+        root, node_times: ntArr, clock_rates: crArr, ne: NE, sample_ne: false, ne_hyper_rate: 1.0,
+        clock_log_mean: M, clock_log_sd: SIGMA,
+        w_node_height: 1, w_times_scaling: 1, w_root_height: 1, w_up_down: 1, w_ne_gibbs: 0,
+        time_log_scale_bound: D, ud_log_scale_bound: D, ucln: false,
+        calibration_specs: wireCal,
+      });
+      const args = [serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N,
+        0, 0, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '',
+        new Uint32Array(0), new Uint32Array(0), mode2Json];
+      const out = JSON.parse(mod.engine_move_chain!(...args)) as {
+        trace: { move_type: number; log_hr: number; accepted: boolean }[];
+        final_branch_lengths: [number, number, number][];
+        final_node_times: [number, number][] | null;
+        final_clock_rates: [number, number, number][] | null;
+      };
+      expect(out.trace.length).toBe(N);
+      const mtName = (t: number) => (t === 0 ? 'treeScale' : t === 1 ? 'branchSlide' : 'termOperator');
+      let maxHR = 0, mtMismatch = 0, accMismatch = 0, nAcc = 0;
+      for (let i = 0; i < N; i++) {
+        if (mtName(out.trace[i].move_type) !== rec[i].moveType) mtMismatch++;
+        if (out.trace[i].accepted !== rec[i].accepted) accMismatch++;
+        if (Number.isFinite(out.trace[i].log_hr) && Number.isFinite(rec[i].logHR)) maxHR = Math.max(maxHR, Math.abs(out.trace[i].log_hr - rec[i].logHR));
+        else if (Number.isFinite(out.trace[i].log_hr) !== Number.isFinite(rec[i].logHR)) accMismatch++;
+        if (out.trace[i].accepted) nAcc++;
+      }
+      const tsNodeTimes = nodeTimesFromState(result.finalExtra)!;
+      const tsClockRates = clockRatesFromState(result.finalExtra)!;
+      const rootInit = Math.max(...[...times.values()]);
+      let ntMismatch = 0;
+      for (const [n, t] of out.final_node_times!) if (tsNodeTimes.get(n) !== t) ntMismatch++;
+      let crMismatch = 0;
+      for (const [lo, hi, r] of out.final_clock_rates!) if (tsClockRates.get(makeBranchKey(lo, hi)) !== r) crMismatch++;
+      let blMismatch = 0;
+      for (const [lo, hi, len] of out.final_branch_lengths) {
+        if (result.finalHistory.branchLength.get(makeBranchKey(lo, hi)) !== len) blMismatch++;
+      }
+      const rootMoved = tsNodeTimes.get(root)! !== rootInit;
+      // eslint-disable-next-line no-console
+      console.log(`[Mode2 HDcalib ${cse.name}] N=${N} accepted=${nAcc} cherry=${JSON.stringify(cherryNames)} mtMismatch=${mtMismatch} accMismatch=${accMismatch} maxHRΔ=${maxHR.toExponential(2)} ntMismatch=${ntMismatch} crMismatch=${crMismatch} blMismatch=${blMismatch} rootMoved=${rootMoved}`);
+      expect(mtMismatch).toBe(0);
+      expect(accMismatch).toBe(0);
+      expect(maxHR).toBeLessThan(1e-9);
+      expect(ntMismatch).toBe(0);
+      expect(crMismatch).toBe(0);
+      expect(blMismatch).toBe(0);
+      expect(nAcc).toBeGreaterThan(0);
+      expect(rootMoved).toBe(true); // the calibrated ages actually moved (HD correction exercised)
     });
   }
 });
