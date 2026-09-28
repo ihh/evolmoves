@@ -1148,10 +1148,27 @@ pub fn parse_gy94_model_json(s: &str) -> Option<Gy94Model> {
 // not the positional args. DEFERRED per the spec: those + the 10 other tree priors.
 // ============================================================================
 
+/// Which dated tree prior the Mode-2 chain runs under.  The DISPATCH DISCRIMINANT of the
+/// tree-prior seam: `mode2_log_prior`'s density term and the leading tree-prior param-op
+/// (priorTerms[0]) both switch on it, while the node-time / clock-rate moves (nodeHeightSlide
+/// … clockRateSwap) are SHARED across every dated prior.  Adding a prior = one enum variant +
+/// one arm in `tree_prior_log_density` / `tree_prior_op_weight` / `push_tree_prior_ops` (+ its
+/// flat wire params + its param-op run_move arm).  Default = Coalescent ⇒ wires that omit the
+/// field are byte-identical to the pre-seam engine.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TreePriorKind {
+    #[default]
+    Coalescent,
+}
+
 /// Wire form of the Mode-2 config + initial state (JSON across the wasm boundary).
 #[derive(Clone, serde::Deserialize)]
 pub struct Mode2Wire {
     pub root: Node,
+    /// Which dated tree prior (default Coalescent ⇒ byte-identical to the pre-seam wire).
+    #[serde(default)]
+    pub tree_prior_kind: TreePriorKind,
     /// (node, age) — leaves at 0 unless tip-dated; root oldest.
     pub node_times: Vec<(Node, f64)>,
     /// (a, b, rate) — one per parent-edge; keyed canonical.
@@ -1194,6 +1211,7 @@ pub struct Mode2Wire {
 #[derive(Clone)]
 pub struct Mode2State {
     pub root: Node,
+    pub tree_prior_kind: TreePriorKind,
     pub node_times: FxHashMap<Node, f64>,
     pub clock_rates: FxHashMap<BranchKey, f64>,
     pub ne: f64,
@@ -1229,6 +1247,7 @@ pub fn parse_mode2_json(s: &str) -> Option<Mode2State> {
     }
     Some(Mode2State {
         root: w.root,
+        tree_prior_kind: w.tree_prior_kind,
         node_times,
         clock_rates,
         ne: w.ne,
@@ -1383,17 +1402,56 @@ fn non_root_internal_nodes(tree: &Tree, root: Node) -> Vec<Node> {
 /// The full Mode-2 prior = the runner's `sumPrior` for a coalescent + strict-clock chain:
 /// `coalescentLogDensityFromS(S,N,Ne) + [neHyperLogPrior(Ne) if sampled] + lognormal(ρ,M,σ)`.
 /// (timeTreeMovesTerm.logProb = 0.) Order matches TS priorTerms = [coalescent, strictClock, moves].
-fn mode2_log_prior(m2: &Mode2State, tree: &Tree) -> f64 {
-    // Match TS `sumPrior` EXACTLY (`Σ_t term.logProb`, over priorTerms = [coalescent, clock, moves]): each
-    // term's logProb is computed INDEPENDENTLY (0-seeded), then the terms are summed — so the float
-    // association is `coalescent_term + clock_term`, NOT the clock lognormals accumulated into the
-    // coalescent-seeded running sum (which diverges ~1e-14 for the multi-term UCLN clock).
-    let (n, s) = coalescent_intervals(tree, &m2.node_times);
-    // constantCoalescentTerm.logProb = coalescentLogDensityFromS + (neHyperLogPrior if sampled Ne).
-    let mut coal = coalescent_log_density(n, m2.ne, s);
-    if m2.sample_ne {
-        coal += ne_hyper_log_prior(m2.ne, m2.ne_hyper_rate);
+/// The tree-prior term's `logProb` (priorTerms[0]) — dispatched on the discriminant.  The one
+/// tree-prior-SPECIFIC density term; `mode2_log_prior` adds the shared clock term on top.
+fn tree_prior_log_density(m2: &Mode2State, tree: &Tree) -> f64 {
+    match m2.tree_prior_kind {
+        TreePriorKind::Coalescent => {
+            let (n, s) = coalescent_intervals(tree, &m2.node_times);
+            // constantCoalescentTerm.logProb = coalescentLogDensityFromS + (neHyperLogPrior if sampled Ne).
+            let mut coal = coalescent_log_density(n, m2.ne, s);
+            if m2.sample_ne {
+                coal += ne_hyper_log_prior(m2.ne, m2.ne_hyper_rate);
+            }
+            coal
+        }
     }
+}
+
+/// Total selection weight of the active tree prior's param-op(s) (priorTerms[0]'s operators) —
+/// dispatched.  MUST equal the sum of the weights `push_tree_prior_ops` pushes (so the `total`
+/// used for the selection draw matches the pooled axes).  Coalescent contributes neGibbs.
+fn tree_prior_op_weight(m2: &Mode2State) -> f64 {
+    match m2.tree_prior_kind {
+        TreePriorKind::Coalescent => {
+            if m2.sample_ne {
+                m2.w_ne_gibbs
+            } else {
+                0.0
+            }
+        }
+    }
+}
+
+/// Push the active tree prior's param-op axes (priorTerms[0]'s operators) into the term-op pool,
+/// FIRST (before the shared node-time / clock-rate moves), matching TS's priorTerms[0] position.
+fn push_tree_prior_ops(m2: &Mode2State, axes: &mut Vec<(u8, f64)>) {
+    match m2.tree_prior_kind {
+        TreePriorKind::Coalescent => {
+            // coalescent.NeGibbs(18) — only when the sampled-Ne variant AND weight>0.
+            if m2.sample_ne && m2.w_ne_gibbs > 0.0 {
+                axes.push((18, m2.w_ne_gibbs));
+            }
+        }
+    }
+}
+
+fn mode2_log_prior(m2: &Mode2State, tree: &Tree) -> f64 {
+    // Match TS `sumPrior` EXACTLY (`Σ_t term.logProb`, over priorTerms = [treePrior, clock, moves]): each
+    // term's logProb is computed INDEPENDENTLY (0-seeded), then the terms are summed — so the float
+    // association is `tree_prior_term + clock_term`, NOT the clock lognormals accumulated into the
+    // tree-prior-seeded running sum (which diverges ~1e-14 for the multi-term UCLN clock).
+    let tree_prior = tree_prior_log_density(m2, tree);
     // clock term.logProb: STRICT = one lognormal on the shared rate; UCLN = Σ per-branch lognormal in
     // ascending-BranchKey order (0-seeded, matching TS uclnClockTerm; early −∞ on a non-positive rate).
     let clock = if m2.ucln {
@@ -1410,7 +1468,7 @@ fn mode2_log_prior(m2: &Mode2State, tree: &Tree) -> f64 {
     } else {
         lognormal_log_density(common_clock_rate(&m2.clock_rates), m2.clock_log_mean, m2.clock_log_sd)
     };
-    coal + clock
+    tree_prior + clock
 }
 
 /// `logSub` on an already-built `History` (the chain reuses this without
@@ -6338,15 +6396,17 @@ impl EngineState {
         // priorTerms = [coalescent, strictClock, timeTreeMovesTerm, timeTreeRateMovesTerm]):
         // coalescent.NeGibbs(18, only when sample_ne) FIRST, then nodeHeightSlide(19) / timesScaling(20)
         // / rootHeightSlide(21) (timeTreeMovesTerm), then upDown(22) (timeTreeRateMovesTerm).
-        let (m2_ne_gibbs, m2_node_height, m2_times_scaling, m2_root_height, m2_up_down, m2_clock_slide, m2_clock_swap): (f64, f64, f64, f64, f64, f64, f64) = match mode2.as_ref() {
-            Some(m2) => (if m2.sample_ne { m2.w_ne_gibbs } else { 0.0 }, m2.w_node_height, m2.w_times_scaling, m2.w_root_height, m2.w_up_down, m2.w_clock_rate_slide, m2.w_clock_rate_swap),
+        // Tree-prior param-op weight is DISPATCHED (`tree_prior_op_weight`); the node-time / clock-rate
+        // move weights are shared across every dated prior.
+        let (m2_tree_prior_w, m2_node_height, m2_times_scaling, m2_root_height, m2_up_down, m2_clock_slide, m2_clock_swap): (f64, f64, f64, f64, f64, f64, f64) = match mode2.as_ref() {
+            Some(m2) => (tree_prior_op_weight(m2), m2.w_node_height, m2.w_times_scaling, m2.w_root_height, m2.w_up_down, m2.w_clock_rate_slide, m2.w_clock_rate_swap),
             None => (0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0),
         };
         // Total weight + the selection draw, then accumulate in selectMove order: alignSubtree (wAS)
         // first, then alignBranch (wAB), alignNode (wAN), pruneGraft (wPG), treeScale (wTS), branchSlide
         // (wBS), reattachMtm (wSPM — after wBS per the runner's selectMove), term-ops (indel κ/rate/r,
         // then the +I pInvSlide + +Γ alphaSlide, then GTR exch/freq, then GY94 ω/κ, in term-declaration order).
-        let total = *w_align_subtree + *w_align_branch + *w_align_node + *w_prune_graft + w_nnia + w_nni + *w_tree_scale + *w_branch_slide + *w_reattach_mtm + w_kappa + w_rate + w_r + w_pinv + w_alpha + w_exch + w_freq + w_omega + w_kappa_gy + m2_ne_gibbs + m2_node_height + m2_times_scaling + m2_root_height + m2_up_down + m2_clock_slide + m2_clock_swap;
+        let total = *w_align_subtree + *w_align_branch + *w_align_node + *w_prune_graft + w_nnia + w_nni + *w_tree_scale + *w_branch_slide + *w_reattach_mtm + w_kappa + w_rate + w_r + w_pinv + w_alpha + w_exch + w_freq + w_omega + w_kappa_gy + m2_tree_prior_w + m2_node_height + m2_times_scaling + m2_root_height + m2_up_down + m2_clock_slide + m2_clock_swap;
         let sel = rng.random() * total;
         let mut acc_w = *w_align_subtree;
         if sel < acc_w {
@@ -6448,16 +6508,15 @@ impl EngineState {
             }
         }
         if let Some(m2) = mode2.as_ref() {
-            // Mode-2 dated term-ops, priorTerms order [coalescent, strictClock, timeTreeMovesTerm,
-            // timeTreeRateMovesTerm]: coalescent.NeGibbs(18) FIRST (only when the coalescent term is the
-            // sampled-Ne variant), then nodeHeightSlide(19)/timesScaling(20)/rootHeightSlide(21), then
-            // upDown(22).  Pooled by WEIGHT>0 — a weight-0 op is never selected and the fall-through is
-            // measure-zero (rng ∈ [0,1)), so this is bit-identical to TS's presence-pooling for the
-            // selection SEQUENCE, and lets the config include/omit each op (e.g. a moves-term with no
-            // rootHeightSlide sets w_root_height=0).
-            if m2.sample_ne && m2.w_ne_gibbs > 0.0 {
-                term_axes.push((18, m2.w_ne_gibbs));
-            }
+            // Mode-2 dated term-ops, priorTerms order [treePrior, clock, timeTreeMovesTerm,
+            // timeTreeRateMovesTerm]: the TREE-PRIOR param-op(s) FIRST (priorTerms[0] — Coalescent ⇒
+            // NeGibbs(18); dispatched by `push_tree_prior_ops`), then the SHARED dated moves
+            // nodeHeightSlide(19)/timesScaling(20)/rootHeightSlide(21), then upDown(22).  Pooled by
+            // WEIGHT>0 — a weight-0 op is never selected and the fall-through is measure-zero (rng ∈
+            // [0,1)), so this is bit-identical to TS's presence-pooling for the selection SEQUENCE, and
+            // lets the config include/omit each op (e.g. a moves-term with no rootHeightSlide sets
+            // w_root_height=0).
+            push_tree_prior_ops(m2, &mut term_axes);
             if m2.w_node_height > 0.0 {
                 term_axes.push((19, m2.w_node_height));
             }
