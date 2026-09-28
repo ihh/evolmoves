@@ -246,16 +246,49 @@ fn subtree_root(present: &FxHashSet<Node>, root: Node, dir: &Directed) -> Node {
 /// probability-space Felsenstein at the column's subtree root, summed.  Matches
 /// `computeLogSub` to ~1e-9 (probspace machine precision + summation-order ULP).
 pub fn engine_log_sub(d: &HistoryData, q_row_major: &[f64], pi: &[f64]) -> f64 {
-    log_sub_history(&History::from_data(d), q_row_major, pi)
+    // §27b: empty table for now; the real CSR is wired at the wasm boundary in a later step.
+    log_sub_history(&History::from_data(d), q_row_major, pi, &ObsTable::default())
 }
 
-/// Build the single-class `FelsensteinParams` (block_size = A, no IUPAC table ⇒ legacy
-/// obs→{obs} block replication) + its exp'd `ProbspaceBranchMatrices`, for the tree ROOTED
+/// The CSR observed→augmented expansion table (§27 IUPAC): `flat[offsets[o]..offsets[o+1]]` is the set
+/// of augmented (C·A) states an observed symbol `o` lights up.  Built HOST-side by TS `buildObservationMap`
+/// (`ts/wasm/felsenstein-wasm.ts obsExpansionTableCSR`) — the SINGLE source of truth shared by all tiers —
+/// and threaded in verbatim; the engine NEVER reconstructs it (that would need alphabet info + risk
+/// divergence).  EMPTY ⇒ the legacy `obs + c·bs` block-replication fallback (bit-identical for canonical
+/// residues, where table == legacy).  NOT `Copy` (held separately from `SubModel`).
+#[derive(Clone, Default)]
+pub struct ObsTable {
+    pub offsets: Vec<u32>,
+    pub flat: Vec<u32>,
+}
+
+/// Light up the augmented CLV states an observed symbol maps to — matching the kernel's `use_table`
+/// branch (`felsenstein.rs` / `felsenstein_probspace.rs`) EXACTLY.  `aug_dim` = full CLV dim (C·A),
+/// `bs` = per-class block size (A).  With a non-empty table + in-range `obs`, iterates the CSR set;
+/// else the legacy `c·bs + obs` replication over the `aug_dim/bs` blocks.  `set1(aug)` marks state `aug`.
+#[inline]
+fn light_up(obs: u8, aug_dim: usize, bs: usize, table: &ObsTable, mut set1: impl FnMut(usize)) {
+    let o = obs as usize;
+    if !table.offsets.is_empty() && o + 1 < table.offsets.len() {
+        let (s, e) = (table.offsets[o] as usize, table.offsets[o + 1] as usize);
+        for &aug in &table.flat[s..e] {
+            set1(aug as usize);
+        }
+    } else {
+        let n_blocks = if bs == 0 { 1 } else { aug_dim / bs };
+        for c in 0..n_blocks {
+            set1(c * bs + o);
+        }
+    }
+}
+
+/// Build the single-class `FelsensteinParams` (block_size = A) + its exp'd `ProbspaceBranchMatrices`,
+/// for the tree ROOTED
 /// AT `root` (directed topology + postorder + per-child `ln(max(exp(Q·t),0))`).  Shared by
 /// `log_sub_history` (rooted at the canonical root) and `log_history_root_pswm` (rooted at
 /// the profile node), mirroring the TS `precomputeFelsensteinParams(rateMatrix, bl, tree, root)`.
 fn build_felsenstein_params(
-    h: &History, root: Node, q_row_major: &[f64], pi: &[f64],
+    h: &History, root: Node, q_row_major: &[f64], pi: &[f64], table: &ObsTable,
 ) -> (FelsensteinParams, ProbspaceBranchMatrices) {
     let a = pi.len();
     // SUBSTITUTION-SCOPE contract (P2): THIS builder handles a single-class dense REVERSIBLE generator
@@ -318,8 +351,8 @@ fn build_felsenstein_params(
         log_branch_matrix_per_child: log_branch,
         log_pi,
         n_nodes,
-        obs_to_aug_offsets: vec![],
-        obs_to_aug_flat: vec![],
+        obs_to_aug_offsets: table.offsets.clone(),
+        obs_to_aug_flat: table.flat.clone(),
     };
     let branch = ProbspaceBranchMatrices::from_params(&params);
     (params, branch)
@@ -352,7 +385,7 @@ struct MixtureBlock {
 /// `log_pi[c·A+i] = ln(weight_c · π_i)` (the PRODUCT then ln, per TS — see the body).  A single
 /// `Scaled(1.0)` block at weight 1 is byte-identical to [`build_felsenstein_params`] (Q·1 ≡ Q, ln(1·π) = ln π).
 fn build_felsenstein_params_mixture(
-    h: &History, root: Node, q_row_major: &[f64], pi: &[f64], blocks: &[MixtureBlock],
+    h: &History, root: Node, q_row_major: &[f64], pi: &[f64], blocks: &[MixtureBlock], table: &ObsTable,
 ) -> (FelsensteinParams, ProbspaceBranchMatrices) {
     let a = pi.len();
     // The BASE `Q` must be REVERSIBLE w.r.t. `pi` — each `Scaled` block reuses `ReversibleExp` on a
@@ -451,8 +484,8 @@ fn build_felsenstein_params_mixture(
         log_branch_matrix_per_child: log_branch,
         log_pi,
         n_nodes,
-        obs_to_aug_offsets: vec![],
-        obs_to_aug_flat: vec![],
+        obs_to_aug_offsets: table.offsets.clone(),
+        obs_to_aug_flat: table.flat.clone(),
     };
     let branch = ProbspaceBranchMatrices::from_params(&params);
     (params, branch)
@@ -462,7 +495,7 @@ fn build_felsenstein_params_mixture(
 /// (already block-aware) `column_log_prob_probspace` per column — the per-class marginalisation is
 /// implicit in the block-diagonal peel + the root `Σ_s (w_c·π_i)·clv[s]`.  A single `Scaled(1.0)`
 /// block reduces to `log_sub_history`.
-fn log_sub_history_mixture(h: &History, q_row_major: &[f64], pi: &[f64], blocks: &[MixtureBlock]) -> f64 {
+fn log_sub_history_mixture(h: &History, q_row_major: &[f64], pi: &[f64], blocks: &[MixtureBlock], table: &ObsTable) -> f64 {
     if h.tree.is_empty() {
         return 0.0;
     }
@@ -472,7 +505,7 @@ fn log_sub_history_mixture(h: &History, q_row_major: &[f64], pi: &[f64], blocks:
     let dir = directed_topology(&h.tree, root);
     let post = postorder(&h.tree, root);
     let msa = build_msa(h, root, &dir, &post);
-    let (params, branch) = build_felsenstein_params_mixture(h, root, q_row_major, pi, blocks);
+    let (params, branch) = build_felsenstein_params_mixture(h, root, q_row_major, pi, blocks, table);
     let n_nodes = params.n_nodes;
     let mut scratch = FelsensteinProbspaceScratch::new(n_nodes, aug);
     let mut total = 0.0f64;
@@ -500,7 +533,7 @@ fn log_sub_history_mixture(h: &History, q_row_major: &[f64], pi: &[f64], blocks:
 pub fn engine_log_sub_invariable(d: &HistoryData, q_row_major: &[f64], pi: &[f64], p_inv: f64) -> f64 {
     let h = History::from_data(d);
     // +I alone == the k=1 gamma case: MixtureCfg::blocks gives [Invariant(p_inv), Scaled(1/(1−p_inv), 1−p_inv)].
-    log_sub_history_mix(&h, q_row_major, pi, MixtureCfg { p_inv, gamma_alpha: 0.0, gamma_k: 1 })
+    log_sub_history_mix(&h, q_row_major, pi, MixtureCfg { p_inv, gamma_alpha: 0.0, gamma_k: 1 }, &ObsTable::default())
 }
 
 /// WASM/test entry: `logSub` under the discretised-Γ (+Γ) rate mixture — K classes with Yang-median
@@ -512,7 +545,7 @@ pub fn engine_log_sub_invariable(d: &HistoryData, q_row_major: &[f64], pi: &[f64
 /// (/`rates.invariantFraction`).
 pub fn engine_log_sub_gamma(d: &HistoryData, q_row_major: &[f64], pi: &[f64], alpha: f64, k: usize, p_inv: f64) -> f64 {
     let h = History::from_data(d);
-    log_sub_history_mix(&h, q_row_major, pi, MixtureCfg { p_inv, gamma_alpha: alpha, gamma_k: k })
+    log_sub_history_mix(&h, q_row_major, pi, MixtureCfg { p_inv, gamma_alpha: alpha, gamma_k: k }, &ObsTable::default())
 }
 
 // ============================================================================
@@ -568,11 +601,11 @@ impl MixtureCfg {
 
 /// `logSub` under the current mixture STATE: single-Q when trivial (byte-identical to the default
 /// chain), else the C-block augmented Felsenstein.
-fn log_sub_history_mix(h: &History, q_row_major: &[f64], pi: &[f64], mix: MixtureCfg) -> f64 {
+fn log_sub_history_mix(h: &History, q_row_major: &[f64], pi: &[f64], mix: MixtureCfg, table: &ObsTable) -> f64 {
     if mix.is_trivial() {
-        log_sub_history(h, q_row_major, pi)
+        log_sub_history(h, q_row_major, pi, table)
     } else {
-        log_sub_history_mixture(h, q_row_major, pi, &mix.blocks())
+        log_sub_history_mixture(h, q_row_major, pi, &mix.blocks(), table)
     }
 }
 
@@ -1099,7 +1132,7 @@ pub fn parse_gy94_model_json(s: &str) -> Option<Gy94Model> {
 
 /// `logSub` on an already-built `History` (the chain reuses this without
 /// re-deserializing each iteration).
-fn log_sub_history(h: &History, q_row_major: &[f64], pi: &[f64]) -> f64 {
+fn log_sub_history(h: &History, q_row_major: &[f64], pi: &[f64], table: &ObsTable) -> f64 {
     if h.tree.is_empty() {
         return 0.0;
     }
@@ -1108,7 +1141,7 @@ fn log_sub_history(h: &History, q_row_major: &[f64], pi: &[f64]) -> f64 {
     let dir = directed_topology(&h.tree, root);
     let post = postorder(&h.tree, root);
     let msa = build_msa(&h, root, &dir, &post);
-    let (params, branch) = build_felsenstein_params(h, root, q_row_major, pi);
+    let (params, branch) = build_felsenstein_params(h, root, q_row_major, pi, table);
     let n_nodes = params.n_nodes;
     let mut scratch = FelsensteinProbspaceScratch::new(n_nodes, a);
     let mut total = 0.0f64;
@@ -1144,7 +1177,7 @@ fn log_sub_history(h: &History, q_row_major: &[f64], pi: &[f64]) -> f64 {
 ///    profile at `root` — the SAME `column_log_profile_probspace_into` the WASM
 ///    `felsenstein_batch_columns_log_profile` calls, with the SAME per-column inputs
 ///    (all column nodes, all present residues incl. `root`, subtree_root = `root`).
-fn log_history_root_pswm(h: &History, root: Node, q_row_major: &[f64], pi: &[f64], mix: MixtureCfg) -> Vec<Vec<f64>> {
+fn log_history_root_pswm(h: &History, root: Node, q_row_major: &[f64], pi: &[f64], mix: MixtureCfg, table: &ObsTable) -> Vec<Vec<f64>> {
     let a = pi.len();
     // Mixture (+I/+Γ): the profile is over the C·A AUGMENTED alphabet (matching TS `logHistoryRootPSWM`
     // on a BlockyRateMatrix — `ColumnLogProfile` returns the C·A CLV).  Reduces to the single-class path
@@ -1156,17 +1189,15 @@ fn log_history_root_pswm(h: &History, root: Node, q_row_major: &[f64], pi: &[f64
         (b.len() * a, Some(b))
     };
     if h.tree.is_empty() {
-        // Single-node history: the leaf CLV = one-hot per observed residue, BROADCAST to every class
-        // block (`row[c·A+s]=0`) under a mixture (matching TS ColumnLogProfile on a single-node Blocky).
-        let n_blocks = aug / a;
+        // Single-node history: the leaf CLV = one-hot per observed residue, expanded to the augmented
+        // states via the CSR observation table (IUPAC/gaps-as-missing) and BROADCAST to every class block
+        // (matching TS ColumnLogProfile on a single-node Blocky).  Empty table ⇒ legacy `row[c·A+s]=0`.
         return match h.seqs.get(&root) {
             Some(seq) => seq
                 .iter()
                 .map(|&s| {
                     let mut row = vec![f64::NEG_INFINITY; aug];
-                    for c in 0..n_blocks {
-                        row[c * a + s as usize] = 0.0; // log(1)
-                    }
+                    light_up(s as u8, aug, a, table, |k| row[k] = 0.0); // log(1)
                     row
                 })
                 .collect(),
@@ -1182,8 +1213,8 @@ fn log_history_root_pswm(h: &History, root: Node, q_row_major: &[f64], pi: &[f64
     // (the SAME `build_felsenstein_params_mixture` the mixture likelihood uses; the leaf-broadcast kernel
     // handles the observed→augmented mapping).
     let (params, _branch) = match &blocks {
-        None => build_felsenstein_params(h, root, q_row_major, pi),
-        Some(b) => build_felsenstein_params_mixture(h, root, q_row_major, pi, b),
+        None => build_felsenstein_params(h, root, q_row_major, pi, table),
+        Some(b) => build_felsenstein_params_mixture(h, root, q_row_major, pi, b, table),
     };
     let mut scratch = FelsensteinProbspaceScratch::new(params.n_nodes, aug);
     let mut out: Vec<Vec<f64>> = Vec::new();
@@ -1210,7 +1241,7 @@ fn log_history_root_pswm(h: &History, root: Node, q_row_major: &[f64], pi: &[f64
 /// WASM/native entry: the per-position log-profile (PSWM) at `root` for a serialized
 /// History, as a `Vec<Vec<f64>>` (row per `root` position, `A` symbols each).
 pub fn engine_log_history_root_pswm(d: &HistoryData, root: Node, q_row_major: &[f64], pi: &[f64]) -> Vec<Vec<f64>> {
-    log_history_root_pswm(&History::from_data(d), root, q_row_major, pi, MixtureCfg::trivial())
+    log_history_root_pswm(&History::from_data(d), root, q_row_major, pi, MixtureCfg::trivial(), &ObsTable::default())
 }
 
 /// WASM/test entry: the C·A AUGMENTED per-position log-profile (PSWM) at `root` under a +Γ/+I mixture —
@@ -1218,7 +1249,7 @@ pub fn engine_log_history_root_pswm(d: &HistoryData, root: Node, q_row_major: &[
 /// `logHistoryRootPSWM(h, node, blockySub)`.
 pub fn engine_log_history_root_pswm_mix(d: &HistoryData, root: Node, q_row_major: &[f64], pi: &[f64], alpha: f64, k: usize, p_inv: f64) -> Vec<Vec<f64>> {
     let mix = MixtureCfg { p_inv, gamma_alpha: alpha, gamma_k: k };
-    log_history_root_pswm(&History::from_data(d), root, q_row_major, pi, mix)
+    log_history_root_pswm(&History::from_data(d), root, q_row_major, pi, mix, &ObsTable::default())
 }
 
 /// The observed-residue content key of a column, over the OBSERVED (`h.seqs`) nodes only — the
@@ -1262,7 +1293,7 @@ fn column_content_key(col: &[(Node, usize)], h: &History) -> Vec<(Node, u8)> {
 /// absent) ⇒ the caller falls back to the exact `log_history_root_pswm` (matching TS's re-peel).
 fn midpoint_seqm_edge_peel(
     contracted: &History, l: Node, n: Node, m: Node, h_m: &History, u: f64,
-    q_row_major: &[f64], pi: &[f64],
+    q_row_major: &[f64], pi: &[f64], table: &ObsTable,
 ) -> Option<Vec<Vec<f64>>> {
     let a = pi.len();
     let ell = *contracted.branch_length.get(&make_branch_key(l, n))?;
@@ -1272,7 +1303,7 @@ fn midpoint_seqm_edge_peel(
     let half_n = flatten_amat(&rev.log_exp_at((1.0 - u) * ell), a); // n-side propagation
 
     // Edge peel rooted at `l` (matches TS contentKeyedEdgePeel: precomputeFelsensteinParams(...,l)).
-    let (params, branch) = build_felsenstein_params(contracted, l, q_row_major, pi);
+    let (params, branch) = build_felsenstein_params(contracted, l, q_row_major, pi, table);
     let n_nodes = params.n_nodes;
     let mut ud = crate::felsenstein_probspace::FelsensteinUpDownScratch::new(n_nodes, a);
     let mut down_out = vec![0.0f64; n_nodes * a];
@@ -1305,7 +1336,7 @@ fn midpoint_seqm_edge_peel(
         // (ts: `nodes.has(l) && lObs !== undefined`); else all-ones (None).
         let mask_vec: Option<Vec<f64>> = if l_observed && l_obs.is_some() {
             let mut mk = vec![0.0f64; a];
-            mk[l_obs.unwrap() as usize] = 1.0;
+            light_up(l_obs.unwrap(), a, a, table, |k| mk[k] = 1.0); // IUPAC-expand l's observed symbol
             Some(mk)
         } else {
             None
@@ -1525,6 +1556,7 @@ fn align_nodes<R: FnMut() -> f64>(
     // ⇒ use it instead of the exact `log_history_root_pswm(hm, m)` — bit-identical to TS
     // `AlignNodes(...,edgePeel,u)`.  `None` ⇒ the exact peel (every non-reattach caller ⇒ byte-identical).
     seqm_override: Option<&[Vec<f64>]>,
+    table: &ObsTable,
     rng: &mut R,
 ) -> (Vec<u8>, f64, f64) {
     let a = pi.len();
@@ -1534,9 +1566,9 @@ fn align_nodes<R: FnMut() -> f64>(
     let aug = if mix.is_trivial() { a } else { mix.block_count() * a };
     let seqm = match seqm_override {
         Some(s) => s.to_vec(),
-        None => log_history_root_pswm(hm, m, q_row_major, pi, mix), // Lm × aug
+        None => log_history_root_pswm(hm, m, q_row_major, pi, mix, table), // Lm × aug
     };
-    let seqx = log_history_root_pswm(hx, x, q_row_major, pi, mix); // Lx × aug
+    let seqx = log_history_root_pswm(hx, x, q_row_major, pi, mix, table); // Lx × aug
     let log_trans = tkf92_joint_log_transition(lambda, mu, r_frag, ell);
     let (log_sub, log_ins, log_del) = build_smide_emission_tables(q_row_major, pi, ell, mix);
     let lm = seqm.len();
@@ -1590,6 +1622,7 @@ fn log_align_nodes_prob(
     // (SINGLE-CLASS only); `Some` ⇒ use it instead of the exact peel (bit-identical to TS
     // `logAlignNodesProb(...,edgePeel,u)`); `None` ⇒ exact peel (byte-identical).
     seqm_override: Option<&[Vec<f64>]>,
+    table: &ObsTable,
 ) -> f64 {
     let a = pi.len();
     // Aug alphabet + block size (trivial ⇒ aug=A, bs=A ⇒ the dense single-class path).  The x_odds
@@ -1599,9 +1632,9 @@ fn log_align_nodes_prob(
     let bs = a;
     let seqm = match seqm_override {
         Some(s) => s.to_vec(),
-        None => log_history_root_pswm(hm, m, q_row_major, pi, mix),
+        None => log_history_root_pswm(hm, m, q_row_major, pi, mix, table),
     };
-    let seqx = log_history_root_pswm(hx, x, q_row_major, pi, mix);
+    let seqx = log_history_root_pswm(hx, x, q_row_major, pi, mix, table);
     let log_trans = tkf92_joint_log_transition(lambda, mu, r_frag, ell);
     let (log_sub, log_ins, log_del) = build_smide_emission_tables(q_row_major, pi, ell, mix);
     let lm = seqm.len();
@@ -2070,7 +2103,7 @@ fn history_is_attach_degenerate(h: &History) -> bool {
 /// peel-vs-exact gap on a degenerate mixture host that only the LIKELIHOOD selection reaches.
 fn candidate_logits_for_host(
     host: &History, j: Node, x: Node, cands: &[OrientedCandidate], beta: f64,
-    q: &[f64], pi: &[f64], mix: MixtureCfg,
+    q: &[f64], pi: &[f64], mix: MixtureCfg, table: &ObsTable,
 ) -> Vec<f64> {
     if !mix.is_trivial() && history_is_attach_degenerate(host) {
         let l_jx = host.branch_length.get(&make_branch_key(j, x)).copied();
@@ -2087,7 +2120,7 @@ fn candidate_logits_for_host(
                 };
                 match build_carried_hprime(c.i, j, x, c.l, c.n, host, 0.5 * l_ln, ljx) {
                     Some(hp) => {
-                        let s = log_sub_history_mix(&hp, q, pi, mix);
+                        let s = log_sub_history_mix(&hp, q, pi, mix, table);
                         if s.is_finite() { beta * s } else { f64::NEG_INFINITY }
                     }
                     None => f64::NEG_INFINITY,
@@ -2095,7 +2128,7 @@ fn candidate_logits_for_host(
             })
             .collect()
     } else {
-        let scorer = CarriedClvScorer::new(host, j, x, q, pi, mix);
+        let scorer = CarriedClvScorer::new(host, j, x, q, pi, mix, table);
         cands.iter().map(|c| candidate_logit(&scorer, c, beta)).collect()
     }
 }
@@ -2105,7 +2138,7 @@ fn candidate_logits_for_host(
 /// `∝ exp(β·scoreEdge)` (1 draw).  Returns `None` (with the matching partial rng budget) on a
 /// degenerate tree or when no candidate is scorable.
 fn propose_attachment_point_likelihood<R: FnMut() -> f64>(
-    rng: &mut R, history: &History, beta: f64, q: &[f64], pi: &[f64], mix: MixtureCfg,
+    rng: &mut R, history: &History, beta: f64, q: &[f64], pi: &[f64], mix: MixtureCfg, table: &ObsTable,
 ) -> Option<AttachmentPoint> {
     let nodes = get_tree_nodes(&history.tree);
     let mut internal_nodes: Vec<Node> =
@@ -2125,7 +2158,7 @@ fn propose_attachment_point_likelihood<R: FnMut() -> f64>(
     if candidates.is_empty() {
         return None;
     }
-    let log_ws: Vec<f64> = candidate_logits_for_host(history, j, x, &candidates, beta, q, pi, mix);
+    let log_ws: Vec<f64> = candidate_logits_for_host(history, j, x, &candidates, beta, q, pi, mix, table);
     let idx = pick_proportional_log(rng, &log_ws);
     if idx < 0 {
         return None; // no scorable candidate
@@ -2142,14 +2175,14 @@ fn propose_attachment_point_likelihood<R: FnMut() -> f64>(
 #[allow(clippy::too_many_arguments)]
 fn attach_log_hr_likelihood(
     history: &History, h_prime: &History, i: Node, j: Node, x: Node, k: Node, l: Node, n: Node,
-    beta: f64, q: &[f64], pi: &[f64], mix: MixtureCfg,
+    beta: f64, q: &[f64], pi: &[f64], mix: MixtureCfg, table: &ObsTable,
 ) -> f64 {
     let m = j; // the slid node reuses j's index in h'
     // forward q over history's candidate set around (j,x).
     let mut neigh_f = neighbours_of(j, &history.tree);
     neigh_f.sort_unstable();
     let fwd_cands = enumerate_attachment_candidates(&history.tree, j, x, &neigh_f);
-    let fwd_ls: Vec<f64> = candidate_logits_for_host(history, j, x, &fwd_cands, beta, q, pi, mix);
+    let fwd_ls: Vec<f64> = candidate_logits_for_host(history, j, x, &fwd_cands, beta, q, pi, mix, table);
     let ln_key = make_branch_key(l, n);
     let fwd_idx = match fwd_cands.iter().position(|c| c.target_branch == ln_key) {
         Some(ix) => ix,
@@ -2160,7 +2193,7 @@ fn attach_log_hr_likelihood(
     let mut neigh_r = neighbours_of(m, &h_prime.tree);
     neigh_r.sort_unstable();
     let rev_cands = enumerate_attachment_candidates(&h_prime.tree, m, x, &neigh_r);
-    let rev_ls: Vec<f64> = candidate_logits_for_host(h_prime, m, x, &rev_cands, beta, q, pi, mix);
+    let rev_ls: Vec<f64> = candidate_logits_for_host(h_prime, m, x, &rev_cands, beta, q, pi, mix, table);
     let ik_key = make_branch_key(i, k);
     let rev_idx = match rev_cands.iter().position(|c| c.target_branch == ik_key) {
         Some(ix) => ix,
@@ -2269,7 +2302,7 @@ fn prune_graft_forward(
     rng: &mut MersenneTwister,
     i: Node, j: Node, x: Node, l: Node, n: Node,
     history: &History, l_lm: f64, l_mx: f64,
-    q: &[f64], pi: &[f64], lambda: f64, mu: f64, r_frag: f64, mix: MixtureCfg, caps: CapCfg,
+    q: &[f64], pi: &[f64], lambda: f64, mu: f64, r_frag: f64, mix: MixtureCfg, caps: CapCfg, table: &ObsTable,
 ) -> PgaBreakdown {
     let m = j;
     // k = j's neighbour other than i and x (binary tree ⇒ unique; = Children(j,tree,i).find(≠x)).
@@ -2404,9 +2437,9 @@ fn prune_graft_forward(
     // Mixture-aware weight likelihood (see the note in prune_graft_align_forward): the non-realigning
     // SPR / NNI weight must use the SAME +Γ/+I mixture as the accept target.  Trivial mix ⇒ log_sub_history.
     let log_lh_prime =
-        log_sub_history_mix(&h_prime, q, pi, mix) + log_indel_history(&h_prime, lambda, mu, r_frag);
+        log_sub_history_mix(&h_prime, q, pi, mix, table) + log_indel_history(&h_prime, lambda, mu, r_frag);
     let log_lh_history =
-        log_sub_history_mix(history, q, pi, mix) + log_indel_history(history, lambda, mu, r_frag);
+        log_sub_history_mix(history, q, pi, mix, table) + log_indel_history(history, lambda, mu, r_frag);
     let valid = log_prob_mid.is_finite() && log_prob_sampled_paths.is_finite();
 
     PgaBreakdown {
@@ -2472,7 +2505,7 @@ fn prune_graft_align_forward(
     // ALIGNMENT-proposal midpoint `seqm` (BOTH forward `split_and_align` and reverse
     // `log_split_and_align_prob`) is read from the edge peel of `(l,n)`/`(i,k)` at the split fraction —
     // matching runMCMC's `peelsFor` seam bit-for-bit.  false ⇒ exact `log_history_root_pswm` ⇒ byte-identical.
-    use_edge_peel: bool,
+    use_edge_peel: bool, table: &ObsTable,
 ) -> PgaBreakdown {
     let m = j;
     let k = match neighbours_of(j, &history.tree).iter().find(|&&c| c != i && c != x) {
@@ -2521,7 +2554,7 @@ fn prune_graft_align_forward(
     // SplitAndAlign: insert m on (l,n) + re-sample the pendant (m,x).  Returns the two midpoint paths,
     // the pendant path, h', and (logProbSplit=mid+align, logProbMidFwd=mid, logProbAlignFwd=align).
     let (phi_lm, phi_mn, phi_mx, h_prime, log_prob_split, log_prob_mid_fwd, log_prob_align_fwd) =
-        split_and_align(&mut || rng.random(), l, m, n, x, &history_ik, &history_x, &phi_ln, l_lm, l_mx, scorer_q, scorer_pi, lambda, mu, r_frag, mix, use_edge_peel);
+        split_and_align(&mut || rng.random(), l, m, n, x, &history_ik, &history_x, &phi_ln, l_lm, l_mx, scorer_q, scorer_pi, lambda, mu, r_frag, mix, use_edge_peel, table);
 
     // Reverse: phi_ik = compose(i→j, j→k); logSplitAndAlignProbDecomposed on the base history.
     let psi_ij = sampled.get(&make_branch_key(i, j)).unwrap();
@@ -2529,7 +2562,7 @@ fn prune_graft_align_forward(
     let psi_jx = sampled.get(&make_branch_key(j, x)).unwrap();
     let phi_ik = compose_smide_state_paths(psi_ij, psi_jk);
     let (_log_prob_split_prime, log_prob_mid_rev, log_prob_align_rev) =
-        log_split_and_align_prob(i, j, k, x, history, psi_ij, psi_jk, psi_jx, scorer_q, scorer_pi, lambda, mu, r_frag, mix, use_edge_peel);
+        log_split_and_align_prob(i, j, k, x, history, psi_ij, psi_jk, psi_jx, scorer_q, scorer_pi, lambda, mu, r_frag, mix, use_edge_peel, table);
 
     // Reverse SamplePaths density over {(l,m),(m,n),(m,x),(i,k)} rooted l, oriented anc→desc.
     let dir_l = directed_topology(&h_prime.tree, l);
@@ -2577,10 +2610,10 @@ fn prune_graft_align_forward(
     // matching TS `logTarget(history)` (ts/mcmc.ts:2643), which does NOT use the fast path.
     let log_lh_prime = match scorer {
         Some(sc) => sc.score_external_hprime(&h_prime, m, l, n) + log_indel_history(&h_prime, lambda, mu, r_frag),
-        None => log_sub_history_mix(&h_prime, q, pi, mix) + log_indel_history(&h_prime, lambda, mu, r_frag),
+        None => log_sub_history_mix(&h_prime, q, pi, mix, table) + log_indel_history(&h_prime, lambda, mu, r_frag),
     };
     let log_lh_history =
-        log_sub_history_mix(history, q, pi, mix) + log_indel_history(history, lambda, mu, r_frag);
+        log_sub_history_mix(history, q, pi, mix, table) + log_indel_history(history, lambda, mu, r_frag);
     let valid = log_prob_split.is_finite() && log_prob_sampled_paths.is_finite();
 
     PgaBreakdown {
@@ -2692,7 +2725,7 @@ pub fn engine_prune_graft_forward(
     let mut rng = MersenneTwister::new(seed);
     // The isolation entry validates the forward algebra uncapped; the length cap is exercised
     // end-to-end through the full move at the default ratio (engine_move_chain).
-    let bd = prune_graft_forward(&mut rng, i, j, x, l, n, &h, l_lm, l_mx, q, pi, lambda, mu, r_frag, MixtureCfg::trivial(), CapCfg::UNCAPPED);
+    let bd = prune_graft_forward(&mut rng, i, j, x, l, n, &h, l_lm, l_mx, q, pi, lambda, mu, r_frag, MixtureCfg::trivial(), CapCfg::UNCAPPED, &ObsTable::default());
     pga_breakdown_json(&bd)
 }
 
@@ -2705,7 +2738,7 @@ pub fn engine_prune_graft_align_forward(
 ) -> String {
     let h = History::from_data(d);
     let mut rng = MersenneTwister::new(seed);
-    let bd = prune_graft_align_forward(&mut rng, i, j, x, l, n, &h, l_lm, l_mx, q, pi, q, pi, lambda, mu, r_frag, MixtureCfg::trivial(), CapCfg::UNCAPPED, None, false);
+    let bd = prune_graft_align_forward(&mut rng, i, j, x, l, n, &h, l_lm, l_mx, q, pi, q, pi, lambda, mu, r_frag, MixtureCfg::trivial(), CapCfg::UNCAPPED, None, false, &ObsTable::default());
     pga_breakdown_json(&bd)
 }
 
@@ -3288,6 +3321,7 @@ fn split_and_align<R: FnMut() -> f64>(
     // (the contracted tree) at split `u = l_lm/ℓ_ln`, instead of the exact `log_history_root_pswm`.
     // false (align_node / align_subtree / small trees) ⇒ exact peel ⇒ byte-identical.
     use_edge_peel: bool,
+    table: &ObsTable,
 ) -> (Vec<u8>, Vec<u8>, Vec<u8>, History, f64, f64, f64) {
     let t_ln = *h_ln.branch_length.get(&make_branch_key(l, n)).unwrap_or(&0.0);
     let (phi_lm, phi_mn, seq_len_m, log_mid) = sample_midpoint_core(lambda, mu, r_frag, t_ln, l_lm, phi_ln, rng);
@@ -3298,11 +3332,11 @@ fn split_and_align<R: FnMut() -> f64>(
     // usePeel fast path: m's seqm from the edge peel of (l,n) on the contracted `h_ln` at u=l_lm/ℓ_ln.
     // Degenerate frame (edge absent / t_ln=0) ⇒ None ⇒ align_nodes falls back to the exact peel.
     let seqm_fast = if use_edge_peel && mix.is_trivial() && t_ln > 0.0 {
-        midpoint_seqm_edge_peel(h_ln, l, n, m, &h_m, l_lm / t_ln, q, pi)
+        midpoint_seqm_edge_peel(h_ln, l, n, m, &h_m, l_lm / t_ln, q, pi, table)
     } else {
         None
     };
-    let (phi_mx, log_align, _marg) = align_nodes(&h_m, m, h_x, x, l_mx, q, pi, lambda, mu, r_frag, mix, seqm_fast.as_deref(), rng);
+    let (phi_mx, log_align, _marg) = align_nodes(&h_m, m, h_x, x, l_mx, q, pi, lambda, mu, r_frag, mix, seqm_fast.as_deref(), table, rng);
     let a_mx = state_path_to_pair_align(&phi_mx); // m→x
     let h_mx = add_branch(m, x, &h_m, h_x, l_mx, a_mx);
     (phi_lm, phi_mn, phi_mx, h_mx, log_mid + log_align, log_mid, log_align)
@@ -3322,6 +3356,7 @@ fn log_split_and_align_prob(
     // (m merged out of `history_m`) at `u = t_lm/(t_lm+t_mn)` — matching TS
     // `logSplitAndAlignProbDecomposed(...,revPeel,uRev)`.  false ⇒ exact peel ⇒ byte-identical.
     use_edge_peel: bool,
+    table: &ObsTable,
 ) -> (f64, f64, f64) {
     let t_lm = *history_0.branch_length.get(&make_branch_key(l, m)).unwrap_or(&0.0);
     let t_mn = *history_0.branch_length.get(&make_branch_key(m, n)).unwrap_or(&0.0);
@@ -3334,14 +3369,14 @@ fn log_split_and_align_prob(
         let t_ln = t_lm + t_mn;
         if t_ln > 0.0 {
             let contracted = merge_branches(l, m, n, &hm); // merge m out ⇒ edge (l,n), length t_lm+t_mn
-            midpoint_seqm_edge_peel(&contracted, l, n, m, &hm, t_lm / t_ln, q, pi)
+            midpoint_seqm_edge_peel(&contracted, l, n, m, &hm, t_lm / t_ln, q, pi, table)
         } else {
             None
         }
     } else {
         None
     };
-    let log_align = log_align_nodes_prob(&hm, m, &hx, x, l_mx, psi_mx, q, pi, lambda, mu, r_frag, mix, seqm_fast.as_deref());
+    let log_align = log_align_nodes_prob(&hm, m, &hx, x, l_mx, psi_mx, q, pi, lambda, mu, r_frag, mix, seqm_fast.as_deref(), table);
     (log_mid + log_align, log_mid, log_align)
 }
 
@@ -3481,7 +3516,7 @@ fn align_branch_move(
     // An align move changes ONLY one branch's pairwise alignment — no branch length, no indel rate,
     // no substitution param — so every prior term is unchanged ⇒ `newPrior − curPrior = 0` exactly;
     // the prior args are inert (kept for a uniform move-fn signature).  cur_ll is the LIKELIHOOD.
-    _bl_prior_rate: Option<f64>, _indel_h: Option<f64>, sub: SubModel, caps: CapCfg,
+    _bl_prior_rate: Option<f64>, _indel_h: Option<f64>, sub: SubModel, caps: CapCfg, table: &ObsTable,
 ) -> (u8, f64, bool) {
     const MT_ALIGN_BRANCH: u8 = 5;
     let branches = canonical_sorted_branches(history);
@@ -3511,15 +3546,15 @@ fn align_branch_move(
     let (hm, hx, ell) = delete_branch(history, u, v);
     // Forward AlignNodes: sample the new m–x path phi_mx (SMIDE traceback draws).  Proposal density
     // uses the BASE generator (scorer_q) = TS's params.sub (see the fn-doc note).
-    let (phi_mx, log_h1, _marg) = align_nodes(&hm, u, &hx, v, ell, scorer_q, scorer_pi, lambda, mu, r_frag, sub.mix, None, &mut || child.random());
+    let (phi_mx, log_h1, _marg) = align_nodes(&hm, u, &hx, v, ell, scorer_q, scorer_pi, lambda, mu, r_frag, sub.mix, None, table, &mut || child.random());
     // Reverse AlignNodes density of the OLD sampled path psi_uv (no draws).
-    let log_h2 = log_align_nodes_prob(&hm, u, &hx, v, ell, &psi_uv, scorer_q, scorer_pi, lambda, mu, r_frag, sub.mix, None);
+    let log_h2 = log_align_nodes_prob(&hm, u, &hx, v, ell, &psi_uv, scorer_q, scorer_pi, lambda, mu, r_frag, sub.mix, None, table);
     // Install: clone + replace the (u,v) pairwise with phi_mx (anc=u=lo → desc=v=hi = canonical).
     let mut h_prime = history.clone();
     h_prime.pairwise.insert(bk, state_path_to_pair_align(&phi_mx));
     // Reverse SamplePaths density of phi_mx on the rebuilt history (no draws).
     let log_rev = log_sampled_paths_prob(&[bk], u, &h_prime, &[(bk, phi_mx)], lambda, mu, r_frag);
-    let new_ll = engine_likelihood(&h_prime, q, pi, lambda, mu, r_frag, sub.mix);
+    let new_ll = engine_likelihood(&h_prime, q, pi, lambda, mu, r_frag, sub.mix, table);
     // logHR ASSOCIATION matched to TS `ts/mcmc.ts` AlignSubtree (line ~2349): TS does
     // `logHR = logProposalRatio;  logHR += logRev − logFwd + logTargetPrime − logTargetHistory;`
     // i.e. `(log_h2 − log_h1) + (((log_rev − log_fwd) + new_ll) − cur_ll)`.  All summands are already
@@ -3556,7 +3591,7 @@ fn align_node_move(
     q: &[f64], pi: &[f64], scorer_q: &[f64], scorer_pi: &[f64], lambda: f64, mu: f64, r_frag: f64,
     // Realign preserves the tree topology + all branch lengths + all params ⇒ every prior term is
     // unchanged ⇒ `newPrior − curPrior = 0` exactly; the prior args are inert.  cur_ll = LIKELIHOOD.
-    _bl_prior_rate: Option<f64>, _indel_h: Option<f64>, sub: SubModel, caps: CapCfg,
+    _bl_prior_rate: Option<f64>, _indel_h: Option<f64>, sub: SubModel, caps: CapCfg, table: &ObsTable,
 ) -> (u8, f64, bool) {
     const MT_ALIGN_NODE: u8 = 6;
     // 1. Pick a degree-3 node m (canonical ascending), 1 child draw.
@@ -3605,14 +3640,14 @@ fn align_node_move(
     let history_ln = merge_branches(a, m, bn, &h_after_del_mc); // (a,m)+(m,b) → (a,b)
     let (history_flat, hx_b, l_ab) = delete_branch(&history_ln, a, bn); // a-side + b-side
     // 4a. Rewind DEG (x=b, m'=a): AlignNodes(a, b) on the flat history.
-    let (phi_ab_new, log_h1_deg, _) = align_nodes(&history_flat, a, &hx_b, bn, l_ab, scorer_q, scorer_pi, lambda, mu, r_frag, sub.mix, None, &mut || child.random());
-    let log_h2_deg = log_align_nodes_prob(&history_flat, a, &hx_b, bn, l_ab, &phi_ab, scorer_q, scorer_pi, lambda, mu, r_frag, sub.mix, None);
+    let (phi_ab_new, log_h1_deg, _) = align_nodes(&history_flat, a, &hx_b, bn, l_ab, scorer_q, scorer_pi, lambda, mu, r_frag, sub.mix, None, table, &mut || child.random());
+    let log_h2_deg = log_align_nodes_prob(&history_flat, a, &hx_b, bn, l_ab, &phi_ab, scorer_q, scorer_pi, lambda, mu, r_frag, sub.mix, None, table);
     let history_prime1 = add_branch(a, bn, &history_flat, &hx_b, l_ab, state_path_to_pair_align(&phi_ab_new));
     // 4b. Rewind STD (x=c, l=a,m,n=b): SplitAndAlign inserts m on (a,b), attaches c.  Proposal density
     // over the BASE generator (scorer_q); target (new_ll) over the current q.
     let (_phi_am_new, _phi_mb_new, _phi_mc_new, h_mx, log_h1_std, _, _) =
-        split_and_align(&mut || child.random(), a, m, bn, cn, &history_prime1, &hx_c, &phi_ab_new, l_am, l_mc, scorer_q, scorer_pi, lambda, mu, r_frag, sub.mix, false);
-    let (log_h2_std, _, _) = log_split_and_align_prob(a, m, bn, cn, history, &psi_am, &psi_mb, &psi_mc, scorer_q, scorer_pi, lambda, mu, r_frag, sub.mix, false);
+        split_and_align(&mut || child.random(), a, m, bn, cn, &history_prime1, &hx_c, &phi_ab_new, l_am, l_mc, scorer_q, scorer_pi, lambda, mu, r_frag, sub.mix, false, table);
+    let (log_h2_std, _, _) = log_split_and_align_prob(a, m, bn, cn, history, &psi_am, &psi_mb, &psi_mc, scorer_q, scorer_pi, lambda, mu, r_frag, sub.mix, false, table);
     // 5. Reverse SamplePaths density on the rebuilt history, using the post-rebuild paths.
     let post_rebuild: Vec<(BranchKey, Vec<u8>)> = vec![
         (make_branch_key(a, m), _phi_am_new),
@@ -3620,7 +3655,7 @@ fn align_node_move(
         (make_branch_key(cn, m), _phi_mc_new),
     ];
     let log_rev = log_sampled_paths_prob(&subtree, a, &h_mx, &post_rebuild, lambda, mu, r_frag);
-    let new_ll = engine_likelihood(&h_mx, q, pi, lambda, mu, r_frag, sub.mix);
+    let new_ll = engine_likelihood(&h_mx, q, pi, lambda, mu, r_frag, sub.mix, table);
     let log_proposal_ratio = (log_h2_deg - log_h1_deg) + (log_h2_std - log_h1_std);
     // logHR ASSOCIATION matched to TS AlignSubtree (see align_branch_move): TS assembles
     // `logProposalRatio + (((logRev − logFwd) + logTargetPrime) − logTargetHistory)`.
@@ -3713,7 +3748,7 @@ fn align_subtree_rewind_splits(
     splits: &[AsSplit], history_flat: History, sampled: &FxHashMap<BranchKey, Vec<u8>>, _root: Node,
     // `q`/`pi` here score the align PROPOSAL density — so the caller passes the BASE `scorer_q`/`scorer_pi`
     // (= TS `params.sub`), NOT the resident/current generator.  See the note on `align_branch_move`.
-    q: &[f64], pi: &[f64], lambda: f64, mu: f64, r_frag: f64, mix: MixtureCfg, child: &mut MersenneTwister,
+    q: &[f64], pi: &[f64], lambda: f64, mu: f64, r_frag: f64, mix: MixtureCfg, child: &mut MersenneTwister, table: &ObsTable,
 ) -> (History, f64, f64, FxHashMap<BranchKey, Vec<u8>>) {
     let mut history_prime = history_flat;
     let mut post_rebuild: FxHashMap<BranchKey, Vec<u8>> = sampled.clone();
@@ -3725,13 +3760,13 @@ fn align_subtree_rewind_splits(
             let phi_ln_acc = post_rebuild.get(&make_branch_key(split.l, split.n)).cloned().unwrap_or_default();
             let (phi_lm, phi_mn, phi_mx, h_mx, log_h1, _, _) = split_and_align(
                 &mut || child.random(), split.l, split.m, split.n, split.x, &history_prime, &split.history_x,
-                &phi_ln_acc, split.l_lm, split.l_mx, q, pi, lambda, mu, r_frag, mix, false,
+                &phi_ln_acc, split.l_lm, split.l_mx, q, pi, lambda, mu, r_frag, mix, false, table,
             );
             let psi_lm = sampled.get(&make_branch_key(split.l, split.m)).cloned().unwrap_or_default();
             let psi_mn = sampled.get(&make_branch_key(split.m, split.n)).cloned().unwrap_or_default();
             let psi_mx = sampled.get(&make_branch_key(split.m, split.x)).cloned().unwrap_or_default();
             let (log_h2, _, _) = log_split_and_align_prob(
-                split.l, split.m, split.n, split.x, &split.history_0, &psi_lm, &psi_mn, &psi_mx, q, pi, lambda, mu, r_frag, mix, false,
+                split.l, split.m, split.n, split.x, &split.history_0, &psi_lm, &psi_mn, &psi_mx, q, pi, lambda, mu, r_frag, mix, false, table,
             );
             log_hr += log_h2 - log_h1;
             sum_log_h1 += log_h1;
@@ -3744,10 +3779,10 @@ fn align_subtree_rewind_splits(
             let psi_mx = sampled.get(&make_branch_key(split.m, split.x)).cloned().unwrap_or_default();
             let (phi_mx, log_h1, _) = align_nodes(
                 &history_prime, split.m, &split.history_x, split.x, split.l_mx, q, pi, lambda, mu, r_frag, mix,
-                None, &mut || child.random(),
+                None, table, &mut || child.random(),
             );
             let (hm0, hx0, _) = delete_branch(&split.history_0, split.m, split.x);
-            let log_h2 = log_align_nodes_prob(&hm0, split.m, &hx0, split.x, split.l_mx, &psi_mx, q, pi, lambda, mu, r_frag, mix, None);
+            let log_h2 = log_align_nodes_prob(&hm0, split.m, &hx0, split.x, split.l_mx, &psi_mx, q, pi, lambda, mu, r_frag, mix, None, table);
             log_hr += log_h2 - log_h1;
             sum_log_h1 += log_h1;
             let a_mx = state_path_to_pair_align(&phi_mx);
@@ -3767,7 +3802,7 @@ fn align_subtree_move(
     // `q`/`pi` score the TARGET (`new_ll`); `scorer_q`/`scorer_pi` (base `params.sub`) score the align
     // PROPOSAL density (the rewind) — see the note on `align_branch_move`.  Equal for non-sampled / +Γ.
     // Realign preserves tree/branch-lengths/params ⇒ `newPrior − curPrior = 0` exactly; prior args inert.
-    q: &[f64], pi: &[f64], scorer_q: &[f64], scorer_pi: &[f64], lambda: f64, mu: f64, r_frag: f64, _bl_prior_rate: Option<f64>, _indel_h: Option<f64>, sub: SubModel, caps: CapCfg,
+    q: &[f64], pi: &[f64], scorer_q: &[f64], scorer_pi: &[f64], lambda: f64, mu: f64, r_frag: f64, _bl_prior_rate: Option<f64>, _indel_h: Option<f64>, sub: SubModel, caps: CapCfg, table: &ObsTable,
 ) -> (u8, f64, bool) {
     const MT_ALIGN_SUBTREE: u8 = 7;
     let (subtree, root, leaves) = sample_subtree(child, &history.tree, expansion_prob);
@@ -3798,12 +3833,12 @@ fn align_subtree_move(
     let mut sampled: FxHashMap<BranchKey, Vec<u8>> = sampled_vec.into_iter().collect();
     let (splits, history_flat) = align_subtree_record_splits(&region, filtered, root, history, &mut sampled);
     let (history_prime, log_proposal_ratio, sum_log_h1, post_rebuild) =
-        align_subtree_rewind_splits(&splits, history_flat, &sampled, root, scorer_q, scorer_pi, lambda, mu, r_frag, sub.mix, child);
+        align_subtree_rewind_splits(&splits, history_flat, &sampled, root, scorer_q, scorer_pi, lambda, mu, r_frag, sub.mix, child, table);
     // Reverse SamplePaths density on the rebuilt history for the region branches.
     let post_vec: Vec<(BranchKey, Vec<u8>)> =
         subtree_sorted.iter().map(|&bk| (bk, post_rebuild.get(&bk).cloned().unwrap_or_default())).collect();
     let log_rev = log_sampled_paths_prob(&subtree_sorted, root, &history_prime, &post_vec, lambda, mu, r_frag);
-    let new_ll = engine_likelihood(&history_prime, q, pi, lambda, mu, r_frag, sub.mix);
+    let new_ll = engine_likelihood(&history_prime, q, pi, lambda, mu, r_frag, sub.mix, table);
     // logHR ASSOCIATION matched to TS AlignSubtree (see align_branch_move).
     let mut log_hr = log_proposal_ratio + (((log_rev - log_fwd) + new_ll) - *cur_ll);
     if !sum_log_h1.is_finite() || !log_fwd.is_finite() {
@@ -3975,7 +4010,7 @@ pub fn engine_log_align_nodes_prob(
         Ok(d) => History::from_data(&d),
         Err(_) => return f64::NAN,
     };
-    log_align_nodes_prob(&hm, m, &hx, x, ell, phi_mx, q_row_major, pi, lambda, mu, r_frag, MixtureCfg::trivial(), None)
+    log_align_nodes_prob(&hm, m, &hx, x, ell, phi_mx, q_row_major, pi, lambda, mu, r_frag, MixtureCfg::trivial(), None, &ObsTable::default())
 }
 
 /// WASM/native entry: run `align_nodes` on two serialized sub-histories with a fresh
@@ -3996,7 +4031,7 @@ pub fn engine_align_nodes(
     };
     let mut rng = MersenneTwister::new(seed);
     let (path, log_prob, log_fwd) =
-        align_nodes(&hm, m, &hx, x, ell, q_row_major, pi, lambda, mu, r_frag, MixtureCfg::trivial(), None, &mut || rng.random());
+        align_nodes(&hm, m, &hx, x, ell, q_row_major, pi, lambda, mu, r_frag, MixtureCfg::trivial(), None, &ObsTable::default(), &mut || rng.random());
     #[derive(Serialize)]
     struct Out {
         path: Vec<u8>,
@@ -4248,7 +4283,7 @@ pub fn engine_branch_slide_chain(
     let mut h = History::from_data(d);
     let mut rng = MersenneTwister::new(seed);
     let mut cur_ll =
-        log_sub_history(&h, q_row_major, pi) + log_indel_history(&h, lambda, mu, r);
+        log_sub_history(&h, q_row_major, pi, &ObsTable::default()) + log_indel_history(&h, lambda, mu, r);
     let mut trace = Vec::with_capacity(n);
     for _ in 0..n {
         if let Some((bk_ij, nv_ij, bk_jk, nv_jk)) = branch_slide(&h, &mut rng) {
@@ -4257,7 +4292,7 @@ pub fn engine_branch_slide_chain(
             h.branch_length.insert(bk_ij, nv_ij);
             h.branch_length.insert(bk_jk, nv_jk);
             let new_ll =
-                log_sub_history(&h, q_row_major, pi) + log_indel_history(&h, lambda, mu, r);
+                log_sub_history(&h, q_row_major, pi, &ObsTable::default()) + log_indel_history(&h, lambda, mu, r);
             let log_accept = new_ll - cur_ll; // logHR(0) + (newLL − curLL) + prior(0)
             let accept_draw = rng.random().dln();
             let accepted = accept_draw < log_accept;
@@ -4345,9 +4380,9 @@ fn log_indel_rates_prior(lam: f64, mu: f64, r: f64, h: Option<f64>) -> f64 {
 /// as its own clean delta (param moves).  Folding the prior into the likelihood target — as the old
 /// `engine_full_target` did — loses ~1e-14 in the `(L+P)−(L+P)` catastrophic cancellation.
 fn engine_likelihood(
-    h: &History, q: &[f64], pi: &[f64], lambda: f64, mu: f64, r: f64, mix: MixtureCfg,
+    h: &History, q: &[f64], pi: &[f64], lambda: f64, mu: f64, r: f64, mix: MixtureCfg, table: &ObsTable,
 ) -> f64 {
-    log_sub_history_mix(h, q, pi, mix) + log_indel_history(h, lambda, mu, r)
+    log_sub_history_mix(h, q, pi, mix, table) + log_indel_history(h, lambda, mu, r)
 }
 
 /// GTR prior arguments `(exch, freq, a_rho, b_rho, a_pi)` for [`engine_prior`]; `None` ⇒ no GTR term
@@ -4472,7 +4507,7 @@ fn indel_axis_step(axis: u8, lam: f64, mu: f64, r: f64, z: f64, sigma: f64) -> (
 fn apply_score_accept(
     h: &mut History, changes: &[(BranchKey, f64)], hr: f64, cur_ll: f64,
     rng: &mut MersenneTwister, q: &[f64], pi: &[f64], lambda: f64, mu: f64, r: f64,
-    bl_prior_rate: Option<f64>, indel_prior_h: Option<f64>, sub: SubModel, gtr: GtrPriorArgs, gy94: Gy94PriorArgs, caps: CapCfg,
+    bl_prior_rate: Option<f64>, indel_prior_h: Option<f64>, sub: SubModel, gtr: GtrPriorArgs, gy94: Gy94PriorArgs, caps: CapCfg, table: &ObsTable,
 ) -> (f64, f64, bool) {
     let old: Vec<(BranchKey, f64)> = changes.iter().map(|&(bk, _)| (bk, *h.branch_length.get(&bk).unwrap())).collect();
     // curPrior BEFORE applying the change (reads the resident branch lengths).
@@ -4480,7 +4515,7 @@ fn apply_score_accept(
     for &(bk, nl) in changes {
         h.branch_length.insert(bk, nl);
     }
-    let new_ll = engine_likelihood(h, q, pi, lambda, mu, r, sub.mix);
+    let new_ll = engine_likelihood(h, q, pi, lambda, mu, r, sub.mix, table);
     let new_prior = engine_prior(h, lambda, mu, r, bl_prior_rate, indel_prior_h, sub, gtr, gy94);
     let log_accept = hr + (new_ll - cur_ll) + (new_prior - cur_prior);
     let accept_draw = rng.random().dln();
@@ -4771,6 +4806,7 @@ struct CarriedClvScorer {
     x_dir: Option<Directed>,
     x_postorder_set: Option<FxHashSet<Node>>,
     logp_pendant: Vec<f64>, // flat a·a = log_exp_at(l_jx)
+    obs_table: ObsTable,    // §27 IUPAC: CSR observed→augmented expansion for the x-leaf peel (peel_x)
     // Candidate-invariant CONTENT caches (the amortization TS's makeCarriedCLVScorer has via
     // upDownCache / colProbCache / clvXCache / xColProbCache): T′ is FIXED across candidate edges, so the
     // per-column T′ up-down sweep + x-subtree peel are a pure function of the column's CONTENT — memoise by
@@ -4807,7 +4843,7 @@ impl CarriedClvScorer {
         k.sort_unstable();
         k
     }
-    fn new(base: &History, j: Node, x: Node, q: &[f64], pi: &[f64], mix: MixtureCfg) -> Option<CarriedClvScorer> {
+    fn new(base: &History, j: Node, x: Node, q: &[f64], pi: &[f64], mix: MixtureCfg, table: &ObsTable) -> Option<CarriedClvScorer> {
         let block_a = pi.len();
         let n_blocks = mix.block_count();
         let a = n_blocks * block_a; // CLV dimension (augmented under a mixture)
@@ -4835,9 +4871,9 @@ impl CarriedClvScorer {
         // Params: single-class build for the trivial mix (UNTOUCHED ⇒ byte-identical); the C-block
         // augmented build otherwise (block_size stays A, alphabet C·A, block-diagonal transitions).
         let (tp_params, tp_branch) = if mix.is_trivial() {
-            build_felsenstein_params(&contracted, tp_root, q, pi)
+            build_felsenstein_params(&contracted, tp_root, q, pi, table)
         } else {
-            build_felsenstein_params_mixture(&contracted, tp_root, q, pi, &blocks)
+            build_felsenstein_params_mixture(&contracted, tp_root, q, pi, &blocks, table)
         };
         let tp_dir = directed_topology(tp, tp_root);
         let tp_parent = tp_dir.parent.clone();
@@ -4850,9 +4886,9 @@ impl CarriedClvScorer {
             (None, None, None, None)
         } else {
             let (xp, xb) = if mix.is_trivial() {
-                build_felsenstein_params(&history_x, x, q, pi)
+                build_felsenstein_params(&history_x, x, q, pi, table)
             } else {
-                build_felsenstein_params_mixture(&history_x, x, q, pi, &blocks)
+                build_felsenstein_params_mixture(&history_x, x, q, pi, &blocks, table)
             };
             let xd = directed_topology(&history_x.tree, x);
             let xset: FxHashSet<Node> = xp.postorder.iter().copied().collect();
@@ -4882,6 +4918,7 @@ impl CarriedClvScorer {
             x_dir,
             x_postorder_set,
             logp_pendant,
+            obs_table: table.clone(),
             up_down_cache: RefCell::new(FxHashMap::default()),
             col_prob_cache: RefCell::new(FxHashMap::default()),
             clv_x_cache: RefCell::new(FxHashMap::default()),
@@ -4898,11 +4935,10 @@ impl CarriedClvScorer {
                 // invMap = {c·A+obs : c} — the leaf residue appears in each class block); gap → all zeros.
                 let mut vv = vec![f64::NEG_INFINITY; self.a];
                 match res.get(&self.x) {
-                    Some(&obs) => {
-                        for c in 0..self.n_blocks {
-                            vv[c * self.block_a + obs as usize] = 0.0;
-                        }
-                    }
+                    // §27 IUPAC: light_up expands the observed symbol via the CSR table (degenerate →
+                    // its constituent bases, broadcast to every class block); empty table ⇒ legacy
+                    // `c·block_a + obs`.
+                    Some(&obs) => light_up(obs as u8, self.a, self.block_a, &self.obs_table, |k| vv[k] = 0.0),
                     None => vv.iter_mut().for_each(|e| *e = 0.0),
                 }
                 vv
@@ -5226,7 +5262,7 @@ pub fn engine_carried_clv_score_edge(
     d: &HistoryData, j: Node, x: Node, l: Node, n: Node, q: &[f64], pi: &[f64],
 ) -> f64 {
     let base = History::from_data(d);
-    match CarriedClvScorer::new(&base, j, x, q, pi, MixtureCfg::trivial()) {
+    match CarriedClvScorer::new(&base, j, x, q, pi, MixtureCfg::trivial(), &ObsTable::default()) {
         Some(scorer) => scorer.score_edge(l, n),
         None => NEG_INF,
     }
@@ -5243,7 +5279,7 @@ pub fn engine_carried_clv_score_edge_mix(
 ) -> f64 {
     let base = History::from_data(d);
     let mix = MixtureCfg { p_inv, gamma_alpha, gamma_k };
-    match CarriedClvScorer::new(&base, j, x, q, pi, mix) {
+    match CarriedClvScorer::new(&base, j, x, q, pi, mix, &ObsTable::default()) {
         Some(scorer) => scorer.score_edge(l, n),
         None => NEG_INF,
     }
@@ -5262,14 +5298,14 @@ fn prune_graft_move(
     // prior is threaded (`gy94`) for the SAME reason (GY94 × topology gate). GTR-prior is still None here (a
     // GTR+reattach chain's gtr-prior would also need threading — deferred, no regression: GTR × topology
     // is not yet gated, unlike GY94 × topology which is).
-    bl_prior_rate: Option<f64>, indel_h: Option<f64>, sub: SubModel, gy94: Gy94PriorArgs, caps: CapCfg, attach_likelihood: Option<f64>,
+    bl_prior_rate: Option<f64>, indel_h: Option<f64>, sub: SubModel, gy94: Gy94PriorArgs, caps: CapCfg, attach_likelihood: Option<f64>, table: &ObsTable,
 ) -> (u8, f64, bool) {
     const MT: u8 = 8; // pruneGraft move-type code
     // 1. attachment — 3 child draws (j, x, candidate) on the reachable path.  Uniform (config default)
     //    or likelihood-weighted ∝exp(β·carried-logSub) (`--reattach-attach likelihood`, CLI default —
     //    D3); likelihood consumes only 2 + rejects when no candidate is scorable (Z non-finite), per TS.
     let att = match match attach_likelihood {
-        Some(beta) => propose_attachment_point_likelihood(&mut || child.random(), history, beta, scorer_q, scorer_pi, sub.mix),
+        Some(beta) => propose_attachment_point_likelihood(&mut || child.random(), history, beta, scorer_q, scorer_pi, sub.mix, table),
         None => propose_attachment_point(&mut || child.random(), history),
     } {
         Some(a) => a,
@@ -5287,7 +5323,7 @@ fn prune_graft_move(
     let log_q = -(len_ln.dln());
     let log_q_tilde = -(len_ik.dln());
     // 3. forward breakdown (SamplePaths + SampleMidpoint draws; includes the over-length guard).
-    let bd = prune_graft_forward(child, i, j, x, l, n, history, l_lm, l_mx, q, pi, lambda, mu, r_frag, sub.mix, caps);
+    let bd = prune_graft_forward(child, i, j, x, l, n, history, l_lm, l_mx, q, pi, lambda, mu, r_frag, sub.mix, caps, table);
     // reattachWeight (shared with reattachMtm): W = (logLHPrime − alignFwd) + prior(H') + destLiftSum
     // − midFwd − logQ; W̃ = (logLHistory − alignRev) + prior(H) + srcLiftSum − midRev − logQTilde.
     // For PG alignFwd/Rev=0 and destLift/srcLift = the raw SamplePaths densities.
@@ -5310,7 +5346,7 @@ fn prune_graft_move(
     // logAttach: 0 for uniform; `log q(rev) − log q(fwd)` for likelihood (D3).  No rng; a −∞
     // (fwd/rev target absent — TS throws → reject) rejects before the accept draw.
     let log_attach = match attach_likelihood {
-        Some(beta) => attach_log_hr_likelihood(history, &bd.h_prime, i, j, x, k, l, n, beta, scorer_q, scorer_pi, sub.mix),
+        Some(beta) => attach_log_hr_likelihood(history, &bd.h_prime, i, j, x, k, l, n, beta, scorer_q, scorer_pi, sub.mix, table),
         None => 0.0,
     };
     if log_attach == f64::NEG_INFINITY {
@@ -5324,7 +5360,7 @@ fn prune_graft_move(
     if accepted {
         *history = bd.h_prime;
         // cur_ll carries the LIKELIHOOD only; the topology logHR already scored bl_prior via reattach_weight.
-        *cur_ll = engine_likelihood(history, q, pi, lambda, mu, r_frag, sub.mix);
+        *cur_ll = engine_likelihood(history, q, pi, lambda, mu, r_frag, sub.mix, table);
     }
     (MT, log_a, accepted)
 }
@@ -5342,7 +5378,7 @@ fn reattach_mtm_move(
     history: &mut History, cur_ll: &mut f64, child: &mut MersenneTwister,
     q: &[f64], pi: &[f64], scorer_q: &[f64], scorer_pi: &[f64], lambda: f64, mu: f64, r_frag: f64,
     bl_prior_rate: Option<f64>, indel_h: Option<f64>, sub: SubModel, gy94: Gy94PriorArgs, caps: CapCfg,
-    k_tries: usize, pendant_sigma: f64, attach_likelihood: Option<f64>,
+    k_tries: usize, pendant_sigma: f64, attach_likelihood: Option<f64>, table: &ObsTable,
 ) -> (u8, f64, bool) {
     const MT: u8 = 9; // reattachMtm move-type code
     // Attachment selection: uniform (config default) or likelihood-weighted ∝exp(β·carried-logSub)
@@ -5351,7 +5387,7 @@ fn reattach_mtm_move(
     // and rejects when NO candidate is scorable (all-−∞ logits ⇒ Z non-finite ⇒ pick returns −1 with
     // no draw), matching TS `pickProportionalLog` (ts/mcmc-runner.ts:740).
     let att = match match attach_likelihood {
-        Some(beta) => propose_attachment_point_likelihood(&mut || child.random(), history, beta, scorer_q, scorer_pi, sub.mix),
+        Some(beta) => propose_attachment_point_likelihood(&mut || child.random(), history, beta, scorer_q, scorer_pi, sub.mix, table),
         None => propose_attachment_point(&mut || child.random(), history),
     } {
         Some(a) => a,
@@ -5374,7 +5410,7 @@ fn reattach_mtm_move(
     let use_edge_peel = sub.mix.is_trivial() && k_tries >= k_star(history.tree.len());
     let use_fast_logsub = use_edge_peel && gy94.is_none();
     let fwd_scorer: Option<CarriedClvScorer> =
-        if use_fast_logsub { CarriedClvScorer::new(history, j, x, q, pi, sub.mix) } else { None };
+        if use_fast_logsub { CarriedClvScorer::new(history, j, x, q, pi, sub.mix, table) } else { None };
 
     // ── K forward trials: undated wrapper (l_lm + logNormal-multiplier pendant) → realign forward.
     let mut fwd: Vec<(f64, f64, PgaBreakdown)> = Vec::with_capacity(k_tries);
@@ -5387,7 +5423,7 @@ fn reattach_mtm_move(
         let l_mx = log_normal_multiplier_sample(&mut || child.random(), len_pend, pendant_sigma);
         let log_q = log_normal_multiplier_log_density(l_mx, len_pend, pendant_sigma) - len_ln.dln();
         let log_q_tilde = log_normal_multiplier_log_density(len_pend, l_mx, pendant_sigma) - len_merge.dln();
-        let bd = prune_graft_align_forward(child, i, j, x, l, n, history, l_lm, l_mx, q, pi, scorer_q, scorer_pi, lambda, mu, r_frag, sub.mix, caps, fwd_scorer.as_ref(), use_edge_peel);
+        let bd = prune_graft_align_forward(child, i, j, x, l, n, history, l_lm, l_mx, q, pi, scorer_q, scorer_pi, lambda, mu, r_frag, sub.mix, caps, fwd_scorer.as_ref(), use_edge_peel, table);
         let prior_prime = if bd.valid { engine_prior(&bd.h_prime, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, None, gy94) } else { 0.0 };
         let (log_w, log_w_home) = reattach_weight(&bd, prior_prime, prior_hist, log_q, log_q_tilde);
         fwd.push((log_w, log_w_home, bd));
@@ -5420,7 +5456,7 @@ fn reattach_mtm_move(
     // the CLI default).  A −∞ (a fwd/rev target absent from its candidate set — TS THROWS there, and
     // its throw fires before the reverse trials) ⇒ reject with no reverse-trial / accept draws.
     let log_attach = match attach_likelihood {
-        Some(beta) => attach_log_hr_likelihood(history, &h_prime, i, j, x, k, l, n, beta, scorer_q, scorer_pi, sub.mix),
+        Some(beta) => attach_log_hr_likelihood(history, &h_prime, i, j, x, k, l, n, beta, scorer_q, scorer_pi, sub.mix, table),
         None => 0.0,
     };
     if log_attach == f64::NEG_INFINITY {
@@ -5439,7 +5475,7 @@ fn reattach_mtm_move(
     let prior_hist_hp = engine_prior(&h_prime, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, None, gy94);
     // Reverse scorer: same gate, but the (j,x) prune is on h_prime (j is now the split node m, degree-3).
     let rev_scorer: Option<CarriedClvScorer> =
-        if use_fast_logsub { CarriedClvScorer::new(&h_prime, j, x, q, pi, sub.mix) } else { None };
+        if use_fast_logsub { CarriedClvScorer::new(&h_prime, j, x, q, pi, sub.mix, table) } else { None };
     let mut ref_ws = vec![star_log_w_home];
     for _ in 0..k_tries.saturating_sub(1) {
         let len_ln_r = *h_prime.branch_length.get(&make_branch_key(lr, nr)).unwrap();
@@ -5450,7 +5486,7 @@ fn reattach_mtm_move(
         let l_mx_r = log_normal_multiplier_sample(&mut || child.random(), len_pend_r, pendant_sigma);
         let log_q_r = log_normal_multiplier_log_density(l_mx_r, len_pend_r, pendant_sigma) - len_ln_r.dln();
         let log_q_tilde_r = log_normal_multiplier_log_density(len_pend_r, l_mx_r, pendant_sigma) - len_merge_r.dln();
-        let bd_r = prune_graft_align_forward(child, ir, j, x, lr, nr, &h_prime, l_lm_r, l_mx_r, q, pi, scorer_q, scorer_pi, lambda, mu, r_frag, sub.mix, caps, rev_scorer.as_ref(), use_edge_peel);
+        let bd_r = prune_graft_align_forward(child, ir, j, x, lr, nr, &h_prime, l_lm_r, l_mx_r, q, pi, scorer_q, scorer_pi, lambda, mu, r_frag, sub.mix, caps, rev_scorer.as_ref(), use_edge_peel, table);
         let prior_prime_r = if bd_r.valid { engine_prior(&bd_r.h_prime, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, None, gy94) } else { 0.0 };
         let (log_w_r, _) = reattach_weight(&bd_r, prior_prime_r, prior_hist_hp, log_q_r, log_q_tilde_r);
         ref_ws.push(log_w_r);
@@ -5465,7 +5501,7 @@ fn reattach_mtm_move(
     if accepted {
         *history = h_prime;
         // cur_ll carries the LIKELIHOOD only; the topology logHR already scored bl_prior via reattach_weight.
-        *cur_ll = engine_likelihood(history, q, pi, lambda, mu, r_frag, sub.mix);
+        *cur_ll = engine_likelihood(history, q, pi, lambda, mu, r_frag, sub.mix, table);
     }
     (MT, log_a, accepted)
 }
@@ -5475,7 +5511,7 @@ fn reattach_mtm_move(
 pub fn engine_felsenstein_params_dbg(d: &HistoryData, root: Node, q_row_major: &[f64], pi: &[f64]) -> String {
     fn jf(x: f64) -> String { if x.is_finite() { format!("{}", x) } else { "null".to_string() } }
     let h = History::from_data(d);
-    let (params, _) = build_felsenstein_params(&h, root, q_row_major, pi);
+    let (params, _) = build_felsenstein_params(&h, root, q_row_major, pi, &ObsTable::default());
     let post: Vec<String> = params.postorder.iter().map(|n| n.to_string()).collect();
     let children: Vec<String> = params.children_of.iter().enumerate()
         .filter(|(_, kids)| !kids.is_empty())
@@ -5495,7 +5531,7 @@ pub fn engine_felsenstein_params_dbg(d: &HistoryData, root: Node, q_row_major: &
 /// Single-class; for cell-by-cell parity vs TS `logHistoryRootPSWM`.
 pub fn engine_log_history_root_pswm_dbg(d: &HistoryData, root: Node, q_row_major: &[f64], pi: &[f64]) -> String {
     fn jf(x: f64) -> String { if x.is_finite() { format!("{}", x) } else { "null".to_string() } }
-    let prof = log_history_root_pswm(&History::from_data(d), root, q_row_major, pi, MixtureCfg::trivial());
+    let prof = log_history_root_pswm(&History::from_data(d), root, q_row_major, pi, MixtureCfg::trivial(), &ObsTable::default());
     let rows: Vec<String> = prof.iter().map(|r| format!("[{}]", r.iter().map(|&x| jf(x)).collect::<Vec<_>>().join(","))).collect();
     format!("[{}]", rows.join(","))
 }
@@ -5599,7 +5635,7 @@ fn nni_move_impl(
     history: &mut History, cur_ll: &mut f64, child: &mut MersenneTwister,
     q: &[f64], pi: &[f64], lambda: f64, mu: f64, r_frag: f64,
     bl_prior_rate: Option<f64>, indel_h: Option<f64>, sub: SubModel, gy94: Gy94PriorArgs, caps: CapCfg, realign: bool,
-    realign_only_when_necessary: bool,
+    realign_only_when_necessary: bool, table: &ObsTable,
 ) -> (u8, f64, bool) {
     let mt: u8 = if realign { 11 } else { 10 }; // move identity (unchanged by any downgrade)
     // 1. NNI attachment — ONE child draw over the 2(n−3) interchanges (nnAttachmentProposal.sample).
@@ -5623,9 +5659,9 @@ fn nni_move_impl(
     // 3. forward breakdown — realigning (NNIA, not downgraded) vs non-realigning (NNI, or NNIA downgraded).
     let bd = if use_realign {
         // NNIA is K=1 ⇒ never K≥kStar ⇒ the runner's useFastLogSub is off ⇒ exact peel (None).
-        prune_graft_align_forward(child, i, j, x, l, n, history, l_lm, l_mx, q, pi, q, pi, lambda, mu, r_frag, sub.mix, caps, None, false)
+        prune_graft_align_forward(child, i, j, x, l, n, history, l_lm, l_mx, q, pi, q, pi, lambda, mu, r_frag, sub.mix, caps, None, false, table)
     } else {
-        prune_graft_forward(child, i, j, x, l, n, history, l_lm, l_mx, q, pi, lambda, mu, r_frag, sub.mix, caps)
+        prune_graft_forward(child, i, j, x, l, n, history, l_lm, l_mx, q, pi, lambda, mu, r_frag, sub.mix, caps, table)
     };
     let prior_prime = if bd.valid { engine_prior(&bd.h_prime, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, None, gy94) } else { 0.0 };
     let prior_hist = engine_prior(history, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, None, gy94);
@@ -5652,7 +5688,7 @@ fn nni_move_impl(
     if accepted {
         *history = bd.h_prime;
         // cur_ll carries the LIKELIHOOD only; the topology logHR already scored bl_prior via reattach_weight.
-        *cur_ll = engine_likelihood(history, q, pi, lambda, mu, r_frag, sub.mix);
+        *cur_ll = engine_likelihood(history, q, pi, lambda, mu, r_frag, sub.mix, table);
     }
     (mt, log_a, accepted)
 }
@@ -5767,6 +5803,11 @@ pub struct EngineState {
     /// `gy94.omega`/`gy94.kappa` + the FIXED `gy94.codon_freqs` (rebuilt on an accepted ω/κ slide; `pi`
     /// never changes); `None` ⇒ the pre-GY94 behaviour.  Mutually exclusive with `gtr`.
     gy94: Option<Gy94Model>,
+    /// IUPAC / gaps-as-missing observation table (CSR): expands a leaf observed symbol to the SET of
+    /// augmented states it lights up in the Felsenstein peel.  EMPTY (`ObsTable::default()`) ⇒ the
+    /// exact-symbol broadcast (single-state per class) ⇒ byte-identical to the pre-IUPAC engine.  Passed
+    /// (immutably) into every move's proposal/likelihood peel via `run_move`.
+    obs_table: ObsTable,
 }
 
 impl EngineState {
@@ -5794,7 +5835,7 @@ impl EngineState {
             (None, None) => (q_row_major.to_vec(), pi.to_vec()),
         };
         // cur_ll carries the LIKELIHOOD only (the runner's `currentLL`); the prior is recomputed per move.
-        let cur_ll = engine_likelihood(&history, &q_res, &pi_res, lambda, mu, r, sub.mix);
+        let cur_ll = engine_likelihood(&history, &q_res, &pi_res, lambda, mu, r, sub.mix, &ObsTable::default());
         let caps = CapCfg::from_initial(&history, max_internal_seq_len_ratio, max_seq_length, max_branch_length);
         EngineState {
             history,
@@ -5833,6 +5874,7 @@ impl EngineState {
             sub,
             gtr,
             gy94,
+            obs_table: ObsTable::default(),
         }
     }
 
@@ -5945,7 +5987,7 @@ impl EngineState {
     /// indel slides read the per-axis adaptive `indel_sigma`; [`Self::step`] does the window/adapt.
     fn run_move(&mut self) -> (u8, f64, bool) {
         let EngineState {
-            history, rng, q, pi, scorer_q, scorer_pi, lambda, mu, r, cur_ll, log_scale_bound, w_tree_scale, w_branch_slide, bl_prior_rate, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, w_reattach_mtm, reattach_k, pendant_sigma, attach_likelihood, w_nni, w_nnia, realign_only_when_necessary, caps, indel_sigma, iter: _, indel_window: _, sub, gtr, gy94,
+            history, rng, q, pi, scorer_q, scorer_pi, lambda, mu, r, cur_ll, log_scale_bound, w_tree_scale, w_branch_slide, bl_prior_rate, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, w_reattach_mtm, reattach_k, pendant_sigma, attach_likelihood, w_nni, w_nnia, realign_only_when_necessary, caps, indel_sigma, iter: _, indel_window: _, sub, gtr, gy94, obs_table,
         } = self;
         let caps = *caps;
         let (reattach_k, pendant_sigma) = (*reattach_k, *pendant_sigma);
@@ -6001,20 +6043,20 @@ impl EngineState {
         if sel < acc_w {
             let seed = (rng.random() * 4294967296.0).floor() as u32;
             let mut child = MersenneTwister::new(seed);
-            return align_subtree_move(history, cur_ll, &mut child, *subtree_expansion_prob, q, pi, prop_q, prop_pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, caps);
+            return align_subtree_move(history, cur_ll, &mut child, *subtree_expansion_prob, q, pi, prop_q, prop_pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, caps, obs_table);
         }
         acc_w += *w_align_branch;
         if sel < acc_w {
             // alignBranch: fork the move rng from the chain rng (1 chain draw), then run the move.
             let seed = (rng.random() * 4294967296.0).floor() as u32;
             let mut child = MersenneTwister::new(seed);
-            return align_branch_move(history, cur_ll, &mut child, q, pi, prop_q, prop_pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, caps);
+            return align_branch_move(history, cur_ll, &mut child, q, pi, prop_q, prop_pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, caps, obs_table);
         }
         acc_w += *w_align_node;
         if sel < acc_w {
             let seed = (rng.random() * 4294967296.0).floor() as u32;
             let mut child = MersenneTwister::new(seed);
-            return align_node_move(history, cur_ll, &mut child, q, pi, prop_q, prop_pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, caps);
+            return align_node_move(history, cur_ll, &mut child, q, pi, prop_q, prop_pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, caps, obs_table);
         }
         // pruneGraft (wPG) — selectMove order: after the align moves (wABF/wANF/wPGA are 0 here),
         // before treeScale.  Forks a child rng (1 chain draw), then runs the K=1 non-realigning SPR.
@@ -6022,7 +6064,7 @@ impl EngineState {
         if sel < acc_w {
             let seed = (rng.random() * 4294967296.0).floor() as u32;
             let mut child = MersenneTwister::new(seed);
-            return prune_graft_move(history, cur_ll, &mut child, q, pi, prop_q, prop_pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, gy94_args, caps, attach_likelihood);
+            return prune_graft_move(history, cur_ll, &mut child, q, pi, prop_q, prop_pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, gy94_args, caps, attach_likelihood, obs_table);
         }
         // NNIA (wNNIA) then NNI (wNNI) — selectMove order: after pruneGraft, before treeScale.  Both fork
         // a child rng (1 chain draw) then run the K=1 inherited-pendant nn-attach move (realign=true/false).
@@ -6030,20 +6072,20 @@ impl EngineState {
         if sel < acc_w {
             let seed = (rng.random() * 4294967296.0).floor() as u32;
             let mut child = MersenneTwister::new(seed);
-            return nni_move_impl(history, cur_ll, &mut child, q, pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, gy94_args, caps, true, realign_only_when_necessary);
+            return nni_move_impl(history, cur_ll, &mut child, q, pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, gy94_args, caps, true, realign_only_when_necessary, obs_table);
         }
         acc_w += w_nni;
         if sel < acc_w {
             let seed = (rng.random() * 4294967296.0).floor() as u32;
             let mut child = MersenneTwister::new(seed);
             // NNI is non-realigning ⇒ realign_only_when_necessary is inert (use_realign=false regardless).
-            return nni_move_impl(history, cur_ll, &mut child, q, pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, gy94_args, caps, false, realign_only_when_necessary);
+            return nni_move_impl(history, cur_ll, &mut child, q, pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, gy94_args, caps, false, realign_only_when_necessary, obs_table);
         }
         acc_w += *w_tree_scale;
         if sel < acc_w {
             let (changes, hr) = tree_scale(history, rng, *log_scale_bound);
             let ga = gtr.as_ref().map(|gm| (gm.exch.as_slice(), gm.freq.as_slice(), gm.a_rho, gm.b_rho, gm.a_pi));
-            let (nc, la, acc) = apply_score_accept(history, &changes, hr, *cur_ll, rng, q, pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, ga, gy94_args, caps);
+            let (nc, la, acc) = apply_score_accept(history, &changes, hr, *cur_ll, rng, q, pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, ga, gy94_args, caps, obs_table);
             *cur_ll = nc;
             return (0, la, acc);
         }
@@ -6053,7 +6095,7 @@ impl EngineState {
                 Some((bk_ij, nv_ij, bk_jk, nv_jk)) => {
                     let changes = [(bk_ij, nv_ij), (bk_jk, nv_jk)];
                     let ga = gtr.as_ref().map(|gm| (gm.exch.as_slice(), gm.freq.as_slice(), gm.a_rho, gm.b_rho, gm.a_pi));
-                    let (nc, la, a) = apply_score_accept(history, &changes, 0.0, *cur_ll, rng, q, pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, ga, gy94_args, caps);
+                    let (nc, la, a) = apply_score_accept(history, &changes, 0.0, *cur_ll, rng, q, pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, ga, gy94_args, caps, obs_table);
                     *cur_ll = nc;
                     (1, la, a)
                 }
@@ -6066,7 +6108,7 @@ impl EngineState {
         if sel < acc_w {
             let seed = (rng.random() * 4294967296.0).floor() as u32;
             let mut child = MersenneTwister::new(seed);
-            return reattach_mtm_move(history, cur_ll, &mut child, q, pi, prop_q, prop_pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, gy94_args, caps, reattach_k, pendant_sigma, attach_likelihood);
+            return reattach_mtm_move(history, cur_ll, &mut child, q, pi, prop_q, prop_pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, gy94_args, caps, reattach_k, pendant_sigma, attach_likelihood, obs_table);
         }
         // Term-ops, in term-declaration (pool) order: indel slides κ(2)/rate(3)/r(4) [if the indel term
         // is present], then +I pInvSlide(12) [if the invariable term is present], then +Γ alphaSlide(13).
@@ -6123,7 +6165,7 @@ impl EngineState {
                 // ⇒ cancel.  Recomputing the (cheap) prior on the RESIDENT state matches the runner's carried
                 // `currentPrior` bit-for-bit.  gtr rides in the prior when a GTR chain co-samples indel.
                 let ga = gtr.as_ref().map(|gm| (gm.exch.as_slice(), gm.freq.as_slice(), gm.a_rho, gm.b_rho, gm.a_pi));
-                let new_ll = engine_likelihood(history, q, pi, nlam, nmu, nr, sub_snap.mix);
+                let new_ll = engine_likelihood(history, q, pi, nlam, nmu, nr, sub_snap.mix, obs_table);
                 let cur_prior = engine_prior(history, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, ga, gy94_args);
                 let new_prior = engine_prior(history, nlam, nmu, nr, *bl_prior_rate, indel_h, sub_snap, ga, gy94_args);
                 let log_accept = op_log_hr + (new_ll - *cur_ll) + (new_prior - cur_prior);
@@ -6157,7 +6199,7 @@ impl EngineState {
                 // logHR = op + (newLL − curLL) + (newPrior − curPrior): a +I slide changes logSub (via the
                 // proposed mix, in newLL) + the Beta prior (in newPrior); gtr/indel/bl cancel.
                 let ga = gtr.as_ref().map(|gm| (gm.exch.as_slice(), gm.freq.as_slice(), gm.a_rho, gm.b_rho, gm.a_pi));
-                let new_ll = engine_likelihood(history, q, pi, *lambda, *mu, *r, new_sub.mix);
+                let new_ll = engine_likelihood(history, q, pi, *lambda, *mu, *r, new_sub.mix, obs_table);
                 let cur_prior = engine_prior(history, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, ga, gy94_args);
                 let new_prior = engine_prior(history, *lambda, *mu, *r, *bl_prior_rate, indel_h, new_sub, ga, gy94_args);
                 let log_accept = op_log_hr + (new_ll - *cur_ll) + (new_prior - cur_prior);
@@ -6184,7 +6226,7 @@ impl EngineState {
                 // logHR = op + (newLL − curLL) + (newPrior − curPrior): a +Γ slide changes logSub (via the
                 // proposed mix) + the Exp(α) prior; gtr/indel/bl cancel.
                 let ga = gtr.as_ref().map(|gm| (gm.exch.as_slice(), gm.freq.as_slice(), gm.a_rho, gm.b_rho, gm.a_pi));
-                let new_ll = engine_likelihood(history, q, pi, *lambda, *mu, *r, new_sub.mix);
+                let new_ll = engine_likelihood(history, q, pi, *lambda, *mu, *r, new_sub.mix, obs_table);
                 let cur_prior = engine_prior(history, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, ga, gy94_args);
                 let new_prior = engine_prior(history, *lambda, *mu, *r, *bl_prior_rate, indel_h, new_sub, ga, gy94_args);
                 let log_accept = op_log_hr + (new_ll - *cur_ll) + (new_prior - cur_prior);
@@ -6224,7 +6266,7 @@ impl EngineState {
                 // cancels, the exch Gamma part is the delta) — the same value the old separate prior_delta
                 // gave, now grouped exactly like the runner's sumPrior differencing (+I/+Γ sub-prior, if the
                 // GTR chain co-samples a mixture, cancels too — but is summed into both to match TS rounding).
-                let new_ll = engine_likelihood(history, &q_prime, pi, *lambda, *mu, *r, sub_snap.mix);
+                let new_ll = engine_likelihood(history, &q_prime, pi, *lambda, *mu, *r, sub_snap.mix, obs_table);
                 let cur_prior = engine_prior(history, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, Some((&gm.exch, &gm.freq, a_rho, b_rho, gm.a_pi)), None);
                 let new_prior = engine_prior(history, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, Some((&exch_new, &gm.freq, a_rho, b_rho, gm.a_pi)), None);
                 let log_accept = op_log_hr + (new_ll - *cur_ll) + (new_prior - cur_prior);
@@ -6262,7 +6304,7 @@ impl EngineState {
                 // logHR = op + (newLL − curLL) + (newPrior − curPrior).  newLL uses Q'/π' (new freq); the GTR
                 // Gamma+Dirichlet prior rides in engine_prior (exch unchanged ⇒ its Gamma part cancels, the
                 // freq Dirichlet part is the delta) — grouped exactly like the runner's sumPrior differencing.
-                let new_ll = engine_likelihood(history, &q_prime, &pi_new, *lambda, *mu, *r, sub_snap.mix);
+                let new_ll = engine_likelihood(history, &q_prime, &pi_new, *lambda, *mu, *r, sub_snap.mix, obs_table);
                 let cur_prior = engine_prior(history, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, Some((gm.exch.as_slice(), pi.as_slice(), gm.a_rho, gm.b_rho, a_pi)), None);
                 let new_prior = engine_prior(history, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, Some((gm.exch.as_slice(), pi_new.as_slice(), gm.a_rho, gm.b_rho, a_pi)), None);
                 let log_accept = op_log_hr + (new_ll - *cur_ll) + (new_prior - cur_prior);
@@ -6301,7 +6343,7 @@ impl EngineState {
                 // ω Gamma prior (in newPrior) change; gtr is None (mutually exclusive), indel/+I/+Γ/bl cancel.
                 let gy_cur: Gy94PriorArgs = Some((cur_omega, gy.kappa, gy.omega_shape, gy.omega_rate, gy.kappa_shape, gy.kappa_rate, gy.sample_kappa));
                 let gy_new: Gy94PriorArgs = Some((new_omega, gy.kappa, gy.omega_shape, gy.omega_rate, gy.kappa_shape, gy.kappa_rate, gy.sample_kappa));
-                let new_ll = engine_likelihood(history, &q_prime, pi, *lambda, *mu, *r, sub_snap.mix);
+                let new_ll = engine_likelihood(history, &q_prime, pi, *lambda, *mu, *r, sub_snap.mix, obs_table);
                 let cur_prior = engine_prior(history, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, None, gy_cur);
                 let new_prior = engine_prior(history, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, None, gy_new);
                 let log_accept = op_log_hr + (new_ll - *cur_ll) + (new_prior - cur_prior);
@@ -6329,7 +6371,7 @@ impl EngineState {
                         .expect("gy94 kappaSlide codon matrix build");
                 let gy_cur: Gy94PriorArgs = Some((gy.omega, cur_kappa, gy.omega_shape, gy.omega_rate, gy.kappa_shape, gy.kappa_rate, gy.sample_kappa));
                 let gy_new: Gy94PriorArgs = Some((gy.omega, new_kappa, gy.omega_shape, gy.omega_rate, gy.kappa_shape, gy.kappa_rate, gy.sample_kappa));
-                let new_ll = engine_likelihood(history, &q_prime, pi, *lambda, *mu, *r, sub_snap.mix);
+                let new_ll = engine_likelihood(history, &q_prime, pi, *lambda, *mu, *r, sub_snap.mix, obs_table);
                 let cur_prior = engine_prior(history, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, None, gy_cur);
                 let new_prior = engine_prior(history, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, None, gy_new);
                 let log_accept = op_log_hr + (new_ll - *cur_ll) + (new_prior - cur_prior);
