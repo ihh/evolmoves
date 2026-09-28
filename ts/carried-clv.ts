@@ -64,10 +64,22 @@ const NEG = -Infinity;
 
 /** Per-block elementwise log of exp(Q·len): one bs×bs log-matrix per
  *  substitution block (log P(from→to) within a class).  Single-class → one block
- *  (the whole matrix).  Never assembles the (C·A)² augmented matrix. */
+ *  (the whole matrix).  Never assembles the (C·A)² augmented matrix.
+ *
+ *  The `Math.max(v, 0)` clamp is LOAD-BEARING for large alphabets at TINY branch lengths: a
+ *  reversible-eigensolve `exp(Q·t)` off-diagonal that should be `≈Q_ij·t` (tiny-positive) can round
+ *  SLIGHTLY NEGATIVE (~1e-16) for a 61-codon Q at `t~1e-4`, and the old bare `log(v)` returned NaN
+ *  there — poisoning the SMIDE Forward into a SPURIOUS NoTracebackPath (the reattach edge-peel
+ *  midpoint profile at a near-endpoint split on a very short edge; found by the GY94 codon fast-path
+ *  parity).  `log(max(v,0))=−∞` is harmless (it exps back to 0 in the prob-space pullUp, so the
+ *  diagonal dominates ⇒ a finite CLV), and for every positive `v` it is BIT-IDENTICAL to the old
+ *  `log(v)` (`max(v,0)=v`) — so the mixture (`+Γ`) proposal-scoring path is unchanged.  It stays on
+ *  `expBlocks()` + `Util.log` (NOT the reversible-WASM `logExpBlocks`), because that fast path's
+ *  in-Rust `ln` diverges from `Util.log` by ULPs on the BlockyRateMatrix mixture blocks and flips
+ *  `+Γ` align/attach accept decisions. */
 export function logExpMatrixBlocks(sub: RateMatrix, len: number): number[][][] {
   return sub.expBlocks(len).map(
-    (b) => (math.map(b, (v) => Util.log(v)) as math.Matrix).toArray() as number[][],
+    (b) => (math.map(b, (v) => Util.log(Math.max(v, 0))) as math.Matrix).toArray() as number[][],
   );
 }
 

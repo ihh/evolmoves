@@ -31,6 +31,7 @@
 #![deny(unsafe_code)]
 
 pub mod block_gibbs;
+pub mod codon;
 pub mod detm;
 pub mod dynfield;
 pub mod engine;

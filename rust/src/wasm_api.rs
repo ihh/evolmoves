@@ -1547,17 +1547,6 @@ pub fn engine_log_history_root_pswm_dbg(history_json: &str, root: u32, q_row_maj
     }
 }
 
-/// DIAGNOSTIC (task #36): the reattachMtm forward-trial reattach-weight breakdown for an explicit prune
-/// edge (j,x), candidate [0], fresh-seed rng — for TS parity comparison of the per-trial sub-terms.
-#[wasm_bindgen]
-#[allow(clippy::too_many_arguments)]
-pub fn engine_reattach_forward_probe(history_json: &str, q_row_major: &[f64], pi: &[f64], j: u32, x: u32, cand_idx: u32, lambda: f64, mu: f64, r_frag: f64, seed: u32, pendant_sigma: f64, bl_prior_rate: f64) -> String {
-    match serde_json::from_str::<crate::engine::HistoryData>(history_json) {
-        Ok(d) => crate::engine::engine_reattach_forward_probe(&d, q_row_major, pi, j, x, cand_idx as usize, lambda, mu, r_frag, seed, pendant_sigma, bl_prior_rate),
-        Err(_) => "{\"error\":\"parse\"}".to_string(),
-    }
-}
-
 /// P2 (GTR) — the GTR generator (row-major A·A) from exchangeabilities (upper-tri i<j lex) +
 /// frequencies.  Parity target: TS `buildGtrRateMatrix(exch, freq, base, normalize).getMatrix()`.
 #[wasm_bindgen]
@@ -1755,6 +1744,9 @@ pub fn engine_move_chain(
     // GTR block-Gibbs (`--gtr`): the sampled generator (exch/freq) + freqBlockGibbs/exchBlockGibbs move
     // config, as a JSON `GtrModelWire`.  `""` ⇒ the generator is the fixed input q/pi (no GTR sampler).
     gtr_model_json: &str,
+    // GY94 codon sampler (`--sample-gy-omega`): ω/κ + codon_freqs + omegaSlide/kappaSlide config, as a
+    // JSON `Gy94ModelWire`.  `""` ⇒ no GY94 sampler.  Mutually exclusive with a non-empty gtr_model_json.
+    gy94_model_json: &str,
 ) -> String {
     match serde_json::from_str::<crate::engine::HistoryData>(history_json) {
         Ok(d) => {
@@ -1767,11 +1759,25 @@ pub fn engine_move_chain(
             let attach_likelihood = if attach_beta > 0.0 { Some(attach_beta) } else { None };
             let sub = crate::engine::parse_sub_model_json(sub_model_json);
             let gtr = crate::engine::parse_gtr_model_json(gtr_model_json);
+            let gy94 = crate::engine::parse_gy94_model_json(gy94_model_json);
             let out = crate::engine::engine_move_chain(
-                &d, q_row_major, pi, lambda, mu, r, seed, n, w_tree_scale, w_branch_slide, log_scale_bound, blp, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, max_internal_seq_len_ratio, max_seq_length, max_branch_length, w_reattach_mtm, reattach_k, pendant_sigma, attach_likelihood, w_nni, w_nnia, realign_only_when_necessary, sub, gtr,
+                &d, q_row_major, pi, lambda, mu, r, seed, n, w_tree_scale, w_branch_slide, log_scale_bound, blp, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, max_internal_seq_len_ratio, max_seq_length, max_branch_length, w_reattach_mtm, reattach_k, pendant_sigma, attach_likelihood, w_nni, w_nnia, realign_only_when_necessary, sub, gtr, gy94,
             );
             serde_json::to_string(&out).unwrap_or_default()
         }
+        Err(_) => String::new(),
+    }
+}
+
+/// §18.1 (GY94 codon matrix) — build the Goldman-Yang codon rate matrix from ω/κ/codon-freqs and
+/// return it as JSON `[q_row_major:[f64;61*61], pi:[f64;61]]` for a direct bit-identity check vs the
+/// TS `buildGY94RateMatrix(...).getMatrix()/getEqmProbs()`.  Empty string on a bad config (matches the
+/// TS throw path).  This isolates the matrix build from the chain (the chain gate validates it too,
+/// transitively, but this pins it independently).
+#[wasm_bindgen]
+pub fn engine_build_gy94_q(omega: f64, kappa: f64, codon_freqs: &[f64], normalize: bool) -> String {
+    match crate::codon::build_gy94_rate_matrix(omega, kappa, codon_freqs, normalize) {
+        Ok((q, pi)) => serde_json::to_string(&(q, pi)).unwrap_or_default(),
         Err(_) => String::new(),
     }
 }
@@ -2080,6 +2086,9 @@ pub fn engine_handle_new(
     // GTR block-Gibbs (`--gtr`): sampled generator + freqBlockGibbs/exchBlockGibbs config, JSON
     // `GtrModelWire`.  `""` ⇒ the generator is the fixed input q/pi (no GTR sampler).
     gtr_model_json: &str,
+    // GY94 codon sampler (`--sample-gy-omega`): ω/κ + codon_freqs + omegaSlide/kappaSlide config, as a
+    // JSON `Gy94ModelWire`.  `""` ⇒ no GY94 sampler.  Mutually exclusive with a non-empty gtr_model_json.
+    gy94_model_json: &str,
 ) -> Option<EngineHandle> {
     let blp = if bl_prior_rate > 0.0 { Some(bl_prior_rate) } else { None };
     let indel = if indel_prior_h > 0.0 {
@@ -2090,11 +2099,12 @@ pub fn engine_handle_new(
     let attach_likelihood = if attach_beta > 0.0 { Some(attach_beta) } else { None };
     let sub = crate::engine::parse_sub_model_json(sub_model_json);
     let gtr = crate::engine::parse_gtr_model_json(gtr_model_json);
+    let gy94 = crate::engine::parse_gy94_model_json(gy94_model_json);
     serde_json::from_str::<crate::engine::HistoryData>(history_json)
         .ok()
         .map(|d| EngineHandle {
             state: crate::engine::EngineState::new(
-                &d, q_row_major, pi, lambda, mu, r, seed, log_scale_bound, w_tree_scale, w_branch_slide, blp, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, max_internal_seq_len_ratio, max_seq_length, max_branch_length, w_reattach_mtm, reattach_k, pendant_sigma, attach_likelihood, w_nni, w_nnia, realign_only_when_necessary, sub, gtr,
+                &d, q_row_major, pi, lambda, mu, r, seed, log_scale_bound, w_tree_scale, w_branch_slide, blp, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, max_internal_seq_len_ratio, max_seq_length, max_branch_length, w_reattach_mtm, reattach_k, pendant_sigma, attach_likelihood, w_nni, w_nnia, realign_only_when_necessary, sub, gtr, gy94,
             ),
         })
 }
