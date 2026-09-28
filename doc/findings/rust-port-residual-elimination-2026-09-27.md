@@ -183,7 +183,39 @@ association floor, below). Regression guard: `cache-canonical-hash.test.ts` `col
 (present-internal / gap-leaf do NOT change the key; DISTINCT from the lossless key exactly there). Full fast
 suite 3143 green; parity 185/185.
 
-## Remaining engine-vs-TS residual — CANARY RULED OUT, genuine realign-density float floor (2026-09-27)
+## Class E — reattach/pruneGraft/nni weight omitted the sub-mixture prior (the 2.84e-14) — RESOLVED 2026-09-27 (9fa078c1)
+The +Γ mix-align reattachMtm/pruneGraft/nni/nniAlign (UNIFORM attach) protein-8 residual 2.84e-14 → **0.00e+0**.
+**It WAS a real omission (canary), NOT a float floor** — my earlier "canary ruled out / genuine floor" read
+(the section below, now superseded) was PREMATURE (rule 1: not found until the fix hit 0). Dual-tier drains
+(logA-aligned, per-trial breakdown incl. the previously-uncaptured log_q + prior_prime) pinned it: every trial
+had **priorPrimeΔ = EXACTLY 0.5**, all other terms 0. The engine's reattach `reattach_weight` prior_prime/
+prior_hist used **`log_bl_prior` alone**, omitting the sub-mixture (+I Beta / +Γ Exp(α)) + indel-rates priors
+that TS's `priorOf` (= `priorLogProb` = ALL prior terms, here `gammaIidRateMixture.logProb = logAlphaPrior(α)
+= −0.5`) includes. These are history-independent (a topology move leaves params fixed) so they CANCEL in
+logZF−logZR mathematically — the old "_indel_h inert / priors cancel" comment assumed that meant they could be
+dropped. But TS adds them to EACH trial's weight, and `logSumExp(w_k + c) ≠ c + logSumExp(w_k)` in float: the
+constant doesn't factor cleanly through the K-trial logSumExp, leaving a 2.84e-14 imperfect-cancellation
+residual in the recorded logHR (a real ledger-repro divergence). Fix: route prior_prime/prior_hist through the
+existing full `engine_prior` (sub + indel + bl; gtr=None — GTR+reattach gtr-prior threading deferred, no
+regression). Single-class ⇒ engine_prior == log_bl_prior ⇒ BIT-IDENTICAL. Gates: uniform reattach/pruneGraft/
+nni/nniAlign +Γ AND +I+Γ protein-8 → 0.00e+0; parity 185/185; cargo 86+ green.
+
+## Class F — the LAST residual: carried-CLV score_edge peel float floor (likelihood-attach, ≤1.07e-14) — TRACED 2026-09-27
+After Class E, `reattachMtm-L`/`pruneGraft-L` (LIKELIHOOD attach) +Γ protein-8 = **1.07e-14** (uniform is now
+0). Traced (drain on `logAttach = logQrev − logQfwd`): the divergence is in the **chosen candidate logits**
+(β·`score_edge`), maxΔ 1.42e-14, on BOTH the forward (evolved `history`) AND reverse (`h_prime`) side — NOT the
+`selection_log_q` (byte-identical algorithm). So it is the **carried-CLV `score_edge` probspace up-down peel's
+IEEE float-association on EVOLVED +Γ histories** (the `engine_carried_clv_score_edge_mix` gate validated only
+BASE-history fixtures at 0.00e+0; evolved histories with richer column/gap structure hit ~1e-14). This is the
+documented ≤1.42e-14 realign/peel float floor class + the deferred degree-2 invariant-block carried-CLV peel
+item (CLAUDE.md; TS's `scoreAll` even falls back to the exact `scoreCarriedEdgeSub` on degenerate mixture hosts,
+"matching the Rust engine to ~1e-14"). `score_edge` is a FREE choice for detailed balance (the selection is a
+proposal heuristic; DB is owned by the MTM Hastings), so this affects only the recorded logHR trace value, not
+correctness/DB/the sampled output (final MSA+topology+branch-lengths bit-identical). Reaching literal 0 needs a
+deep canonicalization of the carried-CLV mixture peel's summation order to bit-match TS on all evolved histories
+(the same treatment the align `logHistoryRootPSWM` peel already got — that one IS 0 now). Task #24/#36.
+
+## [SUPERSEDED by Class E] earlier read of the 2.84e-14 as "canary ruled out, genuine float floor" (2026-09-27)
 **mix-align `reattachMtm`/`pruneGraft` under +Γ: ≤2.84e-14 (protein-8).** Extensively traced this session;
 **it is NOT a route difference / dropped optimization (canary ruled out)** — every reattach-weight COMPONENT
 is byte-identical (0.00e+0) in isolation:
