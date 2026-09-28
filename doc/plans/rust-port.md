@@ -936,7 +936,13 @@ SUBSTITUTION SCOPE (updated §27, 2026-09-28). SUPPORTED bit-identically: single
 "codon-blocky" — just the blocky path at a larger block_size; gate `§27 (codon-blocky)` in
 engine-logsub-parity proves 0.00e+0); and IUPAC / gaps-as-missing LEAF observations (§27 IUPAC port —
 the CSR observation table `ObsTable`/`light_up` threaded into `FelsensteinParams` + the direct-broadcast
-sites incl. the carried-CLV `peel_x` and the single-node PSWM). Genuinely OUT of scope (explicit rejects,
+sites incl. the carried-CLV `peel_x` and the single-node PSWM). The CSR (`obsExpansionTableCSR`) is
+threaded across the wasm boundary on BOTH the `engine_log_sub*` probes AND the PRODUCTION move path
+(`engine_move_chain`/`engine_handle_new` → `EngineState.obs_table`), so a real IUPAC MCMC chain peels
+every move's leaf CLVs correctly (empty CSR ⇒ canonical broadcast ⇒ byte-identical). Gates
+(engine-logsub-parity, all 0.00e+0 / bit-identical): `§27 (IUPAC single-class)` N/R/Y + wildcard;
+`§27 (IUPAC × mixture)` C·A block-broadcast under +Γ/+I+G/+I; `§27 (IUPAC chain)` reattachMtm(likelihood)
++ alignBranch on IUPAC DNA vs runMCMC (0 sel/acc mismatches, final MSA bit-identical). Genuinely OUT of scope (explicit rejects,
 NOT silent-wrong): (1) a BlockyRateMatrix whose C blocks are DIFFERENT generators (`mix.*` C-mixture /
 CAT-GTR, per-class π_c) — future step 10; (2) NON-reversible Q — bit-identity to TS `math.expm`
 (mathjs LU-inverse partial-pivoting) is infeasible AND no production model triggers it, so it is a
