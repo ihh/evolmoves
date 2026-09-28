@@ -9993,5 +9993,18 @@ mod tests {
         for k in 0..lam2.len() {
             assert!((lam2[k] / 1.0 - 3.0 * s_vec[k] / n).abs() < 1e-9, "λ_i/δ == R0·S_i/N at {k}");
         }
+        // C6 — the SIR readout FLOOR fires: a near-complete burnout (high R0 ⇒ final size S_∞≈N·e^{−R0}≪N)
+        //      drives the read-out S below 1e-12·N ⇒ sir_susceptible_vector returns None ⇒ bdsir_log_density
+        //      −∞ (the forced-reject branch). Exercises engine.rs:2842-2844 (the readout floor Sᵢ>1e-12·N →
+        //      None). Fine steps (Some(8000)) avoid a spurious RK4 overshoot so we hit the readout floor, not
+        //      the s<0 loop guard.
+        let ct_burn = equidistant_change_times(50.0, 3);
+        let burn = sir_susceptible_vector(40.0, 1.0, 15.0, 1.0, 50.0, &ct_burn, Some(8000));
+        assert!(burn.is_none(), "burnt-out SIR (N=15,R0=40,δ=1,origin=50) must trip the floor → None, got {burn:?}");
+        // ...and the density built on it is −∞ (fixed-branch path, non-sampled N; root age 30 = max internal).
+        let internal_burn = [10.0f64, 20.0, 30.0];
+        let serial_burn = [0.0f64, 5.0, 8.0];
+        let dens_burn = bdsir_log_density(40.0, 1.0, 0.3, 15.0, 1.0, &ct_burn, &internal_burn, &serial_burn, 0, 0.0, true, Some(8000));
+        assert!(dens_burn == f64::NEG_INFINITY, "burnt-out SIR density must be −∞, got {dens_burn}");
     }
 }

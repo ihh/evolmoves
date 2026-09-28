@@ -5519,8 +5519,18 @@ describe('§29 (Mode-2 × BDSIR) — dated birth-death-SIR×strict chain (L=5, R
     const rates = new Map([...h.tree].map(bk => [bk, shared] as const));
     return { root, times, rates };
   }
+  // Two variants: (a) the LIVE-default fixed-N path; (b) the SAMPLED-N path (NSlide arm 41 + N~LogNormal
+  // density branch + the 4th sampled-param + the derived nLogMean=log(N) default) at a NON-DEFAULT
+  // subSteps=800 (a genuine non-200 RK4 grid ⇒ exercises the Some-conversion + h=origin/800), closing the
+  // BDSIR review test-gaps (sampled-N + non-default-subSteps parity).  ASSERTS maxHRΔ EXACTLY 0 (not <1e-9)
+  // per the canary discipline: the SIR path is bit-identical, so a future ~1e-14 RK4/interp regression must fail.
+  const VARIANTS = [
+    { label: 'fixed-N', sampleN: false, subSteps: -1, nLogSd: 1 },
+    { label: 'sampled-N + subSteps=800', sampleN: true, subSteps: 800, nLogSd: 0.7 },
+  ];
+  for (const V of VARIANTS) {
   for (const cse of CASES) {
-    test(`${cse.name}: dated BDSIR chain matches runMCMC (final R0/δ/s + ages/rates + branch lengths bit-identical)`, async () => {
+    test(`${cse.name} [${V.label}]: dated BDSIR chain matches runMCMC (final R0/δ/s${V.sampleN ? '/N' : ''} + ages/rates + branch lengths bit-identical)`, async () => {
       const h0 = cse.hist();
       const rm = cse.rm();
       const { root, times, rates } = datedSlots(h0);
@@ -5532,6 +5542,7 @@ describe('§29 (Mode-2 × BDSIR) — dated birth-death-SIR×strict chain (L=5, R
         ['bdsir.delta', { kind: 'RealArray', value: [DELTA0] }],
         ['bdsir.s', { kind: 'RealArray', value: [S0] }],
       ]);
+      if (V.sampleN) slots.set('bdsir.N', { kind: 'RealArray', value: [NPOP] });
       const moves: LogTargetTerm = {
         name: 'm2moves', stateSchema: [], requiredConstraints: {}, logProb: () => 0,
         operators: [nodeHeightSlideOp(), timesScalingOp({ logScaleBound: D }), rootHeightSlideOp({ logScaleBound: D }), upDownOp({ logScaleBound: D, strict: true })],
@@ -5544,7 +5555,9 @@ describe('§29 (Mode-2 × BDSIR) — dated birth-death-SIR×strict chain (L=5, R
         moveWeights: { treeScale: 0, branchSlide: 0, alignSubtree: 0, alignBranch: 0, alignNode: 0, pruneGraft: 0, pruneGraftAlign: 0, nni: 0, nniAlign: 0, reattachMtm: 0, sliceBranch: 0, slideNode: 0 } as Record<string, number>,
         resumeExtra: slots,
         priorTerms: [
-          bdsirTerm({ intervals: L, samplingFraction: RHO, conditionOnSampling: true, r0PriorLogMean: R0_LM, r0PriorLogSd: R0_LSD, deltaPriorRate: DELTA_RATE, rootAgePriorRate: ROOT_RATE, initialR0: R0_0, initialDelta: DELTA0, initialS: S0, initialSigma: SLIDE_SIGMA, r0Weight: 1, deltaWeight: 1, sWeight: 1, populationSize: NPOP, sampleN: false }),
+          // nPriorLogMean OMITTED ⇒ TS derives nLogMean = log(populationSize); the wire passes that derived
+          // value explicitly (what a faithful CLI wire-builder computes), so the N-density mean is bit-checked.
+          bdsirTerm({ intervals: L, samplingFraction: RHO, conditionOnSampling: true, r0PriorLogMean: R0_LM, r0PriorLogSd: R0_LSD, deltaPriorRate: DELTA_RATE, rootAgePriorRate: ROOT_RATE, initialR0: R0_0, initialDelta: DELTA0, initialS: S0, initialSigma: SLIDE_SIGMA, r0Weight: 1, deltaWeight: 1, sWeight: 1, populationSize: NPOP, sampleN: V.sampleN, subSteps: V.subSteps === -1 ? undefined : V.subSteps, ...(V.sampleN ? { nWeight: 1, nPriorLogSd: V.nLogSd } : {}) }),
           strictClockTerm({ logMean: M, logSd: SIGMA }), moves,
         ],
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -5560,11 +5573,11 @@ describe('§29 (Mode-2 × BDSIR) — dated birth-death-SIR×strict chain (L=5, R
         clock_log_mean: M, clock_log_sd: SIGMA, w_node_height: 1, w_times_scaling: 1, w_root_height: 1, w_up_down: 1, w_ne_gibbs: 0,
         time_log_scale_bound: D, ud_log_scale_bound: D, ucln: false,
         tree_prior_kind: 'bdsir',
-        bdsir_r0: R0_0, bdsir_delta: DELTA0, bdsir_s: S0, bdsir_n: NPOP, sample_bdsir: true, sample_bdsir_n: false,
-        bdsir_intervals: L, bdsir_rho: RHO, bdsir_condition_on_sampling: true, bdsir_substeps: -1,
+        bdsir_r0: R0_0, bdsir_delta: DELTA0, bdsir_s: S0, bdsir_n: NPOP, sample_bdsir: true, sample_bdsir_n: V.sampleN,
+        bdsir_intervals: L, bdsir_rho: RHO, bdsir_condition_on_sampling: true, bdsir_substeps: V.subSteps,
         bdsir_r0_log_mean: R0_LM, bdsir_r0_log_sd: R0_LSD, bdsir_delta_prior_rate: DELTA_RATE,
-        bdsir_n_log_mean: Math.log(NPOP), bdsir_n_log_sd: 1, bdsir_root_age_prior_rate: ROOT_RATE, bdsir_slide_sigma: SLIDE_SIGMA,
-        w_bdsir_r0_slide: 1, w_bdsir_delta_slide: 1, w_bdsir_s_slide: 1, w_bdsir_n_slide: 0,
+        bdsir_n_log_mean: Math.log(NPOP), bdsir_n_log_sd: V.sampleN ? V.nLogSd : 1, bdsir_root_age_prior_rate: ROOT_RATE, bdsir_slide_sigma: SLIDE_SIGMA,
+        w_bdsir_r0_slide: 1, w_bdsir_delta_slide: 1, w_bdsir_s_slide: 1, w_bdsir_n_slide: V.sampleN ? 1 : 0,
       });
       const args = [serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 0, 0, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), mode2Json];
       const out = JSON.parse(mod.engine_move_chain!(...args)) as { trace: { move_type: number; log_hr: number; accepted: boolean }[]; final_branch_lengths: [number, number, number][]; final_node_times: [number, number][] | null; final_clock_rates: [number, number, number][] | null; final_tree_prior_params: number[] };
@@ -5591,13 +5604,23 @@ describe('§29 (Mode-2 × BDSIR) — dated birth-death-SIR×strict chain (L=5, R
       if (out.final_tree_prior_params[0] !== tsR0) paramMismatch++;
       if (out.final_tree_prior_params[1] !== tsDelta) paramMismatch++;
       if (out.final_tree_prior_params[2] !== tsS) paramMismatch++;
+      // Sampled-N: the 4th sampled param (arm-41 NSlide output) must be bit-identical; the NSlide op (code 41)
+      // must fire in the trace (⇒ its logHR is folded into maxHR); N must move off its start (non-vacuous).
+      let tsN = NPOP, nMoved = false; const code41 = (codeCounts[41] ?? 0) > 0;
+      if (V.sampleN) {
+        tsN = (result.finalExtra.get('bdsir.N') as { value: number[] }).value[0];
+        if (out.final_tree_prior_params[3] !== tsN) paramMismatch++;
+        nMoved = tsN !== NPOP;
+      }
       let blMismatch = 0; for (const [lo, hi, len] of out.final_branch_lengths) if (result.finalHistory.branchLength.get(makeBranchKey(lo, hi)) !== len) blMismatch++;
       const r0Moved = tsR0 !== R0_0;
       // eslint-disable-next-line no-console
-      console.log(`[Mode2 BDSIR ${cse.name}] N=${N} accepted=${nAcc} codes=${JSON.stringify(codeCounts)} mtMismatch=${mtMismatch} accMismatch=${accMismatch} maxHRΔ=${maxHR.toExponential(2)} ntMismatch=${ntMismatch} crMismatch=${crMismatch} paramMismatch=${paramMismatch} blMismatch=${blMismatch} r0Moved=${r0Moved} tsR0=${tsR0.toFixed(4)} tsDelta=${tsDelta.toFixed(4)} tsS=${tsS.toFixed(4)}`);
-      expect(mtMismatch).toBe(0); expect(accMismatch).toBe(0); expect(maxHR).toBeLessThan(1e-9);
+      console.log(`[Mode2 BDSIR ${cse.name} ${V.label}] N=${N} accepted=${nAcc} codes=${JSON.stringify(codeCounts)} mtMismatch=${mtMismatch} accMismatch=${accMismatch} maxHRΔ=${maxHR.toExponential(2)} ntMismatch=${ntMismatch} crMismatch=${crMismatch} paramMismatch=${paramMismatch} blMismatch=${blMismatch} r0Moved=${r0Moved}${V.sampleN ? ` code41=${code41} nMoved=${nMoved} tsN=${tsN.toFixed(2)}` : ''} tsR0=${tsR0.toFixed(4)} tsDelta=${tsDelta.toFixed(4)} tsS=${tsS.toFixed(4)}`);
+      expect(mtMismatch).toBe(0); expect(accMismatch).toBe(0); expect(maxHR).toBe(0);
       expect(ntMismatch).toBe(0); expect(crMismatch).toBe(0); expect(paramMismatch).toBe(0); expect(blMismatch).toBe(0);
       expect(nAcc).toBeGreaterThan(0); expect(r0Moved).toBe(true);
+      if (V.sampleN) { expect(code41).toBe(true); expect(nMoved).toBe(true); }
     });
+  }
   }
 });
