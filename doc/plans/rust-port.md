@@ -966,14 +966,19 @@ DEFAULT tree prior (constant-Ne coalescent — `coalescent_intervals` event-orde
 selectMove-pooled by weight): `neGibbs`(18) / `nodeHeightSlide`(19) / `timesScaling`(20) / `rootHeightSlide`(21)
 / `upDown`(22, STRICT κ↓=1 ⇒ `s^(N−2)` + the `time_order_valid` `−∞` guard).  Bundled into ONE `mode2_json`
 wasm arg on `engine_move_chain`/`engine_handle_new` (empty ⇒ Mode-1, byte-identical; future increments EXTEND
-the JSON).  Gate `§29 (Mode-2 foundation)` in engine-logsub-parity: a combined coalescent×strict-clock dated
-chain (nodeHeightSlide+timesScaling+upDown+neGibbs, betaPower:1) vs the REAL `runMCMC` = 0 selection/accept
-mismatches, **maxHRΔ 0.00e+0, final node ages + clock rates + Ne + derived branch lengths ALL bit-identical**.
+the JSON).  Gates in engine-logsub-parity — both `§29 (Mode-2 foundation)` (a 3-leaf combined
+coalescent×strict-clock dated chain, nodeHeightSlide+timesScaling+upDown+neGibbs, betaPower:1) AND
+`§29 (Mode-2 × fixture matrix)` (the SAME chain over the 4/6/8-taxon × DNA/protein CASES fixtures with
+ultrametric node ages) vs the REAL `runMCMC` = 0 selection/accept mismatches, **maxHRΔ 0.00e+0, final node
+ages + clock rates + Ne + derived branch lengths ALL bit-identical**.  ★ The fixture matrix CAUGHT a real
+bug the 3-leaf gate missed: `non_root_internal_nodes` (the rng-INDEXED nodeHeightSlide candidate list)
+iterated `get_tree_nodes` in FxHashSet (hash) order, not the ascending order TS `nonRootInternalNodes` uses
+(via sorted `GetTreeNodes`) — so `candidates[floor(rng·len)]` picked a DIFFERENT node on any tree with > 2
+candidates (protein-6/8; DNA-4's [2,5] coincidentally matched).  Fixed by sorting the candidate list
+ascending (the canonical-enumeration discipline [[canonical-enumeration-ledger-reproducibility]]).
 DEFERRED (per the spec, named): the other 10 tree priors (Yule/BD/FBD±SA/BDSKY/BDSIR/PhyDyn/EpiInf/growth×2/
 BDMM/MASCO, each with its RK4 ODEs); UCLN relaxed clock + `clockRateSlide`/`Swap`; the Mode-2 topology moves
-`timeValidSlide`/`-MTM`; tip-dating + node-age calibration + monophyly; Mode-2 under `--replica`; and
-BROADENING this gate to the 4/6/8-taxon × DNA/protein matrix (the machinery is topology/alphabet-agnostic —
-a pure test extension, the immediate next step).
+`timeValidSlide`/`-MTM`; tip-dating + node-age calibration + monophyly; Mode-2 under `--replica`.
 
 Faithful with no findings: the numeric kernels (sample_paths/log_sampled_paths_prob,
 sample_midpoint, triad, smide/align/gap traceback, log_sub/log_indel/root_pswm, BuildMSA + history

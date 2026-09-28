@@ -1348,10 +1348,16 @@ fn time_order_valid(node_times: &FxHashMap<Node, f64>, dir: &Directed, root: Nod
 /// Non-root internal nodes (degree > 1, ≠ root), canonical ascending id order — the
 /// nodeHeightSlide candidate list (`ts/timetree/moves.ts nonRootInternalNodes`).
 fn non_root_internal_nodes(tree: &Tree, root: Node) -> Vec<Node> {
-    get_tree_nodes(tree)
+    let mut out: Vec<Node> = get_tree_nodes(tree)
         .into_iter()
         .filter(|&n| n != root && degree(n, tree) > 1)
-        .collect()
+        .collect();
+    // CANONICAL ascending order — this is rng-INDEXED (`candidates[floor(rng·len)]`), so it MUST match
+    // TS `nonRootInternalNodes` (which iterates the ascending-sorted `GetTreeNodes`).  `get_tree_nodes`
+    // returns FxHashSet iteration (hash) order, so an explicit sort is required (canonical-enumeration
+    // discipline — [[canonical-enumeration-ledger-reproducibility]]).
+    out.sort_unstable();
+    out
 }
 
 /// The full Mode-2 prior = the runner's `sumPrior` for a coalescent + strict-clock chain:
