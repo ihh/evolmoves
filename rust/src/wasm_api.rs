@@ -1948,23 +1948,6 @@ pub fn engine_prune_graft_align_forward(
     }
 }
 
-/// MIXTURE variant of the pga-forward breakdown (isolates the +Γ/+I divergence in the realign
-/// weight/align terms).  `p_inv≤0 ∧ gamma_k≤1` ⇒ trivial ⇒ == engine_prune_graft_align_forward.
-#[wasm_bindgen]
-#[allow(clippy::too_many_arguments)]
-pub fn engine_prune_graft_align_forward_mix(
-    history_json: &str, i: u32, j: u32, x: u32, l: u32, n: u32, l_lm: f64, l_mx: f64,
-    q_row_major: &[f64], pi: &[f64], lambda: f64, mu: f64, r_frag: f64, seed: u32,
-    p_inv: f64, gamma_alpha: f64, gamma_k: usize,
-) -> String {
-    match serde_json::from_str::<crate::engine::HistoryData>(history_json) {
-        Ok(d) => crate::engine::engine_prune_graft_align_forward_mix(
-            &d, i, j, x, l, n, l_lm, l_mx, q_row_major, pi, lambda, mu, r_frag, seed, p_inv, gamma_alpha, gamma_k,
-        ),
-        Err(_) => String::new(),
-    }
-}
-
 /// P2 (align-move) — `SamplePaths` over the whole tree (canonical order), MT19937 seed.
 /// Re-samples each branch's fixed-alignment I/D interleaving.  JSON `{paths:[{lo,hi,path}], logProb}`.
 #[wasm_bindgen]

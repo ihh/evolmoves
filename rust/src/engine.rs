@@ -2592,21 +2592,6 @@ pub fn engine_prune_graft_align_forward(
     pga_breakdown_json(&bd)
 }
 
-/// MIXTURE variant of the pga-forward breakdown: the realign forward under a +Γ/+I mixture, for
-/// isolating which breakdown term (logLHPrime vs logProbAlignFwd vs the lifts) diverges from TS
-/// `pruneGraftAlignForward` under an invariant/gamma class.  `p_inv≤0 ∧ gamma_k≤1` ⇒ trivial.
-#[allow(clippy::too_many_arguments)]
-pub fn engine_prune_graft_align_forward_mix(
-    d: &HistoryData, i: Node, j: Node, x: Node, l: Node, n: Node, l_lm: f64, l_mx: f64,
-    q: &[f64], pi: &[f64], lambda: f64, mu: f64, r_frag: f64, seed: u32,
-    p_inv: f64, gamma_alpha: f64, gamma_k: usize,
-) -> String {
-    let h = History::from_data(d);
-    let mut rng = MersenneTwister::new(seed);
-    let mix = MixtureCfg { p_inv, gamma_alpha, gamma_k };
-    let bd = prune_graft_align_forward(&mut rng, i, j, x, l, n, &h, l_lm, l_mx, q, pi, lambda, mu, r_frag, mix, CapCfg::UNCAPPED, None, false);
-    pga_breakdown_json(&bd)
-}
 
 /// WASM/native entry: `SamplePaths` over the WHOLE tree (canonical order), MT19937 seed.
 /// Returns JSON `{paths:[{lo,hi,path:[u8]}], logProb}`.
