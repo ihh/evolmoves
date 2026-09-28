@@ -37,7 +37,13 @@ The port proceeds in FOUR ordered phases. Do NOT interleave a later phase's work
   NATIVE-RUST STYLE, over keeping the TypeScript untouched (TS follows Rust). Tiny golden/test changes are
   acceptable ONLY when their origin is precisely understood and verified harmless. This is the audit's
   re-baseline themes (`doc/findings/rust-parity-awkwardness-audit-2026-09-26.md`): alloc/loop hygiene,
-  align→probspace, vectorized reductions, incremental carried-CLV, etc.
+  align→probspace, vectorized reductions, incremental carried-CLV, etc. **EXPLICITLY (Ian, 2026-09-28):
+  Phase 2 also does a dedicated pass to REMOVE the awkward round-trips + baked-in weirdnesses we KEPT
+  during Phase 1 solely to stay TS-bit-identical** — log→exp(→log) ping-pong (build a log matrix then
+  exp it straight back in a prob-space pullUp), the align-proposal base-vs-current `scorer_q` conditional
+  (task #49), TS-mimicry clamps/orderings that aren't genuine numerical safety, JS-provenance micro-detours.
+  Rule: keep constructs that are there for CORRECTNESS/numerical-safety; drop the ones that exist ONLY to
+  byte-match TS. See the finding's §6 mandate for the running list.
 - **Phase 3 — Catch up to `main`.** Bring the port up to date with recent commits to `main` plus incoming
   PRs to `main`. **Moving-target assessment (2026-09-26):** the port mirrors the MOVE-KERNEL surface
   (`mcmc.ts` move logic, `mcmc-runner.ts` runner, `felsenstein.ts`/`tkf.ts`, `priors.ts` prior TERMS,

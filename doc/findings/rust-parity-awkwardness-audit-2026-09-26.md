@@ -231,3 +231,32 @@ engine.rs:1500 (paths keyed map), holmes_rubin.rs:781 (dedupe log_sum_exp), rng.
    libm question (vendor `libm` crate everywhere vs per-target goldens) before, not after.
 6. **Theme D RNG flag-day — last, and only if native-Rust becomes authoritative.** Abandons
    TS-trajectory bit-identity; do not attempt while TS is the definitive spec.
+
+---
+
+## 6. Phase-2 MANDATE: remove TS-parity-artifact round-trips + baked-in weirdnesses (Ian, 2026-09-28)
+
+Explicit standing scope for Phase 2 (re-baseline; TS follows Rust): **remove the awkward
+constructs we deliberately KEPT during Phase-1 solely to stay bit-identical to TS** — once Phase 2
+re-baselines both tiers together, simplify them. These are numerically-equivalent detours that add
+cost / obscure intent and only exist because Phase-1 forbade any discrepancy, however cosmetic.
+
+Concrete instances noticed during the port (extend as more surface):
+- **log→exp(→log) round-trips.** e.g. building a LOG transition matrix (`logExpMatrixBlocks` /
+  `ln(max(exp,0))`) and then EXP-ing it straight back in a prob-space pullUp (`pullUpLogViaProb`),
+  or any `Util.log` immediately consumed by an `exp`. Collapse to a single prob-space (or single
+  log-space) pass — Theme A already covers the align-Forward log→probspace; this generalises it to
+  every gratuitous log/prob ping-pong across the engine + TS.
+- **The align-proposal base-vs-current `scorer_q` conditional** (`prop_q = gy94 ? scorer_q : q`,
+  engine.rs) — a Phase-1 artifact matching TS's factor-override-leaves-`params.sub`-at-base quirk;
+  Phase 2 unifies on sampled-params proposals (`override.proposalSub`) and the conditional disappears
+  (task #49; `doc/findings/align-proposal-emission-matrix-override-vs-folded-2026-09-28.md`).
+- **`max(v,0)` / clamp guards + scale-then-exp orderings + canonical-sorted summation** kept ONLY
+  to reproduce a TS association/edge-case — re-evaluate each once bit-identity is no longer the bar
+  (keep the ones that are genuine numerical safety, drop the ones that are pure TS-mimicry).
+- **JS-provenance micro-detours** (rng.rs:42 split-multiply, `-(Σ)`≡`Σ(-)` diagonal orderings) —
+  collapse where provably bit-neutral.
+
+Rule for the pass: for each construct, ask "is this here for CORRECTNESS/NUMERICAL-SAFETY, or ONLY
+to byte-match TS?" — keep the former, remove the latter (re-baselining goldens as needed, since Phase
+2 makes Rust authoritative and TS follows).
