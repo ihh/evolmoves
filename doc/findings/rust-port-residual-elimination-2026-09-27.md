@@ -200,7 +200,28 @@ existing full `engine_prior` (sub + indel + bl; gtr=None — GTR+reattach gtr-pr
 regression). Single-class ⇒ engine_prior == log_bl_prior ⇒ BIT-IDENTICAL. Gates: uniform reattach/pruneGraft/
 nni/nniAlign +Γ AND +I+Γ protein-8 → 0.00e+0; parity 185/185; cargo 86+ green.
 
-## Class F — the LAST residual: carried-CLV score_edge peel float floor (likelihood-attach, ≤1.07e-14) — TRACED 2026-09-27
+## Class F — degenerate-host exact carried-CLV fallback (likelihood-attach +Γ 1.07e-14) — RESOLVED 2026-09-27 (cf332cf3)
+**It was NOT a float floor either** — a THIRD real omission (the "score_edge is a FREE choice / floor" read
+below is SUPERSEDED; rule 1 again). Drain traced the 1.07e-14 to the chosen candidate LOGITS (β·score_edge)
+diverging ~1.4e-14 on BOTH fwd (evolved `history`) + rev (`h_prime`). Raw `score_edge` is byte-identical (a
+fresh evolved-history sweep, 10824 cases, 0.00e+0), so it was NOT the peel — it was that TS `scoreAll` FALLS
+BACK to the exact carried logSub (`scoreCarriedEdgeSub` = `computeLogSub` of the carried h') on DEGENERATE
+multi-class hosts (degree-2 node / zero-length seq), where the carried-CLV up-down peel mis-combines a mixture's
+identity/invariant block; the engine always used the peel. Fix: `candidate_logits_for_host` decides once per
+host `use_exact = !mix.is_trivial() && history_is_attach_degenerate(host)` and, if so, scores each candidate by
+`β·log_sub_history_mix(build_carried_hprime(...,0.5·ℓ,l_jx))` (= TS `pruneGraftCarriedLogSub`) instead of
+`β·score_edge`; wired into BOTH the forward selection AND the fwd+rev logAttach. Single-class / non-degenerate ⇒
+the peel path ⇒ BIT-IDENTICAL. Gates: reattachMtm-L/pruneGraft-L +Γ (DNA-4/protein-6/protein-8) → 0.00e+0; the
+ENTIRE engine-logsub-parity suite now has EVERY maxHRΔ = 0.00e+0 (185/185); cargo 86+ green.
+
+## ✅ ALL engine-vs-TS residuals eliminated to literal zero (Classes A–F, 2026-09-27)
+A (lossless col key, 83c94c80) · B (canonical SamplePaths subtree order, 5ece1d41) · C (mixture E-step→WASM,
+a511715e) · D (observed-leaf-only edge-peel key, 1.75e-8→0, c1410f2f) · E (reattach weight full engine_prior,
+2.84e-14→0, 9fa078c1) · F (degenerate-host exact carried-CLV fallback, 1.07e-14→0, cf332cf3). Every one turned
+out to be a REAL structural omission / order divergence (a canary), NOT an irreducible float floor — each of my
+interim "float floor / canary ruled out" reads was premature until the FIX drove the gate to 0.00e+0.
+
+## [SUPERSEDED by the Class F fix] earlier read of the 1.07e-14 as a carried-CLV peel float floor (2026-09-27)
 After Class E, `reattachMtm-L`/`pruneGraft-L` (LIKELIHOOD attach) +Γ protein-8 = **1.07e-14** (uniform is now
 0). Traced (drain on `logAttach = logQrev − logQfwd`): the divergence is in the **chosen candidate logits**
 (β·`score_edge`), maxΔ 1.42e-14, on BOTH the forward (evolved `history`) AND reverse (`h_prime`) side — NOT the
