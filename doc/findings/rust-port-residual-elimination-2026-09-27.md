@@ -183,11 +183,31 @@ association floor, below). Regression guard: `cache-canonical-hash.test.ts` `col
 (present-internal / gap-leaf do NOT change the key; DISTINCT from the lossless key exactly there). Full fast
 suite 3143 green; parity 185/185.
 
-## Remaining engine-vs-TS residuals (machine-precision float-association, NOT a route difference)
-- **mix-align `reattachMtm`/`pruneGraft` under +Γ: ≤2.84e-14** — the reattach-WEIGHT K-trial assembly's
-  SplitAndAlign-midpoint density own FP-association under a mixture (the mixture `logSub` itself is
-  bit-identical; +I+Γ is 0.00e+0). Same class as the align-move chain floor. Task #36.
-- assorted align/topology ≤ **1.42e-14** — the realign-density float-association floor.
+## Remaining engine-vs-TS residual — CANARY RULED OUT, genuine realign-density float floor (2026-09-27)
+**mix-align `reattachMtm`/`pruneGraft` under +Γ: ≤2.84e-14 (protein-8).** Extensively traced this session;
+**it is NOT a route difference / dropped optimization (canary ruled out)** — every reattach-weight COMPONENT
+is byte-identical (0.00e+0) in isolation:
+  - `+Γ mixture logSub` on EVOLVED histories (`log_sub_history_mix` vs TS `computeLogSub`-blocky):
+    0.00e+0 (`_diag_evolved_component_ulp.test.ts`) — so `logLHPrime` is byte-identical.
+  - `+Γ realign density` (SplitAndAlign/AlignNodes over the C·A augmented alphabet): 0.00e+0 for ALL five
+    align moves (alignBranch/alignNode/alignSubtree/nni/nniAlign) under +Γ on protein-8 (the mix-align gate).
+  - `single-class reattachMtm/pruneGraft`: 0.00e+0 (the assembly ORDER — reattach_weight + logSumExp — matches).
+  - `gammaIidRateMixture` is BLOCK-DIAGONAL (a BlockyRateMatrix, gamma.ts:9,312) == the engine's block-diagonal
+    `MixtureCfg`, so the +Γ likelihood ALGORITHM is the same in both tiers (not a K-peel-vs-blocky difference).
+
+Dual-tier drain (per-trial `[logLHPrime, logProbAlignFwd, logProbMidFwd, lifts, logQ, valid, logW]`) confirmed
+the residual is a reattachMtm **logHR** on ONE specific protein-8 move (move#53 of the seed-7777 chain), NOT on
+treeScale/branchSlide (0.00e+0) — it is the realign density on THAT move's specific grafted h′, which the
+align-move gate's own h′ never visits. So it is the documented **realign-density IEEE float-association floor**
+(the "assorted align/topology ≤1.42e-14" class), ~2× larger under the C·A augmented alphabet's wider logSumExp.
+The SAMPLED output is byte-identical (the gate reports accMismatch=0, final MSA + branch lengths + topology
+bit-identical, pwMismatch=0); only the recorded logHR trace value carries the 100-ULP association. `+I+Γ` is
+0.00e+0 (its trajectory doesn't hit a divergent move). Task #36. Reaching literal 0 would require the C·A
+realign-density logSumExp to associate identically on every h′ across the two independent codebases — the
+same-order sum is already used (align moves = 0); this residual is the irreducible rounding of that same-order
+sum on move#53's specific values, distinct in kind from the Class-A/B/C/D structural bugs (which WERE routes).
+
+- assorted align/topology ≤ **1.42e-14** — the same realign-density float-association floor.
 
 ## Execution order (updated)
 A DONE (lossless key, 83c94c80). C DONE (route mixture E-step to WASM, a511715e). B DONE (canonical
