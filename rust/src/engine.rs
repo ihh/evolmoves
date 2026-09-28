@@ -1168,6 +1168,9 @@ pub enum TreePriorKind {
     /// Logistic-growth coalescent (`ts/timetree/growth-coalescent.ts`): `Ne(t) = K/(1 + q·e^{−g·t})`,
     /// `q = (K − N0)/N0`.
     GrowthLogistic,
+    /// Constant-rate birth-death (`ts/timetree/birth-death.ts`, `\secref{bdpriors}`): reparam net
+    /// diversification `d = λ − μ`, turnover `ε = μ/λ`.
+    BirthDeath,
 }
 
 /// Wire form of the Mode-2 config + initial state (JSON across the wasm boundary).
@@ -1273,6 +1276,36 @@ pub struct Mode2Wire {
     pub w_growth_n0_slide: f64,
     #[serde(default)]
     pub w_growth_k_slide: f64,
+    // --- Constant-rate birth-death (tree_prior_kind = "birth_death"); reparam (d, ε). ---
+    /// Resident net diversification d = λ−μ (>0; resampled by bd.diversificationSlide).
+    #[serde(default)]
+    pub bd_diversification: f64,
+    /// Resident turnover ε = μ/λ (∈ [0,1); resampled by bd.turnoverSlide).
+    #[serde(default)]
+    pub bd_turnover: f64,
+    /// true ⇒ birthDeathTerm (sampled d/ε + priors + the two slides); false ⇒ birthDeathTermFixed.
+    #[serde(default)]
+    pub sample_bd: bool,
+    /// Exp(rate) prior on d.
+    #[serde(default)]
+    pub bd_diversification_prior_rate: f64,
+    /// Present-day sampling fraction ρ ∈ (0,1] (default 1).
+    #[serde(default)]
+    pub bd_rho: f64,
+    /// Condition on survival of both root children (subtract 2·ln(1−p_0(rootAge))).
+    #[serde(default)]
+    pub bd_condition_on_survival: bool,
+    /// Exp(rate) prior on the root age (sets the height scale).
+    #[serde(default)]
+    pub bd_root_age_prior_rate: f64,
+    /// Initial RW step σ for both bd slides (FIXED at exp(ln σ) — adapt guards isBurnIn).
+    #[serde(default)]
+    pub bd_slide_sigma: f64,
+    /// bd.diversificationSlide / bd.turnoverSlide selection weights (0 ⇒ absent).
+    #[serde(default)]
+    pub w_bd_diversification_slide: f64,
+    #[serde(default)]
+    pub w_bd_turnover_slide: f64,
 }
 
 /// Resident Mode-2 state (the source of truth; `history.branch_length` is derived from it).
@@ -1317,6 +1350,16 @@ pub struct Mode2State {
     pub growth_k_hyper_rate: f64,
     pub w_growth_n0_slide: f64,
     pub w_growth_k_slide: f64,
+    pub bd_diversification: f64,
+    pub bd_turnover: f64,
+    pub sample_bd: bool,
+    pub bd_diversification_prior_rate: f64,
+    pub bd_rho: f64,
+    pub bd_condition_on_survival: bool,
+    pub bd_root_age_prior_rate: f64,
+    pub bd_slide_sigma: f64,
+    pub w_bd_diversification_slide: f64,
+    pub w_bd_turnover_slide: f64,
 }
 
 pub fn parse_mode2_json(s: &str) -> Option<Mode2State> {
@@ -1372,6 +1415,16 @@ pub fn parse_mode2_json(s: &str) -> Option<Mode2State> {
         growth_k_hyper_rate: w.growth_k_hyper_rate,
         w_growth_n0_slide: w.w_growth_n0_slide,
         w_growth_k_slide: w.w_growth_k_slide,
+        bd_diversification: w.bd_diversification,
+        bd_turnover: w.bd_turnover,
+        sample_bd: w.sample_bd,
+        bd_diversification_prior_rate: w.bd_diversification_prior_rate,
+        bd_rho: w.bd_rho,
+        bd_condition_on_survival: w.bd_condition_on_survival,
+        bd_root_age_prior_rate: w.bd_root_age_prior_rate,
+        bd_slide_sigma: w.bd_slide_sigma,
+        w_bd_diversification_slide: w.w_bd_diversification_slide,
+        w_bd_turnover_slide: w.w_bd_turnover_slide,
     })
 }
 
@@ -1648,6 +1701,80 @@ fn growth_coalescent_logistic_log_density(
     lp
 }
 
+/// Port of `bdDenominator`: `D(t) = ρλ − ((1−ρ)λ + μ)·e^{−r·t}`, `r = λ − μ` (= `λ − μ e^{−rt}` at ρ=1).
+fn bd_denominator(age: f64, lambda: f64, mu: f64, rho: f64) -> f64 {
+    let r = lambda - mu;
+    let lam_d = rho * lambda;
+    let mu_d = (1.0 - rho) * lambda + mu;
+    lam_d - mu_d * (-r * age).dexp()
+}
+
+/// Port of `bdP0`: `p_0(t) = μ·(1 − e^{−r·t}) / D(t)` (extinction/non-sampling by the present).
+fn bd_p0(age: f64, lambda: f64, mu: f64, rho: f64) -> f64 {
+    let r = lambda - mu;
+    (mu * (1.0 - (-r * age).dexp())) / bd_denominator(age, lambda, mu, rho)
+}
+
+/// Port of `bdLogP1`: `2·ln(r) − r·t − 2·ln(D(t))`; −∞ on r≤0 or a non-positive/non-finite denominator.
+fn bd_log_p1(age: f64, lambda: f64, mu: f64, rho: f64) -> f64 {
+    let r = lambda - mu;
+    if !(r > 0.0) {
+        return f64::NEG_INFINITY;
+    }
+    let den = bd_denominator(age, lambda, mu, rho);
+    if !(den > 0.0) || !den.is_finite() {
+        return f64::NEG_INFINITY;
+    }
+    2.0 * r.dln() - r * age - 2.0 * den.dln()
+}
+
+/// Port of `birthDeathLogDensity` (`\eqref{eq:bddensity}`, no hyperpriors): `N·ln ρ + (N−1)·ln λ +
+/// Σ_j bdLogP1(t_j) + bdLogP1(rootAge) [− 2·ln(1 − p_0(rootAge)) if conditioning on survival]`.
+fn birth_death_log_density(
+    internal_ages_asc: &[f64],
+    n: usize,
+    lambda: f64,
+    mu: f64,
+    rho: f64,
+    condition_on_survival: bool,
+) -> f64 {
+    if !(lambda > 0.0) || !lambda.is_finite() {
+        return f64::NEG_INFINITY;
+    }
+    if !(mu >= 0.0) || !(mu < lambda) || !mu.is_finite() {
+        return f64::NEG_INFINITY;
+    }
+    if !(rho > 0.0) || !(rho <= 1.0) || !rho.is_finite() {
+        return f64::NEG_INFINITY;
+    }
+    let n_internal = internal_ages_asc.len();
+    if n_internal < 1 || n < 2 {
+        return f64::NEG_INFINITY;
+    }
+    let root_age = internal_ages_asc[n_internal - 1];
+    let mut lp = (n as f64) * rho.dln() + (n as f64 - 1.0) * lambda.dln();
+    for &t in internal_ages_asc {
+        if !(t >= 0.0) || !t.is_finite() {
+            return f64::NEG_INFINITY;
+        }
+        lp += bd_log_p1(t, lambda, mu, rho);
+    }
+    lp += bd_log_p1(root_age, lambda, mu, rho); // the root's extra factor (the "2·" on t_1)
+    if condition_on_survival {
+        let one_minus_p0 = 1.0 - bd_p0(root_age, lambda, mu, rho);
+        if !(one_minus_p0 > 0.0) {
+            return f64::NEG_INFINITY;
+        }
+        lp -= 2.0 * one_minus_p0.dln();
+    }
+    lp
+}
+
+/// Port of `lambdaMuFromDiversificationTurnover`: `(d, ε) → (λ = d/(1−ε), μ = εd/(1−ε))`.
+fn lambda_mu_from_diversification_turnover(d: f64, eps: f64) -> (f64, f64) {
+    (d / (1.0 - eps), (eps * d) / (1.0 - eps))
+}
+
 /// Port of `ts/timetree/clocks.ts lognormalLogDensity`: `log x ~ N(M, σ²)` ⇒
 /// `−ln(x) − ln(σ) − ½ln(2π) − ½·((ln x − M)/σ)²`. Exact TS op order.
 fn lognormal_log_density(x: f64, m: f64, sigma: f64) -> f64 {
@@ -1753,6 +1880,29 @@ fn tree_prior_log_density(m2: &Mode2State, tree: &Tree) -> f64 {
                 density
             }
         }
+        TreePriorKind::BirthDeath => {
+            // birthDeathTerm.logProb: guards d>0 / 0≤ε<1 (−∞), then density + d~Exp + [ε~Uniform ⇒ +0]
+            // + rootAgePrior.  Fixed variant (sample_bd=false) = density + rootAgePrior only.
+            if m2.sample_bd && (!(m2.bd_diversification > 0.0) || !m2.bd_diversification.is_finite()) {
+                return f64::NEG_INFINITY;
+            }
+            if m2.sample_bd && (!(m2.bd_turnover >= 0.0) || !(m2.bd_turnover < 1.0)) {
+                return f64::NEG_INFINITY;
+            }
+            let (lambda, mu) = lambda_mu_from_diversification_turnover(m2.bd_diversification, m2.bd_turnover);
+            let (n, internal_ages, _iv) = coalescent_interval_list(tree, &m2.node_times);
+            let root_age = internal_ages.last().copied().unwrap_or(0.0);
+            let density = birth_death_log_density(&internal_ages, n, lambda, mu, m2.bd_rho, m2.bd_condition_on_survival);
+            if m2.sample_bd {
+                // +(ln dRate − dRate·d) [d~Exp] + 0 [ε~Uniform, +0.0 is identity ⇒ omitted] + rootAgePrior.
+                density
+                    + (m2.bd_diversification_prior_rate.dln() - m2.bd_diversification_prior_rate * m2.bd_diversification)
+                    + root_age_log_prior(root_age, m2.bd_root_age_prior_rate)
+            } else {
+                // birthDeathTermFixed.logProb = density + rootAgePrior (λ,μ fixed — no d-prior).
+                density + root_age_log_prior(root_age, m2.bd_root_age_prior_rate)
+            }
+        }
     }
 }
 
@@ -1787,6 +1937,14 @@ fn tree_prior_op_weight(m2: &Mode2State) -> f64 {
             // Three ops (N0Slide + KSlide + growthRateSlide); their pooled weight (sampled term only).
             if m2.sample_growth {
                 m2.w_growth_n0_slide + m2.w_growth_k_slide + m2.w_growth_rate_slide
+            } else {
+                0.0
+            }
+        }
+        TreePriorKind::BirthDeath => {
+            // Two slides (diversification + turnover); pooled weight (sampled term only).
+            if m2.sample_bd {
+                m2.w_bd_diversification_slide + m2.w_bd_turnover_slide
             } else {
                 0.0
             }
@@ -1837,6 +1995,17 @@ fn push_tree_prior_ops(m2: &Mode2State, axes: &mut Vec<(u8, f64)>) {
                 }
             }
         }
+        TreePriorKind::BirthDeath => {
+            // birthDeathTerm.operators = [diversificationSlide, turnoverSlide] — push in THAT order.
+            if m2.sample_bd {
+                if m2.w_bd_diversification_slide > 0.0 {
+                    axes.push((31, m2.w_bd_diversification_slide)); // bd.diversificationSlide
+                }
+                if m2.w_bd_turnover_slide > 0.0 {
+                    axes.push((32, m2.w_bd_turnover_slide)); // bd.turnoverSlide
+                }
+            }
+        }
     }
 }
 
@@ -1848,6 +2017,7 @@ fn tree_prior_sampled_params(m2: &Mode2State) -> Vec<f64> {
         TreePriorKind::Yule => vec![m2.yule_lambda],
         TreePriorKind::GrowthExp => vec![m2.growth_ne0, m2.growth_rate],
         TreePriorKind::GrowthLogistic => vec![m2.growth_n0, m2.growth_k, m2.growth_rate],
+        TreePriorKind::BirthDeath => vec![m2.bd_diversification, m2.bd_turnover],
     }
 }
 
@@ -7320,6 +7490,55 @@ impl EngineState {
                 }
                 (axis, log_accept, accepted)
             }
+            31 => {
+                // bd.diversificationSlide (ts birth-death.ts DiversificationSlideOperator): kind:'mh',
+                // MULTIPLICATIVE log-space RW `d' = d·exp(exp(logSigma)·Z)`, Jacobian op_log_hr =
+                // ln(d')−ln(d); σ FIXED (adapt guards isBurnIn).  d is tree-prior-only ⇒ ΔLL=0.
+                let cur_prior = mode2_log_prior(mode2.as_ref().unwrap(), &history.tree);
+                let sigma = mode2.as_ref().unwrap().bd_slide_sigma.dln().dexp();
+                let d_old = mode2.as_ref().unwrap().bd_diversification;
+                let z = sample_normal(rng);
+                let d_new = d_old * (sigma * z).dexp();
+                let op_log_hr = d_new.dln() - d_old.dln();
+                mode2.as_mut().unwrap().bd_diversification = d_new;
+                let new_prior = mode2_log_prior(mode2.as_ref().unwrap(), &history.tree);
+                let log_accept = op_log_hr + (new_prior - cur_prior);
+                let accept_draw = rng.random().dln();
+                let accepted = accept_draw < log_accept && respects_length_cap(history, &caps);
+                if !accepted {
+                    mode2.as_mut().unwrap().bd_diversification = d_old;
+                }
+                (31, log_accept, accepted)
+            }
+            32 => {
+                // bd.turnoverSlide (ts birth-death.ts TurnoverSlideOperator): kind:'mh', LOGIT-space RW
+                // `y=logit(ε); y'=y+exp(logSigma)·Z; ε'=σ(y')`; Jacobian op_log_hr = ln(ε'(1−ε')) −
+                // ln(ε(1−ε)).  σ FIXED.  ε tree-prior-only ⇒ ΔLL=0.  Boundary ε∉(0,1): TS returns
+                // logHR=−∞ WITHOUT a stdNormal draw ⇒ the accept draw always rejects (state unchanged).
+                let cur_prior = mode2_log_prior(mode2.as_ref().unwrap(), &history.tree);
+                let eps_old = mode2.as_ref().unwrap().bd_turnover;
+                if !(eps_old > 0.0) || !(eps_old < 1.0) {
+                    let accept_draw = rng.random().dln();
+                    let accepted = accept_draw < f64::NEG_INFINITY; // always false; ε unchanged
+                    (32, f64::NEG_INFINITY, accepted)
+                } else {
+                    let sigma = mode2.as_ref().unwrap().bd_slide_sigma.dln().dexp();
+                    let z = sample_normal(rng);
+                    let y = (eps_old / (1.0 - eps_old)).dln();
+                    let y_new = y + sigma * z;
+                    let eps_new = 1.0 / (1.0 + (-y_new).dexp());
+                    let op_log_hr = (eps_new * (1.0 - eps_new)).dln() - (eps_old * (1.0 - eps_old)).dln();
+                    mode2.as_mut().unwrap().bd_turnover = eps_new;
+                    let new_prior = mode2_log_prior(mode2.as_ref().unwrap(), &history.tree);
+                    let log_accept = op_log_hr + (new_prior - cur_prior);
+                    let accept_draw = rng.random().dln();
+                    let accepted = accept_draw < log_accept && respects_length_cap(history, &caps);
+                    if !accepted {
+                        mode2.as_mut().unwrap().bd_turnover = eps_old;
+                    }
+                    (32, log_accept, accepted)
+                }
+            }
             19 | 20 | 21 | 22 | 23 | 24 => {
                 // Mode-2 dated MH structural moves (ts/timetree/moves.ts).  Each: draw the proposal (in
                 // the EXACT TS rng order), build proposed node_times (+ rates for upDown), re-derive the
@@ -7489,7 +7708,7 @@ impl EngineState {
                     (axis, log_accept, accepted)
                 }
             }
-            _ => unreachable!("term-op axis must be 2/3/4 (indel), 12/13 (+I/+Γ), 14/15 (GTR exch/freq), 16/17 (GY94 ω/κ), 18-24 (Mode-2 dated coalescent/UCLN), 25 (Yule λ), 27/28 (growth-exp Ne0/g), or 29/30 (growth-logistic N0/K)"),
+            _ => unreachable!("term-op axis must be 2/3/4 (indel), 12/13 (+I/+Γ), 14/15 (GTR exch/freq), 16/17 (GY94 ω/κ), 18-24 (Mode-2 dated coalescent/UCLN), 25 (Yule λ), 27/28 (growth-exp Ne0/g), 29/30 (growth-logistic N0/K), or 31/32 (crBD d/ε)"),
         }
     }
 
