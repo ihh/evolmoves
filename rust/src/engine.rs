@@ -1174,6 +1174,9 @@ pub enum TreePriorKind {
     /// Fossilised birth-death, serially-sampled, removal r=1 (`ts/timetree/fbd.ts`, `\secref{fbd}`):
     /// crBD (shared d/ε) + serial sampling rate ψ; dated (serial) tips at age>0.
     Fbd,
+    /// Birth-death skyline (`ts/timetree/bdsky.ts`, `\secref{bdsky}`): piecewise-constant per-interval
+    /// R_e over L intervals; shared δ (becoming-uninfectious), s (sampling proportion), ρ; serial epidemic.
+    Bdsky,
 }
 
 /// A leaf-age prior family (AGE units) — port of `ts/timetree/tip-dates.ts LeafAgePriorFamily`.
@@ -1716,6 +1719,37 @@ pub struct Mode2Wire {
     /// MRCA age).  Empty ⇒ inert.  NAIVE (Heled-Drummond correction is Inc 10).
     #[serde(default)]
     pub calibration_specs: Vec<CalibrationSpecWire>,
+    // --- BDSKY (tree_prior_kind = "bdsky"); piecewise-constant per-interval R_e over L intervals. ---
+    #[serde(default)]
+    pub bdsky_re: Vec<f64>, // per-interval R_e, length L (L = bdsky_re.len())
+    #[serde(default)]
+    pub bdsky_delta: f64, // shared δ = becoming-uninfectious rate
+    #[serde(default)]
+    pub bdsky_s: f64, // shared sampling proportion s ∈ (0,1)
+    #[serde(default)]
+    pub sample_bdsky: bool, // true ⇒ bdskyTerm; false ⇒ bdskyTermFixed
+    #[serde(default)]
+    pub bdsky_rho: f64, // ρ (DEFAULT 0 — serial epidemic)
+    #[serde(default)]
+    pub bdsky_condition_on_sampling: bool,
+    #[serde(default)]
+    pub bdsky_change_times: Vec<f64>, // explicit interior boundaries (len L−1), or empty ⇒ equidistant
+    #[serde(default)]
+    pub bdsky_re_log_mean: f64, // R_e ~ LogNormal(M, σ) prior
+    #[serde(default)]
+    pub bdsky_re_log_sd: f64,
+    #[serde(default)]
+    pub bdsky_delta_prior_rate: f64, // δ ~ Exp(rate)
+    #[serde(default)]
+    pub bdsky_root_age_prior_rate: f64,
+    #[serde(default)]
+    pub bdsky_slide_sigma: f64, // shared initialSigma for all 3 slides
+    #[serde(default)]
+    pub w_bdsky_re_slide: f64,
+    #[serde(default)]
+    pub w_bdsky_delta_slide: f64,
+    #[serde(default)]
+    pub w_bdsky_s_slide: f64,
 }
 
 /// Resident Mode-2 state (the source of truth; `history.branch_length` is derived from it).
@@ -1779,6 +1813,21 @@ pub struct Mode2State {
     pub tip_date_window_scale: f64,
     pub w_tip_date_slide: f64,
     pub calibration_specs: Vec<CalibrationSpec>,
+    pub bdsky_re: Vec<f64>,
+    pub bdsky_delta: f64,
+    pub bdsky_s: f64,
+    pub sample_bdsky: bool,
+    pub bdsky_rho: f64,
+    pub bdsky_condition_on_sampling: bool,
+    pub bdsky_change_times: Vec<f64>,
+    pub bdsky_re_log_mean: f64,
+    pub bdsky_re_log_sd: f64,
+    pub bdsky_delta_prior_rate: f64,
+    pub bdsky_root_age_prior_rate: f64,
+    pub bdsky_slide_sigma: f64,
+    pub w_bdsky_re_slide: f64,
+    pub w_bdsky_delta_slide: f64,
+    pub w_bdsky_s_slide: f64,
 }
 
 pub fn parse_mode2_json(s: &str) -> Option<Mode2State> {
@@ -1880,6 +1929,21 @@ pub fn parse_mode2_json(s: &str) -> Option<Mode2State> {
                 is_root: c.is_root,
             })
             .collect(),
+        bdsky_re: w.bdsky_re,
+        bdsky_delta: w.bdsky_delta,
+        bdsky_s: w.bdsky_s,
+        sample_bdsky: w.sample_bdsky,
+        bdsky_rho: w.bdsky_rho,
+        bdsky_condition_on_sampling: w.bdsky_condition_on_sampling,
+        bdsky_change_times: w.bdsky_change_times,
+        bdsky_re_log_mean: w.bdsky_re_log_mean,
+        bdsky_re_log_sd: w.bdsky_re_log_sd,
+        bdsky_delta_prior_rate: w.bdsky_delta_prior_rate,
+        bdsky_root_age_prior_rate: w.bdsky_root_age_prior_rate,
+        bdsky_slide_sigma: w.bdsky_slide_sigma,
+        w_bdsky_re_slide: w.w_bdsky_re_slide,
+        w_bdsky_delta_slide: w.w_bdsky_delta_slide,
+        w_bdsky_s_slide: w.w_bdsky_s_slide,
     })
 }
 
@@ -2359,6 +2423,269 @@ fn fbd_tree_stats(tree: &Tree, node_times: &FxHashMap<Node, f64>) -> (usize, Vec
     (n_extant, serial_tip_ages, internal_ages)
 }
 
+// ── BDSKY (birth-death skyline, ts/timetree/bdsky.ts, \secref{bdsky}) — piecewise-constant per-interval
+//    R_e; the FBD is the L=1 corner but the density is a SEPARATE port (ρ≥0 default 0; interleaved sum
+//    association ⇒ only ~1e-10 to fbd_log_density, NOT bit-identical). ──
+
+/// Port of `lambdaMuPsiFromReDeltaS`: λ=Re·δ, ψ=s·δ, μ=δ(1−s).  Exact TS op order.
+fn lambda_mu_psi_from_re_delta_s(re: f64, delta: f64, s: f64) -> (f64, f64, f64) {
+    let lambda = re * delta;
+    let psi = s * delta;
+    let mu = delta * (1.0 - s);
+    (lambda, mu, psi)
+}
+
+/// Port of `intervalOf`: LOW-CLOSED — an age AT a boundary belongs to the UPPER (older) interval.
+/// Returns i ∈ [0, change_times_asc.len()] = [0, L−1].
+fn bdsky_interval_of(age: f64, change_times_asc: &[f64]) -> usize {
+    let mut i = 0usize;
+    while i < change_times_asc.len() && age >= change_times_asc[i] {
+        i += 1;
+    }
+    i
+}
+
+/// Port of `equidistantChangeTimes`: `[j·rootAge/L for j in 1..L]`, length L−1, ascending.  MULTIPLY
+/// then DIVIDE (`(j*rootAge)/L`, NOT `j*(rootAge/L)`).
+fn equidistant_change_times(root_age: f64, l: usize) -> Vec<f64> {
+    let mut ct = Vec::with_capacity(l.saturating_sub(1));
+    for j in 1..l {
+        ct.push((j as f64 * root_age) / l as f64);
+    }
+    ct
+}
+
+/// Precomputed per-interval BDSKY cache: c1/c2 (c2 fixed by CONTINUITY of E across boundaries, NOT the
+/// FBD closed form) + cumLogQ at the young edge.  `alpha[i]` = young-edge age (alpha[0]=0).
+struct BdskyCache {
+    alpha: Vec<f64>,
+    c1: Vec<f64>,
+    c2: Vec<f64>,
+    cum_log_q: Vec<f64>,
+    lambda: Vec<f64>,
+    mu: Vec<f64>,
+    psi: Vec<f64>,
+    change_times_asc: Vec<f64>,
+}
+
+/// Port of `buildBdskyCache`: present→past E-flow, c2 by continuity, cumLogQ accumulated young→old.
+/// None on any degenerate/critical interval (⇒ caller returns −∞).  c1 uses PLAIN sqrt (NOT det-math).
+fn build_bdsky_cache(change_times_asc: &[f64], lambda: &[f64], mu: &[f64], psi: &[f64], rho: f64) -> Option<BdskyCache> {
+    let l = lambda.len();
+    if l == 0 || change_times_asc.len() != l - 1 {
+        return None; // change_times must have length L−1
+    }
+    let mut alpha = vec![0.0f64; l];
+    for i in 1..l {
+        alpha[i] = change_times_asc[i - 1];
+    }
+    let mut c1 = vec![0.0f64; l];
+    let mut c2 = vec![0.0f64; l];
+    let mut cum_log_q = vec![0.0f64; l];
+    cum_log_q[0] = 0.0;
+    let mut e_young = 1.0 - rho; // E(α_0=0) = 1−ρ
+    for i in 0..l {
+        let lam = lambda[i];
+        let m = mu[i];
+        let ps = psi[i];
+        let sum = lam + m + ps;
+        let cc1 = ((lam - m - ps) * (lam - m - ps) + 4.0 * lam * ps).sqrt();
+        if !(cc1 > 0.0) || !cc1.is_finite() {
+            return None;
+        }
+        let cc2 = (sum - 2.0 * lam * e_young) / cc1;
+        if !cc2.is_finite() {
+            return None;
+        }
+        c1[i] = cc1;
+        c2[i] = cc2;
+        if i < l - 1 {
+            let w = alpha[i + 1] - alpha[i];
+            if !(w >= 0.0) || !w.is_finite() {
+                return None;
+            }
+            let e = (-cc1 * w).dexp();
+            let dw = e * (1.0 - cc2) + (1.0 + cc2);
+            if !(dw > 0.0) || !dw.is_finite() {
+                return None;
+            }
+            let e_old = (sum + cc1 * ((e * (1.0 - cc2) - (1.0 + cc2)) / dw)) / (2.0 * lam);
+            cum_log_q[i + 1] = cum_log_q[i] + ((4.0f64).dln() - cc1 * w - 2.0 * dw.dln());
+            e_young = e_old; // boundary match E(α_{i+1}) = E_i(α_{i+1})
+        }
+    }
+    Some(BdskyCache {
+        alpha,
+        c1,
+        c2,
+        cum_log_q,
+        lambda: lambda.to_vec(),
+        mu: mu.to_vec(),
+        psi: psi.to_vec(),
+        change_times_asc: change_times_asc.to_vec(),
+    })
+}
+
+/// Port of `bdskyEfromCache`: E(age).  Returns NaN on a non-positive denominator (caller maps to −∞).
+fn bdsky_e_from_cache(cache: &BdskyCache, age: f64) -> f64 {
+    let i = bdsky_interval_of(age, &cache.change_times_asc);
+    let c1 = cache.c1[i];
+    let c2 = cache.c2[i];
+    let sum = cache.lambda[i] + cache.mu[i] + cache.psi[i];
+    let tau = age - cache.alpha[i];
+    let e = (-c1 * tau).dexp();
+    let d = e * (1.0 - c2) + (1.0 + c2);
+    if !(d > 0.0) || !d.is_finite() {
+        return f64::NAN;
+    }
+    (sum + c1 * ((e * (1.0 - c2) - (1.0 + c2)) / d)) / (2.0 * cache.lambda[i])
+}
+
+/// Port of `bdskyLogQfromCache`: logQ(age).  Returns NaN on a non-positive denominator (⇒ −∞).
+fn bdsky_log_q_from_cache(cache: &BdskyCache, age: f64) -> f64 {
+    let i = bdsky_interval_of(age, &cache.change_times_asc);
+    let c1 = cache.c1[i];
+    let c2 = cache.c2[i];
+    let tau = age - cache.alpha[i];
+    let d = (-c1 * tau).dexp() * (1.0 - c2) + (1.0 + c2);
+    if !(d > 0.0) || !d.is_finite() {
+        return f64::NAN;
+    }
+    cache.cum_log_q[i] + ((4.0f64).dln() - c1 * tau - 2.0 * d.dln())
+}
+
+/// Port of `bdskyLogDensity` (`\eqref{eq:bdskydensity}`).  INTERLEAVED rate/logQ sums (per-event
+/// intervalOf lookup) — do NOT refactor into product terms (would break 0.00e+0 vs TS).  ρ default 0.
+#[allow(clippy::too_many_arguments)]
+fn bdsky_log_density(
+    change_times_asc: &[f64],
+    lambda: &[f64],
+    mu: &[f64],
+    psi: &[f64],
+    rho: f64,
+    internal_ages_asc: &[f64],
+    serial_tip_ages: &[f64],
+    n_extant: usize,
+    condition_on_sampling: bool,
+) -> f64 {
+    let l = lambda.len();
+    if !(rho >= 0.0) || !(rho <= 1.0) || !rho.is_finite() {
+        return f64::NEG_INFINITY;
+    }
+    if mu.len() != l || psi.len() != l {
+        return f64::NEG_INFINITY;
+    }
+    if l == 0 || change_times_asc.len() != l - 1 {
+        return f64::NEG_INFINITY;
+    }
+    let n_internal = internal_ages_asc.len();
+    let n_serial = serial_tip_ages.len();
+    let n = n_extant + n_serial;
+    if n_internal < 1 || n < 2 {
+        return f64::NEG_INFINITY;
+    }
+    if n_internal != n - 1 {
+        return f64::NEG_INFINITY;
+    }
+    if rho == 0.0 && n_extant > 0 {
+        return f64::NEG_INFINITY;
+    }
+    for i in 0..l {
+        if !(lambda[i] > 0.0) || !lambda[i].is_finite() {
+            return f64::NEG_INFINITY;
+        }
+        if !(mu[i] >= 0.0) || !mu[i].is_finite() {
+            return f64::NEG_INFINITY;
+        }
+        if !(psi[i] >= 0.0) || !psi[i].is_finite() {
+            return f64::NEG_INFINITY;
+        }
+    }
+    let cache = match build_bdsky_cache(change_times_asc, lambda, mu, psi, rho) {
+        Some(c) => c,
+        None => return f64::NEG_INFINITY,
+    };
+    let root_age = internal_ages_asc[n_internal - 1];
+    let mut lp = if n_extant > 0 { n_extant as f64 * rho.dln() } else { 0.0 };
+    for &t in internal_ages_asc {
+        if !(t >= 0.0) || !t.is_finite() {
+            return f64::NEG_INFINITY;
+        }
+        lp += lambda[bdsky_interval_of(t, change_times_asc)].dln(); // logλ FIRST
+        let lq = bdsky_log_q_from_cache(&cache, t);
+        if !lq.is_finite() {
+            return f64::NEG_INFINITY;
+        }
+        lp += lq; // then logQ
+    }
+    let lq_root = bdsky_log_q_from_cache(&cache, root_age); // origin doubling of the root
+    if !lq_root.is_finite() {
+        return f64::NEG_INFINITY;
+    }
+    lp += lq_root;
+    for &y in serial_tip_ages {
+        if !(y >= 0.0) || !y.is_finite() {
+            return f64::NEG_INFINITY;
+        }
+        let iy = bdsky_interval_of(y, change_times_asc);
+        if !(psi[iy] > 0.0) {
+            return f64::NEG_INFINITY;
+        }
+        lp += psi[iy].dln(); // logψ FIRST
+        let lq = bdsky_log_q_from_cache(&cache, y);
+        if !lq.is_finite() {
+            return f64::NEG_INFINITY;
+        }
+        lp -= lq; // then −logQ
+    }
+    if condition_on_sampling {
+        let one_minus_e = 1.0 - bdsky_e_from_cache(&cache, root_age);
+        if !(one_minus_e > 0.0) || !one_minus_e.is_finite() {
+            return f64::NEG_INFINITY;
+        }
+        lp -= one_minus_e.dln();
+    }
+    if !lp.is_finite() {
+        return f64::NEG_INFINITY;
+    }
+    lp
+}
+
+/// Port of bdsky.ts `logNormalLogPdf` (R_e prior) — DISTINCT float association from clocks
+/// `lognormal_log_density`: `−ln x − ln σ − ½ln(2π) − (ln x − M)²/(2σ²)`.  Do NOT reuse the clock fn.
+fn bdsky_log_normal_log_pdf(x: f64, log_mean: f64, log_sd: f64) -> f64 {
+    if !(x > 0.0) {
+        return f64::NEG_INFINITY;
+    }
+    let lx = x.dln();
+    -x.dln() - log_sd.dln() - 0.5 * (2.0 * std::f64::consts::PI).dln()
+        - ((lx - log_mean) * (lx - log_mean)) / (2.0 * log_sd * log_sd)
+}
+
+/// Port of `bdskyTreeStats(tree, nodeTimes, rho)`: tips split EXTANT (ρ>0 AND age≤tol) / SERIAL, in
+/// ASCENDING node-id order (matches TS GetTreeNodes sort ⇒ the unsorted serial Σ is reproducible).
+fn bdsky_tree_stats(tree: &Tree, node_times: &FxHashMap<Node, f64>, rho: f64) -> (usize, Vec<f64>, Vec<f64>) {
+    let mut internal_ages: Vec<f64> = Vec::new();
+    let mut serial_tip_ages: Vec<f64> = Vec::new();
+    let mut n_extant = 0usize;
+    let mut nodes: Vec<Node> = get_tree_nodes(tree).into_iter().collect();
+    nodes.sort_unstable();
+    for &node in &nodes {
+        let t = *node_times.get(&node).expect("bdsky: missing age for node");
+        if degree(node, tree) <= 1 {
+            if rho > 0.0 && t <= FBD_EXTANT_AGE_TOL {
+                n_extant += 1;
+            } else {
+                serial_tip_ages.push(t);
+            }
+        } else {
+            internal_ages.push(t);
+        }
+    }
+    internal_ages.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    (n_extant, serial_tip_ages, internal_ages)
+}
+
 /// Port of `ts/timetree/clocks.ts lognormalLogDensity`: `log x ~ N(M, σ²)` ⇒
 /// `−ln(x) − ln(σ) − ½ln(2π) − ½·((ln x − M)/σ)²`. Exact TS op order.
 fn lognormal_log_density(x: f64, m: f64, sigma: f64) -> f64 {
@@ -2514,6 +2841,58 @@ fn tree_prior_log_density(m2: &Mode2State, tree: &Tree) -> f64 {
                 density + root_age_log_prior(root_age, m2.bd_root_age_prior_rate)
             }
         }
+        TreePriorKind::Bdsky => {
+            // bdskyTerm.logProb: guards δ>0 / 0<s<1 / Re[i]>0 (−∞), then density + rePrior + δExp
+            // + [s~Uniform ⇒ +0 omitted] + rootAgePrior.  Fixed variant = density + rootAgePrior.
+            let l = m2.bdsky_re.len();
+            let delta = m2.bdsky_delta;
+            let s = m2.bdsky_s;
+            if m2.sample_bdsky {
+                if !(delta > 0.0) || !delta.is_finite() {
+                    return f64::NEG_INFINITY;
+                }
+                if !(s > 0.0) || !(s < 1.0) {
+                    return f64::NEG_INFINITY;
+                }
+            }
+            let (n_extant, serial_tip_ages, internal_ages) = bdsky_tree_stats(tree, &m2.node_times, m2.bdsky_rho);
+            let root_age = internal_ages.last().copied().unwrap_or(0.0);
+            let change_times = if !m2.bdsky_change_times.is_empty() {
+                m2.bdsky_change_times.clone()
+            } else {
+                equidistant_change_times(root_age, l)
+            };
+            let mut re_prior = 0.0f64;
+            let mut lambda = Vec::with_capacity(l);
+            let mut mu = Vec::with_capacity(l);
+            let mut psi = Vec::with_capacity(l);
+            for i in 0..l {
+                let re = m2.bdsky_re[i];
+                if m2.sample_bdsky {
+                    if !(re > 0.0) || !re.is_finite() {
+                        return f64::NEG_INFINITY;
+                    }
+                    re_prior += bdsky_log_normal_log_pdf(re, m2.bdsky_re_log_mean, m2.bdsky_re_log_sd);
+                }
+                let (ll, mm, pp) = lambda_mu_psi_from_re_delta_s(re, delta, s);
+                lambda.push(ll);
+                mu.push(mm);
+                psi.push(pp);
+            }
+            let density = bdsky_log_density(
+                &change_times, &lambda, &mu, &psi, m2.bdsky_rho,
+                &internal_ages, &serial_tip_ages, n_extant, m2.bdsky_condition_on_sampling,
+            );
+            if m2.sample_bdsky {
+                // density + rePrior + (ln deltaRate − deltaRate·δ) + [s~Uniform ⇒ +0 omitted] + rootAgePrior.
+                density
+                    + re_prior
+                    + (m2.bdsky_delta_prior_rate.dln() - m2.bdsky_delta_prior_rate * delta)
+                    + root_age_log_prior(root_age, m2.bdsky_root_age_prior_rate)
+            } else {
+                density + root_age_log_prior(root_age, m2.bdsky_root_age_prior_rate)
+            }
+        }
     }
 }
 
@@ -2564,6 +2943,14 @@ fn tree_prior_op_weight(m2: &Mode2State) -> f64 {
             // Three slides (diversification + turnover + serialRate); pooled weight (sampled term only).
             if m2.sample_fbd {
                 m2.w_bd_diversification_slide + m2.w_bd_turnover_slide + m2.w_fbd_serial_rate_slide
+            } else {
+                0.0
+            }
+        }
+        TreePriorKind::Bdsky => {
+            // Three slides (ReSlide + deltaSlide + sSlide); pooled weight (sampled term only).
+            if m2.sample_bdsky {
+                m2.w_bdsky_re_slide + m2.w_bdsky_delta_slide + m2.w_bdsky_s_slide
             } else {
                 0.0
             }
@@ -2640,6 +3027,20 @@ fn push_tree_prior_ops(m2: &Mode2State, axes: &mut Vec<(u8, f64)>) {
                 }
             }
         }
+        TreePriorKind::Bdsky => {
+            // bdskyTerm.operators = [ReSlide, deltaSlide, sSlide] — push in THAT order (arms 35/36/37).
+            if m2.sample_bdsky {
+                if m2.w_bdsky_re_slide > 0.0 {
+                    axes.push((35, m2.w_bdsky_re_slide)); // bdsky.ReSlide (per-interval)
+                }
+                if m2.w_bdsky_delta_slide > 0.0 {
+                    axes.push((36, m2.w_bdsky_delta_slide)); // bdsky.deltaSlide
+                }
+                if m2.w_bdsky_s_slide > 0.0 {
+                    axes.push((37, m2.w_bdsky_s_slide)); // bdsky.sSlide
+                }
+            }
+        }
     }
 }
 
@@ -2653,6 +3054,12 @@ fn tree_prior_sampled_params(m2: &Mode2State) -> Vec<f64> {
         TreePriorKind::GrowthLogistic => vec![m2.growth_n0, m2.growth_k, m2.growth_rate],
         TreePriorKind::BirthDeath => vec![m2.bd_diversification, m2.bd_turnover],
         TreePriorKind::Fbd => vec![m2.bd_diversification, m2.bd_turnover, m2.fbd_serial_rate],
+        TreePriorKind::Bdsky => {
+            let mut v = m2.bdsky_re.clone(); // Re[0..L]
+            v.push(m2.bdsky_delta); // then δ
+            v.push(m2.bdsky_s); // then s
+            v
+        }
     }
 }
 
@@ -8298,6 +8705,76 @@ impl EngineState {
                     (34, log_accept, accepted)
                 }
             }
+            35 => {
+                // bdsky.ReSlide: pick interval i (1 rng draw) THEN multiplicative log-space slide on Re[i]
+                // (sample_normal = 2 draws), op_log_hr=ln(Re')−ln(Re); σ FIXED (adapt guards isBurnIn).
+                // Re is tree-prior-only ⇒ ΔLL=0.  RNG ORDER: [interval-pick, u1, u2, accept] — the pick
+                // draw comes BEFORE sample_normal (the ONLY tree-prior slide with a pre-normal draw).
+                let cur_prior = mode2_log_prior(mode2.as_ref().unwrap(), &history.tree);
+                let sigma = mode2.as_ref().unwrap().bdsky_slide_sigma.dln().dexp();
+                let len = mode2.as_ref().unwrap().bdsky_re.len();
+                let i = ((rng.random() * len as f64).floor() as usize).min(len - 1);
+                let re_old = mode2.as_ref().unwrap().bdsky_re[i];
+                let z = sample_normal(rng);
+                let re_new = re_old * (sigma * z).dexp();
+                let op_log_hr = re_new.dln() - re_old.dln();
+                mode2.as_mut().unwrap().bdsky_re[i] = re_new;
+                let new_prior = mode2_log_prior(mode2.as_ref().unwrap(), &history.tree);
+                let log_accept = op_log_hr + (new_prior - cur_prior);
+                let accept_draw = rng.random().dln();
+                let accepted = accept_draw < log_accept && respects_length_cap(history, &caps);
+                if !accepted {
+                    mode2.as_mut().unwrap().bdsky_re[i] = re_old;
+                }
+                (35, log_accept, accepted)
+            }
+            36 => {
+                // bdsky.deltaSlide: multiplicative log-space RW δ'=δ·exp(exp(ln σ)·sample_normal),
+                // op_log_hr=ln(δ')−ln(δ); σ FIXED.  δ tree-prior-only ⇒ ΔLL=0.
+                let cur_prior = mode2_log_prior(mode2.as_ref().unwrap(), &history.tree);
+                let sigma = mode2.as_ref().unwrap().bdsky_slide_sigma.dln().dexp();
+                let d_old = mode2.as_ref().unwrap().bdsky_delta;
+                let z = sample_normal(rng);
+                let d_new = d_old * (sigma * z).dexp();
+                let op_log_hr = d_new.dln() - d_old.dln();
+                mode2.as_mut().unwrap().bdsky_delta = d_new;
+                let new_prior = mode2_log_prior(mode2.as_ref().unwrap(), &history.tree);
+                let log_accept = op_log_hr + (new_prior - cur_prior);
+                let accept_draw = rng.random().dln();
+                let accepted = accept_draw < log_accept && respects_length_cap(history, &caps);
+                if !accepted {
+                    mode2.as_mut().unwrap().bdsky_delta = d_old;
+                }
+                (36, log_accept, accepted)
+            }
+            37 => {
+                // bdsky.sSlide: LOGIT-space RW on s ∈ (0,1) (like bd.turnoverSlide/arm 32): y=logit(s);
+                // y'=y+σ·Z; s'=σ(y'); op_log_hr=ln(s'(1−s'))−ln(s(1−s)); σ FIXED.  s tree-prior-only ⇒
+                // ΔLL=0.  Boundary s∉(0,1) → logHR=−∞ WITHOUT a stdNormal draw ⇒ the accept-draw rejects.
+                let cur_prior = mode2_log_prior(mode2.as_ref().unwrap(), &history.tree);
+                let s_old = mode2.as_ref().unwrap().bdsky_s;
+                if !(s_old > 0.0) || !(s_old < 1.0) {
+                    let accept_draw = rng.random().dln();
+                    let accepted = accept_draw < f64::NEG_INFINITY;
+                    (37, f64::NEG_INFINITY, accepted)
+                } else {
+                    let sigma = mode2.as_ref().unwrap().bdsky_slide_sigma.dln().dexp();
+                    let z = sample_normal(rng);
+                    let y = (s_old / (1.0 - s_old)).dln();
+                    let y_new = y + sigma * z;
+                    let s_new = 1.0 / (1.0 + (-y_new).dexp());
+                    let op_log_hr = (s_new * (1.0 - s_new)).dln() - (s_old * (1.0 - s_old)).dln();
+                    mode2.as_mut().unwrap().bdsky_s = s_new;
+                    let new_prior = mode2_log_prior(mode2.as_ref().unwrap(), &history.tree);
+                    let log_accept = op_log_hr + (new_prior - cur_prior);
+                    let accept_draw = rng.random().dln();
+                    let accepted = accept_draw < log_accept && respects_length_cap(history, &caps);
+                    if !accepted {
+                        mode2.as_mut().unwrap().bdsky_s = s_old;
+                    }
+                    (37, log_accept, accepted)
+                }
+            }
             19 | 20 | 21 | 22 | 23 | 24 => {
                 // Mode-2 dated MH structural moves (ts/timetree/moves.ts).  Each: draw the proposal (in
                 // the EXACT TS rng order), build proposed node_times (+ rates for upDown), re-derive the
@@ -8467,7 +8944,7 @@ impl EngineState {
                     (axis, log_accept, accepted)
                 }
             }
-            _ => unreachable!("term-op axis must be 2/3/4 (indel), 12/13 (+I/+Γ), 14/15 (GTR exch/freq), 16/17 (GY94 ω/κ), 18-24 (Mode-2 dated coalescent/UCLN), 25 (Yule λ), 27/28 (growth-exp Ne0/g), 29/30 (growth-logistic N0/K), 31/32 (crBD/FBD d/ε), 33 (FBD ψ), or 34 (tip-date)"),
+            _ => unreachable!("term-op axis must be 2/3/4 (indel), 12/13 (+I/+Γ), 14/15 (GTR exch/freq), 16/17 (GY94 ω/κ), 18-24 (Mode-2 dated coalescent/UCLN), 25 (Yule λ), 27/28 (growth-exp Ne0/g), 29/30 (growth-logistic N0/K), 31/32 (crBD/FBD d/ε), 33 (FBD ψ), 34 (tip-date), or 35/36/37 (BDSKY R_e/δ/s)"),
         }
     }
 
@@ -9057,5 +9534,45 @@ mod tests {
             i += 1;
         }
         assert!(diverges, "calibration_log_gamma must differ from gamma::log_gamma at some shape (the t-grouping canary)");
+    }
+
+    /// BDSKY (Inc 11): the L=1 → FBD reduction (10-dp, NOT bit — the interleaved-sum vs product-term
+    /// association differs by ~1e-10), interval_of low-closed, and the (Re,δ,s) reparam round-trip.
+    #[test]
+    fn bdsky_reductions_and_helpers() {
+        // C1 — L=1 (empty change-times) reduces to FBD to 10-dp (ρ>0 required — fbd guards ρ>0).
+        let internal = [0.5f64, 1.0];
+        let serial = [0.3f64];
+        let rho = 0.6;
+        for &(l, m, p) in &[(1.8f64, 0.6f64, 0.25f64), (1.2, 0.1, 0.5), (2.5, 0.9, 0.4)] {
+            for &cond in &[false, true] {
+                let bd = bdsky_log_density(&[], &[l], &[m], &[p], rho, &internal, &serial, 2, cond);
+                let fb = fbd_log_density(&internal, &serial, 2, l, m, p, rho, cond);
+                assert!((bd - fb).abs() < 0.5e-10, "L=1⇒FBD l={l} m={m} p={p} cond={cond}: bd={bd} fb={fb}");
+            }
+        }
+        // C3 — interval_of low-closed (boundary → upper interval), equidistant change-times.
+        let ct = equidistant_change_times(2.0, 4);
+        assert_eq!(ct, vec![0.5, 1.0, 1.5]);
+        assert_eq!(bdsky_interval_of(0.0, &ct), 0);
+        assert_eq!(bdsky_interval_of(0.3, &ct), 0);
+        assert_eq!(bdsky_interval_of(0.5, &ct), 1); // AT a boundary → upper
+        assert_eq!(bdsky_interval_of(1.5, &ct), 3);
+        assert_eq!(bdsky_interval_of(2.0, &ct), 3); // rootAge → L−1
+        // C4 — reparam round-trip (12-dp): λ/(μ+ψ)=Re, μ+ψ=δ, ψ/(μ+ψ)=s.
+        for &(re, delta, s) in &[(2.0f64, 1.0f64, 0.3f64), (0.5, 1.5, 0.1), (1.0, 0.8, 0.5)] {
+            let (lam, mm, pp) = lambda_mu_psi_from_re_delta_s(re, delta, s);
+            assert!((lam / (mm + pp) - re).abs() < 0.5e-12);
+            assert!((mm + pp - delta).abs() < 0.5e-12);
+            assert!((pp / (mm + pp) - s).abs() < 0.5e-12);
+        }
+        // C5 — adversarial guards → −∞ (not NaN): ρ=0 & nExtant>0; ρ=1.5; changeTimes.len≠L−1; ρ=0
+        //      pure-serial (nExtant=0) FINITE.
+        assert_eq!(bdsky_log_density(&[], &[1.8], &[0.6], &[0.25], 0.0, &internal, &serial, 2, true), f64::NEG_INFINITY);
+        assert_eq!(bdsky_log_density(&[], &[1.8], &[0.6], &[0.25], 1.5, &internal, &serial, 2, true), f64::NEG_INFINITY);
+        assert_eq!(bdsky_log_density(&[0.5], &[1.8], &[0.6], &[0.25], 0.6, &internal, &serial, 2, true), f64::NEG_INFINITY); // len≠L−1
+        // pure-serial ρ=0: 3 serial tips + 2 internal ⇒ N=3, n_internal=2=N−1 (consistent tree shape).
+        let pure = bdsky_log_density(&[], &[1.8], &[0.6], &[0.25], 0.0, &internal, &[0.3f64, 0.7, 0.9], 0, true);
+        assert!(pure.is_finite(), "ρ=0 pure-serial should be finite: {pure}");
     }
 }
