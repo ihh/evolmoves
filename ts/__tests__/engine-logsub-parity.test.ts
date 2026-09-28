@@ -33,6 +33,11 @@ import { codonAlphabet, tokenizeCodonRow } from '../substmodels/codon';
 import { mersenneTwisterRNG } from '../rng';
 import { Util } from '../mathutil';
 import { getWasmModuleSync } from '../wasm/wasm-loader';
+import { LogTargetTerm } from '../priors';
+import { nodeTimesStateSlot, clockRatesStateSlot, rootStateSlot, nodeTimesFromState, clockRatesFromState } from '../tree-state';
+import { constantCoalescentTerm } from '../timetree/coalescent';
+import { strictClockTerm } from '../timetree/clocks';
+import { nodeHeightSlideOp, timesScalingOp, upDownOp } from '../timetree/moves';
 import { extendedObservedAlphabet, decodeResidue } from '../iupac';
 import { obsExpansionTableCSR } from '../wasm/felsenstein-wasm';
 
@@ -232,7 +237,7 @@ describe('P2 slice 1b — Rust engine branch-slide chain == TS branchSlide traje
 // gap by matching the ACTUAL production runner (not a hand harness).
 describe('P2 slice 2 — Rust engine move-chain == real runMCMC (treeScale + branchSlide)', () => {
   const mod = getWasmModuleSync() as unknown as {
-    engine_move_chain?: (j: string, q: Float64Array, pi: Float64Array, l: number, m: number, r: number, seed: number, n: number, wts: number, wbs: number, bound: number, blPrior: number, indelH: number, wKappa: number, wRate: number, wR: number, wAlignBranch: number, wAlignNode: number, wAlignSubtree: number, subtreeExpansionProb: number, wPruneGraft: number, maxRatio: number, maxSeqLen: number, maxBranchLen: number, wReattach: number, reattachK: number, pendantSigma: number, attachBeta: number, wNni: number, wNnia: number, realignOnlyWhenNecessary: boolean, subModelJson: string, gtrModelJson: string, gy94ModelJson: string, obsOff: Uint32Array, obsFlat: Uint32Array) => string;
+    engine_move_chain?: (j: string, q: Float64Array, pi: Float64Array, l: number, m: number, r: number, seed: number, n: number, wts: number, wbs: number, bound: number, blPrior: number, indelH: number, wKappa: number, wRate: number, wR: number, wAlignBranch: number, wAlignNode: number, wAlignSubtree: number, subtreeExpansionProb: number, wPruneGraft: number, maxRatio: number, maxSeqLen: number, maxBranchLen: number, wReattach: number, reattachK: number, pendantSigma: number, attachBeta: number, wNni: number, wNnia: number, realignOnlyWhenNecessary: boolean, subModelJson: string, gtrModelJson: string, gy94ModelJson: string, obsOff: Uint32Array, obsFlat: Uint32Array, mode2Json: string) => string;
   } | null;
   if (!mod || typeof mod.engine_move_chain !== 'function') {
     test.skip('WASM engine_move_chain unavailable — build with `npm run build:wasm`', () => {});
@@ -267,7 +272,7 @@ describe('P2 slice 2 — Rust engine move-chain == real runMCMC (treeScale + bra
       expect(rec.length).toBe(N);
 
       const { q, pi } = qFlatAndPi(rm);
-      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0))) as {
+      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '')) as {
         trace: { move_type: number; log_hr: number; accepted: boolean }[];
         final_branch_lengths: [number, number, number][];
       };
@@ -310,9 +315,9 @@ describe('P2 slice 2 — Rust engine move-chain == real runMCMC (treeScale + bra
 // History never re-serialized.
 describe('P2 handle — EngineHandle step-by-step == engine_move_chain (resident state)', () => {
   const mod = getWasmModuleSync() as unknown as {
-    engine_move_chain?: (j: string, q: Float64Array, pi: Float64Array, l: number, m: number, r: number, seed: number, n: number, wts: number, wbs: number, bound: number, blPrior: number, indelH: number, wKappa: number, wRate: number, wR: number, wAlignBranch: number, wAlignNode: number, wAlignSubtree: number, subtreeExpansionProb: number, wPruneGraft: number, maxRatio: number, maxSeqLen: number, maxBranchLen: number, wReattach: number, reattachK: number, pendantSigma: number, attachBeta: number, wNni: number, wNnia: number, realignOnlyWhenNecessary: boolean, subModelJson: string, gtrModelJson: string, gy94ModelJson: string, obsOff: Uint32Array, obsFlat: Uint32Array) => string;
+    engine_move_chain?: (j: string, q: Float64Array, pi: Float64Array, l: number, m: number, r: number, seed: number, n: number, wts: number, wbs: number, bound: number, blPrior: number, indelH: number, wKappa: number, wRate: number, wR: number, wAlignBranch: number, wAlignNode: number, wAlignSubtree: number, subtreeExpansionProb: number, wPruneGraft: number, maxRatio: number, maxSeqLen: number, maxBranchLen: number, wReattach: number, reattachK: number, pendantSigma: number, attachBeta: number, wNni: number, wNnia: number, realignOnlyWhenNecessary: boolean, subModelJson: string, gtrModelJson: string, gy94ModelJson: string, obsOff: Uint32Array, obsFlat: Uint32Array, mode2Json: string) => string;
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    engine_handle_new?: (j: string, q: Float64Array, pi: Float64Array, l: number, m: number, r: number, seed: number, bound: number, wts: number, wbs: number, blPrior: number, indelH: number, wKappa: number, wRate: number, wR: number, wAlignBranch: number, wAlignNode: number, wAlignSubtree: number, subtreeExpansionProb: number, wPruneGraft: number, maxRatio: number, maxSeqLen: number, maxBranchLen: number, wReattach: number, reattachK: number, pendantSigma: number, attachBeta: number, wNni: number, wNnia: number, realignOnlyWhenNecessary: boolean, subModelJson: string, gtrModelJson: string, gy94ModelJson: string, obsOff: Uint32Array, obsFlat: Uint32Array) => any;
+    engine_handle_new?: (j: string, q: Float64Array, pi: Float64Array, l: number, m: number, r: number, seed: number, bound: number, wts: number, wbs: number, blPrior: number, indelH: number, wKappa: number, wRate: number, wR: number, wAlignBranch: number, wAlignNode: number, wAlignSubtree: number, subtreeExpansionProb: number, wPruneGraft: number, maxRatio: number, maxSeqLen: number, maxBranchLen: number, wReattach: number, reattachK: number, pendantSigma: number, attachBeta: number, wNni: number, wNnia: number, realignOnlyWhenNecessary: boolean, subModelJson: string, gtrModelJson: string, gy94ModelJson: string, obsOff: Uint32Array, obsFlat: Uint32Array, mode2Json: string) => any;
   } | null;
   if (!mod || typeof mod.engine_handle_new !== 'function' || typeof mod.engine_move_chain !== 'function') {
     test.skip('WASM EngineHandle unavailable — build with `npm run build:wasm`', () => {});
@@ -324,12 +329,12 @@ describe('P2 handle — EngineHandle step-by-step == engine_move_chain (resident
       const rm = cse.rm();
       const { q, pi } = qFlatAndPi(rm);
       const json = serializeHistory(cse.hist());
-      const batch = JSON.parse(mod.engine_move_chain!(json, q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, WTS, WBS, BOUND, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0))) as {
+      const batch = JSON.parse(mod.engine_move_chain!(json, q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, WTS, WBS, BOUND, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '')) as {
         trace: { move_type: number; log_hr: number; accepted: boolean }[];
         final_branch_lengths: [number, number, number][];
       };
 
-      const handle = mod.engine_handle_new!(json, q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, BOUND, WTS, WBS, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0));
+      const handle = mod.engine_handle_new!(json, q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, BOUND, WTS, WBS, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '');
       expect(handle).toBeTruthy();
       for (let i = 0; i < N; i++) {
         const s = handle.step() as Float64Array; // [move_type, log_hr, accepted]
@@ -360,7 +365,7 @@ describe('P2 handle — EngineHandle step-by-step == engine_move_chain (resident
 // from the no-prior one (else the test would be vacuous).
 describe('P2 slice 3 — Rust engine move-chain with Exp(rate) bl-prior == real runMCMC', () => {
   const mod = getWasmModuleSync() as unknown as {
-    engine_move_chain?: (j: string, q: Float64Array, pi: Float64Array, l: number, m: number, r: number, seed: number, n: number, wts: number, wbs: number, bound: number, blPrior: number, indelH: number, wKappa: number, wRate: number, wR: number, wAlignBranch: number, wAlignNode: number, wAlignSubtree: number, subtreeExpansionProb: number, wPruneGraft: number, maxRatio: number, maxSeqLen: number, maxBranchLen: number, wReattach: number, reattachK: number, pendantSigma: number, attachBeta: number, wNni: number, wNnia: number, realignOnlyWhenNecessary: boolean, subModelJson: string, gtrModelJson: string, gy94ModelJson: string, obsOff: Uint32Array, obsFlat: Uint32Array) => string;
+    engine_move_chain?: (j: string, q: Float64Array, pi: Float64Array, l: number, m: number, r: number, seed: number, n: number, wts: number, wbs: number, bound: number, blPrior: number, indelH: number, wKappa: number, wRate: number, wR: number, wAlignBranch: number, wAlignNode: number, wAlignSubtree: number, subtreeExpansionProb: number, wPruneGraft: number, maxRatio: number, maxSeqLen: number, maxBranchLen: number, wReattach: number, reattachK: number, pendantSigma: number, attachBeta: number, wNni: number, wNnia: number, realignOnlyWhenNecessary: boolean, subModelJson: string, gtrModelJson: string, gy94ModelJson: string, obsOff: Uint32Array, obsFlat: Uint32Array, mode2Json: string) => string;
   } | null;
   if (!mod || typeof mod.engine_move_chain !== 'function') {
     test.skip('WASM engine_move_chain unavailable — build with `npm run build:wasm`', () => {});
@@ -397,12 +402,12 @@ describe('P2 slice 3 — Rust engine move-chain with Exp(rate) bl-prior == real 
       expect(rec.length).toBe(N);
 
       const { q, pi } = qFlatAndPi(rm);
-      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, RATE, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0))) as {
+      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, RATE, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '')) as {
         trace: { move_type: number; log_hr: number; accepted: boolean }[];
         final_branch_lengths: [number, number, number][];
       };
       // The no-prior chain (same seed) — the trajectory the prior must DIVERGE from.
-      const noPrior = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0))) as {
+      const noPrior = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '')) as {
         trace: { move_type: number; log_hr: number; accepted: boolean }[];
       };
       expect(out.trace.length).toBe(N);
@@ -446,7 +451,7 @@ describe('P2 slice 3 — Rust engine move-chain with Exp(rate) bl-prior == real 
 // with a fixed-init indelRatesPrior — AND actually move [λ,μ,r] off the start.
 describe('P2 slice 4 — Rust engine indel-rate sampling == real runMCMC (--sample-indel)', () => {
   const mod = getWasmModuleSync() as unknown as {
-    engine_move_chain?: (j: string, q: Float64Array, pi: Float64Array, l: number, m: number, r: number, seed: number, n: number, wts: number, wbs: number, bound: number, blPrior: number, indelH: number, wKappa: number, wRate: number, wR: number, wAlignBranch: number, wAlignNode: number, wAlignSubtree: number, subtreeExpansionProb: number, wPruneGraft: number, maxRatio: number, maxSeqLen: number, maxBranchLen: number, wReattach: number, reattachK: number, pendantSigma: number, attachBeta: number, wNni: number, wNnia: number, realignOnlyWhenNecessary: boolean, subModelJson: string, gtrModelJson: string, gy94ModelJson: string, obsOff: Uint32Array, obsFlat: Uint32Array) => string;
+    engine_move_chain?: (j: string, q: Float64Array, pi: Float64Array, l: number, m: number, r: number, seed: number, n: number, wts: number, wbs: number, bound: number, blPrior: number, indelH: number, wKappa: number, wRate: number, wR: number, wAlignBranch: number, wAlignNode: number, wAlignSubtree: number, subtreeExpansionProb: number, wPruneGraft: number, maxRatio: number, maxSeqLen: number, maxBranchLen: number, wReattach: number, reattachK: number, pendantSigma: number, attachBeta: number, wNni: number, wNnia: number, realignOnlyWhenNecessary: boolean, subModelJson: string, gtrModelJson: string, gy94ModelJson: string, obsOff: Uint32Array, obsFlat: Uint32Array, mode2Json: string) => string;
   } | null;
   if (!mod || typeof mod.engine_move_chain !== 'function') {
     test.skip('WASM engine_move_chain unavailable — build with `npm run build:wasm`', () => {});
@@ -486,7 +491,7 @@ describe('P2 slice 4 — Rust engine indel-rate sampling == real runMCMC (--samp
       expect(rec.length).toBe(N);
 
       const { q, pi } = qFlatAndPi(rm);
-      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, 0, H, 1, 1, 1, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0))) as {
+      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, 0, H, 1, 1, 1, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '')) as {
         trace: { move_type: number; log_hr: number; accepted: boolean }[];
         final_branch_lengths: [number, number, number][];
         final_indel_rates: [number, number, number];
@@ -540,7 +545,7 @@ describe('P2 slice 4 — Rust engine indel-rate sampling == real runMCMC (--samp
 // (treeScale + branchSlide + pInvSlide + alphaSlide) AND move (p_inv, α) off the fixed start.
 describe('P2 1b/2b — Rust engine +I/+Γ param sampling == real runMCMC (pInvSlide + alphaSlide)', () => {
   const mod = getWasmModuleSync() as unknown as {
-    engine_move_chain?: (j: string, q: Float64Array, pi: Float64Array, l: number, m: number, r: number, seed: number, n: number, wts: number, wbs: number, bound: number, blPrior: number, indelH: number, wKappa: number, wRate: number, wR: number, wAlignBranch: number, wAlignNode: number, wAlignSubtree: number, subtreeExpansionProb: number, wPruneGraft: number, maxRatio: number, maxSeqLen: number, maxBranchLen: number, wReattach: number, reattachK: number, pendantSigma: number, attachBeta: number, wNni: number, wNnia: number, realignOnlyWhenNecessary: boolean, subModelJson: string, gtrModelJson: string, gy94ModelJson: string, obsOff: Uint32Array, obsFlat: Uint32Array) => string;
+    engine_move_chain?: (j: string, q: Float64Array, pi: Float64Array, l: number, m: number, r: number, seed: number, n: number, wts: number, wbs: number, bound: number, blPrior: number, indelH: number, wKappa: number, wRate: number, wR: number, wAlignBranch: number, wAlignNode: number, wAlignSubtree: number, subtreeExpansionProb: number, wPruneGraft: number, maxRatio: number, maxSeqLen: number, maxBranchLen: number, wReattach: number, reattachK: number, pendantSigma: number, attachBeta: number, wNni: number, wNnia: number, realignOnlyWhenNecessary: boolean, subModelJson: string, gtrModelJson: string, gy94ModelJson: string, obsOff: Uint32Array, obsFlat: Uint32Array, mode2Json: string) => string;
   } | null;
   if (!mod || typeof mod.engine_move_chain !== 'function') {
     test.skip('WASM engine_move_chain unavailable — build with `npm run build:wasm`', () => {});
@@ -596,7 +601,7 @@ describe('P2 1b/2b — Rust engine +I/+Γ param sampling == real runMCMC (pInvSl
       expect(rec.length).toBe(N);
 
       const { q, pi } = qFlatAndPi(rm);
-      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, subModelJson, '', '', new Uint32Array(0), new Uint32Array(0))) as {
+      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, subModelJson, '', '', new Uint32Array(0), new Uint32Array(0), '')) as {
         trace: { move_type: number; log_hr: number; accepted: boolean }[];
         final_branch_lengths: [number, number, number][];
         final_sub_mix: [number, number];
@@ -763,7 +768,7 @@ describe('P2 (GTR foundation) — build_gtr_q / sample_dirichlet / Holmes-Rubin 
 // (treeScale+branchSlide+freqBlockGibbs) AND move the frequencies off the fixed start.
 describe('P2 (GTR freqBlockGibbs) — Rust engine GTR frequency sampling == real runMCMC', () => {
   const mod = getWasmModuleSync() as unknown as {
-    engine_move_chain?: (j: string, q: Float64Array, pi: Float64Array, l: number, m: number, r: number, seed: number, n: number, wts: number, wbs: number, bound: number, blPrior: number, indelH: number, wKappa: number, wRate: number, wR: number, wAlignBranch: number, wAlignNode: number, wAlignSubtree: number, subtreeExpansionProb: number, wPruneGraft: number, maxRatio: number, maxSeqLen: number, maxBranchLen: number, wReattach: number, reattachK: number, pendantSigma: number, attachBeta: number, wNni: number, wNnia: number, realignOnlyWhenNecessary: boolean, subModelJson: string, gtrModelJson: string, gy94ModelJson: string, obsOff: Uint32Array, obsFlat: Uint32Array) => string;
+    engine_move_chain?: (j: string, q: Float64Array, pi: Float64Array, l: number, m: number, r: number, seed: number, n: number, wts: number, wbs: number, bound: number, blPrior: number, indelH: number, wKappa: number, wRate: number, wR: number, wAlignBranch: number, wAlignNode: number, wAlignSubtree: number, subtreeExpansionProb: number, wPruneGraft: number, maxRatio: number, maxSeqLen: number, maxBranchLen: number, wReattach: number, reattachK: number, pendantSigma: number, attachBeta: number, wNni: number, wNnia: number, realignOnlyWhenNecessary: boolean, subModelJson: string, gtrModelJson: string, gy94ModelJson: string, obsOff: Uint32Array, obsFlat: Uint32Array, mode2Json: string) => string;
   } | null;
   if (!mod || typeof mod.engine_move_chain !== 'function') {
     test.skip('WASM engine_move_chain unavailable — build with `npm run build:wasm`', () => {});
@@ -824,7 +829,7 @@ describe('P2 (GTR freqBlockGibbs) — Rust engine GTR frequency sampling == real
         w_exch: 0, exch_k: EXCH_K, a_rho: A_RHO, b_rho: B_RHO,
       });
       const { q, pi } = qFlatAndPi(rm); // ignored by the engine under GTR (q/pi derived from exch/freq)
-      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', gtrModelJson, '', new Uint32Array(0), new Uint32Array(0))) as {
+      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', gtrModelJson, '', new Uint32Array(0), new Uint32Array(0), '')) as {
         trace: { move_type: number; log_hr: number; accepted: boolean }[];
         final_branch_lengths: [number, number, number][];
         final_gtr: [number[], number[]] | null;
@@ -902,7 +907,7 @@ describe('P2 (GTR freqBlockGibbs) — Rust engine GTR frequency sampling == real
       expect(rec.length).toBe(N);
       const gtrModelJson = JSON.stringify({ exch, freq, normalize: true, w_freq: 1, freq_k: FREQ_K, freq_s: FREQ_S, a_pi: A_PI, w_exch: 0, exch_k: EXCH_K, a_rho: A_RHO, b_rho: B_RHO });
       const { q, pi } = qFlatAndPi(rm);
-      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, 0, 0, 0, 0, 0, 1, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', gtrModelJson, '', new Uint32Array(0), new Uint32Array(0))) as {
+      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, 0, 0, 0, 0, 0, 1, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', gtrModelJson, '', new Uint32Array(0), new Uint32Array(0), '')) as {
         trace: { move_type: number; log_hr: number; accepted: boolean }[];
         final_pairwise: [number, number, number[][]][];
         final_gtr: [number[], number[]] | null;
@@ -949,7 +954,7 @@ describe('P2 (GTR freqBlockGibbs) — Rust engine GTR frequency sampling == real
 // chain must reproduce runMCMC AND move the exchangeabilities off the fixed start.
 describe('P2 (GTR exchBlockGibbs) — Rust engine GTR exchangeability sampling == real runMCMC', () => {
   const mod = getWasmModuleSync() as unknown as {
-    engine_move_chain?: (j: string, q: Float64Array, pi: Float64Array, l: number, m: number, r: number, seed: number, n: number, wts: number, wbs: number, bound: number, blPrior: number, indelH: number, wKappa: number, wRate: number, wR: number, wAlignBranch: number, wAlignNode: number, wAlignSubtree: number, subtreeExpansionProb: number, wPruneGraft: number, maxRatio: number, maxSeqLen: number, maxBranchLen: number, wReattach: number, reattachK: number, pendantSigma: number, attachBeta: number, wNni: number, wNnia: number, realignOnlyWhenNecessary: boolean, subModelJson: string, gtrModelJson: string, gy94ModelJson: string, obsOff: Uint32Array, obsFlat: Uint32Array) => string;
+    engine_move_chain?: (j: string, q: Float64Array, pi: Float64Array, l: number, m: number, r: number, seed: number, n: number, wts: number, wbs: number, bound: number, blPrior: number, indelH: number, wKappa: number, wRate: number, wR: number, wAlignBranch: number, wAlignNode: number, wAlignSubtree: number, subtreeExpansionProb: number, wPruneGraft: number, maxRatio: number, maxSeqLen: number, maxBranchLen: number, wReattach: number, reattachK: number, pendantSigma: number, attachBeta: number, wNni: number, wNnia: number, realignOnlyWhenNecessary: boolean, subModelJson: string, gtrModelJson: string, gy94ModelJson: string, obsOff: Uint32Array, obsFlat: Uint32Array, mode2Json: string) => string;
   } | null;
   if (!mod || typeof mod.engine_move_chain !== 'function') {
     test.skip('WASM engine_move_chain unavailable — build with `npm run build:wasm`', () => {});
@@ -1004,7 +1009,7 @@ describe('P2 (GTR exchBlockGibbs) — Rust engine GTR exchangeability sampling =
         w_exch: 1, exch_k: EXCH_K, a_rho: A_RHO, b_rho: B_RHO,
       });
       const { q, pi } = qFlatAndPi(rm);
-      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', gtrModelJson, '', new Uint32Array(0), new Uint32Array(0))) as {
+      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', gtrModelJson, '', new Uint32Array(0), new Uint32Array(0), '')) as {
         trace: { move_type: number; log_hr: number; accepted: boolean }[];
         final_branch_lengths: [number, number, number][];
         final_gtr: [number[], number[]] | null;
@@ -1109,7 +1114,7 @@ describe('P2 (GTR × mixture) — GTR freq+exch block-Gibbs under +Γ / +I+Γ ==
           w_exch: 1, exch_k: EXCH_K, a_rho: A_RHO, b_rho: B_RHO,
         });
         const { q, pi } = qFlatAndPi(rm);
-        const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, subModelJson, gtrModelJson, '', new Uint32Array(0), new Uint32Array(0))) as {
+        const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, subModelJson, gtrModelJson, '', new Uint32Array(0), new Uint32Array(0), '')) as {
           trace: { move_type: number; log_hr: number; accepted: boolean }[];
           final_branch_lengths: [number, number, number][];
           final_gtr: [number[], number[]] | null;
@@ -1277,7 +1282,7 @@ describe('P2 (mixture × align/topology) — every align+topology move under +Γ
           mv.wSPM ?? 0, 4, 1, mv.attachBeta ?? 0,            // wReattach,reattachK,pendantSigma,attachBeta (>0 ⇒ likelihood attach)
           mv.wNni ?? 0, mv.wNnia ?? 0, true,                 // wNni,wNnia,realignOnly
           subModelJsonFor(mix.pInv), '', ''];                // subModelJson, gtrModelJson, gy94ModelJson
-        const out = JSON.parse(mod.engine_move_chain!(...args, new Uint32Array(0), new Uint32Array(0))) as {
+        const out = JSON.parse(mod.engine_move_chain!(...args, new Uint32Array(0), new Uint32Array(0), '')) as {
           trace: { move_type: number; log_hr: number; accepted: boolean }[];
           final_pairwise: [number, number, number[][]][];
         };
@@ -1504,7 +1509,7 @@ describe('P2 — Rust engine_sample_paths == TS SamplePaths (+ reverse density)'
 // selection, same accept decisions, same per-move logHR, and the SAME final MSA (pairwise).
 describe('P2 — Rust engine alignBranch chain == real runMCMC (--weight-branch)', () => {
   const mod = getWasmModuleSync() as unknown as {
-    engine_move_chain?: (j: string, q: Float64Array, pi: Float64Array, l: number, m: number, r: number, seed: number, n: number, wts: number, wbs: number, bound: number, blPrior: number, indelH: number, wKappa: number, wRate: number, wR: number, wAlignBranch: number, wAlignNode: number, wAlignSubtree: number, subtreeExpansionProb: number, wPruneGraft: number, maxRatio: number, maxSeqLen: number, maxBranchLen: number, wReattach: number, reattachK: number, pendantSigma: number, attachBeta: number, wNni: number, wNnia: number, realignOnlyWhenNecessary: boolean, subModelJson: string, gtrModelJson: string, gy94ModelJson: string, obsOff: Uint32Array, obsFlat: Uint32Array) => string;
+    engine_move_chain?: (j: string, q: Float64Array, pi: Float64Array, l: number, m: number, r: number, seed: number, n: number, wts: number, wbs: number, bound: number, blPrior: number, indelH: number, wKappa: number, wRate: number, wR: number, wAlignBranch: number, wAlignNode: number, wAlignSubtree: number, subtreeExpansionProb: number, wPruneGraft: number, maxRatio: number, maxSeqLen: number, maxBranchLen: number, wReattach: number, reattachK: number, pendantSigma: number, attachBeta: number, wNni: number, wNnia: number, realignOnlyWhenNecessary: boolean, subModelJson: string, gtrModelJson: string, gy94ModelJson: string, obsOff: Uint32Array, obsFlat: Uint32Array, mode2Json: string) => string;
   } | null;
   if (!mod || typeof mod.engine_move_chain !== 'function') {
     test.skip('WASM engine_move_chain unavailable — build with `npm run build:wasm`', () => {});
@@ -1538,7 +1543,7 @@ describe('P2 — Rust engine alignBranch chain == real runMCMC (--weight-branch)
       expect(rec.length).toBe(N);
 
       const { q, pi } = qFlatAndPi(rm);
-      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 0, 0, 0.1, 0, 0, 0, 0, 0, 1, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0))) as {
+      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 0, 0, 0.1, 0, 0, 0, 0, 0, 1, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '')) as {
         trace: { move_type: number; log_hr: number; accepted: boolean }[];
         final_pairwise: [number, number, number[][]][];
       };
@@ -1705,7 +1710,7 @@ describe('P2 — Rust sample_midpoint_core == TS SampleMidpoint (per branch, + r
 // selection, same accept decisions, same per-move logHR, and the SAME final MSA (pairwise).
 describe('P2 — Rust engine alignNode chain == real runMCMC (--weight-node)', () => {
   const mod = getWasmModuleSync() as unknown as {
-    engine_move_chain?: (j: string, q: Float64Array, pi: Float64Array, l: number, m: number, r: number, seed: number, n: number, wts: number, wbs: number, bound: number, blPrior: number, indelH: number, wKappa: number, wRate: number, wR: number, wAlignBranch: number, wAlignNode: number, wAlignSubtree: number, subtreeExpansionProb: number, wPruneGraft: number, maxRatio: number, maxSeqLen: number, maxBranchLen: number, wReattach: number, reattachK: number, pendantSigma: number, attachBeta: number, wNni: number, wNnia: number, realignOnlyWhenNecessary: boolean, subModelJson: string, gtrModelJson: string, gy94ModelJson: string, obsOff: Uint32Array, obsFlat: Uint32Array) => string;
+    engine_move_chain?: (j: string, q: Float64Array, pi: Float64Array, l: number, m: number, r: number, seed: number, n: number, wts: number, wbs: number, bound: number, blPrior: number, indelH: number, wKappa: number, wRate: number, wR: number, wAlignBranch: number, wAlignNode: number, wAlignSubtree: number, subtreeExpansionProb: number, wPruneGraft: number, maxRatio: number, maxSeqLen: number, maxBranchLen: number, wReattach: number, reattachK: number, pendantSigma: number, attachBeta: number, wNni: number, wNnia: number, realignOnlyWhenNecessary: boolean, subModelJson: string, gtrModelJson: string, gy94ModelJson: string, obsOff: Uint32Array, obsFlat: Uint32Array, mode2Json: string) => string;
   } | null;
   if (!mod || typeof mod.engine_move_chain !== 'function') {
     test.skip('WASM engine_move_chain unavailable — build with `npm run build:wasm`', () => {});
@@ -1739,7 +1744,7 @@ describe('P2 — Rust engine alignNode chain == real runMCMC (--weight-node)', (
       expect(rec.length).toBe(N);
 
       const { q, pi } = qFlatAndPi(rm);
-      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 0, 0, 0.1, 0, 0, 0, 0, 0, 0, 1, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0))) as {
+      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 0, 0, 0.1, 0, 0, 0, 0, 0, 0, 1, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '')) as {
         trace: { move_type: number; log_hr: number; accepted: boolean }[];
         final_pairwise: [number, number, number[][]][];
       };
@@ -1820,7 +1825,7 @@ describe('P2 — Rust sample_subtree == TS SampleSubtree (many seeds)', () => {
 // (where finite), and the SAME final MSA.
 describe('P2 — Rust engine alignSubtree chain == real runMCMC (--weight-subtree)', () => {
   const mod = getWasmModuleSync() as unknown as {
-    engine_move_chain?: (j: string, q: Float64Array, pi: Float64Array, l: number, m: number, r: number, seed: number, n: number, wts: number, wbs: number, bound: number, blPrior: number, indelH: number, wKappa: number, wRate: number, wR: number, wAlignBranch: number, wAlignNode: number, wAlignSubtree: number, subtreeExpansionProb: number, wPruneGraft: number, maxRatio: number, maxSeqLen: number, maxBranchLen: number, wReattach: number, reattachK: number, pendantSigma: number, attachBeta: number, wNni: number, wNnia: number, realignOnlyWhenNecessary: boolean, subModelJson: string, gtrModelJson: string, gy94ModelJson: string, obsOff: Uint32Array, obsFlat: Uint32Array) => string;
+    engine_move_chain?: (j: string, q: Float64Array, pi: Float64Array, l: number, m: number, r: number, seed: number, n: number, wts: number, wbs: number, bound: number, blPrior: number, indelH: number, wKappa: number, wRate: number, wR: number, wAlignBranch: number, wAlignNode: number, wAlignSubtree: number, subtreeExpansionProb: number, wPruneGraft: number, maxRatio: number, maxSeqLen: number, maxBranchLen: number, wReattach: number, reattachK: number, pendantSigma: number, attachBeta: number, wNni: number, wNnia: number, realignOnlyWhenNecessary: boolean, subModelJson: string, gtrModelJson: string, gy94ModelJson: string, obsOff: Uint32Array, obsFlat: Uint32Array, mode2Json: string) => string;
   } | null;
   if (!mod || typeof mod.engine_move_chain !== 'function') {
     test.skip('WASM engine_move_chain unavailable — build with `npm run build:wasm`', () => {});
@@ -1856,7 +1861,7 @@ describe('P2 — Rust engine alignSubtree chain == real runMCMC (--weight-subtre
       expect(rec.length).toBe(N);
 
       const { q, pi } = qFlatAndPi(rm);
-      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 0, 0, 0.1, 0, 0, 0, 0, 0, 0, 0, 1, EXP, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0))) as {
+      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 0, 0, 0.1, 0, 0, 0, 0, 0, 0, 0, 1, EXP, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '')) as {
         trace: { move_type: number; log_hr: number; accepted: boolean }[];
         final_pairwise: [number, number, number[][]][];
       };
@@ -2047,7 +2052,7 @@ describe('P2 — Rust prune_graft_forward == TS pruneGraftForward (SPR breakdown
 
 describe('P2 — Rust engine pruneGraft chain == real runMCMC (--weight-pg, cap live @ ratio=2)', () => {
   const mod = getWasmModuleSync() as unknown as {
-    engine_move_chain?: (j: string, q: Float64Array, pi: Float64Array, l: number, m: number, r: number, seed: number, n: number, wts: number, wbs: number, bound: number, blPrior: number, indelH: number, wKappa: number, wRate: number, wR: number, wAlignBranch: number, wAlignNode: number, wAlignSubtree: number, subtreeExpansionProb: number, wPruneGraft: number, maxRatio: number, maxSeqLen: number, maxBranchLen: number, wReattach: number, reattachK: number, pendantSigma: number, attachBeta: number, wNni: number, wNnia: number, realignOnlyWhenNecessary: boolean, subModelJson: string, gtrModelJson: string, gy94ModelJson: string, obsOff: Uint32Array, obsFlat: Uint32Array) => string;
+    engine_move_chain?: (j: string, q: Float64Array, pi: Float64Array, l: number, m: number, r: number, seed: number, n: number, wts: number, wbs: number, bound: number, blPrior: number, indelH: number, wKappa: number, wRate: number, wR: number, wAlignBranch: number, wAlignNode: number, wAlignSubtree: number, subtreeExpansionProb: number, wPruneGraft: number, maxRatio: number, maxSeqLen: number, maxBranchLen: number, wReattach: number, reattachK: number, pendantSigma: number, attachBeta: number, wNni: number, wNnia: number, realignOnlyWhenNecessary: boolean, subModelJson: string, gtrModelJson: string, gy94ModelJson: string, obsOff: Uint32Array, obsFlat: Uint32Array, mode2Json: string) => string;
   } | null;
   if (!mod || typeof mod.engine_move_chain !== 'function') {
     test.skip('WASM engine_move_chain unavailable — build with `npm run build:wasm`', () => {});
@@ -2085,7 +2090,7 @@ describe('P2 — Rust engine pruneGraft chain == real runMCMC (--weight-pg, cap 
 
       const { q, pi } = qFlatAndPi(rm);
       // wPruneGraft=1, wts=1, wbs=1, bl-prior=10, ratio=2 (runMCMC default), seqLen/branchLen caps off.
-      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, RATE, 0, 0, 0, 0, 0, 0, 0, 0.5, 1, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0))) as {
+      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, RATE, 0, 0, 0, 0, 0, 0, 0, 0.5, 1, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '')) as {
         trace: { move_type: number; log_hr: number; accepted: boolean }[];
         final_branch_lengths: [number, number, number][];
         final_pairwise: [number, number, number[][]][];
@@ -2148,7 +2153,7 @@ describe('P2 — Rust engine pruneGraft chain == real runMCMC (--weight-pg, cap 
 // TS freezes them → maxRate>0 catches it.  Both sides must freeze identically + lengthCapRejections>0.
 describe('P2 — length cap BINDS: Rust freezes == runMCMC (regression guard for the indel-arm flip A1)', () => {
   const mod = getWasmModuleSync() as unknown as {
-    engine_move_chain?: (j: string, q: Float64Array, pi: Float64Array, l: number, m: number, r: number, seed: number, n: number, wts: number, wbs: number, bound: number, blPrior: number, indelH: number, wKappa: number, wRate: number, wR: number, wAlignBranch: number, wAlignNode: number, wAlignSubtree: number, subtreeExpansionProb: number, wPruneGraft: number, maxRatio: number, maxSeqLen: number, maxBranchLen: number, wReattach: number, reattachK: number, pendantSigma: number, attachBeta: number, wNni: number, wNnia: number, realignOnlyWhenNecessary: boolean, subModelJson: string, gtrModelJson: string, gy94ModelJson: string, obsOff: Uint32Array, obsFlat: Uint32Array) => string;
+    engine_move_chain?: (j: string, q: Float64Array, pi: Float64Array, l: number, m: number, r: number, seed: number, n: number, wts: number, wbs: number, bound: number, blPrior: number, indelH: number, wKappa: number, wRate: number, wR: number, wAlignBranch: number, wAlignNode: number, wAlignSubtree: number, subtreeExpansionProb: number, wPruneGraft: number, maxRatio: number, maxSeqLen: number, maxBranchLen: number, wReattach: number, reattachK: number, pendantSigma: number, attachBeta: number, wNni: number, wNnia: number, realignOnlyWhenNecessary: boolean, subModelJson: string, gtrModelJson: string, gy94ModelJson: string, obsOff: Uint32Array, obsFlat: Uint32Array, mode2Json: string) => string;
   } | null;
   if (!mod || typeof mod.engine_move_chain !== 'function') {
     test.skip('WASM engine_move_chain unavailable — build with `npm run build:wasm`', () => {});
@@ -2173,7 +2178,7 @@ describe('P2 — length cap BINDS: Rust freezes == runMCMC (regression guard for
     expect(rec.length).toBe(N);
     const { q, pi } = qFlatAndPi(rm);
     // engine: wts=1,wbs=1, indelH=1, w_kappa/rate/r=1, ratio=2, maxSeqLen=CAP, maxBranchLen=Inf.
-    const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, 0, H, 1, 1, 1, 0, 0, 0, 0.5, 0, 2, CAP, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0))) as {
+    const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, 0, H, 1, 1, 1, 0, 0, 0, 0.5, 0, 2, CAP, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '')) as {
       trace: { move_type: number; accepted: boolean }[];
       final_branch_lengths: [number, number, number][];
       final_indel_rates: [number, number, number];
@@ -2218,7 +2223,7 @@ describe('P2 — length cap BINDS: Rust freezes == runMCMC (regression guard for
     } as any);
     expect(rec.length).toBe(N);
     const { q, pi } = qFlatAndPi(rm);
-    const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 0, 0, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, CAP, Infinity, 1, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0))) as {
+    const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 0, 0, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, CAP, Infinity, 1, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '')) as {
       trace: { move_type: number; accepted: boolean }[];
     };
     let accMismatch = 0, nAcc = 0;
@@ -2362,7 +2367,7 @@ describe('P2 (D5.1) — Rust logNormal-multiplier pendant == TS (reattachMtm res
 // test pins reattachAttach:'uniform' explicitly so it can't silently drift onto the (unported) likelihood path.
 describe('P2 (D5.3) — Rust reattachMtm chain == real runMCMC (UNIFORM-attach corner: K=4, σ=1, realign)', () => {
   const mod = getWasmModuleSync() as unknown as {
-    engine_move_chain?: (j: string, q: Float64Array, pi: Float64Array, l: number, m: number, r: number, seed: number, n: number, wts: number, wbs: number, bound: number, blPrior: number, indelH: number, wKappa: number, wRate: number, wR: number, wAlignBranch: number, wAlignNode: number, wAlignSubtree: number, subtreeExpansionProb: number, wPruneGraft: number, maxRatio: number, maxSeqLen: number, maxBranchLen: number, wReattach: number, reattachK: number, pendantSigma: number, attachBeta: number, wNni: number, wNnia: number, realignOnlyWhenNecessary: boolean, subModelJson: string, gtrModelJson: string, gy94ModelJson: string, obsOff: Uint32Array, obsFlat: Uint32Array) => string;
+    engine_move_chain?: (j: string, q: Float64Array, pi: Float64Array, l: number, m: number, r: number, seed: number, n: number, wts: number, wbs: number, bound: number, blPrior: number, indelH: number, wKappa: number, wRate: number, wR: number, wAlignBranch: number, wAlignNode: number, wAlignSubtree: number, subtreeExpansionProb: number, wPruneGraft: number, maxRatio: number, maxSeqLen: number, maxBranchLen: number, wReattach: number, reattachK: number, pendantSigma: number, attachBeta: number, wNni: number, wNnia: number, realignOnlyWhenNecessary: boolean, subModelJson: string, gtrModelJson: string, gy94ModelJson: string, obsOff: Uint32Array, obsFlat: Uint32Array, mode2Json: string) => string;
   } | null;
   if (!mod || typeof mod.engine_move_chain !== 'function') {
     test.skip('WASM engine_move_chain unavailable — build with `npm run build:wasm`', () => {});
@@ -2402,7 +2407,7 @@ describe('P2 (D5.3) — Rust reattachMtm chain == real runMCMC (UNIFORM-attach c
 
       const { q, pi } = qFlatAndPi(rm);
       // wReattach=1, reattachK=4, pendantSigma=1; ratio=2 (default); no other move.
-      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 0, 0, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 1, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0))) as {
+      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 0, 0, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 1, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '')) as {
         trace: { move_type: number; log_hr: number; accepted: boolean }[];
         final_branch_lengths: [number, number, number][];
         final_pairwise: [number, number, number[][]][];
@@ -2599,7 +2604,7 @@ describe('P2 (D3 × mixture) — Rust engine_carried_clv_score_edge_mix == TS sc
 // ∝exp(β·carried-logSub) and logAttach = log q(rev) − log q(fwd), matching a default CLI run.
 describe('P2 (D3) — Rust reattachMtm LIKELIHOOD-attach chain == real runMCMC (the CLI default)', () => {
   const mod = getWasmModuleSync() as unknown as {
-    engine_move_chain?: (j: string, q: Float64Array, pi: Float64Array, l: number, m: number, r: number, seed: number, n: number, wts: number, wbs: number, bound: number, blPrior: number, indelH: number, wKappa: number, wRate: number, wR: number, wAlignBranch: number, wAlignNode: number, wAlignSubtree: number, subtreeExpansionProb: number, wPruneGraft: number, maxRatio: number, maxSeqLen: number, maxBranchLen: number, wReattach: number, reattachK: number, pendantSigma: number, attachBeta: number, wNni: number, wNnia: number, realignOnlyWhenNecessary: boolean, subModelJson: string, gtrModelJson: string, gy94ModelJson: string, obsOff: Uint32Array, obsFlat: Uint32Array) => string;
+    engine_move_chain?: (j: string, q: Float64Array, pi: Float64Array, l: number, m: number, r: number, seed: number, n: number, wts: number, wbs: number, bound: number, blPrior: number, indelH: number, wKappa: number, wRate: number, wR: number, wAlignBranch: number, wAlignNode: number, wAlignSubtree: number, subtreeExpansionProb: number, wPruneGraft: number, maxRatio: number, maxSeqLen: number, maxBranchLen: number, wReattach: number, reattachK: number, pendantSigma: number, attachBeta: number, wNni: number, wNnia: number, realignOnlyWhenNecessary: boolean, subModelJson: string, gtrModelJson: string, gy94ModelJson: string, obsOff: Uint32Array, obsFlat: Uint32Array, mode2Json: string) => string;
   } | null;
   if (!mod || typeof mod.engine_move_chain !== 'function') {
     test.skip('WASM engine_move_chain unavailable — build with `npm run build:wasm`', () => {});
@@ -2633,7 +2638,7 @@ describe('P2 (D3) — Rust reattachMtm LIKELIHOOD-attach chain == real runMCMC (
       } as any);
       expect(rec.length).toBe(N);
       const { q, pi } = qFlatAndPi(rm);
-      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 0, 0, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 1, 4, 1, BETA, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0))) as {
+      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 0, 0, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 1, 4, 1, BETA, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '')) as {
         trace: { move_type: number; log_hr: number; accepted: boolean }[];
         final_branch_lengths: [number, number, number][];
         final_pairwise: [number, number, number[][]][];
@@ -2683,7 +2688,7 @@ describe('P2 (D3) — Rust reattachMtm LIKELIHOOD-attach chain == real runMCMC (
 // attach_log_hr_likelihood), K=1, non-realigning.
 describe('P2 (D3) — Rust pruneGraft LIKELIHOOD-attach chain == real runMCMC', () => {
   const mod = getWasmModuleSync() as unknown as {
-    engine_move_chain?: (j: string, q: Float64Array, pi: Float64Array, l: number, m: number, r: number, seed: number, n: number, wts: number, wbs: number, bound: number, blPrior: number, indelH: number, wKappa: number, wRate: number, wR: number, wAlignBranch: number, wAlignNode: number, wAlignSubtree: number, subtreeExpansionProb: number, wPruneGraft: number, maxRatio: number, maxSeqLen: number, maxBranchLen: number, wReattach: number, reattachK: number, pendantSigma: number, attachBeta: number, wNni: number, wNnia: number, realignOnlyWhenNecessary: boolean, subModelJson: string, gtrModelJson: string, gy94ModelJson: string, obsOff: Uint32Array, obsFlat: Uint32Array) => string;
+    engine_move_chain?: (j: string, q: Float64Array, pi: Float64Array, l: number, m: number, r: number, seed: number, n: number, wts: number, wbs: number, bound: number, blPrior: number, indelH: number, wKappa: number, wRate: number, wR: number, wAlignBranch: number, wAlignNode: number, wAlignSubtree: number, subtreeExpansionProb: number, wPruneGraft: number, maxRatio: number, maxSeqLen: number, maxBranchLen: number, wReattach: number, reattachK: number, pendantSigma: number, attachBeta: number, wNni: number, wNnia: number, realignOnlyWhenNecessary: boolean, subModelJson: string, gtrModelJson: string, gy94ModelJson: string, obsOff: Uint32Array, obsFlat: Uint32Array, mode2Json: string) => string;
   } | null;
   if (!mod || typeof mod.engine_move_chain !== 'function') {
     test.skip('WASM engine_move_chain unavailable — build with `npm run build:wasm`', () => {});
@@ -2717,7 +2722,7 @@ describe('P2 (D3) — Rust pruneGraft LIKELIHOOD-attach chain == real runMCMC', 
       } as any);
       expect(rec.length).toBe(N);
       const { q, pi } = qFlatAndPi(rm);
-      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 0, 0, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 1, 2, Infinity, Infinity, 0, 4, 1, BETA, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0))) as {
+      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 0, 0, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 1, 2, Infinity, Infinity, 0, 4, 1, BETA, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '')) as {
         trace: { move_type: number; log_hr: number; accepted: boolean }[];
         final_branch_lengths: [number, number, number][];
         final_pairwise: [number, number, number[][]][];
@@ -2761,7 +2766,7 @@ describe('P2 (D3) — Rust pruneGraft LIKELIHOOD-attach chain == real runMCMC', 
 // minimalRealignEnvelope=false — the CLI defaults for those are DEFERRED-BY-NAME, §15).
 describe('P2 (NNI) — Rust nni / nniAlign chains == real runMCMC (attach:nn, K=1)', () => {
   const mod = getWasmModuleSync() as unknown as {
-    engine_move_chain?: (j: string, q: Float64Array, pi: Float64Array, l: number, m: number, r: number, seed: number, n: number, wts: number, wbs: number, bound: number, blPrior: number, indelH: number, wKappa: number, wRate: number, wR: number, wAlignBranch: number, wAlignNode: number, wAlignSubtree: number, subtreeExpansionProb: number, wPruneGraft: number, maxRatio: number, maxSeqLen: number, maxBranchLen: number, wReattach: number, reattachK: number, pendantSigma: number, attachBeta: number, wNni: number, wNnia: number, realignOnlyWhenNecessary: boolean, subModelJson: string, gtrModelJson: string, gy94ModelJson: string, obsOff: Uint32Array, obsFlat: Uint32Array) => string;
+    engine_move_chain?: (j: string, q: Float64Array, pi: Float64Array, l: number, m: number, r: number, seed: number, n: number, wts: number, wbs: number, bound: number, blPrior: number, indelH: number, wKappa: number, wRate: number, wR: number, wAlignBranch: number, wAlignNode: number, wAlignSubtree: number, subtreeExpansionProb: number, wPruneGraft: number, maxRatio: number, maxSeqLen: number, maxBranchLen: number, wReattach: number, reattachK: number, pendantSigma: number, attachBeta: number, wNni: number, wNnia: number, realignOnlyWhenNecessary: boolean, subModelJson: string, gtrModelJson: string, gy94ModelJson: string, obsOff: Uint32Array, obsFlat: Uint32Array, mode2Json: string) => string;
   } | null;
   if (!mod || typeof mod.engine_move_chain !== 'function') {
     test.skip('WASM engine_move_chain unavailable — build with `npm run build:wasm`', () => {});
@@ -2808,7 +2813,7 @@ describe('P2 (NNI) — Rust nni / nniAlign chains == real runMCMC (attach:nn, K=
         await runMCMC(h0, cfg as any);
         expect(rec.length).toBe(N);
         const { q, pi } = qFlatAndPi(rm);
-        const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, v.seed, N, 0, 0, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, v.wNni, v.wNnia, v.realignOnly, '', '', '', new Uint32Array(0), new Uint32Array(0))) as {
+        const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, v.seed, N, 0, 0, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, v.wNni, v.wNnia, v.realignOnly, '', '', '', new Uint32Array(0), new Uint32Array(0), '')) as {
           trace: { move_type: number; log_hr: number; accepted: boolean }[];
           final_branch_lengths: [number, number, number][];
           final_pairwise: [number, number, number[][]][];
@@ -2852,7 +2857,7 @@ describe('P2 (NNI) — Rust nni / nniAlign chains == real runMCMC (attach:nn, K=
 // slides (term-ops).  A single desync would cascade into moveType/accept/MSA mismatches.
 describe('P2 (MIXED) — full ported move set interleaved == real runMCMC (selectMove interleaving)', () => {
   const mod = getWasmModuleSync() as unknown as {
-    engine_move_chain?: (j: string, q: Float64Array, pi: Float64Array, l: number, m: number, r: number, seed: number, n: number, wts: number, wbs: number, bound: number, blPrior: number, indelH: number, wKappa: number, wRate: number, wR: number, wAlignBranch: number, wAlignNode: number, wAlignSubtree: number, subtreeExpansionProb: number, wPruneGraft: number, maxRatio: number, maxSeqLen: number, maxBranchLen: number, wReattach: number, reattachK: number, pendantSigma: number, attachBeta: number, wNni: number, wNnia: number, realignOnlyWhenNecessary: boolean, subModelJson: string, gtrModelJson: string, gy94ModelJson: string, obsOff: Uint32Array, obsFlat: Uint32Array) => string;
+    engine_move_chain?: (j: string, q: Float64Array, pi: Float64Array, l: number, m: number, r: number, seed: number, n: number, wts: number, wbs: number, bound: number, blPrior: number, indelH: number, wKappa: number, wRate: number, wR: number, wAlignBranch: number, wAlignNode: number, wAlignSubtree: number, subtreeExpansionProb: number, wPruneGraft: number, maxRatio: number, maxSeqLen: number, maxBranchLen: number, wReattach: number, reattachK: number, pendantSigma: number, attachBeta: number, wNni: number, wNnia: number, realignOnlyWhenNecessary: boolean, subModelJson: string, gtrModelJson: string, gy94ModelJson: string, obsOff: Uint32Array, obsFlat: Uint32Array, mode2Json: string) => string;
   } | null;
   if (!mod || typeof mod.engine_move_chain !== 'function') {
     test.skip('WASM engine_move_chain unavailable — build with `npm run build:wasm`', () => {});
@@ -2894,7 +2899,7 @@ describe('P2 (MIXED) — full ported move set interleaved == real runMCMC (selec
       } as any);
       expect(rec.length).toBe(N);
       const { q, pi } = qFlatAndPi(rm);
-      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, 0, H, 1, 1, 1, 1, 1, 1, 0.5, 1, 2, Infinity, Infinity, 1, 4, 1, BETA, 1, 1, true, '', '', '', new Uint32Array(0), new Uint32Array(0))) as {
+      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, 0, H, 1, 1, 1, 1, 1, 1, 0.5, 1, 2, Infinity, Infinity, 1, 4, 1, BETA, 1, 1, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '')) as {
         trace: { move_type: number; log_hr: number; accepted: boolean }[];
         final_branch_lengths: [number, number, number][];
         final_indel_rates: [number, number, number];
@@ -2992,7 +2997,7 @@ describe('P2 (sampled +I+Γ × reattachMtm) — sample the mixture WHILE topolog
       // wts,wbs,bound,blPrior,indelH,wKappa,wRate,wR, wAB,wAN,wAS,exp, wPG,maxRatio,maxSeqLen,maxBL,
       // wReattach,reattachK,pendantSigma,attachBeta, wNni,wNnia,realignOnly, subModelJson, gtr
       const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N,
-        1, 1, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, Infinity, Infinity, 1, 4, 1, BETA, 0, 0, true, subModelJson, '', '', new Uint32Array(0), new Uint32Array(0))) as {
+        1, 1, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, Infinity, Infinity, 1, 4, 1, BETA, 0, 0, true, subModelJson, '', '', new Uint32Array(0), new Uint32Array(0), '')) as {
         trace: { move_type: number; log_hr: number; accepted: boolean }[];
         final_branch_lengths: [number, number, number][];
         final_sub_mix: [number, number];
@@ -3236,7 +3241,7 @@ describe('§18.1 (GY94 matrix) — engine build_gy94_rate_matrix == TS buildGY94
 // (2) BASIC chain: treeScale + branchSlide + omegaSlide + kappaSlide vs runMCMC, N=120 (>99).
 describe('§18.1 (GY94 basic) — engine ω/κ slides == real runMCMC (treeScale+branchSlide+omega+kappa)', () => {
   const mod = getWasmModuleSync() as unknown as {
-    engine_move_chain?: (j: string, q: Float64Array, pi: Float64Array, l: number, m: number, r: number, seed: number, n: number, wts: number, wbs: number, bound: number, blPrior: number, indelH: number, wKappa: number, wRate: number, wR: number, wAlignBranch: number, wAlignNode: number, wAlignSubtree: number, subtreeExpansionProb: number, wPruneGraft: number, maxRatio: number, maxSeqLen: number, maxBranchLen: number, wReattach: number, reattachK: number, pendantSigma: number, attachBeta: number, wNni: number, wNnia: number, realignOnlyWhenNecessary: boolean, subModelJson: string, gtrModelJson: string, gy94ModelJson: string, obsOff: Uint32Array, obsFlat: Uint32Array) => string;
+    engine_move_chain?: (j: string, q: Float64Array, pi: Float64Array, l: number, m: number, r: number, seed: number, n: number, wts: number, wbs: number, bound: number, blPrior: number, indelH: number, wKappa: number, wRate: number, wR: number, wAlignBranch: number, wAlignNode: number, wAlignSubtree: number, subtreeExpansionProb: number, wPruneGraft: number, maxRatio: number, maxSeqLen: number, maxBranchLen: number, wReattach: number, reattachK: number, pendantSigma: number, attachBeta: number, wNni: number, wNnia: number, realignOnlyWhenNecessary: boolean, subModelJson: string, gtrModelJson: string, gy94ModelJson: string, obsOff: Uint32Array, obsFlat: Uint32Array, mode2Json: string) => string;
   } | null;
   if (!mod || typeof mod.engine_move_chain !== 'function') {
     test.skip('WASM engine_move_chain unavailable — build with `npm run build:wasm`', () => {});
@@ -3262,7 +3267,7 @@ describe('§18.1 (GY94 basic) — engine ω/κ slides == real runMCMC (treeScale
       } as any);
       expect(rec.length).toBe(N);
       const { q, pi } = qFlatAndPi(Q0); // ignored by the engine under gy94 (q derived from ω/κ)
-      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', gy94ModelJsonFor(true), new Uint32Array(0), new Uint32Array(0))) as {
+      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', gy94ModelJsonFor(true), new Uint32Array(0), new Uint32Array(0), '')) as {
         trace: { move_type: number; log_hr: number; accepted: boolean }[];
         final_branch_lengths: [number, number, number][];
         final_gy94: [number, number] | null;
@@ -3319,7 +3324,7 @@ describe('§18.1 (GY94 basic) — engine ω/κ slides == real runMCMC (treeScale
 // and the align SMIDE profile.  All bit-identical to runMCMC ⇒ NO fast-path was left un-ported.
 describe('§18.1 (GY94 fast-path) — reattachMtm(likelihood)+alignBranch co-sampling ω == real runMCMC', () => {
   const mod = getWasmModuleSync() as unknown as {
-    engine_move_chain?: (j: string, q: Float64Array, pi: Float64Array, l: number, m: number, r: number, seed: number, n: number, wts: number, wbs: number, bound: number, blPrior: number, indelH: number, wKappa: number, wRate: number, wR: number, wAlignBranch: number, wAlignNode: number, wAlignSubtree: number, subtreeExpansionProb: number, wPruneGraft: number, maxRatio: number, maxSeqLen: number, maxBranchLen: number, wReattach: number, reattachK: number, pendantSigma: number, attachBeta: number, wNni: number, wNnia: number, realignOnlyWhenNecessary: boolean, subModelJson: string, gtrModelJson: string, gy94ModelJson: string, obsOff: Uint32Array, obsFlat: Uint32Array) => string;
+    engine_move_chain?: (j: string, q: Float64Array, pi: Float64Array, l: number, m: number, r: number, seed: number, n: number, wts: number, wbs: number, bound: number, blPrior: number, indelH: number, wKappa: number, wRate: number, wR: number, wAlignBranch: number, wAlignNode: number, wAlignSubtree: number, subtreeExpansionProb: number, wPruneGraft: number, maxRatio: number, maxSeqLen: number, maxBranchLen: number, wReattach: number, reattachK: number, pendantSigma: number, attachBeta: number, wNni: number, wNnia: number, realignOnlyWhenNecessary: boolean, subModelJson: string, gtrModelJson: string, gy94ModelJson: string, obsOff: Uint32Array, obsFlat: Uint32Array, mode2Json: string) => string;
   } | null;
   if (!mod || typeof mod.engine_move_chain !== 'function') {
     test.skip('WASM engine_move_chain unavailable — build with `npm run build:wasm`', () => {});
@@ -3351,7 +3356,7 @@ describe('§18.1 (GY94 fast-path) — reattachMtm(likelihood)+alignBranch co-sam
         1, 0, 0, 0.5,                        // wAlignBranch,wAlignNode,wAlignSubtree,subtreeExp
         0, 2, Infinity, Infinity,            // wPruneGraft,maxRatio,maxSeqLen,maxBranchLen
         1, 4, 1, BETA,                       // wReattach,reattachK,pendantSigma,attachBeta
-        0, 0, true, '', '', gy94ModelJsonFor(false), new Uint32Array(0), new Uint32Array(0))) as {
+        0, 0, true, '', '', gy94ModelJsonFor(false), new Uint32Array(0), new Uint32Array(0), '')) as {
         trace: { move_type: number; log_hr: number; accepted: boolean }[];
         final_branch_lengths: [number, number, number][];
         final_pairwise: [number, number, number[][]][];
@@ -3673,7 +3678,7 @@ describe('§27 (IUPAC chain) — reattachMtm(likelihood) / alignBranch on IUPAC 
         mv.wSPM, 4, 1, mv.attachBeta,                   // wReattach,reattachK,pendantSigma,attachBeta
         0, 0, true,                                     // wNni,wNnia,realignOnly
         '', '', ''];                                    // sub,gtr,gy94
-      const out = JSON.parse(mod.engine_move_chain!(...args, csr.offsets, csr.flat)) as {
+      const out = JSON.parse(mod.engine_move_chain!(...args, csr.offsets, csr.flat, '')) as {
         trace: { move_type: number; log_hr: number; accepted: boolean }[];
         final_pairwise: [number, number, number[][]][];
       };
@@ -3704,4 +3709,137 @@ describe('§27 (IUPAC chain) — reattachMtm(likelihood) / alignBranch on IUPAC 
       expect(nMove).toBeGreaterThan(0);
     });
   }
+});
+
+// ============================================================================
+// §29 (Mode-2 dated time-tree — FOUNDATION) — a REAL dated coalescent × strict-clock chain vs
+// runMCMC.  The engine holds node ages + per-edge clock rates + root, DERIVES branch lengths
+// (B_n = ρ_n·(t_parent − t_n)), and runs the dated term-ops nodeHeightSlide / timesScaling /
+// upDown(strict) + the coalescent Ne-Gibbs — the tree prior (coalescent) + strict-clock lognormal
+// folding into the term-op accept (newPrior − curPrior).  betaPower:1 (full likelihood).  The
+// LOAD-BEARING pins: B_n derivation, the strict up-down κ↓=1 Jacobian (s^(N−2)), the event-ordered
+// coalescent S, the Erlang Ne-Gibbs draw.  All the Mode-2 moves are TERM-OPS (after every builtin);
+// builtins are all weight-0 (Mode-1 moves are invalid under derived lengths).
+// ============================================================================
+describe('§29 (Mode-2 foundation) — coalescent×strict-clock dated chain == runMCMC (nodeHeightSlide+timesScaling+upDown+neGibbs)', () => {
+  const mod = getWasmModuleSync() as unknown as { engine_move_chain?: (...a: unknown[]) => string } | null;
+  if (!mod || typeof mod.engine_move_chain !== 'function') {
+    test.skip('WASM engine_move_chain unavailable — build with `npm run build:wasm`', () => {});
+    return;
+  }
+  const SEED = 909090, N = 40, NE0 = 1.0, M = 0.2, SIGMA = 0.5, D = 0.7, NE_RATE = 1.0;
+  const INDEL2: TKF92IndelParams = { lambda: 0.08, mu: 0.11, r: 0.37 };
+  const alphabet: Alphabet = ['0', '1'];
+  const mapping = createDummyAlphabetMapping(alphabet);
+  const rm = new DenseRateMatrix(mapping);
+  rm.setRate(0, 1, 0.5); rm.setRate(1, 0, 0.5); rm.setNegativeDiagonal();
+
+  test('dated combined chain matches runMCMC (final node ages / clock rates / Ne + branch lengths bit-identical)', async () => {
+    const h0: History = parseTreeAndMSA(
+      '((A:0.1,B:0.1)P:0.1,C:0.1)R;',
+      new Map<string, string>([['A', '01'], ['B', '01'], ['C', '01'], ['P', '**'], ['R', '**']]),
+      alphabet,
+    ).history;
+    const id = (name: string): number => h0.nodeName.nameToNode.get(name)!;
+    const P = id('P'), R = id('R');
+    const shared = Math.exp(M); // strict clock: all per-edge rates EQUAL at start
+    const nodeTimes = new Map<number, number>([...h0.nodeName.nodeToName.keys()].map(n => [n, n === P ? 0.3 : n === R ? 1.0 : 0]));
+    const clockRates = new Map([...h0.tree].map(bk => [bk, shared] as const));
+    const slots = new Map<string, StateSlot>([
+      ['tree.nodeTimes', nodeTimesStateSlot(nodeTimes)],
+      ['tree.clockRates', clockRatesStateSlot(clockRates)],
+      ['tree.root', rootStateSlot(R)],
+      ['coalescent.Ne', { kind: 'RealArray', value: [NE0] }], // PRE-SEED ⇒ no sampleInitial rng at start
+    ]);
+    const moves: LogTargetTerm = {
+      name: 'm2moves', stateSchema: [], requiredConstraints: {}, logProb: () => 0,
+      operators: [nodeHeightSlideOp(), timesScalingOp({ logScaleBound: D }), upDownOp({ logScaleBound: D, strict: true })],
+      sampleInitial: () => new Map<string, StateSlot>(),
+    };
+    const rec: { moveType: string; logHR: number; accepted: boolean }[] = [];
+    const result = await runMCMC(h0, {
+      seed: SEED, numIterations: N, params: { sub: rm, indel: INDEL2 },
+      betaPower: 1, bandWidth: Infinity, thinning: 1, burnIn: 0, skipSampledHistoriesStorage: true,
+      // Every builtin explicitly 0 ⇒ only the Mode-2 term-ops run (Mode-1 moves write branch lengths
+      // directly and are invalid under the derived-length regime).
+      moveWeights: {
+        treeScale: 0, branchSlide: 0, alignSubtree: 0, alignBranch: 0, alignNode: 0, pruneGraft: 0,
+        pruneGraftAlign: 0, nni: 0, nniAlign: 0, reattachMtm: 0, sliceBranch: 0, slideNode: 0,
+      } as Record<string, number>,
+      resumeExtra: slots,
+      priorTerms: [constantCoalescentTerm({ neHyperRate: NE_RATE }), strictClockTerm({ logMean: M, logSd: SIGMA }), moves],
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      onProposal: (_a: any, _b: any, _iter: number, moveType: string, accepted: boolean, _c: any, _d: any, logHR?: number) => {
+        rec.push({ moveType, logHR: logHR ?? -Infinity, accepted });
+      },
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    } as any);
+    expect(rec.length).toBe(N);
+
+    const { q, pi } = qFlatAndPi(rm);
+    const ntArr = [...nodeTimes.entries()].map(([n, t]) => [n, t]);
+    const crArr = [...clockRates.entries()].map(([bk, r]) => { const [lo, hi] = parseBranch(bk); return [lo, hi, r]; });
+    const mode2Json = JSON.stringify({
+      root: R, node_times: ntArr, clock_rates: crArr, ne: NE0, sample_ne: true, ne_hyper_rate: NE_RATE,
+      clock_log_mean: M, clock_log_sd: SIGMA,
+      w_node_height: 1, w_times_scaling: 1, w_root_height: 0, w_up_down: 1, w_ne_gibbs: 1,
+      time_log_scale_bound: D, ud_log_scale_bound: D,
+    });
+    const args = [serializeHistory(h0), q, pi, INDEL2.lambda, INDEL2.mu, INDEL2.r, SEED, N,
+      0, 0, 0.1, 0, 0, 0, 0, 0,          // wts,wbs,bound,blPrior,indelH,wKappa,wRate,wR  (all builtin/indel 0)
+      0, 0, 0, 0.5,                      // wAlignBranch,wAlignNode,wAlignSubtree,subtreeExp
+      0, 2, Infinity, Infinity,          // wPruneGraft,maxRatio,maxSeqLen,maxBranchLen
+      0, 4, 1, 0,                        // wReattach,reattachK,pendantSigma,attachBeta
+      0, 0, true,                        // wNni,wNnia,realignOnly
+      '', '', '',                        // sub,gtr,gy94
+      new Uint32Array(0), new Uint32Array(0), // obsOff,obsFlat (canonical)
+      mode2Json];
+    const out = JSON.parse(mod.engine_move_chain!(...args)) as {
+      trace: { move_type: number; log_hr: number; accepted: boolean }[];
+      final_branch_lengths: [number, number, number][];
+      final_node_times: [number, number][] | null;
+      final_clock_rates: [number, number, number][] | null;
+      final_ne: number | null;
+    };
+    expect(out.trace.length).toBe(N);
+    // All Mode-2 moves are term-ops ⇒ the runner reports moveType 'termOperator' for every one; the
+    // engine reports the specific code (18 neGibbs / 19 nodeHeight / 20 timesScaling / 22 upDown), all
+    // mapped to 'termOperator'.  Selection correctness is caught transitively (a mis-selected op
+    // consumes different rng ⇒ accept/logHR/final-state diverge).
+    const mtName = (t: number) => (t === 0 ? 'treeScale' : t === 1 ? 'branchSlide' : 'termOperator');
+    let maxHR = 0, mtMismatch = 0, accMismatch = 0, nAcc = 0;
+    const codeCounts: Record<number, number> = {};
+    for (let i = 0; i < N; i++) {
+      codeCounts[out.trace[i].move_type] = (codeCounts[out.trace[i].move_type] ?? 0) + 1;
+      if (mtName(out.trace[i].move_type) !== rec[i].moveType) mtMismatch++;
+      if (out.trace[i].accepted !== rec[i].accepted) accMismatch++;
+      if (Number.isFinite(out.trace[i].log_hr) && Number.isFinite(rec[i].logHR)) maxHR = Math.max(maxHR, Math.abs(out.trace[i].log_hr - rec[i].logHR));
+      else if (Number.isFinite(out.trace[i].log_hr) !== Number.isFinite(rec[i].logHR)) accMismatch++;
+      if (out.trace[i].accepted) nAcc++;
+    }
+    // final node ages / clock rates / Ne vs the runner's finalExtra.
+    const tsNodeTimes = nodeTimesFromState(result.finalExtra)!;
+    const tsClockRates = clockRatesFromState(result.finalExtra)!;
+    const tsNe = (result.finalExtra.get('coalescent.Ne') as { value: number[] }).value[0];
+    let ntMismatch = 0;
+    for (const [n, t] of out.final_node_times!) if (tsNodeTimes.get(n) !== t) ntMismatch++;
+    let crMismatch = 0;
+    for (const [lo, hi, r] of out.final_clock_rates!) if (tsClockRates.get(makeBranchKey(lo, hi)) !== r) crMismatch++;
+    const neMismatch = out.final_ne !== tsNe ? 1 : 0;
+    // final branch lengths (derived) vs the runner.
+    let blMismatch = 0;
+    for (const [lo, hi, len] of out.final_branch_lengths) {
+      if (result.finalHistory.branchLength.get(makeBranchKey(lo, hi)) !== len) blMismatch++;
+    }
+    // eslint-disable-next-line no-console
+    console.log(`[Mode2 chain] N=${N} accepted=${nAcc} codes=${JSON.stringify(codeCounts)} mtMismatch=${mtMismatch} accMismatch=${accMismatch} maxHRΔ=${maxHR.toExponential(2)} ntMismatch=${ntMismatch} crMismatch=${crMismatch} neMismatch=${neMismatch} blMismatch=${blMismatch} tsNe=${tsNe.toFixed(6)} rustNe=${out.final_ne!.toFixed(6)}`);
+    expect(mtMismatch).toBe(0);      // all term-ops ⇒ 'termOperator'
+    expect(accMismatch).toBe(0);     // every accept decision matches (selection synced transitively)
+    expect(maxHR).toBeLessThan(1e-9);
+    expect(ntMismatch).toBe(0);      // final node ages bit-identical
+    expect(crMismatch).toBe(0);      // final clock rates bit-identical
+    expect(neMismatch).toBe(0);      // final Ne bit-identical (the Erlang neGibbs draw)
+    expect(blMismatch).toBe(0);      // final derived branch lengths bit-identical
+    expect(nAcc).toBeGreaterThan(0); // moves actually accept
+  });
 });

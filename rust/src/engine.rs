@@ -1129,6 +1129,245 @@ pub fn parse_gy94_model_json(s: &str) -> Option<Gy94Model> {
     serde_json::from_str::<Gy94ModelWire>(s).ok().map(|w| w.to_gy94_model())
 }
 
+// ============================================================================
+// Mode-2 (dated time-tree) — FOUNDATION increment (task #29).
+//
+// TS ("--time-tree") holds three state slots (`ts/tree-state.ts`): `tree.nodeTimes`
+// (node AGES, time-before-present), `tree.clockRates` (one rate per parent-edge,
+// canonical `BranchKey`), `tree.root` (the explicit root). Branch length is DERIVED
+// (never stored): `B_n = clockRate_n · (t_parent − t_n)` (`deriveBranchLengths`,
+// `tree-state.ts:154`). The Felsenstein/indel likelihood reads `history.branchLength`
+// directly, so every Mode-2 move re-derives it from the proposed times/rates.
+//
+// This increment ports: the state + derivation, the DEFAULT tree prior (constant-Ne
+// coalescent + Ne-Gibbs, `ts/timetree/coalescent.ts`), the STRICT clock lognormal
+// prior (`ts/timetree/clocks.ts`), and the core dated moves nodeHeightSlide /
+// timesScaling / rootHeightSlide / upDown(strict) (`ts/timetree/moves.ts`). Bundled
+// into ONE `mode2_json` wasm arg (empty ⇒ Mode-1, byte-identical); future increments
+// (other tree priors, UCLN, timeValidSlide, tip-dating, calibration) EXTEND the JSON,
+// not the positional args. DEFERRED per the spec: those + the 10 other tree priors.
+// ============================================================================
+
+/// Wire form of the Mode-2 config + initial state (JSON across the wasm boundary).
+#[derive(Clone, serde::Deserialize)]
+pub struct Mode2Wire {
+    pub root: Node,
+    /// (node, age) — leaves at 0 unless tip-dated; root oldest.
+    pub node_times: Vec<(Node, f64)>,
+    /// (a, b, rate) — one per parent-edge; keyed canonical.
+    pub clock_rates: Vec<(Node, Node, f64)>,
+    /// Coalescent effective size (resident; resampled by neGibbs when sample_ne).
+    pub ne: f64,
+    /// true ⇒ constantCoalescentTerm (sampled Ne, + neHyperLogPrior + the neGibbs op);
+    /// false ⇒ constantCoalescentTermFixedNe (no Ne prior, no neGibbs op).
+    pub sample_ne: bool,
+    /// `1/Ne ~ Exp(ne_hyper_rate)` hyperprior rate (used only when sample_ne).
+    pub ne_hyper_rate: f64,
+    /// Strict clock lognormal(M, σ) on the single shared rate ρ.
+    pub clock_log_mean: f64,
+    pub clock_log_sd: f64,
+    /// Per-move selection weights (0 ⇒ that term-op is absent from the pool).
+    pub w_node_height: f64,
+    pub w_times_scaling: f64,
+    pub w_root_height: f64,
+    pub w_up_down: f64,
+    pub w_ne_gibbs: f64,
+    /// logScaleBound D for timesScaling / rootHeightSlide (the timeTreeMovesTerm opts).
+    pub time_log_scale_bound: f64,
+    /// logScaleBound D for upDown (the timeTreeRateMovesTerm opts).
+    pub ud_log_scale_bound: f64,
+}
+
+/// Resident Mode-2 state (the source of truth; `history.branch_length` is derived from it).
+#[derive(Clone)]
+pub struct Mode2State {
+    pub root: Node,
+    pub node_times: FxHashMap<Node, f64>,
+    pub clock_rates: FxHashMap<BranchKey, f64>,
+    pub ne: f64,
+    pub sample_ne: bool,
+    pub ne_hyper_rate: f64,
+    pub clock_log_mean: f64,
+    pub clock_log_sd: f64,
+    pub w_node_height: f64,
+    pub w_times_scaling: f64,
+    pub w_root_height: f64,
+    pub w_up_down: f64,
+    pub w_ne_gibbs: f64,
+    pub time_log_scale_bound: f64,
+    pub ud_log_scale_bound: f64,
+}
+
+pub fn parse_mode2_json(s: &str) -> Option<Mode2State> {
+    if s.is_empty() {
+        return None;
+    }
+    let w: Mode2Wire = serde_json::from_str(s).ok()?;
+    let mut node_times = FxHashMap::default();
+    for &(n, t) in &w.node_times {
+        node_times.insert(n, t);
+    }
+    let mut clock_rates = FxHashMap::default();
+    for &(a, b, rate) in &w.clock_rates {
+        clock_rates.insert(make_branch_key(a, b), rate);
+    }
+    Some(Mode2State {
+        root: w.root,
+        node_times,
+        clock_rates,
+        ne: w.ne,
+        sample_ne: w.sample_ne,
+        ne_hyper_rate: w.ne_hyper_rate,
+        clock_log_mean: w.clock_log_mean,
+        clock_log_sd: w.clock_log_sd,
+        w_node_height: w.w_node_height,
+        w_times_scaling: w.w_times_scaling,
+        w_root_height: w.w_root_height,
+        w_up_down: w.w_up_down,
+        w_ne_gibbs: w.w_ne_gibbs,
+        time_log_scale_bound: w.time_log_scale_bound,
+        ud_log_scale_bound: w.ud_log_scale_bound,
+    })
+}
+
+/// Port of `ts/tree-state.ts deriveBranchLengths`: `B_n = clockRate_n·(t_parent − t_n)`
+/// for every non-root node, keyed by the canonical parent-edge `BranchKey`. The parent
+/// orientation comes from the EXPLICIT `root` (NOT `canonical_root`).
+fn derive_branch_lengths_into(
+    node_times: &FxHashMap<Node, f64>,
+    clock_rates: &FxHashMap<BranchKey, f64>,
+    tree: &Tree,
+    root: Node,
+    out: &mut FxHashMap<BranchKey, f64>,
+) {
+    let dir = directed_topology(tree, root);
+    out.clear();
+    for &n in get_tree_nodes(tree).iter() {
+        if n == root {
+            continue;
+        }
+        let p = *dir.parent.get(&n).expect("deriveBranchLengths: non-root node has no parent");
+        let bk = make_branch_key(n, p);
+        let rate = *clock_rates.get(&bk).unwrap_or(&0.0);
+        let tp = *node_times.get(&p).unwrap_or(&0.0);
+        let tn = *node_times.get(&n).unwrap_or(&0.0);
+        out.insert(bk, rate * (tp - tn));
+    }
+}
+
+/// Port of `ts/timetree/coalescent.ts coalescentIntervals` — the heterochronous merged
+/// sampling+coalescence timeline. Returns `(N leaves, S = Σ_i C(k_i,2)·w_i)` accumulated
+/// in EVENT order (bit-identity-critical). Leaf (degree ≤ 1) = sampling(+1), internal =
+/// coalescence(−1); sort by (age asc, then delta desc); `prev = events[0].age`; over
+/// `[prev, e.age]` add `C(k,2)·w` only if `e.age > prev`; then `k += delta`, `prev = e.age`.
+fn coalescent_intervals(tree: &Tree, node_times: &FxHashMap<Node, f64>) -> (usize, f64) {
+    let mut n_leaves = 0usize;
+    let mut events: Vec<(f64, i32)> = Vec::new();
+    for &node in get_tree_nodes(tree).iter() {
+        let t = *node_times.get(&node).expect("coalescent: missing age for node");
+        if degree(node, tree) <= 1 {
+            n_leaves += 1;
+            events.push((t, 1)); // sampling
+        } else {
+            events.push((t, -1)); // coalescence
+        }
+    }
+    // Stable sort (JS Array.sort is stable) by age asc, then delta desc (+1 before −1 at ties).
+    events.sort_by(|a, b| {
+        a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal).then(b.1.cmp(&a.1))
+    });
+    let mut k: i64 = 0;
+    let mut prev = if events.is_empty() { 0.0 } else { events[0].0 };
+    let mut s = 0.0f64;
+    for &(age, delta) in &events {
+        if age > prev {
+            let w = age - prev;
+            let kk = k as f64;
+            s += kk * (kk - 1.0) / 2.0 * w; // C(k,2)·w
+        }
+        k += delta as i64;
+        prev = age;
+    }
+    (n_leaves, s)
+}
+
+/// Port of `coalescentLogDensityFromS`: `−(N−1)·ln(Ne) − S/Ne`, `−∞` guards on Ne≤0 / S<0.
+fn coalescent_log_density(n: usize, ne: f64, s: f64) -> f64 {
+    if !(ne > 0.0) || !ne.is_finite() {
+        return f64::NEG_INFINITY;
+    }
+    if !(s >= 0.0) || !s.is_finite() {
+        return f64::NEG_INFINITY;
+    }
+    -(n as f64 - 1.0) * ne.dln() - s / ne
+}
+
+/// Port of `neHyperLogPrior`: `1/Ne ~ Exp(rate)` (Jacobian 1/Ne²): `ln(rate) − rate/Ne − 2·ln(Ne)`.
+fn ne_hyper_log_prior(ne: f64, rate: f64) -> f64 {
+    if !(ne > 0.0) || !ne.is_finite() {
+        return f64::NEG_INFINITY;
+    }
+    rate.dln() - rate / ne - 2.0 * ne.dln()
+}
+
+/// Port of `ts/timetree/clocks.ts lognormalLogDensity`: `log x ~ N(M, σ²)` ⇒
+/// `−ln(x) − ln(σ) − ½ln(2π) − ½·((ln x − M)/σ)²`. Exact TS op order.
+fn lognormal_log_density(x: f64, m: f64, sigma: f64) -> f64 {
+    if !(x > 0.0) || !(sigma > 0.0) {
+        return f64::NEG_INFINITY;
+    }
+    let log_sqrt_2pi = 0.5 * (2.0 * std::f64::consts::PI).dln();
+    let z = (x.dln() - m) / sigma;
+    -x.dln() - sigma.dln() - log_sqrt_2pi - 0.5 * z * z
+}
+
+/// Port of `ts/timetree/clocks.ts commonClockRate`: the single shared strict rate, reading
+/// the FIRST entry (the runner asserts all-equal; the engine's strict moves keep them equal
+/// by construction, so reading the first is sufficient and avoids a spurious ULP tie-check).
+fn common_clock_rate(clock_rates: &FxHashMap<BranchKey, f64>) -> f64 {
+    *clock_rates.values().next().expect("strictClock: tree.clockRates is empty")
+}
+
+/// Port of `ts/timetree/moves.ts timeOrderValid`: every non-root node strictly younger
+/// than its parent (`t_parent > t_n`). Used by the scale-about-origin moves' `−∞` guard.
+fn time_order_valid(node_times: &FxHashMap<Node, f64>, dir: &Directed, root: Node, tree: &Tree) -> bool {
+    for &n in get_tree_nodes(tree).iter() {
+        if n == root {
+            continue;
+        }
+        let p = *dir.parent.get(&n).unwrap();
+        let tp = *node_times.get(&p).unwrap();
+        let tn = *node_times.get(&n).unwrap();
+        if !(tp > tn) {
+            return false;
+        }
+    }
+    true
+}
+
+/// Non-root internal nodes (degree > 1, ≠ root), canonical ascending id order — the
+/// nodeHeightSlide candidate list (`ts/timetree/moves.ts nonRootInternalNodes`).
+fn non_root_internal_nodes(tree: &Tree, root: Node) -> Vec<Node> {
+    get_tree_nodes(tree)
+        .into_iter()
+        .filter(|&n| n != root && degree(n, tree) > 1)
+        .collect()
+}
+
+/// The full Mode-2 prior = the runner's `sumPrior` for a coalescent + strict-clock chain:
+/// `coalescentLogDensityFromS(S,N,Ne) + [neHyperLogPrior(Ne) if sampled] + lognormal(ρ,M,σ)`.
+/// (timeTreeMovesTerm.logProb = 0.) Order matches TS priorTerms = [coalescent, strictClock, moves].
+fn mode2_log_prior(m2: &Mode2State, tree: &Tree) -> f64 {
+    let (n, s) = coalescent_intervals(tree, &m2.node_times);
+    let mut p = coalescent_log_density(n, m2.ne, s);
+    if m2.sample_ne {
+        p += ne_hyper_log_prior(m2.ne, m2.ne_hyper_rate);
+    }
+    let rho = common_clock_rate(&m2.clock_rates);
+    p += lognormal_log_density(rho, m2.clock_log_mean, m2.clock_log_sd);
+    p
+}
+
 /// `logSub` on an already-built `History` (the chain reuses this without
 /// re-deserializing each iteration).
 fn log_sub_history(h: &History, q_row_major: &[f64], pi: &[f64], table: &ObsTable) -> f64 {
@@ -5716,6 +5955,12 @@ pub struct MoveChainOut {
     /// final-state parity vs the runner's history (sequence content + tree structure).
     pub final_seqs: Vec<(Node, Vec<u32>)>,
     pub final_edges: Vec<[Node; 2]>,
+    /// Mode-2 final resident state (`None` in Mode-1): node ages `(node, age)` sorted by node,
+    /// per-edge clock rates `(lo, hi, rate)` sorted by branch key, and the coalescent Ne — for
+    /// parity vs the runner's `tree.nodeTimes` / `tree.clockRates` / `coalescent.Ne` slots.
+    pub final_node_times: Option<Vec<(Node, f64)>>,
+    pub final_clock_rates: Option<Vec<(Node, Node, f64)>>,
+    pub final_ne: Option<f64>,
 }
 
 /// A RESIDENT engine state — `History` + RNG + model params + the current logL — kept
@@ -5807,6 +6052,11 @@ pub struct EngineState {
     /// exact-symbol broadcast (single-state per class) ⇒ byte-identical to the pre-IUPAC engine.  Passed
     /// (immutably) into every move's proposal/likelihood peel via `run_move`.
     obs_table: ObsTable,
+    /// Mode-2 (dated time-tree) state: node ages + per-edge clock rates + root + the coalescent/
+    /// strict-clock config + the dated-move weights. `Some` ⇒ `history.branch_length` is DERIVED
+    /// from it (`derive_branch_lengths_into`) and the dated term-ops (nodeHeightSlide/timesScaling/
+    /// rootHeightSlide/upDown/neGibbs) run; `None` ⇒ Mode-1 (byte-identical to the pre-Mode-2 engine).
+    mode2: Option<Mode2State>,
 }
 
 impl EngineState {
@@ -5820,10 +6070,16 @@ impl EngineState {
         max_internal_seq_len_ratio: f64, max_seq_length: f64, max_branch_length: f64,
         w_reattach_mtm: f64, reattach_k: usize, pendant_sigma: f64, attach_likelihood: Option<f64>,
         w_nni: f64, w_nnia: f64, realign_only_when_necessary: bool, sub: SubModel,
-        gtr: Option<GtrModel>, gy94: Option<Gy94Model>, obs_table: ObsTable,
+        gtr: Option<GtrModel>, gy94: Option<Gy94Model>, obs_table: ObsTable, mode2: Option<Mode2State>,
     ) -> Self {
         assert!(!(gtr.is_some() && gy94.is_some()), "engine: gtr and gy94 are mutually exclusive (both own the substitution generator)");
-        let history = History::from_data(d);
+        let mut history = History::from_data(d);
+        // Mode-2 (dated): branch lengths are DERIVED from node ages × clock rates (the source of
+        // truth), overwriting the (redundant) input branch_length so cur_ll + every move score the
+        // derived lengths.  Mode-1 (mode2 = None) leaves the input branch_length untouched.
+        if let Some(m2) = &mode2 {
+            derive_branch_lengths_into(&m2.node_times, &m2.clock_rates, &history.tree, m2.root, &mut history.branch_length);
+        }
         // A GTR/GY94 chain OWNS the substitution model: the resident q/pi are DERIVED from the initial
         // params (the fixed input q/pi are ignored), rebuilt on every accepted param move.  GTR rebuilds
         // both q and pi (freq is sampled); GY94 rebuilds only q (pi = normalized codon_freqs is fixed).
@@ -5874,6 +6130,7 @@ impl EngineState {
             gtr,
             gy94,
             obs_table,
+            mode2,
         }
     }
 
@@ -5986,7 +6243,7 @@ impl EngineState {
     /// indel slides read the per-axis adaptive `indel_sigma`; [`Self::step`] does the window/adapt.
     fn run_move(&mut self) -> (u8, f64, bool) {
         let EngineState {
-            history, rng, q, pi, scorer_q, scorer_pi, lambda, mu, r, cur_ll, log_scale_bound, w_tree_scale, w_branch_slide, bl_prior_rate, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, w_reattach_mtm, reattach_k, pendant_sigma, attach_likelihood, w_nni, w_nnia, realign_only_when_necessary, caps, indel_sigma, iter: _, indel_window: _, sub, gtr, gy94, obs_table,
+            history, rng, q, pi, scorer_q, scorer_pi, lambda, mu, r, cur_ll, log_scale_bound, w_tree_scale, w_branch_slide, bl_prior_rate, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, w_reattach_mtm, reattach_k, pendant_sigma, attach_likelihood, w_nni, w_nnia, realign_only_when_necessary, caps, indel_sigma, iter: _, indel_window: _, sub, gtr, gy94, obs_table, mode2,
         } = self;
         let caps = *caps;
         let (reattach_k, pendant_sigma) = (*reattach_k, *pendant_sigma);
@@ -6032,11 +6289,19 @@ impl EngineState {
         // GY94 override, else current.  (The TARGET `new_ll` inside each move always uses the current `q`.)
         // For DNA/protein/base and +Γ (base generator not sampled) `scorer_q == q`, so this is a no-op there.
         let (prop_q, prop_pi): (&[f64], &[f64]) = if gy94.is_some() { (scorer_q, scorer_pi) } else { (q, pi) };
+        // Mode-2 dated term-ops: present ⟺ the chain is Mode-2 (mode2 = Some).  Pool order (TS
+        // priorTerms = [coalescent, strictClock, timeTreeMovesTerm, timeTreeRateMovesTerm]):
+        // coalescent.NeGibbs(18, only when sample_ne) FIRST, then nodeHeightSlide(19) / timesScaling(20)
+        // / rootHeightSlide(21) (timeTreeMovesTerm), then upDown(22) (timeTreeRateMovesTerm).
+        let (m2_ne_gibbs, m2_node_height, m2_times_scaling, m2_root_height, m2_up_down): (f64, f64, f64, f64, f64) = match mode2.as_ref() {
+            Some(m2) => (if m2.sample_ne { m2.w_ne_gibbs } else { 0.0 }, m2.w_node_height, m2.w_times_scaling, m2.w_root_height, m2.w_up_down),
+            None => (0.0, 0.0, 0.0, 0.0, 0.0),
+        };
         // Total weight + the selection draw, then accumulate in selectMove order: alignSubtree (wAS)
         // first, then alignBranch (wAB), alignNode (wAN), pruneGraft (wPG), treeScale (wTS), branchSlide
         // (wBS), reattachMtm (wSPM — after wBS per the runner's selectMove), term-ops (indel κ/rate/r,
         // then the +I pInvSlide + +Γ alphaSlide, then GTR exch/freq, then GY94 ω/κ, in term-declaration order).
-        let total = *w_align_subtree + *w_align_branch + *w_align_node + *w_prune_graft + w_nnia + w_nni + *w_tree_scale + *w_branch_slide + *w_reattach_mtm + w_kappa + w_rate + w_r + w_pinv + w_alpha + w_exch + w_freq + w_omega + w_kappa_gy;
+        let total = *w_align_subtree + *w_align_branch + *w_align_node + *w_prune_graft + w_nnia + w_nni + *w_tree_scale + *w_branch_slide + *w_reattach_mtm + w_kappa + w_rate + w_r + w_pinv + w_alpha + w_exch + w_freq + w_omega + w_kappa_gy + m2_ne_gibbs + m2_node_height + m2_times_scaling + m2_root_height + m2_up_down;
         let sel = rng.random() * total;
         let mut acc_w = *w_align_subtree;
         if sel < acc_w {
@@ -6135,6 +6400,30 @@ impl EngineState {
             term_axes.push((16, w_omega));
             if sample_kappa_gy {
                 term_axes.push((17, w_kappa_gy));
+            }
+        }
+        if let Some(m2) = mode2.as_ref() {
+            // Mode-2 dated term-ops, priorTerms order [coalescent, strictClock, timeTreeMovesTerm,
+            // timeTreeRateMovesTerm]: coalescent.NeGibbs(18) FIRST (only when the coalescent term is the
+            // sampled-Ne variant), then nodeHeightSlide(19)/timesScaling(20)/rootHeightSlide(21), then
+            // upDown(22).  Pooled by WEIGHT>0 — a weight-0 op is never selected and the fall-through is
+            // measure-zero (rng ∈ [0,1)), so this is bit-identical to TS's presence-pooling for the
+            // selection SEQUENCE, and lets the config include/omit each op (e.g. a moves-term with no
+            // rootHeightSlide sets w_root_height=0).
+            if m2.sample_ne && m2.w_ne_gibbs > 0.0 {
+                term_axes.push((18, m2.w_ne_gibbs));
+            }
+            if m2.w_node_height > 0.0 {
+                term_axes.push((19, m2.w_node_height));
+            }
+            if m2.w_times_scaling > 0.0 {
+                term_axes.push((20, m2.w_times_scaling));
+            }
+            if m2.w_root_height > 0.0 {
+                term_axes.push((21, m2.w_root_height));
+            }
+            if m2.w_up_down > 0.0 {
+                term_axes.push((22, m2.w_up_down));
             }
         }
         // Fall-through default = the last pooled term-op (reached only when term-op mass is nonzero,
@@ -6383,7 +6672,167 @@ impl EngineState {
                 }
                 (17, log_accept, accepted)
             }
-            _ => unreachable!("term-op axis must be 2/3/4 (indel), 12/13 (+I/+Γ), 14/15 (GTR exch/freq), or 16/17 (GY94 ω/κ)"),
+            18 => {
+                // coalescent.NeGibbs (ts/timetree/coalescent.ts NeGibbsOperator): kind:'gibbs' — draws
+                // x = 1/Ne ~ Gamma(N, S+neHyperRate) (Erlang) then Ne = 1/x, accepts DETERMINISTICALLY
+                // (NO accept draw).  N propose draws (+ rare u≤0 retries), matching TS EXACTLY.  Ne is a
+                // prior-only param ⇒ the likelihood is unchanged (cur_ll untouched); only mode2.ne moves.
+                // cur_prior (old Ne) before the draw; the likelihood is Ne-INDEPENDENT (Ne is a prior
+                // param, the history is unchanged) ⇒ ΔLL = 0 exactly, so the runner's reported logAccept
+                // = op(0) + (newLL−curLL=0) + (newPrior−curPrior) = the coalescent+neHyper prior change.
+                let cur_prior = mode2_log_prior(mode2.as_ref().unwrap(), &history.tree);
+                let (n_leaves, s) = {
+                    let m2 = mode2.as_ref().unwrap();
+                    coalescent_intervals(&history.tree, &m2.node_times)
+                };
+                let beta = s + mode2.as_ref().unwrap().ne_hyper_rate;
+                let mut logprod = 0.0f64;
+                for _ in 0..n_leaves {
+                    let mut u = rng.random();
+                    while u <= 0.0 {
+                        u = rng.random();
+                    }
+                    logprod += u.dln();
+                }
+                let x = -logprod / beta;
+                mode2.as_mut().unwrap().ne = 1.0 / x;
+                let new_prior = mode2_log_prior(mode2.as_ref().unwrap(), &history.tree);
+                (18, new_prior - cur_prior, true) // gibbs: deterministic accept; report the prior-change logHR
+            }
+            19 | 20 | 21 | 22 => {
+                // Mode-2 dated MH structural moves (ts/timetree/moves.ts).  Each: draw the proposal (in
+                // the EXACT TS rng order), build proposed node_times (+ rates for upDown), re-derive the
+                // branch lengths, then the runner's term-op accept: logHR = op + (newLL − curLL) +
+                // (newPrior − curPrior).  newPrior/curPrior = mode2_log_prior (coalescent + strict clock);
+                // newLL re-scores the derived lengths (upDown's ×s/÷s cancels only to ULP, so it too is
+                // re-derived + re-scored — matching TS which re-derives via deriveBranchLengths).
+                let m2 = mode2.as_ref().unwrap().clone();
+                let tree_root = m2.root;
+                let dir = directed_topology(&history.tree, tree_root);
+                let mut m2_new = m2.clone();
+                let mut op_log_hr = 0.0f64;
+                let mut is_noop = false;
+                match axis {
+                    19 => {
+                        // nodeHeightSlide: candidates = non-root internal nodes (canonical asc). Empty ⇒
+                        // no-op (0 propose draws). Else pick m (1 draw), tNew = lo + rng·(hi−lo) (1 draw).
+                        let candidates = non_root_internal_nodes(&history.tree, tree_root);
+                        if candidates.is_empty() {
+                            is_noop = true;
+                        } else {
+                            let idx = (rng.random() * candidates.len() as f64).floor() as usize;
+                            let node_m = candidates[idx];
+                            let lo = dir
+                                .children
+                                .get(&node_m)
+                                .unwrap()
+                                .iter()
+                                .map(|c| *m2.node_times.get(c).unwrap())
+                                .fold(f64::NEG_INFINITY, f64::max);
+                            let p = *dir.parent.get(&node_m).unwrap();
+                            let hi = *m2.node_times.get(&p).unwrap();
+                            let t_new = lo + rng.random() * (hi - lo);
+                            m2_new.node_times.insert(node_m, t_new);
+                            op_log_hr = 0.0;
+                        }
+                    }
+                    20 => {
+                        // timesScaling: δ=(rng·2−1)·D (1 draw); scale internal ages ×s; logHR = kUp·δ;
+                        // out-of-support (tip-dating) ⇒ −∞.
+                        let d = m2.time_log_scale_bound;
+                        let delta = (rng.random() * 2.0 - 1.0) * d;
+                        let s = delta.dexp();
+                        let mut k_up = 0.0f64;
+                        for &n in get_tree_nodes(&history.tree).iter() {
+                            if degree(n, &history.tree) <= 1 {
+                                continue;
+                            }
+                            let t = *m2.node_times.get(&n).unwrap();
+                            m2_new.node_times.insert(n, t * s);
+                            k_up += 1.0;
+                        }
+                        if !time_order_valid(&m2_new.node_times, &dir, tree_root, &history.tree) {
+                            op_log_hr = f64::NEG_INFINITY;
+                        } else {
+                            op_log_hr = k_up * delta;
+                        }
+                    }
+                    21 => {
+                        // rootHeightSlide: h = t_root − maxChildAge; if kids empty OR h≤0 ⇒ no-op (NO δ
+                        // draw). Else δ=(rng·2−1)·D (1 draw); t_root' = maxChildAge + h·e^δ; logHR = δ.
+                        let kids = dir.children.get(&tree_root).cloned().unwrap_or_default();
+                        if kids.is_empty() {
+                            is_noop = true;
+                        } else {
+                            let max_child_age = kids
+                                .iter()
+                                .map(|c| *m2.node_times.get(c).unwrap())
+                                .fold(f64::NEG_INFINITY, f64::max);
+                            let t_root = *m2.node_times.get(&tree_root).unwrap();
+                            let h = t_root - max_child_age;
+                            if !(h > 0.0) {
+                                is_noop = true;
+                            } else {
+                                let d = m2.time_log_scale_bound;
+                                let delta = (rng.random() * 2.0 - 1.0) * d;
+                                m2_new.node_times.insert(tree_root, max_child_age + h * delta.dexp());
+                                op_log_hr = delta;
+                            }
+                        }
+                    }
+                    _ => {
+                        // upDown (strict): δ=(rng·2−1)·D (1 draw); internal ages ×s, ALL rates ÷s;
+                        // kDown = 1 (strict) ⇒ logHR = (kUp − 1)·δ; out-of-support ⇒ −∞.
+                        let d = m2.ud_log_scale_bound;
+                        let delta = (rng.random() * 2.0 - 1.0) * d;
+                        let s = delta.dexp();
+                        let mut k_up = 0.0f64;
+                        for &n in get_tree_nodes(&history.tree).iter() {
+                            if degree(n, &history.tree) <= 1 {
+                                continue;
+                            }
+                            let t = *m2.node_times.get(&n).unwrap();
+                            m2_new.node_times.insert(n, t * s);
+                            k_up += 1.0;
+                        }
+                        if !time_order_valid(&m2_new.node_times, &dir, tree_root, &history.tree) {
+                            op_log_hr = f64::NEG_INFINITY;
+                        } else {
+                            for (_bk, rate) in m2_new.clock_rates.iter_mut() {
+                                *rate /= s;
+                            }
+                            let k_down = 1.0; // strict clock: the shared rate is ONE coordinate (κ↓=1)
+                            op_log_hr = (k_up - k_down) * delta;
+                        }
+                    }
+                }
+                if is_noop {
+                    // Identity no-op (still an MH op ⇒ still consumes the accept draw): logHR 0, no change.
+                    let accept_draw = rng.random().dln();
+                    let accepted = accept_draw < 0.0 && respects_length_cap(history, &caps);
+                    (axis, 0.0, accepted)
+                } else {
+                    // cur_prior on the CURRENT state (borrows history.tree immutably) BEFORE the bl write.
+                    let cur_prior = mode2_log_prior(&m2, &history.tree);
+                    // Re-derive the proposed branch lengths into the resident history (disjoint field
+                    // borrow: history.tree immut + history.branch_length mut).
+                    derive_branch_lengths_into(&m2_new.node_times, &m2_new.clock_rates, &history.tree, tree_root, &mut history.branch_length);
+                    let new_prior = mode2_log_prior(&m2_new, &history.tree);
+                    let new_ll = engine_likelihood(history, q, pi, *lambda, *mu, *r, sub_snap.mix, obs_table);
+                    let log_accept = op_log_hr + (new_ll - *cur_ll) + (new_prior - cur_prior);
+                    let accept_draw = rng.random().dln();
+                    let accepted = accept_draw < log_accept && respects_length_cap(history, &caps);
+                    if accepted {
+                        *cur_ll = new_ll;
+                        *mode2 = Some(m2_new);
+                    } else {
+                        // revert the resident branch lengths to the (unchanged) current state.
+                        derive_branch_lengths_into(&m2.node_times, &m2.clock_rates, &history.tree, tree_root, &mut history.branch_length);
+                    }
+                    (axis, log_accept, accepted)
+                }
+            }
+            _ => unreachable!("term-op axis must be 2/3/4 (indel), 12/13 (+I/+Γ), 14/15 (GTR exch/freq), 16/17 (GY94 ω/κ), or 18-22 (Mode-2 dated)"),
         }
     }
 
@@ -6421,9 +6870,9 @@ pub fn engine_move_chain(
     max_internal_seq_len_ratio: f64, max_seq_length: f64, max_branch_length: f64,
     w_reattach_mtm: f64, reattach_k: usize, pendant_sigma: f64, attach_likelihood: Option<f64>,
     w_nni: f64, w_nnia: f64, realign_only_when_necessary: bool, sub: SubModel, gtr: Option<GtrModel>,
-    gy94: Option<Gy94Model>, obs_table: ObsTable,
+    gy94: Option<Gy94Model>, obs_table: ObsTable, mode2: Option<Mode2State>,
 ) -> MoveChainOut {
-    let mut s = EngineState::new(d, q_row_major, pi, lambda, mu, r, seed, log_scale_bound, w_tree_scale, w_branch_slide, bl_prior_rate, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, max_internal_seq_len_ratio, max_seq_length, max_branch_length, w_reattach_mtm, reattach_k, pendant_sigma, attach_likelihood, w_nni, w_nnia, realign_only_when_necessary, sub, gtr, gy94, obs_table);
+    let mut s = EngineState::new(d, q_row_major, pi, lambda, mu, r, seed, log_scale_bound, w_tree_scale, w_branch_slide, bl_prior_rate, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, max_internal_seq_len_ratio, max_seq_length, max_branch_length, w_reattach_mtm, reattach_k, pendant_sigma, attach_likelihood, w_nni, w_nnia, realign_only_when_necessary, sub, gtr, gy94, obs_table, mode2);
     let mut trace = Vec::with_capacity(n);
     for _ in 0..n {
         let (move_type, log_hr, accepted) = s.step();
@@ -6445,7 +6894,17 @@ pub fn engine_move_chain(
     final_seqs.sort_unstable_by_key(|&(n, _)| n);
     let mut final_edges: Vec<[Node; 2]> = s.history.tree.iter().map(|&bk| { let (a, b) = parse_branch(bk); [a, b] }).collect();
     final_edges.sort_unstable();
-    MoveChainOut { trace, final_branch_lengths: s.branch_lengths_sorted(), final_indel_rates: [s.lambda, s.mu, s.r], final_pairwise, final_sub_mix: [s.sub.mix.p_inv, s.sub.mix.gamma_alpha], final_gtr, final_gy94, final_seqs, final_edges }
+    let (final_node_times, final_clock_rates, final_ne) = match &s.mode2 {
+        Some(m2) => {
+            let mut nt: Vec<(Node, f64)> = m2.node_times.iter().map(|(&n, &t)| (n, t)).collect();
+            nt.sort_unstable_by_key(|&(n, _)| n);
+            let mut cr: Vec<(Node, Node, f64)> = m2.clock_rates.iter().map(|(&bk, &rate)| { let (lo, hi) = parse_branch(bk); (lo, hi, rate) }).collect();
+            cr.sort_unstable_by_key(|&(a, b, _)| (a, b));
+            (Some(nt), Some(cr), Some(m2.ne))
+        }
+        None => (None, None, None),
+    };
+    MoveChainOut { trace, final_branch_lengths: s.branch_lengths_sorted(), final_indel_rates: [s.lambda, s.mu, s.r], final_pairwise, final_sub_mix: [s.sub.mix.p_inv, s.sub.mix.gamma_alpha], final_gtr, final_gy94, final_seqs, final_edges, final_node_times, final_clock_rates, final_ne }
 }
 
 #[cfg(test)]
@@ -6629,7 +7088,7 @@ mod tests {
             }
         }
         let pi = vec![0.25; a];
-        let out = engine_move_chain(&d, &q, &pi, 0.05, 0.06, 0.4, 999, 200, 1.0, 1.0, 0.1, None, None, 0.0, 0.0, 0.0, 0.5, 0.0, f64::INFINITY, f64::INFINITY, f64::INFINITY, 0.0, 4, 1.0, None, 0.0, 0.0, true, SubModel::none(), None, None, ObsTable::default());
+        let out = engine_move_chain(&d, &q, &pi, 0.05, 0.06, 0.4, 999, 200, 1.0, 1.0, 0.1, None, None, 0.0, 0.0, 0.0, 0.5, 0.0, f64::INFINITY, f64::INFINITY, f64::INFINITY, 0.0, 4, 1.0, None, 0.0, 0.0, true, SubModel::none(), None, None, ObsTable::default(), None);
         assert_eq!(out.trace.len(), 200);
         let n_acc = out.trace.iter().filter(|t| t.accepted).count();
         assert!(n_acc > 0 && n_acc < 200, "trajectory should accept AND reject (got {n_acc}/200)");
@@ -6643,7 +7102,7 @@ mod tests {
         // With an Exp(rate) per-branch length prior the chain still runs a valid native
         // trajectory (the prior shortens branches ⇒ a different accept path), and the
         // prior term is exactly `Σ_b [ln(rate) − rate·ℓ_b]`.
-        let out_bl = engine_move_chain(&d, &q, &pi, 0.05, 0.06, 0.4, 999, 200, 1.0, 1.0, 0.1, Some(10.0), None, 0.0, 0.0, 0.0, 0.5, 0.0, f64::INFINITY, f64::INFINITY, f64::INFINITY, 0.0, 4, 1.0, None, 0.0, 0.0, true, SubModel::none(), None, None, ObsTable::default());
+        let out_bl = engine_move_chain(&d, &q, &pi, 0.05, 0.06, 0.4, 999, 200, 1.0, 1.0, 0.1, Some(10.0), None, 0.0, 0.0, 0.0, 0.5, 0.0, f64::INFINITY, f64::INFINITY, f64::INFINITY, 0.0, 4, 1.0, None, 0.0, 0.0, true, SubModel::none(), None, None, ObsTable::default(), None);
         let n_acc_bl = out_bl.trace.iter().filter(|t| t.accepted).count();
         assert!(n_acc_bl > 0 && n_acc_bl < 200, "bl-prior trajectory degenerate ({n_acc_bl}/200)");
         for &(_, _, l) in &out_bl.final_branch_lengths {
@@ -6683,7 +7142,7 @@ mod tests {
         let pi = vec![0.25; a];
         let indel = Some(IndelMoveCfg { h: 1.0, w_kappa: 1.0, w_rate: 1.0, w_r: 1.0 });
         // λ<μ start (κ=0.8), so the prior support is satisfied at init.
-        let out = engine_move_chain(&d, &q, &pi, 0.08, 0.10, 0.4, 314, 300, 1.0, 1.0, 0.1, None, indel, 0.0, 0.0, 0.0, 0.5, 0.0, f64::INFINITY, f64::INFINITY, f64::INFINITY, 0.0, 4, 1.0, None, 0.0, 0.0, true, SubModel::none(), None, None, ObsTable::default());
+        let out = engine_move_chain(&d, &q, &pi, 0.08, 0.10, 0.4, 314, 300, 1.0, 1.0, 0.1, None, indel, 0.0, 0.0, 0.0, 0.5, 0.0, f64::INFINITY, f64::INFINITY, f64::INFINITY, 0.0, 4, 1.0, None, 0.0, 0.0, true, SubModel::none(), None, None, ObsTable::default(), None);
         assert_eq!(out.trace.len(), 300);
         // all five move types are reachable; the three indel axes actually fired.
         for mt in [2u8, 3, 4] {
@@ -6730,7 +7189,7 @@ mod tests {
         }
         let pi = vec![0.25; a];
         // w_align_branch = 1, all other move weights 0 ⇒ every step is alignBranch.
-        let out = engine_move_chain(&d, &q, &pi, 0.05, 0.06, 0.4, 424242, 150, 0.0, 0.0, 0.1, None, None, 1.0, 0.0, 0.0, 0.5, 0.0, f64::INFINITY, f64::INFINITY, f64::INFINITY, 0.0, 4, 1.0, None, 0.0, 0.0, true, SubModel::none(), None, None, ObsTable::default());
+        let out = engine_move_chain(&d, &q, &pi, 0.05, 0.06, 0.4, 424242, 150, 0.0, 0.0, 0.1, None, None, 1.0, 0.0, 0.0, 0.5, 0.0, f64::INFINITY, f64::INFINITY, f64::INFINITY, 0.0, 4, 1.0, None, 0.0, 0.0, true, SubModel::none(), None, None, ObsTable::default(), None);
         assert_eq!(out.trace.len(), 150);
         assert!(out.trace.iter().all(|t| t.move_type == 5), "not all alignBranch");
         let n_acc = out.trace.iter().filter(|t| t.accepted).count();

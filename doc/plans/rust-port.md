@@ -956,6 +956,25 @@ the TS fallback BEFORE the engine peel (engine.rs), so they never reach here in 
 assert is the backstop for that invariant.  Cargo gates: `matexp::tests::reversible_q_accepted_and_stochastic`
 (inert + stochastic rows) + `matexp::tests::non_reversible_q_rejected` (`#[should_panic]`).
 
+MODE-2 SCOPE (task #29, FOUNDATION SHIPPED 2026-09-28). The dated time-tree parameterisation now runs in
+the engine: `EngineState.mode2: Option<Mode2State>` holds node AGES + per-edge clock RATES + the explicit
+root; `history.branch_length` is DERIVED (`derive_branch_lengths_into`: `B_n = ρ_n·(t_parent − t_n)`, parent
+from the `tree.root` slot NOT `canonical_root`) and RE-derived on every dated move.  The engine ports the
+DEFAULT tree prior (constant-Ne coalescent — `coalescent_intervals` event-ordered `S`, `coalescent_log_density`
+`−(N−1)lnNe − S/Ne`, `ne_hyper_log_prior`; + the conjugate Erlang `neGibbs`), the STRICT clock lognormal(M,σ)
+(`lognormal_log_density` + `common_clock_rate`), and the core dated MOVES as TERM-OPS (after every builtin,
+selectMove-pooled by weight): `neGibbs`(18) / `nodeHeightSlide`(19) / `timesScaling`(20) / `rootHeightSlide`(21)
+/ `upDown`(22, STRICT κ↓=1 ⇒ `s^(N−2)` + the `time_order_valid` `−∞` guard).  Bundled into ONE `mode2_json`
+wasm arg on `engine_move_chain`/`engine_handle_new` (empty ⇒ Mode-1, byte-identical; future increments EXTEND
+the JSON).  Gate `§29 (Mode-2 foundation)` in engine-logsub-parity: a combined coalescent×strict-clock dated
+chain (nodeHeightSlide+timesScaling+upDown+neGibbs, betaPower:1) vs the REAL `runMCMC` = 0 selection/accept
+mismatches, **maxHRΔ 0.00e+0, final node ages + clock rates + Ne + derived branch lengths ALL bit-identical**.
+DEFERRED (per the spec, named): the other 10 tree priors (Yule/BD/FBD±SA/BDSKY/BDSIR/PhyDyn/EpiInf/growth×2/
+BDMM/MASCO, each with its RK4 ODEs); UCLN relaxed clock + `clockRateSlide`/`Swap`; the Mode-2 topology moves
+`timeValidSlide`/`-MTM`; tip-dating + node-age calibration + monophyly; Mode-2 under `--replica`; and
+BROADENING this gate to the 4/6/8-taxon × DNA/protein matrix (the machinery is topology/alphabet-agnostic —
+a pure test extension, the immediate next step).
+
 Faithful with no findings: the numeric kernels (sample_paths/log_sampled_paths_prob,
 sample_midpoint, triad, smide/align/gap traceback, log_sub/log_indel/root_pswm, BuildMSA + history
 surgery, the attachment machinery incl. the 0/1/2/3-draw reject budget), treeScale, branchSlide,
