@@ -1171,6 +1171,9 @@ pub enum TreePriorKind {
     /// Constant-rate birth-death (`ts/timetree/birth-death.ts`, `\secref{bdpriors}`): reparam net
     /// diversification `d = λ − μ`, turnover `ε = μ/λ`.
     BirthDeath,
+    /// Fossilised birth-death, serially-sampled, removal r=1 (`ts/timetree/fbd.ts`, `\secref{fbd}`):
+    /// crBD (shared d/ε) + serial sampling rate ψ; dated (serial) tips at age>0.
+    Fbd,
 }
 
 /// Wire form of the Mode-2 config + initial state (JSON across the wasm boundary).
@@ -1306,6 +1309,24 @@ pub struct Mode2Wire {
     pub w_bd_diversification_slide: f64,
     #[serde(default)]
     pub w_bd_turnover_slide: f64,
+    // --- FBD (tree_prior_kind = "fbd"); reuses bd_diversification/bd_turnover (d,ε) + bd_slide_sigma +
+    //     bd_diversification_prior_rate (dRate) + bd_rho (ρ) + bd_root_age_prior_rate + the bd d/ε slides. ---
+    /// Resident serial sampling rate ψ (>0; resampled by fbd.serialRateSlide).
+    #[serde(default)]
+    pub fbd_serial_rate: f64,
+    /// true ⇒ fbdTerm (sampled d/ε/ψ + priors + slides); false ⇒ fbdTermFixed (density only).
+    #[serde(default)]
+    pub sample_fbd: bool,
+    /// Exp(rate) prior on ψ.
+    #[serde(default)]
+    pub fbd_serial_rate_prior_rate: f64,
+    /// Condition on sampling ≥1 lineage (subtract ln(1−E(rootAge))) — FBD's conditioning (DISTINCT
+    /// from crBD's conditionOnSurvival formula).
+    #[serde(default)]
+    pub fbd_condition_on_sampling: bool,
+    /// fbd.serialRateSlide selection weight (0 ⇒ absent).
+    #[serde(default)]
+    pub w_fbd_serial_rate_slide: f64,
 }
 
 /// Resident Mode-2 state (the source of truth; `history.branch_length` is derived from it).
@@ -1360,6 +1381,11 @@ pub struct Mode2State {
     pub bd_slide_sigma: f64,
     pub w_bd_diversification_slide: f64,
     pub w_bd_turnover_slide: f64,
+    pub fbd_serial_rate: f64,
+    pub sample_fbd: bool,
+    pub fbd_serial_rate_prior_rate: f64,
+    pub fbd_condition_on_sampling: bool,
+    pub w_fbd_serial_rate_slide: f64,
 }
 
 pub fn parse_mode2_json(s: &str) -> Option<Mode2State> {
@@ -1425,6 +1451,11 @@ pub fn parse_mode2_json(s: &str) -> Option<Mode2State> {
         bd_slide_sigma: w.bd_slide_sigma,
         w_bd_diversification_slide: w.w_bd_diversification_slide,
         w_bd_turnover_slide: w.w_bd_turnover_slide,
+        fbd_serial_rate: w.fbd_serial_rate,
+        sample_fbd: w.sample_fbd,
+        fbd_serial_rate_prior_rate: w.fbd_serial_rate_prior_rate,
+        fbd_condition_on_sampling: w.fbd_condition_on_sampling,
+        w_fbd_serial_rate_slide: w.w_fbd_serial_rate_slide,
     })
 }
 
@@ -1775,6 +1806,135 @@ fn lambda_mu_from_diversification_turnover(d: f64, eps: f64) -> (f64, f64) {
     (d / (1.0 - eps), (eps * d) / (1.0 - eps))
 }
 
+/// A tip with age ≤ this is EXTANT (age 0, ρ-sampled); above it is SERIAL (dated) — port of
+/// `ts/timetree/fbd.ts EXTANT_AGE_TOL`.
+const FBD_EXTANT_AGE_TOL: f64 = 1e-9;
+
+/// Port of `fbdC1C2`: `c1 = √((λ−μ−ψ)² + 4λψ)`, `c2 = −(λ−μ−2λρ−ψ)/c1`.
+fn fbd_c1_c2(lambda: f64, mu: f64, psi: f64, rho: f64) -> (f64, f64) {
+    let c1 = ((lambda - mu - psi) * (lambda - mu - psi) + 4.0 * lambda * psi).sqrt();
+    let c2 = -(lambda - mu - 2.0 * lambda * rho - psi) / c1;
+    (c1, c2)
+}
+
+/// Port of `fbdE`: `E(τ)` = no-sampled-descendant probability (`E(0)=1−ρ`).
+fn fbd_e(age: f64, lambda: f64, mu: f64, psi: f64, rho: f64) -> f64 {
+    let (c1, c2) = fbd_c1_c2(lambda, mu, psi, rho);
+    let e = (-c1 * age).dexp();
+    let num = e * (1.0 - c2) - (1.0 + c2);
+    let den = e * (1.0 - c2) + (1.0 + c2);
+    ((lambda + mu + psi) + c1 * (num / den)) / (2.0 * lambda)
+}
+
+/// Port of `fbdLogQ`: `ln 4 − c1·τ − 2·ln D(τ)`, `D(τ) = e^{−c1τ}(1−c2)+(1+c2)`; −∞ on c1≤0 or D≤0.
+fn fbd_log_q(age: f64, lambda: f64, mu: f64, psi: f64, rho: f64) -> f64 {
+    let (c1, c2) = fbd_c1_c2(lambda, mu, psi, rho);
+    if !(c1 > 0.0) {
+        return f64::NEG_INFINITY;
+    }
+    let den = (-c1 * age).dexp() * (1.0 - c2) + (1.0 + c2);
+    if !(den > 0.0) || !den.is_finite() {
+        return f64::NEG_INFINITY;
+    }
+    (4.0f64).dln() - c1 * age - 2.0 * den.dln()
+}
+
+/// Port of `fbdLogDensity` (`\eqref{eq:fbddensity}`, removal r=1, no hyperpriors): `[nExtant·lnρ] +
+/// (N−1)·lnλ + [nSerial·lnψ] + Σ_j fbdLogQ(t_j) + fbdLogQ(rootAge) − Σ_k fbdLogQ(y_k) [− ln(1−E(rootAge))]`.
+fn fbd_log_density(
+    internal_ages_asc: &[f64],
+    serial_tip_ages: &[f64],
+    n_extant: usize,
+    lambda: f64,
+    mu: f64,
+    psi: f64,
+    rho: f64,
+    condition_on_sampling: bool,
+) -> f64 {
+    if !(lambda > 0.0) || !lambda.is_finite() {
+        return f64::NEG_INFINITY;
+    }
+    if !(mu >= 0.0) || !mu.is_finite() {
+        return f64::NEG_INFINITY;
+    }
+    if !(psi >= 0.0) || !psi.is_finite() {
+        return f64::NEG_INFINITY;
+    }
+    if !(rho > 0.0) || !(rho <= 1.0) || !rho.is_finite() {
+        return f64::NEG_INFINITY;
+    }
+    let n_internal = internal_ages_asc.len();
+    let n_serial = serial_tip_ages.len();
+    let n = n_extant + n_serial;
+    if n_internal < 1 || n < 2 {
+        return f64::NEG_INFINITY;
+    }
+    if n_internal != n - 1 {
+        return f64::NEG_INFINITY;
+    }
+    let root_age = internal_ages_asc[n_internal - 1];
+    let mut lp = (if n_extant > 0 { n_extant as f64 * rho.dln() } else { 0.0 })
+        + (n as f64 - 1.0) * lambda.dln()
+        + (if n_serial > 0 { n_serial as f64 * psi.dln() } else { 0.0 });
+    for &t in internal_ages_asc {
+        if !(t >= 0.0) || !t.is_finite() {
+            return f64::NEG_INFINITY;
+        }
+        let lq = fbd_log_q(t, lambda, mu, psi, rho);
+        if lq == f64::NEG_INFINITY {
+            return f64::NEG_INFINITY;
+        }
+        lp += lq;
+    }
+    lp += fbd_log_q(root_age, lambda, mu, psi, rho); // the origin's extra q(t_root)
+    for &y in serial_tip_ages {
+        if !(y > 0.0) || !y.is_finite() {
+            return f64::NEG_INFINITY;
+        }
+        let lq = fbd_log_q(y, lambda, mu, psi, rho);
+        if lq == f64::NEG_INFINITY {
+            return f64::NEG_INFINITY;
+        }
+        lp -= lq;
+    }
+    if condition_on_sampling {
+        let one_minus_e = 1.0 - fbd_e(root_age, lambda, mu, psi, rho);
+        if !(one_minus_e > 0.0) {
+            return f64::NEG_INFINITY;
+        }
+        lp -= one_minus_e.dln();
+    }
+    lp
+}
+
+/// Port of `fbdTreeStats`: tips (degree ≤ 1) split EXTANT (age ≤ tol) / SERIAL (age > tol);
+/// internal ages ascending; rootAge = last.  Returns (nExtant, serialTipAges, internalAgesAsc).
+fn fbd_tree_stats(tree: &Tree, node_times: &FxHashMap<Node, f64>) -> (usize, Vec<f64>, Vec<f64>) {
+    let mut internal_ages: Vec<f64> = Vec::new();
+    let mut serial_tip_ages: Vec<f64> = Vec::new();
+    let mut n_extant = 0usize;
+    // serial_tip_ages is summed UNSORTED in fbd_log_density, so it must be built in the SAME node
+    // order TS uses — ASCENDING node-id (TS GetTreeNodes sorts), NOT get_tree_nodes hash order
+    // (else the Σ log q(y) sum diverges by f64 association).  n_extant + the age-sorted internal_ages
+    // are order-independent, but the node iteration is canonicalised once for the serial tips.
+    let mut nodes: Vec<Node> = get_tree_nodes(tree).into_iter().collect();
+    nodes.sort_unstable();
+    for &node in &nodes {
+        let t = *node_times.get(&node).expect("fbd: missing age for node");
+        if degree(node, tree) <= 1 {
+            if t <= FBD_EXTANT_AGE_TOL {
+                n_extant += 1;
+            } else {
+                serial_tip_ages.push(t);
+            }
+        } else {
+            internal_ages.push(t);
+        }
+    }
+    internal_ages.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    (n_extant, serial_tip_ages, internal_ages)
+}
+
 /// Port of `ts/timetree/clocks.ts lognormalLogDensity`: `log x ~ N(M, σ²)` ⇒
 /// `−ln(x) − ln(σ) − ½ln(2π) − ½·((ln x − M)/σ)²`. Exact TS op order.
 fn lognormal_log_density(x: f64, m: f64, sigma: f64) -> f64 {
@@ -1903,6 +2063,33 @@ fn tree_prior_log_density(m2: &Mode2State, tree: &Tree) -> f64 {
                 density + root_age_log_prior(root_age, m2.bd_root_age_prior_rate)
             }
         }
+        TreePriorKind::Fbd => {
+            // fbdTerm.logProb (removal r=1): guards d>0/0≤ε<1/ψ>0, then fbdLogDensity + paramPrior +
+            // rootAgePrior, where paramPrior = (ln dRate − dRate·d) + [ε~Uniform +0 omitted] +
+            // (ln psiRate − psiRate·ψ).  Fixed variant (sample_fbd=false) = density + rootAgePrior.
+            // Reuses bd_diversification/bd_turnover (d,ε) + bd_diversification_prior_rate (dRate) +
+            // bd_rho (ρ) + bd_root_age_prior_rate.
+            if m2.sample_fbd && (!(m2.bd_diversification > 0.0) || !m2.bd_diversification.is_finite()) {
+                return f64::NEG_INFINITY;
+            }
+            if m2.sample_fbd && (!(m2.bd_turnover >= 0.0) || !(m2.bd_turnover < 1.0)) {
+                return f64::NEG_INFINITY;
+            }
+            if m2.sample_fbd && (!(m2.fbd_serial_rate > 0.0) || !m2.fbd_serial_rate.is_finite()) {
+                return f64::NEG_INFINITY;
+            }
+            let (lambda, mu) = lambda_mu_from_diversification_turnover(m2.bd_diversification, m2.bd_turnover);
+            let (n_extant, serial_tip_ages, internal_ages) = fbd_tree_stats(tree, &m2.node_times);
+            let root_age = internal_ages.last().copied().unwrap_or(0.0);
+            let density = fbd_log_density(&internal_ages, &serial_tip_ages, n_extant, lambda, mu, m2.fbd_serial_rate, m2.bd_rho, m2.fbd_condition_on_sampling);
+            if m2.sample_fbd {
+                let param_prior = (m2.bd_diversification_prior_rate.dln() - m2.bd_diversification_prior_rate * m2.bd_diversification)
+                    + (m2.fbd_serial_rate_prior_rate.dln() - m2.fbd_serial_rate_prior_rate * m2.fbd_serial_rate);
+                density + param_prior + root_age_log_prior(root_age, m2.bd_root_age_prior_rate)
+            } else {
+                density + root_age_log_prior(root_age, m2.bd_root_age_prior_rate)
+            }
+        }
     }
 }
 
@@ -1945,6 +2132,14 @@ fn tree_prior_op_weight(m2: &Mode2State) -> f64 {
             // Two slides (diversification + turnover); pooled weight (sampled term only).
             if m2.sample_bd {
                 m2.w_bd_diversification_slide + m2.w_bd_turnover_slide
+            } else {
+                0.0
+            }
+        }
+        TreePriorKind::Fbd => {
+            // Three slides (diversification + turnover + serialRate); pooled weight (sampled term only).
+            if m2.sample_fbd {
+                m2.w_bd_diversification_slide + m2.w_bd_turnover_slide + m2.w_fbd_serial_rate_slide
             } else {
                 0.0
             }
@@ -2006,6 +2201,21 @@ fn push_tree_prior_ops(m2: &Mode2State, axes: &mut Vec<(u8, f64)>) {
                 }
             }
         }
+        TreePriorKind::Fbd => {
+            // fbdTerm.operators = [diversificationSlide, turnoverSlide, serialRateSlide] — push in
+            // THAT order (reuses the crBD d/ε arms 31/32, adds ψ arm 33).
+            if m2.sample_fbd {
+                if m2.w_bd_diversification_slide > 0.0 {
+                    axes.push((31, m2.w_bd_diversification_slide)); // bd.diversificationSlide (shared arm)
+                }
+                if m2.w_bd_turnover_slide > 0.0 {
+                    axes.push((32, m2.w_bd_turnover_slide)); // bd.turnoverSlide (shared arm)
+                }
+                if m2.w_fbd_serial_rate_slide > 0.0 {
+                    axes.push((33, m2.w_fbd_serial_rate_slide)); // fbd.serialRateSlide
+                }
+            }
+        }
     }
 }
 
@@ -2018,6 +2228,7 @@ fn tree_prior_sampled_params(m2: &Mode2State) -> Vec<f64> {
         TreePriorKind::GrowthExp => vec![m2.growth_ne0, m2.growth_rate],
         TreePriorKind::GrowthLogistic => vec![m2.growth_n0, m2.growth_k, m2.growth_rate],
         TreePriorKind::BirthDeath => vec![m2.bd_diversification, m2.bd_turnover],
+        TreePriorKind::Fbd => vec![m2.bd_diversification, m2.bd_turnover, m2.fbd_serial_rate],
     }
 }
 
@@ -7539,6 +7750,26 @@ impl EngineState {
                     (32, log_accept, accepted)
                 }
             }
+            33 => {
+                // fbd.serialRateSlide (ts fbd.ts SerialRateSlideOperator): kind:'mh', MULTIPLICATIVE
+                // ψ'=ψ·exp(exp(ln σ)·sample_normal), Jacobian op_log_hr=ln(ψ')−ln(ψ); σ FIXED (adapt
+                // guards isBurnIn); uses bd_slide_sigma (= FBD's initialSigma).  ψ tree-prior-only ⇒ ΔLL=0.
+                let cur_prior = mode2_log_prior(mode2.as_ref().unwrap(), &history.tree);
+                let sigma = mode2.as_ref().unwrap().bd_slide_sigma.dln().dexp();
+                let psi_old = mode2.as_ref().unwrap().fbd_serial_rate;
+                let z = sample_normal(rng);
+                let psi_new = psi_old * (sigma * z).dexp();
+                let op_log_hr = psi_new.dln() - psi_old.dln();
+                mode2.as_mut().unwrap().fbd_serial_rate = psi_new;
+                let new_prior = mode2_log_prior(mode2.as_ref().unwrap(), &history.tree);
+                let log_accept = op_log_hr + (new_prior - cur_prior);
+                let accept_draw = rng.random().dln();
+                let accepted = accept_draw < log_accept && respects_length_cap(history, &caps);
+                if !accepted {
+                    mode2.as_mut().unwrap().fbd_serial_rate = psi_old;
+                }
+                (33, log_accept, accepted)
+            }
             19 | 20 | 21 | 22 | 23 | 24 => {
                 // Mode-2 dated MH structural moves (ts/timetree/moves.ts).  Each: draw the proposal (in
                 // the EXACT TS rng order), build proposed node_times (+ rates for upDown), re-derive the
@@ -7708,7 +7939,7 @@ impl EngineState {
                     (axis, log_accept, accepted)
                 }
             }
-            _ => unreachable!("term-op axis must be 2/3/4 (indel), 12/13 (+I/+Γ), 14/15 (GTR exch/freq), 16/17 (GY94 ω/κ), 18-24 (Mode-2 dated coalescent/UCLN), 25 (Yule λ), 27/28 (growth-exp Ne0/g), 29/30 (growth-logistic N0/K), or 31/32 (crBD d/ε)"),
+            _ => unreachable!("term-op axis must be 2/3/4 (indel), 12/13 (+I/+Γ), 14/15 (GTR exch/freq), 16/17 (GY94 ω/κ), 18-24 (Mode-2 dated coalescent/UCLN), 25 (Yule λ), 27/28 (growth-exp Ne0/g), 29/30 (growth-logistic N0/K), 31/32 (crBD/FBD d/ε), or 33 (FBD ψ)"),
         }
     }
 
