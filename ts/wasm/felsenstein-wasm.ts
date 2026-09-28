@@ -137,7 +137,7 @@ export function rustUpDownEnabled(): boolean { return !rustUpDownDisabled && was
  *  (site-class replicates + IUPAC degeneracy).  Empty would mean "legacy block
  *  replication"; we always pass the real table (it equals the legacy expansion
  *  for canonical residues, so non-degenerate runs stay bit-identical). */
-function obsExpansionTableCSR(rateMatrix: RateMatrix): { offsets: Uint32Array; flat: Uint32Array } {
+export function obsExpansionTableCSR(rateMatrix: RateMatrix): { offsets: Uint32Array; flat: Uint32Array } {
     const map = buildObservationMap(rateMatrix.getAlphabetMapping());
     let maxObs = 0;
     for (const k of map.keys()) if (k > maxObs) maxObs = k;

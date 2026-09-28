@@ -65,9 +65,9 @@ function qFlatAndPi(m: DenseRateMatrix): { q: Float64Array; pi: Float64Array } {
 }
 
 const mod = getWasmModuleSync() as unknown as {
-  engine_log_sub?: (j: string, q: Float64Array, pi: Float64Array) => number;
+  engine_log_sub?: (j: string, q: Float64Array, pi: Float64Array, obsOff: Uint32Array, obsFlat: Uint32Array) => number;
   engine_log_indel?: (j: string, l: number, m: number, r: number) => number;
-  engine_log_sub_gamma?: (j: string, q: Float64Array, pi: Float64Array, alpha: number, k: number, pInv: number) => number;
+  engine_log_sub_gamma?: (j: string, q: Float64Array, pi: Float64Array, alpha: number, k: number, pInv: number, obsOff: Uint32Array, obsFlat: Uint32Array) => number;
 } | null;
 
 describe('DIAG — evolved-history logSub/logIndel component ULP', () => {
@@ -102,13 +102,13 @@ describe('DIAG — evolved-history logSub/logIndel component ULP', () => {
       const mixSub = tkf92ParamsFromState(mixExtra, params).sub;
       evolved.forEach((h, idx) => {
         const hj = serializeHistory(h);
-        const ts = computeLogSub(h, rm), ru = mod.engine_log_sub!(hj, q, pi);
+        const ts = computeLogSub(h, rm), ru = mod.engine_log_sub!(hj, q, pi, new Uint32Array(0), new Uint32Array(0));
         const dSub = Math.abs(ts - ru);
         const dIndel = Math.abs(computeLogIndel(h, params) - mod.engine_log_indel!(hj, INDEL.lambda, INDEL.mu, INDEL.r));
         if (dSub >= maxSub) { maxSub = dSub; argSub = idx; sampleSub = ts; sampleRust = ru; }
         if (dIndel > maxIndel) { maxIndel = dIndel; argIndel = idx; }
         // mixture logSub
-        const mTs = computeLogSub(h, mixSub), mRu = mod.engine_log_sub_gamma!(hj, q, pi, 0.5, 4, 0);
+        const mTs = computeLogSub(h, mixSub), mRu = mod.engine_log_sub_gamma!(hj, q, pi, 0.5, 4, 0, new Uint32Array(0), new Uint32Array(0));
         const dMix = Math.abs(mTs - mRu);
         if (dMix >= maxMix) { maxMix = dMix; argMix = idx; mixTs = mTs; mixRu = mRu; }
         let tot = 0; for (const [, l] of h.seqLen) tot += l; maxTotSeq = Math.max(maxTotSeq, tot);

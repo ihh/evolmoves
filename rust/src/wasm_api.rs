@@ -1497,9 +1497,10 @@ pub fn felsenstein_batch_updown(
 /// malformed payload.  This is the first step of moving the ENGINE (not just the
 /// leaf kernels) into Rust so a whole likelihood/move crosses the boundary once.
 #[wasm_bindgen]
-pub fn engine_log_sub(history_json: &str, q_row_major: &[f64], pi: &[f64]) -> f64 {
+pub fn engine_log_sub(history_json: &str, q_row_major: &[f64], pi: &[f64], obs_offsets: &[u32], obs_flat: &[u32]) -> f64 {
+    let table = crate::engine::ObsTable { offsets: obs_offsets.to_vec(), flat: obs_flat.to_vec() };
     match serde_json::from_str::<crate::engine::HistoryData>(history_json) {
-        Ok(d) => crate::engine::engine_log_sub(&d, q_row_major, pi),
+        Ok(d) => crate::engine::engine_log_sub(&d, q_row_major, pi, &table),
         Err(_) => f64::NAN,
     }
 }
@@ -1510,9 +1511,10 @@ pub fn engine_log_sub(history_json: &str, q_row_major: &[f64], pi: &[f64]) -> f6
 /// blocks).  Parity target: TS `computeLogSub` on the `tkf92ParamsFromState` blocky matrix with
 /// `rates.invariantFraction = p_inv`.  Returns `NaN` on a malformed payload.
 #[wasm_bindgen]
-pub fn engine_log_sub_invariable(history_json: &str, q_row_major: &[f64], pi: &[f64], p_inv: f64) -> f64 {
+pub fn engine_log_sub_invariable(history_json: &str, q_row_major: &[f64], pi: &[f64], p_inv: f64, obs_offsets: &[u32], obs_flat: &[u32]) -> f64 {
+    let table = crate::engine::ObsTable { offsets: obs_offsets.to_vec(), flat: obs_flat.to_vec() };
     match serde_json::from_str::<crate::engine::HistoryData>(history_json) {
-        Ok(d) => crate::engine::engine_log_sub_invariable(&d, q_row_major, pi, p_inv),
+        Ok(d) => crate::engine::engine_log_sub_invariable(&d, q_row_major, pi, p_inv, &table),
         Err(_) => f64::NAN,
     }
 }
@@ -1522,9 +1524,10 @@ pub fn engine_log_sub_invariable(history_json: &str, q_row_major: &[f64], pi: &[
 /// `computeLogSub` on the `tkf92ParamsFromState` +Γ (/+I+G) BlockyRateMatrix.  Returns `NaN` on a
 /// malformed payload.
 #[wasm_bindgen]
-pub fn engine_log_sub_gamma(history_json: &str, q_row_major: &[f64], pi: &[f64], alpha: f64, k: usize, p_inv: f64) -> f64 {
+pub fn engine_log_sub_gamma(history_json: &str, q_row_major: &[f64], pi: &[f64], alpha: f64, k: usize, p_inv: f64, obs_offsets: &[u32], obs_flat: &[u32]) -> f64 {
+    let table = crate::engine::ObsTable { offsets: obs_offsets.to_vec(), flat: obs_flat.to_vec() };
     match serde_json::from_str::<crate::engine::HistoryData>(history_json) {
-        Ok(d) => crate::engine::engine_log_sub_gamma(&d, q_row_major, pi, alpha, k, p_inv),
+        Ok(d) => crate::engine::engine_log_sub_gamma(&d, q_row_major, pi, alpha, k, p_inv, &table),
         Err(_) => f64::NAN,
     }
 }

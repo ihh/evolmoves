@@ -33,6 +33,8 @@ import { codonAlphabet, tokenizeCodonRow } from '../substmodels/codon';
 import { mersenneTwisterRNG } from '../rng';
 import { Util } from '../mathutil';
 import { getWasmModuleSync } from '../wasm/wasm-loader';
+import { extendedObservedAlphabet, decodeResidue } from '../iupac';
+import { obsExpansionTableCSR } from '../wasm/felsenstein-wasm';
 
 const INDEL: TKF92IndelParams = { lambda: 0.08, mu: 0.1, r: 0.4 };
 
@@ -110,7 +112,7 @@ const CASES: Array<{ name: string; hist: () => History; rm: () => DenseRateMatri
 ];
 
 interface EngineWasm {
-  engine_log_sub?: (j: string, q: Float64Array, pi: Float64Array) => number;
+  engine_log_sub?: (j: string, q: Float64Array, pi: Float64Array, obsOff: Uint32Array, obsFlat: Uint32Array) => number;
   engine_log_indel?: (j: string, lambda: number, mu: number, r: number) => number;
 }
 
@@ -130,7 +132,7 @@ describe('P2 — Rust engine target log-likelihood == TS (computeLogSub + comput
       // logSub
       const tsLogSub = computeLogSub(h, rm);
       const { q, pi } = qFlatAndPi(rm);
-      const rustLogSub = mod.engine_log_sub!(json, q, pi);
+      const rustLogSub = mod.engine_log_sub!(json, q, pi, new Uint32Array(0), new Uint32Array(0));
 
       // logIndel (computeLogIndel forces T=1 internally via makeTKFLogLikelihoodComponents;
       // it reads params.indel + the TKF92 joint transition — pass the untempered params).
@@ -3049,7 +3051,7 @@ describe('P2 (sampled +I+Γ × reattachMtm) — sample the mixture WHILE topolog
 // invScale·t).  p_inv=0 is the single-class anchor (== engine_log_sub).
 describe('P2 (+I) — engine_log_sub_invariable == TS computeLogSub with +I (fixed p_inv)', () => {
   const mod = getWasmModuleSync() as unknown as {
-    engine_log_sub_invariable?: (j: string, q: Float64Array, pi: Float64Array, pInv: number) => number;
+    engine_log_sub_invariable?: (j: string, q: Float64Array, pi: Float64Array, pInv: number, obsOff: Uint32Array, obsFlat: Uint32Array) => number;
   } | null;
   if (!mod || typeof mod.engine_log_sub_invariable !== 'function') {
     test.skip('WASM engine_log_sub_invariable unavailable — build with `npm run build:wasm`', () => {});
@@ -3067,7 +3069,7 @@ describe('P2 (+I) — engine_log_sub_invariable == TS computeLogSub with +I (fix
         if (pInv > 0) extra.set('rates.invariantFraction', { kind: 'RealArray', value: [pInv] });
         const mix = tkf92ParamsFromState(extra, { sub: rm, indel: INDEL } as TKF92Params);
         const ts = computeLogSub(h0, mix.sub);
-        const rs = mod.engine_log_sub_invariable!(hjson, q, pi, pInv);
+        const rs = mod.engine_log_sub_invariable!(hjson, q, pi, pInv, new Uint32Array(0), new Uint32Array(0));
         if (Number.isFinite(ts) && Number.isFinite(rs)) maxErr = Math.max(maxErr, Math.abs(ts - rs));
         else expect(Number.isFinite(ts)).toBe(Number.isFinite(rs));
       }
@@ -3085,7 +3087,7 @@ describe('P2 (+I) — engine_log_sub_invariable == TS computeLogSub with +I (fix
 // special functions matching TS under wasm libm + the scale-then-exp discipline.
 describe('P2 (+Γ) — engine_log_sub_gamma == TS computeLogSub with +Γ / +I+G (fixed α,K,p_inv)', () => {
   const mod = getWasmModuleSync() as unknown as {
-    engine_log_sub_gamma?: (j: string, q: Float64Array, pi: Float64Array, alpha: number, k: number, pInv: number) => number;
+    engine_log_sub_gamma?: (j: string, q: Float64Array, pi: Float64Array, alpha: number, k: number, pInv: number, obsOff: Uint32Array, obsFlat: Uint32Array) => number;
   } | null;
   if (!mod || typeof mod.engine_log_sub_gamma !== 'function') {
     test.skip('WASM engine_log_sub_gamma unavailable — build with `npm run build:wasm`', () => {});
@@ -3110,7 +3112,7 @@ describe('P2 (+Γ) — engine_log_sub_gamma == TS computeLogSub with +Γ / +I+G 
         if (pInv > 0) extra.set('rates.invariantFraction', { kind: 'RealArray', value: [pInv] });
         const mix = tkf92ParamsFromState(extra, { sub: rm, indel: INDEL } as TKF92Params);
         const ts = computeLogSub(h0, mix.sub);
-        const rs = mod.engine_log_sub_gamma!(hjson, q, pi, alpha, K, pInv);
+        const rs = mod.engine_log_sub_gamma!(hjson, q, pi, alpha, K, pInv, new Uint32Array(0), new Uint32Array(0));
         if (Number.isFinite(ts) && Number.isFinite(rs)) maxErr = Math.max(maxErr, Math.abs(ts - rs));
         else expect(Number.isFinite(ts)).toBe(Number.isFinite(rs));
       }
@@ -3413,8 +3415,8 @@ describe('§18.1 (GY94 fast-path) — reattachMtm(likelihood)+alignBranch co-sam
 // ============================================================================
 describe('§27 (codon-blocky) — engine_log_sub_gamma/_invariable == TS computeLogSub over a codon (A=61) +Γ/+I mixture', () => {
   const mod = getWasmModuleSync() as unknown as {
-    engine_log_sub_gamma?: (j: string, q: Float64Array, pi: Float64Array, alpha: number, k: number, pInv: number) => number;
-    engine_log_sub_invariable?: (j: string, q: Float64Array, pi: Float64Array, pInv: number) => number;
+    engine_log_sub_gamma?: (j: string, q: Float64Array, pi: Float64Array, alpha: number, k: number, pInv: number, obsOff: Uint32Array, obsFlat: Uint32Array) => number;
+    engine_log_sub_invariable?: (j: string, q: Float64Array, pi: Float64Array, pInv: number, obsOff: Uint32Array, obsFlat: Uint32Array) => number;
   } | null;
   if (!mod || typeof mod.engine_log_sub_gamma !== 'function' || typeof mod.engine_log_sub_invariable !== 'function') {
     test.skip('WASM engine_log_sub_gamma/_invariable unavailable — build with `npm run build:wasm`', () => {});
@@ -3440,7 +3442,7 @@ describe('§27 (codon-blocky) — engine_log_sub_gamma/_invariable == TS compute
         if (pInv > 0) extra.set('rates.invariantFraction', { kind: 'RealArray', value: [pInv] });
         const mix = tkf92ParamsFromState(extra, { sub: rm, indel: INDEL } as TKF92Params);
         const ts = computeLogSub(h0, mix.sub);
-        const rs = mod.engine_log_sub_gamma!(hjson, q, pi, alpha, K, pInv);
+        const rs = mod.engine_log_sub_gamma!(hjson, q, pi, alpha, K, pInv, new Uint32Array(0), new Uint32Array(0));
         if (Number.isFinite(ts) && Number.isFinite(rs)) maxErrG = Math.max(maxErrG, Math.abs(ts - rs));
         else expect(Number.isFinite(ts)).toBe(Number.isFinite(rs));
       }
@@ -3450,7 +3452,7 @@ describe('§27 (codon-blocky) — engine_log_sub_gamma/_invariable == TS compute
         extra.set('rates.invariantFraction', { kind: 'RealArray', value: [pInv] });
         const mix = tkf92ParamsFromState(extra, { sub: rm, indel: INDEL } as TKF92Params);
         const ts = computeLogSub(h0, mix.sub);
-        const rs = mod.engine_log_sub_invariable!(hjson, q, pi, pInv);
+        const rs = mod.engine_log_sub_invariable!(hjson, q, pi, pInv, new Uint32Array(0), new Uint32Array(0));
         if (Number.isFinite(ts) && Number.isFinite(rs)) maxErrI = Math.max(maxErrI, Math.abs(ts - rs));
         else expect(Number.isFinite(ts)).toBe(Number.isFinite(rs));
       }
@@ -3460,4 +3462,82 @@ describe('§27 (codon-blocky) — engine_log_sub_gamma/_invariable == TS compute
       expect(maxErrI).toBe(0);
     });
   }
+});
+
+// ============================================================================
+// §27 (IUPAC single-class) — the observed→augmented CSR expansion table wired across the wasm
+// boundary.  A leaf residue that is an IUPAC ambiguity code (N/R/Y/…) lights up the SET of its
+// constituent bases in the Felsenstein peel (a soft/summed observation), NOT a single state.  The
+// engine's `light_up` (felsenstein.rs / engine.rs) consumes the SAME CSR that TS `computeLogSub`
+// derives internally via `buildObservationMap` — here built by the shared `obsExpansionTableCSR`
+// (the single source of truth).  EMPTY CSR ⇒ the legacy per-block broadcast (canonical residues);
+// a real CSR is required whenever a leaf carries a degenerate symbol.  Single-class (A=block_size)
+// so the expansion is unambiguous (one block); the mixture (C·A) variant is a separate gate.
+describe('§27 (IUPAC single-class) — engine_log_sub with the real CSR == TS computeLogSub over ambiguity codes', () => {
+  const mod = getWasmModuleSync() as unknown as {
+    engine_log_sub?: (j: string, q: Float64Array, pi: Float64Array, obsOff: Uint32Array, obsFlat: Uint32Array) => number;
+  } | null;
+  if (!mod || typeof mod.engine_log_sub !== 'function') {
+    test.skip('WASM engine_log_sub unavailable — build with `npm run build:wasm`', () => {});
+    return;
+  }
+  // DNA base Q (reversible 4-state) + the IUPAC-aware decoder for the leaf rows.  `decodeResidue`
+  // maps 'R'→{A,G}, 'Y'→{C,T}, 'N'→all — encoded as extended-alphabet indices (≥ baseSize=4),
+  // exactly the keys `buildObservationMap`/`obsExpansionTableCSR` produce.
+  const ext = extendedObservedAlphabet(['A', 'C', 'G', 'T']);
+  const decode = (c: string) => decodeResidue(c, ext, 'lenient');
+
+  // Rectangular (gap-free) DNA MSA with ambiguity codes scattered across leaves + columns, so the
+  // peel spans the whole tree at every column and every degenerate expansion is exercised.
+  const iupacCases: Array<{ name: string; newick: string; rows: Record<string, string> }> = [
+    {
+      name: 'DNA-4 (N/R/Y)',
+      newick: '((A:0.9,B:1.1)P:0.8,(C:0.7,D:1.0)Q:0.6)R;',
+      rows: { A: 'ACGRTAC', B: 'ANGYTAC', C: 'ACGTRAC', D: 'YCGTAAN' },
+    },
+    {
+      name: 'DNA-4 (all-wildcard column + mixed codes)',
+      newick: '((A:0.5,B:0.7)P:0.4,(C:0.6,D:0.8)Q:0.5)R;',
+      rows: { A: 'NNRYSWK', B: 'ACGTMBD', C: 'RYSWKHV', D: 'NACGTNN' },
+    },
+  ];
+
+  for (const cse of iupacCases) {
+    test(`${cse.name}: single-class IUPAC logSub matches TS bit-for-bit`, () => {
+      const rm = dnaGtr();
+      const h = parseTreeAndMSA(cse.newick, new Map(Object.entries(cse.rows)), ['A', 'C', 'G', 'T'], '-', decode).history;
+      const json = serializeHistory(h);
+      const { q, pi } = qFlatAndPi(rm);
+      const csr = obsExpansionTableCSR(rm);
+      const ts = computeLogSub(h, rm);
+      const rs = mod.engine_log_sub!(json, q, pi, csr.offsets, csr.flat);
+      // Sanity: the CSR is genuinely non-trivial (degenerate keys beyond the 4 base symbols).
+      expect(csr.offsets.length).toBeGreaterThan(5);
+      // eslint-disable-next-line no-console
+      console.log(`[IUPAC ${cse.name}] ts=${ts.toFixed(6)} rust=${rs.toFixed(6)} err=${Math.abs(ts - rs).toExponential(2)}`);
+      expect(Number.isFinite(ts)).toBe(true);
+      expect(rs).toBe(ts);   // structural expansion (not float noise) ⇒ bit-identical
+    });
+  }
+
+  // Control: on FULLY-RESOLVED (no-ambiguity) data the empty CSR is the correct legacy per-block
+  // broadcast, so it stays bit-identical to TS — confirming the two paths coincide exactly where the
+  // observation is canonical, and that the real CSR (needed above) is the ONLY thing the degenerate
+  // case adds.  (The empty-CSR path on a degenerate index is out-of-range by construction — the
+  // legacy broadcast has no notion of a summed observation — so it is not a meaningful comparand;
+  // the load-bearingness of the CSR is shown by the real-CSR gate passing on data the base alphabet
+  // cannot represent, plus the non-trivial `csr.offsets.length` assertion above.)
+  test('control: empty CSR == TS on fully-resolved data (legacy broadcast coincides)', () => {
+    const rm = dnaGtr();
+    const { q, pi } = qFlatAndPi(rm);
+    const empty = new Uint32Array(0);
+    const hRes = parseTreeAndMSA('((A:0.9,B:1.1)P:0.8,(C:0.7,D:1.0)Q:0.6)R;',
+      new Map([['A', 'ACGTTAC'], ['B', 'AAGTTAC'], ['C', 'ACGTAAC'], ['D', 'ACGTAAC']]),
+      ['A', 'C', 'G', 'T'], '-', decode).history;
+    expect(mod.engine_log_sub!(serializeHistory(hRes), q, pi, empty, empty)).toBe(computeLogSub(hRes, rm));
+    // and the SAME resolved data with the real CSR is also bit-identical (real CSR is a superset that
+    // reduces to the broadcast for canonical residues).
+    const csr = obsExpansionTableCSR(rm);
+    expect(mod.engine_log_sub!(serializeHistory(hRes), q, pi, csr.offsets, csr.flat)).toBe(computeLogSub(hRes, rm));
+  });
 });
