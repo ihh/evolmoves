@@ -1165,6 +1165,9 @@ pub enum TreePriorKind {
     /// Exponential-growth coalescent (`ts/timetree/growth-coalescent.ts`, `\secref{growthcoalescent}`):
     /// `Ne(t) = Ne0·e^{−g·t}`.
     GrowthExp,
+    /// Logistic-growth coalescent (`ts/timetree/growth-coalescent.ts`): `Ne(t) = K/(1 + q·e^{−g·t})`,
+    /// `q = (K − N0)/N0`.
+    GrowthLogistic,
 }
 
 /// Wire form of the Mode-2 config + initial state (JSON across the wasm boundary).
@@ -1253,6 +1256,23 @@ pub struct Mode2Wire {
     pub w_growth_ne0_gibbs: f64,
     #[serde(default)]
     pub w_growth_rate_slide: f64,
+    // --- Logistic-growth coalescent (tree_prior_kind = "growth_logistic"); adds N0, K to the shared g. ---
+    /// Resident present size N0 (resampled by growth.N0Slide).
+    #[serde(default)]
+    pub growth_n0: f64,
+    /// Resident carrying capacity K (resampled by growth.KSlide).
+    #[serde(default)]
+    pub growth_k: f64,
+    /// `1/N0 ~ Exp(rate)` / `1/K ~ Exp(rate)` hyperprior rates.
+    #[serde(default)]
+    pub growth_n0_hyper_rate: f64,
+    #[serde(default)]
+    pub growth_k_hyper_rate: f64,
+    /// growth.N0Slide / growth.KSlide selection weights (0 ⇒ absent).
+    #[serde(default)]
+    pub w_growth_n0_slide: f64,
+    #[serde(default)]
+    pub w_growth_k_slide: f64,
 }
 
 /// Resident Mode-2 state (the source of truth; `history.branch_length` is derived from it).
@@ -1291,6 +1311,12 @@ pub struct Mode2State {
     pub growth_slide_sigma: f64,
     pub w_growth_ne0_gibbs: f64,
     pub w_growth_rate_slide: f64,
+    pub growth_n0: f64,
+    pub growth_k: f64,
+    pub growth_n0_hyper_rate: f64,
+    pub growth_k_hyper_rate: f64,
+    pub w_growth_n0_slide: f64,
+    pub w_growth_k_slide: f64,
 }
 
 pub fn parse_mode2_json(s: &str) -> Option<Mode2State> {
@@ -1340,6 +1366,12 @@ pub fn parse_mode2_json(s: &str) -> Option<Mode2State> {
         growth_slide_sigma: w.growth_slide_sigma,
         w_growth_ne0_gibbs: w.w_growth_ne0_gibbs,
         w_growth_rate_slide: w.w_growth_rate_slide,
+        growth_n0: w.growth_n0,
+        growth_k: w.growth_k,
+        growth_n0_hyper_rate: w.growth_n0_hyper_rate,
+        growth_k_hyper_rate: w.growth_k_hyper_rate,
+        w_growth_n0_slide: w.w_growth_n0_slide,
+        w_growth_k_slide: w.w_growth_k_slide,
     })
 }
 
@@ -1562,6 +1594,60 @@ fn growth_rate_log_prior(g: f64, sigma_g: f64) -> f64 {
     -0.5 * (2.0 * std::f64::consts::PI * sigma_g * sigma_g).dln() - (g * g) / (2.0 * sigma_g * sigma_g)
 }
 
+/// Port of `logisticIntervalIntegral` (`∫_a^b dt/Ne`, `Ne(t) = K/(1 + q·e^{−g·t})`, `q = (K−N0)/N0`)
+/// in the numerically-STABLE `expm1` form: `|g| < G_EPS → (b−a)/N0`; else
+/// `(1/K)·[dTau − q·e^{−g·a}·expm1(−g·dTau)/g]`, `dTau = b − a`.  det-math throughout.
+fn logistic_interval_integral(a: f64, b: f64, n0: f64, k: f64, g: f64) -> f64 {
+    if g.abs() < GROWTH_G_EPS {
+        return (b - a) / n0;
+    }
+    let q = (k - n0) / n0;
+    let d_tau = b - a;
+    (1.0 / k) * (d_tau - q * (-g * a).dexp() * (-g * d_tau).dexp_m1() / g)
+}
+
+/// Port of `growthCoalescentLogisticLogDensity` (data part, no hyperpriors):
+/// `−Σ_i C(k_i,2)·logisticIntervalIntegral(a_i,b_i,N0,K,g) − Σ_j ln Ne(age_j)`, `Ne(age) =
+/// K/(1 + q·e^{−g·age})`, `q = (K−N0)/N0`.  Guards N0>0, K>0, finite g, denom>0, NeAge>0; terminal −∞ clamp.
+fn growth_coalescent_logistic_log_density(
+    intervals: &[CoalIv],
+    internal_ages_asc: &[f64],
+    n0: f64,
+    k: f64,
+    g: f64,
+) -> f64 {
+    if !(n0 > 0.0) || !n0.is_finite() {
+        return f64::NEG_INFINITY;
+    }
+    if !(k > 0.0) || !k.is_finite() {
+        return f64::NEG_INFINITY;
+    }
+    if !g.is_finite() {
+        return f64::NEG_INFINITY;
+    }
+    let q = (k - n0) / n0;
+    let mut lp = 0.0f64;
+    for iv in intervals {
+        let kk = iv.k as f64;
+        lp -= kk * (kk - 1.0) / 2.0 * logistic_interval_integral(iv.a, iv.b, n0, k, g);
+    }
+    for &age in internal_ages_asc {
+        let denom = 1.0 + q * (-g * age).dexp();
+        if !(denom > 0.0) {
+            return f64::NEG_INFINITY;
+        }
+        let ne_age = k / denom;
+        if !(ne_age > 0.0) || !ne_age.is_finite() {
+            return f64::NEG_INFINITY;
+        }
+        lp -= ne_age.dln();
+    }
+    if !lp.is_finite() {
+        return f64::NEG_INFINITY;
+    }
+    lp
+}
+
 /// Port of `ts/timetree/clocks.ts lognormalLogDensity`: `log x ~ N(M, σ²)` ⇒
 /// `−ln(x) − ln(σ) − ½ln(2π) − ½·((ln x − M)/σ)²`. Exact TS op order.
 fn lognormal_log_density(x: f64, m: f64, sigma: f64) -> f64 {
@@ -1654,6 +1740,19 @@ fn tree_prior_log_density(m2: &Mode2State, tree: &Tree) -> f64 {
                 density
             }
         }
+        TreePriorKind::GrowthLogistic => {
+            let (_n, internal_ages, intervals) = coalescent_interval_list(tree, &m2.node_times);
+            let density = growth_coalescent_logistic_log_density(&intervals, &internal_ages, m2.growth_n0, m2.growth_k, m2.growth_rate);
+            if m2.sample_growth {
+                // growthCoalescentLogisticTerm.logProb = density + neHyper(N0) + neHyper(K) + growthRatePrior.
+                density
+                    + ne_hyper_log_prior(m2.growth_n0, m2.growth_n0_hyper_rate)
+                    + ne_hyper_log_prior(m2.growth_k, m2.growth_k_hyper_rate)
+                    + growth_rate_log_prior(m2.growth_rate, m2.growth_rate_sd)
+            } else {
+                density
+            }
+        }
     }
 }
 
@@ -1680,6 +1779,14 @@ fn tree_prior_op_weight(m2: &Mode2State) -> f64 {
             // Two ops (Ne0Gibbs + growthRateSlide); their pooled weight (only when the sampled term).
             if m2.sample_growth {
                 m2.w_growth_ne0_gibbs + m2.w_growth_rate_slide
+            } else {
+                0.0
+            }
+        }
+        TreePriorKind::GrowthLogistic => {
+            // Three ops (N0Slide + KSlide + growthRateSlide); their pooled weight (sampled term only).
+            if m2.sample_growth {
+                m2.w_growth_n0_slide + m2.w_growth_k_slide + m2.w_growth_rate_slide
             } else {
                 0.0
             }
@@ -1715,6 +1822,21 @@ fn push_tree_prior_ops(m2: &Mode2State, axes: &mut Vec<(u8, f64)>) {
                 }
             }
         }
+        TreePriorKind::GrowthLogistic => {
+            // growthCoalescentLogisticTerm.operators = [N0Slide, KSlide, growthRateSlide] — push in
+            // THAT order, only when the sampled variant.
+            if m2.sample_growth {
+                if m2.w_growth_n0_slide > 0.0 {
+                    axes.push((29, m2.w_growth_n0_slide)); // growth.N0Slide
+                }
+                if m2.w_growth_k_slide > 0.0 {
+                    axes.push((30, m2.w_growth_k_slide)); // growth.KSlide
+                }
+                if m2.w_growth_rate_slide > 0.0 {
+                    axes.push((28, m2.w_growth_rate_slide)); // growth.growthRateSlide (shared arm)
+                }
+            }
+        }
     }
 }
 
@@ -1725,6 +1847,7 @@ fn tree_prior_sampled_params(m2: &Mode2State) -> Vec<f64> {
         TreePriorKind::Coalescent => vec![m2.ne],
         TreePriorKind::Yule => vec![m2.yule_lambda],
         TreePriorKind::GrowthExp => vec![m2.growth_ne0, m2.growth_rate],
+        TreePriorKind::GrowthLogistic => vec![m2.growth_n0, m2.growth_k, m2.growth_rate],
     }
 }
 
@@ -7168,6 +7291,35 @@ impl EngineState {
                 }
                 (28, log_accept, accepted)
             }
+            29 | 30 => {
+                // growth.N0Slide (29) / growth.KSlide (30) — ts PositiveScalarSlideOperator: kind:'mh',
+                // MULTIPLICATIVE log-space RW `x' = x·exp(exp(logSigma)·Z)` (Z = sample_normal), Jacobian
+                // op_log_hr = ln(x') − ln(x); σ FIXED at exp(ln(initialSigma)) (adapt guards isBurnIn).
+                // N0/K are tree-prior-only ⇒ ΔLL=0 ⇒ logAccept = op_log_hr + Δ mode2_log_prior.
+                let cur_prior = mode2_log_prior(mode2.as_ref().unwrap(), &history.tree);
+                let sigma = mode2.as_ref().unwrap().growth_slide_sigma.dln().dexp();
+                let x_old = if axis == 29 { mode2.as_ref().unwrap().growth_n0 } else { mode2.as_ref().unwrap().growth_k };
+                let z = sample_normal(rng);
+                let x_new = x_old * (sigma * z).dexp();
+                let op_log_hr = x_new.dln() - x_old.dln();
+                if axis == 29 {
+                    mode2.as_mut().unwrap().growth_n0 = x_new;
+                } else {
+                    mode2.as_mut().unwrap().growth_k = x_new;
+                }
+                let new_prior = mode2_log_prior(mode2.as_ref().unwrap(), &history.tree);
+                let log_accept = op_log_hr + (new_prior - cur_prior);
+                let accept_draw = rng.random().dln();
+                let accepted = accept_draw < log_accept && respects_length_cap(history, &caps);
+                if !accepted {
+                    if axis == 29 {
+                        mode2.as_mut().unwrap().growth_n0 = x_old;
+                    } else {
+                        mode2.as_mut().unwrap().growth_k = x_old;
+                    }
+                }
+                (axis, log_accept, accepted)
+            }
             19 | 20 | 21 | 22 | 23 | 24 => {
                 // Mode-2 dated MH structural moves (ts/timetree/moves.ts).  Each: draw the proposal (in
                 // the EXACT TS rng order), build proposed node_times (+ rates for upDown), re-derive the
@@ -7337,7 +7489,7 @@ impl EngineState {
                     (axis, log_accept, accepted)
                 }
             }
-            _ => unreachable!("term-op axis must be 2/3/4 (indel), 12/13 (+I/+Γ), 14/15 (GTR exch/freq), 16/17 (GY94 ω/κ), 18-24 (Mode-2 dated coalescent/UCLN), 25 (Yule λ), or 27/28 (growth Ne0/g)"),
+            _ => unreachable!("term-op axis must be 2/3/4 (indel), 12/13 (+I/+Γ), 14/15 (GTR exch/freq), 16/17 (GY94 ω/κ), 18-24 (Mode-2 dated coalescent/UCLN), 25 (Yule λ), 27/28 (growth-exp Ne0/g), or 29/30 (growth-logistic N0/K)"),
         }
     }
 

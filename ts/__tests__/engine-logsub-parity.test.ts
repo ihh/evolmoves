@@ -37,7 +37,7 @@ import { LogTargetTerm } from '../priors';
 import { nodeTimesStateSlot, clockRatesStateSlot, rootStateSlot, nodeTimesFromState, clockRatesFromState } from '../tree-state';
 import { constantCoalescentTerm } from '../timetree/coalescent';
 import { yuleTerm } from '../timetree/yule';
-import { growthCoalescentExpTerm } from '../timetree/growth-coalescent';
+import { growthCoalescentExpTerm, growthCoalescentLogisticTerm } from '../timetree/growth-coalescent';
 import { strictClockTerm, uclnClockTerm } from '../timetree/clocks';
 import { nodeHeightSlideOp, timesScalingOp, rootHeightSlideOp, upDownOp, clockRateSlideOp, clockRateSwapOp } from '../timetree/moves';
 import { extendedObservedAlphabet, decodeResidue } from '../iupac';
@@ -4364,6 +4364,144 @@ describe('§29 (Mode-2 × growth-exp) — dated exp-growth-coalescent×strict ch
       expect(blMismatch).toBe(0);
       expect(nAcc).toBeGreaterThan(0);
       expect(Math.abs(tsG) > 0).toBe(true); // g actually moved off 0 (general-g branch exercised)
+    });
+  }
+});
+
+// ============================================================================
+// §29 (Mode-2 × logistic-growth coalescent) — Ne(t)=K/(1+q·e^{−g·t}), q=(K−N0)/N0: the logistic
+// interval integral in the STABLE expm1 form (|g|<1e-8→(b−a)/N0), + 1/N0~Exp + 1/K~Exp + g~Normal
+// priors; the two MULTIPLICATIVE N0/K slides (PositiveScalarSlide, Jacobian logHR) + the shared
+// additive g-slide.  N=120 (>99).  G0=0 start exercises the small-g (b−a)/N0 branch; the slides then
+// explore general g / N0 / K.  Same dated chain vs runMCMC over 4/6/8-taxon × DNA/protein.  betaPower:1.
+// ============================================================================
+describe('§29 (Mode-2 × growth-logistic) — dated logistic-growth-coalescent×strict chain over 4/6/8-taxon × DNA/protein == runMCMC', () => {
+  const mod = getWasmModuleSync() as unknown as { engine_move_chain?: (...a: unknown[]) => string } | null;
+  if (!mod || typeof mod.engine_move_chain !== 'function') {
+    test.skip('WASM engine_move_chain unavailable — build with `npm run build:wasm`', () => {});
+    return;
+  }
+  const SEED = 606060, N = 120, N0_0 = 1.0, K0 = 2.0, G0 = 0.0, M = 0.15, SIGMA = 0.6, D = 0.6, GAP = 0.3;
+  const N0_RATE = 1.0, K_RATE = 1.0, G_SD = 1.0, SLIDE_SIGMA = 0.3;
+  function datedSlots(h: History): { root: number; times: Map<number, number>; rates: Map<import('../tree').BranchKey, number> } {
+    const root = canonicalRoot(h.tree);
+    const shared = Math.exp(M);
+    const times = new Map<number, number>();
+    const assign = (n: number): number => {
+      const cached = times.get(n);
+      if (cached !== undefined) return cached;
+      if (degree(n, h.tree) <= 1) { times.set(n, 0); return 0; }
+      let mx = 0;
+      for (const c of Children(n, h.tree, root)) mx = Math.max(mx, assign(c));
+      const t = mx + GAP; times.set(n, t); return t;
+    };
+    assign(root);
+    for (const n of GetTreeNodes(h.tree)) if (!times.has(n)) times.set(n, 0);
+    const rates = new Map([...h.tree].map(bk => [bk, shared] as const));
+    return { root, times, rates };
+  }
+
+  for (const cse of CASES) {
+    test(`${cse.name}: dated growth-logistic chain matches runMCMC (final ages/rates/N0/K/g + branch lengths bit-identical)`, async () => {
+      const h0 = cse.hist();
+      const rm = cse.rm();
+      const { root, times, rates } = datedSlots(h0);
+      const slots = new Map<string, StateSlot>([
+        ['tree.nodeTimes', nodeTimesStateSlot(times)],
+        ['tree.clockRates', clockRatesStateSlot(rates)],
+        ['tree.root', rootStateSlot(root)],
+        ['growth.N0', { kind: 'RealArray', value: [N0_0] }],
+        ['growth.K', { kind: 'RealArray', value: [K0] }],
+        ['growth.growthRate', { kind: 'RealArray', value: [G0] }],
+      ]);
+      const moves: LogTargetTerm = {
+        name: 'm2moves', stateSchema: [], requiredConstraints: {}, logProb: () => 0,
+        operators: [nodeHeightSlideOp(), timesScalingOp({ logScaleBound: D }), rootHeightSlideOp({ logScaleBound: D }), upDownOp({ logScaleBound: D, strict: true })],
+        sampleInitial: () => new Map<string, StateSlot>(),
+      };
+      const rec: { moveType: string; logHR: number; accepted: boolean }[] = [];
+      const result = await runMCMC(h0, {
+        seed: SEED, numIterations: N, params: { sub: rm, indel: INDEL },
+        betaPower: 1, bandWidth: Infinity, thinning: 1, burnIn: 0, skipSampledHistoriesStorage: true,
+        moveWeights: {
+          treeScale: 0, branchSlide: 0, alignSubtree: 0, alignBranch: 0, alignNode: 0, pruneGraft: 0,
+          pruneGraftAlign: 0, nni: 0, nniAlign: 0, reattachMtm: 0, sliceBranch: 0, slideNode: 0,
+        } as Record<string, number>,
+        resumeExtra: slots,
+        priorTerms: [growthCoalescentLogisticTerm({ n0HyperRate: N0_RATE, kHyperRate: K_RATE, growthRateSd: G_SD, initialN0: N0_0, initialK: K0, initialGrowthRate: G0, initialSigma: SLIDE_SIGMA, n0Weight: 1, kWeight: 1, growthRateWeight: 1 }), strictClockTerm({ logMean: M, logSd: SIGMA }), moves],
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        onProposal: (_a: any, _b: any, _iter: number, moveType: string, accepted: boolean, _c: any, _d: any, logHR?: number) => {
+          rec.push({ moveType, logHR: logHR ?? -Infinity, accepted });
+        },
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      } as any);
+      expect(rec.length).toBe(N);
+
+      const { q, pi } = qFlatAndPi(rm);
+      const ntArr = [...times.entries()].map(([n, t]) => [n, t]);
+      const crArr = [...rates.entries()].map(([bk, r]) => { const [lo, hi] = parseBranch(bk); return [lo, hi, r]; });
+      const mode2Json = JSON.stringify({
+        root, node_times: ntArr, clock_rates: crArr,
+        tree_prior_kind: 'growth_logistic',
+        ne: 1.0, sample_ne: false, ne_hyper_rate: 1.0,
+        growth_n0: N0_0, growth_k: K0, growth_rate: G0, sample_growth: true,
+        growth_n0_hyper_rate: N0_RATE, growth_k_hyper_rate: K_RATE, growth_rate_sd: G_SD, growth_slide_sigma: SLIDE_SIGMA,
+        w_growth_n0_slide: 1, w_growth_k_slide: 1, w_growth_rate_slide: 1,
+        clock_log_mean: M, clock_log_sd: SIGMA,
+        w_node_height: 1, w_times_scaling: 1, w_root_height: 1, w_up_down: 1, w_ne_gibbs: 0,
+        time_log_scale_bound: D, ud_log_scale_bound: D,
+        ucln: false,
+      });
+      const args = [serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N,
+        0, 0, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '',
+        new Uint32Array(0), new Uint32Array(0), mode2Json];
+      const out = JSON.parse(mod.engine_move_chain!(...args)) as {
+        trace: { move_type: number; log_hr: number; accepted: boolean }[];
+        final_branch_lengths: [number, number, number][];
+        final_node_times: [number, number][] | null;
+        final_clock_rates: [number, number, number][] | null;
+        final_tree_prior_params: number[];
+      };
+      expect(out.trace.length).toBe(N);
+      const mtName = (t: number) => (t === 0 ? 'treeScale' : t === 1 ? 'branchSlide' : 'termOperator');
+      let maxHR = 0, mtMismatch = 0, accMismatch = 0, nAcc = 0;
+      const codeCounts: Record<number, number> = {};
+      for (let i = 0; i < N; i++) {
+        codeCounts[out.trace[i].move_type] = (codeCounts[out.trace[i].move_type] ?? 0) + 1;
+        if (mtName(out.trace[i].move_type) !== rec[i].moveType) mtMismatch++;
+        if (out.trace[i].accepted !== rec[i].accepted) accMismatch++;
+        if (Number.isFinite(out.trace[i].log_hr) && Number.isFinite(rec[i].logHR)) maxHR = Math.max(maxHR, Math.abs(out.trace[i].log_hr - rec[i].logHR));
+        else if (Number.isFinite(out.trace[i].log_hr) !== Number.isFinite(rec[i].logHR)) accMismatch++;
+        if (out.trace[i].accepted) nAcc++;
+      }
+      const tsNodeTimes = nodeTimesFromState(result.finalExtra)!;
+      const tsClockRates = clockRatesFromState(result.finalExtra)!;
+      const tsN0 = (result.finalExtra.get('growth.N0') as { value: number[] }).value[0];
+      const tsK = (result.finalExtra.get('growth.K') as { value: number[] }).value[0];
+      const tsG = (result.finalExtra.get('growth.growthRate') as { value: number[] }).value[0];
+      let ntMismatch = 0;
+      for (const [n, t] of out.final_node_times!) if (tsNodeTimes.get(n) !== t) ntMismatch++;
+      let crMismatch = 0;
+      for (const [lo, hi, r] of out.final_clock_rates!) if (tsClockRates.get(makeBranchKey(lo, hi)) !== r) crMismatch++;
+      const n0Mismatch = out.final_tree_prior_params[0] !== tsN0 ? 1 : 0;
+      const kMismatch = out.final_tree_prior_params[1] !== tsK ? 1 : 0;
+      const gMismatch = out.final_tree_prior_params[2] !== tsG ? 1 : 0;
+      let blMismatch = 0;
+      for (const [lo, hi, len] of out.final_branch_lengths) {
+        if (result.finalHistory.branchLength.get(makeBranchKey(lo, hi)) !== len) blMismatch++;
+      }
+      // eslint-disable-next-line no-console
+      console.log(`[Mode2 growthLog ${cse.name}] N=${N} accepted=${nAcc} codes=${JSON.stringify(codeCounts)} mtMismatch=${mtMismatch} accMismatch=${accMismatch} maxHRΔ=${maxHR.toExponential(2)} ntMismatch=${ntMismatch} crMismatch=${crMismatch} n0Mismatch=${n0Mismatch} kMismatch=${kMismatch} gMismatch=${gMismatch} blMismatch=${blMismatch} tsN0=${tsN0.toFixed(6)} tsK=${tsK.toFixed(6)} tsG=${tsG.toFixed(6)}`);
+      expect(mtMismatch).toBe(0);
+      expect(accMismatch).toBe(0);
+      expect(maxHR).toBeLessThan(1e-9);
+      expect(ntMismatch).toBe(0);
+      expect(crMismatch).toBe(0);
+      expect(n0Mismatch).toBe(0); // the N0 multiplicative slide bit-identical
+      expect(kMismatch).toBe(0);  // the K multiplicative slide bit-identical
+      expect(gMismatch).toBe(0);  // the additive g-slide bit-identical
+      expect(blMismatch).toBe(0);
+      expect(nAcc).toBeGreaterThan(0);
     });
   }
 });
