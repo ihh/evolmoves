@@ -1176,6 +1176,71 @@ pub enum TreePriorKind {
     Fbd,
 }
 
+/// A leaf-age prior family (AGE units) — port of `ts/timetree/tip-dates.ts LeafAgePriorFamily`.
+#[derive(Clone, Copy)]
+pub enum LeafAgeFamily {
+    Uniform { lo: f64, hi: f64 },
+    Normal { mean: f64, sd: f64 },
+}
+
+/// A per-tip uncertainty declaration (resident): the uncertain leaf + its age prior.
+#[derive(Clone, Copy)]
+pub struct TipDateSpec {
+    pub node: Node,
+    pub family: LeafAgeFamily,
+}
+
+/// Wire form of a tip-date spec (flat: `kind` selects the family; unused fields default).
+#[derive(Clone, serde::Deserialize)]
+pub struct TipDateSpecWire {
+    pub node: Node,
+    pub kind: String, // "uniform" | "normal"
+    #[serde(default)]
+    pub lo: f64,
+    #[serde(default)]
+    pub hi: f64,
+    #[serde(default)]
+    pub mean: f64,
+    #[serde(default)]
+    pub sd: f64,
+}
+
+/// Port of `leafAgeLogDensity`: uniform `−ln(hi−lo)` on `[lo,hi]` (−∞ outside / degenerate);
+/// normal Gaussian log-pdf (−∞ if sd≤0).  The `ln(2π)` is computed as `(2π).dln()` = libm::log(2π),
+/// bit-identical to TS's module const `LOG_2PI = Util.log(2·Math.PI)`.
+fn leaf_age_log_density(family: &LeafAgeFamily, age: f64) -> f64 {
+    if !age.is_finite() {
+        return f64::NEG_INFINITY;
+    }
+    match *family {
+        LeafAgeFamily::Uniform { lo, hi } => {
+            if !(hi > lo) {
+                return f64::NEG_INFINITY;
+            }
+            if age < lo || age > hi {
+                return f64::NEG_INFINITY;
+            }
+            -(hi - lo).dln()
+        }
+        LeafAgeFamily::Normal { mean, sd } => {
+            if !(sd > 0.0) {
+                return f64::NEG_INFINITY;
+            }
+            let log_2pi = (2.0 * std::f64::consts::PI).dln();
+            let z = (age - mean) / sd;
+            -0.5 * log_2pi - sd.dln() - 0.5 * z * z
+        }
+    }
+}
+
+/// Port of `leafAgeFamilyScale`: the RW window base (uniform half-width; normal 2σ).
+fn leaf_age_family_scale(family: &LeafAgeFamily) -> f64 {
+    match *family {
+        LeafAgeFamily::Uniform { lo, hi } => (hi - lo) / 2.0,
+        LeafAgeFamily::Normal { mean: _, sd } => 2.0 * sd,
+    }
+}
+
 /// Wire form of the Mode-2 config + initial state (JSON across the wasm boundary).
 #[derive(Clone, serde::Deserialize)]
 pub struct Mode2Wire {
@@ -1327,6 +1392,17 @@ pub struct Mode2Wire {
     /// fbd.serialRateSlide selection weight (0 ⇒ absent).
     #[serde(default)]
     pub w_fbd_serial_rate_slide: f64,
+    // --- Tip-date uncertainty (`ts/timetree/tip-dates.ts`); an ADDITIVE term composing with ANY tree
+    //     prior.  Empty specs ⇒ inert (byte-identical). ---
+    /// Uncertain leaves + their age priors (flat wire; scored into mode2_log_prior, moved by tipDateSlide).
+    #[serde(default)]
+    pub tip_date_specs: Vec<TipDateSpecWire>,
+    /// Proposal-window scale for the tip-date slide (mixing-only; default 1).
+    #[serde(default)]
+    pub tip_date_window_scale: f64,
+    /// tipDateSlide selection weight (0 ⇒ absent).
+    #[serde(default)]
+    pub w_tip_date_slide: f64,
 }
 
 /// Resident Mode-2 state (the source of truth; `history.branch_length` is derived from it).
@@ -1386,6 +1462,9 @@ pub struct Mode2State {
     pub fbd_serial_rate_prior_rate: f64,
     pub fbd_condition_on_sampling: bool,
     pub w_fbd_serial_rate_slide: f64,
+    pub tip_date_specs: Vec<TipDateSpec>,
+    pub tip_date_window_scale: f64,
+    pub w_tip_date_slide: f64,
 }
 
 pub fn parse_mode2_json(s: &str) -> Option<Mode2State> {
@@ -1456,6 +1535,20 @@ pub fn parse_mode2_json(s: &str) -> Option<Mode2State> {
         fbd_serial_rate_prior_rate: w.fbd_serial_rate_prior_rate,
         fbd_condition_on_sampling: w.fbd_condition_on_sampling,
         w_fbd_serial_rate_slide: w.w_fbd_serial_rate_slide,
+        tip_date_specs: w
+            .tip_date_specs
+            .iter()
+            .map(|s| TipDateSpec {
+                node: s.node,
+                family: if s.kind == "uniform" {
+                    LeafAgeFamily::Uniform { lo: s.lo, hi: s.hi }
+                } else {
+                    LeafAgeFamily::Normal { mean: s.mean, sd: s.sd }
+                },
+            })
+            .collect(),
+        tip_date_window_scale: w.tip_date_window_scale,
+        w_tip_date_slide: w.w_tip_date_slide,
     })
 }
 
@@ -2254,7 +2347,23 @@ fn mode2_log_prior(m2: &Mode2State, tree: &Tree) -> f64 {
     } else {
         lognormal_log_density(common_clock_rate(&m2.clock_rates), m2.clock_log_mean, m2.clock_log_sd)
     };
-    tree_prior + clock
+    // tipDatePriorTerm.logProb (an ADDITIVE priorTerms entry after the clock): Σ over uncertain leaves
+    // of leafAgeLogDensity, −∞ if any is out of support (TS returns −∞ on the first out-of-support tip).
+    // Empty specs ⇒ 0 (inert) ⇒ byte-identical to the pre-tip-date prior.  Sum order = spec order.
+    if m2.tip_date_specs.is_empty() {
+        return tree_prior + clock;
+    }
+    let mut tip = 0.0f64;
+    for spec in &m2.tip_date_specs {
+        let age = *m2.node_times.get(&spec.node).expect("tipDatePrior: missing age for uncertain leaf");
+        let d = leaf_age_log_density(&spec.family, age);
+        if d == f64::NEG_INFINITY {
+            tip = f64::NEG_INFINITY;
+            break;
+        }
+        tip += d;
+    }
+    tree_prior + clock + tip
 }
 
 /// `logSub` on an already-built `History` (the chain reuses this without
@@ -7188,15 +7297,19 @@ impl EngineState {
         // / rootHeightSlide(21) (timeTreeMovesTerm), then upDown(22) (timeTreeRateMovesTerm).
         // Tree-prior param-op weight is DISPATCHED (`tree_prior_op_weight`); the node-time / clock-rate
         // move weights are shared across every dated prior.
-        let (m2_tree_prior_w, m2_node_height, m2_times_scaling, m2_root_height, m2_up_down, m2_clock_slide, m2_clock_swap): (f64, f64, f64, f64, f64, f64, f64) = match mode2.as_ref() {
-            Some(m2) => (tree_prior_op_weight(m2), m2.w_node_height, m2.w_times_scaling, m2.w_root_height, m2.w_up_down, m2.w_clock_rate_slide, m2.w_clock_rate_swap),
-            None => (0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0),
+        #[allow(clippy::type_complexity)]
+        let (m2_tree_prior_w, m2_node_height, m2_times_scaling, m2_root_height, m2_up_down, m2_clock_slide, m2_clock_swap, m2_tip_date): (f64, f64, f64, f64, f64, f64, f64, f64) = match mode2.as_ref() {
+            Some(m2) => (
+                tree_prior_op_weight(m2), m2.w_node_height, m2.w_times_scaling, m2.w_root_height, m2.w_up_down, m2.w_clock_rate_slide, m2.w_clock_rate_swap,
+                if m2.tip_date_specs.is_empty() { 0.0 } else { m2.w_tip_date_slide },
+            ),
+            None => (0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0),
         };
         // Total weight + the selection draw, then accumulate in selectMove order: alignSubtree (wAS)
         // first, then alignBranch (wAB), alignNode (wAN), pruneGraft (wPG), treeScale (wTS), branchSlide
         // (wBS), reattachMtm (wSPM — after wBS per the runner's selectMove), term-ops (indel κ/rate/r,
         // then the +I pInvSlide + +Γ alphaSlide, then GTR exch/freq, then GY94 ω/κ, in term-declaration order).
-        let total = *w_align_subtree + *w_align_branch + *w_align_node + *w_prune_graft + w_nnia + w_nni + *w_tree_scale + *w_branch_slide + *w_reattach_mtm + w_kappa + w_rate + w_r + w_pinv + w_alpha + w_exch + w_freq + w_omega + w_kappa_gy + m2_tree_prior_w + m2_node_height + m2_times_scaling + m2_root_height + m2_up_down + m2_clock_slide + m2_clock_swap;
+        let total = *w_align_subtree + *w_align_branch + *w_align_node + *w_prune_graft + w_nnia + w_nni + *w_tree_scale + *w_branch_slide + *w_reattach_mtm + w_kappa + w_rate + w_r + w_pinv + w_alpha + w_exch + w_freq + w_omega + w_kappa_gy + m2_tree_prior_w + m2_node_height + m2_times_scaling + m2_root_height + m2_up_down + m2_clock_slide + m2_clock_swap + m2_tip_date;
         let sel = rng.random() * total;
         let mut acc_w = *w_align_subtree;
         if sel < acc_w {
@@ -7326,6 +7439,12 @@ impl EngineState {
             }
             if m2.w_clock_rate_swap > 0.0 {
                 term_axes.push((24, m2.w_clock_rate_swap));
+            }
+            // tipDateSlide(34) — the tipDatePriorTerm's operator, placed AFTER the timeTreeMovesTerm ops
+            // (gate priorTerms order [treePrior, clock, moves, tipDatePrior] ⇒ its op comes last).  Only
+            // when uncertain tips are declared AND its weight>0.
+            if !m2.tip_date_specs.is_empty() && m2.w_tip_date_slide > 0.0 {
+                term_axes.push((34, m2.w_tip_date_slide));
             }
         }
         // Fall-through default = the last pooled term-op (reached only when term-op mass is nonzero,
@@ -7770,6 +7889,47 @@ impl EngineState {
                 }
                 (33, log_accept, accepted)
             }
+            34 => {
+                // tipDateSlide (ts tip-dates.ts TipDateSlideMove): pick an uncertain leaf (1 draw),
+                // t' = t + Uniform(−W,W) (1 draw, SYMMETRIC ⇒ op_log_hr=0).  Guard t' < t_parent (else a
+                // negative pendant) — self-reject WITHOUT changing state, but the pick+slide draws WERE
+                // consumed + the accept draw is still consumed.  Valid: set node_times[leaf]=t', re-derive
+                // BL, accept via 0 + (newLL−curLL) + (newPrior−curPrior); mode2_log_prior folds in the
+                // coalescent serial-timeline shift AND the leaf-age prior.  (Clone pattern, as 19-24.)
+                let m2 = mode2.as_ref().unwrap().clone();
+                let tree_root = m2.root;
+                let idx = (rng.random() * m2.tip_date_specs.len() as f64).floor() as usize;
+                let spec = m2.tip_date_specs[idx];
+                let node = spec.node;
+                let dir = directed_topology(&history.tree, tree_root);
+                let parent = *dir.parent.get(&node).expect("tipDateSlide: uncertain leaf has no parent");
+                let t_old = *m2.node_times.get(&node).unwrap();
+                let t_parent = *m2.node_times.get(&parent).unwrap();
+                let w = leaf_age_family_scale(&spec.family) * m2.tip_date_window_scale;
+                let t_new = t_old + (rng.random() * 2.0 - 1.0) * w;
+                if !t_new.is_finite() || !(t_new < t_parent) {
+                    let accept_draw = rng.random().dln();
+                    let accepted = accept_draw < f64::NEG_INFINITY; // always false; state unchanged
+                    (34, f64::NEG_INFINITY, accepted)
+                } else {
+                    let mut m2_new = m2.clone();
+                    m2_new.node_times.insert(node, t_new);
+                    let cur_prior = mode2_log_prior(&m2, &history.tree);
+                    derive_branch_lengths_into(&m2_new.node_times, &m2_new.clock_rates, &history.tree, tree_root, &mut history.branch_length);
+                    let new_prior = mode2_log_prior(&m2_new, &history.tree);
+                    let new_ll = engine_likelihood(history, q, pi, *lambda, *mu, *r, sub_snap.mix, obs_table);
+                    let log_accept = (new_ll - *cur_ll) + (new_prior - cur_prior); // op_log_hr = 0 (symmetric)
+                    let accept_draw = rng.random().dln();
+                    let accepted = accept_draw < log_accept && respects_length_cap(history, &caps);
+                    if accepted {
+                        *cur_ll = new_ll;
+                        *mode2 = Some(m2_new);
+                    } else {
+                        derive_branch_lengths_into(&m2.node_times, &m2.clock_rates, &history.tree, tree_root, &mut history.branch_length);
+                    }
+                    (34, log_accept, accepted)
+                }
+            }
             19 | 20 | 21 | 22 | 23 | 24 => {
                 // Mode-2 dated MH structural moves (ts/timetree/moves.ts).  Each: draw the proposal (in
                 // the EXACT TS rng order), build proposed node_times (+ rates for upDown), re-derive the
@@ -7939,7 +8099,7 @@ impl EngineState {
                     (axis, log_accept, accepted)
                 }
             }
-            _ => unreachable!("term-op axis must be 2/3/4 (indel), 12/13 (+I/+Γ), 14/15 (GTR exch/freq), 16/17 (GY94 ω/κ), 18-24 (Mode-2 dated coalescent/UCLN), 25 (Yule λ), 27/28 (growth-exp Ne0/g), 29/30 (growth-logistic N0/K), 31/32 (crBD/FBD d/ε), or 33 (FBD ψ)"),
+            _ => unreachable!("term-op axis must be 2/3/4 (indel), 12/13 (+I/+Γ), 14/15 (GTR exch/freq), 16/17 (GY94 ω/κ), 18-24 (Mode-2 dated coalescent/UCLN), 25 (Yule λ), 27/28 (growth-exp Ne0/g), 29/30 (growth-logistic N0/K), 31/32 (crBD/FBD d/ε), 33 (FBD ψ), or 34 (tip-date)"),
         }
     }
 

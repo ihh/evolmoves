@@ -40,6 +40,7 @@ import { yuleTerm } from '../timetree/yule';
 import { growthCoalescentExpTerm, growthCoalescentLogisticTerm } from '../timetree/growth-coalescent';
 import { birthDeathTerm } from '../timetree/birth-death';
 import { fbdTerm } from '../timetree/fbd';
+import { tipDatePriorTerm } from '../timetree/tip-dates';
 import { strictClockTerm, uclnClockTerm } from '../timetree/clocks';
 import { nodeHeightSlideOp, timesScalingOp, rootHeightSlideOp, upDownOp, clockRateSlideOp, clockRateSwapOp } from '../timetree/moves';
 import { extendedObservedAlphabet, decodeResidue } from '../iupac';
@@ -4788,6 +4789,153 @@ describe('§29 (Mode-2 × FBD) — dated fossilised-birth-death×strict chain (S
       expect(psiMismatch).toBe(0); // the ψ mult-slide bit-identical
       expect(blMismatch).toBe(0);
       expect(nAcc).toBeGreaterThan(0);
+    });
+  }
+});
+
+// ============================================================================
+// §29 (Mode-2 × tip-date uncertainty) — the ADDITIVE tip-date term composing with the coalescent:
+// SOME leaves are uncertain (dated, with a uniform age prior), scored by tipDatePriorTerm + moved by
+// the bounded tipDateSlide (t'=t+Uniform(−W,W), tip<parent guard).  The slide changes a LEAF age ⇒
+// re-derives the pendant branch length (ΔLL≠0) AND shifts the coalescent serial timeline (Δprior).
+// Composes coalescent(sample_ne)×strict clock + node moves + the tipDateSlide (LAST in the pool, matching
+// production priorTerms order).  Odd-indexed leaves serial+uncertain, even extant.  Final node ages
+// (incl. moved leaf ages) compared bit-identically.  N=120.  Over 4/6/8-taxon × DNA/protein.  betaPower:1.
+// ============================================================================
+describe('§29 (Mode-2 × tip-date) — dated coalescent×strict + tip-date-uncertainty chain over 4/6/8-taxon × DNA/protein == runMCMC', () => {
+  const mod = getWasmModuleSync() as unknown as { engine_move_chain?: (...a: unknown[]) => string } | null;
+  if (!mod || typeof mod.engine_move_chain !== 'function') {
+    test.skip('WASM engine_move_chain unavailable — build with `npm run build:wasm`', () => {});
+    return;
+  }
+  const SEED = 909192, N = 120, NE0 = 1.0, M = 0.15, SIGMA = 0.6, D = 0.6, GAP = 0.5, NE_RATE = 1.0, HW = 0.03;
+  function datedSlots(h: History): {
+    root: number; times: Map<number, number>; rates: Map<import('../tree').BranchKey, number>;
+    specs: { node: number; lo: number; hi: number }[];
+  } {
+    const root = canonicalRoot(h.tree);
+    const shared = Math.exp(M);
+    const leaves = [...GetTreeNodes(h.tree)].filter(n => degree(n, h.tree) <= 1).sort((a, b) => a - b);
+    const leafAge = new Map<number, number>();
+    const specs: { node: number; lo: number; hi: number }[] = [];
+    let k = 0;
+    leaves.forEach((n, i) => {
+      if (i % 2 === 1) { const a = 0.05 + k * 0.03; leafAge.set(n, a); specs.push({ node: n, lo: a - HW, hi: a + HW }); k++; } // serial + uncertain
+      else leafAge.set(n, 0);                                                                                                  // extant, fixed
+    });
+    const times = new Map<number, number>();
+    const assign = (n: number): number => {
+      const cached = times.get(n);
+      if (cached !== undefined) return cached;
+      if (degree(n, h.tree) <= 1) { const t = leafAge.get(n)!; times.set(n, t); return t; }
+      let mx = 0;
+      for (const c of Children(n, h.tree, root)) mx = Math.max(mx, assign(c));
+      const t = mx + GAP; times.set(n, t); return t;
+    };
+    assign(root);
+    for (const n of GetTreeNodes(h.tree)) if (!times.has(n)) times.set(n, 0);
+    const rates = new Map([...h.tree].map(bk => [bk, shared] as const));
+    return { root, times, rates, specs };
+  }
+
+  for (const cse of CASES) {
+    test(`${cse.name}: dated coalescent + tip-date chain matches runMCMC (final ages incl. moved leaf ages + rates/Ne + branch lengths bit-identical)`, async () => {
+      const h0 = cse.hist();
+      const rm = cse.rm();
+      const { root, times, rates, specs } = datedSlots(h0);
+      const tsSpecs = specs.map(s => ({ node: s.node, family: { kind: 'uniform' as const, lo: s.lo, hi: s.hi } }));
+      const slots = new Map<string, StateSlot>([
+        ['tree.nodeTimes', nodeTimesStateSlot(times)],
+        ['tree.clockRates', clockRatesStateSlot(rates)],
+        ['tree.root', rootStateSlot(root)],
+        ['coalescent.Ne', { kind: 'RealArray', value: [NE0] }],
+      ]);
+      const moves: LogTargetTerm = {
+        name: 'm2moves', stateSchema: [], requiredConstraints: {}, logProb: () => 0,
+        operators: [nodeHeightSlideOp(), timesScalingOp({ logScaleBound: D }), rootHeightSlideOp({ logScaleBound: D }), upDownOp({ logScaleBound: D, strict: true })],
+        sampleInitial: () => new Map<string, StateSlot>(),
+      };
+      const rec: { moveType: string; logHR: number; accepted: boolean }[] = [];
+      const result = await runMCMC(h0, {
+        seed: SEED, numIterations: N, params: { sub: rm, indel: INDEL },
+        betaPower: 1, bandWidth: Infinity, thinning: 1, burnIn: 0, skipSampledHistoriesStorage: true,
+        moveWeights: {
+          treeScale: 0, branchSlide: 0, alignSubtree: 0, alignBranch: 0, alignNode: 0, pruneGraft: 0,
+          pruneGraftAlign: 0, nni: 0, nniAlign: 0, reattachMtm: 0, sliceBranch: 0, slideNode: 0,
+        } as Record<string, number>,
+        resumeExtra: slots,
+        priorTerms: [constantCoalescentTerm({ neHyperRate: NE_RATE }), strictClockTerm({ logMean: M, logSd: SIGMA }), moves, tipDatePriorTerm({ specs: tsSpecs, windowScale: 1, weight: 1 })],
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        onProposal: (_a: any, _b: any, _iter: number, moveType: string, accepted: boolean, _c: any, _d: any, logHR?: number) => {
+          rec.push({ moveType, logHR: logHR ?? -Infinity, accepted });
+        },
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      } as any);
+      expect(rec.length).toBe(N);
+
+      const { q, pi } = qFlatAndPi(rm);
+      const ntArr = [...times.entries()].map(([n, t]) => [n, t]);
+      const crArr = [...rates.entries()].map(([bk, r]) => { const [lo, hi] = parseBranch(bk); return [lo, hi, r]; });
+      const wireSpecs = specs.map(s => ({ node: s.node, kind: 'uniform', lo: s.lo, hi: s.hi }));
+      const mode2Json = JSON.stringify({
+        root, node_times: ntArr, clock_rates: crArr, ne: NE0, sample_ne: true, ne_hyper_rate: NE_RATE,
+        clock_log_mean: M, clock_log_sd: SIGMA,
+        w_node_height: 1, w_times_scaling: 1, w_root_height: 1, w_up_down: 1, w_ne_gibbs: 1,
+        time_log_scale_bound: D, ud_log_scale_bound: D, ucln: false,
+        tip_date_specs: wireSpecs, tip_date_window_scale: 1, w_tip_date_slide: 1,
+      });
+      const args = [serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N,
+        0, 0, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '',
+        new Uint32Array(0), new Uint32Array(0), mode2Json];
+      const out = JSON.parse(mod.engine_move_chain!(...args)) as {
+        trace: { move_type: number; log_hr: number; accepted: boolean }[];
+        final_branch_lengths: [number, number, number][];
+        final_node_times: [number, number][] | null;
+        final_clock_rates: [number, number, number][] | null;
+        final_ne: number | null;
+      };
+      expect(out.trace.length).toBe(N);
+      const mtName = (t: number) => (t === 0 ? 'treeScale' : t === 1 ? 'branchSlide' : 'termOperator');
+      let maxHR = 0, mtMismatch = 0, accMismatch = 0, nAcc = 0;
+      const codeCounts: Record<number, number> = {};
+      for (let i = 0; i < N; i++) {
+        codeCounts[out.trace[i].move_type] = (codeCounts[out.trace[i].move_type] ?? 0) + 1;
+        if (mtName(out.trace[i].move_type) !== rec[i].moveType) mtMismatch++;
+        if (out.trace[i].accepted !== rec[i].accepted) accMismatch++;
+        if (Number.isFinite(out.trace[i].log_hr) && Number.isFinite(rec[i].logHR)) maxHR = Math.max(maxHR, Math.abs(out.trace[i].log_hr - rec[i].logHR));
+        else if (Number.isFinite(out.trace[i].log_hr) !== Number.isFinite(rec[i].logHR)) accMismatch++;
+        if (out.trace[i].accepted) nAcc++;
+      }
+      const tsNodeTimes = nodeTimesFromState(result.finalExtra)!;
+      const tsClockRates = clockRatesFromState(result.finalExtra)!;
+      const tsNe = (result.finalExtra.get('coalescent.Ne') as { value: number[] }).value[0];
+      // Verify a leaf age ACTUALLY moved off its init (tip-date slide non-vacuous).
+      let leafMoved = false;
+      for (const s of specs) if (tsNodeTimes.get(s.node) !== (0.05 + specs.indexOf(s) * 0.03)) { /* moved or reindexed */ }
+      const initSerial = new Map(specs.map((s, j) => [s.node, 0.05 + j * 0.03]));
+      for (const [n, initA] of initSerial) if (tsNodeTimes.get(n) !== initA) leafMoved = true;
+      let ntMismatch = 0;
+      for (const [n, t] of out.final_node_times!) if (tsNodeTimes.get(n) !== t) ntMismatch++;
+      let crMismatch = 0;
+      for (const [lo, hi, r] of out.final_clock_rates!) if (tsClockRates.get(makeBranchKey(lo, hi)) !== r) crMismatch++;
+      const neMismatch = out.final_ne !== tsNe ? 1 : 0;
+      let blMismatch = 0;
+      for (const [lo, hi, len] of out.final_branch_lengths) {
+        if (result.finalHistory.branchLength.get(makeBranchKey(lo, hi)) !== len) blMismatch++;
+      }
+      const tsCode34 = codeCounts[34] ?? 0;
+      // eslint-disable-next-line no-console
+      console.log(`[Mode2 tipDate ${cse.name}] N=${N} accepted=${nAcc} codes=${JSON.stringify(codeCounts)} mtMismatch=${mtMismatch} accMismatch=${accMismatch} maxHRΔ=${maxHR.toExponential(2)} ntMismatch=${ntMismatch} crMismatch=${crMismatch} neMismatch=${neMismatch} blMismatch=${blMismatch} tipDateFires=${tsCode34} leafMoved=${leafMoved}`);
+      expect(mtMismatch).toBe(0);
+      expect(accMismatch).toBe(0);
+      expect(maxHR).toBeLessThan(1e-9);
+      expect(ntMismatch).toBe(0);   // final node ages (incl. moved leaf ages) bit-identical
+      expect(crMismatch).toBe(0);
+      expect(neMismatch).toBe(0);
+      expect(blMismatch).toBe(0);
+      expect(nAcc).toBeGreaterThan(0);
+      expect(tsCode34).toBeGreaterThan(0); // the tipDateSlide actually fired (non-vacuous)
+      expect(leafMoved).toBe(true);        // an uncertain leaf age actually moved
     });
   }
 });
