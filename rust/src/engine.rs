@@ -258,13 +258,17 @@ fn build_felsenstein_params(
     h: &History, root: Node, q_row_major: &[f64], pi: &[f64],
 ) -> (FelsensteinParams, ProbspaceBranchMatrices) {
     let a = pi.len();
-    // SUBSTITUTION-SCOPE contract (P2): this engine supports ONLY a single-class dense REVERSIBLE
-    // generator (`ReversibleExp` symmetrises `Q` via `pi` and assumes detailed balance `π_i Q_ij =
-    // π_j Q_ji`).  Mixtures / +Γ / +I / IUPAC-augmented / codon-blocky / NON-reversible `Q` are out of
-    // scope and CANNOT be represented in this flat-`Q` API (the caller must route them to the TS
-    // fallback, not flatten them here).  A non-reversible `Q` would give SILENTLY WRONG results, so
-    // assert the contract in debug/tests (zero release cost; the TS shim's model-support gate is the
-    // production enforcement point).  (rust-port.md §15 substitution-scope.)
+    // SUBSTITUTION-SCOPE contract (P2): THIS builder handles a single-class dense REVERSIBLE generator
+    // (`ReversibleExp` symmetrises `Q` via `pi` and assumes detailed balance `π_i Q_ij = π_j Q_ji`).
+    // Rate MIXTURES (+Γ / +I / +I+Γ) — INCLUDING at the codon alphabet (A=61, "codon-blocky") — are
+    // handled by [`build_felsenstein_params_mixture`] (a BlockyRateMatrix of rate-scaled copies of one
+    // reversible base Q); IUPAC / gaps-as-missing leaf observations are handled by the CSR observation
+    // table threaded into `FelsensteinParams` (`ObsTable`/`light_up`).  Genuinely OUT of scope: a
+    // BlockyRateMatrix whose C blocks are DIFFERENT generators (`mix.*` C-mixture / CAT-GTR, per-class
+    // π_c — future step 10), and a NON-reversible `Q` (bit-identity to TS `math.expm` is infeasible +
+    // no production model triggers it ⇒ GATED, not ported — §27).  A non-reversible `Q` here would give
+    // SILENTLY WRONG results (ReversibleExp force-symmetrises), so assert reversibility.  (rust-port.md
+    // §15/§27 substitution-scope.)
     debug_assert!(
         {
             let mut ok = true;
@@ -351,6 +355,23 @@ fn build_felsenstein_params_mixture(
     h: &History, root: Node, q_row_major: &[f64], pi: &[f64], blocks: &[MixtureBlock],
 ) -> (FelsensteinParams, ProbspaceBranchMatrices) {
     let a = pi.len();
+    // The BASE `Q` must be REVERSIBLE w.r.t. `pi` — each `Scaled` block reuses `ReversibleExp` on a
+    // ×s-scaled copy (which inherits reversibility), so a non-reversible base would be silently
+    // force-symmetrised and mis-scored.  Dev backstop (release-gated at the boundary); GY94/GTR/+Γ pass.
+    debug_assert!(
+        {
+            let mut ok = true;
+            for i in 0..a {
+                for j in 0..a {
+                    let (lhs, rhs) = (pi[i] * q_row_major[i * a + j], pi[j] * q_row_major[j * a + i]);
+                    if (lhs - rhs).abs() > 1e-9 * (1.0 + lhs.abs() + rhs.abs()) { ok = false; }
+                }
+            }
+            ok
+        },
+        "build_felsenstein_params_mixture requires a REVERSIBLE base Q (π_i Q_ij = π_j Q_ji); mix.* \
+         per-class-different-generator blocky + non-reversible Q are out of scope (§27)."
+    );
     let c = blocks.len();
     let aug = c * a;
     let dir = directed_topology(&h.tree, root);

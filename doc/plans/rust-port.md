@@ -492,11 +492,12 @@ DIVERGENCE = a real input makes Rust ≠ runMCMC (must fix or defer-by-name). Or
   - **Graceful (no wasm abort) on the reachable-ish paths:** `log_sampled_paths_prob` missing-branch-path
     → returns NaN (→ move logHR NaN ⇒ error-reject) instead of `.expect` panic; `prune_graft_forward`
     missing sibling-k → returns an invalid breakdown (move rejects) instead of `.expect` panic.
-  - **Substitution-scope:** a `debug_assert` reversibility check (`π_i Q_ij = π_j Q_ji`) in
-    `build_felsenstein_params` documents + enforces the single-class-reversible-dense-Q contract in
-    debug/tests (zero release cost).  Mixtures/+Γ/+I/IUPAC/codon-blocky/non-reversible are out of P2
-    scope and CANNOT be represented in the flat-Q API; production enforcement is the TS shim's
-    model-support gate (route unsupported models to the TS fallback), NOT the engine hot path.
+  - **Substitution-scope (updated §27, 2026-09-28):** a `debug_assert` reversibility check
+    (`π_i Q_ij = π_j Q_ji`) in `build_felsenstein_params` + `build_felsenstein_params_mixture` enforces
+    the reversible-base-Q contract.  Rate mixtures (+Γ/+I/+I+Γ) — incl. codon A=61 — AND IUPAC/gaps-as-
+    missing leaves are now SUPPORTED (see §15 SUBSTITUTION SCOPE).  Still out of scope: `mix.*` per-class-
+    different-generator blocky (step 10) and NON-reversible Q (release-gated reject, not ported — TS
+    `math.expm` bit-identity is infeasible + no production model triggers it).
   - **NAME-DEFERRED (unreachable fail-fast invariants; TS throws too; Rust panic ≈ TS-strict rethrow):**
     `triad_index` no-state (a fixed YZ-table invariant, never fails for valid triad states — TS's
     `TriadStateToYZ` table can't either); `compose_triad_path` / `compose_smide_state_paths`
@@ -924,13 +925,16 @@ candidate around `(m,x)` in `h′`), but they are loud-error→silent-reject div
 `nnAttachmentProposal.logHRContribution` THROWS (mcmc-runner.ts:506) — UNREACHABLE (NNI preserves node
 degrees ⇒ the 2(n−3) count is invariant on a valid binary tree).
 
-SUBSTITUTION SCOPE (P2-excluded, but the Rust API cannot represent them AND does not reject them —
-must become explicit rejects): mixtures / +Γ / +I / IUPAC-augmented / codon-blocky / non-reversible Q
-(`engine_log_sub`/`logHistoryRootPSWM` assume a single dense reversible class; the single-node PSWM
-branch actively mis-encodes an augmented alphabet). **D3 addition:** the carried-CLV scorer's leaf
-`peel_x` also assumes the IDENTITY observation map (`vv[obs]=0` for the single observed state) where TS
-`peelX` fills `invMap.get(obs)` (a list) — silently omits the extra latent states under IUPAC / mixture
-/ covarion, all already in this excluded set.
+SUBSTITUTION SCOPE (updated §27, 2026-09-28). SUPPORTED bit-identically: single dense REVERSIBLE class
+(JC/GTR/protein/GY94/ECM); rate MIXTURES +Γ/+I/+I+Γ at ANY alphabet INCLUDING codon (A=61, the former
+"codon-blocky" — just the blocky path at a larger block_size; gate `§27 (codon-blocky)` in
+engine-logsub-parity proves 0.00e+0); and IUPAC / gaps-as-missing LEAF observations (§27 IUPAC port —
+the CSR observation table `ObsTable`/`light_up` threaded into `FelsensteinParams` + the direct-broadcast
+sites incl. the carried-CLV `peel_x` and the single-node PSWM). Genuinely OUT of scope (explicit rejects,
+NOT silent-wrong): (1) a BlockyRateMatrix whose C blocks are DIFFERENT generators (`mix.*` C-mixture /
+CAT-GTR, per-class π_c) — future step 10; (2) NON-reversible Q — bit-identity to TS `math.expm`
+(mathjs LU-inverse partial-pivoting) is infeasible AND no production model triggers it, so it is a
+release GATE (the reversibility assert promoted to a boundary reject / TS route), not a port.
 
 Faithful with no findings: the numeric kernels (sample_paths/log_sampled_paths_prob,
 sample_midpoint, triad, smide/align/gap traceback, log_sub/log_indel/root_pswm, BuildMSA + history

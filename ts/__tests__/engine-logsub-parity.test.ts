@@ -3402,3 +3402,62 @@ describe('§18.1 (GY94 fast-path) — reattachMtm(likelihood)+alignBranch co-sam
     });
   }
 });
+
+// ============================================================================
+// §27 (codon-blocky) — the "+Γ/+I rate mixture over a CODON (A=61) generator" IS the existing
+// blocky path at a larger block_size, NOT a new capability.  This gate PROVES it: a real codon
+// BlockyRateMatrix (GY94 base Q × +Γ / +I / +I+Γ, folded by tkf92ParamsFromState) peeled by the
+// engine's build_felsenstein_params_mixture (block_size=61) == TS computeLogSub, bit-identically.
+// (Closes the stale "codon-blocky out of scope" contract text; the genuinely-unsupported blocky is
+// the mix.* C-mixture / CAT-GTR where the C blocks are DIFFERENT generators — future step 10.)
+// ============================================================================
+describe('§27 (codon-blocky) — engine_log_sub_gamma/_invariable == TS computeLogSub over a codon (A=61) +Γ/+I mixture', () => {
+  const mod = getWasmModuleSync() as unknown as {
+    engine_log_sub_gamma?: (j: string, q: Float64Array, pi: Float64Array, alpha: number, k: number, pInv: number) => number;
+    engine_log_sub_invariable?: (j: string, q: Float64Array, pi: Float64Array, pInv: number) => number;
+  } | null;
+  if (!mod || typeof mod.engine_log_sub_gamma !== 'function' || typeof mod.engine_log_sub_invariable !== 'function') {
+    test.skip('WASM engine_log_sub_gamma/_invariable unavailable — build with `npm run build:wasm`', () => {});
+    return;
+  }
+  // A codon base Q that is a valid reversible 61-state DenseRateMatrix (GY94, uniform F61).
+  const codonQ = () => buildGY94RateMatrix(0.4, 2, GY94_FREQS, true);
+  const gammaCombos: Array<[number, number, number]> = [
+    [0.1, 2, 0], [0.5, 4, 0], [1.0, 4, 0], [2.5, 4, 0], [0.5, 4, 0.2], [1.0, 4, 0.5],
+  ];
+  for (const cse of GY94_CASES) {
+    test(`${cse.name}: codon +Γ/+I+G blocky logSub matches TS (A=61)`, () => {
+      const h0 = cse.hist();
+      const rm = codonQ();
+      const { q, pi } = qFlatAndPi(rm);
+      const hjson = serializeHistory(h0);
+      let maxErrG = 0, maxErrI = 0;
+      // +Γ / +I+G (blocky = K rate-scaled 61-state copies [+ invariant block]).
+      for (const [alpha, K, pInv] of gammaCombos) {
+        const extra = new Map<string, { kind: string; value: unknown }>();
+        extra.set('rates.gammaK', { kind: 'RealArray', value: [K] });
+        extra.set('rates.gammaAlpha', { kind: 'RealArray', value: [alpha] });
+        if (pInv > 0) extra.set('rates.invariantFraction', { kind: 'RealArray', value: [pInv] });
+        const mix = tkf92ParamsFromState(extra, { sub: rm, indel: INDEL } as TKF92Params);
+        const ts = computeLogSub(h0, mix.sub);
+        const rs = mod.engine_log_sub_gamma!(hjson, q, pi, alpha, K, pInv);
+        if (Number.isFinite(ts) && Number.isFinite(rs)) maxErrG = Math.max(maxErrG, Math.abs(ts - rs));
+        else expect(Number.isFinite(ts)).toBe(Number.isFinite(rs));
+      }
+      // +I alone (2-class blocky: invariant + scaled), the other codon-blocky form.
+      for (const pInv of [0.2, 0.5]) {
+        const extra = new Map<string, { kind: string; value: unknown }>();
+        extra.set('rates.invariantFraction', { kind: 'RealArray', value: [pInv] });
+        const mix = tkf92ParamsFromState(extra, { sub: rm, indel: INDEL } as TKF92Params);
+        const ts = computeLogSub(h0, mix.sub);
+        const rs = mod.engine_log_sub_invariable!(hjson, q, pi, pInv);
+        if (Number.isFinite(ts) && Number.isFinite(rs)) maxErrI = Math.max(maxErrI, Math.abs(ts - rs));
+        else expect(Number.isFinite(ts)).toBe(Number.isFinite(rs));
+      }
+      // eslint-disable-next-line no-console
+      console.log(`[codon-blocky ${cse.name}] +Γ/+I+G maxErr=${maxErrG.toExponential(2)}  +I maxErr=${maxErrI.toExponential(2)}`);
+      expect(maxErrG).toBe(0);   // A=61 blocky is bit-identical (structural expansion, not float noise)
+      expect(maxErrI).toBe(0);
+    });
+  }
+});
