@@ -375,6 +375,23 @@ Recent landmarks (do **not** re-open these as if open — they are done):
   kappaRange; IUPAC/mixtures; the `minimalRealignEnvelope` opt-in (Part-2, not a CLI-default); burnIn>0
   adaptation; a fixed shared summation order for byte-identical audit parity (→ P3, the runner + native CLI in Rust).
 
+### Rust-port §29 Mode-2 (dated time-tree) — FOUNDATION + Inc 2–8 SHIPPED, all bit-identical (2026-09-28)
+- Plan/live tracker: `doc/plans/rust-port-mode2.md` (19-increment dependency-ordered); memory
+  [[rust-port-mode2-foundation]]. The engine's dated time-tree: `EngineState.mode2` (node ages + per-edge
+  clock rates + explicit root); `history.branch_length` DERIVED (`B_n=ρ_n·(t_p−t_n)`), re-derived per move;
+  ONE `mode2_json` wasm arg (empty ⇒ Mode-1 byte-identical). Dated moves are TERM-OPS (codes 18–34).
+- **Foundation** (33feedcc/02035287/0cb8c2f0): constant-Ne coalescent + Erlang neGibbs, strict + **UCLN** clock,
+  nodeHeightSlide/timesScaling/rootHeightSlide/upDown/clockRateSlide/Swap.
+- **Inc 2 tree-prior SEAM** (`TreePriorKind` dispatch, 19cd792a) + **Inc 3 Yule** (6308a5c0) + **Inc 4
+  growth-exp** (a7916dcc) + **Inc 5 growth-logistic** (042b559e) + **Inc 6 crBD** (c31f1d09) + **Inc 7 FBD r=1**
+  (428c8c4e) + **Inc 8 tip-date uncertainty** (cd6e964c, first ADDITIVE term). Gate `engine-logsub-parity` §29:
+  each dated <prior>×clock chain vs runMCMC over 4/6/8-taxon × DNA/protein — **0 selection/accept mismatches,
+  final ages/rates/branch-lengths + sampled prior params BIT-IDENTICAL, maxHRΔ=0.00e+0**; full suite 227/227.
+  Tree-prior slides do NOT adapt at burnIn=0 (guard isBurnIn) ⇒ gated at N=120 (>99) to confirm; FBD serial-tip
+  sum canonicalised (ascending node-id). Per-increment `-t "§29"` (~5s) + batched full runs (Ian's parallel-test
+  strategy). **NEXT (Inc 9–19):** calibration, BDSKY, ODEs (BDSIR/PhyDyn/EpiInf), BDMM, dated-topology, FBD-SA,
+  MASCO (non-reversible expm — perf tension), Mode-2 under --replica.
+
 ### ⚠ The "EvolMoves mixes topology worse than BAli-Phy" claim is a FALSE ALARM — do NOT re-open (2026-09-24)
 - **Canonical:** `doc/findings/baliphy-mixing-gap-false-alarm-2026-09-24.md`. Every time this is traced, EvolMoves
   and BAli-Phy turn out to run the **same algorithm** (Gibbs-∝-likelihood SPR, scored by the same full-tree
