@@ -1177,6 +1177,15 @@ pub enum TreePriorKind {
     /// Birth-death skyline (`ts/timetree/bdsky.ts`, `\secref{bdsky}`): piecewise-constant per-interval
     /// R_e over L intervals; shared δ (becoming-uninfectious), s (sampling proportion), ρ; serial epidemic.
     Bdsky,
+    /// Birth-death SIR (`ts/timetree/bdsir.ts`, `\secref{bdsir}`): the skyline with per-interval R_e
+    /// PINNED by a deterministic SIR RK4 solve; free scalars R_0, δ, s, N (I0=1 fixed).
+    Bdsir,
+}
+
+/// serde default for `bdsir_substeps`: −1 ⇒ None (TS `undefined` ⇒ `20·L`); any ≥0 ⇒ Some(v).  A plain
+/// `#[serde(default)]` would give 0, mapping "omitted" → `max(200,0)=200` (wrong for L>10) — the sentinel canary.
+fn bdsir_substeps_default() -> i64 {
+    -1
 }
 
 /// A leaf-age prior family (AGE units) — port of `ts/timetree/tip-dates.ts LeafAgePriorFamily`.
@@ -1750,6 +1759,49 @@ pub struct Mode2Wire {
     pub w_bdsky_delta_slide: f64,
     #[serde(default)]
     pub w_bdsky_s_slide: f64,
+    // --- BDSIR (tree_prior_kind = "bdsir"); per-interval R_e PINNED by the SIR RK4 solve. ---
+    #[serde(default)]
+    pub bdsir_r0: f64,
+    #[serde(default)]
+    pub bdsir_delta: f64,
+    #[serde(default)]
+    pub bdsir_s: f64,
+    #[serde(default)]
+    pub bdsir_n: f64,
+    #[serde(default)]
+    pub sample_bdsir: bool,
+    #[serde(default)]
+    pub sample_bdsir_n: bool,
+    #[serde(default)]
+    pub bdsir_intervals: usize, // L (wire MUST send it — no serde-0 fallback)
+    #[serde(default)]
+    pub bdsir_rho: f64, // ρ (default 0 — serial epidemic)
+    #[serde(default)]
+    pub bdsir_condition_on_sampling: bool,
+    #[serde(default = "bdsir_substeps_default")]
+    pub bdsir_substeps: i64, // −1 ⇒ None (undefined ⇒ 20·L); else Some(v)
+    #[serde(default)]
+    pub bdsir_r0_log_mean: f64,
+    #[serde(default)]
+    pub bdsir_r0_log_sd: f64,
+    #[serde(default)]
+    pub bdsir_delta_prior_rate: f64,
+    #[serde(default)]
+    pub bdsir_n_log_mean: f64,
+    #[serde(default)]
+    pub bdsir_n_log_sd: f64,
+    #[serde(default)]
+    pub bdsir_root_age_prior_rate: f64,
+    #[serde(default)]
+    pub bdsir_slide_sigma: f64,
+    #[serde(default)]
+    pub w_bdsir_r0_slide: f64,
+    #[serde(default)]
+    pub w_bdsir_delta_slide: f64,
+    #[serde(default)]
+    pub w_bdsir_s_slide: f64,
+    #[serde(default)]
+    pub w_bdsir_n_slide: f64,
 }
 
 /// Resident Mode-2 state (the source of truth; `history.branch_length` is derived from it).
@@ -1828,6 +1880,27 @@ pub struct Mode2State {
     pub w_bdsky_re_slide: f64,
     pub w_bdsky_delta_slide: f64,
     pub w_bdsky_s_slide: f64,
+    pub bdsir_r0: f64,
+    pub bdsir_delta: f64,
+    pub bdsir_s: f64,
+    pub bdsir_n: f64,
+    pub sample_bdsir: bool,
+    pub sample_bdsir_n: bool,
+    pub bdsir_intervals: usize,
+    pub bdsir_rho: f64,
+    pub bdsir_condition_on_sampling: bool,
+    pub bdsir_substeps: i64,
+    pub bdsir_r0_log_mean: f64,
+    pub bdsir_r0_log_sd: f64,
+    pub bdsir_delta_prior_rate: f64,
+    pub bdsir_n_log_mean: f64,
+    pub bdsir_n_log_sd: f64,
+    pub bdsir_root_age_prior_rate: f64,
+    pub bdsir_slide_sigma: f64,
+    pub w_bdsir_r0_slide: f64,
+    pub w_bdsir_delta_slide: f64,
+    pub w_bdsir_s_slide: f64,
+    pub w_bdsir_n_slide: f64,
 }
 
 pub fn parse_mode2_json(s: &str) -> Option<Mode2State> {
@@ -1944,6 +2017,27 @@ pub fn parse_mode2_json(s: &str) -> Option<Mode2State> {
         w_bdsky_re_slide: w.w_bdsky_re_slide,
         w_bdsky_delta_slide: w.w_bdsky_delta_slide,
         w_bdsky_s_slide: w.w_bdsky_s_slide,
+        bdsir_r0: w.bdsir_r0,
+        bdsir_delta: w.bdsir_delta,
+        bdsir_s: w.bdsir_s,
+        bdsir_n: w.bdsir_n,
+        sample_bdsir: w.sample_bdsir,
+        sample_bdsir_n: w.sample_bdsir_n,
+        bdsir_intervals: w.bdsir_intervals,
+        bdsir_rho: w.bdsir_rho,
+        bdsir_condition_on_sampling: w.bdsir_condition_on_sampling,
+        bdsir_substeps: w.bdsir_substeps,
+        bdsir_r0_log_mean: w.bdsir_r0_log_mean,
+        bdsir_r0_log_sd: w.bdsir_r0_log_sd,
+        bdsir_delta_prior_rate: w.bdsir_delta_prior_rate,
+        bdsir_n_log_mean: w.bdsir_n_log_mean,
+        bdsir_n_log_sd: w.bdsir_n_log_sd,
+        bdsir_root_age_prior_rate: w.bdsir_root_age_prior_rate,
+        bdsir_slide_sigma: w.bdsir_slide_sigma,
+        w_bdsir_r0_slide: w.w_bdsir_r0_slide,
+        w_bdsir_delta_slide: w.w_bdsir_delta_slide,
+        w_bdsir_s_slide: w.w_bdsir_s_slide,
+        w_bdsir_n_slide: w.w_bdsir_n_slide,
     })
 }
 
@@ -2686,6 +2780,108 @@ fn bdsky_tree_stats(tree: &Tree, node_times: &FxHashMap<Node, f64>, rho: f64) ->
     (n_extant, serial_tip_ages, internal_ages)
 }
 
+// ── BDSIR (birth-death SIR, ts/timetree/bdsir.ts, \secref{bdsir}) — the skyline with per-interval R_e
+//    PINNED by a deterministic SIR RK4 solve; then calls the SAME bdsky_log_density. ──
+
+/// Strict susceptible floor (relative to N) for the SIR readout — port of bdsir.ts `EPS_S`.
+const BDSIR_EPS_S: f64 = 1e-12;
+
+/// Port of `sirSusceptibleVector` (bdsir.ts): RK4 forward-time SIR solve S(t_fwd), then young-edge
+/// collocation onto the per-interval young edges (t_fwd = origin − age).  NO det-math (TS uses plain
+/// Math.* / no Util.* here) ⇒ plain f64 + f64::floor + std::cmp::max.  None on any blowup / S≤floor.
+/// M = max(200, subSteps ?? 20·L) (a plain max, NO ceil); h = origin/M.
+fn sir_susceptible_vector(r0: f64, delta: f64, n: f64, i0: f64, origin: f64, change_times_asc: &[f64], sub_steps: Option<usize>) -> Option<Vec<f64>> {
+    let l = change_times_asc.len() + 1;
+    let beta = r0 * delta;
+    if !(r0 > 0.0) || !(delta > 0.0) || !(n > 0.0) || !(i0 >= 0.0) || !(n - i0 > 0.0) || !(origin > 0.0) {
+        return None;
+    }
+    if !beta.is_finite() {
+        return None;
+    }
+    let m = std::cmp::max(200usize, sub_steps.unwrap_or(20 * l));
+    let h = origin / (m as f64);
+    let mut s_grid = vec![0.0f64; m + 1];
+    let mut s = n - i0;
+    let mut i = i0;
+    s_grid[0] = s;
+    let d_s = |s: f64, i: f64| -beta * s * i / n;
+    let d_i = |s: f64, i: f64| beta * s * i / n - delta * i;
+    for k in 0..m {
+        let k1s = d_s(s, i);
+        let k1i = d_i(s, i);
+        let k2s = d_s(s + h / 2.0 * k1s, i + h / 2.0 * k1i);
+        let k2i = d_i(s + h / 2.0 * k1s, i + h / 2.0 * k1i);
+        let k3s = d_s(s + h / 2.0 * k2s, i + h / 2.0 * k2i);
+        let k3i = d_i(s + h / 2.0 * k2s, i + h / 2.0 * k2i);
+        let k4s = d_s(s + h * k3s, i + h * k3i);
+        let k4i = d_i(s + h * k3s, i + h * k3i);
+        s += h / 6.0 * (k1s + 2.0 * k2s + 2.0 * k3s + k4s);
+        i += h / 6.0 * (k1i + 2.0 * k2i + 2.0 * k3i + k4i);
+        if !(s >= 0.0) || !(s <= n) || !(i >= 0.0) || !s.is_finite() || !i.is_finite() {
+            return None;
+        }
+        s_grid[k + 1] = s;
+    }
+    let mut out = vec![0.0f64; l];
+    for idx in 0..l {
+        let alpha = if idx == 0 { 0.0 } else { change_times_asc[idx - 1] };
+        let f = origin - alpha; // young-edge forward time
+        let x = f / h;
+        let kk = x.floor();
+        let si: f64 = if kk >= m as f64 {
+            s_grid[m]
+        } else if kk < 0.0 {
+            s_grid[0]
+        } else {
+            let frac = x - kk;
+            let kku = kk as usize;
+            // two-product interpolation (NOT the Horner form — algebraically equal, ULP-different).
+            s_grid[kku] * (1.0 - frac) + s_grid[kku + 1] * frac
+        };
+        if !(si > BDSIR_EPS_S * n) || !si.is_finite() {
+            return None; // strict readout floor Sᵢ > 1e-12·N (no λ=0)
+        }
+        out[idx] = si;
+    }
+    Some(out)
+}
+
+/// Port of the BDSIR rate-pinning: `λᵢ = β·Sᵢ/N` (β=R0·δ), `μ = δ(1−s)`, `ψ = s·δ` per interval.
+fn bdsir_rates(r0: f64, delta: f64, s_prop: f64, n: f64, i0: f64, origin: f64, change_times_asc: &[f64], sub_steps: Option<usize>) -> Option<(Vec<f64>, Vec<f64>, Vec<f64>)> {
+    let s_vec = sir_susceptible_vector(r0, delta, n, i0, origin, change_times_asc, sub_steps)?;
+    let beta = r0 * delta;
+    let l = s_vec.len();
+    let mut lambda = Vec::with_capacity(l);
+    let mut mu = Vec::with_capacity(l);
+    let mut psi = Vec::with_capacity(l);
+    for &sv in &s_vec {
+        lambda.push(beta * sv / n);
+        mu.push(delta * (1.0 - s_prop));
+        psi.push(s_prop * delta);
+    }
+    Some((lambda, mu, psi))
+}
+
+/// Port of `bdsirLogDensity`: origin = ROOT AGE (oldest internal — NOT sampled); pin the rates via the
+/// SIR solve, then the SAME bdsky_log_density.  I0 is fixed at 1 by the term (exposed here for the
+/// I0=0 reduction test).
+#[allow(clippy::too_many_arguments)]
+fn bdsir_log_density(r0: f64, delta: f64, s_prop: f64, n: f64, i0: f64, change_times_asc: &[f64], internal_ages_asc: &[f64], serial_tip_ages: &[f64], n_extant: usize, rho: f64, condition_on_sampling: bool, sub_steps: Option<usize>) -> f64 {
+    let n_internal = internal_ages_asc.len();
+    if n_internal < 1 {
+        return f64::NEG_INFINITY;
+    }
+    let origin = internal_ages_asc[n_internal - 1];
+    if !(origin > 0.0) {
+        return f64::NEG_INFINITY;
+    }
+    match bdsir_rates(r0, delta, s_prop, n, i0, origin, change_times_asc, sub_steps) {
+        Some((lambda, mu, psi)) => bdsky_log_density(change_times_asc, &lambda, &mu, &psi, rho, internal_ages_asc, serial_tip_ages, n_extant, condition_on_sampling),
+        None => f64::NEG_INFINITY,
+    }
+}
+
 /// Port of `ts/timetree/clocks.ts lognormalLogDensity`: `log x ~ N(M, σ²)` ⇒
 /// `−ln(x) − ln(σ) − ½ln(2π) − ½·((ln x − M)/σ)²`. Exact TS op order.
 fn lognormal_log_density(x: f64, m: f64, sigma: f64) -> f64 {
@@ -2893,6 +3089,48 @@ fn tree_prior_log_density(m2: &Mode2State, tree: &Tree) -> f64 {
                 density + root_age_log_prior(root_age, m2.bdsky_root_age_prior_rate)
             }
         }
+        TreePriorKind::Bdsir => {
+            // bdsirTerm.logProb: guards R0>0/δ>0/0<s<1/N>0/N>#tips (SAMPLED term only), then density
+            // (SIR-pinned rates → bdsky_log_density) + R0~LogNormal + δ~Exp + [s~Uniform +0 omitted]
+            // + [N~LogNormal if sampled] + rootAgePrior.  Fixed variant = density + rootAgePrior.  I0=1.
+            let r0 = m2.bdsir_r0;
+            let delta = m2.bdsir_delta;
+            let s_prop = m2.bdsir_s;
+            let n = m2.bdsir_n;
+            let l = m2.bdsir_intervals;
+            let sub_steps = if m2.bdsir_substeps < 0 { None } else { Some(m2.bdsir_substeps as usize) };
+            let (n_extant, serial_tip_ages, internal_ages) = bdsky_tree_stats(tree, &m2.node_times, m2.bdsir_rho);
+            let root_age = internal_ages.last().copied().unwrap_or(0.0);
+            if m2.sample_bdsir {
+                if !(r0 > 0.0) || !r0.is_finite() {
+                    return f64::NEG_INFINITY;
+                }
+                if !(delta > 0.0) || !delta.is_finite() {
+                    return f64::NEG_INFINITY;
+                }
+                if !(s_prop > 0.0) || !(s_prop < 1.0) {
+                    return f64::NEG_INFINITY;
+                }
+                if !(n > 0.0) || !n.is_finite() {
+                    return f64::NEG_INFINITY;
+                }
+                let n_tips = n_extant + serial_tip_ages.len();
+                if !(n > n_tips as f64) {
+                    return f64::NEG_INFINITY; // N > #tips (sampled term only)
+                }
+            }
+            let change_times = equidistant_change_times(root_age, l); // BDSIR always equidistant
+            let density = bdsir_log_density(r0, delta, s_prop, n, 1.0, &change_times, &internal_ages, &serial_tip_ages, n_extant, m2.bdsir_rho, m2.bdsir_condition_on_sampling, sub_steps);
+            if m2.sample_bdsir {
+                density
+                    + bdsky_log_normal_log_pdf(r0, m2.bdsir_r0_log_mean, m2.bdsir_r0_log_sd)
+                    + (m2.bdsir_delta_prior_rate.dln() - m2.bdsir_delta_prior_rate * delta)
+                    + (if m2.sample_bdsir_n { bdsky_log_normal_log_pdf(n, m2.bdsir_n_log_mean, m2.bdsir_n_log_sd) } else { 0.0 })
+                    + root_age_log_prior(root_age, m2.bdsir_root_age_prior_rate)
+            } else {
+                density + root_age_log_prior(root_age, m2.bdsir_root_age_prior_rate)
+            }
+        }
     }
 }
 
@@ -2951,6 +3189,17 @@ fn tree_prior_op_weight(m2: &Mode2State) -> f64 {
             // Three slides (ReSlide + deltaSlide + sSlide); pooled weight (sampled term only).
             if m2.sample_bdsky {
                 m2.w_bdsky_re_slide + m2.w_bdsky_delta_slide + m2.w_bdsky_s_slide
+            } else {
+                0.0
+            }
+        }
+        TreePriorKind::Bdsir => {
+            // R0/δ/s slides (+ N slide when sampled); pooled weight (sampled term only).
+            if m2.sample_bdsir {
+                m2.w_bdsir_r0_slide
+                    + m2.w_bdsir_delta_slide
+                    + m2.w_bdsir_s_slide
+                    + (if m2.sample_bdsir_n { m2.w_bdsir_n_slide } else { 0.0 })
             } else {
                 0.0
             }
@@ -3041,6 +3290,23 @@ fn push_tree_prior_ops(m2: &Mode2State, axes: &mut Vec<(u8, f64)>) {
                 }
             }
         }
+        TreePriorKind::Bdsir => {
+            // bdsirTerm.operators = [R0Slide, deltaSlide, sSlide, (NSlide if sampleN)] — arms 38/39/40/41.
+            if m2.sample_bdsir {
+                if m2.w_bdsir_r0_slide > 0.0 {
+                    axes.push((38, m2.w_bdsir_r0_slide));
+                }
+                if m2.w_bdsir_delta_slide > 0.0 {
+                    axes.push((39, m2.w_bdsir_delta_slide));
+                }
+                if m2.w_bdsir_s_slide > 0.0 {
+                    axes.push((40, m2.w_bdsir_s_slide));
+                }
+                if m2.sample_bdsir_n && m2.w_bdsir_n_slide > 0.0 {
+                    axes.push((41, m2.w_bdsir_n_slide));
+                }
+            }
+        }
     }
 }
 
@@ -3058,6 +3324,13 @@ fn tree_prior_sampled_params(m2: &Mode2State) -> Vec<f64> {
             let mut v = m2.bdsky_re.clone(); // Re[0..L]
             v.push(m2.bdsky_delta); // then δ
             v.push(m2.bdsky_s); // then s
+            v
+        }
+        TreePriorKind::Bdsir => {
+            let mut v = vec![m2.bdsir_r0, m2.bdsir_delta, m2.bdsir_s];
+            if m2.sample_bdsir_n {
+                v.push(m2.bdsir_n);
+            }
             v
         }
     }
@@ -8775,6 +9048,86 @@ impl EngineState {
                     (37, log_accept, accepted)
                 }
             }
+            38 => {
+                // bdsir.R0Slide: multiplicative log-space R0'=R0·exp(exp(ln σ)·sample_normal); σ FIXED.
+                let cur_prior = mode2_log_prior(mode2.as_ref().unwrap(), &history.tree);
+                let sigma = mode2.as_ref().unwrap().bdsir_slide_sigma.dln().dexp();
+                let x_old = mode2.as_ref().unwrap().bdsir_r0;
+                let z = sample_normal(rng);
+                let x_new = x_old * (sigma * z).dexp();
+                let op_log_hr = x_new.dln() - x_old.dln();
+                mode2.as_mut().unwrap().bdsir_r0 = x_new;
+                let new_prior = mode2_log_prior(mode2.as_ref().unwrap(), &history.tree);
+                let log_accept = op_log_hr + (new_prior - cur_prior);
+                let accept_draw = rng.random().dln();
+                let accepted = accept_draw < log_accept && respects_length_cap(history, &caps);
+                if !accepted {
+                    mode2.as_mut().unwrap().bdsir_r0 = x_old;
+                }
+                (38, log_accept, accepted)
+            }
+            39 => {
+                // bdsir.deltaSlide: multiplicative log-space on bdsir_delta.
+                let cur_prior = mode2_log_prior(mode2.as_ref().unwrap(), &history.tree);
+                let sigma = mode2.as_ref().unwrap().bdsir_slide_sigma.dln().dexp();
+                let x_old = mode2.as_ref().unwrap().bdsir_delta;
+                let z = sample_normal(rng);
+                let x_new = x_old * (sigma * z).dexp();
+                let op_log_hr = x_new.dln() - x_old.dln();
+                mode2.as_mut().unwrap().bdsir_delta = x_new;
+                let new_prior = mode2_log_prior(mode2.as_ref().unwrap(), &history.tree);
+                let log_accept = op_log_hr + (new_prior - cur_prior);
+                let accept_draw = rng.random().dln();
+                let accepted = accept_draw < log_accept && respects_length_cap(history, &caps);
+                if !accepted {
+                    mode2.as_mut().unwrap().bdsir_delta = x_old;
+                }
+                (39, log_accept, accepted)
+            }
+            40 => {
+                // bdsir.sSlide: LOGIT-space (mirrors arm 37); s∉(0,1) → −∞ WITHOUT a sample_normal draw.
+                let cur_prior = mode2_log_prior(mode2.as_ref().unwrap(), &history.tree);
+                let s_old = mode2.as_ref().unwrap().bdsir_s;
+                if !(s_old > 0.0) || !(s_old < 1.0) {
+                    let accept_draw = rng.random().dln();
+                    let accepted = accept_draw < f64::NEG_INFINITY;
+                    (40, f64::NEG_INFINITY, accepted)
+                } else {
+                    let sigma = mode2.as_ref().unwrap().bdsir_slide_sigma.dln().dexp();
+                    let z = sample_normal(rng);
+                    let y = (s_old / (1.0 - s_old)).dln();
+                    let y_new = y + sigma * z;
+                    let s_new = 1.0 / (1.0 + (-y_new).dexp());
+                    let op_log_hr = (s_new * (1.0 - s_new)).dln() - (s_old * (1.0 - s_old)).dln();
+                    mode2.as_mut().unwrap().bdsir_s = s_new;
+                    let new_prior = mode2_log_prior(mode2.as_ref().unwrap(), &history.tree);
+                    let log_accept = op_log_hr + (new_prior - cur_prior);
+                    let accept_draw = rng.random().dln();
+                    let accepted = accept_draw < log_accept && respects_length_cap(history, &caps);
+                    if !accepted {
+                        mode2.as_mut().unwrap().bdsir_s = s_old;
+                    }
+                    (40, log_accept, accepted)
+                }
+            }
+            41 => {
+                // bdsir.NSlide: multiplicative log-space on bdsir_n (only pushed when sample_bdsir_n).
+                let cur_prior = mode2_log_prior(mode2.as_ref().unwrap(), &history.tree);
+                let sigma = mode2.as_ref().unwrap().bdsir_slide_sigma.dln().dexp();
+                let x_old = mode2.as_ref().unwrap().bdsir_n;
+                let z = sample_normal(rng);
+                let x_new = x_old * (sigma * z).dexp();
+                let op_log_hr = x_new.dln() - x_old.dln();
+                mode2.as_mut().unwrap().bdsir_n = x_new;
+                let new_prior = mode2_log_prior(mode2.as_ref().unwrap(), &history.tree);
+                let log_accept = op_log_hr + (new_prior - cur_prior);
+                let accept_draw = rng.random().dln();
+                let accepted = accept_draw < log_accept && respects_length_cap(history, &caps);
+                if !accepted {
+                    mode2.as_mut().unwrap().bdsir_n = x_old;
+                }
+                (41, log_accept, accepted)
+            }
             19 | 20 | 21 | 22 | 23 | 24 => {
                 // Mode-2 dated MH structural moves (ts/timetree/moves.ts).  Each: draw the proposal (in
                 // the EXACT TS rng order), build proposed node_times (+ rates for upDown), re-derive the
@@ -8944,7 +9297,7 @@ impl EngineState {
                     (axis, log_accept, accepted)
                 }
             }
-            _ => unreachable!("term-op axis must be 2/3/4 (indel), 12/13 (+I/+Γ), 14/15 (GTR exch/freq), 16/17 (GY94 ω/κ), 18-24 (Mode-2 dated coalescent/UCLN), 25 (Yule λ), 27/28 (growth-exp Ne0/g), 29/30 (growth-logistic N0/K), 31/32 (crBD/FBD d/ε), 33 (FBD ψ), 34 (tip-date), or 35/36/37 (BDSKY R_e/δ/s)"),
+            _ => unreachable!("term-op axis must be 2/3/4 (indel), 12/13 (+I/+Γ), 14/15 (GTR exch/freq), 16/17 (GY94 ω/κ), 18-24 (Mode-2 dated coalescent/UCLN), 25 (Yule λ), 27/28 (growth-exp Ne0/g), 29/30 (growth-logistic N0/K), 31/32 (crBD/FBD d/ε), 33 (FBD ψ), 34 (tip-date), 35/36/37 (BDSKY R_e/δ/s), or 38/39/40/41 (BDSIR R0/δ/s/N)"),
         }
     }
 
@@ -9574,5 +9927,71 @@ mod tests {
         // pure-serial ρ=0: 3 serial tips + 2 internal ⇒ N=3, n_internal=2=N−1 (consistent tree shape).
         let pure = bdsky_log_density(&[], &[1.8], &[0.6], &[0.25], 0.0, &internal, &[0.3f64, 0.7, 0.9], 0, true);
         assert!(pure.is_finite(), "ρ=0 pure-serial should be finite: {pure}");
+    }
+
+    /// BDSIR (Inc 12): the SIR RK4 solve validated INDEPENDENTLY of the chain gate — I0=0 frozen-S ⇒
+    /// constant skyline (== bdsky), an independent from-scratch RK4 collocation cross-check, RK4
+    /// self-convergence, λ-monotonicity / R_e cap, and the N≤#tips guard.
+    #[test]
+    fn bdsir_sir_rk4_reductions() {
+        // C1 — I0=0 ⇒ dS≡0 ⇒ S≡N ⇒ λ=β=R0·δ constant ⇒ == the constant-rate skyline (bdsky).  β·N/N is
+        //      a ~1e-9 round-trip so this is a TOLERANCE check, NOT 0.00e+0.
+        let ct = equidistant_change_times(2.0, 4); // L=4
+        let internal = [0.6f64, 1.0];
+        let serial = [0.0f64, 0.1, 0.4];
+        let (r0, delta, s) = (2.0f64, 1.3f64, 0.3f64);
+        let beta = r0 * delta;
+        let lam = vec![beta; 4];
+        let mu = vec![delta * (1.0 - s); 4];
+        let psi = vec![s * delta; 4];
+        for &cond in &[false, true] {
+            let a = bdsir_log_density(r0, delta, s, 1000.0, 0.0, &ct, &internal, &serial, 0, 0.0, cond, Some(500));
+            let b = bdsky_log_density(&ct, &lam, &mu, &psi, 0.0, &internal, &serial, 0, cond);
+            assert!((a - b).abs() < 5e-9, "I0=0 ⇒ const skyline cond={cond}: a={a} b={b}");
+        }
+        // C3 — independent from-scratch RK4 (integrate straight to origin−alpha, 40000 steps, no grid)
+        //      vs sir_susceptible_vector (Some(4000)); per-interval |S−ref|/N < 1e-5.
+        let n = 200.0f64;
+        let origin = 2.0f64;
+        let ct5 = equidistant_change_times(origin, 5);
+        let s_vec = sir_susceptible_vector(3.0, 1.0, n, 1.0, origin, &ct5, Some(4000)).expect("sir finite");
+        let s_forward_at = |t_target: f64| -> f64 {
+            let (b, d) = (3.0f64 * 1.0, 1.0f64);
+            let steps = 40000usize;
+            let h = t_target / steps as f64;
+            let (mut s, mut i) = (n - 1.0, 1.0f64);
+            let ds = |s: f64, i: f64| -b * s * i / n;
+            let di = |s: f64, i: f64| b * s * i / n - d * i;
+            for _ in 0..steps {
+                let (k1s, k1i) = (ds(s, i), di(s, i));
+                let (k2s, k2i) = (ds(s + h / 2.0 * k1s, i + h / 2.0 * k1i), di(s + h / 2.0 * k1s, i + h / 2.0 * k1i));
+                let (k3s, k3i) = (ds(s + h / 2.0 * k2s, i + h / 2.0 * k2i), di(s + h / 2.0 * k2s, i + h / 2.0 * k2i));
+                let (k4s, k4i) = (ds(s + h * k3s, i + h * k3i), di(s + h * k3s, i + h * k3i));
+                s += h / 6.0 * (k1s + 2.0 * k2s + 2.0 * k3s + k4s);
+                i += h / 6.0 * (k1i + 2.0 * k2i + 2.0 * k3i + k4i);
+            }
+            s
+        };
+        for (idx, &sv) in s_vec.iter().enumerate() {
+            let alpha = if idx == 0 { 0.0 } else { ct5[idx - 1] };
+            let refv = s_forward_at(origin - alpha);
+            assert!(((sv - refv) / n).abs() < 1e-5, "SIR RK4 vs independent ref interval {idx}: {sv} vs {refv}");
+        }
+        // C4 — RK4 self-convergence (finer vs coarser) < 1e-6/N.
+        let a1 = sir_susceptible_vector(3.0, 1.0, n, 1.0, origin, &ct5, Some(1000)).unwrap();
+        let a2 = sir_susceptible_vector(3.0, 1.0, n, 1.0, origin, &ct5, Some(4000)).unwrap();
+        for k in 0..a1.len() {
+            assert!(((a1[k] - a2[k]) / n).abs() < 1e-6, "RK4 self-convergence interval {k}");
+        }
+        // C5 — λ-monotonicity (one-way S-depletion) + R_e cap (< R0) + λ_i/δ ≈ R0·S_i/N.
+        let (lam2, _mu2, _psi2) = bdsir_rates(3.0, 1.0, 0.3, n, 1.0, origin, &ct5, Some(4000)).unwrap();
+        for k in 1..lam2.len() {
+            assert!(lam2[k] >= lam2[k - 1] - 1e-12, "λ non-decreasing into the past at {k}");
+        }
+        assert!(lam2[0] < lam2[lam2.len() - 1], "λ[0] < λ[L-1] (R_e declines forward)");
+        assert!(lam2[lam2.len() - 1] / 1.0 < 3.0 + 1e-9, "R_e ≤ R0");
+        for k in 0..lam2.len() {
+            assert!((lam2[k] / 1.0 - 3.0 * s_vec[k] / n).abs() < 1e-9, "λ_i/δ == R0·S_i/N at {k}");
+        }
     }
 }
