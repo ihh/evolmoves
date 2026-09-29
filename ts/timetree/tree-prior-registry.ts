@@ -295,6 +295,27 @@ export const treePriorRegistry: TreePriorDescriptor[] = [
             { name: 'seirphydyn.N', semanticType: 'positive-real', displayName: 'Per-deme population N', description: 'Per-deme total (S+I) size — fixed unless --seir-phydyn-sample-n.' },
         ],
         operators: [{ name: 'seirphydyn.R0Slide', defaultWeight: 1 }, { name: 'seirphydyn.gammaSlide', defaultWeight: 1 }, { name: 'seirphydyn.originSlide', defaultWeight: 1 }, { name: 'seirphydyn.migSlide', defaultWeight: 1 }, { name: 'seirphydyn.NSlide', defaultWeight: 1 }],
+        buildSpec: (opts, ctx) => {
+            const demes = ctx.seirPhydynDemes ?? [];
+            const parseList = (v: any) => String(v).split(',').map((s: string) => parseFloat(s.trim()));
+            return { type: 'seirPhydyn', opts: {
+                demes,
+                annotationKind: 'phylogeography.deme',
+                populationSize: opts.seirPhydynPopulation ? parseList(opts.seirPhydynPopulation) : undefined,
+                sampleN: !!opts.seirPhydynSampleN,
+                subSteps: int(opts.seirPhydynSubsteps),
+                r0PriorLogMean: num(opts.seirPhydynR0Mean),
+                r0PriorLogSd: num(opts.seirPhydynR0Sd),
+                gammaPriorRate: num(opts.seirPhydynGammaPrior),
+                originPriorRate: num(opts.seirPhydynOriginPrior),
+                migPriorRate: num(opts.seirPhydynMigPrior),
+                r0Weight: num(opts.weightSeirPhydynR0),
+                gammaWeight: num(opts.weightSeirPhydynGamma),
+                originWeight: num(opts.weightSeirPhydynOrigin),
+                migWeight: num(opts.weightSeirPhydynMig),
+                nWeight: num(opts.weightSeirPhydynN),
+            } };
+        },
         build: async (opts, ctx) => {
             const { seirPhydynTerm } = await import('./seir-phydyn');
             const demes = ctx.seirPhydynDemes ?? [];
@@ -449,6 +470,32 @@ export const treePriorRegistry: TreePriorDescriptor[] = [
             { name: 'bdmm.originFreq', semanticType: 'probability', displayName: 'Origin type-frequency π', description: 'Sampled origin type-frequency simplex (K-vector; opt-in --bdmm-origin-freq, else fixed uniform 1/K).' },
         ],
         operators: [{ name: 'bdmm.ReSlide', defaultWeight: 1 }, { name: 'bdmm.deltaSlide', defaultWeight: 1 }, { name: 'bdmm.sSlide', defaultWeight: 1 }, { name: 'bdmm.migSlide', defaultWeight: 1 }, { name: 'bdmm.originFreqSlide', defaultWeight: 1 }],
+        // Structured prior: the spec embeds the RESOLVED types (the worker has no TreePriorContext); per-leaf
+        // demes are transported name-keyed (leafAnnotationsByName) + re-attached worker-side.
+        buildSpec: (opts, ctx) => {
+            const types = ctx.bdmmTypes ?? [];
+            return { type: 'bdmm', opts: {
+                types,
+                annotationKind: 'phylogeography.deme',
+                intervals: int(opts.bdmmIntervals),
+                changeTimes: opts.bdmmChangeTimes ? String(opts.bdmmChangeTimes).split(',').map((x: string) => parseFloat(x.trim())) : undefined,
+                samplingFraction: opts.bdmmRho !== undefined && opts.bdmmRho !== '' ? types.map(() => parseFloat(opts.bdmmRho)) : undefined,
+                rePriorLogSd: num(opts.bdmmReSd),
+                deltaPriorRate: num(opts.bdmmDeltaPrior),
+                migPriorRate: num(opts.bdmmMigPrior),
+                rootAgePriorRate: num(opts.bdmmRootPrior),
+                skylineDelta: !!opts.bdmmSkylineDelta,
+                skylineS: !!opts.bdmmSkylineS,
+                skylineMig: !!opts.bdmmSkylineMig,
+                sampleOriginFreq: !!opts.bdmmOriginFreq,
+                originFreqPriorAlpha: num(opts.bdmmOriginFreqAlpha),
+                reWeight: num(opts.weightBdmmRe),
+                deltaWeight: num(opts.weightBdmmDelta),
+                sWeight: num(opts.weightBdmmSamplingProportion),
+                migWeight: num(opts.weightBdmmMigration),
+                originFreqWeight: num(opts.weightBdmmOriginFreq),
+            } };
+        },
         build: async (opts, ctx) => {
             const { bdmmTerm } = await import('./bdmm');
             const types = ctx.bdmmTypes ?? [];
@@ -501,6 +548,24 @@ export const treePriorRegistry: TreePriorDescriptor[] = [
             { name: 'mascot.migration', semanticType: 'rate', displayName: 'Between-deme migration', description: 'Backward between-deme migration rates (K(K−1) off-diagonal).' },
         ],
         operators: [{ name: 'mascot.NeSlide', defaultWeight: 1 }, { name: 'mascot.migSlide', defaultWeight: 1 }],
+        // Structured prior: the spec embeds the RESOLVED demes; per-leaf demes ride the name-keyed
+        // leafAnnotations channel to the worker.  Mirrors build's opts computation (the initNe/initMig
+        // length validation lives in build, which runs first on the main thread).
+        buildSpec: (opts, ctx) => {
+            const demes = ctx.mascoDemes ?? [];
+            const parseList = (v: any) => String(v).split(',').map((s: string) => parseFloat(s.trim()));
+            const initNe = opts.mascoNe ? parseList(opts.mascoNe) : undefined;
+            const initMig = opts.mascoMigration ? parseList(opts.mascoMigration) : undefined;
+            const neChangeTimes = opts.mascoNeChangeTimes ? parseList(opts.mascoNeChangeTimes) : undefined;
+            const neIntervals = neChangeTimes ? neChangeTimes.length + 1 : (opts.mascoNeIntervals !== undefined ? Math.round(parseFloat(String(opts.mascoNeIntervals))) : undefined);
+            return { type: 'mascot', opts: {
+                demes, annotationKind: 'phylogeography.deme', initNe, initMig, neIntervals, neChangeTimes,
+                neHyperRate: opts.mascoNePrior !== undefined ? num(opts.mascoNePrior) : undefined,
+                migPriorRate: opts.mascoMigPrior !== undefined ? num(opts.mascoMigPrior) : undefined,
+                neWeight: num(opts.weightMascoNe ?? '1'),
+                migWeight: num(opts.weightMascoMigration ?? '1'),
+            } };
+        },
         build: async (opts, ctx) => {
             const { mascotTerm } = await import('../phylogeo/mascot');
             const demes = ctx.mascoDemes ?? [];

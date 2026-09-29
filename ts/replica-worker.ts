@@ -92,6 +92,13 @@ export interface ReplicaWorkerData {
      *  warm-start), so without this channel a dated tree prior throws `requires Mode 2 (tree.nodeTimes)`
      *  on the worker's first logProb. */
     initialExtraSnap?: Record<string, { kind: string; value: unknown }>;
+    /** NAME-keyed per-leaf annotations (`{annotationKind: {leafName: value}}`) for the STRUCTURED
+     *  phylogeographic priors (BDMM/MASCO/SEIR-PhyDyn) + the Lemey trait-CTMC — terms that read
+     *  `history.leafAnnotations` at logProb time.  The cigar worker boundary drops leafAnnotations (and
+     *  node ids, though preserved by stored-id mode, are a fragile key across serialization), so they are
+     *  transported NAME-keyed and re-attached to the worker's decoded history via `nodeName.nameToNode`.
+     *  Absent ⇒ no annotation-dependent term (byte-identical to the pre-existing behaviour). */
+    leafAnnotationsByName?: Record<string, Record<string, unknown>>;
 }
 
 /** MCMCResult with the History objects cigar-encoded for transport. */
@@ -138,6 +145,24 @@ const alphabet: Alphabet = data.alphabet as Alphabet;
 // Decode the initial state ONCE.  All subsequent evolution happens in-worker;
 // node IDs never get re-permuted by a cigar round-trip (the model-(b) invariant).
 let myState: History = cigarTreeToHistory(data.initialHistoryCigar as Record<string, any>, alphabet);
+// Re-attach NAME-keyed leaf annotations dropped by the cigar boundary (structured priors / trait-CTMC),
+// mapping leaf name → the worker's Node id via the reconstructed nodeName.  Attaching once to the initial
+// history suffices: myState is a LIVE object carried across blocks + swaps, and the History move ops
+// (MakeSubtree/MergeBranches via filter/unionLeafAnnotations) propagate annotations through moves — the
+// SAME code the serial path relies on.
+if (data.leafAnnotationsByName && Object.keys(data.leafAnnotationsByName).length > 0) {
+    const nameToNode = myState.nodeName?.nameToNode;
+    const la = new Map<string, Map<import('./tree').Node, unknown>>();
+    for (const [kind, byName] of Object.entries(data.leafAnnotationsByName)) {
+        const inner = new Map<import('./tree').Node, unknown>();
+        for (const [name, value] of Object.entries(byName)) {
+            const node = nameToNode?.get(name);
+            if (node !== undefined) inner.set(node, value);
+        }
+        la.set(kind, inner);
+    }
+    myState = { ...myState, leafAnnotations: la };
+}
 // Base (untempered) params, rebuilt from the spec.  Per-block temperatures are
 // applied on top from the worker's current label.
 const baseParams: TKF92Params = deserializeTKF92Params(data.blockConfig.paramsSpec);

@@ -1189,21 +1189,21 @@ export async function buildAnalysisConfig(
             // Mode-2 (time-tree) under --replica (MC³): the SERIAL rung path (--rung-concurrency 1,
             // the default) threads the warm-start tree-state (`resumeExtra`) into every rung via
             // `ReplicaMCMCAsyncConfig.initialExtra`.  The PARALLEL-rung path (--rung-concurrency > 1)
-            // now works too: the Mode-2 tree priors + clock + moves cross the worker boundary via
-            // term-codec specs (emitted below through `pushTerm`), and the tree state rides the
-            // `initialExtra` channel into each worker.  TWO Mode-2 cases still lack a worker-boundary
-            // spec and MUST stay serial (refused explicitly, not silently downgraded): (a) the
-            // STRUCTURED priors (BDMM/MASCO/SEIR-PhyDyn) read per-leaf demes from `leafAnnotations`,
-            // which the cigar boundary drops (a named follow-up: name-keyed annotation transport); (b)
-            // the opt-in Heled-Drummond calibration correction (--calibrate-correction) is
-            // function-valued.
+            // now works for EVERY Mode-2 tree prior: the tree priors + clock + moves cross the worker
+            // boundary via term-codec specs (emitted below through `pushTerm`), the tree state rides the
+            // `initialExtra` channel, and the structured priors' (BDMM/MASCO/SEIR-PhyDyn) + trait-CTMC's
+            // per-leaf annotations ride the name-keyed leafAnnotations channel.  ONE Mode-2 case still
+            // lacks a worker-boundary spec and MUST stay serial (refused explicitly, not silently
+            // downgraded): the opt-in Heled-Drummond calibration correction (--calibrate-correction),
+            // whose tree-prior marginal is function-valued.  (The `!buildSpec` guard below is a defensive
+            // fallback for any FUTURE tree prior that ships without a codec spec — currently all have one.)
             if (opts.replica) {
                 const rcReq = Math.max(1, parseInt(String(opts.rungConcurrency ?? '1'), 10) || 1);
                 if (rcReq > 1) {
                     if (activeTreePrior && !activeTreePrior.buildSpec) {
-                        log(`Error: ${activeTreePrior.cliFlag} is a STRUCTURED tree prior (per-leaf demes) whose worker-boundary `
-                            + 'transport is not yet implemented, so --time-tree --replica with it requires the SERIAL rung '
-                            + 'path (--rung-concurrency 1). Other Mode-2 tree priors run on the parallel path.\n');
+                        log(`Error: ${activeTreePrior.cliFlag} has no worker-boundary term-codec spec, so --time-tree `
+                            + '--replica with it requires the SERIAL rung path (--rung-concurrency 1). Other Mode-2 tree '
+                            + 'priors run on the parallel path.\n');
                         fail();
                     }
                     if (opts.calibrateCorrection && opts.calibrate) {
@@ -1311,17 +1311,20 @@ export async function buildAnalysisConfig(
             // Genealogy prior + clock + Mode-2 moves.  Route each through `pushTerm` so a plain-data
             // term-codec spec is emitted alongside the live term (the term IS `buildTerm(spec)` — no
             // drift) — this lets them cross the worker boundary for `--time-tree --replica
-            // --rung-concurrency > 1` (the PARALLEL rung path).  The DEFAULT coalescent + the
-            // non-structured registry priors (yule … epiinf) have codec specs; the STRUCTURED priors
-            // (BDMM/MASCO/SEIR-PhyDyn) read per-leaf demes from `leafAnnotations` (which the cigar
-            // boundary drops), so they have NO `buildSpec` — pushed as a LIVE term only, which leaves
-            // `priorTermSpecs` shorter than `priorTerms` and keeps them on the serial rung path.
+            // --rung-concurrency > 1` (the PARALLEL rung path).  Every registry tree prior (incl. the
+            // STRUCTURED BDMM/MASCO/SEIR-PhyDyn, whose per-leaf demes ride the name-keyed leafAnnotations
+            // channel) now has a `buildSpec`; the default coalescent + clock + moves + tipDate/monophyly/
+            // naive-calibration all have codec specs too.
             if (!activeTreePrior) {
                 pushTerm({ type: 'constantCoalescentFixedNe', ne: Ne });
-            } else if (activeTreePrior.buildSpec) {
-                pushTerm(activeTreePrior.buildSpec(opts, { mascoDemes, bdmmTypes, seirPhydynDemes }));
             } else {
-                priorTerms.push(await activeTreePrior.build(opts, { mascoDemes, bdmmTypes, seirPhydynDemes }));
+                // Run `build` for the LIVE term (it performs the registry's config validation — e.g. the
+                // structured priors' deme-length checks — which `buildSpec` intentionally omits) AND emit
+                // the matching `buildSpec` spec.  `build == buildTerm(buildSpec)` is pinned by the drift
+                // guard, so the serial live term and the worker's rebuilt term are identical.
+                const ctx = { mascoDemes, bdmmTypes, seirPhydynDemes };
+                priorTerms.push(await activeTreePrior.build(opts, ctx));
+                if (activeTreePrior.buildSpec) priorTermSpecs.push(activeTreePrior.buildSpec(opts, ctx));
             }
             pushTerm(opts.strictClock
                 ? { type: 'strictClock', opts: { logMean: M, logSd: sigma } }

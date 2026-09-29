@@ -67,7 +67,10 @@ async function probe(make: () => { logProb: (s: ChainState) => number } | Promis
 
 describe('Mode-2 tree priors on the parallel replica rung path — worker-free gate (task #69)', () => {
     const params = binParams();
-    const ctx = { mascoDemes: [], bdmmTypes: [], seirPhydynDemes: [] };
+    // Non-empty demes so the STRUCTURED descriptors' `build` doesn't process.exit on empty deme data; the
+    // drift guard then compares build vs buildTerm(buildSpec) construction + logProb (the structured priors'
+    // logProb throws on the fixture's missing param slots / annotations — probe compares that symmetrically).
+    const ctx = { mascoDemes: ['x', 'y'], bdmmTypes: ['x', 'y'], seirPhydynDemes: ['x', 'y'] };
     const st = mode2State();
 
     // Empty CLI opts ⇒ each descriptor's num()/int() coercions fall through to the term's own defaults;
@@ -75,18 +78,16 @@ describe('Mode-2 tree priors on the parallel replica rung path — worker-free g
     const withSpec = treePriorRegistry.filter(d => typeof d.buildSpec === 'function');
     const structured = treePriorRegistry.filter(d => typeof d.buildSpec !== 'function');
 
-    it('every non-structured tree prior exposes a buildSpec (the parallel-path set)', () => {
+    it('EVERY registry tree prior exposes a buildSpec (Inc 1 non-structured + Inc 2 structured)', () => {
         const names = withSpec.map(d => d.flagKey).sort();
-        // The 9 non-structured Mode-2 tree priors.
         expect(names).toEqual([
+            // Inc 1 (non-structured):
             'bdsir', 'bdsky', 'birthDeath', 'epiinf', 'fbd',
             'growthCoalescentExp', 'growthCoalescentLogistic', 'phydyn', 'yule',
+            // Inc 2 (structured phylogeographic — via the name-keyed leafAnnotations channel):
+            'bdmm', 'masco', 'seirPhydyn',
         ].sort());
-    });
-
-    it('structured priors (BDMM/MASCO/SEIR-PhyDyn) have NO buildSpec (Increment-2 follow-up)', () => {
-        const names = structured.map(d => d.flagKey).sort();
-        expect(names).toEqual(['bdmm', 'masco', 'seirPhydyn'].sort());
+        expect(structured.map(d => d.flagKey)).toEqual([]); // none left without a spec
     });
 
     // The drift guard runs BOTH empty opts (defaults) AND a fully-POPULATED opts (every optionKey set to a
@@ -99,7 +100,14 @@ describe('Mode-2 tree priors on the parallel replica rung path — worker-free g
         return o;
     }
     for (const d of treePriorRegistry.filter(x => typeof x.buildSpec === 'function')) {
-        for (const [label, cliOpts] of [['empty opts', {} as Record<string, unknown>], ['populated opts', populatedOpts(d.optionKeys)]] as const) {
+        // The STRUCTURED priors' `build` has process.exit deme-length validators (mascoNe/initMig sized to K),
+        // deliberately NOT mirrored in buildSpec (build runs first on the main thread) — the generic populator
+        // would trip them (an uncatchable process.exit, not a drift).  So run empty-opts only for them.
+        const isStructured = (d.requiresLeafAnnotations?.length ?? 0) > 0;
+        const cases: (readonly [string, Record<string, unknown>])[] = isStructured
+            ? [['empty opts', {}]]
+            : [['empty opts', {}], ['populated opts', populatedOpts(d.optionKeys)]];
+        for (const [label, cliOpts] of cases) {
             it(`${d.flagKey} [${label}]: buildSpec is clone-safe + buildTerm-constructs, and equals build (drift guard)`, async () => {
                 const spec = d.buildSpec!(cliOpts, ctx);
                 // Clone-safe (structured-clone-able for the worker boundary) + a valid discriminated spec.

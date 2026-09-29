@@ -711,24 +711,11 @@ async function executeMcmcRun(opts: any): Promise<void> {
         // adds its own extra restrictions (single-chain, no --trait-ctmc).
         const { selectTreePrior } = await import('../timetree/tree-prior-registry');
         const activeTreePrior = selectTreePrior(opts);
-        // The Lemey trait-CTMC reads per-leaf trait STATES from history.leafAnnotations, which the worker
-        // cigar boundary drops (the same reason the STRUCTURED tree priors — BDMM/MASCO/SEIR-PhyDyn — are
-        // refused on the parallel path).  Unlike them, trait-CTMC is a likelihood factor with a term-codec
-        // spec, so it would otherwise take the parallel path and crash worker-side on the first logProb.
-        // Refuse loudly until the named leaf-annotation-transport follow-up (name-keyed) ships.
-        if (opts.traitCtmc && opts.replica && Math.max(1, parseInt(String(opts.rungConcurrency ?? '1'), 10) || 1) > 1) {
-            process.stderr.write('Error: --trait-ctmc with --replica requires the SERIAL rung path (--rung-concurrency 1); '
-                + 'the parallel-rung path cannot yet transport per-leaf trait annotations across the worker boundary (a named follow-up).\n');
-            process.exit(1);
-        }
+        // (task #69 Inc 2) --trait-ctmc + the structured priors (BDMM/MASCO/SEIR-PhyDyn) now run on the
+        // PARALLEL rung path too: their per-leaf annotations are transported name-keyed across the worker
+        // boundary (leafAnnotationsByName) + re-attached worker-side.  The former --trait-ctmc/--masco
+        // parallel refusals are removed.
         if (opts.masco) {
-            // Task #37 — MASCO (a Mode-2 tree prior) now runs under --replica (MC³) on the SERIAL rung
-            // path; the parallel-rung path is refused (below, in the Mode-2 block) because the tree
-            // priors are function-valued priorTerms without worker-boundary codec specs.
-            if (opts.replica && Math.max(1, parseInt(String(opts.rungConcurrency ?? '1'), 10) || 1) > 1) {
-                process.stderr.write('Error: --masco with --replica is supported only on the SERIAL rung path (--rung-concurrency 1, the default).\n');
-                process.exit(1);
-            }
             // MASCO (the structured-coalescent genealogy prior) COMPOSES with the Lemey trait-CTMC (a
             // separate trait-LIKELIHOOD factor): they own different factors and the runner seeds the
             // trait plugin's own slots even alongside MASCO's Mode-2 tree-state.  The ONE requirement is

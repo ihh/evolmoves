@@ -429,9 +429,9 @@ Recent landmarks (do **not** re-open these as if open — they are done):
   by the shared Padé but out of Inc-19 scope).
 - Tree-prior/topology slides do NOT adapt at burnIn=0 (guard isBurnIn) ⇒ gated at N=120 (>99) to confirm (EXCEPT
   BDMM migSlide + MASCO Ne/migSlide, iter-99 clamp[1e-3,10]); FBD serial-tip sum canonicalised (ascending node-id).
-  Per-increment `-t "§29"` + batched full runs. **The dated time-tree family is COMPLETE in the engine. NEXT:**
-  Mode-2 under `--replica` (parallel rung path — needs a term-codec per Mode-2 tree prior; the SERIAL rung path
-  already works).
+  Per-increment `-t "§29"` + batched full runs. **The dated time-tree family is COMPLETE in the engine.**
+  (Mode-2 under `--replica` on the PARALLEL rung path — the TS worker-pool follow-up, NOT a Rust-engine item —
+  SHIPPED as task #69; see the F3.6 section.)
 
 ### ⚠ The "EvolMoves mixes topology worse than BAli-Phy" claim is a FALSE ALARM — do NOT re-open (2026-09-24)
 - **Canonical:** `doc/findings/baliphy-mixing-gap-false-alarm-2026-09-24.md`. Every time this is traced, EvolMoves
@@ -2008,7 +2008,7 @@ See `doc/plugin-author-guide.md` for the one-page reference.  Briefly:
   to the serial coalescent on DATED fixtures** (load-bearing) + contemporaneous Kingman
   reduction + a 2-deme dated deme-sensitivity check.
 
-### F3.6 Mode-2 (time-tree) under `--replica` (MC³) — SERIAL rung path SHIPPED (2026-07-10, task #37)
+### F3.6 Mode-2 (time-tree) under `--replica` (MC³) — SERIAL (task #37) + PARALLEL rung path (task #69) SHIPPED
 - **All eleven Mode-2 tree priors** (yule/bd/fbd/bdsky/bdsir/phydyn/seir-phydyn/epiinf/growth-exp/
   growth-logistic/bdmm/masco) now run under `--replica` on the **SERIAL rung path** (`--rung-concurrency 1`,
   the default). **The seam** = `ReplicaMCMCAsyncConfig.initialExtra` (`ts/replica-mcmc.ts`): the CLI threads
@@ -2027,9 +2027,33 @@ See `doc/plugin-author-guide.md` for the one-page reference.  Briefly:
   against its actual state, and history+extra swap together.
 - Gates: `replica-mode2.test.ts` — (1) bit-identical target preservation; (2) no-aliasing (unit deep-clone
   independence + integration: `finalChainExtras` per-rung distinct); (3) multi-rung constant-coalescent×UCLN
-  run completes, stays finite, proposes swaps. **PARALLEL rung path (`--rung-concurrency > 1`) still refused
-  with a clear error** (a named follow-up): the tree priors are function-valued `priorTerms` and the
-  worker-pool cigar boundary needs a term-codec spec per Mode-2 tree prior to rebuild them worker-side.
+  run completes, stays finite, proposes swaps.
+- **PARALLEL rung path (`--rung-concurrency > 1`) SHIPPED (task #69, 2 increments):** every Mode-2 tree
+  prior now crosses the worker boundary. **Inc 1 (non-structured):** the `initialExtra` channel
+  (`ReplicaWorkerPoolConfig.initialExtra` → `ReplicaWorkerData.initialExtraSnap`, structuredCloned per
+  worker; the worker seeds `myExtra` BEFORE block 0 so the Mode-2 tree state reaches `resumeExtra`; swaps
+  need no change — each worker owns its (history, extra) particle across the position relabel; the stale
+  Mode-1 `tree.branchLengths` mirror is stripped on carry) + term-codec specs for the 9 non-structured
+  priors (yule/birthDeath/growth-exp/logistic/fbd/bdsky/bdsir/phydyn/epiinf) + calibration/monophyly/tipDate
+  + the clock (`strict` flag now carried) via the tree-prior-registry `buildSpec` seam (build stays the
+  live-term source + validator; `build == buildTerm(buildSpec)` drift-guarded). **Inc 2 (structured):** the
+  STRUCTURED priors (BDMM/MASCO/SEIR-PhyDyn) + the Lemey trait-CTMC read per-leaf demes/traits from
+  `history.leafAnnotations` (which the cigar boundary drops) — transported NAME-keyed
+  (`ReplicaWorkerData.leafAnnotationsByName`, derived from the pool's initialHistory via `nodeToName`) and
+  re-attached to the worker's decoded history via `nodeName.nameToNode` (once at init — moves preserve it
+  via the existing `filter`/`unionLeafAnnotations` machinery, same as serial). Node ids are preserved by the
+  cigar stored-id round-trip, so the Node-keyed `initialExtra` + `tipDatePrior.node` align worker-side.
+  Gate `ts/experiments/diag-mode2-parallel-equiv.ts` (run under tsx — the worker pool needs the loader):
+  **SERIAL == PARALLEL cold-chain BIT-FOR-BIT** (maxΔlogL = maxΔlogPrior = 0.00e+0, swapStats match, finite)
+  across 8 cases — coalescent×UCLN, alignSubtree stale-BL carry, yule, strict-clock, monophyly+calibration+
+  tipDate (name/id resolution), growth-exp (registry Gibbs+slide), **MASCO** (structured coalescent,
+  leafAnnotation transport), **trait-CTMC** (leafAnnotation likelihood factor). Plus the jest drift guard
+  `ts/__tests__/replica-mode2-parallel.test.ts` (build == buildTerm(buildSpec) for all 12 priors × empty
+  + populated opts, clone-safety). Adversarial-review-remediated (the trait-CTMC parallel-crash door was the
+  real find — first refused in Inc 1, then enabled in Inc 2 via the annotation channel). Structured priors +
+  BDMM/MASCO need a rooted-binary tree (the CLI's `insertBinaryRoot` provides it). **Only refused now:**
+  `--calibrate-correction` (the Heled-Drummond marginal is function-valued) + resume/coupling-axis/
+  finalTarget/adaptLadder (pre-existing parallel-path limits).
 
 ### F3 strict clock (`--strict-clock`) — WIRED + DB-VALIDATED (2026-07-03)
 - LaTeX `\secref{strictclock}`: ONE shared rate `ρ` across all branches (`B_n=ρ·dur_n`);

@@ -92,6 +92,23 @@ export class ReplicaWorkerPool {
         // Mode-2 pre-seed: serialize the warm-start `extra` ONCE; each `new Worker` structuredClones
         // its own independent copy (matches the serial path's per-rung `deserializeExtra(serializeExtra)`).
         const initialExtraSnap = this.config.initialExtra ? serializeExtra(this.config.initialExtra) : undefined;
+        // NAME-keyed leaf annotations for annotation-reading terms (structured priors / trait-CTMC): the
+        // cigar boundary drops them, so transport {kind: {leafName: value}} (name-keyed, not Node-keyed) and
+        // re-attach worker-side.  Derived here from the initial history's Node-keyed map via nodeToName.
+        let leafAnnotationsByName: Record<string, Record<string, unknown>> | undefined;
+        const la = this.config.initialHistory.leafAnnotations;
+        const nodeToName = this.config.initialHistory.nodeName?.nodeToName;
+        if (la && la.size > 0 && nodeToName) {
+            leafAnnotationsByName = {};
+            for (const [kind, byNode] of la) {
+                const byName: Record<string, unknown> = {};
+                for (const [node, value] of byNode) {
+                    const name = nodeToName.get(node);
+                    if (name !== undefined) byName[name] = value;
+                }
+                leafAnnotationsByName[kind] = byName;
+            }
+        }
         let readyCount = 0;
         const readyPromise = new Promise<void>((resolve, reject) => {
             // Convert a silent worker-startup hang into a loud error.  Startup
@@ -116,6 +133,7 @@ export class ReplicaWorkerPool {
                     Tind: [...this.config.Tind],
                     blockConfig: this.config.blockConfig,
                     initialExtraSnap,
+                    leafAnnotationsByName,
                 };
                 const worker = new Worker(bootPath, { workerData });
                 worker.on('message', (reply: ReplicaWorkerReply) => {

@@ -203,5 +203,14 @@ state, each reduction anchor before its consumer.
 
 ## Status
 **Inc 2–19 ALL SHIPPED, bit-identical 0.00e+0** (2026-09-28). The dated time-tree tree-prior + clock + dated-move
-family is complete in the Rust engine. NEXT: Mode-2 under `--replica` (parallel rung path — needs a term-codec
-per Mode-2 tree prior to rebuild function-valued priorTerms worker-side; the SERIAL rung path already works).
+family is complete in the Rust engine.
+
+**Mode-2 under `--replica` PARALLEL rung path — SHIPPED (task #69, 2026-09-29, 2 increments).** A TS
+worker-pool follow-up (NOT a Rust-engine item): every Mode-2 tree prior now crosses the worker boundary via
+(a) the `initialExtra` channel (tree.nodeTimes/clockRates/root seeded into each worker before block 0; rides
+the swap relabel) + term-codec `buildSpec` per prior, and (b) the name-keyed `leafAnnotationsByName` channel
+for the structured priors (BDMM/MASCO/SEIR-PhyDyn) + trait-CTMC (the cigar boundary drops annotations).
+SERIAL == PARALLEL cold-chain BIT-FOR-BIT (maxΔlogL=maxΔlogPrior=0.00e+0) across 8 cases
+(`ts/experiments/diag-mode2-parallel-equiv.ts`) + a build==buildTerm(buildSpec) drift guard
+(`ts/__tests__/replica-mode2-parallel.test.ts`). Only `--calibrate-correction` (function-valued HD marginal)
+stays serial. See CLAUDE.md §F3.6 + memory [[mode2-replica-parallel]]. The Mode-2 program is COMPLETE.

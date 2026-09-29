@@ -51,6 +51,9 @@ import { phydynTerm, PhydynOpts } from './timetree/phydyn';
 import { epiinfTerm, EpiinfOpts } from './timetree/epiinf';
 import { nodeAgeCalibrationTerm, NodeAgeCalibrationOpts } from './timetree/calibration';
 import { monophylyConstraintTerm, CladeConstraint } from './timetree/monophyly';
+import { bdmmTerm, BdmmOpts } from './timetree/bdmm';
+import { seirPhydynTerm, SeirPhydynOpts } from './timetree/seir-phydyn';
+import { mascotTerm, MascotOpts } from './phylogeo/mascot';
 import { mixfragIndelTarget, MixfragIndelOpts, mixfragSamplingTarget, MixfragSampleOpts } from './substmodels/mixfrag';
 import { electricMonkIndelTarget } from './substmodels/electric-monk';
 import { columnCRPCap2Prior, ColumnCRPCap2Opts } from './cluster/column-crp';
@@ -128,7 +131,13 @@ export type LogTargetTermSpec =
   // spec: the parallel path carries only the NAIVE multiplicative calibration (bit-identical); the
   // opt-in HD correction is a named parallel-path deferral (use --rung-concurrency 1 for it).
   | { type: 'nodeAgeCalibration'; opts: Omit<NodeAgeCalibrationOpts, 'treePriorMarginalLogDensity'> }
-  | { type: 'monophylyConstraint'; opts: { clades: CladeConstraint[] } };
+  | { type: 'monophylyConstraint'; opts: { clades: CladeConstraint[] } }
+  // STRUCTURED phylogeographic priors: their opts embed the RESOLVED demes/types (string[]) — the worker
+  // has no TreePriorContext, so the CLI folds the resolved deme list into the spec.  They read per-leaf demes
+  // from history.leafAnnotations, transported name-keyed across the worker boundary (leafAnnotationsByName).
+  | { type: 'bdmm'; opts: BdmmOpts }
+  | { type: 'mascot'; opts: MascotOpts }
+  | { type: 'seirPhydyn'; opts: SeirPhydynOpts };
 
 /** The discriminator strings, handy for tests/assertions. */
 export type LogTargetTermSpecType = LogTargetTermSpec['type'];
@@ -264,6 +273,9 @@ const TERM_BUILDERS = {
   epiinf: (spec) => epiinfTerm(spec.opts),
   nodeAgeCalibration: (spec) => nodeAgeCalibrationTerm(spec.opts),
   monophylyConstraint: (spec) => monophylyConstraintTerm(spec.opts),
+  bdmm: (spec) => bdmmTerm(spec.opts),
+  mascot: (spec) => mascotTerm(spec.opts),
+  seirPhydyn: (spec) => seirPhydynTerm(spec.opts),
 } satisfies {
   [T in LogTargetTermSpecType]: (spec: Extract<LogTargetTermSpec, { type: T }>, ctx: BuildTermContext) => LogTargetTerm;
 };

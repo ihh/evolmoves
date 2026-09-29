@@ -19,6 +19,21 @@ import { runReplicaMCMC, ReplicaMCMCAsyncConfig } from '../replica-mcmc';
 import { buildTerm, LogTargetTermSpec } from '../term-codec';
 import { StateSlot } from '../priors';
 import { nodeTimesStateSlot, clockRatesStateSlot, rootStateSlot } from '../tree-state';
+import { History } from '../history';
+
+/** Attach a per-leaf annotation (kind → leaf-name → value) to a history, Node-keyed via nodeName —
+ *  the structured priors (MASCO/BDMM) + trait-CTMC read these; the parallel path transports them
+ *  name-keyed across the worker boundary and re-attaches worker-side. */
+function withAnnotations(h: History, kind: string, byLeafName: Record<string, string>): History {
+  const inner = new Map<Node, unknown>();
+  for (const [name, value] of Object.entries(byLeafName)) {
+    const node = h.nodeName!.nameToNode.get(name);
+    if (node !== undefined) inner.set(node, value);
+  }
+  const la = new Map(h.leafAnnotations ?? []);
+  la.set(kind, inner);
+  return { ...h, leafAnnotations: la };
+}
 
 const alphabet: Alphabet = ['0', '1'];
 
@@ -28,12 +43,14 @@ function binParams(): TKF92Params {
   return { sub: Q, indel: { lambda: 0.08, mu: 0.11, r: 0.37 } };
 }
 
-// A 6-leaf binary fixture (deeper than the unit test's 3-leaf so swaps + carry are non-trivial).
+// A 6-leaf ROOTED-BINARY fixture (root R has exactly 2 children Q,T) — binary is required by the
+// structured priors (MASCO/BDMM) and valid for all the others; deeper than the unit test's 3-leaf so
+// swaps + carry are non-trivial.
 const h0 = parseTreeAndMSA(
-  '(((A:0.2,B:0.2)P:0.15,C:0.3)Q:0.15,(D:0.25,E:0.2)S:0.2,F:0.35)R;',
+  '(((A:0.2,B:0.2)P:0.15,C:0.3)Q:0.15,((D:0.25,E:0.2)S:0.2,F:0.35)T:0.1)R;',
   new Map([
     ['A', '0110'], ['B', '0100'], ['C', '0010'], ['D', '1100'], ['E', '1010'], ['F', '0011'],
-    ['P', '****'], ['Q', '****'], ['S', '****'], ['R', '****'],
+    ['P', '****'], ['Q', '****'], ['S', '****'], ['T', '****'], ['R', '****'],
   ] as any),
   alphabet,
 ).history;
@@ -85,7 +102,10 @@ function yuleSpecs(): LogTargetTermSpec[] {
   ];
 }
 
-interface Case { name: string; specs: LogTargetTermSpec[]; moveWeights: Record<string, number>; serial?: boolean; }
+interface Case { name: string; specs: LogTargetTermSpec[]; moveWeights: Record<string, number>; serial?: boolean; history?: History; }
+
+const DEMES: Record<string, string> = { A: 'x', B: 'y', C: 'x', D: 'y', E: 'x', F: 'y' };
+const h0Demes = withAnnotations(h0, 'phylogeography.deme', DEMES);
 
 const MW = { alignSubtree: 0, pruneGraftAlign: 0, pruneGraft: 0, treeScale: 0, branchSlide: 0 };
 
@@ -131,6 +151,29 @@ const CASES: Case[] = [
       { type: 'timeTreeRateMoves', opts: { logScaleBound: 0.5 } },
     ],
   },
+  // STRUCTURED prior (Increment 2): MASCO reads per-leaf demes from leafAnnotations, transported name-keyed
+  // across the worker boundary + re-attached worker-side.  Proves the annotation channel end-to-end.
+  {
+    name: 'MASCO×UCLN (structured coalescent, leafAnnotation transport)', history: h0Demes, moveWeights: MW,
+    specs: [
+      { type: 'mascot', opts: { demes: ['x', 'y'], annotationKind: 'phylogeography.deme', neWeight: 1, migWeight: 1 } },
+      { type: 'uclnClock', opts: { logMean: 0, logSd: 0.5 } },
+      { type: 'timeTreeMoves', opts: { logScaleBound: 0.5 } },
+      { type: 'timeTreeRateMoves', opts: { logScaleBound: 0.5 } },
+    ],
+  },
+  // The Lemey trait-CTMC — a LIKELIHOOD-factor term (different code path) that also reads leafAnnotations;
+  // composes with the default coalescent.  Confirms the annotation channel serves non-tree-prior terms too.
+  {
+    name: 'coalescent×UCLN + trait-CTMC (leafAnnotation likelihood factor)', history: h0Demes, moveWeights: MW,
+    specs: [
+      { type: 'constantCoalescentFixedNe', ne: 1.0 },
+      { type: 'traitCTMC', opts: { states: ['x', 'y'], annotationKind: 'phylogeography.deme', bssvs: false } },
+      { type: 'uclnClock', opts: { logMean: 0, logSd: 0.5 } },
+      { type: 'timeTreeMoves', opts: { logScaleBound: 0.5 } },
+      { type: 'timeTreeRateMoves', opts: { logScaleBound: 0.5 } },
+    ],
+  },
 ];
 
 async function runCase(c: Case): Promise<boolean> {
@@ -144,8 +187,9 @@ async function runCase(c: Case): Promise<boolean> {
     priorTerms, priorTermSpecs: c.specs, alphabet,
     initialExtra: mode2InitialExtra(c.serial),
   };
-  const serial = await runReplicaMCMC(h0, { ...common, rungConcurrency: 1 });
-  const parallel = await runReplicaMCMC(h0, { ...common, rungConcurrency: 4 });
+  const hist = c.history ?? h0; // deme-annotated history for the structured / trait-CTMC cases
+  const serial = await runReplicaMCMC(hist, { ...common, rungConcurrency: 1 });
+  const parallel = await runReplicaMCMC(hist, { ...common, rungConcurrency: 4 });
 
   const sLL = serial.coldResult.logLikelihoodThinned, pLL = parallel.coldResult.logLikelihoodThinned;
   const sLP = serial.coldResult.logPriorThinned, pLP = parallel.coldResult.logPriorThinned;
