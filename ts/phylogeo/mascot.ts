@@ -26,7 +26,7 @@
  * a per-deme effective size that is either constant OR a piecewise-constant skyline `Ne_i(t)` over
  * time intervals (`\secref{mascoskyline}`, the structured-coalescent analog of BDSKY's `R_e(t)`).
  */
-import * as math from 'mathjs';
+import { expmPade13, transposeDense, scaleMat, matVec } from '../timetree/expm';
 import { Tree, Node, degree, GetTreeNodes, Children } from '../tree';
 import { History } from '../history';
 import { ChainState, StateSlot, LogTargetTerm, Operator, EffectClass } from '../priors';
@@ -83,7 +83,7 @@ export function mascotLogDensity(
   // same array for every age (⇒ the arithmetic below is identical to the constant-Ne code).
   const invNeAt = (age: number): number[] => invNeByInterval[intervalOf(age, changeTimesAsc)];
   const G = migrationGenerator(migOffdiag, K);
-  const Gt = math.transpose(math.matrix(G)) as math.Matrix;   // p evolves as dp/dt = Gᵀ p
+  const Gt = transposeDense(G);   // p evolves as dp/dt = Gᵀ p (shared Padé expm ⇒ Rust bit-identical)
 
   // Lineages walk the MERGED sampling+coalescence timeline (\secref{masco} serial walk): a leaf
   // enters as a one-hot p in its deme at its (possibly dated) sampling age; internal nodes merge
@@ -121,7 +121,7 @@ export function mascotLogDensity(
       const substep = extant.size >= 2;
       const steps = substep ? nSub : 1;
       const dt = w / steps;
-      const Pstep = math.expm(math.multiply(Gt, dt) as math.Matrix) as math.Matrix;
+      const Pstep = expmPade13(scaleMat(Gt, dt));
       const ext = [...extant];
       for (let s = 0; s < steps; s++) {
         if (substep) {
@@ -134,7 +134,7 @@ export function mascotLogDensity(
           }
           logD -= rate * dt;
         }
-        for (const n of ext) p.set(n, (math.multiply(Pstep, p.get(n)!).valueOf() as number[]));
+        for (const n of ext) p.set(n, matVec(Pstep, p.get(n)!));
       }
     }
     if (ev.sample) {                           // a leaf-lineage enters as a one-hot in its deme

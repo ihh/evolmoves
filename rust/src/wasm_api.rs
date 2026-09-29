@@ -1541,6 +1541,20 @@ pub fn engine_felsenstein_params_dbg(history_json: &str, root: u32, q_row_major:
     }
 }
 
+/// DIAGNOSTIC (Inc 19): shared Padé-13 expm — JSON n×n matrix in, JSON n×n matrix out.
+/// Used by the TS cross-validation test to prove `expmPade13` (ts/timetree/expm.ts) is BIT-IDENTICAL
+/// to `matexp_pade::expm_pade13` (the MASCO structured-coalescent generator exponential).
+#[wasm_bindgen]
+pub fn expm_pade13_json(matrix_json: &str) -> String {
+    match serde_json::from_str::<Vec<Vec<f64>>>(matrix_json) {
+        Ok(m) => {
+            let e = crate::matexp_pade::expm_pade13(&m);
+            serde_json::to_string(&e).unwrap_or_else(|_| "{\"error\":\"serialize\"}".to_string())
+        }
+        Err(_) => "{\"error\":\"parse\"}".to_string(),
+    }
+}
+
 /// DIAGNOSTIC (task #36): node-profile peel JSON with -inf→null (serde-safe) for cell-by-cell TS parity.
 #[wasm_bindgen]
 pub fn engine_log_history_root_pswm_dbg(history_json: &str, root: u32, q_row_major: &[f64], pi: &[f64]) -> String {

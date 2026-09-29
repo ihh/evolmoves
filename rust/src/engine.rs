@@ -1191,6 +1191,11 @@ pub enum TreePriorKind {
     /// per-type R_e skyline + shared δ/s + FORWARD migration matrix (+ optional sampled origin-freq π),
     /// via a coupled E-system + per-lineage g-propagator RK4. Leaf types carried across the wasm boundary.
     Bdmm,
+    /// MASCO / MASCOT structured coalescent (`ts/phylogeo/mascot.ts`, `\secref{masco}`): lineages carry a
+    /// discrete DEME; per-deme Ne (constant or skyline) + BACKWARD migration generator; the first-order
+    /// approximation propagates a per-lineage deme-PROBABILITY vector through `exp(Gᵀ·dt)` (the shared Padé
+    /// expm). K=1 ⇒ Kingman coalescent. Leaf demes carried across the wasm boundary.
+    Masco,
 }
 
 /// serde default for `bdsir_substeps`: −1 ⇒ None (TS `undefined` ⇒ `20·L`); any ≥0 ⇒ Some(v).  A plain
@@ -1209,6 +1214,20 @@ fn timevalid_tries_default() -> usize {
 /// serde default for `fbd_removal_prob`: r=1 (Gavryushkina removal FBD; a bare `#[serde(default)]` = 0.0
 /// = all-SA = wrong).  At r=1 the density routes through `fbd_log_density` (byte-identical Inc 7).
 fn fbd_removal_prob_default() -> f64 {
+    1.0
+}
+
+/// serde default for `mascot_nsub`: 16 no-coalescence integral sub-steps (matches `mascotTerm`'s default).
+/// A bare `#[serde(default)]` = 0 would collapse the integral ⇒ silent ~1e-11 canary; wire it explicitly.
+fn mascot_nsub_default() -> usize {
+    16
+}
+/// serde default for the MASCO NeSlide/migSlide step sizes (matches `mascotTerm`'s 0.4).
+fn mascot_sigma_default() -> f64 {
+    0.4
+}
+/// serde default for the MASCO Ne/migration prior rates (matches `mascotTerm`'s `?? 1`).
+fn mascot_rate_default() -> f64 {
     1.0
 }
 
@@ -2046,6 +2065,34 @@ pub struct Mode2Wire {
     pub w_bdmm_mig_slide: f64,
     #[serde(default)]
     pub w_bdmm_origin_freq_slide: f64,
+    // --- MASCO / MASCOT structured coalescent (tree_prior_kind = "masco"); per-deme Ne (constant or
+    // skyline) + BACKWARD migration; per-lineage deme-prob propagated through the shared Padé expm. ---
+    #[serde(default)]
+    pub mascot_k: usize, // K = #demes (EXPLICIT)
+    #[serde(default)]
+    pub mascot_ne: Vec<f64>, // K or L·K, interval-major [interval][deme]
+    #[serde(default)]
+    pub mascot_migration: Vec<f64>, // K(K−1) row-major off-diagonal backward rates
+    #[serde(default)]
+    pub mascot_intervals: usize, // L (default 1 = constant Ne)
+    #[serde(default)]
+    pub mascot_change_times: Vec<f64>, // L−1 interior boundaries; [] ⇒ equidistant
+    #[serde(default)]
+    pub mascot_leaf_demes: Vec<(Node, i64)>, // TS-resolved integer deme per leaf (TOTAL over leaves)
+    #[serde(default = "mascot_rate_default")]
+    pub mascot_ne_hyper_rate: f64, // 1/Ne_k ~ Exp(rate); default 1
+    #[serde(default = "mascot_rate_default")]
+    pub mascot_mig_prior_rate: f64, // M_{kl} ~ Exp(rate); default 1
+    #[serde(default = "mascot_nsub_default")]
+    pub mascot_nsub: usize, // no-coalescence integral sub-steps; default 16 (EXPLICIT — mismatch = ~1e-11 canary)
+    #[serde(default = "mascot_sigma_default")]
+    pub mascot_ne_sigma: f64, // NeSlide PositiveVectorSlide step (NOT round-tripped; adapts at iter 99)
+    #[serde(default = "mascot_sigma_default")]
+    pub mascot_mig_sigma: f64, // migSlide PositiveVectorSlide step
+    #[serde(default)]
+    pub w_mascot_ne_slide: f64,
+    #[serde(default)]
+    pub w_mascot_mig_slide: f64,
     // --- dated-topology moves (timeValidSlide / timeValidSlideMtm; require UCLN). BUILTIN CoreMoves. ---
     #[serde(default)]
     pub w_time_valid_slide: f64,
@@ -2228,6 +2275,24 @@ pub struct Mode2State {
     /// mig-slide (op 52) acceptance window (proposed, accepted) — adapts bdmm_mig_sigma at iter 99 (the
     /// PositiveVectorSlide has NO isBurnIn guard, unlike the scalar slides). Runtime state, not wired.
     pub bdmm_mig_win: (u64, u64),
+    // --- MASCO / MASCOT structured coalescent ---
+    pub mascot_k: usize,
+    pub mascot_ne: Vec<f64>,
+    pub mascot_migration: Vec<f64>,
+    pub mascot_intervals: usize,
+    pub mascot_change_times: Vec<f64>,
+    pub mascot_leaf_demes: FxHashMap<Node, usize>,
+    pub mascot_ne_hyper_rate: f64,
+    pub mascot_mig_prior_rate: f64,
+    pub mascot_nsub: usize,
+    pub mascot_ne_sigma: f64,
+    pub mascot_mig_sigma: f64,
+    pub w_mascot_ne_slide: f64,
+    pub w_mascot_mig_slide: f64,
+    /// NeSlide (op 57) / migSlide (op 58) acceptance windows (proposed, accepted) — BOTH adapt their
+    /// sigma at iter 99 (no isBurnIn guard, clamp max 10). Runtime state, not wired.
+    pub mascot_ne_win: (u64, u64),
+    pub mascot_mig_win: (u64, u64),
     pub w_time_valid_slide: f64,
     pub w_time_valid_slide_mtm: f64,
     pub slide_reach: f64,
@@ -2445,6 +2510,21 @@ pub fn parse_mode2_json(s: &str) -> Option<Mode2State> {
         w_bdmm_mig_slide: w.w_bdmm_mig_slide,
         w_bdmm_origin_freq_slide: w.w_bdmm_origin_freq_slide,
         bdmm_mig_win: (0, 0),
+        mascot_k: w.mascot_k,
+        mascot_ne: w.mascot_ne,
+        mascot_migration: w.mascot_migration,
+        mascot_intervals: w.mascot_intervals,
+        mascot_change_times: w.mascot_change_times,
+        mascot_leaf_demes: w.mascot_leaf_demes.iter().map(|&(n, d)| (n, d as usize)).collect(),
+        mascot_ne_hyper_rate: w.mascot_ne_hyper_rate,
+        mascot_mig_prior_rate: w.mascot_mig_prior_rate,
+        mascot_nsub: w.mascot_nsub,
+        mascot_ne_sigma: w.mascot_ne_sigma,
+        mascot_mig_sigma: w.mascot_mig_sigma,
+        w_mascot_ne_slide: w.w_mascot_ne_slide,
+        w_mascot_mig_slide: w.w_mascot_mig_slide,
+        mascot_ne_win: (0, 0),
+        mascot_mig_win: (0, 0),
         w_time_valid_slide: w.w_time_valid_slide,
         w_time_valid_slide_mtm: w.w_time_valid_slide_mtm,
         slide_reach: w.slide_reach,
@@ -4433,6 +4513,169 @@ fn non_root_internal_nodes(tree: &Tree, root: Node) -> Vec<Node> {
     out
 }
 
+struct MascoEvent {
+    node: Node,
+    age: f64,
+    sample: bool,
+}
+
+/// Port of `mascotLogDensity` (ts/phylogeo/mascot.ts) — the MASCOT structured-coalescent log-density
+/// (the DATA part; the Ne / migration priors are folded in by the `Masco` arm of `tree_prior_log_density`).
+///
+/// PURE (no rng).  BIT-IDENTICAL to the TS reference by construction: same shared Padé expm
+/// (`matexp_pade::expm_pade13`), same ASCENDING node-id event build + STABLE sort, same order-preserving
+/// `extant` Vec feeding the pairwise no-coalescence penalty (the #1 f64-accumulation canary), same
+/// LEFT-point interval `1/Ne`, and `DetMath::dln` as the ONLY transcendental (the coalescence-rate log —
+/// the expm interior is pure `+,−,*,/`).  `skyline = Some((change_times_asc, ne_by_interval))` gives a
+/// piecewise-constant `Ne_i(t)`; `None` ⇒ ONE interval reusing `ne` (bit-identical to the pre-skyline path).
+#[allow(clippy::too_many_arguments)]
+fn masco_log_density(
+    tree: &Tree,
+    node_times: &FxHashMap<Node, f64>,
+    deme_of: &FxHashMap<Node, usize>,
+    ne: &[f64],
+    mig_offdiag: &[f64],
+    nsub: usize,
+    skyline: Option<(&[f64], &[Vec<f64>])>,
+) -> f64 {
+    let k = ne.len();
+    // Per-interval per-deme sizes: no skyline ⇒ ONE interval reusing `ne`.
+    let empty_ct: Vec<f64> = Vec::new();
+    let default_ne_by_interval: Vec<Vec<f64>> = vec![ne.to_vec()];
+    let (change_times_asc, ne_by_interval): (&[f64], &[Vec<f64>]) = match skyline {
+        Some((ct, nbi)) => (ct, nbi),
+        None => (&empty_ct, &default_ne_by_interval),
+    };
+    for row in ne_by_interval.iter() {
+        if row.len() != k {
+            return f64::NEG_INFINITY;
+        }
+        for &nev in row.iter() {
+            if !(nev > 0.0) || !nev.is_finite() {
+                return f64::NEG_INFINITY;
+            }
+        }
+    }
+    let inv_ne_by_interval: Vec<Vec<f64>> =
+        ne_by_interval.iter().map(|row| row.iter().map(|&x| 1.0 / x).collect()).collect();
+    let inv_ne_at = |age: f64| -> &Vec<f64> { &inv_ne_by_interval[bdsky_interval_of(age, change_times_asc)] };
+
+    let g = bdmm_migration_generator(mig_offdiag, k);
+    let gt = crate::matexp_pade::transpose_dense(&g); // p evolves as dp/dt = Gᵀ p
+
+    // Build events in ASCENDING node-id order (TS GetTreeNodes sorts ascending) — the stable sort below
+    // then preserves this order at (age, sample-type) ties, which feeds the extant-Vec canary.
+    let mut nodes: Vec<Node> = get_tree_nodes(tree).into_iter().collect();
+    nodes.sort_unstable();
+    let mut events: Vec<MascoEvent> = Vec::with_capacity(nodes.len());
+    let mut root: Option<Node> = None;
+    let mut root_age = f64::NEG_INFINITY;
+    for &n in &nodes {
+        let t = *node_times.get(&n).expect("mascotLogDensity: missing age for node");
+        if degree(n, tree) <= 1 {
+            let d = *deme_of.get(&n).unwrap_or_else(|| panic!("mascotLogDensity: leaf {n} has no valid deme"));
+            if d >= k {
+                panic!("mascotLogDensity: leaf {n} deme {d} out of range (K={k})");
+            }
+            events.push(MascoEvent { node: n, age: t, sample: true });
+        } else {
+            events.push(MascoEvent { node: n, age: t, sample: false });
+            if t > root_age {
+                root_age = t;
+                root = Some(n);
+            }
+        }
+    }
+    let root = match root {
+        Some(r) => r,
+        None => return 0.0, // a single leaf (no coalescences)
+    };
+    // Sort by age; at ties a sampling precedes a coalescence (STABLE ⇒ ascending-id build order kept).
+    events.sort_by(|a, b| {
+        a.age.partial_cmp(&b.age).unwrap_or(std::cmp::Ordering::Equal).then_with(|| match (a.sample, b.sample) {
+            (x, y) if x == y => std::cmp::Ordering::Equal,
+            (true, _) => std::cmp::Ordering::Less,
+            _ => std::cmp::Ordering::Greater,
+        })
+    });
+    let dir = directed_topology(tree, root);
+
+    let mut p: FxHashMap<Node, Vec<f64>> = FxHashMap::default();
+    let mut extant: Vec<Node> = Vec::new(); // ORDER-PRESERVING (the #1 canary) — never a HashSet
+    let mut log_d = 0.0f64;
+    let mut prev_age = events[0].age;
+    for ev in &events {
+        let w = ev.age - prev_age;
+        if w < 0.0 {
+            return f64::NEG_INFINITY; // time-order violation
+        }
+        if w > 0.0 && !extant.is_empty() {
+            let substep = extant.len() >= 2;
+            let steps = if substep { nsub } else { 1 };
+            let dt = w / steps as f64;
+            let pstep = crate::matexp_pade::expm_pade13(&crate::matexp_pade::scale_mat(&gt, dt));
+            let ext = extant.clone(); // insertion order snapshot
+            for s in 0..steps {
+                if substep {
+                    let inv_ne = inv_ne_at(prev_age + s as f64 * dt); // LEFT-point interval Ne(t)
+                    let mut rate = 0.0f64;
+                    for i in 0..ext.len() {
+                        for j in (i + 1)..ext.len() {
+                            let pa = p.get(&ext[i]).unwrap();
+                            let pb = p.get(&ext[j]).unwrap();
+                            let mut r = 0.0f64;
+                            for kk in 0..k {
+                                r += inv_ne[kk] * pa[kk] * pb[kk];
+                            }
+                            rate += r;
+                        }
+                    }
+                    log_d -= rate * dt;
+                }
+                for n in &ext {
+                    let nv = crate::matexp_pade::mat_vec(&pstep, p.get(n).unwrap());
+                    p.insert(*n, nv);
+                }
+            }
+        }
+        if ev.sample {
+            let d = *deme_of.get(&ev.node).unwrap();
+            let mut v = vec![0.0f64; k];
+            v[d] = 1.0;
+            p.insert(ev.node, v);
+            extant.push(ev.node);
+        } else {
+            let kids = dir.children.get(&ev.node).cloned().unwrap_or_default();
+            if kids.len() != 2 {
+                return f64::NEG_INFINITY;
+            }
+            let (c1, c2) = (kids[0], kids[1]);
+            let pa = p.get(&c1).unwrap().clone();
+            let pb = p.get(&c2).unwrap().clone();
+            let inv_ne = inv_ne_at(ev.age); // interval Ne(t) at the coalescence age
+            let mut lambda = 0.0f64;
+            let mut merged = vec![0.0f64; k];
+            for kk in 0..k {
+                let m = inv_ne[kk] * pa[kk] * pb[kk];
+                merged[kk] = m;
+                lambda += m;
+            }
+            if !(lambda > 0.0) {
+                return f64::NEG_INFINITY; // the two lineages share no deme support
+            }
+            log_d += lambda.dln();
+            for kk in 0..k {
+                merged[kk] /= lambda;
+            }
+            extant.retain(|&x| x != c1 && x != c2); // order-preserving removal
+            p.insert(ev.node, merged);
+            extant.push(ev.node);
+        }
+        prev_age = ev.age;
+    }
+    log_d
+}
+
 /// The full Mode-2 prior = the runner's `sumPrior` for a coalescent + strict-clock chain:
 /// `coalescentLogDensityFromS(S,N,Ne) + [neHyperLogPrior(Ne) if sampled] + lognormal(ρ,M,σ)`.
 /// (timeTreeMovesTerm.logProb = 0.) Order matches TS priorTerms = [coalescent, strictClock, moves].
@@ -4802,6 +5045,63 @@ fn tree_prior_log_density(m2: &Mode2State, tree: &Tree) -> f64 {
             let density = bdmm_log_density_skyline(tree, &m2.node_times, &m2.bdmm_leaf_types, k, &change_times, &lambda_sky, &mu_sky, &psi_sky, &mig_base, &m2.bdmm_rho, m2.bdmm_condition_on_sampling, origin_pi.as_deref(), sub_steps, mig_sky.as_deref());
             density + re_prior + delta_prior + mig_prior + origin_prior + root_age_log_prior(root_age, m2.bdmm_root_age_prior_rate)
         }
+        TreePriorKind::Masco => {
+            // mascotTerm.logProb: neLogPrior(Ne) + migLogPrior(mig) THEN the structured-coalescent density
+            // (sum order = prior first, matching mascot.ts:277+281/291).  Ne / migration ALWAYS sampled.
+            let k = m2.mascot_k;
+            // ne prior: 1/Ne_k ~ Exp(rate), Jacobian 1/Ne_k² (over ALL slot entries — K or L·K).
+            let mut ne_prior = 0.0f64;
+            for &nev in &m2.mascot_ne {
+                if !(nev > 0.0) || !nev.is_finite() {
+                    return f64::NEG_INFINITY;
+                }
+                ne_prior += m2.mascot_ne_hyper_rate.dln() - m2.mascot_ne_hyper_rate / nev - 2.0 * nev.dln();
+            }
+            // migration prior: M_{kl} ~ Exp(rate) iid.
+            let mut mig_prior = 0.0f64;
+            for &mv in &m2.mascot_migration {
+                if mv < 0.0 || !mv.is_finite() {
+                    return f64::NEG_INFINITY;
+                }
+                mig_prior += m2.mascot_mig_prior_rate.dln() - m2.mascot_mig_prior_rate * mv;
+            }
+            let prior = ne_prior + mig_prior;
+            if prior == f64::NEG_INFINITY {
+                return f64::NEG_INFINITY;
+            }
+            let deme_of = &m2.mascot_leaf_demes;
+            let l = if !m2.mascot_change_times.is_empty() {
+                m2.mascot_change_times.len() + 1
+            } else {
+                std::cmp::max(1, m2.mascot_intervals)
+            };
+            if l == 1 {
+                // constant Ne — the pre-skyline path (bit-identical)
+                return prior + masco_log_density(tree, &m2.node_times, deme_of, &m2.mascot_ne, &m2.mascot_migration, m2.mascot_nsub, None);
+            }
+            if m2.mascot_ne.len() != l * k {
+                return f64::NEG_INFINITY;
+            }
+            // Skyline: equidistant change-times over the LIVE root age (recomputed every call — a stale grid
+            // would break detailed balance under time moves), or the explicit boundaries.
+            let mut root_age = f64::NEG_INFINITY;
+            for &t in m2.node_times.values() {
+                if t > root_age {
+                    root_age = t;
+                }
+            }
+            let change_times: Vec<f64> = if !m2.mascot_change_times.is_empty() {
+                m2.mascot_change_times.clone()
+            } else {
+                equidistant_change_times(root_age, l)
+            };
+            let mut ne_by_interval: Vec<Vec<f64>> = Vec::with_capacity(l);
+            for ll in 0..l {
+                ne_by_interval.push(m2.mascot_ne[ll * k..(ll + 1) * k].to_vec());
+            }
+            let density = masco_log_density(tree, &m2.node_times, deme_of, &ne_by_interval[0], &m2.mascot_migration, m2.mascot_nsub, Some((&change_times, &ne_by_interval)));
+            prior + density
+        }
     }
 }
 
@@ -4907,6 +5207,11 @@ fn tree_prior_op_weight(m2: &Mode2State) -> f64 {
             } else {
                 0.0
             }
+        }
+        TreePriorKind::Masco => {
+            // NeSlide always present; migSlide only when K≥2 (n_off>0).  No sample gate (Ne/mig always sampled).
+            let n_off = m2.mascot_k * (m2.mascot_k - 1);
+            m2.w_mascot_ne_slide + (if n_off > 0 { m2.w_mascot_mig_slide } else { 0.0 })
         }
     }
 }
@@ -5070,6 +5375,17 @@ fn push_tree_prior_ops(m2: &Mode2State, axes: &mut Vec<(u8, f64)>) {
                 }
             }
         }
+        TreePriorKind::Masco => {
+            // mascotTerm.operators = [NeSlide, migSlide] — arms 57, 58 (57 BEFORE 58, matching TS order).
+            // migSlide only present when K≥2 (n_off>0).  No sample gate (Ne/mig always sampled).
+            if m2.w_mascot_ne_slide > 0.0 {
+                axes.push((57, m2.w_mascot_ne_slide));
+            }
+            let n_off = m2.mascot_k * (m2.mascot_k - 1);
+            if n_off > 0 && m2.w_mascot_mig_slide > 0.0 {
+                axes.push((58, m2.w_mascot_mig_slide));
+            }
+        }
     }
 }
 
@@ -5112,6 +5428,13 @@ fn tree_prior_sampled_params(m2: &Mode2State) -> Vec<f64> {
             v.extend_from_slice(&m2.bdmm_s);
             v.extend_from_slice(&m2.bdmm_migration);
             v.extend_from_slice(&m2.bdmm_origin_freq);
+            v
+        }
+        TreePriorKind::Masco => {
+            // Flatten [Ne…, migration…] for the parity read-out (matches TS operators [NeSlide, migSlide]).
+            let mut v = Vec::new();
+            v.extend_from_slice(&m2.mascot_ne);
+            v.extend_from_slice(&m2.mascot_migration);
             v
         }
     }
@@ -10315,6 +10638,23 @@ impl EngineState {
                 }
             }
         }
+        // Accumulate the MASCO NeSlide (op 57) / migSlide (op 58) windows — BOTH are PositiveVectorSlides
+        // that adapt at iter 99 (no isBurnIn guard), UNLIKE the coalescent's Ne-Gibbs.
+        if out.0 == 57 {
+            if let Some(m2) = self.mode2.as_mut() {
+                m2.mascot_ne_win.0 += 1;
+                if out.2 {
+                    m2.mascot_ne_win.1 += 1;
+                }
+            }
+        } else if out.0 == 58 {
+            if let Some(m2) = self.mode2.as_mut() {
+                m2.mascot_mig_win.0 += 1;
+                if out.2 {
+                    m2.mascot_mig_win.1 += 1;
+                }
+            }
+        }
         // Adapt σ / K / S at the hundred-boundary (burnIn=0 ⇒ the single isFirstPostBurnIn finalise at
         // iter 99).  burnIn>0 (multiple adaptations) is DEFERRED-BY-NAME — the engine has no burnIn param (§15).
         const BURN_IN: usize = 0;
@@ -10370,6 +10710,22 @@ impl EngineState {
                     let rate = a as f64 / p as f64;
                     m2.bdmm_mig_sigma = (m2.bdmm_mig_sigma * (rate - 0.44).dexp()).clamp(1e-3, 10.0);
                     m2.bdmm_mig_win = (0, 0);
+                }
+            }
+            // MASCO NeSlide/migSlide σ adaptation (mascot.ts PositiveVectorSlide.adapt): both adapt at iter
+            // 99 (no isBurnIn guard); clamp max 10 (the PositiveVectorSlide bound, NOT the indel's 5).
+            if let Some(m2) = self.mode2.as_mut() {
+                let (p, a) = m2.mascot_ne_win;
+                if p > 0 {
+                    let rate = a as f64 / p as f64;
+                    m2.mascot_ne_sigma = (m2.mascot_ne_sigma * (rate - 0.44).dexp()).clamp(1e-3, 10.0);
+                    m2.mascot_ne_win = (0, 0);
+                }
+                let (p, a) = m2.mascot_mig_win;
+                if p > 0 {
+                    let rate = a as f64 / p as f64;
+                    m2.mascot_mig_sigma = (m2.mascot_mig_sigma * (rate - 0.44).dexp()).clamp(1e-3, 10.0);
+                    m2.mascot_mig_win = (0, 0);
                 }
             }
         }
@@ -11666,7 +12022,47 @@ impl EngineState {
                 // (sa→leaf) t_p + accept draws internally; returns (56, log_accept, accepted).
                 fbd_sa_toggle_move(history, cur_ll, rng, mode2.as_mut().unwrap(), q, pi, *lambda, *mu, *r, sub_snap, caps, obs_table)
             }
-            _ => unreachable!("term-op axis must be 2/3/4 (indel), 12/13 (+I/+Γ), 14/15 (GTR exch/freq), 16/17 (GY94 ω/κ), 18-24 (Mode-2 dated coalescent/UCLN), 25 (Yule λ), 27/28 (growth-exp Ne0/g), 29/30 (growth-logistic N0/K), 31/32 (crBD/FBD d/ε), 33 (FBD ψ), 34 (tip-date), 35/36/37 (BDSKY R_e/δ/s), 38/39/40/41 (BDSIR R0/δ/s/N), 42/43/44/45 (PhyDyn R0/γ/origin/N), 46/47/48 (EpiInf R_e/δ/s), 49-53 (BDMM Re/δ/s/mig/originFreq), or 56 (FBD SA toggle)"),
+            57 => {
+                // mascot.NeSlide (PositiveVectorSlide): σ stored DIRECTLY (NOT log-round-tripped); z=σ·N;
+                // new=old·exp(z); op_log_hr=z.  Tree-prior-only ⇒ ΔLL=0 (mode2_log_prior carries the density).
+                let cur_prior = mode2_log_prior(mode2.as_ref().unwrap(), &history.tree);
+                let sigma = mode2.as_ref().unwrap().mascot_ne_sigma; // NO .dln().dexp()
+                let len = mode2.as_ref().unwrap().mascot_ne.len();
+                let i = ((rng.random() * len as f64).floor() as usize).min(len - 1);
+                let old = mode2.as_ref().unwrap().mascot_ne[i];
+                let z = sigma * sample_normal(rng);
+                let new = old * z.dexp();
+                let op_log_hr = z;
+                mode2.as_mut().unwrap().mascot_ne[i] = new;
+                let new_prior = mode2_log_prior(mode2.as_ref().unwrap(), &history.tree);
+                let log_accept = op_log_hr + (new_prior - cur_prior);
+                let accepted = rng.random().dln() < log_accept && respects_length_cap(history, &caps);
+                if !accepted {
+                    mode2.as_mut().unwrap().mascot_ne[i] = old;
+                }
+                (57, log_accept, accepted)
+            }
+            58 => {
+                // mascot.migSlide (PositiveVectorSlide): identical to arm 57 on the migration vector.  Only
+                // pushed when n_off>0 (so len>0 here).
+                let cur_prior = mode2_log_prior(mode2.as_ref().unwrap(), &history.tree);
+                let sigma = mode2.as_ref().unwrap().mascot_mig_sigma; // NO .dln().dexp()
+                let len = mode2.as_ref().unwrap().mascot_migration.len();
+                let i = ((rng.random() * len as f64).floor() as usize).min(len - 1);
+                let old = mode2.as_ref().unwrap().mascot_migration[i];
+                let z = sigma * sample_normal(rng);
+                let new = old * z.dexp();
+                let op_log_hr = z;
+                mode2.as_mut().unwrap().mascot_migration[i] = new;
+                let new_prior = mode2_log_prior(mode2.as_ref().unwrap(), &history.tree);
+                let log_accept = op_log_hr + (new_prior - cur_prior);
+                let accepted = rng.random().dln() < log_accept && respects_length_cap(history, &caps);
+                if !accepted {
+                    mode2.as_mut().unwrap().mascot_migration[i] = old;
+                }
+                (58, log_accept, accepted)
+            }
+            _ => unreachable!("term-op axis must be 2/3/4 (indel), 12/13 (+I/+Γ), 14/15 (GTR exch/freq), 16/17 (GY94 ω/κ), 18-24 (Mode-2 dated coalescent/UCLN), 25 (Yule λ), 27/28 (growth-exp Ne0/g), 29/30 (growth-logistic N0/K), 31/32 (crBD/FBD d/ε), 33 (FBD ψ), 34 (tip-date), 35/36/37 (BDSKY R_e/δ/s), 38/39/40/41 (BDSIR R0/δ/s/N), 42/43/44/45 (PhyDyn R0/γ/origin/N), 46/47/48 (EpiInf R_e/δ/s), 49-53 (BDMM Re/δ/s/mig/originFreq), 56 (FBD SA toggle), or 57/58 (MASCO Ne/mig slide)"),
         }
     }
 

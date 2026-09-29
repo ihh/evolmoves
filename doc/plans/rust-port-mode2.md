@@ -24,7 +24,7 @@ moves query, and (ii) the leading term-op slots in selectMove order.
 - `PositiveVectorSlide` sigma-mult adaptation (Inc 15) → MASCO.
 - Leaf-deme plumbing (Inc 15) → MASCO.
 - candidateFilter (Extension-I) seam + `graftKeepsClades` (Inc 17).
-- Non-reversible `expm`/`inv` (mathjs Padé + Gauss-Jordan verbatim, Inc 19) — the one bit-match/perf tension to surface.
+- Non-reversible `expm`/`inv` (Inc 19) — RESOLVED via a SHARED scaling-&-squaring Padé-13 authored once and transcribed into both tiers (`ts/timetree/expm.ts` ⇄ `rust/src/matexp_pade.rs`), bit-identical by construction. Ian's decision: re-baseline TS off mathjs to the shared algorithm (TS-follows-Rust). No perf regression surfaced (the reference/test path only; production runs natively).
 
 ## Increments (each a bit-identically-gateable commit; reduction anchors land before consumers)
 1. **UCLN gate** — DONE (0cb8c2f0).
@@ -193,10 +193,15 @@ moves query, and (ii) the leading term-op slots in selectMove order.
     continue-from-SA + resident-SA density/likelihood path.  wire: fbd_removal_prob (serde default 1.0),
     w_fbd_sa_toggle, sampled_ancestors set; MoveChainOut.final_sampled_ancestors.  DEFERRED-BY-NAME: a
     self-contained RJ alignment integral for the toggle (multi-residue full DB); a generative SA SBC.
-19. **MASCO structured coalescent** (HEAVIEST, riskiest, last) — `mascotLogDensity`, per-interval `expm(Gᵀ·dt)`. **⚠ Two make-or-break: (a) non-reversible expm — verbatim mathjs Padé port (native won't bit-match — surface the perf tension); (b) `extant` Set-insertion order (IndexSet not FxHashSet).** Anchor K=1 ⇒ serial coalescent; K=2 asymmetric + K≥3 gates.
+19. **MASCO structured coalescent** — DONE (2026-09-28). `masco_log_density` (port of `mascotLogDensity`): per-lineage deme-prob `p` propagated through `exp(Gᵀ·dt)`; ln(λ) at coalescence is the ONLY det-math transcendental (the expm interior is pure +,−,*,/). `TreePriorKind::Masco` + the four dispatch arms + run_move arms **57 (mascot.NeSlide) / 58 (mascot.migSlide)** (`PositiveVectorSlide`, σ DIRECT, BOTH adapt at iter 99 clamp[1e-3,**10**]) + wire/state `mascot_*` + from-wire leaf-deme i64→usize. **⚠ RESOLVED — the non-reversible-expm bit-match/perf tension: per Ian's decision "re-baseline TS to the analogous rust version of expm", authored ONE shared scaling-&-squaring Padé-13 (Higham 2005) — `ts/timetree/expm.ts` (expmPade13) ⇄ `rust/src/matexp_pade.rs` (expm_pade13), same f64 op order ⇒ bit-identical by construction (NO transcendental inside; hex-validated 0.00e+0 in `expm-pade-parity.test.ts`).** `ts/phylogeo/mascot.ts` re-baselined off mathjs `math.expm`/transpose/multiply → the shared array routines (Ian-approved TS-follows-Rust; 22 existing MASCO tolerance tests + typecheck green). **Landmines respected**: `extant` = order-preserving `Vec<Node>` (NOT FxHashSet — the #1 pairwise-penalty f64 canary); events built ASCENDING node-id then STABLE sort_by (age asc, sample-before-coalescence); LEFT-point interval Ne; LU first-max tie-break (strict >); scaling by doubling; Pstep once/interval. **Removed the `n==1` `Math.exp`/`f64::exp` fast path (a latent libm seam) — the general Padé handles 1×1 bit-identically and yields EXACTLY [[1.0]] for a=0 (K=1 anchor).** Gate §29 (Mode-2 × MASCO): K=1 (Kingman/serial anchor) / K=2 asymmetric-migration (transpose discriminator) / K=3 / skyline L=2 equidistant / skyline L=3 EXPLICIT non-equidistant CT × serial + contemporaneous × 4/6/8-taxon DNA/protein — **18 tests, maxHRΔ=0.00e+0, 0 selection/accept mismatch, final Ne/migration/ages/rates/branch-lengths bit-identical** (neWeight/migWeight adapt at N=120>99; non-default prior rates 1.3/0.8). Adversarial-review-gated (14 findings; 1 real fix = the n==1 seam; the rest test-completeness closed or deferred-by-name: TS construction-time config throws live in the term/engine trusts pre-validated wire like every sibling; MASCO×UCLN-topology composition = two independently-0.00e+0-validated halves × a stateless density). DEFERRED-BY-NAME: `seir-phydyn.ts` expm re-baseline (the other mathjs-expm site — unblocked by the shared Padé but out of Inc-19 scope).
 
 ## Standing risks
 `subStepsFor`/M integer-`ceil` canary (every ODE); canonical/stable-order enumeration feeding rng/f64 sums;
-MASCO non-reversible expm (bit-match/perf tension → alert Ian); branch-dependent draw counts (FBD-SA toggle,
+MASCO non-reversible expm — RESOLVED (shared Padé-13, Inc 19); branch-dependent draw counts (FBD-SA toggle,
 dated-topology structural rejects). Every gate targets 0 selection/accept mismatches + bit-identical final
 state, each reduction anchor before its consumer.
+
+## Status
+**Inc 2–19 ALL SHIPPED, bit-identical 0.00e+0** (2026-09-28). The dated time-tree tree-prior + clock + dated-move
+family is complete in the Rust engine. NEXT: Mode-2 under `--replica` (parallel rung path — needs a term-codec
+per Mode-2 tree prior to rebuild function-valued priorTerms worker-side; the SERIAL rung path already works).

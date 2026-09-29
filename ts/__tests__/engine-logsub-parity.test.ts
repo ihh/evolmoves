@@ -46,7 +46,7 @@ import { bdsirTerm, bdsirTermFixed } from '../timetree/bdsir';
 import { phydynTerm, phydynTermFixed } from '../timetree/phydyn';
 import { epiinfTerm, epiinfTermFixed } from '../timetree/epiinf';
 import { bdmmTerm } from '../timetree/bdmm';
-import { leafDemes } from '../phylogeo/mascot';
+import { leafDemes, mascotTerm } from '../phylogeo/mascot';
 import { tipDatePriorTerm } from '../timetree/tip-dates';
 import { nodeAgeCalibrationTerm } from '../timetree/calibration';
 import { strictClockTerm, uclnClockTerm } from '../timetree/clocks';
@@ -6756,6 +6756,158 @@ describe('§29 (Mode-2 × BDMM) — dated multi-type birth-death-migration×stri
       expect(nAcc).toBeGreaterThan(0); expect(code49).toBe(true); expect(code52).toBe(true);
       expect(reMoved).toBe(true); expect(migMoved).toBe(true);
       if (V.originFreq) expect(code53).toBe(true);
+    });
+  }
+  }
+});
+
+// ============================================================================
+// §29 (Mode-2 × MASCO) — Inc 19.  The MASCOT structured coalescent: lineages carry a discrete DEME;
+// per-deme Ne (constant OR skyline) + BACKWARD migration; the first-order approximation propagates a
+// per-lineage deme-PROBABILITY vector p through exp(Gᵀ·dt) — the SHARED Padé-13 expm (ts/timetree/expm.ts
+// ⇄ rust/src/matexp_pade.rs, hex-validated bit-identical in expm-pade-parity.test.ts).  Non-reversible Gᵀ
+// ⇒ this bypasses the reversible-eigensolve path entirely.  The density's ONE transcendental is ln(λ) at
+// each coalescence; the extant lineages are held in an ORDER-PRESERVING list feeding the pairwise
+// no-coalescence penalty (the #1 f64-accumulation canary).  Slides NeSlide(57)/migSlide(58) are
+// PositiveVectorSlides that BOTH adapt their σ at iter 99 (clamp max 10) — N=120 (>99) validates it.
+// Cover K=1 (Kingman/serial anchor), K=2 asymmetric migration (transpose discriminator), K=3 (the K(K−1)
+// row-major skip-diag packing + LU solve non-trivial), skyline L=2 (equidistant recomputed grid), and
+// serial + contemporaneous tips.  Composed with a STRICT clock, dated chain vs runMCMC over 4/6/8-taxon ×
+// DNA/protein.  ASSERTS maxHRΔ EXACTLY 0.
+// ============================================================================
+describe('§29 (Mode-2 × MASCO) — dated structured-coalescent×strict chain (shared Padé expm) over 4/6/8-taxon × DNA/protein == runMCMC', () => {
+  const mod = getWasmModuleSync() as unknown as { engine_move_chain?: (...a: unknown[]) => string } | null;
+  if (!mod || typeof mod.engine_move_chain !== 'function') {
+    test.skip('WASM engine_move_chain unavailable — build with `npm run build:wasm`', () => {});
+    return;
+  }
+  const SEED = 751913, N = 120, M = 0.15, SIGMA = 0.6, D = 0.6;
+  // Non-default prior rates (≠1) so the ne/mig Exp-prior rate multipliers are genuinely exercised (at
+  // rate=1 the −rate·x term is just −x; a wrong rate wiring would be invisible).
+  const NE_RATE = 1.3, MIG_RATE = 0.8, NE_SIGMA = 0.4, MIG_SIGMA = 0.4, NSUB = 16;
+  function datedSlots(h: History, serial: boolean): { root: number; times: Map<number, number>; rates: Map<import('../tree').BranchKey, number>; leaves: number[] } {
+    const root = canonicalRoot(h.tree);
+    const shared = Math.exp(M);
+    const leaves = [...GetTreeNodes(h.tree)].filter(n => degree(n, h.tree) <= 1).sort((a, b) => a - b);
+    const leafAge = new Map<number, number>();
+    let k = 0;
+    leaves.forEach((n, i) => { if (serial && i % 2 === 1) { leafAge.set(n, 0.05 + k * 0.03); k++; } else leafAge.set(n, 0); });
+    const times = new Map<number, number>();
+    const GAP = 0.5;
+    const assign = (n: number): number => {
+      const c = times.get(n);
+      if (c !== undefined) return c;
+      if (degree(n, h.tree) <= 1) { const t = leafAge.get(n)!; times.set(n, t); return t; }
+      let mx = 0; for (const ch of Children(n, h.tree, root)) mx = Math.max(mx, assign(ch));
+      const t = mx + GAP; times.set(n, t); return t;
+    };
+    assign(root);
+    for (const n of GetTreeNodes(h.tree)) if (!times.has(n)) times.set(n, 0);
+    const rates = new Map([...h.tree].map(bk => [bk, shared] as const));
+    return { root, times, rates, leaves };
+  }
+  const VARIANTS = [
+    { label: 'K=1 serial (Kingman anchor)', K: 1, demes: ['A'], ne: [1.2], mig: [], L: 1, serial: true },
+    { label: 'K=2 asymmetric migration, serial', K: 2, demes: ['A', 'B'], ne: [1.5, 1.0], mig: [0.3, 0.1], L: 1, serial: true },
+    { label: 'K=2 asymmetric migration, contemporaneous', K: 2, demes: ['A', 'B'], ne: [1.5, 1.0], mig: [0.3, 0.1], L: 1, serial: false },
+    // K=3 asymmetric: the multi-term Σ_{j≠i} migration accumulation + K(K−1)=6 row-major skip-diag packing
+    // (the K×K LU solve in the expm becomes non-trivial); plus the pairwise penalty over 3-deme p vectors.
+    { label: 'K=3 asymmetric migration, serial', K: 3, demes: ['A', 'B', 'C'], ne: [1.5, 1.0, 0.8], mig: [0.3, 0.1, 0.15, 0.05, 0.2, 0.08], L: 1, serial: true },
+    // Skyline L=2 (equidistant change-times over the LIVE root age, recomputed every logProb): the Ne slot is
+    // L·K interval-major; exercises invNeAt(age)'s interval lookup + the recomputed-grid path.
+    { label: 'K=2 skyline L=2, serial', K: 2, demes: ['A', 'B'], ne: [1.5, 1.0, 1.8, 1.2], mig: [0.3, 0.1], L: 2, serial: true },
+    // Skyline L=3 with EXPLICIT non-equidistant change-times (the alternate branch: L=CT.length+1, boundaries
+    // fed straight to intervalOf/bdsky_interval_of rather than the equidistant recompute — a user-facing
+    // config via --masco-ne-change-times with no other gate coverage).
+    { label: 'K=2 skyline L=3 explicit non-equidistant CT, serial', K: 2, demes: ['A', 'B'], ne: [1.5, 1.0, 1.8, 1.2, 2.1, 0.9], mig: [0.3, 0.1], L: 3, serial: true, explicitCT: [0.3, 0.7] },
+  ];
+  for (const V of VARIANTS) {
+  for (const cse of CASES) {
+    test(`${cse.name} [${V.label}]: dated MASCO chain matches runMCMC (final Ne[]${V.K >= 2 ? '/mig' : ''} + ages/rates + branch lengths bit-identical)`, async () => {
+      const K = V.K, DEMES = V.demes, L = V.L;
+      const explicitCT = (V as { explicitCT?: number[] }).explicitCT; // non-equidistant skyline boundaries, or undefined
+      const h0base = cse.hist();
+      const rm = cse.rm();
+      const { root, times, rates, leaves } = datedSlots(h0base, V.serial);
+      const demeMap = new Map<number, unknown>(leaves.map((n, i) => [n, DEMES[i % K]]));
+      const h0: History = { ...h0base, leafAnnotations: new Map([['phylogeography.deme', demeMap]]) };
+      const leafDemeMap = leafDemes(h0, 'phylogeography.deme', DEMES); // Map<Node,number>
+      const NE = [...V.ne]; // length K (L=1) or L·K interval-major (skyline)
+      const MIG = [...V.mig]; // K(K−1) row-major off-diagonal
+      const moves: LogTargetTerm = {
+        name: 'm2moves', stateSchema: [], requiredConstraints: {}, logProb: () => 0,
+        operators: [nodeHeightSlideOp(), timesScalingOp({ logScaleBound: D }), rootHeightSlideOp({ logScaleBound: D }), upDownOp({ logScaleBound: D, strict: true })],
+        sampleInitial: () => new Map<string, StateSlot>(),
+      };
+      const slots = new Map<string, StateSlot>([
+        ['tree.nodeTimes', nodeTimesStateSlot(times)],
+        ['tree.clockRates', clockRatesStateSlot(rates)],
+        ['tree.root', rootStateSlot(root)],
+        ['mascot.Ne', { kind: 'RealArray', value: [...NE] }],
+        ['mascot.migration', { kind: 'RealArray', value: [...MIG] }],
+      ]);
+      const rec: { moveType: string; logHR: number; accepted: boolean }[] = [];
+      const result = await runMCMC(h0, {
+        seed: SEED, numIterations: N, params: { sub: rm, indel: INDEL },
+        betaPower: 1, bandWidth: Infinity, thinning: 1, burnIn: 0, skipSampledHistoriesStorage: true,
+        moveWeights: { treeScale: 0, branchSlide: 0, alignSubtree: 0, alignBranch: 0, alignNode: 0, pruneGraft: 0, pruneGraftAlign: 0, nni: 0, nniAlign: 0, reattachMtm: 0, sliceBranch: 0, slideNode: 0 } as Record<string, number>,
+        resumeExtra: slots,
+        priorTerms: [
+          mascotTerm({ demes: DEMES, initNe: [...NE], initMig: [...MIG], neHyperRate: NE_RATE, migPriorRate: MIG_RATE, neIntervals: L, neChangeTimes: explicitCT, nSub: NSUB, neSigma: NE_SIGMA, migSigma: MIG_SIGMA, neWeight: 1, migWeight: 1 }),
+          strictClockTerm({ logMean: M, logSd: SIGMA }), moves,
+        ],
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        onProposal: (_a: any, _b: any, _iter: number, moveType: string, accepted: boolean, _c: any, _d: any, logHR?: number) => { rec.push({ moveType, logHR: logHR ?? -Infinity, accepted }); },
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      } as any);
+      expect(rec.length).toBe(N);
+      const { q, pi } = qFlatAndPi(rm);
+      const ntArr = [...times.entries()].map(([n, t]) => [n, t]);
+      const crArr = [...rates.entries()].map(([bk, r]) => { const [lo, hi] = parseBranch(bk); return [lo, hi, r]; });
+      const leafDemeArr = [...leafDemeMap.entries()].map(([n, d]) => [n, d]);
+      const mode2Json = JSON.stringify({
+        root, node_times: ntArr, clock_rates: crArr, ne: 1.0, sample_ne: false, ne_hyper_rate: 1.0,
+        clock_log_mean: M, clock_log_sd: SIGMA, w_node_height: 1, w_times_scaling: 1, w_root_height: 1, w_up_down: 1, w_ne_gibbs: 0,
+        time_log_scale_bound: D, ud_log_scale_bound: D, ucln: false,
+        tree_prior_kind: 'masco',
+        mascot_k: K, mascot_ne: [...NE], mascot_migration: [...MIG], mascot_intervals: L, mascot_change_times: explicitCT ?? [],
+        mascot_leaf_demes: leafDemeArr, mascot_ne_hyper_rate: NE_RATE, mascot_mig_prior_rate: MIG_RATE, mascot_nsub: NSUB,
+        mascot_ne_sigma: NE_SIGMA, mascot_mig_sigma: MIG_SIGMA, w_mascot_ne_slide: 1, w_mascot_mig_slide: 1,
+      });
+      const args = [serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 0, 0, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), mode2Json];
+      const out = JSON.parse(mod.engine_move_chain!(...args)) as { trace: { move_type: number; log_hr: number; accepted: boolean }[]; final_branch_lengths: [number, number, number][]; final_node_times: [number, number][] | null; final_clock_rates: [number, number, number][] | null; final_tree_prior_params: number[] };
+      expect(out.trace.length).toBe(N);
+      const mtName = (t: number) => (t === 0 ? 'treeScale' : t === 1 ? 'branchSlide' : 'termOperator');
+      let maxHR = 0, mtMismatch = 0, accMismatch = 0, nAcc = 0;
+      const codeCounts: Record<number, number> = {};
+      for (let i = 0; i < N; i++) {
+        codeCounts[out.trace[i].move_type] = (codeCounts[out.trace[i].move_type] ?? 0) + 1;
+        if (mtName(out.trace[i].move_type) !== rec[i].moveType) mtMismatch++;
+        if (out.trace[i].accepted !== rec[i].accepted) accMismatch++;
+        if (Number.isFinite(out.trace[i].log_hr) && Number.isFinite(rec[i].logHR)) maxHR = Math.max(maxHR, Math.abs(out.trace[i].log_hr - rec[i].logHR));
+        else if (Number.isFinite(out.trace[i].log_hr) !== Number.isFinite(rec[i].logHR)) accMismatch++;
+        if (out.trace[i].accepted) nAcc++;
+      }
+      const tsNodeTimes = nodeTimesFromState(result.finalExtra)!;
+      const tsClockRates = clockRatesFromState(result.finalExtra)!;
+      const tsNe = (result.finalExtra.get('mascot.Ne') as { value: number[] }).value;
+      const tsMig = (result.finalExtra.get('mascot.migration') as { value: number[] }).value;
+      let ntMismatch = 0; for (const [n, t] of out.final_node_times!) if (tsNodeTimes.get(n) !== t) ntMismatch++;
+      let crMismatch = 0; for (const [lo, hi, r] of out.final_clock_rates!) if (tsClockRates.get(makeBranchKey(lo, hi)) !== r) crMismatch++;
+      // final_tree_prior_params = [Ne…, mig…]
+      const expected = [...tsNe, ...tsMig];
+      let paramMismatch = 0;
+      for (let k = 0; k < expected.length; k++) if (out.final_tree_prior_params[k] !== expected[k]) paramMismatch++;
+      if (out.final_tree_prior_params.length !== expected.length) paramMismatch++;
+      let blMismatch = 0; for (const [lo, hi, len] of out.final_branch_lengths) if (result.finalHistory.branchLength.get(makeBranchKey(lo, hi)) !== len) blMismatch++;
+      const neMoved = tsNe.some((v, k) => v !== NE[k]); const migMoved = K >= 2 && tsMig.some((v, k) => v !== MIG[k]);
+      const code57 = (codeCounts[57] ?? 0) > 0, code58 = (codeCounts[58] ?? 0) > 0;
+      // eslint-disable-next-line no-console
+      console.log(`[Mode2 MASCO ${cse.name} ${V.label}] N=${N} accepted=${nAcc} codes=${JSON.stringify(codeCounts)} mtMismatch=${mtMismatch} accMismatch=${accMismatch} maxHRΔ=${maxHR.toExponential(2)} ntMismatch=${ntMismatch} crMismatch=${crMismatch} paramMismatch=${paramMismatch} blMismatch=${blMismatch} neMoved=${neMoved} migMoved=${migMoved} code57=${code57}${K >= 2 ? ` code58=${code58}` : ''} tsNe=${JSON.stringify(tsNe.map(v => +v.toFixed(3)))} tsMig=${JSON.stringify(tsMig.map(v => +v.toFixed(3)))}`);
+      expect(mtMismatch).toBe(0); expect(accMismatch).toBe(0); expect(maxHR).toBe(0);
+      expect(ntMismatch).toBe(0); expect(crMismatch).toBe(0); expect(paramMismatch).toBe(0); expect(blMismatch).toBe(0);
+      expect(nAcc).toBeGreaterThan(0); expect(code57).toBe(true); expect(neMoved).toBe(true);
+      if (K >= 2) { expect(code58).toBe(true); expect(migMoved).toBe(true); }
     });
   }
   }

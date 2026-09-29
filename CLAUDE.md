@@ -375,7 +375,7 @@ Recent landmarks (do **not** re-open these as if open — they are done):
   kappaRange; IUPAC/mixtures; the `minimalRealignEnvelope` opt-in (Part-2, not a CLI-default); burnIn>0
   adaptation; a fixed shared summation order for byte-identical audit parity (→ P3, the runner + native CLI in Rust).
 
-### Rust-port §29 Mode-2 (dated time-tree) — FOUNDATION + Inc 2–18 SHIPPED, all bit-identical 0.00e+0 (2026-09-28)
+### Rust-port §29 Mode-2 (dated time-tree) — FOUNDATION + Inc 2–19 (COMPLETE) SHIPPED, all bit-identical 0.00e+0 (2026-09-28)
 - Plan/live tracker: `doc/plans/rust-port-mode2.md` (19-increment dependency-ordered); memory
   [[rust-port-mode2-foundation]]. The engine's dated time-tree: `EngineState.mode2` (node ages + per-edge
   clock rates + explicit root); `history.branch_length` DERIVED (`B_n=ρ_n·(t_p−t_n)`), re-derived per move;
@@ -406,10 +406,32 @@ Recent landmarks (do **not** re-open these as if open — they are done):
   `time_valid_edges` orients per the DATED root, so on a root-adjacent empty-ancestor edge phi_ln is
   transposed → reorient to l→n (no-op for reattach_mtm). Gate: 12 tests (MTM K=2/3, K=1, uniform + β=1,
   reach ∞/finite) × DNA-4(degree-2 empty-root)/protein-6/8, all 0.00e+0, non-vacuous.
+- **Inc 19 MASCO structured coalescent** (COMPLETE) — the non-reversible-expm increment. `masco_log_density`
+  (port of `mascotLogDensity`): per-lineage deme-prob `p` propagated through `exp(Gᵀ·dt)`; `ln(λ)` at each
+  coalescence is the ONLY det-math transcendental (the expm interior is pure `+,−,*,/`). `TreePriorKind::Masco`
+  + 4 dispatch arms + run_move arms **57 mascot.NeSlide / 58 mascot.migSlide** (`PositiveVectorSlide`, σ DIRECT,
+  BOTH adapt at iter 99 clamp[1e-3,**10**]) + wire/state `mascot_*` + leaf-deme i64→usize from-wire. **The
+  non-reversible-expm bit-match/perf tension (flagged to Ian) RESOLVED by his decision — "re-baseline TS to the
+  analogous rust version of expm": authored ONE shared scaling-&-squaring Padé-13 (Higham 2005),
+  `ts/timetree/expm.ts` (expmPade13) ⇄ `rust/src/matexp_pade.rs` (expm_pade13), same f64 op ORDER ⇒
+  bit-identical by construction (NO transcendental inside; hex-validated 0.00e+0, `expm-pade-parity.test.ts`);
+  `ts/phylogeo/mascot.ts` re-baselined off mathjs `math.expm`/transpose/multiply → the shared array routines
+  (Ian: keep the two impls — the density is dual-implemented anyway; TS stays the WASM-independent reference).**
+  Landmines respected: `extant` = order-preserving `Vec` (NOT FxHashSet — the #1 pairwise-penalty f64 canary);
+  events ASCENDING node-id then STABLE sort; LEFT-point interval Ne; LU first-max (strict >); scaling by
+  doubling. Removed the `n==1` `Math.exp`/`f64::exp` fast path (latent libm seam — the general Padé is 1×1-safe
+  and yields EXACTLY [[1.0]] at a=0). Gate §29 (Mode-2 × MASCO): K=1 (Kingman/serial anchor) / K=2 asymmetric
+  (transpose discriminator) / K=3 / skyline L=2 equidistant / skyline L=3 EXPLICIT non-equidistant CT × serial +
+  contemporaneous × 4/6/8-taxon DNA/protein — **18 tests, maxHRΔ=0.00e+0, 0 sel/acc mismatch, final Ne/mig/
+  ages/rates/branch-lengths bit-identical** (slides adapt at N=120>99; non-default prior rates 1.3/0.8).
+  Adversarial-review-gated (14 findings; 1 real fix = the n==1 seam; rest test-completeness closed or
+  deferred-by-name). DEFERRED-BY-NAME: `seir-phydyn.ts` expm re-baseline (sibling mathjs-expm site, unblocked
+  by the shared Padé but out of Inc-19 scope).
 - Tree-prior/topology slides do NOT adapt at burnIn=0 (guard isBurnIn) ⇒ gated at N=120 (>99) to confirm (EXCEPT
-  BDMM migSlide, iter-99 clamp[1e-3,10]); FBD serial-tip sum canonicalised (ascending node-id). Per-increment
-  `-t "§29"` + batched full runs. **NEXT (Inc 19):** MASCO structured coalescent (non-reversible expm —
-  bit-match/perf tension, ALERT Ian before locking the approach), then Mode-2 under --replica.
+  BDMM migSlide + MASCO Ne/migSlide, iter-99 clamp[1e-3,10]); FBD serial-tip sum canonicalised (ascending node-id).
+  Per-increment `-t "§29"` + batched full runs. **The dated time-tree family is COMPLETE in the engine. NEXT:**
+  Mode-2 under `--replica` (parallel rung path — needs a term-codec per Mode-2 tree prior; the SERIAL rung path
+  already works).
 
 ### ⚠ The "EvolMoves mixes topology worse than BAli-Phy" claim is a FALSE ALARM — do NOT re-open (2026-09-24)
 - **Canonical:** `doc/findings/baliphy-mixing-gap-false-alarm-2026-09-24.md`. Every time this is traced, EvolMoves
