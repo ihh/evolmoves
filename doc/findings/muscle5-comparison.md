@@ -275,6 +275,10 @@ break detailed balance.
 
 ## 9. Suggested next steps (if pursued)
 
+> **Follow-up plan (2026-09-29):** `doc/plans/muscle-competitive-warmstart.md` turns B1/B2
+> into concrete warm-start items and adds position-specific column scoring (an
+> O(K+A)-per-cell profile-class bound) as the main model gap versus MUSCLE.
+
 1. Prototype a 2-round consistency relaxation over the existing pairwise
    pair-HMM posteriors and feed it to the warm-start aligner (B1); measure
    burn-in / ESS-per-second vs. the current FSA warm-start.
