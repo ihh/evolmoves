@@ -115,7 +115,8 @@ alignments and deeper trees are slower), so choosing which swap moves to attempt
 state-dependent move selection whose proposal probability is not accounted for.
 
 **Rule:** which swaps are attempted in a round must be a function of `(manifest, round)` only (the
-current full adjacent sweep), never of arrival time or of which volunteer is up. Safe latency tools:
+current full adjacent sweep, or the DEO parity of §6.3), never of arrival time or of which volunteer
+is up. Safe latency tools:
 
 - **Reassignment.** A rung block is a pure function of its inputs, so after a timeout any volunteer may
   compute it (from the lineage's last checkpoint; the partial-epoch `epochIter` resume already gives
@@ -125,7 +126,66 @@ current full adjacent sweep), never of arrival time or of which volunteer is up.
 - **Speculative continuation is NOT allowed** past an unresolved join for any lineage (its next slot,
   and therefore its temperature and seed, is unknown).
 
-## 6. Blockers and scope
+## 6. Ladder density and swap schedule
+
+Distribution makes rungs cheap in wall-clock terms, which invites denser ladders. Density is not free,
+even with unlimited parallel compute, and the swap schedule decides how much it costs.
+
+### 6.1 Why more rungs can hurt (reversible swapping)
+
+What makes MC³ useful is a state making **round trips** between the cold and hot rungs. Under reversible
+swapping, a state's ladder position is a random walk. As spacing shrinks, adjacent acceptance `a → 1`
+(with `1−a ∝ Δβ`), but each accepted swap moves a state only one small step. Crossing a fixed temperature
+range then takes `O(K²)` swap attempts, so past some density, adding rungs *slows* round trips. The
+classic optimum (Atchadé–Roberts–Rosenthal 2011; Kone–Kofke 2005) is adjacent acceptance of about
+20–40% (≈0.234 when each rung costs compute). With free rungs the optimum moves higher, but the `K²`
+penalty still bites.
+
+Secondary costs of density: more participants per round barrier (more straggler exposure, §5); more
+temperatures for the ladder adaptation to tune; and no reduction in how hot the top rung must be.
+
+### 6.2 Our current schedule
+
+Each round the runner sweeps pairs `c = 0..K−2` **in order**, and pair `c+1` sees the result of pair `c`.
+A state can therefore climb several rungs in one round but descend only one. It is a valid sampler (a
+composition of detailed-balance moves), but it is asymmetric, and its round-trip scaling in `K` has not
+been measured.
+
+### 6.3 DEO (deterministic even/odd) swapping
+
+Syed, Bouchard-Côté, Deligiannidis & Doucet (2021, *JRSS-B*, "Non-reversible parallel tempering"):
+alternate rounds attempt all even pairs `(0,1),(2,3),…` then all odd pairs `(1,2),(3,4),…`. A state keeps
+moving in one direction until a swap is rejected, so round-trip time grows about **linearly** in `K`. It
+also **levels off** as `K` grows, at a limit set by the posterior's own cold↔hot barrier Λ (ideal round
+trip → `2(1+Λ)` swap rounds). Under DEO, adding rungs costs compute only and never hurts round trips,
+which is the regime a distributed ladder wants.
+
+Downsides and caveats:
+
+1. **It only helps when acceptance is high.** Every rejection reverses a state's direction. At a sparse
+   ladder's ~20–40% acceptance, runs are short and DEO behaves much like the reversible scheme; the gain
+   appears only once rungs are added until adjacent acceptance is high.
+2. **It speeds up movement between temperatures, not local exploration.** The theory assumes each rung
+   explores its own tempered posterior well between swaps. If hot-rung moves are slow, DEO moves states
+   along the ladder faster but they arrive barely changed, so round-trip counts overstate real mixing.
+   Judge it by cold-chain ESS/sec, not round trips alone.
+3. **The chain is no longer reversible.** It has period 2 (even, odd, even, …). Stationarity is
+   unaffected (each half-round is a set of detailed-balance moves on disjoint pairs), and the existing
+   equal-acceptance ladder adaptation still applies (Syed et al.'s adaptive scheme targets the same
+   quantity). Theory or diagnostics that assume a reversible, time-homogeneous kernel should treat an
+   even+odd pair of rounds as one step; on the cold-chain trace this makes little practical difference.
+4. **Existing replica traces and goldens would change.** So it must be an opt-in schedule, not a
+   replacement.
+
+**Fit with this proposal.** DEO's swap set depends only on round parity, so it satisfies the §5 rule
+(a function of `(manifest, round)`). Its pairs within a round are disjoint, so each swap decision in a
+join block is independent of the others, a simpler verifier than the ordered sweep.
+
+**Proposed:** a manifest-pinned `swapSchedule: 'sweep' | 'deo'`, defaulting to `'sweep'` (byte-identical).
+Use `'deo'` for distributed and high-K ladders. Change the default only after measuring round-trip rate
+and cold-chain ESS/sec against the sweep on a real protein fixture, across several `K`.
+
+## 7. Blockers and scope
 
 - **Plugin terms / Mode 2.** Remote rungs rebuild the target from the manifest, which needs a term-codec
   spec per active term. This is the same blocker as local `--rung-concurrency > 1` for Mode-2 tree priors
@@ -141,7 +201,7 @@ current full adjacent sweep), never of arrival time or of which volunteer is up.
   given the committed states; a forged-but-plausible rung state is a dispute/bisection matter (the
   deferred fraud-proof protocol), not a join matter.
 
-## 7. Increments
+## 8. Increments
 
 1. `BlockClaim` gains an optional `rungContext` (absent ⇒ digest unchanged ⇒ existing blocks and ids
    byte-identical); `JoinClaim` type + `verifyJoin`; `runRungBlock` wrapping `buildRungSubConfig`.
@@ -149,11 +209,12 @@ current full adjacent sweep), never of arrival time or of which volunteer is up.
 3. Server: `JoinsTable`, round/work-assignment routes, timeout + reassignment, optional redundancy.
 4. EvolBrew UI: "contribute a rung" in the existing contribute flow; the cold-slot trace in the results view.
 5. Mode-2 / plugin term codecs (shared with the local parallel-rung follow-up).
+6. `swapSchedule: 'deo'` in the local replica runner (opt-in, §6.3) + the sweep-vs-DEO measurement;
+   the join verifier supports both schedules.
 
-## 8. Open questions
+## 9. Open questions
 
 - Should `runId` be a separate manifest-pinned identifier, or `manifestHash` itself (one MC³ run per manifest)?
-- Is the fixed adjacent sweep the right swap schedule at large K, or should the manifest pin a
-  deterministic even/odd alternation (allowing both halves of a round's swaps to be computed independently)?
-  Either choice is DB-safe as long as it depends only on `(manifest, round)`.
+- Swap schedule: resolved in favour of an opt-in `'deo'` (§6.3); the remaining question is whether it
+  becomes the default, pending measurement.
 - Credit policy for hot rungs vs the cold rung (§3.4).
