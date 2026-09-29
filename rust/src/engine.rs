@@ -1206,6 +1206,11 @@ fn timevalid_reach_default() -> f64 {
 fn timevalid_tries_default() -> usize {
     4
 }
+/// serde default for `fbd_removal_prob`: r=1 (Gavryushkina removal FBD; a bare `#[serde(default)]` = 0.0
+/// = all-SA = wrong).  At r=1 the density routes through `fbd_log_density` (byte-identical Inc 7).
+fn fbd_removal_prob_default() -> f64 {
+    1.0
+}
 
 /// serde default for `phydyn_substeps`: −1 ⇒ None ⇒ `phydyn_substeps_for` (TS `undefined` ⇒ `subStepsFor`).
 fn phydyn_substeps_default() -> i64 {
@@ -1807,6 +1812,16 @@ pub struct Mode2Wire {
     /// fbd.serialRateSlide selection weight (0 ⇒ absent).
     #[serde(default)]
     pub w_fbd_serial_rate_slide: f64,
+    /// Inc 18: removal probability r ∈ [0,1] (Gavryushkina 2014 SA).  DEFAULT 1.0 (a bare `#[serde(default)]`
+    /// would give 0.0 = all-SA = wrong) ⇒ r=1 ⇒ the density routes through fbd_log_density (byte-identical Inc 7).
+    #[serde(default = "fbd_removal_prob_default")]
+    pub fbd_removal_prob: f64,
+    /// Inc 18: fbd.sampledAncestorToggle selection weight (0 ⇒ absent).
+    #[serde(default)]
+    pub w_fbd_sa_toggle: f64,
+    /// Inc 18: the sampled-ancestor node set (RESOLVED node ids, ascending; empty ⇒ no SAs).
+    #[serde(default)]
+    pub fbd_sampled_ancestors: Vec<Node>,
     // --- Tip-date uncertainty (`ts/timetree/tip-dates.ts`); an ADDITIVE term composing with ANY tree
     //     prior.  Empty specs ⇒ inert (byte-identical). ---
     /// Uncertain leaves + their age priors (flat wire; scored into mode2_log_prior, moved by tipDateSlide).
@@ -2099,6 +2114,12 @@ pub struct Mode2State {
     pub fbd_serial_rate_prior_rate: f64,
     pub fbd_condition_on_sampling: bool,
     pub w_fbd_serial_rate_slide: f64,
+    /// Inc 18: removal probability r ∈ [0,1] (r=1 ⇒ Inc-7 density path).
+    pub fbd_removal_prob: f64,
+    /// Inc 18: fbd.sampledAncestorToggle selection weight (0 ⇒ absent).
+    pub w_fbd_sa_toggle: f64,
+    /// Inc 18: the RESIDENT sampled-ancestor node set (mirrors the TS `fbd.sampledAncestors` slot; empty at start).
+    pub sampled_ancestors: FxHashSet<Node>,
     pub tip_date_specs: Vec<TipDateSpec>,
     pub tip_date_window_scale: f64,
     pub w_tip_date_slide: f64,
@@ -2289,6 +2310,9 @@ pub fn parse_mode2_json(s: &str) -> Option<Mode2State> {
         fbd_serial_rate_prior_rate: w.fbd_serial_rate_prior_rate,
         fbd_condition_on_sampling: w.fbd_condition_on_sampling,
         w_fbd_serial_rate_slide: w.w_fbd_serial_rate_slide,
+        fbd_removal_prob: w.fbd_removal_prob,
+        w_fbd_sa_toggle: w.w_fbd_sa_toggle,
+        sampled_ancestors: w.fbd_sampled_ancestors.iter().copied().collect(),
         tip_date_specs: w
             .tip_date_specs
             .iter()
@@ -2902,6 +2926,282 @@ fn fbd_tree_stats(tree: &Tree, node_times: &FxHashMap<Node, f64>) -> (usize, Vec
     }
     internal_ages.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
     (n_extant, serial_tip_ages, internal_ages)
+}
+
+/// Inc 18: port of `fbdLogDensitySA` (Gavryushkina 2014 removal-prob r<1, \secref{fbdsa}).  A serial sample
+/// is removed on sampling with prob `r`, else continues as a DEGREE-2 sampled ancestor.  Differences from
+/// `fbd_log_density`: (i) NO `n_serial·ln(ψ)` prefactor — ψ folds into each per-fossil weight; (ii) a serial
+/// tip at age z weights `ψ(r + (1−r)·E(z))`; (iii) a sampled ancestor at age a weights `ψ(1−r)` (a per-SA
+/// LOOP add of `ln(saWeight)`, NOT `n_sa·ln(saWeight)` — f64-association-matched to TS).  SAs are NOT tips:
+/// `N = n_extant + n_serial`.  At r=1 with zero SAs this equals `fbd_log_density` only to ~1e-14 (the ψ
+/// association differs) — so the DISPATCH must route r≥1 through `fbd_log_density`, NOT here.
+#[allow(clippy::too_many_arguments)]
+fn fbd_log_density_sa(
+    internal_ages_asc: &[f64],
+    serial_tip_ages: &[f64],
+    sampled_ancestor_ages: &[f64],
+    n_extant: usize,
+    lambda: f64,
+    mu: f64,
+    psi: f64,
+    rho: f64,
+    removal_prob: f64,
+    condition_on_sampling: bool,
+) -> f64 {
+    if !(lambda > 0.0) || !lambda.is_finite() {
+        return f64::NEG_INFINITY;
+    }
+    if !(mu >= 0.0) || !mu.is_finite() {
+        return f64::NEG_INFINITY;
+    }
+    if !(psi >= 0.0) || !psi.is_finite() {
+        return f64::NEG_INFINITY;
+    }
+    if !(rho > 0.0) || !(rho <= 1.0) || !rho.is_finite() {
+        return f64::NEG_INFINITY;
+    }
+    if !(removal_prob >= 0.0) || !(removal_prob <= 1.0) || !removal_prob.is_finite() {
+        return f64::NEG_INFINITY;
+    }
+    let n_internal = internal_ages_asc.len();
+    let n_serial = serial_tip_ages.len();
+    let n_sa = sampled_ancestor_ages.len();
+    let n = n_extant + n_serial; // SAs are NOT tips
+    if n_internal < 1 || n < 2 {
+        return f64::NEG_INFINITY;
+    }
+    if n_internal != n - 1 {
+        return f64::NEG_INFINITY;
+    }
+    let root_age = internal_ages_asc[n_internal - 1];
+    // NO n_serial·ln(ψ) prefactor — ψ moves into the per-fossil weights below.
+    let mut lp = (if n_extant > 0 { n_extant as f64 * rho.dln() } else { 0.0 }) + (n as f64 - 1.0) * lambda.dln();
+    for &t in internal_ages_asc {
+        if !(t >= 0.0) || !t.is_finite() {
+            return f64::NEG_INFINITY;
+        }
+        let lq = fbd_log_q(t, lambda, mu, psi, rho);
+        if lq == f64::NEG_INFINITY {
+            return f64::NEG_INFINITY;
+        }
+        lp += lq;
+    }
+    lp += fbd_log_q(root_age, lambda, mu, psi, rho);
+    for &z in serial_tip_ages {
+        if !(z > 0.0) || !z.is_finite() {
+            return f64::NEG_INFINITY;
+        }
+        let lq = fbd_log_q(z, lambda, mu, psi, rho);
+        if lq == f64::NEG_INFINITY {
+            return f64::NEG_INFINITY;
+        }
+        // weight = ψ·(r + (1−r)·E(z)) — removal OR non-removal-then-no-sampled-descendant.
+        let weight = psi * (removal_prob + (1.0 - removal_prob) * fbd_e(z, lambda, mu, psi, rho));
+        if !(weight > 0.0) {
+            return f64::NEG_INFINITY;
+        }
+        lp += weight.dln() - lq;
+    }
+    if n_sa > 0 {
+        let sa_weight = psi * (1.0 - removal_prob); // r=1 ⇒ 0 ⇒ any SA gives −∞
+        if !(sa_weight > 0.0) {
+            return f64::NEG_INFINITY;
+        }
+        for &a in sampled_ancestor_ages {
+            if !(a > 0.0) || !a.is_finite() {
+                return f64::NEG_INFINITY;
+            }
+            lp += sa_weight.dln(); // per-SA add (NOT n_sa·ln — f64 association)
+        }
+    }
+    if condition_on_sampling {
+        let one_minus_e = 1.0 - fbd_e(root_age, lambda, mu, psi, rho);
+        if !(one_minus_e > 0.0) {
+            return f64::NEG_INFINITY;
+        }
+        lp -= one_minus_e.dln();
+    }
+    lp
+}
+
+/// Inc 18: port of `fbdTreeStatsSA` — classify by SA-MEMBERSHIP first (the `fbd.sampledAncestors` node-set),
+/// then degree.  A degree-2 node in `sa_set` is a sampled ancestor; a degree-2 node NOT in `sa_set` (the
+/// degree-2 root) stays a branching node.  Ascending node-id iteration (serial_tip_ages + sampled_ancestor_ages
+/// are summed UNSORTED in fbd_log_density_sa ⇒ order-sensitive).  Returns (nExtant, serialTipAges,
+/// sampledAncestorAges, internalAgesAsc); N counts tips only (extant+serial), SAs excluded.
+fn fbd_tree_stats_sa(tree: &Tree, node_times: &FxHashMap<Node, f64>, sa_set: &FxHashSet<Node>) -> (usize, Vec<f64>, Vec<f64>, Vec<f64>) {
+    let mut internal_ages: Vec<f64> = Vec::new();
+    let mut serial_tip_ages: Vec<f64> = Vec::new();
+    let mut sampled_ancestor_ages: Vec<f64> = Vec::new();
+    let mut n_extant = 0usize;
+    let mut nodes: Vec<Node> = get_tree_nodes(tree).into_iter().collect();
+    nodes.sort_unstable();
+    for &node in &nodes {
+        let t = *node_times.get(&node).expect("fbd-sa: missing age for node");
+        if sa_set.contains(&node) {
+            sampled_ancestor_ages.push(t);
+        } else if degree(node, tree) <= 1 {
+            if t <= FBD_EXTANT_AGE_TOL {
+                n_extant += 1;
+            } else {
+                serial_tip_ages.push(t);
+            }
+        } else {
+            internal_ages.push(t);
+        }
+    }
+    internal_ages.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    (n_extant, serial_tip_ages, sampled_ancestor_ages, internal_ages)
+}
+
+/// Inc 18: the reversible-jump FBD sampled-ancestor toggle (MT=56; port of `SampledAncestorToggleOperator`).
+/// Flips ONE serial sample between a degree-1 terminal fossil and a degree-2 sampled ancestor.  RNG order
+/// (matching TS + the runner): [fossil-pick (1, ONLY if fossils nonempty)] → [t_p (1, sa→leaf ONLY, after
+/// all guards)] → [accept (1, ALWAYS)].  op_log_hr: leaf→SA = −ln(tg−tf); sa→leaf = +ln(tg−tf).  Accept =
+/// op_log_hr + (newLL − curLL) + (newPrior − curPrior); newLL is the FULL likelihood (the toggle changes
+/// topology + branch lengths + adds/removes a degree-2 observed node).  On accept swaps in the proposed
+/// history + m2 (node_times ±p, clock_rates ±edges@1.0, sampled_ancestors ±f); on reject restores BL.
+#[allow(clippy::too_many_arguments)]
+fn fbd_sa_toggle_move(history: &mut History, cur_ll: &mut f64, rng: &mut MersenneTwister, m2: &mut Mode2State,
+    q: &[f64], pi: &[f64], lambda: f64, mu: f64, r_frag: f64, sub: SubModel, caps: CapCfg, table: &ObsTable) -> (u8, f64, bool) {
+    const MT: u8 = 56;
+    let root = m2.root;
+    // Enumerate fossils = SAs ∪ serial-tips (degree≤1, age>tol), ASCENDING node-id (the pick is rng-indexed).
+    let mut nodes: Vec<Node> = get_tree_nodes(&history.tree).into_iter().collect();
+    nodes.sort_unstable();
+    let mut fossils: Vec<Node> = Vec::new();
+    for &n in &nodes {
+        if m2.sampled_ancestors.contains(&n) {
+            fossils.push(n);
+        } else if degree(n, &history.tree) <= 1 && *m2.node_times.get(&n).unwrap() > FBD_EXTANT_AGE_TOL {
+            fossils.push(n);
+        }
+    }
+    if fossils.is_empty() {
+        let _ = rng.random(); // accept draw ALWAYS consumed (self-reject, 0 propose draws)
+        return (MT, NEG_INF, false);
+    }
+    // DRAW 1: fossil pick (randInt = min(len-1, floor(rng·len))).
+    let f = fossils[((rng.random() * fossils.len() as f64).floor() as usize).min(fossils.len() - 1)];
+    let dir = directed_topology(&history.tree, root);
+    let is_sa = m2.sampled_ancestors.contains(&f);
+
+    // Build the proposal (tree + pairwise + seq_len surgery) + m2_new + op_log_hr.  None ⇒ a guard rejected.
+    let built: Option<(History, Mode2State, f64)> = if !is_sa {
+        // leaf→SA: delete the parent branching node p; f becomes a degree-2 SA.  0 further draws.
+        let p = match dir.parent.get(&f) { Some(&p) => p, None => { return reject_sa(MT, rng); } };
+        let g = match dir.parent.get(&p) { Some(&g) => g, None => { return reject_sa(MT, rng); } };
+        let neigh = neighbours_of(p, &history.tree);
+        let others: Vec<Node> = neigh.into_iter().filter(|&n| n != g && n != f).collect();
+        if others.len() != 1 { return reject_sa(MT, rng); }
+        let c = others[0];
+        let tf = *m2.node_times.get(&f).unwrap();
+        let tg = *m2.node_times.get(&g).unwrap();
+        let tc = *m2.node_times.get(&c).unwrap();
+        if !(tf > tc) || !(tg > tf) { return reject_sa(MT, rng); }
+        let mut hp = history.clone();
+        hp.tree.remove(&make_branch_key(g, p));
+        hp.tree.remove(&make_branch_key(p, f));
+        hp.tree.remove(&make_branch_key(p, c));
+        hp.tree.insert(make_branch_key(g, f));
+        hp.tree.insert(make_branch_key(f, c));
+        // Alignment surgery (compose through p, then drop p): a_gf = a_gp∘a_pf; a_fc = (a_pf)^T∘a_pc.
+        if history.pairwise.contains_key(&make_branch_key(g, p)) {
+            let a_gp = oriented_pairs(history, make_branch_key(g, p), g);
+            let a_pf = oriented_pairs(history, make_branch_key(p, f), p);
+            let a_pc = oriented_pairs(history, make_branch_key(p, c), p);
+            let a_gf = compose_pairwise(&a_gp, &a_pf);
+            let a_fc = compose_pairwise(&transpose_pairs(&a_pf), &a_pc);
+            hp.pairwise.remove(&make_branch_key(g, p));
+            hp.pairwise.remove(&make_branch_key(p, f));
+            hp.pairwise.remove(&make_branch_key(p, c));
+            hp.pairwise.insert(make_branch_key(g, f), canon_pairs(g, f, a_gf));
+            hp.pairwise.insert(make_branch_key(f, c), canon_pairs(f, c, a_fc));
+            hp.seq_len.remove(&p);
+        }
+        let mut m2n = m2.clone();
+        m2n.node_times.remove(&p);
+        m2n.sampled_ancestors.insert(f);
+        m2n.clock_rates.remove(&make_branch_key(g, p));
+        m2n.clock_rates.remove(&make_branch_key(p, f));
+        m2n.clock_rates.remove(&make_branch_key(p, c));
+        m2n.clock_rates.entry(make_branch_key(g, f)).or_insert(1.0);
+        m2n.clock_rates.entry(make_branch_key(f, c)).or_insert(1.0);
+        Some((hp, m2n, -(tg - tf).dln()))
+    } else {
+        // sa→leaf: reinsert a fresh branching node p on the g→c edge; f becomes a degree-1 leaf.  1 draw (t_p).
+        let g = match dir.parent.get(&f) { Some(&g) => g, None => { return reject_sa(MT, rng); } };
+        let neigh = neighbours_of(f, &history.tree);
+        let others: Vec<Node> = neigh.into_iter().filter(|&n| n != g).collect();
+        if others.len() != 1 { return reject_sa(MT, rng); }
+        let c = others[0];
+        let tf = *m2.node_times.get(&f).unwrap();
+        let tg = *m2.node_times.get(&g).unwrap();
+        if !(tg > tf) { return reject_sa(MT, rng); }
+        let width = tg - tf;
+        let tp = tf + rng.random() * width; // DRAW 2 (t_p ~ Uniform(tf, tg)) — ONLY here, after all guards
+        // fresh id = max endpoint over ALL branch keys + 1.
+        let mut max_node = 0u32;
+        for &bk in &history.tree {
+            let (lo, hi) = parse_branch(bk);
+            max_node = max_node.max(lo).max(hi);
+        }
+        let p = max_node + 1;
+        let mut hp = history.clone();
+        hp.tree.remove(&make_branch_key(g, f));
+        hp.tree.remove(&make_branch_key(f, c));
+        hp.tree.insert(make_branch_key(g, p));
+        hp.tree.insert(make_branch_key(p, f));
+        hp.tree.insert(make_branch_key(p, c));
+        // Alignment: reinsert p as a COPY of f — a_gp=a_gf, a_pf=identity(L_f), a_pc=a_fc.
+        if history.pairwise.contains_key(&make_branch_key(g, f)) {
+            let a_gf = oriented_pairs(history, make_branch_key(g, f), g);
+            let a_fc = oriented_pairs(history, make_branch_key(f, c), f);
+            let l_f = *history.seq_len.get(&f).unwrap();
+            let ident: Vec<[usize; 2]> = (0..l_f).map(|i| [i, i]).collect();
+            hp.pairwise.remove(&make_branch_key(g, f));
+            hp.pairwise.remove(&make_branch_key(f, c));
+            hp.pairwise.insert(make_branch_key(g, p), canon_pairs(g, p, a_gf));
+            hp.pairwise.insert(make_branch_key(p, f), canon_pairs(p, f, ident));
+            hp.pairwise.insert(make_branch_key(p, c), canon_pairs(p, c, a_fc));
+            hp.seq_len.insert(p, l_f);
+        }
+        let mut m2n = m2.clone();
+        m2n.node_times.insert(p, tp);
+        m2n.sampled_ancestors.remove(&f);
+        m2n.clock_rates.remove(&make_branch_key(g, f));
+        m2n.clock_rates.remove(&make_branch_key(f, c));
+        m2n.clock_rates.entry(make_branch_key(g, p)).or_insert(1.0);
+        m2n.clock_rates.entry(make_branch_key(p, f)).or_insert(1.0);
+        m2n.clock_rates.entry(make_branch_key(p, c)).or_insert(1.0);
+        Some((hp, m2n, width.dln()))
+    };
+
+    let (mut hp, m2n, op_log_hr) = built.unwrap();
+    derive_branch_lengths_into(&m2n.node_times, &m2n.clock_rates, &hp.tree, root, &mut hp.branch_length);
+    let cur_prior = mode2_log_prior(m2, &history.tree);
+    let new_prior = mode2_log_prior(&m2n, &hp.tree);
+    let new_ll = engine_likelihood(&hp, q, pi, lambda, mu, r_frag, sub.mix, table);
+    let log_accept = op_log_hr + (new_ll - *cur_ll) + (new_prior - cur_prior);
+    let accept_draw = rng.random().dln();
+    let accepted = accept_draw < log_accept && respects_length_cap(&hp, &caps);
+    if accepted {
+        *history = hp;
+        *m2 = m2n;
+        *cur_ll = new_ll;
+    }
+    (MT, log_accept, accepted)
+}
+
+/// SA-toggle guard-reject: the fossil-pick draw was already consumed; consume the accept draw + reject.
+fn reject_sa(mt: u8, rng: &mut MersenneTwister) -> (u8, f64, bool) {
+    let _ = rng.random(); // accept draw ALWAYS consumed
+    (mt, NEG_INF, false)
+}
+
+/// Store an `anc→desc` pairwise alignment under the CANONICAL branch key (lo→hi): transpose iff `anc > desc`.
+fn canon_pairs(anc: Node, desc: Node, pairs: Vec<[usize; 2]>) -> Vec<[usize; 2]> {
+    if anc < desc { pairs } else { transpose_pairs(&pairs) }
 }
 
 // ── BDSKY (birth-death skyline, ts/timetree/bdsky.ts, \secref{bdsky}) — piecewise-constant per-interval
@@ -4227,9 +4527,18 @@ fn tree_prior_log_density(m2: &Mode2State, tree: &Tree) -> f64 {
                 return f64::NEG_INFINITY;
             }
             let (lambda, mu) = lambda_mu_from_diversification_turnover(m2.bd_diversification, m2.bd_turnover);
-            let (n_extant, serial_tip_ages, internal_ages) = fbd_tree_stats(tree, &m2.node_times);
-            let root_age = internal_ages.last().copied().unwrap_or(0.0);
-            let density = fbd_log_density(&internal_ages, &serial_tip_ages, n_extant, lambda, mu, m2.fbd_serial_rate, m2.bd_rho, m2.fbd_condition_on_sampling);
+            // Inc 18: r<1 ⇒ the sampled-ancestor density (fbd_log_density_sa over the SA-classified stats);
+            // r≥1 ⇒ the EXISTING Inc-7 path (byte-identical — the SA form differs by ~1e-14 f64 association,
+            // so routing r=1 through fbd_log_density_sa would inject a canary).
+            let (density, root_age) = if m2.fbd_removal_prob < 1.0 {
+                let (n_extant, serial_tip_ages, sa_ages, internal_ages) = fbd_tree_stats_sa(tree, &m2.node_times, &m2.sampled_ancestors);
+                let root_age = internal_ages.last().copied().unwrap_or(0.0);
+                (fbd_log_density_sa(&internal_ages, &serial_tip_ages, &sa_ages, n_extant, lambda, mu, m2.fbd_serial_rate, m2.bd_rho, m2.fbd_removal_prob, m2.fbd_condition_on_sampling), root_age)
+            } else {
+                let (n_extant, serial_tip_ages, internal_ages) = fbd_tree_stats(tree, &m2.node_times);
+                let root_age = internal_ages.last().copied().unwrap_or(0.0);
+                (fbd_log_density(&internal_ages, &serial_tip_ages, n_extant, lambda, mu, m2.fbd_serial_rate, m2.bd_rho, m2.fbd_condition_on_sampling), root_age)
+            };
             if m2.sample_fbd {
                 let param_prior = (m2.bd_diversification_prior_rate.dln() - m2.bd_diversification_prior_rate * m2.bd_diversification)
                     + (m2.fbd_serial_rate_prior_rate.dln() - m2.fbd_serial_rate_prior_rate * m2.fbd_serial_rate);
@@ -4540,12 +4849,15 @@ fn tree_prior_op_weight(m2: &Mode2State) -> f64 {
             }
         }
         TreePriorKind::Fbd => {
-            // Three slides (diversification + turnover + serialRate); pooled weight (sampled term only).
-            if m2.sample_fbd {
+            // Three slides (diversification + turnover + serialRate; sampled term only) + the SA toggle
+            // (Inc 18; gated on removalProb<1 && w>0, OUTSIDE sample_fbd — fbdTermFixed keeps the toggle).
+            let slides = if m2.sample_fbd {
                 m2.w_bd_diversification_slide + m2.w_bd_turnover_slide + m2.w_fbd_serial_rate_slide
             } else {
                 0.0
-            }
+            };
+            let toggle = if m2.fbd_removal_prob < 1.0 && m2.w_fbd_sa_toggle > 0.0 { m2.w_fbd_sa_toggle } else { 0.0 };
+            slides + toggle
         }
         TreePriorKind::Bdsky => {
             // Three slides (ReSlide + deltaSlide + sSlide); pooled weight (sampled term only).
@@ -4666,6 +4978,11 @@ fn push_tree_prior_ops(m2: &Mode2State, axes: &mut Vec<(u8, f64)>) {
                 if m2.w_fbd_serial_rate_slide > 0.0 {
                     axes.push((33, m2.w_fbd_serial_rate_slide)); // fbd.serialRateSlide
                 }
+            }
+            // Inc 18 SA toggle (56): AFTER the slides (TS fbdTerm.operators order [Div,Turn,Serial,Toggle]),
+            // OUTSIDE the sample_fbd gate (TS `saOn && saWeight>0` — fbdTermFixed keeps the toggle w/o slides).
+            if m2.fbd_removal_prob < 1.0 && m2.w_fbd_sa_toggle > 0.0 {
+                axes.push((56, m2.w_fbd_sa_toggle)); // fbd.sampledAncestorToggle
             }
         }
         TreePriorKind::Bdsky => {
@@ -9760,6 +10077,10 @@ pub struct MoveChainOut {
     /// = [Ne], Yule = [λ], future priors their sampled vector.  Reported for parity vs the runner's
     /// tree-prior slot (e.g. `yule.lambda`).  (final_ne stays for the coalescent-specific gates.)
     pub final_tree_prior_params: Vec<f64>,
+    /// Inc 18: the final resident FBD sampled-ancestor node set (ascending; empty in Mode-1 / no-SA runs)
+    /// — for parity vs the runner's `fbd.sampledAncestors` slot.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub final_sampled_ancestors: Vec<Node>,
 }
 
 /// A RESIDENT engine state — `History` + RNG + model params + the current logL — kept
@@ -11338,7 +11659,14 @@ impl EngineState {
                     (axis, log_accept, accepted)
                 }
             }
-            _ => unreachable!("term-op axis must be 2/3/4 (indel), 12/13 (+I/+Γ), 14/15 (GTR exch/freq), 16/17 (GY94 ω/κ), 18-24 (Mode-2 dated coalescent/UCLN), 25 (Yule λ), 27/28 (growth-exp Ne0/g), 29/30 (growth-logistic N0/K), 31/32 (crBD/FBD d/ε), 33 (FBD ψ), 34 (tip-date), 35/36/37 (BDSKY R_e/δ/s), 38/39/40/41 (BDSIR R0/δ/s/N), 42/43/44/45 (PhyDyn R0/γ/origin/N), 46/47/48 (EpiInf R_e/δ/s), or 49-53 (BDMM Re/δ/s/mig/originFreq)"),
+            56 => {
+                // Inc 18 fbd.sampledAncestorToggle: the reversible-jump leaf↔SA flip (topology + ages +
+                // observed-internal likelihood).  Its own function (tree/pairwise/seq_len surgery + the full
+                // engine_likelihood ΔLL — unlike the tree-prior-only slides).  Consumes the fossil-pick +
+                // (sa→leaf) t_p + accept draws internally; returns (56, log_accept, accepted).
+                fbd_sa_toggle_move(history, cur_ll, rng, mode2.as_mut().unwrap(), q, pi, *lambda, *mu, *r, sub_snap, caps, obs_table)
+            }
+            _ => unreachable!("term-op axis must be 2/3/4 (indel), 12/13 (+I/+Γ), 14/15 (GTR exch/freq), 16/17 (GY94 ω/κ), 18-24 (Mode-2 dated coalescent/UCLN), 25 (Yule λ), 27/28 (growth-exp Ne0/g), 29/30 (growth-logistic N0/K), 31/32 (crBD/FBD d/ε), 33 (FBD ψ), 34 (tip-date), 35/36/37 (BDSKY R_e/δ/s), 38/39/40/41 (BDSIR R0/δ/s/N), 42/43/44/45 (PhyDyn R0/γ/origin/N), 46/47/48 (EpiInf R_e/δ/s), 49-53 (BDMM Re/δ/s/mig/originFreq), or 56 (FBD SA toggle)"),
         }
     }
 
@@ -11410,7 +11738,11 @@ pub fn engine_move_chain(
         }
         None => (None, None, None, Vec::new()),
     };
-    MoveChainOut { trace, final_branch_lengths: s.branch_lengths_sorted(), final_indel_rates: [s.lambda, s.mu, s.r], final_pairwise, final_sub_mix: [s.sub.mix.p_inv, s.sub.mix.gamma_alpha], final_gtr, final_gy94, final_seqs, final_edges, final_node_times, final_clock_rates, final_ne, final_tree_prior_params }
+    let final_sampled_ancestors = match &s.mode2 {
+        Some(m2) => { let mut v: Vec<Node> = m2.sampled_ancestors.iter().copied().collect(); v.sort_unstable(); v }
+        None => Vec::new(),
+    };
+    MoveChainOut { trace, final_branch_lengths: s.branch_lengths_sorted(), final_indel_rates: [s.lambda, s.mu, s.r], final_pairwise, final_sub_mix: [s.sub.mix.p_inv, s.sub.mix.gamma_alpha], final_gtr, final_gy94, final_seqs, final_edges, final_node_times, final_clock_rates, final_ne, final_tree_prior_params, final_sampled_ancestors }
 }
 
 #[cfg(test)]

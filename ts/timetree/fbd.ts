@@ -507,7 +507,11 @@ function identityAlignment(L: number): PairwiseAlignment {
  */
 class SampledAncestorToggleOperator implements Move {
     readonly name = 'fbd.sampledAncestorToggle';
-    readonly constraints = { preserves: [] };
+    // Re-keys node-times/clock-rates + re-derives branch lengths (rebuildExtra → deriveBranchLengths), so it
+    // PRESERVES the Mode-2 derived-branch-length invariant — like every Mode-2-native mover (nodeHeightSlide
+    // etc.).  Without this, runMCMC's validateTermOpModeCompatibility rejects it in Mode-2 (it was previously
+    // exercised only via the DB harness, which bypasses that setup guard).
+    readonly constraints = { preserves: ['derivedBranchLengths' as const] };
     readonly effectClass: EffectClass[] = ['topology'];
     readonly weight: Real;
     readonly kind = 'mh' as const;
@@ -519,7 +523,7 @@ class SampledAncestorToggleOperator implements Move {
             name: this.name, cliFlag: `--weight-${this.name}`, weightKey: `weight_${this.name}`, label: this.name,
             tier: 'plugin', owner: 'fbd',
             summary: 'Reversible-jump add/remove of an FBD sampled ancestor (a serial sample that was not removed on sampling).',
-            samples: ['topology'], preserves: [], kind: 'mh',
+            samples: ['topology'], preserves: [], kind: 'mh', // (the load-bearing derived-BL preservation is on `constraints.preserves`; the descriptor's `preserves` is EffectClass[])
             policy: 'reversible-jump: flip a serial sample between terminal tip and degree-2 sampled ancestor',
             cost: { total: 'N', span: 'log N', memory: 'N', class: 'cheap' },
             gpuKernel: false, batchable: false,
