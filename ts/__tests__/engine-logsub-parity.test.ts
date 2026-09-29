@@ -4340,20 +4340,32 @@ describe('§29 (Mode-2 × monophyly constraint) — dated timeValidSlideMtm + a 
   }
 
   for (const cse of CASES) {
-    test(`${cse.name}: dated timeValidSlideMtm + cherry monophyly constraint matches runMCMC (bit-identical, constraint held, non-vacuous)`, async () => {
+    test(`${cse.name}: dated timeValidSlideMtm + monophyly constraint matches runMCMC (cherry uniform+likelihood, size≥3 clade; bit-identical, constraint held, non-vacuous)`, async () => {
       const h0 = cse.hist();
       const rm = cse.rm();
       const { root, times, rates } = datedSlots(h0);
+      const nLeaves = [...GetTreeNodes(h0.tree)].filter(n => degree(n, h0.tree) <= 1).length;
+      // Subtree-leaf set of an internal node (a monophyletic clade in the initial tree, root-rooted).
+      const subtreeLeaves = (node: number): number[] => {
+        const out: number[] = [];
+        const walk = (v: number) => { if (degree(v, h0.tree) <= 1) { out.push(v); return; } for (const c of Children(v, h0.tree, root)) walk(c); };
+        walk(node);
+        return out.sort((a, b) => a - b);
+      };
       // A cherry (two leaves sharing a parent) ⇒ a monophyletic size-2 clade, satisfied by the initial tree.
       let cherry: number[] | null = null;
+      // A size≥3 monophyletic clade (a proper internal subtree, 3 ≤ size < nLeaves) — root-SENSITIVE, so it
+      // exercises the indicator's directed_topology(tree, m2.root) + graft_keeps_clades's collapse logic for
+      // a non-cherry clade (a cherry is monophyletic under ANY rooting; a size≥3 clade is not).
+      let bigClade: number[] | null = null;
       for (const nd of [...GetTreeNodes(h0.tree)].sort((a, b) => a - b)) {
-        if (degree(nd, h0.tree) <= 1) continue;
+        if (degree(nd, h0.tree) <= 1 || nd === root) continue;
         const kids = Children(nd, h0.tree, root).filter(c => degree(c, h0.tree) <= 1);
-        if (kids.length >= 2) { cherry = kids.slice(0, 2).sort((a, b) => a - b); break; }
+        if (!cherry && kids.length >= 2) cherry = kids.slice(0, 2).sort((a, b) => a - b);
+        const leaves = subtreeLeaves(nd);
+        if (!bigClade && leaves.length >= 3 && leaves.length < nLeaves) bigClade = leaves;
       }
       if (!cherry) throw new Error('no cherry found');
-      const cherrySet = new Set(cherry);
-      const cherryNames = cherry.map(n => h0.nodeName!.nodeToName.get(n)!);
 
       const mkSlots = () => new Map<string, StateSlot>([
         ['tree.nodeTimes', nodeTimesStateSlot(times)],
@@ -4371,10 +4383,11 @@ describe('§29 (Mode-2 × monophyly constraint) — dated timeValidSlideMtm + a 
         operators: [upDownOp({ logScaleBound: D, strict: false }), clockRateSlideOp({ logScaleBound: D }), clockRateSwapOp()],
         sampleInitial: () => new Map<string, StateSlot>(),
       };
-      const runTs = async (withConstraint: boolean) => {
+      // clades: leaf node-id sets (null ⇒ unconstrained); beta>0 ⇒ likelihood-weighted attach.
+      const runTs = async (clades: number[][] | null, beta: number) => {
         const rec: { moveType: string; logHR: number; accepted: boolean }[] = [];
         const priorTerms: LogTargetTerm[] = [constantCoalescentTerm({ neHyperRate: NE_RATE }), uclnClockTerm({ logMean: M, logSd: SIGMA }), timeMoves, rateMoves];
-        if (withConstraint) priorTerms.push(monophylyConstraintTerm({ clades: [{ taxa: cherryNames }] }));
+        if (clades) priorTerms.push(monophylyConstraintTerm({ clades: clades.map(c => ({ taxa: c.map(n => h0.nodeName!.nodeToName.get(n)!) })) }));
         const result = await runMCMC(h0, {
           seed: SEED, numIterations: N, params: { sub: rm, indel: INDEL },
           betaPower: 1, bandWidth: Infinity, thinning: 1, burnIn: 0, skipSampledHistoriesStorage: true,
@@ -4383,80 +4396,89 @@ describe('§29 (Mode-2 × monophyly constraint) — dated timeValidSlideMtm + a 
             pruneGraftAlign: 0, nni: 0, nniAlign: 0, reattachMtm: 0, sliceBranch: 0, slideNode: 0,
             timeValidSlideMtm: STAR,
           } as Record<string, number>,
-          slideReach: Infinity, pendantTries: 2, resumeExtra: mkSlots(), priorTerms,
+          slideReach: Infinity, pendantTries: 2,
+          reattachAttach: beta > 0 ? 'likelihood' : 'uniform', reattachAttachBeta: beta > 0 ? beta : undefined,
+          resumeExtra: mkSlots(), priorTerms,
           // eslint-disable-next-line @typescript-eslint/no-explicit-any
           onProposal: (_a: any, _b: any, _iter: number, moveType: string, accepted: boolean, _c: any, _d: any, logHR?: number) => { rec.push({ moveType, logHR: logHR ?? -Infinity, accepted }); },
           // eslint-disable-next-line @typescript-eslint/no-explicit-any
         } as any);
         return { rec, result };
       };
-      const { rec, result } = await runTs(true);
-      const { rec: recUncon, result: resultUncon } = await runTs(false);
-      expect(rec.length).toBe(N);
-
       const { q, pi } = qFlatAndPi(rm);
       const ntArr = [...times.entries()].map(([n, t]) => [n, t]);
       const crArr = [...rates.entries()].map(([bk, r]) => { const [lo, hi] = parseBranch(bk); return [lo, hi, r]; });
-      const mode2Json = JSON.stringify({
-        root, node_times: ntArr, clock_rates: crArr, ne: NE0, sample_ne: true, ne_hyper_rate: NE_RATE,
-        clock_log_mean: M, clock_log_sd: SIGMA,
-        w_node_height: 1, w_times_scaling: 1, w_root_height: 1, w_up_down: 1, w_ne_gibbs: 1,
-        time_log_scale_bound: D, ud_log_scale_bound: D,
-        ucln: true, clock_rate_log_scale_bound: D, w_clock_rate_slide: 1, w_clock_rate_swap: 1,
-        w_time_valid_slide_mtm: STAR, pendant_tries: 2,
-        monophyly_clades: [cherry],  // resolved leaf node-id set — the same clade the TS term resolves the names to
-      });
-      const args = [serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N,
-        0, 0, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '',
-        new Uint32Array(0), new Uint32Array(0), mode2Json];
-      const out = JSON.parse(mod.engine_move_chain!(...args)) as {
-        trace: { move_type: number; log_hr: number; accepted: boolean }[];
-        final_branch_lengths: [number, number, number][];
-        final_node_times: [number, number][] | null;
-        final_clock_rates: [number, number, number][] | null;
+      const runEngine = (clades: number[][], beta: number) => {
+        const mode2Json = JSON.stringify({
+          root, node_times: ntArr, clock_rates: crArr, ne: NE0, sample_ne: true, ne_hyper_rate: NE_RATE,
+          clock_log_mean: M, clock_log_sd: SIGMA,
+          w_node_height: 1, w_times_scaling: 1, w_root_height: 1, w_up_down: 1, w_ne_gibbs: 1,
+          time_log_scale_bound: D, ud_log_scale_bound: D,
+          ucln: true, clock_rate_log_scale_bound: D, w_clock_rate_slide: 1, w_clock_rate_swap: 1,
+          w_time_valid_slide_mtm: STAR, pendant_tries: 2,
+          monophyly_clades: clades,  // resolved leaf node-id sets — the same clades the TS term resolves the names to
+        });
+        const args = [serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N,
+          0, 0, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, beta, 0, 0, true, '', '', '',
+          new Uint32Array(0), new Uint32Array(0), mode2Json];
+        return JSON.parse(mod.engine_move_chain!(...args)) as {
+          trace: { move_type: number; log_hr: number; accepted: boolean }[];
+          final_branch_lengths: [number, number, number][];
+          final_node_times: [number, number][] | null;
+          final_clock_rates: [number, number, number][] | null;
+        };
       };
-      expect(out.trace.length).toBe(N);
       const mtName = (t: number) => (t === 0 ? 'treeScale' : t === 1 ? 'branchSlide' : t === 54 ? 'timeValidSlideMtm' : 'termOperator');
-      let maxHR = 0, mtMismatch = 0, accMismatch = 0, nAcc = 0, tvSel = 0, tvAcc = 0;
-      for (let i = 0; i < N; i++) {
-        if (mtName(out.trace[i].move_type) !== rec[i].moveType) mtMismatch++;
-        if (out.trace[i].accepted !== rec[i].accepted) accMismatch++;
-        if (Number.isFinite(out.trace[i].log_hr) && Number.isFinite(rec[i].logHR)) maxHR = Math.max(maxHR, Math.abs(out.trace[i].log_hr - rec[i].logHR));
-        else if (Number.isFinite(out.trace[i].log_hr) !== Number.isFinite(rec[i].logHR)) accMismatch++;
-        if (out.trace[i].accepted) nAcc++;
-        if (out.trace[i].move_type === 54) { tvSel++; if (out.trace[i].accepted) tvAcc++; }
-      }
-      const tsNodeTimes = nodeTimesFromState(result.finalExtra)!;
-      const tsClockRates = clockRatesFromState(result.finalExtra)!;
-      let ntMismatch = 0;
-      for (const [n, t] of out.final_node_times!) if (tsNodeTimes.get(n) !== t) ntMismatch++;
-      let crMismatch = 0;
-      for (const [lo, hi, r] of out.final_clock_rates!) if (tsClockRates.get(makeBranchKey(lo, hi)) !== r) crMismatch++;
-      let blMismatch = 0;
-      for (const [lo, hi, len] of out.final_branch_lengths) if (result.finalHistory.branchLength.get(makeBranchKey(lo, hi)) !== len) blMismatch++;
-      const tsBK = new Set([...result.finalHistory.tree]);
-      const rustBK = new Set(out.final_branch_lengths.map(([lo, hi]) => makeBranchKey(lo, hi)));
-      let topoMismatch = tsBK.size !== rustBK.size ? 1 : 0;
-      for (const bk of rustBK) if (!tsBK.has(bk)) topoMismatch++;
-      // The constraint HELD: the cherry is still monophyletic in both final trees (under the dated root).
-      const cladeHeldTs = isMonophyletic(cherrySet, result.finalHistory.tree, root);
-      // Non-vacuity: the constrained trajectory DIFFERS from the unconstrained one (the filter actually bit).
-      let trajDiffers = false;
-      for (let i = 0; i < N; i++) if (rec[i].accepted !== recUncon[i].accepted || Math.abs((rec[i].logHR ?? 0) - (recUncon[i].logHR ?? 0)) > 1e-9) { trajDiffers = true; break; }
-      const unconCladeHeld = isMonophyletic(cherrySet, resultUncon.finalHistory.tree, root);
-      // eslint-disable-next-line no-console
-      console.log(`[Mode2 monophyly ${cse.name}] cherry=${JSON.stringify(cherry)}(${cherryNames}) accepted=${nAcc} tvSel=${tvSel} tvAcc=${tvAcc} mtMismatch=${mtMismatch} accMismatch=${accMismatch} maxHRΔ=${maxHR.toExponential(2)} nt/cr/bl/topo=${ntMismatch}/${crMismatch}/${blMismatch}/${topoMismatch} cladeHeld=${cladeHeldTs} trajDiffers=${trajDiffers} unconCladeHeld=${unconCladeHeld}`);
-      expect(mtMismatch).toBe(0);
-      expect(accMismatch).toBe(0);
-      expect(maxHR).toBe(0); // EXACT
-      expect(ntMismatch).toBe(0);
-      expect(crMismatch).toBe(0);
-      expect(blMismatch).toBe(0);
-      expect(topoMismatch).toBe(0);
-      expect(tvSel).toBeGreaterThan(0);
-      expect(cladeHeldTs).toBe(true); // the constraint HELD throughout the constrained chain
-      expect(trajDiffers).toBe(true); // NON-VACUOUS: the candidateFilter actually pruned grafts
-    }, 300000);
+      // One constrained variant: engine vs TS bit-identical, constraint held, non-vacuous vs unconstrained.
+      const checkVariant = async (label: string, clades: number[][], beta: number, checkNonVacuity: boolean) => {
+        const { rec, result } = await runTs(clades, beta);
+        expect(rec.length).toBe(N);
+        const out = runEngine(clades, beta);
+        expect(out.trace.length).toBe(N);
+        let maxHR = 0, mtMismatch = 0, accMismatch = 0, tvSel = 0, tvAcc = 0;
+        for (let i = 0; i < N; i++) {
+          if (mtName(out.trace[i].move_type) !== rec[i].moveType) mtMismatch++;
+          if (out.trace[i].accepted !== rec[i].accepted) accMismatch++;
+          if (Number.isFinite(out.trace[i].log_hr) && Number.isFinite(rec[i].logHR)) maxHR = Math.max(maxHR, Math.abs(out.trace[i].log_hr - rec[i].logHR));
+          else if (Number.isFinite(out.trace[i].log_hr) !== Number.isFinite(rec[i].logHR)) accMismatch++;
+          if (out.trace[i].move_type === 54) { tvSel++; if (out.trace[i].accepted) tvAcc++; }
+        }
+        const tsNodeTimes = nodeTimesFromState(result.finalExtra)!;
+        const tsClockRates = clockRatesFromState(result.finalExtra)!;
+        let ntMismatch = 0; for (const [n, t] of out.final_node_times!) if (tsNodeTimes.get(n) !== t) ntMismatch++;
+        let crMismatch = 0; for (const [lo, hi, r] of out.final_clock_rates!) if (tsClockRates.get(makeBranchKey(lo, hi)) !== r) crMismatch++;
+        let blMismatch = 0; for (const [lo, hi, len] of out.final_branch_lengths) if (result.finalHistory.branchLength.get(makeBranchKey(lo, hi)) !== len) blMismatch++;
+        const tsBK = new Set([...result.finalHistory.tree]);
+        const rustBK = new Set(out.final_branch_lengths.map(([lo, hi]) => makeBranchKey(lo, hi)));
+        let topoMismatch = tsBK.size !== rustBK.size ? 1 : 0;
+        for (const bk of rustBK) if (!tsBK.has(bk)) topoMismatch++;
+        const cladeHeld = clades.every(c => isMonophyletic(new Set(c), result.finalHistory.tree, root));
+        let trajDiffers = false, unconCladeHeld = true;
+        if (checkNonVacuity) {
+          const { rec: recU, result: resU } = await runTs(null, beta);
+          for (let i = 0; i < N; i++) if (rec[i].accepted !== recU[i].accepted || Math.abs((rec[i].logHR ?? 0) - (recU[i].logHR ?? 0)) > 1e-9) { trajDiffers = true; break; }
+          unconCladeHeld = clades.every(c => isMonophyletic(new Set(c), resU.finalHistory.tree, root));
+        }
+        // eslint-disable-next-line no-console
+        console.log(`[Mode2 monophyly ${cse.name} | ${label}] clades=${JSON.stringify(clades)} tvSel=${tvSel} tvAcc=${tvAcc} mtMismatch=${mtMismatch} accMismatch=${accMismatch} maxHRΔ=${maxHR.toExponential(2)} nt/cr/bl/topo=${ntMismatch}/${crMismatch}/${blMismatch}/${topoMismatch} cladeHeld=${cladeHeld} trajDiffers=${trajDiffers} unconCladeHeld=${unconCladeHeld}`);
+        expect(mtMismatch).toBe(0);
+        expect(accMismatch).toBe(0);
+        expect(maxHR).toBe(0); // EXACT
+        expect(ntMismatch).toBe(0);
+        expect(crMismatch).toBe(0);
+        expect(blMismatch).toBe(0);
+        expect(topoMismatch).toBe(0);
+        expect(tvSel).toBeGreaterThan(0);
+        expect(cladeHeld).toBe(true); // the constraint HELD throughout the constrained chain
+        if (checkNonVacuity) {
+          expect(trajDiffers).toBe(true);     // NON-VACUOUS: the candidateFilter actually pruned grafts
+          expect(unconCladeHeld).toBe(false); // the constraint does REAL work: the UNCONSTRAINED chain breaks the clade
+        }
+      };
+      await checkVariant('cherry uniform', [cherry], 0, true);   // primary: bit-identical + non-vacuous + necessary
+      await checkVariant('cherry likelihood β=1', [cherry], 1, false); // candidateFilter × likelihood attach (score_dated_edge_exact + selection_log_q over the filter-reduced fwd+rev sets)
+      if (bigClade) await checkVariant('size≥3 clade uniform', [bigClade], 0, false); // root-SENSITIVE clade: indicator + graft_keeps_clades collapse logic for a non-cherry clade
+    }, 420000);
   }
 });
 
