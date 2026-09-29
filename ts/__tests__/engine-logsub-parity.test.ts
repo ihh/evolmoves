@@ -5,7 +5,8 @@
  * to ~1e-9.  This is the first step of moving the engine (not just the leaf kernels) into Rust so a
  * whole likelihood/move crosses the WASM boundary once.  Requires the WASM kernel.
  */
-import { parseTreeAndMSA, History } from '../history';
+import { parseTreeAndMSA, History, BuildMSA } from '../history';
+import { ColumnResidues } from '../msa';
 import { parseBranch, GetTreeNodes, makeBranchKey, degree, canonicalRoot, Children, isMonophyletic } from '../tree';
 import { monophylyConstraintTerm } from '../timetree/monophyly';
 import { makeCarriedCLVScorer } from '../carried-clv';
@@ -24,6 +25,7 @@ import { indelRatesPrior } from '../substmodels/indel-rates';
 import { invariableSitesPrior } from '../substmodels/invariable';
 import { electricMonkIndelTarget } from '../substmodels/electric-monk';
 import { mixfragIndelTarget, MIXFRAG_F2_PFAM } from '../substmodels/mixfrag';
+import { raserPrior } from '../substmodels/raser';
 import { gammaIidRateMixture } from '../substmodels/gamma';
 import { StateSlot } from '../priors';
 import { buildGtrRateMatrix } from '../tkf';
@@ -33,7 +35,9 @@ import { holmesRubinEStepAuto } from '../wasm/holmes-rubin-wasm';
 import { gtrBlockGibbsPrior } from '../substmodels/gtr-blockgibbs';
 import { buildGY94RateMatrix, goldmanYangKaKsPrior, N_SENSE_CODONS } from '../substmodels/goldman-yang';
 import { codonAlphabet, tokenizeCodonRow } from '../substmodels/codon';
-import { mersenneTwisterRNG } from '../rng';
+import { mersenneTwisterRNG, seededRNG } from '../rng';
+import { SimulateHistory } from '../simulator';
+import { parseNewick } from '../tree';
 import { Util } from '../mathutil';
 import { getWasmModuleSync } from '../wasm/wasm-loader';
 import { LogTargetTerm } from '../priors';
@@ -2398,6 +2402,89 @@ describe('P2 §A0-Inc2b — Rust engine MixFrag (indel Override) chain == real r
       expect(pwMismatch).toBe(0);
       expect(nMove).toBeGreaterThan(0);   // realigning/reattach moves actually fired
       if (cse.name.includes('protein')) expect(nAcc).toBeGreaterThan(0);  // non-vacuity
+    });
+  }
+});
+
+// §A0 Seam-1b Inc 3a — VALUE gate for the RASER-global-ν substitution override (rust/src/raser.rs +
+// engine::raser_logsub_from_data): the engine's per-column Felsenstein over the dense m·A compound
+// generator scores any History BIT-IDENTICALLY to the TS `raser` subOverride (the --sample-raser
+// covarion/SSRV factorOverride) — both build the same compound Q (tensor + setNegativeDiagonal, shared
+// yang_gamma_rates) + the same m·A leaf-broadcast CSR + the same reversible WASM eigen-exp, so the
+// absolute logSub matches byte-for-byte (as it must for the 3b chain logHR to reach 0.00e+0). The m=1
+// byte-reproduce anchor (compound == base) is the raser.rs cargo test. NO chain/slides/wiring (that is 3b).
+//
+// ★ Non-vacuity: the histories MUST be SIMULATED (`SimulateHistory` gives internal-node sequences ⇒ genuine
+// multi-residue HOMOLOGY columns).  A `parseTreeAndMSA` fixture leaves internals EMPTY, so every leaf residue
+// is a pure insertion (a single-residue column contributes `log π(x)`, Q-independent) — under which RASER,
+// +Γ, and base ALL collapse to `Σ log π` and the gate would pass even if the compound machinery were inert.
+// On a simulated history ν genuinely enters (ν→∞ ⇒ base as the rate averages to 1; ν→0 ⇒ the +Γ mixture),
+// asserted below (`νSensitive`) so the 0.00e+0 comparison has teeth.
+describe('P2 §A0-Inc3a — Rust engine_raser_logsub == TS raser subOverride (--sample-raser)', () => {
+  const mod = getWasmModuleSync() as unknown as {
+    engine_raser_logsub?: (j: string, baseQ: Float64Array, basePi: Float64Array, m: number, nu: number, alpha: number) => number;
+  } | null;
+  if (!mod || typeof mod.engine_raser_logsub !== 'function') {
+    test.skip('WASM engine_raser_logsub unavailable — build with `npm run build:wasm`', () => {});
+    return;
+  }
+  // Simulate a multi-residue history under TKF92 (internal nodes carry sequences ⇒ real homology columns).
+  // Deterministically bump the seed until the simulated history has ≥`minMulti` multi-residue HOMOLOGY
+  // columns (so the compound peel is genuinely exercised — see the non-vacuity note above); throws if no
+  // seed in a bounded window qualifies (a loud failure, never a silent single-residue fallthrough).
+  const simHist = (newick: string, rm: DenseRateMatrix, seed0: number, cap: number, minMulti = 2): History => {
+    const { tree, branchLengths, nodeNames } = parseNewick(newick);
+    const nodeToName = new Map<number, string>(); const nameToNode = new Map<string, number>();
+    nodeNames.forEach((n, i) => { nodeToName.set(i, n); nameToNode.set(n, i); });
+    const root = nameToNode.get('R')!;
+    for (let s = seed0; s < seed0 + 200; s++) {
+      const h = SimulateHistory(seededRNG(s), tree, branchLengths, root, { nodeToName, nameToNode }, { sub: rm, indel: INDEL }, cap);
+      const cols = BuildMSA(h);
+      if (cols.filter((c) => ColumnResidues(c, h.seqs).size > 1).length >= minMulti) return h;
+    }
+    throw new Error(`simHist: no seed in [${seed0}, ${seed0 + 200}) produced ≥${minMulti} multi-residue columns`);
+  };
+  const rsCases: Array<{ name: string; hist: () => History; rm: () => DenseRateMatrix }> = [
+    { name: 'sim DNA (4-taxon)', hist: () => simHist('((A:0.5,B:0.6)P:0.4,(C:0.45,D:0.55)Q:0.35)R;', dnaGtr(), 42, 30), rm: dnaGtr },
+    { name: 'sim protein (6-taxon)', hist: () => simHist('(((A:0.5,B:0.45)P:0.35,C:0.6)U:0.3,((D:0.5,E:0.55)Q:0.35,F:0.6)V:0.3)R;', protGtr(), 7, 40), rm: protGtr },
+    { name: 'sim protein (8-taxon)', hist: () => simHist('(((A:0.4,B:0.45)P:0.3,(C:0.5,D:0.4)U:0.3)X:0.3,((E:0.45,F:0.5)Q:0.3,(G:0.4,H:0.5)V:0.3)Y:0.3)R;', protGtr(), 11, 40), rm: protGtr },
+  ];
+  // (m, ν, α): m=1 reduction + two ν at the SAME α (to isolate ν) + the ν→∞ limit (≈ base).
+  const rsParams: Array<{ m: number; nu: number; alpha: number; tag: string }> = [
+    { m: 1, nu: 1.0, alpha: 1.0, tag: 'm=1(base)' },
+    { m: 4, nu: 0.3, alpha: 0.5, tag: 'ν=0.3' },
+    { m: 4, nu: 3.0, alpha: 0.5, tag: 'ν=3' },
+    { m: 4, nu: 1.5, alpha: 1.0, tag: 'ν=1.5,α=1' },
+  ];
+  for (const cse of rsCases) {
+    test(`${cse.name}: RASER logSub bit-identical + ν-sensitive`, async () => {
+      const h0 = cse.hist();
+      const rm = cse.rm();
+      const base: TKF92Params = { sub: rm, indel: INDEL };
+      // Non-vacuity precondition: the simulated history must have multi-residue homology columns.
+      const cols = BuildMSA(h0);
+      const multi = cols.filter((c) => ColumnResidues(c, h0.seqs).size > 1).length;
+      expect(multi).toBeGreaterThan(0);
+      const { q, pi } = qFlatAndPi(rm);
+      const vals: Record<string, { eng: number; ts: number }> = {};
+      for (const p of rsParams) {
+        const term = raserPrior(base, { gammaK: p.m, gammaAlpha: p.alpha });
+        const override = term.likelihoodFactorOverrides!.get('substitution-felsenstein')!;
+        const extra = new Map<string, StateSlot>([
+          ['raser.nu', { kind: 'RealArray', value: [p.nu] }],
+          ['raser.gammaAlpha', { kind: 'RealArray', value: [p.alpha] }],
+        ]);
+        const ts = await override(h0, base, extra);
+        const eng = mod.engine_raser_logsub!(serializeHistory(h0), q, pi, p.m, p.nu, p.alpha);
+        // eslint-disable-next-line no-console
+        console.log(`[engine-raser ${cse.name} ${p.tag}] engine=${eng.toFixed(9)} ts=${ts.toFixed(9)} Δ=${Math.abs(eng - ts).toExponential(3)}`);
+        expect(Number.isFinite(eng)).toBe(true);
+        expect(Math.abs(eng - ts)).toBe(0);   // EXACTLY 0.00e+0 — same compound Q + CSR + WASM eigen-exp both sides
+        vals[p.tag] = { eng, ts };
+      }
+      // Teeth: ν genuinely enters the compound peel (a switch bug would be washed out by single-residue cols).
+      expect(Math.abs(vals['ν=0.3'].ts - vals['ν=3'].ts)).toBeGreaterThan(1e-3);      // ν moves the score
+      expect(Math.abs(vals['m=1(base)'].ts - vals['ν=0.3'].ts)).toBeGreaterThan(1e-3); // the 4-class compound ≠ base
     });
   }
 });

@@ -1829,6 +1829,18 @@ pub fn engine_mixfrag_indel_score(history_json: &str, lambda: f64, mu: f64, exts
     }
 }
 
+/// §A0 Seam-1b Inc 3a value gate: the RASER-global-ν substitution-override score (the --sample-raser
+/// covarion/SSRV factorOverride) from a serialized HistoryData + the base generator (base_q A², base_pi
+/// A) + m Γ-classes + ν + α — the per-column Felsenstein over the dense m·A compound generator, for a
+/// direct bit-identity check vs the TS `raser` `subOverride`.  NaN on a malformed history.
+#[wasm_bindgen]
+pub fn engine_raser_logsub(history_json: &str, base_q: &[f64], base_pi: &[f64], m: usize, nu: f64, alpha: f64) -> f64 {
+    match serde_json::from_str::<crate::engine::HistoryData>(history_json) {
+        Ok(d) => crate::engine::raser_logsub_from_data(&d, base_q, base_pi, m, nu, alpha),
+        Err(_) => f64::NAN,
+    }
+}
+
 /// P2 (align-move groundwork) — the per-position log-profile (PSWM) at `root` for a
 /// serialized History, JSON `[[f64; A]; L]` (row per `root` sequence position).  Port of
 /// `ts/felsenstein.ts logHistoryRootPSWM` (the `AlignNodes`/`SplitAndAlign` emission

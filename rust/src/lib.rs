@@ -49,6 +49,7 @@ pub mod matexp;
 pub mod matexp_pade;
 pub mod mixdom;
 pub mod mixfrag;
+pub mod raser;
 pub mod rng;
 pub mod sequence;
 pub mod smide;

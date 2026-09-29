@@ -8686,6 +8686,23 @@ pub fn mixfrag_indel_score_from_data(d: &HistoryData, lambda: f64, mu: f64, exts
     mixfrag_indel_score(&History::from_data(d), lambda, mu, &mix)
 }
 
+/// Value-gate entry (§A0 Inc 3a): the RASER-global-ν substitution-factor override score = the ordinary
+/// per-column Felsenstein over the DENSE m·A compound generator (single-class-over-mA, `trivial` mix +
+/// the m·A leaf-broadcast ObsTable), for a bit-identity check vs the TS `raser` `subOverride`.  `ν/α ≤ 0`
+/// ⇒ −∞ (the TS guard).  Builds a fresh compound + CSR each call (the value gate; the 3b chain path caches
+/// the compound in a resident RaserModel).  `base_q` = base A² generator, `base_pi` = base π (A).
+pub fn raser_logsub_from_data(d: &HistoryData, base_q: &[f64], base_pi: &[f64], m: usize, nu: f64, alpha: f64) -> f64 {
+    if !(nu > 0.0) || !(alpha > 0.0) {
+        return f64::NEG_INFINITY;
+    }
+    let rates = crate::gamma::yang_gamma_rates(m, alpha);
+    let sw = vec![1.0 / m as f64; m];
+    let (cq, cpi) = crate::raser::build_raser_compound_q(base_q, base_pi, &rates, nu, &sw);
+    let (offsets, flat) = crate::raser::raser_obs_expansion_csr(m, base_pi.len());
+    let obs = ObsTable { offsets, flat };
+    log_sub_history_mix(&History::from_data(d), &cq, &cpi, MixtureCfg::trivial(), &obs)
+}
+
 // ---------------------------------------------------------------------------
 // P2 slice 1b — MT19937-driven branch-length-slide chain, run ENTIRELY in the
 // Rust engine (RNG + move + full target logL + accept), so the boundary is
