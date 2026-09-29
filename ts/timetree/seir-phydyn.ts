@@ -43,7 +43,7 @@
  * feasibility guard generalised to total prevalence ≥ extant lineages.
  * `\cite{Volz2012,VolzSiveroni2018,KuhnertEtAl2016,MullerEtAl2017masco}`.
  */
-import * as math from 'mathjs';
+import { expmPade13, transposeDense, scaleMat, matVec } from './expm';
 import { Tree, Node, degree, GetTreeNodes, Children } from '../tree';
 import { ChainState, StateSlot, LogTargetTerm, Operator } from '../priors';
 import { nodeTimesFromState } from '../tree-state';
@@ -112,7 +112,7 @@ export function structuredCoalescentLogDensity(
 ): Real {
     if (K < 1) return -Infinity;
     const G = migrationGenerator(migOffdiag, K);
-    const Gt = math.transpose(math.matrix(G)) as math.Matrix;   // p evolves as dp/dt = Gᵀ p (backward)
+    const Gt = transposeDense(G);   // p evolves as dp/dt = Gᵀ p (backward); shared Padé expm ⇒ matches mascotLogDensity + the Rust engine bit-for-bit
 
     const p = new Map<Node, number[]>();
     const extant = new Set<Node>();
@@ -143,7 +143,7 @@ export function structuredCoalescentLogDensity(
             if (substep && feasibleAt && !feasibleAt(ev.age, extant.size)) return -Infinity;   // prevalence guard (older edge)
             const steps = substep ? nSub : 1;
             const dt = w / steps;
-            const Pstep = math.expm(math.multiply(Gt, dt) as math.Matrix) as math.Matrix;
+            const Pstep = expmPade13(scaleMat(Gt, dt));
             const ext = [...extant];
             for (let s = 0; s < steps; s++) {
                 if (substep) {
@@ -159,7 +159,7 @@ export function structuredCoalescentLogDensity(
                     if (!(rate >= 0) || !Number.isFinite(rate)) return -Infinity;
                     logD -= rate * dt;
                 }
-                for (const n of ext) p.set(n, (math.multiply(Pstep, p.get(n)!).valueOf() as number[]));
+                for (const n of ext) p.set(n, matVec(Pstep, p.get(n)!));
             }
         }
         if (ev.sample) {                           // a leaf-lineage enters as a one-hot in its deme

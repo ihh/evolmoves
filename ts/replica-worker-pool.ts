@@ -20,7 +20,7 @@ import { fileURLToPath } from 'url';
 import { History } from './history';
 import { Alphabet } from './sequence';
 import { Real } from './mathutil';
-import { StateSlot, deserializeExtra } from './priors';
+import { StateSlot, serializeExtra, deserializeExtra } from './priors';
 import { historyToCigarTree, cigarTreeToHistory } from './cigartree';
 import { AppendableResult } from './replica-mcmc';
 import {
@@ -40,6 +40,11 @@ export interface ReplicaWorkerPoolConfig {
     Tind: Real[];
     /** JSON-safe per-block config (paramsSpec built by the caller). */
     blockConfig: ReplicaWorkerBlockConfig;
+    /** Mode-2 (dated time-tree) initial `extra` — the warm-start tree state (tree.nodeTimes /
+     *  tree.clockRates / tree.root + tree-prior param slots).  Serialized once and structuredCloned
+     *  into each worker at spawn (giving each an independent copy, matching the serial per-rung deep
+     *  clone).  Absent ⇒ Mode-1 (workers seed via `sampleInitial`). */
+    initialExtra?: Map<string, StateSlot>;
 }
 
 /** One position's block outcome handed back to the runner. */
@@ -84,6 +89,9 @@ export class ReplicaWorkerPool {
         const bootPath = path.join(here, 'replica-worker-boot.mjs');
         const initialHistoryCigar = historyToCigarTree(
             this.config.initialHistory, undefined, this.alphabet);
+        // Mode-2 pre-seed: serialize the warm-start `extra` ONCE; each `new Worker` structuredClones
+        // its own independent copy (matches the serial path's per-rung `deserializeExtra(serializeExtra)`).
+        const initialExtraSnap = this.config.initialExtra ? serializeExtra(this.config.initialExtra) : undefined;
         let readyCount = 0;
         const readyPromise = new Promise<void>((resolve, reject) => {
             // Convert a silent worker-startup hang into a loud error.  Startup
@@ -107,6 +115,7 @@ export class ReplicaWorkerPool {
                     Tsub: [...this.config.Tsub],
                     Tind: [...this.config.Tind],
                     blockConfig: this.config.blockConfig,
+                    initialExtraSnap,
                 };
                 const worker = new Worker(bootPath, { workerData });
                 worker.on('message', (reply: ReplicaWorkerReply) => {

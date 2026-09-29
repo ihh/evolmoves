@@ -1186,20 +1186,34 @@ export async function buildAnalysisConfig(
         // Mode-2 extra-state.  This is what lets `--weight-timevalid-slide-mtm` run.
         let resumeExtra: Map<string, any> | undefined;
         if (opts.timeTree) {
-            // Task #37 — Mode-2 (time-tree) under --replica (MC³): SUPPORTED on the SERIAL
-            // rung path (--rung-concurrency 1, the default).  The warm-start tree-state built
-            // below (`resumeExtra`) is threaded into every rung via `ReplicaMCMCAsyncConfig.
-            // initialExtra` (see the CLI replica dispatch).  The PARALLEL-rung path
-            // (--rung-concurrency > 1) needs term-codec specs for the Mode-2 tree priors to
-            // cross the worker boundary (the tree priors are function-valued priorTerms) — a
-            // named follow-up; refuse it explicitly rather than silently falling back.
+            // Mode-2 (time-tree) under --replica (MC³): the SERIAL rung path (--rung-concurrency 1,
+            // the default) threads the warm-start tree-state (`resumeExtra`) into every rung via
+            // `ReplicaMCMCAsyncConfig.initialExtra`.  The PARALLEL-rung path (--rung-concurrency > 1)
+            // now works too: the Mode-2 tree priors + clock + moves cross the worker boundary via
+            // term-codec specs (emitted below through `pushTerm`), and the tree state rides the
+            // `initialExtra` channel into each worker.  TWO Mode-2 cases still lack a worker-boundary
+            // spec and MUST stay serial (refused explicitly, not silently downgraded): (a) the
+            // STRUCTURED priors (BDMM/MASCO/SEIR-PhyDyn) read per-leaf demes from `leafAnnotations`,
+            // which the cigar boundary drops (a named follow-up: name-keyed annotation transport); (b)
+            // the opt-in Heled-Drummond calibration correction (--calibrate-correction) is
+            // function-valued.
             if (opts.replica) {
                 const rcReq = Math.max(1, parseInt(String(opts.rungConcurrency ?? '1'), 10) || 1);
                 if (rcReq > 1) {
-                    log('Error: --time-tree with --replica is supported only on the SERIAL rung path '
-                        + '(--rung-concurrency 1, the default). The parallel-rung path needs term-codec '
-                        + 'specs for the Mode-2 tree priors to cross the worker boundary (a named follow-up).\n');
-                    fail();
+                    if (activeTreePrior && !activeTreePrior.buildSpec) {
+                        log(`Error: ${activeTreePrior.cliFlag} is a STRUCTURED tree prior (per-leaf demes) whose worker-boundary `
+                            + 'transport is not yet implemented, so --time-tree --replica with it requires the SERIAL rung '
+                            + 'path (--rung-concurrency 1). Other Mode-2 tree priors run on the parallel path.\n');
+                        fail();
+                    }
+                    if (opts.calibrateCorrection && opts.calibrate) {
+                        // Only an actual --calibrate creates an HD-corrected term; --calibrate-correction alone
+                        // is a no-op, so don't refuse a config that carries no function-valued term.
+                        log('Error: --calibrate-correction (Heled-Drummond) uses a function-valued tree-prior marginal that '
+                            + 'cannot cross the worker boundary; run with --rung-concurrency 1, or drop --calibrate-correction '
+                            + '(the naive calibration runs on the parallel path).\n');
+                        fail();
+                    }
                 }
             }
             const { nodeTimesStateSlot, clockRatesStateSlot, rootStateSlot, deriveBranchLengths } = await import('./tree-state');
@@ -1294,18 +1308,28 @@ export async function buildAnalysisConfig(
             // prior; both set ownsTreePrior, so validateTreePriorOwnership rejects having both.
             // Genealogy prior: the registry-selected tree prior (activeTreePrior, chosen above),
             // else the default panmictic coalescent.  MASCO's build reads the loaded demes.
-            const genealogyPrior = activeTreePrior
-                ? await activeTreePrior.build(opts, { mascoDemes, bdmmTypes, seirPhydynDemes })
-                : constantCoalescentTermFixedNe(Ne);
-            priorTerms.push(
-                genealogyPrior,
-                opts.strictClock ? strictClockTerm({ logMean: M, logSd: sigma }) : uclnClockTerm({ logMean: M, logSd: sigma }),
-                // Honor the user's --scale-bound (spec default 0.1) for the Mode-2 node-time +
-                // clock-rate scaling moves too — it was hardcoded 0.5 here, silently ignoring the
-                // flag (audit M1, 2026-07-13). `scaleBound` = cfg.scaleBound (defined above).
-                timeTreeMovesTerm({ logScaleBound: scaleBound }),
-                timeTreeRateMovesTerm({ logScaleBound: scaleBound, strict: !!opts.strictClock }),
-            );
+            // Genealogy prior + clock + Mode-2 moves.  Route each through `pushTerm` so a plain-data
+            // term-codec spec is emitted alongside the live term (the term IS `buildTerm(spec)` — no
+            // drift) — this lets them cross the worker boundary for `--time-tree --replica
+            // --rung-concurrency > 1` (the PARALLEL rung path).  The DEFAULT coalescent + the
+            // non-structured registry priors (yule … epiinf) have codec specs; the STRUCTURED priors
+            // (BDMM/MASCO/SEIR-PhyDyn) read per-leaf demes from `leafAnnotations` (which the cigar
+            // boundary drops), so they have NO `buildSpec` — pushed as a LIVE term only, which leaves
+            // `priorTermSpecs` shorter than `priorTerms` and keeps them on the serial rung path.
+            if (!activeTreePrior) {
+                pushTerm({ type: 'constantCoalescentFixedNe', ne: Ne });
+            } else if (activeTreePrior.buildSpec) {
+                pushTerm(activeTreePrior.buildSpec(opts, { mascoDemes, bdmmTypes, seirPhydynDemes }));
+            } else {
+                priorTerms.push(await activeTreePrior.build(opts, { mascoDemes, bdmmTypes, seirPhydynDemes }));
+            }
+            pushTerm(opts.strictClock
+                ? { type: 'strictClock', opts: { logMean: M, logSd: sigma } }
+                : { type: 'uclnClock', opts: { logMean: M, logSd: sigma } });
+            // Honor the user's --scale-bound (spec default 0.1) for the Mode-2 node-time + clock-rate
+            // scaling moves too — it was hardcoded 0.5 here (audit M1, 2026-07-13). `scaleBound` above.
+            pushTerm({ type: 'timeTreeMoves', opts: { logScaleBound: scaleBound } });
+            pushTerm({ type: 'timeTreeRateMoves', opts: { logScaleBound: scaleBound, strict: !!opts.strictClock } });
             // F3.5 sampled tip-date uncertainty (\secref{coalescent}, tip-date uncertainty; proposed
             // spec doc/proposals/tip-date-uncertainty-latex-amendment.md).  When a tip's sampling date
             // is uncertain, its age is a random variable with a prior + a bounded slide move.  The
@@ -1346,11 +1370,14 @@ export async function buildAnalysisConfig(
                     specs.push({ node: node!, name, family });
                 }
                 validateTipDateSpecs(specs, tree);
-                priorTerms.push(tipDatePriorTerm({
+                // Via pushTerm so it crosses the worker boundary (specs are plain-data; the leaf `node`
+                // ids are preserved by the cigar round-trip's stored-id mode).
+                pushTerm({
+                    type: 'tipDatePrior',
                     specs,
                     windowScale: opts.tipDateWindow !== undefined ? parseFloat(String(opts.tipDateWindow)) : 1,
                     weight: opts.weightTipDate !== undefined ? parseFloat(String(opts.weightTipDate)) : 1,
-                }));
+                });
                 if (!quiet) log(`Time-tree: ${specs.length} tip(s) with sampled date uncertainty (leaf-age prior + bounded slide move) registered.\n`);
             }
             // F3.3 monophyly constraints + node-age calibrations (\secref{nodecalibration}).
@@ -1364,7 +1391,9 @@ export async function buildAnalysisConfig(
                     for (const grp of String(opts.constraint).split('|').map((s: string) => s.trim()).filter(Boolean)) {
                         const taxa = grp.split(',').map((s: string) => s.trim()).filter(Boolean);
                         if (taxa.length < 2) { log(`Error: --constraint clade '${grp}' needs ≥2 taxa\n`); fail(); }
-                        priorTerms.push(monophylyConstraintTerm({ clades: [{ name: grp, taxa }] }));
+                        // Via pushTerm so it crosses the worker boundary (clades are name-keyed; the term
+                        // resolves names→nodes against history.nodeName, which the cigar round-trip preserves).
+                        pushTerm({ type: 'monophylyConstraint', opts: { clades: [{ name: grp, taxa }] } });
                         conformClades.push({ name: grp, taxa });
                     }
                 }
@@ -1417,7 +1446,15 @@ export async function buildAnalysisConfig(
                                 if (!quiet) log(`Time-tree: --calibrate-correction on internal clade '${spec}' uses the exact monophyly-conditioned coalescent clade-age marginal.\n`);
                             }
                         }
-                        priorTerms.push(nodeAgeCalibrationTerm({ taxa, offset, family, treePriorMarginalLogDensity }));
+                        if (treePriorMarginalLogDensity) {
+                            // The Heled-Drummond marginal is function-valued ⇒ no worker-boundary codec
+                            // spec: pushed as a LIVE term only (a named parallel-path deferral — the CLI
+                            // refuses --calibrate-correction + --rung-concurrency>1).
+                            priorTerms.push(nodeAgeCalibrationTerm({ taxa, offset, family, treePriorMarginalLogDensity }));
+                        } else {
+                            // Naive multiplicative calibration — plain-data, crosses the worker boundary.
+                            pushTerm({ type: 'nodeAgeCalibration', opts: { taxa, offset, family } });
+                        }
                         conformClades.push({ name: spec, taxa });   // a calibration implies monophyly of its taxa
                     }
                 }

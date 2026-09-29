@@ -10,6 +10,7 @@
  */
 import { PluginDescriptor } from '../plugin-registry';
 import { LogTargetTerm } from '../priors';
+import type { LogTargetTermSpec } from '../term-codec';
 
 /** Context the `build` functions may need beyond the raw options (MASCO demes / BDMM types). */
 export interface TreePriorContext {
@@ -22,6 +23,13 @@ export interface TreePriorDescriptor extends PluginDescriptor {
     /** The "--x implies --time-tree (Mode 2): …" line printed when the flag is set. */
     impliesTimeTreeMessage: string;
     build: (opts: any, ctx: TreePriorContext) => Promise<LogTargetTerm>;
+    /** Plain-data term-codec spec for the worker boundary (`--time-tree --replica
+     *  --rung-concurrency > 1`) — the SAME resolved factory opts `build` passes, wrapped as a
+     *  {@link LogTargetTermSpec}.  `buildTerm(buildSpec(opts, ctx))` must equal `build(opts, ctx)`
+     *  (pinned by the drift-guard test).  Absent ⇒ the prior CANNOT cross the worker boundary (the
+     *  STRUCTURED priors — BDMM/MASCO/SEIR-PhyDyn — omit it pending the leaf-annotation channel), so
+     *  the CLI keeps that prior on the serial rung path. */
+    buildSpec?: (opts: any, ctx: TreePriorContext) => LogTargetTermSpec;
 }
 
 // Undefined-safe coercion: a missing opt falls through to the TERM's own default (so a
@@ -41,6 +49,11 @@ export const treePriorRegistry: TreePriorDescriptor[] = [
             { name: 'yule.lambda', semanticType: 'rate', displayName: 'Birth rate λ', description: 'Pure-birth diversification (speciation) rate; conjugate-Gamma resampled.' },
         ],
         operators: [{ name: 'yule.lambdaGibbs', defaultWeight: 1 }],
+        buildSpec: (opts) => ({ type: 'yule', opts: {
+            lambdaPriorRate: num(opts.yuleLambdaPrior),
+            rootAgePriorRate: num(opts.yuleRootPrior),
+            lambdaWeight: num(opts.weightYuleLambda),
+        } }),
         build: async (opts) => {
             const { yuleTerm } = await import('./yule');
             return yuleTerm({
@@ -62,6 +75,13 @@ export const treePriorRegistry: TreePriorDescriptor[] = [
             { name: 'bd.turnover', semanticType: 'probability', displayName: 'Turnover ε=μ/λ', description: 'Extinction/speciation ratio ∈ [0,1).' },
         ],
         operators: [{ name: 'bd.diversificationSlide', defaultWeight: 1 }, { name: 'bd.turnoverSlide', defaultWeight: 1 }],
+        buildSpec: (opts) => ({ type: 'birthDeath', opts: {
+            diversificationPriorRate: num(opts.bdDiversificationPrior),
+            samplingFraction: num(opts.bdSamplingFraction),
+            rootAgePriorRate: num(opts.bdRootPrior),
+            diversificationWeight: num(opts.weightBdDiversification),
+            turnoverWeight: num(opts.weightBdTurnover),
+        } }),
         build: async (opts) => {
             const { birthDeathTerm } = await import('./birth-death');
             return birthDeathTerm({
@@ -89,6 +109,17 @@ export const treePriorRegistry: TreePriorDescriptor[] = [
             { name: 'fbd.serialRate', semanticType: 'rate', displayName: 'Serial sampling rate ψ', description: 'Through-time (fossil / serial genome) sampling rate.' },
         ],
         operators: [{ name: 'bd.diversificationSlide', defaultWeight: 1 }, { name: 'bd.turnoverSlide', defaultWeight: 1 }, { name: 'fbd.serialRateSlide', defaultWeight: 1 }, { name: 'fbd.sampledAncestorToggle', defaultWeight: 0 }],
+        buildSpec: (opts) => ({ type: 'fbd', opts: {
+            diversificationPriorRate: num(opts.fbdDiversificationPrior),
+            serialRatePriorRate: num(opts.fbdSerialRatePrior),
+            samplingFraction: num(opts.fbdSamplingFraction),
+            rootAgePriorRate: num(opts.fbdRootPrior),
+            diversificationWeight: num(opts.weightFbdDiversification),
+            turnoverWeight: num(opts.weightFbdTurnover),
+            serialRateWeight: num(opts.weightFbdSerialRate),
+            removalProb: num(opts.fbdRemovalProb),
+            sampledAncestorWeight: num(opts.weightFbdSa),
+        } }),
         build: async (opts) => {
             const { fbdTerm } = await import('./fbd');
             return fbdTerm({
@@ -119,6 +150,17 @@ export const treePriorRegistry: TreePriorDescriptor[] = [
             { name: 'bdsky.s', semanticType: 'probability', displayName: 'Sampling proportion s', description: 'Shared sampling proportion s=ψ/δ ∈ [0,1].' },
         ],
         operators: [{ name: 'bdsky.ReSlide', defaultWeight: 1 }, { name: 'bdsky.deltaSlide', defaultWeight: 1 }, { name: 'bdsky.sSlide', defaultWeight: 1 }],
+        buildSpec: (opts) => ({ type: 'bdsky', opts: {
+            intervals: int(opts.bdskyIntervals),
+            changeTimes: opts.bdskyChangeTimes ? String(opts.bdskyChangeTimes).split(',').map((x: string) => parseFloat(x.trim())) : undefined,
+            samplingFraction: num(opts.bdskyRho),
+            rePriorLogSd: num(opts.bdskyReSd),
+            deltaPriorRate: num(opts.bdskyDeltaPrior),
+            rootAgePriorRate: num(opts.bdskyRootPrior),
+            reWeight: num(opts.weightBdskyRe),
+            deltaWeight: num(opts.weightBdskyDelta),
+            sWeight: num(opts.weightBdskySamplingProportion),
+        } }),
         build: async (opts) => {
             const { bdskyTerm } = await import('./bdsky');
             return bdskyTerm({
@@ -150,6 +192,20 @@ export const treePriorRegistry: TreePriorDescriptor[] = [
             { name: 'bdsir.N', semanticType: 'positive-real', displayName: 'Population size N', description: 'Total (S+I) population size — fixed unless --bdsir-sample-n.' },
         ],
         operators: [{ name: 'bdsir.R0Slide', defaultWeight: 1 }, { name: 'bdsir.deltaSlide', defaultWeight: 1 }, { name: 'bdsir.sSlide', defaultWeight: 1 }, { name: 'bdsir.NSlide', defaultWeight: 1 }],
+        buildSpec: (opts) => ({ type: 'bdsir', opts: {
+            intervals: int(opts.bdsirIntervals),
+            populationSize: num(opts.bdsirPopulation),
+            sampleN: !!opts.bdsirSampleN,
+            samplingFraction: num(opts.bdsirRho),
+            r0PriorLogMean: num(opts.bdsirR0Mean),
+            r0PriorLogSd: num(opts.bdsirR0Sd),
+            deltaPriorRate: num(opts.bdsirDeltaPrior),
+            rootAgePriorRate: num(opts.bdsirRootPrior),
+            r0Weight: num(opts.weightBdsirR0),
+            deltaWeight: num(opts.weightBdsirDelta),
+            sWeight: num(opts.weightBdsirSamplingProportion),
+            nWeight: num(opts.weightBdsirN),
+        } }),
         build: async (opts) => {
             const { bdsirTerm } = await import('./bdsir');
             return bdsirTerm({
@@ -184,6 +240,19 @@ export const treePriorRegistry: TreePriorDescriptor[] = [
             { name: 'phydyn.N', semanticType: 'positive-real', displayName: 'Population size N', description: 'Total (S+I) population size — fixed unless --phydyn-sample-n.' },
         ],
         operators: [{ name: 'phydyn.R0Slide', defaultWeight: 1 }, { name: 'phydyn.gammaSlide', defaultWeight: 1 }, { name: 'phydyn.originSlide', defaultWeight: 1 }, { name: 'phydyn.NSlide', defaultWeight: 1 }],
+        buildSpec: (opts) => ({ type: 'phydyn', opts: {
+            populationSize: num(opts.phydynPopulation),
+            sampleN: !!opts.phydynSampleN,
+            subSteps: int(opts.phydynSubsteps),
+            r0PriorLogMean: num(opts.phydynR0Mean),
+            r0PriorLogSd: num(opts.phydynR0Sd),
+            gammaPriorRate: num(opts.phydynGammaPrior),
+            originPriorRate: num(opts.phydynOriginPrior),
+            r0Weight: num(opts.weightPhydynR0),
+            gammaWeight: num(opts.weightPhydynGamma),
+            originWeight: num(opts.weightPhydynOrigin),
+            nWeight: num(opts.weightPhydynN),
+        } }),
         build: async (opts) => {
             const { phydynTerm } = await import('./phydyn');
             return phydynTerm({
@@ -265,6 +334,17 @@ export const treePriorRegistry: TreePriorDescriptor[] = [
             { name: 'epiinf.s', semanticType: 'probability', displayName: 'Sampling proportion s', description: 'Sampling proportion s=ψ/δ ∈ [0,1].' },
         ],
         operators: [{ name: 'epiinf.ReSlide', defaultWeight: 1 }, { name: 'epiinf.deltaSlide', defaultWeight: 1 }, { name: 'epiinf.sSlide', defaultWeight: 1 }],
+        buildSpec: (opts) => ({ type: 'epiinf', opts: {
+            samplingFraction: num(opts.epiinfRho),
+            subSteps: int(opts.epiinfSubsteps),
+            rePriorLogMean: num(opts.epiinfReMean),
+            rePriorLogSd: num(opts.epiinfReSd),
+            deltaPriorRate: num(opts.epiinfDeltaPrior),
+            rootAgePriorRate: num(opts.epiinfRootPrior),
+            reWeight: num(opts.weightEpiinfRe),
+            deltaWeight: num(opts.weightEpiinfDelta),
+            sWeight: num(opts.weightEpiinfSamplingProportion),
+        } }),
         build: async (opts) => {
             const { epiinfTerm } = await import('./epiinf');
             return epiinfTerm({
@@ -292,6 +372,12 @@ export const treePriorRegistry: TreePriorDescriptor[] = [
             { name: 'growth.growthRate', semanticType: 'real', displayName: 'Growth rate g', description: 'Signed exponential growth rate (g>0 growing, g<0 declining).' },
         ],
         operators: [{ name: 'growth.Ne0Gibbs', defaultWeight: 1 }, { name: 'growth.growthRateSlide', defaultWeight: 1 }],
+        buildSpec: (opts) => ({ type: 'growthCoalescentExp', opts: {
+            neHyperRate: num(opts.growthExpNePrior),
+            growthRateSd: num(opts.growthExpRateSd),
+            ne0Weight: num(opts.weightGrowthExpNe),
+            growthRateWeight: num(opts.weightGrowthExpRate),
+        } }),
         build: async (opts) => {
             const { growthCoalescentExpTerm } = await import('./growth-coalescent');
             return growthCoalescentExpTerm({
@@ -315,6 +401,14 @@ export const treePriorRegistry: TreePriorDescriptor[] = [
             { name: 'growth.growthRate', semanticType: 'real', displayName: 'Growth rate g', description: 'Signed logistic growth rate.' },
         ],
         operators: [{ name: 'growth.N0Slide', defaultWeight: 1 }, { name: 'growth.KSlide', defaultWeight: 1 }, { name: 'growth.growthRateSlide', defaultWeight: 1 }],
+        buildSpec: (opts) => ({ type: 'growthCoalescentLogistic', opts: {
+            n0HyperRate: num(opts.growthLogisticN0Prior),
+            kHyperRate: num(opts.growthLogisticKPrior),
+            growthRateSd: num(opts.growthLogisticRateSd),
+            n0Weight: num(opts.weightGrowthLogisticN0),
+            kWeight: num(opts.weightGrowthLogisticK),
+            growthRateWeight: num(opts.weightGrowthLogisticRate),
+        } }),
         build: async (opts) => {
             const { growthCoalescentLogisticTerm } = await import('./growth-coalescent');
             return growthCoalescentLogisticTerm({

@@ -711,6 +711,16 @@ async function executeMcmcRun(opts: any): Promise<void> {
         // adds its own extra restrictions (single-chain, no --trait-ctmc).
         const { selectTreePrior } = await import('../timetree/tree-prior-registry');
         const activeTreePrior = selectTreePrior(opts);
+        // The Lemey trait-CTMC reads per-leaf trait STATES from history.leafAnnotations, which the worker
+        // cigar boundary drops (the same reason the STRUCTURED tree priors — BDMM/MASCO/SEIR-PhyDyn — are
+        // refused on the parallel path).  Unlike them, trait-CTMC is a likelihood factor with a term-codec
+        // spec, so it would otherwise take the parallel path and crash worker-side on the first logProb.
+        // Refuse loudly until the named leaf-annotation-transport follow-up (name-keyed) ships.
+        if (opts.traitCtmc && opts.replica && Math.max(1, parseInt(String(opts.rungConcurrency ?? '1'), 10) || 1) > 1) {
+            process.stderr.write('Error: --trait-ctmc with --replica requires the SERIAL rung path (--rung-concurrency 1); '
+                + 'the parallel-rung path cannot yet transport per-leaf trait annotations across the worker boundary (a named follow-up).\n');
+            process.exit(1);
+        }
         if (opts.masco) {
             // Task #37 — MASCO (a Mode-2 tree prior) now runs under --replica (MC³) on the SERIAL rung
             // path; the parallel-rung path is refused (below, in the Mode-2 block) because the tree

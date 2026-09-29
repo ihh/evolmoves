@@ -61,10 +61,14 @@ export interface ReplicaMCMCAsyncConfig {
      *  path (`runMCMC`'s `resumeExtra` seam).  Without it every Mode-2 tree-prior
      *  term throws "requires Mode 2 (tree.nodeTimes)" because `sampleInitial` seeds
      *  only PARAM slots.  Ignored when `resumeChainExtras` is supplied (a genuine
-     *  snapshot resume already carries each rung's full state).  SERIAL path
-     *  (`rungConcurrency = 1`) only — the parallel path needs term-codec specs for
-     *  the tree priors to cross the worker boundary (a named follow-up; the CLI
-     *  refuses Mode-2 + `--rung-concurrency > 1`). */
+     *  snapshot resume already carries each rung's full state).  Works on BOTH rung
+     *  paths: serial seeds each rung's `chainExtras` with an independent deep clone;
+     *  parallel (`rungConcurrency > 1`) serializes it ONCE into every worker
+     *  (`initialExtra` → the pool → `initialExtraSnap`, structuredCloned per worker),
+     *  so the Mode-2 tree state reaches the worker's block-0 `resumeExtra`.  (The
+     *  non-structured Mode-2 tree priors carry across via term-codec specs; the
+     *  STRUCTURED priors — BDMM/MASCO/SEIR-PhyDyn — stay serial pending leaf-annotation
+     *  transport.) */
     initialExtra?: Map<string, StateSlot>;
     priorTerms?: MCMCConfig['priorTerms'];
     /** Phase 1 (doc/archive/worker-term-serialization.md): plain-data specs for the
@@ -778,11 +782,15 @@ export async function runReplicaMCMC(
         // specs we cannot transport the terms; refuse loudly rather than silently
         // dropping them (which would change the target).
         if (config.priorTerms && config.priorTerms.length > 0
-            && !(config.priorTermSpecs && config.priorTermSpecs.length > 0)) {
+            && !(config.priorTermSpecs && config.priorTermSpecs.length === config.priorTerms.length)) {
+            // Require a spec PER live term (length-match), not merely non-empty: a PARTIAL spec list would
+            // silently drop the unspecced terms worker-side, changing the target.  A term with no codec spec
+            // (e.g. a structured tree prior or a function-valued finalTarget/HD marginal) must keep the whole
+            // run on the serial rung path — the CLI enforces this via `specsComplete`; this is the backstop.
             throw new Error(
-                'runReplicaMCMC: rungConcurrency > 1 with priorTerms requires `priorTermSpecs` '
-                + '(plain-data term specs the worker rebuilds via buildTerm) — '
-                + 'supply them, or run with rungConcurrency=1');
+                'runReplicaMCMC: rungConcurrency > 1 with priorTerms requires a `priorTermSpecs` entry PER '
+                + 'term (plain-data specs the worker rebuilds via buildTerm) — supply matching specs for every '
+                + 'priorTerm, or run with rungConcurrency=1');
         }
         if (config.finalTarget) {
             throw new Error(
@@ -812,6 +820,10 @@ export async function runReplicaMCMC(
             alphabet: config.alphabet,
             baseSeed: config.seed,
             Tsub, Tind,
+            // Mode-2 (dated time-tree) pre-seed: the warm-start tree state (tree.nodeTimes /
+            // tree.clockRates / tree.root) — the SAME initialExtra the serial path deep-clones per
+            // rung (replica-mcmc.ts:670-678).  Mode-1 runs leave it undefined (byte-identical).
+            initialExtra: config.initialExtra,
             blockConfig: {
                 paramsSpec: serializeTKF92Params(config.params),
                 termSpecs: config.priorTermSpecs,

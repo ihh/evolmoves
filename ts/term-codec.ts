@@ -43,6 +43,14 @@ import { birthDeathTerm } from './timetree/birth-death';
 import { strictClockTerm, uclnClockTerm } from './timetree/clocks';
 import { timeTreeMovesTerm, timeTreeRateMovesTerm } from './timetree/moves';
 import { tipDatePriorTerm, type TipDateSpec } from './timetree/tip-dates';
+import { growthCoalescentExpTerm, GrowthCoalescentExpOpts, growthCoalescentLogisticTerm, GrowthCoalescentLogisticOpts } from './timetree/growth-coalescent';
+import { fbdTerm, FbdOpts } from './timetree/fbd';
+import { bdskyTerm, BdskyOpts } from './timetree/bdsky';
+import { bdsirTerm, BdsirOpts } from './timetree/bdsir';
+import { phydynTerm, PhydynOpts } from './timetree/phydyn';
+import { epiinfTerm, EpiinfOpts } from './timetree/epiinf';
+import { nodeAgeCalibrationTerm, NodeAgeCalibrationOpts } from './timetree/calibration';
+import { monophylyConstraintTerm, CladeConstraint } from './timetree/monophyly';
 import { mixfragIndelTarget, MixfragIndelOpts, mixfragSamplingTarget, MixfragSampleOpts } from './substmodels/mixfrag';
 import { electricMonkIndelTarget } from './substmodels/electric-monk';
 import { columnCRPCap2Prior, ColumnCRPCap2Opts } from './cluster/column-crp';
@@ -60,13 +68,14 @@ import { traitCTMCTerm, TraitCTMCOpts } from './phylogeo/trait-ctmc';
  * instances).  `gtrBlockGibbs` additionally needs the model params at build time
  * (its factory takes `base` separately), supplied via {@link BuildTermContext}.
  *
- * The `time*`/`*Clock`/`*Coalescent` variants are included for completeness, but
- * Mode-2 (time-tree) chains cross NO worker boundary today: Mode-2 runs single-chain
- * or under --replica on the SERIAL rung path (task #37 — the rungs share the live
- * function-valued priorTerms, no serialization); the PARALLEL rung path with Mode-2
- * is rejected upstream precisely because these tree-prior terms lack worker-boundary
- * codec specs.  So in practice only the substitution/indel/branch variants ever cross
- * a worker boundary today.
+ * The `time*`/`*Clock`/`*Coalescent`/tree-prior variants (yule … epiinf, nodeAgeCalibration,
+ * monophylyConstraint) let Mode-2 (dated time-tree) chains cross the worker boundary for
+ * `--time-tree --replica --rung-concurrency > 1` (the PARALLEL rung path): the worker rebuilds each
+ * tree-prior term via {@link buildTerm}, and the Mode-2 tree state (nodeTimes/clockRates/root) is
+ * pre-seeded into the worker's `extra` (the `initialExtra` channel).  Two Mode-2 exceptions still stay
+ * on the SERIAL rung path: the STRUCTURED priors (BDMM / MASCO / SEIR-PhyDyn) — they read per-leaf
+ * demes from `history.leafAnnotations`, which the cigar boundary drops (a named follow-up: name-keyed
+ * annotation transport) — and the opt-in Heled-Drummond calibration correction (a function-valued opt).
  */
 export type LogTargetTermSpec =
   | { type: 'gtrBlockGibbs'; opts: GtrBlockGibbsOpts }
@@ -101,8 +110,25 @@ export type LogTargetTermSpec =
   | { type: 'strictClock'; opts: { logMean?: number; logSd?: number } }
   | { type: 'uclnClock'; opts: { logMean?: number; logSd?: number } }
   | { type: 'timeTreeMoves'; opts: { logScaleBound?: number } }
-  | { type: 'timeTreeRateMoves'; opts: { logScaleBound?: number } }
-  | { type: 'tipDatePrior'; specs: TipDateSpec[]; windowScale?: number; weight?: number };
+  // `strict` selects the STRICT-clock move set (only the shared-rate upDown; drops per-branch
+  // clockRateSlide/swap).  MUST be carried — a strict-clock chain rebuilt without it would enable the
+  // per-branch moves and diverge.
+  | { type: 'timeTreeRateMoves'; opts: { logScaleBound?: number; strict?: boolean } }
+  | { type: 'tipDatePrior'; specs: TipDateSpec[]; windowScale?: number; weight?: number }
+  // Mode-2 dated tree priors (all opts are plain-data ⇒ structured-clone-safe).  Used to cross the
+  // worker boundary for `--time-tree --replica --rung-concurrency > 1` (the parallel rung path).
+  | { type: 'growthCoalescentExp'; opts: GrowthCoalescentExpOpts }
+  | { type: 'growthCoalescentLogistic'; opts: GrowthCoalescentLogisticOpts }
+  | { type: 'fbd'; opts: FbdOpts }
+  | { type: 'bdsky'; opts: BdskyOpts }
+  | { type: 'bdsir'; opts: BdsirOpts }
+  | { type: 'phydyn'; opts: PhydynOpts }
+  | { type: 'epiinf'; opts: EpiinfOpts }
+  // The Heled-Drummond `treePriorMarginalLogDensity` callback is function-valued ⇒ OMITTED from the
+  // spec: the parallel path carries only the NAIVE multiplicative calibration (bit-identical); the
+  // opt-in HD correction is a named parallel-path deferral (use --rung-concurrency 1 for it).
+  | { type: 'nodeAgeCalibration'; opts: Omit<NodeAgeCalibrationOpts, 'treePriorMarginalLogDensity'> }
+  | { type: 'monophylyConstraint'; opts: { clades: CladeConstraint[] } };
 
 /** The discriminator strings, handy for tests/assertions. */
 export type LogTargetTermSpecType = LogTargetTermSpec['type'];
@@ -229,6 +255,15 @@ const TERM_BUILDERS = {
   timeTreeMoves: (spec) => timeTreeMovesTerm(spec.opts),
   timeTreeRateMoves: (spec) => timeTreeRateMovesTerm(spec.opts),
   tipDatePrior: (spec) => tipDatePriorTerm({ specs: spec.specs, windowScale: spec.windowScale, weight: spec.weight }),
+  growthCoalescentExp: (spec) => growthCoalescentExpTerm(spec.opts),
+  growthCoalescentLogistic: (spec) => growthCoalescentLogisticTerm(spec.opts),
+  fbd: (spec) => fbdTerm(spec.opts),
+  bdsky: (spec) => bdskyTerm(spec.opts),
+  bdsir: (spec) => bdsirTerm(spec.opts),
+  phydyn: (spec) => phydynTerm(spec.opts),
+  epiinf: (spec) => epiinfTerm(spec.opts),
+  nodeAgeCalibration: (spec) => nodeAgeCalibrationTerm(spec.opts),
+  monophylyConstraint: (spec) => monophylyConstraintTerm(spec.opts),
 } satisfies {
   [T in LogTargetTermSpecType]: (spec: Extract<LogTargetTermSpec, { type: T }>, ctx: BuildTermContext) => LogTargetTerm;
 };

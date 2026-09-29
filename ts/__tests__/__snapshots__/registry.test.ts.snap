@@ -61,6 +61,7 @@ exports[`EvolBrew plugin registry matches the snapshot (version-independent body
   "plugins": [
     {
       "build": [Function],
+      "buildSpec": [Function],
       "category": "tree-prior",
       "cliFlag": "--yule",
       "description": "Pure-birth diversification prior.",
@@ -102,6 +103,7 @@ exports[`EvolBrew plugin registry matches the snapshot (version-independent body
     },
     {
       "build": [Function],
+      "buildSpec": [Function],
       "category": "tree-prior",
       "cliFlag": "--birth-death",
       "description": "Death-augmented diversification prior (net diversification + turnover).",
@@ -155,6 +157,7 @@ exports[`EvolBrew plugin registry matches the snapshot (version-independent body
     },
     {
       "build": [Function],
+      "buildSpec": [Function],
       "category": "tree-prior",
       "cliFlag": "--fbd",
       "description": "Serially-sampled birth-death: sampling through time at rate ψ (fossils / dated genomes).",
@@ -228,6 +231,7 @@ exports[`EvolBrew plugin registry matches the snapshot (version-independent body
     },
     {
       "build": [Function],
+      "buildSpec": [Function],
       "category": "tree-prior",
       "cliFlag": "--bdsky",
       "description": "Piecewise-constant birth-death: the genomic-epidemiology R_e(t) estimator.",
@@ -298,6 +302,7 @@ exports[`EvolBrew plugin registry matches the snapshot (version-independent body
     },
     {
       "build": [Function],
+      "buildSpec": [Function],
       "category": "tree-prior",
       "cliFlag": "--bdsir",
       "description": "Mechanistic SIR-driven birth-death: R_0, population size, prevalence trajectory.",
@@ -381,6 +386,7 @@ exports[`EvolBrew plugin registry matches the snapshot (version-independent body
     },
     {
       "build": [Function],
+      "buildSpec": [Function],
       "category": "tree-prior",
       "cliFlag": "--phydyn",
       "description": "Mechanistic SIR-driven coalescent (Volz): R_0, recovery rate γ, prevalence trajectory; the coalescent analog of BDSIR.",
@@ -573,6 +579,7 @@ exports[`EvolBrew plugin registry matches the snapshot (version-independent body
     },
     {
       "build": [Function],
+      "buildSpec": [Function],
       "category": "tree-prior",
       "cliFlag": "--epiinf",
       "description": "Exact stochastic-epidemic tree likelihood (Vaughan et al.): the tractable linear birth-death limit, integrated by the EpiInf master-equation ODE scheme; delivers R_e, δ, sampling proportion.",
@@ -640,6 +647,7 @@ exports[`EvolBrew plugin registry matches the snapshot (version-independent body
     },
     {
       "build": [Function],
+      "buildSpec": [Function],
       "category": "tree-prior",
       "cliFlag": "--growth-coalescent-exp",
       "description": "Parametric coalescent with an exponentially growing/declining population Ne(t)=Ne0·e^{−g·t}.",
@@ -692,6 +700,7 @@ exports[`EvolBrew plugin registry matches the snapshot (version-independent body
     },
     {
       "build": [Function],
+      "buildSpec": [Function],
       "category": "tree-prior",
       "cliFlag": "--growth-coalescent-logistic",
       "description": "Parametric coalescent with a logistic population Ne(t) (present size N0, carrying capacity K, growth rate g).",

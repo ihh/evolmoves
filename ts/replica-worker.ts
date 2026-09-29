@@ -83,6 +83,15 @@ export interface ReplicaWorkerData {
     Tsub: number[];
     Tind: number[];
     blockConfig: ReplicaWorkerBlockConfig;
+    /** Mode-2 (dated time-tree) pre-seed: the serialized initial `extra` (tree.nodeTimes /
+     *  tree.clockRates / tree.root + any tree-prior param slots) the warm-start built on the main
+     *  thread.  Absent ⇒ Mode-1 (every slot draws its initial value via the terms' `sampleInitial`,
+     *  positionally seeded — the pre-existing behaviour).  structuredClone per `new Worker` gives each
+     *  worker an INDEPENDENT copy, matching the serial path's per-rung `deserializeExtra(serializeExtra(…))`
+     *  deep clone.  The Mode-2 tree slots are NOT produced by any `term.sampleInitial` (they come from the
+     *  warm-start), so without this channel a dated tree prior throws `requires Mode 2 (tree.nodeTimes)`
+     *  on the worker's first logProb. */
+    initialExtraSnap?: Record<string, { kind: string; value: unknown }>;
 }
 
 /** MCMCResult with the History objects cigar-encoded for transport. */
@@ -140,11 +149,33 @@ const baseParams: TKF92Params = deserializeTKF92Params(data.blockConfig.paramsSp
 // per-worker vs shared makes no numerical difference).
 const priorTerms: LogTargetTerm[] =
     (data.blockConfig.termSpecs ?? []).map(s => buildTerm(s, { base: baseParams }));
-// The per-rung sampled `extra` (param slots) lives in the worker, like `myState`,
-// and rides along on a swap (a relabel) instead of crossing the wire — the
-// model-(b) invariant extended to owned state.  Undefined ⇒ the next block draws
-// its initial values via the terms' `sampleInitial` (positionally seeded).
-let myExtra: Map<string, StateSlot> | undefined = undefined;
+// The per-rung sampled `extra` (param slots + Mode-2 tree slots) lives in the worker, like
+// `myState`, and rides along on a swap (a relabel) instead of crossing the wire — the model-(b)
+// invariant extended to owned state.  SEEDED from `initialExtraSnap` when present (the Mode-2
+// warm-start tree state — nodeTimes/clockRates/root — which no `term.sampleInitial` produces), so
+// block 0's `resumeExtra` carries it; the partial-resume path (mcmc-runner) then adopts the tree
+// slots and re-derives branch lengths, and `phydynTerm.sampleInitial` can read the tree.  Absent
+// (Mode-1) ⇒ undefined ⇒ the next block draws its initial values via `sampleInitial` (positionally
+// seeded) — the pre-existing behaviour.
+let myExtra: Map<string, StateSlot> | undefined =
+    data.initialExtraSnap ? deserializeExtra(data.initialExtraSnap) : undefined;
+
+/** Drop the stale Mode-1 `tree.branchLengths` mirror when Mode-2's `tree.nodeTimes` is present.
+ *  A REALIGNING move (alignSubtree/alignBranch/alignNode) writes the Mode-1 branch-length mirror via
+ *  the runner; carrying both slots into the next block's `resumeExtra` trips `validateTreeStateMode`
+ *  (a state can't be both modes).  Mirrors `stripStaleBranchLengthMirror` in replica-mcmc.ts (kept a
+ *  local copy to avoid an import cycle — replica-mcmc imports the worker pool). */
+function stripStaleBranchLengthMirror(
+    extra: Map<string, StateSlot> | undefined,
+): Map<string, StateSlot> | undefined {
+    if (extra === undefined) return undefined;
+    if (extra.has('tree.nodeTimes') && extra.has('tree.branchLengths')) {
+        const out = new Map(extra);
+        out.delete('tree.branchLengths');
+        return out;
+    }
+    return extra;
+}
 // Shared target config for the swap criterion (mirrors the serial path's
 // `buildTargetConfig(priorTerms, finalTarget)`).  finalTarget is rejected on the
 // parallel path, so only priorTerm factor overrides (if any) are folded.
@@ -223,9 +254,11 @@ port.on('message', async (msg: ReplicaWorkerMsg) => {
         if (msg.cmd === 'block') {
             const result = await runMCMC(myState, buildSubConfig(msg.label, msg.totalIterDone, msg.block));
             myState = result.finalHistory;
-            // Carry the rung's sampled param state forward (and, on a later swap,
-            // along with the particle) — mirrors serial `chainExtras[c] = finalExtra`.
-            myExtra = result.finalExtra;
+            // Carry the rung's sampled param + Mode-2 tree state forward (and, on a later swap,
+            // along with the particle) — mirrors serial `chainExtras[c] = stripStaleBranchLengthMirror(
+            // finalExtra)` (replica-mcmc.ts:907): drop the stale Mode-1 BL mirror a realign move may
+            // have written, else the next block's resumeExtra fails validateTreeStateMode.
+            myExtra = stripStaleBranchLengthMirror(result.finalExtra);
             // DP-7: the parallel path rejects the coupling axis, so only the two
             // untempered swap factors {logIndel, logSub} cross the wire (the
             // components' third field `logCoup` is identically 0 here).
