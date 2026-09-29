@@ -1773,6 +1773,9 @@ pub fn engine_move_chain(
     // rates, root, coalescent Ne + strict-clock M/σ + the dated-move weights).  EMPTY ⇒ Mode-1
     // (byte-identical).  Future Mode-2 increments (other tree priors, UCLN, tip-dating) EXTEND this JSON.
     mode2_json: &str,
+    // Electric Monk (`--electric-monk`): true ⇒ the indel model is OFF (logIndel ≡ 0, the resident
+    // IndelFactor is ConstantZero).  false ⇒ ordinary TKF92 indel (byte-identical to the pre-EM engine).
+    indel_off: bool,
 ) -> String {
     match serde_json::from_str::<crate::engine::HistoryData>(history_json) {
         Ok(d) => {
@@ -1789,7 +1792,7 @@ pub fn engine_move_chain(
             let obs_table = crate::engine::ObsTable { offsets: obs_offsets.to_vec(), flat: obs_flat.to_vec() };
             let mode2 = crate::engine::parse_mode2_json(mode2_json);
             let out = crate::engine::engine_move_chain(
-                &d, q_row_major, pi, lambda, mu, r, seed, n, w_tree_scale, w_branch_slide, log_scale_bound, blp, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, max_internal_seq_len_ratio, max_seq_length, max_branch_length, w_reattach_mtm, reattach_k, pendant_sigma, attach_likelihood, w_nni, w_nnia, realign_only_when_necessary, sub, gtr, gy94, obs_table, mode2,
+                &d, q_row_major, pi, lambda, mu, r, seed, n, w_tree_scale, w_branch_slide, log_scale_bound, blp, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, max_internal_seq_len_ratio, max_seq_length, max_branch_length, w_reattach_mtm, reattach_k, pendant_sigma, attach_likelihood, w_nni, w_nnia, realign_only_when_necessary, sub, gtr, gy94, obs_table, mode2, indel_off,
             );
             serde_json::to_string(&out).unwrap_or_default()
         }
@@ -2122,6 +2125,8 @@ pub fn engine_handle_new(
     obs_flat: &[u32],
     // Mode-2 (dated time-tree) config + initial state as a JSON `Mode2Wire`; EMPTY ⇒ Mode-1.
     mode2_json: &str,
+    // Electric Monk (`--electric-monk`): true ⇒ indel model OFF (resident IndelFactor = ConstantZero).
+    indel_off: bool,
 ) -> Option<EngineHandle> {
     let blp = if bl_prior_rate > 0.0 { Some(bl_prior_rate) } else { None };
     let indel = if indel_prior_h > 0.0 {
@@ -2139,7 +2144,7 @@ pub fn engine_handle_new(
         .ok()
         .map(|d| EngineHandle {
             state: crate::engine::EngineState::new(
-                &d, q_row_major, pi, lambda, mu, r, seed, log_scale_bound, w_tree_scale, w_branch_slide, blp, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, max_internal_seq_len_ratio, max_seq_length, max_branch_length, w_reattach_mtm, reattach_k, pendant_sigma, attach_likelihood, w_nni, w_nnia, realign_only_when_necessary, sub, gtr, gy94, obs_table, mode2,
+                &d, q_row_major, pi, lambda, mu, r, seed, log_scale_bound, w_tree_scale, w_branch_slide, blp, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, max_internal_seq_len_ratio, max_seq_length, max_branch_length, w_reattach_mtm, reattach_k, pendant_sigma, attach_likelihood, w_nni, w_nnia, realign_only_when_necessary, sub, gtr, gy94, obs_table, mode2, indel_off,
             ),
         })
 }
