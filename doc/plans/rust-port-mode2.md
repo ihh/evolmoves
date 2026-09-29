@@ -138,7 +138,24 @@ moves query, and (ii) the leading term-op slots in selectMove order.
     [1e-3,10] are never reached in the gate (would need a pathological accept rate) — but the adaptation
     FORMULA + iter-99 timing are validated bit-for-bit by the post-99 migSlide logHRs at N=120 (maxHRΔ=0.00e+0
     requires the adapted σ to match TS).
-16. **Dated topology `timeValidSlide`/`-MTM`** (HEAVY, reuses align engine) — BUILTIN CoreMoves; requires UCLN (clockHyper); `timeValidEdges` ascending-BranchKey; dated fwd/rev blocks (5 draws/candidate), reverse-reachability guard; fast paths disabled. Anchor K=1 MTM ≡ slide.
+16. **Dated topology `timeValidSlide`/`-MTM`** (HEAVY, reuses align engine) — IN PROGRESS. Comprehension
+    (wk8yi1r07) confirmed the KEY non-blocker: **UCLN Mode-2 state already exists** (`Mode2State.clock_rates`/
+    `ucln`/`clock_log_mean`/`clock_log_sd`; `mode2_log_prior` scores per-branch UCLN; clock-rate ops ported).
+    Both moves ARE the DATED branch of the already-ported `reattach_mtm_move` (MT=9): timeValidSlide =
+    `{realign,K:1,pendant:'inherited',attach:'uniform',dated:{reach:∞}}`; timeValidSlideMtm = same with
+    K=pendantTries(4), reach=slideReach(∞). **GROUNDWORK SHIPPED:** `TimeValidEdge` + `time_valid_edges`
+    (port of topology.ts:57-81 — the age-window candidate enumeration, canonical ascending BranchKey) +
+    `bfs_node_depths` (the reach filter, only used when reach finite; default ∞), cargo-pinned
+    (`time_valid_edges_and_bfs`). **REMAINING (the move-core):** the dated wrapper (t_m + 2 ρ-normals +
+    inherit + re-key extra; 5 draws/trial), `score_dated_edge`, a `mode2: Option<(f64,f64)>` param on the
+    SHARED `prune_graft_align_forward` (None ⇒ Mode-1 byte-identical — HIGH BLAST RADIUS, verify the ported
+    reattachMtm/pruneGraft/NNI gates stay green), the `time_valid_slide_move` (mirror `reattach_mtm_move` +
+    time-valid fwd/rev candidate sets + the **reverse-reachability guard** [ik_key ∈ rev_set] + select-taken-
+    even-at-K=1 + logAttach), two BUILTIN step arms (MT 54 mtm / 55 slide, selectMove order after reattachMtm),
+    wire/state (w_time_valid_slide/_mtm, slide_reach, pendant_tries). **Landmines:** carried-CLV fast paths
+    OFF for dated (scorer=None, exact full peel); reverse `t_x` = ORIGINAL x age; `pendant:'inherited'` IGNORED
+    in the dated wrapper; attach β default 1; dated `onHistoryProposed` REFUSED ⇒ hook logHR 0. Anchor: K=1
+    MTM ≡ slide (bit-for-bit). Spec saved (scratchpad/timevalid-spec.md).
 17. **Constraint seam** (MED) — candidateFilter applied symmetrically fwd+rev (DB by support-restriction); monophyly + calibration filter.
 18. **FBD sampled-ancestors RJ toggle** (HEAVY, opt-in) — `fbdLogDensitySA` + `SampledAncestorToggleOperator` (branch-dependent draw counts); anchor r=1 ⇒ byte-identical to Inc 7.
 19. **MASCO structured coalescent** (HEAVIEST, riskiest, last) — `mascotLogDensity`, per-interval `expm(Gᵀ·dt)`. **⚠ Two make-or-break: (a) non-reversible expm — verbatim mathjs Padé port (native won't bit-match — surface the perf tension); (b) `extant` Set-insertion order (IndexSet not FxHashSet).** Anchor K=1 ⇒ serial coalescent; K=2 asymmetric + K≥3 gates.

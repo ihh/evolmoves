@@ -3555,6 +3555,74 @@ fn bdmm_root_age(tree: &Tree, node_times: &FxHashMap<Node, f64>) -> f64 {
     }
 }
 
+// --- dated-topology moves (timeValidSlide / timeValidSlideMtm; `ts/timetree/topology.ts`) ---------
+// The dated branch of the reattach machinery: regraft a subtree to a TIME-VALID attachment edge (age
+// windows respect node ages) under a UCLN clock. Reuses the ported reattach weight + realign forward.
+
+#[derive(Clone, Debug)]
+struct TimeValidEdge {
+    edge: BranchKey,
+    parent: Node,
+    child: Node,
+    window_lo: f64,
+    window_hi: f64,
+    #[allow(dead_code)]
+    width: f64,
+}
+
+/// Port of `ts/timetree/topology.ts timeValidEdges` (lines 57-81): every edge (p,n) whose parent age
+/// `t_p` exceeds `max(x_age, t_n)` — a time-valid attachment window `[max(x_age,t_n), t_p]`. Sorted by
+/// canonical BranchKey (LOAD-BEARING: the move rng-indexes this list ⇒ content-order, not hash-order).
+fn time_valid_edges(tree: &Tree, node_times: &FxHashMap<Node, f64>, root: Node, x_age: f64) -> Vec<TimeValidEdge> {
+    let dir = directed_topology(tree, root);
+    let mut out: Vec<TimeValidEdge> = Vec::new();
+    for &n in get_tree_nodes(tree).iter() {
+        if n == root {
+            continue;
+        }
+        let p = match dir.parent.get(&n) {
+            Some(&p) => p,
+            None => continue,
+        };
+        let t_p = *node_times.get(&p).expect("timeValidEdges: missing parent age");
+        let t_n = *node_times.get(&n).expect("timeValidEdges: missing child age");
+        let lo = x_age.max(t_n);
+        if t_p > lo {
+            out.push(TimeValidEdge { edge: make_branch_key(p, n), parent: p, child: n, window_lo: lo, window_hi: t_p, width: t_p - lo });
+        }
+    }
+    out.sort_unstable_by_key(|e| e.edge); // canonical BranchKey order
+    out
+}
+
+/// BFS hop-distances from `source` over the (undirected) tree adjacency — the reach filter's node
+/// depths (port of the `topology.ts` reach BFS). Only used when `slide_reach` is finite (default ∞ ⇒
+/// never called). Nodes unreachable (disconnected) are absent ⇒ treated as ∞ by the caller.
+fn bfs_node_depths(tree: &Tree, source: Node) -> FxHashMap<Node, f64> {
+    let mut adj: FxHashMap<Node, Vec<Node>> = FxHashMap::default();
+    for &bk in tree.iter() {
+        let (a, b) = parse_branch(bk);
+        adj.entry(a).or_default().push(b);
+        adj.entry(b).or_default().push(a);
+    }
+    let mut depth: FxHashMap<Node, f64> = FxHashMap::default();
+    depth.insert(source, 0.0);
+    let mut queue = std::collections::VecDeque::new();
+    queue.push_back(source);
+    while let Some(u) = queue.pop_front() {
+        let du = depth[&u];
+        if let Some(nbrs) = adj.get(&u) {
+            for &v in nbrs {
+                if !depth.contains_key(&v) {
+                    depth.insert(v, du + 1.0);
+                    queue.push_back(v);
+                }
+            }
+        }
+    }
+    depth
+}
+
 struct BdmmEvent {
     node: Node,
     age: f64,
@@ -11767,5 +11835,45 @@ mod tests {
         let mu = vec![vec![mmu, mmu]];
         let ps = vec![vec![pp, pp]];
         let _ = bdmm_log_density_skyline(&tree, &nt, &ty, 2, &[], &la, &mu, &ps, &[0.3, 0.1], &[0.0, 0.0], true, None, None, None);
+    }
+
+    /// Inc 16 groundwork: `time_valid_edges` (dated attachment-candidate enumeration + canonical
+    /// BranchKey order) + `bfs_node_depths` (the reach filter's hop distances), vs the TS semantics.
+    #[test]
+    fn time_valid_edges_and_bfs() {
+        let mut tree = Tree::default();
+        tree.insert(make_branch_key(0, 3));
+        tree.insert(make_branch_key(1, 3));
+        tree.insert(make_branch_key(2, 4));
+        tree.insert(make_branch_key(3, 4));
+        let mut nt = FxHashMap::default();
+        nt.insert(0u32, 0.1f64);
+        nt.insert(1u32, 0.2);
+        nt.insert(2u32, 0.3);
+        nt.insert(3u32, 0.5);
+        nt.insert(4u32, 0.8);
+        // x_age = 0.15: every edge's parent age exceeds max(0.15, child age) ⇒ all 4 edges valid.
+        let e = time_valid_edges(&tree, &nt, 4, 0.15);
+        assert_eq!(e.len(), 4);
+        let keys: Vec<BranchKey> = e.iter().map(|te| te.edge).collect();
+        let mut sorted = keys.clone();
+        sorted.sort_unstable();
+        assert_eq!(keys, sorted, "time_valid_edges must be ascending-BranchKey");
+        assert_eq!(e[0].edge, make_branch_key(0, 3));
+        let e03 = e.iter().find(|te| te.edge == make_branch_key(0, 3)).unwrap();
+        assert!((e03.window_lo - 0.15).abs() < 1e-15 && (e03.window_hi - 0.5).abs() < 1e-15);
+        let e34 = e.iter().find(|te| te.edge == make_branch_key(3, 4)).unwrap();
+        assert!((e34.window_lo - 0.5).abs() < 1e-15 && (e34.window_hi - 0.8).abs() < 1e-15);
+        // x_age = 0.6 excludes edges whose parent age ≤ 0.6: only (2,4) and (3,4) survive.
+        let e2 = time_valid_edges(&tree, &nt, 4, 0.6);
+        assert_eq!(e2.len(), 2);
+        assert!(e2.iter().all(|te| te.edge == make_branch_key(2, 4) || te.edge == make_branch_key(3, 4)));
+        // BFS hop-depths from node 3: {3:0, 0:1, 1:1, 4:1, 2:2}.
+        let d = bfs_node_depths(&tree, 3);
+        assert_eq!(d[&3u32], 0.0);
+        assert_eq!(d[&0u32], 1.0);
+        assert_eq!(d[&1u32], 1.0);
+        assert_eq!(d[&4u32], 1.0);
+        assert_eq!(d[&2u32], 2.0);
     }
 }
