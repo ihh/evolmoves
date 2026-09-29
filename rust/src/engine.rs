@@ -1586,6 +1586,76 @@ fn is_monophyletic_clade(taxa: &[Node], dir: &Directed, tree: &Tree) -> bool {
     taxa.iter().all(|t| leaves.contains(t))
 }
 
+/// Port of `prunedLeafSet(x, anc, tree)` (ts/timetree/monophyly.ts): the leaves of the subtree rooted at
+/// `x` when the branch `(anc, x)` is cut (x's side) — BFS from `x` not crossing back to `anc`, collecting
+/// degree-1 nodes.  Used for the Inc 17 monophyly candidate filter (the pruned subtree's leaf set).
+fn pruned_leaf_set(x: Node, anc: Node, tree: &Tree) -> FxHashSet<Node> {
+    let mut out = FxHashSet::default();
+    let mut seen = FxHashSet::default();
+    seen.insert(anc); // the frontier never crosses to the ancestor side
+    seen.insert(x);
+    let mut stack = vec![x];
+    while let Some(v) = stack.pop() {
+        if degree(v, tree) == 1 {
+            out.insert(v);
+        }
+        for nb in neighbours_of(v, tree) {
+            if seen.insert(nb) {
+                stack.push(nb);
+            }
+        }
+    }
+    out
+}
+
+/// Port of `graftKeepsClades` (ts/timetree/monophyly.ts): would grafting the pruned subtree (root `x`,
+/// leaf set `x_leaves`) onto candidate edge `(l,n)` of `contracted` keep EVERY required clade monophyletic?
+/// Builds the collapsed candidate tree (split `(l,n)` with a fresh node `j = maxId+1`, attach `x` as a
+/// degree-1 super-leaf) + tests each clade with `x`'s members collapsed to the single node `x`.  `C ⊆ X`
+/// ⇒ preserved inside the moved subtree (feasible); else test whether `C` is reconstituted as a clade.
+/// Empty clades ⇒ true.  Extension I: applied SYMMETRICALLY to fwd+rev candidate sets ⇒ DB-preserving.
+fn graft_keeps_clades(contracted: &Tree, root: Node, x: Node, x_leaves: &FxHashSet<Node>, l: Node, n: Node, clades: &[Vec<Node>]) -> bool {
+    if clades.is_empty() {
+        return true;
+    }
+    let mut max_id = x;
+    for nd in get_tree_nodes(contracted) {
+        if nd > max_id {
+            max_id = nd;
+        }
+    }
+    let j = max_id + 1;
+    let mut cand: Tree = contracted.clone();
+    cand.remove(&make_branch_key(l, n));
+    cand.insert(make_branch_key(l, j));
+    cand.insert(make_branch_key(j, n));
+    cand.insert(make_branch_key(j, x)); // x is a degree-1 super-leaf in `cand`
+    let dir = directed_topology(&cand, root);
+    for c in clades {
+        let mut any_in_x = false;
+        let mut all_in_x = true;
+        let mut collapsed: Vec<Node> = Vec::new();
+        for &m in c {
+            if x_leaves.contains(&m) {
+                any_in_x = true;
+            } else {
+                collapsed.push(m);
+                all_in_x = false;
+            }
+        }
+        if all_in_x {
+            continue; // C ⊆ X: preserved inside the moved subtree ⇒ feasible
+        }
+        if any_in_x {
+            collapsed.push(x); // X ⊂ C: x stands in for C's pruned members
+        }
+        if !is_monophyletic_clade(&collapsed, &dir, &cand) {
+            return false;
+        }
+    }
+    true
+}
+
 /// Wire form of the Mode-2 config + initial state (JSON across the wasm boundary).
 #[derive(Clone, serde::Deserialize)]
 pub struct Mode2Wire {
@@ -1752,6 +1822,12 @@ pub struct Mode2Wire {
     /// MRCA age).  Empty ⇒ inert.  NAIVE (Heled-Drummond correction is Inc 10).
     #[serde(default)]
     pub calibration_specs: Vec<CalibrationSpecWire>,
+    /// Inc 17: monophyly constraints (Extension I) — each clade as its RESOLVED leaf node-id set.  The
+    /// dated topology move applies `graft_keeps_clades` symmetrically to fwd+rev candidate sets (DB by
+    /// support-restriction), and `mode2_log_prior` adds the −∞-or-0 indicator (root-monophyly of each clade).
+    /// Empty ⇒ inert (no filter, no indicator) ⇒ byte-identical.
+    #[serde(default)]
+    pub monophyly_clades: Vec<Vec<Node>>,
     // --- BDSKY (tree_prior_kind = "bdsky"); piecewise-constant per-interval R_e over L intervals. ---
     #[serde(default)]
     pub bdsky_re: Vec<f64>, // per-interval R_e, length L (L = bdsky_re.len())
@@ -2027,6 +2103,8 @@ pub struct Mode2State {
     pub tip_date_window_scale: f64,
     pub w_tip_date_slide: f64,
     pub calibration_specs: Vec<CalibrationSpec>,
+    /// Inc 17: monophyly clades as resolved leaf node-id sets (empty ⇒ inert).
+    pub monophyly_clades: Vec<Vec<Node>>,
     pub bdsky_re: Vec<f64>,
     pub bdsky_delta: f64,
     pub bdsky_s: f64,
@@ -2242,6 +2320,7 @@ pub fn parse_mode2_json(s: &str) -> Option<Mode2State> {
                 is_root: c.is_root,
             })
             .collect(),
+        monophyly_clades: w.monophyly_clades,
         bdsky_re: w.bdsky_re,
         bdsky_delta: w.bdsky_delta,
         bdsky_s: w.bdsky_s,
@@ -4794,6 +4873,19 @@ fn mode2_log_prior(m2: &Mode2State, tree: &Tree) -> f64 {
                 }
             };
             lp += c;
+        }
+    }
+    // Inc 17 monophylyConstraintTerm.logProb: a SEPARATE priorTerm INDICATOR — 0 if every constrained clade
+    // is monophyletic under the DATED root, −∞ otherwise (ts/timetree/monophyly.ts logProb).  A correct-root
+    // backstop for the initial state + any path bypassing the candidate filter; with the filter the chain
+    // never leaves the constrained space ⇒ only ever 0 during sampling.  Empty ⇒ skipped ⇒ byte-identical.
+    if !m2.monophyly_clades.is_empty() {
+        let dir = directed_topology(tree, m2.root);
+        for c in &m2.monophyly_clades {
+            if !is_monophyletic_clade(c, &dir, tree) {
+                lp = f64::NEG_INFINITY;
+                break;
+            }
         }
     }
     lp
@@ -9292,12 +9384,17 @@ fn time_valid_slide_move(history: &mut History, cur_ll: &mut f64, child: &mut Me
     let k = if kids[0] == x { kids[1] } else { kids[0] };
     let t_x = *base.node_times.get(&x).unwrap(); // ORIGINAL x age (unchanged by the graft)
     let ik_key = make_branch_key(i, k);
+    // Inc 17 Extension I: the pruned subtree's leaf set (x's side when (j,x) is cut) for the monophyly
+    // candidate filter, computed once + reused for the reverse set (x's subtree is unchanged by the graft).
+    // Empty clades ⇒ graft_keeps_clades returns true unconditionally ⇒ the filter is inert (byte-identical).
+    let clades = &base.monophyly_clades;
+    let x_leaves = if clades.is_empty() { FxHashSet::default() } else { pruned_leaf_set(x, j, &history.tree) };
     // Forward candidate set on the contracted tree T' = merge(i,j,k, delete(j,x)).
     let (hist_j, _hx, _ljx) = delete_branch(history, j, x);
     let tprime = merge_branches(i, j, k, &hist_j);
     let near = |e: &TimeValidEdge, d: &FxHashMap<Node, f64>| d.get(&e.parent).copied().unwrap_or(f64::INFINITY).min(d.get(&e.child).copied().unwrap_or(f64::INFINITY));
     let depths_f = if reach.is_finite() { Some(bfs_node_depths(&history.tree, j)) } else { None };
-    let fwd_set: Vec<TimeValidEdge> = time_valid_edges(&tprime.tree, &base.node_times, root, t_x).into_iter().filter(|e| e.edge != ik_key && depths_f.as_ref().is_none_or(|d| near(e, d) <= reach)).collect();
+    let fwd_set: Vec<TimeValidEdge> = time_valid_edges(&tprime.tree, &base.node_times, root, t_x).into_iter().filter(|e| e.edge != ik_key && depths_f.as_ref().is_none_or(|d| near(e, d) <= reach) && graft_keeps_clades(&tprime.tree, root, x, &x_leaves, e.parent, e.child, clades)).collect();
     if fwd_set.is_empty() {
         return (mt, NEG_INF, false);
     }
@@ -9371,7 +9468,7 @@ fn time_valid_slide_move(history: &mut History, cur_ll: &mut f64, child: &mut Me
     let (hp_j, _, _) = delete_branch(&h_prime, j, x);
     let t_dprime = merge_branches(l, j, n, &hp_j);
     let depths_r = if reach.is_finite() { Some(bfs_node_depths(&h_prime.tree, j)) } else { None };
-    let rev_set: Vec<TimeValidEdge> = time_valid_edges(&t_dprime.tree, &new_times, root, t_x).into_iter().filter(|e| e.edge != ln_key && depths_r.as_ref().is_none_or(|d| near(e, d) <= reach)).collect();
+    let rev_set: Vec<TimeValidEdge> = time_valid_edges(&t_dprime.tree, &new_times, root, t_x).into_iter().filter(|e| e.edge != ln_key && depths_r.as_ref().is_none_or(|d| near(e, d) <= reach) && graft_keeps_clades(&t_dprime.tree, root, x, &x_leaves, e.parent, e.child, clades)).collect();
     // THE reverse-reachability GUARD: the reverse move must be able to return to (i,k).
     if !rev_set.iter().any(|e| e.edge == ik_key) {
         return (mt, NEG_INF, false);
