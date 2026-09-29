@@ -138,24 +138,30 @@ moves query, and (ii) the leading term-op slots in selectMove order.
     [1e-3,10] are never reached in the gate (would need a pathological accept rate) — but the adaptation
     FORMULA + iter-99 timing are validated bit-for-bit by the post-99 migSlide logHRs at N=120 (maxHRΔ=0.00e+0
     requires the adapted σ to match TS).
-16. **Dated topology `timeValidSlide`/`-MTM`** (HEAVY, reuses align engine) — IN PROGRESS. Comprehension
-    (wk8yi1r07) confirmed the KEY non-blocker: **UCLN Mode-2 state already exists** (`Mode2State.clock_rates`/
-    `ucln`/`clock_log_mean`/`clock_log_sd`; `mode2_log_prior` scores per-branch UCLN; clock-rate ops ported).
-    Both moves ARE the DATED branch of the already-ported `reattach_mtm_move` (MT=9): timeValidSlide =
-    `{realign,K:1,pendant:'inherited',attach:'uniform',dated:{reach:∞}}`; timeValidSlideMtm = same with
-    K=pendantTries(4), reach=slideReach(∞). **GROUNDWORK SHIPPED:** `TimeValidEdge` + `time_valid_edges`
-    (port of topology.ts:57-81 — the age-window candidate enumeration, canonical ascending BranchKey) +
-    `bfs_node_depths` (the reach filter, only used when reach finite; default ∞), cargo-pinned
-    (`time_valid_edges_and_bfs`). **REMAINING (the move-core):** the dated wrapper (t_m + 2 ρ-normals +
-    inherit + re-key extra; 5 draws/trial), `score_dated_edge`, a `mode2: Option<(f64,f64)>` param on the
-    SHARED `prune_graft_align_forward` (None ⇒ Mode-1 byte-identical — HIGH BLAST RADIUS, verify the ported
-    reattachMtm/pruneGraft/NNI gates stay green), the `time_valid_slide_move` (mirror `reattach_mtm_move` +
-    time-valid fwd/rev candidate sets + the **reverse-reachability guard** [ik_key ∈ rev_set] + select-taken-
-    even-at-K=1 + logAttach), two BUILTIN step arms (MT 54 mtm / 55 slide, selectMove order after reattachMtm),
-    wire/state (w_time_valid_slide/_mtm, slide_reach, pendant_tries). **Landmines:** carried-CLV fast paths
-    OFF for dated (scorer=None, exact full peel); reverse `t_x` = ORIGINAL x age; `pendant:'inherited'` IGNORED
-    in the dated wrapper; attach β default 1; dated `onHistoryProposed` REFUSED ⇒ hook logHR 0. Anchor: K=1
-    MTM ≡ slide (bit-for-bit). Spec saved (scratchpad/timevalid-spec.md).
+16. **Dated topology `timeValidSlide`/`-MTM`** (HEAVY, reuses align engine) — **DONE (d5579670, maxHRΔ=0.00e+0
+    ×12 gates).** The DATED branch of `reattach_mtm_move`: timeValidSlide = `{realign,K:1,attach:'uniform',
+    dated:{reach:∞}}`; timeValidSlideMtm = K=pendantTries, reach=slideReach. SHIPPED: `dated_wrapper` (5
+    draws/trial: t_m + Box-Muller ρ_mn+ρ_mx, log_q/log_q_tilde windows), `score_dated_edge_exact`
+    (β·scoreCarriedEdgeSub — the EXACT carried logSub, NOT the up-down peel reattach_mtm uses), the `mode2`
+    param on the SHARED `split_and_align`/`prune_graft_align_forward` (None ⇒ Mode-1 byte-identical),
+    `time_valid_slide_move` (fwd/rev time-valid sets + reverse-reachability guard [ik_key∈rev_set] + select-
+    taken-even-at-K=1 + logAttach count-ratio-or-selection), two BUILTIN step arms (MT 54 mtm / 55 slide,
+    selectMove order after reattachMtm), wire/state (w_time_valid_slide/_mtm, slide_reach, pendant_tries),
+    guarded on `m2.ucln`. **★ TWO bit-critical bugs found + fixed** (both = the "protein-6 exact / DNA-4+
+    protein-8 diverge" split): (1) **t_mn FP round-trip** — split_and_align did `t_ln=l_lm+l_mn` then
+    `t_mn=t_ln−l_lm` ≠ l_mn (~1 ULP); TS SampleMidpoint uses the override DIRECTLY. A ULP in t_mn flips a
+    triad-traceback → rng desync → nat divergence. FIX: `sample_midpoint_core(t_mn_override)`, pass l_mn direct.
+    (2) **phi_ln orientation on an empty-ANCESTOR target edge** — `sample_paths` stores (l,n) anc→desc per the
+    PRUNE root i, but `time_valid_edges` orients (l,n) per the DATED root; when they disagree (grafting onto a
+    root-adjacent edge whose parent l is the empty degree-2 root, n=i), phi_ln is TRANSPOSED vs what
+    split_and_align wants (l→n). TS `BranchPaths.get(l,n)` returns l→n regardless (stores canonical). Engine
+    built 6 matches vs an empty node ⇒ logLHPrime=−3.89e9. FIX: reorient phi_ln to l→n (transpose iff
+    `anc(l,n rooted at i)≠l`); NO-OP for reattach_mtm (l=anc always) ⇒ Mode-1 byte-identical. **Gate (§29
+    timeValidSlide/-Mtm):** dated slide over the proven UCLN node-time/rate/Ne moves vs runMCMC — 4 variants
+    (MTM K=2/3, single-try K=1, uniform + likelihood β=1, reach ∞/finite=2) × DNA-4(degree-2 empty-root)/
+    protein-6/protein-8 = 12 tests, N=120, all 0.00e+0, non-vacuous (tvSel 21-24, tvAcc 4-13, topology accepted).
+    **LESSON:** the dated move grafts onto edges (root-adjacent, empty-ancestor, n=i) reattach_mtm's gates never
+    exercise → shared split_and_align latent bugs surface only here; validate the dated matrix.
 17. **Constraint seam** (MED) — candidateFilter applied symmetrically fwd+rev (DB by support-restriction); monophyly + calibration filter.
 18. **FBD sampled-ancestors RJ toggle** (HEAVY, opt-in) — `fbdLogDensitySA` + `SampledAncestorToggleOperator` (branch-dependent draw counts); anchor r=1 ⇒ byte-identical to Inc 7.
 19. **MASCO structured coalescent** (HEAVIEST, riskiest, last) — `mascotLogDensity`, per-interval `expm(Gᵀ·dt)`. **⚠ Two make-or-break: (a) non-reversible expm — verbatim mathjs Padé port (native won't bit-match — surface the perf tension); (b) `extant` Set-insertion order (IndexSet not FxHashSet).** Anchor K=1 ⇒ serial coalescent; K=2 asymmetric + K≥3 gates.
