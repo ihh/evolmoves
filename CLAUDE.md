@@ -375,7 +375,7 @@ Recent landmarks (do **not** re-open these as if open — they are done):
   kappaRange; IUPAC/mixtures; the `minimalRealignEnvelope` opt-in (Part-2, not a CLI-default); burnIn>0
   adaptation; a fixed shared summation order for byte-identical audit parity (→ P3, the runner + native CLI in Rust).
 
-### Rust-port §29 Mode-2 (dated time-tree) — FOUNDATION + Inc 2–16 SHIPPED, all bit-identical 0.00e+0 (2026-09-28)
+### Rust-port §29 Mode-2 (dated time-tree) — FOUNDATION + Inc 2–17 SHIPPED, all bit-identical 0.00e+0 (2026-09-28)
 - Plan/live tracker: `doc/plans/rust-port-mode2.md` (19-increment dependency-ordered); memory
   [[rust-port-mode2-foundation]]. The engine's dated time-tree: `EngineState.mode2` (node ages + per-edge
   clock rates + explicit root); `history.branch_length` DERIVED (`B_n=ρ_n·(t_p−t_n)`), re-derived per move;
@@ -388,7 +388,9 @@ Recent landmarks (do **not** re-open these as if open — they are done):
   uncertainty** (cd6e964c, first ADDITIVE term) + **9 calibration-naive / 10 Heled-Drummond** (monophyly-
   conditioned poly-DP marginal) + **11 BDSKY** (continuity-matched E-recursion) + the four hardest ODEs **12
   BDSIR / 13 PhyDyn / 14 EpiInf / 15 BDMM** (RK4, all first-run bit-identical) + **16 dated-topology
-  timeValidSlide/-Mtm** (d5579670). Gate `engine-logsub-parity` §29: each dated chain vs runMCMC over
+  timeValidSlide/-Mtm** (d5579670) + **17 dated constraint seam** (79b4e3b8: monophyly candidateFilter
+  Extension I, applied symmetrically fwd+rev + a logProb indicator; non-vacuous). Gate `engine-logsub-parity`
+  §29 (300/300): each dated chain vs runMCMC over
   4/6/8-taxon × DNA/protein — **0 selection/accept mismatches, final ages/rates/branch-lengths/topology/MSA +
   sampled prior params BIT-IDENTICAL, maxHRΔ=0.00e+0**.
 - **Inc 16 (dated topology)** = the DATED branch of reattach_mtm: prune degree-3 j → time-valid target edges →
@@ -402,7 +404,7 @@ Recent landmarks (do **not** re-open these as if open — they are done):
   reach ∞/finite) × DNA-4(degree-2 empty-root)/protein-6/8, all 0.00e+0, non-vacuous.
 - Tree-prior/topology slides do NOT adapt at burnIn=0 (guard isBurnIn) ⇒ gated at N=120 (>99) to confirm (EXCEPT
   BDMM migSlide, iter-99 clamp[1e-3,10]); FBD serial-tip sum canonicalised (ascending node-id). Per-increment
-  `-t "§29"` + batched full runs. **NEXT (Inc 17–19):** constraint seam, FBD sampled-ancestors RJ, MASCO
+  `-t "§29"` + batched full runs. **NEXT (Inc 18–19):** FBD sampled-ancestors RJ, MASCO
   (non-reversible expm — bit-match/perf tension, ALERT Ian), Mode-2 under --replica.
 
 ### ⚠ The "EvolMoves mixes topology worse than BAli-Phy" claim is a FALSE ALARM — do NOT re-open (2026-09-24)

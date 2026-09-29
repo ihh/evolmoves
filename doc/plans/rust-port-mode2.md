@@ -162,7 +162,19 @@ moves query, and (ii) the leading term-op slots in selectMove order.
     protein-6/protein-8 = 12 tests, N=120, all 0.00e+0, non-vacuous (tvSel 21-24, tvAcc 4-13, topology accepted).
     **LESSON:** the dated move grafts onto edges (root-adjacent, empty-ancestor, n=i) reattach_mtm's gates never
     exercise → shared split_and_align latent bugs surface only here; validate the dated matrix.
-17. **Constraint seam** (MED) — candidateFilter applied symmetrically fwd+rev (DB by support-restriction); monophyly + calibration filter.
+17. **Constraint seam** (MED) — **DONE (79b4e3b8, maxHRΔ=0.00e+0 ×3 fixtures).** The pluggable
+    attachment-candidate policy (Extension I) for the dated move: a monophyly constraint's candidateFilter
+    (`graft_keeps_clades`, port of ts/timetree/monophyly.ts) applied SYMMETRICALLY to the fwd (tprime) AND
+    rev (t_dprime) time-valid candidate sets — DB by support-restriction — + the term's logProb INDICATOR
+    (−∞ if a clade non-monophyletic under the dated root) folded into `mode2_log_prior`.  Ported
+    `pruned_leaf_set` + `graft_keeps_clades` (collapsed candidate tree: split (l,n) with a fresh super-node
+    j=maxId+1, x a degree-1 super-leaf; per-clade collapse C's x_leaves-members to x; is_monophyletic_clade
+    on the reconstituted clade).  x_leaves computed once + reused for the reverse set.  Wire/state
+    `monophyly_clades: Vec<Vec<Node>>` (resolved leaf node-id sets), `#[serde(default)]` ⇒ empty inert ⇒
+    byte-identical (existing dated gates 300/300 green).  Gate (§29 monophyly): dated timeValidSlideMtm K=2
+    + a cherry constraint vs runMCMC over DNA-4/protein-6/8 — 0.00e+0, constraint HELD, NON-VACUOUS
+    (constrained ≠ unconstrained; the UNCONSTRAINED chain BREAKS the cherry).  Calibration filter is the
+    SAME seam (calibration binds monophyly) — covered by the monophyly candidateFilter.
 18. **FBD sampled-ancestors RJ toggle** (HEAVY, opt-in) — `fbdLogDensitySA` + `SampledAncestorToggleOperator` (branch-dependent draw counts); anchor r=1 ⇒ byte-identical to Inc 7.
 19. **MASCO structured coalescent** (HEAVIEST, riskiest, last) — `mascotLogDensity`, per-interval `expm(Gᵀ·dt)`. **⚠ Two make-or-break: (a) non-reversible expm — verbatim mathjs Padé port (native won't bit-match — surface the perf tension); (b) `extant` Set-insertion order (IndexSet not FxHashSet).** Anchor K=1 ⇒ serial coalescent; K=2 asymmetric + K≥3 gates.
 
