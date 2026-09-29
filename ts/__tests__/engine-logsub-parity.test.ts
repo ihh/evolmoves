@@ -5407,6 +5407,78 @@ describe('§29 (Mode-2 × FBD-SA) — dated FBD r<1 × UCLN chain with the sampl
     expect(saMatch).toBe(true);
     expect(saAcc).toBeGreaterThan(0); // NON-VACUOUS: sa→leaf (or leaf→SA back) actually accepted
   }, 300000);
+
+  // EMPTY-FOSSILS path (review-gate remediation): an ALL-EXTANT (contemporaneous) tree with r<1 + the toggle
+  // has NO fossils (no serial tips, no SAs) ⇒ every toggle selection hits the 1-draw self-reject (fossil-pick
+  // is NOT drawn; only the accept draw is consumed).  This is the toggle's UNIQUELY-accounted RNG path — a
+  // wrong draw-count there would desync the CHAIN rng (the toggle is a term-op drawing directly, not a forked
+  // child), surfacing as mtMismatch/accMismatch on EVERY subsequent move.  So 0 mismatches over N=120 with the
+  // toggle selected repeatedly proves the empty-fossils path consumes exactly 1 draw, matching runMCMC.
+  test('empty-fossils self-reject (all-extant tree, r<1): 1-draw path stays bit-identical + in lockstep', async () => {
+    const cse = CASES[0]; // DNA-4 suffices for this RNG-accounting check
+    const h0 = cse.hist();
+    const rm = cse.rm();
+    const root = canonicalRoot(h0.tree);
+    // ALL leaves EXTANT (age 0) ⇒ no serial tips ⇒ fossils always empty.
+    const times = new Map<number, number>();
+    const assignAge = (n: number): number => {
+      const cached = times.get(n); if (cached !== undefined) return cached;
+      if (degree(n, h0.tree) <= 1) { times.set(n, 0); return 0; }
+      let mx = 0; for (const c of Children(n, h0.tree, root)) mx = Math.max(mx, assignAge(c));
+      const t = mx + 0.5; times.set(n, t); return t;
+    };
+    assignAge(root);
+    for (const n of GetTreeNodes(h0.tree)) if (!times.has(n)) times.set(n, 0);
+    const rates = new Map([...h0.tree].map(bk => [bk, Math.exp(0.15)] as const));
+    const M = 0.15, SIGMA = 0.6, Db = 0.6, PSI0 = 0.5, D0 = 1.0, EPS0 = 0.5, SEED3 = 313233, N3 = 120;
+    const slots = new Map<string, StateSlot>([
+      ['tree.nodeTimes', nodeTimesStateSlot(times)], ['tree.clockRates', clockRatesStateSlot(rates)], ['tree.root', rootStateSlot(root)],
+      ['bd.diversification', { kind: 'RealArray', value: [D0] }], ['bd.turnover', { kind: 'RealArray', value: [EPS0] }],
+      ['fbd.serialRate', { kind: 'RealArray', value: [PSI0] }], ['fbd.sampledAncestors', { kind: 'IntegerArray', value: [] }],
+    ]);
+    const timeMoves: LogTargetTerm = { name: 'tm', stateSchema: [], requiredConstraints: {}, logProb: () => 0, operators: [nodeHeightSlideOp(), timesScalingOp({ logScaleBound: Db }), rootHeightSlideOp({ logScaleBound: Db })], sampleInitial: () => new Map() };
+    const rateMoves: LogTargetTerm = { name: 'rm', stateSchema: [], requiredConstraints: {}, logProb: () => 0, operators: [upDownOp({ logScaleBound: Db, strict: false }), clockRateSlideOp({ logScaleBound: Db }), clockRateSwapOp()], sampleInitial: () => new Map() };
+    const rec: { moveType: string; logHR: number; accepted: boolean }[] = [];
+    const result = await runMCMC(h0, {
+      seed: SEED3, numIterations: N3, params: { sub: rm, indel: INDEL }, betaPower: 1, bandWidth: Infinity, thinning: 1, burnIn: 0, skipSampledHistoriesStorage: true,
+      moveWeights: { treeScale: 0, branchSlide: 0, alignSubtree: 0, alignBranch: 0, alignNode: 0, pruneGraft: 0, pruneGraftAlign: 0, nni: 0, nniAlign: 0, reattachMtm: 0, sliceBranch: 0, slideNode: 0 } as Record<string, number>,
+      resumeExtra: slots,
+      priorTerms: [fbdTerm({ diversificationPriorRate: 1, serialRatePriorRate: 1, samplingFraction: 1, conditionOnSampling: true, rootAgePriorRate: 1, initialDiversification: D0, initialTurnover: EPS0, initialSerialRate: PSI0, initialSigma: 0.3, diversificationWeight: 1, turnoverWeight: 1, serialRateWeight: 1, removalProb: 0.5, sampledAncestorWeight: 3 }), uclnClockTerm({ logMean: M, logSd: SIGMA }), timeMoves, rateMoves],
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      onProposal: (_a: any, _b: any, _i: number, moveType: string, accepted: boolean, _c: any, _d: any, logHR?: number) => { rec.push({ moveType, logHR: logHR ?? -Infinity, accepted }); },
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    } as any);
+    const { q, pi } = qFlatAndPi(rm);
+    const ntArr = [...times.entries()].map(([n, t]) => [n, t]);
+    const crArr = [...rates.entries()].map(([bk, r]) => { const [lo, hi] = parseBranch(bk); return [lo, hi, r]; });
+    const mode2Json = JSON.stringify({
+      root, node_times: ntArr, clock_rates: crArr, tree_prior_kind: 'fbd', ne: 1.0, sample_ne: false, ne_hyper_rate: 1.0,
+      bd_diversification: D0, bd_turnover: EPS0, sample_bd: false, bd_diversification_prior_rate: 1, bd_rho: 1, bd_condition_on_survival: false, bd_root_age_prior_rate: 1,
+      bd_slide_sigma: 0.3, w_bd_diversification_slide: 1, w_bd_turnover_slide: 1,
+      fbd_serial_rate: PSI0, sample_fbd: true, fbd_serial_rate_prior_rate: 1, fbd_condition_on_sampling: true, w_fbd_serial_rate_slide: 1,
+      fbd_removal_prob: 0.5, w_fbd_sa_toggle: 3, fbd_sampled_ancestors: [],
+      clock_log_mean: M, clock_log_sd: SIGMA, w_node_height: 1, w_times_scaling: 1, w_root_height: 1, w_up_down: 1, w_ne_gibbs: 0,
+      time_log_scale_bound: Db, ud_log_scale_bound: Db, ucln: true, clock_rate_log_scale_bound: Db, w_clock_rate_slide: 1, w_clock_rate_swap: 1,
+    });
+    const args = [serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED3, N3, 0, 0, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), mode2Json];
+    const out = JSON.parse(mod.engine_move_chain!(...args)) as { trace: { move_type: number; log_hr: number; accepted: boolean }[]; final_sampled_ancestors?: number[] };
+    const mtName = (t: number) => (t === 0 ? 'treeScale' : t === 1 ? 'branchSlide' : 'termOperator');
+    let maxHR = 0, mtMismatch = 0, accMismatch = 0, saSel = 0;
+    for (let i = 0; i < N3; i++) {
+      if (mtName(out.trace[i].move_type) !== rec[i].moveType) mtMismatch++;
+      if (out.trace[i].accepted !== rec[i].accepted) accMismatch++;
+      if (Number.isFinite(out.trace[i].log_hr) && Number.isFinite(rec[i].logHR)) maxHR = Math.max(maxHR, Math.abs(out.trace[i].log_hr - rec[i].logHR));
+      else if (Number.isFinite(out.trace[i].log_hr) !== Number.isFinite(rec[i].logHR)) accMismatch++;
+      if (out.trace[i].move_type === 56) saSel++;
+    }
+    // eslint-disable-next-line no-console
+    console.log(`[Mode2 FBD-SA empty-fossils] saSel=${saSel} mtMismatch=${mtMismatch} accMismatch=${accMismatch} maxHRΔ=${maxHR.toExponential(2)} finalSA=${JSON.stringify(out.final_sampled_ancestors ?? [])}`);
+    expect(mtMismatch).toBe(0);   // the 1-draw empty-fossils path did NOT desync the chain rng
+    expect(accMismatch).toBe(0);
+    expect(maxHR).toBe(0);
+    expect(saSel).toBeGreaterThan(0); // the toggle was selected (and hit the empty-fossils self-reject)
+    expect((out.final_sampled_ancestors ?? []).length).toBe(0); // no SA ever created (no fossils to flip)
+  }, 300000);
 });
 
 // ============================================================================
