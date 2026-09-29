@@ -3261,7 +3261,7 @@ fn fbd_sa_toggle_move(history: &mut History, cur_ll: &mut f64, rng: &mut Mersenn
     derive_branch_lengths_into(&m2n.node_times, &m2n.clock_rates, &hp.tree, root, &mut hp.branch_length);
     let cur_prior = mode2_log_prior(m2, &history.tree);
     let new_prior = mode2_log_prior(&m2n, &hp.tree);
-    let new_ll = engine_likelihood(&hp, q, pi, lambda, mu, r_frag, sub.mix, table);
+    let new_ll = engine_likelihood(&hp, &SubFactor::Folded { q, pi, mix: sub.mix }, &IndelFactor::Rates { lambda, mu, r: r_frag }, table);
     let log_accept = op_log_hr + (new_ll - *cur_ll) + (new_prior - cur_prior);
     let accept_draw = rng.random().dln();
     let accepted = accept_draw < log_accept && respects_length_cap(&hp, &caps);
@@ -7997,7 +7997,7 @@ fn align_branch_move(
     h_prime.pairwise.insert(bk, state_path_to_pair_align(&phi_mx));
     // Reverse SamplePaths density of phi_mx on the rebuilt history (no draws).
     let log_rev = log_sampled_paths_prob(&[bk], u, &h_prime, &[(bk, phi_mx)], lambda, mu, r_frag);
-    let new_ll = engine_likelihood(&h_prime, q, pi, lambda, mu, r_frag, sub.mix, table);
+    let new_ll = engine_likelihood(&h_prime, &SubFactor::Folded { q, pi, mix: sub.mix }, &IndelFactor::Rates { lambda, mu, r: r_frag }, table);
     // logHR ASSOCIATION matched to TS `ts/mcmc.ts` AlignSubtree (line ~2349): TS does
     // `logHR = logProposalRatio;  logHR += logRev − logFwd + logTargetPrime − logTargetHistory;`
     // i.e. `(log_h2 − log_h1) + (((log_rev − log_fwd) + new_ll) − cur_ll)`.  All summands are already
@@ -8098,7 +8098,7 @@ fn align_node_move(
         (make_branch_key(cn, m), _phi_mc_new),
     ];
     let log_rev = log_sampled_paths_prob(&subtree, a, &h_mx, &post_rebuild, lambda, mu, r_frag);
-    let new_ll = engine_likelihood(&h_mx, q, pi, lambda, mu, r_frag, sub.mix, table);
+    let new_ll = engine_likelihood(&h_mx, &SubFactor::Folded { q, pi, mix: sub.mix }, &IndelFactor::Rates { lambda, mu, r: r_frag }, table);
     let log_proposal_ratio = (log_h2_deg - log_h1_deg) + (log_h2_std - log_h1_std);
     // logHR ASSOCIATION matched to TS AlignSubtree (see align_branch_move): TS assembles
     // `logProposalRatio + (((logRev − logFwd) + logTargetPrime) − logTargetHistory)`.
@@ -8281,7 +8281,7 @@ fn align_subtree_move(
     let post_vec: Vec<(BranchKey, Vec<u8>)> =
         subtree_sorted.iter().map(|&bk| (bk, post_rebuild.get(&bk).cloned().unwrap_or_default())).collect();
     let log_rev = log_sampled_paths_prob(&subtree_sorted, root, &history_prime, &post_vec, lambda, mu, r_frag);
-    let new_ll = engine_likelihood(&history_prime, q, pi, lambda, mu, r_frag, sub.mix, table);
+    let new_ll = engine_likelihood(&history_prime, &SubFactor::Folded { q, pi, mix: sub.mix }, &IndelFactor::Rates { lambda, mu, r: r_frag }, table);
     // logHR ASSOCIATION matched to TS AlignSubtree (see align_branch_move).
     let mut log_hr = log_proposal_ratio + (((log_rev - log_fwd) + new_ll) - *cur_ll);
     if !sum_log_h1.is_finite() || !log_fwd.is_finite() {
@@ -8816,16 +8816,54 @@ fn log_indel_rates_prior(lam: f64, mu: f64, r: f64, h: Option<f64>) -> f64 {
     h.dln() - h * lam + lam.dln() - 2.0 * mu.dln()
 }
 
+/// §A0 Seam 1 — the SUBSTITUTION half of the likelihood target.  `Folded` is the ordinary mixture
+/// generator (`q/π/mix`), scored by `log_sub_history_mix` (bit-identical to the pre-seam call).  A
+/// substitution-override plugin (CAT, RASER, codon-site-ω, branch-ω, MutSel — the TS
+/// `factorOverride('substitution-felsenstein')`) adds an `Override(&dyn SubOverride)` arm here; the
+/// moves keep their raw `q/π` for the PROPOSAL HMM / carried-CLV scorer (the base/scorer generator,
+/// [[align-proposal-base-vs-current-sub]]) while THIS factor scores the TARGET re-score.  Borrows the
+/// caller's slices — no clone, no per-eval alloc.
+enum SubFactor<'a> {
+    Folded { q: &'a [f64], pi: &'a [f64], mix: MixtureCfg },
+    // Override(&'a dyn SubOverride) — added with the first substitution plugin (§A1).
+}
+impl SubFactor<'_> {
+    #[inline]
+    fn log_sub(&self, h: &History, table: &ObsTable) -> f64 {
+        match self {
+            SubFactor::Folded { q, pi, mix } => log_sub_history_mix(h, q, pi, *mix, table),
+        }
+    }
+}
+
+/// §A0 Seam 1 — the INDEL half of the likelihood target.  `Rates` is the ordinary TKF92 per-branch
+/// indel score (bit-identical to the pre-seam call).  An indel-override plugin (Electric Monk ⇒ a
+/// `ConstantZero` arm, MixFrag ⇒ a per-branch pair-HMM — the TS `factorOverride('indel-pairhmm')`)
+/// adds its arm here.
+enum IndelFactor {
+    Rates { lambda: f64, mu: f64, r: f64 },
+    // ConstantZero — added with Electric Monk (the first indel override, §A0 Seam-1 consumer).
+}
+impl IndelFactor {
+    #[inline]
+    fn log_indel(&self, h: &History) -> f64 {
+        match self {
+            IndelFactor::Rates { lambda, mu, r } => log_indel_history(h, *lambda, *mu, *r),
+        }
+    }
+}
+
 /// The LIKELIHOOD only (`logSub + logIndel`) — the quantity the runner CARRIES as `currentLL`
 /// (`ts/mcmc-runner.ts:3967` `evalLL`), SEPARATE from the prior.  This separation is load-bearing
 /// for bit-identity: the runner computes `logHR = op + (newLL − currentLL) + (newPrior − currentPrior)`
 /// so the prior terms cancel to EXACTLY 0 when unchanged (align/topology) and the sampled prior enters
 /// as its own clean delta (param moves).  Folding the prior into the likelihood target — as the old
 /// `engine_full_target` did — loses ~1e-14 in the `(L+P)−(L+P)` catastrophic cancellation.
-fn engine_likelihood(
-    h: &History, q: &[f64], pi: &[f64], lambda: f64, mu: f64, r: f64, mix: MixtureCfg, table: &ObsTable,
-) -> f64 {
-    log_sub_history_mix(h, q, pi, mix, table) + log_indel_history(h, lambda, mu, r)
+///
+/// §A0 Seam 1: dispatches through [`SubFactor`]/[`IndelFactor`] so a plugin can override either half.
+/// The `sub + indel` association (sub first) is the bit-identity contract; preserve it.
+fn engine_likelihood(h: &History, sub: &SubFactor, indel: &IndelFactor, table: &ObsTable) -> f64 {
+    sub.log_sub(h, table) + indel.log_indel(h)
 }
 
 /// GTR prior arguments `(exch, freq, a_rho, b_rho, a_pi)` for [`engine_prior`]; `None` ⇒ no GTR term
@@ -8958,7 +8996,7 @@ fn apply_score_accept(
     for &(bk, nl) in changes {
         h.branch_length.insert(bk, nl);
     }
-    let new_ll = engine_likelihood(h, q, pi, lambda, mu, r, sub.mix, table);
+    let new_ll = engine_likelihood(h, &SubFactor::Folded { q, pi, mix: sub.mix }, &IndelFactor::Rates { lambda, mu, r }, table);
     let new_prior = engine_prior(h, lambda, mu, r, bl_prior_rate, indel_prior_h, sub, gtr, gy94);
     let log_accept = hr + (new_ll - cur_ll) + (new_prior - cur_prior);
     let accept_draw = rng.random().dln();
@@ -9803,7 +9841,7 @@ fn prune_graft_move(
     if accepted {
         *history = bd.h_prime;
         // cur_ll carries the LIKELIHOOD only; the topology logHR already scored bl_prior via reattach_weight.
-        *cur_ll = engine_likelihood(history, q, pi, lambda, mu, r_frag, sub.mix, table);
+        *cur_ll = engine_likelihood(history, &SubFactor::Folded { q, pi, mix: sub.mix }, &IndelFactor::Rates { lambda, mu, r: r_frag }, table);
     }
     (MT, log_a, accepted)
 }
@@ -9944,7 +9982,7 @@ fn reattach_mtm_move(
     if accepted {
         *history = h_prime;
         // cur_ll carries the LIKELIHOOD only; the topology logHR already scored bl_prior via reattach_weight.
-        *cur_ll = engine_likelihood(history, q, pi, lambda, mu, r_frag, sub.mix, table);
+        *cur_ll = engine_likelihood(history, &SubFactor::Folded { q, pi, mix: sub.mix }, &IndelFactor::Rates { lambda, mu, r: r_frag }, table);
     }
     (MT, log_a, accepted)
 }
@@ -10157,7 +10195,7 @@ fn time_valid_slide_move(history: &mut History, cur_ll: &mut f64, child: &mut Me
         mode2.node_times = new_times;
         mode2.clock_rates = new_rates;
         derive_branch_lengths_into(&mode2.node_times, &mode2.clock_rates, &history.tree, root, &mut history.branch_length);
-        *cur_ll = engine_likelihood(history, q, pi, lambda, mu, r_frag, sub.mix, table);
+        *cur_ll = engine_likelihood(history, &SubFactor::Folded { q, pi, mix: sub.mix }, &IndelFactor::Rates { lambda, mu, r: r_frag }, table);
     }
     (mt, log_a, accepted)
 }
@@ -10361,7 +10399,7 @@ fn nni_move_impl(
     if accepted {
         *history = bd.h_prime;
         // cur_ll carries the LIKELIHOOD only; the topology logHR already scored bl_prior via reattach_weight.
-        *cur_ll = engine_likelihood(history, q, pi, lambda, mu, r_frag, sub.mix, table);
+        *cur_ll = engine_likelihood(history, &SubFactor::Folded { q, pi, mix: sub.mix }, &IndelFactor::Rates { lambda, mu, r: r_frag }, table);
     }
     (mt, log_a, accepted)
 }
@@ -10533,7 +10571,7 @@ impl EngineState {
             (None, None) => (q_row_major.to_vec(), pi.to_vec()),
         };
         // cur_ll carries the LIKELIHOOD only (the runner's `currentLL`); the prior is recomputed per move.
-        let cur_ll = engine_likelihood(&history, &q_res, &pi_res, lambda, mu, r, sub.mix, &obs_table);
+        let cur_ll = engine_likelihood(&history, &SubFactor::Folded { q: &q_res, pi: &pi_res, mix: sub.mix }, &IndelFactor::Rates { lambda, mu, r }, &obs_table);
         let caps = CapCfg::from_initial(&history, max_internal_seq_len_ratio, max_seq_length, max_branch_length);
         EngineState {
             history,
@@ -10995,7 +11033,7 @@ impl EngineState {
                 // ⇒ cancel.  Recomputing the (cheap) prior on the RESIDENT state matches the runner's carried
                 // `currentPrior` bit-for-bit.  gtr rides in the prior when a GTR chain co-samples indel.
                 let ga = gtr.as_ref().map(|gm| (gm.exch.as_slice(), gm.freq.as_slice(), gm.a_rho, gm.b_rho, gm.a_pi));
-                let new_ll = engine_likelihood(history, q, pi, nlam, nmu, nr, sub_snap.mix, obs_table);
+                let new_ll = engine_likelihood(history, &SubFactor::Folded { q, pi, mix: sub_snap.mix }, &IndelFactor::Rates { lambda: nlam, mu: nmu, r: nr }, obs_table);
                 let cur_prior = engine_prior(history, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, ga, gy94_args);
                 let new_prior = engine_prior(history, nlam, nmu, nr, *bl_prior_rate, indel_h, sub_snap, ga, gy94_args);
                 let log_accept = op_log_hr + (new_ll - *cur_ll) + (new_prior - cur_prior);
@@ -11029,7 +11067,7 @@ impl EngineState {
                 // logHR = op + (newLL − curLL) + (newPrior − curPrior): a +I slide changes logSub (via the
                 // proposed mix, in newLL) + the Beta prior (in newPrior); gtr/indel/bl cancel.
                 let ga = gtr.as_ref().map(|gm| (gm.exch.as_slice(), gm.freq.as_slice(), gm.a_rho, gm.b_rho, gm.a_pi));
-                let new_ll = engine_likelihood(history, q, pi, *lambda, *mu, *r, new_sub.mix, obs_table);
+                let new_ll = engine_likelihood(history, &SubFactor::Folded { q, pi, mix: new_sub.mix }, &IndelFactor::Rates { lambda: *lambda, mu: *mu, r: *r }, obs_table);
                 let cur_prior = engine_prior(history, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, ga, gy94_args);
                 let new_prior = engine_prior(history, *lambda, *mu, *r, *bl_prior_rate, indel_h, new_sub, ga, gy94_args);
                 let log_accept = op_log_hr + (new_ll - *cur_ll) + (new_prior - cur_prior);
@@ -11056,7 +11094,7 @@ impl EngineState {
                 // logHR = op + (newLL − curLL) + (newPrior − curPrior): a +Γ slide changes logSub (via the
                 // proposed mix) + the Exp(α) prior; gtr/indel/bl cancel.
                 let ga = gtr.as_ref().map(|gm| (gm.exch.as_slice(), gm.freq.as_slice(), gm.a_rho, gm.b_rho, gm.a_pi));
-                let new_ll = engine_likelihood(history, q, pi, *lambda, *mu, *r, new_sub.mix, obs_table);
+                let new_ll = engine_likelihood(history, &SubFactor::Folded { q, pi, mix: new_sub.mix }, &IndelFactor::Rates { lambda: *lambda, mu: *mu, r: *r }, obs_table);
                 let cur_prior = engine_prior(history, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, ga, gy94_args);
                 let new_prior = engine_prior(history, *lambda, *mu, *r, *bl_prior_rate, indel_h, new_sub, ga, gy94_args);
                 let log_accept = op_log_hr + (new_ll - *cur_ll) + (new_prior - cur_prior);
@@ -11096,7 +11134,7 @@ impl EngineState {
                 // cancels, the exch Gamma part is the delta) — the same value the old separate prior_delta
                 // gave, now grouped exactly like the runner's sumPrior differencing (+I/+Γ sub-prior, if the
                 // GTR chain co-samples a mixture, cancels too — but is summed into both to match TS rounding).
-                let new_ll = engine_likelihood(history, &q_prime, pi, *lambda, *mu, *r, sub_snap.mix, obs_table);
+                let new_ll = engine_likelihood(history, &SubFactor::Folded { q: &q_prime, pi, mix: sub_snap.mix }, &IndelFactor::Rates { lambda: *lambda, mu: *mu, r: *r }, obs_table);
                 let cur_prior = engine_prior(history, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, Some((&gm.exch, &gm.freq, a_rho, b_rho, gm.a_pi)), None);
                 let new_prior = engine_prior(history, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, Some((&exch_new, &gm.freq, a_rho, b_rho, gm.a_pi)), None);
                 let log_accept = op_log_hr + (new_ll - *cur_ll) + (new_prior - cur_prior);
@@ -11134,7 +11172,7 @@ impl EngineState {
                 // logHR = op + (newLL − curLL) + (newPrior − curPrior).  newLL uses Q'/π' (new freq); the GTR
                 // Gamma+Dirichlet prior rides in engine_prior (exch unchanged ⇒ its Gamma part cancels, the
                 // freq Dirichlet part is the delta) — grouped exactly like the runner's sumPrior differencing.
-                let new_ll = engine_likelihood(history, &q_prime, &pi_new, *lambda, *mu, *r, sub_snap.mix, obs_table);
+                let new_ll = engine_likelihood(history, &SubFactor::Folded { q: &q_prime, pi: &pi_new, mix: sub_snap.mix }, &IndelFactor::Rates { lambda: *lambda, mu: *mu, r: *r }, obs_table);
                 let cur_prior = engine_prior(history, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, Some((gm.exch.as_slice(), pi.as_slice(), gm.a_rho, gm.b_rho, a_pi)), None);
                 let new_prior = engine_prior(history, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, Some((gm.exch.as_slice(), pi_new.as_slice(), gm.a_rho, gm.b_rho, a_pi)), None);
                 let log_accept = op_log_hr + (new_ll - *cur_ll) + (new_prior - cur_prior);
@@ -11173,7 +11211,7 @@ impl EngineState {
                 // ω Gamma prior (in newPrior) change; gtr is None (mutually exclusive), indel/+I/+Γ/bl cancel.
                 let gy_cur: Gy94PriorArgs = Some((cur_omega, gy.kappa, gy.omega_shape, gy.omega_rate, gy.kappa_shape, gy.kappa_rate, gy.sample_kappa));
                 let gy_new: Gy94PriorArgs = Some((new_omega, gy.kappa, gy.omega_shape, gy.omega_rate, gy.kappa_shape, gy.kappa_rate, gy.sample_kappa));
-                let new_ll = engine_likelihood(history, &q_prime, pi, *lambda, *mu, *r, sub_snap.mix, obs_table);
+                let new_ll = engine_likelihood(history, &SubFactor::Folded { q: &q_prime, pi, mix: sub_snap.mix }, &IndelFactor::Rates { lambda: *lambda, mu: *mu, r: *r }, obs_table);
                 let cur_prior = engine_prior(history, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, None, gy_cur);
                 let new_prior = engine_prior(history, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, None, gy_new);
                 let log_accept = op_log_hr + (new_ll - *cur_ll) + (new_prior - cur_prior);
@@ -11201,7 +11239,7 @@ impl EngineState {
                         .expect("gy94 kappaSlide codon matrix build");
                 let gy_cur: Gy94PriorArgs = Some((gy.omega, cur_kappa, gy.omega_shape, gy.omega_rate, gy.kappa_shape, gy.kappa_rate, gy.sample_kappa));
                 let gy_new: Gy94PriorArgs = Some((gy.omega, new_kappa, gy.omega_shape, gy.omega_rate, gy.kappa_shape, gy.kappa_rate, gy.sample_kappa));
-                let new_ll = engine_likelihood(history, &q_prime, pi, *lambda, *mu, *r, sub_snap.mix, obs_table);
+                let new_ll = engine_likelihood(history, &SubFactor::Folded { q: &q_prime, pi, mix: sub_snap.mix }, &IndelFactor::Rates { lambda: *lambda, mu: *mu, r: *r }, obs_table);
                 let cur_prior = engine_prior(history, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, None, gy_cur);
                 let new_prior = engine_prior(history, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, None, gy_new);
                 let log_accept = op_log_hr + (new_ll - *cur_ll) + (new_prior - cur_prior);
@@ -11438,7 +11476,7 @@ impl EngineState {
                     let cur_prior = mode2_log_prior(&m2, &history.tree);
                     derive_branch_lengths_into(&m2_new.node_times, &m2_new.clock_rates, &history.tree, tree_root, &mut history.branch_length);
                     let new_prior = mode2_log_prior(&m2_new, &history.tree);
-                    let new_ll = engine_likelihood(history, q, pi, *lambda, *mu, *r, sub_snap.mix, obs_table);
+                    let new_ll = engine_likelihood(history, &SubFactor::Folded { q, pi, mix: sub_snap.mix }, &IndelFactor::Rates { lambda: *lambda, mu: *mu, r: *r }, obs_table);
                     let log_accept = (new_ll - *cur_ll) + (new_prior - cur_prior); // op_log_hr = 0 (symmetric)
                     let accept_draw = rng.random().dln();
                     let accepted = accept_draw < log_accept && respects_length_cap(history, &caps);
@@ -12001,7 +12039,7 @@ impl EngineState {
                     // borrow: history.tree immut + history.branch_length mut).
                     derive_branch_lengths_into(&m2_new.node_times, &m2_new.clock_rates, &history.tree, tree_root, &mut history.branch_length);
                     let new_prior = mode2_log_prior(&m2_new, &history.tree);
-                    let new_ll = engine_likelihood(history, q, pi, *lambda, *mu, *r, sub_snap.mix, obs_table);
+                    let new_ll = engine_likelihood(history, &SubFactor::Folded { q, pi, mix: sub_snap.mix }, &IndelFactor::Rates { lambda: *lambda, mu: *mu, r: *r }, obs_table);
                     let log_accept = op_log_hr + (new_ll - *cur_ll) + (new_prior - cur_prior);
                     let accept_draw = rng.random().dln();
                     let accepted = accept_draw < log_accept && respects_length_cap(history, &caps);
