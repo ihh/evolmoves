@@ -4155,6 +4155,11 @@ describe('§29 (Mode-2 × timeValidSlide/-Mtm) — dated-topology slide over UCL
     { label: 'timeValidSlide K=1 uniform (reach ∞)', mtm: false, K: 1, reach: Infinity, beta: 0 },
     { label: 'timeValidSlideMtm K=2 likelihood β=1 (reach ∞)', mtm: true, K: 2, reach: Infinity, beta: 1 },
     { label: 'timeValidSlideMtm K=3 uniform (reach=2 — finite reach filter)', mtm: true, K: 3, reach: 2, beta: 0 },
+    // Review-gate additions: likelihood attach × a FINITE-reach-pruned candidate set (the reach-restricted
+    // score/selection alignment — distinct from both the reach=∞ likelihood path and the finite-reach uniform
+    // path); and timeValidSlide (K=1) × likelihood attach (both production-reachable via reattachAttach:'likelihood').
+    { label: 'timeValidSlideMtm K=3 likelihood β=1 (reach=2 — likelihood × finite reach)', mtm: true, K: 3, reach: 2, beta: 1 },
+    { label: 'timeValidSlide K=1 likelihood β=1 (reach ∞)', mtm: false, K: 1, reach: Infinity, beta: 1 },
   ];
 
   for (const V of VARIANTS) {
@@ -4274,6 +4279,29 @@ describe('§29 (Mode-2 × timeValidSlide/-Mtm) — dated-topology slide over UCL
       }, 300000);
     }
   }
+
+  // Faithful-port reject-parity: TS runMCMC THROWS when a timeValidSlide/-Mtm weight is set without a UCLN
+  // clock (only uclnClockTerm carries clockHyper); the engine must REFUSE the same config (panic at
+  // parse_mode2_json), not silently zero the weight and run a differently-weighted chain.  Unreachable via
+  // the CLI (which refuses it) but a faithful-port guard (the §27c non-reversible-Q release-gate pattern).
+  test('strict-clock (ucln:false) + a timeValidSlide weight is REFUSED (matches TS runMCMC throw)', () => {
+    const cse = CASES[0];
+    const h0 = cse.hist();
+    const { root, times, rates } = datedSlots(h0);
+    const { q, pi } = qFlatAndPi(cse.rm());
+    const ntArr = [...times.entries()].map(([n, t]) => [n, t]);
+    const crArr = [...rates.entries()].map(([bk, r]) => { const [lo, hi] = parseBranch(bk); return [lo, hi, r]; });
+    const strictMode2 = JSON.stringify({
+      root, node_times: ntArr, clock_rates: crArr, ne: NE0, sample_ne: true, ne_hyper_rate: NE_RATE,
+      clock_log_mean: M, clock_log_sd: SIGMA, w_up_down: 1,
+      ucln: false,                    // STRICT clock ⇒ TS has no clockHyper ⇒ runMCMC throws for a dated-topology weight
+      w_time_valid_slide_mtm: STAR,   // …yet a dated-topology weight is set
+    });
+    const args = [serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, 10,
+      0, 0, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '',
+      new Uint32Array(0), new Uint32Array(0), strictMode2];
+    expect(() => mod.engine_move_chain!(...args)).toThrow();
+  });
 });
 
 // ============================================================================

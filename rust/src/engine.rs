@@ -2148,6 +2148,14 @@ pub fn parse_mode2_json(s: &str) -> Option<Mode2State> {
     for &(a, b, rate) in &w.clock_rates {
         clock_rates.insert(make_branch_key(a, b), rate);
     }
+    // Reproduce TS runMCMC's setup-time refusal (ts/mcmc-runner.ts ~4146): timeValidSlide/-Mtm require a
+    // UCLN clock (only uclnClockTerm carries clockHyper; strictClockTerm does not).  TS THROWS when a
+    // dated-topology weight is set without UCLN; the engine must refuse the same config (not silently zero
+    // the weight and run a differently-weighted chain).  Unreachable via the CLI (which refuses it) but a
+    // faithful-port guard, matching the §27c non-reversible-Q release-gate pattern.
+    if !w.ucln && (w.w_time_valid_slide > 0.0 || w.w_time_valid_slide_mtm > 0.0) {
+        panic!("timeValidSlide/timeValidSlideMtm require a UCLN clock (uclnClockTerm); got a strict clock — refuse (matches TS runMCMC)");
+    }
     Some(Mode2State {
         root: w.root,
         tree_prior_kind: w.tree_prior_kind,
@@ -6228,8 +6236,14 @@ fn prune_graft_align_forward(
     // `time_valid_edges` orients (l,n) per the DATED root, which may disagree with the prune root `i` —
     // reorient to l→n.  For `reattach_mtm` (candidates oriented per `i`) `anc==l` always ⇒ no-op.
     let phi_ln_stored = sampled.get(&make_branch_key(l, n)).unwrap().clone();
-    let dir_i = directed_topology(&history.tree, i);
-    let phi_ln = if anc(l.min(n), l.max(n), &dir_i) == l { phi_ln_stored } else { transpose_smide_state_path(&phi_ln_stored) };
+    // Reorient to l→n ONLY in the DATED case (mode2.is_some()): Mode-1 callers (reattach_mtm/nni/align)
+    // orient (l,n) per the SAME root `i` sample_paths uses ⇒ anc==l always ⇒ a proven no-op, so skip the
+    // O(N) BFS entirely there.  Dated (time_valid_edges orients per the dated root) can disagree ⇒ transpose.
+    let phi_ln = if mode2.is_none() || anc(l.min(n), l.max(n), &directed_topology(&history.tree, i)) == l {
+        phi_ln_stored
+    } else {
+        transpose_smide_state_path(&phi_ln_stored)
+    };
     // SplitAndAlign: insert m on (l,n) + re-sample the pendant (m,x).  Returns the two midpoint paths,
     // the pendant path, h', and (logProbSplit=mid+align, logProbMidFwd=mid, logProbAlignFwd=align).
     let (phi_lm, phi_mn, phi_mx, h_prime, log_prob_split, log_prob_mid_fwd, log_prob_align_fwd) =
@@ -9216,8 +9230,12 @@ fn dated_wrapper(times: &FxHashMap<Node, f64>, rates: &FxHashMap<BranchKey, f64>
     let lo = t_x.max(t_bot);
     let window = t_top - lo;
     let t_m = lo + child.random() * window; // DRAW 1
-    let rho_mn = (cm + cs * sample_normal(child)).dexp(); // DRAWS 2,3
-    let rho_mx = (cm + cs * sample_normal(child)).dexp(); // DRAWS 4,5
+    // ρ_mn/ρ_mx from the UCLN marginal exp(M+σ·N).  Use `standard_normal` (resample-until-u>0), NOT
+    // `sample_normal` (the indel Box-Muller that CLAMPS u1 to 1e-300 with no resample): TS makeDatedWrapper
+    // draws via `standardNormal`, and the two diverge on a u==0 first draw (~1/2^32, reachable) — both the
+    // VALUE and the rng draw-count differ.  Matches the undated pendant (log_normal_multiplier_sample).
+    let rho_mn = (cm + cs * standard_normal(&mut || child.random())).dexp(); // DRAWS 2,3 (resample if u≤0)
+    let rho_mx = (cm + cs * standard_normal(&mut || child.random())).dexp(); // DRAWS 4,5
     let rho_lm = *rates.get(&make_branch_key(ll, nn)).unwrap(); // inherit ρ_ln
     let rho_ik = *rates.get(&make_branch_key(ii, jj)).unwrap(); // inherit ρ_ij
     let (t_ii, t_kk) = (*times.get(&ii).unwrap(), *times.get(&kk).unwrap());
