@@ -70,6 +70,14 @@ moves query, and (ii) the leading term-op slots in selectMove order.
     R0/γ/origin(/N) + ages/rates/branch-lengths bit-identical, R0/origin slides moved (arms 42/44 + 45 fired).
     origin pre-seeded valid-by-construction (rootAge·1.5+2); subSteps threaded to BOTH wire+term (the BDSIR
     lesson). Comprehension workflow w7wvdhzx1.
+    **Adversarial review (wuwr79ew9) — 1 CONFIRMED test-gap, 0 bit-divergences; resolved:** the
+    `sample_phydyn=false` dispatch else-branch (the phydynTermFixed-equivalent: density + origin-Exp, no
+    R0/γ/N priors) was never bit-checked vs TS — added a **fixed-term (unsampled)** gate variant
+    (`phydynTermFixed`, node/clock moves only, no PhyDyn slides) that recomputes the fixed-branch density in
+    every node/clock move's logHR: maxHRΔ=0.00e+0 across 4/6/8×DNA/protein. **Proactively closed the SYMMETRIC
+    BDSIR hole** (the `sample_bdsir=false` bdsirTermFixed else-branch, unflagged but identical) with the same
+    fixed-term variant (also 0.00e+0). Both are non-production branches (--phydyn/--bdsir always yield the
+    sampled term) but real untested-vs-TS ported code under faithful-port.
 14. **EpiInf** (HEAVY, master-eq RK4) — `integrateEpiinfEQ`; anchor L=1,ρ=0⇒BDSKY, ρ=1⇒FBD. (Density-dependent SIS/SIR particle-filter DEFERRED.)
 15. **BDMM** (HEAVY, coupled E+g RK4 — hardest ODE) — cubic interp, log-rescale, forward `+Σm_ij g_j`, `PositiveVectorSlide`, leaf-deme. Anchor L=1 ⇒ const-Re, K=1 ⇒ BDSKY. **Asymmetric migration in the gate.**
 16. **Dated topology `timeValidSlide`/`-MTM`** (HEAVY, reuses align engine) — BUILTIN CoreMoves; requires UCLN (clockHyper); `timeValidEdges` ascending-BranchKey; dated fwd/rev blocks (5 draws/candidate), reverse-reachability guard; fast paths disabled. Anchor K=1 MTM ≡ slide.

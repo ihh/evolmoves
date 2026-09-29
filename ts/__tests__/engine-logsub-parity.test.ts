@@ -41,8 +41,8 @@ import { growthCoalescentExpTerm, growthCoalescentLogisticTerm } from '../timetr
 import { birthDeathTerm } from '../timetree/birth-death';
 import { fbdTerm } from '../timetree/fbd';
 import { bdskyTerm } from '../timetree/bdsky';
-import { bdsirTerm } from '../timetree/bdsir';
-import { phydynTerm } from '../timetree/phydyn';
+import { bdsirTerm, bdsirTermFixed } from '../timetree/bdsir';
+import { phydynTerm, phydynTermFixed } from '../timetree/phydyn';
 import { tipDatePriorTerm } from '../timetree/tip-dates';
 import { nodeAgeCalibrationTerm } from '../timetree/calibration';
 import { strictClockTerm, uclnClockTerm } from '../timetree/clocks';
@@ -5526,8 +5526,11 @@ describe('§29 (Mode-2 × BDSIR) — dated birth-death-SIR×strict chain (L=5, R
   // BDSIR review test-gaps (sampled-N + non-default-subSteps parity).  ASSERTS maxHRΔ EXACTLY 0 (not <1e-9)
   // per the canary discipline: the SIR path is bit-identical, so a future ~1e-14 RK4/interp regression must fail.
   const VARIANTS = [
-    { label: 'fixed-N', sampleN: false, subSteps: -1, nLogSd: 1 },
-    { label: 'sampled-N + subSteps=800', sampleN: true, subSteps: 800, nLogSd: 0.7 },
+    { label: 'fixed-N', sampleN: false, subSteps: -1, nLogSd: 1, fixed: false },
+    { label: 'sampled-N + subSteps=800', sampleN: true, subSteps: 800, nLogSd: 0.7, fixed: false },
+    // The UNSAMPLED dispatch branch (bdsirTermFixed-equivalent: density + rootAge-Exp, no R0/δ/N priors),
+    // exercised via node/clock moves whose logHR recomputes the fixed-branch density (no BDSIR slides).
+    { label: 'fixed-term (unsampled)', sampleN: false, subSteps: -1, nLogSd: 1, fixed: true },
   ];
   for (const V of VARIANTS) {
   for (const cse of CASES) {
@@ -5539,11 +5542,14 @@ describe('§29 (Mode-2 × BDSIR) — dated birth-death-SIR×strict chain (L=5, R
         ['tree.nodeTimes', nodeTimesStateSlot(times)],
         ['tree.clockRates', clockRatesStateSlot(rates)],
         ['tree.root', rootStateSlot(root)],
-        ['bdsir.R0', { kind: 'RealArray', value: [R0_0] }],
-        ['bdsir.delta', { kind: 'RealArray', value: [DELTA0] }],
-        ['bdsir.s', { kind: 'RealArray', value: [S0] }],
       ]);
-      if (V.sampleN) slots.set('bdsir.N', { kind: 'RealArray', value: [NPOP] });
+      if (!V.fixed) {
+        // The SAMPLED term owns bdsir.R0/δ/s slots; the FIXED term takes them as constant args.
+        slots.set('bdsir.R0', { kind: 'RealArray', value: [R0_0] });
+        slots.set('bdsir.delta', { kind: 'RealArray', value: [DELTA0] });
+        slots.set('bdsir.s', { kind: 'RealArray', value: [S0] });
+        if (V.sampleN) slots.set('bdsir.N', { kind: 'RealArray', value: [NPOP] });
+      }
       const moves: LogTargetTerm = {
         name: 'm2moves', stateSchema: [], requiredConstraints: {}, logProb: () => 0,
         operators: [nodeHeightSlideOp(), timesScalingOp({ logScaleBound: D }), rootHeightSlideOp({ logScaleBound: D }), upDownOp({ logScaleBound: D, strict: true })],
@@ -5558,7 +5564,9 @@ describe('§29 (Mode-2 × BDSIR) — dated birth-death-SIR×strict chain (L=5, R
         priorTerms: [
           // nPriorLogMean OMITTED ⇒ TS derives nLogMean = log(populationSize); the wire passes that derived
           // value explicitly (what a faithful CLI wire-builder computes), so the N-density mean is bit-checked.
-          bdsirTerm({ intervals: L, samplingFraction: RHO, conditionOnSampling: true, r0PriorLogMean: R0_LM, r0PriorLogSd: R0_LSD, deltaPriorRate: DELTA_RATE, rootAgePriorRate: ROOT_RATE, initialR0: R0_0, initialDelta: DELTA0, initialS: S0, initialSigma: SLIDE_SIGMA, r0Weight: 1, deltaWeight: 1, sWeight: 1, populationSize: NPOP, sampleN: V.sampleN, subSteps: V.subSteps === -1 ? undefined : V.subSteps, ...(V.sampleN ? { nWeight: 1, nPriorLogSd: V.nLogSd } : {}) }),
+          V.fixed
+            ? bdsirTermFixed(R0_0, DELTA0, S0, NPOP, { intervals: L, samplingFraction: RHO, conditionOnSampling: true, rootAgePriorRate: ROOT_RATE })
+            : bdsirTerm({ intervals: L, samplingFraction: RHO, conditionOnSampling: true, r0PriorLogMean: R0_LM, r0PriorLogSd: R0_LSD, deltaPriorRate: DELTA_RATE, rootAgePriorRate: ROOT_RATE, initialR0: R0_0, initialDelta: DELTA0, initialS: S0, initialSigma: SLIDE_SIGMA, r0Weight: 1, deltaWeight: 1, sWeight: 1, populationSize: NPOP, sampleN: V.sampleN, subSteps: V.subSteps === -1 ? undefined : V.subSteps, ...(V.sampleN ? { nWeight: 1, nPriorLogSd: V.nLogSd } : {}) }),
           strictClockTerm({ logMean: M, logSd: SIGMA }), moves,
         ],
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -5574,7 +5582,7 @@ describe('§29 (Mode-2 × BDSIR) — dated birth-death-SIR×strict chain (L=5, R
         clock_log_mean: M, clock_log_sd: SIGMA, w_node_height: 1, w_times_scaling: 1, w_root_height: 1, w_up_down: 1, w_ne_gibbs: 0,
         time_log_scale_bound: D, ud_log_scale_bound: D, ucln: false,
         tree_prior_kind: 'bdsir',
-        bdsir_r0: R0_0, bdsir_delta: DELTA0, bdsir_s: S0, bdsir_n: NPOP, sample_bdsir: true, sample_bdsir_n: V.sampleN,
+        bdsir_r0: R0_0, bdsir_delta: DELTA0, bdsir_s: S0, bdsir_n: NPOP, sample_bdsir: !V.fixed, sample_bdsir_n: V.sampleN,
         bdsir_intervals: L, bdsir_rho: RHO, bdsir_condition_on_sampling: true, bdsir_substeps: V.subSteps,
         bdsir_r0_log_mean: R0_LM, bdsir_r0_log_sd: R0_LSD, bdsir_delta_prior_rate: DELTA_RATE,
         bdsir_n_log_mean: Math.log(NPOP), bdsir_n_log_sd: V.sampleN ? V.nLogSd : 1, bdsir_root_age_prior_rate: ROOT_RATE, bdsir_slide_sigma: SLIDE_SIGMA,
@@ -5596,9 +5604,10 @@ describe('§29 (Mode-2 × BDSIR) — dated birth-death-SIR×strict chain (L=5, R
       }
       const tsNodeTimes = nodeTimesFromState(result.finalExtra)!;
       const tsClockRates = clockRatesFromState(result.finalExtra)!;
-      const tsR0 = (result.finalExtra.get('bdsir.R0') as { value: number[] }).value[0];
-      const tsDelta = (result.finalExtra.get('bdsir.delta') as { value: number[] }).value[0];
-      const tsS = (result.finalExtra.get('bdsir.s') as { value: number[] }).value[0];
+      // The FIXED term owns no slots — R0/δ/s are constant args, echoed by the engine's readout.
+      const tsR0 = V.fixed ? R0_0 : (result.finalExtra.get('bdsir.R0') as { value: number[] }).value[0];
+      const tsDelta = V.fixed ? DELTA0 : (result.finalExtra.get('bdsir.delta') as { value: number[] }).value[0];
+      const tsS = V.fixed ? S0 : (result.finalExtra.get('bdsir.s') as { value: number[] }).value[0];
       let ntMismatch = 0; for (const [n, t] of out.final_node_times!) if (tsNodeTimes.get(n) !== t) ntMismatch++;
       let crMismatch = 0; for (const [lo, hi, r] of out.final_clock_rates!) if (tsClockRates.get(makeBranchKey(lo, hi)) !== r) crMismatch++;
       let paramMismatch = 0;
@@ -5619,7 +5628,8 @@ describe('§29 (Mode-2 × BDSIR) — dated birth-death-SIR×strict chain (L=5, R
       console.log(`[Mode2 BDSIR ${cse.name} ${V.label}] N=${N} accepted=${nAcc} codes=${JSON.stringify(codeCounts)} mtMismatch=${mtMismatch} accMismatch=${accMismatch} maxHRΔ=${maxHR.toExponential(2)} ntMismatch=${ntMismatch} crMismatch=${crMismatch} paramMismatch=${paramMismatch} blMismatch=${blMismatch} r0Moved=${r0Moved}${V.sampleN ? ` code41=${code41} nMoved=${nMoved} tsN=${tsN.toFixed(2)}` : ''} tsR0=${tsR0.toFixed(4)} tsDelta=${tsDelta.toFixed(4)} tsS=${tsS.toFixed(4)}`);
       expect(mtMismatch).toBe(0); expect(accMismatch).toBe(0); expect(maxHR).toBe(0);
       expect(ntMismatch).toBe(0); expect(crMismatch).toBe(0); expect(paramMismatch).toBe(0); expect(blMismatch).toBe(0);
-      expect(nAcc).toBeGreaterThan(0); expect(r0Moved).toBe(true);
+      expect(nAcc).toBeGreaterThan(0);
+      if (!V.fixed) expect(r0Moved).toBe(true);
       if (V.sampleN) { expect(code41).toBe(true); expect(nMoved).toBe(true); }
     });
   }
@@ -5662,8 +5672,11 @@ describe('§29 (Mode-2 × PhyDyn) — dated SIR-coalescent×strict chain (RK4-pi
     return { root, times, rates };
   }
   const VARIANTS = [
-    { label: 'fixed-N + auto-substeps', sampleN: false, subSteps: -1 },
-    { label: 'sampled-N + subSteps=1500', sampleN: true, subSteps: 1500 },
+    { label: 'fixed-N + auto-substeps', sampleN: false, subSteps: -1, fixed: false },
+    { label: 'sampled-N + subSteps=1500', sampleN: true, subSteps: 1500, fixed: false },
+    // The UNSAMPLED dispatch branch (phydynTermFixed-equivalent: density + origin-Exp, no R0/γ/N priors),
+    // exercised via node/clock moves whose logHR recomputes the fixed-branch density (no PhyDyn slides).
+    { label: 'fixed-term (unsampled)', sampleN: false, subSteps: -1, fixed: true },
   ];
   for (const V of VARIANTS) {
   for (const cse of CASES) {
@@ -5677,11 +5690,14 @@ describe('§29 (Mode-2 × PhyDyn) — dated SIR-coalescent×strict chain (RK4-pi
         ['tree.nodeTimes', nodeTimesStateSlot(times)],
         ['tree.clockRates', clockRatesStateSlot(rates)],
         ['tree.root', rootStateSlot(root)],
-        ['phydyn.R0', { kind: 'RealArray', value: [R0_0] }],
-        ['phydyn.gamma', { kind: 'RealArray', value: [GAMMA0] }],
-        ['phydyn.origin', { kind: 'RealArray', value: [origin] }],
       ]);
-      if (V.sampleN) slots.set('phydyn.N', { kind: 'RealArray', value: [NPOP] });
+      if (!V.fixed) {
+        // The SAMPLED term owns phydyn.R0/γ/origin slots; the FIXED term takes them as constant args.
+        slots.set('phydyn.R0', { kind: 'RealArray', value: [R0_0] });
+        slots.set('phydyn.gamma', { kind: 'RealArray', value: [GAMMA0] });
+        slots.set('phydyn.origin', { kind: 'RealArray', value: [origin] });
+        if (V.sampleN) slots.set('phydyn.N', { kind: 'RealArray', value: [NPOP] });
+      }
       const moves: LogTargetTerm = {
         name: 'm2moves', stateSchema: [], requiredConstraints: {}, logProb: () => 0,
         operators: [nodeHeightSlideOp(), timesScalingOp({ logScaleBound: D }), rootHeightSlideOp({ logScaleBound: D }), upDownOp({ logScaleBound: D, strict: true })],
@@ -5694,7 +5710,9 @@ describe('§29 (Mode-2 × PhyDyn) — dated SIR-coalescent×strict chain (RK4-pi
         moveWeights: { treeScale: 0, branchSlide: 0, alignSubtree: 0, alignBranch: 0, alignNode: 0, pruneGraft: 0, pruneGraftAlign: 0, nni: 0, nniAlign: 0, reattachMtm: 0, sliceBranch: 0, slideNode: 0 } as Record<string, number>,
         resumeExtra: slots,
         priorTerms: [
-          phydynTerm({ initialR0: R0_0, initialGamma: GAMMA0, initialOrigin: origin, populationSize: NPOP, sampleN: V.sampleN, r0PriorLogMean: R0_LM, r0PriorLogSd: R0_LSD, gammaPriorRate: GAMMA_RATE, originPriorRate: ORIGIN_RATE, r0Weight: 1, gammaWeight: 1, originWeight: 1, initialSigma: SLIDE_SIGMA, subSteps: V.subSteps === -1 ? undefined : V.subSteps, ...(V.sampleN ? { nWeight: 1, nPriorLogSd: N_LSD } : {}) }),
+          V.fixed
+            ? phydynTermFixed(R0_0, GAMMA0, NPOP, origin, { originPriorRate: ORIGIN_RATE })
+            : phydynTerm({ initialR0: R0_0, initialGamma: GAMMA0, initialOrigin: origin, populationSize: NPOP, sampleN: V.sampleN, r0PriorLogMean: R0_LM, r0PriorLogSd: R0_LSD, gammaPriorRate: GAMMA_RATE, originPriorRate: ORIGIN_RATE, r0Weight: 1, gammaWeight: 1, originWeight: 1, initialSigma: SLIDE_SIGMA, subSteps: V.subSteps === -1 ? undefined : V.subSteps, ...(V.sampleN ? { nWeight: 1, nPriorLogSd: N_LSD } : {}) }),
           strictClockTerm({ logMean: M, logSd: SIGMA }), moves,
         ],
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -5711,7 +5729,7 @@ describe('§29 (Mode-2 × PhyDyn) — dated SIR-coalescent×strict chain (RK4-pi
         time_log_scale_bound: D, ud_log_scale_bound: D, ucln: false,
         tree_prior_kind: 'phydyn',
         phydyn_r0: R0_0, phydyn_gamma: GAMMA0, phydyn_origin: origin, phydyn_n: NPOP,
-        sample_phydyn: true, sample_phydyn_n: V.sampleN, phydyn_substeps: V.subSteps,
+        sample_phydyn: !V.fixed, sample_phydyn_n: V.sampleN, phydyn_substeps: V.subSteps,
         phydyn_r0_log_mean: R0_LM, phydyn_r0_log_sd: R0_LSD, phydyn_gamma_prior_rate: GAMMA_RATE,
         phydyn_origin_prior_rate: ORIGIN_RATE, phydyn_n_log_mean: Math.log(NPOP), phydyn_n_log_sd: N_LSD, phydyn_slide_sigma: SLIDE_SIGMA,
         w_phydyn_r0_slide: 1, w_phydyn_gamma_slide: 1, w_phydyn_origin_slide: 1, w_phydyn_n_slide: V.sampleN ? 1 : 0,
@@ -5732,9 +5750,10 @@ describe('§29 (Mode-2 × PhyDyn) — dated SIR-coalescent×strict chain (RK4-pi
       }
       const tsNodeTimes = nodeTimesFromState(result.finalExtra)!;
       const tsClockRates = clockRatesFromState(result.finalExtra)!;
-      const tsR0 = (result.finalExtra.get('phydyn.R0') as { value: number[] }).value[0];
-      const tsGamma = (result.finalExtra.get('phydyn.gamma') as { value: number[] }).value[0];
-      const tsOrigin = (result.finalExtra.get('phydyn.origin') as { value: number[] }).value[0];
+      // The FIXED term owns no slots — R0/γ/origin are constant args, echoed by the engine's readout.
+      const tsR0 = V.fixed ? R0_0 : (result.finalExtra.get('phydyn.R0') as { value: number[] }).value[0];
+      const tsGamma = V.fixed ? GAMMA0 : (result.finalExtra.get('phydyn.gamma') as { value: number[] }).value[0];
+      const tsOrigin = V.fixed ? origin : (result.finalExtra.get('phydyn.origin') as { value: number[] }).value[0];
       let ntMismatch = 0; for (const [n, t] of out.final_node_times!) if (tsNodeTimes.get(n) !== t) ntMismatch++;
       let crMismatch = 0; for (const [lo, hi, r] of out.final_clock_rates!) if (tsClockRates.get(makeBranchKey(lo, hi)) !== r) crMismatch++;
       let paramMismatch = 0;
@@ -5753,7 +5772,8 @@ describe('§29 (Mode-2 × PhyDyn) — dated SIR-coalescent×strict chain (RK4-pi
       console.log(`[Mode2 PhyDyn ${cse.name} ${V.label}] N=${N} accepted=${nAcc} codes=${JSON.stringify(codeCounts)} mtMismatch=${mtMismatch} accMismatch=${accMismatch} maxHRΔ=${maxHR.toExponential(2)} ntMismatch=${ntMismatch} crMismatch=${crMismatch} paramMismatch=${paramMismatch} blMismatch=${blMismatch} r0Moved=${r0Moved} originMoved=${originMoved} code42=${code42} code44=${code44}${V.sampleN ? ` code45=${code45} nMoved=${nMoved} tsN=${tsN.toFixed(2)}` : ''} tsR0=${tsR0.toFixed(4)} tsGamma=${tsGamma.toFixed(4)} tsOrigin=${tsOrigin.toFixed(4)}`);
       expect(mtMismatch).toBe(0); expect(accMismatch).toBe(0); expect(maxHR).toBe(0);
       expect(ntMismatch).toBe(0); expect(crMismatch).toBe(0); expect(paramMismatch).toBe(0); expect(blMismatch).toBe(0);
-      expect(nAcc).toBeGreaterThan(0); expect(code42).toBe(true); expect(code44).toBe(true); expect(r0Moved).toBe(true); expect(originMoved).toBe(true);
+      expect(nAcc).toBeGreaterThan(0);
+      if (!V.fixed) { expect(code42).toBe(true); expect(code44).toBe(true); expect(r0Moved).toBe(true); expect(originMoved).toBe(true); }
       if (V.sampleN) { expect(code45).toBe(true); expect(nMoved).toBe(true); }
     });
   }
