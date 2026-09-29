@@ -1199,6 +1199,14 @@ fn bdsir_substeps_default() -> i64 {
     -1
 }
 
+/// serde defaults for the dated-topology moves: slideReach ?? Infinity, pendantTries ?? 4 (mcmc-runner.ts).
+fn timevalid_reach_default() -> f64 {
+    f64::INFINITY
+}
+fn timevalid_tries_default() -> usize {
+    4
+}
+
 /// serde default for `phydyn_substeps`: −1 ⇒ None ⇒ `phydyn_substeps_for` (TS `undefined` ⇒ `subStepsFor`).
 fn phydyn_substeps_default() -> i64 {
     -1
@@ -1947,6 +1955,15 @@ pub struct Mode2Wire {
     pub w_bdmm_mig_slide: f64,
     #[serde(default)]
     pub w_bdmm_origin_freq_slide: f64,
+    // --- dated-topology moves (timeValidSlide / timeValidSlideMtm; require UCLN). BUILTIN CoreMoves. ---
+    #[serde(default)]
+    pub w_time_valid_slide: f64,
+    #[serde(default)]
+    pub w_time_valid_slide_mtm: f64,
+    #[serde(default = "timevalid_reach_default")]
+    pub slide_reach: f64, // ∞ ⇒ no reach filter
+    #[serde(default = "timevalid_tries_default")]
+    pub pendant_tries: usize, // K for the mtm variant
 }
 
 /// Resident Mode-2 state (the source of truth; `history.branch_length` is derived from it).
@@ -2112,6 +2129,10 @@ pub struct Mode2State {
     /// mig-slide (op 52) acceptance window (proposed, accepted) — adapts bdmm_mig_sigma at iter 99 (the
     /// PositiveVectorSlide has NO isBurnIn guard, unlike the scalar slides). Runtime state, not wired.
     pub bdmm_mig_win: (u64, u64),
+    pub w_time_valid_slide: f64,
+    pub w_time_valid_slide_mtm: f64,
+    pub slide_reach: f64,
+    pub pendant_tries: usize,
 }
 
 pub fn parse_mode2_json(s: &str) -> Option<Mode2State> {
@@ -2313,6 +2334,10 @@ pub fn parse_mode2_json(s: &str) -> Option<Mode2State> {
         w_bdmm_mig_slide: w.w_bdmm_mig_slide,
         w_bdmm_origin_freq_slide: w.w_bdmm_origin_freq_slide,
         bdmm_mig_win: (0, 0),
+        w_time_valid_slide: w.w_time_valid_slide,
+        w_time_valid_slide_mtm: w.w_time_valid_slide_mtm,
+        slide_reach: w.slide_reach,
+        pendant_tries: w.pendant_tries,
     })
 }
 
@@ -6023,7 +6048,7 @@ fn prune_graft_forward(
     let t_ln = *history_ik.branch_length.get(&make_branch_key(l, n)).unwrap();
     let phi_ln = sampled.get(&make_branch_key(l, n)).unwrap();
     let (phi_lm, phi_mn, seq_len_m, log_prob_mid) =
-        sample_midpoint_core(lambda, mu, r_frag, t_ln, l_lm, phi_ln, &mut || rng.random());
+        sample_midpoint_core(lambda, mu, r_frag, t_ln, l_lm, phi_ln, None, &mut || rng.random());
     let a_lm = state_path_to_pair_align(&phi_lm); // l→m
     let a_mn = state_path_to_pair_align(&phi_mn); // m→n
     let t_mn = t_ln - l_lm;
@@ -6191,8 +6216,20 @@ fn prune_graft_align_forward(
     }
 
     let (history_j, history_x, _l_jx) = delete_branch(history, j, x);
-    let history_ik = merge_branches(i, j, k, &history_j);
-    let phi_ln = sampled.get(&make_branch_key(l, n)).unwrap().clone();
+    let mut history_ik = merge_branches(i, j, k, &history_j);
+    // DATED: the merged (i,k) edge is the wrapper's `l_ik` (ρ_ik·|t_i−t_k|), NOT merge_branches' default
+    // `bl(i,j)+bl(j,k)` — so h' scores logLHPrime over the correct dated length (TS mcmc.ts:2598-2599).
+    if let Some((_, l_ik)) = mode2 {
+        history_ik.branch_length.insert(make_branch_key(i, k), l_ik);
+    }
+    // `sample_paths` stored the (l,n) path oriented anc→desc per the SAMPLE root `i`; `split_and_align`
+    // expects it oriented l→n (TS `BranchPaths.get(l,n)`, which stores canonically + transposes).  When
+    // the target edge's ancestor rooted at `i` is `n` (not `l`) — as the DATED move can produce, since
+    // `time_valid_edges` orients (l,n) per the DATED root, which may disagree with the prune root `i` —
+    // reorient to l→n.  For `reattach_mtm` (candidates oriented per `i`) `anc==l` always ⇒ no-op.
+    let phi_ln_stored = sampled.get(&make_branch_key(l, n)).unwrap().clone();
+    let dir_i = directed_topology(&history.tree, i);
+    let phi_ln = if anc(l.min(n), l.max(n), &dir_i) == l { phi_ln_stored } else { transpose_smide_state_path(&phi_ln_stored) };
     // SplitAndAlign: insert m on (l,n) + re-sample the pendant (m,x).  Returns the two midpoint paths,
     // the pendant path, h', and (logProbSplit=mid+align, logProbMidFwd=mid, logProbAlignFwd=align).
     let (phi_lm, phi_mn, phi_mx, h_prime, log_prob_split, log_prob_mid_fwd, log_prob_align_fwd) =
@@ -6784,9 +6821,15 @@ pub fn engine_triad_restore(
 /// THEN all `triad_restore_null_state` draws.  Returns `(phi_lm, phi_mn, seqLen_m, logProb =
 /// logReduced + logRestored)`.  (The History `SplitBranch` step is deferred to the rebuild.)
 fn sample_midpoint_core<R: FnMut() -> f64>(
-    lambda: f64, mu: f64, r_frag: f64, t_ln: f64, t_lm: f64, phi_ln: &[u8], rng: &mut R,
+    lambda: f64, mu: f64, r_frag: f64, t_ln: f64, t_lm: f64, phi_ln: &[u8],
+    // DATED (mode-2): the (m,n) sub-branch length is supplied DIRECTLY (`clockRate_mn·(t_m−t_n)`), NOT
+    // derived as `t_ln − t_lm` (port of TS `SampleMidpoint`'s `t_mnOverride`).  Using it directly — rather
+    // than reconstructing `(l_lm+l_mn)−l_lm` — is BIT-CRITICAL: the round-trip loses ~1 ULP, and a ULP
+    // shift in `t_mn` can flip a triad-traceback decision ⇒ a different sampled path ⇒ rng desync.
+    t_mn_override: Option<f64>,
+    rng: &mut R,
 ) -> (Vec<u8>, Vec<u8>, usize, f64) {
-    let t_mn = t_ln - t_lm;
+    let t_mn = t_mn_override.unwrap_or(t_ln - t_lm);
     let t_full = tkf92_triad_log_transition(lambda, mu, r_frag, t_lm, t_mn, 1.0);
     let t_elim = triad_elim(t_full);
     let stripped = strip_path(phi_ln);
@@ -6803,7 +6846,7 @@ pub fn engine_sample_midpoint(
     lambda: f64, mu: f64, r_frag: f64, t_ln: f64, t_lm: f64, phi_ln: &[u8], seed: u32,
 ) -> (Vec<u8>, Vec<u8>, usize, f64) {
     let mut rng = MersenneTwister::new(seed);
-    sample_midpoint_core(lambda, mu, r_frag, t_ln, t_lm, phi_ln, &mut || rng.random())
+    sample_midpoint_core(lambda, mu, r_frag, t_ln, t_lm, phi_ln, None, &mut || rng.random())
 }
 
 /// The mid-symbol a triad `state` emits (SMIDE code M=1/I=2/D=3), or None for SS/EE/ID.
@@ -6970,12 +7013,16 @@ fn split_and_align<R: FnMut() -> f64>(
     l_mn_override: Option<f64>,
     table: &ObsTable,
 ) -> (Vec<u8>, Vec<u8>, Vec<u8>, History, f64, f64, f64) {
+    // Mode-1: `t_ln` = the ORIGINAL (l,n) length; `t_mn = t_ln − l_lm`.  DATED (mode-2): `t_mn = l_mn`
+    // DIRECTLY (the independently clock-rated (m,n) half) — NOT `(l_lm+l_mn)−l_lm` (a ULP-lossy round-trip
+    // that flips triad tracebacks → rng desync).  `t_ln` in the dated case is only the edge-peel fraction's
+    // denominator, which is disabled for dated (`use_edge_peel=false`).
     let t_ln = match l_mn_override {
         Some(l_mn) => l_lm + l_mn,
         None => *h_ln.branch_length.get(&make_branch_key(l, n)).unwrap_or(&0.0),
     };
-    let (phi_lm, phi_mn, seq_len_m, log_mid) = sample_midpoint_core(lambda, mu, r_frag, t_ln, l_lm, phi_ln, rng);
-    let t_mn = t_ln - l_lm;
+    let t_mn = l_mn_override.unwrap_or(t_ln - l_lm);
+    let (phi_lm, phi_mn, seq_len_m, log_mid) = sample_midpoint_core(lambda, mu, r_frag, t_ln, l_lm, phi_ln, l_mn_override, rng);
     let a_lm = state_path_to_pair_align(&phi_lm); // l→m
     let a_mn = state_path_to_pair_align(&phi_mn); // m→n
     let h_m = split_branch(l, m, n, h_ln, l_lm, t_mn, seq_len_m, a_lm, a_mn);
@@ -9156,6 +9203,227 @@ fn reattach_mtm_move(
     (MT, log_a, accepted)
 }
 
+/// The dated timing wrapper (port of `ts/mcmc-runner.ts makeDatedWrapper`, ~3248-3283): for a graft of
+/// x onto edge (ll,nn) with parent-side (ii,jj), draw the midpoint age t_m + two created-edge clock rates
+/// (ρ_mn, ρ_mx), inherit ρ_lm=ρ_ln / ρ_ik=ρ_ij, and return the branch lengths + the log_q/log_q_tilde
+/// selection densities + the re-keyed node_times/clock_rates. Draw order (5): t_m(1), ρ_mn(2), ρ_mx(2).
+#[allow(clippy::too_many_arguments)]
+fn dated_wrapper(times: &FxHashMap<Node, f64>, rates: &FxHashMap<BranchKey, f64>, cm: f64, cs: f64, ii: Node, jj: Node, kk: Node, xx: Node, ll: Node, nn: Node, child: &mut MersenneTwister) -> (f64, f64, f64, f64, f64, f64, FxHashMap<Node, f64>, FxHashMap<BranchKey, f64>) {
+    let ld = |r: f64| lognormal_log_density(r, cm, cs);
+    let t_x = *times.get(&xx).unwrap();
+    let t_top = times.get(&ll).unwrap().max(*times.get(&nn).unwrap());
+    let t_bot = times.get(&ll).unwrap().min(*times.get(&nn).unwrap());
+    let lo = t_x.max(t_bot);
+    let window = t_top - lo;
+    let t_m = lo + child.random() * window; // DRAW 1
+    let rho_mn = (cm + cs * sample_normal(child)).dexp(); // DRAWS 2,3
+    let rho_mx = (cm + cs * sample_normal(child)).dexp(); // DRAWS 4,5
+    let rho_lm = *rates.get(&make_branch_key(ll, nn)).unwrap(); // inherit ρ_ln
+    let rho_ik = *rates.get(&make_branch_key(ii, jj)).unwrap(); // inherit ρ_ij
+    let (t_ii, t_kk) = (*times.get(&ii).unwrap(), *times.get(&kk).unwrap());
+    let l_lm = rho_lm * (t_top - t_m);
+    let l_mn = rho_mn * (t_m - t_bot);
+    let l_mx = rho_mx * (t_m - t_x);
+    let l_ik = rho_ik * (t_ii.max(t_kk) - t_ii.min(t_kk));
+    let window_home = t_ii.max(t_kk) - t_x.max(t_ii.min(t_kk));
+    let rho_jk = *rates.get(&make_branch_key(jj, kk)).unwrap(); // present k-side
+    let rho_jx = *rates.get(&make_branch_key(jj, xx)).unwrap(); // present pendant
+    let log_q = (ld(rho_mn) + ld(rho_mx)) - window.dln();
+    let log_q_tilde = (ld(rho_jk) + ld(rho_jx)) - window_home.dln();
+    let mut new_times = times.clone();
+    new_times.insert(jj, t_m);
+    let mut new_rates = rates.clone();
+    new_rates.remove(&make_branch_key(ii, jj));
+    new_rates.remove(&make_branch_key(jj, kk));
+    new_rates.remove(&make_branch_key(ll, nn));
+    new_rates.insert(make_branch_key(ii, kk), rho_ik);
+    new_rates.insert(make_branch_key(ll, jj), rho_lm);
+    new_rates.insert(make_branch_key(jj, nn), rho_mn);
+    new_rates.insert(make_branch_key(jj, xx), rho_mx);
+    (l_lm, l_mx, l_mn, l_ik, log_q, log_q_tilde, new_times, new_rates)
+}
+
+/// The dated-topology move timeValidSlide (MT=55, K=1) / timeValidSlideMtm (MT=54, K=pendant_tries): the
+/// DATED branch of `reattachMTMProposal` (port of `ts/mcmc-runner.ts` dated path). Mirrors
+/// `reattach_mtm_move` but with the time-valid candidate enumeration + the dated wrapper + the
+/// reverse-reachability guard. Carried-CLV fast paths OFF for dated (scorer=None, use_edge_peel=false);
+/// the dated prior is `mode2_log_prior` (tree-prior + UCLN) over the candidate's re-keyed times/rates.
+#[allow(clippy::too_many_arguments)]
+fn time_valid_slide_move(history: &mut History, cur_ll: &mut f64, child: &mut MersenneTwister, mode2: &mut Mode2State, q: &[f64], pi: &[f64], lambda: f64, mu: f64, r_frag: f64, sub: SubModel, caps: CapCfg, k_tries: usize, reach: f64, attach_likelihood: Option<f64>, table: &ObsTable, mt: u8) -> (u8, f64, bool) {
+    let base = mode2.clone(); // snapshot for reads (times/rates/root/clock hyper); mutate `mode2` on accept only
+    let root = base.root;
+    // (1) prune node j — canonical internal non-root degree≥3 — DRAW 1.
+    let mut internal: Vec<Node> = get_tree_nodes(&history.tree).into_iter().filter(|&v| v != root && degree(v, &history.tree) >= 3).collect();
+    internal.sort_unstable();
+    if internal.is_empty() {
+        return (mt, NEG_INF, false);
+    }
+    let j = internal[(child.random() * internal.len() as f64).floor() as usize];
+    let dir = directed_topology(&history.tree, root);
+    let i = match dir.parent.get(&j) {
+        Some(&p) => p,
+        None => return (mt, NEG_INF, false),
+    };
+    let mut kids: Vec<Node> = dir.children.get(&j).cloned().unwrap_or_default();
+    kids.sort_unstable();
+    if kids.len() != 2 {
+        return (mt, NEG_INF, false);
+    }
+    // (2) pruned child x — DRAW 2.
+    let x = kids[(child.random() * 2.0).floor() as usize];
+    let k = if kids[0] == x { kids[1] } else { kids[0] };
+    let t_x = *base.node_times.get(&x).unwrap(); // ORIGINAL x age (unchanged by the graft)
+    let ik_key = make_branch_key(i, k);
+    // Forward candidate set on the contracted tree T' = merge(i,j,k, delete(j,x)).
+    let (hist_j, _hx, _ljx) = delete_branch(history, j, x);
+    let tprime = merge_branches(i, j, k, &hist_j);
+    let near = |e: &TimeValidEdge, d: &FxHashMap<Node, f64>| d.get(&e.parent).copied().unwrap_or(f64::INFINITY).min(d.get(&e.child).copied().unwrap_or(f64::INFINITY));
+    let depths_f = if reach.is_finite() { Some(bfs_node_depths(&history.tree, j)) } else { None };
+    let fwd_set: Vec<TimeValidEdge> = time_valid_edges(&tprime.tree, &base.node_times, root, t_x).into_iter().filter(|e| e.edge != ik_key && depths_f.as_ref().is_none_or(|d| near(e, d) <= reach)).collect();
+    if fwd_set.is_empty() {
+        return (mt, NEG_INF, false);
+    }
+    // (3) target-edge pick — DRAW 3 (uniform, or ∝ exp(β·carried logSub) via pick_proportional_log).
+    let (l, n, fwd_scores, fwd_chosen_idx) = match attach_likelihood {
+        Some(beta) => {
+            let scores: Vec<f64> = fwd_set.iter().map(|e| score_dated_edge_exact(history, beta, j, x, i, e.parent, e.child, q, pi, sub.mix, table)).collect();
+            let idx = pick_proportional_log(&mut || child.random(), &scores);
+            if idx < 0 {
+                return (mt, NEG_INF, false);
+            }
+            let e = &fwd_set[idx as usize];
+            (e.parent, e.child, Some(scores), Some(idx as usize))
+        }
+        None => {
+            let idx = ((child.random() * fwd_set.len() as f64).floor() as usize).min(fwd_set.len() - 1);
+            let e = &fwd_set[idx];
+            (e.parent, e.child, None, None)
+        }
+    };
+    // (4) K forward trials via the dated wrapper.
+    let prior_hist = mode2_log_prior(&base, &history.tree);
+    let mut fwd: Vec<(f64, f64, PgaBreakdown)> = Vec::with_capacity(k_tries);
+    let mut fwd_extras: Vec<(FxHashMap<Node, f64>, FxHashMap<BranchKey, f64>)> = Vec::with_capacity(k_tries);
+    for _ in 0..k_tries {
+        let (l_lm, l_mx, l_mn, l_ik, log_q, log_q_tilde, nt, nr) = dated_wrapper(&base.node_times, &base.clock_rates, base.clock_log_mean, base.clock_log_sd, i, j, k, x, l, n, child);
+        let bd = prune_graft_align_forward(child, i, j, x, l, n, history, l_lm, l_mx, q, pi, q, pi, lambda, mu, r_frag, sub.mix, caps, None, false, table, Some((l_mn, l_ik)));
+        let prior_prime = if bd.valid {
+            let mut cm = base.clone();
+            cm.node_times = nt.clone();
+            cm.clock_rates = nr.clone();
+            mode2_log_prior(&cm, &bd.h_prime.tree)
+        } else {
+            0.0
+        };
+        let (log_w, log_w_home) = reattach_weight(&bd, prior_prime, prior_hist, log_q, log_q_tilde);
+        fwd.push((log_w, log_w_home, bd));
+        fwd_extras.push((nt, nr));
+    }
+    let log_ws: Vec<f64> = fwd.iter().map(|f| f.0).collect();
+    let log_zf = log_sum_exp(&log_ws);
+    if !log_zf.is_finite() {
+        return (mt, NEG_INF, false);
+    }
+    // (5) MTM select k* ∝ W — 1 draw (taken even at K=1).
+    let target_sel = child.random().dln() + log_zf;
+    let mut acc = NEG_INF;
+    let mut star_idx = fwd.len() - 1;
+    for t in 0..fwd.len() {
+        acc = log_sum_exp(&[acc, log_ws[t]]);
+        if acc >= target_sel {
+            star_idx = t;
+            break;
+        }
+    }
+    if !fwd[star_idx].2.valid {
+        return (mt, NEG_INF, false);
+    }
+    let star_log_w_home = fwd[star_idx].1;
+    let h_prime = fwd[star_idx].2.h_prime.clone();
+    let (new_times, new_rates) = fwd_extras[star_idx].clone();
+    // (6) Reverse: orient the return target (i,k) at H'.
+    let mut neigh_r = neighbours_of(j, &h_prime.tree);
+    neigh_r.sort_unstable();
+    let (ir, kr, lr, nr) = match orient_gibbs_target(&h_prime.tree, j, x, &neigh_r, ik_key) {
+        Some(o) => o,
+        None => return (mt, NEG_INF, false),
+    };
+    // Reverse candidate set on the reverse-contracted tree T'' = merge(l,j,n, delete(j,x) at H').
+    let ln_key = make_branch_key(l, n);
+    let (hp_j, _, _) = delete_branch(&h_prime, j, x);
+    let t_dprime = merge_branches(l, j, n, &hp_j);
+    let depths_r = if reach.is_finite() { Some(bfs_node_depths(&h_prime.tree, j)) } else { None };
+    let rev_set: Vec<TimeValidEdge> = time_valid_edges(&t_dprime.tree, &new_times, root, t_x).into_iter().filter(|e| e.edge != ln_key && depths_r.as_ref().is_none_or(|d| near(e, d) <= reach)).collect();
+    // THE reverse-reachability GUARD: the reverse move must be able to return to (i,k).
+    if !rev_set.iter().any(|e| e.edge == ik_key) {
+        return (mt, NEG_INF, false);
+    }
+    // (7) logAttach (no rng): uniform count ratio, or the likelihood importance-selection ratio.
+    let log_attach = match attach_likelihood {
+        Some(beta) => {
+            let rev_scores: Vec<f64> = rev_set.iter().map(|e| score_dated_edge_exact(&h_prime, beta, j, x, ir, e.parent, e.child, q, pi, sub.mix, table)).collect();
+            let ik_rev_idx = rev_set.iter().position(|e| e.edge == ik_key).unwrap();
+            selection_log_q(&rev_scores, ik_rev_idx) - selection_log_q(fwd_scores.as_ref().unwrap(), fwd_chosen_idx.unwrap())
+        }
+        None => (fwd_set.len() as f64).dln() - (rev_set.len() as f64).dln(),
+    };
+    if log_attach == f64::NEG_INFINITY {
+        return (mt, NEG_INF, false);
+    }
+    // (8) Reverse reference set: home stratum + (K−1) reverse trials grafting x onto (i,k) at H'.
+    let mut prior_hp = base.clone();
+    prior_hp.node_times = new_times.clone();
+    prior_hp.clock_rates = new_rates.clone();
+    let prior_hist_hp = mode2_log_prior(&prior_hp, &h_prime.tree);
+    let mut ref_ws = vec![star_log_w_home];
+    for _ in 0..k_tries.saturating_sub(1) {
+        let (l_lm_r, l_mx_r, l_mn_r, l_ik_r, log_q_r, log_q_tilde_r, ntr, nrr) = dated_wrapper(&new_times, &new_rates, base.clock_log_mean, base.clock_log_sd, ir, j, kr, x, lr, nr, child);
+        let bd_r = prune_graft_align_forward(child, ir, j, x, lr, nr, &h_prime, l_lm_r, l_mx_r, q, pi, q, pi, lambda, mu, r_frag, sub.mix, caps, None, false, table, Some((l_mn_r, l_ik_r)));
+        let prior_prime_r = if bd_r.valid {
+            let mut cm = base.clone();
+            cm.node_times = ntr;
+            cm.clock_rates = nrr;
+            mode2_log_prior(&cm, &bd_r.h_prime.tree)
+        } else {
+            0.0
+        };
+        let (log_w_r, _) = reattach_weight(&bd_r, prior_prime_r, prior_hist_hp, log_q_r, log_q_tilde_r);
+        ref_ws.push(log_w_r);
+    }
+    let log_zr = log_sum_exp(&ref_ws);
+    if !log_zr.is_finite() {
+        return (mt, NEG_INF, false);
+    }
+    let log_a = log_zf - log_zr + log_attach; // dated hook logHR = 0 (onHistoryProposed refused)
+    let accept_draw = child.random().dln();
+    let accepted = accept_draw < log_a && respects_length_cap(&h_prime, &caps);
+    if accepted {
+        *history = h_prime;
+        mode2.node_times = new_times;
+        mode2.clock_rates = new_rates;
+        derive_branch_lengths_into(&mode2.node_times, &mode2.clock_rates, &history.tree, root, &mut history.branch_length);
+        *cur_ll = engine_likelihood(history, q, pi, lambda, mu, r_frag, sub.mix, table);
+    }
+    (mt, log_a, accepted)
+}
+
+/// Port of `scoreDatedEdge` (ts/mcmc-runner.ts:2850): `β·scoreCarriedEdgeSub` — the EXACT per-edge carried
+/// logSub `β·log_sub_history_mix(build_carried_hprime(ci,j,x,l,n, host, 0.5·ℓ_ln, ℓ_jx))`.  The DATED
+/// attach ALWAYS uses the exact carried logSub (NOT the `score_edge` up-down peel that Mode-1 reattach
+/// uses) — matching TS `scoreDatedEdge`; the peel and the exact score differ by ~1e-14, which the exact-0
+/// gate on the likelihood-attach variant catches.  `ci` = the candidate's `i` (prune parent forward, the
+/// reverse-oriented `ir` for the reverse set).  Non-finite / missing lengths ⇒ −∞ (unscorable edge).
+#[allow(clippy::too_many_arguments)]
+fn score_dated_edge_exact(host: &History, beta: f64, j: Node, x: Node, ci: Node, cl: Node, cn: Node,
+    q: &[f64], pi: &[f64], mix: MixtureCfg, table: &ObsTable) -> f64 {
+    let l_ln = match host.branch_length.get(&make_branch_key(cl, cn)) { Some(&v) => v, None => return f64::NEG_INFINITY };
+    let l_jx = match host.branch_length.get(&make_branch_key(j, x)) { Some(&v) => v, None => return f64::NEG_INFINITY };
+    match build_carried_hprime(ci, j, x, cl, cn, host, 0.5 * l_ln, l_jx) {
+        Some(hp) => { let s = log_sub_history_mix(&hp, q, pi, mix, table); if s.is_finite() { beta * s } else { f64::NEG_INFINITY } }
+        None => f64::NEG_INFINITY,
+    }
+}
+
 /// DIAGNOSTIC (task #36): dump build_felsenstein_params for cell-by-cell comparison vs TS
 /// precomputeFelsensteinParams — postorder, per-node children, and the log-branch matrix per child.
 pub fn engine_felsenstein_params_dbg(d: &HistoryData, root: Node, q_row_major: &[f64], pi: &[f64]) -> String {
@@ -9740,11 +10008,18 @@ impl EngineState {
             ),
             None => (0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0),
         };
+        // Dated-topology moves (Mode-2, UCLN only): timeValidSlideMtm (wTVSM) + timeValidSlide (wTVS).
+        // Both require the per-branch UCLN rates to resample the created pendant ⇒ guarded on `m2.ucln`
+        // (under a strict clock TS refuses these weights upfront; the engine never sets them there).
+        let (m2_tvsm, m2_tvs): (f64, f64) = match mode2.as_ref() {
+            Some(m2) if m2.ucln => (m2.w_time_valid_slide_mtm, m2.w_time_valid_slide),
+            _ => (0.0, 0.0),
+        };
         // Total weight + the selection draw, then accumulate in selectMove order: alignSubtree (wAS)
         // first, then alignBranch (wAB), alignNode (wAN), pruneGraft (wPG), treeScale (wTS), branchSlide
         // (wBS), reattachMtm (wSPM — after wBS per the runner's selectMove), term-ops (indel κ/rate/r,
         // then the +I pInvSlide + +Γ alphaSlide, then GTR exch/freq, then GY94 ω/κ, in term-declaration order).
-        let total = *w_align_subtree + *w_align_branch + *w_align_node + *w_prune_graft + w_nnia + w_nni + *w_tree_scale + *w_branch_slide + *w_reattach_mtm + w_kappa + w_rate + w_r + w_pinv + w_alpha + w_exch + w_freq + w_omega + w_kappa_gy + m2_tree_prior_w + m2_node_height + m2_times_scaling + m2_root_height + m2_up_down + m2_clock_slide + m2_clock_swap + m2_tip_date;
+        let total = *w_align_subtree + *w_align_branch + *w_align_node + *w_prune_graft + w_nnia + w_nni + *w_tree_scale + *w_branch_slide + *w_reattach_mtm + w_kappa + w_rate + w_r + w_pinv + w_alpha + w_exch + w_freq + w_omega + w_kappa_gy + m2_tree_prior_w + m2_node_height + m2_times_scaling + m2_root_height + m2_up_down + m2_clock_slide + m2_clock_swap + m2_tip_date + m2_tvsm + m2_tvs;
         let sel = rng.random() * total;
         let mut acc_w = *w_align_subtree;
         if sel < acc_w {
@@ -9816,6 +10091,25 @@ impl EngineState {
             let seed = (rng.random() * 4294967296.0).floor() as u32;
             let mut child = MersenneTwister::new(seed);
             return reattach_mtm_move(history, cur_ll, &mut child, q, pi, prop_q, prop_pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, gy94_args, caps, reattach_k, pendant_sigma, attach_likelihood, obs_table);
+        }
+        // Dated-topology moves (Mode-2, UCLN): timeValidSlideMtm (wTVSM, MT=54, K=pendant_tries, reach=slide_reach)
+        // then timeValidSlide (wTVS, MT=55, K=1, reach=∞) — the DATED branch of reattachMTMProposal.  selectMove
+        // (TS core-moves.ts) places them AFTER reattachMtm (wSPM) and the unported wBMTR(0).  Each forks a child
+        // rng (1 chain draw), like reattachMtm.  Both share `attach_likelihood` (reattachAttach/-Beta config).
+        acc_w += m2_tvsm;
+        if sel < acc_w {
+            let seed = (rng.random() * 4294967296.0).floor() as u32;
+            let mut child = MersenneTwister::new(seed);
+            let m2 = mode2.as_mut().unwrap();
+            let (k_tries, reach) = (m2.pendant_tries, m2.slide_reach);
+            return time_valid_slide_move(history, cur_ll, &mut child, m2, q, pi, *lambda, *mu, *r, sub_snap, caps, k_tries, reach, attach_likelihood, obs_table, 54);
+        }
+        acc_w += m2_tvs;
+        if sel < acc_w {
+            let seed = (rng.random() * 4294967296.0).floor() as u32;
+            let mut child = MersenneTwister::new(seed);
+            let m2 = mode2.as_mut().unwrap();
+            return time_valid_slide_move(history, cur_ll, &mut child, m2, q, pi, *lambda, *mu, *r, sub_snap, caps, 1, f64::INFINITY, attach_likelihood, obs_table, 55);
         }
         // Term-ops, in term-declaration (pool) order: indel slides κ(2)/rate(3)/r(4) [if the indel term
         // is present], then +I pInvSlide(12) [if the invariable term is present], then +Γ alphaSlide(13).

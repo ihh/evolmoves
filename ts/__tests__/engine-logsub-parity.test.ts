@@ -4114,6 +4114,169 @@ describe('§29 (Mode-2 × UCLN) — dated coalescent×UCLN-clock chain (nodeHeig
 });
 
 // ============================================================================
+// §29 (Mode-2 × dated-topology timeValidSlide / timeValidSlideMtm) — Inc 16.  The DATED branch of
+// reattachMTMProposal (\secref{timevalidspr}): prune a canonical degree-3 internal node j, enumerate
+// the TIME-VALID target edges B_valid(τ) (endpoint ages bracket the pruned age t_x), K age+rate tries
+// via the DATED wrapper (t_m uniform in the valid window + ρ_mn/ρ_mx drawn from the UCLN marginal),
+// MTM-select ∝ W, and the reverse-reachability guard ((i,k) ∈ B_valid(τ'')).  timeValidSlideMtm =
+// K=pendantTries, reach=slideReach; timeValidSlide = K=1, reach=∞.  Both share reattachAttach ('uniform'
+// count-ratio, or 'likelihood' β carried-CLV importance selection).  These are the FIRST Mode-2
+// topology moves — the chain also runs the proven UCLN node-time/clock-rate/Ne moves (the exact config
+// of the §29 UCLN gate above), so an mtMismatch would flag either the new move OR its interleaving with
+// the shared dated moves.  betaPower:1; N=120 (>99; confirms no spurious adaptation crept into the mix).
+// ============================================================================
+describe('§29 (Mode-2 × timeValidSlide/-Mtm) — dated-topology slide over UCLN chain vs runMCMC (uniform + likelihood attach, K=1/2/3, reach ∞/finite)', () => {
+  const mod = getWasmModuleSync() as unknown as { engine_move_chain?: (...a: unknown[]) => string } | null;
+  if (!mod || typeof mod.engine_move_chain !== 'function') {
+    test.skip('WASM engine_move_chain unavailable — build with `npm run build:wasm`', () => {});
+    return;
+  }
+  const SEED = 828282, N = 120, NE0 = 1.0, M = 0.15, SIGMA = 0.6, D = 0.5, NE_RATE = 1.0, GAP = 0.3, STAR = 2;
+  function datedSlots(h: History): { root: number; times: Map<number, number>; rates: Map<import('../tree').BranchKey, number> } {
+    const root = canonicalRoot(h.tree);
+    const shared = Math.exp(M);
+    const times = new Map<number, number>();
+    const assign = (n: number): number => {
+      const cached = times.get(n);
+      if (cached !== undefined) return cached;
+      if (degree(n, h.tree) <= 1) { times.set(n, 0); return 0; }
+      let mx = 0;
+      for (const c of Children(n, h.tree, root)) mx = Math.max(mx, assign(c));
+      const t = mx + GAP; times.set(n, t); return t;
+    };
+    assign(root);
+    for (const n of GetTreeNodes(h.tree)) if (!times.has(n)) times.set(n, 0);
+    const rates = new Map([...h.tree].map(bk => [bk, shared] as const));
+    return { root, times, rates };
+  }
+  // VARIANTS: MTM (K>1) + single-try (K=1), uniform + likelihood attach, ∞ + finite reach.
+  const VARIANTS: Array<{ label: string; mtm: boolean; K: number; reach: number; beta: number }> = [
+    { label: 'timeValidSlideMtm K=2 uniform (reach ∞)', mtm: true, K: 2, reach: Infinity, beta: 0 },
+    { label: 'timeValidSlide K=1 uniform (reach ∞)', mtm: false, K: 1, reach: Infinity, beta: 0 },
+    { label: 'timeValidSlideMtm K=2 likelihood β=1 (reach ∞)', mtm: true, K: 2, reach: Infinity, beta: 1 },
+    { label: 'timeValidSlideMtm K=3 uniform (reach=2 — finite reach filter)', mtm: true, K: 3, reach: 2, beta: 0 },
+  ];
+
+  for (const V of VARIANTS) {
+    for (const cse of CASES) {
+      test(`${cse.name} [${V.label}]: dated slide chain matches runMCMC (final ages/rates/Ne + branch lengths bit-identical)`, async () => {
+        const h0 = cse.hist();
+        const rm = cse.rm();
+        const { root, times, rates } = datedSlots(h0);
+        const slots = new Map<string, StateSlot>([
+          ['tree.nodeTimes', nodeTimesStateSlot(times)],
+          ['tree.clockRates', clockRatesStateSlot(rates)],
+          ['tree.root', rootStateSlot(root)],
+          ['coalescent.Ne', { kind: 'RealArray', value: [NE0] }],
+        ]);
+        const timeMoves: LogTargetTerm = {
+          name: 'timeMoves', stateSchema: [], requiredConstraints: {}, logProb: () => 0,
+          operators: [nodeHeightSlideOp(), timesScalingOp({ logScaleBound: D }), rootHeightSlideOp({ logScaleBound: D })],
+          sampleInitial: () => new Map<string, StateSlot>(),
+        };
+        const rateMoves: LogTargetTerm = {
+          name: 'rateMoves', stateSchema: [], requiredConstraints: {}, logProb: () => 0,
+          operators: [upDownOp({ logScaleBound: D, strict: false }), clockRateSlideOp({ logScaleBound: D }), clockRateSwapOp()],
+          sampleInitial: () => new Map<string, StateSlot>(),
+        };
+        const rec: { moveType: string; logHR: number; accepted: boolean }[] = [];
+        const result = await runMCMC(h0, {
+          seed: SEED, numIterations: N, params: { sub: rm, indel: INDEL },
+          betaPower: 1, bandWidth: Infinity, thinning: 1, burnIn: 0, skipSampledHistoriesStorage: true,
+          moveWeights: {
+            treeScale: 0, branchSlide: 0, alignSubtree: 0, alignBranch: 0, alignNode: 0, pruneGraft: 0,
+            pruneGraftAlign: 0, nni: 0, nniAlign: 0, reattachMtm: 0, sliceBranch: 0, slideNode: 0,
+            timeValidSlideMtm: V.mtm ? STAR : 0, timeValidSlide: V.mtm ? 0 : STAR,
+          } as Record<string, number>,
+          slideReach: V.reach, pendantTries: V.K,
+          reattachAttach: V.beta > 0 ? 'likelihood' : 'uniform',
+          reattachAttachBeta: V.beta > 0 ? V.beta : undefined,
+          resumeExtra: slots,
+          priorTerms: [constantCoalescentTerm({ neHyperRate: NE_RATE }), uclnClockTerm({ logMean: M, logSd: SIGMA }), timeMoves, rateMoves],
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+          onProposal: (_a: any, _b: any, _iter: number, moveType: string, accepted: boolean, _c: any, _d: any, logHR?: number) => {
+            rec.push({ moveType, logHR: logHR ?? -Infinity, accepted });
+          },
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        } as any);
+        expect(rec.length).toBe(N);
+
+        const { q, pi } = qFlatAndPi(rm);
+        const ntArr = [...times.entries()].map(([n, t]) => [n, t]);
+        const crArr = [...rates.entries()].map(([bk, r]) => { const [lo, hi] = parseBranch(bk); return [lo, hi, r]; });
+        const mode2Obj: Record<string, unknown> = {
+          root, node_times: ntArr, clock_rates: crArr, ne: NE0, sample_ne: true, ne_hyper_rate: NE_RATE,
+          clock_log_mean: M, clock_log_sd: SIGMA,
+          w_node_height: 1, w_times_scaling: 1, w_root_height: 1, w_up_down: 1, w_ne_gibbs: 1,
+          time_log_scale_bound: D, ud_log_scale_bound: D,
+          ucln: true, clock_rate_log_scale_bound: D, w_clock_rate_slide: 1, w_clock_rate_swap: 1,
+          w_time_valid_slide_mtm: V.mtm ? STAR : 0, w_time_valid_slide: V.mtm ? 0 : STAR,
+          pendant_tries: V.K,
+        };
+        // JSON can't represent Infinity (→ null → serde f64 error) — OMIT slide_reach for ∞ (serde default = ∞).
+        if (Number.isFinite(V.reach)) mode2Obj.slide_reach = V.reach;
+        const mode2Json = JSON.stringify(mode2Obj);
+        const attachBeta = V.beta;
+        // Positional layout (37 args): …, wReattach(25)=0, reattachK(26)=4, pendantSigma(27)=1,
+        // attachBeta(28)=V.beta, wNni(29)=0, wNnia(30)=0, realignOnly(31)=true, then the 3 model JSONs.
+        const args = [serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N,
+          0, 0, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, attachBeta, 0, 0, true, '', '', '',
+          new Uint32Array(0), new Uint32Array(0), mode2Json];
+        const out = JSON.parse(mod.engine_move_chain!(...args)) as {
+          trace: { move_type: number; log_hr: number; accepted: boolean }[];
+          final_branch_lengths: [number, number, number][];
+          final_node_times: [number, number][] | null;
+          final_clock_rates: [number, number, number][] | null;
+          final_ne: number | null;
+        };
+        expect(out.trace.length).toBe(N);
+        const mtName = (t: number) => (t === 0 ? 'treeScale' : t === 1 ? 'branchSlide' : t === 54 ? 'timeValidSlideMtm' : t === 55 ? 'timeValidSlide' : 'termOperator');
+        const starCode = V.mtm ? 54 : 55, starName = V.mtm ? 'timeValidSlideMtm' : 'timeValidSlide';
+        let maxHR = 0, mtMismatch = 0, accMismatch = 0, nAcc = 0, tvSel = 0, tvAcc = 0;
+        const codeCounts: Record<number, number> = {};
+        for (let i = 0; i < N; i++) {
+          codeCounts[out.trace[i].move_type] = (codeCounts[out.trace[i].move_type] ?? 0) + 1;
+          if (mtName(out.trace[i].move_type) !== rec[i].moveType) mtMismatch++;
+          if (out.trace[i].accepted !== rec[i].accepted) accMismatch++;
+          if (Number.isFinite(out.trace[i].log_hr) && Number.isFinite(rec[i].logHR)) maxHR = Math.max(maxHR, Math.abs(out.trace[i].log_hr - rec[i].logHR));
+          else if (Number.isFinite(out.trace[i].log_hr) !== Number.isFinite(rec[i].logHR)) accMismatch++;
+          if (out.trace[i].accepted) nAcc++;
+          if (out.trace[i].move_type === starCode) { tvSel++; if (out.trace[i].accepted) tvAcc++; }
+        }
+        const tsNodeTimes = nodeTimesFromState(result.finalExtra)!;
+        const tsClockRates = clockRatesFromState(result.finalExtra)!;
+        const tsNe = (result.finalExtra.get('coalescent.Ne') as { value: number[] }).value[0];
+        let ntMismatch = 0;
+        for (const [n, t] of out.final_node_times!) if (tsNodeTimes.get(n) !== t) ntMismatch++;
+        let crMismatch = 0;
+        for (const [lo, hi, r] of out.final_clock_rates!) if (tsClockRates.get(makeBranchKey(lo, hi)) !== r) crMismatch++;
+        const neMismatch = out.final_ne !== tsNe ? 1 : 0;
+        let blMismatch = 0;
+        for (const [lo, hi, len] of out.final_branch_lengths) {
+          if (result.finalHistory.branchLength.get(makeBranchKey(lo, hi)) !== len) blMismatch++;
+        }
+        // Also assert the FINAL topology matches (a dated topology move — the branch-key SET must agree).
+        const tsBK = new Set([...result.finalHistory.tree]);
+        const rustBK = new Set(out.final_branch_lengths.map(([lo, hi]) => makeBranchKey(lo, hi)));
+        let topoMismatch = tsBK.size !== rustBK.size ? 1 : 0;
+        for (const bk of rustBK) if (!tsBK.has(bk)) topoMismatch++;
+        // eslint-disable-next-line no-console
+        console.log(`[Mode2 ${starName} ${cse.name} K=${V.K} reach=${V.reach} β=${V.beta}] N=${N} accepted=${nAcc} codes=${JSON.stringify(codeCounts)} tvSel=${tvSel} tvAcc=${tvAcc} mtMismatch=${mtMismatch} accMismatch=${accMismatch} maxHRΔ=${maxHR.toExponential(2)} ntMismatch=${ntMismatch} crMismatch=${crMismatch} neMismatch=${neMismatch} blMismatch=${blMismatch} topoMismatch=${topoMismatch}`);
+        expect(mtMismatch).toBe(0);
+        expect(accMismatch).toBe(0);
+        expect(maxHR).toBe(0); // EXACT — the canary directive: no residual, even if harmless
+        expect(ntMismatch).toBe(0);
+        expect(crMismatch).toBe(0);
+        expect(neMismatch).toBe(0);
+        expect(blMismatch).toBe(0);
+        expect(topoMismatch).toBe(0);
+        expect(tvSel).toBeGreaterThan(0); // the dated topology move was actually exercised (non-vacuous)
+      }, 300000);
+    }
+  }
+});
+
+// ============================================================================
 // §29 (Mode-2 × Yule tree prior) — the pure-birth diversification prior in place of the coalescent:
 // tree-prior density = (N−2)logλ − λ·treeLen + λ~Exp(rate) hyperprior + rootAge~Exp(rate) hyperprior
 // (ts/timetree/yule.ts yuleTerm), and the conjugate λ-Gibbs (Erlang shape max(1,N−1), rate treeLen+rate,
