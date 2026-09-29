@@ -1,0 +1,514 @@
+{
+  "parseAlphabet": [
+    {
+      "input": "ACGT",
+      "throws": false,
+      "tokens": [
+        "A",
+        "C",
+        "G",
+        "T"
+      ]
+    },
+    {
+      "input": "ACGU",
+      "throws": false,
+      "tokens": [
+        "A",
+        "C",
+        "G",
+        "U"
+      ]
+    },
+    {
+      "input": "ARNDCQEGHILKMFPSTWYV",
+      "throws": false,
+      "tokens": [
+        "A",
+        "R",
+        "N",
+        "D",
+        "C",
+        "Q",
+        "E",
+        "G",
+        "H",
+        "I",
+        "L",
+        "K",
+        "M",
+        "F",
+        "P",
+        "S",
+        "T",
+        "W",
+        "Y",
+        "V"
+      ]
+    },
+    {
+      "input": "AAA,AAC,AAG",
+      "throws": false,
+      "tokens": [
+        "AAA",
+        "AAC",
+        "AAG"
+      ]
+    },
+    {
+      "input": " a , b ,c ",
+      "throws": false,
+      "tokens": [
+        "a",
+        "b",
+        "c"
+      ]
+    },
+    {
+      "input": "x\\,y,z",
+      "throws": false,
+      "tokens": [
+        "x,y",
+        "z"
+      ]
+    },
+    {
+      "input": "a,,b",
+      "throws": false,
+      "tokens": [
+        "a",
+        "b"
+      ]
+    },
+    {
+      "input": "",
+      "throws": true
+    },
+    {
+      "input": ",",
+      "throws": true
+    },
+    {
+      "input": "A,A",
+      "throws": true
+    },
+    {
+      "input": "A,AB",
+      "throws": true
+    }
+  ],
+  "alphabetPresets": {
+    "dna": "ACGT",
+    "rna": "ACGU",
+    "protein": "ARNDCQEGHILKMFPSTWYV"
+  },
+  "alphabetTokenWidth": [
+    {
+      "alphabet": [
+        "A",
+        "C",
+        "G",
+        "T"
+      ],
+      "throws": false,
+      "width": 1
+    },
+    {
+      "alphabet": [
+        "TTT",
+        "TTC",
+        "TTA",
+        "TTG",
+        "TCT",
+        "TCC",
+        "TCA",
+        "TCG",
+        "TAT",
+        "TAC",
+        "TGT",
+        "TGC",
+        "TGG",
+        "CTT",
+        "CTC",
+        "CTA",
+        "CTG",
+        "CCT",
+        "CCC",
+        "CCA",
+        "CCG",
+        "CAT",
+        "CAC",
+        "CAA",
+        "CAG",
+        "CGT",
+        "CGC",
+        "CGA",
+        "CGG",
+        "ATT",
+        "ATC",
+        "ATA",
+        "ATG",
+        "ACT",
+        "ACC",
+        "ACA",
+        "ACG",
+        "AAT",
+        "AAC",
+        "AAA",
+        "AAG",
+        "AGT",
+        "AGC",
+        "AGA",
+        "AGG",
+        "GTT",
+        "GTC",
+        "GTA",
+        "GTG",
+        "GCT",
+        "GCC",
+        "GCA",
+        "GCG",
+        "GAT",
+        "GAC",
+        "GAA",
+        "GAG",
+        "GGT",
+        "GGC",
+        "GGA",
+        "GGG"
+      ],
+      "throws": false,
+      "width": 3
+    },
+    {
+      "alphabet": [
+        "xx",
+        "yy",
+        "zz"
+      ],
+      "throws": false,
+      "width": 2
+    },
+    {
+      "alphabet": [
+        "A",
+        "BB"
+      ],
+      "throws": true
+    },
+    {
+      "alphabet": [],
+      "throws": true
+    }
+  ],
+  "tokenizeFixedWidth": [
+    {
+      "row": "ACGT",
+      "width": 1,
+      "throws": false,
+      "tokens": [
+        "A",
+        "C",
+        "G",
+        "T"
+      ]
+    },
+    {
+      "row": "",
+      "width": 1,
+      "throws": false,
+      "tokens": []
+    },
+    {
+      "row": "AAACCCGGG",
+      "width": 3,
+      "throws": false,
+      "tokens": [
+        "AAA",
+        "CCC",
+        "GGG"
+      ]
+    },
+    {
+      "row": "AAA---GGG",
+      "width": 3,
+      "throws": false,
+      "tokens": [
+        "AAA",
+        "---",
+        "GGG"
+      ]
+    },
+    {
+      "row": "A-C.G~T",
+      "width": 1,
+      "throws": false,
+      "tokens": [
+        "A",
+        "-",
+        "C",
+        ".",
+        "G",
+        "~",
+        "T"
+      ]
+    },
+    {
+      "row": ".-~",
+      "width": 3,
+      "throws": false,
+      "tokens": [
+        ".-~"
+      ]
+    },
+    {
+      "row": "AAA***",
+      "width": 3,
+      "throws": false,
+      "tokens": [
+        "AAA",
+        "***"
+      ]
+    },
+    {
+      "row": "A*C",
+      "width": 1,
+      "throws": false,
+      "tokens": [
+        "A",
+        "*",
+        "C"
+      ]
+    },
+    {
+      "row": "***AAA",
+      "width": 3,
+      "throws": false,
+      "tokens": [
+        "***",
+        "AAA"
+      ]
+    },
+    {
+      "row": "A-A",
+      "width": 3,
+      "throws": true
+    },
+    {
+      "row": "AAAC",
+      "width": 3,
+      "throws": true
+    },
+    {
+      "row": "**AAA",
+      "width": 3,
+      "throws": false,
+      "tokens": [
+        "*",
+        "*",
+        "AAA"
+      ]
+    },
+    {
+      "row": "AC",
+      "width": 0,
+      "throws": true
+    }
+  ],
+  "indexOfResidue": [
+    {
+      "alphabet": [
+        "A",
+        "C",
+        "G",
+        "T"
+      ],
+      "sym": "A",
+      "index": 0
+    },
+    {
+      "alphabet": [
+        "A",
+        "C",
+        "G",
+        "T"
+      ],
+      "sym": "T",
+      "index": 3
+    },
+    {
+      "alphabet": [
+        "A",
+        "C",
+        "G",
+        "T"
+      ],
+      "sym": "a",
+      "index": 0
+    },
+    {
+      "alphabet": [
+        "A",
+        "C",
+        "G",
+        "T"
+      ],
+      "sym": "Z",
+      "index": -1
+    },
+    {
+      "alphabet": [
+        "a",
+        "c",
+        "g",
+        "t"
+      ],
+      "sym": "A",
+      "index": 0
+    },
+    {
+      "alphabet": [
+        "a",
+        "c",
+        "g",
+        "t"
+      ],
+      "sym": "C",
+      "index": 1
+    },
+    {
+      "alphabet": [
+        "TTT",
+        "TTC",
+        "TTA",
+        "TTG",
+        "TCT",
+        "TCC",
+        "TCA",
+        "TCG",
+        "TAT",
+        "TAC",
+        "TGT",
+        "TGC",
+        "TGG",
+        "CTT",
+        "CTC",
+        "CTA",
+        "CTG",
+        "CCT",
+        "CCC",
+        "CCA",
+        "CCG",
+        "CAT",
+        "CAC",
+        "CAA",
+        "CAG",
+        "CGT",
+        "CGC",
+        "CGA",
+        "CGG",
+        "ATT",
+        "ATC",
+        "ATA",
+        "ATG",
+        "ACT",
+        "ACC",
+        "ACA",
+        "ACG",
+        "AAT",
+        "AAC",
+        "AAA",
+        "AAG",
+        "AGT",
+        "AGC",
+        "AGA",
+        "AGG",
+        "GTT",
+        "GTC",
+        "GTA",
+        "GTG",
+        "GCT",
+        "GCC",
+        "GCA",
+        "GCG",
+        "GAT",
+        "GAC",
+        "GAA",
+        "GAG",
+        "GGT",
+        "GGC",
+        "GGA",
+        "GGG"
+      ],
+      "sym": "AAA",
+      "index": 39
+    },
+    {
+      "alphabet": [
+        "TTT",
+        "TTC",
+        "TTA",
+        "TTG",
+        "TCT",
+        "TCC",
+        "TCA",
+        "TCG",
+        "TAT",
+        "TAC",
+        "TGT",
+        "TGC",
+        "TGG",
+        "CTT",
+        "CTC",
+        "CTA",
+        "CTG",
+        "CCT",
+        "CCC",
+        "CCA",
+        "CCG",
+        "CAT",
+        "CAC",
+        "CAA",
+        "CAG",
+        "CGT",
+        "CGC",
+        "CGA",
+        "CGG",
+        "ATT",
+        "ATC",
+        "ATA",
+        "ATG",
+        "ACT",
+        "ACC",
+        "ACA",
+        "ACG",
+        "AAT",
+        "AAC",
+        "AAA",
+        "AAG",
+        "AGT",
+        "AGC",
+        "AGA",
+        "AGG",
+        "GTT",
+        "GTC",
+        "GTA",
+        "GTG",
+        "GCT",
+        "GCC",
+        "GCA",
+        "GCG",
+        "GAT",
+        "GAC",
+        "GAA",
+        "GAG",
+        "GGT",
+        "GGC",
+        "GGA",
+        "GGG"
+      ],
+      "sym": "aaa",
+      "index": 39
+    }
+  ]
+}

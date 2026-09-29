@@ -43,6 +43,7 @@ pub mod fsa;
 pub mod gamma;
 pub mod hmm;
 pub mod holmes_rubin;
+pub mod iupac;
 pub mod math;
 pub mod matexp;
 pub mod matexp_pade;

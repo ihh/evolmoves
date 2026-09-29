@@ -1,0 +1,2173 @@
+{
+  "csr": [
+    {
+      "name": "dna",
+      "alphabet": [
+        "A",
+        "C",
+        "G",
+        "T"
+      ],
+      "offsets": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        6,
+        8,
+        10,
+        12,
+        14,
+        16,
+        19,
+        22,
+        25,
+        28,
+        32,
+        33
+      ],
+      "flat": [
+        0,
+        1,
+        2,
+        3,
+        0,
+        2,
+        1,
+        3,
+        2,
+        1,
+        0,
+        3,
+        2,
+        3,
+        0,
+        1,
+        1,
+        2,
+        3,
+        0,
+        2,
+        3,
+        0,
+        1,
+        3,
+        0,
+        1,
+        2,
+        0,
+        1,
+        2,
+        3,
+        3
+      ]
+    },
+    {
+      "name": "protein",
+      "alphabet": [
+        "A",
+        "R",
+        "N",
+        "D",
+        "C",
+        "Q",
+        "E",
+        "G",
+        "H",
+        "I",
+        "L",
+        "K",
+        "M",
+        "F",
+        "P",
+        "S",
+        "T",
+        "W",
+        "Y",
+        "V"
+      ],
+      "offsets": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15,
+        16,
+        17,
+        18,
+        19,
+        20,
+        22,
+        24,
+        26,
+        27,
+        28,
+        48
+      ],
+      "flat": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15,
+        16,
+        17,
+        18,
+        19,
+        3,
+        2,
+        6,
+        5,
+        9,
+        10,
+        4,
+        11,
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15,
+        16,
+        17,
+        18,
+        19
+      ]
+    },
+    {
+      "name": "codon",
+      "alphabet": [
+        "TTT",
+        "TTC",
+        "TTA",
+        "TTG",
+        "TCT",
+        "TCC",
+        "TCA",
+        "TCG",
+        "TAT",
+        "TAC",
+        "TGT",
+        "TGC",
+        "TGG",
+        "CTT",
+        "CTC",
+        "CTA",
+        "CTG",
+        "CCT",
+        "CCC",
+        "CCA",
+        "CCG",
+        "CAT",
+        "CAC",
+        "CAA",
+        "CAG",
+        "CGT",
+        "CGC",
+        "CGA",
+        "CGG",
+        "ATT",
+        "ATC",
+        "ATA",
+        "ATG",
+        "ACT",
+        "ACC",
+        "ACA",
+        "ACG",
+        "AAT",
+        "AAC",
+        "AAA",
+        "AAG",
+        "AGT",
+        "AGC",
+        "AGA",
+        "AGG",
+        "GTT",
+        "GTC",
+        "GTA",
+        "GTG",
+        "GCT",
+        "GCC",
+        "GCA",
+        "GCG",
+        "GAT",
+        "GAC",
+        "GAA",
+        "GAG",
+        "GGT",
+        "GGC",
+        "GGA",
+        "GGG"
+      ],
+      "offsets": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15,
+        16,
+        17,
+        18,
+        19,
+        20,
+        21,
+        22,
+        23,
+        24,
+        25,
+        26,
+        27,
+        28,
+        29,
+        30,
+        31,
+        32,
+        33,
+        34,
+        35,
+        36,
+        37,
+        38,
+        39,
+        40,
+        41,
+        42,
+        43,
+        44,
+        45,
+        46,
+        47,
+        48,
+        49,
+        50,
+        51,
+        52,
+        53,
+        54,
+        55,
+        56,
+        57,
+        58,
+        59,
+        60,
+        61,
+        122
+      ],
+      "flat": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15,
+        16,
+        17,
+        18,
+        19,
+        20,
+        21,
+        22,
+        23,
+        24,
+        25,
+        26,
+        27,
+        28,
+        29,
+        30,
+        31,
+        32,
+        33,
+        34,
+        35,
+        36,
+        37,
+        38,
+        39,
+        40,
+        41,
+        42,
+        43,
+        44,
+        45,
+        46,
+        47,
+        48,
+        49,
+        50,
+        51,
+        52,
+        53,
+        54,
+        55,
+        56,
+        57,
+        58,
+        59,
+        60,
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15,
+        16,
+        17,
+        18,
+        19,
+        20,
+        21,
+        22,
+        23,
+        24,
+        25,
+        26,
+        27,
+        28,
+        29,
+        30,
+        31,
+        32,
+        33,
+        34,
+        35,
+        36,
+        37,
+        38,
+        39,
+        40,
+        41,
+        42,
+        43,
+        44,
+        45,
+        46,
+        47,
+        48,
+        49,
+        50,
+        51,
+        52,
+        53,
+        54,
+        55,
+        56,
+        57,
+        58,
+        59,
+        60
+      ]
+    }
+  ],
+  "extendedAlphabet": [
+    {
+      "name": "dna",
+      "alphabet": [
+        "A",
+        "C",
+        "G",
+        "T",
+        "R",
+        "Y",
+        "S",
+        "W",
+        "K",
+        "M",
+        "B",
+        "D",
+        "H",
+        "V",
+        "N",
+        "U"
+      ],
+      "baseSize": 4,
+      "wildcardIndex": 14,
+      "kind": "dna",
+      "expansion": [
+        [
+          0,
+          [
+            0
+          ]
+        ],
+        [
+          1,
+          [
+            1
+          ]
+        ],
+        [
+          2,
+          [
+            2
+          ]
+        ],
+        [
+          3,
+          [
+            3
+          ]
+        ],
+        [
+          4,
+          [
+            0,
+            2
+          ]
+        ],
+        [
+          5,
+          [
+            1,
+            3
+          ]
+        ],
+        [
+          6,
+          [
+            2,
+            1
+          ]
+        ],
+        [
+          7,
+          [
+            0,
+            3
+          ]
+        ],
+        [
+          8,
+          [
+            2,
+            3
+          ]
+        ],
+        [
+          9,
+          [
+            0,
+            1
+          ]
+        ],
+        [
+          10,
+          [
+            1,
+            2,
+            3
+          ]
+        ],
+        [
+          11,
+          [
+            0,
+            2,
+            3
+          ]
+        ],
+        [
+          12,
+          [
+            0,
+            1,
+            3
+          ]
+        ],
+        [
+          13,
+          [
+            0,
+            1,
+            2
+          ]
+        ],
+        [
+          14,
+          [
+            0,
+            1,
+            2,
+            3
+          ]
+        ],
+        [
+          15,
+          [
+            3
+          ]
+        ]
+      ]
+    },
+    {
+      "name": "protein",
+      "alphabet": [
+        "A",
+        "R",
+        "N",
+        "D",
+        "C",
+        "Q",
+        "E",
+        "G",
+        "H",
+        "I",
+        "L",
+        "K",
+        "M",
+        "F",
+        "P",
+        "S",
+        "T",
+        "W",
+        "Y",
+        "V",
+        "B",
+        "Z",
+        "J",
+        "U",
+        "O",
+        "X"
+      ],
+      "baseSize": 20,
+      "wildcardIndex": 25,
+      "kind": "protein",
+      "expansion": [
+        [
+          0,
+          [
+            0
+          ]
+        ],
+        [
+          1,
+          [
+            1
+          ]
+        ],
+        [
+          2,
+          [
+            2
+          ]
+        ],
+        [
+          3,
+          [
+            3
+          ]
+        ],
+        [
+          4,
+          [
+            4
+          ]
+        ],
+        [
+          5,
+          [
+            5
+          ]
+        ],
+        [
+          6,
+          [
+            6
+          ]
+        ],
+        [
+          7,
+          [
+            7
+          ]
+        ],
+        [
+          8,
+          [
+            8
+          ]
+        ],
+        [
+          9,
+          [
+            9
+          ]
+        ],
+        [
+          10,
+          [
+            10
+          ]
+        ],
+        [
+          11,
+          [
+            11
+          ]
+        ],
+        [
+          12,
+          [
+            12
+          ]
+        ],
+        [
+          13,
+          [
+            13
+          ]
+        ],
+        [
+          14,
+          [
+            14
+          ]
+        ],
+        [
+          15,
+          [
+            15
+          ]
+        ],
+        [
+          16,
+          [
+            16
+          ]
+        ],
+        [
+          17,
+          [
+            17
+          ]
+        ],
+        [
+          18,
+          [
+            18
+          ]
+        ],
+        [
+          19,
+          [
+            19
+          ]
+        ],
+        [
+          20,
+          [
+            3,
+            2
+          ]
+        ],
+        [
+          21,
+          [
+            6,
+            5
+          ]
+        ],
+        [
+          22,
+          [
+            9,
+            10
+          ]
+        ],
+        [
+          23,
+          [
+            4
+          ]
+        ],
+        [
+          24,
+          [
+            11
+          ]
+        ],
+        [
+          25,
+          [
+            0,
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14,
+            15,
+            16,
+            17,
+            18,
+            19
+          ]
+        ]
+      ]
+    },
+    {
+      "name": "codon",
+      "alphabet": [
+        "TTT",
+        "TTC",
+        "TTA",
+        "TTG",
+        "TCT",
+        "TCC",
+        "TCA",
+        "TCG",
+        "TAT",
+        "TAC",
+        "TGT",
+        "TGC",
+        "TGG",
+        "CTT",
+        "CTC",
+        "CTA",
+        "CTG",
+        "CCT",
+        "CCC",
+        "CCA",
+        "CCG",
+        "CAT",
+        "CAC",
+        "CAA",
+        "CAG",
+        "CGT",
+        "CGC",
+        "CGA",
+        "CGG",
+        "ATT",
+        "ATC",
+        "ATA",
+        "ATG",
+        "ACT",
+        "ACC",
+        "ACA",
+        "ACG",
+        "AAT",
+        "AAC",
+        "AAA",
+        "AAG",
+        "AGT",
+        "AGC",
+        "AGA",
+        "AGG",
+        "GTT",
+        "GTC",
+        "GTA",
+        "GTG",
+        "GCT",
+        "GCC",
+        "GCA",
+        "GCG",
+        "GAT",
+        "GAC",
+        "GAA",
+        "GAG",
+        "GGT",
+        "GGC",
+        "GGA",
+        "GGG",
+        "?"
+      ],
+      "baseSize": 61,
+      "wildcardIndex": 61,
+      "kind": "other",
+      "expansion": [
+        [
+          0,
+          [
+            0
+          ]
+        ],
+        [
+          1,
+          [
+            1
+          ]
+        ],
+        [
+          2,
+          [
+            2
+          ]
+        ],
+        [
+          3,
+          [
+            3
+          ]
+        ],
+        [
+          4,
+          [
+            4
+          ]
+        ],
+        [
+          5,
+          [
+            5
+          ]
+        ],
+        [
+          6,
+          [
+            6
+          ]
+        ],
+        [
+          7,
+          [
+            7
+          ]
+        ],
+        [
+          8,
+          [
+            8
+          ]
+        ],
+        [
+          9,
+          [
+            9
+          ]
+        ],
+        [
+          10,
+          [
+            10
+          ]
+        ],
+        [
+          11,
+          [
+            11
+          ]
+        ],
+        [
+          12,
+          [
+            12
+          ]
+        ],
+        [
+          13,
+          [
+            13
+          ]
+        ],
+        [
+          14,
+          [
+            14
+          ]
+        ],
+        [
+          15,
+          [
+            15
+          ]
+        ],
+        [
+          16,
+          [
+            16
+          ]
+        ],
+        [
+          17,
+          [
+            17
+          ]
+        ],
+        [
+          18,
+          [
+            18
+          ]
+        ],
+        [
+          19,
+          [
+            19
+          ]
+        ],
+        [
+          20,
+          [
+            20
+          ]
+        ],
+        [
+          21,
+          [
+            21
+          ]
+        ],
+        [
+          22,
+          [
+            22
+          ]
+        ],
+        [
+          23,
+          [
+            23
+          ]
+        ],
+        [
+          24,
+          [
+            24
+          ]
+        ],
+        [
+          25,
+          [
+            25
+          ]
+        ],
+        [
+          26,
+          [
+            26
+          ]
+        ],
+        [
+          27,
+          [
+            27
+          ]
+        ],
+        [
+          28,
+          [
+            28
+          ]
+        ],
+        [
+          29,
+          [
+            29
+          ]
+        ],
+        [
+          30,
+          [
+            30
+          ]
+        ],
+        [
+          31,
+          [
+            31
+          ]
+        ],
+        [
+          32,
+          [
+            32
+          ]
+        ],
+        [
+          33,
+          [
+            33
+          ]
+        ],
+        [
+          34,
+          [
+            34
+          ]
+        ],
+        [
+          35,
+          [
+            35
+          ]
+        ],
+        [
+          36,
+          [
+            36
+          ]
+        ],
+        [
+          37,
+          [
+            37
+          ]
+        ],
+        [
+          38,
+          [
+            38
+          ]
+        ],
+        [
+          39,
+          [
+            39
+          ]
+        ],
+        [
+          40,
+          [
+            40
+          ]
+        ],
+        [
+          41,
+          [
+            41
+          ]
+        ],
+        [
+          42,
+          [
+            42
+          ]
+        ],
+        [
+          43,
+          [
+            43
+          ]
+        ],
+        [
+          44,
+          [
+            44
+          ]
+        ],
+        [
+          45,
+          [
+            45
+          ]
+        ],
+        [
+          46,
+          [
+            46
+          ]
+        ],
+        [
+          47,
+          [
+            47
+          ]
+        ],
+        [
+          48,
+          [
+            48
+          ]
+        ],
+        [
+          49,
+          [
+            49
+          ]
+        ],
+        [
+          50,
+          [
+            50
+          ]
+        ],
+        [
+          51,
+          [
+            51
+          ]
+        ],
+        [
+          52,
+          [
+            52
+          ]
+        ],
+        [
+          53,
+          [
+            53
+          ]
+        ],
+        [
+          54,
+          [
+            54
+          ]
+        ],
+        [
+          55,
+          [
+            55
+          ]
+        ],
+        [
+          56,
+          [
+            56
+          ]
+        ],
+        [
+          57,
+          [
+            57
+          ]
+        ],
+        [
+          58,
+          [
+            58
+          ]
+        ],
+        [
+          59,
+          [
+            59
+          ]
+        ],
+        [
+          60,
+          [
+            60
+          ]
+        ],
+        [
+          61,
+          [
+            0,
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14,
+            15,
+            16,
+            17,
+            18,
+            19,
+            20,
+            21,
+            22,
+            23,
+            24,
+            25,
+            26,
+            27,
+            28,
+            29,
+            30,
+            31,
+            32,
+            33,
+            34,
+            35,
+            36,
+            37,
+            38,
+            39,
+            40,
+            41,
+            42,
+            43,
+            44,
+            45,
+            46,
+            47,
+            48,
+            49,
+            50,
+            51,
+            52,
+            53,
+            54,
+            55,
+            56,
+            57,
+            58,
+            59,
+            60
+          ]
+        ]
+      ]
+    }
+  ],
+  "decodeResidue": [
+    {
+      "name": "dna",
+      "c": "A",
+      "mode": "strict",
+      "gapsAsMissing": false,
+      "throws": false,
+      "index": 0
+    },
+    {
+      "name": "dna",
+      "c": "T",
+      "mode": "strict",
+      "gapsAsMissing": false,
+      "throws": false,
+      "index": 3
+    },
+    {
+      "name": "dna",
+      "c": "a",
+      "mode": "strict",
+      "gapsAsMissing": false,
+      "throws": false,
+      "index": 0
+    },
+    {
+      "name": "dna",
+      "c": "R",
+      "mode": "strict",
+      "gapsAsMissing": false,
+      "throws": false,
+      "index": 4
+    },
+    {
+      "name": "dna",
+      "c": "N",
+      "mode": "strict",
+      "gapsAsMissing": false,
+      "throws": false,
+      "index": 14
+    },
+    {
+      "name": "dna",
+      "c": "n",
+      "mode": "strict",
+      "gapsAsMissing": false,
+      "throws": false,
+      "index": 14
+    },
+    {
+      "name": "dna",
+      "c": "-",
+      "mode": "strict",
+      "gapsAsMissing": false,
+      "throws": false,
+      "index": -1
+    },
+    {
+      "name": "dna",
+      "c": ".",
+      "mode": "strict",
+      "gapsAsMissing": false,
+      "throws": false,
+      "index": -1
+    },
+    {
+      "name": "dna",
+      "c": "~",
+      "mode": "strict",
+      "gapsAsMissing": false,
+      "throws": false,
+      "index": -1
+    },
+    {
+      "name": "dna",
+      "c": "Z",
+      "mode": "strict",
+      "gapsAsMissing": false,
+      "throws": true
+    },
+    {
+      "name": "dna",
+      "c": "X",
+      "mode": "strict",
+      "gapsAsMissing": false,
+      "throws": true
+    },
+    {
+      "name": "dna",
+      "c": "?",
+      "mode": "strict",
+      "gapsAsMissing": false,
+      "throws": true
+    },
+    {
+      "name": "protein",
+      "c": "A",
+      "mode": "strict",
+      "gapsAsMissing": false,
+      "throws": false,
+      "index": 0
+    },
+    {
+      "name": "protein",
+      "c": "W",
+      "mode": "strict",
+      "gapsAsMissing": false,
+      "throws": false,
+      "index": 17
+    },
+    {
+      "name": "protein",
+      "c": "w",
+      "mode": "strict",
+      "gapsAsMissing": false,
+      "throws": false,
+      "index": 17
+    },
+    {
+      "name": "protein",
+      "c": "B",
+      "mode": "strict",
+      "gapsAsMissing": false,
+      "throws": false,
+      "index": 20
+    },
+    {
+      "name": "protein",
+      "c": "X",
+      "mode": "strict",
+      "gapsAsMissing": false,
+      "throws": false,
+      "index": 25
+    },
+    {
+      "name": "protein",
+      "c": "x",
+      "mode": "strict",
+      "gapsAsMissing": false,
+      "throws": false,
+      "index": 25
+    },
+    {
+      "name": "protein",
+      "c": "U",
+      "mode": "strict",
+      "gapsAsMissing": false,
+      "throws": false,
+      "index": 23
+    },
+    {
+      "name": "protein",
+      "c": "-",
+      "mode": "strict",
+      "gapsAsMissing": false,
+      "throws": false,
+      "index": -1
+    },
+    {
+      "name": "protein",
+      "c": "Z",
+      "mode": "strict",
+      "gapsAsMissing": false,
+      "throws": false,
+      "index": 21
+    },
+    {
+      "name": "protein",
+      "c": "j",
+      "mode": "strict",
+      "gapsAsMissing": false,
+      "throws": false,
+      "index": 22
+    },
+    {
+      "name": "protein",
+      "c": "?",
+      "mode": "strict",
+      "gapsAsMissing": false,
+      "throws": true
+    },
+    {
+      "name": "codon",
+      "c": "AAA",
+      "mode": "strict",
+      "gapsAsMissing": false,
+      "throws": false,
+      "index": 39
+    },
+    {
+      "name": "codon",
+      "c": "aaa",
+      "mode": "strict",
+      "gapsAsMissing": false,
+      "throws": false,
+      "index": 39
+    },
+    {
+      "name": "codon",
+      "c": "?",
+      "mode": "strict",
+      "gapsAsMissing": false,
+      "throws": false,
+      "index": 61
+    },
+    {
+      "name": "codon",
+      "c": "-",
+      "mode": "strict",
+      "gapsAsMissing": false,
+      "throws": false,
+      "index": -1
+    },
+    {
+      "name": "codon",
+      "c": "A",
+      "mode": "strict",
+      "gapsAsMissing": false,
+      "throws": true
+    },
+    {
+      "name": "dna",
+      "c": "A",
+      "mode": "lenient",
+      "gapsAsMissing": false,
+      "throws": false,
+      "index": 0
+    },
+    {
+      "name": "dna",
+      "c": "T",
+      "mode": "lenient",
+      "gapsAsMissing": false,
+      "throws": false,
+      "index": 3
+    },
+    {
+      "name": "dna",
+      "c": "a",
+      "mode": "lenient",
+      "gapsAsMissing": false,
+      "throws": false,
+      "index": 0
+    },
+    {
+      "name": "dna",
+      "c": "R",
+      "mode": "lenient",
+      "gapsAsMissing": false,
+      "throws": false,
+      "index": 4
+    },
+    {
+      "name": "dna",
+      "c": "N",
+      "mode": "lenient",
+      "gapsAsMissing": false,
+      "throws": false,
+      "index": 14
+    },
+    {
+      "name": "dna",
+      "c": "n",
+      "mode": "lenient",
+      "gapsAsMissing": false,
+      "throws": false,
+      "index": 14
+    },
+    {
+      "name": "dna",
+      "c": "-",
+      "mode": "lenient",
+      "gapsAsMissing": false,
+      "throws": false,
+      "index": -1
+    },
+    {
+      "name": "dna",
+      "c": ".",
+      "mode": "lenient",
+      "gapsAsMissing": false,
+      "throws": false,
+      "index": -1
+    },
+    {
+      "name": "dna",
+      "c": "~",
+      "mode": "lenient",
+      "gapsAsMissing": false,
+      "throws": false,
+      "index": -1
+    },
+    {
+      "name": "dna",
+      "c": "Z",
+      "mode": "lenient",
+      "gapsAsMissing": false,
+      "throws": false,
+      "index": 14
+    },
+    {
+      "name": "dna",
+      "c": "X",
+      "mode": "lenient",
+      "gapsAsMissing": false,
+      "throws": false,
+      "index": 14
+    },
+    {
+      "name": "dna",
+      "c": "?",
+      "mode": "lenient",
+      "gapsAsMissing": false,
+      "throws": false,
+      "index": 14
+    },
+    {
+      "name": "protein",
+      "c": "A",
+      "mode": "lenient",
+      "gapsAsMissing": false,
+      "throws": false,
+      "index": 0
+    },
+    {
+      "name": "protein",
+      "c": "W",
+      "mode": "lenient",
+      "gapsAsMissing": false,
+      "throws": false,
+      "index": 17
+    },
+    {
+      "name": "protein",
+      "c": "w",
+      "mode": "lenient",
+      "gapsAsMissing": false,
+      "throws": false,
+      "index": 17
+    },
+    {
+      "name": "protein",
+      "c": "B",
+      "mode": "lenient",
+      "gapsAsMissing": false,
+      "throws": false,
+      "index": 20
+    },
+    {
+      "name": "protein",
+      "c": "X",
+      "mode": "lenient",
+      "gapsAsMissing": false,
+      "throws": false,
+      "index": 25
+    },
+    {
+      "name": "protein",
+      "c": "x",
+      "mode": "lenient",
+      "gapsAsMissing": false,
+      "throws": false,
+      "index": 25
+    },
+    {
+      "name": "protein",
+      "c": "U",
+      "mode": "lenient",
+      "gapsAsMissing": false,
+      "throws": false,
+      "index": 23
+    },
+    {
+      "name": "protein",
+      "c": "-",
+      "mode": "lenient",
+      "gapsAsMissing": false,
+      "throws": false,
+      "index": -1
+    },
+    {
+      "name": "protein",
+      "c": "Z",
+      "mode": "lenient",
+      "gapsAsMissing": false,
+      "throws": false,
+      "index": 21
+    },
+    {
+      "name": "protein",
+      "c": "j",
+      "mode": "lenient",
+      "gapsAsMissing": false,
+      "throws": false,
+      "index": 22
+    },
+    {
+      "name": "protein",
+      "c": "?",
+      "mode": "lenient",
+      "gapsAsMissing": false,
+      "throws": false,
+      "index": 25
+    },
+    {
+      "name": "codon",
+      "c": "AAA",
+      "mode": "lenient",
+      "gapsAsMissing": false,
+      "throws": false,
+      "index": 39
+    },
+    {
+      "name": "codon",
+      "c": "aaa",
+      "mode": "lenient",
+      "gapsAsMissing": false,
+      "throws": false,
+      "index": 39
+    },
+    {
+      "name": "codon",
+      "c": "?",
+      "mode": "lenient",
+      "gapsAsMissing": false,
+      "throws": false,
+      "index": 61
+    },
+    {
+      "name": "codon",
+      "c": "-",
+      "mode": "lenient",
+      "gapsAsMissing": false,
+      "throws": false,
+      "index": -1
+    },
+    {
+      "name": "codon",
+      "c": "A",
+      "mode": "lenient",
+      "gapsAsMissing": false,
+      "throws": false,
+      "index": 61
+    },
+    {
+      "name": "dna",
+      "c": "A",
+      "mode": "strict",
+      "gapsAsMissing": true,
+      "throws": false,
+      "index": 0
+    },
+    {
+      "name": "dna",
+      "c": "T",
+      "mode": "strict",
+      "gapsAsMissing": true,
+      "throws": false,
+      "index": 3
+    },
+    {
+      "name": "dna",
+      "c": "a",
+      "mode": "strict",
+      "gapsAsMissing": true,
+      "throws": false,
+      "index": 0
+    },
+    {
+      "name": "dna",
+      "c": "R",
+      "mode": "strict",
+      "gapsAsMissing": true,
+      "throws": false,
+      "index": 4
+    },
+    {
+      "name": "dna",
+      "c": "N",
+      "mode": "strict",
+      "gapsAsMissing": true,
+      "throws": false,
+      "index": 14
+    },
+    {
+      "name": "dna",
+      "c": "n",
+      "mode": "strict",
+      "gapsAsMissing": true,
+      "throws": false,
+      "index": 14
+    },
+    {
+      "name": "dna",
+      "c": "-",
+      "mode": "strict",
+      "gapsAsMissing": true,
+      "throws": false,
+      "index": 14
+    },
+    {
+      "name": "dna",
+      "c": ".",
+      "mode": "strict",
+      "gapsAsMissing": true,
+      "throws": false,
+      "index": 14
+    },
+    {
+      "name": "dna",
+      "c": "~",
+      "mode": "strict",
+      "gapsAsMissing": true,
+      "throws": false,
+      "index": 14
+    },
+    {
+      "name": "dna",
+      "c": "Z",
+      "mode": "strict",
+      "gapsAsMissing": true,
+      "throws": true
+    },
+    {
+      "name": "dna",
+      "c": "X",
+      "mode": "strict",
+      "gapsAsMissing": true,
+      "throws": true
+    },
+    {
+      "name": "dna",
+      "c": "?",
+      "mode": "strict",
+      "gapsAsMissing": true,
+      "throws": true
+    },
+    {
+      "name": "protein",
+      "c": "A",
+      "mode": "strict",
+      "gapsAsMissing": true,
+      "throws": false,
+      "index": 0
+    },
+    {
+      "name": "protein",
+      "c": "W",
+      "mode": "strict",
+      "gapsAsMissing": true,
+      "throws": false,
+      "index": 17
+    },
+    {
+      "name": "protein",
+      "c": "w",
+      "mode": "strict",
+      "gapsAsMissing": true,
+      "throws": false,
+      "index": 17
+    },
+    {
+      "name": "protein",
+      "c": "B",
+      "mode": "strict",
+      "gapsAsMissing": true,
+      "throws": false,
+      "index": 20
+    },
+    {
+      "name": "protein",
+      "c": "X",
+      "mode": "strict",
+      "gapsAsMissing": true,
+      "throws": false,
+      "index": 25
+    },
+    {
+      "name": "protein",
+      "c": "x",
+      "mode": "strict",
+      "gapsAsMissing": true,
+      "throws": false,
+      "index": 25
+    },
+    {
+      "name": "protein",
+      "c": "U",
+      "mode": "strict",
+      "gapsAsMissing": true,
+      "throws": false,
+      "index": 23
+    },
+    {
+      "name": "protein",
+      "c": "-",
+      "mode": "strict",
+      "gapsAsMissing": true,
+      "throws": false,
+      "index": 25
+    },
+    {
+      "name": "protein",
+      "c": "Z",
+      "mode": "strict",
+      "gapsAsMissing": true,
+      "throws": false,
+      "index": 21
+    },
+    {
+      "name": "protein",
+      "c": "j",
+      "mode": "strict",
+      "gapsAsMissing": true,
+      "throws": false,
+      "index": 22
+    },
+    {
+      "name": "protein",
+      "c": "?",
+      "mode": "strict",
+      "gapsAsMissing": true,
+      "throws": true
+    },
+    {
+      "name": "codon",
+      "c": "AAA",
+      "mode": "strict",
+      "gapsAsMissing": true,
+      "throws": false,
+      "index": 39
+    },
+    {
+      "name": "codon",
+      "c": "aaa",
+      "mode": "strict",
+      "gapsAsMissing": true,
+      "throws": false,
+      "index": 39
+    },
+    {
+      "name": "codon",
+      "c": "?",
+      "mode": "strict",
+      "gapsAsMissing": true,
+      "throws": false,
+      "index": 61
+    },
+    {
+      "name": "codon",
+      "c": "-",
+      "mode": "strict",
+      "gapsAsMissing": true,
+      "throws": false,
+      "index": 61
+    },
+    {
+      "name": "codon",
+      "c": "A",
+      "mode": "strict",
+      "gapsAsMissing": true,
+      "throws": true
+    },
+    {
+      "name": "dna",
+      "c": "A",
+      "mode": "lenient",
+      "gapsAsMissing": true,
+      "throws": false,
+      "index": 0
+    },
+    {
+      "name": "dna",
+      "c": "T",
+      "mode": "lenient",
+      "gapsAsMissing": true,
+      "throws": false,
+      "index": 3
+    },
+    {
+      "name": "dna",
+      "c": "a",
+      "mode": "lenient",
+      "gapsAsMissing": true,
+      "throws": false,
+      "index": 0
+    },
+    {
+      "name": "dna",
+      "c": "R",
+      "mode": "lenient",
+      "gapsAsMissing": true,
+      "throws": false,
+      "index": 4
+    },
+    {
+      "name": "dna",
+      "c": "N",
+      "mode": "lenient",
+      "gapsAsMissing": true,
+      "throws": false,
+      "index": 14
+    },
+    {
+      "name": "dna",
+      "c": "n",
+      "mode": "lenient",
+      "gapsAsMissing": true,
+      "throws": false,
+      "index": 14
+    },
+    {
+      "name": "dna",
+      "c": "-",
+      "mode": "lenient",
+      "gapsAsMissing": true,
+      "throws": false,
+      "index": 14
+    },
+    {
+      "name": "dna",
+      "c": ".",
+      "mode": "lenient",
+      "gapsAsMissing": true,
+      "throws": false,
+      "index": 14
+    },
+    {
+      "name": "dna",
+      "c": "~",
+      "mode": "lenient",
+      "gapsAsMissing": true,
+      "throws": false,
+      "index": 14
+    },
+    {
+      "name": "dna",
+      "c": "Z",
+      "mode": "lenient",
+      "gapsAsMissing": true,
+      "throws": false,
+      "index": 14
+    },
+    {
+      "name": "dna",
+      "c": "X",
+      "mode": "lenient",
+      "gapsAsMissing": true,
+      "throws": false,
+      "index": 14
+    },
+    {
+      "name": "dna",
+      "c": "?",
+      "mode": "lenient",
+      "gapsAsMissing": true,
+      "throws": false,
+      "index": 14
+    },
+    {
+      "name": "protein",
+      "c": "A",
+      "mode": "lenient",
+      "gapsAsMissing": true,
+      "throws": false,
+      "index": 0
+    },
+    {
+      "name": "protein",
+      "c": "W",
+      "mode": "lenient",
+      "gapsAsMissing": true,
+      "throws": false,
+      "index": 17
+    },
+    {
+      "name": "protein",
+      "c": "w",
+      "mode": "lenient",
+      "gapsAsMissing": true,
+      "throws": false,
+      "index": 17
+    },
+    {
+      "name": "protein",
+      "c": "B",
+      "mode": "lenient",
+      "gapsAsMissing": true,
+      "throws": false,
+      "index": 20
+    },
+    {
+      "name": "protein",
+      "c": "X",
+      "mode": "lenient",
+      "gapsAsMissing": true,
+      "throws": false,
+      "index": 25
+    },
+    {
+      "name": "protein",
+      "c": "x",
+      "mode": "lenient",
+      "gapsAsMissing": true,
+      "throws": false,
+      "index": 25
+    },
+    {
+      "name": "protein",
+      "c": "U",
+      "mode": "lenient",
+      "gapsAsMissing": true,
+      "throws": false,
+      "index": 23
+    },
+    {
+      "name": "protein",
+      "c": "-",
+      "mode": "lenient",
+      "gapsAsMissing": true,
+      "throws": false,
+      "index": 25
+    },
+    {
+      "name": "protein",
+      "c": "Z",
+      "mode": "lenient",
+      "gapsAsMissing": true,
+      "throws": false,
+      "index": 21
+    },
+    {
+      "name": "protein",
+      "c": "j",
+      "mode": "lenient",
+      "gapsAsMissing": true,
+      "throws": false,
+      "index": 22
+    },
+    {
+      "name": "protein",
+      "c": "?",
+      "mode": "lenient",
+      "gapsAsMissing": true,
+      "throws": false,
+      "index": 25
+    },
+    {
+      "name": "codon",
+      "c": "AAA",
+      "mode": "lenient",
+      "gapsAsMissing": true,
+      "throws": false,
+      "index": 39
+    },
+    {
+      "name": "codon",
+      "c": "aaa",
+      "mode": "lenient",
+      "gapsAsMissing": true,
+      "throws": false,
+      "index": 39
+    },
+    {
+      "name": "codon",
+      "c": "?",
+      "mode": "lenient",
+      "gapsAsMissing": true,
+      "throws": false,
+      "index": 61
+    },
+    {
+      "name": "codon",
+      "c": "-",
+      "mode": "lenient",
+      "gapsAsMissing": true,
+      "throws": false,
+      "index": 61
+    },
+    {
+      "name": "codon",
+      "c": "A",
+      "mode": "lenient",
+      "gapsAsMissing": true,
+      "throws": false,
+      "index": 61
+    }
+  ]
+}
