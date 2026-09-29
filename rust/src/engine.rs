@@ -8882,20 +8882,27 @@ impl SubFactor<'_> {
 /// indel score (bit-identical to the pre-seam call).  An indel-override plugin (Electric Monk ⇒ a
 /// `ConstantZero` arm, MixFrag ⇒ a per-branch pair-HMM — the TS `factorOverride('indel-pairhmm')`)
 /// adds its arm here.
-enum IndelFactor {
+enum IndelFactor<'a> {
     Rates { lambda: f64, mu: f64, r: f64 },
     /// Electric Monk (`--electric-monk`): the indel model is OFF ⇒ `logIndel ≡ 0` everywhere (the TS
     /// `factorOverride('indel-pairhmm')` returning a constant 0).  Carries no state — a proper variant,
     /// not a flag.  The TKF92 joint pair-HMM + the `(deg−1)` root-length correction never even build.
     ConstantZero,
-    // Override(&'a dyn IndelOverride) — added with MixFrag (a per-branch pair-HMM, §A0 Seam-1 Inc 2).
+    /// MixFrag (`--mixfrag`): a finite fragment-type mixture replaces TKF92's single fragment-extension
+    /// `r` (the TS `factorOverride('indel-pairhmm')` = `mixfragIndelScore`).  λ/μ are the CURRENT chain
+    /// rates; the mixture is resident (borrowed from `EngineState`).  Scored by [`mixfrag_indel_score`].
+    /// (§A0 Inc-2b groundwork: the arm + `log_indel` dispatch are wired; `run_move` constructs it once a
+    /// `mixfrag` config reaches `EngineState` — the threading + wiring is the Inc-2b follow-up.)
+    #[allow(dead_code)]
+    Override { lambda: f64, mu: f64, mixture: &'a crate::mixfrag::MixFragMixture },
 }
-impl IndelFactor {
+impl IndelFactor<'_> {
     #[inline]
     fn log_indel(&self, h: &History) -> f64 {
         match self {
             IndelFactor::Rates { lambda, mu, r } => log_indel_history(h, *lambda, *mu, *r),
             IndelFactor::ConstantZero => 0.0,
+            IndelFactor::Override { lambda, mu, mixture } => mixfrag_indel_score(h, *lambda, *mu, mixture),
         }
     }
 }

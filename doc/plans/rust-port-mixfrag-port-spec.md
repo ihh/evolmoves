@@ -107,3 +107,54 @@ Port bit-identity is vs THIS TS path, not TKF92.
 - CHAIN: full mixed-move (incl alignBranch/alignNode/reattachMtm — MixFrag KEEPS realigning) vs runMCMC {mixfrag override} — 0 sel/acc, maxHRΔ=0, final MSA/topo/BL bit-identical.
   ⇒ requires threading &IndelFactor into the ALIGN + reattach + prune_graft_align_forward fns too (Inc 0 only did the EM-path fns). This is the "Inc 2 threads the rest" step.
 - v1 fixed mixture (chain-constant). v2 sampled (mixfragExtSlide/WeightSlide, σ adapt iter99) = later.
+
+## Inc 2b execution map (threading + wiring + chain gate) — the exact next steps
+
+Inc 2a (kernels + value gate) SHIPPED bit-identical (commit 95612238). Inc 2b groundwork: `IndelFactor`
+gained a lifetime `<'a>` + an `Override { lambda, mu, mixture: &'a MixFragMixture }` arm dispatching to
+`mixfrag_indel_score` (committed with `#[allow(dead_code)]` — construction is 2b's job). Line numbers below
+are as of that groundwork commit — re-grep before editing.
+
+### 2b-i — thread `indel_factor: &IndelFactor` into the MixFrag-relevant move fns (bit-neutral, Rates flows)
+Fns to thread (append `indel_factor: &IndelFactor` as the LAST sig param): `prune_graft_align_forward`
+(6888), `align_branch_move` (7948), `align_node_move` (8030), `align_subtree_move` (8244),
+`reattach_mtm_move` (9911), `time_valid_slide_move` (10093, one-line sig — insert before `) ->`).
+`nni_move_impl` ALREADY threaded (Inc 0). `fbd_sa_toggle_move` (3145) stays INLINE (Mode-2 standalone
+target 3264, no pga-forward call — leave its `IndelFactor::Rates` inline).
+- WEIGHT (prune_graft_align_forward): `replace_all` `log_indel_history(&h_prime, lambda, mu, r_frag)` →
+  `indel_factor.log_indel(&h_prime)` (hits 7038 + 7039); `log_indel_history(history, lambda, mu, r_frag)` →
+  `indel_factor.log_indel(history)` (7042). (Inc 0 already converted prune_graft_forward's 6841/6843.)
+- TARGET (engine_likelihood inline Rates → `indel_factor`): 8001 (`&h_prime`, align_branch), 8102 (`&h_mx`,
+  align_node), 8285 (`&history_prime`, align_subtree) — each unique by history var. `replace_all` the two
+  identical `*cur_ll = engine_likelihood(history, &SubFactor::Folded { q, pi, mix: sub.mix }, &IndelFactor::Rates
+  { lambda, mu, r: r_frag }, table);` → `..., indel_factor, table);` (hits reattach 10038 + time_valid 10251;
+  NOT fbd 3264 which is `let new_ll = ...(&hp,...)`).
+- SIG DISAMBIGUATION: align_branch (7963) vs align_node (8038) share the block `_bl_prior_rate: Option<f64>,
+  _indel_h: Option<f64>, sub: SubModel, caps: CapCfg, table: &ObsTable,\n) -> (u8, f64, bool) {` — distinguish
+  by the preceding comment line: align_branch ends "…cur_ll is the LIKELIHOOD.", align_node ends "…cur_ll =
+  LIKELIHOOD." align_subtree (8249) is a one-line sig (unique). prune_graft_align_forward sig ends
+  `mode2: Option<(f64, f64)>,\n) -> PgaBreakdown {`; reattach ends `k_tries: usize, pendant_sigma: f64,
+  attach_likelihood: Option<f64>, table: &ObsTable,\n) -> (u8, f64, bool) {`.
+- PGA-FORWARD CALLERS (append the arg): reattach 9960/10023 → `, indel_factor`; time_valid 10155/10227 →
+  `, indel_factor`; nni 10427 → `, indel_factor`; wasm wrapper `engine_prune_graft_align_forward` 7167 →
+  `, &IndelFactor::Rates { lambda, mu, r: r_frag }`.
+- RUN_MOVE DISPATCH (append `&indel_factor`): align_subtree 10930, align_branch 10937, align_node 10943,
+  reattach 10995, time_valid 11007 + 11014.
+- GATE 2b-i: full `engine-logsub-parity` suite stays 0.00e+0 (bit-neutral — only Rates/ConstantZero flow).
+
+### 2b-ii — wire the MixFrag config + construct Override + chain gate
+- `EngineState.mixfrag: Option<crate::mixfrag::MixFragMixture>` field + `::new` param (after `indel_off`).
+- `run_move`: `let indel_factor = if let Some(mf) = mixfrag { IndelFactor::Override { lambda: *lambda, mu:
+  *mu, mixture: mf } } else if *indel_off { ConstantZero } else { Rates { lambda: *lambda, mu: *mu, r: *r } };`
+  (remove the `#[allow(dead_code)]` on Override). Init `cur_ll` in `::new` likewise.
+- wasm `engine_move_chain` + `engine_handle_new`: add a `mixfrag_json: &str` arg (ONE arg, empty ⇒ None;
+  parse `{exts:[…],weights:[…]}` → MixFragMixture) — touches all ~50 TS call sites (agent-sync like indel_off;
+  append `''` everywhere existing ⇒ byte-identical). Prefer JSON over 2 slice args (1 arg vs 2).
+- CHAIN GATE `P2 §A0-Inc2b`: engine MixFrag chain (alignBranch+alignNode+alignSubtree+reattachMtm+treeScale
+  +branchSlide, mixfrag_json set) vs `runMCMC { priorTerms: [mixfragIndelTarget({mixture})] }` (NO indel
+  slides) on 4/6/8 × DNA/protein — 0 sel/acc mismatch, maxHRΔ = EXACTLY 0.00e+0, final MSA/topology/BL
+  bit-identical, non-vacuous. MixFrag KEEPS realigning moves ⇒ this exercises the align + reattach threading
+  (prune_graft_align_forward weight) under the Override.
+- DEFERRED-BY-NAME: indel-rate sampling under MixFrag (the param arms would build Override with PROPOSED
+  λ/μ — kappaSlide/rateSlide × MixFrag); Mode-2 × MixFrag (fbd_sa/time_valid MixFrag path — Mode-2 dated +
+  MixFrag is an untested combination). v2 sampled mixture (mixfragExtSlide/WeightSlide) — a later increment.
