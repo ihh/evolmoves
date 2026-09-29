@@ -2,8 +2,16 @@
 
 **Created 2026-09-29.** The concrete inventory of what remains to satisfy the Phase-1 **exit criterion**
 (`rust-port.md` §"Governing phase plan", lines 28–35): *every existing TypeScript test passes in Rust,
-bit-identical* — the WHOLE TS surface, not just the core kernel. Governing rule: **no Phase-2 (perf /
-native-style) work while Phase 1 is open**; each new port carries a fresh **Rust==TS parity gate** (the
+bit-identical* — the WHOLE TS surface, not just the core kernel.
+
+**★ Governing rule (Ian, 2026-09-29):** *finish porting ALL of TypeScript to Rust — INCLUDING the native
+binary — before ANY performance optimization.* The phase LABEL is immaterial; the ORDER is firm: complete
+port first, optimize second. So everything below — the plugin surface, the full runner CONTROL logic
+(not just per-move parity), replica/multi-family, checkpoint/resume, warm-start, I/O, the CLI, and a
+working native `evolmoves` binary — is in scope BEFORE the Phase-2 perf/native-style re-baseline. This
+resolves the runner-phase ambiguity in §D toward **Reading B (full control-logic port)** and pulls the
+native binary out of "P3, don't start" into the pre-perf port. Each new port carries a fresh **Rust==TS
+parity gate** (the
 existing `_stat_db_*` are TS-*correctness* gates, not Rust-*parity* gates) and is adversarial-review-gated
 over 4/6/8-taxon × DNA/protein. Reconciled from `rust-port.md` §5/§15, `rust-port-mode2.md`, and a
 `rust/src` audit (workflow `wf_107df702-27d`).
@@ -130,10 +138,13 @@ O(L²); `log_sampled_paths_prob` linear find. Perf-correctness, not new coverage
   `fsa_parity.rs`); the orchestration + default `viterbi-sl` assembly + profile-NJ + BioNJ-history + input wiring un-ported.
 - **I5 — I/O** (`ts/io/`, ~3663 lines) — **L, 0%.** Newick/FASTA/Stockholm/NEXUS r/w, decimal-year, matrix loaders,
   BEAST log/TreeAnnotator writers, BEAST2 XML importer. **Port EARLY — nothing runs without read/write.**
-- **I6 — CLI + native Rust binary (P3)** — **XL, 0%.** No `main.rs` exists (`Cargo.toml` = cdylib + `gpu_probe`).
-  clap parser reproducing options-spec coercion/defaults/negation-booleans + `validateComposition` + the
-  factor/plugin/tree-prior registries + `manifestDigest`. **§16's engine_move_chain→serde-config collapse is a
-  P3 boundary redesign — flag for Ian, do NOT start under Phase 1.**
+- **I6 — CLI + native Rust binary** — **XL, 0%. IN the pre-perf port scope** (Ian, 2026-09-29). No `main.rs`
+  exists (`Cargo.toml` = cdylib + `gpu_probe`). Add a native binary + clap parser reproducing options-spec
+  coercion/defaults/negation-booleans + `validateComposition` + the factor/plugin/tree-prior registries +
+  `manifestDigest` (canonical-JSON hash, byte-reproduced for resume-refusal parity). The native path calls
+  the engine directly with a Rust config struct (no wasm 34-positional-arg boundary), so §16's
+  engine_move_chain→serde-config shape is subsumed here — but touching the WASM boundary's arg-encoding is a
+  boundary-reshape (not a port) and can trail the native binary; keep the wasm signature stable meanwhile.
 - **I7 — Standalone-analytics subcommands** (11) — **XL, 0%.** MEA consensus + per-column reliabilities (HARD),
   MCC tree, posterior-predictive (needs the forward TKF92 simulator), stepping-stone marginal likelihood,
   model-finder (no runner dep — port early), calibrate-weights, score-msa (trivial), trace-report renderers.
@@ -151,19 +162,16 @@ surface by KLOC and feature count.** Remaining: ~13 plugin families (§A1–A5; 
 I/O + a native binary that does not exist, and 9 corner-deferral classes (§B). Closer to *"the load-bearing core
 is proven and the long tail is ahead"* than to *"nearly done."*
 
-### ⚠️ Runner-phase ambiguity — RESOLVE WITH IAN BEFORE SCOPING I1/I2/I4/I5
-The exit criterion (lines 28–35) names *"the replica/multi-family runners, warm-start, I/O — each ported and
-driven to bit-identical"* as **Phase-1**; but `[[rust-port-governing-phase-plan]]` / `[[all-rust-engine-public-protocol]]`
-say *"the full runner port is P3, 0% Rust today"*. Two readings with hugely different Phase-1 workloads:
-- **Reading A (per-move parity, memory-favoured for P1):** "runners ported" = the Rust ENGINE reproduces a
-  replica/multifamily/checkpointed chain's per-move trajectory bit-identically via the per-move stepper + a thin
-  parity harness (exactly how the single-chain + Mode-2-replica gates already work); the runner CONTROL logic
-  stays TS. The heavy lift is then §A (the terms/moves those chains drive), not runner rewrites.
-- **Reading B (control-logic port):** the runner loop/scheduling/swap/ESS-stop/epoch/checkpoint is itself
-  rewritten in Rust — the P3/P4 native-binary deliverable.
-
-I6's engine_move_chain→serde redesign is unambiguously P3. **The A/B choice for I1/I2/I4/I5 is the single largest
-swing in the Phase-1 estimate — confirm with Ian.**
+### Runner-phase ambiguity — RESOLVED (Ian, 2026-09-29): **Reading B (full control-logic port)**
+The question was whether "runners ported" means (A) the Rust ENGINE reproduces a replica/multifamily/
+checkpointed chain's per-move trajectory via the stepper + a thin parity harness, runner control-logic
+staying TS; or (B) the runner loop/scheduling/swap/ESS-stop/epoch/checkpoint is itself rewritten in Rust.
+**Ian: finish porting ALL of TS to Rust — incl. the native binary — before any perf optimization ⇒ Reading
+B.** The runner CONTROL logic (I1), replica/multifamily scheduling (I2), checkpoint format (I3), warm-start
+orchestration (I4), I/O (I5), the CLI + native binary (I6), and the analytics subcommands (I7) are ALL
+in-scope ports before the perf re-baseline. The phase label is immaterial; the order is: **complete port,
+then optimize.** (I8 streaming-API is the evolbrew/public-protocol layer — port it with the rest unless we
+separately decide the web app trails.)
 
 ---
 
@@ -186,12 +194,14 @@ currently files as Phase 3 ("catch up to `main`") — do it at the Phase-1→Pha
 
 ---
 
-## Suggested closeout order (dependency-first; confirm the runner reading first)
+## Suggested closeout order (dependency-first; everything below ships before the perf re-baseline)
 1. **§A0 engine seams** (SubstitutionFactor/indel dispatch, TermOp trait, onHistoryProposed) — unlocks everything.
 2. **§B robustness tail (#28)** + the bit-neutral **§18 asymptotic-regression fixes** — cheap, on the exit hook.
 3. **I5 I/O** (port early — nothing runs without it) + **I4 warm-start orchestration**.
 4. **§A3 codon site-ω template** → RASER/branch-site/MutSel; **§A1 CAT** then the DP families; **§A2** indel plugins.
 5. **§A6 remaining moves** + **§A7 ancestral/aux** (after onHistoryProposed).
-6. **I1/I2 runner + replica** parity harnesses (scope per the A/B reading).
-7. **I7 analytics** (model-finder early; MEA/MCC/simulator later) + **A5 trait-CTMC/SEIR** + **B corners**.
-8. **(E) merge `origin/main` + triage PRs #64/#58** — the final gate before Phase 2.
+6. **I1/I2 runner + replica control-logic in Rust** (full port — burn-in/thinning/ESS-stop/adaptive-weights/
+   swap-scheduling/epoch), **I3 checkpoint/resume**, then **I6 the native `evolmoves` binary** (clap + registries +
+   manifestDigest) — the port is not "done" until a native binary runs a chain bit-identically to the TS CLI.
+7. **I7 analytics** (model-finder early; MEA/MCC/simulator later) + **A5 trait-CTMC/SEIR** + **B corners** + **I8 streaming API**.
+8. **(E) merge `origin/main` + triage PRs #64/#58** — the final gate; only AFTER the full port is Phase-2 perf opened.
