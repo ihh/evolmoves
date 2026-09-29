@@ -1813,6 +1813,18 @@ pub fn engine_build_gy94_q(omega: f64, kappa: f64, codon_freqs: &[f64], normaliz
     }
 }
 
+/// §A0 Seam-1b Inc 2a value gate: the MixFrag indel score (`--mixfrag` `IndelOverride`) from a
+/// serialized HistoryData + λ/μ + the fragment mixture (`exts`/`weights`), for a direct bit-identity
+/// check vs the TS `mixfragIndelScore`.  UNTEMPERED (the framework applies 1/T_indel result-level).
+/// `NaN` on a malformed history (the parse-fail path).
+#[wasm_bindgen]
+pub fn engine_mixfrag_indel_score(history_json: &str, lambda: f64, mu: f64, exts: &[f64], weights: &[f64]) -> f64 {
+    match serde_json::from_str::<crate::engine::HistoryData>(history_json) {
+        Ok(d) => crate::engine::mixfrag_indel_score_from_data(&d, lambda, mu, exts, weights),
+        Err(_) => f64::NAN,
+    }
+}
+
 /// P2 (align-move groundwork) — the per-position log-profile (PSWM) at `root` for a
 /// serialized History, JSON `[[f64; A]; L]` (row per `root` sequence position).  Port of
 /// `ts/felsenstein.ts logHistoryRootPSWM` (the `AlignNodes`/`SplitAndAlign` emission

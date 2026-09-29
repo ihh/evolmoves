@@ -181,6 +181,15 @@ pub fn tkf92_joint_log_transition(lambda: f64, mu: f64, r: f64, t: f64) -> [[f64
     out
 }
 
+/// The 5×5 log-space TKF91 JOINT pair-HMM matrix at branch length `t` (SMIDE order) — the
+/// `buildTKF91JointMatrixLog(ComputeTKFProbs(...))` composite that `tkf92_joint_log_transition`
+/// builds on.  Exposed for the MixFrag indel override, which applies its OWN per-fragtype
+/// `r`-correction to this TKF91 base (NOT the single-`r` TKF92 correction above).  Reuses the
+/// validated `compute_tkf_indel_logs` + `build_tkf91_joint_log` (no re-port of ComputeTKFProbs).
+pub(crate) fn tkf91_joint_log_transition(lambda: f64, mu: f64, t: f64) -> [[f64; 5]; 5] {
+    build_tkf91_joint_log(&compute_tkf_indel_logs(lambda, mu, t))
+}
+
 /// TKF92 marginal (root) sequence-length log-probability at `T = 1`.  Port of
 /// `ts/tkf.ts tkf92RootLengthLogProb` (= `tkf92MarginalLengthLogProb`): a geometric
 /// length law with `κ = λ/μ`, `ν = r + (1−r)κ`; returns `−∞` for a degenerate

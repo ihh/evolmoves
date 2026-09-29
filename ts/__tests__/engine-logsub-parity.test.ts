@@ -23,6 +23,7 @@ import { exponentialBranchLengthPrior } from '../priors';
 import { indelRatesPrior } from '../substmodels/indel-rates';
 import { invariableSitesPrior } from '../substmodels/invariable';
 import { electricMonkIndelTarget } from '../substmodels/electric-monk';
+import { mixfragIndelTarget, MIXFRAG_F2_PFAM } from '../substmodels/mixfrag';
 import { gammaIidRateMixture } from '../substmodels/gamma';
 import { StateSlot } from '../priors';
 import { buildGtrRateMatrix } from '../tkf';
@@ -2253,6 +2254,54 @@ describe('P2 §A0-Inc1 — Rust engine Electric Monk (indel_off) chain == real r
       expect(pwMismatch).toBe(0);
       expect(nTopo).toBeGreaterThan(0);          // pruneGraft/nni actually fired
       if (cse.name.includes('protein')) expect(nAccTopo).toBeGreaterThan(0);  // non-vacuity
+    });
+  }
+});
+
+// §A0 Seam-1b Inc 2a — VALUE gate for the MixFrag IndelOverride kernels (rust/src/mixfrag.rs): the Rust
+// engine_mixfrag_indel_score scores any History bit-identically to the TS mixfragIndelScore (the --mixfrag
+// 'indel-pairhmm' override).  Validates the 3 ported kernels (mixfragPairTransLog / logMixFragPairGapProb's
+// 2D-forward DP / mixfragMarginalLengthLogProb's phase-type DP) + the per-branch/per-node assembly IN
+// ISOLATION — no chain, no IndelFactor::Override threading (that's Inc 2b).
+describe('P2 §A0-Inc2a — Rust engine_mixfrag_indel_score == TS mixfragIndelScore (--mixfrag override)', () => {
+  const mod = getWasmModuleSync() as unknown as {
+    engine_mixfrag_indel_score?: (j: string, l: number, m: number, exts: Float64Array, weights: Float64Array) => number;
+    engine_log_indel?: (j: string, l: number, m: number, r: number) => number;
+  } | null;
+  if (!mod || typeof mod.engine_mixfrag_indel_score !== 'function') {
+    test.skip('WASM engine_mixfrag_indel_score unavailable — build with `npm run build:wasm`', () => {});
+    return;
+  }
+  const mfCases: Array<{ name: string; hist: () => History; rm: () => DenseRateMatrix }> = [
+    { name: 'gapped DNA (4-taxon)', hist: gappedDna, rm: dnaGtr },
+    { name: 'gapped protein (6-taxon)', hist: gappedProt, rm: protGtr },
+    { name: 'gapped protein (8-taxon)', hist: gappedProt8, rm: protGtr },
+  ];
+  const mix = MIXFRAG_F2_PFAM;
+  // The production TS path: the mixfragIndelTarget's 'indel-pairhmm' override IS mixfragIndelScore.
+  const override = mixfragIndelTarget({ mixture: mix }).likelihoodFactorOverrides!.get('indel-pairhmm')!;
+  for (const cse of mfCases) {
+    test(`${cse.name}: MixFrag indel score bit-identical (F=2 PFAM mixture)`, async () => {
+      const h0 = cse.hist();
+      const rm = cse.rm();
+      const tsScore = await override(h0, { sub: rm, indel: INDEL } as TKF92Params, new Map());
+      const engineScore = mod.engine_mixfrag_indel_score!(serializeHistory(h0), INDEL.lambda, INDEL.mu, new Float64Array(mix.exts), new Float64Array(mix.weights));
+      // eslint-disable-next-line no-console
+      console.log(`[engine-mixfrag ${cse.name}] engine=${engineScore} ts=${tsScore} Δ=${Math.abs(engineScore - tsScore).toExponential(2)}`);
+      expect(Number.isFinite(engineScore)).toBe(true);
+      expect(Math.abs(engineScore - tsScore)).toBe(0);   // EXACTLY 0.00e+0 — same detm-libm ops, same order
+    });
+  }
+  // F=1 reduction (secondary, machine-precision): a single-fragtype mixture {[r],[1]} reduces to the base
+  // TKF92 logIndel — the DP-vs-2F1 / phase-type-vs-geometric equivalence is machine-precision, not byte.
+  if (typeof mod.engine_log_indel === 'function') {
+    test('F=1 reduction: MixFrag {[r],[1]} ≈ base TKF92 logIndel (machine precision)', async () => {
+      const j = serializeHistory(gappedProt());
+      const mixScore = mod.engine_mixfrag_indel_score!(j, INDEL.lambda, INDEL.mu, new Float64Array([INDEL.r]), new Float64Array([1]));
+      const baseScore = mod.engine_log_indel!(j, INDEL.lambda, INDEL.mu, INDEL.r);
+      // eslint-disable-next-line no-console
+      console.log(`[engine-mixfrag F=1] mix=${mixScore} base=${baseScore} Δ=${Math.abs(mixScore - baseScore).toExponential(2)}`);
+      expect(Math.abs(mixScore - baseScore)).toBeLessThan(1e-9);
     });
   }
 });
