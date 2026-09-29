@@ -6704,6 +6704,7 @@ fn prune_graft_forward(
     i: Node, j: Node, x: Node, l: Node, n: Node,
     history: &History, l_lm: f64, l_mx: f64,
     q: &[f64], pi: &[f64], lambda: f64, mu: f64, r_frag: f64, mix: MixtureCfg, caps: CapCfg, table: &ObsTable,
+    indel_factor: &IndelFactor,
 ) -> PgaBreakdown {
     let m = j;
     // k = j's neighbour other than i and x (binary tree ⇒ unique; = Children(j,tree,i).find(≠x)).
@@ -6838,9 +6839,9 @@ fn prune_graft_forward(
     // Mixture-aware weight likelihood (see the note in prune_graft_align_forward): the non-realigning
     // SPR / NNI weight must use the SAME +Γ/+I mixture as the accept target.  Trivial mix ⇒ log_sub_history.
     let log_lh_prime =
-        log_sub_history_mix(&h_prime, q, pi, mix, table) + log_indel_history(&h_prime, lambda, mu, r_frag);
+        log_sub_history_mix(&h_prime, q, pi, mix, table) + indel_factor.log_indel(&h_prime);
     let log_lh_history =
-        log_sub_history_mix(history, q, pi, mix, table) + log_indel_history(history, lambda, mu, r_frag);
+        log_sub_history_mix(history, q, pi, mix, table) + indel_factor.log_indel(history);
     let valid = log_prob_mid.is_finite() && log_prob_sampled_paths.is_finite();
 
     PgaBreakdown {
@@ -7150,7 +7151,7 @@ pub fn engine_prune_graft_forward(
     let mut rng = MersenneTwister::new(seed);
     // The isolation entry validates the forward algebra uncapped; the length cap is exercised
     // end-to-end through the full move at the default ratio (engine_move_chain).
-    let bd = prune_graft_forward(&mut rng, i, j, x, l, n, &h, l_lm, l_mx, q, pi, lambda, mu, r_frag, MixtureCfg::trivial(), CapCfg::UNCAPPED, &ObsTable::default());
+    let bd = prune_graft_forward(&mut rng, i, j, x, l, n, &h, l_lm, l_mx, q, pi, lambda, mu, r_frag, MixtureCfg::trivial(), CapCfg::UNCAPPED, &ObsTable::default(), &IndelFactor::Rates { lambda, mu, r: r_frag });
     pga_breakdown_json(&bd)
 }
 
@@ -8989,6 +8990,7 @@ fn apply_score_accept(
     h: &mut History, changes: &[(BranchKey, f64)], hr: f64, cur_ll: f64,
     rng: &mut MersenneTwister, q: &[f64], pi: &[f64], lambda: f64, mu: f64, r: f64,
     bl_prior_rate: Option<f64>, indel_prior_h: Option<f64>, sub: SubModel, gtr: GtrPriorArgs, gy94: Gy94PriorArgs, caps: CapCfg, table: &ObsTable,
+    indel_factor: &IndelFactor,
 ) -> (f64, f64, bool) {
     let old: Vec<(BranchKey, f64)> = changes.iter().map(|&(bk, _)| (bk, *h.branch_length.get(&bk).unwrap())).collect();
     // curPrior BEFORE applying the change (reads the resident branch lengths).
@@ -8996,7 +8998,7 @@ fn apply_score_accept(
     for &(bk, nl) in changes {
         h.branch_length.insert(bk, nl);
     }
-    let new_ll = engine_likelihood(h, &SubFactor::Folded { q, pi, mix: sub.mix }, &IndelFactor::Rates { lambda, mu, r }, table);
+    let new_ll = engine_likelihood(h, &SubFactor::Folded { q, pi, mix: sub.mix }, indel_factor, table);
     let new_prior = engine_prior(h, lambda, mu, r, bl_prior_rate, indel_prior_h, sub, gtr, gy94);
     let log_accept = hr + (new_ll - cur_ll) + (new_prior - cur_prior);
     let accept_draw = rng.random().dln();
@@ -9780,6 +9782,7 @@ fn prune_graft_move(
     // GTR+reattach chain's gtr-prior would also need threading — deferred, no regression: GTR × topology
     // is not yet gated, unlike GY94 × topology which is).
     bl_prior_rate: Option<f64>, indel_h: Option<f64>, sub: SubModel, gy94: Gy94PriorArgs, caps: CapCfg, attach_likelihood: Option<f64>, table: &ObsTable,
+    indel_factor: &IndelFactor,
 ) -> (u8, f64, bool) {
     const MT: u8 = 8; // pruneGraft move-type code
     // 1. attachment — 3 child draws (j, x, candidate) on the reachable path.  Uniform (config default)
@@ -9804,7 +9807,7 @@ fn prune_graft_move(
     let log_q = -(len_ln.dln());
     let log_q_tilde = -(len_ik.dln());
     // 3. forward breakdown (SamplePaths + SampleMidpoint draws; includes the over-length guard).
-    let bd = prune_graft_forward(child, i, j, x, l, n, history, l_lm, l_mx, q, pi, lambda, mu, r_frag, sub.mix, caps, table);
+    let bd = prune_graft_forward(child, i, j, x, l, n, history, l_lm, l_mx, q, pi, lambda, mu, r_frag, sub.mix, caps, table, indel_factor);
     // reattachWeight (shared with reattachMtm): W = (logLHPrime − alignFwd) + prior(H') + destLiftSum
     // − midFwd − logQ; W̃ = (logLHistory − alignRev) + prior(H) + srcLiftSum − midRev − logQTilde.
     // For PG alignFwd/Rev=0 and destLift/srcLift = the raw SamplePaths densities.
@@ -9841,7 +9844,7 @@ fn prune_graft_move(
     if accepted {
         *history = bd.h_prime;
         // cur_ll carries the LIKELIHOOD only; the topology logHR already scored bl_prior via reattach_weight.
-        *cur_ll = engine_likelihood(history, &SubFactor::Folded { q, pi, mix: sub.mix }, &IndelFactor::Rates { lambda, mu, r: r_frag }, table);
+        *cur_ll = engine_likelihood(history, &SubFactor::Folded { q, pi, mix: sub.mix }, indel_factor, table);
     }
     (MT, log_a, accepted)
 }
@@ -10347,6 +10350,7 @@ fn nni_move_impl(
     q: &[f64], pi: &[f64], lambda: f64, mu: f64, r_frag: f64,
     bl_prior_rate: Option<f64>, indel_h: Option<f64>, sub: SubModel, gy94: Gy94PriorArgs, caps: CapCfg, realign: bool,
     realign_only_when_necessary: bool, table: &ObsTable,
+    indel_factor: &IndelFactor,
 ) -> (u8, f64, bool) {
     let mt: u8 = if realign { 11 } else { 10 }; // move identity (unchanged by any downgrade)
     // 1. NNI attachment — ONE child draw over the 2(n−3) interchanges (nnAttachmentProposal.sample).
@@ -10372,7 +10376,7 @@ fn nni_move_impl(
         // NNIA is K=1 ⇒ never K≥kStar ⇒ the runner's useFastLogSub is off ⇒ exact peel (None).
         prune_graft_align_forward(child, i, j, x, l, n, history, l_lm, l_mx, q, pi, q, pi, lambda, mu, r_frag, sub.mix, caps, None, false, table, None)
     } else {
-        prune_graft_forward(child, i, j, x, l, n, history, l_lm, l_mx, q, pi, lambda, mu, r_frag, sub.mix, caps, table)
+        prune_graft_forward(child, i, j, x, l, n, history, l_lm, l_mx, q, pi, lambda, mu, r_frag, sub.mix, caps, table, indel_factor)
     };
     let prior_prime = if bd.valid { engine_prior(&bd.h_prime, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, None, gy94) } else { 0.0 };
     let prior_hist = engine_prior(history, lambda, mu, r_frag, bl_prior_rate, indel_h, sub, None, gy94);
@@ -10399,7 +10403,7 @@ fn nni_move_impl(
     if accepted {
         *history = bd.h_prime;
         // cur_ll carries the LIKELIHOOD only; the topology logHR already scored bl_prior via reattach_weight.
-        *cur_ll = engine_likelihood(history, &SubFactor::Folded { q, pi, mix: sub.mix }, &IndelFactor::Rates { lambda, mu, r: r_frag }, table);
+        *cur_ll = engine_likelihood(history, &SubFactor::Folded { q, pi, mix: sub.mix }, indel_factor, table);
     }
     (mt, log_a, accepted)
 }
@@ -10824,6 +10828,13 @@ impl EngineState {
         // GY94 override, else current.  (The TARGET `new_ll` inside each move always uses the current `q`.)
         // For DNA/protein/base and +Γ (base generator not sampled) `scorer_q == q`, so this is a no-op there.
         let (prop_q, prop_pi): (&[f64], &[f64]) = if gy94.is_some() { (scorer_q, scorer_pi) } else { (q, pi) };
+        // §A0 Seam 1b: the resident indel factor threaded into the Electric-Monk move-path (pruneGraft/nni
+        // targets + the prune_graft_forward weight + treeScale/branchSlide via apply_score_accept), so Inc 1
+        // can flip it to ConstantZero.  Holds COPIES of the resident λ/μ/r (== the `r_frag` threaded verbatim
+        // through those fns), so an inline `IndelFactor::Rates{lambda,mu,r:r_frag}` and `&indel_factor` are
+        // arithmetically identical ⇒ this threading is bit-neutral.  Owned local (no borrow of λ/μ/r), so the
+        // param arms below remain free to mutate them.
+        let indel_factor = IndelFactor::Rates { lambda: *lambda, mu: *mu, r: *r };
         // Mode-2 dated term-ops: present ⟺ the chain is Mode-2 (mode2 = Some).  Pool order (TS
         // priorTerms = [coalescent, strictClock, timeTreeMovesTerm, timeTreeRateMovesTerm]):
         // coalescent.NeGibbs(18, only when sample_ne) FIRST, then nodeHeightSlide(19) / timesScaling(20)
@@ -10876,7 +10887,7 @@ impl EngineState {
         if sel < acc_w {
             let seed = (rng.random() * 4294967296.0).floor() as u32;
             let mut child = MersenneTwister::new(seed);
-            return prune_graft_move(history, cur_ll, &mut child, q, pi, prop_q, prop_pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, gy94_args, caps, attach_likelihood, obs_table);
+            return prune_graft_move(history, cur_ll, &mut child, q, pi, prop_q, prop_pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, gy94_args, caps, attach_likelihood, obs_table, &indel_factor);
         }
         // NNIA (wNNIA) then NNI (wNNI) — selectMove order: after pruneGraft, before treeScale.  Both fork
         // a child rng (1 chain draw) then run the K=1 inherited-pendant nn-attach move (realign=true/false).
@@ -10884,20 +10895,20 @@ impl EngineState {
         if sel < acc_w {
             let seed = (rng.random() * 4294967296.0).floor() as u32;
             let mut child = MersenneTwister::new(seed);
-            return nni_move_impl(history, cur_ll, &mut child, q, pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, gy94_args, caps, true, realign_only_when_necessary, obs_table);
+            return nni_move_impl(history, cur_ll, &mut child, q, pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, gy94_args, caps, true, realign_only_when_necessary, obs_table, &indel_factor);
         }
         acc_w += w_nni;
         if sel < acc_w {
             let seed = (rng.random() * 4294967296.0).floor() as u32;
             let mut child = MersenneTwister::new(seed);
             // NNI is non-realigning ⇒ realign_only_when_necessary is inert (use_realign=false regardless).
-            return nni_move_impl(history, cur_ll, &mut child, q, pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, gy94_args, caps, false, realign_only_when_necessary, obs_table);
+            return nni_move_impl(history, cur_ll, &mut child, q, pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, gy94_args, caps, false, realign_only_when_necessary, obs_table, &indel_factor);
         }
         acc_w += *w_tree_scale;
         if sel < acc_w {
             let (changes, hr) = tree_scale(history, rng, *log_scale_bound);
             let ga = gtr.as_ref().map(|gm| (gm.exch.as_slice(), gm.freq.as_slice(), gm.a_rho, gm.b_rho, gm.a_pi));
-            let (nc, la, acc) = apply_score_accept(history, &changes, hr, *cur_ll, rng, q, pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, ga, gy94_args, caps, obs_table);
+            let (nc, la, acc) = apply_score_accept(history, &changes, hr, *cur_ll, rng, q, pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, ga, gy94_args, caps, obs_table, &indel_factor);
             *cur_ll = nc;
             return (0, la, acc);
         }
@@ -10907,7 +10918,7 @@ impl EngineState {
                 Some((bk_ij, nv_ij, bk_jk, nv_jk)) => {
                     let changes = [(bk_ij, nv_ij), (bk_jk, nv_jk)];
                     let ga = gtr.as_ref().map(|gm| (gm.exch.as_slice(), gm.freq.as_slice(), gm.a_rho, gm.b_rho, gm.a_pi));
-                    let (nc, la, a) = apply_score_accept(history, &changes, 0.0, *cur_ll, rng, q, pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, ga, gy94_args, caps, obs_table);
+                    let (nc, la, a) = apply_score_accept(history, &changes, 0.0, *cur_ll, rng, q, pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, ga, gy94_args, caps, obs_table, &indel_factor);
                     *cur_ll = nc;
                     (1, la, a)
                 }

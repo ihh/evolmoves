@@ -228,3 +228,58 @@ No hooking term ⇒ walker returns `({}, 0.0)`, `prior_delta = 0`, `strip` empty
 - **Seam 2's `resolve_params` is the contract Seam 1 fulfills** — build the `run_op` loop against `resolve` in Seam 2, but the general `engine_likelihood`/`SubstitutionFactor` it calls must already exist (Seam 1). The two are designed together; Seam 2's `contributes_generator()` hook is where sub/gtr/gy94/indel terms feed `resolve`.
 - **Seam 3 needs the minimal slice of both**: the ExtraState container + `BranchPaths` Slot codec (Seam 2) and `engine_likelihood_decoupled` + an `IndelOverride` (Seam 1). Do not stub the override — the telescoping cancellation that proves DB depends on the real `orderedLogLik − base_owned` excess.
 - **Deferred-by-name (state explicitly, do not silently narrow):** the additive `trait-ctmc` factor and folded `coupling-excess` correction (both KNOWN_LIKELIHOOD_FACTORS, no engine consumer yet, §A1/§A5) — leave an empty `additive: Vec<Box<dyn AdditiveFactor>>` summed after sub+indel (empty ⇒ byte-identical); the result-level `1/T` multipliers (priors.ts:472-477) are unneeded at cold-rung T=1 and land with the runner/replica port (I1/I2), where the result-level-vs-per-transition indel tempering divergence (CLAUDE.md Conventions) is a hot-rung trap a cold gate cannot catch; topology-move firing of the hook (PGA/NNIA/tkfdpTopology) lands with A6 — the guards above keep reattach_mtm from mis-scoring a decoupled chain until then. Per-column/per-branch override assemblies (CAT, codon-site-ω, branch-ω) are *admitted* by Seam 1, not delivered — each needs its own `log_sub` matching TS column/branch order (§A1/§A3).
+---
+
+## Seam 1b — implementation plan (from the `seam1b-comprehension` workflow, 2026-09-29)
+
+A 6-reader comprehension + synthesis + adversarial critique (`wf_03598ac9-9e1`) produced this staged plan.
+**Critique verdict: the INDEL track (Inc 0/1/2) is complete and safe as-is — NO missed indel reachability
+site; all must-fixes are confined to the SUB track (Inc 3).**
+
+### Enum/trait shapes
+- `enum IndelFactor<'a> { Rates{λ,μ,r}, ConstantZero, Override(&'a dyn IndelOverride) }`, `trait IndelOverride
+  { fn log_indel(&self, h:&History)->f64 }`. `ConstantZero`=Electric Monk (a proper variant, zero resident
+  state, no borrow); `Override`=MixFrag (per-branch pair-HMM, resident `MixFragIndel{exts,weights,λ,μ}`).
+- `SubFactor::Override(&'a dyn SubOverride)`, `trait SubOverride { fn log_sub(&self,h,table)->f64 }` — a
+  RESIDENT cached generator on EngineState (GTR/GY94 `q_res`-rebuilt-on-accept pattern), NOT a per-call closure.
+
+### ALL indel-scoring sites an IndelFactor MUST reach (the reachability set)
+- The ~19 `engine_likelihood` sites (already `IndelFactor::Rates` inline from Seam 1a) — pass the resident
+  `&indel_factor` instead. **Param arms keep INLINE proposed-param factors.**
+- **Weight bypass [ACTIVE under Electric Monk]:** `prune_graft_forward` 6841(logLHPrime)+6843(logLHistory) —
+  replace direct `log_indel_history(...)` → `indel.log_indel(...)`. (pruneGraft MT8 + non-realign nni MT10.)
+- **Weight bypass [dormant under EM, load-bearing under MixFrag]:** `prune_graft_align_forward`
+  7037/7038/7041.
+- `tkf92_root_length_log_prob` 8638 = FOLDED inside the factor (ConstantZero drops it), NOT a separate prior.
+- `log_indel_rates_prior` 8901 = the RATE prior, stays +0 under any override (`--sample-indel` refused).
+- **Proposal-vs-target split:** proposal densities (`sample_paths`/`sample_midpoint`/`split_and_align`/
+  `log_sampled_paths_prob` 6836/…) STAY base TKF92 raw λ/μ/r. Do NOT conflate "indel off" with "no rates".
+
+### Increment breakdown (each gated at maxHRΔ = EXACTLY 0.00e+0)
+- **Inc 0 — pure bit-neutral indel-factor threading.** Build ONE resident `IndelFactor::Rates{λ,μ,r}` at
+  `run_move` top; thread `&IndelFactor` into the ~9 move fns (target re-score) + the 2 weight helpers (replace
+  direct `log_indel_history`). Sub side stays inline `SubFactor::Folded` (unchanged). Gate: ENTIRE existing
+  suite byte-identical. *(This turn's target.)*
+- **Inc 1 — `IndelFactor::ConstantZero` + Electric Monk (FIRST CONSUMER).** Add the arm + a wasm indel-mode
+  config arg + EngineState selection; reproduce the CLI guards (refuse `--sample-indel`, single indel owner,
+  `ELECTRIC_MONK_DISABLED_MOVES` as caller-side weight-0 so selection rng stays in lockstep). Gate: EM chain
+  vs `runMCMC {electricMonk:true}` on 4/6/8 × DNA/protein + a `ConstantZero.log_indel==0` unit.
+- **Inc 2 — `IndelOverride` trait + MixFrag.** Port the 3 kernels (canonical ascending-key/id sum, det-math
+  libm, serde float_roundtrip); resident `MixFragIndel` + per-branch matrix cache; 2a fixed / 2b sampled
+  (σ adapts at iter 99). Reaches `prune_graft_align_forward` weights (Inc-0-threaded).
+- **Inc 2.5 — thread `&SubFactor` into `prune_graft_forward`/`prune_graft_align_forward`** (pure refactor,
+  gated) — Inc 0 threaded only `&IndelFactor` into these helpers; the sub-weight needs `&SubFactor` too.
+- **Inc 3 — `SubOverride` trait + Override arm + RASER-global-ν first** (single compound `q_res`, GTR
+  pattern — NO per-column table, before CAT). **Critique MUST-FIXES:** (a) enumerate the SUB-weight sites
+  6840 / 7036 / sub-half of 7038/7041 (RASER composes with topology ⇒ reaches them immediately); (b) specify
+  the augmented ObsTable (m·A RASER / C·A CAT) the Override scores over, not the base table; (c) extend
+  `prop_q` selection (`gy94.is_some() || sub_override.is_some()` ⇒ proposal on base scorer_q) + the
+  `useFastLogSub` gate (9892: `&& sub_override.is_none()` ⇒ weight peels per-class, not single-class).
+
+### Per-consumer landmines (from the critique)
+- Electric Monk: route the 6841/6843 weight bypass to ConstantZero (else pruneGraft/nni weight carries a
+  base-TKF92 indel the accept dropped); do NOT zero λ/μ/r globally (proposal densities need them); move-disable
+  = caller-side weight-0, not an internal no-op (rng lockstep).
+- MixFrag: canonical sum order + det-math libm + serde float_roundtrip (the ~1e-14 canary is a real bug).
+- CAT (later): the lossless `columnCoordsKey` keys BOTH the class map and the persist/born diff; many
+  rng-convention landmines (drawCategoricalLog vs drawByWeights, Neal Alg-8 singleton reuse, sampleDirichlet).
