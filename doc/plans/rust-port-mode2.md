@@ -104,7 +104,30 @@ moves query, and (ii) the leading term-op slots in selectMove order.
     never reached by the logit-slide dynamics (s stays ∈(0,1)) AND the rng streams cannot diverge in the
     symmetric code; a dedicated artificial-boundary-state test is low-value (the same pattern is untested in
     the BDSIR/BDSKY sSlide arms too).
-15. **BDMM** (HEAVY, coupled E+g RK4 — hardest ODE) — cubic interp, log-rescale, forward `+Σm_ij g_j`, `PositiveVectorSlide`, leaf-deme. Anchor L=1 ⇒ const-Re, K=1 ⇒ BDSKY. **Asymmetric migration in the gate.**
+15. **BDMM** (HEAVY, coupled E+g RK4 — the hardest ODE) — DONE. Multi-type / structured
+    birth-death-migration: per-type R_e skyline + shared δ/s + FORWARD migration (+ optional sampled
+    origin-freq π). `bdmm_migration_generator` (K×K forward G, row-major skip-diag) + `bdmm_esystem_skyline`
+    (coupled K-vector E RK4, per-step interval at STEP-START, strict E∈[0,1] reject) + `bdmm_e_at`
+    (Catmull-Rom cubic E-interp, `t*t`/`t*t*t` products) + `bdmm_g_rhs`/`bdmm_flow_branch`/`bdmm_flow_branch_sky`
+    (per-lineage g-propagator RK4, k2/k3 read E at the midpoint, k4 at the end; the FORWARD g cross-term
+    `+Σ_{j≠i} G[i][j]g_j`, NO transpose) + `bdmm_rescale` (per-flow/merge log-rescale, the one det-math in
+    the flow) + `bdmm_log_density_skyline` (young→old event walk: leaf = one-hot ψ; coalescence = flow both
+    children up + λ-merge, rescale each; root logSumExp_i(ln π_i + ln g_root,i) + logD; − survival
+    conditioning). `TreePriorKind::Bdmm` + wire/state/parse (per-type Re L·K interval-major, shared/skyline
+    δ/s/mig, origin-freq, + the NEW `bdmm_leaf_types: Vec<(Node,i64)>`→FxHashMap leaf-deme wire, resolved
+    TS-side via `leafDemes`; K explicit). run_move arms 49 ReSlide (always-pick) / 50 deltaSlide / 51 sSlide
+    (len==1?0:pick; logit) / 52 migSlide (PositiveVectorSlide, σ NOT log-round-tripped, **the ONLY adapting
+    slide** — `bdmm_mig_win` accumulated in `step()`, σ adapted at iter 99 `clamp(σ·exp(rate−0.44),1e-3,10)`,
+    max 10 not the indel's 5) / 53 originFreqSlide (Dirichlet-RW, reuses `block_gibbs::sample_dirichlet`).
+    **Cargo pins** (`bdmm_multitype_reductions`): R1 K=1⇒bdsky (converges as M grows); R4 ASYMMETRIC-migration
+    sensitivity (density(m01,m10)≠transpose ⇒ FORWARD/no-transpose, which K=1 is blind to); R3 skyline-mig =
+    L copies of one G byte-identical to shared. **Chain gate** at N=120 (>99 ⇒ the mig-slide iter-99
+    adaptation fires + is validated): dated BDMM×strict, K=2 ASYMMETRIC migration (m01=0.3≠m10=0.1), per-leaf
+    demes split A/B (phylogeography.deme → leafDemes → bdmm_leaf_types), over 4/6/8×DNA/protein vs runMCMC in
+    TWO variants (base shared-rates + skyline-mig+origin-freq L=2) — **maxHRΔ=0.00e+0 FIRST RUN**, final
+    Re[]/δ/s/mig(/π) + ages/rates/branch-lengths BIT-IDENTICAL, ReSlide/migSlide (+originFreqSlide) moved.
+    Comprehension workflow wjjx3voq7. (Prevalence-trajectory readout + clamp-type marginalisation are OFF the
+    accept path — omitted, matching TS.)
 16. **Dated topology `timeValidSlide`/`-MTM`** (HEAVY, reuses align engine) — BUILTIN CoreMoves; requires UCLN (clockHyper); `timeValidEdges` ascending-BranchKey; dated fwd/rev blocks (5 draws/candidate), reverse-reachability guard; fast paths disabled. Anchor K=1 MTM ≡ slide.
 17. **Constraint seam** (MED) — candidateFilter applied symmetrically fwd+rev (DB by support-restriction); monophyly + calibration filter.
 18. **FBD sampled-ancestors RJ toggle** (HEAVY, opt-in) — `fbdLogDensitySA` + `SampledAncestorToggleOperator` (branch-dependent draw counts); anchor r=1 ⇒ byte-identical to Inc 7.

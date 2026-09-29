@@ -1187,6 +1187,10 @@ pub enum TreePriorKind {
     /// (Vaughan et al. 2019); v1 = the LINEAR BD-sampling limit = serial-BD density from a NUMERICAL RK4
     /// of the master-equation ODEs (E, logQ). Scalar R_e (LogNormal), δ (Exp), s (Uniform); ρ default 0.
     Epiinf,
+    /// BDMM (`ts/timetree/bdmm.ts`, `\secref{bdmm}`): multi-type / structured birth-death-migration —
+    /// per-type R_e skyline + shared δ/s + FORWARD migration matrix (+ optional sampled origin-freq π),
+    /// via a coupled E-system + per-lineage g-propagator RK4. Leaf types carried across the wasm boundary.
+    Bdmm,
 }
 
 /// serde default for `bdsir_substeps`: −1 ⇒ None (TS `undefined` ⇒ `20·L`); any ≥0 ⇒ Some(v).  A plain
@@ -1882,6 +1886,67 @@ pub struct Mode2Wire {
     pub w_epiinf_delta_slide: f64,
     #[serde(default)]
     pub w_epiinf_s_slide: f64,
+    // --- BDMM (tree_prior_kind = "bdmm"); per-type R_e skyline + forward migration + optional origin-freq. ---
+    #[serde(default)]
+    pub sample_bdmm: bool,
+    #[serde(default)]
+    pub bdmm_k: usize, // #types (EXPLICIT)
+    #[serde(default)]
+    pub bdmm_intervals: usize, // L (default 1)
+    #[serde(default)]
+    pub bdmm_change_times: Vec<f64>, // L−1 interior boundaries; [] ⇒ equidistant
+    #[serde(default)]
+    pub bdmm_re: Vec<f64>, // L·K interval-major Re[ℓ·K+i]
+    #[serde(default)]
+    pub bdmm_delta: Vec<f64>, // len 1 (shared) or L
+    #[serde(default)]
+    pub bdmm_s: Vec<f64>, // len 1 or L
+    #[serde(default)]
+    pub bdmm_migration: Vec<f64>, // K(K−1) row-major, or L·K(K−1) interval-major
+    #[serde(default)]
+    pub bdmm_origin_freq: Vec<f64>, // K (opt-in) or [] ⇒ uniform 1/K
+    #[serde(default)]
+    pub bdmm_rho: Vec<f64>, // K per-type sampling fraction (default 0)
+    #[serde(default)]
+    pub bdmm_condition_on_sampling: bool,
+    #[serde(default)]
+    pub bdmm_re_log_mean: f64,
+    #[serde(default)]
+    pub bdmm_re_log_sd: f64,
+    #[serde(default)]
+    pub bdmm_delta_prior_rate: f64,
+    #[serde(default)]
+    pub bdmm_mig_prior_rate: f64,
+    #[serde(default)]
+    pub bdmm_root_age_prior_rate: f64,
+    #[serde(default)]
+    pub bdmm_origin_freq_alpha: f64,
+    #[serde(default)]
+    pub bdmm_skyline_delta: bool,
+    #[serde(default)]
+    pub bdmm_skyline_s: bool,
+    #[serde(default)]
+    pub bdmm_skyline_mig: bool,
+    #[serde(default)]
+    pub bdmm_slide_sigma: f64, // scalar slides (log-round-tripped in-arm)
+    #[serde(default)]
+    pub bdmm_mig_sigma: f64, // mig PositiveVectorSlide (NOT round-tripped; adapts at iter 99)
+    #[serde(default)]
+    pub bdmm_origin_freq_conc: f64,
+    #[serde(default)]
+    pub sample_bdmm_origin_freq: bool,
+    #[serde(default)]
+    pub bdmm_leaf_types: Vec<(Node, i64)>, // TS-resolved integer type per leaf (TOTAL over leaves)
+    #[serde(default)]
+    pub w_bdmm_re_slide: f64,
+    #[serde(default)]
+    pub w_bdmm_delta_slide: f64,
+    #[serde(default)]
+    pub w_bdmm_s_slide: f64,
+    #[serde(default)]
+    pub w_bdmm_mig_slide: f64,
+    #[serde(default)]
+    pub w_bdmm_origin_freq_slide: f64,
 }
 
 /// Resident Mode-2 state (the source of truth; `history.branch_length` is derived from it).
@@ -2014,6 +2079,39 @@ pub struct Mode2State {
     pub w_epiinf_re_slide: f64,
     pub w_epiinf_delta_slide: f64,
     pub w_epiinf_s_slide: f64,
+    pub sample_bdmm: bool,
+    pub bdmm_k: usize,
+    pub bdmm_intervals: usize,
+    pub bdmm_change_times: Vec<f64>,
+    pub bdmm_re: Vec<f64>,
+    pub bdmm_delta: Vec<f64>,
+    pub bdmm_s: Vec<f64>,
+    pub bdmm_migration: Vec<f64>,
+    pub bdmm_origin_freq: Vec<f64>,
+    pub bdmm_rho: Vec<f64>,
+    pub bdmm_condition_on_sampling: bool,
+    pub bdmm_re_log_mean: f64,
+    pub bdmm_re_log_sd: f64,
+    pub bdmm_delta_prior_rate: f64,
+    pub bdmm_mig_prior_rate: f64,
+    pub bdmm_root_age_prior_rate: f64,
+    pub bdmm_origin_freq_alpha: f64,
+    pub bdmm_skyline_delta: bool,
+    pub bdmm_skyline_s: bool,
+    pub bdmm_skyline_mig: bool,
+    pub bdmm_slide_sigma: f64,
+    pub bdmm_mig_sigma: f64,
+    pub bdmm_origin_freq_conc: f64,
+    pub sample_bdmm_origin_freq: bool,
+    pub bdmm_leaf_types: FxHashMap<Node, usize>,
+    pub w_bdmm_re_slide: f64,
+    pub w_bdmm_delta_slide: f64,
+    pub w_bdmm_s_slide: f64,
+    pub w_bdmm_mig_slide: f64,
+    pub w_bdmm_origin_freq_slide: f64,
+    /// mig-slide (op 52) acceptance window (proposed, accepted) — adapts bdmm_mig_sigma at iter 99 (the
+    /// PositiveVectorSlide has NO isBurnIn guard, unlike the scalar slides). Runtime state, not wired.
+    pub bdmm_mig_win: (u64, u64),
 }
 
 pub fn parse_mode2_json(s: &str) -> Option<Mode2State> {
@@ -2184,6 +2282,37 @@ pub fn parse_mode2_json(s: &str) -> Option<Mode2State> {
         w_epiinf_re_slide: w.w_epiinf_re_slide,
         w_epiinf_delta_slide: w.w_epiinf_delta_slide,
         w_epiinf_s_slide: w.w_epiinf_s_slide,
+        sample_bdmm: w.sample_bdmm,
+        bdmm_k: w.bdmm_k,
+        bdmm_intervals: w.bdmm_intervals,
+        bdmm_change_times: w.bdmm_change_times.clone(),
+        bdmm_re: w.bdmm_re.clone(),
+        bdmm_delta: w.bdmm_delta.clone(),
+        bdmm_s: w.bdmm_s.clone(),
+        bdmm_migration: w.bdmm_migration.clone(),
+        bdmm_origin_freq: w.bdmm_origin_freq.clone(),
+        bdmm_rho: w.bdmm_rho.clone(),
+        bdmm_condition_on_sampling: w.bdmm_condition_on_sampling,
+        bdmm_re_log_mean: w.bdmm_re_log_mean,
+        bdmm_re_log_sd: w.bdmm_re_log_sd,
+        bdmm_delta_prior_rate: w.bdmm_delta_prior_rate,
+        bdmm_mig_prior_rate: w.bdmm_mig_prior_rate,
+        bdmm_root_age_prior_rate: w.bdmm_root_age_prior_rate,
+        bdmm_origin_freq_alpha: w.bdmm_origin_freq_alpha,
+        bdmm_skyline_delta: w.bdmm_skyline_delta,
+        bdmm_skyline_s: w.bdmm_skyline_s,
+        bdmm_skyline_mig: w.bdmm_skyline_mig,
+        bdmm_slide_sigma: w.bdmm_slide_sigma,
+        bdmm_mig_sigma: w.bdmm_mig_sigma,
+        bdmm_origin_freq_conc: w.bdmm_origin_freq_conc,
+        sample_bdmm_origin_freq: w.sample_bdmm_origin_freq,
+        bdmm_leaf_types: w.bdmm_leaf_types.iter().map(|&(n, ty)| (n, ty as usize)).collect(),
+        w_bdmm_re_slide: w.w_bdmm_re_slide,
+        w_bdmm_delta_slide: w.w_bdmm_delta_slide,
+        w_bdmm_s_slide: w.w_bdmm_s_slide,
+        w_bdmm_mig_slide: w.w_bdmm_mig_slide,
+        w_bdmm_origin_freq_slide: w.w_bdmm_origin_freq_slide,
+        bdmm_mig_win: (0, 0),
     })
 }
 
@@ -3185,6 +3314,436 @@ fn phydyn_log_density(r0: f64, gamma: f64, n: f64, i0: f64, origin: f64, interva
     lp
 }
 
+// --- BDMM (multi-type / structured birth-death-migration; `ts/timetree/bdmm.ts`, `\secref{bdmm}`) -
+// The coupled E-system + per-lineage g-propagator (both RK4 over K-vectors), FORWARD migration (no
+// transpose: m_ij=G[i][j]), a CUBIC Catmull-Rom interp of the E-grid, and a per-step log-rescale on the
+// g-vectors. The E/g RK4 + interp + rescale-division are pure f64; the density's only transcendentals are
+// the per-flow/merge rescale ln(m), the root-readout ln(π)+ln(g), log_sum_exp, and the conditioning ln(1−ΣπE).
+
+struct BdmmEGrid {
+    e: Vec<Vec<f64>>, // e[step][type]
+    h: f64,
+}
+
+/// Port of `mascot.ts migrationGenerator` (lines 44-49): the K×K FORWARD migration generator from the
+/// K(K−1) off-diagonal rates (row-major, k-outer/l-inner skipping l==k, ascending l). G[k][k]=−Σ_{l≠k}.
+fn bdmm_migration_generator(mig_offdiag: &[f64], k: usize) -> Vec<Vec<f64>> {
+    let mut g = vec![vec![0.0f64; k]; k];
+    let mut idx = 0usize;
+    for kk in 0..k {
+        let mut row = 0.0f64;
+        for l in 0..k {
+            if l != kk {
+                let rr = mig_offdiag[idx];
+                idx += 1;
+                g[kk][l] = rr;
+                row += rr;
+            }
+        }
+        g[kk][kk] = -row;
+    }
+    g
+}
+
+/// E-system RHS (bdmm.ts eRHS): dE_i/dτ = −(λ+μ+ψ+migOut)E_i + λE_i² + μ + Σ_{j≠i} G[i][j]E_j (FORWARD).
+fn bdmm_e_rhs(e: &[f64], out: &mut [f64], k: usize, lambda: &[f64], mu: &[f64], psi: &[f64], mig_out: &[f64], g: &[Vec<f64>]) {
+    for i in 0..k {
+        let mut mig_in = 0.0f64;
+        for j in 0..k {
+            if j != i {
+                mig_in += g[i][j] * e[j];
+            }
+        }
+        out[i] = -(lambda[i] + mu[i] + psi[i] + mig_out[i]) * e[i] + lambda[i] * e[i] * e[i] + mu[i] + mig_in;
+    }
+}
+
+/// Port of `bdmmEsystemSkyline` (bdmm.ts:152-208): RK4 over the K-vector E on a uniform grid, per-step
+/// interval resolved at the STEP-START age `k·h`, strict E∈[0,1] reject. Pure f64 (NO det-math).
+#[allow(clippy::too_many_arguments)]
+fn bdmm_esystem_skyline(k: usize, change_times_asc: &[f64], lambda_sky: &[Vec<f64>], mu_sky: &[Vec<f64>], psi_sky: &[Vec<f64>], rho: &[f64], max_age: f64, n_events: usize, sub_steps: Option<usize>, g_sky: &[Vec<Vec<f64>>], mig_out_sky: &[Vec<f64>]) -> Option<BdmmEGrid> {
+    let l = lambda_sky.len();
+    if l < 1 || mu_sky.len() != l || psi_sky.len() != l {
+        return None;
+    }
+    if change_times_asc.len() != l - 1 {
+        return None;
+    }
+    if !(max_age > 0.0) || !max_age.is_finite() {
+        return None;
+    }
+    let m0 = sub_steps.unwrap_or_else(|| std::cmp::max(400usize, 250 * std::cmp::max(1, n_events)));
+    let m = if l > 1 { m0.div_ceil(l) * l } else { m0 };
+    let h = max_age / m as f64;
+    let mut e_grid = vec![vec![0.0f64; k]; m + 1];
+    let mut cur = vec![0.0f64; k];
+    for i in 0..k {
+        let r = rho[i];
+        if !(r >= 0.0) || !(r <= 1.0) || !r.is_finite() {
+            return None;
+        }
+        cur[i] = 1.0 - r;
+    }
+    e_grid[0].copy_from_slice(&cur);
+    let (mut k1, mut k2, mut k3, mut k4, mut tmp) = (vec![0.0f64; k], vec![0.0f64; k], vec![0.0f64; k], vec![0.0f64; k], vec![0.0f64; k]);
+    for step in 0..m {
+        let ell = bdsky_interval_of(step as f64 * h, change_times_asc);
+        let (la, mmu, pp, gg, mo) = (&lambda_sky[ell], &mu_sky[ell], &psi_sky[ell], &g_sky[ell], &mig_out_sky[ell]);
+        bdmm_e_rhs(&cur, &mut k1, k, la, mmu, pp, mo, gg);
+        for i in 0..k {
+            tmp[i] = cur[i] + (h / 2.0) * k1[i];
+        }
+        bdmm_e_rhs(&tmp, &mut k2, k, la, mmu, pp, mo, gg);
+        for i in 0..k {
+            tmp[i] = cur[i] + (h / 2.0) * k2[i];
+        }
+        bdmm_e_rhs(&tmp, &mut k3, k, la, mmu, pp, mo, gg);
+        for i in 0..k {
+            tmp[i] = cur[i] + h * k3[i];
+        }
+        bdmm_e_rhs(&tmp, &mut k4, k, la, mmu, pp, mo, gg);
+        for i in 0..k {
+            let v = cur[i] + (h / 6.0) * (k1[i] + 2.0 * k2[i] + 2.0 * k3[i] + k4[i]);
+            if !(v >= 0.0) || !(v <= 1.0) || !v.is_finite() {
+                return None;
+            }
+            cur[i] = v;
+        }
+        e_grid[step + 1].copy_from_slice(&cur);
+    }
+    Some(BdmmEGrid { e: e_grid, h })
+}
+
+/// Port of `eAt` (bdmm.ts:213-230): CUBIC Catmull-Rom interp of E at an arbitrary age. `t*t`/`t*t*t`
+/// as repeated products (NOT powi); endpoint index clamps max(0,kk−1)/min(M,kk+1)/min(M,kk+2).
+fn bdmm_e_at(grid: &BdmmEGrid, age: f64) -> Vec<f64> {
+    let k = grid.e[0].len();
+    if age <= 0.0 {
+        return grid.e[0].clone();
+    }
+    let m = grid.e.len() - 1;
+    let x = age / grid.h;
+    let kkf = x.floor();
+    if kkf >= m as f64 {
+        return grid.e[m].clone();
+    }
+    let kk = if kkf < 0.0 { 0usize } else { kkf as usize };
+    let t = x - kk as f64;
+    let p0 = &grid.e[kk.saturating_sub(1)];
+    let p1 = &grid.e[kk];
+    let p2 = &grid.e[(kk + 1).min(m)];
+    let p3 = &grid.e[(kk + 2).min(m)];
+    let mut out = vec![0.0f64; k];
+    for i in 0..k {
+        out[i] = 0.5 * ((2.0 * p1[i]) + (-p0[i] + p2[i]) * t + (2.0 * p0[i] - 5.0 * p1[i] + 4.0 * p2[i] - p3[i]) * t * t + (-p0[i] + 3.0 * p1[i] - 3.0 * p2[i] + p3[i]) * t * t * t);
+    }
+    out
+}
+
+/// g-propagator RHS (bdmm.ts g-RHS): dg_i/dτ = g_i·[2λ_iE_i −(λ+μ+ψ+migOut)] + Σ_{j≠i} G[i][j]g_j (+ FORWARD).
+fn bdmm_g_rhs(g: &[f64], out: &mut [f64], e_age: &[f64], k: usize, lambda: &[f64], mu: &[f64], psi: &[f64], mig_out: &[f64], gmat: &[Vec<f64>]) {
+    for i in 0..k {
+        let mut mig_in = 0.0f64;
+        for j in 0..k {
+            if j != i {
+                mig_in += gmat[i][j] * g[j];
+            }
+        }
+        let diag = 2.0 * lambda[i] * e_age[i] - (lambda[i] + mu[i] + psi[i] + mig_out[i]);
+        out[i] = g[i] * diag + mig_in;
+    }
+}
+
+/// Port of `flowBranch` (bdmm.ts:271-303): RK4-flow the g-vector from age_lo to age_hi; steps=max(1,
+/// ceil(w/grid.h)); k2/k3 read E at the midpoint, k4 at the end. None on any non-finite.
+#[allow(clippy::too_many_arguments)]
+fn bdmm_flow_branch(g: &[f64], age_lo: f64, age_hi: f64, grid: &BdmmEGrid, k: usize, lambda: &[f64], mu: &[f64], psi: &[f64], mig_out: &[f64], gmat: &[Vec<f64>]) -> Option<Vec<f64>> {
+    let w = age_hi - age_lo;
+    if w <= 0.0 {
+        return Some(g.to_vec());
+    }
+    let steps = std::cmp::max(1usize, (w / grid.h).ceil() as usize);
+    let h = w / steps as f64;
+    let mut cur = g.to_vec();
+    let (mut k1, mut k2, mut k3, mut k4, mut tmp) = (vec![0.0f64; k], vec![0.0f64; k], vec![0.0f64; k], vec![0.0f64; k], vec![0.0f64; k]);
+    for s in 0..steps {
+        let a0 = age_lo + s as f64 * h;
+        let e0 = bdmm_e_at(grid, a0);
+        let ehalf = bdmm_e_at(grid, a0 + h / 2.0);
+        let e1 = bdmm_e_at(grid, a0 + h);
+        bdmm_g_rhs(&cur, &mut k1, &e0, k, lambda, mu, psi, mig_out, gmat);
+        for i in 0..k {
+            tmp[i] = cur[i] + (h / 2.0) * k1[i];
+        }
+        bdmm_g_rhs(&tmp, &mut k2, &ehalf, k, lambda, mu, psi, mig_out, gmat);
+        for i in 0..k {
+            tmp[i] = cur[i] + (h / 2.0) * k2[i];
+        }
+        bdmm_g_rhs(&tmp, &mut k3, &ehalf, k, lambda, mu, psi, mig_out, gmat);
+        for i in 0..k {
+            tmp[i] = cur[i] + h * k3[i];
+        }
+        bdmm_g_rhs(&tmp, &mut k4, &e1, k, lambda, mu, psi, mig_out, gmat);
+        for i in 0..k {
+            let v = cur[i] + (h / 6.0) * (k1[i] + 2.0 * k2[i] + 2.0 * k3[i] + k4[i]);
+            if !v.is_finite() {
+                return None;
+            }
+            cur[i] = v;
+        }
+    }
+    Some(cur)
+}
+
+/// Port of `flowBranchSky` (bdmm.ts:313-331): split the branch at interior change-times in (lo,hi);
+/// each segment uses the interval of its MIDPOINT.
+#[allow(clippy::too_many_arguments)]
+fn bdmm_flow_branch_sky(g: &[f64], age_lo: f64, age_hi: f64, grid: &BdmmEGrid, k: usize, lambda_sky: &[Vec<f64>], mu_sky: &[Vec<f64>], psi_sky: &[Vec<f64>], mig_out_sky: &[Vec<f64>], g_sky: &[Vec<Vec<f64>>], change_times_asc: &[f64]) -> Option<Vec<f64>> {
+    if age_hi <= age_lo {
+        return Some(g.to_vec());
+    }
+    let mut bounds = vec![age_lo];
+    for &ct in change_times_asc {
+        if ct > age_lo && ct < age_hi {
+            bounds.push(ct);
+        }
+    }
+    bounds.push(age_hi);
+    let mut cur = g.to_vec();
+    for seg in 0..bounds.len() - 1 {
+        let (lo, hi) = (bounds[seg], bounds[seg + 1]);
+        let ell = bdsky_interval_of((lo + hi) / 2.0, change_times_asc);
+        cur = bdmm_flow_branch(&cur, lo, hi, grid, k, &lambda_sky[ell], &mu_sky[ell], &psi_sky[ell], &mig_out_sky[ell], &g_sky[ell])?;
+    }
+    Some(cur)
+}
+
+/// Port of `rescale` (bdmm.ts:335-341): divide the g-vector by its max abs value; return ln(max) (the
+/// only det-math in the flow). max≤0/non-finite ⇒ leave unscaled, return 0.
+fn bdmm_rescale(g: &mut [f64]) -> f64 {
+    let mut m = 0.0f64;
+    for &x in g.iter() {
+        let a = x.abs();
+        if a > m {
+            m = a;
+        }
+    }
+    if !(m > 0.0) || !m.is_finite() {
+        return 0.0;
+    }
+    for x in g.iter_mut() {
+        *x /= m;
+    }
+    m.dln()
+}
+
+/// Max internal-node (degree>1) age — the origin/root age (bdmmEventCount.rootAge). 0 if no internal node.
+fn bdmm_root_age(tree: &Tree, node_times: &FxHashMap<Node, f64>) -> f64 {
+    let mut root_age = f64::NEG_INFINITY;
+    for &n in get_tree_nodes(tree).iter() {
+        if degree(n, tree) > 1 {
+            let t = *node_times.get(&n).expect("bdmm: missing node age");
+            if t > root_age {
+                root_age = t;
+            }
+        }
+    }
+    if root_age.is_finite() {
+        root_age
+    } else {
+        0.0
+    }
+}
+
+struct BdmmEvent {
+    node: Node,
+    age: f64,
+    sample: bool,
+}
+
+/// Port of `bdmmLogDensitySkyline` (bdmm.ts:390-520): the assembled multi-type BD-migration tree density.
+/// Builds the sampling/coalescence event timeline, integrates the E-system once over [0,rootAge], then
+/// walks young→old carrying a per-lineage g-vector (leaf = one-hot ψ; coalescence = flow both children up
+/// + λ-merge, log-rescaling each), reads out logSumExp_i(ln π_i + ln g_root,i)+logD, and conditions on
+/// sampling. `type_of` is TOTAL over leaves (a missing/invalid leaf type PANICS — matches the TS throw).
+#[allow(clippy::too_many_arguments)]
+fn bdmm_log_density_skyline(tree: &Tree, node_times: &FxHashMap<Node, f64>, type_of: &FxHashMap<Node, usize>, k: usize, change_times_asc: &[f64], lambda_sky: &[Vec<f64>], mu_sky: &[Vec<f64>], psi_sky: &[Vec<f64>], mig_offdiag: &[f64], rho: &[f64], condition_on_sampling: bool, origin_prior: Option<&[f64]>, sub_steps: Option<usize>, mig_offdiag_sky: Option<&[Vec<f64>]>) -> f64 {
+    if k < 1 {
+        return f64::NEG_INFINITY;
+    }
+    let l = lambda_sky.len();
+    if l < 1 || mu_sky.len() != l || psi_sky.len() != l {
+        return f64::NEG_INFINITY;
+    }
+    if change_times_asc.len() != l - 1 {
+        return f64::NEG_INFINITY;
+    }
+    for ell in 0..l {
+        for i in 0..k {
+            if !(lambda_sky[ell][i] > 0.0) || !lambda_sky[ell][i].is_finite() {
+                return f64::NEG_INFINITY;
+            }
+            if !(mu_sky[ell][i] >= 0.0) || !mu_sky[ell][i].is_finite() {
+                return f64::NEG_INFINITY;
+            }
+            if !(psi_sky[ell][i] >= 0.0) || !psi_sky[ell][i].is_finite() {
+                return f64::NEG_INFINITY;
+            }
+        }
+    }
+    for &mm in mig_offdiag {
+        if !(mm >= 0.0) || !mm.is_finite() {
+            return f64::NEG_INFINITY;
+        }
+    }
+    if let Some(ms) = mig_offdiag_sky {
+        if ms.len() != l {
+            return f64::NEG_INFINITY;
+        }
+        for row in ms {
+            for &mm in row {
+                if !(mm >= 0.0) || !mm.is_finite() {
+                    return f64::NEG_INFINITY;
+                }
+            }
+        }
+    }
+    // Build events; find root (argmax internal age).
+    let mut events: Vec<BdmmEvent> = Vec::new();
+    let mut root: Option<Node> = None;
+    let mut root_age = f64::NEG_INFINITY;
+    let (mut n_leaf, mut n_internal) = (0usize, 0usize);
+    for &n in get_tree_nodes(tree).iter() {
+        let t = *node_times.get(&n).expect("bdmm: missing node age");
+        if degree(n, tree) <= 1 {
+            n_leaf += 1;
+            let ty = *type_of.get(&n).unwrap_or_else(|| panic!("bdmm: leaf {n} has no type"));
+            if ty >= k {
+                panic!("bdmm: leaf {n} type {ty} out of range (K={k})");
+            }
+            events.push(BdmmEvent { node: n, age: t, sample: true });
+        } else {
+            n_internal += 1;
+            events.push(BdmmEvent { node: n, age: t, sample: false });
+            if t > root_age {
+                root_age = t;
+                root = Some(n);
+            }
+        }
+    }
+    let root = match root {
+        Some(r) => r,
+        None => return f64::NEG_INFINITY,
+    };
+    if n_internal != n_leaf - 1 {
+        return f64::NEG_INFINITY;
+    }
+    if !(root_age > 0.0) || !root_age.is_finite() {
+        return f64::NEG_INFINITY;
+    }
+    // Per-interval migration generators (shared G unless skyline overrides).
+    let g_sky: Vec<Vec<Vec<f64>>> = match mig_offdiag_sky {
+        Some(ms) => ms.iter().map(|m| bdmm_migration_generator(m, k)).collect(),
+        None => {
+            let g0 = bdmm_migration_generator(mig_offdiag, k);
+            vec![g0; l]
+        }
+    };
+    let mig_out_sky: Vec<Vec<f64>> = g_sky.iter().map(|g| (0..k).map(|i| -g[i][i]).collect()).collect();
+    let grid = match bdmm_esystem_skyline(k, change_times_asc, lambda_sky, mu_sky, psi_sky, rho, root_age, events.len(), sub_steps, &g_sky, &mig_out_sky) {
+        Some(gr) => gr,
+        None => return f64::NEG_INFINITY,
+    };
+    // Sort events young→old; at ties a sampling precedes a coalescence (stable; ages distinct in practice).
+    events.sort_by(|a, b| {
+        a.age.partial_cmp(&b.age).unwrap_or(std::cmp::Ordering::Equal).then_with(|| match (a.sample, b.sample) {
+            (x, y) if x == y => std::cmp::Ordering::Equal,
+            (true, _) => std::cmp::Ordering::Less,
+            _ => std::cmp::Ordering::Greater,
+        })
+    });
+    let dir = directed_topology(tree, root);
+    let mut g_map: FxHashMap<Node, Vec<f64>> = FxHashMap::default();
+    let mut g_age: FxHashMap<Node, f64> = FxHashMap::default();
+    let mut extant: FxHashSet<Node> = FxHashSet::default();
+    let mut log_d = 0.0f64;
+    for ev in &events {
+        if ev.sample {
+            let ty = *type_of.get(&ev.node).unwrap();
+            let psi = &psi_sky[bdsky_interval_of(ev.age, change_times_asc)];
+            let mut v = vec![0.0f64; k];
+            v[ty] = psi[ty];
+            g_map.insert(ev.node, v);
+            g_age.insert(ev.node, ev.age);
+            extant.insert(ev.node);
+        } else {
+            let kids = dir.children.get(&ev.node).cloned().unwrap_or_default();
+            if kids.len() != 2 {
+                return f64::NEG_INFINITY;
+            }
+            let mut flowed: Vec<Vec<f64>> = Vec::with_capacity(2);
+            for &c in &kids {
+                let gc = g_map.get(&c).expect("bdmm: child not yet extant").clone();
+                let ac = *g_age.get(&c).expect("bdmm: child age missing");
+                let mut fl = match bdmm_flow_branch_sky(&gc, ac, ev.age, &grid, k, lambda_sky, mu_sky, psi_sky, &mig_out_sky, &g_sky, change_times_asc) {
+                    Some(f) => f,
+                    None => return f64::NEG_INFINITY,
+                };
+                log_d += bdmm_rescale(&mut fl);
+                flowed.push(fl);
+                extant.remove(&c);
+            }
+            let lambda = &lambda_sky[bdsky_interval_of(ev.age, change_times_asc)];
+            let mut merged = vec![0.0f64; k];
+            for i in 0..k {
+                merged[i] = lambda[i] * flowed[0][i] * flowed[1][i];
+            }
+            log_d += bdmm_rescale(&mut merged);
+            g_map.insert(ev.node, merged);
+            g_age.insert(ev.node, ev.age);
+            extant.insert(ev.node);
+        }
+    }
+    if extant.len() != 1 {
+        return f64::NEG_INFINITY;
+    }
+    let root_g = g_map.get(&root).unwrap();
+    let uniform = vec![1.0 / k as f64; k];
+    let pi: &[f64] = origin_prior.unwrap_or(&uniform);
+    if pi.len() != k {
+        return f64::NEG_INFINITY;
+    }
+    let mut terms: Vec<f64> = Vec::new();
+    for i in 0..k {
+        if !(pi[i] >= 0.0) || !pi[i].is_finite() {
+            return f64::NEG_INFINITY;
+        }
+        if root_g[i] > 0.0 && pi[i] > 0.0 {
+            terms.push(pi[i].dln() + root_g[i].dln());
+        }
+    }
+    if terms.is_empty() {
+        return f64::NEG_INFINITY;
+    }
+    let mut lp = log_d + log_sum_exp(&terms);
+    if condition_on_sampling {
+        let e_origin = bdmm_e_at(&grid, root_age);
+        let mut sum_pi_e = 0.0f64;
+        for i in 0..k {
+            sum_pi_e += pi[i] * e_origin[i];
+        }
+        let one_minus = 1.0 - sum_pi_e;
+        if !(one_minus > 0.0) || !one_minus.is_finite() {
+            return f64::NEG_INFINITY;
+        }
+        lp -= one_minus.dln();
+    }
+    if !lp.is_finite() {
+        return f64::NEG_INFINITY;
+    }
+    lp
+}
+
 // --- EpiInf (exact stochastic-epidemic tree density, Vaughan et al. 2019; `ts/timetree/epiinf.ts`,
 // `\secref{epiinf}`) ------------------------------------------------------------------------------
 // v1 scope = the analytically tractable LINEAR birth-death-sampling limit = the serially-sampled BD
@@ -3663,6 +4222,97 @@ fn tree_prior_log_density(m2: &Mode2State, tree: &Tree) -> f64 {
                 density + root_age_log_prior(root_age, m2.epiinf_root_age_prior_rate)
             }
         }
+        TreePriorKind::Bdmm => {
+            // bdmmTerm.logProb (bdmm.ts logProb path): slot-length guards, δ~Exp (per interval) + s∈(0,1),
+            // migration~Exp (iid over ALL entries), per-(interval,type) Re~LogNormal, optional origin-freq
+            // ~Dirichlet, then the multi-type density + rootAgePrior. Sum order: density + rePrior +
+            // deltaPrior [+ s Uniform ⇒ 0] + migPrior + originPrior + rootAgePrior.
+            let k = m2.bdmm_k;
+            let l = if !m2.bdmm_change_times.is_empty() { m2.bdmm_change_times.len() + 1 } else { std::cmp::max(1, m2.bdmm_intervals) };
+            let re_len = l * k;
+            let n_off = k * (k - 1);
+            let delta_len = if m2.bdmm_skyline_delta { l } else { 1 };
+            let s_len = if m2.bdmm_skyline_s { l } else { 1 };
+            let mig_len = if m2.bdmm_skyline_mig && n_off > 0 { l * n_off } else { n_off };
+            if m2.bdmm_re.len() != re_len {
+                return f64::NEG_INFINITY;
+            }
+            if m2.bdmm_migration.len() != mig_len {
+                return f64::NEG_INFINITY;
+            }
+            if m2.bdmm_delta.len() != delta_len || m2.bdmm_s.len() != s_len {
+                return f64::NEG_INFINITY;
+            }
+            // δ prior (Exp per interval) + validity
+            let mut delta_prior = 0.0f64;
+            for &d in &m2.bdmm_delta {
+                if !(d > 0.0) || !d.is_finite() {
+                    return f64::NEG_INFINITY;
+                }
+                delta_prior += m2.bdmm_delta_prior_rate.dln() - m2.bdmm_delta_prior_rate * d;
+            }
+            for &sv in &m2.bdmm_s {
+                if !(sv > 0.0) || !(sv < 1.0) {
+                    return f64::NEG_INFINITY;
+                }
+            }
+            let delta_of = |ell: usize| if m2.bdmm_skyline_delta { m2.bdmm_delta[ell] } else { m2.bdmm_delta[0] };
+            let s_of = |ell: usize| if m2.bdmm_skyline_s { m2.bdmm_s[ell] } else { m2.bdmm_s[0] };
+            // migration prior (Exp iid over ALL entries)
+            let mut mig_prior = 0.0f64;
+            for &mm in &m2.bdmm_migration {
+                if mm < 0.0 || !mm.is_finite() {
+                    return f64::NEG_INFINITY;
+                }
+                mig_prior += m2.bdmm_mig_prior_rate.dln() - m2.bdmm_mig_prior_rate * mm;
+            }
+            let mig_sky: Option<Vec<Vec<f64>>> = if m2.bdmm_skyline_mig && n_off > 0 { Some((0..l).map(|ell| m2.bdmm_migration[ell * n_off..(ell + 1) * n_off].to_vec()).collect()) } else { None };
+            let mig_base: Vec<f64> = if m2.bdmm_skyline_mig && n_off > 0 { m2.bdmm_migration[0..n_off].to_vec() } else { m2.bdmm_migration.clone() };
+            // per-(interval,type) (λ,μ,ψ) + rePrior (LogNormal)
+            let mut re_prior = 0.0f64;
+            let (mut lambda_sky, mut mu_sky, mut psi_sky) = (Vec::with_capacity(l), Vec::with_capacity(l), Vec::with_capacity(l));
+            for ell in 0..l {
+                let (mut la, mut mm, mut pp) = (Vec::with_capacity(k), Vec::with_capacity(k), Vec::with_capacity(k));
+                for i in 0..k {
+                    let re = m2.bdmm_re[ell * k + i];
+                    if !(re > 0.0) || !re.is_finite() {
+                        return f64::NEG_INFINITY;
+                    }
+                    re_prior += bdsky_log_normal_log_pdf(re, m2.bdmm_re_log_mean, m2.bdmm_re_log_sd);
+                    let (l0, m0, p0) = lambda_mu_psi_from_re_delta_s(re, delta_of(ell), s_of(ell));
+                    la.push(l0);
+                    mm.push(m0);
+                    pp.push(p0);
+                }
+                lambda_sky.push(la);
+                mu_sky.push(mm);
+                psi_sky.push(pp);
+            }
+            // optional sampled origin-freq π ~ Dirichlet(α)
+            let (origin_pi, origin_prior): (Option<Vec<f64>>, f64) = if !m2.bdmm_origin_freq.is_empty() {
+                let pi = m2.bdmm_origin_freq.clone();
+                if pi.len() != k {
+                    return f64::NEG_INFINITY;
+                }
+                for &p in &pi {
+                    if !(p >= 0.0) || !p.is_finite() {
+                        return f64::NEG_INFINITY;
+                    }
+                }
+                let op = crate::block_gibbs::log_dirichlet_density(&pi, &vec![m2.bdmm_origin_freq_alpha; k]);
+                if !op.is_finite() {
+                    return f64::NEG_INFINITY;
+                }
+                (Some(pi), op)
+            } else {
+                (None, 0.0)
+            };
+            let root_age = bdmm_root_age(tree, &m2.node_times);
+            let change_times = if !m2.bdmm_change_times.is_empty() { m2.bdmm_change_times.clone() } else { equidistant_change_times(root_age, l) };
+            let sub_steps = None; // nEvents-derived (the wire has no bdmm_sub_steps override in v1)
+            let density = bdmm_log_density_skyline(tree, &m2.node_times, &m2.bdmm_leaf_types, k, &change_times, &lambda_sky, &mu_sky, &psi_sky, &mig_base, &m2.bdmm_rho, m2.bdmm_condition_on_sampling, origin_pi.as_deref(), sub_steps, mig_sky.as_deref());
+            density + re_prior + delta_prior + mig_prior + origin_prior + root_age_log_prior(root_age, m2.bdmm_root_age_prior_rate)
+        }
     }
 }
 
@@ -3750,6 +4400,18 @@ fn tree_prior_op_weight(m2: &Mode2State) -> f64 {
         TreePriorKind::Epiinf => {
             if m2.sample_epiinf {
                 m2.w_epiinf_re_slide + m2.w_epiinf_delta_slide + m2.w_epiinf_s_slide
+            } else {
+                0.0
+            }
+        }
+        TreePriorKind::Bdmm => {
+            if m2.sample_bdmm {
+                let n_off = m2.bdmm_k * (m2.bdmm_k - 1);
+                m2.w_bdmm_re_slide
+                    + m2.w_bdmm_delta_slide
+                    + m2.w_bdmm_s_slide
+                    + (if n_off > 0 { m2.w_bdmm_mig_slide } else { 0.0 })
+                    + (if m2.sample_bdmm_origin_freq && m2.bdmm_k >= 2 { m2.w_bdmm_origin_freq_slide } else { 0.0 })
             } else {
                 0.0
             }
@@ -3889,6 +4551,28 @@ fn push_tree_prior_ops(m2: &Mode2State, axes: &mut Vec<(u8, f64)>) {
                 }
             }
         }
+        TreePriorKind::Bdmm => {
+            // bdmmTerm.operators = [ReSlide, deltaSlide, sSlide, migSlide, originFreqSlide] — arms 49-53.
+            // migSlide only when n_off>0; originFreqSlide only when sample_origin_freq && K>=2.
+            if m2.sample_bdmm {
+                if m2.w_bdmm_re_slide > 0.0 {
+                    axes.push((49, m2.w_bdmm_re_slide));
+                }
+                if m2.w_bdmm_delta_slide > 0.0 {
+                    axes.push((50, m2.w_bdmm_delta_slide));
+                }
+                if m2.w_bdmm_s_slide > 0.0 {
+                    axes.push((51, m2.w_bdmm_s_slide));
+                }
+                let n_off = m2.bdmm_k * (m2.bdmm_k - 1);
+                if n_off > 0 && m2.w_bdmm_mig_slide > 0.0 {
+                    axes.push((52, m2.w_bdmm_mig_slide));
+                }
+                if m2.sample_bdmm_origin_freq && m2.bdmm_k >= 2 && m2.w_bdmm_origin_freq_slide > 0.0 {
+                    axes.push((53, m2.w_bdmm_origin_freq_slide));
+                }
+            }
+        }
     }
 }
 
@@ -3923,6 +4607,16 @@ fn tree_prior_sampled_params(m2: &Mode2State) -> Vec<f64> {
             v
         }
         TreePriorKind::Epiinf => vec![m2.epiinf_re, m2.epiinf_delta, m2.epiinf_s],
+        TreePriorKind::Bdmm => {
+            // Flatten [Re…, δ…, s…, migration…, origin_freq…] for the parity read-out.
+            let mut v = Vec::new();
+            v.extend_from_slice(&m2.bdmm_re);
+            v.extend_from_slice(&m2.bdmm_delta);
+            v.extend_from_slice(&m2.bdmm_s);
+            v.extend_from_slice(&m2.bdmm_migration);
+            v.extend_from_slice(&m2.bdmm_origin_freq);
+            v
+        }
     }
 }
 
@@ -8825,6 +9519,16 @@ impl EngineState {
                 }
             }
         }
+        // Accumulate the BDMM mig-slide (op 52) window — the ONLY adapting BDMM slide (PositiveVectorSlide
+        // has no isBurnIn guard; the scalar slides 49/50/51/53 have σ FIXED).
+        if out.0 == 52 {
+            if let Some(m2) = self.mode2.as_mut() {
+                m2.bdmm_mig_win.0 += 1;
+                if out.2 {
+                    m2.bdmm_mig_win.1 += 1;
+                }
+            }
+        }
         // Adapt σ / K / S at the hundred-boundary (burnIn=0 ⇒ the single isFirstPostBurnIn finalise at
         // iter 99).  burnIn>0 (multiple adaptations) is DEFERRED-BY-NAME — the engine has no burnIn param (§15).
         const BURN_IN: usize = 0;
@@ -8869,6 +9573,17 @@ impl EngineState {
                     gm.exch_k = ((gm.exch_k as f64 * (0.5 * (rate - 0.30)).dexp()).round() as i64)
                         .clamp(1, num_pairs.max(1)) as usize;
                     gm.exch_win = (0, 0);
+                }
+            }
+            // BDMM mig-slide σ adaptation (mascot.ts PositiveVectorSlide.adapt): sigma = clamp(sigma·
+            // exp(rate − 0.44), 1e-3, 10) — NOTE clamp max 10 (not the indel's 5). The scalar BDMM slides
+            // do NOT adapt (their `adapt` guards !isBurnIn). Mirrors [[rust-port-adaptation-fires-at-iter99]].
+            if let Some(m2) = self.mode2.as_mut() {
+                let (p, a) = m2.bdmm_mig_win;
+                if p > 0 {
+                    let rate = a as f64 / p as f64;
+                    m2.bdmm_mig_sigma = (m2.bdmm_mig_sigma * (rate - 0.44).dexp()).clamp(1e-3, 10.0);
+                    m2.bdmm_mig_win = (0, 0);
                 }
             }
         }
@@ -9853,6 +10568,116 @@ impl EngineState {
                     (48, log_accept, accepted)
                 }
             }
+            49 => {
+                // bdmm.ReSlide: multiplicative log-space over the L·K Re vector — ALWAYS draws the
+                // interval-pick (like bdsky arm 35), NO len==1 special-case. σ round-tripped.
+                let cur_prior = mode2_log_prior(mode2.as_ref().unwrap(), &history.tree);
+                let sigma = mode2.as_ref().unwrap().bdmm_slide_sigma.dln().dexp();
+                let len = mode2.as_ref().unwrap().bdmm_re.len();
+                let i = ((rng.random() * len as f64).floor() as usize).min(len - 1);
+                let old = mode2.as_ref().unwrap().bdmm_re[i];
+                let z = sample_normal(rng);
+                let new = old * (sigma * z).dexp();
+                let op_log_hr = new.dln() - old.dln();
+                mode2.as_mut().unwrap().bdmm_re[i] = new;
+                let new_prior = mode2_log_prior(mode2.as_ref().unwrap(), &history.tree);
+                let log_accept = op_log_hr + (new_prior - cur_prior);
+                let accepted = rng.random().dln() < log_accept && respects_length_cap(history, &caps);
+                if !accepted {
+                    mode2.as_mut().unwrap().bdmm_re[i] = old;
+                }
+                (49, log_accept, accepted)
+            }
+            50 => {
+                // bdmm.deltaSlide: multiplicative log-space; len==1 ⇒ i=0 (NO pick draw) else pick.
+                let cur_prior = mode2_log_prior(mode2.as_ref().unwrap(), &history.tree);
+                let sigma = mode2.as_ref().unwrap().bdmm_slide_sigma.dln().dexp();
+                let len = mode2.as_ref().unwrap().bdmm_delta.len();
+                let i = if len == 1 { 0 } else { ((rng.random() * len as f64).floor() as usize).min(len - 1) };
+                let old = mode2.as_ref().unwrap().bdmm_delta[i];
+                let z = sample_normal(rng);
+                let new = old * (sigma * z).dexp();
+                let op_log_hr = new.dln() - old.dln();
+                mode2.as_mut().unwrap().bdmm_delta[i] = new;
+                let new_prior = mode2_log_prior(mode2.as_ref().unwrap(), &history.tree);
+                let log_accept = op_log_hr + (new_prior - cur_prior);
+                let accepted = rng.random().dln() < log_accept && respects_length_cap(history, &caps);
+                if !accepted {
+                    mode2.as_mut().unwrap().bdmm_delta[i] = old;
+                }
+                (50, log_accept, accepted)
+            }
+            51 => {
+                // bdmm.sSlide: LOGIT-space; len==1 ⇒ i=0 else pick; s∉(0,1) ⇒ −∞ WITHOUT a sample_normal.
+                let cur_prior = mode2_log_prior(mode2.as_ref().unwrap(), &history.tree);
+                let len = mode2.as_ref().unwrap().bdmm_s.len();
+                let i = if len == 1 { 0 } else { ((rng.random() * len as f64).floor() as usize).min(len - 1) };
+                let s_old = mode2.as_ref().unwrap().bdmm_s[i];
+                if !(s_old > 0.0) || !(s_old < 1.0) {
+                    let accepted = rng.random().dln() < f64::NEG_INFINITY;
+                    (51, f64::NEG_INFINITY, accepted)
+                } else {
+                    let sigma = mode2.as_ref().unwrap().bdmm_slide_sigma.dln().dexp();
+                    let z = sample_normal(rng);
+                    let y = (s_old / (1.0 - s_old)).dln();
+                    let y_new = y + sigma * z;
+                    let s_new = 1.0 / (1.0 + (-y_new).dexp());
+                    let op_log_hr = (s_new * (1.0 - s_new)).dln() - (s_old * (1.0 - s_old)).dln();
+                    mode2.as_mut().unwrap().bdmm_s[i] = s_new;
+                    let new_prior = mode2_log_prior(mode2.as_ref().unwrap(), &history.tree);
+                    let log_accept = op_log_hr + (new_prior - cur_prior);
+                    let accepted = rng.random().dln() < log_accept && respects_length_cap(history, &caps);
+                    if !accepted {
+                        mode2.as_mut().unwrap().bdmm_s[i] = s_old;
+                    }
+                    (51, log_accept, accepted)
+                }
+            }
+            52 => {
+                // bdmm.migSlide (PositiveVectorSlide): σ stored DIRECTLY (NOT log-round-tripped); z=σ·N;
+                // new=old·exp(z); op_log_hr=z. Only pushed when n_off>0 (so len>0 here).
+                let cur_prior = mode2_log_prior(mode2.as_ref().unwrap(), &history.tree);
+                let sigma = mode2.as_ref().unwrap().bdmm_mig_sigma; // NO .dln().dexp()
+                let len = mode2.as_ref().unwrap().bdmm_migration.len();
+                let i = ((rng.random() * len as f64).floor() as usize).min(len - 1);
+                let old = mode2.as_ref().unwrap().bdmm_migration[i];
+                let z = sigma * sample_normal(rng);
+                let new = old * z.dexp();
+                let op_log_hr = z;
+                mode2.as_mut().unwrap().bdmm_migration[i] = new;
+                let new_prior = mode2_log_prior(mode2.as_ref().unwrap(), &history.tree);
+                let log_accept = op_log_hr + (new_prior - cur_prior);
+                let accepted = rng.random().dln() < log_accept && respects_length_cap(history, &caps);
+                if !accepted {
+                    mode2.as_mut().unwrap().bdmm_migration[i] = old;
+                }
+                (52, log_accept, accepted)
+            }
+            53 => {
+                // bdmm.originFreqSlide (Dirichlet-RW): reuse block_gibbs::sample_dirichlet + log_dirichlet_density
+                // VERBATIM (a hand-rolled Gamma would desync the rng). Non-finite logHR ⇒ self-reject (draws
+                // already consumed). op_log_hr = logDir(π_old; α_rev) − logDir(π_new; α_fwd).
+                let cur_prior = mode2_log_prior(mode2.as_ref().unwrap(), &history.tree);
+                let conc = mode2.as_ref().unwrap().bdmm_origin_freq_conc;
+                let pi_old = mode2.as_ref().unwrap().bdmm_origin_freq.clone();
+                let alpha_fwd: Vec<f64> = pi_old.iter().map(|p| conc * p).collect();
+                let pi_new = crate::block_gibbs::sample_dirichlet(&alpha_fwd, rng);
+                let alpha_rev: Vec<f64> = pi_new.iter().map(|p| conc * p).collect();
+                let op_log_hr = crate::block_gibbs::log_dirichlet_density(&pi_old, &alpha_rev) - crate::block_gibbs::log_dirichlet_density(&pi_new, &alpha_fwd);
+                if !op_log_hr.is_finite() {
+                    let accepted = rng.random().dln() < f64::NEG_INFINITY;
+                    (53, f64::NEG_INFINITY, accepted)
+                } else {
+                    mode2.as_mut().unwrap().bdmm_origin_freq = pi_new;
+                    let new_prior = mode2_log_prior(mode2.as_ref().unwrap(), &history.tree);
+                    let log_accept = op_log_hr + (new_prior - cur_prior);
+                    let accepted = rng.random().dln() < log_accept && respects_length_cap(history, &caps);
+                    if !accepted {
+                        mode2.as_mut().unwrap().bdmm_origin_freq = pi_old;
+                    }
+                    (53, log_accept, accepted)
+                }
+            }
             19 | 20 | 21 | 22 | 23 | 24 => {
                 // Mode-2 dated MH structural moves (ts/timetree/moves.ts).  Each: draw the proposal (in
                 // the EXACT TS rng order), build proposed node_times (+ rates for upDown), re-derive the
@@ -10022,7 +10847,7 @@ impl EngineState {
                     (axis, log_accept, accepted)
                 }
             }
-            _ => unreachable!("term-op axis must be 2/3/4 (indel), 12/13 (+I/+Γ), 14/15 (GTR exch/freq), 16/17 (GY94 ω/κ), 18-24 (Mode-2 dated coalescent/UCLN), 25 (Yule λ), 27/28 (growth-exp Ne0/g), 29/30 (growth-logistic N0/K), 31/32 (crBD/FBD d/ε), 33 (FBD ψ), 34 (tip-date), 35/36/37 (BDSKY R_e/δ/s), 38/39/40/41 (BDSIR R0/δ/s/N), 42/43/44/45 (PhyDyn R0/γ/origin/N), or 46/47/48 (EpiInf R_e/δ/s)"),
+            _ => unreachable!("term-op axis must be 2/3/4 (indel), 12/13 (+I/+Γ), 14/15 (GTR exch/freq), 16/17 (GY94 ω/κ), 18-24 (Mode-2 dated coalescent/UCLN), 25 (Yule λ), 27/28 (growth-exp Ne0/g), 29/30 (growth-logistic N0/K), 31/32 (crBD/FBD d/ε), 33 (FBD ψ), 34 (tip-date), 35/36/37 (BDSKY R_e/δ/s), 38/39/40/41 (BDSIR R0/δ/s/N), 42/43/44/45 (PhyDyn R0/γ/origin/N), 46/47/48 (EpiInf R_e/δ/s), or 49-53 (BDMM Re/δ/s/mig/originFreq)"),
         }
     }
 
@@ -10859,5 +11684,60 @@ mod tests {
         assert_eq!(epiinf_log_density(re, delta, 0.0, 0.0, &internal0, &serial0, ne0, true, Some(100)), f64::NEG_INFINITY);
         assert_eq!(epiinf_log_density(re, delta, 1.0, 0.0, &internal0, &serial0, ne0, true, Some(100)), f64::NEG_INFINITY);
         assert_eq!(epiinf_log_density(re, -1.0, s, 0.0, &internal0, &serial0, ne0, true, Some(100)), f64::NEG_INFINITY);
+    }
+
+    /// BDMM (Inc 15): the coupled E-system + g-propagator density, validated INDEPENDENTLY of the chain
+    /// gate — K=1 ⇒ BDSKY (the load-bearing reduction), the FORWARD/no-transpose migration convention
+    /// (asymmetric-migration sensitivity, which K=1 is blind to), and the skyline-mig⇒shared reduction.
+    #[test]
+    fn bdmm_multitype_reductions() {
+        // A serial dated tree: leaves 0,1,2 at ages 0.1/0.2/0.3, node 3 (0,1) at 0.5, root 4 at 0.8.
+        let mut tree = Tree::default();
+        tree.insert(make_branch_key(0, 3));
+        tree.insert(make_branch_key(1, 3));
+        tree.insert(make_branch_key(2, 4));
+        tree.insert(make_branch_key(3, 4));
+        let mut nt = FxHashMap::default();
+        nt.insert(0u32, 0.1f64);
+        nt.insert(1u32, 0.2);
+        nt.insert(2u32, 0.3);
+        nt.insert(3u32, 0.5);
+        nt.insert(4u32, 0.8);
+        // R1 — K=1, empty migration, L=1 ⇒ BDSKY (RK4+Catmull-Rom vs bdsky's closed form, ~1e-8).
+        let (re, delta, s) = (2.0f64, 1.3f64, 0.35f64);
+        let (lam, mmu, pp) = lambda_mu_psi_from_re_delta_s(re, delta, s);
+        let mut ty1: FxHashMap<Node, usize> = FxHashMap::default();
+        ty1.insert(0u32, 0);
+        ty1.insert(1u32, 0);
+        ty1.insert(2u32, 0);
+        let bdmm1 = bdmm_log_density_skyline(&tree, &nt, &ty1, 1, &[], &[vec![lam]], &[vec![mmu]], &[vec![pp]], &[], &[0.0], true, None, None, None);
+        let (ne0, serial0, internal0) = bdsky_tree_stats(&tree, &nt, 0.0);
+        let bd = bdsky_log_density(&[], &[lam], &[mmu], &[pp], 0.0, &internal0, &serial0, ne0, true);
+        // ~9e-8 at the default M (RK4 + Catmull-Rom vs bdsky's closed c1/c2 form); it CONVERGES as M grows
+        // (numerical, not structural) — the chain gate proves bit-identity vs TS BDMM.
+        assert!((bdmm1 - bd).abs() < 1e-6, "R1 BDMM(K=1) vs bdsky: bdmm={bdmm1} bd={bd}");
+        let bdmm1_fine = bdmm_log_density_skyline(&tree, &nt, &ty1, 1, &[], &[vec![lam]], &[vec![mmu]], &[vec![pp]], &[], &[0.0], true, None, Some(20000), None);
+        assert!((bdmm1_fine - bd).abs() < (bdmm1 - bd).abs(), "R1 must CONVERGE to bdsky as M grows: fine={bdmm1_fine} coarse={bdmm1} bd={bd}");
+        // R4 — ASYMMETRIC migration (K=2): density(m01,m10) ≠ density(m10,m01) ⇒ FORWARD/no-transpose.
+        // Types split: leaf 0,2 → type 0, leaf 1 → type 1. mig_offdiag = [m01, m10] (row-major skip-diag).
+        let mut ty2: FxHashMap<Node, usize> = FxHashMap::default();
+        ty2.insert(0u32, 0);
+        ty2.insert(1u32, 1);
+        ty2.insert(2u32, 0);
+        let la2 = vec![vec![lam, lam * 1.3]]; // per-type λ differ so migration matters
+        let mu2 = vec![vec![mmu, mmu]];
+        let ps2 = vec![vec![pp, pp]];
+        let d_fwd = bdmm_log_density_skyline(&tree, &nt, &ty2, 2, &[], &la2, &mu2, &ps2, &[0.3, 0.1], &[0.0, 0.0], true, None, None, None);
+        let d_rev = bdmm_log_density_skyline(&tree, &nt, &ty2, 2, &[], &la2, &mu2, &ps2, &[0.1, 0.3], &[0.0, 0.0], true, None, None, None);
+        assert!(d_fwd.is_finite() && d_rev.is_finite(), "asymmetric-mig densities must be finite: fwd={d_fwd} rev={d_rev}");
+        assert!((d_fwd - d_rev).abs() > 1e-6, "FORWARD migration: density(m01,m10) must differ from its transpose (fwd={d_fwd} rev={d_rev})");
+        // R3 — migOffdiagSky = L copies of one G ⇒ byte-identical to the shared-migration path (L=2).
+        let ct = equidistant_change_times(0.8, 2); // L=2, one interior change-time
+        let la2l = vec![vec![lam, lam * 1.3], vec![lam, lam * 1.3]];
+        let mu2l = vec![vec![mmu, mmu], vec![mmu, mmu]];
+        let ps2l = vec![vec![pp, pp], vec![pp, pp]];
+        let shared = bdmm_log_density_skyline(&tree, &nt, &ty2, 2, &ct, &la2l, &mu2l, &ps2l, &[0.3, 0.1], &[0.0, 0.0], true, None, None, None);
+        let sky = bdmm_log_density_skyline(&tree, &nt, &ty2, 2, &ct, &la2l, &mu2l, &ps2l, &[0.3, 0.1], &[0.0, 0.0], true, None, None, Some(&[vec![0.3, 0.1], vec![0.3, 0.1]]));
+        assert!(shared == sky, "skyline-mig = L copies of one G must be byte-identical to shared: shared={shared} sky={sky}");
     }
 }
