@@ -78,7 +78,23 @@ moves query, and (ii) the leading term-op slots in selectMove order.
     BDSIR hole** (the `sample_bdsir=false` bdsirTermFixed else-branch, unflagged but identical) with the same
     fixed-term variant (also 0.00e+0). Both are non-production branches (--phydyn/--bdsir always yield the
     sampled term) but real untested-vs-TS ported code under faithful-port.
-14. **EpiInf** (HEAVY, master-eq RK4) — `integrateEpiinfEQ`; anchor L=1,ρ=0⇒BDSKY, ρ=1⇒FBD. (Density-dependent SIS/SIR particle-filter DEFERRED.)
+14. **EpiInf** (HEAVY, master-eq RK4) — DONE. The exact stochastic-epidemic tree density (Vaughan et al. 2019);
+    v1 = the analytically tractable LINEAR birth-death-sampling limit = the serially-sampled BD density, assembled
+    from a NUMERICAL RK4 integration of the master-equation ODEs (E, logQ) instead of the FBD closed form.
+    `integrate_epiinf_eq` (RK4 SEGMENT-BY-SEGMENT between the sorted required ages, `sub`=100 PER SEGMENT default;
+    dE/dτ=μ−(λ+μ+ψ)E+λE², d(logQ)/dτ=2λE−(λ+μ+ψ); E(0)=1−ρ, logQ(0)=0; E∈[−ε,1+ε] + finiteness guards;
+    pure f64, NO det-math) + `epiinf_log_density` (the AGE-0-serial-tip LANDMINE: only ages>0 enter the required set,
+    rootAge always, logQ(0)=0 ⇒ age-0 serial tip contributes 0; assembly = grouped prefactors [n_extant·lnρ +
+    (N−1)·lnλ + n_serial·lnψ] + Σ logQ(internal) + logQ(root) − Σ logQ(serial) + [conditionOnSampling: −ln(1−E(root))];
+    4 .dln() sites; reuses `lambda_mu_psi_from_re_delta_s`/`bdsky_tree_stats`/`bdsky_log_normal_log_pdf`/`root_age_log_prior`).
+    `TreePriorKind::Epiinf` + wire/state/parse (scalar epiinf_re/δ/s, ρ default 0, substeps −1⇒100). run_move arms
+    46 ReSlide (mult) / 47 deltaSlide (mult) / 48 sSlide (logit, boundary self-reject, no sample_normal). σ FIXED.
+    **Cargo pins** (`epiinf_master_eq_reductions`): R1 L=1,ρ=0⇒bdsky (1e-6); R2 ρ=1⇒fbd (1e-6); RK4 order-4
+    convergence; the age-0-landmine (finite); non-ascending⇒None; out-of-support⇒−∞. **Chain gate** at N=120:
+    dated EpiInf×strict, mixed serial tips ρ=0 (some at age 0 ⇒ landmine), over 4/6/8×DNA/protein vs runMCMC in
+    TWO variants (sampled + fixed-term unsampled) — **maxHRΔ=0.00e+0 first run**, final R_e/δ/s + ages/rates/
+    branch-lengths bit-identical, ReSlide moved (arm 46 fired). Comprehension workflow wajys6lwz. (Density-dependent
+    SIS/SIR particle-filter DEFERRED — a pseudo-marginal construction, out of v1 scope, matching TS.)
 15. **BDMM** (HEAVY, coupled E+g RK4 — hardest ODE) — cubic interp, log-rescale, forward `+Σm_ij g_j`, `PositiveVectorSlide`, leaf-deme. Anchor L=1 ⇒ const-Re, K=1 ⇒ BDSKY. **Asymmetric migration in the gate.**
 16. **Dated topology `timeValidSlide`/`-MTM`** (HEAVY, reuses align engine) — BUILTIN CoreMoves; requires UCLN (clockHyper); `timeValidEdges` ascending-BranchKey; dated fwd/rev blocks (5 draws/candidate), reverse-reachability guard; fast paths disabled. Anchor K=1 MTM ≡ slide.
 17. **Constraint seam** (MED) — candidateFilter applied symmetrically fwd+rev (DB by support-restriction); monophyly + calibration filter.

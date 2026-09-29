@@ -1183,6 +1183,10 @@ pub enum TreePriorKind {
     /// PhyDyn (`ts/timetree/phydyn.ts`, `\secref{phydyn}`): the SIR COALESCENT (Volz) — a deterministic
     /// SIR pins Ne(age)=N·I/(2β·S); δ≡γ PURE RECOVERY (no ψ, no sampling s); origin SAMPLED above the root.
     Phydyn,
+    /// EpiInf (`ts/timetree/epiinf.ts`, `\secref{epiinf}`): the exact stochastic-epidemic tree density
+    /// (Vaughan et al. 2019); v1 = the LINEAR BD-sampling limit = serial-BD density from a NUMERICAL RK4
+    /// of the master-equation ODEs (E, logQ). Scalar R_e (LogNormal), δ (Exp), s (Uniform); ρ default 0.
+    Epiinf,
 }
 
 /// serde default for `bdsir_substeps`: −1 ⇒ None (TS `undefined` ⇒ `20·L`); any ≥0 ⇒ Some(v).  A plain
@@ -1847,6 +1851,37 @@ pub struct Mode2Wire {
     pub w_phydyn_origin_slide: f64,
     #[serde(default)]
     pub w_phydyn_n_slide: f64,
+    // --- EpiInf (tree_prior_kind = "epiinf"); scalar R_e/δ/s; ρ default 0; origin = root age. ---
+    #[serde(default)]
+    pub epiinf_re: f64,
+    #[serde(default)]
+    pub epiinf_delta: f64,
+    #[serde(default)]
+    pub epiinf_s: f64,
+    #[serde(default)]
+    pub sample_epiinf: bool,
+    #[serde(default)]
+    pub epiinf_rho: f64, // ρ (default 0 — ongoing serial epidemic)
+    #[serde(default)]
+    pub epiinf_condition_on_sampling: bool,
+    #[serde(default = "epiinf_substeps_default")]
+    pub epiinf_substeps: i64, // −1 ⇒ None ⇒ 100
+    #[serde(default)]
+    pub epiinf_re_log_mean: f64,
+    #[serde(default)]
+    pub epiinf_re_log_sd: f64,
+    #[serde(default)]
+    pub epiinf_delta_prior_rate: f64,
+    #[serde(default)]
+    pub epiinf_root_age_prior_rate: f64,
+    #[serde(default)]
+    pub epiinf_slide_sigma: f64,
+    #[serde(default)]
+    pub w_epiinf_re_slide: f64,
+    #[serde(default)]
+    pub w_epiinf_delta_slide: f64,
+    #[serde(default)]
+    pub w_epiinf_s_slide: f64,
 }
 
 /// Resident Mode-2 state (the source of truth; `history.branch_length` is derived from it).
@@ -1964,6 +1999,21 @@ pub struct Mode2State {
     pub w_phydyn_gamma_slide: f64,
     pub w_phydyn_origin_slide: f64,
     pub w_phydyn_n_slide: f64,
+    pub epiinf_re: f64,
+    pub epiinf_delta: f64,
+    pub epiinf_s: f64,
+    pub sample_epiinf: bool,
+    pub epiinf_rho: f64,
+    pub epiinf_condition_on_sampling: bool,
+    pub epiinf_substeps: i64,
+    pub epiinf_re_log_mean: f64,
+    pub epiinf_re_log_sd: f64,
+    pub epiinf_delta_prior_rate: f64,
+    pub epiinf_root_age_prior_rate: f64,
+    pub epiinf_slide_sigma: f64,
+    pub w_epiinf_re_slide: f64,
+    pub w_epiinf_delta_slide: f64,
+    pub w_epiinf_s_slide: f64,
 }
 
 pub fn parse_mode2_json(s: &str) -> Option<Mode2State> {
@@ -2119,6 +2169,21 @@ pub fn parse_mode2_json(s: &str) -> Option<Mode2State> {
         w_phydyn_gamma_slide: w.w_phydyn_gamma_slide,
         w_phydyn_origin_slide: w.w_phydyn_origin_slide,
         w_phydyn_n_slide: w.w_phydyn_n_slide,
+        epiinf_re: w.epiinf_re,
+        epiinf_delta: w.epiinf_delta,
+        epiinf_s: w.epiinf_s,
+        sample_epiinf: w.sample_epiinf,
+        epiinf_rho: w.epiinf_rho,
+        epiinf_condition_on_sampling: w.epiinf_condition_on_sampling,
+        epiinf_substeps: w.epiinf_substeps,
+        epiinf_re_log_mean: w.epiinf_re_log_mean,
+        epiinf_re_log_sd: w.epiinf_re_log_sd,
+        epiinf_delta_prior_rate: w.epiinf_delta_prior_rate,
+        epiinf_root_age_prior_rate: w.epiinf_root_age_prior_rate,
+        epiinf_slide_sigma: w.epiinf_slide_sigma,
+        w_epiinf_re_slide: w.w_epiinf_re_slide,
+        w_epiinf_delta_slide: w.w_epiinf_delta_slide,
+        w_epiinf_s_slide: w.w_epiinf_s_slide,
     })
 }
 
@@ -3120,6 +3185,165 @@ fn phydyn_log_density(r0: f64, gamma: f64, n: f64, i0: f64, origin: f64, interva
     lp
 }
 
+// --- EpiInf (exact stochastic-epidemic tree density, Vaughan et al. 2019; `ts/timetree/epiinf.ts`,
+// `\secref{epiinf}`) ------------------------------------------------------------------------------
+// v1 scope = the analytically tractable LINEAR birth-death-sampling limit = the serially-sampled BD
+// density, assembled from a NUMERICAL RK4 integration of the master-equation ODEs (E, logQ) instead
+// of the FBD closed form. Reparam R_e/δ/s; ρ default 0 (serial epidemic); origin = root age. The
+// whole ODE/RK4 path is pure f64 (NO det-math); the density's only transcendentals are ln(ρ/λ/ψ/1−E).
+
+const EPIINF_E_TOL: f64 = 1e-9; // epiinf.ts:54 — allowed E overshoot beyond [0,1] before rejecting
+
+/// serde default for `epiinf_substeps`: −1 ⇒ None ⇒ 100 (TS `subSteps ?? 100`).
+fn epiinf_substeps_default() -> i64 {
+    -1
+}
+
+/// Port of `ts/timetree/epiinf.ts integrateEpiinfEQ` (lines 81-121): integrate E(τ), logQ(τ) by RK4
+/// SEGMENT-BY-SEGMENT between the sorted required ages, `sub` steps PER SEGMENT (default 100), reading
+/// (E, logQ) at each required age. dE/dτ=μ−(λ+μ+ψ)E+λE²; d(logQ)/dτ=2λE−(λ+μ+ψ). Pure f64 — NO det-math.
+/// `required_ages_asc` must be ascending, distinct, >0. Returns (E_out, logQ_out) parallel to it, or None.
+fn integrate_epiinf_eq(lambda: f64, mu: f64, psi: f64, rho: f64, required_ages_asc: &[f64], sub_steps: Option<usize>) -> Option<(Vec<f64>, Vec<f64>)> {
+    if !(lambda > 0.0) || !lambda.is_finite() {
+        return None;
+    }
+    if !(mu >= 0.0) || !mu.is_finite() {
+        return None;
+    }
+    if !(psi >= 0.0) || !psi.is_finite() {
+        return None;
+    }
+    if !(rho >= 0.0) || !(rho <= 1.0) || !rho.is_finite() {
+        return None;
+    }
+    let tot = lambda + mu + psi;
+    let d_e = |e: f64| mu - tot * e + lambda * e * e;
+    let d_l = |e: f64| 2.0 * lambda * e - tot;
+    let sub = std::cmp::max(1usize, sub_steps.unwrap_or(100));
+    let mut tau = 0.0f64;
+    let mut e = 1.0 - rho; // E(0) = 1 − ρ
+    let mut l = 0.0f64; // logQ(0) = 0
+    let mut e_out: Vec<f64> = Vec::with_capacity(required_ages_asc.len());
+    let mut l_out: Vec<f64> = Vec::with_capacity(required_ages_asc.len());
+    for &target in required_ages_asc {
+        if !(target >= tau) || !target.is_finite() {
+            return None;
+        }
+        let h = (target - tau) / sub as f64;
+        for _ in 0..sub {
+            // RK4 on the coupled (E, logQ); logQ's slope depends on E only (arg = E advanced by the E-slope).
+            let k1e = d_e(e);
+            let k1l = d_l(e);
+            let k2e = d_e(e + h / 2.0 * k1e);
+            let k2l = d_l(e + h / 2.0 * k1e);
+            let k3e = d_e(e + h / 2.0 * k2e);
+            let k3l = d_l(e + h / 2.0 * k2e);
+            let k4e = d_e(e + h * k3e);
+            let k4l = d_l(e + h * k3e);
+            e += h / 6.0 * (k1e + 2.0 * k2e + 2.0 * k3e + k4e);
+            l += h / 6.0 * (k1l + 2.0 * k2l + 2.0 * k3l + k4l);
+            if !e.is_finite() || !l.is_finite() {
+                return None;
+            }
+            if e < -EPIINF_E_TOL || e > 1.0 + EPIINF_E_TOL {
+                return None;
+            }
+        }
+        tau = target;
+        e_out.push(e);
+        l_out.push(l);
+    }
+    Some((e_out, l_out))
+}
+
+/// Port of `ts/timetree/epiinf.ts epiinfLogDensity` (lines 137-194): the serial-BD density assembled
+/// from the numerically-integrated (E, logQ). origin = root age. The AGE-0-SERIAL-TIP LANDMINE: only
+/// ages > 0 enter the required-age set (rootAge always); logQ(0)=0 ⇒ an age-0 serial tip contributes 0.
+#[allow(clippy::too_many_arguments)]
+fn epiinf_log_density(re: f64, delta: f64, s: f64, rho: f64, internal_ages_asc: &[f64], serial_tip_ages: &[f64], n_extant: usize, condition_on_sampling: bool, sub_steps: Option<usize>) -> f64 {
+    if !(re > 0.0) || !re.is_finite() {
+        return f64::NEG_INFINITY;
+    }
+    if !(delta > 0.0) || !delta.is_finite() {
+        return f64::NEG_INFINITY;
+    }
+    if !(s > 0.0) || !(s < 1.0) {
+        return f64::NEG_INFINITY;
+    }
+    if !(rho >= 0.0) || !(rho <= 1.0) || !rho.is_finite() {
+        return f64::NEG_INFINITY;
+    }
+    let (lambda, mu, psi) = lambda_mu_psi_from_re_delta_s(re, delta, s);
+    if !(psi > 0.0) {
+        return f64::NEG_INFINITY; // a serial-sampling model needs ψ>0
+    }
+    let n_internal = internal_ages_asc.len();
+    let n_serial = serial_tip_ages.len();
+    let n = n_extant + n_serial;
+    if n_internal < 1 || n < 2 {
+        return f64::NEG_INFINITY;
+    }
+    if n_internal != n - 1 {
+        return f64::NEG_INFINITY;
+    }
+    if rho == 0.0 && n_extant > 0 {
+        return f64::NEG_INFINITY;
+    }
+    let root_age = internal_ages_asc[n_internal - 1];
+    if !(root_age > 0.0) {
+        return f64::NEG_INFINITY;
+    }
+    // Collect the distinct ages > 0 where E/logQ are needed (all branching + serial-tip ages + root),
+    // sorted ascending (== TS Set-then-sort). Age 0 is EXCLUDED (logQ(0)=0 handled below).
+    let mut ages: Vec<f64> = Vec::new();
+    for &t in internal_ages_asc {
+        if !(t >= 0.0) || !t.is_finite() {
+            return f64::NEG_INFINITY;
+        }
+        if t > 0.0 {
+            ages.push(t);
+        }
+    }
+    for &y in serial_tip_ages {
+        if !(y >= 0.0) || !y.is_finite() {
+            return f64::NEG_INFINITY;
+        }
+        if y > 0.0 {
+            ages.push(y);
+        }
+    }
+    ages.push(root_age);
+    ages.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    ages.dedup(); // sorted ⇒ removes all duplicates (== TS Set)
+    let (e_vec, log_q_vec) = match integrate_epiinf_eq(lambda, mu, psi, rho, &ages, sub_steps) {
+        Some(v) => v,
+        None => return f64::NEG_INFINITY,
+    };
+    // ages is sorted+distinct ⇒ binary_search returns the exact index (the TS idxOf Map).
+    let idx_of = |age: f64| ages.binary_search_by(|a| a.partial_cmp(&age).unwrap_or(std::cmp::Ordering::Equal)).expect("required age present in the integrated set");
+    let log_q_at = |age: f64| if age == 0.0 { 0.0 } else { log_q_vec[idx_of(age)] };
+    // Assembly (order matters): grouped prefactors, then Σ logQ(internal), + logQ(root), − Σ logQ(serial).
+    let mut lp = (if n_extant > 0 { n_extant as f64 * rho.dln() } else { 0.0 }) + (n - 1) as f64 * lambda.dln() + (if n_serial > 0 { n_serial as f64 * psi.dln() } else { 0.0 });
+    for &t in internal_ages_asc {
+        lp += log_q_at(t);
+    }
+    lp += log_q_at(root_age);
+    for &y in serial_tip_ages {
+        lp -= log_q_at(y);
+    }
+    if condition_on_sampling {
+        let one_minus_e = 1.0 - e_vec[idx_of(root_age)];
+        if !(one_minus_e > 0.0) || !one_minus_e.is_finite() {
+            return f64::NEG_INFINITY;
+        }
+        lp -= one_minus_e.dln();
+    }
+    if !lp.is_finite() {
+        return f64::NEG_INFINITY;
+    }
+    lp
+}
+
 /// Port of `ts/timetree/clocks.ts lognormalLogDensity`: `log x ~ N(M, σ²)` ⇒
 /// `−ln(x) − ln(σ) − ½ln(2π) − ½·((ln x − M)/σ)²`. Exact TS op order.
 fn lognormal_log_density(x: f64, m: f64, sigma: f64) -> f64 {
@@ -3408,6 +3632,37 @@ fn tree_prior_log_density(m2: &Mode2State, tree: &Tree) -> f64 {
                 density + root_age_log_prior(origin, m2.phydyn_origin_prior_rate)
             }
         }
+        TreePriorKind::Epiinf => {
+            // epiinfTerm.logProb: guards Re>0/δ>0/0<s<1 (SAMPLED only), then the serial-BD density (RK4
+            // master-eq) + Re~LogNormal + δ~Exp + [s~Uniform +0 omitted] + rootAgePrior. Fixed variant
+            // (epiinfTermFixed) = density + rootAgePrior only. origin = root age; ρ default 0.
+            let re = m2.epiinf_re;
+            let delta = m2.epiinf_delta;
+            let s_prop = m2.epiinf_s;
+            let sub_steps = if m2.epiinf_substeps < 0 { None } else { Some(m2.epiinf_substeps as usize) };
+            let (n_extant, serial_tip_ages, internal_ages) = bdsky_tree_stats(tree, &m2.node_times, m2.epiinf_rho);
+            let root_age = internal_ages.last().copied().unwrap_or(0.0);
+            if m2.sample_epiinf {
+                if !(re > 0.0) || !re.is_finite() {
+                    return f64::NEG_INFINITY;
+                }
+                if !(delta > 0.0) || !delta.is_finite() {
+                    return f64::NEG_INFINITY;
+                }
+                if !(s_prop > 0.0) || !(s_prop < 1.0) {
+                    return f64::NEG_INFINITY;
+                }
+            }
+            let density = epiinf_log_density(re, delta, s_prop, m2.epiinf_rho, &internal_ages, &serial_tip_ages, n_extant, m2.epiinf_condition_on_sampling, sub_steps);
+            if m2.sample_epiinf {
+                density
+                    + bdsky_log_normal_log_pdf(re, m2.epiinf_re_log_mean, m2.epiinf_re_log_sd)
+                    + (m2.epiinf_delta_prior_rate.dln() - m2.epiinf_delta_prior_rate * delta)
+                    + root_age_log_prior(root_age, m2.epiinf_root_age_prior_rate)
+            } else {
+                density + root_age_log_prior(root_age, m2.epiinf_root_age_prior_rate)
+            }
+        }
     }
 }
 
@@ -3488,6 +3743,13 @@ fn tree_prior_op_weight(m2: &Mode2State) -> f64 {
                     + m2.w_phydyn_gamma_slide
                     + m2.w_phydyn_origin_slide
                     + (if m2.sample_phydyn_n { m2.w_phydyn_n_slide } else { 0.0 })
+            } else {
+                0.0
+            }
+        }
+        TreePriorKind::Epiinf => {
+            if m2.sample_epiinf {
+                m2.w_epiinf_re_slide + m2.w_epiinf_delta_slide + m2.w_epiinf_s_slide
             } else {
                 0.0
             }
@@ -3612,6 +3874,21 @@ fn push_tree_prior_ops(m2: &Mode2State, axes: &mut Vec<(u8, f64)>) {
                 }
             }
         }
+        TreePriorKind::Epiinf => {
+            // epiinfTerm.operators = [ReSlide, deltaSlide, sSlide] — arms 46/47/48. R_e is a SCALAR
+            // (no skyline, no interval-pick draw). All three always pushed (no N conditional).
+            if m2.sample_epiinf {
+                if m2.w_epiinf_re_slide > 0.0 {
+                    axes.push((46, m2.w_epiinf_re_slide));
+                }
+                if m2.w_epiinf_delta_slide > 0.0 {
+                    axes.push((47, m2.w_epiinf_delta_slide));
+                }
+                if m2.w_epiinf_s_slide > 0.0 {
+                    axes.push((48, m2.w_epiinf_s_slide));
+                }
+            }
+        }
     }
 }
 
@@ -3645,6 +3922,7 @@ fn tree_prior_sampled_params(m2: &Mode2State) -> Vec<f64> {
             }
             v
         }
+        TreePriorKind::Epiinf => vec![m2.epiinf_re, m2.epiinf_delta, m2.epiinf_s],
     }
 }
 
@@ -9513,6 +9791,68 @@ impl EngineState {
                 }
                 (45, log_accept, accepted)
             }
+            46 => {
+                // epiinf.ReSlide: multiplicative log-space on epiinf_re; σ FIXED (adapt guards !isBurnIn).
+                let cur_prior = mode2_log_prior(mode2.as_ref().unwrap(), &history.tree);
+                let sigma = mode2.as_ref().unwrap().epiinf_slide_sigma.dln().dexp();
+                let x_old = mode2.as_ref().unwrap().epiinf_re;
+                let z = sample_normal(rng);
+                let x_new = x_old * (sigma * z).dexp();
+                let op_log_hr = x_new.dln() - x_old.dln();
+                mode2.as_mut().unwrap().epiinf_re = x_new;
+                let new_prior = mode2_log_prior(mode2.as_ref().unwrap(), &history.tree);
+                let log_accept = op_log_hr + (new_prior - cur_prior);
+                let accept_draw = rng.random().dln();
+                let accepted = accept_draw < log_accept && respects_length_cap(history, &caps);
+                if !accepted {
+                    mode2.as_mut().unwrap().epiinf_re = x_old;
+                }
+                (46, log_accept, accepted)
+            }
+            47 => {
+                // epiinf.deltaSlide: multiplicative log-space on epiinf_delta (becoming-uninfectious δ).
+                let cur_prior = mode2_log_prior(mode2.as_ref().unwrap(), &history.tree);
+                let sigma = mode2.as_ref().unwrap().epiinf_slide_sigma.dln().dexp();
+                let x_old = mode2.as_ref().unwrap().epiinf_delta;
+                let z = sample_normal(rng);
+                let x_new = x_old * (sigma * z).dexp();
+                let op_log_hr = x_new.dln() - x_old.dln();
+                mode2.as_mut().unwrap().epiinf_delta = x_new;
+                let new_prior = mode2_log_prior(mode2.as_ref().unwrap(), &history.tree);
+                let log_accept = op_log_hr + (new_prior - cur_prior);
+                let accept_draw = rng.random().dln();
+                let accepted = accept_draw < log_accept && respects_length_cap(history, &caps);
+                if !accepted {
+                    mode2.as_mut().unwrap().epiinf_delta = x_old;
+                }
+                (47, log_accept, accepted)
+            }
+            48 => {
+                // epiinf.sSlide: LOGIT-space (mirrors bdsir arm 40); s∉(0,1) → −∞ WITHOUT a sample_normal draw.
+                let cur_prior = mode2_log_prior(mode2.as_ref().unwrap(), &history.tree);
+                let s_old = mode2.as_ref().unwrap().epiinf_s;
+                if !(s_old > 0.0) || !(s_old < 1.0) {
+                    let accept_draw = rng.random().dln();
+                    let accepted = accept_draw < f64::NEG_INFINITY;
+                    (48, f64::NEG_INFINITY, accepted)
+                } else {
+                    let sigma = mode2.as_ref().unwrap().epiinf_slide_sigma.dln().dexp();
+                    let z = sample_normal(rng);
+                    let y = (s_old / (1.0 - s_old)).dln();
+                    let y_new = y + sigma * z;
+                    let s_new = 1.0 / (1.0 + (-y_new).dexp());
+                    let op_log_hr = (s_new * (1.0 - s_new)).dln() - (s_old * (1.0 - s_old)).dln();
+                    mode2.as_mut().unwrap().epiinf_s = s_new;
+                    let new_prior = mode2_log_prior(mode2.as_ref().unwrap(), &history.tree);
+                    let log_accept = op_log_hr + (new_prior - cur_prior);
+                    let accept_draw = rng.random().dln();
+                    let accepted = accept_draw < log_accept && respects_length_cap(history, &caps);
+                    if !accepted {
+                        mode2.as_mut().unwrap().epiinf_s = s_old;
+                    }
+                    (48, log_accept, accepted)
+                }
+            }
             19 | 20 | 21 | 22 | 23 | 24 => {
                 // Mode-2 dated MH structural moves (ts/timetree/moves.ts).  Each: draw the proposal (in
                 // the EXACT TS rng order), build proposed node_times (+ rates for upDown), re-derive the
@@ -9682,7 +10022,7 @@ impl EngineState {
                     (axis, log_accept, accepted)
                 }
             }
-            _ => unreachable!("term-op axis must be 2/3/4 (indel), 12/13 (+I/+Γ), 14/15 (GTR exch/freq), 16/17 (GY94 ω/κ), 18-24 (Mode-2 dated coalescent/UCLN), 25 (Yule λ), 27/28 (growth-exp Ne0/g), 29/30 (growth-logistic N0/K), 31/32 (crBD/FBD d/ε), 33 (FBD ψ), 34 (tip-date), 35/36/37 (BDSKY R_e/δ/s), 38/39/40/41 (BDSIR R0/δ/s/N), or 42/43/44/45 (PhyDyn R0/γ/origin/N)"),
+            _ => unreachable!("term-op axis must be 2/3/4 (indel), 12/13 (+I/+Γ), 14/15 (GTR exch/freq), 16/17 (GY94 ω/κ), 18-24 (Mode-2 dated coalescent/UCLN), 25 (Yule λ), 27/28 (growth-exp Ne0/g), 29/30 (growth-logistic N0/K), 31/32 (crBD/FBD d/ε), 33 (FBD ψ), 34 (tip-date), 35/36/37 (BDSKY R_e/δ/s), 38/39/40/41 (BDSIR R0/δ/s/N), 42/43/44/45 (PhyDyn R0/γ/origin/N), or 46/47/48 (EpiInf R_e/δ/s)"),
         }
     }
 
@@ -10461,5 +10801,63 @@ mod tests {
         assert!(burn.is_none(), "burnt-out PhyDyn SIR must trip the I-floor → None, got {burn:?}");
         let dburn = phydyn_log_density(30.0, 2.0, 8.0, 1.0, 40.0, &intervals, &internal_ages, n_leaves, 8000);
         assert!(dburn == f64::NEG_INFINITY, "burnt-out PhyDyn density must be −∞, got {dburn}");
+    }
+
+    /// EpiInf (Inc 14): the master-equation RK4 (E, logQ) + density, validated INDEPENDENTLY of the chain
+    /// gate — the L=1/ρ=0⇒bdsky and ρ=1⇒fbd reductions, RK4 order-4 convergence, the age-0-serial-tip
+    /// landmine (finite), and the guards (non-ascending → None; out-of-support → −∞).
+    #[test]
+    fn epiinf_master_eq_reductions() {
+        // A serial dated tree: leaves 0,1,2 at ages 0.1/0.2/0.3, node 3 (0,1-coalescence) at 0.5, root 4 at
+        // 0.8. All tips serial (age>0) ⇒ n_extant=0 for any ρ. internal=[0.5,0.8], serial=[0.1,0.2,0.3].
+        let mut tree = Tree::default();
+        tree.insert(make_branch_key(0, 3));
+        tree.insert(make_branch_key(1, 3));
+        tree.insert(make_branch_key(2, 4));
+        tree.insert(make_branch_key(3, 4));
+        let mut nt = FxHashMap::default();
+        nt.insert(0u32, 0.1f64);
+        nt.insert(1u32, 0.2);
+        nt.insert(2u32, 0.3);
+        nt.insert(3u32, 0.5);
+        nt.insert(4u32, 0.8);
+        let (re, delta, s) = (2.0f64, 1.3f64, 0.35f64);
+        let (lambda, mu, psi) = lambda_mu_psi_from_re_delta_s(re, delta, s);
+        // R1 — L=1, ρ=0 ⇒ the constant-rate BDSKY density (NUMERICAL RK4 vs bdsky's closed form, ~1e-6).
+        let (ne0, serial0, internal0) = bdsky_tree_stats(&tree, &nt, 0.0);
+        assert_eq!(ne0, 0);
+        let epi0 = epiinf_log_density(re, delta, s, 0.0, &internal0, &serial0, ne0, true, Some(300));
+        let bd = bdsky_log_density(&[], &[lambda], &[mu], &[psi], 0.0, &internal0, &serial0, ne0, true);
+        assert!((epi0 - bd).abs() < 1e-6, "R1 EpiInf(ρ=0) vs bdsky: epi={epi0} bd={bd}");
+        // R2 — ρ=1 ⇒ the FBD closed-form density (serial-only, n_extant=0), ~1e-6.
+        let (ne1, serial1, internal1) = bdsky_tree_stats(&tree, &nt, 1.0);
+        let epi1 = epiinf_log_density(re, delta, s, 1.0, &internal1, &serial1, ne1, true, Some(300));
+        let fb = fbd_log_density(&internal1, &serial1, ne1, lambda, mu, psi, 1.0, true);
+        assert!((epi1 - fb).abs() < 1e-6, "R2 EpiInf(ρ=1) vs fbd: epi={epi1} fb={fb}");
+        // R3 — RK4 order-4 convergence: err(2·sub) ≈ err(sub)/16; check the density stabilises (finer→coarser
+        // difference shrinks fast). Use the bdsky closed form as the exact reference.
+        let e_coarse = (epiinf_log_density(re, delta, s, 0.0, &internal0, &serial0, ne0, true, Some(25)) - bd).abs();
+        let e_fine = (epiinf_log_density(re, delta, s, 0.0, &internal0, &serial0, ne0, true, Some(100)) - bd).abs();
+        assert!(e_fine < e_coarse / 100.0 + 1e-12, "RK4 convergence: e_coarse={e_coarse} e_fine={e_fine}");
+        // R4 — AGE-0 landmine: the most-recent serial tip at age 0 (ρ=0) ⇒ FINITE (logQ(0)=0, age 0 excluded
+        // from the required-age set). If the y>0 guard were y>=0, age 0 would enter the integration.
+        let mut nt0 = FxHashMap::default();
+        nt0.insert(0u32, 0.0f64);
+        nt0.insert(1u32, 0.2);
+        nt0.insert(2u32, 0.3);
+        nt0.insert(3u32, 0.5);
+        nt0.insert(4u32, 0.8);
+        let (nea, seriala, internala) = bdsky_tree_stats(&tree, &nt0, 0.0);
+        assert_eq!(nea, 0);
+        assert!(seriala.iter().any(|&y| y == 0.0), "expected an age-0 serial tip");
+        let epia = epiinf_log_density(re, delta, s, 0.0, &internala, &seriala, nea, true, Some(300));
+        assert!(epia.is_finite(), "age-0 serial tip must give a FINITE density, got {epia}");
+        // R5 — integrate guard: non-ascending required ages ⇒ None.
+        assert!(integrate_epiinf_eq(1.0, 1.0, 1.0, 0.5, &[0.5, 0.2], None).is_none(), "non-ascending ages must → None");
+        // R6 — out-of-support ⇒ −∞ (Re≤0, s∉(0,1), δ≤0).
+        assert_eq!(epiinf_log_density(-1.0, delta, s, 0.0, &internal0, &serial0, ne0, true, Some(100)), f64::NEG_INFINITY);
+        assert_eq!(epiinf_log_density(re, delta, 0.0, 0.0, &internal0, &serial0, ne0, true, Some(100)), f64::NEG_INFINITY);
+        assert_eq!(epiinf_log_density(re, delta, 1.0, 0.0, &internal0, &serial0, ne0, true, Some(100)), f64::NEG_INFINITY);
+        assert_eq!(epiinf_log_density(re, -1.0, s, 0.0, &internal0, &serial0, ne0, true, Some(100)), f64::NEG_INFINITY);
     }
 }

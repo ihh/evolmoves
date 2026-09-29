@@ -43,6 +43,7 @@ import { fbdTerm } from '../timetree/fbd';
 import { bdskyTerm } from '../timetree/bdsky';
 import { bdsirTerm, bdsirTermFixed } from '../timetree/bdsir';
 import { phydynTerm, phydynTermFixed } from '../timetree/phydyn';
+import { epiinfTerm, epiinfTermFixed } from '../timetree/epiinf';
 import { tipDatePriorTerm } from '../timetree/tip-dates';
 import { nodeAgeCalibrationTerm } from '../timetree/calibration';
 import { strictClockTerm, uclnClockTerm } from '../timetree/clocks';
@@ -5775,6 +5776,140 @@ describe('§29 (Mode-2 × PhyDyn) — dated SIR-coalescent×strict chain (RK4-pi
       expect(nAcc).toBeGreaterThan(0);
       if (!V.fixed) { expect(code42).toBe(true); expect(code44).toBe(true); expect(r0Moved).toBe(true); expect(originMoved).toBe(true); }
       if (V.sampleN) { expect(code45).toBe(true); expect(nMoved).toBe(true); }
+    });
+  }
+  }
+});
+
+// ============================================================================
+// §29 (Mode-2 × EpiInf) — the exact stochastic-epidemic tree density (Vaughan et al. 2019), v1 linear-BD
+// limit = the serially-sampled BD density, assembled from a NUMERICAL RK4 integration of the
+// master-equation ODEs (E, logQ) rather than the FBD closed form.  Reparam scalar R_e/δ/s; ρ=0 (serial
+// epidemic — the most-recent tip is a ψ-sample); origin = root age.  Mixed serial tips (some at age 0 ⇒
+// exercises the AGE-0-serial-tip landmine).  Slides ReSlide(46, mult)/deltaSlide(47, mult)/sSlide(48,
+// logit).  N=120.  Two variants: sampled + the fixed-term (unsampled) branch.  Same dated chain vs runMCMC
+// over 4/6/8-taxon × DNA/protein.  ASSERTS maxHRΔ EXACTLY 0.
+// ============================================================================
+describe('§29 (Mode-2 × EpiInf) — dated stochastic-epidemic×strict chain (RK4 master-eq, serial ρ=0) over 4/6/8-taxon × DNA/protein == runMCMC', () => {
+  const mod = getWasmModuleSync() as unknown as { engine_move_chain?: (...a: unknown[]) => string } | null;
+  if (!mod || typeof mod.engine_move_chain !== 'function') {
+    test.skip('WASM engine_move_chain unavailable — build with `npm run build:wasm`', () => {});
+    return;
+  }
+  const SEED = 828384, N = 120, M = 0.15, SIGMA = 0.6, D = 0.6, GAP = 0.5;
+  const RE0 = 1.5, DELTA0 = 1.0, S0 = 0.35;
+  const RE_LM = Math.log(2), RE_LSD = 0.5, DELTA_RATE = 1.0, ROOT_RATE = 1.0, SLIDE_SIGMA = 0.3;
+  function datedSlots(h: History): { root: number; times: Map<number, number>; rates: Map<import('../tree').BranchKey, number> } {
+    const root = canonicalRoot(h.tree);
+    const shared = Math.exp(M);
+    const leaves = [...GetTreeNodes(h.tree)].filter(n => degree(n, h.tree) <= 1).sort((a, b) => a - b);
+    const leafAge = new Map<number, number>();
+    let k = 0;
+    leaves.forEach((n, i) => { if (i % 2 === 1) { leafAge.set(n, 0.05 + k * 0.03); k++; } else leafAge.set(n, 0); }); // mixed serial (age-0 + >0)
+    const times = new Map<number, number>();
+    const assign = (n: number): number => {
+      const c = times.get(n);
+      if (c !== undefined) return c;
+      if (degree(n, h.tree) <= 1) { const t = leafAge.get(n)!; times.set(n, t); return t; }
+      let mx = 0; for (const ch of Children(n, h.tree, root)) mx = Math.max(mx, assign(ch));
+      const t = mx + GAP; times.set(n, t); return t;
+    };
+    assign(root);
+    for (const n of GetTreeNodes(h.tree)) if (!times.has(n)) times.set(n, 0);
+    const rates = new Map([...h.tree].map(bk => [bk, shared] as const));
+    return { root, times, rates };
+  }
+  const VARIANTS = [
+    { label: 'sampled', fixed: false },
+    // The UNSAMPLED dispatch branch (epiinfTermFixed-equivalent: density + rootAge-Exp, no Re/δ priors),
+    // exercised via node/clock moves whose logHR recomputes the fixed-branch density (no EpiInf slides).
+    { label: 'fixed-term (unsampled)', fixed: true },
+  ];
+  for (const V of VARIANTS) {
+  for (const cse of CASES) {
+    test(`${cse.name} [${V.label}]: dated EpiInf chain matches runMCMC (final R_e/δ/s + ages/rates + branch lengths bit-identical)`, async () => {
+      const h0 = cse.hist();
+      const rm = cse.rm();
+      const { root, times, rates } = datedSlots(h0);
+      const slots = new Map<string, StateSlot>([
+        ['tree.nodeTimes', nodeTimesStateSlot(times)],
+        ['tree.clockRates', clockRatesStateSlot(rates)],
+        ['tree.root', rootStateSlot(root)],
+      ]);
+      if (!V.fixed) {
+        slots.set('epiinf.Re', { kind: 'RealArray', value: [RE0] });
+        slots.set('epiinf.delta', { kind: 'RealArray', value: [DELTA0] });
+        slots.set('epiinf.s', { kind: 'RealArray', value: [S0] });
+      }
+      const moves: LogTargetTerm = {
+        name: 'm2moves', stateSchema: [], requiredConstraints: {}, logProb: () => 0,
+        operators: [nodeHeightSlideOp(), timesScalingOp({ logScaleBound: D }), rootHeightSlideOp({ logScaleBound: D }), upDownOp({ logScaleBound: D, strict: true })],
+        sampleInitial: () => new Map<string, StateSlot>(),
+      };
+      const rec: { moveType: string; logHR: number; accepted: boolean }[] = [];
+      const result = await runMCMC(h0, {
+        seed: SEED, numIterations: N, params: { sub: rm, indel: INDEL },
+        betaPower: 1, bandWidth: Infinity, thinning: 1, burnIn: 0, skipSampledHistoriesStorage: true,
+        moveWeights: { treeScale: 0, branchSlide: 0, alignSubtree: 0, alignBranch: 0, alignNode: 0, pruneGraft: 0, pruneGraftAlign: 0, nni: 0, nniAlign: 0, reattachMtm: 0, sliceBranch: 0, slideNode: 0 } as Record<string, number>,
+        resumeExtra: slots,
+        priorTerms: [
+          V.fixed
+            ? epiinfTermFixed(RE0, DELTA0, S0, { samplingFraction: 0, conditionOnSampling: true, rootAgePriorRate: ROOT_RATE })
+            : epiinfTerm({ samplingFraction: 0, conditionOnSampling: true, rePriorLogMean: RE_LM, rePriorLogSd: RE_LSD, deltaPriorRate: DELTA_RATE, rootAgePriorRate: ROOT_RATE, initialRe: RE0, initialDelta: DELTA0, initialS: S0, initialSigma: SLIDE_SIGMA, reWeight: 1, deltaWeight: 1, sWeight: 1 }),
+          strictClockTerm({ logMean: M, logSd: SIGMA }), moves,
+        ],
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        onProposal: (_a: any, _b: any, _iter: number, moveType: string, accepted: boolean, _c: any, _d: any, logHR?: number) => { rec.push({ moveType, logHR: logHR ?? -Infinity, accepted }); },
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      } as any);
+      expect(rec.length).toBe(N);
+      const { q, pi } = qFlatAndPi(rm);
+      const ntArr = [...times.entries()].map(([n, t]) => [n, t]);
+      const crArr = [...rates.entries()].map(([bk, r]) => { const [lo, hi] = parseBranch(bk); return [lo, hi, r]; });
+      const mode2Json = JSON.stringify({
+        root, node_times: ntArr, clock_rates: crArr, ne: 1.0, sample_ne: false, ne_hyper_rate: 1.0,
+        clock_log_mean: M, clock_log_sd: SIGMA, w_node_height: 1, w_times_scaling: 1, w_root_height: 1, w_up_down: 1, w_ne_gibbs: 0,
+        time_log_scale_bound: D, ud_log_scale_bound: D, ucln: false,
+        tree_prior_kind: 'epiinf',
+        epiinf_re: RE0, epiinf_delta: DELTA0, epiinf_s: S0, sample_epiinf: !V.fixed,
+        epiinf_rho: 0, epiinf_condition_on_sampling: true, epiinf_substeps: -1,
+        epiinf_re_log_mean: RE_LM, epiinf_re_log_sd: RE_LSD, epiinf_delta_prior_rate: DELTA_RATE,
+        epiinf_root_age_prior_rate: ROOT_RATE, epiinf_slide_sigma: SLIDE_SIGMA,
+        w_epiinf_re_slide: V.fixed ? 0 : 1, w_epiinf_delta_slide: V.fixed ? 0 : 1, w_epiinf_s_slide: V.fixed ? 0 : 1,
+      });
+      const args = [serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 0, 0, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), mode2Json];
+      const out = JSON.parse(mod.engine_move_chain!(...args)) as { trace: { move_type: number; log_hr: number; accepted: boolean }[]; final_branch_lengths: [number, number, number][]; final_node_times: [number, number][] | null; final_clock_rates: [number, number, number][] | null; final_tree_prior_params: number[] };
+      expect(out.trace.length).toBe(N);
+      const mtName = (t: number) => (t === 0 ? 'treeScale' : t === 1 ? 'branchSlide' : 'termOperator');
+      let maxHR = 0, mtMismatch = 0, accMismatch = 0, nAcc = 0;
+      const codeCounts: Record<number, number> = {};
+      for (let i = 0; i < N; i++) {
+        codeCounts[out.trace[i].move_type] = (codeCounts[out.trace[i].move_type] ?? 0) + 1;
+        if (mtName(out.trace[i].move_type) !== rec[i].moveType) mtMismatch++;
+        if (out.trace[i].accepted !== rec[i].accepted) accMismatch++;
+        if (Number.isFinite(out.trace[i].log_hr) && Number.isFinite(rec[i].logHR)) maxHR = Math.max(maxHR, Math.abs(out.trace[i].log_hr - rec[i].logHR));
+        else if (Number.isFinite(out.trace[i].log_hr) !== Number.isFinite(rec[i].logHR)) accMismatch++;
+        if (out.trace[i].accepted) nAcc++;
+      }
+      const tsNodeTimes = nodeTimesFromState(result.finalExtra)!;
+      const tsClockRates = clockRatesFromState(result.finalExtra)!;
+      const tsRe = V.fixed ? RE0 : (result.finalExtra.get('epiinf.Re') as { value: number[] }).value[0];
+      const tsDelta = V.fixed ? DELTA0 : (result.finalExtra.get('epiinf.delta') as { value: number[] }).value[0];
+      const tsS = V.fixed ? S0 : (result.finalExtra.get('epiinf.s') as { value: number[] }).value[0];
+      let ntMismatch = 0; for (const [n, t] of out.final_node_times!) if (tsNodeTimes.get(n) !== t) ntMismatch++;
+      let crMismatch = 0; for (const [lo, hi, r] of out.final_clock_rates!) if (tsClockRates.get(makeBranchKey(lo, hi)) !== r) crMismatch++;
+      let paramMismatch = 0;
+      if (out.final_tree_prior_params[0] !== tsRe) paramMismatch++;
+      if (out.final_tree_prior_params[1] !== tsDelta) paramMismatch++;
+      if (out.final_tree_prior_params[2] !== tsS) paramMismatch++;
+      let blMismatch = 0; for (const [lo, hi, len] of out.final_branch_lengths) if (result.finalHistory.branchLength.get(makeBranchKey(lo, hi)) !== len) blMismatch++;
+      const reMoved = tsRe !== RE0; const code46 = (codeCounts[46] ?? 0) > 0;
+      // eslint-disable-next-line no-console
+      console.log(`[Mode2 EpiInf ${cse.name} ${V.label}] N=${N} accepted=${nAcc} codes=${JSON.stringify(codeCounts)} mtMismatch=${mtMismatch} accMismatch=${accMismatch} maxHRΔ=${maxHR.toExponential(2)} ntMismatch=${ntMismatch} crMismatch=${crMismatch} paramMismatch=${paramMismatch} blMismatch=${blMismatch} reMoved=${reMoved} code46=${code46} tsRe=${tsRe.toFixed(4)} tsDelta=${tsDelta.toFixed(4)} tsS=${tsS.toFixed(4)}`);
+      expect(mtMismatch).toBe(0); expect(accMismatch).toBe(0); expect(maxHR).toBe(0);
+      expect(ntMismatch).toBe(0); expect(crMismatch).toBe(0); expect(paramMismatch).toBe(0); expect(blMismatch).toBe(0);
+      expect(nAcc).toBeGreaterThan(0);
+      if (!V.fixed) { expect(code46).toBe(true); expect(reMoved).toBe(true); }
     });
   }
   }
