@@ -37,11 +37,24 @@ cat/raser/mutsel/cmixture/mixfrag/mixdom/dynfield/partition/branch-ω dispatch. 
 ## (A) UN-PORTED SURFACE — the bulk (~25 KLOC of run-path numerics + runner + I/O + CLI)
 
 ### A0. Engine architectural seams — ENABLERS, build FIRST (every A1–A7 port is cheaper after)
-- **General `SubstitutionFactor` / `indel-factor` dispatch** (M). `engine_likelihood` hardwires
-  `log_sub_history_mix` + `log_indel_history`; the subst seam was built once for GY94 and must generalize to
-  ~12 plugins; there is **no indel-factor-override seam at all** (blocks MixFrag + Electric Monk).
+Design: `doc/plans/rust-port-a0-engine-seams.md`.
+- **General `SubstitutionFactor` / `indel-factor` dispatch** (M). **Seam 1a SHIPPED (2026-09-29, commit
+  `88816a74`, bit-neutral, parity 323/323 @ 0.00e+0):** `engine_likelihood(h, &SubFactor, &IndelFactor, table)`
+  dispatches through `SubFactor::Folded{q,pi,mix}` + `IndelFactor::Rates{λ,μ,r}` (the exact pre-seam
+  computation, inline-constructed at all 19 call sites). **Remaining (Seam 1b):** the OVERRIDE arms
+  (`SubFactor::Override` for CAT/RASER/codon-site-ω/branch-ω/MutSel; `IndelFactor::ConstantZero` for Electric
+  Monk, per-branch pair-HMM for MixFrag) + their in-move REACHABILITY — thread `&SubFactor/&IndelFactor` into
+  the ~9 move fns (align/pruneGraft/nni/apply_score_accept) constructed once at `run_move` top, so a move's
+  TARGET re-score consults the override while its raw q/π keeps driving the proposal
+  ([[align-proposal-base-vs-current-sub]]). Land with the first consumer (Electric Monk indel-off, smallest
+  numeric surface).
 - **`TermOp` trait + registration-ordered `PriorTerm` Vec** (M). Each param term is a bespoke `run_move` arm +
   `EngineState` field today; the selectMove-order + prior-sum float-association invariants are manual.
+  **★ Dependency refinement (2026-09-29):** this registry is an INTERNAL architecture, not observable API
+  behaviour — a plugin's ops can be ported bit-identically as hardcoded `run_move` arms (the existing
+  indel/GTR/GY94 pattern), so the registry refactor is a candidate to DEFER to Phase-2 native-style cleanup
+  rather than a hard Phase-1 plugin blocker. The genuine Phase-1 plugin critical path is Seam 1b's override
+  arms + the `onHistoryProposed` hook. (Confirm per-plugin as ports proceed; recorded, not silently decided.)
 - **`onHistoryProposed` hook** (M, ~5 consumers). Folds a logHR + patches `extra` on accept + `realign
   DecoupledFactors` reconcile density into a move's H-R. Gates CAT-repair, branch-site repair,
   ancestral-target, indel-ordering (designated first consumer), summed-out.
