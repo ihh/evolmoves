@@ -1,0 +1,197 @@
+# Rust-port Phase-1 closeout checklist
+
+**Created 2026-09-29.** The concrete inventory of what remains to satisfy the Phase-1 **exit criterion**
+(`rust-port.md` §"Governing phase plan", lines 28–35): *every existing TypeScript test passes in Rust,
+bit-identical* — the WHOLE TS surface, not just the core kernel. Governing rule: **no Phase-2 (perf /
+native-style) work while Phase 1 is open**; each new port carries a fresh **Rust==TS parity gate** (the
+existing `_stat_db_*` are TS-*correctness* gates, not Rust-*parity* gates) and is adversarial-review-gated
+over 4/6/8-taxon × DNA/protein. Reconciled from `rust-port.md` §5/§15, `rust-port-mode2.md`, and a
+`rust/src` audit (workflow `wf_107df702-27d`).
+
+## What the engine covers TODAY (done — do not re-list as owed)
+
+`rust/src/engine.rs` reproduces bit-identically (0.00e+0):
+- Core kernel + **all Mode-1 align/topology moves** (alignBranch/Node/Subtree, pruneGraft/SPR, reattachMtm,
+  nni/nniAlign) + length-cap + likelihood-attach (D3).
+- **Substitution PARAMS:** indel λ/μ/r, GTR freq+exch block-Gibbs (incl. GTR×+I/+Γ pooled Holmes-Rubin
+  E-step), +I/+Γ rate mixtures, GY94-M0 codon ω/κ; IUPAC/gaps-as-missing leaf observations (CSR ObsTable).
+- **The ENTIRE Mode-2 dated time-tree program** (Inc 2–19): 12 of 13 tree priors (all except SEIR-PhyDyn) +
+  strict/UCLN clocks + calibration/Heled-Drummond + tip-dating + dated topology moves (MT 54/55/56) +
+  FBD-SA + MASCO. Mode-2 `--replica` (serial task #37 + parallel task #69) — a TS worker-pool follow-up
+  driven by the per-move engine, NOT engine-internal runner logic.
+
+Engine SubModel seam today = `{mix, moves}` + `GtrModel` + `Gy94Model` only. `grep run_move` confirms **zero**
+cat/raser/mutsel/cmixture/mixfrag/mixdom/dynfield/partition/branch-ω dispatch. NB `rust/src/mixdom.rs` +
+`dynfield.rs` exist but are **pre-P2 standalone WASM perf-kernels** (driven from TS), NOT engine term-ops.
+
+---
+
+## (A) UN-PORTED SURFACE — the bulk (~25 KLOC of run-path numerics + runner + I/O + CLI)
+
+### A0. Engine architectural seams — ENABLERS, build FIRST (every A1–A7 port is cheaper after)
+- **General `SubstitutionFactor` / `indel-factor` dispatch** (M). `engine_likelihood` hardwires
+  `log_sub_history_mix` + `log_indel_history`; the subst seam was built once for GY94 and must generalize to
+  ~12 plugins; there is **no indel-factor-override seam at all** (blocks MixFrag + Electric Monk).
+- **`TermOp` trait + registration-ordered `PriorTerm` Vec** (M). Each param term is a bespoke `run_move` arm +
+  `EngineState` field today; the selectMove-order + prior-sum float-association invariants are manual.
+- **`onHistoryProposed` hook** (M, ~5 consumers). Folds a logHR + patches `extra` on accept + `realign
+  DecoupledFactors` reconcile density into a move's H-R. Gates CAT-repair, branch-site repair,
+  ancestral-target, indel-ordering (designated first consumer), summed-out.
+
+### A1. Cluster / DP-mixture families (heaviest)
+- **CAT / PhyloBayes DP site-profile mixture** (+ CAT-GTR, moving-align repair, data-informed profile) — **XL**
+  (`ts/cluster/cat*.ts`). CRP/Ewens + Neal-Alg-8 growable-class reassign + profile slide + α slice + born-only
+  re-seat (needs `onHistoryProposed`).
+- **C-mixture / LG+C / CAT-GTR empirical profile mixture** — **L** (`ts/substmodels/cmixture.ts`). C different
+  per-class generators/π — the explicitly-REJECTED "step 10" (see B5).
+- **TKF-DP cap>2 dynamic latent field (archetype-DP)** — **XL**, `partial` (kernel-only,
+  `ts/cluster/column-dynfield.ts` + ~12 `dynfield-*.ts`). Archetype-DP indirection, tempered block HR-Gibbs,
+  Jain-Neal split-merge, ~59 field-move sites, Γ+I axes — all un-ported.
+- **TKF-DP cap-2 Potts column-clustering** (`--sample-tkfdp`) — **L** (`ts/cluster/column-crp.ts` + siblings).
+  Ewens + cap-2 Potts covariation (batched Qpair eigendecomp) + reassign-Gibbs + born-only repair + `T_coup`
+  replica axis + `tkfdpTopology` move.
+
+### A2. Indel-factor + owned-both-factor plugins (blocked on the A0 indel seam)
+- **MixFrag fragment-mixture indel** (`--mixfrag`) — **XL** (`ts/substmodels/mixfrag.ts`). 3F+2 phase-type
+  pair-HMM `indel-pairhmm` override + per-gap 2D-forward gap prob (mixture breaks the 2F1).
+- **MixDom mixture-of-domains** (`--sample-mixdom`) — **L**, `partial` (kernel-only, `ts/substmodels/mixdom.ts`).
+  Owns BOTH factors; per-domain TKF92+sub assembly + ~29 training ops + colorder un-ported.
+- **Electric Monk fixed-alignment profile** (`--electric-monk`) — **S** (`ts/substmodels/electric-monk.ts`).
+  Constant-0 indel override + gaps-as-missing + move-disable (substitution half already done).
+
+### A3. Codon / selection / heterotachy (reuse `codon.rs` GY94 builder)
+- **Codon site-ω FUBAR** (`--sample-site-omega`) — **M**. **Port FIRST in A3** — it is the reusable
+  "mixture-over-grid template" (per-column latent Vec over BuildMSA cols, per-(col,cell) LL cache, finite-mixture
+  Gibbs) that RASER-per-site / MutSel-sites / branch-site-ω reuse.
+- **RASER covarion/SSRV global-ν + per-site ν** — **M** (`ts/substmodels/raser*.ts`).
+- **Branch-ω two-ratio** (`--branch-omega`) — **M**; **branch-SITE ω model A + moving repair** — **L**.
+- **MutSel** (`--sample-mutsel`) — **L**; **MutSel-CAT sites** — **L**.
+
+### A4. Partitions + readouts
+- **Within-locus partitions** (linked-rate + unlinked-GTR, `--partition`) — **M**.
+- **Rate4Site** (`--rate4site`) — **S** (pure trace readout; +Γ column primitives already in `gamma.rs`).
+- **tabulated-likelihood + geometric-gap (GGI) target** — **S/M**.
+
+### A5. Phylogeography / the last Mode-2 prior
+- **Lemey discrete-trait CTMC + BSSVS** — **M** (`ts/phylogeo/trait-ctmc.ts`). Non-reversible K×K CTMC ⇒ the
+  `ReversibleExp` reject-assert applies; needs the shared Padé/expm (already authored for MASCO) wired into a
+  NEW factor. (Now parity-covered on the parallel replica path via the name-keyed annotation channel, task #69.)
+- **SEIR-PhyDyn structured-SIR coalescent** — **M** (`ts/timetree/seir-phydyn.ts`). The ONE Mode-2 tree prior
+  still TS-only in the engine (no `Seir` `TreePriorKind`). Its expm is already on the shared Padé (task #69).
+
+### A6. Remaining Mode-1 moves — **L** (`ts/moves/core-moves.ts`, `slice.ts`, `reattach-marginal.ts`)
+SPRA/`pruneGraftAlign` (NNIA's `realignOnlyWhenNecessary` unblocks it), sliceBranch, slideNode/Align, BMTR/
+batchReattach (N=1 → reattachMtm; + deferred-pendant), tkfdpTopology (tied to A1 cap-2).
+
+### A7. Ancestral sampling + owned-auxiliary targets (blocked on A0 `onHistoryProposed`) — **L**
+Ancestral column sampling + `logAncestralSequencesProb` (`ts/ancestral*.ts`; also gates the Phase-4 LiveSnapshot
+boil); summed-out / indel-ordering (designated first hook consumer) / substitution-swap targets.
+
+---
+
+## (B) CORNER-DEFERRALS within already-ported paths (the §15 ledger)
+Deferred-by-name corners inside otherwise-bit-identical paths — mostly non-default-flag or measure-zero.
+- **B1 adaptation/config:** `burnIn>0` multi-boundary σ/K/S adaptation (engine hardcodes `BURN_IN=0`); non-default
+  `--kappa-range`; lognormal α-prior; hardcoded term-op pool order (a P3 runner concern); Extension-G
+  `checkAllTermsValidHistory`.
+- **B2 envelope/banding** (off Ian's default — never band a divergent alignment): finite `--band-width`,
+  `logAlignNodesProb` K≠∞ membership guard, `proposeEnvCoords`/local-envelope — Rust hardcodes FullEnvelope.
+- **B3 move-options:** `candidateScorer`/`terms`/Extension-I `candidateFilter` seam (no production consumer for
+  the ported moves); non-default reattachMtm `minimalRealignEnvelope`+flank-erosion (DEFAULT-OFF), `deferPendant`
+  (fold into the SPRA port, A6).
+- **B4 carried-CLV:** degree-2 invariant-block peel ROOT-CAUSE repair (a PERF item — the engine is already
+  correct via TS's exact per-edge fallback; overlaps §18 asymptotics + task #14/#41).
+- **B5 substitution-scope explicit REJECTS:** C-different-generator BlockyRateMatrix (CAT-GTR/C-mixture — the
+  future "step 10", overlaps A1); non-reversible Q (`ReversibleExp` panics; mascot/trait-CTMC route to TS
+  fallback). Reachable via `--sample-cmixture`/CAT-GTR/non-reversible.
+- **B6 robustness (task #28):** the throw/panic-vs-silent-reject tail + the `errorCounts`/`strictMoves` error
+  channel — named gaps where TS aborts loudly but Rust rejects/panics on malformed/measure-zero input
+  (align_subtree bail-vs-throw, post-accept isValidHistory, NaN-logHR throw, traceback errors, NNI count-mismatch).
+  All unreachable on valid binary-tree input.
+- **B7 Mode-2 test-coverage holes** (no active divergence): BDSIR mid-chain −∞ reject; EpiInf sSlide boundary;
+  BDMM mig-slide σ-clamp edges; FBD-SA multi-residue RJ alignment integral + a generative SA SBC.
+
+**Also bit-neutral Phase-1 (fix FIRST — §18 asymptotic regressions):** `felsenstein_probspace` column-membership
+linear scan; the CarriedClvScorer lost cross-candidate amortization (= B4); `delete_branch` O(N²); `compose_pairwise`
+O(L²); `log_sampled_paths_prob` linear find. Perf-correctness, not new coverage.
+
+---
+
+## (C) INFRA — runner + I/O + CLI (0% Rust unless noted)
+⚠️ The Rust engine is parity-validated **in a harness** — `engine_move_chain`/`EngineHandle` are called only from
+`engine-logsub-parity.test.ts` + `engine-vs-ts-bench.ts`. Production `runMCMC` never touches an `engine_*` entry.
+- **I1 — The RUNNER** (`ts/mcmc-runner.ts`, 5030 lines) — **XL, 0%.** burn-in/thinning/recording, ESS/R-hat +
+  `--target-ess`/`--auto` stop, adaptive move-WEIGHT + classWeights, onSample/epoch hooks, thinned-history
+  accumulator (feeds consensus/classEss), per-move timing. Cannot run bit-identically until §A lands.
+- **I2 — Replica MC³ + multichain + multi-family** (`ts/replica-mcmc.ts`, `multifamily-mcmc.ts`) — **L, 0%** runner logic.
+- **I3 — Checkpoint/resume** — **M/L.** §16 request 5: serialize node PAIRS not the Rust BranchKey packing
+  (`u64 (min<<32)|max` ≠ TS `min·2²⁶+max`), with a round-trip parity test.
+- **I4 — Warm-start** — **partial.** FSA DP kernels ARE ported + wasm-wired (`rust/src/fsa/`, parity
+  `fsa_parity.rs`); the orchestration + default `viterbi-sl` assembly + profile-NJ + BioNJ-history + input wiring un-ported.
+- **I5 — I/O** (`ts/io/`, ~3663 lines) — **L, 0%.** Newick/FASTA/Stockholm/NEXUS r/w, decimal-year, matrix loaders,
+  BEAST log/TreeAnnotator writers, BEAST2 XML importer. **Port EARLY — nothing runs without read/write.**
+- **I6 — CLI + native Rust binary (P3)** — **XL, 0%.** No `main.rs` exists (`Cargo.toml` = cdylib + `gpu_probe`).
+  clap parser reproducing options-spec coercion/defaults/negation-booleans + `validateComposition` + the
+  factor/plugin/tree-prior registries + `manifestDigest`. **§16's engine_move_chain→serde-config collapse is a
+  P3 boundary redesign — flag for Ian, do NOT start under Phase 1.**
+- **I7 — Standalone-analytics subcommands** (11) — **XL, 0%.** MEA consensus + per-column reliabilities (HARD),
+  MCC tree, posterior-predictive (needs the forward TKF92 simulator), stepping-stone marginal likelihood,
+  model-finder (no runner dep — port early), calibrate-weights, score-msa (trivial), trace-report renderers.
+- **I8 — Streaming public API + 3 derived payloads (Phase-4)** — **L, 0%.** `sampler-protocol.ts` as the engine's
+  public streaming API: ts-rs codegen (`bindings` feature); new per-sample field emission; the 3 derived payloads
+  (ResultsMsg consensus, LiveSnapshot boil, classEss).
+
+---
+
+## (D) How big is Phase 1 REALLY? + the runner-phase ambiguity
+The **"nearly closed" framing was wrong.** Bit-identical today is the engine's *numeric spine* (core moves +
+subst/indel params + the whole Mode-2 program) — a large, hard body, but a **minority of the exit-criterion
+surface by KLOC and feature count.** Remaining: ~13 plugin families (§A1–A5; ~25 KLOC), 3 gating engine seams
+(§A0), 5 Mode-1 moves + ancestral/aux targets (§A6–A7), 8 INFRA items headlined by the 5030-line RUNNER + all
+I/O + a native binary that does not exist, and 9 corner-deferral classes (§B). Closer to *"the load-bearing core
+is proven and the long tail is ahead"* than to *"nearly done."*
+
+### ⚠️ Runner-phase ambiguity — RESOLVE WITH IAN BEFORE SCOPING I1/I2/I4/I5
+The exit criterion (lines 28–35) names *"the replica/multi-family runners, warm-start, I/O — each ported and
+driven to bit-identical"* as **Phase-1**; but `[[rust-port-governing-phase-plan]]` / `[[all-rust-engine-public-protocol]]`
+say *"the full runner port is P3, 0% Rust today"*. Two readings with hugely different Phase-1 workloads:
+- **Reading A (per-move parity, memory-favoured for P1):** "runners ported" = the Rust ENGINE reproduces a
+  replica/multifamily/checkpointed chain's per-move trajectory bit-identically via the per-move stepper + a thin
+  parity harness (exactly how the single-chain + Mode-2-replica gates already work); the runner CONTROL logic
+  stays TS. The heavy lift is then §A (the terms/moves those chains drive), not runner rewrites.
+- **Reading B (control-logic port):** the runner loop/scheduling/swap/ESS-stop/epoch/checkpoint is itself
+  rewritten in Rust — the P3/P4 native-binary deliverable.
+
+I6's engine_move_chain→serde redesign is unambiguously P3. **The A/B choice for I1/I2/I4/I5 is the single largest
+swing in the Phase-1 estimate — confirm with Ian.**
+
+---
+
+## (E) FINAL GATE — merge `origin/main` before Phase 2 (Ian, 2026-09-29)
+Before starting the Phase-2 perf re-baseline (which mutates the ported files and would make a later merge a
+much bigger conflict), bring the port branch current with upstream. **This pulls forward what `rust-port.md`
+currently files as Phase 3 ("catch up to `main`") — do it at the Phase-1→Phase-2 boundary instead.**
+- **State (2026-09-29):** branch `rust-port-p0-kernel-gaps` is **27 commits behind / 155 ahead** of
+  `origin/main`. Upstream since the last sync: distributed-MC³ design proposals (docs), CI timeout bump, the
+  #38–#54 issue sweep + fixes (#39 resume, #40 Electric-Monk rows, #44 WASM-build docs, #45 path-collision),
+  PR #61/#62 merges.
+- **Open PRs:** **#64** "Separate engine, GPU and statistical validation fixes from #58" (`fix/issue-54-engine`)
+  — the split-out ENGINE half of #58; per the plan this needs closer review + **check with Ian before merging**.
+  **#58** "Repair CLI/browser inputs and run lifecycle" (`fix/issue-54-interface-sweep`) — CLI/interface, not the
+  move kernel. Assess whether #58 is now the CLI-only remainder after the #64 split.
+- **Do:** merge `origin/main` into the port branch (expect doc conflicts in `CLAUDE.md`/`roadmap.md`/`README.md` +
+  possibly the Phase-1 TS canonicalizations in `tree.ts`/`mcmc.ts`/`priors.ts` — resolvable as text); then
+  triage #64/#58 against the port surface (they touch ingest/CLI/interface + engine-validation, largely not the
+  move kernel the port mirrors). Re-run the full parity suite (`engine-logsub-parity`) + the fast suite after.
+
+---
+
+## Suggested closeout order (dependency-first; confirm the runner reading first)
+1. **§A0 engine seams** (SubstitutionFactor/indel dispatch, TermOp trait, onHistoryProposed) — unlocks everything.
+2. **§B robustness tail (#28)** + the bit-neutral **§18 asymptotic-regression fixes** — cheap, on the exit hook.
+3. **I5 I/O** (port early — nothing runs without it) + **I4 warm-start orchestration**.
+4. **§A3 codon site-ω template** → RASER/branch-site/MutSel; **§A1 CAT** then the DP families; **§A2** indel plugins.
+5. **§A6 remaining moves** + **§A7 ancestral/aux** (after onHistoryProposed).
+6. **I1/I2 runner + replica** parity harnesses (scope per the A/B reading).
+7. **I7 analytics** (model-finder early; MEA/MCC/simulator later) + **A5 trait-CTMC/SEIR** + **B corners**.
+8. **(E) merge `origin/main` + triage PRs #64/#58** — the final gate before Phase 2.
