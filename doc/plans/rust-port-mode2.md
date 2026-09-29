@@ -128,6 +128,16 @@ moves query, and (ii) the leading term-op slots in selectMove order.
     Re[]/δ/s/mig(/π) + ages/rates/branch-lengths BIT-IDENTICAL, ReSlide/migSlide (+originFreqSlide) moved.
     Comprehension workflow wjjx3voq7. (Prevalence-trajectory readout + clamp-type marginalisation are OFF the
     accept path — omitted, matching TS.)
+    **Adversarial review (wdtw8qgyx) — 8 CONFIRMED test-gaps, 0 bit-divergences; resolved:** the gate
+    generalised over K + skyline flags to close the coverage holes — a **skyline-all K=2 (L=2, α=2)** variant
+    (δ/s length-L per-interval ⇒ exercises delta_of/s_of indexing + arms 50/51 else-pick; non-uniform
+    origin-freq α=2 ⇒ the Dirichlet π-prior term is non-constant) + a **K=3 asymmetric-migration** variant
+    (K(K−1)=6 row-major skip-diag packing + the multi-term Σ_{j≠i} migration accumulation, which K=2 can't
+    probe) — all maxHRΔ=0.00e+0 across 4/6/8×DNA/protein. Plus a cargo `#[should_panic]` pin for the
+    leaf-deme missing-type PANIC (matches the TS throw). **DEFERRED-BY-NAME:** the mig-slide σ-clamp bounds
+    [1e-3,10] are never reached in the gate (would need a pathological accept rate) — but the adaptation
+    FORMULA + iter-99 timing are validated bit-for-bit by the post-99 migSlide logHRs at N=120 (maxHRΔ=0.00e+0
+    requires the adapted σ to match TS).
 16. **Dated topology `timeValidSlide`/`-MTM`** (HEAVY, reuses align engine) — BUILTIN CoreMoves; requires UCLN (clockHyper); `timeValidEdges` ascending-BranchKey; dated fwd/rev blocks (5 draws/candidate), reverse-reachability guard; fast paths disabled. Anchor K=1 MTM ≡ slide.
 17. **Constraint seam** (MED) — candidateFilter applied symmetrically fwd+rev (DB by support-restriction); monophyly + calibration filter.
 18. **FBD sampled-ancestors RJ toggle** (HEAVY, opt-in) — `fbdLogDensitySA` + `SampledAncestorToggleOperator` (branch-dependent draw counts); anchor r=1 ⇒ byte-identical to Inc 7.

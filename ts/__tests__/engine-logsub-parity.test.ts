@@ -5937,10 +5937,9 @@ describe('§29 (Mode-2 × BDMM) — dated multi-type birth-death-migration×stri
     test.skip('WASM engine_move_chain unavailable — build with `npm run build:wasm`', () => {});
     return;
   }
-  const SEED = 929496, N = 120, M = 0.15, SIGMA = 0.6, D = 0.6, GAP = 0.5, K = 2;
-  const RE0 = [1.2, 0.8], DELTA0 = 1.0, S0 = 0.35, MIG0 = [0.3, 0.1]; // asymmetric m01=0.3, m10=0.1
+  const SEED = 929496, N = 120, M = 0.15, SIGMA = 0.6, D = 0.6, GAP = 0.5;
+  const DELTA0 = 1.0, S0 = 0.35;
   const RE_LM = 0, RE_LSD = 1, DELTA_RATE = 1, MIG_RATE = 1, ROOT_RATE = 1, SLIDE_SIGMA = 0.3, MIG_SIGMA = 0.4;
-  const DEMES = ['A', 'B'];
   function datedSlots(h: History): { root: number; times: Map<number, number>; rates: Map<import('../tree').BranchKey, number>; leaves: number[] } {
     const root = canonicalRoot(h.tree);
     const shared = Math.exp(M);
@@ -5962,34 +5961,43 @@ describe('§29 (Mode-2 × BDMM) — dated multi-type birth-death-migration×stri
     return { root, times, rates, leaves };
   }
   const VARIANTS = [
-    { label: 'base (shared rates)', skyMig: false, originFreq: false },
-    { label: 'skyline-mig + origin-freq (L=2)', skyMig: true, originFreq: true },
+    { label: 'base K=2 (shared rates)', K: 2, demes: ['A', 'B'], re: [1.2, 0.8], mig: [0.3, 0.1], skyMig: false, skyDelta: false, skyS: false, originFreq: false, alpha: 1 },
+    // skyline-δ/s/mig (L=2) exercises delta_of/s_of per-interval indexing + arms 50/51 else-pick, and a
+    // NON-uniform origin-freq α=2 (so logDirichlet is non-constant ⇒ the π prior term is exercised).
+    { label: 'skyline-all + origin-freq K=2 (L=2, α=2)', K: 2, demes: ['A', 'B'], re: [1.2, 0.8], mig: [0.3, 0.1], skyMig: true, skyDelta: true, skyS: true, originFreq: true, alpha: 2 },
+    // K=3 asymmetric migration: the multi-term Σ_{j≠i} migration accumulation + the K(K−1)=6 row-major
+    // skip-diag packing (K=2 only has 1 term per row ⇒ can't probe the sum).
+    { label: 'K=3 asymmetric migration', K: 3, demes: ['A', 'B', 'C'], re: [1.2, 0.9, 0.7], mig: [0.3, 0.1, 0.15, 0.05, 0.2, 0.08], skyMig: false, skyDelta: false, skyS: false, originFreq: false, alpha: 1 },
   ];
   for (const V of VARIANTS) {
   for (const cse of CASES) {
     test(`${cse.name} [${V.label}]: dated BDMM chain matches runMCMC (final Re[]/δ/s/mig${V.originFreq ? '/π' : ''} + ages/rates + branch lengths bit-identical)`, async () => {
+      const K = V.K, DEMES = V.demes;
       const h0base = cse.hist();
       const rm = cse.rm();
       const { root, times, rates, leaves } = datedSlots(h0base);
-      // Attach per-leaf demes (split A/B across the sorted leaves — both demes non-empty).
-      const demeMap = new Map<number, unknown>(leaves.map((n, i) => [n, i % 2 === 0 ? 'A' : 'B']));
+      // Attach per-leaf demes (split across the K demes; every deme non-empty for ≥K leaves).
+      const demeMap = new Map<number, unknown>(leaves.map((n, i) => [n, DEMES[i % K]]));
       const h0: History = { ...h0base, leafAnnotations: new Map([['phylogeography.deme', demeMap]]) };
       const leafTypes = leafDemes(h0, 'phylogeography.deme', DEMES); // Map<Node,number>
-      const L = V.skyMig ? 2 : 1;
+      const L = (V.skyMig || V.skyDelta || V.skyS) ? 2 : 1;
       const rootAge = Math.max(...[...times.values()]);
       const changeTimes = L > 1 ? Array.from({ length: L - 1 }, (_, j) => ((j + 1) * rootAge) / L) : [];
-      const RE = L === 1 ? [...RE0] : [...RE0, ...RE0.map(r => r * 1.1)]; // L·K interval-major
-      const MIG = V.skyMig ? [...MIG0, ...MIG0] : [...MIG0]; // L·K(K−1) interval-major or K(K−1)
+      const RE = Array.from({ length: L }, (_, ell) => V.re.map(r => r * (ell === 0 ? 1 : 1.1))).flat(); // L·K interval-major
+      const DELTA = V.skyDelta ? [DELTA0, DELTA0 * 1.3] : [DELTA0]; // len L (skyline) or 1
+      const S = V.skyS ? [S0, 0.42] : [S0]; // len L or 1; each ∈ (0,1)
+      const MIG = V.skyMig ? [...V.mig, ...V.mig] : [...V.mig]; // L·K(K−1) interval-major or K(K−1)
+      const PI0 = Array.from({ length: K }, () => 1 / K); // uniform origin-freq init
       const slots = new Map<string, StateSlot>([
         ['tree.nodeTimes', nodeTimesStateSlot(times)],
         ['tree.clockRates', clockRatesStateSlot(rates)],
         ['tree.root', rootStateSlot(root)],
         ['bdmm.Re', { kind: 'RealArray', value: [...RE] }],
-        ['bdmm.delta', { kind: 'RealArray', value: [DELTA0] }],
-        ['bdmm.s', { kind: 'RealArray', value: [S0] }],
+        ['bdmm.delta', { kind: 'RealArray', value: [...DELTA] }],
+        ['bdmm.s', { kind: 'RealArray', value: [...S] }],
         ['bdmm.migration', { kind: 'RealArray', value: [...MIG] }],
       ]);
-      if (V.originFreq) slots.set('bdmm.originFreq', { kind: 'RealArray', value: [0.5, 0.5] });
+      if (V.originFreq) slots.set('bdmm.originFreq', { kind: 'RealArray', value: [...PI0] });
       const moves: LogTargetTerm = {
         name: 'm2moves', stateSchema: [], requiredConstraints: {}, logProb: () => 0,
         operators: [nodeHeightSlideOp(), timesScalingOp({ logScaleBound: D }), rootHeightSlideOp({ logScaleBound: D }), upDownOp({ logScaleBound: D, strict: true })],
@@ -6002,7 +6010,7 @@ describe('§29 (Mode-2 × BDMM) — dated multi-type birth-death-migration×stri
         moveWeights: { treeScale: 0, branchSlide: 0, alignSubtree: 0, alignBranch: 0, alignNode: 0, pruneGraft: 0, pruneGraftAlign: 0, nni: 0, nniAlign: 0, reattachMtm: 0, sliceBranch: 0, slideNode: 0 } as Record<string, number>,
         resumeExtra: slots,
         priorTerms: [
-          bdmmTerm({ types: DEMES, intervals: L, changeTimes: L > 1 ? changeTimes : undefined, samplingFraction: [0, 0], conditionOnSampling: true, rePriorLogMean: RE_LM, rePriorLogSd: RE_LSD, deltaPriorRate: DELTA_RATE, migPriorRate: MIG_RATE, rootAgePriorRate: ROOT_RATE, initialRe: 1, initialDelta: DELTA0, initialS: S0, initialSigma: SLIDE_SIGMA, migSigma: MIG_SIGMA, reWeight: 1, deltaWeight: 1, sWeight: 1, migWeight: 1, skylineMig: V.skyMig, sampleOriginFreq: V.originFreq, originFreqPriorAlpha: 1, originFreqConc: 200, originFreqWeight: 1 } as import('../timetree/bdmm').BdmmOpts),
+          bdmmTerm({ types: DEMES, intervals: L, changeTimes: L > 1 ? changeTimes : undefined, samplingFraction: Array.from({ length: K }, () => 0), conditionOnSampling: true, rePriorLogMean: RE_LM, rePriorLogSd: RE_LSD, deltaPriorRate: DELTA_RATE, migPriorRate: MIG_RATE, rootAgePriorRate: ROOT_RATE, initialRe: 1, initialDelta: DELTA0, initialS: S0, initialSigma: SLIDE_SIGMA, migSigma: MIG_SIGMA, reWeight: 1, deltaWeight: 1, sWeight: 1, migWeight: 1, skylineDelta: V.skyDelta, skylineS: V.skyS, skylineMig: V.skyMig, sampleOriginFreq: V.originFreq, originFreqPriorAlpha: V.alpha, originFreqConc: 200, originFreqWeight: 1 } as import('../timetree/bdmm').BdmmOpts),
           strictClockTerm({ logMean: M, logSd: SIGMA }), moves,
         ],
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -6020,11 +6028,11 @@ describe('§29 (Mode-2 × BDMM) — dated multi-type birth-death-migration×stri
         time_log_scale_bound: D, ud_log_scale_bound: D, ucln: false,
         tree_prior_kind: 'bdmm',
         sample_bdmm: true, bdmm_k: K, bdmm_intervals: L, bdmm_change_times: changeTimes,
-        bdmm_re: [...RE], bdmm_delta: [DELTA0], bdmm_s: [S0], bdmm_migration: [...MIG],
-        bdmm_origin_freq: V.originFreq ? [0.5, 0.5] : [], bdmm_rho: [0, 0], bdmm_condition_on_sampling: true,
+        bdmm_re: [...RE], bdmm_delta: [...DELTA], bdmm_s: [...S], bdmm_migration: [...MIG],
+        bdmm_origin_freq: V.originFreq ? [...PI0] : [], bdmm_rho: Array.from({ length: K }, () => 0), bdmm_condition_on_sampling: true,
         bdmm_re_log_mean: RE_LM, bdmm_re_log_sd: RE_LSD, bdmm_delta_prior_rate: DELTA_RATE, bdmm_mig_prior_rate: MIG_RATE,
-        bdmm_root_age_prior_rate: ROOT_RATE, bdmm_origin_freq_alpha: 1,
-        bdmm_skyline_delta: false, bdmm_skyline_s: false, bdmm_skyline_mig: V.skyMig,
+        bdmm_root_age_prior_rate: ROOT_RATE, bdmm_origin_freq_alpha: V.alpha,
+        bdmm_skyline_delta: V.skyDelta, bdmm_skyline_s: V.skyS, bdmm_skyline_mig: V.skyMig,
         bdmm_slide_sigma: SLIDE_SIGMA, bdmm_mig_sigma: MIG_SIGMA, bdmm_origin_freq_conc: 200,
         sample_bdmm_origin_freq: V.originFreq, bdmm_leaf_types: leafTypeArr,
         w_bdmm_re_slide: 1, w_bdmm_delta_slide: 1, w_bdmm_s_slide: 1, w_bdmm_mig_slide: 1, w_bdmm_origin_freq_slide: 1,
@@ -6046,14 +6054,14 @@ describe('§29 (Mode-2 × BDMM) — dated multi-type birth-death-migration×stri
       const tsNodeTimes = nodeTimesFromState(result.finalExtra)!;
       const tsClockRates = clockRatesFromState(result.finalExtra)!;
       const tsRe = (result.finalExtra.get('bdmm.Re') as { value: number[] }).value;
-      const tsDelta = (result.finalExtra.get('bdmm.delta') as { value: number[] }).value[0];
-      const tsS = (result.finalExtra.get('bdmm.s') as { value: number[] }).value[0];
+      const tsDelta = (result.finalExtra.get('bdmm.delta') as { value: number[] }).value; // len 1 or L
+      const tsS = (result.finalExtra.get('bdmm.s') as { value: number[] }).value; // len 1 or L
       const tsMig = (result.finalExtra.get('bdmm.migration') as { value: number[] }).value;
       const tsPi = V.originFreq ? (result.finalExtra.get('bdmm.originFreq') as { value: number[] }).value : [];
       let ntMismatch = 0; for (const [n, t] of out.final_node_times!) if (tsNodeTimes.get(n) !== t) ntMismatch++;
       let crMismatch = 0; for (const [lo, hi, r] of out.final_clock_rates!) if (tsClockRates.get(makeBranchKey(lo, hi)) !== r) crMismatch++;
-      // final_tree_prior_params = [Re…, δ, s, mig…, (π…)]
-      const expected = [...tsRe, tsDelta, tsS, ...tsMig, ...tsPi];
+      // final_tree_prior_params = [Re…, δ…, s…, mig…, (π…)]
+      const expected = [...tsRe, ...tsDelta, ...tsS, ...tsMig, ...tsPi];
       let paramMismatch = 0;
       for (let k = 0; k < expected.length; k++) if (out.final_tree_prior_params[k] !== expected[k]) paramMismatch++;
       if (out.final_tree_prior_params.length !== expected.length) paramMismatch++;
@@ -6061,7 +6069,7 @@ describe('§29 (Mode-2 × BDMM) — dated multi-type birth-death-migration×stri
       const reMoved = tsRe.some((v, k) => v !== RE[k]); const migMoved = tsMig.some((v, k) => v !== MIG[k]);
       const code49 = (codeCounts[49] ?? 0) > 0, code52 = (codeCounts[52] ?? 0) > 0, code53 = (codeCounts[53] ?? 0) > 0;
       // eslint-disable-next-line no-console
-      console.log(`[Mode2 BDMM ${cse.name} ${V.label}] N=${N} accepted=${nAcc} codes=${JSON.stringify(codeCounts)} mtMismatch=${mtMismatch} accMismatch=${accMismatch} maxHRΔ=${maxHR.toExponential(2)} ntMismatch=${ntMismatch} crMismatch=${crMismatch} paramMismatch=${paramMismatch} blMismatch=${blMismatch} reMoved=${reMoved} migMoved=${migMoved} code49=${code49} code52=${code52}${V.originFreq ? ` code53=${code53}` : ''} tsRe=${JSON.stringify(tsRe.map(v => +v.toFixed(3)))} tsDelta=${tsDelta.toFixed(3)} tsS=${tsS.toFixed(3)} tsMig=${JSON.stringify(tsMig.map(v => +v.toFixed(3)))}`);
+      console.log(`[Mode2 BDMM ${cse.name} ${V.label}] N=${N} accepted=${nAcc} codes=${JSON.stringify(codeCounts)} mtMismatch=${mtMismatch} accMismatch=${accMismatch} maxHRΔ=${maxHR.toExponential(2)} ntMismatch=${ntMismatch} crMismatch=${crMismatch} paramMismatch=${paramMismatch} blMismatch=${blMismatch} reMoved=${reMoved} migMoved=${migMoved} code49=${code49} code52=${code52}${V.originFreq ? ` code53=${code53}` : ''} tsRe=${JSON.stringify(tsRe.map(v => +v.toFixed(3)))} tsDelta=${JSON.stringify(tsDelta.map(v => +v.toFixed(3)))} tsS=${JSON.stringify(tsS.map(v => +v.toFixed(3)))} tsMig=${JSON.stringify(tsMig.map(v => +v.toFixed(3)))}`);
       expect(mtMismatch).toBe(0); expect(accMismatch).toBe(0); expect(maxHR).toBe(0);
       expect(ntMismatch).toBe(0); expect(crMismatch).toBe(0); expect(paramMismatch).toBe(0); expect(blMismatch).toBe(0);
       expect(nAcc).toBeGreaterThan(0); expect(code49).toBe(true); expect(code52).toBe(true);

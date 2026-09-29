@@ -11740,4 +11740,32 @@ mod tests {
         let sky = bdmm_log_density_skyline(&tree, &nt, &ty2, 2, &ct, &la2l, &mu2l, &ps2l, &[0.3, 0.1], &[0.0, 0.0], true, None, None, Some(&[vec![0.3, 0.1], vec![0.3, 0.1]]));
         assert!(shared == sky, "skyline-mig = L copies of one G must be byte-identical to shared: shared={shared} sky={sky}");
     }
+
+    /// BDMM (Inc 15): a leaf missing from `type_of` PANICS (matches the TS `throw` on a missing annotation —
+    /// an invalid history, NOT a −∞ reject). The gate always supplies a TOTAL leaf-type map; this pins the
+    /// negative path.
+    #[test]
+    #[should_panic(expected = "no type")]
+    fn bdmm_leaf_missing_type_panics() {
+        let mut tree = Tree::default();
+        tree.insert(make_branch_key(0, 3));
+        tree.insert(make_branch_key(1, 3));
+        tree.insert(make_branch_key(2, 4));
+        tree.insert(make_branch_key(3, 4));
+        let mut nt = FxHashMap::default();
+        nt.insert(0u32, 0.1f64);
+        nt.insert(1u32, 0.2);
+        nt.insert(2u32, 0.3);
+        nt.insert(3u32, 0.5);
+        nt.insert(4u32, 0.8);
+        let mut ty: FxHashMap<Node, usize> = FxHashMap::default();
+        ty.insert(0u32, 0);
+        ty.insert(1u32, 1);
+        // leaf 2 deliberately omitted ⇒ PANIC.
+        let (lam, mmu, pp) = lambda_mu_psi_from_re_delta_s(2.0, 1.3, 0.35);
+        let la = vec![vec![lam, lam]];
+        let mu = vec![vec![mmu, mmu]];
+        let ps = vec![vec![pp, pp]];
+        let _ = bdmm_log_density_skyline(&tree, &nt, &ty, 2, &[], &la, &mu, &ps, &[0.3, 0.1], &[0.0, 0.0], true, None, None, None);
+    }
 }
