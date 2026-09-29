@@ -175,7 +175,24 @@ moves query, and (ii) the leading term-op slots in selectMove order.
     + a cherry constraint vs runMCMC over DNA-4/protein-6/8 — 0.00e+0, constraint HELD, NON-VACUOUS
     (constrained ≠ unconstrained; the UNCONSTRAINED chain BREAKS the cherry).  Calibration filter is the
     SAME seam (calibration binds monophyly) — covered by the monophyly candidateFilter.
-18. **FBD sampled-ancestors RJ toggle** (HEAVY, opt-in) — `fbdLogDensitySA` + `SampledAncestorToggleOperator` (branch-dependent draw counts); anchor r=1 ⇒ byte-identical to Inc 7.
+18. **FBD sampled-ancestors RJ toggle** (HEAVY, opt-in) — **DONE (1b8976ad, maxHRΔ=0.00e+0).**
+    Gavryushkina r<1: a serial sample is removed with prob r, else continues as a degree-2 sampled
+    ancestor (observed-internal).  `fbd_log_density_sa` (serial-tip weight ψ(r+(1−r)E), SA weight ψ(1−r),
+    NO n_serial·ln ψ prefactor, per-SA loop add) + `fbd_tree_stats_sa` (SA-membership-first, ascending
+    node-id) + `fbd_sa_toggle_move` (MT=56 reversible-jump leaf↔SA: pick fossil → leaf→SA [delete parent p,
+    0 further draws, op_log_hr=−ln(tg−tf)] / sa→leaf [reinsert p at t_p~U(tf,tg), op_log_hr=+ln(tg−tf)] +
+    alignment surgery [compose-through-p / reinsert-p-as-copy] + clock@1.0 + re-derived BL + FULL-likelihood
+    accept).  **DISPATCH: r≥1 routes through the Inc-7 fbd_log_density (byte-identical anchor — the SA form
+    differs ~1e-14 by ψ association).**  Landmine #7 (degree-2 OBSERVED-INTERNAL likelihood) DE-RISKED:
+    engine_log_sub == TS computeLogSub Δ=0.00e+0 (`_diag_fbd_sa_engine_peel`).  **TS-reference fix**: the
+    SampledAncestorToggle declared `constraints.preserves: []` but re-derives BL ⇒ runMCMC's Mode-2
+    validateTermOpModeCompatibility REJECTED it (only the DB harness had exercised it) — fixed to
+    `['derivedBranchLengths']`.  Gate (§29 FBD-SA): matrix (4/6/8×DNA/protein, r=0.5, toggle PROPOSED 75×
+    bit-identically; leaf→SA accept likelihood-blocked by arbitrary residues ⇒ saAcc=0 there) + an SA-SEEDED
+    fixture (starts with an SA ⇒ sa→leaf accepts 20×, final SA-set bit-identical) — the accept +
+    continue-from-SA + resident-SA density/likelihood path.  wire: fbd_removal_prob (serde default 1.0),
+    w_fbd_sa_toggle, sampled_ancestors set; MoveChainOut.final_sampled_ancestors.  DEFERRED-BY-NAME: a
+    self-contained RJ alignment integral for the toggle (multi-residue full DB); a generative SA SBC.
 19. **MASCO structured coalescent** (HEAVIEST, riskiest, last) — `mascotLogDensity`, per-interval `expm(Gᵀ·dt)`. **⚠ Two make-or-break: (a) non-reversible expm — verbatim mathjs Padé port (native won't bit-match — surface the perf tension); (b) `extant` Set-insertion order (IndexSet not FxHashSet).** Anchor K=1 ⇒ serial coalescent; K=2 asymmetric + K≥3 gates.
 
 ## Standing risks
