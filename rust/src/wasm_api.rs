@@ -1779,6 +1779,9 @@ pub fn engine_move_chain(
     // MixFrag (`--mixfrag`): the fragment mixture as JSON `{"exts":[…],"weights":[…]}`; empty ⇒ absent
     // (base TKF92 / Electric Monk).  Sets the resident IndelFactor to Override.
     mixfrag_json: &str,
+    // RASER covarion (`--sample-raser`): the base generator + m rate classes + ν/α + slide config as
+    // JSON `RaserModelWire`.  Empty ⇒ absent (byte-identical).  Sets the resident sub to the m·A compound.
+    raser_json: &str,
 ) -> String {
     match serde_json::from_str::<crate::engine::HistoryData>(history_json) {
         Ok(d) => {
@@ -1795,8 +1798,9 @@ pub fn engine_move_chain(
             let obs_table = crate::engine::ObsTable { offsets: obs_offsets.to_vec(), flat: obs_flat.to_vec() };
             let mode2 = crate::engine::parse_mode2_json(mode2_json);
             let mixfrag = if mixfrag_json.is_empty() { None } else { serde_json::from_str::<crate::mixfrag::MixFragMixture>(mixfrag_json).ok() };
+            let raser = crate::engine::parse_raser_model_json(raser_json);
             let out = crate::engine::engine_move_chain(
-                &d, q_row_major, pi, lambda, mu, r, seed, n, w_tree_scale, w_branch_slide, log_scale_bound, blp, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, max_internal_seq_len_ratio, max_seq_length, max_branch_length, w_reattach_mtm, reattach_k, pendant_sigma, attach_likelihood, w_nni, w_nnia, realign_only_when_necessary, sub, gtr, gy94, obs_table, mode2, indel_off, mixfrag,
+                &d, q_row_major, pi, lambda, mu, r, seed, n, w_tree_scale, w_branch_slide, log_scale_bound, blp, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, max_internal_seq_len_ratio, max_seq_length, max_branch_length, w_reattach_mtm, reattach_k, pendant_sigma, attach_likelihood, w_nni, w_nnia, realign_only_when_necessary, sub, gtr, gy94, obs_table, mode2, indel_off, mixfrag, raser,
             );
             serde_json::to_string(&out).unwrap_or_default()
         }
@@ -2157,6 +2161,8 @@ pub fn engine_handle_new(
     indel_off: bool,
     // MixFrag (`--mixfrag`): the fragment mixture as JSON `{"exts":[…],"weights":[…]}`; empty ⇒ absent.
     mixfrag_json: &str,
+    // RASER covarion (`--sample-raser`): base + m + ν/α + slides as JSON `RaserModelWire`; empty ⇒ absent.
+    raser_json: &str,
 ) -> Option<EngineHandle> {
     let blp = if bl_prior_rate > 0.0 { Some(bl_prior_rate) } else { None };
     let indel = if indel_prior_h > 0.0 {
@@ -2171,11 +2177,12 @@ pub fn engine_handle_new(
     let obs_table = crate::engine::ObsTable { offsets: obs_offsets.to_vec(), flat: obs_flat.to_vec() };
     let mode2 = crate::engine::parse_mode2_json(mode2_json);
     let mixfrag = if mixfrag_json.is_empty() { None } else { serde_json::from_str::<crate::mixfrag::MixFragMixture>(mixfrag_json).ok() };
+    let raser = crate::engine::parse_raser_model_json(raser_json);
     serde_json::from_str::<crate::engine::HistoryData>(history_json)
         .ok()
         .map(|d| EngineHandle {
             state: crate::engine::EngineState::new(
-                &d, q_row_major, pi, lambda, mu, r, seed, log_scale_bound, w_tree_scale, w_branch_slide, blp, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, max_internal_seq_len_ratio, max_seq_length, max_branch_length, w_reattach_mtm, reattach_k, pendant_sigma, attach_likelihood, w_nni, w_nnia, realign_only_when_necessary, sub, gtr, gy94, obs_table, mode2, indel_off, mixfrag,
+                &d, q_row_major, pi, lambda, mu, r, seed, log_scale_bound, w_tree_scale, w_branch_slide, blp, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, max_internal_seq_len_ratio, max_seq_length, max_branch_length, w_reattach_mtm, reattach_k, pendant_sigma, attach_likelihood, w_nni, w_nnia, realign_only_when_necessary, sub, gtr, gy94, obs_table, mode2, indel_off, mixfrag, raser,
             ),
         })
 }

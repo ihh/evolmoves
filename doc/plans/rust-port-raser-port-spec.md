@@ -102,3 +102,31 @@ indel-specific, [[rust-port-adaptation-fires-at-iter99]]); gate at N>99 to confi
 burnIn>0 multi-boundary Robbins-Monro; MixFrag×RASER composition; RASER × Mode-2 (dated); the `&dyn SubOverride`
 trait generalisation (CAT/codon-site-ω/branch-ω/MutSel = A1); RASER per-site ν (a different plugin); IUPAC
 degenerate-leaf into the compound CSR (v1 reproduces the TS −∞ limitation).
+
+## STATUS — SHIPPED (2026-09-29)
+
+**3a — numeric core: SHIPPED bit-identical (0.00e+0).**  Implemented as a `Folded{compound_q, compound_pi,
+trivial}` peel (the compound is a bigger dense reversible matrix — no new `SubFactor::Override` arm needed)
++ the m·A leaf-broadcast CSR.  `rust/src/raser.rs` `build_raser_compound_q` + `raser_obs_expansion_csr` (cargo
+tests: m=1 byte-reproduce, reversibility, CSR) + `engine::raser_logsub_from_data` + wasm `engine_raser_logsub`.
+Gate `engine-logsub-parity §A0-Inc3a`: **12/12 = 0.00e+0** on SIMULATED multi-residue DNA-4/protein-6/8 ×
+{m=1, m=4 ν∈{0.3,3,1.5} α∈{0.5,1}}, with a **ν-sensitivity assertion** (ν=0.3 vs ν=3 differ; m=4≠base) — the
+gate is NON-VACUOUS.  Key finding: a `parseTreeAndMSA` fixture has EMPTY internal nodes ⇒ single-residue
+columns ⇒ RASER/+Γ/base all collapse to `Σlogπ` (Q-independent); the gate MUST simulate a history.
+
+**3b — ν/α sampling chain: SHIPPED bit-identical (0.00e+0), SCOPED to param + treeScale + branchSlide.**
+`EngineState.raser: Option<RaserModel>` (resident, derives the compound `q` on ν/α slide accept; compound π is
+ν/α-independent ⇒ reused) + `RaserModelWire`/`parse_raser_model_json` + `raser_scalar_prior` (ν/α Gamma) + the
+nuSlide(59)/alphaSlide(60) TERM arms (mirror GY94 ω/κ: multiplicative log-slide, ln→exp σ round-trip, σ FIXED
+at burnIn=0, local prior delta) + `final_raser` in MoveChainOut + a trailing `raser_json` wasm arg
+(empty ⇒ byte-identical).  `use_fast_logsub` gains `&& raser.is_none()`.  Gate `§A0-Inc3b`: 6/6 (DNA-4/
+protein-6/8 × {α fixed, α sampled}), N=120, **mtMismatch=0, accMismatch=0, maxHRΔ=maxParamΔ=maxBLΔ=0.00e+0**,
+non-vacuous (33 nuSlides fired, ν 1.0→~1.6, α 0.5→~0.83).
+
+**RASER × align/topology moves: DEFERRED-BY-NAME (loud engine guard).**  `EngineState::new` PANICS if any
+align/topology weight is set with RASER active.  Reason: RASER is the FIRST factor-override that CHANGES the
+alphabet (A → m·A).  The align/topology moves score their PROPOSAL emission at the A-alphabet base (a
+factorOverride, [[align-proposal-base-vs-current-sub]]) while the TARGET peels the m·A compound — needing a
+DUAL obs-table (base for the proposal peel + scorer, m·A for the target).  GY94's composition works only
+because base and current share the 61-codon alphabet.  Threading the dual obs-table through every align/
+topology move is a distinct increment (Inc 3c).

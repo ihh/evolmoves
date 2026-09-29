@@ -1129,6 +1129,90 @@ pub fn parse_gy94_model_json(s: &str) -> Option<Gy94Model> {
     serde_json::from_str::<Gy94ModelWire>(s).ok().map(|w| w.to_gy94_model())
 }
 
+/// RASER-global-ν covarion/SSRV substitution sampler state (`--sample-raser`).  Owns ν (switching rate)
+/// + optionally α (the +Γ shape of the m rate classes) — the resident `q` is the DENSE m·A COMPOUND
+/// generator DERIVED from the FIXED base A×A `base_q`/`base_pi` + the current ν/α via
+/// [`crate::raser::build_raser_compound_q`] (rebuilt on an accepted ν/α slide; the compound STATIONARY
+/// `π(k,x)=w_k·base_pi(x)` is ν- AND α-independent ⇒ `pi` never changes).  Sibling of [`Gy94Model`]: a
+/// multiplicative scalar slide (arm 16/17 pattern), σ FIXED (`LogSlideOperator.adapt` guards
+/// `if(!isBurnIn) return` ⇒ never fires for the engine's `burnIn=0`).  Because the compound is a bigger
+/// (m·A) alphabet the LIKELIHOOD peel uses the m·A leaf-broadcast ObsTable (set in [`EngineState::new`]);
+/// RASER × align/topology (whose PROPOSAL scores at the A-alphabet base — see
+/// [[align-proposal-base-vs-current-sub]]) needs a dual obs-table and is DEFERRED-BY-NAME.  Mutually
+/// exclusive with `gtr`/`gy94` (all own the substitution generator).  NOT `Copy` (Vec fields).
+#[derive(Clone)]
+pub struct RaserModel {
+    pub base_q: Vec<f64>,   // A×A base generator (row-major, FIXED)
+    pub base_pi: Vec<f64>,  // A base eqm (FIXED)
+    pub m: usize,           // # Γ rate classes (FIXED)
+    pub nu: f64,            // current ν switching rate (mutated by nuSlide on accept)
+    pub alpha: f64,         // current Γ shape α (mutated by alphaSlide on accept, if sample_alpha)
+    pub sample_alpha: bool,
+    pub sigma: f64,         // log-space RW step σ (fixed — burn-in-only adapt never fires at burnIn=0)
+    pub w_nu: f64,          // nuSlide selection weight
+    pub w_alpha: f64,       // alphaSlide selection weight (only pooled when sample_alpha)
+    pub nu_shape: f64,      // ν ~ Gamma(shape, rate) prior (raserPrior default {1,1})
+    pub nu_rate: f64,
+    pub alpha_shape: f64,   // α ~ Gamma(shape, rate) prior (raserPrior default {2,1})
+    pub alpha_rate: f64,
+}
+
+impl RaserModel {
+    /// The dense m·A compound generator + stationary at the CURRENT (ν, α), via the shared
+    /// [`crate::raser::build_raser_compound_q`] (uniform switch weights 1/m).
+    fn compound(&self) -> (Vec<f64>, Vec<f64>) {
+        let rates = crate::gamma::yang_gamma_rates(self.m, self.alpha);
+        let sw = vec![1.0 / self.m as f64; self.m];
+        crate::raser::build_raser_compound_q(&self.base_q, &self.base_pi, &rates, self.nu, &sw)
+    }
+}
+
+/// The FULL RASER term prior `logGammaPdf(ν; ν_shape,ν_rate) [+ logGammaPdf(α; α_shape,α_rate) when
+/// sample_alpha]`, in ν-then-α order EXACTLY as TS `raserPrior.logProb`.  Reuses
+/// [`crate::block_gibbs::log_gamma_pdf`] (byte-identical to the TS `logGammaDensity`).
+fn raser_scalar_prior(nu: f64, alpha: f64, nu_sh: f64, nu_rt: f64, a_sh: f64, a_rt: f64, sample_alpha: bool) -> f64 {
+    let mut lp = crate::block_gibbs::log_gamma_pdf(nu, nu_sh, nu_rt);
+    if sample_alpha {
+        lp += crate::block_gibbs::log_gamma_pdf(alpha, a_sh, a_rt);
+    }
+    lp
+}
+
+/// JSON wire form of the RASER config at the wasm boundary.  Empty string ⇒ `None`.
+#[derive(serde::Deserialize)]
+pub struct RaserModelWire {
+    pub base_q: Vec<f64>,
+    pub base_pi: Vec<f64>,
+    pub m: usize,
+    pub nu: f64,
+    pub alpha: f64,
+    pub sample_alpha: bool,
+    pub sigma: f64,
+    pub w_nu: f64,
+    pub w_alpha: f64,
+    pub nu_shape: f64,
+    pub nu_rate: f64,
+    pub alpha_shape: f64,
+    pub alpha_rate: f64,
+}
+impl RaserModelWire {
+    pub fn to_raser_model(self) -> RaserModel {
+        RaserModel {
+            base_q: self.base_q, base_pi: self.base_pi, m: self.m, nu: self.nu, alpha: self.alpha,
+            sample_alpha: self.sample_alpha, sigma: self.sigma, w_nu: self.w_nu, w_alpha: self.w_alpha,
+            nu_shape: self.nu_shape, nu_rate: self.nu_rate, alpha_shape: self.alpha_shape, alpha_rate: self.alpha_rate,
+        }
+    }
+}
+
+/// Parse the wasm RASER JSON (`""` ⇒ `None`; malformed ⇒ also `None`).
+pub fn parse_raser_model_json(s: &str) -> Option<RaserModel> {
+    if s.is_empty() {
+        return None;
+    }
+    serde_json::from_str::<RaserModelWire>(s).ok().map(|w| w.to_raser_model())
+}
+
 // ============================================================================
 // Mode-2 (dated time-tree) — FOUNDATION increment (task #29).
 //
@@ -10512,6 +10596,9 @@ pub struct MoveChainOut {
     /// The final resident GY94 `(omega, kappa)` (mutated by omegaSlide/kappaSlide; `None` when the GY94
     /// sampler is off) — for parity vs the runner's `codon.omega` / `codon.kappa` slots.
     pub final_gy94: Option<(f64, f64)>,
+    /// The final resident RASER `(nu, alpha)` (mutated by nuSlide/alphaSlide; `None` when the RASER
+    /// sampler is off) — for parity vs the runner's `raser.nu` / `raser.gammaAlpha` slots.
+    pub final_raser: Option<(f64, f64)>,
     /// The final resident sequences (node → residues) and topology edges, both sorted — for
     /// final-state parity vs the runner's history (sequence content + tree structure).
     pub final_seqs: Vec<(Node, Vec<u32>)>,
@@ -10623,6 +10710,12 @@ pub struct EngineState {
     /// `gy94.omega`/`gy94.kappa` + the FIXED `gy94.codon_freqs` (rebuilt on an accepted ω/κ slide; `pi`
     /// never changes); `None` ⇒ the pre-GY94 behaviour.  Mutually exclusive with `gtr`.
     gy94: Option<Gy94Model>,
+    /// RASER-global-ν covarion sampler (`--sample-raser`).  `Some` ⇒ the resident `q` is the DENSE m·A
+    /// COMPOUND generator DERIVED from the base + current ν/α (rebuilt on an accepted ν/α slide; `pi` =
+    /// the ν/α-independent compound stationary, fixed), and `obs_table` is the m·A leaf-broadcast CSR.
+    /// `None` ⇒ pre-RASER.  Mutually exclusive with `gtr`/`gy94`.  RASER × align/topology moves is
+    /// DEFERRED-BY-NAME (the A-alphabet proposal vs m·A target dual obs-table) — guarded off in `new`.
+    raser: Option<RaserModel>,
     /// IUPAC / gaps-as-missing observation table (CSR): expands a leaf observed symbol to the SET of
     /// augmented states it lights up in the Felsenstein peel.  EMPTY (`ObsTable::default()`) ⇒ the
     /// exact-symbol broadcast (single-state per class) ⇒ byte-identical to the pre-IUPAC engine.  Passed
@@ -10649,8 +10742,22 @@ impl EngineState {
         gtr: Option<GtrModel>, gy94: Option<Gy94Model>, obs_table: ObsTable, mode2: Option<Mode2State>,
         indel_off: bool,
         mixfrag: Option<crate::mixfrag::MixFragMixture>,
+        raser: Option<RaserModel>,
     ) -> Self {
-        assert!(!(gtr.is_some() && gy94.is_some()), "engine: gtr and gy94 are mutually exclusive (both own the substitution generator)");
+        let n_sub_owners = [gtr.is_some(), gy94.is_some(), raser.is_some()].iter().filter(|&&b| b).count();
+        assert!(n_sub_owners <= 1, "engine: gtr / gy94 / raser are mutually exclusive (all own the substitution generator)");
+        if raser.is_some() {
+            // RASER × align/topology is DEFERRED-BY-NAME: those moves score their PROPOSAL emission at the
+            // A-alphabet base (a factorOverride, see [[align-proposal-base-vs-current-sub]]) while the
+            // TARGET peel is over the m·A compound — needing a dual obs-table not yet threaded.  A loud
+            // guard (footgun-safety) rather than a silent wrong result if a caller sets those weights.
+            assert!(
+                w_align_branch == 0.0 && w_align_node == 0.0 && w_align_subtree == 0.0
+                    && w_prune_graft == 0.0 && w_reattach_mtm == 0.0 && w_nni == 0.0 && w_nnia == 0.0,
+                "engine: RASER × align/topology moves not yet wired (compound-alphabet proposal obs-table) — deferred-by-name (rust-port-raser-port-spec §3b). Use treeScale/branchSlide/nuSlide/alphaSlide."
+            );
+            assert!(sub.mix.is_trivial(), "engine: RASER owns the substitution factor — sub.mix must be trivial (the m rate classes are IN the compound; a +Γ sub-mixture would double-count)");
+        }
         let mut history = History::from_data(d);
         // Mode-2 (dated): branch lengths are DERIVED from node ages × clock rates (the source of
         // truth), overwriting the (redundant) input branch_length so cur_ll + every move score the
@@ -10658,14 +10765,28 @@ impl EngineState {
         if let Some(m2) = &mode2 {
             derive_branch_lengths_into(&m2.node_times, &m2.clock_rates, &history.tree, m2.root, &mut history.branch_length);
         }
-        // A GTR/GY94 chain OWNS the substitution model: the resident q/pi are DERIVED from the initial
-        // params (the fixed input q/pi are ignored), rebuilt on every accepted param move.  GTR rebuilds
-        // both q and pi (freq is sampled); GY94 rebuilds only q (pi = normalized codon_freqs is fixed).
-        let (q_res, pi_res): (Vec<f64>, Vec<f64>) = match (&gtr, &gy94) {
-            (Some(gm), _) => (crate::block_gibbs::build_gtr_q(&gm.exch, &gm.freq, gm.normalize), gm.freq.clone()),
-            (_, Some(gy)) => crate::codon::build_gy94_rate_matrix(gy.omega, gy.kappa, &gy.codon_freqs, gy.normalize)
-                .expect("engine: initial GY94 codon matrix build"),
-            (None, None) => (q_row_major.to_vec(), pi.to_vec()),
+        // A RASER chain replaces the observation table with the m·A leaf-broadcast CSR (residue x lights
+        // {k·A+x}) so the LIKELIHOOD peel runs over the compound alphabet; non-RASER keeps the input table.
+        let obs_table = if let Some(rs) = &raser {
+            let (o, f) = crate::raser::raser_obs_expansion_csr(rs.m, rs.base_pi.len());
+            ObsTable { offsets: o, flat: f }
+        } else {
+            obs_table
+        };
+        // A GTR/GY94/RASER chain OWNS the substitution model: the resident q/pi are DERIVED from the
+        // initial params (the fixed input q/pi are ignored), rebuilt on every accepted param move.  GTR
+        // rebuilds both q and pi (freq sampled); GY94 rebuilds only q (pi = normalized codon_freqs, fixed);
+        // RASER's `q` is the m·A COMPOUND (rebuilt on ν/α slide) and `pi` = the ν/α-INDEPENDENT compound
+        // stationary (fixed).
+        let (q_res, pi_res): (Vec<f64>, Vec<f64>) = if let Some(rs) = &raser {
+            rs.compound()
+        } else {
+            match (&gtr, &gy94) {
+                (Some(gm), _) => (crate::block_gibbs::build_gtr_q(&gm.exch, &gm.freq, gm.normalize), gm.freq.clone()),
+                (_, Some(gy)) => crate::codon::build_gy94_rate_matrix(gy.omega, gy.kappa, &gy.codon_freqs, gy.normalize)
+                    .expect("engine: initial GY94 codon matrix build"),
+                (None, None) => (q_row_major.to_vec(), pi.to_vec()),
+            }
         };
         // cur_ll carries the LIKELIHOOD only (the runner's `currentLL`); the prior is recomputed per move.
         // The initial cur_ll uses the resident IndelFactor — MixFrag ⇒ Override, Electric Monk ⇒
@@ -10721,6 +10842,7 @@ impl EngineState {
             sub,
             gtr,
             gy94,
+            raser,
             obs_table,
             mode2,
         }
@@ -10889,7 +11011,7 @@ impl EngineState {
     /// indel slides read the per-axis adaptive `indel_sigma`; [`Self::step`] does the window/adapt.
     fn run_move(&mut self) -> (u8, f64, bool) {
         let EngineState {
-            history, rng, q, pi, scorer_q, scorer_pi, lambda, mu, r, cur_ll, log_scale_bound, w_tree_scale, w_branch_slide, bl_prior_rate, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, w_reattach_mtm, reattach_k, pendant_sigma, attach_likelihood, w_nni, w_nnia, realign_only_when_necessary, indel_off, mixfrag, caps, indel_sigma, iter: _, indel_window: _, sub, gtr, gy94, obs_table, mode2,
+            history, rng, q, pi, scorer_q, scorer_pi, lambda, mu, r, cur_ll, log_scale_bound, w_tree_scale, w_branch_slide, bl_prior_rate, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, w_reattach_mtm, reattach_k, pendant_sigma, attach_likelihood, w_nni, w_nnia, realign_only_when_necessary, indel_off, mixfrag, caps, indel_sigma, iter: _, indel_window: _, sub, gtr, gy94, raser, obs_table, mode2,
         } = self;
         let caps = *caps;
         let (reattach_k, pendant_sigma) = (*reattach_k, *pendant_sigma);
@@ -10920,6 +11042,13 @@ impl EngineState {
         // kappaSlide (only when sample_kappa).  Present ⟺ the goldman-yang term is in `terms[]`.
         let (has_gy94, w_omega, w_kappa_gy, sample_kappa_gy) = match gy94 {
             Some(gy) => (true, gy.w_omega, if gy.sample_kappa { gy.w_kappa } else { 0.0 }, gy.sample_kappa),
+            None => (false, 0.0, 0.0, false),
+        };
+        // RASER term-ops (`--sample-raser`, mutually exclusive with GY94): nuSlide (pool order FIRST —
+        // the raser term's operator[0]) then alphaSlide (only when sample_alpha).  Present ⟺ the raser
+        // term is in `terms[]`.  Codes 59 (nuSlide) / 60 (alphaSlide), above the Mode-2 range (≤58).
+        let (has_raser, w_nu_r, w_alpha_r, sample_alpha_r) = match raser {
+            Some(rs) => (true, rs.w_nu, if rs.sample_alpha { rs.w_alpha } else { 0.0 }, rs.sample_alpha),
             None => (false, 0.0, 0.0, false),
         };
         // The CURRENT GY94 prior args (Copy) — reused by every arm whose ω/κ are unchanged (indel/+I/+Γ/
@@ -10973,7 +11102,7 @@ impl EngineState {
         // first, then alignBranch (wAB), alignNode (wAN), pruneGraft (wPG), treeScale (wTS), branchSlide
         // (wBS), reattachMtm (wSPM — after wBS per the runner's selectMove), term-ops (indel κ/rate/r,
         // then the +I pInvSlide + +Γ alphaSlide, then GTR exch/freq, then GY94 ω/κ, in term-declaration order).
-        let total = *w_align_subtree + *w_align_branch + *w_align_node + *w_prune_graft + w_nnia + w_nni + *w_tree_scale + *w_branch_slide + *w_reattach_mtm + w_kappa + w_rate + w_r + w_pinv + w_alpha + w_exch + w_freq + w_omega + w_kappa_gy + m2_tree_prior_w + m2_node_height + m2_times_scaling + m2_root_height + m2_up_down + m2_clock_slide + m2_clock_swap + m2_tip_date + m2_tvsm + m2_tvs;
+        let total = *w_align_subtree + *w_align_branch + *w_align_node + *w_prune_graft + w_nnia + w_nni + *w_tree_scale + *w_branch_slide + *w_reattach_mtm + w_kappa + w_rate + w_r + w_pinv + w_alpha + w_exch + w_freq + w_omega + w_kappa_gy + w_nu_r + w_alpha_r + m2_tree_prior_w + m2_node_height + m2_times_scaling + m2_root_height + m2_up_down + m2_clock_slide + m2_clock_swap + m2_tip_date + m2_tvsm + m2_tvs;
         let sel = rng.random() * total;
         let mut acc_w = *w_align_subtree;
         if sel < acc_w {
@@ -11091,6 +11220,14 @@ impl EngineState {
             term_axes.push((16, w_omega));
             if sample_kappa_gy {
                 term_axes.push((17, w_kappa_gy));
+            }
+        }
+        if has_raser {
+            // nuSlide(59) BEFORE alphaSlide(60) — the raser term's operator[0]/[1] order (mutually
+            // exclusive with GY94, so pooled after it is harmless — neither co-occurs).
+            term_axes.push((59, w_nu_r));
+            if sample_alpha_r {
+                term_axes.push((60, w_alpha_r));
             }
         }
         if let Some(m2) = mode2.as_ref() {
@@ -11375,6 +11512,61 @@ impl EngineState {
                     *cur_ll = new_ll;
                 }
                 (17, log_accept, accepted)
+            }
+            59 => {
+                // nuSlide (raser LogSlideOperator on raser.nu): multiplicative log-space RW ν'=ν·exp(σ·z);
+                // op logHR = ln(ν')−ln(ν) (TS: log(xNew)−log(x), NOT log(xNew/x)).  σ FIXED (the raser
+                // LogSlideOperator.adapt guards `if(!isBurnIn) return` ⇒ never fires at burnIn=0), with the
+                // SAME ln→exp round-trip as GY94 (else a 1-ULP σ ⇒ 1-ULP ν' ⇒ ~1e-13 logSub drift).  Rebuilds
+                // the m·A COMPOUND Q on accept; the compound stationary π(k,x)=w_k·base_pi is ν-INDEPENDENT ⇒
+                // reuse the resident `pi`.  Only logSub (compound at ν') + the ν Gamma prior change.
+                let rs = raser.as_mut().unwrap();
+                let cur_nu = rs.nu;
+                let sigma = rs.sigma.dln().dexp();
+                let z = sample_normal(rng);
+                let new_nu = cur_nu * (sigma * z).dexp();
+                let op_log_hr = new_nu.dln() - cur_nu.dln();
+                let rates = crate::gamma::yang_gamma_rates(rs.m, rs.alpha);
+                let sw = vec![1.0 / rs.m as f64; rs.m];
+                let (q_prime, _pi_prime) = crate::raser::build_raser_compound_q(&rs.base_q, &rs.base_pi, &rates, new_nu, &sw);
+                let new_ll = engine_likelihood(history, &SubFactor::Folded { q: &q_prime, pi, mix: sub_snap.mix }, &indel_factor, obs_table);
+                let cur_prior = raser_scalar_prior(cur_nu, rs.alpha, rs.nu_shape, rs.nu_rate, rs.alpha_shape, rs.alpha_rate, rs.sample_alpha);
+                let new_prior = raser_scalar_prior(new_nu, rs.alpha, rs.nu_shape, rs.nu_rate, rs.alpha_shape, rs.alpha_rate, rs.sample_alpha);
+                let log_accept = op_log_hr + (new_ll - *cur_ll) + (new_prior - cur_prior);
+                let accept_draw = rng.random().dln();
+                let accepted = accept_draw < log_accept && respects_length_cap(history, &caps);
+                if accepted {
+                    rs.nu = new_nu;
+                    *q = q_prime;
+                    *cur_ll = new_ll;
+                }
+                (59, log_accept, accepted)
+            }
+            60 => {
+                // alphaSlide (raser LogSlideOperator on raser.gammaAlpha, only when sample_alpha): same
+                // multiplicative log-space RW on α; op logHR = ln(α')−ln(α).  Rebuilds the compound (the
+                // yang Γ rates change with α); the compound stationary is α-INDEPENDENT ⇒ reuse `pi`.
+                let rs = raser.as_mut().unwrap();
+                let cur_alpha = rs.alpha;
+                let sigma = rs.sigma.dln().dexp();
+                let z = sample_normal(rng);
+                let new_alpha = cur_alpha * (sigma * z).dexp();
+                let op_log_hr = new_alpha.dln() - cur_alpha.dln();
+                let rates = crate::gamma::yang_gamma_rates(rs.m, new_alpha);
+                let sw = vec![1.0 / rs.m as f64; rs.m];
+                let (q_prime, _pi_prime) = crate::raser::build_raser_compound_q(&rs.base_q, &rs.base_pi, &rates, rs.nu, &sw);
+                let new_ll = engine_likelihood(history, &SubFactor::Folded { q: &q_prime, pi, mix: sub_snap.mix }, &indel_factor, obs_table);
+                let cur_prior = raser_scalar_prior(rs.nu, cur_alpha, rs.nu_shape, rs.nu_rate, rs.alpha_shape, rs.alpha_rate, rs.sample_alpha);
+                let new_prior = raser_scalar_prior(rs.nu, new_alpha, rs.nu_shape, rs.nu_rate, rs.alpha_shape, rs.alpha_rate, rs.sample_alpha);
+                let log_accept = op_log_hr + (new_ll - *cur_ll) + (new_prior - cur_prior);
+                let accept_draw = rng.random().dln();
+                let accepted = accept_draw < log_accept && respects_length_cap(history, &caps);
+                if accepted {
+                    rs.alpha = new_alpha;
+                    *q = q_prime;
+                    *cur_ll = new_ll;
+                }
+                (60, log_accept, accepted)
             }
             18 => {
                 // coalescent.NeGibbs (ts/timetree/coalescent.ts NeGibbsOperator): kind:'gibbs' — draws
@@ -12265,8 +12457,9 @@ pub fn engine_move_chain(
     gy94: Option<Gy94Model>, obs_table: ObsTable, mode2: Option<Mode2State>,
     indel_off: bool,
     mixfrag: Option<crate::mixfrag::MixFragMixture>,
+    raser: Option<RaserModel>,
 ) -> MoveChainOut {
-    let mut s = EngineState::new(d, q_row_major, pi, lambda, mu, r, seed, log_scale_bound, w_tree_scale, w_branch_slide, bl_prior_rate, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, max_internal_seq_len_ratio, max_seq_length, max_branch_length, w_reattach_mtm, reattach_k, pendant_sigma, attach_likelihood, w_nni, w_nnia, realign_only_when_necessary, sub, gtr, gy94, obs_table, mode2, indel_off, mixfrag);
+    let mut s = EngineState::new(d, q_row_major, pi, lambda, mu, r, seed, log_scale_bound, w_tree_scale, w_branch_slide, bl_prior_rate, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, max_internal_seq_len_ratio, max_seq_length, max_branch_length, w_reattach_mtm, reattach_k, pendant_sigma, attach_likelihood, w_nni, w_nnia, realign_only_when_necessary, sub, gtr, gy94, obs_table, mode2, indel_off, mixfrag, raser);
     let mut trace = Vec::with_capacity(n);
     for _ in 0..n {
         let (move_type, log_hr, accepted) = s.step();
@@ -12284,6 +12477,7 @@ pub fn engine_move_chain(
     final_pairwise.sort_unstable_by_key(|&(a, b, _)| (a, b));
     let final_gtr = s.gtr.as_ref().map(|gm| (gm.exch.clone(), gm.freq.clone()));
     let final_gy94 = s.gy94.as_ref().map(|gy| (gy.omega, gy.kappa));
+    let final_raser = s.raser.as_ref().map(|rs| (rs.nu, rs.alpha));
     let mut final_seqs: Vec<(Node, Vec<u32>)> = s.history.seqs.iter().map(|(&n, v)| (n, v.clone())).collect();
     final_seqs.sort_unstable_by_key(|&(n, _)| n);
     let mut final_edges: Vec<[Node; 2]> = s.history.tree.iter().map(|&bk| { let (a, b) = parse_branch(bk); [a, b] }).collect();
@@ -12302,7 +12496,7 @@ pub fn engine_move_chain(
         Some(m2) => { let mut v: Vec<Node> = m2.sampled_ancestors.iter().copied().collect(); v.sort_unstable(); v }
         None => Vec::new(),
     };
-    MoveChainOut { trace, final_branch_lengths: s.branch_lengths_sorted(), final_indel_rates: [s.lambda, s.mu, s.r], final_pairwise, final_sub_mix: [s.sub.mix.p_inv, s.sub.mix.gamma_alpha], final_gtr, final_gy94, final_seqs, final_edges, final_node_times, final_clock_rates, final_ne, final_tree_prior_params, final_sampled_ancestors }
+    MoveChainOut { trace, final_branch_lengths: s.branch_lengths_sorted(), final_indel_rates: [s.lambda, s.mu, s.r], final_pairwise, final_sub_mix: [s.sub.mix.p_inv, s.sub.mix.gamma_alpha], final_gtr, final_gy94, final_raser, final_seqs, final_edges, final_node_times, final_clock_rates, final_ne, final_tree_prior_params, final_sampled_ancestors }
 }
 
 #[cfg(test)]
@@ -12486,7 +12680,7 @@ mod tests {
             }
         }
         let pi = vec![0.25; a];
-        let out = engine_move_chain(&d, &q, &pi, 0.05, 0.06, 0.4, 999, 200, 1.0, 1.0, 0.1, None, None, 0.0, 0.0, 0.0, 0.5, 0.0, f64::INFINITY, f64::INFINITY, f64::INFINITY, 0.0, 4, 1.0, None, 0.0, 0.0, true, SubModel::none(), None, None, ObsTable::default(), None, false, None);
+        let out = engine_move_chain(&d, &q, &pi, 0.05, 0.06, 0.4, 999, 200, 1.0, 1.0, 0.1, None, None, 0.0, 0.0, 0.0, 0.5, 0.0, f64::INFINITY, f64::INFINITY, f64::INFINITY, 0.0, 4, 1.0, None, 0.0, 0.0, true, SubModel::none(), None, None, ObsTable::default(), None, false, None, None);
         assert_eq!(out.trace.len(), 200);
         let n_acc = out.trace.iter().filter(|t| t.accepted).count();
         assert!(n_acc > 0 && n_acc < 200, "trajectory should accept AND reject (got {n_acc}/200)");
@@ -12500,7 +12694,7 @@ mod tests {
         // With an Exp(rate) per-branch length prior the chain still runs a valid native
         // trajectory (the prior shortens branches ⇒ a different accept path), and the
         // prior term is exactly `Σ_b [ln(rate) − rate·ℓ_b]`.
-        let out_bl = engine_move_chain(&d, &q, &pi, 0.05, 0.06, 0.4, 999, 200, 1.0, 1.0, 0.1, Some(10.0), None, 0.0, 0.0, 0.0, 0.5, 0.0, f64::INFINITY, f64::INFINITY, f64::INFINITY, 0.0, 4, 1.0, None, 0.0, 0.0, true, SubModel::none(), None, None, ObsTable::default(), None, false, None);
+        let out_bl = engine_move_chain(&d, &q, &pi, 0.05, 0.06, 0.4, 999, 200, 1.0, 1.0, 0.1, Some(10.0), None, 0.0, 0.0, 0.0, 0.5, 0.0, f64::INFINITY, f64::INFINITY, f64::INFINITY, 0.0, 4, 1.0, None, 0.0, 0.0, true, SubModel::none(), None, None, ObsTable::default(), None, false, None, None);
         let n_acc_bl = out_bl.trace.iter().filter(|t| t.accepted).count();
         assert!(n_acc_bl > 0 && n_acc_bl < 200, "bl-prior trajectory degenerate ({n_acc_bl}/200)");
         for &(_, _, l) in &out_bl.final_branch_lengths {
@@ -12540,7 +12734,7 @@ mod tests {
         let pi = vec![0.25; a];
         let indel = Some(IndelMoveCfg { h: 1.0, w_kappa: 1.0, w_rate: 1.0, w_r: 1.0 });
         // λ<μ start (κ=0.8), so the prior support is satisfied at init.
-        let out = engine_move_chain(&d, &q, &pi, 0.08, 0.10, 0.4, 314, 300, 1.0, 1.0, 0.1, None, indel, 0.0, 0.0, 0.0, 0.5, 0.0, f64::INFINITY, f64::INFINITY, f64::INFINITY, 0.0, 4, 1.0, None, 0.0, 0.0, true, SubModel::none(), None, None, ObsTable::default(), None, false, None);
+        let out = engine_move_chain(&d, &q, &pi, 0.08, 0.10, 0.4, 314, 300, 1.0, 1.0, 0.1, None, indel, 0.0, 0.0, 0.0, 0.5, 0.0, f64::INFINITY, f64::INFINITY, f64::INFINITY, 0.0, 4, 1.0, None, 0.0, 0.0, true, SubModel::none(), None, None, ObsTable::default(), None, false, None, None);
         assert_eq!(out.trace.len(), 300);
         // all five move types are reachable; the three indel axes actually fired.
         for mt in [2u8, 3, 4] {
@@ -12587,7 +12781,7 @@ mod tests {
         }
         let pi = vec![0.25; a];
         // w_align_branch = 1, all other move weights 0 ⇒ every step is alignBranch.
-        let out = engine_move_chain(&d, &q, &pi, 0.05, 0.06, 0.4, 424242, 150, 0.0, 0.0, 0.1, None, None, 1.0, 0.0, 0.0, 0.5, 0.0, f64::INFINITY, f64::INFINITY, f64::INFINITY, 0.0, 4, 1.0, None, 0.0, 0.0, true, SubModel::none(), None, None, ObsTable::default(), None, false, None);
+        let out = engine_move_chain(&d, &q, &pi, 0.05, 0.06, 0.4, 424242, 150, 0.0, 0.0, 0.1, None, None, 1.0, 0.0, 0.0, 0.5, 0.0, f64::INFINITY, f64::INFINITY, f64::INFINITY, 0.0, 4, 1.0, None, 0.0, 0.0, true, SubModel::none(), None, None, ObsTable::default(), None, false, None, None);
         assert_eq!(out.trace.len(), 150);
         assert!(out.trace.iter().all(|t| t.move_type == 5), "not all alignBranch");
         let n_acc = out.trace.iter().filter(|t| t.accepted).count();
