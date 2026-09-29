@@ -256,14 +256,20 @@ site; all must-fixes are confined to the SUB track (Inc 3).**
   `log_sampled_paths_prob` 6836/…) STAY base TKF92 raw λ/μ/r. Do NOT conflate "indel off" with "no rates".
 
 ### Increment breakdown (each gated at maxHRΔ = EXACTLY 0.00e+0)
-- **Inc 0 — pure bit-neutral indel-factor threading.** Build ONE resident `IndelFactor::Rates{λ,μ,r}` at
-  `run_move` top; thread `&IndelFactor` into the ~9 move fns (target re-score) + the 2 weight helpers (replace
-  direct `log_indel_history`). Sub side stays inline `SubFactor::Folded` (unchanged). Gate: ENTIRE existing
-  suite byte-identical. *(This turn's target.)*
-- **Inc 1 — `IndelFactor::ConstantZero` + Electric Monk (FIRST CONSUMER).** Add the arm + a wasm indel-mode
-  config arg + EngineState selection; reproduce the CLI guards (refuse `--sample-indel`, single indel owner,
-  `ELECTRIC_MONK_DISABLED_MOVES` as caller-side weight-0 so selection rng stays in lockstep). Gate: EM chain
-  vs `runMCMC {electricMonk:true}` on 4/6/8 × DNA/protein + a `ConstantZero.log_indel==0` unit.
+- **Inc 0 — pure bit-neutral indel-factor threading. ✓ SHIPPED (602a42cc, parity 323/323 @ 0.00e+0).**
+  Threaded a resident `IndelFactor::Rates{λ,μ,r}` (built at `run_move` top) into the Electric-Monk move-path
+  fns ONLY — prune_graft_move / nni_move_impl / apply_score_accept (target re-score) + the prune_graft_forward
+  WEIGHT (6841/6843, the ACTIVE indel-off bypass). SCOPED to the EM path (lower-risk); the align / reattach_mtm
+  / prune_graft_align_forward / fbd / time_valid fns stay inline `SubFactor::Folded`+`IndelFactor::Rates` — Inc 2
+  threads them (MixFrag needs the realigning-move weights). Sub side untouched.
+- **Inc 1 — `IndelFactor::ConstantZero` + Electric Monk (FIRST CONSUMER). ✓ SHIPPED (a7bcfd2f, maxHRΔ EXACTLY
+  0.00e+0).** Added the arm + an `indel_off: bool` channel (EngineState field + `::new` param + trailing wasm
+  arg on engine_move_chain/engine_handle_new). Gate `P2 §A0-Inc1`: EM chain (indel_off=true; kept moves
+  pruneGraft/nni/treeScale/branchSlide, realigning weight-0 caller-side for rng lockstep) vs `runMCMC
+  {priorTerms:[electricMonkIndelTarget()]}` on 4/6/8 × DNA/protein — 0 sel/acc mismatch, final BL+MSA
+  bit-identical, non-vacuous (topo accepts 4/15/7). (The CLI guards — refuse `--sample-indel`, single indel
+  owner, `disablesMoves` — live in run-analysis/CLI, ported with the CLI layer; the engine gate applies the
+  move-disable as caller-side weight-0.) Full suite 326/326.
 - **Inc 2 — `IndelOverride` trait + MixFrag.** Port the 3 kernels (canonical ascending-key/id sum, det-math
   libm, serde float_roundtrip); resident `MixFragIndel` + per-branch matrix cache; 2a fixed / 2b sampled
   (σ adapts at iter 99). Reaches `prune_graft_align_forward` weights (Inc-0-threaded).
