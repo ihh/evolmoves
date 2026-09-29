@@ -95,6 +95,15 @@ moves query, and (ii) the leading term-op slots in selectMove order.
     TWO variants (sampled + fixed-term unsampled) — **maxHRΔ=0.00e+0 first run**, final R_e/δ/s + ages/rates/
     branch-lengths bit-identical, ReSlide moved (arm 46 fired). Comprehension workflow wajys6lwz. (Density-dependent
     SIS/SIR particle-filter DEFERRED — a pseudo-marginal construction, out of v1 scope, matching TS.)
+    **Adversarial review (w8a022r7m) — 3 CONFIRMED test-gaps, 0 bit-divergences; resolved:** the ρ∈(0,1)
+    extant-tip regime (the EpiInf-specific `n_extant·ln(ρ)` prefactor + E(0)=1−ρ trajectory + survival
+    conditioning `1−E(root)`) AND a non-default subSteps were never bit-checked vs TS (the gate pinned ρ=0,
+    subSteps=−1). Added a **ρ=0.4 extant + subSteps=50** gate variant (mixed extant [age 0] + serial tips ⇒
+    n_extant>0) — maxHRΔ=0.00e+0 across 4/6/8×DNA/protein, δ moved. **DEFERRED-BY-NAME:** the sSlide
+    boundary-reject branch (s∉(0,1) ⇒ −∞ consuming no sample_normal) — the reviewer confirmed it is provably
+    never reached by the logit-slide dynamics (s stays ∈(0,1)) AND the rng streams cannot diverge in the
+    symmetric code; a dedicated artificial-boundary-state test is low-value (the same pattern is untested in
+    the BDSIR/BDSKY sSlide arms too).
 15. **BDMM** (HEAVY, coupled E+g RK4 — hardest ODE) — cubic interp, log-rescale, forward `+Σm_ij g_j`, `PositiveVectorSlide`, leaf-deme. Anchor L=1 ⇒ const-Re, K=1 ⇒ BDSKY. **Asymmetric migration in the gate.**
 16. **Dated topology `timeValidSlide`/`-MTM`** (HEAVY, reuses align engine) — BUILTIN CoreMoves; requires UCLN (clockHyper); `timeValidEdges` ascending-BranchKey; dated fwd/rev blocks (5 draws/candidate), reverse-reachability guard; fast paths disabled. Anchor K=1 MTM ≡ slide.
 17. **Constraint seam** (MED) — candidateFilter applied symmetrically fwd+rev (DB by support-restriction); monophyly + calibration filter.

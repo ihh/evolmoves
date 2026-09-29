@@ -5820,10 +5820,14 @@ describe('§29 (Mode-2 × EpiInf) — dated stochastic-epidemic×strict chain (R
     return { root, times, rates };
   }
   const VARIANTS = [
-    { label: 'sampled', fixed: false },
+    { label: 'sampled', fixed: false, rho: 0, subSteps: -1 },
     // The UNSAMPLED dispatch branch (epiinfTermFixed-equivalent: density + rootAge-Exp, no Re/δ priors),
     // exercised via node/clock moves whose logHR recomputes the fixed-branch density (no EpiInf slides).
-    { label: 'fixed-term (unsampled)', fixed: true },
+    { label: 'fixed-term (unsampled)', fixed: true, rho: 0, subSteps: -1 },
+    // ρ∈(0,1) with EXTANT tips (age 0 ⇒ extant when ρ>0) + serial tips: exercises the EpiInf-specific
+    // n_extant·ln(ρ) prefactor + E(0)=1−ρ trajectory + survival conditioning, AND a non-default subSteps=50
+    // (bit-checked vs TS) — closing the ρ∈(0,1) + non-default-subSteps EpiInf review test-gaps.
+    { label: 'ρ=0.4 extant + subSteps=50', fixed: false, rho: 0.4, subSteps: 50 },
   ];
   for (const V of VARIANTS) {
   for (const cse of CASES) {
@@ -5854,8 +5858,8 @@ describe('§29 (Mode-2 × EpiInf) — dated stochastic-epidemic×strict chain (R
         resumeExtra: slots,
         priorTerms: [
           V.fixed
-            ? epiinfTermFixed(RE0, DELTA0, S0, { samplingFraction: 0, conditionOnSampling: true, rootAgePriorRate: ROOT_RATE })
-            : epiinfTerm({ samplingFraction: 0, conditionOnSampling: true, rePriorLogMean: RE_LM, rePriorLogSd: RE_LSD, deltaPriorRate: DELTA_RATE, rootAgePriorRate: ROOT_RATE, initialRe: RE0, initialDelta: DELTA0, initialS: S0, initialSigma: SLIDE_SIGMA, reWeight: 1, deltaWeight: 1, sWeight: 1 }),
+            ? epiinfTermFixed(RE0, DELTA0, S0, { samplingFraction: V.rho, conditionOnSampling: true, rootAgePriorRate: ROOT_RATE, subSteps: V.subSteps === -1 ? undefined : V.subSteps })
+            : epiinfTerm({ samplingFraction: V.rho, conditionOnSampling: true, rePriorLogMean: RE_LM, rePriorLogSd: RE_LSD, deltaPriorRate: DELTA_RATE, rootAgePriorRate: ROOT_RATE, initialRe: RE0, initialDelta: DELTA0, initialS: S0, initialSigma: SLIDE_SIGMA, reWeight: 1, deltaWeight: 1, sWeight: 1, subSteps: V.subSteps === -1 ? undefined : V.subSteps }),
           strictClockTerm({ logMean: M, logSd: SIGMA }), moves,
         ],
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -5872,7 +5876,7 @@ describe('§29 (Mode-2 × EpiInf) — dated stochastic-epidemic×strict chain (R
         time_log_scale_bound: D, ud_log_scale_bound: D, ucln: false,
         tree_prior_kind: 'epiinf',
         epiinf_re: RE0, epiinf_delta: DELTA0, epiinf_s: S0, sample_epiinf: !V.fixed,
-        epiinf_rho: 0, epiinf_condition_on_sampling: true, epiinf_substeps: -1,
+        epiinf_rho: V.rho, epiinf_condition_on_sampling: true, epiinf_substeps: V.subSteps,
         epiinf_re_log_mean: RE_LM, epiinf_re_log_sd: RE_LSD, epiinf_delta_prior_rate: DELTA_RATE,
         epiinf_root_age_prior_rate: ROOT_RATE, epiinf_slide_sigma: SLIDE_SIGMA,
         w_epiinf_re_slide: V.fixed ? 0 : 1, w_epiinf_delta_slide: V.fixed ? 0 : 1, w_epiinf_s_slide: V.fixed ? 0 : 1,
