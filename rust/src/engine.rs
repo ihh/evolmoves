@@ -1213,6 +1213,103 @@ pub fn parse_raser_model_json(s: &str) -> Option<RaserModel> {
     serde_json::from_str::<RaserModelWire>(s).ok().map(|w| w.to_raser_model())
 }
 
+/// MutSel (mutation-selection) codon substitution sampler state (`--sample-mutsel`).  Owns a
+/// length-`dim` scaled-fitness vector (`dim`=20 AA [default] or 61 codon; one coordinate is the FIXED
+/// reference held at its initial value, the rest are the `free_indices`) + optionally κ (ts/tv) — the
+/// resident `q`/`pi` are DERIVED from them + the FIXED `nuc_freqs` via `crate::codon::build_mutsel_*`.
+/// SAME 61-codon alphabet as GY94 (no compound alphabet ⇒ composes with align/topology, unlike RASER).
+/// Two DIVERGENCES from [`Gy94Model`]: (a) the fitness is a VECTOR ⇒ fitnessSlide picks a random free
+/// index (an rng draw) then an ADDITIVE Gaussian step (logHR=0); (b) `pi ∝ (∏φ)·e^{F}` CHANGES with F
+/// ⇒ a fitnessSlide accept rebuilds BOTH `q` and `pi` (a κ-slide rebuilds only `q` — π is κ-independent).
+/// Mutually exclusive with `gtr`/`gy94`/`raser`.  NOT `Copy` (Vec fields).
+#[derive(Clone)]
+pub struct MutSelModel {
+    pub fitness: Vec<f64>,        // scaled fitness (len 20 aa / 61 codon; reference held fixed)
+    pub free_indices: Vec<usize>, // the sampled coordinates (reference excluded)
+    pub kappa: f64,               // current κ (mutated by kappaSlide on accept, if sample_kappa)
+    pub nuc_freqs: Vec<f64>,      // length-4 ACGT mutation freqs (FIXED)
+    pub codon_mode: bool,         // false ⇒ 20-AA fitness (build_mutsel_rate_matrix); true ⇒ 61-codon
+    pub sample_kappa: bool,
+    pub normalize: bool,
+    pub sigma_fitness: f64,       // additive-RW step σ (fitnessSlide; fixed at burnIn=0)
+    pub sigma_kappa: f64,         // multiplicative-RW step σ (kappaSlide; fixed at burnIn=0)
+    pub w_fitness: f64,           // fitnessSlide selection weight
+    pub w_kappa: f64,             // kappaSlide selection weight (only pooled when sample_kappa)
+    pub fitness_prior_sd: f64,    // zero-mean Gaussian prior SD per free fitness
+    pub kappa_shape: f64,         // κ ~ Gamma(shape, rate) prior
+    pub kappa_rate: f64,
+}
+
+impl MutSelModel {
+    /// The 61-codon MutSel generator + stationary at the given fitness/κ (mode-appropriate builder).
+    fn build_q(&self, fitness: &[f64], kappa: f64) -> (Vec<f64>, Vec<f64>) {
+        if self.codon_mode {
+            crate::codon::build_mutsel_rate_matrix_codon(fitness, kappa, &self.nuc_freqs, self.normalize)
+                .expect("engine: MutSel codon-level Q build")
+        } else {
+            crate::codon::build_mutsel_rate_matrix(fitness, kappa, &self.nuc_freqs, self.normalize)
+                .expect("engine: MutSel AA-level Q build")
+        }
+    }
+}
+
+/// `log N(x | 0, sd²)` with the full normaliser — byte-identical to TS `mutsel.ts logNormalZeroMean`
+/// (`−0.5·ln(2π·v) − x²/(2v)`, `v=sd²`; same libm ln on WASM via det-math).
+fn mutsel_log_normal_zero_mean(x: f64, sd: f64) -> f64 {
+    let v = sd * sd;
+    -0.5 * (2.0 * std::f64::consts::PI * v).dln() - (x * x) / (2.0 * v)
+}
+
+/// The FULL MutSel term prior `Σ_{k free} logN(F_k;0,sd) [+ logGammaPdf(κ) when sample_kappa]`, in the
+/// free-index-then-κ order of TS `mutSelPrior.logProb` (the free indices in their stored order).
+fn mutsel_scalar_prior(fitness: &[f64], free_indices: &[usize], sd: f64, kappa: f64, k_sh: f64, k_rt: f64, sample_kappa: bool) -> f64 {
+    let mut lp = 0.0f64;
+    for &k in free_indices {
+        lp += mutsel_log_normal_zero_mean(fitness[k], sd);
+    }
+    if sample_kappa {
+        lp += crate::block_gibbs::log_gamma_pdf(kappa, k_sh, k_rt);
+    }
+    lp
+}
+
+/// JSON wire form of the MutSel config at the wasm boundary.  Empty string ⇒ `None`.
+#[derive(serde::Deserialize)]
+pub struct MutSelModelWire {
+    pub fitness: Vec<f64>,
+    pub free_indices: Vec<usize>,
+    pub kappa: f64,
+    pub nuc_freqs: Vec<f64>,
+    pub codon_mode: bool,
+    pub sample_kappa: bool,
+    pub normalize: bool,
+    pub sigma_fitness: f64,
+    pub sigma_kappa: f64,
+    pub w_fitness: f64,
+    pub w_kappa: f64,
+    pub fitness_prior_sd: f64,
+    pub kappa_shape: f64,
+    pub kappa_rate: f64,
+}
+impl MutSelModelWire {
+    pub fn to_mutsel_model(self) -> MutSelModel {
+        MutSelModel {
+            fitness: self.fitness, free_indices: self.free_indices, kappa: self.kappa, nuc_freqs: self.nuc_freqs,
+            codon_mode: self.codon_mode, sample_kappa: self.sample_kappa, normalize: self.normalize,
+            sigma_fitness: self.sigma_fitness, sigma_kappa: self.sigma_kappa, w_fitness: self.w_fitness, w_kappa: self.w_kappa,
+            fitness_prior_sd: self.fitness_prior_sd, kappa_shape: self.kappa_shape, kappa_rate: self.kappa_rate,
+        }
+    }
+}
+
+/// Parse the wasm MutSel JSON (`""` ⇒ `None`; malformed ⇒ also `None`).
+pub fn parse_mutsel_model_json(s: &str) -> Option<MutSelModel> {
+    if s.is_empty() {
+        return None;
+    }
+    serde_json::from_str::<MutSelModelWire>(s).ok().map(|w| w.to_mutsel_model())
+}
+
 // ============================================================================
 // Mode-2 (dated time-tree) — FOUNDATION increment (task #29).
 //
@@ -8787,6 +8884,17 @@ pub fn raser_logsub_from_data(d: &HistoryData, base_q: &[f64], base_pi: &[f64], 
     log_sub_history_mix(&History::from_data(d), &cq, &cpi, MixtureCfg::trivial(), &obs)
 }
 
+/// Value-gate entry (MutSel Inc-a): the MutSel substitution-factor override score = the ordinary
+/// per-column Felsenstein over the 61-codon MutSel generator (built from the length-20 AA `fitness` +
+/// κ + `nuc_freqs`), for a bit-identity check vs the TS `mutSelPrior` `subOverride` (`computeLogSub`).
+/// Same 61-codon alphabet as GY94 (no compound alphabet ⇒ the default per-state broadcast obs table).
+pub fn mutsel_logsub_from_data(d: &HistoryData, fitness: &[f64], kappa: f64, nuc_freqs: &[f64], normalize: bool) -> f64 {
+    match crate::codon::build_mutsel_rate_matrix(fitness, kappa, nuc_freqs, normalize) {
+        Ok((q, pi)) => log_sub_history_mix(&History::from_data(d), &q, &pi, MixtureCfg::trivial(), &ObsTable::default()),
+        Err(_) => f64::NAN,
+    }
+}
+
 // ---------------------------------------------------------------------------
 // P2 slice 1b — MT19937-driven branch-length-slide chain, run ENTIRELY in the
 // Rust engine (RNG + move + full target logL + accept), so the boundary is
@@ -10599,6 +10707,9 @@ pub struct MoveChainOut {
     /// The final resident RASER `(nu, alpha)` (mutated by nuSlide/alphaSlide; `None` when the RASER
     /// sampler is off) — for parity vs the runner's `raser.nu` / `raser.gammaAlpha` slots.
     pub final_raser: Option<(f64, f64)>,
+    /// The final resident MutSel `(fitness vector, kappa)` (mutated by fitnessSlide/kappaSlide; `None`
+    /// when the MutSel sampler is off) — for parity vs the runner's `mutsel.fitness` / `mutsel.kappa`.
+    pub final_mutsel: Option<(Vec<f64>, f64)>,
     /// The final resident sequences (node → residues) and topology edges, both sorted — for
     /// final-state parity vs the runner's history (sequence content + tree structure).
     pub final_seqs: Vec<(Node, Vec<u32>)>,
@@ -10716,6 +10827,11 @@ pub struct EngineState {
     /// `None` ⇒ pre-RASER.  Mutually exclusive with `gtr`/`gy94`.  RASER × align/topology moves is
     /// DEFERRED-BY-NAME (the A-alphabet proposal vs m·A target dual obs-table) — guarded off in `new`.
     raser: Option<RaserModel>,
+    /// MutSel codon sampler (`--sample-mutsel`).  `Some` ⇒ the resident `q`/`pi` are DERIVED from the
+    /// fitness vector + κ + fixed `nuc_freqs` (a fitnessSlide rebuilds BOTH q and pi — π depends on the
+    /// fitness; a κ-slide rebuilds only q).  Same 61-codon alphabet as GY94 ⇒ composes with align/
+    /// topology (NO obs-table change).  `None` ⇒ pre-MutSel.  Mutually exclusive with `gtr`/`gy94`/`raser`.
+    mutsel: Option<MutSelModel>,
     /// IUPAC / gaps-as-missing observation table (CSR): expands a leaf observed symbol to the SET of
     /// augmented states it lights up in the Felsenstein peel.  EMPTY (`ObsTable::default()`) ⇒ the
     /// exact-symbol broadcast (single-state per class) ⇒ byte-identical to the pre-IUPAC engine.  Passed
@@ -10743,9 +10859,10 @@ impl EngineState {
         indel_off: bool,
         mixfrag: Option<crate::mixfrag::MixFragMixture>,
         raser: Option<RaserModel>,
+        mutsel: Option<MutSelModel>,
     ) -> Self {
-        let n_sub_owners = [gtr.is_some(), gy94.is_some(), raser.is_some()].iter().filter(|&&b| b).count();
-        assert!(n_sub_owners <= 1, "engine: gtr / gy94 / raser are mutually exclusive (all own the substitution generator)");
+        let n_sub_owners = [gtr.is_some(), gy94.is_some(), raser.is_some(), mutsel.is_some()].iter().filter(|&&b| b).count();
+        assert!(n_sub_owners <= 1, "engine: gtr / gy94 / raser / mutsel are mutually exclusive (all own the substitution generator)");
         if raser.is_some() {
             // RASER × align/topology is DEFERRED-BY-NAME: those moves score their PROPOSAL emission at the
             // A-alphabet base (a factorOverride, see [[align-proposal-base-vs-current-sub]]) while the
@@ -10757,6 +10874,18 @@ impl EngineState {
                 "engine: RASER × align/topology moves not yet wired (compound-alphabet proposal obs-table) — deferred-by-name (rust-port-raser-port-spec §3b). Use treeScale/branchSlide/nuSlide/alphaSlide."
             );
             assert!(sub.mix.is_trivial(), "engine: RASER owns the substitution factor — sub.mix must be trivial (the m rate classes are IN the compound; a +Γ sub-mixture would double-count)");
+        }
+        if mutsel.is_some() {
+            // MutSel × align/topology is DEFERRED-BY-NAME (Inc-c): the reattach/nni WEIGHT fast path
+            // (use_fast_logsub over the base scorer_q) must be disabled for a factorOverride, needing a
+            // mutsel signal threaded into the move fns (like GY94's gy94 param).  A loud guard until then;
+            // the basic chain (treeScale/branchSlide/fitnessSlide/kappaSlide) is bit-identical.
+            assert!(
+                w_align_branch == 0.0 && w_align_node == 0.0 && w_align_subtree == 0.0
+                    && w_prune_graft == 0.0 && w_reattach_mtm == 0.0 && w_nni == 0.0 && w_nnia == 0.0,
+                "engine: MutSel × align/topology moves not yet wired (the factorOverride reattach/nni fast-path gate + proposal base-sub threading) — deferred-by-name (Inc-c). Use treeScale/branchSlide/fitnessSlide/kappaSlide."
+            );
+            assert!(sub.mix.is_trivial(), "engine: MutSel owns the substitution factor — sub.mix must be trivial");
         }
         let mut history = History::from_data(d);
         // Mode-2 (dated): branch lengths are DERIVED from node ages × clock rates (the source of
@@ -10780,6 +10909,8 @@ impl EngineState {
         // stationary (fixed).
         let (q_res, pi_res): (Vec<f64>, Vec<f64>) = if let Some(rs) = &raser {
             rs.compound()
+        } else if let Some(ms) = &mutsel {
+            ms.build_q(&ms.fitness, ms.kappa)
         } else {
             match (&gtr, &gy94) {
                 (Some(gm), _) => (crate::block_gibbs::build_gtr_q(&gm.exch, &gm.freq, gm.normalize), gm.freq.clone()),
@@ -10843,6 +10974,7 @@ impl EngineState {
             gtr,
             gy94,
             raser,
+            mutsel,
             obs_table,
             mode2,
         }
@@ -11011,7 +11143,7 @@ impl EngineState {
     /// indel slides read the per-axis adaptive `indel_sigma`; [`Self::step`] does the window/adapt.
     fn run_move(&mut self) -> (u8, f64, bool) {
         let EngineState {
-            history, rng, q, pi, scorer_q, scorer_pi, lambda, mu, r, cur_ll, log_scale_bound, w_tree_scale, w_branch_slide, bl_prior_rate, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, w_reattach_mtm, reattach_k, pendant_sigma, attach_likelihood, w_nni, w_nnia, realign_only_when_necessary, indel_off, mixfrag, caps, indel_sigma, iter: _, indel_window: _, sub, gtr, gy94, raser, obs_table, mode2,
+            history, rng, q, pi, scorer_q, scorer_pi, lambda, mu, r, cur_ll, log_scale_bound, w_tree_scale, w_branch_slide, bl_prior_rate, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, w_reattach_mtm, reattach_k, pendant_sigma, attach_likelihood, w_nni, w_nnia, realign_only_when_necessary, indel_off, mixfrag, caps, indel_sigma, iter: _, indel_window: _, sub, gtr, gy94, raser, mutsel, obs_table, mode2,
         } = self;
         let caps = *caps;
         let (reattach_k, pendant_sigma) = (*reattach_k, *pendant_sigma);
@@ -11051,6 +11183,13 @@ impl EngineState {
             Some(rs) => (true, rs.w_nu, if rs.sample_alpha { rs.w_alpha } else { 0.0 }, rs.sample_alpha),
             None => (false, 0.0, 0.0, false),
         };
+        // MutSel term-ops (`--sample-mutsel`, mutually exclusive with GY94/GTR/RASER): fitnessSlide (pool
+        // order FIRST — the mutsel term's operator[0]) then kappaSlide (only when sample_kappa).  Codes
+        // 63 (fitnessSlide) / 64 (kappaSlide).
+        let (has_mutsel, w_fit_m, w_kappa_m, sample_kappa_m) = match mutsel {
+            Some(ms) => (true, ms.w_fitness, if ms.sample_kappa { ms.w_kappa } else { 0.0 }, ms.sample_kappa),
+            None => (false, 0.0, 0.0, false),
+        };
         // The CURRENT GY94 prior args (Copy) — reused by every arm whose ω/κ are unchanged (indel/+I/+Γ/
         // treeScale/branchSlide + the topology weight sites); the ω/κ arms build their own cur/new tuples.
         let gy94_args: Gy94PriorArgs = gy94
@@ -11063,7 +11202,7 @@ impl EngineState {
         // CURRENT resident generator (`q`, rebuilt on accept).  Hence the proposal scorer = base for a
         // GY94 override, else current.  (The TARGET `new_ll` inside each move always uses the current `q`.)
         // For DNA/protein/base and +Γ (base generator not sampled) `scorer_q == q`, so this is a no-op there.
-        let (prop_q, prop_pi): (&[f64], &[f64]) = if gy94.is_some() { (scorer_q, scorer_pi) } else { (q, pi) };
+        let (prop_q, prop_pi): (&[f64], &[f64]) = if gy94.is_some() || mutsel.is_some() { (scorer_q, scorer_pi) } else { (q, pi) };
         // §A0 Seam 1b: the resident indel factor threaded into the Electric-Monk move-path (pruneGraft/nni
         // targets + the prune_graft_forward weight + treeScale/branchSlide via apply_score_accept), so Inc 1
         // can flip it to ConstantZero.  Holds COPIES of the resident λ/μ/r (== the `r_frag` threaded verbatim
@@ -11102,7 +11241,7 @@ impl EngineState {
         // first, then alignBranch (wAB), alignNode (wAN), pruneGraft (wPG), treeScale (wTS), branchSlide
         // (wBS), reattachMtm (wSPM — after wBS per the runner's selectMove), term-ops (indel κ/rate/r,
         // then the +I pInvSlide + +Γ alphaSlide, then GTR exch/freq, then GY94 ω/κ, in term-declaration order).
-        let total = *w_align_subtree + *w_align_branch + *w_align_node + *w_prune_graft + w_nnia + w_nni + *w_tree_scale + *w_branch_slide + *w_reattach_mtm + w_kappa + w_rate + w_r + w_pinv + w_alpha + w_exch + w_freq + w_omega + w_kappa_gy + w_nu_r + w_alpha_r + m2_tree_prior_w + m2_node_height + m2_times_scaling + m2_root_height + m2_up_down + m2_clock_slide + m2_clock_swap + m2_tip_date + m2_tvsm + m2_tvs;
+        let total = *w_align_subtree + *w_align_branch + *w_align_node + *w_prune_graft + w_nnia + w_nni + *w_tree_scale + *w_branch_slide + *w_reattach_mtm + w_kappa + w_rate + w_r + w_pinv + w_alpha + w_exch + w_freq + w_omega + w_kappa_gy + w_nu_r + w_alpha_r + w_fit_m + w_kappa_m + m2_tree_prior_w + m2_node_height + m2_times_scaling + m2_root_height + m2_up_down + m2_clock_slide + m2_clock_swap + m2_tip_date + m2_tvsm + m2_tvs;
         let sel = rng.random() * total;
         let mut acc_w = *w_align_subtree;
         if sel < acc_w {
@@ -11228,6 +11367,14 @@ impl EngineState {
             term_axes.push((59, w_nu_r));
             if sample_alpha_r {
                 term_axes.push((60, w_alpha_r));
+            }
+        }
+        if has_mutsel {
+            // fitnessSlide(63) BEFORE kappaSlide(64) — the mutsel term's operator[0]/[1] order (mutually
+            // exclusive with GY94/GTR/RASER, so pooling after them is harmless — none co-occur).
+            term_axes.push((63, w_fit_m));
+            if sample_kappa_m {
+                term_axes.push((64, w_kappa_m));
             }
         }
         if let Some(m2) = mode2.as_ref() {
@@ -11567,6 +11714,60 @@ impl EngineState {
                     *cur_ll = new_ll;
                 }
                 (60, log_accept, accepted)
+            }
+            63 => {
+                // fitnessSlide (mutsel MutSelFitnessSlideOperator): pick a uniformly random FREE index
+                // (ONE rng draw: `free[min(len-1, floor(rng·len))]`), then an ADDITIVE Gaussian step
+                // `F_k += σ·z` (op logHR=0, symmetric).  The rng ORDER is index-pick THEN Box-Muller
+                // (u1 then u2 inside sample_normal) — EXACTLY TS.  σ FIXED (adapt burn-in-only ⇒ never at
+                // burnIn=0), ln→exp round-trip.  π ∝ (∏φ)·e^{F} DEPENDS on F ⇒ rebuild BOTH q AND pi.
+                let ms = mutsel.as_mut().unwrap();
+                let len = ms.free_indices.len();
+                let idx_draw = rng.random();
+                let sel = ((idx_draw * len as f64).floor() as usize).min(len - 1);
+                let k = ms.free_indices[sel];
+                let z = sample_normal(rng);
+                let sigma = ms.sigma_fitness.dln().dexp();
+                let mut new_fitness = ms.fitness.clone();
+                new_fitness[k] = ms.fitness[k] + sigma * z;
+                let (q_prime, pi_prime) = ms.build_q(&new_fitness, ms.kappa);
+                let new_ll = engine_likelihood(history, &SubFactor::Folded { q: &q_prime, pi: &pi_prime, mix: sub_snap.mix }, &indel_factor, obs_table);
+                let cur_prior = mutsel_scalar_prior(&ms.fitness, &ms.free_indices, ms.fitness_prior_sd, ms.kappa, ms.kappa_shape, ms.kappa_rate, ms.sample_kappa);
+                let new_prior = mutsel_scalar_prior(&new_fitness, &ms.free_indices, ms.fitness_prior_sd, ms.kappa, ms.kappa_shape, ms.kappa_rate, ms.sample_kappa);
+                let log_accept = (new_ll - *cur_ll) + (new_prior - cur_prior); // op logHR 0 (additive symmetric)
+                let accept_draw = rng.random().dln();
+                let accepted = accept_draw < log_accept && respects_length_cap(history, &caps);
+                if accepted {
+                    ms.fitness = new_fitness;
+                    *q = q_prime;
+                    *pi = pi_prime; // π changes with the fitness (UNLIKE GY94)
+                    *cur_ll = new_ll;
+                }
+                (63, log_accept, accepted)
+            }
+            64 => {
+                // kappaSlide (mutsel MutSelKappaSlideOperator): multiplicative log-space RW κ'=κ·exp(σ·z);
+                // op logHR = ln(κ')−ln(κ).  π ∝ (∏φ)·e^{F} is κ-INDEPENDENT ⇒ reuse the resident `pi`
+                // (build recomputes the SAME π); rebuild only `q`.  σ FIXED, ln→exp round-trip.
+                let ms = mutsel.as_mut().unwrap();
+                let cur_kappa = ms.kappa;
+                let sigma = ms.sigma_kappa.dln().dexp();
+                let z = sample_normal(rng);
+                let new_kappa = cur_kappa * (sigma * z).dexp();
+                let op_log_hr = new_kappa.dln() - cur_kappa.dln();
+                let (q_prime, _pi_prime) = ms.build_q(&ms.fitness, new_kappa);
+                let new_ll = engine_likelihood(history, &SubFactor::Folded { q: &q_prime, pi, mix: sub_snap.mix }, &indel_factor, obs_table);
+                let cur_prior = mutsel_scalar_prior(&ms.fitness, &ms.free_indices, ms.fitness_prior_sd, cur_kappa, ms.kappa_shape, ms.kappa_rate, ms.sample_kappa);
+                let new_prior = mutsel_scalar_prior(&ms.fitness, &ms.free_indices, ms.fitness_prior_sd, new_kappa, ms.kappa_shape, ms.kappa_rate, ms.sample_kappa);
+                let log_accept = op_log_hr + (new_ll - *cur_ll) + (new_prior - cur_prior);
+                let accept_draw = rng.random().dln();
+                let accepted = accept_draw < log_accept && respects_length_cap(history, &caps);
+                if accepted {
+                    ms.kappa = new_kappa;
+                    *q = q_prime;
+                    *cur_ll = new_ll;
+                }
+                (64, log_accept, accepted)
             }
             18 => {
                 // coalescent.NeGibbs (ts/timetree/coalescent.ts NeGibbsOperator): kind:'gibbs' — draws
@@ -12458,8 +12659,9 @@ pub fn engine_move_chain(
     indel_off: bool,
     mixfrag: Option<crate::mixfrag::MixFragMixture>,
     raser: Option<RaserModel>,
+    mutsel: Option<MutSelModel>,
 ) -> MoveChainOut {
-    let mut s = EngineState::new(d, q_row_major, pi, lambda, mu, r, seed, log_scale_bound, w_tree_scale, w_branch_slide, bl_prior_rate, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, max_internal_seq_len_ratio, max_seq_length, max_branch_length, w_reattach_mtm, reattach_k, pendant_sigma, attach_likelihood, w_nni, w_nnia, realign_only_when_necessary, sub, gtr, gy94, obs_table, mode2, indel_off, mixfrag, raser);
+    let mut s = EngineState::new(d, q_row_major, pi, lambda, mu, r, seed, log_scale_bound, w_tree_scale, w_branch_slide, bl_prior_rate, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, max_internal_seq_len_ratio, max_seq_length, max_branch_length, w_reattach_mtm, reattach_k, pendant_sigma, attach_likelihood, w_nni, w_nnia, realign_only_when_necessary, sub, gtr, gy94, obs_table, mode2, indel_off, mixfrag, raser, mutsel);
     let mut trace = Vec::with_capacity(n);
     for _ in 0..n {
         let (move_type, log_hr, accepted) = s.step();
@@ -12478,6 +12680,7 @@ pub fn engine_move_chain(
     let final_gtr = s.gtr.as_ref().map(|gm| (gm.exch.clone(), gm.freq.clone()));
     let final_gy94 = s.gy94.as_ref().map(|gy| (gy.omega, gy.kappa));
     let final_raser = s.raser.as_ref().map(|rs| (rs.nu, rs.alpha));
+    let final_mutsel = s.mutsel.as_ref().map(|ms| (ms.fitness.clone(), ms.kappa));
     let mut final_seqs: Vec<(Node, Vec<u32>)> = s.history.seqs.iter().map(|(&n, v)| (n, v.clone())).collect();
     final_seqs.sort_unstable_by_key(|&(n, _)| n);
     let mut final_edges: Vec<[Node; 2]> = s.history.tree.iter().map(|&bk| { let (a, b) = parse_branch(bk); [a, b] }).collect();
@@ -12496,7 +12699,7 @@ pub fn engine_move_chain(
         Some(m2) => { let mut v: Vec<Node> = m2.sampled_ancestors.iter().copied().collect(); v.sort_unstable(); v }
         None => Vec::new(),
     };
-    MoveChainOut { trace, final_branch_lengths: s.branch_lengths_sorted(), final_indel_rates: [s.lambda, s.mu, s.r], final_pairwise, final_sub_mix: [s.sub.mix.p_inv, s.sub.mix.gamma_alpha], final_gtr, final_gy94, final_raser, final_seqs, final_edges, final_node_times, final_clock_rates, final_ne, final_tree_prior_params, final_sampled_ancestors }
+    MoveChainOut { trace, final_branch_lengths: s.branch_lengths_sorted(), final_indel_rates: [s.lambda, s.mu, s.r], final_pairwise, final_sub_mix: [s.sub.mix.p_inv, s.sub.mix.gamma_alpha], final_gtr, final_gy94, final_raser, final_mutsel, final_seqs, final_edges, final_node_times, final_clock_rates, final_ne, final_tree_prior_params, final_sampled_ancestors }
 }
 
 #[cfg(test)]
@@ -12680,7 +12883,7 @@ mod tests {
             }
         }
         let pi = vec![0.25; a];
-        let out = engine_move_chain(&d, &q, &pi, 0.05, 0.06, 0.4, 999, 200, 1.0, 1.0, 0.1, None, None, 0.0, 0.0, 0.0, 0.5, 0.0, f64::INFINITY, f64::INFINITY, f64::INFINITY, 0.0, 4, 1.0, None, 0.0, 0.0, true, SubModel::none(), None, None, ObsTable::default(), None, false, None, None);
+        let out = engine_move_chain(&d, &q, &pi, 0.05, 0.06, 0.4, 999, 200, 1.0, 1.0, 0.1, None, None, 0.0, 0.0, 0.0, 0.5, 0.0, f64::INFINITY, f64::INFINITY, f64::INFINITY, 0.0, 4, 1.0, None, 0.0, 0.0, true, SubModel::none(), None, None, ObsTable::default(), None, false, None, None, None);
         assert_eq!(out.trace.len(), 200);
         let n_acc = out.trace.iter().filter(|t| t.accepted).count();
         assert!(n_acc > 0 && n_acc < 200, "trajectory should accept AND reject (got {n_acc}/200)");
@@ -12694,7 +12897,7 @@ mod tests {
         // With an Exp(rate) per-branch length prior the chain still runs a valid native
         // trajectory (the prior shortens branches ⇒ a different accept path), and the
         // prior term is exactly `Σ_b [ln(rate) − rate·ℓ_b]`.
-        let out_bl = engine_move_chain(&d, &q, &pi, 0.05, 0.06, 0.4, 999, 200, 1.0, 1.0, 0.1, Some(10.0), None, 0.0, 0.0, 0.0, 0.5, 0.0, f64::INFINITY, f64::INFINITY, f64::INFINITY, 0.0, 4, 1.0, None, 0.0, 0.0, true, SubModel::none(), None, None, ObsTable::default(), None, false, None, None);
+        let out_bl = engine_move_chain(&d, &q, &pi, 0.05, 0.06, 0.4, 999, 200, 1.0, 1.0, 0.1, Some(10.0), None, 0.0, 0.0, 0.0, 0.5, 0.0, f64::INFINITY, f64::INFINITY, f64::INFINITY, 0.0, 4, 1.0, None, 0.0, 0.0, true, SubModel::none(), None, None, ObsTable::default(), None, false, None, None, None);
         let n_acc_bl = out_bl.trace.iter().filter(|t| t.accepted).count();
         assert!(n_acc_bl > 0 && n_acc_bl < 200, "bl-prior trajectory degenerate ({n_acc_bl}/200)");
         for &(_, _, l) in &out_bl.final_branch_lengths {
@@ -12734,7 +12937,7 @@ mod tests {
         let pi = vec![0.25; a];
         let indel = Some(IndelMoveCfg { h: 1.0, w_kappa: 1.0, w_rate: 1.0, w_r: 1.0 });
         // λ<μ start (κ=0.8), so the prior support is satisfied at init.
-        let out = engine_move_chain(&d, &q, &pi, 0.08, 0.10, 0.4, 314, 300, 1.0, 1.0, 0.1, None, indel, 0.0, 0.0, 0.0, 0.5, 0.0, f64::INFINITY, f64::INFINITY, f64::INFINITY, 0.0, 4, 1.0, None, 0.0, 0.0, true, SubModel::none(), None, None, ObsTable::default(), None, false, None, None);
+        let out = engine_move_chain(&d, &q, &pi, 0.08, 0.10, 0.4, 314, 300, 1.0, 1.0, 0.1, None, indel, 0.0, 0.0, 0.0, 0.5, 0.0, f64::INFINITY, f64::INFINITY, f64::INFINITY, 0.0, 4, 1.0, None, 0.0, 0.0, true, SubModel::none(), None, None, ObsTable::default(), None, false, None, None, None);
         assert_eq!(out.trace.len(), 300);
         // all five move types are reachable; the three indel axes actually fired.
         for mt in [2u8, 3, 4] {
@@ -12781,7 +12984,7 @@ mod tests {
         }
         let pi = vec![0.25; a];
         // w_align_branch = 1, all other move weights 0 ⇒ every step is alignBranch.
-        let out = engine_move_chain(&d, &q, &pi, 0.05, 0.06, 0.4, 424242, 150, 0.0, 0.0, 0.1, None, None, 1.0, 0.0, 0.0, 0.5, 0.0, f64::INFINITY, f64::INFINITY, f64::INFINITY, 0.0, 4, 1.0, None, 0.0, 0.0, true, SubModel::none(), None, None, ObsTable::default(), None, false, None, None);
+        let out = engine_move_chain(&d, &q, &pi, 0.05, 0.06, 0.4, 424242, 150, 0.0, 0.0, 0.1, None, None, 1.0, 0.0, 0.0, 0.5, 0.0, f64::INFINITY, f64::INFINITY, f64::INFINITY, 0.0, 4, 1.0, None, 0.0, 0.0, true, SubModel::none(), None, None, ObsTable::default(), None, false, None, None, None);
         assert_eq!(out.trace.len(), 150);
         assert!(out.trace.iter().all(|t| t.move_type == 5), "not all alignBranch");
         let n_acc = out.trace.iter().filter(|t| t.accepted).count();

@@ -9,6 +9,7 @@
 //! is byte-identical to the TS so the codon likelihood + ω/κ moves are bit-identical to `runMCMC`.
 
 use std::sync::OnceLock;
+use crate::detm::DetMath;
 
 /// The 61 sense codons of the standard genetic code, in the KGH07 (`ECMrest.dat`) ordering — verbatim
 /// from `ts/substmodels/codon.ts` `STANDARD_CODON_ORDER`.  The three stops (TAA, TAG, TGA) are excluded.
@@ -50,12 +51,16 @@ fn amino_acid_of(codon: &[u8; 3]) -> Option<u8> {
     Some(AAS_TCAG[k])
 }
 
-/// Per-ordered-pair Goldman-Yang connectivity (port of TS `CodonPairInfo`).
+/// Per-ordered-pair Goldman-Yang connectivity (port of TS `CodonPairInfo`).  `target_nuc_idx` is the
+/// φ-index (ACGT order, A=0) of the CHANGED target nucleotide `b` in codon `j` — used by MutSel
+/// (`Q_ij ∝ φ_b`), not by GY94 (`Q_ij ∝ π_j`); `-1` when `!connected`.  Additive to the GY94 fields
+/// (GY94's build ignores it), so the single shared `codon_connectivity()` table serves both models.
 #[derive(Clone, Copy)]
 pub struct CodonPairInfo {
     pub connected: bool,  // differ at exactly one nucleotide position
     pub transition: bool, // the single differing change is a transition (purine↔purine / pyrimidine↔pyrimidine)
     pub synonymous: bool, // the two codons translate to the same amino acid
+    pub target_nuc_idx: i8, // φ-index (ACGT) of the changed nt in j (MutSel); -1 when !connected
 }
 
 /// A purine↔purine (A,G) or pyrimidine↔pyrimidine (C,T) change is a transition (port of TS `isTransition`).
@@ -63,6 +68,42 @@ fn is_transition(a: u8, b: u8) -> bool {
     let purine = |n: u8| n == b'A' || n == b'G';
     let pyrimidine = |n: u8| n == b'C' || n == b'T';
     (purine(a) && purine(b)) || (pyrimidine(a) && pyrimidine(b))
+}
+
+/// Nucleotide → φ-index in ACGT order (A=0, C=1, G=2, T=3), matching TS `mutsel.ts NUC_INDEX`; `-1`
+/// on any non-ACGT base.  (Distinct from the TCAG grid `amino_acid_of` uses for the genetic code.)
+fn nuc_index_acgt(b: u8) -> i8 {
+    match b {
+        b'A' => 0,
+        b'C' => 1,
+        b'G' => 2,
+        b'T' => 3,
+        _ => -1,
+    }
+}
+
+/// The 20 standard amino acids in single-letter alphabetical order (TS `mutsel.ts AA_ORDER`) — the
+/// index order of the `mutsel.fitness` slot.
+pub const AA_ORDER: &[u8; 20] = b"ACDEFGHIKLMNPQRSTVWY";
+
+/// Amino-acid letter → its index into [`AA_ORDER`]; `None` if not one of the 20.
+fn aa_order_index(aa: u8) -> Option<usize> {
+    AA_ORDER.iter().position(|&x| x == aa)
+}
+
+/// Codon `i` (in [`STANDARD_CODON_ORDER`]) → the index into [`AA_ORDER`] of the amino acid it
+/// translates to (TS `mutsel.ts CODON_AA_INDEX`).  Built once; synonymous codons share an index.
+pub fn codon_aa_index() -> &'static [usize; N_SENSE_CODONS] {
+    static TABLE: OnceLock<[usize; N_SENSE_CODONS]> = OnceLock::new();
+    TABLE.get_or_init(|| {
+        let mut t = [0usize; N_SENSE_CODONS];
+        for (i, c) in STANDARD_CODON_ORDER.iter().enumerate() {
+            let b = c.as_bytes();
+            let aa = amino_acid_of(&[b[0], b[1], b[2]]).expect("sense codon");
+            t[i] = aa_order_index(aa).expect("sense-codon AA is one of the 20");
+        }
+        t
+    })
 }
 
 /// `CODON_CONNECTIVITY[i*61+j]` for the 61 sense codons in `STANDARD_CODON_ORDER` — built once from the
@@ -82,7 +123,7 @@ pub fn codon_connectivity() -> &'static [CodonPairInfo] {
             .collect();
         let aa: Vec<u8> = codons.iter().map(|c| amino_acid_of(c).expect("sense codon")).collect();
         let mut table = vec![
-            CodonPairInfo { connected: false, transition: false, synonymous: false };
+            CodonPairInfo { connected: false, transition: false, synonymous: false, target_nuc_idx: -1 };
             n * n
         ];
         for i in 0..n {
@@ -106,6 +147,7 @@ pub fn codon_connectivity() -> &'static [CodonPairInfo] {
                         connected: true,
                         transition: is_transition(diff_a, diff_b),
                         synonymous: aa[i] == aa[j],
+                        target_nuc_idx: nuc_index_acgt(diff_b),
                     };
                 }
             }
@@ -204,6 +246,160 @@ pub fn build_gy94_rate_matrix(
     Ok((q, pi))
 }
 
+// ===========================================================================
+// MutSel (mutation-selection) codon model — Halpern-Bruno (1998) / Yang-Nielsen
+// (2008) FMutSel.  Port of `ts/substmodels/mutsel.ts`.  Q_ij = φ_b·(ts?κ:1)·S(F_j−F_i)
+// for single-nt neighbours, reversible w.r.t. π_i ∝ (∏ φ)·e^{F_i} (61 sense codons).
+// The AA-level (20 fitnesses) is the synonymous-constant special case of the codon-level.
+// ===========================================================================
+
+/// The Halpern-Bruno mutation-selection fixation term `S(d)=d/(1−e^{−d})` with the removable
+/// singularity `S(0)=1`, the Taylor branch `1+d/2` for `|d|<1e-8`, and the det-math `expm1` form
+/// otherwise (`−expm1(−d)=1−e^{−d}`) — byte-identical to TS `fixationTerm` (same libm expm1 on WASM).
+pub fn fixation_term(d: f64) -> f64 {
+    if d == 0.0 {
+        return 1.0;
+    }
+    if d.abs() < 1e-8 {
+        return 1.0 + d / 2.0;
+    }
+    d / (-(-d).dexp_m1())
+}
+
+/// Broadcast a length-20 AA fitness vector to the length-61 per-codon fitness (each codon inherits
+/// its amino acid's fitness) — TS `codonFitnessFromAA`.  The AA level == codon level with synonymous
+/// codons sharing a fitness (the load-bearing reduction).
+pub fn codon_fitness_from_aa(aa_fitness: &[f64]) -> Vec<f64> {
+    assert_eq!(aa_fitness.len(), AA_ORDER.len(), "codon_fitness_from_aa: expected 20 AA fitnesses");
+    let idx = codon_aa_index();
+    (0..N_SENSE_CODONS).map(|i| aa_fitness[idx[i]]).collect()
+}
+
+/// Nucleotide mutation frequencies φ (length 4, ACGT) from a 61-codon equilibrium by marginalising
+/// each codon position, weighted by the codon equilibrium — TS `nucFreqsFromCodonEqm`.
+pub fn nuc_freqs_from_codon_eqm(codon_eqm: &[f64]) -> Result<Vec<f64>, String> {
+    if codon_eqm.len() != N_SENSE_CODONS {
+        return Err(format!("nuc_freqs_from_codon_eqm: expected {} codon freqs, got {}", N_SENSE_CODONS, codon_eqm.len()));
+    }
+    let mut counts = [0.0f64; 4];
+    let mut tot = 0.0f64;
+    for (i, c) in STANDARD_CODON_ORDER.iter().enumerate() {
+        let b = c.as_bytes();
+        for &nt in &b[0..3] {
+            counts[nuc_index_acgt(nt) as usize] += codon_eqm[i];
+            tot += codon_eqm[i];
+        }
+    }
+    if !(tot > 0.0) {
+        return Err("nuc_freqs_from_codon_eqm: codon equilibrium sums to a non-positive value".into());
+    }
+    Ok(counts.iter().map(|&x| x / tot).collect())
+}
+
+/// Build the 61-codon reversible MutSel `Q` + stationary `π` from a per-CODON scaled-fitness vector
+/// (length 61, `STANDARD_CODON_ORDER` order), κ (ts/tv), and nucleotide mutation freqs `nuc_freqs`
+/// (length 4, ACGT; need NOT be normalised).  Byte-identical port of TS `buildMutSelRateMatrixCodon`:
+/// the same pi-loop → mean-rate loop → normalise loop → ascending negative-diagonal float order.
+pub fn build_mutsel_rate_matrix_codon(
+    codon_fitness: &[f64],
+    kappa: f64,
+    nuc_freqs: &[f64],
+    normalize: bool,
+) -> Result<(Vec<f64>, Vec<f64>), String> {
+    let n = N_SENSE_CODONS;
+    if codon_fitness.len() != n {
+        return Err(format!("build_mutsel_rate_matrix_codon: expected {} codon fitnesses, got {}", n, codon_fitness.len()));
+    }
+    if nuc_freqs.len() != 4 {
+        return Err(format!("build_mutsel_rate_matrix_codon: expected 4 nucleotide frequencies (ACGT), got {}", nuc_freqs.len()));
+    }
+    if !(kappa >= 0.0) {
+        return Err(format!("build_mutsel_rate_matrix_codon: kappa must be >= 0 (got {kappa})"));
+    }
+    let nuc_sum: f64 = nuc_freqs.iter().sum();
+    if !(nuc_sum > 0.0) {
+        return Err("build_mutsel_rate_matrix_codon: nucleotide frequencies sum to a non-positive value".into());
+    }
+    let phi: Vec<f64> = nuc_freqs.iter().map(|&f| f / nuc_sum).collect();
+    let f = codon_fitness;
+
+    // Mutation-selection stationary π_i ∝ (∏_p φ_{i,p})·e^{F_i} (i ascending, matching TS).
+    let mut pi_un = vec![0.0f64; n];
+    let mut pi_z = 0.0f64;
+    for (i, c) in STANDARD_CODON_ORDER.iter().enumerate() {
+        let b = c.as_bytes();
+        let pi_mut = phi[nuc_index_acgt(b[0]) as usize] * phi[nuc_index_acgt(b[1]) as usize] * phi[nuc_index_acgt(b[2]) as usize];
+        let p = pi_mut * f[i].dexp();
+        pi_un[i] = p;
+        pi_z += p;
+    }
+    let pi: Vec<f64> = pi_un.iter().map(|&p| p / pi_z).collect();
+
+    let conn = codon_connectivity();
+    let mut q = vec![0.0f64; n * n];
+
+    // First pass: un-normalised off-diagonals + equilibrium mean rate (i-outer/j-inner, matching TS).
+    let mut mean_rate = 0.0f64;
+    for i in 0..n {
+        for j in 0..n {
+            if i == j {
+                continue;
+            }
+            let info = conn[i * n + j];
+            if !info.connected {
+                continue;
+            }
+            let mu = phi[info.target_nuc_idx as usize] * (if info.transition { kappa } else { 1.0 });
+            let rate = mu * fixation_term(f[j] - f[i]);
+            q[i * n + j] = rate;
+            mean_rate += pi[i] * rate;
+        }
+    }
+    // Second pass: normalised off-diagonals, `mu*fix*inv` recomputed exactly as TS (not `rate*inv`).
+    if normalize && mean_rate > 0.0 {
+        let inv = 1.0 / mean_rate;
+        for i in 0..n {
+            for j in 0..n {
+                if i == j {
+                    continue;
+                }
+                let info = conn[i * n + j];
+                if !info.connected {
+                    continue;
+                }
+                let mu = phi[info.target_nuc_idx as usize] * (if info.transition { kappa } else { 1.0 });
+                q[i * n + j] = mu * fixation_term(f[j] - f[i]) * inv;
+            }
+        }
+    }
+    // setNegativeDiagonal (ascending j).
+    for i in 0..n {
+        let mut diag = 0.0f64;
+        for j in 0..n {
+            if j != i {
+                diag -= q[i * n + j];
+            }
+        }
+        q[i * n + i] = diag;
+    }
+    Ok((q, pi))
+}
+
+/// Build the 61-codon MutSel `Q` + `π` from a length-20 AMINO-ACID fitness vector (AA_ORDER order) —
+/// the synonymous-neutral (swMutSel / FMutSel0) parameterisation.  `≡ build_mutsel_rate_matrix_codon
+/// (codon_fitness_from_aa(aa_fitness), …)` (byte-identical; the AA level is the special case).
+pub fn build_mutsel_rate_matrix(
+    aa_fitness: &[f64],
+    kappa: f64,
+    nuc_freqs: &[f64],
+    normalize: bool,
+) -> Result<(Vec<f64>, Vec<f64>), String> {
+    if aa_fitness.len() != AA_ORDER.len() {
+        return Err(format!("build_mutsel_rate_matrix: expected {} amino-acid fitnesses, got {}", AA_ORDER.len(), aa_fitness.len()));
+    }
+    build_mutsel_rate_matrix_codon(&codon_fitness_from_aa(aa_fitness), kappa, nuc_freqs, normalize)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -259,6 +455,74 @@ mod tests {
         let expected: f64 = (0..n).map(|i| -pi[i] * q[i * n + i]).sum();
         assert!((expected - 1.0).abs() < 1e-12, "unit rate {expected}");
         // rows sum to ~0.
+        for i in 0..n {
+            let rs: f64 = (0..n).map(|j| q[i * n + j]).sum();
+            assert!(rs.abs() < 1e-12, "row {i} sum {rs}");
+        }
+    }
+
+    #[test]
+    fn mutsel_fixation_term_branches() {
+        assert_eq!(fixation_term(0.0), 1.0);              // exact 1 at d=0
+        assert_eq!(fixation_term(1e-12), 1.0 + 1e-12 / 2.0); // Taylor branch
+        // S(d)/S(−d) == e^d (the Halpern-Bruno identity).
+        let d = 0.7;
+        assert!((fixation_term(d) / fixation_term(-d) - d.exp()).abs() < 1e-12);
+    }
+
+    #[test]
+    fn mutsel_aa_equals_codon_broadcast() {
+        // buildMutSelRateMatrix(aa) ≡ build...Codon(codonFitnessFromAA(aa)) BYTE-for-byte.
+        let aa: Vec<f64> = (0..20).map(|k| ((k as f64) * 0.13).sin() * 1.5).collect();
+        let nuc = vec![0.3, 0.2, 0.25, 0.25];
+        let (qa, pia) = build_mutsel_rate_matrix(&aa, 2.5, &nuc, true).unwrap();
+        let (qc, pic) = build_mutsel_rate_matrix_codon(&codon_fitness_from_aa(&aa), 2.5, &nuc, true).unwrap();
+        assert_eq!(qa, qc, "aa vs codon-broadcast Q must be byte-identical");
+        assert_eq!(pia, pic, "aa vs codon-broadcast π must be byte-identical");
+    }
+
+    #[test]
+    fn mutsel_flat_fitness_is_pure_mutation() {
+        // Flat fitness ⇒ every S=1 ⇒ Q_ij = φ_b·(ts?κ:1) (un-normalised); π = π^mut ∝ ∏φ.
+        let flat = vec![0.0f64; 20];
+        let nuc = vec![0.3, 0.2, 0.25, 0.25];
+        let (q, pi) = build_mutsel_rate_matrix(&flat, 3.0, &nuc, false).unwrap();
+        let n = N_SENSE_CODONS;
+        let phi = [0.3, 0.2, 0.25, 0.25];
+        let conn = codon_connectivity();
+        let mut max_dev = 0.0f64;
+        for i in 0..n {
+            for j in 0..n {
+                if i == j { continue; }
+                let info = conn[i * n + j];
+                let expect = if info.connected { phi[info.target_nuc_idx as usize] * (if info.transition { 3.0 } else { 1.0 }) } else { 0.0 };
+                max_dev = max_dev.max((q[i * n + j] - expect).abs());
+            }
+        }
+        assert!(max_dev < 1e-15, "flat-fitness Q not the pure mutation matrix: dev {max_dev}");
+        // π^mut ∝ ∏φ.
+        let c0 = STANDARD_CODON_ORDER[0].as_bytes();
+        let pimut0 = phi[nuc_index_acgt(c0[0]) as usize] * phi[nuc_index_acgt(c0[1]) as usize] * phi[nuc_index_acgt(c0[2]) as usize];
+        let mut z = 0.0f64;
+        for c in STANDARD_CODON_ORDER.iter() { let b = c.as_bytes(); z += phi[nuc_index_acgt(b[0]) as usize] * phi[nuc_index_acgt(b[1]) as usize] * phi[nuc_index_acgt(b[2]) as usize]; }
+        assert!((pi[0] - pimut0 / z).abs() < 1e-15, "π != π^mut");
+    }
+
+    #[test]
+    fn mutsel_reversible() {
+        // π_i Q_ij = π_j Q_ji to 1e-15 for a general fitness vector (the load-bearing reversibility).
+        let aa: Vec<f64> = (0..20).map(|k| ((k as f64) * 0.37).cos() * 2.0).collect();
+        let nuc = vec![0.27, 0.23, 0.24, 0.26];
+        let (q, pi) = build_mutsel_rate_matrix(&aa, 2.2, &nuc, true).unwrap();
+        let n = N_SENSE_CODONS;
+        let mut max_asym = 0.0f64;
+        for i in 0..n {
+            for j in 0..n {
+                if i == j { continue; }
+                max_asym = max_asym.max((pi[i] * q[i * n + j] - pi[j] * q[j * n + i]).abs());
+            }
+        }
+        assert!(max_asym < 1e-15, "MutSel reversibility asym {max_asym}");
         for i in 0..n {
             let rs: f64 = (0..n).map(|j| q[i * n + j]).sum();
             assert!(rs.abs() < 1e-12, "row {i} sum {rs}");
