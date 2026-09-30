@@ -87,4 +87,28 @@ MutSel-sites will reuse. Comprehension + adversarial workflow: 2026-09-30.
   ColumnLLCache (branch_length_signature) before the next reassign.
 - **op codes** ABOVE the current max (mutsel kappaSlide=64); init writes empty map + uniform weights, no rng.
 
-## Status: PLANNED (comprehension + adversarial done). Implementation not started.
+## Coord-key architecture — RESOLVED (2026-09-30 investigation)
+
+Empirical probe on codon4: `canonicalizeTree(tree, root, leafNames?)` sorts leaves by NAME when names are
+present (`buildClusterContext` passes `history.nodeName?.nodeToName`), else by node-id. For the codon
+fixtures the Newick leaf order == name-alphabetical (A=id0, B=1, C=3, D=5 ⇒ id-rank == name-rank), so
+`canonicalizeTree` gives **byte-identical canonical ids WITH or WITHOUT names**, and `columnCoordsKey`
+byte-matches both ways (verified: `K7,1.0,2.0,…` identical).
+
+Implications for the port:
+- **Do NOT add a names field to `HistoryData`** (it has many consumers). Thread leaf names as a SCOPED
+  optional wasm arg (`leaf_names_json`, a `[[node_id, name]]` list or an ordered name list), consumed ONLY
+  to build the site-omega canonicalization when `site_omega` is Some. Empty ⇒ id-based canonicalization ⇒
+  byte-identical to the pre-site-omega engine for every other run.
+- **Faithfulness**: a real MSA input whose file order ≠ name-alphabetical would make TS (name-order) and an
+  id-based engine DIVERGE. So the port MUST pass the leaf names (name-order canonicalization) to be faithful
+  for arbitrary input — the gate fixtures merely happen to coincide. Inc-A gate MUST include a fixture where
+  Newick/id order ≠ name order (e.g. leaves named Z,A on `(Z,A)`) to prove the name-based path, NOT just the
+  coinciding codon fixtures (else the gate is vacuous on the names channel — the same live-default lesson as
+  MutSel's uniform-φ).
+- Port `canonicalize_tree` (id-sort OR name-sort leaves → 1..L → post-order internal) + `column_coords_key`
+  (per (node,seqPos): node→canonId, drop no-id, sort ASCENDING by canonId, emit `K<count>` then `,id.pos`).
+
+## Status: PLANNED + coord-key architecture resolved. Implementation (Inc A) not started — the next step is
+the `canonicalize_tree` + `column_coords_key` Rust port + `leaf_names_json` scoped arg + an `engine_column_coords_keys`
+wasm export + a byte-match value gate (incl. a name-order≠id-order fixture) + the build_msa-column-order pin.
