@@ -7624,3 +7624,51 @@ describe('P2 §A0-CodonSiteω-A2 — Rust engine_site_omega_logsub == TS subOver
     });
   }
 });
+
+// ============================================================================
+// §A0 (codon-site-ω) Inc-B — resident z-MAP dispatch: engine_site_omega_logsub_map (coord-key→cell map,
+// the RESIDENT chain path) == the z-ARRAY value gate (Inc-A/2) == TS subOverride, for a hand z-map.  This
+// validates the resident's coord-key lookup (SubFactor::SiteOmega core) before the chain wiring (B/1) +
+// the two Gibbs (B/2).  Non-vacuous: a mixed z-map ≠ all-cell-0.
+// ============================================================================
+describe('P2 §A0-CodonSiteω-B — resident z-map dispatch == z-array == TS subOverride', () => {
+  const mod = getWasmModuleSync() as unknown as {
+    engine_site_omega_logsub_map?: (j: string, grid: Float64Array, kappa: number, nuc: Float64Array, norm: boolean, zMapJson: string, leafNamesJson: string) => number;
+    engine_site_omega_logsub?: (j: string, grid: Float64Array, kappa: number, nuc: Float64Array, norm: boolean, z: Uint32Array) => number;
+  } | null;
+  if (!mod || typeof mod.engine_site_omega_logsub_map !== 'function' || typeof mod.engine_site_omega_logsub !== 'function') {
+    test.skip('WASM engine_site_omega_logsub_map unavailable — build with `npm run build:wasm`', () => {});
+    return;
+  }
+  const KAP = GY94_INIT_KAPPA, NUC = GY94_FREQS;
+  for (const cse of GY94_CASES) {
+    test(`${cse.name}: z-map == z-array == TS subOverride`, async () => {
+      const h = cse.hist();
+      const ctx = buildClusterContext(h);
+      const keys = ctx.msa.map((c) => ctx.colHash.get(c)!); // build_msa order
+      const nCols = keys.length;
+      const grid4 = defaultOmegaGrid(4);
+      const z = Array.from({ length: nCols }, (_, i) => i % 4);
+      const leafNamesJson = JSON.stringify([...(h.nodeName?.nodeToName.entries() ?? [])]);
+      const zMapJson = JSON.stringify(keys.map((k, i) => [k, z[i]]));
+      // engine z-map path (resident coord-key lookup):
+      const engMap = mod.engine_site_omega_logsub_map!(serializeHistory(h), Float64Array.from(grid4), KAP, Float64Array.from(NUC), true, zMapJson, leafNamesJson);
+      // engine z-array path (Inc-A/2):
+      const engArr = mod.engine_site_omega_logsub!(serializeHistory(h), Float64Array.from(grid4), KAP, Float64Array.from(NUC), true, Uint32Array.from(z));
+      // TS subOverride via extra (site.omegaClass StringMap):
+      const term = codonSiteOmegaPrior({ omegaGrid: grid4, kappa: KAP, codonFreqs: NUC });
+      const ov = term.likelihoodFactorOverrides!.get('substitution-felsenstein')!;
+      const strMap = new Map<string, string>();
+      for (let i = 0; i < nCols; i++) strMap.set(keys[i], String(z[i]));
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const ts = await ov(h, {} as any, new Map<string, StateSlot>([[SITE_OMEGA_CLASS_SLOT, { kind: 'StringMap', value: strMap }]]));
+      // all-cell-0 baseline (non-vacuity: mixed z ≠ baseline).
+      const engZero = mod.engine_site_omega_logsub_map!(serializeHistory(h), Float64Array.from(grid4), KAP, Float64Array.from(NUC), true, '[]', leafNamesJson);
+      // eslint-disable-next-line no-console
+      console.log(`[site-omega-B ${cse.name}] map=${engMap.toFixed(9)} arr=${engArr.toFixed(9)} ts=${ts.toFixed(9)} zero=${engZero.toFixed(9)}`);
+      expect(Math.abs(engMap - engArr)).toBe(0);   // resident coord-key lookup == the z-array path
+      expect(Math.abs(engMap - ts)).toBe(0);       // == TS subOverride (bit-identical)
+      expect(Math.abs(engMap - engZero)).toBeGreaterThan(1e-6); // z-map genuinely differs from all-0 (non-vacuous)
+    });
+  }
+});

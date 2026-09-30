@@ -8979,15 +8979,30 @@ pub fn column_coords_keys_from_data(d: &HistoryData, leaf_names: Option<&FxHashM
 /// `codonSiteOmegaPrior` subOverride (`Σ_col table[coordKey][z_col]`).  `grid_omegas` = the ω-grid;
 /// `z_classes` = the per-column class in build_msa ORDER (defaults absent to 0, clamped in range).  Each
 /// grid cell shares κ + codon_freqs (ω/κ don't change π); NaN on a bad GY94 build.
-pub fn site_omega_logsub_from_data(d: &HistoryData, grid_omegas: &[f64], kappa: f64, codon_freqs: &[f64], normalize: bool, z_classes: &[usize]) -> f64 {
-    let h = History::from_data(d);
+/// The codon-site-ω per-column ω-mixture log-sub over a resident History.  `z` resolves each column's grid
+/// cell from EITHER a coord-key→cell MAP (the resident chain path — canonicalized with `leaf_names`) or a
+/// per-column ARRAY in build_msa order (the value-gate path); absent ⇒ cell 0.  One `build_msa`; the two z
+/// sources are byte-equivalent when they encode the same assignment (the coord-key lookup == the array).
+fn site_omega_log_sub_h(
+    h: &History, grid_omegas: &[f64], kappa: f64, codon_freqs: &[f64], normalize: bool,
+    leaf_names: Option<&FxHashMap<Node, String>>, z_map: Option<&FxHashMap<String, usize>>, z_array: Option<&[usize]>,
+) -> f64 {
     if h.tree.is_empty() || grid_omegas.is_empty() {
         return 0.0;
     }
     let root = canonical_root(&h.tree);
     let dir = directed_topology(&h.tree, root);
     let post = postorder(&h.tree, root);
-    let msa = build_msa(&h, root, &dir, &post);
+    let msa = build_msa(h, root, &dir, &post);
+    // Resolve the per-column grid cell (build_msa order).
+    let z_classes: Vec<usize> = if let Some(zm) = z_map {
+        let canon = canonicalize_tree(&h.tree, root, leaf_names);
+        msa.iter().map(|col| *zm.get(&column_coords_key(col, &canon)).unwrap_or(&0)).collect()
+    } else if let Some(za) = z_array {
+        (0..msa.len()).map(|i| za.get(i).copied().unwrap_or(0)).collect()
+    } else {
+        vec![0usize; msa.len()]
+    };
     let table = ObsTable::default();
     // One Felsenstein-params set per grid cell (the ColumnLLCache columns; all cells share n_nodes + A).
     let mut grids = Vec::with_capacity(grid_omegas.len());
@@ -8998,7 +9013,7 @@ pub fn site_omega_logsub_from_data(d: &HistoryData, grid_omegas: &[f64], kappa: 
             Err(_) => return f64::NAN,
         };
         a = pi.len();
-        let bt = build_felsenstein_params(&h, root, &q, &pi, &table);
+        let bt = build_felsenstein_params(h, root, &q, &pi, &table);
         grids.push(bt);
     }
     let n_nodes = grids[0].0.n_nodes;
@@ -9021,6 +9036,17 @@ pub fn site_omega_logsub_from_data(d: &HistoryData, grid_omegas: &[f64], kappa: 
         total += column_log_prob_probspace(params, branch, &column_nodes, &leaf_residues, sroot, &mut scratch);
     }
     total
+}
+
+pub fn site_omega_logsub_from_data(d: &HistoryData, grid_omegas: &[f64], kappa: f64, codon_freqs: &[f64], normalize: bool, z_classes: &[usize]) -> f64 {
+    site_omega_log_sub_h(&History::from_data(d), grid_omegas, kappa, codon_freqs, normalize, None, None, Some(z_classes))
+}
+
+/// Value-gate entry (codon-site-ω Inc-B): the ω-mixture log-sub reading a coord-key→cell z-MAP (the RESIDENT
+/// chain path, canonicalized with `leaf_names`), for a bit-identity check that the map path == the z-array
+/// path == TS subOverride.  Absent columns ⇒ cell 0.
+pub fn site_omega_logsub_map_from_data(d: &HistoryData, grid_omegas: &[f64], kappa: f64, codon_freqs: &[f64], normalize: bool, z_map: &FxHashMap<String, usize>, leaf_names: Option<&FxHashMap<Node, String>>) -> f64 {
+    site_omega_log_sub_h(&History::from_data(d), grid_omegas, kappa, codon_freqs, normalize, leaf_names, Some(z_map), None)
 }
 
 /// Categorical draw from LOG-weights — port of `codon-site-omega.ts drawCategoricalLog` (the

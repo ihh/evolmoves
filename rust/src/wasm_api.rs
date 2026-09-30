@@ -1876,6 +1876,23 @@ pub fn engine_site_omega_logsub(history_json: &str, grid_omegas: &[f64], kappa: 
     }
 }
 
+/// codon-site-ω Inc-B value gate: the ω-mixture log-sub reading a coord-key→cell z-MAP (the RESIDENT chain
+/// path), for a bit-identity check that the map path == the z-array path == TS subOverride.  `z_map_json` is
+/// a JSON `[[coordKey, cell], …]`; `leaf_names_json` a JSON `[[node_id, name], …]` (empty ⇒ id-order).
+#[wasm_bindgen]
+pub fn engine_site_omega_logsub_map(history_json: &str, grid_omegas: &[f64], kappa: f64, codon_freqs: &[f64], normalize: bool, z_map_json: &str, leaf_names_json: &str) -> f64 {
+    let z_map: rustc_hash::FxHashMap<String, usize> = serde_json::from_str::<Vec<(String, usize)>>(z_map_json).map(|v| v.into_iter().collect()).unwrap_or_default();
+    let leaf_names: Option<rustc_hash::FxHashMap<u32, String>> = if leaf_names_json.trim().is_empty() {
+        None
+    } else {
+        serde_json::from_str::<Vec<(u32, String)>>(leaf_names_json).ok().map(|v| v.into_iter().collect())
+    };
+    match serde_json::from_str::<crate::engine::HistoryData>(history_json) {
+        Ok(d) => crate::engine::site_omega_logsub_map_from_data(&d, grid_omegas, kappa, codon_freqs, normalize, &z_map, leaf_names.as_ref()),
+        Err(_) => f64::NAN,
+    }
+}
+
 #[wasm_bindgen]
 pub fn engine_column_coords_keys(history_json: &str, leaf_names_json: &str) -> String {
     let leaf_names: Option<rustc_hash::FxHashMap<u32, String>> = if leaf_names_json.trim().is_empty() {
