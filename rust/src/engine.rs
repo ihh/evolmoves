@@ -9793,28 +9793,24 @@ fn apply_score_accept(
     h: &mut History, changes: &[(BranchKey, f64)], hr: f64, cur_ll: f64,
     rng: &mut MersenneTwister, q: &[f64], pi: &[f64], lambda: f64, mu: f64, r: f64,
     bl_prior_rate: Option<f64>, indel_prior_h: Option<f64>, sub: SubModel, gtr: GtrPriorArgs, gy94: Gy94PriorArgs, caps: CapCfg, table: &ObsTable,
-    indel_factor: &IndelFactor, site_omega: Option<&SiteOmegaResident>, branch_omega: Option<&BranchOmegaResident>,
+    indel_factor: &IndelFactor, site_omega: Option<&SiteOmegaResident>, branch_omega: Option<&BranchOmegaResident>, owner_prior: f64,
 ) -> (f64, f64, bool) {
     let old: Vec<(BranchKey, f64)> = changes.iter().map(|&(bk, _)| (bk, *h.branch_length.get(&bk).unwrap())).collect();
-    // An active substitution-OWNER override (site-ω / branch-ω) contributes its OWN prior term to the runner's
-    // `sumPrior`.  A branch-length move leaves that term CONSTANT, but it must still be INCLUDED in both cur/new
-    // prior so the runner's `sumPrior(proposed) − currentPrior = (E_new + O) − (E_cur + O)` cancels it BIT-EXACTLY
-    // — dropping it makes `(E_new+O)−(E_cur+O)` (TS) vs `E_new−E_cur` (engine) diverge by ~1e-15 when a bl/indel
-    // prior E is also active (adversarial-review Finding 1).  O is bl-independent ⇒ equal at cur/new (mixture is
-    // trivial for both owners); zero when no override is active ⇒ byte-identical to the pre-fix path.
-    let override_prior = |hh: &History| -> f64 {
-        branch_omega.map(branch_omega_log_prior).unwrap_or(0.0)
-            + site_omega.map(|rs| site_omega_log_prior(rs, hh)).unwrap_or(0.0)
-    };
+    // `owner_prior` = the active substitution-OWNER term's prior NOT already inside `engine_prior` (site-ω /
+    // branch-ω / mutsel / raser; GY94 & GTR ride in engine_prior via their args; 0 when none active).  A
+    // branch-length move leaves it CONSTANT, but it must still be INCLUDED in both cur/new prior so the runner's
+    // `sumPrior(proposed) − currentPrior = (E_new + O) − (E_cur + O)` cancels it BIT-EXACTLY — dropping it makes
+    // `(E_new+O)−(E_cur+O)` (TS) vs `E_new−E_cur` (engine) diverge by ~1e-15 when a bl/indel prior E is also
+    // active (adversarial-review Finding 1).  Zero ⇒ byte-identical to the pre-fix path.
     // curPrior BEFORE applying the change (reads the resident branch lengths).
-    let cur_prior = engine_prior(h, lambda, mu, r, bl_prior_rate, indel_prior_h, sub, gtr, gy94) + override_prior(h);
+    let cur_prior = engine_prior(h, lambda, mu, r, bl_prior_rate, indel_prior_h, sub, gtr, gy94) + owner_prior;
     for &(bk, nl) in changes {
         h.branch_length.insert(bk, nl);
     }
     // codon-site-ω re-scores the per-column ω-mixture (the branch-length change shifts every grid cell's
     // ColumnLLCache); else the ordinary folded generator.
     let new_ll = engine_likelihood(h, &sub_factor_core(site_omega, branch_omega, q, pi, sub.mix), indel_factor, table);
-    let new_prior = engine_prior(h, lambda, mu, r, bl_prior_rate, indel_prior_h, sub, gtr, gy94) + override_prior(h);
+    let new_prior = engine_prior(h, lambda, mu, r, bl_prior_rate, indel_prior_h, sub, gtr, gy94) + owner_prior;
     let log_accept = hr + (new_ll - cur_ll) + (new_prior - cur_prior);
     let accept_draw = rng.random().dln();
     // treeScale/branchSlide change only branch lengths ⇒ respectsLengthCap can trip only on the
@@ -11802,6 +11798,21 @@ impl EngineState {
             Some(rs) => (true, rs.w_omega, rs.c()),
             None => (false, 0.0, 0usize),
         };
+        // The active substitution-OWNER prior term NOT already in engine_prior (site-ω / branch-ω / mutsel /
+        // raser; GY94 & GTR ride in engine_prior).  CONSTANT under a branch-length move ⇒ threaded into
+        // apply_score_accept's cur/new prior so it cancels the runner's full-sumPrior diff bit-exactly
+        // (Finding 1).  Computed once (current state; term-op arms compute their own cur/new).  0 ⇒ byte-identical.
+        let owner_prior: f64 = if let Some(rs) = site_omega.as_ref() {
+            site_omega_log_prior(rs, history)
+        } else if let Some(rs) = branch_omega.as_ref() {
+            branch_omega_log_prior(rs)
+        } else if let Some(ms) = mutsel.as_ref() {
+            mutsel_scalar_prior(&ms.fitness, &ms.free_indices, ms.fitness_prior_sd, ms.kappa, ms.kappa_shape, ms.kappa_rate, ms.sample_kappa)
+        } else if let Some(rs) = raser.as_ref() {
+            raser_scalar_prior(rs.nu, rs.alpha, rs.nu_shape, rs.nu_rate, rs.alpha_shape, rs.alpha_rate, rs.sample_alpha)
+        } else {
+            0.0
+        };
         // The CURRENT GY94 prior args (Copy) — reused by every arm whose ω/κ are unchanged (indel/+I/+Γ/
         // treeScale/branchSlide + the topology weight sites); the ω/κ arms build their own cur/new tuples.
         let gy94_args: Gy94PriorArgs = gy94
@@ -11901,7 +11912,7 @@ impl EngineState {
         if sel < acc_w {
             let (changes, hr) = tree_scale(history, rng, *log_scale_bound);
             let ga = gtr.as_ref().map(|gm| (gm.exch.as_slice(), gm.freq.as_slice(), gm.a_rho, gm.b_rho, gm.a_pi));
-            let (nc, la, acc) = apply_score_accept(history, &changes, hr, *cur_ll, rng, q, pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, ga, gy94_args, caps, obs_table, &indel_factor, site_omega.as_ref(), branch_omega.as_ref());
+            let (nc, la, acc) = apply_score_accept(history, &changes, hr, *cur_ll, rng, q, pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, ga, gy94_args, caps, obs_table, &indel_factor, site_omega.as_ref(), branch_omega.as_ref(), owner_prior);
             *cur_ll = nc;
             return (0, la, acc);
         }
@@ -11911,7 +11922,7 @@ impl EngineState {
                 Some((bk_ij, nv_ij, bk_jk, nv_jk)) => {
                     let changes = [(bk_ij, nv_ij), (bk_jk, nv_jk)];
                     let ga = gtr.as_ref().map(|gm| (gm.exch.as_slice(), gm.freq.as_slice(), gm.a_rho, gm.b_rho, gm.a_pi));
-                    let (nc, la, a) = apply_score_accept(history, &changes, 0.0, *cur_ll, rng, q, pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, ga, gy94_args, caps, obs_table, &indel_factor, site_omega.as_ref(), branch_omega.as_ref());
+                    let (nc, la, a) = apply_score_accept(history, &changes, 0.0, *cur_ll, rng, q, pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, ga, gy94_args, caps, obs_table, &indel_factor, site_omega.as_ref(), branch_omega.as_ref(), owner_prior);
                     *cur_ll = nc;
                     (1, la, a)
                 }
@@ -12302,8 +12313,12 @@ impl EngineState {
                 let sw = vec![1.0 / rs.m as f64; rs.m];
                 let (q_prime, _pi_prime) = crate::raser::build_raser_compound_q(&rs.base_q, &rs.base_pi, &rates, new_nu, &sw);
                 let new_ll = engine_likelihood(history, &SubFactor::Folded { q: &q_prime, pi, mix: sub_snap.mix }, &indel_factor, obs_table);
-                let cur_prior = raser_scalar_prior(cur_nu, rs.alpha, rs.nu_shape, rs.nu_rate, rs.alpha_shape, rs.alpha_rate, rs.sample_alpha);
-                let new_prior = raser_scalar_prior(new_nu, rs.alpha, rs.nu_shape, rs.nu_rate, rs.alpha_shape, rs.alpha_rate, rs.sample_alpha);
+                // FULL sumPrior (engine_prior[bl/indel] + own ν/α Gamma) so a co-registered const term (bl-prior)
+                // cancels bit-exactly with the runner's `sumPrior(proposed)−currentPrior` (Finding 1); engine_prior
+                // is ν-independent ⇒ identical cur/new ⇒ byte-identical when bl/indel are off (adds 0.0).
+                let e_prior = engine_prior(history, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, None, None);
+                let cur_prior = e_prior + raser_scalar_prior(cur_nu, rs.alpha, rs.nu_shape, rs.nu_rate, rs.alpha_shape, rs.alpha_rate, rs.sample_alpha);
+                let new_prior = e_prior + raser_scalar_prior(new_nu, rs.alpha, rs.nu_shape, rs.nu_rate, rs.alpha_shape, rs.alpha_rate, rs.sample_alpha);
                 let log_accept = op_log_hr + (new_ll - *cur_ll) + (new_prior - cur_prior);
                 let accept_draw = rng.random().dln();
                 let accepted = accept_draw < log_accept && respects_length_cap(history, &caps);
@@ -12328,8 +12343,9 @@ impl EngineState {
                 let sw = vec![1.0 / rs.m as f64; rs.m];
                 let (q_prime, _pi_prime) = crate::raser::build_raser_compound_q(&rs.base_q, &rs.base_pi, &rates, rs.nu, &sw);
                 let new_ll = engine_likelihood(history, &SubFactor::Folded { q: &q_prime, pi, mix: sub_snap.mix }, &indel_factor, obs_table);
-                let cur_prior = raser_scalar_prior(rs.nu, cur_alpha, rs.nu_shape, rs.nu_rate, rs.alpha_shape, rs.alpha_rate, rs.sample_alpha);
-                let new_prior = raser_scalar_prior(rs.nu, new_alpha, rs.nu_shape, rs.nu_rate, rs.alpha_shape, rs.alpha_rate, rs.sample_alpha);
+                let e_prior = engine_prior(history, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, None, None);
+                let cur_prior = e_prior + raser_scalar_prior(rs.nu, cur_alpha, rs.nu_shape, rs.nu_rate, rs.alpha_shape, rs.alpha_rate, rs.sample_alpha);
+                let new_prior = e_prior + raser_scalar_prior(rs.nu, new_alpha, rs.nu_shape, rs.nu_rate, rs.alpha_shape, rs.alpha_rate, rs.sample_alpha);
                 let log_accept = op_log_hr + (new_ll - *cur_ll) + (new_prior - cur_prior);
                 let accept_draw = rng.random().dln();
                 let accepted = accept_draw < log_accept && respects_length_cap(history, &caps);
@@ -12357,8 +12373,11 @@ impl EngineState {
                 new_fitness[k] = ms.fitness[k] + sigma * z;
                 let (q_prime, pi_prime) = ms.build_q(&new_fitness, ms.kappa);
                 let new_ll = engine_likelihood(history, &SubFactor::Folded { q: &q_prime, pi: &pi_prime, mix: sub_snap.mix }, &indel_factor, obs_table);
-                let cur_prior = mutsel_scalar_prior(&ms.fitness, &ms.free_indices, ms.fitness_prior_sd, ms.kappa, ms.kappa_shape, ms.kappa_rate, ms.sample_kappa);
-                let new_prior = mutsel_scalar_prior(&new_fitness, &ms.free_indices, ms.fitness_prior_sd, ms.kappa, ms.kappa_shape, ms.kappa_rate, ms.sample_kappa);
+                // FULL sumPrior (engine_prior[bl/indel] + own fitness prior) — Finding 1; fitness-independent
+                // engine_prior cancels ⇒ byte-identical when bl/indel off.
+                let e_prior = engine_prior(history, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, None, None);
+                let cur_prior = e_prior + mutsel_scalar_prior(&ms.fitness, &ms.free_indices, ms.fitness_prior_sd, ms.kappa, ms.kappa_shape, ms.kappa_rate, ms.sample_kappa);
+                let new_prior = e_prior + mutsel_scalar_prior(&new_fitness, &ms.free_indices, ms.fitness_prior_sd, ms.kappa, ms.kappa_shape, ms.kappa_rate, ms.sample_kappa);
                 let log_accept = (new_ll - *cur_ll) + (new_prior - cur_prior); // op logHR 0 (additive symmetric)
                 let accept_draw = rng.random().dln();
                 let accepted = accept_draw < log_accept && respects_length_cap(history, &caps);
@@ -12382,8 +12401,9 @@ impl EngineState {
                 let op_log_hr = new_kappa.dln() - cur_kappa.dln();
                 let (q_prime, _pi_prime) = ms.build_q(&ms.fitness, new_kappa);
                 let new_ll = engine_likelihood(history, &SubFactor::Folded { q: &q_prime, pi, mix: sub_snap.mix }, &indel_factor, obs_table);
-                let cur_prior = mutsel_scalar_prior(&ms.fitness, &ms.free_indices, ms.fitness_prior_sd, cur_kappa, ms.kappa_shape, ms.kappa_rate, ms.sample_kappa);
-                let new_prior = mutsel_scalar_prior(&ms.fitness, &ms.free_indices, ms.fitness_prior_sd, new_kappa, ms.kappa_shape, ms.kappa_rate, ms.sample_kappa);
+                let e_prior = engine_prior(history, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, None, None);
+                let cur_prior = e_prior + mutsel_scalar_prior(&ms.fitness, &ms.free_indices, ms.fitness_prior_sd, cur_kappa, ms.kappa_shape, ms.kappa_rate, ms.sample_kappa);
+                let new_prior = e_prior + mutsel_scalar_prior(&ms.fitness, &ms.free_indices, ms.fitness_prior_sd, new_kappa, ms.kappa_shape, ms.kappa_rate, ms.sample_kappa);
                 let log_accept = op_log_hr + (new_ll - *cur_ll) + (new_prior - cur_prior);
                 let accept_draw = rng.random().dln();
                 let accepted = accept_draw < log_accept && respects_length_cap(history, &caps);
@@ -12402,10 +12422,13 @@ impl EngineState {
                 // override sub (fresh Σ over the new z, matching the runner's newLogLikelihood sum order) +
                 // indel; the site-ω prior Δ is `Σ Δn_g·ln w_g` (w unchanged).  No accept draw.
                 let rs = site_omega.as_mut().unwrap();
-                let cur_prior_so = site_omega_log_prior(rs, history);
+                // FULL sumPrior (engine_prior[bl/indel] + own site-ω prior) — Finding 1; engine_prior is
+                // z-INDEPENDENT (bl unchanged by the sweep) ⇒ cancels ⇒ byte-identical when bl/indel off.
+                let e_prior = engine_prior(history, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, None, None);
+                let cur_prior_so = e_prior + site_omega_log_prior(rs, history);
                 site_omega_reassign_sweep(history, rs, rng, obs_table); // mutates rs.z_map (two-phase rng order)
                 let new_ll = engine_likelihood(history, &SubFactor::SiteOmega(rs), &indel_factor, obs_table);
-                let new_prior_so = site_omega_log_prior(rs, history);
+                let new_prior_so = e_prior + site_omega_log_prior(rs, history);
                 let log_hr = (new_ll - *cur_ll) + (new_prior_so - cur_prior_so);
                 *cur_ll = new_ll;
                 (65, log_hr, true)
@@ -12416,11 +12439,14 @@ impl EngineState {
                 // the sub override is w-INDEPENDENT ⇒ ΔLL=0 exactly, so the reported logHR = Δ(site-ω prior).
                 // Reuse the GTR-validated `block_gibbs::sample_dirichlet` (== TS `sampleDirichlet` bit-for-bit).
                 let rs = site_omega.as_mut().unwrap();
-                let cur_prior_so = site_omega_log_prior(rs, history);
+                // FULL sumPrior (engine_prior[bl/indel] + own site-ω prior) — Finding 1; w-independent engine_prior
+                // cancels ⇒ byte-identical when bl/indel off.
+                let e_prior = engine_prior(history, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, None, None);
+                let cur_prior_so = e_prior + site_omega_log_prior(rs, history);
                 let n = omega_block_sizes(rs, history);
                 let post: Vec<f64> = n.iter().map(|&ng| rs.delta + ng as f64).collect();
                 rs.weights = crate::block_gibbs::sample_dirichlet(&post, rng);
-                let new_prior_so = site_omega_log_prior(rs, history);
+                let new_prior_so = e_prior + site_omega_log_prior(rs, history);
                 (66, new_prior_so - cur_prior_so, true) // ΔLL=0 (w doesn't enter the sub override); cur_ll unchanged
             }
             bo_code if bo_code >= 67 => {

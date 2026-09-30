@@ -8132,3 +8132,78 @@ describe('P2 §A0-BranchOmega-B — engine chain (treeScale+branchSlide+ω-slide
     expect(nOmega).toBeGreaterThan(0);
   });
 });
+
+// ============================================================================
+// §A0 Finding-1 systemic (task #74): a co-registered constant prior term (Exp(rate) bl-prior) must NOT be
+// dropped from a term-op arm's Δprior — the runner reports `sumPrior(proposed)−currentPrior` over ALL terms,
+// so `(bl+own_new)−(bl+own_cur)` (TS) vs `own_new−own_cur` (a buggy own-term-only arm) diverges ~1e-15.  The
+// fix prepends `engine_prior(...)` (bl/indel — param-independent ⇒ cancels) to the raser/mutsel/site-ω arms
+// (branch-ω + GY94/GTR already route through engine_prior).  These gates prove the SCALAR-slide (mutsel) and
+// GIBBS (site-ω) arms under bl-prior ⇒ maxHRΔ = EXACTLY 0.
+// ============================================================================
+describe('P2 §A0-Finding1 — mutsel fitnessSlide + Exp(10) bl-prior == runMCMC', () => {
+  const mod = getWasmModuleSync() as unknown as { engine_move_chain?: (...a: unknown[]) => string } | null;
+  if (!mod || typeof mod.engine_move_chain !== 'function') { test.skip('WASM unavailable', () => {}); return; }
+  const SEED = 31415, N = 60, RATE = 10, UNIF = [0.25, 0.25, 0.25, 0.25];
+  test('codon-4 aa/unif fitnessSlide + bl-prior', async () => {
+    const h0 = GY94_CASES[0].hist();
+    const base: TKF92Params = { sub: buildMutSelRateMatrix(new Array(20).fill(0), 2, UNIF, true), indel: INDEL };
+    const freeIdx = Array.from({ length: 19 }, (_, k) => k + 1);
+    const rec: { moveType: string; logHR: number; accepted: boolean }[] = [];
+    const result = await runMCMC(h0, {
+      seed: SEED, numIterations: N, params: base, moveWeights: { treeScale: 1, branchSlide: 1 },
+      priorTerms: [mutSelPrior({ nucFreqs: UNIF, initialKappa: 2, sampleKappa: false, fitnessMode: 'aa', referenceAA: 'A', fitnessWeight: 1, kappaWeight: 0 }), exponentialBranchLengthPrior(RATE)],
+      thinning: 1, burnIn: 0, logScaleBound: 0.1, skipSampledHistoriesStorage: true,
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      onProposal: (_a: any, _b: any, _i: number, mt: string, acc: boolean, _c: any, _d: any, logHR?: number) => { rec.push({ moveType: mt, logHR: logHR ?? -Infinity, accepted: acc }); },
+    } as any);
+    const { q, pi } = qFlatAndPi(base.sub);
+    const mutselJson = JSON.stringify({ fitness: new Array(20).fill(0), free_indices: freeIdx, kappa: 2, nuc_freqs: UNIF, codon_mode: false, sample_kappa: false, normalize: true, sigma_fitness: 0.5, sigma_kappa: 0.3, w_fitness: 1, w_kappa: 0, fitness_prior_sd: 2, kappa_shape: 2, kappa_rate: 1 });
+    const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, RATE, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', mutselJson, '', '')) as { trace: { move_type: number; log_hr: number; accepted: boolean }[] };
+    const mtName = (t: number) => (t === 0 ? 'treeScale' : t === 1 ? 'branchSlide' : 'termOperator');
+    let maxHR = 0, mtMismatch = 0, accMismatch = 0, nFit = 0;
+    for (let i = 0; i < N; i++) {
+      if (mtName(out.trace[i].move_type) !== rec[i].moveType) mtMismatch++;
+      if (out.trace[i].accepted !== rec[i].accepted) accMismatch++;
+      maxHR = Math.max(maxHR, Math.abs(out.trace[i].log_hr - rec[i].logHR));
+      if (out.trace[i].move_type === 63) nFit++;
+    }
+    // eslint-disable-next-line no-console
+    console.log(`[mutsel-blprior] mtMismatch=${mtMismatch} accMismatch=${accMismatch} maxHRΔ=${maxHR.toExponential(2)} fit=${nFit}`);
+    expect(mtMismatch).toBe(0); expect(accMismatch).toBe(0); expect(maxHR).toBe(0); expect(nFit).toBeGreaterThan(0);
+  });
+});
+
+describe('P2 §A0-Finding1 — site-ω reassign/weight Gibbs + Exp(10) bl-prior == runMCMC', () => {
+  const mod = getWasmModuleSync() as unknown as { engine_move_chain?: (...a: unknown[]) => string } | null;
+  if (!mod || typeof mod.engine_move_chain !== 'function') { test.skip('WASM unavailable', () => {}); return; }
+  const KAP = GY94_INIT_KAPPA, NUC = GY94_FREQS, SEED = 313, N = 40, RATE = 10;
+  test('codon-4 reassign+weight Gibbs + bl-prior', async () => {
+    const h0 = GY94_CASES[0].hist();
+    const grid4 = defaultOmegaGrid(4);
+    const base: TKF92Params = { sub: buildGY94RateMatrix(1.0, KAP, NUC, true), indel: INDEL };
+    const rec: { moveType: string; logHR: number; accepted: boolean }[] = [];
+    const result = await runMCMC(h0, {
+      seed: SEED, numIterations: N, params: base, moveWeights: { treeScale: 1, branchSlide: 1 },
+      priorTerms: [codonSiteOmegaPrior({ omegaGrid: grid4, kappa: KAP, codonFreqs: NUC, reassignWeight: 1, weightUpdateWeight: 1 }), exponentialBranchLengthPrior(RATE)],
+      thinning: 1, burnIn: 0, logScaleBound: 0.1, skipSampledHistoriesStorage: true,
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      onProposal: (_a: any, _b: any, _i: number, mt: string, acc: boolean, _c: any, _d: any, logHR?: number) => { rec.push({ moveType: mt, logHR: logHR ?? -Infinity, accepted: acc }); },
+    } as any);
+    const siteOmegaJson = JSON.stringify({ grid_omegas: grid4, kappa: KAP, codon_freqs: NUC, normalize: true, z_map: [], weights: new Array(4).fill(0.25), delta: 1, leaf_names: [...(h0.nodeName?.nodeToName.entries() ?? [])], w_reassign: 1, w_weight: 1, subsample: 1 });
+    const { q, pi } = qFlatAndPi(base.sub);
+    const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, RATE, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', siteOmegaJson, '')) as { trace: { move_type: number; log_hr: number; accepted: boolean }[] };
+    const mtName = (t: number) => (t === 0 ? 'treeScale' : t === 1 ? 'branchSlide' : 'termOperator');
+    let maxHR = 0, mtMismatch = 0, accMismatch = 0, nReassign = 0, nWeight = 0;
+    for (let i = 0; i < N; i++) {
+      if (mtName(out.trace[i].move_type) !== rec[i].moveType) mtMismatch++;
+      if (out.trace[i].accepted !== rec[i].accepted) accMismatch++;
+      maxHR = Math.max(maxHR, Math.abs(out.trace[i].log_hr - rec[i].logHR));
+      if (out.trace[i].move_type === 65) nReassign++; else if (out.trace[i].move_type === 66) nWeight++;
+    }
+    // eslint-disable-next-line no-console
+    console.log(`[site-omega-blprior] mtMismatch=${mtMismatch} accMismatch=${accMismatch} maxHRΔ=${maxHR.toExponential(2)} reassign=${nReassign} weight=${nWeight}`);
+    expect(mtMismatch).toBe(0); expect(accMismatch).toBe(0); expect(maxHR).toBe(0);
+    expect(nReassign).toBeGreaterThan(0); expect(nWeight).toBeGreaterThan(0);
+  });
+});
