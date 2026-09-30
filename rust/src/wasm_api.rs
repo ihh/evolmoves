@@ -1789,6 +1789,10 @@ pub fn engine_move_chain(
     // (coord-key → class) + weights + Gibbs slide config as JSON `SiteOmegaWire`.  Empty ⇒ absent
     // (byte-identical).  Owns the substitution factor (per-column GY94 grid dispatch).
     site_omega_json: &str,
+    // branch-ω PAML two-ratio branch model (`--branch-omega`): per-class ω's + κ + codon-freqs + foreground
+    // branch set + Gamma prior + slide config as JSON `BranchOmegaWire`.  Empty ⇒ absent (byte-identical).
+    // Owns the substitution factor (per-branch GY94 class dispatch).
+    branch_omega_json: &str,
 ) -> String {
     match serde_json::from_str::<crate::engine::HistoryData>(history_json) {
         Ok(d) => {
@@ -1808,8 +1812,9 @@ pub fn engine_move_chain(
             let raser = crate::engine::parse_raser_model_json(raser_json);
             let mutsel = crate::engine::parse_mutsel_model_json(mutsel_json);
             let site_omega = crate::engine::parse_site_omega_json(site_omega_json);
+            let branch_omega = crate::engine::parse_branch_omega_json(branch_omega_json);
             let out = crate::engine::engine_move_chain(
-                &d, q_row_major, pi, lambda, mu, r, seed, n, w_tree_scale, w_branch_slide, log_scale_bound, blp, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, max_internal_seq_len_ratio, max_seq_length, max_branch_length, w_reattach_mtm, reattach_k, pendant_sigma, attach_likelihood, w_nni, w_nnia, realign_only_when_necessary, sub, gtr, gy94, obs_table, mode2, indel_off, mixfrag, raser, mutsel, site_omega,
+                &d, q_row_major, pi, lambda, mu, r, seed, n, w_tree_scale, w_branch_slide, log_scale_bound, blp, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, max_internal_seq_len_ratio, max_seq_length, max_branch_length, w_reattach_mtm, reattach_k, pendant_sigma, attach_likelihood, w_nni, w_nnia, realign_only_when_necessary, sub, gtr, gy94, obs_table, mode2, indel_off, mixfrag, raser, mutsel, site_omega, branch_omega,
             );
             serde_json::to_string(&out).unwrap_or_default()
         }
@@ -1877,6 +1882,18 @@ pub fn engine_site_omega_logsub(history_json: &str, grid_omegas: &[f64], kappa: 
     let z: Vec<usize> = z_classes.iter().map(|&z| z as usize).collect();
     match serde_json::from_str::<crate::engine::HistoryData>(history_json) {
         Ok(d) => crate::engine::site_omega_logsub_from_data(&d, grid_omegas, kappa, codon_freqs, normalize, &z),
+        Err(_) => f64::NAN,
+    }
+}
+
+/// branch-ω value gate: the per-branch masked ω-model log-sub (`computeLogSubBranchwise`) for a serialized
+/// codon HistoryData + a hand ω vector + foreground branch set, vs the TS `branchOmegaPrior` subOverride.
+/// `fg_pairs` = a flat `[lo0, hi0, lo1, hi1, …]` of the foreground BranchKey node pairs.  NaN on a bad build.
+#[wasm_bindgen]
+pub fn engine_branch_omega_logsub(history_json: &str, grid_omegas: &[f64], kappa: f64, codon_freqs: &[f64], normalize: bool, fg_pairs_flat: &[i32]) -> f64 {
+    let fg: Vec<(crate::tree::Node, crate::tree::Node)> = fg_pairs_flat.chunks_exact(2).map(|c| (c[0] as crate::tree::Node, c[1] as crate::tree::Node)).collect();
+    match serde_json::from_str::<crate::engine::HistoryData>(history_json) {
+        Ok(d) => crate::engine::branch_omega_logsub_from_data(&d, grid_omegas, kappa, codon_freqs, normalize, &fg),
         Err(_) => f64::NAN,
     }
 }
@@ -2233,6 +2250,8 @@ pub fn engine_handle_new(
     mutsel_json: &str,
     // codon-site-ω FUBAR (`--sample-site-omega`): grid + κ + codon-freqs + z-map + weights + Gibbs config as JSON `SiteOmegaWire`; empty ⇒ absent.
     site_omega_json: &str,
+    // branch-ω (`--branch-omega`): per-class ω's + κ + codon-freqs + fg-set + Gamma prior + slide config as JSON `BranchOmegaWire`; empty ⇒ absent.
+    branch_omega_json: &str,
 ) -> Option<EngineHandle> {
     let blp = if bl_prior_rate > 0.0 { Some(bl_prior_rate) } else { None };
     let indel = if indel_prior_h > 0.0 {
@@ -2250,11 +2269,12 @@ pub fn engine_handle_new(
     let raser = crate::engine::parse_raser_model_json(raser_json);
     let mutsel = crate::engine::parse_mutsel_model_json(mutsel_json);
     let site_omega = crate::engine::parse_site_omega_json(site_omega_json);
+    let branch_omega = crate::engine::parse_branch_omega_json(branch_omega_json);
     serde_json::from_str::<crate::engine::HistoryData>(history_json)
         .ok()
         .map(|d| EngineHandle {
             state: crate::engine::EngineState::new(
-                &d, q_row_major, pi, lambda, mu, r, seed, log_scale_bound, w_tree_scale, w_branch_slide, blp, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, max_internal_seq_len_ratio, max_seq_length, max_branch_length, w_reattach_mtm, reattach_k, pendant_sigma, attach_likelihood, w_nni, w_nnia, realign_only_when_necessary, sub, gtr, gy94, obs_table, mode2, indel_off, mixfrag, raser, mutsel, site_omega,
+                &d, q_row_major, pi, lambda, mu, r, seed, log_scale_bound, w_tree_scale, w_branch_slide, blp, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, max_internal_seq_len_ratio, max_seq_length, max_branch_length, w_reattach_mtm, reattach_k, pendant_sigma, attach_likelihood, w_nni, w_nnia, realign_only_when_necessary, sub, gtr, gy94, obs_table, mode2, indel_off, mixfrag, raser, mutsel, site_omega, branch_omega,
             ),
         })
 }

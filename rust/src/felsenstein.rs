@@ -20,6 +20,11 @@ use crate::tree::Node;
 /// Precomputed Felsenstein parameters for one tree topology +
 /// branch-length set.  Build once per `(tree, bls, rate_matrix)`
 /// combination, reuse across MSA columns.
+///
+/// `Clone` supports the branch-ω "Route-A masked params" (build one params per ω-class, then merge
+/// per-branch matrices from the branch's assigned class into a class-0 clone) — all fields are plain
+/// owned data (`Vec`/`usize`), so the derive is a straight deep copy.
+#[derive(Clone)]
 pub struct FelsensteinParams {
     pub alphabet_size: usize,
     /// Per-class block size for site-class mixtures (immutable classes).

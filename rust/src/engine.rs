@@ -1380,6 +1380,75 @@ pub fn parse_site_omega_json(s: &str) -> Option<SiteOmegaResident> {
     serde_json::from_str::<SiteOmegaWire>(s).ok().map(|w| w.to_resident())
 }
 
+/// branch-ω (PAML two-ratio branch model) resident state (`--branch-omega`).  The per-BRANCH
+/// generator-dispatch override (distinct from codon-site-ω's per-COLUMN latent): each branch is assigned
+/// to an ω-class — `fg_set` members ⇒ class 1 (foreground), all others ⇒ class 0 (background) — and that
+/// class's GY94 `Q(ω_c,κ,π)` supplies the branch's `exp(Q·t)` in the ORDINARY Felsenstein peel
+/// (`branch_masked_felsenstein_params`).  FIXED-topology (the `fg_set` is a run constant, resolved TS-side
+/// against the SAME canonical root); the per-class ω's slide (C `ClassOmegaSlide` ops).  NOT `Copy`.
+#[derive(Clone)]
+pub struct BranchOmegaResident {
+    pub grid_omegas: Vec<f64>,          // the C per-class ω's (=branchSub.classParams; MUTATED by the slides)
+    pub kappa: f64,
+    pub codon_freqs: Vec<f64>,          // length 61 (need not be normalised)
+    pub normalize: bool,
+    pub fg_set: FxHashSet<BranchKey>,   // foreground branches (class 1); every other branch is class 0
+    pub omega_shape: f64,               // per-class ω ~ Gamma(shape, rate) prior
+    pub omega_rate: f64,
+    pub sigma: Vec<f64>,                // per-class RW σ (adapted in burn-in; classOf is {0,1} but all C slide)
+    pub w_omega: f64,                   // per-class slide selection weight (same for every class, like TS)
+}
+
+impl BranchOmegaResident {
+    /// classOf(b) = fg ? 1 : 0 — ALWAYS {0,1} (matches TS `fgSet.has(b) ? 1 : 0`), even when C>2 (classes
+    /// ≥2 exist in `grid_omegas` + get slide ops + enter the prior, but are never assigned to a branch).
+    fn class_of(&self, bk: BranchKey) -> usize {
+        if self.fg_set.contains(&bk) { 1 } else { 0 }
+    }
+    /// The per-branch masked ω-model log-sub (the SubFactor::BranchOmega dispatch), threading the resident
+    /// obs-table (IUPAC/ambiguity CSR) into the per-class Felsenstein leaf CLVs.
+    fn log_sub(&self, h: &History, obs_table: &ObsTable) -> f64 {
+        branch_omega_log_sub_h(h, &self.grid_omegas, self.kappa, &self.codon_freqs, self.normalize, &self.fg_set, obs_table)
+    }
+    fn c(&self) -> usize {
+        self.grid_omegas.len()
+    }
+}
+
+/// JSON wire form of the branch-ω config at the wasm boundary.  Empty string ⇒ `None`.  `fg_set` is a list
+/// of `[lo, hi]` canonical node pairs (the foreground BranchKeys, resolved TS-side against the canonical
+/// root — a fixed-topology run constant; topology-move re-keying is the named later increment).
+#[derive(serde::Deserialize)]
+pub struct BranchOmegaWire {
+    pub grid_omegas: Vec<f64>,
+    pub kappa: f64,
+    pub codon_freqs: Vec<f64>,
+    pub normalize: bool,
+    #[serde(default)]
+    pub fg_set: Vec<(Node, Node)>,
+    pub omega_shape: f64,
+    pub omega_rate: f64,
+    pub sigma: Vec<f64>,
+    pub w_omega: f64,
+}
+impl BranchOmegaWire {
+    pub fn to_resident(self) -> BranchOmegaResident {
+        BranchOmegaResident {
+            grid_omegas: self.grid_omegas, kappa: self.kappa, codon_freqs: self.codon_freqs, normalize: self.normalize,
+            fg_set: self.fg_set.into_iter().map(|(lo, hi)| make_branch_key(lo, hi)).collect(),
+            omega_shape: self.omega_shape, omega_rate: self.omega_rate, sigma: self.sigma, w_omega: self.w_omega,
+        }
+    }
+}
+
+/// Parse the wasm branch-ω JSON (`""` ⇒ `None`; malformed ⇒ also `None`).
+pub fn parse_branch_omega_json(s: &str) -> Option<BranchOmegaResident> {
+    if s.is_empty() {
+        return None;
+    }
+    serde_json::from_str::<BranchOmegaWire>(s).ok().map(|w| w.to_resident())
+}
+
 // ============================================================================
 // Mode-2 (dated time-tree) — FOUNDATION increment (task #29).
 //
@@ -9119,6 +9188,85 @@ pub fn site_omega_logsub_map_from_data(d: &HistoryData, grid_omegas: &[f64], kap
     site_omega_log_sub_h(&History::from_data(d), grid_omegas, kappa, codon_freqs, normalize, leaf_names, Some(z_map), None, &ObsTable::default())
 }
 
+/// branch-ω per-branch masked ω-model log-sub — port of `branch-omega.ts computeLogSubBranchwise` (via
+/// `branchMaskedPrefels`).  Build one GY94 Felsenstein params set per ω-class, then a MERGED params whose
+/// per-branch matrix comes from the branch's assigned class (fg ⇒ 1, else 0) and whose class-independent
+/// fields (log_pi/block_size/postorder/children_of/obs) come from class 0 — EXACT because every GY94 `Q`
+/// is a single-component dense 61-codon generator reversible w.r.t. the SAME π (ω changes only off-diagonal
+/// RATES).  ROOT-INDEPENDENT (pulley principle branch-by-branch under the shared π).  Peel per column in
+/// build_msa order.
+fn branch_omega_log_sub_h(
+    h: &History, grid_omegas: &[f64], kappa: f64, codon_freqs: &[f64], normalize: bool,
+    fg_set: &FxHashSet<BranchKey>, table: &ObsTable,
+) -> f64 {
+    if h.tree.is_empty() || grid_omegas.is_empty() {
+        return 0.0;
+    }
+    let root = canonical_root(&h.tree);
+    let dir = directed_topology(&h.tree, root);
+    let post = postorder(&h.tree, root);
+    let msa = build_msa(h, root, &dir, &post);
+    // One Felsenstein-params set per ω-class (each its OWN length-keyed exp — no cross-class collision).
+    let mut per_class = Vec::with_capacity(grid_omegas.len());
+    let mut a = 0usize;
+    for &om in grid_omegas {
+        let (q, pi) = match crate::codon::build_gy94_rate_matrix(om, kappa, codon_freqs, normalize) {
+            Ok(v) => v,
+            Err(_) => return f64::NAN,
+        };
+        a = pi.len();
+        per_class.push(build_felsenstein_params(h, root, &q, &pi, table).0);
+    }
+    // Route-A merge: class 0 for every branch, override each foreground child with its class's matrix.  The
+    // merge is order-INDEPENDENT (each child set independently), so iterating `dir.parent` (a map) is fine.
+    let mut merged = per_class[0].clone();
+    for (&child, &parent) in &dir.parent {
+        let cls = if fg_set.contains(&make_branch_key(parent, child)) { 1 } else { 0 };
+        if cls != 0 && cls < per_class.len() {
+            merged.log_branch_matrix_per_child[child as usize] = per_class[cls].log_branch_matrix_per_child[child as usize].clone();
+        }
+    }
+    let branch = ProbspaceBranchMatrices::from_params(&merged);
+    let mut scratch = FelsensteinProbspaceScratch::new(merged.n_nodes, a);
+    let mut total = 0.0f64;
+    for col in &msa {
+        let column_nodes: Vec<Node> = col.iter().map(|&(n, _)| n).collect();
+        let present: FxHashSet<Node> = column_nodes.iter().copied().collect();
+        let mut leaf_residues: Vec<(Node, u8)> = Vec::new();
+        for &(n, pos) in col {
+            if let Some(seq) = h.seqs.get(&n) {
+                if pos < seq.len() {
+                    leaf_residues.push((n, seq[pos] as u8));
+                }
+            }
+        }
+        let sroot = subtree_root(&present, root, &dir);
+        total += column_log_prob_probspace(&merged, &branch, &column_nodes, &leaf_residues, sroot, &mut scratch);
+    }
+    total
+}
+
+/// branch-ω prior — port of `branchOmegaPrior` `logProb`: `Σ_c logGammaDensity(ω_c; shape, rate)` (c
+/// ASCENDING).  MUST be computed as the FULL sum (not a single-class Δ): the runner's reported logHR is
+/// `sumPrior(proposed) − currentPrior` = a difference of two full Σ_c sums, so a single-class `gd(ω'_c)−gd(ω_c)`
+/// leaves the other classes' `gd` un-cancelled in FP (a ~2e-16 trace residual) — a full-sum difference cancels
+/// it bit-exactly.  `log_gamma_pdf` is the GTR-validated `block_gibbs` routine (== TS `logGammaDensity`).
+fn branch_omega_log_prior(rs: &BranchOmegaResident) -> f64 {
+    let mut lp = 0.0f64;
+    for &w in &rs.grid_omegas {
+        lp += crate::block_gibbs::log_gamma_pdf(w, rs.omega_shape, rs.omega_rate);
+    }
+    lp
+}
+
+/// Value-gate entry (branch-ω): the per-branch masked ω-model log-sub for a hand ω vector + foreground
+/// branch set (as `[lo,hi]` pairs), for a bit-identity check vs the TS `computeLogSubBranchwise`.  The M0
+/// anchor (C=1) + the degenerate 2-class (ω_bg==ω_fg) both reduce to single-Q GY94 `computeLogSub`.
+pub fn branch_omega_logsub_from_data(d: &HistoryData, grid_omegas: &[f64], kappa: f64, codon_freqs: &[f64], normalize: bool, fg_pairs: &[(Node, Node)]) -> f64 {
+    let fg_set: FxHashSet<BranchKey> = fg_pairs.iter().map(|&(lo, hi)| make_branch_key(lo, hi)).collect();
+    branch_omega_log_sub_h(&History::from_data(d), grid_omegas, kappa, codon_freqs, normalize, &fg_set, &ObsTable::default())
+}
+
 /// codon-site-ω full-length-G occupancy counts `n_g` — port of `codon-site-omega.ts omegaBlockSizes`.
 /// Iterates the columns in build_msa order (== TS `ctx.msa`), resolving each column's grid cell via the
 /// resident z-map (coord-key → cell, absent ⇒ 0).  INCLUDES zero-count cells (required for the Dirichlet
@@ -9446,6 +9594,9 @@ enum SubFactor<'a> {
     /// Q^(z_col))` reading the resident's coord-key→cell z-map (the TS `codonSiteOmegaPrior` subOverride).
     /// Distinct from Folded (no single q; per-column grid dispatch); the `table` arg is unused (codon default).
     SiteOmega(&'a SiteOmegaResident),
+    /// branch-ω (`--branch-omega`): the per-BRANCH ω-model override — the masked Felsenstein peel where each
+    /// branch uses its class's GY94 generator (the TS `branchOmegaPrior` subOverride / `computeLogSubBranchwise`).
+    BranchOmega(&'a BranchOmegaResident),
 }
 impl SubFactor<'_> {
     #[inline]
@@ -9453,18 +9604,21 @@ impl SubFactor<'_> {
         match self {
             SubFactor::Folded { q, pi, mix } => log_sub_history_mix(h, q, pi, *mix, table),
             SubFactor::SiteOmega(rs) => rs.log_sub(h, table),
+            SubFactor::BranchOmega(rs) => rs.log_sub(h, table),
         }
     }
 }
 
-/// Build the core-move substitution factor: `SiteOmega` (per-column ω-mixture) when a codon-site-ω resident
-/// is active, else the ordinary `Folded` generator.  Used at the treeScale/branchSlide (+ param) cur_ll
-/// sites so those moves re-score through the override when site_omega owns the substitution factor.
+/// Build the core-move substitution factor: `SiteOmega` (per-column ω-mixture) or `BranchOmega` (per-branch
+/// ω-model) when the respective resident is active (mutually exclusive — both own the substitution factor),
+/// else the ordinary `Folded` generator.  Used at the treeScale/branchSlide (+ param) cur_ll sites so those
+/// moves re-score through the override when an override owns the substitution factor.
 #[inline]
-fn sub_factor_core<'a>(so: Option<&'a SiteOmegaResident>, q: &'a [f64], pi: &'a [f64], mix: MixtureCfg) -> SubFactor<'a> {
-    match so {
-        Some(rs) => SubFactor::SiteOmega(rs),
-        None => SubFactor::Folded { q, pi, mix },
+fn sub_factor_core<'a>(so: Option<&'a SiteOmegaResident>, bo: Option<&'a BranchOmegaResident>, q: &'a [f64], pi: &'a [f64], mix: MixtureCfg) -> SubFactor<'a> {
+    match (so, bo) {
+        (Some(rs), _) => SubFactor::SiteOmega(rs),
+        (_, Some(rs)) => SubFactor::BranchOmega(rs),
+        (None, None) => SubFactor::Folded { q, pi, mix },
     }
 }
 
@@ -9639,7 +9793,7 @@ fn apply_score_accept(
     h: &mut History, changes: &[(BranchKey, f64)], hr: f64, cur_ll: f64,
     rng: &mut MersenneTwister, q: &[f64], pi: &[f64], lambda: f64, mu: f64, r: f64,
     bl_prior_rate: Option<f64>, indel_prior_h: Option<f64>, sub: SubModel, gtr: GtrPriorArgs, gy94: Gy94PriorArgs, caps: CapCfg, table: &ObsTable,
-    indel_factor: &IndelFactor, site_omega: Option<&SiteOmegaResident>,
+    indel_factor: &IndelFactor, site_omega: Option<&SiteOmegaResident>, branch_omega: Option<&BranchOmegaResident>,
 ) -> (f64, f64, bool) {
     let old: Vec<(BranchKey, f64)> = changes.iter().map(|&(bk, _)| (bk, *h.branch_length.get(&bk).unwrap())).collect();
     // curPrior BEFORE applying the change (reads the resident branch lengths).
@@ -9649,7 +9803,7 @@ fn apply_score_accept(
     }
     // codon-site-ω re-scores the per-column ω-mixture (the branch-length change shifts every grid cell's
     // ColumnLLCache); else the ordinary folded generator.
-    let new_ll = engine_likelihood(h, &sub_factor_core(site_omega, q, pi, sub.mix), indel_factor, table);
+    let new_ll = engine_likelihood(h, &sub_factor_core(site_omega, branch_omega, q, pi, sub.mix), indel_factor, table);
     let new_prior = engine_prior(h, lambda, mu, r, bl_prior_rate, indel_prior_h, sub, gtr, gy94);
     let log_accept = hr + (new_ll - cur_ll) + (new_prior - cur_prior);
     let accept_draw = rng.random().dln();
@@ -11093,6 +11247,9 @@ pub struct MoveChainOut {
     /// reassign/weight Gibbs; `None` when the site-ω sampler is off) — for parity vs the runner's
     /// `site.omegaClass` StringMap + `siteOmega.weights`.
     pub final_site_omega: Option<(Vec<(String, usize)>, Vec<f64>)>,
+    /// The final resident branch-ω per-class ω vector (mutated by the ClassOmegaSlide ops; `None` when the
+    /// branch-ω sampler is off) — for parity vs the runner's `branchSub.classParams` slot.
+    pub final_branch_omega: Option<Vec<f64>>,
     /// The final resident sequences (node → residues) and topology edges, both sorted — for
     /// final-state parity vs the runner's history (sequence content + tree structure).
     pub final_seqs: Vec<(Node, Vec<u32>)>,
@@ -11220,6 +11377,11 @@ pub struct EngineState {
     /// z / the grid weights.  FIXED-alignment ⇒ align/topology guarded off in `new`.  Mutually exclusive
     /// with `gtr`/`gy94`/`raser`/`mutsel`.  `None` ⇒ pre-codon-site-ω (byte-identical).
     site_omega: Option<SiteOmegaResident>,
+    /// branch-ω (`--branch-omega`): the per-BRANCH ω-model override — each branch uses its class's GY94
+    /// generator in the masked Felsenstein peel; the per-class ω's slide.  FIXED-topology + (v1) fixed-align
+    /// ⇒ align/topology guarded off in `new`.  Mutually exclusive with the other substitution owners.
+    /// `None` ⇒ pre-branch-ω (byte-identical).
+    branch_omega: Option<BranchOmegaResident>,
     /// IUPAC / gaps-as-missing observation table (CSR): expands a leaf observed symbol to the SET of
     /// augmented states it lights up in the Felsenstein peel.  EMPTY (`ObsTable::default()`) ⇒ the
     /// exact-symbol broadcast (single-state per class) ⇒ byte-identical to the pre-IUPAC engine.  Passed
@@ -11249,9 +11411,26 @@ impl EngineState {
         raser: Option<RaserModel>,
         mutsel: Option<MutSelModel>,
         site_omega: Option<SiteOmegaResident>,
+        branch_omega: Option<BranchOmegaResident>,
     ) -> Self {
-        let n_sub_owners = [gtr.is_some(), gy94.is_some(), raser.is_some(), mutsel.is_some(), site_omega.is_some()].iter().filter(|&&b| b).count();
-        assert!(n_sub_owners <= 1, "engine: gtr / gy94 / raser / mutsel / site_omega are mutually exclusive (all own the substitution generator)");
+        let n_sub_owners = [gtr.is_some(), gy94.is_some(), raser.is_some(), mutsel.is_some(), site_omega.is_some(), branch_omega.is_some()].iter().filter(|&&b| b).count();
+        assert!(n_sub_owners <= 1, "engine: gtr / gy94 / raser / mutsel / site_omega / branch_omega are mutually exclusive (all own the substitution generator)");
+        if branch_omega.is_some() {
+            // branch-ω v1 is FIXED-topology (the fg_set is resolved once) AND — DEFERRED-BY-NAME — fixed-
+            // alignment: TS allows alignment moves (κ is branch-keyed, not column-keyed), but the align
+            // PROPOSAL scores its emission at `params.sub` (the BASE for a factorOverride), while the per-branch
+            // TARGET peel dispatches by class — the same align-proposal-emission seam deferred for RASER/MutSel
+            // ([[align-proposal-base-vs-current-sub]]).  So v1 guards align OFF too (loud, not silent), pending
+            // that seam.  Topology moves re-key the fg_set ⇒ always refused.
+            let m2_dated_topo = mode2.as_ref().map_or(false, |m| m.w_time_valid_slide > 0.0 || m.w_time_valid_slide_mtm > 0.0);
+            assert!(
+                w_align_branch == 0.0 && w_align_node == 0.0 && w_align_subtree == 0.0
+                    && w_prune_graft == 0.0 && w_reattach_mtm == 0.0 && w_nni == 0.0 && w_nnia == 0.0
+                    && !m2_dated_topo,
+                "engine: branch-ω × align/topology moves not yet wired (align-proposal emission scores the per-branch generator; topology re-keys the foreground set) — deferred-by-name (rust-port-branch-omega.md). Use treeScale/branchSlide + the ω-class slides."
+            );
+            assert!(sub.mix.is_trivial(), "engine: branch-ω owns the substitution factor — sub.mix must be trivial (the classes are per-branch ω's, not +Γ)");
+        }
         if site_omega.is_some() {
             // codon-site-ω is FIXED-alignment (the z is column-keyed) ⇒ align/topology moves would break the
             // z-map; guard them off (Mode-1 weights AND Mode-2 dated-topology), like RASER/MutSel.  A folded
@@ -11337,10 +11516,7 @@ impl EngineState {
             } else {
                 IndelFactor::Rates { lambda, mu, r }
             };
-            let sf = match &site_omega {
-                Some(rs) => SubFactor::SiteOmega(rs),
-                None => SubFactor::Folded { q: &q_res, pi: &pi_res, mix: sub.mix },
-            };
+            let sf = sub_factor_core(site_omega.as_ref(), branch_omega.as_ref(), &q_res, &pi_res, sub.mix);
             engine_likelihood(&history, &sf, &init_indel, &obs_table)
         };
         let caps = CapCfg::from_initial(&history, max_internal_seq_len_ratio, max_seq_length, max_branch_length);
@@ -11386,6 +11562,7 @@ impl EngineState {
             raser,
             mutsel,
             site_omega,
+            branch_omega,
             obs_table,
             mode2,
         }
@@ -11554,7 +11731,7 @@ impl EngineState {
     /// indel slides read the per-axis adaptive `indel_sigma`; [`Self::step`] does the window/adapt.
     fn run_move(&mut self) -> (u8, f64, bool) {
         let EngineState {
-            history, rng, q, pi, scorer_q, scorer_pi, lambda, mu, r, cur_ll, log_scale_bound, w_tree_scale, w_branch_slide, bl_prior_rate, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, w_reattach_mtm, reattach_k, pendant_sigma, attach_likelihood, w_nni, w_nnia, realign_only_when_necessary, indel_off, mixfrag, caps, indel_sigma, iter: _, indel_window: _, sub, gtr, gy94, raser, mutsel, site_omega, obs_table, mode2,
+            history, rng, q, pi, scorer_q, scorer_pi, lambda, mu, r, cur_ll, log_scale_bound, w_tree_scale, w_branch_slide, bl_prior_rate, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, w_reattach_mtm, reattach_k, pendant_sigma, attach_likelihood, w_nni, w_nnia, realign_only_when_necessary, indel_off, mixfrag, caps, indel_sigma, iter: _, indel_window: _, sub, gtr, gy94, raser, mutsel, site_omega, branch_omega, obs_table, mode2,
         } = self;
         let caps = *caps;
         let (reattach_k, pendant_sigma) = (*reattach_k, *pendant_sigma);
@@ -11609,6 +11786,12 @@ impl EngineState {
             Some(rs) => (true, rs.w_reassign, rs.w_weight),
             None => (false, 0.0, 0.0),
         };
+        // branch-ω term-ops (`--branch-omega`, subst owner): C `ClassOmegaSlide` ops (omegaSlide0..C-1), each
+        // a `kind:'mh'` multiplicative log-space RW with the SAME selection weight `w_omega`.  Codes 67..67+C.
+        let (has_branch_omega, w_bo, c_bo) = match branch_omega {
+            Some(rs) => (true, rs.w_omega, rs.c()),
+            None => (false, 0.0, 0usize),
+        };
         // The CURRENT GY94 prior args (Copy) — reused by every arm whose ω/κ are unchanged (indel/+I/+Γ/
         // treeScale/branchSlide + the topology weight sites); the ω/κ arms build their own cur/new tuples.
         let gy94_args: Gy94PriorArgs = gy94
@@ -11660,7 +11843,7 @@ impl EngineState {
         // first, then alignBranch (wAB), alignNode (wAN), pruneGraft (wPG), treeScale (wTS), branchSlide
         // (wBS), reattachMtm (wSPM — after wBS per the runner's selectMove), term-ops (indel κ/rate/r,
         // then the +I pInvSlide + +Γ alphaSlide, then GTR exch/freq, then GY94 ω/κ, in term-declaration order).
-        let total = *w_align_subtree + *w_align_branch + *w_align_node + *w_prune_graft + w_nnia + w_nni + *w_tree_scale + *w_branch_slide + *w_reattach_mtm + w_kappa + w_rate + w_r + w_pinv + w_alpha + w_exch + w_freq + w_omega + w_kappa_gy + w_nu_r + w_alpha_r + w_fit_m + w_kappa_m + w_reassign_so + w_weight_so + m2_tree_prior_w + m2_node_height + m2_times_scaling + m2_root_height + m2_up_down + m2_clock_slide + m2_clock_swap + m2_tip_date + m2_tvsm + m2_tvs;
+        let total = *w_align_subtree + *w_align_branch + *w_align_node + *w_prune_graft + w_nnia + w_nni + *w_tree_scale + *w_branch_slide + *w_reattach_mtm + w_kappa + w_rate + w_r + w_pinv + w_alpha + w_exch + w_freq + w_omega + w_kappa_gy + w_nu_r + w_alpha_r + w_fit_m + w_kappa_m + w_reassign_so + w_weight_so + w_bo * (c_bo as f64) + m2_tree_prior_w + m2_node_height + m2_times_scaling + m2_root_height + m2_up_down + m2_clock_slide + m2_clock_swap + m2_tip_date + m2_tvsm + m2_tvs;
         let sel = rng.random() * total;
         let mut acc_w = *w_align_subtree;
         if sel < acc_w {
@@ -11708,7 +11891,7 @@ impl EngineState {
         if sel < acc_w {
             let (changes, hr) = tree_scale(history, rng, *log_scale_bound);
             let ga = gtr.as_ref().map(|gm| (gm.exch.as_slice(), gm.freq.as_slice(), gm.a_rho, gm.b_rho, gm.a_pi));
-            let (nc, la, acc) = apply_score_accept(history, &changes, hr, *cur_ll, rng, q, pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, ga, gy94_args, caps, obs_table, &indel_factor, site_omega.as_ref());
+            let (nc, la, acc) = apply_score_accept(history, &changes, hr, *cur_ll, rng, q, pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, ga, gy94_args, caps, obs_table, &indel_factor, site_omega.as_ref(), branch_omega.as_ref());
             *cur_ll = nc;
             return (0, la, acc);
         }
@@ -11718,7 +11901,7 @@ impl EngineState {
                 Some((bk_ij, nv_ij, bk_jk, nv_jk)) => {
                     let changes = [(bk_ij, nv_ij), (bk_jk, nv_jk)];
                     let ga = gtr.as_ref().map(|gm| (gm.exch.as_slice(), gm.freq.as_slice(), gm.a_rho, gm.b_rho, gm.a_pi));
-                    let (nc, la, a) = apply_score_accept(history, &changes, 0.0, *cur_ll, rng, q, pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, ga, gy94_args, caps, obs_table, &indel_factor, site_omega.as_ref());
+                    let (nc, la, a) = apply_score_accept(history, &changes, 0.0, *cur_ll, rng, q, pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, ga, gy94_args, caps, obs_table, &indel_factor, site_omega.as_ref(), branch_omega.as_ref());
                     *cur_ll = nc;
                     (1, la, a)
                 }
@@ -11801,6 +11984,13 @@ impl EngineState {
             // (subst owner, mutually exclusive with GY94/GTR/RASER/MutSel; pooling after them is harmless).
             term_axes.push((65, w_reassign_so));
             term_axes.push((66, w_weight_so));
+        }
+        if has_branch_omega {
+            // ClassOmegaSlide 0..C-1 — the branchOmega term's operator[0..C-1] order (one slide per ω-class,
+            // each with the same weight `w_omega`).  Codes 67+c (subst owner; pooling after the others is harmless).
+            for c in 0..c_bo {
+                term_axes.push((67 + c as u8, w_bo));
+            }
         }
         if let Some(m2) = mode2.as_ref() {
             // Mode-2 dated term-ops, priorTerms order [treePrior, clock, timeTreeMovesTerm,
@@ -12222,6 +12412,35 @@ impl EngineState {
                 rs.weights = crate::block_gibbs::sample_dirichlet(&post, rng);
                 let new_prior_so = site_omega_log_prior(rs, history);
                 (66, new_prior_so - cur_prior_so, true) // ΔLL=0 (w doesn't enter the sub override); cur_ll unchanged
+            }
+            bo_code if bo_code >= 67 => {
+                // branch-ω ClassOmegaSlide (code 67+c): multiplicative log-space RW MH on ω-class `c`:
+                // ω' = ω·exp(exp(logSigma)·N(0,1)), op logHR = ln(ω')−ln(ω) (port of ClassOmegaSlideOperator).
+                // σ FIXED at burnIn=0 (its adapt guards `if !isBurnIn return` ⇒ NO iter-99 finalise, UNLIKE
+                // GY94/indel); ln→exp round-trip on σ matches TS `Util.exp(logSigma)`.  Rebuild the masked peel
+                // for new_ll (the changed ω_c reshapes only its class's branches; other ω's cancel in Δprior).
+                let c = (bo_code - 67) as usize;
+                let rs = branch_omega.as_mut().unwrap();
+                let cur_omega = rs.grid_omegas[c];
+                let sigma = rs.sigma[c].dln().dexp();
+                let z = sample_normal(rng);
+                let new_omega = cur_omega * (sigma * z).dexp();
+                let op_log_hr = new_omega.dln() - cur_omega.dln();
+                // FULL-sum prior differences (NOT single-class) so the other classes' Gamma terms cancel
+                // bit-exactly with the runner's `sumPrior(proposed) − currentPrior`.
+                let cur_prior = branch_omega_log_prior(rs);
+                rs.grid_omegas[c] = new_omega;
+                let new_ll = engine_likelihood(history, &SubFactor::BranchOmega(rs), &indel_factor, obs_table);
+                let new_prior = branch_omega_log_prior(rs);
+                let log_accept = op_log_hr + (new_ll - *cur_ll) + (new_prior - cur_prior);
+                let accept_draw = rng.random().dln();
+                let accepted = accept_draw < log_accept && respects_length_cap(history, &caps);
+                if accepted {
+                    *cur_ll = new_ll;
+                } else {
+                    rs.grid_omegas[c] = cur_omega; // revert
+                }
+                (bo_code, log_accept, accepted)
             }
             18 => {
                 // coalescent.NeGibbs (ts/timetree/coalescent.ts NeGibbsOperator): kind:'gibbs' — draws
@@ -13115,8 +13334,9 @@ pub fn engine_move_chain(
     raser: Option<RaserModel>,
     mutsel: Option<MutSelModel>,
     site_omega: Option<SiteOmegaResident>,
+    branch_omega: Option<BranchOmegaResident>,
 ) -> MoveChainOut {
-    let mut s = EngineState::new(d, q_row_major, pi, lambda, mu, r, seed, log_scale_bound, w_tree_scale, w_branch_slide, bl_prior_rate, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, max_internal_seq_len_ratio, max_seq_length, max_branch_length, w_reattach_mtm, reattach_k, pendant_sigma, attach_likelihood, w_nni, w_nnia, realign_only_when_necessary, sub, gtr, gy94, obs_table, mode2, indel_off, mixfrag, raser, mutsel, site_omega);
+    let mut s = EngineState::new(d, q_row_major, pi, lambda, mu, r, seed, log_scale_bound, w_tree_scale, w_branch_slide, bl_prior_rate, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, max_internal_seq_len_ratio, max_seq_length, max_branch_length, w_reattach_mtm, reattach_k, pendant_sigma, attach_likelihood, w_nni, w_nnia, realign_only_when_necessary, sub, gtr, gy94, obs_table, mode2, indel_off, mixfrag, raser, mutsel, site_omega, branch_omega);
     let mut trace = Vec::with_capacity(n);
     for _ in 0..n {
         let (move_type, log_hr, accepted) = s.step();
@@ -13141,6 +13361,7 @@ pub fn engine_move_chain(
         zm.sort_unstable();
         (zm, so.weights.clone())
     });
+    let final_branch_omega = s.branch_omega.as_ref().map(|bo| bo.grid_omegas.clone());
     let mut final_seqs: Vec<(Node, Vec<u32>)> = s.history.seqs.iter().map(|(&n, v)| (n, v.clone())).collect();
     final_seqs.sort_unstable_by_key(|&(n, _)| n);
     let mut final_edges: Vec<[Node; 2]> = s.history.tree.iter().map(|&bk| { let (a, b) = parse_branch(bk); [a, b] }).collect();
@@ -13159,7 +13380,7 @@ pub fn engine_move_chain(
         Some(m2) => { let mut v: Vec<Node> = m2.sampled_ancestors.iter().copied().collect(); v.sort_unstable(); v }
         None => Vec::new(),
     };
-    MoveChainOut { trace, final_branch_lengths: s.branch_lengths_sorted(), final_indel_rates: [s.lambda, s.mu, s.r], final_pairwise, final_sub_mix: [s.sub.mix.p_inv, s.sub.mix.gamma_alpha], final_gtr, final_gy94, final_raser, final_mutsel, final_site_omega, final_seqs, final_edges, final_node_times, final_clock_rates, final_ne, final_tree_prior_params, final_sampled_ancestors }
+    MoveChainOut { trace, final_branch_lengths: s.branch_lengths_sorted(), final_indel_rates: [s.lambda, s.mu, s.r], final_pairwise, final_sub_mix: [s.sub.mix.p_inv, s.sub.mix.gamma_alpha], final_gtr, final_gy94, final_raser, final_mutsel, final_site_omega, final_branch_omega, final_seqs, final_edges, final_node_times, final_clock_rates, final_ne, final_tree_prior_params, final_sampled_ancestors }
 }
 
 #[cfg(test)]
