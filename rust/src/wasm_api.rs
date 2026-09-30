@@ -1853,9 +1853,9 @@ pub fn engine_raser_logsub(history_json: &str, base_q: &[f64], base_pi: &[f64], 
 /// from a serialized codon HistoryData + the length-20 AA fitness vector + κ + nucleotide freqs (ACGT),
 /// for a direct bit-identity check vs the TS `mutSelPrior` `subOverride`.  NaN on a bad history/build.
 #[wasm_bindgen]
-pub fn engine_mutsel_logsub(history_json: &str, fitness: &[f64], kappa: f64, nuc_freqs: &[f64], normalize: bool) -> f64 {
+pub fn engine_mutsel_logsub(history_json: &str, fitness: &[f64], kappa: f64, nuc_freqs: &[f64], normalize: bool, codon_mode: bool) -> f64 {
     match serde_json::from_str::<crate::engine::HistoryData>(history_json) {
-        Ok(d) => crate::engine::mutsel_logsub_from_data(&d, fitness, kappa, nuc_freqs, normalize),
+        Ok(d) => crate::engine::mutsel_logsub_from_data(&d, fitness, kappa, nuc_freqs, normalize, codon_mode),
         Err(_) => f64::NAN,
     }
 }

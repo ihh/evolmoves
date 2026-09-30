@@ -26,7 +26,7 @@ import { invariableSitesPrior } from '../substmodels/invariable';
 import { electricMonkIndelTarget } from '../substmodels/electric-monk';
 import { mixfragIndelTarget, MIXFRAG_F2_PFAM } from '../substmodels/mixfrag';
 import { raserPrior } from '../substmodels/raser';
-import { mutSelPrior, buildMutSelRateMatrix } from '../substmodels/mutsel';
+import { mutSelPrior, buildMutSelRateMatrix, buildMutSelRateMatrixCodon } from '../substmodels/mutsel';
 import { gammaIidRateMixture } from '../substmodels/gamma';
 import { StateSlot } from '../priors';
 import { buildGtrRateMatrix } from '../tkf';
@@ -7357,57 +7357,68 @@ describe('§29 (Mode-2 × MASCO) — dated structured-coalescent×strict chain (
 
 // ============================================================================
 // §A0 (MutSel) Inc-a — VALUE gate: engine_mutsel_logsub == TS mutSel subOverride.
-// The 61-codon MutSel generator (built from the length-20 AA fitness + κ + nuc_freqs) scored by the
-// ordinary per-column Felsenstein must match TS `mutSelPrior`'s subOverride BIT-for-BIT.  The codon
-// fixtures (codonHist fills internals with '***' placeholders ⇒ real multi-residue homology columns),
-// so BOTH fitness (π ∝ ∏φ·e^F) and κ (exp(Q·t)) genuinely enter — asserted below (non-vacuous).
+// The 61-codon MutSel generator (from the AA-level OR codon-level fitness + κ + nuc_freqs) scored by the
+// per-column Felsenstein must match TS `mutSelPrior`'s subOverride BIT-for-BIT.  Covers BOTH fitnessMode
+// (aa 20-fitness AND codon 61-fitness) × BOTH φ regimes (uniform AND NON-uniform — the live CLI default
+// is non-uniform via nucFreqsFromCodonEqm, and only a non-uniform φ exercises target_nuc_idx / the
+// nuc_index_acgt ACGT ordering / the ∏φ product in π; under uniform φ those all collapse to constants).
+// Non-vacuity asserted: φ, fitness, and κ each move the score.
 // ============================================================================
 describe('P2 §A0-MutSel-a — Rust engine_mutsel_logsub == TS mutSel subOverride (--sample-mutsel)', () => {
   const mod = getWasmModuleSync() as unknown as {
-    engine_mutsel_logsub?: (j: string, fit: Float64Array, kappa: number, nuc: Float64Array, norm: boolean) => number;
+    engine_mutsel_logsub?: (j: string, fit: Float64Array, kappa: number, nuc: Float64Array, norm: boolean, codonMode: boolean) => number;
   } | null;
   if (!mod || typeof mod.engine_mutsel_logsub !== 'function') {
     test.skip('WASM engine_mutsel_logsub unavailable — build with `npm run build:wasm`', () => {});
     return;
   }
-  const NUC = [0.25, 0.25, 0.25, 0.25];
-  const fitA = Array.from({ length: 20 }, (_, k) => Math.sin(k * 0.3) * 1.5);
-  const fitB = Array.from({ length: 20 }, (_, k) => Math.cos(k * 0.5) * 1.2);
+  const UNIF = [0.25, 0.25, 0.25, 0.25];
+  const NONUNIF = [0.35, 0.15, 0.30, 0.20];   // representative of the live nucFreqsFromCodonEqm default
+  const fitA20 = Array.from({ length: 20 }, (_, k) => Math.sin(k * 0.3) * 1.5);
+  const fitB20 = Array.from({ length: 20 }, (_, k) => Math.cos(k * 0.5) * 1.2);
+  const fit61 = Array.from({ length: 61 }, (_, k) => Math.sin(k * 0.2) * 1.3); // synonymous codons DIFFER (FMutSel)
   for (const cse of GY94_CASES) {
-    test(`${cse.name}: MutSel logSub bit-identical + fitness/κ sensitive`, async () => {
+    test(`${cse.name}: MutSel logSub bit-identical (aa+codon × uniform+non-uniform φ) + φ/fitness/κ sensitive`, async () => {
       const h0 = cse.hist();
-      const base: TKF92Params = { sub: buildMutSelRateMatrix(new Array(20).fill(0), 2, NUC, true), indel: INDEL };
-      const term = mutSelPrior({ nucFreqs: NUC, initialKappa: 2, fitnessMode: 'aa' });
-      const ov = term.likelihoodFactorOverrides!.get('substitution-felsenstein')!;
-      const score = async (fit: number[], kappa: number) => {
+      const check = async (fit: number[], kappa: number, phi: number[], mode: 'aa' | 'codon') => {
+        const base: TKF92Params = {
+          sub: mode === 'codon' ? buildMutSelRateMatrixCodon(new Array(61).fill(0), 2, phi, true) : buildMutSelRateMatrix(new Array(20).fill(0), 2, phi, true),
+          indel: INDEL,
+        };
+        const term = mutSelPrior({ nucFreqs: phi, initialKappa: 2, fitnessMode: mode });
+        const ov = term.likelihoodFactorOverrides!.get('substitution-felsenstein')!;
         const extra = new Map<string, StateSlot>([
           ['mutsel.fitness', { kind: 'RealArray', value: fit }],
           ['mutsel.kappa', { kind: 'RealArray', value: [kappa] }],
         ]);
         const ts = await ov(h0, base, extra);
-        const eng = mod.engine_mutsel_logsub!(serializeHistory(h0), Float64Array.from(fit), kappa, Float64Array.from(NUC), true);
+        const eng = mod.engine_mutsel_logsub!(serializeHistory(h0), Float64Array.from(fit), kappa, Float64Array.from(phi), true, mode === 'codon');
         // eslint-disable-next-line no-console
-        console.log(`[engine-mutsel ${cse.name} κ=${kappa}] engine=${eng.toFixed(9)} ts=${ts.toFixed(9)} Δ=${Math.abs(eng - ts).toExponential(3)}`);
+        console.log(`[mutsel-a ${cse.name} ${mode} φ0=${phi[0]} κ=${kappa}] eng=${eng.toFixed(9)} ts=${ts.toFixed(9)} Δ=${Math.abs(eng - ts).toExponential(3)}`);
         expect(Number.isFinite(eng)).toBe(true);
         expect(Math.abs(eng - ts)).toBe(0);
         return ts;
       };
-      const vA = await score(fitA, 2.0);
-      const vB = await score(fitB, 2.0);
-      const vAk = await score(fitA, 5.0);
-      expect(Math.abs(vA - vB)).toBeGreaterThan(1e-3);   // fitness moves the score (π depends on F)
-      expect(Math.abs(vA - vAk)).toBeGreaterThan(1e-6);  // κ moves the score (multi-residue columns)
+      const aaUnif = await check(fitA20, 2.0, UNIF, 'aa');
+      const aaNon = await check(fitA20, 2.0, NONUNIF, 'aa');
+      const aaB = await check(fitB20, 2.0, NONUNIF, 'aa');
+      const aaK5 = await check(fitA20, 5.0, NONUNIF, 'aa');
+      const coUnif = await check(fit61, 2.0, UNIF, 'codon');
+      const coNon = await check(fit61, 2.0, NONUNIF, 'codon');
+      expect(Math.abs(aaUnif - aaNon)).toBeGreaterThan(1e-3);  // φ enters (target_nuc_idx / nuc_index_acgt / ∏φ)
+      expect(Math.abs(aaNon - aaB)).toBeGreaterThan(1e-3);     // fitness enters
+      expect(Math.abs(aaNon - aaK5)).toBeGreaterThan(1e-6);    // κ enters (multi-residue columns)
+      expect(Math.abs(coUnif - coNon)).toBeGreaterThan(1e-3);  // φ enters in codon mode too
     });
   }
 });
 
 // ============================================================================
-// §A0 (MutSel) Inc-b — CHAIN gate: MutSel fitness/κ sampling == real runMCMC.
-// The resident MutSelModel derives the codon q/pi from the fitness vector + κ (a fitnessSlide rebuilds
-// BOTH q AND pi — π depends on F; a κ-slide rebuilds only q).  A treeScale+branchSlide+fitnessSlide
-// [+kappaSlide] chain over the codon fixtures must reproduce runMCMC {mutSelPrior} BIT-for-BIT.
-// DEFERRED-BY-NAME (loud EngineState::new panic): MutSel × align/topology (Inc-c — the factorOverride
-// reattach/nni fast-path gate threaded into the move fns, like GY94's gy94 param).
+// §A0 (MutSel) Inc-b — CHAIN gate: MutSel fitness/κ sampling == real runMCMC, BIT-for-BIT.
+// Covers fitnessMode aa (default ref 'A' AND a non-default ref 'M' — exercising the free-index ORDER the
+// fitnessSlide's random-index-pick reads) + fitnessMode codon (60-free FMutSel), each with a NON-uniform
+// φ so the whole nucleotide structure is live; sampleKappa on where relevant (asserted to fire + move).
+// DEFERRED-BY-NAME (loud EngineState::new panic): MutSel × align/topology incl. Mode-2 dated-topology (Inc-c).
 // ============================================================================
 describe('P2 §A0-MutSel-b — MutSel fitness/κ sampling == real runMCMC (treeScale+branchSlide+fitnessSlide[+kappaSlide])', () => {
   const mod = getWasmModuleSync() as unknown as { engine_move_chain?: (...a: unknown[]) => string } | null;
@@ -7416,69 +7427,88 @@ describe('P2 §A0-MutSel-b — MutSel fitness/κ sampling == real runMCMC (treeS
     return;
   }
   const SEED = 31415, N = 120;
-  const NUC = [0.25, 0.25, 0.25, 0.25];
-  const freeIdx = Array.from({ length: 19 }, (_, k) => k + 1); // reference AA 'A' = index 0 is pinned
-  for (const cse of GY94_CASES) {
-    for (const sampleKappa of [false, true]) {
-      test(`${cse.name}: ${N}-iter chain matches runMCMC (sampleKappa=${sampleKappa})`, async () => {
-        const h0 = cse.hist();
-        const base: TKF92Params = { sub: buildMutSelRateMatrix(new Array(20).fill(0), 2, NUC, true), indel: INDEL };
-        const rec: { moveType: string; logHR: number; accepted: boolean }[] = [];
-        const result = await runMCMC(h0, {
-          seed: SEED, numIterations: N, params: base,
-          moveWeights: { treeScale: 1, branchSlide: 1 },
-          priorTerms: [mutSelPrior({ nucFreqs: NUC, initialKappa: 2, sampleKappa, fitnessMode: 'aa', fitnessWeight: 1, kappaWeight: sampleKappa ? 1 : 0 })],
-          thinning: 1, burnIn: 0, logScaleBound: 0.1, skipSampledHistoriesStorage: true,
-          // eslint-disable-next-line @typescript-eslint/no-explicit-any
-          onProposal: (_a: any, _b: any, _iter: number, moveType: string, accepted: boolean, _c: any, _d: any, logHR?: number) => {
-            rec.push({ moveType, logHR: logHR ?? -Infinity, accepted });
-          },
-        } as any);
-        expect(rec.length).toBe(N);
-        const { q, pi } = qFlatAndPi(base.sub); // ignored for the MutSel likelihood (q/pi derived from fitness/κ)
-        const mutselJson = JSON.stringify({
-          fitness: new Array(20).fill(0), free_indices: freeIdx, kappa: 2, nuc_freqs: NUC,
-          codon_mode: false, sample_kappa: sampleKappa, normalize: true,
-          sigma_fitness: 0.5, sigma_kappa: 0.3, w_fitness: 1, w_kappa: sampleKappa ? 1 : 0,
-          fitness_prior_sd: 2, kappa_shape: 2, kappa_rate: 1,
-        });
-        const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', mutselJson)) as {
-          trace: { move_type: number; log_hr: number; accepted: boolean }[];
-          final_branch_lengths: [number, number, number][];
-          final_mutsel: [number[], number] | null;
-        };
-        expect(out.trace.length).toBe(N);
-        const mtName = (t: number) => (t === 0 ? 'treeScale' : t === 1 ? 'branchSlide' : 'termOperator');
-        let maxHR = 0, mtMismatch = 0, accMismatch = 0, nTS = 0, nBS = 0, nFit = 0, nKappa = 0, nAcc = 0;
-        for (let i = 0; i < N; i++) {
-          if (mtName(out.trace[i].move_type) !== rec[i].moveType) mtMismatch++;
-          if (out.trace[i].accepted !== rec[i].accepted) accMismatch++;
-          maxHR = Math.max(maxHR, Math.abs(out.trace[i].log_hr - rec[i].logHR));
-          const mt = out.trace[i].move_type;
-          if (mt === 0) nTS++; else if (mt === 1) nBS++; else if (mt === 63) nFit++; else if (mt === 64) nKappa++;
-          if (out.trace[i].accepted) nAcc++;
-        }
-        const tsFit = result.finalExtra.get('mutsel.fitness')!.value as number[];
-        const tsKappa = sampleKappa ? (result.finalExtra.get('mutsel.kappa')!.value as number[])[0] : 2;
-        let maxParam = Math.abs(out.final_mutsel![1] - tsKappa);
-        for (let k = 0; k < 20; k++) maxParam = Math.max(maxParam, Math.abs(out.final_mutsel![0][k] - tsFit[k]));
-        const tsFinalBL = [...result.finalHistory.tree]
-          .map((bk) => { const [a, b] = parseBranch(bk); return [a, b, result.finalHistory.branchLength.get(bk)!] as [number, number, number]; })
-          .sort((x, y) => (x[0] - y[0]) || (x[1] - y[1]));
-        let maxBL = 0;
-        for (let i = 0; i < tsFinalBL.length; i++) maxBL = Math.max(maxBL, Math.abs(out.final_branch_lengths[i][2] - tsFinalBL[i][2]));
-        let fitnessMoved = 0;
-        for (let k = 0; k < 20; k++) fitnessMoved += Math.abs(out.final_mutsel![0][k]);
-        // eslint-disable-next-line no-console
-        console.log(`[mutsel-b ${cse.name} κ=${sampleKappa}] N=${N} tS=${nTS} bS=${nBS} fit=${nFit} kappa=${nKappa} acc=${nAcc} mtMis=${mtMismatch} accMis=${accMismatch} maxHRΔ=${maxHR.toExponential(2)} maxParamΔ=${maxParam.toExponential(2)} maxBLΔ=${maxBL.toExponential(2)} κ=${out.final_mutsel![1].toFixed(3)}`);
-        expect(mtMismatch).toBe(0);
-        expect(accMismatch).toBe(0);
-        expect(maxHR).toBe(0);       // EXACTLY 0.00e+0
-        expect(maxParam).toBe(0);    // final fitness vector + κ bit-identical
-        expect(maxBL).toBe(0);       // final branch lengths bit-identical
-        expect(nFit).toBeGreaterThan(0);        // the fitnessSlide fired
-        expect(fitnessMoved).toBeGreaterThan(1e-6); // fitness moved off zero (non-vacuous)
+  const UNIF = [0.25, 0.25, 0.25, 0.25];
+  const NONUNIF = [0.35, 0.15, 0.30, 0.20];
+  // (aa/default-ref/uniform on all 3 fixtures) + (non-uniform φ, non-default ref, codon mode) on codon-4.
+  interface RunCfg { name: string; hist: () => History; mode: 'aa' | 'codon'; phi: number[]; refAA?: string; sampleKappa: boolean; }
+  const cfgs: RunCfg[] = [
+    ...GY94_CASES.map((c) => ({ name: `${c.name} aa/unif`, hist: c.hist, mode: 'aa' as const, phi: UNIF, sampleKappa: false })),
+    ...GY94_CASES.map((c) => ({ name: `${c.name} aa/unif κ`, hist: c.hist, mode: 'aa' as const, phi: UNIF, sampleKappa: true })),
+    { name: 'codon-4 aa/NONunif κ', hist: GY94_CASES[0].hist, mode: 'aa', phi: NONUNIF, sampleKappa: true },
+    { name: 'codon-4 aa/NONunif/ref=M κ', hist: GY94_CASES[0].hist, mode: 'aa', phi: NONUNIF, refAA: 'M', sampleKappa: true },
+    { name: 'codon-4 CODON/NONunif κ', hist: GY94_CASES[0].hist, mode: 'codon', phi: NONUNIF, sampleKappa: true },
+  ];
+  const AA_ORDER = 'ACDEFGHIKLMNPQRSTVWY';
+  for (const cfg of cfgs) {
+    test(`${cfg.name}: ${N}-iter chain matches runMCMC`, async () => {
+      const h0 = cfg.hist();
+      const dim = cfg.mode === 'codon' ? 61 : 20;
+      const refIdx = cfg.mode === 'codon' ? 0 : AA_ORDER.indexOf(cfg.refAA ?? 'A');
+      const freeIdx = Array.from({ length: dim }, (_, k) => k).filter((k) => k !== refIdx);
+      const base: TKF92Params = {
+        sub: cfg.mode === 'codon' ? buildMutSelRateMatrixCodon(new Array(61).fill(0), 2, cfg.phi, true) : buildMutSelRateMatrix(new Array(20).fill(0), 2, cfg.phi, true),
+        indel: INDEL,
+      };
+      const rec: { moveType: string; logHR: number; accepted: boolean }[] = [];
+      const result = await runMCMC(h0, {
+        seed: SEED, numIterations: N, params: base,
+        moveWeights: { treeScale: 1, branchSlide: 1 },
+        priorTerms: [mutSelPrior({ nucFreqs: cfg.phi, initialKappa: 2, sampleKappa: cfg.sampleKappa, fitnessMode: cfg.mode, referenceAA: cfg.mode === 'aa' ? (cfg.refAA ?? 'A') : undefined, fitnessWeight: 1, kappaWeight: cfg.sampleKappa ? 1 : 0 })],
+        thinning: 1, burnIn: 0, logScaleBound: 0.1, skipSampledHistoriesStorage: true,
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        onProposal: (_a: any, _b: any, _iter: number, moveType: string, accepted: boolean, _c: any, _d: any, logHR?: number) => {
+          rec.push({ moveType, logHR: logHR ?? -Infinity, accepted });
+        },
+      } as any);
+      expect(rec.length).toBe(N);
+      const { q, pi } = qFlatAndPi(base.sub);
+      const mutselJson = JSON.stringify({
+        fitness: new Array(dim).fill(0), free_indices: freeIdx, kappa: 2, nuc_freqs: cfg.phi,
+        codon_mode: cfg.mode === 'codon', sample_kappa: cfg.sampleKappa, normalize: true,
+        sigma_fitness: 0.5, sigma_kappa: 0.3, w_fitness: 1, w_kappa: cfg.sampleKappa ? 1 : 0,
+        fitness_prior_sd: 2, kappa_shape: 2, kappa_rate: 1,
       });
-    }
+      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', mutselJson)) as {
+        trace: { move_type: number; log_hr: number; accepted: boolean }[];
+        final_branch_lengths: [number, number, number][];
+        final_mutsel: [number[], number] | null;
+      };
+      expect(out.trace.length).toBe(N);
+      const mtName = (t: number) => (t === 0 ? 'treeScale' : t === 1 ? 'branchSlide' : 'termOperator');
+      let maxHR = 0, mtMismatch = 0, accMismatch = 0, nFit = 0, nKappa = 0, nKappaAcc = 0, nAcc = 0;
+      for (let i = 0; i < N; i++) {
+        if (mtName(out.trace[i].move_type) !== rec[i].moveType) mtMismatch++;
+        if (out.trace[i].accepted !== rec[i].accepted) accMismatch++;
+        maxHR = Math.max(maxHR, Math.abs(out.trace[i].log_hr - rec[i].logHR));
+        const mt = out.trace[i].move_type;
+        if (mt === 63) nFit++; else if (mt === 64) { nKappa++; if (out.trace[i].accepted) nKappaAcc++; }
+        if (out.trace[i].accepted) nAcc++;
+      }
+      const tsFit = result.finalExtra.get('mutsel.fitness')!.value as number[];
+      const tsKappa = cfg.sampleKappa ? (result.finalExtra.get('mutsel.kappa')!.value as number[])[0] : 2;
+      let maxParam = Math.abs(out.final_mutsel![1] - tsKappa);
+      for (let k = 0; k < dim; k++) maxParam = Math.max(maxParam, Math.abs(out.final_mutsel![0][k] - tsFit[k]));
+      const tsFinalBL = [...result.finalHistory.tree]
+        .map((bk) => { const [a, b] = parseBranch(bk); return [a, b, result.finalHistory.branchLength.get(bk)!] as [number, number, number]; })
+        .sort((x, y) => (x[0] - y[0]) || (x[1] - y[1]));
+      let maxBL = 0;
+      for (let i = 0; i < tsFinalBL.length; i++) maxBL = Math.max(maxBL, Math.abs(out.final_branch_lengths[i][2] - tsFinalBL[i][2]));
+      let fitnessMoved = 0;
+      for (let k = 0; k < dim; k++) fitnessMoved += Math.abs(out.final_mutsel![0][k]);
+      const kappaMoved = Math.abs(out.final_mutsel![1] - 2);
+      // eslint-disable-next-line no-console
+      console.log(`[mutsel-b ${cfg.name}] N=${N} dim=${dim} fit=${nFit} kappa=${nKappa}(acc ${nKappaAcc}) acc=${nAcc} mtMis=${mtMismatch} accMis=${accMismatch} maxHRΔ=${maxHR.toExponential(2)} maxParamΔ=${maxParam.toExponential(2)} maxBLΔ=${maxBL.toExponential(2)} κ=${out.final_mutsel![1].toFixed(3)}`);
+      expect(mtMismatch).toBe(0);
+      expect(accMismatch).toBe(0);
+      expect(maxHR).toBe(0);       // EXACTLY 0.00e+0
+      expect(maxParam).toBe(0);    // final fitness vector + κ bit-identical
+      expect(maxBL).toBe(0);       // final branch lengths bit-identical
+      expect(nFit).toBeGreaterThan(0);            // fitnessSlide fired
+      expect(fitnessMoved).toBeGreaterThan(1e-6); // fitness moved off zero
+      if (cfg.sampleKappa) {
+        expect(nKappa).toBeGreaterThan(0);        // kappaSlide fired
+        expect(kappaMoved).toBeGreaterThan(1e-6); // κ moved off the start (non-vacuous)
+      }
+    });
   }
 });

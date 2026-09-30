@@ -8888,8 +8888,13 @@ pub fn raser_logsub_from_data(d: &HistoryData, base_q: &[f64], base_pi: &[f64], 
 /// per-column Felsenstein over the 61-codon MutSel generator (built from the length-20 AA `fitness` +
 /// κ + `nuc_freqs`), for a bit-identity check vs the TS `mutSelPrior` `subOverride` (`computeLogSub`).
 /// Same 61-codon alphabet as GY94 (no compound alphabet ⇒ the default per-state broadcast obs table).
-pub fn mutsel_logsub_from_data(d: &HistoryData, fitness: &[f64], kappa: f64, nuc_freqs: &[f64], normalize: bool) -> f64 {
-    match crate::codon::build_mutsel_rate_matrix(fitness, kappa, nuc_freqs, normalize) {
+pub fn mutsel_logsub_from_data(d: &HistoryData, fitness: &[f64], kappa: f64, nuc_freqs: &[f64], normalize: bool, codon_mode: bool) -> f64 {
+    let built = if codon_mode {
+        crate::codon::build_mutsel_rate_matrix_codon(fitness, kappa, nuc_freqs, normalize)
+    } else {
+        crate::codon::build_mutsel_rate_matrix(fitness, kappa, nuc_freqs, normalize)
+    };
+    match built {
         Ok((q, pi)) => log_sub_history_mix(&History::from_data(d), &q, &pi, MixtureCfg::trivial(), &ObsTable::default()),
         Err(_) => f64::NAN,
     }
@@ -10868,10 +10873,12 @@ impl EngineState {
             // A-alphabet base (a factorOverride, see [[align-proposal-base-vs-current-sub]]) while the
             // TARGET peel is over the m·A compound — needing a dual obs-table not yet threaded.  A loud
             // guard (footgun-safety) rather than a silent wrong result if a caller sets those weights.
+            let m2_dated_topo = mode2.as_ref().map_or(false, |m| m.w_time_valid_slide > 0.0 || m.w_time_valid_slide_mtm > 0.0);
             assert!(
                 w_align_branch == 0.0 && w_align_node == 0.0 && w_align_subtree == 0.0
-                    && w_prune_graft == 0.0 && w_reattach_mtm == 0.0 && w_nni == 0.0 && w_nnia == 0.0,
-                "engine: RASER × align/topology moves not yet wired (compound-alphabet proposal obs-table) — deferred-by-name (rust-port-raser-port-spec §3b). Use treeScale/branchSlide/nuSlide/alphaSlide."
+                    && w_prune_graft == 0.0 && w_reattach_mtm == 0.0 && w_nni == 0.0 && w_nnia == 0.0
+                    && !m2_dated_topo,
+                "engine: RASER × align/topology moves not yet wired (compound-alphabet proposal obs-table) — deferred-by-name (rust-port-raser-port-spec §3b), INCLUDING the Mode-2 dated-topology moves (timeValidSlide/-Mtm). Use treeScale/branchSlide/nuSlide/alphaSlide (+ Mode-2 node-time/rate/clock moves)."
             );
             assert!(sub.mix.is_trivial(), "engine: RASER owns the substitution factor — sub.mix must be trivial (the m rate classes are IN the compound; a +Γ sub-mixture would double-count)");
         }
@@ -10880,12 +10887,14 @@ impl EngineState {
             // (use_fast_logsub over the base scorer_q) must be disabled for a factorOverride, needing a
             // mutsel signal threaded into the move fns (like GY94's gy94 param).  A loud guard until then;
             // the basic chain (treeScale/branchSlide/fitnessSlide/kappaSlide) is bit-identical.
+            let m2_dated_topo = mode2.as_ref().map_or(false, |m| m.w_time_valid_slide > 0.0 || m.w_time_valid_slide_mtm > 0.0);
             assert!(
                 w_align_branch == 0.0 && w_align_node == 0.0 && w_align_subtree == 0.0
-                    && w_prune_graft == 0.0 && w_reattach_mtm == 0.0 && w_nni == 0.0 && w_nnia == 0.0,
-                "engine: MutSel × align/topology moves not yet wired (the factorOverride reattach/nni fast-path gate + proposal base-sub threading) — deferred-by-name (Inc-c). Use treeScale/branchSlide/fitnessSlide/kappaSlide."
+                    && w_prune_graft == 0.0 && w_reattach_mtm == 0.0 && w_nni == 0.0 && w_nnia == 0.0
+                    && !m2_dated_topo,
+                "engine: MutSel × align/topology moves not yet wired (the factorOverride reattach/nni fast-path gate + proposal base-sub threading) — deferred-by-name (Inc-c), INCLUDING the Mode-2 dated-topology moves (timeValidSlide/-Mtm). Use treeScale/branchSlide/fitnessSlide/kappaSlide (+ Mode-2 node-time/rate/clock moves)."
             );
-            assert!(sub.mix.is_trivial(), "engine: MutSel owns the substitution factor — sub.mix must be trivial");
+            assert!(sub.mix.is_trivial(), "engine: MutSel owns the substitution factor — sub.mix must be trivial (a folded +Γ/+I mixture; the MutSel likelihood is single-class — TS mutSelPrior's subOverride discards params.sub, so the engine loudly rejects the incoherent config TS silently single-classes)");
         }
         let mut history = History::from_data(d);
         // Mode-2 (dated): branch lengths are DERIVED from node ages × clock rates (the source of

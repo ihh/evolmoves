@@ -509,6 +509,27 @@ mod tests {
     }
 
     #[test]
+    fn mutsel_nuc_freqs_from_codon_eqm() {
+        // Latent for the P3 native CLI (the engine currently receives φ via the wire).  All mass on one
+        // codon ⇒ φ = that codon's nucleotide composition; a general eqm ⇒ non-negative, sums to 1.
+        let n = N_SENSE_CODONS;
+        let mut eqm = vec![0.0f64; n];
+        eqm[0] = 1.0; // all mass on STANDARD_CODON_ORDER[0]
+        let phi = nuc_freqs_from_codon_eqm(&eqm).unwrap();
+        let b = STANDARD_CODON_ORDER[0].as_bytes();
+        let mut expect = [0.0f64; 4];
+        for &nt in &b[0..3] { expect[nuc_index_acgt(nt) as usize] += 1.0 / 3.0; }
+        for k in 0..4 { assert!((phi[k] - expect[k]).abs() < 1e-15, "single-codon φ[{k}] {} != {}", phi[k], expect[k]); }
+        // general eqm: non-negative + sums to 1.
+        let gen: Vec<f64> = (0..n).map(|i| 1.0 + (i as f64 * 0.11).sin().abs()).collect();
+        let phig = nuc_freqs_from_codon_eqm(&gen).unwrap();
+        let s: f64 = phig.iter().sum();
+        assert!((s - 1.0).abs() < 1e-12, "φ sums to {s}");
+        assert!(phig.iter().all(|&x| x >= 0.0));
+        assert!(nuc_freqs_from_codon_eqm(&[0.0; 61]).is_err()); // non-positive total rejects
+    }
+
+    #[test]
     fn mutsel_reversible() {
         // π_i Q_ij = π_j Q_ji to 1e-15 for a general fitness vector (the load-bearing reversibility).
         let aa: Vec<f64> = (0..20).map(|k| ((k as f64) * 0.37).cos() * 2.0).collect();
