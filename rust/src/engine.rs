@@ -10166,6 +10166,30 @@ fn cat_occupied_classes(rs: &CatResident, h: &History) -> Vec<usize> {
     set.into_iter().collect()
 }
 
+/// Occupied class-ids in FIRST-APPEARANCE order over the build_msa columns — the TS `[...new Set(ctx.msa.map(
+/// classOf))]` Set-insertion order the profileSlide class-pick `rng`-indexes (NOT ascending; content-derived
+/// + deterministic given the state, since build_msa order is canonical).  The pick must match this order
+/// bit-for-bit or the Dirichlet-RW lands on a different class.
+fn cat_occupied_first_appearance(rs: &CatResident, h: &History) -> Vec<usize> {
+    if h.tree.is_empty() {
+        return Vec::new();
+    }
+    let root = canonical_root(&h.tree);
+    let dir = directed_topology(&h.tree, root);
+    let post = postorder(&h.tree, root);
+    let msa = build_msa(h, root, &dir, &post);
+    let canon = canonicalize_tree(&h.tree, root, rs.leaf_names.as_ref());
+    let mut seen: FxHashSet<usize> = FxHashSet::default();
+    let mut out: Vec<usize> = Vec::new();
+    for col in &msa {
+        let cid = *rs.z_map.get(&column_coords_key(col, &canon)).unwrap_or(&0);
+        if seen.insert(cid) {
+            out.push(cid);
+        }
+    }
+    out
+}
+
 /// CAT prior — port of `catPoissonPrior.logProb`: `crpLogDensity(sorted block sizes, α) + Σ_{occupied c
 /// ascending} logDirichlet(π^(c); a_π·1) + logGamma(α; shape, rate) [+ (CAT-GTR) logDirichlet(ρ/Σρ; a_ρ·1)]`,
 /// in EXACTLY that accumulation order (the FP order is bit-critical).
@@ -12677,6 +12701,13 @@ impl EngineState {
             Some(rs) => (true, rs.w_reassign, rs.w_weight, rs.w_fitness),
             None => (false, 0.0, 0.0, 0.0),
         };
+        // CAT term-ops (`--sample-cat`, subst owner): reassignGibbs(78) + alphaZSlice(79) + profileSlide(80)
+        // [+ (CAT-GTR) rhoSlide(81)], in the catPoissonPrior operator[] order.  (profileInformed is default-off
+        // ⇒ absent from the pool.)  reassign/alpha arms land in slices 3/4 (unreachable until then — w=0-gated).
+        let (has_cat, w_reassign_cat, w_alpha_cat, w_profile_cat, w_rho_cat, cat_is_gtr) = match cat {
+            Some(rs) => (true, rs.w_reassign, rs.w_alpha, rs.w_profile, rs.w_rho, rs.rho.is_some()),
+            None => (false, 0.0, 0.0, 0.0, 0.0, false),
+        };
         // The active substitution-OWNER prior term NOT already in engine_prior (site-ω / branch-ω / mutsel /
         // raser; GY94 & GTR ride in engine_prior).  CONSTANT under a branch-length move ⇒ threaded into
         // apply_score_accept's cur/new prior so it cancels the runner's full-sumPrior diff bit-exactly
@@ -12749,7 +12780,7 @@ impl EngineState {
         // first, then alignBranch (wAB), alignNode (wAN), pruneGraft (wPG), treeScale (wTS), branchSlide
         // (wBS), reattachMtm (wSPM — after wBS per the runner's selectMove), term-ops (indel κ/rate/r,
         // then the +I pInvSlide + +Γ alphaSlide, then GTR exch/freq, then GY94 ω/κ, in term-declaration order).
-        let total = *w_align_subtree + *w_align_branch + *w_align_node + *w_prune_graft + w_nnia + w_nni + *w_tree_scale + *w_branch_slide + *w_reattach_mtm + w_kappa + w_rate + w_r + w_pinv + w_alpha + w_exch + w_freq + w_omega + w_kappa_gy + w_nu_r + w_alpha_r + w_fit_m + w_kappa_m + w_reassign_so + w_weight_so + w_bo * (c_bo as f64) + w_reassign_bs + w_weight_bs + w_omega0_bs + w_omega2_bs + w_reassign_ms + w_weight_ms + w_fitness_ms + m2_tree_prior_w + m2_node_height + m2_times_scaling + m2_root_height + m2_up_down + m2_clock_slide + m2_clock_swap + m2_tip_date + m2_tvsm + m2_tvs;
+        let total = *w_align_subtree + *w_align_branch + *w_align_node + *w_prune_graft + w_nnia + w_nni + *w_tree_scale + *w_branch_slide + *w_reattach_mtm + w_kappa + w_rate + w_r + w_pinv + w_alpha + w_exch + w_freq + w_omega + w_kappa_gy + w_nu_r + w_alpha_r + w_fit_m + w_kappa_m + w_reassign_so + w_weight_so + w_bo * (c_bo as f64) + w_reassign_bs + w_weight_bs + w_omega0_bs + w_omega2_bs + w_reassign_ms + w_weight_ms + w_fitness_ms + w_reassign_cat + w_alpha_cat + w_profile_cat + (if cat_is_gtr { w_rho_cat } else { 0.0 }) + m2_tree_prior_w + m2_node_height + m2_times_scaling + m2_root_height + m2_up_down + m2_clock_slide + m2_clock_swap + m2_tip_date + m2_tvsm + m2_tvs;
         let sel = rng.random() * total;
         let mut acc_w = *w_align_subtree;
         if sel < acc_w {
@@ -12912,6 +12943,17 @@ impl EngineState {
             term_axes.push((75, w_reassign_ms));
             term_axes.push((76, w_weight_ms));
             term_axes.push((77, w_fitness_ms));
+        }
+        if has_cat {
+            // reassignGibbs(78) → alphaZSlice(79) → profileSlide(80) [→ (CAT-GTR) rhoSlide(81)] — the
+            // catPoissonPrior operator[] order (subst owner).  reassign/alpha arms are ported in slices 3/4;
+            // until then they are w=0-gated in the gate (never selected) and their dispatch arm panics loudly.
+            term_axes.push((78, w_reassign_cat));
+            term_axes.push((79, w_alpha_cat));
+            term_axes.push((80, w_profile_cat));
+            if cat_is_gtr {
+                term_axes.push((81, w_rho_cat));
+            }
         }
         if let Some(m2) = mode2.as_ref() {
             // Mode-2 dated term-ops, priorTerms order [treePrior, clock, timeTreeMovesTerm,
@@ -13494,6 +13536,98 @@ impl EngineState {
                     rs.profiles[kk][a] = cur_val; // revert
                 }
                 (77, log_accept, accepted)
+            }
+            78 => {
+                // CAT reassignGibbs (Neal Algorithm 8) — ported in CAT slice 4 (growable-K DP reassignment).
+                // w=0-gated in every slice-≤3 config ⇒ never selected until then (a loud panic if it were).
+                unreachable!("CAT reassignGibbs (78) not yet ported — CAT slice 4 (Neal Alg-8); w_reassign is 0-gated until then");
+            }
+            79 => {
+                // CAT alphaZSlice (slice sampler) — ported in CAT slice 3.  w=0-gated until then.
+                unreachable!("CAT alphaZSlice (79) not yet ported — CAT slice 3 (slice sampler); w_alpha is 0-gated until then");
+            }
+            80 => {
+                // CAT profileSlide (CatProfileSlideOperator): pick one occupied class in FIRST-APPEARANCE order
+                // (`cat_occupied_first_appearance` == TS `[...new Set(msa.map(classOf))]`), then a Dirichlet-RW MH
+                // π'~Dir(κ·π) on that class's profile; op logHR = logDir(π|κ·π') − logDir(π'|κ·π).  A non-finite
+                // HR (a component underflowing κ·π→0) is a clean self-reject (state unchanged; the accept draw is
+                // still taken, matching TS's `logHR=-∞` + the runner's unconditional accept draw).  new_ll = the
+                // full CAT override under π'.  rng order: class-pick(1) → sample_dirichlet(A) → accept(1).
+                let rs = cat.as_mut().unwrap();
+                let occupied = cat_occupied_first_appearance(rs, history);
+                let n = occupied.len();
+                let e_prior = engine_prior(history, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, None, None);
+                if n == 0 || rs.profiles.is_empty() {
+                    // TS no-op proposal (logHR 0, state unchanged); the runner still draws the accept.
+                    let ad = rng.random().dln();
+                    let accepted = ad < 0.0 && respects_length_cap(history, &caps);
+                    (80, 0.0, accepted)
+                } else {
+                    let pick = ((rng.random() * n as f64).floor() as usize).min(n - 1);
+                    let c = occupied[pick];
+                    let pi_old = rs.profiles[c].clone();
+                    let alpha_fwd: Vec<f64> = pi_old.iter().map(|&p| rs.profile_kappa * p).collect();
+                    let pi_new = crate::block_gibbs::sample_dirichlet(&alpha_fwd, rng);
+                    let alpha_rev: Vec<f64> = pi_new.iter().map(|&p| rs.profile_kappa * p).collect();
+                    let op_log_hr = crate::block_gibbs::log_dirichlet_density(&pi_old, &alpha_rev) - crate::block_gibbs::log_dirichlet_density(&pi_new, &alpha_fwd);
+                    if !op_log_hr.is_finite() {
+                        let _ad = rng.random().dln(); // accept draw still consumed (TS logHR=-∞ ⇒ reject)
+                        (80, f64::NEG_INFINITY, false)
+                    } else {
+                        let cur_prior = e_prior + cat_log_prior(rs, history);
+                        rs.profiles[c] = pi_new;
+                        let new_ll = engine_likelihood(history, &SubFactor::Cat(rs), &indel_factor, obs_table);
+                        let new_prior = e_prior + cat_log_prior(rs, history);
+                        let log_accept = op_log_hr + (new_ll - *cur_ll) + (new_prior - cur_prior);
+                        let ad = rng.random().dln();
+                        let accepted = ad < log_accept && respects_length_cap(history, &caps);
+                        if accepted {
+                            *cur_ll = new_ll;
+                        } else {
+                            rs.profiles[c] = pi_old; // revert
+                        }
+                        (80, log_accept, accepted)
+                    }
+                }
+            }
+            81 => {
+                // CAT-GTR rhoSlide (CatRhoSlideOperator): Dirichlet-RW MH on the shared exchangeability SIMPLEX
+                // s=ρ/Σρ (`s'~Dir(κ·s)`, store s' directly); op logHR = logDir(s|κ·s') − logDir(s'|κ·s).  Only
+                // scheduled under CAT-GTR (rho Some); None ⇒ the TS no-op.  Non-finite HR ⇒ self-reject.  new_ll
+                // = the full CAT override under s'.  rng order: sample_dirichlet(nExch) → accept(1).
+                let rs = cat.as_mut().unwrap();
+                let e_prior = engine_prior(history, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, None, None);
+                match rs.rho.clone() {
+                    None => {
+                        let ad = rng.random().dln();
+                        (81, 0.0, ad < 0.0 && respects_length_cap(history, &caps))
+                    }
+                    Some(rho_old) => {
+                        let s = cat_normalise_simplex(&rho_old);
+                        let alpha_fwd: Vec<f64> = s.iter().map(|&p| rs.rho_kappa * p).collect();
+                        let s_new = crate::block_gibbs::sample_dirichlet(&alpha_fwd, rng);
+                        let alpha_rev: Vec<f64> = s_new.iter().map(|&p| rs.rho_kappa * p).collect();
+                        let op_log_hr = crate::block_gibbs::log_dirichlet_density(&s, &alpha_rev) - crate::block_gibbs::log_dirichlet_density(&s_new, &alpha_fwd);
+                        if !op_log_hr.is_finite() {
+                            let _ad = rng.random().dln();
+                            (81, f64::NEG_INFINITY, false)
+                        } else {
+                            let cur_prior = e_prior + cat_log_prior(rs, history);
+                            rs.rho = Some(s_new);
+                            let new_ll = engine_likelihood(history, &SubFactor::Cat(rs), &indel_factor, obs_table);
+                            let new_prior = e_prior + cat_log_prior(rs, history);
+                            let log_accept = op_log_hr + (new_ll - *cur_ll) + (new_prior - cur_prior);
+                            let ad = rng.random().dln();
+                            let accepted = ad < log_accept && respects_length_cap(history, &caps);
+                            if accepted {
+                                *cur_ll = new_ll;
+                            } else {
+                                rs.rho = Some(rho_old); // revert
+                            }
+                            (81, log_accept, accepted)
+                        }
+                    }
+                }
             }
             18 => {
                 // coalescent.NeGibbs (ts/timetree/coalescent.ts NeGibbsOperator): kind:'gibbs' — draws
