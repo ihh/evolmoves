@@ -109,6 +109,35 @@ Implications for the port:
 - Port `canonicalize_tree` (id-sort OR name-sort leaves → 1..L → post-order internal) + `column_coords_key`
   (per (node,seqPos): node→canonId, drop no-id, sort ASCENDING by canonId, emit `K<count>` then `,id.pos`).
 
-## Status: PLANNED + coord-key architecture resolved. Implementation (Inc A) not started — the next step is
+## Inc-A: SHIPPED bit-identical (0.00e+0). Inc-B execution map (analyzed 2026-09-30)
+
+Inc-A done: coord-key subsystem (c039990e) + ω-mixture value gate (ca015201) — `site_omega_logsub_from_data`
++ `engine_column_coords_keys`/`engine_site_omega_logsub` wasm exports.  `draw_categorical_log` helper landed
+(reassign-Gibbs rng crux, cargo-tested).
+
+Inc-B splits into **B/1 (resident + override cur_ll, no Gibbs)** then **B/2 (the two Gibbs arms)**:
+- **B/1:** `SiteOmegaResident` (grid_omegas/kappa/codon_freqs/normalize fixed; `z_map: FxHashMap<String,usize>`
+  coord-key→cell; `weights: Vec<f64>`; delta; leaf_names; w_reassign/w_weight/subsample) + a
+  `SubFactor::SiteOmega(&SiteOmegaResident)` enum variant whose `engine_likelihood`/log_sub dispatch computes
+  the per-column mixture reading the z-map (recompute grids + coord-keys per eval — the ColumnLLCache is
+  Phase-2 perf, bit-identical either way).  Route the CORE-MOVE cur_ll sites (SubFactor::Folded at engine.rs
+  ~10263/10408/10621/10826 — the treeScale/branchSlide/param `*cur_ll = engine_likelihood(...)` arms) through
+  a `sub_factor_for(site_omega, q, pi, mix)` helper (SiteOmega when active, else Folded).  ::new cur_ll init +
+  EngineState field + wire (`site_omega_json`) + parse + engine_move_chain param + wasm arg.  Gate: treeScale+
+  branchSlide chain (empty z ⇒ single-Q GY94(grid[0])) vs runMCMC {codonSiteOmegaPrior} no-Gibbs — validates
+  the override-sourced cur_ll + ColumnLLCache-rebuild-on-branchSlide plumbing.
+- **B/2:** reassignGibbs arm (code >64: `logW0=weights.map(ln)`; sweep = ctx.msa filtered by subsample
+  [subsample≥1 ⇒ NO filter rng; <1 ⇒ 1 rng/col over ALL columns in build_msa order, strict `<`]; per swept col
+  `logW[g]=logW0[g]+f[g]`, `z_map[key]=draw_categorical_log(logW,rng)` [1 rng/col]; deterministic accept;
+  logHR=Δll+Δprior; update cur_ll AND z_map AND cur_prior) + weightGibbs arm (n=omega_block_sizes full-G;
+  post=δ+n; `weights=sample_dirichlet(post,rng)` [reuse block_gibbs::sample_dirichlet, GTR-validated]; det
+  accept; new_ll UNCHANGED; logHR=Δprior; update weights+cur_prior) + prior in engine_prior (`Σ n_g·ln w_g`
+  skip n_g==0 + `log_dirichlet_density`) + term_axes (codes, order reassign-then-weight) + `final_site_omega`.
+  Gate §A0-CodonSiteω-C: treeScale+branchSlide+reassignGibbs+weightGibbs vs runMCMC {codonSiteOmegaPrior},
+  0 sel/accept mismatch (gibbs always accept), maxHRΔ=0.00e+0, final z-map+weights+BL bit-identical,
+  non-vacuity (ω=2 cell occupied, weights≠uniform).
+
+## Status: Inc-A SHIPPED (0.00e+0) + draw_categorical_log landed; Inc-B (B/1 resident+override, B/2 Gibbs) next.
+## (Original Inc-A plan below — superseded by the SHIPPED note above.)
 the `canonicalize_tree` + `column_coords_key` Rust port + `leaf_names_json` scoped arg + an `engine_column_coords_keys`
 wasm export + a byte-match value gate (incl. a name-order≠id-order fixture) + the build_msa-column-order pin.

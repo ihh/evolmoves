@@ -9023,6 +9023,24 @@ pub fn site_omega_logsub_from_data(d: &HistoryData, grid_omegas: &[f64], kappa: 
     total
 }
 
+/// Categorical draw from LOG-weights — port of `codon-site-omega.ts drawCategoricalLog` (the
+/// reassign-Gibbs full-conditional sampler; the #1 rng-desync risk for codon-site-ω).  Normalise via
+/// `log_sum_exp`, then subtract each probability from ONE uniform draw, returning the first index whose
+/// running remainder is `<= 0` (NON-STRICT — DISTINCT from `triad_traceback`'s subtract-from-`r` STRICT-`<`;
+/// do NOT reuse that), last-index fallback.  EXACTLY ONE rng draw (even at G=1: `u=rng(); u-=exp(0)=1<0`
+/// ⇒ returns 0, draw still consumed) so the per-column sweep stays in MT19937 lockstep with TS.
+fn draw_categorical_log(log_w: &[f64], rng: &mut MersenneTwister) -> usize {
+    let z = crate::math::log_sum_exp(log_w);
+    let mut u = rng.random();
+    for (i, &lw) in log_w.iter().enumerate() {
+        u -= (lw - z).dexp();
+        if u <= 0.0 {
+            return i;
+        }
+    }
+    log_w.len() - 1
+}
+
 /// Value-gate entry (MutSel Inc-a): the MutSel substitution-factor override score = the ordinary
 /// per-column Felsenstein over the 61-codon MutSel generator (built from the length-20 AA `fitness` +
 /// κ + `nuc_freqs`), for a bit-identity check vs the TS `mutSelPrior` `subOverride` (`computeLogSub`).
@@ -12853,6 +12871,28 @@ pub fn engine_move_chain(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn draw_categorical_log_convention() {
+        // Single cell: always index 0, EXACTLY one rng draw consumed (the G=1 lockstep invariant).
+        let mut r = MersenneTwister::new(7);
+        assert_eq!(draw_categorical_log(&[0.0], &mut r), 0);
+        let mut r2 = MersenneTwister::new(7);
+        let _ = r2.random(); // one draw
+        // r and r2 must now be at the same stream position (draw_categorical_log consumed exactly one).
+        assert_eq!(r.random().to_bits(), r2.random().to_bits());
+        // Boundary: subtract-from-u is NON-strict (u<=0). log_w=[ln0.5,ln0.5]; a draw u picks 0 iff u<=0.5.
+        // Extreme skew ⇒ (almost) always the heavy cell; check the empirical split matches the weights.
+        let lw = [(0.25_f64).ln(), (0.75_f64).ln()];
+        let mut rng = MersenneTwister::new(123);
+        let mut c0 = 0;
+        let n = 20000;
+        for _ in 0..n {
+            if draw_categorical_log(&lw, &mut rng) == 0 { c0 += 1; }
+        }
+        let f0 = c0 as f64 / n as f64;
+        assert!((f0 - 0.25).abs() < 0.02, "empirical P(cell0)={f0}, expected ~0.25");
+    }
 
     // --- issue #48 / PR #61: logGapProb underflow (port of ts/__tests__/gap-prob-underflow.test.ts) ---
 
