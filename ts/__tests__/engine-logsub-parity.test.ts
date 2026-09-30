@@ -8360,3 +8360,76 @@ describe('P2 §A0-BranchSiteω-B — engine chain (all 4 branch-site moves) == r
     });
   }
 });
+
+// ============================================================================
+// §A0-BranchSiteω-C — adversarial-review closers: (1) CLADE-mode (fgEdges>1) exercises the multi-branch
+// masked merge (the stem-mode gate has fgEdges=1); (2) branch-site + Exp(10) bl-prior locks the Finding-1
+// full-sumPrior coverage for the branch-site arms.  Both maxΔ = EXACTLY 0.
+// ============================================================================
+describe('P2 §A0-BranchSiteω-C — clade-mode + bl-prior closers', () => {
+  const mod = getWasmModuleSync() as unknown as {
+    engine_branch_site_omega_logsub?: (j: string, kappa: number, nuc: Float64Array, norm: boolean, fgFlat: Int32Array, o0: number, o2: number, z: Uint32Array) => number;
+    engine_move_chain?: (...a: unknown[]) => string;
+  } | null;
+  if (!mod || typeof mod.engine_branch_site_omega_logsub !== 'function' || typeof mod.engine_move_chain !== 'function') {
+    test.skip('WASM branch-site-ω unavailable — build with `npm run build:wasm`', () => {});
+    return;
+  }
+  const KAP = GY94_INIT_KAPPA, NUC = GY94_FREQS, O0 = 0.4, O2 = 2.0;
+
+  test('codon-6 CLADE-mode (fgEdges>1): multi-branch masked merge == TS subOverride', async () => {
+    const h = GY94_CASES[1].hist(); // codon-6 (deeper tree ⇒ a clade spans several branches)
+    const ctx = buildClusterContext(h);
+    const keys = ctx.msa.map((c) => ctx.colHash.get(c)!);
+    const nCols = keys.length;
+    const leafSet = resolveClades([{ taxa: ['D', 'E'] }], h)[0];
+    const fgSet = foregroundBranchSet(leafSet, h.tree, ctx.root, 'clade');
+    const fgPairs = [...fgSet].map((bk) => parseBranch(bk) as [number, number]);
+    expect(fgPairs.length).toBeGreaterThan(1); // clade ⇒ MULTIPLE foreground branches (the merge is non-trivial)
+    const fgFlat = Int32Array.from(fgPairs.flat());
+    const zMix = Array.from({ length: nCols }, (_, i) => i % 4);
+    const eng = mod.engine_branch_site_omega_logsub!(serializeHistory(h), KAP, Float64Array.from(NUC), true, fgFlat, O0, O2, Uint32Array.from(zMix));
+    const term = branchSiteOmegaPrior({ foregroundTaxa: ['D', 'E'], mode: 'clade', codonFreqs: NUC, kappa: KAP, initialOmegas: [O0, O2], normalize: true });
+    const ov = term.likelihoodFactorOverrides!.get('substitution-felsenstein')!;
+    const strMap = new Map<string, string>();
+    for (let i = 0; i < nCols; i++) strMap.set(keys[i], String(zMix[i]));
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const ts = await ov(h, {} as any, new Map<string, StateSlot>([[BRANCH_SITE_OMEGA_CLASS_SLOT, { kind: 'StringMap', value: strMap }], [BRANCH_SITE_OMEGA_PARAMS_SLOT, { kind: 'RealArray', value: [O0, O2] }]]));
+    // eslint-disable-next-line no-console
+    console.log(`[branch-site-omega-C clade codon-6] fgEdges=${fgPairs.length} Δ=${Math.abs(eng - ts).toExponential(2)}`);
+    expect(Math.abs(eng - ts)).toBe(0);
+  });
+
+  test('codon-4 branch-site + Exp(10) bl-prior chain matches runMCMC (Finding 1)', async () => {
+    const h0 = GY94_CASES[0].hist();
+    const N = 40, SEED = 717, RATE = 10;
+    const base: TKF92Params = { sub: buildGY94RateMatrix(1.0, KAP, NUC, true), indel: INDEL };
+    const rec: { moveType: string; logHR: number; accepted: boolean }[] = [];
+    const result = await runMCMC(h0, {
+      seed: SEED, numIterations: N, params: base, moveWeights: { treeScale: 1, branchSlide: 1 },
+      priorTerms: [branchSiteOmegaPrior({ foregroundTaxa: ['A', 'B'], mode: 'stem', codonFreqs: NUC, kappa: KAP, initialOmegas: [O0, O2], normalize: true, reassignWeight: 1, weightUpdateWeight: 1, omega0Weight: 1, omega2Weight: 1, initialSigma: 0.3, omega0Prior: { shape: 1, rate: 1 }, omega2Prior: { shape: 1, rate: 1 }, dirichletConc: 1 }), exponentialBranchLengthPrior(RATE)],
+      thinning: 1, burnIn: 0, logScaleBound: 0.1, skipSampledHistoriesStorage: true,
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      onProposal: (_a: any, _b: any, _i: number, mt: string, acc: boolean, _c: any, _d: any, logHR?: number) => { rec.push({ moveType: mt, logHR: logHR ?? -Infinity, accepted: acc }); },
+    } as any);
+    const fgPairs = resolveBranchOmegaFgPairs(h0, ['A', 'B'], 'stem');
+    const branchSiteJson = JSON.stringify({ kappa: KAP, codon_freqs: NUC, normalize: true, fg_set: fgPairs, omega0: O0, omega2: O2, z_map: [], weights: [0.25, 0.25, 0.25, 0.25], delta: 1, omega0_shape: 1, omega0_rate: 1, omega2_shape: 1, omega2_rate: 1, leaf_names: [...(h0.nodeName?.nodeToName.entries() ?? [])], sigma0: 0.3, sigma2: 0.3, w_reassign: 1, w_weight: 1, w_omega0: 1, w_omega2: 1, subsample: 1 });
+    const { q, pi } = qFlatAndPi(base.sub);
+    const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, RATE, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', branchSiteJson)) as { trace: { move_type: number; log_hr: number; accepted: boolean }[] };
+    const mtName = (t: number) => (t === 0 ? 'treeScale' : t === 1 ? 'branchSlide' : 'termOperator');
+    let maxHR = 0, mtMismatch = 0, accMismatch = 0, nMoves = 0;
+    for (let i = 0; i < N; i++) {
+      if (mtName(out.trace[i].move_type) !== rec[i].moveType) mtMismatch++;
+      if (out.trace[i].accepted !== rec[i].accepted) accMismatch++;
+      const ef = out.trace[i].log_hr === null ? -Infinity : out.trace[i].log_hr;
+      if (ef !== rec[i].logHR) maxHR = Math.max(maxHR, Math.abs(ef - rec[i].logHR));
+      if (out.trace[i].move_type >= 71) nMoves++;
+    }
+    // eslint-disable-next-line no-console
+    console.log(`[branch-site-omega-C blprior codon-4] mtMis=${mtMismatch} accMis=${accMismatch} maxHRΔ=${maxHR.toExponential(2)} termMoves=${nMoves}`);
+    expect(mtMismatch).toBe(0);
+    expect(accMismatch).toBe(0);
+    expect(maxHR).toBe(0);
+    expect(nMoves).toBeGreaterThan(0);
+  });
+});
