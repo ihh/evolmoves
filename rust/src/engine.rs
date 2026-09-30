@@ -10190,6 +10190,75 @@ fn cat_occupied_first_appearance(rs: &CatResident, h: &History) -> Vec<usize> {
     out
 }
 
+/// The per-class occupancy counts in FIRST-APPEARANCE class-id order over build_msa — the EXACT
+/// `catBlockSizes` = `[...counts.values()]` order the α-slice's internal Ewens density sums over (TS does
+/// NOT sort here, UNLIKE `cat_log_prior` which sorts).  The order changes the crp's f64 summation ⇒ it must
+/// match TS bit-for-bit or the slice-sampler's `g(x) >= logy` comparisons can flip.
+fn cat_block_sizes_first_appearance(rs: &CatResident, h: &History) -> Vec<usize> {
+    if h.tree.is_empty() {
+        return Vec::new();
+    }
+    let root = canonical_root(&h.tree);
+    let dir = directed_topology(&h.tree, root);
+    let post = postorder(&h.tree, root);
+    let msa = build_msa(h, root, &dir, &post);
+    let canon = canonicalize_tree(&h.tree, root, rs.leaf_names.as_ref());
+    // Insertion-ordered map: first-appearance class-id → count (TS `new Map()` value order).
+    let mut idx: FxHashMap<usize, usize> = FxHashMap::default();
+    let mut counts: Vec<usize> = Vec::new();
+    for col in &msa {
+        let cid = *rs.z_map.get(&column_coords_key(col, &canon)).unwrap_or(&0);
+        match idx.get(&cid) {
+            Some(&i) => counts[i] += 1,
+            None => { idx.insert(cid, counts.len()); counts.push(1); }
+        }
+    }
+    counts
+}
+
+/// Exp(1) draw as `−ln(U)` with U pinned off 0 by `Number.MIN_VALUE` (the smallest positive SUBNORMAL,
+/// `f64::from_bits(1)` = 5e-324, NOT `f64::MIN_POSITIVE`) — byte-identical to TS `slice.ts exponential1`.
+fn slice_exponential1(rng: &mut MersenneTwister) -> f64 {
+    let u = rng.random();
+    -(if u > 0.0 { u } else { f64::from_bits(1) }).dln()
+}
+
+/// Neal stepping-out (port of `slice.ts stepOut`), for the UNBOUNDED CAT α-slice sheet (`lower=-∞`,
+/// `upper=+∞`, so the clamps never fire — kept for fidelity).  `m>1` ⇒ the J/K split-budget form; the
+/// expansions consume `g` evals but NO rng, so the rng cost is exactly 2 draws (the L offset + the J split).
+fn slice_step_out<F: Fn(f64) -> f64>(g: &F, x0: f64, logy: f64, w: f64, m: i64, lower: f64, upper: f64, rng: &mut MersenneTwister) -> (f64, f64) {
+    let mut l = x0 - rng.random() * w;
+    let mut r = l + w;
+    if l < lower { l = lower; }
+    if r > upper { r = upper; }
+    if m > 1 {
+        let mut j = (rng.random() * (m as f64 + 1.0)).floor() as i64; // uniform_int(0, m)
+        let mut k = m - j;
+        while j > 0 && l > lower && g(l) > logy { l -= w; if l < lower { l = lower; } j -= 1; }
+        while k > 0 && r < upper && g(r) > logy { r += w; if r > upper { r = upper; } k -= 1; }
+    } else {
+        while l > lower && g(l) > logy { l -= w; if l < lower { l = lower; } }
+        while r < upper && g(r) > logy { r += w; if r > upper { r = upper; } }
+    }
+    (l, r)
+}
+
+/// Univariate slice sample (port of `slice.ts sliceSample`) on the UNBOUNDED sheet (`-∞,∞`): level
+/// `y=g(x0)−Exp(1)`, step out, then sample-and-shrink toward `x0` until inside the slice.  Gibbs (the caller
+/// adopts with no Hastings ratio).  rng: 1 (level) + 2 (stepOut) + 1 per shrink iteration (until accept).
+fn slice_sample<F: Fn(f64) -> f64>(g: &F, x0: f64, w: f64, m: i64, rng: &mut MersenneTwister) -> f64 {
+    let logy = g(x0) - slice_exponential1(rng);
+    let (mut l, mut r) = slice_step_out(g, x0, logy, w, m, f64::NEG_INFINITY, f64::INFINITY, rng);
+    for _ in 0..200 {
+        let x1 = l + rng.random() * (r - l);
+        if g(x1) >= logy {
+            return x1;
+        }
+        if x1 < x0 { l = x1; } else { r = x1; }
+    }
+    x0
+}
+
 /// CAT prior — port of `catPoissonPrior.logProb`: `crpLogDensity(sorted block sizes, α) + Σ_{occupied c
 /// ascending} logDirichlet(π^(c); a_π·1) + logGamma(α; shape, rate) [+ (CAT-GTR) logDirichlet(ρ/Σρ; a_ρ·1)]`,
 /// in EXACTLY that accumulation order (the FP order is bit-critical).
@@ -13543,8 +13612,27 @@ impl EngineState {
                 unreachable!("CAT reassignGibbs (78) not yet ported — CAT slice 4 (Neal Alg-8); w_reassign is 0-gated until then");
             }
             79 => {
-                // CAT alphaZSlice (slice sampler) — ported in CAT slice 3.  w=0-gated until then.
-                unreachable!("CAT alphaZSlice (79) not yet ported — CAT slice 3 (slice sampler); w_alpha is 0-gated until then");
+                // CAT alphaZSlice (CatAlphaSliceOperator): a stepping-out slice sampler on t=ln(α_c) against
+                // `crpLogDensity(blockSizes, e^t) + (shape-1)·t − rate·e^t + t` (Ewens over the CURRENT
+                // occupancies + Gamma prior + the log-α Jacobian).  kind:'gibbs' ⇒ deterministic accept (NO
+                // accept draw); the runner reports Δ(sumPrior) (ΔLL=0 — α is a prior-only param, not in the
+                // CAT likelihood).  The internal density's blockSizes are FIRST-APPEARANCE order (TS
+                // catBlockSizes, unsorted) — DISTINCT from cat_log_prior's sorted crp.
+                let rs = cat.as_mut().unwrap();
+                let bs_fa = cat_block_sizes_first_appearance(rs, history);
+                let shape = rs.alpha_shape;
+                let rate = rs.alpha_rate;
+                let width = rs.slice_width;
+                let g = |t: f64| -> f64 { let al = t.dexp(); crp_log_density(&bs_fa, al) + (shape - 1.0) * t - rate * al + t };
+                let t0 = rs.alpha_z.dln();
+                let t_new = slice_sample(&g, t0, width, 50, rng);
+                let alpha_new = t_new.dexp();
+                // Reported logHR = full sumPrior diff (gibbs, ΔLL=0): e_prior cancels + Δ(cat prior over α).
+                let e_prior = engine_prior(history, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, None, None);
+                let cur_prior = e_prior + cat_log_prior(rs, history);
+                rs.alpha_z = alpha_new;
+                let new_prior = e_prior + cat_log_prior(rs, history);
+                (79, new_prior - cur_prior, true) // gibbs: deterministic accept; cur_ll unchanged (α ∉ likelihood)
             }
             80 => {
                 // CAT profileSlide (CatProfileSlideOperator): pick one occupied class in FIRST-APPEARANCE order
