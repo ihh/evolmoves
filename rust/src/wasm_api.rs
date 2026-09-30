@@ -1793,6 +1793,10 @@ pub fn engine_move_chain(
     // branch set + Gamma prior + slide config as JSON `BranchOmegaWire`.  Empty ⇒ absent (byte-identical).
     // Owns the substitution factor (per-branch GY94 class dispatch).
     branch_omega_json: &str,
+    // branch-site-ω (Yang-Nielsen model A, `--branch-site-omega`): the 4-class × per-branch config as JSON
+    // `BranchSiteOmegaWire` (κ + codon-freqs + fg-set + ω0/ω2 + z-map + weights + Gamma priors + slide/Gibbs
+    // config).  Empty ⇒ absent (byte-identical).  Owns the substitution factor.
+    branch_site_omega_json: &str,
 ) -> String {
     match serde_json::from_str::<crate::engine::HistoryData>(history_json) {
         Ok(d) => {
@@ -1813,8 +1817,9 @@ pub fn engine_move_chain(
             let mutsel = crate::engine::parse_mutsel_model_json(mutsel_json);
             let site_omega = crate::engine::parse_site_omega_json(site_omega_json);
             let branch_omega = crate::engine::parse_branch_omega_json(branch_omega_json);
+            let branch_site_omega = crate::engine::parse_branch_site_omega_json(branch_site_omega_json);
             let out = crate::engine::engine_move_chain(
-                &d, q_row_major, pi, lambda, mu, r, seed, n, w_tree_scale, w_branch_slide, log_scale_bound, blp, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, max_internal_seq_len_ratio, max_seq_length, max_branch_length, w_reattach_mtm, reattach_k, pendant_sigma, attach_likelihood, w_nni, w_nnia, realign_only_when_necessary, sub, gtr, gy94, obs_table, mode2, indel_off, mixfrag, raser, mutsel, site_omega, branch_omega,
+                &d, q_row_major, pi, lambda, mu, r, seed, n, w_tree_scale, w_branch_slide, log_scale_bound, blp, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, max_internal_seq_len_ratio, max_seq_length, max_branch_length, w_reattach_mtm, reattach_k, pendant_sigma, attach_likelihood, w_nni, w_nnia, realign_only_when_necessary, sub, gtr, gy94, obs_table, mode2, indel_off, mixfrag, raser, mutsel, site_omega, branch_omega, branch_site_omega,
             );
             serde_json::to_string(&out).unwrap_or_default()
         }
@@ -2265,6 +2270,8 @@ pub fn engine_handle_new(
     site_omega_json: &str,
     // branch-ω (`--branch-omega`): per-class ω's + κ + codon-freqs + fg-set + Gamma prior + slide config as JSON `BranchOmegaWire`; empty ⇒ absent.
     branch_omega_json: &str,
+    // branch-site-ω (`--branch-site-omega`): the 4-class × per-branch config as JSON `BranchSiteOmegaWire`; empty ⇒ absent.
+    branch_site_omega_json: &str,
 ) -> Option<EngineHandle> {
     let blp = if bl_prior_rate > 0.0 { Some(bl_prior_rate) } else { None };
     let indel = if indel_prior_h > 0.0 {
@@ -2283,11 +2290,12 @@ pub fn engine_handle_new(
     let mutsel = crate::engine::parse_mutsel_model_json(mutsel_json);
     let site_omega = crate::engine::parse_site_omega_json(site_omega_json);
     let branch_omega = crate::engine::parse_branch_omega_json(branch_omega_json);
+    let branch_site_omega = crate::engine::parse_branch_site_omega_json(branch_site_omega_json);
     serde_json::from_str::<crate::engine::HistoryData>(history_json)
         .ok()
         .map(|d| EngineHandle {
             state: crate::engine::EngineState::new(
-                &d, q_row_major, pi, lambda, mu, r, seed, log_scale_bound, w_tree_scale, w_branch_slide, blp, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, max_internal_seq_len_ratio, max_seq_length, max_branch_length, w_reattach_mtm, reattach_k, pendant_sigma, attach_likelihood, w_nni, w_nnia, realign_only_when_necessary, sub, gtr, gy94, obs_table, mode2, indel_off, mixfrag, raser, mutsel, site_omega, branch_omega,
+                &d, q_row_major, pi, lambda, mu, r, seed, log_scale_bound, w_tree_scale, w_branch_slide, blp, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, max_internal_seq_len_ratio, max_seq_length, max_branch_length, w_reattach_mtm, reattach_k, pendant_sigma, attach_likelihood, w_nni, w_nnia, realign_only_when_necessary, sub, gtr, gy94, obs_table, mode2, indel_off, mixfrag, raser, mutsel, site_omega, branch_omega, branch_site_omega,
             ),
         })
 }

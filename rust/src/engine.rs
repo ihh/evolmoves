@@ -9466,6 +9466,102 @@ pub fn branch_site_omega_logsub_from_data(d: &HistoryData, kappa: f64, codon_fre
     branch_site_omega_log_sub_h(&History::from_data(d), kappa, codon_freqs, normalize, &fg_set, omega0, omega2, None, None, Some(z_classes), &ObsTable::default())
 }
 
+/// branch-site-ω full-length-4 site-class occupancy counts — port of `siteClassBlockSizes` (build_msa order,
+/// coord-key → class, absent ⇒ 0, out-of-range dropped).
+fn branch_site_block_sizes(rs: &BranchSiteOmegaResident, h: &History) -> [usize; 4] {
+    let mut n = [0usize; 4];
+    if h.tree.is_empty() {
+        return n;
+    }
+    let root = canonical_root(&h.tree);
+    let dir = directed_topology(&h.tree, root);
+    let post = postorder(&h.tree, root);
+    let msa = build_msa(h, root, &dir, &post);
+    let canon = canonicalize_tree(&h.tree, root, rs.leaf_names.as_ref());
+    for col in &msa {
+        let k = *rs.z_map.get(&column_coords_key(col, &canon)).unwrap_or(&0);
+        if k < 4 {
+            n[k] += 1;
+        }
+    }
+    n
+}
+
+/// branch-site-ω prior — port of `branchSiteOmegaPrior` `logProb`: `logDirichletDensity(w;δ) + Σ_k n_k·ln w_k
+/// + logGammaDensity(ω0) + logGammaDensity(ω2)`, with the ω0>0 and ω2≥1 (branch-site test) `−∞` rejects.
+/// Order matches TS exactly (Dirichlet, then Σ, then ω0 Gamma, then ω2 Gamma).  `dln`==TS `Util.log`.
+fn branch_site_omega_log_prior(rs: &BranchSiteOmegaResident, h: &History) -> f64 {
+    if !(rs.omega0 > 0.0) || !rs.omega0.is_finite() {
+        return f64::NEG_INFINITY;
+    }
+    if !(rs.omega2 >= 1.0) || !rs.omega2.is_finite() {
+        return f64::NEG_INFINITY; // ω2 ≥ 1 (positive-selection semantics of the branch-site test)
+    }
+    let n = branch_site_block_sizes(rs, h);
+    let alpha = vec![rs.delta; 4];
+    let mut lp = crate::block_gibbs::log_dirichlet_density(&rs.weights, &alpha);
+    for k in 0..4 {
+        if n[k] > 0 {
+            lp += n[k] as f64 * rs.weights[k].dln();
+        }
+    }
+    lp += crate::block_gibbs::log_gamma_pdf(rs.omega0, rs.omega0_shape, rs.omega0_rate);
+    lp += crate::block_gibbs::log_gamma_pdf(rs.omega2, rs.omega2_shape, rs.omega2_rate);
+    lp
+}
+
+/// branch-site-ω per-site reassignment sweep — port of `BranchSiteReassignGibbsOperator.propose`.  Mutates
+/// `rs.z_map`.  TWO-PHASE rng (filter over ALL columns first — no rng at subsample≥1 — then one
+/// `draw_categorical_log` per swept col over the 4-class `logW_k = ln w_k + f_c(k)`).  `f_c(k)` = the
+/// assigned-class masked column log-prob for site-class k (from `branch_site_build_class_params`).
+fn branch_site_reassign_sweep(h: &History, rs: &mut BranchSiteOmegaResident, rng: &mut MersenneTwister, obs_table: &ObsTable) {
+    if h.tree.is_empty() {
+        return;
+    }
+    let root = canonical_root(&h.tree);
+    let dir = directed_topology(&h.tree, root);
+    let post = postorder(&h.tree, root);
+    let msa = build_msa(h, root, &dir, &post);
+    let canon = canonicalize_tree(&h.tree, root, rs.leaf_names.as_ref());
+    // PHASE 1 — subsample filter over ALL columns (build_msa order) FIRST (TS `ctx.msa.filter`).
+    let swept: Vec<bool> = if rs.subsample >= 1.0 {
+        vec![true; msa.len()]
+    } else {
+        (0..msa.len()).map(|_| rng.random() < rs.subsample).collect()
+    };
+    let (class_params, a) = match branch_site_build_class_params(h, root, &dir, rs.kappa, &rs.codon_freqs, rs.normalize, &rs.fg_set, rs.omega0, rs.omega2, obs_table) {
+        Some(v) => v,
+        None => return,
+    };
+    let n_nodes = class_params[0].0.n_nodes;
+    let mut scratch = FelsensteinProbspaceScratch::new(n_nodes, a);
+    let log_w0: Vec<f64> = rs.weights.iter().map(|&w| w.dln()).collect();
+    // PHASE 2 — one categorical draw per swept column.
+    for (i, col) in msa.iter().enumerate() {
+        if !swept[i] {
+            continue;
+        }
+        let column_nodes: Vec<Node> = col.iter().map(|&(n, _)| n).collect();
+        let present: FxHashSet<Node> = column_nodes.iter().copied().collect();
+        let mut leaf_residues: Vec<(Node, u8)> = Vec::new();
+        for &(n, pos) in col {
+            if let Some(seq) = h.seqs.get(&n) {
+                if pos < seq.len() {
+                    leaf_residues.push((n, seq[pos] as u8));
+                }
+            }
+        }
+        let sroot = subtree_root(&present, root, &dir);
+        let mut log_w = [0.0f64; 4];
+        for (k, kp) in class_params.iter().enumerate() {
+            let (params, branch) = kp;
+            log_w[k] = log_w0[k] + column_log_prob_probspace(params, branch, &column_nodes, &leaf_residues, sroot, &mut scratch);
+        }
+        let cell = draw_categorical_log(&log_w, rng);
+        rs.z_map.insert(column_coords_key(col, &canon), cell);
+    }
+}
+
 /// codon-site-ω full-length-G occupancy counts `n_g` — port of `codon-site-omega.ts omegaBlockSizes`.
 /// Iterates the columns in build_msa order (== TS `ctx.msa`), resolving each column's grid cell via the
 /// resident z-map (coord-key → cell, absent ⇒ 0).  INCLUDES zero-count cells (required for the Dirichlet
@@ -9796,6 +9892,9 @@ enum SubFactor<'a> {
     /// branch-ω (`--branch-omega`): the per-BRANCH ω-model override — the masked Felsenstein peel where each
     /// branch uses its class's GY94 generator (the TS `branchOmegaPrior` subOverride / `computeLogSubBranchwise`).
     BranchOmega(&'a BranchOmegaResident),
+    /// branch-site-ω (`--branch-site-omega`): the per-COLUMN 4-class × per-BRANCH masked override — the assigned
+    /// site-class's masked Felsenstein peel per column (the TS `branchSiteOmegaPrior` subOverride).
+    BranchSiteOmega(&'a BranchSiteOmegaResident),
 }
 impl SubFactor<'_> {
     #[inline]
@@ -9804,20 +9903,21 @@ impl SubFactor<'_> {
             SubFactor::Folded { q, pi, mix } => log_sub_history_mix(h, q, pi, *mix, table),
             SubFactor::SiteOmega(rs) => rs.log_sub(h, table),
             SubFactor::BranchOmega(rs) => rs.log_sub(h, table),
+            SubFactor::BranchSiteOmega(rs) => rs.log_sub(h, table),
         }
     }
 }
 
-/// Build the core-move substitution factor: `SiteOmega` (per-column ω-mixture) or `BranchOmega` (per-branch
-/// ω-model) when the respective resident is active (mutually exclusive — both own the substitution factor),
-/// else the ordinary `Folded` generator.  Used at the treeScale/branchSlide (+ param) cur_ll sites so those
-/// moves re-score through the override when an override owns the substitution factor.
+/// Build the core-move substitution factor: one of the per-column/per-branch ω overrides when its resident
+/// is active (mutually exclusive — all own the substitution factor), else the ordinary `Folded` generator.
+/// Used at the treeScale/branchSlide (+ param) cur_ll sites so those moves re-score through the override.
 #[inline]
-fn sub_factor_core<'a>(so: Option<&'a SiteOmegaResident>, bo: Option<&'a BranchOmegaResident>, q: &'a [f64], pi: &'a [f64], mix: MixtureCfg) -> SubFactor<'a> {
-    match (so, bo) {
-        (Some(rs), _) => SubFactor::SiteOmega(rs),
-        (_, Some(rs)) => SubFactor::BranchOmega(rs),
-        (None, None) => SubFactor::Folded { q, pi, mix },
+fn sub_factor_core<'a>(so: Option<&'a SiteOmegaResident>, bo: Option<&'a BranchOmegaResident>, bso: Option<&'a BranchSiteOmegaResident>, q: &'a [f64], pi: &'a [f64], mix: MixtureCfg) -> SubFactor<'a> {
+    match (so, bo, bso) {
+        (Some(rs), _, _) => SubFactor::SiteOmega(rs),
+        (_, Some(rs), _) => SubFactor::BranchOmega(rs),
+        (_, _, Some(rs)) => SubFactor::BranchSiteOmega(rs),
+        (None, None, None) => SubFactor::Folded { q, pi, mix },
     }
 }
 
@@ -9992,7 +10092,7 @@ fn apply_score_accept(
     h: &mut History, changes: &[(BranchKey, f64)], hr: f64, cur_ll: f64,
     rng: &mut MersenneTwister, q: &[f64], pi: &[f64], lambda: f64, mu: f64, r: f64,
     bl_prior_rate: Option<f64>, indel_prior_h: Option<f64>, sub: SubModel, gtr: GtrPriorArgs, gy94: Gy94PriorArgs, caps: CapCfg, table: &ObsTable,
-    indel_factor: &IndelFactor, site_omega: Option<&SiteOmegaResident>, branch_omega: Option<&BranchOmegaResident>, owner_prior: f64,
+    indel_factor: &IndelFactor, site_omega: Option<&SiteOmegaResident>, branch_omega: Option<&BranchOmegaResident>, branch_site_omega: Option<&BranchSiteOmegaResident>, owner_prior: f64,
 ) -> (f64, f64, bool) {
     let old: Vec<(BranchKey, f64)> = changes.iter().map(|&(bk, _)| (bk, *h.branch_length.get(&bk).unwrap())).collect();
     // `owner_prior` = the active substitution-OWNER term's prior NOT already inside `engine_prior` (site-ω /
@@ -10008,7 +10108,7 @@ fn apply_score_accept(
     }
     // codon-site-ω re-scores the per-column ω-mixture (the branch-length change shifts every grid cell's
     // ColumnLLCache); else the ordinary folded generator.
-    let new_ll = engine_likelihood(h, &sub_factor_core(site_omega, branch_omega, q, pi, sub.mix), indel_factor, table);
+    let new_ll = engine_likelihood(h, &sub_factor_core(site_omega, branch_omega, branch_site_omega, q, pi, sub.mix), indel_factor, table);
     let new_prior = engine_prior(h, lambda, mu, r, bl_prior_rate, indel_prior_h, sub, gtr, gy94) + owner_prior;
     let log_accept = hr + (new_ll - cur_ll) + (new_prior - cur_prior);
     let accept_draw = rng.random().dln();
@@ -11455,6 +11555,9 @@ pub struct MoveChainOut {
     /// The final resident branch-ω per-class ω vector (mutated by the ClassOmegaSlide ops; `None` when the
     /// branch-ω sampler is off) — for parity vs the runner's `branchSub.classParams` slot.
     pub final_branch_omega: Option<Vec<f64>>,
+    /// The final resident branch-site-ω `(z-map [coord-key→class], site-class weights, [ω0, ω2])` (mutated
+    /// by the reassign/weight Gibbs + ω0/ω2 slides; `None` when off) — for parity vs the runner's slots.
+    pub final_branch_site_omega: Option<(Vec<(String, usize)>, Vec<f64>, [f64; 2])>,
     /// The final resident sequences (node → residues) and topology edges, both sorted — for
     /// final-state parity vs the runner's history (sequence content + tree structure).
     pub final_seqs: Vec<(Node, Vec<u32>)>,
@@ -11587,6 +11690,10 @@ pub struct EngineState {
     /// ⇒ align/topology guarded off in `new`.  Mutually exclusive with the other substitution owners.
     /// `None` ⇒ pre-branch-ω (byte-identical).
     branch_omega: Option<BranchOmegaResident>,
+    /// branch-site-ω (`--branch-site-omega`): the per-COLUMN 4-class × per-BRANCH masked override; ω0/ω2 slide
+    /// + reassign/weight Gibbs.  FIXED alignment + topology.  Mutually exclusive with the other subst owners.
+    /// `None` ⇒ pre-branch-site-ω (byte-identical).
+    branch_site_omega: Option<BranchSiteOmegaResident>,
     /// IUPAC / gaps-as-missing observation table (CSR): expands a leaf observed symbol to the SET of
     /// augmented states it lights up in the Felsenstein peel.  EMPTY (`ObsTable::default()`) ⇒ the
     /// exact-symbol broadcast (single-state per class) ⇒ byte-identical to the pre-IUPAC engine.  Passed
@@ -11617,9 +11724,23 @@ impl EngineState {
         mutsel: Option<MutSelModel>,
         site_omega: Option<SiteOmegaResident>,
         branch_omega: Option<BranchOmegaResident>,
+        branch_site_omega: Option<BranchSiteOmegaResident>,
     ) -> Self {
-        let n_sub_owners = [gtr.is_some(), gy94.is_some(), raser.is_some(), mutsel.is_some(), site_omega.is_some(), branch_omega.is_some()].iter().filter(|&&b| b).count();
-        assert!(n_sub_owners <= 1, "engine: gtr / gy94 / raser / mutsel / site_omega / branch_omega are mutually exclusive (all own the substitution generator)");
+        let n_sub_owners = [gtr.is_some(), gy94.is_some(), raser.is_some(), mutsel.is_some(), site_omega.is_some(), branch_omega.is_some(), branch_site_omega.is_some()].iter().filter(|&&b| b).count();
+        assert!(n_sub_owners <= 1, "engine: gtr / gy94 / raser / mutsel / site_omega / branch_omega / branch_site_omega are mutually exclusive (all own the substitution generator)");
+        if branch_site_omega.is_some() {
+            // branch-site-ω is FIXED-alignment (z is column-keyed) AND FIXED-topology (fg_set is topology-keyed)
+            // ⇒ align/topology moves (incl. Mode-2 dated-topology) are refused (loud); sub.mix must be trivial
+            // (the mixture is the 4 site-classes, not +Γ).  × align/topology deferred-by-name like branch-ω.
+            let m2_dated_topo = mode2.as_ref().map_or(false, |m| m.w_time_valid_slide > 0.0 || m.w_time_valid_slide_mtm > 0.0);
+            assert!(
+                w_align_branch == 0.0 && w_align_node == 0.0 && w_align_subtree == 0.0
+                    && w_prune_graft == 0.0 && w_reattach_mtm == 0.0 && w_nni == 0.0 && w_nnia == 0.0
+                    && !m2_dated_topo,
+                "engine: branch-site-ω × align/topology moves not yet wired (column-keyed z + topology-keyed fg_set + align-proposal emission) — deferred-by-name (rust-port-branch-site-omega.md). Use treeScale/branchSlide + the reassign/weight Gibbs + ω0/ω2 slides."
+            );
+            assert!(sub.mix.is_trivial(), "engine: branch-site-ω owns the substitution factor — sub.mix must be trivial (the mixture is the 4 site-classes, not +Γ)");
+        }
         if branch_omega.is_some() {
             // branch-ω v1 is FIXED-topology (the fg_set is resolved once) AND — DEFERRED-BY-NAME — fixed-
             // alignment: TS allows alignment moves (κ is branch-keyed, not column-keyed), but the align
@@ -11721,7 +11842,7 @@ impl EngineState {
             } else {
                 IndelFactor::Rates { lambda, mu, r }
             };
-            let sf = sub_factor_core(site_omega.as_ref(), branch_omega.as_ref(), &q_res, &pi_res, sub.mix);
+            let sf = sub_factor_core(site_omega.as_ref(), branch_omega.as_ref(), branch_site_omega.as_ref(), &q_res, &pi_res, sub.mix);
             engine_likelihood(&history, &sf, &init_indel, &obs_table)
         };
         let caps = CapCfg::from_initial(&history, max_internal_seq_len_ratio, max_seq_length, max_branch_length);
@@ -11768,6 +11889,7 @@ impl EngineState {
             mutsel,
             site_omega,
             branch_omega,
+            branch_site_omega,
             obs_table,
             mode2,
         }
@@ -11936,7 +12058,7 @@ impl EngineState {
     /// indel slides read the per-axis adaptive `indel_sigma`; [`Self::step`] does the window/adapt.
     fn run_move(&mut self) -> (u8, f64, bool) {
         let EngineState {
-            history, rng, q, pi, scorer_q, scorer_pi, lambda, mu, r, cur_ll, log_scale_bound, w_tree_scale, w_branch_slide, bl_prior_rate, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, w_reattach_mtm, reattach_k, pendant_sigma, attach_likelihood, w_nni, w_nnia, realign_only_when_necessary, indel_off, mixfrag, caps, indel_sigma, iter: _, indel_window: _, sub, gtr, gy94, raser, mutsel, site_omega, branch_omega, obs_table, mode2,
+            history, rng, q, pi, scorer_q, scorer_pi, lambda, mu, r, cur_ll, log_scale_bound, w_tree_scale, w_branch_slide, bl_prior_rate, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, w_reattach_mtm, reattach_k, pendant_sigma, attach_likelihood, w_nni, w_nnia, realign_only_when_necessary, indel_off, mixfrag, caps, indel_sigma, iter: _, indel_window: _, sub, gtr, gy94, raser, mutsel, site_omega, branch_omega, branch_site_omega, obs_table, mode2,
         } = self;
         let caps = *caps;
         let (reattach_k, pendant_sigma) = (*reattach_k, *pendant_sigma);
@@ -11997,6 +12119,12 @@ impl EngineState {
             Some(rs) => (true, rs.w_omega, rs.c()),
             None => (false, 0.0, 0usize),
         };
+        // branch-site-ω term-ops (`--branch-site-omega`, subst owner): reassignGibbs(71) + weightGibbs(72) +
+        // omega0Slide(73) + omega2Slide(74), in the term's operator[] order.
+        let (has_branch_site, w_reassign_bs, w_weight_bs, w_omega0_bs, w_omega2_bs) = match branch_site_omega {
+            Some(rs) => (true, rs.w_reassign, rs.w_weight, rs.w_omega0, rs.w_omega2),
+            None => (false, 0.0, 0.0, 0.0, 0.0),
+        };
         // The active substitution-OWNER prior term NOT already in engine_prior (site-ω / branch-ω / mutsel /
         // raser; GY94 & GTR ride in engine_prior).  CONSTANT under a branch-length move ⇒ threaded into
         // apply_score_accept's cur/new prior so it cancels the runner's full-sumPrior diff bit-exactly
@@ -12005,6 +12133,8 @@ impl EngineState {
             site_omega_log_prior(rs, history)
         } else if let Some(rs) = branch_omega.as_ref() {
             branch_omega_log_prior(rs)
+        } else if let Some(rs) = branch_site_omega.as_ref() {
+            branch_site_omega_log_prior(rs, history)
         } else if let Some(ms) = mutsel.as_ref() {
             mutsel_scalar_prior(&ms.fitness, &ms.free_indices, ms.fitness_prior_sd, ms.kappa, ms.kappa_shape, ms.kappa_rate, ms.sample_kappa)
         } else if let Some(rs) = raser.as_ref() {
@@ -12063,7 +12193,7 @@ impl EngineState {
         // first, then alignBranch (wAB), alignNode (wAN), pruneGraft (wPG), treeScale (wTS), branchSlide
         // (wBS), reattachMtm (wSPM — after wBS per the runner's selectMove), term-ops (indel κ/rate/r,
         // then the +I pInvSlide + +Γ alphaSlide, then GTR exch/freq, then GY94 ω/κ, in term-declaration order).
-        let total = *w_align_subtree + *w_align_branch + *w_align_node + *w_prune_graft + w_nnia + w_nni + *w_tree_scale + *w_branch_slide + *w_reattach_mtm + w_kappa + w_rate + w_r + w_pinv + w_alpha + w_exch + w_freq + w_omega + w_kappa_gy + w_nu_r + w_alpha_r + w_fit_m + w_kappa_m + w_reassign_so + w_weight_so + w_bo * (c_bo as f64) + m2_tree_prior_w + m2_node_height + m2_times_scaling + m2_root_height + m2_up_down + m2_clock_slide + m2_clock_swap + m2_tip_date + m2_tvsm + m2_tvs;
+        let total = *w_align_subtree + *w_align_branch + *w_align_node + *w_prune_graft + w_nnia + w_nni + *w_tree_scale + *w_branch_slide + *w_reattach_mtm + w_kappa + w_rate + w_r + w_pinv + w_alpha + w_exch + w_freq + w_omega + w_kappa_gy + w_nu_r + w_alpha_r + w_fit_m + w_kappa_m + w_reassign_so + w_weight_so + w_bo * (c_bo as f64) + w_reassign_bs + w_weight_bs + w_omega0_bs + w_omega2_bs + m2_tree_prior_w + m2_node_height + m2_times_scaling + m2_root_height + m2_up_down + m2_clock_slide + m2_clock_swap + m2_tip_date + m2_tvsm + m2_tvs;
         let sel = rng.random() * total;
         let mut acc_w = *w_align_subtree;
         if sel < acc_w {
@@ -12111,7 +12241,7 @@ impl EngineState {
         if sel < acc_w {
             let (changes, hr) = tree_scale(history, rng, *log_scale_bound);
             let ga = gtr.as_ref().map(|gm| (gm.exch.as_slice(), gm.freq.as_slice(), gm.a_rho, gm.b_rho, gm.a_pi));
-            let (nc, la, acc) = apply_score_accept(history, &changes, hr, *cur_ll, rng, q, pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, ga, gy94_args, caps, obs_table, &indel_factor, site_omega.as_ref(), branch_omega.as_ref(), owner_prior);
+            let (nc, la, acc) = apply_score_accept(history, &changes, hr, *cur_ll, rng, q, pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, ga, gy94_args, caps, obs_table, &indel_factor, site_omega.as_ref(), branch_omega.as_ref(), branch_site_omega.as_ref(), owner_prior);
             *cur_ll = nc;
             return (0, la, acc);
         }
@@ -12121,7 +12251,7 @@ impl EngineState {
                 Some((bk_ij, nv_ij, bk_jk, nv_jk)) => {
                     let changes = [(bk_ij, nv_ij), (bk_jk, nv_jk)];
                     let ga = gtr.as_ref().map(|gm| (gm.exch.as_slice(), gm.freq.as_slice(), gm.a_rho, gm.b_rho, gm.a_pi));
-                    let (nc, la, a) = apply_score_accept(history, &changes, 0.0, *cur_ll, rng, q, pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, ga, gy94_args, caps, obs_table, &indel_factor, site_omega.as_ref(), branch_omega.as_ref(), owner_prior);
+                    let (nc, la, a) = apply_score_accept(history, &changes, 0.0, *cur_ll, rng, q, pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, ga, gy94_args, caps, obs_table, &indel_factor, site_omega.as_ref(), branch_omega.as_ref(), branch_site_omega.as_ref(), owner_prior);
                     *cur_ll = nc;
                     (1, la, a)
                 }
@@ -12211,6 +12341,14 @@ impl EngineState {
             for c in 0..c_bo {
                 term_axes.push((67 + c as u8, w_bo));
             }
+        }
+        if has_branch_site {
+            // reassignGibbs(71) → weightGibbs(72) → omega0Slide(73) → omega2Slide(74) — the branchSiteOmega
+            // term's operator[0..3] order (subst owner; pooled after the others is harmless — none co-occur).
+            term_axes.push((71, w_reassign_bs));
+            term_axes.push((72, w_weight_bs));
+            term_axes.push((73, w_omega0_bs));
+            term_axes.push((74, w_omega2_bs));
         }
         if let Some(m2) = mode2.as_ref() {
             // Mode-2 dated term-ops, priorTerms order [treePrior, clock, timeTreeMovesTerm,
@@ -12648,7 +12786,7 @@ impl EngineState {
                 let new_prior_so = e_prior + site_omega_log_prior(rs, history);
                 (66, new_prior_so - cur_prior_so, true) // ΔLL=0 (w doesn't enter the sub override); cur_ll unchanged
             }
-            bo_code if bo_code >= 67 => {
+            bo_code if bo_code >= 67 && has_branch_omega => {
                 // branch-ω ClassOmegaSlide (code 67+c): multiplicative log-space RW MH on ω-class `c`:
                 // ω' = ω·exp(exp(logSigma)·N(0,1)), op logHR = ln(ω')−ln(ω) (port of ClassOmegaSlideOperator).
                 // σ FIXED at burnIn=0 (its adapt guards `if !isBurnIn return` ⇒ NO iter-99 finalise, UNLIKE
@@ -12680,6 +12818,60 @@ impl EngineState {
                     rs.grid_omegas[c] = cur_omega; // revert
                 }
                 (bo_code, log_accept, accepted)
+            }
+            71 => {
+                // branch-site-ω reassignGibbs: per-column 4-class draw `p(z_c=k) ∝ p_k·f_c(k)` (kind:'gibbs',
+                // deterministic accept; the runner reports Δll+Δprior).  Full sumPrior (e_prior[bl/indel] +
+                // branch-site prior) — e_prior is z-independent ⇒ cancels; new_ll = full override (new z) + indel.
+                let rs = branch_site_omega.as_mut().unwrap();
+                let e_prior = engine_prior(history, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, None, None);
+                let cur_prior_bs = e_prior + branch_site_omega_log_prior(rs, history);
+                branch_site_reassign_sweep(history, rs, rng, obs_table); // mutates rs.z_map (two-phase rng)
+                let new_ll = engine_likelihood(history, &SubFactor::BranchSiteOmega(rs), &indel_factor, obs_table);
+                let new_prior_bs = e_prior + branch_site_omega_log_prior(rs, history);
+                let log_hr = (new_ll - *cur_ll) + (new_prior_bs - cur_prior_bs);
+                *cur_ll = new_ll;
+                (71, log_hr, true)
+            }
+            72 => {
+                // branch-site-ω weightGibbs: conjugate Dirichlet `p | z ~ Dir(δ + n)` (kind:'gibbs').  ΔLL=0
+                // (w doesn't enter the override) ⇒ report Δ(sumPrior) = e_prior cancels + Δ(branch-site prior).
+                let rs = branch_site_omega.as_mut().unwrap();
+                let e_prior = engine_prior(history, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, None, None);
+                let cur_prior_bs = e_prior + branch_site_omega_log_prior(rs, history);
+                let n = branch_site_block_sizes(rs, history);
+                let post: Vec<f64> = (0..4).map(|k| rs.delta + n[k] as f64).collect();
+                rs.weights = crate::block_gibbs::sample_dirichlet(&post, rng);
+                let new_prior_bs = e_prior + branch_site_omega_log_prior(rs, history);
+                (72, new_prior_bs - cur_prior_bs, true) // ΔLL=0; cur_ll unchanged
+            }
+            73 | 74 => {
+                // branch-site-ω omega0Slide(73) / omega2Slide(74): multiplicative log-space RW MH (port of
+                // OmegaSlideOperator).  σ FIXED at burnIn=0 (adapt guards isBurnIn ⇒ no iter-99 finalise).  ω2<1
+                // ⇒ the prior's ω2≥1 reject makes new_prior −∞ ⇒ auto-reject (Hastings symmetry intact — the
+                // constraint lives in the prior, not the kernel).  Full sumPrior differences.
+                let rs = branch_site_omega.as_mut().unwrap();
+                let is_omega2 = axis == 74;
+                let (cur, sigma) = if is_omega2 { (rs.omega2, rs.sigma2.dln().dexp()) } else { (rs.omega0, rs.sigma0.dln().dexp()) };
+                let z = sample_normal(rng);
+                let new = cur * (sigma * z).dexp();
+                let op_log_hr = new.dln() - cur.dln();
+                let e_prior = engine_prior(history, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, None, None);
+                let cur_prior_bs = e_prior + branch_site_omega_log_prior(rs, history);
+                if is_omega2 { rs.omega2 = new; } else { rs.omega0 = new; }
+                let new_ll = engine_likelihood(history, &SubFactor::BranchSiteOmega(rs), &indel_factor, obs_table);
+                let new_prior_bs = e_prior + branch_site_omega_log_prior(rs, history); // −∞ if new ω2<1
+                let log_accept = op_log_hr + (new_ll - *cur_ll) + (new_prior_bs - cur_prior_bs);
+                let accept_draw = rng.random().dln();
+                let accepted = accept_draw < log_accept && respects_length_cap(history, &caps);
+                if accepted {
+                    *cur_ll = new_ll;
+                } else if is_omega2 {
+                    rs.omega2 = cur;
+                } else {
+                    rs.omega0 = cur;
+                }
+                (axis, log_accept, accepted)
             }
             18 => {
                 // coalescent.NeGibbs (ts/timetree/coalescent.ts NeGibbsOperator): kind:'gibbs' — draws
@@ -13574,8 +13766,9 @@ pub fn engine_move_chain(
     mutsel: Option<MutSelModel>,
     site_omega: Option<SiteOmegaResident>,
     branch_omega: Option<BranchOmegaResident>,
+    branch_site_omega: Option<BranchSiteOmegaResident>,
 ) -> MoveChainOut {
-    let mut s = EngineState::new(d, q_row_major, pi, lambda, mu, r, seed, log_scale_bound, w_tree_scale, w_branch_slide, bl_prior_rate, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, max_internal_seq_len_ratio, max_seq_length, max_branch_length, w_reattach_mtm, reattach_k, pendant_sigma, attach_likelihood, w_nni, w_nnia, realign_only_when_necessary, sub, gtr, gy94, obs_table, mode2, indel_off, mixfrag, raser, mutsel, site_omega, branch_omega);
+    let mut s = EngineState::new(d, q_row_major, pi, lambda, mu, r, seed, log_scale_bound, w_tree_scale, w_branch_slide, bl_prior_rate, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, max_internal_seq_len_ratio, max_seq_length, max_branch_length, w_reattach_mtm, reattach_k, pendant_sigma, attach_likelihood, w_nni, w_nnia, realign_only_when_necessary, sub, gtr, gy94, obs_table, mode2, indel_off, mixfrag, raser, mutsel, site_omega, branch_omega, branch_site_omega);
     let mut trace = Vec::with_capacity(n);
     for _ in 0..n {
         let (move_type, log_hr, accepted) = s.step();
@@ -13601,6 +13794,11 @@ pub fn engine_move_chain(
         (zm, so.weights.clone())
     });
     let final_branch_omega = s.branch_omega.as_ref().map(|bo| bo.grid_omegas.clone());
+    let final_branch_site_omega = s.branch_site_omega.as_ref().map(|bs| {
+        let mut zm: Vec<(String, usize)> = bs.z_map.iter().map(|(k, &v)| (k.clone(), v)).collect();
+        zm.sort_unstable();
+        (zm, bs.weights.clone(), [bs.omega0, bs.omega2])
+    });
     let mut final_seqs: Vec<(Node, Vec<u32>)> = s.history.seqs.iter().map(|(&n, v)| (n, v.clone())).collect();
     final_seqs.sort_unstable_by_key(|&(n, _)| n);
     let mut final_edges: Vec<[Node; 2]> = s.history.tree.iter().map(|&bk| { let (a, b) = parse_branch(bk); [a, b] }).collect();
@@ -13619,7 +13817,7 @@ pub fn engine_move_chain(
         Some(m2) => { let mut v: Vec<Node> = m2.sampled_ancestors.iter().copied().collect(); v.sort_unstable(); v }
         None => Vec::new(),
     };
-    MoveChainOut { trace, final_branch_lengths: s.branch_lengths_sorted(), final_indel_rates: [s.lambda, s.mu, s.r], final_pairwise, final_sub_mix: [s.sub.mix.p_inv, s.sub.mix.gamma_alpha], final_gtr, final_gy94, final_raser, final_mutsel, final_site_omega, final_branch_omega, final_seqs, final_edges, final_node_times, final_clock_rates, final_ne, final_tree_prior_params, final_sampled_ancestors }
+    MoveChainOut { trace, final_branch_lengths: s.branch_lengths_sorted(), final_indel_rates: [s.lambda, s.mu, s.r], final_pairwise, final_sub_mix: [s.sub.mix.p_inv, s.sub.mix.gamma_alpha], final_gtr, final_gy94, final_raser, final_mutsel, final_site_omega, final_branch_omega, final_branch_site_omega, final_seqs, final_edges, final_node_times, final_clock_rates, final_ne, final_tree_prior_params, final_sampled_ancestors }
 }
 
 #[cfg(test)]
@@ -13825,7 +14023,7 @@ mod tests {
             }
         }
         let pi = vec![0.25; a];
-        let out = engine_move_chain(&d, &q, &pi, 0.05, 0.06, 0.4, 999, 200, 1.0, 1.0, 0.1, None, None, 0.0, 0.0, 0.0, 0.5, 0.0, f64::INFINITY, f64::INFINITY, f64::INFINITY, 0.0, 4, 1.0, None, 0.0, 0.0, true, SubModel::none(), None, None, ObsTable::default(), None, false, None, None, None);
+        let out = engine_move_chain(&d, &q, &pi, 0.05, 0.06, 0.4, 999, 200, 1.0, 1.0, 0.1, None, None, 0.0, 0.0, 0.0, 0.5, 0.0, f64::INFINITY, f64::INFINITY, f64::INFINITY, 0.0, 4, 1.0, None, 0.0, 0.0, true, SubModel::none(), None, None, ObsTable::default(), None, false, None, None, None, None, None, None);
         assert_eq!(out.trace.len(), 200);
         let n_acc = out.trace.iter().filter(|t| t.accepted).count();
         assert!(n_acc > 0 && n_acc < 200, "trajectory should accept AND reject (got {n_acc}/200)");
@@ -13839,7 +14037,7 @@ mod tests {
         // With an Exp(rate) per-branch length prior the chain still runs a valid native
         // trajectory (the prior shortens branches ⇒ a different accept path), and the
         // prior term is exactly `Σ_b [ln(rate) − rate·ℓ_b]`.
-        let out_bl = engine_move_chain(&d, &q, &pi, 0.05, 0.06, 0.4, 999, 200, 1.0, 1.0, 0.1, Some(10.0), None, 0.0, 0.0, 0.0, 0.5, 0.0, f64::INFINITY, f64::INFINITY, f64::INFINITY, 0.0, 4, 1.0, None, 0.0, 0.0, true, SubModel::none(), None, None, ObsTable::default(), None, false, None, None, None);
+        let out_bl = engine_move_chain(&d, &q, &pi, 0.05, 0.06, 0.4, 999, 200, 1.0, 1.0, 0.1, Some(10.0), None, 0.0, 0.0, 0.0, 0.5, 0.0, f64::INFINITY, f64::INFINITY, f64::INFINITY, 0.0, 4, 1.0, None, 0.0, 0.0, true, SubModel::none(), None, None, ObsTable::default(), None, false, None, None, None, None, None, None);
         let n_acc_bl = out_bl.trace.iter().filter(|t| t.accepted).count();
         assert!(n_acc_bl > 0 && n_acc_bl < 200, "bl-prior trajectory degenerate ({n_acc_bl}/200)");
         for &(_, _, l) in &out_bl.final_branch_lengths {
@@ -13879,7 +14077,7 @@ mod tests {
         let pi = vec![0.25; a];
         let indel = Some(IndelMoveCfg { h: 1.0, w_kappa: 1.0, w_rate: 1.0, w_r: 1.0 });
         // λ<μ start (κ=0.8), so the prior support is satisfied at init.
-        let out = engine_move_chain(&d, &q, &pi, 0.08, 0.10, 0.4, 314, 300, 1.0, 1.0, 0.1, None, indel, 0.0, 0.0, 0.0, 0.5, 0.0, f64::INFINITY, f64::INFINITY, f64::INFINITY, 0.0, 4, 1.0, None, 0.0, 0.0, true, SubModel::none(), None, None, ObsTable::default(), None, false, None, None, None);
+        let out = engine_move_chain(&d, &q, &pi, 0.08, 0.10, 0.4, 314, 300, 1.0, 1.0, 0.1, None, indel, 0.0, 0.0, 0.0, 0.5, 0.0, f64::INFINITY, f64::INFINITY, f64::INFINITY, 0.0, 4, 1.0, None, 0.0, 0.0, true, SubModel::none(), None, None, ObsTable::default(), None, false, None, None, None, None, None, None);
         assert_eq!(out.trace.len(), 300);
         // all five move types are reachable; the three indel axes actually fired.
         for mt in [2u8, 3, 4] {
@@ -13926,7 +14124,7 @@ mod tests {
         }
         let pi = vec![0.25; a];
         // w_align_branch = 1, all other move weights 0 ⇒ every step is alignBranch.
-        let out = engine_move_chain(&d, &q, &pi, 0.05, 0.06, 0.4, 424242, 150, 0.0, 0.0, 0.1, None, None, 1.0, 0.0, 0.0, 0.5, 0.0, f64::INFINITY, f64::INFINITY, f64::INFINITY, 0.0, 4, 1.0, None, 0.0, 0.0, true, SubModel::none(), None, None, ObsTable::default(), None, false, None, None, None);
+        let out = engine_move_chain(&d, &q, &pi, 0.05, 0.06, 0.4, 424242, 150, 0.0, 0.0, 0.1, None, None, 1.0, 0.0, 0.0, 0.5, 0.0, f64::INFINITY, f64::INFINITY, f64::INFINITY, 0.0, 4, 1.0, None, 0.0, 0.0, true, SubModel::none(), None, None, ObsTable::default(), None, false, None, None, None, None, None, None);
         assert_eq!(out.trace.len(), 150);
         assert!(out.trace.iter().all(|t| t.move_type == 5), "not all alignBranch");
         let n_acc = out.trace.iter().filter(|t| t.accepted).count();
