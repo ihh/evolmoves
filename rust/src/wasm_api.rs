@@ -1898,6 +1898,19 @@ pub fn engine_branch_omega_logsub(history_json: &str, grid_omegas: &[f64], kappa
     }
 }
 
+/// branch-site-ω value gate: the per-column assigned-class masked log-sub vs the TS `branchSiteOmegaPrior`
+/// subOverride.  `fg_pairs_flat` = flat `[lo0,hi0,…]`; `z_classes` = per-column site-class (0..3) in build_msa
+/// order.  All-class-0 reduces to GY94(ω0), all-class-1 to GY94(1).  NaN on a bad build.
+#[wasm_bindgen]
+pub fn engine_branch_site_omega_logsub(history_json: &str, kappa: f64, codon_freqs: &[f64], normalize: bool, fg_pairs_flat: &[i32], omega0: f64, omega2: f64, z_classes: &[u32]) -> f64 {
+    let fg: Vec<(crate::tree::Node, crate::tree::Node)> = fg_pairs_flat.chunks_exact(2).map(|c| (c[0] as crate::tree::Node, c[1] as crate::tree::Node)).collect();
+    let z: Vec<usize> = z_classes.iter().map(|&z| z as usize).collect();
+    match serde_json::from_str::<crate::engine::HistoryData>(history_json) {
+        Ok(d) => crate::engine::branch_site_omega_logsub_from_data(&d, kappa, codon_freqs, normalize, &fg, omega0, omega2, &z),
+        Err(_) => f64::NAN,
+    }
+}
+
 /// codon-site-ω Inc-B value gate: the ω-mixture log-sub reading a coord-key→cell z-MAP (the RESIDENT chain
 /// path), for a bit-identity check that the map path == the z-array path == TS subOverride.  `z_map_json` is
 /// a JSON `[[coordKey, cell], …]`; `leaf_names_json` a JSON `[[node_id, name], …]` (empty ⇒ id-order).

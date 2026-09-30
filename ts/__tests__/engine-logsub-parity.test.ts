@@ -30,6 +30,7 @@ import { mutSelPrior, buildMutSelRateMatrix, buildMutSelRateMatrixCodon } from '
 import { buildClusterContext } from '../cluster/cluster-likelihood';
 import { codonSiteOmegaPrior, defaultOmegaGrid, SITE_OMEGA_CLASS_SLOT, SITE_OMEGA_WEIGHT_SLOT } from '../substmodels/codon-site-omega';
 import { branchOmegaPrior, computeLogSubBranchwise, foregroundBranchSet, BRANCH_SUB_CLASS_PARAMS_SLOT } from '../substmodels/branch-omega';
+import { branchSiteOmegaPrior, BRANCH_SITE_OMEGA_CLASS_SLOT, BRANCH_SITE_OMEGA_WEIGHT_SLOT, BRANCH_SITE_OMEGA_PARAMS_SLOT } from '../substmodels/branch-site-omega';
 import { resolveClades } from '../timetree/monophyly';
 import { gammaIidRateMixture } from '../substmodels/gamma';
 import { StateSlot } from '../priors';
@@ -8206,4 +8207,67 @@ describe('P2 §A0-Finding1 — site-ω reassign/weight Gibbs + Exp(10) bl-prior 
     expect(mtMismatch).toBe(0); expect(accMismatch).toBe(0); expect(maxHR).toBe(0);
     expect(nReassign).toBeGreaterThan(0); expect(nWeight).toBeGreaterThan(0);
   });
+});
+
+// ============================================================================
+// §A0 (branch-site-ω, Yang-Nielsen model A) — the FIRST two-plugin composition: a per-COLUMN 4-class
+// mixture (codon-site-ω pattern) whose per-class factor is a per-BRANCH masked peel (branch-ω pattern) over
+// 3 GY94 generators Q(ω0)/Q(1)/Q(ω2), 4 site-classes via SITE_CLASS_OF (2b bg = Q(1)!).  (B/1) value gate:
+// engine_branch_site_omega_logsub == TS branchSiteOmegaPrior subOverride, with all-class-0 == GY94(ω0) and
+// all-class-1 == GY94(1) reductions.  The 4 arms + chain land in B/2.
+// ============================================================================
+describe('P2 §A0-BranchSiteω-A — engine_branch_site_omega_logsub == TS subOverride (assigned-class masked peel)', () => {
+  const mod = getWasmModuleSync() as unknown as {
+    engine_branch_site_omega_logsub?: (j: string, kappa: number, nuc: Float64Array, norm: boolean, fgFlat: Int32Array, o0: number, o2: number, z: Uint32Array) => number;
+  } | null;
+  if (!mod || typeof mod.engine_branch_site_omega_logsub !== 'function') {
+    test.skip('WASM engine_branch_site_omega_logsub unavailable — build with `npm run build:wasm`', () => {});
+    return;
+  }
+  const KAP = GY94_INIT_KAPPA, NUC = GY94_FREQS, O0 = 0.4, O2 = 2.0;
+  for (const cse of GY94_CASES) {
+    test(`${cse.name}: assigned-class logSub bit-identical (class-0/1 reductions + genuine 4-class mix)`, async () => {
+      const h = cse.hist();
+      const ctx = buildClusterContext(h);
+      const keys = ctx.msa.map((c) => ctx.colHash.get(c)!);
+      const nCols = keys.length;
+      const leafSet = resolveClades([{ taxa: ['A', 'B'] }], h)[0];
+      const fgSet = foregroundBranchSet(leafSet, h.tree, ctx.root, 'stem');
+      const fgPairs = [...fgSet].map((bk) => parseBranch(bk) as [number, number]);
+      const fgFlat = Int32Array.from(fgPairs.flat());
+      const engScore = (z: number[]) => mod.engine_branch_site_omega_logsub!(serializeHistory(h), KAP, Float64Array.from(NUC), true, fgFlat, O0, O2, Uint32Array.from(z));
+      const tsScore = async (z: number[]) => {
+        const term = branchSiteOmegaPrior({ foregroundTaxa: ['A', 'B'], mode: 'stem', codonFreqs: NUC, kappa: KAP, initialOmegas: [O0, O2], normalize: true });
+        const ov = term.likelihoodFactorOverrides!.get('substitution-felsenstein')!;
+        const strMap = new Map<string, string>();
+        for (let i = 0; i < nCols; i++) strMap.set(keys[i], String(z[i]));
+        const extra = new Map<string, StateSlot>([
+          [BRANCH_SITE_OMEGA_CLASS_SLOT, { kind: 'StringMap', value: strMap }],
+          [BRANCH_SITE_OMEGA_PARAMS_SLOT, { kind: 'RealArray', value: [O0, O2] }],
+        ]);
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        return ov(h, {} as any, extra);
+      };
+      // class-0 reduction: every column class 0 ⇒ ω0 on every branch ⇒ single-Q GY94(ω0).
+      const z0 = new Array(nCols).fill(0);
+      const engC0 = engScore(z0), tsC0 = await tsScore(z0);
+      const singleO0 = computeLogSub(h, buildGY94RateMatrix(O0, KAP, NUC, true));
+      expect(Math.abs(engC0 - tsC0)).toBe(0);
+      expect(Math.abs(engC0 - singleO0)).toBe(0);
+      // class-1 reduction: every column class 1 ⇒ ω≡1 everywhere ⇒ single-Q GY94(1).
+      const z1 = new Array(nCols).fill(1);
+      const engC1 = engScore(z1), tsC1 = await tsScore(z1);
+      const singleO1 = computeLogSub(h, buildGY94RateMatrix(1, KAP, NUC, true));
+      expect(Math.abs(engC1 - tsC1)).toBe(0);
+      expect(Math.abs(engC1 - singleO1)).toBe(0);
+      // genuine 4-class mix: z = col % 4 (exercises 2a/2b branch-masks against the foreground).
+      const zMix = Array.from({ length: nCols }, (_, i) => i % 4);
+      const engMix = engScore(zMix), tsMix = await tsScore(zMix);
+      // eslint-disable-next-line no-console
+      console.log(`[branch-site-omega-A ${cse.name}] c0Δ=${Math.abs(engC0 - tsC0).toExponential(2)} c1Δ=${Math.abs(engC1 - tsC1).toExponential(2)} mixΔ=${Math.abs(engMix - tsMix).toExponential(2)} fgEdges=${fgPairs.length}`);
+      expect(Math.abs(engMix - tsMix)).toBe(0);
+      expect(Math.abs(engMix - engC0)).toBeGreaterThan(1e-6); // the site-classes genuinely differ (non-vacuous)
+      expect(fgPairs.length).toBeGreaterThan(0);
+    });
+  }
 });

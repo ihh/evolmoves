@@ -1449,6 +1449,106 @@ pub fn parse_branch_omega_json(s: &str) -> Option<BranchOmegaResident> {
     serde_json::from_str::<BranchOmegaWire>(s).ok().map(|w| w.to_resident())
 }
 
+/// branch-site-ω (Yang-Nielsen model A) resident (`--branch-site-omega`).  The FIRST two-plugin composition:
+/// a per-COLUMN 4-class mixture (codon-site-ω pattern) whose per-class factor is a per-BRANCH masked
+/// Felsenstein peel (branch-ω pattern) over THREE GY94 generators `Q(ω0)/Q(1)/Q(ω2)`.  The 4 site-classes
+/// (0/1/2a/2b) assign each branch a generator jointly by class AND foreground status (`SITE_CLASS_GRIDQ`).
+/// z-map is coord-key→class(0..3); weights length 4; ω0/ω2 sampled (ω1≡1 fixed).  FIXED alignment + topology.
+#[derive(Clone)]
+pub struct BranchSiteOmegaResident {
+    pub kappa: f64,
+    pub codon_freqs: Vec<f64>,
+    pub normalize: bool,
+    pub fg_set: FxHashSet<BranchKey>,   // foreground branches (carry ω2 in classes 2a/2b)
+    pub omega0: f64,                    // ω0 (mutated by omega0Slide)
+    pub omega2: f64,                    // ω2 ≥ 1 (mutated by omega2Slide)
+    pub z_map: FxHashMap<String, usize>, // coord-key → site-class 0..3 (mutated by reassignGibbs); absent ⇒ 0
+    pub weights: Vec<f64>,              // length 4 site-class weights (mutated by weightGibbs)
+    pub delta: f64,                     // Dirichlet prior concentration
+    pub omega0_shape: f64,              // ω0 ~ Gamma(shape, rate)
+    pub omega0_rate: f64,
+    pub omega2_shape: f64,              // ω2 ~ Gamma(shape, rate) (+ the ω2≥1 reject in the prior)
+    pub omega2_rate: f64,
+    pub leaf_names: Option<FxHashMap<Node, String>>,
+    pub sigma0: f64,                    // omega0Slide RW σ
+    pub sigma2: f64,                    // omega2Slide RW σ
+    pub w_reassign: f64,
+    pub w_weight: f64,
+    pub w_omega0: f64,
+    pub w_omega2: f64,
+    pub subsample: f64,
+}
+
+/// The per-branch gridQ index (into `[Q(ω0)=0, Q(1)=1, Q(ω2)=2]`) for site-class `k` (0/1/2a/2b) on a branch
+/// with foreground status `fg` — the Zhang-Nielsen-Yang 2005 Table 1, one explicit table (the error-prone
+/// cell is class-2b BACKGROUND = Q(1)=1, NOT Q(ω0)).  Port of `SITE_CLASS_OF`.
+fn site_class_gridq(site_class: usize, fg: bool) -> usize {
+    match site_class {
+        0 => 0,                              // ω0 everywhere
+        1 => 1,                              // ω1≡1 everywhere
+        2 => if fg { 2 } else { 0 },         // 2a: fg Q(ω2), bg Q(ω0)
+        _ => if fg { 2 } else { 1 },         // 2b: fg Q(ω2), bg Q(1)   (bg is Q(1), NOT Q(ω0))
+    }
+}
+
+impl BranchSiteOmegaResident {
+    fn log_sub(&self, h: &History, obs_table: &ObsTable) -> f64 {
+        branch_site_omega_log_sub_h(h, self.kappa, &self.codon_freqs, self.normalize, &self.fg_set, self.omega0, self.omega2, self.leaf_names.as_ref(), Some(&self.z_map), None, obs_table)
+    }
+}
+
+/// JSON wire form of the branch-site-ω config.  Empty ⇒ `None`.  `fg_set` = `[lo,hi]` pairs (fixed-topology
+/// run constant, resolved TS-side against the canonical root).
+#[derive(serde::Deserialize)]
+pub struct BranchSiteOmegaWire {
+    pub kappa: f64,
+    pub codon_freqs: Vec<f64>,
+    pub normalize: bool,
+    #[serde(default)]
+    pub fg_set: Vec<(Node, Node)>,
+    pub omega0: f64,
+    pub omega2: f64,
+    #[serde(default)]
+    pub z_map: Vec<(String, usize)>,
+    pub weights: Vec<f64>,
+    pub delta: f64,
+    pub omega0_shape: f64,
+    pub omega0_rate: f64,
+    pub omega2_shape: f64,
+    pub omega2_rate: f64,
+    #[serde(default)]
+    pub leaf_names: Vec<(Node, String)>,
+    pub sigma0: f64,
+    pub sigma2: f64,
+    pub w_reassign: f64,
+    pub w_weight: f64,
+    pub w_omega0: f64,
+    pub w_omega2: f64,
+    pub subsample: f64,
+}
+impl BranchSiteOmegaWire {
+    pub fn to_resident(self) -> BranchSiteOmegaResident {
+        BranchSiteOmegaResident {
+            kappa: self.kappa, codon_freqs: self.codon_freqs, normalize: self.normalize,
+            fg_set: self.fg_set.into_iter().map(|(lo, hi)| make_branch_key(lo, hi)).collect(),
+            omega0: self.omega0, omega2: self.omega2,
+            z_map: self.z_map.into_iter().collect(), weights: self.weights, delta: self.delta,
+            omega0_shape: self.omega0_shape, omega0_rate: self.omega0_rate, omega2_shape: self.omega2_shape, omega2_rate: self.omega2_rate,
+            leaf_names: if self.leaf_names.is_empty() { None } else { Some(self.leaf_names.into_iter().collect()) },
+            sigma0: self.sigma0, sigma2: self.sigma2,
+            w_reassign: self.w_reassign, w_weight: self.w_weight, w_omega0: self.w_omega0, w_omega2: self.w_omega2, subsample: self.subsample,
+        }
+    }
+}
+
+/// Parse the wasm branch-site-ω JSON (`""` ⇒ `None`; malformed ⇒ also `None`).
+pub fn parse_branch_site_omega_json(s: &str) -> Option<BranchSiteOmegaResident> {
+    if s.is_empty() {
+        return None;
+    }
+    serde_json::from_str::<BranchSiteOmegaWire>(s).ok().map(|w| w.to_resident())
+}
+
 // ============================================================================
 // Mode-2 (dated time-tree) — FOUNDATION increment (task #29).
 //
@@ -9265,6 +9365,105 @@ fn branch_omega_log_prior(rs: &BranchOmegaResident) -> f64 {
 pub fn branch_omega_logsub_from_data(d: &HistoryData, grid_omegas: &[f64], kappa: f64, codon_freqs: &[f64], normalize: bool, fg_pairs: &[(Node, Node)]) -> f64 {
     let fg_set: FxHashSet<BranchKey> = fg_pairs.iter().map(|&(lo, hi)| make_branch_key(lo, hi)).collect();
     branch_omega_log_sub_h(&History::from_data(d), grid_omegas, kappa, codon_freqs, normalize, &fg_set, &ObsTable::default())
+}
+
+/// branch-site-ω: build the 4 per-site-class masked Felsenstein params — port of `BranchSiteColumnLLCache`'s
+/// `SITE_CLASS_OF.map(build => branchMaskedPrefels(gridQ, …, build(fg)))`.  Build 3 GY94 generator params
+/// `[Q(ω0), Q(1), Q(ω2)]`, then for each site-class k splice per-branch matrices: bg default `gridQ[bg_idx]`,
+/// override foreground children with `gridQ[fg_idx]` (`site_class_gridq`).  Returns the 4 `(params, branch)`;
+/// `None` on a bad GY94 build (matches the TS throw).  Shared by the override (assigned class) + the reassign
+/// table (all 4 classes).
+#[allow(clippy::type_complexity)]
+fn branch_site_build_class_params(
+    h: &History, root: Node, dir: &crate::tree::Directed, kappa: f64, codon_freqs: &[f64], normalize: bool,
+    fg_set: &FxHashSet<BranchKey>, omega0: f64, omega2: f64, table: &ObsTable,
+) -> Option<(Vec<(FelsensteinParams, ProbspaceBranchMatrices)>, usize)> {
+    // The 3 distinct generators in [Q(ω0), Q(1), Q(ω2)] order.
+    let mut gridq_params: Vec<FelsensteinParams> = Vec::with_capacity(3);
+    let mut a = 0usize;
+    for &om in &[omega0, 1.0, omega2] {
+        let (q, pi) = crate::codon::build_gy94_rate_matrix(om, kappa, codon_freqs, normalize).ok()?;
+        a = pi.len();
+        gridq_params.push(build_felsenstein_params(h, root, &q, &pi, table).0);
+    }
+    // One masked params per site-class (0/1/2a/2b).
+    let mut class_params: Vec<(FelsensteinParams, ProbspaceBranchMatrices)> = Vec::with_capacity(4);
+    for k in 0..4usize {
+        let bg_idx = site_class_gridq(k, false);
+        let fg_idx = site_class_gridq(k, true);
+        let mut merged = gridq_params[bg_idx].clone();
+        if fg_idx != bg_idx {
+            for (&child, &parent) in &dir.parent {
+                if fg_set.contains(&make_branch_key(parent, child)) {
+                    merged.log_branch_matrix_per_child[child as usize] = gridq_params[fg_idx].log_branch_matrix_per_child[child as usize].clone();
+                }
+            }
+        }
+        let branch = ProbspaceBranchMatrices::from_params(&merged);
+        class_params.push((merged, branch));
+    }
+    Some((class_params, a))
+}
+
+/// branch-site-ω per-column masked ω-mixture log-sub — port of the `branchSiteOmegaPrior` subOverride
+/// (`Σ_col f_c(z_c)`, the ASSIGNED site-class per column; the mixture is recovered by integrating z out via
+/// reassignGibbs).  Resolves z from the coord-key map (resident chain) or a z-array (value gate); absent ⇒ 0.
+#[allow(clippy::too_many_arguments)]
+fn branch_site_omega_log_sub_h(
+    h: &History, kappa: f64, codon_freqs: &[f64], normalize: bool, fg_set: &FxHashSet<BranchKey>,
+    omega0: f64, omega2: f64, leaf_names: Option<&FxHashMap<Node, String>>,
+    z_map: Option<&FxHashMap<String, usize>>, z_array: Option<&[usize]>, table: &ObsTable,
+) -> f64 {
+    if h.tree.is_empty() {
+        return 0.0;
+    }
+    if !(omega0 > 0.0) || !(omega2 > 0.0) {
+        return f64::NEG_INFINITY; // matches the TS subOverride ω>0 guard
+    }
+    let root = canonical_root(&h.tree);
+    let dir = directed_topology(&h.tree, root);
+    let post = postorder(&h.tree, root);
+    let msa = build_msa(h, root, &dir, &post);
+    let z_classes: Vec<usize> = if let Some(zm) = z_map {
+        let canon = canonicalize_tree(&h.tree, root, leaf_names);
+        msa.iter().map(|col| *zm.get(&column_coords_key(col, &canon)).unwrap_or(&0)).collect()
+    } else if let Some(za) = z_array {
+        (0..msa.len()).map(|i| za.get(i).copied().unwrap_or(0)).collect()
+    } else {
+        vec![0usize; msa.len()]
+    };
+    let (class_params, a) = match branch_site_build_class_params(h, root, &dir, kappa, codon_freqs, normalize, fg_set, omega0, omega2, table) {
+        Some(v) => v,
+        None => return f64::NAN,
+    };
+    let n_nodes = class_params[0].0.n_nodes;
+    let mut scratch = FelsensteinProbspaceScratch::new(n_nodes, a);
+    let mut total = 0.0f64;
+    for (i, col) in msa.iter().enumerate() {
+        let k = z_classes.get(i).copied().unwrap_or(0).min(3);
+        let (params, branch) = &class_params[k];
+        let column_nodes: Vec<Node> = col.iter().map(|&(n, _)| n).collect();
+        let present: FxHashSet<Node> = column_nodes.iter().copied().collect();
+        let mut leaf_residues: Vec<(Node, u8)> = Vec::new();
+        for &(n, pos) in col {
+            if let Some(seq) = h.seqs.get(&n) {
+                if pos < seq.len() {
+                    leaf_residues.push((n, seq[pos] as u8));
+                }
+            }
+        }
+        let sroot = subtree_root(&present, root, &dir);
+        total += column_log_prob_probspace(params, branch, &column_nodes, &leaf_residues, sroot, &mut scratch);
+    }
+    total
+}
+
+/// Value-gate entry (branch-site-ω): the assigned-class masked log-sub for a serialized codon HistoryData +
+/// a hand per-column site-class array + fg pairs, vs the TS `branchSiteOmegaPrior` subOverride.  M0-style
+/// reductions: all-class-0 == GY94(ω0); all-class-1 == GY94(1).
+pub fn branch_site_omega_logsub_from_data(d: &HistoryData, kappa: f64, codon_freqs: &[f64], normalize: bool, fg_pairs: &[(Node, Node)], omega0: f64, omega2: f64, z_classes: &[usize]) -> f64 {
+    let fg_set: FxHashSet<BranchKey> = fg_pairs.iter().map(|&(lo, hi)| make_branch_key(lo, hi)).collect();
+    branch_site_omega_log_sub_h(&History::from_data(d), kappa, codon_freqs, normalize, &fg_set, omega0, omega2, None, None, Some(z_classes), &ObsTable::default())
 }
 
 /// codon-site-ω full-length-G occupancy counts `n_g` — port of `codon-site-omega.ts omegaBlockSizes`.
