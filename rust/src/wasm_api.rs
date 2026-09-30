@@ -1797,6 +1797,10 @@ pub fn engine_move_chain(
     // `BranchSiteOmegaWire` (κ + codon-freqs + fg-set + ω0/ω2 + z-map + weights + Gamma priors + slide/Gibbs
     // config).  Empty ⇒ absent (byte-identical).  Owns the substitution factor.
     branch_site_omega_json: &str,
+    // MutSel-sites (fixed-K MutSel-CAT, `--sample-mutsel-sites`): the per-column K-class SAMPLED-fitness-profile
+    // mixture config as JSON `MutSelSitesWire` (K×20 profiles + free indices + κ + nuc-freqs + z-map + weights +
+    // Dirichlet/fitness-prior + slide/Gibbs config).  Empty ⇒ absent (byte-identical).  Owns the substitution factor.
+    mutsel_sites_json: &str,
 ) -> String {
     match serde_json::from_str::<crate::engine::HistoryData>(history_json) {
         Ok(d) => {
@@ -1818,8 +1822,9 @@ pub fn engine_move_chain(
             let site_omega = crate::engine::parse_site_omega_json(site_omega_json);
             let branch_omega = crate::engine::parse_branch_omega_json(branch_omega_json);
             let branch_site_omega = crate::engine::parse_branch_site_omega_json(branch_site_omega_json);
+            let mutsel_sites = crate::engine::parse_mutsel_sites_json(mutsel_sites_json);
             let out = crate::engine::engine_move_chain(
-                &d, q_row_major, pi, lambda, mu, r, seed, n, w_tree_scale, w_branch_slide, log_scale_bound, blp, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, max_internal_seq_len_ratio, max_seq_length, max_branch_length, w_reattach_mtm, reattach_k, pendant_sigma, attach_likelihood, w_nni, w_nnia, realign_only_when_necessary, sub, gtr, gy94, obs_table, mode2, indel_off, mixfrag, raser, mutsel, site_omega, branch_omega, branch_site_omega,
+                &d, q_row_major, pi, lambda, mu, r, seed, n, w_tree_scale, w_branch_slide, log_scale_bound, blp, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, max_internal_seq_len_ratio, max_seq_length, max_branch_length, w_reattach_mtm, reattach_k, pendant_sigma, attach_likelihood, w_nni, w_nnia, realign_only_when_necessary, sub, gtr, gy94, obs_table, mode2, indel_off, mixfrag, raser, mutsel, site_omega, branch_omega, branch_site_omega, mutsel_sites,
             );
             serde_json::to_string(&out).unwrap_or_default()
         }
@@ -1871,6 +1876,21 @@ pub fn engine_raser_logsub(history_json: &str, base_q: &[f64], base_pi: &[f64], 
 pub fn engine_mutsel_logsub(history_json: &str, fitness: &[f64], kappa: f64, nuc_freqs: &[f64], normalize: bool, codon_mode: bool) -> f64 {
     match serde_json::from_str::<crate::engine::HistoryData>(history_json) {
         Ok(d) => crate::engine::mutsel_logsub_from_data(&d, fitness, kappa, nuc_freqs, normalize, codon_mode),
+        Err(_) => f64::NAN,
+    }
+}
+
+/// MutSel-sites value gate: the per-column K-class profile-mixture substitution score (`Σ_col ColumnLogProb(col
+/// | Q(F^{(z_col)}))`) for a serialized codon HistoryData + the K fitness profiles (`profiles_flat` = the K×20
+/// AA fitnesses row-major, `num_classes` = K) + the per-column class z (build_msa order), vs the TS
+/// `mutSelSitesPrior` subOverride.  All-class-0 reduces to the global MutSel over profile 0.  NaN on a bad build.
+#[wasm_bindgen]
+pub fn engine_mutsel_sites_logsub(history_json: &str, profiles_flat: &[f64], num_classes: usize, kappa: f64, nuc_freqs: &[f64], normalize: bool, z_classes: &[u32]) -> f64 {
+    let a = if num_classes > 0 { profiles_flat.len() / num_classes } else { 0 };
+    let profiles: Vec<Vec<f64>> = (0..num_classes).map(|k| profiles_flat[k * a..(k + 1) * a].to_vec()).collect();
+    let z: Vec<usize> = z_classes.iter().map(|&z| z as usize).collect();
+    match serde_json::from_str::<crate::engine::HistoryData>(history_json) {
+        Ok(d) => crate::engine::mutsel_sites_logsub_from_data(&d, &profiles, kappa, nuc_freqs, normalize, &z),
         Err(_) => f64::NAN,
     }
 }
@@ -2272,6 +2292,8 @@ pub fn engine_handle_new(
     branch_omega_json: &str,
     // branch-site-ω (`--branch-site-omega`): the 4-class × per-branch config as JSON `BranchSiteOmegaWire`; empty ⇒ absent.
     branch_site_omega_json: &str,
+    // MutSel-sites (`--sample-mutsel-sites`): the per-column K-class profile mixture config as JSON `MutSelSitesWire`; empty ⇒ absent.
+    mutsel_sites_json: &str,
 ) -> Option<EngineHandle> {
     let blp = if bl_prior_rate > 0.0 { Some(bl_prior_rate) } else { None };
     let indel = if indel_prior_h > 0.0 {
@@ -2291,11 +2313,12 @@ pub fn engine_handle_new(
     let site_omega = crate::engine::parse_site_omega_json(site_omega_json);
     let branch_omega = crate::engine::parse_branch_omega_json(branch_omega_json);
     let branch_site_omega = crate::engine::parse_branch_site_omega_json(branch_site_omega_json);
+    let mutsel_sites = crate::engine::parse_mutsel_sites_json(mutsel_sites_json);
     serde_json::from_str::<crate::engine::HistoryData>(history_json)
         .ok()
         .map(|d| EngineHandle {
             state: crate::engine::EngineState::new(
-                &d, q_row_major, pi, lambda, mu, r, seed, log_scale_bound, w_tree_scale, w_branch_slide, blp, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, max_internal_seq_len_ratio, max_seq_length, max_branch_length, w_reattach_mtm, reattach_k, pendant_sigma, attach_likelihood, w_nni, w_nnia, realign_only_when_necessary, sub, gtr, gy94, obs_table, mode2, indel_off, mixfrag, raser, mutsel, site_omega, branch_omega, branch_site_omega,
+                &d, q_row_major, pi, lambda, mu, r, seed, log_scale_bound, w_tree_scale, w_branch_slide, blp, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, max_internal_seq_len_ratio, max_seq_length, max_branch_length, w_reattach_mtm, reattach_k, pendant_sigma, attach_likelihood, w_nni, w_nnia, realign_only_when_necessary, sub, gtr, gy94, obs_table, mode2, indel_off, mixfrag, raser, mutsel, site_omega, branch_omega, branch_site_omega, mutsel_sites,
             ),
         })
 }
