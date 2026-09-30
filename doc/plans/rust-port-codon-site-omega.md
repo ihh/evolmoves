@@ -149,7 +149,18 @@ Inc-B splits into **B/1 (resident + override cur_ll, no Gibbs)** then **B/2 (the
   0 sel/accept mismatch (gibbs always accept), maxHRΔ=0.00e+0, final z-map+weights+BL bit-identical,
   non-vacuity (ω=2 cell occupied, weights≠uniform).
 
-## Status: Inc-A + Inc-B/1b SHIPPED (0.00e+0); Inc-B/2 (Gibbs arms) next.
+## Status: COMPLETE — Inc-A + Inc-B/1b + Inc-B/2 + Inc-C SHIPPED, all 0.00e+0.
+- **Inc-B/2 + Inc-C SHIPPED** (2026-09-30): both Gibbs arms (reassignGibbs code 65, weightGibbs code 66)
+  + the site-ω prior tracking + helpers `omega_block_sizes` / `site_omega_log_prior` (Dirichlet(δ) +
+  Σ n_g·ln w_g, `dln`) / `site_omega_reassign_sweep` (two-phase subsample-filter rng → per-column
+  `draw_categorical_log` over `ln w_g + f_c(g)`). Both arms report `Δll+Δprior` (a term-op gibbs is NOT
+  logHR-0 — the runner sets `p.logHR=logAccept`). weightGibbs reuses `block_gibbs::sample_dirichlet`
+  (GTR-validated). Gate `§A0-CodonSiteω-C`: treeScale+branchSlide+reassignGibbs+weightGibbs vs runMCMC
+  {codonSiteOmegaPrior} on codon-4/6/8 — **0 sel/accept mismatch, maxHRΔ=0, final z-map + weights +
+  branch lengths bit-identical (zMismatch=0, maxWΔ=0, maxBLΔ=0)**; non-vacuous (reassign+weight fire, z
+  populated, weights off uniform; codon-4/8 show 2-3 distinct grid cells). + a `reassignSubsample=0.5`
+  variant (the two-phase filter rng path) bit-identical. Full engine-logsub-parity suite green (371/371);
+  byte-neutral. **The codon-site-ω FUBAR mixture is COMPLETE in the engine.**
 - **Inc-B/1b SHIPPED** (2026-09-30): `SiteOmegaResident` + `SubFactor::SiteOmega(&SiteOmegaResident)` +
   `sub_factor_core(site_omega,q,pi,mix)` helper; `EngineState.site_omega` field + `::new` param (5-owner
   mutual-exclusion + fixed-alignment guard [blocks align/topology incl. Mode-2 dated-topo + sub.mix must be

@@ -9116,6 +9116,110 @@ pub fn site_omega_logsub_map_from_data(d: &HistoryData, grid_omegas: &[f64], kap
     site_omega_log_sub_h(&History::from_data(d), grid_omegas, kappa, codon_freqs, normalize, leaf_names, Some(z_map), None)
 }
 
+/// codon-site-ω full-length-G occupancy counts `n_g` — port of `codon-site-omega.ts omegaBlockSizes`.
+/// Iterates the columns in build_msa order (== TS `ctx.msa`), resolving each column's grid cell via the
+/// resident z-map (coord-key → cell, absent ⇒ 0).  INCLUDES zero-count cells (required for the Dirichlet
+/// posterior + the `Σ n_g·ln w_g` prior).  Out-of-range cells (`cell >= G`) are dropped (the TS guard).
+fn omega_block_sizes(rs: &SiteOmegaResident, h: &History) -> Vec<usize> {
+    let g = rs.grid_omegas.len();
+    let mut n = vec![0usize; g];
+    if h.tree.is_empty() || g == 0 {
+        return n;
+    }
+    let root = canonical_root(&h.tree);
+    let dir = directed_topology(&h.tree, root);
+    let post = postorder(&h.tree, root);
+    let msa = build_msa(h, root, &dir, &post);
+    let canon = canonicalize_tree(&h.tree, root, rs.leaf_names.as_ref());
+    for col in &msa {
+        let cell = *rs.z_map.get(&column_coords_key(col, &canon)).unwrap_or(&0);
+        if cell < g {
+            n[cell] += 1;
+        }
+    }
+    n
+}
+
+/// codon-site-ω prior — port of the `codonSiteOmegaPrior` `logProb`: the Dirichlet(δ) density on the grid
+/// weights + the multinomial allocation `Σ_g n_g·ln w_g` (skip `n_g==0`, matching TS).  Uses `dln` (the
+/// det-math ln) so it is bit-identical to the TS runner's `Util.log` (det-math-bound).  `log_dirichlet_density`
+/// is the GTR-validated `block_gibbs` routine (== TS `logDirichletDensity` bit-for-bit).
+fn site_omega_log_prior(rs: &SiteOmegaResident, h: &History) -> f64 {
+    let g = rs.grid_omegas.len();
+    let n = omega_block_sizes(rs, h);
+    let alpha = vec![rs.delta; g];
+    let mut lp = crate::block_gibbs::log_dirichlet_density(&rs.weights, &alpha);
+    for gi in 0..g {
+        if n[gi] > 0 {
+            lp += n[gi] as f64 * rs.weights[gi].dln();
+        }
+    }
+    lp
+}
+
+/// codon-site-ω per-column reassignment sweep — port of `SiteOmegaReassignGibbsOperator.propose`.  Mutates
+/// `rs.z_map` in place (== TS `assign = readOmegaClass(extra)` then `.set` swept columns; unswept columns
+/// keep their current cell).  Two-PHASE rng order (bit-critical): PHASE 1 the subsample filter draws over
+/// ALL columns in build_msa order FIRST (NO rng at `subsample >= 1` — TS `||` short-circuits), PHASE 2 one
+/// categorical `draw_categorical_log` per SWEPT column (`logW_g = ln w_g + f_c(g)`, the exact full conditional
+/// `p(z_c=g) ∝ w_g·f_c(g)`).  `f_c(g)` = per-column per-cell Felsenstein log-prob over the GY94 ω-grid.
+fn site_omega_reassign_sweep(h: &History, rs: &mut SiteOmegaResident, rng: &mut MersenneTwister) {
+    if h.tree.is_empty() || rs.grid_omegas.is_empty() {
+        return;
+    }
+    let root = canonical_root(&h.tree);
+    let dir = directed_topology(&h.tree, root);
+    let post = postorder(&h.tree, root);
+    let msa = build_msa(h, root, &dir, &post);
+    let canon = canonicalize_tree(&h.tree, root, rs.leaf_names.as_ref());
+    // PHASE 1 — subsample filter over ALL columns (build_msa order) FIRST, exactly as TS `ctx.msa.filter`.
+    let swept: Vec<bool> = if rs.subsample >= 1.0 {
+        vec![true; msa.len()] // subsample≥1 ⇒ TS `||` short-circuits ⇒ NO filter rng, sweep = all columns
+    } else {
+        (0..msa.len()).map(|_| rng.random() < rs.subsample).collect() // 1 rng/col over ALL columns
+    };
+    // One Felsenstein-params set per grid cell (== site_omega_log_sub_h / the TS ColumnLLCache).
+    let table_obs = ObsTable::default();
+    let mut grids = Vec::with_capacity(rs.grid_omegas.len());
+    let mut a = 0usize;
+    for &om in &rs.grid_omegas {
+        let (q, pi) = match crate::codon::build_gy94_rate_matrix(om, rs.kappa, &rs.codon_freqs, rs.normalize) {
+            Ok(v) => v,
+            Err(_) => return, // matches site_omega_log_sub_h's NaN guard path (unreachable at a valid grid)
+        };
+        a = pi.len();
+        grids.push(build_felsenstein_params(h, root, &q, &pi, &table_obs));
+    }
+    let n_nodes = grids[0].0.n_nodes;
+    let mut scratch = FelsensteinProbspaceScratch::new(n_nodes, a);
+    let log_w0: Vec<f64> = rs.weights.iter().map(|&w| w.dln()).collect();
+    let g_count = rs.grid_omegas.len();
+    // PHASE 2 — one categorical draw per swept column (build_msa order).
+    for (i, col) in msa.iter().enumerate() {
+        if !swept[i] {
+            continue;
+        }
+        let column_nodes: Vec<Node> = col.iter().map(|&(n, _)| n).collect();
+        let present: FxHashSet<Node> = column_nodes.iter().copied().collect();
+        let mut leaf_residues: Vec<(Node, u8)> = Vec::new();
+        for &(n, pos) in col {
+            if let Some(seq) = h.seqs.get(&n) {
+                if pos < seq.len() {
+                    leaf_residues.push((n, seq[pos] as u8));
+                }
+            }
+        }
+        let sroot = subtree_root(&present, root, &dir);
+        let mut log_w = vec![0.0f64; g_count];
+        for (g, gp) in grids.iter().enumerate() {
+            let (params, branch) = gp;
+            log_w[g] = log_w0[g] + column_log_prob_probspace(params, branch, &column_nodes, &leaf_residues, sroot, &mut scratch);
+        }
+        let cell = draw_categorical_log(&log_w, rng);
+        rs.z_map.insert(column_coords_key(col, &canon), cell);
+    }
+}
+
 /// Categorical draw from LOG-weights — port of `codon-site-omega.ts drawCategoricalLog` (the
 /// reassign-Gibbs full-conditional sampler; the #1 rng-desync risk for codon-site-ω).  Normalise via
 /// `log_sum_exp`, then subtract each probability from ONE uniform draw, returning the first index whose
@@ -11494,6 +11598,14 @@ impl EngineState {
             Some(ms) => (true, ms.w_fitness, if ms.sample_kappa { ms.w_kappa } else { 0.0 }, ms.sample_kappa),
             None => (false, 0.0, 0.0, false),
         };
+        // codon-site-ω term-ops (`--sample-site-omega`, subst owner, mutually exclusive with GY94/GTR/
+        // RASER/MutSel): reassignGibbs (pool order FIRST — the term's operator[0]) then weightGibbs.  Both
+        // are `kind:'gibbs'`, but the runner reports `logHR = Δll + Δprior` in the trace (mcmc-runner.ts:4503
+        // sets `p.logHR = logAccept` before the deterministic-accept kernelAccept).  Codes 65/66.
+        let (has_site_omega, w_reassign_so, w_weight_so) = match site_omega {
+            Some(rs) => (true, rs.w_reassign, rs.w_weight),
+            None => (false, 0.0, 0.0),
+        };
         // The CURRENT GY94 prior args (Copy) — reused by every arm whose ω/κ are unchanged (indel/+I/+Γ/
         // treeScale/branchSlide + the topology weight sites); the ω/κ arms build their own cur/new tuples.
         let gy94_args: Gy94PriorArgs = gy94
@@ -11545,7 +11657,7 @@ impl EngineState {
         // first, then alignBranch (wAB), alignNode (wAN), pruneGraft (wPG), treeScale (wTS), branchSlide
         // (wBS), reattachMtm (wSPM — after wBS per the runner's selectMove), term-ops (indel κ/rate/r,
         // then the +I pInvSlide + +Γ alphaSlide, then GTR exch/freq, then GY94 ω/κ, in term-declaration order).
-        let total = *w_align_subtree + *w_align_branch + *w_align_node + *w_prune_graft + w_nnia + w_nni + *w_tree_scale + *w_branch_slide + *w_reattach_mtm + w_kappa + w_rate + w_r + w_pinv + w_alpha + w_exch + w_freq + w_omega + w_kappa_gy + w_nu_r + w_alpha_r + w_fit_m + w_kappa_m + m2_tree_prior_w + m2_node_height + m2_times_scaling + m2_root_height + m2_up_down + m2_clock_slide + m2_clock_swap + m2_tip_date + m2_tvsm + m2_tvs;
+        let total = *w_align_subtree + *w_align_branch + *w_align_node + *w_prune_graft + w_nnia + w_nni + *w_tree_scale + *w_branch_slide + *w_reattach_mtm + w_kappa + w_rate + w_r + w_pinv + w_alpha + w_exch + w_freq + w_omega + w_kappa_gy + w_nu_r + w_alpha_r + w_fit_m + w_kappa_m + w_reassign_so + w_weight_so + m2_tree_prior_w + m2_node_height + m2_times_scaling + m2_root_height + m2_up_down + m2_clock_slide + m2_clock_swap + m2_tip_date + m2_tvsm + m2_tvs;
         let sel = rng.random() * total;
         let mut acc_w = *w_align_subtree;
         if sel < acc_w {
@@ -11680,6 +11792,12 @@ impl EngineState {
             if sample_kappa_m {
                 term_axes.push((64, w_kappa_m));
             }
+        }
+        if has_site_omega {
+            // reassignGibbs(65) BEFORE weightGibbs(66) — the codonSiteOmega term's operator[0]/[1] order
+            // (subst owner, mutually exclusive with GY94/GTR/RASER/MutSel; pooling after them is harmless).
+            term_axes.push((65, w_reassign_so));
+            term_axes.push((66, w_weight_so));
         }
         if let Some(m2) = mode2.as_ref() {
             // Mode-2 dated term-ops, priorTerms order [treePrior, clock, timeTreeMovesTerm,
@@ -12072,6 +12190,35 @@ impl EngineState {
                     *cur_ll = new_ll;
                 }
                 (64, log_accept, accepted)
+            }
+            65 => {
+                // reassignGibbs (codonSiteOmega SiteOmegaReassignGibbsOperator): per-column exact
+                // full-conditional draw `p(z_c=g) ∝ w_g·f_c(g)` over the fixed ω-grid.  kind:'gibbs' ⇒
+                // deterministic accept, but the runner reports `logHR = (newLL−curLL)+(newPrior−curPrior)`
+                // (mcmc-runner.ts:4503 sets `p.logHR = logAccept` before kernelAccept).  new_ll = the full
+                // override sub (fresh Σ over the new z, matching the runner's newLogLikelihood sum order) +
+                // indel; the site-ω prior Δ is `Σ Δn_g·ln w_g` (w unchanged).  No accept draw.
+                let rs = site_omega.as_mut().unwrap();
+                let cur_prior_so = site_omega_log_prior(rs, history);
+                site_omega_reassign_sweep(history, rs, rng); // mutates rs.z_map (two-phase rng order)
+                let new_ll = engine_likelihood(history, &SubFactor::SiteOmega(rs), &indel_factor, obs_table);
+                let new_prior_so = site_omega_log_prior(rs, history);
+                let log_hr = (new_ll - *cur_ll) + (new_prior_so - cur_prior_so);
+                *cur_ll = new_ll;
+                (65, log_hr, true)
+            }
+            66 => {
+                // weightGibbs (codonSiteOmega SiteOmegaWeightGibbsOperator): conjugate Dirichlet draw
+                // `w | z ~ Dir(δ + n)` (n = omega_block_sizes, full-G).  kind:'gibbs' ⇒ deterministic accept;
+                // the sub override is w-INDEPENDENT ⇒ ΔLL=0 exactly, so the reported logHR = Δ(site-ω prior).
+                // Reuse the GTR-validated `block_gibbs::sample_dirichlet` (== TS `sampleDirichlet` bit-for-bit).
+                let rs = site_omega.as_mut().unwrap();
+                let cur_prior_so = site_omega_log_prior(rs, history);
+                let n = omega_block_sizes(rs, history);
+                let post: Vec<f64> = n.iter().map(|&ng| rs.delta + ng as f64).collect();
+                rs.weights = crate::block_gibbs::sample_dirichlet(&post, rng);
+                let new_prior_so = site_omega_log_prior(rs, history);
+                (66, new_prior_so - cur_prior_so, true) // ΔLL=0 (w doesn't enter the sub override); cur_ll unchanged
             }
             18 => {
                 // coalescent.NeGibbs (ts/timetree/coalescent.ts NeGibbsOperator): kind:'gibbs' — draws

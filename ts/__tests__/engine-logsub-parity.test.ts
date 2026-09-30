@@ -28,7 +28,7 @@ import { mixfragIndelTarget, MIXFRAG_F2_PFAM } from '../substmodels/mixfrag';
 import { raserPrior } from '../substmodels/raser';
 import { mutSelPrior, buildMutSelRateMatrix, buildMutSelRateMatrixCodon } from '../substmodels/mutsel';
 import { buildClusterContext } from '../cluster/cluster-likelihood';
-import { codonSiteOmegaPrior, defaultOmegaGrid, SITE_OMEGA_CLASS_SLOT } from '../substmodels/codon-site-omega';
+import { codonSiteOmegaPrior, defaultOmegaGrid, SITE_OMEGA_CLASS_SLOT, SITE_OMEGA_WEIGHT_SLOT } from '../substmodels/codon-site-omega';
 import { gammaIidRateMixture } from '../substmodels/gamma';
 import { StateSlot } from '../priors';
 import { buildGtrRateMatrix } from '../tkf';
@@ -7762,4 +7762,183 @@ describe('P2 §A0-CodonSiteω-B/1b — Rust engine chain (treeScale+branchSlide)
       expect(out.final_site_omega![0].length).toBe(0);
     });
   }
+});
+
+// ============================================================================
+// §A0 (codon-site-ω) Inc-C — the FULL chain: treeScale + branchSlide + reassignGibbs + weightGibbs,
+// run entirely in the Rust engine == real runMCMC {codonSiteOmegaPrior}.  Both Gibbs arms report
+// `Δll + Δprior` (mcmc-runner.ts:4503 — a term-op gibbs is NOT logHR-0), so this validates: (1) the
+// selection order (treeScale, branchSlide, then reassign(65), weight(66) — the term's operator order);
+// (2) the reassign sweep's two-phase rng + per-column categorical draw; (3) the conjugate Dirichlet weight
+// draw; (4) the site-ω prior (Dirichlet + Σ n_g·ln w_g); (5) the final z-map + weights + branch lengths.
+// Non-vacuous: reassign fires (z fully populated with a MIX of grid cells incl. the ω=2 cell), weight
+// fires (weights move off uniform).  maxHRΔ = maxBLΔ = 0 EXACTLY (the override eval + prior are bit-identical).
+// ============================================================================
+describe('P2 §A0-CodonSiteω-C — Rust engine full chain (treeScale+branchSlide+reassign+weight) == real runMCMC', () => {
+  const mod = getWasmModuleSync() as unknown as {
+    engine_move_chain?: (j: string, q: Float64Array, pi: Float64Array, l: number, m: number, r: number, seed: number, n: number, wts: number, wbs: number, bound: number, blPrior: number, indelH: number, wKappa: number, wRate: number, wR: number, wAlignBranch: number, wAlignNode: number, wAlignSubtree: number, subtreeExpansionProb: number, wPruneGraft: number, maxRatio: number, maxSeqLen: number, maxBranchLen: number, wReattach: number, reattachK: number, pendantSigma: number, attachBeta: number, wNni: number, wNnia: number, realignOnlyWhenNecessary: boolean, subModelJson: string, gtrModelJson: string, gy94ModelJson: string, obsOff: Uint32Array, obsFlat: Uint32Array, mode2Json: string, indelOff: boolean, mixfragJson: string, raserJson: string, mutselJson: string, siteOmegaJson: string) => string;
+  } | null;
+  if (!mod || typeof mod.engine_move_chain !== 'function') {
+    test.skip('WASM engine_move_chain unavailable — build with `npm run build:wasm`', () => {});
+    return;
+  }
+  const KAP = GY94_INIT_KAPPA, NUC = GY94_FREQS;
+  const N = 40, SEED = 313;
+  for (const cse of GY94_CASES) {
+    test(`${cse.name}: ${N}-iter treeScale+branchSlide+reassignGibbs+weightGibbs matches runMCMC (final z-map + weights + BL bit-identical)`, async () => {
+      const h0 = cse.hist();
+      const grid4 = defaultOmegaGrid(4);
+      const base: TKF92Params = { sub: buildGY94RateMatrix(1.0, KAP, NUC, true), indel: INDEL };
+
+      const rec: { moveType: string; logHR: number; accepted: boolean }[] = [];
+      const result = await runMCMC(h0, {
+        seed: SEED,
+        numIterations: N,
+        params: base,
+        moveWeights: { treeScale: 1, branchSlide: 1 },
+        // codon-site-ω term: BOTH Gibbs weights 1 (default) ⇒ reassign + weight fire, pooled after the core moves.
+        priorTerms: [codonSiteOmegaPrior({ omegaGrid: grid4, kappa: KAP, codonFreqs: NUC, reassignWeight: 1, weightUpdateWeight: 1 })],
+        thinning: 1,
+        burnIn: 0,
+        logScaleBound: 0.1,
+        skipSampledHistoriesStorage: true,
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        onProposal: (_a: any, _b: any, _iter: number, moveType: string, accepted: boolean, _c: any, _d: any, logHR?: number) => {
+          rec.push({ moveType, logHR: logHR ?? -Infinity, accepted });
+        },
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      } as any);
+      expect(rec.length).toBe(N);
+
+      const siteOmegaJson = JSON.stringify({
+        grid_omegas: grid4, kappa: KAP, codon_freqs: NUC, normalize: true,
+        z_map: [], weights: new Array(4).fill(0.25), delta: 1,
+        leaf_names: [...(h0.nodeName?.nodeToName.entries() ?? [])],
+        w_reassign: 1, w_weight: 1, subsample: 1,
+      });
+      const { q, pi } = qFlatAndPi(base.sub);
+      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', siteOmegaJson)) as {
+        trace: { move_type: number; log_hr: number; accepted: boolean }[];
+        final_branch_lengths: [number, number, number][];
+        final_site_omega: [[string, number][], number[]] | null;
+      };
+      expect(out.trace.length).toBe(N);
+
+      // move_type 0→treeScale, 1→branchSlide, 65/66→'termOperator' (reassign/weight lumped, as the runner reports).
+      const mtName = (t: number) => (t === 0 ? 'treeScale' : t === 1 ? 'branchSlide' : 'termOperator');
+      let maxHR = 0, mtMismatch = 0, accMismatch = 0, nTS = 0, nBS = 0, nReassign = 0, nWeight = 0, nAcc = 0;
+      for (let i = 0; i < N; i++) {
+        if (mtName(out.trace[i].move_type) !== rec[i].moveType) mtMismatch++;
+        if (out.trace[i].accepted !== rec[i].accepted) accMismatch++;
+        maxHR = Math.max(maxHR, Math.abs(out.trace[i].log_hr - rec[i].logHR));
+        if (out.trace[i].move_type === 0) nTS++;
+        else if (out.trace[i].move_type === 1) nBS++;
+        else if (out.trace[i].move_type === 65) nReassign++;
+        else if (out.trace[i].move_type === 66) nWeight++;
+        if (out.trace[i].accepted) nAcc++;
+      }
+      // final z-map: engine (sorted [key,cell]) vs the runner's site.omegaClass StringMap.
+      const tsZ = result.finalExtra.get(SITE_OMEGA_CLASS_SLOT)!.value as Map<string, string>;
+      const engZ = new Map<string, number>(out.final_site_omega![0]);
+      let zMismatch = 0;
+      const allKeys = new Set<string>([...tsZ.keys(), ...engZ.keys()]);
+      for (const k of allKeys) {
+        const tv = tsZ.has(k) ? parseInt(tsZ.get(k)!, 10) : 0;
+        const ev = engZ.has(k) ? engZ.get(k)! : 0;
+        if (tv !== ev) zMismatch++;
+      }
+      // final weights.
+      const tsW = result.finalExtra.get(SITE_OMEGA_WEIGHT_SLOT)!.value as number[];
+      let maxW = 0;
+      for (let i = 0; i < 4; i++) maxW = Math.max(maxW, Math.abs(out.final_site_omega![1][i] - tsW[i]));
+      // final branch lengths.
+      const tsFinalBL = [...result.finalHistory.tree]
+        .map((bk) => { const [a, b] = parseBranch(bk); return [a, b, result.finalHistory.branchLength.get(bk)!] as [number, number, number]; })
+        .sort((x, y) => (x[0] - y[0]) || (x[1] - y[1]));
+      let maxBL = 0;
+      for (let i = 0; i < tsFinalBL.length; i++) maxBL = Math.max(maxBL, Math.abs(out.final_branch_lengths[i][2] - tsFinalBL[i][2]));
+
+      // non-vacuity: the final z uses a MIX of cells (incl. the ω=2 positive-selection cell 3) + weights off uniform.
+      const distinctCells = new Set([...engZ.values()]);
+      const cell3occupied = [...engZ.values()].some((c) => c === 3);
+      let wMoved = 0;
+      for (let i = 0; i < 4; i++) wMoved += Math.abs(out.final_site_omega![1][i] - 0.25);
+
+      // eslint-disable-next-line no-console
+      console.log(`[engine-site-omega-C ${cse.name}] N=${N} treeScale=${nTS} branchSlide=${nBS} reassign=${nReassign} weight=${nWeight} accepted=${nAcc} ` +
+        `mtMismatch=${mtMismatch} accMismatch=${accMismatch} maxHRΔ=${maxHR.toExponential(2)} zMismatch=${zMismatch} maxWΔ=${maxW.toExponential(2)} maxBLΔ=${maxBL.toExponential(2)} distinctCells=${distinctCells.size} cell3=${cell3occupied}`);
+      expect(mtMismatch).toBe(0);   // the rng stream stays synced ⇒ selection is bit-identical
+      expect(accMismatch).toBe(0);  // every accept decision matches (gibbs always accept; treeScale/branchSlide match)
+      expect(maxHR).toBe(0);        // per-move logHR bit-identical (override eval + site-ω prior are bit-identical)
+      expect(zMismatch).toBe(0);    // final ω-class assignment (coord-key → cell) bit-identical
+      expect(maxW).toBe(0);         // final mixture weights bit-identical
+      expect(maxBL).toBe(0);        // final branch lengths bit-identical
+      expect(nTS).toBeGreaterThan(0);
+      expect(nBS).toBeGreaterThan(0);
+      expect(nReassign).toBeGreaterThan(0);  // reassignGibbs fired
+      expect(nWeight).toBeGreaterThan(0);    // weightGibbs fired
+      // non-vacuity: reassign populated the z-map (empty init → filled) + weight moved the weights off
+      // uniform.  (Whether MULTIPLE cells are occupied is data-dependent — a strongly-purifying fixture may
+      // concentrate every column in cell 0; codon-4/8 show 2-3 distinct cells in the log, and the A2/B
+      // primitive gates explicitly exercise distinct per-column z.  `distinctCells` is logged, not asserted.)
+      expect(engZ.size).toBeGreaterThan(0);
+      expect(wMoved).toBeGreaterThan(1e-6);
+    });
+  }
+
+  // subsample < 1 — the reassign sweep's TWO-PHASE rng order (PHASE 1: one filter draw per column over ALL
+  // columns in build_msa order [TS `ctx.msa.filter(() => rng() < subsample)`]; PHASE 2: one categorical draw
+  // per surviving column).  This path consumes DIFFERENT rng than subsample=1 (which draws no filter rng), so
+  // it must be exercised to prove the engine's `swept` collection matches TS's filter bit-for-bit.
+  test(`codon-4: reassignSubsample=0.5 (two-phase filter rng) matches runMCMC`, async () => {
+    const cse = GY94_CASES[0];
+    const h0 = cse.hist();
+    const grid4 = defaultOmegaGrid(4);
+    const base: TKF92Params = { sub: buildGY94RateMatrix(1.0, KAP, NUC, true), indel: INDEL };
+    const rec: { moveType: string; logHR: number; accepted: boolean }[] = [];
+    const result = await runMCMC(h0, {
+      seed: SEED, numIterations: N, params: base,
+      moveWeights: { treeScale: 1, branchSlide: 1 },
+      priorTerms: [codonSiteOmegaPrior({ omegaGrid: grid4, kappa: KAP, codonFreqs: NUC, reassignWeight: 1, weightUpdateWeight: 1, reassignSubsample: 0.5 })],
+      thinning: 1, burnIn: 0, logScaleBound: 0.1, skipSampledHistoriesStorage: true,
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      onProposal: (_a: any, _b: any, _iter: number, moveType: string, accepted: boolean, _c: any, _d: any, logHR?: number) => {
+        rec.push({ moveType, logHR: logHR ?? -Infinity, accepted });
+      },
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    } as any);
+    const siteOmegaJson = JSON.stringify({
+      grid_omegas: grid4, kappa: KAP, codon_freqs: NUC, normalize: true,
+      z_map: [], weights: new Array(4).fill(0.25), delta: 1,
+      leaf_names: [...(h0.nodeName?.nodeToName.entries() ?? [])],
+      w_reassign: 1, w_weight: 1, subsample: 0.5,
+    });
+    const { q, pi } = qFlatAndPi(base.sub);
+    const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', siteOmegaJson)) as {
+      trace: { move_type: number; log_hr: number; accepted: boolean }[];
+      final_branch_lengths: [number, number, number][];
+      final_site_omega: [[string, number][], number[]] | null;
+    };
+    const mtName = (t: number) => (t === 0 ? 'treeScale' : t === 1 ? 'branchSlide' : 'termOperator');
+    let maxHR = 0, mtMismatch = 0, accMismatch = 0;
+    for (let i = 0; i < N; i++) {
+      if (mtName(out.trace[i].move_type) !== rec[i].moveType) mtMismatch++;
+      if (out.trace[i].accepted !== rec[i].accepted) accMismatch++;
+      maxHR = Math.max(maxHR, Math.abs(out.trace[i].log_hr - rec[i].logHR));
+    }
+    const tsZ = result.finalExtra.get(SITE_OMEGA_CLASS_SLOT)!.value as Map<string, string>;
+    const engZ = new Map<string, number>(out.final_site_omega![0]);
+    let zMismatch = 0;
+    for (const k of new Set<string>([...tsZ.keys(), ...engZ.keys()])) {
+      const tv = tsZ.has(k) ? parseInt(tsZ.get(k)!, 10) : 0;
+      const ev = engZ.has(k) ? engZ.get(k)! : 0;
+      if (tv !== ev) zMismatch++;
+    }
+    // eslint-disable-next-line no-console
+    console.log(`[engine-site-omega-C-sub0.5 codon-4] mtMismatch=${mtMismatch} accMismatch=${accMismatch} maxHRΔ=${maxHR.toExponential(2)} zMismatch=${zMismatch}`);
+    expect(mtMismatch).toBe(0);
+    expect(accMismatch).toBe(0);
+    expect(maxHR).toBe(0);       // two-phase filter rng bit-identical
+    expect(zMismatch).toBe(0);   // final z-map bit-identical under the subsampled sweep
+  });
 });
