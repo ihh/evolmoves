@@ -8085,4 +8085,50 @@ describe('P2 §A0-BranchOmega-B — engine chain (treeScale+branchSlide+ω-slide
       expect(omegaMoved).toBeGreaterThan(1e-6); // ω moved off the [0.4, 1.0] start (non-vacuous)
     });
   }
+
+  // branch-ω × bl-prior (adversarial-review Finding 1): with a REAL Exp(rate) branch-length prior term
+  // co-registered, the runner's `sumPrior(proposed) − currentPrior` is a difference over BOTH terms, so the
+  // bl-prior contribution must NOT be dropped from the ω-slide's Δprior (else `(bl+Σgd_new)−(bl+Σgd_cur)`
+  // ≠ `Σgd_new−Σgd_cur` in FP → a ~1e-16 canary).  The engine's ω-slide adds `engine_prior(...)` (the bl/indel
+  // prior) to both cur/new so it cancels bit-exactly.  This must be maxHRΔ = EXACTLY 0.
+  test(`codon-4: branch-ω + Exp(10) bl-prior chain matches runMCMC (Finding 1)`, async () => {
+    const cse = GY94_CASES[0];
+    const h0 = cse.hist();
+    const RATE = 10;
+    const base: TKF92Params = { sub: buildGY94RateMatrix(1.0, KAP, NUC, true), indel: INDEL };
+    const rec: { moveType: string; logHR: number; accepted: boolean }[] = [];
+    const result = await runMCMC(h0, {
+      seed: SEED, numIterations: N, params: base,
+      moveWeights: { treeScale: 1, branchSlide: 1 },
+      priorTerms: [branchOmegaPrior({ codonFreqs: NUC, kappa: KAP, foregroundTaxa: ['A', 'B'], mode: 'stem', initialOmegas: INIT_OMEGAS, omegaWeight: 1, initialSigma: 0.3, omegaPrior: { shape: 1, rate: 1 }, normalize: true }), exponentialBranchLengthPrior(RATE)],
+      thinning: 1, burnIn: 0, logScaleBound: 0.1, skipSampledHistoriesStorage: true,
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      onProposal: (_a: any, _b: any, _iter: number, moveType: string, accepted: boolean, _c: any, _d: any, logHR?: number) => {
+        rec.push({ moveType, logHR: logHR ?? -Infinity, accepted });
+      },
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    } as any);
+    const fgPairs = resolveBranchOmegaFgPairs(h0, ['A', 'B'], 'stem');
+    const branchOmegaJson = JSON.stringify({ grid_omegas: INIT_OMEGAS, kappa: KAP, codon_freqs: NUC, normalize: true, fg_set: fgPairs, omega_shape: 1, omega_rate: 1, sigma: [0.3, 0.3], w_omega: 1 });
+    const { q, pi } = qFlatAndPi(base.sub);
+    // engine blPrior arg (12th, after bound) = RATE.
+    const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, RATE, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', branchOmegaJson)) as {
+      trace: { move_type: number; log_hr: number; accepted: boolean }[];
+      final_branch_omega: number[] | null;
+    };
+    const mtName = (t: number) => (t === 0 ? 'treeScale' : t === 1 ? 'branchSlide' : 'termOperator');
+    let maxHR = 0, mtMismatch = 0, accMismatch = 0, nOmega = 0;
+    for (let i = 0; i < N; i++) {
+      if (mtName(out.trace[i].move_type) !== rec[i].moveType) mtMismatch++;
+      if (out.trace[i].accepted !== rec[i].accepted) accMismatch++;
+      maxHR = Math.max(maxHR, Math.abs(out.trace[i].log_hr - rec[i].logHR));
+      if (out.trace[i].move_type >= 67) nOmega++;
+    }
+    // eslint-disable-next-line no-console
+    console.log(`[engine-branch-omega-blprior codon-4] mtMismatch=${mtMismatch} accMismatch=${accMismatch} maxHRΔ=${maxHR.toExponential(2)} omegaSlides=${nOmega}`);
+    expect(mtMismatch).toBe(0);
+    expect(accMismatch).toBe(0);
+    expect(maxHR).toBe(0);   // the ω-slide's Δprior includes the bl-prior term ⇒ bit-identical under co-registration
+    expect(nOmega).toBeGreaterThan(0);
+  });
 });

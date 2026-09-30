@@ -9796,15 +9796,25 @@ fn apply_score_accept(
     indel_factor: &IndelFactor, site_omega: Option<&SiteOmegaResident>, branch_omega: Option<&BranchOmegaResident>,
 ) -> (f64, f64, bool) {
     let old: Vec<(BranchKey, f64)> = changes.iter().map(|&(bk, _)| (bk, *h.branch_length.get(&bk).unwrap())).collect();
+    // An active substitution-OWNER override (site-ω / branch-ω) contributes its OWN prior term to the runner's
+    // `sumPrior`.  A branch-length move leaves that term CONSTANT, but it must still be INCLUDED in both cur/new
+    // prior so the runner's `sumPrior(proposed) − currentPrior = (E_new + O) − (E_cur + O)` cancels it BIT-EXACTLY
+    // — dropping it makes `(E_new+O)−(E_cur+O)` (TS) vs `E_new−E_cur` (engine) diverge by ~1e-15 when a bl/indel
+    // prior E is also active (adversarial-review Finding 1).  O is bl-independent ⇒ equal at cur/new (mixture is
+    // trivial for both owners); zero when no override is active ⇒ byte-identical to the pre-fix path.
+    let override_prior = |hh: &History| -> f64 {
+        branch_omega.map(branch_omega_log_prior).unwrap_or(0.0)
+            + site_omega.map(|rs| site_omega_log_prior(rs, hh)).unwrap_or(0.0)
+    };
     // curPrior BEFORE applying the change (reads the resident branch lengths).
-    let cur_prior = engine_prior(h, lambda, mu, r, bl_prior_rate, indel_prior_h, sub, gtr, gy94);
+    let cur_prior = engine_prior(h, lambda, mu, r, bl_prior_rate, indel_prior_h, sub, gtr, gy94) + override_prior(h);
     for &(bk, nl) in changes {
         h.branch_length.insert(bk, nl);
     }
     // codon-site-ω re-scores the per-column ω-mixture (the branch-length change shifts every grid cell's
     // ColumnLLCache); else the ordinary folded generator.
     let new_ll = engine_likelihood(h, &sub_factor_core(site_omega, branch_omega, q, pi, sub.mix), indel_factor, table);
-    let new_prior = engine_prior(h, lambda, mu, r, bl_prior_rate, indel_prior_h, sub, gtr, gy94);
+    let new_prior = engine_prior(h, lambda, mu, r, bl_prior_rate, indel_prior_h, sub, gtr, gy94) + override_prior(h);
     let log_accept = hr + (new_ll - cur_ll) + (new_prior - cur_prior);
     let accept_draw = rng.random().dln();
     // treeScale/branchSlide change only branch lengths ⇒ respectsLengthCap can trip only on the
@@ -12426,12 +12436,16 @@ impl EngineState {
                 let z = sample_normal(rng);
                 let new_omega = cur_omega * (sigma * z).dexp();
                 let op_log_hr = new_omega.dln() - cur_omega.dln();
-                // FULL-sum prior differences (NOT single-class) so the other classes' Gamma terms cancel
-                // bit-exactly with the runner's `sumPrior(proposed) − currentPrior`.
-                let cur_prior = branch_omega_log_prior(rs);
+                // FULL sumPrior differences: engine_prior (bl/indel/+I+Γ — ω-INDEPENDENT ⇒ identical at cur/new)
+                // PLUS the full-Σ_c branch-ω Gamma.  This mirrors the runner's `sumPrior(proposed) − currentPrior`
+                // (a difference over ALL terms) EXACTLY: the other classes' Gamma cancels within branch_omega_log_prior,
+                // and the bl/indel terms cancel because engine_prior(cur)==engine_prior(new) (byte-identical to the old
+                // `branch_omega_log_prior`-only form when bl-prior/indel are off, since engine_prior==0 ⇒ (0+a)−(0+b)=a−b;
+                // correct when they are on — the shared prior no longer FP-fails to cancel).  branch-ω owns sub ⇒ gtr/gy94 None.
+                let cur_prior = engine_prior(history, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, None, None) + branch_omega_log_prior(rs);
                 rs.grid_omegas[c] = new_omega;
                 let new_ll = engine_likelihood(history, &SubFactor::BranchOmega(rs), &indel_factor, obs_table);
-                let new_prior = branch_omega_log_prior(rs);
+                let new_prior = engine_prior(history, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, None, None) + branch_omega_log_prior(rs);
                 let log_accept = op_log_hr + (new_ll - *cur_ll) + (new_prior - cur_prior);
                 let accept_draw = rng.random().dln();
                 let accepted = accept_draw < log_accept && respects_length_cap(history, &caps);

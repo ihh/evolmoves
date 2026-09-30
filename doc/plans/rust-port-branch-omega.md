@@ -1,5 +1,21 @@
 # Rust-port §A0 — branch-ω (PAML two-ratio branch model) port plan
 
+## STATUS: SHIPPED (2026-09-30, commit 35e6d2f6) — bit-identical, all gates 0.00e+0.
+Implemented exactly as planned below. `SubFactor::BranchOmega` + `branch_omega_log_sub_h` (Route-A masked
+peel via `FelsensteinParams` `#[derive(Clone)]` + `ProbspaceBranchMatrices::from_params(&merged)`) +
+`BranchOmegaResident` (fg_set wire-passed) + C `ClassOmegaSlide` arms (codes 67+c) + the Gamma prior.
+Gates §A0-BranchOmega-A (value == TS computeLogSubBranchwise; M0 + degenerate reductions) + -B (chain vs
+runMCMC, codon-4/6/8) — 0 sel/accept mismatch, maxHRΔ=maxOmegaΔ=maxBLΔ=0.00e+0, non-vacuous.
+**Canary fix:** the reported logHR had a 2.22e-16 residual — the engine computed Δprior as the single-class
+`gd(ω'_c)−gd(ω_c)` but the runner reports `sumPrior(proposed)−currentPrior` = a difference of two FULL Σ_c gd
+sums (the other class's gd doesn't cancel in FP); `branch_omega_log_prior` computes the full-sum difference ⇒ 0.
+**Build lesson:** `cargo build --lib` does NOT compile wasm_api (wasm-target-gated) — a private-import E0603
+(`crate::engine::Node`, use the pub `crate::tree::Node`) passed the host build but failed `build:wasm`.
+Deferred-by-name: × align/topology (align-proposal emission + topology re-keys fg_set); C>2 branches assigned
+to classes ≥2 (TS classOf is {0,1}-only).
+
+
+
 Comprehension done 2026-09-30 (TS `ts/substmodels/branch-omega.ts` read in full). The per-BRANCH
 generator-dispatch seam — distinct from codon-site-ω's per-COLUMN latent. FIXED-topology + alignment-OK
 v1 (κ/branch-class map resolved once). branch-site-ω later reuses this per-branch seam.
