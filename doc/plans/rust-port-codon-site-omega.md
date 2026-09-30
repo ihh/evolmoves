@@ -126,18 +126,40 @@ Inc-B splits into **B/1 (resident + override cur_ll, no Gibbs)** then **B/2 (the
   EngineState field + wire (`site_omega_json`) + parse + engine_move_chain param + wasm arg.  Gate: treeScale+
   branchSlide chain (empty z ⇒ single-Q GY94(grid[0])) vs runMCMC {codonSiteOmegaPrior} no-Gibbs — validates
   the override-sourced cur_ll + ColumnLLCache-rebuild-on-branchSlide plumbing.
-- **B/2:** reassignGibbs arm (code >64: `logW0=weights.map(ln)`; sweep = ctx.msa filtered by subsample
-  [subsample≥1 ⇒ NO filter rng; <1 ⇒ 1 rng/col over ALL columns in build_msa order, strict `<`]; per swept col
-  `logW[g]=logW0[g]+f[g]`, `z_map[key]=draw_categorical_log(logW,rng)` [1 rng/col]; deterministic accept;
-  logHR=Δll+Δprior; update cur_ll AND z_map AND cur_prior) + weightGibbs arm (n=omega_block_sizes full-G;
-  post=δ+n; `weights=sample_dirichlet(post,rng)` [reuse block_gibbs::sample_dirichlet, GTR-validated]; det
-  accept; new_ll UNCHANGED; logHR=Δprior; update weights+cur_prior) + prior in engine_prior (`Σ n_g·ln w_g`
-  skip n_g==0 + `log_dirichlet_density`) + term_axes (codes, order reassign-then-weight) + `final_site_omega`.
+- **B/2:** ⚠ **logHR SPEC (verified in mcmc-runner.ts:4503/4519-4520):** a term-operator gibbs does NOT
+  report 0 — the runner sets `p.logHR = logAccept = opLogHR + (newLL−currentLL) + (newPrior−currentPrior)`
+  (opLogHR=0), and `kernelAccept` returns `p.logHR ?? 0` = that logAccept, deterministic-accept. So BOTH
+  gibbs arms report `Δll + Δprior` in the trace ⇒ the engine MUST track the site-ω prior term:
+  `prior_site_omega = log_dirichlet_density(w; δ) + Σ_g n_g·ln w_g` (n=omega_block_sizes(z), full-G, skip
+  n_g==0) — folded into `cur_prior` at `::new` AND `engine_prior`.
+  - reassignGibbs arm (code >64): `logW0=weights.map(ln)`; sweep = ctx.msa filtered by subsample
+    [subsample≥1 ⇒ NO filter rng; <1 ⇒ 1 rng/col over ALL columns in build_msa order, strict `<`]; per swept col
+    `logW[g]=logW0[g]+f[g]`, `z_map[key]=draw_categorical_log(logW,rng)` [1 rng/col]; deterministic accept;
+    `new_ll = override sub with new z` (indel unchanged), `new_prior = site-ω prior with new z`;
+    report log_hr = (new_ll−cur_ll)+(new_prior−cur_prior); update cur_ll, cur_prior, z_map.
+  - weightGibbs arm: n=omega_block_sizes full-G; post=δ+n; `weights=sample_dirichlet(post,rng)` [reuse
+    block_gibbs::sample_dirichlet, GTR-validated]; det accept; `new_ll = cur_ll` (weights don't enter the
+    sub override — Δll=0); `new_prior = site-ω prior with new w`; report log_hr = (new_prior−cur_prior);
+    update cur_prior, weights.
+  - + term_axes (codes, order reassign-then-weight) + `final_site_omega`.
+  NB the reassign draw reads the CURRENT weights (logW0=ln w) ⇒ order-sensitive: the engine's resident
+  weights (updated by weightGibbs) must be live when reassign fires.  Need a Rust `log_dirichlet_density`
+  (check block_gibbs.rs / holmes_rubin.rs; else port `logDirichletDensity` from gtr.ts — lgamma-based).
   Gate §A0-CodonSiteω-C: treeScale+branchSlide+reassignGibbs+weightGibbs vs runMCMC {codonSiteOmegaPrior},
   0 sel/accept mismatch (gibbs always accept), maxHRΔ=0.00e+0, final z-map+weights+BL bit-identical,
   non-vacuity (ω=2 cell occupied, weights≠uniform).
 
-## Status: Inc-A SHIPPED (0.00e+0) + draw_categorical_log landed; Inc-B (B/1 resident+override, B/2 Gibbs) next.
+## Status: Inc-A + Inc-B/1b SHIPPED (0.00e+0); Inc-B/2 (Gibbs arms) next.
+- **Inc-B/1b SHIPPED** (2026-09-30): `SiteOmegaResident` + `SubFactor::SiteOmega(&SiteOmegaResident)` +
+  `sub_factor_core(site_omega,q,pi,mix)` helper; `EngineState.site_omega` field + `::new` param (5-owner
+  mutual-exclusion + fixed-alignment guard [blocks align/topology incl. Mode-2 dated-topo + sub.mix must be
+  trivial] + cur_ll init branch); `apply_score_accept` routes new_ll through `sub_factor_core` (treeScale/
+  branchSlide); `engine_move_chain`/`engine_handle_new` gained a trailing `site_omega_json` wasm arg (empty
+  ⇒ None ⇒ Folded ⇒ byte-identical) + `parse_site_omega_json`; `final_site_omega` (sorted z-map + weights)
+  on `MoveChainOut`. TS: threaded the trailing `''` through all 54 `engine_move_chain!` + 1 `engine_handle_new!`
+  calls + 20 typed decls (+ the bench). Gate `§A0-CodonSiteω-B/1b`: treeScale+branchSlide chain (z frozen
+  empty ⇒ single-Q GY94(grid[0])) vs runMCMC {codonSiteOmegaPrior, reassignWeight:0, weightUpdateWeight:0} —
+  0 sel/accept mismatch, **maxHRΔ=maxBLΔ=0.00e+0** on codon-4/6/8. Byte-neutral (existing gates unchanged).
 ## (Original Inc-A plan below — superseded by the SHIPPED note above.)
 the `canonicalize_tree` + `column_coords_key` Rust port + `leaf_names_json` scoped arg + an `engine_column_coords_keys`
 wasm export + a byte-match value gate (incl. a name-order≠id-order fixture) + the build_msa-column-order pin.
