@@ -1,0 +1,90 @@
+# Rust-port §A0 — codon-site-ω (FUBAR) engine port plan
+
+The FIRST per-COLUMN-latent substitution override in the engine (a coord-key→class map + per-column
+reassignment Gibbs + conjugate Dirichlet weight Gibbs + a per-column mixture likelihood over a fixed
+ω-grid). Architecturally new vs the resident-scalar RASER/MutSel/GY94 already shipped. TS source:
+`ts/substmodels/codon-site-omega.ts`. Establishes the per-column-class pattern that CAT / branch-site-ω /
+MutSel-sites will reuse. Comprehension + adversarial workflow: 2026-09-30.
+
+## Four "firsts" (why this is a new subsystem, not a variant)
+1. FIRST column-keyed resident latent (a coord-key→grid-index map + a length-G weight vector) — every
+   prior owner was a fixed-size scalar/vector.
+2. FIRST cur_ll logSub SOURCED FROM AN OVERRIDE SUM (`Σ_col table[col][z_col]`), not the resident q/pi
+   peel ⇒ `engine_full_target`/cur_ll must branch on `site_omega.is_some()`.
+3. FIRST port of the COORD-KEY subsystem (`columnCoordsKey` + `canonicalizeTree` with leaf-NAME-primary
+   tiebreak) — does NOT exist in Rust AND requires threading leaf NAMES over the wire (currently
+   OUTPUT-only, `wasm_api.rs:2566`; `HistoryData` has no names field). **The dominant risk.**
+4. FIRST deterministic-Gibbs arm whose reported logHR INCLUDES ΔLL (neGibbs/lambdaGibbs are prior-only).
+
+## 3-INCREMENT SPLIT (each adversarial-review-gated) — do NOT do as one increment
+- **Inc A (score-only, NO rng, NO moves):** wire contract + `SiteOmegaModel` + GY94 grid + the coord-key
+  subsystem (`canonicalize_tree` name-primary + `column_coords_key` + leaf-name wire) + `ColumnLLCache`
+  (per-(column,cell) f_c(g), rebuild on branch-length-signature change) + override-sourced cur_ll (explicit-z
+  sum). Tier-A value gate: (1) **M0 anchor** G=1 == single-Q GY94 codon Felsenstein == TS computeLogSub =
+  0.00e+0; (2) mixture value G=4 with a hand-chosen z-map + weights == TS subOverride = 0.00e+0; (3)
+  ColumnLLCache f_c(g) == TS table; (4) **coord-key byte-match** engine == TS `columnCoordsKey`; (5)
+  **build_msa column-order pin** engine == TS BuildMSA order (load-bearing for B/C — tests whether the
+  2026-09-25 child-order fix made the orders match, retiring the engine.rs:135 stale-order warning).
+  *Inc A de-risks the biggest unknown (coord-key + build_msa order byte-match) BEFORE any rng.*
+- **Inc B (the two Gibbs in isolation, rng-convention gate):** `reassignGibbs` (per-column, `draw_categorical_log`
+  1 rng/col, subtract-from-u NON-STRICT `u<=0`, last-index fallback — DISTINCT from triad_traceback's
+  strict-`<`) + `weightGibbs` (conjugate `Dir(δ+n)` via `sample_dirichlet`→`sample_gamma` per cell g=0..G-1
+  INCLUDING zero cells) + resident state + prior + 2 engine arms (codes >64) + the reported-logHR grouping.
+  Tier-B: drive each op alone vs a TS harness at the same MT seed/position — final z-map/weights bit-identical,
+  rng call-count exact, logHR grouping (reassign = Δll+Δprior; weight = Δprior, Δll=0).
+- **Inc C (full chain vs runMCMC):** treeScale+branchSlide+reassignGibbs+weightGibbs vs runMCMC
+  {codonSiteOmegaPrior}, N≥120, burnIn:0. 0 sel/accept mismatches (gibbs always accept), maxHRΔ=0.00e+0,
+  final z-map + weights + BL bit-identical. Non-vacuity: positive-selection fixture so the ω=2 cell gets
+  occupancy; weights ≠ uniform; a subsample<1 fixture; treeScale fires (ColumnLLCache rebuild mid-chain).
+
+## Implementation map (Inc A order)
+1. Wire + `EngineState.site_omega: Option<SiteOmegaModel>` (mirror gy94/raser/mutsel threading) + a
+   `site_omega_json` wasm arg + **a leaf-name / precomputed-canonical-id INPUT channel** (the infra add).
+   Wire: omegaGrid|gridSize(4), kappa(2), codonFreqs(61; default uniform), normalize(true), dirichletConc
+   δ(1), reassignWeight(1), weightUpdateWeight(1), reassignSubsample(1). Empty ⇒ None ⇒ byte-identical.
+2. GY94 grid (static at ctor): `defaultOmegaGrid` VERBATIM — G≤1⇒[1.0]; else i∈0..G-2 push `0.1+0.9*i/(G-1)`
+   (divisor G-1, never 1.0), then push 2.0. All cells share the SAME π (ω/κ don't change π). Reuse
+   `build_gy94_rate_matrix` (§18.1-validated).
+3. Coord-key subsystem: `canonicalize_tree` (undirected adjacency → degree-1 leaves sorted by NAME primary
+   else node-id → ids 1..L → post-order internal) + `column_coords_key` (per (node,seqPos) map node→canonId,
+   drop no-id nodes, sort ASCENDING by canonId, emit `'K'+count` then `,id.pos`). Injectivity assert.
+4. `ColumnLLCache` keyed by `branch_length_signature` (branchLength entries sorted by node key ascending,
+   `k:v` joined `,`). Rebuild: per grid Q `precompute_felsenstein_params`; per column `table[key]=grid.map(pf→column_log_prob)`.
+5. cur_ll override routing: EXPLICIT-z (`Σ_col table[col][z]`, z default 0), NO logSumExp. Untempered.
+6. Prior in engine_prior: `omega_block_sizes` FULL length-G incl. zeros; `Σ n_g·ln w_g` (skip n_g==0) +
+   `log_dirichlet_density` (validated). Absent col ⇒ cell 0.
+7. `draw_categorical_log`: Z=logSumExp(logW); u=rng(); for i {u-=exp(logW[i]-Z); if u<=0 return i}; return last.
+8. reassign arm: logW[g]=ln(w_g)+f[g]; per swept col (build_msa order, subsample filter) set class = draw;
+   deterministic accept; logHR=(Δll+Δprior); update cur_ll AND cur_prior.
+9. weight arm: post[g]=δ+n_g (full-G); w=sample_dirichlet(post); deterministic accept; new_ll UNCHANGED;
+   logHR=Δprior; update cur_prior only.
+10. Selection-pool: term-op axis order == TS termOps declaration; pool by presence.
+11. sampleInitial: EMPTY class map (all cell 0 via default) + EXACTLY-uniform weights 1/G; NO rng at init.
+
+## Must-fix landmines (adversarial)
+- **EXPLICIT-z, NOT marginalised** — cur_ll = `Σ_c f_c(z_c)`, never `Σ_g logSumExp(ln w_g + f_c(g))`. The
+  logSumExp lives ONLY inside the reassign full-conditional. Marginalising z away breaks the conjugate
+  weight Gibbs + changes the target. z is a first-class sampled slot.
+- **reported-logHR grouping** — kind:'gibbs' records `opLogHR + (newLL−curLL) + (newPrior−curPrior)` yet
+  accepts deterministically (no accept rng). reassign reports Δll+Δprior (Δll from the override sum, UNLIKE
+  neGibbs); weight reports Δprior (Δll=0).
+- **reassign rng** — EXACTLY 1 rng/swept-col via draw_categorical_log, even at G=1 (u=rng(); u-=1<0 ⇒ 0 but
+  STILL consumed). NON-STRICT `u<=0`, last-index fallback. Distinct from triad_traceback strict-`<`.
+- **subsample rng** — filter `subsample>=1 || rng()<subsample` SHORT-CIRCUITS at ≥1 (ZERO filter rng, the
+  default). At <1: 1 rng/col over ALL columns (build_msa order) in a FIRST pass, THEN categorical draws for
+  survivors — the two passes NOT interleaved. Strict `<`.
+- **weightGibbs rng** — sample_dirichlet draws sample_gamma per cell g=0..G-1 ascending INCLUDING zero-count
+  cells (do NOT skip empties). sample_gamma = Marsaglia-Tsang (gtr.ts:40-65): shape<1 draws boosting u FIRST
+  (max(1e-300,rng())) then recurse shape+1; shape≥1 Box-Muller COS, u1 before u2, 3 rng/accepted iter, re-draw
+  all on rejection.
+- **build_msa column order == TS BuildMSA** (the reassign sweep is order-sensitive). Verify the 2026-09-25
+  child-order fix made them match (Tier-A pin) — the engine.rs:135 comment still WARNS.
+- **coord-key byte-identity + leaf names** — canonicalizeTree sorts leaves by NAME primary; names don't reach
+  the engine today ⇒ thread leaf names (or a precomputed canonical-id map) or every column_coords_key diverges.
+- **omegaBlockSizes FULL length-G incl. zeros** (NOT catBlockSizes occupied-only) — the Dir posterior needs
+  δ+n over ALL G; absent col counts as cell 0.
+- **cur_ll SOURCE** — site_omega Some ⇒ logSub from the override sum; treeScale/branchSlide rebuild the
+  ColumnLLCache (branch_length_signature) before the next reassign.
+- **op codes** ABOVE the current max (mutsel kappaSlide=64); init writes empty map + uniform weights, no rng.
+
+## Status: PLANNED (comprehension + adversarial done). Implementation not started.
