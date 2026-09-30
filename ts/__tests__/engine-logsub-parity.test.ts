@@ -8584,6 +8584,7 @@ describe('P2 §A0-MutSelSites-B — engine chain (reassign+weight+fitness) == re
       expect(maxBL).toBe(0);
       expect(n75).toBeGreaterThan(0); expect(n76).toBeGreaterThan(0); expect(n77).toBeGreaterThan(0);
       expect(engZ.size).toBeGreaterThan(0);        // z populated by reassign
+      expect(new Set(engZ.values()).size).toBeGreaterThan(1); // ≥2 occupied classes ⇒ the Σ n_k·ln w_k allocation prior is genuinely exercised
       expect(fitnessMoved).toBeGreaterThan(1e-6);  // a fitness slide accepted (non-vacuous)
     });
   }
