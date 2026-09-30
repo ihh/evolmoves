@@ -310,8 +310,15 @@ adversarial-workflow-reviewed:
 Both substitution guards (`EngineState::new`) reject the Mode-1 align/topology weights AND the Mode-2
 dated-topology weights (timeValidSlide/-Mtm) when the sub-override is active.
 
+- **codon-site-ω** (`--sample-site-omega`, FUBAR per-column ω-mixture; commits 78a0bb8d + b2390239, 2026-09-30).
+  The FIRST per-COLUMN-latent override: `SubFactor::SiteOmega(&SiteOmegaResident)` (coord-key→cell z-map +
+  weights) + reassignGibbs(65) + weightGibbs(66). A term-op gibbs reports `Δll+Δprior` (NOT logHR 0 — runner
+  sets `p.logHR=logAccept`) ⇒ engine tracks the site-ω prior (Dirichlet + Σ n·ln w). FIXED-alignment ⇒
+  × align/topology REFUSED (z is column-keyed). Gates §A0-CodonSiteω-A/A2/B/B-1b/C all 0.00e+0 on codon-4/6/8.
+  See rust-port-codon-site-omega.md.
+
 REMAINING substitution plugins (each owns 'substitution-felsenstein'): CAT (DP site-profile, per-column
-latent — the first genuine `SubFactor::Override` with a per-column class map + Gibbs), C-mixture, TKF-DP,
-MixDom, codon-site-ω, branch-ω, branch-site-ω, MutSel-sites (--sample-mutsel-sites, site-heterogeneous
-MutSel-CAT), partitions, Rate4Site (a pure readout — likely no engine move). Then Inc-c (RASER/MutSel ×
-align/topology). burnIn>0 σ-adaptation is a P2-wide deferral (all slides), not per-plugin.
+latent — Neal Alg-8 reassign + profile slide + α slice; the coord-key/z-map pattern from codon-site-ω
+transfers), C-mixture, TKF-DP, MixDom, branch-ω, branch-site-ω, MutSel-sites (--sample-mutsel-sites,
+site-heterogeneous MutSel-CAT), partitions, Rate4Site (a pure readout — likely no engine move). Then Inc-c
+(RASER/MutSel × align/topology). burnIn>0 σ-adaptation is a P2-wide deferral (all slides), not per-plugin.
