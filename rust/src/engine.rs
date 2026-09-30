@@ -10280,6 +10280,157 @@ fn cat_log_prior(rs: &CatResident, h: &History) -> f64 {
     lp
 }
 
+/// The CAT site-reassignment Gibbs sweep (Neal Algorithm 8) — port of `CatReassignGibbsOperator.propose`.
+/// GROWABLE-K DP reassignment: remove each swept column from its class, weight the occupied classes (n_c·
+/// f_c) + `m` auxiliary profiles (`α/m`·f_aux) drawn from `G_0=Dir(a_π)` — a singleton's vacated π is REUSED
+/// as auxiliary 1 (the Neal-8 exact-Gibbs trick) — draw a class, then renumber the occupied classes to a
+/// contiguous 0..K-1.  Mutates `rs.z_map` + `rs.profiles`.  BIT-CRITICAL rng order per swept column: (m or
+/// m-1) `sample_dirichlet` (each A gamma draws; the reused-singleton aux consumes NONE) THEN one
+/// `draw_categorical_log`.  Candidate list order = occupied classes ASCENDING class-id then the auxiliaries
+/// (reused-singleton first if any, then fresh) — the drawCategoricalLog index maps by that order.  PHASE-1
+/// subsample filter (subsample≥1 ⇒ all columns, NO rng; else 1 rng/col over ALL columns) precedes the sweep.
+fn cat_reassign_sweep(h: &History, rs: &mut CatResident, rng: &mut MersenneTwister, obs_table: &ObsTable) {
+    if h.tree.is_empty() {
+        return;
+    }
+    let root = canonical_root(&h.tree);
+    let dir = directed_topology(&h.tree, root);
+    let post = postorder(&h.tree, root);
+    let msa = build_msa(h, root, &dir, &post);
+    let canon = canonicalize_tree(&h.tree, root, rs.leaf_names.as_ref());
+    let a = rs.base_eqm.len();
+    let alpha_z = rs.alpha_z;
+    let m = rs.aux_classes;
+    let rho = rs.rho.clone();
+    // Working assignment (coord-key → class-id, growable) + profiles (class-id → π).
+    let mut assign: FxHashMap<String, usize> = rs.z_map.clone();
+    let mut profiles: FxHashMap<usize, Vec<f64>> = FxHashMap::default();
+    for (c, p) in rs.profiles.iter().enumerate() {
+        profiles.insert(c, p.clone());
+    }
+    if profiles.is_empty() {
+        profiles.insert(0, rs.base_eqm.clone());
+    }
+    // Per-column coord keys + peel data (build_msa order); the columns are static across the sweep.
+    let col_keys: Vec<String> = msa.iter().map(|col| column_coords_key(col, &canon)).collect();
+    let col_data: Vec<(Vec<Node>, Vec<(Node, u8)>, Node)> = msa
+        .iter()
+        .map(|col| {
+            let column_nodes: Vec<Node> = col.iter().map(|&(n, _)| n).collect();
+            let present: FxHashSet<Node> = column_nodes.iter().copied().collect();
+            let mut leaf_residues: Vec<(Node, u8)> = Vec::new();
+            for &(n, pos) in col {
+                if let Some(seq) = h.seqs.get(&n) {
+                    if pos < seq.len() {
+                        leaf_residues.push((n, seq[pos] as u8));
+                    }
+                }
+            }
+            let sroot = subtree_root(&present, root, &dir);
+            (column_nodes, leaf_residues, sroot)
+        })
+        .collect();
+    // Occupancy over columns (BTreeMap ⇒ ascending class-id iteration = the canonical candidate order).
+    let mut occ: std::collections::BTreeMap<usize, i64> = std::collections::BTreeMap::new();
+    for key in &col_keys {
+        let c = assign.get(key).copied().unwrap_or(0);
+        *occ.entry(c).or_insert(0) += 1;
+    }
+    // A prefels cache (a class's π is static once created ⇒ built once); scratch sized from any prefels.
+    let mut prefels_cache: FxHashMap<usize, (crate::felsenstein::FelsensteinParams, ProbspaceBranchMatrices)> = FxHashMap::default();
+    let seed_q = build_cat_class_q(&rs.base_eqm, rho.as_deref(), rs.normalize);
+    let seed_pf = build_felsenstein_params(h, root, &seed_q, &rs.base_eqm, obs_table);
+    let n_nodes = seed_pf.0.n_nodes;
+    let mut scratch = FelsensteinProbspaceScratch::new(n_nodes, a);
+    let mut next_id = profiles.keys().copied().max().unwrap_or(0) + 1;
+    // PHASE 1 — the subsample filter over ALL columns FIRST (build_msa order), exactly as TS `ctx.msa.filter`.
+    let swept: Vec<bool> = if rs.subsample >= 1.0 {
+        vec![true; msa.len()]
+    } else {
+        (0..msa.len()).map(|_| rng.random() < rs.subsample).collect()
+    };
+    for i in 0..msa.len() {
+        if !swept[i] {
+            continue;
+        }
+        let key = &col_keys[i];
+        let ci = assign.get(key).copied().unwrap_or(0);
+        let remaining = occ.get(&ci).copied().unwrap_or(1) - 1;
+        occ.insert(ci, remaining);
+        let was_singleton = remaining == 0;
+        let (nodes, residues, sroot) = &col_data[i];
+        // Candidate weights: occupied classes (n_c·f_c) in ASCENDING class-id order.
+        let mut log_w: Vec<f64> = Vec::new();
+        let mut cand_id: Vec<Option<usize>> = Vec::new();
+        let mut cand_pi: Vec<Vec<f64>> = Vec::new();
+        let occ_asc: Vec<(usize, i64)> = occ.iter().map(|(&c, &n)| (c, n)).collect();
+        for (c, n) in occ_asc {
+            if n <= 0 {
+                continue;
+            }
+            let pf = prefels_cache.entry(c).or_insert_with(|| {
+                let q = build_cat_class_q(&profiles[&c], rho.as_deref(), rs.normalize);
+                build_felsenstein_params(h, root, &q, &profiles[&c], obs_table)
+            });
+            let ll = column_log_prob_probspace(&pf.0, &pf.1, nodes, residues, *sroot, &mut scratch);
+            log_w.push((n as f64).dln() + ll);
+            cand_id.push(Some(c));
+            cand_pi.push(profiles[&c].clone());
+        }
+        // Auxiliaries: reuse the vacated singleton's π as aux 1 (Neal-8), else all m fresh from G_0.
+        let a_vec = vec![rs.a_pi; a];
+        let mut aux_pis: Vec<Vec<f64>> = Vec::new();
+        if was_singleton {
+            aux_pis.push(profiles[&ci].clone());
+        }
+        while aux_pis.len() < m {
+            aux_pis.push(crate::block_gibbs::sample_dirichlet(&a_vec, rng));
+        }
+        for pi in &aux_pis {
+            let q = build_cat_class_q(pi, rho.as_deref(), rs.normalize);
+            let pf = build_felsenstein_params(h, root, &q, pi, obs_table);
+            let ll = column_log_prob_probspace(&pf.0, &pf.1, nodes, residues, *sroot, &mut scratch);
+            log_w.push((alpha_z / m as f64).dln() + ll);
+            cand_id.push(None);
+            cand_pi.push(pi.clone());
+        }
+        // Draw + commit.
+        let k = draw_categorical_log(&log_w, rng);
+        if was_singleton {
+            occ.remove(&ci);
+            profiles.remove(&ci);
+            prefels_cache.remove(&ci);
+        }
+        match cand_id[k] {
+            Some(c) => {
+                assign.insert(key.clone(), c);
+                *occ.entry(c).or_insert(0) += 1;
+            }
+            None => {
+                let new_id = next_id;
+                next_id += 1;
+                profiles.insert(new_id, cand_pi[k].clone());
+                occ.insert(new_id, 1);
+                assign.insert(key.clone(), new_id);
+            }
+        }
+    }
+    // Renumber occupied classes to contiguous 0..K-1, ASCENDING old-id (content-derived ⇒ reproducible).
+    let occupied: Vec<usize> = occ.iter().filter(|(_, &n)| n > 0).map(|(&c, _)| c).collect(); // BTreeMap ⇒ ascending
+    let mut relabel: FxHashMap<usize, usize> = FxHashMap::default();
+    for (idx, &c) in occupied.iter().enumerate() {
+        relabel.insert(c, idx);
+    }
+    let mut new_z: FxHashMap<String, usize> = FxHashMap::default();
+    for key in &col_keys {
+        let c = assign.get(key).copied().unwrap_or(0);
+        new_z.insert(key.clone(), *relabel.get(&c).unwrap());
+    }
+    let new_profiles: Vec<Vec<f64>> = occupied.iter().map(|c| profiles[c].clone()).collect();
+    rs.z_map = new_z;
+    rs.profiles = new_profiles;
+}
+
 // ---------------------------------------------------------------------------
 // P2 slice 1b — MT19937-driven branch-length-slide chain, run ENTIRELY in the
 // Rust engine (RNG + move + full target logL + accept), so the boundary is
@@ -13607,9 +13758,19 @@ impl EngineState {
                 (77, log_accept, accepted)
             }
             78 => {
-                // CAT reassignGibbs (Neal Algorithm 8) — ported in CAT slice 4 (growable-K DP reassignment).
-                // w=0-gated in every slice-≤3 config ⇒ never selected until then (a loud panic if it were).
-                unreachable!("CAT reassignGibbs (78) not yet ported — CAT slice 4 (Neal Alg-8); w_reassign is 0-gated until then");
+                // CAT reassignGibbs (CatReassignGibbsOperator, Neal Algorithm 8): the growable-K DP site
+                // reassignment sweep.  kind:'gibbs' ⇒ deterministic accept; the runner reports Δll+Δprior.  The
+                // sweep mutates z + profiles + K; new_ll = the full CAT override under the new state.  Full
+                // sumPrior (e_prior[bl/indel] + cat prior) — e_prior is z/profile-independent ⇒ cancels.
+                let rs = cat.as_mut().unwrap();
+                let e_prior = engine_prior(history, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, None, None);
+                let cur_prior = e_prior + cat_log_prior(rs, history);
+                cat_reassign_sweep(history, rs, rng, obs_table); // mutates rs.z_map + rs.profiles (Neal Alg-8 rng order)
+                let new_ll = engine_likelihood(history, &SubFactor::Cat(rs), &indel_factor, obs_table);
+                let new_prior = e_prior + cat_log_prior(rs, history);
+                let log_hr = (new_ll - *cur_ll) + (new_prior - cur_prior);
+                *cur_ll = new_ll;
+                (78, log_hr, true)
             }
             79 => {
                 // CAT alphaZSlice (CatAlphaSliceOperator): a stepping-out slice sampler on t=ln(α_c) against
