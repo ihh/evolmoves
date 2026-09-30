@@ -289,3 +289,29 @@ site; all must-fixes are confined to the SUB track (Inc 3).**
 - MixFrag: canonical sum order + det-math libm + serde float_roundtrip (the ~1e-14 canary is a real bug).
 - CAT (later): the lossless `columnCoordsKey` keys BOTH the class map and the persist/born diff; many
   rng-convention landmines (drawCategoricalLog vs drawByWeights, Neal Alg-8 singleton reuse, sampleDirichlet).
+
+## STATUS — SHIPPED (2026-09-30)
+
+INDEL track COMPLETE: **Electric Monk** (Inc 1, `IndelFactor::ConstantZero`) + **MixFrag** (Inc 2,
+`IndelFactor::Override`) — both bit-identical (0.00e+0). The MixFrag reattach `use_fast_logsub` fast-path
+was a real ~5.68e-14 canary → fixed by `&& indel_factor.is_rates()`.
+
+SUBSTITUTION track — 2 of ~12 plugins done, both bit-identical (0.00e+0), each comprehension- +
+adversarial-workflow-reviewed:
+- **RASER-global-ν** (`--sample-raser`, covarion; commits cbe32096/640e4bc4). Implemented as
+  `SubFactor::Folded{compound_q, compound_pi, trivial}` + the m·A leaf-broadcast CSR — NO new
+  `SubFactor::Override` arm (the compound is just a bigger dense reversible matrix). FIRST alphabet-changing
+  override (A→m·A) ⇒ RASER × align/topology DEFERRED-BY-NAME (dual obs-table). See rust-port-raser-port-spec.md.
+- **MutSel** (`--sample-mutsel`, mutation-selection codon; commits f54bb11c/d7cad6ea). Same 61-codon
+  alphabet as GY94. `MutSelModel` resident (fitnessSlide rebuilds BOTH q+π since π∝∏φ·e^F; κ-slide only q).
+  MutSel × align/topology DEFERRED-BY-NAME (Inc-c: the factorOverride reattach/nni fast-path gate threaded
+  into the move fns, like GY94's gy94 param). Gates cover aa+codon fitnessMode × uniform+non-uniform φ.
+
+Both substitution guards (`EngineState::new`) reject the Mode-1 align/topology weights AND the Mode-2
+dated-topology weights (timeValidSlide/-Mtm) when the sub-override is active.
+
+REMAINING substitution plugins (each owns 'substitution-felsenstein'): CAT (DP site-profile, per-column
+latent — the first genuine `SubFactor::Override` with a per-column class map + Gibbs), C-mixture, TKF-DP,
+MixDom, codon-site-ω, branch-ω, branch-site-ω, MutSel-sites (--sample-mutsel-sites, site-heterogeneous
+MutSel-CAT), partitions, Rate4Site (a pure readout — likely no engine move). Then Inc-c (RASER/MutSel ×
+align/topology). burnIn>0 σ-adaptation is a P2-wide deferral (all slides), not per-plugin.
