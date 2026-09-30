@@ -1332,8 +1332,11 @@ pub struct SiteOmegaResident {
 
 impl SiteOmegaResident {
     /// The per-column ω-mixture log-sub reading the resident z-map (the SubFactor::SiteOmega dispatch).
-    fn log_sub(&self, h: &History) -> f64 {
-        site_omega_log_sub_h(h, &self.grid_omegas, self.kappa, &self.codon_freqs, self.normalize, self.leaf_names.as_ref(), Some(&self.z_map), None)
+    /// Threads the RESIDENT obs-table into the per-cell Felsenstein leaf CLVs (IUPAC/ambiguity expansion),
+    /// exactly as the GY94/RASER/MutSel arms do — for a plain 61-codon input this is the default per-state
+    /// broadcast (byte-identical to `ObsTable::default()`), but codon IUPAC ambiguity must use the CSR.
+    fn log_sub(&self, h: &History, obs_table: &ObsTable) -> f64 {
+        site_omega_log_sub_h(h, &self.grid_omegas, self.kappa, &self.codon_freqs, self.normalize, self.leaf_names.as_ref(), Some(&self.z_map), None, obs_table)
     }
     fn g(&self) -> usize {
         self.grid_omegas.len()
@@ -9053,6 +9056,7 @@ pub fn column_coords_keys_from_data(d: &HistoryData, leaf_names: Option<&FxHashM
 fn site_omega_log_sub_h(
     h: &History, grid_omegas: &[f64], kappa: f64, codon_freqs: &[f64], normalize: bool,
     leaf_names: Option<&FxHashMap<Node, String>>, z_map: Option<&FxHashMap<String, usize>>, z_array: Option<&[usize]>,
+    table: &ObsTable,
 ) -> f64 {
     if h.tree.is_empty() || grid_omegas.is_empty() {
         return 0.0;
@@ -9070,7 +9074,6 @@ fn site_omega_log_sub_h(
     } else {
         vec![0usize; msa.len()]
     };
-    let table = ObsTable::default();
     // One Felsenstein-params set per grid cell (the ColumnLLCache columns; all cells share n_nodes + A).
     let mut grids = Vec::with_capacity(grid_omegas.len());
     let mut a = 0usize;
@@ -9080,7 +9083,7 @@ fn site_omega_log_sub_h(
             Err(_) => return f64::NAN,
         };
         a = pi.len();
-        let bt = build_felsenstein_params(h, root, &q, &pi, &table);
+        let bt = build_felsenstein_params(h, root, &q, &pi, table);
         grids.push(bt);
     }
     let n_nodes = grids[0].0.n_nodes;
@@ -9106,14 +9109,14 @@ fn site_omega_log_sub_h(
 }
 
 pub fn site_omega_logsub_from_data(d: &HistoryData, grid_omegas: &[f64], kappa: f64, codon_freqs: &[f64], normalize: bool, z_classes: &[usize]) -> f64 {
-    site_omega_log_sub_h(&History::from_data(d), grid_omegas, kappa, codon_freqs, normalize, None, None, Some(z_classes))
+    site_omega_log_sub_h(&History::from_data(d), grid_omegas, kappa, codon_freqs, normalize, None, None, Some(z_classes), &ObsTable::default())
 }
 
 /// Value-gate entry (codon-site-ω Inc-B): the ω-mixture log-sub reading a coord-key→cell z-MAP (the RESIDENT
 /// chain path, canonicalized with `leaf_names`), for a bit-identity check that the map path == the z-array
 /// path == TS subOverride.  Absent columns ⇒ cell 0.
 pub fn site_omega_logsub_map_from_data(d: &HistoryData, grid_omegas: &[f64], kappa: f64, codon_freqs: &[f64], normalize: bool, z_map: &FxHashMap<String, usize>, leaf_names: Option<&FxHashMap<Node, String>>) -> f64 {
-    site_omega_log_sub_h(&History::from_data(d), grid_omegas, kappa, codon_freqs, normalize, leaf_names, Some(z_map), None)
+    site_omega_log_sub_h(&History::from_data(d), grid_omegas, kappa, codon_freqs, normalize, leaf_names, Some(z_map), None, &ObsTable::default())
 }
 
 /// codon-site-ω full-length-G occupancy counts `n_g` — port of `codon-site-omega.ts omegaBlockSizes`.
@@ -9163,7 +9166,7 @@ fn site_omega_log_prior(rs: &SiteOmegaResident, h: &History) -> f64 {
 /// ALL columns in build_msa order FIRST (NO rng at `subsample >= 1` — TS `||` short-circuits), PHASE 2 one
 /// categorical `draw_categorical_log` per SWEPT column (`logW_g = ln w_g + f_c(g)`, the exact full conditional
 /// `p(z_c=g) ∝ w_g·f_c(g)`).  `f_c(g)` = per-column per-cell Felsenstein log-prob over the GY94 ω-grid.
-fn site_omega_reassign_sweep(h: &History, rs: &mut SiteOmegaResident, rng: &mut MersenneTwister) {
+fn site_omega_reassign_sweep(h: &History, rs: &mut SiteOmegaResident, rng: &mut MersenneTwister, obs_table: &ObsTable) {
     if h.tree.is_empty() || rs.grid_omegas.is_empty() {
         return;
     }
@@ -9178,8 +9181,8 @@ fn site_omega_reassign_sweep(h: &History, rs: &mut SiteOmegaResident, rng: &mut 
     } else {
         (0..msa.len()).map(|_| rng.random() < rs.subsample).collect() // 1 rng/col over ALL columns
     };
-    // One Felsenstein-params set per grid cell (== site_omega_log_sub_h / the TS ColumnLLCache).
-    let table_obs = ObsTable::default();
+    // One Felsenstein-params set per grid cell (== site_omega_log_sub_h / the TS ColumnLLCache).  Threads the
+    // RESIDENT obs-table (IUPAC/ambiguity CSR) so the per-cell leaf CLVs match the SubFactor::SiteOmega peel.
     let mut grids = Vec::with_capacity(rs.grid_omegas.len());
     let mut a = 0usize;
     for &om in &rs.grid_omegas {
@@ -9188,7 +9191,7 @@ fn site_omega_reassign_sweep(h: &History, rs: &mut SiteOmegaResident, rng: &mut 
             Err(_) => return, // matches site_omega_log_sub_h's NaN guard path (unreachable at a valid grid)
         };
         a = pi.len();
-        grids.push(build_felsenstein_params(h, root, &q, &pi, &table_obs));
+        grids.push(build_felsenstein_params(h, root, &q, &pi, obs_table));
     }
     let n_nodes = grids[0].0.n_nodes;
     let mut scratch = FelsensteinProbspaceScratch::new(n_nodes, a);
@@ -9449,7 +9452,7 @@ impl SubFactor<'_> {
     fn log_sub(&self, h: &History, table: &ObsTable) -> f64 {
         match self {
             SubFactor::Folded { q, pi, mix } => log_sub_history_mix(h, q, pi, *mix, table),
-            SubFactor::SiteOmega(rs) => rs.log_sub(h),
+            SubFactor::SiteOmega(rs) => rs.log_sub(h, table),
         }
     }
 }
@@ -12200,7 +12203,7 @@ impl EngineState {
                 // indel; the site-ω prior Δ is `Σ Δn_g·ln w_g` (w unchanged).  No accept draw.
                 let rs = site_omega.as_mut().unwrap();
                 let cur_prior_so = site_omega_log_prior(rs, history);
-                site_omega_reassign_sweep(history, rs, rng); // mutates rs.z_map (two-phase rng order)
+                site_omega_reassign_sweep(history, rs, rng, obs_table); // mutates rs.z_map (two-phase rng order)
                 let new_ll = engine_likelihood(history, &SubFactor::SiteOmega(rs), &indel_factor, obs_table);
                 let new_prior_so = site_omega_log_prior(rs, history);
                 let log_hr = (new_ll - *cur_ll) + (new_prior_so - cur_prior_so);

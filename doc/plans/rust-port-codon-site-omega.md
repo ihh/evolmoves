@@ -161,6 +161,22 @@ Inc-B splits into **B/1 (resident + override cur_ll, no Gibbs)** then **B/2 (the
   populated, weights off uniform; codon-4/8 show 2-3 distinct grid cells). + a `reassignSubsample=0.5`
   variant (the two-phase filter rng path) bit-identical. Full engine-logsub-parity suite green (371/371);
   byte-neutral. **The codon-site-ω FUBAR mixture is COMPLETE in the engine.**
+- **Adversarial review (fork, 2026-09-30): NO bit-breaking findings.** Three gaps; outcome:
+  - **Finding 1 (obs-table) — RESOLVED.** `site_omega_log_sub_h` + `site_omega_reassign_sweep` hardcoded
+    `ObsTable::default()` (a real inconsistency vs GY94/RASER/MutSel, which thread the resident obs-table).
+    FIXED: both now take `obs_table: &ObsTable`, threaded from the `SubFactor::SiteOmega` arm (engine_likelihood's
+    `table`) + the reassign arm (resident `obs_table`); value-gate entries pass `&ObsTable::default()`.
+    Byte-neutral for plain 61-codon (default per-state broadcast), correct for codon IUPAC ambiguity (CSR).
+  - **Finding 2 (co-occurrence not gated) — DEFERRED-BY-NAME.** `--sample-site-omega + --sample-indel`
+    (indel ops selected before site-ω) and Mode-2 + site-ω are ungated — the SAME unverified-co-occurrence
+    status as GY94/RASER/MutSel (a cross-cutting subst-owner test-completeness item, not codon-site-ω-specific).
+  - **Finding 3 (grid G≠4 init) — DEFERRED-BY-NAME (low-risk).** The gate uses `defaultOmegaGrid(4)` (weights
+    `1/4` exact). For G=3 the `1/G` init relies on serde float_roundtrip preserving TS's `1/3` bits (the weights
+    are WIRE-passed, not engine-computed — the engine never recomputes `1/G`), already proven by
+    [[serde-json-float-roundtrip]]; a G=3 value-gate variant is a future-CLI test-completeness add.
+  - Perf note (not correctness): the reassign arm double-peels (sweep peels all G cells for `f_c(g)`, then
+    `engine_likelihood` re-peels the assigned cells for `new_ll`) — bit-identical; a Phase-2 memo could return
+    `new_ll` from the sweep.
 - **Inc-B/1b SHIPPED** (2026-09-30): `SiteOmegaResident` + `SubFactor::SiteOmega(&SiteOmegaResident)` +
   `sub_factor_core(site_omega,q,pi,mix)` helper; `EngineState.site_omega` field + `::new` param (5-owner
   mutual-exclusion + fixed-alignment guard [blocks align/topology incl. Mode-2 dated-topo + sub.mix must be
