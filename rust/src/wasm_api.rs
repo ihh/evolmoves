@@ -1860,6 +1860,23 @@ pub fn engine_mutsel_logsub(history_json: &str, fitness: &[f64], kappa: f64, nuc
     }
 }
 
+/// codon-site-ω Inc-A value gate: the per-column coord keys (in build_msa order) for a serialized
+/// HistoryData, for a byte-match check vs TS `buildClusterContext` (`columnCoordsKey` over `BuildMSA`).
+/// `leaf_names_json` is a JSON `[[node_id, name], …]` (empty `""`/`[]` ⇒ node-id leaf order).  Returns a
+/// JSON array of key strings (empty array on a malformed history).
+#[wasm_bindgen]
+pub fn engine_column_coords_keys(history_json: &str, leaf_names_json: &str) -> String {
+    let leaf_names: Option<rustc_hash::FxHashMap<u32, String>> = if leaf_names_json.trim().is_empty() {
+        None
+    } else {
+        serde_json::from_str::<Vec<(u32, String)>>(leaf_names_json).ok().map(|v| v.into_iter().collect())
+    };
+    match serde_json::from_str::<crate::engine::HistoryData>(history_json) {
+        Ok(d) => serde_json::to_string(&crate::engine::column_coords_keys_from_data(&d, leaf_names.as_ref())).unwrap_or_else(|_| "[]".to_string()),
+        Err(_) => "[]".to_string(),
+    }
+}
+
 /// P2 (align-move groundwork) — the per-position log-profile (PSWM) at `root` for a
 /// serialized History, JSON `[[f64; A]; L]` (row per `root` sequence position).  Port of
 /// `ts/felsenstein.ts logHistoryRootPSWM` (the `AlignNodes`/`SplitAndAlign` emission

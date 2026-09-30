@@ -27,6 +27,7 @@ import { electricMonkIndelTarget } from '../substmodels/electric-monk';
 import { mixfragIndelTarget, MIXFRAG_F2_PFAM } from '../substmodels/mixfrag';
 import { raserPrior } from '../substmodels/raser';
 import { mutSelPrior, buildMutSelRateMatrix, buildMutSelRateMatrixCodon } from '../substmodels/mutsel';
+import { buildClusterContext } from '../cluster/cluster-likelihood';
 import { gammaIidRateMixture } from '../substmodels/gamma';
 import { StateSlot } from '../priors';
 import { buildGtrRateMatrix } from '../tkf';
@@ -7511,4 +7512,56 @@ describe('P2 §A0-MutSel-b — MutSel fitness/κ sampling == real runMCMC (treeS
       }
     });
   }
+});
+
+// ============================================================================
+// §A0 (codon-site-ω) Inc-A step 3 — coord-key subsystem byte-match (engine_column_coords_keys ==
+// TS buildClusterContext columnCoordsKey over BuildMSA, in build_msa ORDER).  The per-column latent
+// key the site.omegaClass StringMap is indexed by (and every future per-column-class plugin).  For a
+// FULLY-ALIGNED column the key is canonicalization-INVARIANT (all nodes share the seqPos) — so the
+// codon fixtures test the format + build_msa order, and a NAME-ORDER≠ID-ORDER single-residue fixture
+// (leaves Z,A on `(Z,A)`) is added to non-vacuously prove the name-primary leaf canonicalization.
+// ============================================================================
+describe('P2 §A0-CodonSiteω-A — Rust engine_column_coords_keys == TS columnCoordsKey (BuildMSA order)', () => {
+  const mod = getWasmModuleSync() as unknown as {
+    engine_column_coords_keys?: (j: string, leafNamesJson: string) => string;
+  } | null;
+  if (!mod || typeof mod.engine_column_coords_keys !== 'function') {
+    test.skip('WASM engine_column_coords_keys unavailable — build with `npm run build:wasm`', () => {});
+    return;
+  }
+  const tsKeys = (h: History): string[] => {
+    const ctx = buildClusterContext(h);
+    return ctx.msa.map((c) => ctx.colHash.get(c)!);
+  };
+  const leafNamesJson = (h: History): string =>
+    JSON.stringify([...(h.nodeName?.nodeToName.entries() ?? [])]);
+
+  // (1) codon fixtures (ungapped, fully-aligned) — format + build_msa-order pin (canonicalization-invariant).
+  for (const cse of GY94_CASES) {
+    test(`${cse.name}: coord keys byte-match TS (with names)`, () => {
+      const h = cse.hist();
+      const ts = tsKeys(h);
+      const eng = JSON.parse(mod.engine_column_coords_keys!(serializeHistory(h), leafNamesJson(h))) as string[];
+      // eslint-disable-next-line no-console
+      console.log(`[coordkey ${cse.name}] cols=${eng.length} tsCols=${ts.length} first="${eng[0]}" match=${JSON.stringify(eng) === JSON.stringify(ts)}`);
+      expect(eng).toEqual(ts);                       // byte-identical, in build_msa order
+      expect(eng.length).toBe(ts.length);
+      expect(new Set(eng).size).toBe(eng.length);    // injective (no collision)
+    });
+  }
+
+  // (2) NAME-ORDER ≠ ID-ORDER discriminator: leaves Z(id0),A(id1); single-residue columns ⇒ the key
+  // DEPENDS on the leaf canonical id. TS canonicalizes by NAME ([A,Z]→A=1,Z=2); id-order would give
+  // Z=1,A=2. So engine WITH names must match TS, and engine WITHOUT names must DIFFER (proving the path).
+  test('name-order≠id-order single-residue: engine(with names)==TS, engine(no names)!=TS', () => {
+    const h = parseTreeAndMSA('(Z:1.0,A:1.0)R;', new Map([['Z', 'AC'], ['A', 'GT']]), ['A', 'C', 'G', 'T']).history;
+    const ts = tsKeys(h);
+    const engNames = JSON.parse(mod.engine_column_coords_keys!(serializeHistory(h), leafNamesJson(h))) as string[];
+    const engNoNames = JSON.parse(mod.engine_column_coords_keys!(serializeHistory(h), '')) as string[];
+    // eslint-disable-next-line no-console
+    console.log(`[coordkey name≠id] ts=${JSON.stringify(ts)} engNames=${JSON.stringify(engNames)} engNoNames=${JSON.stringify(engNoNames)}`);
+    expect(engNames).toEqual(ts);                    // name-primary path byte-matches TS
+    expect(JSON.stringify(engNoNames)).not.toBe(JSON.stringify(ts)); // id-order genuinely differs ⇒ the test discriminates
+  });
 });
