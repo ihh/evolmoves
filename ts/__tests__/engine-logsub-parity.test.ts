@@ -28,6 +28,7 @@ import { mixfragIndelTarget, MIXFRAG_F2_PFAM } from '../substmodels/mixfrag';
 import { raserPrior } from '../substmodels/raser';
 import { mutSelPrior, buildMutSelRateMatrix, buildMutSelRateMatrixCodon } from '../substmodels/mutsel';
 import { buildClusterContext } from '../cluster/cluster-likelihood';
+import { codonSiteOmegaPrior, defaultOmegaGrid, SITE_OMEGA_CLASS_SLOT } from '../substmodels/codon-site-omega';
 import { gammaIidRateMixture } from '../substmodels/gamma';
 import { StateSlot } from '../priors';
 import { buildGtrRateMatrix } from '../tkf';
@@ -7564,4 +7565,62 @@ describe('P2 §A0-CodonSiteω-A — Rust engine_column_coords_keys == TS columnC
     expect(engNames).toEqual(ts);                    // name-primary path byte-matches TS
     expect(JSON.stringify(engNoNames)).not.toBe(JSON.stringify(ts)); // id-order genuinely differs ⇒ the test discriminates
   });
+});
+
+// ============================================================================
+// §A0 (codon-site-ω) Inc-A step 2 — per-column ω-MIXTURE value gate: engine_site_omega_logsub ==
+// TS codonSiteOmegaPrior subOverride (EXPLICIT-z `Σ_col ColumnLogProb(col | Q^(z_col))` over the GY94
+// ω-grid).  M0 anchor (G=1) == single-Q GY94 computeLogSub.  Score-only (no rng, no moves) — Inc-B/C add
+// the Gibbs + chain.  z passed per-column in build_msa order (== ctx.msa order, pinned by Inc-A step 1).
+// ============================================================================
+describe('P2 §A0-CodonSiteω-A2 — Rust engine_site_omega_logsub == TS subOverride (ω-mixture)', () => {
+  const mod = getWasmModuleSync() as unknown as {
+    engine_site_omega_logsub?: (j: string, grid: Float64Array, kappa: number, nuc: Float64Array, norm: boolean, z: Uint32Array) => number;
+  } | null;
+  if (!mod || typeof mod.engine_site_omega_logsub !== 'function') {
+    test.skip('WASM engine_site_omega_logsub unavailable — build with `npm run build:wasm`', () => {});
+    return;
+  }
+  const KAP = GY94_INIT_KAPPA, NUC = GY94_FREQS;
+  for (const cse of GY94_CASES) {
+    test(`${cse.name}: ω-mixture logSub bit-identical (M0 anchor + hand-z) + z-sensitive`, async () => {
+      const h = cse.hist();
+      const ctx = buildClusterContext(h);
+      const keys = ctx.msa.map((c) => ctx.colHash.get(c)!); // build_msa order
+      const nCols = keys.length;
+      const scoreEng = (grid: number[], z: number[]) => mod.engine_site_omega_logsub!(serializeHistory(h), Float64Array.from(grid), KAP, Float64Array.from(NUC), true, Uint32Array.from(z));
+      const scoreTs = async (grid: number[], z: number[]) => {
+        const term = codonSiteOmegaPrior({ omegaGrid: grid, kappa: KAP, codonFreqs: NUC });
+        const ov = term.likelihoodFactorOverrides!.get('substitution-felsenstein')!;
+        const strMap = new Map<string, string>();
+        for (let i = 0; i < nCols; i++) strMap.set(keys[i], String(z[i]));
+        const extra = new Map<string, StateSlot>([[SITE_OMEGA_CLASS_SLOT, { kind: 'StringMap', value: strMap }]]);
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        return ov(h, {} as any, extra);
+      };
+      // M0 anchor: G=1 grid [1.0], all z=0 ⇒ single-Q GY94 codon Felsenstein.
+      const z0 = new Array(nCols).fill(0);
+      const engM0 = scoreEng([1.0], z0);
+      const tsM0 = await scoreTs([1.0], z0);
+      const tsSingle = computeLogSub(h, buildGY94RateMatrix(1.0, KAP, NUC, true));
+      // eslint-disable-next-line no-console
+      console.log(`[site-omega ${cse.name}] M0 eng=${engM0.toFixed(9)} tsSub=${tsM0.toFixed(9)} tsSingle=${tsSingle.toFixed(9)}`);
+      expect(Math.abs(engM0 - tsM0)).toBe(0);
+      expect(Math.abs(engM0 - tsSingle)).toBe(0);
+      // Mixture G=4, hand z = col_index % 4.
+      const grid4 = defaultOmegaGrid(4);
+      const zMix = Array.from({ length: nCols }, (_, i) => i % 4);
+      const engMix = scoreEng(grid4, zMix);
+      const tsMix = await scoreTs(grid4, zMix);
+      // eslint-disable-next-line no-console
+      console.log(`[site-omega ${cse.name}] mix eng=${engMix.toFixed(9)} ts=${tsMix.toFixed(9)} Δ=${Math.abs(engMix - tsMix).toExponential(3)}`);
+      expect(Math.abs(engMix - tsMix)).toBe(0);
+      // z-sensitivity (non-vacuity): all columns in the ω=2 positive-selection cell ≠ the mixed z.
+      const zPos = new Array(nCols).fill(3);
+      const engPos = scoreEng(grid4, zPos);
+      const tsPos = await scoreTs(grid4, zPos);
+      expect(Math.abs(engPos - tsPos)).toBe(0);
+      expect(Math.abs(engMix - engPos)).toBeGreaterThan(1e-6); // z genuinely moves the score
+    });
+  }
 });

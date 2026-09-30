@@ -8974,6 +8974,55 @@ pub fn column_coords_keys_from_data(d: &HistoryData, leaf_names: Option<&FxHashM
     build_msa(&h, root, &dir, &post).iter().map(|col| column_coords_key(col, &canon)).collect()
 }
 
+/// Value-gate entry (codon-site-ω Inc-A step 2): the per-column ω-mixture substitution score = EXPLICIT-z
+/// `Σ_col ColumnLogProb(col | Q^(z_col))` over a fixed GY94 ω-grid — the port target of the TS
+/// `codonSiteOmegaPrior` subOverride (`Σ_col table[coordKey][z_col]`).  `grid_omegas` = the ω-grid;
+/// `z_classes` = the per-column class in build_msa ORDER (defaults absent to 0, clamped in range).  Each
+/// grid cell shares κ + codon_freqs (ω/κ don't change π); NaN on a bad GY94 build.
+pub fn site_omega_logsub_from_data(d: &HistoryData, grid_omegas: &[f64], kappa: f64, codon_freqs: &[f64], normalize: bool, z_classes: &[usize]) -> f64 {
+    let h = History::from_data(d);
+    if h.tree.is_empty() || grid_omegas.is_empty() {
+        return 0.0;
+    }
+    let root = canonical_root(&h.tree);
+    let dir = directed_topology(&h.tree, root);
+    let post = postorder(&h.tree, root);
+    let msa = build_msa(&h, root, &dir, &post);
+    let table = ObsTable::default();
+    // One Felsenstein-params set per grid cell (the ColumnLLCache columns; all cells share n_nodes + A).
+    let mut grids = Vec::with_capacity(grid_omegas.len());
+    let mut a = 0usize;
+    for &om in grid_omegas {
+        let (q, pi) = match crate::codon::build_gy94_rate_matrix(om, kappa, codon_freqs, normalize) {
+            Ok(v) => v,
+            Err(_) => return f64::NAN,
+        };
+        a = pi.len();
+        let bt = build_felsenstein_params(&h, root, &q, &pi, &table);
+        grids.push(bt);
+    }
+    let n_nodes = grids[0].0.n_nodes;
+    let mut scratch = FelsensteinProbspaceScratch::new(n_nodes, a);
+    let mut total = 0.0f64;
+    for (i, col) in msa.iter().enumerate() {
+        let g = z_classes.get(i).copied().unwrap_or(0).min(grids.len() - 1);
+        let (params, branch) = &grids[g];
+        let present: FxHashSet<Node> = col.iter().map(|&(n, _)| n).collect();
+        let column_nodes: Vec<Node> = col.iter().map(|&(n, _)| n).collect();
+        let mut leaf_residues: Vec<(Node, u8)> = Vec::new();
+        for &(n, pos) in col {
+            if let Some(seq) = h.seqs.get(&n) {
+                if pos < seq.len() {
+                    leaf_residues.push((n, seq[pos] as u8));
+                }
+            }
+        }
+        let sroot = subtree_root(&present, root, &dir);
+        total += column_log_prob_probspace(params, branch, &column_nodes, &leaf_residues, sroot, &mut scratch);
+    }
+    total
+}
+
 /// Value-gate entry (MutSel Inc-a): the MutSel substitution-factor override score = the ordinary
 /// per-column Felsenstein over the 61-codon MutSel generator (built from the length-20 AA `fitness` +
 /// κ + `nuc_freqs`), for a bit-identity check vs the TS `mutSelPrior` `subOverride` (`computeLogSub`).

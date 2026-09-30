@@ -1864,6 +1864,18 @@ pub fn engine_mutsel_logsub(history_json: &str, fitness: &[f64], kappa: f64, nuc
 /// HistoryData, for a byte-match check vs TS `buildClusterContext` (`columnCoordsKey` over `BuildMSA`).
 /// `leaf_names_json` is a JSON `[[node_id, name], …]` (empty `""`/`[]` ⇒ node-id leaf order).  Returns a
 /// JSON array of key strings (empty array on a malformed history).
+/// codon-site-ω Inc-A value gate: the per-column ω-mixture substitution score (`Σ_col ColumnLogProb(col |
+/// Q^(z_col))` over the GY94 ω-grid) for a serialized codon HistoryData, vs the TS `codonSiteOmegaPrior`
+/// subOverride.  `z_classes` = the per-column grid-cell in build_msa order (u32).  NaN on a bad build.
+#[wasm_bindgen]
+pub fn engine_site_omega_logsub(history_json: &str, grid_omegas: &[f64], kappa: f64, codon_freqs: &[f64], normalize: bool, z_classes: &[u32]) -> f64 {
+    let z: Vec<usize> = z_classes.iter().map(|&z| z as usize).collect();
+    match serde_json::from_str::<crate::engine::HistoryData>(history_json) {
+        Ok(d) => crate::engine::site_omega_logsub_from_data(&d, grid_omegas, kappa, codon_freqs, normalize, &z),
+        Err(_) => f64::NAN,
+    }
+}
+
 #[wasm_bindgen]
 pub fn engine_column_coords_keys(history_json: &str, leaf_names_json: &str) -> String {
     let leaf_names: Option<rustc_hash::FxHashMap<u32, String>> = if leaf_names_json.trim().is_empty() {
