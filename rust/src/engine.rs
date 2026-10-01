@@ -803,7 +803,16 @@ fn engine_holmes_rubin_estep_gtrmix(h: &History, base_q: &[f64], pi: &[f64], mix
     let mut class_w: Vec<f64> = Vec::with_capacity(blocks.len());
     let mut scale: Vec<f64> = Vec::with_capacity(blocks.len());
     for b in &blocks {
-        class_w.push(b.weight);
+        // Class weight = TS `BlockyRateMatrix.getClassWeight(c)` = Σ_i (w_c·π_i) — the block's total
+        // weighted-equilibrium mass (block eqm = the shared base π for a rate mixture), NOT the raw w_c.
+        // For π summing to ~1 they match to the bit (why the GTR×mixture gate was already 0.00e+0 with the
+        // raw weight), but computing the sum makes this consistent with the C-mixture `cmixture_estep` fix
+        // and robust if π ever departs from unit sum.  Accumulated i-order/mult-first (== getClassWeight).
+        let mut w = 0.0f64;
+        for &p in pi {
+            w += b.weight * p;
+        }
+        class_w.push(w);
         match b.kind {
             RateBlockKind::Invariant => {
                 class_q.push(vec![0.0f64; a * a]); // exp(0·t)=I ⇒ no substitutions; rate 0 ⇒ drops out

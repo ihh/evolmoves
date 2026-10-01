@@ -1176,10 +1176,10 @@ describe('P2 (GTR × mixture) — GTR freq+exch block-Gibbs under +Γ / +I+Γ ==
         console.log(`[engine-gtr-mix ${mix.tag} ${cse.name}] N=${N} exch=${nExch} freq=${nFreq} accepted=${nAcc} mtMismatch=${mtMismatch} accMismatch=${accMismatch} maxHRΔ=${maxHR.toExponential(2)} maxExchΔ=${maxExch.toExponential(2)} maxFreqΔ=${maxFreq.toExponential(2)} maxBLΔ=${maxBL.toExponential(2)}`);
         expect(mtMismatch).toBe(0);
         expect(accMismatch).toBe(0);
-        expect(maxHR).toBeLessThan(1e-9);   // per-move logHR (pooled mixture E-step + reverse-E-step firewall) matches
-        expect(maxExch).toBeLessThan(1e-9); // final sampled exchangeabilities bit-identical
-        expect(maxFreq).toBeLessThan(1e-9); // final sampled frequencies bit-identical
-        expect(maxBL).toBeLessThan(1e-9);
+        expect(maxHR).toBe(0);   // per-move logHR EXACTLY 0.00e+0 (pooled mixture E-step class_w = getClassWeight sum)
+        expect(maxExch).toBe(0); // final sampled exchangeabilities bit-identical
+        expect(maxFreq).toBe(0); // final sampled frequencies bit-identical
+        expect(maxBL).toBe(0);
         expect(nExch).toBeGreaterThan(0);
         expect(nFreq).toBeGreaterThan(0);
         // non-vacuity: the sampler moved the GTR params off the fixed start under the mixture.
