@@ -1990,6 +1990,40 @@ pub fn engine_mixdom_forward_logz_ordered(
     crate::engine::mixdom_forward_logz_ordered_from_data(&d, &p, &psi_rows, &leaf_names)
 }
 
+/// MixDom segmentation forward-backward (slice 3) over the ψ-ORDERED columns — returns JSON
+/// `{gamma:[L·ndom], e_d, en_dom:[ndom], log_z}` (gamma flat, index `j*ndom+d`) vs TS
+/// `mixdomSegmentPosteriors(mixdomPrecompute(mixdomColumnOrder(h,ψ), h, params))`.  Bad input ⇒ `""`.
+#[wasm_bindgen]
+pub fn engine_mixdom_segment_posteriors_ordered(
+    history_json: &str,
+    mixdom_json: &str,
+    psi_json: &str,
+    leaf_names_json: &str,
+) -> String {
+    let d = match serde_json::from_str::<crate::engine::HistoryData>(history_json) {
+        Ok(d) => d,
+        Err(_) => return String::new(),
+    };
+    let p = match crate::engine::parse_mixdom_json(mixdom_json) {
+        Some(p) => p,
+        None => return String::new(),
+    };
+    let psi_raw: Vec<(i64, i64, Vec<u8>)> = match serde_json::from_str(psi_json) {
+        Ok(v) => v,
+        Err(_) => return String::new(),
+    };
+    let names_raw: Vec<(i64, String)> = match serde_json::from_str(leaf_names_json) {
+        Ok(v) => v,
+        Err(_) => return String::new(),
+    };
+    let psi_rows: Vec<(crate::tree::Node, crate::tree::Node, Vec<u8>)> =
+        psi_raw.into_iter().map(|(lo, hi, s)| (lo as crate::tree::Node, hi as crate::tree::Node, s)).collect();
+    let leaf_names: Vec<(crate::tree::Node, String)> =
+        names_raw.into_iter().map(|(n, name)| (n as crate::tree::Node, name)).collect();
+    let sp = crate::engine::mixdom_segment_posteriors_ordered_from_data(&d, &p, &psi_rows, &leaf_names);
+    serde_json::to_string(&sp).unwrap_or_default()
+}
+
 #[wasm_bindgen]
 pub fn engine_cmixture_logsub(history_json: &str, cmixture_json: &str) -> f64 {
     match (serde_json::from_str::<crate::engine::HistoryData>(history_json), crate::engine::parse_cmixture_json(cmixture_json)) {

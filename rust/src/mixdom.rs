@@ -23,11 +23,125 @@
 //! arithmetic op-for-op (same accumulation order, same `log_sum_exp` over the same element order) so
 //! the parity test holds to f64 round-off.
 
+use crate::detm::DetMath;
 use crate::math::{log_sum_exp, NEG_INF};
 
 const ST_S: usize = 0;
 const ST_E: usize = 4;
 const UNTOUCHED: i32 = -1;
+
+/// Output of the MixDom segmentation forward-backward ([`mixdom_segment_posteriors`]) — the training
+/// E-step's responsibilities + segment-count statistics.  Port of TS `MixDomSegmentPosteriors`.
+#[derive(serde::Serialize)]
+pub struct MixDomSegPost {
+    /// `L·ndom` flat per-column-per-class responsibility `γ_d(j)` (PROBABILITIES; index `j*ndom+d`).
+    pub gamma: Vec<f64>,
+    /// `E[D]` — expected number of domains (`≥1` for `L>0`).
+    pub e_d: f64,
+    /// `ndom` expected per-class domain count `E[n^dom_d]` (`Σ_d = E[D]`).
+    pub en_dom: Vec<f64>,
+    /// `log P(MSA | tree)` (the forward total = the backward total β̄(0)).
+    pub log_z: f64,
+}
+
+/// The MixDom segmentation forward-backward (`\secref{mixdomtrain}`) — port of TS
+/// `mixdomSegmentPosteriors` (op-for-op: same accumulation + `log_sum_exp` element order ⇒ bit-identical).
+/// Reuses [`mixdom_block_dp`] for the block table `G`, then the backward β̄ + the difference-array γ
+/// scatter + E[D]/E[n^dom].  Flat inputs as in [`mixdom_forward_log_z`].
+#[allow(clippy::too_many_arguments)]
+pub fn mixdom_segment_posteriors(
+    l_cols: usize,
+    ndom: usize,
+    nb: usize,
+    f_frag: usize,
+    log_u: &[f64],
+    log_breal: &[f64],
+    log_broot: &[f64],
+    log_ext: &[f64],
+    log_notext: &[f64],
+    log_frag: &[f64],
+    type_real: &[i32],
+    type_root: &[i32],
+    profile_id: &[i32],
+    log_v: &[f64],
+    log_kappa: f64,
+    log_1m_kappa: f64,
+) -> MixDomSegPost {
+    if l_cols == 0 {
+        return MixDomSegPost { gamma: vec![], e_d: 0.0, en_dom: vec![0.0; ndom], log_z: log_1m_kappa };
+    }
+    let l = l_cols;
+    let g = mixdom_block_dp(
+        l, ndom, nb, f_frag, log_u, log_breal, log_broot, log_ext, log_notext, log_frag,
+        type_real, type_root, profile_id,
+    );
+    let gidx = |k: usize, ll: usize, d: usize| -> usize { (k * l + ll) * ndom + d };
+
+    // Forward (retaining barF + farr), identical to mixdom_inter_block_log_z.
+    let mut bar_f = vec![NEG_INF; l + 1];
+    bar_f[0] = 0.0;
+    let mut farr = vec![NEG_INF; (l + 1) * ndom];
+    let mut inter: Vec<f64> = Vec::with_capacity(l);
+    for ll in 1..=l {
+        for d in 0..ndom {
+            inter.clear();
+            for k in 0..ll {
+                inter.push(bar_f[k] + g[gidx(k, ll - 1, d)]);
+            }
+            farr[ll * ndom + d] = log_kappa + log_v[d] + log_sum_exp(&inter);
+        }
+        let row: Vec<f64> = (0..ndom).map(|d| farr[ll * ndom + d]).collect();
+        bar_f[ll] = log_sum_exp(&row);
+    }
+    let last_row: Vec<f64> = (0..ndom).map(|d| farr[l * ndom + d]).collect();
+    let log_z = log_1m_kappa + log_sum_exp(&last_row);
+
+    // Backward β̄(l): β̄(L)=log(1-κ); β̄(l)=logSumExp_{m>l, e}[logκ + logV_e + G[l][m-1][e] + β̄(m)].
+    // TS term order: for m in l+1..=L { for e in 0..ndom { push } }.
+    let mut beta = vec![NEG_INF; l + 1];
+    beta[l] = log_1m_kappa;
+    for ll in (0..l).rev() {
+        let mut terms: Vec<f64> = Vec::new();
+        for m in (ll + 1)..=l {
+            for e in 0..ndom {
+                terms.push(log_kappa + log_v[e] + g[gidx(ll, m - 1, e)] + beta[m]);
+            }
+        }
+        beta[ll] = log_sum_exp(&terms);
+    }
+
+    // γ_d(c): difference-array scatter of each block's mass over its column span, then prefix-sum.
+    let mut gamma = vec![0.0_f64; l * ndom];
+    for d in 0..ndom {
+        let mut diff = vec![0.0_f64; l + 1];
+        for k in 0..l {
+            for ll in (k + 1)..=l {
+                let lm = bar_f[k] + log_kappa + log_v[d] + g[gidx(k, ll - 1, d)] + beta[ll] - log_z;
+                if lm > NEG_INF {
+                    let m = lm.dexp();
+                    diff[k] += m;
+                    diff[ll] -= m;
+                }
+            }
+        }
+        let mut run = 0.0_f64;
+        for c in 0..l {
+            run += diff[c];
+            gamma[c * ndom + d] = run;
+        }
+    }
+
+    // E[D] = Σ_l Fbar(l)β̄(l)/Z; E[n^dom_d] = Σ_l F(l,d)β̄(l)/Z.
+    let mut e_d = 0.0_f64;
+    let mut en_dom = vec![0.0_f64; ndom];
+    for ll in 1..=l {
+        e_d += (bar_f[ll] + beta[ll] - log_z).dexp();
+        for d in 0..ndom {
+            en_dom[d] += (farr[ll * ndom + d] + beta[ll] - log_z).dexp();
+        }
+    }
+    MixDomSegPost { gamma, e_d, en_dom, log_z }
+}
 
 /// Compute `log P(MSA | tree, params)` for the MixDom partition model over the precomputed tables.
 /// See the module docs for the flat input layouts.  = inter-block Forward over the block-DP `G`.

@@ -6498,17 +6498,38 @@ fn mixdom_forward_logz(h: &History, p: &MixDomParamsR, table: &ObsTable) -> f64 
     mixdom_forward_logz_for_columns(h, p, &msa, root, &dir, table)
 }
 
-/// MixDom partition Forward over an EXPLICIT column order (the precompute + DP) — the engine port of TS
-/// `mixdomForwardLogZForColumns`.  Shared by `mixdom_forward_logz` (BuildMSA order) and the ψ-ordered
-/// scorer (`mixdom_forward_logz_ordered`).  `root`/`dir` key the branch orientation + felsenstein peel.
-fn mixdom_forward_logz_for_columns(
+/// The flat MixDom precompute (`MixDomDPInputs`) over an explicit column order — the inputs the pure DP
+/// ([`crate::mixdom::mixdom_forward_log_z`] / [`crate::mixdom::mixdom_segment_posteriors`]) consumes.
+struct MixDomPrecomp {
+    l: usize,
+    ndom: usize,
+    nb: usize,
+    f: usize,
+    log_u: Vec<f64>,
+    log_breal: Vec<f64>,
+    log_broot: Vec<f64>,
+    log_ext: Vec<f64>,
+    log_notext: Vec<f64>,
+    log_frag: Vec<f64>,
+    type_real: Vec<i32>,
+    type_root: Vec<i32>,
+    profile_id: Vec<i32>,
+    log_v: Vec<f64>,
+    log_kappa: f64,
+    log_1m_kappa: f64,
+}
+
+/// Build the MixDom flat precompute over an EXPLICIT column order — the engine port of the precompute half
+/// of TS `mixdomForwardLogZForColumns` / `mixdomSegmentPosteriors` (they share one `MixDomDPInputs`).
+/// `root`/`dir` key the branch orientation + Felsenstein peel.  `l == 0` ⇒ the DP short-circuits on it.
+fn mixdom_precompute_for_columns(
     h: &History,
     p: &MixDomParamsR,
     msa: &[Vec<(Node, usize)>],
     root: Node,
     dir: &Directed,
     table: &ObsTable,
-) -> f64 {
+) -> MixDomPrecomp {
     let ndom = p.domains.len();
     let a = p.a;
     let f = p.f;
@@ -6516,7 +6537,11 @@ fn mixdom_forward_logz_for_columns(
     let log_1m_kappa = (1.0 - p.kappa_main).dln();
     let l = msa.len();
     if l == 0 {
-        return log_1m_kappa;
+        return MixDomPrecomp {
+            l: 0, ndom, nb: 0, f, log_u: vec![], log_breal: vec![], log_broot: vec![], log_ext: vec![],
+            log_notext: vec![], log_frag: vec![], type_real: vec![], type_root: vec![], profile_id: vec![],
+            log_v: p.dom_dist.iter().map(|&x| x.dln()).collect(), log_kappa, log_1m_kappa,
+        };
     }
     // Real branches parent→child, CANONICAL (ascending BranchKey) order.
     let mut keys: Vec<BranchKey> = h.tree.iter().copied().collect();
@@ -6614,9 +6639,43 @@ fn mixdom_forward_logz_for_columns(
         }
     }
 
+    MixDomPrecomp {
+        l, ndom, nb, f, log_u, log_breal, log_broot, log_ext, log_notext, log_frag, type_real, type_root,
+        profile_id, log_v, log_kappa, log_1m_kappa,
+    }
+}
+
+/// MixDom partition Forward over an EXPLICIT column order (precompute + DP) — the engine port of TS
+/// `mixdomForwardLogZForColumns`.  Shared by `mixdom_forward_logz` (BuildMSA order) + `mixdom_forward_logz_ordered`.
+fn mixdom_forward_logz_for_columns(
+    h: &History,
+    p: &MixDomParamsR,
+    msa: &[Vec<(Node, usize)>],
+    root: Node,
+    dir: &Directed,
+    table: &ObsTable,
+) -> f64 {
+    let pc = mixdom_precompute_for_columns(h, p, msa, root, dir, table);
     crate::mixdom::mixdom_forward_log_z(
-        l, ndom, nb, f, &log_u, &log_breal, &log_broot, &log_ext, &log_notext, &log_frag, &type_real,
-        &type_root, &profile_id, &log_v, log_kappa, log_1m_kappa,
+        pc.l, pc.ndom, pc.nb, pc.f, &pc.log_u, &pc.log_breal, &pc.log_broot, &pc.log_ext, &pc.log_notext,
+        &pc.log_frag, &pc.type_real, &pc.type_root, &pc.profile_id, &pc.log_v, pc.log_kappa, pc.log_1m_kappa,
+    )
+}
+
+/// MixDom segmentation forward-backward over an explicit column order (the training E-step's
+/// responsibilities γ + E[D] + E[n^dom] + logZ) — precompute + [`crate::mixdom::mixdom_segment_posteriors`].
+fn mixdom_segment_posteriors_for_columns(
+    h: &History,
+    p: &MixDomParamsR,
+    msa: &[Vec<(Node, usize)>],
+    root: Node,
+    dir: &Directed,
+    table: &ObsTable,
+) -> crate::mixdom::MixDomSegPost {
+    let pc = mixdom_precompute_for_columns(h, p, msa, root, dir, table);
+    crate::mixdom::mixdom_segment_posteriors(
+        pc.l, pc.ndom, pc.nb, pc.f, &pc.log_u, &pc.log_breal, &pc.log_broot, &pc.log_ext, &pc.log_notext,
+        &pc.log_frag, &pc.type_real, &pc.type_root, &pc.profile_id, &pc.log_v, pc.log_kappa, pc.log_1m_kappa,
     )
 }
 
@@ -6845,6 +6904,24 @@ pub fn mixdom_forward_logz_ordered_from_data(
         psi_rows.iter().map(|(lo, hi, s)| (make_branch_key(*lo, *hi), s.clone())).collect();
     let names: FxHashMap<Node, String> = leaf_names.iter().cloned().collect();
     mixdom_forward_logz_ordered(&h, p, &psi, &names, &ObsTable::default())
+}
+
+/// Value-gate entry for the MixDom segmentation forward-backward over the ψ-ORDERED columns (the training
+/// E-step's γ/E[D]/E[n^dom]/logZ) — vs TS `mixdomSegmentPosteriors(mixdomPrecompute(mixdomColumnOrder(h,ψ)))`.
+pub fn mixdom_segment_posteriors_ordered_from_data(
+    d: &HistoryData,
+    p: &MixDomParamsR,
+    psi_rows: &[(Node, Node, Vec<u8>)],
+    leaf_names: &[(Node, String)],
+) -> crate::mixdom::MixDomSegPost {
+    let h = History::from_data(d);
+    let psi: FxHashMap<BranchKey, Vec<u8>> =
+        psi_rows.iter().map(|(lo, hi, s)| (make_branch_key(*lo, *hi), s.clone())).collect();
+    let names: FxHashMap<Node, String> = leaf_names.iter().cloned().collect();
+    let root = canonical_root(&h.tree);
+    let dir = directed_topology(&h.tree, root);
+    let cols = mixdom_column_order(&h, root, &dir, &psi, &names);
+    mixdom_segment_posteriors_for_columns(&h, p, &cols, root, &dir, &ObsTable::default())
 }
 
 /// Port of `ts/felsenstein.ts logHistoryRootPSWM` (via `logRootProfile` /

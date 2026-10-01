@@ -33,7 +33,8 @@ import { parsePartition, categoryProportions, partitionRatePrior, partitionedLog
 import { gtrParamsFromRateMatrix } from '../substmodels/gtr';
 import { mixtureRateMatrixFromSlots } from '../tkf';
 import { cMixtureBlockGibbsPrior } from '../substmodels/cmixture';
-import { mixdomForwardLogZ, mixdomForwardLogZForOrdering, mixdomOrderedTarget, MixDomParams, MixDomDomain } from '../substmodels/mixdom';
+import { mixdomForwardLogZ, mixdomForwardLogZForOrdering, mixdomOrderedTarget, mixdomPrecompute, mixdomSegmentPosteriors, MixDomParams, MixDomDomain } from '../substmodels/mixdom';
+import { mixdomColumnOrder } from '../substmodels/mixdom-colorder';
 import { orderingFromExtra } from '../indel-ordering';
 import { holmesRubinMixtureEStep } from '../substmodels/holmes-rubin';
 import { buildClusterContext } from '../cluster/cluster-likelihood';
@@ -10091,6 +10092,76 @@ describe('P2 §A0-MixDom-B/1 — MixDom (H,ψ) chain == runMCMC {mixdomOrderedTa
       expect(maxBL).toBe(0);
       expect(nAB).toBeGreaterThan(0);
       expect(nRO).toBeGreaterThan(0);
+    });
+  }
+});
+
+// §A0-MixDom-3 — the training E-step's segmentation forward-backward.  `mixdomSegmentPosteriors` (the
+// FB over the block-DP: backward β̄, the per-column-per-class responsibility γ_d(j), E[D], E[n^dom]) is
+// the numeric core the slice-4 per-domain block-Gibbs moves weight their sufficient statistics by.  Engine
+// `mixdom_segment_posteriors_ordered` == TS `mixdomSegmentPosteriors(mixdomPrecompute(mixdomColumnOrder(h,ψ)))`
+// bit-identical (γ/E[D]/E[n^dom]/logZ), over the ψ-ordered columns (the order the train target scores).
+// F=1 (d3f1); ndom=2 with distinct per-domain freq/exch/indel/ext (same model as -A/-2a/-B1).
+// ============================================================================
+describe('P2 §A0-MixDom-3 — engine mixdom segment-posteriors == TS mixdomSegmentPosteriors', () => {
+  const mod = getWasmModuleSync() as unknown as {
+    engine_mixdom_segment_posteriors_ordered?: (h: string, m: string, psi: string, names: string) => string;
+  } | null;
+  if (!mod || typeof mod.engine_mixdom_segment_posteriors_ordered !== 'function') {
+    test.skip('WASM engine_mixdom_segment_posteriors_ordered unavailable — build with `npm run build:wasm`', () => {});
+    return;
+  }
+  for (const cse of CASES) {
+    test(`${cse.name}: MixDom segment-posteriors bit-identical (γ/E[D]/E[n^dom]/logZ)`, () => {
+      const h = cse.hist();
+      const dense = cse.rm();
+      const { exchangeabilities: baseExch, frequencies: baseFreq } = gtrParamsFromRateMatrix(dense);
+      const norm = (v: number[]) => { const s = v.reduce((a, b) => a + b, 0); return v.map((x) => x / s); };
+      const f0 = norm(baseFreq.map((p, i) => p * (1 + 0.3 * Math.sin(i + 1))));
+      const f1 = norm(baseFreq.map((p, i) => p * (1 + 0.3 * Math.cos(i + 2))));
+      const e0 = baseExch.map((e, i) => e * (1 + 0.1 * Math.sin(i + 1)));
+      const e1 = baseExch.map((e, i) => e * (1 + 0.1 * Math.cos(i + 2)));
+      const dom = (exch: number[], freq: number[], ins: number, del: number, ext: number): MixDomDomain => ({
+        insRate: ins, delRate: del, rateMatrix: buildGtrRateMatrix(exch, freq, dense, false), extMatrix: [[ext]], fragDist: [1],
+      });
+      const params: MixDomParams = {
+        kappaMain: 0.9, domDist: [0.6, 0.4],
+        domains: [dom(e0, f0, 0.08, 0.1, 0.3), dom(e1, f1, 0.05, 0.07, 0.2)],
+      };
+      const ndom = 2;
+      const baseParams: TKF92Params = { sub: dense, indel: INDEL };
+      const rng = seededRNG(0x5115d0);
+      const [psi] = SamplePaths(rng, h.tree, canonicalRoot(h.tree), h, baseParams);
+      const cols = mixdomColumnOrder(h, psi);
+      const sp = mixdomSegmentPosteriors(mixdomPrecompute(cols, h, params));
+
+      const psiRows: Array<[number, number, number[]]> = [];
+      for (const [key, path] of psi.entries()) { const [lo, hi] = parseBranch(key); psiRows.push([lo, hi, path.slice()]); }
+      const names: Array<[number, string]> = [];
+      for (const [n, nm] of h.nodeName.nodeToName) names.push([n, nm]);
+      const wire = JSON.stringify({
+        kappa_main: 0.9, dom_dist: [0.6, 0.4],
+        domains: [
+          { ins_rate: 0.08, del_rate: 0.1, exch: e0, freq: f0, ext: [0.3], frag: [1] },
+          { ins_rate: 0.05, del_rate: 0.07, exch: e1, freq: f1, ext: [0.2], frag: [1] },
+        ],
+      });
+      const eng = JSON.parse(mod.engine_mixdom_segment_posteriors_ordered!(serializeHistory(h), wire, JSON.stringify(psiRows), JSON.stringify(names))) as {
+        gamma: number[]; e_d: number; en_dom: number[]; log_z: number;
+      };
+      const L = sp.gamma.length;
+      let maxGamma = 0;
+      for (let c = 0; c < L; c++) for (let d = 0; d < ndom; d++) maxGamma = Math.max(maxGamma, Math.abs(eng.gamma[c * ndom + d] - sp.gamma[c][d]));
+      let maxEnDom = 0;
+      for (let d = 0; d < ndom; d++) maxEnDom = Math.max(maxEnDom, Math.abs(eng.en_dom[d] - sp.enDom[d]));
+      // eslint-disable-next-line no-console
+      console.log(`[mixdom-3 ${cse.name}] L=${L} logZΔ=${Math.abs(eng.log_z - sp.logZ).toExponential(2)} eDΔ=${Math.abs(eng.e_d - sp.eD).toExponential(2)} maxγΔ=${maxGamma.toExponential(2)} maxE[ndom]Δ=${maxEnDom.toExponential(2)} eD=${sp.eD.toFixed(3)}`);
+      expect(Number.isFinite(sp.logZ)).toBe(true);
+      expect(sp.eD).toBeGreaterThanOrEqual(1);              // non-vacuous: ≥1 domain
+      expect(Math.abs(eng.log_z - sp.logZ)).toBe(0);
+      expect(Math.abs(eng.e_d - sp.eD)).toBe(0);
+      expect(maxGamma).toBe(0);
+      expect(maxEnDom).toBe(0);
     });
   }
 });
