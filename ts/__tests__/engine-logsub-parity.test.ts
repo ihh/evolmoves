@@ -36,7 +36,7 @@ import { cMixtureBlockGibbsPrior } from '../substmodels/cmixture';
 import { mixdomForwardLogZ, mixdomForwardLogZForOrdering, mixdomOrderedTarget, mixdomPrecompute, mixdomSegmentPosteriors, MixDomParams, MixDomDomain } from '../substmodels/mixdom';
 import { mixdomColumnOrder } from '../substmodels/mixdom-colorder';
 import { orderingFromExtra } from '../indel-ordering';
-import { holmesRubinMixtureEStep } from '../substmodels/holmes-rubin';
+import { holmesRubinMixtureEStep, holmesRubinMixDomEStep } from '../substmodels/holmes-rubin';
 import { buildClusterContext } from '../cluster/cluster-likelihood';
 import { codonSiteOmegaPrior, defaultOmegaGrid, SITE_OMEGA_CLASS_SLOT, SITE_OMEGA_WEIGHT_SLOT } from '../substmodels/codon-site-omega';
 import { branchOmegaPrior, computeLogSubBranchwise, foregroundBranchSet, BRANCH_SUB_CLASS_PARAMS_SLOT } from '../substmodels/branch-omega';
@@ -10162,6 +10162,81 @@ describe('P2 §A0-MixDom-3 — engine mixdom segment-posteriors == TS mixdomSegm
       expect(Math.abs(eng.e_d - sp.eD)).toBe(0);
       expect(maxGamma).toBe(0);
       expect(maxEnDom).toBe(0);
+    });
+  }
+});
+
+// §A0-MixDom-3b — the training E-step itself.  `holmesRubinMixDomEStep` weights each domain's per-branch
+// Holmes-Rubin sufficient statistics (Nij, Ti, rootOcc) by the FB responsibility γ_d(j) — the input the
+// slice-4 per-domain freq/exch block-Gibbs moves consume.  DISTINCT from the ported mixture E-step
+// (prepClass WEIGHT 1 + external γ + per-domain logZ + NO cross-class logSumExp + induced-children NOT
+// sorted [present/column order, unlike the sorted mixture E-step]).  Engine `mixdom_estep_ordered` ==
+// TS `holmesRubinMixDomEStep(h, ψ-cols, domainQs, FB.gamma)` bit-identical (Nij/Ti/rootOcc + domainMass).
+// ============================================================================
+describe('P2 §A0-MixDom-3b — engine mixdom E-step == TS holmesRubinMixDomEStep', () => {
+  const mod = getWasmModuleSync() as unknown as {
+    engine_mixdom_estep_ordered?: (h: string, m: string, psi: string, names: string) => string;
+  } | null;
+  if (!mod || typeof mod.engine_mixdom_estep_ordered !== 'function') {
+    test.skip('WASM engine_mixdom_estep_ordered unavailable — build with `npm run build:wasm`', () => {});
+    return;
+  }
+  for (const cse of CASES) {
+    test(`${cse.name}: MixDom E-step bit-identical (Nij/Ti/rootOcc + domainMass)`, () => {
+      const h = cse.hist();
+      const dense = cse.rm();
+      const A = dense.getSize();
+      const { exchangeabilities: baseExch, frequencies: baseFreq } = gtrParamsFromRateMatrix(dense);
+      const norm = (v: number[]) => { const s = v.reduce((a, b) => a + b, 0); return v.map((x) => x / s); };
+      const f0 = norm(baseFreq.map((p, i) => p * (1 + 0.3 * Math.sin(i + 1))));
+      const f1 = norm(baseFreq.map((p, i) => p * (1 + 0.3 * Math.cos(i + 2))));
+      const e0 = baseExch.map((e, i) => e * (1 + 0.1 * Math.sin(i + 1)));
+      const e1 = baseExch.map((e, i) => e * (1 + 0.1 * Math.cos(i + 2)));
+      const dom = (exch: number[], freq: number[], ins: number, del: number, ext: number): MixDomDomain => ({
+        insRate: ins, delRate: del, rateMatrix: buildGtrRateMatrix(exch, freq, dense, false), extMatrix: [[ext]], fragDist: [1],
+      });
+      const params: MixDomParams = {
+        kappaMain: 0.9, domDist: [0.6, 0.4],
+        domains: [dom(e0, f0, 0.08, 0.1, 0.3), dom(e1, f1, 0.05, 0.07, 0.2)],
+      };
+      const ndom = 2;
+      const baseParams: TKF92Params = { sub: dense, indel: INDEL };
+      const rng = seededRNG(0x5115d0);
+      const [psi] = SamplePaths(rng, h.tree, canonicalRoot(h.tree), h, baseParams);
+      const cols = mixdomColumnOrder(h, psi);
+      const sp = mixdomSegmentPosteriors(mixdomPrecompute(cols, h, params));
+      const ts = holmesRubinMixDomEStep(h, cols, params.domains.map((d) => d.rateMatrix), sp.gamma);
+
+      const psiRows: Array<[number, number, number[]]> = [];
+      for (const [key, path] of psi.entries()) { const [lo, hi] = parseBranch(key); psiRows.push([lo, hi, path.slice()]); }
+      const names: Array<[number, string]> = [];
+      for (const [n, nm] of h.nodeName.nodeToName) names.push([n, nm]);
+      const wire = JSON.stringify({
+        kappa_main: 0.9, dom_dist: [0.6, 0.4],
+        domains: [
+          { ins_rate: 0.08, del_rate: 0.1, exch: e0, freq: f0, ext: [0.3], frag: [1] },
+          { ins_rate: 0.05, del_rate: 0.07, exch: e1, freq: f1, ext: [0.2], frag: [1] },
+        ],
+      });
+      const eng = JSON.parse(mod.engine_mixdom_estep_ordered!(serializeHistory(h), wire, JSON.stringify(psiRows), JSON.stringify(names))) as {
+        per_domain: { nij: number[]; ti: number[]; root_occ: number[] }[]; domain_mass: number[];
+      };
+      let maxNij = 0, maxTi = 0, maxRoot = 0, maxMass = 0;
+      for (let d = 0; d < ndom; d++) {
+        for (let i = 0; i < A; i++) {
+          maxTi = Math.max(maxTi, Math.abs(eng.per_domain[d].ti[i] - ts.perDomain[d].Ti[i]));
+          maxRoot = Math.max(maxRoot, Math.abs(eng.per_domain[d].root_occ[i] - ts.perDomain[d].rootOcc[i]));
+          for (let j = 0; j < A; j++) maxNij = Math.max(maxNij, Math.abs(eng.per_domain[d].nij[i * A + j] - ts.perDomain[d].Nij[i][j]));
+        }
+        maxMass = Math.max(maxMass, Math.abs(eng.domain_mass[d] - ts.domainMass[d]));
+      }
+      // eslint-disable-next-line no-console
+      console.log(`[mixdom-3b ${cse.name}] A=${A} maxNijΔ=${maxNij.toExponential(2)} maxTiΔ=${maxTi.toExponential(2)} maxRootΔ=${maxRoot.toExponential(2)} maxMassΔ=${maxMass.toExponential(2)} mass=[${ts.domainMass.map((m) => m.toFixed(2)).join(',')}]`);
+      expect(ts.domainMass[0] + ts.domainMass[1]).toBeGreaterThan(0);   // non-vacuous: γ mass present
+      expect(maxNij).toBe(0);
+      expect(maxTi).toBe(0);
+      expect(maxRoot).toBe(0);
+      expect(maxMass).toBe(0);
     });
   }
 });

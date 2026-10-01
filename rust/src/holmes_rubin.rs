@@ -788,6 +788,155 @@ pub fn holmes_rubin_mixture_estep(
     (log_l, per_class, class_mass)
 }
 
+/// MixDom training E-step (`\secref{mixdomtrain}`) — port of TS `holmesRubinMixDomEStep`.  DISTINCT from
+/// [`holmes_rubin_mixture_estep`]: (1) `prep_class` WEIGHT 1 (the responsibility γ is supplied EXTERNALLY by
+/// the segmentation FB, not the mixture's own γ_c); (2) the per-branch weight is `wB = γ_d(j)·exp(br.scale −
+/// cc.logZ_d)` — the external γ times the PER-DOMAIN `exp(scale−logZ)` (applies 1/U(j,d) explicitly; the
+/// i.i.d-mixture γ_c/Z cancellation does NOT hold); (3) NO cross-class logSumExp — each domain contributes
+/// independently weighted by its external γ; (4) `domain_mass[d] = Σ_j γ_d(j)`.  **The induced-children are
+/// NOT sorted** (unlike the mixture E-step) — TS iterates `present` (= `ColumnNodes`, the column push order),
+/// which the engine's `mixdom_column_order` column node order matches (same stack traversal + canonical child
+/// order).  `gamma_flat` = the FB `γ` (L·ndom, index `j*ndom+d`); `parent_of` is built from `chooseRoot`.
+#[allow(clippy::too_many_arguments)]
+pub fn holmes_rubin_mixdom_estep(
+    a: usize,
+    domain_q: &[Vec<f64>],
+    domain_pi: &[Vec<f64>],
+    gamma_flat: &[f64],
+    n_columns: usize,
+    n_nodes: usize,
+    parent_of: &[i32],
+    branch_len: &[f64],
+    col_offsets: &[u32],
+    col_nodes_flat: &[u32],
+    col_res_offsets: &[u32],
+    col_res_nodes_flat: &[u32],
+    col_res_obs_flat: &[i32],
+) -> (Vec<HrResult>, Vec<f64>) {
+    let d_count = domain_q.len();
+    let preps: Vec<ClassPrep> = (0..d_count)
+        .map(|d| prep_class(&domain_q[d], &domain_pi[d], a, 1.0, n_nodes, parent_of, branch_len))
+        .collect();
+    let mut gtot: Vec<Vec<f64>> = vec![vec![0.0f64; a * a]; d_count];
+    let mut root_occ: Vec<Vec<f64>> = vec![vec![0.0f64; a]; d_count];
+    let mut domain_mass = vec![0.0f64; d_count];
+
+    let mut present = vec![false; n_nodes];
+    let mut node_obs = vec![-1i32; n_nodes];
+    let mut ind_children: Vec<Vec<u32>> = vec![Vec::new(); n_nodes];
+
+    for col in 0..n_columns {
+        let ns = col_offsets[col] as usize;
+        let ne = col_offsets[col + 1] as usize;
+        if ne == ns {
+            continue;
+        }
+        for &n in &col_nodes_flat[ns..ne] {
+            let nn = n as usize;
+            present[nn] = true;
+            ind_children[nn].clear();
+            node_obs[nn] = -1;
+        }
+        let rs = col_res_offsets[col] as usize;
+        let re = col_res_offsets[col + 1] as usize;
+        for idx in rs..re {
+            node_obs[col_res_nodes_flat[idx] as usize] = col_res_obs_flat[idx];
+        }
+        let mut ind_root: i64 = -1;
+        // present-order (col_nodes_flat) induced children — NOT sorted (the MixDom E-step distinction).
+        for &n in &col_nodes_flat[ns..ne] {
+            let nn = n as usize;
+            let p = parent_of[nn];
+            if p < 0 || !present[p as usize] {
+                if ind_root < 0 || (n as i64) < ind_root {
+                    ind_root = n as i64;
+                }
+            } else {
+                ind_children[p as usize].push(n);
+            }
+        }
+        if ind_root < 0 {
+            for &n in &col_nodes_flat[ns..ne] {
+                present[n as usize] = false;
+            }
+            continue;
+        }
+        let ind_root = ind_root as usize;
+        let mut post: Vec<u32> = Vec::new();
+        let mut stack: Vec<(u32, bool)> = vec![(ind_root as u32, false)];
+        while let Some((n, done)) = stack.pop() {
+            if done {
+                post.push(n);
+                continue;
+            }
+            stack.push((n, true));
+            for &cc in &ind_children[n as usize] {
+                stack.push((cc, false));
+            }
+        }
+        for d in 0..d_count {
+            let g = gamma_flat[col * d_count + d];
+            if !(g > 1e-15) {
+                continue;
+            }
+            let cc = column_eig_contribs(&preps[d], a, &domain_pi[d], ind_root, &post, &ind_children, &node_obs);
+            if !cc.0.is_finite() {
+                continue;
+            }
+            domain_mass[d] += g;
+            for ai in 0..a {
+                root_occ[d][ai] += g * cc.1[ai];
+            }
+            let gc = &mut gtot[d];
+            for br in &cc.2 {
+                let w_b = g * (br.scale - cc.0).dexp(); // γ_d(j)·exp(scale − logZ_d) (multiply AFTER exp, == TS)
+                let j = &preps[d].jb[br.node];
+                for kk in 0..a {
+                    for l in 0..a {
+                        gc[kk * a + l] += j[kk * a + l] * br.ot[kk] * br.it[l] * w_b;
+                    }
+                }
+            }
+        }
+        for &n in &col_nodes_flat[ns..ne] {
+            present[n as usize] = false;
+        }
+    }
+
+    let per_domain: Vec<HrResult> = (0..d_count)
+        .map(|d| {
+            let prep = &preps[d];
+            let (u, sq, q) = (&prep.u, &prep.sq, &prep.q);
+            let gc = &gtot[d];
+            let mut vgv = vec![0.0f64; a * a];
+            for i in 0..a {
+                for jj in 0..a {
+                    let mut s = 0.0;
+                    for kk in 0..a {
+                        for l in 0..a {
+                            s += u[i * a + kk] * u[jj * a + l] * gc[kk * a + l];
+                        }
+                    }
+                    vgv[i * a + jj] = s;
+                }
+            }
+            let ti: Vec<f64> = (0..a).map(|i| vgv[i * a + i]).collect();
+            let mut nij = vec![0.0f64; a * a];
+            for i in 0..a {
+                for jj in 0..a {
+                    nij[i * a + jj] = if i == jj {
+                        0.0
+                    } else {
+                        q[i * a + jj] * (sq[i] / sq[jj].max(1e-150)) * vgv[i * a + jj]
+                    };
+                }
+            }
+            HrResult { log_l: 0.0, ti, root_occ: root_occ[d].clone(), nij }
+        })
+        .collect();
+    (per_domain, domain_mass)
+}
+
 /// Numerically stable `log(Σ exp(x))` (matches TS `logSumExp`: max-shift, `−∞` entries contribute 0). */
 fn logsumexp(xs: &[f64]) -> f64 {
     let mut m = f64::NEG_INFINITY;

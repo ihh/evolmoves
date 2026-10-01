@@ -2024,6 +2024,45 @@ pub fn engine_mixdom_segment_posteriors_ordered(
     serde_json::to_string(&sp).unwrap_or_default()
 }
 
+/// MixDom training E-step (slice 3 part 2) over the ψ-ORDERED columns — returns JSON
+/// `{per_domain:[{nij:[A·A], ti:[A], root_occ:[A]}], domain_mass:[ndom]}` vs TS `holmesRubinMixDomEStep`.
+/// `psi_json` / `leaf_names_json` as in `engine_mixdom_forward_logz_ordered`.  Bad input ⇒ `""`.
+#[wasm_bindgen]
+pub fn engine_mixdom_estep_ordered(
+    history_json: &str,
+    mixdom_json: &str,
+    psi_json: &str,
+    leaf_names_json: &str,
+) -> String {
+    let d = match serde_json::from_str::<crate::engine::HistoryData>(history_json) {
+        Ok(d) => d,
+        Err(_) => return String::new(),
+    };
+    let p = match crate::engine::parse_mixdom_json(mixdom_json) {
+        Some(p) => p,
+        None => return String::new(),
+    };
+    let psi_raw: Vec<(i64, i64, Vec<u8>)> = match serde_json::from_str(psi_json) {
+        Ok(v) => v,
+        Err(_) => return String::new(),
+    };
+    let names_raw: Vec<(i64, String)> = match serde_json::from_str(leaf_names_json) {
+        Ok(v) => v,
+        Err(_) => return String::new(),
+    };
+    let psi_rows: Vec<(crate::tree::Node, crate::tree::Node, Vec<u8>)> =
+        psi_raw.into_iter().map(|(lo, hi, s)| (lo as crate::tree::Node, hi as crate::tree::Node, s)).collect();
+    let leaf_names: Vec<(crate::tree::Node, String)> =
+        names_raw.into_iter().map(|(n, name)| (n as crate::tree::Node, name)).collect();
+    let (per_domain, domain_mass) = crate::engine::mixdom_estep_ordered_from_data(&d, &p, &psi_rows, &leaf_names);
+    // Serialize HrResult fields (not Serialize) as {nij, ti, root_occ} per domain.
+    let pd: Vec<serde_json::Value> = per_domain
+        .iter()
+        .map(|r| serde_json::json!({ "nij": r.nij, "ti": r.ti, "root_occ": r.root_occ }))
+        .collect();
+    serde_json::to_string(&serde_json::json!({ "per_domain": pd, "domain_mass": domain_mass })).unwrap_or_default()
+}
+
 #[wasm_bindgen]
 pub fn engine_cmixture_logsub(history_json: &str, cmixture_json: &str) -> f64 {
     match (serde_json::from_str::<crate::engine::HistoryData>(history_json), crate::engine::parse_cmixture_json(cmixture_json)) {

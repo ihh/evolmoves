@@ -6924,6 +6924,72 @@ pub fn mixdom_segment_posteriors_ordered_from_data(
     mixdom_segment_posteriors_for_columns(&h, p, &cols, root, &dir, &ObsTable::default())
 }
 
+/// Value-gate entry for the MixDom training E-step (slice 3 part 2): per-domain Holmes-Rubin sufficient
+/// stats `(Nij, Ti, rootOcc)` + `domain_mass`, over the ψ-ORDERED columns weighted by the FB γ — vs TS
+/// `holmesRubinMixDomEStep(h, mixdomColumnOrder(h,ψ), domainQs, mixdomSegmentPosteriors(...).gamma)`.
+/// Domain Q = RAW `build_gtr_q(exch,freq,false)` (= dom.rateMatrix); HR topology root = chooseRoot (NOT
+/// max-id); the ψ-ordered column node order (NOT build_msa, NOT sorted) matches TS `ColumnNodes`.
+pub fn mixdom_estep_ordered_from_data(
+    d: &HistoryData,
+    p: &MixDomParamsR,
+    psi_rows: &[(Node, Node, Vec<u8>)],
+    leaf_names: &[(Node, String)],
+) -> (Vec<crate::holmes_rubin::HrResult>, Vec<f64>) {
+    let h = History::from_data(d);
+    let psi: FxHashMap<BranchKey, Vec<u8>> =
+        psi_rows.iter().map(|(lo, hi, s)| (make_branch_key(*lo, *hi), s.clone())).collect();
+    let names: FxHashMap<Node, String> = leaf_names.iter().cloned().collect();
+    let a = p.a;
+    let domain_q: Vec<Vec<f64>> = p.domains.iter().map(|dom| crate::block_gibbs::build_gtr_q(&dom.exch, &dom.freq, false)).collect();
+    let domain_pi: Vec<Vec<f64>> = p.domains.iter().map(|dom| dom.freq.clone()).collect();
+    // ψ-ordered columns (forward/column-order root = canonical_root = max id) + the FB γ over them.
+    let root_c = canonical_root(&h.tree);
+    let dir_c = directed_topology(&h.tree, root_c);
+    let cols = mixdom_column_order(&h, root_c, &dir_c, &psi, &names);
+    let sp = mixdom_segment_posteriors_for_columns(&h, p, &cols, root_c, &dir_c, &ObsTable::default());
+    // HR inside-outside topology: chooseRoot (NOT max-id canonical), matching TS holmesRubinMixDomEStep.
+    let nodes = get_tree_nodes(&h.tree);
+    let n_nodes = (nodes.iter().copied().max().unwrap_or(0) as usize) + 1;
+    let root_hr = choose_root_hr(&h.tree);
+    let dir_hr = directed_topology(&h.tree, root_hr);
+    let mut parent_of = vec![-1i32; n_nodes];
+    for (&c, &pp) in &dir_hr.parent {
+        parent_of[c as usize] = pp as i32;
+    }
+    let mut branch_len = vec![0.0f64; n_nodes];
+    for c in 0..n_nodes {
+        if parent_of[c] >= 0 {
+            let bk = make_branch_key(parent_of[c] as Node, c as Node);
+            branch_len[c] = *h.branch_length.get(&bk).unwrap_or(&0.0);
+        }
+    }
+    // CSR pack over the ψ-ORDERED columns (node order = column push order, NOT build_msa / NOT sorted).
+    let mut col_offsets = vec![0u32];
+    let mut col_nodes: Vec<u32> = Vec::new();
+    let mut res_offsets = vec![0u32];
+    let mut res_nodes: Vec<u32> = Vec::new();
+    let mut res_obs: Vec<i32> = Vec::new();
+    for col in &cols {
+        for &(n, _pos) in col {
+            col_nodes.push(n as u32);
+        }
+        col_offsets.push(col_nodes.len() as u32);
+        for &(n, pos) in col {
+            if let Some(seq) = h.seqs.get(&n) {
+                if pos < seq.len() {
+                    res_nodes.push(n as u32);
+                    res_obs.push(seq[pos] as i32);
+                }
+            }
+        }
+        res_offsets.push(res_nodes.len() as u32);
+    }
+    crate::holmes_rubin::holmes_rubin_mixdom_estep(
+        a, &domain_q, &domain_pi, &sp.gamma, cols.len(), n_nodes, &parent_of, &branch_len, &col_offsets,
+        &col_nodes, &res_offsets, &res_nodes, &res_obs,
+    )
+}
+
 /// Port of `ts/felsenstein.ts logHistoryRootPSWM` (via `logRootProfile` /
 /// `felsensteinMSALogProfile`): the "profile of a sequence in an MSA" — the un-priored
 /// per-symbol log-profile (PSWM) at `root`, one row per position of `root`'s sequence.
