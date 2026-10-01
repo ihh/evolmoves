@@ -1805,6 +1805,10 @@ pub fn engine_move_chain(
     // `CatWire` (z-map + K×A profiles + α + ρ-or-empty + base_eqm + priors + Neal-Alg-8/slice/slide config).
     // Empty ⇒ absent (byte-identical).  Owns the substitution factor.
     cat_json: &str,
+    // Partitions (F2.6 given-label per-column category, `--partition`): the config as JSON `PartitionWire`
+    // (labels + p + rate-mass q + unlinked flag + base_q/base_pi + per-cat freqs/exch + priors/kappas/weights).
+    // Empty ⇒ absent (byte-identical).  Owns the substitution factor.
+    partition_json: &str,
 ) -> String {
     match serde_json::from_str::<crate::engine::HistoryData>(history_json) {
         Ok(d) => {
@@ -1828,8 +1832,9 @@ pub fn engine_move_chain(
             let branch_site_omega = crate::engine::parse_branch_site_omega_json(branch_site_omega_json);
             let mutsel_sites = crate::engine::parse_mutsel_sites_json(mutsel_sites_json);
             let cat = crate::engine::parse_cat_json(cat_json);
+            let partition = crate::engine::parse_partition_json(partition_json);
             let out = crate::engine::engine_move_chain(
-                &d, q_row_major, pi, lambda, mu, r, seed, n, w_tree_scale, w_branch_slide, log_scale_bound, blp, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, max_internal_seq_len_ratio, max_seq_length, max_branch_length, w_reattach_mtm, reattach_k, pendant_sigma, attach_likelihood, w_nni, w_nnia, realign_only_when_necessary, sub, gtr, gy94, obs_table, mode2, indel_off, mixfrag, raser, mutsel, site_omega, branch_omega, branch_site_omega, mutsel_sites, cat,
+                &d, q_row_major, pi, lambda, mu, r, seed, n, w_tree_scale, w_branch_slide, log_scale_bound, blp, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, max_internal_seq_len_ratio, max_seq_length, max_branch_length, w_reattach_mtm, reattach_k, pendant_sigma, attach_likelihood, w_nni, w_nnia, realign_only_when_necessary, sub, gtr, gy94, obs_table, mode2, indel_off, mixfrag, raser, mutsel, site_omega, branch_omega, branch_site_omega, mutsel_sites, cat, partition,
             );
             serde_json::to_string(&out).unwrap_or_default()
         }
@@ -1914,6 +1919,17 @@ pub fn engine_cat_logsub(history_json: &str, profiles_flat: &[f64], num_classes:
     match serde_json::from_str::<crate::engine::HistoryData>(history_json) {
         Ok(d) => crate::engine::cat_logsub_from_data(&d, &profiles, base_eqm, rho_opt, normalize, &z),
         Err(_) => f64::NAN,
+    }
+}
+
+/// Partitions value gate: the partitioned per-column log-sub for a serialized HistoryData + the partition
+/// config as JSON `PartitionWire` (labels/p/q/unlinked/base_q/base_pi/freqs/exch/…).  linked q=p ⇒ r=1 ⇒
+/// == the base single-Q computeLogSub.  NaN on a bad history or malformed config.
+#[wasm_bindgen]
+pub fn engine_partition_logsub(history_json: &str, partition_json: &str) -> f64 {
+    match (serde_json::from_str::<crate::engine::HistoryData>(history_json), crate::engine::parse_partition_json(partition_json)) {
+        (Ok(d), Some(rs)) => crate::engine::partition_logsub_from_data(&d, &rs),
+        _ => f64::NAN,
     }
 }
 
@@ -2318,6 +2334,8 @@ pub fn engine_handle_new(
     mutsel_sites_json: &str,
     // CAT (`--sample-cat`): the per-column growable-K DP site-profile mixture config as JSON `CatWire`; empty ⇒ absent.
     cat_json: &str,
+    // Partitions (`--partition`): the given-label per-column category config as JSON `PartitionWire`; empty ⇒ absent.
+    partition_json: &str,
 ) -> Option<EngineHandle> {
     let blp = if bl_prior_rate > 0.0 { Some(bl_prior_rate) } else { None };
     let indel = if indel_prior_h > 0.0 {
@@ -2339,11 +2357,12 @@ pub fn engine_handle_new(
     let branch_site_omega = crate::engine::parse_branch_site_omega_json(branch_site_omega_json);
     let mutsel_sites = crate::engine::parse_mutsel_sites_json(mutsel_sites_json);
     let cat = crate::engine::parse_cat_json(cat_json);
+    let partition = crate::engine::parse_partition_json(partition_json);
     serde_json::from_str::<crate::engine::HistoryData>(history_json)
         .ok()
         .map(|d| EngineHandle {
             state: crate::engine::EngineState::new(
-                &d, q_row_major, pi, lambda, mu, r, seed, log_scale_bound, w_tree_scale, w_branch_slide, blp, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, max_internal_seq_len_ratio, max_seq_length, max_branch_length, w_reattach_mtm, reattach_k, pendant_sigma, attach_likelihood, w_nni, w_nnia, realign_only_when_necessary, sub, gtr, gy94, obs_table, mode2, indel_off, mixfrag, raser, mutsel, site_omega, branch_omega, branch_site_omega, mutsel_sites, cat,
+                &d, q_row_major, pi, lambda, mu, r, seed, log_scale_bound, w_tree_scale, w_branch_slide, blp, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, max_internal_seq_len_ratio, max_seq_length, max_branch_length, w_reattach_mtm, reattach_k, pendant_sigma, attach_likelihood, w_nni, w_nnia, realign_only_when_necessary, sub, gtr, gy94, obs_table, mode2, indel_off, mixfrag, raser, mutsel, site_omega, branch_omega, branch_site_omega, mutsel_sites, cat, partition,
             ),
         })
 }
