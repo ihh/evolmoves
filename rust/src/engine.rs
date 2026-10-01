@@ -13127,6 +13127,12 @@ impl EngineState {
             Some(rs) => (true, rs.w_reassign, rs.w_alpha, rs.w_profile, rs.w_rho, rs.rho.is_some()),
             None => (false, 0.0, 0.0, 0.0, 0.0, false),
         };
+        // Partition term-ops (`--partition`): rateSlide(82) [+ (unlinked-gtr) freqSlide(83) + exchSlide(84)],
+        // in the partitionRatePrior operator[] order.  All Dirichlet-RW MH (the CAT profile/rho-slide pattern).
+        let (has_part, w_rate_part, w_freq_part, w_exch_part, part_unlinked) = match partition {
+            Some(rs) => (true, rs.w_rate, rs.w_freq, rs.w_exch, rs.unlinked),
+            None => (false, 0.0, 0.0, 0.0, false),
+        };
         // The active substitution-OWNER prior term NOT already in engine_prior (site-ω / branch-ω / mutsel /
         // raser; GY94 & GTR ride in engine_prior).  CONSTANT under a branch-length move ⇒ threaded into
         // apply_score_accept's cur/new prior so it cancels the runner's full-sumPrior diff bit-exactly
@@ -13201,7 +13207,7 @@ impl EngineState {
         // first, then alignBranch (wAB), alignNode (wAN), pruneGraft (wPG), treeScale (wTS), branchSlide
         // (wBS), reattachMtm (wSPM — after wBS per the runner's selectMove), term-ops (indel κ/rate/r,
         // then the +I pInvSlide + +Γ alphaSlide, then GTR exch/freq, then GY94 ω/κ, in term-declaration order).
-        let total = *w_align_subtree + *w_align_branch + *w_align_node + *w_prune_graft + w_nnia + w_nni + *w_tree_scale + *w_branch_slide + *w_reattach_mtm + w_kappa + w_rate + w_r + w_pinv + w_alpha + w_exch + w_freq + w_omega + w_kappa_gy + w_nu_r + w_alpha_r + w_fit_m + w_kappa_m + w_reassign_so + w_weight_so + w_bo * (c_bo as f64) + w_reassign_bs + w_weight_bs + w_omega0_bs + w_omega2_bs + w_reassign_ms + w_weight_ms + w_fitness_ms + w_reassign_cat + w_alpha_cat + w_profile_cat + (if cat_is_gtr { w_rho_cat } else { 0.0 }) + m2_tree_prior_w + m2_node_height + m2_times_scaling + m2_root_height + m2_up_down + m2_clock_slide + m2_clock_swap + m2_tip_date + m2_tvsm + m2_tvs;
+        let total = *w_align_subtree + *w_align_branch + *w_align_node + *w_prune_graft + w_nnia + w_nni + *w_tree_scale + *w_branch_slide + *w_reattach_mtm + w_kappa + w_rate + w_r + w_pinv + w_alpha + w_exch + w_freq + w_omega + w_kappa_gy + w_nu_r + w_alpha_r + w_fit_m + w_kappa_m + w_reassign_so + w_weight_so + w_bo * (c_bo as f64) + w_reassign_bs + w_weight_bs + w_omega0_bs + w_omega2_bs + w_reassign_ms + w_weight_ms + w_fitness_ms + w_reassign_cat + w_alpha_cat + w_profile_cat + (if cat_is_gtr { w_rho_cat } else { 0.0 }) + w_rate_part + (if part_unlinked { w_freq_part + w_exch_part } else { 0.0 }) + m2_tree_prior_w + m2_node_height + m2_times_scaling + m2_root_height + m2_up_down + m2_clock_slide + m2_clock_swap + m2_tip_date + m2_tvsm + m2_tvs;
         let sel = rng.random() * total;
         let mut acc_w = *w_align_subtree;
         if sel < acc_w {
@@ -13374,6 +13380,14 @@ impl EngineState {
             term_axes.push((80, w_profile_cat));
             if cat_is_gtr {
                 term_axes.push((81, w_rho_cat));
+            }
+        }
+        if has_part {
+            // rateSlide(82) [→ (unlinked-gtr) freqSlide(83) → exchSlide(84)] — the partitionRatePrior operator[] order.
+            term_axes.push((82, w_rate_part));
+            if part_unlinked {
+                term_axes.push((83, w_freq_part));
+                term_axes.push((84, w_exch_part));
             }
         }
         if let Some(m2) = mode2.as_ref() {
@@ -14075,6 +14089,91 @@ impl EngineState {
                                 rs.rho = Some(rho_old); // revert
                             }
                             (81, log_accept, accepted)
+                        }
+                    }
+                }
+            }
+            82 => {
+                // Partition rateSlide (PartitionRateSlideOperator): Dirichlet-RW MH on the rate-mass simplex q
+                // (q'~Dir(κ·q)); op logHR = logDir(q|κ·q') − logDir(q'|κ·q).  K<2 ⇒ no-op (TS logHR 0).  Non-finite
+                // HR ⇒ self-reject (accept draw still taken).  new_ll = the full partition override under q'.
+                let rs = partition.as_mut().unwrap();
+                let k = rs.k();
+                let e_prior = engine_prior(history, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, None, None);
+                if k < 2 {
+                    let ad = rng.random().dln();
+                    (82, 0.0, ad < 0.0 && respects_length_cap(history, &caps))
+                } else {
+                    let q_old = rs.q.clone();
+                    let alpha_fwd: Vec<f64> = q_old.iter().map(|&x| rs.rate_kappa * x).collect();
+                    let q_new = crate::block_gibbs::sample_dirichlet(&alpha_fwd, rng);
+                    let alpha_rev: Vec<f64> = q_new.iter().map(|&x| rs.rate_kappa * x).collect();
+                    let op_log_hr = crate::block_gibbs::log_dirichlet_density(&q_old, &alpha_rev) - crate::block_gibbs::log_dirichlet_density(&q_new, &alpha_fwd);
+                    if !op_log_hr.is_finite() {
+                        let _ad = rng.random().dln();
+                        (82, f64::NEG_INFINITY, false)
+                    } else {
+                        let cur_prior = e_prior + partition_log_prior(rs);
+                        rs.q = q_new;
+                        let new_ll = engine_likelihood(history, &SubFactor::Partition(rs), &indel_factor, obs_table);
+                        let new_prior = e_prior + partition_log_prior(rs);
+                        let log_accept = op_log_hr + (new_ll - *cur_ll) + (new_prior - cur_prior);
+                        let ad = rng.random().dln();
+                        let accepted = ad < log_accept && respects_length_cap(history, &caps);
+                        if accepted {
+                            *cur_ll = new_ll;
+                        } else {
+                            rs.q = q_old;
+                        }
+                        (82, log_accept, accepted)
+                    }
+                }
+            }
+            83 | 84 => {
+                // Partition unlinked-GTR freqSlide(83) / exchSlide(84) (PerCategorySimplexSlideOperator): pick
+                // one category uniformly (1 rng), Dirichlet-RW MH on that category's π_k (83) or ρ_k (84).
+                // Empty slot ⇒ no-op (no pick rng); a 1-component vec ⇒ no-op (pick consumed).  Non-finite HR ⇒
+                // self-reject.  new_ll = the full unlinked override under the proposed per-category vector.
+                let is_exch = axis == 84;
+                let rs = partition.as_mut().unwrap();
+                let e_prior = engine_prior(history, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, None, None);
+                let k_count = if is_exch { rs.exch.len() } else { rs.freqs.len() };
+                if k_count == 0 {
+                    // TS early-return (slot absent/empty): logHR 0, state unchanged, NO pick rng; runner draws accept.
+                    let ad = rng.random().dln();
+                    (axis, 0.0, ad < 0.0 && respects_length_cap(history, &caps))
+                } else {
+                    let kk = ((rng.random() * k_count as f64).floor() as usize).min(k_count - 1);
+                    let v_old = if is_exch { rs.exch[kk].clone() } else { rs.freqs[kk].clone() };
+                    if v_old.len() < 2 {
+                        // 1-component simplex ⇒ nothing to move (TS logHR 0; the pick rng was consumed); accept draw.
+                        let ad = rng.random().dln();
+                        (axis, 0.0, ad < 0.0 && respects_length_cap(history, &caps))
+                    } else {
+                        let kappa = if is_exch { rs.exch_kappa } else { rs.freq_kappa };
+                        let alpha_fwd: Vec<f64> = v_old.iter().map(|&x| kappa * x).collect();
+                        let v_new = crate::block_gibbs::sample_dirichlet(&alpha_fwd, rng);
+                        let alpha_rev: Vec<f64> = v_new.iter().map(|&x| kappa * x).collect();
+                        let op_log_hr = crate::block_gibbs::log_dirichlet_density(&v_old, &alpha_rev) - crate::block_gibbs::log_dirichlet_density(&v_new, &alpha_fwd);
+                        if !op_log_hr.is_finite() {
+                            let _ad = rng.random().dln();
+                            (axis, f64::NEG_INFINITY, false)
+                        } else {
+                            let cur_prior = e_prior + partition_log_prior(rs);
+                            if is_exch { rs.exch[kk] = v_new; } else { rs.freqs[kk] = v_new; }
+                            let new_ll = engine_likelihood(history, &SubFactor::Partition(rs), &indel_factor, obs_table);
+                            let new_prior = e_prior + partition_log_prior(rs);
+                            let log_accept = op_log_hr + (new_ll - *cur_ll) + (new_prior - cur_prior);
+                            let ad = rng.random().dln();
+                            let accepted = ad < log_accept && respects_length_cap(history, &caps);
+                            if accepted {
+                                *cur_ll = new_ll;
+                            } else if is_exch {
+                                rs.exch[kk] = v_old;
+                            } else {
+                                rs.freqs[kk] = v_old;
+                            }
+                            (axis, log_accept, accepted)
                         }
                     }
                 }

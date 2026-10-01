@@ -29,7 +29,8 @@ import { raserPrior } from '../substmodels/raser';
 import { mutSelPrior, buildMutSelRateMatrix, buildMutSelRateMatrixCodon, AA_ORDER, N_AMINO_ACIDS } from '../substmodels/mutsel';
 import { mutSelSitesPrior, SITE_MUTSEL_CLASS_SLOT, SITE_MUTSEL_WEIGHT_SLOT, SITE_MUTSEL_FITNESS_SLOT } from '../substmodels/mutsel-sites';
 import { catPoissonPrior, buildF81PoissonQ, writeProfiles, readProfiles as readCatProfiles, CAT_CLASS_SLOT, CAT_PROFILES_SLOT, CAT_ALPHA_SLOT, CAT_RHO_SLOT } from '../cluster/cat';
-import { parsePartition, categoryProportions, partitionRatePrior, partitionedLogSub, relativeRatesFromMass, PARTITION_RATE_SLOT } from '../substmodels/partition-rate';
+import { parsePartition, categoryProportions, partitionRatePrior, partitionedLogSub, relativeRatesFromMass, PARTITION_RATE_SLOT, PARTITION_FREQ_SLOT, PARTITION_EXCH_SLOT } from '../substmodels/partition-rate';
+import { gtrParamsFromRateMatrix } from '../substmodels/gtr';
 import { buildClusterContext } from '../cluster/cluster-likelihood';
 import { codonSiteOmegaPrior, defaultOmegaGrid, SITE_OMEGA_CLASS_SLOT, SITE_OMEGA_WEIGHT_SLOT } from '../substmodels/codon-site-omega';
 import { branchOmegaPrior, computeLogSubBranchwise, foregroundBranchSet, BRANCH_SUB_CLASS_PARAMS_SLOT } from '../substmodels/branch-omega';
@@ -9371,5 +9372,142 @@ describe('P2 §A0-Partitions-A2 — rate-sensitive fixture: engine applies per-c
     expect(Math.abs(engR - tsR)).toBe(0);                       // engine == TS bit-for-bit under r≠1
     expect(Math.abs(tsR - baseLogSub)).toBeGreaterThan(1e-6);   // the rate GENUINELY moves the likelihood (non-vacuous)
     expect(Math.abs(engR - baseLogSub)).toBeGreaterThan(1e-6);  // ⇒ the engine is NOT a rate no-op
+  });
+});
+
+// ============================================================================
+// §A0-Partitions — SLICE 2: the Dirichlet-RW slides.  B/2: treeScale+branchSlide+rateSlide(82) (linked-rate)
+// == runMCMC {partitionRatePrior}; q moves.  B/3: unlinked-GTR full chain (rate+freq+exch slides 82/83/84) ==
+// runMCMC {partitionRatePrior(unlinked-gtr)}; q + per-category π/ρ move.  Uses a RATE-SENSITIVE ungapped
+// fixture (internal `*` rows) so the slides explore a non-flat landscape.
+// ============================================================================
+function partRateSensitiveHistory() {
+  // 4-taxon ungapped DNA with internal-node `*` rows ⇒ a properly-aligned multi-leaf (rate-sensitive) history.
+  return parseTreeAndMSA('((A:0.4,B:0.5)P:0.3,(C:0.6,D:0.2)Q:0.35)R;', new Map([
+    ['A', 'ACGTACGTAACGT'], ['B', 'ACATTCGAACAGT'], ['C', 'AGGTACGTCACGA'], ['D', 'ACGTTCGTAACGT'],
+    ['P', '*************'], ['Q', '*************'], ['R', '*************'],
+  ]), ['A', 'C', 'G', 'T']).history;
+}
+
+describe('P2 §A0-Partitions-B/2 — linked-rate rateSlide chain == real runMCMC', () => {
+  const mod = getWasmModuleSync() as unknown as { engine_move_chain?: (...a: unknown[]) => string } | null;
+  if (!mod || typeof mod.engine_move_chain !== 'function') {
+    test.skip('WASM engine_move_chain unavailable — build with `npm run build:wasm`', () => {});
+    return;
+  }
+  const N = 40, SEED = 3301;
+  test('ungapped DNA (rate-sensitive): rateSlide chain matches runMCMC (final q + BL bit-identical, q moves)', async () => {
+    const h0 = partRateSensitiveHistory();
+    const base: TKF92Params = { sub: dnaGtr(), indel: INDEL };
+    const ctx = buildClusterContext(h0);
+    const { labels } = parsePartition('codon', ctx.msa.length);
+    const K = Math.max(...labels) + 1;
+    const p = categoryProportions(labels, K);
+    const { q: baseQ, pi: basePi } = qFlatAndPi(base.sub);
+    const rec: { moveType: string; logHR: number; accepted: boolean }[] = [];
+    const result = await runMCMC(h0, {
+      seed: SEED, numIterations: N, params: base,
+      moveWeights: { treeScale: 1, branchSlide: 1 },
+      priorTerms: [partitionRatePrior(base, { labels, weight: 1, proposalKappa: 200 })],
+      thinning: 1, burnIn: 0, logScaleBound: 0.1, skipSampledHistoriesStorage: true,
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      onProposal: (_a: any, _b: any, _i: number, mt: string, acc: boolean, _c: any, _d: any, logHR?: number) => { rec.push({ moveType: mt, logHR: logHR ?? -Infinity, accepted: acc }); },
+    } as any);
+    const partJson = JSON.stringify({
+      labels, p, q: [...p], unlinked: false, base_q: Array.from(baseQ), base_pi: Array.from(basePi),
+      freqs: [], exch: [], delta: 1, a_freq: 1, a_exch: 1, normalize: true,
+      rate_kappa: 200, freq_kappa: 300, exch_kappa: 300, w_rate: 1, w_freq: 0, w_exch: 0,
+    });
+    const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), baseQ, basePi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', partJson)) as {
+      trace: { move_type: number; log_hr: number; accepted: boolean }[];
+      final_branch_lengths: [number, number, number][];
+      final_partition: [number[], number[], number[]] | null;
+    };
+    const mtName = (t: number) => (t === 0 ? 'treeScale' : t === 1 ? 'branchSlide' : 'termOperator');
+    let maxHR = 0, mtMis = 0, accMis = 0, n82 = 0;
+    for (let i = 0; i < N; i++) {
+      if (mtName(out.trace[i].move_type) !== rec[i].moveType) mtMis++;
+      if (out.trace[i].accepted !== rec[i].accepted) accMis++;
+      const ef = out.trace[i].log_hr === null ? -Infinity : out.trace[i].log_hr;
+      if (ef !== rec[i].logHR) maxHR = Math.max(maxHR, Math.abs(ef - rec[i].logHR));
+      if (out.trace[i].move_type === 82) n82++;
+    }
+    const tsQ = result.finalExtra.get(PARTITION_RATE_SLOT)!.value as number[];
+    const engQ = out.final_partition![0];
+    let maxQ = 0; for (let k = 0; k < K; k++) maxQ = Math.max(maxQ, Math.abs(engQ[k] - tsQ[k]));
+    const tsBL = [...result.finalHistory.tree].map((bk) => { const [a, b] = parseBranch(bk); return [a, b, result.finalHistory.branchLength.get(bk)!] as [number, number, number]; }).sort((x, y) => (x[0] - y[0]) || (x[1] - y[1]));
+    let maxBL = 0; for (let i = 0; i < tsBL.length; i++) maxBL = Math.max(maxBL, Math.abs(out.final_branch_lengths[i][2] - tsBL[i][2]));
+    const qMoved = engQ.reduce((s, v, k) => s + Math.abs(v - p[k]), 0);
+    // eslint-disable-next-line no-console
+    console.log(`[partitions-B/2] N=${N} K=${K} rate=${n82} mtMis=${mtMis} accMis=${accMis} maxHRΔ=${maxHR.toExponential(2)} maxQΔ=${maxQ.toExponential(2)} maxBLΔ=${maxBL.toExponential(2)} qMoved=${qMoved.toExponential(2)}`);
+    expect(mtMis).toBe(0); expect(accMis).toBe(0); expect(maxHR).toBe(0); expect(maxQ).toBe(0); expect(maxBL).toBe(0);
+    expect(n82).toBeGreaterThan(0); expect(qMoved).toBeGreaterThan(1e-6);
+  });
+});
+
+describe('P2 §A0-Partitions-B/3 — unlinked-GTR full chain (rate+freq+exch) == real runMCMC', () => {
+  const mod = getWasmModuleSync() as unknown as { engine_move_chain?: (...a: unknown[]) => string } | null;
+  if (!mod || typeof mod.engine_move_chain !== 'function') {
+    test.skip('WASM engine_move_chain unavailable — build with `npm run build:wasm`', () => {});
+    return;
+  }
+  const N = 50, SEED = 3407;
+  test('ungapped DNA (rate-sensitive): unlinked-GTR chain matches runMCMC (final q + π_k + ρ_k + BL bit-identical)', async () => {
+    const h0 = partRateSensitiveHistory();
+    const base: TKF92Params = { sub: dnaGtr(), indel: INDEL };
+    const ctx = buildClusterContext(h0);
+    const { labels } = parsePartition('codon', ctx.msa.length);
+    const K = Math.max(...labels) + 1;
+    const p = categoryProportions(labels, K);
+    const A = base.sub.getRepresentativeDense().getSize();
+    const { q: baseQ, pi: basePi } = qFlatAndPi(base.sub);
+    const seed = gtrParamsFromRateMatrix(base.sub);
+    const seedFreqs = Array.from({ length: K }, () => [...seed.frequencies]);
+    const seedExch = Array.from({ length: K }, () => [...seed.exchangeabilities]);
+    const rec: { moveType: string; logHR: number; accepted: boolean }[] = [];
+    const result = await runMCMC(h0, {
+      seed: SEED, numIterations: N, params: base,
+      moveWeights: { treeScale: 1, branchSlide: 1 },
+      priorTerms: [partitionRatePrior(base, { labels, model: 'unlinked-gtr', weight: 1, proposalKappa: 200, freqWeight: 1, exchWeight: 1, freqKappa: 200, exchKappa: 200 })],
+      thinning: 1, burnIn: 0, logScaleBound: 0.1, skipSampledHistoriesStorage: true,
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      onProposal: (_a: any, _b: any, _i: number, mt: string, acc: boolean, _c: any, _d: any, logHR?: number) => { rec.push({ moveType: mt, logHR: logHR ?? -Infinity, accepted: acc }); },
+    } as any);
+    const partJson = JSON.stringify({
+      labels, p, q: [...p], unlinked: true, base_q: Array.from(baseQ), base_pi: Array.from(basePi),
+      freqs: seedFreqs, exch: seedExch, delta: 1, a_freq: 1, a_exch: 1, normalize: true,
+      rate_kappa: 200, freq_kappa: 200, exch_kappa: 200, w_rate: 1, w_freq: 1, w_exch: 1,
+    });
+    const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), baseQ, basePi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', partJson)) as {
+      trace: { move_type: number; log_hr: number; accepted: boolean }[];
+      final_branch_lengths: [number, number, number][];
+      final_partition: [number[], number[], number[]] | null;
+    };
+    const mtName = (t: number) => (t === 0 ? 'treeScale' : t === 1 ? 'branchSlide' : 'termOperator');
+    let maxHR = 0, mtMis = 0, accMis = 0, n82 = 0, n83 = 0, n84 = 0;
+    for (let i = 0; i < N; i++) {
+      if (mtName(out.trace[i].move_type) !== rec[i].moveType) mtMis++;
+      if (out.trace[i].accepted !== rec[i].accepted) accMis++;
+      const ef = out.trace[i].log_hr === null ? -Infinity : out.trace[i].log_hr;
+      if (ef !== rec[i].logHR) maxHR = Math.max(maxHR, Math.abs(ef - rec[i].logHR));
+      const mt = out.trace[i].move_type;
+      if (mt === 82) n82++; else if (mt === 83) n83++; else if (mt === 84) n84++;
+    }
+    const tsQ = result.finalExtra.get(PARTITION_RATE_SLOT)!.value as number[];
+    const engQ = out.final_partition![0];
+    let maxQ = 0; for (let k = 0; k < K; k++) maxQ = Math.max(maxQ, Math.abs(engQ[k] - tsQ[k]));
+    const tsF = (result.finalExtra.get(PARTITION_FREQ_SLOT)!.value as number[]).slice(2); // drop [K,A] header
+    const tsE = (result.finalExtra.get(PARTITION_EXCH_SLOT)!.value as number[]).slice(2);
+    const engF = out.final_partition![1], engE = out.final_partition![2];
+    let maxF = 0; for (let i = 0; i < Math.max(engF.length, tsF.length); i++) maxF = Math.max(maxF, Math.abs((engF[i] ?? 0) - (tsF[i] ?? 0)));
+    let maxE = 0; for (let i = 0; i < Math.max(engE.length, tsE.length); i++) maxE = Math.max(maxE, Math.abs((engE[i] ?? 0) - (tsE[i] ?? 0)));
+    const tsBL = [...result.finalHistory.tree].map((bk) => { const [a, b] = parseBranch(bk); return [a, b, result.finalHistory.branchLength.get(bk)!] as [number, number, number]; }).sort((x, y) => (x[0] - y[0]) || (x[1] - y[1]));
+    let maxBL = 0; for (let i = 0; i < tsBL.length; i++) maxBL = Math.max(maxBL, Math.abs(out.final_branch_lengths[i][2] - tsBL[i][2]));
+    void A;
+    // eslint-disable-next-line no-console
+    console.log(`[partitions-B/3] N=${N} K=${K} rate=${n82} freq=${n83} exch=${n84} mtMis=${mtMis} accMis=${accMis} maxHRΔ=${maxHR.toExponential(2)} maxQΔ=${maxQ.toExponential(2)} maxFΔ=${maxF.toExponential(2)} maxEΔ=${maxE.toExponential(2)} maxBLΔ=${maxBL.toExponential(2)}`);
+    expect(mtMis).toBe(0); expect(accMis).toBe(0); expect(maxHR).toBe(0);
+    expect(maxQ).toBe(0); expect(maxF).toBe(0); expect(maxE).toBe(0); expect(maxBL).toBe(0);
+    expect(n82).toBeGreaterThan(0); expect(n83).toBeGreaterThan(0); expect(n84).toBeGreaterThan(0);
   });
 });
