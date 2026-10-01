@@ -1813,6 +1813,11 @@ pub fn engine_move_chain(
     // (weights + C×A frequencies + shared exchangeabilities + normalize + priors + block-move config).  Empty ⇒
     // absent (byte-identical).  Owns the substitution factor.
     cmixture_json: &str,
+    // MixDom (generalised Phylo-HMM, `--sample-mixdom`, slice 2b): the config as JSON `MixDomTermWire`
+    // (kappa_main + dom_dist + per-domain {ins/del/exch/freq/ext/frag} + leaf_names [[node,name]] + the
+    // resampleOrdering weight w_resample).  Empty ⇒ absent (byte-identical).  OWNS both likelihood factors;
+    // the resident q/pi/λ/μ/r are the DECOUPLED base.  FIXED-TOPOLOGY v1 (align + branch-length moves).
+    mixdom_json: &str,
 ) -> String {
     match serde_json::from_str::<crate::engine::HistoryData>(history_json) {
         Ok(d) => {
@@ -1838,8 +1843,9 @@ pub fn engine_move_chain(
             let cat = crate::engine::parse_cat_json(cat_json);
             let partition = crate::engine::parse_partition_json(partition_json);
             let cmixture = crate::engine::parse_cmixture_json(cmixture_json);
+            let mixdom_term = crate::engine::parse_mixdom_resident_json(mixdom_json);
             let out = crate::engine::engine_move_chain(
-                &d, q_row_major, pi, lambda, mu, r, seed, n, w_tree_scale, w_branch_slide, log_scale_bound, blp, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, max_internal_seq_len_ratio, max_seq_length, max_branch_length, w_reattach_mtm, reattach_k, pendant_sigma, attach_likelihood, w_nni, w_nnia, realign_only_when_necessary, sub, gtr, gy94, obs_table, mode2, indel_off, mixfrag, raser, mutsel, site_omega, branch_omega, branch_site_omega, mutsel_sites, cat, partition, cmixture,
+                &d, q_row_major, pi, lambda, mu, r, seed, n, w_tree_scale, w_branch_slide, log_scale_bound, blp, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, max_internal_seq_len_ratio, max_seq_length, max_branch_length, w_reattach_mtm, reattach_k, pendant_sigma, attach_likelihood, w_nni, w_nnia, realign_only_when_necessary, sub, gtr, gy94, obs_table, mode2, indel_off, mixfrag, raser, mutsel, site_omega, branch_omega, branch_site_omega, mutsel_sites, cat, partition, cmixture, mixdom_term,
             );
             serde_json::to_string(&out).unwrap_or_default()
         }
@@ -2427,6 +2433,8 @@ pub fn engine_handle_new(
     partition_json: &str,
     // C-mixture (`--sample-cmixture`): the profile-mixture config as JSON `CMixtureWire`; empty ⇒ absent.
     cmixture_json: &str,
+    // MixDom (`--sample-mixdom`, slice 2b): the `MixDomTermWire` config (domains + leaf_names + w_resample); empty ⇒ absent.
+    mixdom_json: &str,
 ) -> Option<EngineHandle> {
     let blp = if bl_prior_rate > 0.0 { Some(bl_prior_rate) } else { None };
     let indel = if indel_prior_h > 0.0 {
@@ -2450,11 +2458,12 @@ pub fn engine_handle_new(
     let cat = crate::engine::parse_cat_json(cat_json);
     let partition = crate::engine::parse_partition_json(partition_json);
     let cmixture = crate::engine::parse_cmixture_json(cmixture_json);
+    let mixdom_term = crate::engine::parse_mixdom_resident_json(mixdom_json);
     serde_json::from_str::<crate::engine::HistoryData>(history_json)
         .ok()
         .map(|d| EngineHandle {
             state: crate::engine::EngineState::new(
-                &d, q_row_major, pi, lambda, mu, r, seed, log_scale_bound, w_tree_scale, w_branch_slide, blp, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, max_internal_seq_len_ratio, max_seq_length, max_branch_length, w_reattach_mtm, reattach_k, pendant_sigma, attach_likelihood, w_nni, w_nnia, realign_only_when_necessary, sub, gtr, gy94, obs_table, mode2, indel_off, mixfrag, raser, mutsel, site_omega, branch_omega, branch_site_omega, mutsel_sites, cat, partition, cmixture,
+                &d, q_row_major, pi, lambda, mu, r, seed, log_scale_bound, w_tree_scale, w_branch_slide, blp, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, max_internal_seq_len_ratio, max_seq_length, max_branch_length, w_reattach_mtm, reattach_k, pendant_sigma, attach_likelihood, w_nni, w_nnia, realign_only_when_necessary, sub, gtr, gy94, obs_table, mode2, indel_off, mixfrag, raser, mutsel, site_omega, branch_omega, branch_site_omega, mutsel_sites, cat, partition, cmixture, mixdom_term,
             ),
         })
 }

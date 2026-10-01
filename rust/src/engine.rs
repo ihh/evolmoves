@@ -6453,6 +6453,23 @@ pub struct MixDomParamsR {
     pub f: usize,
 }
 
+/// Resident MixDom state (`--sample-mixdom`, slice 2b).  MixDom OWNS both likelihood factors via the
+/// `withIndelOrdering` seam: the target is `exp(mixdom_forward_logz_ordered(H, ψ))`, and the within-gap
+/// ordering `ψ` is a resident auxiliary (the `indel.ordering` BranchPaths slot) carried + reconciled on
+/// align moves + resampled by the `resampleOrdering` term-op.  The resident `q`/`pi` (EngineState) =
+/// `baseParams.sub` and `lambda`/`mu`/`r` = `baseParams.indel` — the DECOUPLED base that shapes the realign
+/// PROPOSAL densities + the ψ proposal; `params` (the domain mixture) scores the TARGET via the ordered
+/// forward.  FIXED-TOPOLOGY v1 (align + branch-length moves only).  `psi` stored canonical lo→hi per branch.
+pub struct MixDomResident {
+    pub params: MixDomParamsR,
+    pub leaf_names: FxHashMap<Node, String>,
+    /// ψ = the within-gap ordering, per branch, stored canonical (lo→hi).  Seeded at construction via a
+    /// whole-tree `sample_paths` in `d.edges` ARRAY order (= TS `history.tree` Set order).
+    pub psi: FxHashMap<BranchKey, Vec<u8>>,
+    /// `indel.resampleOrdering` selection weight (TS default 1); 0 ⇒ the op is absent.
+    pub w_resample: f64,
+}
+
 /// The virtual above-root edge singlet (TKF92 at ext=0): only S/I rows reachable (κ=λ/μ).  == TS
 /// `rootSingletLog`.
 fn mixdom_root_singlet_log(ins: f64, del: f64) -> [[f64; 5]; 5] {
@@ -6780,6 +6797,39 @@ pub fn parse_mixdom_json(s: &str) -> Option<MixDomParamsR> {
 /// `mixdomForwardLogZ` (bit-identical f64).
 pub fn mixdom_forward_logz_from_data(d: &HistoryData, p: &MixDomParamsR) -> f64 {
     mixdom_forward_logz(&History::from_data(d), p, &ObsTable::default())
+}
+
+/// Wire form of a MixDom TERM (slice 2b): the `MixDomParamsR` fields + the leaf NAMES (the base
+/// HistoryData wire lacks them, needed by `mixdom_column_order`'s leaf-label postorder) + the
+/// `resampleOrdering` selection weight.  `""` / empty-domains ⇒ `None` (⇒ no MixDom chain).
+#[derive(serde::Deserialize)]
+pub struct MixDomTermWire {
+    pub kappa_main: f64,
+    pub dom_dist: Vec<f64>,
+    pub domains: Vec<MixDomDomainWire>,
+    pub leaf_names: Vec<(i64, String)>,
+    pub w_resample: f64,
+}
+/// Parse the wasm MixDom-TERM JSON into a `MixDomResident` (ψ left EMPTY — `EngineState::new` seeds it
+/// at construction via the whole-tree SamplePaths).  `""`/malformed/empty-domains ⇒ `None`.
+pub fn parse_mixdom_resident_json(s: &str) -> Option<MixDomResident> {
+    if s.is_empty() {
+        return None;
+    }
+    let w: MixDomTermWire = serde_json::from_str(s).ok()?;
+    if w.domains.is_empty() {
+        return None;
+    }
+    let a = w.domains[0].freq.len();
+    let f = w.domains[0].frag.len();
+    let domains: Vec<MixDomDomainR> = w
+        .domains
+        .into_iter()
+        .map(|d| MixDomDomainR { ins_rate: d.ins_rate, del_rate: d.del_rate, exch: d.exch, freq: d.freq, ext: d.ext, frag: d.frag })
+        .collect();
+    let params = MixDomParamsR { kappa_main: w.kappa_main, dom_dist: w.dom_dist, domains, a, f };
+    let leaf_names: FxHashMap<Node, String> = w.leaf_names.into_iter().map(|(n, nm)| (n as Node, nm)).collect();
+    Some(MixDomResident { params, leaf_names, psi: FxHashMap::default(), w_resample: w.w_resample })
 }
 
 /// Value-gate entry for the ψ-ORDERED MixDom forward.  `psi_rows` = `(lo, hi, states)` canonical lo→hi;
@@ -7484,6 +7534,18 @@ fn canonical_sorted_branches(h: &History) -> Vec<BranchKey> {
     let mut bks: Vec<BranchKey> = h.tree.iter().copied().collect();
     bks.sort_unstable();
     bks
+}
+
+/// Re-orient a SMIDE state path between CANONICAL (lo→hi) storage and the anc→desc orientation a given
+/// `anc_node` implies — the engine analogue of TS `BranchPaths.get/set` (transpose when `anc_node != lo`,
+/// i.e. the ancestor is `hi`).  `transpose_smide_state_path` is its own inverse, so one fn serves both
+/// directions (canonical→anc-desc AND anc-desc→canonical).  `(lo,hi)` = `parse_branch(bk)`, `lo < hi`.
+fn orient_psi_path(path: &[u8], lo: Node, anc_node: Node) -> Vec<u8> {
+    if anc_node == lo {
+        path.to_vec()
+    } else {
+        transpose_smide_state_path(path)
+    }
 }
 
 // ── Attachment machinery (\secref{prunegraftalign}) — the uniform prune/graft attachment
@@ -9250,6 +9312,86 @@ fn align_branch_move(
     if accepted {
         *history = h_prime;
         *cur_ll = new_ll;
+    }
+    (MT_ALIGN_BRANCH, log_hr, accepted)
+}
+
+/// The MixDom alignBranch move (slice 2b): alignBranch under the `withIndelOrdering` seam, co-sampling the
+/// within-gap ordering ψ.  MixDom OWNS both likelihood factors, so the TARGET is the ordered forward
+/// `mixdom_forward_logz_ordered(H, ψ)` (carried in `cur_ll`) — NOT base TKF92.  The realign PROPOSAL stays
+/// DECOUPLED (AlignNodes / SamplePaths over the BASE generator `q`/`pi` + base λ/μ/r), and the base
+/// `logSub+logIndel` of that decoupled realign TELESCOPES against the `withIndelOrdering` `−baseOwnedLL`
+/// (the #237 subtraction), so the accept is exactly
+///   `(log_h2−log_h1) + (log_rev−log_fwd) + psiHR + (mixdom(H',ψ') − mixdom(H,ψ))`
+/// (derivation: `doc/findings/rust-port-mixdom-plan-2026-10-01.md` slice-2b).  RNG order matches TS
+/// `buildAlignProposal`: align-proposal draws (branch pick, SamplePaths fwd, AlignNodes traceback) →
+/// `reconcileOrdering` fresh draws → accept draw.  `md.psi` is read (old ψ) + updated (ψ') on accept.
+#[allow(clippy::too_many_arguments)]
+fn align_branch_move_mixdom(
+    history: &mut History, cur_ll: &mut f64, child: &mut MersenneTwister,
+    md: &mut MixDomResident, q: &[f64], pi: &[f64], mix: MixtureCfg, lambda: f64, mu: f64, r_frag: f64,
+    caps: CapCfg, table: &ObsTable,
+) -> (u8, f64, bool) {
+    const MT_ALIGN_BRANCH: u8 = 5;
+    let branches = canonical_sorted_branches(history);
+    if branches.is_empty() {
+        return (MT_ALIGN_BRANCH, f64::NEG_INFINITY, false);
+    }
+    let idx = ((child.random() * branches.len() as f64).floor() as usize).min(branches.len() - 1);
+    let (u, v) = parse_branch(branches[idx]);
+    let bk = branches[idx];
+    // Forward SamplePaths on {(u,v)} rooted at u — the align PROPOSAL's own path draw (base generator).
+    let (fwd_paths, log_fwd) = sample_paths(&mut || child.random(), &[bk], u, history, lambda, mu, r_frag);
+    let psi_uv = fwd_paths[0].1.clone();
+    if caps.proposal_seq_cap.is_finite()
+        && max_proposed_node_len(fwd_paths.iter().map(|(_, p)| p.as_slice())) as f64 > caps.proposal_seq_cap
+    {
+        return (MT_ALIGN_BRANCH, f64::NEG_INFINITY, false);
+    }
+    let (hm, hx, ell) = delete_branch(history, u, v);
+    // AlignNodes fwd/rev — the DECOUPLED base generator (q/pi, trivial mix); scores the realign proposal.
+    let (phi_mx, log_h1, _marg) = align_nodes(&hm, u, &hx, v, ell, q, pi, lambda, mu, r_frag, mix, None, table, &mut || child.random());
+    let log_h2 = log_align_nodes_prob(&hm, u, &hx, v, ell, &psi_uv, q, pi, lambda, mu, r_frag, mix, None, table);
+    let new_pairs = state_path_to_pair_align(&phi_mx);
+    let mut h_prime = history.clone();
+    h_prime.pairwise.insert(bk, new_pairs.clone());
+    let log_rev = log_sampled_paths_prob(&[bk], u, &h_prime, &[(bk, phi_mx)], lambda, mu, r_frag);
+    // ── reconcile ψ (the withIndelOrdering `onHistoryProposed`): only (u,v) changed its alignment, so it
+    //    is the SINGLE non-carried branch (seqLens unchanged by a realign).  `carried` iff the realigned
+    //    (u,v) pairs are IDENTICAL to the old (phi_mx reproduced the old alignment) — then copy ψ, no rng
+    //    (matching TS `reconcileOrdering`'s carry/resample).  Order: fresh FORWARD sample (consumes rng)
+    //    THEN the rng-free REVERSE density, as in TS reconcileOrdering.
+    let (lo, hi) = (u.min(v), u.max(v)); // = parse_branch(bk)
+    let carried = history.pairwise.get(&bk).map_or(false, |old| old == &new_pairs);
+    let (new_psi_uv, psi_hr) = if carried {
+        (md.psi.get(&bk).cloned().unwrap_or_default(), 0.0)
+    } else {
+        let new_root = canonical_root(&h_prime.tree);
+        let (drawn_uv, log_q_new) = sample_paths(&mut || child.random(), &[bk], new_root, &h_prime, lambda, mu, r_frag);
+        let new_dir = directed_topology(&h_prime.tree, new_root);
+        let new_canon = orient_psi_path(&drawn_uv[0].1, lo, anc(lo, hi, &new_dir));
+        // Reverse density of the OLD ψ(u,v) on `history` (rng-free), oriented anc→desc per the old root.
+        let old_root = canonical_root(&history.tree);
+        let old_dir = directed_topology(&history.tree, old_root);
+        let old_anc_desc = orient_psi_path(md.psi.get(&bk).map(|v| v.as_slice()).unwrap_or(&[]), lo, anc(lo, hi, &old_dir));
+        let log_q_old = log_sampled_paths_prob(&[bk], old_root, history, &[(bk, old_anc_desc)], lambda, mu, r_frag);
+        (new_canon, log_q_old - log_q_new)
+    };
+    let mut new_psi = md.psi.clone();
+    new_psi.insert(bk, new_psi_uv);
+    // Target: the ordered forward at (h_prime, ψ').  Telescoped logHR (the base logSub+logIndel of the
+    // decoupled realign cancels the owned-base subtraction ⇒ never computed here).
+    let mixdom_new = mixdom_forward_logz_ordered(&h_prime, &md.params, &new_psi, &md.leaf_names, table);
+    let mut log_hr = (log_h2 - log_h1) + (log_rev - log_fwd) + psi_hr + (mixdom_new - *cur_ll);
+    if !log_h1.is_finite() || !log_fwd.is_finite() {
+        log_hr = f64::NEG_INFINITY;
+    }
+    let accept_draw = child.random().dln();
+    let accepted = accept_draw < log_hr && respects_length_cap(&h_prime, &caps);
+    if accepted {
+        *history = h_prime;
+        *cur_ll = mixdom_new;
+        md.psi = new_psi;
     }
     (MT_ALIGN_BRANCH, log_hr, accepted)
 }
@@ -11755,6 +11897,38 @@ fn apply_score_accept(
     (new_cur, log_accept, accepted)
 }
 
+/// The MixDom (slice 2b) branch-length accept for treeScale/branchSlide: identical to
+/// [`apply_score_accept`] except the TARGET `new_ll` is the ordered forward
+/// `mixdom_forward_logz_ordered(H, ψ)` (ψ unchanged — a branch-length change does not touch homology/
+/// ordering), not base TKF92.  `hr` is the proposal Jacobian/Q-ratio; the prior delta is `engine_prior`
+/// (bl-prior only — MixDom's sub is trivial, no indel-rate prior) matching the runner's `priorLogProb`.
+#[allow(clippy::too_many_arguments)]
+fn apply_score_accept_mixdom(
+    h: &mut History, changes: &[(BranchKey, f64)], hr: f64, cur_ll: f64,
+    rng: &mut MersenneTwister, md: &MixDomResident, sub: SubModel, lambda: f64, mu: f64, r: f64,
+    bl_prior_rate: Option<f64>, caps: CapCfg, table: &ObsTable,
+) -> (f64, f64, bool) {
+    let old: Vec<(BranchKey, f64)> = changes.iter().map(|&(bk, _)| (bk, *h.branch_length.get(&bk).unwrap())).collect();
+    let cur_prior = engine_prior(h, lambda, mu, r, bl_prior_rate, None, sub, None, None);
+    for &(bk, nl) in changes {
+        h.branch_length.insert(bk, nl);
+    }
+    let new_ll = mixdom_forward_logz_ordered(h, &md.params, &md.psi, &md.leaf_names, table);
+    let new_prior = engine_prior(h, lambda, mu, r, bl_prior_rate, None, sub, None, None);
+    let log_accept = hr + (new_ll - cur_ll) + (new_prior - cur_prior);
+    let accept_draw = rng.random().dln();
+    let accepted = accept_draw < log_accept && respects_length_cap(h, &caps);
+    let new_cur = if accepted {
+        new_ll
+    } else {
+        for &(bk, ol) in &old {
+            h.branch_length.insert(bk, ol);
+        }
+        cur_ll
+    };
+    (new_cur, log_accept, accepted)
+}
+
 #[derive(Serialize)]
 pub struct MoveTraceRecord {
     /// 0 = treeScale, 1 = branchSlide, 2 = indelKappaSlide, 3 = indelRateScale, 4 = indelRSlide.
@@ -13221,6 +13395,10 @@ pub struct MoveChainOut {
     /// — for parity vs the runner's `fbd.sampledAncestors` slot.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub final_sampled_ancestors: Vec<Node>,
+    /// MixDom (slice 2b): the final resident ψ (`indel.ordering`) as `(lo, hi, canonical-path)` sorted by
+    /// branch key — for parity vs the runner's `indel.ordering` BranchPaths slot.  `None` off MixDom.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub final_psi: Option<Vec<(Node, Node, Vec<u8>)>>,
 }
 
 /// A RESIDENT engine state — `History` + RNG + model params + the current logL — kept
@@ -13365,6 +13543,13 @@ pub struct EngineState {
     /// from it (`derive_branch_lengths_into`) and the dated term-ops (nodeHeightSlide/timesScaling/
     /// rootHeightSlide/upDown/neGibbs) run; `None` ⇒ Mode-1 (byte-identical to the pre-Mode-2 engine).
     mode2: Option<Mode2State>,
+    /// MixDom (`--sample-mixdom`): the generalised Phylo-HMM that OWNS both likelihood factors via the
+    /// `withIndelOrdering` seam.  `Some` ⇒ `cur_ll` carries `mixdom_forward_logz_ordered(H, ψ)` (NOT base
+    /// TKF92), the resident `q`/`pi`/`lambda`/`mu`/`r` are the DECOUPLED base that shapes the realign +
+    /// ψ PROPOSALS, the align moves apply the ordering reconcile + the telescoped target, and the
+    /// `resampleOrdering` term-op (axis 88) resamples ψ.  FIXED-TOPOLOGY v1 (align + branch-length moves);
+    /// topology refused in `new`.  `None` ⇒ pre-MixDom (byte-identical).
+    mixdom_term: Option<MixDomResident>,
 }
 
 impl EngineState {
@@ -13390,9 +13575,10 @@ impl EngineState {
         cat: Option<CatResident>,
         partition: Option<PartitionResident>,
         cmixture: Option<CMixtureResident>,
+        mut mixdom_term: Option<MixDomResident>,
     ) -> Self {
-        let n_sub_owners = [gtr.is_some(), gy94.is_some(), raser.is_some(), mutsel.is_some(), site_omega.is_some(), branch_omega.is_some(), branch_site_omega.is_some(), mutsel_sites.is_some(), cat.is_some(), partition.is_some(), cmixture.is_some()].iter().filter(|&&b| b).count();
-        assert!(n_sub_owners <= 1, "engine: gtr / gy94 / raser / mutsel / site_omega / branch_omega / branch_site_omega / mutsel_sites / cat / partition / cmixture are mutually exclusive (all own the substitution generator)");
+        let n_sub_owners = [gtr.is_some(), gy94.is_some(), raser.is_some(), mutsel.is_some(), site_omega.is_some(), branch_omega.is_some(), branch_site_omega.is_some(), mutsel_sites.is_some(), cat.is_some(), partition.is_some(), cmixture.is_some(), mixdom_term.is_some()].iter().filter(|&&b| b).count();
+        assert!(n_sub_owners <= 1, "engine: gtr / gy94 / raser / mutsel / site_omega / branch_omega / branch_site_omega / mutsel_sites / cat / partition / cmixture / mixdom are mutually exclusive (all own the substitution generator)");
         if branch_site_omega.is_some() {
             // branch-site-ω is FIXED-alignment (z is column-keyed) AND FIXED-topology (fg_set is topology-keyed)
             // ⇒ align/topology moves (incl. Mode-2 dated-topology) are refused (loud); sub.mix must be trivial
@@ -13520,6 +13706,32 @@ impl EngineState {
             );
             assert!(sub.mix.is_trivial(), "engine: C-mixture owns the substitution factor — sub.mix must be trivial (the profile mixture IS the model, not a folded +Γ)");
         }
+        if mixdom_term.is_some() {
+            // MixDom (slice 2b) OWNS BOTH factors via the withIndelOrdering seam and — UNLIKE every other
+            // §A0 plugin — ALLOWS alignment moves (that is the point: alignBranch/alignNode/alignSubtree
+            // co-sample the MSA + ψ).  It is FIXED-TOPOLOGY v1: a topology change creates/destroys branches,
+            // whose ψ needs the full reconcile over the proposed-vs-old branch sets (the align-move reconcile
+            // here handles only the one realigned branch); topology MixDom is a later slice.  So topology +
+            // Mode-2 dated-topology are refused (loud).  sub.mix trivial (MixDom carries its own domain
+            // mixture); it owns the indel factor so indel_off / mixfrag / base-indel-sampling are refused.
+            let m2_dated_topo = mode2.as_ref().map_or(false, |m| m.w_time_valid_slide > 0.0 || m.w_time_valid_slide_mtm > 0.0);
+            assert!(
+                w_prune_graft == 0.0 && w_reattach_mtm == 0.0 && w_nni == 0.0 && w_nnia == 0.0 && !m2_dated_topo,
+                "engine: MixDom is FIXED-TOPOLOGY v1 — topology moves (pruneGraft/reattachMtm/nni/nniAlign + Mode-2 dated-topology) are not wired (a topology change needs the full ψ reconcile over created/destroyed branches). Use treeScale/branchSlide + alignBranch + resampleOrdering."
+            );
+            // Slice 2b wires the MixDom hook (ψ reconcile + telescoped ordered target) for alignBranch ONLY
+            // (one realigned branch ⇒ no reconcile Set-order hazard).  alignNode/alignSubtree realign MULTIPLE
+            // branches ⇒ their reconcile re-introduces the order hazard — DEFERRED-BY-NAME (a follow-up slice).
+            // Refused LOUD (else they'd dispatch the non-MixDom align variant, silently scoring base TKF + not
+            // reconciling ψ — a wrong result).
+            assert!(
+                w_align_node == 0.0 && w_align_subtree == 0.0,
+                "engine: MixDom × alignNode/alignSubtree not yet wired (multi-branch ψ reconcile + Set-order hazard) — deferred-by-name (rust-port-mixdom-plan slice 2b). Use alignBranch + treeScale/branchSlide + resampleOrdering."
+            );
+            assert!(sub.mix.is_trivial(), "engine: MixDom owns both likelihood factors and carries its own per-domain mixture — sub.mix must be trivial (no folded +Γ/+I).");
+            assert!(!indel_off && mixfrag.is_none() && indel.is_none(), "engine: MixDom owns the indel factor — indel_off / mixfrag / base-indel-sampling are incompatible (the per-domain TKF91 indel is in the ordered forward).");
+            assert!(mode2.is_none(), "engine: MixDom × Mode-2 (dated time-tree) is not wired — deferred-by-name.");
+        }
         let mut history = History::from_data(d);
         // Mode-2 (dated): branch lengths are DERIVED from node ages × clock rates (the source of
         // truth), overwriting the (redundant) input branch_length so cur_ll + every move score the
@@ -13552,11 +13764,35 @@ impl EngineState {
                 (None, None) => (q_row_major.to_vec(), pi.to_vec()),
             }
         };
+        // rng created HERE (not in the struct literal): a MixDom chain seeds its ψ auxiliary at
+        // construction (consuming chain rng), matching TS runMCMC's `sampleInitial` so the engine stays in
+        // rng-lockstep for the move loop.  For a non-MixDom chain rng is NOT consumed before `Self` ⇒
+        // byte-identical to the prior `rng: MersenneTwister::new(seed)`.
+        let mut rng = MersenneTwister::new(seed);
+        // MixDom ψ seed — a whole-tree SamplePaths over `d.edges` ARRAY order (= TS `history.tree` Set
+        // order, which `serializeHistory` emits + TS `sampleOrdering` iterates).  The per-branch traceback
+        // consumes a VARIABLE number of draws, so the branch ORDER — not just the final stream position —
+        // must match TS, else the sampled ψ values diverge.  Stored CANONICAL (lo→hi), like TS BranchPaths.
+        if let Some(md) = &mut mixdom_term {
+            let root = canonical_root(&history.tree);
+            let dir = directed_topology(&history.tree, root);
+            let order: Vec<BranchKey> = d.edges.iter().map(|e| make_branch_key(e[0], e[1])).collect();
+            let (drawn, _lp) = sample_paths(&mut || rng.random(), &order, root, &history, lambda, mu, r);
+            let mut psi: FxHashMap<BranchKey, Vec<u8>> = FxHashMap::default();
+            for (bk, ad) in drawn {
+                let (lo, hi) = parse_branch(bk);
+                psi.insert(bk, orient_psi_path(&ad, lo, anc(lo, hi, &dir)));
+            }
+            md.psi = psi;
+        }
         // cur_ll carries the LIKELIHOOD only (the runner's `currentLL`); the prior is recomputed per move.
-        // The initial cur_ll uses the resident IndelFactor — MixFrag ⇒ Override, Electric Monk ⇒
-        // ConstantZero (logIndel ≡ 0), else base TKF92 Rates.  Scoped so init_indel's borrow of `mixfrag`
-        // ends before `mixfrag` is moved into the struct below.
-        let cur_ll = {
+        // MixDom ⇒ the ORDERED forward `mixdom_forward_logz_ordered(H, ψ)` (owns both factors).  Else the
+        // initial cur_ll uses the resident IndelFactor — MixFrag ⇒ Override, Electric Monk ⇒ ConstantZero
+        // (logIndel ≡ 0), else base TKF92 Rates.  Scoped so init_indel's borrow of `mixfrag` ends before
+        // `mixfrag` is moved into the struct below.
+        let cur_ll = if let Some(md) = &mixdom_term {
+            mixdom_forward_logz_ordered(&history, &md.params, &md.psi, &md.leaf_names, &obs_table)
+        } else {
             let init_indel = if let Some(mf) = &mixfrag {
                 IndelFactor::Override { lambda, mu, mixture: mf }
             } else if indel_off {
@@ -13570,7 +13806,7 @@ impl EngineState {
         let caps = CapCfg::from_initial(&history, max_internal_seq_len_ratio, max_seq_length, max_branch_length);
         EngineState {
             history,
-            rng: MersenneTwister::new(seed),
+            rng,
             q: q_res,
             pi: pi_res,
             // The attach scorer's base generator = the INPUT params.sub (what TS's
@@ -13618,6 +13854,7 @@ impl EngineState {
             cmixture,
             obs_table,
             mode2,
+            mixdom_term,
         }
     }
 
@@ -13831,7 +14068,7 @@ impl EngineState {
     /// indel slides read the per-axis adaptive `indel_sigma`; [`Self::step`] does the window/adapt.
     fn run_move(&mut self) -> (u8, f64, bool) {
         let EngineState {
-            history, rng, q, pi, scorer_q, scorer_pi, lambda, mu, r, cur_ll, log_scale_bound, w_tree_scale, w_branch_slide, bl_prior_rate, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, w_reattach_mtm, reattach_k, pendant_sigma, attach_likelihood, w_nni, w_nnia, realign_only_when_necessary, indel_off, mixfrag, caps, indel_sigma, iter: _, indel_window: _, sub, gtr, gy94, raser, mutsel, site_omega, branch_omega, branch_site_omega, mutsel_sites, cat, partition, cmixture, obs_table, mode2,
+            history, rng, q, pi, scorer_q, scorer_pi, lambda, mu, r, cur_ll, log_scale_bound, w_tree_scale, w_branch_slide, bl_prior_rate, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, w_reattach_mtm, reattach_k, pendant_sigma, attach_likelihood, w_nni, w_nnia, realign_only_when_necessary, indel_off, mixfrag, caps, indel_sigma, iter: _, indel_window: _, sub, gtr, gy94, raser, mutsel, site_omega, branch_omega, branch_site_omega, mutsel_sites, cat, partition, cmixture, obs_table, mode2, mixdom_term,
         } = self;
         let caps = *caps;
         let (reattach_k, pendant_sigma) = (*reattach_k, *pendant_sigma);
@@ -13923,6 +14160,10 @@ impl EngineState {
             Some(rs) => (true, rs.w_weight, rs.w_profile, rs.w_exch),
             None => (false, 0.0, 0.0, 0.0),
         };
+        // MixDom (`--sample-mixdom`) resampleOrdering term-op (axis 88) — the ONLY term-op of a MixDom
+        // chain (the mixdomOrderedTarget term).  0 ⇒ absent.  The align/branch-length arms are handled
+        // in-line (MixDom variants) in the core-move dispatch below.
+        let w_resample = mixdom_term.as_ref().map_or(0.0, |md| md.w_resample);
         // The active substitution-OWNER prior term NOT already in engine_prior (site-ω / branch-ω / mutsel /
         // raser; GY94 & GTR ride in engine_prior).  CONSTANT under a branch-length move ⇒ threaded into
         // apply_score_accept's cur/new prior so it cancels the runner's full-sumPrior diff bit-exactly
@@ -13999,7 +14240,7 @@ impl EngineState {
         // first, then alignBranch (wAB), alignNode (wAN), pruneGraft (wPG), treeScale (wTS), branchSlide
         // (wBS), reattachMtm (wSPM — after wBS per the runner's selectMove), term-ops (indel κ/rate/r,
         // then the +I pInvSlide + +Γ alphaSlide, then GTR exch/freq, then GY94 ω/κ, in term-declaration order).
-        let total = *w_align_subtree + *w_align_branch + *w_align_node + *w_prune_graft + w_nnia + w_nni + *w_tree_scale + *w_branch_slide + *w_reattach_mtm + w_kappa + w_rate + w_r + w_pinv + w_alpha + w_exch + w_freq + w_omega + w_kappa_gy + w_nu_r + w_alpha_r + w_fit_m + w_kappa_m + w_reassign_so + w_weight_so + w_bo * (c_bo as f64) + w_reassign_bs + w_weight_bs + w_omega0_bs + w_omega2_bs + w_reassign_ms + w_weight_ms + w_fitness_ms + w_reassign_cat + w_alpha_cat + w_profile_cat + (if cat_is_gtr { w_rho_cat } else { 0.0 }) + w_rate_part + (if part_unlinked { w_freq_part + w_exch_part } else { 0.0 }) + (if has_cmix { w_weight_cm + w_profile_cm + w_exch_cm } else { 0.0 }) + m2_tree_prior_w + m2_node_height + m2_times_scaling + m2_root_height + m2_up_down + m2_clock_slide + m2_clock_swap + m2_tip_date + m2_tvsm + m2_tvs;
+        let total = *w_align_subtree + *w_align_branch + *w_align_node + *w_prune_graft + w_nnia + w_nni + *w_tree_scale + *w_branch_slide + *w_reattach_mtm + w_kappa + w_rate + w_r + w_pinv + w_alpha + w_exch + w_freq + w_omega + w_kappa_gy + w_nu_r + w_alpha_r + w_fit_m + w_kappa_m + w_reassign_so + w_weight_so + w_bo * (c_bo as f64) + w_reassign_bs + w_weight_bs + w_omega0_bs + w_omega2_bs + w_reassign_ms + w_weight_ms + w_fitness_ms + w_reassign_cat + w_alpha_cat + w_profile_cat + (if cat_is_gtr { w_rho_cat } else { 0.0 }) + w_rate_part + (if part_unlinked { w_freq_part + w_exch_part } else { 0.0 }) + (if has_cmix { w_weight_cm + w_profile_cm + w_exch_cm } else { 0.0 }) + w_resample + m2_tree_prior_w + m2_node_height + m2_times_scaling + m2_root_height + m2_up_down + m2_clock_slide + m2_clock_swap + m2_tip_date + m2_tvsm + m2_tvs;
         let sel = rng.random() * total;
         let mut acc_w = *w_align_subtree;
         if sel < acc_w {
@@ -14012,6 +14253,10 @@ impl EngineState {
             // alignBranch: fork the move rng from the chain rng (1 chain draw), then run the move.
             let seed = (rng.random() * 4294967296.0).floor() as u32;
             let mut child = MersenneTwister::new(seed);
+            // MixDom (slice 2b): the ordering-coupled alignBranch (ψ reconcile + telescoped ordered target).
+            if let Some(md) = mixdom_term.as_mut() {
+                return align_branch_move_mixdom(history, cur_ll, &mut child, md, q, pi, sub_snap.mix, *lambda, *mu, *r, caps, obs_table);
+            }
             return align_branch_move(history, cur_ll, &mut child, q, pi, prop_q, prop_pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, caps, obs_table, &indel_factor);
         }
         acc_w += *w_align_node;
@@ -14046,6 +14291,12 @@ impl EngineState {
         acc_w += *w_tree_scale;
         if sel < acc_w {
             let (changes, hr) = tree_scale(history, rng, *log_scale_bound);
+            // MixDom (slice 2b): the ordered forward is the target (ψ unchanged by a bl move).
+            if let Some(md) = mixdom_term.as_ref() {
+                let (nc, la, acc) = apply_score_accept_mixdom(history, &changes, hr, *cur_ll, rng, md, sub_snap, *lambda, *mu, *r, *bl_prior_rate, caps, obs_table);
+                *cur_ll = nc;
+                return (0, la, acc);
+            }
             let ga = gtr.as_ref().map(|gm| (gm.exch.as_slice(), gm.freq.as_slice(), gm.a_rho, gm.b_rho, gm.a_pi));
             let (nc, la, acc) = apply_score_accept(history, &changes, hr, *cur_ll, rng, q, pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, ga, gy94_args, caps, obs_table, &indel_factor, site_omega.as_ref(), branch_omega.as_ref(), branch_site_omega.as_ref(), mutsel_sites.as_ref(), cat.as_ref(), partition.as_ref(), cmixture.as_ref(), owner_prior);
             *cur_ll = nc;
@@ -14056,6 +14307,12 @@ impl EngineState {
             return match branch_slide(history, rng) {
                 Some((bk_ij, nv_ij, bk_jk, nv_jk)) => {
                     let changes = [(bk_ij, nv_ij), (bk_jk, nv_jk)];
+                    // MixDom (slice 2b): the ordered forward is the target (ψ unchanged by a bl move).
+                    if let Some(md) = mixdom_term.as_ref() {
+                        let (nc, la, a) = apply_score_accept_mixdom(history, &changes, 0.0, *cur_ll, rng, md, sub_snap, *lambda, *mu, *r, *bl_prior_rate, caps, obs_table);
+                        *cur_ll = nc;
+                        return (1, la, a);
+                    }
                     let ga = gtr.as_ref().map(|gm| (gm.exch.as_slice(), gm.freq.as_slice(), gm.a_rho, gm.b_rho, gm.a_pi));
                     let (nc, la, a) = apply_score_accept(history, &changes, 0.0, *cur_ll, rng, q, pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, ga, gy94_args, caps, obs_table, &indel_factor, site_omega.as_ref(), branch_omega.as_ref(), branch_site_omega.as_ref(), mutsel_sites.as_ref(), cat.as_ref(), partition.as_ref(), cmixture.as_ref(), owner_prior);
                     *cur_ll = nc;
@@ -14188,6 +14445,10 @@ impl EngineState {
             term_axes.push((85, w_weight_cm));
             term_axes.push((86, w_profile_cm));
             term_axes.push((87, w_exch_cm));
+        }
+        if w_resample > 0.0 {
+            // MixDom resampleOrdering(88) — the mixdomOrderedTarget's sole term-op (an ψ independence sampler).
+            term_axes.push((88, w_resample));
         }
         if let Some(m2) = mode2.as_ref() {
             // Mode-2 dated term-ops, priorTerms order [treePrior, clock, timeTreeMovesTerm,
@@ -15112,6 +15373,45 @@ impl EngineState {
                 }
                 (87, log_accept, accepted)
             }
+            88 => {
+                // MixDom resampleOrdering (indelOrderingTerm's `resampleOrdering`, kind mh): an ψ
+                // INDEPENDENCE sampler on ONE branch.  Chain-rng order = TS `proposeResampleBranch`:
+                // branch pick (1 rng, canonical-sorted) → `logQold = log_sampled_paths_prob({bk})`
+                // (rng-FREE, FIRST) → `SamplePaths({bk})` (rng) → accept draw.  opLogHR = logQold −
+                // logQnew; accept = op + (mixdom(H,ψ') − mixdom(H,ψ)) (the indelOrderingTerm prior is 0 ⇒
+                // no prior delta — matching the runner's `priorDelta=0`).  ψ stored CANONICAL (lo→hi).
+                let md = mixdom_term.as_mut().unwrap();
+                let branches = canonical_sorted_branches(history);
+                if branches.is_empty() {
+                    (88, f64::NEG_INFINITY, false)
+                } else {
+                    let root = canonical_root(&history.tree);
+                    let dir = directed_topology(&history.tree, root);
+                    let idx = ((rng.random() * branches.len() as f64).floor() as usize).min(branches.len() - 1);
+                    let bk = branches[idx];
+                    let (lo, hi) = parse_branch(bk);
+                    let anc_node = anc(lo, hi, &dir);
+                    // Reverse density of the CURRENT ψ(bk) (rng-free, FIRST), oriented anc→desc per the root.
+                    let old_anc_desc = orient_psi_path(md.psi.get(&bk).map(|v| v.as_slice()).unwrap_or(&[]), lo, anc_node);
+                    let log_q_old = log_sampled_paths_prob(&[bk], root, history, &[(bk, old_anc_desc)], *lambda, *mu, *r);
+                    // Forward: fresh ψ'(bk) draw + its density (consumes rng).
+                    let (drawn, log_q_new) = sample_paths(&mut || rng.random(), &[bk], root, history, *lambda, *mu, *r);
+                    let new_canon = orient_psi_path(&drawn[0].1, lo, anc_node);
+                    let mut new_psi = md.psi.clone();
+                    new_psi.insert(bk, new_canon);
+                    let new_ll = mixdom_forward_logz_ordered(history, &md.params, &new_psi, &md.leaf_names, obs_table);
+                    let log_accept = (log_q_old - log_q_new) + (new_ll - *cur_ll);
+                    let ad = rng.random().dln();
+                    // History structurally unchanged (ψ only) ⇒ respects_length_cap is the current state's
+                    // (always true in a valid chain), kept for parity with the other term-op arms.
+                    let accepted = ad < log_accept && respects_length_cap(history, &caps);
+                    if accepted {
+                        md.psi = new_psi;
+                        *cur_ll = new_ll;
+                    }
+                    (88, log_accept, accepted)
+                }
+            }
             18 => {
                 // coalescent.NeGibbs (ts/timetree/coalescent.ts NeGibbsOperator): kind:'gibbs' — draws
                 // x = 1/Ne ~ Gamma(N, S+neHyperRate) (Erlang) then Ne = 1/x, accepts DETERMINISTICALLY
@@ -15960,7 +16260,7 @@ impl EngineState {
                 }
                 (58, log_accept, accepted)
             }
-            _ => unreachable!("term-op axis must be 2/3/4 (indel), 12/13 (+I/+Γ), 14/15 (GTR exch/freq), 16/17 (GY94 ω/κ), 18-24 (Mode-2 dated coalescent/UCLN), 25 (Yule λ), 27/28 (growth-exp Ne0/g), 29/30 (growth-logistic N0/K), 31/32 (crBD/FBD d/ε), 33 (FBD ψ), 34 (tip-date), 35/36/37 (BDSKY R_e/δ/s), 38/39/40/41 (BDSIR R0/δ/s/N), 42/43/44/45 (PhyDyn R0/γ/origin/N), 46/47/48 (EpiInf R_e/δ/s), 49-53 (BDMM Re/δ/s/mig/originFreq), 56 (FBD SA toggle), or 57/58 (MASCO Ne/mig slide)"),
+            _ => unreachable!("term-op axis must be 2/3/4 (indel), 12/13 (+I/+Γ), 14/15 (GTR exch/freq), 16/17 (GY94 ω/κ), 18-24 (Mode-2 dated coalescent/UCLN), 25 (Yule λ), 27/28 (growth-exp Ne0/g), 29/30 (growth-logistic N0/K), 31/32 (crBD/FBD d/ε), 33 (FBD ψ), 34 (tip-date), 35/36/37 (BDSKY R_e/δ/s), 38/39/40/41 (BDSIR R0/δ/s/N), 42/43/44/45 (PhyDyn R0/γ/origin/N), 46/47/48 (EpiInf R_e/δ/s), 49-53 (BDMM Re/δ/s/mig/originFreq), 56 (FBD SA toggle), 57/58 (MASCO Ne/mig slide), or 88 (MixDom resampleOrdering)"),
         }
     }
 
@@ -16010,8 +16310,9 @@ pub fn engine_move_chain(
     cat: Option<CatResident>,
     partition: Option<PartitionResident>,
     cmixture: Option<CMixtureResident>,
+    mixdom_term: Option<MixDomResident>,
 ) -> MoveChainOut {
-    let mut s = EngineState::new(d, q_row_major, pi, lambda, mu, r, seed, log_scale_bound, w_tree_scale, w_branch_slide, bl_prior_rate, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, max_internal_seq_len_ratio, max_seq_length, max_branch_length, w_reattach_mtm, reattach_k, pendant_sigma, attach_likelihood, w_nni, w_nnia, realign_only_when_necessary, sub, gtr, gy94, obs_table, mode2, indel_off, mixfrag, raser, mutsel, site_omega, branch_omega, branch_site_omega, mutsel_sites, cat, partition, cmixture);
+    let mut s = EngineState::new(d, q_row_major, pi, lambda, mu, r, seed, log_scale_bound, w_tree_scale, w_branch_slide, bl_prior_rate, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, max_internal_seq_len_ratio, max_seq_length, max_branch_length, w_reattach_mtm, reattach_k, pendant_sigma, attach_likelihood, w_nni, w_nnia, realign_only_when_necessary, sub, gtr, gy94, obs_table, mode2, indel_off, mixfrag, raser, mutsel, site_omega, branch_omega, branch_site_omega, mutsel_sites, cat, partition, cmixture, mixdom_term);
     let mut trace = Vec::with_capacity(n);
     for _ in 0..n {
         let (move_type, log_hr, accepted) = s.step();
@@ -16081,7 +16382,12 @@ pub fn engine_move_chain(
         Some(m2) => { let mut v: Vec<Node> = m2.sampled_ancestors.iter().copied().collect(); v.sort_unstable(); v }
         None => Vec::new(),
     };
-    MoveChainOut { trace, final_branch_lengths: s.branch_lengths_sorted(), final_indel_rates: [s.lambda, s.mu, s.r], final_pairwise, final_sub_mix: [s.sub.mix.p_inv, s.sub.mix.gamma_alpha], final_gtr, final_gy94, final_raser, final_mutsel, final_site_omega, final_branch_omega, final_branch_site_omega, final_mutsel_sites, final_cat, final_partition, final_cmixture, final_seqs, final_edges, final_node_times, final_clock_rates, final_ne, final_tree_prior_params, final_sampled_ancestors }
+    let final_psi = s.mixdom_term.as_ref().map(|md| {
+        let mut rows: Vec<(Node, Node, Vec<u8>)> = md.psi.iter().map(|(&bk, p)| { let (lo, hi) = parse_branch(bk); (lo, hi, p.clone()) }).collect();
+        rows.sort_unstable_by_key(|&(a, b, _)| (a, b));
+        rows
+    });
+    MoveChainOut { trace, final_branch_lengths: s.branch_lengths_sorted(), final_indel_rates: [s.lambda, s.mu, s.r], final_pairwise, final_sub_mix: [s.sub.mix.p_inv, s.sub.mix.gamma_alpha], final_gtr, final_gy94, final_raser, final_mutsel, final_site_omega, final_branch_omega, final_branch_site_omega, final_mutsel_sites, final_cat, final_partition, final_cmixture, final_seqs, final_edges, final_node_times, final_clock_rates, final_ne, final_tree_prior_params, final_sampled_ancestors, final_psi }
 }
 
 #[cfg(test)]
@@ -16287,7 +16593,7 @@ mod tests {
             }
         }
         let pi = vec![0.25; a];
-        let out = engine_move_chain(&d, &q, &pi, 0.05, 0.06, 0.4, 999, 200, 1.0, 1.0, 0.1, None, None, 0.0, 0.0, 0.0, 0.5, 0.0, f64::INFINITY, f64::INFINITY, f64::INFINITY, 0.0, 4, 1.0, None, 0.0, 0.0, true, SubModel::none(), None, None, ObsTable::default(), None, false, None, None, None, None, None, None, None, None, None, None);
+        let out = engine_move_chain(&d, &q, &pi, 0.05, 0.06, 0.4, 999, 200, 1.0, 1.0, 0.1, None, None, 0.0, 0.0, 0.0, 0.5, 0.0, f64::INFINITY, f64::INFINITY, f64::INFINITY, 0.0, 4, 1.0, None, 0.0, 0.0, true, SubModel::none(), None, None, ObsTable::default(), None, false, None, None, None, None, None, None, None, None, None, None, None);
         assert_eq!(out.trace.len(), 200);
         let n_acc = out.trace.iter().filter(|t| t.accepted).count();
         assert!(n_acc > 0 && n_acc < 200, "trajectory should accept AND reject (got {n_acc}/200)");
@@ -16301,7 +16607,7 @@ mod tests {
         // With an Exp(rate) per-branch length prior the chain still runs a valid native
         // trajectory (the prior shortens branches ⇒ a different accept path), and the
         // prior term is exactly `Σ_b [ln(rate) − rate·ℓ_b]`.
-        let out_bl = engine_move_chain(&d, &q, &pi, 0.05, 0.06, 0.4, 999, 200, 1.0, 1.0, 0.1, Some(10.0), None, 0.0, 0.0, 0.0, 0.5, 0.0, f64::INFINITY, f64::INFINITY, f64::INFINITY, 0.0, 4, 1.0, None, 0.0, 0.0, true, SubModel::none(), None, None, ObsTable::default(), None, false, None, None, None, None, None, None, None, None, None, None);
+        let out_bl = engine_move_chain(&d, &q, &pi, 0.05, 0.06, 0.4, 999, 200, 1.0, 1.0, 0.1, Some(10.0), None, 0.0, 0.0, 0.0, 0.5, 0.0, f64::INFINITY, f64::INFINITY, f64::INFINITY, 0.0, 4, 1.0, None, 0.0, 0.0, true, SubModel::none(), None, None, ObsTable::default(), None, false, None, None, None, None, None, None, None, None, None, None, None);
         let n_acc_bl = out_bl.trace.iter().filter(|t| t.accepted).count();
         assert!(n_acc_bl > 0 && n_acc_bl < 200, "bl-prior trajectory degenerate ({n_acc_bl}/200)");
         for &(_, _, l) in &out_bl.final_branch_lengths {
@@ -16341,7 +16647,7 @@ mod tests {
         let pi = vec![0.25; a];
         let indel = Some(IndelMoveCfg { h: 1.0, w_kappa: 1.0, w_rate: 1.0, w_r: 1.0 });
         // λ<μ start (κ=0.8), so the prior support is satisfied at init.
-        let out = engine_move_chain(&d, &q, &pi, 0.08, 0.10, 0.4, 314, 300, 1.0, 1.0, 0.1, None, indel, 0.0, 0.0, 0.0, 0.5, 0.0, f64::INFINITY, f64::INFINITY, f64::INFINITY, 0.0, 4, 1.0, None, 0.0, 0.0, true, SubModel::none(), None, None, ObsTable::default(), None, false, None, None, None, None, None, None, None, None, None, None);
+        let out = engine_move_chain(&d, &q, &pi, 0.08, 0.10, 0.4, 314, 300, 1.0, 1.0, 0.1, None, indel, 0.0, 0.0, 0.0, 0.5, 0.0, f64::INFINITY, f64::INFINITY, f64::INFINITY, 0.0, 4, 1.0, None, 0.0, 0.0, true, SubModel::none(), None, None, ObsTable::default(), None, false, None, None, None, None, None, None, None, None, None, None, None);
         assert_eq!(out.trace.len(), 300);
         // all five move types are reachable; the three indel axes actually fired.
         for mt in [2u8, 3, 4] {
@@ -16388,7 +16694,7 @@ mod tests {
         }
         let pi = vec![0.25; a];
         // w_align_branch = 1, all other move weights 0 ⇒ every step is alignBranch.
-        let out = engine_move_chain(&d, &q, &pi, 0.05, 0.06, 0.4, 424242, 150, 0.0, 0.0, 0.1, None, None, 1.0, 0.0, 0.0, 0.5, 0.0, f64::INFINITY, f64::INFINITY, f64::INFINITY, 0.0, 4, 1.0, None, 0.0, 0.0, true, SubModel::none(), None, None, ObsTable::default(), None, false, None, None, None, None, None, None, None, None, None, None);
+        let out = engine_move_chain(&d, &q, &pi, 0.05, 0.06, 0.4, 424242, 150, 0.0, 0.0, 0.1, None, None, 1.0, 0.0, 0.0, 0.5, 0.0, f64::INFINITY, f64::INFINITY, f64::INFINITY, 0.0, 4, 1.0, None, 0.0, 0.0, true, SubModel::none(), None, None, ObsTable::default(), None, false, None, None, None, None, None, None, None, None, None, None, None);
         assert_eq!(out.trace.len(), 150);
         assert!(out.trace.iter().all(|t| t.move_type == 5), "not all alignBranch");
         let n_acc = out.trace.iter().filter(|t| t.accepted).count();
