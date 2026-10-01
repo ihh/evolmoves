@@ -1,0 +1,254 @@
+//! Newick tree parsing — the first increment of the native I/O layer (rust-port §I5 / task #71).
+//!
+//! A FAITHFUL port of `ts/tree.ts parseNewick`: a single-pass stack scanner that assigns node ids in
+//! first-APPEARANCE order (leaves left-to-right, internal nodes when their `)` closes), names unnamed
+//! internal nodes `*1`, `*2`, … in closing order, and reads `:length` with JS-`parseFloat` semantics for
+//! well-formed tokens.  Produces the same `(Tree, branch-lengths, node-names-by-id)` triple the TS parser
+//! does; the parse-parity gate compares the decoded `(lo,hi)` branches + per-branch lengths + the
+//! name-by-id array (the u64 BranchKey packing differs from TS's JS-number packing but decodes identically).
+//!
+//! DEFERRED-BY-NAME: JS `parseFloat`'s leniency on MALFORMED length tokens (it truncates at the first
+//! invalid char, e.g. `"1.5x"` → `1.5`) — this port parses the whole token as `f64` (well-formed Newick
+//! is bit-identical; malformed-length tolerance is a separate increment).
+
+use crate::tree::{make_branch_key, BranchKey, Node, Tree};
+use rustc_hash::FxHashMap;
+
+/// The parsed Newick: the branch set, per-branch lengths (absent ⇒ no `:length` given), and the
+/// node name indexed by node id (first-appearance order), mirroring TS `parseNewick`'s return.
+pub struct ParsedNewick {
+    pub tree: Tree,
+    pub branch_lengths: FxHashMap<BranchKey, f64>,
+    pub node_names: Vec<String>,
+}
+
+/// Port of `ts/tree.ts parseNewick`.
+pub fn parse_newick(newick: &str) -> ParsedNewick {
+    let chars: Vec<char> = newick.chars().collect();
+    let mut pos = 0usize;
+    let mut node_id: Node = 0;
+    let mut name_to_id: FxHashMap<String, Node> = FxHashMap::default();
+    let mut id_to_name: Vec<String> = Vec::new();
+    let mut unnamed_internal = 0u32;
+
+    // NodeInfo per id: (parent, length-to-parent).  `None` parent ⇒ unset/root.
+    #[derive(Clone)]
+    struct NodeInfo {
+        id: Node,
+        parent: Option<Node>,
+        length: Option<f64>,
+        set: bool,
+    }
+    let mut nodes: Vec<NodeInfo> = Vec::new();
+    let ensure = |nodes: &mut Vec<NodeInfo>, id: Node| {
+        let idx = id as usize;
+        if idx >= nodes.len() {
+            nodes.resize(
+                idx + 1,
+                NodeInfo { id: 0, parent: None, length: None, set: false },
+            );
+        }
+    };
+
+    // Stack entry mirrors TS { id, length }; id == -1 is the group-open marker.
+    #[derive(Clone)]
+    struct StackEntry {
+        id: i64,
+        length: Option<f64>,
+    }
+    let mut stack: Vec<StackEntry> = Vec::new();
+
+    // Tokenizer — port of the inner `nextToken()`.  Returns the token string (single delimiter char or a
+    // name run), or None at end-of-input.  Whitespace is skipped between tokens (matches JS `/[\s]/`).
+    fn is_ws(c: char) -> bool {
+        // JS `\s`: space, tab, \n, \r, \f, \v, plus Unicode spaces +   etc.  Newick inputs use the
+        // ASCII set; match `char::is_whitespace()` which covers the ASCII cases identically.
+        c.is_whitespace()
+    }
+    fn is_delim(c: char) -> bool {
+        matches!(c, '(' | ')' | ',' | ':' | ';')
+    }
+    fn next_token(chars: &[char], pos: &mut usize) -> Option<String> {
+        while *pos < chars.len() && is_ws(chars[*pos]) {
+            *pos += 1;
+        }
+        if *pos >= chars.len() {
+            return None;
+        }
+        let c = chars[*pos];
+        if is_delim(c) {
+            *pos += 1;
+            return Some(c.to_string());
+        }
+        let mut s = String::new();
+        while *pos < chars.len() && !is_ws(chars[*pos]) && !is_delim(chars[*pos]) {
+            s.push(chars[*pos]);
+            *pos += 1;
+        }
+        Some(s)
+    }
+
+    let mut get_node_id =
+        |name: &str, name_to_id: &mut FxHashMap<String, Node>, id_to_name: &mut Vec<String>, node_id: &mut Node| -> Node {
+            if let Some(&id) = name_to_id.get(name) {
+                return id;
+            }
+            let id = *node_id;
+            *node_id += 1;
+            name_to_id.insert(name.to_string(), id);
+            if (id as usize) >= id_to_name.len() {
+                id_to_name.resize(id as usize + 1, String::new());
+            }
+            id_to_name[id as usize] = name.to_string();
+            id
+        };
+
+    // JS parseFloat on a well-formed numeric token == f64 parse (round-to-nearest of the same decimal).
+    let parse_len = |s: &str| -> Option<f64> { if s.is_empty() { None } else { s.parse::<f64>().ok() } };
+
+    while let Some(token) = next_token(&chars, &mut pos) {
+        if token == "(" {
+            stack.push(StackEntry { id: -1, length: None });
+        } else if token == "," {
+            continue;
+        } else if token == ")" {
+            let mut name: Option<String> = None;
+            let mut length: Option<f64> = None;
+            let mut peek = next_token(&chars, &mut pos);
+            if let Some(ref p) = peek {
+                if p != ":" && p != "," && p != ")" && p != ";" {
+                    name = Some(p.clone());
+                    peek = next_token(&chars, &mut pos);
+                }
+            }
+            match peek {
+                Some(ref p) if p == ":" => {
+                    let len_str = next_token(&chars, &mut pos);
+                    length = len_str.as_deref().and_then(parse_len);
+                }
+                Some(ref p) => {
+                    pos -= p.chars().count();
+                }
+                None => {}
+            }
+            let name = name.unwrap_or_else(|| {
+                unnamed_internal += 1;
+                format!("*{}", unnamed_internal)
+            });
+            let id = get_node_id(&name, &mut name_to_id, &mut id_to_name, &mut node_id);
+            // Pop children until the group-open marker.
+            let mut children: Vec<StackEntry> = Vec::new();
+            while let Some(top) = stack.last() {
+                if top.id == -1 {
+                    break;
+                }
+                children.push(stack.pop().unwrap());
+            }
+            stack.pop(); // the -1 marker
+            ensure(&mut nodes, id);
+            nodes[id as usize] = NodeInfo { id, parent: None, length, set: true };
+            for child in &children {
+                let cid = child.id as Node;
+                ensure(&mut nodes, cid);
+                if nodes[cid as usize].set {
+                    nodes[cid as usize].parent = Some(id);
+                    nodes[cid as usize].length = child.length;
+                }
+            }
+            stack.push(StackEntry { id: id as i64, length });
+        } else if token == ":" {
+            continue;
+        } else if token == ";" {
+            continue;
+        } else {
+            // leaf name, maybe followed by :length
+            let mut length: Option<f64> = None;
+            let peek = next_token(&chars, &mut pos);
+            match peek {
+                Some(ref p) if p == ":" => {
+                    let len_str = next_token(&chars, &mut pos);
+                    length = len_str.as_deref().and_then(parse_len);
+                }
+                Some(ref p) => {
+                    pos -= p.chars().count();
+                }
+                None => {}
+            }
+            let id = get_node_id(&token, &mut name_to_id, &mut id_to_name, &mut node_id);
+            ensure(&mut nodes, id);
+            nodes[id as usize] = NodeInfo { id, parent: None, length, set: true };
+            stack.push(StackEntry { id: id as i64, length });
+        }
+    }
+
+    // The root is the only node left on the stack: clear its parent/length (TS resets both).
+    if stack.len() == 1 {
+        let rid = stack[0].id as Node;
+        ensure(&mut nodes, rid);
+        if nodes[rid as usize].set {
+            nodes[rid as usize].parent = None;
+            nodes[rid as usize].length = None;
+        }
+    }
+
+    let mut tree: Tree = Tree::default();
+    let mut branch_lengths: FxHashMap<BranchKey, f64> = FxHashMap::default();
+    for node in &nodes {
+        if node.set {
+            if let Some(parent) = node.parent {
+                let key = make_branch_key(node.id, parent);
+                tree.insert(key);
+                if let Some(len) = node.length {
+                    branch_lengths.insert(key, len);
+                }
+            }
+        }
+    }
+    ParsedNewick { tree, branch_lengths, node_names: id_to_name }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tree::parse_branch;
+
+    // Decode branches into a sorted (lo,hi) vec for stable comparison.
+    fn branches_sorted(p: &ParsedNewick) -> Vec<(Node, Node)> {
+        let mut v: Vec<(Node, Node)> = p.tree.iter().map(|&b| parse_branch(b)).collect();
+        v.sort_unstable();
+        v
+    }
+
+    #[test]
+    fn simple_balanced_tree_with_names_and_lengths() {
+        let nwk = "(((A:0.6,B:0.5)P:0.4,C:0.9)U:0.4,((D:0.5,E:0.6)Q:0.4,F:0.8)V:0.4)R;";
+        let p = parse_newick(nwk);
+        // 11 nodes (A,B,C,D,E,F leaves + P,U,Q,V internal + R root) ⇒ 10 branches (root has no parent).
+        assert_eq!(p.node_names.len(), 11);
+        assert_eq!(p.tree.len(), 10);
+        // first-appearance id order: A,B,P,C,U,D,E,Q,F,V,R
+        assert_eq!(p.node_names[0], "A");
+        assert_eq!(p.node_names[1], "B");
+        assert_eq!(p.node_names[2], "P");
+        assert_eq!(p.node_names[10], "R");
+        // A's branch length
+        let a = 0u32;
+        let pnode = 2u32;
+        let key = make_branch_key(a, pnode);
+        assert_eq!(p.branch_lengths.get(&key), Some(&0.6));
+        let _ = branches_sorted(&p);
+    }
+
+    #[test]
+    fn unnamed_internal_nodes_get_star_names() {
+        let nwk = "((A:1,B:1):1,C:1);";
+        let p = parse_newick(nwk);
+        // names: A, B, *1 (inner), C, *2 (root)
+        assert_eq!(p.node_names[0], "A");
+        assert_eq!(p.node_names[1], "B");
+        assert_eq!(p.node_names[2], "*1");
+        assert_eq!(p.node_names[3], "C");
+        assert_eq!(p.node_names[4], "*2");
+        assert_eq!(p.tree.len(), 4);
+    }
+}

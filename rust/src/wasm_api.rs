@@ -1532,6 +1532,30 @@ pub fn engine_log_sub_gamma(history_json: &str, q_row_major: &[f64], pi: &[f64],
     }
 }
 
+/// Native I/O layer (rust-port §I5 / #71): parse a Newick string and return the parsed tree as JSON
+/// `{"branches":[[lo,hi,len|null],...],"names":[...]}` (branches sorted by (lo,hi)) — for the
+/// parse-parity gate vs TS `parseNewick`.  Port in `crate::newick::parse_newick`.
+#[wasm_bindgen]
+pub fn engine_parse_newick(newick: &str) -> String {
+    let p = crate::newick::parse_newick(newick);
+    let mut branches: Vec<(u32, u32, Option<f64>)> = p
+        .tree
+        .iter()
+        .map(|&b| {
+            let (lo, hi) = crate::tree::parse_branch(b);
+            (lo, hi, p.branch_lengths.get(&b).copied())
+        })
+        .collect();
+    branches.sort_by(|a, b| (a.0, a.1).cmp(&(b.0, b.1)));
+    let branches_json: Vec<serde_json::Value> = branches
+        .iter()
+        .map(|&(lo, hi, len)| {
+            serde_json::json!([lo, hi, len.map(serde_json::Value::from).unwrap_or(serde_json::Value::Null)])
+        })
+        .collect();
+    serde_json::json!({ "branches": branches_json, "names": p.node_names }).to_string()
+}
+
 /// DIAGNOSTIC (task #36): dump build_felsenstein_params (postorder/children/log-branch) for TS comparison.
 #[wasm_bindgen]
 pub fn engine_felsenstein_params_dbg(history_json: &str, root: u32, q_row_major: &[f64], pi: &[f64]) -> String {
