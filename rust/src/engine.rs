@@ -6471,18 +6471,32 @@ fn mixdom_root_singlet_log(ins: f64, del: f64) -> [[f64; 5]; 5] {
 /// substitution-felsenstein, 0 on indel).  Branch iteration is CANONICAL (ascending BranchKey) — the
 /// branch-sum-order landmine; TS `mixdomPrecompute` is canonicalized to match.
 fn mixdom_forward_logz(h: &History, p: &MixDomParamsR, table: &ObsTable) -> f64 {
-    let ndom = p.domains.len();
-    let a = p.a;
-    let f = p.f;
-    let log_kappa = p.kappa_main.dln();
-    let log_1m_kappa = (1.0 - p.kappa_main).dln();
     if h.tree.is_empty() {
-        return log_1m_kappa;
+        return (1.0 - p.kappa_main).dln();
     }
     let root = canonical_root(&h.tree); // == TS Math.max(...nodes)
     let dir = directed_topology(&h.tree, root);
     let post = postorder(&h.tree, root);
     let msa = build_msa(h, root, &dir, &post);
+    mixdom_forward_logz_for_columns(h, p, &msa, root, &dir, table)
+}
+
+/// MixDom partition Forward over an EXPLICIT column order (the precompute + DP) — the engine port of TS
+/// `mixdomForwardLogZForColumns`.  Shared by `mixdom_forward_logz` (BuildMSA order) and the ψ-ordered
+/// scorer (`mixdom_forward_logz_ordered`).  `root`/`dir` key the branch orientation + felsenstein peel.
+fn mixdom_forward_logz_for_columns(
+    h: &History,
+    p: &MixDomParamsR,
+    msa: &[Vec<(Node, usize)>],
+    root: Node,
+    dir: &Directed,
+    table: &ObsTable,
+) -> f64 {
+    let ndom = p.domains.len();
+    let a = p.a;
+    let f = p.f;
+    let log_kappa = p.kappa_main.dln();
+    let log_1m_kappa = (1.0 - p.kappa_main).dln();
     let l = msa.len();
     if l == 0 {
         return log_1m_kappa;
@@ -6589,6 +6603,144 @@ fn mixdom_forward_logz(h: &History, p: &MixDomParamsR, table: &ObsTable) -> f64 
     )
 }
 
+/// The MixDom canonical column order (`\secref{mixdom-colorder}`) under the within-gap ordering ψ — the
+/// engine port of TS `mixdomColumnOrder`.  BuildMSA's column-emission mechanics with TWO changes vs
+/// `build_msa`: (1) each node's state path comes from ψ oriented anc→desc (canonical lo→hi stored, I↔D
+/// transposed when the ancestor is `hi`), root row = `[S, I×seqLen, E]`; (2) the leader-selection
+/// postorder visits children in LEAF-LABEL canonical order (least descendant-leaf NAME) — invariant under
+/// node relabelling / save-reload, unlike build_msa's max-node postorder.  `psi` is keyed by canonical
+/// BranchKey; `leaf_names` supplies leaf node→name.
+fn mixdom_column_order(
+    h: &History,
+    root: Node,
+    dir: &Directed,
+    psi: &FxHashMap<BranchKey, Vec<u8>>,
+    leaf_names: &FxHashMap<Node, String>,
+) -> Vec<Vec<(Node, usize)>> {
+    if h.tree.is_empty() {
+        return vec![];
+    }
+    let nodes = get_tree_nodes(&h.tree);
+    // Least descendant-leaf label per node (bottom-up), defining the canonical child order.
+    let mut least: FxHashMap<Node, String> = FxHashMap::default();
+    fn visit_least(n: Node, dir: &Directed, leaf_names: &FxHashMap<Node, String>, least: &mut FxHashMap<Node, String>) -> String {
+        let kids = dir.children.get(&n).map(|v| v.as_slice()).unwrap_or(&[]);
+        let label = if kids.is_empty() {
+            leaf_names.get(&n).cloned().unwrap_or_else(|| n.to_string())
+        } else {
+            let mut best: Option<String> = None;
+            for &c in kids {
+                let cm = visit_least(c, dir, leaf_names, least);
+                if best.as_ref().map_or(true, |b| cm < *b) {
+                    best = Some(cm);
+                }
+            }
+            best.unwrap()
+        };
+        least.insert(n, label.clone());
+        label
+    }
+    visit_least(root, dir, leaf_names, &mut least);
+    // Leaf-label-ordered postorder (children sorted ascending by least-leaf label).
+    let mut post: Vec<Node> = Vec::new();
+    fn visit_post(n: Node, dir: &Directed, least: &FxHashMap<Node, String>, out: &mut Vec<Node>) {
+        let mut kids: Vec<Node> = dir.children.get(&n).cloned().unwrap_or_default();
+        kids.sort_by(|a, b| least[a].cmp(&least[b]));
+        for c in kids {
+            visit_post(c, dir, least, out);
+        }
+        out.push(n);
+    }
+    visit_post(root, dir, &least, &mut post);
+
+    // Per-node state path: root = [S, I×seqLen, E]; each branch's path = ψ oriented anc→desc.
+    let mut state_path: FxHashMap<Node, Vec<u8>> = FxHashMap::default();
+    let root_len = *h.seq_len.get(&root).unwrap_or(&0);
+    let mut rp = Vec::with_capacity(root_len + 2);
+    rp.push(ST_S);
+    for _ in 0..root_len {
+        rp.push(ST_I);
+    }
+    rp.push(ST_E);
+    state_path.insert(root, rp);
+    for &bk in h.tree.iter() {
+        let (lo, hi) = parse_branch(bk);
+        let m = anc(lo, hi, dir);
+        let n = desc(lo, hi, dir);
+        let stored = psi.get(&bk).map(|v| v.as_slice()).unwrap_or(&[]);
+        // ψ stored canonical lo→hi; get(m,n) returns as-is if m<n (m=lo) else transposed (m=hi).
+        let path = if m == lo { stored.to_vec() } else { transpose_smide_state_path(stored) };
+        state_path.insert(n, path);
+    }
+
+    let mut jc: FxHashMap<Node, usize> = FxHashMap::default();
+    let mut kc: FxHashMap<Node, usize> = FxHashMap::default();
+    for &n in &nodes {
+        jc.insert(n, 0);
+        kc.insert(n, 0);
+    }
+    let mut columns: Vec<Vec<(Node, usize)>> = Vec::new();
+    loop {
+        let rk = *kc.get(&root).unwrap();
+        if state_path[&root][rk] == ST_E {
+            break;
+        }
+        // First leaf-label-postorder node whose NEXT state is an insertion (bounds-guarded:
+        // an out-of-range index is TS `undefined !== I` ⇒ skip).
+        let mut leader = root;
+        for &n in &post {
+            let kn = *kc.get(&n).unwrap();
+            let sp = &state_path[&n];
+            if kn + 1 < sp.len() && sp[kn + 1] == ST_I {
+                leader = n;
+                break;
+            }
+        }
+        let mut column: Vec<(Node, usize)> = Vec::new();
+        let mut stack = vec![leader];
+        while let Some(cur) = stack.pop() {
+            let knew = *kc.get(&cur).unwrap() + 1;
+            kc.insert(cur, knew);
+            let state = state_path[&cur][knew];
+            if state == ST_M || state == ST_I {
+                let jj = *jc.get(&cur).unwrap();
+                column.push((cur, jj));
+                jc.insert(cur, jj + 1);
+            }
+            if state != ST_D {
+                if let Some(kids) = dir.children.get(&cur) {
+                    for &c in kids {
+                        stack.push(c);
+                    }
+                }
+            }
+        }
+        if !column.is_empty() {
+            columns.push(column);
+        }
+    }
+    columns
+}
+
+/// MixDom partition Forward over the ψ-ORDERED columns — the engine port of TS
+/// `mixdomForwardLogZForOrdering`.  Orders the columns by `mixdom_column_order(h, ψ)` then runs the
+/// partition Forward precompute + DP on them.  The order-sensitive scorer the joint (H,ψ) sampler uses.
+fn mixdom_forward_logz_ordered(
+    h: &History,
+    p: &MixDomParamsR,
+    psi: &FxHashMap<BranchKey, Vec<u8>>,
+    leaf_names: &FxHashMap<Node, String>,
+    table: &ObsTable,
+) -> f64 {
+    if h.tree.is_empty() {
+        return (1.0 - p.kappa_main).dln();
+    }
+    let root = canonical_root(&h.tree);
+    let dir = directed_topology(&h.tree, root);
+    let cols = mixdom_column_order(h, root, &dir, psi, leaf_names);
+    mixdom_forward_logz_for_columns(h, p, &cols, root, &dir, table)
+}
+
 /// JSON wire form of a MixDom model at the wasm boundary.  `""` ⇒ `None`.  Per-domain `exch` (upper-tri
 /// A(A−1)/2) + `freq` (A) rebuild the RAW `Q_d`; `ext` (F·F row-major) + `frag` (F) the fragment chain.
 #[derive(serde::Deserialize)]
@@ -6628,6 +6780,21 @@ pub fn parse_mixdom_json(s: &str) -> Option<MixDomParamsR> {
 /// `mixdomForwardLogZ` (bit-identical f64).
 pub fn mixdom_forward_logz_from_data(d: &HistoryData, p: &MixDomParamsR) -> f64 {
     mixdom_forward_logz(&History::from_data(d), p, &ObsTable::default())
+}
+
+/// Value-gate entry for the ψ-ORDERED MixDom forward.  `psi_rows` = `(lo, hi, states)` canonical lo→hi;
+/// `leaf_names` = `(node, name)`.  Vs TS `mixdomForwardLogZForOrdering`.
+pub fn mixdom_forward_logz_ordered_from_data(
+    d: &HistoryData,
+    p: &MixDomParamsR,
+    psi_rows: &[(Node, Node, Vec<u8>)],
+    leaf_names: &[(Node, String)],
+) -> f64 {
+    let h = History::from_data(d);
+    let psi: FxHashMap<BranchKey, Vec<u8>> =
+        psi_rows.iter().map(|(lo, hi, s)| (make_branch_key(*lo, *hi), s.clone())).collect();
+    let names: FxHashMap<Node, String> = leaf_names.iter().cloned().collect();
+    mixdom_forward_logz_ordered(&h, p, &psi, &names, &ObsTable::default())
 }
 
 /// Port of `ts/felsenstein.ts logHistoryRootPSWM` (via `logRootProfile` /

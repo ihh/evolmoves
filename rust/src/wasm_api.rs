@@ -1951,6 +1951,39 @@ pub fn engine_mixdom_forward_logz(history_json: &str, mixdom_json: &str) -> f64 
     }
 }
 
+/// MixDom ψ-ORDERED value gate: the partition Forward over the ψ-ordered column structure (not BuildMSA
+/// order).  `psi_json` = `[[lo, hi, [states...]], ...]` (canonical lo→hi per branch); `leaf_names_json` =
+/// `[[node, "name"], ...]`.  Vs TS `mixdomForwardLogZForOrdering` (bit-identical f64).  Bad input ⇒ NaN.
+#[wasm_bindgen]
+pub fn engine_mixdom_forward_logz_ordered(
+    history_json: &str,
+    mixdom_json: &str,
+    psi_json: &str,
+    leaf_names_json: &str,
+) -> f64 {
+    let d = match serde_json::from_str::<crate::engine::HistoryData>(history_json) {
+        Ok(d) => d,
+        Err(_) => return f64::NAN,
+    };
+    let p = match crate::engine::parse_mixdom_json(mixdom_json) {
+        Some(p) => p,
+        None => return f64::NAN,
+    };
+    let psi_raw: Vec<(i64, i64, Vec<u8>)> = match serde_json::from_str(psi_json) {
+        Ok(v) => v,
+        Err(_) => return f64::NAN,
+    };
+    let names_raw: Vec<(i64, String)> = match serde_json::from_str(leaf_names_json) {
+        Ok(v) => v,
+        Err(_) => return f64::NAN,
+    };
+    let psi_rows: Vec<(crate::tree::Node, crate::tree::Node, Vec<u8>)> =
+        psi_raw.into_iter().map(|(lo, hi, s)| (lo as crate::tree::Node, hi as crate::tree::Node, s)).collect();
+    let leaf_names: Vec<(crate::tree::Node, String)> =
+        names_raw.into_iter().map(|(n, name)| (n as crate::tree::Node, name)).collect();
+    crate::engine::mixdom_forward_logz_ordered_from_data(&d, &p, &psi_rows, &leaf_names)
+}
+
 #[wasm_bindgen]
 pub fn engine_cmixture_logsub(history_json: &str, cmixture_json: &str) -> f64 {
     match (serde_json::from_str::<crate::engine::HistoryData>(history_json), crate::engine::parse_cmixture_json(cmixture_json)) {

@@ -33,7 +33,7 @@ import { parsePartition, categoryProportions, partitionRatePrior, partitionedLog
 import { gtrParamsFromRateMatrix } from '../substmodels/gtr';
 import { mixtureRateMatrixFromSlots } from '../tkf';
 import { cMixtureBlockGibbsPrior } from '../substmodels/cmixture';
-import { mixdomForwardLogZ, MixDomParams, MixDomDomain } from '../substmodels/mixdom';
+import { mixdomForwardLogZ, mixdomForwardLogZForOrdering, MixDomParams, MixDomDomain } from '../substmodels/mixdom';
 import { holmesRubinMixtureEStep } from '../substmodels/holmes-rubin';
 import { buildClusterContext } from '../cluster/cluster-likelihood';
 import { codonSiteOmegaPrior, defaultOmegaGrid, SITE_OMEGA_CLASS_SLOT, SITE_OMEGA_WEIGHT_SLOT } from '../substmodels/codon-site-omega';
@@ -9846,4 +9846,127 @@ describe('P2 §A0-MixDom-A — engine mixdom partition Forward == TS mixdomForwa
       expect(Math.abs(zEng - zTs)).toBe(0);
     });
   }
+});
+
+// §A0-MixDom-2a — the ψ-ORDERED MixDom forward.  The order-sensitive scorer the joint (H,ψ) sampler uses:
+// the partition Forward over the column structure implied by the within-gap ordering ψ (a BranchPaths) —
+// `mixdomColumnOrder` orders columns by ψ within gaps + LEAF-LABEL canonical order across branches (NOT
+// BuildMSA's all-ins-before-all-del / max-node order).  Engine `mixdom_forward_logz_ordered` == TS
+// `mixdomForwardLogZForOrdering` bit-identical.  ψ is sampled once via SamplePaths (fixed seed, base TKF92)
+// so every branch has a path; the engine needs leaf NAMES (the base HistoryData wire lacks them) ⇒ passed
+// as a separate arg.  F=1 (d3f1); ndom=2 with distinct per-domain freq/exch/indel/ext (same as -A).
+// ============================================================================
+describe('P2 §A0-MixDom-2a — engine ψ-ordered mixdom forward == TS mixdomForwardLogZForOrdering', () => {
+  const mod = getWasmModuleSync() as unknown as {
+    engine_mixdom_forward_logz_ordered?: (h: string, m: string, psi: string, names: string) => number;
+  } | null;
+  if (!mod || typeof mod.engine_mixdom_forward_logz_ordered !== 'function') {
+    test.skip('WASM engine_mixdom_forward_logz_ordered unavailable — build with `npm run build:wasm`', () => {});
+    return;
+  }
+  for (const cse of CASES) {
+    test(`${cse.name}: ψ-ordered MixDom forward bit-identical (ndom=2, F=1)`, () => {
+      const h = cse.hist();
+      const dense = cse.rm();
+      const A = dense.getSize();
+      const { exchangeabilities: baseExch, frequencies: baseFreq } = gtrParamsFromRateMatrix(dense);
+      const norm = (v: number[]) => { const s = v.reduce((a, b) => a + b, 0); return v.map((x) => x / s); };
+      const f0 = norm(baseFreq.map((p, i) => p * (1 + 0.3 * Math.sin(i + 1))));
+      const f1 = norm(baseFreq.map((p, i) => p * (1 + 0.3 * Math.cos(i + 2))));
+      const e0 = baseExch.map((e, i) => e * (1 + 0.1 * Math.sin(i + 1)));
+      const e1 = baseExch.map((e, i) => e * (1 + 0.1 * Math.cos(i + 2)));
+      const dom = (exch: number[], freq: number[], ins: number, del: number, ext: number): MixDomDomain => ({
+        insRate: ins, delRate: del, rateMatrix: buildGtrRateMatrix(exch, freq, dense, false), extMatrix: [[ext]], fragDist: [1],
+      });
+      const params: MixDomParams = {
+        kappaMain: 0.9, domDist: [0.6, 0.4],
+        domains: [dom(e0, f0, 0.08, 0.1, 0.3), dom(e1, f1, 0.05, 0.07, 0.2)],
+      };
+
+      // Sample ψ over the whole tree (fixed seed, base TKF92) ⇒ every branch has a path.
+      const baseParams: TKF92Params = { sub: dense, indel: INDEL };
+      const rng = seededRNG(0x5115d0);
+      const [psi] = SamplePaths(rng, h.tree, canonicalRoot(h.tree), h, baseParams);
+
+      const zTs = mixdomForwardLogZForOrdering(h, params, psi);
+
+      // Serialize ψ as [[lo, hi, [states...]]] canonical lo→hi (BranchPaths stores canonical).
+      const psiRows: Array<[number, number, number[]]> = [];
+      for (const [key, path] of psi.entries()) {
+        const [lo, hi] = parseBranch(key);
+        psiRows.push([lo, hi, path.slice()]);
+      }
+      const psiJson = JSON.stringify(psiRows);
+      // Serialize leaf names as [[node, name]] (the engine falls back to String(n) for absent entries).
+      const names: Array<[number, string]> = [];
+      for (const [n, nm] of h.nodeName.nodeToName) names.push([n, nm]);
+      const namesJson = JSON.stringify(names);
+
+      const wire = JSON.stringify({
+        kappa_main: 0.9, dom_dist: [0.6, 0.4],
+        domains: [
+          { ins_rate: 0.08, del_rate: 0.1, exch: e0, freq: f0, ext: [0.3], frag: [1] },
+          { ins_rate: 0.05, del_rate: 0.07, exch: e1, freq: f1, ext: [0.2], frag: [1] },
+        ],
+      });
+      const zEng = mod.engine_mixdom_forward_logz_ordered!(serializeHistory(h), wire, psiJson, namesJson);
+      // eslint-disable-next-line no-console
+      console.log(`[mixdom-2a ${cse.name}] A=${A} nψbranch=${psiRows.length} zTs=${zTs.toFixed(6)} zEng=${zEng.toFixed(6)} Δ=${Math.abs(zTs - zEng).toExponential(2)}`);
+      expect(Number.isFinite(zTs)).toBe(true);
+      expect(Math.abs(zEng - zTs)).toBe(0);
+    });
+  }
+
+  // DISCRIMINATING case — the standard fixtures' ψ-ordered column order coincides with BuildMSA (their
+  // gaps are pure single-residue, no within-gap I+D interleave; sibling inserts land in distinct MSA
+  // columns), so above, the ordered scorer and BuildMSA agree.  This fixture forces the two to DIFFER so
+  // the engine's leaf-label-postorder + ψ-orientation logic is genuinely exercised (not merely matching
+  // build_msa by coincidence): siblings Z,A under P each insert a private residue in a SHARED P-gap, and
+  // 'A' < 'Z' alphabetically while 'Z' is FIRST in the Newick ⇒ smaller node id.  So the leaf-label
+  // postorder (A before Z) swaps the two insert columns vs BuildMSA's node-id postorder (Z before A),
+  // and — with distinct per-domain emissions — the MixDom Z genuinely changes.
+  test('discriminating: leaf-label postorder ≠ BuildMSA order ⇒ ψ-ordered Z differs AND engine == TS', () => {
+    const h = parseTreeAndMSA('((Z:0.5,A:0.5)P:0.5,(C:0.5,D:0.5)Q:0.5)R;', new Map([
+      ['Z', 'ACG-AC'], ['A', 'AC-TAC'], ['C', 'AC--AC'], ['D', 'AC--AC'],
+    ]), ['A', 'C', 'G', 'T']).history;
+    const dense = dnaGtr();
+    const { exchangeabilities: baseExch, frequencies: baseFreq } = gtrParamsFromRateMatrix(dense);
+    const norm = (v: number[]) => { const s = v.reduce((a, b) => a + b, 0); return v.map((x) => x / s); };
+    const f0 = norm(baseFreq.map((p, i) => p * (1 + 0.3 * Math.sin(i + 1))));
+    const f1 = norm(baseFreq.map((p, i) => p * (1 + 0.3 * Math.cos(i + 2))));
+    const e0 = baseExch.map((e, i) => e * (1 + 0.1 * Math.sin(i + 1)));
+    const e1 = baseExch.map((e, i) => e * (1 + 0.1 * Math.cos(i + 2)));
+    const dom = (exch: number[], freq: number[], ins: number, del: number, ext: number): MixDomDomain => ({
+      insRate: ins, delRate: del, rateMatrix: buildGtrRateMatrix(exch, freq, dense, false), extMatrix: [[ext]], fragDist: [1],
+    });
+    const params: MixDomParams = {
+      kappaMain: 0.9, domDist: [0.6, 0.4],
+      domains: [dom(e0, f0, 0.08, 0.1, 0.3), dom(e1, f1, 0.05, 0.07, 0.2)],
+    };
+    const baseParams: TKF92Params = { sub: dense, indel: INDEL };
+    const rng = seededRNG(0x5115d0);
+    const [psi] = SamplePaths(rng, h.tree, canonicalRoot(h.tree), h, baseParams);
+
+    const zBuild = mixdomForwardLogZ(h, params);                 // BuildMSA (ψ-agnostic) order
+    const zOrd = mixdomForwardLogZForOrdering(h, params, psi);   // ψ-ordered (leaf-label) order
+    // NON-VACUOUS: the ψ-ordered order differs from BuildMSA ⇒ the Z differs (order-sensitive likelihood).
+    expect(zBuild).not.toBe(zOrd);
+
+    const psiRows: Array<[number, number, number[]]> = [];
+    for (const [key, path] of psi.entries()) { const [lo, hi] = parseBranch(key); psiRows.push([lo, hi, path.slice()]); }
+    const names: Array<[number, string]> = [];
+    for (const [n, nm] of h.nodeName.nodeToName) names.push([n, nm]);
+    const wire = JSON.stringify({
+      kappa_main: 0.9, dom_dist: [0.6, 0.4],
+      domains: [
+        { ins_rate: 0.08, del_rate: 0.1, exch: e0, freq: f0, ext: [0.3], frag: [1] },
+        { ins_rate: 0.05, del_rate: 0.07, exch: e1, freq: f1, ext: [0.2], frag: [1] },
+      ],
+    });
+    const zEng = mod.engine_mixdom_forward_logz_ordered!(serializeHistory(h), wire, JSON.stringify(psiRows), JSON.stringify(names));
+    // eslint-disable-next-line no-console
+    console.log(`[mixdom-2a discriminating] zBuildMSA=${zBuild.toFixed(6)} zOrdered=${zOrd.toFixed(6)} (differ, Δ=${Math.abs(zBuild - zOrd).toExponential(2)}) zEng=${zEng.toFixed(6)} engΔ=${Math.abs(zEng - zOrd).toExponential(2)}`);
+    // THE PORT: engine ψ-ordered == TS ψ-ordered bit-identical (and ≠ the BuildMSA value).
+    expect(Math.abs(zEng - zOrd)).toBe(0);
+  });
 });
