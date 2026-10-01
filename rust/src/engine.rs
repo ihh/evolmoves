@@ -6425,6 +6425,211 @@ fn log_sub_history(h: &History, q_row_major: &[f64], pi: &[f64], table: &ObsTabl
     total
 }
 
+// ============================================================================
+// MixDom — the generalised Phylo-HMM O(L²) partition Forward (§A0, `\secref{mixdom}`).  Owns BOTH
+// likelihood factors.  The pure DP is `crate::mixdom::mixdom_forward_log_z`; this builds the precompute
+// (per-domain Felsenstein U + per-branch TKF91 conditional matrices + per-column TKF types), mirroring
+// TS `mixdomPrecompute`, from a History, then calls the DP.  SLICE 1 = the fixed-param forward value.
+// ============================================================================
+
+/// One MixDom domain (wire).  The RAW reversible generator `Q_d = buildGtrRateMatrix(exch,freq,
+/// normalize=false)` (Q[a,b]=S·π, NO unit-rate norm) is rebuilt from `exch`+`freq` here; π = `freq`.
+/// `ext` is the F·F row-major fragment-extension matrix, `frag` the length-F initial fragment dist.
+pub struct MixDomDomainR {
+    pub ins_rate: f64,
+    pub del_rate: f64,
+    pub exch: Vec<f64>,
+    pub freq: Vec<f64>,
+    pub ext: Vec<f64>,
+    pub frag: Vec<f64>,
+}
+/// A MixDom model (wire): top-level geometric ratio κ_main, domain-class distribution ν, per-domain
+/// models.  `a` = alphabet size, `f` = the (uniform) fragtype count.
+pub struct MixDomParamsR {
+    pub kappa_main: f64,
+    pub dom_dist: Vec<f64>,
+    pub domains: Vec<MixDomDomainR>,
+    pub a: usize,
+    pub f: usize,
+}
+
+/// The virtual above-root edge singlet (TKF92 at ext=0): only S/I rows reachable (κ=λ/μ).  == TS
+/// `rootSingletLog`.
+fn mixdom_root_singlet_log(ins: f64, del: f64) -> [[f64; 5]; 5] {
+    let kappa = ins / del;
+    let mut m = [[f64::NEG_INFINITY; 5]; 5];
+    m[0][2] = kappa.dln();
+    m[0][4] = (1.0 - kappa).dln();
+    m[2][2] = kappa.dln();
+    m[2][4] = (1.0 - kappa).dln();
+    m
+}
+
+/// MixDom partition Forward `log P(MSA|tree,params)` over the engine's BuildMSA column order — the
+/// engine port of TS `mixdomForwardLogZ`.  Builds the precompute (mirroring `mixdomPrecompute`) then
+/// calls the pure DP `crate::mixdom::mixdom_forward_log_z`.  Owns BOTH factors (the joint on
+/// substitution-felsenstein, 0 on indel).  Branch iteration is CANONICAL (ascending BranchKey) — the
+/// branch-sum-order landmine; TS `mixdomPrecompute` is canonicalized to match.
+fn mixdom_forward_logz(h: &History, p: &MixDomParamsR, table: &ObsTable) -> f64 {
+    let ndom = p.domains.len();
+    let a = p.a;
+    let f = p.f;
+    let log_kappa = p.kappa_main.dln();
+    let log_1m_kappa = (1.0 - p.kappa_main).dln();
+    if h.tree.is_empty() {
+        return log_1m_kappa;
+    }
+    let root = canonical_root(&h.tree); // == TS Math.max(...nodes)
+    let dir = directed_topology(&h.tree, root);
+    let post = postorder(&h.tree, root);
+    let msa = build_msa(h, root, &dir, &post);
+    let l = msa.len();
+    if l == 0 {
+        return log_1m_kappa;
+    }
+    // Real branches parent→child, CANONICAL (ascending BranchKey) order.
+    let mut keys: Vec<BranchKey> = h.tree.iter().copied().collect();
+    keys.sort_unstable();
+    let nb = keys.len();
+    let branches: Vec<(Node, Node)> = keys
+        .iter()
+        .map(|&k| {
+            let (lo, hi) = parse_branch(k);
+            if dir.parent.get(&lo) == Some(&hi) { (hi, lo) } else { (lo, hi) }
+        })
+        .collect();
+
+    // Per-column presence sets (BuildMSA order).
+    let present: Vec<FxHashSet<Node>> = msa.iter().map(|col| col.iter().map(|&(n, _)| n).collect()).collect();
+
+    // Dense per-column presence-profile id (first-appearance order over ascending node ids).
+    let mut sorted_nodes: Vec<Node> = get_tree_nodes(&h.tree).into_iter().collect();
+    sorted_nodes.sort_unstable();
+    let mut profile_map: std::collections::HashMap<Vec<bool>, i32> = std::collections::HashMap::new();
+    let mut profile_id: Vec<i32> = Vec::with_capacity(l);
+    for pres in &present {
+        let key: Vec<bool> = sorted_nodes.iter().map(|n| pres.contains(n)).collect();
+        let next = profile_map.len() as i32;
+        profile_id.push(*profile_map.entry(key).or_insert(next));
+    }
+
+    // Per-(branch,column) TKF type (M=1,I=2,D=3,UNTOUCHED=-1) + per-column root-edge type (I where present).
+    let mut type_real: Vec<i32> = vec![-1; nb * l];
+    for (r, &(parent, child)) in branches.iter().enumerate() {
+        for (j, pres) in present.iter().enumerate() {
+            let ap = pres.contains(&parent);
+            let cp = pres.contains(&child);
+            type_real[r * l + j] = if ap && cp { 1 } else if ap { 3 } else if cp { 2 } else { -1 };
+        }
+    }
+    let type_root: Vec<i32> = present.iter().map(|pres| if pres.contains(&root) { 2 } else { -1 }).collect();
+
+    // Per-domain tables.
+    let mut log_u = vec![f64::NEG_INFINITY; l * ndom];
+    let mut log_breal = vec![f64::NEG_INFINITY; nb * ndom * 25];
+    let mut log_broot = vec![f64::NEG_INFINITY; ndom * 25];
+    let mut log_ext = vec![f64::NEG_INFINITY; ndom * f * f];
+    let mut log_notext = vec![f64::NEG_INFINITY; ndom * f];
+    let mut log_frag = vec![f64::NEG_INFINITY; ndom * f];
+    let log_v: Vec<f64> = p.dom_dist.iter().map(|&x| x.dln()).collect();
+    for d in 0..ndom {
+        let dom = &p.domains[d];
+        // logU: per-column Felsenstein column log-prob under this domain's RAW Q (root = canonical = TS max).
+        let q = crate::block_gibbs::build_gtr_q(&dom.exch, &dom.freq, false);
+        let (fparams, branch_mats) = build_felsenstein_params(h, root, &q, &dom.freq, table);
+        let mut scratch = FelsensteinProbspaceScratch::new(fparams.n_nodes, a);
+        for (j, col) in msa.iter().enumerate() {
+            let present_set: FxHashSet<Node> = col.iter().map(|&(n, _)| n).collect();
+            let column_nodes: Vec<Node> = col.iter().map(|&(n, _)| n).collect();
+            let mut leaf_residues: Vec<(Node, u8)> = Vec::new();
+            for &(n, pos) in col {
+                if let Some(seq) = h.seqs.get(&n) {
+                    if pos < seq.len() {
+                        leaf_residues.push((n, seq[pos] as u8));
+                    }
+                }
+            }
+            let sroot = subtree_root(&present_set, root, &dir);
+            log_u[j * ndom + d] =
+                column_log_prob_probspace(&fparams, &branch_mats, &column_nodes, &leaf_residues, sroot, &mut scratch);
+        }
+        // logBreal (per-branch TKF91 conditional at the branch length, r=0).
+        for (r, &k) in keys.iter().enumerate() {
+            let t = *h.branch_length.get(&k).unwrap_or(&0.0);
+            let cm = crate::tkf92::tkf91_cond_log_transition(dom.ins_rate, dom.del_rate, t);
+            for (from, crow) in cm.iter().enumerate() {
+                for (to, &v) in crow.iter().enumerate() {
+                    log_breal[((r * ndom + d) * 5 + from) * 5 + to] = v;
+                }
+            }
+        }
+        // logBroot (virtual root-edge singlet).
+        let rb = mixdom_root_singlet_log(dom.ins_rate, dom.del_rate);
+        for (from, rrow) in rb.iter().enumerate() {
+            for (to, &v) in rrow.iter().enumerate() {
+                log_broot[(d * 5 + from) * 5 + to] = v;
+            }
+        }
+        // logExt / logNotext / logFrag (F uniform; Σ_g over g-order, matching TS reduce).
+        for ff in 0..f {
+            let mut row_sum = 0.0f64;
+            for g in 0..f {
+                let x = dom.ext[ff * f + g];
+                log_ext[(d * f + ff) * f + g] = x.dln();
+                row_sum += x;
+            }
+            log_notext[d * f + ff] = (1.0 - row_sum).dln();
+            log_frag[d * f + ff] = dom.frag[ff].dln();
+        }
+    }
+
+    crate::mixdom::mixdom_forward_log_z(
+        l, ndom, nb, f, &log_u, &log_breal, &log_broot, &log_ext, &log_notext, &log_frag, &type_real,
+        &type_root, &profile_id, &log_v, log_kappa, log_1m_kappa,
+    )
+}
+
+/// JSON wire form of a MixDom model at the wasm boundary.  `""` ⇒ `None`.  Per-domain `exch` (upper-tri
+/// A(A−1)/2) + `freq` (A) rebuild the RAW `Q_d`; `ext` (F·F row-major) + `frag` (F) the fragment chain.
+#[derive(serde::Deserialize)]
+pub struct MixDomDomainWire {
+    pub ins_rate: f64,
+    pub del_rate: f64,
+    pub exch: Vec<f64>,
+    pub freq: Vec<f64>,
+    pub ext: Vec<f64>,
+    pub frag: Vec<f64>,
+}
+#[derive(serde::Deserialize)]
+pub struct MixDomWire {
+    pub kappa_main: f64,
+    pub dom_dist: Vec<f64>,
+    pub domains: Vec<MixDomDomainWire>,
+}
+/// Parse the wasm MixDom JSON (`""`/malformed/empty-domains ⇒ `None`).  `a`/`f` from domain 0 (uniform).
+pub fn parse_mixdom_json(s: &str) -> Option<MixDomParamsR> {
+    if s.is_empty() {
+        return None;
+    }
+    let w: MixDomWire = serde_json::from_str(s).ok()?;
+    if w.domains.is_empty() {
+        return None;
+    }
+    let a = w.domains[0].freq.len();
+    let f = w.domains[0].frag.len();
+    let domains: Vec<MixDomDomainR> = w
+        .domains
+        .into_iter()
+        .map(|d| MixDomDomainR { ins_rate: d.ins_rate, del_rate: d.del_rate, exch: d.exch, freq: d.freq, ext: d.ext, frag: d.frag })
+        .collect();
+    Some(MixDomParamsR { kappa_main: w.kappa_main, dom_dist: w.dom_dist, domains, a, f })
+}
+/// Value-gate entry: the MixDom partition Forward for a serialized HistoryData + a MixDom model — vs TS
+/// `mixdomForwardLogZ` (bit-identical f64).
+pub fn mixdom_forward_logz_from_data(d: &HistoryData, p: &MixDomParamsR) -> f64 {
+    mixdom_forward_logz(&History::from_data(d), p, &ObsTable::default())
+}
+
 /// Port of `ts/felsenstein.ts logHistoryRootPSWM` (via `logRootProfile` /
 /// `felsensteinMSALogProfile`): the "profile of a sequence in an MSA" — the un-priored
 /// per-symbol log-profile (PSWM) at `root`, one row per position of `root`'s sequence.

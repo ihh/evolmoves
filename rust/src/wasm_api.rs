@@ -1941,6 +1941,16 @@ pub fn engine_partition_logsub(history_json: &str, partition_json: &str) -> f64 
 /// C-mixture value gate: the profile-mixture log-sub for a serialized HistoryData + the C-mixture config as
 /// JSON `CMixtureWire` (weights/frequencies/exchangeabilities/normalize/…).  C=1 ⇒ a single GTR(ρ,π^0) ⇒ ==
 /// the base computeLogSub; == TS `computeLogSub(mixtureRateMatrixFromSlots(...))` generally.  NaN on bad input.
+/// MixDom value gate: the partition Forward `log P(MSA|tree,params)` for a serialized HistoryData + a
+/// MixDom model JSON — vs TS `mixdomForwardLogZ` (bit-identical f64).  `""`/malformed ⇒ NaN.
+#[wasm_bindgen]
+pub fn engine_mixdom_forward_logz(history_json: &str, mixdom_json: &str) -> f64 {
+    match (serde_json::from_str::<crate::engine::HistoryData>(history_json), crate::engine::parse_mixdom_json(mixdom_json)) {
+        (Ok(d), Some(p)) => crate::engine::mixdom_forward_logz_from_data(&d, &p),
+        _ => f64::NAN,
+    }
+}
+
 #[wasm_bindgen]
 pub fn engine_cmixture_logsub(history_json: &str, cmixture_json: &str) -> f64 {
     match (serde_json::from_str::<crate::engine::HistoryData>(history_json), crate::engine::parse_cmixture_json(cmixture_json)) {

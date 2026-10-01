@@ -190,6 +190,13 @@ pub(crate) fn tkf91_joint_log_transition(lambda: f64, mu: f64, t: f64) -> [[f64;
     build_tkf91_joint_log(&compute_tkf_indel_logs(lambda, mu, t))
 }
 
+/// 5×5 log-space TKF91 CONDITIONAL WFST transition matrix = `buildTKF91CondMatrixLog(ComputeTKFProbs(
+/// λ,μ,t))`.  Exposed for the MixDom partition Forward (`crate::mixdom`), which builds a per-branch
+/// per-domain conditional matrix at the domain's (λ_d, μ_d) and the branch length (TKF91, r=0).
+pub fn tkf91_cond_log_transition(lambda: f64, mu: f64, t: f64) -> [[f64; 5]; 5] {
+    build_tkf91_cond_log(&compute_tkf_indel_logs(lambda, mu, t))
+}
+
 /// TKF92 marginal (root) sequence-length log-probability at `T = 1`.  Port of
 /// `ts/tkf.ts tkf92RootLengthLogProb` (= `tkf92MarginalLengthLogProb`): a geometric
 /// length law with `κ = λ/μ`, `ν = r + (1−r)κ`; returns `−∞` for a degenerate

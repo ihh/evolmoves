@@ -145,8 +145,13 @@ export function mixdomPrecompute(msa: MSAColumn[], history: History, params: Mix
   const log1mKappa = Util.log(1 - params.kappaMain);
   const logV = params.domDist.map((x) => Util.log(x));
 
-  // Real branches oriented parent→child (the virtual root edge is handled separately).
-  const branches = [...tree].map((key) => {
+  // Real branches oriented parent→child (the virtual root edge is handled separately).  Iterated in
+  // CANONICAL ascending-BranchKey order so the per-column branch-increment / block-close SUMS
+  // (`logBranchInc`, `logTend` in mixdomBlockG) are reproducible and match the Rust engine's
+  // `mixdom_forward_logz` (which sorts the tree's BranchKeys) bit-for-bit.  Set-iteration order is
+  // build-history-dependent (non-canonical); sorting only relabels the float sum (DB-neutral, within
+  // the JAX-oracle 1e-8 tolerance).  See the child-order-determinism precedent.
+  const branches = [...tree].sort((a, b) => a - b).map((key) => {
     const [a, b] = parseBranch(key);
     const parent = Parent(a, tree, root) === b ? b : a;
     const child = parent === a ? b : a;

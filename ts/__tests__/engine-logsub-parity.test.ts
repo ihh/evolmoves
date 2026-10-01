@@ -33,6 +33,7 @@ import { parsePartition, categoryProportions, partitionRatePrior, partitionedLog
 import { gtrParamsFromRateMatrix } from '../substmodels/gtr';
 import { mixtureRateMatrixFromSlots } from '../tkf';
 import { cMixtureBlockGibbsPrior } from '../substmodels/cmixture';
+import { mixdomForwardLogZ, MixDomParams, MixDomDomain } from '../substmodels/mixdom';
 import { holmesRubinMixtureEStep } from '../substmodels/holmes-rubin';
 import { buildClusterContext } from '../cluster/cluster-likelihood';
 import { codonSiteOmegaPrior, defaultOmegaGrid, SITE_OMEGA_CLASS_SLOT, SITE_OMEGA_WEIGHT_SLOT } from '../substmodels/codon-site-omega';
@@ -9794,6 +9795,55 @@ describe('P2 §A0-CMixture-DIAG — per-class-π E-step (engine holmes_rubin_mix
       expect(worstTi).toBe(0);
       expect(worstMass).toBe(0);
       expect(divergeCount).toBe(0);
+    });
+  }
+});
+
+// ============================================================================
+// §A0-MixDom — the generalised Phylo-HMM O(L²) partition Forward (`--sample-mixdom`) port.  MixDom owns
+// BOTH likelihood factors (the joint on substitution-felsenstein, 0 on indel): contiguous DOMAINS, each
+// a per-domain RAW-Q substitution + TKF91 indel, marginalised by a 1-D O(L²) Forward.  SLICE 1: the
+// fixed-parameter forward value — engine `mixdom_forward_logz` == TS `mixdomForwardLogZ` bit-identical
+// (the pure DP was already ported; this gate validates the newly-ported precompute + the branch-order
+// canonicalisation).  F=1 (d3f1); ndom=2 with distinct per-domain freq/exch/indel/ext.
+// ============================================================================
+describe('P2 §A0-MixDom-A — engine mixdom partition Forward == TS mixdomForwardLogZ', () => {
+  const mod = getWasmModuleSync() as unknown as { engine_mixdom_forward_logz?: (h: string, m: string) => number } | null;
+  if (!mod || typeof mod.engine_mixdom_forward_logz !== 'function') {
+    test.skip('WASM engine_mixdom_forward_logz unavailable — build with `npm run build:wasm`', () => {});
+    return;
+  }
+  for (const cse of CASES) {
+    test(`${cse.name}: MixDom partition forward bit-identical (ndom=2, F=1)`, () => {
+      const h = cse.hist();
+      const dense = cse.rm();
+      const A = dense.getSize();
+      const { exchangeabilities: baseExch, frequencies: baseFreq } = gtrParamsFromRateMatrix(dense);
+      const norm = (v: number[]) => { const s = v.reduce((a, b) => a + b, 0); return v.map((x) => x / s); };
+      const f0 = norm(baseFreq.map((p, i) => p * (1 + 0.3 * Math.sin(i + 1))));
+      const f1 = norm(baseFreq.map((p, i) => p * (1 + 0.3 * Math.cos(i + 2))));
+      const e0 = baseExch.map((e, i) => e * (1 + 0.1 * Math.sin(i + 1)));
+      const e1 = baseExch.map((e, i) => e * (1 + 0.1 * Math.cos(i + 2)));
+      const dom = (exch: number[], freq: number[], ins: number, del: number, ext: number): MixDomDomain => ({
+        insRate: ins, delRate: del, rateMatrix: buildGtrRateMatrix(exch, freq, dense, false), extMatrix: [[ext]], fragDist: [1],
+      });
+      const params: MixDomParams = {
+        kappaMain: 0.9, domDist: [0.6, 0.4],
+        domains: [dom(e0, f0, 0.08, 0.1, 0.3), dom(e1, f1, 0.05, 0.07, 0.2)],
+      };
+      const zTs = mixdomForwardLogZ(h, params);
+      const wire = JSON.stringify({
+        kappa_main: 0.9, dom_dist: [0.6, 0.4],
+        domains: [
+          { ins_rate: 0.08, del_rate: 0.1, exch: e0, freq: f0, ext: [0.3], frag: [1] },
+          { ins_rate: 0.05, del_rate: 0.07, exch: e1, freq: f1, ext: [0.2], frag: [1] },
+        ],
+      });
+      const zEng = mod.engine_mixdom_forward_logz!(serializeHistory(h), wire);
+      // eslint-disable-next-line no-console
+      console.log(`[mixdom-A ${cse.name}] A=${A} zTs=${zTs.toFixed(6)} zEng=${zEng.toFixed(6)} Δ=${Math.abs(zTs - zEng).toExponential(2)}`);
+      expect(Number.isFinite(zTs)).toBe(true);
+      expect(Math.abs(zEng - zTs)).toBe(0);
     });
   }
 });
