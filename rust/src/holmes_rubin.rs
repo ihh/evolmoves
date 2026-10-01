@@ -34,7 +34,7 @@ pub struct HrResult {
 
 /// Symmetrise `S = D^½ Q D^-½` (averaging the off-diagonal to kill round-off
 /// asymmetry) and eigendecompose.  Returns `(lam[A], U[A*A row-major], sq[A])`.
-fn sym_eig(q: &[f64], pi: &[f64], a: usize) -> (Vec<f64>, Vec<f64>, Vec<f64>) {
+pub fn sym_eig(q: &[f64], pi: &[f64], a: usize) -> (Vec<f64>, Vec<f64>, Vec<f64>) {
     let sq: Vec<f64> = pi.iter().map(|&p| p.sqrt()).collect();
     let mut s = vec![0.0f64; a * a];
     for i in 0..a {
@@ -633,7 +633,7 @@ pub fn holmes_rubin_mixture_estep(
     a: usize,
     class_q: &[Vec<f64>],
     class_w: &[f64],
-    pi: &[f64],
+    class_pi: &[Vec<f64>],
     n_nodes: usize,
     parent_of: &[i32],
     branch_len: &[f64],
@@ -643,13 +643,15 @@ pub fn holmes_rubin_mixture_estep(
     col_res_nodes_flat: &[u32],
     col_res_obs_flat: &[i32],
     n_columns: usize,
-) -> (f64, Vec<HrResult>) {
+) -> (f64, Vec<HrResult>, Vec<f64>) {
     let c = class_q.len();
     let preps: Vec<ClassPrep> = (0..c)
-        .map(|k| prep_class(&class_q[k], pi, a, class_w[k], n_nodes, parent_of, branch_len))
+        .map(|k| prep_class(&class_q[k], &class_pi[k], a, class_w[k], n_nodes, parent_of, branch_len))
         .collect();
     let mut gtot: Vec<Vec<f64>> = vec![vec![0.0f64; a * a]; c];
     let mut root_occ: Vec<Vec<f64>> = vec![vec![0.0f64; a]; c];
+    // Per-class expected assignment mass `n_c = Σ_cols γ_c` (TS `holmesRubinMixtureEStep.classMass`).
+    let mut class_mass = vec![0.0f64; c];
     let mut log_l = 0.0f64;
 
     let mut present = vec![false; n_nodes];
@@ -691,6 +693,13 @@ pub fn holmes_rubin_mixture_estep(
             }
             continue;
         }
+        // Canonicalise the induced-children order (ascending node id) — matches the TS
+        // `holmesRubinMixtureEStep` sort so the per-node child-scale summation (hence the per-column logZ and
+        // the responsibility `γ_c` = classMass/root_occ) is bit-identical.  `ti`/`nij` (scaling-cancelled
+        // branch weights) were robust to the order, but `γ_c` is a direct responsibility sum that is not.
+        for &n in &col_nodes_flat[ns..ne] {
+            ind_children[n as usize].sort_unstable();
+        }
         let ind_root = ind_root as usize;
         let mut post: Vec<u32> = Vec::new();
         let mut stack: Vec<(u32, bool)> = vec![(ind_root as u32, false)];
@@ -706,7 +715,7 @@ pub fn holmes_rubin_mixture_estep(
         }
         // per-class column contributions
         let contribs: Vec<(f64, Vec<f64>, Vec<BranchContrib>)> = (0..c)
-            .map(|k| column_eig_contribs(&preps[k], a, pi, ind_root, &post, &ind_children, &node_obs))
+            .map(|k| column_eig_contribs(&preps[k], a, &class_pi[k], ind_root, &post, &ind_children, &node_obs))
             .collect();
         // logZ_mix = logsumexp_c (log w_c + logZ_c); −∞ classes drop out.
         let terms: Vec<f64> = (0..c)
@@ -725,6 +734,7 @@ pub fn holmes_rubin_mixture_estep(
                 continue;
             }
             let gamma = (terms[k] - log_z_mix).dexp();
+            class_mass[k] += gamma;
             for ai in 0..a {
                 root_occ[k][ai] += gamma * contribs[k].1[ai];
             }
@@ -775,7 +785,7 @@ pub fn holmes_rubin_mixture_estep(
             HrResult { log_l: 0.0, ti, root_occ: root_occ[k].clone(), nij }
         })
         .collect();
-    (log_l, per_class)
+    (log_l, per_class, class_mass)
 }
 
 /// Numerically stable `log(Σ exp(x))` (matches TS `logSumExp`: max-shift, `−∞` entries contribute 0). */

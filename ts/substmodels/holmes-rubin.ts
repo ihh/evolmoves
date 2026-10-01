@@ -27,6 +27,7 @@ import { ColumnNodes, ColumnResidues, MSAColumn } from '../msa';
 import { Node, Children, parseBranch, makeBranchKey, GetTreeNodes } from '../tree';
 import { DenseRateMatrix, BlockyRateMatrix } from '../submat';
 import { Real, logSumExp , Util } from '../mathutil';
+import { symEigWasm } from '../wasm/symeig-wasm';
 
 export interface HolmesRubinStats {
   /** substitution log-likelihood Σ_cols log Z_col */
@@ -43,6 +44,18 @@ interface Eig { lam: Real[]; U: Real[][]; sq: Real[]; }
 
 function symEig(Q: number[][], pi: number[], A: number): Eig {
   const sq = pi.map(Math.sqrt);
+  // Prefer the Rust engine's reversible eigensolve (`nalgebra::SymmetricEigen`, via WASM) — it is
+  // BIT-IDENTICAL to the engine's Holmes-Rubin E-step AND cross-runtime DETERMINISTIC (unlike mathjs
+  // `math.eigs`, an iterative QR whose last bit differs V8 vs JSC and vs nalgebra).  This is the SAME
+  // "WASM-everywhere" fix the reversible `exp(Q·t)` already applies to the likelihood: the E-step's
+  // eigensolve was the LAST unshared one, which leaked ~1 ULP into the per-class profile-mixture
+  // block-Gibbs proposal densities (`doc/findings/rust-port-cmixture-estep-eigensolve-1ulp-2026-09-30.md`).
+  // `sym_eig` rebuilds the symmetrised S from Q+pi identically to the mathjs branch below ⇒ the
+  // decomposed matrix is bit-identical; the eigenbasis order is nalgebra's (the E-step reconstruction is
+  // order-invariant).  Falls back to mathjs when the WASM kernel is unavailable (fresh checkout / browser
+  // pre-init), where there is no engine to match anyway.
+  const we = symEigWasm(Q, pi);
+  if (we) return { lam: we.lam, U: we.U, sq };
   // Floor √π_j in the symmetrising division (sibling of the freqBlockGibbs ρ=Q/π fix):
   // a frequency π_j≈0 on a hot rung gives sq[j]=0 → Q_ij·sq[i]/0 = 0·∞ = NaN.  No-op for
   // any normal π; keeps the symmetric S finite so the E-step yields finite stats.
@@ -315,6 +328,13 @@ export function holmesRubinMixtureEStep(history: History, blocky: BlockyRateMatr
       else indChildren.set(p, [...(indChildren.get(p) ?? []), n]);
     }
     if (indRoot === undefined) continue;
+    // Canonicalise the induced-children order (ascending node id) so the child-scale summation at every
+    // node — hence the per-column logZ and the responsibility `γ_c` (classMass / rootOcc) — is reproducible
+    // and matches the Rust engine (`holmes_rubin_mixture_estep`) bit-for-bit.  `present` Set-iteration order
+    // is build-history-dependent; the branch weights cancel the scaling so `Ti`/`Nij` were robust to it, but
+    // the direct responsibility sum `γ_c` is NOT — the order leaked into the C-mixture per-class-π moves
+    // (the GTR rate-mixture's shared π cancels it in the softmax, so it surfaced only here).
+    for (const kids of indChildren.values()) kids.sort((a, b) => a - b);
     const post: Node[] = []; const stack: [Node, boolean][] = [[indRoot, false]];
     while (stack.length) { const [n, done] = stack.pop()!; if (done) { post.push(n); continue; } stack.push([n, true]); for (const c of (indChildren.get(n) ?? [])) stack.push([c, false]); }
 

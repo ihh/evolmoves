@@ -868,8 +868,10 @@ fn engine_holmes_rubin_estep_gtrmix(h: &History, base_q: &[f64], pi: &[f64], mix
         res_offsets.push(res_nodes.len() as u32);
     }
     let n_columns = msa.len();
-    let (log_l, per_class) = crate::holmes_rubin::holmes_rubin_mixture_estep(
-        a, &class_q, &class_w, pi, n_nodes, &parent_of, &branch_len, &col_offsets, &col_nodes,
+    // GTR × rate-mixture shares ONE π across rate classes ⇒ pass it per-class (bit-identical).
+    let class_pi: Vec<Vec<f64>> = vec![pi.to_vec(); class_q.len()];
+    let (log_l, per_class, _class_mass) = crate::holmes_rubin::holmes_rubin_mixture_estep(
+        a, &class_q, &class_w, &class_pi, n_nodes, &parent_of, &branch_len, &col_offsets, &col_nodes,
         &res_offsets, &res_nodes, &res_obs, n_columns,
     );
     // Pool: N_ij summed, T̃_i RATE-weighted, r_x summed (`\eqref{eq:gtrmixpool}`).
@@ -1908,6 +1910,9 @@ pub struct CMixtureResident {
     pub profile_last_tput: f64,
     pub profile_k_dir: i64,
     pub exch_k: usize,
+    // (proposed, accepted) acceptance windows since the last adapt (profileGibbs / exchGibbs).
+    pub profile_win: (u32, u32),
+    pub exch_win: (u32, u32),
 }
 
 impl CMixtureResident {
@@ -1952,12 +1957,18 @@ pub struct CMixtureWire {
 }
 impl CMixtureWire {
     pub fn to_resident(self) -> CMixtureResident {
+        // Clamp the adaptive block sizes / concentration to the TS operator-constructor bounds
+        // (MixProfileOperator: K∈[2,A], S≥2; MixExchOperator: K∈[1,numPairs]) so a chain starts where TS does.
+        let a = self.a;
+        let num_pairs = (a * (a.saturating_sub(1)) / 2).max(1);
         CMixtureResident {
             weights: self.weights, frequencies: self.frequencies, exchangeabilities: self.exchangeabilities,
-            normalize: self.normalize, a: self.a, alpha_w: self.alpha_w, a_pi: self.a_pi, a_rho: self.a_rho, b_rho: self.b_rho,
+            normalize: self.normalize, a, alpha_w: self.alpha_w, a_pi: self.a_pi, a_rho: self.a_rho, b_rho: self.b_rho,
             w_weight: self.w_weight, w_profile: self.w_profile, w_exch: self.w_exch,
-            profile_k: self.profile_k, profile_s: self.profile_s, profile_n_adapt: 0, profile_last_tput: -1.0, profile_k_dir: 1,
-            exch_k: self.exch_k,
+            profile_k: self.profile_k.clamp(2, a.max(2)), profile_s: self.profile_s.max(2.0),
+            profile_n_adapt: 0, profile_last_tput: -1.0, profile_k_dir: 1,
+            exch_k: self.exch_k.clamp(1, num_pairs),
+            profile_win: (0, 0), exch_win: (0, 0),
         }
     }
 }
@@ -10830,6 +10841,91 @@ pub fn cmixture_logsub_from_data(d: &HistoryData, rs: &CMixtureResident) -> f64 
     cmixture_log_sub_h(&History::from_data(d), rs, &ObsTable::default())
 }
 
+/// Diagnostic value-export: the C-mixture E-step's per-class `ti` (flattened `C·A`) + `class_mass`,
+/// for a bit-identity check of the per-class-π Holmes–Rubin E-step vs TS `holmesRubinMixtureEStep`.
+pub fn cmixture_estep_diag_from_data(d: &HistoryData, rs: &CMixtureResident) -> (Vec<f64>, Vec<f64>) {
+    let h = History::from_data(d);
+    let (_log_l, per_class, class_mass) = cmixture_estep(rs, &h);
+    let ti_flat: Vec<f64> = per_class.iter().flat_map(|p| p.ti.iter().copied()).collect();
+    (ti_flat, class_mass)
+}
+
+
+/// The C-mixture data-informed block-Gibbs E-step — the per-class-π Holmes–Rubin mixture E-step over the
+/// profile mixture (TS `holmesRubinMixtureEStep(h, blocky)`, `blocky` = the folded
+/// `mixtureRateMatrixFromSlots`).  Each class `c` contributes `Q_c=build_gtr_q(ρ,π^(c))` + `π^(c)` +
+/// `w_c`; the CSR tree/MSA packing is IDENTICAL to `engine_holmes_rubin_estep_gtrmix` (choose_root_hr
+/// orientation for parents, canonical_root for BuildMSA) so the responsibility weighting is bit-identical.
+/// Returns `(log_l, per_class {ti,nij,root_occ}, class_mass {n_c})`.
+fn cmixture_estep(
+    rs: &CMixtureResident,
+    h: &History,
+) -> (f64, Vec<crate::holmes_rubin::HrResult>, Vec<f64>) {
+    let a = rs.a;
+    let class_q = rs.class_qs();
+    let nodes = get_tree_nodes(&h.tree);
+    let n_nodes = (nodes.iter().copied().max().unwrap_or(0) as usize) + 1;
+    let root_hr = choose_root_hr(&h.tree);
+    let dir_hr = directed_topology(&h.tree, root_hr);
+    let mut parent_of = vec![-1i32; n_nodes];
+    for (&c, &p) in &dir_hr.parent {
+        parent_of[c as usize] = p as i32;
+    }
+    let mut branch_len = vec![0.0f64; n_nodes];
+    for c in 0..n_nodes {
+        if parent_of[c] >= 0 {
+            let bk = make_branch_key(parent_of[c] as Node, c as Node);
+            branch_len[c] = *h.branch_length.get(&bk).unwrap_or(&0.0);
+        }
+    }
+    let root_c = canonical_root(&h.tree);
+    let dir_c = directed_topology(&h.tree, root_c);
+    let post_c = postorder(&h.tree, root_c);
+    let msa = build_msa(h, root_c, &dir_c, &post_c);
+    let mut col_offsets = vec![0u32];
+    let mut col_nodes: Vec<u32> = Vec::new();
+    let mut res_offsets = vec![0u32];
+    let mut res_nodes: Vec<u32> = Vec::new();
+    let mut res_obs: Vec<i32> = Vec::new();
+    for col in &msa {
+        for &(n, _pos) in col {
+            col_nodes.push(n as u32);
+        }
+        col_offsets.push(col_nodes.len() as u32);
+        for &(n, pos) in col {
+            if let Some(seq) = h.seqs.get(&n) {
+                if pos < seq.len() {
+                    res_nodes.push(n as u32);
+                    res_obs.push(seq[pos] as i32);
+                }
+            }
+        }
+        res_offsets.push(res_nodes.len() as u32);
+    }
+    let n_columns = msa.len();
+    // Class weight = TS `BlockyRateMatrix.getClassWeight(c)` = Σ_i (weights[c]·π^(c)_i) — the block's total
+    // weighted-equilibrium mass recomputed from the stored eqmProbs, NOT the raw weights[c].  For π^(c)
+    // summing to ~1 these differ by ~1 ULP (the FP sum), which the TS E-step's `prepClass` uses as `logW`;
+    // matching it bit-for-bit is what the C-mixture `mixProfileGibbs` logHR needs (the weight shifts
+    // `terms`→`logZmix`→`γ_c`; `ti`/`nij` cancel it, which masked it in the GTR/+Γ gates — see
+    // doc/findings/rust-port-cmixture-estep-eigensolve-1ulp-2026-09-30.md).  Accumulated in i-order (`0 + …`)
+    // to match TS `let w=0; for i: w += eqmProbs[c·A+i]` (eqmProbs[c·A+i] = weights[c]·π^(c)_i, mult-first).
+    let class_w: Vec<f64> = (0..rs.c())
+        .map(|k| {
+            let w = rs.weights[k];
+            let mut s = 0.0f64;
+            for &p in &rs.frequencies[k] {
+                s += w * p;
+            }
+            s
+        })
+        .collect();
+    crate::holmes_rubin::holmes_rubin_mixture_estep(
+        a, &class_q, &class_w, &rs.frequencies, n_nodes, &parent_of, &branch_len, &col_offsets,
+        &col_nodes, &res_offsets, &res_nodes, &res_obs, n_columns,
+    )
+}
+
 // ---------------------------------------------------------------------------
 // P2 slice 1b — MT19937-driven branch-length-slide chain, run ENTIRELY in the
 // Rust engine (RNG + move + full target logL + accept), so the boundary is
@@ -13222,6 +13318,23 @@ impl EngineState {
                 }
             }
         }
+        // Accumulate the C-mixture mixProfileGibbs(86) / mixExchGibbs(87) windows — both adapt at iter 99
+        // (MixProfileOperator / MixExchOperator have no isBurnIn guard; mixWeightGibbs does NOT adapt).
+        if out.0 == 86 {
+            if let Some(cm) = self.cmixture.as_mut() {
+                cm.profile_win.0 += 1;
+                if out.2 {
+                    cm.profile_win.1 += 1;
+                }
+            }
+        } else if out.0 == 87 {
+            if let Some(cm) = self.cmixture.as_mut() {
+                cm.exch_win.0 += 1;
+                if out.2 {
+                    cm.exch_win.1 += 1;
+                }
+            }
+        }
         // Adapt σ / K / S at the hundred-boundary (burnIn=0 ⇒ the single isFirstPostBurnIn finalise at
         // iter 99).  burnIn>0 (multiple adaptations) is DEFERRED-BY-NAME — the engine has no burnIn param (§15).
         const BURN_IN: usize = 0;
@@ -13293,6 +13406,36 @@ impl EngineState {
                     let rate = a as f64 / p as f64;
                     m2.mascot_mig_sigma = (m2.mascot_mig_sigma * (rate - 0.44).dexp()).clamp(1e-3, 10.0);
                     m2.mascot_mig_win = (0, 0);
+                }
+            }
+            // C-mixture profileGibbs K/S + exchGibbs K adaptation (ports of MixProfileOperator.adapt /
+            // MixExchOperator.adapt — IDENTICAL arithmetic to the GTR freq/exch adapt above).
+            if let Some(cm) = self.cmixture.as_mut() {
+                // profileGibbs: S → 30% accept EVERY adapt; K → throughput hill-climb every 4th (clamp 2..A).
+                let (pp, pa) = cm.profile_win;
+                if pp > 0 {
+                    let rate = pa as f64 / pp as f64;
+                    cm.profile_s = (cm.profile_s * (0.4 * (0.30 - rate)).dexp()).clamp(2.0, 5000.0);
+                    cm.profile_n_adapt += 1;
+                    if cm.profile_n_adapt % 4 == 0 {
+                        let tput = cm.profile_k as f64 * rate;
+                        if tput < cm.profile_last_tput {
+                            cm.profile_k_dir = -cm.profile_k_dir;
+                        }
+                        let a = cm.a as i64;
+                        cm.profile_k = (cm.profile_k as i64 + cm.profile_k_dir).clamp(2, a.max(2)) as usize;
+                        cm.profile_last_tput = tput;
+                    }
+                    cm.profile_win = (0, 0);
+                }
+                // exchGibbs: K → 30% accept EVERY adapt (clamp 1..numPairs; `f64::round` == JS Math.round here).
+                let (ep, ea) = cm.exch_win;
+                if ep > 0 {
+                    let rate = ea as f64 / ep as f64;
+                    let num_pairs = (cm.a * (cm.a.saturating_sub(1)) / 2).max(1) as i64;
+                    cm.exch_k = ((cm.exch_k as f64 * (0.5 * (rate - 0.30)).dexp()).round() as i64)
+                        .clamp(1, num_pairs) as usize;
+                    cm.exch_win = (0, 0);
                 }
             }
         }
@@ -13393,6 +13536,12 @@ impl EngineState {
             Some(rs) => (true, rs.w_rate, rs.w_freq, rs.w_exch, rs.unlinked),
             None => (false, 0.0, 0.0, 0.0, false),
         };
+        // C-mixture term-ops (`--sample-cmixture`): mixWeightGibbs(85), mixProfileGibbs(86), mixExchGibbs(87),
+        // in the cMixtureBlockGibbsPrior operator[] order (weights, profiles, exch; exch default weight 0).
+        let (has_cmix, w_weight_cm, w_profile_cm, w_exch_cm) = match cmixture {
+            Some(rs) => (true, rs.w_weight, rs.w_profile, rs.w_exch),
+            None => (false, 0.0, 0.0, 0.0),
+        };
         // The active substitution-OWNER prior term NOT already in engine_prior (site-ω / branch-ω / mutsel /
         // raser; GY94 & GTR ride in engine_prior).  CONSTANT under a branch-length move ⇒ threaded into
         // apply_score_accept's cur/new prior so it cancels the runner's full-sumPrior diff bit-exactly
@@ -13469,7 +13618,7 @@ impl EngineState {
         // first, then alignBranch (wAB), alignNode (wAN), pruneGraft (wPG), treeScale (wTS), branchSlide
         // (wBS), reattachMtm (wSPM — after wBS per the runner's selectMove), term-ops (indel κ/rate/r,
         // then the +I pInvSlide + +Γ alphaSlide, then GTR exch/freq, then GY94 ω/κ, in term-declaration order).
-        let total = *w_align_subtree + *w_align_branch + *w_align_node + *w_prune_graft + w_nnia + w_nni + *w_tree_scale + *w_branch_slide + *w_reattach_mtm + w_kappa + w_rate + w_r + w_pinv + w_alpha + w_exch + w_freq + w_omega + w_kappa_gy + w_nu_r + w_alpha_r + w_fit_m + w_kappa_m + w_reassign_so + w_weight_so + w_bo * (c_bo as f64) + w_reassign_bs + w_weight_bs + w_omega0_bs + w_omega2_bs + w_reassign_ms + w_weight_ms + w_fitness_ms + w_reassign_cat + w_alpha_cat + w_profile_cat + (if cat_is_gtr { w_rho_cat } else { 0.0 }) + w_rate_part + (if part_unlinked { w_freq_part + w_exch_part } else { 0.0 }) + m2_tree_prior_w + m2_node_height + m2_times_scaling + m2_root_height + m2_up_down + m2_clock_slide + m2_clock_swap + m2_tip_date + m2_tvsm + m2_tvs;
+        let total = *w_align_subtree + *w_align_branch + *w_align_node + *w_prune_graft + w_nnia + w_nni + *w_tree_scale + *w_branch_slide + *w_reattach_mtm + w_kappa + w_rate + w_r + w_pinv + w_alpha + w_exch + w_freq + w_omega + w_kappa_gy + w_nu_r + w_alpha_r + w_fit_m + w_kappa_m + w_reassign_so + w_weight_so + w_bo * (c_bo as f64) + w_reassign_bs + w_weight_bs + w_omega0_bs + w_omega2_bs + w_reassign_ms + w_weight_ms + w_fitness_ms + w_reassign_cat + w_alpha_cat + w_profile_cat + (if cat_is_gtr { w_rho_cat } else { 0.0 }) + w_rate_part + (if part_unlinked { w_freq_part + w_exch_part } else { 0.0 }) + (if has_cmix { w_weight_cm + w_profile_cm + w_exch_cm } else { 0.0 }) + m2_tree_prior_w + m2_node_height + m2_times_scaling + m2_root_height + m2_up_down + m2_clock_slide + m2_clock_swap + m2_tip_date + m2_tvsm + m2_tvs;
         let sel = rng.random() * total;
         let mut acc_w = *w_align_subtree;
         if sel < acc_w {
@@ -13651,6 +13800,13 @@ impl EngineState {
                 term_axes.push((83, w_freq_part));
                 term_axes.push((84, w_exch_part));
             }
+        }
+        if has_cmix {
+            // mixWeightGibbs(85) → mixProfileGibbs(86) → mixExchGibbs(87) — the cMixtureBlockGibbsPrior
+            // operator[] order (exch default weight 0 ⇒ absent from the pool unless opted in).
+            term_axes.push((85, w_weight_cm));
+            term_axes.push((86, w_profile_cm));
+            term_axes.push((87, w_exch_cm));
         }
         if let Some(m2) = mode2.as_ref() {
             // Mode-2 dated term-ops, priorTerms order [treePrior, clock, timeTreeMovesTerm,
@@ -14439,6 +14595,141 @@ impl EngineState {
                         }
                     }
                 }
+            }
+            85 => {
+                // C-mixture mixWeightGibbs (MixWeightOperator): data-informed full-simplex Dirichlet draw
+                // w'~Dir(α_w + n_c), the responsibility masses n_c = the mixture-E-step classMass at the
+                // CURRENT state; op logHR = logDir(w|α_w+n_c(rev)) − logDir(w'|α_w+n_c(fwd)) with n_c(rev)
+                // the E-step classMass at the PROPOSED state (the reverse-E-step firewall ⇒ DB-exact).
+                // The E-step consumes NO rng (1 sample_dirichlet then 1 accept draw, matching TS).
+                let e_prior = engine_prior(history, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, None, None);
+                let rs = cmixture.as_mut().unwrap();
+                let (_, _pc, mass_cur) = cmixture_estep(rs, history);
+                let a_f: Vec<f64> = mass_cur.iter().map(|&n| rs.alpha_w + n).collect();
+                let w_new = crate::block_gibbs::sample_dirichlet(&a_f, rng);
+                let cur_prior = e_prior + cmixture_log_prior(rs);
+                let w_old = rs.weights.clone();
+                rs.weights = w_new.clone();
+                let (_, _pc2, mass_rev) = cmixture_estep(rs, history);
+                let a_r: Vec<f64> = mass_rev.iter().map(|&n| rs.alpha_w + n).collect();
+                let op_raw = crate::block_gibbs::log_dirichlet_density(&w_old, &a_r)
+                    - crate::block_gibbs::log_dirichlet_density(&w_new, &a_f);
+                let op = if op_raw.is_finite() { op_raw } else { f64::NEG_INFINITY };
+                let new_ll = engine_likelihood(history, &SubFactor::CMixture(rs), &indel_factor, obs_table);
+                let new_prior = e_prior + cmixture_log_prior(rs);
+                let log_accept = op + (new_ll - *cur_ll) + (new_prior - cur_prior);
+                let ad = rng.random().dln();
+                let accepted = ad < log_accept && respects_length_cap(history, &caps);
+                if accepted {
+                    *cur_ll = new_ll;
+                } else {
+                    rs.weights = w_old;
+                }
+                (85, log_accept, accepted)
+            }
+            86 => {
+                // C-mixture mixProfileGibbs (MixProfileOperator): pick class c uniformly (1 rng), pickBlock
+                // (K rng), uniformization-Dirichlet sub-simplex resample of that class's π^(c) from its
+                // responsibility-weighted stats; op logHR = freqSubSimplexLogQ(qCur,B,S,αRev) −
+                // freqSubSimplexLogQ(qNew,B,S,αFwd), αRev from the E-step at the PROPOSED state (firewall).
+                let e_prior = engine_prior(history, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, None, None);
+                let rs = cmixture.as_mut().unwrap();
+                let a = rs.a;
+                let (_, pc_cur, _) = cmixture_estep(rs, history);
+                let c = ((rng.random() * rs.c() as f64).floor() as usize).min(rs.c() - 1);
+                let pi_cur = rs.frequencies[c].clone();
+                let blk = crate::block_gibbs::pick_block(a, rs.profile_k, rng);
+                let q_class = rs.class_qs(); // Q_c at CURRENT state (== blocky.getClassDense(c))
+                let alpha_fwd = crate::block_gibbs::uniformization_alpha(
+                    a, rs.a_pi, &pc_cur[c].ti, &pc_cur[c].root_occ, &pc_cur[c].nij, &q_class[c], &pi_cur,
+                );
+                let s_conc = rs.profile_s;
+                let (pi_new, q_cur, q_new) =
+                    crate::block_gibbs::propose_freq_sub_simplex(&pi_cur, &blk, s_conc, &alpha_fwd, rng);
+                let cur_prior = e_prior + cmixture_log_prior(rs);
+                let pi_old = rs.frequencies[c].clone();
+                rs.frequencies[c] = pi_new.clone();
+                let (_, pc_rev, _) = cmixture_estep(rs, history);
+                let q_class_new = rs.class_qs(); // Q_c at the PROPOSED state
+                let alpha_rev = crate::block_gibbs::uniformization_alpha(
+                    a, rs.a_pi, &pc_rev[c].ti, &pc_rev[c].root_occ, &pc_rev[c].nij, &q_class_new[c], &pi_new,
+                );
+                let op_raw = crate::block_gibbs::freq_sub_simplex_log_q(&q_cur, &blk, s_conc, &alpha_rev)
+                    - crate::block_gibbs::freq_sub_simplex_log_q(&q_new, &blk, s_conc, &alpha_fwd);
+                let op = if op_raw.is_finite() { op_raw } else { f64::NEG_INFINITY };
+                let new_ll = engine_likelihood(history, &SubFactor::CMixture(rs), &indel_factor, obs_table);
+                let new_prior = e_prior + cmixture_log_prior(rs);
+                let log_accept = op + (new_ll - *cur_ll) + (new_prior - cur_prior);
+                let ad = rng.random().dln();
+                let accepted = ad < log_accept && respects_length_cap(history, &caps);
+                if accepted {
+                    *cur_ll = new_ll;
+                } else {
+                    rs.frequencies[c] = pi_old;
+                }
+                (86, log_accept, accepted)
+            }
+            87 => {
+                // C-mixture mixExchGibbs (MixExchOperator): pickBlock over the A(A−1)/2 exch pairs (K rng),
+                // resample a block of the shared ρ from the POOLED Gamma conditional ρ_ij~Gamma(a_ρ +
+                // Σ_c(N^c_ij+N^c_ji), b_ρ + Σ_c(T^c_i π^c_j + T^c_j π^c_i)) (each class's flux at its own
+                // π^(c)); op logHR = gammaBlockLogQ(e_old; cond_rev) − gammaBlockLogQ(e_new; cond_fwd).
+                let e_prior = engine_prior(history, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, None, None);
+                let rs = cmixture.as_mut().unwrap();
+                let a = rs.a;
+                let a_rho = rs.a_rho;
+                let b_rho = rs.b_rho;
+                let pairs = crate::block_gibbs::exch_pairs(a);
+                let (_, pc_cur, _) = cmixture_estep(rs, history);
+                let pis_cur = rs.frequencies.clone();
+                // Pooled fwd Gamma conditional for every pair (c-ascending sum, == TS MixExch.cond).
+                let cond_fwd: Vec<(f64, f64)> = (0..pairs.len())
+                    .map(|e| {
+                        let (i, j) = pairs[e];
+                        let mut sh = a_rho;
+                        let mut rt = b_rho;
+                        for c in 0..pc_cur.len() {
+                            sh += pc_cur[c].nij[i * a + j] + pc_cur[c].nij[j * a + i];
+                            rt += pc_cur[c].ti[i] * pis_cur[c][j] + pc_cur[c].ti[j] * pis_cur[c][i];
+                        }
+                        (sh, rt)
+                    })
+                    .collect();
+                let blk = crate::block_gibbs::pick_block(pairs.len(), rs.exch_k, rng);
+                let e_old = rs.exchangeabilities.clone();
+                let mut e_new = e_old.clone();
+                crate::block_gibbs::sample_gamma_block_into(&mut e_new, &blk, |e| cond_fwd[e], rng);
+                let cur_prior = e_prior + cmixture_log_prior(rs);
+                rs.exchangeabilities = e_new.clone();
+                let (_, pc_rev, _) = cmixture_estep(rs, history);
+                let pis_rev = rs.frequencies.clone();
+                let cond_rev: Vec<(f64, f64)> = (0..pairs.len())
+                    .map(|e| {
+                        let (i, j) = pairs[e];
+                        let mut sh = a_rho;
+                        let mut rt = b_rho;
+                        for c in 0..pc_rev.len() {
+                            sh += pc_rev[c].nij[i * a + j] + pc_rev[c].nij[j * a + i];
+                            rt += pc_rev[c].ti[i] * pis_rev[c][j] + pc_rev[c].ti[j] * pis_rev[c][i];
+                        }
+                        (sh, rt)
+                    })
+                    .collect();
+                let log_q_fwd = crate::block_gibbs::gamma_block_log_q(&blk, &e_new, |e| cond_fwd[e]);
+                let log_q_rev = crate::block_gibbs::gamma_block_log_q(&blk, &e_old, |e| cond_rev[e]);
+                let op_raw = log_q_rev - log_q_fwd;
+                let op = if op_raw.is_finite() { op_raw } else { f64::NEG_INFINITY };
+                let new_ll = engine_likelihood(history, &SubFactor::CMixture(rs), &indel_factor, obs_table);
+                let new_prior = e_prior + cmixture_log_prior(rs);
+                let log_accept = op + (new_ll - *cur_ll) + (new_prior - cur_prior);
+                let ad = rng.random().dln();
+                let accepted = ad < log_accept && respects_length_cap(history, &caps);
+                if accepted {
+                    *cur_ll = new_ll;
+                } else {
+                    rs.exchangeabilities = e_old;
+                }
+                (87, log_accept, accepted)
             }
             18 => {
                 // coalescent.NeGibbs (ts/timetree/coalescent.ts NeGibbsOperator): kind:'gibbs' — draws

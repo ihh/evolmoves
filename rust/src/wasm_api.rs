@@ -1949,6 +1949,36 @@ pub fn engine_cmixture_logsub(history_json: &str, cmixture_json: &str) -> f64 {
     }
 }
 
+/// The engine's symmetric-reversible eigensolve (`nalgebra::SymmetricEigen`) of the symmetrised reversible
+/// generator `S = D^½ Q D^-½` built from `Q` (row-major `a·a`) + equilibrium `pi` — the EXACT decomposition
+/// `holmes_rubin::sym_eig` uses for the Holmes-Rubin E-step.  Returns a flat `[lam (a), u (a·a, row-major
+/// u[i·a+k] = the i-th component of the k-th eigenvector)]` in nalgebra's native (unsorted) order.  TS routes
+/// its `symEig` through this (via `ts/wasm/symeig-wasm.ts`) so the E-step eigensolve is BIT-IDENTICAL and
+/// cross-runtime DETERMINISTIC (nalgebra QL), replacing the cross-engine-nondeterministic mathjs `math.eigs`
+/// — the same "WASM-everywhere" fix the reversible `exp(Q·t)` already applies to the likelihood.
+#[wasm_bindgen]
+pub fn engine_sym_eig_full(q: &[f64], pi: &[f64], a: usize) -> Vec<f64> {
+    let (lam, u, _sq) = crate::holmes_rubin::sym_eig(q, pi, a);
+    let mut out = Vec::with_capacity(a + a * a);
+    out.extend_from_slice(&lam);
+    out.extend_from_slice(&u);
+    out
+}
+
+/// Diagnostic: the C-mixture E-step's per-class `ti` (flattened `C·A`) ++ `class_mass`, as a JSON
+/// `{"ti":[...],"classMass":[...]}`, for a bit-identity check of the per-class-π Holmes–Rubin E-step
+/// vs TS `holmesRubinMixtureEStep`.  `""`/malformed ⇒ `"null"`.
+#[wasm_bindgen]
+pub fn engine_cmixture_estep_diag(history_json: &str, cmixture_json: &str) -> String {
+    match (serde_json::from_str::<crate::engine::HistoryData>(history_json), crate::engine::parse_cmixture_json(cmixture_json)) {
+        (Ok(d), Some(rs)) => {
+            let (ti, class_mass) = crate::engine::cmixture_estep_diag_from_data(&d, &rs);
+            serde_json::json!({ "ti": ti, "classMass": class_mass }).to_string()
+        }
+        _ => "null".to_string(),
+    }
+}
+
 /// codon-site-ω Inc-A value gate: the per-column coord keys (in build_msa order) for a serialized
 /// HistoryData, for a byte-match check vs TS `buildClusterContext` (`columnCoordsKey` over `BuildMSA`).
 /// `leaf_names_json` is a JSON `[[node_id, name], …]` (empty `""`/`[]` ⇒ node-id leaf order).  Returns a

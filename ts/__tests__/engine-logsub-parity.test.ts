@@ -33,6 +33,7 @@ import { parsePartition, categoryProportions, partitionRatePrior, partitionedLog
 import { gtrParamsFromRateMatrix } from '../substmodels/gtr';
 import { mixtureRateMatrixFromSlots } from '../tkf';
 import { cMixtureBlockGibbsPrior } from '../substmodels/cmixture';
+import { holmesRubinMixtureEStep } from '../substmodels/holmes-rubin';
 import { buildClusterContext } from '../cluster/cluster-likelihood';
 import { codonSiteOmegaPrior, defaultOmegaGrid, SITE_OMEGA_CLASS_SLOT, SITE_OMEGA_WEIGHT_SLOT } from '../substmodels/codon-site-omega';
 import { branchOmegaPrior, computeLogSubBranchwise, foregroundBranchSet, BRANCH_SUB_CLASS_PARAMS_SLOT } from '../substmodels/branch-omega';
@@ -9658,6 +9659,141 @@ describe('P2 §A0-CMixture-B/1 — treeScale+branchSlide chain (C-mixture moves 
       console.log(`[cmixture-B/1 ${cse.name}] N=${N} mtMis=${mtMis} accMis=${accMis} maxHRΔ=${maxHR.toExponential(2)} maxBLΔ=${maxBL.toExponential(2)}`);
       expect(mtMis).toBe(0); expect(accMis).toBe(0); expect(maxHR).toBe(0); expect(maxBL).toBe(0);
       expect(out.final_cmixture).not.toBeNull();
+    });
+  }
+});
+
+// The 1-ULP mixProfileGibbs residual was eliminated by routing TS `symEig` through the engine's WASM
+// nalgebra eigensolve (the last unshared eigensolve; mirrors the reversible-exp fix) — maxHRΔ == 0.00e+0.
+// See doc/findings/rust-port-cmixture-estep-eigensolve-1ulp-2026-09-30.md.
+describe('P2 §A0-CMixture-B/2 — the 3 block-Gibbs moves (weightGibbs+profileGibbs+exchGibbs) == real runMCMC', () => {
+  const mod = getWasmModuleSync() as unknown as { engine_move_chain?: (...a: unknown[]) => string } | null;
+  if (!mod || typeof mod.engine_move_chain !== 'function') {
+    test.skip('WASM engine_move_chain unavailable — build with `npm run build:wasm`', () => {});
+    return;
+  }
+  const N = 120, SEED = 4287; // N>99 ⇒ the profile K/S + exch K adaptation fires at iter 99
+  const PROFILE_K = 4, PROFILE_S = 80, EXCH_K = 8, A_PI = 1.3, A_RHO = 1.1, B_RHO = 0.9, ALPHA_W = 1.2;
+  for (const cse of CASES) {
+    test(`${cse.name}: C-mixture weight+profile+exch block-Gibbs chain matches runMCMC (final w/π^c/ρ bit-identical)`, async () => {
+      const h0 = cse.hist();
+      const dense = cse.rm();
+      const A = dense.getSize();
+      const nExch = (A * (A - 1)) / 2;
+      const { exchangeabilities: baseExch, frequencies: baseFreq } = gtrParamsFromRateMatrix(dense);
+      const norm = (v: number[]) => { const s = v.reduce((a, b) => a + b, 0); return v.map((x) => x / s); };
+      const f0 = norm(baseFreq.map((p, i) => p * (1 + 0.3 * Math.sin(i + 1))));
+      const f1 = norm(baseFreq.map((p, i) => p * (1 + 0.3 * Math.cos(i + 2))));
+      const wts = [0.6, 0.4];
+      const blocky = mixtureRateMatrixFromSlots(wts, [...f0, ...f1], baseExch, dense, true);
+      const base: TKF92Params = { sub: blocky, indel: INDEL };
+      const rec: { moveType: string; logHR: number; accepted: boolean }[] = [];
+      const result = await runMCMC(h0, {
+        seed: SEED, numIterations: N, params: base,
+        moveWeights: { treeScale: 1, branchSlide: 1 },
+        priorTerms: [cMixtureBlockGibbsPrior(base, {
+          init: { weights: wts, frequencies: [...f0, ...f1], exchangeabilities: baseExch },
+          normalize: true, alphaW: ALPHA_W, aPi: A_PI, aRho: A_RHO, bRho: B_RHO,
+          weightWeights: 1, weightProfiles: 1, weightExch: 1,
+          profileBlockSize: PROFILE_K, profileConc: PROFILE_S, exchBlockSize: EXCH_K,
+        })],
+        thinning: 1, burnIn: 0, logScaleBound: 0.1, skipSampledHistoriesStorage: true,
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        onProposal: (_a: any, _b: any, _i: number, mt: string, acc: boolean, _c: any, _d: any, logHR?: number) => { rec.push({ moveType: mt, logHR: logHR ?? -Infinity, accepted: acc }); },
+      } as any);
+      expect(rec.length).toBe(N);
+      const cmixJson = JSON.stringify({
+        weights: wts, frequencies: [f0, f1], exchangeabilities: baseExch, normalize: true, a: A,
+        alpha_w: ALPHA_W, a_pi: A_PI, a_rho: A_RHO, b_rho: B_RHO,
+        w_weight: 1, w_profile: 1, w_exch: 1, profile_k: PROFILE_K, profile_s: PROFILE_S, exch_k: EXCH_K,
+      });
+      const { q, pi } = qFlatAndPi(dense);
+      const out = JSON.parse(mod.engine_move_chain!(serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N, 1, 1, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 4, 1, 0, 0, 0, true, '', '', '', new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', '', cmixJson)) as {
+        trace: { move_type: number; log_hr: number; accepted: boolean }[];
+        final_branch_lengths: [number, number, number][];
+        final_cmixture: [number[], number[], number[]] | null;
+      };
+      expect(out.trace.length).toBe(N);
+      const mtName = (t: number) => (t === 0 ? 'treeScale' : t === 1 ? 'branchSlide' : 'termOperator');
+      let maxHR = 0, mtMis = 0, accMis = 0, nTerm = 0, nAcc = 0, argI = -1, argMt = -1, argEf = 0, argTs = 0;
+      for (let i = 0; i < N; i++) {
+        if (mtName(out.trace[i].move_type) !== rec[i].moveType) mtMis++;
+        if (out.trace[i].accepted !== rec[i].accepted) accMis++;
+        const ef = out.trace[i].log_hr === null ? -Infinity : out.trace[i].log_hr;
+        const d = Math.abs(ef - rec[i].logHR);
+        if (d > maxHR) { maxHR = d; argI = i; argMt = out.trace[i].move_type; argEf = ef; argTs = rec[i].logHR; }
+        if (out.trace[i].move_type >= 85) nTerm++;
+        if (out.trace[i].accepted) nAcc++;
+      }
+      // eslint-disable-next-line no-console
+      console.log(`[cmixture-B/2 DIAG ${cse.name}] argmax: iter=${argI} mt=${argMt} eng=${argEf} ts=${argTs} Δ=${(argEf - argTs).toExponential(3)}`);
+      const tsW = result.finalExtra.get('mix.weights')!.value as number[];
+      const tsF = result.finalExtra.get('mix.frequencies')!.value as number[];
+      const tsE = result.finalExtra.get('mix.exchangeabilities')!.value as number[];
+      const [engW, engF, engE] = out.final_cmixture!;
+      let maxW = 0, maxF = 0, maxE = 0;
+      for (let i = 0; i < tsW.length; i++) maxW = Math.max(maxW, Math.abs(engW[i] - tsW[i]));
+      for (let i = 0; i < tsF.length; i++) maxF = Math.max(maxF, Math.abs(engF[i] - tsF[i]));
+      for (let i = 0; i < tsE.length; i++) maxE = Math.max(maxE, Math.abs(engE[i] - tsE[i]));
+      const tsBL = [...result.finalHistory.tree].map((bk) => { const [a, b] = parseBranch(bk); return [a, b, result.finalHistory.branchLength.get(bk)!] as [number, number, number]; }).sort((x, y) => (x[0] - y[0]) || (x[1] - y[1]));
+      let maxBL = 0; for (let i = 0; i < tsBL.length; i++) maxBL = Math.max(maxBL, Math.abs(out.final_branch_lengths[i][2] - tsBL[i][2]));
+      // eslint-disable-next-line no-console
+      console.log(`[cmixture-B/2 ${cse.name}] N=${N} nExch=${nExch} term=${nTerm} acc=${nAcc} mtMis=${mtMis} accMis=${accMis} maxHRΔ=${maxHR.toExponential(2)} maxWΔ=${maxW.toExponential(2)} maxFΔ=${maxF.toExponential(2)} maxEΔ=${maxE.toExponential(2)} maxBLΔ=${maxBL.toExponential(2)}`);
+      expect(mtMis).toBe(0); expect(accMis).toBe(0); expect(maxHR).toBe(0);
+      expect(maxW).toBe(0); expect(maxF).toBe(0); expect(maxE).toBe(0); expect(maxBL).toBe(0);
+      expect(nTerm).toBeGreaterThan(0);
+      // non-vacuous: all three groups moved off the fixed start.
+      let movedW = 0, movedF = 0, movedE = 0;
+      for (let i = 0; i < wts.length; i++) movedW += Math.abs(tsW[i] - wts[i]);
+      const f01 = [...f0, ...f1]; for (let i = 0; i < f01.length; i++) movedF += Math.abs(tsF[i] - f01[i]);
+      for (let i = 0; i < baseExch.length; i++) movedE += Math.abs(tsE[i] - baseExch[i]);
+      expect(movedW + movedF + movedE).toBeGreaterThan(1e-6);
+    });
+  }
+});
+
+// Guards the eigensolve-unification fix: the engine Holmes-Rubin E-step (`ti` + `classMass`) == TS
+// `holmesRubinMixtureEStep` BIT-IDENTICALLY over random per-class π, now that both route through the same
+// nalgebra eigensolve.  See doc/findings/rust-port-cmixture-estep-eigensolve-1ulp-2026-09-30.md.
+describe('P2 §A0-CMixture-DIAG — per-class-π E-step (engine holmes_rubin_mixture_estep) == TS over random π', () => {
+  const mod = getWasmModuleSync() as unknown as { engine_cmixture_estep_diag?: (j: string, c: string) => string } | null;
+  if (!mod || typeof mod.engine_cmixture_estep_diag !== 'function') {
+    test.skip('WASM engine_cmixture_estep_diag unavailable', () => {});
+    return;
+  }
+  for (const cse of CASES) {
+    test(`${cse.name}: E-step ti+classMass bit-identical over 30 random 2-class π`, () => {
+      const h = cse.hist();
+      const dense = cse.rm();
+      const A = dense.getSize();
+      const { exchangeabilities: baseExch, frequencies: baseFreq } = gtrParamsFromRateMatrix(dense);
+      const norm = (v: number[]) => { const s = v.reduce((a, b) => a + b, 0); return v.map((x) => x / s); };
+      let worstTi = 0, worstMass = 0, worstSeed = -1, divergeCount = 0;
+      // A simple LCG so the draws are reproducible without pulling the chain rng.
+      let st = 123456789 >>> 0;
+      const rnd = () => { st = (1103515245 * st + 12345) >>> 0; return st / 4294967296; };
+      for (let s = 0; s < 30; s++) {
+        const f0 = norm(baseFreq.map((p) => p * (0.5 + rnd())));
+        const f1 = norm(baseFreq.map((p) => p * (0.5 + rnd())));
+        const wts = [0.3 + 0.4 * rnd(), 0]; wts[1] = 1 - wts[0];
+        const blocky = mixtureRateMatrixFromSlots(wts, [...f0, ...f1], baseExch, dense, true);
+        const st2 = holmesRubinMixtureEStep(h, blocky);
+        const tsTi: number[] = []; for (const pc of st2.perClass) for (const t of pc.Ti) tsTi.push(t);
+        const tsMass = st2.classMass;
+        const cmixJson = JSON.stringify({ weights: wts, frequencies: [f0, f1], exchangeabilities: baseExch, normalize: true, a: A, alpha_w: 1, a_pi: 1, a_rho: 1, b_rho: 1, w_weight: 0, w_profile: 0, w_exch: 0, profile_k: 4, profile_s: 80, exch_k: 8 });
+        const diag = JSON.parse(mod.engine_cmixture_estep_diag!(serializeHistory(h), cmixJson)) as { ti: number[]; classMass: number[] };
+        let dTi = 0, dMass = 0;
+        for (let i = 0; i < tsTi.length; i++) dTi = Math.max(dTi, Math.abs(diag.ti[i] - tsTi[i]));
+        for (let i = 0; i < tsMass.length; i++) dMass = Math.max(dMass, Math.abs(diag.classMass[i] - tsMass[i]));
+        if (dTi > 0 || dMass > 0) divergeCount++;
+        if (dTi > worstTi) { worstTi = dTi; worstSeed = s; }
+        worstMass = Math.max(worstMass, dMass);
+      }
+      // eslint-disable-next-line no-console
+      console.log(`[cmixture-DIAG ${cse.name}] A=${A} diverged=${divergeCount}/30 worstTiΔ=${worstTi.toExponential(3)} worstMassΔ=${worstMass.toExponential(3)} worstSeed=${worstSeed}`);
+      expect(worstTi).toBe(0);
+      expect(worstMass).toBe(0);
+      expect(divergeCount).toBe(0);
     });
   }
 });
