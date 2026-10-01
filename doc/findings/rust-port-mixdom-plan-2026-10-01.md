@@ -127,7 +127,58 @@ has no such hazard). `new()` guards `w_align_node==0 && w_align_subtree==0` for 
 derivation applies uniformly, so the extension is the reconcile-over-many-branches machinery + a canonical
 iteration order — a follow-up slice.
 
-## Slice 3 — mixdomSegmentPosteriors (FB) + holmesRubinMixDomEStep
+### Slice 3 — SHIPPED (commits 731a4a56 FB, 4e5bcfcf E-step; both bit-identical)
+
+- **Part 1 (FB)** — `crate::mixdom::mixdom_segment_posteriors` (`MixDomSegPost{gamma,e_d,en_dom,log_z}`,
+  reuses `mixdom_block_dp`; backward β̄ + difference-array γ scatter + E[D]/E[n^dom]; `.dexp()`); engine
+  `MixDomPrecomp`/`mixdom_precompute_for_columns` extracted + shared with the forward; wasm
+  `engine_mixdom_segment_posteriors_ordered`. Gate §A0-MixDom-3 all 0.00e+0 (E[D] 1.47/1.72/1.83).
+- **Part 2 (E-step)** — `crate::holmes_rubin::holmes_rubin_mixdom_estep` (prepClass weight 1 + external γ +
+  per-domain `wB=γ·exp(scale−logZ)` [multiply AFTER exp] + NO cross-class logSumExp + domain_mass=Σγ; ★
+  induced-children NOT sorted = TS present/column order [unlike the sorted mixture E-step]; root=chooseRoot).
+  engine `mixdom_estep_ordered_from_data` (domain Q = RAW build_gtr_q; CSR over ψ-ordered cols); wasm
+  `engine_mixdom_estep_ordered`. Gate §A0-MixDom-3b all 0.00e+0 (Nij/Ti/rootOcc/domainMass; mass domain-1 0.2–0.3>0).
+
+## Slice 4 — the 6 train moves + paramPrior + slot codec (THE LAST PIECE, not yet started)
+
+TS `ts/substmodels/mixdom-train.ts` (496 lines, `mixdomTrainTarget(params, baseParams, opts)`), 5 operator
+classes (6 moves). mixdom.* RealArray slots (`mixDomSlotsFromParams`/`mixDomParamsFromSlots`): freq ndom·A /
+exch ndom·E(=A(A−1)/2) / indel ndom·2 ([λ_d,μ_d], MIXDOM_INDEL_PER_DOMAIN=2) / kappa [κ_main] / nu ndom.
+Moves (all kind:'mh', data-informed with the reverse-E-step firewall — recompute the E-step at the PROPOSED
+state for the reverse density):
+- **mixdomFreqGibbs** (adapts K+S): pick domain d (1 rng) → eStep(cur) → pickBlock(A,K) (rng) →
+  `uniformizationAlpha(A,aPi,perDomain[d],domQ,piCur)` → `proposeFreqSubSimplex(piCur,B,S,alphaFwd)` (rng) →
+  set freq slot → eStep(new) → `uniformizationAlpha(...,piNew)` → logHR = freqSubSimplexLogQ(qCur,rev) −
+  freqSubSimplexLogQ(qNew,fwd). adapt: S*=exp(0.4(0.30−acc)); every 4th K-tune by throughput.
+- **mixdomExchGibbs** (adapts K): pick d (1 rng) → eStep(cur) → pickBlock(nExch,K) (rng) →
+  `sampleGammaBlockInto(domExch,blk, cond(e)= [aS+Nij+Nji, bS+Ti·πj+Tj·πi])` (rng) → set exch → eStep(new) →
+  logHR = gammaBlockLogQ(rev) − gammaBlockLogQ(fwd). adapt: K*=exp(0.5(acc−0.30)).
+- **TWO indel slides** (each adapts σ via `clampSigma(σ·exp(acc−0.44))`, σ init 0.3): pick d (1 rng) →
+  `step([λ_d,μ_d], sampleNormal(rng), σ)` → set indel slot; op logHR = the step's (prior-Metropolis; runner
+  adds the target). (a) **mixdomIndelKappaSlide** — κ_d=λ/μ holding μ: `κ'=expit(logit(κ)+σz)`, `λ'=κ'·μ`,
+  `μ'=μ`, logHR=`log(κ'(1−κ')/(κ(1−κ)))`. (b) **mixdomIndelRateScale** — scale both: `s=exp(σz)`, `λ'=λs`,
+  `μ'=μs`, logHR=`2·log(s)`.
+- **mixdomNuGibbs** (no adapt): eStep(cur) → ν~Dirichlet(αNu+E[n^dom]) (sampleDirichlet) → set nu → eStep(new) →
+  logHR = logDirichletDensity(νCur; αNu+E[n^dom]_new) − logDirichletDensity(νNew; αNu+E[n^dom]_cur).
+- **mixdomKappaMainGibbs** (no adapt): eStep(cur) → `aF=aKap+eD_cur, bF=bKap+1`; `κ'~Beta(aF,bF)` (sampleBeta)
+  → set kappa → eStep(new) `aR=aKap+eD_new` → logHR = `logBetaPdf(κCur;aR,bF) − logBetaPdf(κ';aF,bF)`.
+PARAMPRIOR (folded into the term `logProb = base.logProb + paramPrior`): Σ_d[`log h − h·λ_d + log λ_d −
+2·log μ_d` (indel stored-coord, −∞ unless `0<κ_d<1 ∧ λ,μ>0`) + `logDirichlet(π^(d); aPi)`] + Σ_exch
+`logGammaPdf(S; aS,bS)` + `logDirichlet(ν; αNu)` + `logBetaPdf(κ_main; aKap,bKap)`. DEFAULTS: h=1, aPi=1,
+aS=1, bS=1, αNu=1, aKap=2, bKap=2, freqK0=4/S0=80, exchK0=8, σ=0.3. selectMove term-op order (after the core
+moves): **resampleOrdering(88), freq(89), exch(90), indelKappa(91), indelRate(92), nu(93), kappaMain(94)** =
+the operators[] order. ENGINE: MixDomResident.params become MUTABLE (freq/exch/indel-per-domain/nu/κ_main);
+each train move updates them + the forward re-reads; `current_log_target`/the accept adds the MixDom param
+prior; the freq K+S / exch K / 2 σ adaptation counters are engine-resident + adapt at iter 99. Reuse (likely
+already in block_gibbs.rs from CAT/C-mixture/GTR): `pick_block`, `sample_gamma_block_into`/`gamma_block_log_q`
+(exch), `sample_dirichlet`/`log_dirichlet_density` (nu + freq prior), `sample_beta`/`log_beta_pdf` +
+`log_gamma_pdf` (kappaMain + exch prior) — CHECK; the freq move's `uniformizationAlpha`/`proposeFreqSubSimplex`/
+`freqSubSimplexLogQ` is GTR's freqBlockGibbs sub-simplex machinery (verify present). **Gate §A0-MixDom-B/2 at
+N>99** (treeScale+branchSlide+alignBranch+resampleOrdering+the 6 train moves vs runMCMC {mixdomTrainTarget},
+final slots+ψ+MSA+BL bit-identical). LANDMINES: the two sampleGamma rng variants (gtr clamped vs block-gibbs
+unclamped); adaptation fires at iter 99 even burnIn=0.
+
+## (historical) Slice 3 plan — mixdomSegmentPosteriors (FB) + holmesRubinMixDomEStep
 
 `mixdomSegmentPosteriors` (reuse `mixdom_block_dp`): forward F/Fbar + backward β̄ (β̄(L)=log(1−κ)) → per-column
 γ_d(j) (difference-array column scatter), E[D], E[n^dom]. `holmesRubinMixDomEStep` — DISTINCT from the ported
