@@ -1809,6 +1809,10 @@ pub fn engine_move_chain(
     // (labels + p + rate-mass q + unlinked flag + base_q/base_pi + per-cat freqs/exch + priors/kappas/weights).
     // Empty ⇒ absent (byte-identical).  Owns the substitution factor.
     partition_json: &str,
+    // C-mixture (immutable site-class PROFILE mixture, `--sample-cmixture`): the config as JSON `CMixtureWire`
+    // (weights + C×A frequencies + shared exchangeabilities + normalize + priors + block-move config).  Empty ⇒
+    // absent (byte-identical).  Owns the substitution factor.
+    cmixture_json: &str,
 ) -> String {
     match serde_json::from_str::<crate::engine::HistoryData>(history_json) {
         Ok(d) => {
@@ -1833,8 +1837,9 @@ pub fn engine_move_chain(
             let mutsel_sites = crate::engine::parse_mutsel_sites_json(mutsel_sites_json);
             let cat = crate::engine::parse_cat_json(cat_json);
             let partition = crate::engine::parse_partition_json(partition_json);
+            let cmixture = crate::engine::parse_cmixture_json(cmixture_json);
             let out = crate::engine::engine_move_chain(
-                &d, q_row_major, pi, lambda, mu, r, seed, n, w_tree_scale, w_branch_slide, log_scale_bound, blp, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, max_internal_seq_len_ratio, max_seq_length, max_branch_length, w_reattach_mtm, reattach_k, pendant_sigma, attach_likelihood, w_nni, w_nnia, realign_only_when_necessary, sub, gtr, gy94, obs_table, mode2, indel_off, mixfrag, raser, mutsel, site_omega, branch_omega, branch_site_omega, mutsel_sites, cat, partition,
+                &d, q_row_major, pi, lambda, mu, r, seed, n, w_tree_scale, w_branch_slide, log_scale_bound, blp, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, max_internal_seq_len_ratio, max_seq_length, max_branch_length, w_reattach_mtm, reattach_k, pendant_sigma, attach_likelihood, w_nni, w_nnia, realign_only_when_necessary, sub, gtr, gy94, obs_table, mode2, indel_off, mixfrag, raser, mutsel, site_omega, branch_omega, branch_site_omega, mutsel_sites, cat, partition, cmixture,
             );
             serde_json::to_string(&out).unwrap_or_default()
         }
@@ -1929,6 +1934,17 @@ pub fn engine_cat_logsub(history_json: &str, profiles_flat: &[f64], num_classes:
 pub fn engine_partition_logsub(history_json: &str, partition_json: &str) -> f64 {
     match (serde_json::from_str::<crate::engine::HistoryData>(history_json), crate::engine::parse_partition_json(partition_json)) {
         (Ok(d), Some(rs)) => crate::engine::partition_logsub_from_data(&d, &rs),
+        _ => f64::NAN,
+    }
+}
+
+/// C-mixture value gate: the profile-mixture log-sub for a serialized HistoryData + the C-mixture config as
+/// JSON `CMixtureWire` (weights/frequencies/exchangeabilities/normalize/…).  C=1 ⇒ a single GTR(ρ,π^0) ⇒ ==
+/// the base computeLogSub; == TS `computeLogSub(mixtureRateMatrixFromSlots(...))` generally.  NaN on bad input.
+#[wasm_bindgen]
+pub fn engine_cmixture_logsub(history_json: &str, cmixture_json: &str) -> f64 {
+    match (serde_json::from_str::<crate::engine::HistoryData>(history_json), crate::engine::parse_cmixture_json(cmixture_json)) {
+        (Ok(d), Some(rs)) => crate::engine::cmixture_logsub_from_data(&d, &rs),
         _ => f64::NAN,
     }
 }
@@ -2336,6 +2352,8 @@ pub fn engine_handle_new(
     cat_json: &str,
     // Partitions (`--partition`): the given-label per-column category config as JSON `PartitionWire`; empty ⇒ absent.
     partition_json: &str,
+    // C-mixture (`--sample-cmixture`): the profile-mixture config as JSON `CMixtureWire`; empty ⇒ absent.
+    cmixture_json: &str,
 ) -> Option<EngineHandle> {
     let blp = if bl_prior_rate > 0.0 { Some(bl_prior_rate) } else { None };
     let indel = if indel_prior_h > 0.0 {
@@ -2358,11 +2376,12 @@ pub fn engine_handle_new(
     let mutsel_sites = crate::engine::parse_mutsel_sites_json(mutsel_sites_json);
     let cat = crate::engine::parse_cat_json(cat_json);
     let partition = crate::engine::parse_partition_json(partition_json);
+    let cmixture = crate::engine::parse_cmixture_json(cmixture_json);
     serde_json::from_str::<crate::engine::HistoryData>(history_json)
         .ok()
         .map(|d| EngineHandle {
             state: crate::engine::EngineState::new(
-                &d, q_row_major, pi, lambda, mu, r, seed, log_scale_bound, w_tree_scale, w_branch_slide, blp, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, max_internal_seq_len_ratio, max_seq_length, max_branch_length, w_reattach_mtm, reattach_k, pendant_sigma, attach_likelihood, w_nni, w_nnia, realign_only_when_necessary, sub, gtr, gy94, obs_table, mode2, indel_off, mixfrag, raser, mutsel, site_omega, branch_omega, branch_site_omega, mutsel_sites, cat, partition,
+                &d, q_row_major, pi, lambda, mu, r, seed, log_scale_bound, w_tree_scale, w_branch_slide, blp, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, max_internal_seq_len_ratio, max_seq_length, max_branch_length, w_reattach_mtm, reattach_k, pendant_sigma, attach_likelihood, w_nni, w_nnia, realign_only_when_necessary, sub, gtr, gy94, obs_table, mode2, indel_off, mixfrag, raser, mutsel, site_omega, branch_omega, branch_site_omega, mutsel_sites, cat, partition, cmixture,
             ),
         })
 }

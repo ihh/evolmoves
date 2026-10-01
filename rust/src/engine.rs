@@ -490,6 +490,84 @@ fn build_felsenstein_params_mixture(
     (params, branch)
 }
 
+/// The C-block augmented Felsenstein params for a PROFILE mixture (C-mixture / LG+C) — the per-class-
+/// GENERATOR sibling of [`build_felsenstein_params_mixture`] (which rate-SCALES one shared base Q).  Each
+/// block `c` is its OWN reversible generator `Q_c` (reversible w.r.t. its OWN stationary `π^(c)`), and the
+/// root prior is per-class `log_pi[c·A+i] = ln(w_c·π^(c)_i)` — the PRODUCT then ln, matching TS
+/// `BlockyRateMatrix.eqmProbs[c·A+i]=weights[c]·blockEqm_c[i]` then `logPi=eqmProbs.map(ln)`.  The blocks are
+/// block-diagonal (no cross-class transitions), so `column_log_prob_probspace` gives `Σ_col log Σ_c
+/// w_c·f_c(col)` — the marginalised profile mixture — == TS `computeLogSub(BlockyRateMatrix)`.
+fn build_felsenstein_params_profile_mixture(
+    h: &History, root: Node, class_q: &[Vec<f64>], class_pi: &[Vec<f64>], weights: &[f64], table: &ObsTable,
+) -> (FelsensteinParams, ProbspaceBranchMatrices) {
+    let a = class_pi[0].len();
+    let c = class_q.len();
+    let aug = c * a;
+    // Each class Q_c must be reversible w.r.t. its own π^(c) (build_gtr_q guarantees it); dev backstop.
+    debug_assert!(
+        {
+            let mut ok = true;
+            for k in 0..c {
+                for i in 0..a {
+                    for j in 0..a {
+                        let (lhs, rhs) = (class_pi[k][i] * class_q[k][i * a + j], class_pi[k][j] * class_q[k][j * a + i]);
+                        if (lhs - rhs).abs() > 1e-9 * (1.0 + lhs.abs() + rhs.abs()) { ok = false; }
+                    }
+                }
+            }
+            ok
+        },
+        "build_felsenstein_params_profile_mixture requires each class Q_c reversible w.r.t. its own π^(c)"
+    );
+    let dir = directed_topology(&h.tree, root);
+    let post = postorder(&h.tree, root);
+    let n_nodes = (get_tree_nodes(&h.tree).into_iter().max().unwrap() as usize) + 1;
+    let revs: Vec<ReversibleExp> = (0..c)
+        .map(|k| ReversibleExp::new(&nalgebra::DMatrix::from_row_slice(a, a, &class_q[k]), &class_pi[k]))
+        .collect();
+    let mut children_of: Vec<Vec<Node>> = vec![Vec::new(); n_nodes];
+    for (&p, kids) in &dir.children {
+        children_of[p as usize] = kids.clone();
+    }
+    let mut log_branch: Vec<Vec<f64>> = vec![Vec::new(); n_nodes];
+    for cn in 0..n_nodes {
+        if let Some(&p) = dir.parent.get(&(cn as Node)) {
+            let bk = make_branch_key(p, cn as Node);
+            let len = *h.branch_length.get(&bk).unwrap_or(&0.0);
+            let mut flat = vec![0.0f64; c * a * a];
+            for (bi, rev) in revs.iter().enumerate() {
+                let base = bi * a * a;
+                let le = rev.log_exp_at(len);
+                for i in 0..a {
+                    for jj in 0..a {
+                        flat[base + i * a + jj] = le[(i, jj)];
+                    }
+                }
+            }
+            log_branch[cn] = flat;
+        }
+    }
+    let mut log_pi = vec![0.0f64; aug];
+    for (bi, w) in weights.iter().enumerate() {
+        for i in 0..a {
+            log_pi[bi * a + i] = (w * class_pi[bi][i]).dln();
+        }
+    }
+    let params = FelsensteinParams {
+        alphabet_size: aug,
+        block_size: a,
+        postorder: post,
+        children_of,
+        log_branch_matrix_per_child: log_branch,
+        log_pi,
+        n_nodes,
+        obs_to_aug_offsets: table.offsets.clone(),
+        obs_to_aug_flat: table.flat.clone(),
+    };
+    let branch = ProbspaceBranchMatrices::from_params(&params);
+    (params, branch)
+}
+
 /// `logSub` for a rate-MIXTURE (+Γ / +I) history: the C-block augmented Felsenstein.  Reuses the
 /// (already block-aware) `column_log_prob_probspace` per column — the per-class marginalisation is
 /// implicit in the block-diagonal peel + the root `Σ_s (w_c·π_i)·clv[s]`.  A single `Scaled(1.0)`
@@ -1800,6 +1878,96 @@ pub fn parse_partition_json(s: &str) -> Option<PartitionResident> {
         return None;
     }
     serde_json::from_str::<PartitionWire>(s).ok().map(|w| w.to_resident())
+}
+
+/// C-mixture (immutable site-class PROFILE mixture, LG+C / `--sample-cmixture`) resident state.  The
+/// substitution model is a C-class BlockyRateMatrix `Q_c = ρ·π^(c)` — classes SHARE one exchangeability
+/// vector ρ and differ only in their equilibria π^(c) — folded into the canonical `mix.*` slots (NOT a
+/// factorOverride; scored via the profile-mixture augmented peel).  Three data-informed block-Gibbs moves
+/// (Holmes-Rubin mixture E-step): mixing weights (Dir(α_w+n_c)), per-class profile (uniformization-Dirichlet
+/// sub-simplex block), shared-ρ (pooled Gamma block, default off).  Mutually exclusive with the other
+/// substitution owners.  NOT `Copy`.
+#[derive(Clone)]
+pub struct CMixtureResident {
+    pub weights: Vec<f64>,           // C class weights (mutated by weightGibbs)
+    pub frequencies: Vec<Vec<f64>>,  // C × A per-class equilibria π^(c) (mutated by profileGibbs)
+    pub exchangeabilities: Vec<f64>, // shared ρ, length A(A−1)/2 (mutated by exchGibbs)
+    pub normalize: bool,             // per-class unit-rate normalisation
+    pub a: usize,                    // alphabet size A
+    pub alpha_w: f64,                // symmetric Dirichlet prior concentration on the weights
+    pub a_pi: f64,                   // Dirichlet prior pseudocount on each class's π^(c)
+    pub a_rho: f64,                  // Gamma prior shape on each shared exchangeability
+    pub b_rho: f64,                  // Gamma prior rate on each shared exchangeability
+    pub w_weight: f64,
+    pub w_profile: f64,
+    pub w_exch: f64,
+    // Adaptive block-move state (profileGibbs K/S hill-climb; exchGibbs K) — mutated by the adapt hooks.
+    pub profile_k: usize,
+    pub profile_s: f64,
+    pub profile_n_adapt: i64,
+    pub profile_last_tput: f64,
+    pub profile_k_dir: i64,
+    pub exch_k: usize,
+}
+
+impl CMixtureResident {
+    /// The profile-mixture log-sub (the SubFactor::CMixture dispatch): `Σ_col log Σ_c w_c·f_c(col)` over the
+    /// C class generators `Q_c=build_gtr_q(ρ,π^(c))`, the C-block augmented Felsenstein == TS computeLogSub
+    /// on the folded BlockyRateMatrix.
+    fn log_sub(&self, h: &History, obs_table: &ObsTable) -> f64 {
+        cmixture_log_sub_h(h, self, obs_table)
+    }
+    fn c(&self) -> usize {
+        self.weights.len()
+    }
+    /// The per-class generators `Q_c = build_gtr_q(ρ, π^(c), normalize)` (shared ρ) — == TS
+    /// `mixtureRateMatrixFromSlots` `buildGtrRateMatrix(exch, π^(c), normalize)` per class.
+    fn class_qs(&self) -> Vec<Vec<f64>> {
+        self.frequencies
+            .iter()
+            .map(|pi_c| crate::block_gibbs::build_gtr_q(&self.exchangeabilities, pi_c, self.normalize))
+            .collect()
+    }
+}
+
+/// JSON wire form of the C-mixture config at the wasm boundary.  Empty string ⇒ `None`.  `frequencies` is a
+/// nested `C × A` array; `exchangeabilities` is the shared length-A(A−1)/2 vector.
+#[derive(serde::Deserialize)]
+pub struct CMixtureWire {
+    pub weights: Vec<f64>,
+    pub frequencies: Vec<Vec<f64>>,
+    pub exchangeabilities: Vec<f64>,
+    pub normalize: bool,
+    pub a: usize,
+    pub alpha_w: f64,
+    pub a_pi: f64,
+    pub a_rho: f64,
+    pub b_rho: f64,
+    pub w_weight: f64,
+    pub w_profile: f64,
+    pub w_exch: f64,
+    pub profile_k: usize,
+    pub profile_s: f64,
+    pub exch_k: usize,
+}
+impl CMixtureWire {
+    pub fn to_resident(self) -> CMixtureResident {
+        CMixtureResident {
+            weights: self.weights, frequencies: self.frequencies, exchangeabilities: self.exchangeabilities,
+            normalize: self.normalize, a: self.a, alpha_w: self.alpha_w, a_pi: self.a_pi, a_rho: self.a_rho, b_rho: self.b_rho,
+            w_weight: self.w_weight, w_profile: self.w_profile, w_exch: self.w_exch,
+            profile_k: self.profile_k, profile_s: self.profile_s, profile_n_adapt: 0, profile_last_tput: -1.0, profile_k_dir: 1,
+            exch_k: self.exch_k,
+        }
+    }
+}
+
+/// Parse the wasm C-mixture JSON (`""` ⇒ `None`; malformed ⇒ also `None`).
+pub fn parse_cmixture_json(s: &str) -> Option<CMixtureResident> {
+    if s.is_empty() {
+        return None;
+    }
+    serde_json::from_str::<CMixtureWire>(s).ok().map(|w| w.to_resident())
 }
 
 // ============================================================================
@@ -10600,6 +10768,68 @@ pub fn partition_logsub_from_data(d: &HistoryData, rs: &PartitionResident) -> f6
     partition_log_sub_h(&History::from_data(d), rs, &ObsTable::default())
 }
 
+// ============================================================================
+// C-mixture (immutable site-class PROFILE mixture, LG+C) — likelihood + prior + block-Gibbs moves.  Port of
+// ts/substmodels/cmixture.ts.  Scored via the profile-mixture augmented peel (per-class Q_c=ρ·π^c, per-class
+// π^c root), == TS computeLogSub on the folded BlockyRateMatrix.
+// ============================================================================
+
+/// C-mixture profile-mixture log-sub — port of `computeLogSub(BlockyRateMatrix)` for the folded C-mixture
+/// `sub`: `Σ_col log Σ_c w_c·f_c(col)` over the C class generators (the C-block augmented peel, marginalised
+/// per column).
+fn cmixture_log_sub_h(h: &History, rs: &CMixtureResident, table: &ObsTable) -> f64 {
+    if h.tree.is_empty() || rs.weights.is_empty() {
+        return 0.0;
+    }
+    let root = canonical_root(&h.tree);
+    let dir = directed_topology(&h.tree, root);
+    let post = postorder(&h.tree, root);
+    let msa = build_msa(h, root, &dir, &post);
+    let class_q = rs.class_qs();
+    let (params, branch) = build_felsenstein_params_profile_mixture(h, root, &class_q, &rs.frequencies, &rs.weights, table);
+    let aug = rs.c() * rs.a;
+    let n_nodes = params.n_nodes;
+    let mut scratch = FelsensteinProbspaceScratch::new(n_nodes, aug);
+    let mut total = 0.0f64;
+    for col in &msa {
+        let present: FxHashSet<Node> = col.iter().map(|&(n, _)| n).collect();
+        let column_nodes: Vec<Node> = col.iter().map(|&(n, _)| n).collect();
+        let mut leaf_residues: Vec<(Node, u8)> = Vec::new();
+        for &(n, pos) in col {
+            if let Some(seq) = h.seqs.get(&n) {
+                if pos < seq.len() {
+                    leaf_residues.push((n, seq[pos] as u8));
+                }
+            }
+        }
+        let sroot = subtree_root(&present, root, &dir);
+        total += column_log_prob_probspace(&params, &branch, &column_nodes, &leaf_residues, sroot, &mut scratch);
+    }
+    total
+}
+
+/// C-mixture prior — port of `cMixtureBlockGibbsPrior.logProb`: `logDir(w;α_w) + Σ_c logDir(π^(c);a_π) + Σ_e
+/// logGammaPdf(ρ_e;a_ρ,b_ρ)` in exactly that order (weights, then per-class freq c-ascending, then exch
+/// e-ascending).  The exch prior is on the RAW ρ values (Gamma, scale-free) — NOT a normalised simplex.
+fn cmixture_log_prior(rs: &CMixtureResident) -> f64 {
+    let c = rs.c();
+    let mut lp = crate::block_gibbs::log_dirichlet_density(&rs.weights, &vec![rs.alpha_w; c]);
+    let a_vec = vec![rs.a_pi; rs.a];
+    for ci in 0..c {
+        lp += crate::block_gibbs::log_dirichlet_density(&rs.frequencies[ci], &a_vec);
+    }
+    for &x in &rs.exchangeabilities {
+        lp += crate::block_gibbs::log_gamma_pdf(x, rs.a_rho, rs.b_rho);
+    }
+    lp
+}
+
+/// Value-gate entry (C-mixture): the profile-mixture log-sub for a serialized HistoryData + a hand-built
+/// CMixtureResident, for a bit-identity check vs TS `computeLogSub(mixtureRateMatrixFromSlots(...))`.
+pub fn cmixture_logsub_from_data(d: &HistoryData, rs: &CMixtureResident) -> f64 {
+    cmixture_log_sub_h(&History::from_data(d), rs, &ObsTable::default())
+}
+
 // ---------------------------------------------------------------------------
 // P2 slice 1b — MT19937-driven branch-length-slide chain, run ENTIRELY in the
 // Rust engine (RNG + move + full target logL + accept), so the boundary is
@@ -10804,6 +11034,9 @@ enum SubFactor<'a> {
     /// Partitions (`--partition`): the GIVEN-label per-column category selector — each column peeled under its
     /// category's generator (base Q [linked] or Q_k [unlinked]) with r_k-scaled branch lengths (TS `partitionRatePrior`).
     Partition(&'a PartitionResident),
+    /// C-mixture (`--sample-cmixture`): the immutable site-class PROFILE mixture (LG+C) — the C-block
+    /// augmented peel `Σ_col log Σ_c w_c·f_c` over per-class Q_c=ρ·π^c (the TS folded BlockyRateMatrix).
+    CMixture(&'a CMixtureResident),
 }
 impl SubFactor<'_> {
     #[inline]
@@ -10816,6 +11049,7 @@ impl SubFactor<'_> {
             SubFactor::MutSelSites(rs) => rs.log_sub(h, table),
             SubFactor::Cat(rs) => rs.log_sub(h, table),
             SubFactor::Partition(rs) => rs.log_sub(h, table),
+            SubFactor::CMixture(rs) => rs.log_sub(h, table),
         }
     }
 }
@@ -10825,15 +11059,17 @@ impl SubFactor<'_> {
 /// Used at the treeScale/branchSlide (+ param) cur_ll sites so those moves re-score through the override.
 #[inline]
 #[allow(clippy::too_many_arguments)]
-fn sub_factor_core<'a>(so: Option<&'a SiteOmegaResident>, bo: Option<&'a BranchOmegaResident>, bso: Option<&'a BranchSiteOmegaResident>, mss: Option<&'a MutSelSitesResident>, cat: Option<&'a CatResident>, part: Option<&'a PartitionResident>, q: &'a [f64], pi: &'a [f64], mix: MixtureCfg) -> SubFactor<'a> {
-    match (so, bo, bso, mss, cat, part) {
-        (Some(rs), _, _, _, _, _) => SubFactor::SiteOmega(rs),
-        (_, Some(rs), _, _, _, _) => SubFactor::BranchOmega(rs),
-        (_, _, Some(rs), _, _, _) => SubFactor::BranchSiteOmega(rs),
-        (_, _, _, Some(rs), _, _) => SubFactor::MutSelSites(rs),
-        (_, _, _, _, Some(rs), _) => SubFactor::Cat(rs),
-        (_, _, _, _, _, Some(rs)) => SubFactor::Partition(rs),
-        (None, None, None, None, None, None) => SubFactor::Folded { q, pi, mix },
+#[allow(clippy::too_many_arguments)]
+fn sub_factor_core<'a>(so: Option<&'a SiteOmegaResident>, bo: Option<&'a BranchOmegaResident>, bso: Option<&'a BranchSiteOmegaResident>, mss: Option<&'a MutSelSitesResident>, cat: Option<&'a CatResident>, part: Option<&'a PartitionResident>, cmix: Option<&'a CMixtureResident>, q: &'a [f64], pi: &'a [f64], mix: MixtureCfg) -> SubFactor<'a> {
+    match (so, bo, bso, mss, cat, part, cmix) {
+        (Some(rs), _, _, _, _, _, _) => SubFactor::SiteOmega(rs),
+        (_, Some(rs), _, _, _, _, _) => SubFactor::BranchOmega(rs),
+        (_, _, Some(rs), _, _, _, _) => SubFactor::BranchSiteOmega(rs),
+        (_, _, _, Some(rs), _, _, _) => SubFactor::MutSelSites(rs),
+        (_, _, _, _, Some(rs), _, _) => SubFactor::Cat(rs),
+        (_, _, _, _, _, Some(rs), _) => SubFactor::Partition(rs),
+        (_, _, _, _, _, _, Some(rs)) => SubFactor::CMixture(rs),
+        (None, None, None, None, None, None, None) => SubFactor::Folded { q, pi, mix },
     }
 }
 
@@ -11008,7 +11244,7 @@ fn apply_score_accept(
     h: &mut History, changes: &[(BranchKey, f64)], hr: f64, cur_ll: f64,
     rng: &mut MersenneTwister, q: &[f64], pi: &[f64], lambda: f64, mu: f64, r: f64,
     bl_prior_rate: Option<f64>, indel_prior_h: Option<f64>, sub: SubModel, gtr: GtrPriorArgs, gy94: Gy94PriorArgs, caps: CapCfg, table: &ObsTable,
-    indel_factor: &IndelFactor, site_omega: Option<&SiteOmegaResident>, branch_omega: Option<&BranchOmegaResident>, branch_site_omega: Option<&BranchSiteOmegaResident>, mutsel_sites: Option<&MutSelSitesResident>, cat: Option<&CatResident>, part: Option<&PartitionResident>, owner_prior: f64,
+    indel_factor: &IndelFactor, site_omega: Option<&SiteOmegaResident>, branch_omega: Option<&BranchOmegaResident>, branch_site_omega: Option<&BranchSiteOmegaResident>, mutsel_sites: Option<&MutSelSitesResident>, cat: Option<&CatResident>, part: Option<&PartitionResident>, cmix: Option<&CMixtureResident>, owner_prior: f64,
 ) -> (f64, f64, bool) {
     let old: Vec<(BranchKey, f64)> = changes.iter().map(|&(bk, _)| (bk, *h.branch_length.get(&bk).unwrap())).collect();
     // `owner_prior` = the active substitution-OWNER term's prior NOT already inside `engine_prior` (site-ω /
@@ -11024,7 +11260,7 @@ fn apply_score_accept(
     }
     // codon-site-ω re-scores the per-column ω-mixture (the branch-length change shifts every grid cell's
     // ColumnLLCache); else the ordinary folded generator.
-    let new_ll = engine_likelihood(h, &sub_factor_core(site_omega, branch_omega, branch_site_omega, mutsel_sites, cat, part, q, pi, sub.mix), indel_factor, table);
+    let new_ll = engine_likelihood(h, &sub_factor_core(site_omega, branch_omega, branch_site_omega, mutsel_sites, cat, part, cmix, q, pi, sub.mix), indel_factor, table);
     let new_prior = engine_prior(h, lambda, mu, r, bl_prior_rate, indel_prior_h, sub, gtr, gy94) + owner_prior;
     let log_accept = hr + (new_ll - cur_ll) + (new_prior - cur_prior);
     let accept_draw = rng.random().dln();
@@ -12486,6 +12722,10 @@ pub struct MoveChainOut {
     /// (mutated by rateSlide/freqSlide/exchSlide; `None` when off) — for parity vs the runner's
     /// `partition.rates` / `partition.freqs` / `partition.exch` slots.
     pub final_partition: Option<(Vec<f64>, Vec<f64>, Vec<f64>)>,
+    /// The final resident C-mixture `(weights, flattened C·A frequencies, shared exchangeabilities)` (mutated
+    /// by weightGibbs/profileGibbs/exchGibbs; `None` when off) — for parity vs the runner's `mix.weights` /
+    /// `mix.frequencies` / `mix.exchangeabilities` slots.
+    pub final_cmixture: Option<(Vec<f64>, Vec<f64>, Vec<f64>)>,
     /// The final resident sequences (node → residues) and topology edges, both sorted — for
     /// final-state parity vs the runner's history (sequence content + tree structure).
     pub final_seqs: Vec<(Node, Vec<u32>)>,
@@ -12634,6 +12874,10 @@ pub struct EngineState {
     /// optional per-category GTR); rateSlide + (unlinked) freq/exch slides.  FIXED-alignment ⇒ align/topology
     /// guarded off.  Mutually exclusive with the other substitution owners.  `None` ⇒ pre-partition (byte-identical).
     partition: Option<PartitionResident>,
+    /// C-mixture (`--sample-cmixture`): the immutable site-class PROFILE mixture (LG+C); weightGibbs +
+    /// profileGibbs + (opt-in) exchGibbs block-Gibbs via the Holmes-Rubin mixture E-step.  FIXED-alignment ⇒
+    /// align/topology guarded off.  Mutually exclusive with the other substitution owners.  `None` ⇒ pre-C-mixture.
+    cmixture: Option<CMixtureResident>,
     /// IUPAC / gaps-as-missing observation table (CSR): expands a leaf observed symbol to the SET of
     /// augmented states it lights up in the Felsenstein peel.  EMPTY (`ObsTable::default()`) ⇒ the
     /// exact-symbol broadcast (single-state per class) ⇒ byte-identical to the pre-IUPAC engine.  Passed
@@ -12668,9 +12912,10 @@ impl EngineState {
         mutsel_sites: Option<MutSelSitesResident>,
         cat: Option<CatResident>,
         partition: Option<PartitionResident>,
+        cmixture: Option<CMixtureResident>,
     ) -> Self {
-        let n_sub_owners = [gtr.is_some(), gy94.is_some(), raser.is_some(), mutsel.is_some(), site_omega.is_some(), branch_omega.is_some(), branch_site_omega.is_some(), mutsel_sites.is_some(), cat.is_some(), partition.is_some()].iter().filter(|&&b| b).count();
-        assert!(n_sub_owners <= 1, "engine: gtr / gy94 / raser / mutsel / site_omega / branch_omega / branch_site_omega / mutsel_sites / cat / partition are mutually exclusive (all own the substitution generator)");
+        let n_sub_owners = [gtr.is_some(), gy94.is_some(), raser.is_some(), mutsel.is_some(), site_omega.is_some(), branch_omega.is_some(), branch_site_omega.is_some(), mutsel_sites.is_some(), cat.is_some(), partition.is_some(), cmixture.is_some()].iter().filter(|&&b| b).count();
+        assert!(n_sub_owners <= 1, "engine: gtr / gy94 / raser / mutsel / site_omega / branch_omega / branch_site_omega / mutsel_sites / cat / partition / cmixture are mutually exclusive (all own the substitution generator)");
         if branch_site_omega.is_some() {
             // branch-site-ω is FIXED-alignment (z is column-keyed) AND FIXED-topology (fg_set is topology-keyed)
             // ⇒ align/topology moves (incl. Mode-2 dated-topology) are refused (loud); sub.mix must be trivial
@@ -12784,6 +13029,20 @@ impl EngineState {
             );
             assert!(sub.mix.is_trivial(), "engine: partitions own the substitution factor — sub.mix must be trivial (the per-column dispatch is the model, not a folded +Γ)");
         }
+        if cmixture.is_some() {
+            // C-mixture is a MARGINALISED profile mixture (no per-column latent z), but its align/topology
+            // proposal emission would need to score the PROFILE-mixture blocky (the mixture-aware-proposal
+            // seam of task #22 is +Γ RATE-mixture only) — deferred-by-name, so v1 guards align/topology OFF
+            // (loud).  sub.mix must be trivial (C-mixture IS the mixture; a folded +Γ would double-count).
+            let m2_dated_topo = mode2.as_ref().map_or(false, |m| m.w_time_valid_slide > 0.0 || m.w_time_valid_slide_mtm > 0.0);
+            assert!(
+                w_align_branch == 0.0 && w_align_node == 0.0 && w_align_subtree == 0.0
+                    && w_prune_graft == 0.0 && w_reattach_mtm == 0.0 && w_nni == 0.0 && w_nnia == 0.0
+                    && !m2_dated_topo,
+                "engine: C-mixture × align/topology moves not yet wired (the profile-mixture proposal-emission seam) — deferred-by-name. Use treeScale/branchSlide + mixWeightGibbs/mixProfileGibbs/mixExchGibbs."
+            );
+            assert!(sub.mix.is_trivial(), "engine: C-mixture owns the substitution factor — sub.mix must be trivial (the profile mixture IS the model, not a folded +Γ)");
+        }
         let mut history = History::from_data(d);
         // Mode-2 (dated): branch lengths are DERIVED from node ages × clock rates (the source of
         // truth), overwriting the (redundant) input branch_length so cur_ll + every move score the
@@ -12828,7 +13087,7 @@ impl EngineState {
             } else {
                 IndelFactor::Rates { lambda, mu, r }
             };
-            let sf = sub_factor_core(site_omega.as_ref(), branch_omega.as_ref(), branch_site_omega.as_ref(), mutsel_sites.as_ref(), cat.as_ref(), partition.as_ref(), &q_res, &pi_res, sub.mix);
+            let sf = sub_factor_core(site_omega.as_ref(), branch_omega.as_ref(), branch_site_omega.as_ref(), mutsel_sites.as_ref(), cat.as_ref(), partition.as_ref(), cmixture.as_ref(), &q_res, &pi_res, sub.mix);
             engine_likelihood(&history, &sf, &init_indel, &obs_table)
         };
         let caps = CapCfg::from_initial(&history, max_internal_seq_len_ratio, max_seq_length, max_branch_length);
@@ -12879,6 +13138,7 @@ impl EngineState {
             mutsel_sites,
             cat,
             partition,
+            cmixture,
             obs_table,
             mode2,
         }
@@ -13047,7 +13307,7 @@ impl EngineState {
     /// indel slides read the per-axis adaptive `indel_sigma`; [`Self::step`] does the window/adapt.
     fn run_move(&mut self) -> (u8, f64, bool) {
         let EngineState {
-            history, rng, q, pi, scorer_q, scorer_pi, lambda, mu, r, cur_ll, log_scale_bound, w_tree_scale, w_branch_slide, bl_prior_rate, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, w_reattach_mtm, reattach_k, pendant_sigma, attach_likelihood, w_nni, w_nnia, realign_only_when_necessary, indel_off, mixfrag, caps, indel_sigma, iter: _, indel_window: _, sub, gtr, gy94, raser, mutsel, site_omega, branch_omega, branch_site_omega, mutsel_sites, cat, partition, obs_table, mode2,
+            history, rng, q, pi, scorer_q, scorer_pi, lambda, mu, r, cur_ll, log_scale_bound, w_tree_scale, w_branch_slide, bl_prior_rate, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, w_reattach_mtm, reattach_k, pendant_sigma, attach_likelihood, w_nni, w_nnia, realign_only_when_necessary, indel_off, mixfrag, caps, indel_sigma, iter: _, indel_window: _, sub, gtr, gy94, raser, mutsel, site_omega, branch_omega, branch_site_omega, mutsel_sites, cat, partition, cmixture, obs_table, mode2,
         } = self;
         let caps = *caps;
         let (reattach_k, pendant_sigma) = (*reattach_k, *pendant_sigma);
@@ -13149,6 +13409,8 @@ impl EngineState {
             cat_log_prior(rs, history)
         } else if let Some(rs) = partition.as_ref() {
             partition_log_prior(rs)
+        } else if let Some(rs) = cmixture.as_ref() {
+            cmixture_log_prior(rs)
         } else if let Some(ms) = mutsel.as_ref() {
             mutsel_scalar_prior(&ms.fitness, &ms.free_indices, ms.fitness_prior_sd, ms.kappa, ms.kappa_shape, ms.kappa_rate, ms.sample_kappa)
         } else if let Some(rs) = raser.as_ref() {
@@ -13255,7 +13517,7 @@ impl EngineState {
         if sel < acc_w {
             let (changes, hr) = tree_scale(history, rng, *log_scale_bound);
             let ga = gtr.as_ref().map(|gm| (gm.exch.as_slice(), gm.freq.as_slice(), gm.a_rho, gm.b_rho, gm.a_pi));
-            let (nc, la, acc) = apply_score_accept(history, &changes, hr, *cur_ll, rng, q, pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, ga, gy94_args, caps, obs_table, &indel_factor, site_omega.as_ref(), branch_omega.as_ref(), branch_site_omega.as_ref(), mutsel_sites.as_ref(), cat.as_ref(), partition.as_ref(), owner_prior);
+            let (nc, la, acc) = apply_score_accept(history, &changes, hr, *cur_ll, rng, q, pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, ga, gy94_args, caps, obs_table, &indel_factor, site_omega.as_ref(), branch_omega.as_ref(), branch_site_omega.as_ref(), mutsel_sites.as_ref(), cat.as_ref(), partition.as_ref(), cmixture.as_ref(), owner_prior);
             *cur_ll = nc;
             return (0, la, acc);
         }
@@ -13265,7 +13527,7 @@ impl EngineState {
                 Some((bk_ij, nv_ij, bk_jk, nv_jk)) => {
                     let changes = [(bk_ij, nv_ij), (bk_jk, nv_jk)];
                     let ga = gtr.as_ref().map(|gm| (gm.exch.as_slice(), gm.freq.as_slice(), gm.a_rho, gm.b_rho, gm.a_pi));
-                    let (nc, la, a) = apply_score_accept(history, &changes, 0.0, *cur_ll, rng, q, pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, ga, gy94_args, caps, obs_table, &indel_factor, site_omega.as_ref(), branch_omega.as_ref(), branch_site_omega.as_ref(), mutsel_sites.as_ref(), cat.as_ref(), partition.as_ref(), owner_prior);
+                    let (nc, la, a) = apply_score_accept(history, &changes, 0.0, *cur_ll, rng, q, pi, *lambda, *mu, *r, *bl_prior_rate, indel_h, sub_snap, ga, gy94_args, caps, obs_table, &indel_factor, site_omega.as_ref(), branch_omega.as_ref(), branch_site_omega.as_ref(), mutsel_sites.as_ref(), cat.as_ref(), partition.as_ref(), cmixture.as_ref(), owner_prior);
                     *cur_ll = nc;
                     (1, la, a)
                 }
@@ -15075,8 +15337,9 @@ pub fn engine_move_chain(
     mutsel_sites: Option<MutSelSitesResident>,
     cat: Option<CatResident>,
     partition: Option<PartitionResident>,
+    cmixture: Option<CMixtureResident>,
 ) -> MoveChainOut {
-    let mut s = EngineState::new(d, q_row_major, pi, lambda, mu, r, seed, log_scale_bound, w_tree_scale, w_branch_slide, bl_prior_rate, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, max_internal_seq_len_ratio, max_seq_length, max_branch_length, w_reattach_mtm, reattach_k, pendant_sigma, attach_likelihood, w_nni, w_nnia, realign_only_when_necessary, sub, gtr, gy94, obs_table, mode2, indel_off, mixfrag, raser, mutsel, site_omega, branch_omega, branch_site_omega, mutsel_sites, cat, partition);
+    let mut s = EngineState::new(d, q_row_major, pi, lambda, mu, r, seed, log_scale_bound, w_tree_scale, w_branch_slide, bl_prior_rate, indel, w_align_branch, w_align_node, w_align_subtree, subtree_expansion_prob, w_prune_graft, max_internal_seq_len_ratio, max_seq_length, max_branch_length, w_reattach_mtm, reattach_k, pendant_sigma, attach_likelihood, w_nni, w_nnia, realign_only_when_necessary, sub, gtr, gy94, obs_table, mode2, indel_off, mixfrag, raser, mutsel, site_omega, branch_omega, branch_site_omega, mutsel_sites, cat, partition, cmixture);
     let mut trace = Vec::with_capacity(n);
     for _ in 0..n {
         let (move_type, log_hr, accepted) = s.step();
@@ -15124,6 +15387,10 @@ pub fn engine_move_chain(
         let exch_flat: Vec<f64> = pr.exch.iter().flatten().copied().collect();
         (pr.q.clone(), freqs_flat, exch_flat)
     });
+    let final_cmixture = s.cmixture.as_ref().map(|cm| {
+        let freqs_flat: Vec<f64> = cm.frequencies.iter().flatten().copied().collect();
+        (cm.weights.clone(), freqs_flat, cm.exchangeabilities.clone())
+    });
     let mut final_seqs: Vec<(Node, Vec<u32>)> = s.history.seqs.iter().map(|(&n, v)| (n, v.clone())).collect();
     final_seqs.sort_unstable_by_key(|&(n, _)| n);
     let mut final_edges: Vec<[Node; 2]> = s.history.tree.iter().map(|&bk| { let (a, b) = parse_branch(bk); [a, b] }).collect();
@@ -15142,7 +15409,7 @@ pub fn engine_move_chain(
         Some(m2) => { let mut v: Vec<Node> = m2.sampled_ancestors.iter().copied().collect(); v.sort_unstable(); v }
         None => Vec::new(),
     };
-    MoveChainOut { trace, final_branch_lengths: s.branch_lengths_sorted(), final_indel_rates: [s.lambda, s.mu, s.r], final_pairwise, final_sub_mix: [s.sub.mix.p_inv, s.sub.mix.gamma_alpha], final_gtr, final_gy94, final_raser, final_mutsel, final_site_omega, final_branch_omega, final_branch_site_omega, final_mutsel_sites, final_cat, final_partition, final_seqs, final_edges, final_node_times, final_clock_rates, final_ne, final_tree_prior_params, final_sampled_ancestors }
+    MoveChainOut { trace, final_branch_lengths: s.branch_lengths_sorted(), final_indel_rates: [s.lambda, s.mu, s.r], final_pairwise, final_sub_mix: [s.sub.mix.p_inv, s.sub.mix.gamma_alpha], final_gtr, final_gy94, final_raser, final_mutsel, final_site_omega, final_branch_omega, final_branch_site_omega, final_mutsel_sites, final_cat, final_partition, final_cmixture, final_seqs, final_edges, final_node_times, final_clock_rates, final_ne, final_tree_prior_params, final_sampled_ancestors }
 }
 
 #[cfg(test)]
@@ -15348,7 +15615,7 @@ mod tests {
             }
         }
         let pi = vec![0.25; a];
-        let out = engine_move_chain(&d, &q, &pi, 0.05, 0.06, 0.4, 999, 200, 1.0, 1.0, 0.1, None, None, 0.0, 0.0, 0.0, 0.5, 0.0, f64::INFINITY, f64::INFINITY, f64::INFINITY, 0.0, 4, 1.0, None, 0.0, 0.0, true, SubModel::none(), None, None, ObsTable::default(), None, false, None, None, None, None, None, None, None, None, None);
+        let out = engine_move_chain(&d, &q, &pi, 0.05, 0.06, 0.4, 999, 200, 1.0, 1.0, 0.1, None, None, 0.0, 0.0, 0.0, 0.5, 0.0, f64::INFINITY, f64::INFINITY, f64::INFINITY, 0.0, 4, 1.0, None, 0.0, 0.0, true, SubModel::none(), None, None, ObsTable::default(), None, false, None, None, None, None, None, None, None, None, None, None);
         assert_eq!(out.trace.len(), 200);
         let n_acc = out.trace.iter().filter(|t| t.accepted).count();
         assert!(n_acc > 0 && n_acc < 200, "trajectory should accept AND reject (got {n_acc}/200)");
@@ -15362,7 +15629,7 @@ mod tests {
         // With an Exp(rate) per-branch length prior the chain still runs a valid native
         // trajectory (the prior shortens branches ⇒ a different accept path), and the
         // prior term is exactly `Σ_b [ln(rate) − rate·ℓ_b]`.
-        let out_bl = engine_move_chain(&d, &q, &pi, 0.05, 0.06, 0.4, 999, 200, 1.0, 1.0, 0.1, Some(10.0), None, 0.0, 0.0, 0.0, 0.5, 0.0, f64::INFINITY, f64::INFINITY, f64::INFINITY, 0.0, 4, 1.0, None, 0.0, 0.0, true, SubModel::none(), None, None, ObsTable::default(), None, false, None, None, None, None, None, None, None, None, None);
+        let out_bl = engine_move_chain(&d, &q, &pi, 0.05, 0.06, 0.4, 999, 200, 1.0, 1.0, 0.1, Some(10.0), None, 0.0, 0.0, 0.0, 0.5, 0.0, f64::INFINITY, f64::INFINITY, f64::INFINITY, 0.0, 4, 1.0, None, 0.0, 0.0, true, SubModel::none(), None, None, ObsTable::default(), None, false, None, None, None, None, None, None, None, None, None, None);
         let n_acc_bl = out_bl.trace.iter().filter(|t| t.accepted).count();
         assert!(n_acc_bl > 0 && n_acc_bl < 200, "bl-prior trajectory degenerate ({n_acc_bl}/200)");
         for &(_, _, l) in &out_bl.final_branch_lengths {
@@ -15402,7 +15669,7 @@ mod tests {
         let pi = vec![0.25; a];
         let indel = Some(IndelMoveCfg { h: 1.0, w_kappa: 1.0, w_rate: 1.0, w_r: 1.0 });
         // λ<μ start (κ=0.8), so the prior support is satisfied at init.
-        let out = engine_move_chain(&d, &q, &pi, 0.08, 0.10, 0.4, 314, 300, 1.0, 1.0, 0.1, None, indel, 0.0, 0.0, 0.0, 0.5, 0.0, f64::INFINITY, f64::INFINITY, f64::INFINITY, 0.0, 4, 1.0, None, 0.0, 0.0, true, SubModel::none(), None, None, ObsTable::default(), None, false, None, None, None, None, None, None, None, None, None);
+        let out = engine_move_chain(&d, &q, &pi, 0.08, 0.10, 0.4, 314, 300, 1.0, 1.0, 0.1, None, indel, 0.0, 0.0, 0.0, 0.5, 0.0, f64::INFINITY, f64::INFINITY, f64::INFINITY, 0.0, 4, 1.0, None, 0.0, 0.0, true, SubModel::none(), None, None, ObsTable::default(), None, false, None, None, None, None, None, None, None, None, None, None);
         assert_eq!(out.trace.len(), 300);
         // all five move types are reachable; the three indel axes actually fired.
         for mt in [2u8, 3, 4] {
@@ -15449,7 +15716,7 @@ mod tests {
         }
         let pi = vec![0.25; a];
         // w_align_branch = 1, all other move weights 0 ⇒ every step is alignBranch.
-        let out = engine_move_chain(&d, &q, &pi, 0.05, 0.06, 0.4, 424242, 150, 0.0, 0.0, 0.1, None, None, 1.0, 0.0, 0.0, 0.5, 0.0, f64::INFINITY, f64::INFINITY, f64::INFINITY, 0.0, 4, 1.0, None, 0.0, 0.0, true, SubModel::none(), None, None, ObsTable::default(), None, false, None, None, None, None, None, None, None, None, None);
+        let out = engine_move_chain(&d, &q, &pi, 0.05, 0.06, 0.4, 424242, 150, 0.0, 0.0, 0.1, None, None, 1.0, 0.0, 0.0, 0.5, 0.0, f64::INFINITY, f64::INFINITY, f64::INFINITY, 0.0, 4, 1.0, None, 0.0, 0.0, true, SubModel::none(), None, None, ObsTable::default(), None, false, None, None, None, None, None, None, None, None, None, None);
         assert_eq!(out.trace.len(), 150);
         assert!(out.trace.iter().all(|t| t.move_type == 5), "not all alignBranch");
         let n_acc = out.trace.iter().filter(|t| t.accepted).count();
