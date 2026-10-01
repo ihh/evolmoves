@@ -29,7 +29,7 @@ import { raserPrior } from '../substmodels/raser';
 import { mutSelPrior, buildMutSelRateMatrix, buildMutSelRateMatrixCodon, AA_ORDER, N_AMINO_ACIDS } from '../substmodels/mutsel';
 import { mutSelSitesPrior, SITE_MUTSEL_CLASS_SLOT, SITE_MUTSEL_WEIGHT_SLOT, SITE_MUTSEL_FITNESS_SLOT } from '../substmodels/mutsel-sites';
 import { catPoissonPrior, buildF81PoissonQ, writeProfiles, readProfiles as readCatProfiles, CAT_CLASS_SLOT, CAT_PROFILES_SLOT, CAT_ALPHA_SLOT, CAT_RHO_SLOT } from '../cluster/cat';
-import { parsePartition, categoryProportions, partitionRatePrior, partitionedLogSub, relativeRatesFromMass, PARTITION_RATE_SLOT, PARTITION_FREQ_SLOT, PARTITION_EXCH_SLOT } from '../substmodels/partition-rate';
+import { parsePartition, categoryProportions, partitionRatePrior, partitionedLogSub, partitionedUnlinkedLogSub, relativeRatesFromMass, PARTITION_RATE_SLOT, PARTITION_FREQ_SLOT, PARTITION_EXCH_SLOT } from '../substmodels/partition-rate';
 import { gtrParamsFromRateMatrix } from '../substmodels/gtr';
 import { buildClusterContext } from '../cluster/cluster-likelihood';
 import { codonSiteOmegaPrior, defaultOmegaGrid, SITE_OMEGA_CLASS_SLOT, SITE_OMEGA_WEIGHT_SLOT } from '../substmodels/codon-site-omega';
@@ -9509,5 +9509,49 @@ describe('P2 §A0-Partitions-B/3 — unlinked-GTR full chain (rate+freq+exch) ==
     expect(mtMis).toBe(0); expect(accMis).toBe(0); expect(maxHR).toBe(0);
     expect(maxQ).toBe(0); expect(maxF).toBe(0); expect(maxE).toBe(0); expect(maxBL).toBe(0);
     expect(n82).toBeGreaterThan(0); expect(n83).toBeGreaterThan(0); expect(n84).toBeGreaterThan(0);
+  });
+});
+
+// §A0-Partitions-A3 — standalone UNLINKED-GTR value gate (adversarial-review note 1: unlinked-gtr's
+// partitionedUnlinkedLogSub / per-category build_gtr_q was only chain-gated in B/3).  Distinct per-category
+// (π_k, ρ_k) + r≠1 ⇒ engine_partition_logsub(unlinked) == TS partitionedUnlinkedLogSub, bit-for-bit, AND the
+// per-category GTR genuinely moves the likelihood off the shared-base.
+describe('P2 §A0-Partitions-A3 — unlinked-GTR value gate: engine == TS partitionedUnlinkedLogSub (non-vacuous)', () => {
+  const mod = getWasmModuleSync() as unknown as {
+    engine_partition_logsub?: (j: string, partitionJson: string) => number;
+  } | null;
+  if (!mod || typeof mod.engine_partition_logsub !== 'function') {
+    test.skip('WASM engine_partition_logsub unavailable — build with `npm run build:wasm`', () => {});
+    return;
+  }
+  test('ungapped DNA: distinct per-category (π_k,ρ_k) + r≠1 — engine == TS AND ≠ shared-base', () => {
+    const h = partRateSensitiveHistory();
+    const base: TKF92Params = { sub: dnaGtr(), indel: INDEL };
+    const ctx = buildClusterContext(h);
+    const { labels } = parsePartition('codon', ctx.msa.length);
+    const K = Math.max(...labels) + 1;
+    const p = categoryProportions(labels, K);
+    const A = base.sub.getRepresentativeDense().getSize();
+    const nExch = (A * (A - 1)) / 2;
+    const { q: baseQ, pi: basePi } = qFlatAndPi(base.sub);
+    // Distinct per-category freqs/exch (each renormalised to a simplex) so Q_k genuinely differ.
+    const norm = (v: number[]) => { const s = v.reduce((a, b) => a + b, 0); return v.map((x) => x / s); };
+    const freqs = Array.from({ length: K }, (_, k) => norm(Array.from({ length: A }, (_, a) => 1 + 0.4 * Math.sin(a + 2 * k + 1))));
+    const exch = Array.from({ length: K }, (_, k) => norm(Array.from({ length: nExch }, (_, e) => 1 + 0.5 * Math.cos(e + 3 * k + 1))));
+    const rates = [0.5, 1.5, 1.0].slice(0, K);
+    while (rates.length < K) rates.push(1);
+    const q = rates.map((r, k) => r * p[k]);
+    const partJson = JSON.stringify({
+      labels, p, q, unlinked: true, base_q: Array.from(baseQ), base_pi: Array.from(basePi),
+      freqs, exch, delta: 1, a_freq: 1, a_exch: 1, normalize: true,
+      rate_kappa: 200, freq_kappa: 200, exch_kappa: 200, w_rate: 1, w_freq: 1, w_exch: 1,
+    });
+    const eng = mod.engine_partition_logsub!(serializeHistory(h), partJson);
+    const ts = partitionedUnlinkedLogSub(h, base.sub, labels, rates, freqs, exch);
+    const baseLogSub = computeLogSub(h, base.sub);
+    // eslint-disable-next-line no-console
+    console.log(`[partitions-A3] K=${K} eng=${eng.toFixed(6)} ts=${ts.toFixed(6)} eng-ts-Δ=${Math.abs(eng - ts).toExponential(3)} vs-base-Δ=${Math.abs(ts - baseLogSub).toExponential(3)}`);
+    expect(Math.abs(eng - ts)).toBe(0);                          // engine == TS unlinked-GTR override bit-for-bit
+    expect(Math.abs(ts - baseLogSub)).toBeGreaterThan(1e-6);     // per-category GTR genuinely moves it (non-vacuous)
   });
 });
