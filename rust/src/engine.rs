@@ -6468,6 +6468,38 @@ pub struct MixDomResident {
     pub psi: FxHashMap<BranchKey, Vec<u8>>,
     /// `indel.resampleOrdering` selection weight (TS default 1); 0 ⇒ the op is absent.
     pub w_resample: f64,
+    // ── Slice 4 parameter-training (mixdomTrainTarget).  `params.domains[d].{freq,exch,ins_rate,del_rate}`,
+    //    `params.dom_dist` (ν) and `params.kappa_main` are MUTATED by the train moves (the mixdom.* slots);
+    //    the forward + E-step re-read them.  Move weights (0 ⇒ the move is absent from selectMove).
+    pub w_freq: f64,
+    pub w_exch: f64,
+    pub w_indel_kappa: f64,
+    pub w_indel_rate: f64,
+    pub w_nu: f64,
+    pub w_kappa_main: f64,
+    /// Parameter priors (TS `MixDomTrainOpts`): `h`=λ-prior Exp rate; `a_pi` Dirichlet π^(d) pseudocount;
+    /// `(a_s,b_s)` Gamma on S^(d); `alpha_nu` Dirichlet ν pseudocount; `(a_kap,b_kap)` Beta on κ_main.
+    pub h: f64,
+    pub a_pi: f64,
+    pub a_s: f64,
+    pub b_s: f64,
+    pub alpha_nu: f64,
+    pub a_kap: f64,
+    pub b_kap: f64,
+    /// Adaptation state (mutated at iter 99).  freq: block size `freq_k` + concentration `freq_s` + the
+    /// K-throughput tuner (`freq_nadapt`/`freq_last_tput`/`freq_kdir`); exch: block size `exch_k`; the two
+    /// indel slides: `kappa_sigma` / `rate_sigma`.
+    pub freq_k: usize,
+    pub freq_s: f64,
+    pub freq_nadapt: u32,
+    pub freq_last_tput: f64,
+    pub freq_kdir: i64,
+    pub exch_k: usize,
+    pub kappa_sigma: f64,
+    pub rate_sigma: f64,
+    /// Per-adapting-move acceptance windows `(proposed, accepted)` since the last adapt: indices
+    /// [0]=freq, [1]=exch, [2]=indelKappa, [3]=indelRate (the step() finalise reads them at iter 99).
+    pub train_window: [(u32, u32); 4],
 }
 
 /// The virtual above-root edge singlet (TKF92 at ext=0): only S/I rows reachable (κ=λ/μ).  == TS
@@ -6868,6 +6900,44 @@ pub struct MixDomTermWire {
     pub domains: Vec<MixDomDomainWire>,
     pub leaf_names: Vec<(i64, String)>,
     pub w_resample: f64,
+    // Slice 4 train move weights (absent ⇒ 0 ⇒ the move is not in selectMove).
+    #[serde(default)]
+    pub w_freq: f64,
+    #[serde(default)]
+    pub w_exch: f64,
+    #[serde(default)]
+    pub w_indel_kappa: f64,
+    #[serde(default)]
+    pub w_indel_rate: f64,
+    #[serde(default)]
+    pub w_nu: f64,
+    #[serde(default)]
+    pub w_kappa_main: f64,
+    // Priors + adapt inits (absent ⇒ the TS defaults).
+    #[serde(default)]
+    pub h: Option<f64>,
+    #[serde(default)]
+    pub a_pi: Option<f64>,
+    #[serde(default)]
+    pub a_s: Option<f64>,
+    #[serde(default)]
+    pub b_s: Option<f64>,
+    #[serde(default)]
+    pub alpha_nu: Option<f64>,
+    #[serde(default)]
+    pub a_kap: Option<f64>,
+    #[serde(default)]
+    pub b_kap: Option<f64>,
+    #[serde(default)]
+    pub freq_k0: Option<f64>,
+    #[serde(default)]
+    pub freq_s0: Option<f64>,
+    #[serde(default)]
+    pub exch_k0: Option<f64>,
+    #[serde(default)]
+    pub kappa_sigma0: Option<f64>,
+    #[serde(default)]
+    pub rate_sigma0: Option<f64>,
 }
 /// Parse the wasm MixDom-TERM JSON into a `MixDomResident` (ψ left EMPTY — `EngineState::new` seeds it
 /// at construction via the whole-tree SamplePaths).  `""`/malformed/empty-domains ⇒ `None`.
@@ -6888,7 +6958,42 @@ pub fn parse_mixdom_resident_json(s: &str) -> Option<MixDomResident> {
         .collect();
     let params = MixDomParamsR { kappa_main: w.kappa_main, dom_dist: w.dom_dist, domains, a, f };
     let leaf_names: FxHashMap<Node, String> = w.leaf_names.into_iter().map(|(n, nm)| (n as Node, nm)).collect();
-    Some(MixDomResident { params, leaf_names, psi: FxHashMap::default(), w_resample: w.w_resample })
+    // Adapt inits (TS MixDomFreqOperator/MixDomExchOperator constructors): K clamped, S floored at 2.
+    let n_exch = a * (a - 1) / 2;
+    let freq_k0 = w.freq_k0.unwrap_or(4.0);
+    let freq_s0 = w.freq_s0.unwrap_or(80.0);
+    let exch_k0 = w.exch_k0.unwrap_or(8.0);
+    let freq_k = (freq_k0.round() as usize).clamp(2, a.max(2));
+    let freq_s = freq_s0.max(2.0);
+    let exch_k = (exch_k0.round() as usize).clamp(1, n_exch.max(1));
+    Some(MixDomResident {
+        params,
+        leaf_names,
+        psi: FxHashMap::default(),
+        w_resample: w.w_resample,
+        w_freq: w.w_freq,
+        w_exch: w.w_exch,
+        w_indel_kappa: w.w_indel_kappa,
+        w_indel_rate: w.w_indel_rate,
+        w_nu: w.w_nu,
+        w_kappa_main: w.w_kappa_main,
+        h: w.h.unwrap_or(1.0),
+        a_pi: w.a_pi.unwrap_or(1.0),
+        a_s: w.a_s.unwrap_or(1.0),
+        b_s: w.b_s.unwrap_or(1.0),
+        alpha_nu: w.alpha_nu.unwrap_or(1.0),
+        a_kap: w.a_kap.unwrap_or(2.0),
+        b_kap: w.b_kap.unwrap_or(2.0),
+        freq_k,
+        freq_s,
+        freq_nadapt: 0,
+        freq_last_tput: -1.0,
+        freq_kdir: 1,
+        exch_k,
+        kappa_sigma: w.kappa_sigma0.unwrap_or(0.3),
+        rate_sigma: w.rate_sigma0.unwrap_or(0.3),
+        train_window: [(0, 0); 4],
+    })
 }
 
 /// Value-gate entry for the ψ-ORDERED MixDom forward.  `psi_rows` = `(lo, hi, states)` canonical lo→hi;
@@ -6924,30 +7029,25 @@ pub fn mixdom_segment_posteriors_ordered_from_data(
     mixdom_segment_posteriors_for_columns(&h, p, &cols, root, &dir, &ObsTable::default())
 }
 
-/// Value-gate entry for the MixDom training E-step (slice 3 part 2): per-domain Holmes-Rubin sufficient
-/// stats `(Nij, Ti, rootOcc)` + `domain_mass`, over the ψ-ORDERED columns weighted by the FB γ — vs TS
-/// `holmesRubinMixDomEStep(h, mixdomColumnOrder(h,ψ), domainQs, mixdomSegmentPosteriors(...).gamma)`.
-/// Domain Q = RAW `build_gtr_q(exch,freq,false)` (= dom.rateMatrix); HR topology root = chooseRoot (NOT
-/// max-id); the ψ-ordered column node order (NOT build_msa, NOT sorted) matches TS `ColumnNodes`.
-pub fn mixdom_estep_ordered_from_data(
-    d: &HistoryData,
+/// The MixDom training E-step over the resident (params, ψ) — the shared core of the value gate + the
+/// slice-4 train moves.  Returns `(per_domain HR stats, domain_mass, e_d, en_dom)` over the ψ-ORDERED
+/// columns weighted by the segmentation-FB γ.  Domain Q = RAW `build_gtr_q(exch,freq,false)`; FB/forward
+/// root = canonical_root (max id); HR inside-outside topology root = chooseRoot; the ψ-ordered column node
+/// order (NOT build_msa, NOT sorted) matches TS `ColumnNodes`.  = TS `makeTrainEStepCache`'s body.
+fn mixdom_estep_core(
+    h: &History,
     p: &MixDomParamsR,
-    psi_rows: &[(Node, Node, Vec<u8>)],
-    leaf_names: &[(Node, String)],
-) -> (Vec<crate::holmes_rubin::HrResult>, Vec<f64>) {
-    let h = History::from_data(d);
-    let psi: FxHashMap<BranchKey, Vec<u8>> =
-        psi_rows.iter().map(|(lo, hi, s)| (make_branch_key(*lo, *hi), s.clone())).collect();
-    let names: FxHashMap<Node, String> = leaf_names.iter().cloned().collect();
+    psi: &FxHashMap<BranchKey, Vec<u8>>,
+    leaf_names: &FxHashMap<Node, String>,
+    table: &ObsTable,
+) -> (Vec<crate::holmes_rubin::HrResult>, Vec<f64>, f64, Vec<f64>) {
     let a = p.a;
     let domain_q: Vec<Vec<f64>> = p.domains.iter().map(|dom| crate::block_gibbs::build_gtr_q(&dom.exch, &dom.freq, false)).collect();
     let domain_pi: Vec<Vec<f64>> = p.domains.iter().map(|dom| dom.freq.clone()).collect();
-    // ψ-ordered columns (forward/column-order root = canonical_root = max id) + the FB γ over them.
     let root_c = canonical_root(&h.tree);
     let dir_c = directed_topology(&h.tree, root_c);
-    let cols = mixdom_column_order(&h, root_c, &dir_c, &psi, &names);
-    let sp = mixdom_segment_posteriors_for_columns(&h, p, &cols, root_c, &dir_c, &ObsTable::default());
-    // HR inside-outside topology: chooseRoot (NOT max-id canonical), matching TS holmesRubinMixDomEStep.
+    let cols = mixdom_column_order(h, root_c, &dir_c, psi, leaf_names);
+    let sp = mixdom_segment_posteriors_for_columns(h, p, &cols, root_c, &dir_c, table);
     let nodes = get_tree_nodes(&h.tree);
     let n_nodes = (nodes.iter().copied().max().unwrap_or(0) as usize) + 1;
     let root_hr = choose_root_hr(&h.tree);
@@ -6963,7 +7063,6 @@ pub fn mixdom_estep_ordered_from_data(
             branch_len[c] = *h.branch_length.get(&bk).unwrap_or(&0.0);
         }
     }
-    // CSR pack over the ψ-ORDERED columns (node order = column push order, NOT build_msa / NOT sorted).
     let mut col_offsets = vec![0u32];
     let mut col_nodes: Vec<u32> = Vec::new();
     let mut res_offsets = vec![0u32];
@@ -6984,10 +7083,64 @@ pub fn mixdom_estep_ordered_from_data(
         }
         res_offsets.push(res_nodes.len() as u32);
     }
-    crate::holmes_rubin::holmes_rubin_mixdom_estep(
+    let (per_domain, domain_mass) = crate::holmes_rubin::holmes_rubin_mixdom_estep(
         a, &domain_q, &domain_pi, &sp.gamma, cols.len(), n_nodes, &parent_of, &branch_len, &col_offsets,
         &col_nodes, &res_offsets, &res_nodes, &res_obs,
-    )
+    );
+    (per_domain, domain_mass, sp.e_d, sp.en_dom)
+}
+
+/// The MixDom parameter prior (`\secref{mixdomtrain}`) at the resident `params` — port of TS
+/// `mixdomTrainTarget`'s `paramPrior`: per-domain [λ~Exp(h) + κ=λ/μ~U(0,1) stored-coord density
+/// `log h − hλ + log λ − 2 log μ`, −∞ unless `0<κ<1 ∧ λ,μ>0`; π^(d)~Dir(a_pi)] + Σ-over-all-domains
+/// exch S~Gamma(a_s,b_s) + ν~Dir(alpha_nu) + κ_main~Beta(a_kap,b_kap).  Summation order = TS (domain-major).
+fn mixdom_param_prior(md: &MixDomResident) -> f64 {
+    let p = &md.params;
+    let a = p.a;
+    let ndom = p.domains.len();
+    let freq_alpha = vec![md.a_pi; a];
+    let nu_alpha = vec![md.alpha_nu; ndom];
+    let mut lp = 0.0f64;
+    for dom in &p.domains {
+        let lam = dom.ins_rate;
+        let mu = dom.del_rate;
+        let kappa = if mu > 0.0 { lam / mu } else { -1.0 };
+        if !(lam > 0.0 && mu > 0.0 && kappa > 0.0 && kappa < 1.0) {
+            return f64::NEG_INFINITY;
+        }
+        lp += md.h.dln() - md.h * lam + lam.dln() - 2.0 * mu.dln();
+        lp += crate::block_gibbs::log_dirichlet_density(&dom.freq, &freq_alpha);
+    }
+    for dom in &p.domains {
+        for &s in &dom.exch {
+            lp += crate::block_gibbs::log_gamma_pdf(s, md.a_s, md.b_s);
+        }
+    }
+    lp += crate::block_gibbs::log_dirichlet_density(&p.dom_dist, &nu_alpha);
+    lp += crate::block_gibbs::log_beta_pdf(p.kappa_main, md.a_kap, md.b_kap);
+    lp
+}
+
+/// Public value-gate wrapper for [`mixdom_param_prior`] (vs TS `mixdomTrainTarget(...).logProb`).
+pub fn mixdom_param_prior_pub(md: &MixDomResident) -> f64 {
+    mixdom_param_prior(md)
+}
+
+
+/// Value-gate entry for the MixDom training E-step (slice 3 part 2): per-domain Holmes-Rubin sufficient
+/// stats `(Nij, Ti, rootOcc)` + `domain_mass` — vs TS `holmesRubinMixDomEStep`.
+pub fn mixdom_estep_ordered_from_data(
+    d: &HistoryData,
+    p: &MixDomParamsR,
+    psi_rows: &[(Node, Node, Vec<u8>)],
+    leaf_names: &[(Node, String)],
+) -> (Vec<crate::holmes_rubin::HrResult>, Vec<f64>) {
+    let h = History::from_data(d);
+    let psi: FxHashMap<BranchKey, Vec<u8>> =
+        psi_rows.iter().map(|(lo, hi, s)| (make_branch_key(*lo, *hi), s.clone())).collect();
+    let names: FxHashMap<Node, String> = leaf_names.iter().cloned().collect();
+    let (per_domain, domain_mass, _e_d, _en_dom) = mixdom_estep_core(&h, p, &psi, &names, &ObsTable::default());
+    (per_domain, domain_mass)
 }
 
 /// Port of `ts/felsenstein.ts logHistoryRootPSWM` (via `logRootProfile` /
@@ -13542,6 +13695,10 @@ pub struct MoveChainOut {
     /// branch key — for parity vs the runner's `indel.ordering` BranchPaths slot.  `None` off MixDom.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub final_psi: Option<Vec<(Node, Node, Vec<u8>)>>,
+    /// MixDom (slice 4): the final resident parameter slots, flattened `(freq ndom·A, exch ndom·E, indel
+    /// ndom·2, nu ndom, kappa_main)` — for parity vs the runner's `mixdom.*` slots.  `None` off MixDom.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub final_mixdom: Option<(Vec<f64>, Vec<f64>, Vec<f64>, Vec<f64>, f64)>,
 }
 
 /// A RESIDENT engine state — `History` + RNG + model params + the current logL — kept
@@ -14016,8 +14173,12 @@ impl EngineState {
             .gy94
             .as_ref()
             .map(|gy| (gy.omega, gy.kappa, gy.omega_shape, gy.omega_rate, gy.kappa_shape, gy.kappa_rate, gy.sample_kappa));
+        // MixDom (slice 4): the term's logProb is `base.logProb(0) + paramPrior`, so the full target is
+        // `cur_ll (the ordered forward) + the MixDom param prior` (engine_prior is 0 — no bl/indel/sub/gtr).
+        let mixdom_prior = self.mixdom_term.as_ref().map_or(0.0, mixdom_param_prior);
         self.cur_ll
             + engine_prior(&self.history, self.lambda, self.mu, self.r, self.bl_prior_rate, indel_h, self.sub, gtr_args, gy94_args)
+            + mixdom_prior
     }
 
     /// One MCMC step on the resident state.  Runs the move dispatch ([`Self::run_move`]), then the
@@ -14093,6 +14254,17 @@ impl EngineState {
                 cm.exch_win.0 += 1;
                 if out.2 {
                     cm.exch_win.1 += 1;
+                }
+            }
+        }
+        // Accumulate the MixDom train-move windows: freq(89)/exch(90)/indelKappa(91)/indelRate(92) ADAPT at
+        // iter 99 (indices 0..3); nu(93)/kappaMain(94) do NOT adapt (their ops have no `adapt`).
+        if (89..=92).contains(&out.0) {
+            if let Some(md) = self.mixdom_term.as_mut() {
+                let wi = (out.0 - 89) as usize;
+                md.train_window[wi].0 += 1;
+                if out.2 {
+                    md.train_window[wi].1 += 1;
                 }
             }
         }
@@ -14199,6 +14371,47 @@ impl EngineState {
                     cm.exch_win = (0, 0);
                 }
             }
+            // MixDom train adapt (ports of MixDomFreqOperator/MixDomExchOperator/MixDomIndelSlide.adapt):
+            // freq S+K IDENTICAL to the GTR freq adapt; exch K IDENTICAL to the GTR exch adapt; the two
+            // indel slides' σ IDENTICAL to the indel-rate adapt (clamp 1e-3..5).  Each op adapts its own
+            // state (order-independent).  nu/kappaMain do NOT adapt.
+            if let Some(md) = self.mixdom_term.as_mut() {
+                let a = md.params.a;
+                let (fp, fa) = md.train_window[0];
+                if fp > 0 {
+                    let rate = fa as f64 / fp as f64;
+                    md.freq_s = (md.freq_s * (0.4 * (0.30 - rate)).dexp()).clamp(2.0, 5000.0);
+                    md.freq_nadapt += 1;
+                    if md.freq_nadapt % 4 == 0 {
+                        let tput = md.freq_k as f64 * rate;
+                        if tput < md.freq_last_tput {
+                            md.freq_kdir = -md.freq_kdir;
+                        }
+                        md.freq_k = (md.freq_k as i64 + md.freq_kdir).clamp(2, (a as i64).max(2)) as usize;
+                        md.freq_last_tput = tput;
+                    }
+                    md.train_window[0] = (0, 0);
+                }
+                let (ep, ea) = md.train_window[1];
+                if ep > 0 {
+                    let rate = ea as f64 / ep as f64;
+                    let n_exch = (a * a.saturating_sub(1) / 2).max(1) as i64;
+                    md.exch_k = ((md.exch_k as f64 * (0.5 * (rate - 0.30)).dexp()).round() as i64).clamp(1, n_exch) as usize;
+                    md.train_window[1] = (0, 0);
+                }
+                let (kp, ka) = md.train_window[2];
+                if kp > 0 {
+                    let rate = ka as f64 / kp as f64;
+                    md.kappa_sigma = (md.kappa_sigma * (rate - 0.44).dexp()).clamp(1e-3, 5.0);
+                    md.train_window[2] = (0, 0);
+                }
+                let (rp, ra) = md.train_window[3];
+                if rp > 0 {
+                    let rate = ra as f64 / rp as f64;
+                    md.rate_sigma = (md.rate_sigma * (rate - 0.44).dexp()).clamp(1e-3, 5.0);
+                    md.train_window[3] = (0, 0);
+                }
+            }
         }
         self.iter += 1;
         out
@@ -14303,10 +14516,14 @@ impl EngineState {
             Some(rs) => (true, rs.w_weight, rs.w_profile, rs.w_exch),
             None => (false, 0.0, 0.0, 0.0),
         };
-        // MixDom (`--sample-mixdom`) resampleOrdering term-op (axis 88) — the ONLY term-op of a MixDom
-        // chain (the mixdomOrderedTarget term).  0 ⇒ absent.  The align/branch-length arms are handled
-        // in-line (MixDom variants) in the core-move dispatch below.
-        let w_resample = mixdom_term.as_ref().map_or(0.0, |md| md.w_resample);
+        // MixDom (`--sample-mixdom`) term-ops: resampleOrdering(88) + the slice-4 train moves freq(89)/
+        // exch(90)/indelKappa(91)/indelRate(92)/nu(93)/kappaMain(94), in the mixdomTrainTarget operator[]
+        // order.  0 ⇒ absent.  The align/branch-length arms are MixDom variants in the core-move dispatch.
+        let (w_resample, w_mix_freq, w_mix_exch, w_mix_ik, w_mix_ir, w_mix_nu, w_mix_km) = mixdom_term
+            .as_ref()
+            .map_or((0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0), |md| {
+                (md.w_resample, md.w_freq, md.w_exch, md.w_indel_kappa, md.w_indel_rate, md.w_nu, md.w_kappa_main)
+            });
         // The active substitution-OWNER prior term NOT already in engine_prior (site-ω / branch-ω / mutsel /
         // raser; GY94 & GTR ride in engine_prior).  CONSTANT under a branch-length move ⇒ threaded into
         // apply_score_accept's cur/new prior so it cancels the runner's full-sumPrior diff bit-exactly
@@ -14383,7 +14600,7 @@ impl EngineState {
         // first, then alignBranch (wAB), alignNode (wAN), pruneGraft (wPG), treeScale (wTS), branchSlide
         // (wBS), reattachMtm (wSPM — after wBS per the runner's selectMove), term-ops (indel κ/rate/r,
         // then the +I pInvSlide + +Γ alphaSlide, then GTR exch/freq, then GY94 ω/κ, in term-declaration order).
-        let total = *w_align_subtree + *w_align_branch + *w_align_node + *w_prune_graft + w_nnia + w_nni + *w_tree_scale + *w_branch_slide + *w_reattach_mtm + w_kappa + w_rate + w_r + w_pinv + w_alpha + w_exch + w_freq + w_omega + w_kappa_gy + w_nu_r + w_alpha_r + w_fit_m + w_kappa_m + w_reassign_so + w_weight_so + w_bo * (c_bo as f64) + w_reassign_bs + w_weight_bs + w_omega0_bs + w_omega2_bs + w_reassign_ms + w_weight_ms + w_fitness_ms + w_reassign_cat + w_alpha_cat + w_profile_cat + (if cat_is_gtr { w_rho_cat } else { 0.0 }) + w_rate_part + (if part_unlinked { w_freq_part + w_exch_part } else { 0.0 }) + (if has_cmix { w_weight_cm + w_profile_cm + w_exch_cm } else { 0.0 }) + w_resample + m2_tree_prior_w + m2_node_height + m2_times_scaling + m2_root_height + m2_up_down + m2_clock_slide + m2_clock_swap + m2_tip_date + m2_tvsm + m2_tvs;
+        let total = *w_align_subtree + *w_align_branch + *w_align_node + *w_prune_graft + w_nnia + w_nni + *w_tree_scale + *w_branch_slide + *w_reattach_mtm + w_kappa + w_rate + w_r + w_pinv + w_alpha + w_exch + w_freq + w_omega + w_kappa_gy + w_nu_r + w_alpha_r + w_fit_m + w_kappa_m + w_reassign_so + w_weight_so + w_bo * (c_bo as f64) + w_reassign_bs + w_weight_bs + w_omega0_bs + w_omega2_bs + w_reassign_ms + w_weight_ms + w_fitness_ms + w_reassign_cat + w_alpha_cat + w_profile_cat + (if cat_is_gtr { w_rho_cat } else { 0.0 }) + w_rate_part + (if part_unlinked { w_freq_part + w_exch_part } else { 0.0 }) + (if has_cmix { w_weight_cm + w_profile_cm + w_exch_cm } else { 0.0 }) + w_resample + w_mix_freq + w_mix_exch + w_mix_ik + w_mix_ir + w_mix_nu + w_mix_km + m2_tree_prior_w + m2_node_height + m2_times_scaling + m2_root_height + m2_up_down + m2_clock_slide + m2_clock_swap + m2_tip_date + m2_tvsm + m2_tvs;
         let sel = rng.random() * total;
         let mut acc_w = *w_align_subtree;
         if sel < acc_w {
@@ -14590,8 +14807,28 @@ impl EngineState {
             term_axes.push((87, w_exch_cm));
         }
         if w_resample > 0.0 {
-            // MixDom resampleOrdering(88) — the mixdomOrderedTarget's sole term-op (an ψ independence sampler).
+            // MixDom resampleOrdering(88) — the ψ independence sampler.
             term_axes.push((88, w_resample));
+        }
+        // MixDom slice-4 train moves, in the mixdomTrainTarget operator[] order (freq, exch, indelKappa,
+        // indelRate, nu, kappaMain) — AFTER resampleOrdering.
+        if w_mix_freq > 0.0 {
+            term_axes.push((89, w_mix_freq));
+        }
+        if w_mix_exch > 0.0 {
+            term_axes.push((90, w_mix_exch));
+        }
+        if w_mix_ik > 0.0 {
+            term_axes.push((91, w_mix_ik));
+        }
+        if w_mix_ir > 0.0 {
+            term_axes.push((92, w_mix_ir));
+        }
+        if w_mix_nu > 0.0 {
+            term_axes.push((93, w_mix_nu));
+        }
+        if w_mix_km > 0.0 {
+            term_axes.push((94, w_mix_km));
         }
         if let Some(m2) = mode2.as_ref() {
             // Mode-2 dated term-ops, priorTerms order [treePrior, clock, timeTreeMovesTerm,
@@ -15554,6 +15791,197 @@ impl EngineState {
                     }
                     (88, log_accept, accepted)
                 }
+            }
+            89 => {
+                // MixDom mixdomFreqGibbs (slice 4): per-domain equilibrium π^(d) sub-simplex block move
+                // (uniformization-Dirichlet, data-informed MH with the reverse-E-step firewall).  RNG order
+                // = TS: eStep(cur) [rng-free] → domain pick (1) → pickBlock(A,K) (K) → proposeFreqSubSimplex
+                // (sample_dirichlet) → eStep(new) [rng-free] → accept.
+                let md = mixdom_term.as_mut().unwrap();
+                let a = md.params.a;
+                let ndom = md.params.domains.len();
+                let (per_cur, _m, _ed, _en) = mixdom_estep_core(history, &md.params, &md.psi, &md.leaf_names, obs_table);
+                let d = ((rng.random() * ndom as f64).floor() as usize).min(ndom - 1);
+                let pi_cur = md.params.domains[d].freq.clone();
+                let q_cur = crate::block_gibbs::build_gtr_q(&md.params.domains[d].exch, &pi_cur, false);
+                let b = crate::block_gibbs::pick_block(a, md.freq_k, rng);
+                let alpha_fwd = crate::block_gibbs::uniformization_alpha(a, md.a_pi, &per_cur[d].ti, &per_cur[d].root_occ, &per_cur[d].nij, &q_cur, &pi_cur);
+                let (pi_new, q_cur_p, q_new_p) = crate::block_gibbs::propose_freq_sub_simplex(&pi_cur, &b, md.freq_s, &alpha_fwd, rng);
+                let cur_prior = mixdom_param_prior(md);
+                md.params.domains[d].freq = pi_new;
+                let new_prior = mixdom_param_prior(md);
+                let (per_new, _m2, _ed2, _en2) = mixdom_estep_core(history, &md.params, &md.psi, &md.leaf_names, obs_table);
+                let pi_new2 = md.params.domains[d].freq.clone();
+                let q_new = crate::block_gibbs::build_gtr_q(&md.params.domains[d].exch, &pi_new2, false);
+                let alpha_rev = crate::block_gibbs::uniformization_alpha(a, md.a_pi, &per_new[d].ti, &per_new[d].root_occ, &per_new[d].nij, &q_new, &pi_new2);
+                let op_raw = crate::block_gibbs::freq_sub_simplex_log_q(&q_cur_p, &b, md.freq_s, &alpha_rev) - crate::block_gibbs::freq_sub_simplex_log_q(&q_new_p, &b, md.freq_s, &alpha_fwd);
+                let op = if op_raw.is_finite() { op_raw } else { f64::NEG_INFINITY };
+                let new_ll = mixdom_forward_logz_ordered(history, &md.params, &md.psi, &md.leaf_names, obs_table);
+                let log_accept = op + (new_ll - *cur_ll) + (new_prior - cur_prior);
+                let ad = rng.random().dln();
+                let accepted = ad < log_accept && respects_length_cap(history, &caps);
+                if accepted {
+                    *cur_ll = new_ll;
+                } else {
+                    md.params.domains[d].freq = pi_cur;
+                }
+                (89, log_accept, accepted)
+            }
+            90 => {
+                // MixDom mixdomExchGibbs (slice 4): per-domain exchangeabilities S^(d) conjugate-Gamma block
+                // move (data-informed MH, reverse-E-step firewall).  RNG: eStep(cur) → domain pick (1) →
+                // pickBlock(nExch,K) (K) → sampleGammaBlockInto (K) → eStep(new) → accept.
+                let md = mixdom_term.as_mut().unwrap();
+                let a = md.params.a;
+                let ndom = md.params.domains.len();
+                let (a_s, b_s) = (md.a_s, md.b_s);
+                let (per_cur, _m, _ed, _en) = mixdom_estep_core(history, &md.params, &md.psi, &md.leaf_names, obs_table);
+                let d = ((rng.random() * ndom as f64).floor() as usize).min(ndom - 1);
+                let pi_cur = md.params.domains[d].freq.clone();
+                let pairs = crate::block_gibbs::exch_pairs(a);
+                let n_exch = pairs.len();
+                let blk = crate::block_gibbs::pick_block(n_exch, md.exch_k, rng);
+                // TS `MixDomExchOperator` reads the "current exchangeabilities" via
+                // `mixDomSlotsFromParams(stCur.params)` = `extractExchFlat(Q)` = `Q[i][j]/π[j]` — a 1-ULP
+                // round-trip through the built `Q=S·π` (`S·π[j]/π[j] ≈ S`), and writes `exNew` =
+                // extractExchFlat over ALL domains with domain `d`'s `blk` resampled.  Match it exactly:
+                // round-trip every domain (`dom-rt`), resample `d`'s block into the round-tripped `d`.
+                // (`doc/findings/rust-port-mixdom-exch-roundtrip-1ulp-2026-10-01.md`.)
+                let orig_exch: Vec<Vec<f64>> = md.params.domains.iter().map(|dm| dm.exch.clone()).collect();
+                let rt_all: Vec<Vec<f64>> = (0..ndom)
+                    .map(|dd| {
+                        let fr = &md.params.domains[dd].freq;
+                        let q = crate::block_gibbs::build_gtr_q(&md.params.domains[dd].exch, fr, false);
+                        pairs.iter().map(|&(i, j)| q[i * a + j] / fr[j]).collect::<Vec<f64>>()
+                    })
+                    .collect();
+                let dom_exch_cur = rt_all[d].clone();
+                let mut dom_exch_new = dom_exch_cur.clone();
+                let cond_fwd = |e: usize| -> (f64, f64) {
+                    let (i, j) = pairs[e];
+                    (a_s + per_cur[d].nij[i * a + j] + per_cur[d].nij[j * a + i], b_s + per_cur[d].ti[i] * pi_cur[j] + per_cur[d].ti[j] * pi_cur[i])
+                };
+                crate::block_gibbs::sample_gamma_block_into(&mut dom_exch_new, &blk, &cond_fwd, rng);
+                let cur_prior = mixdom_param_prior(md);
+                // proposed slot = ALL domains round-tripped (`exNew`), domain `d` with its `blk` resampled.
+                for dd in 0..ndom {
+                    md.params.domains[dd].exch = if dd == d { dom_exch_new.clone() } else { rt_all[dd].clone() };
+                }
+                let new_prior = mixdom_param_prior(md);
+                let (per_new, _m2, _ed2, _en2) = mixdom_estep_core(history, &md.params, &md.psi, &md.leaf_names, obs_table);
+                let pi_new = md.params.domains[d].freq.clone(); // freq unchanged ⇒ = pi_cur
+                let cond_rev = |e: usize| -> (f64, f64) {
+                    let (i, j) = pairs[e];
+                    (a_s + per_new[d].nij[i * a + j] + per_new[d].nij[j * a + i], b_s + per_new[d].ti[i] * pi_new[j] + per_new[d].ti[j] * pi_new[i])
+                };
+                let log_q_fwd = crate::block_gibbs::gamma_block_log_q(&blk, &dom_exch_new, &cond_fwd);
+                let log_q_rev = crate::block_gibbs::gamma_block_log_q(&blk, &dom_exch_cur, &cond_rev);
+                let op_raw = log_q_rev - log_q_fwd;
+                let op = if op_raw.is_finite() { op_raw } else { f64::NEG_INFINITY };
+                let new_ll = mixdom_forward_logz_ordered(history, &md.params, &md.psi, &md.leaf_names, obs_table);
+                let log_accept = op + (new_ll - *cur_ll) + (new_prior - cur_prior);
+                let ad = rng.random().dln();
+                let accepted = ad < log_accept && respects_length_cap(history, &caps);
+                if accepted {
+                    *cur_ll = new_ll;
+                } else {
+                    // TS keeps the OLD slot on reject (it only patches `exNew` on accept) ⇒ revert every
+                    // domain to the pre-move snapshot, NOT the round-tripped `dom_exch_cur`.
+                    for (dd, ex) in orig_exch.into_iter().enumerate() {
+                        md.params.domains[dd].exch = ex;
+                    }
+                }
+                (90, log_accept, accepted)
+            }
+            91 | 92 => {
+                // MixDom indel slides (slice 4): pick a domain (1 rng) → sample_normal (box-muller) → step;
+                // 91 = mixdomIndelKappaSlide (κ_d=λ/μ logit-RW holding μ; Jacobian log(κ'(1−κ')/(κ(1−κ))));
+                // 92 = mixdomIndelRateScale (scale λ,μ by s=e^{σz}; Jacobian 2·log s).  Prior-Metropolis: the
+                // op logHR is the Jacobian; the target ratio + the param-prior delta are added here.
+                let md = mixdom_term.as_mut().unwrap();
+                let ndom = md.params.domains.len();
+                let is_kappa = axis == 91;
+                let sigma = if is_kappa { md.kappa_sigma } else { md.rate_sigma };
+                let d = ((rng.random() * ndom as f64).floor() as usize).min(ndom - 1);
+                let z = sample_normal(rng);
+                let lam = md.params.domains[d].ins_rate;
+                let mu = md.params.domains[d].del_rate;
+                let (lam_n, mu_n, op) = if is_kappa {
+                    let kappa = lam / mu;
+                    let kappa_n = 1.0 / (1.0 + (-((kappa / (1.0 - kappa)).dln() + sigma * z)).dexp()); // expit(logit(κ)+σz)
+                    (kappa_n * mu, mu, ((kappa_n * (1.0 - kappa_n)) / (kappa * (1.0 - kappa))).dln())
+                } else {
+                    let s = (sigma * z).dexp();
+                    (lam * s, mu * s, 2.0 * s.dln())
+                };
+                let cur_prior = mixdom_param_prior(md);
+                md.params.domains[d].ins_rate = lam_n;
+                md.params.domains[d].del_rate = mu_n;
+                let new_prior = mixdom_param_prior(md);
+                let new_ll = mixdom_forward_logz_ordered(history, &md.params, &md.psi, &md.leaf_names, obs_table);
+                let log_accept = op + (new_ll - *cur_ll) + (new_prior - cur_prior);
+                let ad = rng.random().dln();
+                let accepted = ad < log_accept && respects_length_cap(history, &caps);
+                if accepted {
+                    *cur_ll = new_ll;
+                } else {
+                    md.params.domains[d].ins_rate = lam;
+                    md.params.domains[d].del_rate = mu;
+                }
+                (axis, log_accept, accepted)
+            }
+            93 => {
+                // MixDom mixdomNuGibbs (slice 4): domain distribution ν ~ Dirichlet(α_ν + E[n^dom])
+                // (data-informed MH; sampleDirichlet = the CLAMPED gtr gamma).  ν enters log_v in the forward.
+                let md = mixdom_term.as_mut().unwrap();
+                let (_p, _m, _ed, en_cur) = mixdom_estep_core(history, &md.params, &md.psi, &md.leaf_names, obs_table);
+                let a_f: Vec<f64> = en_cur.iter().map(|&n| md.alpha_nu + n).collect();
+                let nu_new = crate::block_gibbs::sample_dirichlet(&a_f, rng);
+                let cur_prior = mixdom_param_prior(md);
+                let nu_cur = md.params.dom_dist.clone();
+                md.params.dom_dist = nu_new.clone();
+                let new_prior = mixdom_param_prior(md);
+                let (_p2, _m2, _ed2, en_new) = mixdom_estep_core(history, &md.params, &md.psi, &md.leaf_names, obs_table);
+                let a_r: Vec<f64> = en_new.iter().map(|&n| md.alpha_nu + n).collect();
+                let op_raw = crate::block_gibbs::log_dirichlet_density(&nu_cur, &a_r) - crate::block_gibbs::log_dirichlet_density(&nu_new, &a_f);
+                let op = if op_raw.is_finite() { op_raw } else { f64::NEG_INFINITY };
+                let new_ll = mixdom_forward_logz_ordered(history, &md.params, &md.psi, &md.leaf_names, obs_table);
+                let log_accept = op + (new_ll - *cur_ll) + (new_prior - cur_prior);
+                let ad = rng.random().dln();
+                let accepted = ad < log_accept && respects_length_cap(history, &caps);
+                if accepted {
+                    *cur_ll = new_ll;
+                } else {
+                    md.params.dom_dist = nu_cur;
+                }
+                (93, log_accept, accepted)
+            }
+            94 => {
+                // MixDom mixdomKappaMainGibbs (slice 4): κ_main ~ Beta(a_κ + E[D], b_κ + 1) (data-informed MH;
+                // sampleBeta = two UNCLAMPED block-gibbs gammas).  κ_main enters log_kappa in the forward.
+                let md = mixdom_term.as_mut().unwrap();
+                let (_p, _m, ed_cur, _en) = mixdom_estep_core(history, &md.params, &md.psi, &md.leaf_names, obs_table);
+                let a_f = md.a_kap + ed_cur;
+                let b_f = md.b_kap + 1.0;
+                let kap_new = crate::block_gibbs::sample_beta(a_f, b_f, rng);
+                let cur_prior = mixdom_param_prior(md);
+                let kap_cur = md.params.kappa_main;
+                md.params.kappa_main = kap_new;
+                let new_prior = mixdom_param_prior(md);
+                let (_p2, _m2, ed_new, _en2) = mixdom_estep_core(history, &md.params, &md.psi, &md.leaf_names, obs_table);
+                let a_r = md.a_kap + ed_new;
+                let op_raw = crate::block_gibbs::log_beta_pdf(kap_cur, a_r, b_f) - crate::block_gibbs::log_beta_pdf(kap_new, a_f, b_f);
+                let op = if op_raw.is_finite() { op_raw } else { f64::NEG_INFINITY };
+                let new_ll = mixdom_forward_logz_ordered(history, &md.params, &md.psi, &md.leaf_names, obs_table);
+                let log_accept = op + (new_ll - *cur_ll) + (new_prior - cur_prior);
+                let ad = rng.random().dln();
+                let accepted = ad < log_accept && respects_length_cap(history, &caps);
+                if accepted {
+                    *cur_ll = new_ll;
+                } else {
+                    md.params.kappa_main = kap_cur;
+                }
+                (94, log_accept, accepted)
             }
             18 => {
                 // coalescent.NeGibbs (ts/timetree/coalescent.ts NeGibbsOperator): kind:'gibbs' — draws
@@ -16530,7 +16958,13 @@ pub fn engine_move_chain(
         rows.sort_unstable_by_key(|&(a, b, _)| (a, b));
         rows
     });
-    MoveChainOut { trace, final_branch_lengths: s.branch_lengths_sorted(), final_indel_rates: [s.lambda, s.mu, s.r], final_pairwise, final_sub_mix: [s.sub.mix.p_inv, s.sub.mix.gamma_alpha], final_gtr, final_gy94, final_raser, final_mutsel, final_site_omega, final_branch_omega, final_branch_site_omega, final_mutsel_sites, final_cat, final_partition, final_cmixture, final_seqs, final_edges, final_node_times, final_clock_rates, final_ne, final_tree_prior_params, final_sampled_ancestors, final_psi }
+    let final_mixdom = s.mixdom_term.as_ref().map(|md| {
+        let freq: Vec<f64> = md.params.domains.iter().flat_map(|dm| dm.freq.iter().copied()).collect();
+        let exch: Vec<f64> = md.params.domains.iter().flat_map(|dm| dm.exch.iter().copied()).collect();
+        let indel: Vec<f64> = md.params.domains.iter().flat_map(|dm| [dm.ins_rate, dm.del_rate]).collect();
+        (freq, exch, indel, md.params.dom_dist.clone(), md.params.kappa_main)
+    });
+    MoveChainOut { trace, final_branch_lengths: s.branch_lengths_sorted(), final_indel_rates: [s.lambda, s.mu, s.r], final_pairwise, final_sub_mix: [s.sub.mix.p_inv, s.sub.mix.gamma_alpha], final_gtr, final_gy94, final_raser, final_mutsel, final_site_omega, final_branch_omega, final_branch_site_omega, final_mutsel_sites, final_cat, final_partition, final_cmixture, final_seqs, final_edges, final_node_times, final_clock_rates, final_ne, final_tree_prior_params, final_sampled_ancestors, final_psi, final_mixdom }
 }
 
 #[cfg(test)]

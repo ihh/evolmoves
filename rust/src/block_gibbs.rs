@@ -113,6 +113,28 @@ pub fn log_gamma_pdf(x: f64, sh: f64, rt: f64) -> f64 {
     sh * rt.dln() - log_gamma(sh) + (sh - 1.0) * x.dln() - rt * x
 }
 
+/// `Beta(a, b)` via two UNCLAMPED Gammas (`G(a,1)/(G(a,1)+G(b,1))`) — port of `ts/substmodels/mixdom-train.ts
+/// sampleBeta` (imports the block-gibbs `sampleGamma` ⇒ the `sample_gamma_block` variant, NOT the clamped
+/// `sample_gamma_dirichlet`).  Returns 0.5 if both draws underflow to 0.  Consumes two `sample_gamma_block` draws.
+pub fn sample_beta(a: f64, b: f64, rng: &mut MersenneTwister) -> f64 {
+    let x = sample_gamma_block(a, 1.0, rng);
+    let y = sample_gamma_block(b, 1.0, rng);
+    let s = x + y;
+    if s > 0.0 {
+        x / s
+    } else {
+        0.5
+    }
+}
+
+/// `log Beta(x | a, b)` density — port of `ts/substmodels/mixdom-train.ts logBetaPdf`.
+pub fn log_beta_pdf(x: f64, a: f64, b: f64) -> f64 {
+    if !(x > 0.0 && x < 1.0) {
+        return f64::NEG_INFINITY;
+    }
+    log_gamma(a + b) - log_gamma(a) - log_gamma(b) + (a - 1.0) * x.dln() + (b - 1.0) * (1.0 - x).dln()
+}
+
 /// Upper-triangular (i<j lexicographic) exchangeability pairs — matches the GTR slot order.
 pub fn exch_pairs(a: usize) -> Vec<(usize, usize)> {
     let mut p = Vec::with_capacity(a * (a - 1) / 2);

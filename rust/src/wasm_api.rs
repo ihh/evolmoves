@@ -2024,6 +2024,16 @@ pub fn engine_mixdom_segment_posteriors_ordered(
     serde_json::to_string(&sp).unwrap_or_default()
 }
 
+/// Value-gate: the MixDom parameter prior (slice 4) at a resident model — vs TS `mixdomTrainTarget(...).
+/// logProb({history,extra})` (= paramPrior; base.logProb is 0).  `NaN` on bad input.
+#[wasm_bindgen]
+pub fn engine_mixdom_param_prior(mixdom_json: &str) -> f64 {
+    match crate::engine::parse_mixdom_resident_json(mixdom_json) {
+        Some(md) => crate::engine::mixdom_param_prior_pub(&md),
+        None => f64::NAN,
+    }
+}
+
 /// MixDom training E-step (slice 3 part 2) over the ψ-ORDERED columns — returns JSON
 /// `{per_domain:[{nij:[A·A], ti:[A], root_occ:[A]}], domain_mass:[ndom]}` vs TS `holmesRubinMixDomEStep`.
 /// `psi_json` / `leaf_names_json` as in `engine_mixdom_forward_logz_ordered`.  Bad input ⇒ `""`.
