@@ -1556,6 +1556,19 @@ pub fn engine_parse_newick(newick: &str) -> String {
     serde_json::json!({ "branches": branches_json, "names": p.node_names }).to_string()
 }
 
+/// Native I/O layer (§I5 / #71): Newick round-trip — parse `newick` then re-serialise via
+/// `tree_to_newick`, rooted at the canonical (max-id) node, for the writer parity gate vs TS
+/// `treeToNewick(parseNewick(nwk), maxNode)`.  Isolates the WRITER (the parser is separately gated).
+#[wasm_bindgen]
+pub fn engine_newick_roundtrip(newick: &str) -> String {
+    let p = crate::newick::parse_newick(newick);
+    if p.tree.is_empty() {
+        return ";".to_string();
+    }
+    let root = crate::tree::canonical_root(&p.tree);
+    crate::newick::tree_to_newick(&p.tree, &p.branch_lengths, &p.node_names, root)
+}
+
 /// DIAGNOSTIC (task #36): dump build_felsenstein_params (postorder/children/log-branch) for TS comparison.
 #[wasm_bindgen]
 pub fn engine_felsenstein_params_dbg(history_json: &str, root: u32, q_row_major: &[f64], pi: &[f64]) -> String {

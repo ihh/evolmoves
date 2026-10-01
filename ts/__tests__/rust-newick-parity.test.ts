@@ -9,11 +9,12 @@
 // formats + missing-length branches.
 
 import '../wasm/node-preload';
-import { parseNewick, parseBranch } from '../tree';
+import { parseNewick, parseBranch, treeToNewick } from '../tree';
 import { getWasmModuleSync } from '../wasm/wasm-loader';
 
 const mod = getWasmModuleSync() as unknown as {
   engine_parse_newick?: (nwk: string) => string;
+  engine_newick_roundtrip?: (nwk: string) => string;
 } | null;
 
 const FIXTURES: Array<{ name: string; nwk: string }> = [
@@ -65,6 +66,24 @@ describe('P3 §I5 — Rust engine_parse_newick == TS parseNewick (bit-identical 
       }
       // Node-name-by-id array identical (first-appearance order + *N internals).
       expect(eng.names).toEqual(ts.nodeNames);
+    });
+  }
+});
+
+describe('P3 §I5 — Rust tree_to_newick == TS treeToNewick (bit-identical write, rooted at max node)', () => {
+  if (!mod || typeof mod.engine_newick_roundtrip !== 'function') {
+    test.skip('WASM engine_newick_roundtrip unavailable — build with `npm run build:wasm`', () => {});
+    return;
+  }
+  for (const f of FIXTURES) {
+    test(`${f.name}`, () => {
+      const ts = parseNewick(f.nwk);
+      // Root at the max node id (= Rust `canonical_root`); node ids match (parser is gated bit-identical).
+      let root = -1;
+      for (const bk of ts.tree) { const [lo, hi] = parseBranch(bk); if (hi > root) root = hi; if (lo > root) root = lo; }
+      const tsWritten = treeToNewick(ts.tree, ts.branchLengths, ts.nodeNames, root);
+      const engWritten = mod.engine_newick_roundtrip!(f.nwk);
+      expect(engWritten).toBe(tsWritten);
     });
   }
 });

@@ -207,6 +207,58 @@ pub fn parse_newick(newick: &str) -> ParsedNewick {
     ParsedNewick { tree, branch_lengths, node_names: id_to_name }
 }
 
+/// JS `Number.prototype.toString` for a branch length, restricted to the fixed-notation range that real
+/// branch lengths inhabit.  In `[1e-6, 1e21)` (and 0 / integer-valued f64) JS uses the shortest decimal
+/// that round-trips — which is exactly Rust's `{}` Display (both minimal-round-trip, fixed notation).
+///
+/// DEFERRED-BY-NAME: the exponential-notation regime (`|x| < 1e-6` or `|x| >= 1e21`), where JS switches to
+/// `"1e-7"`/`"1e+21"` while Rust's `{}` stays decimal — evolutionary branch lengths never reach it.
+fn js_number_to_string(x: f64) -> String {
+    format!("{}", x)
+}
+
+/// Port of `ts/tree.ts treeToNewick`: DFS from `root`, `(child1,child2,…)name:length` with children in
+/// canonical (ascending) order (= TS `getDirectedTopology`), `:length` emitted only when the branch has a
+/// stored length, and the root carrying its name but no `:length`.
+pub fn tree_to_newick(
+    tree: &Tree,
+    branch_lengths: &FxHashMap<BranchKey, f64>,
+    node_names: &[String],
+    root: Node,
+) -> String {
+    let dir = crate::tree::directed_topology(tree, root);
+    fn dfs(
+        node: Node,
+        dir: &crate::tree::Directed,
+        branch_lengths: &FxHashMap<BranchKey, f64>,
+        node_names: &[String],
+    ) -> String {
+        let mut result = String::new();
+        if let Some(kids) = dir.children.get(&node) {
+            if !kids.is_empty() {
+                let parts: Vec<String> = kids
+                    .iter()
+                    .map(|&c| dfs(c, dir, branch_lengths, node_names))
+                    .collect();
+                result.push('(');
+                result.push_str(&parts.join(","));
+                result.push(')');
+            }
+        }
+        result.push_str(node_names.get(node as usize).map(|s| s.as_str()).unwrap_or(""));
+        if let Some(&parent) = dir.parent.get(&node) {
+            if let Some(&len) = branch_lengths.get(&make_branch_key(node, parent)) {
+                result.push(':');
+                result.push_str(&js_number_to_string(len));
+            }
+        }
+        result
+    }
+    let mut s = dfs(root, &dir, branch_lengths, node_names);
+    s.push(';');
+    s
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
