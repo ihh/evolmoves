@@ -13624,6 +13624,9 @@ fn nni_move_impl(
 #[derive(Serialize)]
 pub struct MoveChainOut {
     pub trace: Vec<MoveTraceRecord>,
+    /// Native-runner (§P3 inc1) acceptance aggregation over `trace` — TS `result.{iterations,
+    /// acceptanceCounts (per builtin), acceptanceCounts.termOperator (lumped)}`.
+    pub acceptance: crate::runner::AcceptanceSummary,
     pub final_branch_lengths: Vec<(Node, Node, f64)>,
     /// The final resident `[λ, μ, r]` (mutated by the indel-rate slides; unchanged when the
     /// indel move is off).
@@ -16964,7 +16967,8 @@ pub fn engine_move_chain(
         let indel: Vec<f64> = md.params.domains.iter().flat_map(|dm| [dm.ins_rate, dm.del_rate]).collect();
         (freq, exch, indel, md.params.dom_dist.clone(), md.params.kappa_main)
     });
-    MoveChainOut { trace, final_branch_lengths: s.branch_lengths_sorted(), final_indel_rates: [s.lambda, s.mu, s.r], final_pairwise, final_sub_mix: [s.sub.mix.p_inv, s.sub.mix.gamma_alpha], final_gtr, final_gy94, final_raser, final_mutsel, final_site_omega, final_branch_omega, final_branch_site_omega, final_mutsel_sites, final_cat, final_partition, final_cmixture, final_seqs, final_edges, final_node_times, final_clock_rates, final_ne, final_tree_prior_params, final_sampled_ancestors, final_psi, final_mixdom }
+    let acceptance = crate::runner::summarize_acceptance(&trace);
+    MoveChainOut { trace, acceptance, final_branch_lengths: s.branch_lengths_sorted(), final_indel_rates: [s.lambda, s.mu, s.r], final_pairwise, final_sub_mix: [s.sub.mix.p_inv, s.sub.mix.gamma_alpha], final_gtr, final_gy94, final_raser, final_mutsel, final_site_omega, final_branch_omega, final_branch_site_omega, final_mutsel_sites, final_cat, final_partition, final_cmixture, final_seqs, final_edges, final_node_times, final_clock_rates, final_ne, final_tree_prior_params, final_sampled_ancestors, final_psi, final_mixdom }
 }
 
 #[cfg(test)]

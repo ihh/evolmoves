@@ -143,6 +143,42 @@ function qFlatAndPi(m: DenseRateMatrix): { q: Float64Array; pi: Float64Array } {
   return { q, pi: Float64Array.from(m.getEqmProbs()) };
 }
 
+/** §P3 inc1 — the native-runner acceptance aggregation (`MoveChainOut.acceptance` =
+ *  `crate::runner::summarize_acceptance`) must reproduce TS `runMCMC` `result.{iterations,
+ *  acceptanceCounts (per builtin), acceptanceCounts.termOperator (lumped)}` EXACTLY.  Validates the
+ *  engine move-code → TS MoveType-name mapping + the builtin/term-op split (the per-move `log_hr` /
+ *  trajectory is already §A0-proven bit-identical, so any miss here is a mapping bug, not numeric). */
+function assertAcceptanceParity(
+  acc: { iterations: number; builtin: Record<string, [number, number]>; term_operator: [number, number] },
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  result: any,
+  label: string,
+): void {
+  // eslint-disable-next-line no-console
+  console.log(`[runner-acc ${label}] iters=${acc.iterations} builtin=${JSON.stringify(acc.builtin)} termOp=${JSON.stringify(acc.term_operator)}`);
+  expect(acc.iterations).toBe(result.iterations);
+  // Every engine builtin count equals TS acceptanceCounts[name].
+  for (const [name, [a, p]] of Object.entries(acc.builtin)) {
+    expect(result.acceptanceCounts[name]).toBeDefined();
+    expect(result.acceptanceCounts[name].accepted).toBe(a);
+    expect(result.acceptanceCounts[name].proposed).toBe(p);
+  }
+  // Every TS builtin key that actually fired (proposed>0, not the lumped termOperator) must be present
+  // in the engine map with matching counts — so no fired builtin is silently missed/misclassified.
+  for (const [name, c] of Object.entries(result.acceptanceCounts) as [string, { accepted: number; proposed: number }][]) {
+    if (name === 'termOperator') continue;
+    if (c.proposed > 0) {
+      expect(acc.builtin[name]).toBeDefined();
+      expect(acc.builtin[name][0]).toBe(c.accepted);
+      expect(acc.builtin[name][1]).toBe(c.proposed);
+    }
+  }
+  // Lumped term-operator bucket.
+  const tsTermOp = result.acceptanceCounts.termOperator ?? { accepted: 0, proposed: 0 };
+  expect(acc.term_operator[0]).toBe(tsTermOp.accepted);
+  expect(acc.term_operator[1]).toBe(tsTermOp.proposed);
+}
+
 const CASES: Array<{ name: string; hist: () => History; rm: () => DenseRateMatrix }> = [
   { name: 'gapped DNA (non-uniform pi)', hist: gappedDna, rm: dnaGtr },
   { name: 'gapped protein (uniform pi)', hist: gappedProt, rm: protGtr },
@@ -1321,6 +1357,7 @@ describe('P2 (mixture × align/topology) — every align+topology move under +Γ
         const out = JSON.parse(mod.engine_move_chain!(...args, new Uint32Array(0), new Uint32Array(0), '', false, '', '', '', '', '', '', '', '', '', '', '')) as {
           trace: { move_type: number; log_hr: number; accepted: boolean }[];
           final_pairwise: [number, number, number[][]][];
+          acceptance: { iterations: number; builtin: Record<string, [number, number]>; term_operator: [number, number] };
         };
         expect(out.trace.length).toBe(N);
         const mtName = (t: number) => (t === 0 ? 'treeScale' : t === 1 ? 'branchSlide'
@@ -1352,6 +1389,10 @@ describe('P2 (mixture × align/topology) — every align+topology move under +Γ
         expect(maxHR).toBeLessThan(1e-9);  // per-move logHR (block-confined odds firewall) matches
         expect(pwMismatch).toBe(0);        // final MSA bit-identical under the mixture
         expect(nMove).toBeGreaterThan(0);  // the realign move actually fired
+        // §P3 inc1 — acceptance aggregation parity (validates the builtin move-code→name map; this gate
+        // fires treeScale/branchSlide + the align/topology move ⇒ across its sub-tests every builtin
+        // code 0/1/5/6/7/8/9/10/11; no term-op fires here ⇒ termOperator must be [0,0]).
+        assertAcceptanceParity(out.acceptance, result, `mix-align ${mv.name} ${mix.tag} ${cse.name}`);
       });
     }
   }
@@ -4692,6 +4733,7 @@ describe('§29 (Mode-2 × timeValidSlide/-Mtm) — dated-topology slide over UCL
           final_node_times: [number, number][] | null;
           final_clock_rates: [number, number, number][] | null;
           final_ne: number | null;
+          acceptance: { iterations: number; builtin: Record<string, [number, number]>; term_operator: [number, number] };
         };
         expect(out.trace.length).toBe(N);
         const mtName = (t: number) => (t === 0 ? 'treeScale' : t === 1 ? 'branchSlide' : t === 54 ? 'timeValidSlideMtm' : t === 55 ? 'timeValidSlide' : 'termOperator');
@@ -4735,6 +4777,11 @@ describe('§29 (Mode-2 × timeValidSlide/-Mtm) — dated-topology slide over UCL
         expect(blMismatch).toBe(0);
         expect(topoMismatch).toBe(0);
         expect(tvSel).toBeGreaterThan(0); // the dated topology move was actually exercised (non-vacuous)
+        // §P3 inc1 — acceptance parity: validates the DATED builtin codes 54 (timeValidSlideMtm) / 55
+        // (timeValidSlide) against TS acceptanceCounts (not covered by the Mode-1 gates), AND the Mode-2
+        // tree-prior/clock term-ops (node-height/times-scaling/rootHeight/upDown/clockRate/neGibbs, codes
+        // 18-34) as the lumped termOperator.
+        assertAcceptanceParity(out.acceptance, result, `Mode2 ${starName} ${cse.name} K=${V.K} β=${V.beta}`);
       }, 300000);
     }
   }
@@ -10321,6 +10368,7 @@ describe('P2 §A0-MixDom-B/2 — MixDom train chain (6 moves) == runMCMC {mixdom
         final_branch_lengths: [number, number, number][];
         final_psi: [number, number, number[]][];
         final_mixdom: [number[], number[], number[], number[], number];
+        acceptance: { iterations: number; builtin: Record<string, [number, number]>; term_operator: [number, number] };
       };
       expect(out.trace.length).toBe(N);
       const mtName = (t: number) => (t === 0 ? 'treeScale' : t === 1 ? 'branchSlide' : t === 5 ? 'alignBranch' : 'termOperator');
@@ -10384,6 +10432,10 @@ describe('P2 §A0-MixDom-B/2 — MixDom train chain (6 moves) == runMCMC {mixdom
       expect(maxIndel).toBe(0);
       expect(maxNu).toBe(0);
       expect(maxKap).toBe(0);
+      // §P3 inc1 — acceptance aggregation parity; this gate fires treeScale/branchSlide/alignBranch +
+      // SIX term-ops (freq/exch/indelKappa/indelRate/nu/kappaMain) ⇒ validates the lumped termOperator
+      // bucket (>0) alongside the builtin counts.
+      assertAcceptanceParity(out.acceptance, result, `mixdom-B/2 ${cse.name}`);
       // non-vacuous: every one of the 6 train moves fired, and SOME parameter actually moved off the seed
       // (else final==seed trivially agrees on both sides — a vacuous slot check).
       for (const t of [89, 90, 91, 92, 93, 94]) expect(moveCount.get(t) ?? 0).toBeGreaterThan(0);

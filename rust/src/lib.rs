@@ -53,6 +53,7 @@ pub mod mixfrag;
 pub mod newick;
 pub mod raser;
 pub mod rng;
+pub mod runner;
 pub mod sequence;
 pub mod smide;
 pub mod smide_probspace;
