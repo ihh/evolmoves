@@ -77,3 +77,32 @@ rates move off the start, both prior families are nonzero, both move families fi
 
 The full engine-logsub-parity suite (all §29 Mode-2 increments + §A0 + Mode-1) stays green at
 0.00e+0 — the fold is inert (`acc == 0`) in every single-family regime.
+
+## Companion fix (same commit): `engine_prior` CLI-registration order (GTR+I+G)
+
+The *within-`engine_prior`* substitution-prior fold had the SAME class of bug at a finer grain.
+`engine_prior` folded `(β[invariable] + α[gamma]) + gtr`, but `ts/run-analysis.ts` registers the
+substitution priors gtr(589) → gamma/α(595) → invariable/β(600) → indel(624) → gy94(723) →
+bl(1159).  For a 3-substitution-family model — **GTR+I+G, the commonest empirical nucleotide model**
+— `(β+α)+gtr` diverges ~1e-15 from the CLI's `(gtr+α)+β`.  The existing GTR×mixture gate MASKED it by
+ordering its `priorTerms` in engine-order, so it validated engine-against-engine, not against a real
+CLI run.  Fix: reorder `engine_prior`'s fold to the CLI order `gtr + α + β + indel + gy94 + bl` + reorder
+the gate's `priorTerms` to `[gtr, gamma, invariable]` + add `assertSeriesParity` there (now 6/6 cases —
+DNA/protein × +Γ/+I+Γ — maxHRΔ = maxLPΔ = 0.00e+0).  Bit-neutral for every ≤2-substitution-family config
+(IEEE addition commutativity).
+
+## DEFERRED-BY-NAME: owner + branch-length-prior registration order (obscure, untested)
+
+The CLI registers `bl` (exponentialBranchLength, 1159) AFTER the substitution owners (cmixture/gy94/
+site-ω/mutsel/mutsel-sites/partition/raser/branch-ω, 685-1134), but the accept arms' `param_prior_resident`
+and the owner-arm `full_prior_from_param` sites fold `bl` INSIDE `engine_prior` (before the owner).  So a
+chain with BOTH an owner plugin AND `--bl-prior-rate` active (e.g. `--sample-cat --sample-indel
+--bl-prior-rate`) would diverge ~1e-15 (`((indel+bl)+owner)` vs the CLI's `((indel+owner)+bl)`).  This is
+a REAL, reachable residual — NOT hypothetical — but it needs THREE opt-in features at once and is not in
+the standard 4/6/8-taxon × DNA/protein matrix; adversarial review (2026-10-02) confirmed the 5 existing
+owner+bl gates are all 2-family (owner + exponentialBranchLengthPrior, no 3rd term ⇒ commutative ⇒ exact),
+so no gate exhibits it.  `bl`-before-owner is CONSISTENT across `log_prior_full` + every accept arm (no
+internal divergence).  Fix when prioritized = move `bl` after the owner slot: `param_prior_resident` →
+`engine_prior(bl=None) + owner + mixdom + log_bl_prior(h, rate)`, and the owner-arm `full_prior_from_param`
+pp → `engine_prior(bl=None) + owner` with `bl` folded in the helper after the owner (bit-neutral for every
+config lacking BOTH an owner AND `--bl-prior-rate`).  Tracked in task #83.
