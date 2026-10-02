@@ -1579,6 +1579,43 @@ pub fn engine_parse_sampling_date(raw: &str) -> String {
     }
 }
 
+/// Native I/O layer (§I5 / #71): decode Stockholm `#=GF`/`#=GC`/`#=GS`/`#=GR` annotations → JSON
+/// `{gf,gc,gs,gr}` (each grain OMITTED when empty, matching TS's `??=`-created maps), for the parity
+/// gate vs TS `decodeStockholmAnnotations`.
+#[wasm_bindgen]
+pub fn engine_decode_stockholm_annotations(text: &str) -> String {
+    use serde_json::{Map, Value};
+    let ann = crate::stockholm_annotations::decode_stockholm_annotations(text);
+    let flat = |m: &rustc_hash::FxHashMap<String, String>| -> Value {
+        let mut o = Map::new();
+        for (k, v) in m {
+            o.insert(k.clone(), Value::String(v.clone()));
+        }
+        Value::Object(o)
+    };
+    let nested = |m: &rustc_hash::FxHashMap<String, rustc_hash::FxHashMap<String, String>>| -> Value {
+        let mut o = Map::new();
+        for (k, inner) in m {
+            o.insert(k.clone(), flat(inner));
+        }
+        Value::Object(o)
+    };
+    let mut obj = Map::new();
+    if !ann.gf.is_empty() {
+        obj.insert("gf".to_string(), flat(&ann.gf));
+    }
+    if !ann.gc.is_empty() {
+        obj.insert("gc".to_string(), flat(&ann.gc));
+    }
+    if !ann.gs.is_empty() {
+        obj.insert("gs".to_string(), nested(&ann.gs));
+    }
+    if !ann.gr.is_empty() {
+        obj.insert("gr".to_string(), nested(&ann.gr));
+    }
+    Value::Object(obj).to_string()
+}
+
 /// DIAGNOSTIC (task #36): dump build_felsenstein_params (postorder/children/log-branch) for TS comparison.
 #[wasm_bindgen]
 pub fn engine_felsenstein_params_dbg(history_json: &str, root: u32, q_row_major: &[f64], pi: &[f64]) -> String {
