@@ -179,6 +179,26 @@ function assertAcceptanceParity(
   expect(acc.term_operator[1]).toBe(tsTermOp.proposed);
 }
 
+/** §P3 inc2 — the native-runner per-iteration series (`MoveChainOut.log_likelihoods` = carried `cur_ll`
+ *  post-step; `.log_priors` = `EngineState::log_prior_full`, the full absolute prior) must reproduce TS
+ *  `runMCMC` `result.logLikelihoods[]`/`logPriors[]` (pushed EVERY iteration) bit-identically (Object.is /
+ *  Δ=0.00e+0). logLikelihoods is the carried LL (= TS currentLL, §A0-proven); logPriors validates the
+ *  full-prior assembly + its summation order against TS `sumPrior` (the canary: exact 0). */
+function assertSeriesParity(engLL: number[], engLP: number[], result: { logLikelihoods: number[]; logPriors: number[] }, label: string): void {
+  const tsLL = result.logLikelihoods, tsLP = result.logPriors;
+  expect(engLL.length).toBe(tsLL.length);
+  expect(engLP.length).toBe(tsLP.length);
+  let maxLL = 0, maxLP = 0, firstLL = -1, firstLP = -1;
+  for (let i = 0; i < tsLL.length; i++) {
+    const dl = Math.abs(engLL[i] - tsLL[i]); if (dl > 0) { maxLL = Math.max(maxLL, dl); if (firstLL < 0) firstLL = i; }
+    const dp = Math.abs(engLP[i] - tsLP[i]); if (dp > 0) { maxLP = Math.max(maxLP, dp); if (firstLP < 0) firstLP = i; }
+  }
+  // eslint-disable-next-line no-console
+  console.log(`[runner-series ${label}] n=${tsLL.length} maxLLΔ=${maxLL.toExponential(2)}(@${firstLL}) maxLPΔ=${maxLP.toExponential(2)}(@${firstLP})`);
+  expect(maxLL).toBe(0); // logLikelihoods = carried cur_ll = TS currentLL, bit-identical
+  expect(maxLP).toBe(0); // logPriors = full absolute prior, bit-identical (canary: exact 0)
+}
+
 const CASES: Array<{ name: string; hist: () => History; rm: () => DenseRateMatrix }> = [
   { name: 'gapped DNA (non-uniform pi)', hist: gappedDna, rm: dnaGtr },
   { name: 'gapped protein (uniform pi)', hist: gappedProt, rm: protGtr },
@@ -1158,10 +1178,17 @@ describe('P2 (GTR × mixture) — GTR freq+exch block-Gibbs under +Γ / +I+Γ ==
           ['rates.gammaK', { kind: 'RealArray', value: [K] }],
         ]);
         if (mix.pInv > 0) resumeExtra.set('rates.invariantFraction', { kind: 'RealArray', value: [mix.pInv] });
-        // priorTerms in the engine's term-op order (pinv, alpha, then gtr exch/freq); mixture moves weight 0 (fixed).
+        // priorTerms in the CLI `priorTerms` REGISTRATION order (run-analysis.ts: gtr → gamma(α) →
+        // invariable(β)), matching the engine's CLI-ordered `engine_prior` fold (task #83).  This is
+        // the GTR+I+G 3-substitution-family case where the sum GROUPING is bit-visible: engine (gtr+α)+β
+        // must equal TS's sumPrior left-fold over [gtr, gamma, invariable].  (An earlier revision ordered
+        // these [inv, gamma, gtr] to match the engine's OLD (β+α)+gtr grouping — that was engine-against-
+        // engine, NOT CLI-faithful, and masked the ~1e-15 divergence inc2's absolute logPriors exposes.)
+        // The mixture slides are weight 0 (fixed) ⇒ no active term-ops from gamma/invariable ⇒ reordering
+        // them does not change move selection, only the sumPrior fold order.
         const priorTerms = mix.pInv > 0
-          ? [invariableSitesPrior({ pInvOpWeight: 0 }), gammaIidRateMixture({ K, alphaOpWeight: 0 }), gtrBlockGibbsPrior(base, { init: { exchangeabilities: exch, frequencies: freq }, normalize: true, freqWeight: 1, exchWeight: 1, aPi: A_PI, aRho: A_RHO, bRho: B_RHO, freqBlockSize: FREQ_K, freqConc: FREQ_S, blockSize: EXCH_K })]
-          : [gammaIidRateMixture({ K, alphaOpWeight: 0 }), gtrBlockGibbsPrior(base, { init: { exchangeabilities: exch, frequencies: freq }, normalize: true, freqWeight: 1, exchWeight: 1, aPi: A_PI, aRho: A_RHO, bRho: B_RHO, freqBlockSize: FREQ_K, freqConc: FREQ_S, blockSize: EXCH_K })];
+          ? [gtrBlockGibbsPrior(base, { init: { exchangeabilities: exch, frequencies: freq }, normalize: true, freqWeight: 1, exchWeight: 1, aPi: A_PI, aRho: A_RHO, bRho: B_RHO, freqBlockSize: FREQ_K, freqConc: FREQ_S, blockSize: EXCH_K }), gammaIidRateMixture({ K, alphaOpWeight: 0 }), invariableSitesPrior({ pInvOpWeight: 0 })]
+          : [gtrBlockGibbsPrior(base, { init: { exchangeabilities: exch, frequencies: freq }, normalize: true, freqWeight: 1, exchWeight: 1, aPi: A_PI, aRho: A_RHO, bRho: B_RHO, freqBlockSize: FREQ_K, freqConc: FREQ_S, blockSize: EXCH_K }), gammaIidRateMixture({ K, alphaOpWeight: 0 })];
         const rec: { moveType: string; logHR: number; accepted: boolean }[] = [];
         const result = await runMCMC(h0, {
           seed: SEED, numIterations: N, params: base,
@@ -1190,6 +1217,8 @@ describe('P2 (GTR × mixture) — GTR freq+exch block-Gibbs under +Γ / +I+Γ ==
           trace: { move_type: number; log_hr: number; accepted: boolean }[];
           final_branch_lengths: [number, number, number][];
           final_gtr: [number[], number[]] | null;
+          log_likelihoods: number[];
+          log_priors: number[];
         };
         expect(out.trace.length).toBe(N);
         const mtName = (t: number) => (t === 0 ? 'treeScale' : t === 1 ? 'branchSlide' : 'termOperator');
@@ -1227,6 +1256,10 @@ describe('P2 (GTR × mixture) — GTR freq+exch block-Gibbs under +Γ / +I+Γ ==
         for (let i = 0; i < k; i++) moved += Math.abs(tsFreq[i] - freq[i]);
         for (let i = 0; i < exch.length; i++) moved += Math.abs(tsExch[i] - exch[i]);
         expect(moved).toBeGreaterThan(1e-6);
+        // inc2 (task #83): the ABSOLUTE per-iteration logPriors series.  Under +I+Γ this is the
+        // 3-substitution-family (gtr, α, β) grouping whose CLI-order fold the engine must match
+        // bit-for-bit; under +Γ it is the 2-family (gtr, α) commutative-safe case.  maxLPΔ must be 0.
+        assertSeriesParity(out.log_likelihoods, out.log_priors, result, `engine-gtr-mix ${mix.tag} ${cse.name}`);
       });
     }
   }
@@ -1358,6 +1391,8 @@ describe('P2 (mixture × align/topology) — every align+topology move under +Γ
           trace: { move_type: number; log_hr: number; accepted: boolean }[];
           final_pairwise: [number, number, number[][]][];
           acceptance: { iterations: number; builtin: Record<string, [number, number]>; term_operator: [number, number] };
+          log_likelihoods: number[];
+          log_priors: number[];
         };
         expect(out.trace.length).toBe(N);
         const mtName = (t: number) => (t === 0 ? 'treeScale' : t === 1 ? 'branchSlide'
@@ -1393,6 +1428,9 @@ describe('P2 (mixture × align/topology) — every align+topology move under +Γ
         // fires treeScale/branchSlide + the align/topology move ⇒ across its sub-tests every builtin
         // code 0/1/5/6/7/8/9/10/11; no term-op fires here ⇒ termOperator must be [0,0]).
         assertAcceptanceParity(out.acceptance, result, `mix-align ${mv.name} ${mix.tag} ${cse.name}`);
+        // §P3 inc2 — per-iteration logLikelihoods/logPriors series (full-prior assembly under the +Γ/+I+Γ
+        // mixture prior term).
+        assertSeriesParity(out.log_likelihoods, out.log_priors, result, `mix-align ${mv.name} ${mix.tag} ${cse.name}`);
       });
     }
   }
@@ -4357,6 +4395,139 @@ describe('§29 (Mode-2 foundation) — coalescent×strict-clock dated chain == r
 });
 
 // ============================================================================
+// §29 (Mode-2 × indel CROSS-BLOCK) — a dated coalescent×strict-clock chain that ALSO samples the TKF92
+// indel rates (`--time-tree --sample-indel`), so TWO prior families are simultaneously nonzero:
+// engine_prior(indel) AND mode2(coalescent+clock).  This is the CROSS-BLOCK case the single-block §29 +
+// §A0 gates never exercised.  TS `sumPrior` folds FLAT in CLI registration order [indelRatesPrior,
+// coalescent, clock] = `((indel + coalescent) + clock)`, so EVERY move's accept logHR + the absolute
+// per-iteration logPriors must match that grouping bit-for-bit.  f64 addition is non-associative, so an
+// accept arm that scores ONLY its own block (mode2 arm omits engine_prior(indel); indel arm omits mode2)
+// yields a `block(new) − block(cur)` delta that differs ~1e-15 from TS's `full(new) − full(cur)` whenever
+// the OTHER block is non-zero — the trajectory can then diverge.  Task #83 PART B (the carried-current /
+// full-prior accept assembly).  Expects maxHRΔ = maxLPΔ = 0; indel rates + node ages bit-identical.
+// ============================================================================
+describe('§29 (Mode-2 × indel cross-block) — dated coalescent×strict-clock + indel sampling == runMCMC', () => {
+  const mod = getWasmModuleSync() as unknown as { engine_move_chain?: (...a: unknown[]) => string } | null;
+  if (!mod || typeof mod.engine_move_chain !== 'function') {
+    test.skip('WASM engine_move_chain unavailable — build with `npm run build:wasm`', () => {});
+    return;
+  }
+  const SEED = 424242, N = 40, NE0 = 1.0, M = 0.2, SIGMA = 0.5, D = 0.7, NE_RATE = 1.0, H = 1.0;
+  const INDEL2: TKF92IndelParams = { lambda: 0.08, mu: 0.11, r: 0.37 };
+  const alphabet: Alphabet = ['0', '1'];
+  const mapping = createDummyAlphabetMapping(alphabet);
+  const rm = new DenseRateMatrix(mapping);
+  rm.setRate(0, 1, 0.5); rm.setRate(1, 0, 0.5); rm.setNegativeDiagonal();
+
+  test('dated + indel-sampling chain matches runMCMC (cross-block prior order: logHR + logPriors + final state)', async () => {
+    const h0: History = parseTreeAndMSA(
+      '((A:0.1,B:0.1)P:0.1,C:0.1)R;',
+      new Map<string, string>([['A', '01'], ['B', '01'], ['C', '01'], ['P', '**'], ['R', '**']]),
+      alphabet,
+    ).history;
+    const id = (name: string): number => h0.nodeName.nameToNode.get(name)!;
+    const P = id('P'), R = id('R');
+    const shared = Math.exp(M);
+    const nodeTimes = new Map<number, number>([...h0.nodeName.nodeToName.keys()].map(n => [n, n === P ? 0.3 : n === R ? 1.0 : 0]));
+    const clockRates = new Map([...h0.tree].map(bk => [bk, shared] as const));
+    const slots = new Map<string, StateSlot>([
+      ['tree.nodeTimes', nodeTimesStateSlot(nodeTimes)],
+      ['tree.clockRates', clockRatesStateSlot(clockRates)],
+      ['tree.root', rootStateSlot(R)],
+      ['coalescent.Ne', { kind: 'RealArray', value: [NE0] }],
+    ]);
+    const moves: LogTargetTerm = {
+      name: 'm2moves', stateSchema: [], requiredConstraints: {}, logProb: () => 0,
+      operators: [nodeHeightSlideOp(), timesScalingOp({ logScaleBound: D }), upDownOp({ logScaleBound: D, strict: true })],
+      sampleInitial: () => new Map<string, StateSlot>(),
+    };
+    const rec: { moveType: string; logHR: number; accepted: boolean }[] = [];
+    const result = await runMCMC(h0, {
+      seed: SEED, numIterations: N, params: { sub: rm, indel: INDEL2 },
+      betaPower: 1, bandWidth: Infinity, thinning: 1, burnIn: 0, skipSampledHistoriesStorage: true,
+      moveWeights: {
+        treeScale: 0, branchSlide: 0, alignSubtree: 0, alignBranch: 0, alignNode: 0, pruneGraft: 0,
+        pruneGraftAlign: 0, nni: 0, nniAlign: 0, reattachMtm: 0, sliceBranch: 0, slideNode: 0,
+      } as Record<string, number>,
+      resumeExtra: slots,
+      // CLI registration order (run-analysis.ts): the indel param term is registered BEFORE the dated
+      // tree-prior + clock terms.  So TS sumPrior = ((indel + coalescent) + clock) — the engine must fold
+      // to the SAME grouping in both the per-move accept and the absolute logPriors.
+      priorTerms: [indelRatesPrior({ init: { lambda: INDEL2.lambda, mu: INDEL2.mu, r: INDEL2.r }, lambdaPriorRate: H }), constantCoalescentTerm({ neHyperRate: NE_RATE }), strictClockTerm({ logMean: M, logSd: SIGMA }), moves],
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      onProposal: (_a: any, _b: any, _iter: number, moveType: string, accepted: boolean, _c: any, _d: any, logHR?: number) => {
+        rec.push({ moveType, logHR: logHR ?? -Infinity, accepted });
+      },
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    } as any);
+    expect(rec.length).toBe(N);
+    const { q, pi } = qFlatAndPi(rm);
+    const ntArr = [...nodeTimes.entries()].map(([n, t]) => [n, t]);
+    const crArr = [...clockRates.entries()].map(([bk, r]) => { const [lo, hi] = parseBranch(bk); return [lo, hi, r]; });
+    const mode2Json = JSON.stringify({
+      root: R, node_times: ntArr, clock_rates: crArr, ne: NE0, sample_ne: true, ne_hyper_rate: NE_RATE,
+      clock_log_mean: M, clock_log_sd: SIGMA,
+      w_node_height: 1, w_times_scaling: 1, w_root_height: 0, w_up_down: 1, w_ne_gibbs: 1,
+      time_log_scale_bound: D, ud_log_scale_bound: D,
+    });
+    // indelH=H, wKappa/wRate/wR=1 (indel sampling ON — the SECOND nonzero prior block).
+    const args = [serializeHistory(h0), q, pi, INDEL2.lambda, INDEL2.mu, INDEL2.r, SEED, N,
+      0, 0, 0.1, 0, H, 1, 1, 1,          // wts,wbs,bound,blPrior,indelH,wKappa,wRate,wR
+      0, 0, 0, 0.5,                      // wAlignBranch,wAlignNode,wAlignSubtree,subtreeExp
+      0, 2, Infinity, Infinity,          // wPruneGraft,maxRatio,maxSeqLen,maxBranchLen
+      0, 4, 1, 0,                        // wReattach,reattachK,pendantSigma,attachBeta
+      0, 0, true,                        // wNni,wNnia,realignOnly
+      '', '', '',                        // sub,gtr,gy94
+      new Uint32Array(0), new Uint32Array(0),
+      mode2Json];
+    const out = JSON.parse(mod.engine_move_chain!(...args, false, '', '', '', '', '', '', '', '', '', '', '')) as {
+      trace: { move_type: number; log_hr: number; accepted: boolean }[];
+      final_branch_lengths: [number, number, number][];
+      final_node_times: [number, number][] | null;
+      final_indel_rates: [number, number, number];
+      log_likelihoods: number[];
+      log_priors: number[];
+    };
+    expect(out.trace.length).toBe(N);
+    const mtName = (t: number) => (t === 0 ? 'treeScale' : t === 1 ? 'branchSlide' : 'termOperator');
+    let maxHR = 0, mtMismatch = 0, accMismatch = 0, nAcc = 0;
+    const codeCounts: Record<number, number> = {};
+    const perCodeMaxHR: Record<number, number> = {};
+    for (let i = 0; i < N; i++) {
+      codeCounts[out.trace[i].move_type] = (codeCounts[out.trace[i].move_type] ?? 0) + 1;
+      if (mtName(out.trace[i].move_type) !== rec[i].moveType) mtMismatch++;
+      if (out.trace[i].accepted !== rec[i].accepted) accMismatch++;
+      if (Number.isFinite(out.trace[i].log_hr) && Number.isFinite(rec[i].logHR)) {
+        const d = Math.abs(out.trace[i].log_hr - rec[i].logHR);
+        maxHR = Math.max(maxHR, d);
+        perCodeMaxHR[out.trace[i].move_type] = Math.max(perCodeMaxHR[out.trace[i].move_type] ?? 0, d);
+      } else if (Number.isFinite(out.trace[i].log_hr) !== Number.isFinite(rec[i].logHR)) accMismatch++;
+      if (out.trace[i].accepted) nAcc++;
+    }
+    // eslint-disable-next-line no-console
+    console.log(`[Mode2×indel PER-CODE maxHRΔ] ${Object.entries(perCodeMaxHR).map(([c, d]) => `${c}:${(d as number).toExponential(2)}`).join(' ')}`);
+    const [lam, mu, r] = out.final_indel_rates;
+    const tsRates = result.finalExtra.get('indel.rates')!.value as number[];
+    const [tsLam, tsMu, tsR] = tsRates;
+    const indelMismatch = (lam !== tsLam ? 1 : 0) + (mu !== tsMu ? 1 : 0) + (r !== tsR ? 1 : 0);
+    const tsNodeTimes = nodeTimesFromState(result.finalExtra)!;
+    let ntMismatch = 0;
+    for (const [n, t] of out.final_node_times!) if (tsNodeTimes.get(n) !== t) ntMismatch++;
+    // eslint-disable-next-line no-console
+    console.log(`[Mode2×indel cross-block] N=${N} accepted=${nAcc} codes=${JSON.stringify(codeCounts)} mtMismatch=${mtMismatch} accMismatch=${accMismatch} maxHRΔ=${maxHR.toExponential(2)} indelMismatch=${indelMismatch} ntMismatch=${ntMismatch} tsIndel=[${tsLam.toFixed(5)},${tsMu.toFixed(5)},${tsR.toFixed(5)}]`);
+    assertSeriesParity(out.log_likelihoods, out.log_priors, result, 'Mode2×indel cross-block');
+    expect(mtMismatch).toBe(0);
+    expect(accMismatch).toBe(0);
+    expect(maxHR).toBe(0);           // per-move accept logHR bit-identical (CROSS-BLOCK: indel ⊕ mode2)
+    expect(indelMismatch).toBe(0);   // final sampled indel rates bit-identical
+    expect(ntMismatch).toBe(0);      // final node ages bit-identical
+    expect(nAcc).toBeGreaterThan(0);
+    // non-vacuity: the indel rates moved off the fixed start.
+    expect(Math.abs(tsLam - INDEL2.lambda) + Math.abs(tsMu - INDEL2.mu) + Math.abs(tsR - INDEL2.r)).toBeGreaterThan(1e-9);
+  });
+});
+
+// ============================================================================
 // §29 (Mode-2 × fixture matrix) — the same dated coalescent×strict-clock chain as the foundation gate,
 // but over the 4/6/8-taxon × DNA/protein CASES fixtures (per the review-gate discipline).  The dated
 // moves are topology/alphabet-agnostic, so this exercises the SAME engine paths with multi-candidate
@@ -4734,6 +4905,8 @@ describe('§29 (Mode-2 × timeValidSlide/-Mtm) — dated-topology slide over UCL
           final_clock_rates: [number, number, number][] | null;
           final_ne: number | null;
           acceptance: { iterations: number; builtin: Record<string, [number, number]>; term_operator: [number, number] };
+          log_likelihoods: number[];
+          log_priors: number[];
         };
         expect(out.trace.length).toBe(N);
         const mtName = (t: number) => (t === 0 ? 'treeScale' : t === 1 ? 'branchSlide' : t === 54 ? 'timeValidSlideMtm' : t === 55 ? 'timeValidSlide' : 'termOperator');
@@ -4782,8 +4955,157 @@ describe('§29 (Mode-2 × timeValidSlide/-Mtm) — dated-topology slide over UCL
         // tree-prior/clock term-ops (node-height/times-scaling/rootHeight/upDown/clockRate/neGibbs, codes
         // 18-34) as the lumped termOperator.
         assertAcceptanceParity(out.acceptance, result, `Mode2 ${starName} ${cse.name} K=${V.K} β=${V.beta}`);
+        // §P3 inc2 — per-iter series: logPriors here validates the Mode-2 mode2_log_prior path (coalescent
+        // + UCLN clock) of log_prior_full.
+        assertSeriesParity(out.log_likelihoods, out.log_priors, result, `Mode2 ${starName} ${cse.name} K=${V.K} β=${V.beta}`);
       }, 300000);
     }
+  }
+
+  // §P3 inc2 (COMBINED-family prior sum order — the Q2 hole): a genuinely combined `--time-tree
+  // --sample-indel` chain, where the indel-rates prior (an engine_prior family) AND the Mode-2
+  // coalescent+UCLN-clock prior are BOTH nonzero AND moving.  TS `sumPrior` is a SINGLE flat
+  // left-associative accumulation over priorTerms in CLI REGISTRATION order, and `ts/run-analysis.ts`
+  // pushes the indel-rates term (~l.627) BEFORE the Mode-2 tree prior (l.1326); so TS records
+  // `logPriors = ((indelPrior + coalescent) + clock)`, which — by f64 non-associativity — is NOT equal to
+  // `indelPrior + (coalescent + clock)`.  `log_prior_full` must therefore FOLD the mode2 terms onto the
+  // running param-prior sum (`mode2_log_prior_onto(p, …)`), NOT add a fresh (coalescent+clock) subtotal.
+  // The §29 / mix-align / MixDom-B gates each exercise only ONE prior family in isolation (grouping is
+  // vacuous at acc==0), so this is the first gate with ≥2 families simultaneously nonzero.  Also exercises
+  // the indel-slide (codes 2/3/4) × dated-move (54) × mode2-term-op (18-34) selectMove interleaving.
+  // (CLI-reachable: no guard refuses --sample-indel with --time-tree.)  N=120 (>99 ⇒ the indel-σ
+  // adaptation at iter 99 fires in the combined chain too).
+  const H_IND = 1; // indelRatesPrior lambdaPriorRate (default)
+  for (const cse of CASES) {
+    test(`combined Mode-2 coalescent×UCLN + sample-indel — logPriors ((indel+coal)+clock) bit-identical to runMCMC [${cse.name}]`, async () => {
+      const h0 = cse.hist();
+      const rm = cse.rm();
+      const { root, times, rates } = datedSlots(h0);
+      const slots = new Map<string, StateSlot>([
+        ['tree.nodeTimes', nodeTimesStateSlot(times)],
+        ['tree.clockRates', clockRatesStateSlot(rates)],
+        ['tree.root', rootStateSlot(root)],
+        ['coalescent.Ne', { kind: 'RealArray', value: [NE0] }],
+      ]);
+      const timeMoves: LogTargetTerm = {
+        name: 'timeMoves', stateSchema: [], requiredConstraints: {}, logProb: () => 0,
+        operators: [nodeHeightSlideOp(), timesScalingOp({ logScaleBound: D }), rootHeightSlideOp({ logScaleBound: D })],
+        sampleInitial: () => new Map<string, StateSlot>(),
+      };
+      const rateMoves: LogTargetTerm = {
+        name: 'rateMoves', stateSchema: [], requiredConstraints: {}, logProb: () => 0,
+        operators: [upDownOp({ logScaleBound: D, strict: false }), clockRateSlideOp({ logScaleBound: D }), clockRateSwapOp()],
+        sampleInitial: () => new Map<string, StateSlot>(),
+      };
+      const rec: { moveType: string; logHR: number; accepted: boolean }[] = [];
+      const result = await runMCMC(h0, {
+        seed: SEED, numIterations: N, params: { sub: rm, indel: INDEL },
+        betaPower: 1, bandWidth: Infinity, thinning: 1, burnIn: 0, skipSampledHistoriesStorage: true,
+        logScaleBound: 0.1,
+        moveWeights: {
+          treeScale: 0, branchSlide: 0, alignSubtree: 0, alignBranch: 0, alignNode: 0, pruneGraft: 0,
+          pruneGraftAlign: 0, nni: 0, nniAlign: 0, reattachMtm: 0, sliceBranch: 0, slideNode: 0,
+          timeValidSlideMtm: STAR, timeValidSlide: 0,
+        } as Record<string, number>,
+        slideReach: Infinity, pendantTries: 2,
+        reattachAttach: 'uniform',
+        resumeExtra: slots,
+        // CLI-FAITHFUL registration order: the indel-rates prior (engine_prior family) is pushed BEFORE the
+        // Mode-2 tree prior + clock (run-analysis.ts order) — so TS folds the coalescent/clock onto the
+        // indel-prior-seeded running sum.
+        priorTerms: [
+          indelRatesPrior({ init: { lambda: INDEL.lambda, mu: INDEL.mu, r: INDEL.r }, lambdaPriorRate: H_IND }),
+          constantCoalescentTerm({ neHyperRate: NE_RATE }), uclnClockTerm({ logMean: M, logSd: SIGMA }),
+          timeMoves, rateMoves,
+        ],
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        onProposal: (_a: any, _b: any, _iter: number, moveType: string, accepted: boolean, _c: any, _d: any, logHR?: number) => {
+          rec.push({ moveType, logHR: logHR ?? -Infinity, accepted });
+        },
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      } as any);
+      expect(rec.length).toBe(N);
+
+      const { q, pi } = qFlatAndPi(rm);
+      const ntArr = [...times.entries()].map(([n, t]) => [n, t]);
+      const crArr = [...rates.entries()].map(([bk, r]) => { const [lo, hi] = parseBranch(bk); return [lo, hi, r]; });
+      const mode2Json = JSON.stringify({
+        root, node_times: ntArr, clock_rates: crArr, ne: NE0, sample_ne: true, ne_hyper_rate: NE_RATE,
+        clock_log_mean: M, clock_log_sd: SIGMA,
+        w_node_height: 1, w_times_scaling: 1, w_root_height: 1, w_up_down: 1, w_ne_gibbs: 1,
+        time_log_scale_bound: D, ud_log_scale_bound: D,
+        ucln: true, clock_rate_log_scale_bound: D, w_clock_rate_slide: 1, w_clock_rate_swap: 1,
+        w_time_valid_slide_mtm: STAR, w_time_valid_slide: 0,
+        pendant_tries: 2,
+      });
+      // Positional layout: indelH(12)=H_IND, wKappa(13)=wRate(14)=wR(15)=1 (indel slides ON), rest = the §29
+      // K=2 uniform dated variant (wReattach(24)=0, reattachK(25)=2, pendantSigma(26)=1, attachBeta(27)=0).
+      const args = [serializeHistory(h0), q, pi, INDEL.lambda, INDEL.mu, INDEL.r, SEED, N,
+        0, 0, 0.1, 0, H_IND, 1, 1, 1, 0, 0, 0, 0.5, 0, 2, Infinity, Infinity, 0, 2, 1, 0, 0, 0, true, '', '', '',
+        new Uint32Array(0), new Uint32Array(0), mode2Json];
+      const out = JSON.parse(mod.engine_move_chain!(...args, false, '', '', '', '', '', '', '', '', '', '', '')) as {
+        trace: { move_type: number; log_hr: number; accepted: boolean }[];
+        final_branch_lengths: [number, number, number][];
+        final_node_times: [number, number][] | null;
+        final_clock_rates: [number, number, number][] | null;
+        final_ne: number | null;
+        final_indel_rates: [number, number, number];
+        acceptance: { iterations: number; builtin: Record<string, [number, number]>; term_operator: [number, number] };
+        log_likelihoods: number[];
+        log_priors: number[];
+      };
+      expect(out.trace.length).toBe(N);
+      const mtName = (t: number) => (t === 0 ? 'treeScale' : t === 1 ? 'branchSlide' : t === 54 ? 'timeValidSlideMtm' : t === 55 ? 'timeValidSlide' : 'termOperator');
+      let maxHR = 0, mtMismatch = 0, accMismatch = 0, nAcc = 0, tvSel = 0, nIndel = 0;
+      const codeCounts: Record<number, number> = {};
+      for (let i = 0; i < N; i++) {
+        codeCounts[out.trace[i].move_type] = (codeCounts[out.trace[i].move_type] ?? 0) + 1;
+        if (mtName(out.trace[i].move_type) !== rec[i].moveType) mtMismatch++;
+        if (out.trace[i].accepted !== rec[i].accepted) accMismatch++;
+        if (Number.isFinite(out.trace[i].log_hr) && Number.isFinite(rec[i].logHR)) maxHR = Math.max(maxHR, Math.abs(out.trace[i].log_hr - rec[i].logHR));
+        else if (Number.isFinite(out.trace[i].log_hr) !== Number.isFinite(rec[i].logHR)) accMismatch++;
+        if (out.trace[i].accepted) nAcc++;
+        if (out.trace[i].move_type === 54) tvSel++;
+        if (out.trace[i].move_type === 2 || out.trace[i].move_type === 3 || out.trace[i].move_type === 4) nIndel++;
+      }
+      const tsNodeTimes = nodeTimesFromState(result.finalExtra)!;
+      const tsClockRates = clockRatesFromState(result.finalExtra)!;
+      const tsNe = (result.finalExtra.get('coalescent.Ne') as { value: number[] }).value[0];
+      const tsIndel = result.finalExtra.get('indel.rates')!.value as number[];
+      let ntMismatch = 0;
+      for (const [n, t] of out.final_node_times!) if (tsNodeTimes.get(n) !== t) ntMismatch++;
+      let crMismatch = 0;
+      for (const [lo, hi, r] of out.final_clock_rates!) if (tsClockRates.get(makeBranchKey(lo, hi)) !== r) crMismatch++;
+      const neMismatch = out.final_ne !== tsNe ? 1 : 0;
+      const indelMismatch = (out.final_indel_rates[0] !== tsIndel[0] || out.final_indel_rates[1] !== tsIndel[1] || out.final_indel_rates[2] !== tsIndel[2]) ? 1 : 0;
+      let blMismatch = 0;
+      for (const [lo, hi, len] of out.final_branch_lengths) {
+        if (result.finalHistory.branchLength.get(makeBranchKey(lo, hi)) !== len) blMismatch++;
+      }
+      // eslint-disable-next-line no-console
+      console.log(`[Mode2+indel ${cse.name}] N=${N} accepted=${nAcc} codes=${JSON.stringify(codeCounts)} nIndel=${nIndel} tvSel=${tvSel} mtMismatch=${mtMismatch} accMismatch=${accMismatch} maxHRΔ=${maxHR.toExponential(2)} ntMismatch=${ntMismatch} crMismatch=${crMismatch} neMismatch=${neMismatch} indelMismatch=${indelMismatch} blMismatch=${blMismatch} TS[λ,μ,r]=[${tsIndel.map((x) => x.toFixed(4)).join(',')}]`);
+      expect(mtMismatch).toBe(0);
+      expect(accMismatch).toBe(0);
+      expect(maxHR).toBe(0);
+      expect(ntMismatch).toBe(0);
+      expect(crMismatch).toBe(0);
+      expect(neMismatch).toBe(0);
+      expect(indelMismatch).toBe(0);
+      expect(blMismatch).toBe(0);
+      expect(tvSel).toBeGreaterThan(0);   // dated topology move exercised
+      expect(nIndel).toBeGreaterThan(0);  // indel slides exercised (engine_prior family is MOVING)
+      // Non-vacuity: the indel rates actually moved off the fixed start (so engine_prior ≠ its init value).
+      const moved = Math.abs(tsIndel[0] - INDEL.lambda) + Math.abs(tsIndel[1] - INDEL.mu) + Math.abs(tsIndel[2] - INDEL.r);
+      expect(moved).toBeGreaterThan(1e-6);
+      // Non-vacuity: the recorded prior is a genuine COMBINED sum (finite, and NOT trivially 0 — both the
+      // indel-rates prior and the coalescent+clock prior contribute), so the grouping genuinely matters.
+      expect(out.log_priors.every((x) => Number.isFinite(x))).toBe(true);
+      expect(out.log_priors.some((x) => x !== 0)).toBe(true);
+      // §P3 inc1/2 — acceptance (indel + mode2 ops lumped) + the combined-family logPriors series.
+      assertAcceptanceParity(out.acceptance, result, `Mode2+indel ${cse.name}`);
+      // THE Q2 TARGET: logPriors = ((indelPrior + coalescent) + clock + …) bit-identical (the mode2 fold).
+      assertSeriesParity(out.log_likelihoods, out.log_priors, result, `Mode2+indel ${cse.name}`);
+    }, 300000);
   }
 
   // Faithful-port reject-parity: TS runMCMC THROWS when a timeValidSlide/-Mtm weight is set without a UCLN
@@ -10369,6 +10691,8 @@ describe('P2 §A0-MixDom-B/2 — MixDom train chain (6 moves) == runMCMC {mixdom
         final_psi: [number, number, number[]][];
         final_mixdom: [number[], number[], number[], number[], number];
         acceptance: { iterations: number; builtin: Record<string, [number, number]>; term_operator: [number, number] };
+        log_likelihoods: number[];
+        log_priors: number[];
       };
       expect(out.trace.length).toBe(N);
       const mtName = (t: number) => (t === 0 ? 'treeScale' : t === 1 ? 'branchSlide' : t === 5 ? 'alignBranch' : 'termOperator');
@@ -10436,6 +10760,8 @@ describe('P2 §A0-MixDom-B/2 — MixDom train chain (6 moves) == runMCMC {mixdom
       // SIX term-ops (freq/exch/indelKappa/indelRate/nu/kappaMain) ⇒ validates the lumped termOperator
       // bucket (>0) alongside the builtin counts.
       assertAcceptanceParity(out.acceptance, result, `mixdom-B/2 ${cse.name}`);
+      // §P3 inc2 — per-iter series: logPriors here validates the MixDom param-prior path of log_prior_full.
+      assertSeriesParity(out.log_likelihoods, out.log_priors, result, `mixdom-B/2 ${cse.name}`);
       // non-vacuous: every one of the 6 train moves fired, and SOME parameter actually moved off the seed
       // (else final==seed trivially agrees on both sides — a vacuous slot check).
       for (const t of [89, 90, 91, 92, 93, 94]) expect(moveCount.get(t) ?? 0).toBeGreaterThan(0);
