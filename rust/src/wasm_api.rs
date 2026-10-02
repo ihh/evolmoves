@@ -1569,6 +1569,16 @@ pub fn engine_newick_roundtrip(newick: &str) -> String {
     crate::newick::tree_to_newick(&p.tree, &p.branch_lengths, &p.node_names, root)
 }
 
+/// Native I/O layer (§I5 / #71): parse a tip-date field (`parse_sampling_date`) → JSON
+/// `{"value":n}` or `{"error":msg}`, for the parity gate vs TS `parseSamplingDate`.
+#[wasm_bindgen]
+pub fn engine_parse_sampling_date(raw: &str) -> String {
+    match crate::decimal_year::parse_sampling_date(raw) {
+        Ok(v) => serde_json::json!({ "value": v }).to_string(),
+        Err(e) => serde_json::json!({ "error": e }).to_string(),
+    }
+}
+
 /// DIAGNOSTIC (task #36): dump build_felsenstein_params (postorder/children/log-branch) for TS comparison.
 #[wasm_bindgen]
 pub fn engine_felsenstein_params_dbg(history_json: &str, root: u32, q_row_major: &[f64], pi: &[f64]) -> String {

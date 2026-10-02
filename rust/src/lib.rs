@@ -32,6 +32,7 @@
 
 pub mod block_gibbs;
 pub mod codon;
+pub mod decimal_year;
 pub mod detm;
 pub mod dynfield;
 pub mod engine;
